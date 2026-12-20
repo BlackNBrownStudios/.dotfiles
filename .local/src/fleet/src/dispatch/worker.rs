@@ -70,43 +70,29 @@ pub fn workflow_scope_held() -> bool {
     });
     let kept = std::fs::read_to_string(&file).unwrap_or_default();
     let mut f = kept.split_whitespace();
-    let (mut at, mut held) = (
+    let (at, was) = (
         f.next().and_then(|a| a.parse::<i64>().ok()),
-        f.next().unwrap_or("").to_string(),
+        f.next() == Some("yes"),
     );
     let now = clock::now();
-    if let Some(t) = at {
-        if now - t < ttl {
-            return held == "yes";
-        }
+    if at.is_some_and(|t| now - t < ttl) {
+        return was;
     }
     let r = sys::run(
         &["timeout", &gh_s.to_string(), "gh", "api", "-i", "user"],
         &Opt::quiet(),
     );
-    if r.ok() {
-        held = if scopes_hold_workflow(&r.out) {
-            "yes"
-        } else {
-            "no"
-        }
-        .to_string();
-        at = Some(now);
+    // a failed call keeps the last answer and is tried again in RETRY_S, not every call
+    let (at, held) = if r.ok() {
+        (now, scopes_hold_workflow(&r.out))
     } else {
-        at = Some(now - ttl + retry); // a failed call is tried again in RETRY_S, not every call
-    }
+        (now - ttl + retry, was)
+    };
     if let Some(dir) = Path::new(&file).parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let _ = std::fs::write(
-        &file,
-        format!(
-            "{} {}\n",
-            at.unwrap_or(now),
-            if held.is_empty() { "no" } else { &held }
-        ),
-    );
-    held == "yes"
+    let _ = std::fs::write(&file, format!("{at} {}\n", if held { "yes" } else { "no" }));
+    held
 }
 
 /// The first `X-OAuth-Scopes:` header of `gh api -i` lists `workflow`.
@@ -151,7 +137,7 @@ pub fn kit(_: &[String]) -> i32 {
             kit.push(t);
         }
     }
-    if srt_refusal().is_none() {
+    if srt_holds() {
         kit.push("srt");
     }
     if workflow_scope_held() {
@@ -161,22 +147,18 @@ pub fn kit(_: &[String]) -> i32 {
     0
 }
 
-/// Why srt cannot hold a run here, or None: a SANDBOX_SRT_NEEDS tool is missing. The same list and
-/// message as sandbox.sh's sandbox_srt_refusal (the default needs there are `srt bwrap socat` on
-/// Linux, `srt` elsewhere; a unit test pins the two to each other) until sandbox.sh's port makes
-/// this the one copy.
-fn srt_refusal() -> Option<String> {
-    let needs = setting("SANDBOX_SRT_NEEDS", || {
-        if cfg!(target_os = "linux") {
-            "srt bwrap socat".to_string()
-        } else {
-            "srt".to_string()
-        }
-    });
-    needs
+/// Whether srt can hold a run here: every SANDBOX_SRT_NEEDS tool is on PATH. The same list as
+/// sandbox.sh's sandbox_srt_refusal (the default needs there are `srt bwrap socat` on Linux, `srt`
+/// elsewhere; a unit test pins the two to each other) until sandbox.sh's port makes this the one copy.
+fn srt_holds() -> bool {
+    let default = if cfg!(target_os = "linux") {
+        "srt bwrap socat"
+    } else {
+        "srt"
+    };
+    setting("SANDBOX_SRT_NEEDS", || default.into())
         .split_whitespace()
-        .find(|t| !on_path(t))
-        .map(|t| format!("{t} is not on PATH"))
+        .all(on_path)
 }
 
 #[cfg(test)]

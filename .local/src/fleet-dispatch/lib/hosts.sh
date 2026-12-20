@@ -85,10 +85,6 @@ harness_ready_line() {
   if why=$(harness_ready_why "$1"); then echo "$1"; else echo "$1: $why"; fi
 }
 
-# workflow_scope_held -- whether this machine's gh token holds the `workflow` scope, which a push of a branch that
-# changes .github/workflows needs (dispatch/worker.rs; the kit's `ghwf` is the same read on a worker).
-workflow_scope_held() { dispatch_store workflow-scope-held; }
-
 # cg_kb <cgroup dir> -> its non-reclaimable memory in kB: memory.current less its file LRU and reclaimable slab,
 # the part MemAvailable does not count as free. With a second argument "ws" the active file LRU stays charged (the
 # working set: the node and claude binaries a full slice re-reads, so evicting it is the thrash, not room), and only the
