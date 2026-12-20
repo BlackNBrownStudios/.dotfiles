@@ -152,7 +152,7 @@ function triHead(d) {
 // The panel's html: queue.js puts it under the rail, and triRender repaints it in place.
 function triHtml() {
   const t = triTable();
-  const tabs = `<div class="cline" role="group" aria-label="Intake lines">${[["waiting", "Inbox"], ["dropped", "Dropped"]].map(([key, label]) => `<button type="button" class="btn sm" data-t="view" data-v="${key}" aria-pressed="${triMode() === key}"${triPend(`view:${key}`)}>${label}</button>`).join(" ")}</div>`;
+  const tabs = `<div class="cline" role="group" aria-label="Intake lines">${[["waiting", "Inbox"], ["dropped", "Dropped"]].map(([key, label]) => `<button type="button" class="btn sm${triMode() === key ? " primary" : ""}" data-t="view" data-v="${key}" aria-pressed="${triMode() === key}"${triPend(`view:${key}`)}>${label}</button>`).join(" ")}</div>`;
   return tabs + (t.data ? t.html() : readPanel(t.err, "Reading the intake lines..."));
 }
 
