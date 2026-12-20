@@ -75,10 +75,10 @@ add a KIND=call conf for it - see ~/.config/agentctl/README.md, \"What an agent 
 # agent_enabled_check <name>: a call whose runner.<name>.ENABLED is no is not made: exit EX_OFF, the
 # code a caller already reads as "not called, ask again later" (EX_BUDGET), so no caller holds a
 # second one. A malformed override row refuses too, as budget_conf closes a budget on one. The switch
-# is the one `agentctl enable|disable <name>` and the Settings page write (settings_runner_enabled).
+# is the one `agentctl enable|disable <name>` and the Settings page write (agent-core settings runner-enabled).
 agent_enabled_check() {
   local v
-  v=$(settings_runner_enabled "$1" "$AGENTCTL_CONF_DIR/$1.conf")
+  v=$(agent-core settings runner-enabled "$1" "$AGENTCTL_CONF_DIR/$1.conf")
   case "$v" in
     no) echo "agentctl-run: $1 is off (runner.$1.ENABLED=no); not calling. agentctl enable $1 turns it on" >&2; exit "$EX_OFF" ;;
     invalid) echo "agentctl-run: runner.$1.ENABLED has a malformed override row; not calling (settings end runner.$1.ENABLED)" >&2; exit "$EX_OFF" ;;

@@ -524,7 +524,7 @@ impl Env {
 
     /// Whether the runner switch `runner.<id>.ENABLED` is no (agentctl disable <id>).
     /// A malformed override row counts as off, as agentctl-run refuses the call on one; with no
-    /// readable registry the conf's ENABLED line decides, as settings_runner_enabled does.
+    /// readable registry the conf's ENABLED line decides, as `agent-core settings runner-enabled` does.
     pub fn runner_off(&self, id: &str) -> bool {
         let agents = std::env::var("AGENTCTL_CONF_DIR")
             .ok()

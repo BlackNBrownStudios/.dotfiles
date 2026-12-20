@@ -35,9 +35,7 @@ mark="$state/$sid"
 [ "$(jq -r '.permission_mode // empty' <<<"$payload" 2>/dev/null)" != default ] || exit 0
 
 here="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.."
-# shellcheck source=/dev/null
-. "$here/.local/lib/settings.sh" 2>/dev/null || exit 0
-[ "$(hook_mode item-first-edit)" != off ] || exit 0
+[ "$(agent-core settings hook-mode item-first-edit 2>/dev/null || echo deny)" != off ] || exit 0
 # shellcheck source=/dev/null
 . "$here/.local/lib/caller.sh" 2>/dev/null || exit 0
 command -v agent-queue >/dev/null 2>&1 || exit 0

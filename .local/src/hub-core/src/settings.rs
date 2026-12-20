@@ -1,5 +1,5 @@
 //! The settings layer for the hub: every registry setting with its value in force and where it came
-//! from (`settings --json`, which is `settings_get`'s own answer, so the value shown is the value
+//! from (`settings --json`, which is `agent-core settings get`'s own answer, so the value shown is the value
 //! claude-acct and dispatch use), and the one way to set or end an override from a page (`settings
 //! set` and `settings end` are the only writers). This module checks what a request may carry against
 //! the setting's registry type and bounds before it reaches their argv, and words the burn
@@ -110,7 +110,7 @@ pub struct Row {
 pub struct Settings {
     pub now: i64,
     pub window_max_days: Option<u32>,
-    /// Days after which a standing override is stale (`settings.sh`'s `SETTINGS_STALE_DAYS`).
+    /// Days after which a standing override is stale (`agent-core settings shell`'s `SETTINGS_STALE_DAYS`).
     pub stale_days: Option<u32>,
     pub settings: Vec<Setting>,
     pub schedule: Vec<Row>,

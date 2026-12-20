@@ -282,6 +282,11 @@ notified() { sed -n "s/^$1 //p" "$SANDBOX/notify.log" 2>/dev/null; }
   run -2 human b pin
   assert_output --partial "usage: fleet-lease pin <host>"
   run -2 human b pin 'b;rm'
+  # A verb that cannot answer (no agent-core on PATH) is no proof of a hand run: pin refuses and moves nothing.
+  mkdir -p "$SANDBOX/noagent"; printf '#!/bin/sh\nexit 127\n' >"$SANDBOX/noagent/agent-core"; chmod +x "$SANDBOX/noagent/agent-core"
+  PATH="$SANDBOX/noagent:$PATH" run -2 human b pin b
+  assert_output --partial "cannot tell whether this is an agent session"
+  assert_equal "$(holder "$ORIGIN")" a
 }
 
 @test "pin refuses a host with no lease-ready record or one that never holds the lease, and warns on one not ready" {

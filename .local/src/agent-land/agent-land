@@ -351,8 +351,6 @@ plan_store_ready || exit 2
 . "$LAND_BIN/../lib/judge.sh"
 # shellcheck source=../lib/caller.sh
 . "$LAND_BIN/../lib/caller.sh"
-# shellcheck source=../lib/settings.sh
-. "$LAND_BIN/../lib/settings.sh"
 # shellcheck source=../lib/watch-item.sh
 . "$LAND_BIN/../lib/watch-item.sh"
 # shellcheck source=../lib/agent-store.sh
@@ -637,7 +635,7 @@ tier='' body=''
 # validate_gate: a second agent reviews before the merge: critical work (judge_work_level, judge.sh and the policy's floor lists), a PR with gate-guard's label, and one tier-3 item in REVIEW_SHARE (review_why). Checked once the checks are green and the head caught up. The author item's `validate:` names the latest validate item filed, validate-<item>-<head> (validate_item_slug), and a split item has one per PR, so a run finds its own PR's by review_pr (own_validate); that session reviews and runs this landing again with --verdict (review_verdict), which posts the REVIEW_CONTEXT commit status on the head. A success status on this head (or one this head only merged <base> into), naming the validate item, from an item none of the author's sessions worked, merges; a failure refuses (the author item goes back to the queue with the findings), past a merge only when git made it (fail_holds: a merge that resolved a conflict gets a new validate item); anything else files or names the validate item and exits 5, the author's item in review (validate_wait). Unreadable files, labels, policy or status refuse the same way. A status on the commit, not a line the author writes, is the proof.
 VALIDATE_WAIT=5
 # REVIEW_SHARE: the setting land.REVIEW_SHARE in the settings registry; the env wins, for a test.
-REVIEW_SHARE="${AGENT_LAND_REVIEW_SHARE:-$(settings_get land.REVIEW_SHARE)}"
+REVIEW_SHARE="${AGENT_LAND_REVIEW_SHARE:-$(agent-core settings get land.REVIEW_SHARE)}"
 [[ "$REVIEW_SHARE" =~ ^[1-9][0-9]*$ ]] || { echo "agent-land: the tier-3 review share '$REVIEW_SHARE' is not a whole number above 0 (AGENT_LAND_REVIEW_SHARE, else settings get land.REVIEW_SHARE)" >&2; exit 1; }
 
 # locate_row: the item's recorded row (`row`, "<board>:<key>") pointed at where it sits now. A row moved to another board or lane keeps its id, so the one open agent or human lane row carrying an id-shaped key wins, and row_board, row_lane, row_prof and row_moved say where; the recorded board answers when none does (a text key, a closed row, an unreadable feed). A second open row with the id is the moved one (ids are minted per board prefix).

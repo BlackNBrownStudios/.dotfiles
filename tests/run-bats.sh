@@ -8,7 +8,7 @@
 # every job parallel starts in one session, so the reap below reaches them all, along with any
 # background process a test left behind. Two paths reap that session: this script's EXIT trap,
 # and, for a KILL that skips every trap, the session leader's parent-death TERM (--lead below).
-# It also sets the run's soft core limit to 0 (below).
+# It also sets the run's soft core limit to 0 and puts this checkout's agent-core first on PATH (below).
 set -uo pipefail
 # A run writes no core dump unless a test raises the limit itself: a test that crashes a process
 # on purpose (jq under a ulimit -v cap) filled the host's coredump store and paged
@@ -137,6 +137,15 @@ if [ -n "${FN_TRACE:-}" ] && [ -z "${PICK_TRACE_DIR:-}" ]; then
   export PICK_TRACE_ROOT=$trace_root PICK_TRACE_DIR=$trace_dir
   export BASH_ENV=$trace_root/tests/helpers/fn-trace/hook.bash BATS_DEBUG_EXCLUDE_PATHS=$trace_root/tests/helpers/fn-trace
   mkdir -p "$trace_dir" || exit 1
+fi
+
+# The bash a test runs calls `agent-core settings` from PATH (P187), as the deployed tools do, so
+# the run puts this checkout's agent-core (its .local/bin link into target/release) first on PATH,
+# alone: the fast tier's PATH has none, and a host's PATH has the deployed main build, not the
+# build of the change under test. A suite's own stub dir, prepended in its setup, still wins.
+core=$(dirname "$(dirname "$self")")/.local/bin/agent-core
+if [ -x "$core" ]; then
+  mkdir "$own/.path" && ln -s "$core" "$own/.path/agent-core" && export PATH="$own/.path:$PATH"
 fi
 
 # bats resets BATS_RUN_TMPDIR from the environment and makes its run dir under TMPDIR, so TMPDIR
