@@ -135,11 +135,12 @@ fn return_in(s: &Setting, args: &[String]) -> Result<i32, i32> {
 /// that is no board gate tag.
 fn named_gates(s: &Setting, w: &World, a: &ReturnArgs) -> Result<String, i32> {
     let slug = a.slug.as_str();
-    let own = match a.gates.is_empty() {
-        true => String::new(),
-        false => find(s, slug, false)?
+    let own = if a.gates.is_empty() {
+        String::new()
+    } else {
+        find(s, slug, false)?
             .map(|f| hold::item_row(&f.to_string_lossy()))
-            .unwrap_or_default(),
+            .unwrap_or_default()
     };
     let mut out: Vec<String> = Vec::new();
     for g in &a.gates {
@@ -217,7 +218,7 @@ fn held_check(s: &Setting, a: &ReturnArgs, f: &Path, gates: &str) -> Result<Stri
 /// A shaping item's own return with no gate: its row must read otherwise than when it was added
 /// (shape_sig:), or the next pass shapes it again (ar-7205).
 fn shaped_check(slug: &str, f: &Path, row: &str) -> Result<(), i32> {
-    let (board, key) = row.split_once(':').unwrap_or((row, row));
+    let (board, key) = super::setrows::split(row);
     let pre = format!("cannot return shaping item {slug} with no --gate");
     let Some(now) = takes::shape_sig(&Real, board, key) else {
         return Err(die(format!(

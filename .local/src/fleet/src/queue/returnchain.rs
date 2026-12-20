@@ -238,7 +238,7 @@ fn gates(
 
 /// `g` onto the space-separated list `out`, once.
 fn add_word(out: &mut String, g: &str) {
-    if !format!(" {out} ").contains(&format!(" {g} ")) {
+    if !hold::has_word(out, g) {
         if !out.is_empty() {
             out.push(' ');
         }
@@ -266,15 +266,17 @@ fn back(s: &Setting, r: &Ret, links: &[Link], why: &str) -> Result<i32, i32> {
             rc = 1;
         }
         let (gates, ok) = filed_afters(&filed, &l.after, &l.gates);
-        let done = store::latest_done(&s.dir, &l.slug).unwrap_or_default();
+        let done = || store::latest_done(&s.dir, &l.slug).unwrap_or_default();
         if !ok && l.fresh {
             filed.insert(l.slug.clone(), "-".into());
             rc = 1;
-            eprintln!("agent-queue: {} is returned, but no board row was filed for it: an item it waits on got none, so file both by hand from {}", l.slug, done.display());
+            eprintln!("agent-queue: {} is returned, but no board row was filed for it: an item it waits on got none, so file both by hand from {}", l.slug, done().display());
         } else if l.fresh {
-            let (id, ok) = file_row(s, &done, &gates)?;
+            let (id, ok) = file_row(s, &done(), &gates)?;
             filed.insert(l.slug.clone(), id);
-            rc = if ok { rc } else { 1 };
+            if !ok {
+                rc = 1;
+            }
         } else if !l.row.is_empty() && !row_back(r, l, &gates, why, did) {
             rc = 1;
         }
@@ -315,7 +317,7 @@ fn filed_afters(filed: &HashMap<String, String>, after: &str, gates: &str) -> (S
 /// ar-8899). False, said, when the row did not take its gates (it stays started rather than open with nothing
 /// to wait on) or was not moved.
 fn row_back(r: &Ret, l: &Link, gates: &str, why: &str, did: &str) -> bool {
-    let (board, id) = l.row.split_once(':').unwrap_or((&l.row, &l.row));
+    let (board, id) = setrows::split(&l.row);
     if !gates.is_empty() {
         let tags: Vec<String> = gates.split_whitespace().map(String::from).collect();
         let (hint, ok) = writers::gate_row(&l.row, &l.prof, &l.lane, &tags);
@@ -387,8 +389,7 @@ fn file_row(s: &Setting, f: &Path, gates: &str) -> Result<(String, bool), i32> {
     } else {
         &proj
     };
-    let hashed: String = gates.split(' ').map(|g| format!(" #{g}")).collect();
-    let hashed = if gates.is_empty() { "" } else { &hashed };
+    let hashed: String = gates.split_whitespace().map(|g| format!(" #{g}")).collect();
     eprintln!("agent-queue: {slug} is returned, but no board row was filed for it on {on}: file it by hand from {} (notes ptask {proj} --owner agent add \"<its task>\"{hashed})", f.display());
     Ok(("-".into(), false))
 }

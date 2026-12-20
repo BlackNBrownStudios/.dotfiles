@@ -2,9 +2,6 @@
 # agent-queue lib/settle.sh: settle-after: settling the after: chain behind an item that closed failed, with the ask and answer settle steps. cancel, drop and drop-evidence (fleet src/queue/cancelverbs.rs) and return and reclose (returnverbs.rs) are native, and settle-after calls their store ops.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# cancel_guard <file> [<ask>] -> die when a session or script cancels work the human asked for, or an
-# item whose open PR no other live item owns, without the ask or quote that allows it.
-cancel_guard() { hold_run cancel-guard "$1" --ask "${2-}" || store_rc $? || exit 1; }
 # dead_root <file> -> "<slug> <status>": the first slug in the item's after: that closed other than ok, the
 # one its dead hold names (hold_for). Fails when none did.
 dead_root() { hold_call dead-root "$1" || store_rc $?; }

@@ -1,13 +1,12 @@
 //! agent-queue `cancel`, `drop` and `drop-evidence`, native, and the store ops of a cancel settle-after's bash
-//! still calls (lib/settle.sh): cancel-guard, dead-root and return-chain (run in returnchain.rs). A cancel's close and the cause an item is already
+//! still calls (lib/settle.sh): dead-root and return-chain (run in returnchain.rs). A cancel's close and the cause an item is already
 //! dead of are called in process here and by a return (returnchain.rs), as are the guards and stamps of P161
 //! (close.rs: cancel_refusal, cancel_why, close-stamp, the row refusal). Each refusal says what the bash verb
 //! said (`agent-queue: <why>` on stderr, exit 1); a lock that stays busy exits 75. A verb takes the exclusive
 //! queue lock for its writes (drop-evidence the shared one, for its item reads only). drop's --done-by check and
 //! `agent-ask said` run before the lock; the open-PR guard reads the forge under it, as the bash verb did.
 //!
-//! The store ops: cancel-guard <file> --ask <id> --quote <words> exits 0 when the cancel may go on; dead-root
-//! <file> prints `<slug> <status>` of the first after: slug that closed other than ok, exit 1 when none did.
+//! The store ops: dead-root <file> prints `<slug> <status>` of the first after: slug that closed other than ok, exit 1 when none did.
 
 use super::add::Setting;
 use super::addops::die;
@@ -40,8 +39,7 @@ const PR_REF: &str = "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+";
 const PR_URL: &str = "://[^/ ]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+";
 
 /// The ops, each with whether it reads the hold world, and its own flags.
-const OPS: [(&str, bool, &[&str]); 3] = [
-    ("cancel-guard", true, &["--ask", "--quote"]),
+const OPS: [(&str, bool, &[&str]); 2] = [
     ("dead-root", true, &[]),
     (
         "return-chain",
@@ -74,10 +72,7 @@ fn run_op(c: &Call) -> Result<i32, String> {
     }
     let w = hold_world(c)?;
     let f = Path::new(c.word(0, "an item file")?);
-    let v = |k: &str| c.flag(k).unwrap_or("");
-    let rc = |r: Result<(), i32>| r.err().unwrap_or(0);
     Ok(match c.op.as_str() {
-        "cancel-guard" => rc(guard(&w, f, v("--ask"), v("--quote"))),
         "dead-root" => match dead_root(&w, f) {
             Some((s, st)) => {
                 print!("{s} {st}");
