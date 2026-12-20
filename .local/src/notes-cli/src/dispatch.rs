@@ -541,7 +541,7 @@ fn cmd_outbox(prof: &Prof, log: &Log, sub: Option<OutboxCmd>) -> Result<i32> {
             outbox::show_line(prof, &Pick::line(&query.join(" "), exact)?)
         }
         Some(OutboxCmd::Show { json, .. }) => outbox::show(prof, json),
-        Some(OutboxCmd::Edit { to, line }) => outbox::edit_line(prof, log, &line.pick()?, &to),
+        Some(OutboxCmd::Edit(e)) => outbox::edit_line(prof, log, &e.line.pick()?, &e.to),
         Some(OutboxCmd::Put { base }) => outbox::put(prof, log, &base, &read_stdin()?),
         Some(OutboxCmd::Add { text }) => outbox::add(prof, log, &text.join(" ")),
         Some(OutboxCmd::Move { project, why, raw }) => {
@@ -550,8 +550,8 @@ fn cmd_outbox(prof: &Prof, log: &Log, sub: Option<OutboxCmd>) -> Result<i32> {
         Some(OutboxCmd::Answer { raw }) => {
             outbox::answer(prof, log, &raw.join(" "), &read_stdin()?)
         }
-        Some(OutboxCmd::Drop { why, line }) => outbox::drop_line(prof, log, &line.pick()?, &why),
-        Some(OutboxCmd::Restore { line }) => outbox::restore_line(prof, log, &line.pick()?),
+        Some(OutboxCmd::Drop(d)) => outbox::drop_line(prof, log, &d.line.pick()?, &d.why),
+        Some(OutboxCmd::Restore(line)) => outbox::restore_line(prof, log, &line.pick()?),
         Some(OutboxCmd::Dropped { json }) => outbox::dropped(prof, json),
         Some(OutboxCmd::Idea { project, raw }) => {
             outbox::idea_line(prof, log, &project, &raw.join(" "))
@@ -571,14 +571,10 @@ fn cmd_inbox(prof: &Prof, log: &Log, sub: Option<InboxCmd>) -> Result<i32> {
             stale,
             before,
         }) => inbox::archive(prof, log, target.as_deref(), stale, before.as_deref())?,
-        Some(InboxCmd::Show { line }) => return inbox::show_line(prof, &line.pick()?),
-        Some(InboxCmd::Edit { to, line }) => {
-            return inbox::edit_line(prof, log, &line.pick()?, &to)
-        }
-        Some(InboxCmd::Drop { why, line }) => {
-            return inbox::drop_line(prof, log, &line.pick()?, &why)
-        }
-        Some(InboxCmd::Restore { line }) => return inbox::restore_line(prof, log, &line.pick()?),
+        Some(InboxCmd::Show(line)) => return inbox::show_line(prof, &line.pick()?),
+        Some(InboxCmd::Edit(e)) => return inbox::edit_line(prof, log, &e.line.pick()?, &e.to),
+        Some(InboxCmd::Drop(d)) => return inbox::drop_line(prof, log, &d.line.pick()?, &d.why),
+        Some(InboxCmd::Restore(line)) => return inbox::restore_line(prof, log, &line.pick()?),
         Some(InboxCmd::Dropped { json }) => return inbox::dropped(prof, json),
     }
     Ok(0)

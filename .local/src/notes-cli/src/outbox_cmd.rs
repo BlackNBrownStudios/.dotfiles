@@ -13,6 +13,27 @@ pub(crate) struct LineQuery {
     pub query: Vec<String>,
 }
 
+/// `edit`'s arguments in every line store: the line and its new words.
+#[derive(Args)]
+pub(crate) struct EditLine {
+    /// The line's new words
+    #[arg(long, value_name = "WORDS")]
+    pub to: String,
+    #[command(flatten)]
+    pub line: LineQuery,
+}
+
+/// `drop`'s arguments in every line store: the line and why it goes.
+#[derive(Args)]
+pub(crate) struct DropLine {
+    /// Why it goes: `vague`, `dup <id>`, `done`, `stale`, `not-work`, `split`, or any words;
+    /// kept on the stamp and its `dropped` event
+    #[arg(long, value_name = "REASON")]
+    pub why: String,
+    #[command(flatten)]
+    pub line: LineQuery,
+}
+
 impl LineQuery {
     pub(crate) fn pick(&self) -> anyhow::Result<crate::project_tasks::Pick> {
         crate::project_tasks::Pick::line(&self.query.join(" "), self.exact)
@@ -40,13 +61,7 @@ pub(crate) enum OutboxCmd {
         query: Vec<String>,
     },
     /// Replace the first matching line's words; its bullet, checkbox, marker and detail lines stay
-    Edit {
-        /// The line's new words
-        #[arg(long, value_name = "WORDS")]
-        to: String,
-        #[command(flatten)]
-        line: LineQuery,
-    },
+    Edit(EditLine),
     /// Replace the items with stdin when the file's hash is still BASE; exit 3 and write
     /// nothing when it changed since
     Put {
@@ -77,19 +92,9 @@ pub(crate) enum OutboxCmd {
     /// Move the first matching line to the outbox's `## Dropped`, stamped with the why, the day
     /// and who, filing nothing: the person said it needs no row (the sweep's write path for a
     /// "drop" answer), or the triager skipped a session's follow-up
-    Drop {
-        /// Why it asks for no row: `vague`, `dup <id>`, `done`, `stale`, `not-work`, or any
-        /// words; kept on the stamp and its `dropped` event
-        #[arg(long, value_name = "WHY")]
-        why: String,
-        #[command(flatten)]
-        line: LineQuery,
-    },
+    Drop(DropLine),
     /// Put the first matching `## Dropped` line back in `## Outbox` where it was
-    Restore {
-        #[command(flatten)]
-        line: LineQuery,
-    },
+    Restore(LineQuery),
     /// List `## Dropped`, oldest first (TSV `day<TAB>by<TAB>why<TAB>text`)
     Dropped {
         /// One JSON array of `{line, text, why, day, by, details}` instead

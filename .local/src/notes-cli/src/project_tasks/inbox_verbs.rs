@@ -30,13 +30,9 @@ pub fn inbox_show(p: &Profile, name: &str, pick: &Pick) -> Result<i32> {
         Some((_, content)) => sheet::inbox_lines(&content),
         None => Vec::new(),
     };
-    let Some(n) = picked_line(pick, &lines)? else {
+    let Some(line) = line_store::picked(pick, &lines)? else {
         return no_line(name, pick);
     };
-    let line = lines
-        .iter()
-        .find(|l| l.line == n)
-        .expect("picked_line names a line of lines");
     line_store::print_line(line);
     Ok(0)
 }

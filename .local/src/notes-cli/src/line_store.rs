@@ -88,6 +88,15 @@ pub(crate) fn stamp_today<'a>(why: &'a str, by: &'a str) -> Stamp<'a> {
     }
 }
 
+/// The line of `lines` that `pick` names ([`crate::project_tasks::picked_line`]), if any.
+pub(crate) fn picked<'a>(
+    pick: &Pick,
+    lines: &'a [InboxLine],
+) -> anyhow::Result<Option<&'a InboxLine>> {
+    let n = crate::project_tasks::picked_line(pick, lines)?;
+    Ok(n.and_then(|n| lines.iter().find(|l| l.line == n)))
+}
+
 /// What a `show` verb prints: the line's words, then its detail lines.
 pub(crate) fn print_line(line: &InboxLine) {
     println!("{}", line.text);

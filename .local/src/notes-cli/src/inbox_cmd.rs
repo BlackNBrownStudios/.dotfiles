@@ -1,6 +1,6 @@
 //! `notes inbox`'s subcommands, the verbs over the dated captures (`crate::inbox`).
 
-use crate::outbox_cmd::LineQuery;
+use crate::outbox_cmd::{DropLine, EditLine, LineQuery};
 use clap::Subcommand;
 
 #[derive(Subcommand)]
@@ -26,32 +26,14 @@ pub(crate) enum InboxCmd {
     },
     /// The first matching capture line (above its file's first `## `), oldest file first, and
     /// its detail lines
-    Show {
-        #[command(flatten)]
-        line: LineQuery,
-    },
+    Show(LineQuery),
     /// Replace the first matching capture line's words; its bullet, marker and detail lines stay
-    Edit {
-        /// The line's new words
-        #[arg(long, value_name = "WORDS")]
-        to: String,
-        #[command(flatten)]
-        line: LineQuery,
-    },
+    Edit(EditLine),
     /// Move the first matching capture line to its file's `## Dropped`, stamped with the why,
     /// the day and who
-    Drop {
-        /// Why it goes: vague, dup, done, stale, not-work, split, or your own words
-        #[arg(long, value_name = "REASON")]
-        why: String,
-        #[command(flatten)]
-        line: LineQuery,
-    },
+    Drop(DropLine),
     /// Put the first matching `## Dropped` entry back where it was in its capture file
-    Restore {
-        #[command(flatten)]
-        line: LineQuery,
-    },
+    Restore(LineQuery),
     /// Every capture file's `## Dropped` (TSV `day<TAB>by<TAB>why<TAB>text`)
     Dropped {
         /// One JSON array of `{file, line, text, why, day, by, details}` instead
