@@ -8,11 +8,9 @@
 set -euo pipefail
 
 # A runner's ENABLED is its conf line under a live override of runner.<name>.ENABLED (the settings
-# registry, settings.md). Without the registry settings_has is false for every key, so a host that lacks
+# registry, settings.md). Without the registry `agent-core settings has` is false for every key, so a host that lacks
 # it reads the conf alone.
 SETTINGS_BIN="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/settings"
-# shellcheck source=../lib/settings.sh
-. "$(dirname "$SETTINGS_BIN")/../lib/settings.sh"
 # proof_report: the STALLED promotion writes its verdict through the one writer runners use.
 # shellcheck source=../lib/agent-proof.sh
 . "$(dirname "$SETTINGS_BIN")/../lib/agent-proof.sh"
@@ -127,7 +125,7 @@ skill_resolves() {
 # invalid conf, named, rather than a runner that quietly keeps its conf's value.
 resolve_enabled() {
     local ov
-    ov=$(settings_override "runner.$1.ENABLED" 2>&1) || { printf '%s\n' "$ov" >&2; return 1; }
+    ov=$(agent-core settings override "runner.$1.ENABLED" 2>&1) || { printf '%s\n' "$ov" >&2; return 1; }
     ENABLED=${ov:-${ENABLED:-yes}}
     case "$ENABLED" in
         yes|no) ;;
@@ -918,19 +916,19 @@ set_enabled() {
     key="runner.$name.ENABLED"
     conf="$CONFIG_DIR/$name.conf"
     [ -f "$conf" ] || die "no such agent: $name"
-    settings_has "$key" || die "$key is not a setting in ${SETTINGS_REGISTRY:-the settings registry}: add its row (settings.md)"
-    def=$(settings_conf_enabled "$conf")
-    src=$(settings_source "$key")
+    agent-core settings has "$key" || die "$key is not a setting in ${SETTINGS_REGISTRY:-the settings registry}: add its row (settings.md)"
+    def=$(agent-core settings conf-enabled "$conf")
+    src=$(agent-core settings source "$key")
     # a timed window beats any standing value, so nothing written now would take effect: say so before writing one
-    if [[ "$src" == window* && "$(settings_get "$key")" != "$want" ]]; then
-        die "$key is held at $(settings_get "$key") by a window (settings lists it; settings end $key @<from>), so $want would change nothing"
+    if [[ "$src" == window* && "$(agent-core settings get "$key")" != "$want" ]]; then
+        die "$key is held at $(agent-core settings get "$key") by a window (settings lists it; settings end $key @<from>), so $want would change nothing"
     fi
     if [ "${def:-yes}" = "$want" ] && [ "$src" = override ]; then
         "$SETTINGS_BIN" end "$key" >/dev/null || die "could not end the $key override"
     elif [ "${def:-yes}" != "$want" ] || [ "$src" != default ]; then
         "$SETTINGS_BIN" set "$key" "$want" >/dev/null || die "could not set $key"
     fi
-    got=$(settings_get "$key")
+    got=$(agent-core settings get "$key")
     [ "$got" = "$want" ] || die "$key is $got, not $want: a window holds it (settings lists it; settings end $key <from>)"
     cmd_reload
 }
@@ -955,7 +953,7 @@ cmd_disable() {
 cmd_enabled() {
     local name="${1:-}" v
     [ -n "$name" ] || die "usage: agentctl enabled <name>"
-    v=$(settings_runner_enabled "$name" "$CONFIG_DIR/$name.conf")
+    v=$(agent-core settings runner-enabled "$name" "$CONFIG_DIR/$name.conf")
     case "$v" in
         no) printf '%s is off (ENABLED=no); agentctl enable %s turns it on\n' "$name" "$name" >&2; return 1 ;;
         invalid) printf '%s: its runner.%s.ENABLED override is malformed (settings end runner.%s.ENABLED)\n' "$name" "$name" "$name" >&2; return 1 ;;
@@ -1094,7 +1092,7 @@ cmd_liveness() {
     for n in $(list_agent_names); do
         _fault_load "$n"
         # Read raw first: a switched-off conf is out of scope even when it would not load.
-        [ "$(settings_runner_enabled "$n" "$CONFIG_DIR/$n.conf")" = no ] && continue
+        [ "$(agent-core settings runner-enabled "$n" "$CONFIG_DIR/$n.conf")" = no ] && continue
         if ! conf=$(load_agent "$n" 2>&1); then
             _fault "$n" invalid-conf "$now" '%s: invalid conf (%s)' "$n" "${conf//$'\n'/; }" && rc=1; continue
         fi

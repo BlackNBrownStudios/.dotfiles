@@ -396,7 +396,7 @@ pub fn read(runner: &dyn Runner, paths: &Paths, now: DateTime<Local>) -> Ladder 
 }
 
 /// Each `kinds.<kind>.enabled` setting's value in force: the file's `enabled`, or a live override
-/// over it, as fleet-dispatch's load_kinds reads it (`settings_json_overlay`).
+/// over it, as fleet-dispatch's load_kinds reads it (`agent-core settings json-overlay`).
 fn kinds_on(s: &crate::settings::Settings) -> std::collections::BTreeMap<String, bool> {
     s.settings
         .iter()

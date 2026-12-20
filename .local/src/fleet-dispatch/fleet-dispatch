@@ -144,7 +144,7 @@ set -uo pipefail
 # naming each missing key, where a silent default would run a different fleet (plan
 # pasted-content-id-62f7-no-synthetic-lark P3). What stays below is mechanism: paths, test seams, the
 # matching vocabulary the judge policy names, and switches whose empty value is off.
-: "${DISPATCH_CONF:=$HOME/.config/agentctl/agents/fleet-dispatch.conf}"
+export DISPATCH_CONF="${DISPATCH_CONF:-$HOME/.config/agentctl/agents/fleet-dispatch.conf}"   # exported, as DISPATCH_WORKERS/KINDS/CLASSES are: `agent-core settings` reads each as a conf path
 DISPATCH_CONF_KEYS=(
   DISPATCH_PROFILES DISPATCH_LOW_WATER DISPATCH_ORPHAN_HOURS DISPATCH_ORPHAN_ROW_HOURS
   DISPATCH_MAX_LOAD
@@ -249,9 +249,9 @@ WATCH_KEY_JQ=$(jq -rn --arg e "$WATCH_KEY_ERE" '$e | tojson')   # a watch red's 
 . "$HERE/../lib/agent-store.sh"   # store_dir: the stores below, each by its registry name
 # shellcheck source=../lib/pr-slug.sh
 . "$HERE/../lib/pr-slug.sh"   # pr_item_slug, validate_item_slug: the slugs adopt-prs and validate file items under
-: "${DISPATCH_WORKERS:=$HOME/.config/fleet-dispatch/workers.json}"
-: "${DISPATCH_KINDS:=$HOME/.config/fleet-dispatch/kinds.json}"   # per row type: rank, entry, rung, exit, enabled (load_kinds)
-: "${DISPATCH_CLASSES:=$HOME/.config/fleet-dispatch/classes.json}"   # its `idle_pool` knob: the pools whose idle slots rank rows (load_pool_idle)
+export DISPATCH_WORKERS="${DISPATCH_WORKERS:-$HOME/.config/fleet-dispatch/workers.json}"
+export DISPATCH_KINDS="${DISPATCH_KINDS:-$HOME/.config/fleet-dispatch/kinds.json}"   # per row type: rank, entry, rung, exit, enabled (load_kinds)
+export DISPATCH_CLASSES="${DISPATCH_CLASSES:-$HOME/.config/fleet-dispatch/classes.json}"   # its `idle_pool` knob: the pools whose idle slots rank rows (load_pool_idle)
 : "${DISPATCH_GATES:=$HOME/.config/fleet-dispatch/gates.tsv}"   # the closed list of gate ids a skipped event names (skip_event)
 : "${DISPATCH_LOADAVG:=/proc/loadavg}"
 : "${DISPATCH_SANDBOX_PROFILE:=}"   # a lane sandbox profile (agent-run docs/contract.md "Lane sandbox") every claude start runs under; empty is off, and a start that cannot hold the profile is refused (lane_sandbox)
@@ -270,8 +270,8 @@ PARKED_DIR="${PARKED_DIR:-${CLAUDE_ACCT_PARKED_DIR:-$(store_dir parked)}}" || ex
 # shellcheck source=../lib/priority.sh
 [ -n "$DISPATCH_WORKER_VERB" ] || . "$HERE/../lib/priority.sh"   # prio_text_rank_set, PRIO_WORDS: a row's rank and word
 # The wake batch restore's owed note names, and its settle window (pace.conf; a wake is `agent-core wake`), the start-load window too
-# (pending_load): settings_get leaves a bad one empty, which would count every start, so it stops here (a worker verb reads no load).
-WAKE_BUDGET=$(settings_get pace.WAKE_BUDGET); WAKE_SETTLE_MIN=$(settings_get pace.WAKE_SETTLE_MIN)
+# (pending_load): `agent-core settings get` leaves a bad one empty, which would count every start, so it stops here (a worker verb reads no load).
+WAKE_BUDGET=$(agent-core settings get pace.WAKE_BUDGET); WAKE_SETTLE_MIN=$(agent-core settings get pace.WAKE_SETTLE_MIN)
 [ -n "$DISPATCH_WORKER_VERB" ] || [[ "$WAKE_SETTLE_MIN" =~ ^[0-9]+$ ]] || { echo "fleet-dispatch: pace.WAKE_SETTLE_MIN is not a whole number of minutes (settings get pace.WAKE_SETTLE_MIN)" >&2; exit "$EX_CONFIG"; }
 # shellcheck source=../lib/fleet-live.sh
 . "$HERE/../lib/fleet-live.sh"   # WAITS_JQ, LIVE_JQ: what pace_target counts as live

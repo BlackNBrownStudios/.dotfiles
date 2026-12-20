@@ -101,7 +101,7 @@ def _store():
 
 
 def hook_value(key):
-    """The value in force for a registry key, as settings_get gives it: a window running now, else the
+    """The value in force for a registry key, as `agent-core settings get` gives it: a window running now, else the
     standing override, else the row's default. None when the row is missing, locked or has no default
     of its own, or the value is not of its type (a hook then keeps its fail-open or fail-closed side)."""
     st = _store()
@@ -138,7 +138,7 @@ def hook_value(key):
 
 def hook_mode(name):
     """deny, report or off for hook.<name>.MODE. A hook with no row, a locked row or an unreadable
-    value is deny: a hook never relaxes by accident. settings.sh's hook_mode is the shell side."""
+    value is deny: a hook never relaxes by accident. `agent-core settings hook-mode` is the shell side."""
     v = hook_value("hook.%s.MODE" % name)
     return v if v in ("report", "off") else "deny"
 

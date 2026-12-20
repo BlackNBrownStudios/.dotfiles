@@ -37,11 +37,9 @@ command -v jq >/dev/null 2>&1 || exit 0
 hook_payload || exit 0
 hook_context "$PAYLOAD"
 case "$SID" in ''|*/*|.|..) exit 0 ;; esac
-# shellcheck source=/dev/null
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../.local/lib/settings.sh" 2>/dev/null || hook_mode() { echo deny; }
 # hook.self-close.MODE report: the block is still printed (pre-stop-checks logs it and lets the Stop through),
 # but the item is not claimed and the once-per-session marker is not written.
-MODE=$(hook_mode self-close)
+MODE=$(agent-core settings hook-mode self-close 2>/dev/null || echo deny)
 
 SPIN_DIR="${AGENT_SPIN_DOWN_DIR:-$(store_dir spin-down)}" || exit 0
 [ -f "$SPIN_DIR/$SID.request" ] && exit 0

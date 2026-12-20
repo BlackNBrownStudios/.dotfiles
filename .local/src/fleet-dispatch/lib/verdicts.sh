@@ -565,9 +565,7 @@ candidates_end_write() {
 # (judged_keys skips errors); with no other, the error shows.
 latest_verdicts() {
   [ -f "$VERDICTS" ] || return 0
-  # bounded: a numeric setting
-  jq -cRn --argjson tries "$DISPATCH_FIX_TRIES" --arg cut "$(skip_cut)" "$IN_FORCE_JQ"'[inputs | fromjson? | objects] | group_by([.project, .owner, .key])[]
-    | in_force($tries; $cut) | ((map(select(.verdict != "error")) | last) // last) | values' "$VERDICTS" 2>/dev/null
+  dispatch_store latest-verdicts --file "$VERDICTS" --tries "$DISPATCH_FIX_TRIES" --skip-cut "$(skip_cut)" 2>/dev/null
 }
 
 # pr_rule_verdict <rule> <project> <lane> <key> -- rc 0 when the row's latest verdict is a dispatch under one of

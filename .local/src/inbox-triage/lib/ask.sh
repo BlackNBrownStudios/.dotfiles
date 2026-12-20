@@ -371,7 +371,7 @@ similar_rows() {
 remove_line() {
   local from="$1" raw="$2" text="$3" why="$4"
   if [ "$from" = outbox ]; then
-    notes outbox drop --why "$why" -- "$raw" >/dev/null
+    notes outbox drop --exact --why "$why" -- "$raw" >/dev/null
   else
     notes ptask "$from" --exact inbox drop --why "$why" -- "$raw" >/dev/null
   fi || {

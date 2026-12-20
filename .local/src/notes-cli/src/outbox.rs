@@ -34,6 +34,9 @@ use agent_core::cli::Logger;
 use anyhow::{bail, Result};
 use std::fs;
 
+mod line_verbs;
+pub use line_verbs::{drop_line, dropped, edit_line, restore_line, show_line};
+
 pub(crate) const HEADING: &str = "Outbox";
 
 /// `move_line`'s exit when the project name matches no current project.
@@ -587,14 +590,6 @@ pub fn answer(p: &Profile, log: &Logger, raw: &str, answer: &str) -> Result<i32>
     Ok(0)
 }
 
-/// `notes outbox drop -- <raw>`: take the outbox line that is `raw` byte for byte out of the
-/// outbox and file nothing, recorded as `dropped` with `--why`. The person's own answer to "which project is
-/// this about?" and the triager's skip of a session's follow-up (`#from/`) are the callers: a human's
-/// line nobody asked about is never dropped.
-pub fn drop_line(p: &Profile, log: &Logger, raw: &str, why: Option<&str>) -> Result<i32> {
-    take_line(p, log, raw, "dropped", "", why)
-}
-
 /// `idea_line`'s exit when the line is no note to self: an agent's (`#agent` or `#from/`), or
 /// one that asks for a look (`#ask`, `#investigate`) or a plan (`#plan`, `#go`).
 pub(crate) const EXIT_NOT_IDEA: i32 = 2; // mechanism: an exit code callers branch on, no operator choice
@@ -788,7 +783,7 @@ pub(crate) fn file_lines(p: &Profile, log: &Logger, dry: bool, queue: Option<&st
             n[Fate::Filed as usize] += 1;
             continue;
         }
-        // The ptask lock first, then the outbox's (drop_line), the order every ptask verb takes them in.
+        // The ptask lock first, then the outbox's (take_line), the order every ptask verb takes them in.
         let _sheet = p.lock(project_tasks::LOCK)?;
         let writer = project_tasks::Writer::outbox_line(w.origin, w.from.as_deref())
             .asking(queue)
@@ -815,7 +810,7 @@ pub(crate) fn file_lines(p: &Profile, log: &Logger, dry: bool, queue: Option<&st
                 // moved there, and its filing closes it. Dropped, its later filing matches no line.
                 match fate {
                     Fate::Inboxed => take_line(p, log, &l.raw, "moved", &w.project, Some(why))?,
-                    _ => drop_line(p, log, &l.raw, Some(why))?,
+                    _ => take_line(p, log, &l.raw, "dropped", "", Some(why))?,
                 };
                 n[fate as usize] += 1;
             }
@@ -858,6 +853,8 @@ fn outcome(rc: i32, inboxes: bool) -> Option<(Fate, &'static str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::line_store;
+    use crate::project_tasks::Pick;
 
     /// A vault with one project, `demo`, and its human sheet.
     fn vault(tag: &str) -> (std::path::PathBuf, Profile, Logger) {
@@ -1229,29 +1226,85 @@ mod tests {
     }
 
     #[test]
-    fn drop_takes_only_the_named_line_out_and_records_it() {
+    fn drop_moves_only_the_named_line_to_dropped_and_restore_puts_it_back() {
         let (root, p, log) = vault("drop");
         add(&p, &log, "keep me").unwrap();
         add(&p, &log, "drop me #p:demo").unwrap();
-        assert_eq!(
-            drop_line(&p, &log, "- [ ] drop me #p:demo", None).unwrap(),
-            0
-        );
+        let raw = Pick::line("- [ ] drop me #p:demo", true).unwrap();
+        assert_eq!(drop_line(&p, &log, &raw, "not-work").unwrap(), 0);
         let left: Vec<String> = lines(&p).unwrap().into_iter().map(|l| l.text).collect();
         assert_eq!(left, vec!["keep me".to_string()]);
+        let gone = line_store::dropped(&read(&p).unwrap());
+        assert_eq!(gone.len(), 1);
+        assert_eq!(
+            (gone[0].text.as_str(), gone[0].why.as_str()),
+            ("drop me #p:demo", "not-work")
+        );
+        // The waiting count and the page's items read `## Outbox` alone, not `## Dropped`.
+        assert_eq!(crate::waiting::outbox(&p).len(), 1);
+        assert_eq!(items(&read(&p).unwrap()), vec!["- [ ] keep me".to_string()]);
         let rec = fs::read_to_string(ingest::path(&p)).unwrap_or_default();
         assert!(
-            rec.contains("\"dropped\"") && rec.contains("drop me"),
+            rec.contains("\"dropped\"") && rec.contains("not-work"),
             "{rec}"
         );
-        // A line that is not there drops nothing (negative control).
-        assert_eq!(
-            drop_line(&p, &log, "- [ ] drop me #p:demo", None).unwrap(),
-            1
-        );
+        // A line that is not there drops nothing (negative control), and a blank why is refused.
+        assert_eq!(drop_line(&p, &log, &raw, "not-work").unwrap(), 1);
+        assert!(drop_line(&p, &log, &Pick::line("keep", false).unwrap(), " ").is_err());
         assert_eq!(lines(&p).unwrap().len(), 1);
+        // The page's whole-section save keeps `## Dropped` below it.
+        let base = hash(&items(&read(&p).unwrap()));
+        put_items(&p, &base, "- [ ] keep me\n- [ ] new one").unwrap();
+        assert_eq!(line_store::dropped(&read(&p).unwrap()).len(), 1);
+        // Restore puts it back in `## Outbox` and records it.
+        let words = Pick::line("drop me", false).unwrap();
+        assert_eq!(restore_line(&p, &log, &words).unwrap(), 0);
+        let back: Vec<String> = lines(&p).unwrap().into_iter().map(|l| l.raw).collect();
+        assert!(
+            back.contains(&"- [ ] drop me #p:demo".to_string()),
+            "{back:?}"
+        );
+        assert!(line_store::dropped(&read(&p).unwrap()).is_empty());
+        let rec = fs::read_to_string(ingest::path(&p)).unwrap_or_default();
+        assert!(rec.contains("\"restored\""), "{rec}");
+        assert_eq!(restore_line(&p, &log, &words).unwrap(), 1);
         let _ = fs::remove_dir_all(&root);
     }
+
+    /// An edit rewords one line in place and records it as a page edit records a reworded line:
+    /// the old words close and the new open.
+    #[test]
+    fn edit_rewords_the_named_line_and_records_the_swap() {
+        let (root, p, log) = vault("edit");
+        add(&p, &log, "keep me").unwrap();
+        add(&p, &log, "fix the thing #p:demo").unwrap();
+        let pick = Pick::line("fix the", false).unwrap();
+        assert_eq!(
+            edit_line(&p, &log, &pick, "fix the other thing #p:demo").unwrap(),
+            0
+        );
+        let now: Vec<String> = lines(&p).unwrap().into_iter().map(|l| l.raw).collect();
+        assert_eq!(
+            now,
+            vec![
+                "- [ ] keep me".to_string(),
+                "- [ ] fix the other thing #p:demo".to_string()
+            ]
+        );
+        let rec = fs::read_to_string(ingest::path(&p)).unwrap_or_default();
+        assert!(
+            rec.contains(PUT_WHY) && rec.contains("fix the other thing"),
+            "{rec}"
+        );
+        // No words is no edit, and a query that names nothing changes nothing.
+        assert!(edit_line(&p, &log, &pick, "  ").is_err());
+        assert_eq!(
+            edit_line(&p, &log, &Pick::line("nothing here", false).unwrap(), "x").unwrap(),
+            1
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
     /// The page's put rewrites the whole outbox, so what it takes out and puts in is recorded:
     /// each closer carries the key of the line it closes. Negative control: with `record_put`
     /// off, the reworded line would stay open in the replay for good and the new one never open.

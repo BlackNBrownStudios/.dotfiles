@@ -228,19 +228,31 @@ active_items() {
 # worker asks tmux about each of its sessions (host_sessions): one ssh a session was 12.4 s of every kick round
 # with 79 worker sessions (2026-12-07, ar-8066). A name that is not one word of [A-Za-z0-9._-] is left out, so
 # session_live asks about it on its own ssh.
+# kick_cache <name> -- the path of a file a kick keeps its reads in (cmd_kick clears them), empty outside a kick or with no
+# scratch: a read that runs in a subshell passes its answer to the kick's later rounds and serves by it (ar-10364).
+kick_cache() { [ "${KICK:-}" != 1 ] || [ -z "${SCRATCH:-}" ] || echo "$SCRATCH/kick-$1"; }
 room_sessions() {
-  local host t i r
-  local -a row=() rc=()
-  local -A targets=()
+  local host s t i r kept
+  local -a row=() rc=() seen=()
+  local -A targets=() live=()
   fleet_hosts >/dev/null
   mapfile -t row < <(jq -rs --arg me "${FLEET_HOST:-}" '[.[] | select(.state != "queued" and (.mode // "") != "job" and (.host // "") != "" and .host != $me)
     | .host as $h | (.session // "") | select(test("^[A-Za-z0-9._-]+:[A-Za-z0-9._-]+$")) | "\($h)|\(.)"] | unique[]' <<<"$1" 2>/dev/null)
-  for t in "${row[@]}"; do targets[${t%%|*}]+=" ${t#*|}"; done
+  # A kick keeps the sessions its reads found live in a file (this runs in a subshell): its later rounds and serves ask only the ones that started since.
+  kept=$(kick_cache live)
+  [ -z "$kept" ] || mapfile -t seen 2>/dev/null <"$kept" || true
+  for t in "${seen[@]}"; do live[$t]=1; done
+  for t in "${row[@]}"; do
+    s=${t#*|}; host=${t%%|*}
+    if [ -n "${live["$host|${s/:/|}"]+x}" ]; then echo "$host|${s/:/|} 0"; else targets[$host]+=" $s"; fi
+  done
   for host in "${!targets[@]}"; do
     mapfile -t rc < <(host_sessions "$host" "${targets[$host]}")
     i=0
     for t in ${targets[$host]}; do
       r=0; [ "${rc[i]:-}" != 1 ] || r=1
+      # Only a session the worker answered live is kept: no answer reads live now (cannot-tell) and is asked again.
+      [ -z "$kept" ] || [ "${rc[i]:-}" != 0 ] || echo "$host|${t/:/|}" >>"$kept"
       echo "$host|${t%%:*}|${t#*:} $r"; i=$((i + 1))
     done
   done

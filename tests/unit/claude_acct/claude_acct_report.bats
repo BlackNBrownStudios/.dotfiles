@@ -136,7 +136,7 @@ load 'common'
   done
   run --separate-stderr "$ACCT" status --json
   [ "$(field alt .room.reason <<<"$output")" = committed ]
-  # the env pre-set is gone: only settings_get's value moves it (#3308 review)
+  # the env pre-set is gone: only agent-core settings get's value moves it (#3308 review)
   CLAUDE_ACCT_BURN_OVER_PCT=50 run --separate-stderr "$ACCT" status --json
   [ "$(field alt .room.reason <<<"$output")" = committed ]
   "$SETTINGS_BIN" set pace.BURN_OVER_PCT 50

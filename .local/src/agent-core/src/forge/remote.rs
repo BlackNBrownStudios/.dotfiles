@@ -286,18 +286,31 @@ pub fn store_name(host: &str, repo: &str) -> String {
 /// The host the PR store keys Forgejo repos under: the project map's `forges.forgejo`. Empty when
 /// the map is missing, unreadable or names none, so [`store_key`] maps nothing.
 pub fn store_host(map: &Path) -> String {
-    std::fs::read_to_string(map)
-        .ok()
-        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-        .and_then(|v| v.pointer("/forges/forgejo")?.as_str().map(str::to_string))
-        .unwrap_or_default()
+    store_host_read(map).unwrap_or_default()
+}
+
+/// [`store_host`], but None for a map that exists and cannot be read or is no JSON object: a
+/// reader that must not take a broken map for one naming no store host (fleet-sessions'
+/// session_prs marks its row blind, ar-2786). A missing map is no store host.
+pub fn store_host_read(map: &Path) -> Option<String> {
+    if !map.exists() {
+        return Some(String::new());
+    }
+    let v = serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(map).ok()?).ok()?;
+    v.is_object().then(|| {
+        v.pointer("/forges/forgejo")
+            .and_then(|h| h.as_str())
+            .unwrap_or_default()
+            .to_string()
+    })
 }
 
 /// One PR-store key with a Forgejo alias host mapped to the store's (session-outcomes.sh
 /// so_store_key): a transcript prints the host that serves html_url, so every host `hosts` lists is
 /// an alias of `store`, and a `host/owner/repo` key on one gets `store` for its host. Any other key,
-/// or no store host, comes back as given. so_canon_claims holds the same rule in jq for a
-/// transcript's claims until P190 ports it; the cases below are its bats cases.
+/// or no store host, comes back as given. fleet-sessions' session_prs maps a transcript's claims
+/// by it; so_canon_claims still holds the same rule in jq for agentctl-session-outcomes until P201
+/// ports it, and the cases below are its bats cases.
 pub fn store_key(key: &str, store: &str, hosts: &Hosts) -> String {
     let parts: Vec<&str> = key.split('/').collect();
     let aliased = parts.len() == 3
@@ -492,6 +505,34 @@ mod tests {
             store_key("alias.example/o/r", "", &hosts),
             "alias.example/o/r"
         );
+    }
+
+    #[test]
+    fn a_store_host_read_tells_a_broken_map_from_one_naming_none() {
+        struct Dir(std::path::PathBuf);
+        impl Drop for Dir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let dir = Dir(std::env::temp_dir().join(format!("store-host-{}", std::process::id())));
+        let root = &dir.0;
+        std::fs::create_dir_all(root).unwrap();
+        let map = root.join("map.json");
+        std::fs::write(&map, r#"{"forges":{"forgejo":"store.example"}}"#).unwrap();
+        assert_eq!(store_host_read(&map).as_deref(), Some("store.example"));
+        std::fs::write(&map, "{}").unwrap();
+        assert_eq!(store_host_read(&map).as_deref(), Some(""));
+        assert_eq!(
+            store_host_read(&root.join("none.json")).as_deref(),
+            Some("")
+        );
+        // NEGATIVE CONTROL: a map that is no JSON object is unreadable, though store_host reads none
+        for bad in ["{not json", "[1]"] {
+            std::fs::write(&map, bad).unwrap();
+            assert_eq!(store_host_read(&map), None, "{bad}");
+            assert_eq!(store_host(&map), "");
+        }
     }
 
     #[test]

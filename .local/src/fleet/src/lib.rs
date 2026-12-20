@@ -151,7 +151,7 @@ pub mod front {
         }
     }
 
-    /// The settings layer as settings.sh reads it, from this binary's checkout; Err says why.
+    /// The settings layer of this binary's checkout; Err says why.
     pub fn settings() -> Result<agent_core::settings::Settings, String> {
         agent_core::settings::Settings::from_env(&agent_core::settings::checkout(&local()?))
     }

@@ -162,9 +162,7 @@ commit_paths() {
 # runner_off <conf> -> succeeds when the runner is switched off: its conf's ENABLED=no, or a live
 # override of runner.<name>.ENABLED (the settings registry), as `agentctl enabled` reads it.
 runner_off() {
-  # shellcheck source=../../../lib/settings.sh
-  declare -F settings_runner_enabled >/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/../../../lib/settings.sh"
-  [ "$(settings_runner_enabled "$(basename "$1" .conf)" "$1")" = no ]
+  [ "$(agent-core settings runner-enabled "$(basename "$1" .conf)" "$1")" = no ]
 }
 
 # scheduled_runner <conf> -> the runner's name, failing for one fired by hand. fleet-liveness's
@@ -194,9 +192,9 @@ kpi_now() {
   kpi_json "$1" "$(cat "$PAR/counts")" "$(cat "$PAR/live")"
 }
 
-# kpi_lines -> the bars of KPI_THRESHOLDS as name=value lines, each under its live kpi.<name> setting (settings_kpi_lines): the one
+# kpi_lines -> the bars of KPI_THRESHOLDS as name=value lines, each under its live kpi.<name> setting (agent-core settings kpi-lines): the one
 # reading of them; nothing for an unreadable file, so a caller keeps its no-bars path
-kpi_lines() { settings_kpi_lines "$KPI_THRESHOLDS"; }
+kpi_lines() { agent-core settings kpi-lines "$KPI_THRESHOLDS"; }
 
 # kpi_limits -> the bars as one object (kpi_lines | store kv-json), {} when KPI_THRESHOLDS is unreadable: what each store op's --limits reads
 kpi_limits() { if [ -r "$KPI_THRESHOLDS" ]; then kpi_lines | bench_store kv-json; else echo '{}'; fi; }
