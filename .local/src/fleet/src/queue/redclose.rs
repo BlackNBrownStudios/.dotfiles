@@ -15,12 +15,23 @@
 //! triage reads it as a try too and it needs proves_at the same way. The list takes seconds, hence before the
 //! lock; one that cannot be read is said on stderr and lets the close through, as a watch not known here does.
 //!
-//! The helpers are twins of lib/watch-item.sh's (red_causes, red_cause_needs, item_watch, json_watch, watch_quarantine,
-//! watch_probe, watch_route_owned, watch_close_held), which agent-land and fleet-dispatch still read: change both
-//! together. json_watch and watch_close_held serve fleet-sessions' watch_wait_text (sessions/stops.rs).
+//! The helpers are the one home of the red item's watch reads: agent-land's watch gates and fleet-dispatch's reap call
+//! them as store ops (below), and fleet-sessions' watch_wait_text reads json_watch and watch_close_held
+//! (sessions/stops.rs).
 //!
 //! Exit: 0 the close may go on (notes on stderr); 6 refused (why on stderr); 1 twin copies (said on stderr); 75 the watch loop
 //! could not take its lock (re-run); 64 a bad call.
+//!
+//! The ops agent-land and fleet-dispatch call (item JSON on stdin):
+//! - `watch-gate [--pr <owner/repo#N>]`: agent-land's watch gates (lib/gates.sh watch_gate) after the merge: the watch of
+//!   each cause the item took over, each of ADOPT_WATCHES for an item adopt-prs filed, then the item's own watch (see
+//!   watch_gate). Notes on stdout, each left-to-triage line on stderr; exit 1 refused, the reason its last stdout line.
+//! - `json-watch` -> the watch of a red item for a Sentinel watch, else nothing; exit 0.
+//! - `watch-close-held [--epoch <s>]` -> exit 0 while the item's watch holds its close (watch_close_held), else 1.
+//! - `red-causes-file --file <f>` -> for a red item with no watch, merge or proves_at, `<f>` (fleet-dispatch reap's
+//!   RED_CAUSES_FILE), the cause list written there once a pass; nothing for any other item. Exit 3 when the list
+//!   could not be read (`<f>` is left empty, so the pass's closes find no cause listed).
+//! - `adopt-watches` (no stdin) -> ADOPT_WATCHES, space-separated, for fleet-dispatch's adopt_due and adopt_recheck.
 
 use super::cli::{find_item, EX_TEMPFAIL};
 use super::hold::{body, has_word, head};
@@ -33,7 +44,21 @@ use crate::json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub(crate) const OPS: [(&str, &[&str]); 1] = [("red-close-check", &["--slug", "--held"])];
+pub(crate) const OPS: [(&str, &[&str]); 6] = [
+    ("red-close-check", &["--slug", "--held"]),
+    ("watch-gate", &["--pr"]),
+    ("json-watch", &[]),
+    ("watch-close-held", &["--epoch"]),
+    ("red-causes-file", &["--file"]),
+    ("adopt-watches", &[]),
+];
+
+/// ADOPT_WATCHES: the watches whose probes list the PRs adopt-prs owns (fleet-bench prs --check stranded and --check
+/// blocked). fleet-dispatch's cmd_adopt_prs runs once for each probe of any of them while it reads TRIP (adopt_due) and
+/// rechecks each once it queues an owner (adopt_recheck), and agent-land rechecks each when it lands an item adopt-prs
+/// filed (watch_gate), so the owner or the merge clears the red that minute, not at the next probe. pr-blocked
+/// is here since ar-9893: its ownerless conflicting and red PRs had no owner. The env var of that name overrides it.
+const ADOPT_WATCHES: &str = "pr-stranded pr-blocked";
 
 /// mechanism: AQ_EX_WATCH_OPEN, the exit move and reap read as a red close refused.
 const EX_WATCH_OPEN: i32 = 6;
@@ -86,6 +111,175 @@ impl Causes {
 }
 
 pub(crate) fn run(c: &Call) -> Result<i32, String> {
+    if c.op == "red-close-check" {
+        return close_check(c);
+    }
+    let p = &Real;
+    if c.op == "adopt-watches" {
+        crate::call::emit(adopt_watches().join(" "));
+        return Ok(0);
+    }
+    let item =
+        crate::json::parse(&c.stdin_text()?).ok_or(format!("{}: stdin is no item JSON", c.op))?;
+    match c.op.as_str() {
+        "watch-gate" => {
+            let (refused, said) =
+                watch_gate(&item, c.flag("--pr").unwrap_or(""), p, &Causes::from_env());
+            for l in said {
+                match l {
+                    Said::Out(l) => crate::call::emit(l),
+                    Said::Err(l) => eprintln!("{l}"),
+                }
+            }
+            Ok(refused.map_or(0, |why| {
+                crate::call::emit(why);
+                1
+            }))
+        }
+        "json-watch" => {
+            if let Some(w) = json_watch(&item) {
+                crate::call::emit(w);
+            }
+            Ok(0)
+        }
+        "watch-close-held" => {
+            let epoch = c.flag("--epoch").unwrap_or("");
+            let held = json_watch(&item)
+                .is_some_and(|w| watch_close_held(p, &sentinel_state(), &w, epoch));
+            Ok(i32::from(!held))
+        }
+        "red-causes-file" => {
+            let f = Path::new(c.need("--file")?);
+            if json_cause_needs(&item).is_empty() {
+                return Ok(0);
+            }
+            let read = f.exists() || red_causes_file(p, &Causes::from_env(), f)?;
+            crate::call::emit(f.to_string_lossy().as_bytes());
+            Ok(if read { 0 } else { 3 })
+        }
+        op => Err(format!("store: no op {op}")),
+    }
+}
+
+/// red-causes-file's write: the cause list into `f` through `f.tmp`; false when it could not be read, `f` then empty.
+fn red_causes_file(p: &dyn Progs, causes: &Causes, f: &Path) -> Result<bool, String> {
+    let out = red_causes(p, causes);
+    let text = out
+        .as_deref()
+        .filter(|o| !o.is_empty())
+        .map(|o| format!("{o}\n"));
+    let tmp = f.with_extension("tmp");
+    std::fs::write(&tmp, text.unwrap_or_default())
+        .and_then(|()| std::fs::rename(&tmp, f))
+        .map_err(|e| format!("red-causes-file: {}: {e}", f.display()))?;
+    Ok(out.is_some())
+}
+
+/// ADOPT_WATCHES, its env var of that name else the default.
+fn adopt_watches() -> Vec<String> {
+    let env = std::env::var("ADOPT_WATCHES").unwrap_or_default();
+    let list = if env.trim().is_empty() {
+        ADOPT_WATCHES.to_string()
+    } else {
+        env
+    };
+    list.split_whitespace().map(String::from).collect()
+}
+
+/// A line watch-gate says: a note on stdout, or a left-to-triage line on stderr.
+#[derive(Debug, PartialEq)]
+enum Said {
+    Out(String),
+    Err(String),
+}
+
+/// watch_gate: a red item for a Sentinel watch cannot close ok while its watch's probe still trips. The PR merged, so
+/// with a `pr` naming its repo it resolves the watch (the loop records the merge as the fix watermark, which a windowed
+/// probe counts from) and rechecks; a bare #N rechecks only. A watch routed to `alert` or `owned:` is the ask's or the
+/// owner's job, so it never refuses on one, and its PR still resolves it; one quarantined under an owner lands with a
+/// line saying under whom (ar-5973). First, never refusing: an item that took over another red's cause (fix-red
+/// section 6 tags it cause:) resolves that red's watch with this PR too, so a watch probed daily reads the fix now
+/// (ar-9891); and an item adopt-prs filed (tag adopt) rechecks each of ADOPT_WATCHES, so the watch drops the PR it
+/// owned now (ar-9842); a recheck, since that merge is no fix of the watch. Returns the refusal, if any, and the notes.
+fn watch_gate(
+    item: &Value,
+    pr: &str,
+    p: &dyn Progs,
+    causes: &Causes,
+) -> (Option<String>, Vec<Said>) {
+    let mut said = Vec::new();
+    let own = json_watch(item).unwrap_or_default();
+    let pr = if pr.contains('/') { pr } else { "" };
+    let verb = if pr.is_empty() { "recheck" } else { "resolve" };
+    let tags = text(item, "tags");
+    let hashes: Vec<&str> = tags
+        .split_whitespace()
+        .filter_map(|t| t.strip_prefix("cause:"))
+        .filter(|h| !h.is_empty())
+        .collect();
+    // The red causes are read only for a cause: that is not just the item's own watch's one.
+    if !hashes.is_empty() && (own.is_empty() || hashes.len() > 1) {
+        match red_causes(p, causes) {
+            None => said.push(Said::Err("agent-land: the causes this item took over were not resolved (fleet-triage triage --causes could not be read)".into())),
+            Some(list) => {
+                let ere = Ere::new(WATCH_KEY_ERE);
+                for h in hashes {
+                    let tag = format!("cause:{h}");
+                    let key = list.lines().find_map(|l| {
+                        let mut f = l.split('\t');
+                        let tags = f.next().unwrap_or("");
+                        tags.split(' ').any(|t| t == tag).then(|| f.next().unwrap_or(""))
+                    });
+                    let Some(w) = key.and_then(|k| key_watch(&ere, k)).filter(|w| !w.is_empty() && *w != own) else {
+                        continue;
+                    };
+                    said.push(match probe(p, verb, &w, pr) {
+                        (0, out) => Said::Out(format!("{out} (a red this item took over)")),
+                        (_, out) => Said::Err(format!("agent-land: {out} (a red this item took over, left to triage)")),
+                    });
+                }
+            }
+        }
+    }
+    if has_word(&tags, "adopt") {
+        for w in adopt_watches().into_iter().filter(|w| *w != own) {
+            said.push(match probe(p, "recheck", &w, "") {
+                (0, out) => Said::Out(format!("{out} (this adopted PR's watch)")),
+                (_, out) => Said::Err(format!(
+                    "agent-land: {out} (this adopted PR's watch, left to triage)"
+                )),
+            });
+        }
+    }
+    if own.is_empty() {
+        return (None, said);
+    }
+    if let Some(route) = route_owned(p, &own) {
+        // Only the refusal is the owner's: the merge is still the fix watermark, so a windowed probe counts from it.
+        if !pr.is_empty() {
+            let (rc, out) = probe(p, "resolve", &own, pr);
+            if rc != 0 {
+                said.push(Said::Err(format!(
+                    "agent-land: the fix watermark for {own}: {out}"
+                )));
+            }
+        }
+        said.push(Said::Out(format!(
+            "watch {own} routes to {route}, so its close is not probed"
+        )));
+        return (None, said);
+    }
+    match probe(p, verb, &own, pr) {
+        (0, out) => {
+            said.push(Said::Out(out));
+            (None, said)
+        }
+        (_, out) => (Some(out), said),
+    }
+}
+
+/// red-close-check: both checks of the item `--slug` names, their lines on stderr.
+fn close_check(c: &Call) -> Result<i32, String> {
     let slug = c.need("--slug")?;
     let dir = Path::new(c.need("--dir")?);
     let f = match find_item(c, dir, slug, false, None)? {
@@ -142,7 +336,7 @@ fn watch_check(i: &Red, p: &dyn Progs, said: &mut Vec<String>) -> i32 {
         ));
         return 0;
     }
-    let (rc, out) = probe(p, "recheck", &w);
+    let (rc, out) = probe(p, "recheck", &w, "");
     if rc == EX_TEMPFAIL {
         said.push(format!("agent-queue: {out}"));
         return EX_TEMPFAIL;
@@ -198,18 +392,29 @@ fn item_watch(tags: &str, title: &str) -> Option<String> {
 
 /// json_watch: item_watch of a queue item's JSON: its tags, and its title or else its task's first line.
 pub(crate) fn json_watch(item: &Value) -> Option<String> {
-    let tags = if item.at("tags").truthy() {
-        item.at("tags").text()
-    } else {
-        String::new()
-    };
+    let (tags, title) = json_red(item);
+    item_watch(&tags, &title)
+}
+
+/// A queue item JSON's tags, and its title or else its task's first line: what item_watch reads.
+fn json_red(item: &Value) -> (String, String) {
+    let tags = text(item, "tags");
     let title = if item.at("title").truthy() {
         item.at("title").text()
     } else {
         let task = item.at("task").as_str().unwrap_or("");
         task.split('\n').next().unwrap_or("").to_string()
     };
-    item_watch(&tags, &title)
+    (tags, title)
+}
+
+/// A JSON item's field as text, `// ""` in jq: empty when absent, null or false.
+fn text(item: &Value, k: &str) -> String {
+    if item.at(k).truthy() {
+        item.at(k).text()
+    } else {
+        String::new()
+    }
 }
 
 /// Where Sentinel keeps each watch's `<w>.state` and `<w>.lastrun`: SENTINEL_STATE, else the watch-companion
@@ -246,6 +451,18 @@ pub(crate) fn watch_close_held(p: &dyn Progs, st: &Path, w: &str, epoch: &str) -
         }
     }
     route_owned(p, w).is_none() && quarantine(p, w).is_none()
+}
+
+/// cause_needs of a queue item's JSON: the red-cause-needs op, which fleet-dispatch's reap_red_causes reads.
+fn json_cause_needs(j: &Value) -> Vec<String> {
+    let (tags, title) = json_red(j);
+    cause_needs(&Red {
+        slug: "",
+        tags,
+        title,
+        merged: text(j, "merged"),
+        proves_at: text(j, "proves_at"),
+    })
 }
 
 /// red_cause_needs: each cause: tag of a red item with no watch, merge or proves_at; nothing for any other item.
@@ -317,16 +534,21 @@ fn quarantine(p: &dyn Progs, w: &str) -> Option<(String, String)> {
     })
 }
 
-/// watch_probe: `watch-companion-loop <verb> <w>` read as one line: 0 OK, not known here, no loop on PATH or
-/// quarantined under an owner; 75 the loop's lock was busy; 1 it still trips or the call failed.
-fn probe(p: &dyn Progs, verb: &str, w: &str) -> (i32, String) {
+/// watch_probe: `watch-companion-loop <verb> <w> [--pr <pr>]` read as one line: 0 OK, not known here, no loop on
+/// PATH or quarantined under an owner; 75 the loop's lock was busy; 1 it still trips or the call failed. A `pr`
+/// (agent-land's resolve) goes to the loop, which records its merge as the fix watermark.
+fn probe(p: &dyn Progs, verb: &str, w: &str, pr: &str) -> (i32, String) {
     if !p.on_path("watch-companion-loop") {
         return (
             0,
             format!("watch: {w} not checked (no watch-companion-loop on PATH)"),
         );
     }
-    let (rc, out) = p.run("watch-companion-loop", &[verb, w], true);
+    let mut args = vec![verb, w];
+    if !pr.is_empty() {
+        args.extend(["--pr", pr]);
+    }
+    let (rc, out) = p.run("watch-companion-loop", &args, true);
     let last = last_line(&out);
     match rc {
         0 => (0, format!("watch: {w} OK")),
@@ -547,6 +769,164 @@ mod tests {
         assert_eq!(json_watch(&item("{}")), None);
     }
 
+    #[test]
+    fn item_watch_reads_either_title_shape_and_nothing_else() {
+        let t = "check(watch): board-chain tripped";
+        assert_eq!(
+            item_watch("red watch cause:ab", t).as_deref(),
+            Some("board-chain")
+        );
+        let row = "fix(tests): flake-json-stale flipped red 2026-11-30, expected: -";
+        assert_eq!(
+            item_watch("red watch", row).as_deref(),
+            Some("flake-json-stale")
+        );
+        // NEGATIVE CONTROL: no red tag, or a title no watch red has, names nothing
+        assert_eq!(item_watch("watch", t), None);
+        assert_eq!(item_watch("red", "fix(hold): liveness-1 went red"), None);
+    }
+
+    #[test]
+    fn a_probe_with_a_pr_hands_it_to_the_loop() {
+        let p = fake(
+            &["watch-companion-loop"],
+            &[("resolve gw-errors --pr o/r#5", 0, "")],
+        );
+        assert_eq!(
+            probe(&p, "resolve", "gw-errors", "o/r#5"),
+            (0, "watch: gw-errors OK".to_string())
+        );
+        assert_eq!(
+            p.calls.borrow().as_slice(),
+            ["watch-companion-loop resolve gw-errors --pr o/r#5"]
+        );
+        let bare = fake(&["watch-companion-loop"], &[("recheck gw-errors", 0, "")]);
+        probe(&bare, "recheck", "gw-errors", "");
+        assert_eq!(
+            bare.calls.borrow().as_slice(),
+            ["watch-companion-loop recheck gw-errors"]
+        );
+    }
+
+    #[test]
+    fn json_cause_needs_reads_a_bare_red_items_causes() {
+        let item = |j: &str| crate::json::parse(j).unwrap();
+        let bare = item(r#"{"tags":"red cause:ab cause:cd","title":"runner down"}"#);
+        assert_eq!(json_cause_needs(&bare), ["ab", "cd"]);
+        let merged = item(r#"{"tags":"red cause:ab","title":"t","merged":"abc123"}"#);
+        assert!(json_cause_needs(&merged).is_empty());
+        let proven =
+            item(r#"{"tags":"red cause:ab","title":"t","proves_at":"2026-12-20T00:00:00Z"}"#);
+        assert!(json_cause_needs(&proven).is_empty());
+        let watched = item(r#"{"tags":"red cause:ab","task":"check(watch): qa tripped\nmore"}"#);
+        assert!(json_cause_needs(&watched).is_empty());
+        let not_red = item(r#"{"tags":"cause:ab","title":"t"}"#);
+        assert!(json_cause_needs(&not_red).is_empty());
+    }
+
+    fn gate(tags: &str, title: &str, pr: &str, p: &Fake) -> (Option<String>, Vec<Said>) {
+        let j = crate::json::parse(&format!(r#"{{"tags":"{tags}","title":"{title}"}}"#)).unwrap();
+        watch_gate(&j, pr, p, &no_file())
+    }
+
+    #[test]
+    fn the_watch_gate_resolves_its_own_watch_with_the_pr_and_refuses_while_it_trips() {
+        let ok = fake(
+            &["watch-companion-loop"],
+            &[("resolve gw-errors --pr o/r#42", 0, "")],
+        );
+        assert_eq!(
+            gate("red", WATCH, "o/r#42", &ok),
+            (None, vec![Said::Out("watch: gw-errors OK".into())])
+        );
+        // A bare #N names no repo: a recheck, no watermark.
+        let bare = fake(&["watch-companion-loop"], &[("recheck gw-errors", 0, "")]);
+        gate("red", WATCH, "42", &bare);
+        assert!(bare
+            .calls
+            .borrow()
+            .iter()
+            .any(|c| c == "watch-companion-loop recheck gw-errors"));
+        let trips = fake(&["watch-companion-loop"], &[("resolve", 1, "TRIP: 5xx 12")]);
+        let (why, _) = gate("red", WATCH, "o/r#42", &trips);
+        assert_eq!(
+            why.as_deref(),
+            Some("watch gw-errors did not read OK on resolve (exit 1): TRIP: 5xx 12")
+        );
+        // NEGATIVE CONTROL: an item that is no red watch item probes nothing.
+        let none = fake(&["watch-companion-loop"], &[]);
+        assert_eq!(gate("fix", WATCH, "o/r#42", &none), (None, vec![]));
+        assert!(none.calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_routed_watch_lands_and_its_pr_still_sets_the_watermark() {
+        let p = fake(
+            &["watch-companion-loop"],
+            &[
+                ("--route", 0, "watch gw-errors\towned:ar-1"),
+                ("resolve", 1, "TRIP"),
+            ],
+        );
+        let (why, said) = gate("red", WATCH, "o/r#42", &p);
+        assert_eq!(why, None);
+        assert_eq!(
+            said,
+            [
+                Said::Err("agent-land: the fix watermark for gw-errors: watch gw-errors did not read OK on resolve (exit 1): TRIP".into()),
+                Said::Out("watch gw-errors routes to owned:ar-1, so its close is not probed".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn taken_causes_and_adopt_watches_are_probed_and_never_refuse() {
+        let p = fake(
+            &["watch-companion-loop", "fleet-triage"],
+            &[
+                ("--causes", 0, "red alert cause:d7\tcheck(alert): x firing\nred watch cause:95\tcheck(watch): free-routes tripped"),
+                ("resolve free-routes --pr o/r#42", 1, "TRIP: down"),
+            ],
+        );
+        let (why, said) = gate(
+            "red alert cause:d7 cause:95",
+            "check(alert): x firing",
+            "o/r#42",
+            &p,
+        );
+        assert_eq!(why, None);
+        assert_eq!(
+            said,
+            [Said::Err("agent-land: watch free-routes did not read OK on resolve (exit 1): TRIP: down (a red this item took over, left to triage)".into())]
+        );
+        let adopt = fake(&["watch-companion-loop"], &[("recheck", 0, "")]);
+        let (_, said) = gate(
+            "adopt",
+            "chore(review): land or close stranded PR o/r#42",
+            "o/r#42",
+            &adopt,
+        );
+        assert_eq!(
+            said,
+            [
+                Said::Out("watch: pr-stranded OK (this adopted PR's watch)".into()),
+                Said::Out("watch: pr-blocked OK (this adopted PR's watch)".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_red_causes_file_is_written_once_and_empty_when_unread() {
+        let s = crate::test_util::Scratch::new("redclose-file");
+        let f = s.0.join("red-causes");
+        let p = fake(&["fleet-triage"], &[("--causes", 0, "red cause:a\tk")]);
+        assert!(red_causes_file(&p, &no_file(), &f).unwrap());
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "red cause:a\tk\n");
+        let unread = fake(&[], &[]);
+        assert!(!red_causes_file(&unread, &no_file(), &f).unwrap());
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "");
+    }
+
     /// A Sentinel state dir holding `w`'s state and, when given, its lastrun.
     fn state_dir(tag: &str, state: &str, lastrun: Option<&str>) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("redclose-{tag}-{}", std::process::id()));
@@ -578,6 +958,9 @@ mod tests {
         assert!(!watch_close_held(&held, &trip, "qa", ""));
         let ownerless = fake(&[], &[("quarantined", 0, "qa\t2026-12-30\t-\twhy")]);
         assert!(watch_close_held(&ownerless, &trip, "qa", ""));
+        // A quarantine list the loop could not read holds nothing back: the close stays held.
+        let unread = fake(&[], &[("quarantined", 1, "qa\t2026-12-30\tagent-3\twhy")]);
+        assert!(watch_close_held(&unread, &trip, "qa", ""));
         for d in [trip, error, ok] {
             std::fs::remove_dir_all(d).unwrap();
         }
