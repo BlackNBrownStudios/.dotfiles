@@ -1,7 +1,7 @@
 //! The project registry (`project-map.json`), read-only, and its one name index for Rust.
 //!
 //! Any spelling of a project (a checkout basename, a forge slug, a retired name in its
-//! tracker's `names`) maps to its key. `project_canonical` in `project-name.sh` is the shell
+//! tracker's `names`) maps to its key. `project_lookup` in `project-name.sh` is the shell
 //! lookup over the same index, and `tests/fixtures/project-names.tsv` is read by a test of each,
 //! so the two cannot diverge. The index order and lookup rule: `docs/operations/release-state.md`,
 //! "Project identity".
@@ -92,14 +92,14 @@ pub fn cached() -> Option<Arc<Registry>> {
 
 /// The project key `name` spells, through the cached registry; see `Registry::canonical`.
 pub fn canonical(name: &str) -> String {
-    cached().map_or_else(|| fallback(name), |r| r.canonical(name))
+    cached().map_or_else(|| bare_name(name), |r| r.canonical(name))
 }
 
 /// The project a directory belongs to, through the cached registry; see
 /// `Registry::project_for_path`. With no registry it is the directory's basename, leading dot
 /// stripped, as `resolve_project_name` answers then.
 pub fn project_for_path(path: &str) -> String {
-    cached().map_or_else(|| fallback(path), |r| r.project_for_path(path))
+    cached().map_or_else(|| bare_name(path), |r| r.project_for_path(path))
 }
 
 /// What git says about the checkout holding a directory, read off `.git` without running git:
@@ -152,8 +152,10 @@ impl Checkout {
 }
 
 /// What a name no registry entry knows reads as: its last path segment, one leading dot stripped,
-/// case kept (`BlackNBrownStudios/.dotfiles` -> `dotfiles`).
-fn fallback(name: &str) -> String {
+/// case kept (`BlackNBrownStudios/.dotfiles` -> `dotfiles`). project-name.sh's `_pn_core`
+/// runs the same rule on a host with no registry; tests/unit/project_relations.bats holds the two
+/// to one answer.
+pub fn bare_name(name: &str) -> String {
     let last = name.rsplit('/').find(|s| !s.is_empty()).unwrap_or("");
     last.strip_prefix('.').unwrap_or(last).to_string()
 }
@@ -336,10 +338,10 @@ impl Registry {
     }
 
     /// The key `name` spells, so an old name keeps working after a rename; a name no entry
-    /// knows keeps its last path segment, leading dot stripped (`fallback`).
+    /// knows keeps its last path segment, leading dot stripped (`bare_name`).
     pub fn canonical(&self, name: &str) -> String {
         self.lookup(name)
-            .map_or_else(|| fallback(name), str::to_string)
+            .map_or_else(|| bare_name(name), str::to_string)
     }
 
     /// True when `name` is itself a project key (a `paths` value or an object tracker other
@@ -777,13 +779,27 @@ impl Registry {
         })
     }
 
-    /// The project a directory belongs to: the Rust form of `resolve_project_name` in
-    /// `project-name.sh`, held to it case by case by `project_for_path_matches_the_shell`. A
-    /// worktree is its repo; inside a registered repo the longest repo-relative app `path` wins,
-    /// and at the worktree root a `<type>/<app>/<rest>` or `release/<app>-v<version>` branch names
-    /// the app; a reaped worktree under the worktree root is named by the `<repo>-<slug>`
-    /// convention; any other path whose checkout (or, outside a repo, whose own) basename is no
-    /// key is `_unscoped`.
+    /// The project a directory belongs to; `resolve_project_name` in `project-name.sh` wraps it
+    /// through `agent-core project for-path`, and the cases are
+    /// `project_for_path_answers_each_case`. First match wins:
+    ///
+    /// 1. An app inside a repo: a tracker whose `repo` is the checkout's key and whose
+    ///    repo-relative `path` is the longest prefix of the directory, else, at the worktree
+    ///    root only, the app a `<type>/<app>/<rest>` or `release/<app>-v<version>` branch names
+    ///    (with `-web`, `-api`, `-mobile` tried off), when that tracker has a `path`.
+    /// 2. The directory's own `paths` entry.
+    /// 3. The checkout's key (`paths`, else its basename through the name index).
+    /// 4. The basename through the name index.
+    /// 5. Under the worktree root with no checkout left: the longest registered checkout
+    ///    basename its `<repo>-<slug>` name starts with.
+    /// 6. The basename when it is a key, else the reserved `_unscoped`.
+    ///
+    /// The checkout is found through the git common dir, so every worktree of a repo collapses
+    /// to its one checkout and one repo-relative `path` serves them all; absolute `paths` would
+    /// need an entry per worktree. Step 1 runs before step 2 because a monorepo root is in
+    /// `paths`: checked first, the main checkout would answer the repo while a worktree of it
+    /// answered the app. A cwd inside the tree beats the branch, so the branch is read only at
+    /// the root, where most worktrees sit on a `fix/<app>/...` branch.
     pub fn project_for_path(&self, abs_path: &str) -> String {
         let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
         let wt_root = env("WT_ROOT")
@@ -794,11 +810,11 @@ impl Registry {
     /// `project_for_path` with the worktree root passed in, so a test gives its own.
     fn project_under(&self, abs_path: &str, wt_root: &str) -> String {
         let co = Checkout::find(Path::new(abs_path));
-        let mut base = fallback(abs_path);
+        let mut base = bare_name(abs_path);
         let mut repo_name: Option<String> = None;
         if let Some(co) = &co {
             let repo = co.repo.to_string_lossy();
-            base = fallback(&repo);
+            base = bare_name(&repo);
             repo_name = self
                 .path_key(&repo)
                 .or_else(|| self.lookup(repo.rsplit('/').next().unwrap_or("")))
@@ -859,7 +875,7 @@ impl Registry {
             .as_object()?
             .iter()
             .filter_map(|(p, v)| {
-                let b = fallback(p);
+                let b = bare_name(p);
                 let claims = !b.is_empty() && (wt == b || wt.starts_with(&format!("{b}-")));
                 let v = v.as_str()?;
                 claims.then_some((b.len(), v))
@@ -1122,7 +1138,8 @@ mod tests {
     }
 
     /// The shared relations fixture: tests/unit/project_relations.bats reads the same rows
-    /// through project-name.sh (`-` is the empty argument or answer).
+    /// through `agent-core project` and project-name.sh's wrappers of it (`-` is the empty
+    /// argument or answer).
     #[test]
     fn every_relation_row_answers_as_the_shell_does() {
         let r = Registry::from_path(Path::new(concat!(
@@ -1266,9 +1283,9 @@ mod tests {
 
     #[test]
     fn a_stranger_keeps_its_last_segment() {
-        assert_eq!(fallback("Kblack0610-lab/.dotfiles"), "dotfiles");
-        assert_eq!(fallback("Other"), "Other");
-        assert_eq!(fallback("owner/repo/"), "repo");
+        assert_eq!(bare_name("Kblack0610-lab/.dotfiles"), "dotfiles");
+        assert_eq!(bare_name("Other"), "Other");
+        assert_eq!(bare_name("owner/repo/"), "repo");
     }
 
     fn git(dir: &Path, args: &[&str]) {
@@ -1284,12 +1301,12 @@ mod tests {
         assert!(ok, "git {args:?} in {}", dir.display());
     }
 
-    /// Every case `tests/unit/project_name.bats` pins for `resolve_project_name`, built as real
-    /// git trees and answered by both the shell resolver and `project_for_path`; each must give
-    /// the expected key, so the two cannot drift. The worktree root goes to the shell as `WT_ROOT`
-    /// and to Rust as an argument, so no test mutates the process environment.
+    /// Every case `tests/unit/project_name.bats` pins for `resolve_project_name` (a wrapper of
+    /// `agent-core project for-path` since P177), built as real git trees and answered by
+    /// `project_for_path`. The worktree root goes in as an argument, so no test mutates the
+    /// process environment.
     #[test]
-    fn project_for_path_matches_the_shell() {
+    fn project_for_path_answers_each_case() {
         let root = std::env::temp_dir().join(format!("project-map-pfp-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
@@ -1367,10 +1384,6 @@ mod tests {
         });
         std::fs::write(&map, json.to_string()).unwrap();
         let reg = Registry::from_path(&map).unwrap();
-        let lib = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../../.config/shared-hooks/project-name.sh"
-        );
 
         let cases: &[(PathBuf, &str)] = &[
             (mono.clone(), "mono-canon"),
@@ -1402,30 +1415,13 @@ mod tests {
         ];
         for (path, want) in cases {
             let p = path.to_str().unwrap();
-            let out = std::process::Command::new("bash")
-                .args([
-                    "-c",
-                    r#"source "$1" && resolve_project_name "$2""#,
-                    "_",
-                    lib,
-                    p,
-                ])
-                .env("PROJECT_MAP_FILE", &map)
-                .env("HOME", &home)
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .env("WT_ROOT", &wt)
-                .env("TMPDIR", &tmp)
-                .output()
-                .expect("bash runs");
-            let shell = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            assert_eq!(shell, *want, "shell resolver on {p}");
             let got = reg.project_under(p, wt.to_str().unwrap());
             assert_eq!(got, *want, "project_for_path on {p}");
         }
         // negative control: the basename rule this replaces in agent-panel names a worktree by
         // its own directory, which is the drift (`platform-agent-9` read `platform`).
         assert_ne!(
-            fallback(repos.join("mono-wt-junk").to_str().unwrap()),
+            bare_name(repos.join("mono-wt-junk").to_str().unwrap()),
             "mono-canon"
         );
         let _ = std::fs::remove_dir_all(&root);

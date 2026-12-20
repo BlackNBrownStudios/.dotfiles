@@ -5,42 +5,18 @@
 #   . project-name.sh
 #   resolve_project_name /home/kblack0610/.dotfiles   # -> dotfiles
 #
-# Resolution order (first match wins):
-#   1. App inside a repo (see below): a `trackers` entry with `repo` + `path`.
-#   2. Exact path lookup in project-map.json `paths`.
-#   3. The containing repo's canonical name.
-#   4. basename (leading dot stripped) looked up in the name index (project_lookup).
-#   5. Under the worktree root with no checkout left: the registered repo its
-#      <repo>-<slug> name starts with.
-#   6. basename (leading dot stripped, a repo's checkout name in a repo) when it is a
-#      registered key, else the reserved `_unscoped`, in a repo or out of one. With no
-#      registry to read, the basename.
+# Where the registry answers, it answers in Rust: project_canonical, project_of_code,
+# project_codes, project_board, project_slug and resolve_project_name are wrappers over
+# `agent-core project <verb>` (the project-map crate; resolve_project_name's resolution order is
+# the doc of Registry::project_for_path). A host with no registry file (a work machine, a CI job
+# with no map) has no fleet binary either, so with no map they answer by the registry-free rules
+# in _pn_core. A registry with no agent-core build beside this lib is an error (exit 127), never a silent
+# fallback. tests/unit/project_relations.bats holds the
+# verbs, the wrappers and the no-map rules to one answer.
 #
-# The app step runs BEFORE the exact-path lookup on purpose. A monorepo root is normally
-# registered in `paths` (bnb-platform), so checking `paths` first would short-circuit and
-# make the main checkout resolve to the repo while a WORKTREE of it -- which has no `paths`
-# entry -- resolved to the app. Same branch, two different answers, silently.
-#
-# APP-IN-REPO (step 1). A repo like bnb-platform holds many independently
-# released apps (and unity-core-playground many games), and each should be its own
-# project for tickets/plans/lessons. A project declares where it lives once, in its
-# `trackers` entry: `repo` (the repo's registry key) and `path` (repo-relative).
-# Two things make that work across the ~35 worktrees of a single repo:
-#
-#   a. The repo is normalized through `git rev-parse --git-common-dir`, so every
-#      worktree (platform-agent-2, platform-baa-gate, ...) collapses to the one
-#      canonical repo. Absolute `paths` entries cannot do this — they would need
-#      one entry per worktree per app, and would silently rot as worktrees churn.
-#   b. `path` is REPO-RELATIVE, so the same entry applies in every worktree.
-#      Longest prefix wins, which is what makes apps/alpha/api resolve to `alpha`
-#      and not `api`.
-#
-# At the REPO ROOT the cwd carries no app, so the BRANCH decides: a branch named
-# `<type>/<app>/<rest>` resolves to <app>, but only if <app> is a tracker key with
-# that `repo` and a `path`: an unregistered second segment (refactor/packages/...) correctly
-# falls through to the repo. This matters because most worktrees are checked out
-# at the root on a fix/<app>/... branch, and CONTRIBUTING.md mandates that naming.
-# Repo-wide work (chore/ci-cache, docs/...) has no app segment and stays the repo.
+# Kept in bash (jq over the registry, or callers that pass jq programs): project_map_file, wt_root,
+# project_lookup, project_index_json, project_spellings, project_of_repos_json, project_field,
+# project_known and the repo, lab, release, visibility and key functions below.
 
 # project_map_file -> the ONE path to the registry.
 #
@@ -60,6 +36,37 @@ project_map_file() {
 # wt_root: where `wt` (worktree.sh) puts worktrees, which sessionizer.sh lists, wind-down.sh reaps and
 # step 5 below reads a name from. One env key, so pointing it at a fixture points every reader.
 wt_root() { printf '%s\n' "${WT_ROOT:-$HOME/.worktrees}"; }
+
+# _pn_core <verb> [arg]: `agent-core project <verb>` on this shell's registry and worktree root.
+# With no registry file there is no fleet binary to ask either, so the registry-free rules answer
+# (project_map::bare_name and slug_of in Rust): canonical and for-path give the last non-empty
+# path segment without a leading dot; slug gives the name up to 8 characters, else the initials
+# of its hyphenated parts, else its first 8 characters; of-code, codes and board give nothing.
+_pn_core() {
+  if [ ! -f "$(project_map_file)" ]; then
+    local n="${2:-}" part out=""
+    case "$1" in
+      canonical|for-path)
+        while [ "${n%/}" != "$n" ]; do n="${n%/}"; done
+        n="${n##*/}"; printf '%s\n' "${n#.}" ;;
+      slug)
+        if [ "${#n}" -le 8 ]; then printf '%s\n' "$n"
+        elif [[ "$n" == *-* ]]; then
+          for part in ${n//-/ }; do out+="${part:0:1}"; done
+          printf '%s\n' "$out"
+        else printf '%s\n' "${n:0:8}"; fi ;;
+    esac
+    return 0
+  fi
+  # the agent-core beside this lib (its checkout's .local/bin link to the release build), never PATH's,
+  # as settings.sh: a hook whose PATH lacks ~/.local/bin, a unit or a bats file still reads, and a worktree reads its own build
+  local core; core="$(readlink -f "${BASH_SOURCE[0]}")"; core="${core%/*/*/*}/.local/bin/agent-core"
+  [ -x "$core" ] || {
+    echo "project-name: $core is not built; build it: cargo build --release --manifest-path ${core%/*/*/*}/.local/src/fleet/Cargo.toml --bin agent-core" >&2
+    return 127
+  }
+  AGENT_QUEUE_PROJECT_MAP="$(project_map_file)" WT_ROOT="$(wt_root)" "$core" project "$@"
+}
 
 # PROJECT_TYPES: the closed set of types a map entry may declare; project-map add checks it, project-map-doctor checks the map against it.
 PROJECT_TYPES="game app infra"
@@ -100,12 +107,7 @@ project_lookup() {
 
 # project_canonical <name> -> the key <name> spells, else its last path segment without a leading
 # dot (`BlackNBrownStudios/.dotfiles` -> `dotfiles`). The one shell answer to "which project is this name".
-project_canonical() {
-  project_lookup "$1" && return 0
-  local n="$1"
-  while [ "${n%/}" != "$n" ]; do n="${n%/}"; done
-  n="${n##*/}"; printf '%s\n' "${n#.}"
-}
+project_canonical() { _pn_core canonical "$1"; }
 
 # project_index_json -> the name index as one {"<spelling>": "<key>"} object, for a jq program
 # that resolves many names in one pass (`--argjson idx`, then `$idx[<lowercased name>]`).
@@ -125,12 +127,7 @@ project_spellings() {
 }
 
 # project_of_code <code> -> the project whose row ids carry <code> (`ar` -> agent-runtime), or "".
-project_of_code() {
-  local map_file; map_file="$(project_map_file)"
-  [ -f "$map_file" ] && command -v jq >/dev/null 2>&1 || return 0
-  jq -r --arg c "$1" 'first(.trackers // {} | to_entries[] | select((.value | objects | .code) == $c) | .key) // empty' \
-    "$map_file" 2>/dev/null || true
-}
+project_of_code() { _pn_core of-code "$1"; }
 
 # plan_epic_project <plan file> -> the project whose row code the plan's `epic: <code>-<N>` line
 # carries (project_of_code), or "" (no line, no map, an unknown code). A plan files under that
@@ -143,12 +140,7 @@ plan_epic_project() {
 }
 
 # project_codes -> every row-id code the trackers name, `|`-joined (`ar|hc|ucp`), or "".
-project_codes() {
-  local map_file; map_file="$(project_map_file)"
-  [ -f "$map_file" ] && command -v jq >/dev/null 2>&1 || return 0
-  jq -r '[.trackers // {} | to_entries[] | .value | objects | .code // empty | select(test("^[a-z][a-z0-9]*$"))] | unique | join("|")' \
-    "$map_file" 2>/dev/null || true
-}
+project_codes() { _pn_core codes; }
 
 # resolve_project [dir] -> the canonical project for <dir> (default $PWD). The one entry point
 # for a script that wants "the project I am in"; four scripts each wrapped resolve_project_name
@@ -223,18 +215,7 @@ project_of_repos_json() {
 # project_slug <project> -> a short name for a row that has no room: `trackers.<project>.slug`
 # when the registry sets one, else the name itself up to 8 characters, else the initials of
 # its hyphenated parts (unity-core-playground -> ucp), else its first 8 characters.
-project_slug() {
-  local own name="$1" part out=""
-  own="$(project_field "$name" slug)"
-  [ -n "$own" ] && { printf '%s\n' "$own"; return 0; }
-  if [ "${#name}" -le 8 ]; then printf '%s\n' "$name"; return 0; fi
-  if [[ "$name" == *-* ]]; then
-    for part in ${name//-/ }; do out+="${part:0:1}"; done
-    printf '%s\n' "$out"
-    return 0
-  fi
-  printf '%s\n' "${name:0:8}"
-}
+project_slug() { _pn_core slug "$1"; }
 
 # session_project <session name or panel target> -> the project a worktree session is named for:
 # the tmux session name with a panel target's "<world>/" prefix and ":<window>" suffix and the
@@ -430,19 +411,7 @@ lab_row() {
 # `owner` (a repo whose work counts on a project in its checkout: dotfiles -> agent-runtime), else
 # its `board` (a repo with no sheet that files on another's: dotfiles-private -> agent-runtime), else
 # itself when it has a `lab`, else the first lab project inside it (a monorepo -> its first app with a sheet).
-project_board() {
-  local map_file; map_file="$(project_map_file)"
-  [ -f "$map_file" ] && command -v jq >/dev/null 2>&1 || return 0
-  jq -r --arg n "$1" '
-    (.trackers // {}) as $t
-    | (if ($t[$n] | type) == "object" then $t[$n] else {} end) as $own
-    | if ($own.owner // "") != "" then $own.owner
-      elif ($own.board // "") != "" then $own.board
-      elif ($own.lab // "") != "" then $n
-      else [$t | to_entries[] | select(.value | type == "object")
-            | select(.value.repo == $n and (.value.lab // "") != "") | .key][0] // empty end
-  ' "$map_file" 2>/dev/null || true
-}
+project_board() { _pn_core board "$1"; }
 
 # project_inherited <repo or project> <field> -> its own value, else the one value shared by
 # every project under it, else "". `.dotfiles` has no type of its own, but both its projects
@@ -574,109 +543,5 @@ project_known() {
   jq -e --arg n "$1" "$_PN_JQ_DEFS"' _pn_index[$n | ascii_downcase] == $n' "$map_file" >/dev/null 2>&1
 }
 
-resolve_project_name() {
-  local abs_path="$1"
-  local map_file; map_file="$(project_map_file)"
-  local base="${abs_path##*/}"
-  base="${base#.}"
-
-  if [ -f "$map_file" ] && command -v jq >/dev/null 2>&1; then
-    local hit repo_name=""
-
-    if command -v git >/dev/null 2>&1; then
-      local top common repo rel seg app branch cand
-      top=$(git -C "$abs_path" rev-parse --show-toplevel 2>/dev/null || true)
-      if [ -n "$top" ]; then
-        # Collapse any worktree to the canonical repo checkout.
-        common=$(git -C "$abs_path" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
-        repo="${common%/.git}"; repo="${repo%/}"
-        [ -n "$repo" ] || repo="$top"
-        # The checkout's name, never a worktree's or subdir's, is the one looked up.
-        base="${repo##*/}"; base="${base#.}"
-
-        repo_name=$(jq -r --arg p "$repo" '.paths[$p] // empty' "$map_file" 2>/dev/null || true)
-        [ -n "$repo_name" ] || repo_name=$(project_lookup "${repo##*/}" || true)
-
-        if [ -n "$repo_name" ]; then
-          # (a) longest repo-relative path prefix -> app
-          rel="${abs_path#"$top"}"; rel="${rel#/}"
-          seg="$rel"
-          while [ -n "$seg" ]; do
-            app=$(jq -r --arg r "$repo_name" --arg s "$seg" \
-              '[.trackers // {} | to_entries[] | select(.value | type == "object")
-                | select(.value.repo == $r and .value.path == $s) | .key][0] // empty' \
-              "$map_file" 2>/dev/null || true)
-            if [ -n "$app" ]; then echo "$app"; return 0; fi
-            case "$seg" in */*) seg="${seg%/*}" ;; *) seg="" ;; esac
-          done
-
-          # (b) ONLY at the worktree root, a <type>/<app>/<rest> branch, or a
-          #     release/<app>-v<version> one (a release script's bump branch), names the app.
-          #     Gated on an empty $rel on purpose: a cwd anywhere inside the tree is
-          #     positive evidence about which app is meant, and it must win. Consulting
-          #     the branch from apps/beta on a fix/alpha/... branch
-          #     would answer "alpha" for a directory that is plainly not it.
-          #     Validated against the repo's tracker entries that carry a `path`, so a
-          #     non-app second segment
-          #     (refactor/packages/...) falls through to the repo.
-          branch=""
-          [ -z "$rel" ] && branch=$(git -C "$abs_path" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
-          seg=""
-          case "$branch" in
-            */*/*) seg="${branch#*/}"; seg="${seg%%/*}" ;;
-            # After */*/* on purpose: a glob * spans "/", so this arm sees one-slash branches only.
-            release/*-v[0-9]*) seg="${branch#release/}"; seg="${seg%-v[0-9]*}" ;;
-          esac
-          if [ -n "$seg" ]; then
-            for cand in "$seg" "${seg%-web}" "${seg%-api}" "${seg%-mobile}"; do
-              app=$(jq -r --arg r "$repo_name" --arg a "$cand" \
-                '.trackers[$a] | objects | select(.repo == $r and (.path // "") != "") | $a' \
-                "$map_file" 2>/dev/null || true)
-              if [ -n "$app" ]; then echo "$app"; return 0; fi
-            done
-          fi
-        fi
-      fi
-    fi
-
-    # No app matched. An exact path registration wins over the bare repo name, so a
-    # sub-directory can still be pinned by absolute path when that is what is wanted.
-    hit=$(jq -r --arg p "$abs_path" '.paths[$p] // empty' "$map_file" 2>/dev/null || true)
-    if [ -n "$hit" ]; then echo "$hit"; return 0; fi
-
-    if [ -n "$repo_name" ]; then echo "$repo_name"; return 0; fi
-
-    hit=$(project_lookup "$base" || true)
-    if [ -n "$hit" ]; then echo "$hit"; return 0; fi
-
-    # A path under the worktree root that is no checkout (reaped while its session ran,
-    # or a husk an Editor wrote Logs/ into afterwards) names its repo only by the
-    # <repo>-<slug> convention `wt` keeps. The longest registered checkout basename that
-    # prefixes it wins, so unity-core-playground-agent-12 is unity-core-playground. Without
-    # this each such session filed plans and lessons under its own worktree name.
-    local wt_root wt_name; wt_root="$(wt_root)"
-    if [ -z "${top:-}" ]; then
-      case "$abs_path" in
-        "$wt_root"/?*)
-          wt_name="${abs_path#"$wt_root"/}"; wt_name="${wt_name%%/*}"
-          hit=$(jq -r --arg w "$wt_name" '
-            [.paths // {} | to_entries[]
-             | (.key | split("/") | last | ltrimstr(".")) as $b
-             | select($b != "" and ($w == $b or ($w | startswith($b + "-"))))
-             | {l: ($b | length), v: .value}]
-            | max_by(.l) | .v // empty' "$map_file" 2>/dev/null || true)
-          if [ -n "$hit" ]; then echo "$hit"; return 0; fi
-          ;;
-      esac
-    fi
-
-    # A basename is a project only when the registry knows it, in a repo or out of one.
-    # $HOME, /tmp, a session scratchpad, a `mktemp -d` a lane git-inits, or a clone nobody
-    # registered (qmk_firmware, bnb-agents) is no project, and naming it by basename minted
-    # ~/.agent keys project-map-doctor fails (kblack0610, tmp.XXXXXXXXXX, agent). They share
-    # the one reserved key; a leading `_` marks a key that is no project.
-    if ! project_known "$base"; then echo "_unscoped"; return 0; fi
-  fi
-
-  echo "$base"
-}
+# resolve_project_name <dir> -> the project <dir> belongs to (Registry::project_for_path).
+resolve_project_name() { _pn_core for-path "$1"; }
