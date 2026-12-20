@@ -1,7 +1,7 @@
 //! row-facts.sh's depth-0 bodies (P184 of the port plan): the row and verdict sigs, the games a
 //! repo holds, the sprint rows, the gate states, the idle-pool join and the focus projects. Each
-//! takes a whole pass's rows on stdin, so the bash caller makes one store call per pass, never one
-//! per row. The setters a walk calls per row (row_tier_set, kind_off_set, prio_word_set and the
+//! that reads rows takes a whole pass's on stdin, so the bash caller makes one store call per pass,
+//! never one per row. The setters a walk calls per row (row_tier_set, kind_off_set, prio_word_set and the
 //! rest) stay bash until their walk is Rust (P130): a store call there would be a spawn per row.
 
 use crate::json::{self, Value};
@@ -21,9 +21,13 @@ pub fn sigs(data: &[u8]) -> Vec<String> {
     parts.into_iter().map(sig).collect()
 }
 
-/// jq stops at the first value whose `.key` it cannot read: anything but an object or null.
-fn keyed(v: &Value) -> bool {
-    matches!(v, Value::Obj(_) | Value::Null)
+/// A JSON stream's values up to the first whose `.key` jq cannot read (anything but an object or
+/// null), where jq stopped.
+fn keyed_values(text: &str) -> impl Iterator<Item = Value> + '_ {
+    json::stream(text)
+        .map_while(Result::ok)
+        .map(|(v, _)| v)
+        .take_while(|v| matches!(v, Value::Obj(_) | Value::Null))
 }
 
 /// `game_areas`: the candidates (JSON lines) by project, each project with a repo that has an
@@ -34,10 +38,7 @@ fn keyed(v: &Value) -> bool {
 /// playground gameplay rows.
 pub fn game_areas(cands: &str) -> Value {
     let mut pairs: Vec<(String, String)> = Vec::new();
-    for c in json::values(cands) {
-        if !keyed(&c) {
-            break;
-        }
+    for c in keyed_values(cands) {
         let repo = c.at("repo");
         if !repo.truthy() || repo.as_str() == Some("") {
             continue;
@@ -69,7 +70,7 @@ fn games_in(dir: &Path) -> Vec<String> {
         .flatten()
         .filter(|e| e.path().is_dir())
         .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .filter(|n| n.bytes().all(|b| b.is_ascii_alphanumeric()))
         .map(|n| n.to_ascii_lowercase())
         .collect();
     // the shell's glob sorted by the locale, case folded first: the lowercased names in order
@@ -83,23 +84,20 @@ fn games_in(dir: &Path) -> Vec<String> {
 pub fn sprint_rows(board: &str) -> Vec<String> {
     let mut rows: Vec<(String, String, u8)> = Vec::new();
     let mut projects: Vec<String> = Vec::new();
-    let mut hold = |p: String, i: String, st: &str| {
+    // rank 1 for a task, 2 for an uncommitted entry: a row keeps its lowest
+    let mut hold = |p: String, i: String, rank: u8, lists_project: bool| {
         if p.is_empty() {
             return;
         }
         match rows.iter_mut().find(|(rp, ri, _)| *rp == p && *ri == i) {
-            Some(r) if st != "uncommitted" => r.2 = 1,
-            Some(_) => {}
-            None => rows.push((p.clone(), i, if st == "uncommitted" { 2 } else { 1 })),
+            Some(r) => r.2 = r.2.min(rank),
+            None => rows.push((p.clone(), i, rank)),
         }
-        if st != "doing" && !projects.contains(&p) {
+        if lists_project && !projects.contains(&p) {
             projects.push(p);
         }
     };
-    for b in json::values(board) {
-        if !keyed(&b) {
-            break;
-        }
+    for b in keyed_values(board) {
         for s in b.at("sprints").items() {
             if matches!(s.at("queued"), Value::Bool(true)) {
                 continue;
@@ -108,11 +106,11 @@ pub fn sprint_rows(board: &str) -> Vec<String> {
             for t in s.at("tasks").items() {
                 let st = t.at("state").as_str().unwrap_or("");
                 if (st == "open" || st == "doing") && !matches!(t.at("id"), Value::Null) {
-                    hold(p.clone(), t.at("id").text(), st);
+                    hold(p.clone(), t.at("id").text(), 1, st != "doing");
                 }
             }
             for u in s.at("uncommitted").items() {
-                hold(p.clone(), u.text(), "uncommitted");
+                hold(p.clone(), u.text(), 2, true);
             }
         }
     }
@@ -129,10 +127,7 @@ pub fn sprint_rows(board: &str) -> Vec<String> {
 /// separator, not a tab: a tab is IFS whitespace, and read folds an empty why into the next field.
 pub fn gate_lines(text: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for g in json::values(text) {
-        if !keyed(&g) {
-            break;
-        }
+    for g in keyed_values(text) {
         let (tag, state) = (g.at("tag").text(), g.at("state").text());
         if tag.is_empty() || state == "none" {
             continue;

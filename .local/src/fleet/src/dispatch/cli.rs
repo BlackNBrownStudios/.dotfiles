@@ -147,10 +147,10 @@ const OPS: &[(&str, &[&str], usize, Op)] = &[
         Ok(0)
     }),
     ("sig", &[], 0, |c| {
-        emit(rowfacts::sig(&stdin_bytes(c)?));
+        emit(rowfacts::sig(&c.stdin_bytes()?));
         Ok(0)
     }),
-    ("sigs", &[], 0, |c| lines(rowfacts::sigs(&stdin_bytes(c)?))),
+    ("sigs", &[], 0, |c| lines(rowfacts::sigs(&c.stdin_bytes()?))),
     ("game-areas", &[], 0, |c| {
         emit(rowfacts::game_areas(&c.stdin_text()?).to_json());
         Ok(0)
@@ -163,6 +163,7 @@ const OPS: &[(&str, &[&str], usize, Op)] = &[
     }),
     ("idle-pool-cfg", &[], 1, idle_pool_cfg),
     ("pool-idle", &["--idle"], 0, |c| {
+        // lenient, as `jq 2>/dev/null` read it: a bad workflows answer joins as no runs, not an error
         let wf = json::values(&c.stdin_text()?).into_iter().next();
         lines(rowfacts::pool_idle(
             &json_of(c, "--idle")?,
@@ -174,20 +175,16 @@ const OPS: &[(&str, &[&str], usize, Op)] = &[
     }),
 ];
 
-/// All of stdin as bytes: a sig hashes them as the shell's hasher did, never a lossy text.
-fn stdin_bytes(c: &Call) -> Result<Vec<u8>, String> {
-    let mut b = Vec::new();
-    std::io::Read::read_to_end(&mut std::io::stdin(), &mut b)
-        .map_err(|e| format!("{}: stdin: {e}", c.op))?;
-    Ok(b)
-}
-
 /// The knob's two lines, or exit 1 when the classes file is missing or sets no knob, as `jq -e` failed.
 fn idle_pool_cfg(c: &Call) -> Result<i32, String> {
     let f = c.word(0, "a classes file")?;
-    let text = std::fs::read(f).map(|b| String::from_utf8_lossy(&b).into_owned());
     Ok(
-        match text.ok().as_deref().and_then(rowfacts::idle_pool_cfg) {
+        match c
+            .read_file("classes", f)
+            .ok()
+            .as_deref()
+            .and_then(rowfacts::idle_pool_cfg)
+        {
             Some((pools, below)) => {
                 emit(format!("{pools}\n{below}"));
                 0

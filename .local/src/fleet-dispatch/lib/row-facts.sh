@@ -148,7 +148,7 @@ nobody_why_set() {
 nobody_why() { nobody_why_set "$@"; echo "$NOBODY"; }
 
 # sigs_load <string>... -- their sigs into SIG_OF with one `store sigs` call; a string with a newline is
-# left to sig_set. A hasher that fails or answers short loads nothing, and sig_set then hashes string by string.
+# left to sig_set. A call that fails or answers short loads nothing, and sig_set then hashes string by string.
 sigs_load() {
   local -a ss=() hs=()
   local s i
