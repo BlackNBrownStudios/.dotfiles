@@ -32,8 +32,8 @@ pub fn fleet_state() -> PathBuf {
     agent_core::vocab::fleet_state_file()
 }
 
-/// Every worker's agent-panel rows, as the minute record publishes them (`fleet-hosts.sh`
-/// `fleet_panel_file`), beside the fleet state.
+/// Every worker's agent-panel rows, as the minute record publishes them (the fleet crate's
+/// `hosts::panel_file`), beside the fleet state.
 pub fn worker_panel() -> PathBuf {
     fleet_state().with_file_name("worker-panel.json")
 }
