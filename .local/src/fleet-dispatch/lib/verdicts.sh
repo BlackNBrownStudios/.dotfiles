@@ -514,7 +514,7 @@ cmd_suggest() {
   cands=$(SUGGEST=1 VERDICTS=/dev/null cmd_candidates)
   [ -n "$cands" ] || { [ "${1:-}" = --json ] || echo "suggest: no open agent row"; return 0; }
   # bounded: project area names, one per project; one line per dispatch policy rule
-  jq -sc --slurpfile triage_queued <(triage_queued_json "$cands") --arg sig "$(policy_sig)" --argjson games "$(game_areas <<<"$cands")" --argjson prules "$(policy_rules)" --slurpfile v <(latest_verdicts) "$RANK_JQ$ROW_JQ"'
+  jq -sc --slurpfile triage_queued <(triage_queued_json "$cands") --arg sig "$(policy_sig)" --argjson games "$(dispatch_store game-areas <<<"$cands")" --argjson prules "$(policy_rules)" --slurpfile v <(latest_verdicts) "$RANK_JQ$ROW_JQ"'
     ($v | map({key: ([.project, .owner, .key] | tostring), value: .}) | from_entries) as $by
     | map(. as $c | $by[[.project, .owner, .key] | tostring] as $d
       | . + {auto: (.worker != ""), area: row_area($d; $games), stale: ($d != null and $d.verdict != "failed" and $d.policy != $sig),

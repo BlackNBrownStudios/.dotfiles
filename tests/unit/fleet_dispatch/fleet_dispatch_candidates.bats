@@ -44,22 +44,24 @@ load 'main'
   board_row game agent gm-1 '[]' '["the jump clips on ledges", "repro: level 2"]'
   board_row game agent gm-3 '[]' "[\"$u: a \\\"quoted\\\" word\"]"
   verdict game agent gm-2 skip
-  # The batch hash is the one sig gives, string by string.
+  # The batch hash is sha256sum's 12-digit prefix, string by string.
   for s in 'fix(game): one' "$u \$HOME [x] * @" '["a", "b\\nc"]'; do
     SIG_OF=(); sigs_load "$s"; sig_set "$s"
-    assert_equal "$SIG" "$(printf '%s' "$s" | sig)"
+    assert_equal "$SIG" "$(printf '%s' "$s" | sha256sum | cut -c1-12)"
   done
   # The baseline, every sig made by a fork: then each row's sig must match it.
   SIG_OF=()
   local want; want=$(cmd_candidates | jq -c '[.key, .line, .dsig]')
-  stub sha256sum "echo x >> $(printf %q "$SANDBOX/sha.calls"); exec $(command -v sha256sum) \"\$@\""
+  eval "real_$(declare -f dispatch_store)"
+  dispatch_store() { echo "$1" >> "$SANDBOX/store.calls"; real_dispatch_store "$@"; }
   SIG_OF=()
   run cmd_candidates
   assert_success
   assert_equal "$(jq -c '[.key, .line, .dsig]' <<<"$output")" "$want"
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gm-1,gm-3'
-  # One hash, the policy's (judged_keys), however many rows.
-  assert_equal "$(wc -l < "$SANDBOX/sha.calls")" 1
+  # One single hash, the policy's (judged_keys), however many rows: the rows' come in `store sigs` batches.
+  assert_equal "$(grep -cx sig "$SANDBOX/store.calls")" 1
+  grep -qx sigs "$SANDBOX/store.calls"
   # held: a verdict's exact line and dsig, its line with any details, or a failure's "*" for both.
   held_load "$(printf '%s\n' $'p\tagent\tk1\tL\tD' $'p\tagent\tk2\tL\t*' $'p\tagent\tk3\t*\t*')"
   held p agent k1 L D
