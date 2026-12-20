@@ -149,7 +149,7 @@
 #   requeue <slug> --hold <resource> [--class c]   a started item back to queued, held on that agent-hold
 #       resource (hold:<res>): dispatch starts it once that frees
 #   handoff <slug> --note <file> [--dir <checkout>]   a running item to a fresh session with its work pushed: salvage: (or its pr:),
-#       handoff: <note>, back to queued with end_reason: handoff (unrated), AGENT_HANDOFF_MAX (2) per item; see fleet src/queue/moveverbs.rs
+#       handoff: <note>, back to queued with end_reason: handoff (unrated), AGENT_HANDOFF_MAX (2) per item; see fleet src/queue/handverbs.rs
 #   start <slug>   start a queued item's session now, through add's start guards (a low one, a desk wait or the dispatch hold keep it queued)
 #   ask-holds [<id>]   `<slug or row id><TAB><ask id><TAB><releasing options>` per active item, and per open board row gated
 #       #ask/<id>, held on an ask (that ask only, given one)

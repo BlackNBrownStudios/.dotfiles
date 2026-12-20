@@ -72,7 +72,7 @@ class_cfg() {
 # `plan-phases <plan>`: plan_phase_list, the checklist's one reader, for the phases-resolve op (src/queue/phaseresolve.rs).
 # `class-cfg [--mix]`: class_cfg, the class mix config (empty when the mix is off or its settings cannot be read), for the
 # native list, next and place (src/queue/lists.rs) and, with --mix, mix (src/queue/tallies.rs). For the native move,
-# requeue and handoff (src/queue/moveverbs.rs): `cancel-guard <file> [<ask>]`, cancel_guard on an item the caller holds the
+# requeue and handoff (src/queue/moveverbs.rs, handverbs.rs): `cancel-guard <file> [<ask>]`, cancel_guard on an item the caller holds the
 # queue lock for (refused as it dies), and `handoff-head <dir>`, handoff_head.
 cmd_glue() {
   # gate: none
@@ -107,7 +107,7 @@ cmd_glue() {
 
 # handoff_head <dir> -> the head a handoff carries, `<branch>@<sha>`, or nothing when the trunk already holds it. The work
 # must be on origin first: a checkout with uncommitted changes, or a head with work the trunk lacks that origin does not
-# have, is refused, so nothing is lost with the old window (agent-queue handoff, src/queue/moveverbs.rs).
+# have, is refused, so nothing is lost with the old window (agent-queue handoff, src/queue/handverbs.rs).
 handoff_head() {
   local dir="$1" br sha trunk remote MERGE_PROOF_REMOTE=origin
   git -C "$dir" rev-parse --git-dir >/dev/null 2>&1 || die "$dir is not a git checkout: pass --dir <the item's worktree>"

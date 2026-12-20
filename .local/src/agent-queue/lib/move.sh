@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-queue lib/move.sh: reopen and start, and the outcome stamp of a close (outcome_store, also for backfill-outcome). move, claim, requeue and handoff are native: fleet src/queue/moveverbs.rs.
+# agent-queue lib/move.sh: reopen and start, and the outcome stamp of a close (outcome_store, also for backfill-outcome). move, claim, requeue and handoff are native: fleet src/queue/moveverbs.rs and handverbs.rs.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # reopen <slug> [--why <text>] -- put back an item a false close finished,
