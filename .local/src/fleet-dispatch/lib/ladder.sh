@@ -70,8 +70,14 @@ ladder_counts() {
 # on a provider refusal (end_reason provider) and its window has not reset (provider_hold_scan). It holds
 # route and the ladder floors only; a hand `start --harness` ignores it, like every room check. The
 # 11-19 canary lane sent 8 runs into one spent 5h budget, each dying at its first message. The ledger
-# read is the store op's (fleet/src/dispatch/ladder.rs).
-provider_hold_why() { dispatch_store provider-hold --ends "$PROVIDER_ENDS" -- "${1:-}"; }
+# read is the store op's (fleet/src/dispatch/ladder.rs); only its rc 1 is "no hold", so an op that
+# fails (a build without it answers 64) holds the source instead of sending runs into a refusal.
+provider_hold_why() {
+  local rc=0
+  dispatch_store provider-hold --ends "$PROVIDER_ENDS" -- "${1:-}" || rc=$?
+  [ "$rc" != 1 ] || return 1
+  [ "$rc" = 0 ] || echo "the provider-hold check of ${1:-} failed (exit $rc), so it takes no start"
+}
 
 # cmd_provider_holds -> a JSON object, source name -> provider_hold_why, for each source a harness names
 # whose hold stands ({} when none), as of the last pass's provider_hold_scan (a refusal since then shows at
