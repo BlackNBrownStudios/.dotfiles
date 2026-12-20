@@ -392,6 +392,27 @@ test("Flow search keeps focus, text and selection across queue, candidates and f
   }
 });
 
+test("a whole Flow redraw keeps the table panel's scroll, so the 60 s poll never sends the reader to row 1", () => {
+  load();
+  draw();
+  // On a desk the rows scroll in their own panel (app.css .tbl-body > .panel.kb-scroll), and each
+  // html write makes a new one at the top, as the browser does.
+  const list = parts["q-list"], qsa = list.querySelectorAll, desc = Object.getOwnPropertyDescriptor(list, "innerHTML");
+  const fresh = () => ({ id: "qt-body", firstElementChild: { scrollTop: 0, classList: { contains: (c) => c === "kb-scroll" } } });
+  let body = fresh();
+  Object.defineProperty(list, "innerHTML", { configurable: true, get: () => desc.value, set: (h) => { desc.value = h; body = fresh(); } });
+  list.querySelectorAll = (sel) => (sel === ".tbl-body" ? [body] : []);
+  try {
+    body.firstElementChild.scrollTop = 900;
+    load(answer([...items, item("q3")]));
+    assert.match(draw(), /title q3/, "the redraw drew the new rows");
+    assert.equal(body.firstElementChild.scrollTop, 900, "the new panel is where the reader left the old one");
+  } finally {
+    Object.defineProperty(list, "innerHTML", desc);
+    list.querySelectorAll = qsa;
+  }
+});
+
 test("the page is one table, the picked state's, under its panel: no section per state, no head count, no done line", () => {
   load();
   const h = draw();

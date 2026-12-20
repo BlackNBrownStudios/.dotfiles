@@ -54,9 +54,9 @@ const qst = tblTab({
   body: qBody,
   draw: (html) => {
     // Focus in the Candidates' bar: their table repaints around it. Otherwise a redraw keeps a
-    // reply half typed into an answer card.
+    // reply half typed into an answer card, and paint keeps each table panel's scroll.
     if (qcd.repaint()) return;
-    abKeep(() => keepTyping("#flow .kb-card", () => { $("q-list").innerHTML = html; }));
+    abKeep(() => keepTyping("#flow .kb-card", () => paint($("q-list"), html, qst.open)));
   },
 });
 
