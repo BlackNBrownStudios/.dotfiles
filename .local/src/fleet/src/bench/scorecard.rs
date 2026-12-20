@@ -490,7 +490,7 @@ fn run_hours(runs: &[&Run]) -> f64 {
     runs.iter().map(|r| r.s).sum::<f64>() / 3600.0
 }
 
-/// bottleneck_data's inputs: the scope, the pool and low-water maps (null when unreadable), each
+/// bottleneck_data's inputs: the scope, the pool map (null when unreadable), each
 /// pool's finished-job count and its workflow with the most wait hours, {what, h} (null when
 /// unreadable), the window's session rows and the run ledger's lines.
 struct Bottleneck<'a> {
@@ -498,7 +498,6 @@ struct Bottleneck<'a> {
     pool: &'a Value,
     jobs: &'a Value,
     top: &'a Value,
-    low: &'a Value,
     w: Vec<&'a Value>,
     runs: Vec<Run>,
 }
@@ -566,27 +565,6 @@ impl Bottleneck<'_> {
                         r
                     }),
             ),
-            _ => {}
-        }
-        let what = "Queue under low water";
-        match self.low {
-            Value::Null => rows.push(Self::row(
-                "low-water",
-                what,
-                Value::Null,
-                "hours",
-                "prometheus unreadable or no dispatch series",
-            )),
-            Value::Obj(kv) => {
-                let top = (kv.iter().map(|(_, v)| v))
-                    .max_by(|a, b| json::cmp(a, b))
-                    .filter(|v| v.truthy());
-                let top = top.cloned().unwrap_or(Value::Num(0.0));
-                if json::cmp(&top, &Value::Num(0.1)).is_ge() {
-                    let detail = "runnable under DISPATCH_LOW_WATER, sampled every 10 minutes";
-                    rows.push(Self::row("low-water", what, top, "hours", detail));
-                }
-            }
             _ => {}
         }
         rows
@@ -980,14 +958,13 @@ fn bottleneck_op(c: &Call) -> Result<String, Fail> {
             flags_only(
                 c,
                 &[
-                    "--scope", "--stats", "--runs", "--pool", "--jobs", "--top", "--low",
+                    "--scope", "--stats", "--runs", "--pool", "--jobs", "--top",
                 ],
             )?;
-            let (pool, jobs, top, low, w) = (
+            let (pool, jobs, top, w) = (
                 first_at(c, "--pool")?,
                 first_at(c, "--jobs")?,
                 first_at(c, "--top")?,
-                first_at(c, "--low")?,
                 rows(c, "--stats")?,
             );
             let b = Bottleneck {
@@ -995,7 +972,6 @@ fn bottleneck_op(c: &Call) -> Result<String, Fail> {
                 pool: &pool,
                 jobs: &jobs,
                 top: &top,
-                low: &low,
                 w: w.iter().collect(),
                 runs: run_rows(&raw(c, "--runs")?),
             };
@@ -1223,25 +1199,17 @@ mod tests {
         assert!(wakes(&v(r#"{"all":null}"#), &v("4"), "6h").is_err());
     }
 
-    fn bottleneck(scope: &str, pool: &str, low: &str, runs: &str) -> Value {
-        bottleneck_with(scope, pool, "null", "null", low, runs)
+    fn bottleneck(scope: &str, pool: &str, runs: &str) -> Value {
+        bottleneck_with(scope, pool, "null", "null", runs)
     }
 
-    fn bottleneck_with(
-        scope: &str,
-        pool: &str,
-        jobs: &str,
-        top: &str,
-        low: &str,
-        runs: &str,
-    ) -> Value {
-        let (pool, jobs, top, low, w) = (v(pool), v(jobs), v(top), v(low), vs(W));
+    fn bottleneck_with(scope: &str, pool: &str, jobs: &str, top: &str, runs: &str) -> Value {
+        let (pool, jobs, top, w) = (v(pool), v(jobs), v(top), vs(W));
         let b = Bottleneck {
             scope,
             pool: &pool,
             jobs: &jobs,
             top: &top,
-            low: &low,
             w: w.iter().collect(),
             runs: run_rows(runs),
         };
@@ -1253,19 +1221,19 @@ mod tests {
 
     #[test]
     fn bottleneck_rows_and_tables() {
-        let d = bottleneck("all", r#"{"a":0.05,"b":1.5}"#, r#"{"x":0.2,"y":3}"#, RUNS);
+        let d = bottleneck("all", r#"{"a":0.05,"b":1.5}"#, RUNS);
         let keys: Vec<String> = d
             .at("rows")
             .items()
             .iter()
             .map(|r| r.at("key").text())
             .collect();
-        assert_eq!(keys, ["pool:b", "low-water", "runs", "waiting", "stalled"]);
+        assert_eq!(keys, ["pool:b", "runs", "waiting", "stalled"]);
         let table = bottleneck_table(&d);
-        assert!(table.starts_with("| Bottleneck | Hours | Unit | Detail |\n|---|---|---|---|\n| Local runs not passed | 3.5 | editor-hours | of 4.5h on all local runs |\n| Queue under low water | 3 |"));
+        assert!(table.starts_with("| Bottleneck | Hours | Unit | Detail |\n|---|---|---|---|\n| Local runs not passed | 3.5 | editor-hours | of 4.5h on all local runs |\n"));
         assert!(table.ends_with("| br1 | 1 | 2 |\n| br2 | 1 | 1.5 |\n"));
-        assert_eq!(d.at("rows").items()[4].at("detail").text(), "s:2 1.3h");
-        let d = bottleneck("all", "null", "null", "");
+        assert_eq!(d.at("rows").items()[3].at("detail").text(), "s:2 1.3h");
+        let d = bottleneck("all", "null", "");
         assert!(bottleneck_table(&d)
             .contains("| Pool queues | ? | job-hours | prometheus unreadable |"));
     }
@@ -1316,7 +1284,6 @@ mod tests {
             r#"{"a":2,"b":4}"#,
             r#"{"a":6,"b":48}"#,
             r#"{"b":{"what":".dotfiles shell tests","h":3.2}}"#,
-            "null",
             "",
         );
         assert_eq!(
@@ -1333,20 +1300,20 @@ mod tests {
             "at the bound is inside it"
         );
         // Volume alone does not trip: 7,000 jobs waiting 78s each is 151.7 job-hours and a 1.3m mean.
-        let d = bottleneck_with("pools", r#"{"p":151.7}"#, r#"{"p":7000}"#, "{}", "null", "");
+        let d = bottleneck_with("pools", r#"{"p":151.7}"#, r#"{"p":7000}"#, "{}", "");
         assert_eq!(bottleneck_pools(&d, &v("2"), "24").unwrap(), "");
         // An empty finished-job list is no rows, so no wait and no error (ar-9658).
-        let d = bottleneck("pools", "{}", "null", "");
+        let d = bottleneck("pools", "{}", "");
         assert_eq!(bottleneck_pools(&d, &v("1"), "24").unwrap(), "");
         // Hours with no job count (the count query failed, or 0) have no mean: unreadable, not clear.
-        let d = bottleneck_with("pools", r#"{"a":2}"#, r#"{"a":0}"#, "{}", "null", "");
+        let d = bottleneck_with("pools", r#"{"a":2}"#, r#"{"a":0}"#, "{}", "");
         assert!(bottleneck_pools(&d, &v("2"), "24").is_err(), "a count of 0");
-        let d = bottleneck("pools", r#"{"a":2}"#, "null", "");
+        let d = bottleneck("pools", r#"{"a":2}"#, "");
         assert!(
             bottleneck_pools(&d, &v("2"), "24").is_err(),
             "no count read"
         );
-        let d = bottleneck("pools", "null", "null", "");
+        let d = bottleneck("pools", "null", "");
         assert!(
             bottleneck_pools(&d, &v("1"), "24").is_err(),
             "no pool series"

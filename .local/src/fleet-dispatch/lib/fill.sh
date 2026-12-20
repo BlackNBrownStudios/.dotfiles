@@ -53,7 +53,7 @@ picks_ranked() {
 
 # fill_held_record -- after a real pass, under its lock: FILL_HELD_REC counts the passes in a row whose fill held on
 # a board behind origin (stores_fresh board said no), with the first one's time and this pass's; a pass whose board was fresh
-# writes 0, and one that read no board (a promote hold, the queue at the low water) leaves the record as it is. A run
+# writes 0, and one that read no board (a promote hold) leaves the record as it is. A run
 # whose last pass is over DISPATCH_STARVED_MIN old starts again at the next held one: the passes stopped or read no
 # board between, or the lease was on another host. starved reads it (fill_held_streak).
 # 2026-12-08: 33 passes in a row held their fill from 04:54 while starts went on, so nothing paged and the queue drained to 5.
@@ -77,9 +77,6 @@ fill_held_record() {
 # judge may `dispatch` it at any tier: picks takes a tier 1 or 2 dispatch, t3_ready a tier 3 one.
 # A gated row (cmd_candidates) is never judged: its gates cleared, so it is committed work.
 unjudged_rows() { { t3_rows "$(judged_keys)" judging; cmd_candidates; } | jq -sc 'map(select(.gated | not)) | unique_by([.project, .owner, .key])[]'; }
-
-# fill_now <room> -- `fill` by hand: up to <room> day picks (fill_day).
-fill_now() { fill_day "$1"; }
 
 # judge_once -- judge the open rows no verdict covers, once a pass, however many fills ask. A dry
 # run never judges: it names what the cache says, and verdicts.jsonl stays as it was. A budget stop
@@ -110,12 +107,12 @@ day_ranked() {
   { printf '%s\n' "$day"; jq -sc . <<<"$t3"; } | jq -sc "$RANK_JQ"'add | rank' && return "$rc"
 }
 
-# day_picks <room> -> the rows a session may take: day_ranked over every open row, judged ones included (a row
-# judged on an earlier pass can be picked now), one row an area, up to <room>. Both its reads take the held areas
+# day_picks -> the rows a session may take: day_ranked over every open row, judged ones included (a row
+# judged on an earlier pass can be picked now), one row an area. Both its reads take the held areas
 # from one queue read (ACTIVE_SNAP, active_items): picking moves no item. A failed read drops only its own rows.
 day_picks() {
   local ACTIVE_SNAP; ACTIVE_SNAP=$(active_items) || unset ACTIVE_SNAP
-  day_ranked "$(all_open)" | jq -c --slurpfile room <(printf '%s\n' "$1") "$RANK_JQ"'unique_by([.project, area_key]) | rank | .[:$room[0]] | .[]'
+  day_ranked "$(all_open)" | jq -c "$RANK_JQ"'unique_by([.project, area_key]) | rank | .[]'
 }
 
 # row_task <candidate row> -> the task promote gives its item: the row's own words, its checkbox and its leading
@@ -128,38 +125,32 @@ row_task() {
   printf '%s\n' "$t"
 }
 
-# top_up_fill -- after every pass, top the queue up to the low water from the board, whatever
-# held the pass's starts: the dispatch hold, a closed gate or a full pace target stops starts only. Only
-# the promote hold and a board behind origin (fill_day) stop it (the human, 2026-12-01: nothing stops
-# board -> queue; 2026-12-06 removed the queue cap that was the one other stop). The run verb calls it after the pass, under its lock, just before the judge (main).
-# rc 2 when the queue cannot be read, so fill_wake does not call it the judge's failure.
-top_up_fill() {
-  local want
+# promote_ready -- after every pass, promote every row the board offers (fill_day), whatever held the
+# pass's starts: the dispatch hold, a closed gate or a full pace target stops starts only, never board -> queue.
+# Only the promote hold and a board behind origin (fill_day) stop it (the human, 2026-12-01: nothing stops
+# board -> queue): promote never reads how deep the queue is.
+# The run verb calls it after the pass, under its lock, just before the judge (main).
+promote_ready() {
   # The pass's own fill already took every row the board offered, and the judge ran once a pass: a second
   # walk this pass would find the same rows (a sibling picks left out for a promoted row's area waits for the next pass), about 20s for none (ar-7459).
-  if [ -n "${FILL_DRAINED:-}" ]; then say "top-up: this pass's fill took every row the board offers, so the board is not walked again"; return 0; fi
-  local depth; pass_queue && depth=$(queue_depth) || { say "top-up: the queue's runnable items could not be read, so no row is promoted"; return 2; }
-  want=$(( DISPATCH_LOW_WATER - depth ))
-  [ "$want" -gt 0 ] || return 0
-  say "top-up: the queue is under the low water $DISPATCH_LOW_WATER, so $want row(s) may be promoted whatever holds starts"
-  fill_day "$want"
+  if [ -n "${FILL_DRAINED:-}" ]; then say "promote: this pass's fill took every row the board offers, so the board is not walked again"; return 0; fi
+  fill_day
 }
 
-# backfill_fill <room> <floors> <gate> -- after the pass's own fill: when it found no row that qualifies (FILLED 0)
+# backfill_fill <floors> <gate> -- after the pass's own fill: when it found no row that qualifies (FILLED 0)
 # with no floor, no gate and no promote hold, open the backfill projects (#dispatch/backfill, BACKFILL_OPEN: off_project
 # lets them through, for this one fill only) and fill once more, so their rows go only once no other board has one.
-# Rows a gate holds (load, pace: <gate>) never open it, and a real pass at a gate never gets here. A fill asked for no
-# row (<room> 0) took none whatever the boards hold, so it opens nothing either. While the fill took rows, or the judge
-# stopped on its budget with rows of other boards unread, it says the backfill projects wait. The judge runs again,
-# so their unjudged rows are judged.
+# Rows a gate holds (load, pace: <gate>) never open it, and a real pass at a gate never gets here. While the fill
+# took rows, or the judge stopped on its budget with rows of other boards unread, it says the backfill projects wait.
+# The judge runs again, so their unjudged rows are judged.
 backfill_fill() {
-  [ -n "${DISPATCH_BACKFILL_PROJECTS:-}" ] && [ -z "${BACKFILL_OPEN:-}" ] && [ -z "$2$3$FILL_HELD" ] && [ "$1" -gt 0 ] || return 0
+  [ -n "${DISPATCH_BACKFILL_PROJECTS:-}" ] && [ -z "${BACKFILL_OPEN:-}" ] && [ -z "$1$2$FILL_HELD" ] || return 0
   if [ "$FILLED" -gt 0 ]; then say "backfill: $DISPATCH_BACKFILL_PROJECTS wait, since other boards have rows that qualify"; return 0; fi
   if [ "${JUDGE_RC:-}" = "$EX_BUDGET" ]; then say "backfill: $DISPATCH_BACKFILL_PROJECTS wait, since the judge stopped on its budget before every other board's rows were judged"; return 0; fi
   say "backfill: no other board has a row that qualifies, so the backfill projects ($DISPATCH_BACKFILL_PROJECTS) are read"
   local BACKFILL_OPEN=1
   unset JUDGE_RC
-  fill_day "$1" "" committed
+  fill_day
 }
 
 # fill_promote_held -> rc 0 and why on stdout while the promote stage's hold (stage_held promote) stops a fill:
@@ -170,40 +161,24 @@ fill_promote_held() {
   echo "promote is held, so no row is promoted (${held#held: })"
 }
 
-# fill_day <room> [floors] [committed] -- promote up to <room> day_picks into the queue, `from: board:`;
-# with `committed` (a run pass's fill) every committed (`gated`) pick goes too, ahead of the
-# <room> others, since its gates clearing is its start. A cleanup
-# row's item is tagged `cleanup` (the floor counts them), and every item `tier<N>` (item_tier). With
-# `cleanup`, `requested`, `gated`, `sprint`, `ask` or `project:<name>` (the floors: over the low water, and sprint_top_up's and ask_top_up's on every
-# pass) every scan under it, the judge's included when this pass has not judged yet, reads only those rows
-# (floor_row). FILL_DRAINED is
-# set when a real fill with no floor took every pick day_picks offered, which top_up_fill reads.
+# fill_day [floor] -- promote every row day_picks offers into the queue, `from: board:`: no count, so promote never
+# reads how deep the queue is. A cleanup row's item is
+# tagged `cleanup`, and every item `tier<N>` (item_tier). With `sprint` or `ask` (sprint_top_up's and ask_top_up's
+# floors, on every pass) every scan under it, the judge's included when this pass has not judged yet, reads only
+# those rows (floor_row). FILL_DRAINED is set when a real fill with no floor ran, which promote_ready reads.
 fill_day() {
-  local picked c tags pl CLEANUP_ONLY=${CLEANUP_ONLY:-} REQUESTED_ONLY=${REQUESTED_ONLY:-}
-  [[ " ${2:-} " != *" cleanup "* ]] || CLEANUP_ONLY=1
-  [[ " ${2:-} " != *" requested "* ]] || REQUESTED_ONLY=1
-  local GATED_ONLY=${GATED_ONLY:-} SPRINT_ONLY=${SPRINT_ONLY:-} FLOOR_PROJECTS=${FLOOR_PROJECTS:-} f
-  [[ " ${2:-} " != *" gated "* ]] || GATED_ONLY=1
-  for f in ${2:-}; do [[ "$f" != project:* ]] || FLOOR_PROJECTS="${FLOOR_PROJECTS:+$FLOOR_PROJECTS }${f#project:}"; done
-  [[ " ${2:-} " != *" sprint "* ]] || SPRINT_ONLY=1
-  local ASK_ONLY=${ASK_ONLY:-}
-  [[ " ${2:-} " != *" ask "* ]] || ASK_ONLY=1
+  local picked c tags pl SPRINT_ONLY=${SPRINT_ONLY:-} ASK_ONLY=${ASK_ONLY:-}
+  [ "${1:-}" != sprint ] || SPRINT_ONLY=1
+  [ "${1:-}" != ask ] || ASK_ONLY=1
   local filled_projects=''
   FILLED=0 FLOOR_SHORT='' FILL_DRAINED=''
   # The promote hold stops a fill; then a real fill wants its board up to origin, but not the `ask` floor (promote reads its gates).
-  FILL_HELD=$(fill_promote_held) || [ "$DRY" = 1 ] || [[ " ${2:-} " == *" ask "* ]] || stores_fresh board 'fill held: this store could not be brought up to origin, so its board may be behind' || FILL_HELD="this store could not be brought up to origin, so no row is promoted from a board that may be behind"
+  FILL_HELD=$(fill_promote_held) || [ "$DRY" = 1 ] || [ -n "$ASK_ONLY" ] || stores_fresh board 'fill held: this store could not be brought up to origin, so its board may be behind' || FILL_HELD="this store could not be brought up to origin, so no row is promoted from a board that may be behind"
   [ -z "$FILL_HELD" ] || { say "fill: $FILL_HELD"; return 0; }
-  # Committed rows alone want no judge: a gated row is never judged (unjudged_rows).
   load_pool_idle   # once, before the judge's and the picks' subshells
-  [ "${2:-}" = gated ] || judge_once || return 1
-  local offered
-  picked=$(day_picks 999); offered=$(grep -c . <<<"$picked" || true)
-  if [ -n "${3:-}" ]; then
-    picked=$(jq -c 'select(.gated == true)' <<<"$picked"; jq -c 'select(.gated != true)' <<<"$picked" | awk -v n="$1" 'NR<=n')
-  else
-    picked=$(head -n "$1" <<<"$picked")
-  fi
-  [ -n "${2:-}" ] || [ "$DRY" = 1 ] || [ "$(grep -c . <<<"$picked" || true)" -lt "$offered" ] || FILL_DRAINED=1
+  judge_once || return 1
+  picked=$(day_picks)
+  [ -n "${1:-}" ] || [ "$DRY" = 1 ] || FILL_DRAINED=1
   while IFS= read -r c; do
     [ -n "$c" ] || continue
     FILLED=$(( FILLED + 1 )); filled_projects+="$(jq -r '.project // ""' <<<"$c") "
@@ -217,22 +192,14 @@ fill_day() {
     fi
   done <<<"$picked"
   [ "$FILLED" = 0 ] || [ "$DRY" = 1 ] || unset NEXT_QUEUED   # promoted rows changed the queue (pass_queue)
-  { [ -z "${2:-}" ] || [ -n "${FLOOR_PROJECTS:-}" ]; } && floor_shortfall "$filled_projects"   # the main fill or a project floor: say what a project floor lacks
+  [ -n "${1:-}" ] || floor_shortfall "$filled_projects"   # the main fill: say what a project class lacks
   return 0
-}
-
-# item_tag_depth <tag> -> the runnable items carrying <tag>: what a class top-up (cleanup, requested) measures.
-# rc 1, said on stderr, when the queue cannot be read.
-item_tag_depth() {
-  local q; q=$(queued_items) || { echo "item_tag_depth: the queue's runnable items could not be read" >&2; return 1; }
-  jq -c --arg t " $1 " 'select((" " + (.tags // "") + " ") | contains($t))' <<<"$q" | grep -c . || true
 }
 
 # project_gaps -> one `<gap> <project>...` line per classes.json class that names `projects` and sets a
 # min_live (unity, trader), while its projects' live items (the active list less review) and runnable ones
-# (queued, no hold) together are fewer than that min_live: the project floor's top-up above the low
-# water, so a project the human did not put on focus still has sessions while a focus project fills the
-# queue (plan fleet-product-work-first P4: at 14:03 on 2026-11-23, 34 Unity items queued and no trader
+# (queued, no hold) together are fewer than that min_live, which floor_shortfall reports, so a project the
+# human did not put on focus is seen when it has no sessions while a focus project fills the queue (plan fleet-product-work-first P4: at 14:03 on 2026-11-23, 34 Unity items queued and no trader
 # one). It counts a project's items whatever class they rank in, as the floor is that project's
 # sessions: a #requested trader item ranks in `requested` and is still a trader session. Nothing when
 # the mix is off or either read fails.
@@ -280,7 +247,7 @@ floor_shortfall() {
 
 # floor_short_event <project> <short> <line> -- one dispatch `floor-short` event with <line> when <project>'s FLOOR_SHORTS
 # stamp names another short count, or none, or is a day old, so a shortfall that lasts writes once a day while it does
-# (a day-window reader still sees it), never once a pass (the timer's 15 min, and the backfill and top-up fills call
+# (a day-window reader still sees it), never once a pass (the timer's 15 min, and the backfill fill calls
 # floor_shortfall again in the same pass), as skipped events go by change of gate. A dry run writes nothing.
 floor_short_event() {
   [ "${DRY:-0}" != 1 ] || return 0   # mechanism: DRY is a dry run's own mark, never a setting
@@ -292,19 +259,6 @@ floor_short_event() {
 floor_shorts_keep() {
   [ "${DRY:-0}" != 1 ] || return 0   # mechanism: DRY is a dry run's own mark, never a setting
   dispatch_store shorts-keep --file "$FLOOR_SHORTS" --keep "$1"
-}
-
-# class_gap <class> <tag> -> how many runnable items carrying <tag> the class lacks under its classes.json
-# min_live (the number the mix and this top-up share), 0 when the mix is off, the class has none, or
-# `agent-queue mix` cannot be read. The tag, not the class, counts the items: a cleanup row of kind fix
-# is in the bug class (fleet src/queue/order.rs class_of), and the requested class also holds every item from the human.
-class_gap() {
-  local min; min=$(agent-queue mix --json 2>/dev/null | jq -r --arg c "$1" 'if .on == true then [.classes[] | select(.name == $c) | .min_live][0] // 0 else 0 end' 2>/dev/null) || min=0
-  [[ "$min" =~ ^[0-9]+$ ]] || min=0
-  [ "$min" -gt 0 ] || { echo 0; return; }
-  local depth; depth=$(item_tag_depth "$2") || return 1
-  local gap=$(( min - depth )); [ "$gap" -gt 0 ] || gap=0
-  echo "$gap"
 }
 
 # take_epic <profile> <project> <epic id> [repeat] -- take an epic row on by lifecycle.md "Taking an
@@ -885,7 +839,7 @@ take_approved_rows() {
 fill_wake_mtime() { stat -c %y "$DISPATCH_PROMOTE_WAKE" 2>/dev/null; }
 
 # fill_wake -- `fill --wake`, run by agentctl@fleet-promote (fleet-promote.path) on each board save: the pass's
-# top-up (top_up_fill) on the event, so a row that turns ready is queued in about a minute, not at the next
+# promote (promote_ready) on the event, so a row that turns ready is queued in about a minute, not at the next
 # timed pass; that pass stays as the resync. Never under the pass's .lock: a kick that finds it held stands
 # down (cmd_kick). Its own .promote keeps one at a time, judge_once's .judge keeps it off the pass's judge,
 # and agent-queue add refuses a second live item for a row. PathChanged= drops a save that lands while the
@@ -900,12 +854,7 @@ fill_wake() {
     round=$((round + 1)) seen=$(fill_wake_mtime)
     core_pull   # a save may have switched a project to core or parked a row: no parked item waits in the queue (ar-10596)
     local JUDGE_RC='' FILLED=0 FILL_DRAINED='' FILL_HELD=''   # this round's, read by the fill it calls
-    local trc=0; top_up_fill || trc=$?
-    case $trc in
-      0) ;;
-      2) fill_wake_outcome FAILED "promote: the queue's runnable items could not be read, so no row was promoted"; return 1 ;;
-      *) fill_wake_outcome FAILED "promote: the judge failed (${JUDGE_WHY:-no reason given}), so no row was promoted"; return 1 ;;
-    esac
+    promote_ready || { fill_wake_outcome FAILED "promote: the judge failed (${JUDGE_WHY:-no reason given}), so no row was promoted"; return 1; }
     promoted=$((promoted + FILLED))
     [ -z "$FILL_HELD" ] || { fill_wake_outcome NOOP "promote: $FILL_HELD"; return 0; }
     [ "$(fill_wake_mtime)" != "$seen" ] || break
@@ -923,7 +872,7 @@ fill_wake_outcome() {
   proof_runner_outcome "$1" "$2" 2>/dev/null || true
 }
 
-# cmd_fill [--dry-run] [--json] [--wake] -- by hand: promote up to DISPATCH_LOW_WATER picks into the queue, no
+# cmd_fill [--dry-run] [--json] [--wake] -- by hand: promote every pick into the queue, no
 # gate. --dry-run is the order a pass would promote rows in, with no judge call and no write:
 # `ready` rows are day_picks (cached verdicts only, a live area skipped, tier-3 rows included), then
 # `unjudged` rows, which no current verdict covers and the next pass judges first. --wake: fill_wake.
@@ -941,9 +890,9 @@ cmd_fill() {
   if [ "$dry" = 0 ]; then
     DRY=0; mkdir -p "$DIR"; exec 9>"$DIR/.lock"
     flock -n 9 || { say "fill: another pass is running"; return 0; }
-    fill_now "$DISPATCH_LOW_WATER"; return
+    fill_day; return
   fi
-  ready=$(day_picks 999)
+  ready=$(day_picks)
   unj=$(unjudged_rows)
   local held
   [ -n "$json" ] || ! held=$(stage_held promote) || echo "fill: promote is held, so a fill would promote none of these (${held#held: })"
@@ -1015,7 +964,7 @@ t3_rows() {
         # A gated row starts with no verdict (t3_ready), so only a #tier/3 tag makes one tier 3 here;
         # an untagged one stays with the worker path, where the board worker takes it.
         [ -z "$gates" ] || [ "$t" = 3 ] || continue
-        ! floor_pass || floor_row "$name" "$text" "$gates" "$key" || continue
+        ! floor_pass || floor_row "$name" "$text" "$key" || continue
         row_sig_set "$text"; line=$SIG
         x=${DET["$name"$'\t'agent$'\t'"$key"]:-$'0\t""'}
         planned=${x%%$'\t'*} dj=${x#*$'\t'}

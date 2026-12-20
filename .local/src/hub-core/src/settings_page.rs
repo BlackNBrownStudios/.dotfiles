@@ -723,7 +723,7 @@ mod tests {
             r#"{"now":1795516600,"settings":[
               {"key":"pace.RESERVE_PCT","group":"pace","type":"int","value":10,"default":10,"source":"default"},
               {"key":"queue.AQ_HELD_DAYS","group":"queue","type":"int","value":7,"default":7,"source":"default"},
-              {"key":"dispatch.LOW_WATER","group":"dispatch","type":"int","value":2,"default":2,"source":"default"},
+              {"key":"dispatch.ORPHAN_HOURS","group":"dispatch","type":"int","value":72,"default":72,"source":"default"},
               {"key":"classes.on","group":"classes","type":"bool","value":true,"default":true,"source":"default"},
               {"key":"kinds.fix.enabled","group":"kinds","type":"bool","value":true,"default":true,"source":"default"},
               {"key":"kpi.judge_precision_min","group":"kpi","type":"int","value":90,"default":90,"source":"default"},

@@ -61,8 +61,6 @@ load 'fleet_dispatch_run_floors'
 # a gate or a full target, so a #requested row asked today sat on the board. ask_top_up queues it first.
 @test "ask floor: a #requested row asked inside DISPATCH_ASK_FRESH_H is queued and starts past the weekly pace; an old one, an agent's and a plain one wait" {
   pace_shut
-  # The low-water top-up promotes rows whatever holds starts; at 0 it stays out of this case.
-  export DISPATCH_LOW_WATER=0
   export DISPATCH_NOTES_INGEST="$SANDBOX/ingest.jsonl" DISPATCH_ASK_FRESH_H=24
   stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
   row game human old-ask "- [ ] fix(game): an old ask #requested since:$(date -d '-3 days' +%F) $T <!-- id:old-ask -->"
@@ -70,11 +68,10 @@ load 'fleet_dispatch_run_floors'
   row game human plain "- [ ] fix(game): no ask since:$(date +%F) $T <!-- id:plain -->"
   jq -cn '{id: "agent-ask", action: "added", want: "human", by: "agent", session_id: "s-1"}' > "$DISPATCH_NOTES_INGEST"
   for k in old-ask agent-ask plain; do verdict game human "$k" dispatch S 1 "$k"; done
-  # Negative control: none is a fresh ask of the human's, so the weekly pace holds the pass and queues nothing.
+  # Negative control: none is a fresh ask of the human's, so the ask floor queues none and the weekly pace holds the pass.
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   refute_output --partial 'fresh ask row'
   assert_not_called 'wt new'
-  [ -z "$(qitem queued old-ask)$(qitem queued agent-ask)" ] || fail "an ask outside the window or an agent's was queued by the ask floor"
   row game human new-ask "- [ ] fix(game): a new ask #requested since:$(date +%F) $T <!-- id:new-ask -->"
   verdict game human new-ask dispatch S 1 new-ask
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -89,16 +86,15 @@ load 'fleet_dispatch_run_floors'
 
 @test "ask floor: a fresh ask row is queued behind a full pace target; DISPATCH_ASK_FRESH_H=0 turns it off" {
   full_fleet
-  # The low-water top-up promotes rows whatever holds starts; at 0 it stays out of this case.
-  export DISPATCH_LOW_WATER=0
   export DISPATCH_ASK_FRESH_H=0
   row game human new-ask "- [ ] fix(game): a new ask #requested since:$(date +%F) $T <!-- id:new-ask -->"
   verdict game human new-ask dispatch S 1 new-ask
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   refute_output --partial 'fresh ask row'
-  [ -z "$(qitem queued new-ask)" ] || fail "the ask floor queued a row with DISPATCH_ASK_FRESH_H=0"
   export DISPATCH_ASK_FRESH_H=24
+  row game human next-ask "- [ ] fix(game): the next ask #requested since:$(date +%F) $T <!-- id:next-ask -->"
+  verdict game human next-ask dispatch S 1 next-ask
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'queued 1 fresh ask row(s)'

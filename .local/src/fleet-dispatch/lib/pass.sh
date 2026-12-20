@@ -725,7 +725,7 @@ cmd_run() {
     local before=${STARTED:-0} sf=${START_FAILED:-} urc; PREEMPT_PARKED=0; start_items "$urgent" 1; urc=$?
     [ "$urc" = 0 ] && [ "${STARTED:-0}" -eq "$before" ] && { [ "${PICK_FULL:-0}" = 1 ] && [ "$PREEMPT_PARKED" = 0 ] || launch_failed_only "$before" "$sf"; } || return "$urc"
   fi; pass_mark preempt
-  sprint_top_up "$room" || JUDGE_RC=$SPRINT_JUDGE_RC JUDGE_WHY=$SPRINT_JUDGE_WHY
+  sprint_top_up || JUDGE_RC=$SPRINT_JUDGE_RC JUDGE_WHY=$SPRINT_JUDGE_WHY
   # Canaries are queued here (canary_top_up) and start in queue order like any item.
   canary_top_up; pass_mark top-ups
   # The trainee floor starts past the target before the queue order buries what it holds: each trainee's row
@@ -754,25 +754,16 @@ cmd_run() {
     fi
     full_skip "$queued" "$gap" || { settle FAILED "at $full, and the queue's runnable items could not be read"; return 1; }; PROOF_HELD_KEEP=1 settle_board NOOP "at $full, starting nothing"; return 0
   fi
-  # The queue comes first; the board tops it up while fewer than DISPATCH_LOW_WATER items are
-  # runnable, so the next pass has work before this one runs dry. An item a hold keeps is
-  # not runnable, so the pass goes on to the board and promotes rows, the ones the same hold would keep
-  # included: a hold stops starts, never the queue. On 2026-11-05 held
-  # unity items kept every pass off the board for 7h: the rows filed to fix the hold never started,
-  # and 220 rows sat unjudged. Above the low water, a floor still reads the board for its own rows
-  # only (low_water_floors).
-  local items rc depth want cgap rgap pgaps lw=$DISPATCH_LOW_WATER only='' wake_loop=''; pass_queue && items=$NEXT_QUEUED || { settle FAILED "the queue's runnable items could not be read"; return 1; }
+  # The queue comes first, then the board: every pass promotes every row the board offers (fill_day), however
+  # deep the queue is, so dispatch starts sessions and never decides how much of the board to queue. An item a
+  # hold keeps is not runnable, so the pass goes on to the board and promotes rows, the ones the same hold would
+  # keep included: a hold stops starts, never the queue. On 2026-11-05 held unity items kept every pass off the
+  # board for 7h: the rows filed to fix the hold never started, and 220 rows sat unjudged.
+  local items rc wake_loop=''; pass_queue && items=$NEXT_QUEUED || { settle FAILED "the queue's runnable items could not be read"; return 1; }
   if [ -n "$items" ]; then
     wake_loop=1; HELD_FALLS_THROUGH=1 run_queue "$items" "$room"; rc=$?; wake_loop=''; pass_mark "queue (${STARTED:-0} started$(room_reads_said))"; room_reads=''
     if [ -z "$QUEUE_HELD$CHECKOUT_HELD" ]; then
       [ "$rc" -eq 0 ] && [ "$RUN_GATED" = 0 ] || return "$rc"
-      pass_queue && depth=$(queue_depth) || { settle FAILED "after its starts, the queue's runnable items could not be read"; return 1; }
-      if [ "$depth" -lt "$lw" ]; then
-        say "runnable $depth is under the low water $lw, topping the queue up from the board"
-      else
-        rgap=$(class_gap requested requested); cgap=$(class_gap cleanup cleanup); pgaps=$(project_gaps)   # the queue read above is cached
-        only=$(low_water_floors "$rgap" "$cgap" "$pgaps"); [ -n "$only" ] || return 0
-      fi
     fi
   fi
   # Every gate: presence is none of them, here or away.
@@ -782,30 +773,12 @@ cmd_run() {
     [ "$DRY" = 1 ] || return 0
   fi
   room=$(( room > STARTED ? room - STARTED : 0 ))
-  # Promote to the low water, or to the units this pass can start if that is more.
-  want=$(( lw - ${depth:-0} )); [ "$want" -gt "$room" ] || want=$room
-  if [ -n "$only" ]; then
-    want=0
-    [[ " $only " != *" requested "* ]] || want=$rgap
-    [[ " $only " != *" cleanup "* ]] || want=$(( want + cgap ))
-    want=$(( want + $(awk '{ n += $1 } END { print n + 0 }' <<<"$pgaps") ))
-  fi
-  # Committed rows go too, ahead of the floors' and the low water's picks (fill_day).
-  { fill_day "$want" "$only" committed && backfill_fill "$want" "$only" "$why"; } || { settle FAILED "$(judge_failed)"; return 1; }; pass_mark fill
+  { fill_day && backfill_fill "" "$why"; } || { settle FAILED "$(judge_failed)"; return 1; }; pass_mark fill
   if [ "$DRY" = 1 ]; then [ "$FILLED" -gt 0 ] || settle_board NOOP "no row qualifies this pass${FLOOR_SHORT:+; $FLOOR_SHORT}"; return 0; fi
   [ "$room" -gt 0 ] || return 0
-  fill_brought "$only" "$FILLED" || return 0
   # Past the gates already: what fill promoted starts now, through the same start as any item.
   pass_queue && items=$NEXT_QUEUED || { settle FAILED "the queue's runnable items could not be read"; return 1; }
   [ -n "$items" ] || { settle_board NOOP "no row qualifies this pass${FILL_HELD:+; the fill held: $FILL_HELD}${FLOOR_SHORT:+; $FLOOR_SHORT}"; return 0; }
   wake_loop=1; start_items "$(pass_order "$items")" "$room"
 }
 
-# fill_brought <floors> <promoted> -> rc 1 when the pass has nothing new to start: committed rows alone (the
-# `gated` floor; a project floor, `project:<name>`, counts as gated) brought it over the low water, run_queue
-# already ran the queue, and the fill promoted nothing.
-fill_brought() {
-  local f rest=''
-  for f in $1; do [[ "$f" == project:* ]] || rest="${rest:+$rest }$f"; done
-  [ "$rest" != gated ] || [ "$2" -gt 0 ]
-}

@@ -15,8 +15,8 @@ setup() {
   mkdir -p "$HOME/.agent"
 }
 
-# The conf's own values, and one the level must leave alone (DISPATCH_LOW_WATER: a key no plan removes).
-TODAY='DISPATCH_MAX_LOAD 0.9 CLAUDE_ACCT_PACE_SLACK_PCT 10 CLAUDE_ACCT_RESERVE_PCT 7 DISPATCH_LOW_WATER 500'
+# The conf's own values, and one the level must leave alone (DISPATCH_STARVED_MIN: a key the level does not scale).
+TODAY='DISPATCH_MAX_LOAD 0.9 CLAUDE_ACCT_PACE_SLACK_PCT 10 CLAUDE_ACCT_RESERVE_PCT 7 DISPATCH_STARVED_MIN 60'
 
 scale() { bash -c '. "$1"; shift; level_scale "$@"' _ "$LIB" "$@"; }
 mode() { echo "MACHINE_MODE=$1" > "$HOME/.agent/machine-mode.env"; }
@@ -25,7 +25,7 @@ mode() { echo "MACHINE_MODE=$1" > "$HOME/.agent/machine-mode.env"; }
   # shellcheck disable=SC2086
   run scale $TODAY DISPATCH_MAX_LOAD 0.70
   assert_success
-  assert_output "0.9 10 7 500 0.70"
+  assert_output "0.9 10 7 60 0.70"
 }
 
 @test "open, shared and full all run mid: every value comes back as given" {
@@ -35,7 +35,7 @@ mode() { echo "MACHINE_MODE=$1" > "$HOME/.agent/machine-mode.env"; }
     # shellcheck disable=SC2086
     run scale $TODAY
     assert_success
-    assert_output "0.9 10 7 500"
+    assert_output "0.9 10 7 60"
   done
 }
 
@@ -44,7 +44,7 @@ mode() { echo "MACHINE_MODE=$1" > "$HOME/.agent/machine-mode.env"; }
   # shellcheck disable=SC2086
   run scale $TODAY CLAUDE_ACCT_PACE_SLACK_PCT 1 DISPATCH_MAX_LOAD 0.01 CLAUDE_ACCT_RESERVE_PCT 0
   assert_success
-  assert_output "0.54 1 13 500 1 0.01 0"
+  assert_output "0.54 1 13 60 1 0.01 0"
 }
 
 @test "on the shipped pace.conf, mid runs 10 of slack and 7 kept back, and reserved still runs 0.54, 1 and 13" {

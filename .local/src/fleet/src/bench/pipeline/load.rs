@@ -3,7 +3,7 @@
 use super::ingest::{intake, read_ingest, registry, IntakeState};
 use super::snapshot::snapshot;
 use super::steps::Reads;
-use super::{epoch, or_null};
+use super::epoch;
 use crate::bench::board;
 use crate::json::{self, Value};
 use std::collections::HashSet;
@@ -30,7 +30,6 @@ pub struct Sources<'a> {
     pub verdicts: Option<&'a Path>,
     pub headroom: Option<&'a Path>,
     pub passes: Option<&'a Path>,
-    pub low_water: Option<f64>,
     pub holder: &'a str,
 }
 
@@ -163,7 +162,6 @@ pub fn json(src: &Sources) -> Result<Value, String> {
         headroom: first_where(src.headroom, |v| matches!(v, Value::Obj(_))),
         passes: passes_at(src.passes, t),
         profile: src.profile.to_string(),
-        low_water: or_null(src.low_water),
         holder: src.holder.to_string(),
     };
     Ok(snapshot(&reg, &reads))
