@@ -212,13 +212,37 @@ fix_human_escalated() {
   return 1
 }
 
-# human_merges_pr <item json> <owner> <color> -- rc 0 when own_parked_pr gives the PR no lander: a green one stamped
-# pr_owner human (a `legal-pr` or `auth-pr` item's start stamps it), or any one of such an item (a privacy or terms draft,
-# which the human approves before it merges, ask VrW5JU; an auth row of the human-merge list, hc-2205): its pr_owner reads fix after a fix-ci run, so the stamp alone would let a
-# lander merge it, green or in conflict. A red one still gets fix-ci, which merges nothing, and so does one of such an item in conflict (own_parked_pr).
+# human_approves_pr <item json> -- rc 0 for a `legal-pr` or `auth-pr` item: a privacy or terms draft, which the human
+# approves before it merges (ask VrW5JU), or an auth row of the human-merge list (hc-2205). fleet bench's prs.rs reads the same tags.
+human_approves_pr() { jq -e '(" " + (.tags // "") + " ") | contains(" legal-pr ") or contains(" auth-pr ")' <<<"$1" >/dev/null; }
+
+# human_merges_pr <item json> <owner> <color> [head] -- rc 0 when own_parked_pr gives the PR no lander: a green one stamped
+# pr_owner human (agent-land workflow_gate, or a human_approves_pr item's start), or any one of a human_approves_pr item:
+# its pr_owner reads fix after a fix-ci run, so the stamp alone would let a lander merge it, green or in conflict. Such
+# an item's green PR gets its lander once the human answered approve on its merge ask at [head] (merge_approved), which
+# own_parked_pr files (merge_ask) instead of leaving it parked with nobody asked (ar-10621: platform#1896 sat 28h green).
+# A red one still gets fix-ci, which merges nothing, and so does one of such an item in conflict (own_parked_pr).
 human_merges_pr() {
-  { [ "$3" = green ] && [ "$(jq -r '.pr_owner // ""' <<<"$1")" = human ]; } ||
-    { [ "$2" = land ] && jq -e '(" " + (.tags // "") + " ") | contains(" legal-pr ") or contains(" auth-pr ")' <<<"$1" >/dev/null; }
+  if human_approves_pr "$1"; then
+    [ "$2" = land ] || return 1
+    [ "$3" = green ] && merge_approved "$1" "${4:-}" && return 1
+    return 0
+  fi
+  [ "$3" = green ] && [ "$(jq -r '.pr_owner // ""' <<<"$1")" = human ]
+}
+
+# merge_approved <item json> <head> -- rc 0 when the merge ask the item records for <head> (`merge_ask: <id> <head>`,
+# merge_ask) was answered approve by the human: agent-ask decision prints nothing for an ask the judge or an agent answered.
+# The answer must be approve (or approved) and nothing else but case and closing punctuation ("Approve."): answer-names
+# finds the word anywhere in free text, so "do not approve, fix the contact address" would read as approve and merge a
+# PR the human declined (validate-ar-10621-08f723bf).
+merge_approved() {
+  local id at answer
+  read -r id at <<<"$(jq -r '.merge_ask // ""' <<<"$1")"
+  [ -n "$id" ] && [ -n "$2" ] && [ "$at" = "$2" ] && [ -n "$(ask_read decision "$id")" ] || return 1
+  answer=$(sed -n 's/^answer: //p' <<<"$(ask_show "$id")")
+  answer=${answer#in session: }
+  [[ ${answer,,} =~ ^[[:space:]]*approved?[[:space:][:punct:]]*$ ]]
 }
 
 # stack_held <slug> <item json> -- own_parked_pr's fix-ci try waits: the item is after: a live item (queued,
@@ -413,8 +437,8 @@ own_parked_pr() {
   esac
   # A green PR whose workflow change is a secret, permission or gate-guard edit is the human's to merge (agent-land workflow_gate stamps
   # pr_owner: human); a red one still gets fix-ci and a conflicting one a lander, whose landing merges the base in and parks it here again, except a
-  # legal-pr or auth-pr one, whose conflict fix-ci owns above: it lands nothing, and the human cannot merge a conflict either (ar-9893: platform#1896 sat with no owner).
-  ! human_merges_pr "$it" "$owner" "$color" || return 0
+  # legal-pr or auth-pr one, whose conflict fix-ci owns above: it lands nothing, and the human cannot merge a conflict either (ar-9893: platform#1896 sat with no owner); green, it gets a merge ask (merge_ask, ar-10621).
+  ! human_merges_pr "$it" "$owner" "$color" "$head" || { merge_ask "$slug" "$it" "$head" "$color" "$2"; return 0; }
   # A green critical PR waiting on its validate item has a lander: that item's session (agent-land validate_gate).
   [ "$color" != green ] || [ -z "$(live_validate "$slug" "$it")" ] || return 0
   [ -n "$head" ] && [ "$2" != unrecorded ] && { [ "$cause" != fix-ci ] || ! stack_held "$slug" "$it"; } || return 0
