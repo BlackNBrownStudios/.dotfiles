@@ -467,7 +467,7 @@ mod tests {
     }
 
     #[test]
-    fn the_ladder_ops_answer_by_exit_and_refuse_a_bad_word() {
+    fn canary_idle_and_provider_hold_answer_by_exit() {
         let s = Scratch::new("dispatch-ladder");
         let none = s.0.join("none").to_string_lossy().into_owned();
         let stamp = s.0.join("idle");
@@ -501,6 +501,12 @@ mod tests {
         assert_eq!(run(&args(&["provider-hold", "--ends", e, "nim"])), 1);
         assert_eq!(run(&args(&["provider-hold", "--ends", &none, "go"])), 1);
         assert_eq!(run(&args(&["provider-hold", "--ends", e, "--", ""])), 1);
+    }
+
+    #[test]
+    fn run_log_and_rollup_done_refuse_a_bad_word_and_fail_only_on_failed() {
+        let s = Scratch::new("dispatch-runlog");
+        let none = s.0.join("none").to_string_lossy().into_owned();
         // run-log refuses a harness or id no awk should read before it looks for a log
         assert_eq!(
             run(&args(&["run-log", "--run-dir", "", "--", "h", "ses_a"])),
