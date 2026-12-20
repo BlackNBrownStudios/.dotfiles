@@ -505,28 +505,28 @@ trainee_floor_record() {
 # is (trainee_floor_log): a silent starved floor goes unseen. Rc FLOOR_SHUT when nothing started.
 # Off with lanes.yaml trainee `candidates: []`.
 trainee_floor_start() {
-  local before=${STARTED:-0} why h hs=() shut=() dry=() queued board='' bread=0 bfail=0 it c key rc
+  local before=${STARTED:-0} why h hs=() shut=() dry=() queued board='' bread=0 bfail=0 it c key rc cwhy='' cwait="this machine's pace" slots="the trainee slots still fill"
   trainee_load
   mapfile -t hs < <(trainee_harnesses)
   trainee_floor_why; why=$FLOOR_WHY
-  # A shut floor is no dry pool: its hold or gate is what starved and the Stopped line name.
-  [ -z "$why" ] || { rm -f "$TRAINEE_DRY"; trainee_floor_log "shut, $why"; return "$FLOOR_SHUT"; }
-  # The batch review and a trainee PR's owner run on claude, which this machine's load (machine_here_why)
-  # and unreadable account usage hold, and the trainee's own gate skips: start_item would settle the
-  # whole pass BLOCKED on it. With no account room the owner waits in route and the batch review goes
-  # to reviewer_fallback (trainee_reviewer_pin).
-  local cwhy cwait="this machine's pace"
-  cwhy=$(machine_here_why)
+  # No trainee lane (candidates: []) is the floor's off switch: nothing of it starts, claude's part included.
+  [ "${#hs[@]}" -gt 0 ] || { rm -f "$TRAINEE_DRY"; trainee_floor_log "shut, $why"; return "$FLOOR_SHUT"; }
+  # The batch review and a trainee PR's owner run on claude under claude's own gates (hold, restore walk, github budget,
+  # this machine's pace, readable account usage), never FLOOR_WHY's gateway or cluster gate (ar-10580). With no account
+  # room the owner waits in route and the batch review goes to reviewer_fallback (trainee_reviewer_pin).
+  [ -z "$why" ] || { slots="the trainee floor is shut"; cwhy=$(TRAINEE_GATE=1 gate); [ -z "$cwhy" ] || cwait=$cwhy; }; cwhy=${cwhy:-$(machine_here_why)}
   [ -n "$cwhy" ] || { cwhy=$(acct_room; [ $? = 2 ] && printf 'account usage unreadable (%s)' "$ACCT_WHY"); cwait="unreadable account usage"; }
   if [ -n "$cwhy" ]; then rc=$FLOOR_SHUT
-    [ -z "$(trainee_waiting)$(trainee_land_items)" ] || trainee_floor_log "the batch review and a trainee PR's owner (claude) wait: $cwhy; the trainee slots still fill" "the batch review and a trainee PR's owner (claude) wait on $cwait"
+    [ -z "$(trainee_waiting)$(trainee_land_items)" ] || trainee_floor_log "the batch review and a trainee PR's owner (claude) wait: $cwhy; $slots" "the batch review and a trainee PR's owner (claude) wait on $cwait"
   else
     trainee_land_start; rc=$?
-    case "$rc" in 0 | "$FLOOR_SHUT") ;; *) trainee_floor_log "a trainee PR's owner did not start (rc $rc); the trainee slots still fill" ;; esac
+    case "$rc" in 0 | "$FLOOR_SHUT") ;; *) trainee_floor_log "a trainee PR's owner did not start (rc $rc); $slots" ;; esac
     trainee_batch_start; rc=$?
   fi
   # A batch that could not be filed or started is logged, never the end of the pass (the queue may be locked).
-  case "$rc" in 0 | "$FLOOR_SHUT") ;; *) trainee_floor_log "the batch review did not file or start (rc $rc); the trainee slots still fill" ;; esac
+  case "$rc" in 0 | "$FLOOR_SHUT") ;; *) trainee_floor_log "the batch review did not file or start (rc $rc); $slots" ;; esac
+  # A shut floor is no dry pool: its hold or gate is what starved and the Stopped line name.
+  [ -z "$why" ] || { rm -f "$TRAINEE_DRY"; trainee_floor_log "shut, $why"; [ "${STARTED:-0}" -gt "$before" ] || return "$FLOOR_SHUT"; return 0; }   # mechanism: an unset STARTED is no start yet
   pass_queue && queued=$NEXT_QUEUED || { trainee_floor_log "the queue's runnable items could not be read"; settle FAILED "trainee floor: the queue's runnable items could not be read"; return 1; }
   local nb refused; refused=$(scratch_mktemp) || return 1
   for h in "${hs[@]}"; do

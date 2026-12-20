@@ -121,3 +121,47 @@ load 'fleet_dispatch_run_trainee'
   assert_success
   assert_equal "$(jq -c '.sources[] | select(.name == "go") | [.room, .why]' <<<"$output")" '[false,"inside its max_live"]'
 }
+
+# 2026-12-13..12-14: razer-laptop logged 139 "trainee floor: shut, infra: Prometheus not answering, and
+# the gateway is not ready" while 144 claude items started, and no trainee-batch item ran because the
+# early FLOOR_SHUT return preceded trainee_land_start and trainee_batch_start (ar-10580).
+@test "trainee_floor_start: a shut trainee floor still calls trainee_land_start and trainee_batch_start under claude's own gates, and starts no trainee harness; no trainee lane starts nothing (ar-10580)" {
+  trainee_ready
+  acct main:ok
+  d="$HOME/.local/state/agentctl/dispatch/trainee"; mkdir -p "$d"
+  agent-queue add --project game --slug w-1 --tags tier1 "Fix the w-1 label #pts/1" >/dev/null
+  agent-queue set w-1 agent=gotrain trainee=gotrain:glm >/dev/null
+  agent-queue move w-1 running >/dev/null; agent-queue move w-1 review >/dev/null
+  printf 'diff --git a/x b/x\n' > "$d/w-1.patch"; echo base0 > "$d/w-1.base"
+  agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #pts/1" >/dev/null
+  local log="$SANDBOX/floor.calls"
+  : > "$log"
+  trainee_floor_why() { FLOOR_WHY='infra: Prometheus not answering, and the gateway is not ready (https://gw.test/health/readiness: no answer)'; }
+  trainee_land_start() { echo "trainee_land_start" >> "$log"; return "$FLOOR_SHUT"; }
+  trainee_batch_start() { echo "trainee_batch_start" >> "$log"; STARTED=$(( ${STARTED:-0} + 1 )); return 0; }
+  trainee_start_one() { echo "trainee_start_one $1" >> "$log"; return 0; }
+  DRY=0 run trainee_floor_start
+  assert_success
+  assert_output --partial 'trainee floor: shut, infra: Prometheus not answering, and the gateway is not ready'
+  run cat "$log"
+  assert_line 'trainee_land_start'
+  assert_line 'trainee_batch_start'
+  refute_output --partial 'trainee_start_one'
+  assert_not_called 'opencode run'
+  # Claude's own dispatch hold still holds trainee_land_start and trainee_batch_start.
+  : > "$log"
+  stub agent-hold '[ "$1" = check ] || exit 0; echo "held: dispatch since 2026-12-13T00:00:00Z by human: a test"; exit 1'
+  DRY=0 run trainee_floor_start
+  assert_equal "$status" "$FLOOR_SHUT"
+  assert_line 'fleet-dispatch: trainee floor: the batch review and a trainee PR'"'"'s owner (claude) wait: held (agent-hold dispatch) by human: a test; the trainee floor is shut'
+  assert_output --partial 'trainee floor: shut, infra: Prometheus not answering, and the gateway is not ready'
+  assert_equal "$(cat "$log")" ''
+  # No trainee lane (candidates: []) is the floor's off switch: claude's part does not start either.
+  stub agent-hold 'exit 0'
+  trainee_harnesses() { :; }
+  trainee_floor_why() { FLOOR_WHY='lanes.yaml has no trainee: lane (model-lane trainee)'; }
+  DRY=0 run trainee_floor_start
+  assert_equal "$status" "$FLOOR_SHUT"
+  assert_output --partial 'trainee floor: shut, lanes.yaml has no trainee: lane'
+  assert_equal "$(cat "$log")" ''
+}
