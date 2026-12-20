@@ -120,6 +120,9 @@ OWNED=(
 @test "quarantine: a row another open item still works stays open, so its entries do not stop this landing" {
   play_repo "${OWNED[@]}"
   item ar-y board:agent-runtime:ar-2 '' '' unity:UCP-4542
+  run agent-queue owner-check --self ar-x --row unity:ucp-4542
+  assert_failure 3
+  assert_output --regexp $'^unity:ucp-4542\tar-y\trunning\t'
   run land_gate '{"row":"agent-runtime:ar-1","takes":"unity:ucp-4542"}'
   assert_success
 }
