@@ -188,6 +188,20 @@ pub fn red_again(outcome: &Value) -> bool {
     matches!(outcome.as_str(), Some("still red" | "came back"))
 }
 
+/// The command a BENCH_*_CMD of `queue_view <args>` runs from Rust: core.sh queue_view's own
+/// listing, `agent-queue list --json --cached <args>`. A chain count's shared cut (BENCH_QUEUE_SINCE)
+/// lives in the bash, and lists the same items; none for any other command.
+pub fn queue_view_argv(words: &[String]) -> Option<Vec<String>> {
+    let (first, args) = words.split_first()?;
+    (first == "queue_view").then(|| {
+        ["agent-queue", "list", "--json", "--cached"]
+            .map(String::from)
+            .into_iter()
+            .chain(args.iter().cloned())
+            .collect()
+    })
+}
+
 /// core.sh's queue_view filter over `agent-queue list --state all`: an item whose state is one of
 /// `states` (space-separated), a done one only when its file sits in a day dir at or after `since`
 /// (`YYYY-MM-DD`). A done item with no file says the listing changed shape, so the read fails; as
@@ -282,6 +296,17 @@ mod tests {
         assert_eq!(ep(&v(r#""soon""#)), None);
         assert_eq!(ep(&v(r#""2026-12-08T12:52:07.5Z""#)), Some(1_796_734_327));
         assert_eq!(ep(&v(r#""2026.12.08T12:52:07.5Z""#)), None);
+    }
+
+    #[test]
+    fn a_queue_view_command_runs_the_listing_and_any_other_is_left_alone() {
+        let w = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
+        assert_eq!(
+            queue_view_argv(&w("queue_view --state done --brief")),
+            Some(w("agent-queue list --json --cached --state done --brief"))
+        );
+        assert_eq!(queue_view_argv(&w("done-stub --brief")), None);
+        assert_eq!(queue_view_argv(&[]), None);
     }
 
     #[test]

@@ -52,6 +52,7 @@ pub mod scorecard;
 pub mod sizes;
 pub mod skills;
 pub mod sources;
+pub mod sources_read;
 pub mod startup;
 pub mod throughput;
 pub mod throughput_view;
