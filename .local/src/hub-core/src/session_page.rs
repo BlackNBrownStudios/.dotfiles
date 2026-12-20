@@ -19,6 +19,7 @@ use crate::home::str_of;
 use crate::links::{Kind, Link};
 use crate::outcomes;
 use crate::queue::{self, Item};
+use crate::reading;
 use crate::reds;
 use crate::session_actions::{argv, Runner};
 use crate::session_table::{self, SessionRow, Source};
@@ -35,7 +36,7 @@ const NO_ROW: &str = "no outcome row";
 const COUNTED: usize = 4;
 /// What `fleet-bench canary verdict` says, on exit 1, for a run with no score row yet.
 const NO_SCORE: [&str; 2] = ["has no score", "no run is scored yet"];
-/// How much of the oracle's reason a Canary part shows; the whole log is fleet-bench's.
+/// How much of the oracle's reason a Canary part shows, scrubbed; the whole log is fleet-bench's.
 const REASON_MAX: usize = 200;
 
 /// One labelled line of the page.
@@ -479,7 +480,11 @@ fn canary_part(runner: &dyn Runner, i: &Item, fail: &mut dyn FnMut(&str, String)
     let task = known(&row["id"]).unwrap_or(task);
     let verdict = known(&row["verdict"]).map_or("-".into(), |v| v.replace('-', " "));
     let text = match known(&row["reason"]) {
-        Some(why) => format!("{task}: {verdict}, {}", cap(why, REASON_MAX)),
+        // a log line can carry a remote's token or a home path, so it is scrubbed as a failure is
+        Some(why) => format!(
+            "{task}: {verdict}, {}",
+            cap(&reading::failure(why), REASON_MAX)
+        ),
         None => format!("{task}: {verdict}"),
     };
     Some(Part::new(label, text))
@@ -1070,6 +1075,13 @@ mod tests {
             text(&page(&canary(Ok(cut.to_string()))), "Canary"),
             "greet: not run, the session ended outside the model (limit)"
         );
+
+        // A log line that carries a remote's token shows scrubbed.
+        let leak = json!({"id": "greet", "verdict": "fail",
+            "reason": "error: failed to fetch https://bot:s3cr3t@github.com/o/r.git"});
+        let shown = text(&page(&canary(Ok(leak.to_string()))), "Canary").to_string();
+        assert!(shown.starts_with("greet: fail, "), "{shown}");
+        assert!(!shown.contains("s3cr3t"), "{shown}");
 
         // A run still going has no score yet, which is no fault.
         let p = page(&canary(Err(
