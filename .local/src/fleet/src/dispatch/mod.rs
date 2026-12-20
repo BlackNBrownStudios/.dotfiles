@@ -2,10 +2,15 @@
 //! the port plan); each phase ports the functions of one call-depth band into this module and the
 //! bash reaches them through `fleet-dispatch store <op>` (cli).
 
+pub mod board;
 pub mod cli;
+pub mod held;
+pub mod hosts;
 pub mod launch;
+pub mod pace;
 pub mod restore;
 pub mod rollup;
+pub mod rowfacts;
 pub mod start;
 pub mod trainee;
 pub mod verdicts;

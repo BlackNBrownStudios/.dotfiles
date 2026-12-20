@@ -12,14 +12,13 @@ use crate::call::Call;
 use std::io::Write;
 
 /// The gate ops, each with the flags it reads beyond the hold world.
-const OPS: [(&str, &[&str]); 13] = [
+const OPS: [(&str, &[&str]); 12] = [
     ("gate", &["--json", "--all"]),
     ("pending-gates", &["--keep-after", "--own-pr-set"]),
     ("add-gates", &["--rows-filed"]),
     ("start-gate", &[]),
     ("hold-reason", &[]),
     ("dispatch-held", &[]),
-    ("start-at-add", &[]),
     ("waits-on", &[]),
     ("waits-turn", &[]),
     ("gate-row", &[]),
@@ -140,18 +139,6 @@ fn op_dispatch_held(c: &Call) -> Result<i32, String> {
     })
 }
 
-/// `start-at-add <file> <slug> <priority>`: writers::start_at_add, its outcome said; exit 0.
-fn op_start_at_add(c: &Call) -> Result<i32, String> {
-    let w = hold_world(c)?;
-    writers::start_at_add(
-        &w,
-        word(c, 0, "an item file")?,
-        word(c, 1, "a slug")?,
-        word(c, 2, "a priority")?,
-    );
-    Ok(0)
-}
-
 fn op_waits_on(c: &Call) -> Result<i32, String> {
     Ok(i32::from(!writers::waits_on(
         word(c, 0, "an item file")?,
@@ -259,7 +246,6 @@ pub fn op(c: &Call) -> Option<Result<i32, String>> {
         "start-gate" => op_start_gate(c),
         "hold-reason" => op_hold_reason(c),
         "dispatch-held" => op_dispatch_held(c),
-        "start-at-add" => op_start_at_add(c),
         "waits-on" => op_waits_on(c),
         "waits-turn" => op_waits_turn(c),
         "gate-row" => op_gate_row(c),

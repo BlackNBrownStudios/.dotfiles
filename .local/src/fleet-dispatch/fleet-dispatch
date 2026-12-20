@@ -192,7 +192,7 @@ esac
 : "${RESTORE_PROMPT:=fleet-dispatch restore reopened this session after its tmux server was lost (a crash or reboot). Carry on with queue item %s from where you stopped; first check what changed while you were down (git status, your PR, agent-queue show %s).}"
 : "${DISPATCH_JUDGE_CMD:=agentctl-run --agent dispatch-judge}"
 # Projects whose work runs on the home cluster: only their items wait while the cluster is red or
-# unreadable (`fleet-shepherd infra`: its nodes and components, not its watches; cluster_item, pick_item). On 2026-11-23 a failing cluster-janitor watch turned the k3s domain red
+# unreadable (`fleet-shepherd infra`: its nodes and components, not its watches; `store cluster-item`, pick_item). On 2026-11-23 a failing cluster-janitor watch turned the k3s domain red
 # twice for 15 minutes and the machine-wide gate held every start, Unity included.
 : "${DISPATCH_CLUSTER_PROJECTS:=home-config}"
 : "${DISPATCH_WORKFLOW_SCOPE_TTL_S:=21600}"   # mechanism: how long a host's read of its gh token's workflow scope holds (workflow_scope_held): one gh call each, on the human's REST budget
@@ -475,7 +475,7 @@ unset DET PLN PAR RNK FLT GAT RLD
 ROW_US=$'\x1f' ROW_RS=$'\x1e'
 ROW_RECS_JQ='def rows_recs(f): split("\u001e")[:-1][] | split("\u001f") | . as $r | try f catch ("fleet-dispatch: board row \($r[0]) left out: \(.)\n" | stderr | empty);'
 
-# SIG_OF[<string>]: its sig, as sig prints it, for the strings a board read hashed in one batch
+# SIG_OF[<string>]: its sig, as `store sig` prints it, for the strings a board read hashed in one batch
 # (sigs_load), so a walk's row_sig and detail_sig_set cost no fork; a string not in it is hashed on the spot.
 declare -gA SIG_OF=()
 
@@ -528,7 +528,7 @@ def compliance_held($c): . != null and .verdict == "skip" and .rule == "complian
 # usable($rs): a judged verdict (not error or failed) naming a rule the policy still defines, whatever policy it was made under
 def usable($rs): (.verdict == "dispatch" or .verdict == "skip") and (.rule as $r | $rs | index($r) != null);
 def eff_size($d): if (.row_size // "") != "" then .row_size else ($d.size // "") end;
-# row_area($d; $games): the area a row holds: the first game of its project ($games, game_areas) its text
+# row_area($d; $games): the area a row holds: the first game of its project ($games, `store game-areas`) its text
 # names before the trailing comment, else the area verdict $d named, lowercased; "" with neither.
 def row_area($d; $games): ((.text // "") | split("<!--") | .[0] // "" | ascii_downcase) as $t
   | (first(($games[.project] // [])[] | select(. as $g | $t | test("\\b\($g)\\b"))) // (if ($d.area | type) == "string" then $d.area | ascii_downcase else "" end));'

@@ -6,10 +6,8 @@
 //! on these helpers; settle.sh's verbs are still the bash entry's (plan phase P167).
 
 use super::add::{self, Setting};
-use super::addcheck::{self, Checks};
 use super::addops::die;
 use super::itemevent::{self, Event};
-use super::owners::Item;
 use super::reads::setting;
 use super::{cli, gate, hold, setops, story, storyprio, writers};
 use crate::ask::reply::oneline;
@@ -22,19 +20,6 @@ use std::path::{Path, PathBuf};
 
 pub(super) fn env(k: &str) -> String {
     std::env::var(k).unwrap_or_default()
-}
-
-/// owner_check: the add's owner checks (addcheck) of one ask over the live items, its refusal said
-/// (`agent-queue: <why>`) and its exit kept (owned 8); a warning it prints goes on.
-pub(super) fn owner_check(items: &[Item], q: &Checks) -> Result<(), i32> {
-    let said = addcheck::check(items, q, &q.steps()).map_err(die)?;
-    if let Some(l) = &said.err {
-        eprintln!("{l}");
-    }
-    match said.rc {
-        0 => Ok(()),
-        rc => Err(rc),
-    }
 }
 
 /// The exclusive queue lock, as lock took it; `Err` is the exit when it cannot be had.

@@ -34,7 +34,7 @@ picks() {
 # its one-row-an-area cut, so the first of an area is the one picks takes; day_ranked adds the tier-3 rows to it.
 picks_ranked() {
   # bounded: each project's game names, the policy's rule names and one integer
-  jq -sc --slurpfile triage_queued <(triage_queued_json "$1") --argjson games "$(game_areas <<<"$1")" --argjson prules "$(policy_rules)" --argjson max "$UNATTENDED_TIER_CEILING" \
+  jq -sc --slurpfile triage_queued <(triage_queued_json "$1") --argjson games "$(dispatch_store game-areas <<<"$1")" --argjson prules "$(policy_rules)" --argjson max "$UNATTENDED_TIER_CEILING" \
     --slurpfile v <(latest_verdicts) "$RANK_JQ$ROW_JQ"'
     ($v | map({key: ([.project, .owner, .key] | tostring), value: .}) | from_entries) as $by
     | map(select(triage_queued | not) | . as $c | $by[[.project, .owner, .key] | tostring] as $d
@@ -370,7 +370,7 @@ take_epic() {
   sheet=$(np "$prof" projects 2>/dev/null | awk -F'\t' -v p="$project" '$1 == p { print $2; exit }')
   stage=$(stage_of "$sheet") && [ -n "$stage" ] ||
     { say "skip $project: epic $id: its project's stage cannot be read, so whether its stories dispatch cannot be"; return 1; }
-  dispatchable "$stage" || { say "skip $project: epic $id: its project is at stage $stage, before dev, so dispatch starts none of its stories but the stage rollup row and the rows under it, which the board walks take (draft_scope)"; return 1; }
+  dispatchable "$stage" || { say "skip $project: epic $id: its project is at stage $stage, before dev, so dispatch starts none of its stories but the stage rollup row and the rows under it, which the board walks take (draft-scope)"; return 1; }
   why=$(off_project "$project")
   [ -z "$why" ] || { say "skip $project: epic $id: $why"; return 1; }
   load_kinds
@@ -974,7 +974,7 @@ t3_held() {
   { t3_skip_into skip "$3"; [ -n "$skip" ] && ! authpr_row "$1" "$2" "${3%%<!--*}" "${4:-}"; } || row_human_owned "$3"
 }
 
-# t3_rows <judged> [judging] -> the open agent-owned rows on the agent board of every DISPATCH_PROFILES project at stage dev or later (a draft: its stage rollup row and the rows under it, draft_scope)
+# t3_rows <judged> [judging] -> the open agent-owned rows on the agent board of every DISPATCH_PROFILES project at stage dev or later (a draft: its stage rollup row and the rows under it, draft-scope)
 # that a worker may not take because of tier alone: no tier tag below 3 and not on the human-merge list
 # (t3_held), save an auth row authpr_row lets through (judging: unjudged_rows, so the judge sees it). `order` is the
 # row's place on its board, newest first; `rank` puts what the human asked for, then observer rows,
@@ -1004,7 +1004,7 @@ t3_rows() {
       [ -n "$repo" ] && [ -d "$repo" ] || continue
       pidle=$(pool_idle_of "$name")
       n=0
-      board=$(rows "$prof" "$name" agent); scope=${draft:+$(draft_scope "$board")}
+      board=$(rows "$prof" "$name" agent); scope=${draft:+$(dispatch_store draft-scope <<<"$board")}
       row_kinds_load <<<"$board"
       row_sigs_load <<<"$board"
       recs=''   # one record a row, one jq a board (ROW_RECS_JQ), as cmd_candidates
@@ -1065,7 +1065,7 @@ t3_rows() {
 t3_ready() {
   [ -n "$1" ] || return 0
   # bounded: one line per dispatch policy rule; project area names, one per project
-  jq -sc --slurpfile triage_queued <(triage_queued_json "$1") --argjson prules "$(policy_rules)" --argjson games "$(game_areas <<<"$1")" --slurpfile v <(latest_verdicts) "$ROW_JQ"'
+  jq -sc --slurpfile triage_queued <(triage_queued_json "$1") --argjson prules "$(policy_rules)" --argjson games "$(dispatch_store game-areas <<<"$1")" --slurpfile v <(latest_verdicts) "$ROW_JQ"'
     ($v | map({key: ([.project, .owner, .key] | tostring), value: .}) | from_entries) as $by
     | .[] | select(triage_queued | not) | . as $c | $by[[.project, .owner, .key] | tostring] as $d
     | if $c.gated == true then select(($d == null or $d.verdict != "failed") and ($d | compliance_held($c) | not)) | . + {area: row_area($d; $games)}

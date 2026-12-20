@@ -227,6 +227,19 @@ fn area_warning(q: &Checks, held: &[&Item]) -> Said {
     )
 }
 
+/// check over `items` with all of `q`'s steps, for a verb run under the lock it holds: the line on stderr,
+/// and Err its exit unless 0.
+pub fn held(items: &[Item], q: &Checks) -> Result<(), i32> {
+    let said = check(items, q, &q.steps()).map_err(super::addops::die)?;
+    if let Some(l) = &said.err {
+        eprintln!("{l}");
+    }
+    match said.rc {
+        0 => Ok(()),
+        rc => Err(rc),
+    }
+}
+
 /// The owner checks of one call (`steps`, from `q.steps()`) over the active items: the first refusal,
 /// with its exit, or the area warning (exit 0). A plan phase the calling session's own item holds is
 /// no refusal.

@@ -8,12 +8,12 @@
 //! `agent-queue glue pr-dir` and `glue pr-view` until the forge client is native (plan P43).
 
 use super::add::{self, Setting};
-use super::addcheck::Checks;
+use super::addcheck::{self, Checks};
 use super::additem::{self, Machine};
 use super::addops::{self, die};
 use super::moveverbs::{fatal, stamp_outcome, world, Ends};
 use super::owners::{self, Ask, Item};
-use super::setverbs::{env, exclusive, find, item_set, owner_check, synced};
+use super::setverbs::{env, exclusive, find, item_set, synced};
 use super::{
     addsteps, admit, admitops, closerows, gate, hold, setops, setrows, store, story, storyprio,
     takes, writers,
@@ -588,7 +588,7 @@ fn live_owners(s: &Setting, f: &Path, c: &SetCall, takes_set: &str) -> Result<()
     let mut planned = false;
     for kv in &c.kvs {
         match key(kv) {
-            "tags" => owner_check(
+            "tags" => addcheck::held(
                 &items,
                 &Checks {
                     slug: &c.slug,
@@ -609,7 +609,7 @@ fn live_owners(s: &Setting, f: &Path, c: &SetCall, takes_set: &str) -> Result<()
     if !planned || plan.is_empty() {
         return Ok(());
     }
-    owner_check(
+    addcheck::held(
         &items,
         &Checks {
             slug: &c.slug,
@@ -1073,28 +1073,28 @@ mod tests {
             tags: "cause:w1",
             ..Checks::default()
         };
-        assert_eq!(owner_check(&items, &q), Err(1));
+        assert_eq!(addcheck::held(&items, &q), Err(1));
         let q = Checks {
             slug: "ar-1",
             plan: "/p/plan.md",
             phases: "4",
             ..Checks::default()
         };
-        assert_eq!(owner_check(&items, &q), Err(1));
+        assert_eq!(addcheck::held(&items, &q), Err(1));
         // Negative controls: another cause and another phase pass.
         let q = Checks {
             slug: "ar-1",
             tags: "cause:w2",
             ..Checks::default()
         };
-        assert_eq!(owner_check(&items, &q), Ok(()));
+        assert_eq!(addcheck::held(&items, &q), Ok(()));
         let q = Checks {
             slug: "ar-1",
             plan: "/p/plan.md",
             phases: "5",
             ..Checks::default()
         };
-        assert_eq!(owner_check(&items, &q), Ok(()));
+        assert_eq!(addcheck::held(&items, &q), Ok(()));
     }
 
     #[test]

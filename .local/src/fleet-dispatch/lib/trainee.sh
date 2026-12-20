@@ -688,7 +688,7 @@ trainee_rows() {
   for prof in "${projects[@]}"; do [ -z "$prof" ] || walks+=("t3"$'\t'"$prof" "open"$'\t'"$prof"); done
   fan_out "$w" trainee_walk -- "${walks[@]}" >"$d/rows" || { echo "fleet-dispatch: trainee_rows: a board walk failed" >&2; rm -rf "$d"; return 1; }
   # bounded: one line per dispatch policy rule; project area names, one per project
-  jq -sc --slurpfile triage_queued <(triage_queued_json "$(cat "$d/rows")") --arg today "${DISPATCH_TODAY:-$(date +%F)}" --argjson prules "$(policy_rules)" --argjson games "$(game_areas <"$d/rows")" \
+  jq -sc --slurpfile triage_queued <(triage_queued_json "$(cat "$d/rows")") --arg today "${DISPATCH_TODAY:-$(date +%F)}" --argjson prules "$(policy_rules)" --argjson games "$(dispatch_store game-areas <"$d/rows")" \
     --slurpfile v <(latest_verdicts) --slurpfile b "$d/board" "$RANK_JQ$ROW_JQ"'
     ($v | map({key: ([.project, .owner, .key] | tostring), value: .}) | from_entries) as $by
     | ($b[0].rows // [] | map(select(.id != null) | {key: ([.project, .owner, .id] | tostring), value: ((.details // []) | join("\n"))}) | from_entries) as $briefs

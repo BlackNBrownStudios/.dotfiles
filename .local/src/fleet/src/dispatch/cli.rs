@@ -15,15 +15,36 @@
 //! item-points                            an item's points, from its row or its task's #pts/N, or nothing (trainee.sh)
 //! trainee-kind-ok --kinds F KIND         exit 0 when the kind registry F lets a trainee take KIND, else 1 (trainee.sh)
 //! no-diff-kind FILE                      the kind of no-diff FILE's first line declares, the file then removed; nothing with no file (trainee.sh)
+//! pass-held --file PASS_HELD             the runnable items' JSON lines -> `[{kind, cause, n}]`, what the pass held each for (headroom.sh)
+//! could-start --slots N --runnable N     pass-held's answer -> the count pick_item would start (headroom.sh)
+//! hosts-text                             host_rows' JSON lines -> one line a worker (hosts.sh)
+//! host-fails --days N [--me H --ten E]   `agent-queue list --json --state done` -> each worker's failure rate; `{}` for a list that does not read (hosts.sh)
+//! draft-scope                            a board's `<id>\t<row text>` lines -> the ids a draft dispatches (fill.sh, row-facts.sh)
+//! item-cause --fallback KEY              an item's JSON -> the cause an ask about it is keyed by (adopt.sh, settle.sh)
 //! rollup-trainee --since S --stamps JSON --lane-runs FILE | rollup-ends --since S --stamps JSON (done items as JSON lines on stdin) | rollup-events --since S --stamps JSON --lane-events FILE
 //!                                        the causes of runs that did not land as `kind cid cause title n pairs hs why` lines; an unreadable log is exit 1 for rollup-trainee, nothing for rollup-events (ladder.sh)
 //! rollup-open CID... < board             `cid TAB text` for each cid an open fleet-dispatch row holds (ladder.sh)
 //! judge-schema --schema FILE --n N --rules JSON --caps JSON   the schema held to the call's rows (verdicts.sh)
 //! judge-missing --got FILE < rows        each row (JSON lines) no verdict line of FILE names (verdicts.sh)
 //! capability-names [CLASS...] < keys     the JSON array a verdict's `capability` is one of (verdicts.sh)
+//! sig | sigs                             the 12-hex sha256 of all of stdin, or of each newline-ended line of it (row-facts.sh)
+//! game-areas < candidates                `{project: [game...]}` for each candidate repo with an Assets/Games (row-facts.sh)
+//! sprint-rows < board                    `row TAB p TAB id TAB 1|2` per sprint row, then `project TAB p` per sprint project (row-facts.sh)
+//! gate-lines < gate --json lines         `key US state US why US queue` per gate tag, a row hold keyed tag@row (row-facts.sh)
+//! idle-pool-cfg CLASSES                  the idle_pool pools (JSON) and busy_below, a line each; exit 1 for no knob (row-facts.sh)
+//! pool-idle --idle JSON < workflows      `repo TAB pool` per repo whose CI runs on an idle pool (row-facts.sh)
+//! focus-projects < prios                 the projects on #prio/focus, space-separated (row-facts.sh)
+//! item-tag TAG                           exit 0 when the item's `tags` name TAG (pace.sh: needs:lease, needs:workflow-scope)
+//! cluster-item --projects LIST           exit 0 when the item's project is one of the words of LIST (pace.sh)
+//! short-item                             exit 0 when the item is marked `short` (pace.sh)
+//! over-pace --max M LOAD CORES [PEND]    exit 0 when LOAD plus PEND, per core, is over M (pace.sh)
+//! other-room --harnesses F < rows        exit 0 when a source a harness of F spends has room in the `claude-acct room --json` rows (pace.sh)
 
-use super::{launch, restore, rollup, start, trainee, verdicts};
+use super::{
+    board, held, hosts, launch, pace, restore, rollup, rowfacts, start, trainee, verdicts,
+};
 use crate::call::{emit, front, need, say, Call};
+use crate::clock;
 use crate::json::{self, Value};
 use std::io::ErrorKind;
 
@@ -109,6 +130,23 @@ const OPS: &[(&str, &[&str], usize, Op)] = &[
     }),
     ("trainee-kind-ok", &["--kinds"], 1, trainee_kind_ok),
     ("no-diff-kind", &[], 1, no_diff_kind),
+    ("pass-held", &["--file"], 0, pass_held),
+    ("could-start", &["--slots", "--runnable"], 0, could_start),
+    ("hosts-text", &[], 0, |c| {
+        print!("{}", hosts::hosts_text(&json::values(&c.stdin_text()?)));
+        Ok(0)
+    }),
+    ("host-fails", &["--days", "--me", "--ten"], 0, host_fails),
+    ("draft-scope", &[], 0, |c| {
+        board::draft_scope(&c.stdin_text()?).iter().for_each(emit);
+        Ok(0)
+    }),
+    ("item-cause", &["--fallback"], 0, |c| {
+        let fallback = need(c, "--fallback")?;
+        let item = json::parse(c.stdin_text()?.trim());
+        emit(board::item_cause(item.as_ref(), fallback));
+        Ok(0)
+    }),
     (
         "rollup-trainee",
         &["--since", "--stamps", "--lane-runs"],
@@ -139,7 +177,102 @@ const OPS: &[(&str, &[&str], usize, Op)] = &[
         emit(verdicts::capability_names(&c.stdin_text()?, &c.words));
         Ok(0)
     }),
+    ("sig", &[], 0, |c| {
+        emit(rowfacts::sig(&c.stdin_bytes()?));
+        Ok(0)
+    }),
+    ("sigs", &[], 0, |c| lines(rowfacts::sigs(&c.stdin_bytes()?))),
+    ("game-areas", &[], 0, |c| {
+        emit(rowfacts::game_areas(&c.stdin_text()?).to_json());
+        Ok(0)
+    }),
+    ("sprint-rows", &[], 0, |c| {
+        lines(rowfacts::sprint_rows(&c.stdin_text()?))
+    }),
+    ("gate-lines", &[], 0, |c| {
+        lines(rowfacts::gate_lines(&c.stdin_text()?))
+    }),
+    ("idle-pool-cfg", &[], 1, idle_pool_cfg),
+    ("pool-idle", &["--idle"], 0, |c| {
+        // lenient, as `jq 2>/dev/null` read it: a bad workflows answer joins as no runs, not an error
+        let wf = json::values(&c.stdin_text()?).into_iter().next();
+        lines(rowfacts::pool_idle(
+            &json_of(c, "--idle")?,
+            &wf.unwrap_or(Value::Null),
+        ))
+    }),
+    ("focus-projects", &[], 0, |c| {
+        Ok(text_out(&rowfacts::focus_projects(&c.stdin_text()?)))
+    }),
+    ("item-tag", &[], 1, |c| {
+        let tag = c.word(0, "a tag")?;
+        Ok(verdict(item_is(c, |it| pace::has_tag(it, tag))?))
+    }),
+    ("cluster-item", &["--projects"], 0, |c| {
+        let list = need(c, "--projects")?;
+        Ok(verdict(item_is(c, |it| pace::cluster_item(it, list))?))
+    }),
+    ("short-item", &[], 0, |c| {
+        Ok(verdict(item_is(c, pace::short_item)?))
+    }),
+    ("over-pace", &["--max"], 3, over_pace),
+    ("other-room", &["--harnesses"], 0, other_room),
 ];
+
+/// The knob's two lines, or exit 1 when the classes file is missing or sets no knob, as `jq -e` failed.
+fn idle_pool_cfg(c: &Call) -> Result<i32, String> {
+    let f = c.word(0, "a classes file")?;
+    Ok(
+        match c
+            .read_file("classes", f)
+            .ok()
+            .as_deref()
+            .and_then(rowfacts::idle_pool_cfg)
+        {
+            Some((pools, below)) => {
+                emit(format!("{pools}\n{below}"));
+                0
+            }
+            None => 1,
+        },
+    )
+}
+
+/// A flag's value as a whole number; its absence or any other text refuses the call.
+fn int(c: &Call, flag: &str) -> Result<i64, String> {
+    let v = need(c, flag)?;
+    v.parse()
+        .map_err(|_| format!("{}: {flag} {v} is not a whole number", c.op))
+}
+
+fn pass_held(c: &Call) -> Result<i32, String> {
+    // an unreadable record is none, as the bash's `cat 2>/dev/null` read it
+    let rec = std::fs::read(need(c, "--file")?).unwrap_or_default();
+    let items = json::values(&c.stdin_text()?);
+    emit(held::pass_held(&String::from_utf8_lossy(&rec), &items).to_json());
+    Ok(0)
+}
+
+fn could_start(c: &Call) -> Result<i32, String> {
+    let (slots, runnable) = (int(c, "--slots")?, int(c, "--runnable")?);
+    let held = json::parse(c.stdin_text()?.trim());
+    emit(held::could_start(slots, runnable, held.as_ref()).to_string());
+    Ok(0)
+}
+
+fn host_fails(c: &Call) -> Result<i32, String> {
+    let since = clock::utc_z(clock::now_f64() as i64 - int(c, "--days")? * 86_400);
+    let ten = c.flag("--ten").and_then(json::tonumber);
+    let items: Result<Vec<Value>, usize> = json::stream(&c.stdin_text()?)
+        .map(|v| v.map(|v| v.0))
+        .collect();
+    let out = match items {
+        Ok(items) => hosts::host_fails(&items, &since, c.flag("--me").unwrap_or(""), ten.as_ref()),
+        Err(_) => Value::Obj(Vec::new()),
+    };
+    emit(out.to_json());
+    Ok(0)
+}
 
 fn json_of(c: &Call, flag: &str) -> Result<Value, String> {
     json::parse(need(c, flag)?).ok_or(format!("{} {flag} is not JSON", c.op))
@@ -196,6 +329,38 @@ fn judge_schema(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
+/// A predicate's answer as its exit code: 0 for yes, 1 for no.
+fn verdict(yes: bool) -> i32 {
+    i32::from(!yes)
+}
+
+/// Whether the item on stdin passes `is`; a text that is no JSON is no item, as jq -e read it false.
+fn item_is(c: &Call, is: impl Fn(&Value) -> bool) -> Result<bool, String> {
+    Ok(json::parse(c.stdin_text()?.trim()).is_some_and(|it| is(&it)))
+}
+
+fn over_pace(c: &Call) -> Result<i32, String> {
+    let (load, cores) = (c.word(0, "a load")?, c.word(1, "cores")?);
+    let pending = c.words.get(2).map_or("0", String::as_str);
+    Ok(verdict(pace::over_pace(
+        load,
+        cores,
+        pending,
+        need(c, "--max")?,
+    )))
+}
+
+fn other_room(c: &Call) -> Result<i32, String> {
+    // a map that cannot be read, or an empty answer, is no room, as `[ -r ] && [ -n ]` and jq -e read it
+    let Ok(map) = std::fs::read_to_string(need(c, "--harnesses")?) else {
+        return Ok(1);
+    };
+    let (map, rows) = (json::parse(map.trim()), json::parse(c.stdin_text()?.trim()));
+    Ok(verdict(
+        matches!((&rows, &map), (Some(r), Some(m)) if pace::other_room(r, m)),
+    ))
+}
+
 fn claude_only(c: &Call) -> Result<i32, String> {
     // jq -e read a text that is no JSON, or none, as false
     let text = c.stdin_text()?;
@@ -205,9 +370,7 @@ fn claude_only(c: &Call) -> Result<i32, String> {
 
 fn harness_key_file(c: &Call) -> Result<i32, String> {
     let h = c.word(0, "a harness")?;
-    let f = c
-        .flag("--harnesses")
-        .ok_or("harness-key-file needs --harnesses")?;
+    let f = need(c, "--harnesses")?;
     let map = match std::fs::read_to_string(f).map(|t| json::parse(t.trim())) {
         Ok(Some(m)) => m,
         Ok(None) => return Err(format!("harness-key-file: {f} is no JSON value")),
@@ -306,6 +469,59 @@ mod tests {
             64
         );
         assert_eq!(run(&args(&["start-routed"])), 64);
+    }
+
+    #[test]
+    fn over_pace_answers_by_exit_code_and_needs_its_max_and_load() {
+        assert_eq!(run(&args(&["over-pace", "--max", "0.8", "9", "10"])), 0);
+        assert_eq!(
+            run(&args(&["over-pace", "--max", "0.8", "6", "10", "3"])),
+            0
+        );
+        // NEGATIVE CONTROL: under the pace is 1; no --max, no cores and a fourth word are refused
+        assert_eq!(run(&args(&["over-pace", "--max", "0.8", "7", "10"])), 1);
+        assert_eq!(run(&args(&["over-pace", "9", "10"])), 64);
+        assert_eq!(run(&args(&["over-pace", "--max", "0.8", "9"])), 64);
+        assert_eq!(
+            run(&args(&["over-pace", "--max", "0.8", "9", "10", "0", "1"])),
+            64
+        );
+    }
+
+    #[test]
+    fn an_op_refuses_a_value_it_needs_before_it_reads_stdin() {
+        let call = |a: &[&str]| dispatch(&Call::parse(&args(a), &[]).unwrap());
+        assert_eq!(
+            call(&["hosts-text", "--json", "1"]),
+            Err("hosts-text: no flag --json".into())
+        );
+        assert_eq!(
+            call(&["item-cause"]),
+            Err("item-cause needs --fallback".into())
+        );
+        assert_eq!(
+            call(&["could-start", "--slots", "two", "--runnable", "3"]),
+            Err("could-start: --slots two is not a whole number".into())
+        );
+        assert_eq!(
+            call(&["host-fails", "--days", "7d"]),
+            Err("host-fails: --days 7d is not a whole number".into())
+        );
+    }
+
+    #[test]
+    fn the_item_ops_refuse_a_call_missing_what_they_name_before_reading_stdin() {
+        assert_eq!(run(&args(&["item-tag"])), 64);
+        assert_eq!(run(&args(&["item-tag", "a", "b"])), 64);
+        assert_eq!(run(&args(&["cluster-item"])), 64);
+        assert_eq!(run(&args(&["short-item", "extra"])), 64);
+    }
+
+    #[test]
+    fn other_room_with_no_readable_map_is_no_room_not_a_refusal() {
+        let none = "/nonexistent/harnesses.json";
+        assert_eq!(run(&args(&["other-room", "--harnesses", none])), 1);
+        assert_eq!(run(&args(&["other-room"])), 64);
     }
 
     #[test]

@@ -168,7 +168,7 @@
 #   admission [--json] [--exemptions]    the runnable items, the adds sent to the board and the land steps let in in 7 days
 #   mix [--json]          each class of service: share, runnable, started in its window, and the starved ones
 #   lock-miss [--hours H] [--max N]   the queue lock timeouts in the last H hours (1) against N (3); exit 1 over it
-# Starts at add (fleet-dispatch start --item, see start_at_add): an urgent or high plan item, and, from
+# Starts at add (fleet-dispatch start --item, see fleet src/queue/writers.rs start_at_add): an urgent or high plan item, and, from
 # the human at hand (caller_at_hand), an urgent oneshot and each queued phase of an urgent or high --plan.
 # A held add waits in queued/ on its own after: and hold tags (src/queue/hold.rs), and dispatch starts it once they
 # clear; only a wait on a board row (--after <row-id>) is filed as its board row carrying the gate, and
@@ -193,7 +193,7 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/core.sh"
 # The verb libs load on first call (lazy_lib, core.sh): a start sourced all of them, about 40 ms (ar-9957).
-lazy_lib "$SPLIT_DIR"/lib/{holds,glue,plan,move,settle}.sh
+lazy_lib "$SPLIT_DIR"/lib/{holds,glue,plan,settle}.sh
 # <<< tool libs
 
 set -uo pipefail
@@ -323,7 +323,7 @@ AQ_EX_HELD=5
 # is read only from its own verb.
 AQ_EX_GATED=6
 # A promote's add (--from board:<project>:<id>), or an add whose story row (an open twin notes hands back, a --row
-# linked before the lock) another live item already works or takes (owner_check: src/queue/addcheck.rs, its from and story checks):
+# linked before the lock) another live item already works or takes (src/queue/addcheck.rs, its from and story checks):
 # nothing is written, and the row stays that item's. Two items on one row lose a close: agent-land leaves the row to
 # the other item's landing, and when that item is returned instead, the row goes back open with its work merged
 # (2026-12-01: ucp-3386 after #3553, ar-6521).
@@ -437,13 +437,13 @@ trap 'exit 1' "$AQ_TWIN_SIG"
 # store-sync-fresh (ar-3439: a worker's claim started an item 12 seconds after origin held the
 # dispatcher's start, 2026-12-03).
 case "${1:-}" in
-  cancel | drop | return | start | reopen) fresh_item "${2:-}" ;;
+  cancel | drop | return) fresh_item "${2:-}" ;;
 esac
 command -v jq >/dev/null || die "jq not on PATH"
 case "${1:-}" in
   # A work machine queues nothing, and a client's project is refused off its machine (src/queue/additem.rs add_guard).
   # add is the native verb (fleet src/queue/add.rs, add --plan: planadd.rs), never run through this entry.
-  cancel | drop | return | reclose | start | reopen | gate) v="$1"; shift; "cmd_$v" "$@" ;;
+  cancel | drop | return | reclose | gate) v="$1"; shift; "cmd_$v" "$@" ;;
   drop-evidence | glue | outbox-filed | settle-after | phases-resolve) v="${1//-/_}"; shift; "cmd_$v" "$@" ;;
   release-waiting | held-tasks) hold_run "$@" ;;
   backfill-briefs) shift; aq_store backfill-briefs --map "$AQ_MAP" --in-session "$(caller_in_session && echo 1)" -- "$@" ;;

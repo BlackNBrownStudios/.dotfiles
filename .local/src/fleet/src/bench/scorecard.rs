@@ -457,14 +457,14 @@ fn wakes(w: &Value, target: &Value, win: &str) -> Result<String, String> {
 }
 
 /// `run_rows`: a run ledger line as {s, res, branch, repo}, `res` kept as whether it passed.
-struct Run {
-    s: f64,
-    passed: bool,
+pub(crate) struct Run {
+    pub(crate) s: f64,
+    pub(crate) passed: bool,
     branch: Value,
     repo: Value,
 }
 
-fn run_rows(text: &str) -> Vec<Run> {
+pub(crate) fn run_rows(text: &str) -> Vec<Run> {
     let row = |l: &str| {
         let cut: Vec<&str> = l.split('\t').collect();
         let field = |i: usize| cut.get(i).map_or(Value::Null, |x| s(x));

@@ -1,16 +1,16 @@
-//! The move.sh verbs that hand an item on, native: `claim` (a session recorded, an own claim's start),
+//! The verbs that hand an item on (once lib/move.sh's), native: `claim` (a session recorded, an own claim's start),
 //! `requeue` (back to the queue behind a held resource) and `handoff` (to a fresh session, or to review on
 //! an awaited PR). Each moves through moveverbs.rs's move under the exclusive lock and reports the move once
 //! the lock is gone, as move does. The caller's tmux session, window and host come from the glue
 //! (`hand-session`, as add --running records them); handoff's head check is the glue's `handoff-head`.
 
 use super::add::Setting;
-use super::addcheck::Checks;
+use super::addcheck::{self, Checks};
 use super::addops::die;
 use super::moveverbs::{
     event, fatal, flag_values, move_locked, report, world, write, Ends, Move, Moved,
 };
-use super::setverbs::{env, exclusive, find, item_set, owner_check, transition};
+use super::setverbs::{env, exclusive, find, item_set, transition};
 use super::{gate, hold, owners, ownstamps, store};
 use crate::ask::set::{pair, Pair};
 use std::path::Path;
@@ -204,7 +204,7 @@ fn area_held(s: &Setting, f: &Path, slug: &str) -> Result<(), i32> {
         area: &area,
         ..Checks::default()
     };
-    owner_check(&owners::active_items(&s.dir), &q)
+    addcheck::held(&owners::active_items(&s.dir), &q)
 }
 
 /// `agent-queue requeue <slug> --hold <resource> [--class <class>]`: put an active item back in the queue,

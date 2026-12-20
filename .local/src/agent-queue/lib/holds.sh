@@ -195,7 +195,7 @@ admit_run() {
 # caller sets: before ar-6691 any shell passed with AGENT_QUEUE_PULL=dispatch. Any other add, a dispatch-run
 # agent's or a filer's, is filed on the board instead and exits AQ_EX_HELD (admit.rs board_hold).
 # Provisional (rules.jsonl, anchor "Only the board fills the queue"): hand sessions add straight in;
-# the human, 2026-11-19, made their want start at add there (start_at_add).
+# the human, 2026-11-19, made their want start at add there (fleet src/queue/writers.rs start_at_add).
 # pull_ok <running> <from> <from_given> -> true when this add may go into the queue at all: one of the
 # signals below holds, and its row of admission.json is active (src/queue/admission.rs pull_ok). The signals
 # are caller identity, which is bash (lib/caller.sh).

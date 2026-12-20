@@ -37,7 +37,7 @@ const EX_MOVED_ON: i32 = 3; // mechanism: the exit contract move --if's callers 
 /// fleet-sessions at a window that no longer works it. `sessions:` stays: it is the history of who worked
 /// the item. lane_run goes too, as the next start logs a run of its own, and host:, since the next start may
 /// run it here, and compact_window, its A/B arm (compact_arm), and pos, a place in the queue (ar-8246).
-const REQUEUE_DROPS: [&str; 10] = [
+pub(super) const REQUEUE_DROPS: [&str; 10] = [
     "session",
     "window",
     "started",
@@ -71,7 +71,7 @@ pub(super) fn world(s: &Setting) -> Result<hold::World, i32> {
         .map_err(die)
 }
 
-fn owned(v: &[&str]) -> Vec<String> {
+pub(super) fn owned(v: &[&str]) -> Vec<String> {
     v.iter().map(|x| x.to_string()).collect()
 }
 
@@ -509,6 +509,22 @@ fn move_gates(s: &Setting, m: &Move, f: &Path, from: &str, ends: &Ends) -> Resul
     Ok(why)
 }
 
+/// The stamps of a move to queued. `requeued` is when it went back: the items engine (items.rs) reads its
+/// ready time from there, since `started` is gone and a restart a week later would otherwise read as a week
+/// of waiting since the predecessor finished. `first_started` keeps the first start, set once: stats
+/// measures a chain handoff to it (ar-4436). An item never started gets neither.
+pub(super) fn queued_stamps(f: &Path, now: &str) -> Vec<Pair> {
+    let st = store::field(f, "started");
+    let mut pairs = Vec::new();
+    if !st.is_empty() {
+        pairs.push(pair("requeued", now));
+        if store::field(f, "first_started").is_empty() {
+            pairs.push(pair("first_started", &st));
+        }
+    }
+    pairs
+}
+
 /// The header writes of the state the item goes to, and a close's stamps (close-stamp, close.rs, writes the
 /// close, end_reason and why in one header write). Ok is the end the outcome reads: the caller's --end, none
 /// for a close ok (but one landed_by_other) or a cancel.
@@ -517,21 +533,7 @@ fn state_write(s: &Setting, m: &Move, f: &Path, why: &str) -> Result<String, i32
     let now = clock::utc_z(clock::now());
     let mut end = m.end.clone();
     match m.to.as_str() {
-        // `requeued` is when it went back: the items engine (items.rs) reads its ready time from there, since
-        // `started` is gone and a restart a week later would otherwise read as a week of waiting since the
-        // predecessor finished. `first_started` keeps the first start, set once: stats measures a chain
-        // handoff to it (ar-4436).
-        "queued" => {
-            let st = store::field(f, "started");
-            let mut pairs = Vec::new();
-            if !st.is_empty() {
-                pairs.push(pair("requeued", &now));
-                if store::field(f, "first_started").is_empty() {
-                    pairs.push(pair("first_started", &st));
-                }
-            }
-            write(f, &pairs, &REQUEUE_DROPS)?;
-        }
+        "queued" => write(f, &queued_stamps(f, &now), &REQUEUE_DROPS)?,
         "running" => start_write(s, f, &now)?,
         "review" => {
             let mut pairs = vec![pair("review", &now)];
@@ -722,7 +724,7 @@ pub(super) fn report(s: &Setting, m: &Move, mv: &Moved, ends: &Ends) -> PathBuf 
 }
 
 /// mark_row: the item's board row records its queue state through notes, each warning on stderr.
-fn mark(f: &Path, verb: &str) {
+pub(super) fn mark(f: &Path, verb: &str) {
     for w in takes::mark_row(&story::Real, &f.to_string_lossy(), verb) {
         eprintln!("{w}");
     }
