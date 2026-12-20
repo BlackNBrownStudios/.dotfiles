@@ -415,13 +415,33 @@ fn window_ledgers(env: &Env, session: &str, window: &str) -> Vec<PathBuf> {
         .collect()
 }
 
+/// One wake from the budget for `k`: a fault (the budget unreadable or unrecorded) is said, sets
+/// `rc`, and wakes nobody, as no room does.
+fn took(env: &Env, k: &str, rc: &mut i32) -> bool {
+    sys::wake(env).take("unpark", k).unwrap_or_else(|e| {
+        eprintln!("claude-acct: unpark: {e}");
+        *rc = 1;
+        false
+    })
+}
+
+/// The line for the `left` that stay parked: the budget and when to try again, or why there is none.
+fn say_left(env: &Env, left: usize) {
+    if left == 0 {
+        return;
+    }
+    match sys::wake(env).words() {
+        Ok(b) => println!("claude-acct: unpark: {left} stay parked: {b}, none while fleet-assess reads HOLD; run unpark --all again then"),
+        Err(e) => println!("claude-acct: unpark: {left} stay parked: {e}"),
+    }
+}
+
 /// `unpark --all`: every ledger this verb owns (why=park), taken from the shared wake budget; a
 /// preempt, a pr park or another owner's is left to it.
 fn unpark_all(c: &Ctx, env: &Env) -> i32 {
     let (mut rc, mut n, mut left, mut refused) = (0, 0usize, 0, false);
     let mut owned = Vec::new();
     let mut lock = Lock::default();
-    let wake = sys::wake(env);
     for f in ci::ledgers(&env.parked) {
         n += 1;
         let (k, text) = (base_name(&f), fs::read_to_string(&f).unwrap_or_default());
@@ -454,21 +474,13 @@ fn unpark_all(c: &Ctx, env: &Env) -> i32 {
             n -= 1;
             continue;
         }
-        match wake.take("unpark", &k) {
-            Ok(true) => {
-                if unpark_ledger(c, env, "unpark", &f, &mut lock, None, "") != 0 {
-                    rc = 1;
-                }
+        if took(env, &k, &mut rc) {
+            if unpark_ledger(c, env, "unpark", &f, &mut lock, None, "") != 0 {
+                rc = 1;
             }
-            Ok(false) => {
-                refused = true;
-                left += 1;
-            }
-            Err(e) => {
-                eprintln!("claude-acct: unpark: {e}");
-                (refused, rc) = (true, 1);
-                left += 1;
-            }
+        } else {
+            refused = true;
+            left += 1;
         }
         lock.release();
     }
@@ -478,12 +490,7 @@ fn unpark_all(c: &Ctx, env: &Env) -> i32 {
     for o in &owned {
         println!("claude-acct: unpark: left to its owner: {o}");
     }
-    if left > 0 {
-        match wake.words() {
-            Ok(budget) => println!("claude-acct: unpark: {left} stay parked: {budget}, none while fleet-assess reads HOLD; run unpark --all again then"),
-            Err(e) => println!("claude-acct: unpark: {left} stay parked: {e}"),
-        }
-    }
+    say_left(env, left);
     rc
 }
 

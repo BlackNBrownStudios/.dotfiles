@@ -37,7 +37,7 @@ pub fn run(args: &[String]) -> i32 {
 
 /// The exit of a budget that cannot be read or recorded, apart from 1 (no room), so a caller
 /// says why it stopped instead of "waits for the wake budget".
-pub const FAULT: i32 = 2;
+pub const FAULT: i32 = 2; // mechanism: an exit code, no operator choice
 
 #[cfg(test)]
 mod tests {
