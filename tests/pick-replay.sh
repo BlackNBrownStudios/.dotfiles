@@ -31,10 +31,12 @@ FLEET_RE='^\.local/src/(agent-queue|fleet-dispatch)/'
 die() { echo "pick-replay: $*" >&2; exit 2; }
 
 run_one() { # <worktree> <sha> <picker rev> <outdir> <agent-core>
-  local wt=$1 sha=$2 rev=$3 out=$4 core=$5 f
+  local wt=$1 sha=$2 rev=$3 out=$4 core=$5 f made=
   git -C "$wt" checkout -q --detach "$sha"
   # The build the commit's .local/bin/agent-core link names, git-ignored, so the checkouts keep it.
   mkdir -p "$wt/.local/src/fleet/target/release" && ln -sfn "$core" "$wt/.local/src/fleet/target/release/agent-core"
+  # A commit before the tracked link (a2f5344d23) gets one for this run, gone before the next checkout.
+  [ -L "$wt/.local/bin/agent-core" ] || { ln -s ../src/fleet/target/release/agent-core "$wt/.local/bin/agent-core" && made=1; }
   for f in $PICKER_FILES; do
     # Only pick-trace.sh may be missing at the rev; a failed read of any other picker file is a broken replay.
     if [ "$f" = tests/pick-trace.sh ] && ! git -C "$REPO" cat-file -e "$rev:$f" 2>/dev/null; then rm -f "$wt/$f"; continue; fi
@@ -43,6 +45,7 @@ run_one() { # <worktree> <sha> <picker rev> <outdir> <agent-core>
   chmod +x "$wt/tests/pick.sh"
   if (cd "$wt" && ./tests/pick.sh unit "$sha^" >"$out/$sha.picked" 2>"$out/$sha.why"); then : >"$out/$sha.done"; else echo "pick-replay: pick failed on $sha" >&2; fi
   git -C "$wt" checkout -q -- .
+  [ -z "$made" ] || rm -f "$wt/.local/bin/agent-core"
 }
 
 cmd_run() {

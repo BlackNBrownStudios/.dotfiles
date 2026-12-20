@@ -1397,7 +1397,7 @@ test_picked() {
   # only as "$AGENT_ASK", so #2385's agent-ask change was not picked and went red on main (ar-4309).
   local var ref code
   _test_pick_aliases
-  code="$(uncomment <<<"$text")"
+  code="$(uncomment <<<"$text")" || return 0 # one that does not run (agent-core not built, or older) picks: over-read
   if [ -n "$_TEST_PICK_ALIAS_RE" ]; then
     while read -r var ref; do
       code+=$'\n'"\$REPO_ROOT/$ref" text+=$'\n'"\$REPO_ROOT/$ref"

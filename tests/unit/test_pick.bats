@@ -18,6 +18,14 @@ setup() {
   assert_failure
 }
 
+# The negative control is the test above: theme_generated.bats is not picked when uncomment runs.
+@test "picker: an uncomment that does not run picks the test, never reads it as empty (P199)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _UNCOMMENT_CORE=/bin/false
+  run test_picked .local/bin/fleet-bench tests/unit/theme_generated.bats <"$REPO_ROOT/tests/unit/theme_generated.bats"
+  assert_success
+}
+
 # A test that globs a directory names no file in it: stop_hook_quiet.bats greps
 # .claude/hooks/stop-post.d/*.sh and never names 80-session-register.sh. test-pick.sh reads
 # `<dir>/` and `<dir>/*` as a reference to every file under <dir>.
