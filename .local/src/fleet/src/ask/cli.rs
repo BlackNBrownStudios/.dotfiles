@@ -257,27 +257,26 @@ fn dropped_in(root: &Path, args: &[String], here: impl Fn() -> String) -> String
         .filter(|k| !k.is_empty())
         .cloned()
         .unwrap_or_else(here);
-    let mut rows: Vec<(String, String)> = asks::files(root, scope_of(&key))
+    // Each row leads with `closed_at`, so sorting the rows sorts by the drop's time.
+    let mut rows: Vec<String> = asks::files(root, scope_of(&key))
         .iter()
         .filter_map(|p| Ask::read(p))
         .filter(|a| a.get("status") == "cancelled")
         .map(|a| {
-            let by = Some(a.get("closed_by"))
-                .filter(|b| !b.is_empty())
-                .unwrap_or("-");
-            let at = a.get("closed_at").to_string();
-            let row = format!(
-                "{at}\t{by}\t{}\t{}\t{}\t{}\n",
+            let by = a.get("closed_by");
+            format!(
+                "{}\t{}\t{}\t{}\t{}\t{}\n",
+                a.get("closed_at"),
+                if by.is_empty() { "-" } else { by },
                 a.get("closed_reason"),
                 a.get("id"),
                 a.get("project"),
                 a.get("question")
-            );
-            (at, row)
+            )
         })
         .collect();
     rows.sort_by(|a, b| b.cmp(a));
-    rows.into_iter().map(|(_, r)| r).collect()
+    rows.concat()
 }
 
 fn dropped_verb(args: &[String]) -> i32 {

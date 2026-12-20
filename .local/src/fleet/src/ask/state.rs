@@ -126,24 +126,13 @@ pub fn restore_ask(root: &Path, id: &str) -> Said {
     if id.is_empty() {
         return Err((EX_BAD_CALL, "usage: agent-ask restore <id>".into()));
     }
-    let file = find(root, id).ok_or((EX_MISSING, format!("agent-ask: no ask '{id}'")))?;
-    let drop: Vec<String> = CLOSE_KEYS.iter().map(|k| k.to_string()).collect();
-    let took = locked(&file, false, || {
-        let status = read(&file)?.get("status").to_string();
-        if status != "cancelled" {
-            return Ok(Some(status));
-        }
-        set::write_dropping(&file, &[pair("status", "pending")], &drop)?;
-        Ok(None)
-    })
-    .map_err(|e| failed(id, &e))?;
-    if let Some(status) = took {
-        return Err((
-            EX_BAD_CALL,
-            format!("agent-ask: {id} is {status}, not dropped; only a dropped ask is restored"),
-        ));
-    }
-    queue_changed(root);
+    let stamps: Vec<String> = CLOSE_KEYS.iter().map(|k| k.to_string()).collect();
+    let refuse = |status: &str| {
+        format!("agent-ask: {id} is {status}, not dropped; only a dropped ask is restored")
+    };
+    rewrite_if(root, id, "cancelled", refuse, |f| {
+        set::write_dropping(f, &[pair("status", "pending")], &stamps)
+    })?;
     Ok(format!("restored {id}"))
 }
 
@@ -154,24 +143,39 @@ pub fn edit_ask(root: &Path, id: &str, text: &[String]) -> Said {
     if id.is_empty() || to.is_empty() {
         return Err((EX_BAD_CALL, "usage: agent-ask edit <id> <text...>".into()));
     }
+    let refuse = |status: &str| {
+        format!("agent-ask: {id} is {status}; only a pending ask's question is edited")
+    };
+    rewrite_if(root, id, "pending", refuse, |f| {
+        set::write(f, &[pair("question", &to)])
+    })?;
+    Ok(format!("edited {id}"))
+}
+
+/// Rewrite ask `id` with `write` under its lock only while its status is `want`, then tell the
+/// queue. Another status writes nothing and is refused with `refuse(status)`.
+fn rewrite_if(
+    root: &Path,
+    id: &str,
+    want: &str,
+    refuse: impl FnOnce(&str) -> String,
+    write: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<(), (i32, String)> {
     let file = find(root, id).ok_or((EX_MISSING, format!("agent-ask: no ask '{id}'")))?;
     let took = locked(&file, false, || {
         let status = read(&file)?.get("status").to_string();
-        if status != "pending" {
+        if status != want {
             return Ok(Some(status));
         }
-        set::write(&file, &[pair("question", &to)])?;
+        write(&file)?;
         Ok(None)
     })
     .map_err(|e| failed(id, &e))?;
     if let Some(status) = took {
-        return Err((
-            EX_BAD_CALL,
-            format!("agent-ask: {id} is {status}; only a pending ask's question is edited"),
-        ));
+        return Err((EX_BAD_CALL, refuse(&status)));
     }
     queue_changed(root);
-    Ok(format!("edited {id}"))
+    Ok(())
 }
 
 /// Stamp `resumed_at` on ask `id`, so it leaves the `resumable` queue. A producer marks before it

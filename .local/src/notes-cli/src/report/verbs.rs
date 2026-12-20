@@ -187,11 +187,11 @@ pub fn dropped(p: &Profile) -> Vec<Entry> {
         .flat_map(|(d, dir)| dir_entries(d, &dir))
         .filter(|e| e.kind == Kind::Report && !e.dropped.is_empty())
         .collect();
-    out.sort_by(|a, b| {
-        b.drop_parts()
-            .1
-            .cmp(&a.drop_parts().1)
-            .then_with(|| b.day.cmp(&a.day))
+    out.sort_by_cached_key(|e| {
+        (
+            std::cmp::Reverse(e.drop_parts().1),
+            std::cmp::Reverse(e.day),
+        )
     });
     out
 }
