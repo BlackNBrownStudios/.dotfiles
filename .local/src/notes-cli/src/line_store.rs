@@ -59,6 +59,49 @@ pub(crate) fn who() -> String {
     Writer::from_env(None).stamp_name()
 }
 
+/// `edit --to`'s words as one trimmed line; none is refused, since `<store> drop` takes a line out.
+pub(crate) fn new_words(to: &str, store: &str) -> anyhow::Result<String> {
+    let to = agent_core::lines::one_line(to);
+    if to.trim().is_empty() {
+        anyhow::bail!("--to needs words; `{store} drop` takes a line out");
+    }
+    Ok(to.trim().to_string())
+}
+
+/// `drop --why`'s reason as one trimmed line; a drop with none is refused.
+pub(crate) fn reason(why: &str) -> anyhow::Result<String> {
+    let why = agent_core::lines::one_line(why);
+    if why.trim().is_empty() {
+        anyhow::bail!(
+            "--why needs a reason (vague, dup, done, stale, not-work, split, or your own words)"
+        );
+    }
+    Ok(why.trim().to_string())
+}
+
+/// The stamp of a drop made today by `by` for `why`.
+pub(crate) fn stamp_today<'a>(why: &'a str, by: &'a str) -> Stamp<'a> {
+    Stamp {
+        why,
+        on: chrono::Local::now().date_naive(),
+        by,
+    }
+}
+
+/// What a `show` verb prints: the line's words, then its detail lines.
+pub(crate) fn print_line(line: &InboxLine) {
+    println!("{}", line.text);
+    for d in &line.details {
+        println!("{d}");
+    }
+}
+
+/// What a line verb prints and exits with when its query names no `what` (`outbox line`).
+pub(crate) fn no_match(what: &str, pick: &Pick) -> anyhow::Result<i32> {
+    eprintln!("no {what} matches '{pick}'");
+    Ok(1)
+}
+
 /// One dropped entry as `<store> dropped --json` prints it.
 pub(crate) fn dropped_json(d: &Dropped) -> serde_json::Value {
     serde_json::json!({

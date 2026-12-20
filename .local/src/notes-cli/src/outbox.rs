@@ -592,16 +592,13 @@ pub fn answer(p: &Profile, log: &Logger, raw: &str, answer: &str) -> Result<i32>
 pub fn show_line(p: &Profile, pick: &Pick) -> Result<i32> {
     let lines = lines(p)?;
     let Some(n) = project_tasks::picked_line(pick, &lines)? else {
-        return no_line(pick);
+        return line_store::no_match("outbox line", pick);
     };
     let line = lines
         .iter()
         .find(|l| l.line == n)
         .expect("picked_line names a line of lines");
-    println!("{}", line.text);
-    for d in &line.details {
-        println!("{d}");
-    }
+    line_store::print_line(line);
     Ok(0)
 }
 
@@ -609,23 +606,20 @@ pub fn show_line(p: &Profile, pick: &Pick) -> Result<i32> {
 /// marker and detail lines stay. Recorded as a page edit records a reworded line: the old words
 /// close and the new open, so `notes log --steps` follows it.
 pub fn edit_line(p: &Profile, log: &Logger, pick: &Pick, to: &str) -> Result<i32> {
-    let to = agent_core::lines::one_line(to);
-    if to.trim().is_empty() {
-        bail!("--to needs words; `outbox drop` takes a line out");
-    }
+    let to = line_store::new_words(to, "outbox")?;
     let _lock = lock(p)?;
     let content = read(p)?;
     let n = project_tasks::picked_line(pick, &sheet::lines_in(&content, HEADING))?;
     let Some((out, was)) =
-        n.and_then(|n| line_store::edit(&content, HEADING, |l| l.line == n, to.trim()))
+        n.and_then(|n| line_store::edit(&content, HEADING, |l| l.line == n, &to))
     else {
-        return no_line(pick);
+        return line_store::no_match("outbox line", pick);
     };
     md::write_atomic(&p.outbox, &out)?;
     record_put(p, &content, &out);
     project_tasks::inbox_changed(p);
     log.info("outbox", "edited a line");
-    println!("edited {} -> {}", was.text, to.trim());
+    println!("edited {} -> {to}", was.text);
     Ok(0)
 }
 
@@ -635,26 +629,19 @@ pub fn edit_line(p: &Profile, log: &Logger, pick: &Pick, to: &str) -> Result<i32
 /// session's follow-up (`#from/`) are the callers: a human's line nobody asked about is never
 /// dropped. `outbox restore` puts it back.
 pub fn drop_line(p: &Profile, log: &Logger, pick: &Pick, why: &str) -> Result<i32> {
-    let why = agent_core::lines::one_line(why);
-    if why.trim().is_empty() {
-        bail!("--why needs a reason (vague, dup, done, stale, not-work, split, or your own words)");
-    }
+    let why = line_store::reason(why)?;
     let _lock = lock(p)?;
     let content = read(p)?;
     let n = project_tasks::picked_line(pick, &sheet::lines_in(&content, HEADING))?;
     let by = line_store::who();
-    let stamp = line_store::Stamp {
-        why: why.trim(),
-        on: chrono::Local::now().date_naive(),
-        by: &by,
-    };
+    let stamp = line_store::stamp_today(&why, &by);
     let Some((out, line)) =
         n.and_then(|n| line_store::drop(&content, HEADING, |l| l.line == n, &stamp))
     else {
-        return no_line(pick);
+        return line_store::no_match("outbox line", pick);
     };
     md::write_atomic(&p.outbox, &out)?;
-    let ev = closing("dropped", "", &line, Some(why.trim()));
+    let ev = closing("dropped", "", &line, Some(&why));
     ingest::record(p, &ev);
     log.info("outbox", "dropped a line");
     println!("dropped {}", ev.text);
@@ -692,12 +679,6 @@ pub fn restore_line(p: &Profile, log: &Logger, pick: &Pick) -> Result<i32> {
 pub fn dropped(p: &Profile, json: bool) -> Result<i32> {
     line_store::print_dropped(&line_store::dropped(&read(p)?), json);
     Ok(0)
-}
-
-/// What a line verb prints and exits with when its query names no outbox line.
-fn no_line(pick: &Pick) -> Result<i32> {
-    eprintln!("no outbox line matches '{pick}'");
-    Ok(1)
 }
 
 /// `idea_line`'s exit when the line is no note to self: an agent's (`#agent` or `#from/`), or

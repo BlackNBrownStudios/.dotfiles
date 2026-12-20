@@ -269,12 +269,6 @@ fn find(p: &Profile, pick: &Pick) -> Result<Option<(PathBuf, String, InboxLine)>
     Ok(None)
 }
 
-/// What a line verb prints and exits with when its query names no capture line.
-fn no_line(pick: &Pick) -> Result<i32> {
-    eprintln!("no capture line matches '{pick}'");
-    Ok(1)
-}
-
 /// A capture file's name, for what a verb prints.
 fn name_of(file: &Path) -> String {
     file.file_name()
@@ -284,51 +278,38 @@ fn name_of(file: &Path) -> String {
 /// `notes inbox show <query>`: the first matching capture line and its detail lines.
 pub fn show_line(p: &Profile, pick: &Pick) -> Result<i32> {
     let Some((_, _, line)) = find(p, pick)? else {
-        return no_line(pick);
+        return line_store::no_match("capture line", pick);
     };
-    println!("{}", line.text);
-    for d in &line.details {
-        println!("{d}");
-    }
+    line_store::print_line(&line);
     Ok(0)
 }
 
 /// `notes inbox edit <query> --to <words>`: the capture line's words replaced; its bullet,
 /// marker and detail lines stay.
 pub fn edit_line(p: &Profile, log: &Logger, pick: &Pick, to: &str) -> Result<i32> {
-    let to = agent_core::lines::one_line(to);
-    if to.trim().is_empty() {
-        bail!("--to needs words; `inbox drop` takes a line out");
-    }
+    let to = line_store::new_words(to, "inbox")?;
     let _lock = lock(p)?;
     let Some((file, content, line)) = find(p, pick)? else {
-        return no_line(pick);
+        return line_store::no_match("capture line", pick);
     };
-    let (out, was) = line_store::edit(&content, sheet::LEAD, |l| l.line == line.line, to.trim())
+    let (out, was) = line_store::edit(&content, sheet::LEAD, |l| l.line == line.line, &to)
         .expect("find named a line of this section");
     md::write_atomic(&file, &out)?;
     log.info("inbox", &format!("edited a line of {}", name_of(&file)));
-    println!("edited {} -> {}", was.text, to.trim());
+    println!("edited {} -> {to}", was.text);
     Ok(0)
 }
 
 /// `notes inbox drop <query> --why <reason>`: the capture line moved to its file's `## Dropped`,
 /// stamped with the reason, the day and who dropped it. `inbox restore` puts it back.
 pub fn drop_line(p: &Profile, log: &Logger, pick: &Pick, why: &str) -> Result<i32> {
-    let why = agent_core::lines::one_line(why);
-    if why.trim().is_empty() {
-        bail!("--why needs a reason (vague, dup, done, stale, not-work, split, or your own words)");
-    }
+    let why = line_store::reason(why)?;
     let _lock = lock(p)?;
     let Some((file, content, line)) = find(p, pick)? else {
-        return no_line(pick);
+        return line_store::no_match("capture line", pick);
     };
     let by = line_store::who();
-    let stamp = line_store::Stamp {
-        why: why.trim(),
-        on: Local::now().date_naive(),
-        by: &by,
-    };
+    let stamp = line_store::stamp_today(&why, &by);
     let (out, gone) = line_store::drop(&content, sheet::LEAD, |l| l.line == line.line, &stamp)
         .expect("find named a line of this section");
     md::write_atomic(&file, &out)?;
