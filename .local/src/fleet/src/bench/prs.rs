@@ -187,8 +187,12 @@ fn class_pr(
     // Its clock runs from the later of the PR's last commit and the item's start: the hours before the
     // item ran are pr-stranded's, and a lander started minutes ago is no stall (ar-10910: adopted
     // bnb-game-servers#67, idle 350h, read blocked 6 minutes into its lander's run).
+    // A start that does not parse (empty, an offset epoch rejects) keeps the commit clock rather than
+    // failing every PR's class.
     let ran_h = match p.at("owner").at("started") {
-        s @ Value::Str(_) => idle_h(t, s)?,
+        s @ Value::Str(_) if state == "running" => {
+            idle_h(t, s).unwrap_or_else(|_| p.at("idle_h").clone())
+        }
         _ => p.at("idle_h").clone(),
     };
     let unlanded = checks == Some("SUCCESS")
@@ -364,6 +368,14 @@ mod tests {
                 1_796_688_000
             ),
             Value::Str("none".into())
+        );
+        // a start that does not parse keeps the commit clock, never failing the read
+        assert_eq!(
+            class(
+                r#"{"slug":"i","state":"running","pr":"o/a#1","started":""}"#,
+                1_796_688_000
+            ),
+            Value::Str("blocked".into())
         );
         // NEGATIVE CONTROLS: idle 3h is under the bound, a queued item waits its turn, and the human merges a pr_owner: human or legal-pr PR
         assert_eq!(
