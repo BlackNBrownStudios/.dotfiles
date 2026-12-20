@@ -56,8 +56,9 @@ MERGE_OPTS='approve=a lander merges the PR as it stands at this head|hold=it sta
 # approve gives the PR its lander (own_parked_pr). A push needs a new approval, so a new head asks again and cancels the
 # old head's ask while it is pending. Filed with no --task: item_ask would park the review item on it (settle_item),
 # off its PR, and an answer would restart it as a PR-only draft. No --check either: agent-ask refuses one on an
-# approval, so reap cancels it when the PR merges or closes without it (merge_ask_drop). Nothing for another color, an unrecorded session, a head it already asked about, or a PR
-# pr_open_at_filing's live read no longer finds open at <head>; a post no ask took is logged and asked again next pass.
+# approval, so reap cancels it when the PR merges or closes without it (merge_ask_drop). Nothing for another color, an
+# unrecorded session, a head it already asked about, or a PR pr_open_at_filing's live read no longer finds open at
+# <head>; a post no ask took is logged and asked again next pass.
 merge_ask() {
   local pr project prof title at b p id
   [ "$4" = green ] && [ -n "$3" ] && [ "$5" != unrecorded ] && human_approves_pr "$2" || return 0
