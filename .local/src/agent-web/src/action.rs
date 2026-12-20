@@ -119,11 +119,15 @@ async fn run(
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     // An action can change a queue item, and the sidebar joins the Queue cache's items; a reload
     // re-arms a timer the Sessions header reads. A command that failed or ran out of time may
-    // have written part of its change, so only a refusal, which ran nothing, keeps them.
+    // have written part of its change, so only a refusal, which ran nothing, keeps them. A hold
+    // or mode row's refusal can come from switches that moved under the page (an undo whose mode
+    // moved since), so those are read afresh either way.
     if !matches!(&out, Err(f) if f.kind == Fail::Refused) {
         s.queue.clear();
         s.session_table.clear_capacity();
         written(&s, on);
+    } else if matches!(on, Record::Hold) {
+        crate::settings::live_written();
     }
     let (action, output) = out.map_err(failed)?;
     Ok(Json(answer(action, on, &params, output).await))
