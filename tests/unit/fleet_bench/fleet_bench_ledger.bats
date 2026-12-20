@@ -92,9 +92,15 @@ asks_order() { bash -c '. "$1"; ask_rows | jq -r "map(.id) | join(\" \")"' _ "$S
   assert_failure
 }
 
+# roster_of NAME...: the fleet_workers the Rust `bench worktrees` op reads from the inventory, in place of a roster served as JSON.
+roster_of() {
+  export FLEET_INVENTORY="$SANDBOX/inventory.yml"
+  { printf 'all:\n  children:\n    fleet_workers:\n      hosts:\n'; local n; for n in "$@"; do printf '        %s:\n          ansible_host: 192.0.2.1\n' "$n"; done; } > "$FLEET_INVENTORY"
+}
+
 @test "ledger: worktrees_held counts come from the newest fresh worktree-gc row; ? with no row, a stale one or a bad one" {
   kpi_setup
-  export WORKTREE_GC_LOG="$SANDBOX/worktree-gc.jsonl" FLEET_HOSTS_JSON='{"name":"a"}'
+  export WORKTREE_GC_LOG="$SANDBOX/worktree-gc.jsonl"; roster_of a
   run "$SUBJECT" ledger
   assert_line 'worktrees_held=?'
   assert_line 'worktrees_held_over_7d=?'
@@ -116,7 +122,7 @@ asks_order() { bash -c '. "$1"; ask_rows | jq -r "map(.id) | join(\" \")"' _ "$S
 
 @test "ledger: worktrees_held reads each host's newest worktree-gc row and the worst host, whichever wrote last" {
   kpi_setup
-  export WORKTREE_GC_LOG="$SANDBOX/worktree-gc.jsonl" FLEET_HOSTS_JSON=$'{"name":"a"}\n{"name":"b"}\n{"name":"c"}'
+  export WORKTREE_GC_LOG="$SANDBOX/worktree-gc.jsonl"; roster_of a b c
   export BENCH_NOW=$(date +%s); now=$BENCH_NOW
   # a's older row (60) gives way to its newer 12; b's 49 and its newest 7d count stand; c's empty tree reads 0
   printf '%s\n' "{\"epoch\":$((now - 86400)),\"host\":\"a\",\"held\":60,\"held_over_7d\":30}" \
@@ -140,7 +146,7 @@ asks_order() { bash -c '. "$1"; ask_rows | jq -r "map(.id) | join(\" \")"' _ "$S
 
 @test "ledger and kpi --check: a roster host whose worktree-gc stopped writing reads ?, named dark, never a clear count" {
   kpi_setup
-  export WORKTREE_GC_LOG="$SANDBOX/worktree-gc.jsonl" FLEET_HOSTS_JSON=$'{"name":"a"}\n{"name":"b"}\n{"name":"c"}'
+  export WORKTREE_GC_LOG="$SANDBOX/worktree-gc.jsonl"; roster_of a b c
   export BENCH_NOW=$(date +%s); now=$BENCH_NOW
   printf '%s\n' worktrees_held_max=40 >> "$KPI_THRESHOLDS"
   # b wrote 3 days ago and stopped; a and c write each night; a row with no host or off the roster stands for none
@@ -164,7 +170,7 @@ asks_order() { bash -c '. "$1"; ask_rows | jq -r "map(.id) | join(\" \")"' _ "$S
   run "$SUBJECT" kpi --check worktrees_held
   assert_success
   # no roster read: ? and an unreadable check, never the log's own hosts standing in for it
-  export FLEET_HOSTS_JSON=''
+  export FLEET_INVENTORY=/nonexistent/fleet-inventory.yml
   run "$SUBJECT" ledger
   assert_line 'worktrees_held=?'
   assert_line 'worktrees_gc_dark=?'
@@ -176,7 +182,7 @@ asks_order() { bash -c '. "$1"; ask_rows | jq -r "map(.id) | join(\" \")"' _ "$S
 @test "kpi: worktrees_held_over_7d trips past its --check bound" {
   kpi_setup
   export BENCH_NOW=$(date +%s)
-  export WORKTREE_GC_LOG="$SANDBOX/worktree-gc.jsonl" FLEET_HOSTS_JSON='{"name":"a"}'
+  export WORKTREE_GC_LOG="$SANDBOX/worktree-gc.jsonl"; roster_of a
   printf '%s\n' worktrees_held_over_7d_max=10 >> "$KPI_THRESHOLDS"
   printf '%s\n' "{\"host\":\"a\",\"epoch\":$BENCH_NOW,\"held\":36,\"held_over_7d\":17}" > "$WORKTREE_GC_LOG"
   run "$SUBJECT" kpi --check worktrees_held
