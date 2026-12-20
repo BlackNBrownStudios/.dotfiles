@@ -226,8 +226,12 @@ sandbox_split_tool() {
   fi
   if [ "$(readlink "$REPO_ROOT/.local/bin/$1" 2>/dev/null)" = "../src/$front" ]; then
     mkdir -p "$SANDBOX/src/${front%/*}"
-    if [ "${2:-}" = shared ] && [ ! -x "$REPO_ROOT/.local/src/$front" ]; then
-      # No built front (a run that is not CI's: the overlay gate and queue-doc.yml run registry suites that never call
+    # A shared tool's dev build (target/debug: queue-doc.yml builds agent-core so) stands in for a release one the
+    # checkout lacks: the same checkout's source, so no stale binary from elsewhere on PATH.
+    local built="$REPO_ROOT/.local/src/$front"
+    [ -x "$built" ] || [ "${2:-}" != shared ] || built="$REPO_ROOT/.local/src/fleet/target/debug/$1"
+    if [ "${2:-}" = shared ] && [ ! -x "$built" ]; then
+      # No built front (a run that is not CI's: the overlay gate runs registry suites that never call
       # the tool). Setup must not need the build, a call of it must: the launcher fails loud, never falls back to the bash.
       rm -f "$SANDBOX/bin/$1"
       printf '#!/bin/sh\necho "%s: the Rust front is not built (cargo build --release -p fleet, in .local/src/fleet)" >&2\nexit 127\n' "$1" > "$SANDBOX/bin/$1"
@@ -238,7 +242,7 @@ sandbox_split_tool() {
       # linked into each sandbox. A hard link shares its inode, so $SANDBOX/bin/<tool> is a launcher of it, not a
       # link to it: a test that restubs the tool (`cat > $SANDBOX/bin/<tool>`) rewrites the launcher, never the binary.
       local master="${BATS_RUN_TMPDIR:-$SANDBOX}/front-$1"
-      [ -x "$master" ] || { cp "$REPO_ROOT/.local/src/$front" "$master.$$" && mv -f "$master.$$" "$master"; }   # atomic: parallel jobs share the run dir
+      [ -x "$master" ] || { cp "$built" "$master.$$" && mv -f "$master.$$" "$master"; }   # atomic: parallel jobs share the run dir
       ln -f "$master" "$SANDBOX/src/$front" 2>/dev/null || cp "$master" "$SANDBOX/src/$front"
       rm -f "$SANDBOX/bin/$1"
       printf '#!/bin/sh\nexec "%s/src/%s" "$@"\n' "$SANDBOX" "$front" > "$SANDBOX/bin/$1"

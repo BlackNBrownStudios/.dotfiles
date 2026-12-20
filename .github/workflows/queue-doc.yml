@@ -29,8 +29,8 @@ jobs:
   queue-doc:
     name: queue doc
     runs-on: ${{ fromJSON((startsWith(inputs.runs-on, '[') || startsWith(inputs.runs-on, '"')) && inputs.runs-on || toJSON(inputs.runs-on)) }}
-    # 10, not 5: the agent-core dev build below now runs before the tests, on a pod with no cargo cache.
-    timeout-minutes: 10
+    # measured: p90 75 s over 13 runs before the agent-core dev build; that build took about a minute in notes-cli (2026-12-19)
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:

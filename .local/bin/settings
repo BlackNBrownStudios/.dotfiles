@@ -309,7 +309,7 @@ cmd_end() {
     known "$key"
     by=$(actor)
     # a malformed row is damage, not a value someone chose: anyone may drop it, so its readers resume
-    [[ -z "$(settings_override "$key" 2> /dev/null)" ]] || refuse_unless_allowed "$key" "" "$by"
+    ! settings_override "$key" > /dev/null 2>&1 || refuse_unless_allowed "$key" "" "$by"
     [[ -z "${2:-}" ]] || from=$(epoch_of "$2")
     settings_write drop_row "$key" "$from" || exit 1
     log_or_warn end "$key" "" "$from" "" "$by"

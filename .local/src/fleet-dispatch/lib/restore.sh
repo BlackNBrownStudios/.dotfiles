@@ -522,8 +522,11 @@ unwalked_lost() {
 # restore starts included. Nothing owed starts nothing, so a lost server nobody restored stays the
 # human's page.
 restore_tick() {
+  local room rc
   [ -e "$RESTORE_OWED_FILE" ] || return 0
-  [ "$(agent-core wake room)" -gt 0 ] || return 0
+  # an unreadable budget (exit 2) or no agent-core (127) is said each tick, never read as no room
+  room=$(agent-core wake room) || { rc=$?; say "restore: $(cat "$RESTORE_OWED_FILE") still wait: the wake budget is unreadable (agent-core wake room exit $rc)"; return 0; }
+  [ "$room" -gt 0 ] || return 0
   systemctl --user start --no-block fleet-restore.service ||
     say "restore: could not start fleet-restore.service; $(cat "$RESTORE_OWED_FILE") still wait (fleet-dispatch restore)"
 }
