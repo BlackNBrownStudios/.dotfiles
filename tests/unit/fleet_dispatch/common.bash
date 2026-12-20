@@ -493,7 +493,7 @@ decision) for f in "$HOME"/.agent/asks/*/"$2".md; do
     grep -qx 'status: answered' "$f" 2>/dev/null && grep -qx 'answered_by: human' "$f" &&
       echo "$(sed -n 's/^question: //p' "$f") Answer: $(sed -n 's/^answer: //p' "$f")"
   done; exit 0 ;;
-cancel) echo "agent-ask $*" >> "$L"; [ ! -f "$d/$2.md" ] || sed -i 's/^status: .*/status: cancelled/' "$d/$2.md" ;;
+drop) echo "agent-ask $*" >> "$L"; [ ! -f "$d/$2.md" ] || sed -i 's/^status: .*/status: cancelled/' "$d/$2.md" ;;
 line) echo "agent-ask $*" >> "$L"; o=''; [ "$2" != --options ] || { o=$3; shift 2; }; f="$d/$2.md"; shift 2
   grep -qx 'status: pending' "$f" 2>/dev/null || exit 1
   o=$(tr '|' '\n' <<<"$o" | sed 's/=.*//' | paste -sd'|')

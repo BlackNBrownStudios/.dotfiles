@@ -836,7 +836,7 @@ EOF
   # Each writer by a verb that arms its hook: neither list does (agent_queue_read_sync.bats, agent_ask_read_sync.bats).
   for w in agent-queue agent-ask; do
     : > "$SANDBOX/hook.log"
-    if [ "$w" = agent-queue ]; then WRITE_ARGS="set nosuch note=x"; else WRITE_ARGS="cancel nosuch"; fi
+    if [ "$w" = agent-queue ]; then WRITE_ARGS="set nosuch note=x"; else WRITE_ARGS="drop nosuch"; fi
     export WRITE_ARGS
     # shellcheck disable=SC2086 # WRITE_ARGS is a word list
     WRITER="$REPO_ROOT/.local/bin/$w" PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/$w" $WRITE_ARGS >/dev/null 2>&1 || true
