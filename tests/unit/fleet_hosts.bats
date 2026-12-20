@@ -859,12 +859,14 @@ YAML
   for name in FLEET_HOSTS_GROUP FLEET_FETCH_SECS; do
     assert_equal "${!name}" "$(_fh_core default "$name")"
   done
+  unset FLEET_CI_HOSTS_GROUP FLEET_ROSTER_MAX_SECS FLEET_ROSTER_RETRY_SECS   # what only Rust reads: _fh_core passes none, so the Rust default is what runs
   for name in FLEET_CI_HOSTS_GROUP FLEET_ROSTER_MAX_SECS FLEET_ROSTER_RETRY_SECS; do
-    [ -z "${!name+x}" ]   # the lib no longer sets what only Rust reads
     run _fh_core default "$name"
     assert_success
     assert_output --regexp '^[a-z0-9_]+$'
   done
   run _fh_core default FLEET_NOT_A_SETTING
   assert_failure 1
+  run _fh_core ci-only   # reads the ci group with no FLEET_CI_HOSTS_GROUP set
+  assert_success
 }
