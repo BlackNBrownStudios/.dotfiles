@@ -42,10 +42,9 @@ dispatch_conf_load() {
   fi
 }
 
-# The Rust front's store door: one op per call, rows on stdin (docs/architecture.md "Fleet code").
-dispatch_store() { "$SPLIT_BIN/fleet-dispatch" store "$@"; }
 SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
-# The ops ported to Rust (fleet/src/dispatch/cli.rs lists them); exit 64 is an op this build lacks.
+# The Rust front's store door: one op per call, rows on stdin (docs/architecture.md "Fleet code"). The ops ported
+# to Rust are listed in fleet/src/dispatch/cli.rs; exit 64 is an op this build lacks.
 dispatch_store() { "$SPLIT_BIN/fleet-dispatch" store "$@"; }
 # shellcheck source=../../../lib/dispatch-conf.sh
 . "$SPLIT_BIN/../lib/dispatch-conf.sh"   # dispatch_conf_pairs, dispatch_switches, dispatch_off_project (dispatch_conf_load, off_project)

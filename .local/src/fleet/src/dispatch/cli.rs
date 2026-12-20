@@ -21,8 +21,13 @@
 //! judge-schema --schema FILE --n N --rules JSON --caps JSON   the schema held to the call's rows (verdicts.sh)
 //! judge-missing --got FILE < rows        each row (JSON lines) no verdict line of FILE names (verdicts.sh)
 //! capability-names [CLASS...] < keys     the JSON array a verdict's `capability` is one of (verdicts.sh)
+//! item-tag TAG                           exit 0 when the item's `tags` name TAG (pace.sh: needs:lease, needs:workflow-scope)
+//! cluster-item --projects LIST           exit 0 when the item's project is one of the words of LIST (pace.sh)
+//! short-item                             exit 0 when the item is marked `short` (pace.sh)
+//! over-pace --max M LOAD CORES [PEND]    exit 0 when LOAD plus PEND, per core, is over M (pace.sh)
+//! other-room --harnesses F < rows        exit 0 when a source a harness of F spends has room in the `claude-acct room --json` rows (pace.sh)
 
-use super::{launch, restore, rollup, start, trainee, verdicts};
+use super::{launch, pace, restore, rollup, start, trainee, verdicts};
 use crate::call::{emit, front, need, say, Call};
 use crate::json::{self, Value};
 use std::io::ErrorKind;
@@ -139,6 +144,19 @@ const OPS: &[(&str, &[&str], usize, Op)] = &[
         emit(verdicts::capability_names(&c.stdin_text()?, &c.words));
         Ok(0)
     }),
+    ("item-tag", &[], 1, |c| {
+        let tag = c.word(0, "a tag")?;
+        Ok(verdict(item_is(c, |it| pace::has_tag(it, tag))?))
+    }),
+    ("cluster-item", &["--projects"], 0, |c| {
+        let list = need(c, "--projects")?;
+        Ok(verdict(item_is(c, |it| pace::cluster_item(it, list))?))
+    }),
+    ("short-item", &[], 0, |c| {
+        Ok(verdict(item_is(c, pace::short_item)?))
+    }),
+    ("over-pace", &["--max"], 3, over_pace),
+    ("other-room", &["--harnesses"], 0, other_room),
 ];
 
 fn json_of(c: &Call, flag: &str) -> Result<Value, String> {
@@ -194,6 +212,38 @@ fn judge_schema(c: &Call) -> Result<i32, String> {
         json_of(c, "--caps")?,
     )?);
     Ok(0)
+}
+
+/// A predicate's answer as its exit code: 0 for yes, 1 for no.
+fn verdict(yes: bool) -> i32 {
+    i32::from(!yes)
+}
+
+/// Whether the item on stdin passes `is`; a text that is no JSON is no item, as jq -e read it false.
+fn item_is(c: &Call, is: impl Fn(&Value) -> bool) -> Result<bool, String> {
+    Ok(json::parse(c.stdin_text()?.trim()).is_some_and(|it| is(&it)))
+}
+
+fn over_pace(c: &Call) -> Result<i32, String> {
+    let (load, cores) = (c.word(0, "a load")?, c.word(1, "cores")?);
+    let pending = c.words.get(2).map_or("0", String::as_str);
+    Ok(verdict(pace::over_pace(
+        load,
+        cores,
+        pending,
+        need(c, "--max")?,
+    )))
+}
+
+fn other_room(c: &Call) -> Result<i32, String> {
+    // a map that cannot be read, or an empty answer, is no room, as `[ -r ] && [ -n ]` and jq -e read it
+    let Ok(map) = std::fs::read_to_string(need(c, "--harnesses")?) else {
+        return Ok(1);
+    };
+    let (map, rows) = (json::parse(map.trim()), json::parse(c.stdin_text()?.trim()));
+    Ok(verdict(
+        matches!((&rows, &map), (Some(r), Some(m)) if pace::other_room(r, m)),
+    ))
 }
 
 fn claude_only(c: &Call) -> Result<i32, String> {
@@ -306,6 +356,30 @@ mod tests {
             64
         );
         assert_eq!(run(&args(&["start-routed"])), 64);
+    }
+
+    #[test]
+    fn over_pace_answers_by_exit_code_and_needs_its_max_and_load() {
+        assert_eq!(run(&args(&["over-pace", "--max", "0.8", "9", "10"])), 0);
+        assert_eq!(
+            run(&args(&["over-pace", "--max", "0.8", "6", "10", "3"])),
+            0
+        );
+        // NEGATIVE CONTROL: under the pace is 1; no --max, no cores and a fourth word are refused
+        assert_eq!(run(&args(&["over-pace", "--max", "0.8", "7", "10"])), 1);
+        assert_eq!(run(&args(&["over-pace", "9", "10"])), 64);
+        assert_eq!(run(&args(&["over-pace", "--max", "0.8", "9"])), 64);
+        assert_eq!(
+            run(&args(&["over-pace", "--max", "0.8", "9", "10", "0", "1"])),
+            64
+        );
+    }
+
+    #[test]
+    fn other_room_with_no_readable_map_is_no_room_not_a_refusal() {
+        let none = "/nonexistent/harnesses.json";
+        assert_eq!(run(&args(&["other-room", "--harnesses", none])), 1);
+        assert_eq!(run(&args(&["other-room"])), 64);
     }
 
     #[test]
