@@ -32,24 +32,43 @@ fn dispatch(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
         "rollup-trainee" => {
             let log = c.read_file("lane runs", need(c, "--lane-runs")?)?;
-            lines(rollup::trainee(&log, need(c, "--since")?, &json_of(c, "--stamps")?)?)
+            lines(rollup::trainee(
+                &log,
+                need(c, "--since")?,
+                &json_of(c, "--stamps")?,
+            )?)
         }
         "rollup-ends" => {
             let items = c.stdin_text()?;
-            lines(rollup::ends(&items, need(c, "--since")?, &json_of(c, "--stamps")?)?)
+            lines(rollup::ends(
+                &items,
+                need(c, "--since")?,
+                &json_of(c, "--stamps")?,
+            )?)
         }
         "rollup-events" => {
             let log = match std::fs::read(need(c, "--lane-events")?) {
                 Ok(b) => String::from_utf8_lossy(&b).into_owned(),
-                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::PermissionDenied) => return Ok(0),
+                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::PermissionDenied) => {
+                    return Ok(0)
+                }
                 Err(e) => return Err(format!("{}: lane events: {e}", c.op)),
             };
-            lines(rollup::events(&log, need(c, "--since")?, &json_of(c, "--stamps")?)?)
+            lines(rollup::events(
+                &log,
+                need(c, "--since")?,
+                &json_of(c, "--stamps")?,
+            )?)
         }
         "rollup-open" => lines(rollup::open(&c.stdin_text()?, &c.words)),
         "judge-schema" => {
             let schema = c.read_file("schema", need(c, "--schema")?)?;
-            emit(verdicts::schema(&schema, json_of(c, "--n")?, &json_of(c, "--rules")?, json_of(c, "--caps")?)?);
+            emit(verdicts::schema(
+                &schema,
+                json_of(c, "--n")?,
+                &json_of(c, "--rules")?,
+                json_of(c, "--caps")?,
+            )?);
             Ok(0)
         }
         "judge-missing" => {

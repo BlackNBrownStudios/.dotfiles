@@ -119,14 +119,19 @@ fn line(cells: &[Value]) -> Result<String, String> {
 /// `rollup:<kind>:<12 hex of the cause cell's sha1>`: one word `notes` takes whatever the cause's
 /// words are, the same for every pair that names the cause.
 fn cause_id(kind: &str, cause_cell: &str) -> String {
-    format!(
-        "rollup:{kind}:{}",
-        &sha1::hex(cause_cell.as_bytes())[..12]
-    )
+    format!("rollup:{kind}:{}", &sha1::hex(cause_cell.as_bytes())[..12])
 }
 
 /// A row of the rollup: `kind cid cause title n pairs hs why`.
-fn row(kind: &str, cause: &str, title: String, n: usize, pairs: String, hs: String, why: &Value) -> Result<String, String> {
+fn row(
+    kind: &str,
+    cause: &str,
+    title: String,
+    n: usize,
+    pairs: String,
+    hs: String,
+    why: &Value,
+) -> Result<String, String> {
     let cause_cell = json::tsv_escape(cause);
     Ok(format!(
         "{kind}\t{}\t{cause_cell}\t{}",
@@ -158,7 +163,15 @@ fn group(kind: &str, who: &str, runs: Vec<Run>, stamps: &Value) -> Result<Vec<St
         let mut hs: Vec<&str> = new.iter().map(|r| r.harness.as_str()).collect();
         hs.sort_unstable();
         hs.dedup();
-        out.push(row(kind, &c, title, new.len(), by_pair, hs.join(", "), &last.why)?);
+        out.push(row(
+            kind,
+            &c,
+            title,
+            new.len(),
+            by_pair,
+            hs.join(", "),
+            &last.why,
+        )?);
     }
     Ok(out)
 }
@@ -177,7 +190,11 @@ pub fn trainee(log: &str, since: &str, stamps: &Value) -> Result<Vec<String>, St
         let harness = or_text(&r, "harness", "claude");
         let pair = format!("{harness}:{}", or_text(&r, "ran", "-"));
         let why = r.at("why").text();
-        let w = if r.at("why").truthy() { why.as_str() } else { "" };
+        let w = if r.at("why").truthy() {
+            why.as_str()
+        } else {
+            ""
+        };
         let w = w.strip_prefix(&format!("{pair}'s ")).unwrap_or(w);
         let w = w.strip_prefix(&format!("{pair} ")).unwrap_or(w);
         runs.push(Run {
@@ -201,13 +218,18 @@ pub fn ends(items: &str, since: &str, stamps: &Value) -> Result<Vec<String>, Str
     let mut runs = Vec::new();
     for it in json::values(items) {
         let outcome = it.at("outcome").as_str().unwrap_or("");
-        if !(outcome == "failed" || outcome == "no-pr") || stamp(&it, "finished")?.as_str() < since {
+        if !(outcome == "failed" || outcome == "no-pr") || stamp(&it, "finished")?.as_str() < since
+        {
             continue;
         }
         let end = or_text(&it, "end_reason", "");
         let close = or_text(&it, "close_why", "");
         let harness = or_text(&it, "agent", "claude");
-        let mut why = format!("{} {outcome} on {}", it.at("slug").text(), or_text(&it, "account", "no account"));
+        let mut why = format!(
+            "{} {outcome} on {}",
+            json::join_cell(it.at("slug")),
+            or_text(&it, "account", "no account")
+        );
         if !end.is_empty() {
             why.push_str(&format!(" (end {end})"));
         }
@@ -237,7 +259,11 @@ pub fn ends(items: &str, since: &str, stamps: &Value) -> Result<Vec<String>, Str
 pub fn events(log: &str, since: &str, stamps: &Value) -> Result<Vec<String>, String> {
     let evs: Vec<Value> = json::values(log)
         .into_iter()
-        .filter(|v| matches!(v, Value::Obj(_)) && v.at("event").truthy() && v.at("event").as_str() != Some(""))
+        .filter(|v| {
+            matches!(v, Value::Obj(_))
+                && v.at("event").truthy()
+                && v.at("event").as_str() != Some("")
+        })
         .collect();
     let empty = s("");
     let key = |v: &Value| {
@@ -270,7 +296,11 @@ fn lane_row(e: &Value, since: &str, stamps: &Value) -> Result<Option<String>, St
     let lane = json::join_cell(e.at("lane"));
     let class = or_text(e, "class", "");
     let cand = or_text(e, "candidate", "");
-    let who = if e.at("candidate").truthy() { cand.clone() } else { format!("lane {lane}") };
+    let who = if e.at("candidate").truthy() {
+        cand.clone()
+    } else {
+        format!("lane {lane}")
+    };
     let what = if retired {
         "left the trainee roster".to_string()
     } else if class.is_empty() {
@@ -283,12 +313,23 @@ fn lane_row(e: &Value, since: &str, stamps: &Value) -> Result<Option<String>, St
     let undo = format!(
         "model-lane promote {}",
         if retired {
-            format!("trainee --class - --candidate {}", json::join_cell(e.at("candidate")))
+            format!(
+                "trainee --class - --candidate {}",
+                json::join_cell(e.at("candidate"))
+            )
         } else {
             format!(
                 "{lane}{}{}",
-                if class.is_empty() { String::new() } else { format!(" --class '{class}'") },
-                if cand.is_empty() { String::new() } else { format!(" --candidate {cand}") }
+                if class.is_empty() {
+                    String::new()
+                } else {
+                    format!(" --class '{class}'")
+                },
+                if cand.is_empty() {
+                    String::new()
+                } else {
+                    format!(" --candidate {cand}")
+                }
             )
         }
     );
@@ -297,12 +338,15 @@ fn lane_row(e: &Value, since: &str, stamps: &Value) -> Result<Option<String>, St
         return Ok(None);
     }
     let title = json::head(&format!("fix(model-lane): {cause}"), 72).to_string();
-    let hs = if e.at("candidate").truthy() { cand.clone() } else { lane.clone() };
+    let hs = if e.at("candidate").truthy() {
+        cand.clone()
+    } else {
+        lane.clone()
+    };
     let hs = hs.split(':').next().unwrap_or("").to_string();
     let why = s(&format!("{}. Undo: {undo}", json::join_cell(e.at("why"))));
     row("lane", &cause, title, 1, format!("{who} 1"), hs, &why).map(Some)
 }
-
 
 /// For each of `cids`, the text field of the first board line whose marker (`<!-- ... -->` in field
 /// 4) carries `cause:<cid>` and `origin:fleet-dispatch`: `cid TAB field` lines, a cid with no such
@@ -310,9 +354,13 @@ fn lane_row(e: &Value, since: &str, stamps: &Value) -> Result<Option<String>, St
 pub fn open(board: &str, cids: &[String]) -> Vec<String> {
     let mut found: Vec<Option<&str>> = vec![None; cids.len()];
     for l in board.lines() {
-        let Some(f) = l.split('\t').nth(3) else { continue };
+        let Some(f) = l.split('\t').nth(3) else {
+            continue;
+        };
         let Some(i) = f.find("<!--") else { continue };
-        let Some(j) = f[i + 4..].rfind("-->") else { continue };
+        let Some(j) = f[i + 4..].rfind("-->") else {
+            continue;
+        };
         let m = format!(" {} ", &f[i + 4..i + 4 + j]);
         if !m.contains(" origin:fleet-dispatch ") {
             continue;
@@ -338,19 +386,39 @@ mod tests {
     }
 
     fn run(id: &str, ts: &str, ran: &str, why: &str) -> String {
-        format!(r#"{{"id":"{id}","ts":"{ts}","lane":"trainee","ran":"{ran}","harness":"claude","outcome":"redo","why":"{why}"}}"#)
+        format!(
+            r#"{{"id":"{id}","ts":"{ts}","lane":"trainee","ran":"{ran}","harness":"claude","outcome":"redo","why":"{why}"}}"#
+        )
     }
 
     #[test]
     fn a_cause_is_the_reviewers_first_four_words_fitted_to_forty_characters() {
-        assert_eq!(trainee_cause("claude:x's  Tests fail, the diff: broken more"), "are rejected for claude x s tests");
+        assert_eq!(
+            trainee_cause("claude:x's  Tests fail, the diff: broken more"),
+            "are rejected for claude x s tests"
+        );
         assert_eq!(trainee_cause(""), "end with no reason recorded");
-        assert_eq!(trainee_cause("left no diff"), "keep stopping with no diff or marker");
-        assert_eq!(trainee_cause("stopped with no diff and none"), "keep stopping with no diff or marker");
-        assert_eq!(trainee_cause("it ran (end max-turns) twice"), "keep ending on end max-turns");
-        assert_eq!(trainee_cause("its diff touches a.rs which is no markdown file"), "touch a file the sandbox cannot build");
+        assert_eq!(
+            trainee_cause("left no diff"),
+            "keep stopping with no diff or marker"
+        );
+        assert_eq!(
+            trainee_cause("stopped with no diff and none"),
+            "keep stopping with no diff or marker"
+        );
+        assert_eq!(
+            trainee_cause("it ran (end max-turns) twice"),
+            "keep ending on end max-turns"
+        );
+        assert_eq!(
+            trainee_cause("its diff touches a.rs which is no markdown file"),
+            "touch a file the sandbox cannot build"
+        );
         // NEGATIVE CONTROL: a diff touch with no file named is no sandbox cause
-        assert_eq!(trainee_cause("its diff touches which is no markdown file"), "are rejected for its diff touches which");
+        assert_eq!(
+            trainee_cause("its diff touches which is no markdown file"),
+            "are rejected for its diff touches which"
+        );
         assert_eq!(fit("a".repeat(30) + " " + &"b".repeat(20)), "a".repeat(30));
         assert_eq!(fit("x".repeat(45)), "x".repeat(40));
     }
@@ -364,7 +432,12 @@ mod tests {
     #[test]
     fn trainee_rejects_group_by_cause_and_count_only_what_the_stamp_has_not() {
         let log = [
-            run("1", "2026-12-01T00:00:00+00:00", "m1", "claude:m1 left no diff"),
+            run(
+                "1",
+                "2026-12-01T00:00:00+00:00",
+                "m1",
+                "claude:m1 left no diff",
+            ),
             run("2", "2026-12-02T00:00:00+00:00", "m2", "left no diff"),
             run("3", "2026-11-01T00:00:00+00:00", "m1", "left no diff"),
         ]
@@ -373,19 +446,40 @@ mod tests {
         assert_eq!(got.len(), 1);
         let cells: Vec<&str> = got[0].split('\t').collect();
         assert_eq!(&cells[0], &"trainee");
-        assert_eq!(cells[1], cause_id("trainee", "keep stopping with no diff or marker"));
-        assert_eq!(&cells[2..6], &["keep stopping with no diff or marker", "fix(trainee): trainee runs keep stopping with no diff or marker", "2", "claude:m1 1, claude:m2 1"]);
+        assert_eq!(
+            cells[1],
+            cause_id("trainee", "keep stopping with no diff or marker")
+        );
+        assert_eq!(
+            &cells[2..6],
+            &[
+                "keep stopping with no diff or marker",
+                "fix(trainee): trainee runs keep stopping with no diff or marker",
+                "2",
+                "claude:m1 1, claude:m2 1"
+            ]
+        );
         assert_eq!(&cells[6..], &["claude", "left no diff"]);
         // a stamp at the last run's time leaves nothing new; NEGATIVE CONTROL: one before it leaves both
         let at = r#"{"keep stopping with no diff or marker":"2026-12-02T00:00:00"}"#;
-        assert!(trainee(&log, "2026-12-01T00:00:00", &stamps(at)).unwrap().is_empty());
+        assert!(trainee(&log, "2026-12-01T00:00:00", &stamps(at))
+            .unwrap()
+            .is_empty());
         let before = r#"{"keep stopping with no diff or marker":"2026-12-01T12:00:00"}"#;
-        assert!(trainee(&log, "2026-12-01T00:00:00", &stamps(before)).unwrap()[0].contains("\t1\t"));
+        assert!(
+            trainee(&log, "2026-12-01T00:00:00", &stamps(before)).unwrap()[0].contains("\t1\t")
+        );
     }
 
     #[test]
     fn one_pair_names_the_title_and_a_second_makes_it_the_trainee() {
-        let log = [run("1", "2026-12-01T00:00:00+00:00", "m1", "claude:m1 left no diff")].join("\n");
+        let log = [run(
+            "1",
+            "2026-12-01T00:00:00+00:00",
+            "m1",
+            "claude:m1 left no diff",
+        )]
+        .join("\n");
         let got = trainee(&log, "2026-12-01T00:00:00", &stamps("{}")).unwrap();
         assert!(got[0].contains("fix(trainee): claude:m1 runs keep"));
     }
@@ -393,36 +487,86 @@ mod tests {
     #[test]
     fn non_landed_items_roll_up_by_the_end_they_ended_on() {
         let items = concat!(
-            r#"{"slug":"a","outcome":"failed","finished":"2026-12-02T01:00:00","agent":"codex","model":"g","end_reason":"stopped","close_why":"x"}"#, "\n",
-            r#"{"slug":"b","outcome":"no-pr","finished":"2026-12-02T02:00:00"}"#, "\n",
-            r#"{"slug":"c","outcome":"ok","finished":"2026-12-02T02:00:00"}"#, "\n",
-            r#"{"slug":"d","outcome":"failed","finished":"2026-11-02T02:00:00"}"#, "\n",
+            r#"{"slug":"a","outcome":"failed","finished":"2026-12-02T01:00:00","agent":"codex","model":"g","end_reason":"stopped","close_why":"x"}"#,
+            "\n",
+            r#"{"slug":"b","outcome":"no-pr","finished":"2026-12-02T02:00:00"}"#,
+            "\n",
+            r#"{"slug":"c","outcome":"ok","finished":"2026-12-02T02:00:00"}"#,
+            "\n",
+            r#"{"slug":"d","outcome":"failed","finished":"2026-11-02T02:00:00"}"#,
+            "\n",
         );
         let got = ends(items, "2026-12-01T00:00:00", &stamps("{}")).unwrap();
         assert_eq!(got.len(), 2);
-        let a: Vec<&str> = got.iter().find(|l| l.contains("end on stopped")).unwrap().split('\t').collect();
-        assert_eq!(&a[3..], &["fix(runs): codex:g runs end on stopped", "1", "codex:g 1", "codex", "a failed on no account (end stopped): x"]);
-        assert!(got.iter().any(|l| l.contains("close with no PR") && l.contains("claude:- 1") && l.contains("b no-pr on no account")));
+        let a: Vec<&str> = got
+            .iter()
+            .find(|l| l.contains("end on stopped"))
+            .unwrap()
+            .split('\t')
+            .collect();
+        assert_eq!(
+            &a[3..],
+            &[
+                "fix(runs): codex:g runs end on stopped",
+                "1",
+                "codex:g 1",
+                "codex",
+                "a failed on no account (end stopped): x"
+            ]
+        );
+        assert!(got.iter().any(|l| l.contains("close with no PR")
+            && l.contains("claude:- 1")
+            && l.contains("b no-pr on no account")));
     }
 
     #[test]
     fn lane_events_keep_the_newest_per_lane_and_class_and_skip_a_trainee_demote() {
         let log = concat!(
-            r#"{"lane":"review","event":"demoted","class":"fix","candidate":"claude:m","ts":"2026-12-02T00:00:00+00:00","why":"run abc"}"#, "\n",
-            r#"{"lane":"review","event":"promoted","class":"fix","candidate":"claude:m","ts":"2026-12-03T00:00:00+00:00","why":"ok"}"#, "\n",
-            r#"{"lane":"trainee","event":"demoted","class":"a","candidate":"c:d","ts":"2026-12-02T00:00:00+00:00","why":"w"}"#, "\n",
-            r#"{"lane":"trainee","event":"retired","candidate":"c:e","ts":"2026-12-02T00:00:00+00:00","why":"w2"}"#, "\n",
-            r#"{"lane":"x","event":"demoted","ts":"2026-12-02T00:00:00+00:00","why":"w3"}"#, "\n",
+            r#"{"lane":"review","event":"demoted","class":"fix","candidate":"claude:m","ts":"2026-12-02T00:00:00+00:00","why":"run abc"}"#,
+            "\n",
+            r#"{"lane":"review","event":"promoted","class":"fix","candidate":"claude:m","ts":"2026-12-03T00:00:00+00:00","why":"ok"}"#,
+            "\n",
+            r#"{"lane":"trainee","event":"demoted","class":"a","candidate":"c:d","ts":"2026-12-02T00:00:00+00:00","why":"w"}"#,
+            "\n",
+            r#"{"lane":"trainee","event":"retired","candidate":"c:e","ts":"2026-12-02T00:00:00+00:00","why":"w2"}"#,
+            "\n",
+            r#"{"lane":"x","event":"demoted","ts":"2026-12-02T00:00:00+00:00","why":"w3"}"#,
+            "\n",
             "not json\n",
         );
         let got = events(log, "2026-12-01T00:00:00", &stamps("{}")).unwrap();
         assert_eq!(got.len(), 2, "{got:?}");
         let c: Vec<&str> = got[0].split('\t').collect();
-        assert_eq!(&c[2..], &["c:e left the trainee roster", "fix(model-lane): c:e left the trainee roster", "1", "c:e 1", "c", "w2. Undo: model-lane promote trainee --class - --candidate c:e"]);
+        assert_eq!(
+            &c[2..],
+            &[
+                "c:e left the trainee roster",
+                "fix(model-lane): c:e left the trainee roster",
+                "1",
+                "c:e 1",
+                "c",
+                "w2. Undo: model-lane promote trainee --class - --candidate c:e"
+            ]
+        );
         let x: Vec<&str> = got[1].split('\t').collect();
-        assert_eq!(&x[2..], &["lane x went back to opus", "fix(model-lane): lane x went back to opus", "1", "lane x 1", "x", "w3. Undo: model-lane promote x"]);
+        assert_eq!(
+            &x[2..],
+            &[
+                "lane x went back to opus",
+                "fix(model-lane): lane x went back to opus",
+                "1",
+                "lane x 1",
+                "x",
+                "w3. Undo: model-lane promote x"
+            ]
+        );
         let st = r#"{"lane x went back to opus":"2026-12-02T00:00:00"}"#;
-        assert_eq!(events(log, "2026-12-01T00:00:00", &stamps(st)).unwrap().len(), 1);
+        assert_eq!(
+            events(log, "2026-12-01T00:00:00", &stamps(st))
+                .unwrap()
+                .len(),
+            1
+        );
     }
 
     #[test]
@@ -433,7 +577,12 @@ mod tests {
                      2\ta\tb\tother <!-- id:ar-2 cause:rollup:x:2 origin:human -->\n\
                      3\ta\tb\tdup <!-- id:ar-3 cause:rollup:x:1 origin:fleet-dispatch -->\n\
                      4\ta\tb\tno marker cause:rollup:x:4 origin:fleet-dispatch";
-        let ids: Vec<String> = ["rollup:x:1", "rollup:x:2", "rollup:x:4", "rollup:x"].map(String::from).to_vec();
-        assert_eq!(open(board, &ids), vec!["rollup:x:1\tfix it <!-- id:ar-1 cause:rollup:x:1 origin:fleet-dispatch -->"]);
+        let ids: Vec<String> = ["rollup:x:1", "rollup:x:2", "rollup:x:4", "rollup:x"]
+            .map(String::from)
+            .to_vec();
+        assert_eq!(
+            open(board, &ids),
+            vec!["rollup:x:1\tfix it <!-- id:ar-1 cause:rollup:x:1 origin:fleet-dispatch -->"]
+        );
     }
 }

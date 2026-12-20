@@ -9,7 +9,7 @@
 # verdict held runner-score red for 24h. A row the calls could not judge gets an `error` verdict
 # saying why: the call failed, the reply named no rule of the policy, or both calls left it out.
 judge() {
-  local cands="$1" verdicts cid rc missing rules caps
+  local cands="$1" verdicts cid rc missing left rules caps
   [ -n "$cands" ] || return 0
   # Over the cap, each project's best-ranked row (RANK_JQ) in turn, then each one's second, and so
   # on: in rank order alone the cap re-judged the same agent-runtime rows and never reached notes-cockpit.
@@ -39,7 +39,7 @@ judge() {
   verdicts=$JUDGE_VERDICTS
   printf '%s\n' "$verdicts" >> "$VERDICTS"
   size_back "$cands" "$verdicts"
-  missing=$(dispatch_store judge-missing --got <(printf '%s\n' "$verdicts") <<<"$cands")
+  missing=$(dispatch_store judge-missing --got <(printf '%s\n' "$verdicts") <<<"$cands") || { say "judge: could not check which rows the reply left out"; return 1; }
   [ -n "$missing" ] || return 0
   say "judge: the reply left out $(wc -l <<<"$missing") row(s), asking again for them"
   cid=$(judge_call_id)
@@ -51,7 +51,8 @@ judge() {
     return 0
   fi
   [ -z "$JUDGE_VERDICTS" ] || { printf '%s\n' "$JUDGE_VERDICTS" >> "$VERDICTS"; size_back "$missing" "$JUDGE_VERDICTS"; }
-  verdict_errors "$(dispatch_store judge-missing --got <(printf '%s\n' "$JUDGE_VERDICTS") <<<"$missing")" "neither the reply nor its retry had a verdict for this row" "$cid" >> "$VERDICTS"
+  left=$(dispatch_store judge-missing --got <(printf '%s\n' "$JUDGE_VERDICTS") <<<"$missing") || left=$missing
+  verdict_errors "$left" "neither the reply nor its retry had a verdict for this row" "$cid" >> "$VERDICTS"
 }
 
 # judge_acts -> the prompt block that lists each human-only key with its act (capability_acts), so a verdict's

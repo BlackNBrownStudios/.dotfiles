@@ -311,13 +311,14 @@ rollup_part() {
     ends) items=$(agent-queue list --json --state done --since "${2%%T*}" 2>/dev/null) || return 1
       dispatch_store rollup-ends --since "$2" --stamps "$3" <<<"$items" ;;
     events) dispatch_store rollup-events --since "$2" --stamps "$3" --lane-events "$LANE_EVENTS" ;;
+    *) return 2 ;;
   esac
 }
 
 # rollup_lines <since> <stamps json> -> every source's causes; a source it cannot read is skipped and fails the pass (the others still file their rows)
 rollup_lines() {
   local part rc=0
-  for part in causes ends events; do rollup_part "$part" "$1" "$2" || { say "rollup: $part could not read its input"; rc=1; }; done
+  for part in causes ends events; do rollup_part "$part" "$1" "$2" || { say "rollup: $part could not read its input" >&2; rc=1; }; done
   return "$rc"
 }
 
@@ -337,7 +338,7 @@ rollup_lines() {
 # board's daily cap held every row, FAILED. A row the cap holds (notes exit 6, EXIT_GATED) is not stamped,
 # so the next night files it again, as fleet-bench's triage does.
 cmd_rollup() {
-  local dry=0 stamps since board lines cids k v c cause title n pairs hs why kind min hit where what evidence rc rwhy out=0 acted=0 held=0 now f="$DIR/rollup.tsv"
+  local dry=0 stamps since board lines cids opened k v c cause title n pairs hs why kind min hit where what evidence rc rwhy out=0 acted=0 held=0 now f="$DIR/rollup.tsv"
   [ "${1:-}" != --dry ] || dry=1
   stamps=$(jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {(.[0]): .[1]}) | add // {}' "$f" 2>/dev/null) || stamps='{}'
   now=$(date -u +%FT%T)
@@ -352,7 +353,8 @@ cmd_rollup() {
   board=$(notes ptask "$DISPATCH_ROLLUP_BOARD" --owner agent list 2>/dev/null) || { say "rollup: cannot read the $DISPATCH_ROLLUP_BOARD board, so no row is filed"; rollup_done "$dry" FAILED "cannot read the $DISPATCH_ROLLUP_BOARD board"; return; }
   local -A open=()
   mapfile -t cids < <(cut -f2 <<<"$lines")
-  while IFS=$'\t' read -r k v; do open[$k]=$v; done < <(dispatch_store rollup-open "${cids[@]}" <<<"$board")
+  opened=$(dispatch_store rollup-open "${cids[@]}" <<<"$board") || { say "rollup: could not match the open rows, so no row is filed"; rollup_done "$dry" FAILED "could not match the open rows"; return; }
+  while IFS=$'\t' read -r k v; do open[$k]=$v; done <<<"$opened"
   while IFS=$'\t' read -r kind c cause title n pairs hs why; do
     min=$DISPATCH_ROLLUP_MIN; [ "$kind" != lane ] || min=1
     if [ "$n" -lt "$min" ]; then echo "under the bar ($n of $min): $title ($pairs)"; continue; fi

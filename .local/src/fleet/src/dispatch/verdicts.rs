@@ -62,9 +62,19 @@ pub fn schema(schema: &str, n: Value, rules: &Value, caps: Value) -> Result<Stri
     extend(&mut v, &["properties", "verdicts"], size)?;
     if rules.len() > 0.0 {
         let e = Value::obj(vec![("enum", rules.clone())]);
-        extend(&mut v, &["properties", "verdicts", "items", "properties", "rule"], e)?;
+        extend(
+            &mut v,
+            &["properties", "verdicts", "items", "properties", "rule"],
+            e,
+        )?;
     }
-    let cap = ["properties", "verdicts", "items", "properties", "capability"];
+    let cap = [
+        "properties",
+        "verdicts",
+        "items",
+        "properties",
+        "capability",
+    ];
     if dig(&v, &cap)?.truthy() {
         extend(&mut v, &cap, Value::obj(vec![("enum", caps)]))?;
     }
@@ -81,13 +91,21 @@ pub fn capability_names(keys: &str, classes: &[String]) -> String {
         .collect();
     names.sort_unstable();
     names.dedup();
-    let all = std::iter::once("").chain(names).map(|n| Value::Str(n.to_string())).collect();
+    let all = std::iter::once("")
+        .chain(names)
+        .map(|n| Value::Str(n.to_string()))
+        .collect();
     Value::Arr(all).to_json()
 }
 
 /// What names a row: `[.project, .owner, .key] | tostring`.
 fn key(row: &Value) -> String {
-    Value::Arr(vec![row.at("project").clone(), row.at("owner").clone(), row.at("key").clone()]).to_json()
+    Value::Arr(vec![
+        row.at("project").clone(),
+        row.at("owner").clone(),
+        row.at("key").clone(),
+    ])
+    .to_json()
 }
 
 /// Each of `rows` (a JSON stream) that no line of `got` (a JSON stream of verdicts) names, as compact lines.
@@ -117,21 +135,31 @@ mod tests {
         assert_eq!(v.at("minItems").to_json(), "3");
         assert_eq!(v.at("maxItems").to_json(), "3");
         let p = v.at("items").at("properties");
-        assert_eq!(p.at("rule").to_json(), r#"{"type":"string","enum":["a","b (c)"]}"#);
+        assert_eq!(
+            p.at("rule").to_json(),
+            r#"{"type":"string","enum":["a","b (c)"]}"#
+        );
         assert_eq!(p.at("capability").at("enum").to_json(), r#"["","pay"]"#);
         // keys keep the place they had; the new ones go last
-        assert_eq!(v.to_json().find("\"type\"") < v.to_json().find("minItems"), true);
+        assert!(v.to_json().find("\"type\"") < v.to_json().find("minItems"));
     }
 
     #[test]
     fn no_rules_and_no_capability_property_leave_those_parts_alone() {
         let bare = r#"{"properties":{"verdicts":{"items":{"properties":{"rule":{}}}}}}"#;
         let got = j(&schema(bare, j("1"), &j("[]"), j(r#"[""]"#)).unwrap());
-        let p = got.at("properties").at("verdicts").at("items").at("properties");
+        let p = got
+            .at("properties")
+            .at("verdicts")
+            .at("items")
+            .at("properties");
         assert_eq!(p.to_json(), r#"{"rule":{}}"#);
         // NEGATIVE CONTROL: a schema with no verdicts at all still gets its size, as jq's += makes the path
         let none = j(&schema("{}", j("2"), &j("[]"), j("[]")).unwrap());
-        assert_eq!(none.at("properties").at("verdicts").to_json(), r#"{"minItems":2,"maxItems":2}"#);
+        assert_eq!(
+            none.at("properties").at("verdicts").to_json(),
+            r#"{"minItems":2,"maxItems":2}"#
+        );
         // a step that is no object is refused
         assert!(schema(r#"{"properties":3}"#, j("1"), &j("[]"), j("[]")).is_err());
         assert!(schema("not json", j("1"), &j("[]"), j("[]")).is_err());
@@ -139,7 +167,11 @@ mod tests {
 
     #[test]
     fn capability_names_are_empty_first_then_each_distinct_name_in_byte_order() {
-        let classes = ["taste".to_string(), "pay".to_string(), "external".to_string()];
+        let classes = [
+            "taste".to_string(),
+            "pay".to_string(),
+            "external".to_string(),
+        ];
         assert_eq!(
             capability_names("physical\nexternal\n\nknowledge\n", &classes),
             r#"["","external","knowledge","pay","physical","taste"]"#
@@ -151,8 +183,18 @@ mod tests {
     fn missing_is_each_row_no_verdict_names() {
         let rows = "{\"project\":\"p\",\"owner\":\"o\",\"key\":\"1\",\"line\":1}\n{\"project\":\"p\",\"owner\":\"o\",\"key\":\"2\"}\n";
         let got = "{\"project\":\"p\",\"owner\":\"o\",\"key\":\"1\",\"verdict\":\"skip\"}\n";
-        assert_eq!(missing(rows, got), vec![r#"{"project":"p","owner":"o","key":"2"}"#]);
-        assert!(missing(rows, &format!("{got}{}", "{\"project\":\"p\",\"owner\":\"o\",\"key\":\"2\"}")).is_empty());
+        assert_eq!(
+            missing(rows, got),
+            vec![r#"{"project":"p","owner":"o","key":"2"}"#]
+        );
+        assert!(missing(
+            rows,
+            &format!(
+                "{got}{}",
+                "{\"project\":\"p\",\"owner\":\"o\",\"key\":\"2\"}"
+            )
+        )
+        .is_empty());
         // NEGATIVE CONTROL: with no verdicts every row is missing
         assert_eq!(missing(rows, "\n").len(), 2);
     }
