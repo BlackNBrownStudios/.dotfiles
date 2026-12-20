@@ -450,6 +450,8 @@ blocker_and_nice() {
   run "$TRIAGE"
   assert_success
   assert_output --partial 'improvements 3'
+  # the rubric tells the model a plan phase's own pass is epic-turn, so a real one is not tagged fault and gated
+  grep -qF "a pass a plan phase's own session splits that phase into is epic-turn, not fault" "$NOTES_FIXTURE/prompt.txt" || fail "the fault reason does not send a plan phase's pass to epic-turn"
   agent="$(agent_rows)"
   grep -q 'focus pass over the 65 CI rows' "$agent" || fail "the CI pass was folded into the notes pass: $(cat "$agent")"
   grep -q 'focus pass over the 43 views rows' "$agent" || fail "the rest pass was gated: $(cat "$agent")"
