@@ -3,8 +3,7 @@
 //! op cannot read exits 1 with nothing printed, as the jq it replaced failed.
 //!
 //! - `outcomes-newest --dir DIR [--rows FILE]`: the newest outcome line of each session in
-//!   `DIR/*/*.jsonl`, one a line, sorted by session id; with `--rows`, only the sessions the JSON
-//!   values in FILE name.
+//!   `DIR/*/*.jsonl`, one a line, sorted by session id; with `--rows`, only the sessions FILE names.
 //! - `board-json --cache DIR --oldest N --now EPOCH`: board's report over board_reads' files in DIR.
 //! - `board-table --oldest N` and `board-vs --before FILE`: that report, read on stdin, as text.
 //! - `board-tree --feed FILE --items FILE --now EPOCH`: every open row of both owners as epic trees.
@@ -48,8 +47,7 @@
 //! - The scorecard's sections and the verbs that print one (`scorecard::OPS`): each op's flags are
 //!   in `scorecard::show_op`, its inputs the files scorecard.sh gathers.
 //!
-//! The kpi ops read the rows kpi_json slurped: `--outcomes`, `--ci`, `--canary` and `--tokens`, each a
-//! file of JSON values.
+//! The kpi ops read kpi_json's rows, files of JSON values: `--outcomes`, `--ci`, `--canary`, `--tokens`.
 //!
 //! - `kpi-json <rows> --at EPOCH --counts FILE --limits FILE --live FILE --live-keys LIST
 //!   --owner-keys LIST --counted-keys LIST`: kpi_json's object, as `jq` prints it, from the ledger
@@ -72,7 +70,7 @@
 //!   lines, starts the SessionStart log, calls calls.jsonl, pool the 7d then the 28d
 //!   VictoriaMetrics answer (nothing with no pool knob).
 //! - `startup --now EPOCH --limits FILE --starts FILE [--json|--check]`: startup's line, or its
-//!   JSON; `--check` exits 1 past the threshold, 2 stale or blind. `finished`: cli/finished_cmd.rs.
+//!   JSON; `--check` exits 1 past the threshold, 2 stale or blind. `finished`, `worktrees`: cli/*_cmd.rs.
 //! - The models report's ops (`models-json`, `models-table`, `trainee-pool`, `trainee-pairs`,
 //!   `parity-kpi`): their flags and inputs are in `cli/models_cmd.rs`.
 //! - `churn <churn> --now EPOCH --days N --run-days K [--json|--check]`: churn's table, or its rows;
@@ -102,7 +100,6 @@
 //!   what the fleet did since, compact JSON or with `--text` its lines.
 //! - `forecast-scores --rows FILE --todo FILE --now EPOCH --horizon HOURS`: one compact score a
 //!   line for each frozen forecast in FILE that resolved.
-//!
 //! - `pipeline-json --now EPOCH --registry FILE --limits FILE --profile P --intake-dir DIR
 //!   --intake-tail N [--ingest FILE] [--conf-dir DIR] [--stopped FILE] [--items FILE] [--done FILE]
 //!   [--feed FILE] [--record FILE] [--verdicts FILE] [--headroom FILE] [--passes FILE]
@@ -110,13 +107,15 @@
 //!   gathered; a source with no flag is one it could not read, so its numbers are null. Exits 1
 //!   when the stage registry cannot be read.
 
+mod band2;
+mod band4;
 mod bash_fns;
 mod eta;
 use super::{
     board, churn, findings, flow, forecast, kpi, live, outcomes, pipeline, prom, prs, queue,
     requests, review, routes, sample, startup,
 };
-use crate::call::Call;
+use crate::call::{need, Call};
 use crate::json;
 use std::io::{Read, Write};
 use std::path::Path;
@@ -128,6 +127,7 @@ mod leadops;
 mod models_cmd;
 mod report;
 mod sources_cmd;
+mod worktrees_cmd;
 
 pub use crate::call::EX_USAGE;
 
@@ -159,10 +159,6 @@ pub(super) fn known_flags(c: &Call, known: &[&str]) -> Result<(), String> {
         Some((k, _)) => Err(format!("{}: no flag {k}", c.op)),
         None => Ok(()),
     }
-}
-
-pub(super) fn need<'a>(c: &'a Call, flag: &str) -> Result<&'a str, String> {
-    c.flag(flag).ok_or_else(|| format!("{} needs {flag}", c.op))
 }
 
 pub(super) fn whole<T: std::str::FromStr>(c: &Call, flag: &str) -> Result<T, String> {
@@ -347,13 +343,14 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         "finding-blind" => op_blind(c)?,
         "findings-open" => op_open(c)?,
         "loop-episodes" => op_loop(c)?,
-        _ if sample_op(c)? || eta::op(c)? || prom_op(c)? || bash_fns::op(c)? => {}
+        _ if sample_op(c)? || eta::op(c)? || prom_op(c)? || bash_fns::op(c)? || band4::ops(c)? => {}
         _ if super::reds_ops::op(c)? || report::op(c)? || super::rules_ops::op(c)? => {}
         op if op.starts_with("review-") => review_op(c)?,
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
         "canary-dream" | "canary-shepherd" | "canary-ablate" => return bash_fns::canary(c),
         "finished" => return finished_cmd::op(c),
+        "worktrees" => return worktrees_cmd::op(c),
         "churn" | "inflow" => return events_cmd::op(c),
         "source-attr" | "sources-brief" | "sources-table" | "sizes" => return sources_cmd::op(c),
         _ if queue_requests_op(c)? || flow_op(c)? || chain::op(c)? || super::scorecard::op(c)? => {}
@@ -1084,7 +1081,7 @@ fn pipeline_cmd(c: &Call) -> Result<(), Fail> {
     print(&(pipeline::json(&src).map_err(Fail::Read)?.to_json() + "\n"))
 }
 
-const SWITCHES: [&str; 13] = [
+const SWITCHES: [&str; 15] = [
     "--no-items",
     "--cells",
     "--report",
@@ -1098,6 +1095,8 @@ const SWITCHES: [&str; 13] = [
     "--count",
     "--keep",
     "--no-reds",
+    "--waiting",
+    "--firing",
 ];
 
 pub fn run(args: &[String]) -> i32 {

@@ -74,6 +74,19 @@ full() {
   exit 0
 }
 
+# PICK_DEADLINE_S=<seconds>: the pick runs under timeout, and one that runs past it (or a budget of
+# 0 or less) is the whole tier. timeout signals its whole process group, so the pick's forks die with
+# it and nothing holds the output open. Why: on a loaded pod a 31-file pick ran 227 s against 78 s
+# on another run, and the weights job's 5-minute guard cut it, turning the gate red (run 50462853859, ar-10627).
+if [ -n "${PICK_DEADLINE_S:-}" ]; then
+  [[ $PICK_DEADLINE_S =~ ^-?[0-9]+$ ]] || { echo "pick.sh: PICK_DEADLINE_S '$PICK_DEADLINE_S' is not a whole number of seconds" >&2; exit 2; }
+  [ "$PICK_DEADLINE_S" -gt 0 ] || full "no time was left for the pick (${PICK_DEADLINE_S} s)"
+  out=$(PICK_DEADLINE_S='' timeout -k 5 "$PICK_DEADLINE_S" "$DIR/pick.sh" "$@") && { [ -z "$out" ] || printf '%s\n' "$out"; exit 0; }
+  st=$?
+  [ "$st" -eq 124 ] || [ "$st" -eq 137 ] || exit "$st"
+  full "the pick ran past its ${PICK_DEADLINE_S} s deadline"
+fi
+
 # workflow_reaches_tier: status 0 when the change from base to HEAD touches tests.yml outside the
 # jobs that cannot reach a unit or integ file's result: its lines before `jobs:`, a job added or
 # removed, or any line of weights (the pick and the shard table), image (the environment the
@@ -349,7 +362,7 @@ fi
 if [ "$tier" = rust ]; then
   # The rust gate's own files, not the bats harness: a helper change cannot reach a crate. The
   # cargo cache's action is one: only a full run restores and saves through all of it.
-  harness='^(tests/(Makefile|pick\.sh|rust\.sh|rust-crates\.sh|rust-inputs\.txt|rust-toolchain)$|\.github/workflows/tests\.yml$|\.github/actions/(cargo-cache|notes-bin)/)'
+  harness='^(tests/(Makefile|pick\.sh|rust\.sh|rust-crates\.sh|rust-inputs\.txt|rust-toolchain|cargo-ci\.env)$|\.github/workflows/tests\.yml$|\.github/actions/(cargo-cache|notes-bin)/)'
   grep -qE "$harness" <<<"$changed" && full "the change touches the rust gate"
   # A crate's inputs: its own directory, plus its lines of rust-inputs.txt (files outside it that
   # its build or tests read; unit/pick_part3.bats checks the list against the sources).

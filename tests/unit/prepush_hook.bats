@@ -209,17 +209,13 @@ realrepo() {
   mkrepo
   mkdir -p "$W/.local/src/tmux" "$W/.local/src/neg/src"
   mkdir -p "$W/tests/fixtures/settings"
-  for f in lint.sh lint-files.sh lint-head.awk lint-bare-sleep.awk lint-policy-defaults.py lint-argjson.py lint-mktemp.py lint-waiting-state.py lint-dead-fn.py lint-port-ratchet.py fixtures/settings/settings.json pick.sh rust.sh rust-crates.sh rust-inputs.txt rust-toolchain; do
+  for f in lint.sh lint-files.sh lint-head.awk lint-bare-sleep.awk lint-policy-defaults.py lint-argjson.py lint-mktemp.py lint-waiting-state.py lint-dead-code.py lint-port-ratchet.py fixtures/settings/settings.json pick.sh rust.sh rust-crates.sh rust-inputs.txt rust-toolchain; do
     cp "$REPO/tests/$f" "$W/tests/$f"
   done
   cp "$REPO/.shellcheckrc" "$W/"
   # the tree files the real lint reads: test-pick's libs, and skill-drift with its retired list (RULE 6)
   local lib=(.local/lib/test-pick.sh .local/lib/uncomment.sh .local/bin/skill-drift .local/lib/dotfiles-repos.sh .local/lib/settings.sh .local/lib/agent-store.sh .config/agent-stores/stores.json .local/lib/fmt.sh .local/lib/rust_tests.py .local/src/skill-drift/lib/refs.sh .local/src/skill-drift/lib/run.sh .local/src/skill-drift/lib/static.sh .local/src/skill-drift/lib/usage.sh .config/skill-drift/retired)
   for f in "${lib[@]}"; do mkdir -p "$W/$(dirname "$f")"; cp "$REPO/$f" "$W/$f"; done
-  # the real baseline's lines for the files copied in, so the policy-default lint passes them as the tree does
-  printf '%s\n' "${lib[@]}" | awk 'NR == FNR { keep[$1]; next } $1 in keep' - "$REPO/tests/policy-defaults.baseline" >"$W/tests/policy-defaults.baseline"
-  # and the port ratchet's store-op rows for them (RULE 16; the fixture has no fleet crate, so no bridge row)
-  printf '%s\n' "${lib[@]}" | awk -F '\t' 'NR == FNR { keep[$1]; next } $1 == "storeop" && $2 in keep' - "$REPO/tests/port-ratchet.baseline" >"$W/tests/port-ratchet.baseline"
   : >"$W/tests/broad.txt"
   printf '@test "x" { true; }\n' >"$W/tests/unit/x.bats"
   printf '#!/usr/bin/env bash\n[[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0\n' >"$W/.local/src/tmux/fleet.sh"
@@ -228,8 +224,8 @@ realrepo() {
   # the lockfile only the rust control needs; rust.sh passes --locked
   if have_toolchain; then (cd "$W/.local/src/neg" && RUSTUP_AUTO_INSTALL=0 RUSTUP_TOOLCHAIN=$(<"$REPO/tests/rust-toolchain") cargo generate-lockfile --offline -q); fi
   git -C "$W" add -A
-  # the dead-function baseline of this partial tree: its libs' callers are not copied in, so the tree's own list (RULE 15)
-  "$W/tests/lint-dead-fn.py" --root "$W" --write-baseline >"$W/tests/dead-fn.baseline"
+  # the dead-code baseline of this partial tree: its libs' callers are not copied in, so the tree's own list (RULE 15)
+  "$W/tests/lint-dead-code.py" --root "$W" --write-baseline >"$W/tests/dead-code.baseline"
   git -C "$W" add -A && git -C "$W" commit -qm base
   git -C "$W" update-ref refs/remotes/origin/main HEAD
 }

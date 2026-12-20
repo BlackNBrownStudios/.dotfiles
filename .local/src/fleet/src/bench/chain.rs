@@ -127,7 +127,7 @@ fn merged_between(row: &Value, lo: f64, hi: f64) -> bool {
 
 /// jq's `ownerless` on an active item: running or in review, with no session, and not marked
 /// `validate_live` (a review item with an active validate item, by its `validate:` or one `after:` it: that review's session lands it, ar-9895).
-fn ownerless(item: &Value) -> bool {
+pub(crate) fn ownerless(item: &Value) -> bool {
     let empty = |k: &str| item.or(k, &Value::Str(String::new())) == &Value::Str(String::new());
     item.at("mode").as_str() != Some("job")
         && item.at("state").as_str() != Some("queued")

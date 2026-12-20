@@ -13,14 +13,11 @@
 # from the private overlay):
 #   CC_PROM_URL=https://prometheus.your.lan
 #   CC_GRAFANA_URL=https://grafana.your.lan/d/kb-ci-runners   a dashboard link; the boards link from its base
-#   CC_KUBE_CONTEXT, CC_VM_SERVICE                             VictoriaMetrics for reads over days (vm_q)
+#   CC_VM_URL=https://vm.your.tailnet                          VictoriaMetrics for reads over days (vm_q)
 
 # shellcheck source=/dev/null
 [ -r "$HOME/.config/command-center/env" ] && . "$HOME/.config/command-center/env"
 PROM_URL="${CC_PROM_URL:-https://prometheus.example.com}"
-# uri_enc for vm_q. A zsh caller has no BASH_SOURCE, and there $0 is the sourced file.
-# shellcheck source=fmt.sh
-. "$(dirname "${BASH_SOURCE[0]:-$0}")/fmt.sh"
 
 # Scrape-target labels, stripped so two exporter pods during a rollout read as one row.
 W='max without (instance, pod, job, namespace, service, endpoint, container)'
@@ -31,37 +28,29 @@ prom_label_re() {
   jq -r 'map(tostring | gsub("[^A-Za-z0-9_-]"; "") | select(. != "")) | join("|")' <<<"$1" 2>/dev/null
 }
 
-# _prom_get <api path> <curl args...> -> the raw /api/v1/<path> JSON, or rc 1 when it did not answer
-# success. PROM_TIMEOUT: the board waits 10s; a bar module sets less, so a dead endpoint cannot
-# stall the bar.
+# _prom_get <base url> <api path> <curl args...> -> the raw <base>/api/v1/<path> JSON, or rc 1 when
+# the base is empty or it did not answer success. PROM_TIMEOUT: the board waits 10s; a bar module
+# sets less, so a dead endpoint cannot stall the bar.
 _prom_get() {
-  local api=$1 out; shift   # not `path`: zsh ties $path to PATH, so a zsh caller lost curl
-  out="$(curl -sf -m "${PROM_TIMEOUT:-10}" -G "$PROM_URL/api/v1/$api" "$@" 2>/dev/null)" || return 1
+  local base=$1 api=$2 out; shift 2   # not `path`: zsh ties $path to PATH, so a zsh caller lost curl
+  [ -n "$base" ] || return 1
+  out="$(curl -sf -m "${PROM_TIMEOUT:-10}" -G "$base/api/v1/$api" "$@" 2>/dev/null)" || return 1
   [ "$(jq -r .status <<< "$out" 2>/dev/null)" = success ] || return 1
   printf '%s' "$out"
 }
 
 # prom_q <promql> [epoch] -> an instant query's JSON.
-prom_q() { _prom_get query --data-urlencode "query=$1" ${2:+--data-urlencode "time=$2"}; }
+prom_q() { _prom_get "$PROM_URL" query --data-urlencode "query=$1" ${2:+--data-urlencode "time=$2"}; }
 
 # vm_q <promql> [epoch] -> an instant query's JSON from VictoriaMetrics, or rc 1 when it did not answer
 # success. Prometheus keeps about 52 h (its retentionSize evicts first), so a read over days goes here:
-# VM holds every remote-written series for 2y. It has no ingress, so this goes through the API server's
-# service proxy as hub-core's prom::vm does: CC_KUBE_CONTEXT and CC_VM_SERVICE (namespace/name:port) in
-# the env file above. With no kubeconfig (any host but the workstation) it is unreadable.
-vm_q() {
-  local svc="${CC_VM_SERVICE:-}" ns name port out
-  [[ "$svc" =~ ^([a-z0-9-]+)/([a-z0-9-]+):([0-9]+)$ ]] && [ -n "${CC_KUBE_CONTEXT:-}" ] || return 1
-  ns=${BASH_REMATCH[1]} name=${BASH_REMATCH[2]} port=${BASH_REMATCH[3]}
-  out="$(kubectl --context "$CC_KUBE_CONTEXT" --request-timeout="${PROM_TIMEOUT:-10}s" get --raw \
-    "/api/v1/namespaces/$ns/services/$name:$port/proxy/api/v1/query?query=$(uri_enc "$1")${2:+&time=$2}" 2>/dev/null)" || return 1
-  [ "$(jq -r .status <<< "$out" 2>/dev/null)" = success ] || return 1
-  printf '%s' "$out"
-}
+# VM holds every remote-written series for 2y. CC_VM_URL is its tailnet read endpoint, so any fleet
+# host reads it with no kube context; with none set it is unreadable.
+vm_q() { _prom_get "${CC_VM_URL:-}" query --data-urlencode "query=$1" ${2:+--data-urlencode "time=$2"}; }
 
 # prom_range <promql> <start> <end> <step> -> a range query's JSON (epochs, step in seconds).
 prom_range() {
-  _prom_get query_range --data-urlencode "query=$1" --data-urlencode "start=$2" --data-urlencode "end=$3" --data-urlencode "step=$4"
+  _prom_get "$PROM_URL" query_range --data-urlencode "query=$1" --data-urlencode "start=$2" --data-urlencode "end=$3" --data-urlencode "step=$4"
 }
 
 # prom_dur <seconds> -> 45s, 36m, 2h28m, 3d4h; - for anything that is not a number.

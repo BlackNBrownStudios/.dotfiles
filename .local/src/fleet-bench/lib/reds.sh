@@ -340,7 +340,7 @@ reds_items() { reds_queue_lines "$1" | bench_store reds-items; }
 # stream: 4k items (9 MB) were slurped and parsed again by five jq passes on every read, 195 of
 # them red, and agent-web re-runs this on each queue write (agent-web-bug-bash-1207).
 red_cleanup_items() {
-  reds_queue_lines "$1" | jq -cn "$JQ_LIB"'[inputs | select(tagged("red") or tagged("cleanup"))]'
+  reds_queue_lines "$1" | bench_store red-cleanup-items
 }
 
 # reds_live <hold_reds records> -> the row key of each thing red right now, one a line: every triage
@@ -348,7 +348,7 @@ red_cleanup_items() {
 # triage would file it.
 reds_live() {
   { triage_rows; triage_log_rows; triage_red_rows; } | cut -f1
-  jq -r "$JQ_LIB"'hold_key' <<<"$1"
+  bench_store hold-keys <<<"$1"
   watch_keys TRIP
 }
 
@@ -384,7 +384,8 @@ routed_titles() {
 # quarantine names. The taken epoch is when its covers were last taken (<watch>.quarantine.taken, which
 # watch-companion-loop writes with them), else its AT field, the first start a renewal keeps for the cap: a
 # fix that merged before the owner retook the covers on the red after it is the owner's, one that merged
-# after still counts (ar-9156). reds-json keeps only an all-digit one.
+# after still counts (ar-9156). "Merged" is the PR's merge time (merged_prs), the item's finish only for a PR
+# the ledger lacks (ar-10644). reds-json keeps only an all-digit one.
 quarantined_watches() {
   local f n at t
   for f in "$(watch_quarantine_dir)"/*.quarantine; do
@@ -442,7 +443,7 @@ reds_json() {
   # argument can carry, so they go in as files
   bench_store reds-json --live <(printf '%s\n' "$live") --watch-state "$TRIAGE_WATCH_STATE" \
     --holds <(printf '%s\n' "$holds") --parsed <(printf '%s\n' "$parsed") --routed <(printf '%s\n' "$routed") \
-    --quarantined <(printf '%s\n' "$quarantined") --rowed <(printf '%s\n' "$rowed") --now "$t" --hold-s "$((HOLD_HOURS * 3600))" \
+    --quarantined <(printf '%s\n' "$quarantined") --ledger "${CI:-/dev/null}" --moved <(declare -F ci_moved >/dev/null && ci_moved || echo '{}') --rowed <(printf '%s\n' "$rowed") --now "$t" --hold-s "$((HOLD_HOURS * 3600))" \
     --samples "$REDS_ETA_SAMPLES" <<<"$items" || return 1
   return "$partial"
 }

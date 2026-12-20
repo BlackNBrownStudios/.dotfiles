@@ -1,0 +1,331 @@
+//! ladder.sh's depth 0: the canary top-up's idle stamp, the line a headless run's replay shows, a
+//! direct run's PR body, the provider holds, the opencode log lines of one run, and a rollup pass's
+//! outcome. The glue beside them (ladder_back, cmd_canary_close, the end classifiers) stays bash: it
+//! runs agent-queue, fleet-bench and the shared classifier libs, and reads no store itself.
+
+use crate::clock;
+use crate::json::{self, Value};
+
+/// canary_idle: the stamp `<ISO week> <epoch>` the last top-up that queued nothing wrote is this
+/// week's and under `min` minutes old at `now`. Every lane such a top-up skipped waits on a source's
+/// room, a provider hold, a spent monthly quota or a lane with no source, and its week's set queued
+/// already, none of which sends a signal dispatch could wait on, so the top-up asks again on this
+/// cadence instead of every pass: each ask reads the whole 10-day queue and each lane's room, about
+/// 20s (ar-7459). A new week asks at once, since its set is not queued yet. Bash's `read` refused a
+/// file with no newline (the writer always ends its line), and read the rest of the line as the
+/// epoch, so a third word is no number.
+pub fn canary_idle(stamp: &str, now: i64, min: i64) -> bool {
+    let Some((line, _)) = stamp.split_once('\n') else {
+        return false;
+    };
+    let line = line.trim_matches([' ', '\t']);
+    let (week, at) = line
+        .split_once([' ', '\t'])
+        .map_or((line, ""), |(w, a)| (w, a.trim_matches([' ', '\t'])));
+    if week != clock::local_iso_week(now)
+        || at.is_empty()
+        || !at.bytes().all(|b| b.is_ascii_digit())
+    {
+        return false;
+    }
+    at.parse::<i64>()
+        .is_ok_and(|at| now.saturating_sub(at) < min.saturating_mul(60))
+}
+
+/// The run-result line of a review hand-off's patch: its files and its added and removed lines,
+/// counting no header line of a file's diff (`---`/`+++`) until its first hunk.
+pub fn patch_line(patch: &[u8]) -> String {
+    let (mut files, mut added, mut removed, mut head) = (0usize, 0, 0, false);
+    for l in patch.split(|b| *b == b'\n') {
+        if l.starts_with(b"diff --git ") {
+            files += 1;
+            head = true;
+        } else if l.starts_with(b"@@") {
+            head = false;
+        } else if head {
+            continue;
+        } else if l.starts_with(b"+") {
+            added += 1;
+        } else if l.starts_with(b"-") {
+            removed += 1;
+        }
+    }
+    format!(
+        "patch written, {}, +{added} -{removed}",
+        agent_core::fmt::counted(files, "file")
+    )
+}
+
+/// The run-result line of a run that left no patch: its item's PR and state, else its note on one
+/// line (117 characters and `...` past 120), else its state and status. No item is said so.
+pub fn item_line(it: &Value) -> String {
+    let set = |k: &str| {
+        let v = it.at(k);
+        v.truthy() && !matches!(v, Value::Str(s) if s.is_empty())
+    };
+    if matches!(it, Value::Null) {
+        return "no queue item".into();
+    }
+    if set("pr") {
+        return format!("PR {}, {}", it.at("pr").text(), it.at("state").text());
+    }
+    if set("note") {
+        let note = it.at("note").text();
+        let one = note.split_whitespace().collect::<Vec<_>>().join(" ");
+        // gsub("\\s+"; " ") keeps a lead or trailing run as one space, where split_whitespace drops it
+        let lead = if note.starts_with(char::is_whitespace) {
+            " "
+        } else {
+            ""
+        };
+        let tail = if note.ends_with(char::is_whitespace) && !one.is_empty() {
+            " "
+        } else {
+            ""
+        };
+        let one = format!("{lead}{one}{tail}");
+        return if one.chars().count() > 120 {
+            format!("{}...", one.chars().take(117).collect::<String>())
+        } else {
+            one
+        };
+    }
+    let status = if set("status") {
+        format!(" ({})", it.at("status").text())
+    } else {
+        String::new()
+    };
+    match it.at("state") {
+        // jq's null + "" is null, which -r prints as `null`
+        Value::Null if status.is_empty() => "null".into(),
+        Value::Null => status,
+        v => format!("{}{status}", v.text()),
+    }
+}
+
+/// A direct run's PR body: the task it ran and the Task: line the board reads (agent-land stamps
+/// the Item: line).
+pub fn direct_pr_body(it: &Value, pair: &str, key: &str) -> String {
+    let mut out = format!(
+        "{}\n\nDirect run: {pair}, which model-lane score promoted for this class. It ran in its lane sandbox, and this PR lands on its checks with no review.",
+        it.at("task").text()
+    );
+    if !key.is_empty() {
+        out.push_str(&format!("\n\nTask: {key}"));
+    }
+    out
+}
+
+/// The latest hold-until epoch the provider-ends ledger (`run TAB source TAB until`) gives `src`,
+/// 0 for none; a row whose until is no whole number is skipped.
+pub fn hold_until(ledger: &str, src: &str) -> i64 {
+    ledger
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.split('\t');
+            let (_, s, until) = (f.next()?, f.next()?, f.next()?);
+            (s == src).then(|| until.trim().parse::<i64>().ok())?
+        })
+        .fold(0, i64::max)
+}
+
+/// provider_hold_why: why `src` takes no start at `now` (a run on it ended on a provider refusal
+/// and its hold stands), or `None`.
+pub fn hold_why(ledger: &str, src: &str, now: i64) -> Option<String> {
+    if src.is_empty() {
+        return None;
+    }
+    let until = hold_until(ledger, src);
+    (until > now).then(|| {
+        format!(
+            "a run on {src} ended on a provider refusal, so it takes no start until {}",
+            clock::local_minute(until).replace('T', " ")
+        )
+    })
+}
+
+/// cmd_provider_holds: one JSON object, source -> its hold's why, for each source (one a line) whose
+/// hold stands; `{}` when none does.
+pub fn holds(ledger: &str, sources: &str, now: i64) -> String {
+    let kv: Vec<String> = sources
+        .lines()
+        .filter_map(|s| {
+            hold_why(ledger, s, now).map(|w| format!("{}:{}", json::quote(s), json::quote(&w)))
+        })
+        .collect();
+    format!("{{{}}}", kv.join(","))
+}
+
+/// The ` run=<id> ` field of an opencode log line: the first ` run=` followed by a word and a space.
+fn run_id(line: &[u8]) -> Option<&[u8]> {
+    let mut from = 0;
+    while let Some(i) = find(&line[from..], b" run=").map(|i| from + i) {
+        let start = i + 5;
+        let end = line[start..]
+            .iter()
+            .position(|b| *b == b' ')
+            .map(|n| start + n);
+        if let Some(end) = end.filter(|e| *e > start) {
+            return Some(&line[start..end]);
+        }
+        from = i + 1;
+    }
+    None
+}
+
+fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+/// cmd_run_log: the lines of an opencode log that the runs claiming `ids` wrote. A run claims an id
+/// when its `cli starting` line passes it as `--session`, and every line it writes carries its
+/// `run=` field; a line with no such field belongs to no run.
+pub fn run_log(log: &[u8], ids: &[String]) -> Vec<u8> {
+    let lines: Vec<&[u8]> = log.split(|b| *b == b'\n').collect();
+    // a log that ends on a newline has no line after it
+    let lines = match lines.split_last() {
+        Some(([], rest)) => rest,
+        _ => &lines[..],
+    };
+    let wants: Vec<Vec<u8>> = ids
+        .iter()
+        .map(|id| format!("\\\"--session\\\",\\\"{id}\\\"").into_bytes())
+        .collect();
+    let mut keep: Vec<&[u8]> = vec![];
+    for l in lines {
+        if find(l, b"message=\"cli starting\"").is_none() {
+            continue;
+        }
+        if let Some(rid) = run_id(l) {
+            if wants.iter().any(|w| find(l, w).is_some()) && !keep.contains(&rid) {
+                keep.push(rid);
+            }
+        }
+    }
+    let mut out = vec![];
+    for l in lines {
+        if run_id(l).is_some_and(|r| keep.contains(&r)) {
+            out.extend_from_slice(l);
+            out.push(b'\n');
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canary_idle_holds_this_week_under_the_window_only() {
+        let now = 1_766_000_000;
+        let week = clock::local_iso_week(now);
+        assert!(canary_idle(&format!("{week} {}\n", now - 60), now, 60));
+        // NEGATIVE CONTROL: past the window, another week, no newline, a third word, no epoch
+        assert!(!canary_idle(&format!("{week} {}\n", now - 3600), now, 60));
+        assert!(!canary_idle(&format!("1999w01 {}\n", now - 60), now, 60));
+        assert!(!canary_idle(&format!("{week} {}", now - 60), now, 60));
+        assert!(!canary_idle(&format!("{week} {} x\n", now - 60), now, 60));
+        assert!(!canary_idle(&format!("{week}\n"), now, 60));
+        assert!(!canary_idle("", now, 60));
+        // a window of 0 never holds
+        assert!(!canary_idle(&format!("{week} {now}\n"), now, 0));
+    }
+
+    #[test]
+    fn patch_line_counts_files_and_hunk_lines_not_headers() {
+        let p = b"diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1,2 @@\n-a\n+b\n+c\ndiff --git a/y b/y\n--- a/y\n+++ b/y\n@@ -0,0 +1 @@\n+d\n";
+        assert_eq!(patch_line(p), "patch written, 2 files, +3 -1");
+        let one = b"diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n";
+        assert_eq!(patch_line(one), "patch written, 1 file, +1 -1");
+    }
+
+    #[test]
+    fn item_line_reads_pr_then_note_then_state() {
+        let it = |s: &str| json::parse(s).unwrap();
+        assert_eq!(
+            item_line(&it(r#"{"pr":"o/r#5","state":"review","note":"x"}"#)),
+            "PR o/r#5, review"
+        );
+        assert_eq!(
+            item_line(&it(r#"{"pr":"","note":"two\n  lines","state":"done"}"#)),
+            "two lines"
+        );
+        let long = "w ".repeat(70);
+        let got = item_line(&it(&format!(r#"{{"note":"{long}"}}"#)));
+        assert_eq!(got.chars().count(), 120);
+        assert!(got.ends_with("..."));
+        assert_eq!(
+            item_line(&it(r#"{"state":"done","status":"failed"}"#)),
+            "done (failed)"
+        );
+        assert_eq!(
+            item_line(&it(r#"{"state":"queued","status":""}"#)),
+            "queued"
+        );
+        // NEGATIVE CONTROL: no item at all is said, not read as an empty state
+        assert_eq!(item_line(&Value::Null), "no queue item");
+    }
+
+    #[test]
+    fn direct_pr_body_names_the_task_line_only_with_a_key() {
+        let it = json::parse(r#"{"task":"fix: x"}"#).unwrap();
+        let body = direct_pr_body(&it, "go:glm", "ar-1");
+        assert!(body.starts_with("fix: x\n\nDirect run: go:glm, "));
+        assert!(body.ends_with("\n\nTask: ar-1"));
+        // NEGATIVE CONTROL: no key, no Task: line
+        assert!(!direct_pr_body(&it, "go:glm", "").contains("Task:"));
+    }
+
+    #[test]
+    fn a_provider_hold_stands_until_its_latest_end_and_names_only_its_source() {
+        let now = 1_000;
+        let ledger = "a@1\tgo\t900\nb@2\tgo\t1600\nc@3\tnim\t0\nbad\tgo\tsoon\n";
+        assert_eq!(hold_until(ledger, "go"), 1600);
+        assert!(hold_why(ledger, "go", now)
+            .unwrap()
+            .starts_with("a run on go ended on a provider refusal"));
+        // NEGATIVE CONTROL: a source whose hold lapsed, one with none, and no source
+        assert_eq!(hold_why(ledger, "nim", now), None);
+        assert_eq!(hold_why(ledger, "zen", now), None);
+        assert_eq!(hold_why(ledger, "", now), None);
+        assert_eq!(hold_why("x\tgo\t1600\n", "go", 1600), None);
+        let all = holds(ledger, "go\nnim\n", now);
+        assert!(all.starts_with("{\"go\":\"a run on go "), "{all}");
+        assert!(!all.contains("nim"));
+        assert_eq!(holds("", "go\n", now), "{}");
+    }
+
+    #[test]
+    fn run_log_keeps_the_lines_of_the_runs_that_claimed_the_ids() {
+        let log = concat!(
+            "t=1 run=aa11 message=\"cli starting\" args=\"[\\\"run\\\",\\\"--session\\\",\\\"ses_a\\\"]\"\n",
+            "t=2 run=bb22 message=\"cli starting\" args=\"[\\\"run\\\",\\\"--session\\\",\\\"ses_b\\\"]\"\n",
+            "t=3 run=aa11 message=\"provider error\"\n",
+            "t=4 message=\"cli starting\" args=\"[\\\"--session\\\",\\\"ses_c\\\"]\"\n",
+            "t=5 message=\"no run\"\n",
+        );
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let out = String::from_utf8(run_log(log.as_bytes(), &ids(&["ses_a"]))).unwrap();
+        assert_eq!(out.lines().count(), 2);
+        assert!(out.contains("t=3 run=aa11"));
+        assert!(!out.contains("bb22"));
+        assert_eq!(
+            run_log(log.as_bytes(), &ids(&["ses_a", "ses_b"]))
+                .split(|b| *b == b'\n')
+                .count(),
+            4
+        );
+        // NEGATIVE CONTROL: a prefix of an id claims nothing, and a start with no run= claims no run
+        assert!(run_log(log.as_bytes(), &ids(&["ses_"])).is_empty());
+        assert!(run_log(log.as_bytes(), &ids(&["ses_c"])).is_empty());
+        assert!(run_log(log.as_bytes(), &[]).is_empty());
+    }
+
+    #[test]
+    fn run_id_wants_a_space_after_the_word() {
+        assert_eq!(run_id(b"x run=ab y"), Some(&b"ab"[..]));
+        assert_eq!(run_id(b"x run=ab"), None);
+        assert_eq!(run_id(b"x run= run=cd e"), Some(&b"cd"[..]));
+    }
+}

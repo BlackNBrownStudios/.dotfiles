@@ -774,7 +774,7 @@ fn infra_leads_with_its_strip_and_left_right_switch() {
     let s = screen(&mut a, 160, 200);
     let bar = s.lines().next().unwrap();
     assert!(
-        bar.contains("Infra  Alerts") && !bar.contains("Machines"),
+        bar.contains("Alerts  Infra") && !bar.contains("Machines"),
         "{s}"
     );
     assert!(
@@ -1053,7 +1053,7 @@ fn a_narrow_tab_bar_keeps_every_digit_and_the_open_tab_s_title() {
         .map(|s| s.content.as_ref())
         .collect();
     assert!(
-        bar.starts_with(" HUB  1  2  3  4  5  6  7  8  9  0  Infra  Alerts  Releases  Schedules "),
+        bar.starts_with(" HUB  1  2  3  4  5  6  7  8  9  0  Alerts  Infra  Releases  Schedules "),
         "{bar:?}"
     );
     let wide: String = a
@@ -1267,23 +1267,23 @@ fn an_open_log_shows_its_tail_and_scrolls_back() {
     assert!(!screen(&mut a, 60, 20).contains("stale"));
 }
 
-/// Tab and Shift-Tab step every tab in layout order, so the off-bar roots are a key away: from
-/// Projects, Tab opens Agents; from Alerts, Tab opens Ops.
+/// Tab and Shift-Tab step every tab in layout order: from Projects, Tab opens Flow (the Agents
+/// root is gone); Alerts leads Ops, so Tab from Settings opens Alerts, then Infra. The retired
+/// `agents` and `ops` names open the Overview, where their cards are now.
 #[test]
-fn tab_reaches_the_off_bar_site_roots() {
+fn tab_steps_the_layout_and_the_retired_roots_open_the_overview() {
     let mut a = app(Tab::Projects);
     a.handle(arrow(KeyCode::Tab));
-    assert_eq!(a.tab, Tab::Agents);
-    a.handle(arrow(KeyCode::Tab));
     assert_eq!(a.tab, Tab::Flow);
-    let mut a = app(Tab::Alerts);
-    a.handle(arrow(KeyCode::BackTab));
-    assert_eq!(a.tab, Tab::Infra);
+    let mut a = app(Tab::Settings);
     a.handle(arrow(KeyCode::Tab));
     assert_eq!(a.tab, Tab::Alerts);
     a.handle(arrow(KeyCode::Tab));
-    assert_eq!(a.tab, Tab::Ops);
-    assert!(a.boards_shown(), "a root draws cards over the boards read");
+    assert_eq!(a.tab, Tab::Infra);
+    a.handle(arrow(KeyCode::BackTab));
+    assert_eq!(a.tab, Tab::Alerts);
+    assert_eq!(Tab::parse("agents"), Some(Tab::Overview));
+    assert_eq!(Tab::parse("Ops"), Some(Tab::Overview));
 }
 
 /// The tab bar's clock reads the App's pinned instant, not the wall clock: a test pins it, so

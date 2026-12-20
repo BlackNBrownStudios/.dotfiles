@@ -16,13 +16,11 @@ mod bar_card;
 mod cap;
 mod ci_unread;
 mod flow_card;
-mod groups;
 mod health;
 mod need_card;
 mod trader_card;
 pub use bar_card::{bar, with_bar};
-pub use flow_card::flow;
-pub use groups::{groups, Group, GROUPS};
+pub use flow_card::{flow, inbox};
 pub use health::health;
 pub use need_card::needs;
 pub use trader_card::trader;
@@ -221,9 +219,10 @@ fn opens(id: &str) -> &str {
         "needs" => "home",
         // A red nightly is CI's, on the ops site, like the CI card.
         "red" => "ci",
-        "done" | "queue" => "flow",
+        "done" | "queue" | "inbox" => "flow",
         "health" => "infra",
-        // The paper accounts have no tab of their own: the widget's tap opens the Agents root.
+        // The paper accounts have no tab of their own: the widget's tap opens the Overview's Agents
+        // section (`agents` is a retired name that lands there, `layout::section`).
         "trader" | "bar" => "agents",
         tab => tab,
     }
@@ -1303,13 +1302,14 @@ pub fn main_red(home: &crate::home::Home) -> Card {
 /// The card order on every surface. Needs you and Main red lead the widgets; Home draws only its
 /// site's cards of it (`home`): Needs you, Board and Projects on the web, Board and Projects in
 /// the TUI, whose Needs you is its list. After Needs you and Health, Flow sums the work chain on
-/// one card and the cards follow it, board to done (`chain.rs`, the Home head's order); Trader
+/// one card and the cards follow it, inbox to done (`chain.rs`, the Home head's order); Trader
 /// sits beside Costs, money in beside money out.
 pub const ORDER: &[&str] = &[
     "needs",
     "red",
     "health",
     "flow",
+    "inbox",
     "board",
     "queue",
     "sessions",
@@ -1345,8 +1345,9 @@ pub const SECTION: &[(&str, &str)] = &[
     ("projects", "work"),
 ];
 
-/// Cards only the phone widget draws: Bar's status pills and Trader's paper P&L (ar-7320 P4).
-pub const WIDGET_ONLY: &[&str] = &["trader", "bar"];
+/// Cards only the phone widget draws: Bar's status pills, Trader's paper P&L (ar-7320 P4) and
+/// Inbox, the Chain view's card (the web and TUI show the inbox count on the Flow card).
+pub const WIDGET_ONLY: &[&str] = &["inbox", "trader", "bar"];
 
 /// The Overview section `card` sits in, or none for an id no card has.
 pub fn section(card: &str) -> Option<&'static str> {
@@ -1368,14 +1369,12 @@ pub fn in_section(site: &str) -> impl Iterator<Item = &'static str> + '_ {
 /// card opening its tab on its own host.
 pub const OVERVIEW: [&str; 3] = ["work", "agents", "ops"];
 
-/// One Overview section: its site id from `layout::SITES`, its title, its cards, and its root
-/// page's category headings over them (`groups`, empty for a root drawn as one run).
+/// One Overview section: its site id from `layout::SITES`, its title and its cards.
 #[derive(Clone, Debug, Serialize)]
 pub struct Section {
     pub site: &'static str,
     pub title: &'static str,
     pub cards: Vec<Card>,
-    pub groups: Vec<Group>,
 }
 
 /// The Overview's sections over `all` (every card, any order): each `OVERVIEW` site's cards
@@ -1383,24 +1382,19 @@ pub struct Section {
 pub fn overview(all: Vec<Card>) -> Vec<Section> {
     OVERVIEW
         .iter()
-        .map(|id| {
-            let cards = site(&all, id);
-            Section {
-                site: id,
-                title: crate::layout::site(id).map_or(id, |s| s.title),
-                groups: groups(&cards, id),
-                cards,
-            }
+        .map(|id| Section {
+            site: id,
+            title: crate::layout::site(id).map_or(id, |s| s.title),
+            cards: site(&all, id),
         })
         .collect()
 }
 
 /// The headline cards of the site `id` from `all` (every card, any order): its Overview section's
 /// cards (`SECTION`), red first, then amber and no data, then green (dashboards rule 4), `ORDER`
-/// within a level. A site's root page draws these (Home, the Agents and Ops roots) and the
-/// Overview draws each as that site's section, so the two hold the same cards in the same order;
-/// a root may add category headings over them (`groups`). A card `all` lacks is left out, never
-/// drawn empty.
+/// within a level. Home draws the work site's and the Overview draws each as that site's section,
+/// so the two hold the same cards in the same order. A card `all` lacks is left out, never drawn
+/// empty.
 pub fn site(all: &[Card], id: &str) -> Vec<Card> {
     let rank = |l: &Level| match l {
         Level::Red => 0,
@@ -1471,6 +1465,10 @@ pub fn grid(r: &Reads) -> Vec<Card> {
         match r.rail {
             None => Card::reading("flow", "Flow"),
             Some(rail) => flow(rail, r.needs),
+        },
+        match r.rail {
+            None => Card::reading("inbox", "Inbox"),
+            Some(rail) => inbox(rail),
         },
         one(r.board, "board", "Board", board),
         one(r.queue, "queue", "Queue", |q| queue(q, r.pipeline, r.now)),

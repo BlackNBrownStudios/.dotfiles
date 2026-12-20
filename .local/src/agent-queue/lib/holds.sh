@@ -117,7 +117,7 @@ dead_ask_tag() {
 
 # pr_state <owner/repo#N> [now] -> the PR's state (MERGED, OPEN, CLOSED), or nothing when its forge cannot say,
 # cached as src/queue/hold.rs pr_state says (MERGED for good, any other answer AQ_PR_TTL seconds). With `now`, for a proof that
-# it merged (landed_pr, drop --done-by), only a cached MERGED answers and any other state is read from its forge now
+# it merged (move's landed_ref in fleet src/queue/moveverbs.rs, drop --done-by), only a cached MERGED answers and any other state is read from its forge now
 # (pr_state_now). Why: a cached OPEN from just before the merge refused every close for its TTL (ar-10270).
 pr_state() { hold_store "pr-state${2:+-now}" "$1"; }
 
@@ -213,7 +213,7 @@ admit_run() {
 # caller sets: before ar-6691 any shell passed with AGENT_QUEUE_PULL=dispatch. Any other add, a dispatch-run
 # agent's or a filer's, is filed on the board instead and exits AQ_EX_HELD (admit.rs board_hold).
 # Provisional (rules.jsonl, anchor "Only the board fills the queue"): hand sessions add straight in;
-# the human, 2026-11-19, made their want start at add there (start_at_add).
+# the human, 2026-11-19, made their want start at add there (fleet src/queue/writers.rs start_at_add).
 # pull_ok <running> <from> <from_given> -> true when this add may go into the queue at all: one of the
 # signals below holds, and its row of admission.json is active (src/queue/admission.rs pull_ok). The signals
 # are caller identity, which is bash (lib/caller.sh).

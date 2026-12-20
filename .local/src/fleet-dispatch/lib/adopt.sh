@@ -269,14 +269,14 @@ base_red_only() {
 }
 
 # stamp_workflow_scope <item json> <pr> <array name> -- appends tags=<the item's tags and needs:workflow-scope> to that array, when its GitHub PR changes
-# .github/workflows and the tag is not there yet (workflow_scope_item places it on a host whose gh token holds
+# .github/workflows and the tag is not there yet (a needs:workflow-scope tag places it on a host whose gh token holds
 # the scope); nothing otherwise. <pr> is "<owner>/<repo>#<n>" or a number of the item's own project repo. The list is
 # so_gh_pr_files (the files API, a too-big diff read from the project's checkout), one gh call a requeue, never a
 # pass; a list it cannot read, or an item it could not read, stamps nothing and says why in the log (so_gh_pr_files names its reason).
 stamp_workflow_scope() {
   local pr=$2 n=${2##*#} repo dir files
   local -n into=$3
-  workflow_scope_item "$1" && return 0
+  dispatch_store item-tag needs:workflow-scope <<<"$1" && return 0
   [ -z "$(pr_fj "$1" "$pr")" ] || return 0
   jq -e '.slug // empty' >/dev/null 2>&1 <<<"$1" || { logline "stamp_workflow_scope: no item read for PR $pr, so needs:workflow-scope is not stamped"; return 0; }
   dir=$(so_pr_dir "$pr" "$(jq -r '.project // ""' <<<"$1")" 2>/dev/null) || dir=''
@@ -449,7 +449,7 @@ own_parked_pr() {
   # twice; a post no ask took puts the stamp back to what it was, so the next pass asks again.
   pr_open_at_filing "$slug" "$it" "$head" && agent-queue set "$slug" "fix_human=$head${howners:+ $howners} $owner" >/dev/null || return 0
   local repo=${pr%%#*} park said="PR $pr is $color at ${head:0:12} after $tries $verb tries"
-  if ! where=$(ask_stuck "$slug" "$it" "$(item_cause "$it" "pr-${repo##*/}-${pr##*#}")" "PR $pr is $color after $tries $verb tries; retry it with your direction, or close it?" "$said" "$kind"); then
+  if ! where=$(ask_stuck "$slug" "$it" "$(dispatch_store item-cause --fallback "pr-${repo##*/}-${pr##*#}" <<<"$it")" "PR $pr is $color after $tries $verb tries; retry it with your direction, or close it?" "$said" "$kind"); then
     agent-queue set "$slug" "fix_human=$human" >/dev/null; logline "queue item $slug: $said, and no ask took it ($where); the next pass asks again"; return 0
   fi
   # Held on it at once (park_on_ask: queued/ with the ask's hold tag, its PR kept); one the move refused stays in review for settle_item.

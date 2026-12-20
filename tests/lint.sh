@@ -199,27 +199,30 @@ fi
 ran+=("house-rules")
 
 # RULE 5: a hard-coded policy default (a shell ${NAME:-<number>} or ${NAME:=<number>}, a Rust int or float const) under
-# .local/{bin,lib,src} is a settings row of its tool, carries a `mechanism: <reason>` comment, or is in
-# tests/policy-defaults.baseline, which only shrinks; on the start path a time limit is measured (measured:
+# .local/{bin,lib,src} is a settings row of its tool or carries a `mechanism: <reason>` comment, and a file holds no
+# more uncovered ones than it did at the base; on the start path a time limit is measured (measured:
 # p99, tests/start-path-limits.baseline the ones before that rule); tests/lint-policy-defaults.py holds the rule. The
-# base the baseline may not grow against: LINT_BASE, else a pull request's merge commit's first parent
-# (CI), else the merge base with origin/main. The planted default is the negative control.
+# base it counts against: LINT_BASE, else a pull request's merge commit's first parent (CI), else the merge base
+# with origin/main; with none (a merge queue run's shallow checkout) the count is skipped and says so, the start-path rule
+# still runs: each queue entry's PR run held its own delta to its base tip at zero or less. The planted default is the negative control.
 if command -v python3 >/dev/null 2>&1; then
   pd_base=${LINT_BASE:-}
   [ -n "$pd_base" ] || ! git rev-parse -q --verify HEAD^2 >/dev/null || pd_base=$(git rev-parse HEAD^1)
   [ -n "$pd_base" ] || pd_base=$(git merge-base HEAD origin/main 2>/dev/null) || pd_base=''
+  pd_args=(--no-base)
+  [ -z "$pd_base" ] || pd_args=(--base "$pd_base")
   pd_plant=$(mktemp -d)
   printf 'cap="${NEW_CAP:-10}"\n' >"$pd_plant/planted"
   printf 'cap="${NEW_CAP:-10}" # mechanism: retry count\n' >"$pd_plant/marked"
   # The start-path plant is #5454's line: a guessed deadline under a mechanism: marker.
   mkdir -p "$pd_plant/.local/src/fleet-dispatch"
   printf 'SSH_DEADLINE=$((WORKER_PULL_SECS + 30))   # mechanism: derived\n' >"$pd_plant/.local/src/fleet-dispatch/start"
-  if tests/lint-policy-defaults.py --baseline /dev/null "$pd_plant/planted" >/dev/null 2>&1 \
-    || ! tests/lint-policy-defaults.py --baseline /dev/null "$pd_plant/marked" >/dev/null 2>&1 \
-    || tests/lint-policy-defaults.py --baseline /dev/null --start-baseline /dev/null "$pd_plant/.local/src/fleet-dispatch/start" >/dev/null 2>&1; then
+  if tests/lint-policy-defaults.py "$pd_plant/planted" >/dev/null 2>&1 \
+    || ! tests/lint-policy-defaults.py "$pd_plant/marked" >/dev/null 2>&1 \
+    || tests/lint-policy-defaults.py --start-baseline /dev/null "$pd_plant/.local/src/fleet-dispatch/start" >/dev/null 2>&1; then
     echo "house-rules: FAILED - the policy-default lint missed a planted default or guessed start limit, or refused its marked one (tests/lint-policy-defaults.py is broken)" >&2
     rc=1
-  elif ! tests/lint-policy-defaults.py ${pd_base:+--base "$pd_base"}; then
+  elif ! tests/lint-policy-defaults.py "${pd_args[@]}"; then
     rc=1
   fi
   rm -rf "$pd_plant"
@@ -295,10 +298,15 @@ ran+=("return-traps")
 # RULE 9: a test sources an entry script (.local/bin/<x>, or a tool's own .local/src/<tool>/<tool>) through
 # source_untraced (tests/helpers/sandbox.bash), never bare. An entry script loads its libs and settings at source
 # time, and under bats' DEBUG trap that cost about 1 s in every test's setup (fleet-dispatch: 1.2 s against 0.2 s
-# untraced, ar-9947). The planted lines are the controls: two bare sources it must catch, one library it must pass.
+# untraced, ar-9947). The planted lines are the controls: three bare sources it must catch (a .local/bin script, two
+# tools' own entries), one library it must pass. A tool with a Rust front (fleet-dispatch) keeps its bash entry at
+# .local/src/<tool>/<tool>; its .local/bin link is an ELF, so a test sources the entry by that path.
 su_re='^[^#]*(^|[;&|({[:space:]])(source|\.)[[:space:]]+"?\$\{?REPO_ROOT\}?/\.local/(bin/|src/([^/"]+)/\4("|$|[[:space:]]))'
-if ! grep -qE "$su_re" <<<'  . "$REPO_ROOT/.local/bin/fleet-dispatch"'; then
-  echo "house-rules: FAILED - the bare-source match missed its planted line (tests/lint.sh rule 9 is broken)" >&2
+if ! grep -qE "$su_re" <<<'  . "$REPO_ROOT/.local/bin/skill-drift"'; then
+  echo "house-rules: FAILED - the bare-source match missed its planted .local/bin line (tests/lint.sh rule 9 is broken)" >&2
+  rc=1
+elif ! grep -qE "$su_re" <<<'  . "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch"'; then
+  echo "house-rules: FAILED - the bare-source match missed its planted fleet-dispatch entry line (tests/lint.sh rule 9 is broken)" >&2
   rc=1
 elif ! grep -qE "$su_re" <<<'  (source "$REPO_ROOT/.local/src/fleet-sessions/fleet-sessions" && x)'; then
   echo "house-rules: FAILED - the bare-source match missed its planted .local/src line (tests/lint.sh rule 9 is broken)" >&2
@@ -309,7 +317,7 @@ elif grep -qE "$su_re" <<<'  source "$REPO_ROOT/.local/src/tmux/servers.sh"'; th
 elif su_hits=$(git grep -nE "$su_re" -- tests ':!tests/vendor' ':!tests/lint.sh'); then
   echo "house-rules: FAILED - a test sources an entry script bare, so bats traces every command it runs:" >&2
   printf '%s\n' "$su_hits" | sed 's/^/  /' >&2
-  echo "  Use source_untraced \"\$REPO_ROOT/.local/bin/<script>\" (or .local/src/<tool>/<tool>) (tests/helpers/sandbox.bash)." >&2
+  echo "  Use source_untraced \"\$REPO_ROOT/.local/bin/<script>\", or \"\$REPO_ROOT/.local/src/<tool>/<tool>\" for a tool whose .local/bin link is a Rust front, such as fleet-dispatch (tests/helpers/sandbox.bash)." >&2
   rc=1
 else
   echo "house-rules: every test sources an entry script through source_untraced"
@@ -447,50 +455,60 @@ else
   skipped+=("waiting-state")
 fi
 
-# RULE 15: a .local/lib shell function has a caller outside tests/. Shell has no dead_code warning, so each port step and
-# refactor left its helpers behind until ten were found at once (ar-10441). tests/lint-dead-fn.py holds the match (a
-# comment line or a .md file is no caller); tests/dead-fn.baseline names the ones that stay, each with why, and only
-# shrinks. The planted repo is the control: its uncalled function must fail, its called one must pass.
+# RULE 15: dead code no compiler reports, this repo's knip (ar-10441). rustc fails a crate on what it sees (dead_code,
+# and the unused_crate_dependencies and dead_code_pub_in_binary each crate root turns on, through
+# tests/rust.sh's clippy -D warnings); tests/lint-dead-code.py finds the rest: a .local/lib shell function, a library
+# pub fn, a top-level Python def with no caller outside tests, and a .local/bin tool or .local/src dir nothing names.
+# tests/dead-code.baseline names the ones that stay, each with why, and only shrinks. The planted repo is the control:
+# each kind's dead item must fail and its live one pass.
 if command -v python3 >/dev/null 2>&1; then
   df_plant=$(mktemp -d)
-  mkdir -p "$df_plant/.local/lib" "$df_plant/.local/bin" "$df_plant/tests"
+  mkdir -p "$df_plant/.local/lib" "$df_plant/.local/bin" "$df_plant/.local/src/k/src" "$df_plant/.local/src/gone" "$df_plant/tests"
   printf '%s\n' 'dead_one() { :; }' 'live_one() { :; }' >"$df_plant/.local/lib/x.sh"
-  printf '%s\n' '# dead_one is named in a comment only' 'live_one' >"$df_plant/.local/bin/y"
-  printf '%s\n' 'dead_one' >"$df_plant/tests/t.bats"
+  printf '%s\n' 'def dead_py():' '    pass' 'def live_py():' '    pass' >"$df_plant/.local/lib/m.py"
+  printf '%s\n' 'pub fn dead_rs() {}' 'pub fn live_rs() {}' '#[cfg(test)]' 'mod tests { fn t() { super::dead_rs(); } }' >"$df_plant/.local/src/k/src/lib.rs"
+  printf '%s\n' 'fn main() { k::live_rs(); }' >"$df_plant/.local/src/k/src/main.rs"
+  printf '%s\n' x >"$df_plant/.local/src/gone/x"
+  printf '%s\n' '# dead_one is named in a comment only' 'live_one' 'live_py' 'cargo run --manifest-path .local/src/k/Cargo.toml' >"$df_plant/.local/bin/y"
+  printf '%s\n' x >"$df_plant/.local/bin/dead-tool"
+  printf '%s\n' 'Run y.' >"$df_plant/README.md"
+  printf '%s\n' 'dead_one dead_py dead-tool gone' >"$df_plant/tests/t.bats"
   : >"$df_plant/none.baseline"
   git -C "$df_plant" init -q && git -C "$df_plant" add -A
-  df_out=$(tests/lint-dead-fn.py --root "$df_plant" --baseline "$df_plant/none.baseline" 2>&1)
-  if [ "$df_out" != "dead_one: defined in .local/lib, called nowhere outside tests/: delete it, or give it a caller" ]; then
-    echo "house-rules: FAILED - the dead-function lint missed its planted dead_one or took live_one (tests/lint-dead-fn.py is broken):" >&2
-    printf '%s\n' "$df_out" | sed 's/^/  /' >&2
+  df_out=$(tests/lint-dead-code.py --root "$df_plant" --baseline "$df_plant/none.baseline" 2>&1 | cut -d: -f1 | tr '\n' ,)
+  if [ "$df_out" != "sh-fn dead_one,rs-pub dead_rs,py-fn dead_py,bin dead-tool,src-dir gone," ]; then
+    echo "house-rules: FAILED - the dead-code lint missed a planted dead item or took a live one (tests/lint-dead-code.py is broken):" >&2
+    printf '  %s\n' "$df_out" >&2
     rc=1
-  elif ! df_hits=$(tests/lint-dead-fn.py); then
-    echo "house-rules: FAILED - a .local/lib function nothing calls, or a stale tests/dead-fn.baseline line:" >&2
+  elif ! df_hits=$(tests/lint-dead-code.py); then
+    echo "house-rules: FAILED - dead code, or a stale tests/dead-code.baseline line:" >&2
     printf '%s\n' "$df_hits" | sed 's/^/  /' >&2
-    echo "  Delete the function (and its test-only cases), or the baseline line. See tests/lint.sh rule 15." >&2
+    echo "  Delete it (and its test-only cases), or the baseline line. See tests/lint.sh rule 15." >&2
     rc=1
   else
-    echo "house-rules: every .local/lib function has a caller or a baseline line"
+    echo "house-rules: no dead code outside the baseline (sh-fn, rs-pub, py-fn, bin, src-dir)"
   fi
   rm -rf "$df_plant"
-  ran+=("dead-fn")
+  ran+=("dead-code")
 else
-  echo "dead-fn: python3 NOT INSTALLED (skipped)"
-  skipped+=("dead-fn")
+  echo "dead-code: python3 NOT INSTALLED (skipped)"
+  skipped+=("dead-code")
 fi
 
 # RULE 16: the Rust port adds no bridge and no store-op call, and a non-fix change grows no ported tool's bash.
-# tests/lint-port-ratchet.py holds the counts and rules, tests/port-ratchet.baseline the sites left and the
-# phase that retires each; it only shrinks, but a tool's phase-retired storeop rows may rise in a PR that cuts at least as many lines of its bash (the re-cut port, P144 on). Its --self-test is the negative control. The lines rule reads the PR
-# title (LINT_PR_TITLE, which CI sets) against rule 5's base; with no title it is skipped and says so.
+# tests/lint-port-ratchet.py holds the counts and rules: each count is held to its count at rule 5's base, so no
+# PR edits a shared baseline, but a tool's own store-op calls may rise in a PR that cuts at least as many lines of its bash (the re-cut port, P144 on). Its --self-test is the negative control. The lines rule reads the PR
+# title (LINT_PR_TITLE, which CI sets); with no title it is skipped and says so, and with no base (rule 5) the counts are too.
 if command -v python3 >/dev/null 2>&1; then
   if ! tests/lint-port-ratchet.py --self-test; then
     echo "house-rules: FAILED - the port ratchet's controls (tests/lint-port-ratchet.py is broken)" >&2
     rc=1
-  elif ! tests/lint-port-ratchet.py ${pd_base:+--base "$pd_base"} ${LINT_PR_TITLE:+--title "$LINT_PR_TITLE"}; then
+  elif [ -z "$pd_base" ]; then
+    echo "port-ratchet: no base to count against, the counts skipped (its controls ran)"
+  elif ! tests/lint-port-ratchet.py --base "$pd_base" ${LINT_PR_TITLE:+--title "$LINT_PR_TITLE"}; then
     rc=1
   fi
-  ran+=("port-ratchet")
+  [ -z "$pd_base" ] || ran+=("port-ratchet")
 else
   echo "port-ratchet: python3 NOT INSTALLED (skipped)"
   skipped+=("port-ratchet")

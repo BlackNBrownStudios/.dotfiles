@@ -913,22 +913,6 @@ pub fn done_today<'a>(items: impl IntoIterator<Item = &'a Item>, midnight: i64) 
     }
 }
 
-/// A day (`YYYY-MM-DD`) as the Queue headings word it, by the same clock `day_of` uses: Today,
-/// Yesterday, else `Thu 6 Nov`.
-pub fn day_label(day: &str) -> String {
-    let today = chrono::Local::now().date_naive();
-    let Ok(d) = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d") else {
-        return day.into();
-    };
-    if d == today {
-        "Today".into()
-    } else if Some(d) == today.pred_opt() {
-        "Yesterday".into()
-    } else {
-        d.format("%a %-d %b").to_string()
-    }
-}
-
 /// Each day's finished items totalled, by the day they finished. An item with no readable
 /// `finished` counts on no day.
 pub fn done_days(items: &[Item]) -> BTreeMap<String, DayTotal> {
@@ -1339,17 +1323,6 @@ impl Queue {
             .iter()
             .filter(|r| r.item.state == State::Running && r.stuck.is_some())
             .count()
-    }
-
-    /// `1 running, 2 on deck`: the phone widget's queue line, on deck as the Queue card counts it.
-    /// Without the stats it says `queued` and the item count, so the label never claims a runnable count.
-    pub fn counts_line(&self) -> String {
-        let running = self.count(State::Running);
-        let q = self.queued_counts();
-        match q.ready {
-            Some(n) => format!("{running} running, {n} on deck"),
-            None => format!("{running} running, {} queued", q.all),
-        }
     }
 }
 

@@ -304,7 +304,7 @@ review_verdict() {
   if [[ "$head" != "$vhead"* ]]; then
     sha=$(git rev-parse --verify -q "$vhead^{commit}") || die "$vslug names $vhead, a commit this checkout cannot read: fetch the PR, or review the head it names"
     # covers counts commits outside $remote/$base, so a stale ref would read main's own as the PR's
-    out=$(git fetch -q "$remote" "$base" 2>&1) || die "could not fetch $remote/$base ($(lastline "$out")), so whether HEAD only merged it into $vhead is unknown; re-run"
+    out=$(repo_fetch . 0 "$remote" "$base") || die "could not fetch $remote/$base ($(lastline "$out")), so whether HEAD only merged it into $vhead is unknown; re-run"
     covers "$vhead" || die "$vslug reviews $vhead, but HEAD is ${head:0:8}, which is more than a merge of $base into it: review the head it names"
     echo "validate: HEAD ${head:0:8} only merged $base into $vhead, so the verdict goes on $vhead"
   fi
@@ -561,7 +561,7 @@ dups_gate() {
 # which records the merge as the fix watermark (a windowed probe counts only events after it, fix-red
 # step 5) and rechecks; a bare #N with no repo rechecks only. Still red means the fix did not clear
 # it, or waits on a deploy: re-running agent-land once it clears closes the item and its board row.
-# The move to done that follows rechecks it once more (agent-queue cmd_move): no flag skips that. A
+# The move to done that follows rechecks it once more (agent-queue move, fleet src/queue/moveverbs.rs): no flag skips that. A
 # watch routed to alert or owned: is the ask's or owner's job, so neither check refuses on it; its PR
 # still resolves the watch. So is one quarantined under an owner (watch_quarantine): it still trips, the
 # line says under whom and until when, and the close goes through (ar-5973).
@@ -873,7 +873,7 @@ foreign_merge() {
     on_base "$m^1" || continue
     on_base "$m^2" && continue
     if [ -z "$fetched" ]; then
-      out=$(git fetch -q "$remote" 2>&1) || fail merge "fetching $remote before reading ${m:0:8}'s parents: $(lastline "$out")"
+      out=$(repo_fetch . 0 "$remote") || fail merge "fetching $remote before reading ${m:0:8}'s parents: $(lastline "$out")"
       fetched=1
       on_base "$m^2" && continue
     fi

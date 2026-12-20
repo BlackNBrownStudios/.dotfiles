@@ -12,7 +12,8 @@ name = "hub-cases"
 path = "src/bin/hub-cases.rs"
 
 [features]
-# The site list fixture (`sites::TEST_LIST`), for a dependent crate's tests.
+# The site list fixture (`sites::TEST_LIST`) and the link templates ui.js is checked against
+# (`links::web_templates`), for a dependent crate's tests.
 fixtures = []
 
 [dependencies]

@@ -27,17 +27,16 @@ runs:
       uses: actions/cache/restore@v4
       with:
         path: .local/src/notes-cli/target/debug/notes
-        key: notes-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/agent-core/**', '.local/src/notes-cli/**', '.local/src/project-map/**', '.config/agent-stores/stores.json', '.config/agent-panel/*.conf', '.config/priority/priorities.json', '.local/lib/agent-proof.sh', '.config/comms-lint/channels.toml', '.config/inbox-triage/rules/priority-reasons.tsv', 'tests/fixtures/flow/flow.json', 'tests/fixtures/time-use-commands.tsv', 'tests/fixtures/typed-prompts.tsv', 'tests/fixtures/at-gates.tsv', 'tests/fixtures/admission/admission.json', 'tests/fixtures/agent-board.tsv', '!.local/src/*/target/**') }}
+        key: notes-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/agent-core/**', '.local/src/notes-cli/**', '.local/src/project-map/**', '.config/agent-stores/stores.json', '.config/agent-panel/*.conf', '.config/priority/priorities.json', '.config/machine-mode/modes', '.config/machine-mode/levels', '.local/lib/agent-proof.sh', '.config/comms-lint/channels.toml', '.config/inbox-triage/rules/priority-reasons.tsv', 'tests/fixtures/flow/flow.json', 'tests/fixtures/time-use-commands.tsv', 'tests/fixtures/typed-prompts.tsv', 'tests/fixtures/at-gates.tsv', 'tests/fixtures/admission/admission.json', 'tests/fixtures/agent-board.tsv', '!.local/src/*/target/**') }}
     - if: steps.bin.outputs.cache-hit != 'true'
       uses: ./.github/actions/cargo-cache
       with:
-        key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh') }}-${{ hashFiles('.local/src/*/Cargo.lock') }}
-        restore-keys: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh') }}-
+        key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh', 'tests/cargo-ci.env') }}-${{ hashFiles('.local/src/*/Cargo.lock') }}
+        restore-keys: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh', 'tests/cargo-ci.env') }}-
         registry: ${{ inputs.registry }}
         registry-password: ${{ inputs.registry-password }}
     - if: steps.bin.outputs.cache-hit != 'true'
       shell: bash
       env:
         DOCKER_NETWORK: bridge
-        CARGO_INCREMENTAL: 0
       run: tests/docker.sh --run cargo build --locked --manifest-path .local/src/notes-cli/Cargo.toml --features fixtures

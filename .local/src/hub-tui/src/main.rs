@@ -702,7 +702,7 @@ fn phone(args: Vec<String>) -> i32 {
     );
     let projects = hub_core::projects::gather();
     let now = chrono::Utc::now().timestamp();
-    let chain = hub_core::chain::Chain::live(&queue, now);
+    let chain = hub_core::chain::Chain::live(&queue, board.as_ref().ok(), now);
     let phone = hub_core::phone::build(
         &home,
         &hub_core::phone::Inputs {

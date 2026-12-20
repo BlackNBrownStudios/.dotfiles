@@ -180,7 +180,7 @@ outside_mark() {
   while IFS= read -r it; do
     [ -n "$it" ] || continue
     why=''
-    if cluster_item "$it"; then
+    if dispatch_store cluster-item --projects "$DISPATCH_CLUSTER_PROJECTS" <<<"$it"; then
       [ "$cread" = 1 ] || { cwords=$(cluster_words); cread=1; }
       [ -z "$cwords" ] || why="cluster $cwords"
     fi
@@ -272,10 +272,7 @@ live_where() {
   return 0
 }
 
-# short_item <item json> -- the item is in a class under its classes.json min_live (agent-queue marks it `short`).
-short_item() { jq -e '.short == true' <<<"$1" >/dev/null 2>&1; }
-
-# short_floor_open -- SHORT_PASS says the start is a short item (short_item; start_item sets it per item,
+# short_floor_open -- SHORT_PASS says the start is a short item (`store short-item`; start_item sets it per item,
 # short_floor_start for its pass): an account refused for its weekly pace alone takes it, as on the run
 # floor (acct_room). The reserve, the 5h window, committed burn, load, fleet-assess, agent-hold and
 # the github budget still hold it (ar-4890: unity at 1 of its min_live 6 while the pace held every start).
@@ -491,14 +488,6 @@ acct_room() {
   return 1
 }
 
-# other_room -> rc 0 when a source some harness in the map spends (its `source`) has room, read from
-# the sources claude-acct room --json carries (ACCT_ROWS, which acct_room read).
-other_room() {
-  [ -r "$HARNESSES" ] && [ -n "${ACCT_ROWS:-}" ] || return 1
-  jq -e --slurpfile map "$HARNESSES" '[$map[0].harnesses[]? | .source // empty] as $s
-    | any(.sources[]?; .room.ok == true and (.name as $n | any($s[]; . == $n)))' <<<"$ACCT_ROWS" >/dev/null 2>&1
-}
-
 # live_hand -> "<project>/<area> <weight>[ <host>]", as live_runs, per live queue item a run slot does not hold: any `by`
 # but dispatch (a hand start, a resume, a --running record with no origin). They add load, which the gate reads, but no
 # run slot; on a fleet worker their memory and load are in its probe like any session's (host_free). A parked one adds no load.
@@ -548,7 +537,7 @@ other_source_start() {
   OTHER_PASS=1 CLAUDE_FULL=1 FLOOR_QUIET=1 UNITS_FREE=$(( slots * 2 )) start_items "$items" "$slots"
 }
 
-# short_floor_start <item json lines> <room> <why> -- start the short items among them (short_item) past
+# short_floor_start <item json lines> <room> <why> -- start the short items among them (`store short-item`) past
 # <why>, the gates that held the pass, once nothing but the weekly pace holds them (short_floor_open);
 # the hold stands (start_item). Rc FLOOR_SHUT when there is no room, none is short or another gate holds.
 short_floor_start() {
@@ -637,14 +626,6 @@ pending_load() {
     END { n += dry; s += dry; printf "%d %.1f\n", n, s * l }' <<<"$eps"
 }
 
-# load_why -> why this machine's load holds a start, or nothing. Every start reads it: no floor goes past it
-# (plan floors-obey-load P1, the human 2026-12-08: only load and the weekly pace cap a start). Recent starts it
-# cannot count (pending_load fails) hold too, as "load unknown: ...".
-# over_pace <load> <cores> [pending] -- that load, plus what recent starts will add, is over the
-# MAX_LOAD pace per core. This machine's gate (its load from pace_load) and each fleet worker's
-# (its probe's 1-min load, host_why) read it the same way.
-over_pace() { awk -v l="$1" -v c="$2" -v p="${3:-0}" -v m="$MAX_LOAD" 'BEGIN { exit !((l + p) / c > m) }'; }
-
 # cpu_set -> the CPUs this process may run on, as a list ("2-11,18-27"): DISPATCH_CPUS_ALLOWED, else its
 # Cpus_allowed_list, the set nproc counts.
 cpu_set() { echo "${DISPATCH_CPUS_ALLOWED:-$(awk '$1 == "Cpus_allowed_list:" { print $2 }' /proc/self/status 2>/dev/null)}"; }
@@ -707,13 +688,17 @@ pace_load() {
   fi
 }
 
+# load_why -> why this machine's load holds a start, or nothing. Every start reads it: no floor goes past it
+# (plan floors-obey-load P1, the human 2026-12-08: only load and the weekly pace cap a start). Recent starts it
+# cannot count (pending_load fails) hold too, as "load unknown: ...". Over the pace is `store over-pace`, which this
+# machine's gate (its load from pace_load) and each fleet worker's (its probe's 1-min load, host_why) read the same way.
 load_why() {
   local load load1 busy cores starts pend
   cores=$(pace_cores)
   read -r load load1 busy < <(pace_load "$cores")
   # Unknown starts hold the start (fail closed): read as none, a pass started into a load its starts had not shown yet.
   read -r starts pend < <(pending_load "$cores" 2>/dev/null) || { echo "load unknown: $(record_unread), so the starts of the last ${WAKE_SETTLE_MIN} min cannot be counted against the ${MAX_LOAD} pace"; return 0; }
-  over_pace "$load" "$cores" "$pend" &&
+  dispatch_store over-pace --max "$MAX_LOAD" "$load" "$cores" "$pend" &&
     echo "load ${load}$([ "$busy" = - ] || echo " (1-min load $load1, $busy cores busy; the pace reads the lower)")$([ "$starts" = 0 ] || echo " plus $pend for $starts started in the last ${WAKE_SETTLE_MIN} min") on ${cores} cores is over the ${MAX_LOAD} pace"
   return 0
 }
@@ -772,17 +757,13 @@ floor_gate() {
   return 0
 }
 
-# cluster_item <item json> -- rc 0 for cluster work: an item of a project DISPATCH_CLUSTER_PROJECTS
-# names, which waits while the cluster is red or unreadable (pick_item). Every other item starts
-# whatever the cluster says.
 # cluster_words -> why cluster work waits (`fleet-shepherd infra`): nothing while the k3s cluster reads green.
 cluster_words() { fleet-shepherd infra 2>/dev/null; }
-cluster_item() { [[ " $DISPATCH_CLUSTER_PROJECTS " == *" $(jq -r '.project // ""' <<<"$1") "* ]]; }
 
 # cluster_login_item <item json> -- rc 0 for an item that needs the cluster login (kubeconfig, flux, the Pi
 # host keys): one tagged needs:cluster (a session sets it on its own item,
 # `agent-queue set <slug> tags="<its tags> needs:cluster"`, which replaces the list; trader tr-109 failed four runs on razer-laptop, Forbidden on
-# freqtrade jobs, ar-5944), or a research row of a cluster_item project (hc-700 ran on a worker with no
+# freqtrade jobs, ar-5944), or a research row of a cluster project (`store cluster-item`) (hc-700 ran on a worker with no
 # kubeconfig), or one whose title or task names the login's own tools (DISPATCH_CLUSTER_WORDS: kubectl, home-k3s, a trader-db
 # port-forward; tr-608 started on hp-victus, which has no kube context, with no tag, ar-8830, and hc-1553, "Run kubectl
 # on the workstation", a hand-filed row with no #needs/cluster, did the same past a match on kubectl --context, ar-9392; ucp-4655, "rbw get ... | gh secret set", started on razer-laptop, which has no rbw, 2026-12-18). agent-land tags every after-merge and after-deploy item it adds: an ansible apply or a
@@ -791,7 +772,7 @@ cluster_item() { [[ " $DISPATCH_CLUSTER_PROJECTS " == *" $(jq -r '.project // ""
 # It starts only on the machine with the login, the tools lease holder (fleet_tools_host, fleet-hosts.sh).
 cluster_login_item() {
   [[ " $(jq -r '.tags // ""' <<<"$1") " == *" needs:cluster "* ]] && return 0
-  [[ "$(jq -r '.from // ""' <<<"$1")" == research:* ]] && cluster_item "$1" && return 0
+  [[ "$(jq -r '.from // ""' <<<"$1")" == research:* ]] && dispatch_store cluster-item --projects "$DISPATCH_CLUSTER_PROJECTS" <<<"$1" && return 0
   local words   # a here-string, not a pipe into grep -q: pipefail reads its SIGPIPE as no match
   [ -n "${DISPATCH_CLUSTER_WORDS:-}" ] || return 1   # an empty ERE matches every title
   words=$(jq -r '[.title, .task] | map(. // "") | join(" ")' <<<"$1")
@@ -864,25 +845,20 @@ bot_read_item() {
   case ${g##* } in none|read) echo "$g" ;; *) return 1 ;; esac
 }
 
-# dispatch_lease_item <item json> -- rc 0 for an item tagged needs:lease: its proof reads the fleet lease holder's live
-# dispatch state (fleet-dispatch headroom --live and stats, claude-acct room --json), which answers only there: a worker
-# holds no onward ssh key to the holder, so holder_hop ends in a refused ssh login (verify-ar-8419, ar-8906).
-dispatch_lease_item() { [[ " $(jq -r '.tags // ""' <<<"$1") " == *" needs:lease "* ]]; }
-
 # lease_item <item json> -- rc 0 for an item only one lease's holder starts (lease_host): it reads the fleet lease
-# holder's dispatch state (dispatch_lease_item), needs the cluster login (cluster_login_item) or lands on a repo whose
+# holder's dispatch state (a needs:lease tag), needs the cluster login (cluster_login_item) or lands on a repo whose
 # grant refuses the forge bot (bot_read_item), the last two on the tools lease holder (fleet_tools_host).
-lease_item() { dispatch_lease_item "$1" || cluster_login_item "$1" || bot_read_item "$1" >/dev/null; }
+lease_item() { dispatch_store item-tag needs:lease <<<"$1" || cluster_login_item "$1" || bot_read_item "$1" >/dev/null; }
 
 # lease_host <item json> -> the holder of the lease a lease_item needs (fleet_lease_host): the fleet lease for a
 # needs:lease item, the tools lease otherwise; nothing for this machine, rc 1 when no holder is known.
-lease_host() { if dispatch_lease_item "$1"; then fleet_lease_host fleet; else fleet_tools_host; fi; }
+lease_host() { if dispatch_store item-tag needs:lease <<<"$1"; then fleet_lease_host fleet; else fleet_tools_host; fi; }
 
 # lease_why <item json> <host, empty for here> -> why that machine cannot start this item, or nothing when it can (it
 # is no lease_item, or the machine holds each lease the item needs).
 lease_why() {
   local login need tail g
-  if dispatch_lease_item "$1"; then
+  if dispatch_store item-tag needs:lease <<<"$1"; then
     need="its proof reads the fleet lease holder's live dispatch state (needs:lease)" tail='which only %s, the fleet lease holder, answers locally'
     login=$(fleet_lease_host fleet) || { echo "$need, and no machine is known to hold the fleet lease (fleet-lease status)"; return 0; }
     # shellcheck disable=SC2059 # tail is the format above
@@ -898,19 +874,12 @@ lease_why() {
   printf "%s, $tail\n" "$need" "${login:-this machine}"
 }
 
-# workflow_scope_item <item json> -- rc 0 for an item tagged needs:workflow-scope: its work may change .github/workflows, so
-# its session pushes to that PR's branch (a merge-up of the base, a fix), which GitHub refuses from a token with no
-# `workflow` scope (hp-victus took ar-8370's lander, PR 5194, and tr-606 hit the same, ask P0WIla, ar-8572).
-# promote stamps it on a row whose words or brief name .github/workflows; own_parked_pr and adopt-prs on a requeue
-# whose PR changes a workflow (stamp_workflow_scope).
-workflow_scope_item() { [[ " $(jq -r '.tags // ""' <<<"$1") " == *" needs:workflow-scope "* ]]; }
-
 # workflow_scope_why <item json> <host, empty for here> -> why that machine cannot start this item, or nothing
-# when it can (it is no workflow_scope_item, or its gh token holds the scope: here workflow_scope_held, a worker
+# when it can (it has no needs:workflow-scope tag, or its gh token holds the scope: here workflow_scope_held, a worker
 # `ghwf` in its kit).
 workflow_scope_why() {
   local kit
-  workflow_scope_item "$1" || return 0
+  dispatch_store item-tag needs:workflow-scope <<<"$1" || return 0
   if [ -z "${2:-}" ]; then workflow_scope_held && return 0
   else
     if [ -n "${HOST_KIT[$2]+set}" ]; then kit=${HOST_KIT[$2]}; else kit=$(fleet_host_run "$2" fleet-dispatch kit 2>/dev/null) || kit=''; fi
@@ -957,14 +926,14 @@ gate() {
       0) ;;
       # No account room is not a stop while another source a harness spends has room (start_item
       # routes there); unreadable usage always is.
-      1) other_room || why+=("$ACCT_WHY, and no other source has room") ;;
+      1) dispatch_store other-room --harnesses "$HARNESSES" <<<"${ACCT_ROWS:-}" || why+=("$ACCT_WHY, and no other source has room") ;;
       *) why+=("account usage unreadable ($ACCT_WHY)") ;;
     esac
     local mach
     mach=$(machine_here_why)
     [ -z "$mach" ] || why+=("$mach")
   fi
-  # The cluster is no gate here: a red or unreadable cluster (`fleet-shepherd infra`) holds only cluster work (cluster_item, in pick_item)
+  # The cluster is no gate here: a red or unreadable cluster (`fleet-shepherd infra`) holds only cluster work (`store cluster-item`, in pick_item)
   # and starts that spend the gateway (load_gateway_down, in route and floor_gate).
   github=$(shared_read github fleet-assess --github 2>/dev/null)
   case "$github" in

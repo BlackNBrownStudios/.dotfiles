@@ -1,0 +1,1058 @@
+//! agent-queue `move`, native, over the store ops the
+//! bash called one by one (close-check, close-stamp, outcome-stamp, phases-resolve, red-close-check,
+//! close-done-rows), now called in process. Each refusal says what the bash verb said (`agent-queue: <why>`
+//! on stderr, exit 1); a lock that stays busy exits 75. claim, requeue and handoff (handverbs.rs) move through
+//! move_locked and report. A verb takes the exclusive queue lock for its writes
+//! and lets it go before model-lane and notes run (the "from -> to" line, the run's outcome, the board mark):
+//! notes waits on its own ptask.lock with no bound, so a move that held the queue lock through them held every
+//! writer behind a board write (195 lock misses on 2026-11-25, ar-3025). Then the store is synced as the
+//! entry's store_hook did. The cancel guard is still glue (lib/glue.sh `cancel-guard`: the ask store and the
+//! forge).
+//!
+//! The exits a caller reads: 3 an `--if` state that no longer holds, 6 a red's watch that still trips
+//! (red-close-check), 7 a close ok whose validate item is still active, 9 a plan phase whose box is open
+//! (close-check), 8 an owned row, 75 a busy lock.
+
+use super::add::{self, Setting};
+use super::addops::die;
+use super::close::{cancel_refusal, cancel_why, lane_note, row_refusal};
+use super::itemevent::{self, Event};
+use super::setverbs::{env, exclusive, find, transition, who};
+use super::{
+    cli, closerows, gate, hold, outcome, phaseresolve, redclose, store, story, takes, writers,
+};
+use crate::ask::set::{pair, write_header, Pair};
+use crate::call::{Call, EX_TEMPFAIL};
+use crate::clock;
+use crate::ere::Ere;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+const MOVE_USAGE: &str = "usage: agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--why text] [--as done|duplicate|moot] [--ask id] [--if state]";
+/// The exit of a move whose `--if` state no longer holds: the caller read the item a moment ago, and it
+/// moved on since.
+const EX_MOVED_ON: i32 = 3; // mechanism: the exit contract move --if's callers read
+/// The headers a move back to queued drops. Back in the queue, the item runs nowhere: the next start
+/// launches a fresh session and records it, and until then a stale `session:` points shepherd and
+/// fleet-sessions at a window that no longer works it. `sessions:` stays: it is the history of who worked
+/// the item. lane_run goes too, as the next start logs a run of its own, and host:, since the next start may
+/// run it here, and compact_window, its A/B arm (compact_arm), and pos, a place in the queue (ar-8246).
+pub(super) const REQUEUE_DROPS: [&str; 10] = [
+    "session",
+    "window",
+    "started",
+    "review",
+    "origin",
+    "lane_run",
+    "host",
+    "desk_start",
+    "compact_window",
+    "pos",
+];
+
+/// A store op's exit as the wrapper's store_rc ended the verb: a busy lock keeps its 75, any other is 1.
+pub(super) fn fatal(rc: i32) -> i32 {
+    if rc == EX_TEMPFAIL {
+        EX_TEMPFAIL
+    } else {
+        1
+    }
+}
+
+/// A store op called in process, over the world and the lock's flags, with `more` after them.
+fn op_call(s: &Setting, op: &str, more: Vec<String>) -> Result<Call, i32> {
+    add::call(op, &add::world_args(s), more).map_err(die)
+}
+
+/// The hold world the start gate, hold_pending and the PR state read.
+pub(super) fn world(s: &Setting) -> Result<hold::World, i32> {
+    add::call("hold", &add::world_args(s), vec![])
+        .and_then(|c| cli::hold_world(&c))
+        .map_err(die)
+}
+
+pub(super) fn owned(v: &[&str]) -> Vec<String> {
+    v.iter().map(|x| x.to_string()).collect()
+}
+
+/// The lists lib/end-reasons.conf holds, the one copy every reader reads (bash through lib/end-reasons.sh): the ends a move's --end may
+/// name, the ones that say nothing about the model, the causes only a mover knows (--cause), and the
+/// causes that file a run unrated.
+#[derive(Debug, Default)]
+pub(super) struct Ends {
+    reasons: Vec<String>,
+    unrated: Vec<String>,
+    causes: Vec<String>,
+    unrated_causes: Vec<String>,
+}
+
+impl Ends {
+    fn parse(text: &str) -> Ends {
+        let home = env("HOME");
+        let kv = agent_core::conf::kv(
+            text,
+            &[
+                "END_REASONS",
+                "UNRATED_ENDS",
+                "MOVE_CAUSES",
+                "UNRATED_CAUSES",
+            ],
+            &home,
+        );
+        let list = |k: &str| {
+            kv.get(k)
+                .map(|v| v.split_whitespace().map(String::from).collect())
+                .unwrap_or_default()
+        };
+        Ends {
+            reasons: list("END_REASONS"),
+            unrated: list("UNRATED_ENDS"),
+            causes: list("MOVE_CAUSES"),
+            unrated_causes: list("UNRATED_CAUSES"),
+        }
+    }
+
+    pub(super) fn read(s: &Setting) -> Result<Ends, i32> {
+        let p = s.lib("end-reasons.conf");
+        std::fs::read_to_string(&p)
+            .map(|t| Ends::parse(&t))
+            .map_err(|e| die(format!("cannot read {}: {e}", p.display())))
+    }
+
+    /// unrated_end: an end that says nothing about the model (no end is none).
+    fn unrated_end(&self, end: &str) -> bool {
+        !end.is_empty() && self.unrated.iter().any(|u| u == end)
+    }
+
+    /// unrated_cause: a cause whose run is counted and never scored (no cause is none).
+    fn unrated_cause(&self, cause: &str) -> bool {
+        !cause.is_empty() && self.unrated_causes.iter().any(|u| u == cause)
+    }
+
+    /// UNRATED_ENDS as the outcome ops take it (`--unrated`).
+    fn unrated_line(&self) -> String {
+        self.unrated.join(" ")
+    }
+}
+
+/// kinds.json, as fleet-dispatch reads it: the outcome ops' `--kinds`.
+fn kinds() -> String {
+    match env("DISPATCH_KINDS") {
+        k if !k.is_empty() => k,
+        _ => format!("{}/.config/fleet-dispatch/kinds.json", env("HOME")),
+    }
+}
+
+/// One move: the item, the state it goes to, and its flags as given.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Move {
+    pub(super) slug: String,
+    pub(super) to: String,
+    pub(super) status: String,
+    /// `--end`: why the run ended (end_reason:).
+    pub(super) end: String,
+    /// `--cause`: why a started item goes back to the queue, for model-lane.
+    pub(super) cause: String,
+    /// `--if`: the compare of a compare-and-set. The move happens only while the item is still in the state
+    /// the caller read, so a pass that read it a moment ago never undoes a move made since (a requeue, the
+    /// session's own close).
+    pub(super) expect: String,
+    pub(super) why: String,
+    pub(super) ask: String,
+    pub(super) as_: String,
+}
+
+/// move's words, each checked as the bash parsed them. Err is the refusal.
+fn move_args(args: &[String], ends: &Ends) -> Result<Move, String> {
+    let (Some(slug), Some(to)) = (args.first(), args.get(1)) else {
+        return Err(MOVE_USAGE.into());
+    };
+    let mut m = Move {
+        slug: slug.clone(),
+        to: to.clone(),
+        ..Move::default()
+    };
+    let need = [
+        ("--status", "--status needs a value"),
+        ("--end", "--end needs a reason"),
+        ("--if", "--if needs a state"),
+        ("--cause", "--cause needs a cause"),
+        ("--why", "--why needs a reason"),
+        ("--ask", "--ask needs an ask id"),
+        ("--as", "--as needs done, duplicate or moot"),
+    ];
+    for (flag, v) in flag_values(&args[2..], &need, MOVE_USAGE)? {
+        match flag {
+            "--status" => m.status = v,
+            "--end" => {
+                m.end = v;
+                if !ends.reasons.contains(&m.end) {
+                    return Err(format!(
+                        "end_reason is one of: {}, not {}",
+                        ends.reasons.join(" "),
+                        m.end
+                    ));
+                }
+            }
+            "--if" => m.expect = v,
+            "--cause" => {
+                m.cause = v;
+                if !ends.causes.contains(&m.cause) {
+                    return Err(format!(
+                        "--cause is one of {} (lib/end-reasons.conf), not {}",
+                        ends.causes.join(" "),
+                        m.cause
+                    ));
+                }
+            }
+            "--why" => m.why = v,
+            "--ask" => m.ask = v,
+            _ => {
+                m.as_ = v;
+                if !matches!(m.as_.as_str(), "done" | "duplicate" | "moot") {
+                    return Err(format!("--as is done, duplicate or moot, not {}", m.as_));
+                }
+            }
+        }
+    }
+    move_valid(&m)?;
+    Ok(m)
+}
+
+/// A verb's `--flag value` pairs, each flag one `need` names (any other is the usage) and each value given
+/// and not empty (else that flag's need). Ok is the pairs in order, each flag as `need` spells it.
+pub(super) fn flag_values<'a>(
+    args: &[String],
+    need: &[(&'a str, &str)],
+    usage: &str,
+) -> Result<Vec<(&'a str, String)>, String> {
+    let mut out = Vec::new();
+    for (i, a) in args.iter().enumerate().step_by(2) {
+        let Some(&(flag, msg)) = need.iter().find(|(f, _)| f == a) else {
+            return Err(usage.into());
+        };
+        match args.get(i + 1) {
+            Some(v) if !v.is_empty() => out.push((flag, v.clone())),
+            _ => return Err(msg.into()),
+        }
+    }
+    Ok(out)
+}
+
+/// A move's state and the flags it needs: a known state, --cause only back to queued, a close's status.
+fn move_valid(m: &Move) -> Result<(), String> {
+    if !matches!(m.to.as_str(), "queued" | "running" | "review" | "done") {
+        return Err(format!(
+            "state is queued, running, review or done, not {}",
+            m.to
+        ));
+    }
+    if !m.cause.is_empty() && m.to != "queued" {
+        return Err("--cause says why a started item goes back to the queue: use it with move <slug> queued".into());
+    }
+    if m.to == "done" && !matches!(m.status.as_str(), "ok" | "failed" | "cancelled") {
+        return Err("move to done needs --status ok, failed or cancelled".into());
+    }
+    Ok(())
+}
+
+/// close_flags: --why, --as and --ask record a cancel (cancel_refusal); --why alone, one line, also says why
+/// a close failed or why a close ok opened no PR (close-stamp, close-check), and names the merged PR of a
+/// close ok as landed_by_other, which landed_ref reads. On a move back to queued it is the reason in the
+/// item-moved event (fleet-dispatch queue_on_ask's "on ask <id>", which flow.json's ask loop reads).
+fn close_flags(m: &Move, who: &str) -> Result<(), String> {
+    let plain = m.ask.is_empty() && m.as_.is_empty();
+    let one_line = || {
+        if m.why.contains('\n') {
+            Err("--why is one line".to_string())
+        } else {
+            Ok(())
+        }
+    };
+    match (m.to.as_str(), m.status.as_str()) {
+        ("queued", _) if plain => one_line(),
+        ("done", "cancelled") => cancel_refusal(&m.why, &m.as_, who).map_or(Ok(()), Err),
+        ("done", "failed" | "ok") if plain => one_line(),
+        _ if format!("{}{}{}", m.why, m.ask, m.as_).is_empty() => Ok(()),
+        _ => Err("--why, --as and --ask record a cancel: use them with move <slug> done --status cancelled (--why also says why a done --status failed failed, why a done --status ok opened no PR, and names the PR of a done --status ok --end landed_by_other)".into()),
+    }
+}
+
+/// landed_pr's ref: a session that found its work already merged closes ok as landed_by_other and names that
+/// PR in --why ("landed by <owner>/<repo>#N" or its pull URL), which must read MERGED, as drop --done-by
+/// checks (ar-8838: ar-7443, ar-8418 and ucp-3913 closed ok with "already done by #N" in a note and were
+/// counted as no-pr misses). The other PR is not this item's landing, so it stays out of pr: (only a proven
+/// ref goes there, check_pr_claim) and the close reads unrated (UNRATED_ENDS). The ref read is the one right
+/// after "landed by", so a why that names another PR first checks the right one. A pull URL reads as
+/// `<owner>/<repo>#N`, as drop_pr reads one.
+fn landed_ref(slug: &str, why: &str) -> Result<String, String> {
+    let lead = Ere::new(
+        r"^landed by ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+|https?://[^/ ]+/[^/ ]+/[^/ ]+/pull/[0-9]+)",
+    );
+    let Some((a, b)) = lead.captures(why).and_then(|g| g.get(1).copied().flatten()) else {
+        return Err(format!("{slug}: --end landed_by_other --why names the PR that landed the work: --why \"landed by <owner>/<repo>#N\""));
+    };
+    let given = &why[a..b];
+    let mut r = given.to_string();
+    if given.contains("://") && given.contains("/pull/") {
+        let url = Ere::new(r".*://[^/]+/([^/]+/[^/]+)/pull/([0-9]+).*");
+        if let Some(g) = url.captures(given) {
+            let part = |i: usize| {
+                g.get(i)
+                    .copied()
+                    .flatten()
+                    .map_or("", |(x, y)| &given[x..y])
+            };
+            r = format!("{}#{}", part(1), part(2));
+        }
+    }
+    if !Ere::new(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$").is_match(&r) {
+        return Err(format!(
+            "--done-by takes owner/repo#N or a GitHub pull URL, not {given}"
+        ));
+    }
+    Ok(r)
+}
+
+/// review_pr_from_open: in review the item waits on its PR, and reap reads that PR from pr: alone (reap_prs,
+/// settle_item, own_parked_pr), so an item with no pr: takes what its landing set in open_pr: (agent-land,
+/// before the checks; a list whole), as handoff --await sets pr: and reap's item_with_branch_pr records it
+/// once the session is gone, now at the move, so a headless run's review replay (read live without a pr:,
+/// reap_once) settles too. A validate item owns no PR. Why: agent-land's exit 5 parked p2, ar-10175 and
+/// ar-8095 in review with open_pr: alone, and each needed pr= set by hand (2026-12-17, ar-10218).
+fn review_pr(pr: &str, review_pr: &str, open_pr: &str) -> Option<String> {
+    let refs = !open_pr.is_empty()
+        && open_pr
+            .split(' ')
+            .all(|r| !r.contains(char::is_whitespace) && hold::whole_ref(r));
+    (pr.is_empty() && review_pr.is_empty() && refs).then(|| open_pr.to_string())
+}
+
+/// A hold: tag gates one start: once running, the item's own session may claim that resource, and a tag
+/// left on would hold the item behind its own claim if it is ever requeued. Its desk_start (the first hold's
+/// resource) keeps the next waiter off the resource until this session claims it; its desk: class stays, so
+/// a later requeue keeps its rank. None when the tags hold nothing; else the desk_start and the tags left.
+fn start_holds(tags: &str) -> Option<(String, String)> {
+    let words: Vec<&str> = tags.split_whitespace().collect();
+    let first = words.iter().find_map(|w| w.strip_prefix("hold:"))?;
+    let rest: Vec<&str> = words
+        .iter()
+        .copied()
+        .filter(|w| !w.starts_with("hold:"))
+        .collect();
+    Some((first.to_string(), rest.join(" ")))
+}
+
+/// What a move under the lock did: where the item was and is now, the model-lane run it carried, and the
+/// end its outcome reads (none for a close ok, but one landed_by_other, and for a cancel).
+#[derive(Debug)]
+pub(super) struct Moved {
+    from: String,
+    pub(super) dest: PathBuf,
+    run: String,
+    end: String,
+}
+
+pub(super) fn event(s: &Setting, action: &str, f: &Path, to: &str, why: &str) {
+    itemevent::record(&Event {
+        action,
+        file: &f.to_string_lossy(),
+        to,
+        why,
+        by: "",
+        aq_by: &env("AGENT_QUEUE_BY"),
+        wake_lib: &s.wake_lib(),
+    });
+}
+
+pub(super) fn write(f: &Path, pairs: &[Pair], drop: &[&str]) -> Result<(), i32> {
+    write_header(f, pairs, drop).map_err(|e| die(format!("{}: {e}", f.display())))
+}
+
+/// phases_resolve <file> keep-after under the lock this process holds: a plan item's phases found again by
+/// their phase_keys. Its "nothing changed" (1) goes on, any other exit ends the verb.
+fn phases_resolve(s: &Setting, f: &str, quiet: bool) -> Result<(), i32> {
+    let mut more = owned(&[f, "keep-after", "--held"]);
+    if quiet {
+        more.push("--quiet".into());
+    }
+    match phaseresolve::run(&op_call(s, "phases-resolve", more)?) {
+        Ok(0 | 1) => Ok(()),
+        Ok(rc) => Err(fatal(rc)),
+        Err(e) => Err(die(e)),
+    }
+}
+
+/// ok_close_check: the store's close-check (close.rs) refuses a close ok that would strand an open PR
+/// (#1145, #1146) or one its validate item's verdict lands (ar-8576, exit 7), a phase item whose box is still
+/// open (ar-8827, ar-9064, exit 9), a landed_by_other close with no proof, and a session's close that stamps
+/// no-pr with no --why (ar-9097). A phase item add --plan filed is judged by its phase_keys once
+/// phases_resolve finds them again, never by a phases: number kept from before its line moved or was
+/// reworded, so its phases are found again first when close-check judges its phase (no pr:, no report:, a
+/// plan:).
+fn ok_close_check(s: &Setting, f: &Path, m: &Move, why: &str, ends: &Ends) -> Result<(), i32> {
+    let fs = f.to_string_lossy();
+    if store::field(f, "pr").is_empty()
+        && store::field(f, "report").is_empty()
+        && !store::field(f, "plan").is_empty()
+    {
+        phases_resolve(s, &fs, true)?;
+    }
+    let more = owned(&[
+        &fs,
+        "--end",
+        &m.end,
+        "--why",
+        why,
+        "--kinds",
+        &kinds(),
+        "--unrated",
+        &ends.unrated_line(),
+    ]);
+    match super::close::run(&op_call(s, "close-check", more)?) {
+        Ok(0) => Ok(()),
+        // gate: aq-validate-close, aq-phase-close
+        Ok(rc @ (7 | 9)) => Err(rc),
+        Ok(rc) => Err(fatal(rc)),
+        Err(e) => Err(die(e)),
+    }
+}
+
+/// The move itself, under the exclusive lock the caller holds: its checks, the header writes of the state it
+/// goes to, the close's stamps, the rename and its event. Ok(None) is an item already in that state (said on
+/// stdout); Err the verb's exit.
+pub(super) fn move_locked(s: &Setting, m: &Move, ends: &Ends) -> Result<Option<Moved>, i32> {
+    let slug = &m.slug;
+    let f = find(s, slug, false)?.ok_or_else(|| die(format!("nothing active with slug {slug}")))?;
+    let fs = f.to_string_lossy().into_owned();
+    let from = store::state_of(&s.dir, &fs);
+    if !m.expect.is_empty() && from != m.expect {
+        eprintln!(
+            "agent-queue: {slug} is {from}, not {}: left as it is",
+            m.expect
+        );
+        return Err(EX_MOVED_ON);
+    }
+    if from == m.to {
+        println!("{slug} already {}", m.to);
+        return Ok(None);
+    }
+    let why = move_gates(s, m, &f, &from, ends)?;
+    let run = store::field(&f, "lane_run");
+    let end = state_write(s, m, &f, &why)?;
+    if m.to != "done" && !end.is_empty() {
+        write(&f, &[pair("end_reason", &end)], &[])?;
+    }
+    if m.to == "done" {
+        stamp_outcome(s, &fs, ends)?;
+    }
+    let day = clock::local_day(clock::now());
+    let dest = store::move_to(&s.dir, &f, &m.to, &day)
+        .map_err(|e| die(format!("could not move {fs}: {e}")))?;
+    event(s, "item-moved", &dest, &m.to, &moved_said(&from, m, &why));
+    Ok(Some(Moved {
+        from,
+        dest,
+        run,
+        end,
+    }))
+}
+
+/// The move's checks before any write, under the lock: a start's holds, a cancel's guard and row refusal,
+/// a close ok's partial landing and close-check. Ok is the why the move records (a cancel's names its ask).
+fn move_gates(s: &Setting, m: &Move, f: &Path, from: &str, ends: &Ends) -> Result<String, i32> {
+    let (slug, fs) = (&m.slug, f.to_string_lossy().into_owned());
+    // A start waits on what holds it, as the queue does: a queued item whose after: is live or dead, or whose
+    // tag gate is not clear, is not started by hand ahead of it (ar-3260). A review item already started, so
+    // its move back to running is a resume and reads no gate. Nor does a queued item that records a session:
+    // fleet-dispatch start set it after the launch, and judged the hold before it, so a gh or rbw blip read
+    // here would leave that live session on an item still queued.
+    if m.to == "running" && from == "queued" && store::field(f, "session").is_empty() {
+        let fix = format!("dispatch starts it once that clears, or clear it first (agent-queue set {slug} after= or tags= without it)");
+        writers::start_gate(
+            &world(s)?,
+            slug,
+            &store::field(f, "after"),
+            &store::field(f, "tags"),
+            "start",
+            &fix,
+            &fs,
+        )
+        .map_err(die)?;
+    }
+    let mut why = m.why.clone();
+    if m.status == "cancelled" {
+        let (rc, _) = s.glue(&["cancel-guard", &fs, &m.ask]);
+        if rc != 0 {
+            return Err(fatal(rc));
+        }
+        if let Some(e) = row_refusal(&fs, &m.as_, &m.ask, &who()) {
+            return Err(die(e));
+        }
+        why = cancel_why(&m.why, &m.ask, "")
+            .trim_end_matches('\n')
+            .to_string();
+    }
+    let close_ok = m.to == "done" && m.status == "ok";
+    if close_ok && store::field(f, "partial") == "yes" {
+        return Err(die(format!("{slug} has a partial landing; finish with agent-land <N> without --partial before closing it ok")));
+    }
+    if close_ok {
+        ok_close_check(s, f, m, &why, ends)?;
+    }
+    Ok(why)
+}
+
+/// The stamps of a move to queued. `requeued` is when it went back: the items engine (items.rs) reads its
+/// ready time from there, since `started` is gone and a restart a week later would otherwise read as a week
+/// of waiting since the predecessor finished. `first_started` keeps the first start, set once: stats
+/// measures a chain handoff to it (ar-4436). An item never started gets neither.
+pub(super) fn queued_stamps(f: &Path, now: &str) -> Vec<Pair> {
+    let st = store::field(f, "started");
+    let mut pairs = Vec::new();
+    if !st.is_empty() {
+        pairs.push(pair("requeued", now));
+        if store::field(f, "first_started").is_empty() {
+            pairs.push(pair("first_started", &st));
+        }
+    }
+    pairs
+}
+
+/// The header writes of the state the item goes to, and a close's stamps (close-stamp, close.rs, writes the
+/// close, end_reason and why in one header write). Ok is the end the outcome reads: the caller's --end, none
+/// for a close ok (but one landed_by_other) or a cancel.
+fn state_write(s: &Setting, m: &Move, f: &Path, why: &str) -> Result<String, i32> {
+    let fs = f.to_string_lossy().into_owned();
+    let now = clock::utc_z(clock::now());
+    let mut end = m.end.clone();
+    match m.to.as_str() {
+        "queued" => write(f, &queued_stamps(f, &now), &REQUEUE_DROPS)?,
+        "running" => start_write(s, f, &now)?,
+        "review" => {
+            let mut pairs = vec![pair("review", &now)];
+            let field = |k: &str| store::field(f, k);
+            if let Some(pr) = review_pr(&field("pr"), &field("review_pr"), &field("open_pr")) {
+                pairs.push(pair("pr", &pr));
+            }
+            write(f, &pairs, &[])?;
+        }
+        // close-stamp (close.rs) writes the close, end_reason and why in one header write; the run's outcome
+        // reads the caller's --end.
+        _ => {
+            let more = owned(&[
+                &fs, "--status", &m.status, "--why", why, "--as", &m.as_, "--end", &m.end, "--held",
+            ]);
+            match super::close::run(&op_call(s, "close-stamp", more)?) {
+                Ok(0) => {}
+                Ok(rc) => return Err(fatal(rc)),
+                Err(e) => return Err(die(e)),
+            }
+            if (m.status == "ok" && end != "landed_by_other") || m.status == "cancelled" {
+                end.clear();
+            }
+        }
+    }
+    Ok(end)
+}
+
+/// A start's writes: `started` once, the plan phases found again, and the last run's end, place and hold
+/// tags gone (a new run has not ended yet; a place, ar-8246, ends with the start).
+fn start_write(s: &Setting, f: &Path, now: &str) -> Result<(), i32> {
+    if store::field(f, "started").is_empty() {
+        write(f, &[pair("started", now)], &[])?;
+    }
+    phases_resolve(s, &f.to_string_lossy(), !env("AQ_RESOLVE_QUIET").is_empty())?;
+    match start_holds(&store::field(f, "tags")) {
+        Some((desk, tags)) if tags.is_empty() => write(
+            f,
+            &[pair("desk_start", &desk)],
+            &["end_reason", "pos", "tags"],
+        ),
+        Some((desk, tags)) => write(
+            f,
+            &[pair("desk_start", &desk), pair("tags", &tags)],
+            &["end_reason", "pos"],
+        ),
+        None => write(f, &[], &["end_reason", "pos"]),
+    }
+}
+
+/// The item-moved event's why: `<from> -> <to>`, the status in brackets and the move's why after a colon.
+fn moved_said(from: &str, m: &Move, why: &str) -> String {
+    let status = if m.status.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", m.status)
+    };
+    let said = if why.is_empty() {
+        String::new()
+    } else {
+        format!(": {why}")
+    };
+    format!("{from} -> {}{status}{said}", m.to)
+}
+
+/// stamp_outcome: the done item's outcome: from its own header (outcome.rs), with the lock held. Its own no
+/// (1) goes on, as the bash went on past it.
+fn stamp_outcome(s: &Setting, f: &str, ends: &Ends) -> Result<(), i32> {
+    let more = owned(&[
+        f,
+        "--kinds",
+        &kinds(),
+        "--unrated",
+        &ends.unrated_line(),
+        "--held",
+    ]);
+    match outcome::run(&op_call(s, "outcome-stamp", more)?) {
+        Ok(0 | 1) => Ok(()),
+        Ok(rc) => Err(fatal(rc)),
+        Err(e) => Err(die(e)),
+    }
+}
+
+/// What a moved item's lane run is filed as (lane_outcome): the model-lane run a dispatch start logged gets
+/// what became of it and why (CAUSES, lib/end-reasons.conf). Done ok is ok and done failed is failed (close), and
+/// a started item put back in the queue is redo, with the cause its mover passed (--cause) or requeue. Every
+/// close goes through move (agent-land, the reap, a hand close), so this is the one place outcomes are
+/// reported. A run whose end says nothing about the model (UNRATED_ENDS, its own cause), a cancel and an
+/// UNRATED_CAUSES requeue file the run unrated: counted, never scored. A failed run carries its why: `(end
+/// <reason>)` as trainee_empty_why writes it, else the item's note, so `fleet-dispatch rollup` files no "end
+/// with no reason recorded" row for a reaped run (ar-4263: the reap's done failed --end stopped). A canary
+/// closed failed with no end is the oracle's verdict (fleet-dispatch canary-close): its run is filed
+/// unrated, so a task every model fails never counts against the lane. A redo gets no why here:
+/// trainee-reject filed the reviewer's, which a why would replace. None: nothing to file. Ok is the outcome,
+/// its cause and its why.
+#[allow(clippy::too_many_arguments)]
+fn lane_outcome(
+    ends: &Ends,
+    run: &str,
+    from: &str,
+    to: &str,
+    status: &str,
+    end: &str,
+    cause: &str,
+    note: &str,
+    item_from: &str,
+) -> Option<(String, String, String)> {
+    if run.is_empty() {
+        return None;
+    }
+    let (mut o, mut c) = match (to, status) {
+        ("done", "ok") => ("ok", "close".to_string()),
+        ("done", "failed") => ("failed", "close".to_string()),
+        ("done", "cancelled") => ("unrated", "cancel".to_string()),
+        ("queued", "") if matches!(from, "running" | "review") => (
+            "redo",
+            if cause.is_empty() { "requeue" } else { cause }.to_string(),
+        ),
+        _ => return None,
+    };
+    if ends.unrated_end(end) {
+        o = "unrated";
+        c = end.to_string();
+    } else if ends.unrated_cause(&c) {
+        o = "unrated";
+    }
+    if o == "failed" && end.is_empty() && item_from == "canary" {
+        o = "unrated";
+    }
+    let why = match o {
+        "failed" if !end.is_empty() => {
+            format!("the run ended before it closed the item (end {end})")
+        }
+        "failed" => note.chars().take(200).collect(),
+        _ => String::new(),
+    };
+    Some((o.to_string(), c, why))
+}
+
+/// After the lock is gone: the item read where it is now (it may have moved on), the "from -> to" line, its
+/// lane run's outcome filed with model-lane (an error never fails the move), and its board row's section
+/// following it: Now while it runs, Next up once back in the queue; review keeps the mark, as the item
+/// started. The item's file now.
+pub(super) fn report(s: &Setting, m: &Move, mv: &Moved, ends: &Ends) -> PathBuf {
+    let dest = gate::find_any(&s.dir, &m.slug)
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| mv.dest.clone());
+    println!("{}: {} -> {}", m.slug, mv.from, m.to);
+    let filed = lane_outcome(
+        ends,
+        &mv.run,
+        &mv.from,
+        &m.to,
+        &m.status,
+        &mv.end,
+        &m.cause,
+        &lane_note(&dest),
+        &store::field(&dest, "from"),
+    );
+    if let Some((o, c, why)) = filed {
+        let mut cmd = Command::new("model-lane");
+        cmd.args(["outcome", &mv.run, &o]);
+        if !why.is_empty() {
+            cmd.args(["--why", &why]);
+        }
+        cmd.args(["--cause", &c]);
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let ok = crate::status(&mut cmd).is_ok_and(|st| st.success());
+        if !ok {
+            eprintln!(
+                "agent-queue: model-lane outcome {} {o} --cause {c} failed",
+                mv.run
+            );
+        }
+    }
+    let verb = match m.to.as_str() {
+        "running" => "run",
+        "queued" => "start",
+        _ => "",
+    };
+    if !verb.is_empty() {
+        mark(&dest, verb);
+    }
+    dest
+}
+
+/// mark_row: the item's board row records its queue state through notes, each warning on stderr.
+pub(super) fn mark(f: &Path, verb: &str) {
+    for w in takes::mark_row(&story::Real, &f.to_string_lossy(), verb) {
+        eprintln!("{w}");
+    }
+}
+
+/// `agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--why text] [--as
+/// done|duplicate|moot] [--ask id] [--if state]`. --end records why the run ended (end_reason:); --if moves
+/// only while the item is still in that state, else exit 3. A close ok first runs red-close-check (redclose.rs;
+/// its exit is move's: 6 refused, 75 busy) outside the lock, after the --if compare (made again under the
+/// lock), so a caller whose item moved on meanwhile reads 3, not the watch's 6 (ar-5414); a landed_by_other
+/// close asks the forge there too. A failed close then settles the items after it (settle-after), with the
+/// lock already gone, as it may post an ask: one that does not finish never fails the move, as dispatch's reap
+/// runs settle-after --all again. A close ok closes its board rows and pulls the rows after its own.
+pub fn move_(args: &[String]) -> i32 {
+    transition(args, |s| {
+        let ends = match Ends::read(s) {
+            Ok(e) => e,
+            Err(rc) => return rc,
+        };
+        let m = match move_args(args, &ends) {
+            Ok(m) => m,
+            Err(e) => return die(e),
+        };
+        if let Err(e) = close_flags(&m, &who()) {
+            return die(e);
+        }
+        if m.to == "done" && m.status == "ok" {
+            if let Err(rc) = close_ok_unlocked(s, &m) {
+                return rc;
+            }
+        }
+        let mv = {
+            let _lock = match exclusive(s) {
+                Ok(l) => l,
+                Err(rc) => return rc,
+            };
+            match move_locked(s, &m, &ends) {
+                Ok(Some(mv)) => mv,
+                Ok(None) => return 0,
+                Err(rc) => return rc,
+            }
+        };
+        let dest = report(s, &m, &mv, &ends);
+        if m.to == "done" && m.status == "failed" {
+            settle_after(&m.slug);
+            return 0;
+        }
+        if m.to != "done" || m.status != "ok" {
+            return 0;
+        }
+        let more = owned(&["--slug", &m.slug, "--file", &dest.to_string_lossy()]);
+        let rows = op_call(s, "close-done-rows", more)
+            .and_then(|c| closerows::run(&c, &story::Real).map_err(die));
+        match rows {
+            Ok(0 | 1) => {}
+            Ok(rc) => return fatal(rc),
+            Err(rc) => return rc,
+        }
+        pull_after(&dest);
+        0
+    })
+}
+
+/// A close ok's reads before the lock: the --if compare, the landed_by_other PR's merge (the forge), and
+/// red-close-check (a probe can take a while). Err is the verb's exit.
+fn close_ok_unlocked(s: &Setting, m: &Move) -> Result<(), i32> {
+    let f = match super::reads::locked(s, || gate::find_item(&s.dir, &m.slug)) {
+        Ok(Ok(f)) => f,
+        Ok(Err(e)) => return Err(die(e)),
+        Err(rc) => return Err(rc),
+    };
+    if let Some(f) = f.filter(|_| !m.expect.is_empty()) {
+        let st = store::state_of(&s.dir, &f.to_string_lossy());
+        if st != m.expect {
+            eprintln!(
+                "agent-queue: {} is {st}, not {}: left as it is",
+                m.slug, m.expect
+            );
+            return Err(EX_MOVED_ON);
+        }
+    }
+    if m.end == "landed_by_other" && !m.why.is_empty() {
+        let r = landed_ref(&m.slug, &m.why).map_err(die)?;
+        let w = world(s)?;
+        let st = hold::Eval::new(&w).pr_state_now(&r);
+        if st != "MERGED" {
+            let st = if st.is_empty() { "not readable" } else { &st };
+            return Err(die(format!("{}: --why names {r}, which is {st} here, not MERGED: close it landed_by_other once that PR merged", m.slug)));
+        }
+    }
+    match redclose::run(&op_call(s, "red-close-check", owned(&["--slug", &m.slug]))?) {
+        Ok(0) => Ok(()),
+        Ok(rc) => Err(rc),
+        Err(e) => Err(die(e)),
+    }
+}
+
+/// settle-after <slug> through this binary, the lock gone: a failed close settles the items after it.
+fn settle_after(slug: &str) {
+    let ok = crate::front::own_exe()
+        .and_then(|exe| crate::status(Command::new(exe).args(["settle-after", slug])))
+        .is_ok_and(|st| st.success());
+    if !ok {
+        eprintln!("agent-queue: the items after {slug} were not settled; fleet-dispatch reap runs agent-queue settle-after --all again");
+    }
+}
+
+/// pull_after: an item that closed ok pulls the board rows gated #after/<its row> now (fleet-dispatch
+/// pull-after: promoted behind the same gates and room a pass checks, the urgent and high ones started), so a
+/// row that waits on this one (an add --after its row id, a phase kept on its row) takes the slot the closing
+/// session frees and waits for no dispatch pass; a phase queued as an item is released by its own after:
+/// instead. An item with no row has nothing waiting on it there. A failed pull leaves the rows for the next
+/// pass, which reads the row closed. AGENT_QUEUE_START=0 (the shepherd's idle close) still pulls:
+/// --queue-only queues the rows and starts none (2026-11-21: ar-4357 sat 10h behind ar-4356, which the
+/// shepherd closed with the pull skipped and a fleet cap kept a pass from filling it). Runs with the lock
+/// gone: fleet-dispatch adds through agent-queue.
+fn pull_after(dest: &Path) {
+    let row = hold::item_row(&dest.to_string_lossy());
+    if row.is_empty() {
+        return;
+    }
+    let id = row.split_once(':').map_or(row.as_str(), |(_, id)| id);
+    let mut cmd = Command::new("fleet-dispatch");
+    cmd.arg("pull-after");
+    if !matches!(env("AGENT_QUEUE_START").as_str(), "" | "1") {
+        cmd.arg("--queue-only");
+    }
+    if !crate::status(cmd.arg(id)).is_ok_and(|st| st.success()) {
+        eprintln!("agent-queue: the rows after {id} were not pulled now, so the next dispatch pass promotes them");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The real lists: a test of the end rules reads the one copy, never its own.
+    fn ends() -> Ends {
+        Ends::parse(include_str!("../../../../lib/end-reasons.conf"))
+    }
+
+    fn argv(v: &[&str]) -> Vec<String> {
+        owned(v)
+    }
+
+    #[test]
+    fn the_end_lists_read_as_the_shell_assigns_them() {
+        let e = ends();
+        let all =
+            |v: &[String]| !v.is_empty() && v.iter().all(|w| !w.is_empty() && !w.contains('"'));
+        assert!(all(&e.reasons) && all(&e.unrated) && all(&e.causes) && all(&e.unrated_causes));
+        assert!(
+            e.unrated.iter().all(|u| e.reasons.contains(u)),
+            "an unrated end is an end"
+        );
+        assert!(e.unrated_end("handoff") && !e.unrated_end("timeout") && !e.unrated_end(""));
+        assert!(e.unrated_cause("land") && !e.unrated_cause("fix-ci") && !e.unrated_cause(""));
+        assert_eq!(e.unrated_line().split(' ').collect::<Vec<_>>(), e.unrated);
+        let shell = Ends::parse("# a comment\nEND_REASONS='a b'\nexport MOVE_CAUSES=\"c\"\n");
+        assert_eq!(
+            (shell.reasons, shell.causes),
+            (vec!["a".to_string(), "b".into()], vec!["c".to_string()])
+        );
+    }
+
+    #[test]
+    fn move_args_check_each_flag_as_the_bash_did() {
+        let e = ends();
+        let m = move_args(
+            &argv(&[
+                "a",
+                "done",
+                "--status",
+                "ok",
+                "--end",
+                "landed_by_other",
+                "--if",
+                "review",
+            ]),
+            &e,
+        )
+        .unwrap();
+        assert_eq!(
+            (m.status.as_str(), m.end.as_str(), m.expect.as_str()),
+            ("ok", "landed_by_other", "review")
+        );
+        let err = |v: &[&str]| move_args(&argv(v), &e).unwrap_err();
+        assert_eq!(err(&["a"]), MOVE_USAGE);
+        assert_eq!(err(&["a", "done", "--status"]), "--status needs a value");
+        assert!(err(&["a", "done", "--end", "bored"]).starts_with("end_reason is one of: refused"));
+        assert!(
+            err(&["a", "queued", "--cause", "whim"]).ends_with("(lib/end-reasons.conf), not whim")
+        );
+        assert_eq!(
+            err(&["a", "done", "--status", "ok", "--as", "x"]),
+            "--as is done, duplicate or moot, not x"
+        );
+        assert_eq!(
+            err(&["a", "gone"]),
+            "state is queued, running, review or done, not gone"
+        );
+        assert!(err(&["a", "running", "--cause", "land"]).starts_with("--cause says why"));
+        assert_eq!(
+            err(&["a", "done"]),
+            "move to done needs --status ok, failed or cancelled"
+        );
+        assert_eq!(err(&["a", "done", "--bogus", "x"]), MOVE_USAGE);
+    }
+
+    #[test]
+    fn close_flags_keep_the_cancel_words_to_a_cancel() {
+        let e = ends();
+        let m = |v: &[&str]| move_args(&argv(v), &e).unwrap();
+        assert!(close_flags(&m(&["a", "queued", "--why", "on ask x"]), "").is_ok());
+        assert_eq!(
+            close_flags(&m(&["a", "queued", "--why", "two\nlines"]), ""),
+            Err("--why is one line".into())
+        );
+        assert!(close_flags(&m(&["a", "done", "--status", "failed", "--why", "red"]), "").is_ok());
+        assert!(
+            close_flags(&m(&["a", "done", "--status", "ok", "--ask", "q1"]), "")
+                .unwrap_err()
+                .starts_with("--why, --as and --ask record a cancel")
+        );
+        assert!(close_flags(&m(&["a", "queued", "--as", "moot"]), "").is_err());
+        assert!(close_flags(&m(&["a", "running", "--why", "x"]), "").is_err());
+        assert!(close_flags(&m(&["a", "running"]), "").is_ok());
+        assert!(close_flags(
+            &m(&[
+                "a",
+                "done",
+                "--status",
+                "cancelled",
+                "--why",
+                "dup",
+                "--as",
+                "duplicate"
+            ]),
+            ""
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn a_landed_by_other_why_names_one_pr_ref() {
+        assert_eq!(
+            landed_ref("a", "landed by o/r#12: same fix").unwrap(),
+            "o/r#12"
+        );
+        assert_eq!(
+            landed_ref("a", "landed by https://github.com/o/r/pull/7 and more").unwrap(),
+            "o/r#7"
+        );
+        assert!(landed_ref("a", "already done by o/r#12")
+            .unwrap_err()
+            .starts_with("a: --end landed_by_other --why names the PR"));
+    }
+
+    #[test]
+    fn review_takes_the_open_prs_only_when_nothing_names_one() {
+        assert_eq!(
+            review_pr("", "", "o/r#1 o/s#2").as_deref(),
+            Some("o/r#1 o/s#2")
+        );
+        assert_eq!(review_pr("o/r#1", "", "o/r#2"), None);
+        assert_eq!(review_pr("", "o/r#3", "o/r#2"), None);
+        assert_eq!(review_pr("", "", ""), None);
+        assert_eq!(review_pr("", "", "o/r#1  o/s#2"), None);
+        assert_eq!(review_pr("", "", "not a ref"), None);
+    }
+
+    #[test]
+    fn a_start_drops_its_hold_tags_and_keeps_the_first_as_desk_start() {
+        assert_eq!(start_holds("desk:gpu urgent"), None);
+        assert_eq!(
+            start_holds("hold:gpu desk:gpu hold:mini"),
+            Some(("gpu".into(), "desk:gpu".into()))
+        );
+        assert_eq!(start_holds("hold:gpu"), Some(("gpu".into(), String::new())));
+    }
+
+    #[test]
+    fn lane_outcomes_file_as_the_bash_filed_them() {
+        let e = ends();
+        let of = |from: &str, to: &str, st: &str, end: &str, cause: &str, item: &str| {
+            lane_outcome(&e, "r1", from, to, st, end, cause, "the gate was red", item)
+        };
+        let t = |o: &str, c: &str, w: &str| Some((o.to_string(), c.to_string(), w.to_string()));
+        assert_eq!(
+            lane_outcome(&e, "", "running", "done", "ok", "", "", "", ""),
+            None
+        );
+        assert_eq!(
+            of("running", "done", "ok", "", "", ""),
+            t("ok", "close", "")
+        );
+        assert_eq!(
+            of("running", "done", "failed", "", "", ""),
+            t("failed", "close", "the gate was red")
+        );
+        assert_eq!(
+            of("running", "done", "failed", "stopped", "", ""),
+            t(
+                "failed",
+                "close",
+                "the run ended before it closed the item (end stopped)"
+            )
+        );
+        assert_eq!(
+            of("running", "done", "failed", "", "", "canary"),
+            t("unrated", "close", "")
+        );
+        assert_eq!(
+            of("running", "done", "cancelled", "", "", ""),
+            t("unrated", "cancel", "")
+        );
+        assert_eq!(
+            of("running", "queued", "", "", "", ""),
+            t("redo", "requeue", "")
+        );
+        assert_eq!(
+            of("review", "queued", "", "", "fix-ci", ""),
+            t("redo", "fix-ci", "")
+        );
+        assert_eq!(
+            of("running", "queued", "", "", "land", ""),
+            t("unrated", "land", "")
+        );
+        assert_eq!(
+            of("running", "queued", "", "handoff", "", ""),
+            t("unrated", "handoff", "")
+        );
+        assert_eq!(of("queued", "running", "", "", "", ""), None);
+        assert_eq!(of("running", "review", "", "handoff", "", ""), None);
+        assert_eq!(of("queued", "queued", "", "", "", ""), None);
+    }
+}

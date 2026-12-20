@@ -158,13 +158,12 @@ merge_proof() {
     return 2
   fi
 
-  # Refresh the remote-tracking ref. An explicit refspec, not a bare
-  # `git fetch origin BRANCH`, so the tracking ref is definitely updated rather
-  # than only FETCH_HEAD. Offline is tolerated — we then judge against whatever
-  # origin/BRANCH we last saw, which can only ever make us MORE conservative
-  # (stale = fewer commits = a true claim may be refused, never a false one
-  # accepted).
-  git -C "$repo" fetch -q "$remote" "+refs/heads/$branch:refs/remotes/$remote/$branch" 2>/dev/null || true
+  # Refresh the tracking ref by an explicit refspec (not only FETCH_HEAD) on repo_fetch's turn (origin-repo.sh,
+  # sourced here for a hook that sources this lib alone). Offline is tolerated: a stale ref has fewer commits, so
+  # a true claim may be refused, never a false one accepted.
+  # shellcheck source=origin-repo.sh
+  declare -F repo_fetch >/dev/null || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/origin-repo.sh"
+  repo_fetch "$repo" 0 "$remote" "+refs/heads/$branch:refs/remotes/$remote/$branch" >/dev/null 2>&1 || true
 
   if ! git -C "$repo" rev-parse --verify --quiet "refs/remotes/$remote/$branch" >/dev/null 2>&1; then
     echo "merge_proof: no $remote/$branch in $repo: cannot prove anything" >&2

@@ -143,11 +143,6 @@ new_session() {
 # start recorded is no pin (ar-5957 failed 5 passes in a row relaunching the trainee its ladder had spent, ar-5747).
 start_harness() { if item_pinned "$1"; then jq -r .agent <<<"$1"; else echo claude; fi; }
 
-# start_routed <item json> <harness> -> the `routed:` a start records: none on claude, so an earlier
-# route's record cannot make a later hand pin of that harness read as no pin; else the item's own,
-# which start_item sets for a routed start.
-start_routed() { [ "$2" = claude ] || jq -r '.routed // ""' <<<"$1"; }
-
 # run_host <placed host> -> the fleet name of the machine the run is on, for its item's `host:`: the worker it was
 # placed on, else this machine when the roster lists it (agent-queue hand_host's rule), else nothing. A start here
 # that recorded none read as the next lease holder's own run once the lease moved: the workstation, holder from
@@ -294,7 +289,7 @@ start_resume_check() {
 
 # start_load_item: reads the queue item into cmd_start's it, st and hwhy, and its project and area; returns 1, 2, 4 (the item was merged), 6 (a run of its own is still live, item_live_why) or 7 (a hold of its own is pending) with the reason
 start_load_item() {
-  # --points: a trainee row's points may live on its board row alone (item_points), as in runnable.
+  # --points: a trainee row's points may live on its board row alone (store item-points), as in runnable.
   it=$(agent-queue show "$item" --json --points 2>/dev/null) || { say "start: no queue item: $item"; return 2; }
   st=$(jq -r .state <<<"$it"); hwhy=$(validate_self_why "$it" "$resume" "$session") || { say "start: $item $hwhy"; return 2; }
   if [ -n "$resume" ]; then
@@ -339,8 +334,8 @@ start_resumed() {
     gateway_launch "$rh" "$(jq -r '.model // empty' <<<"$it")" "$it" "$(item_brief "$it" "$rh")" || return
   else
     launch_mode claude "$(resume_mode "$resume" "$(jq -r '.mode // empty' <<<"${it:-null}")")"
-    eff=$(claude_effort "$it") || return 2
-    ctx=$(claude_context "$it") || return 2
+    eff=$(dispatch_store claude-effort <<<"$it") || return 2
+    ctx=$(dispatch_store claude-context --sandbox "$DISPATCH_SANDBOX_PROFILE" <<<"$it") || return 2
     [ -n "$model" ] || model=$(jq -r '.model // empty' <<<"${it:-null}")   # a resume keeps the model its start ran
     lane_sandbox "$cwd" || return 1
     # A resume keeps the compaction arm its start recorded (compact_arm), whatever the knob reads now.
@@ -369,11 +364,11 @@ start_resumed() {
 # start_claude_cmd: the claude launch of a fresh start; sets cmd_start's model, eff, ctx, acct, mode, sid, carm, cmd and on (and clears verdict on a pin). Returns 1 or 2 with the reason
 start_claude_cmd() {
   # A pin is not the lane's pick, so like --model it logs no lane run.
-  [ -n "$model" ] || { model=$(claude_pin "$it"); [ -z "$model" ] || verdict=''; }
+  [ -n "$model" ] || { model=$(dispatch_store claude-pin <<<"$it"); [ -z "$model" ] || verdict=''; }
   [ -n "$model" ] || model=$(jq -r '.dispatch_model // empty' <<<"$verdict" 2>/dev/null)
   model=${model:-opus}
-  eff=$(claude_effort "$it") || return 2
-  ctx=$(claude_context "$it") || return 2
+  eff=$(dispatch_store claude-effort <<<"$it") || return 2
+  ctx=$(dispatch_store claude-context --sandbox "$DISPATCH_SANDBOX_PROFILE" <<<"$it") || return 2
   acct=$(account_dir); mode=$(jq -r .mode <<<"$it")
   sid=$(new_sid) || { say "start: no session id for queue item $item; it stays queued"; return 1; }
   lane_sandbox "$cwd" "$host" || return 1
@@ -418,7 +413,8 @@ start_log_lane() {
   # A routed start is not an experiment: it logs under the lane model-lane picked, with its harness.
   elif [ -n "$verdict" ]; then lane_log "$item" "$(item_headline "$it")" "$verdict" "$model" "$harness"
   elif [ "$harness" = claude-cloud ]; then :   # not a pairing the human picked, and no model of ours ran
-  else eval_log "$item" "$(item_headline "$it")" "$harness" "$model"
+  # A gateway run logs under lane eval: the human picked the pairing, and an experiment must not count against the lane that shares its model.
+  else lane_log "$item" "$(item_headline "$it")" "$(jq -cn --arg m "$model" '{lane: "eval", by: "human", model: $m}')" "$model" "$harness"
   fi
 }
 
@@ -506,7 +502,7 @@ start_fresh() {
   # `direct:` marks a direct run the same way, for its landing.
   trn=''; [ -n "$drc" ] || [ "$harness" = claude ] || [ -z "$(harness_sandbox "$harness")" ] || is_canary "$it" || trn="$harness:$model"
   local run_on; fleet_hosts >/dev/null; run_on=$(run_host "$host")   # the roster read here, so the subshell inherits it
-  start_record "$item" "$server" "$session" "$host" "session=$server:$session" "account=$acct" "origin=$origin" "model=$model" "agent=$harness" "routed=$(start_routed "$it" "$harness")" ${size:+"size=$size"} ${run_on:+"host=$run_on"} ${trn:+"trainee=$trn"} ${drc:+"direct=$drc"} ${carm:+"compact_window=$carm"} ||
+  start_record "$item" "$server" "$session" "$host" "session=$server:$session" "account=$acct" "origin=$origin" "model=$model" "agent=$harness" "routed=$(dispatch_store start-routed "$harness" <<<"$it")" ${size:+"size=$size"} ${run_on:+"host=$run_on"} ${trn:+"trainee=$trn"} ${drc:+"direct=$drc"} ${carm:+"compact_window=$carm"} ||
     { exec 7>&- 8>&-; return 1; }
   start_mark record
   # The id was chosen above, so the claim is made here and not in the session's own start, where
@@ -617,25 +613,9 @@ ask_decisions() {
   return 0
 }
 
-# item_comments <item json> -> the comments left on the item since its last run started, oldest first and the
-# last five at most, or nothing. The cutoff is `started` (a re-attach of the live run) else `first_started`
-# (a requeued item: the queue drops `started` then), so a run is not read its own earlier words again;
-# an item that never ran gets them all. A requeued item keeps its FIRST start (the queue stores no later one), so
-# a twice-requeued item may replay a comment it already acted on: a repeat costs less than a lost direction, so
-# the cutoff is inclusive too. Canary, validate and trainee briefs return early and carry none: they are
-# machine-made, the task is their whole brief. agent-queue comment writes them, `show --json` and `list --json`
-# return them as `comments` (agent-queue docs/contract.md "Comments").
-item_comments() {
-  jq -r '((.started // .first_started // "") | .[0:19]) as $since
-    | [(.comments // [])[] | select(.at[0:19] >= $since)] | .[-5:]
-    | if length == 0 then empty else
-        ("Comments left on this item since its run began, oldest first (one you already acted on may repeat; the newest wins); a human comment is a direction to follow:",
-         (.[] | "  \(.at) \(.by): \(.text)")) end' <<<"$1"
-}
-
 # human_words <item json> <tags> -> what the human told this item since it last ran: the answers of the asks
-# that released it (ask_decisions), then its comments (item_comments).
-human_words() { ask_decisions "$2"; item_comments "$1"; }
+# that released it (ask_decisions), then its comments (store item-comments).
+human_words() { ask_decisions "$2"; dispatch_store item-comments <<<"$1"; }
 
 # cause_line <item> <tags>: a `cause` item's brief (fleet-triage triage queues one, the owner, for a red that came
 # back after TRIAGE_CAUSE_BACKS closes of its family): every close of its cause, or of its alert on any label, before
@@ -689,7 +669,7 @@ measure_item() {
 # slash commands or human at the pane, so it reads the skill and closes differently, and a plan item
 # on one plans first (plan_stage). A start that resumes the item's last run (resume_thread) gets
 # resume_brief instead, and one that does not, of an item with salvaged work, is told where it is
-# (salvage_line), and one an earlier run handed off reads that run's note first (handoff_line). A Forgejo repo lands with agent-land too, which merges through that forge's API.
+# (store salvage-line), and one an earlier run handed off reads that run's note first (store handoff-line). A Forgejo repo lands with agent-land too, which merges through that forge's API.
 # A `canary` item (fleet-triage canary queue) opens no PR: its task is the whole brief, as is a trainee's
 # review item's (cmd_trainee_review writes it). A trainee's run (a sandboxed harness on anything but a
 # canary) gets trainee_brief: it cannot commit, so it leaves its change in the worktree. A clean close with no PR
@@ -717,8 +697,8 @@ item_brief() {
   fi
   if [ -n "$(resume_thread "$it" "$harness")" ]; then resume_brief "$it"; return; fi
   case "$(jq -r 'select((.pr // "") != "") | (.pr_owner // "fix") as $o | select((.[$o + "_tries"] // "") != "") | $o' <<<"$it")" in
-  fix) fix_ci_brief "$it" "$harness"; item_comments "$it"; awaiting_line "$it"; return ;;
-  land) land_brief "$it" "$harness"; item_comments "$it"; awaiting_line "$it"; return ;;
+  fix) fix_ci_brief "$it" "$harness"; dispatch_store item-comments <<<"$it"; awaiting_line "$it"; return ;;
+  land) land_brief "$it" "$harness"; dispatch_store item-comments <<<"$it"; awaiting_line "$it"; return ;;
   esac
   if [[ "$tags" != *" red "* ]] && headless "$harness" && [ "$(item_tier "$it")" = 3 ]; then
     pr_only=' --pr-only'
@@ -743,9 +723,9 @@ item_brief() {
   jq -r .task <<<"$it"
   echo
   human_words "$it" "$tags"
-  handoff_line "$it"
-  salvage_line "$it"
-  lost_line "$it"
+  dispatch_store handoff-line <<<"$it"
+  dispatch_store salvage-line <<<"$it"
+  dispatch_store lost-line <<<"$it"
   pr_line "$it"
   [[ "$tags" != *" red "* ]] || echo "This is a red: read ~/.claude/skills/fix-red/SKILL.md first and work to it."
   [[ "$tags" != *" escalate "* ]] || echo "Its earlier fixes did not hold (retry: names them), so this is its escalation: before any fix, do the root-cause pass of fix-red section 3 through debug, and say on the item (its note) why each earlier try did not hold. If this one does not hold either, triage queues one final root-cause item that starts from what this item found."
@@ -812,44 +792,9 @@ plan_stage() {
   echo
 }
 
-# awaiting_line <item json> -- handoff_line for a start on a parked PR, only when the handoff was agent-land's (`awaiting:`):
+# awaiting_line <item json> -- store handoff-line for a start on a parked PR, only when the handoff was agent-land's (`awaiting:`):
 # a plain handoff's note is not a lander's or a fix-ci session's plan, and `handoff:` outlives the run it was written for.
-awaiting_line() { [ -z "$(jq -r '.awaiting // empty' <<<"$1")" ] || handoff_line "$1"; }
-
-# handoff_line <item json> -- an earlier run of the item handed it to this fresh session to keep its context
-# small (agent-queue handoff, `handoff:` its note): the new session reads that note before anything else.
-# An item handed off with --await (agent-land ended its checks wait before the cache TTL, ar-6496) has `awaiting:`
-# its PR: the session that starts on that PR's checks finishing is a lander or a fix-ci session, and the note holds
-# the landing command to re-run.
-handoff_line() {
-  local note aw; note=$(jq -r '.handoff // empty' <<<"$1")
-  [ -n "$note" ] || return 0
-  aw=$(jq -r '.awaiting // empty' <<<"$1")
-  if [ -n "$aw" ]; then
-    echo "An earlier run of this item ended its wait on the checks of $aw before the prompt cache lapsed (agent-queue handoff --await): read $note first. It holds the landing command that run was waiting on; with the checks finished, re-run it (agent-land merges a green PR and records it on the item) or fix the PR first when they are red."
-    return 0
-  fi
-  echo "An earlier run of this item handed it to this fresh session to keep context small (agent-queue handoff): read $note first. It says what is done, what is next and what that run learned; do not redo what it finished, and keep that file as this run's plan."
-}
-
-# salvage_line <item json> -- an earlier run of the item pushed its unfinished work (`salvage:`, from
-# agent-codex or, for a run lost with its host, settle_item) and this start does not resume that run:
-# the new session starts from that work.
-salvage_line() {
-  local sv; sv=$(jq -r '.salvage // empty' <<<"$1")
-  [ -n "$sv" ] || return 0
-  echo "An earlier run of this item left its unfinished work on branch ${sv%@*} at ${sv##*@} on origin: start from it, not from the trunk (git fetch origin ${sv%@*} && git reset --keep ${sv##*@}, on this worktree's branch). If a PR is already open from ${sv%@*}, push to that branch instead of opening a second one."
-}
-
-# lost_line <item json> -- an earlier run of the item was lost with its host or to its memory (settle_item, `lost:`):
-# the new session hears where it ran and the status note that run left, the only account of how far it
-# got past its last push. Its work is on salvage_line's branch or pr_line's PR, or nowhere.
-lost_line() {
-  local lost note; lost=$(jq -r '.lost // empty' <<<"$1")
-  [ -n "$lost" ] || return 0
-  note=$(jq -r '.note // ""' <<<"$1"); [[ "$note" == *"; was: "* ]] && note=${note#*; was: } || note=''
-  echo "An earlier run of this item on ${lost%% *} was lost when that machine stopped answering, rebooted or ran out of memory: anything it had not pushed is gone with it.${note:+ Its last note: $note}"
-}
+awaiting_line() { [ -z "$(jq -r '.awaiting // empty' <<<"$1")" ] || dispatch_store handoff-line <<<"$1"; }
 
 # pr_line <item json> -- an earlier run of the item opened its PR and stopped (on an ask, the usage
 # limit or after a partial landing, settle_item) without closing the item: the new session continues
@@ -882,7 +827,7 @@ resume_brief() {
     echo "This is agent-queue item $slug. Your last run on it stopped before the item closed, and this run takes it up."
   fi
   ask_decisions " $tags "
-  item_comments "$1"
+  dispatch_store item-comments <<<"$1"
   [ "$mode" != plan ] || echo "If the human approved your plan, build it now. If they asked for changes, revise the plan and post it for approval again, the same way."
   if [ -n "$sv" ]; then
     echo "The current directory holds the work your last run left, checked out at ${sv##*@} (on ${sv%@*} on origin): build on it here. If a PR is already open from ${sv%@*}, push to that branch instead of opening a second one."
@@ -1211,7 +1156,7 @@ lane_pick() {
   local it size kind out
   it=$(agent-queue show "$1" --json 2>/dev/null) || return 0
   [ "$(jq -r .state <<<"$it")" = queued ] && [ "${2:-$(jq -r '.agent // "claude"' <<<"$it")}" = claude ] || return 0
-  [ -z "$(claude_pin "$it")" ] || return 0   # a pinned model is the human's or a canary's pick, as --model is
+  [ -z "$(dispatch_store claude-pin <<<"$it")" ] || return 0   # a pinned model is the human's or a canary's pick, as --model is
   size=$(item_size "$it"); kind=$(item_kind "$it")
   # Exit 3 is this host's missing gateway key, which writes no fallback row: say so, or the item starts unpicked unseen.
   out=$(model-lane classify "$(item_headline "$it")" --floor "$DISPATCH_LANE_FLOOR" ${size:+--size "$size"} ${kind:+--kind "$kind"} 2>/dev/null) || { [ $? != 3 ] || logline "queue item $1 starts with no lane pick: model-lane classify has no gateway key on this host (fleet-node ready names it)"; }
@@ -1219,24 +1164,16 @@ lane_pick() {
 }
 
 # lane_log <slug> <task> <verdict json> <model ran> [harness] -- the started item's pick goes in model-lane's
-# log, with the verdict's task class, and its run id on the item as lane_run, so the item's close reports
+# log, with the verdict's task class and the task's area as its role (row_area, read by fleet-bench models --by role
+# for an item no outcome row names a system for), and its run id on the item as lane_run, so the item's close reports
 # the outcome (agent-queue move) and the lane, or a candidate promoted for the class, can demote on evidence. No verdict (model-lane failed) logs nothing:
 # the item ran on opus, and a broken router never blocks a start.
 lane_log() {
-  local id cls
+  local id cls role
   [ -n "$3" ] || return 0
-  cls=$(jq -r '.class // empty' <<<"$3")
+  cls=$(jq -r '.class // empty' <<<"$3"); role=$(row_area "$2")
   id=$(model-lane log --item "$1" --task "$2" --lane "$(jq -r .lane <<<"$3")" --by "$(jq -r '.by // "rule"' <<<"$3")" \
-    --picked "$(jq -r '.model // .dispatch_model' <<<"$3")" --ran "$4" ${5:+--harness "$5"} ${cls:+--class "$cls"} 2>/dev/null) && [ -n "$id" ] ||
-    { logline "model-lane log failed for queue item $1; it runs unrated"; return 0; }
-  agent-queue set "$1" "lane_run=$id" >/dev/null || logline "could not stamp lane_run=$id on queue item $1"
-}
-
-# eval_log <slug> <task> <harness> <model> -- a gateway run logs under lane eval: the human picked the
-# pairing, and an experiment must not count against the lane that shares its model.
-eval_log() {
-  local id
-  id=$(model-lane log --item "$1" --task "$2" --lane eval --by human --harness "$3" --picked "$4" --ran "$4" 2>/dev/null) && [ -n "$id" ] ||
+    --picked "$(jq -r '.model // .dispatch_model' <<<"$3")" --ran "$4" ${5:+--harness "$5"} ${cls:+--class "$cls"} ${role:+--role "$role"} 2>/dev/null) && [ -n "$id" ] ||
     { logline "model-lane log failed for queue item $1; it runs unrated"; return 0; }
   agent-queue set "$1" "lane_run=$id" >/dev/null || logline "could not stamp lane_run=$id on queue item $1"
 }
