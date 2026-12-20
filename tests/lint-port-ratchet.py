@@ -45,6 +45,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", ".local", "lib"))
+from ratchet_git import ratchet_git, read_at  # noqa: E402
 from rust_tests import heads_test_module, is_rust_test_file  # noqa: E402
 
 CRATE = ".local/src/fleet/src/"
@@ -69,29 +70,10 @@ STORE_SCOPE = (".local/src/", ".local/lib/", ".local/bin/")
 FIX_TITLE = re.compile(r"^fix(?:\([^)]*\))?!?:")
 
 
-def ratchet_git(root, *args):
-    return subprocess.run(["git", "-C", root, *args], check=True, capture_output=True, text=True).stdout
-
-
 def files_at(root, rev=None):
     if rev:
         return ratchet_git(root, "ls-tree", "-r", "--name-only", rev).splitlines()
     return ratchet_git(root, "ls-files").splitlines()
-
-
-def read_at(root, path, rev=None):
-    """The file's text, None for a symlink (git keeps a link as its target path) or an unreadable file."""
-    try:
-        if rev:
-            if ratchet_git(root, "ls-tree", rev, "--", path).startswith("120000"):
-                return None
-            return ratchet_git(root, "show", f"{rev}:{path}")
-        if os.path.islink(os.path.join(root, path)):
-            return None
-        with open(os.path.join(root, path), encoding="utf-8", errors="replace") as f:
-            return f.read()
-    except (OSError, subprocess.CalledProcessError):
-        return None
 
 
 def is_shell(path, text):

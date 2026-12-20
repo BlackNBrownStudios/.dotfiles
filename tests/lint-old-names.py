@@ -35,6 +35,9 @@ import shlex
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", ".local", "lib"))
+from ratchet_git import ratchet_git, read_at  # noqa: E402
+
 HERE = os.path.dirname(os.path.realpath(__file__))
 ROUTES = os.path.join(HERE, "fixtures", "kblab-routes.tsv")
 SKIP_DIRS = ("tests/", ".local/src/kblab/")
@@ -111,7 +114,7 @@ def match(routes, tokens):
     return best and best[1:]
 
 
-def segments(text):
+def command_pieces(text):
     """(line number, line, offset in the line, command text) for each command-position piece."""
     fence = None
     for n, line in enumerate(text.split("\n"), 1):
@@ -172,9 +175,9 @@ def words(seg):
     return out
 
 
-def hits(routes, text):
+def old_hits(routes, text):
     """(line number, line, offset, words, match) of each use in a markdown text."""
-    for n, line, off, seg in segments(text):
+    for n, line, off, seg in command_pieces(text):
         ws = words(seg)
         hit = match(routes, [w[2] for w in ws])
         if hit and not any(new in line for new in hit[1]):
@@ -183,7 +186,7 @@ def hits(routes, text):
 
 def uses(routes, text):
     """[(line number, old, [kblab forms])] of a markdown text."""
-    return [(n, hit[0], hit[1]) for n, _, _, _, _, hit in hits(routes, text)]
+    return [(n, hit[0], hit[1]) for n, _, _, _, _, hit in old_hits(routes, text)]
 
 
 def positionals(argv):
@@ -209,7 +212,7 @@ def slots(kblab, new):
     return None if "..." in usage else len(re.findall(r"<[^>]+>", usage))
 
 
-def rewrite(seg, ws, hit, kblab):
+def kblab_rewrite(seg, ws, hit, kblab):
     """seg with its old command as the kblab form whose dry run runs the same program and words
     (flags may move, positionals keep their order) and whose usage takes that many positionals, or None:
     a row leaf (no argv to compare), a --json swap, a dropped --yes, a missing target or a word past the
@@ -241,8 +244,8 @@ def fix(routes, text, kblab):
     """text with each use kblab runs the same way rewritten; (text, rewritten, left)."""
     edits = collections.defaultdict(list)
     done = left = 0
-    for n, _, off, seg, ws, hit in hits(routes, text):
-        new = rewrite(seg, ws, hit, kblab)
+    for n, _, off, seg, ws, hit in old_hits(routes, text):
+        new = kblab_rewrite(seg, ws, hit, kblab)
         if new is None:
             left += 1
             continue
@@ -257,35 +260,18 @@ def fix(routes, text, kblab):
     return "\n".join(lines), done, left
 
 
-def git(root, *args):
-    return subprocess.run(["git", "-C", root, *args], check=True, capture_output=True, text=True).stdout
-
-
 def in_scope(path):
     return path.endswith(".md") and not path.startswith(SKIP_DIRS) and not os.path.basename(path).upper().startswith("CHANGELOG")
 
 
-def read_at(root, path, rev=None):
-    try:
-        if rev:
-            return git(root, "show", f"{rev}:{path}")
-        full = os.path.join(root, path)
-        if os.path.islink(full):
-            return None
-        with open(full, encoding="utf-8", errors="replace") as f:
-            return f.read()
-    except (OSError, subprocess.CalledProcessError):
-        return None
-
-
 def head_files(root):
-    return [p for p in git(root, "ls-files", "-z").split("\0") if p and in_scope(p)]
+    return [p for p in ratchet_git(root, "ls-files", "-z").split("\0") if p and in_scope(p)]
 
 
-def changed(root, base):
+def changed_docs(root, base):
     """[(head path, base path or None)] of the in-scope files changed since base, renames paired."""
     out = []
-    fields = git(root, "diff", "--name-status", "-z", "-M", base).split("\0")
+    fields = ratchet_git(root, "diff", "--name-status", "-z", "-M", base).split("\0")
     i = 0
     while i < len(fields) and fields[i]:
         status = fields[i]
@@ -298,9 +284,9 @@ def changed(root, base):
         if status.startswith("D") or not in_scope(new):
             continue
         out.append((new, old if not status.startswith(("A", "C")) else None))
-    tracked = set(git(root, "ls-files", "-z").split("\0"))
+    tracked = set(ratchet_git(root, "ls-files", "-z").split("\0"))
     known = {p for p, _ in out}
-    in_base = set(git(root, "ls-tree", "-r", "-z", "--name-only", base).split("\0"))
+    in_base = set(ratchet_git(root, "ls-tree", "-r", "-z", "--name-only", base).split("\0"))
     for p in tracked - in_base - known:
         if p and in_scope(p):
             out.append((p, None))
@@ -311,9 +297,9 @@ def form(news):
     return " or ".join(news)
 
 
-def ratchet(root, base, routes):
+def docs_ratchet(root, base, routes):
     rc = 0
-    for path, was in sorted(changed(root, base)):
+    for path, was in sorted(changed_docs(root, base)):
         text = read_at(root, path)
         if text is None:
             continue
@@ -334,7 +320,7 @@ def ratchet(root, base, routes):
     return rc
 
 
-def self_test():
+def controls():
     """The negative controls: each kind of command position and match the rule counts, the forms it
     must not count, and in a scratch repo a rise fails naming the kblab form while a shrink, a rename
     and an untouched doc pass, and no --base refuses."""
@@ -374,15 +360,15 @@ def self_test():
                 f.write(text)
 
         def run(*args):
-            git(d, "add", "-A")
+            ratchet_git(d, "add", "-A")
             p = subprocess.run([sys.executable, me, "--root", d, *args], capture_output=True, text=True)
             return p.returncode, p.stdout + p.stderr
 
         def commit():
-            git(d, "add", "-A")
-            git(d, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c")
+            ratchet_git(d, "add", "-A")
+            ratchet_git(d, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c")
 
-        git(d, "init", "-q")
+        ratchet_git(d, "init", "-q")
         put("docs/a.md", "`agent-queue list`\n")
         put("docs/b.md", "`agentctl stop x`\n")
         put("tests/t.md", "")
@@ -397,8 +383,8 @@ def self_test():
         if rc != 0:
             fails.append(f"a shrink, and a use under tests/, pass: rc {rc}: {out}")
         put("docs/a.md", "`agent-queue list`\n")
-        git(d, "add", "-A")
-        git(d, "mv", "docs/b.md", "docs/c.md")
+        ratchet_git(d, "add", "-A")
+        ratchet_git(d, "mv", "docs/b.md", "docs/c.md")
         rc, out = run("--base", "HEAD")
         if rc != 0:
             fails.append(f"a rename with its uses passes: rc {rc}: {out}")
@@ -444,7 +430,7 @@ def main():
     ap.add_argument("--kblab", default="kblab", help="the kblab binary --fix dry-runs")
     a = ap.parse_args()
     if a.self_test:
-        return self_test()
+        return controls()
     try:
         routes = load_routes()
         if a.fix:
@@ -458,8 +444,8 @@ def main():
                 print(f"{path}: {done} rewritten, {left} left")
             return 0
         if a.base:
-            git(a.root, "rev-parse", "--verify", "-q", a.base + "^{commit}")
-            return ratchet(a.root, a.base, routes)
+            ratchet_git(a.root, "rev-parse", "--verify", "-q", a.base + "^{commit}")
+            return docs_ratchet(a.root, a.base, routes)
         if a.list or a.count:
             total = 0
             for path in sorted(head_files(a.root)):
