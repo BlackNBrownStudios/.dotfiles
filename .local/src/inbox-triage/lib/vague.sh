@@ -95,7 +95,7 @@ vague_records() {
 }
 
 # vague_ask_known <id>: whether the ask is a vague ask (answer_ask routes it here).
-vague_ask_known() { [ -n "$(vague_records "$1" | head -n 1)" ]; }
+vague_ask_known() { [ -n "$(vague_records "$1" | awk 'NR<=1')" ]; }
 
 # vague_edit <from> <text> <reply>: the line's words become what the person meant, in place; the
 # next sweep routes it as a new line.
