@@ -11,7 +11,7 @@
 //! of the scope that can stop the script ([`stops`]), which change whether what follows runs. Why:
 //! plan ci-queue-run-pick P7; a guard such as `|| die` names no stop word.
 
-use super::span::{skip_blank, Spans};
+use super::span::{skip_blank, Line, Spans};
 use super::{blank, records};
 use std::collections::{HashMap, HashSet};
 
@@ -129,6 +129,15 @@ fn tname(f: usize, u: usize) -> String {
     }
 }
 
+/// A top-level line cut at its comment column, trailing blanks dropped; a function's line whole.
+fn top_text<'a>(raw: &'a [u8], ln: &Line) -> &'a [u8] {
+    if ln.sid != 0 || ln.cc == 0 {
+        return raw;
+    }
+    let s = &raw[..ln.cc - 1];
+    &s[..s.len() - s.iter().rev().take_while(|c| blank(**c)).count()]
+}
+
 /// File `f`'s lines into `texts`: a function's to its id, each top-level statement's to its own,
 /// with one index entry a statement.
 fn top(
@@ -145,18 +154,16 @@ fn top(
     let mut stop = HashSet::new();
     for (i, raw) in ls.iter().enumerate() {
         let ln = sp.line(f, i as i64 + 1);
-        let mut s: &[u8] = raw;
-        if ln.sid == 0 && ln.cc > 0 {
-            s = &raw[..ln.cc - 1];
-            s = &s[..s.len() - s.iter().rev().take_while(|c| blank(**c)).count()];
-        }
+        let s = top_text(raw, &ln);
         let out = if ln.sid != 0 {
             cont = false;
             ln.sid.to_string()
-        } else if ln.ql || cont {
+        } else if ln.ql {
             tname(f, u)
         } else if matches!(s.iter().find(|c| !blank(**c)), None | Some(b'#')) {
             continue;
+        } else if cont {
+            tname(f, u)
         } else {
             let ind = skip_blank(s, 0);
             while blocks
@@ -317,6 +324,15 @@ mod tests {
             out,
             "a.sh\t(top)\tx=1|,f|\tt1.1,t1.2\na.sh\tf\tf() {|  echo a|}|\t1\n"
         );
+    }
+
+    #[test]
+    fn a_comment_inside_a_continued_statement_is_skipped_and_keeps_it_open() {
+        let (texts, out) = run(&[("a.sh", "foo |\n  # why\n  bar\nbaz\n")]);
+        assert_eq!(texts["t1.1"], "foo |\n  bar\n");
+        assert_eq!(texts["t1.2"], "baz\n");
+        assert!(!texts.contains_key("t1.3"));
+        assert_eq!(out, "a.sh\t(top)\tfoo ||  bar|,baz|\tt1.1,t1.2\n");
     }
 
     #[test]
