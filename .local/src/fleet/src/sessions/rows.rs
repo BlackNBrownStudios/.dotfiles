@@ -21,6 +21,7 @@
 //! row is (ar-230: on 2026-10-26 13:32 one rate limit was a CI unreadable row per repo, each one a
 //! high page).
 
+use super::gitfacts::dash;
 use crate::clock;
 use crate::json;
 use std::path::Path;
@@ -197,15 +198,6 @@ fn row(repo: &str, sid: String, reason: String, owners: String, until: String) -
     }
 }
 
-/// `-` for an empty cell.
-fn dash(s: String) -> String {
-    if s.is_empty() {
-        "-".into()
-    } else {
-        s
-    }
-}
-
 /// The row of repo `slug`'s `main_<slug>` line: a RED or an UNKNOWN; None for a green main, or
 /// for one hidden by a ledger down for every repo, whose repo name goes to `down`.
 fn main_row(slug: &str, line: &str, owners: &[String], down: &mut Vec<String>) -> Option<Nightly> {
@@ -228,7 +220,7 @@ fn main_row(slug: &str, line: &str, owners: &[String], down: &mut Vec<String>) -
         sid,
         reason,
         owners_of(owners, slug),
-        dash(settle),
+        dash(&settle).into(),
     ))
 }
 
