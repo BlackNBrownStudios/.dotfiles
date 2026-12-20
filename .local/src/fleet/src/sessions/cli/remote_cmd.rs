@@ -17,8 +17,9 @@ use crate::json::Value;
 use std::io::{Read, Write};
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::Instant;
+use std::process::{Child, Command, Stdio};
+use std::thread::{Scope, ScopedJoinHandle};
+use std::time::{Duration, Instant};
 
 /// The exit code agent-panel's read gives for a read with a gap: its rows still print.
 const GAP: i32 = 3; // mechanism: agent-panel's exit code, its README's contract
@@ -28,13 +29,13 @@ pub(super) fn op(c: &Call) -> Result<i32, String> {
     let [cache, ttl, panel_secs] = words::<3>(c)?;
     let dir = Path::new(cache);
     let bin = crate::front::local()?.join("bin").join("fleet-host-panel");
-    let me = std::env::var("FLEET_HOST").unwrap_or_default();
     let roster = roster();
     let roster_json = roster
         .iter()
         .map(Value::to_json)
         .collect::<Vec<_>>()
         .join("\n");
+    let me = std::env::var("FLEET_HOST").unwrap_or_default();
     let peers: Vec<String> = roster
         .iter()
         .map(|h| h.at("name").text())
@@ -45,89 +46,23 @@ pub(super) fn op(c: &Call) -> Result<i32, String> {
     std::thread::scope(|s| {
         let started: Vec<_> = peers
             .iter()
-            .map(|name| {
-                let t0 = Instant::now();
-                let child = crate::spawn(
-                    Command::new(&bin)
-                        .arg(name)
-                        .env("FLEET_HOSTS_JSON", &roster_json)
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::piped()),
-                );
-                // Each peer's rows drain on a thread of their own, so a full pipe never holds one
-                // peer while an earlier one is read; the read ends when the peer closes its stdout.
-                child.map(|mut ch| {
-                    let mut out = ch.stdout.take();
-                    let reader = s.spawn(move || {
-                        let mut buf = Vec::new();
-                        if let Some(o) = out.as_mut() {
-                            let _ = o.read_to_end(&mut buf);
-                        }
-                        (buf, t0.elapsed())
-                    });
-                    (ch, reader)
-                })
-            })
+            .map(|name| start(s, &bin, name, &roster_json))
             .collect();
         let mut cpu0 = children_cpu_ms();
         for (name, peer) in peers.iter().zip(started) {
             let read = match peer {
+                Ok(peer) => Ok(reap(peer, name, &mut cpu0, prof.as_deref().map(Path::new))),
                 Err(e) => Err(format!("could not start {}: {e}", bin.display())),
-                Ok((mut ch, reader)) => {
-                    let (buf, wall) = reader.join().unwrap_or_default();
-                    // The waits run here alone, in roster order, so each one reaps one peer and the
-                    // children's CPU this process gained since the last is that peer's.
-                    let rc = ch.wait().map_or(127, |st| {
-                        st.code().unwrap_or_else(|| 128 + st.signal().unwrap_or(0))
-                    });
-                    let cpu1 = children_cpu_ms();
-                    if let Some(p) = &prof {
-                        profile(
-                            Path::new(p),
-                            name,
-                            wall.as_millis(),
-                            cpu1.saturating_sub(cpu0),
-                        );
-                    }
-                    cpu0 = cpu1;
-                    Ok((rc, String::from_utf8_lossy(&buf).into_owned()))
-                }
             };
-            let rows = match read {
-                Ok((rc, rows)) => {
-                    if rc == GAP {
-                        append(dir, "unreadable", &format!("agent-panel@{name}"))?;
-                        append(dir, "blind", "+")?;
-                    }
-                    if rc != 0 {
-                        quiet.push(name.clone());
-                    }
-                    if rc == 0 || rc == GAP {
-                        Ok(rows)
-                    } else {
-                        Err(why(rc, panel_secs))
-                    }
-                }
-                Err(why) => {
-                    quiet.push(name.clone());
-                    Err(why)
-                }
-            };
-            match rows {
-                Ok(rows) => {
-                    let rows = rows.trim_end_matches('\n');
-                    if !rows.is_empty() {
-                        emit(rows);
-                        all.push_str(rows);
-                        all.push('\n');
-                    }
-                }
-                Err(why) => {
-                    let line = Value::obj(vec![
-                        ("host", Value::Str(name.clone())),
-                        ("why", Value::Str(why)),
-                    ]);
-                    append(dir, "silent", &line.to_json())?;
+            if !matches!(read, Ok((0, _))) {
+                quiet.push(name.clone());
+            }
+            if let Some(rows) = settle(dir, name, read, panel_secs)? {
+                let rows = rows.trim_end_matches('\n');
+                if !rows.is_empty() {
+                    emit(rows);
+                    all.push_str(rows);
+                    all.push('\n');
                 }
             }
         }
@@ -140,6 +75,80 @@ pub(super) fn op(c: &Call) -> Result<i32, String> {
         );
     }
     Ok(0)
+}
+
+/// A started peer: its read, and the thread draining its rows to (rows, wall time).
+type Peer<'s> = (Child, ScopedJoinHandle<'s, (Vec<u8>, Duration)>);
+
+/// `fleet-host-panel <name>` started with the roster the caller holds. Its rows drain on a thread of
+/// their own, so a full pipe never holds one peer while an earlier one is read; the read ends when
+/// the peer closes its stdout.
+fn start<'s>(
+    s: &'s Scope<'s, '_>,
+    bin: &Path,
+    name: &str,
+    roster_json: &str,
+) -> std::io::Result<Peer<'s>> {
+    let t0 = Instant::now();
+    let mut ch = crate::spawn(
+        Command::new(bin)
+            .arg(name)
+            .env("FLEET_HOSTS_JSON", roster_json)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped()),
+    )?;
+    let mut out = ch.stdout.take();
+    let reader = s.spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(o) = out.as_mut() {
+            let _ = o.read_to_end(&mut buf);
+        }
+        (buf, t0.elapsed())
+    });
+    Ok((ch, reader))
+}
+
+/// One peer's exit code and rows, once it ends. The waits run in roster order on one thread, so
+/// each reaps one peer and the children's CPU this process gained since `cpu0` is that peer's: its
+/// `prof` line, with `prof` set.
+fn reap(peer: Peer<'_>, name: &str, cpu0: &mut u64, prof: Option<&Path>) -> (i32, String) {
+    let (mut ch, reader) = peer;
+    let (buf, wall) = reader.join().unwrap_or_default();
+    let rc = ch.wait().map_or(127, |st| {
+        st.code().unwrap_or_else(|| 128 + st.signal().unwrap_or(0))
+    });
+    let cpu1 = children_cpu_ms();
+    if let Some(p) = prof {
+        profile(p, name, wall.as_millis(), cpu1.saturating_sub(*cpu0));
+    }
+    *cpu0 = cpu1;
+    (rc, String::from_utf8_lossy(&buf).into_owned())
+}
+
+/// One peer's read into the pass files: its rows when they count (exit 0, or GAP, which also marks
+/// the pass blind), else None and its `{host, why}` line in CACHE/silent.
+fn settle(
+    dir: &Path,
+    name: &str,
+    read: Result<(i32, String), String>,
+    panel_secs: &str,
+) -> Result<Option<String>, String> {
+    let why = match read {
+        Ok((0, rows)) => return Ok(Some(rows)),
+        Ok((GAP, rows)) => {
+            append(dir, "unreadable", &format!("agent-panel@{name}"))?;
+            append(dir, "blind", "+")?;
+            return Ok(Some(rows));
+        }
+        Ok((rc, _)) => why(rc, panel_secs),
+        Err(why) => why,
+    };
+    let line = Value::obj(vec![
+        ("host", Value::Str(name.to_string())),
+        ("why", Value::Str(why)),
+    ]);
+    append(dir, "silent", &line.to_json())?;
+    Ok(None)
 }
 
 /// The fleet roster: the caller's FLEET_HOSTS_JSON (fleet-hosts.sh's once-per-shell copy) when it
