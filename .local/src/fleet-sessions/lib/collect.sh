@@ -154,13 +154,13 @@ collect_asks() {
   [ -z "$qblind" ] || blind_row
 }
 
-# collect_item: the queue item's board row and starter, the session's carried asks, its landers and canary, and the
-# landed PRs (row-item, row.rs row_item). It sets qrow, the row's slice of the queue (q_row), which every later per-row
+# collect_item: the queue item's board row and starter, the session's carried asks, its landers and canary, the
+# landed PRs and where a moved item went (row-item, row.rs row_item). It sets qrow, the row's slice of the queue (q_row), which every later per-row
 # queue reader takes.
 collect_item() {
   case "$item" in own:* | moved:* | review:*) islugs="${item#*:}"; islugs="${islugs%% *}" ;; esac
   qrow="$(q_row "$islugs")"
-  IFS=$'\x1f' read -r irel islug irow iby carried landers icanary landed < <(pass_store row-item --canary "${CANARY_SLUG_RE:-}" \
+  IFS=$'\x1f' read -r irel islug irow iby carried landers icanary landed iat < <(pass_store row-item --canary "${CANARY_SLUG_RE:-}" \
     --prs <(printf '%s\n' "$prs") "$item" "$islugs" "$sid" "${target%%/*}:$tsess" <<<"$qrow")
 }
 
@@ -392,12 +392,12 @@ collect_emit() {
   if [ "${crit%%$'\t'*}" != - ]; then
     if [ "$pit" != - ]; then cpri="$(item_priority "$pit")"; else cpri="$(item_priority "${islugs%%,*}")"; fi
   fi
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t-\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${bucket%% *}" "$target" "$sid" \
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t-\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${bucket%% *}" "$target" "$sid" \
     "$cwd" "$branch" "$pr" "$idle" "$ctx" "$planf" "$n" "${bucket#* }" "${pane:--}" "$e" "${dsp:--}" \
     "$pdone" "$ptotal" "$pnext" "$fin" "$behind" "$conflicts" "$state" "$ci" "$dirty" "$ahead" \
     "$(labels_of "$sid")" "${status:--}" "$age" "$asks" "$fact" "${blk:--}" \
     "$prs" "$(prs_cell <<<"$prs")" "$work" "$jobs" "$human" "$parked" "$compactions" "$topic" "$doing" "$said" "$gate" "$test" "$mh" \
-    "$plj" "${acct:--}" "$islugs" "$irel" "$irow" "$iby" "$(resolve_project_name "$cwd")" "$host" "${act:--}" "$ownask" "$inplan" "$cwin" "${ojob:--}" "$qwait" "$qdepth" "$prun" "$pwq" "$wake" "$crit" "${shown:-0}" "${mman:-0}" "$(quiet_before "$restored" "$host" "${target%%/*}/$pane" "$since")" "$qrepo" "$qpr" "${mdl:--}" "${harn:--}" "${parkn:-0}" "${icanary:--}" "$pit" "$(wait_project "$qdir" "$cwd" "$qrepo")" "$cpri" "${qslot:--}"
+    "$plj" "${acct:--}" "$islugs" "$irel" "$irow" "$iby" "$(resolve_project_name "$cwd")" "$host" "${act:--}" "$ownask" "$inplan" "$cwin" "${ojob:--}" "$qwait" "$qdepth" "$prun" "$pwq" "$wake" "$crit" "${shown:-0}" "${mman:-0}" "$(quiet_before "$restored" "$host" "${target%%/*}/$pane" "$since")" "$qrepo" "$qpr" "${mdl:--}" "${harn:--}" "${parkn:-0}" "${icanary:--}" "$pit" "$(wait_project "$qdir" "$cwd" "$qrepo")" "$cpri" "${qslot:--}" "${iat:--}"
 }
 
 # collect_shards: build the rows of the numbered lines on stdin ("<n>\t<agent-panel line>") in FLEET_ROW_SHARDS
@@ -438,7 +438,7 @@ collect_row() {
   prof asks collect_asks
   # The row's queue item (row-asks' item_of join), with the board row it came from and who started it (`by`);
   # islugs keeps every item running here (own:a,b), the JSON's item.also.
-  local islug=- islugs=- irel=- irow=- iby=- carried=- landers=- icanary=-
+  local islug=- islugs=- irel=- irow=- iby=- carried=- landers=- icanary=- iat=-
   prof item collect_item
   local sjob=- chain="$(chain_hold "$qrow" "$islugs" "$irel")"; { [ "$status" = shell ] || [ -n "$dlive" ]; } && sjob="$ojob"
   # gd is the clone repo-wide reads go through: the cwd here, this machine's clone of a worker's repo
@@ -515,7 +515,8 @@ nightly_item_owners() {
 # A repo's PR-only workflow that fails to start on every PR (pr_stuck, health.rs) is a second NIGHTLY row, id prstuck-<repo slug>,
 # due at once and ownerless: it is no base red, so no session's row reads it as main_red (ar-9632).
 # One NIGHTLY row per red repo seen this pass. Its ledger id is main-<repo slug>, so the shepherd
-# escalates a nightly red once per fact; owners are the live sessions whose merge is a suspect, nudged
+# escalates a nightly red once per fact, and a red that shrinks as some of its workflows go green is
+# the fact already paged (sessions::ledger narrowed_red, ar-10615); owners are the live sessions whose merge is a suspect, nudged
 # on their own STALLED rows, and the sessions running a nightly item for that repo (nightly_item_owners).
 # Its nudged and escalated cells read that ledger, as every row's do. A red a later run may already have
 # cleared waits for that run until main_health's settle epoch, its wait_until (ar-7198).

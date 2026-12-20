@@ -47,7 +47,7 @@ impl App {
         if t == Tab::Flow {
             self.read_queue();
             self.read_folds();
-            self.read_pipeline();
+            self.read_rail();
         }
         if t == Tab::Projects {
             self.read_projects();

@@ -1290,3 +1290,94 @@ gm_row() { notes --profile personal ptask game --owner agent list | awk -F'\t' -
   assert_output --partial 'is not held: its words name a row already started'
   [[ "$(gm_row 'pass 9:')" != *'#at/'* ]] || fail "pass 9's row took the gate: $(gm_row 'pass 9:')"
 }
+
+# The held-Tasks invariant end to end (plan ar-10439 P4): a held writer's row waits in ## Waiting, off the board's
+# rows, and a held row written onto Tasks by hand fails `agent-queue held-tasks`. Only this sandbox's rows are read.
+
+# gm_add <title> -- an agent row with its brief, filed by the real notes (ids run gm-1, gm-2, ...).
+gm_add() {
+  notes --profile personal ptask game --owner agent add --detail "goal: $1 works" --detail 'check: its test passes' -- "$1 #size/s" >/dev/null
+}
+
+# gm_ids <section> -- the ids `notes board --json --waiting` lists in rows or waiting, one line.
+gm_ids() { notes board --json --waiting | jq -r --arg s "$1" '[.[$s][]?.id] | join(" ")'; }
+
+@test "end to end: a return re-gates the row after it into Waiting, off the board's rows, and it comes back once only when its gate clears" {
+  real_notes_game
+  gm_add 'fix(menu): the back button'
+  gm_add 'feat(menu): the settings page'
+  # Queued as dispatch's pull, which files no story row of its own: each item works the row set on it.
+  AGENT_CALLER_FAKE='{"kind":"dispatch"}' "$AQ" add --project game --from shepherd --slug ra "a" >/dev/null 2>&1
+  AGENT_CALLER_FAKE='{"kind":"dispatch"}' legacy rb "after: ra" --project game --from shepherd "b" 2>/dev/null
+  "$AQ" set ra row=game:gm-1 >/dev/null
+  "$AQ" set rb row=game:gm-2 >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" return ra --why "out of focus"
+  assert_success
+  # The held writer's row is in Waiting with its gate and brief, and no board view lists it.
+  assert_equal "$(gm_ids rows)" gm-1
+  assert_equal "$(gm_ids waiting)" gm-2
+  awk '/^## Waiting/ { w = 1 } /^## Tasks/ { w = 0 } w' "$dir/README.md" | grep -q 'settings page .*#after/gm-1' || fail "gm-2 is not waiting on gm-1: $(cat "$dir/README.md")"
+  grep -qxF '  goal: feat(menu): the settings page works' "$dir/README.md" || fail "the brief was lost: $(cat "$dir/README.md")"
+  run notes --profile personal ptask game --owner agent list
+  refute_output --partial 'settings page'
+  run "$AQ" held-tasks
+  assert_success
+  assert_output --partial 'held-tasks: no Tasks row waits on an after, at or ask gate'
+
+  # Its gate still holds (gm-1 is open), so a release pass moves nothing.
+  run "$AQ" release-waiting
+  assert_success
+  assert_equal "$(gm_ids waiting)" gm-2
+
+  # gm-1 closes: the next pass releases gm-2 whole onto Tasks, and a second pass moves it no further.
+  notes --profile personal ptask game --owner agent "done" gm-1 --proof pr:o/r#42 >/dev/null
+  run "$AQ" release-waiting
+  assert_success
+  assert_output 'released game gm-2: its gates cleared'
+  assert_equal "$(gm_ids waiting)" ''
+  [[ " $(gm_ids rows) " == *" gm-2 "* ]] || fail "gm-2 is not on Tasks: $(cat "$dir/README.md")"
+  run "$AQ" release-waiting
+  assert_success
+  assert_output ''
+  [ "$(grep -c 'id:gm-2 ' "$dir/README.md")" = 1 ] || fail "gm-2 was written twice: $(cat "$dir/README.md")"
+  grep -qxF '  goal: feat(menu): the settings page works' "$dir/README.md" || fail "the brief was lost: $(cat "$dir/README.md")"
+  run "$AQ" held-tasks
+  assert_success
+}
+
+@test "end to end: a held row written onto Tasks by hand fails held-tasks, naming its row and gate; cleared gates pass, an unread board is no pass" {
+  real_notes_game
+  gm_add 'fix(menu): the back button'
+  mkdir -p "$HOME/.agent/asks/game"
+  printf 'status: pending\n' >"$HOME/.agent/asks/game/Zz9.md"
+  # Past every writer: the rows go straight under ## Tasks, as a writer that skipped `ptask wait` would leave them.
+  awk '{ print } $0 == "## Tasks" {
+    print "- [ ] fix(menu): waits on a row #after/gm-1 <!-- id:gm-7 -->"
+    print "- [ ] fix(menu): waits on a time #at/2359 <!-- id:gm-8 -->"
+    print "- [ ] fix(menu): waits on an ask #ask/Zz9 <!-- id:gm-9 -->"
+  }' "$dir/README.md" >"$dir/README.new" && mv "$dir/README.new" "$dir/README.md"
+  # The board's own rows list them: the check reads the physical Tasks, not a view that hides them.
+  for id in gm-7 gm-8 gm-9; do [[ " $(gm_ids rows) " == *" $id "* ]] || fail "$id is not a board row: $(gm_ids rows)"; done
+  run "$AQ" held-tasks
+  assert_failure 1
+  assert_line --partial 'game gm-7: a Tasks row held by #after/gm-1'
+  assert_line --partial 'game gm-8: a Tasks row held by #at/2359 (pending)'
+  assert_line --partial 'game gm-9: a Tasks row held by #ask/Zz9 (pending)'
+  refute_line --partial 'game gm-1:'
+
+  # NEGATIVE CONTROL: the same rows with every gate clear pass.
+  notes --profile personal ptask game --owner agent "done" gm-1 --proof pr:o/r#42 >/dev/null
+  sed -i 's|#at/2359|#at/1100|' "$dir/README.md"
+  printf 'status: answered\n' >"$HOME/.agent/asks/game/Zz9.md"
+  run "$AQ" held-tasks
+  assert_success
+  assert_output --partial 'held-tasks: no Tasks row waits on an after, at or ask gate'
+
+  # A board that cannot be read is exit 2, never a clean board.
+  printf '#!/usr/bin/env bash\nexit 1\n' >"$SANDBOX/bin/notes.fail"
+  chmod +x "$SANDBOX/bin/notes.fail"
+  mv "$SANDBOX/bin/notes.fail" "$SANDBOX/bin/notes"
+  run "$AQ" held-tasks
+  assert_failure 2
+  assert_output --partial 'held-tasks: unreadable'
+}

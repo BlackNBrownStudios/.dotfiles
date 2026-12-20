@@ -51,6 +51,7 @@
 .local/src/fleet       .local/src/agent-queue/
 .local/src/fleet       .local/src/agent-land/
 .local/src/fleet       .local/src/fleet-bench/
+.local/src/fleet       .local/src/fleet-dispatch/
 .local/src/fleet       .local/src/fleet-sessions/
 .local/src/fleet       .local/lib/board-keys.sh
 .local/src/fleet       .local/lib/kept.jq

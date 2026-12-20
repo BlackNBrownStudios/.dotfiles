@@ -112,8 +112,8 @@ const COLD_WAIT: Duration = Duration::from_millis(250); // mechanism: a page ans
 const READ_EVERY: i64 = 300;
 
 /// Every card, in `cards::ORDER`: Needs you and Main red, then the grid, and when it was read.
-/// The widget takes all of it whole; the Overview and the site roots take it drawn
-/// (`Card::drawn`), each site's own (`cards::site`). Home reads only Work's (`get`).
+/// The widget takes all of it whole; the Overview takes it drawn (`Card::drawn`), each section
+/// its site's own (`cards::site`). Home reads only Work's (`get`).
 /// Each read is kept with its time (`last`), for a reader that answers in a bounded time, and a
 /// read within `READ_EVERY` of the last one answers that one. One runs at a time (`FLIGHT`), so
 /// the warm-up, the push and the widget behind one in flight take its answer instead of each
@@ -441,7 +441,7 @@ impl Sources {
     }
 
     /// The Flow card's rail, as the Flow tab builds it (`tasks::rail`): reading until the queue
-    /// and the stage counts are in.
+    /// and the stage counts are in; the inbox and Board counts are the kept board feed's.
     fn rail(
         &self,
         queue: Option<&Result<hub_core::queue::Queue, String>>,
@@ -449,9 +449,13 @@ impl Sources {
         now: i64,
     ) -> Option<hub_core::flow::Rail> {
         let (q, counts) = (queue?, self.counts.as_ref()?);
+        let feed = (self.feed.as_ref())
+            .and_then(|r| r.as_ref().ok())
+            .and_then(|f| f.as_ref().as_ref().ok());
         Some(hub_core::flow::Rail::build_counted(
             q.as_ref().ok(),
             Some(pipeline),
+            hub_core::flow::Board::of(feed),
             &hub_core::stage_switch::Stages::read(),
             now,
             counts.as_ref().ok(),
