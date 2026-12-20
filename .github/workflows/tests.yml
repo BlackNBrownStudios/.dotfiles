@@ -1278,8 +1278,8 @@ jobs:
     timeout-minutes: 20
     env:
       TEST_IMAGE_KIND: full  # the toolchain plus the phone harness's chromium
-      CARGO_INCREMENTAL: 0   # incremental state only helps a rebuild in place, and it bloats the cache
-      # RUST_JOBS (crates rust.sh gates at once) and CARGO_BUILD_JOBS come from the pod's booking (tests/cpus.sh) in tests/docker.sh, as for every cargo run here
+      # RUST_JOBS (crates rust.sh gates at once) and CARGO_BUILD_JOBS come from the pod's booking (tests/cpus.sh) in tests/docker.sh, as for every cargo run here,
+      # and the cargo profile settings (no debuginfo, no incremental) from tests/cargo-ci.env, which the cargo cache key hashes
       DOCKER_NETWORK: bridge # every step here fetches: crates, the Tilecast checker (tests/docker.sh)
     steps:
       - *group-alive
@@ -1344,8 +1344,8 @@ jobs:
         id: cargo
         uses: ./.github/actions/cargo-cache
         with:
-          key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh') }}-${{ hashFiles('.local/src/*/Cargo.lock') }}
-          restore-keys: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh') }}-
+          key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh', 'tests/cargo-ci.env') }}-${{ hashFiles('.local/src/*/Cargo.lock') }}
+          restore-keys: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh', 'tests/cargo-ci.env') }}-
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       # Clippy runs on every run, pull requests included: a lint that only main checked reached main
@@ -1416,7 +1416,6 @@ jobs:
     timeout-minutes: 10
     env:
       TEST_IMAGE_KIND: rust   # cargo, nothing else
-      CARGO_INCREMENTAL: 0
     steps:
       # A stalled checkout fails at this step in 2 minutes instead of holding the pod until the job's
       # 10-minute cap cancels it with no output (run 49605918967, job 152763339601, ar-10235). No retry:
@@ -1515,7 +1514,6 @@ jobs:
     timeout-minutes: 10
     env:
       TEST_IMAGE_KIND: rust   # cargo, nothing else
-      CARGO_INCREMENTAL: 0
     steps:
       # A stalled checkout fails here, as in queue-bin. measured: p99 17 s, max 32 s (queue-bin's note).
       - uses: actions/checkout@v4
