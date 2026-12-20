@@ -3,7 +3,8 @@
 //! agent-web all read sessions through this crate, so no view re-implements session discovery,
 //! transcript rules or the `list --json` contract and drifts.
 //! It also holds [`fmt`], how a number reads on any of those surfaces, [`forge`], the one
-//! Forgejo client (the fleet crate's `fleet-forge` is its CLI), [`heap`], the malloc arena cap
+//! Forgejo client (the fleet crate's `fleet-forge` is its CLI), [`merge_proof`], a repo's default
+//! branch read offline, [`heap`], the malloc arena cap
 //! the long-running views set before their first thread, and (feature `cli`) [`cli`], the
 //! logger and SIGPIPE reset the one-shot CLIs share. Its verbs a bash tool calls (the live
 //! sessions, a transcript, the state document's freshness) are the fleet crate's `agent-core` bin.
@@ -32,6 +33,7 @@ pub mod launch_ready;
 pub mod lines;
 pub mod live;
 pub mod machine_mode;
+pub mod merge_proof;
 pub mod names;
 pub mod parked;
 pub mod paths;
