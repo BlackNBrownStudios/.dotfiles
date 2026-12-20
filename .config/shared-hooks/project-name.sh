@@ -59,7 +59,7 @@ _pn_core() {
     return 0
   fi
   # the agent-core beside this lib (its checkout's .local/bin link to the release build), never PATH's,
-  # as settings.sh: a hook whose PATH lacks ~/.local/bin, a unit or a bats file still reads, and a worktree reads its own build
+  # so a hook whose PATH lacks ~/.local/bin, a unit or a bats file still reads, and a worktree reads its own build
   local core; core="$(readlink -f "${BASH_SOURCE[0]}")"; core="${core%/*/*/*}/.local/bin/agent-core"
   [ -x "$core" ] || {
     echo "project-name: $core is not built; build it: cargo build --release --manifest-path ${core%/*/*/*}/.local/src/fleet/Cargo.toml --bin agent-core" >&2

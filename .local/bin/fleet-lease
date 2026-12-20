@@ -55,8 +55,7 @@ STORE="$(store_root)"
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/store-remote.sh"
 # shellcheck source=../lib/prom-textfile.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/prom-textfile.sh"
-# shellcheck source=../lib/settings.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/settings.sh"   # AGENTCTL_CONF_DIR
+: "${AGENTCTL_CONF_DIR:=$HOME/.config/agentctl/agents}"   # the runner confs; the env names a test's
 # shellcheck source=../lib/unit-stop-reason.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/unit-stop-reason.sh"   # follow's stop reason
 ME="${FLEET_HOST:-$(uname -n | cut -d. -f1)}"
@@ -584,10 +583,14 @@ cmd_status() {
 cmd_pin() {
   local to="${1:-}" exp old h rc rec hosts
   [ $# = 1 ] && [[ "$to" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || die "usage: fleet-lease pin <host> [--lease L]"
-  if h=$(settings_agent_session); then
-    echo "fleet-lease: an agent session ($h) never moves the $NAME lease: the human runs fleet-lease pin $to (ask with capability: fleet-lease-pin)" >&2
-    exit 1
-  fi
+  # Exit 1 is the only "no agent session": a verb that fails otherwise (no agent-core on PATH) refuses too.
+  h=$(agent-core settings agent-session) && rc=0 || rc=$?
+  case $rc in
+    0) echo "fleet-lease: an agent session ($h) never moves the $NAME lease: the human runs fleet-lease pin $to (ask with capability: fleet-lease-pin)" >&2
+       exit 1 ;;
+    1) ;;
+    *) die "cannot tell whether this is an agent session (agent-core settings agent-session exit $rc), so the $NAME lease stays" ;;
+  esac
   # A pinned lease never moves on its own, so a typo or a machine that never renews would leave every
   # singleton down: refuse a host with no fleet-node record, or one that never holds the lease.
   rec="$(store_dir lease-ready)/$to" || die "cannot find the lease-ready records: $rec"

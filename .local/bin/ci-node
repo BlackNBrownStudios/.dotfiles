@@ -20,8 +20,6 @@
 set -euo pipefail
 
 BIN_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
-# shellcheck source=../lib/settings.sh
-. "$BIN_DIR/../lib/settings.sh"
 SETTINGS_BIN="${SETTINGS_BIN:-$BIN_DIR/settings}"
 FLEET_LEASE_BIN="${FLEET_LEASE_BIN:-$BIN_DIR/fleet-lease}"
 CI_NODE_CONTEXT="${CI_NODE_CONTEXT:-home-k3s}"
@@ -31,19 +29,19 @@ usage() { sed -n '/^#   ci-node/,/^#$/{/^#$/d; s/^# //; p;}' "${BASH_SOURCE[0]}"
 kube() { kubectl --context "$CI_NODE_CONTEXT" --request-timeout=15s "$@"; }
 
 # nodes -> each node that has a ci.<node>.ENABLED row, one per line
-nodes() { settings_keys ci | sed -n 's/^ci\.\(.*\)\.ENABLED$/\1/p'; }
+nodes() { agent-core settings keys ci | sed -n 's/^ci\.\(.*\)\.ENABLED$/\1/p'; }
 
 # key NODE -> its setting's key, dying when it has no row
 key() {
     local row="ci.$1.ENABLED"
-    settings_has "$row" || die "$row is not a setting in ${SETTINGS_REGISTRY}: a CI node needs its registry row (settings.md, CI per machine)"
+    agent-core settings has "$row" || die "$row is not a setting in ${SETTINGS_REGISTRY:-$HOME/.config/agentctl/settings.json}: a CI node needs its registry row (settings.md, CI per machine)"
     printf '%s' "$row"
 }
 
 # in_force KEY -> yes or no, dying with the reader's own words when the value cannot be read
 in_force() {
     local v
-    v=$(settings_get "$1" 2>&1) || true
+    v=$(agent-core settings get "$1" 2>&1) || true
     [[ "$v" == yes || "$v" == no ]] || die "${v:-$1 cannot be read}"
     printf '%s' "$v"
 }
@@ -99,7 +97,7 @@ cmd_list() {
             [[ "$off" -gt 0 ]] && taints="ci-off" || taints="-"
         fi
         v=$( (in_force "$k_") 2>/dev/null) || v=unreadable
-        printf '%-18s %-8s %-9s %s\n' "$n" "$v" "$(settings_source "$k_")" "$taints"
+        printf '%-18s %-8s %-9s %s\n' "$n" "$v" "$(agent-core settings source "$k_")" "$taints"
     done < <(nodes)
 }
 
@@ -146,12 +144,12 @@ cmd_apply() {
 set_to() {
     local n=$1 want=$2 k_ src sched; shift 2
     k_=$(key "$n")
-    src=$(settings_source "$k_")
+    src=$(agent-core settings source "$k_")
     if [[ "$want" == yes ]]; then
         case "$src" in
             override) "$SETTINGS_BIN" end "$k_" >/dev/null || die "could not end the $k_ override" ;;
             window*)
-                [[ "$(settings_get "$k_")" == yes ]] || die "$k_ is held at no by a window (settings lists it; settings end $k_ @<from>)"
+                [[ "$(agent-core settings get "$k_")" == yes ]] || die "$k_ is held at no by a window (settings lists it; settings end $k_ @<from>)"
                 # a yes window over a standing no ends and the node goes off again: say so, change nothing
                 # (settings --json exits 1 for an unrelated malformed row, so its status is not read)
                 sched=$("$SETTINGS_BIN" --json 2>/dev/null || true)

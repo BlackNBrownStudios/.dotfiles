@@ -1,19 +1,17 @@
-//! The read side of the settings layer in Rust, the twin of `.local/lib/settings.sh` for a Rust
-//! caller (the fleet crate's shepherd, agent-ask, claude-acct and the wake budget): a setting's
-//! metadata is a row of the registry (`SETTINGS_REGISTRY`), its default the conf line, json or yaml
-//! path, opts token or row `default` the registry names, and an override from `SETTINGS_OVERRIDES`
-//! (`key|value|from|until|by`, a set `until` a window) lays over it: a window in force now, else the
-//! standing override, else the default. The writer of the overrides file stays settings.sh's
-//! `settings_write` (its filter is a caller's shell function); the format, the messages and the order
-//! of reads are the ones settings.sh had, held by tests/fixtures/settings-answers.jsonl
-//! (`.local/src/docs/settings.md`).
+//! The settings layer in Rust, for every caller: bash runs it as `agent-core settings <verb>`, the
+//! fleet crate's shepherd, agent-ask, claude-acct and the wake budget call it in process. A
+//! setting's metadata is a row of the registry (`SETTINGS_REGISTRY`), its default the conf line,
+//! json or yaml path, opts token or row `default` the registry names, and an override from
+//! `SETTINGS_OVERRIDES` (`key|value|from|until|by`, a set `until` a window) lays over it: a window in
+//! force now, else the standing override, else the default. The writer of the overrides file is the
+//! `settings` CLI (its filter is jq); the format, the messages and the order of reads are held by
+//! tests/fixtures/settings-answers.jsonl (`.local/src/docs/settings.md`).
 //!
-//! An error comes back as the words settings.sh prints after its `${0##*/}: ` prefix; the caller
-//! adds its own name ([`say`]). The rest of settings.sh's readers, and its writers of the history
-//! and the hook report, are in `ops`: `agent-core settings <verb>` runs each, and each settings.sh
-//! function is a one-line wrapper over its verb.
+//! An error comes back as its words; the caller adds its own name ([`say`]). The rest of the
+//! readers, and the writers of the history and the hook report, are in `ops`.
 
 mod ops;
+mod ordered;
 pub use ops::{agent_session, hook_report, live_rows, log, path_of_file, stale, AGENT_ENV};
 
 use crate::{digits, truthy};
@@ -32,7 +30,7 @@ pub struct Paths {
 }
 
 impl Paths {
-    /// settings.sh's own resolution: `SETTINGS_REGISTRY` (else `~/.config/agentctl/settings.json`),
+    /// The layer's resolution: `SETTINGS_REGISTRY` (else `~/.config/agentctl/settings.json`),
     /// `SETTINGS_OVERRIDES` (else the settings store's `overrides`), `SETTINGS_REPO` (else `repo`,
     /// the checkout the caller runs from) and `SETTINGS_NOW`, a test's clock.
     pub fn from_env(repo: &Path) -> Paths {
@@ -51,19 +49,20 @@ impl Paths {
     }
 }
 
-/// The checkout `local` (`<checkout>/.local`) belongs to, settings.sh's `SETTINGS_REPO` default: the
-/// real path of its `lib/settings.sh` less three parts, so a stowed `lib/` that is a real dir of
-/// per-file links still names the checkout and not `$HOME`. Else `local`'s parent.
+/// The checkout `local` (`<checkout>/.local`, as `fleet::front::local` finds it) belongs to: the
+/// `SETTINGS_REPO` default a registry conf `path` is relative to. The real path of its `lib` less two
+/// parts, so a `local` whose `lib` links into a checkout (a test sandbox's copy of the binary) still
+/// names that checkout; else `local`'s parent.
 pub fn checkout(local: &Path) -> PathBuf {
     local
-        .join("lib/settings.sh")
+        .join("lib")
         .canonicalize()
         .ok()
-        .and_then(|f| f.ancestors().nth(3).map(Path::to_path_buf))
+        .and_then(|l| l.ancestors().nth(2).map(Path::to_path_buf))
         .unwrap_or_else(|| local.parent().unwrap_or(local).to_path_buf())
 }
 
-/// Print each line of a settings error as settings.sh does, behind the caller's name.
+/// Print each line of a settings error behind the caller's name.
 pub fn say(tool: &str, e: &str) {
     for l in e.lines() {
         eprintln!("{tool}: {l}");
@@ -144,7 +143,7 @@ fn int_ok(v: &str) -> bool {
     digits(d) && (d == "0" || !d.starts_with('0'))
 }
 
-/// `,values,` holds `,v,`: settings.sh's membership test, kept as it reads.
+/// `,values,` holds `,v,`: the membership test the registry's `values` lists were written for.
 fn among(values: &str, v: &str) -> bool {
     format!(",{values},").contains(&format!(",{v},"))
 }
@@ -191,7 +190,7 @@ fn json_default(doc: &Value, name: &str) -> String {
         .unwrap_or_default()
 }
 
-/// A yaml conf as JSON, through python3 and its yaml module, as settings.sh reads it (no yaml crate
+/// A yaml conf as JSON, through python3 and its yaml module (no yaml crate
 /// is a dependency of this layer); None, with the one line naming the file and why on stderr.
 fn yaml_json(file: &Path) -> Option<Value> {
     const PY: &str = "import json, sys\ntry:\n    import yaml\n    with open(sys.argv[1]) as f:\n        json.dump(yaml.safe_load(f), sys.stdout)\nexcept Exception as e:\n    sys.exit(f\"settings: cannot read the yaml conf {sys.argv[1]}: {e}\")";
@@ -208,8 +207,7 @@ fn yaml_json(file: &Path) -> Option<Value> {
         .flatten()
 }
 
-/// The value of FILE's first `NAME=` line, the characters of `drop` taken out (settings.sh's sed and
-/// tr); None when it has no such line or cannot be read.
+/// The value of FILE's first `NAME=` line, the characters of `drop` taken out; None when it has no such line or cannot be read.
 fn conf_line(file: &Path, name: &str, drop: &[char]) -> Option<String> {
     let lead = format!("{name}=");
     std::fs::read_to_string(file).ok().and_then(|t| {
@@ -330,7 +328,7 @@ impl Settings {
     }
 
     /// No registry: every key unknown, for a reader that answers quietly when it cannot be read
-    /// (settings.sh's `settings_has` after a failed load).
+    /// (`has` after a failed load).
     pub fn empty(paths: Paths) -> Settings {
         Settings {
             paths,
@@ -679,7 +677,7 @@ impl Settings {
         Ok(v)
     }
 
-    /// `get`, with settings_require's second line when it could not read one.
+    /// `get`, with the `require` verb's second line when it could not read one.
     pub fn require(&self, key: &str) -> Result<String, String> {
         self.get(key)
             .map_err(|e| format!("{e}\nno readable value for {key}"))
@@ -769,21 +767,16 @@ mod tests {
     }
 
     #[test]
-    fn checkout_follows_settings_sh_through_a_lib_dir_of_links() {
-        let root = std::env::temp_dir().join(format!("settings-stow-{}", std::process::id()));
+    fn checkout_follows_a_lib_that_links_into_a_checkout() {
+        let root = std::env::temp_dir().join(format!("settings-lib-{}", std::process::id()));
         let _f = Fx { dir: root.clone() };
         let repo = root.join("dotfiles");
         std::fs::create_dir_all(repo.join(".local/lib")).unwrap();
-        std::fs::write(repo.join(".local/lib/settings.sh"), "").unwrap();
-        let home = root.join("home/.local/lib");
-        std::fs::create_dir_all(&home).unwrap();
-        std::os::unix::fs::symlink(
-            repo.join(".local/lib/settings.sh"),
-            home.join("settings.sh"),
-        )
-        .unwrap();
+        let sandbox = root.join("sandbox");
+        std::fs::create_dir_all(&sandbox).unwrap();
+        std::os::unix::fs::symlink(repo.join(".local/lib"), sandbox.join("lib")).unwrap();
         let want = repo.canonicalize().unwrap();
-        assert_eq!(checkout(&root.join("home/.local")), want);
+        assert_eq!(checkout(&sandbox), want);
         assert_eq!(checkout(&repo.join(".local")), want);
         assert_eq!(checkout(&root.join("none/.local")), root.join("none"));
     }

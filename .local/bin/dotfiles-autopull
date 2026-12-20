@@ -104,8 +104,7 @@ BUILD_DIR="${DOTFILES_AUTOPULL_BUILD_DIR:-$CACHE_DIR/build}"
 # The tree build_at syncs its sources into: the pass's, or the after round's own ($BUILD_DIR/after), so a
 # pass that syncs the next head never rewrites a source an after build is reading.
 BUILD_TREE=$BUILD_DIR
-# shellcheck source=../lib/settings.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/settings.sh"   # AGENTCTL_CONF_DIR
+: "${AGENTCTL_CONF_DIR:=$HOME/.config/agentctl/agents}"   # the runner confs; the env names a test's
 # shellcheck source=../lib/unit-stop-reason.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/unit-stop-reason.sh"   # restart_stale's reason
 # shellcheck source=../lib/build-scope.sh

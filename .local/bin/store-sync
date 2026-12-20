@@ -445,14 +445,14 @@ cmd_merge_derived() {
   return "$rc"
 }
 
-# cmd_merge_overrides <base> <ours> <theirs> <path>: the driver for the settings overrides (key|value|from|until|by, lib/settings.sh)
+# cmd_merge_overrides <base> <ours> <theirs> <path>: the driver for the settings overrides (key|value|from|until|by, bin/settings)
 # merged by row, never as text, leaving the result in <ours>. A row is a key's standing override (one a
 # key) or one of its windows (by its start). A row on one side only stays unless the base holds it as it
 # is (the other side ended it); a row both sides hold differently is the side that changed it from the
 # base, else the newer start, else this side's. A line that is no row is kept as it is unless one side
 # removed it (settings end drops a malformed row). Sorted by key, then start, so two hosts' merges match.
 # Why: two hosts each setting a key between syncs added one line each at the end, a text conflict.
-# The row test is settings_row_ok's shape (lib/settings.sh), less the type, which needs the registry.
+# The row test is `agent-core settings row-ok`'s shape, less the type, which needs the registry.
 cmd_merge_overrides() {
   [ $# -eq 4 ] || die "merge-overrides needs <base> <ours> <theirs> <path>"
   local out
@@ -1177,7 +1177,7 @@ rollback_head() {
 # This machine's own state in the store's tree: written here, read here, never shared. A shared copy
 # is rewritten by every wake, so two peers' commits of it conflict and stop the sync (the panes file,
 # ar-3327). They go in this clone's info/exclude, as the merge attributes go in info/attributes.
-# settings/overrides.*, bench/chain.*.lock and .tmp, holds/.*.?????? and unit-exits/.*.?????? are a writer's lock or the temp file it renames (lib/settings.sh, fleet bench/orphans.rs, agent-hold, fm_set and agent-web-exit).
+# settings/overrides.*, bench/chain.*.lock and .tmp, holds/.*.?????? and unit-exits/.*.?????? are a writer's lock or the temp file it renames (bin/settings, fleet bench/orphans.rs, agent-hold, fm_set and agent-web-exit).
 LOCAL_ONLY=(dispatch/.wake dispatch/.wake-read dispatch/.kick dispatch/.beside-open dispatch/.pass-wait dispatch/.beside dispatch/.reap dispatch/after-pending
   'settings/overrides.*' 'bench/chain.*.lock' 'bench/chain.*.tmp' 'holds/.*.??????' 'unit-exits/.*.??????')
 apply_local_excludes() {

@@ -50,11 +50,9 @@ HERE="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 . "$HERE/../lib/agent-proof.sh"
 # shellcheck source=/dev/null
 . "$HERE/../lib/md-render.sh"
-# shellcheck source=../lib/settings.sh
-. "$HERE/../lib/settings.sh"
 # The two caps are settings: the conf line is the default, a live override moves it (settings.md).
-INBOX_PLAN_MAX="$(settings_require runner.inbox-plan.INBOX_PLAN_MAX)" || exit 1
-INBOX_PLAN_REVIEW_MAX="$(settings_require runner.inbox-plan.INBOX_PLAN_REVIEW_MAX)" || exit 1
+INBOX_PLAN_MAX="$(agent-core settings require runner.inbox-plan.INBOX_PLAN_MAX)" || exit 1
+INBOX_PLAN_REVIEW_MAX="$(agent-core settings require runner.inbox-plan.INBOX_PLAN_REVIEW_MAX)" || exit 1
 # shellcheck source=/dev/null
 . "$HERE/../lib/inbox-epics.sh"
 # shellcheck source=../lib/board-keys.sh

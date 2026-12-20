@@ -1,17 +1,25 @@
-//! `agent-core settings [--as NAME] <verb> ARGS`: the settings layer ([`agent_core::settings`]), one
-//! verb for each function of `.local/lib/settings.sh`, which is a one-line wrapper over it (the verb
-//! is the function's name less `settings_`, `_` as `-`). Each prints the bytes and exits the code the
-//! bash body did, held by tests/fixtures/settings-answers.jsonl; an error line goes to stderr behind
-//! NAME (settings.sh passes its caller's `${0##*/}`), else `agent-core`. A missing argument is empty,
-//! as a bash function reads one. Verbs past the bash ones, for the `settings` CLI and settings.sh's
-//! own load: `shell` (the shell lines settings.sh evals once: the paths settings_paths sets, the
-//! conf env names a read must see, SETTINGS_AGENT_ENV), `lines [GROUP] [--why]` (every list line in one call), `meta KEY FIELD`,
-//! `conf-meta CONF FIELD` and `path-of FILE DOTPATH`.
+//! `agent-core settings [--as NAME] <verb> ARGS`: the settings layer ([`agent_core::settings`]) for
+//! bash, which calls it by name on PATH (`agent-core settings get KEY`). Each verb prints the bytes
+//! and exits the code held by tests/fixtures/settings-answers.jsonl; an error line goes to stderr
+//! behind NAME, else `agent-core`. A missing argument is empty, as a bash function reads one. Past the
+//! readers: `shell` (shell lines a caller evals: the paths, the conf env names a read must see,
+//! SETTINGS_AGENT_ENV), `lines [GROUP] [--why]` (every list line in one call), `meta KEY FIELD`,
+//! `conf-meta CONF FIELD` and `path-of FILE DOTPATH`, for the `settings` CLI.
 
 use super::usage;
 use agent_core::settings::{self, Paths, Settings};
 use std::io::{Read, Write};
 use std::path::Path;
+
+/// Days after which a standing override reads as stale; SETTINGS_STALE_DAYS (a test's) overrides it.
+const STALE_DAYS: f64 = 14.0; // mechanism: the store judging its own overrides, moved from settings.sh unchanged
+
+/// SETTINGS_STALE_DAYS when set, else STALE_DAYS; Err when it is set and not a number.
+fn stale_days() -> Result<f64, &'static str> {
+    std::env::var("SETTINGS_STALE_DAYS").map_or(Ok(STALE_DAYS), |v| {
+        v.parse().map_err(|_| "SETTINGS_STALE_DAYS is not a number")
+    })
+}
 
 /// What a verb answers: the bytes it prints, the error line it says on stderr, its exit.
 struct Answer {
@@ -71,7 +79,7 @@ impl Answer {
     }
 }
 
-/// Print an answer, a closed stdout pipe ignored (`settings_keys | head -1`); its exit.
+/// Print an answer, a closed stdout pipe ignored (`agent-core settings keys | head -1`); its exit.
 fn emit(a: Answer, tool: &str) -> i32 {
     let _ = std::io::stdout().lock().write_all(a.text.as_bytes());
     if let Some(e) = a.err {
@@ -124,8 +132,8 @@ pub fn run(args: &[String]) -> i32 {
         .map(|l| settings::checkout(&l))
         .unwrap_or_default();
     let paths = Paths::from_env(&repo);
-    // the registry read, or the line naming it: a verb that needs it says so and fails as its bash
-    // function did; the rest answer from an empty one as a failed load left settings.sh's tables
+    // the registry read, or the line naming it: a verb that needs it says so and fails; the rest
+    // answer from an empty registry
     let load = || Settings::load(paths.clone());
     let a = match verb.as_str() {
         "keys" | "has-row" | "covers" | "window-max-days" | "overrides" | "orphans"
@@ -144,7 +152,7 @@ fn loaded(s: Result<Settings, String>, verb: &str, rest: &[String]) -> Answer {
     let key = arg(rest, 0);
     match verb {
         "ready" => s.map_or_else(Answer::fail, |_| Answer::code(true)),
-        // get says its error and still exits 0, as settings_get did
+        // get says its error and still exits 0, as the bash reader did
         "get" => match s.and_then(|s| s.get(key)) {
             Ok(v) => Answer::text(v),
             Err(e) => Answer {
@@ -175,12 +183,13 @@ fn quiet(verb: &str, rest: &[String], paths: &Paths) -> Option<Answer> {
             let s = s();
             let envs: Vec<&str> = s.conf_envs().into_iter().filter(|e| env_name(e)).collect();
             Answer::text(format!(
-                "SETTINGS_OVERRIDES={}\nSETTINGS_HISTORY={}\nSETTINGS_HOOK_REPORT={}\n_SETTINGS_ENVS={}\nSETTINGS_AGENT_ENV={}\n",
+                "SETTINGS_OVERRIDES={}\nSETTINGS_HISTORY={}\nSETTINGS_HOOK_REPORT={}\n_SETTINGS_ENVS={}\nSETTINGS_AGENT_ENV={}\nSETTINGS_STALE_DAYS={}\n",
                 quoted(&paths.overrides.display().to_string()),
                 quoted(&paths.history().display().to_string()),
                 quoted(&paths.hook_report().display().to_string()),
                 quoted(&envs.join(" ")),
-                quoted(&settings::AGENT_ENV.join(" "))
+                quoted(&settings::AGENT_ENV.join(" ")),
+                stale_days().unwrap_or(STALE_DAYS)
             ))
         }
         "has" => Answer::code(s().has(a(0))),
@@ -232,15 +241,9 @@ fn plain(verb: &str, rest: &[String], paths: &Paths) -> Answer {
             let Ok(text) = std::fs::read_to_string(&paths.overrides) else {
                 return Answer::text("");
             };
-            // SETTINGS_STALE_DAYS has its one home in settings.sh, which exports it to this verb
-            match std::env::var("SETTINGS_STALE_DAYS")
-                .ok()
-                .and_then(|v| v.parse().ok())
-            {
-                Some(max) => Answer::text(settings::stale(&text, clock(a(0), paths), max)),
-                None => {
-                    Answer::fail("SETTINGS_STALE_DAYS is not set to a number (settings.sh sets it)")
-                }
+            match stale_days() {
+                Ok(max) => Answer::text(settings::stale(&text, clock(a(0), paths), max)),
+                Err(e) => Answer::fail(e),
             }
         }
         "conf-enabled" => Answer::text(
@@ -259,7 +262,7 @@ fn plain(verb: &str, rest: &[String], paths: &Paths) -> Answer {
     }
 }
 
-/// A verb that needs the registry read, as settings.sh's `_settings_ready` guarded it.
+/// A verb that needs the registry read.
 fn ready(s: &Settings, verb: &str, rest: &[String], paths: &Paths, tool: &str) -> Answer {
     let a = |i| arg(rest, i);
     match verb {
