@@ -345,6 +345,7 @@ fn pr_part(f: &Path) -> String {
 /// slug's newest item closed ok (and, when `text` is given, its task opens with the same line), or a
 /// promote's board row (`from` is `board:<board>:<key>`) has a newest item that closed ok; a row
 /// reopened on the notes log since that close (`reopened`) is new work.
+// gate: aq-finished-ok
 pub fn finished(
     dir: &Path,
     slug: &str,

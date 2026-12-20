@@ -744,6 +744,8 @@ fn session(a: &mut Args, s: &Setting) -> Result<(String, String), i32> {
 
 /// Whether the admission table lets this add pull from the board: pull_ok over the caller's
 /// signals (the steps add `land-step` themselves), false when it has none.
+/// Provisional (rules.jsonl, anchor "Only the board fills the queue"): hand sessions add straight in;
+/// the human, 2026-11-19, made their want start at add there (writers.rs start_at_add).
 pub(super) fn pulls(a: &Args, caller: &Caller, phase: &Phase) -> Result<bool, String> {
     let sig: Vec<&str> = [
         (a.running, "running"),
