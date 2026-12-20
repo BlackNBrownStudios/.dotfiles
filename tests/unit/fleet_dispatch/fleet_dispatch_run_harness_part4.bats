@@ -74,7 +74,7 @@ load 'fleet_dispatch_run_harness'
   agent-queue move fix-menu done --status ok >/dev/null   # route_ready's claude item would take the worker's one session
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   worker '2.0 16 1 50' true '[]' '[]'
-  agent-queue add --project game --slug mm-log --priority urgent "Grep the mac-mini accelerator log" >/dev/null
+  agent-queue add --project game --slug mm-log --priority urgent "Grep the Mac mini accelerator log" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   refute_output --partial 'started queue item mm-log on razer-laptop'
   [ -n "$(qitem queued mm-log)" ] || fail "the item that ssh-es to the mac-mini left the queue: $output"
