@@ -283,18 +283,18 @@ esac'
   class_doc 'P.Tests.FooTests.Bar("x")'
   # class_round <active-json>: the red checked fresh against that queue
   class_round() { : > "$FLEET_SHEPHERD_DIR/.shared"; : > "$HOME/aq.calls"; : > "$HOME/notes.calls"; STUB_ACTIVE="$1" run checked; }
-  # a queued item is retasked: its brief and its row get the evidence
+  # a queued item is edited: its brief and its row get the evidence
   class_round '{"project":"unity-core-playground","slug":"fix-foo","type":"fix","state":"queued","priority":"high","title":"fix(tests): FooTests tier gate fails on main","task":"the gate brief","row":"unity-core-playground:ucp-5"}'
   assert_line --partial 'nudge SHARED: P.Tests.FooTests.Bar("x") is owned by queue item fix-foo'
   run grep -c '^add ' "$HOME/aq.calls"
   assert_output 0
-  run grep -A2 '^retask fix-foo the gate brief' "$HOME/aq.calls"
+  run grep -A2 '^edit fix-foo the gate brief' "$HOME/aq.calls"
   assert_output --partial 'Also red on several branches at once'
   assert_output --partial 'P.Tests.FooTests.Bar("x") red on 3 branches in 2h: a, b, c'
   # a started item already has its brief: the evidence goes on its row
   class_round '{"project":"unity-core-playground","slug":"fix-foo","type":"fix","state":"running","priority":"high","title":"fix(tests): FooTests tier gate fails on main","task":"the gate brief","row":"unity-core-playground:ucp-5"}'
   assert_line --partial 'is owned by queue item fix-foo'
-  refute grep -q '^retask' "$HOME/aq.calls"
+  refute grep -q '^edit' "$HOME/aq.calls"
   run cat "$HOME/notes.calls"
   assert_output --partial '--owner agent edit ucp-5 --detail Also red on several branches at once'
   # an open fix row no live item works owns it as a row
@@ -313,7 +313,7 @@ esac'
   assert_line --partial 'is owned by board row ucp-71 on unity-core-playground'
   run grep -c '^add ' "$HOME/aq.calls"
   assert_output 1
-  refute grep -q '^retask' "$HOME/aq.calls"
+  refute grep -q '^edit' "$HOME/aq.calls"
 }
 
 @test "an item whose title names a tool, or of another project, owns no shared red by name or class, so one owner is filed (ar-7454)" {
@@ -330,7 +330,7 @@ esac'
   assert_line --partial 'nudge SHARED: P.Tests.FooTests.Bar("x") is owned by board row ucp-71 on unity-core-playground'
   run grep -c '^add ' "$HOME/aq.calls"
   assert_output 1
-  refute grep -q '^retask' "$HOME/aq.calls"
+  refute grep -q '^edit' "$HOME/aq.calls"
   refute grep -q ' edit ucp-5 ' "$HOME/notes.calls"
   # negative control: an item titled by the test's cause, in its project, owns it
   : > "$FLEET_SHEPHERD_DIR/.shared"

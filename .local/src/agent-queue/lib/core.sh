@@ -106,7 +106,7 @@ items_call() {
 # and a rewrite of a file gone meanwhile writes nothing (fm_set, header_del). Why: on
 # 2026-11-29 a rewrite of P0's queued file that ran while a start moved it renamed its copy back as
 # queued/, beside the running one, and every set and claim after went to that copy (plan
-# cheerful-stardust P12). fm_set (FM_GUARD), header_del, move_to and retask's rewrite call it; add writes a new file under the lock it takes.
+# cheerful-stardust P12). fm_set (FM_GUARD), header_del, move_to and edit's rewrite call it; add writes a new file under the lock it takes.
 item_write_ok() {
   [ "${AQ_HELD-}" = excl ] || die "$1 was to be written without the queue lock (${FUNCNAME[*]:1}): nothing was written"
 }

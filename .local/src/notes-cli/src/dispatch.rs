@@ -220,6 +220,8 @@ fn write_lock(prof: &Prof, sub: &Option<PtaskCmd>) -> Result<Option<crate::md::F
         | Some(
             PtaskCmd::List { .. }
             | PtaskCmd::Epics
+            | PtaskCmd::Show { .. }
+            | PtaskCmd::Dropped { .. }
             | PtaskCmd::Inbox {
                 sub: None | Some(PtaskInboxCmd::Show { .. } | PtaskInboxCmd::Dropped { .. }),
                 ..
@@ -328,6 +330,8 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
             project_tasks::redate(prof, log, name, &id, &on, dry_run)
         }
         PtaskCmd::Reopen { why, id } => project_tasks::reopen(prof, log, name, &id, &why, lane),
+        PtaskCmd::Show { id } => project_tasks::show(prof, name, &id),
+        PtaskCmd::Dropped { all, json } => project_tasks::dropped(prof, name, all, json),
         PtaskCmd::Unfile { why, query } => {
             project_tasks::unfile(prof, log, name, &pick(&query)?, &why, lane)
         }

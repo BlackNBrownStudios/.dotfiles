@@ -917,6 +917,23 @@ enum PtaskCmd {
         /// The row's id, as `ar-142`
         id: String,
     },
+    /// Print the row with this id and its detail lines, open or closed, from the sheet or its
+    /// archive (`notes board --json --id` gives the parsed fields). The id finds the row in either
+    /// lane, so `--owner` is not needed
+    Show {
+        /// The row's id, as `ar-142`
+        id: String,
+    },
+    /// List the rows closed undelivered (`drop`'s `dropped:` or `dup:`), newest first, as TSV
+    /// `id<TAB>why<TAB>text`: the sheet's, then the newest version note's (an agent row moves there as it closes), with --all every version's. `reopen` restores one
+    Dropped {
+        /// Every version note, newest release first, not only the newest
+        #[arg(long)]
+        all: bool,
+        /// One JSON array of `{id, why, text, details, path}` instead
+        #[arg(long)]
+        json: bool,
+    },
     /// The open row with this id out of `## Waiting` onto the top of `## Tasks`, its block whole,
     /// once fleet-dispatch reads every gate it carries clear. A row already on Tasks is a no-op;
     /// no such row exits 1
@@ -1002,7 +1019,7 @@ enum PtaskCmd {
         #[arg(long, value_name = "LINE", allow_hyphen_values = true)]
         detail: Vec<String>,
         /// The row's whole brief, replacing its detail lines (its child rows stay): how
-        /// `agent-queue retask` corrects a task, since the row is the task's record
+        /// `agent-queue edit` corrects a task, since the row is the task's record
         #[arg(long, value_name = "TEXT", allow_hyphen_values = true, conflicts_with_all = ["detail", "was", "text", "append"])]
         brief: Option<String>,
         /// With --brief: write it even when it leaves an open agent row with no brief (a `goal:`

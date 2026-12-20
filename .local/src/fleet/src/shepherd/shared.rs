@@ -349,7 +349,7 @@ impl Shared<'_> {
         }
     }
 
-    /// Append a red's evidence to the owner of its class. A queued item is retasked, so its
+    /// Append a red's evidence to the owner of its class. A queued item is edited (`agent-queue edit`), so its
     /// session is briefed with it and its row says it too; a started item or a board-only row gets
     /// it as a detail line on its row, the record. Logged either way.
     fn fold(&mut self, o: &str, c: &str, reason: &str) {
@@ -375,7 +375,7 @@ impl Shared<'_> {
             let item = it.is_some();
             let it = it.unwrap_or(Value::Null);
             if s(it.at("state")) == "queued" {
-                match retask(o, &it, &line) {
+                match edit(o, &it, &line) {
                     Ok(()) => return folded(""),
                     Err(e) => out = e,
                 }
@@ -526,10 +526,10 @@ impl Shared<'_> {
 }
 
 /// Retask a queued item with `line` after its task; its output when refused.
-fn retask(slug: &str, it: &Value, line: &str) -> Result<(), String> {
+fn edit(slug: &str, it: &Value, line: &str) -> Result<(), String> {
     let r = sys::run_both(cmd(&[
         "agent-queue",
-        "retask",
+        "edit",
         slug,
         &format!("{}\n\n{line}", s(it.at("task"))),
     ]));
