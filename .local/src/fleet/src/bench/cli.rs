@@ -343,12 +343,8 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         "finding-blind" => op_blind(c)?,
         "findings-open" => op_open(c)?,
         "loop-episodes" => op_loop(c)?,
-        _ if sample_op(c)? || eta::op(c)? || prom_op(c)? || bash_fns::op(c)? || band2::op(c)? => {}
-        // band4 before reds_ops, whose hold- prefix would take hold-keys.
-        _ if band4::op(c)?
-            || super::reds_ops::op(c)?
-            || report::op(c)?
-            || super::rules_ops::op(c)? => {}
+        _ if sample_op(c)? || eta::op(c)? || prom_op(c)? || bash_fns::op(c)? || band4::ops(c)? => {}
+        _ if super::reds_ops::op(c)? || report::op(c)? || super::rules_ops::op(c)? => {}
         op if op.starts_with("review-") => review_op(c)?,
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),

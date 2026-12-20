@@ -34,8 +34,14 @@ use crate::call::need;
 use crate::json::{self, Value};
 use std::io::Write;
 
+/// Band 2 then band 4, as one dispatch arm. It runs ahead of reds_ops,
+/// whose hold- prefix would otherwise take hold-keys.
+pub(super) fn ops(c: &Call) -> Result<bool, Fail> {
+    Ok(super::band2::op(c)? || op(c)?)
+}
+
 /// The ops; false for an op that is not one.
-pub(super) fn op(c: &Call) -> Result<bool, Fail> {
+fn op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
         "prom-snapshot" => {
             flags_only(c, &[])?;
