@@ -231,7 +231,7 @@ alert_named() {
   assert_success
   grep -qF '("TRIAGE_ROUTES", "$HOME/.config/agentctl/triage-routes")' "$PUB/.local/src/fleet/src/bench/routes.rs" || { echo "routes::SETTINGS (fleet-bench, fleet-dispatch and hub-core read it) no longer defaults TRIAGE_ROUTES to the file Red triage names"; return 1; }
   grep -qE '^ +--coverage\)' "$PUB/.local/src/fleet-triage/lib/triage.sh" || { echo "fleet-triage triage has no --coverage"; return 1; }
-  grep -qF 'echo "routes_unresolved=' "$PUB/.local/src/fleet-bench/lib/chain.sh" || { echo "fleet-bench no longer reports routes_unresolved"; return 1; }
+  grep -qF 'chain_routes() { triage_coverage --count; }' "$PUB/.local/src/fleet-bench/lib/chain.sh" && grep -qF '"routes_unresolved={}' "$PUB/.local/src/fleet/src/bench/cli.rs" || { echo "fleet-bench no longer reports routes_unresolved"; return 1; }
 }
 
 @test "Alert ownership: the SENTINEL.md list it defers to exists with its column, and its watch has a triage route" {

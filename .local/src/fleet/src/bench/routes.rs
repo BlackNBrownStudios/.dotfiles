@@ -709,10 +709,58 @@ impl Ctx {
         out
     }
 
-    /// triage_coverage's route half: each standing watch (no expiry) and runner (`<agents>/*.conf`)
+    /// triage_coverage: each runner whose SKILL names nothing (`skill_cmd`, words split, under
+    /// AGENTCTL_CONF_DIR=`agents`, stdout and stderr as one, `skill ` before each line), then each
+    /// key the route half names, then each owned route whose row is not open (owned_closed, off one
+    /// `notes board --json --id` read, none with no owned route). A skill check that exits past 1
+    /// did not run, so it is a line too: a missing agentctl cannot read as clean.
+    pub fn coverage(&mut self, agents: &str, skill_cmd: &str) -> String {
+        let mut out = String::new();
+        let mut words = skill_cmd.split_whitespace();
+        if let Some(prog) = words.next() {
+            let mut c = Command::new(prog);
+            c.args(words).env("AGENTCTL_CONF_DIR", agents);
+            let r = crate::shepherd::sys::run_both(c);
+            let text = match r.rc {
+                0 | 1 => r.out,
+                _ => format!("the SKILL check failed: {}", r.out),
+            };
+            if !text.is_empty() {
+                out.extend(text.split('\n').map(|l| format!("skill {l}\n")));
+            }
+        }
+        let (mut owned, mut ids) = (String::new(), vec!["board", "--json"]);
+        let routes = self.triage_coverage(agents);
+        for l in routes.lines() {
+            match l.split_once('\t') {
+                Some((_, id)) => {
+                    owned += &format!("{l}\n");
+                    ids.extend(["--id", id]);
+                }
+                None => out += &format!("{l}\n"),
+            }
+        }
+        if owned.is_empty() {
+            return out;
+        }
+        let feed = crate::output(
+            Command::new(&self.notes)
+                .args(&ids)
+                .stdin(Stdio::null())
+                .stderr(Stdio::null()),
+        )
+        .ok()
+        .filter(|o| o.status.success())
+        .map_or_else(String::new, |o| {
+            String::from_utf8_lossy(&o.stdout).into_owned()
+        });
+        out + &owned_closed(owned.trim_end_matches('\n'), &feed)
+    }
+
+    /// coverage's route half: each standing watch (no expiry) and runner (`<agents>/*.conf`)
     /// whose row no line resolves, and each watch no line names, one key a line; then each
-    /// `owned:<row>` route as `key TAB row`, for triage_owned_closed. Nothing with no watch or runner.
-    pub fn triage_coverage(&mut self, agents: &str) -> String {
+    /// `owned:<row>` route as `key TAB row`. Nothing with no watch or runner.
+    fn triage_coverage(&mut self, agents: &str) -> String {
         let expiry = Ere::new("^expiry: *[^n[:space:]]");
         let mut rows = String::new();
         for (path, n) in listed(&self.watches, ".yaml") {
@@ -839,7 +887,7 @@ pub fn watch_key(title: &str) -> String {
     }
 }
 
-/// triage_owned_closed: for each `key TAB row` pair, why its owned route's row is not open (closed,
+/// coverage's owned half: for each `key TAB row` pair, why its owned route's row is not open (closed,
 /// folded into another row, or on no board here), from a `notes board --json --id` feed; nothing
 /// for an open row. A feed that cannot be read names every pair unchecked.
 pub fn owned_closed(pairs: &str, feed: &str) -> String {
@@ -1462,8 +1510,24 @@ mod tests {
             c.triage_lookup(&["watch other".into(), "x".into()]),
             "watch other\tagent\t-\t-\nx\t-\t-\t\n"
         );
+        assert_eq!(
+            ctx(&s).coverage(&agents, "echo alpha SKILL=x"),
+            "skill alpha SKILL=x\nwatch other\nrunner alpha\nwatch standing owned:ar-1 unchecked: notes board --json --id cannot be read\n",
+            "the SKILL lines, the unrouted keys, then the owned rows off a feed its notes cannot read"
+        );
         let e = Scratch::new("routes-cov-empty");
         assert_eq!(ctx(&e).triage_coverage("/no/such/dir"), "");
+        assert_eq!(
+            ctx(&e).coverage("/no/such/dir", "false"),
+            "",
+            "exit 1 with nothing said is clean"
+        );
+        assert_eq!(ctx(&e).coverage("/no/such/dir", ""), "");
+        assert_eq!(
+            ctx(&e).coverage("/no/such/dir", "/no/such/cmd"),
+            "skill the SKILL check failed: \n",
+            "a check that cannot run is not a clean one"
+        );
     }
 
     #[test]

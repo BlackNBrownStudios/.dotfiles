@@ -4,7 +4,8 @@
 //!
 //! - `prom-snapshot`: prom_rows' tab rows on stdin as `{metric: {label: value}}`, pretty.
 //! - `hold-keys`, `chain-queue`, `chain-pipeline`, `harvest-view`: a text line or lines of each
-//!   value on stdin (a hold record, a wants answer, a pipeline answer, a harvest task).
+//!   value on stdin (a hold record, a wants answer, a pipeline answer, a harvest task);
+//!   `chain-queue` prints `wants_unstamped=?` for none, a wants read that failed.
 //! - `ownerless [--check]`: the items_owned items on stdin, chain_notes' note or pipeline's check.
 //! - `chain-held --chain FILE --bars FILE --trust WORDS`: the lead-trust KPIs the chain JSON
 //!   leaves under their bars, joined by ", ".
@@ -49,7 +50,19 @@ fn op(c: &Call) -> Result<bool, Fail> {
             print(&(snap.to_pretty() + "\n"))?;
         }
         "hold-keys" => each_text(c, &[], |v| Ok(chain_view::hold_key(v)? + "\n"))?,
-        "chain-queue" => each_text(c, &[], |v| Ok(chain_view::queue_kv(v) + "\n"))?,
+        "chain-queue" => {
+            flags_only(c, &[])?;
+            let wants = stdin_values()?;
+            if wants.is_empty() {
+                print("wants_unstamped=?\n")?;
+            }
+            print(
+                &wants
+                    .iter()
+                    .map(|v| chain_view::queue_kv(v) + "\n")
+                    .collect::<String>(),
+            )?;
+        }
         "chain-pipeline" => each_text(c, &[], |v| Ok(chain_view::pipeline_kv(v)))?,
         "harvest-view" => each_text(c, &[], |v| Ok(harvest::dry(v)? + "\n"))?,
         "ownerless" => ownerless(c)?,

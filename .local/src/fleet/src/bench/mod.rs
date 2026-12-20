@@ -33,6 +33,7 @@ pub mod notes;
 pub mod orphans;
 pub mod outcomes;
 pub mod pipeline;
+pub mod prio;
 pub mod prom;
 pub mod prs;
 pub mod prs_view;
