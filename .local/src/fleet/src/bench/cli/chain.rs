@@ -258,9 +258,12 @@ fn counted(lines: &str) -> bool {
 fn unless_behind(lines: &str) -> String {
     lines
         .lines()
-        .map(|l| match l.starts_with(ORPHAN_KEY) {
-            true => format!("{ORPHAN_KEY}?\n"),
-            false => format!("{l}\n"),
+        .map(|l| {
+            if l.starts_with(ORPHAN_KEY) {
+                format!("{ORPHAN_KEY}?\n")
+            } else {
+                format!("{l}\n")
+            }
         })
         .collect()
 }
