@@ -570,6 +570,8 @@ promote_check() {
             die "$file is not in a git checkout, so there is no PR to cut: change its default there by hand, then settings end $key"
         rel=${f#"$top"/}
         tmp=$(mktemp) || die "no scratch file"
+        # owns tmp through a kill; on a return the local is gone and both paths have removed it, so :- keeps set -u quiet
+        trap 'rm -f "${tmp:-}"' EXIT
         cp "$f" "$tmp"
         r=$(promote_edit "$tmp" "$op" "$arg" "$key" "$val") || { rm -f "$tmp"; die "cannot promote $key in $rel: $r"; }
         rm -f "$tmp"
