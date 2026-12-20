@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # fleet-bench, epic idle (lib/epic-idle.sh): last_moved, idle_h, head and blocked_by on `epics`, and the epic_idle_h chain KPI over them.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
-# shard-seconds: 9 (estimated at 0.9 s a test plus the chain counts)
+# shard-seconds: 10 (estimated at 0.9 s a test plus the chain counts)
 
 load 'common'
 bats_require_minimum_version 1.5.0
@@ -110,6 +110,33 @@ idle_of() { jq -c '[.projects[].epics[] | {key: .id, value: [.idle_h, .idle_coun
   run "$SUBJECT" epics --json
   run jq -c '.projects[0].epics[0].blocked_by' <<<"$output"
   assert_output '["no owner"]'
+}
+
+@test "epics: blocked_by follows an after/ gate into another project's row, and names a review item's merge ask and validate item (ar-10887)" {
+  idle_fixture
+  # mkt-57 read "no owner" behind #after/db-722, a dodginballs row; here gm-3 waits after ot-5, a row of project other
+  : > "$SANDBOX/all-items.jsonl"
+  board_rows '["of/gm-1", "after/ot-5"]'
+  jq -c '.rows += [{project: "other", id: "ot-5", owner: "agent", state: "open", type: "feat", tags_cased: ["ask/oAsk01/2"], since: "2020-01-01"}]' "$SANDBOX/board.json" > "$SANDBOX/b" && mv "$SANDBOX/b" "$SANDBOX/board.json"
+  ask_line oAsk01 pending > "$ASKSALL"
+  run "$SUBJECT" epics --json
+  run jq -c '.projects[0].epics[0].blocked_by' <<<"$output"
+  assert_output '["after ot-5","ask oAsk01"]'
+  # hc-2265 and ar-9908 read "review": the first waited on merge ask tqafjg, the second on its queued validate item
+  board_rows '["of/gm-1"]'
+  jq -cn '{slug: "q1", project: "game", mode: "oneshot", state: "review", row: "game:gm-3", pr: "o/r#7",
+           merge_ask: "mAsk01 4bc4e3c", validate: "v1"},
+          {slug: "v1", project: "game", mode: "oneshot", state: "queued", after: "q1", review_pr: "o/r#7"}' > "$SANDBOX/all-items.jsonl"
+  ask_line mAsk01 pending > "$ASKSALL"
+  run "$SUBJECT" epics --json
+  run jq -c '.projects[0].epics[0].blocked_by' <<<"$output"
+  assert_output '["review q1 (o/r#7)","ask mAsk01","queued v1, #1 of 1"]'
+  # once the merge is approved and the validate item runs, review names only the running check
+  ask_line mAsk01 answered "$(iso 60)" > "$ASKSALL"
+  jq -c 'if .slug == "v1" then .state = "running" else . end' "$SANDBOX/all-items.jsonl" > "$SANDBOX/i" && mv "$SANDBOX/i" "$SANDBOX/all-items.jsonl"
+  run "$SUBJECT" epics --json
+  run jq -c '.projects[0].epics[0].blocked_by' <<<"$output"
+  assert_output '["review q1 (o/r#7)","running v1"]'
 }
 
 @test "chain: epic_idle_h trips past its bound with a RED line naming the epic, its head and blocked_by, and clears once the answer lands (negative control)" {

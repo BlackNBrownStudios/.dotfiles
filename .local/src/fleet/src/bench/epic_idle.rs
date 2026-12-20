@@ -13,10 +13,11 @@
 //!   any of its rows, and its head waits on no time still ahead: the epics epic_idle_h grades. A
 //!   human row waits on the human by design; a time gate is a set wait.
 //! - `head`: the open agent row filed first (oldest since, then lowest number).
-//! - `blocked_by`: the steps from head to its cause: `after <row or item>` hops, then an open ask,
-//!   a hold, an item in review, the queue's own hold, a queue position, a gate tag, a row the human
-//!   owns (`owner human`) or `no owner`; five hops at most. An after/ or ask/ tag whose row closed
-//!   or whose ask was answered holds nothing.
+//! - `blocked_by`: the steps from head to its cause: `after <row or item>` hops (an after/ row of
+//!   another project too, found by its id), then an open ask, a hold, an item in review (with the
+//!   merge ask or the second agent's validate item it waits on), the queue's own hold, a queue
+//!   position, a gate tag, a row the human owns (`owner human`) or `no owner`; five hops at most.
+//!   An after/ or ask/ tag whose row closed or whose ask was answered holds nothing.
 //!
 //! and the object gains `idle_sources {items, feed, asks, moves, read}`.
 
@@ -117,7 +118,8 @@ fn rank(i: &Value) -> u8 {
     }
 }
 
-/// The asks an item waits on: its `ask` field and each `ask:<id>` or `ask:<id>=...` tag.
+/// The asks an item waits on: its `ask` field, its `merge_ask` (`<id> <head sha>`, the approval
+/// agent-land waits on) and each `ask:<id>` or `ask:<id>=...` tag.
 fn item_asks(i: &Value) -> Vec<String> {
     let tags = field(i, "tags")
         .split(' ')
@@ -125,6 +127,13 @@ fn item_asks(i: &Value) -> Vec<String> {
     let mut v: Vec<String> = tags
         .map(|t| t.split('=').next().unwrap_or("").into())
         .collect();
+    if let Some(m) = field(i, "merge_ask")
+        .split(' ')
+        .next()
+        .filter(|m| !m.is_empty())
+    {
+        v.insert(0, m.into());
+    }
     if i.at("ask").truthy() {
         v.insert(0, i.at("ask").text());
     }
@@ -174,8 +183,9 @@ fn at_ep(step: &str) -> Option<i64> {
 struct Ctx<'a> {
     t: i64,
     asks: &'a HashMap<String, Ask>,
-    /// the board feed's rows by `<project>:<id>`
+    /// the board feed's rows by `<project>:<id>`, and that key by the bare id
     rows: HashMap<String, &'a Value>,
+    ids: HashMap<String, String>,
     /// the items not done, by slug, and the queued ones in queue order
     active: HashMap<&'a str, &'a Value>,
     queued: Vec<&'a str>,
@@ -191,16 +201,16 @@ impl<'a> Ctx<'a> {
             t,
             asks,
             rows: HashMap::new(),
+            ids: HashMap::new(),
             active: HashMap::new(),
             queued: Vec::new(),
             all: HashMap::new(),
             on_row: HashMap::new(),
         };
         for r in rows {
-            c.rows.insert(
-                format!("{}:{}", r.at("project").text(), r.at("id").text()),
-                r,
-            );
+            let k = format!("{}:{}", r.at("project").text(), r.at("id").text());
+            c.ids.insert(r.at("id").text(), k.clone());
+            c.rows.insert(k, r);
         }
         for i in items {
             c.all.insert(field(i, "slug"), i);
@@ -229,6 +239,17 @@ impl<'a> Ctx<'a> {
             .filter_map(Value::as_str)
             .filter(|t| GATES.iter().any(|g| t.starts_with(g)))
             .collect()
+    }
+
+    /// The key of an after/ gate's row: in project `p`, else the row of another project with that
+    /// id (a marketing row after a dodginballs release, mkt-57 after db-722).
+    fn after_key(&self, p: &str, id: &str) -> Option<String> {
+        let k = format!("{p}:{id}");
+        if self.rows.contains_key(&k) {
+            Some(k)
+        } else {
+            self.ids.get(id).cloned()
+        }
     }
 
     /// `ask <id>`, with `, parked to MM-DD HH:MM` while it is parked, for a pending or stale ask.
@@ -272,7 +293,7 @@ impl<'a> Ctx<'a> {
         let after = g
             .iter()
             .filter_map(|t| t.strip_prefix("after/"))
-            .find(|x| self.rows.contains_key(&format!("{p}:{x}")));
+            .find_map(|x| Some((x, self.after_key(p, x)?)));
         let (st, slug, hold) = i.map_or(("", "", ""), |i| {
             (field(i, "state"), field(i, "slug"), field(i, "hold"))
         });
@@ -297,7 +318,18 @@ impl<'a> Ctx<'a> {
                 .map(|i| i.at("pr"))
                 .filter(|v| v.truthy())
                 .map_or(String::new(), |v| format!(" ({})", v.text()));
-            [vec![format!("review {slug}{pr}")], wait].concat()
+            let check = i
+                .and_then(|i| self.active.get(field(i, "validate")).copied())
+                .map(|v| match field(v, "state") {
+                    "running" => format!("running {}", field(v, "slug")),
+                    _ => self.rest(None, Some(v), &[]),
+                });
+            [
+                vec![format!("review {slug}{pr}")],
+                wait,
+                check.into_iter().collect(),
+            ]
+            .concat()
         } else if !wait.is_empty() {
             wait
         } else if let Some(q) = qafter {
@@ -305,8 +337,8 @@ impl<'a> Ctx<'a> {
                 format!("after {q}"),
                 self.active.get(q).map_or("", |x| field(x, "row")),
             )
-        } else if let Some(a) = after {
-            hop(format!("after {a}"), &format!("{p}:{a}"))
+        } else if let Some((a, next)) = after {
+            hop(format!("after {a}"), &next)
         } else {
             vec![self.rest(r, i, &g)]
         }
