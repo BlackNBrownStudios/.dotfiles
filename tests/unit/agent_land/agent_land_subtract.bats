@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # agent-land: the subtract gate (subtract_gate, the store's body-removed op): a PR body's one Removed: line names
 # in backticks what the diff deletes, or says why nothing could go. gh, git and notes are stubbed (common.bash);
-# hunks.head is what `git diff -U0 <merge-base> HEAD -- .` prints.
+# hunks.head is what `git diff -U0 <merge-base> HEAD -- :/` prints.
 
 load 'common'
 
@@ -17,7 +17,7 @@ load 'common'
 
 @test "subtract: a name on a deleted line or a deleted file lands, and the line says what went" {
   printf 'The change.\n\n- Removed: `old_fn` and `lib/old.sh` (row `ar-12`)\n' >"$NOTES_FIXTURE/body"
-  printf 'diff --git a/lib/old.sh b/lib/old.sh\ndeleted file mode 100644\n--- a/lib/old.sh\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\ndiff --git a/a.sh b/a.sh\n--- a/a.sh\n+++ b/a.sh\n@@ -3 +3 @@\n-old_fn() { :; }\n+new_fn() { :; }\n' >"$NOTES_FIXTURE/hunks.head"
+  printf 'diff --git a/lib/old.sh b/lib/old.sh\ndeleted file mode 100644\nBinary files a/lib/old.sh and /dev/null differ\ndiff --git a/a.sh b/a.sh\n--- a/a.sh\n+++ b/a.sh\n@@ -3 +3 @@\n-old_fn() { :; }\n+new_fn() { :; }\n' >"$NOTES_FIXTURE/hunks.head"
   run "$LAND" 42 --item ship
   assert_success
   assert_output --partial 'subtract: old_fn, lib/old.sh gone'
@@ -26,7 +26,7 @@ load 'common'
 
 @test "subtract: a name the diff only adds or never touches is refused, naming it" {
   printf 'The change.\n\nRemoved: `old_fn`, `kept_fn`\n' >"$NOTES_FIXTURE/body"
-  printf -- '--- a/a.sh\n+++ b/a.sh\n@@ -3 +3 @@\n-old_fn() { :; }\n+kept_fn() { :; }\n' >"$NOTES_FIXTURE/hunks.head"
+  printf 'diff --git a/a.sh b/a.sh\n--- a/a.sh\n+++ b/a.sh\n@@ -3 +3 @@\n-old_fn() { :; }\n+kept_fn() { :; }\n' >"$NOTES_FIXTURE/hunks.head"
   run "$LAND" 42 --item ship
   assert_failure 1
   assert_output --partial 'subtract failed: "Removed:" names kept_fn but this change deletes no line or file of it'

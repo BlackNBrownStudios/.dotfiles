@@ -129,17 +129,23 @@ pub fn claim(body: &str) -> Result<Claim, String> {
     Ok(Claim::Names(names))
 }
 
-/// The names of NAMES that `git diff -U0` output DIFF neither deletes a line of nor deletes a file by.
+/// The names of NAMES that `git diff -U0 --no-renames` output DIFF neither deletes a line of nor
+/// deletes a file by. A file is gone by its `diff --git a/<p>` header and `deleted file mode` line, which
+/// a binary or empty file has too (it prints no `---`/`+++` pair); with no renames, a moved file's old path
+/// is a deletion. A `-` line counts only inside a hunk, so a deleted `-- x` line is not taken for a header.
 pub fn not_gone<'a>(names: &'a [String], diff: &str) -> Vec<&'a str> {
     let mut deleted_lines = String::new();
     let mut deleted_files = Vec::new();
-    let mut old = "";
+    let (mut old, mut in_hunk) = ("", false);
     for l in diff.lines() {
-        if let Some(p) = l.strip_prefix("--- a/") {
-            old = p;
-        } else if l == "+++ /dev/null" {
+        if let Some(h) = l.strip_prefix("diff --git a/") {
+            old = h.rsplit_once(" b/").map_or(h, |(a, _)| a);
+            in_hunk = false;
+        } else if !in_hunk && l.starts_with("deleted file mode ") {
             deleted_files.push(old);
-        } else if l.starts_with('-') && !l.starts_with("--- ") {
+        } else if l.starts_with("@@ ") {
+            in_hunk = true;
+        } else if in_hunk && l.starts_with('-') {
             deleted_lines.push_str(l);
             deleted_lines.push('\n');
         }
@@ -183,10 +189,14 @@ fn removed(body: &str, base_ref: &str) -> Result<String, String> {
         "-U0",
         "--no-color",
         "--no-ext-diff",
+        "--no-renames",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
         mb.trim(),
         "HEAD",
         "--",
-        ".",
+        // The whole tree whatever the cwd: `.` would cut the diff to the subdirectory agent-land runs in.
+        ":/",
     ])?;
     let miss = not_gone(&names, &diff);
     if miss.is_empty() {
@@ -289,6 +299,11 @@ mod tests {
                     diff --git a/a.sh b/a.sh\n--- a/a.sh\n+++ b/a.sh\n@@ -3 +3 @@\n-old_fn() { :; }\n+new_fn() { :; }\n";
         let n = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert!(not_gone(&n(&["old_fn", "lib/old.sh", "old.sh", "lib"]), diff).is_empty());
+        // A binary or empty file deleted prints only its header; a deleted `-- x` line is a deletion.
+        let bin = "diff --git a/img/old.png b/img/old.png\ndeleted file mode 100644\nindex 1..0\nBinary files a/img/old.png and /dev/null differ\n\
+                   diff --git a/q.sql b/q.sql\n--- a/q.sql\n+++ b/q.sql\n@@ -2 +1,0 @@\n-- old_view\n";
+        assert!(not_gone(&n(&["img/old.png", "old.png", "old_view"]), bin).is_empty());
+        assert_eq!(not_gone(&n(&["q.sql"]), bin), vec!["q.sql"]);
         assert_eq!(
             not_gone(&n(&["new_fn", "a.sh", "kept"]), diff),
             vec!["new_fn", "a.sh", "kept"]
