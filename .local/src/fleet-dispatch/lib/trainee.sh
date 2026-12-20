@@ -505,8 +505,7 @@ trainee_floor_record() {
 # is (trainee_floor_log): a silent starved floor goes unseen. Rc FLOOR_SHUT when nothing started.
 # Off with lanes.yaml trainee `candidates: []`.
 trainee_floor_start() {
-  local before=${STARTED:-0} why h hs=() shut=() dry=() queued board='' bread=0 bfail=0 it c key rc
-  local cwhy='' cwait="this machine's pace" slots="the trainee slots still fill"
+  local before=${STARTED:-0} why h hs=() shut=() dry=() queued board='' bread=0 bfail=0 it c key rc cwhy='' cwait="this machine's pace" slots="the trainee slots still fill"
   trainee_load
   mapfile -t hs < <(trainee_harnesses)
   trainee_floor_why; why=$FLOOR_WHY
