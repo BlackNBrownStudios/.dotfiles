@@ -193,3 +193,82 @@ load 'fleet_dispatch_reap_pr'
   assert_failure
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, (.tags | split(" ") | first)] | join("|")')" "queued|cleanup"
 }
+
+
+# ar-10621: human_merges_pr's case table, with each ask reading as its row's answer column says.
+@test "human_merges_pr: every row of tests/fixtures/human-merges-pr.tsv" {
+  local n=0 bad='' tags owner_ owner color stamp ANS head want case it got
+  ask_read() {
+    case "$1" in
+      decision) [[ "$ANS" != approve && "$ANS" != hold ]] || echo "q? -> $ANS" ;;
+      answer-names) [ "$ANS" = none ] || { [ "$ANS" = judge ] && echo approve || echo "$ANS"; } ;;
+    esac
+  }
+  while IFS=$'\t' read -r tags owner_ owner color stamp ANS head want case; do
+    [ "$tags" != - ] || tags=''
+    [ "$stamp" != - ] || stamp=''
+    [ "$color" != - ] || color=''
+    it=$(jq -nc --arg t "$tags" --arg o "$owner_" --arg m "$stamp" '{tags: $t, pr_owner: $o, merge_ask: $m}')
+    if human_merges_pr "$it" "$owner" "$color" "$head"; then got=yes; else got=no; fi
+    [ "$got" = "$want" ] || bad="$bad'$tags' $owner_/$owner $color '$stamp' $ANS at $head -> $got (want $want): $case"$'\n'
+    n=$((n + 1))
+  done < <(grep -v '^#' "$REPO_ROOT/tests/fixtures/human-merges-pr.tsv" | grep -v '^$')
+  [ "$n" -ge 14 ] || fail "the fixture lost its rows: $n"
+  [ -z "$bad" ] || fail "$bad"
+}
+
+
+# ar-10621: platform#1896, a legal-pr Terms fix, sat 28h green after the human approved its text in a question ask, since
+# human_merges_pr barred a lander whatever the approval. Now dispatch asks once per head, and the human's approve lands it.
+@test "reap: a legal-pr item's green PR gets one merge ask per head, and the human's approve at that head gives it a lander (ar-10621)" {
+  local h1=1111111111111111111111111111111111111111 h2=2222222222222222222222222222222222222222 h3=3333333333333333333333333333333333333333 id id2 id3 at f
+  pr_item OPEN
+  run cmd_reap
+  agent-queue set fix-crash tags=legal-pr pr_owner=human >/dev/null
+  fix_ended "$h1" PASS
+  run cmd_reap
+  assert_success
+  assert_output --partial "merge ask "
+  refute_output --partial 'land queue item fix-crash'
+  read -r id at <<<"$(agent-queue show fix-crash --json | jq -r .merge_ask)"
+  assert_equal "$at" "$h1"
+  f=$(ls "$HOME"/.agent/asks/*/"$id".md) || fail "no file for ask $id"
+  grep -qx 'kind: approval' "$f" || fail 'the merge ask is no approval, so the judge could answer it'
+  grep -q "Merge PR o/game#12 at ${h1:0:12}?" "$f" || fail 'the ask lacks the PR and its head'
+  grep -q '^task: .' "$f" && fail 'a task: would park the review item on the ask (item_ask)'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  # pending: no second ask at the same head, and no lander
+  run cmd_reap
+  refute_output --partial 'merge ask'
+  refute_output --partial 'land queue item fix-crash'
+  # a push while it is pending: the new head is asked about and the old head's ask is cancelled
+  fix_ended "$h2" PASS
+  run cmd_reap
+  assert_output --partial "merge ask "
+  read -r id2 at <<<"$(agent-queue show fix-crash --json | jq -r .merge_ask)"
+  assert_equal "$at" "$h2"
+  [ "$id2" != "$id" ] || fail 'the new head joined the old head'"'"'s ask'
+  agent-ask show "$id" | grep -qx 'status: cancelled' || fail "ask $id still pending for a head no lander can merge"
+  # the human answers approve at h2: a lander, told the approval
+  f=$(ls "$HOME"/.agent/asks/*/"$id2".md)
+  sed -i -e '/^status: /d' -e '/^answer: /d' -e '/^answered_by: /d' "$f"
+  printf 'status: answered\nanswer: approve\nanswered_by: human\n' >> "$f"
+  run cmd_reap
+  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h2:0:12}, try 1 of 2)"
+  run item_brief "$(agent-queue show fix-crash --json)"
+  assert_output --partial "they approved its merge at ${h2:0:12} in ask $id2"
+  assert_output --partial 'agent-land 12 --repo o/game --item fix-crash'
+  # NEGATIVE CONTROL: that approval is for h2 alone; a push to h3 is asked about again, with no lander
+  fix_ended "$h3" PASS
+  run cmd_reap
+  assert_output --partial "merge ask "
+  refute_output --partial 'land queue item fix-crash'
+  read -r id3 at <<<"$(agent-queue show fix-crash --json | jq -r .merge_ask)"
+  assert_equal "$at" "$h3"
+  agent-ask show "$id2" | grep -qx 'status: answered' || fail "the answered ask $id2 was touched"
+  # the human merges it by hand: the item closes and its pending merge ask goes with it
+  printf 'MERGED %s %s PASS\n' "$OID" "$h3" > "$NOTES_FIXTURE/pr.state"
+  run cmd_reap
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" done
+  agent-ask show "$id3" | grep -qx 'status: cancelled' || fail "ask $id3 still asks about a merged PR"
+}

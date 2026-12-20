@@ -1,0 +1,19 @@
+# human_merges_pr (.local/src/fleet-dispatch/lib/adopt.sh): whether own_parked_pr gives a parked PR no owner of <owner> (rc 0, "yes").
+# A legal-pr or auth-pr item's green PR is barred until the human answers approve on its merge ask at that head (ar-10621).
+# The answer column stands for the ask the item's merge_ask names: approve or hold by the human, judge (an answer of approve the
+# judge or an agent gave, which agent-ask decision does not print), none (still pending).
+# tags (- none)<TAB>pr_owner<TAB>owner (fix|land)<TAB>color (green|red|- for a conflict)<TAB>merge_ask (- none)<TAB>answer<TAB>PR head<TAB>bars (yes|no)<TAB>case
+legal-pr	human	land	green	a1 abc	approve	abc	no	the human approved the merge at this head: a lander merges it
+auth-pr	land	land	green	a1 abc	approve	abc	no	an approved auth-pr PR keeps its lander after a lander try stamped pr_owner land
+legal-pr	human	land	green	a1 abc	hold	abc	yes	the human held it
+legal-pr	human	land	green	a1 abc	judge	abc	yes	only the human's approve counts, never the judge's or an agent's
+legal-pr	human	land	green	a1 abc	none	abc	yes	the merge ask is still open
+legal-pr	human	land	green	-	none	abc	yes	no merge ask yet: own_parked_pr files one
+legal-pr	human	land	green	a1 abc	approve	def	yes	a push after the approval needs a new one
+auth-pr	fix	land	green	-	none	abc	yes	an auth-pr PR whose pr_owner reads fix after a fix-ci run is still the human's
+legal-pr	fix	land	-	a1 abc	approve	abc	yes	no lander resolves its conflict, approved or not: fix-ci merges the base in
+legal-pr	fix	fix	red	-	none	abc	no	a red one still gets fix-ci, which merges nothing
+-	human	land	green	-	none	abc	yes	pr_owner human with no tag (agent-land workflow_gate): no merge ask applies
+-	human	land	green	a1 abc	approve	abc	yes	an approve on an item with no tag lifts nothing
+-	fix	land	green	-	none	abc	no	no tag and no human owner: a lander as for any PR
+-	human	fix	red	-	none	abc	no	a red one stamped pr_owner human still gets fix-ci

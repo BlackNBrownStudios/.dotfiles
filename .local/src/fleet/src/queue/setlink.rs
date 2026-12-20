@@ -83,6 +83,7 @@ const SETTABLE: &[&str] = &[
     "steps_read",
     "pr_owner",
     "fix_human",
+    "merge_ask",
     "cost_usd",
     "gateway_cost_usd",
     "work_min",

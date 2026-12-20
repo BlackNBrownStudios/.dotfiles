@@ -912,6 +912,7 @@ settle_item() {
       }
       [ "$(jq -r '.merged // ""' <<<"$it")" = "$oid" ] || { agent-queue set "$1" "merged=$oid" >/dev/null && it=$(jq -c --arg m "$oid" '.merged = $m' <<<"$it"); } || return 0
       reap_close_ok "$1" "$it" "$2" "$st" "PR $pr merged" || return 0
+      merge_ask_drop "$(jq -r '.merge_ask // "" | split(" ")[0] // ""' <<<"$it")" "PR $pr merged"
       logline "reaped $2: session gone, queue item $1 done, PR $pr merged"
       close_row "$1" ;;
     OPEN)
@@ -924,6 +925,7 @@ settle_item() {
       echo "review queue item $1 (PR $pr open, $2 ended)" ;;
     CLOSED)
       set_end
+      merge_ask_drop "$(jq -r '.merge_ask // "" | split(" ")[0] // ""' <<<"$it")" "PR $pr closed"
       settle_closed "$1" "$2" "$it" "$pr" "$st" "$why" ;;
     esac
   elif [ -n "$report" ]; then

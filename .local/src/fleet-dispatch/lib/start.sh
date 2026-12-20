@@ -765,16 +765,17 @@ item_brief() {
 
 # legal_pr_brief -- the extra brief of a `legal-pr` item (fill.sh promote tags it from the judge's legal-pr rule): it drafts
 # a site's privacy or terms pages, so it stops at its PR whatever its tier, and the PR is parked for the human, who
-# approves the text before it merges (ask VrW5JU, ar-7194).
+# approves the text before it merges (ask VrW5JU, ar-7194): once it is green, own_parked_pr asks them (merge_ask), and
+# their approve gives it a lander (ar-10621).
 legal_pr_brief() {
-  echo "This drafts privacy and terms pages: write them with the compliance-counsel agent, which checks each claim against what the site really collects and uses, and name in the PR body every fact only the human can confirm (legal entity, contact address, jurisdiction, vendors). Open the PR and do not merge: the human approves the text, and their merge closes the item."
+  echo "This drafts privacy and terms pages: write them with the compliance-counsel agent, which checks each claim against what the site really collects and uses, and name in the PR body every fact only the human can confirm (legal entity, contact address, jurisdiction, vendors). Open the PR and do not merge: the human approves the text (dispatch asks them once the PR is green), and their approval or their own merge lands it."
 }
 
 # auth_pr_brief -- the extra brief of an `auth-pr` item (fill.sh promote tags it from the judge's auth-pr rule): login or
 # access-control work the human-merge list holds, so it stops at its PR whatever its tier, behind a security review,
-# and the PR is parked for the human, who merges it (hc-2205).
+# and the PR is parked for the human, who approves its merge (merge_ask, ar-10621) or merges it (hc-2205).
 auth_pr_brief() {
-  echo "This changes login or access-control code, which the human merges: have the security-engineer agent review the diff, then run /code-review high, fix or answer each finding of both in the PR, and put the line \"Review: security-engineer and /code-review high, <what they found and what you did>\" in the PR body. Never read, write or move key material, secrets or credentials, and change no live data. Open the PR and do not merge: the human's merge closes the item."
+  echo "This changes login or access-control code, which the human merges: have the security-engineer agent review the diff, then run /code-review high, fix or answer each finding of both in the PR, and put the line \"Review: security-engineer and /code-review high, <what they found and what you did>\" in the PR body. Never read, write or move key material, secrets or credentials, and change no live data. Open the PR and do not merge: the human approves it (dispatch asks them once the PR is green), and their approval or their own merge lands it."
 }
 
 # plan_stage <slug> <tags> -- what a headless plan item does first: write the plan, post it as an
@@ -883,6 +884,7 @@ land_brief() {
   else
     echo "This is agent-queue item $slug. Its PR $pr is open and green${head:+ at ${head:0:12}}, and the session that opened it has ended without merging it, so this session decides it: land it or close it (try $n of $DISPATCH_FIX_TRIES)."
   fi
+  ! human_approves_pr "$1" || echo "Its text is the human's to approve, and they approved its merge at ${head:0:12} in ask $(jq -r '.merge_ask // "" | split(" ")[0]' <<<"$1"): land it as it stands; a change to it needs their approval again."
   echo
   echo "1. Read the PR ($how), the item (agent-queue show $slug) and its board row. Give it one verdict as ~/.claude/skills/ingest-prs/SKILL.md defines them: LAND, FIX-THEN-LAND, or CLOSE when it is superseded, already on its base, or no longer wanted. A draft, or a PR waiting on a human approval, is the human's call (below)."
   echo "2. LAND or FIX-THEN-LAND: work on the PR's own branch ($co; when another worktree has the branch, work in that one), merge its base in only to resolve a conflict, never a second PR. A tier-3 item (fleet-dispatch item-tier $slug prints 3) needs /code-review high and the line \"Review: /code-review high, <what it found and what you did>\" in the PR body first. Then run agent-land ${pr##*#}$land_repo --item $slug$(plan_land_args "$1") in the foreground."
