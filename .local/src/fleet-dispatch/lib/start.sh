@@ -138,11 +138,6 @@ new_session() {
   no_inherit tmux -L "$1" new-session -d -P -F '#{pane_id}' -s "$2" ${3:+-n "$3"} -c "$4" "$5"
 }
 
-# start_harness <item json> -> the harness a start with no --harness runs (a hand start, or a run pass that
-# routed the item to claude): its `agent:` only when that is a pin (item_pinned), else claude. One a routed
-# start recorded is no pin (ar-5957 failed 5 passes in a row relaunching the trainee its ladder had spent, ar-5747).
-start_harness() { if item_pinned "$1"; then jq -r .agent <<<"$1"; else echo claude; fi; }
-
 # run_host <placed host> -> the fleet name of the machine the run is on, for its item's `host:`: the worker it was
 # placed on, else this machine when the roster lists it (agent-queue hand_host's rule), else nothing. A start here
 # that recorded none read as the next lease holder's own run once the lease moved: the workstation, holder from
@@ -408,13 +403,12 @@ start_log_lane() {
   # A trainee or direct run logs under lane trainee (one record per pair, which model-lane score and
   # its send-back read), with the class of the verdict that routed it when one did.
   elif [ -n "$5" ]; then
-    # bounded: a number or flag with a null or zero default
-    lane_log "$item" "$(item_headline "$it")" "$(jq -cn --argjson v "${verdict:-null}" --arg m "$model" '($v // {}) + {lane: "trainee", by: "rule", model: $m}')" "$model" "$harness"
+    lane_log "$item" "$(item_headline "$it")" "$verdict" "$model" "$harness" trainee rule
   # A routed start is not an experiment: it logs under the lane model-lane picked, with its harness.
   elif [ -n "$verdict" ]; then lane_log "$item" "$(item_headline "$it")" "$verdict" "$model" "$harness"
   elif [ "$harness" = claude-cloud ]; then :   # not a pairing the human picked, and no model of ours ran
   # A gateway run logs under lane eval: the human picked the pairing, and an experiment must not count against the lane that shares its model.
-  else lane_log "$item" "$(item_headline "$it")" "$(jq -cn --arg m "$model" '{lane: "eval", by: "human", model: $m}')" "$model" "$harness"
+  else lane_log "$item" "$(item_headline "$it")" "" "$model" "$harness" eval human
   fi
 }
 
@@ -466,7 +460,7 @@ start_fresh() {
   # held the lease with no unity-core clone, and its items failed here for 10h (ar-4554, 2026-12-03).
   [ -n "$cwd" ] && { [ -n "$host" ] || [ -d "$cwd" ]; } || { say "start: no repo to cut a worktree from for $project (--cwd)"; return 2; }
   origin=${START_ORIGIN:-hand}
-  [ -n "$harness" ] || harness=$(start_harness "$it")
+  [ -n "$harness" ] || harness=$(dispatch_store start-harness <<<"$it")
   # A worker runs the harness its kit has, and past claude only one its fleet_harnesses
   # lists (harness_prep refuses an opencode one it cannot run there).
   [ -z "$host" ] || hwhy=$(host_start_why "$host" "$item" "$harness") || { say "start: $hwhy"; return 2; }
@@ -697,8 +691,8 @@ item_brief() {
   fi
   if [ -n "$(resume_thread "$it" "$harness")" ]; then resume_brief "$it"; return; fi
   case "$(jq -r 'select((.pr // "") != "") | (.pr_owner // "fix") as $o | select((.[$o + "_tries"] // "") != "") | $o' <<<"$it")" in
-  fix) fix_ci_brief "$it" "$harness"; dispatch_store item-comments <<<"$it"; awaiting_line "$it"; return ;;
-  land) land_brief "$it" "$harness"; dispatch_store item-comments <<<"$it"; awaiting_line "$it"; return ;;
+  fix) fix_ci_brief "$it" "$harness"; dispatch_store item-comments <<<"$it"; dispatch_store awaiting-line <<<"$it"; return ;;
+  land) land_brief "$it" "$harness"; dispatch_store item-comments <<<"$it"; dispatch_store awaiting-line <<<"$it"; return ;;
   esac
   if [[ "$tags" != *" red "* ]] && headless "$harness" && [ "$(item_tier "$it")" = 3 ]; then
     pr_only=' --pr-only'
@@ -791,10 +785,6 @@ plan_stage() {
   echo "Once the plan is approved, build it as below."
   echo
 }
-
-# awaiting_line <item json> -- store handoff-line for a start on a parked PR, only when the handoff was agent-land's (`awaiting:`):
-# a plain handoff's note is not a lander's or a fix-ci session's plan, and `handoff:` outlives the run it was written for.
-awaiting_line() { [ -z "$(jq -r '.awaiting // empty' <<<"$1")" ] || dispatch_store handoff-line <<<"$1"; }
 
 # pr_line <item json> -- an earlier run of the item opened its PR and stopped (on an ask, the usage
 # limit or after a partial landing, settle_item) without closing the item: the new session continues
@@ -928,17 +918,11 @@ proof_brief() {
 # closed on the doc, never a PR, a merge or a publish. fleet-sessions reads the session DONE once
 # the item holds both (handoff_of), so the ask is handed over, not waited on.
 doc_ask_brief() {
-  local slug="$1" kind="$2" prof project lane key docs flag='' pf=''
+  local prof project lane key docs
   IFS=$'\x1f' read -r prof project lane key <<<"$3"
   project=${project:-$4}
   docs=$(np "$prof" projects 2>/dev/null | awk -F'\t' -v p="$project" '$1 == p { print $2; exit }')
-  docs=${docs:+${docs%/*}/docs}
-  [ "${lane:-agent}" = agent ] && flag=' --owner agent'
-  [ -z "$prof" ] || pf=" --profile $prof"
-  echo "This is agent-queue item $slug${key:+, promoted from the board row \"$key\"}, a $kind row: it ends on a doc and an ask, never a PR, a merge or a publish."
-  echo "Write the doc under ${docs:-the docs/ dir beside the project summary.md}, then file one agent-ask post for the decision it leads to, with --options, --recommend and a --context that names the doc."
-  echo "Then, in the same turn: agent-queue set $slug report=<doc path> ask=<ask id>${key:+; notes$pf ptask $project$flag done \"$key\" --proof doc:<doc path>}; agent-queue move $slug done --status ok; then /wind-down auto."
-  echo "That ask is the deliverable, not a wait: once the item holds both, the shepherd reads this session as done."
+  dispatch_store doc-ask-brief --slug "$1" --kind "$2" --project "$project" --profile "$prof" --lane "$lane" --key "$key" --docs "$docs"
 }
 
 # start_merged <slug> <item json> [pr state line] -- a queued item whose pr: its forge reads MERGED (item_pr_state, with
@@ -1008,15 +992,11 @@ job_run_output() {
 # the item calls it, so a later pass files none again. Why: an After deploy: step runs as a job with no session, and only
 # a failed one needs a model to read why (deploy-step, ar-10195).
 job_fail_session() {
-  local conf slug tags out task
+  local conf project prio slug tags task
   conf="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/$2.conf"
   grep -qsxE "JOB_FAIL=[\"']?session[\"']?" "$conf" || return 0
-  slug=$(jq -r .slug <<<"$1")
-  tags=$(jq -r '.tags // "" | split(" ") | map(select(. != "" and (startswith("at:") | not))) | join(" ")' <<<"$1")
-  out=$(job_run_output "$2" "$3")
-  task=$(jq -r '.task // ""' <<<"$1")$'\n\n'"Its job item $slug (runner $2) ended $4, so it is yours: find why, fix it, run the step and prove what it changed."
-  [ -z "$out" ] || task+=$'\n'"The run's output, last 40 lines:"$'\n'"$out"
-  if AGENT_QUEUE_START=0 agent-queue add --project "$(jq -r .project <<<"$1")" --priority "$(jq -r '.priority // "high"' <<<"$1")" \
+  { IFS=$'\x1f' read -r project prio slug tags; task=$(cat); } < <(dispatch_store job-fail-item --runner "$2" --ended "$4" --output "$(job_run_output "$2" "$3")" <<<"$1")
+  if AGENT_QUEUE_START=0 agent-queue add --project "$project" --priority "$prio" \
     --from "item:$slug" --slug "${slug:0:36}-fix" ${tags:+--tags "$tags"} -- "$task" >/dev/null 2>&1; then
     logline "reaped job $slug: failed, filed ${slug:0:36}-fix for a session with its output"
   else
@@ -1164,17 +1144,18 @@ lane_pick() {
   jq -ce 'select(.lane and .dispatch_model)' <<<"$out" 2>/dev/null || true
 }
 
-# lane_log <slug> <task> <verdict json> <model ran> [harness] -- the started item's pick goes in model-lane's
-# log, with the verdict's task class and the task's area as its role (row_area, read by fleet-bench models --by role
+# lane_log <slug> <task> <verdict json> <model ran> [harness] [lane by] -- the started item's pick goes in model-lane's
+# log (store lane-route: <lane by> lays a trainee or eval record over the verdict), with the verdict's task class and the task's area as its role (row_area, read by fleet-bench models --by role
 # for an item no outcome row names a system for), and its run id on the item as lane_run, so the item's close reports
 # the outcome (agent-queue move) and the lane, or a candidate promoted for the class, can demote on evidence. No verdict (model-lane failed) logs nothing:
 # the item ran on opus, and a broken router never blocks a start.
 lane_log() {
-  local id cls role
-  [ -n "$3" ] || return 0
-  cls=$(jq -r '.class // empty' <<<"$3"); role=$(row_area "$2")
-  id=$(model-lane log --item "$1" --task "$2" --lane "$(jq -r .lane <<<"$3")" --by "$(jq -r '.by // "rule"' <<<"$3")" \
-    --picked "$(jq -r '.model // .dispatch_model' <<<"$3")" --ran "$4" ${5:+--harness "$5"} ${cls:+--class "$cls"} ${role:+--role "$role"} 2>/dev/null) && [ -n "$id" ] ||
+  local id lane by picked cls role
+  IFS=$'\x1f' read -r lane by picked cls < <(dispatch_store lane-route ${6:+--lane "$6" --by "$7" --model "$4"} <<<"$3")
+  [ -n "$lane" ] || return 0
+  role=$(row_area "$2")
+  id=$(model-lane log --item "$1" --task "$2" --lane "$lane" --by "$by" \
+    --picked "$picked" --ran "$4" ${5:+--harness "$5"} ${cls:+--class "$cls"} ${role:+--role "$role"} 2>/dev/null) && [ -n "$id" ] ||
     { logline "model-lane log failed for queue item $1; it runs unrated"; return 0; }
   agent-queue set "$1" "lane_run=$id" >/dev/null || logline "could not stamp lane_run=$id on queue item $1"
 }
@@ -1189,20 +1170,11 @@ lane_log() {
 # item was started by hand, and the refusal stays promote's own. A queue that cannot be read refuses:
 # read as empty, it would file a second item beside a live one.
 row_restart() {
-  local id it st active live
+  local id it active unread=0
   [[ "$2" == *'<!--'* ]] || return 1
   id=$(grep -m 1 -oE 'id:[A-Za-z0-9_.-]+' <<<"${2#*<!--}"); id=${id%%$'\n'*}; id=${id#id:}
   [ -n "$id" ] || return 1
   it=$(agent-queue show "$id" --json 2>/dev/null) || return 1
-  st=$(jq -r '.state + (if (.status // "") != "" then " " + .status else "" end)' <<<"$it")
-  active=$(active_items) ||
-    { echo "row $id is started and its queue item $id is $st, but the queue could not be read to see what works the row"; return 1; }
-  live=$(jq -r --arg r "$1:$id" --arg s "$id" 'select(.row == $r and .slug != $s) | .slug' <<<"$active" | paste -sd' ')
-  [ -z "$live" ] || { echo "row $id is started, its queue item $id is $st, and queue item $live works it: fleet-dispatch start --item $live"; return 1; }
-  case "$st" in
-    "done cancelled" | "done failed") echo "$id ${st#done }" ;;
-    "done ok") [ -n "${3-}" ] && [ -z "$(jq -r '.pr // empty' <<<"$it")" ] && echo "$id ok" ||
-      { echo "row $id is started and its queue item $id is $st, so no fresh item is filed"; return 1; } ;;
-    *) echo "row $id is started and its queue item $id is $st, so no fresh item is filed"; return 1 ;;
-  esac
+  active=$(active_items) || unread=1
+  printf '%s\n' "$it" "$active" | dispatch_store row-restart --project "$1" --id "$id" --repeat "${3-}" --unread "$unread"
 }

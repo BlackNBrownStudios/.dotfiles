@@ -20,6 +20,7 @@ pub mod rollup;
 pub mod rowfacts;
 pub mod runnow;
 pub mod start;
+pub mod startrows;
 pub mod starve;
 pub mod trainee;
 pub mod verdicts;
