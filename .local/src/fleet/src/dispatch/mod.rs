@@ -3,6 +3,7 @@
 //! bash reaches them through `fleet-dispatch store <op>` (cli).
 
 pub mod cli;
+pub mod ladder;
 pub mod launch;
 pub mod restore;
 pub mod rollup;

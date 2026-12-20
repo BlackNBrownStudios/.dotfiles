@@ -48,12 +48,11 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `probe_hosts` | name | calls trainee_load once a probe, for the per-item routes that follow it (host_agent) | item_match | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `route_unplaced` | default | an item route places nowhere keeps its own agent, claude when it names none | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `stuck_on` | branch | a stuck run is a claude one with a session | liveness | keep |
-| `.local/src/fleet-dispatch/lib/ladder.sh` | `canary_idle` | name | reads the canary top-up's idle stamp, `$DIR/canary-idle` | item_match | keep |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `canary_top_up` | owner | tops the queue up with canary items for the lanes that have room | item_match | ar-3981 |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `cmd_backfill_end` | branch | backfills end_reason on done items, leaving out the run types fleet-bench judges (judged_by) | end_reason | done |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `cmd_canary_close` | owner | closes a canary item by fleet-bench's verdict, or requeues an end its profile lists in outside_ends | judged_by | done |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `cmd_rollup` | branch | the trainee section of the rollup | judged_by | open |
-| `.local/src/fleet-dispatch/lib/ladder.sh` | `cmd_run_log` | branch | reads the opencode log of a gateway run | harnesses | keep |
+| `.local/src/fleet/src/dispatch/cli.rs` | `run_log` | branch | reads the opencode log of a gateway run (cmd_run_log's store op) | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `cmd_run_result` | branch | a run's result is the trainee patch when one was left | judged_by | keep |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `direct_why` | name | calls trainee_load for the ladder config of a direct run | item_match | keep |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `harness_end_classifier` | branch | the map's end_classifier, else the profile's (claude, whose map entry states none) | end_classifier | done |
