@@ -115,7 +115,7 @@ use super::{
     board, churn, findings, flow, forecast, kpi, live, outcomes, pipeline, prom, prs, queue,
     requests, review, routes, sample, startup,
 };
-use crate::call::{need, Call};
+use crate::call::Call;
 use crate::json;
 use std::io::{Read, Write};
 use std::path::Path;
@@ -161,11 +161,7 @@ pub(super) fn known_flags(c: &Call, known: &[&str]) -> Result<(), String> {
     }
 }
 
-pub(super) fn whole<T: std::str::FromStr>(c: &Call, flag: &str) -> Result<T, String> {
-    need(c, flag)?
-        .parse()
-        .map_err(|_| format!("{}: {flag} is a whole number", c.op))
-}
+pub(super) use crate::call::{need, whole};
 
 /// The one JSON value on stdin (a board report).
 pub(super) fn stdin_value() -> Result<json::Value, Fail> {

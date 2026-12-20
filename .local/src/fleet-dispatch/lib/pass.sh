@@ -214,11 +214,7 @@ pass_steps_record() {
 
 # pass_steps_cut -> how many of the newest PASS_STEPS_LOG passes in a row were stopped having started nothing (0 with
 # none or no log; a line from before `started` was recorded ends the run): stats publishes it as passes_cut.
-pass_steps_cut() {
-  [ -s "$PASS_STEPS_LOG" ] || { echo 0; return 0; }
-  jq -n '[inputs] | reverse | map(.stopped == true and .started == 0)
-    | first(range(length) as $i | select(.[$i] | not) | $i) // length' "$PASS_STEPS_LOG" 2>/dev/null || echo 0
-}
+pass_steps_cut() { dispatch_store steps-cut --file "$PASS_STEPS_LOG" 2>/dev/null || echo 0; }
 
 # pass_steps_end <ran> [held] -- the end of a pass: the TERM trap off, so a stop now records no finished pass as stopped, and for a
 # pass that ran (<ran> non-empty) the pass steps line said and, unless dry, recorded.
@@ -254,16 +250,7 @@ pass_cut_page() {
   [ -z "$since" ] || since=$(date -d "$since" +%H:%M 2>/dev/null)
   # unbounded here: the record is already written, and the unit's stop timeout ends a hung send
   agent-notify -p high -d dispatch-passes-cut -t "Dispatch is stuck on $h: 2 passes in a row stopped" \
-    "Nothing has started${since:+ since $since}: each pass hit its deadline. This one ran ${SECONDS}s, slowest step $(pass_slowest).${home:+ Move the lease: fleet-lease pin $home}" || :
-}
-
-# pass_slowest -> "<step> <N>s": the longest step of this pass, the one still running when it stopped included.
-pass_slowest() {
-  local last=${PASS_TIMES##*s, } open='the first step'
-  [ -z "$PASS_TIMES" ] || open="the step after ${last% *}"
-  { [ -z "$PASS_TIMES" ] || sed -E 's/([0-9]+s), /\1\n/g' <<<"$PASS_TIMES"
-    printf '%s %ss\n' "$open" "$(( SECONDS - PASS_MARK ))"; } |
-    awk '{ n = $NF + 0 } NR == 1 || n > m { m = n; s = $0 } END { print s }'
+    "Nothing has started${since:+ since $since}: each pass hit its deadline. This one ran ${SECONDS}s, slowest step $(dispatch_store slowest --times "$PASS_TIMES" --open "$(( SECONDS - PASS_MARK ))").${home:+ Move the lease: fleet-lease pin $home}" || :
 }
 
 # pass_reset -- the per-pass state a `run` pass and a `kick` start from.

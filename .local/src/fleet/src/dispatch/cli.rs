@@ -15,6 +15,16 @@
 //! item-points                            an item's points, from its row or its task's #pts/N, or nothing (trainee.sh)
 //! trainee-kind-ok --kinds F KIND         exit 0 when the kind registry F lets a trainee take KIND, else 1 (trainee.sh)
 //! no-diff-kind FILE                      the kind of no-diff FILE's first line declares, the file then removed; nothing with no file (trainee.sh)
+//! held-why --full --chit --mhit --head --waits   a held pass's PICK_WHY from the cause lines on stdin (queue.sh)
+//! steps-cut --file F                     how many newest passes in a row started nothing; 0 with no log (pass.sh)
+//! slowest --times T --open S             the pass's longest step (pass.sh)
+//! row-tries --file F --tries N P O K [I] the fix tries a board row has left (settle.sh)
+//! queue-twins --dir D                    a line for each slug two active queue files hold (status.sh)
+//! starve-record --file F                 the starve record rewritten from the run's marks on stdin (status.sh)
+//! starve-fresh --file F --min M          the starve record without its ts while fresh, else nothing (status.sh)
+//! unowned-last --file F --stale M        the last pass's unowned-row count (status.sh)
+//! parked-by --dir D WHY                  `<parked>\t<ledger>` of each parked ledger of that cause, oldest first (queue.sh)
+//! shorts-keep --file F --keep PROJECTS   the floor shortfall stamps of every other project dropped (fill.sh)
 //! pass-held --file PASS_HELD             the runnable items' JSON lines -> `[{kind, cause, n}]`, what the pass held each for (headroom.sh)
 //! could-start --slots N --runnable N     pass-held's answer -> the count pick_item would start (headroom.sh)
 //! hosts-text                             host_rows' JSON lines -> one line a worker (hosts.sh)
@@ -43,7 +53,6 @@
 //! short-item                             exit 0 when the item is marked `short` (pace.sh)
 //! over-pace --max M LOAD CORES [PEND]    exit 0 when LOAD plus PEND, per core, is over M (pace.sh)
 //! other-room --harnesses F < rows        exit 0 when a source a harness of F spends has room in the `claude-acct room --json` rows (pace.sh)
-
 //! canary-idle --stamp F --min N          exit 0 while stamp F says the last canary top-up queued nothing, this ISO week, under N minutes ago, else 1 (ladder.sh)
 //! run-result --patch F                   a headless run's replay line: patch F's files and lines, else the item's PR, note or state (ladder.sh)
 //! direct-pr-body PAIR [KEY]              a direct run's PR body (ladder.sh)
@@ -60,6 +69,8 @@ use crate::clock;
 use crate::json::{self, Value};
 use std::io::ErrorKind;
 use std::path::Path;
+
+mod bash_fns;
 
 /// The item's JSON on stdin: empty stdin is null; a text that does not parse refuses the call.
 fn item(c: &Call) -> Result<Value, String> {
@@ -143,6 +154,36 @@ const OPS: &[(&str, &[&str], usize, Op)] = &[
     }),
     ("trainee-kind-ok", &["--kinds"], 1, trainee_kind_ok),
     ("no-diff-kind", &[], 1, no_diff_kind),
+    (
+        "held-why",
+        &["--full", "--chit", "--mhit", "--head", "--waits"],
+        0,
+        bash_fns::held_why,
+    ),
+    ("steps-cut", &["--file"], 0, bash_fns::steps_cut),
+    ("slowest", &["--times", "--open"], 0, bash_fns::slowest),
+    ("row-tries", &["--file", "--tries"], 4, bash_fns::row_tries),
+    ("queue-twins", &["--dir"], 0, bash_fns::queue_twins),
+    ("starve-record", &["--file"], 0, bash_fns::starve_record),
+    (
+        "starve-fresh",
+        &["--file", "--min"],
+        0,
+        bash_fns::starve_fresh,
+    ),
+    (
+        "unowned-last",
+        &["--file", "--stale"],
+        0,
+        bash_fns::unowned_last,
+    ),
+    ("parked-by", &["--dir"], 1, bash_fns::parked_by),
+    (
+        "shorts-keep",
+        &["--file", "--keep"],
+        0,
+        bash_fns::shorts_keep,
+    ),
     ("pass-held", &["--file"], 0, pass_held),
     ("could-start", &["--slots", "--runnable"], 0, could_start),
     ("hosts-text", &[], 0, |c| {

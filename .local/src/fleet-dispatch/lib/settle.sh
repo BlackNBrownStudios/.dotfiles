@@ -393,15 +393,7 @@ restoring() {
 # agent-queue settle-after reads it to tell a failed phase that runs again from one that asks (ar-6144).
 cmd_row_tries() {
   [ $# -ge 3 ] || { say "usage: fleet-dispatch row-tries <project> <owner> <key> [<item>]"; return 2; }
-  [ -f "$VERDICTS" ] || { echo "$DISPATCH_FIX_TRIES"; return 0; }
-  # bounded: a numeric setting
-  jq -rRn --arg p "$1" --arg l "$2" --arg k "$3" --arg it "${4:-}" --argjson tries "$DISPATCH_FIX_TRIES" '
-    [inputs | fromjson? | objects | select(.project == $p and .owner == $l and .key == $k)
-      | select(.verdict == "failed" or .verdict == "cleared")]
-    | ([to_entries[] | select(.value.verdict == "cleared") | .key] | max // -1) as $c
-    | [to_entries[] | select(.key > $c and .value.verdict == "failed") | .value
-      | select($it == "" or ((.reason // "") | startswith("queue item \($it) ended") | not))] as $n
-    | if any($n[]; .hold == true) then 0 else ([$tries - ($n | length), 0] | max) end' "$VERDICTS"
+  dispatch_store row-tries --file "$VERDICTS" --tries "$DISPATCH_FIX_TRIES" -- "$@"
 }
 
 # item_ask <slug> <item json> [open asks] -> the ask tag (`<id>[=<option>[+<option>]]`, ask_home) of the pending ask the item
