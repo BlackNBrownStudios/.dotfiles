@@ -17,8 +17,8 @@ red_causes() {
 }
 
 # ADOPT_WATCHES: the watches whose probes list the PRs adopt-prs owns (fleet-bench prs --check stranded and --check
-# blocked). fleet-dispatch's cmd_adopt_prs runs once for each probe of any of them while it reads TRIP (adopt_due) and
-# rechecks each once it queues an owner (adopt_recheck), and agent-land rechecks each when it lands an item adopt-prs
+# blocked). fleet-dispatch adopt-prs runs once for each probe of any of them while it reads TRIP (adopt_due) and
+# rechecks each once it queues an owner (fleet src/land/adopt.rs, recheck), and agent-land rechecks each when it lands an item adopt-prs
 # filed (watch_gate_adopt), so the owner or the merge clears the red that minute, not at the next probe. pr-blocked is here since ar-9893: its ownerless conflicting and red PRs had no owner.
 : "${ADOPT_WATCHES:=pr-stranded pr-blocked}"
 

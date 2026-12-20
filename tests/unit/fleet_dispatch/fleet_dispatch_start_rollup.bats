@@ -454,6 +454,15 @@ lane_event() {
   refute_output --partial 'ended its wait on the checks'
 }
 
+# vbrief [--forgejo <host/owner/repo>] [--partial] -- the brief fleet-dispatch validate files for fix-crash's o/game#12, each
+# call at a head of its own (a live review item for one head is not filed twice)
+vbrief() {
+  echo >> "$SANDBOX/vbrief.n"
+  local h; h=$(printf '%08x0123' "$(wc -l < "$SANDBOX/vbrief.n")")
+  "$REPO_ROOT/.local/bin/fleet-dispatch" validate fix-crash --pr o/game#12 --head "$h" --why critical "$@" 2>/dev/null || return
+  agent-queue show "validate-fix-crash-${h:0:8}" --json | jq -r .task
+}
+
 # ar-5334: ar-5237's validate session landed #3444 with no --plan/--phase, so the author's plan box stayed open.
 @test "a validate brief lands an author holding one open plan phase with that phase's --plan and --phase" {
   started_item fix-crash lab:game-agent-9 run
@@ -467,33 +476,33 @@ lane_event() {
 - [ ] P3 last
 EOF
   agent-queue set fix-crash "plan=$SANDBOX/plan.md" phases=2 >/dev/null
-  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical
+  run vbrief
   assert_output --partial "agent-land 12 --repo o/game --item fix-crash --plan $SANDBOX/plan.md --phase 'P2 the user'\\''s fix (after 1)'"
   # NEGATIVE CONTROL: an author holding two phases, or none, gets the bare landing.
   agent-queue set fix-crash phases='2 3' >/dev/null
-  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical
+  run vbrief
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --verdict <pass|fail>'
 }
 
 # ar-8740: a PR of a split item (another open PR names the item) lands --partial, so its validate brief must too.
 @test "a validate brief for a partial PR of a split item lands it with agent-land --partial" {
   started_item fix-crash lab:game-agent-9 run
-  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical '' partial
+  run vbrief --partial
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --partial --verdict <pass|fail>'
-  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical git.example/o/game partial
+  run vbrief --forgejo git.example/o/game --partial
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --partial --verdict <pass|fail>'
   # agent-land refuses --partial beside --plan/--phase, so an author holding one open phase gets neither on a partial brief.
   printf '# p\n\n## Phases\n\n- [ ] P1 only\n' > "$SANDBOX/plan.md"
   agent-queue set fix-crash "plan=$SANDBOX/plan.md" phases=1 >/dev/null
-  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical '' partial
+  run vbrief --partial
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --partial --verdict <pass|fail>'
   refute_output --partial '--phase'
   # NEGATIVE CONTROL: the same author on a full landing keeps its plan and phase.
-  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical
+  run vbrief
   assert_output --partial "--item fix-crash --plan $SANDBOX/plan.md --phase 'P1 only' --verdict"
   agent-queue set fix-crash plan= phases= >/dev/null
   # NEGATIVE CONTROL: no 7th arg, or any other word, is the full landing.
-  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical
+  run vbrief
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --verdict <pass|fail>'
   refute_output --partial 'item fix-crash --partial'
 }
@@ -501,7 +510,7 @@ EOF
 # validate-ar-6542-8475223e read .dotfiles-private#5 with gh, which is the GitHub mirror's old #5, and failed a right PR.
 @test "a validate brief for a Forgejo PR reads it with git and the Forgejo API, never gh" {
   started_item fix-crash lab:game-agent-9 run
-  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical git.example/o/game
+  run vbrief --forgejo git.example/o/game
   assert_output --partial 'This PR is on Forgejo (git.example/o/game), not GitHub'
   assert_output --partial 'git fetch <remote> pull/12/head && git checkout --detach FETCH_HEAD'
   assert_output --partial 'https://git.example/api/v1/repos/o/game/pulls/12'
@@ -512,7 +521,7 @@ EOF
   refute_output --partial 'gh pr '
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --verdict <pass|fail>'
   # NEGATIVE CONTROL: a GitHub PR keeps the gh steps.
-  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical
+  run vbrief
   assert_output --partial 'gh pr checkout 12 -R o/game --detach'
   refute_output --partial 'Forgejo'
 }
