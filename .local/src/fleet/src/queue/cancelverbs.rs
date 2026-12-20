@@ -3,10 +3,11 @@
 //! dead-root. The guards and stamps of P161 (close.rs: cancel-check, cancel-why, close-stamp, the row refusal)
 //! are called in process. Each refusal says what the bash verb said (`agent-queue: <why>` on stderr, exit 1); a
 //! lock that stays busy exits 75. A verb takes the exclusive queue lock for its writes (drop-evidence the shared
-//! one, for its item reads only), and the forge and `agent-ask said` are read before it, never under it.
+//! one, for its item reads only). drop's --done-by check and `agent-ask said` run before the lock; the open-PR
+//! guard reads the forge under it, as the bash verb did.
 //!
 //! The store ops: cancel-guard <file> --ask <id> --quote <words> exits 0 when the cancel may go on;
-//! cancel-close <file> --why --by --cause --end --as --aq-by closes an active item as cancelled (the caller holds
+//! cancel-close <file> --why --by --cause --end --aq-by closes an active item as cancelled (the caller holds
 //! the lock and has checked --why); dead-cause <file> prints why the item is already dead, nothing when it is
 //! not; dead-root <file> prints `<slug> <status>` of the first after: slug that closed other than ok, exit 1
 //! when none did.
@@ -47,9 +48,7 @@ const OPS: [(&str, bool, &[&str]); 4] = [
     (
         "cancel-close",
         true,
-        &[
-            "--why", "--by", "--cause", "--end", "--as", "--aq-by", "--held",
-        ],
+        &["--why", "--by", "--cause", "--end", "--aq-by", "--held"],
     ),
     ("dead-cause", true, &[]),
     ("dead-root", true, &[]),
@@ -81,7 +80,7 @@ fn run_op(c: &Call) -> Result<i32, String> {
                 by: v("--by"),
                 cause: v("--cause"),
                 end: v("--end"),
-                as_: v("--as"),
+                as_: "",
                 aq_by: v("--aq-by"),
             };
             rc(close(&s, f, &shut))
@@ -186,19 +185,7 @@ fn cancel_in(s: &Setting, args: &[String]) -> Result<(), i32> {
         return Err(die(e));
     }
     let why = cancel_why(&why, &ask, &quote);
-    let aq_by = env("AGENT_QUEUE_BY");
-    close(
-        s,
-        &f,
-        &Close {
-            why: why.trim_end_matches('\n'),
-            by: &by,
-            cause: &dead_cause(&w, &f),
-            end: "",
-            as_: &as_,
-            aq_by: &aq_by,
-        },
-    )
+    close_as(s, &w, &f, why.trim_end_matches('\n'), &by, &as_)
 }
 
 /// drop <slug> (--dup-of <twin> | --done-by <PR>) --why <text>: close an item whose evidence says it needs no
@@ -297,19 +284,7 @@ fn drop_in(s: &Setting, args: &[String]) -> Result<(), i32> {
     }
     // The evidence proves the item needs no run, never that its own open PR has an owner.
     pr_guard(&w, &f)?;
-    let (by, aq_by) = (who(), env("AGENT_QUEUE_BY"));
-    close(
-        s,
-        &f,
-        &Close {
-            why: &note,
-            by: &by,
-            cause: &dead_cause(&w, &f),
-            end: "",
-            as_,
-            aq_by: &aq_by,
-        },
-    )
+    close_as(s, &w, &f, &note, &who(), as_)
 }
 
 /// owner/repo#N for a PR named as owner/repo#N or a GitHub pull URL. A bare number names no repo, so it is
@@ -442,19 +417,33 @@ fn pr_refs(text: &str) -> Vec<String> {
 
 /// A cancel's close: its why (checked), who cancelled it, the cause it was already dead of, the end of a
 /// return, its cancel_as:, and the entry's AGENT_QUEUE_BY.
-pub(super) struct Close<'a> {
-    pub(super) why: &'a str,
-    pub(super) by: &'a str,
-    pub(super) cause: &'a str,
-    pub(super) end: &'a str,
-    pub(super) as_: &'a str,
-    pub(super) aq_by: &'a str,
+struct Close<'a> {
+    why: &'a str,
+    by: &'a str,
+    cause: &'a str,
+    end: &'a str,
+    as_: &'a str,
+    aq_by: &'a str,
+}
+
+/// The close of a verb's own cancel or drop: the cause it was already dead of, no end, the entry's
+/// AGENT_QUEUE_BY.
+fn close_as(s: &Setting, w: &World, f: &Path, why: &str, by: &str, as_: &str) -> Result<(), i32> {
+    let close_args = Close {
+        why,
+        by,
+        cause: &dead_cause(w, f),
+        end: "",
+        as_,
+        aq_by: &env("AGENT_QUEUE_BY"),
+    };
+    close(s, f, &close_args)
 }
 
 /// Close an active item as cancelled: its window or session when it owns one, then status, cancelled_by:,
 /// cancel_why:, cancel_as:, cancel_cause: and, for a return, end_reason:. The caller holds the lock and has
 /// checked the why.
-pub(super) fn close(s: &Setting, f: &Path, c: &Close) -> Result<(), i32> {
+fn close(s: &Setting, f: &Path, c: &Close) -> Result<(), i32> {
     let fs = f.to_string_lossy().into_owned();
     let slug = store::field(f, "slug");
     let owned = Owned::read(s, f);
@@ -631,7 +620,7 @@ fn dead_root(w: &World, f: &Path) -> Option<(String, String)> {
 /// Why an item about to be cancelled is already dead, from the file alone: the first slug in its after: that
 /// closed other than ok, and what that item recorded: its own cancel_cause: when it was itself a cascade, so the
 /// root cause is carried down a chain, else who closed it and why. Empty when no after: slug closed dead.
-pub(super) fn dead_cause(w: &World, f: &Path) -> String {
+fn dead_cause(w: &World, f: &Path) -> String {
     let Some((s, st)) = dead_root(w, f) else {
         return String::new();
     };
@@ -728,16 +717,13 @@ fn ask_head(text: &str, key: &str) -> String {
 
 /// The answer's first word, one trailing sentence mark off, lower case.
 fn answer_word(answer: &str) -> String {
-    let w = answer.split(' ').next().unwrap_or("");
-    w.strip_suffix(['.', ',', ';', ':', '!'])
-        .unwrap_or(w)
-        .to_lowercase()
+    super::asks::bare(answer.split(' ').next().unwrap_or("")).to_lowercase()
 }
 
 /// The --ask check of guard: an ask id that exists, offers cancel or drop, is answered cancel or drop (or a
 /// worded answer agent-ask reads as exactly one cancelling option) by the judge or the human, and names the item.
 fn ask_guard(w: &World, slug: &str, ask: &str) -> Result<(), i32> {
-    if !Ere::new("^[A-Za-z0-9_-]+$").is_match(ask) {
+    if !super::asks::is_id(ask) {
         return Err(die(format!("--ask takes an ask id, not {ask}")));
     }
     let af = agent_core::asks::find(&w.asks, ask)

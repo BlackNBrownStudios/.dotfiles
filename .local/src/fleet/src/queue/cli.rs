@@ -511,21 +511,6 @@ fn op_hold_for(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
-/// `pr-state <ref>`: the PR's state (pr_state), empty when its forge cannot say. `pr-state-now
-/// <ref>`: the same for a proof of a merge, read past a cached OPEN (pr_state_now).
-fn op_pr_state(c: &Call, now: bool) -> Result<i32, String> {
-    let w = hold_world(c)?;
-    let r = c.word(0, "a PR ref")?;
-    let mut e = hold::Eval::new(&w);
-    let state = if now {
-        e.pr_state_now(r)
-    } else {
-        e.pr_state(r)
-    };
-    println!("{state}");
-    Ok(0)
-}
-
 /// `hold-pending <resource> [<names>]`: who holds that agent-hold resource and why, nothing once
 /// it is free or grants one of `<names>`.
 fn op_hold_pending(c: &Call) -> Result<i32, String> {
@@ -564,7 +549,7 @@ fn own_flags(op: &str) -> &'static [&'static str] {
         "gate-board-tag" => &["--day"],
         "pull-ok" => &["--signals"],
         "owners" => &["--kind", "--value", "--self", "--own-plan", "--held"],
-        "hold-for" | "pr-state" | "pr-state-now" | "hold-pending" => &HOLD_WORLD,
+        "hold-for" | "hold-pending" => &HOLD_WORLD,
         "row-last-done" => &["--row"],
         _ => &[],
     }
@@ -630,8 +615,6 @@ fn gate_op(c: &Call) -> Option<Result<i32, String>> {
     Some(match c.op.as_str() {
         "ask-pending" => op_ask_pending(c),
         "hold-for" => op_hold_for(c),
-        "pr-state" => op_pr_state(c, false),
-        "pr-state-now" => op_pr_state(c, true),
         "hold-pending" => op_hold_pending(c),
         "grant-names" => op_grant_names(c),
         "ask-dead" => c.word(0, "an answer").map(|w| i32::from(!asks::dead(w))),

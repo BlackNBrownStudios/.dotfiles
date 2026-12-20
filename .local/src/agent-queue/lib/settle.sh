@@ -1,15 +1,14 @@
 # shellcheck shell=bash
-# agent-queue lib/settle.sh: return, reclose and settle-after: returning an item and settling the after: chain behind it, with the ask and answer settle steps. cancel, drop and drop-evidence are native (fleet src/queue/cancelverbs.rs).
+# agent-queue lib/settle.sh: return, reclose and settle-after: returning an item and settling the after: chain behind it, with the ask and answer settle steps. cancel, drop and drop-evidence are native (fleet src/queue/cancelverbs.rs), and these verbs call its store ops.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# cancel, drop and drop-evidence run native (fleet src/queue/cancelverbs.rs); return and settle-after call its
-# store ops. cancel_guard <file> [<ask>] -> die when a session or script cancels work the human asked for, or an
+# cancel_guard <file> [<ask>] -> die when a session or script cancels work the human asked for, or an
 # item whose open PR no other live item owns, without the ask or quote that allows it.
 cancel_guard() { hold_run cancel-guard "$1" --ask "${2-}" || store_rc $? || exit 1; }
-# cancel_close <file> <why> <by> <cause> <end> [<as>] -- close an active item as cancelled: its window or session
+# cancel_close <file> <why> <by> <cause> <end> -- close an active item as cancelled: its window or session
 # when it owns one, then its stamps and its record. The caller holds the lock and has checked <why>.
 cancel_close() {
-  hold_run cancel-close "$1" --why "$2" --by "$3" --cause "$4" --end "$5" --as "${6-}" --aq-by "${AQ_BY:-}" --held \
+  hold_run cancel-close "$1" --why "$2" --by "$3" --cause "$4" --end "$5" --aq-by "${AQ_BY:-}" --held \
     || store_rc $? || exit 1
 }
 # dead_cause <file> -> why an item about to be cancelled is already dead: the cause its first dead after: slug

@@ -16,8 +16,8 @@ hold_call() {
 # hold_store and gate_store read its exit; items_call (lib/core.sh) hands fd 8 over to an op that lets it go itself.
 hold_run() { hold_call "$@" 8>&-; }
 
-# hold_store <op> <arg>... -- a hold op of the store core (src/queue/hold.rs: hold-for, pr-state,
-# pr-state-now, hold-pending). No hold op answers no, so exit 1 is fatal too: a failed evaluation must never
+# hold_store <op> <arg>... -- a hold op of the store core (src/queue/hold.rs: hold-for,
+# hold-pending). No hold op answers no, so exit 1 is fatal too: a failed evaluation must never
 # read as no hold.
 hold_store() {
   hold_run "$@" || { local rc=$?; store_rc "$((rc == 1 ? 2 : rc))"; }
