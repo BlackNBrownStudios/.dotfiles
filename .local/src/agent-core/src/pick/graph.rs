@@ -30,7 +30,7 @@ fn word_byte(c: u8) -> bool {
 }
 
 /// A file name character: `[A-Za-z0-9_.-]`.
-fn name_byte(c: u8) -> bool {
+pub(crate) fn name_byte(c: u8) -> bool {
     c.is_ascii_alphanumeric() || b"_.-".contains(&c)
 }
 

@@ -15,7 +15,7 @@
 //! in as a predicate, so it has one home.
 
 use super::close::close;
-use super::graph::{basename, find, read_lines, Repo};
+use super::graph::{basename, find, name_byte, read_lines, Repo};
 use super::reads::{bounded, naming, touched};
 use super::{blank, records, uncomment};
 use std::cell::OnceCell;
@@ -86,7 +86,7 @@ fn alternation<'a>(names: impl IntoIterator<Item = &'a [u8]>) -> Vec<u8> {
 
 /// A name character: `[A-Za-z0-9_-]`, and `.` too with `dot`.
 fn name_char(c: u8, dot: bool) -> bool {
-    c.is_ascii_alphanumeric() || c == b'_' || c == b'-' || dot && c == b'.'
+    name_byte(c) && (dot || c != b'.')
 }
 
 /// `names` as one ERE alternation bounded by anything but a name character ([`name_char`]);
@@ -380,16 +380,30 @@ pub fn helpers(repo: &Repo, changed: &[u8], harness: &dyn Fn(&[u8]) -> bool) -> 
         .filter_map(|l| l.strip_prefix(b"tests/helpers/stubs/"))
         .filter(|s| !s.contains(&b'/'))
         .collect();
-    let mut vars = vec![
-        ("_TEST_PICK_HELPER_RE", vec![]),
-        ("_TEST_PICK_STUB_RE", vec![]),
-        ("_TEST_PICK_STUBS", joined(&stubs)),
-        ("_TEST_PICK_STUB_CALLERS", vec![]),
-        ("_TEST_PICK_HELPER_FULL", vec![]),
-    ];
-    if changed_helpers.is_empty() && stubs.is_empty() {
-        return vars;
+    let (mut re, mut full, mut stub_re, mut callers) = (vec![], false, vec![], vec![]);
+    if !changed_helpers.is_empty() || !stubs.is_empty() {
+        (re, full, stub_re, callers) = helper_state(repo, &changed_helpers, &stubs, harness);
     }
+    vec![
+        ("_TEST_PICK_HELPER_RE", re),
+        ("_TEST_PICK_STUB_RE", stub_re),
+        ("_TEST_PICK_STUBS", joined(&stubs)),
+        ("_TEST_PICK_STUB_CALLERS", joined(callers)),
+        (
+            "_TEST_PICK_HELPER_FULL",
+            if full { b"1".to_vec() } else { vec![] },
+        ),
+    ]
+}
+
+/// [`helpers`]' values for a change with a helper or a stub in it: the helper ERE, whether a
+/// harness file names a changed helper, the stub ERE and the stubs' callers.
+fn helper_state(
+    repo: &Repo,
+    changed_helpers: &[&[u8]],
+    stubs: &[&[u8]],
+    harness: &dyn Fn(&[u8]) -> bool,
+) -> (Vec<u8>, bool, Vec<u8>, Vec<Vec<u8>>) {
     let hfiles = repo.git_lines(&[b"ls-files", b"tests/helpers/*.bash"]);
     let code: Vec<Option<Vec<u8>>> = hfiles
         .iter()
@@ -400,18 +414,17 @@ pub fn helpers(repo: &Repo, changed: &[u8], harness: &dyn Fn(&[u8]) -> bool) -> 
         .zip(&code)
         .filter_map(|(f, t)| Some((f, t.as_ref()?)))
         .collect();
+    let (mut re, mut full, mut stub_re, mut callers) = (vec![], false, vec![], vec![]);
     if !changed_helpers.is_empty() {
-        let (re, full) = helper_re(&changed_helpers, &helper_code, harness);
-        vars[0].1 = re;
-        vars[4].1 = if full { b"1".to_vec() } else { vec![] };
+        (re, full) = helper_re(changed_helpers, &helper_code, harness);
     }
     if !stubs.is_empty() {
         let all: Vec<u8> = code.iter().flatten().flatten().copied().collect();
-        let aliases = stub_aliases(&all, &stubs);
-        vars[1].1 = word_re(aliases.iter().map(Vec::as_slice), true);
-        vars[3].1 = joined(stub_callers(repo, &stubs));
+        let aliases = stub_aliases(&all, stubs);
+        stub_re = word_re(aliases.iter().map(Vec::as_slice), true);
+        callers = stub_callers(repo, stubs);
     }
-    vars
+    (re, full, stub_re, callers)
 }
 
 /// `_TEST_PICK_HELPER_RE` for the changed helpers, and whether a harness file names one: each
@@ -672,18 +685,17 @@ pub fn expand(repo: &Repo, c: &Change, changed: &[u8]) -> Vec<Var> {
         f.hit.extend(x.fanout(&l.whole));
     }
     ext.extend(x.links(&f.hit));
-    ext.extend(std::mem::take(&mut f.hit));
-    let mut vars = verbs(&x, &f.out, &l.entries, &l.quiet, &mut ext);
+    ext.extend(f.hit);
+    let vars = verbs(&x, &f.out, &l.entries, &l.quiet, &mut ext);
     let cond = cond_words(&x, &f.miss, &ext);
-    let calls: Vec<Vec<u8>> = f.out.n.into_iter().collect();
     let mut head = vec![
         ("_TEST_PICK_EXT", joined(&ext)),
         ("_TEST_PICK_COND_WORDS", cond),
-        ("_TEST_PICK_CALLS", joined(&calls)),
+        ("_TEST_PICK_CALLS", joined(&f.out.n)),
         ("_TEST_PICK_OWN", joined(&f.own)),
         ("_TEST_PICK_LIBS", joined(&l.libs)),
     ];
-    head.append(&mut vars);
+    head.extend(vars);
     head
 }
 
@@ -765,10 +777,9 @@ fn follow(x: &Ctx, l: &mut Libs) -> Followed {
     let sourced = x.repo.sourced(&joined(&scope));
     scope.extend(sourced);
     let depth = x.repo.depth(&joined(&l.funcs), x.c.hot, x.c.joined);
-    let touched: Vec<&[u8]> = l.names.iter().map(|n| n.as_bytes()).collect();
     let out = Closed::read(&close(
         x.repo,
-        &joined(&touched),
+        &joined(&l.names),
         &joined(&scope),
         &joined(&l.funcs),
         depth.to_string().as_bytes(),
@@ -776,9 +787,8 @@ fn follow(x: &Ctx, l: &mut Libs) -> Followed {
     let mut hit = Set::new();
     if !out.f.is_empty() {
         l.libs.retain(|f| !out.f.contains(f));
-        let mut top = out.f.clone();
-        top.extend(x.fanout(&out.f));
-        hit.extend(top.into_iter().filter(|f| deps.contains(f)));
+        let top = out.f.iter().cloned().chain(x.fanout(&out.f));
+        hit.extend(top.filter(|f| deps.contains(f)));
     }
     hit.extend(out.r.iter().cloned());
     let own = if depth <= 1 {

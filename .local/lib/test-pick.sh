@@ -14,10 +14,16 @@ _TEST_PICK_REPO="$(git -C "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" rev-
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/uncomment.sh"
 # _test_pick_state <verb> <args>...: evals the shell assignments `agent-core pick <verb>` prints (the
 # per-change state, agent_core::pick::state, P213); status non-zero, and nothing set, when it fails.
+# Each wrapper keeps its key and status (_TEST_PICK_*_FOR, _TEST_PICK_*_RC), so a verb that fails runs
+# once a change list, not once a test file.
 _test_pick_state() { local s; s="$(pick_core "$@")" && eval "$s"; }
 _test_pick_names() {
-  [ "${_TEST_PICK_NAMES_FOR-}" = "${_TEST_PICK_LIBS-}"$'\x1f'"$1" ] && return 0
-  _test_pick_state names "$_TEST_PICK_REPO" "$1" "${_TEST_PICK_LIBS-}" && _TEST_PICK_NAMES_FOR="${_TEST_PICK_LIBS-}"$'\x1f'"$1"
+  local k="${_TEST_PICK_LIBS-}"$'\x1f'"$1"
+  [ "${_TEST_PICK_NAMES_FOR-}" = "$k" ] && return "$_TEST_PICK_NAMES_RC"
+  _TEST_PICK_NAMES_FOR=$k
+  _test_pick_state names "$_TEST_PICK_REPO" "$1" "${_TEST_PICK_LIBS-}"
+  _TEST_PICK_NAMES_RC=$?
+  return "$_TEST_PICK_NAMES_RC"
 }
 
 # The shared harness, what every test loads: sandbox.bash, suite_home.bash (each tier's setup_suite sources
@@ -51,7 +57,10 @@ _test_pick_helpers() {
 # _test_pick_aliases: `VAR repo-path` for each `VAR="$REPO_ROOT/<path>"` the shared helpers
 # (tests/helpers/*.bash) define, and one ERE for a use of any of those variables, built once
 # (agent_core::pick::state::aliases).
-_test_pick_aliases() { [ -n "${_TEST_PICK_ALIASES+x}" ] || _test_pick_state aliases "$_TEST_PICK_REPO"; }
+_test_pick_aliases() {
+  [ -n "${_TEST_PICK_ALIASES_RC-}" ] || { _test_pick_state aliases "$_TEST_PICK_REPO"; _TEST_PICK_ALIASES_RC=$?; }
+  return "$_TEST_PICK_ALIASES_RC"
+}
 
 # _test_pick_expand <changed paths>: the list with the scripts that source a changed .sh file (a
 # lib, wherever it sits) added (agent_core::pick::state::expand), to any depth (a lib that sources a lib), plus each .local/bin link
@@ -85,10 +94,13 @@ _TEST_PICK_HOT=${_TEST_PICK_HOT:-40} # mechanism: the fan-out past which a full 
 # lazy_lib, and #6143's change to it picked no phase_close.bats (ar-10305). The source graph's own reading of it is agent_core::pick::graph::sources.
 _TEST_PICK_SOURCE_RE='(^|[[:space:];&|({])(\.|source|lazy_lib)[[:space:]]'
 _test_pick_expand() {
-  [ -n "${_TEST_PICK_EXT_FOR+x}" ] && [ "$_TEST_PICK_EXT_FOR" = "${TEST_PICK_BASE-}:$1" ] && return 0
+  [ "${_TEST_PICK_EXT_FOR-}" = "${TEST_PICK_BASE-}:$1" ] && return "$_TEST_PICK_EXT_RC"
+  _TEST_PICK_EXT_FOR="${TEST_PICK_BASE-}:$1"
   _test_pick_helpers "$1" && _test_pick_joined &&
     _test_pick_state expand "$_TEST_PICK_REPO" "${TEST_PICK_BASE-}" "$_TEST_PICK_HOT" "$_TEST_PICK_ENTRY_RE" "$1" \
-      "$_TEST_PICK_STUBS" "$_TEST_PICK_STUB_CALLERS" <<<"$_TEST_PICK_JOINED" && _TEST_PICK_EXT_FOR="${TEST_PICK_BASE-}:$1"
+      "$_TEST_PICK_STUBS" "$_TEST_PICK_STUB_CALLERS" <<<"$_TEST_PICK_JOINED"
+  _TEST_PICK_EXT_RC=$?
+  return "$_TEST_PICK_EXT_RC"
 }
 
 # _test_pick_joined: sets _TEST_PICK_JOINED, once, to `<file>:0:<line>` for each source line (agent_core::pick::graph::srclines)

@@ -177,16 +177,11 @@ fn state_verb(args: &[String]) -> Option<i32> {
     let b = |s: &String| s.as_bytes().to_vec();
     let out = match args {
         [v, repo] if v == "joined" => with_repo(repo, |r| r.joined()),
-        [v, rest @ ..] if v == "word-re" && rest.len() <= 1 => {
-            let dot = match rest {
-                [] => false,
-                [d] if d == "." => true,
-                _ => return None,
-            };
+        [v, d @ ..] if v == "word-re" && matches!(d, [] | [_]) && d.iter().all(|d| d == ".") => {
             let Some(text) = stdin("word-re") else {
                 return Some(2);
             };
-            state::word_re(text.split(|c| *c == b'\n'), dot)
+            state::word_re(text.split(|c| *c == b'\n'), !d.is_empty())
         }
         [v, repo, changed, libs] if v == "names" => with_repo(repo, |r| {
             state::shell(&state::names(r, &b(changed), &b(libs)))
@@ -218,7 +213,6 @@ fn state_verb(args: &[String]) -> Option<i32> {
                 state::bash_entry(r, file.as_bytes())
             })));
         }
-        [v, map, dir] if v == "trace-read" => return Some(trace_read(map, dir)),
         _ => return None,
     };
     emit(&out);
@@ -288,6 +282,7 @@ pub fn run(args: &[String]) -> i32 {
         [v, repo, base, file] if v == "touched" => touched(repo, base, file),
         [v, names] if v == "calls" => calls(names),
         [v, repo, dir] if v == "trace-sums" => trace_sums(repo, dir),
+        [v, map, dir] if v == "trace-read" => trace_read(map, dir),
         [] => usage("pick: no verb"),
         _ => state_verb(args).unwrap_or_else(|| usage(USAGE)),
     }
