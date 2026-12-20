@@ -231,6 +231,136 @@ fn host_fails_op(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
+// ---- the `hosts` verb ----
+
+/// How long the last pass's hosts snapshot answers `hosts`: DISPATCH_KEPT_MIN minutes. The same 45
+/// as PASS_STALE_MIN in the bash entry, which headroom and stats still read through kept_read until
+/// they are native (a test fails if the two drift).
+const KEPT_MIN: i64 = 45; // mechanism: three passes of the dispatch timer, so one missed pass is no gap
+
+/// `fleet-dispatch hosts [--json] [--live]`, native for the read of the last probe's snapshot
+/// (HOSTS_SNAP, a pass's or a kick's) while it is under DISPATCH_KEPT_MIN old: a read now probes
+/// every worker, 66 s on the lease holder at load 30 (2026-12-08, ar-7988). That kept read has no
+/// lease status, holder room, stuck count (the pass runs no ssh for it) or unplaceable items;
+/// `--live` reads now. A call the snapshot cannot answer (live, stale, missing, or this machine
+/// not the lease holder, whose snapshot is the one to read) is the bash entry's, which hops to the
+/// holder or probes every worker.
+pub fn verb(args: &[String]) -> i32 {
+    let json = args.iter().any(|a| a == "--json");
+    let live = args.iter().any(|a| a == "--live");
+    let snap = format!(
+        "{}/hosts.json",
+        std::env::var("FLEET_DISPATCH_STATE")
+            .ok()
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| format!(
+                "{}/.local/state/agentctl/dispatch",
+                std::env::var("HOME").unwrap_or_default()
+            ))
+    );
+    let min = std::env::var("DISPATCH_KEPT_MIN")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(KEPT_MIN);
+    let kept = if live {
+        None
+    } else {
+        kept_rows(&snap, min, clock::now())
+    };
+    match kept {
+        Some((rows, at)) if reads_here() => {
+            print_kept(&rows, at, json);
+            0
+        }
+        _ => bash_hosts(args),
+    }
+}
+
+/// The workers of a snapshot a pass wrote at most `min` minutes ago (find -mmin -N: its age
+/// rounded up to a whole minute is under N), the holder's own row left out, and when it was
+/// written. None for a missing, empty, stale or unreadable one, or no minutes.
+fn kept_rows(snap: &str, min: i64, now: i64) -> Option<(Vec<Value>, i64)> {
+    let meta = std::fs::metadata(snap).ok().filter(|m| m.len() > 0)?;
+    let at = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs() as i64;
+    if min <= 0 || now - at > (min - 1) * 60 {
+        return None;
+    }
+    let all = json::parse(std::fs::read_to_string(snap).ok()?.trim())?;
+    let rows = match all {
+        Value::Arr(a) => a,
+        Value::Obj(kv) => kv.into_iter().map(|(_, v)| v).collect(),
+        _ => return None,
+    };
+    let rows = rows
+        .into_iter()
+        .filter(|r| *r.at("holder") != Value::Bool(true))
+        .collect();
+    Some((rows, at))
+}
+
+/// reads_here: this machine is where the read is answered: a hop's own call, or the fleet lease is
+/// not held by another (`fleet-lease held` says 1 only then).
+fn reads_here() -> bool {
+    if std::env::var("FLEET_DISPATCH_HOP").is_ok_and(|v| !v.is_empty()) {
+        return true;
+    }
+    let lease = std::env::var("FLEET_LEASE")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "fleet-lease".to_string());
+    crate::ask::sys::run(&[&lease, "held"], &crate::ask::sys::Opt::silent()).code != 1
+}
+
+fn print_kept(rows: &[Value], at: i64, json: bool) {
+    if json {
+        for r in rows {
+            emit(r.to_json());
+        }
+        return;
+    }
+    if rows.is_empty() {
+        crate::call::say("fleet-dispatch", "no fleet workers in the last snapshot");
+    } else {
+        print!("{}", hosts_text(rows));
+    }
+    emit(format!(
+        "  kept:      from the pass at {}, {} min ago; --live reads now, with the lease status, stuck starts and the queued items no worker can take",
+        clock::local_clock(at),
+        (clock::now() - at) / 60
+    ));
+}
+
+/// The bash entry's `hosts`, the same arguments: it hops to the lease holder or reads every worker now.
+fn bash_hosts(args: &[String]) -> i32 {
+    use std::os::unix::process::CommandExt;
+    let entry = crate::front::own_exe()
+        .map_err(|e| e.to_string())
+        .and_then(|e| crate::front::bash_dir(&e, "fleet-dispatch"))
+        .map(|d| d.join("fleet-dispatch"));
+    match entry {
+        Ok(entry) => {
+            let err = std::process::Command::new(&entry)
+                .arg("hosts")
+                .args(args)
+                .exec();
+            crate::call::say(
+                "fleet-dispatch",
+                &format!("exec {}: {err}", entry.display()),
+            );
+            126
+        }
+        Err(e) => {
+            crate::call::say("fleet-dispatch", &e);
+            78
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -329,5 +459,36 @@ mod tests {
         assert_eq!(cpuset_count("a-b"), None);
         assert_eq!(cpuset_count("1-2-3"), None);
         assert_eq!(cpuset_count("1-2,"), None);
+    }
+
+    #[test]
+    fn the_kept_minutes_are_the_entry_s_pass_stale_minutes() {
+        let entry = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../fleet-dispatch/fleet-dispatch"
+        ))
+        .unwrap();
+        assert!(entry.contains(&format!("\nPASS_STALE_MIN={KEPT_MIN} ")));
+    }
+
+    #[test]
+    fn a_snapshot_answers_while_it_is_younger_than_the_minutes_and_leaves_the_holder_out() {
+        let s = crate::test_util::Scratch::new("kept");
+        let snap = s.0.join("hosts.json");
+        std::fs::write(
+            &snap,
+            r#"[{"name":"a","holder":false},{"name":"me","holder":true}]"#,
+        )
+        .unwrap();
+        let p = snap.to_str().unwrap();
+        let at = std::fs::metadata(&snap).unwrap().modified().unwrap();
+        let at = at.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+        let (rows, t) = kept_rows(p, 45, at + 60).unwrap();
+        assert_eq!((rows.len(), t), (1, at));
+        assert_eq!(rows[0].at("name").text(), "a");
+        // NEGATIVE CONTROL: a snapshot 45 minutes old, or minutes of 0 (read now), is no answer
+        assert!(kept_rows(p, 45, at + 45 * 60).is_none());
+        assert!(kept_rows(p, 0, at).is_none());
+        assert!(kept_rows("/nonexistent/hosts.json", 45, at).is_none());
     }
 }
