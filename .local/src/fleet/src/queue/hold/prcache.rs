@@ -42,7 +42,8 @@ impl Eval<'_> {
         } else {
             &["glue", "pr-state", r]
         };
-        let (rc, out) = run(&self.w.glue, args, &[]);
+        let stale = [("AQ_PR_STALE_OK", "1".to_string())];
+        let (rc, out) = run(&self.w.glue, args, if self.w.stale_pr { &stale } else { &[] });
         let mut lines = out.lines();
         let state = if rc == 0 {
             lines.next().unwrap_or("").to_string()

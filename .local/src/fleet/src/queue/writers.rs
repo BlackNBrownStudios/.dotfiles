@@ -591,6 +591,7 @@ pub(crate) mod fixture {
                 &d.join("bin/glue"),
                 "case $2 in pr-state) echo OPEN;; *) exit 0;; esac",
             ),
+            stale_pr: false,
         }
     }
 

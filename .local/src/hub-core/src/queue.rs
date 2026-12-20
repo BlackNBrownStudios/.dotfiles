@@ -1107,6 +1107,11 @@ pub fn in_process(argv: &[String]) -> Option<Result<String, String>> {
     }
 }
 
+/// Whether [`in_process`] answers `argv`: an `agent-queue` read verb with `--json`.
+pub fn runs_in_process(argv: &[String]) -> bool {
+    matches!(argv.split_first(), Some((tool, args)) if tool == CLI && fleet_tools::queue::hub::runs(args))
+}
+
 /// Whether this process's lists join each item's board row ([`join_points`]).
 static POINTS: AtomicBool = AtomicBool::new(false);
 

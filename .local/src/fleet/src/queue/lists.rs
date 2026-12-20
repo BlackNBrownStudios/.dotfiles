@@ -336,6 +336,7 @@ fn table(items: Vec<Value>) -> Result<Vec<String>, String> {
 /// What `list` was asked for.
 struct ListArgs {
     json_out: bool,
+    cached: bool,
     points: bool,
     brief: bool,
     keys: String,
@@ -345,7 +346,7 @@ struct ListArgs {
 
 /// `list`'s options, and the states `--state` names.
 fn list_args(args: &[String]) -> Result<ListArgs, i32> {
-    let (mut json_out, mut points, mut brief) = (false, false, false);
+    let (mut json_out, mut points, mut brief, mut cached) = (false, false, false, false);
     let (mut keys, mut state) = (String::new(), "active".to_string());
     let (mut date, mut since) = (None, None);
     let mut it = args.iter();
@@ -359,8 +360,8 @@ fn list_args(args: &[String]) -> Result<ListArgs, i32> {
         match a.as_str() {
             "--json" => json_out = true,
             "--points" => points = true,
-            // A stale open-PR list answers, refreshed behind the read (glue.sh pr_list_refresh_bg).
-            "--cached" => std::env::set_var("AQ_PR_STALE_OK", "1"),
+            // A stale open-PR list answers, refreshed behind the read (glue.rs listed_open).
+            "--cached" => cached = true,
             "--brief" => brief = true,
             "--keys" => keys = value(a)?.replace(',', " "),
             "--state" => state = value(a)?,
@@ -394,6 +395,7 @@ fn list_args(args: &[String]) -> Result<ListArgs, i32> {
     }
     Ok(ListArgs {
         json_out,
+        cached,
         points,
         brief,
         keys,
@@ -454,6 +456,7 @@ pub fn list(args: &[String]) -> i32 {
         Err(rc) => return rc,
     };
     let s = match setting() {
+        Ok(s) if a.cached => s.with_stale_pr(),
         Ok(s) => s,
         Err(rc) => return rc,
     };
@@ -682,7 +685,7 @@ fn pass(ch: &Call, dir: &Path, ask: &Ask, first: bool, release: &dyn Fn()) -> Re
         let mine = std::env::var("AGENT_QUEUE_SID").is_ok_and(|v| v == sid)
             && std::env::var("AGENT_QUEUE_ITEM").is_ok_and(|v| v == slug);
         if mine {
-            eprintln!("agent-queue: {slug}: no copy here or on origin names {sid}, the run fleet-dispatch started for it; its start has not reached this clone");
+            super::addops::note(format!("{slug}: no copy here or on origin names {sid}, the run fleet-dispatch started for it; its start has not reached this clone"));
             if f.is_none() {
                 return Ok(Pass::Rc(SHOW_UNSEEN));
             }

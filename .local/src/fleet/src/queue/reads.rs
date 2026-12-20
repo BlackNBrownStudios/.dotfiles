@@ -299,7 +299,7 @@ fn mine_pick(s: &Setting, o: &MineArgs, sid: &str) -> Result<String, i32> {
         [one] => Ok(one.slug.clone()),
         _ if !o.newest => {
             let names: String = found.iter().map(|m| format!("{} ", m.slug)).collect();
-            eprintln!("agent-queue: more than one item is this session's: {names}");
+            super::addops::note(format!("more than one item is this session's: {names}"));
             Err(2)
         }
         _ => newest(&found)

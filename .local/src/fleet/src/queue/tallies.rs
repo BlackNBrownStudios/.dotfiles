@@ -381,6 +381,7 @@ pub fn owner_check(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::json;
 
     fn args(s: &str) -> Vec<String> {
         s.split(' ').map(String::from).collect()

@@ -48,13 +48,40 @@ pub(super) fn out(line: &str) -> bool {
     })
 }
 
-/// The verbs this runs: `list`, `stats` and `show <slug> --json` (the text `show` prints the file,
-/// which a hub never asks for).
-fn runs(args: &[String]) -> bool {
+/// Whether `args` is a verb this runs: `list`, `stats` and `show <slug>` with `--json` (the text
+/// forms print through other paths, and the text `show` prints the file, which a hub never asks for).
+pub fn runs(args: &[String]) -> bool {
+    let json = args.iter().any(|a| a == "--json");
     match args.first().map(String::as_str) {
-        Some("list" | "stats") => true,
-        Some("show") => args.iter().any(|a| a == "--json"),
+        Some("list" | "stats" | "show") => json,
         _ => false,
+    }
+}
+
+/// Ends the capture when the verb returns or unwinds, so a panic on a worker thread cannot leave
+/// the next read on it refused as nested.
+struct Capture;
+
+impl Capture {
+    /// None when a capture is already open on this thread (left as it is).
+    fn open() -> Option<Capture> {
+        KEPT.with(|k| {
+            let mut k = k.borrow_mut();
+            k.is_none().then(|| {
+                *k = Some(Kept::default());
+                Capture
+            })
+        })
+    }
+
+    fn close(self) -> Kept {
+        KEPT.with(|k| k.borrow_mut().take()).unwrap_or_default()
+    }
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        KEPT.with(|k| *k.borrow_mut() = None);
     }
 }
 
@@ -64,19 +91,16 @@ pub fn run(args: &[String]) -> Option<Result<String, String>> {
     if !runs(args) {
         return None;
     }
-    // A hub list reads the open-PR list it has, refreshed behind the read, never waiting on gh
-    // (`list --cached`, ar-9980); the glue programs read the variable, and no write the hub
-    // spawns does (hub-core's runner drops it from their environment).
     let verb: fn(&[String]) -> i32 = match args[0].as_str() {
         "list" => super::lists::list,
         "stats" => super::stats::stats,
         _ => super::lists::show,
     };
-    if KEPT.with(|k| k.borrow_mut().replace(Kept::default())).is_some() {
+    let Some(capture) = Capture::open() else {
         return Some(Err("agent-queue: a read verb ran inside another".into()));
-    }
+    };
     let rc = verb(&args[1..]);
-    let kept = KEPT.with(|k| k.borrow_mut().take()).unwrap_or_default();
+    let kept = capture.close();
     Some(if rc == 0 {
         Ok(kept.out.iter().map(|l| format!("{l}\n")).collect())
     } else if kept.said.is_empty() {
@@ -97,6 +121,8 @@ mod tests {
     #[test]
     fn only_the_read_verbs_run_here() {
         assert!(runs(&args(&["list", "--json"])));
+        assert!(!runs(&args(&["list", "--state", "done"])));
+        assert!(!runs(&args(&["stats"])));
         assert!(runs(&args(&["stats", "--json"])));
         assert!(runs(&args(&["show", "ar-1", "--json"])));
         assert!(!runs(&args(&["show", "ar-1"])));
@@ -108,9 +134,26 @@ mod tests {
     #[test]
     fn a_refusal_is_kept_and_says_why() {
         // An unknown option is refused before any store is read.
-        let r = run(&args(&["list", "--bogus"])).expect("list runs here");
+        let r = run(&args(&["list", "--json", "--bogus"])).expect("list runs here");
         assert_eq!(r, Err("agent-queue: unknown option: --bogus".to_string()));
         assert!(!active(), "the capture ends with the verb");
+    }
+
+    #[test]
+    fn a_verb_that_panics_leaves_no_capture_behind() {
+        let r = std::thread::spawn(|| {
+            let _c = Capture::open().expect("first");
+            assert!(Capture::open().is_none(), "no nesting");
+            assert!(active());
+            panic!("a verb died");
+        })
+        .join();
+        assert!(r.is_err());
+        // The panic ran on its own thread; on this one a nested open is also refused and cleaned up.
+        let c = Capture::open().expect("free");
+        assert!(active());
+        drop(c);
+        assert!(!active());
     }
 
     #[test]

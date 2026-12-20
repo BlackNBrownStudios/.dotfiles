@@ -173,10 +173,10 @@ pub(super) fn take_exclusive(c: &Call, dir: &Path) -> Result<Result<File, i32>, 
 }
 
 fn busy_named(t: &lock::Taker) -> i32 {
-    eprintln!(
-        "agent-queue: the queue is locked by another writer (who held it: {})",
+    super::addops::note(format!(
+        "the queue is locked by another writer (who held it: {})",
         t.miss_log.display()
-    );
+    ));
     EX_TEMPFAIL
 }
 
@@ -273,7 +273,7 @@ pub(super) fn find_item(
         Err(busy) => return Ok(Err(busy)),
     };
     if copies.len() > 1 {
-        eprintln!("agent-queue: {}", twins(slug, &copies));
+        super::addops::note(twins(slug, &copies));
         return Ok(Err(EX_DATAERR));
     }
     if let Some(sid) = sid {
@@ -418,7 +418,7 @@ fn op_owners(c: &Call) -> Result<i32, String> {
 }
 
 /// The world a hold op reads (hold::World), every flag of it passed by front.rs `held_op`.
-pub(crate) const HOLD_WORLD: [&str; 11] = [
+pub(crate) const HOLD_WORLD: [&str; 12] = [
     "--asks",
     "--ask-bin",
     "--hold-bin",
@@ -430,6 +430,7 @@ pub(crate) const HOLD_WORLD: [&str; 11] = [
     "--prio-words",
     "--glue",
     "--now",
+    "--pr-stale",
 ];
 
 pub(crate) fn hold_world(c: &Call) -> Result<hold::World, String> {
@@ -455,6 +456,7 @@ pub(crate) fn hold_world(c: &Call) -> Result<hold::World, String> {
             .collect(),
         now: c.flag("--now").map(String::from),
         glue: c.need("--glue")?.into(),
+        stale_pr: c.flag("--pr-stale").is_some(),
     })
 }
 

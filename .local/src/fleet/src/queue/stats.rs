@@ -85,7 +85,7 @@ pub fn stats(args: &[String]) -> i32 {
         match flow_days(&since) {
             Ok(v) => v,
             Err(day) => {
-                eprintln!("agent-queue: notes log --steps could not be read for {day}, so stats --flow has no figures");
+                super::addops::note(format!("notes log --steps could not be read for {day}, so stats --flow has no figures"));
                 return 1;
             }
         }
