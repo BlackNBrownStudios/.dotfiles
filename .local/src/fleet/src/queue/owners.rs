@@ -2,9 +2,9 @@
 //! store op `owners`, the native `overlaps` and `owner-check` (tallies) and `row_last_done`, and the
 //! plan phase a task names). An add, a set, a plan's queueing, notes' overlap report, dispatch's PR
 //! twin and row close, agent-land's row close and fleet-sessions' PR owner all ask it, so one red,
-//! one row, one PR and one plan phase each have one live item. It reads the active item files as item-list lists them (the
-//! header's last value of a key wins, `row` as items.rs derive_row derives it), under the shared lock the store op
-//! takes unless the caller passes `--held`.
+//! one row, one PR and one plan phase each have one live item. It reads the active item files as
+//! item-list lists them (the header's last value of a key wins, `row` as items.rs derive_row
+//! derives it), under the shared lock the store op takes unless the caller passes `--held`.
 
 use super::admit::land_step_refs;
 use super::store;
@@ -204,19 +204,23 @@ impl Item {
         self.row.eq_ignore_ascii_case(row) || words(&self.takes).contains(&row.to_ascii_lowercase())
     }
 
-    /// The asker's own item, which owns nothing for it: its `session:` is `me`, or it has none (or
-    /// `me` past its `<host>@`) and its `sessions:` lists `sid`.
+    /// The asker's own item, which owns nothing for it: its `session:` is `me`, or `reads_sessions`
+    /// and its `sessions:` lists `sid`.
     pub fn of_session(&self, me: &str, sid: &str) -> bool {
-        if !me.is_empty() && self.session == me {
-            return true;
-        }
+        (!me.is_empty() && self.session == me)
+            || (self.reads_sessions(me)
+                && !sid.is_empty()
+                && self.sessions.split(' ').any(|x| x == sid))
+    }
+
+    /// `of_session` reads its `sessions:`: its `session:` is not `me` but is empty or `me` past
+    /// its `<host>@`.
+    pub fn reads_sessions(&self, me: &str) -> bool {
         let bare = match me.split_once('@') {
             Some((host, rest)) if !host.contains(':') => rest,
             _ => me,
         };
-        (self.session.is_empty() || self.session == bare)
-            && !sid.is_empty()
-            && self.sessions.split(' ').any(|x| x == sid)
+        !(self.session == me && !me.is_empty()) && (self.session.is_empty() || self.session == bare)
     }
 
     /// PLAN_ITEMS_JQ `holds_plan`: it holds phases of `plan` for a session reading its own plan's
@@ -481,9 +485,10 @@ pub fn rank_key(it: &Item) -> Option<(String, String)> {
 
 /// live_owner: the items, `me` aside, that own the value. Kinds, by value:
 /// `area <project>:<area>`, `cause cause:<id>`, `row <board>:<id>` (`works_row`), `plan
-/// <file>[#<phase>]`, and `pr <owner>/<repo>#<N>` (`owns_pr`, ranked by `rank`): for a `twin` `me`
-/// in the queue, a review item owns it only when it was queued before `me` (ucp-486 and
-/// ucp-486-finish-landing both parked on #2127 and each got a lander, ar-6427).
+/// <file>[#<phase>]`, and `pr <owner>/<repo>#<N>` (`owns_pr`). With `twin` the PR owners are
+/// ranked by `rank`, and for a `me` in the queue a review item owns it only when it was queued
+/// before `me` (ucp-486 and ucp-486-finish-landing both parked on #2127 and each got a lander,
+/// ar-6427).
 pub fn owners<'a>(items: &'a [Item], q: &Ask) -> Result<Vec<&'a Item>, String> {
     let lv = q.value.to_ascii_lowercase();
     let mut hash = q.value.split('#');
@@ -518,7 +523,7 @@ pub fn owners<'a>(items: &'a [Item], q: &Ask) -> Result<Vec<&'a Item>, String> {
             out.push(it);
         }
     }
-    if q.kind == "pr" {
+    if q.kind == "pr" && q.twin {
         rank(&mut out);
     }
     Ok(out)

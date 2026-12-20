@@ -432,11 +432,11 @@ close_row() {
   # A row another open item works or takes closes with that item's landing, as agent-land's row_worker leaves it:
   # an ask's resume item shares its asking item's row (ask-resume asking_row). The rule is agent-queue's
   # owner-check (fleet src/queue/owners.rs). A --repeat rerun keeps the slug, so the other item is told by its
-  # file (row_newer_item). A queue that cannot be read leaves the row too.
+  # file (row_newer_item), or by its slug when it has none. A queue that cannot be read leaves the row too.
   local src=0 mine
   mine=$(jq -r '.file // ""' <<<"$it")
-  agent-queue owner-check ${mine:+--self-file "$mine"} --row "$(jq -r .row <<<"$it")" >/dev/null 2>&1 || src=$?
-  case $src in 0) ;; 3) reap_unstuck "$1"; return 0 ;; *) return 0 ;; esac
+  agent-queue owner-check ${mine:+--self-file "$mine"} ${mine:---self "$1"} --row "$(jq -r .row <<<"$it")" >/dev/null 2>&1 || src=$?
+  case $src in 0) ;; 3) reap_unstuck "$1"; return 0 ;; *) echo "close_row: agent-queue owner-check exit $src, $key left open" >&2; return 0 ;; esac
   # The row closes on the item's first PR: pr: and merged: are lists in step, one PR per repo.
   oid=$(jq -r '.merged // "" | split(" ")[0] // empty' <<<"$it"); pr=$(jq -r '.pr // "" | split(" ")[0] // empty' <<<"$it")
   dir=$(so_pr_dir "$pr" "$project")

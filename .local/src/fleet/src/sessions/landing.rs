@@ -209,12 +209,13 @@ fn owns(item: &Value, a: &Ask) -> Result<bool, ()> {
     }
     let it = Item::from_json(item);
     if item.at("state").as_str() != Some("queued") {
-        let sessions = item.at("sessions");
-        if !a.sid.is_empty() && sessions.truthy() && sessions.as_str().is_none() {
-            return Err(());
-        }
         if it.of_session(a.me, a.sid) {
             return Ok(false);
+        }
+        let sessions = item.at("sessions");
+        let odd = sessions.truthy() && sessions.as_str().is_none();
+        if odd && !a.sid.is_empty() && it.reads_sessions(a.me) {
+            return Err(());
         }
     }
     Ok(it.owns_pr(a.pr, !a.fields.trim().is_empty(), a.keep == Keep::Live))
@@ -444,6 +445,12 @@ mod tests {
             open_pr_owner(bad, &ask("-", "", "")).as_deref(),
             Some("x"),
             "and reads it only with a sid"
+        );
+        let other = r#"{"slug":"x","state":"running","session":"w:agent-5","pr":"o/c#9","sessions":["s2"]}"#;
+        assert_eq!(
+            open_pr_owner(other, &ask("-", "s2", "w:agent-1")).as_deref(),
+            Some("x"),
+            "nor when its session: is another's"
         );
     }
 
