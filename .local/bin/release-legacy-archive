@@ -3,7 +3,8 @@
 #
 #   release-legacy-archive [--dry-run] [--no-logs] <project>
 #
-# Covers <project> and the projects whose registry `repo` is it. Writes, whole, the lab project's
+# Covers <project> and the projects whose registry `repo` is it; a project in a repo whose own
+# project has no lab (an app in a monorepo) is covered alone. Writes, whole, the lab project's
 # versions/legacy.md (legacy tags, release runs, Deployments) and copies each legacy run's log zip
 # to $RELEASE_ARCHIVE_DIR/<project>/<run-id>.zip once. Legacy is release-state's provenance, read
 # through `release-state provenance`, never recomputed. Deletes nothing. --dry-run prints the
@@ -45,7 +46,8 @@ MAP="$(project_map_file)"
 [ -f "$MAP" ] || die "no project map"
 
 repo_key="$(project_repo_name "$proj")"
-[ "$repo_key" = "$proj" ] || die "$proj shares $repo_key's checkout; run it for $repo_key, which covers $proj"
+[ "$repo_key" = "$proj" ] || [ -z "$(project_field "$repo_key" lab)" ] \
+  || die "$proj shares $repo_key's checkout; run it for $repo_key, which covers $proj"
 repo="$(project_repo_path "$proj")"
 [ -n "$repo" ] && [ -d "$repo/.git" ] || die "$proj has no checkout"
 slug="$(origin_repo "$repo" github.com)" || slug=""
@@ -59,9 +61,11 @@ LEDGER="$root/$proj/versions/legacy.md"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-# The projects covered: <project> and the ones that name it as their repo.
-mapfile -t projects < <(project_lab_names "$proj")
+# The projects covered: <project> and the ones that name it as their repo, or <project> alone in a
+# repo with no ledger of its own.
+if [ "$repo_key" = "$proj" ]; then mapfile -t projects < <(project_lab_names "$proj"); else projects=(); fi
 [ "${#projects[@]}" -gt 0 ] || projects=("$proj")
+covered="$(printf '%s\n' "${projects[@]}" | jq -R . | jq -sc .)"
 
 # Every tag each project owns, with its provenance, tagged with the project.
 fetch=--fetch
@@ -73,14 +77,14 @@ done
 touch "$tmp/tags"
 jq -s 'map({(.tag): .}) | add // {}' "$tmp/tags" >"$tmp/tagmap"
 
-# Where the repo's line starts: the oldest flow tag of the repo's own project. A run with no tag
-# before it is legacy; with no flow tag yet, every run is.
-start="$(jq -s --arg k "$repo_key" '[.[] | select(.project == $k and .provenance == "flow") | .at | numbers] | min // empty' "$tmp/tags")"
+# Where the line starts: the oldest flow tag of <project>. A run with no tag before it is legacy;
+# with no flow tag yet, every run is.
+start="$(jq -s --arg k "$proj" '[.[] | select(.project == $k and .provenance == "flow") | .at | numbers] | min // empty' "$tmp/tags")"
 
 # The release workflows (see the header), each a file name the Actions API takes as an id.
-mapfile -t workflows < <(jq -r --arg k "$repo_key" '
+mapfile -t workflows < <(jq -r --arg k "$repo_key" --argjson ps "$covered" '
   .trackers as $t
-  | [$t | to_entries[] | select(.value | type == "object") | select(.key == $k or .value.repo == $k)
+  | [$t | to_entries[] | select(.value | type == "object") | select(.key as $x | any($ps[]; . == $x))
      | .value.targets[]? | select(.pinned.deployed == true) | .id] as $stores
   | ($t[$k] // {}) as $r
   | ([$r.buildWorkflows[]?]
@@ -131,10 +135,11 @@ for p in $(jq -r .project "$tmp/deploys" | sort -u); do
   "$RELEASE_STATE" provenance --dated "$p" "${vs[@]}" 2>/dev/null | jq -c --arg p "$p" '. + {project: $p}' >>"$tmp/dprov" \
     || die "release-state provenance $p failed"
 done
-jq -s --slurpfile pv "$tmp/dprov" '
+jq -s --slurpfile pv "$tmp/dprov" --argjson ps "$covered" '
   ($pv | map({("\(.project)\t\(.value)\t\(.at)"): .provenance}) | add // {}) as $pm
   | map(. + {provenance: ($pm["\(.project)\t\(.version)\t\(.created_at | fromdate)"] // "legacy")})
-  | map(select(.provenance == "legacy")) | sort_by(.created_at) | reverse' "$tmp/deploys" >"$tmp/legacy-deploys" \
+  | map(select(.provenance == "legacy" and (.project as $p | any($ps[]; . == $p)))) | sort_by(.created_at) | reverse' "$tmp/deploys" \
+  >"$tmp/legacy-deploys" \
   || die "could not hold the Deployments of $slug to their provenance"
 
 # Each legacy Deployment's newest status, one call each.
