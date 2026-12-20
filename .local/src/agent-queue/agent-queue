@@ -168,7 +168,7 @@
 #   admission [--json] [--exemptions]    the runnable items, the adds sent to the board and the land steps let in in 7 days
 #   mix [--json]          each class of service: share, runnable, started in its window, and the starved ones
 #   lock-miss [--hours H] [--max N]   the queue lock timeouts in the last H hours (1) against N (3); exit 1 over it
-# Starts at add (fleet-dispatch start --item, see start_at_add): an urgent or high plan item, and, from
+# Starts at add (fleet-dispatch start --item, see fleet src/queue/writers.rs start_at_add): an urgent or high plan item, and, from
 # the human at hand (caller_at_hand), an urgent oneshot and each queued phase of an urgent or high --plan.
 # A held add waits in queued/ on its own after: and hold tags (src/queue/hold.rs), and dispatch starts it once they
 # clear; only a wait on a board row (--after <row-id>) is filed as its board row carrying the gate, and
@@ -193,7 +193,7 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/core.sh"
 # The verb libs load on first call (lazy_lib, core.sh): a start sourced all of them, about 40 ms (ar-9957).
-lazy_lib "$SPLIT_DIR"/lib/{holds,glue,plan,move,settle,set}.sh
+lazy_lib "$SPLIT_DIR"/lib/{holds,glue,plan,settle,set}.sh
 # <<< tool libs
 
 set -uo pipefail
@@ -443,14 +443,14 @@ trap 'exit 1' "$AQ_TWIN_SIG"
 # store-sync-fresh (ar-3439: a worker's claim started an item 12 seconds after origin held the
 # dispatcher's start, 2026-12-03).
 case "${1:-}" in
-  cancel | drop | return | start | reopen) fresh_item "${2:-}" ;;
+  cancel | drop | return) fresh_item "${2:-}" ;;
 esac
 command -v jq >/dev/null || die "jq not on PATH"
 case "${1:-}" in
   # A work machine queues nothing, and a client's project is refused off its machine (src/queue/additem.rs add_guard).
   # add is the native verb (fleet src/queue/add.rs, add --plan: planadd.rs), never run through this entry.
   set) shift; client_set_guard "$@"; cmd_set "$@" ;;
-  cancel | drop | return | reclose | link | start | reopen | gate) v="$1"; shift; "cmd_$v" "$@" ;;
+  cancel | drop | return | reclose | link | gate) v="$1"; shift; "cmd_$v" "$@" ;;
   drop-evidence | glue | outbox-filed | settle-after | phases-resolve) v="${1//-/_}"; shift; "cmd_$v" "$@" ;;
   release-waiting | held-tasks) hold_run "$@" ;;
   backfill-briefs) shift; aq_store backfill-briefs --entry "$0" --map "$AQ_MAP" --in-session "$(caller_in_session && echo 1)" -- "$@" ;;

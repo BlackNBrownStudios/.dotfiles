@@ -1,4 +1,4 @@
-//! The move.sh verbs that hand an item on, native: `claim` (a session recorded, an own claim's start),
+//! The verbs that hand an item on (once lib/move.sh's), native: `claim` (a session recorded, an own claim's start),
 //! `requeue` (back to the queue behind a held resource) and `handoff` (to a fresh session, or to review on
 //! an awaited PR). Each moves through moveverbs.rs's move under the exclusive lock and reports the move once
 //! the lock is gone, as move does. The caller's tmux session, window and host come from the glue
@@ -204,14 +204,7 @@ fn area_held(s: &Setting, f: &Path, slug: &str) -> Result<(), i32> {
         area: &area,
         ..Checks::default()
     };
-    let said = addcheck::check(&owners::active_items(&s.dir), &q, &q.steps()).map_err(die)?;
-    if let Some(l) = &said.err {
-        eprintln!("{l}");
-    }
-    match said.rc {
-        0 => Ok(()),
-        rc => Err(rc),
-    }
+    addcheck::held(&owners::active_items(&s.dir), &q)
 }
 
 /// `agent-queue requeue <slug> --hold <resource> [--class <class>]`: put an active item back in the queue,

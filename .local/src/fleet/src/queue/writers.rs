@@ -435,7 +435,7 @@ pub fn start_at_add(w: &World, file: &str, slug: &str, priority: &str) {
 }
 
 /// `notes [--profile P] ptask <project> [--owner agent] <args>...`, its output dropped.
-fn ptask(prof: &str, project: &str, agent: bool, args: &[String]) -> bool {
+pub(super) fn ptask(prof: &str, project: &str, agent: bool, args: &[String]) -> bool {
     let mut c = Command::new(NOTES);
     if !prof.is_empty() {
         c.args(["--profile", prof]);
@@ -454,7 +454,7 @@ fn ptask(prof: &str, project: &str, agent: bool, args: &[String]) -> bool {
 }
 
 /// [`ptask`] as the command to run by hand.
-fn ptask_hint(prof: &str, project: &str, agent: bool, args: &[String]) -> String {
+pub(super) fn ptask_hint(prof: &str, project: &str, agent: bool, args: &[String]) -> String {
     format!(
         "notes {}ptask {project} {} {}",
         if prof.is_empty() {
