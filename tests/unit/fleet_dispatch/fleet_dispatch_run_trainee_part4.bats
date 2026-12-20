@@ -27,6 +27,15 @@ load 'fleet_dispatch_run_trainee'
   assert_output --regexp 'machine pace: t-one \(load [0-9.]+ .*, and no fleet worker takes it\), the trainee floor.s item waits'
   refute_output --partial 'started queue item'
   assert_not_called 'opencode run'
+  # The journal (logger stubbed to FLEET_DISPATCH_JOURNAL) holds it too, not only the pass's stdout (ar-10581).
+  run grep -c "trainee floor: the batch review and a trainee PR's owner (claude) wait: load" "$FLEET_DISPATCH_JOURNAL"
+  assert_output 1
+  # The store keeps the cause without the load figure a pass changes, so a steady wait is one line a day.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  run jq -r .why "$FLEET_DISPATCH_DIR/trainee-floor.jsonl"
+  assert_line "the batch review and a trainee PR's owner (claude) wait on this machine's pace"
+  run grep -c "wait on this machine's pace" "$FLEET_DISPATCH_DIR/trainee-floor.jsonl"
+  assert_output 1
   # Under it with Claude usage unreadable, the trainee row starts and the batch review waits, never a BLOCKED pass.
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
   acct main:unread
@@ -84,6 +93,13 @@ load 'fleet_dispatch_run_trainee'
   # While it is open no second batch is filed.
   TRAINEE_LANE="$lane,\"max_waiting\":5,\"review_batch\":1}" run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'trainee floor: 2 diff(s) wait for the batch review already open'
+  # Each reason no batch is filed reaches the journal, so a day with no batch review names why (ar-10581).
+  run grep -cF 'trainee floor: 2 diff(s) wait for the batch review already open' "$FLEET_DISPATCH_JOURNAL"
+  assert_output 1
+  # The store holds that cause, and not the batch filed, which is no reason the floor started nothing.
+  run jq -r .why "$FLEET_DISPATCH_DIR/trainee-floor.jsonl"
+  assert_line '2 diff(s) wait for the batch review already open'
+  refute_output --partial 'reviews 2 diff(s)'
   # Short of review_batch, a trainee at max_waiting (its 3 rows in review, w-pr counted) makes the batch due.
   agent-queue move "$b" done --status ok >/dev/null
   TRAINEE_LANE="$lane,\"max_waiting\":2,\"review_batch\":9}" run "$REPO_ROOT/.local/bin/fleet-dispatch" run

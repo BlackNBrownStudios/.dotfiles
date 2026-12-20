@@ -530,20 +530,38 @@ pipeline_flow_fixture() {
   assert_failure 2
 }
 
-@test "pipeline --check held: a queued item with a pending gate trips it; a desk turn, a running hold and a clear queue pass; an unreadable list exits 2" {
-  items_stub "$(item a queued high human)" "$(item b queued high human '{"hold":"hold:unity (behind c, unity-build)"}')" \
-    "$(item d queued high human '{"hold":"hold:unity (desk:auth waits for the human, away)"}')" \
-    "$(item e running high human '{"hold":"after x"}')"
+# ar-10535: the check counted every queued hold, so it paged on items no reap step moves (their own PR, stacked
+# after a PR, a plan chain with no rows). It now runs held-rows.sh held_items, the reap's own selection.
+@test "pipeline --check held: counts what a reap step returns, and passes an item with its own PR, one stacked after a PR, a chain with no rows (ar-10535)" {
+  # r <slug> <hold> [extra json]: a queued item with a board row
+  r() { item "$1" queued high "board:game:$1" "$(jq -cn --arg s "$1" --arg h "$2" --argjson x "${3:-{\}}" '{row: "game:\($s)", hold: $h} + $x')"; }
+  # NEGATIVE CONTROLS: an ask hold on an item with its own PR (ar-10131), a far at: with a PR, one stacked after
+  # an item with a PR, a plan chain with no rows, a desk turn, a near at:, a running hold
+  items_stub "$(r owned 'ask:k1=a+b (pending)' '{"pr":"o/game#1"}')" "$(r pr-at 'at:2099-01-01T09:00' '{"open_pr":"o/game#2"}')" \
+    "$(r base '' '{"open_pr":"o/game#3"}')" "$(r stacked 'after base')" \
+    "$(item p1 queued high plan:x)" "$(item p2 queued high plan:x '{"hold":"after p1"}')" "$(item p3 queued high plan:x '{"hold":"after p2"}')" \
+    "$(r desk 'hold:unity (behind c, unity-build)')" "$(r soon "at:$(date -d '+2 hours' +%Y-%m-%dT%H:00)")" \
+    "$(item run running high board:game:run '{"row":"game:run","hold":"after up"}')"
   export BENCH_ITEMS_CMD=items-stub
   run "$SUBJECT" pipeline --check held
   assert_success
   assert_output ''
-  # NEGATIVE CONTROL: the same queue with two items still behind their gates
-  items_stub "$(item a queued high human)" "$(item f queued high human '{"hold":"after up"}')" \
-    "$(item g queued high human '{"hold":"rbw:infra/key (not in rbw)"}')"
+  # what a reap step returns: a far at:, a wait after a live item with a row and no PR, a pending ask its row can carry
+  cat >> "$SANDBOX/items.jsonl" <<<"$(r far 'at:2099-01-01T09:00')
+$(r up '')
+$(r after-up 'after up')
+$(r asked 'ask:k2=a+b (pending)')"
   run "$SUBJECT" pipeline --check held
   assert_failure 1
-  assert_output '2 queued with a pending gate, which belongs on its board row: f (after up), g (rbw:infra/key (not in rbw))'
+  assert_output '3 queued on a gate its board row can carry: far (at:2099-01-01T09:00), after-up (after up), asked (ask:k2=a+b (pending))'
+  # the check and the starved branch's held_queued count and name the same items, read from the same queue
+  local line=$output slugs
+  # shellcheck source=/dev/null
+  . "$BATS_TEST_DIRNAME/../../../.local/src/fleet-dispatch/lib/held-rows.sh"
+  agent-queue() { cat "$SANDBOX/items.jsonl"; }
+  slugs=$(held_queued 4102444800 | sed 's/ .*//')
+  assert_equal "$(wc -l <<<"$slugs")" 3
+  for s in $slugs; do [[ $line == *" $s ("* ]] || fail "held_queued names $s, the check does not: $line"; done
   export BENCH_ITEMS_CMD=false
   run "$SUBJECT" pipeline --check held
   assert_failure 2
@@ -551,20 +569,20 @@ pipeline_flow_fixture() {
 
 @test "pipeline --check held: an at: hold within 24h passes and one further out trips it, the bound being the reap's (ar-10544)" {
   export BENCH_NOW=1797681600 # 2026-12-19T12:00:00Z
-  # the bound is the hours the reap returns by (held-rows.sh), so a change there fails here until the check follows
+  # the bound is the hours the reap returns by (held-rows.sh), read on fleet-bench's clock (BENCH_NOW)
   h=$(sed -n 's/^HELD_AT_NEAR_H=\([0-9]*\).*/\1/p' "$BATS_TEST_DIRNAME/../../../.local/src/fleet-dispatch/lib/held-rows.sh")
   near=$(date -d "@$((BENCH_NOW + h * 3600))" +%Y-%m-%dT%H:%M)
   past=$(date -d "@$((BENCH_NOW + h * 3600 + 60))" +%Y-%m-%dT%H:%M)
-  items_stub "$(item a queued high human "{\"hold\":\"at:$near\"}")"
+  items_stub "$(item a queued high human "{\"row\":\"game:a\",\"hold\":\"at:$near\"}")"
   export BENCH_ITEMS_CMD=items-stub
   run "$SUBJECT" pipeline --check held
   assert_success
   assert_output ''
   # NEGATIVE CONTROL: the same hold a minute past the bound
-  items_stub "$(item a queued high human "{\"hold\":\"at:$past\"}")"
+  items_stub "$(item a queued high human "{\"row\":\"game:a\",\"hold\":\"at:$past\"}")"
   run "$SUBJECT" pipeline --check held
   assert_failure 1
-  assert_output "1 queued with a pending gate, which belongs on its board row: a (at:$past)"
+  assert_output "1 queued on a gate its board row can carry: a (at:$past)"
 }
 
 @test "pipeline --check owner: an active item no session owns trips it; owned and queued items pass; an unreadable list exits 2" {

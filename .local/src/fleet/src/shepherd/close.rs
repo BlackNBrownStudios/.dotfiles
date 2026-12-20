@@ -1,6 +1,7 @@
 //! close_sample: the timer closer. Every row it reads already has a close verdict of now (CLOSE_JQ
-//! in fleet-sessions: quiet FLEET_IDLE_CLOSE_MIN, nothing that would lose work), so it re-proves
-//! none of it but the quiet, which still_quiet reads again right before it acts.
+//! in fleet-sessions: quiet FLEET_IDLE_CLOSE_MIN, or a DONE row whose item is back in the queue,
+//! nothing that would lose work), so it re-proves none of it but the quiet, which still_quiet reads
+//! again right before it acts.
 //! - Empty prompt, nothing typed yet: claim (mark --close, once per session) and type
 //!   `/wind-down auto`, `/wind-down quiet` for CHAT. Typing is the one model-free way in; a
 //!   SendMessage to another permission mode waits unseen. A pane another send holds (exit 75) gives
@@ -215,17 +216,27 @@ fn idle_since(list: &str, pane: &str) -> Option<i64> {
     None
 }
 
-/// False when agent-panel, read now, shows the pane's session active under FLEET_IDLE_CLOSE_MIN
-/// ago. The verdict rests on idle readings the pass collected at its start, a minute or more before
-/// close_sample acts: hub/dotfiles:1 was closed at 18:19Z on 2026-11-30, within two minutes of the
-/// human typing into it. No row for the pane (its claude gone, or a list that failed) is no news of
-/// activity, so the verdict stands: a failed source already blinds the pass's own row.
-fn still_quiet(ctx: &Ctx, host: &str, at: &str, target: &str) -> bool {
+/// Whether a live idle_since still matches the pass's reading: it is quiet FLEET_IDLE_CLOSE_MIN,
+/// or it began no later than `quiet_from` (the pass's own idle start: idle_min is floored and the
+/// pass read it before generated_epoch, so its own reading needs no slack). Only a verdict before the timer leans on the second (requeued, ar-10637: dispatch holds
+/// its item while it lives, so it closes under the timer); a later idle_since is activity since
+/// the pass read it, which is what the re-read guards against.
+fn quiet_still(now: i64, since: i64, idle_close_min: i64, quiet_from: Option<i64>) -> bool {
+    (now - since) / 60 >= idle_close_min || quiet_from.is_some_and(|q| since <= q)
+}
+
+/// False when agent-panel, read now, shows the pane's session active since the pass read it
+/// (quiet_still). The verdict rests on idle readings the pass collected at its start, a minute or
+/// more before close_sample acts: hub/dotfiles:1 was closed at 18:19Z on 2026-11-30, within two
+/// minutes of the human typing into it. No row for the pane (its claude gone, or a list that
+/// failed) is no news of activity, so the verdict stands: a failed source already blinds the pass's
+/// own row.
+fn still_quiet(ctx: &Ctx, host: &str, at: &str, target: &str, quiet_from: Option<i64>) -> bool {
     let out = sys::run(sys::pane_run(ctx, host, &["agent-panel", "list", "--json"]));
     let Some(since) = idle_since(&out.out, at) else {
         return true;
     };
-    if (now() - since) / 60 >= ctx.idle_close_min {
+    if quiet_still(now(), since, ctx.idle_close_min, quiet_from) {
         return true;
     }
     let hm = crate::clock::utc_z(since);
@@ -271,6 +282,8 @@ struct Row {
     fact: String,
     asks: String,
     nasks: i64,
+    /// When the pass read it quiet from (epoch seconds): the doc's generated_epoch less its idle_min.
+    quiet_from: Option<i64>,
 }
 
 /// The rows due a close: the nudge close_nudge names, or WINDOW for a close typed and refused.
@@ -284,6 +297,7 @@ fn open_ask(b: &Value) -> Option<&str> {
 }
 
 fn close_rows(doc: &Doc) -> Vec<Row> {
+    let read_at = doc.doc.at("generated_epoch").as_f64();
     doc.sessions()
         .iter()
         .filter_map(|r| {
@@ -308,6 +322,9 @@ fn close_rows(doc: &Doc) -> Vec<Row> {
                     asks.join(",")
                 },
                 nasks: r.at("asks").as_f64().map_or(0, |f| f.floor() as i64),
+                quiet_from: read_at
+                    .zip(r.at("idle_min").as_f64())
+                    .map(|(g, m)| (g - m.floor() * 60.0) as i64),
             })
         })
         .collect()
@@ -421,7 +438,7 @@ fn close_window(
         close_page(ctx, sid, target, fact);
         return false;
     }
-    if !parked && !still_quiet(ctx, p.host, &p.at, target) {
+    if !parked && !still_quiet(ctx, p.host, &p.at, target, row.quiet_from) {
         return false;
     }
     if !reopen_own_asks(sid, &row.asks, row.nasks) {
@@ -461,7 +478,7 @@ fn close_window(
 /// Claim the row (mark --close) and type its close. True when it typed or gave the claim back.
 fn type_close(ctx: &Ctx, row: &Row, p: &Place) -> bool {
     let (sid, target, close, fact) = (row.sid.as_str(), row.target.as_str(), row.close, &row.fact);
-    if !still_quiet(ctx, p.host, &p.at, target)
+    if !still_quiet(ctx, p.host, &p.at, target, row.quiet_from)
         || sys::quiet(cmd(&["fleet-sessions", "mark", "--close", sid])) != 0
     {
         return false;
@@ -555,6 +572,35 @@ mod tests {
             (r[1].close, r[1].asks.as_str(), r[1].nasks),
             ("WINDOW", "-", 0)
         );
+    }
+
+    #[test]
+    fn a_done_row_whose_item_is_requeued_is_typed_its_close_before_the_timer() {
+        // ar-10637: dotfiles-agent-5, its validate failed and requeued p122, quiet 41m, verdict now.
+        let d = Doc {
+            doc: crate::json::parse(
+                r#"{"generated_epoch":100000,"sessions":[{"session_id":"a","target":"razer@hub/d:5","pane":"%5","bucket":"DONE","idle_min":41.7,"item":{"slug":"p122","is":"moved","at":"queued"},"close":{"verdict":"now"}}]}"#,
+            )
+            .unwrap(),
+            fin: vec!["DONE".into()],
+        };
+        let r = close_rows(&d);
+        let q = 100000 - 41 * 60;
+        assert_eq!((r.len(), r[0].close, r[0].quiet_from), (1, "DONE", Some(q)));
+        // Acting two minutes after the pass: the idle start it read (floored, so up to 59s before q) is still quiet.
+        let at = 100000 + 120;
+        assert!(quiet_still(at, q - 59, 60, r[0].quiet_from));
+        assert!(quiet_still(at, q, 60, r[0].quiet_from));
+        // Code review: any idle start after the pass's reading is activity, with no minute of slack.
+        assert!(!quiet_still(at, q + 30, 60, r[0].quiet_from));
+        // Typed into since the pass read it: kept, even though the row read idle under the timer.
+        assert!(!quiet_still(at, 100000 + 60, 60, r[0].quiet_from));
+        // A row read idle 0 keeps that guard too.
+        assert!(!quiet_still(at, 100000 + 30, 60, Some(100000)));
+        // No pass reading (a doc without generated_epoch): only the timer closes.
+        assert!(!quiet_still(at, q, 60, None));
+        assert!(quiet_still(at, at - 3600, 60, None));
+        assert_eq!(close_rows(&doc(r#"{"session_id":"a","target":"hub/d:1","pane":"%1","bucket":"CHAT","idle_min":5,"close":{"verdict":"now"}}"#))[0].quiet_from, None);
     }
 
     #[test]

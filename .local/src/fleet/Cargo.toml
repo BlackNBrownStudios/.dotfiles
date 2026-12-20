@@ -33,6 +33,11 @@ path = "src/bin/claude-acct.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "fleet-dispatch"
+path = "src/bin/fleet-dispatch.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "agent-ask"
 path = "src/bin/agent-ask.rs"
 required-features = ["front"]

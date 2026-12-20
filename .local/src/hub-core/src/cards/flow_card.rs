@@ -84,10 +84,10 @@ pub fn inbox(rail: &crate::flow::Rail) -> Card {
         return c;
     };
     c.big = Shown::note(n.count.as_deref().unwrap_or("-"));
-    // The chip's own tone (`chain::tone_of`), so card and chip agree: unread, stopped or held,
-    // past its bound, or a stale snapshot. An unread count is no data on a card, never red.
+    // The chip's own tone (`chain::tone_of`), so card and chip agree: unread, stopped or held, or
+    // past its bound. An unread count is no data on a card, never red.
     let held = crate::chain::rail_hold(rail, "inbox");
-    let (tone, why) = crate::chain::tone_of("inbox", n, held, rail.stale);
+    let (tone, why) = crate::chain::tone_of(n, held);
     c.level = match n.count {
         None => Level::Nodata,
         Some(_) => tone.into(),

@@ -7,9 +7,9 @@ load 'pick'
 
 @test "a change to the fleet crate's lib.rs, build.rs or a dependency rebuilds every front; a sessions module only its own, and so does shepherd::close since acct stopped reaching it (P170)" {
   assert_fleet_fronts <<'EOF2'
-.local/src/fleet/src/lib.rs|.local/bin/agent-ask .local/bin/agent-core .local/bin/agent-land .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-forge .local/bin/fleet-sessions .local/bin/fleet-shepherd
-.local/src/fleet/build.rs|.local/bin/agent-ask .local/bin/agent-core .local/bin/agent-land .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-forge .local/bin/fleet-sessions .local/bin/fleet-shepherd
-.local/src/fleet/src/bench/reds.rs .local/src/agent-core/src/lib.rs|.local/bin/agent-ask .local/bin/agent-core .local/bin/agent-land .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-forge .local/bin/fleet-sessions .local/bin/fleet-shepherd
+.local/src/fleet/src/lib.rs|.local/bin/agent-ask .local/bin/agent-core .local/bin/agent-land .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-dispatch .local/bin/fleet-forge .local/bin/fleet-sessions .local/bin/fleet-shepherd
+.local/src/fleet/build.rs|.local/bin/agent-ask .local/bin/agent-core .local/bin/agent-land .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-dispatch .local/bin/fleet-forge .local/bin/fleet-sessions .local/bin/fleet-shepherd
+.local/src/fleet/src/bench/reds.rs .local/src/agent-core/src/lib.rs|.local/bin/agent-ask .local/bin/agent-core .local/bin/agent-land .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-dispatch .local/bin/fleet-forge .local/bin/fleet-sessions .local/bin/fleet-shepherd
 .local/src/fleet/src/sessions/git.rs|.local/bin/fleet-sessions
 .local/src/fleet/src/shepherd/close.rs|.local/bin/fleet-shepherd
 EOF2

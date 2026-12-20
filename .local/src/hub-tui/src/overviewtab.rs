@@ -23,48 +23,9 @@ pub fn page(infra: Option<&Infra>, cards: Vec<Card>, p: Palette, w: usize) -> Ve
     page_of(infra, cards, &dir, p, w)
 }
 
-/// A site root's page (the Agents and Ops tabs): the site's headline cards (`hub_core::cards::site`),
-/// red first, under the site's category headings when it has them (`hub_core::cards::groups`: Ops
-/// reads Infra, then Alerts, then Delivery). On Agents the vitals, or why there are none, lead,
-/// where the vitals line starts. A site with no card says so.
-pub fn site_page(
-    site: &str,
-    infra: Option<&Infra>,
-    cards: Vec<Card>,
-    p: Palette,
-    w: usize,
-) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
-    let mut out = vec![];
-    let mut at = vec![];
-    if site == "agents" {
-        at.push(("vitals", out.len()));
-        out.extend(vitals_or_why(infra, p, w));
-        out.push(Line::raw(""));
-    }
-    let cards = hub_core::cards::site(&cards, site);
-    if cards.is_empty() {
-        out.push(Line::styled(hub_core::reading::NO_DATA, p.dim()));
-    } else {
-        let groups = hub_core::cards::groups(&cards, site);
-        if groups.is_empty() {
-            out.extend(crate::hometab::cards(&cards, p, w));
-        }
-        for g in groups {
-            out.push(Line::styled(g.title.to_uppercase(), p.head()));
-            let under: Vec<Card> = g
-                .cards
-                .iter()
-                .filter_map(|id| cards.iter().find(|c| c.tab == *id).cloned())
-                .collect();
-            out.extend(crate::hometab::cards(&under, p, w));
-        }
-    }
-    (out, at)
-}
-
-/// Each section of `cards` (`hub_core::cards::overview`) with its heading, the vitals' one-line
-/// head under AGENTS (the whole vitals are the Agents tab's); a section with no card says so.
-/// Then the Directory, or why there is none.
+/// Each section of `cards` (`hub_core::cards::overview`) with its heading, the whole vitals
+/// leading AGENTS (the Agents root tab is gone, P4 of after-teh-kblab-refafotdc-cached-teacup.md);
+/// a section with no card says so. Then the Directory, or why there is none.
 fn page_of(
     infra: Option<&Infra>,
     cards: Vec<Card>,
@@ -77,7 +38,7 @@ fn page_of(
         out.push(Line::raw(""));
         out.push(Line::styled(s.title.to_uppercase(), p.head()));
         if s.site == "agents" {
-            out.extend(vitals_or_why(infra, p, w).into_iter().take(1));
+            out.extend(vitals_or_why(infra, p, w));
         }
         if s.cards.is_empty() {
             out.push(Line::styled(hub_core::reading::NO_DATA, p.dim()));
@@ -249,24 +210,6 @@ mod tests {
 
     const NO_LIST: Result<Directory, String> = Err(String::new());
 
-    #[test]
-    fn the_ops_root_heads_infra_before_alerts() {
-        let cards = hub_core::cards::grid(&Default::default());
-        let (lines, _) = site_page("ops", None, cards, Palette { no_color: true }, 100);
-        let text = lines.iter().map(plain).collect::<Vec<_>>().join("\n");
-        let at = |h: &str| text.lines().position(|l| l == h);
-        let (infra, alerts, delivery) = (at("INFRA"), at("ALERTS"), at("DELIVERY"));
-        let (infra, alerts, delivery) = (
-            infra.expect(&text),
-            alerts.expect(&text),
-            delivery.expect(&text),
-        );
-        assert!(
-            infra < alerts && alerts < delivery,
-            "Infra, Alerts, Delivery: {text}"
-        );
-    }
-
     fn dir_text(dir: &Result<Directory, String>) -> String {
         directory(dir, Palette { no_color: true }, 80)
             .iter()
@@ -356,6 +299,32 @@ mod tests {
         };
         assert!(none(page_of(Some(&down), vec![], &NO_LIST, p, 80))
             .contains("\nAGENTS\nVITALS    not read: Prometheus timed out"));
+    }
+
+    #[test]
+    fn the_whole_vitals_lead_agents_graph_and_all() {
+        let p = Palette { no_color: true };
+        let up = Infra {
+            ok: true,
+            grafana: Some("https://grafana.example/".into()),
+            ..Default::default()
+        };
+        let text = page_of(Some(&up), vec![], &NO_LIST, p, 100)
+            .iter()
+            .map(plain)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let (a, o) = (
+            text.find("\nAGENTS\n").unwrap(),
+            text.find("\nOPS\n").unwrap(),
+        );
+        let graph = text
+            .find("  graph   https://grafana.example/d/kb-agents-overview")
+            .expect(&text);
+        assert!(
+            text[a..].starts_with("\nAGENTS\nVITALS ") && a < graph && graph < o,
+            "the vitals, their graph line too, sit under AGENTS: {text}"
+        );
     }
 
     #[test]

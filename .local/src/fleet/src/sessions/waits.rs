@@ -2,8 +2,8 @@
 //! landing turn (`queue_match` over FLEET_QUEUE_GATES), a gate, test or build the time-use conf
 //! names (`live_wait`), a live Git checkout (`git_checkout`), a `pgrep` loop watching a gate
 //! (`watched_gate`) or a `tail --pid` waiting on its own parent (`self_wait`). No event API names a
-//! gate's process, so these read `ps` and /proc; the pass reads the session's processes once
-//! (once lib/facts.sh `wait_procs_raw`, from wp_procs' snapshot or a worker's wait) and hands them in.
+//! gate's process, so these read `ps` and /proc; a row's processes come in from
+//! probes::session_procs (the pass's /proc snapshot, or a worker's wait).
 
 use super::facts::lines;
 use super::prs::re_quote;
@@ -192,13 +192,11 @@ pub fn live_wait(procs: &[(String, String)], gates: &str, conf: &str) -> Option<
     checkout.then_some("checkout")
 }
 
-/// The `pid<TAB>command line` of each of `procs` that is a FLEET_QUEUE_GATES process, the gates
-/// queue_gate_of ages.
-pub fn queue_procs(procs: &[(String, String)], gates: &str) -> String {
+/// Each of `procs` that is a FLEET_QUEUE_GATES process, the gates probes::queue_gate_of ages.
+pub fn queue_gates<'a>(procs: &'a [(String, String)], gates: &str) -> Vec<&'a (String, String)> {
     procs
         .iter()
         .filter(|(p, c)| !p.is_empty() && queue_gate(c, gates))
-        .map(|(p, c)| format!("{p}\t{c}\n"))
         .collect()
 }
 
@@ -273,9 +271,13 @@ pub fn watched_gate(tx: &str, gates: &str, cwd: Option<&str>) -> Option<&'static
 }
 
 /// `cwd`'s checkout root, or `cwd` itself outside one.
-fn toplevel(cwd: &str) -> String {
+pub(super) fn toplevel(cwd: &str) -> String {
+    top_of(cwd).unwrap_or_else(|| cwd.to_string())
+}
+
+/// The top of the git checkout `cwd` is in, None outside one.
+pub(super) fn top_of(cwd: &str) -> Option<String> {
     stdout_of(Command::new("git").args(["-C", cwd, "rev-parse", "--show-toplevel"]))
-        .unwrap_or_else(|| cwd.to_string())
 }
 
 /// True when process `pid` (`line` its args) runs gate text `g` and matches the loop's pattern,
@@ -516,10 +518,8 @@ mod tests {
         );
         assert_eq!(live_wait(&p(&["bats"]), GATES, "/nonexistent"), None);
         assert_eq!(live_wait(&[], GATES, c), None);
-        assert_eq!(
-            queue_procs(&p(&["bats", "agent-land 5"]), GATES),
-            "1\tagent-land 5\n"
-        );
+        let q = p(&["bats", "agent-land 5"]);
+        assert_eq!(queue_gates(&q, GATES), vec![&q[1]]);
     }
 
     #[test]
