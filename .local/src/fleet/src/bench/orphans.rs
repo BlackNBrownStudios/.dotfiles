@@ -3,6 +3,12 @@
 //! orphan_started_rows were. The jq that found the orphaned rows (row_owned) stays in chain.sh until
 //! its one home is out of fleet-dispatch's bash (P73); these take its rows as a JSON array (`--rows`) or the chain-links lines on stdin. The
 //! sightings code also keeps ready_unstarted_h's first sightings (ready.rs), under its own name.
+//! `stores_behind` is the store sync gate (chain.sh's stores_behind and orphans_unless_behind were).
+//! board_orphan_started joins the queue (~/.agent) and the board (~/.notes), each synced across hosts
+//! on its own, so while one is behind, a row closed on another host reads as a started row no item
+//! owns: store-sync-fresh's red, not an orphan, so the KPI reads `?` (ar-6517: razer-laptop's notes
+//! sync stopped 2026-12-02 11:08 to 16:54, and rows closed on cachyos tripped it twice). The probe
+//! runs only for a count of 1 or more, as it reaches every worker.
 
 use crate::clock::epoch;
 use crate::json::{self, Value};
@@ -166,10 +172,114 @@ fn sight(s: &Sight, rows: &[String], wait: u64) -> Result<Vec<(String, f64)>, St
     Ok(all)
 }
 
+/// The file under the read cache that holds one pass's answer, so the probe's ssh to each worker
+/// runs once a pass.
+const BEHIND_CACHE: &str = "stores-behind";
+
+/// The lines the store sync probe prints while a sync is behind (store-sync-age's red words).
+const BEHIND_REDS: [&str; 3] = ["store sync stuck", "store sync stale", "store sync lost"];
+
+/// Nothing while every store sync is current, else the probe's first red line. `probe` is
+/// BENCH_SYNC_CMD's words (store-sync-fresh's probe), split as bash's unquoted expansion splits them,
+/// run with stdout and stderr as one text. Only exit 1 with a red line is a sync behind: any other
+/// failure is a probe that could not say, so the rows still count. Each answer says why on stderr.
+/// With `cache` (the pass's read cache dir) the first answer is kept there and read back after.
+pub fn stores_behind(probe: &str, cache: Option<&Path>) -> String {
+    let kept = cache.map(|d| d.join(BEHIND_CACHE));
+    if let Some(f) = kept.as_ref().filter(|f| f.exists()) {
+        return read(f);
+    }
+    let words: Vec<&str> = probe
+        .split(crate::bench::routes::is_ifs)
+        .filter(|w| !w.is_empty())
+        .collect();
+    let (rc, out) = match words.split_first() {
+        None => (0, String::new()),
+        Some((w, rest)) => {
+            let mut c = std::process::Command::new(w);
+            c.args(rest);
+            let o = crate::shepherd::sys::run_both(c);
+            (o.rc, o.out)
+        }
+    };
+    let (behind, note) = behind_of(probe, rc, &out);
+    if let Some(n) = note {
+        crate::bench::routes::say(&n);
+    }
+    if let Some(f) = kept {
+        let _ = fs::write(f, &behind);
+    }
+    behind
+}
+
+/// The probe's answer: its first red line when it exited 1 with one, else nothing; and the line
+/// that says which, none when it exited 0.
+fn behind_of(probe: &str, rc: i32, out: &str) -> (String, Option<String>) {
+    let red = out
+        .lines()
+        .find(|l| BEHIND_REDS.iter().any(|r| l.contains(r)));
+    match red.filter(|_| rc == 1) {
+        Some(l) => (
+            l.to_string(),
+            Some(format!("board_orphan_started: not counted while a store sync is behind (store-sync-fresh): {l}")),
+        ),
+        None if rc == 0 => (String::new(), None),
+        None => (
+            String::new(),
+            Some(format!("board_orphan_started: counted, the store sync probe could not say ({probe} exit {rc})")),
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use crate::test_util::{logging_stub, stub_last_call, write, Scratch};
+
+    #[test]
+    fn behind_of_reads_a_sync_behind_only_from_exit_1_with_a_red_line() {
+        let out = "this machine: store sync current: last COMPLETE 0 min ago (limit 30)\nnotes store sync stuck: a merge conflict\nstore sync stale: x";
+        let (b, n) = behind_of("sync-stub", 1, out);
+        assert_eq!(b, "notes store sync stuck: a merge conflict");
+        assert_eq!(n.unwrap(), "board_orphan_started: not counted while a store sync is behind (store-sync-fresh): notes store sync stuck: a merge conflict");
+        assert_eq!(behind_of("p", 0, ""), (String::new(), None));
+        // a red line under any other exit, or exit 1 with none, is a probe that could not say
+        for (rc, out) in [
+            (2, "store sync lost: y"),
+            (1, "unreadable: /x/sync.log is missing"),
+            (127, ""),
+        ] {
+            let (b, n) = behind_of("timeout 30 probe", rc, out);
+            assert_eq!(b, "");
+            assert_eq!(n.unwrap(), format!("board_orphan_started: counted, the store sync probe could not say (timeout 30 probe exit {rc})"));
+        }
+    }
+
+    #[test]
+    fn stores_behind_runs_the_probe_once_a_pass_and_an_empty_probe_is_current() {
+        let s = Scratch::new("stores-behind");
+        let (bin, cache) = (s.0.join("bin"), s.0.join("cache"));
+        fs::create_dir_all(&cache).unwrap();
+        let stub = logging_stub(&bin, 1, "store sync current\nnotes store sync lost: gone\n");
+        let words = format!("  {stub}\t--notes ");
+        assert_eq!(stores_behind(&words, None), "notes store sync lost: gone");
+        assert_eq!(stub_last_call(&bin), "--notes");
+        assert_eq!(
+            stores_behind(&words, Some(&cache)),
+            "notes store sync lost: gone"
+        );
+        // current now, but the pass already asked: its kept answer, no second probe
+        logging_stub(&bin, 0, "");
+        fs::remove_file(bin.join("stub.log")).unwrap();
+        assert_eq!(
+            stores_behind(&words, Some(&cache)),
+            "notes store sync lost: gone"
+        );
+        assert_eq!(stub_last_call(&bin), "");
+        assert_eq!(stores_behind(&words, None), "");
+        assert_eq!(stores_behind(" ", None), "");
+        assert_eq!(stores_behind("no-such-probe-p195", None), "");
+    }
 
     fn rows(r: &[&str]) -> Vec<String> {
         r.iter().map(|s| s.to_string()).collect()
