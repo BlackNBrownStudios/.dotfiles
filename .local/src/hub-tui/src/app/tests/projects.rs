@@ -384,16 +384,16 @@ fn the_tabs_are_the_layout_and_each_digit_its_place() {
             "the badges name this digit"
         );
     }
-    // The ops site's tabs come last and are past the tenth: Tab reaches them.
+    // Alerts leads the ops site's tabs and takes the tenth digit; the rest are past it: Tab reaches them.
     assert_eq!((Tab::Overview.digit(), Tab::Settings.digit()), ('1', '9'));
     assert_eq!(
         (
-            Tab::Infra.digit(),
             Tab::Alerts.digit(),
+            Tab::Infra.digit(),
             Tab::Schedules.digit(),
             Tab::by_digit('0')
         ),
-        ('0', ' ', ' ', Some(Tab::Infra))
+        ('0', ' ', ' ', Some(Tab::Alerts))
     );
     assert_eq!(Tab::Daily.digit(), ' ');
     assert_eq!(Tab::by_digit('3'), Some(Tab::Reports));
