@@ -825,12 +825,8 @@ host_alerts() {
   awk -v h="$1" '$2 == h && $1 ~ /^[A-Za-z][A-Za-z0-9_]*$/ { print $1 }' "$d/$ALERTS_WATCH.out" 2>/dev/null | sort -u
 }
 
-# host_fails [<holder> <tenure epoch>] -> one JSON object, {"<worker>": {"failed": n, "total": n}}: the sessions that
-# ended on each worker in the last HOST_FAIL_DAYS days (a done item with a host:, none of them cancelled), and how
-# many of those outcomes were `failed`. The lease holder's own sessions carry no host: (or its own name, which settle
-# reads as none), and one the last holder started is no more this one's, so <holder> gets those started since its tenure
-# began (lease_tenure), compared as epochs since a start may carry fractional seconds; with a tenure
-# shorter than the window its entry carries `since`, that epoch, which the bar's line names in place of the window.
+# host_fails [<holder> <tenure epoch>] -> one JSON object, {"<worker>": {"failed": n, "total": n}}, over the last
+# HOST_FAIL_DAYS days of done items: the rule is fleet-dispatch's host-fails op (fleet/src/dispatch/hosts.rs).
 # {} when agent-queue does not answer, never a failure: the snapshot is then written without it.
 host_fails() {
   local q; q=$(agent-queue list --json --state done --since "${HOST_FAIL_DAYS}d" 2>/dev/null) || { echo '{}'; return 0; }
