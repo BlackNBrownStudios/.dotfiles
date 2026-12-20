@@ -39,102 +39,13 @@ _test_pick_trace_tests() {
     END { for (p in blob) print substr(p, 7) "\t" blob[p] lib[dir[p]] }' | sort
 }
 
-# _TEST_PICK_TOP_AWK: top(f) writes file f's lines after span(), a function's to its id's file (sid)
-# and each top-level statement's to t<f>.<n>, with one index line a statement (_test_pick_trace_sums).
-# A statement is a line less its comment, with the lines that go on it (after one ending in `\`,
-# `|`, `&&` or `||`, or inside a quote, heredoc or `$( )` it opened), led by the first lines of the
-# blocks around it (each opener less indented above it, and one at its indent keep() says the line
-# stays in), so a changed `if` or `case` line changes the sum of each statement inside it. A sum
-# ends in `!` when its own lines name exit, return, exec, break, continue or set, or a function of
-# the scope that can stop the script (stops()), which change whether what follows runs
-# (_test_pick_trace_read). Why: plan ci-queue-run-pick P7; a guard such as `|| die` names no stop word.
-_TEST_PICK_TOP_AWK='
-  # stops(): stopn[w] for exit, exec and each function of the scope whose body names one, to any depth.
-  function stops(   f, i, s, w, m, j, id, more) {
-    stopn["exit"]; stopn["exec"]
-    do {
-      more = 0
-      for (f = 1; f <= nf; f++) if (!bad[f]) for (i = 1; i <= n[f]; i++) {
-        if (!((f, i) in sid)) continue
-        id = sid[f, i]; if (id in stopid) continue
-        s = line[f, i]; if ((f, i) in CC) s = substr(s, 1, CC[f, i] - 1)
-        m = split(s, w, /[^A-Za-z0-9_-]+/)
-        for (j = 1; j <= m; j++) if (w[j] in stopn) break
-        if (j > m) continue
-        stopid[id]; more = 1; m = split(fname[id], w, " "); for (j = 1; j <= m; j++) stopn[w[j]]
-      }
-    } while (more)
-  }
-  function keep(o, s) {
-    if (s ~ /^[[:space:]]*(then|do|else|elif)([^A-Za-z0-9_]|$)/) return 1
-    return o ~ /^[[:space:]]*case[[:space:]].*[[:space:]]in([[:space:]]*(#.*)?)?$/ && s !~ /^[[:space:]]*esac([^A-Za-z0-9_]|$)/
-  }
-  function top(f,   sp, u, cont, stop, i, s, out, ind, j, sind, stxt, w, m) {
-    for (i = 1; i <= n[f]; i++) {
-      s = line[f, i]
-      if (!((f, i) in sid) && (f, i) in CC) { s = substr(s, 1, CC[f, i] - 1); sub(/[[:space:]]+$/, "", s) }
-      if ((f, i) in sid) { out = sid[f, i]; cont = 0 }
-      else if ((f, i) in QL) out = "t" f "." u
-      else if (s ~ /^[[:space:]]*(#|$)/) continue
-      else if (cont) out = "t" f "." u
-      else {
-        ind = match(s, /[^[:space:]]/) - 1
-        while (sp && (sind[sp] > ind || sind[sp] == ind && !keep(stxt[sp], s))) sp--
-        out = "t" f "." (++u)
-        if (out != last) { if (last != "") close(last); last = out }
-        for (j = 1; j <= sp; j++) print stxt[j] >> out
-        sind[++sp] = ind; stxt[sp] = s
-      }
-      if (out != last) { if (last != "") close(last); last = out }
-      print s >> out
-      if ((f, i) in sid) continue
-      cont = !((f, i) in H) && s ~ /(\\|\||&&)[[:space:]]*$/
-      if (s ~ /(^|[^A-Za-z0-9_-])(exit|return|exec|break|continue|set)([^A-Za-z0-9_-]|$)/) stop[u] = 1
-      m = split(s, w, /[^A-Za-z0-9_-]+/); for (j = 1; j <= m; j++) if (w[j] in stopn) stop[u] = 1
-    }
-    for (j = 1; j <= u; j++) print "t" f "." j "\t" name[f] "\t(top)" (j in stop ? "\t!" : "") > "index"
-  }
-'
-
 # _test_pick_trace_sums <dir>: `<file>\t<function>\t<sums>\t<ids>` for each function of the scope's
-# files at HEAD, and `<file>\t(top)\t<sums>\t<ids>` for its top-level code, one sum a statement;
-# <dir>/<id> holds the text summed (sha1). A name defined twice in a file has one sum and id each,
-# comma-joined. A file span() cannot read is the line `-\t<file>`.
-_test_pick_trace_sums() {
-  local dir=$1 f k=0 files=() srcs=()
-  while read -r f; do
-    [ -n "$f" ] || continue
-    k=$((k + 1))
-    git -C "$_TEST_PICK_REPO" show "HEAD:$f" >"$dir/src.$k" 2>/dev/null || return 1
-    files+=("$f") srcs+=("src.$k")
-  done < <(_test_pick_trace_files)
-  [ "$k" -gt 0 ] || return 0
-  (cd "$dir" && PICK_FILES=$(printf '%s\n' "${files[@]}") awk "$_TEST_PICK_SPAN_AWK$_TEST_PICK_TOP_AWK"'
-    # The index comes from the file name, src.<k>: an empty file has no first record to count.
-    FNR == 1 { k = substr(FILENAME, 5) + 0 }
-    { span(k, FNR, $0); line[k, FNR] = $0; n[k] = FNR }
-    END {
-      finish(); nf = split(ENVIRON["PICK_FILES"], name, "\n"); stops()
-      for (f = 1; f <= nf; f++) {
-        if (bad[f]) { print "-\t" name[f] > "index"; continue }
-        top(f)
-      }
-      if (last != "") close(last)
-      for (id = 1; id <= ids; id++) if (!bad[ffile[id]]) {
-        m = split(fname[id], fn, " ")
-        for (j = 1; j <= m; j++) print id "\t" name[ffile[id]] "\t" fn[j] > "index"
-      }
-      close("index")
-    }' "${srcs[@]}") || return 1
-  [ -s "$dir/index" ] || return 0
-  # The sums by id, then one line a (file, function), its ids in file order.
-  (cd "$dir" && awk -F'\t' '$1 != "-" {print $1}' index | sort -u | xargs -r sha1sum --) |
-    awk -F'\t' 'NR == FNR { split($0, s, "  "); sum[s[2]] = s[1]; next }
-      $1 == "-" { print; next }
-      { k = $2 FS $3; sm = sum[$1] $4
-        if (k in sums) { sums[k] = sums[k] "," sm; ids[k] = ids[k] "," $1 } else { o[++n] = k; sums[k] = sm; ids[k] = $1 } }
-      END { for (i = 1; i <= n; i++) print o[i] FS sums[o[i]] FS ids[o[i]] }' - "$dir/index"
-}
+# files at HEAD, and `<file>\t(top)\t<sums>\t<ids>` for its top-level code, one sum a statement, a
+# statement that can stop the script summed with a trailing `!`; <dir>/<id> holds the text summed
+# (sha1). A name defined twice in a file has one sum and id each, comma-joined. A file span() cannot
+# read is the line `-\t<file>`, first. What a statement is and what stops: agent_core::pick::trace
+# (P211; why: plan ci-queue-run-pick P7, a guard such as `|| die` names no stop word).
+_test_pick_trace_sums() { _test_pick_trace_files | pick_core trace-sums "$_TEST_PICK_REPO" "$1"; }
 
 # _test_pick_trace_names: for each scope file on stdin, the words a test that reads it as text names it
 # by: a .sh file's name (start.sh), an entry's path in its tool (fleet-dispatch/fleet-dispatch), and a

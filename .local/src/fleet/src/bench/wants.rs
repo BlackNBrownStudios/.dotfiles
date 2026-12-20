@@ -3,11 +3,11 @@
 //! oldest open `#requested` agent row on the board feed. The field rules are documented at
 //! `wants_stats` and `oldest_requested` in chain.sh. Each reads the way the jq it replaced did.
 
-use super::lead::{entry_key, index};
+use super::lead::entry_key;
 use super::pipeline::epoch;
 use super::vals::each;
 use crate::clock;
-use crate::json::{cmp, head, Value};
+use crate::json::{cmp, head, index, Value};
 use std::cmp::Ordering;
 
 /// What the window of the ingest record holds: the counts a want-stamping KPI and its note read.

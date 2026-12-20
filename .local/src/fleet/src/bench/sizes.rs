@@ -13,7 +13,7 @@
 
 use super::kpi::{dash, round_to, string};
 use crate::clock::epoch;
-use crate::json::{self, Value};
+use crate::json::{self, pct, Value};
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
 use std::process::{Command, Stdio};
@@ -190,15 +190,6 @@ fn group_by<'a, T>(v: &[&'a T], key: impl Fn(&T) -> &Value) -> Vec<Vec<&'a T>> {
         }
     }
     out
-}
-
-/// `pct($p)`: the nearest-rank value of the sorted list, null for none.
-fn pct(mut v: Vec<&Value>, p: f64) -> Value {
-    v.sort_by(|a, b| json::cmp(a, b));
-    match (v.len() as f64 * p).ceil() as usize {
-        0 => Value::Null,
-        n => v[n - 1].clone(),
-    }
 }
 
 /// `x * 10 | round / 10`.

@@ -11,12 +11,14 @@
 //! provider-holds --ends F < sources      the JSON object source -> why for each held source (ladder.sh)
 //! run-log --run-dir D H ID...            the lines of D's opencode log the runs claiming session IDs wrote; exit 2 refuses a bad harness or id (ladder.sh)
 //! rollup-done --dry D VERDICT WORDS      a rollup pass's outcome reported for $AGENTCTL_NAME unless D is a dry run; exit 1 for FAILED (ladder.sh)
+//! item-rollout --harnesses F --dir D < item   `<thread id> <rollout file>` of the newest thread the item's Codex run claimed whose rollout is under D, else nothing (ladder.sh, launch.sh)
 
 use super::op::{self, int, item, text_out, Ops};
 use super::runnow::slurp;
 use crate::call::{emit, need, say, Call};
 use crate::clock;
 use crate::json::{self, Value};
+use std::path::{Path, PathBuf};
 
 /// canary_idle: the stamp `<ISO week> <epoch>` the last top-up that queued nothing wrote is this
 /// week's and under `min` minutes old at `now`. Every lane such a top-up skipped waits on a source's
@@ -274,12 +276,77 @@ pub(crate) const OPS: &Ops = &[
     }),
     ("run-log", &["--run-dir"], usize::MAX, run_log_op),
     ("rollup-done", &["--dry"], 2, rollup_done),
+    ("item-rollout", &["--harnesses", "--dir"], 0, |c| {
+        let (map, dir) = (need(c, "--harnesses")?, need(c, "--dir")?);
+        let it = item(c)?;
+        let agent = match it.at("agent") {
+            a if a.truthy() => super::shell_text(a),
+            _ => "claude".to_string(),
+        };
+        let found = item_rollout(&it, harness_launcher(map, &agent), Path::new(dir));
+        Ok(found.map_or(0, |(id, f)| text_out(&format!("{id} {}", f.display()))))
+    }),
     ("ladder-counts", &["--harness"], 0, |c| {
         let n = ladder_counts(&slurp(&c.stdin_text()?)?, need(c, "--harness")?)?;
         emit(n.to_string());
         Ok(0)
     }),
 ];
+
+/// harness_launcher: the wrapper that runs harness `h`, its `launcher` in the harness map at `path`
+/// when jq reads one as true, else `h` itself (no map, no entry, a map that is no JSON).
+pub fn harness_launcher(path: &str, h: &str) -> String {
+    let map = readable(path).and_then(|b| json::parse(&String::from_utf8_lossy(&b)));
+    let l = map
+        .as_ref()
+        .map(|m| m.at("harnesses").at(h))
+        .filter(|e| e.at("launcher").truthy());
+    l.map_or(h.to_string(), |e| super::shell_text(e.at("launcher")))
+}
+
+/// item_rollout: on a Codex launcher, the newest thread id the item's `sessions:` names (its last
+/// word first) with a rollout file `rollout-*-<id>.jsonl` under `dir`, and that file as `find -type f
+/// -print -quit` meets it first; None for another launcher, sessions that are no text, or no
+/// rollout on disk.
+pub fn item_rollout(it: &Value, launcher: String, dir: &Path) -> Option<(String, PathBuf)> {
+    if launcher != "codex" {
+        return None;
+    }
+    let sessions = match it.at("sessions") {
+        Value::Str(s) => s.as_str(),
+        v if !v.truthy() => "",
+        _ => return None,
+    };
+    // jq's split(" ") reversed, each part then split by bash's words
+    let ids = sessions.split(' ').rev().flat_map(str::split_whitespace);
+    ids.into_iter()
+        .find_map(|id| first_file(dir, &|n| rollout_of(n, id)).map(|f| (id.to_string(), f)))
+}
+
+/// A file name `rollout-*-<id>.jsonl` matches, the `*` any text, empty too.
+fn rollout_of(name: &str, id: &str) -> bool {
+    let tail = format!("-{id}.jsonl");
+    name.len() >= "rollout-".len() + tail.len()
+        && name.starts_with("rollout-")
+        && name.ends_with(&tail)
+}
+
+/// The first regular file under `dir` whose name passes `is`, in find's walk: each entry in the
+/// order the directory lists it, a directory's own entries before its next sibling, no link followed.
+fn first_file(dir: &Path, is: &dyn Fn(&str) -> bool) -> Option<PathBuf> {
+    for e in std::fs::read_dir(dir).ok()?.flatten() {
+        let Ok(t) = e.file_type() else { continue };
+        if t.is_file() && e.file_name().to_str().is_some_and(is) {
+            return Some(e.path());
+        }
+        if t.is_dir() {
+            if let Some(f) = first_file(&e.path(), is) {
+                return Some(f);
+            }
+        }
+    }
+    None
+}
 
 /// A file the bash tested with `[ -r ]`: its text, or None when it cannot be read.
 fn readable(path: &str) -> Option<Vec<u8>> {
@@ -493,5 +560,58 @@ mod tests {
         assert_eq!(run_id(b"x run=ab y"), Some(&b"ab"[..]));
         assert_eq!(run_id(b"x run=ab"), None);
         assert_eq!(run_id(b"x run= run=cd e"), Some(&b"cd"[..]));
+    }
+
+    #[test]
+    fn item_rollout_finds_the_newest_claimed_thread_on_a_codex_launcher() {
+        use crate::test_util::{write, Scratch};
+        let s = Scratch::new("dispatch-item-rollout");
+        let map = s.0.join("harnesses.json");
+        write(
+            &map,
+            r#"{"harnesses":{"codex-mini":{"launcher":"codex"},"lazer":{"launcher":null}}}"#,
+        );
+        let m = map.to_str().unwrap();
+        assert_eq!(harness_launcher(m, "codex-mini"), "codex");
+        assert_eq!(harness_launcher(m, "lazer"), "lazer");
+        assert_eq!(harness_launcher("/nonexistent", "codex"), "codex");
+        let dir = s.0.join("sessions");
+        write(
+            &dir.join("2026/12/20/rollout-2026-12-20T10-00-00-aaa.jsonl"),
+            "{}",
+        );
+        write(
+            &dir.join("2026/12/19/rollout-2026-12-19T10-00-00-bbb.jsonl"),
+            "{}",
+        );
+        let it = |t: &str| json::parse(t).unwrap();
+        let found =
+            item_rollout(&it(r#"{"sessions":"aaa bbb ccc"}"#), "codex".into(), &dir).unwrap();
+        assert_eq!(found.0, "bbb");
+        assert!(found
+            .1
+            .ends_with("2026/12/19/rollout-2026-12-19T10-00-00-bbb.jsonl"));
+        assert_eq!(
+            item_rollout(&it(r#"{"sessions":"aaa  ccc "}"#), "codex".into(), &dir)
+                .unwrap()
+                .0,
+            "aaa"
+        );
+        // NEGATIVE CONTROL: another launcher, sessions that are no text, no rollout, a name with no `-` before the id
+        assert_eq!(
+            item_rollout(&it(r#"{"sessions":"aaa"}"#), "claude".into(), &dir),
+            None
+        );
+        assert_eq!(
+            item_rollout(&it(r#"{"sessions":7}"#), "codex".into(), &dir),
+            None
+        );
+        assert_eq!(
+            item_rollout(&it(r#"{"sessions":"ccc"}"#), "codex".into(), &dir),
+            None
+        );
+        assert_eq!(item_rollout(&it(r#"{}"#), "codex".into(), &dir), None);
+        assert!(!rollout_of("rollout-aaa.jsonl", "aaa"));
+        assert!(rollout_of("rollout--aaa.jsonl", "aaa"));
     }
 }
