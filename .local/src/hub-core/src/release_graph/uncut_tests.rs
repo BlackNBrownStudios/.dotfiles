@@ -17,6 +17,11 @@ fn lab(version: &str, prs: Vec<u64>, uncut: Option<&str>) -> LabVersion {
 
 /// The lab findings of an app whose line has one tag, app-v0.6.1, shipping PRs 5 and 6.
 fn lab_findings(list: Vec<LabVersion>) -> Vec<String> {
+    lab_findings_on(list, vec![])
+}
+
+/// The same, with `more` tags on the line too.
+fn lab_findings_on(list: Vec<LabVersion>, mut more: Vec<Tag>) -> Vec<String> {
     let next = Tag {
         tag: "app-v0.6.1".into(),
         version: "0.6.1".into(),
@@ -24,10 +29,11 @@ fn lab_findings(list: Vec<LabVersion>) -> Vec<String> {
         prs: vec![5, 6],
         ..Default::default()
     };
+    more.push(next);
     let line = Line {
         kind: "release".into(),
         repo: Some("Acme/app".into()),
-        tags: vec![next],
+        tags: more,
         ..Default::default()
     };
     let links = Links {
@@ -88,6 +94,21 @@ fn a_version_recorded_closed_uncut_needs_no_tag_and_its_rows_ship_in_the_next() 
     // Negative control: a row that shipped past the version the record names is still named.
     assert_eq!(
         lab_findings(vec![lab("v0.6.0", vec![5], Some("v0.5.9")), cut()]),
+        ["app lab v0.6.0: row PR #5 shipped in app-v0.6.1"]
+    );
+    // A stamp on a version the line did cut is stale: its rows are held to its own tag.
+    let cut_0_6_0 = Tag {
+        tag: "app-v0.6.0".into(),
+        version: "0.6.0".into(),
+        at: Some(SINCE + 10),
+        prs: vec![8],
+        ..Default::default()
+    };
+    assert_eq!(
+        lab_findings_on(
+            vec![lab("v0.6.0", vec![5], Some("v0.6.1")), cut()],
+            vec![cut_0_6_0]
+        ),
         ["app lab v0.6.0: row PR #5 shipped in app-v0.6.1"]
     );
 }

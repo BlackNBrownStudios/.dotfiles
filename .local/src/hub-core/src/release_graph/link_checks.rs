@@ -226,7 +226,12 @@ fn version_findings(p: &str, line: &Line, versions: &[LabVersion], since: i64) -
         .filter(|v| v.rolled.is_some_and(|r| r >= since) && !legacy(&v.provenance));
     for v in frozen {
         let bare = v.version.trim_start_matches('v');
-        let uncut = v.uncut.as_deref().map(|u| u.trim_start_matches('v'));
+        // A stamp on a version the line did cut is stale: its rows are held to its own tag.
+        let uncut = v
+            .uncut
+            .as_deref()
+            .map(|u| u.trim_start_matches('v'))
+            .filter(|_| !line.tags.iter().any(|t| t.version == bare));
         if uncut.is_none() && !line.tags.iter().any(|t| t.version == bare) {
             out.push(format!("{p} lab {}: no tag of the line", v.version));
         }

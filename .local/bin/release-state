@@ -913,7 +913,7 @@ workflow_code() {
 note_stamps() {
   jq -nc --arg v "$(basename "$1" .md)" \
     --arg r "$(sed -n 's/.*<!-- rolled: \([0-9][0-9]*\) -->.*/\1/p' "$1" | tail -1)" \
-    --arg u "$(sed -n 's/^<!-- uncut: \(v[0-9][0-9.]*\) -->$/\1/p' "$1" | tail -1)" \
+    --arg u "$(sed -n 's/^<!-- uncut: \(v[0-9][0-9]*\(\.[0-9][0-9]*\)*\) -->[[:space:]]*$/\1/p' "$1" | tail -1)" \
     '{key: $v, value: {rolled: ($r | tonumber? // null), uncut: (if $u == "" then null else $u end)}}'
 }
 
