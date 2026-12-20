@@ -588,7 +588,7 @@ EOF
   assert_success
   assert_line 'item-row: added game:gm-2 for #42, an item with no row'
   assert_output --partial 'board: closed "gm-2" with pr:o/r#42 commit:'
-  grep -qE -- '^- \[x\] fix\(menu\): the save crash #high #size/s .*id:gm-2' "$dir/README.md" ||
+  grep -qE -- '^- \[x\] fix\(menu\): the save crash #size/s .*#high .*id:gm-2' "$dir/README.md" ||
     fail "no done row: $(cat "$dir/README.md")"
   grep -qxF '  item: saved' "$dir/README.md" || fail "the row does not name its item: $(cat "$dir/README.md")"
   assert_equal "$(agent-queue show saved --json | jq -r '[.row, .owner, .profile, .state] | join(" ")')" 'game:gm-2 agent personal done'
