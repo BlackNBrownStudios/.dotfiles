@@ -584,6 +584,11 @@ EOF
   refute_output --partial 'in conflict'
   refute_output --partial '6df3beb69c'
   grep -qF 'start: queue item split-1: its PR o/game#13 merged but it does not close yet' "$FLEET_DISPATCH_JOURNAL" || fail "no journal line for the dropped land try"
+  # A fix try goes the same way; pr_owner: human (a legal-pr or auth-pr item's) stays.
+  agent-queue add --project game --slug split-3 --pr o/game#13 "land the legal split" >/dev/null
+  agent-queue set split-3 "merged=$OID" partial=yes pr_owner=human "fix_tries=1 6df3beb69cfa4fa6cfd3aa55eba2545393a0ca30" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item split-3
+  assert_equal "$(agent-queue show split-3 --json | jq -r '[.merged // "", .pr_owner // "", .fix_tries // ""] | join("|")')" "$OID|human|"
   # NEGATIVE CONTROL: the same stamp on an open PR is a land try, briefed in conflict at its head.
   printf 'OPEN -\n' > "$NOTES_FIXTURE/pr.state"
   agent-queue add --project game --slug split-2 --pr o/game#14 "land the open one" >/dev/null

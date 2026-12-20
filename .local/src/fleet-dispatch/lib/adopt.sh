@@ -783,7 +783,7 @@ partial_owned() {
 # pr_owner_drop <slug> <item json> [<field>= ...] -- drop what own_parked_pr stamped on an item whose PR merged, and any
 # field given: item_brief reads pr_owner with its tries first, so its next run would be briefed to fix or land a
 # merged PR (land_brief: "in conflict at <head>") instead of its rest. pr_owner: human (a `legal-pr` or `auth-pr`
-# item's) stays.
+# item's) stays. Returns agent-queue set's status, for the caller to log or ignore.
 pr_owner_drop() {
   local slug=$1 it=$2; shift 2
   local clear=("$@" fix_tries= land_tries= fix_human= queue_stall= queue_stall_given=)
