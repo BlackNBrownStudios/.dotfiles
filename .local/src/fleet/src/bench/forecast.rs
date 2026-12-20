@@ -101,16 +101,9 @@ pub fn schedule(live: &[Value], t: i64, slow: f64, names: &Value) -> Vec<Value> 
             .collect();
         let last = phases.last().cloned().unwrap_or(Value::Null);
         let mut row = Value::obj(
-            [
-                "session_id",
-                "target",
-                "project",
-                "bucket",
-                "phases_done",
-                "phases_total",
-            ]
-            .map(|k| (k, r.at(k).clone()))
-            .into(),
+            super::sample::SESSION_KEYS
+                .map(|k| (k, r.at(k).clone()))
+                .into(),
         );
         row.put("left", Value::Num(left));
         row.put("late_min", r.at("late_min").clone());
