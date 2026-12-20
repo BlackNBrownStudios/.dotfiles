@@ -11,6 +11,7 @@ mod ask;
 mod human;
 mod plan;
 mod prompt;
+pub mod prs;
 mod read;
 mod said;
 #[cfg(test)]
