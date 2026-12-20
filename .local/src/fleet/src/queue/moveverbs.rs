@@ -37,7 +37,7 @@ const EX_MOVED_ON: i32 = 3; // mechanism: the exit contract move --if's callers 
 /// fleet-sessions at a window that no longer works it. `sessions:` stays: it is the history of who worked
 /// the item. lane_run goes too, as the next start logs a run of its own, and host:, since the next start may
 /// run it here, and compact_window, its A/B arm (compact_arm), and pos, a place in the queue (ar-8246).
-const REQUEUE_DROPS: [&str; 10] = [
+pub(super) const REQUEUE_DROPS: [&str; 10] = [
     "session",
     "window",
     "started",
@@ -716,7 +716,7 @@ pub(super) fn report(s: &Setting, m: &Move, mv: &Moved, ends: &Ends) -> PathBuf 
 }
 
 /// mark_row: the item's board row records its queue state through notes, each warning on stderr.
-fn mark(f: &Path, verb: &str) {
+pub(super) fn mark(f: &Path, verb: &str) {
     for w in takes::mark_row(&story::Real, &f.to_string_lossy(), verb) {
         eprintln!("{w}");
     }

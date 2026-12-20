@@ -1,4 +1,4 @@
-//! `own-stamps FILE SID`: what agent-queue's own claim stamps on an item (lib/move.sh cmd_claim),
+//! `own-stamps FILE SID`: what agent-queue's own claim stamps on an item (handverbs.rs claim),
 //! as `key value` words for fm_set on one line, empty for none.
 
 use super::{addops, store};

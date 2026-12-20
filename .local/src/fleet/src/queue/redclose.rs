@@ -1,5 +1,5 @@
-//! `red-close-check --slug <s>`: the two checks of a red item's done ok, run before the queue lock (move.sh's
-//! cmd_move), the watch's then the cause's; each refusal exits 6 (AQ_EX_WATCH_OPEN), so reap and the shepherd park
+//! `red-close-check --slug <s>`: the two checks of a red item's done ok, run before the queue lock (moveverbs.rs
+//! move_), the watch's then the cause's; each refusal exits 6 (AQ_EX_WATCH_OPEN), so reap and the shepherd park
 //! the item in review and close it on the first pass after its red clears.
 //!
 //! The watch check: a red item for a Sentinel watch (item_watch) closes ok only while the watch reads OK on a
@@ -33,7 +33,7 @@ use std::process::Command;
 
 pub(crate) const OPS: [(&str, &[&str]); 1] = [("red-close-check", &["--slug", "--held"])];
 
-/// mechanism: AQ_EX_WATCH_OPEN, the exit move.sh and reap read as a red close refused.
+/// mechanism: AQ_EX_WATCH_OPEN, the exit move and reap read as a red close refused.
 const EX_WATCH_OPEN: i32 = 6;
 
 /// The programs the checks ask: on PATH, and a run's exit and output (stderr joined when `merged`, else dropped).

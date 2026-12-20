@@ -1,4 +1,4 @@
-//! The move.sh verbs that hand an item on, native: `claim` (a session recorded, an own claim's start),
+//! The verbs that hand an item on (once lib/move.sh's), native: `claim` (a session recorded, an own claim's start),
 //! `requeue` (back to the queue behind a held resource) and `handoff` (to a fresh session, or to review on
 //! an awaited PR). Each moves through moveverbs.rs's move under the exclusive lock and reports the move once
 //! the lock is gone, as move does. The caller's tmux session, window and host come from the glue
