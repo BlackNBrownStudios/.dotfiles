@@ -106,7 +106,6 @@ pub(crate) mod tests {
             check_wait: 120,
             usage_wait: 20,
             pass_cwd: dir.to_path_buf(),
-            hosts: Default::default(),
         }
     }
 

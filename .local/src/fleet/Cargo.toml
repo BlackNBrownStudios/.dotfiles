@@ -19,6 +19,8 @@ front = []
 # The one Ask type (agent-core asks.rs) and the one project lookup every fleet reader shares.
 agent-core = { path = "../agent-core" }
 project-map = { path = "../project-map" }
+# The fleet roster (home-config ansible/inventory.yml) that hosts.rs reads; no default features, no encoding detection.
+yaml-rust2 = { version = "0.13", default-features = false }
 
 [[bin]]
 name = "agent-queue"

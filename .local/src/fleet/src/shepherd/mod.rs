@@ -78,8 +78,6 @@ pub struct Ctx {
     pub check_wait: i64,
     pub usage_wait: i64,
     pub pass_cwd: PathBuf,
-    /// Whether fleet-hosts.sh loads and reads its roster, read once per call (pane_lib).
-    hosts: std::cell::OnceCell<bool>,
 }
 
 impl Ctx {

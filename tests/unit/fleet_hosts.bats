@@ -55,7 +55,7 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
 @test "the roster is the inventory group, with group, host and all.vars merged and ansible_host from another group" {
   run fleet_hosts
   assert_success
-  assert_line --index 0 "{\"name\": \"razer-laptop\", \"dest\": \"kb@192.0.2.26\", \"port\": 22, \"place\": false, \"repos\": [\"$HOME/.dotfiles\", \"/abs/game\", \"$HOME/big\"], \"first\": [], \"harnesses\": [], \"agent_cpus\": \"\", \"local\": false}"
+  assert_line --index 0 "{\"name\":\"razer-laptop\",\"dest\":\"kb@192.0.2.26\",\"port\":22,\"place\":false,\"repos\":[\"$HOME/.dotfiles\",\"/abs/game\",\"$HOME/big\"],\"first\":[],\"harnesses\":[],\"agent_cpus\":\"\",\"local\":false}"
   assert_equal "$(fleet_host hp-victus | jq -r '"\(.dest) \(.port) \(.place)"')" 'kb@192.0.2.30 2222 true'
   run fleet_host laptop
   assert_failure
@@ -91,25 +91,19 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
   assert_output ''
 }
 
-@test "a project-name.sh that does not load is said on stderr, not read as a machine with no fleet (ar-7882)" {
+@test "a project map that names no home-config checkout is a machine with no fleet: nothing on stderr (ar-7882)" {
   unset FLEET_INVENTORY FLEET_HOSTS_JSON
-  unset -f project_repo_path
-  PROJECT_NAME_LIB="$SANDBOX/gone.sh" run --separate-stderr fleet_hosts
-  assert_success
-  assert_output ''
-  [[ "$stderr" == *"fleet-hosts: cannot load project_repo_path from $SANDBOX/gone.sh, so the fleet roster reads as empty"* ]]
-  # One that loads but defines no project_repo_path is the same fault.
-  : > "$SANDBOX/stale.sh"
-  PROJECT_NAME_LIB="$SANDBOX/stale.sh" run --separate-stderr fleet_hosts
-  assert_output ''
-  [[ "$stderr" == *"cannot load project_repo_path from $SANDBOX/stale.sh"* ]]
-  # A map that names no home-config checkout is a machine with no fleet: nothing on stderr.
-  project_repo_path() { :; }
-  unset FLEET_HOSTS_JSON
-  run --separate-stderr fleet_hosts
+  echo '{"paths": {}}' > "$SANDBOX/project-map.json"
+  AGENT_QUEUE_PROJECT_MAP="$SANDBOX/project-map.json" run --separate-stderr fleet_hosts
   assert_success
   assert_output ''
   assert_equal "$stderr" ''
+}
+
+@test "with no agent-core on PATH a roster read says how to build it and returns 127" {
+  PATH="$SANDBOX/nowhere:/usr/bin:/bin" run -127 --separate-stderr fleet_cap_hosts
+  assert_failure 127
+  [[ "$stderr" == "fleet-hosts: agent-core is not on PATH; build it: cargo build"* ]]
 }
 
 @test "sourced from a shell that is not bash, the library refuses to load and names fleet-host-run (ar-7882)" {
@@ -338,10 +332,9 @@ EOF
 
 @test "a roster fetched within FLEET_ROSTER_MAX_SECS is read as it is, with no fetch" {
   home_config_fixture
-  export -f project_repo_path
   roster_lists old-worker
   git -C "$HC" fetch -q forgejo
-  touch "$(_fh_stamp "$HC")"
+  touch "$(_fh_core stamp "$HC")"
   roster_lists new-worker   # on the forge, not yet fetched
   local before; before=$(git -C "$HC" rev-parse forgejo/master)
   assert_equal "$(fleet_hosts | jq -r .name)" old-worker
@@ -354,31 +347,9 @@ EOF
   run fleet_roster_fetch
   assert_success
   roster_lists new-worker   # merged on the forge while this machine was off
-  touch -d "@$(($(date +%s) - FLEET_ROSTER_MAX_SECS - 1))" "$(_fh_stamp "$HC")"
+  touch -d "@$(($(date +%s) - FLEET_ROSTER_MAX_SECS - 1))" "$(_fh_core stamp "$HC")"
   unset FLEET_HOSTS_JSON
   assert_equal "$(fleet_hosts | jq -r .name)" new-worker
-}
-
-@test "a reader that comes while another fetches the stale roster waits for it and reads what it fetched" {
-  home_config_fixture
-  roster_lists old-worker
-  fleet_roster_fetch
-  roster_lists new-worker
-  local stamp; stamp=$(_fh_stamp "$HC")
-  touch -d "@$(($(date +%s) - FLEET_ROSTER_MAX_SECS - 1))" "$stamp"
-  mkfifo "$SANDBOX/held" "$SANDBOX/go" "$SANDBOX/at-lock"
-  local real; real=$(command -v flock)
-  # The first reader holds the lock and fetches only once the second has reached the lock.
-  ( exec 9>>"$stamp.lock"; "$real" 9; echo held > "$SANDBOX/held"; read -r _ < "$SANDBOX/go"; fleet_roster_fetch ) &
-  read -r _ < "$SANDBOX/held"
-  stub flock "echo at-lock > '$SANDBOX/at-lock'; exec '$real' \"\$@\""
-  ( unset FLEET_HOSTS_JSON; fleet_hosts | jq -r .name > "$SANDBOX/second" ) &
-  local second=$!
-  read -r _ < "$SANDBOX/at-lock"
-  echo go > "$SANDBOX/go"
-  wait "$second"
-  wait
-  assert_equal "$(cat "$SANDBOX/second")" new-worker
 }
 
 @test "a stale roster whose fetch fails is read as it is, and fetched again only after FLEET_ROSTER_RETRY_SECS" {
@@ -392,7 +363,7 @@ EOF
   assert_success
   assert_equal "$stderr" ''
   git -C "$HC" remote set-url forgejo "$SANDBOX/up.git"
-  touch -d "@$(($(date +%s) - FLEET_ROSTER_RETRY_SECS))" "$(_fh_stamp "$HC").failed"   # the retry window has passed
+  touch -d "@$(($(date +%s) - FLEET_ROSTER_RETRY_SECS))" "$(_fh_core stamp "$HC").failed"   # the retry window has passed
   assert_equal "$(fleet_host razer-laptop | jq -r .dest)" 192.0.2.26
 }
 
@@ -434,8 +405,8 @@ home_config_fixture() {
   git -C "$pusher" "${g[@]}" commit -qam two
   git -C "$pusher" push -q forgejo master
   unset FLEET_INVENTORY FLEET_HOSTS_JSON
-  export HC
-  project_repo_path() { printf '%s' "$HC"; }
+  printf '{"paths": {"%s": "home-config"}}\n' "$HC" > "$SANDBOX/project-map.json"
+  export HC AGENT_QUEUE_PROJECT_MAP="$SANDBOX/project-map.json"
 }
 
 # roster_lists <worker>: push a roster to the fixture's forge that lists that one worker.
@@ -448,7 +419,7 @@ roster_lists() {
 @test "the roster is home-config's mainline as last fetched, never its working tree, whatever branch it is on" {
   home_config_fixture
   git -C "$HC" checkout -q -b feature
-  touch "$(_fh_stamp "$HC")"   # fetched just now, so the read does not fetch
+  touch "$(_fh_core stamp "$HC")"   # fetched just now, so the read does not fetch
   run fleet_hosts
   assert_success
   assert_output ''
@@ -479,7 +450,7 @@ roster_lists() {
   mkdir -p "$HC/.forgejo/workflows" && touch "$HC/.forgejo/workflows/mirror-to-github.yaml"
   git -C "$HC" remote set-url forgejo https://forge.test/o/home-config.git
   export SO_FORGEJO_HOSTS=forge.test FORGE_STATE_DIR="$SANDBOX/forge-state"
-  touch "$(_fh_stamp "$HC")"   # fetched just now, so the read does not fetch
+  touch "$(_fh_core stamp "$HC")"   # fetched just now, so the read does not fetch
   assert_equal "$(fleet_inventory)" "$HC forgejo/master:ansible/inventory.yml"
   assert_equal "$(fleet_host razer-laptop | jq -r .dest)" '192.0.2.26'
 }

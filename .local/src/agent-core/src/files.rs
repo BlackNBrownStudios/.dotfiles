@@ -14,6 +14,16 @@ pub fn append(path: &Path, text: &str) -> std::io::Result<()> {
         .write_all(text.as_bytes())
 }
 
+/// `touch`: the file exists after it, created empty when missing, and its mtime is now.
+pub fn touch(p: &Path) -> bool {
+    fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(p)
+        .and_then(|f| f.set_modified(std::time::SystemTime::now()))
+        .is_ok()
+}
+
 /// `bytes` written whole to `tmp` (mode 0600), then renamed over `file`, so a reader never sees
 /// half of it and only its owner reads it. `tmp` sits beside `file`; it is removed on any failure.
 pub fn replace_private(tmp: &Path, file: &Path, bytes: &[u8]) -> std::io::Result<()> {

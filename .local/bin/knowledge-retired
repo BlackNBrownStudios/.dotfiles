@@ -27,7 +27,7 @@ INV=ansible/inventory.yml
 
 hc=$(fleet_inventory_repo) || { echo "knowledge-retired: no home-config checkout in the project map" >&2; exit 1; }
 ref=$(fleet_roster_ref "$hc") || { echo "knowledge-retired: $hc has no main or master tracking a remote" >&2; exit 1; }
-# A ref last fetched long ago lags the forge; refresh it the way fleet_inventory_text does.
+# A ref last fetched long ago lags the forge; refresh it the way a roster read does.
 fleet_roster_fresh "$hc"
 
 # Every revision of the inventory on that ref, newest first; the first is the current one. An
