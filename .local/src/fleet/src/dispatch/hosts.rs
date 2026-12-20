@@ -4,9 +4,11 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! hosts-text                             host_rows' JSON lines -> one line a worker (hosts.sh)
 //! host-fails --days N [--me H --ten E]   `agent-queue list --json --state done` -> each worker's failure rate; `{}` for a list that does not read (hosts.sh)
+//! mem-figure --settle S [--default KB] < mem   the kB one settled session is charged: the mean of the `s <kB> <age>` lines of a cmd_mem section at least S seconds old, else KB, else nothing (hosts.sh)
+//! cpuset-count LIST                      how many CPUs a cpuset list ("1-7,9-15") names; nothing for an empty or malformed one (hosts.sh)
 
 use super::op::{int, Ops};
-use crate::call::{emit, Call};
+use crate::call::{emit, need, Call};
 use crate::clock;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
@@ -154,12 +156,65 @@ pub fn host_fails(items: &[Value], since: &str, me: &str, ten: Option<&Value>) -
     Value::Obj(out)
 }
 
+/// The memory, kB, one settled session is charged: the mean of the `s <kB> <age>` lines of a
+/// `cmd_mem` section whose age is at least `settle` seconds, whole kB, when that is a kB or more
+/// (`mem_figure`).
+pub fn mem_figure(mem: &str, settle: f64) -> Option<i64> {
+    let (mut total, mut n) = (0.0, 0u32);
+    for l in mem.lines() {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        if let ["s", kb, age, ..] = f[..] {
+            if let (Ok(kb), Ok(age)) = (kb.parse::<f64>(), age.parse::<f64>()) {
+                if age >= settle {
+                    total += kb;
+                    n += 1;
+                }
+            }
+        }
+    }
+    let mean = total / f64::from(n);
+    (n > 0 && mean >= 1.0).then_some(mean as i64)
+}
+
+/// How many CPUs a cpuset list ("1-7,9-15") names (`cpuset_count`); `None` for an empty or
+/// malformed one.
+pub fn cpuset_count(list: &str) -> Option<i64> {
+    let num = |s: &str| {
+        (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| s.parse::<i64>().ok())
+            .flatten()
+    };
+    list.split(',')
+        .map(|r| match r.split_once('-') {
+            Some((a, b)) => Some(num(b)? - num(a)? + 1),
+            None => num(r).map(|_| 1),
+        })
+        .sum()
+}
+
 pub(crate) const OPS: &Ops = &[
     ("hosts-text", &[], 0, |c| {
         print!("{}", hosts_text(&json::values(&c.stdin_text()?)));
         Ok(0)
     }),
     ("host-fails", &["--days", "--me", "--ten"], 0, host_fails_op),
+    ("mem-figure", &["--settle", "--default"], 0, |c| {
+        let settle = need(c, "--settle")?
+            .parse()
+            .map_err(|_| "mem-figure: --settle is no number".to_string())?;
+        match (mem_figure(&c.stdin_text()?, settle), c.flag("--default")) {
+            (Some(kb), _) => emit(kb.to_string()),
+            (None, Some(d)) => emit(d),
+            (None, None) => {}
+        }
+        Ok(0)
+    }),
+    ("cpuset-count", &[], 1, |c| {
+        if let Some(n) = cpuset_count(c.word(0, "a cpuset list")?) {
+            emit(n.to_string());
+        }
+        Ok(0)
+    }),
 ];
 
 fn host_fails_op(c: &Call) -> Result<i32, String> {
@@ -246,5 +301,33 @@ mod tests {
             r#"{"w1":{"failed":1,"total":2}}"#
         );
         assert_eq!(host_fails(&[], since, "", None).to_json(), "{}");
+    }
+
+    #[test]
+    fn a_session_is_charged_the_mean_of_the_settled_ones() {
+        let mem = "mem 100 50 - - - 0 0\ns 3000 600\ns 1000 900\ns 9000 10\nx 5 5\n";
+        assert_eq!(mem_figure(mem, 300.0), Some(2000));
+        assert_eq!(mem_figure(mem, 700.0), Some(1000));
+        // the mean truncates to whole kB
+        assert_eq!(mem_figure("s 1 9\ns 2 9\n", 5.0), Some(1));
+        // NEGATIVE CONTROL: none settled, a mean under 1 kB, and a section with no session line
+        assert_eq!(mem_figure(mem, 1000.0), None);
+        assert_eq!(mem_figure("s 0 900\n", 300.0), None);
+        assert_eq!(mem_figure("mem 1 1 - - - 0 0\n", 0.0), None);
+        assert_eq!(mem_figure("", 0.0), None);
+    }
+
+    #[test]
+    fn a_cpuset_list_counts_its_cpus() {
+        assert_eq!(cpuset_count("1-7,9-15"), Some(14));
+        assert_eq!(cpuset_count("3"), Some(1));
+        assert_eq!(cpuset_count("0,2-3"), Some(3));
+        // NEGATIVE CONTROL: empty, a gap, a stray character and a three-part range are none
+        assert_eq!(cpuset_count(""), None);
+        assert_eq!(cpuset_count("1-"), None);
+        assert_eq!(cpuset_count("1,,2"), None);
+        assert_eq!(cpuset_count("a-b"), None);
+        assert_eq!(cpuset_count("1-2-3"), None);
+        assert_eq!(cpuset_count("1-2,"), None);
     }
 }

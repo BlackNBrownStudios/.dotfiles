@@ -18,7 +18,7 @@ dead_paths() {
     case "$p" in
       .claude/skills/*)
         name="${p#.claude/skills/}"; name="${name%%/*}"
-        [ -n "$(find "$PUB/.claude/skills" -type d -name "$name" -print -quit)" ] || echo "$p" ;;
+        [ -n "$(find "$PUB/.claude/skills/" -type d -name "$name" -print -quit)" ] || echo "$p" ;;
       *) [ -e "$PUB/$p" ] || echo "$p" ;;
     esac
   done

@@ -112,7 +112,7 @@ The OAuth button needs Forgejo up, so the sign-in key is the way in when it is d
 | Setting | Where | Default |
 |---|---|---|
 | Sign-in key | `~/.config/agent-web/login.key` (0600), also kept in the Bitwarden vault. Read on each request: rewrite it to rotate, delete it to turn the form off, no restart. Mint: `(umask 077; openssl rand -hex 24 > ~/.config/agent-web/login.key)`. A key under 32 characters counts as none | none, the page shows only the Forgejo button |
-| OAuth client id and secret | `~/.config/agent-web/oauth.json` (0600), also kept in the Bitwarden vault | none, agent-web will not start without it |
+| OAuth client id and secret | `~/.config/agent-web/oauth.json` (0600), written from home-config's SOPS vault by its fleet-worker play (`--tags fleet-worker`, `tasks/agent-web-token.yml`) on every host that can hold the fleet lease; its `docs/credentials.md` row "agent-web Forgejo OAuth client" has the rotation, so never write the file by hand | none, agent-web will not start without it |
 | `AGENT_WEB_FORGEJO_URL` | env, Forgejo base URL | required |
 | `AGENT_WEB_BASE_URL` | env, the URL agent-web is served at; with no site list the OAuth callback is `<base>/oauth/callback` (with one, the front's). The unit reads it from `~/.config/agent-web/env`, which agent-notify also reads to link a page's `tmux:` and `ask:` refs here | required |
 | `AGENT_WEB_SITES_URL` | env, where the list of kblab sites is read from (`<front host>/sites.json`, home-config's `config/sites.yaml` as generated). Read at start and every 10 minutes (`sites::REFRESH`; a file on another host sends no event), with `curl`; the last good copy is kept as `~/.config/agent-web/sites.json` (0600) and read at start when the URL cannot be. Unset and no copy: no site list, see Several hosts | optional |
@@ -121,7 +121,7 @@ The OAuth button needs Forgejo up, so the sign-in key is the way in when it is d
 | `AGENT_WEB_CHILD_MEM_MB` | env, the heap in MB each command agent-web runs through `System` may take (soft `RLIMIT_DATA`, set in the child before exec, so the server is not limited; runners that spawn on their own, as `remote.rs` and `phone.rs` do, are not covered). A command over it fails its own allocation and its read says so (`Cannot allocate memory`), instead of the kernel's OOM choosing victims across the machine. A value under 256 or not a whole number is ignored. Raise it only for a reader that has to be bigger | `4096` |
 | `AGENT_WEB_HA_TOKEN` | env, the HA bearer token for `/api/phone*`: `Authorization: Bearer <token>`, from the LAN or cluster only (see Phone list). The unit reads it from `~/.config/agent-web/env`, once at start, so a change needs `systemctl --user restart agent-web`. Mint: `openssl rand -hex 24`, and keep it apart from the widget key. A value under 32 characters counts as none and is logged at start | none, `/api/phone*` then needs a session |
 
-To recreate the OAuth app: Forgejo -> Settings -> Applications -> OAuth2, confidential client, redirect URI `<front host>/oauth/callback` (`<base>/oauth/callback` with no site list), then write `{"client_id": ..., "client_secret": ...}` to `oauth.json`.
+To recreate or rotate the OAuth app, follow home-config's `docs/credentials.md` row "agent-web Forgejo OAuth client": a confidential client whose one redirect URI is `<front host>/oauth/callback` (`<base>/oauth/callback` with no site list), its id and secret stored in SOPS, then the fleet-worker play rewrites `oauth.json`.
 
 ### Several hosts
 
