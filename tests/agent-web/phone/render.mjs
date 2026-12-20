@@ -352,15 +352,21 @@ async function panelCheck(browser, page0, css) {
     await page.waitForSelector(`${box} table.tbl tbody tr, ${box} table.tbl tr td`, { state: "attached", timeout: WAIT_MS });
     if (css) await page.addStyleTag({ content: css });
     await page.evaluate(async () => { await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); });
+    // The first row can draw before the rest of the read: a scroll set while the panel still fits its rows
+    // clamps to 0 and stays there, which read as an unpinned head at 0px (run 50674073607). The control's
+    // panel never scrolls, so it is not waited for.
+    if (!css) await page.waitForFunction((box) => { const p = document.querySelector(box); return p && p.scrollHeight > p.clientHeight; }, box, { timeout: WAIT_MS }).catch(() => {});
     const v = await page.evaluate(async (box) => {
-      document.querySelector(box).scrollTop = 1e9;
+      const p0 = document.querySelector(box);
+      p0.scrollTop = 1e9;
+      const set = p0.scrollTop;
       // The head is read in the frame the scroll draws, not in the task that set it: read there, it once
       // measured at its unscrolled 13px on unchanged code (ar-9443). A live repaint in that frame keeps the
       // place (ui.js paint), so the panel is looked up again.
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       const p = document.querySelector(box), head = p.querySelector("th[data-role]");
       const gap = head ? Math.round(head.getBoundingClientRect().top - p.getBoundingClientRect().top) : null;
-      const seen = { rows: p.querySelectorAll("tr[title], tbody tr").length, client: p.clientHeight, scroll: p.scrollHeight, screen: innerHeight, gap, top: p.scrollTop };
+      const seen = { rows: p.querySelectorAll("tr[title], tbody tr").length, client: p.clientHeight, scroll: p.scrollHeight, screen: innerHeight, gap, top: p.scrollTop, set, same: p === p0 };
       // A repaint of the body (a live refresh) keeps the reader's place in the panel (ui.js paint).
       p.scrollTop = 200;
       const body = p.parentNode;
@@ -369,7 +375,7 @@ async function panelCheck(browser, page0, css) {
     }, box);
     if (v.client >= v.screen) errors.push(`Flow's table panel is ${v.client}px, taller than the ${v.screen}px screen (${v.rows} rows)`);
     if (v.scroll <= v.client) errors.push(`Flow's table panel does not scroll its ${v.rows} rows (${v.scroll}px in ${v.client}px)`);
-    else if (v.gap == null || Math.abs(v.gap) > 2) errors.push(`Flow's table head is ${v.gap}px from the panel's top once scrolled to ${v.top}px, not pinned`);
+    else if (v.gap == null || Math.abs(v.gap) > 2) errors.push(`Flow's table head is ${v.gap}px from the panel's top once scrolled to ${v.top}px, not pinned (the scroll set read ${v.set}px, ${v.same ? "same panel" : "the panel was redrawn"})`);
     if (v.scroll > v.client && v.kept !== 200) errors.push(`a repaint moved Flow's table panel from 200px to ${v.kept}px`);
   } catch (e) {
     errors.push(e.message.split("\n")[0]);
