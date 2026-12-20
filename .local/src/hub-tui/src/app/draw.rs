@@ -222,6 +222,41 @@ impl App {
         )
     }
 
+    /// The Sessions tab's key line: its inner tab's, else the list's, its query or a confirm.
+    fn sessions_hints(&self, tabs: &str) -> String {
+        match self.sessions_inner {
+            "runners" if self.fleet_table.typing.is_some() => {
+                "type a query (kind:lead state:failed -who:x), Enter applies, Esc drops it".into()
+            }
+            "runners" if self.fleet_page.is_some() => format!(
+                "[ ] runner  Esc all runners  j/k PgUp/PgDn scroll  r refresh  {tabs}/Tab pages  q quit"
+            ),
+            "runners" => format!(
+                "<-/-> view  j/k pick  Enter open  / query  f state  s/S sort  x clear  PgUp/PgDn scroll  r refresh  {tabs}/Tab pages  q quit"
+            ),
+            "lanes" if self.polls.lanes_table.typing.is_some() => {
+                "type a query (harness:codex vs_claude:below -model:x), Enter applies, Esc drops it"
+                    .into()
+            }
+            "lanes" => format!(
+                "<-/-> view  / query  f state  s/S sort  x clear  PgUp/PgDn scroll  r refresh  {tabs} tabs  q quit"
+            ),
+            "shepherd" => format!(
+                "<-/-> view  j/k PgUp/PgDn scroll  r refresh  {tabs} tabs  q quit"
+            ),
+            _ if self.controls.table.typing.is_some() => {
+                "type a query (word, key:value, -key:value), Enter applies, Esc clears".into()
+            }
+            _ if self.controls.starting.is_some() => "y/Enter yes  n/Esc no".into(),
+            _ if self.controls.confirm.is_some() => {
+                "y/Enter yes  n/Esc no  Left/Right account (move)".into()
+            }
+            _ => format!(
+                "<-/-> view  j/k pick  Enter detail  / query  f state  s sort  S asc/desc  Esc clear  i p u m x c a act  T start timer  PgUp/PgDn scroll  r refresh  {tabs} tabs  q quit"
+            ),
+        }
+    }
+
     pub(super) fn hints(&self) -> String {
         let tabs = "0-9";
         let runs = self.infra_open == Some(Opened::Runs);
@@ -303,35 +338,7 @@ impl App {
             Tab::Schedules => format!(
                 "Enter open  / query  f state  s sort  S asc/desc  x clear  o open newest run  r refresh  {tabs} tabs  q quit"
             ),
-            Tab::Sessions if self.sessions_inner == "runners" && self.fleet_table.typing.is_some() => {
-                "type a query (kind:lead state:failed -who:x), Enter applies, Esc drops it".into()
-            }
-            Tab::Sessions if self.sessions_inner == "runners" && self.fleet_page.is_some() => format!(
-                "[ ] runner  Esc all runners  j/k PgUp/PgDn scroll  r refresh  {tabs}/Tab pages  q quit"
-            ),
-            Tab::Sessions if self.sessions_inner == "runners" => format!(
-                "<-/-> view  j/k pick  Enter open  / query  f state  s/S sort  x clear  PgUp/PgDn scroll  r refresh  {tabs}/Tab pages  q quit"
-            ),
-            Tab::Sessions if self.sessions_inner == "lanes" && self.lanes_table.typing.is_some() => {
-                "type a query (harness:codex vs_claude:below -model:x), Enter applies, Esc drops it"
-                    .into()
-            }
-            Tab::Sessions if self.sessions_inner == "lanes" => format!(
-                "<-/-> view  / query  f state  s/S sort  x clear  PgUp/PgDn scroll  r refresh  {tabs} tabs  q quit"
-            ),
-            Tab::Sessions if self.sessions_inner == "shepherd" => format!(
-                "<-/-> view  j/k PgUp/PgDn scroll  r refresh  {tabs} tabs  q quit"
-            ),
-            Tab::Sessions if self.controls.table.typing.is_some() => {
-                "type a query (word, key:value, -key:value), Enter applies, Esc clears".into()
-            }
-            Tab::Sessions if self.controls.starting.is_some() => "y/Enter yes  n/Esc no".into(),
-            Tab::Sessions if self.controls.confirm.is_some() => {
-                "y/Enter yes  n/Esc no  Left/Right account (move)".into()
-            }
-            Tab::Sessions => format!(
-                "<-/-> view  j/k pick  Enter detail  / query  f state  s sort  S asc/desc  Esc clear  i p u m x c a act  T start timer  PgUp/PgDn scroll  r refresh  {tabs} tabs  q quit"
-            ),
+            Tab::Sessions => self.sessions_hints(tabs),
             Tab::Costs if self.cv.typing.is_some() => QUERY_HINT.into(),
             Tab::Costs => format!(
                 "<-/-> view  b/B cut  w window  / query  s sort  S asc/desc  K keys  y spend  g cut  V open group  v row  , / . day  u tokens  U day/7d  l langfuse  e sections  t/T sort them  x clear  o Grafana  j/k PgUp/PgDn scroll  r refresh  {tabs} tabs  q quit"
@@ -532,7 +539,7 @@ impl App {
             "lanes" => {
                 let mut l = crate::lanestab::page(
                     self.polls.lanes.data.as_ref(),
-                    &self.lanes_table,
+                    &self.polls.lanes_table,
                     self.p,
                     w,
                 );

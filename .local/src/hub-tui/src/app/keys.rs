@@ -375,7 +375,7 @@ impl App {
     /// Sessions > Lanes' keys: its table's, Esc clears a view once nothing is typed. False for
     /// the rest, the page's scroll keys.
     fn lanes_key(&mut self, k: KeyEvent) -> bool {
-        let t = &mut self.lanes_table;
+        let t = &mut self.polls.lanes_table;
         if k.code == KeyCode::Esc && t.typing.is_none() && !t.is_default() {
             t.clear();
             return true;
@@ -394,7 +394,7 @@ impl App {
         // wants an account, or a session's detail or a runner's page is open.
         let typing = self.controls.table.typing.is_some()
             || self.fleet_table.typing.is_some()
-            || self.lanes_table.typing.is_some();
+            || self.polls.lanes_table.typing.is_some();
         let list = !self.controls.open && self.fleet_page.is_none();
         if list
             && !typing
