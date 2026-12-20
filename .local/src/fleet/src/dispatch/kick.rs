@@ -8,11 +8,9 @@
 //!                                        the stats --kick object: the lag summary, the rounds of F as round_steps (status.sh)
 
 use super::op::Ops;
-use crate::bench::lead::index;
-use crate::bench::sizes::pct;
 use crate::call::{emit, need, whole, Call};
 use crate::clock;
-use crate::json::{self, Value};
+use crate::json::{self, index, pct, Value};
 
 pub(super) const OPS: &Ops = &[(
     "kick-lag",

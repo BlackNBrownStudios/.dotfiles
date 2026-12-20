@@ -8,17 +8,9 @@
 //! prints as `json::num` writes it (a -0 as 0).
 
 use super::vals::{each, ep, round1};
-use crate::json::{cmp, Value};
+use crate::json::{cmp, index, Value};
 use std::collections::HashMap;
 use std::path::Path;
-
-/// jq's `.key`: the value, null for a missing key or a null, an error for any other non-object.
-pub(crate) fn index<'a>(v: &'a Value, key: &str) -> Result<&'a Value, String> {
-    match v {
-        Value::Obj(_) | Value::Null => Ok(v.at(key)),
-        _ => Err(format!("cannot index {} with \"{key}\"", v.to_json())),
-    }
-}
 
 /// `.[]?`: `each`, and nothing for a value that is neither.
 fn each_or_none(v: &Value) -> Vec<&Value> {

@@ -4,7 +4,7 @@
 //! registry and agent-hold (stage-hold.sh) and the fleet state document (live_counts).
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! held-state                             `<held_since> <held_why>` of the hold standing on fleet-dispatch's runner state, nothing with none (status.sh)
+//! held-state                             `<held_since> <held_why>` of the hold standing on fleet-dispatch's runner state (proof::held), nothing with none (status.sh)
 //! row-state-fail --file F --min M --why W  one more failed row-state write counted in F ({since, n, why}, a count older than M minutes starts over) (status.sh)
 //! row-state-failing --file F --min M     the two page lines while F, under M minutes old, counts 2 or more failed passes (status.sh)
 //! stalled-full --target T < counts       the jam line when live_counts' object is at the target with most dispatch sessions STALLED (status.sh)
@@ -18,10 +18,7 @@ use std::path::Path;
 
 pub(super) const OPS: &Ops = &[
     ("held-state", &[], 0, |_| {
-        let dir = crate::proof::Env::from_env()
-            .state_dir
-            .join("fleet-dispatch");
-        if let Some(l) = held_state(&dir) {
+        if let Some(l) = crate::proof::held(&crate::proof::Env::from_env(), "fleet-dispatch") {
             emit(l);
         }
         Ok(0)
@@ -44,19 +41,6 @@ pub(super) const OPS: &Ops = &[
         lines(c.stdin_text()?.lines().filter_map(stage_line).collect())
     }),
 ];
-
-/// held_state: `<since> <why>` from the runner state agent-proof.sh keeps under `dir` (the first
-/// BLOCKED pass of an unbroken run, and the latest one's reason); None while no hold stands, which
-/// a `held_since` that is not all digits also reads as.
-pub fn held_state(dir: &Path) -> Option<String> {
-    let cat = |f: &str| crate::bench::watch::cat(&dir.join(f).to_string_lossy());
-    let since = cat("held_since")?;
-    if since.is_empty() || !since.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let why = cat("held_why").unwrap_or_default();
-    Some(format!("{since} {why}"))
-}
 
 /// kept_read: the snapshot's text while it is under `min` minutes old (`find -mmin -<min>`) and not
 /// empty; None when it is older, missing or empty, or `min` is 0.
@@ -209,24 +193,6 @@ pub fn stage_line(row: &str) -> Option<String> {
 mod tests {
     use super::*;
     use crate::test_util::{write, Scratch};
-
-    #[test]
-    fn held_state_reads_a_digit_since_and_its_why() {
-        let s = Scratch::new("dispatch-held-state");
-        write(&s.0.join("held_since"), "1766000000\n");
-        write(&s.0.join("held_why"), "no account has room\n\n");
-        assert_eq!(
-            held_state(&s.0).as_deref(),
-            Some("1766000000 no account has room")
-        );
-        std::fs::remove_file(s.0.join("held_why")).unwrap();
-        assert_eq!(held_state(&s.0).as_deref(), Some("1766000000 "));
-        // NEGATIVE CONTROL: a since that is not all digits, and none, is no hold
-        write(&s.0.join("held_since"), "17660 00000\n");
-        assert_eq!(held_state(&s.0), None);
-        std::fs::remove_file(s.0.join("held_since")).unwrap();
-        assert_eq!(held_state(&s.0), None);
-    }
 
     #[test]
     fn kept_reads_a_fresh_nonempty_snapshot_only() {
