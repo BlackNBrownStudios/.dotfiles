@@ -69,7 +69,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if who=$(agent-core settings agent-session); then fail "an agent session ($who) never moves the lease: the human runs the drill (ask with capability: fleet-lease-pin)"; fi
+# Exit 1 is the only "no agent session": a verb that fails otherwise (no agent-core on PATH) refuses too.
+who=$(agent-core settings agent-session) && rc=0 || rc=$?
+[ "$rc" != 0 ] || fail "an agent session ($who) never moves the lease: the human runs the drill (ask with capability: fleet-lease-pin)"
+[ "$rc" = 1 ] || fail "cannot tell whether this is an agent session (agent-core settings agent-session exit $rc), so the drill moves nothing"
 [ "$(holder)" = "$ME" ] || fail "this machine ($ME) does not hold the lease: run the drill on the holder ($(holder))"
 # Read to a variable first: a producer cut off by grep -q dies of SIGPIPE, which pipefail reads as a failure.
 ready=$(fleet-node peers --names) || true

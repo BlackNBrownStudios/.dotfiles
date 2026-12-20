@@ -83,6 +83,14 @@ version() {
   printf 'session.FLEET_IDLE_CLOSE_MIN|3|0||t\n' >"$SETTINGS_OVERRIDES"
   run "$DIFF" "$BATS_TEST_TMPDIR/a" "$BATS_TEST_TMPDIR/b"
   assert_success
+  # a revision from before settings.sh was deleted spells the getter settings_get, read the same way
+  version "$BATS_TEST_TMPDIR/old" "$KEEP" '$(settings_get session.FLEET_IDLE_CLOSE_MIN)'
+  run "$DIFF" "$BATS_TEST_TMPDIR/old" "$BATS_TEST_TMPDIR/b"
+  assert_success
+  rm "$SETTINGS_OVERRIDES"
+  run --separate-stderr "$DIFF" "$BATS_TEST_TMPDIR/old" "$BATS_TEST_TMPDIR/b"
+  assert_failure 1
+  assert_output $'lab/a:1\tDONE\tkeep -> now\tquiet -> done'
 }
 
 @test "fleet-close-diff: rows with no session id are keyed by target" {

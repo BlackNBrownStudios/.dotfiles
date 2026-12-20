@@ -72,6 +72,12 @@ EOF
   assert_output --partial 'capability: fleet-lease-pin'
   . "$REPO_ROOT/.local/lib/capabilities.sh"
   capability_keys "$REPO_ROOT/.local/src/docs/capabilities.md" | grep -qx fleet-lease-pin
+  # A verb that cannot answer (no agent-core on PATH) is no proof of a hand run: refused the same way.
+  mkdir -p "$SANDBOX/noagent"; printf '#!/bin/sh\nexit 127\n' >"$SANDBOX/noagent/agent-core"; chmod +x "$SANDBOX/noagent/agent-core"
+  PATH="$SANDBOX/noagent:$PATH" run "$DRILL"
+  assert_failure 1
+  assert_output --partial 'cannot tell whether this is an agent session'
+  [ ! -e "$SANDBOX/pins.log" ]
 }
 
 @test "--dry-run checks the preconditions and pins nothing" {
