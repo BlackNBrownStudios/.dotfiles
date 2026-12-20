@@ -55,6 +55,8 @@ struct Post {
     /// The blocker came from human-actions.conf's wording match, not --blocker.
     blocker_derived: bool,
     previews: String,
+    /// --file-answer: the asker reads no answer, so one given at post goes out through delivery.
+    file_answer: bool,
     wait: bool,
     question: String,
     owner: String,
@@ -182,6 +184,10 @@ fn parse(words: &[String]) -> Res<Post> {
             }
             "--wait" => {
                 p.wait = true;
+                i += 1;
+            }
+            "--file-answer" => {
+                p.file_answer = true;
                 i += 1;
             }
             "--" => {
@@ -847,6 +853,9 @@ fn body(env: &Env, p: &Post, id: &str) -> String {
             rows.push((k, v));
         }
     }
+    if p.file_answer {
+        rows.push(("file_answer", "yes".into()));
+    }
     if !p.check.is_empty() {
         rows.push(("check", p.check.clone()));
         rows.push(("host", env.ctx.s("FLEET_HOST").into()));
@@ -955,7 +964,7 @@ fn judge_step(env: &Env, file: &Path, kind: &str, extra: &str, wait: bool) -> Ou
     if let Some(s) = route::standing_settle(env, file, extra, wait) {
         return (format!("{s}\n"), 0);
     }
-    if delay::answer_live(env, file, wait) {
+    if delay::answer_live(env, file) {
         let a = env.ask(file);
         let out = if wait {
             a.get("answer").to_string()

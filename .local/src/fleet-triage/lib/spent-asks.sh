@@ -70,7 +70,7 @@ triage_spent_ask() {
     if [ -n "${8:-}" ]; then
       # A loop: every close held for a while and the red came back, owner pass included. What is left is the
       # human's call on the check itself (its bound, window or what it counts) or a cause no fix reaches.
-      id=$(env -u CLAUDE_CODE_SESSION_ID $TRIAGE_ASK_CMD post --project "$KPI_BOARD" --blocker "fleet-bench/triage:$fam" \
+      id=$(env -u CLAUDE_CODE_SESSION_ID $TRIAGE_ASK_CMD post --file-answer --project "$KPI_BOARD" --blocker "fleet-bench/triage:$fam" \
         --context "Red \"${2#*: }\" (a red is a check the fleet reads as failing, and triage in fleet-bench queues agent fix items for each) came back after $8 closes in $TRIAGE_FIX_DAYS days ($3), then after $6, its one root-cause item on $TRIAGE_ESCALATE_MODEL. Triage queues it no more items: each close is in the queue record (fleet-bench reds), and the owner's note is below.
 What $6 found: ${7:-nothing on its note}
 What the watch says now: $(triage_watch_now "$2")" \
@@ -78,7 +78,7 @@ What the watch says now: $(triage_watch_now "$2")" \
         --recommend 'fix' --why "fixes keep merging and the red keeps returning, so the check or its cause is what is wrong" \
         "$q a call: it came back after $8 fixes and a root-cause pass. Fix the check, wait or drop?" 2>"$err" </dev/null | tail -n 1)
     else
-      id=$(env -u CLAUDE_CODE_SESSION_ID $TRIAGE_ASK_CMD post --project "$KPI_BOARD" --blocker "fleet-bench/triage:$fam" \
+      id=$(env -u CLAUDE_CODE_SESSION_ID $TRIAGE_ASK_CMD post --file-answer --project "$KPI_BOARD" --blocker "fleet-bench/triage:$fam" \
         --context "Red \"${2#*: }\" (a red is a check the fleet reads as failing, and triage in fleet-bench queues agent fix items for each) outlasted $3, the last, $6, a root-cause pass on $TRIAGE_ESCALATE_MODEL, which found a step only you can take.
 capability: $5
 What $6 found: $7

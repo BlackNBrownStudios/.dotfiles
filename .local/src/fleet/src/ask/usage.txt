@@ -24,6 +24,8 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
     --set 'k=v|'      a setting per option, in --options order (empty: none): the human's own
                       answer applies the picked one's (`settings set k v --ask <id>`, by
                       agent-web from its page); the judge, an agent and a relay leave it to them
+    --file-answer     the asker reads no answer (a script with no session): one the judge
+                      gives at post goes out through delivery, which files its board row
     A knowledge ask is routed at post, once the judge names its type (README "Knowledge asks"):
     a credential we hold is refused (exit 2, the mint path on stderr), and an action (a
     physical one, or a credential we do not hold) becomes a `run(` human-sheet row at #high and

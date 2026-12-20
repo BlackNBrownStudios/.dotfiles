@@ -324,6 +324,8 @@ final_item() {
   [ ! -s "$NOTIFY" ]
   run cut -f1,3 "$XDG_STATE_HOME/agentctl/triage-spent"
   assert_output "$(cause_of)"$'\t'
+  # a cause of one key lists that key as its only member
+  assert_equal "$(cut -f4 "$XDG_STATE_HOME/agentctl/triage-spent")" "$(cut -f2 "$XDG_STATE_HOME/agentctl/triage-spent")"
   run "$SUBJECT" ledger
   assert_line 'reds_spent=1'
   # it named a step only the human can take: one ask, for its family, with options and that key
@@ -336,7 +338,7 @@ final_item() {
   run grep -c '^post ' "$ASKLOG"
   assert_output 1
   run cat "$ASKLOG"
-  assert_output --regexp "^post --project agent-runtime --blocker fleet-bench/triage:$(cause_of) --context Red .*outlasted ar-1,ar-2,ar-3,ar-4, the last, ar-4, a root-cause pass on opus"
+  assert_output --regexp "^post --file-answer --project agent-runtime --blocker fleet-bench/triage:$(cause_of) --context Red .*outlasted ar-1,ar-2,ar-3,ar-4, the last, ar-4, a root-cause pass on opus"
   assert_line 'capability: sudo-workstation'
   assert_line 'What ar-4 found: capability: sudo-workstation run the lock-cleanup play as root'
   assert_line --regexp '^What the watch says now: \(no watch output\) --options do=.*\|wait=.*7-day window.*\|drop=.* --recommend do --why .* Red "alpha error [^"]*" needs a step only you can take \(sudo-workstation\): do it, wait or drop\?$'
@@ -1285,4 +1287,15 @@ final_item() {
   assert_success
   run grep -c 'What the watch says now: (no watch output)' "$ASKLOG"
   assert_output 1
+}
+
+# 2026-12-20 (ar-10761): the spent line named one key of its cause, so fleet-dispatch suggest told the cause's other rows "triage queues it".
+@test "triage: spent_members lists every key of a spent cause in a 4th column; a key of no cause is its own" {
+  source "$BATS_TEST_DIRNAME/../../../.local/src/fleet-triage/lib/triage.sh"
+  local routed spent
+  routed=$'k1\t_\t_\tagent\tc1\t-\nk2\t_\t_\tagent\tc1\t-\nk1\t_\t_\tagent\tc1\t-\nk3\t_\t_\tagent\t-\t-'
+  spent=$'c1\tk1\tA1\nk3\tk3\t'
+  run spent_members "$spent" "$routed"
+  assert_success
+  assert_output $'c1\tk1\tA1\tk1\037k2\nk3\tk3\t\tk3'
 }
