@@ -90,7 +90,7 @@ pub fn attr(r: &Reads) -> Result<Value, String> {
 
 /// A BENCH_*_CMD's words, split on blanks as bash splits the unquoted variable: the words bash
 /// ran, and so the read cache's key.
-fn words(cmd: &str) -> Vec<String> {
+pub(crate) fn words(cmd: &str) -> Vec<String> {
     cmd.split_whitespace().map(String::from).collect()
 }
 
@@ -127,7 +127,7 @@ fn ok_text(argv: &[String]) -> Option<String> {
 /// lock held over the run and the read), keyed by the words as bash wrote them, `queue_view` and
 /// all, so bash's bench_read of the same line finds it; a failed read is not kept, so the next caller runs it
 /// again; with none the command just runs. A cache it cannot lock reads as a failure, as bash's.
-fn read_cached(cache: Option<&Path>, argv: &[String]) -> (i32, String) {
+pub(crate) fn read_cached(cache: Option<&Path>, argv: &[String]) -> (i32, String) {
     let Some(dir) = cache else {
         return run(argv);
     };
