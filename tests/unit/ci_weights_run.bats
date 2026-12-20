@@ -66,7 +66,7 @@ print(w["find-trace"]["run"].count("tests/weights-run.sh fn-trace"), w["find-tra
   order.index("trace") < order.index("plan"), "PICK_FN_MAP=" in w["plan"]["run"])
 sweep = "needs.image.outputs.sweep == " + chr(39) + "true" + chr(39)
 print(sweep in fast["env"]["FN_TRACE"], sweep in up["if"], up["with"]["path"])
-print("env.FULL" not in g["traces"]["if"] and sweep in g["traces"]["if"] and "steps.junit.outcome == " in g["traces"]["if"],
+print("env.FULL" not in g["traces"]["if"] and "github.event_name" not in g["traces"]["if"] and sweep in g["traces"]["if"] and "steps.junit.outcome == " in g["traces"]["if"],
   "tests/fn-trace.sh --junit junit fn-trace" in g["trace-map"]["run"], g["trace-map"].get("continue-on-error"))' "$WF"
   assert_output "$(printf '%s\n' '1 True True True True' 'True True tests/artifacts/fn-trace/' 'True True True')"
   # run-bats.sh writes the traces where that upload reads them.

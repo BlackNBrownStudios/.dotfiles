@@ -59,9 +59,12 @@ find "$junit" -name report.xml -type f -exec cat {} + |
   awk -F'\t' '{
     n = $1
     if (match(n, /(^|\/)tests\/(unit|integ)\//)) n = substr(n, RSTART + (substr(n, RSTART, 1) == "/") + 6)
-    if (n !~ /^(unit|integ)\//) next
+    if (n !~ /^(unit|integ)\//) { odd++; next }
     if ($2 + $3 > 0) bad[n]; else ok[n]
-  } END { for (n in ok) if (!(n in bad)) print n }' | sort -u >"$tmp/passed"
+  } END {
+    if (odd) print "fn-trace: " odd " JUnit suites name no file under tests/unit or tests/integ, so their traces read as not passed" > "/dev/stderr"
+    for (n in ok) if (!(n in bad)) print n
+  }' | sort -u >"$tmp/passed"
 # None passed is a lost JUnit upload, not a run: its map would speak for no test, yet as the newest it
 # would replace a map that does.
 [ -s "$tmp/passed" ] || { echo "fn-trace: no test file passed in the JUnit under $junit" >&2; exit 1; }
