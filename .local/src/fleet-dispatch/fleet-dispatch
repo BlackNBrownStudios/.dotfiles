@@ -144,7 +144,7 @@ set -uo pipefail
 # naming each missing key, where a silent default would run a different fleet (plan
 # pasted-content-id-62f7-no-synthetic-lark P3). What stays below is mechanism: paths, test seams, the
 # matching vocabulary the judge policy names, and switches whose empty value is off.
-: "${DISPATCH_CONF:=$HOME/.config/agentctl/agents/fleet-dispatch.conf}"
+export DISPATCH_CONF="${DISPATCH_CONF:-$HOME/.config/agentctl/agents/fleet-dispatch.conf}"   # exported, as DISPATCH_WORKERS/KINDS/CLASSES are: `agent-core settings` reads each as a conf path
 DISPATCH_CONF_KEYS=(
   DISPATCH_PROFILES DISPATCH_LOW_WATER DISPATCH_ORPHAN_HOURS DISPATCH_ORPHAN_ROW_HOURS
   DISPATCH_MAX_LOAD
@@ -249,11 +249,9 @@ WATCH_KEY_JQ=$(jq -rn --arg e "$WATCH_KEY_ERE" '$e | tojson')   # a watch red's 
 . "$HERE/../lib/agent-store.sh"   # store_dir: the stores below, each by its registry name
 # shellcheck source=../lib/pr-slug.sh
 . "$HERE/../lib/pr-slug.sh"   # pr_item_slug, validate_item_slug: the slugs adopt-prs and validate file items under
-: "${DISPATCH_WORKERS:=$HOME/.config/fleet-dispatch/workers.json}"
-: "${DISPATCH_KINDS:=$HOME/.config/fleet-dispatch/kinds.json}"   # per row type: rank, entry, rung, exit, enabled (load_kinds)
-: "${DISPATCH_CLASSES:=$HOME/.config/fleet-dispatch/classes.json}"   # its `idle_pool` knob: the pools whose idle slots rank rows (load_pool_idle)
-# exported: `agent-core settings` reads each one the registry names as a conf path
-export DISPATCH_CONF DISPATCH_WORKERS DISPATCH_KINDS DISPATCH_CLASSES
+export DISPATCH_WORKERS="${DISPATCH_WORKERS:-$HOME/.config/fleet-dispatch/workers.json}"
+export DISPATCH_KINDS="${DISPATCH_KINDS:-$HOME/.config/fleet-dispatch/kinds.json}"   # per row type: rank, entry, rung, exit, enabled (load_kinds)
+export DISPATCH_CLASSES="${DISPATCH_CLASSES:-$HOME/.config/fleet-dispatch/classes.json}"   # its `idle_pool` knob: the pools whose idle slots rank rows (load_pool_idle)
 : "${DISPATCH_GATES:=$HOME/.config/fleet-dispatch/gates.tsv}"   # the closed list of gate ids a skipped event names (skip_event)
 : "${DISPATCH_LOADAVG:=/proc/loadavg}"
 : "${DISPATCH_SANDBOX_PROFILE:=}"   # a lane sandbox profile (agent-run docs/contract.md "Lane sandbox") every claude start runs under; empty is off, and a start that cannot hold the profile is refused (lane_sandbox)
