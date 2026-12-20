@@ -188,7 +188,8 @@ final_item() {
   run "$SUBJECT_TRIAGE" triage
   assert_success
   [ ! -s "$PLOG" ]
-  # NEGATIVE CONTROL: the same merge past the patience, with the red still here, is queued once more
+  # NEGATIVE CONTROL: the same merge past the patience, with the runner logging the red again since, is queued once more
+  errlog alpha -300 'error: lock /run/d.lock held by pid 5'
   : > "$ITEMS"
   jq -c --arg f "$(date -u -d "@$((T0 - 1900))" +%FT%TZ)" '.finished = $f' <<<"$f" >> "$ITEMS"
   run "$SUBJECT_TRIAGE" triage
@@ -240,6 +241,8 @@ final_item() {
   [ ! -s "$PLOG" ]
   # NEGATIVE CONTROLS: the same close with no proves_at, one closed failed, one recording a PR it has no merge
   # for (outcome landed, ar-5294) and one past its proves_at with the red still here are each a try that did not hold
+  # (the runner logged the red after the close, so no fix holds on a reading older than it, ar-10743)
+  errlog alpha -300 'error: lock /run/d.lock held by pid 5'
   for edit in 'del(.proves_at)' '.status = "failed"' '.pr = "o/r#5" | .outcome = "landed"' ".proves_at = \"$(at -60)\""; do
     : > "$ITEMS"; : > "$PLOG"; : > "$BOARD"
     jq -c --arg f "$(at -2400)" --arg p "$(at 1200)" ".finished = \$f | .proves_at = \$p | $edit" <<<"$f" >> "$ITEMS"
@@ -283,6 +286,40 @@ final_item() {
   assert_success
   run cat "$PLOG"
   assert_output --regexp " cause:$c retry:ar-1 --raw "
+}
+
+# 2026-12-20 (ar-10743): #6444 fixed tmp-gc at 05:53Z; a fix(logs) row clears only once the runner's newest
+# two runs are free of the error, the hourly runner's second clean run was at 07:24Z, and triage escalated
+# the fixed red at 06:33Z, past the 30 minute patience.
+@test "triage: a merged fix that closed after a log row's newest error run stands for it until the runner logs it again" {
+  log_triage_setup
+  lock_route
+  fix_item ar-1 done ok o/r#5 abc
+  local f; f=$(tail -1 "$ITEMS"); : > "$ITEMS"
+  at() { date -u -d "@$((T0 + $1))" +%FT%TZ; }
+  # the error runs finished at -7200 and -3600; the fix closed 40 minutes ago, past TRIAGE_WATCH_AFTER,
+  # and one clean run since leaves the -3600 error among the runner's newest two
+  errlog alpha -600 'all good'
+  jq -c --arg f "$(at -2400)" '.finished = $f' <<<"$f" >> "$ITEMS"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  [ ! -s "$PLOG" ]
+  run grep -c 'fix(logs): alpha error' "$BOARD"   # the row stays: its red is not read clear yet
+  assert_output 1
+  # NEGATIVE CONTROL: the runner logged the error after the fix, so it did not hold
+  errlog alpha -300 'error: lock /run/d.lock held by pid 5'
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run cat "$PLOG"
+  assert_output --regexp "^--agent --project agent-runtime --tags red cause:$(cause_of) retry:ar-1 --raw "
+  # a runner that never logs again holds its fix only TRIAGE_PROVES_MAX past the close
+  : > "$PLOG"; : > "$BOARD"; : > "$ITEMS"
+  jq -c --arg f "$(at -2400)" '.finished = $f' <<<"$f" >> "$ITEMS"
+  sed -i '$d' "$AGENTCTL_STATE_DIR/runs.jsonl"
+  TRIAGE_PROVES_MAX=1800 run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run cat "$PLOG"
+  assert_output --regexp " cause:$(cause_of) retry:ar-1 --raw "
 }
 
 # ar-4018: Needs you holds only what the human can do. A red whose fixes did not hold is the agent
