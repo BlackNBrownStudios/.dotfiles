@@ -223,40 +223,26 @@ pub fn cache_path() -> PathBuf {
     crate::jobs::Paths::from_env().cache.join("providers.json")
 }
 
-/// The answer kept at `path` while it is younger than `KEEP_SECS`, else a fresh run of
-/// provider-status, kept there when it answered.
-pub fn read_with(runner: &dyn Runner, path: &Path, now: i64) -> Providers {
-    let kept = std::fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str::<Providers>(&s).ok())
-        .filter(|p| p.error.is_none() && (0..KEEP_SECS).contains(&(now - p.at)));
-    if let Some(p) = kept {
-        return p;
+/// Kept for `KEEP_SECS` only when provider-status answered.
+impl crate::kept::Kept for Providers {
+    fn at(&self) -> i64 {
+        self.at
     }
-    let argv = ["provider-status".to_string(), "--json".to_string()];
-    let fresh = match runner.output(&argv) {
-        Ok((code, out)) => parse(code, &out, now),
-        Err(e) => Providers::failed(e),
-    };
-    if fresh.error.is_none() {
-        keep(path, &fresh);
+    fn whole(&self) -> bool {
+        self.error.is_none()
     }
-    fresh
 }
 
-/// Write the answer whole or not at all: a reader never sees half a file, and two writers in one
-/// process (agent-web's refresh beside a request) each write their own temp file.
-fn keep(path: &Path, p: &Providers) {
-    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let Ok(body) = serde_json::to_string(p) else {
-        return;
-    };
-    let Some(dir) = path.parent() else { return };
-    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tmp = dir.join(format!(".providers.{}.{n}.tmp", std::process::id()));
-    if std::fs::create_dir_all(dir).is_ok() && std::fs::write(&tmp, body).is_ok() {
-        let _ = std::fs::rename(&tmp, path);
-    }
+/// The answer kept at `path` while it is younger than `KEEP_SECS`, else a fresh run of
+/// provider-status, kept there when it answered (`kept::read_or`).
+pub fn read_with(runner: &dyn Runner, path: &Path, now: i64) -> Providers {
+    crate::kept::read_or(path, now, KEEP_SECS, || {
+        let argv = ["provider-status".to_string(), "--json".to_string()];
+        match runner.output(&argv) {
+            Ok((code, out)) => parse(code, &out, now),
+            Err(e) => Providers::failed(e),
+        }
+    })
 }
 
 /// This machine's answer: the kept one, or provider-status run now.

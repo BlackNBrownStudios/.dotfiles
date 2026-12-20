@@ -98,6 +98,16 @@ struct Evals {
     models: Vec<Eval>,
 }
 
+/// The model evaluation's command: the Costs tab and Sessions > Lanes (`agent_lanes`) both run it.
+pub const MODELS_ARGV: [&str; 3] = ["fleet-bench", "models", "--json"];
+
+/// `fleet-bench models --json` as its rows and its window in days: the one parser of that answer.
+pub fn parse_models(out: &str) -> Result<(Vec<Eval>, Option<u32>), String> {
+    serde_json::from_str::<Evals>(out.trim())
+        .map(|e| (e.models, e.days))
+        .map_err(|e| e.to_string())
+}
+
 /// One runner call from `calls.jsonl`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Call {
@@ -318,14 +328,14 @@ pub fn read(runner: &dyn Runner, paths: &Paths, now: i64) -> Costs {
         ..Costs::default()
     };
     let argv = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    match runner.run(&argv(&["fleet-bench", "models", "--json"])) {
-        Ok(out) => match serde_json::from_str::<Evals>(out.trim()) {
-            Ok(e) => {
-                c.evals = e.models;
-                c.eval_days = e.days;
-            }
-            Err(e) => c.errors.note(format!("fleet-bench models: {e}")),
-        },
+    match runner
+        .run(&argv(&MODELS_ARGV))
+        .and_then(|out| parse_models(&out))
+    {
+        Ok((evals, days)) => {
+            c.evals = evals;
+            c.eval_days = days;
+        }
         Err(e) => c.errors.note(format!("fleet-bench models: {e}")),
     }
     match runner
@@ -929,10 +939,26 @@ fn by_field(
     .collect()
 }
 
-/// fleet-bench's figures summed over `evals`: counts add, and the rates are the ratio of the sums.
-fn evaluate(l: &mut Line, evals: &[&Eval]) {
+/// fleet-bench's figures summed over some of its rows: what a cut line and a Sessions > Lanes row
+/// (`agent_lanes`) show, so both read one definition of landed rate and $ per PR.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Summed {
+    /// The rows' done items, rated or not.
+    pub done: u64,
+    /// Landed over landed_n; None when no item was rated.
+    pub landed: Option<f64>,
+    pub redo: u64,
+    pub reverts: u64,
+    /// Cost over the landed items with a known cost; None when none had one, never $0.
+    pub per_pr: Option<f64>,
+    /// What priced the cost: `list`, `gateway` or `mixed`.
+    pub src: Option<String>,
+}
+
+/// `evals` summed: counts add, and the rates are the ratio of the sums. None for no rows.
+pub fn summed(evals: &[&Eval]) -> Option<Summed> {
     if evals.is_empty() {
-        return;
+        return None;
     }
     let sum = |f: fn(&Eval) -> u64| evals.iter().map(|e| f(e)).sum::<u64>();
     let (rated, landed) = (sum(|e| e.landed_n), sum(|e| e.landed));
@@ -943,20 +969,42 @@ fn evaluate(l: &mut Line, evals: &[&Eval]) {
         .map(|e| e.priced)
         .sum();
     let cost: f64 = evals.iter().filter_map(|e| e.cost_usd).sum();
-    l.landed = (rated > 0).then(|| landed as f64 / rated as f64);
-    l.redo = Some(sum(|e| e.redo));
-    l.reverts = Some(sum(|e| e.reverts));
-    l.per_pr = (priced > 0).then(|| cost / priced as f64);
     let srcs: BTreeSet<&str> = evals
         .iter()
         .map(|e| e.source.as_str())
         .filter(|s| !s.is_empty() && *s != "-")
         .collect();
-    l.src = match srcs.len() {
-        0 => None,
-        1 => srcs.into_iter().next().map(String::from),
-        _ => Some("mixed".into()),
-    };
+    Some(Summed {
+        done: sum(|e| e.done),
+        landed: (rated > 0).then(|| landed as f64 / rated as f64),
+        redo: sum(|e| e.redo),
+        reverts: sum(|e| e.reverts),
+        per_pr: (priced > 0).then(|| cost / priced as f64),
+        src: match srcs.len() {
+            0 => None,
+            1 => srcs.into_iter().next().map(String::from),
+            _ => Some("mixed".into()),
+        },
+    })
+}
+
+/// The fleet-bench rows of one harness and model: the row's run type takes the harness and the
+/// row names the model by its `alias` or its whole name (`names_eval`). A blank alias joins none.
+pub fn evals_of<'a>(evals: &'a [Eval], harness: &str, alias: &str, model: &str) -> Vec<&'a Eval> {
+    evals
+        .iter()
+        .filter(|e| takes(e, harness) && names_eval(e, alias, model))
+        .collect()
+}
+
+/// A cut line's evaluation columns from `evals` (`summed`).
+fn evaluate(l: &mut Line, evals: &[&Eval]) {
+    let Some(s) = summed(evals) else { return };
+    l.landed = s.landed;
+    l.redo = Some(s.redo);
+    l.reverts = Some(s.reverts);
+    l.per_pr = s.per_pr;
+    l.src = s.src;
 }
 
 /// A work class's landed rate and $ per PR from the items its slices worked: landed items over
@@ -1043,11 +1091,7 @@ fn outcome_lines(cut: &str, kept: &[&Slice], evals: &[Eval]) -> Vec<Line> {
         .map(|(mut l, ms)| {
             // Every slice in the group has the group's model, so the first one's alias is its.
             let (s0, h) = (ms[0], l.harness.clone().unwrap_or_default());
-            let mine: Vec<&Eval> = evals
-                .iter()
-                .filter(|e| takes(e, &h) && names_eval(e, &s0.alias, &s0.model))
-                .collect();
-            evaluate(&mut l, &mine);
+            evaluate(&mut l, &evals_of(evals, &h, &s0.alias, &s0.model));
             l
         })
         .collect(),

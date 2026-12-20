@@ -217,6 +217,10 @@ impl App {
                 self.polls.providers.got(*p);
                 self.polls.providers.read.done();
             }
+            Msg::Lanes(l) => {
+                self.polls.lanes.got(*l);
+                self.polls.lanes.read.done();
+            }
             Msg::Infra(i) => {
                 self.infra = Some(*i);
                 if self.infra_read.done() {

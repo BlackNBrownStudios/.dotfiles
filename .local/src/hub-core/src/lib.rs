@@ -14,6 +14,7 @@ const _: () = assert!(
 
 pub mod action_table;
 pub mod actions;
+pub mod agent_lanes;
 pub mod alertmanager;
 pub mod alerts;
 pub mod app_flags;
@@ -62,6 +63,7 @@ pub mod item_history;
 pub mod jobpods;
 pub mod jobs;
 pub mod jsonl;
+pub mod kept;
 pub mod junit;
 pub mod kube_proxy;
 pub mod lanes;

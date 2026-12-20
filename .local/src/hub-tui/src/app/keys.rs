@@ -394,7 +394,7 @@ impl App {
         }
         match self.sessions_inner {
             "runners" => return self.fleet_key(k),
-            "shepherd" => return false,
+            "shepherd" | "lanes" => return false,
             _ => {}
         }
         let was = (

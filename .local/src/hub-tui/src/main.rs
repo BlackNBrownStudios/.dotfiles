@@ -29,6 +29,7 @@ mod infratables;
 mod innertabs;
 mod jobs;
 mod laddertab;
+mod lanestab;
 mod logtab;
 mod machinetab;
 mod outboxtab;

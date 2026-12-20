@@ -312,7 +312,7 @@ impl App {
             Tab::Sessions if self.sessions_inner == "runners" => format!(
                 "<-/-> view  j/k pick  Enter open  / query  f state  s/S sort  x clear  PgUp/PgDn scroll  r refresh  {tabs}/Tab pages  q quit"
             ),
-            Tab::Sessions if self.sessions_inner == "shepherd" => format!(
+            Tab::Sessions if matches!(self.sessions_inner, "shepherd" | "lanes") => format!(
                 "<-/-> view  j/k PgUp/PgDn scroll  r refresh  {tabs} tabs  q quit"
             ),
             Tab::Sessions if self.controls.table.typing.is_some() => {
@@ -506,6 +506,12 @@ impl App {
                 };
                 l.insert(0, self.sessions_strip(w));
                 (l, at)
+            }
+            // Lanes: each harness and model's canary grade beside its real work, under the strip.
+            (Tab::Sessions, ..) if self.sessions_inner == "lanes" => {
+                let mut l = crate::lanestab::page(self.polls.lanes.data.as_ref(), self.p, w);
+                l.insert(0, self.sessions_strip(w));
+                (l, vec![("lanes", 1)])
             }
             // One row per session (its controls, stage and ETA), the selected one's detail and
             // the asks, under the strip; the changes are Log's.

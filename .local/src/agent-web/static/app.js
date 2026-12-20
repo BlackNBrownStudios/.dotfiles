@@ -118,7 +118,7 @@ function select(a) {
 }
 
 // No session open: the page is the inner tabs' strip and one group each, the table (sessions.js)
-// and the folds under it, the runners (fleet.js) and the shepherd (shepherd.js); TABS.sessions
+// and the folds under it, the runners (fleet.js), the shepherd (shepherd.js) and the lanes; TABS.sessions
 // reads only the one shown. It draws only the empty boards: its one caller, TABS.sessions.show,
 // then calls inner(), whose render of the shown inner tab fills its board.
 function overview() {
@@ -132,7 +132,8 @@ function overview() {
   $("scroll").innerHTML = `<div id="sessions">${innerStrip("sessions")}${pageHead("", "Sessions")}` +
     innerWrap("sessions", "sessions", `<div id="ov-sessions"></div>`) +
     innerWrap("sessions", "fleet", `<div id="sec-fleet" data-tbl="${RUNNERS_PRE}"><div id="ov-runners"></div></div>`) +
-    innerWrap("sessions", "shepherd", `<div id="sec-shepherd"><div id="ov-shepherd"></div></div>`) + `</div>`;
+    innerWrap("sessions", "shepherd", `<div id="sec-shepherd"><div id="ov-shepherd"></div></div>`) +
+    innerWrap("sessions", "lanes", `<div id="sec-lanes"><div id="ov-lanes"><p class="muted">Lanes is drawn in the hub TUI (hub --tab 'sessions lanes') until this page reads it.</p></div></div>`) + `</div>`;
   renderFacts(); renderSide();
 }
 
@@ -360,7 +361,7 @@ const MOVED = {
 };
 // hub_core::layout's inner tabs: a strip of sub-views inside one tab, each a group of its sections.
 // assets.rs `inner_tabs_are_the_layout` fails when this line drifts.
-const INNER_TABS = {"reports":{"tabs":[["today","Today",["reports"]],["archive","Archive",["archive"]],["rundowns","Rundowns",["rundowns"]]]},"log":{"tabs":[["work","Work",["work"]],["day","Day",["day","history"]],["actions","Actions",["actions"]],["changes","Changes",["changes"]]]},"sessions":{"tabs":[["sessions","Sessions",["sessions","detail"]],["runners","Runners",["fleet"]],["shepherd","Shepherd",["shepherd"]]]},"projects":{"tabs":[["list","Projects",["cards"]],["sprints","Sprints",["sprints"]],["deliverables","Deliverables",["deliverables"]],["ladder","Ladder",["stages","requirements","coverage"]]]},"releases":{"tabs":[["apps","Apps",["table","detail"]],["flow","Timeline",["swimlanes"]],["flags","Flags",["flags"]]]},"alerts":{"tabs":[["firing","Firing",["health","firing"]],["fixes","Fixes",["fixes"]],["watches","Watches",["watches"]],["history","History",["history"]]]},"infra":{"tabs":[["machines","Machines",["machines","pools"]],["runners","CI runners",["ci","waiting","local"]],["runs","Runs",["runs"]],["pipelines","Pipelines",["pipelines"]],["tests","Tests",["tests","quarantine"]],["jobs","Jobs",["jobs"]],["providers","Providers",["providers"]]]},"costs":{"tabs":[["spend","Spend",["totals","sessions","spend","table","sections"]],["limits","Limits",["burn","allowance","consumers"]],["tokens","Tokens",["tokens","langfuse"]],["budget","Budget",["budget"]]]},"settings":{"tabs":[["fleet","Fleet",["settings"]],["bars","Bars",["bars"]],["switches","Switches",["switches"]]]}};
+const INNER_TABS = {"reports":{"tabs":[["today","Today",["reports"]],["archive","Archive",["archive"]],["rundowns","Rundowns",["rundowns"]]]},"log":{"tabs":[["work","Work",["work"]],["day","Day",["day","history"]],["actions","Actions",["actions"]],["changes","Changes",["changes"]]]},"sessions":{"tabs":[["sessions","Sessions",["sessions","detail"]],["runners","Runners",["fleet"]],["shepherd","Shepherd",["shepherd"]],["lanes","Lanes",["lanes"]]]},"projects":{"tabs":[["list","Projects",["cards"]],["sprints","Sprints",["sprints"]],["deliverables","Deliverables",["deliverables"]],["ladder","Ladder",["stages","requirements","coverage"]]]},"releases":{"tabs":[["apps","Apps",["table","detail"]],["flow","Timeline",["swimlanes"]],["flags","Flags",["flags"]]]},"alerts":{"tabs":[["firing","Firing",["health","firing"]],["fixes","Fixes",["fixes"]],["watches","Watches",["watches"]],["history","History",["history"]]]},"infra":{"tabs":[["machines","Machines",["machines","pools"]],["runners","CI runners",["ci","waiting","local"]],["runs","Runs",["runs"]],["pipelines","Pipelines",["pipelines"]],["tests","Tests",["tests","quarantine"]],["jobs","Jobs",["jobs"]],["providers","Providers",["providers"]]]},"costs":{"tabs":[["spend","Spend",["totals","sessions","spend","table","sections"]],["limits","Limits",["burn","allowance","consumers"]],["tokens","Tokens",["tokens","langfuse"]],["budget","Budget",["budget"]]]},"settings":{"tabs":[["fleet","Fleet",["settings"]],["bars","Bars",["bars"]],["switches","Switches",["switches"]]]}};
 // hub_core::layout::PROJECT_PAGE: an opened project's inner tabs (`#projects/<profile>/<name>/<id>`),
 // Overview first. assets.rs `project_page_is_the_layout` fails when this line drifts.
 const PROJECT_PAGE = [["overview","Overview",["p-needs","p-flight","p-systems"]],["sprint","Sprint",["p-sprint","p-sprint-past","p-sprint-across"]],["rows","Board",["p-rows"]],["deliverables","Deliverables",["p-build"]],["releases","Releases",["p-versions","p-apps","p-legacy"]],["stage","Stage",["p-stage"]],["activity","Activity",["p-shipped","p-timeline","p-note"]],["knowledge","Knowledge",["p-space-head","p-space-docs","p-space-repo","p-space-adrs","p-space-changelog","p-space-plans","p-space-lessons","p-space-sessions","p-space-outcomes","p-space-notes","p-space-work"]],["departments","Departments",["p-departments"]]];

@@ -804,6 +804,7 @@ impl App {
         match self.sessions_inner {
             "runners" => self.read_fleet_shown(),
             "shepherd" => self.read_shepherd(),
+            "lanes" => self.read_lanes(),
             _ => {
                 self.read_forecast();
                 self.read_sessions();
@@ -848,6 +849,9 @@ impl App {
         match self.sessions_inner {
             "runners" => self.fleet = Some(hub_core::fleet::files(&paths)),
             "shepherd" => self.shepherd_once(),
+            "lanes" => {
+                self.polls.lanes.got(hub_core::agent_lanes::read());
+            }
             _ => {}
         }
     }
@@ -1430,6 +1434,16 @@ impl App {
             let tx = self.tx.clone();
             std::thread::spawn(move || {
                 let _ = tx.send(Msg::Providers(Box::new(hub_core::providers::read())));
+            });
+        }
+    }
+    /// Sessions' Lanes: fleet-bench's canary grades joined with its real work. The answer is
+    /// kept for `agent_lanes::KEEP_SECS`, so most of these reads are a file read.
+    pub fn read_lanes(&mut self) {
+        if self.polls.lanes.read.want() {
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(Msg::Lanes(Box::new(hub_core::agent_lanes::read())));
             });
         }
     }
