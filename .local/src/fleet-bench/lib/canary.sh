@@ -356,29 +356,21 @@ canary_list() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --by) by="${2:?canary list: --by needs harness,model}"; shift 2 ;;
-      --json) json=1; shift ;;
+      --json) json=json; shift ;;
       *) say "usage: fleet-bench canary list [--by harness,model[,pts]] [--json]"; return 2 ;;
     esac
   done
   case "$by" in
     "") ;;
-    harness,model) canary_lanes "$json"; return ;;
-    harness,model,pts) canary_lanes "$json" pts; return ;;
+    harness,model) canary_lanes "${json:-text}"; return ;;
+    harness,model,pts) canary_lanes "${json:-text}" pts; return ;;
     *) say "canary list: --by takes harness,model or harness,model,pts"; return 2 ;;
   esac
   tasks=$(canary_tasks) || return 2
-  jq -nc --slurpfile k "$(kpi_canary)" --rawfile ts <(printf '%s' "$tasks") "$JQ_LIB"'
-    ($k | canary_graded) as $k
-    | $ts | split("\n") | map(select(length > 0) | fromjson) | map(. as $x
-      | [$k[] | select(.id == $x.id)] as $rs | ($rs | max_by(.epoch)) as $l
-      | {id, project, pr, pts, last_run: ($l.run // null), last_pass: $l.pass, last_end: ($l.end_reason // null),
-         last_instrument: ($l.instrument // false), runs: ($rs | length)}) | .[]' |
-    if [ -n "$json" ]; then cat; else
-      jq -r '"\(.id)\t\(.pr // "-")\t\(.runs) runs\t\(if .last_run == null then "never scored" else "\(.last_run): \(if .last_instrument then "instrument" elif .last_pass == null then "not run (\(.last_end // "?"))" elif .last_pass then "pass" else "fail" end)" end)\t\(.pts) pts"'
-    fi
+  printf '%s' "$tasks" | bench_store canary-list --scores "$(kpi_canary)" --form "${json:-text}"
 }
 
-# canary_lanes [json] [pts] -> one row per harness, model and effort over every score, joined to outcome
+# canary_lanes json|text|table [pts] -> one row per harness, model and effort over every score, joined to outcome
 # rows; with pts, one row per lane and task size, the size read from the task file by id (a score whose
 # task is gone has pts null). same_tasks are the tasks a lane shares with the claude lane (canary_base,
 # as the canary_ KPIs read it): its pass rate and claude's over just those, each the mean of per-task
@@ -389,44 +381,7 @@ canary_list() {
 canary_lanes() {
   local tasks=""
   if [ "${2:-}" = pts ]; then tasks=$(canary_tasks) || return 2; fi
-  jq -nc --slurpfile k "$(kpi_canary)" --slurpfile o <(outcomes_newest "$(kpi_canary)") --rawfile ts <(printf '%s' "$tasks") \
-    --arg by "${2:-}" "$JQ_LIB"'
-    def mean(f): map(f | numbers) | if length == 0 then null else add / length end;
-    def passed: map(select(.pass == true)) | length;
-    def per_task($i): map(select(.id == $i)) | passed / length;   # a task weighs one, however many weeks ran it
-    ($o | INDEX(.session_id)) as $os
-    | ($k | canary_graded) as $k
-    | ($ts | split("\n") | map(select(length > 0) | fromjson | {key: .id, value: .pts}) | from_entries) as $pts
-    | [$k[] | select(canary_base and canary_ran)] as $base
-    | ($base | map(.id) | unique) as $bt
-    | $k | group_by([.harness // "claude", .model // "", .effort // "", (.context // "" | if . == "full" then "" else . end)] + (if $by == "pts" then [$pts[.id // ""] // 0] else [] end)) | map(
-        (.[0] | {harness: (.harness // "claude"), model: (.model // null), effort: (.effort // null)}
-          + (if .context and .context != "full" then {context: .context} else {} end)
-          + (if $by == "pts" then {pts: $pts[.id // ""]} else {} end)) as $lane
-        | any(.[]; canary_base) as $isbase
-        | length as $all | map(select(.instrument)) as $inst
-        | map(select(canary_ran))   # a run not run counts as not_run (an instrument fault as instrument), in no rate or mean below
-        | [.[] | . as $r | {pass, id, o: $os[$r.session_id // ""]}] as $rs
-        | (map(.id) | unique | map(select(IN($bt[])))) as $st
-        | (if $isbase then null else (. as $l | $st | map(. as $i | $l | per_task($i)) | mean(.)) end) as $ps
-        | (if $isbase then null else ($st | map(. as $i | $base | per_task($i)) | mean(.)) end) as $cs
-        # Same-task rates weigh each task one, so their interval is over the tasks, not the runs.
-        | (if $ps == null then null else wilson($ps * ($st | length); $st | length) end) as $pci
-        | (if $cs == null then null else wilson($cs * ($st | length); $st | length) end) as $cci
-        | $lane + {runs: length, not_run: ($all - length - ($inst | length)), instrument: ($inst | length),
-           tasks: (map(.id) | unique | length), pass_rate: ratio(($rs | passed); length), pass_ci: wilson($rs | passed; length),
-           same_tasks: (if $isbase then null else ($st | length) end),
-           pass_rate_same: (if $ps then $ps | round2 else $ps end), pass_same_ci: $pci,
-           claude_pass_rate_same: (if $cs then $cs | round2 else $cs end), claude_same_ci: $cci,
-           vs_claude: vs_ci($pci; $cci),
-           joined: ($rs | map(select(.o)) | length),
-           min_per_run: ($rs | mean(.o.duration_s) | if . then . / 60 | round1 else . end),
-           turns_per_run: ($rs | mean(.o.activity.api_messages) | if . then round1 else . end),
-           cost_per_run: ($rs | mean(.o.cost_usd) | if . then round1 else . end),
-           tokens_per_run: ($rs | mean(.o.tokens_total) | if . then round else . end)}) | .[]' |
-    if [ -n "$1" ]; then cat; else
-      jq -r "$JQ_LIB"'"\(lane_label)\(if has("pts") then "\t\(.pts // "-") pts" else "" end)\t\(.runs) runs\(if .not_run > 0 then " (+\(.not_run) not run)" else "" end)\(if .instrument > 0 then " (+\(.instrument) instrument)" else "" end)\t\(.tasks) tasks\tpass \(ci_cell(.pass_rate; .pass_ci; .runs))\(if .same_tasks == null then "" else "\tsame \(.same_tasks): pass \(ci_cell(.pass_rate_same; .pass_same_ci; .same_tasks)) vs claude \(ci_cell(.claude_pass_rate_same; .claude_same_ci; .same_tasks))\(if .vs_claude then ", \(.vs_claude)" else "" end)" end)\t\(.joined) joined\t\(.min_per_run // "-") min\t\(.turns_per_run // "-") turns\t$\(.cost_per_run // "-")\t\(.tokens_per_run // "-") tokens"'
-    fi
+  printf '%s' "$tasks" | bench_store canary-lanes --scores "$(kpi_canary)" --dir "$BENCH_OUTCOMES_DIR" --by "${2:-lane}" --form "$1"
 }
 
 # canary_lanes_section: the canary lanes table, in the scorecard
@@ -436,12 +391,11 @@ canary_lanes_section() {
   echo
   echo "Every lane that scored on the fixed canary set (\`fleet-bench canary list --by harness,model\`). Same is the tasks a lane shares with the claude lane, and its pass rate beside claude's on just those: the like-for-like number a lane graduates on. Not run is the runs whose session ended outside the model (a provider refusal, a limit, a cut, the timeout), kept out of every other column. Instrument is the runs the instrument, not the model, decided: a runner not found (rc 127), an oracle that could not be laid or run (rc 98), or a run in a week whose positive control failed (the claude baseline on a 1-point known-answer task); they count in no rate. Each rate shows its Wilson 95% interval and n (runs for Pass; tasks for the same-task rates, which weigh each task one, so their interval treats a task as one trial at its mean pass rate: an approximation, and wide on a few tasks). Vs claude ranks a lane against claude on the same tasks only when the intervals do not overlap (above, below); overlap is no rank. Minutes, turns, cost and tokens are per run, from the session's outcome row."
   echo
-  j=$(canary_lanes json) || { echo "- canary lanes: ? (scores or outcomes unreadable)"; return 0; }
+  j=$(canary_lanes table) || { echo "- canary lanes: ? (scores or outcomes unreadable)"; return 0; }
   [ -n "$j" ] || { echo "- canary lanes: no scores yet"; return 0; }
   echo "| Lane | Runs | Not run | Instrument | Tasks | Pass | Same | Pass on same | Claude on same | Vs claude | Min | Turns | Cost | Tokens |"
   echo "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
-  jq -r "$JQ_LIB"'def d: if . == null then "-" else tostring end;
-    "| \(lane_label) | \(.runs) | \(.not_run) | \(.instrument) | \(.tasks) | \(ci_cell(.pass_rate; .pass_ci; .runs)) | \(.same_tasks | d) | \(ci_cell(.pass_rate_same; .pass_same_ci; .same_tasks)) | \(ci_cell(.claude_pass_rate_same; .claude_same_ci; .same_tasks)) | \(.vs_claude | d) | \(.min_per_run | d) | \(.turns_per_run | d) | \(if .cost_per_run == null then "-" else "$\(.cost_per_run)" end) | \(.tokens_per_run | d) |"' <<<"$j"
+  printf '%s\n' "$j"
 }
 
 # canary_forgejo <items> -> a JSON list of the projects <items> name whose checkout is Forgejo-canonical

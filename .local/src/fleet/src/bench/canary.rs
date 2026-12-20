@@ -4,9 +4,10 @@
 //! and the words; this module is the jq each verb ran.
 
 use super::forecast::max_of;
-use super::kpi::{graded, ratio, Canary};
+use super::kpi::{self, graded, put, ratio, Canary, Obj};
+use super::models;
 use super::reds::key;
-use super::vals::{add, cnt, entry_key, items, s};
+use super::vals::{add, cnt, entry_key, items, round1, round2, s};
 use crate::json::{self, or_dash, Value};
 use std::collections::HashMap;
 
@@ -420,6 +421,370 @@ pub fn task_ok(t: &Value) -> Result<bool, String> {
     Ok(is(at(&["oracle", "paths"])?, "array") && is(at(&["oracle", "cmd"])?, "array"))
 }
 
+/// A graded score's `instrument` as `canary_graded` leaves it: true for a fault, else the row's.
+fn instrument(g: &Canary) -> Value {
+    match g.fault {
+        true => Value::Bool(true),
+        false => g.row.at("instrument").clone(),
+    }
+}
+
+/// jq's `unique` on values: sorted in jq's order, each once.
+fn unique(mut v: Vec<Value>) -> Vec<Value> {
+    v.sort_by(json::cmp);
+    v.dedup_by(|a, b| json::cmp(a, b) == std::cmp::Ordering::Equal);
+    v
+}
+
+/// canary_list's row per task: its newest graded score (the last of the newest) and its runs.
+pub fn task_list(tasks: &[Value], scores: Vec<Value>) -> Vec<Value> {
+    let k = graded(scores);
+    let row = |t: &Value| {
+        let rs: Vec<&Canary> = k.iter().filter(|g| g.row.at("id") == t.at("id")).collect();
+        let l = rs.iter().copied().reduce(|a, b| {
+            match json::cmp(b.row.at("epoch"), a.row.at("epoch")) {
+                std::cmp::Ordering::Less => a,
+                _ => b,
+            }
+        });
+        let or_null = |key| l.map_or(Value::Null, |g| g.row.or(key, &Value::Null).clone());
+        let inst = l.map(instrument).filter(Value::truthy);
+        Value::obj(vec![
+            ("id", t.at("id").clone()),
+            ("project", t.at("project").clone()),
+            ("pr", t.at("pr").clone()),
+            ("pts", t.at("pts").clone()),
+            ("last_run", or_null("run")),
+            ("last_pass", l.map_or(Value::Null, |g| g.pass.clone())),
+            ("last_end", or_null("end_reason")),
+            ("last_instrument", inst.unwrap_or(Value::Bool(false))),
+            ("runs", Value::Num(rs.len() as f64)),
+        ])
+    };
+    tasks.iter().map(row).collect()
+}
+
+/// canary_list's text line of one task row.
+pub fn task_line(r: &Value) -> String {
+    let last = if r.at("last_run") == &Value::Null {
+        "never scored".to_string()
+    } else {
+        let how = if r.at("last_instrument").truthy() {
+            "instrument".to_string()
+        } else if r.at("last_pass") == &Value::Null {
+            format!(
+                "not run ({})",
+                r.or("last_end", &Value::Str("?".into())).text()
+            )
+        } else if r.at("last_pass").truthy() {
+            "pass".to_string()
+        } else {
+            "fail".to_string()
+        };
+        format!("{}: {how}", r.at("last_run").text())
+    };
+    format!(
+        "{}\t{}\t{} runs\t{last}\t{} pts",
+        r.at("id").text(),
+        or_dash(r.at("pr")),
+        r.at("runs").text(),
+        r.at("pts").text()
+    )
+}
+
+/// jq's `mean(f)` in canary_lanes: the mean of the numbers among `xs`, none of none.
+fn mean(xs: impl IntoIterator<Item = Value>) -> Option<f64> {
+    let ns: Vec<f64> = xs.into_iter().filter_map(|v| v.as_f64()).collect();
+    match ns.len() {
+        0 => None,
+        n => Some(ns.iter().sum::<f64>() / n as f64),
+    }
+}
+
+/// `passed`: the runs that passed.
+fn passed(rs: &[&Canary]) -> usize {
+    rs.iter().filter(|g| g.pass == Value::Bool(true)).count()
+}
+
+/// `per_task($i)`: a task's pass rate over `rs`, so a task weighs one however many weeks ran it.
+fn per_task(rs: &[&Canary], i: &Value) -> f64 {
+    let of: Vec<&Canary> = rs.iter().copied().filter(|g| g.row.at("id") == i).collect();
+    passed(&of) as f64 / of.len() as f64
+}
+
+/// The entry's `vs_ci($a; $b)`: where interval `a` sits against `b`, null without both.
+fn vs_ci(a: &Value, b: &Value) -> Value {
+    if a == &Value::Null || b == &Value::Null {
+        return Value::Null;
+    }
+    let side = if json::cmp(a.at("lo"), b.at("hi")) == std::cmp::Ordering::Greater {
+        "above"
+    } else if json::cmp(a.at("hi"), b.at("lo")) == std::cmp::Ordering::Less {
+        "below"
+    } else {
+        "overlap"
+    };
+    Value::Str(side.into())
+}
+
+/// canary_lanes: one row per harness, model, effort and context over every graded score, joined
+/// to the newest outcome of its session; with `pts` (task id -> size), one per lane and size.
+pub fn lanes(scores: Vec<Value>, outcomes: &[Value], pts: Option<&[Value]>) -> Vec<Value> {
+    let k = graded(scores);
+    let base: Vec<&Canary> = k
+        .iter()
+        .filter(|g| kpi::canary_base(&g.row) && g.pass != Value::Null)
+        .collect();
+    let l = Lanes {
+        os: outcomes
+            .iter()
+            .filter_map(|o| Some((o.at("session_id").as_str()?, o)))
+            .collect(),
+        size: pts.map(|ts| {
+            ts.iter()
+                .filter_map(|t| Some((t.at("id").as_str()?, t.at("pts"))))
+                .collect()
+        }),
+        bt: unique(base.iter().map(|g| g.row.at("id").clone()).collect()),
+        base,
+    };
+    let mut keyed: Vec<(Value, &Canary)> = k.iter().map(|g| (l.key(&g.row), g)).collect();
+    keyed.sort_by(|a, b| json::cmp(&a.0, &b.0));
+    let mut groups: Vec<Vec<&Canary>> = Vec::new();
+    for (i, (kv, g)) in keyed.iter().enumerate() {
+        match i > 0 && json::cmp(&keyed[i - 1].0, kv) == std::cmp::Ordering::Equal {
+            true => groups.last_mut().expect("a group").push(g),
+            false => groups.push(vec![g]),
+        }
+    }
+    groups.iter().map(|g| l.row(g)).collect()
+}
+
+/// What every lane row reads: the newest outcome by session, the task sizes when by size, and
+/// the claude base's runs (`canary_base`, ran) and their tasks.
+struct Lanes<'a> {
+    os: HashMap<&'a str, &'a Value>,
+    size: Option<HashMap<&'a str, &'a Value>>,
+    base: Vec<&'a Canary>,
+    bt: Vec<Value>,
+}
+
+impl Lanes<'_> {
+    /// A score's task size when the lanes are by size: null for a task gone from the file.
+    fn pts_of(&self, r: &Value) -> Option<Value> {
+        let m = self.size.as_ref()?;
+        let id = r.or("id", &Value::Null).as_str().unwrap_or("");
+        Some(m.get(id).map_or(Value::Null, |v| (*v).clone()))
+    }
+
+    /// The group_by key: harness, model, effort, a context other than full, then the size.
+    fn key(&self, r: &Value) -> Value {
+        let none = s("");
+        let ctx = match r.or("context", &none) {
+            c if c == &s("full") => none.clone(),
+            c => c.clone(),
+        };
+        let mut key = vec![
+            r.or("harness", &s("claude")).clone(),
+            r.or("model", &none).clone(),
+            r.or("effort", &none).clone(),
+            ctx,
+        ];
+        key.extend(
+            self.pts_of(r)
+                .map(|p| if p.truthy() { p } else { Value::Num(0.0) }),
+        );
+        Value::Arr(key)
+    }
+
+    /// One lane's row over its scores `g`. A run not run counts as not_run (an instrument fault
+    /// as instrument), in no rate or mean.
+    fn row(&self, g: &[&Canary]) -> Value {
+        let first = &g[0].row;
+        let mut o = Obj::new();
+        put(&mut o, "harness", first.or("harness", &s("claude")).clone());
+        put(&mut o, "model", first.or("model", &Value::Null).clone());
+        put(&mut o, "effort", first.or("effort", &Value::Null).clone());
+        if first.at("context").truthy() && first.at("context") != &s("full") {
+            put(&mut o, "context", first.at("context").clone());
+        }
+        if let Some(p) = self.pts_of(first) {
+            put(&mut o, "pts", p);
+        }
+        let inst = g.iter().filter(|c| instrument(c).truthy()).count();
+        let ran: Vec<&Canary> = g
+            .iter()
+            .copied()
+            .filter(|c| c.pass != Value::Null)
+            .collect();
+        let (n, got) = (ran.len() as f64, passed(&ran) as f64);
+        let ids = unique(ran.iter().map(|c| c.row.at("id").clone()).collect());
+        put(&mut o, "runs", Value::Num(n));
+        put(
+            &mut o,
+            "not_run",
+            Value::Num((g.len() - ran.len() - inst) as f64),
+        );
+        put(&mut o, "instrument", Value::Num(inst as f64));
+        put(&mut o, "tasks", Value::Num(ids.len() as f64));
+        put(&mut o, "pass_rate", ratio(got, n));
+        put(&mut o, "pass_ci", models::wilson(got, n));
+        let isbase = g.iter().any(|c| kpi::canary_base(&c.row));
+        self.same_tasks(&mut o, &ran, &ids, isbase);
+        self.per_run(&mut o, &ran);
+        Value::Obj(o)
+    }
+
+    /// The same-task columns: the lane's pass rate and claude's over the tasks it shares with the
+    /// base, each task weighing one, so their intervals are over the tasks; none on the base lane.
+    fn same_tasks(&self, o: &mut Obj, ran: &[&Canary], ids: &[Value], isbase: bool) {
+        let st: Vec<Value> = ids
+            .iter()
+            .filter(|i| self.bt.contains(i))
+            .cloned()
+            .collect();
+        let ns = st.len() as f64;
+        let rate = |rs: &[&Canary]| match isbase {
+            true => None,
+            false => mean(st.iter().map(|i| Value::Num(per_task(rs, i)))),
+        };
+        let (ps, cs) = (rate(ran), rate(&self.base));
+        let ci = |r: Option<f64>| r.map_or(Value::Null, |r| models::wilson(r * ns, ns));
+        let (pci, cci) = (ci(ps), ci(cs));
+        put(
+            o,
+            "same_tasks",
+            if isbase { Value::Null } else { Value::Num(ns) },
+        );
+        put(o, "pass_rate_same", num(ps.map(round2)));
+        put(o, "pass_same_ci", pci.clone());
+        put(o, "claude_pass_rate_same", num(cs.map(round2)));
+        put(o, "claude_same_ci", cci.clone());
+        put(o, "vs_claude", vs_ci(&pci, &cci));
+    }
+
+    /// The per-run columns, each a mean over the runs joined to their session's outcome row.
+    fn per_run(&self, o: &mut Obj, ran: &[&Canary]) {
+        let none = s("");
+        let rs: Vec<Option<&Value>> = ran
+            .iter()
+            .map(|c| {
+                let sid = c.row.or("session_id", &none).as_str().unwrap_or("");
+                self.os.get(sid).copied()
+            })
+            .collect();
+        let per = |f: fn(&Value) -> &Value| {
+            mean(rs.iter().map(|o| o.map_or(Value::Null, |o| f(o).clone())))
+        };
+        let joined = rs.iter().filter(|o| o.is_some_and(Value::truthy)).count();
+        put(o, "joined", Value::Num(joined as f64));
+        let min = per(|o| o.at("duration_s")).map(|m| round1(m / 60.0));
+        put(o, "min_per_run", num(min));
+        let turns = per(|o| o.at("activity").at("api_messages")).map(round1);
+        put(o, "turns_per_run", num(turns));
+        put(
+            o,
+            "cost_per_run",
+            num(per(|o| o.at("cost_usd")).map(round1)),
+        );
+        put(
+            o,
+            "tokens_per_run",
+            num(per(|o| o.at("tokens_total")).map(f64::round)),
+        );
+    }
+}
+
+/// A mean or rate, null for none.
+fn num(x: Option<f64>) -> Value {
+    x.map_or(Value::Null, Value::Num)
+}
+
+/// The entry's `lane_label`: a canary lane as list and scorecard print it.
+fn lane_label(r: &Value) -> String {
+    let tag = |k, mark| match r.at(k).truthy() {
+        true => format!("{mark}{}", r.at(k).text()),
+        false => String::new(),
+    };
+    format!(
+        "{}/{}{}{}",
+        r.at("harness").text(),
+        or_dash(r.at("model")),
+        tag("effort", "@"),
+        tag("context", "#")
+    )
+}
+
+/// canary list --by's text line of one lane row.
+pub fn lane_line(r: &Value) -> String {
+    let n = |k| r.at(k).as_f64().unwrap_or(0.0);
+    let mut l = lane_label(r);
+    if let Value::Obj(kv) = r {
+        if kv.iter().any(|(k, _)| k == "pts") {
+            l += &format!("\t{} pts", or_dash(r.at("pts")));
+        }
+    }
+    l += &format!("\t{} runs", r.at("runs").text());
+    if n("not_run") > 0.0 {
+        l += &format!(" (+{} not run)", r.at("not_run").text());
+    }
+    if n("instrument") > 0.0 {
+        l += &format!(" (+{} instrument)", r.at("instrument").text());
+    }
+    l += &format!(
+        "\t{} tasks\tpass {}",
+        r.at("tasks").text(),
+        models::ci_cell(r.at("pass_rate"), r.at("pass_ci"), r.at("runs"))
+    );
+    if r.at("same_tasks") != &Value::Null {
+        let st = r.at("same_tasks");
+        l += &format!(
+            "\tsame {}: pass {} vs claude {}",
+            st.text(),
+            models::ci_cell(r.at("pass_rate_same"), r.at("pass_same_ci"), st),
+            models::ci_cell(r.at("claude_pass_rate_same"), r.at("claude_same_ci"), st)
+        );
+        if r.at("vs_claude").truthy() {
+            l += &format!(", {}", r.at("vs_claude").text());
+        }
+    }
+    let d = |k| or_dash(r.at(k));
+    format!(
+        "{l}\t{} joined\t{} min\t{} turns\t${}\t{} tokens",
+        r.at("joined").text(),
+        d("min_per_run"),
+        d("turns_per_run"),
+        d("cost_per_run"),
+        d("tokens_per_run")
+    )
+}
+
+/// canary_lanes_section's table row of one lane row.
+pub fn lane_table_row(r: &Value) -> String {
+    let (at, d) = (|k| r.at(k), |k| kpi::dash(r.at(k)));
+    let cost = match at("cost_per_run") {
+        Value::Null => "-".to_string(),
+        c => format!("${}", c.text()),
+    };
+    let st = at("same_tasks");
+    format!(
+        "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {cost} | {} |",
+        lane_label(r),
+        at("runs").text(),
+        at("not_run").text(),
+        at("instrument").text(),
+        at("tasks").text(),
+        models::ci_cell(at("pass_rate"), at("pass_ci"), at("runs")),
+        d("same_tasks"),
+        models::ci_cell(at("pass_rate_same"), at("pass_same_ci"), st),
+        models::ci_cell(at("claude_pass_rate_same"), at("claude_same_ci"), st),
+        d("vs_claude"),
+        d("min_per_run"),
+        d("turns_per_run"),
+        d("tokens_per_run")
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -563,5 +928,149 @@ mod tests {
                 .replace(r#"{"paths":[],"cmd":[]}"#, r#""o""#))),
             Ok(false)
         );
+    }
+    /// The scores and outcomes the P147 parity run fed the jq and the port (2026-12-19): a claude
+    /// baseline, an effort lane, a context lane, a not-run, an rc 127 fault and an epoch tie on `fix`.
+    fn canary_fixture() -> (Vec<Value>, Vec<Value>, Vec<Value>) {
+        let rows = |t: &str| t.lines().map(v).collect::<Vec<_>>();
+        let tasks = rows(
+            r#"{"id":"fix","project":"p","pts":3}
+{"id":"greet","project":"p","pr":5,"pts":1}
+{"id":"never","project":"q","pts":2}"#,
+        );
+        let scores = rows(
+            r#"{"epoch":100,"run":"r1","id":"greet","harness":"claude","model":"opus","pass":true,"rc":0,"session_id":"s1"}
+{"epoch":110,"run":"r2","id":"fix","harness":"claude","model":"opus","pass":false,"rc":1,"session_id":"s2"}
+{"epoch":120,"run":"r3","id":"fix","harness":"claude","model":"opus","pass":true,"rc":0,"session_id":"s3"}
+{"epoch":130,"run":"r4","id":"greet","harness":"agy","model":"flash","pass":true,"rc":0,"session_id":"s4"}
+{"epoch":140,"run":"r5","id":"fix","harness":"agy","model":"flash","pass":null,"end_reason":"limit","rc":0,"session_id":"s5"}
+{"epoch":150,"run":"r6","id":"fix","harness":"agy","model":"flash","pass":false,"rc":127,"session_id":"s6"}
+{"epoch":160,"run":"r7","id":"greet","harness":"claude","model":"sonnet","effort":"high","pass":false,"rc":1,"session_id":"s7"}
+{"epoch":170,"run":"r8","id":"greet","harness":"claude","model":"opus","context":"minimal","pass":true,"rc":0,"session_id":"s8"}
+{"epoch":150,"run":"r9","id":"fix","harness":"codex","model":"sol","pass":true,"rc":0,"session_id":"s9"}"#,
+        );
+        let outcomes = rows(
+            r#"{"session_id":"s1","duration_s":600,"activity":{"api_messages":10},"cost_usd":0.5,"tokens_total":1000}
+{"session_id":"s3","duration_s":300,"activity":{"api_messages":4},"cost_usd":0.25,"tokens_total":501}
+{"session_id":"s4","duration_s":90,"activity":{"api_messages":3},"tokens_total":10}
+{"session_id":"s7","duration_s":60,"cost_usd":1.26,"tokens_total":7}"#,
+        );
+        (tasks, scores, outcomes)
+    }
+
+    #[test]
+    fn task_list_keeps_the_last_of_the_newest_score_as_the_jq_did() {
+        let (tasks, scores, _) = canary_fixture();
+        let got = task_list(&tasks, scores);
+        let json: Vec<String> = got.iter().map(Value::to_json).collect();
+        assert_eq!(
+            json,
+            [
+                r#"{"id":"fix","project":"p","pr":null,"pts":3,"last_run":"r9","last_pass":true,"last_end":null,"last_instrument":false,"runs":5}"#,
+                r#"{"id":"greet","project":"p","pr":5,"pts":1,"last_run":"r8","last_pass":true,"last_end":null,"last_instrument":false,"runs":4}"#,
+                r#"{"id":"never","project":"q","pr":null,"pts":2,"last_run":null,"last_pass":null,"last_end":null,"last_instrument":false,"runs":0}"#
+            ]
+        );
+        let lines: Vec<String> = got.iter().map(task_line).collect();
+        assert_eq!(
+            lines,
+            [
+                "fix\t-\t5 runs\tr9: pass\t3 pts",
+                "greet\t5\t4 runs\tr8: pass\t1 pts",
+                "never\t-\t0 runs\tnever scored\t2 pts"
+            ]
+        );
+        // the branches the fixture's newest rows do not reach, as the jq's if chain orders them
+        let row = |last: &str| {
+            v(&format!(
+                r#"{{"id":"a","pr":null,"runs":1,"pts":1,"last_run":"r"{last}}}"#
+            ))
+        };
+        assert_eq!(
+            task_line(&row(r#","last_instrument":true,"last_pass":null"#)),
+            "a\t-\t1 runs\tr: instrument\t1 pts"
+        );
+        assert_eq!(
+            task_line(&row(r#","last_pass":null,"last_end":"limit""#)),
+            "a\t-\t1 runs\tr: not run (limit)\t1 pts"
+        );
+        assert_eq!(
+            task_line(&row(r#","last_pass":null"#)),
+            "a\t-\t1 runs\tr: not run (?)\t1 pts"
+        );
+        assert_eq!(
+            task_line(&row(r#","last_pass":false"#)),
+            "a\t-\t1 runs\tr: fail\t1 pts"
+        );
+        // the rc 127 run is the newest of its task when it is the last at its epoch
+        let (tasks, mut scores, _) = canary_fixture();
+        scores.swap(5, 8);
+        assert_eq!(
+            task_list(&tasks, scores)[0].at("last_instrument"),
+            &Value::Bool(true)
+        );
+    }
+
+    #[test]
+    fn lanes_match_the_jq_by_lane_and_by_size() {
+        let (tasks, scores, outcomes) = canary_fixture();
+        let by_lane = lanes(scores.clone(), &outcomes, None);
+        let json: Vec<String> = by_lane.iter().map(Value::to_json).collect();
+        assert_eq!(
+            json,
+            [
+                r#"{"harness":"agy","model":"flash","effort":null,"runs":1,"not_run":1,"instrument":1,"tasks":1,"pass_rate":1,"pass_ci":{"lo":0.21,"hi":1},"same_tasks":1,"pass_rate_same":1,"pass_same_ci":{"lo":0.21,"hi":1},"claude_pass_rate_same":1,"claude_same_ci":{"lo":0.21,"hi":1},"vs_claude":"overlap","joined":1,"min_per_run":1.5,"turns_per_run":3,"cost_per_run":null,"tokens_per_run":10}"#,
+                r#"{"harness":"claude","model":"opus","effort":null,"runs":3,"not_run":0,"instrument":0,"tasks":2,"pass_rate":0.667,"pass_ci":{"lo":0.21,"hi":0.94},"same_tasks":null,"pass_rate_same":null,"pass_same_ci":null,"claude_pass_rate_same":null,"claude_same_ci":null,"vs_claude":null,"joined":2,"min_per_run":7.5,"turns_per_run":7,"cost_per_run":0.4,"tokens_per_run":751}"#,
+                r#"{"harness":"claude","model":"opus","effort":null,"context":"minimal","runs":1,"not_run":0,"instrument":0,"tasks":1,"pass_rate":1,"pass_ci":{"lo":0.21,"hi":1},"same_tasks":1,"pass_rate_same":1,"pass_same_ci":{"lo":0.21,"hi":1},"claude_pass_rate_same":1,"claude_same_ci":{"lo":0.21,"hi":1},"vs_claude":"overlap","joined":0,"min_per_run":null,"turns_per_run":null,"cost_per_run":null,"tokens_per_run":null}"#,
+                r#"{"harness":"claude","model":"sonnet","effort":"high","runs":1,"not_run":0,"instrument":0,"tasks":1,"pass_rate":0,"pass_ci":{"lo":0,"hi":0.79},"same_tasks":1,"pass_rate_same":0,"pass_same_ci":{"lo":0,"hi":0.79},"claude_pass_rate_same":1,"claude_same_ci":{"lo":0.21,"hi":1},"vs_claude":"overlap","joined":1,"min_per_run":1,"turns_per_run":null,"cost_per_run":1.3,"tokens_per_run":7}"#,
+                r#"{"harness":"codex","model":"sol","effort":null,"runs":1,"not_run":0,"instrument":0,"tasks":1,"pass_rate":1,"pass_ci":{"lo":0.21,"hi":1},"same_tasks":1,"pass_rate_same":1,"pass_same_ci":{"lo":0.21,"hi":1},"claude_pass_rate_same":0.5,"claude_same_ci":{"lo":0.05,"hi":0.95},"vs_claude":"overlap","joined":0,"min_per_run":null,"turns_per_run":null,"cost_per_run":null,"tokens_per_run":null}"#
+            ]
+        );
+        assert_eq!(
+            lane_line(&by_lane[0]),
+            "agy/flash\t1 runs (+1 not run) (+1 instrument)\t1 tasks\tpass 1 (0.21-1, n 1)\tsame 1: pass 1 (0.21-1, n 1) vs claude 1 (0.21-1, n 1), overlap\t1 joined\t1.5 min\t3 turns\t$-\t10 tokens"
+        );
+        assert_eq!(
+            lane_line(&by_lane[1]),
+            "claude/opus\t3 runs\t2 tasks\tpass 0.667 (0.21-0.94, n 3)\t2 joined\t7.5 min\t7 turns\t$0.4\t751 tokens"
+        );
+        assert_eq!(
+            lane_table_row(&by_lane[2]),
+            "| claude/opus#minimal | 1 | 0 | 0 | 1 | 1 (0.21-1, n 1) | 1 | 1 (0.21-1, n 1) | 1 (0.21-1, n 1) | overlap | - | - | - | - |"
+        );
+        assert_eq!(
+            lane_table_row(&by_lane[3]),
+            "| claude/sonnet@high | 1 | 0 | 0 | 1 | 0 (0-0.79, n 1) | 1 | 0 (0-0.79, n 1) | 1 (0.21-1, n 1) | overlap | 1 | - | $1.3 | 7 |"
+        );
+        let by_size = lanes(scores, &outcomes, Some(&tasks));
+        assert_eq!(by_size.len(), 7);
+        assert_eq!(
+            by_size[1].to_json(),
+            r#"{"harness":"agy","model":"flash","effort":null,"pts":3,"runs":0,"not_run":1,"instrument":1,"tasks":0,"pass_rate":null,"pass_ci":null,"same_tasks":0,"pass_rate_same":null,"pass_same_ci":null,"claude_pass_rate_same":null,"claude_same_ci":null,"vs_claude":null,"joined":0,"min_per_run":null,"turns_per_run":null,"cost_per_run":null,"tokens_per_run":null}"#
+        );
+        assert_eq!(
+            lane_line(&by_size[1]),
+            "agy/flash\t3 pts\t0 runs (+1 not run) (+1 instrument)\t0 tasks\tpass -\tsame 0: pass - vs claude -\t0 joined\t- min\t- turns\t$-\t- tokens"
+        );
+        assert_eq!(
+            lane_table_row(&by_size[1]),
+            "| agy/flash | 0 | 1 | 1 | 0 | - | 0 | - | - | - | - | - | - | - |"
+        );
+        assert_eq!(
+            lane_line(&by_size[3]),
+            "claude/opus\t3 pts\t2 runs\t1 tasks\tpass 0.5 (0.09-0.91, n 2)\t1 joined\t5 min\t4 turns\t$0.3\t501 tokens"
+        );
+        assert!(lanes(Vec::new(), &[], None).is_empty());
+    }
+
+    #[test]
+    fn vs_ci_ranks_only_intervals_apart() {
+        let none = models::wilson(0.0, 0.0);
+        let (a, b) = (v(r#"{"lo":0.6,"hi":0.9}"#), v(r#"{"lo":0.1,"hi":0.5}"#));
+        assert_eq!(vs_ci(&a, &b), s("above"));
+        assert_eq!(vs_ci(&b, &a), s("below"));
+        assert_eq!(vs_ci(&a, &v(r#"{"lo":0.5,"hi":0.6}"#)), s("overlap"));
+        assert_eq!(vs_ci(&a, &Value::Null), Value::Null);
+        assert_eq!(vs_ci(&none, &a), Value::Null);
     }
 }
