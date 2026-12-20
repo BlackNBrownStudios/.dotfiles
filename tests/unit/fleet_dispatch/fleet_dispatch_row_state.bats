@@ -674,6 +674,32 @@ lab_states() {
   assert_output --partial "from its own session with no --gate"
 }
 
+# hc-2277: its first session took the shaping tag off its item by hand, so each later session started on the same
+# shaping brief and the gateless return that brief names died with "no --gate". The item's shape_sig still marks it.
+@test "route: a shaping item whose shaping tag was taken off still returns shaped in place, by its shape_sig (ar-10651)" {
+  route_board
+  row game agent gr-4 "- [ ] feat(game): the whole store #size/l $T <!-- id:gr-4 -->"
+  : > "$NOTES_FIXTURE/board.rows"
+  board_row game agent gr-4 '[]' '[]'
+  jq -c '.size = "l"' "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
+  run cmd_route
+  assert_success
+  grep -q 'agent-queue return gr-4 --why "shaped in place"' "$(qitem queued gr-4)" || fail "$(cat "$(qitem queued gr-4)")"
+  agent-queue set gr-4 "tags=$(agent-queue show gr-4 --json | jq -r '(.tags // "") | split(" ") - ["shaping"] | join(" ")')" >/dev/null
+  run grep -qE '^tags: (.* )?shaping( |$)' "$(qitem queued gr-4)"
+  assert_failure
+  grep -qE '^shape_sig: [0-9a-f]{12}$' "$(qitem queued gr-4)" || fail "$(cat "$(qitem queued gr-4)")"
+  # NEGATIVE CONTROL: the row as it read is still refused, by the shaping check, not the plain own-return one.
+  AGENT_QUEUE_ITEM=gr-4 run agent-queue return gr-4 --why "shaped in place"
+  assert_failure
+  assert_output --partial "reads as it did when shaping began"
+  jq -c '.text = "feat(game): the store front page #size/m" | .details = ["goal: the store front page lists the items", "check: it renders"]' \
+    "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
+  AGENT_QUEUE_ITEM=gr-4 run agent-queue return gr-4 --why "shaped in place"
+  assert_success
+  refute_output --partial "no --gate"
+}
+
 @test "route: an open item's story row is linked to it; DISPATCH_EXIT_MAX caps a run's other moves, never a link, and the next takes the rest (ar-7563, ar-6518)" {
   route_board
   row game agent gx-8 "- [ ] row gx-8 $T <!-- id:gx-8 -->"
