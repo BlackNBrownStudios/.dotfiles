@@ -20,7 +20,6 @@
 .local/src/hub-core    .config/fleet-dispatch/kinds.json
 .local/src/agent-core  .local/lib/agent-proof.sh
 .local/src/agent-core  .config/priority/priorities.json
-.local/src/agent-core  .local/lib/agent-merge-proof.sh
 .local/src/agent-core  tests/fixtures/merge-proof-refs.tsv
 .local/src/hub-core    .config/comms-lint/
 .local/src/hub-core    .config/areas/groups
