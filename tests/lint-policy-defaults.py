@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The hard-coded policy lint: a policy-shaped default in code is a settings row, or says why it is not.
 
-    lint-policy-defaults.py [--registry FILE] --base REV
+    lint-policy-defaults.py [--registry FILE] --base REV | --no-base
     lint-policy-defaults.py [--registry FILE] FILE...
 
 A policy-shaped default is a shell `${NAME:-<number>}` or `${NAME:=<number>}`, or a Rust
@@ -25,7 +25,8 @@ more uncovered defaults of a NAME than it held at REV fails, naming both counts,
 read at REV. The ones in the tree when the lint landed (plan deep-bubbling-barto P16) stay until a PR
 gives each a row or a marker, and that PR edits nothing else, so no two PRs share a file to race on
 (ar-10691). With FILE arguments every uncovered default fails (there is no REV to count against). The
-whole tree with no --base refuses, exit 2.
+whole tree needs --base, or --no-base (a checkout with no base: tests/lint.sh in a merge queue run), which
+skips this count and says so but still runs the start-path rule below; with neither it refuses, exit 2.
 
 The start-path rule (plan plsea-look-at-all-composed-chipmunk): in the files a dispatch start runs through
 (START_PATH), a time limit is one more shape: a ${NAME:-<n>} or ${NAME:=<n>} default, a NAME=$((...)) assignment,
@@ -286,14 +287,18 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     ap.add_argument("--registry")
     ap.add_argument("--base")
+    ap.add_argument("--no-base", action="store_true")
     ap.add_argument("--start-baseline")
     ap.add_argument("--write-start-baseline", action="store_true")
     ap.add_argument("files", nargs="*")
     a = ap.parse_args()
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     whole = not a.files
-    if whole and not a.base and not a.write_start_baseline:
-        print("policy-defaults: refusing to pass - the whole tree is counted against --base REV (tests/lint.sh passes the merge base with origin/main; git fetch origin)", file=sys.stderr)
+    if whole and not a.base and not a.no_base and not a.write_start_baseline:
+        print("policy-defaults: refusing to pass - the whole tree is counted against --base REV, or --no-base skips the count (tests/lint.sh passes the merge base with origin/main; git fetch origin)", file=sys.stderr)
+        return 2
+    if a.base and a.no_base:
+        print("policy-defaults: --base and --no-base contradict", file=sys.stderr)
         return 2
     reg_rel = "tests/fixtures/settings/settings.json"
     try:
@@ -336,7 +341,7 @@ def main():
         return 0
 
     scanned = set(files)
-    new = open_hits - base_open
+    new = collections.Counter() if a.no_base and whole else open_hits - base_open
     if new:
         report_failure("a hard-coded policy default with no settings row of its tool and no mechanism: marker" + (f", more than {a.base} had" if whole else ""),
              [f"{f}:{first[(f, name)]}: {name}" + (f": {open_hits[(f, name)]} uncovered here, {base_open[(f, name)]} at {a.base}" if whole else "") for (f, name) in sorted(new)])
@@ -356,7 +361,7 @@ def main():
     if new or s_new or s_short or s_stale or s_grown:
         return 1
     print(f"policy-defaults: {counts['total']} defaults, {counts['rows']} settings rows, {counts['marked']} marked mechanism, "
-          f"{sum(open_hits.values())} uncovered" + (f", none new against {a.base}" if whole else ""))
+          f"{sum(open_hits.values())} uncovered" + (f", none new against {a.base}" if a.base else "; no base, so the count against it skipped" if whole else ""))
     return 0
 
 

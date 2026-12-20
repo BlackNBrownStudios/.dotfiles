@@ -203,12 +203,14 @@ ran+=("house-rules")
 # more uncovered ones than it did at the base; on the start path a time limit is measured (measured:
 # p99, tests/start-path-limits.baseline the ones before that rule); tests/lint-policy-defaults.py holds the rule. The
 # base it counts against: LINT_BASE, else a pull request's merge commit's first parent (CI), else the merge base
-# with origin/main; with none (a merge queue run's shallow checkout) it is skipped and says so, as argjson is: each
-# queue entry's PR run counted it against its base tip, and the counts add. The planted default is the negative control.
+# with origin/main; with none (a merge queue run's shallow checkout) the count is skipped and says so, the start-path rule
+# still runs: each queue entry's PR run held its own delta to its base tip at zero or less. The planted default is the negative control.
 if command -v python3 >/dev/null 2>&1; then
   pd_base=${LINT_BASE:-}
   [ -n "$pd_base" ] || ! git rev-parse -q --verify HEAD^2 >/dev/null || pd_base=$(git rev-parse HEAD^1)
   [ -n "$pd_base" ] || pd_base=$(git merge-base HEAD origin/main 2>/dev/null) || pd_base=''
+  pd_args=(--no-base)
+  [ -z "$pd_base" ] || pd_args=(--base "$pd_base")
   pd_plant=$(mktemp -d)
   printf 'cap="${NEW_CAP:-10}"\n' >"$pd_plant/planted"
   printf 'cap="${NEW_CAP:-10}" # mechanism: retry count\n' >"$pd_plant/marked"
@@ -220,10 +222,7 @@ if command -v python3 >/dev/null 2>&1; then
     || tests/lint-policy-defaults.py --start-baseline /dev/null "$pd_plant/.local/src/fleet-dispatch/start" >/dev/null 2>&1; then
     echo "house-rules: FAILED - the policy-default lint missed a planted default or guessed start limit, or refused its marked one (tests/lint-policy-defaults.py is broken)" >&2
     rc=1
-  elif [ -z "$pd_base" ]; then
-    echo "policy-defaults: no base to count against (skipped)"
-    skipped+=("policy-defaults")
-  elif ! tests/lint-policy-defaults.py --base "$pd_base"; then
+  elif ! tests/lint-policy-defaults.py "${pd_args[@]}"; then
     rc=1
   fi
   rm -rf "$pd_plant"
@@ -505,8 +504,7 @@ if command -v python3 >/dev/null 2>&1; then
     echo "house-rules: FAILED - the port ratchet's controls (tests/lint-port-ratchet.py is broken)" >&2
     rc=1
   elif [ -z "$pd_base" ]; then
-    echo "port-ratchet: no base to count against (skipped)"
-    skipped+=("port-ratchet")
+    echo "port-ratchet: no base to count against, the counts skipped (its controls ran)"
   elif ! tests/lint-port-ratchet.py --base "$pd_base" ${LINT_PR_TITLE:+--title "$LINT_PR_TITLE"}; then
     rc=1
   fi

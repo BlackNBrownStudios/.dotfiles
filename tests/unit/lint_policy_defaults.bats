@@ -96,12 +96,16 @@ lint() {
   assert_failure 1
 }
 
-@test "a named file that cannot be read, or the whole tree with no --base, refuses" {
+@test "a named file that cannot be read, or the whole tree with neither --base nor --no-base, refuses" {
   run python3 "$LINT" --registry "$REG" "$D/no-such-file"
   assert_failure 2
   run python3 "$LINT" --registry "$REG"
   assert_failure 2
   assert_output --partial "counted against --base REV"
+  # --no-base skips the count, says so, and still runs the start-path rule
+  run python3 "$LINT" --no-base
+  assert_success
+  assert_output --partial "no base, so the count against it skipped"
 }
 
 # baserepo: a scratch repo with the lint and its registry where the tree has them, one uncovered default committed.
