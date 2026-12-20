@@ -43,6 +43,8 @@ dispatch_conf_load() {
 }
 
 SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
+# The ops ported to Rust (fleet/src/dispatch/cli.rs lists them); exit 64 is an op this build lacks.
+dispatch_store() { "$SPLIT_BIN/fleet-dispatch" store "$@"; }
 # shellcheck source=../../../lib/dispatch-conf.sh
 . "$SPLIT_BIN/../lib/dispatch-conf.sh"   # dispatch_conf_pairs, dispatch_switches, dispatch_off_project (dispatch_conf_load, off_project)
 # The Claude accounts file, read by agent-core's account.rs through the one tool dispatch may call:
@@ -568,7 +570,7 @@ item_board_row() { jq -r "select((.row // \"\") != \"\") | $BOARD_ROW_JQ" <<<"$1
 
 # next_items -> the queued items a pass may try, in agent-queue's order (red, urgent, sprint, the human's asks, priority, then the class mix and age),
 # one JSON object a line, whatever harness each runs on: start_item routes it to a source with room.
-# With --points each carries its board row's points, which a trainee reads (item_points): every caller
+# With --points each carries its board row's points, which a trainee reads (store item-points): every caller
 # that feeds a start passes it, and a count does not, so it pays no board read.
 # A failed read fails with runnable's error on stderr: a kick that hid it read every pass as "nothing queued to start" for hours.
 next_items() { runnable "$@"; }
