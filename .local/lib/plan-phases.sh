@@ -123,14 +123,6 @@ ROW_OWNED_JQ="$PLAN_ITEMS_JQ"'def row_plan: (.details // []) | if type == "array
       or any(.takes // "" | if type == "array" then .[] else tostring | split(" ")[] end; . == $k)
       or ($p != null and names_plan($p)));'
 
-# A jq def, the one test of an urgent or high chain successor: a queue item with an `after:` key that is a plan
-# phase (a `plan:` line or a phase brief, agent-queue's PHASE_BRIEF_RE) or a `validate` item. It is the next step of work already started, and chain-lag times its handoff
-# (chain_handoff_p90_max). Read by agent-queue's order (first in its tier; fleet src/queue/order.rs chain_high is its port, pinned to this text by a drift test, so change both together) and fleet-dispatch pass_order, so the order and the gates agree on which items they are (ar-4436).
-# shellcheck disable=SC2016,SC2034  # literal jq; read by the scripts that source this file
-CHAIN_JQ='def chain_high: (.after // "") != "" and ((.priority // "") | test("^(urgent|high)$"))
-  and ((.plan // "") != "" or ((.tags // "") | if type == "array" then join(" ") else tostring end | " \(.) " | contains(" validate "))
-    or ((.task // "") | test("(^|\\s)Phases? [0-9]+( and [0-9]+)* of the plan /[^:]+\\.md:")));'
-
 # A jq def, the one test of a board row that waits on a gate (a `notes board --json` row with an after/, at/, ask/, pr/,
 # hold/, rbw/, nightly/ or outbox/ tag), read by plan_gated_rows and fleet-sessions' gated_row_owner.
 # BOARD_GATED_RE is the tag ERE itself, which fleet-sessions' Rust core (src/sessions/handed.rs) is handed.
