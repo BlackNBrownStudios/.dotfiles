@@ -227,15 +227,15 @@ pub(super) fn graded(k: Vec<Value>) -> Vec<Canary> {
 }
 
 /// canary verdict's word for `run` (canary.sh's canary_verdict): its newest graded score as
-/// instrument, not-run, pass or fail; none when it has no score.
-pub fn canary_verdict(k: Vec<Value>, run: &str) -> Option<&'static str> {
+/// instrument, not-run, pass or fail, with that score; none when it has no score.
+pub(super) fn canary_verdict(k: Vec<Value>, run: &str) -> Option<(&'static str, Canary)> {
     let run = Value::Str(run.into());
     // max_by keeps the last of the newest, as jq's does
     let newest = graded(k)
         .into_iter()
         .filter(|g| g.row.at("run") == &run)
         .max_by(|a, b| json::cmp(a.row.at("epoch"), b.row.at("epoch")))?;
-    Some(if newest.fault || newest.row.at("instrument").truthy() {
+    let word = if newest.fault || newest.row.at("instrument").truthy() {
         "instrument"
     } else if newest.pass == Value::Null {
         "not-run"
@@ -243,7 +243,8 @@ pub fn canary_verdict(k: Vec<Value>, run: &str) -> Option<&'static str> {
         "pass"
     } else {
         "fail"
-    })
+    };
+    Some((word, newest))
 }
 
 /// The rows a window reads, each as jq's `--slurpfile` read its file: `$o` the newest outcome row

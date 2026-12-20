@@ -3,7 +3,8 @@
 //! `session_table` row; on top of that the queue item (`agent-queue show`), its board row (`notes
 //! board`), its budget (the shepherd's, `shepherd::Reader::budget`, in process), the asks its session filed (agent-ask's store,
 //! by `claude_session`), the shepherd's ledger file for it and, once it has ended, its outcome
-//! card. The transcript is not part of the read (dashboards rule 10): it loads when it is opened,
+//! card, and for a canary run its grade (`fleet-bench canary verdict <run> --json`, so the scoring
+//! stays in fleet-bench). The transcript is not part of the read (dashboards rule 10): it loads when it is opened,
 //! and only its model and skill counts are taken here, for the Model and Skills parts.
 
 use std::collections::BTreeMap;
@@ -19,7 +20,7 @@ use crate::links::{Kind, Link};
 use crate::outcomes;
 use crate::queue::{self, Item};
 use crate::reds;
-use crate::session_actions::Runner;
+use crate::session_actions::{argv, Runner};
 use crate::session_table::{self, SessionRow, Source};
 use crate::shepherd::Reader;
 use crate::tasks;
@@ -32,6 +33,10 @@ pub const NO_CARD: &str = "No outcome card yet: the nightly run writes it.";
 const NO_ROW: &str = "no outcome row";
 /// How many skills or models a part names before it says how many more.
 const COUNTED: usize = 4;
+/// What `fleet-bench canary verdict` says, on exit 1, for a run with no score row yet.
+const NO_SCORE: [&str; 2] = ["has no score", "no run is scored yet"];
+/// How much of the oracle's reason a Canary part shows; the whole log is fleet-bench's.
+const REASON_MAX: usize = 200;
 
 /// One labelled line of the page.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -213,7 +218,10 @@ pub fn read(
         asks(runner, &row.session_id)
     };
     let uses = uses_of(registry, &row.session_id);
-    let parts = vec![
+    let canary = item
+        .as_ref()
+        .and_then(|i| canary_part(runner, i, &mut fail));
+    let mut parts = vec![
         item_part(&row, item.as_ref(), live),
         match project {
             Some(p) => Part::new("Project", p).link(Link::to(Kind::Project, p)),
@@ -228,6 +236,9 @@ pub fn read(
         worktree_part(live, item.as_ref()),
         pr_part(&row, live, item.as_ref()),
         ci_part(&row, live, item.as_ref()),
+    ];
+    parts.extend(canary);
+    parts.extend([
         spend_part(&row, budget.as_ref()),
         account_part(&row),
         model_part(&uses),
@@ -235,7 +246,7 @@ pub fn read(
         skills_part(&uses),
         asks_part(asks.as_deref()),
         shepherd_part(&Ledger::read(shepherd.ledger(), &row.session_id), live),
-    ];
+    ]);
     if let Err(e) = &uses {
         fail("transcript", e.clone());
     }
@@ -437,6 +448,41 @@ fn ci_part(r: &SessionRow, live: Option<&Value>, item: Option<&Item>) -> Part {
         Some(u) => part.link(Link::Url(u)),
         None => part,
     }
+}
+
+/// A canary run's grade: its task, verdict and the oracle's reason, from `fleet-bench canary
+/// verdict <run> --json` (the item's slug is the run). None for an item no canary queued.
+fn canary_part(runner: &dyn Runner, i: &Item, fail: &mut dyn FnMut(&str, String)) -> Option<Part> {
+    if i.source() != Some("canary") {
+        return None;
+    }
+    let label = "Canary";
+    let task = i.extra.get("canary").and_then(known).unwrap_or("-");
+    let out = runner.run(&argv(&[
+        "fleet-bench",
+        "canary",
+        "verdict",
+        &i.slug,
+        "--json",
+    ]));
+    let row = match out.map(|o| serde_json::from_str::<Value>(o.trim()).map_err(|e| e.to_string()))
+    {
+        Ok(Ok(v)) => v,
+        Err(e) if NO_SCORE.iter().any(|n| e.contains(n)) => {
+            return Some(Part::new(label, format!("{task}: not scored yet")))
+        }
+        Ok(Err(e)) | Err(e) => {
+            fail("fleet-bench canary", e);
+            return Some(Part::new(label, format!("{task}: could not be read")).warn(true));
+        }
+    };
+    let task = known(&row["id"]).unwrap_or(task);
+    let verdict = known(&row["verdict"]).map_or("-".into(), |v| v.replace('-', " "));
+    let text = match known(&row["reason"]) {
+        Some(why) => format!("{task}: {verdict}, {}", cap(why, REASON_MAX)),
+        None => format!("{task}: {verdict}"),
+    };
+    Some(Part::new(label, text))
 }
 
 /// The item's size and its dollars, from the shepherd, which owns the sizes and their numbers.
@@ -962,6 +1008,97 @@ mod tests {
             .iter()
             .any(|x| x["link"] == "#flow/the-item"));
         assert_eq!(p.card_md, "", "a live session has no card to show");
+        assert!(p.errors.is_empty(), "{:?}", p.errors);
+    }
+
+    /// A canary run's item, and the verdict fleet-bench gives it.
+    fn canary(verdict: Result<String, String>) -> Fake {
+        let item = json!({"slug": "canary-greet-2026w51-codex-sol", "state": "done", "priority": "low",
+            "project": "agent-runtime", "from": "canary", "canary": "greet", "task": "check(canary): greet #size/s"});
+        Fake(
+            vec![
+                (
+                    "agent-queue show canary-greet-2026w51-codex-sol --json",
+                    Ok(item.to_string()),
+                ),
+                (
+                    "fleet-bench canary verdict canary-greet-2026w51-codex-sol --json",
+                    verdict,
+                ),
+            ],
+            no_asks(),
+        )
+    }
+
+    #[test]
+    fn a_canary_session_shows_its_task_grade_and_the_oracles_reason_after_ci() {
+        let row = SessionRow {
+            slug: "canary-greet-2026w51-codex-sol".into(),
+            ..live_row()
+        };
+        let page = |t: &Fake| {
+            read(
+                t,
+                &no_ledger(),
+                SID,
+                std::slice::from_ref(&row),
+                &[],
+                &no_registry(),
+            )
+            .unwrap()
+        };
+        let fail = json!({"run": "canary-greet-2026w51-codex-sol", "id": "greet", "harness": "codex",
+            "model": "sol", "effort": null, "end_reason": null, "verdict": "fail",
+            "reason": "not ok 1 the greeting says hello"});
+        let p = page(&canary(Ok(fail.to_string() + "\n")));
+        assert_eq!(
+            text(&p, "Canary"),
+            "greet: fail, not ok 1 the greeting says hello"
+        );
+        let labels: Vec<&str> = p.parts.iter().map(|x| x.label).collect();
+        assert_eq!(labels[7..10], ["CI", "Canary", "Spend"]);
+        assert!(p.errors.is_empty(), "{:?}", p.errors);
+
+        // A pass has no reason; not-run reads as words.
+        let pass = json!({"id": "greet", "verdict": "pass", "reason": ""});
+        assert_eq!(
+            text(&page(&canary(Ok(pass.to_string()))), "Canary"),
+            "greet: pass"
+        );
+        let cut = json!({"id": "greet", "verdict": "not-run", "reason": "the session ended outside the model (limit)"});
+        assert_eq!(
+            text(&page(&canary(Ok(cut.to_string()))), "Canary"),
+            "greet: not run, the session ended outside the model (limit)"
+        );
+
+        // A run still going has no score yet, which is no fault.
+        let p = page(&canary(Err(
+            "fleet-bench: canary verdict: canary-greet-2026w51-codex-sol has no score".into(),
+        )));
+        assert_eq!(text(&p, "Canary"), "greet: not scored yet");
+        assert!(p.errors.is_empty(), "{:?}", p.errors);
+
+        // fleet-bench that cannot answer says so, amber, and names why.
+        let p = page(&canary(Err("fleet-bench: not found".into())));
+        let part = p.parts.iter().find(|x| x.label == "Canary").unwrap();
+        assert_eq!(
+            (part.text.full(), part.warn),
+            ("greet: could not be read", true)
+        );
+        assert!(said(&p, "fleet-bench canary: "));
+
+        // Negative control: a session whose item no canary queued has no Canary part and asks
+        // fleet-bench nothing (tools() would fail the call).
+        let p = read(
+            &tools(),
+            &no_ledger(),
+            SID,
+            &[live_row()],
+            &[],
+            &no_registry(),
+        )
+        .unwrap();
+        assert!(p.parts.iter().all(|x| x.label != "Canary"));
         assert!(p.errors.is_empty(), "{:?}", p.errors);
     }
 
