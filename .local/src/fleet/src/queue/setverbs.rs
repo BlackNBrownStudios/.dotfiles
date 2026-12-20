@@ -1,9 +1,9 @@
-//! The set.sh verbs that run native: `comment`, `bump`, `attribute`, `credit-of` and `grant-names`.
+//! The set verbs that run native: `comment`, `bump`, `attribute`, `credit-of` and `grant-names`.
 //! Each refusal says what the bash verb said (`agent-queue: <why>` on stderr, exit 1); a lock that
 //! stays busy exits 75. A verb that writes an item takes the exclusive queue lock, writes under it
 //! and lets it go before notes writes a row, as the bash did (ar-3025), then syncs the store as the
-//! entry's store_hook did. `place`, `retask` and `rehome` are rowverbs.rs, on these helpers; `set`, `link`
-//! and settle.sh's verbs are still the bash entry's (plan phases P166 and P167).
+//! entry's store_hook did. `place`, `retask` and `rehome` are rowverbs.rs and `set` and `link` setlink.rs,
+//! on these helpers; settle.sh's verbs are still the bash entry's (plan phase P167).
 
 use super::add::{self, Setting};
 use super::addops::die;

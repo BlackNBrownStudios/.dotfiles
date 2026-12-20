@@ -299,6 +299,7 @@ pub fn board_gates(w: &World, p: &Pending, held: bool, rows: &str) -> Result<Str
 /// Refuse an `after:` slug no item has, one naming the item itself, or one that waits on the item through
 /// other active items (a cycle), since none of these ever releases. An empty `own` skips the item checks.
 pub fn check_after(dir: &Path, slugs: &str, own: &str) -> Result<(), String> {
+    // gate: aq-check-after
     for s in slugs.split_whitespace() {
         if s == own {
             return Err(format!("--after {s}: an item cannot wait on itself"));

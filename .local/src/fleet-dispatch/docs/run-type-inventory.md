@@ -123,7 +123,7 @@ These files read a run type too. Their rows are checked for existence only, so a
 
 | File | Function | Kind | What it decides | Field | Phase |
 |---|---|---|---|---|---|
-| `.local/bin/agent-queue` | `(top)` | name | SETTABLE lists agent, model and routed as plain item fields | - | keep |
+| `.local/src/fleet/src/queue/setlink.rs` | `(top)` | name | SETTABLE lists agent, model and routed as plain item fields | - | keep |
 | `.local/bin/agentctl` | `cmd_help` | name | the help text names claude, codex, opencode and binks | - | keep |
 | `.local/bin/agentctl` | `cmd_list_json` | branch | a codex harness with no source takes the codex source | harnesses | keep |
 | `.local/bin/agentctl-session-outcomes` | `(top)` | name | the opencode, Codex and agy record paths | end_classifier | ar-3981 |

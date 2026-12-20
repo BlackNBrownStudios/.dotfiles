@@ -119,6 +119,16 @@ impl Ends {
             .map_err(|e| die(format!("cannot read {}: {e}", p.display())))
     }
 
+    /// end_refusal: an end_reason not in END_REASONS, refused with the list (move --end, set end_reason=).
+    pub(super) fn end_refusal(&self, end: &str) -> Option<String> {
+        (!self.reasons.iter().any(|r| r == end)).then(|| {
+            format!(
+                "end_reason is one of: {}, not {end}",
+                self.reasons.join(" ")
+            )
+        })
+    }
+
     /// unrated_end: an end that says nothing about the model (no end is none).
     fn unrated_end(&self, end: &str) -> bool {
         !end.is_empty() && self.unrated.iter().any(|u| u == end)
@@ -186,12 +196,8 @@ fn move_args(args: &[String], ends: &Ends) -> Result<Move, String> {
             "--status" => m.status = v,
             "--end" => {
                 m.end = v;
-                if !ends.reasons.contains(&m.end) {
-                    return Err(format!(
-                        "end_reason is one of: {}, not {}",
-                        ends.reasons.join(" "),
-                        m.end
-                    ));
+                if let Some(why) = ends.end_refusal(&m.end) {
+                    return Err(why);
                 }
             }
             "--if" => m.expect = v,
@@ -282,7 +288,7 @@ fn close_flags(m: &Move, who: &str) -> Result<(), String> {
 /// PR in --why ("landed by <owner>/<repo>#N" or its pull URL), which must read MERGED, as drop --done-by
 /// checks (ar-8838: ar-7443, ar-8418 and ucp-3913 closed ok with "already done by #N" in a note and were
 /// counted as no-pr misses). The other PR is not this item's landing, so it stays out of pr: (only a proven
-/// ref goes there, check_pr_claim) and the close reads unrated (UNRATED_ENDS). The ref read is the one right
+/// ref goes there, setlink.rs pr_claim) and the close reads unrated (UNRATED_ENDS). The ref read is the one right
 /// after "landed by", so a why that names another PR first checks the right one. A pull URL reads as
 /// `<owner>/<repo>#N`, as drop_pr reads one.
 fn landed_ref(slug: &str, why: &str) -> Result<String, String> {
@@ -595,7 +601,7 @@ fn moved_said(from: &str, m: &Move, why: &str) -> String {
 
 /// stamp_outcome: the done item's outcome: from its own header (outcome.rs), with the lock held. Its own no
 /// (1) goes on, as the bash went on past it.
-fn stamp_outcome(s: &Setting, f: &str, ends: &Ends) -> Result<(), i32> {
+pub(super) fn stamp_outcome(s: &Setting, f: &str, ends: &Ends) -> Result<(), i32> {
     let more = owned(&[
         f,
         "--kinds",

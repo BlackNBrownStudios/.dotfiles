@@ -154,24 +154,6 @@ add_gates() {
   gate_store add-gates "$1" "$2" "$3" --rows-filed "${AQ_ROWS_FILED-}" >/dev/null || exit 1
 }
 
-# check_after <slugs> [<own slug>] -- die on an `after:` slug no item has, one naming the item itself, or one
-# that waits on it through other active items (a cycle), since none ever releases: add (add_gates, which add --plan calls too) and `set after=` check.
-# gate: aq-check-after
-check_after() { gate_store check-after "$1" "${2-}"; }
-
-# check_tags <tags> [<slug>] -- die on a hold tag the queue could not read, so a gate is never silently
-# open or shut: add and `set tags=` both check. Given the item's <slug> (set), a pr: tag on the item's
-# own PR is refused too: the item would wait on its own merge (OWN_PR_SET: the PRs the same `set` writes). The rules
-# are src/queue/tags.rs check; a board gate (AQ_BOARD_GATE, gate) may name a decision sheet's line or project.
-# gate: aq-check-tags
-check_tags() {
-  local -a args=()
-  [[ "$1" == *[![:space:]]* ]] || return 0
-  [ -z "${AQ_BOARD_GATE:-}" ] || args+=(--board-gate)
-  [ -z "${2-}" ] || args+=(--slug "$2" --own-pr-set "${OWN_PR_SET-}")
-  gate_store check-tags "$1" "${args[@]}" || exit 1
-}
-
 # waits_on <file> <slug> -- the item's `after:` names that slug.
 waits_on() { gate_store waits-on "$1" "$2"; }
 
@@ -231,7 +213,4 @@ pull_ok() {
   aq_store pull-ok --signals "${sig#,}" || store_rc $?
 }
 
-# job_check <run> <running> -- a --mode job add's command is one agentctl runner and its arguments; dies on one
-# a job item cannot run (admit.rs job_check, the runner confs in AGENTCTL_CONF_DIR). add and `set run=` check.
-job_check() { admit_run job-check --run "$1" --running "$2"; }
 

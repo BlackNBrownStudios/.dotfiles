@@ -17,7 +17,7 @@ use project_map::Registry;
 use std::path::{Path, PathBuf};
 
 /// The add check ops and their own flags.
-const OPS: [(&str, &[&str]); 10] = [
+const OPS: [(&str, &[&str]); 9] = [
     (
         "owner-check",
         &[
@@ -43,7 +43,6 @@ const OPS: [(&str, &[&str]); 10] = [
     ("named-row", &["--title"]),
     ("cwd-project", &["--map"]),
     ("add-guard", &["--map"]),
-    ("client-refuse", &["--map", "--project"]),
     (
         "add-priority",
         &[
@@ -338,15 +337,6 @@ pub fn op(c: &Call) -> Option<Result<i32, String>> {
                 &c.words,
                 &mut machine(),
                 cwd,
-            )))
-        }
-        "client-refuse" => {
-            let reg = map(c);
-            let key = additem::key_of(reg.as_ref(), v(c, "--project"));
-            Ok(refuse(additem::client_refuse(
-                reg.as_ref(),
-                &key,
-                &mut machine(),
             )))
         }
         "add-priority" => Ok(op_add_priority(c)),
