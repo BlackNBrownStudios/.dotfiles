@@ -1009,7 +1009,7 @@ test("an overrides change refreshes Costs' allowance line, and another tab's doe
   await tick(); await tick();
   assert.ok(asked.some((u) => u.startsWith("/api/costs")), `asked ${asked}`);
   asked.length = 0;
-  run("st.tab = 'stack'");
+  run("st.tab = 'flow'");
   run("TABS.costs.onEvent({ kind: 'settings' })");
   await tick(); await tick();
   assert.deepEqual(asked, []);

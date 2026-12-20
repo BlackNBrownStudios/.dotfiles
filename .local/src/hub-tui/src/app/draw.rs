@@ -33,8 +33,6 @@ impl App {
             self.draw_runs(f, body, "Runs");
         } else if self.tab == Tab::Schedules {
             self.draw_schedules(f, body);
-        } else if self.tab == Tab::Stack {
-            self.draw_stack(f, body);
         } else if self.tab == Tab::Releases {
             self.draw_releases(f, body);
         } else if self.tab == Tab::Home && self.prv.open {
@@ -50,8 +48,10 @@ impl App {
             // kept in view on it.
             let max = lines.len().saturating_sub(body.height as usize);
             self.scroll = self.scroll.min(max);
-            // The Projects and Flow tabs' one section is the selected card or row, kept in view.
-            if let (Tab::Projects | Tab::Flow, Some(&(_, at))) = (self.tab, sections.first()) {
+            // Projects', Tasks' and Flow's one section is the selected card or row, kept in view.
+            if let (Tab::Projects | Tab::Tasks | Tab::Flow, Some(&(_, at))) =
+                (self.tab, sections.first())
+            {
                 let h = (body.height as usize).max(1);
                 if at < self.scroll {
                     self.scroll = at.saturating_sub(2);
@@ -153,7 +153,8 @@ impl App {
         Line::from(s)
     }
 
-    /// The Projects tab's hint line: the focused inner tab's keys, else the open project's.
+    /// The Projects tab's hint line: the focused inner tab's keys, else the open project's; on
+    /// Tasks the row keys.
     pub(super) fn projects_hint(&self) -> String {
         let tabs = "0-9";
         match () {
@@ -167,6 +168,9 @@ impl App {
         {
             "type, Enter submits, Esc cancels".into()
         }
+        _ if self.tab == Tab::Tasks => format!(
+            "j/k pick  / search  f chip  c sort  S flip  a add  s start  d done  D unverified  x drop  X dup  m move  e edit  t/T tag  +/- release  o open  Esc clear  r refresh  {tabs} tabs  q quit"
+        ),
         _ if self.pv.sfocus && !self.pv.open => format!(
             "<- -> inner tabs  Esc back  r refresh  {tabs} tabs  q quit"
         ),
@@ -192,7 +196,7 @@ impl App {
             "<- -> inner tabs  j/k pick  / search  f chip  c sort  S flip  a add  s start  d done  D unverified  x drop  X dup  m move  e edit  t/T tag  +/- release  o open  Esc clear, back  r refresh  {tabs} tabs  q quit"
         ),
         _ => format!(
-            "<- -> inner tabs  j/k pick  Enter open  a board  d deliverables  / search  f chip  s sort  S flip  x clear  P focus  I intake  r refresh  {tabs} tabs  q quit"
+            "<- -> inner tabs  j/k pick  Enter open  d deliverables  / search  f chip  s sort  S flip  x clear  P focus  I intake  r refresh  {tabs} tabs  q quit"
         ),
         }
     }
@@ -292,13 +296,6 @@ impl App {
                 "<-/-> view  Enter open  / query  f state  s sort  S asc/desc  x clear  r refresh  {tabs} tabs  q quit"
             ),
             Tab::Settings => self.on.tables.footer(self.on.settings, tabs),
-            Tab::Stack if self.stv.typing() => QUERY_HINT.into(),
-            Tab::Stack if self.stv.open => {
-                "Esc close  J/K scroll pane  j/k move  <-/-> view  q quit".into()
-            }
-            Tab::Stack => format!(
-                "<-/-> view  Enter open  / query  f state  s sort  S asc/desc  x clear  r refresh  {tabs}/Tab pages  q quit"
-            ),
             Tab::Schedules if self.sv.table.typing.is_some() => QUERY_HINT.into(),
             Tab::Schedules if self.sv.open => {
                 "Esc close  J/K scroll pane  j/k move  o open newest run  q quit".into()
@@ -368,9 +365,10 @@ impl App {
         }
     }
 
-    /// The selected row in full, when one project's rows (or All) are open on Projects.
+    /// The selected row in full, when one project's rows are open on Projects, or every
+    /// project's on Tasks.
     pub(super) fn preview(&self, w: usize) -> Option<Vec<Line<'static>>> {
-        if self.tab != Tab::Projects || !self.pv.open || !self.pv.rows_shown(&self.tv) {
+        if !self.tab.rows() || !self.pv.open || !self.pv.rows_shown(&self.tv) {
             return None;
         }
         let Some(Ok(f)) = &self.tasks else {
@@ -469,9 +467,9 @@ impl App {
             (Tab::Overview, _, i) => self.root_page(i.as_ref(), w),
             (Tab::Home, _, i) => self.home_page(i.as_ref(), now, w),
             (Tab::Projects, ..) if !self.pv.open => self.projects_page(w),
-            // One project's card stays on top of its rows; Board has the tab's strip. Only
-            // Rows reads the board, so the other inner tabs draw while it is read or failed.
-            (Tab::Projects, ..) => self.project_open_page(w),
+            // One project's card stays on top of its rows. Only Rows reads the board, so the
+            // other inner tabs draw while it is read or failed.
+            (Tab::Projects | Tab::Tasks, ..) => self.project_open_page(w),
             (Tab::Flow, ..) => self.queue_page(now, w, win),
             // Runners: the runners' table, or one runner's page, under the strip.
             (Tab::Sessions, ..) if self.sessions_inner == "runners" => {
@@ -589,20 +587,9 @@ impl App {
         }
     }
 
-    /// Projects with one open: its card (or the tab's strip for all), then the board's rows.
+    /// Projects with one open: its card, then the board's rows; Tasks: every project's rows.
     fn project_open_page(&self, w: usize) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
         let mut l = vec![];
-        if self.tv.project.is_none() {
-            l.push(projtab::top_strip(
-                self.feed(),
-                self.deliverables.as_ref(),
-                self.ladder.as_ref(),
-                "all",
-                self.p,
-                w,
-            ));
-            l.push(Line::raw(""));
-        }
         if let Some((profile, name)) = &self.tv.project {
             let cards = self.cards().cards;
             if let Some(c) = cards
@@ -1056,41 +1043,6 @@ impl App {
             let max = lines.len().saturating_sub(area.height as usize);
             self.sv.down = self.sv.down.min(max);
             let shown: Vec<Line> = lines.into_iter().skip(self.sv.down).collect();
-            f.render_widget(Paragraph::new(shown), area);
-        }
-    }
-
-    /// The strip, the open inner tab's status and table, and the selected row's pane under it
-    /// when open (stacktab.rs; agent-web's Stack draws the same read).
-    pub(super) fn draw_stack(&mut self, f: &mut Frame, area: Rect) {
-        let w = area.width as usize;
-        let mut lines = vec![self.stv.strip(self.polls.stack.data.as_ref(), self.p, w)];
-        let Some(s) = &self.polls.stack.data else {
-            lines.push(Line::styled("Reading the stack...", self.p.dim()));
-            f.render_widget(Paragraph::new(lines), area);
-            return;
-        };
-        let (list, pane) = if self.stv.open {
-            let [a, b] = Layout::vertical([Constraint::Percentage(60), Constraint::Percentage(40)])
-                .areas(area);
-            (a, Some(b))
-        } else {
-            (area, None)
-        };
-        let (status, table) = self.stv.page(s, self.p, w);
-        lines.extend(status);
-        let h = (list.height as usize)
-            .saturating_sub(lines.len() + 1)
-            .max(1);
-        self.page = h;
-        lines.extend(self.stv.table().window(table, h));
-        f.render_widget(Paragraph::new(lines), list);
-        if let Some(area) = pane {
-            let mut l = vec![Line::styled("-".repeat(area.width as usize), self.p.dim())];
-            l.extend(self.stv.detail(s, self.p, area.width as usize));
-            let max = l.len().saturating_sub(area.height as usize);
-            self.stv.down = self.stv.down.min(max);
-            let shown: Vec<Line> = l.into_iter().skip(self.stv.down).collect();
             f.render_widget(Paragraph::new(shown), area);
         }
     }

@@ -136,12 +136,14 @@ test("a hash routes to its tab and the note it opens, decoded", () => {
   assert.deepEqual(r("#outbox"), { name: "outbox", tab: "daily", arg: "outbox", query: "" }, "the retired Outbox tab is Daily's outbox");
   assert.deepEqual(r("#projects/notes-cockpit"), { name: "projects", tab: "projects", arg: "notes-cockpit", query: "" });
   assert.deepEqual(r("#projects/personal/notes-cockpit/rows"), { name: "projects", tab: "projects", arg: "personal/notes-cockpit/rows", query: "" }, "a project's path is no inner tab");
-  // The old Board tab is Projects' Board inner tab: its old links land there, a search kept.
-  assert.deepEqual(r("#board"), { name: "board", tab: "projects", arg: "all", query: "", section: "board" });
-  assert.deepEqual(r("#board?q=id:=ar-455"), { name: "board", tab: "projects", arg: "all", query: "q=id:=ar-455", section: "board" });
-  assert.deepEqual(r("#projects/all"), { name: "projects", tab: "projects", arg: "all", query: "" });
+  // The old Board tab and Projects' Board inner tab are the Tasks table: their old links land there, a search kept.
+  assert.deepEqual(r("#board"), { name: "board", tab: "tasks", arg: "", query: "" });
+  assert.deepEqual(r("#board?q=id:=ar-455"), { name: "board", tab: "tasks", arg: "", query: "q=id:=ar-455" });
+  assert.deepEqual(r("#projects/all"), { name: "projects", tab: "tasks", arg: "", query: "", section: "table" });
+  assert.deepEqual(r("#projects/all?q=id:=ar-455"), { name: "projects", tab: "tasks", arg: "", query: "q=id:=ar-455", section: "table" });
   assert.deepEqual(r("#projects/Deliverables?dq=x"), { name: "projects", tab: "projects", arg: "deliverables", query: "dq=x" });
-  assert.deepEqual(r("#projects/board"), { name: "projects", tab: "projects", arg: "all", query: "", section: "board" }, "a section opens the inner tab holding it");
+  assert.deepEqual(r("#projects/board"), { name: "projects", tab: "tasks", arg: "", query: "", section: "table" }, "the old section lands on the Tasks table");
+  assert.deepEqual(r("#stack"), { name: "stack", tab: "flow", arg: "", query: "" }, "the retired Stack tab opens Flow");
   assert.deepEqual(r(""), { name: "", tab: "kblab", arg: "", query: "" }, "the landing tab is the first, the Overview");
   assert.deepEqual(r("#queue?q=lab&s=open"), { name: "queue", tab: "flow", arg: "", query: "q=lab&s=open" }, "after a ? is the tab's view state");
   assert.deepEqual(r("#queue/ucp-412"), { name: "queue", tab: "flow", arg: "ucp-412", query: "" }, "an old Queue link keeps its slug and lands on Flow");

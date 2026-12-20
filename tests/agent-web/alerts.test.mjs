@@ -56,7 +56,7 @@ const alst = run("alst");
 const NOW = Math.floor(Date.now() / 1e3);
 const fix = (slug, outcome, o = {}) => ({ slug, red: `watch ${slug}`, outcome, level: { "came back": "bad", queued: "neutral", fixed: "ok", cancelled: "ok" }[outcome] || "ok", queued: new Date(Date.now() - 3 * 3600e3).toISOString(), pr: null, pr_url: null, ...o });
 const openFixes = [fix("ar-3", "came back", { slug: "red-x-1124", row: "ar-3", pr: "Kblack0610-lab/.dotfiles#1170 988", pr_url: "https://github.com/Kblack0610-lab/.dotfiles/pull/1170", links: [
-    { what: "row", text: { role: "sub", text: "ar-3" }, href: "#projects/all?q=id:=ar-3" }, { what: "item", text: { role: "sub", text: "red-x-1124" }, href: "#queue/red-x-1124" },
+    { what: "row", text: { role: "sub", text: "ar-3" }, href: "#tasks?q=id:=ar-3" }, { what: "item", text: { role: "sub", text: "red-x-1124" }, href: "#queue/red-x-1124" },
     { what: "pr", text: { role: "sub", text: ".dotfiles#1170" }, href: "https://github.com/Kblack0610-lab/.dotfiles/pull/1170" }, { what: "ci", text: { role: "sub", text: "CI runs of Kblack0610-lab/.dotfiles#1170" }, href: "#infra/runs?bq=pr:=Kblack0610-lab%2F.dotfiles%231170" }] }),
     fix("ar-2", "queued", { pr: "986", links: [{ what: "item", text: { role: "sub", text: "ar-2" }, href: "#queue/ar-2" }] })];
 const fixes = { open: [], settled: [], summary: "2 open: 1 came back, 1 queued | 1 fixed, 1 cancelled in 7d, fix p50 34m" };
@@ -301,11 +301,11 @@ test("fixes: a table of the open ones, each leading with its outcome and ticket,
   assert.match(part, /<div data-tbl="f">.*id="al-f-q"/s, "its own search, in the block its keys belong to");
   assert.match(part, /data-ts="settled"/, "the settled ones are a tile, no fold");
   assert.ok(part.indexOf("Came back") < part.indexOf("Queued"), "the server's order is kept");
-  assert.match(part, /Came back<\/span><\/td><td><a class="tl" href="#projects\/all\?q=id:=ar-3">ar-3<\/a><\/td><td class="wrap">watch ar-3</, "the ticket leads");
+  assert.match(part, /Came back<\/span><\/td><td><a class="tl" href="#tasks\?q=id:=ar-3">ar-3<\/a><\/td><td class="wrap">watch ar-3</, "the ticket leads");
   assert.match(part, /item <a class="tl" href="#queue\/red-x-1124">red-x-1124<\/a>/);
   assert.match(part, /pr <a class="tl" href="https:\/\/github.com\/Kblack0610-lab\/.dotfiles\/pull\/1170"[^>]*>.dotfiles#1170<\/a>/);
   assert.match(part, /<a class="tl" href="#infra\/runs\?bq=pr:=[^"]+">CI runs of Kblack0610-lab\/.dotfiles#1170<\/a>/);
-  assert.equal(part.match(/#projects\/all/g).length, 1, "a fix with no row draws no ticket link");
+  assert.equal(part.match(/#tasks\?/g).length, 1, "a fix with no row draws no ticket link");
   assert.match(part, /CI runs of Kblack0610-lab\/.dotfiles#1170<\/a><\/span><span class="by">PR 988<\/span>/, "a bare PR beside a linked one keeps its label");
   assert.match(part, /<span class="by">PR 986<\/span>/, "a PR with no repo is text, not a link");
   assert.match(part, /<td class="n">3h00m<\/td>/);

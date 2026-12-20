@@ -8,9 +8,7 @@ import { keptAndOnce } from "./tabkit.mjs";
 const table = { q: "", state: "", sort: "", dir: "", total: 0, shown: 0, states: [{ name: "all", n: 0 }], facets: [], columns: [] };
 const keptTable = (word, o = {}) => ({ at: 0, rows: [], errors: [word], table, ...o });
 
-const part = { rows: [], table };
-// What each tab's renderer reads past a table answer's (stack.rs, costs.rs, alerts.rs as served), empty.
-const STACK = { flows: part, agents: part, hooks: part, rules: part };
+// What each tab's renderer reads past a table answer's (costs.rs, alerts.rs as served), empty.
 const COSTS = {
   by: "model", window: "7d", cuts: ["model"], windows: ["7d"], totals: [], live: {}, direct: { usd: 0, unpriced: 0, note: "" }, sources: [], columns: ["model"], shown_usd: 0, unpriced: null,
   burn: { no_data: { role: "note", text: "" }, at: 0, level: "ok", head: { role: "note", text: "" }, drip_line: { role: "note", text: "" }, accounts: [], fleet: { live: 0, burn: 0, sustain: 0, over: 0, rate: 0, carries: 0 }, drip: { hour: 0, day: 0, held: null }, pace: { on_pace: true, at_burn: [], idle_all_by: null, idle_rest_after_reset: false }, legend: [] },
@@ -21,7 +19,6 @@ const ALERTS = { tone: "ok", health: [], rows: [], fixes: { open: [], settled: [
 
 for (const [tab, arg, path, extra, reads] of [
   ["schedules", "", "/api/schedules", {}, ["/api/schedules"]],
-  ["stack", "", "/api/stack", STACK, ["/api/stack"]],
   ["costs", "", "/api/costs", COSTS, ["/api/costs"]],
   ["alerts", "", "/api/alerts", ALERTS, ["/api/alerts"]],
   ["releases", "apps", "/api/releases", {}, ["/api/releases"]],

@@ -55,7 +55,6 @@ fn each_group_is_one_run_inside_its_site() {
             ("Live", "sessions"),
             ("Record", "log"),
             ("Record", "costs"),
-            ("Setup", "stack"),
             ("Setup", "settings"),
         ]
     );
@@ -92,7 +91,8 @@ fn a_retired_name_or_a_title_resolves_to_its_tab() {
     assert_eq!(resolve("Outbox").map(|t| t.id), Some("daily"));
     assert_eq!(resolve("Daily").map(|t| t.id), Some("daily"));
     assert_eq!(TABS[0].id, "kblab", "the Overview leads");
-    assert_eq!(resolve("board").map(|t| t.id), Some("projects"));
+    assert_eq!(resolve("board").map(|t| t.id), Some("tasks"));
+    assert_eq!(resolve("stack").map(|t| t.id), Some("flow"));
     assert_eq!(resolve("forecast").map(|t| t.id), Some("sessions"));
     assert_eq!(resolve("Watch").map(|t| t.id), Some("sessions"));
     assert_eq!(resolve("shepherd").map(|t| t.id), Some("sessions"));
@@ -277,11 +277,11 @@ fn alerts_leads_ops_with_what_is_firing() {
     assert_eq!(at(Some("watches")), Some("watches"));
     assert_eq!(at(Some("history")), Some("history"));
     assert_eq!(section("fixes"), None, "a new section is no retired name");
-    // The tenth tab on the number row is 0; ops, the last site, is past it.
-    assert_eq!(bar_digit("settings"), Some(0));
-    assert_eq!(bar_digit("stack"), Some(9));
+    // The tenth tab on the number row is 0, Alerts leading ops; the rest of ops is past it.
+    assert_eq!(bar_digit("settings"), Some(9));
+    assert_eq!(bar_digit("alerts"), Some(0));
     assert_eq!(
-        bar_digit("alerts"),
+        bar_digit("infra"),
         None,
         "the eleventh bar tab has no digit"
     );
@@ -301,12 +301,12 @@ fn the_sites_are_overview_work_agents_ops_one_subject_each() {
         [
             "kblab: kblab",
             "work: home daily reports projects tasks",
-            "agents: flow sessions log costs stack settings",
+            "agents: flow sessions log costs settings",
             "ops: alerts infra releases schedules",
         ]
     );
     // The number row: Overview 1, Home 2, Reports 3, Projects 4, Flow 5, Sessions 6, Log 7,
-    // Costs 8, Stack 9, Settings 0 (Daily is off the bar); ops is past the tenth, so Tab reaches it.
+    // Costs 8, Settings 9, Alerts 0 (Daily is off the bar); Infra is past the tenth, so Tab reaches it.
     let ids = [
         "kblab",
         "home",
@@ -316,7 +316,6 @@ fn the_sites_are_overview_work_agents_ops_one_subject_each() {
         "sessions",
         "log",
         "costs",
-        "stack",
         "settings",
         "alerts",
         "infra",
@@ -339,7 +338,6 @@ fn the_sites_are_overview_work_agents_ops_one_subject_each() {
             Some(0),
             None,
             None,
-            None,
             None
         ]
     );
@@ -349,8 +347,9 @@ fn the_sites_are_overview_work_agents_ops_one_subject_each() {
 fn a_bar_label_is_the_digit_and_title_or_the_title_alone() {
     assert_eq!(bar_label("sessions"), "6 Sessions");
     assert_eq!(bar_label("costs"), "8 Costs");
-    assert_eq!(bar_label("settings"), "0 Settings", "the tenth is 0");
-    assert_eq!(bar_label("alerts"), "Alerts", "past the tenth");
+    assert_eq!(bar_label("settings"), "9 Settings");
+    assert_eq!(bar_label("alerts"), "0 Alerts", "the tenth is 0");
+    assert_eq!(bar_label("infra"), "Infra", "past the tenth");
     assert_eq!(bar_label("daily"), "Daily", "off the bar");
 }
 
@@ -376,8 +375,8 @@ fn a_retired_name_that_became_a_section_opens_that_section() {
     assert_eq!(section("outbox"), Some("outbox"));
     assert_eq!(
         section("board"),
-        Some("board"),
-        "the old Board tab is Projects' Board"
+        None,
+        "the old Board tab is the Tasks table"
     );
     assert_eq!(
         section("agents"),
@@ -419,8 +418,6 @@ fn a_section_with_its_own_page_size_names_it_and_every_other_pages_at_fold_rows(
         "sessions",
         "work",
         "intake",
-        "board",
-        "rules",
         "flow/state",
     ] {
         assert_eq!(page_rows(s), FOLD_ROWS, "{s} pages short");
@@ -552,21 +549,21 @@ fn a_project_page_has_one_departments_tab_with_the_chips_its_type_gets_and_old_i
 }
 
 #[test]
-fn the_board_is_projects_all_rows_and_its_old_name_lands_there() {
+fn every_projects_rows_are_the_tasks_table_and_the_boards_old_names_land_there() {
     let projects = resolve("projects").unwrap();
     let at = |w: Option<&str>| inner_tab(projects, w).map(|i| i.id);
     assert_eq!(at(None), Some("list"));
-    assert_eq!(at(section("board")), Some("all"));
-    assert_eq!(at(Some("all")), Some("all"));
     assert_eq!(at(Some("deliverables")), Some("deliverables"));
     assert_eq!(at(Some("sprints")), Some("sprints"));
     assert_eq!(at(Some("requirements")), Some("ladder"));
     assert_eq!(at(Some("ladder")), Some("ladder"));
     let titles: Vec<&str> = projects.inner.iter().map(|i| i.title).collect();
-    assert_eq!(
-        titles,
-        ["Projects", "Board", "Sprints", "Deliverables", "Ladder"]
-    );
+    assert_eq!(titles, ["Projects", "Sprints", "Deliverables", "Ladder"]);
+    // `#projects/all` and its board section open the Tasks table, a row link's search kept.
+    for sec in ["all", "board"] {
+        let (to, section) = moved("projects", sec).unwrap();
+        assert_eq!((to.id, section), ("tasks", "table"), "{sec}");
+    }
     // Coverage was its own inner tab until 2026-12-18; its old links open the Ladder.
     assert_eq!(at(Some("coverage")), Some("ladder"));
     assert!(!OFF_BAR.contains(&"board"), "no Board tab to leave off");

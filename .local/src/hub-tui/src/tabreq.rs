@@ -2,10 +2,10 @@
 //! socket, so a request arrives as an event and needs no file watch (inotify can be full: an
 //! open Unity Editor takes nearly all of it). With no hub listening, the request is left in a
 //! file that the next hub to start takes, which is how a Prefix key that creates hub:board
-//! lands on its page. A request is the tab's name, then for the Projects tab an optional word:
-//! a project (`projects bnb/demo`, what the projects popup sends to land on one project's rows),
-//! an inner tab (`projects all`), Board searched (`projects all id:=ar-1`, a row's link), or
-//! for Infra the section to open (`infra ci`, what `hub tab ci` sends).
+//! lands on its page. A request is the tab's name, then an optional word: for Projects a project
+//! (`projects bnb/demo`, what the projects popup sends to land on one project's rows) or an inner
+//! tab, for Tasks a search of every project's rows (`tasks id:=ar-1`, a row's link) or a chip
+//! (`tasks agents`), and for Infra the section to open (`infra ci`, what `hub tab ci` sends).
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -23,13 +23,12 @@ pub fn dir() -> PathBuf {
     agent_core::paths::state_home().join("hub")
 }
 
-/// A page to show, and the word it opens with: on Projects a project, an inner tab or a search
-/// of Board, elsewhere a section.
+/// A page to show, and the word it opens with: on Projects a project or an inner tab, on Tasks
+/// a search or a chip, elsewhere a section.
 pub type Req = (Tab, Option<String>);
 
 /// `projects bnb/demo` -> (Projects, Some("bnb/demo")), `ci` -> (Infra, Some("ci")), and the
-/// retired `board` -> (Projects, Some("board")), the section that is Board (`board <search>`
-/// is Board searched); any other bare name has no query.
+/// retired `board` -> (Tasks, None); any other bare name has no query.
 pub fn parse(s: &str) -> Option<Req> {
     let (t, q) = s
         .trim()
@@ -62,11 +61,6 @@ pub fn parse(s: &str) -> Option<Req> {
     if let Some((to, arg)) = hub_core::links::retired_tab_page(t, asked).and_then(|l| l.tab_args())
     {
         return Some((Tab::parse(to)?, Some(arg)));
-    }
-    // The Tasks list is agent-web's, and its stage and source terms mean nothing on the TUI's
-    // Board, so a request for it opens Projects' Board with no search.
-    if tab == Tab::Tasks {
-        return Some((Tab::Projects, Some("board".into())));
     }
     Some((tab, q))
 }
@@ -149,8 +143,7 @@ mod tests {
     #[test]
     fn with_no_hub_running_a_request_waits_in_the_file_and_is_taken_once() {
         let d = Scratch::new("file");
-        // Tasks is asked for as Projects' Board (`parse`).
-        for t in Tab::ALL.into_iter().filter(|t| *t != Tab::Tasks) {
+        for t in Tab::ALL {
             request(&d.0, t, None).unwrap();
             assert_eq!(take(&d.0), Some((t, None)));
             assert_eq!(take(&d.0), None, "a request is acted on once");
@@ -263,15 +256,24 @@ mod tests {
         );
         assert_eq!(
             parse("board  "),
-            Some((Tab::Projects, Some("board".into()))),
-            "the old Board tab is Projects' Board inner tab"
+            Some((Tab::Tasks, None)),
+            "the old Board tab is Tasks"
         );
         assert_eq!(
-            parse("tasks stage:running"),
-            Some((Tab::Projects, Some("board".into()))),
-            "the web's Tasks tab is Projects' Board here"
+            parse("tasks id:=ar-1"),
+            Some((Tab::Tasks, Some("id:=ar-1".into()))),
+            "a row's link is Tasks searched to it"
         );
-        assert_eq!(parse("tasks"), Some((Tab::Projects, Some("board".into()))));
+        assert_eq!(
+            parse("tasks tag:=of/ar-1"),
+            Some((Tab::Tasks, Some("tag:=of/ar-1".into())))
+        );
+        assert_eq!(parse("tasks"), Some((Tab::Tasks, None)));
+        assert_eq!(
+            parse("projects all"),
+            Some((Tab::Tasks, Some("table".into()))),
+            "Projects' old Board inner tab is Tasks' table"
+        );
         assert_eq!(parse("nonsense bnb/demo"), None);
     }
 

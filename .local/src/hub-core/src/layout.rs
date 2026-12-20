@@ -77,7 +77,7 @@ pub fn site_tabs(id: &str) -> impl Iterator<Item = &'static Tab> + '_ {
     TABS.iter().filter(move |t| t.site == id)
 }
 
-pub const TABS: [Tab; 16] = [
+pub const TABS: [Tab; 15] = [
     // The Overview, the front page: is everything OK? Work's, the agents' and ops' headline cards
     // (`cards::overview`), each opening its tab on its own site's host, each section under a
     // heading that opens its site, the vitals (fleet-bench's KPIs against their targets) leading
@@ -153,14 +153,13 @@ pub const TABS: [Tab; 16] = [
         question: "Where is each project, and its tasks?",
         sections: &[
             "cards",
-            "board",
             "sprints",
             "deliverables",
             "stages",
             "requirements",
             "coverage",
         ],
-        // The project list, every project's rows on one board (the Board tab until 2026-11-12),
+        // The project list (every project's rows are the Tasks tab, Board until 2026-12-18),
         // every project's open and queued sprints with its last score (once Board's table,
         // `hub_core::tasks::SprintRow`), the deliverables, every product's departments (`hub_core::departments`), and the stage
         // ladder (`hub_core::stages`). A bare inner id or section after `#projects/` is the inner tab;
@@ -170,11 +169,6 @@ pub const TABS: [Tab; 16] = [
                 id: "list",
                 title: "Projects",
                 sections: &["cards"],
-            },
-            Inner {
-                id: "all",
-                title: "Board",
-                sections: &["board"],
             },
             Inner {
                 id: "sprints",
@@ -339,45 +333,6 @@ pub const TABS: [Tab; 16] = [
                 id: "budget",
                 title: "Budget",
                 sections: &["budget"],
-            },
-        ],
-    },
-    // What the agent system is made of: its flows (ARCHITECTURE.md's Flows table, each the one doc
-    // section that defines it), skills, subagents, hooks and rules, each read from the file or CLI
-    // that owns it (`hub_core::stack`). Runners stay on Sessions' Runners and skill spend on
-    // Costs' Spend; this tab counts them and links there (rule 2).
-    Tab {
-        id: "stack",
-        site: "agents",
-        group: "Setup",
-        title: "Stack",
-        question: "What is the agent system made of, and is each part wired?",
-        sections: &["flows", "skills", "agents", "hooks", "rules"],
-        inner: &[
-            Inner {
-                id: "flows",
-                title: "Flows",
-                sections: &["flows"],
-            },
-            Inner {
-                id: "skills",
-                title: "Skills",
-                sections: &["skills"],
-            },
-            Inner {
-                id: "agents",
-                title: "Agents",
-                sections: &["agents"],
-            },
-            Inner {
-                id: "hooks",
-                title: "Hooks",
-                sections: &["hooks"],
-            },
-            Inner {
-                id: "rules",
-                title: "Rules",
-                sections: &["rules"],
             },
         ],
     },
@@ -629,8 +584,12 @@ pub const RETIRED: &[(&str, &str)] = &[
     // nav; Focus is Daily, the daily note's own name.
     ("outbox", "daily"),
     ("focus", "daily"),
-    // agent-web's Board tab: Projects' Board inner tab, its board section (2026-11-12).
-    ("board", "projects"),
+    // agent-web's Board tab, then Projects' Board inner tab (2026-11-12): every project's rows
+    // are the Tasks table (2026-12-18, P6 of after-teh-kblab-refafotdc-cached-teacup.md).
+    ("board", "tasks"),
+    // The Stack tab (flows, skills, subagents, hooks, rules), cut with P6: its flows are
+    // ARCHITECTURE.md's, skill spend is Costs', and the agents site opens on Flow.
+    ("stack", "flow"),
     // The Agents and Ops roots: their cards were the Overview's Agents and Ops sections, so an old
     // `#agents` or `#ops` opens that section (`section`), the vitals leading Agents (2026-12-18,
     // P4 of after-teh-kblab-refafotdc-cached-teacup.md). Each site's host opens on its first tab.
@@ -643,6 +602,10 @@ pub const RETIRED: &[(&str, &str)] = &[
 /// where the content went. An empty old section is the retired tab itself (`section`). Keep a
 /// row here for good once it has shipped.
 pub const MOVED: &[(&str, &str, &str, &str)] = &[
+    // Projects' Board inner tab and its board section: every project's rows are the Tasks table,
+    // whose rows and chips are the board's (2026-12-18). A row link's search carries over.
+    ("projects", "all", "tasks", "table"),
+    ("projects", "board", "tasks", "table"),
     // The TUI's Today tab is Log's Day, not Log's first inner tab (Work).
     ("today", "", "log", "day"),
     // Fleet's Claude accounts table, Where the tokens go and What Langfuse sees: what the fleet
@@ -808,6 +771,8 @@ pub const ALIASES: &[(&str, &str)] = &[
     ("#kblab/vitals", "#kblab/agents"),
     ("#agents/vitals", "#kblab/agents"),
     ("#daily/outbox-intake", "#flow/inbox"),
+    ("#projects/all", "#tasks/table"),
+    ("#projects/board", "#tasks/table"),
     ("#log/rundowns", "#reports/rundowns"),
     ("#log/intake", "#flow/intake"),
     ("#log/judges", "#sessions/fleet"),
@@ -1051,7 +1016,7 @@ pub fn project_target(word: &str) -> Option<(&'static Inner, Option<&'static str
 }
 
 /// The layout's tabs the TUI's number row leaves off: Daily, which only agent-web lists, and
-/// Tasks, whose list the TUI shows as Projects' Board, so no digit moves.
+/// Tasks, every project's rows, which Tab steps onto.
 pub const OFF_BAR: [&str; 2] = ["daily", "tasks"];
 
 /// A tab's key on the TUI's number row: 1 for the first, 0 for the tenth; a tab past the tenth

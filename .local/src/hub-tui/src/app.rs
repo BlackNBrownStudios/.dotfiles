@@ -41,7 +41,6 @@ use crate::proptab::ProposalsView;
 use crate::queuetab::{self, QueueView};
 use crate::releases::{self, ReleasesView};
 use crate::schedules::{self, SchedulesView};
-use crate::stacktab::StackView;
 use crate::tasktab::{self, TaskView};
 use crate::{
     board, day, fleet, fleettab, focustab, hometab, innertabs, logtab, outboxtab, reportstab,
@@ -63,9 +62,6 @@ pub const DELIVERABLES_REFRESH: Duration = Duration::from_secs(300);
 /// A Schedules read shells out to systemd and Prometheus for seconds, and a schedule changes by
 /// the hour: agent-web's cache keeps one this long too.
 pub const SCHEDULES_REFRESH: Duration = Duration::from_secs(60);
-/// The stack changes by the PR and no one file is watched, so the tick re-reads it this often
-/// while the tab is shown, agent-web's cache age (`stack::CACHE_SECS`); `r` reads it at once.
-pub const STACK_REFRESH: Duration = Duration::from_secs(120);
 /// A setting changes by hand (agent-web or the `settings` CLI) and no file is watched, so the tick
 /// re-reads the registry this often while the tab is shown; `r` reads it at once.
 pub const SETTINGS_REFRESH: Duration = Duration::from_secs(60);
@@ -108,7 +104,6 @@ pub enum Tab {
     Schedules,
     Costs,
     Releases,
-    Stack,
     Settings,
 }
 
@@ -118,20 +113,19 @@ impl Tab {
         matches!(self, Tab::Home | Tab::Overview)
     }
     /// hub-core's layout order, every page the TUI can show (`tabs_are_the_layout` checks).
-    pub const ALL: [Tab; 16] = [
+    pub const ALL: [Tab; 15] = [
         Tab::Overview,
         Tab::Home,
         // The daily note; `o` shows the outbox under it (`hub --tab outbox` opens it there).
         Tab::Daily,
         Tab::Reports,
         Tab::Projects,
-        // The Tasks list is agent-web's; a request for it opens Projects' Board (`tabreq::parse`).
+        // Every project's rows, off the bar: Tab from Projects reaches it.
         Tab::Tasks,
         Tab::Flow,
         Tab::Sessions,
         Tab::Log,
         Tab::Costs,
-        Tab::Stack,
         Tab::Settings,
         Tab::Alerts,
         Tab::Infra,
@@ -141,7 +135,7 @@ impl Tab {
     /// The tabs on the bar, in `ALL`'s order; digit N opens `SHOWN[N - 1]` and 0 the tenth, past
     /// which a tab has no digit and Tab reaches it (`hub_core::layout::bar_digit`). Daily is left
     /// off (asked 2026-11-06): agent-web keeps it, and `hub --tab daily` still opens it.
-    pub const SHOWN: [Tab; 14] = [
+    pub const SHOWN: [Tab; 13] = [
         Tab::Overview,
         Tab::Home,
         Tab::Reports,
@@ -150,7 +144,6 @@ impl Tab {
         Tab::Sessions,
         Tab::Log,
         Tab::Costs,
-        Tab::Stack,
         Tab::Settings,
         Tab::Alerts,
         Tab::Infra,
@@ -173,7 +166,6 @@ impl Tab {
             Tab::Schedules => "Schedules",
             Tab::Costs => "Costs",
             Tab::Releases => "Releases",
-            Tab::Stack => "Stack",
             Tab::Settings => "Settings",
         }
     }
@@ -188,14 +180,15 @@ impl Tab {
         by_title(s).or_else(|| by_title(hub_core::layout::resolve(s)?.title))
     }
     /// The next tab in layout order (`ALL`), or the one before when `back`, wrapping, so the
-    /// tabs past the tenth digit are reached too; Daily and Tasks, which only agent-web lists, are stepped over.
+    /// tabs past the tenth digit and Tasks are reached too; Daily, which only agent-web lists, is stepped over.
     fn step(self, back: bool) -> Tab {
-        let tabs: Vec<Tab> = Tab::ALL
-            .into_iter()
-            .filter(|t| !matches!(t, Tab::Daily | Tab::Tasks))
-            .collect();
+        let tabs: Vec<Tab> = Tab::ALL.into_iter().filter(|t| *t != Tab::Daily).collect();
         let at = tabs.iter().position(|t| *t == self).unwrap_or(0);
         tabs[(at + if back { tabs.len() - 1 } else { 1 }) % tabs.len()]
+    }
+    /// The tabs that draw the board's rows: Projects (a project's) and Tasks (every project's).
+    pub fn rows(self) -> bool {
+        matches!(self, Tab::Projects | Tab::Tasks)
     }
     /// The digit that opens this tab, as the tab bar shows it; a tab off the bar, or past the
     /// tenth, has none.
@@ -226,7 +219,6 @@ impl Tab {
             | Tab::Log
             | Tab::Schedules
             | Tab::Releases
-            | Tab::Stack
             | Tab::Settings => None,
         }
     }
@@ -479,8 +471,6 @@ pub enum Msg {
     Costs(Box<hub_core::costs::Costs>),
     /// The Trader card's read of the paper accounts since midnight (hub_core::money::trader_today).
     Trader(Vec<hub_core::money::Source>),
-    /// The Stack tab's read of what the agent system is made of (hub_core::stack::read).
-    Stack(Box<hub_core::stack::Stack>),
     /// The Settings tab's read: the registry and the live switches (settingstab::read).
     Settings(Box<crate::settingstab::Read>),
     Fleet(Box<hub_core::fleet::Fleet>),
@@ -563,11 +553,10 @@ impl Read {
     }
 }
 
-/// The polled reads: the Stack tab's (`STACK_REFRESH`) and the Settings tab's (`SETTINGS_REFRESH`);
+/// The polled reads: the Settings tab's (`SETTINGS_REFRESH`);
 /// Infra's Providers, read beside each Infra read; the Trader card's (`TRADER_REFRESH`).
 #[derive(Default)]
 pub struct Polls {
-    pub stack: Polled<hub_core::stack::Stack>,
     pub settings: Polled<crate::settingstab::Read>,
     pub providers: Polled<hub_core::providers::Providers>,
     pub trader: Polled<Vec<hub_core::money::Source>>,
@@ -661,10 +650,8 @@ pub struct App {
     pub costs: Option<hub_core::costs::Costs>,
     /// The Costs tab's cut, window, query and sort.
     pub cv: crate::coststab::CostsView,
-    /// The reads no file feeds: Stack and Settings.
+    /// The reads no file feeds: Settings, Providers and the Trader card.
     pub polls: Polls,
-    /// The Stack tab's inner tab, its four tables' views and its pane.
-    pub stv: StackView,
     pub fleet: Option<hub_core::fleet::Fleet>,
     /// The Flow tab's pipeline line's sources.
     pub line: LineRead,
@@ -931,7 +918,6 @@ impl App {
             coverage: None,
             costs: None,
             polls: Polls::default(),
-            stv: StackView::default(),
             cv: crate::coststab::CostsView::default(),
             fleet: None,
             line: LineRead::default(),

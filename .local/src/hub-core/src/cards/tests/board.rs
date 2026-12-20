@@ -101,7 +101,7 @@ fn board_counts_open_rows_and_puts_late_then_requested_then_up_next_first() {
     assert_eq!(c.lists[0].rows[0].sub, "db - backlog, due 11-17");
     assert_eq!(
         c.lists[0].rows[0].link.as_ref().unwrap().href(),
-        "#projects/all?q=id:=db-4"
+        "#tasks?q=id:=db-4"
     );
     // Nothing late or asked for: the card says what is up next.
     f.rows[2].requested = false;

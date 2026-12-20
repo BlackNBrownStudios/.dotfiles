@@ -3,13 +3,13 @@
 use super::*;
 
 impl App {
-    /// Whether the page shown draws a Boards read: the card tabs and Projects (the fleet state),
+    /// Whether the page shown draws a Boards read: the card tabs, Projects and Tasks (the fleet state),
     /// Log (its days, history and changes), Flow (done's merges by hour, `Boards::today`),
     /// Reports' Rundowns and Sessions' Sessions inner tab (the table's states); Runners and
     /// Shepherd read their own (rule 10).
     pub(super) fn boards_shown(&self) -> bool {
         match self.tab {
-            Tab::Projects | Tab::Log | Tab::Flow => true,
+            Tab::Projects | Tab::Tasks | Tab::Log | Tab::Flow => true,
             Tab::Reports => self.on.reports == "rundowns",
             t => t.cards() || (t == Tab::Sessions && self.sessions_inner == "sessions"),
         }
@@ -68,25 +68,11 @@ impl App {
         }
     }
 
-    /// The Stack tab reads on entering, on `r`, and on the tick while it is shown once
-    /// `STACK_REFRESH` has passed: its stores (skills, hooks, rules) have no one file to watch.
-    pub fn read_stack(&mut self) {
-        if self.polls.stack.read.want() {
-            let (tx, runner) = (self.tx.clone(), self.runner.clone());
-            std::thread::spawn(move || {
-                let paths = hub_core::stack::Paths::from_env();
-                let s = hub_core::stack::read(&paths, runner.as_ref(), jobs::now());
-                let _ = tx.send(Msg::Stack(Box::new(s)));
-            });
-        }
-    }
-
     /// The tabs no file feeds read on entering and on `r`, and on the tick only once their refresh
     /// has passed.
     pub fn read_polled(&mut self, tab: Tab, tick: bool) {
         self.read_trader_due(tab);
         match tab {
-            Tab::Stack if !tick || self.polls.stack.due(STACK_REFRESH) => self.read_stack(),
             Tab::Settings if !tick || self.polls.settings.due(SETTINGS_REFRESH) => {
                 self.read_settings()
             }
@@ -138,7 +124,7 @@ impl App {
     /// view and on the tick while it shows, at most every `DELIVERABLES_REFRESH`, and on `r`.
     pub(super) fn read_deliverables_due(&mut self) {
         if self.tab == Tab::Projects
-            && self.pv.deliverables_shown(&self.tv)
+            && self.pv.deliverables_shown()
             && self
                 .deliverables_at
                 .is_none_or(|t| t.elapsed() >= DELIVERABLES_REFRESH)
@@ -263,7 +249,7 @@ impl App {
     }
 
     pub fn ladder_shown(&self) -> bool {
-        self.tab == Tab::Projects && self.pv.ladder_shown(&self.tv)
+        self.tab == Tab::Projects && self.pv.ladder_shown()
     }
 
     /// One `hub_core::stages::read` in a worker, unless one is already out.
@@ -296,7 +282,7 @@ impl App {
     }
 
     pub fn coverage_shown(&self) -> bool {
-        self.tab == Tab::Projects && self.pv.coverage_shown(&self.tv)
+        self.tab == Tab::Projects && self.pv.coverage_shown()
     }
 
     /// One `hub_core::departments::read` in a worker, unless one is already out.
@@ -1263,7 +1249,7 @@ impl App {
         self.read_cards();
     }
 
-    /// The open card's name and stage; None on the list or with All open.
+    /// The open card's name and stage; None on the list or with every project's rows open.
     pub fn open_card(&self) -> Option<(String, String)> {
         opened(&self.pv, &self.tv, self.cards().cards)
     }
@@ -1367,6 +1353,11 @@ impl App {
         if let Some(name) = self.pv.want.take() {
             let cards = self.cards().cards;
             self.pv.go(&mut self.tv, &cards, &name);
+            // A name that is no project searches every project's rows, which are Tasks'; the
+            // projects are read, so the switch needs none of `go`'s reads.
+            if self.tab == Tab::Projects && self.pv.open && self.tv.project.is_none() {
+                self.tab = Tab::Tasks;
+            }
             self.scroll = 0;
             self.read_deliverables_due();
             self.read_ladder_due();

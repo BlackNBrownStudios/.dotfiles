@@ -20,10 +20,10 @@ pub enum Kind {
     Session,
     /// An agent-queue item, by its slug.
     Queue,
-    /// A board row, task or epic, by its id (`ar-1494`): Projects' Board filtered to exactly that
+    /// A board row, task or epic, by its id (`ar-1494`): the Tasks table filtered to exactly that
     /// id. The default chip lists the row it names, an open epic too (`tasks::Row`'s `PIN`).
     Row,
-    /// The rows under an epic, by the epic's id: Projects' Board filtered to its `of/<id>` tag.
+    /// The rows under an epic, by the epic's id: the Tasks table filtered to its `of/<id>` tag.
     Children,
     /// An agentctl runner's page, on Sessions' Runners (`#sessions/runners/<name>`).
     Runner,
@@ -54,8 +54,6 @@ pub enum Kind {
     /// One version of a project across its apps (`hub_core::version_page`), by `<project>/<version>`:
     /// its rows, their state and who works them, then each app's cut of it as a pipeline.
     Version,
-    /// A skill, by its name: Stack's Skills filtered to exactly that name, whose row opens it.
-    Skill,
     /// Home's Needs you filtered to one kind, by its state label (`Question`), as its tile does.
     Needs,
     /// One pending ask on Home, opened on its answer card (`#home/ask/<id>`, home.js `takeAskArg`).
@@ -75,8 +73,6 @@ pub enum Kind {
     CostBy,
     /// Costs' Spend cut by skill and filtered to one skill, by its name.
     SkillCost,
-    /// Stack's rules ledger filtered to the rules one source holds, by the source.
-    SourceRules,
     /// One project's releases: the Releases tab filtered to `project:<name>`.
     ProjectReleases,
     /// One project's alerts: the Alerts tab filtered to `project:<name>`.
@@ -219,9 +215,9 @@ impl Link {
             Kind::Project => format!("#projects/{seg}"),
             Kind::Queue => format!("#flow/{seg}"),
             // `id:ar-1` alone would match `ar-10`.
-            Kind::Row => format!("#projects/all?q=id:={seg}"),
-            // Every lane's rows: Board opens on `mine`, and an epic's rows are mostly the agents'.
-            Kind::Children => format!("#projects/all?q=tag:=of/{seg}&s=all"),
+            Kind::Row => format!("#tasks?q=id:={seg}"),
+            // Every lane's rows: Tasks opens on `mine`, and an epic's rows are mostly the agents'.
+            Kind::Children => format!("#tasks?q=tag:=of/{seg}&s=all"),
             Kind::Alert => format!("#alerts/{seg}"),
             // ci.js's runs table keys its view with `b` (`bq`); `pr:=` is exact, so #1 is not #10.
             Kind::PrRuns => format!("#infra/runs?bq=pr:={seg}"),
@@ -235,7 +231,6 @@ impl Link {
                 format!("#schedules?q=name:={}", component(&format!("\"{id}\"")))
             }
             Kind::Schedule => format!("#schedules?q=name:={seg}"),
-            Kind::Skill => format!("#stack/skills?q=skill:={seg}"),
             // home.js keys Needs you's view with `n`: `ns` is the state its tiles set.
             Kind::Needs => format!("#home?ns={seg}"),
             Kind::Ask => format!("#home/ask/{seg}"),
@@ -244,10 +239,6 @@ impl Link {
             Kind::Note => format!("#daily/{}", path(id)),
             Kind::CostBy => format!("#costs?by={seg}"),
             Kind::SkillCost => format!("#costs?by=skill&q={seg}"),
-            Kind::SourceRules => format!(
-                "#stack/rules?rs=mechanisms&rq={}",
-                component(&format!("source:={id}"))
-            ),
             Kind::ProjectReleases => format!("#releases?q=project:{seg}"),
             Kind::ProjectAlerts => format!("#alerts?q=project:{seg}"),
             Kind::Sprint => {
@@ -284,8 +275,8 @@ impl Link {
             }
             Kind::Project => ("projects", id.clone()),
             Kind::Queue => ("flow", id.clone()),
-            Kind::Row => ("projects", format!("all id:={id}")),
-            Kind::Children => ("projects", format!("all tag:=of/{id}")),
+            Kind::Row => ("tasks", format!("id:={id}")),
+            Kind::Children => ("tasks", format!("tag:=of/{id}")),
             Kind::Alert => ("alerts", String::new()),
             Kind::PrRuns => ("infra", format!("runs pr:={id}")),
             Kind::ReleaseRuns => ("infra", format!("runs release:{}", crate::table::ANY)),
@@ -294,7 +285,6 @@ impl Link {
             Kind::SessionCost => ("costs", format!("spend sid={id}")),
             // The hub's Schedules tab takes no word (hub-tui main.rs), so it opens unfiltered.
             Kind::Schedule => ("schedules", String::new()),
-            Kind::Skill => ("stack", format!("skills skill:={id}")),
             // The hub's Home takes no filter word, so it opens the whole list.
             Kind::Needs | Kind::Ask => ("home", String::new()),
             Kind::Report => ("reports", id.clone()),
@@ -306,7 +296,6 @@ impl Link {
             // The hub's Daily and Costs open on their front; a cut and a filter are the web's.
             Kind::Note => ("daily", String::new()),
             Kind::CostBy | Kind::SkillCost => ("costs", "spend".to_string()),
-            Kind::SourceRules => ("stack", "rules".to_string()),
             // The project filter is the web's `q=project:<name>`; the hub opens the whole tab.
             Kind::ProjectReleases => ("releases", String::new()),
             Kind::ProjectAlerts => ("alerts", String::new()),
@@ -356,7 +345,6 @@ pub const WEB_KINDS: &[(&str, Kind)] = &[
     ("note", Kind::Note),
     ("cost_by", Kind::CostBy),
     ("skill_cost", Kind::SkillCost),
-    ("source_rules", Kind::SourceRules),
     ("project_releases", Kind::ProjectReleases),
     ("project_alerts", Kind::ProjectAlerts),
 ];
@@ -476,7 +464,13 @@ mod tests {
     fn the_cut_and_section_kinds_have_one_address_on_each_surface() {
         let rows = [
             (Kind::Section, "infra/runs", "#infra/runs", "infra", "runs"),
-            (Kind::Section, "board/all", "#board/all", "projects", "all"),
+            (
+                Kind::Section,
+                "stack/skills",
+                "#stack/skills",
+                "flow",
+                "skills",
+            ),
             (
                 Kind::Note,
                 "kb/2026-11-29",
@@ -498,13 +492,6 @@ mod tests {
                 "#costs?by=skill&q=one-shot",
                 "costs",
                 "spend",
-            ),
-            (
-                Kind::SourceRules,
-                "~/.claude/CLAUDE.md",
-                "#stack/rules?rs=mechanisms&rq=source%3A%3D~%2F.claude%2FCLAUDE.md",
-                "stack",
-                "rules",
             ),
             (
                 Kind::ProjectReleases,
@@ -576,16 +563,13 @@ mod tests {
         );
         assert_eq!(
             both(Kind::Row, "ar-455"),
-            (
-                "#projects/all?q=id:=ar-455".into(),
-                a("projects", "all id:=ar-455")
-            )
+            ("#tasks?q=id:=ar-455".into(), a("tasks", "id:=ar-455"))
         );
         assert_eq!(
             both(Kind::Children, "ar-1282"),
             (
-                "#projects/all?q=tag:=of/ar-1282&s=all".into(),
-                a("projects", "all tag:=of/ar-1282")
+                "#tasks?q=tag:=of/ar-1282&s=all".into(),
+                a("tasks", "tag:=of/ar-1282")
             )
         );
         assert_eq!(
@@ -597,10 +581,7 @@ mod tests {
         );
         assert_eq!(both(Kind::Tab, "home"), ("#home".into(), a("home", "")));
         // A retired name opens the section it became on both surfaces: Home's Board card.
-        assert_eq!(
-            both(Kind::Tab, "board"),
-            ("#board".into(), a("projects", "board"))
-        );
+        assert_eq!(both(Kind::Tab, "board"), ("#board".into(), a("tasks", "")));
         assert_eq!(
             both(Kind::Alert, "w-1"),
             ("#alerts/w-1".into(), a("alerts", ""))
@@ -637,13 +618,6 @@ mod tests {
         assert_eq!(
             Link::to(Kind::Schedule, "yard / Tests (all)").href(),
             "#schedules?q=name:=%22yard%20%2F%20Tests%20(all)%22"
-        );
-        assert_eq!(
-            both(Kind::Skill, "one-shot"),
-            (
-                "#stack/skills?q=skill:=one-shot".into(),
-                a("stack", "skills skill:=one-shot")
-            )
         );
         assert_eq!(
             both(Kind::Needs, "Plan to approve"),
@@ -695,7 +669,7 @@ mod tests {
         );
         assert_eq!(
             Link::to(Kind::Row, "a&q=x #y").href(),
-            "#projects/all?q=id:=a%26q%3Dx%20%23y"
+            "#tasks?q=id:=a%26q%3Dx%20%23y"
         );
         assert_eq!(Link::tab("nope").tab_args(), None, "no such tab");
     }

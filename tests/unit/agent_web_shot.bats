@@ -646,8 +646,8 @@ print("probes: " + " ".join(str(p) for p in probes))
 PY
   assert_success
   assert_line --index 0 "({'ok': ''}, '/out/walk-tag.png')"
-  # Board opens on `mine`; only the pinned link lists the agent's row there (hub-core table.rs on_chip)
-  assert_line "loaded: projects/all?q=id:=ar-7"
+  # A project's Rows open on `mine`; only the pinned id lists the agent's row there (hub-core table.rs on_chip)
+  assert_line "loaded: projects/agent-runtime/rows?q=id:=ar-7"
   # agent-web's first read after the bump is its kept copy, the row's old line, which Save tags refuses
   assert_line "probes: ['ar-7', 'normal'] ['ar-7', 'low'] ['ar-7', None] ['ar-7', None]"
 }
