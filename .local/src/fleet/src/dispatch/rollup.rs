@@ -249,52 +249,60 @@ pub fn events(log: &str, since: &str, stamps: &Value) -> Result<Vec<String>, Str
     };
     let mut out = Vec::new();
     for g in json::group_by(evs, key) {
-        let e = &g[g.len() - 1];
-        let ev = e.at("event").as_str().unwrap_or("");
-        let retired = ev == "retired";
-        if !(ev == "demoted" || retired)
-            || stamp(e, "ts")?.as_str() < since
-            || !(e.at("lane").as_str() != Some("trainee") || retired)
-        {
-            continue;
+        if let Some(r) = lane_row(&g[g.len() - 1], since, stamps)? {
+            out.push(r);
         }
-        let lane = json::join_cell(e.at("lane"));
-        let class = or_text(e, "class", "");
-        let cand = or_text(e, "candidate", "");
-        let who = if e.at("candidate").truthy() { cand.clone() } else { format!("lane {lane}") };
-        let what = if retired {
-            "left the trainee roster".to_string()
-        } else if class.is_empty() {
-            "went back to opus".to_string()
-        } else if class == "*" {
-            format!("left lane {lane}")
-        } else {
-            format!("left lane {lane} for {class}")
-        };
-        let undo = format!(
-            "model-lane promote {}",
-            if retired {
-                format!("trainee --class - --candidate {}", json::join_cell(e.at("candidate")))
-            } else {
-                format!(
-                    "{lane}{}{}",
-                    if class.is_empty() { String::new() } else { format!(" --class '{class}'") },
-                    if cand.is_empty() { String::new() } else { format!(" --candidate {cand}") }
-                )
-            }
-        );
-        let cause = format!("{who} {what}");
-        if !newer(&stamp(e, "ts")?, &stamped(stamps, &cause)) {
-            continue;
-        }
-        let title = json::head(&format!("fix(model-lane): {cause}"), 72).to_string();
-        let hs = if e.at("candidate").truthy() { cand.clone() } else { lane.clone() };
-        let hs = hs.split(':').next().unwrap_or("").to_string();
-        let why = s(&format!("{}. Undo: {undo}", json::join_cell(e.at("why"))));
-        out.push(row("lane", &cause, title, 1, format!("{who} 1"), hs, &why)?);
     }
     Ok(out)
 }
+
+/// The rollup row of one lane event, none when it is no demote or retire, is older than `since`
+/// or already carries a newer stamp.
+fn lane_row(e: &Value, since: &str, stamps: &Value) -> Result<Option<String>, String> {
+    let ev = e.at("event").as_str().unwrap_or("");
+    let retired = ev == "retired";
+    if !(ev == "demoted" || retired)
+        || stamp(e, "ts")?.as_str() < since
+        || !(e.at("lane").as_str() != Some("trainee") || retired)
+    {
+        return Ok(None);
+    }
+    let lane = json::join_cell(e.at("lane"));
+    let class = or_text(e, "class", "");
+    let cand = or_text(e, "candidate", "");
+    let who = if e.at("candidate").truthy() { cand.clone() } else { format!("lane {lane}") };
+    let what = if retired {
+        "left the trainee roster".to_string()
+    } else if class.is_empty() {
+        "went back to opus".to_string()
+    } else if class == "*" {
+        format!("left lane {lane}")
+    } else {
+        format!("left lane {lane} for {class}")
+    };
+    let undo = format!(
+        "model-lane promote {}",
+        if retired {
+            format!("trainee --class - --candidate {}", json::join_cell(e.at("candidate")))
+        } else {
+            format!(
+                "{lane}{}{}",
+                if class.is_empty() { String::new() } else { format!(" --class '{class}'") },
+                if cand.is_empty() { String::new() } else { format!(" --candidate {cand}") }
+            )
+        }
+    );
+    let cause = format!("{who} {what}");
+    if !newer(&stamp(e, "ts")?, &stamped(stamps, &cause)) {
+        return Ok(None);
+    }
+    let title = json::head(&format!("fix(model-lane): {cause}"), 72).to_string();
+    let hs = if e.at("candidate").truthy() { cand.clone() } else { lane.clone() };
+    let hs = hs.split(':').next().unwrap_or("").to_string();
+    let why = s(&format!("{}. Undo: {undo}", json::join_cell(e.at("why"))));
+    row("lane", &cause, title, 1, format!("{who} 1"), hs, &why).map(Some)
+}
+
 
 /// For each of `cids`, the text field of the first board line whose marker (`<!-- ... -->` in field
 /// 4) carries `cause:<cid>` and `origin:fleet-dispatch`: `cid TAB field` lines, a cid with no such

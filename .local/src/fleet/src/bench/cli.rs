@@ -160,7 +160,7 @@ pub(super) fn known_flags(c: &Call, known: &[&str]) -> Result<(), String> {
     }
 }
 
-pub(super) fn need<'a>(c: &'a Call, flag: &str) -> Result<&'a str, String> {
+pub(crate) fn need<'a>(c: &'a Call, flag: &str) -> Result<&'a str, String> {
     c.flag(flag).ok_or_else(|| format!("{} needs {flag}", c.op))
 }
 

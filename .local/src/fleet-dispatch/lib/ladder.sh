@@ -314,6 +314,13 @@ rollup_part() {
   esac
 }
 
+# rollup_lines <since> <stamps json> -> every source's causes; a source it cannot read is skipped and fails the pass (the others still file their rows)
+rollup_lines() {
+  local part rc=0
+  for part in causes ends events; do rollup_part "$part" "$1" "$2" || { say "rollup: $part could not read its input"; rc=1; }; done
+  return "$rc"
+}
+
 # cmd_rollup [--dry] -- each recurring cause of a run that did not land made one fix row, so the fleet
 # stops paying for the same failure night after night (why-are-more-trainees-twinkling P4, widened by
 # are-teher-nay-acount-effervescent-thompson P11): the rollup_part inputs over the last DISPATCH_ROLLUP_DAYS, and
@@ -330,17 +337,12 @@ rollup_part() {
 # board's daily cap held every row, FAILED. A row the cap holds (notes exit 6, EXIT_GATED) is not stamped,
 # so the next night files it again, as fleet-bench's triage does.
 cmd_rollup() {
-  local dry=0 stamps since board lines cids k v c cause title n pairs hs why kind min hit where what evidence rc rwhy out=0 acted=0 held=0 now f="$DIR/rollup.tsv" part
+  local dry=0 stamps since board lines cids k v c cause title n pairs hs why kind min hit where what evidence rc rwhy out=0 acted=0 held=0 now f="$DIR/rollup.tsv"
   [ "${1:-}" != --dry ] || dry=1
   stamps=$(jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {(.[0]): .[1]}) | add // {}' "$f" 2>/dev/null) || stamps='{}'
   now=$(date -u +%FT%T)
   since=$(date -u -d "@$(( $(date +%s) - DISPATCH_ROLLUP_DAYS * 86400 ))" +%FT%T)
-  lines=
-  # a source it cannot read is skipped and fails the pass at the end: the others still file their rows
-  for part in causes ends events; do
-    if lines+=$(rollup_part "$part" "$since" "$stamps"); then lines+=$'\n'; else say "rollup: $part could not read its input"; out=1; fi
-  done
-  lines=$(grep . <<<"$lines" || true)
+  lines=$(rollup_lines "$since" "$stamps") || out=1
   [ "$out" != 0 ] || rollup_retire "$since" "$dry" || out=1
   if [ -z "$lines" ]; then
     echo "rollup: no new cause since ${since%T*}"
