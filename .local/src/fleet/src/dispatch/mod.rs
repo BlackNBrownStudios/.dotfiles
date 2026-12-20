@@ -8,6 +8,7 @@ pub mod held;
 pub mod hosts;
 pub mod launch;
 pub mod ledgers;
+pub mod pace;
 pub mod pass_log;
 pub mod restore;
 pub mod rollup;
