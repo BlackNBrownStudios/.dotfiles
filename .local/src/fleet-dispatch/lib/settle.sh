@@ -13,12 +13,7 @@
 # (`sessions:`), and one started from a plain shell may record neither; both come out with an empty
 # server and session, and only reap reads them (settle_sessionless for the second).
 item_sessions() {
-  active_items | jq -r --arg me "${FLEET_HOST:-}" '
-    select(.state != "queued" and (.mode // "") != "job")
-    | ((.session // "") | index(":")) as $i
-    | [.slug, (if $i then .session[:$i] else "" end), (if $i then .session[$i + 1:] else "" end),
-       (.by // ""), .project, (.area // ""), .state, (.weight // "light"),
-       (.agent // "claude"), (.started // ""), (.sessions // ""), (.host // "" | if . == $me then "" else . end)] | join("\u001f")' 2>/dev/null
+  active_items | dispatch_store item-sessions --me "${FLEET_HOST:-}" 2>/dev/null
   return 0
 }
 
@@ -367,17 +362,7 @@ host_lost() {
 # counts (reap_once passes it alone): an item dispatch restarted after the death owns a later Claude, so
 # its earlier one on the record is not its session; any-of pinned 4 such items on razer for 15h (2026-12-08).
 restoring() {
-  if [ -z "${REAP_LOST+set}" ]; then
-    local f srv held
-    REAP_LOST=''
-    for f in "$PANES"/*.lost.json; do
-      [ -e "$f" ] || continue
-      srv=${f##*/}; srv=${srv%.lost.json}
-      held=$(jq -r --arg s "$srv" '.panes[] | select(.claude != "") | "\($s)/\(.session)", "sid:\(.claude)"' "$f" 2>/dev/null) ||
-        held="$srv/*"
-      REAP_LOST+="$held"$'\n'
-    done
-  fi
+  [ -n "${REAP_LOST+set}" ] || REAP_LOST=$(dispatch_store lost-held --dir "$PANES")
   [ -n "$REAP_LOST" ] || return 1
   if [ -n "$3" ]; then
     grep -qxF -f <(printf 'sid:%s\n' $3) -e "$1/*" <<<"$REAP_LOST"
