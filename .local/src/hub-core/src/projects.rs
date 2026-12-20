@@ -309,18 +309,7 @@ pub fn set_prio(
     {
         return Err(format!("refusing prio {value} for {profile}/{name}"));
     }
-    let mut argv: Vec<String> = [
-        "notes",
-        "projects",
-        "--prio",
-        name,
-        "--profile",
-        profile,
-        "--set",
-        value,
-    ]
-    .map(String::from)
-    .to_vec();
+    let mut argv = set_argv("prio", profile, name, value);
     if let Some(h) = hours {
         argv.extend(["--hours".into(), h.to_string()]);
     }
@@ -352,10 +341,17 @@ pub(crate) fn switch_argv(
     if !safe_name(profile) || !safe_name(name) || !switch_value_ok(field, value) {
         return Err(format!("refusing {field} {value} for {profile}/{name}"));
     }
-    Ok([
+    Ok(set_argv(field, profile, name, value))
+}
+
+/// `notes projects --<flag> <name> --profile <profile> --set <value>`, the shape of every project
+/// page write; its caller has checked each word.
+fn set_argv(flag: &str, profile: &str, name: &str, value: &str) -> Vec<String> {
+    let flag = format!("--{flag}");
+    [
         "notes",
         "projects",
-        &format!("--{field}"),
+        &flag,
         name,
         "--profile",
         profile,
@@ -363,7 +359,7 @@ pub(crate) fn switch_argv(
         value,
     ]
     .map(String::from)
-    .to_vec())
+    .to_vec()
 }
 
 pub fn stats(runner: &dyn Runner) -> Result<Vec<Stats>, String> {

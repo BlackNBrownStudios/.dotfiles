@@ -142,6 +142,24 @@ pub struct Param {
     pub required: bool,
 }
 
+/// A param the caller may leave out.
+pub(crate) const fn opt(name: &'static str, kind: Kind) -> Param {
+    Param {
+        name,
+        kind,
+        required: false,
+    }
+}
+
+/// A param the caller must give.
+pub(crate) const fn req(name: &'static str, kind: Kind) -> Param {
+    Param {
+        name,
+        kind,
+        required: true,
+    }
+}
+
 /// What a row's build reads: the runner, its sessions read, a runner's conf KIND, the clock, the
 /// holds, the fleet state's sessions and a session's cwd (a test, or the hub's fake, swaps each).
 pub struct Ctx<'a> {

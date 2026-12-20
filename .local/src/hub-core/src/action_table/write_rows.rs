@@ -21,22 +21,6 @@ pub(super) fn rows() -> [Def; 6] {
     ]
 }
 
-const fn opt(name: &'static str, kind: Kind) -> Param {
-    Param {
-        name,
-        kind,
-        required: false,
-    }
-}
-
-const fn req(name: &'static str, kind: Kind) -> Param {
-    Param {
-        name,
-        kind,
-        required: true,
-    }
-}
-
 const ADD: &[Param] = &[
     req("project", Kind::Word),
     opt("mode", Kind::Word),
