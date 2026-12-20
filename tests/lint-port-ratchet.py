@@ -298,9 +298,9 @@ def main():
     out = []
     for key in sorted(k for k, n in up.items() if n > 0):
         kind, path = key
-        n = have.get(key, 0)
-        if storeop_tool(key) in lifted:
-            print(f"port-ratchet: {kind} {path}: {n - up[key]} at {a.base} -> {n} here, allowed: {storeop_tool(key)} cuts {then[storeop_tool(key)] - now[storeop_tool(key)]} lines of bash for {rise[storeop_tool(key)]} store-op call(s)")
+        n, t = have.get(key, 0), storeop_tool(key)
+        if t in lifted:
+            print(f"port-ratchet: {kind} {path}: {n - up[key]} at {a.base} -> {n} here, allowed: {t} cuts {then[t] - now[t]} lines of bash for {rise[t]} store-op call(s)")
             continue
         out.append(f"{kind} {path}: {n - up[key]} at {a.base} -> {n} here. The port adds no {kind}; port the callee instead")
     if a.title is not None:
