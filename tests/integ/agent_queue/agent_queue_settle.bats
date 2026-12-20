@@ -1079,7 +1079,7 @@ already"
 }
 
 # ar-8459: 14 of 43 approvals in 7 days asked whether to drop a duplicate or an item another PR already did.
-@test "drop --done-by a merged PR or --dup-of a live twin closes the human's item with no ask; with no evidence it refuses" {
+@test "drop --done-by a merged PR or --dup-of a live twin closes the human's item with no ask; with no evidence and no why it refuses" {
   export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
   gh_script "cat \"$SANDBOX/pr-\$3\""
   echo OPEN > "$SANDBOX/pr-7"; echo MERGED > "$SANDBOX/pr-8"
@@ -1099,7 +1099,7 @@ already"
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --dup-of twin --done-by Org/game#8 --why x
   assert_failure; assert_output --partial "not both"
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine
-  assert_failure; assert_output --partial "usage: agent-queue drop"
+  assert_failure; assert_output --partial "needs --why"
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --dup-of twin
   assert_failure; assert_output --partial "drop needs --why"
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --done-by 8 --why x
