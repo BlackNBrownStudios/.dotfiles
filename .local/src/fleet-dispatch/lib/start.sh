@@ -2,7 +2,7 @@
 # fleet-dispatch lib/start.sh: The one start path (start) with its pre-checks, record and item brief, plus job items that run with no model session.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# validate_self_why <item json> <resume sid> <session> -> rc 1 and why, when a validate item (fleet-dispatch validate, src/land/validate.rs)
+# validate_self_why <item json> <resume sid> <session> -> rc 1 and why, when a validate item (fleet-dispatch validate, src/dispatch/validate.rs)
 # would run as its author: no author item (`after:`) or itself, or a resume of a conversation, or into
 # a tmux session, that worked the author item. A fresh start is a new conversation. agent-land checks
 # the same on the verdict (validate_gate: no shared session).

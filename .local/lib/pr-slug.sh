@@ -1,12 +1,12 @@
 # shellcheck shell=bash
 # pr-slug.sh: the agent-queue slugs built from a longer name, each kept inside slugify's 40-character cut so
-# the name a filer records is the item agent-queue files. A PR's owner item (pr_item_slug) is fleet src/land/adopt.rs's.
+# the name a filer records is the item agent-queue files. A PR's owner item (pr_item_slug) is fleet src/dispatch/adopt.rs's.
 # validate_item_slug <item> [<head>] prints validate-<item>-<head:0:8>, the second agent's review of <item>'s PR at
 # <head>: fleet-dispatch validate files it, agent-land records it as the item's validate: and tells its session by
 # it. Given no head, it prints the prefix every head's name shares, ending in "-". Past 40, the item part is cut and
 # a hash of the whole item keeps two items apart; the head stays whole at the end, where agent-land reads it back
 # (vslug##*-). Why: an uncapped name pointed validate: at no item, so a long item's verdict could not post (ar-6952).
-# The native verb names it by fleet src/land/validate.rs validate_slug, a port kept until agent-land's gates are
+# The native verb names it by fleet src/dispatch/validate.rs validate_slug, a port kept until agent-land's gates are
 # native: tests/unit/pr_slug.bats and that file's tests pin the same names.
 validate_item_slug() {
   local pre="validate-$1" head=${2:-}

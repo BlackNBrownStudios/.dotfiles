@@ -152,10 +152,10 @@ pr_fj_unread() { printf '%s' "which forge it is on could not be read here (pr_fj
 
 # The brief wording for a Forgejo PR, <fj> host/owner/repo and <N> its number; the token always reaches curl on
 # its stdin, never its argv, where ps shows it.
-# fj_pr_read <fj> <N> -> the command that prints its title, body, state, head and base (fleet src/land/validate.rs).
+# fj_pr_read <fj> <N> -> the command that prints its title, body, state, head and base (fleet src/dispatch/validate.rs).
 fj_pr_read() { dispatch_store fj-pr-read -- "$1" "$2"; }
 # plan_land_args <item json> -> ` --plan <file> --phase '<line>'` for an item holding one open phase of a plan (agent-land
-# ticks that box when it lands), else nothing: land_brief and reap's landing name it (fleet src/land/validate.rs).
+# ticks that box when it lands), else nothing: land_brief and reap's landing name it (fleet src/dispatch/validate.rs).
 plan_land_args() { dispatch_store plan-land-args <<<"${1:-null}"; }
 # fj_pr_checkout <fj> <N> -> how to check out its head branch to push to.
 fj_pr_checkout() {

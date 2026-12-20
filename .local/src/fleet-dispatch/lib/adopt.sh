@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-dispatch lib/adopt.sh: Owns parked and stranded PRs: CI reruns, regate waits, PR waits and the probe that runs adopt-prs (adopt_due); adopt-prs and validate are native (fleet src/land/adopt.rs, validate.rs).
+# fleet-dispatch lib/adopt.sh: Owns parked and stranded PRs: CI reruns, regate waits, PR waits and the probe that runs adopt-prs (adopt_due); adopt-prs and validate are native (fleet src/dispatch/adopt.rs, validate.rs).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # infra_rerun <slug> <item json> <head> <red runs> -- own_parked_pr's one rerun of a head whose red the
@@ -257,7 +257,7 @@ base_red_only() {
 }
 
 # stamp_workflow_scope <item json> <pr> <array name> -- appends tags=<the item's tags and needs:workflow-scope> to that array,
-# when its GitHub PR changes .github/workflows and the tag is not there yet: the workflow-scope store op (fleet src/land/scope.rs).
+# when its GitHub PR changes .github/workflows and the tag is not there yet: the workflow-scope store op (fleet src/dispatch/scope.rs).
 stamp_workflow_scope() {
   local -n into=$3
   local t

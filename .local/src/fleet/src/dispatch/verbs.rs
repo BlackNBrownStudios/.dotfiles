@@ -5,6 +5,6 @@
 use crate::front::Verb;
 
 pub const VERBS: &[(&str, Verb)] = &[
-    ("adopt-prs", crate::land::adopt::verb),
-    ("validate", crate::land::validate::verb),
+    ("adopt-prs", crate::dispatch::adopt::verb),
+    ("validate", crate::dispatch::validate::verb),
 ];

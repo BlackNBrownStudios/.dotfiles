@@ -17,7 +17,7 @@ head=0123456789abcdef
   assert_equal "${#output}" 40
   run validate_item_slug abcdefghijklmnopqrstuvw "$head"
   assert_equal "${#output}" 40
-  # The exact name, which fleet src/land/validate.rs's tests pin too: the native verb's port cannot drift from this.
+  # The exact name, which fleet src/dispatch/validate.rs's tests pin too: the native verb's port cannot drift from this.
   assert_output validate-abcdefghijklmno-630e3a-01234567
 }
 
