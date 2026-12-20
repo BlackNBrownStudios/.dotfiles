@@ -1,6 +1,6 @@
 //! `agent-queue human-work <ask id> [--answer <answer>]`: each active item the human asked for that the
 //! ask, once answered, could take off the queue past cancel_guard, one slug a line. Two things take
-//! one: the ask's resume command (an `agent-queue cancel`, a `move --status cancelled`, a `return
+//! one: the ask's resume command (an `agent-queue drop`, a `move --status cancelled`, a `return
 //! --drop`, or a `return` of an item with no board row and none filed for it, with the chain a return takes), and the ask
 //! naming the item while it offers a cancel or drop option, the answer cancel_guard reads. With
 //! `--answer`, the naming counts unless that answer drops nothing (`answer_spares`): keep, park or
@@ -106,7 +106,7 @@ fn word_lines(line: &str) -> Vec<String> {
         .collect()
 }
 
-/// A resume command line's agent-queue cancel, return and move commands. Its words are read as a
+/// A resume command line's agent-queue drop, return and move commands. Its words are read as a
 /// shell reads them (quotes, never an expansion), else split on blanks when its quotes do not pair
 /// (a prompt's "don't"); `&&`, `||` and `;` end one command, spaced or not, and `|` does when
 /// spaced. A quoted word that runs agent-queue (`bash -c '...'`) is read once more, so the command
@@ -138,7 +138,7 @@ fn takes_of(line: &str, inner: bool) -> Vec<Take> {
             continue;
         }
         let verb = word(i + 1);
-        if !matches!(verb, "cancel" | "return" | "move") {
+        if !matches!(verb, "drop" | "return" | "move") {
             continue;
         }
         let (mut slug, mut flag) = ("", "");
@@ -203,7 +203,7 @@ fn asked_by_human(g: &Path) -> bool {
     hold::human_work(&store::field(g, "from"), &store::field(g, "tags"))
 }
 
-/// The items the resume line's commands would take off the queue: the one a cancel or a move to
+/// The items the resume line's commands would take off the queue: the one a drop or a move to
 /// cancelled names, a return --drop's chain, a return's chain of items with no board row.
 fn resume_slugs(s: &super::add::Setting, line: &str) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
@@ -218,7 +218,7 @@ fn resume_slugs(s: &super::add::Setting, line: &str) -> BTreeSet<String> {
             }
         };
         let taken: Vec<(String, String)> = match (t.verb.as_str(), t.flag.as_str()) {
-            ("cancel", _) | ("move", "cancelled") => vec![(t.slug.clone(), g)],
+            ("drop", _) | ("move", "cancelled") => vec![(t.slug.clone(), g)],
             ("return", "drop") => setops::chain_of(&s.dir.join("queued"), &t.slug, &g),
             ("return", _) => setops::chain_of(&s.dir.join("queued"), &t.slug, &g)
                 .into_iter()
@@ -340,10 +340,7 @@ mod tests {
     #[test]
     fn a_resume_line_is_its_agent_queue_commands() {
         let t = resume_takes;
-        assert_eq!(
-            t("agent-queue cancel fix-ci"),
-            [take("cancel", "fix-ci", "")]
-        );
+        assert_eq!(t("agent-queue drop fix-ci"), [take("drop", "fix-ci", "")]);
         assert_eq!(
             t("~/.local/bin/agent-queue return --drop fix-ci --why 'x y'"),
             [take("return", "fix-ci", "drop")]
@@ -361,7 +358,7 @@ mod tests {
             [take("move", "fix-ci", "")]
         );
         assert_eq!(t("agent-queue show fix-ci"), Vec::<Take>::new());
-        assert_eq!(t("agent-queue cancel"), Vec::<Take>::new());
+        assert_eq!(t("agent-queue drop"), Vec::<Take>::new());
         assert_eq!(t(""), Vec::<Take>::new());
     }
 
@@ -369,8 +366,8 @@ mod tests {
     fn a_command_ends_at_its_separator_spaced_or_not() {
         let t = resume_takes;
         assert_eq!(
-            t("agent-queue cancel a;agent-queue return --drop b"),
-            [take("cancel", "a", ""), take("return", "b", "drop")]
+            t("agent-queue drop a;agent-queue return --drop b"),
+            [take("drop", "a", ""), take("return", "b", "drop")]
         );
         assert_eq!(
             t("agent-queue return a && echo --drop"),
@@ -380,23 +377,23 @@ mod tests {
             t("agent-queue return a | grep --drop"),
             [take("return", "a", "")]
         );
-        assert_eq!(t("agent-queue return a || agent-queue cancel b").len(), 2);
+        assert_eq!(t("agent-queue return a || agent-queue drop b").len(), 2);
     }
 
     #[test]
     fn a_quoted_command_is_read_once_more() {
         assert_eq!(
-            resume_takes("bash -c 'agent-queue cancel fix-ci'"),
-            [take("cancel", "fix-ci", "")]
+            resume_takes("bash -c 'agent-queue drop fix-ci'"),
+            [take("drop", "fix-ci", "")]
         );
         // A prompt's apostrophe leaves the quotes unpaired: split on blanks, the command still reads.
         assert_eq!(
-            resume_takes("don't agent-queue cancel fix-ci"),
-            [take("cancel", "fix-ci", "")]
+            resume_takes("don't agent-queue drop fix-ci"),
+            [take("drop", "fix-ci", "")]
         );
         // Only once: the word inside the inner one is not read again.
         assert_eq!(
-            resume_takes("bash -c \"bash -c 'agent-queue cancel x'\""),
+            resume_takes("bash -c \"bash -c 'agent-queue drop x'\""),
             Vec::<Take>::new()
         );
     }
@@ -443,13 +440,13 @@ mod tests {
     #[test]
     fn the_resume_line_is_the_first_resume_field() {
         assert_eq!(
-            resume_line("a: b\nresume:   agent-queue cancel x\nresume: y\n"),
-            "agent-queue cancel x"
+            resume_line("a: b\nresume:   agent-queue drop x\nresume: y\n"),
+            "agent-queue drop x"
         );
         assert_eq!(resume_line("a: b\n"), "");
         assert_eq!(
-            resume_line("resume:agent-queue cancel x"),
-            "agent-queue cancel x"
+            resume_line("resume:agent-queue drop x"),
+            "agent-queue drop x"
         );
     }
 }

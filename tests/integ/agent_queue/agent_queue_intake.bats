@@ -213,7 +213,7 @@ STUB
   [ ! -e "$HOME/.claude/plans/sess-2.md.queued" ]
   refute_output --partial 'now points at'
   # A dispatched session's add and the human's write it alike: cancel sess-1's chain so sess-3 may queue the plan.
-  for s in proj-plan-p2 proj-plan-p3; do "$AQ" cancel "$s" >/dev/null; done
+  for s in proj-plan-p2 proj-plan-p3; do "$AQ" drop "$s" >/dev/null; done
   printf '# mine\n\n## Phases\n- [ ] do it all\n' > "$HOME/.claude/plans/sess-3.md"
   AGENT_CALLER_FAKE='{"kind":"dispatch","claude":true}' AGENT_QUEUE_ITEM=sess-3 run "$AQ" add --plan "$SANDBOX/proj-plan.md" --project level --priority low
   assert_success

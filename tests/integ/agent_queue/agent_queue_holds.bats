@@ -128,9 +128,9 @@ load 'common'
   legacy second "after: first" --project game "b"
   "$AQ" move first done --status cancelled
   run bash -c "'$AQ' show second --json | jq -r .hold"
-  assert_output "after first closed cancelled, dead: it never releases (queue first again, or set after= without it); who closed it and why: agent-queue show first; a cancel by hand takes --why and --ask <an ask naming it, answered cancel or drop>"
+  assert_output "after first closed cancelled, dead: it never releases (queue first again, or set after= without it); who closed it and why: agent-queue show first; a drop by hand takes --why and --ask <an ask naming it, answered cancel or drop>"
   run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"second\") | .hold'"
-  assert_output "after first closed cancelled, dead: it never releases (queue first again, or set after= without it); who closed it and why: agent-queue show first; a cancel by hand takes --why and --ask <an ask naming it, answered cancel or drop>"
+  assert_output "after first closed cancelled, dead: it never releases (queue first again, or set after= without it); who closed it and why: agent-queue show first; a drop by hand takes --why and --ask <an ask naming it, answered cancel or drop>"
 }
 
 # ar-39: after: is a list of slugs.
@@ -180,7 +180,7 @@ load 'common'
   [ "$(field "$(item queued v)" after)" = a ]
   # One written by hand reads dead, so no pass picks it.
   sed -i 's/^after: .*/after: /' "$(item queued v)"
-  assert_equal "$("$AQ" show v --json | jq -r '.hold')" 'a validate item whose after: names no author item, so it validates nothing: dead (cancel it: agent-queue cancel v --why "<its author closed, or its PR landed>")'
+  assert_equal "$("$AQ" show v --json | jq -r '.hold')" 'a validate item whose after: names no author item, so it validates nothing: dead (drop it: agent-queue drop v --why "<its author closed, or its PR landed>")'
   # A tags= in the same call counts, and an add with no --after is refused the same way.
   "$AQ" add --project game --slug q --after a "q" >/dev/null
   run "$AQ" set q tags=validate after=
@@ -362,8 +362,8 @@ load 'common'
   assert_failure
 }
 
-# cancel's guard (cancelverbs.rs guard) holds exactly the active items from the human or a #requested row.
-@test "cancel's guard holds the items the human asked for, and no other" {
+# drop's guard (cancelverbs.rs guard) holds exactly the active items from the human or a #requested row.
+@test "drop's guard holds the items the human asked for, and no other" {
   "$AQ" add --project game --slug typed --from human "chore(x): the human typed it" >/dev/null
   "$AQ" add --project game --from board:game:g2-9 --slug asked --tags "ui requested" "chore(x): a #requested row" >/dev/null
   "$AQ" add --project game --from shepherd --slug agents "chore(x): an agent's own" >/dev/null
@@ -374,10 +374,10 @@ load 'common'
   "$AQ" move closed done --status ok >/dev/null
   local s
   for s in typed asked nofrom; do
-    run env CLAUDE_CODE_SESSION_ID=sid-1 "$AQ" cancel "$s" --why "a test"
+    run env CLAUDE_CODE_SESSION_ID=sid-1 "$AQ" drop "$s" --why "a test"
     assert_failure; assert_output --partial "$s is work the human asked for"
   done
-  run env CLAUDE_CODE_SESSION_ID=sid-1 "$AQ" cancel agents --why "a test"
+  run env CLAUDE_CODE_SESSION_ID=sid-1 "$AQ" drop agents --why "a test"
   assert_success
 }
 
@@ -390,7 +390,7 @@ load 'common'
   legacy two "tags: ask:h1=a ask:h2=b" --project game "two"
   "$AQ" add --project game --slug free "no ask"
   legacy gone "tags: ask:h2=a" --project game "gone"
-  "$AQ" cancel gone >/dev/null
+  "$AQ" drop gone >/dev/null
   run "$AQ" ask-holds
   assert_success
   assert_equal "$(sort <<<"$output")" "$(printf 'one\th1\ta+b\ntwo\th1\ta\ntwo\th2\tb')"
@@ -1112,7 +1112,7 @@ nrun() {
   legacy validate "tags: at:2026-11-08T00:00 nightly:game" --project game "a"
   [ "$(AGENT_QUEUE_NOW=2026-11-09T08:20 "$AQ" next --json | jq -r .slug)" = validate ]
   # NEGATIVE CONTROL: with no at: date the same hold reads the newest full run, which is going.
-  "$AQ" cancel validate
+  "$AQ" drop validate
   legacy today "tags: nightly:game" --project game "b"
   AGENT_QUEUE_NOW=2026-11-09T08:20 run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"today\") | .hold'"
   assert_output "nightly:game (test.yml running)"

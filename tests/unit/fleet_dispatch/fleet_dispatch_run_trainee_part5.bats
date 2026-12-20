@@ -67,7 +67,7 @@ load 'fleet_dispatch_run_trainee'
   refute_output --partial 'started queue item l-2 on the trainee floor'
   [ -z "$(agent-queue list --json | jq -r 'select(.slug | startswith("trainee-batch-")) | .slug')" ] || fail "a batch was filed while l-1 ran"
   # A plain queued item with a PR owner but no trainee is no trainee review: the floor leaves it alone.
-  agent-queue cancel l-1 >/dev/null; agent-queue cancel l-2 >/dev/null
+  agent-queue drop l-1 >/dev/null; agent-queue drop l-2 >/dev/null
   agent-queue add --project game --slug p-1 --tags tier1 "Fix the p-1 label" >/dev/null
   agent-queue set p-1 "pr=o/game#9" pr_owner=land mode=oneshot >/dev/null
   TRAINEE_LANE=$lane run "$REPO_ROOT/.local/bin/fleet-dispatch" run

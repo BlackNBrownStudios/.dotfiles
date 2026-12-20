@@ -1,10 +1,13 @@
-//! agent-queue `cancel`, `drop` and `drop-evidence`, native. A cancel's close and the cause an item is already
-//! dead of are called in process here and by a return (returnchain.rs), as are the guards and stamps of P161
-//! (close.rs: cancel_refusal, cancel_why, close-stamp, the row refusal), and settle-after (settleafter.rs) reads
-//! the dead root of an item's hold here. Each refusal says what the bash verb said (`agent-queue: <why>` on
-//! stderr, exit 1); a lock that stays busy exits 75. A verb takes the exclusive queue lock for its writes
-//! (drop-evidence the shared one, for its item reads only). drop's --done-by check and `agent-ask said` run
-//! before the lock; the open-PR guard reads the forge under it, as the bash verb did.
+//! agent-queue `drop` and `drop-evidence`, native. drop closes an item undelivered: on its evidence
+//! (--dup-of a live twin, --done-by a merged PR), which is the proof, or on its --why alone, behind the guards a
+//! session or script must pass for the human's work (--ask, --quote). A drop's close and the cause an item is
+//! already dead of are called in process here and by a return (returnchain.rs), as are the guards and stamps of
+//! P161 (close.rs: cancel_refusal, cancel_why, close-stamp, the row refusal), and settle-after (settleafter.rs)
+//! reads the dead root of an item's hold here. The stored status stays `cancelled`, with cancelled_by:,
+//! cancel_why: and cancel_as:, which reap and `dropped` read. Each refusal says `agent-queue: <why>` on stderr,
+//! exit 1; a lock that stays busy exits 75. A verb takes the exclusive queue lock for its writes (drop-evidence
+//! the shared one, for its item reads only). drop's --done-by check and `agent-ask said` run before the lock;
+//! the open-PR guard reads the forge under it. `cancel` folded into drop in P9 (ar-10821).
 
 use super::add::Setting;
 use super::addops::die;
@@ -28,8 +31,7 @@ use std::process::{Command, Stdio};
 
 /// How far back `agent-ask said` looks for the human's words a --quote cites: agent-hold's HUMAN_QUOTE_SECS.
 const QUOTE_SECS: i64 = 3600; // mechanism: the guard's window matches agent-hold's, the same hour, no operator choice.
-const CANCEL_USAGE: &str = "usage: agent-queue cancel <slug> [--why <text>] [--as done|duplicate|moot] [--ask <id> | --quote <words>]";
-const DROP_USAGE: &str = "usage: agent-queue drop <slug> (--dup-of <live item slug> | --done-by <owner/repo#N>) --why <what is the same, or what the PR did>";
+const DROP_USAGE: &str = "usage: agent-queue drop <slug> [--why <text>] [--as done|duplicate|moot] [--ask <id> | --quote <words>], or drop <slug> (--dup-of <live item slug> | --done-by <owner/repo#N>) --why <what is the same, or what the PR did>";
 /// A word of an ask's text that may be another item's slug: a dash or digit in it.
 const SLUG_WORD: &str = "[A-Za-z0-9][A-Za-z0-9_.+-]*[-0-9][A-Za-z0-9_.+-]*";
 const PR_REF: &str = "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+";
@@ -43,25 +45,29 @@ pub(super) fn value<'a>(args: &'a [String], i: usize, need: &str) -> Result<&'a 
     }
 }
 
-/// cancel <slug> [--why <text>] [--as done|duplicate|moot] [--ask <id> | --quote <words>]: close an active item
-/// as cancelled. A session or script cancels work the human asked for only with an answered ask or the human's
-/// quoted words (guard); an item whose file is gone is closed in the chain record alone (record_only).
-pub fn cancel(args: &[String]) -> i32 {
-    transition(args, |s| cancel_in(s, args).err().unwrap_or(0))
-}
-
-/// cancel's flags: --why, --ask, --quote (one line) and --as, refused when unknown or when both --ask and
-/// --quote are given.
+/// drop's flags: --why, --as, --ask and --quote (one line) for a drop on the caller's word, or --dup-of or
+/// --done-by for one on evidence.
 #[derive(Default)]
-struct CancelArgs {
+struct DropArgs {
     why: String,
     ask: String,
     quote: String,
     as_: String,
+    twin: String,
+    pr: String,
 }
 
-fn cancel_args(args: &[String]) -> Result<CancelArgs, i32> {
-    let mut a = CancelArgs::default();
+impl DropArgs {
+    fn evidence(&self) -> bool {
+        !self.twin.is_empty() || !self.pr.is_empty()
+    }
+}
+
+/// drop's flags, each refused when unknown, and the pairs that cannot go together: --ask with --quote,
+/// --dup-of with --done-by, and evidence with --as, --ask or --quote (the evidence is the proof and sets the
+/// as). A drop on evidence needs a one-line --why.
+fn drop_args(args: &[String]) -> Result<DropArgs, i32> {
+    let mut a = DropArgs::default();
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -77,95 +83,92 @@ fn cancel_args(args: &[String]) -> Result<CancelArgs, i32> {
                 }
             }
             "--quote" => a.quote = oneline(value(args, i, "--quote needs words the human typed")?),
-            _ => return Err(die(CANCEL_USAGE)),
-        }
-        i += 2;
-    }
-    if !a.ask.is_empty() && !a.quote.is_empty() {
-        return Err(die("cancel takes --ask or --quote, not both"));
-    }
-    Ok(a)
-}
-
-fn cancel_in(s: &Setting, args: &[String]) -> Result<(), i32> {
-    let slug = args
-        .first()
-        .filter(|a| !a.is_empty())
-        .ok_or_else(|| die(CANCEL_USAGE))?;
-    let CancelArgs {
-        why,
-        ask,
-        quote,
-        as_,
-    } = cancel_args(args)?;
-    let by = who();
-    if let Some(e) = cancel_refusal(&why, &as_, &by) {
-        return Err(die(e));
-    }
-    let w = world(s)?;
-    // Before the lock: said scans the session transcript, which must not hold every other writer.
-    if !quote.is_empty() {
-        quote_check(&w, slug, &quote)?;
-    }
-    let _lock = exclusive(s)?;
-    let Some(f) = find(s, slug, false)? else {
-        if !as_.is_empty() {
-            eprintln!("agent-queue: {slug} has no item file, so --as {as_} is recorded nowhere and reap drops no row: notes ptask <project> drop <row id> --why \"{why}\"");
-        }
-        return record_only(slug, &why, &by);
-    };
-    guard(&w, &f, &ask, &quote)?;
-    let fs = f.to_string_lossy();
-    if let Some(e) = row_refusal(&fs, &as_, &format!("{ask}{quote}"), &by) {
-        return Err(die(e));
-    }
-    let why = cancel_why(&why, &ask, &quote);
-    close_as(s, &w, &f, why.trim_end_matches('\n'), &by, &as_)
-}
-
-/// drop <slug> (--dup-of <twin> | --done-by <PR>) --why <text>: close an item whose evidence says it needs no
-/// run: <twin> is another live item (queued, running or in review) of the same project, or <PR> (owner/repo#N or
-/// a GitHub pull URL) is merged. The check is the proof, so work the human asked for closes with no ask and no
-/// --quote, which the cancel guard asks of any other cancel: 14 of 43 approvals in 7 days asked only whether to
-/// drop such an item (ar-8459). --why is required and names what is the same or what the PR did: the evidence
-/// proves the twin is live or the PR merged, never that it is this work, so the claim is the caller's and stays
-/// on the item as cancel_why:. It closes as cancelled with cancel_as: duplicate or done, so fleet-dispatch reap
-/// drops the board row with it (cancel_drop). agent-ask post refuses an approval for an item drop-evidence finds
-/// evidence for.
-pub fn drop(args: &[String]) -> i32 {
-    transition(args, |s| drop_in(s, args).err().unwrap_or(0))
-}
-
-/// drop's flags as (twin, PR, why): exactly one of --dup-of and --done-by, and a one-line --why.
-fn drop_args(args: &[String]) -> Result<(String, String, String), i32> {
-    let (mut why, mut twin, mut pr) = (String::new(), String::new(), String::new());
-    let mut i = 1;
-    while i < args.len() {
-        match args[i].as_str() {
             "--dup-of" => {
-                twin = value(args, i, "--dup-of needs the live item it duplicates")?.to_string()
+                a.twin = value(args, i, "--dup-of needs the live item it duplicates")?.to_string()
             }
             "--done-by" => {
-                pr = drop_pr(value(args, i, "--done-by needs the merged PR")?).map_err(die)?
+                a.pr = drop_pr(value(args, i, "--done-by needs the merged PR")?).map_err(die)?
             }
-            "--why" => why = value(args, i, "--why needs a reason")?.to_string(),
             _ => return Err(die(DROP_USAGE)),
         }
         i += 2;
     }
-    if twin.is_empty() && pr.is_empty() {
-        return Err(die(DROP_USAGE));
+    if !a.ask.is_empty() && !a.quote.is_empty() {
+        return Err(die("drop takes --ask or --quote, not both"));
     }
-    if !twin.is_empty() && !pr.is_empty() {
+    if !a.twin.is_empty() && !a.pr.is_empty() {
         return Err(die("drop takes --dup-of or --done-by, not both"));
     }
-    if why.is_empty() {
+    if !a.evidence() {
+        return Ok(a);
+    }
+    if !a.as_.is_empty() || !a.ask.is_empty() || !a.quote.is_empty() {
+        return Err(die("--dup-of and --done-by are their own proof and set the --as: not with --as, --ask or --quote"));
+    }
+    if a.why.is_empty() {
         return Err(die("drop needs --why: the evidence shows the twin is live or the PR merged, so say what is the same work or what the PR did"));
     }
-    if why.contains('\n') {
+    if a.why.contains('\n') {
         return Err(die("--why is one line"));
     }
-    Ok((twin, pr, why))
+    Ok(a)
+}
+
+/// drop <slug> [--why <text>] [--as done|duplicate|moot] [--ask <id> | --quote <words>]: close an active item
+/// undelivered on the caller's word. A session or script drops work the human asked for only with an answered
+/// ask or the human's quoted words (guard); an item whose file is gone is closed in the chain record alone
+/// (record_only).
+///
+/// drop <slug> (--dup-of <twin> | --done-by <PR>) --why <text>: close an item whose evidence says it needs no
+/// run: <twin> is another live item (queued, running or in review) of the same project, or <PR> (owner/repo#N or
+/// a GitHub pull URL) is merged. The check is the proof, so work the human asked for closes with no ask and no
+/// --quote: 14 of 43 approvals in 7 days asked only whether to drop such an item (ar-8459). --why names what is
+/// the same or what the PR did: the evidence proves the twin is live or the PR merged, never that it is this
+/// work, so the claim is the caller's and stays on the item as cancel_why:. It closes with cancel_as: duplicate
+/// or done, so fleet-dispatch reap drops the board row with it (cancel_drop). agent-ask post refuses an approval
+/// for an item drop-evidence finds evidence for.
+pub fn drop(args: &[String]) -> i32 {
+    transition(args, |s| drop_in(s, args).err().unwrap_or(0))
+}
+
+fn drop_in(s: &Setting, args: &[String]) -> Result<(), i32> {
+    let slug = args
+        .first()
+        .filter(|a| !a.is_empty() && !a.starts_with("--"))
+        .ok_or_else(|| die(DROP_USAGE))?;
+    let a = drop_args(args)?;
+    if a.evidence() {
+        evidence_in(s, slug, &a)
+    } else {
+        word_in(s, slug, &a)
+    }
+}
+
+/// A drop on the caller's word: its guards, then the close.
+fn word_in(s: &Setting, slug: &str, a: &DropArgs) -> Result<(), i32> {
+    let by = who();
+    if let Some(e) = cancel_refusal(&a.why, &a.as_, &by) {
+        return Err(die(e));
+    }
+    let w = world(s)?;
+    // Before the lock: said scans the session transcript, which must not hold every other writer.
+    if !a.quote.is_empty() {
+        quote_check(&w, slug, &a.quote)?;
+    }
+    let _lock = exclusive(s)?;
+    let Some(f) = find(s, slug, false)? else {
+        if !a.as_.is_empty() {
+            eprintln!("agent-queue: {slug} has no item file, so --as {} is recorded nowhere and reap drops no row: notes ptask <project> drop <row id> --why \"{}\"", a.as_, a.why);
+        }
+        return record_only(slug, &a.why, &by);
+    };
+    guard(&w, &f, &a.ask, &a.quote)?;
+    let fs = f.to_string_lossy();
+    if let Some(e) = row_refusal(&fs, &a.as_, &format!("{}{}", a.ask, a.quote), &by) {
+        return Err(die(e));
+    }
+    let why = cancel_why(&a.why, &a.ask, &a.quote);
+    close_as(s, &w, &f, why.trim_end_matches('\n'), &by, &a.as_)
 }
 
 /// A drop's cancel_as: and cancel_why:, refused before the lock when the twin is the item itself or the PR is
@@ -204,18 +207,14 @@ fn twin_check(s: &Setting, slug: &str, twin: &str, f: &Path) -> Result<(), i32> 
     Ok(())
 }
 
-fn drop_in(s: &Setting, args: &[String]) -> Result<(), i32> {
-    let slug = args
-        .first()
-        .filter(|a| !a.is_empty())
-        .ok_or_else(|| die(DROP_USAGE))?;
-    let (twin, pr, why) = drop_args(args)?;
+/// A drop on evidence: the evidence checked, then the close.
+fn evidence_in(s: &Setting, slug: &str, a: &DropArgs) -> Result<(), i32> {
     let w = world(s)?;
-    let (as_, note) = drop_note(&w, slug, &twin, &pr, &why)?;
+    let (as_, note) = drop_note(&w, slug, &a.twin, &a.pr, &a.why)?;
     let _lock = exclusive(s)?;
     let f = find(s, slug, false)?.ok_or_else(|| die(format!("nothing active with slug {slug}")))?;
-    if !twin.is_empty() {
-        twin_check(s, slug, &twin, &f)?;
+    if !a.twin.is_empty() {
+        twin_check(s, slug, &a.twin, &f)?;
     }
     // The evidence proves the item needs no run, never that its own open PR has an owner.
     pr_guard(&w, &f)?;
@@ -644,7 +643,7 @@ fn pr_guard(w: &World, f: &Path) -> Result<(), i32> {
         let (repo, n) = r.split_once('#').unwrap_or((r, ""));
         let st = if st.is_empty() { "unreadable" } else { &st };
         // gate: aq-cancel-guard
-        return Err(die(format!("{slug} lists PR {r}, {st} here, and no other live item owns it, so closing {slug} strands it: land it (agent-land {n} --item {slug}), close it (gh pr close {n} -R {repo}) and cancel again, hand it to the live item that takes it over (agent-queue set <that item> open_pr={r}, its PR body naming that item), or move {slug} to review until it merges (fleet-dispatch reap closes it then)")));
+        return Err(die(format!("{slug} lists PR {r}, {st} here, and no other live item owns it, so closing {slug} strands it: land it (agent-land {n} --item {slug}), close it (gh pr close {n} -R {repo}) and drop again, hand it to the live item that takes it over (agent-queue set <that item> open_pr={r}, its PR body naming that item), or move {slug} to review until it merges (fleet-dispatch reap closes it then)")));
     }
     Ok(())
 }
@@ -735,7 +734,7 @@ pub(super) fn guard(w: &World, f: &Path, ask: &str, quote: &str) -> Result<(), i
     if !quote.is_empty() {
         return quote_claim(&w.dir, &slug, quote);
     }
-    Err(die(format!("{slug} is work the human asked for: a session or script cancels it only with --ask <id>, an ask naming it that the human or the judge answered cancel or drop (agent-ask post --options 'drop|keep'), drop --dup-of <live twin> or --done-by <merged PR> --why <what is the same> when it is a duplicate or already done (no ask), cancel --quote '<the human's words>' that say cancel in this session, or the human cancels it from a terminal or the Queue tab")))
+    Err(die(format!("{slug} is work the human asked for: a session or script drops it only with --ask <id>, an ask naming it that the human or the judge answered cancel or drop (agent-ask post --options 'drop|keep'), --dup-of <live twin> or --done-by <merged PR> --why <what is the same> when it is a duplicate or already done (no ask), --quote '<the human's words>' that say cancel or drop in this session, or the human drops it from a terminal or the Queue tab")))
 }
 
 /// Refuse unless the quote is the human's words asking for a cancel: two words or more, a cancel word

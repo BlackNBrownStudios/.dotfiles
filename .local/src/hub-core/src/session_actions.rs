@@ -8,7 +8,7 @@
 //! | unpark    | `claude-acct unpark <tmux-session>`                                |
 //! | move      | `claude-acct move <tmux-session> --server S --to <account>`        |
 //! | stop      | tmux: type `/exit` as claude-acct park does, then `kill-window` as wind-down does |
-//! | cancel    | `agent-queue cancel <slug>`, only for a session a queue item started |
+//! | cancel    | `agent-queue drop <slug>`, only for a session a queue item started |
 //! | approve-plan | tmux: leave any pane mode, then press the plan dialog's "Yes, auto-accept edits" digit |
 //!
 //! `plan` refuses a target that is not a live or parked session right now and an account the
@@ -335,7 +335,7 @@ pub fn plan(
             if !is_word(slug) {
                 return Err(format!("{target} has a queue slug this will not pass on"));
             }
-            vec![step(&["agent-queue", "cancel", slug])]
+            vec![step(&["agent-queue", "drop", slug])]
         }
     })
 }
@@ -1025,7 +1025,7 @@ mod tests {
         );
         assert_eq!(
             run(Action::Cancel, &queued, None),
-            ["agent-queue cancel fix-the-thing"]
+            ["agent-queue drop fix-the-thing"]
         );
     }
 

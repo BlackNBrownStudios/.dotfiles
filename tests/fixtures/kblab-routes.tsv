@@ -30,15 +30,16 @@ agent-propose reject	kblab ask reject
 agent-queue add	kblab item add
 agent-queue add --plan	kblab item plan
 agent-queue bump	kblab item bump
-agent-queue cancel	kblab item cancel
-agent-queue cancel	kblab session cancel
 agent-queue comment	kblab item comment
+agent-queue drop	kblab item cancel
 agent-queue drop	kblab item drop
+agent-queue drop	kblab session cancel
 agent-queue link	kblab item link
 agent-queue list	kblab item list
 agent-queue move	kblab item requeue
 agent-queue place	kblab item place
 agent-queue reopen	kblab item reopen
+agent-queue restore	kblab item restore
 agent-queue return	kblab item return
 agent-queue set	kblab item set
 agent-queue show	kblab item show

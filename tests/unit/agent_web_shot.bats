@@ -359,7 +359,7 @@ def run(argv):
             return 1, "", "the queue lock is held"
         active[argv[2]]["state"] = argv[3]
         return 0, "", ""
-    if argv[:2] == ["agent-queue", "cancel"]:
+    if argv[:2] == ["agent-queue", "drop"]:
         active.pop(argv[2], None)
         return 0, "", ""
     return 0, "", ""
@@ -436,7 +436,7 @@ ALL_AUDITED='{"at":NOW,"action":"session.parked","target":"aw-walk/aw-walk-t:1",
   assert_line "$(printf 'ok bump\t/out/walk-bump.png')"
   assert_line "$(printf 'ok tag\t/out/walk-tag.png')"
   assert_line "$(printf 'ok return-why\t/out/walk-return-why.png')"
-  refute_line --partial "run: agent-queue cancel"
+  refute_line --partial "run: agent-queue drop"
   assert_line "run: notes ptask agent-runtime --owner agent drop ar-1 --why agent-web-shot --walk: its own test item"
   assert_line "code: 0"
   assert_line "left: "
@@ -471,7 +471,7 @@ ALL_AUDITED='{"at":NOW,"action":"session.parked","target":"aw-walk/aw-walk-t:1",
   WALK_PAGE='{"park":"signal"}' run walk
   assert_line "code: exit: 143"
   assert_line "host: undo"
-  assert_line "run: agent-queue cancel aw-walk-t --as moot --why agent-web-shot --walk: its own test item"
+  assert_line "run: agent-queue drop aw-walk-t --as moot --why agent-web-shot --walk: its own test item"
   assert_line "left: "
   assert_line "claude: gone"
 }
@@ -511,7 +511,7 @@ PY
   assert_line "$(printf 'fail return-no-why: Yes is enabled with no why typed\t/out/walk-return-no-why.png')"
   assert_line "$(printf 'ok bump\t/out/walk-bump.png')"
   assert_line --partial "fail tag: the page said done, but actions.jsonl has no board.tag* line for aw-walk-t or ar-1"
-  assert_line "run: agent-queue cancel aw-walk-t --as moot --why agent-web-shot --walk: its own test item"
+  assert_line "run: agent-queue drop aw-walk-t --as moot --why agent-web-shot --walk: its own test item"
   assert_line "code: 1"
   assert_line "left: "
 }
@@ -521,7 +521,7 @@ PY
   assert_line "$(printf 'fail bump: the browser failed it: the browser went away\t')"
   assert_line "$(printf 'ok tag\t/out/walk-tag.png')"
   assert_line "code: 1"
-  assert_line "run: agent-queue cancel aw-walk-t --as moot --why agent-web-shot --walk: its own test item"
+  assert_line "run: agent-queue drop aw-walk-t --as moot --why agent-web-shot --walk: its own test item"
   assert_line "run: notes ptask agent-runtime --owner agent drop ar-1 --why agent-web-shot --walk: its own test item"
   assert_line "left: "
 }
@@ -545,7 +545,7 @@ PY
 @test "agent-web-shot --walk from a session whose move to queued fails cancels the item and drives nothing" {
   TMUX=/tmp/tmux-1000/lab,123,0 WALK_TMUX_NAME=dotfiles-agent-7 WALK_CALLER=session WALK_ROW= WALK_MOVE_FAIL=1 run walk
   assert_line "code: exit: agent-web-shot: --walk: refused setup: agent-queue move aw-walk-t queued exited 1: the queue lock is held"
-  assert_line "run: agent-queue cancel aw-walk-t --as moot --why agent-web-shot --walk: its own test item"
+  assert_line "run: agent-queue drop aw-walk-t --as moot --why agent-web-shot --walk: its own test item"
   refute_line --partial "ok bump"
   assert_line "left: "
 }
@@ -564,13 +564,13 @@ PY
 @test "agent-web-shot --walk cancels an item whose add filed no row, from either caller, and drops nothing" {
   WALK_ROW= run walk
   assert_line --partial "code: exit: agent-web-shot: --walk: refused setup: item aw-walk-t has no story row"
-  assert_line "run: agent-queue cancel aw-walk-t --as moot --why agent-web-shot --walk: its own test item"
+  assert_line "run: agent-queue drop aw-walk-t --as moot --why agent-web-shot --walk: its own test item"
   refute_line --partial "run: notes"
   assert_line "left: "
   # a session's row the outbox kept is refused the same way, before any control runs
   TMUX=/tmp/tmux-1000/lab,123,0 WALK_TMUX_NAME=dotfiles-agent-7 WALK_CALLER=session WALK_ROW= run walk
   assert_line --partial "code: exit: agent-web-shot: --walk: refused setup: item aw-walk-t has no story row"
-  assert_line "run: agent-queue cancel aw-walk-t --as moot --why agent-web-shot --walk: its own test item"
+  assert_line "run: agent-queue drop aw-walk-t --as moot --why agent-web-shot --walk: its own test item"
   refute_line --partial "ok bump"
   refute_line --partial "run: notes"
 }
@@ -608,7 +608,7 @@ PY
   WALK_ADD_SIGNAL=1 run walk
   assert_line "code: exit: 143"
   refute_line "host: start"
-  assert_line "run: agent-queue cancel aw-walk-t --as moot --why agent-web-shot --walk: its own test item"
+  assert_line "run: agent-queue drop aw-walk-t --as moot --why agent-web-shot --walk: its own test item"
   assert_line "run: notes ptask agent-runtime --owner agent drop ar-1 --why agent-web-shot --walk: its own test item"
   assert_line "left: "
 }
@@ -616,7 +616,7 @@ PY
 @test "agent-web-shot --walk that cannot read the queue at cleanup still tries the cancel and says the item may be left" {
   WALK_AUDIT=$ALL_AUDITED WALK_LIST_FAIL=1 WALK_PAGE='{"return-why":{"fail":"Yes said nothing"}}' run walk
   assert_line --partial "could not read the queue (agent-queue list exited 1: store-sync lock held): cancelling aw-walk-t anyway"
-  assert_line "run: agent-queue cancel aw-walk-t --as moot --why agent-web-shot --walk: its own test item"
+  assert_line "run: agent-queue drop aw-walk-t --as moot --why agent-web-shot --walk: its own test item"
   assert_line "run: notes ptask agent-runtime --owner agent drop ar-1 --why agent-web-shot --walk: its own test item"
   assert_line --partial "aw-walk-t or its row is left: see above"
   assert_line "left: "

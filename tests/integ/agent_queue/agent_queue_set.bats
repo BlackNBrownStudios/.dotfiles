@@ -13,7 +13,7 @@ load 'common'
   [ -z "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-w.md)" end_reason)" ]
   "$AQ" add --project game --running --slug x "x" >/dev/null
   "$AQ" move x review --end limit >/dev/null
-  "$AQ" cancel x >/dev/null
+  "$AQ" drop x >/dev/null
   [ -z "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-x.md)" end_reason)" ]
 }
 

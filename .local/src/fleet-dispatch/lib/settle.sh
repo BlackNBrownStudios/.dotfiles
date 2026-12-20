@@ -513,9 +513,9 @@ settle_row() {
 }
 
 # cancel_drop <item json> <profile> <project> <key> [--owner agent] -- an item cancelled as the end of the work, not
-# of a run: on the human's words (cancel --ask, an answered ask, or --quote; agent-queue's cancel_why ends the
+# of a run: on the human's words (drop --ask, an answered ask, or --quote; agent-queue's cancel_why ends the
 # why with "(ask <id>)" or "(the human: '...')"), or by a session that found it done, a duplicate or moot (cancel
-# --as, cancel_as:; agent-queue refuses a session's plain cancel of a row item, close.rs row_refusal). Its row is dropped with the cancel_why, no failure recorded, so it is never judged again.
+# --as, cancel_as:; agent-queue refuses a session's plain drop of a row item, close.rs row_refusal). Its row is dropped with the cancel_why, no failure recorded, so it is never judged again.
 # A return (end_reason returned, which may carry an ask too) only handed the row back, so it and any other end
 # return 1, doing nothing. A drop notes refuses leaves the row started and is reported once by reap_stuck; the
 # next pass tries again. ar-7645: the Fable phase the human cancelled ("CANCLE IT NOW") was un-started here and

@@ -10,7 +10,7 @@ load 'common'
   row game agent gm-1 '- [/] tidy the loader <!-- id:gm-1 -->'
   printf '/one-shot tidy the loader\n' > "$SANDBOX/brief.md"
   agent-queue add --project game --slug gm-1 --from board:game:gm-1 'tidy the loader' >/dev/null
-  agent-queue cancel gm-1 --why 'superseded' >/dev/null 2>&1
+  agent-queue drop gm-1 --why 'superseded' >/dev/null 2>&1
   agent-queue add --project game --slug other --from board:game:gm-1 'tidy the loader again' >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game --agent --row gm-1 --brief "$SANDBOX/brief.md"
   assert_failure

@@ -92,7 +92,7 @@ STUB
 case "$1" in
   list) cat "$L.list" ;;
   show) cat "$L.show.$2" 2>/dev/null || exit 1 ;;
-  cancel|add) printf '%s\n' "$*" >> "$L" ;;
+  drop|add) printf '%s\n' "$*" >> "$L" ;;
 esac
 STUB
   chmod +x "$SANDBOX/bin/aq-stub"
@@ -102,7 +102,7 @@ STUB
   run "$SUBJECT" canary release "$slug" --why "held by its source: agy-claude: agy-3p: 4 points over its weekly pace"
   assert_success
   run cat "$QLOG"
-  assert_output "cancel $slug --why canary: back to its lane: held by its source: agy-claude: agy-3p: 4 points over its weekly pace"
+  assert_output "drop $slug --why canary: back to its lane: held by its source: agy-claude: agy-3p: 4 points over its weekly pace"
   # Released twice, past BENCH_CANARY_RETRIES=1: a release spends no retry, so the lane queues it again.
   rel='{"state":"done","status":"cancelled","cancel_why":"canary: back to its lane: held by its source"}'
   jq -nc --arg t "$title" --arg s "$slug" --argjson x "$rel" '{title: $t, slug: $s} + $x, {title: $t, slug: $s} + $x' > "$QLOG.list"
@@ -135,7 +135,7 @@ STUB
   cat >> "$SANDBOX/bin/aq-stub" <<'STUB'
 case "$1" in
   list) cat "$L.list" ;;
-  cancel) printf '%s\n' "$*" >> "$L" ;;
+  drop) printf '%s\n' "$*" >> "$L" ;;
   show) grep -qx "slug $2" "$L.slugs" 2>/dev/null ;;
   add) while [ $# -gt 0 ]; do [ "$1" = --slug ] && echo "slug $2" >> "$L.slugs"; shift; done ;;
 esac
@@ -152,8 +152,8 @@ STUB
   assert_success
   assert_output "fleet-bench: canary: retired 2 queued item(s) of an earlier week than $week"
   run cat "$QLOG"
-  assert_output "cancel c-old --why canary: superseded by the $week set
-cancel c-old-lane --why canary: superseded by the $week set"
+  assert_output "drop c-old --why canary: superseded by the $week set
+drop c-old-lane --why canary: superseded by the $week set"
   # Negative control: with only this week's set queued, nothing is cancelled and nothing said.
   rm "$QLOG"
   jq -nc --arg w "$week" '{slug: "c-now", from: "canary", title: "check(canary): greet \($w)"}' > "$QLOG.list"
@@ -169,7 +169,7 @@ cancel c-old-lane --why canary: superseded by the $week set"
   [ ! -e "$QLOG" ] || fail "retro cancelled: $(cat "$QLOG")"
   run "$SUBJECT_TRIAGE" canary queue --max 1
   assert_output --partial "canary: retired 1 queued item(s) of an earlier week than $week"
-  assert_equal "$(cat "$QLOG")" "cancel c-old --why canary: superseded by the $week set"
+  assert_equal "$(cat "$QLOG")" "drop c-old --why canary: superseded by the $week set"
   # An unreadable queue is said, never read as nothing to retire.
   BENCH_CANARY_QUEUE_CMD=false run "$SUBJECT_TRIAGE" canary retire
   assert_failure

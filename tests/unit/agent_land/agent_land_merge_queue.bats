@@ -602,7 +602,7 @@ STUB
   assert_line 'validate: land-crit-01234567 already exists, so no second re-land item was queued for o/r#42'
   # NEGATIVE CONTROL: when the author item is in review/ (not held on an ask), fleet-dispatch reap owns it once
   # the validate item closes, so no separate land-step item is queued.
-  agent-queue cancel land-crit-01234567 --why test >/dev/null
+  agent-queue drop land-crit-01234567 --why test >/dev/null
   agent-queue move crit review >/dev/null
   echo "$GATE_LISTED" >"$NOTES_FIXTURE/checks.cancelled"
   printf '%s\n' "$IN_QUEUE" "$REMOVED" "$REMOVED" >"$NOTES_FIXTURE/queue.seq"

@@ -222,7 +222,7 @@ cancel_shaped_away() {
     | map(select(all(.state == "done")) | {key: .[0].id, value: ((.[0].marker // "") | (capture("(?<d>dropped: .*)$").d // "done"))}) | from_entries') || return 0
   while IFS=$'\x1f' read -r slug id why; do
     [ -n "$slug" ] || continue
-    if ! out=$(agent-queue cancel "$slug" --as moot --why "row $id closed before its shaping started${why:+ ($why)}" </dev/null 2>&1); then
+    if ! out=$(agent-queue drop "$slug" --as moot --why "row $id closed before its shaping started${why:+ ($why)}" </dev/null 2>&1); then
       say "cancel_shaped_away: could not cancel shaping item $slug of closed row $id: $(tail -n 1 <<<"$out")"
       continue
     fi

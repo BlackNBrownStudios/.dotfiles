@@ -31,7 +31,7 @@ canary_retire() {
   items=$($BENCH_CANARY_QUEUE_CMD list --json --state queued 2>/dev/null) || { say "canary: the queue is unreadable, so no earlier week's run is retired"; return 1; }
   while IFS= read -r slug; do
     [ -n "$slug" ] || continue
-    if out=$($BENCH_CANARY_QUEUE_CMD cancel "$slug" --why "canary: superseded by the $week set" 2>&1); then n=$((n + 1))
+    if out=$($BENCH_CANARY_QUEUE_CMD drop "$slug" --why "canary: superseded by the $week set" 2>&1); then n=$((n + 1))
     else say "canary: could not cancel $slug: ${out##*$'\n'}"; rc=1; fi
   done < <(jq -r --arg w "$week" 'select(.from == "canary" and ((.context // "") == ""))
     | ((.title // "") | capture("^check\\(canary\\): [^ ]+ (?<w>[0-9]{4}w[0-9]{2})( |$)").w) as $iw
@@ -60,5 +60,5 @@ canary_release() {
   it=$($BENCH_CANARY_QUEUE_CMD show "$slug" --json 2>/dev/null) || { say "canary release: no queue item $slug"; return 1; }
   jq -e '(.from // "") == "canary" and .state == "queued"' <<<"$it" >/dev/null 2>&1 ||
     { say "canary release: $slug is no queued canary item"; return 1; }
-  $BENCH_CANARY_QUEUE_CMD cancel "$slug" --why "$CANARY_RELEASE_CANCEL: $why" >/dev/null || { say "canary release: could not cancel $slug"; return 1; }
+  $BENCH_CANARY_QUEUE_CMD drop "$slug" --why "$CANARY_RELEASE_CANCEL: $why" >/dev/null || { say "canary release: could not cancel $slug"; return 1; }
 }

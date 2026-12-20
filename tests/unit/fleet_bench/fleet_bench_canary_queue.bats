@@ -132,7 +132,7 @@ nope() { if "$@"; then echo "succeeded: $*" >&2; return 1; fi; }
 case "$1" in
   add) [ -z "${CQ_ADD_FAIL:-}" ] || exit 1 ;;
   set) [ -z "${CQ_SET_FAIL:-}" ] || exit 1 ;;
-  cancel) printf '%s\n' "$@" >> "$CQ/cancel.log"; exit 0 ;;
+  drop) printf '%s\n' "$@" >> "$CQ/cancel.log"; exit 0 ;;
 esac
 exec cq-real "$@"
 STUB
@@ -143,7 +143,7 @@ STUB
   CQ_SET_FAIL=1 run "$SUBJECT_TRIAGE" canary queue --harness codex --model sol
   assert_failure 1
   assert_output "fleet-bench: canary: could not set the model, context and canary id of canary-greet-$week-codex-sol, so it is cancelled and not queued again in its week"
-  assert_equal "$(cat "$CQ/cancel.log")" "$(printf '%s\n' cancel "canary-greet-$week-codex-sol" --why 'canary: its model and canary id could not be set')"
+  assert_equal "$(cat "$CQ/cancel.log")" "$(printf '%s\n' drop "canary-greet-$week-codex-sol" --why 'canary: its model and canary id could not be set')"
   # Negative control: with set working, the same lane queues.
   rm "$CQ"/*.json
   run "$SUBJECT_TRIAGE" canary queue --harness codex --model sol

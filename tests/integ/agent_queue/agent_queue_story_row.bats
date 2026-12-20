@@ -1053,7 +1053,7 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
   "$AQ" move chain running >/dev/null
   "$AQ" move chain done --status ok >/dev/null
   "$AQ" add --project game --from board:level:lv-3 --slug gone "y" >/dev/null
-  "$AQ" cancel gone >/dev/null
+  "$AQ" drop gone >/dev/null
   run grep -o 'ingest record --stage queue --action [a-z-]* --from level --item [a-z]* --id [a-z0-9-]*' "$NOTES_FIXTURE/calls.log"
   assert_output - <<'OUT'
 ingest record --stage queue --action item-added --from level --item chain --id lv-2

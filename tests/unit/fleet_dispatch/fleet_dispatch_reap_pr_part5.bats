@@ -213,7 +213,7 @@ load 'fleet_dispatch_reap_pr'
   refute_output --partial 'land queue item fix-crash'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
   # once it is done, a green PR with nobody on it gets its lander again
-  agent-queue cancel validate-fix-crash-11111111 --why test >/dev/null
+  agent-queue drop validate-fix-crash-11111111 --why test >/dev/null
   fix_ended "$h1" PASS
   run cmd_reap
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
