@@ -152,7 +152,7 @@ phases() { printf '\n## Phases\n\n- [x] P1 done (#1)\n'; for i in $(seq "$1"); d
 }
 
 # removes <line> -> a base plan whose ## Changes carries <line> in place of its Removes: line (empty: none).
-removes() { base | awk -v l="$1" '/^Removes: / { if (l != "") print l; next } 1'; }
+removes() { base | L="$1" awk '/^Removes: / { if (ENVIRON["L"] != "") print ENVIRON["L"]; next } 1'; }
 
 @test "a plan with no Removes: line under ## Changes is denied, one naming items or none: <why> passes (Subtract First)" {
   # POSITIVE CONTROLS: items, a bullet, a label after a sentence, bold, and none with a reason.
@@ -164,15 +164,26 @@ removes() { base | awk -v l="$1" '/^Removes: / { if (l != "") print l; next } 1'
   assert_output ''
   run gate untyped "$(removes '**Removes:** the shim.')"
   assert_output ''
+  run gate untyped "$(removes 'Removes: `docs/old.md`')"
+  assert_output ''
+  run gate untyped "$(removes "$(printf 'Removes:\n\n- the old reader in foo.sh\n- its test')")"
+  assert_output ''
+  run gate untyped "$(removes 'Removes: None: one new doc row, nothing replaced.')"
+  assert_output ''
+  run gate untyped "$(removes 'Removes: nothing, the row is new and replaces no reader.')"
+  assert_output ''
   # NEGATIVE CONTROLS: no line, a none with no reason, and a label only in backticks, a fence or another section.
   run gate untyped "$(removes '')"
   assert_output --partial 'plan-standard: 1 gap'
   assert_output --partial '## Changes has no Removes: line'
-  for l in 'Removes: nothing.' 'Removes: none' 'Removes: none: n/a' 'Removes:' 'Removes: n/a'; do
+  for l in 'Removes: nothing.' 'Removes: none' 'Removes: none: n/a' 'Removes: NONE: n/a' 'Removes: n/a'; do
     run gate untyped "$(removes "$l")"
     assert_output --partial 'plan-standard: 1 gap'
     assert_output --partial 'Removes: line says'
   done
+  run gate untyped "$(removes 'Removes:')"
+  assert_output --partial 'plan-standard: 1 gap'
+  assert_output --partial 'Removes: line is empty'
   run gate untyped "$(removes 'It reads the `Removes:` line.')"
   assert_output --partial '## Changes has no Removes: line'
   run gate untyped "$(removes "$(printf '```\nRemoves: an example.\n```')")"

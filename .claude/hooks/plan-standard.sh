@@ -214,24 +214,39 @@ if . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../.local/lib/row-tags.
 fi
 
 # The doc's Removes: rule, Subtract First at plan time: `## Changes` carries a `Removes:` line, the items
-# the plan deletes or `none: <why>`. The label opens a line or a bullet, or follows a sentence; one in
-# backticks or a code fence is prose about the rule, not the line.
+# the plan deletes or `none: <why>`. The label opens a line or a bullet, or follows a sentence; one in a
+# code fence, or itself inside backticks, is prose about the rule, not the line. A backticked span in the
+# value is a named item (`foo.sh`), and a bare label takes the bullet on the next line as its value.
+# Each value prints as "R:<value>", so a label with no value still counts as a line.
 removes=$(awk '/^```/ { f = !f; next } !f && /^## / { on = ($0 ~ /^## Changes[[:space:]]*$/); next } !f && on' <<<"$plan" |
-  sed -E 's/`[^`]*`//g' | grep -oE '(^[[:space:]]*([-*+][[:space:]]+)?|[.;][[:space:]]+)[*_]*Removes[*_]*:.*' |
-  sed -E 's/^.*Removes[*_]*:[*_]*[[:space:]]*//; s/[[:space:]]+$//')
+  sed -E 's/`[^`]*`/x/g' | awk '
+    pend && /^[[:space:]]*$/ { next }
+    pend { pend = 0; if (sub(/^[[:space:]]*[-*+][[:space:]]+/, "")) { print "R:" $0; next } print "R:" }
+    match($0, /(^[[:space:]]*([-*+][[:space:]]+)?|[.;][[:space:]]+)[*_]*Removes[*_]*:/) {
+      v = substr($0, RSTART + RLENGTH); sub(/^[*_]*[[:space:]]*/, "", v); sub(/[[:space:]]+$/, "", v)
+      if (v == "") pend = 1; else print "R:" v
+    }
+    END { if (pend) print "R:" }')
 removes_gap() {
   local r why
   [ -n "$removes" ] || { echo "## Changes has no Removes: line: name what this plan deletes (the files, functions or paths it replaces), or write Removes: none: <why nothing goes>"; return; }
   while IFS= read -r r; do
+    r=${r#R:}
     [ -n "$r" ] || continue
     if grep -qiE '^(none|nothing|n/a|-+)([^[:alnum:]]|$)' <<<"$r"; then
-      why=$(sed -nE 's/^none:[[:space:]]*//p' <<<"$r")
+      # The reason follows the none word and its separator (":", "," or "-"), in any case.
+      why=$(tr '[:upper:]' '[:lower:]' <<<"$r" | sed -nE 's#^(none|nothing|n/a)[[:space:]]*[:,-][[:space:]]*##p')
       [ "$(wc -w <<<"$why")" -lt 3 ] || return 0
     else
       return 0
     fi
   done <<<"$removes"
-  echo "Removes: line says \"$(head -n1 <<<"$removes" | cut -c1-80)\": name what this plan deletes, or give the reason nothing goes as Removes: none: <why>, a few words"
+  r=$(head -n1 <<<"$removes"); r=${r#R:}
+  if [ -z "$r" ]; then
+    echo "Removes: line is empty: name what this plan deletes, or give the reason nothing goes as Removes: none: <why>, a few words"
+  else
+    echo "Removes: line says \"${r:0:80}\": name what this plan deletes, or give the reason nothing goes as Removes: none: <why>, a few words"
+  fi
 }
 rm_gap=$(removes_gap)
 [ -z "$rm_gap" ] || gaps+=("$rm_gap")
