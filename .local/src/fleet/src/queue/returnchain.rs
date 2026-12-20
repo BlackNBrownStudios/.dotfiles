@@ -1,16 +1,14 @@
 //! A return's chain (was settle.sh return_chain, return_row_back, filed_afters and return_file_row): the item and
 //! the queued items after it close cancelled with end_reason: returned, each with what it still waits on, and then,
 //! the lock let go, each goes back to its board row, or to a new row when it has none, gated the same. The native
-//! `return` verb (returnverbs.rs) runs it under its own lock; settle-after's bash still calls it as the store op
-//! `return-chain`, under the lock the bash holds on the descriptor `--unlock-fd` names, which the op lets go.
+//! `return` verb (returnverbs.rs) and settle-after (settleafter.rs) run it under their own lock.
 //!
 //! Exit: 0 every item went back; 1 a refusal (said as `agent-queue: <why>`) or an item whose row stayed started
-//! (said); 75 a lock that stayed busy; 64 a bad call.
+//! (said); 75 a lock that stayed busy.
 
 use super::add::Setting;
 use super::addops::die;
 use super::cancelverbs::{close, dead_cause, guard, Close};
-use super::cli::hold_world;
 use super::close::cancel_why;
 use super::hold::{self, World};
 use super::humanwork::return_files_row;
@@ -21,12 +19,10 @@ use super::story::Real;
 use super::storyfile::Filing;
 use super::storyops::file_with;
 use super::writers::{self, Pending};
-use super::{reads, store, takes};
-use crate::call::Call;
+use super::{store, takes};
 use project_map::Registry;
 use std::collections::HashMap;
 use std::fs::File;
-use std::os::fd::FromRawFd;
 use std::path::{Path, PathBuf};
 
 /// What a return does to its chain.
@@ -61,51 +57,6 @@ struct Link {
     fresh: bool,
     /// The board gate tags its row takes, space-separated.
     gates: String,
-}
-
-/// `return-chain --slug <s> --why <w> --ask <id> --drop <1 or empty> --failed <slug> --cause <c> --files <file
-/// per line> --unlock-fd <n>`: settle-after's return of the chain its bash named, under the lock on fd n. Its
-/// flags are in cancelverbs.rs OPS, the table its op is routed by.
-pub(super) fn run_op(c: &Call) -> Result<i32, String> {
-    let w = hold_world(c)?;
-    let mut s = match reads::setting() {
-        Ok(s) => s,
-        Err(rc) => return Ok(rc),
-    };
-    s.dir = w.dir.clone();
-    let lock = held(c)?;
-    let v = |k: &str| c.flag(k).unwrap_or("");
-    let chain: Vec<(String, String)> = v("--files")
-        .lines()
-        .filter(|f| !f.is_empty())
-        .map(|f| (store::field(Path::new(f), "slug"), f.to_string()))
-        .collect();
-    let r = Ret {
-        slug: v("--slug"),
-        why: v("--why"),
-        ask: v("--ask"),
-        drop: !v("--drop").is_empty(),
-        failed: v("--failed"),
-        cause: v("--cause"),
-        aq_by: v("--aq-by"),
-        ..Ret::default()
-    };
-    Ok(return_chain(&s, &w, &r, &chain, lock))
-}
-
-/// The bash's lock on the descriptor `--unlock-fd` names, as a copy that no program this op runs inherits
-/// (tmux, notes): the lock is the open file's, so letting the copy go lets the bash's go too.
-fn held(c: &Call) -> Result<File, String> {
-    let fd: i32 = c
-        .need("--unlock-fd")?
-        .parse()
-        .map_err(|_| "--unlock-fd is a descriptor number")?;
-    // SAFETY: the bash wrapper opened fd N on <dir>/.lock for this call and holds the exclusive lock on it;
-    // the copy is close-on-exec, and closing this process's fd N leaves the bash's open.
-    let inherited = unsafe { File::from_raw_fd(fd) };
-    inherited
-        .try_clone()
-        .map_err(|e| format!("{}: --unlock-fd {fd}: {e}", c.op))
 }
 
 /// return_chain: close each item of `chain` (`<slug>`, `<file>`; the root first) under `lock`, let the lock go,

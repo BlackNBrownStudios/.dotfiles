@@ -33,6 +33,8 @@
 //!   `main-rows -- CACHE GRACE_MIN QBLIND`, `checkout-rows -- CACHE MAIN_CACHE TTL` and
 //!   `shared-rows -- CACHE MIN BRANCHES OWN TEST_FAILURES POOL_FAILURES`: the pass's NIGHTLY,
 //!   CHECKOUT and SHARED rows (rows, `cli/rows_cmd.rs`).
+//! - `remote-panel -- CACHE TTL PANEL_SECS`: every fleet worker's panel rows, read and published
+//!   (`cli/remote_cmd.rs`).
 //! - The fact reads (facts): `pending-asks --root R` (exit 1 when the store cannot be read);
 //!   `heavy-panes --assess A`,
 //!   `restored-panes` and `parked-lines --dir D` (panel rows on stdin), `quiet-before HOST PANE
@@ -75,7 +77,7 @@
 //!   - the PR store fills (fills): `repo-prs -- KEY` (the list, exit the store's code),
 //!     `prs-prefetch`, `prs-fill -- DIR KEY`, `landing-of -- DIR REPO`, `board-feed`;
 //!   - the PRs a session or its items hold (own_prs): `pr-states -- REPO` (exit 1 for a repo the
-//!     store cannot answer for), `session-prs` (claims on stdin), `sibling-pr -- DIR PRS`,
+//!     store cannot answer for), `session-prs -- TRANSCRIPT` (its claims, `[]` with no file), `sibling-pr -- DIR PRS`,
 //!     `inflight-done`, and over the queue lines on stdin `item-open-prs -- OWN`;
 //!   - the handed-on reads (handed): `gated-row-owner -- ROW REPO PR`, and over the queue lines
 //!     on stdin `handed-item -- ANSWER REL STATE CLONE XR PR DIRTY IN_PR JOB SID ME [ROW]`,
@@ -119,6 +121,7 @@ pub use crate::call::EX_USAGE;
 
 mod health_cmd;
 mod plan_cmd;
+mod remote_cmd;
 mod row_cmd;
 mod rows_cmd;
 mod tick_cmd;
@@ -204,6 +207,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "plan-pointer" | "plan-items" => plan_cmd::op(c),
         "row-waits" | "row-asks" | "row-item" => row_cmd::op(c),
         "main-rows" | "checkout-rows" | "shared-rows" => rows_cmd::op(c),
+        "remote-panel" => remote_cmd::op(c),
         "runs-all" | "branch-runs" | "gate-ci" | "open-pr-ci" => runs_op(c),
         "repo-prs" | "prs-prefetch" | "prs-fill" | "landing-of" | "board-feed" => fills_op(c),
         "pr-states" | "session-prs" | "sibling-pr" | "inflight-done" | "item-open-prs" => {
@@ -1238,12 +1242,26 @@ fn own_prs_op(c: &Call) -> Result<i32, String> {
             emit(crate::json::Value::Arr(states).to_json());
         }
         "session-prs" => {
-            exactly(c, 0)?;
-            let hosts = agent_core::forge::remote::Hosts::from_env();
-            match own_prs::session_prs(&p, &c.stdin_text()?, &hosts) {
-                Some(prs) => emit(prs),
-                None => {
-                    p.unreadable("PR claims (project map)");
+            let [path] = words(c)?;
+            let path = std::path::Path::new(path);
+            if !path.is_file() {
+                emit("[]");
+                return Ok(0);
+            }
+            let joined = match agent_core::transcript::prs::session_prs(path) {
+                Err(e) => {
+                    eprintln!("fleet-sessions: session-prs: {e}");
+                    Err("PR claims")
+                }
+                Ok(claims) => {
+                    let hosts = agent_core::forge::remote::Hosts::from_env();
+                    own_prs::session_prs(&p, &claims, &hosts).ok_or("PR claims (project map)")
+                }
+            };
+            match joined {
+                Ok(prs) => emit(prs),
+                Err(what) => {
+                    p.unreadable(what);
                     p.blind_row();
                     emit("[]");
                 }

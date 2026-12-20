@@ -495,7 +495,7 @@ else
   skipped+=("dead-code")
 fi
 
-# RULE 16: the Rust port adds no bridge and no store-op call, and a non-fix change grows no ported tool's bash.
+# RULE 16: the Rust port adds no bridge and no store-op call, a non-fix change grows no ported tool's bash, and a tool's port ratio (Rust added per bash deleted, .config/port-ratchet/ratio.conf read at the base) does not rise over its bar.
 # tests/lint-port-ratchet.py holds the counts and rules: each count is held to its count at rule 5's base, so no
 # PR edits a shared baseline, but a tool's own store-op calls may rise in a PR that cuts at least as many lines of its bash (the re-cut port, P144 on). Its --self-test is the negative control. The lines rule reads the PR
 # title (LINT_PR_TITLE, which CI sets); with no title it is skipped and says so, and with no base (rule 5) the counts are too.
@@ -512,6 +512,24 @@ if command -v python3 >/dev/null 2>&1; then
 else
   echo "port-ratchet: python3 NOT INSTALLED (skipped)"
   skipped+=("port-ratchet")
+fi
+
+# RULE 17: docs teach kblab. tests/lint-old-names.py counts each in-scope doc's old command uses (the routes in
+# tests/fixtures/kblab-routes.tsv, which kblab's own test writes from its tree) and fails a file whose count rose since
+# rule 5's base, naming each new use and its kblab form. Its --self-test is the negative control (.local/src/docs/cli.md rule 14).
+if command -v python3 >/dev/null 2>&1; then
+  if ! tests/lint-old-names.py --self-test; then
+    echo "house-rules: FAILED - the old-name ratchet's controls (tests/lint-old-names.py is broken)" >&2
+    rc=1
+  elif [ -z "$pd_base" ]; then
+    echo "old-names: no base to count against, the counts skipped (its controls ran)"
+  elif ! tests/lint-old-names.py --base "$pd_base"; then
+    rc=1
+  fi
+  [ -z "$pd_base" ] || ran+=("old-names")
+else
+  echo "old-names: python3 NOT INSTALLED (skipped)"
+  skipped+=("old-names")
 fi
 
 # lint_stopped <files done>: the shellcheck pass ran into LINT_DEADLINE. It says how far it got and what CPU this

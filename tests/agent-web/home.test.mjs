@@ -612,13 +612,13 @@ test("Queue a fix posts the area's task to the queue once and says what it queue
   const before = ctx.fetch;
   ctx.fetch = async (path, o) => {
     sent.push([path, o && o.body]);
-    return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ out: "20261107-fix-it" }) };
+    return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ output: "20261107-fix-it" }) };
   };
   drawNight(night({ rows: [area("Nightly", "bad", { fix: { project: "agent-runtime", task: "Fix the nightly" } })] }));
   try {
     await vm.runInContext(`queueFix("Nightly")`, ctx);
   } finally { ctx.fetch = before; }
-  assert.deepEqual(sent, [["/api/queue", '{"project":"agent-runtime","task":"Fix the nightly"}']]);
+  assert.deepEqual(sent, [["/api/action/item-add", '{"project":"agent-runtime","task":"Fix the nightly"}']]);
   const html = draw(home());
   assert.match(html, /<span class="muted">queued 20261107-fix-it<\/span>/);
   assert.doesNotMatch(html, /data-fix=/, "a queued fix is not offered again");

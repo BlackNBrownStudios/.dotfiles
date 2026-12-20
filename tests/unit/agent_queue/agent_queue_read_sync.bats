@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agent-queue starts a store sync as it exits only for a verb that can write: a read verb (AQ_READ_VERBS) starts
+# agent-queue starts a store sync as it exits only for a verb that can write: a read verb (READ_VERBS, fleet src/queue/front.rs) starts
 # none, since every status reader polls them, unless it wrote (show's phases: rewrite) (ar-7705). A show that
 # finds no item here, or with --sid a copy not naming that session, reads origin (store-sync fresh) and looks again (ar-8035, ar-9389). store-sync is a stub that logs each call; agent-queue is the
 # real one on a sandbox queue inside the sandbox store ($HOME/.agent), where the hook is armed.
@@ -10,7 +10,7 @@ setup() {
   load '../../helpers/sandbox'
   sandbox_init basic
   sandbox_split_tool agent-queue
-  AQ="$REPO_ROOT/.local/src/agent-queue/agent-queue"
+  AQ_FRONT="$REPO_ROOT/.local/src/fleet/src/queue/front.rs"
   export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
   export AGENT_QUEUE_DIR="$HOME/.agent/queue" AGENT_QUEUE_START=0
   unset AGENT_STORE_DIR AGENT_STORE_HOOK
@@ -24,7 +24,9 @@ setup() {
 }
 
 @test "no read verb starts a store sync, whether it succeeds or dies on its arguments" {
-  for v in $(sed -n 's/^AQ_READ_VERBS="\(.*\)"$/\1/p' "$AQ") -h --help; do
+  verbs=$(sed -nE 's/^const READ_VERBS: \[&str; [0-9]+\] = \[(.*)\];$/\1/p' "$AQ_FRONT" | tr -d '",')
+  [ -n "$verbs" ] || fail "no READ_VERBS line in $AQ_FRONT"
+  for v in $verbs -h --help; do
     agent-queue "$v" </dev/null >/dev/null 2>&1 || true
   done
   agent-queue list --json --state all >/dev/null
@@ -143,14 +145,4 @@ STUB
   agent-queue set one note=hi >/dev/null
   run cat "$SYNC_LOG"
   assert_output 'store-sync --now --bg'
-}
-
-@test "every read verb is one the entry point dispatches, so a renamed verb cannot linger in the list" {
-  verbs=$(sed -n 's/^AQ_READ_VERBS="\(.*\)"$/\1/p' "$AQ")
-  [ -n "$verbs" ]
-  dispatched=$(sed -n '/^command -v jq/,/^esac/s/^  \([a-z| -]*\)).*/\1/p' "$AQ" | tr '|' '\n' | tr -d ' ')
-  grep -qx add <<<"$dispatched" && grep -qx claim <<<"$dispatched" && grep -qx set <<<"$dispatched"
-  for v in $verbs; do grep -qx -- "$v" <<<"$dispatched" || fail "not dispatched: $v"; done
-  run grep -qx -- nosuchverb <<<"$dispatched"
-  assert_failure
 }

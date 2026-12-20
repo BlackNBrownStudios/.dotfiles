@@ -1,4 +1,4 @@
-//! The set verbs that move an item in the order or re-point its row, native: `place`, `retask` and
+//! The set verbs that move an item in the order or re-point its row, native: `place`, `edit` and
 //! `rehome`. Each refusal says what the bash verb said (`agent-queue: <why>` on stderr, exit 1); a lock
 //! that stays busy exits 75. A write takes the exclusive queue lock and lets it go before notes writes a
 //! row (ar-3025), then the store is synced as the entry's store_hook did. place reads the queue order
@@ -145,7 +145,7 @@ fn place_write(s: &Setting, slug: &str, plan: &[(String, usize)]) -> Result<Stri
 
 /// The item file with `task` for its task: the header through its first `---` line as it stands, the task,
 /// and the comment block the old body had (the human's word to the item, not its task).
-fn retasked(text: &str, task: &str) -> String {
+fn with_task(text: &str, task: &str) -> String {
     let mut out = String::new();
     let mut lines = text.split_inclusive('\n');
     for l in lines.by_ref() {
@@ -167,8 +167,8 @@ fn retasked(text: &str, task: &str) -> String {
     out
 }
 
-/// The queued item to retask, found under the held lock: refused when it is not active or not queued.
-fn retask_find(s: &Setting, slug: &str) -> Result<PathBuf, i32> {
+/// The queued item to edit, found under the held lock: refused when it is not active or not queued.
+fn edit_find(s: &Setting, slug: &str) -> Result<PathBuf, i32> {
     let f = find(s, slug, false)?.ok_or_else(|| die(format!("nothing active with slug {slug}")))?;
     match store::state_of(&s.dir, &f.to_string_lossy()).as_str() {
         "queued" => Ok(f),
@@ -180,7 +180,7 @@ fn retask_find(s: &Setting, slug: &str) -> Result<PathBuf, i32> {
 
 /// The board row's brief rewritten for `task` through notes (row_brief over the row's words), with no queue
 /// lock held: notes writes the row and may call agent-queue (ar-3025).
-fn retask_row(
+fn edit_row(
     n: &dyn Notes,
     slug: &str,
     row: &str,
@@ -226,15 +226,15 @@ fn retask_row(
     Ok(())
 }
 
-/// `agent-queue retask <slug> [task...]`: replace a queued item's task, from its words or stdin like add: the
+/// `agent-queue edit <slug> [task...]`: replace a queued item's task, from its words or stdin like add: the
 /// correction for a task that holds a wrong fact, since the task is what its session is briefed with. A
 /// started item is refused: its session already has the brief, so tell the session instead. The header stays
 /// as filed (`set title=`, `set type= area=` change those). The row is the task's record, so its brief is
 /// rewritten first, and the item's body is then the snapshot of the new task; a row that cannot be rewritten
 /// leaves both as they were.
-pub fn retask(args: &[String]) -> i32 {
+pub fn edit(args: &[String]) -> i32 {
     let Some((slug, words)) = args.split_first().filter(|(s, _)| !s.is_empty()) else {
-        return die("usage: agent-queue retask <slug> [task...]");
+        return die("usage: agent-queue edit <slug> [task...]");
     };
     let task = if !words.is_empty() {
         words.join(" ")
@@ -246,7 +246,7 @@ pub fn retask(args: &[String]) -> i32 {
     if task.trim().is_empty() {
         return die("no task: pass it as arguments or on stdin");
     }
-    synced(|s| match retask_write(s, &story::Real, slug, &task) {
+    synced(|s| match edit_write(s, &story::Real, slug, &task) {
         Ok(()) => {
             println!("{slug}: task rewritten");
             0
@@ -255,15 +255,15 @@ pub fn retask(args: &[String]) -> i32 {
     })
 }
 
-fn retask_write(s: &Setting, n: &dyn Notes, slug: &str, task: &str) -> Result<(), i32> {
+fn edit_write(s: &Setting, n: &dyn Notes, slug: &str, task: &str) -> Result<(), i32> {
     let mut lock = exclusive(s)?;
-    let mut f = retask_find(s, slug)?;
+    let mut f = edit_find(s, slug)?;
     let file = f.to_string_lossy().into_owned();
     let row = hold::item_row(&file);
     if !row.is_empty() {
         let (prof, owner) = (hold::head(&file, "profile"), hold::head(&file, "owner"));
         drop(lock);
-        retask_row(n, slug, &row, &prof, &owner, task)?;
+        edit_row(n, slug, &row, &prof, &owner, task)?;
         lock = exclusive(s)?;
         let (_, id) = row.split_once(':').unwrap_or((&row, &row));
         let started = || {
@@ -278,7 +278,7 @@ fn retask_write(s: &Setting, n: &dyn Notes, slug: &str, task: &str) -> Result<()
     }
     let was = hold::body(&f).split('\n').next().unwrap_or("").to_string();
     rewrite(&f, |b| {
-        retasked(&String::from_utf8_lossy(b), task).into_bytes()
+        with_task(&String::from_utf8_lossy(b), task).into_bytes()
     })
     .map_err(|_| die(format!("cannot write in {}", parent(&f))))?;
     item_set(s, &f, &format!("task rewritten, was: {was}"));
@@ -442,14 +442,14 @@ mod tests {
     }
 
     #[test]
-    fn a_retask_keeps_the_header_and_the_comment_block() {
+    fn an_edit_keeps_the_header_and_the_comment_block() {
         let f = "slug: a\nrow: ar:ar-1\n---\nold task\nmore\n\n## Comments\n2026-12-19T09:00:00Z human: keep\n";
         assert_eq!(
-            retasked(f, "new task"),
+            with_task(f, "new task"),
             "slug: a\nrow: ar:ar-1\n---\nnew task\n\n## Comments\n2026-12-19T09:00:00Z human: keep\n"
         );
         assert_eq!(
-            retasked("slug: b\n---\nold\n", "line one\nline two"),
+            with_task("slug: b\n---\nold\n", "line one\nline two"),
             "slug: b\n---\nline one\nline two\n"
         );
     }
@@ -515,15 +515,15 @@ mod tests {
     }
 
     #[test]
-    fn a_retask_rewrites_the_row_brief_or_says_why_not() {
+    fn an_edit_rewrites_the_row_brief_or_says_why_not() {
         let feed = r#"{"rows":[{"project":"ar","id":"ar-1","text":"Old words"}]}"#;
         let n = Fake::new(&[("board --json", 0, feed)]);
-        assert!(retask_row(&n, "a", "ar:ar-1", "lab", "", "Old words\nnew detail").is_ok());
+        assert!(edit_row(&n, "a", "ar:ar-1", "lab", "", "Old words\nnew detail").is_ok());
         assert!(n.saw("lab|ptask ar --owner agent edit ar-1 --allow-unbriefed --brief=new detail"));
         let n = Fake::new(&[("board --json", 0, r#"{"rows":[]}"#)]);
-        assert_eq!(retask_row(&n, "a", "ar:ar-1", "", "human", "x"), Err(1));
+        assert_eq!(edit_row(&n, "a", "ar:ar-1", "", "human", "x"), Err(1));
         let n = Fake::new(&[("board --json", 0, feed), ("edit", 1, "bad\nno such row\n")]);
-        assert_eq!(retask_row(&n, "a", "ar:ar-1", "", "human", "x"), Err(1));
+        assert_eq!(edit_row(&n, "a", "ar:ar-1", "", "human", "x"), Err(1));
         assert!(n.saw("ptask ar edit ar-1"));
     }
 }

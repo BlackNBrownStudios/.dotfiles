@@ -1,0 +1,187 @@
+agent-ask answer	kblab ask answer
+agent-ask batch	kblab batch take
+agent-ask card	kblab ask show
+agent-ask delivery-seen	kblab ask seen
+agent-ask drop	kblab ask drop
+agent-ask list	kblab ask list
+agent-ask live-sessions	kblab ask live
+agent-ask post	kblab ask add
+agent-ask show	kblab ask file
+agent-ask target	kblab ask target
+agent-ask titles	kblab ask titles
+agent-ask unpark	kblab ask release
+agent-ask wait-delivered	kblab ask wait
+agent-hold claim	kblab hold claim
+agent-hold grant	kblab hold grant
+agent-hold list	kblab hold list
+agent-hold release	kblab hold release
+agent-hold set	kblab hold repo
+agent-hold set	kblab hold set
+agent-hold show	kblab hold show
+agent-land	kblab land merge
+agent-notify	kblab notify send
+agent-notify flush	kblab pager flush
+agent-notify open	kblab notify open
+agent-notify pick	kblab notify pick
+agent-notify triage	kblab notify triage
+agent-propose accept	kblab ask accept
+agent-propose list	kblab ask proposals
+agent-propose reject	kblab ask reject
+agent-queue add	kblab item add
+agent-queue add --plan	kblab item plan
+agent-queue bump	kblab item bump
+agent-queue cancel	kblab item cancel
+agent-queue cancel	kblab session cancel
+agent-queue comment	kblab item comment
+agent-queue drop	kblab item drop
+agent-queue link	kblab item link
+agent-queue list	kblab item list
+agent-queue move	kblab item requeue
+agent-queue place	kblab item place
+agent-queue reopen	kblab item reopen
+agent-queue return	kblab item return
+agent-queue set	kblab item set
+agent-queue show	kblab item show
+agent-request list	kblab ask requests
+agent-request send	kblab ask send
+agent-usage burn	kblab usage burn
+agent-usage fleet-cost	kblab usage cost
+agent-usage rollup	kblab usage list
+agent-usage session	kblab usage show
+agentctl budget	kblab budget list
+agentctl budget	kblab budget raise
+agentctl disable	kblab runner disable
+agentctl enable	kblab runner enable
+agentctl list	kblab runners list
+agentctl liveness	kblab runners liveness
+agentctl logs	kblab runner logs
+agentctl reload	kblab runners reload
+agentctl restart	kblab runner restart
+agentctl skill	kblab runner skill
+agentctl start	kblab runner start
+agentctl status	kblab runner status
+agentctl stop	kblab runner stop
+agentctl-inbox-triage --change	kblab intake change
+agentctl-inbox-triage --dry-run	kblab intake propose
+agentctl-inbox-triage apply	kblab intake apply
+claude-acct move	kblab session move
+claude-acct park	kblab session park
+claude-acct park	kblab session park-cancel-ci
+claude-acct pick	kblab acct pick
+claude-acct room	kblab acct room
+claude-acct status	kblab acct list
+claude-acct unpark	kblab session unpark
+claude-recall list	kblab recall list
+claude-recall search	kblab recall search
+claude-recall show	kblab recall show
+day-log show	kblab day show
+day-log week	kblab day week
+fleet-bench eta	kblab bench eta
+fleet-bench headline	kblab bench headline
+fleet-bench kpi	kblab bench kpi
+fleet-bench report	kblab bench show
+fleet-dispatch promote	kblab dispatch promote
+fleet-dispatch reap	kblab dispatch reap
+fleet-dispatch report	kblab dispatch verdicts
+fleet-dispatch restore	kblab dispatch restore
+fleet-dispatch run	kblab dispatch run
+fleet-dispatch run	kblab runner start
+fleet-dispatch start	kblab item start
+fleet-dispatch suggest	kblab dispatch list
+fleet-lease log	kblab lease log
+fleet-lease renew	kblab lease renew
+fleet-lease status	kblab lease show
+fleet-sessions	kblab session list
+fleet-sessions close	kblab session verdicts
+fleet-sessions escalate	kblab session escalate
+fleet-sessions explain	kblab session show
+fleet-sessions label	kblab session label-add
+fleet-sessions label	kblab session label-clear
+fleet-sessions mark	kblab session mark
+fleet-shepherd due	kblab shepherd list
+fleet-shepherd run	kblab runner start
+fleet-shepherd run	kblab shepherd run
+fleet-shepherd say	kblab session nudge
+fleet-shepherd skip	kblab due skip
+fleet-triage improve list	kblab triage list
+fleet-triage triage	kblab triage run
+kblab-app home	kblab site home
+kblab-app open	kblab site url
+kblab-app section	kblab site open
+kblab-app sections	kblab site list
+kblab-app toggle	kblab site toggle
+kblab-app view	kblab site view
+kblab-menu	kblab site pick
+lessons archive	kblab lessons archive
+lessons pick	kblab lessons list
+machine-mode	kblab setting mode
+machine-mode	kblab setting mode-set
+notes backlog --add	kblab note backlog-file
+notes board	kblab board open
+notes board --json	kblab board show
+notes focus ingest	kblab note focus-ingest
+notes focus mv	kblab note focus-move
+notes focus start	kblab note focus-start
+notes inbox add	kblab note inbox-capture
+notes meeting new	kblab note meeting-create
+notes outbox add	kblab inbox add
+notes outbox drop	kblab intake outbox-drop
+notes outbox list	kblab inbox outbox
+notes outbox move	kblab intake outbox-move
+notes outbox tags	kblab inbox tags
+notes projects --commit	kblab project sprint-lock
+notes projects --release	kblab project version-release
+notes projects --set	kblab project switch
+notes projects --stage	kblab project stage
+notes projects --target	kblab project target
+notes ptask inbox drop	kblab intake inbox-drop
+notes ptask {target} add	kblab board add
+notes ptask {target} done	kblab board done
+notes ptask {target} drop	kblab board drop
+notes ptask {target} edit	kblab board set
+notes ptask {target} epics	kblab board epics
+notes ptask {target} file	kblab inbox file
+notes ptask {target} inbox	kblab inbox list
+notes ptask {target} list	kblab board list
+notes ptask {target} move	kblab board move
+notes ptask {target} owner	kblab board owner
+notes ptask {target} release	kblab board release
+notes ptask {target} reopen	kblab board reopen
+notes ptask {target} split	kblab inbox split
+notes ptask {target} start	kblab board start
+notes ptask {target} unstart	kblab board stop
+notes zettel new	kblab note zettel-create
+release-state changelog	kblab release changelog
+release-state refresh	kblab release refresh
+release-state show	kblab release list
+release-state show	kblab release show
+session-snapshot down	kblab fleet spin-down
+session-snapshot up	kblab fleet spin-up
+sessions plans	kblab recall plans
+sessions resume	kblab session resume
+sessions search	kblab session search
+settings	kblab setting list
+settings end	kblab setting end
+settings get	kblab setting show
+settings history	kblab setting history
+settings promote	kblab setting promote
+settings set	kblab setting set
+ticket claim	kblab work start
+ticket create	kblab work add
+ticket done	kblab work done
+ticket pr-line	kblab work line
+ticket resolve-epic	kblab work epic
+ticket system	kblab work tracker
+watch-companion-loop list	kblab watch list
+watch-companion-loop list	kblab watch show
+watch-companion-loop pause	kblab watch hold
+watch-companion-loop recheck	kblab watch recheck
+watch-companion-loop resolve	kblab watch resolve
+watch-companion-loop resume	kblab watch release
+watch-companion-loop run	kblab sentinel run
+work-deploy	kblab work deploy
+work-update config	kblab work config
+work-update facts	kblab work facts
+work-update kept	kblab work kept
+work-update report	kblab work report
+work-update save	kblab work save

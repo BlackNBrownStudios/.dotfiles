@@ -1,12 +1,8 @@
 //! The Settings tab: `hub_core::settings_page`, the page model the hub TUI draws too. One read
 //! runs `settings --json` and words every registry key; Fleet and Bars are each one shared table of
 //! those keys (`hub_core::settings_rows::SettingRow`, a section column and facet), cut to the view
-//! their keys ask for, and `groups` keeps only the sections Flow's link panels draw. The writers (`set`, `end`) go through
-//! `hub_core::settings`, which checks the key against the registry and the value's type, bounds and
-//! times before any argv is built. What the CLI says on a refusal is the 400's body. History is read
-//! when asked: one key's, or with no key the newest changes of every key (Fleet's Recent changes), a shared table under its own view keys. The project switches (intake and inbox on the Intake inner tab, dispatch and share on Projects) are
-//! tags on each project's page: `POST /api/settings/project {profile, name, field, value}` writes
-//! one through `projects::set_switch`, the one writer. The Apps inner tab is `hub_core::app_flags`: the
+//! their keys ask for, and `groups` keeps only the sections Flow's link panels draw. History is read
+//! when asked: one key's, or with no key the newest changes of every key (Fleet's Recent changes), a shared table under its own view keys. The writes are action table rows through `/api/action` (`hub_core::action_table`, `write_rows`): `setting-set` and `setting-end` check the key against the registry and the value's type, bounds and times before any argv is built, `project-switch` sets a project's switch (intake and inbox on the Intake inner tab, dispatch and share on Projects) through `notes projects`, and `machine-mode` switches the live mode; `action::written` drops these reads after each. The Apps inner tab is `hub_core::app_flags`: the
 //! flags of home-config's apps read from Forgejo master, and one audited write, a commit that Flux
 //! rolls out. The same read cut to one Releases app is that app's page's Flags (`?app=`), and its
 //! sizes are the counts on a project's Releases tab (`/api/settings/apps/counts`).
@@ -20,10 +16,9 @@ use hub_core::app_flags::{self, Set as FlagSet};
 use hub_core::layout;
 use hub_core::projects;
 use hub_core::release_lists;
-use hub_core::session_actions::{Runner, System};
-use hub_core::settings::{End, Set};
-use hub_core::settings_live::{self, Live, ModeReq};
-use hub_core::settings_page::{self, Event, Item, Page, ProjectsGroup};
+use hub_core::session_actions::System;
+use hub_core::settings_live::{self, Live};
+use hub_core::settings_page::{self, Event, Page, ProjectsGroup};
 use hub_core::settings_rows::{setting_rows, DispatchSwitches, IntakeSwitches};
 use hub_core::table::{Keys, Row};
 use serde::{Deserialize, Serialize};
@@ -33,7 +28,7 @@ use std::sync::Arc;
 
 use crate::cache::{off, ReadCache};
 use crate::infra::ViewQuery;
-use crate::queue::{act, act_as};
+use crate::queue::act;
 use crate::{bad, ApiResult};
 
 /// A change arrives as an event (the watcher follows the overrides file) and a write drops the
@@ -62,17 +57,13 @@ const APPS_SECS: u64 = 30;
 
 pub(crate) static APPS: ReadCache<app_flags::Page, APPS_SECS> = ReadCache::new("settings-apps");
 
-/// The Settings tab's routes: the page, the history (one key's or every key's), the live switches, the Apps group, the project switches and the audited writes.
+/// The Settings tab's routes: the page, the history (one key's or every key's), the live switches and the Apps group with its flag write. The registry, project switch and machine mode writes are `/api/action` rows.
 pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
         .route("/api/settings", routing::get(get))
         .route("/api/settings/projects", routing::get(projects_get))
         .route("/api/settings/history", routing::get(history))
-        .route("/api/settings/set", routing::post(set))
-        .route("/api/settings/end", routing::post(end))
-        .route("/api/settings/project", routing::post(set_project))
         .route("/api/settings/live", routing::get(live))
-        .route("/api/settings/mode", routing::post(mode))
         .route("/api/settings/apps", routing::get(apps))
         .route("/api/settings/apps/counts", routing::get(counts))
         .route("/api/settings/apps/set", routing::post(flip))
@@ -175,47 +166,6 @@ fn history_shown(events: &[Event], q: &HashMap<String, String>) -> Value {
     cut(events, q, RECENT_PRE, "settings/recent")
 }
 
-/// A standing override or a window for a registry key: answers with the key's item as the store now holds it.
-pub async fn set(Json(b): Json<Set>) -> ApiResult<Json<Item>> {
-    let r = act_as(move |r| settings_page::set_item(r, &b)).await;
-    if r.is_ok() {
-        written();
-    }
-    r.map(Json)
-}
-
-/// End a window (by its start) or the standing override: answers with the key's item as the store now holds it.
-pub async fn end(Json(b): Json<End>) -> ApiResult<Json<Item>> {
-    let r = act_as(move |r| settings_page::end_item(r, &b)).await;
-    if r.is_ok() {
-        written();
-    }
-    r.map(Json)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ProjectBody {
-    profile: String,
-    name: String,
-    /// One of `projects::SWITCHES`.
-    field: String,
-    value: String,
-}
-
-/// Set one project's switch. The cards read intake, so their read is dropped with the page's.
-pub async fn set_project(Json(b): Json<ProjectBody>) -> ApiResult<StatusCode> {
-    let r = crate::queue::act(move |r| {
-        projects::set_switch(r, &b.profile, &b.name, &b.field, &b.value)
-    })
-    .await;
-    if r.is_ok() {
-        crate::projects::GATHERED.clear();
-        written();
-    }
-    r
-}
-
 /// The live switches as they are now. A section that cannot be read says so itself; only a read that
 /// did not run at all is an error, never an empty list that would show a held fleet as free.
 pub async fn live_read() -> Result<Arc<Live>, String> {
@@ -249,22 +199,20 @@ pub async fn live(Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Va
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))
 }
 
-/// Switch the machine mode, or `auto` to give it back to the clock.
-pub async fn mode(Json(b): Json<ModeReq>) -> ApiResult<StatusCode> {
-    live_act(move |r| settings_live::mode(r, &b)).await
+/// One key's row as the store holds it now, what a `setting-set` or `setting-end` answers with so
+/// the page shows it before its re-read lands; the read refills the page's cache, which `written`
+/// cleared. None when the registry cannot be read or holds no such key.
+pub(crate) async fn shown(key: &str) -> Option<serde_json::Value> {
+    let page = read().await.ok()?;
+    let item = page
+        .groups
+        .iter()
+        .flat_map(|g| &g.items)
+        .find(|i| i.key == key)?;
+    serde_json::to_value(item).ok()
 }
 
-/// A live write; the switches are read afresh whether it worked or not, since a refusal can come from
-/// what changed under the page.
-async fn live_act(
-    f: impl FnOnce(&dyn Runner) -> Result<String, String> + Send + 'static,
-) -> ApiResult<StatusCode> {
-    let r = act(f).await;
-    live_written();
-    r
-}
-
-/// The live switches read afresh: a live write, or an `/api/action` row that set or lifted a hold.
+/// The live switches read afresh: an `/api/action` row that set or lifted a hold or switched the machine mode.
 pub(crate) fn live_written() {
     LIVE.clear();
 }
@@ -434,7 +382,7 @@ mod tests {
 
     #[test]
     fn fleet_and_bars_are_tables_with_their_own_views_and_groups_keep_flows_sections() {
-        use hub_core::settings_page::Group;
+        use hub_core::settings_page::{Group, Item};
         let item = |key: &str| Item {
             key: key.into(),
             label: hub_core::display::Shown::name(key),

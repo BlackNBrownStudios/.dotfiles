@@ -789,6 +789,100 @@ pub(super) fn fresh_item(dir: &Path, slug: &str) {
     );
 }
 
+/// The header keys `dropped` reads of each done item.
+const DROPPED_KEYS: &str =
+    "slug title status end_reason finished cancelled_by cancel_as cancel_why";
+
+/// Whether a done item was dropped: closed cancelled and not handed back to its board (`return`
+/// stamps `end_reason: returned`, and its row runs again, so it is not out of the live list).
+fn is_dropped(i: &Value) -> bool {
+    i.at("status").as_str() == Some("cancelled") && i.at("end_reason").as_str() != Some("returned")
+}
+
+/// `agent-queue dropped [--since V] [--json]`: the items closed without a run (`cancel`, `drop`),
+/// newest first, as TSV `finished<TAB>slug<TAB>by<TAB>as<TAB>why<TAB>title`; `--since` (a day,
+/// `Nd` or `N`, default 7d) bounds the done days read. The list store contract's `dropped`
+/// (~/.local/src/docs/stores.md); a returned item is back on its board, so it is not listed.
+pub fn dropped(args: &[String]) -> i32 {
+    let env = match env() {
+        Ok(e) => e,
+        Err(rc) => return rc,
+    };
+    let (json_out, since) = match dropped_args(args) {
+        Ok(a) => a,
+        Err(rc) => return rc,
+    };
+    let s = match setting() {
+        Ok(s) => s,
+        Err(rc) => return rc,
+    };
+    let sel = Sel {
+        states: vec!["done".into()],
+        date: None,
+        since: Some(since),
+    };
+    let mut items = match snap(&s, &env, &sel, &How::Heads(DROPPED_KEYS)) {
+        Ok(i) => i,
+        Err(rc) => return rc,
+    };
+    items.retain(is_dropped);
+    let finished = |i: &Value| i.at("finished").as_str().unwrap_or("").to_string();
+    items.sort_by_key(|i| std::cmp::Reverse(finished(i)));
+    if json_out {
+        super::reads::print(&items.iter().map(Value::to_json).collect::<Vec<_>>());
+        return 0;
+    }
+    match items
+        .iter()
+        .map(dropped_line)
+        .collect::<Result<Vec<_>, _>>()
+    {
+        Ok(lines) => {
+            super::reads::print(&lines);
+            0
+        }
+        Err(e) => die(e),
+    }
+}
+
+/// `dropped`'s flags: `--json`, and `--since` read as the first done day (7d when absent).
+fn dropped_args(args: &[String]) -> Result<(bool, String), i32> {
+    let (mut json_out, mut since) = (false, "7d".to_string());
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--json" => json_out = true,
+            "--since" => match it.next().filter(|v| !v.is_empty()) {
+                Some(v) => since = v.clone(),
+                None => return Err(die("--since needs a value")),
+            },
+            _ => {
+                return Err(die(
+                    "usage: agent-queue dropped [--since YYYY-MM-DD|Nd|N] [--json]",
+                ))
+            }
+        }
+    }
+    Ok((json_out, since_day(&since)?))
+}
+
+/// One dropped item as its TSV line, "-" for an empty cell.
+fn dropped_line(i: &Value) -> Result<String, String> {
+    let keys = [
+        "finished",
+        "slug",
+        "cancelled_by",
+        "cancel_as",
+        "cancel_why",
+        "title",
+    ];
+    let cells = keys
+        .iter()
+        .map(|k| json::tsv_cell(i.at(k)).map(|c| if c.is_empty() { "-".into() } else { c }))
+        .collect::<Result<Vec<String>, _>>()?;
+    Ok(cells.join("\t"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

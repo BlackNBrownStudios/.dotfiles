@@ -1,4 +1,4 @@
-//! The store ops of an add's story row (story.rs): what the bash wrappers in lib/*.sh call. Each
+//! The store ops of an add's story row (story.rs), as `agent-queue store <op>` runs them. Each
 //! takes its values as flags (a title may start with `-`); a flag that is a yes or no takes `1` or
 //! nothing, as the shell variable it stands for held it.
 //!

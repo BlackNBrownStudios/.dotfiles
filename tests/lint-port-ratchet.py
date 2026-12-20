@@ -31,6 +31,16 @@ The rules:
 2. lines: with a PR title (--title), a tool's lines may not rise over REV's, unless the title is a
    `fix` (a fix to live bash is not blocked; a feature is written in Rust). No title (a merge queue
    run, a local run with none given) skips this rule and says so.
+3. ratio: for each tool a `port` line of RATIO_CONF (read at REV, so a PR cannot loosen its own bar)
+   names, its port ratio is the Rust code lines added under its crate dir since the line's start (not a
+   test file or module) over its bash code lines (`lines`, comments and blank lines left out) removed
+   since then. A change that adds `floor` Rust code lines or more there, leaves the ratio over `ratio`,
+   and itself adds more than `ratio` Rust lines per bash line it deletes fails, so a tool over the bar
+   comes down to it. A small fix is under the floor. The conf at head is parsed too: a bad line fails
+   the change that writes it, and a bad conf at REV skips the rule rather than block every PR. Why: rules 1 and 2 stop the bash growing but never ask a port to
+   delete it, so a port can become a second copy with the bash still running; Rust takes 5 to 7 times
+   the lines of the bash it replaces, so the bar is on the tool over its whole port, never on one PR
+   (the measurement is in RATIO_CONF).
 
 What retires each site left is the port plan's business (its phases), not this file's. --self-test runs
 the negative controls (self_test). Exit 0 clean, 1 on a finding, 2 on a usage or read error, a missing
@@ -43,6 +53,8 @@ import os
 import re
 import subprocess
 import sys
+
+from ratchet_git import ratchet_git, read_at, scratch_commit, scratch_put, scratch_run
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", ".local", "lib"))
 from rust_tests import heads_test_module, is_rust_test_file  # noqa: E402
@@ -67,31 +79,13 @@ STORE_CALL = re.compile(
 STORE_SCOPE = (".local/src/", ".local/lib/", ".local/bin/")
 # A symlink (.local/bin/<tool> -> ../src/<tool>/<tool>) is counted at its target, not twice.
 FIX_TITLE = re.compile(r"^fix(?:\([^)]*\))?!?:")
-
-
-def ratchet_git(root, *args):
-    return subprocess.run(["git", "-C", root, *args], check=True, capture_output=True, text=True).stdout
+RATIO_CONF = ".config/port-ratchet/ratio.conf"
 
 
 def files_at(root, rev=None):
     if rev:
         return ratchet_git(root, "ls-tree", "-r", "--name-only", rev).splitlines()
     return ratchet_git(root, "ls-files").splitlines()
-
-
-def read_at(root, path, rev=None):
-    """The file's text, None for a symlink (git keeps a link as its target path) or an unreadable file."""
-    try:
-        if rev:
-            if ratchet_git(root, "ls-tree", rev, "--", path).startswith("120000"):
-                return None
-            return ratchet_git(root, "show", f"{rev}:{path}")
-        if os.path.islink(os.path.join(root, path)):
-            return None
-        with open(os.path.join(root, path), encoding="utf-8", errors="replace") as f:
-            return f.read()
-    except (OSError, subprocess.CalledProcessError):
-        return None
 
 
 def is_shell(path, text):
@@ -106,11 +100,10 @@ def code_line(line):
     return s and not s.startswith(("#", "//"))
 
 
-def bridges(root, files, rev=None):
-    """Bridge sites keyed by the bash file named (its basename), else by the crate file of a sourcing script that names none."""
-    counts = collections.Counter()
+def crate_code_lines(root, files, rev=None, under=CRATE):
+    """(path, line) for each code line of the crate's Rust files under <under>: not a test file, above the test module."""
     for path in files:
-        if not path.startswith(CRATE) or not path.endswith(".rs") or is_rust_test_file(path):
+        if not path.startswith(under) or not path.endswith(".rs") or is_rust_test_file(path):
             continue
         text = read_at(root, path, rev)
         if text is None:
@@ -119,13 +112,19 @@ def bridges(root, files, rev=None):
         for i, line in enumerate(lines):
             if heads_test_module(lines, i):
                 break
-            if not code_line(line):
-                continue
-            libs = LIB_LITERAL.findall(line)
-            for lib in libs:
-                counts[lib.rsplit("/", 1)[-1]] += 1
-            if not libs and SOURCES.search(line):
-                counts[path] += 1
+            if code_line(line):
+                yield path, line
+
+
+def bridges(root, files, rev=None):
+    """Bridge sites keyed by the bash file named (its basename), else by the crate file of a sourcing script that names none."""
+    counts = collections.Counter()
+    for path, line in crate_code_lines(root, files, rev):
+        libs = LIB_LITERAL.findall(line)
+        for lib in libs:
+            counts[lib.rsplit("/", 1)[-1]] += 1
+        if not libs and SOURCES.search(line):
+            counts[path] += 1
     return counts
 
 
@@ -146,7 +145,8 @@ def storeops(root, files, rev=None):
     return counts
 
 
-def tool_lines(root, files, rev=None):
+def tool_lines(root, files, rev=None, code=False):
+    """tool -> its lines under .local/src/<tool> (code=True: only code lines, for rule 3)."""
     counts = collections.Counter()
     for path in files:
         parts = path.split("/")
@@ -156,8 +156,68 @@ def tool_lines(root, files, rev=None):
             continue
         text = read_at(root, path, rev)
         if text is not None:
-            counts[parts[2]] += text.count("\n")
+            counts[parts[2]] += sum(1 for ln in text.splitlines() if code_line(ln)) if code else text.count("\n")
     return counts
+
+
+def ratio_conf(text):
+    """RATIO_CONF -> (ratio, floor, {tool: (bash code lines at start, rust code lines at start, crate dir)})."""
+    ratio, floor, ports = None, 0, {}
+    for raw in text.splitlines():
+        w = raw.split("#", 1)[0].split()
+        if w[:1] == ["ratio"] and len(w) == 2:
+            ratio = float(w[1])
+        elif w[:1] == ["floor"] and len(w) == 2:
+            floor = int(w[1])
+        elif w[:1] == ["port"] and len(w) == 5 and w[1] in TOOLS:
+            ports[w[1]] = (int(w[2]), int(w[3]), w[4].rstrip("/") + "/")
+        elif w:
+            raise ValueError(f"{RATIO_CONF}: not 'ratio <r>', 'floor <n>' or 'port <tool> <bash> <rust> <dir>': {raw.strip()}")
+    return ratio, floor, ports
+
+
+def port_counts(root, files, rev, ports):
+    """tool -> (Rust code lines under its crate dir, its bash code lines) over <files> at <rev>."""
+    bash = tool_lines(root, files, rev, code=True)
+    return {t: (sum(1 for _ in crate_code_lines(root, files, rev, d)), bash[t]) for t, (_, _, d) in ports.items()}
+
+
+def ratio_findings(root, base, files, now_c, then_c):
+    """Rule 3's findings, and a line to print when it is skipped. The bar is the conf at REV; the conf
+    at head is only parsed, so a broken one fails the change that writes it, never the ones after."""
+    out = []
+    mine = read_at(root, RATIO_CONF)
+    if RATIO_CONF in now_c and mine is not None:
+        try:
+            ratio_conf(mine)
+        except ValueError as e:
+            out.append(f"{e}. Fix the line")
+    text = read_at(root, RATIO_CONF, base)
+    if text is None:
+        return out, f"no {RATIO_CONF} at {base}, the ratio rule skipped"
+    try:
+        ratio, floor, ports = ratio_conf(text)
+    except ValueError as e:
+        return out, f"{e} (at {base}), the ratio rule skipped"
+    if ratio is None:
+        return out, f"no ratio line in {RATIO_CONF} at {base}, the ratio rule skipped"
+    ports = {t: v for t, v in ports.items() if any(p.startswith(v[2]) for p in now_c + then_c)}
+    head, cut_now, cut_then = (port_counts(root, files, None, ports), port_counts(root, now_c, None, ports),
+                               port_counts(root, then_c, base, ports))
+    for t, (bash0, rust0, _) in sorted(ports.items()):
+        # REV's totals: head's, less the changed files at head, plus the same files at REV.
+        rust, bash = head[t]
+        was_rust, was_bash = (rust - cut_now[t][0] + cut_then[t][0], bash - cut_now[t][1] + cut_then[t][1])
+        added, gone = rust - rust0, bash0 - bash
+        now_x, was_x = added / max(gone, 1), (was_rust - rust0) / max(bash0 - was_bash, 1)
+        # Over the bar, the change's own Rust per bash line deleted must be at or under it, so the
+        # ratio falls toward the bar; a lower ratio alone would let a tool at 15x port at 14x.
+        step_x = (rust - was_rust) / max(was_bash - bash, 1)
+        if rust - was_rust >= floor and now_x > ratio and step_x > ratio:
+            out.append(f"ratio {t}: Rust +{added} against bash -{max(gone, 0)} since its start, {was_x:.1f}x at {base} -> "
+                       f"{now_x:.1f}x here, over {ratio:g}x, and this change ports at {step_x:.1f}x. Delete the bash this Rust replaces "
+                       f"(its callers too, not a wrapper), or port less here")
+    return out, None
 
 
 def self_test():
@@ -166,7 +226,10 @@ def self_test():
     counted line fail, naming the base count; the same sites once committed, a shrink and a renamed
     crate file pass with nothing to edit; no --base refuses; a feat that grows a tool's bash fails where
     a fix passes; and a tool whose bash shrinks may raise its own store-op calls by no more than the
-    lines it cut, never a bridge or a call outside its tree."""
+    lines it cut, never a bridge or a call outside its tree. Rule 3: Rust over the floor with no bash
+    deleted fails where the same Rust with bash deleted, Rust under the floor, test code and a lowered
+    ratio pass; over the bar, a change porting over it fails though the ratio falls; a change writing a
+    bad conf line fails, and a bad or missing conf at the base skips."""
     import shutil
     import tempfile
     me = os.path.abspath(__file__)
@@ -174,21 +237,16 @@ def self_test():
     checks = []
     try:
         def put(path, text):
-            os.makedirs(os.path.dirname(os.path.join(d, path)), exist_ok=True)
-            with open(os.path.join(d, path), "w", encoding="utf-8") as f:
-                f.write(text)
+            scratch_put(d, path, text)
 
         def run(*args):
-            ratchet_git(d, "add", "-A")
-            p = subprocess.run([sys.executable, me, "--root", d, *args], capture_output=True, text=True)
-            return p.returncode, p.stdout + p.stderr
+            return scratch_run(d, me, *args)
 
         def against(*args):
             return run("--base", "HEAD", *args)[0]
 
         def commit(msg):
-            ratchet_git(d, "add", "-A")
-            ratchet_git(d, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", msg)
+            scratch_commit(d, msg)
 
         def rs(*libs):
             return 'fn f() {\n    c.args(["-c", r#". "$1" && g"#]);\n' + "".join(f'    c.arg(lib("{l}"));\n' for l in libs) + "}\n"
@@ -237,6 +295,49 @@ def self_test():
         put(".local/src/fleet/src/x.rs", rs())
         put(".local/lib/c.sh", '#!/usr/bin/env bash\nc() { aq_store w; }\n')
         checks.append(("a shrink never lifts a store-op call outside the tool's tree", against() == 1))
+        commit("lifts")
+        dsh, drs = ".local/src/fleet-dispatch/d.sh", ".local/src/fleet/src/dispatch/m.rs"
+
+        def code(n, name="f"):
+            return "".join(f"fn {name}{i}() {{}}\n" for i in range(n))
+
+        put(dsh, "#!/usr/bin/env bash\n" + "".join(f"f{i}() {{ :; }}\n" for i in range(10)))
+        put(drs, code(12))
+        rc, out = run("--base", "HEAD")
+        checks.append(("no ratio conf at the base skips rule 3, saying so", rc == 0 and "the ratio rule skipped" in out))
+        put(drs, "")
+        put(RATIO_CONF, "ratio 7.5\nfloor 10\nport fleet-dispatch 10 0 .local/src/fleet/src/dispatch\n")
+        commit("ratio base")
+        put(drs, code(12))
+        rc, out = run("--base", "HEAD")
+        checks.append(("Rust over the floor with no bash deleted fails, naming the tool and both ratios",
+                       rc == 1 and "ratio fleet-dispatch: Rust +12 against bash -0 since its start, 0.0x at HEAD -> 12.0x here" in out))
+        put(dsh, "#!/usr/bin/env bash\n" + "".join(f"f{i}() {{ :; }}\n" for i in range(8)))
+        checks.append(("the same Rust with the bash it replaces deleted passes", against() == 0))
+        put(dsh, "#!/usr/bin/env bash\n" + "".join(f"f{i}() {{ :; }}\n" for i in range(10)))
+        put(drs, code(9))
+        checks.append(("Rust under the floor passes", against() == 0))
+        put(drs, "")
+        put(".local/src/fleet/src/dispatch/tests.rs", code(12))
+        put(".local/src/fleet/src/dispatch/n.rs", "#[cfg(test)]\nmod tests {\n" + code(12) + "}\n")
+        checks.append(("a test file and a test module are not counted", against() == 0))
+        put(drs, code(16))
+        put(dsh, "#!/usr/bin/env bash\n" + "".join(f"f{i}() {{ :; }}\n" for i in range(9)))
+        commit("over")
+        put(drs, code(16) + code(12, "g"))
+        put(dsh, "#!/usr/bin/env bash\n" + "".join(f"f{i}() {{ :; }}\n" for i in range(7)))
+        checks.append(("over the bar, a change porting at or under the bar passes", against() == 0))
+        put(dsh, "#!/usr/bin/env bash\n" + "".join(f"f{i}() {{ :; }}\n" for i in range(8)))
+        rc, out = run("--base", "HEAD")
+        checks.append(("over the bar, a change porting over it fails though the ratio falls",
+                       rc == 1 and "this change ports at 12.0x" in out))
+        put(dsh, "#!/usr/bin/env bash\n" + "".join(f"f{i}() {{ :; }}\n" for i in range(9)))
+        put(drs, code(16))
+        put(RATIO_CONF, "ratio 7.5\nfloor ten\n")
+        checks.append(("a change writing a bad ratio conf line fails", against() == 1))
+        commit("bad conf")
+        rc, out = run("--base", "HEAD")
+        checks.append(("a bad ratio conf at the base skips rule 3, saying so", rc == 0 and "the ratio rule skipped" in out))
     finally:
         shutil.rmtree(d, ignore_errors=True)
     bad = [name for name, ok in checks if not ok]
@@ -313,6 +414,10 @@ def main():
                     out.append(f"lines {t}: {then[t]} -> {now[t]}. A non-fix change to a tool the port targets adds no net bash: write it in Rust, or delete as much as it adds")
     else:
         print("port-ratchet: no PR title, the lines rule skipped")
+    found, skipped = ratio_findings(root, a.base, files, now_c, then_c)
+    out += found
+    if skipped:
+        print(f"port-ratchet: {skipped}")
     for line in out:
         print(f"port-ratchet: {line}", file=sys.stderr)
     if out:

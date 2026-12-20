@@ -122,11 +122,6 @@ pub fn read(runner: &dyn Runner) -> Result<Settings, String> {
     read_argv(runner, argv_of(&[CLI, "--json"]))
 }
 
-/// [`read`] for one registry group: the CLI reads that group's conf and overrides only.
-pub fn read_group(runner: &dyn Runner, group: &str) -> Result<Settings, String> {
-    read_argv(runner, argv_of(&[CLI, "--json", "--group", group]))
-}
-
 fn read_argv(runner: &dyn Runner, argv: Vec<String>) -> Result<Settings, String> {
     let (code, out) = runner.output(&argv)?;
     if !matches!(code, 0 | 1) {
@@ -175,28 +170,22 @@ pub fn source_text(k: &Setting) -> String {
 }
 
 /// A request to set a key: a standing override (no `until`) or a window.
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Default)]
 pub struct Set {
     pub key: String,
     /// The value as the form sent it, checked against the key's type before it reaches the argv.
-    #[serde(rename = "value")]
     pub to: String,
     /// `@<epoch>` or `YYYY-MM-DDTHH:MM` local, or empty for now.
-    #[serde(default)]
     pub from: String,
     /// `@<epoch>` or `YYYY-MM-DDTHH:MM` local, or empty for a standing override.
-    #[serde(default)]
     pub until: String,
 }
 
 /// A request to end a window (`from` is its start, as the schedule lists it) or, with no `from`,
 /// the key's standing override.
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Default)]
 pub struct End {
     pub key: String,
-    #[serde(default)]
     pub from: Option<i64>,
 }
 
@@ -305,7 +294,7 @@ pub fn set_argv(s: &Settings, req: &Set) -> Result<Vec<String>, String> {
 
 /// The argv of `settings end`: the key must be in the registry, and a window to end must be one the
 /// schedule lists by that start.
-pub fn end_argv(s: &Settings, e: &End) -> Result<Vec<String>, String> {
+pub(crate) fn end_argv(s: &Settings, e: &End) -> Result<Vec<String>, String> {
     known(s, &e.key)?;
     let mut a = argv_of(&[CLI, "end", &e.key]);
     if let Some(from) = e.from {
@@ -630,13 +619,6 @@ mod tests {
         assert!(end_argv(&c, &e("NOPE", None))
             .unwrap_err()
             .contains("not a setting"));
-    }
-
-    #[test]
-    fn the_request_bodies_refuse_a_field_they_do_not_know() {
-        assert!(serde_json::from_str::<Set>(r#"{"key":"A","value":"1","extra":1}"#).is_err());
-        assert!(serde_json::from_str::<End>(r#"{"key":"A","from":1,"x":1}"#).is_err());
-        assert!(serde_json::from_str::<End>(r#"{"key":"A"}"#).is_ok());
     }
 
     #[test]

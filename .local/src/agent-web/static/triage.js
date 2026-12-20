@@ -12,7 +12,7 @@
 // (`intake-apply`), Move routes an outbox line (`outbox-move`, `notes outbox move`), and Drop takes
 // any line out filing nothing: an outbox line by `outbox-drop` (`notes outbox drop`), a project's
 // line by `inbox-drop` (`notes ptask <p> --exact inbox drop`, from its sheet's owner; no why stamps `none given`). Each project with lines or switched off carries its `#inbox/off`
-// switch, posted to /api/settings/project, the writer Settings uses. A line with no kept answer
+// switch, written by the action table's row project-switch, the writer Settings uses. A line with no kept answer
 // changes only after Propose keeps one; a line no dry run or apply reads (its project switched off,
 // or on an agent sheet) shows with Drop alone and says why.
 
@@ -152,7 +152,7 @@ async function triSet(key, value) {
   tri.said = null;
   triRender();
   try {
-    await mutate({ route: "/api/settings/project", pending: `tri:inbox:${key}`, params: { profile, name, field: "inbox", value }, invalidates: [TRI_API, "/api/settings/projects"], throws: true });
+    await mutate({ action: "project-switch", ask: true, pending: `tri:inbox:${key}`, params: { profile, target: name, field: "inbox", value }, invalidates: [TRI_API, "/api/settings/projects"], throws: true });
     tri.said = { ok: true, text: `${name} inbox ${value}.` };
   } catch (e) { tri.said = { ok: false, text: `${name} inbox: ${e.message}` }; }
   triRender();

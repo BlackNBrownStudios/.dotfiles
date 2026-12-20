@@ -367,9 +367,11 @@ fi
 # pick base's build (the weights and picks jobs), so a change to it is not what picked its own run.
 harness='^(tests/(bootstrap\.sh|cpus\.sh|pick\.sh|pick-trace\.sh)$|\.local/lib/(test-pick|crate-links|uncomment)\.sh$|\.local/src/agent-core/src/pick(\.rs$|/)|\.local/src/fleet/src/core_cli/pick\.rs$)'
 grep -qE "$harness|$TEST_PICK_HARNESS_RE" <<<"$changed" && full "the change touches the test harness"
-# An agent-core that is not built, or predates `pick uncomment`, would read every file as empty and
-# pick nothing that a name in its code reaches. uncomment's own stderr says which, and how to build it.
-uncomment </dev/null >/dev/null || full "the picker's agent-core ($_UNCOMMENT_CORE) does not run pick uncomment"
+# An agent-core that is not built, predates `pick joined` (P212, the source graph) or cannot read the
+# source lines would read no file and pick nothing that a name in its code reaches. pick_core's own
+# stderr says which, and how to build it. Filled here, once: the `since` and `picked` subshells below
+# would each fill their own copy.
+_test_pick_joined || full "the picker's agent-core ($_UNCOMMENT_CORE) cannot read the source graph (pick joined)"
 _test_pick_helpers "$changed"
 [ -z "$_TEST_PICK_HELPER_FULL" ] || full "the change touches a helper the test harness runs"
 
@@ -423,14 +425,12 @@ fi
 # shellcheck source=pick-trace.sh
 [ -z "${PICK_FN_MAP:-}" ] || . "$DIR/pick-trace.sh"
 # The base lets the picker read a changed lib's diff, so a sourcer joins only when it calls a
-# function the change touched (_test_pick_touched).
+# function the change touched (`agent-core pick touched`).
 TEST_PICK_BASE=$base
 # With the function trace map of a full run (PICK_FN_MAP, tests.yml's weights job), a change to a fast
 # fleet tool's bash picks the tests whose run called a function it reaches, and the read above judges
 # the rest of the change; a test the map cannot speak for is judged against the whole change. A
 # map that cannot speak for the change leaves all of it to the read (test_pick_trace says why).
-# Filled here, once: the `since` and `picked` subshells below would each fill their own copy.
-_test_pick_joined
 trace= since=
 if [ -n "${PICK_FN_MAP:-}" ] && [ -n "$base" ] && { [ "$tier" = unit ] || [ "$tier" = integ ]; }; then
   test_pick_trace "$changed" "$PICK_FN_MAP"

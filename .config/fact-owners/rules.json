@@ -94,7 +94,6 @@
       ],
       "writers": [
         ".local/src/fleet/src/queue/stats.rs",
-        ".local/src/agent-queue/agent-queue",
         ".local/src/fleet/src/queue/outcome.rs",
         ".local/src/hub-core/src/queue.rs"
       ],

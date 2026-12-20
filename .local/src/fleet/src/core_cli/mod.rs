@@ -3,10 +3,13 @@
 //! so `--version` says `bash none`. A write to a closed pipe stops a listing quietly with exit 0, as
 //! `head` expects.
 
+mod audit;
 mod budget;
 mod calls;
+mod capabilities;
 mod hosts;
 mod judge;
+mod machine_mode;
 mod pick;
 mod project;
 mod prom;
@@ -23,7 +26,7 @@ use crate::EX_USAGE;
 
 pub(crate) fn usage(msg: &str) -> i32 {
     eprintln!(
-        "agent-core: {msg} (groups: budget, calls, hosts, judge, pick, project, prom, proof, live, transcript, state, settings, telemetry, wake)"
+        "agent-core: {msg} (groups: audit, budget, calls, capabilities, hosts, judge, machine-mode, pick, project, prom, proof, live, transcript, state, settings, telemetry, wake)"
     );
     EX_USAGE
 }
@@ -54,10 +57,13 @@ pub fn run(args: &[String]) -> i32 {
         return usage("no group");
     };
     let code = match group.as_str() {
+        "audit" => audit::run(rest),
         "budget" => budget::run(rest),
         "calls" => calls::run(rest),
+        "capabilities" => capabilities::run(rest),
         "hosts" => hosts::run(rest),
         "judge" => judge::run(rest),
+        "machine-mode" => machine_mode::run(rest),
         "pick" => pick::run(rest),
         "project" => project::run(rest),
         "prom" => prom::run(rest),

@@ -10,12 +10,11 @@
 //!   CI-only host names, one a line (nothing when it does not read)
 //! - `default NAME`: the default of one of those settings; exit 1 for any other name
 //! - `ssh-why HOST STDERR`: why an ssh call failed; exit 0 when the cause is lasting, 1 when passing
-//! - `panel-file`, `panel-publish TTL [SILENT...]` (the rows on stdin), `panel-snapshot` (exit 1 when
-//!   there is none within its ttl)
+//! - `panel-snapshot`: the published panel docs (exit 1 when there is none within its ttl); fleet-sessions'
+//!   `remote-panel` store op publishes them
 
 use super::{print_lines, usage};
 use crate::hosts::{self, Cfg};
-use std::io::Read;
 
 fn need<T: Clone>(v: &Result<T, String>) -> Result<T, i32> {
     v.clone().map_err(|e| {
@@ -28,23 +27,6 @@ fn line(v: Option<String>) -> i32 {
     match v {
         Some(s) => print_lines([s]),
         None => 1,
-    }
-}
-
-/// `panel-publish`: the rows on stdin published as this machine's panel doc.
-fn publish(ttl: &str, silent: &[&str]) -> i32 {
-    let mut rows = String::new();
-    if let Err(e) = std::io::stdin().read_to_string(&mut rows) {
-        eprintln!("fleet-hosts: panel rows: {e}");
-        return 1;
-    }
-    let silent: Vec<String> = silent.iter().map(|s| s.to_string()).collect();
-    match hosts::panel_publish(ttl, &rows, &silent) {
-        Ok(()) => 0,
-        Err(e) => {
-            eprintln!("fleet-hosts: {e}");
-            1
-        }
     }
 }
 
@@ -87,8 +69,6 @@ pub fn run(args: &[String]) -> i32 {
                 print_lines([why]);
                 i32::from(!lasting)
             }
-            ("panel-file", []) => print_lines([hosts::panel_file().to_string_lossy().into_owned()]),
-            ("panel-publish", [ttl, silent @ ..]) => publish(ttl, silent),
             ("panel-snapshot", []) => snapshot(),
             (v, _) => usage(&format!("hosts: unknown verb or wrong arguments '{v}'")),
         })

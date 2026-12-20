@@ -52,7 +52,6 @@
 .local/src/hub-core    tests/agent-web/tilecast-schema.sh
 .local/src/hub-core    .config/areas/groups
 .local/src/hub-core    .config/spend-work/classes
-.local/src/fleet       .local/src/agent-queue/
 .local/src/fleet       .local/src/agent-land/
 .local/src/fleet       .local/src/fleet-bench/
 .local/src/fleet       .local/src/fleet-dispatch/
@@ -71,3 +70,4 @@
 .local/src/project-map tests/fixtures/project-visibility.tsv
 .local/src/notes-cli   .config/priority/priorities.json
 .local/src/kblab       .local/bin/agentctl
+.local/src/kblab       tests/fixtures/kblab-routes.tsv

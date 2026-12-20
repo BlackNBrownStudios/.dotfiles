@@ -281,7 +281,7 @@ WAKE_BUDGET=$(agent-core settings get pace.WAKE_BUDGET); WAKE_SETTLE_MIN=$(agent
 # here (a worker verb loads no conf and reads no verdict).
 [ -n "$DISPATCH_WORKER_VERB" ] || [[ "$DISPATCH_SKIP_TTL_HOURS" =~ ^(0|[1-9][0-9]*)$ ]] || { echo "fleet-dispatch: DISPATCH_SKIP_TTL_HOURS is not a whole number of hours ($DISPATCH_CONF)" >&2; exit "$EX_CONFIG"; }
 LEVEL=$(machine_level)
-[ -n "$DISPATCH_WORKER_VERB" ] || read -r MAX_LOAD < <(level_scale DISPATCH_MAX_LOAD "$DISPATCH_MAX_LOAD")
+[ -n "$DISPATCH_WORKER_VERB" ] || read -r MAX_LOAD < <(level_scale DISPATCH_MAX_LOAD "$DISPATCH_MAX_LOAD") || { echo "fleet-dispatch: no scaled DISPATCH_MAX_LOAD (agent-core machine-mode scale said why)" >&2; exit "$EX_CONFIG"; }
 # The tier-3 and cleanup regexes (human-merge list, observer rows, shared-infrastructure words) are policy data in classes.json `tier3`.
 [ -n "$DISPATCH_WORKER_VERB" ] || load_tier3_policy   # a worker verb (kit, harness-ready, ...) reads none of them
 DIR="${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}" || exit 2

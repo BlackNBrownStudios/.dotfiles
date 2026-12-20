@@ -16,8 +16,8 @@
 //! where a dispatch or shepherd pass is its runner's Run now and has no row of its own; P5:
 //! Sentinel's and the pager's, `watch-companion-loop` and `agent-notify`; P6: the session and fleet
 //! rows of `sessions`; P7: the project, setting and lease rows; P8: the notes capture rows, `notes`;
-//! P10 and P9: the intake view and the intake review's rows, `intake`), each `do` row with the CLI
-//! it replaces in `cli`.
+//! P10 and P9: the intake view and the intake review's rows, `intake`; the kblab plan's P6: agent-web's
+//! queue and settings writes, `write_rows`), each `do` row with the CLI it replaces in `cli`.
 //! `every_hint_that_names_a_cli_has_a_row` fails when a hub-core hint tells the human to
 //! run a CLI command that has no row and is not on its `PENDING` list.
 
@@ -123,6 +123,9 @@ pub enum Kind {
     /// One line of free text up to `TEXT_MAX` (a capture, a title, a note's line as the page
     /// read it): no control character but a tab.
     Line,
+    /// Free text over several lines up to `BODY_MAX` (a queue item's task as the human typed
+    /// it): no control character but a newline, a carriage return or a tab.
+    Body,
     /// A switch: present as `1`, else absent.
     Flag,
     /// An intake line's kept answer, as `agentctl-inbox-triage --report` prints it: ten
@@ -137,6 +140,29 @@ pub struct Param {
     pub name: &'static str,
     pub kind: Kind,
     pub required: bool,
+}
+
+/// A param the caller may leave out.
+pub(crate) const fn opt(name: &'static str, kind: Kind) -> Param {
+    Param {
+        name,
+        kind,
+        required: false,
+    }
+}
+
+/// A param the caller must give.
+pub(crate) const fn req(name: &'static str, kind: Kind) -> Param {
+    Param {
+        name,
+        kind,
+        required: true,
+    }
+}
+
+/// A param as the request sent it, or empty: the writer words what an empty one means.
+pub(crate) fn arg(a: &Args, name: &str) -> String {
+    a.get(name).cloned().unwrap_or_default()
 }
 
 /// What a row's build reads: the runner, its sessions read, a runner's conf KIND, the clock, the
@@ -217,37 +243,18 @@ impl Def {
     }
 }
 
-const TARGET: Param = Param {
-    name: "target",
-    kind: Kind::Target,
-    required: true,
-};
-const ACCOUNT: Param = Param {
-    name: "account",
-    kind: Kind::Word,
-    required: true,
-};
+const TARGET: Param = req("target", Kind::Target);
+const ACCOUNT: Param = req("account", Kind::Word);
 const ON_SESSION: &[Param] = &[TARGET];
 const ON_SESSION_TO_ACCOUNT: &[Param] = &[TARGET, ACCOUNT];
 /// A watch by its file name, which `watch-companion-loop` checks against its registry.
-const WATCH: Param = Param {
-    name: "target",
-    kind: Kind::Word,
-    required: true,
-};
+const WATCH: Param = req("target", Kind::Word);
 /// The watch to recheck, or none for every tripped one.
 const WATCH_OR_TRIPPED: &[Param] = &[Param {
     required: false,
     ..WATCH
 }];
-const WATCH_BY_PR: &[Param] = &[
-    WATCH,
-    Param {
-        name: "pr",
-        kind: Kind::Pr,
-        required: true,
-    },
-];
+const WATCH_BY_PR: &[Param] = &[WATCH, req("pr", Kind::Pr)];
 
 fn session_def(a: Action) -> Def {
     Def {
@@ -304,32 +311,12 @@ fn cmd(argv: &[&str]) -> Step {
     }
 }
 
-const NAME: Param = Param {
-    name: "target",
-    kind: Kind::Word,
-    required: true,
-};
+const NAME: Param = req("target", Kind::Word);
 const ON_NAME: &[Param] = &[NAME];
-const SERVER: Param = Param {
-    name: "server",
-    kind: Kind::Word,
-    required: false,
-};
-const LINE: Param = Param {
-    name: "line",
-    kind: Kind::Text,
-    required: true,
-};
-const WHY: Param = Param {
-    name: "why",
-    kind: Kind::Text,
-    required: true,
-};
-const TEXT: Param = Param {
-    name: "text",
-    kind: Kind::Text,
-    required: true,
-};
+const SERVER: Param = opt("server", Kind::Word);
+const LINE: Param = req("line", Kind::Text);
+const WHY: Param = req("why", Kind::Text);
+const TEXT: Param = req("text", Kind::Text);
 
 /// Run now: a oneshot runner's pass starts without waiting for it to end (the page answers at
 /// once and the runner page shows the run); a persistent one is restarted, which is how its next
@@ -613,64 +600,17 @@ fn sentinel_rows() -> [Def; 4] {
 }
 
 /// The project's name and its notes profile, which every `notes projects` row takes.
-const ON_PROJECT: [Param; 2] = [
-    Param {
-        name: "target",
-        kind: Kind::Word,
-        required: true,
-    },
-    Param {
-        name: "profile",
-        kind: Kind::Word,
-        required: true,
-    },
-];
+const ON_PROJECT: [Param; 2] = [req("target", Kind::Word), req("profile", Kind::Word)];
 const SPRINT_LOCK: &[Param] = &[
     ON_PROJECT[0],
     ON_PROJECT[1],
-    Param {
-        name: "hours",
-        kind: Kind::Hours,
-        required: true,
-    },
-    Param {
-        name: "queue",
-        kind: Kind::Word,
-        required: false,
-    },
+    req("hours", Kind::Hours),
+    opt("queue", Kind::Word),
 ];
-const STAGE: &[Param] = &[
-    ON_PROJECT[0],
-    ON_PROJECT[1],
-    Param {
-        name: "stage",
-        kind: Kind::Word,
-        required: true,
-    },
-];
-const TARGET_PROMISE: &[Param] = &[
-    ON_PROJECT[0],
-    ON_PROJECT[1],
-    Param {
-        name: "promise",
-        kind: Kind::Target,
-        required: true,
-    },
-];
-const RELEASE: &[Param] = &[
-    ON_PROJECT[0],
-    ON_PROJECT[1],
-    Param {
-        name: "level",
-        kind: Kind::Word,
-        required: false,
-    },
-];
-const ON_SETTING: &[Param] = &[Param {
-    name: "target",
-    kind: Kind::Word,
-    required: true,
-}];
+const STAGE: &[Param] = &[ON_PROJECT[0], ON_PROJECT[1], req("stage", Kind::Word)];
+const TARGET_PROMISE: &[Param] = &[ON_PROJECT[0], ON_PROJECT[1], req("promise", Kind::Target)];
+const RELEASE: &[Param] = &[ON_PROJECT[0], ON_PROJECT[1], opt("level", Kind::Word)];
+const ON_SETTING: &[Param] = &[req("target", Kind::Word)];
 
 /// The `queue` of a sprint lock that queues the patch after the last sprint queued, rather than
 /// naming a version (`--queue` with no value).
@@ -848,6 +788,7 @@ fn project_and_setting_rows() -> Vec<Def> {
 
 mod hold_rows;
 mod item_rows;
+mod write_rows;
 
 /// Every action, in the order a page lists them.
 pub fn table() -> Vec<Def> {
@@ -862,6 +803,7 @@ pub fn table() -> Vec<Def> {
     t.extend(project_and_setting_rows());
     t.extend(intake::rows());
     t.extend(notes::rows());
+    t.extend(write_rows::rows());
     t
 }
 
@@ -874,6 +816,9 @@ const VALUE_MAX: usize = 200;
 /// A due line can be long, and `fleet-shepherd skip` refuses one cut short; a Focus row with its
 /// tags and marker comment runs past `VALUE_MAX` too.
 const TEXT_MAX: usize = 2000;
+/// measured: human-filed queue item files under ~/.agent/queue, n=1998: p50 1048 bytes, p99
+/// 2856, max 4912 (2026-12-20); the cap leaves room for a pasted log over three times the max.
+const BODY_MAX: usize = 16000; // mechanism: a bound on one typed task body, kept well above any task the add dialog holds
 
 fn valid(kind: Kind, v: &str) -> bool {
     let line = |max: usize| v.chars().count() <= max && !v.chars().any(char::is_control);
@@ -885,6 +830,12 @@ fn valid(kind: Kind, v: &str) -> bool {
         Kind::Arg => line(VALUE_MAX) && sessions::is_arg(v),
         Kind::Line => {
             v.chars().count() <= TEXT_MAX && !v.chars().any(|c| c.is_control() && c != '\t')
+        }
+        Kind::Body => {
+            v.chars().count() <= BODY_MAX
+                && !v
+                    .chars()
+                    .any(|c| c.is_control() && !matches!(c, '\t' | '\n' | '\r'))
         }
         Kind::Flag => v == "1",
         Kind::Pr => is_pr(v),
@@ -991,6 +942,8 @@ mod tests {
     mod hints;
     mod hold_rows;
     mod item_rows;
+    mod notes_rows;
+    mod write_rows;
 
     use super::*;
     use std::cell::RefCell;
@@ -1371,99 +1324,5 @@ mod tests {
         };
         run(&find(name).unwrap(), &args(a), true, &ctx)?;
         Ok(fake.0.into_inner())
-    }
-
-    const DOT: [(&str, &str); 2] = [("target", "dotfiles"), ("profile", "personal")];
-
-    fn on_dot<'a>(more: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
-        DOT.iter().chain(more).copied().collect()
-    }
-
-    #[test]
-    fn a_sprint_lock_runs_notes_projects_commit_with_its_hours_and_queue() {
-        assert_eq!(
-            ran("sprint-lock", &on_dot(&[("hours", "4.5")])).unwrap(),
-            ["notes projects --commit dotfiles --profile personal --hours 4.5"]
-        );
-        assert_eq!(
-            ran(
-                "sprint-lock",
-                &on_dot(&[("hours", "24"), ("queue", "next")])
-            )
-            .unwrap(),
-            ["notes projects --commit dotfiles --profile personal --hours 24 --queue"]
-        );
-        assert_eq!(
-            ran(
-                "sprint-lock",
-                &on_dot(&[("hours", "24"), ("queue", "v0.5.5")])
-            )
-            .unwrap(),
-            ["notes projects --commit dotfiles --profile personal --hours 24 --queue v0.5.5"]
-        );
-        for bad in [
-            ("hours", "0"),
-            ("hours", "-3"),
-            ("hours", "inf"),
-            ("hours", "x"),
-            ("hours", "1e3"),
-            ("hours", "+4"),
-        ] {
-            assert!(ran("sprint-lock", &on_dot(&[bad])).is_err(), "{bad:?}");
-        }
-        assert!(ran("sprint-lock", &on_dot(&[("hours", "4"), ("queue", "soon")])).is_err());
-        assert!(
-            ran("sprint-lock", &[("target", "dotfiles"), ("hours", "4")])
-                .unwrap_err()
-                .contains("needs profile")
-        );
-    }
-
-    #[test]
-    fn stage_target_and_release_run_their_notes_projects_flag() {
-        assert_eq!(
-            ran("stage", &on_dot(&[("stage", "beta")])).unwrap(),
-            ["notes projects --stage dotfiles --profile personal --set beta"]
-        );
-        assert_eq!(
-            ran("target", &on_dot(&[("promise", "v0.6.0 2026-12-20")])).unwrap(),
-            ["notes projects --target dotfiles --profile personal --set v0.6.0 2026-12-20"]
-        );
-        assert_eq!(
-            ran("target", &on_dot(&[("promise", "none")])).unwrap(),
-            ["notes projects --target dotfiles --profile personal --set none"]
-        );
-        for bad in ["v0.6 2026-12-20", "v0.6.0 2026-13-01", "v0.6.0", "--set x"] {
-            assert!(
-                ran("target", &on_dot(&[("promise", bad)])).is_err(),
-                "{bad}"
-            );
-        }
-        assert_eq!(
-            ran("version-release", &DOT).unwrap(),
-            ["notes projects --release dotfiles --profile personal"]
-        );
-        assert_eq!(
-            ran("version-release", &on_dot(&[("level", "minor")])).unwrap(),
-            ["notes projects --release dotfiles --profile personal --minor"]
-        );
-        assert!(ran("version-release", &on_dot(&[("level", "force")])).is_err());
-        assert!(ran("stage", &on_dot(&[("stage", "--force")])).is_err());
-        assert_eq!(find("version-release").unwrap().confirm, Confirm::Twice);
-    }
-
-    #[test]
-    fn promote_and_renew_run_their_one_cli() {
-        assert_eq!(
-            ran("promote", &[("target", "pace.PACE_SLACK_PCT")]).unwrap(),
-            ["settings promote pace.PACE_SLACK_PCT"]
-        );
-        assert!(ran("promote", &[("target", "-x")]).is_err());
-        assert_eq!(
-            ran("renew", &[]).unwrap(),
-            ["fleet-lease renew", "fleet-lease status"]
-        );
-        assert_eq!(find("renew").unwrap().confirm, Confirm::Once);
-        assert!(ran("renew", &[("target", "x")]).is_err());
     }
 }

@@ -174,7 +174,7 @@ fn holds_of(paths: &Paths, now: i64) -> Holds {
     }
 }
 
-fn mode_of(runner: &dyn Runner) -> Mode {
+pub(crate) fn mode_of(runner: &dyn Runner) -> Mode {
     let err = |error: String| Mode {
         error: Some(Shown::note(&error)),
         ..Mode::default()
@@ -307,12 +307,10 @@ pub fn release_argv(h: &Holds, req: &ReleaseReq) -> Result<Vec<String>, String> 
 
 /// A request to switch the machine mode; `auto` gives it back to the clock and `undo` puts back the
 /// state before the last hand switch (`machine-mode` refuses it once the mode has moved since).
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Default)]
 pub struct ModeReq {
     pub mode: String,
     /// With `undo`: the switch the Undo was shown for (`Mode::undo_at`), so a newer one is not taken back.
-    #[serde(default)]
     pub at: String,
 }
 
@@ -320,7 +318,7 @@ pub struct ModeReq {
 const MODE_VERBS: [&str; 6] = ["auto", "next", "hours", "clock", "undo", "--json"];
 
 /// `machine-mode <mode>` for a mode its modes file lists, or `machine-mode auto` or `undo`.
-pub fn mode_argv(m: &Mode, req: &ModeReq) -> Result<Vec<String>, String> {
+pub(crate) fn mode_argv(m: &Mode, req: &ModeReq) -> Result<Vec<String>, String> {
     if req.mode == "auto" {
         return Ok(argv_of(&["machine-mode", "auto"]));
     }
@@ -455,14 +453,6 @@ pub fn unquarantine_argv(w: &[Watch], req: &UnquarantineReq) -> Result<Vec<Strin
 /// The holds in force now (`action_table`'s `hold-release` checks its target against them).
 pub fn holds_now() -> Holds {
     holds_of(&Paths::from_env(), chrono::Utc::now().timestamp())
-}
-
-pub fn mode(runner: &dyn Runner, req: &ModeReq) -> Result<String, String> {
-    let m = mode_of(runner);
-    if let Some(e) = m.error {
-        return Err(e.full().to_string());
-    }
-    runner.run(&mode_argv(&m, req)?)
 }
 
 pub fn watch(runner: &dyn Runner, req: &WatchReq) -> Result<String, String> {

@@ -29,7 +29,8 @@ dispatch_core_off() {
 # rowref.sh) waits while HELD still lists that project. A line the board refused in other words (`the board refused it:`) waits out the day it was
 # refused (TODAY, the local date), since the scripts cannot tell when that board takes it. A line left for the planner (`plan: `, leave_for_plan) is the planner's until it plans the
 # line (a later `planned` record of the same words), so no sweep asks it again; the same words typed
-# again after that are new. near: for an outbox line asked again, the projects the lines written
+# again after that are new. A line put to the person in a vague ask (an `asked` record whose `to` is `vague`, vague.sh) waits
+# until it is dropped or left (a later `dropped` or `left` record of the same words). near: for an outbox line asked again, the projects the lines written
 # beside it were filed to (they left the outbox with their rows), from its newest left record that
 # names them.
 record_seen() {
@@ -42,8 +43,9 @@ record_seen() {
     ($paused | split("\n") | map(select(. != ""))) as $paused
     | ($held | split("\n") | map(select(. != "") | split("\t")[0])) as $held
     | def waits($pre; $list): (.why // "" | capture("^" + $pre + ": (?<p>[^:]+):")?) as $h | $h != null and ($list | index($h.p)) != null;
-    [inputs | select((.action == "refused" or .action == "left" or .action == "planned") and (.text | type) == "string")] as $r
-    | {seen: ([$r[] | if .action == "planned" then {key: ((.from // "") + "\t" + .text), value: false}
+    [inputs | select((.action == "refused" or .action == "left" or .action == "planned" or .action == "dropped" or (.action == "asked" and .to == "vague")) and (.text | type) == "string")] as $r
+    | {seen: ([$r[] | if .action == "planned" or .action == "dropped" then {key: ((.from // "") + "\t" + .text), value: false}
+               elif .action == "asked" then {key: ((.from // "") + "\t" + .text), value: true}
                else select(if (.why // "" | startswith("paused: ")) then waits("paused"; $paused) elif (.why // "" | startswith("unfiled: ")) then waits("unfiled"; $held) elif (.why // "" | startswith("plan: ")) then true elif (.why // "" | startswith("the board refused it: ")) then (.ts // "" | .[0:10]) == $today else ((.ts | epoch) // 0) >= $since end)
                | {key: ((.from // "") + "\t" + .text), value: true} end] | from_entries | with_entries(select(.value))),
        near: ([$r[] | select(.action == "left" and .from == "outbox" and (.near | type) == "string" and .near != "")

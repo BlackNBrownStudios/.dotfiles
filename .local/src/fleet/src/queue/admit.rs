@@ -1,13 +1,13 @@
 //! Intake admission's decisions: the admission log and its counts (the
 //! `admission` verb), whether an add is a land step of work under way, a job item's checks, the
 //! guards on `--row`, and what an add the queue does not take says and exits. Who may add at all is
-//! admission.rs (`pull_ok`); the caller's signals, the project map and the notes filing stay bash
-//! glue (lib/holds.sh), which passes their answers in.
+//! admission.rs (`pull_ok`); the caller's signals, the project map and the notes filing are read by
+//! the add's steps (add.rs, addsteps.rs), which pass their answers in.
 
 use crate::{clock, json};
 use std::path::Path;
 
-/// An add the board takes instead: nothing queued (AQ_EX_HELD in the bash entry).
+/// An add the board takes instead: nothing queued, exit 5.
 pub const EX_HELD: i32 = 5; // mechanism: the exit contract agent-queue add's callers read
 /// An add whose board row the board's intake refused (notes exit 6, AQ_EX_GATED).
 pub const EX_GATED: i32 = 6; // mechanism: the exit contract agent-queue add's callers read

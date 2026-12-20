@@ -10,9 +10,12 @@ load 'dotfiles_autopull'
   rust_tool fleet agent-queue 500 front
   touch "$SANDBOX/cargo.builds"
   # The first build runs out of the budget mid-build (exit 124, as building's timeout ends it); the next one builds.
+  # The backstop's detached pass (DOTFILES_AUTOPULL_BG) builds only once the test opens the gate (its first build waits), so it cannot move
+  # the checkout before the hold is checked (CI raced it to v2 while the pass ran its after builds, #6577).
+  mkfifo "$SANDBOX/cargo.gate"
   mv "$SANDBOX/bin/cargo" "$SANDBOX/bin/cargo-stub"
-  printf '#!/bin/sh\n[ -e "%s/cargo.cut" ] && rm "%s/cargo.cut" && exit 124\nexec "%s/bin/cargo-stub" "$@"\n' \
-    "$SANDBOX" "$SANDBOX" "$SANDBOX" >"$SANDBOX/bin/cargo"
+  printf '#!/bin/sh\n[ -e "%s/cargo.cut" ] && rm "%s/cargo.cut" && exit 124\n[ -z "$DOTFILES_AUTOPULL_BG" ] || [ ! -p "%s/cargo.gate" ] || { read -r _ <"%s/cargo.gate"; rm -f "%s/cargo.gate"; }\nexec "%s/bin/cargo-stub" "$@"\n' \
+    "$SANDBOX" "$SANDBOX" "$SANDBOX" "$SANDBOX" "$SANDBOX" "$SANDBOX" >"$SANDBOX/bin/cargo"
   chmod +x "$SANDBOX/bin/cargo"
   touch "$SANDBOX/cargo.cut"
   merge pub v2
@@ -28,6 +31,7 @@ load 'dotfiles_autopull'
   run cat "$c/held"
   assert_output --regexp "^1 [0-9]+ $v1\$"
   # The backstop request is the next pass: it builds v2 and moves the checkout with it.
+  timeout 60 sh -c 'echo go >"$1"' _ "$SANDBOX/cargo.gate"
   timeout 60 flock -x "$c/bg.lock" true
   assert_equal "$(cat "$PUB/f")" v2
   run cat "$PUB/.local/src/fleet/target/release/agent-queue"

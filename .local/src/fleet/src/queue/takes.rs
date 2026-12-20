@@ -2,7 +2,7 @@
 //! `--takes` value resolved to open rows, an add's takes checked against the items that already
 //! work them, `notes ptask run|start` on its row and each taken one (mark_row), and the shape
 //! signature of a row (shape_sig). Also slugify, the slug an add derives from a title. The ops that
-//! call them are in takesops.rs; lib/core.sh and settle.sh keep one-line wrappers.
+//! call them are in takesops.rs.
 
 use super::hold;
 use super::story::{self, Notes};

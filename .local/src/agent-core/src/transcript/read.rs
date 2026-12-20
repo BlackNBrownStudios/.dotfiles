@@ -100,6 +100,19 @@ pub(super) fn content_blocks(v: &Value) -> &[Value] {
         .map_or(&[], Vec::as_slice)
 }
 
+/// A tool result's text: a string, or its parts' string `text` joined by newlines.
+pub(super) fn text_of(v: Option<&Value>) -> String {
+    match v {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Array(a)) => a
+            .iter()
+            .filter_map(|p| p.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    }
+}
+
 /// The most of one message a card or a transcript page shows.
 const MAX_TEXT: usize = 4000;
 

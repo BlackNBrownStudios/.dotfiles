@@ -129,7 +129,7 @@ impl Ends {
     }
 
     /// unrated_end: an end that says nothing about the model (no end is none).
-    fn unrated_end(&self, end: &str) -> bool {
+    pub(super) fn unrated_end(&self, end: &str) -> bool {
         !end.is_empty() && self.unrated.iter().any(|u| u == end)
     }
 
@@ -139,13 +139,13 @@ impl Ends {
     }
 
     /// UNRATED_ENDS as the outcome ops take it (`--unrated`).
-    fn unrated_line(&self) -> String {
+    pub(super) fn unrated_line(&self) -> String {
         self.unrated.join(" ")
     }
 }
 
 /// kinds.json, as fleet-dispatch reads it: the outcome ops' `--kinds`.
-fn kinds() -> String {
+pub(super) fn kinds() -> String {
     match env("DISPATCH_KINDS") {
         k if !k.is_empty() => k,
         _ => format!("{}/.config/fleet-dispatch/kinds.json", env("HOME")),

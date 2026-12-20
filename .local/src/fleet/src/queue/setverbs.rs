@@ -2,7 +2,7 @@
 //! Each refusal says what the bash verb said (`agent-queue: <why>` on stderr, exit 1); a lock that
 //! stays busy exits 75. A verb that writes an item takes the exclusive queue lock, writes under it
 //! and lets it go before notes writes a row, as the bash did (ar-3025), then syncs the store as the
-//! entry's store_hook did. `place`, `retask` and `rehome` are rowverbs.rs and `set` and `link` setlink.rs,
+//! entry's store_hook did. `place`, `edit` and `rehome` are rowverbs.rs and `set` and `link` setlink.rs,
 //! on these helpers, and so are cancel, drop and drop-evidence (cancelverbs.rs).
 
 use super::add::{self, Setting};
@@ -172,7 +172,7 @@ fn comment_text(raw: &str) -> String {
         .collect()
 }
 
-/// The item with `line` added to its `## Comments` block: under the block when it has one (COMMENTS_AWK's
+/// The item with `line` added to its `## Comments` block: under the block when it has one (hold::split_comments's
 /// split), else in a new block; the file's trailing newlines cut first.
 fn with_comment(text: &str, line: &str) -> String {
     let base = text.trim_end_matches('\n');

@@ -188,48 +188,6 @@ pub const ROUTES: &[Route] = &[
     route("PUT", "/api/outbox", |_| "outbox.saved".into(), &[], &[]),
     route(
         "POST",
-        "/api/queue",
-        |_| "queue.added".into(),
-        &["project"],
-        &["task", "priority", "mode", "tags", "after", "row"],
-    ),
-    route(
-        "POST",
-        "/api/queue/bump",
-        |_| "queue.bumped".into(),
-        &["slug"],
-        &["priority"],
-    ),
-    route(
-        "POST",
-        "/api/settings/set",
-        |_| "settings.set".into(),
-        &["key"],
-        &["value", "from", "until"],
-    ),
-    route(
-        "POST",
-        "/api/settings/end",
-        |_| "settings.ended".into(),
-        &["key"],
-        &["from"],
-    ),
-    route(
-        "POST",
-        "/api/settings/project",
-        |_| "settings.project-set".into(),
-        &["name"],
-        &["profile", "field", "value"],
-    ),
-    route(
-        "POST",
-        "/api/settings/mode",
-        |_| "machine.mode".into(),
-        &["mode"],
-        &[],
-    ),
-    route(
-        "POST",
         "/api/alerts/watch",
         |f| {
             if f.get("paused") == Some(&Value::Bool(false)) {
@@ -603,14 +561,17 @@ mod tests {
         let e = entry(
             "ken",
             &Method::POST,
-            "/api/queue/bump",
-            br#"{"slug":"fix-x","priority":"high"}"#,
+            "/api/projects/prio",
+            br#"{"profile":"home","name":"demo","prio":"normal"}"#,
         );
         assert_eq!(
             (e.verb.as_str(), e.target.as_str()),
-            ("queue.bumped", "fix-x")
+            ("project.prio-set", "demo")
         );
-        assert_eq!(e.to, serde_json::json!({"priority": "high"}));
+        assert_eq!(
+            e.to,
+            serde_json::json!({"profile": "home", "prio": "normal"})
+        );
         let e = entry(
             "ken",
             &Method::POST,

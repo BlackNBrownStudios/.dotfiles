@@ -19,6 +19,8 @@ mod hand;
 mod ingest;
 #[path = "ptask_writer/ready.rs"]
 mod ready;
+#[path = "ptask_writer/show.rs"]
+mod show;
 #[path = "ptask_writer/waiting.rs"]
 mod waiting;
 use caller::as_writer;
@@ -1043,13 +1045,13 @@ fn edit_brief_refuses_a_brief_that_leaves_an_agent_row_unbriefed() {
     let good = "goal: the menu holds still\ncheck: the flicker test passes";
     ok(&agent(&h, &["edit", "dm-1", "--brief", good]));
     assert_eq!(board_details(&h, "dm-1").join("\n"), good, "{}", h.sheet());
-    // A writer copying another record's text (agent-queue retask, project-stage-check) names it.
+    // A writer copying another record's text (agent-queue edit, project-stage-check) names it.
     ok(&agent(
         &h,
         &["edit", "dm-1", "--allow-unbriefed", "--brief", "new words"],
     ));
     assert_eq!(board_details(&h, "dm-1"), ["new words"], "{}", h.sheet());
-    // An empty one clears the brief: retask to a one-line task, a row whose only detail was the
+    // An empty one clears the brief: edit to a one-line task, a row whose only detail was the
     // shaping paragraph.
     ok(&agent(
         &h,

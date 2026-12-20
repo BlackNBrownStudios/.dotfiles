@@ -28,7 +28,7 @@ inputs() {
   # they embed or build.rs reads is covered), and each outside path tests/rust-inputs.txt lists for
   # them (unit/ci_front_inputs.bats).
   printf '%s\n' tests/rust-toolchain tests/Dockerfile \
-    .local/src/agent-core .local/src/project-map .local/src/fleet .local/src/agent-queue .local/src/agent-land \
+    .local/src/agent-core .local/src/project-map .local/src/fleet .local/src/agent-land \
     .local/src/fleet-bench .local/src/fleet-dispatch .local/src/fleet-sessions \
     .config/agent-stores/stores.json .local/lib/board-keys.sh .local/lib/plan-phases.sh .local/lib/human-ask.sh .local/lib/end-reasons.conf .local/lib/agent-proof.sh .local/lib/judge.sh \
     .local/src/agent-run/lib/budget.sh .local/src/agent-run/lib/calls.sh .local/src/tmux/panel-palette.sh \

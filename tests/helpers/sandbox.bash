@@ -232,7 +232,8 @@ sandbox_split_tool() {
       rm -f "$SANDBOX/bin/$1"
       printf '#!/bin/sh\necho "%s: the Rust front is not built (cargo build --release -p fleet, in .local/src/fleet)" >&2\nexit 127\n' "$1" > "$SANDBOX/bin/$1"
       chmod +x "$SANDBOX/bin/$1"
-    elif [ "${2:-}" = shared ]; then
+    elif [ "${2:-}" = shared ] || [ ! -d "$REPO_ROOT/.local/src/$1" ]; then
+      # A tool that is Rust whole (agent-queue, P94) has no copied entry for its front to find, so it takes this path too.
       # Every sandboxed test runs this (sandbox_stubs) and a binary is about 1 MB, in a /tmp that is memory and
       # keeps each test's directory until the run ends (integ 3/6 ran it out at test 542): one copy a run, hard
       # linked into each sandbox. A hard link shares its inode, so $SANDBOX/bin/<tool> is a launcher of it, not a
@@ -362,7 +363,8 @@ sandbox_stubs() {
   # subjects shell out to `agent-ask` by name, and its whole state lives under $HOME
   # (`ASKS_ROOT="$HOME/.agent/asks"`), which is already sandboxed. There is nothing to fake.
   # `settings` too: the real notes binary runs `settings get` by name (doctor's urgent bars), on the fixture
-  # registry (SETTINGS_REGISTRY above) and the sandbox HOME's overrides.
+  # registry (SETTINGS_REGISTRY above) and the sandbox HOME's overrides. `forge-pr` and `fleet-host-run` too: the
+  # agent-queue front runs them from its own checkout's bin (src/queue/glue.rs), here $SANDBOX/bin.
   #
   # Without this a developer's own `~/.local/bin` supplies `agent-ask` on a laptop and
   # nothing does on a clean runner: a false pass locally, a silent gap in CI.
@@ -372,7 +374,7 @@ sandbox_stubs() {
   # legitimately) writes straight THROUGH the link and truncates the real script in the
   # repo. That is a test suite silently editing its own subject.
   local b
-  for b in ask-resume settings; do
+  for b in ask-resume settings forge-pr fleet-host-run; do
     [ -f "$REPO_ROOT/.local/bin/$b" ] || continue
     cp "$REPO_ROOT/.local/bin/$b" "$SANDBOX/bin/$b"
     chmod +x "$SANDBOX/bin/$b"
@@ -385,9 +387,8 @@ sandbox_stubs() {
   # The copies source ../lib/*.sh and the registry resolver relative to themselves, which
   # in a copy is $SANDBOX/lib. Point both at the repo's own.
   ln -sfn "$REPO_ROOT/.local/lib" "$SANDBOX/lib"
-  # And the panel palette, at ../src/tmux, and agent-queue's own lib, at ../src/agent-queue.
+  # And the panel palette, at ../src/tmux.
   mkdir -p "$SANDBOX/src" && ln -sfn "$REPO_ROOT/.local/src/tmux" "$SANDBOX/src/tmux"
-  ln -sfn "$REPO_ROOT/.local/src/agent-queue" "$SANDBOX/src/agent-queue"
   export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
 
   # The world resolver finds panel-lib beside itself, so it runs from the repo, not a copy.
@@ -449,6 +450,7 @@ inbox-plan INBOX_PLAN_MAX 3
 inbox-plan INBOX_PLAN_REVIEW_MAX 3
 inbox-triage INBOX_SWEEP_QUIET 30
 inbox-triage INBOX_TRIAGE_MAX 40
+inbox-triage INBOX_VAGUE_ASK_DAYS 3
 shepherd FLEET_SHEPHERD_GHOST_CANCEL 0
 shepherd FLEET_SHEPHERD_DEBOUNCE_MIN 60
 shepherd FLEET_SHEPHERD_UNHANDLED_MIN 60

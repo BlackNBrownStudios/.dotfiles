@@ -273,7 +273,7 @@ const tblDropdown = (el) => el?.dataset?.tsv !== undefined || (el?.dataset?.twin
 //   open() the fold map paint keeps (ui.js); draw(html): the whole paint, when it is more than paint(el, html);
 //          render(): the tab's own, for a table drawn inside a tab that draws itself (Home)
 //   state  the tab's own fields, kept beside data, err and sel on the object this returns, which
-//          also carries refresh(), render(), view(patch), repaint(), redraw(), html() and moved().
+//          also carries refresh(), render(), view(patch), top(), repaint(), redraw(), html() and moved().
 function tblTab(o) {
   const t = Object.assign({ data: null, err: null, sel: null }, o.state), id = o.id, pre = o.pre || "", elId = o.el || id;
   const shown = o.shown || (() => st.tab === o.tab);
@@ -367,6 +367,10 @@ function tblTab(o) {
     if (box) box.scrollTop = y;
     seekSection();
   });
+  // A view change (a page, a sort, a filter, another state) is a new list: its panel starts at the
+  // first row. A whole draw keeps the old scroll (ui.js paint), so a caller that reads a new list
+  // calls this once the read is drawn.
+  t.top = () => { const p = $(id + "-body")?.firstElementChild; if (p?.classList?.contains("kb-scroll")) p.scrollTop = 0; };
   // The view changed: the URL follows it and the server applies it.
   // A page pick keeps the view and brings the table's top back on screen once the page is drawn.
   t.view = (patch) => {
@@ -374,8 +378,7 @@ function tblTab(o) {
     setQuery(tblSet(st.views[o.tab], patch, pre));
     if (o.reset) o.reset(t);
     const read = t.refresh();
-    // A view change (a page, a sort, a filter) is a new list: its panel starts at the first row.
-    Promise.resolve(read).then(() => { const p = $(id + "-body")?.firstElementChild; if (p?.classList?.contains("kb-scroll")) p.scrollTop = 0; });
+    Promise.resolve(read).then(t.top);
     if (paged) Promise.resolve(read).then(() => { const b = $(id + "-body"); if (b && b.getBoundingClientRect().top < 0) b.scrollIntoView({ block: "start" }); $(elId)?.querySelector(`[data-tbl="${pre}"] .tpager [aria-current]`)?.focus({ preventScroll: true }); });
   };
   // The bar's, the headers' and the pager's events from this table's own block. A picked

@@ -1,14 +1,20 @@
 //! The test picker's reads of shell text (plan plesa-wlak-me-through-expressive-hamster P199,
-//! P211): `tests/pick.sh`, `.local/lib/test-pick.sh` and `tests/pick-trace.sh` call them as
+//! P211, P212, P213): `tests/pick.sh`, `.local/lib/test-pick.sh` and `tests/pick-trace.sh` call them as
 //! `agent-core pick <verb>`. [`uncomment`] is the comment strip test-pick.sh and release-state read
 //! every script through; [`span`] reads a file's function spans, [`code`] a line as code, [`reads`]
-//! answers which functions a diff touches or names a word and whether a text calls one, and
-//! [`trace`] sums the function trace's scope.
+//! answers which functions a diff touches or names a word and whether a text calls one, [`graph`]
+//! reads which files source which, [`close`] closes touched names over the calls of a set of files,
+//! [`trace`] sums the function trace's scope and [`trace_read`] reads a change against its map, and
+//! [`state`] builds what test-pick.sh matches a test against for one change list (P213).
 
+pub mod close;
 pub mod code;
+pub mod graph;
 pub mod reads;
 pub mod span;
+pub mod state;
 pub mod trace;
+pub mod trace_read;
 
 /// `text` without its shell comments, one output line per kept input line, each ending in `\n`:
 /// a line whose first non-blank is `#` is dropped, and a `#` that follows a blank outside quotes
@@ -58,6 +64,11 @@ fn code_of(line: &[u8]) -> Option<&[u8]> {
 /// POSIX `[[:space:]]` in the C locale: space, tab, newline, vertical tab, form feed, carriage return.
 pub(crate) fn blank(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
+}
+
+/// `s[p]` starts a word: the line start, or a blank or a byte of `set` before it.
+pub(crate) fn sep_before(s: &[u8], p: usize, set: &[u8]) -> bool {
+    p == 0 || blank(s[p - 1]) || set.contains(&s[p - 1])
 }
 
 /// The records awk reads from `text`: its lines split at `\n`, a final newline ending the last one.

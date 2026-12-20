@@ -54,9 +54,9 @@ const qst = tblTab({
   body: qBody,
   draw: (html) => {
     // Focus in the Candidates' bar: their table repaints around it. Otherwise a redraw keeps a
-    // reply half typed into an answer card.
+    // reply half typed into an answer card, and paint keeps each table panel's scroll.
     if (qcd.repaint()) return;
-    abKeep(() => keepTyping("#flow .kb-card", () => { $("q-list").innerHTML = html; }));
+    abKeep(() => keepTyping("#flow .kb-card", () => paint($("q-list"), html, qst.open)));
   },
 });
 
@@ -729,10 +729,10 @@ async function qAdd() {
   if (!d.task.trim()) { dialogSay(Q_DLG, "Type the task."); $("q-task").focus(); return; }
   qst.msg = ""; dialogSay(Q_DLG, "");
   // Where a new item sits in a filtered, paged table is the server's to say: the table reads again.
-  const r = await mutate({ route: "/api/queue", params: d, pending: Q_DLG, invalidates: [...Q_KEYS, "/api/flow"], say: (m) => dialogSay(Q_DLG, m) });
+  const r = await mutate({ action: "item-add", params: d, pending: Q_DLG, invalidates: [...Q_KEYS, "/api/flow"], say: (m) => dialogSay(Q_DLG, m) });
   if (r) {
     // agent-queue says "<state> <slug> -> <file>", then the plan start's own lines.
-    qst.msg = (r.out || "queued").split(" -> ")[0].replace(/^(\w+) /, (m, w) => w[0].toUpperCase() + w.slice(1) + ": ");
+    qst.msg = (r.output || "queued").split(" -> ")[0].replace(/^(\w+) /, (m, w) => w[0].toUpperCase() + w.slice(1) + ": ");
     qst.bad = false;
     qst.draft = Object.assign({}, d, { task: "", after: "" });
     for (const id of ["q-task", "q-after"]) $(id).value = "";
@@ -750,7 +750,7 @@ function qBump(sel) {
   };
   qst.msg = "";
   return mutate({
-    route: "/api/queue/bump", params: { slug, priority }, pending: sel.dataset.pending,
+    action: "item-bump", params: { target: slug, priority }, pending: sel.dataset.pending,
     patch: { [key]: (d) => at(d, (x) => { x.priority = priority; }) },
     into: { [key]: (d, a) => (a.item ? at(d, (x) => Object.assign(x, a.item)) : undefined) },
     invalidates: ["/api/flow"],
@@ -798,7 +798,7 @@ function qRailPick(key) {
   if (!chip) { qst.render(); flowQ.read(); return; }
   setQuery(tblSet(st.views.flow, { s: chip, only: "" }));
   qst.render();
-  refreshQueue();
+  refreshQueue().then(qst.top);
 }
 $("flow").addEventListener("click", (e) => {
   const t = e.target;
@@ -807,7 +807,7 @@ $("flow").addEventListener("click", (e) => {
   const point = t.closest("[data-rail]");
   if (point) { qRailPick(point.dataset.rail); return; }
   const only = t.closest("[data-qonly]");
-  if (only) { setQuery(tblSet(st.views.flow, { s: qst.state, only: only.dataset.qonly })); refreshQueue(); return; }
+  if (only) { setQuery(tblSet(st.views.flow, { s: qst.state, only: only.dataset.qonly })); refreshQueue().then(qst.top); return; }
   // An opened ask-held row's answer card (an ask's or a session's) answers as on Home, then reads
   // the row again: the answer or the park moves it.
   const card = t.closest(".kb-card[data-t], .kb-card[data-id]");

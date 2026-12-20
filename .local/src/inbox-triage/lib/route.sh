@@ -314,7 +314,7 @@ route() {
   local filed_board=""
   local own rw
   feed="$(jq_feed -rR "$ANSWER_JQ" <<<"$out")" || { feed_failed "the model's answers"; return 1; }
-  while IFS=$'\x1f' read -r n action id of dest lane plan why epic own rows cands by goal check; do
+  while IFS=$'\x1f' read -r n action id of dest lane plan why epic own rows cands by goal check class; do
     [ "$n" -ge 1 ] 2>/dev/null && [ "$n" -le "${#raws[@]}" ] || continue
     raw="${raws[n - 1]}" from="${froms[n - 1]}" text="${texts[n - 1]}"
     [ -n "$raw" ] || continue
@@ -410,11 +410,7 @@ route() {
         # What the person wrote around it, so the answer can be given from the card alone.
         ask_project "$text" "$why" "$(clean 600 <<<"$(ask_context "$n" "$text")")" "${cv[@]}"
         ;;
-      skip)
-        # A session's follow-up that asks for no work leaves, with the reason; anyone else's stays.
-        if is_session "$text"; then drop_session "$from" "$raw" "$text" "$how" || continue
-        else leave "${why:-skipped}"; fi
-        ;;
+      skip) route_skip "$from" "$raw" "$text" "$how" "$class" "${why:-skipped}" || continue ;;
       *) leave "${why:-skipped}" ;;
     esac
   # A repeat of a line above (field 4, line) sorts after every other answer, so the row it joins is filed first.

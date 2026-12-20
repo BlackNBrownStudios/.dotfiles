@@ -7,11 +7,11 @@
 # home-config flagged gungan's tests.yml as a deploy, ar-5591).
 # The read is agent-core's `pick uncomment` (agent_core::pick, plan plesa-wlak-me-through-expressive-hamster
 # P199), the agent-core beside this lib (its checkout's .local/bin link), never one on PATH; pick_core runs
-# any `agent-core pick` verb so (test-pick.sh's span readers and pick-trace.sh's sums too, P211). One that
+# any `agent-core pick` verb so (test-pick.sh's span readers and pick-trace.sh's sums too, P211, the source graph and the trace map's read, P212, and test-pick.sh's per-change state, P213). One that
 # is not built exits 127 with the build command, and an older one 64 on a verb it lacks. So a missing or
 # older build never reads every file as empty, every caller takes a failed read as an over-read:
 # tests/pick.sh and _test_pick_helpers run the whole tier, test_picked and _test_pick_calls take it as a
-# hit, _test_pick_touched and _test_pick_naming as the whole file, and release-state's workflow_code keeps
+# hit, `pick touched` as the whole file, and release-state's workflow_code keeps
 # the raw file.
 _UNCOMMENT_CORE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/agent-core"
 pick_core() {
