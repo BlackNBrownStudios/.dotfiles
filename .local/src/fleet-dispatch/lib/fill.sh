@@ -997,9 +997,7 @@ t3_rows() {
       pidle=$(pool_idle_of "$name")
       n=0
       board=$(rows "$prof" "$name" agent); scope=${draft:+$(dispatch_store draft-scope <<<"$board")}
-      row_kinds_load <<<"$board"
-      row_holds_load "$name" <<<"$board"
-      row_sigs_load <<<"$board"
+      board_facts_load "$name" "$board"
       recs=''   # one record a row, one jq a board (ROW_RECS_JQ), as cmd_candidates
       while IFS=$'\t' read -r key text; do
         [ -n "$key" ] || continue

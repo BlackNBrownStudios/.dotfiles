@@ -31,13 +31,16 @@ row_kinds_load() {
   for i in "${!texts[@]}"; do ROW_KIND[${texts[$i]}]=${types[$i]}; done
 }
 
+# board_facts_load <project> <rows> -- a walk's per-board reads, one call each: kinds, holds and sigs.
+board_facts_load() { row_kinds_load <<<"$2"; row_holds_load "$1" <<<"$2"; row_sigs_load <<<"$2"; }
+
 # row_holds_load <project> [<key> <text>] -- what holds each row of the board's `key TAB text` lines on
 # stdin, or the one row given, from one `store row-holds` call (P215): T3_OF by the text's body past
 # `- [ ] ` ("tags US full", t3_skip_into), CLEANUP_OF by "project TAB text" on a DISPATCH_CLEANUP_PROJECTS
-# project (cleanup_row_set) and SCOPE_OFF by scope_key while SCOPE_HOLDS has any (scope_off_set).
+# project (cleanup_row_set) and SCOPE_OFF by scope_key_into while SCOPE_HOLDS has any (scope_off_set).
 # A call that fails or answers short says so and holds each row a pass: T3_OF and SCOPE_OFF name the failure.
 row_holds_load() {
-  local p=$1 key text c='' ck='' i recs='' tags full cl scope KIND   # KIND local: a reader's caller keeps its own
+  local key text tags full cl scope sk KIND p=$1 c='' ck='' i recs=''   # KIND local: a reader's caller keeps its own
   local -a keys=() texts=() out=() sa=()
   if [ $# -gt 1 ]; then keys=("$2") texts=("$3"); else
     while IFS=$'\t' read -r key text; do [ -n "$text" ] && keys+=("$key") texts+=("$text"); done
@@ -45,8 +48,7 @@ row_holds_load() {
   [ ${#texts[@]} -gt 0 ] || return 0
   [ -z "$p" ] || [[ " $DISPATCH_CLEANUP_PROJECTS " != *" $p "* ]] || { ck=1; load_kinds; }
   if [ -n "${SCOPE_HOLDS:-}" ] && [ -n "$p" ]; then
-    [ -n "${SCOPE_REPO[$p]+x}" ] || SCOPE_REPO[$p]=$(item_repo "$p")
-    sa=(--scopes "$SCOPE_HOLDS" --repo "${SCOPE_REPO[$p]}")
+    sa=(--scopes "$SCOPE_HOLDS" --repo "$(item_repo "$p")")   # one read a board, and only while a scope hold is set
   fi
   for i in "${!texts[@]}"; do
     KIND=''   # parsed only when the list or the cleanup verdict reads it (row_kind_set may fork)
@@ -65,7 +67,7 @@ row_holds_load() {
     text=${texts[$i]}
     T3_OF[${text#- \[ \] }]=$tags$ROW_US$full
     [ -z "$ck" ] || CLEANUP_OF[$p$'\t'$text]=$cl
-    [ ${#sa[@]} -eq 0 ] || SCOPE_OFF[$(scope_key "$p" "${keys[$i]}" "$text")]=$scope
+    [ ${#sa[@]} -eq 0 ] || { scope_key_into sk "$p" "${keys[$i]}" "$text"; SCOPE_OFF[$sk]=$scope; }
   done
 }
 
@@ -483,12 +485,12 @@ row_off_set() {
   [ -n "$OFF" ] || [ -z "${SCOPE_HOLDS:-}" ] || scope_off_set "$1" "$2" "$3"
 }
 
-# scope_key <project> <key> <text> -> SCOPE_OFF's key: the row under the holds it was read with, so a
-# load_gates that re-reads SCOPE_HOLDS needs no reset.
-scope_key() { printf '%s\v%s\t%s\t%s' "$SCOPE_HOLDS" "$1" "$2" "$3"; }
+# scope_key_into <var> <project> <key> <text> -> SCOPE_OFF's key into <var>: the row under the holds it
+# was read with, so a load_gates that re-reads SCOPE_HOLDS needs no reset. No subshell: a walk calls it a row.
+scope_key_into() { printf -v "$1" '%s\v%s\t%s\t%s' "$SCOPE_HOLDS" "$2" "$3" "$4"; }
 
 scope_off_set() {
-  local k; k=$(scope_key "$1" "$2" "$3")
+  local k; scope_key_into k "$1" "$2" "$3"
   [ -n "${SCOPE_OFF[$k]+x}" ] || row_holds_load "$1" "$2" "$3"
   OFF=${SCOPE_OFF[$k]:-}
 }
@@ -761,9 +763,7 @@ cmd_candidates() {
       [ "${SUGGEST:-0}" = 1 ] && [ -n "$(git -C "$repo" log -1 --since=24.hours --format=%h 2>/dev/null)" ] && active=true
       for lane in human agent; do
         board=$(rows "$prof" "$name" "$lane"); scope=${draft:+$(dispatch_store draft-scope <<<"$board")}
-        row_kinds_load <<<"$board"
-        row_holds_load "$name" <<<"$board"
-        row_sigs_load <<<"$board"
+        board_facts_load "$name" "$board"
         # Each value below comes from a _set helper, never $(...): a row costs no subshell (ar-4512).
         # A row's fields go into one record (ROW_RS, ROW_US) and one jq a board builds every object:
         # a jq a row was 3,704 forks a pass and most of a walk's time (ar-4911).
