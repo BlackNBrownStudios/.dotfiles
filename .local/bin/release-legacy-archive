@@ -82,6 +82,7 @@ jq -s 'map({(.tag): .}) | add // {}' "$tmp/tags" >"$tmp/tagmap"
 start="$(jq -s --arg k "$proj" '[.[] | select(.project == $k and .provenance == "flow") | .at | numbers] | min // empty' "$tmp/tags")"
 
 # The release workflows (see the header), each a file name the Actions API takes as an id.
+# bounded: $covered names the projects of one repo
 mapfile -t workflows < <(jq -r --arg k "$repo_key" --argjson ps "$covered" '
   .trackers as $t
   | [$t | to_entries[] | select(.value | type == "object") | select(.key as $x | any($ps[]; . == $x))
@@ -135,6 +136,7 @@ for p in $(jq -r .project "$tmp/deploys" | sort -u); do
   "$RELEASE_STATE" provenance --dated "$p" "${vs[@]}" 2>/dev/null | jq -c --arg p "$p" '. + {project: $p}' >>"$tmp/dprov" \
     || die "release-state provenance $p failed"
 done
+# bounded: $covered names the projects of one repo
 jq -s --slurpfile pv "$tmp/dprov" --argjson ps "$covered" '
   ($pv | map({("\(.project)\t\(.value)\t\(.at)"): .provenance}) | add // {}) as $pm
   | map(. + {provenance: ($pm["\(.project)\t\(.version)\t\(.created_at | fromdate)"] // "legacy")})
