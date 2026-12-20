@@ -406,14 +406,8 @@ pub fn verdicts(asks: &Path, verdicts: &Path) -> Vec<String> {
     out
 }
 
-/// One Langfuse score-create event per verdict (`verdicts` lines) judged after `mark` and since
-/// `since` whose call in `calls` has a session id: a CATEGORICAL score named for the agent, valued
-/// with its call, its comment the rule and reason, its level in metadata when it has one (a score
-/// takes no tags), on the session its call ran as. The score id is the verdict's, so a resend
-/// overwrites it. The timestamp is UTC, since an ask's judged_at has a basic offset that
-/// Langfuse's datetime check rejects. Each event carries `epoch` at the top level for the
-/// caller's mark; strip it before sending.
-pub fn langfuse_events(calls: &str, since: i64, mark: i64, verdicts: &str) -> Vec<String> {
+/// Each call id's session id, the last line of an id winning; a call with none is left out.
+fn call_sessions(calls: &str) -> Vec<(String, Value)> {
     let mut sid: Vec<(String, Value)> = Vec::new();
     for c in json::values(calls) {
         let (Some(id), s) = (c.at("id").as_str(), c.at("session_id")) else {
@@ -424,7 +418,34 @@ pub fn langfuse_events(calls: &str, since: i64, mark: i64, verdicts: &str) -> Ve
             sid.push((id.to_string(), s.clone()));
         }
     }
+    sid
+}
+
+/// A verdict's score metadata: subject, project, rule, judge call, and its level when it has one.
+fn score_meta(v: &Value) -> Value {
+    let mut meta = Value::obj(vec![
+        ("subject", v.at("subject").clone()),
+        ("project", v.at("project").clone()),
+        ("rule", v.at("rule").clone()),
+        ("judge_call", v.at("judge_call").clone()),
+    ]);
     let empty = Value::Str(String::new());
+    let level = v.or("level", &empty);
+    if level != &empty {
+        meta.put("level", level.clone());
+    }
+    meta
+}
+
+/// One Langfuse score-create event per verdict (`verdicts` lines) judged after `mark` and since
+/// `since` whose call in `calls` has a session id: a CATEGORICAL score named for the agent, valued
+/// with its call, its comment the rule and reason, its level in metadata when it has one (a score
+/// takes no tags), on the session its call ran as. The score id is the verdict's, so a resend
+/// overwrites it. The timestamp is UTC, since an ask's judged_at has a basic offset that
+/// Langfuse's datetime check rejects. Each event carries `epoch` at the top level for the
+/// caller's mark; strip it before sending.
+pub fn langfuse_events(calls: &str, since: i64, mark: i64, verdicts: &str) -> Vec<String> {
+    let sid = call_sessions(calls);
     let s = |x: String| Value::Str(x);
     json::values(verdicts)
         .iter()
@@ -436,16 +457,7 @@ pub fn langfuse_events(calls: &str, since: i64, mark: i64, verdicts: &str) -> Ve
                 return None;
             }
             let subject = v.at("subject").text();
-            let mut meta = Value::obj(vec![
-                ("subject", v.at("subject").clone()),
-                ("project", v.at("project").clone()),
-                ("rule", v.at("rule").clone()),
-                ("judge_call", v.at("judge_call").clone()),
-            ]);
-            let level = v.or("level", &empty);
-            if level != &empty {
-                meta.put("level", level.clone());
-            }
+            let meta = score_meta(v);
             Some(
                 Value::obj(vec![
                     ("id", s(format!("jv:{call}:{subject}:{e}"))),
