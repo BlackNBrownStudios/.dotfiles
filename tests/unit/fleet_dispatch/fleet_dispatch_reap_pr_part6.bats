@@ -200,8 +200,8 @@ load 'fleet_dispatch_reap_pr'
   local n=0 bad='' tags owner_ owner color stamp ANS head want case it got
   ask_read() {
     case "$1" in
-      decision) [[ "$ANS" != approve && "$ANS" != hold ]] || echo "q? -> $ANS" ;;
-      answer-names) [ "$ANS" = none ] || { [ "$ANS" = judge ] && echo approve || echo "$ANS"; } ;;
+      decision) [[ "$ANS" = none || "$ANS" = judge ]] || echo "q? -> $ANS" ;;
+      show) [ "$ANS" = none ] || printf 'status: answered\nanswer: %s\n' "$([ "$ANS" = judge ] && echo approve || echo "$ANS")" ;;
     esac
   }
   while IFS=$'\t' read -r tags owner_ owner color stamp ANS head want case; do
@@ -213,7 +213,7 @@ load 'fleet_dispatch_reap_pr'
     [ "$got" = "$want" ] || bad="$bad'$tags' $owner_/$owner $color '$stamp' $ANS at $head -> $got (want $want): $case"$'\n'
     n=$((n + 1))
   done < <(grep -v '^#' "$REPO_ROOT/tests/fixtures/human-merges-pr.tsv" | grep -v '^$')
-  [ "$n" -ge 14 ] || fail "the fixture lost its rows: $n"
+  [ "$n" -ge 17 ] || fail "the fixture lost its rows: $n"
   [ -z "$bad" ] || fail "$bad"
 }
 
