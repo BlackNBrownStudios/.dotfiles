@@ -16,6 +16,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
     route(c, super::launch::OPS)
         .or_else(|| route(c, super::restore::OPS))
         .or_else(|| route(c, super::start::OPS))
+        .or_else(|| route(c, super::startrows::OPS))
         .or_else(|| route(c, super::trainee::OPS))
         .or_else(|| route(c, bash_fns::OPS))
         .or_else(|| route(c, super::held::OPS))

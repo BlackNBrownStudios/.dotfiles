@@ -469,7 +469,7 @@ host_why() {
 # starts OOM-rebooted razer-laptop 2026-12-05, when only a pass checked its room (ar-8162).
 hand_host_why() {
   probe_hosts "$1"
-  host_why "$1" "$(weight_units "$(jq -r '.weight // "light"' <<<"$2")")"
+  host_why "$1" "$(dispatch_store item-units <<<"$2")"
 }
 
 # host_cores <name> <nproc> -> the cores a worker's pace divides by: its agent_cores, else the nproc its probe read.
@@ -677,7 +677,7 @@ host_share() {
 place_host() {
   local name need share best='' top=-1 ws dir='' oom
   [ ${#HOST_PROBE[@]} -gt 0 ] || return 1
-  need=$(weight_units "$(jq -r '.weight // "light"' <<<"$1")")
+  need=$(dispatch_store item-units <<<"$1")
   ! slot_full || dir=$(project_repo_path "$(jq -r .project <<<"$1")")
   oom=" $(jq -r '.oom // empty' <<<"$1") "
   ws=$'\n'$(fleet_peer_rows | jq -r 'select(.local == true) | .name')$'\n'

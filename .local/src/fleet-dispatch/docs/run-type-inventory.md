@@ -72,7 +72,7 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/launch.sh` | `gateway_launch` | branch | the launch arms: claude-lazer, opencode, agy, codex each build their own command | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/launch.sh` | `gateway_runenv` | owner | the opencode environment of a gateway run | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/launch.sh` | `harness_needs_why` | branch | a canary item skips the capability routing | item_match | keep |
-| `.local/src/fleet-dispatch/lib/launch.sh` | `harness_route` | branch | an opencode launcher strips its provider prefix off the model id | harnesses | keep |
+| `.local/src/fleet/src/dispatch/launch.rs` | `route` | branch | an opencode launcher strips its provider prefix off the model id (harness_route's store op) | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/launch.sh` | `harness_spends_gateway` | branch | GATEWAY_LAUNCHERS (opencode, claude-lazer) decide which harness spends the gateway | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/launch.sh` | `harness_tier_why` | branch | a canary item is exempt from a harness's trust ceiling | item_match | keep |
 | `.local/src/fleet-dispatch/lib/launch.sh` | `replay_record` | branch | a non-claude run with a lane sandbox records a replay | holds_claude_room | keep |

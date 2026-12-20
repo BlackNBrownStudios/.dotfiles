@@ -190,7 +190,7 @@ claude_only_skip() {
 # which a floor's own UNITS_FREE does not reset). start_items takes them at the
 # pick, so the next pick of its round sees them gone, and gives them back for a launch that did not start.
 start_units() {
-  local u; u=$(weight_units "$(jq -r '.weight // "light"' <<<"$1")")
+  local u; u=$(dispatch_store item-units <<<"$1")
   if [ -n "$2" ]; then HOST_TAKEN[$2]=$(( ${HOST_TAKEN[$2]:-0} - $3 * u ))
   else
     UNITS_FREE=$(( UNITS_FREE + $3 * u ))
@@ -255,26 +255,20 @@ round_picks() {
 }
 
 # no_route_list -> NO_ROUTE as one clause: its first three entries and a count of the rest.
-no_route_list() { local w; w=$(printf '%s, ' "${NO_ROUTE[@]:0:3}"); [ "${#NO_ROUTE[@]}" -le 3 ] || w+="$(( ${#NO_ROUTE[@]} - 3 )) more, "; echo "${w%, }"; }
+no_route_list() { printf '%s\n' "${NO_ROUTE[@]}" | dispatch_store no-route-list; }
 
-# pick_stop -- say or settle why pick_item started nothing more (PICK_WHY), once a round has no launch pending.
-# The items no source with room took (NO_ROUTE: claude_only_skip's, or a pick start_item_prep could not route) never
-# reach pick_item, so when this start_items call left one (unrouted) the reason leads with them, and a pass they held is
-# BLOCKED, as start_items settles one that held only those. A full fleet (PICK_FULL) stays NOOP even so: no light item
-# could start in the units left either, and fleet-liveness reads BLOCKED as a stall. Why: from 17:07 to 22:35 on
-# 2026-12-18 about 94 claude-only items waited on account room while every pass read a green NOOP naming one item
-# with no checkout here, and the queued age p90 reached 622m (ar-4554).
+# pick_stop -- say or settle why pick_item started nothing more (PICK_WHY), once a round has no launch pending, as
+# store pick-stop decides from the round's facts (its doc: dispatch/startrows.rs pick_stop).
 pick_stop() {
-  # The trainee, batch and other fills (FLOOR_QUIET) only say it, so a room hold of their own never settles here.
-  local why=$PICK_WHY; [ "${unrouted:-0}" != 1 ] || why="${NO_ROOM:+$NO_ROOM, so }no source with room takes $(no_route_list); and $PICK_WHY"   # mechanism: unset is no item left unrouted
-  # Every item too heavy for the units left is a full fleet, not a block: NOOP, as cmd_run says.
-  if [ "$n" -gt 0 ] || [ "${FLOOR_QUIET:-0}" = 1 ]; then say "$why"
-  elif [ "$PICK_FULL" = 1 ]; then settle NOOP "$why"
-  # No checkout here (the queue-age watch and hosts' unplaceable line report one no worker ever takes) holds by design: cmd_run goes on to the board for another project's
-  # row, and a pass that starts none is NOOP, the hold named, never the BLOCKED fleet-liveness reads as a stall.
-  elif [ "$why" = "$PICK_WHY" ] && [[ "$PICK_WHY" == "no checkout here"* ]]; then
-    if [ "${HELD_FALLS_THROUGH:-0}" = 1 ]; then CHECKOUT_HELD=$PICK_WHY; say "$PICK_WHY"; else settle NOOP "$PICK_WHY"; fi
-  else held_settle "$why"; fi
+  local act why
+  IFS=$'\x1f' read -r act why < <(printf '%s\n' "${NO_ROUTE[@]}" | dispatch_store pick-stop --why "$PICK_WHY" --started "$n" \
+    --unrouted "${unrouted:-0}" --no-room "${NO_ROOM:-}" --quiet "${FLOOR_QUIET:-0}" --full "$PICK_FULL" --falls "${HELD_FALLS_THROUGH:-0}")
+  case $act in
+    say) say "$why" ;;
+    noop) settle NOOP "$why" ;;
+    checkout) CHECKOUT_HELD=$why; say "$why" ;;
+    *) held_settle "${why:-$PICK_WHY}" ;;   # held, or no answer from the op: the pass is held either way
+  esac
 }
 
 # held_settle <why> -- a pass held a queue item it could start: under HELD_FALLS_THROUGH cmd_run goes on to the board
@@ -671,7 +665,7 @@ pick_item() {
   free=${UNITS_FREE:-$TARGET}
   while IFS= read -r it; do
     [ -n "$it" ] || continue
-    need=$(weight_units "$(jq -r '.weight // "light"' <<<"$it")")
+    need=$(dispatch_store item-units <<<"$it")
     host='' why='' uwait=0 cause='run units' kind=units HOST_AGENT_IT=''
     [ ${#HOST_PROBE[@]} -eq 0 ] || { HOST_AGENT_IS=$(host_agent "$it"); HOST_AGENT_IT=$it; }   # read once: with fleet workers place_ahead, place_host last and pick_holds each ask it
     # With no fleet worker the gate read this machine's pace, except the trainee floor's (TRAINEE_GATE), so a trainee start reads it here either way.
@@ -733,7 +727,7 @@ preempt_for() {
   [ "$DISPATCH_PREEMPT" = 1 ] && [ "${PREEMPTED:-0}" = 0 ] || return 1
   local slug need free v server sess out tried=0 kind
   slug=$(jq -r .slug <<<"$1") kind=$(runs_now_label "$1")
-  need=$(weight_units "$(jq -r '.weight // "light"' <<<"$1")")
+  need=$(dispatch_store item-units <<<"$1")
   free=${UNITS_FREE:-0}; [ "$free" -ge 0 ] || free=0
   [ "$need" -gt "$free" ] || return 1
   while read -r v server sess sids; do
@@ -809,7 +803,7 @@ unpark_preempted() {
     # keeps the units, as a gate keeps a start.
     held=$(gate); [ -n "$held" ] || held=$(machine_why)
     case $held in *unreadable*) held='' ;; esac
-    if [ -z "$held" ]; then keep=$(weight_units "$(jq -r '.weight // "light"' <<<"$first")")
+    if [ -z "$held" ]; then keep=$(dispatch_store item-units <<<"$first")
     else
       held="unpark keeps no run units for $(runs_now_label "$first") $(jq -r .slug <<<"$first"): $held"
       say "$held"
