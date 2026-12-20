@@ -8,8 +8,15 @@
 //! - `add` is the capture path from a shell.
 //! - `archive` is the drain: move triaged captures into `captures/_archive/`,
 //!   so the active view only ever shows what still needs processing.
+//! - `show`, `edit`, `drop`, `restore` and `dropped` are the list store verbs
+//!   (`~/.local/src/docs/stores.md`) over one capture line: a top-level line above a file's
+//!   first `## ` heading ([`sheet::LEAD`]). A dropped line goes to that file's `## Dropped`
+//!   ([`line_store`]); the stamp there is its record, as no ingest event follows a capture.
 
 use crate::config::Profile;
+use crate::project_tasks::{self, Pick};
+use crate::sheet::{self, InboxLine};
+use crate::{line_store, md};
 use agent_core::cli::Logger;
 use anyhow::{bail, Context, Result};
 use chrono::{Local, NaiveDate};
@@ -212,27 +219,147 @@ pub fn add(p: &Profile, log: &Logger, text: &str) -> Result<()> {
 pub(crate) fn append(p: &Profile, body: &str) -> Result<PathBuf> {
     fs::create_dir_all(&p.captures)
         .with_context(|| format!("creating captures dir {}", p.captures.display()))?;
-    // One writer at a time: the sweep's answers and `notes inbox add` both read and rewrite the file.
-    let _lock = crate::md::lock_file(
-        &p.captures
-            .parent()
-            .unwrap_or_else(|| Path::new("."))
-            .join(".captures.lock"),
-    )?;
+    let _lock = lock(p)?;
     let now = Local::now();
     let date = now.date_naive().format("%Y-%m-%d").to_string();
     let file = p.captures.join(format!("{date}.md"));
-    let mut text = if file.exists() {
+    let text = if file.exists() {
         fs::read_to_string(&file)?
     } else {
         format!("# Captures - {date}\n")
     };
-    if !text.ends_with('\n') {
-        text.push('\n');
-    }
-    text.push_str(&format!("\n- {} {}\n", now.format("%H:%M"), body));
-    fs::write(&file, text)?;
+    let line = format!("- {} {}", now.format("%H:%M"), body);
+    md::write_atomic(
+        &file,
+        &sheet::put_in(&text, sheet::LEAD, &[String::new(), line]),
+    )?;
     Ok(file)
+}
+
+/// One writer at a time: the sweep's answers, `notes inbox add` and the line verbs all read and
+/// rewrite a capture file.
+fn lock(p: &Profile) -> Result<md::FileLock> {
+    md::lock_file(
+        &p.captures
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join(".captures.lock"),
+    )
+}
+
+/// The capture files the line verbs look through, oldest first, each with its text.
+fn files(p: &Profile) -> Result<Vec<(PathBuf, String)>> {
+    let mut out = Vec::new();
+    for i in scan(&p.captures, Local::now().date_naive())? {
+        let content = fs::read_to_string(&i.path)?;
+        out.push((i.path, content));
+    }
+    Ok(out)
+}
+
+/// The first capture line `pick` names, oldest file first: its file, the file's text and the line.
+fn find(p: &Profile, pick: &Pick) -> Result<Option<(PathBuf, String, InboxLine)>> {
+    for (file, content) in files(p)? {
+        let lines = sheet::lines_in(&content, sheet::LEAD);
+        if let Some(n) = project_tasks::picked_line(pick, &lines)? {
+            let line = lines.into_iter().find(|l| l.line == n);
+            return Ok(line.map(|l| (file, content, l)));
+        }
+    }
+    Ok(None)
+}
+
+/// A capture file's name, for what a verb prints.
+fn name_of(file: &Path) -> String {
+    file.file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+}
+
+/// `notes inbox show <query>`: the first matching capture line and its detail lines.
+pub fn show_line(p: &Profile, pick: &Pick) -> Result<i32> {
+    let Some((_, _, line)) = find(p, pick)? else {
+        return line_store::no_match("capture line", pick);
+    };
+    line_store::print_line(&line);
+    Ok(0)
+}
+
+/// `notes inbox edit <query> --to <words>`: the capture line's words replaced; its bullet,
+/// marker and detail lines stay.
+pub fn edit_line(p: &Profile, log: &Logger, pick: &Pick, to: &str) -> Result<i32> {
+    let to = line_store::new_words(to, "inbox")?;
+    let _lock = lock(p)?;
+    let Some((file, content, line)) = find(p, pick)? else {
+        return line_store::no_match("capture line", pick);
+    };
+    let (out, was) = line_store::edit(&content, sheet::LEAD, |l| l.line == line.line, &to)
+        .expect("find named a line of this section");
+    md::write_atomic(&file, &out)?;
+    log.info("inbox", &format!("edited a line of {}", name_of(&file)));
+    println!("edited {} -> {to}", was.text);
+    Ok(0)
+}
+
+/// `notes inbox drop <query> --why <reason>`: the capture line moved to its file's `## Dropped`,
+/// stamped with the reason, the day and who dropped it. `inbox restore` puts it back.
+pub fn drop_line(p: &Profile, log: &Logger, pick: &Pick, why: &str) -> Result<i32> {
+    let why = line_store::reason(why)?;
+    let _lock = lock(p)?;
+    let Some((file, content, line)) = find(p, pick)? else {
+        return line_store::no_match("capture line", pick);
+    };
+    let by = line_store::who();
+    let stamp = line_store::stamp_today(&why, &by);
+    let (out, gone) = line_store::drop(&content, sheet::LEAD, |l| l.line == line.line, &stamp)
+        .expect("find named a line of this section");
+    md::write_atomic(&file, &out)?;
+    log.info("inbox", &format!("dropped a line of {}", name_of(&file)));
+    println!("dropped {}", gone.text);
+    Ok(0)
+}
+
+/// `notes inbox restore <query>`: the first `## Dropped` entry `query` names, oldest file first,
+/// back at its place in its file.
+pub fn restore_line(p: &Profile, log: &Logger, pick: &Pick) -> Result<i32> {
+    let _lock = lock(p)?;
+    for (file, content) in files(p)? {
+        let hit = line_store::restore(&content, sheet::LEAD, |d| line_store::dropped_hits(pick, d));
+        if let Some((out, gone)) = hit {
+            md::write_atomic(&file, &out)?;
+            log.info("inbox", &format!("restored a line of {}", name_of(&file)));
+            println!("restored {}", gone.text);
+            return Ok(0);
+        }
+    }
+    eprintln!("no dropped capture line matches '{pick}'");
+    Ok(1)
+}
+
+/// `notes inbox dropped [--json]`: every capture file's `## Dropped`, oldest file first, as
+/// `ptask <p> inbox dropped` prints a sheet's; the JSON adds each entry's `file`.
+pub fn dropped(p: &Profile, json: bool) -> Result<i32> {
+    let mut rows = Vec::new();
+    for (file, content) in files(p)? {
+        for d in line_store::dropped(&content) {
+            rows.push((name_of(&file), d));
+        }
+    }
+    if json {
+        let v: Vec<serde_json::Value> = rows
+            .iter()
+            .map(|(f, d)| {
+                let mut j = line_store::dropped_json(d);
+                j["file"] = serde_json::Value::String(f.clone());
+                j
+            })
+            .collect();
+        println!("{}", serde_json::Value::Array(v));
+    } else {
+        for (_, d) in &rows {
+            println!("{}", line_store::dropped_tsv(d));
+        }
+    }
+    Ok(0)
 }
 
 /// `notes inbox archive [target] [--stale] [--before DATE]` — the drain.
@@ -365,6 +492,104 @@ mod tests {
             extract_title("- 2026-01-17 did a thing"),
             "2026-01-17 did a thing"
         );
+    }
+
+    fn vault(tag: &str) -> (PathBuf, Profile, Logger) {
+        let root = std::env::temp_dir().join(format!("captures-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let p = crate::config::test_profile(&root.to_string_lossy());
+        fs::create_dir_all(&p.captures).unwrap();
+        let log = Logger::new(root.join(".state/log"), false);
+        (root, p, log)
+    }
+
+    fn live(file: &Path) -> Vec<String> {
+        let content = fs::read_to_string(file).unwrap();
+        sheet::lines_in(&content, sheet::LEAD)
+            .into_iter()
+            .map(|l| l.text)
+            .collect()
+    }
+
+    #[test]
+    fn append_keeps_the_capture_format_and_lands_above_dropped() {
+        let (root, p, log) = vault("append");
+        let file = append(&p, "first").unwrap();
+        append(&p, "second").unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        let date = Local::now().format("%Y-%m-%d").to_string();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 5, "{text}");
+        assert_eq!(
+            (lines[0], lines[1], lines[3]),
+            (format!("# Captures - {date}").as_str(), "", ""),
+            "{text}"
+        );
+        assert!(
+            lines[2].ends_with(" first") && lines[4].ends_with(" second"),
+            "{text}"
+        );
+        let why = Pick::line("first", false).unwrap();
+        assert_eq!(drop_line(&p, &log, &why, "stale").unwrap(), 0);
+        append(&p, "third").unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(
+            text.find("third").unwrap() < text.find("## Dropped").unwrap(),
+            "{text}"
+        );
+        assert_eq!(live(&file).len(), 2, "{text}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn line_verbs_find_a_capture_line_across_files_and_restore_it() {
+        let (root, p, log) = vault("verbs");
+        let old = p.captures.join("2026-01-01.md");
+        let new = p.captures.join("2026-01-02.md");
+        fs::write(
+            &old,
+            "# Captures - 2026-01-01\n\n- 09:00 old thing\n\n## Memory Sync\n- not a capture line\n",
+        )
+        .unwrap();
+        fs::write(
+            &new,
+            "# Captures - 2026-01-02\n\n- 10:00 buy milk\n  from the shop\n\n- 11:00 call bob\n",
+        )
+        .unwrap();
+        let pick = |q: &str| Pick::line(q, false).unwrap();
+
+        assert_eq!(show_line(&p, &pick("bob")).unwrap(), 0);
+        assert_eq!(show_line(&p, &pick("zzz")).unwrap(), 1);
+        assert!(drop_line(&p, &log, &pick("milk"), " ").is_err());
+        assert_eq!(drop_line(&p, &log, &pick("milk"), "stale").unwrap(), 0);
+        assert_eq!(live(&new), ["11:00 call bob"]);
+        let gone = line_store::dropped(&fs::read_to_string(&new).unwrap());
+        assert_eq!(gone.len(), 1);
+        assert_eq!(
+            (gone[0].text.as_str(), gone[0].why.as_str()),
+            ("10:00 buy milk", "stale")
+        );
+        assert_eq!(gone[0].entry.details, ["from the shop"]);
+        assert_eq!(drop_line(&p, &log, &pick("milk"), "stale").unwrap(), 1);
+        // A bullet under a `## ` heading of a /remember file is no capture line.
+        assert_eq!(drop_line(&p, &log, &pick("not a capture"), "x").unwrap(), 1);
+        assert_eq!(dropped(&p, true).unwrap(), 0);
+
+        assert_eq!(restore_line(&p, &log, &pick("milk")).unwrap(), 0);
+        assert_eq!(live(&new), ["10:00 buy milk", "11:00 call bob"]);
+        assert!(!fs::read_to_string(&new).unwrap().contains("## Dropped"));
+        assert_eq!(restore_line(&p, &log, &pick("milk")).unwrap(), 1);
+
+        assert_eq!(
+            edit_line(&p, &log, &pick("old thing"), "new thing").unwrap(),
+            0
+        );
+        assert_eq!(live(&old), ["new thing"]);
+        assert!(fs::read_to_string(&old)
+            .unwrap()
+            .contains("- not a capture line"));
+        assert!(edit_line(&p, &log, &pick("new"), "").is_err());
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

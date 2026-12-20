@@ -37,6 +37,7 @@ pub mod merge_proof;
 pub mod names;
 pub mod parked;
 pub mod paths;
+pub mod pick;
 pub mod prefixes;
 pub mod priority;
 pub mod procmap;

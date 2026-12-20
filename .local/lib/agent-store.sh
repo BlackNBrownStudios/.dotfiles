@@ -39,7 +39,7 @@ _as_registry() { _AS_REGPATH=${AGENT_STORES_REGISTRY:-$_AGENT_STORE_LIB/../../.c
 
 # store_prime -- read the registry once, in the shell that sources this file, so each store_dir inside a
 # $(...) finds its store's writers in the inherited table instead of forking a jq of its own: a tool that
-# loads settings, plans, machine-mode and asks asked it five times. The table is per process, as settings.sh's is; it holds the registry path it was
+# loads settings, plans, machine-mode and asks asked it five times. The table is per process; it holds the registry path it was
 # read from; a registry named later (a test's AGENT_STORES_REGISTRY), a store the table lacks or a missing jq
 # fall back to store_dir's own read, so a priming that finds nothing changes nothing.
 declare -gA _AS_WRITERS=()

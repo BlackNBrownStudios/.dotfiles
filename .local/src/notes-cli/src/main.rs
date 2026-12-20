@@ -31,6 +31,7 @@ mod gate;
 mod history;
 mod improve;
 mod inbox;
+mod inbox_cmd;
 mod index;
 mod ingest;
 mod intake_ledger;
@@ -75,6 +76,7 @@ mod zettel;
 use agent_sheet::Lane;
 use anyhow::{bail, Result};
 use clap::{Parser, Subcommand};
+use inbox_cmd::InboxCmd;
 use outbox_cmd::OutboxCmd;
 use project_tasks::Pick;
 
@@ -266,7 +268,8 @@ enum Cmd {
         #[arg(long, conflicts_with_all = ["json", "version", "done_days"])]
         weigh: bool,
     },
-    /// Triage the dated-capture inbox (list / add / archive). No subcommand = list.
+    /// Triage the dated-capture inbox (list / add / archive, and show / edit / drop / restore /
+    /// dropped over one capture line). No subcommand = list.
     Inbox {
         #[command(subcommand)]
         sub: Option<InboxCmd>,
@@ -1260,29 +1263,6 @@ struct RecordArgs {
     near: Option<String>,
     #[arg(required = true, num_args = 1..)]
     text: Vec<String>,
-}
-
-#[derive(Subcommand)]
-enum InboxCmd {
-    /// List pending captures, oldest-first (the triage view); this is the default
-    List,
-    /// Quick-capture: append a timestamped line to today's `captures/<date>.md`
-    Add {
-        /// Capture text (free-form)
-        #[arg(required = true, num_args = 1..)]
-        text: Vec<String>,
-    },
-    /// Drain triaged captures into `captures/_archive/` (pick one selector)
-    Archive {
-        /// A specific capture filename (or path) to archive
-        target: Option<String>,
-        /// Archive everything stale (age ≥ 14d)
-        #[arg(long)]
-        stale: bool,
-        /// Archive every dated capture before YYYY-MM-DD
-        #[arg(long)]
-        before: Option<String>,
-    },
 }
 
 #[derive(Subcommand)]

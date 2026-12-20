@@ -2,9 +2,11 @@
 //! the worker panel file, the reads `.local/lib/fleet-hosts.sh` sends to `agent-core hosts`. The ssh
 //! path (`fleet_host`, `_fh_ssh`, the panel walk) stays in that lib: it runs ssh and tmux.
 //!
-//! The lib owns the defaults (FLEET_HOSTS_GROUP, FLEET_CI_HOSTS_GROUP and the three roster times, which
-//! other bash tools read after sourcing it) and passes them in the environment; [`Cfg::from_env`]
-//! names the one a direct call left unset.
+//! The defaults (FLEET_HOSTS_GROUP, FLEET_CI_HOSTS_GROUP and the three roster times) are [`DEFAULTS`];
+//! [`Cfg::from_env`] reads each from the environment and falls back to it, so a Rust caller
+//! (fleet-bench's worktrees op) reads the roster with no bash. The lib keeps its own copies of the
+//! two other bash tools read (FLEET_HOSTS_GROUP, FLEET_FETCH_SECS); `agent-core hosts default NAME`
+//! is what tests/unit/fleet_hosts.bats holds them to.
 
 use crate::json::Value;
 use agent_core::files::{flock_within, Mode};
@@ -25,27 +27,44 @@ pub struct Timing {
     pub retry_secs: u64,
 }
 
-/// What the roster verbs read from the environment. A field the lib did not set is the message
-/// naming it, reported by the verb that needs it.
+/// Each roster setting's environment name and default.
+pub const DEFAULTS: [(&str, &str); 5] = [
+    ("FLEET_HOSTS_GROUP", "fleet_workers"),
+    // home-config's group of hosts that run CI
+    ("FLEET_CI_HOSTS_GROUP", "ci_hosts"),
+    // seconds a fetch may take before the roster stays as last fetched
+    ("FLEET_FETCH_SECS", "20"),
+    // a roster last fetched longer ago is fetched before it is read: fleet-dispatch's pass cadence
+    ("FLEET_ROSTER_MAX_SECS", "900"),
+    // seconds after a failed fetch before a read tries again
+    ("FLEET_ROSTER_RETRY_SECS", "60"),
+];
+
+/// The default of the setting named `name`.
+pub fn default_of(name: &str) -> Option<&'static str> {
+    DEFAULTS.iter().find(|(k, _)| *k == name).map(|(_, v)| *v)
+}
+
+/// What the roster verbs read from the environment.
 pub struct Cfg {
     /// FLEET_INVENTORY: a roster file read as is, with no fetch (tests, a host with no home-config).
     pub inventory: Option<PathBuf>,
-    pub group: Result<String, String>,
-    pub ci_group: Result<String, String>,
+    pub group: String,
+    pub ci_group: String,
+    /// Err names the time variable that is not a whole number of seconds.
     pub timing: Result<Timing, String>,
 }
 
-fn env_need(k: &str) -> Result<String, String> {
+/// The variable's value, else its default.
+fn env_or(k: &str) -> String {
     match std::env::var(k) {
-        Ok(v) if !v.is_empty() => Ok(v),
-        _ => Err(format!(
-            "{k} is unset (fleet-hosts.sh sets it; call this through that lib)"
-        )),
+        Ok(v) if !v.is_empty() => v,
+        _ => default_of(k).unwrap_or_default().to_string(),
     }
 }
 
 fn env_secs(k: &str) -> Result<u64, String> {
-    let v = env_need(k)?;
+    let v = env_or(k);
     v.parse()
         .map_err(|_| format!("{k} is {v}, not a whole number of seconds"))
 }
@@ -56,8 +75,8 @@ impl Cfg {
             inventory: std::env::var_os("FLEET_INVENTORY")
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from),
-            group: env_need("FLEET_HOSTS_GROUP"),
-            ci_group: env_need("FLEET_CI_HOSTS_GROUP"),
+            group: env_or("FLEET_HOSTS_GROUP"),
+            ci_group: env_or("FLEET_CI_HOSTS_GROUP"),
             timing: (|| {
                 Ok(Timing {
                     fetch_secs: env_secs("FLEET_FETCH_SECS")?,
@@ -821,14 +840,24 @@ all:
     }
 
     #[test]
+    fn each_setting_has_one_default_and_an_unknown_name_has_none() {
+        assert_eq!(default_of("FLEET_HOSTS_GROUP"), Some("fleet_workers"));
+        assert_eq!(default_of("FLEET_ROSTER_MAX_SECS"), Some("900"));
+        assert!(DEFAULTS
+            .iter()
+            .all(|(k, v)| !k.ends_with("_SECS") || v.parse::<u64>().is_ok()));
+        assert_eq!(default_of("FLEET_NOT_A_SETTING"), None);
+    }
+
+    #[test]
     fn cap_and_ci_only_select_on_agent_cpus() {
         let s = Scratch::new("hosts-cap");
         let inv = s.0.join("inv.yml");
         std::fs::write(&inv, INV).unwrap();
         let cfg = Cfg {
             inventory: Some(inv),
-            group: Ok("fleet_workers".into()),
-            ci_group: Ok("ci_hosts".into()),
+            group: "fleet_workers".into(),
+            ci_group: "ci_hosts".into(),
             timing: Err(String::new()),
         };
         assert_eq!(names(&cap(&cfg)), ["here"]);

@@ -23,8 +23,6 @@ here=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
 . "$here/../lib/fleet-hosts.sh"
 # shellcheck source=../lib/fleet-kubeconfig.sh
 . "$here/../lib/fleet-kubeconfig.sh"
-# shellcheck source=../lib/settings.sh
-. "$here/../lib/settings.sh"   # settings_agent_session
 ME="${FLEET_HOST:-$(uname -n | cut -d. -f1)}"
 # A pin moves the lease at once; a machine whose renew the pin could not reach takes it at its next
 # fleet-lease.timer run, a minute on. Both waits are that plus slack.
@@ -71,7 +69,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if who=$(settings_agent_session); then fail "an agent session ($who) never moves the lease: the human runs the drill (ask with capability: fleet-lease-pin)"; fi
+# Exit 1 is the only "no agent session": a verb that fails otherwise (no agent-core on PATH) refuses too.
+who=$(agent-core settings agent-session) && rc=0 || rc=$?
+[ "$rc" != 0 ] || fail "an agent session ($who) never moves the lease: the human runs the drill (ask with capability: fleet-lease-pin)"
+[ "$rc" = 1 ] || fail "cannot tell whether this is an agent session (agent-core settings agent-session exit $rc), so the drill moves nothing"
 [ "$(holder)" = "$ME" ] || fail "this machine ($ME) does not hold the lease: run the drill on the holder ($(holder))"
 # Read to a variable first: a producer cut off by grep -q dies of SIGPIPE, which pipefail reads as a failure.
 ready=$(fleet-node peers --names) || true

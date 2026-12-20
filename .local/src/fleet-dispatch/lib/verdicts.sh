@@ -565,9 +565,7 @@ candidates_end_write() {
 # (judged_keys skips errors); with no other, the error shows.
 latest_verdicts() {
   [ -f "$VERDICTS" ] || return 0
-  # bounded: a numeric setting
-  jq -cRn --argjson tries "$DISPATCH_FIX_TRIES" --arg cut "$(skip_cut)" "$IN_FORCE_JQ"'[inputs | fromjson? | objects] | group_by([.project, .owner, .key])[]
-    | in_force($tries; $cut) | ((map(select(.verdict != "error")) | last) // last) | values' "$VERDICTS" 2>/dev/null
+  dispatch_store latest-verdicts --file "$VERDICTS" --tries "$DISPATCH_FIX_TRIES" --skip-cut "$(skip_cut)" 2>/dev/null
 }
 
 # pr_rule_verdict <rule> <project> <lane> <key> -- rc 0 when the row's latest verdict is a dispatch under one of
@@ -590,16 +588,9 @@ pr_rule_tags() {
 }
 
 # auth_words_only <text> -- rc 0 when the text names a DISPATCH_T3_SKIP_WORDS word and every one it names is an auth word
-# (DISPATCH_T3_AUTHPR): login or access-control work, with no secret, key, prod, money or release word beside it.
+# (DISPATCH_T3_AUTHPR): login or access-control work, with no secret, key, prod, money or release word beside it (verdicts.rs).
 auth_words_only() {
-  local m n=0
-  [ -n "${DISPATCH_T3_AUTHPR:-}" ] && [ -n "${DISPATCH_T3_SKIP_WORDS:-}" ] || return 1
-  while IFS= read -r m; do
-    [ -n "$m" ] || continue
-    re_icase "$m" "$DISPATCH_T3_AUTHPR" || return 1
-    n=$((n + 1))
-  done < <(grep -oiE -- "$DISPATCH_T3_SKIP_WORDS" <<<"$1")
-  [ "$n" -gt 0 ]
+  dispatch_store auth-words-only --skip "${DISPATCH_T3_SKIP_WORDS:-}" --authpr "${DISPATCH_T3_AUTHPR:-}" <<<"$1" 2>/dev/null
 }
 
 # authpr_row <project> <key> <text> [judging] -- rc 0 when a row the human-merge list holds may still pass the tier-3

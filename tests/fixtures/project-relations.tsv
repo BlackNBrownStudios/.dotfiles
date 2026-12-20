@@ -1,7 +1,7 @@
 # relation<TAB>argument<TAB>answer, against tests/fixtures/project-relations.json; `-` is the empty answer.
-# Read by tests/unit/project_relations.bats (project_board, project_of_code, project_codes and project_slug
-# in project-name.sh) and by the project-map crate's cargo test (Registry::board, of_code, codes, slug), so
-# the shell and Rust answers cannot diverge. The board of `sites` is its first lab child in file order
+# Read by tests/unit/project_relations.bats (the `agent-core project` verbs and project-name.sh's wrappers
+# over them), by the fleet crate's core_cli::project test and by the project-map crate's cargo test
+# (Registry::board, of_code, codes, slug), so the verbs, the wrappers and the registry cannot diverge. The board of `sites` is its first lab child in file order
 # (zeta-site), not in key order (alpha-site).
 board	dotfiles	agent-runtime
 board	dotfiles-private	agent-runtime

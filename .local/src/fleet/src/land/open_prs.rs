@@ -461,9 +461,9 @@ impl Tools for Live {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::land::fake::{client, reply, Net1};
     use agent_core::forge::api::Reply;
     use std::collections::VecDeque;
-    use std::time::Duration;
 
     /// Answers by the call: gh by its first argument after `search prs --owner`, or `api`.
     #[derive(Default)]
@@ -689,25 +689,6 @@ mod tests {
         assert!(listed(&mut t, &ctx("o/r#1", ""), "junk").is_err());
     }
 
-    /// curl replies in order; the args of each call.
-    struct Net1(VecDeque<Reply>, Vec<Vec<String>>);
-
-    impl Net for Net1 {
-        fn curl(&mut self, args: &[String], _stdin: &[u8]) -> Reply {
-            self.1.push(args.to_vec());
-            self.0.pop_front().expect("an unexpected curl call")
-        }
-        fn sleep(&mut self, _d: Duration) {}
-    }
-
-    fn reply(rc: i32, body: &str, err: &str) -> Reply {
-        Reply {
-            rc,
-            body: body.as_bytes().to_vec(),
-            err: err.as_bytes().to_vec(),
-        }
-    }
-
     #[test]
     fn only_forgejos_own_404_says_the_user_is_absent() {
         let absent =
@@ -721,15 +702,6 @@ mod tests {
         assert!(!absent(reply(0, "{\"message\":\"Forbidden\"}\n403", "")));
         assert!(!absent(reply(7, "", "curl: (7) Failed to connect")));
         assert!(!absent(reply(0, "{\"login\":\"o\"}\n200", "")));
-    }
-
-    fn client(replies: Vec<Reply>) -> Client<Net1> {
-        Client {
-            net: Net1(replies.into(), vec![]),
-            token: "tok".into(),
-            gate_wait: Duration::ZERO,
-            gate_tries: 1,
-        }
     }
 
     #[test]

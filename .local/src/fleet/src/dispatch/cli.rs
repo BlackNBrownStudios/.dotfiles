@@ -16,6 +16,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
     route(c, super::launch::OPS)
         .or_else(|| route(c, super::restore::OPS))
         .or_else(|| route(c, super::start::OPS))
+        .or_else(|| route(c, super::startrows::OPS))
         .or_else(|| route(c, super::trainee::OPS))
         .or_else(|| route(c, bash_fns::OPS))
         .or_else(|| route(c, super::held::OPS))
@@ -26,6 +27,12 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         .or_else(|| route(c, super::rowfacts::OPS))
         .or_else(|| route(c, super::pace::OPS))
         .or_else(|| route(c, super::ladder::OPS))
+        .or_else(|| route(c, super::runnow::OPS))
+        .or_else(|| route(c, super::records::OPS))
+        .or_else(|| route(c, super::active::OPS))
+        .or_else(|| route(c, super::lost::OPS))
+        .or_else(|| route(c, super::kick::OPS))
+        .or_else(|| route(c, super::status::OPS))
         .unwrap_or_else(|| Err(format!("no op {}", c.op)))
 }
 

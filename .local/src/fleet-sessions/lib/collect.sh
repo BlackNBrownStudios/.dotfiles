@@ -469,7 +469,6 @@ collect() {
   # shellcheck source=/dev/null
   . "$SESSIONS_BIN/../../.config/shared-hooks/project-name.sh" || return 1
   now="$(date +%s)"
-  so_canon_init "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" 2>/dev/null || :
   local panel items qrow off restored qlive="" qblind=
   local -a qline=() qvalid=()
   local -A qidx=()
@@ -485,164 +484,19 @@ collect() {
   prof shared_rows shared_rows
 }
 
-# nightly_item_owners -> "<repo slug>\t<session>" per running nightly-green-* or nightly-fix-* item
-# (the owner and fix items of fix-ci, "A red on main"), its repo its project's checkout
-# (project_repo_path), its session the Claude session it last ran in, else its tmux session. An item
-# with no session recorded owns nothing; one whose session is gone is moved off running by
-# `fleet-dispatch reap`, which each timed dispatch pass runs. Why: 2026-11-15 unity-core-playground read owners [] while two
-# nightly-fix items ran, so a covered red read as the human's (ar-2467).
-nightly_item_owners() {
-  local proj who dir slug
-  while IFS=$'\t' read -r proj who; do
-    dir="$(project_repo_path "$proj")"
-    [ -n "$dir" ] && [ -n "$who" ] && slug="$(repo_slug "$dir")" || continue
-    printf '%s\t%s\n' "$slug" "$who"
-  done < <(jq -r 'select(.state == "running" and (.slug // "" | test("^nightly-(green|fix)-")))
-      | [.project // "", (((.sessions // "") | split(" ") | map(select(. != "")) | last) // .session // "")]
-      | @tsv' "$CACHE/qlive" 2>/dev/null)
-}
+# main_rows: the pass's NIGHTLY rows, one per repo whose main read RED or UNKNOWN, one per repo with a PR-only
+# workflow no PR can start, and one for a run ledger down for every repo; owners are the sessions whose merge
+# is a suspect and those running a nightly item for the repo. Each rule and its why: the fleet crate's
+# src/sessions/rows.rs (ar-151, ar-230, ar-2467, ar-7198, ar-9632, ar-10615). A failed queue read (qblind)
+# lost the item owners, so each row keeps its last cells.
+main_rows() { ledger_store main-rows "$CACHE" "$FLEET_LEDGER_GRACE_MIN" "${qblind:-0}"; }
 
-# A repo's PR-only workflow that fails to start on every PR (pr_stuck, health.rs) is a second NIGHTLY row, id prstuck-<repo slug>,
-# due at once and ownerless: it is no base red, so no session's row reads it as main_red (ar-9632).
-# One NIGHTLY row per red repo seen this pass. Its ledger id is main-<repo slug>, so the shepherd
-# escalates a nightly red once per fact, and a red that shrinks as some of its workflows go green is
-# the fact already paged (sessions::ledger narrowed_red, ar-10615); owners are the live sessions whose merge is a suspect, nudged
-# on their own STALLED rows, and the sessions running a nightly item for that repo (nightly_item_owners).
-# Its nudged and escalated cells read that ledger, as every row's do. A red a later run may already have
-# cleared waits for that run until main_health's settle epoch, its wait_until (ar-7198).
-# A repo whose run ledger is down for a cause every repo shares (main_health's `ledger`: a GitHub rate
-# limit, no sync pass) has no row of its own (its sessions' rows keep their last cells, branch_runs'
-# blind_row): the pass has one row instead, id main-run-ledger, naming the cause, a rate limit's
-# reset, and the repos it hides. Its fact leaves the repos out, so a repo joining is not a new fact. Its wait_until is the
-# reset plus FLEET_LEDGER_GRACE_MIN, before which the shepherd has nothing due for it (a limit clears
-# itself); past that, or with no reset known, it is due as an ownerless NIGHTLY row is (ar-230: on
-# 2026-10-26 13:32 one rate limit was a CI unreadable row per repo, each one a high page).
-main_rows() {
-  local f slug st wfs sha repo kind settle sid reason owners down="" cause reset until=- pw pi pn
-  nightly_item_owners >> "$CACHE/owners"
-  sort -o "$CACHE/owners" "$CACHE/owners"   # row shards append as each row finishes: sorted, a tick's owners keep their order
-  for f in "$CACHE"/main_*; do
-    [ -f "$f" ] || continue
-    kind="" settle=-
-    IFS=$'\t' read -r st wfs sha repo kind < "$f"
-    slug="${f##*/main_}"; sid="main-$slug"
-    case "$st" in
-      RED) reason="$repo red: $wfs" settle="${kind:--}" ;;
-      UNKNOWN) if [ "$kind" = ledger ]; then down="${down:+$down, }$repo"; continue; fi
-               reason="$repo main CI unreadable (the run ledger has no fresh sync of it)" ;;
-      *) continue ;;
-    esac
-    owners="$(awk -F'\t' -v s="$slug" '$1 == s && !seen[$2]++ { print $2 }' "$CACHE/owners" 2>/dev/null | paste -sd, -)"
-    nightly_row "$repo" "$sid" "$reason" "NIGHTLY $reason" "${owners:--}" "$settle"
-  done
-  for f in "$CACHE"/prstuck_*; do
-    [ -s "$f" ] || continue
-    slug="${f##*/prstuck_}"
-    IFS=$'\t' read -r pw pi pn repo < "$f"
-    reason="$repo PR-only workflow fails to start on PRs: $(awk -F'\t' '{ printf "%s%s (%s branches, newest run %s)", (NR > 1 ? ", " : ""), $1, $3, $2 }' "$f")"
-    nightly_row "$repo" "prstuck-$slug" "$reason" "NIGHTLY $reason" - -
-  done
-  [ -n "$down" ] || return 0
-  cause="$(sed -n '1s/^ledger down: //p' "$CACHE/ledger_down" 2>/dev/null)"
-  if [[ "$cause" =~ ^(.*),\ resets\ ([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z)$ ]] && reset="$(date -d "${BASH_REMATCH[2]}" +%s 2>/dev/null)"; then
-    cause="${BASH_REMATCH[1]}, resets $(date -d "@$reset" +%H:%M)"
-    until=$((reset + FLEET_LEDGER_GRACE_MIN * 60))
-  fi
-  reason="CI run ledger unreadable: ${cause:-no cause given}"
-  nightly_row "run ledger" main-run-ledger "$reason (main CI of $down waits on it)" "NIGHTLY $reason" - "$until"
-}
-
-# nightly_row <repo> <sid> <reason> <fact> <owners> <wait_until epoch or -> -> one NIGHTLY row, its nudged
-# and escalated cells read from the shepherd ledger for <fact>. A failed queue read lost the item owners:
-# the row keeps its last cells (keep_blind).
-nightly_row() {
-  local nu=0 e=0
-  [ -z "${qblind:-}" ] || echo "$2" >> "$CACHE/blind"
-  nudged "$2" "$4" && nu=1; escalated "$2" "$4" && e=1
-  # column 43, a session's main_red, is a NIGHTLY row's wait_until (json_rows)
-  printf 'NIGHTLY\t%s\t%s\t-\t-\t-\t0\t0\t-\t%s\t%s\t-\t%s\t%s\t-\t-\t-\t-\t0\t-\t-\t-\t-\t-\t-\t-\t-\t-\t0\t%s\t-\t[]\t-\t0\t0\t0\t0\t0\t-\t-\t-\t0\t0\t%s\n' "$1" "$2" "$nu" "$3" "$e" "$5" "$4" "$6"
-}
-
-# checkout_rows <checkouts, one per line>: one CHECKOUT row each. The reflog says where to and when,
-# the post-checkout hook's record for this HEAD says who. The row is born escalated: Sentinel's
-# main-checkout-branch watch is the one page, and it trips from an inline probe that needs nothing
-# from the tree this fault may have replaced. Its fact is the HEAD, so a further move is a new one.
-checkout_rows() {
-  local d name head short base at gs where actor reason
-  while IFS= read -r d; do
-    [ -n "$d" ] || continue
-    name="${d##*/}" head="$(git -C "$d" rev-parse HEAD)" base="$(default_base "$d")"
-    short="${head:0:12}" at= gs=
-    IFS=$'\t' read -r at gs < <(git -C "$d" log -g -1 --date=unix --format='%gd%x09%gs' --grep-reflog='^checkout: moving' 2>/dev/null)
-    where="$(git -C "$d" symbolic-ref -q --short HEAD)"
-    [ -n "$where" ] || where="${gs##* to }"
-    at="${at//[^0-9]/}"
-    actor="$(awk -F'\t' -v h="$head" '$3 == h { a = $4 } END { print a }' "$LEDGER/checkout-moves.tsv" 2>/dev/null)"
-    reason="$name checkout on ${where:-$short} since $(date -d "@$at" '+%a %H:%M' 2>/dev/null || echo unknown), moved by ${actor:-an unrecorded actor}: stowed scripts run it, git -C $d switch ${base#*/}"
-    printf 'CHECKOUT\t%s\tcheckout-%s\t-\t-\t-\t0\t0\t-\t0\t%s\t-\t1\t-\t-\t-\t-\t-\t0\t-\t-\t-\t-\t-\t-\t-\t-\t-\t0\tCHECKOUT %s @%s\t-\t[]\t-\t0\t0\t0\t0\t0\t-\t-\t-\t0\t0\n' "$name" "$name" "$reason" "$name" "$short"
-  done <<<"$1"
-}
-
-# One SHARED row per test that failed on FLEET_SHARED_RED_BRANCHES branches (a detached checkout
-# counts by its worktree) within the last FLEET_SHARED_RED_MIN minutes of $TEST_FAILURES and
-# $POOL_FAILURES, a branch red on both counted once. No session
-# owns it: fleet-shepherd check finds or files the owner, an item or a quarantine row (shared_sample), the pass tells
-# the owners once (nudged), and only a red no item could be filed for escalates (ar-185, ar-623).
-# Its fact is the episode's first failure, an episode ending at a quiet gap longer than the window, so one more branch is not a new page and the
-# same test red again tomorrow is. Owners are the live sessions in the failing worktrees.
-# A ledger line may carry a fifth column, the failure's fingerprint (a baseline-count test's count
-# delta, say), - or none when unknown: a branch counts by its latest one, and a test is shared only
-# when one fingerprint, with the unknown ones, reaches the bar. A different delta on each branch is
-# each branch's own diff, not a shared cause (ar-2448: FlakePatternTests on agent-4 and agent-23).
-# A test FLEET_SHARED_RED_OWN names fails by design on each branch's own change, so it makes no row (ar-7454).
-shared_rows() {
-  local ledgers=() f test start n keys owners sid reason fact nu e win="${FLEET_SHARED_RED_MIN}m"
-  for f in "$TEST_FAILURES" "$POOL_FAILURES"; do [ -f "$f" ] && ledgers+=("$f"); done
-  [ "${#ledgers[@]}" -gt 0 ] && [ -n "$(find "${ledgers[@]}" -mmin -"$FLEET_SHARED_RED_MIN" 2>/dev/null)" ] || return 0   # nothing new in the window
-  [ $(( FLEET_SHARED_RED_MIN % 60 )) = 0 ] && win="$(( FLEET_SHARED_RED_MIN / 60 ))h"
-  : >> "$CACHE/cwds"
-  sort -o "$CACHE/cwds" "$CACHE/cwds"   # row shards append as each row finishes: sorted, a tick's owners keep their order
-  sort -t$'\t' -k1,1n "${ledgers[@]}" | awk -F'\t' -v OFS='\t' -v now="$(date +%s)" -v cw="$CACHE/cwds" \
-      -v w="$(( FLEET_SHARED_RED_MIN * 60 ))" -v min="$FLEET_SHARED_RED_BRANCHES" '
-    FILENAME == cw { sids[$1] = sids[$1] " " $2; next }
-    $1 !~ /^[0-9]+$/ || $1 > now || $4 == "" { next }
-    {
-      t = $4; k = ($3 == "-" || $3 == "") ? $2 : $3
-      if (!(t in last) || $1 - last[t] > w) start[t] = $1
-      last[t] = $1
-      if ($1 < now - w) next
-      if (!((t, k) in seen)) { seen[t, k] = 1; b[t, ++nb[t]] = k }
-      if (!((t, k, $2) in wt)) { wt[t, k, $2] = 1; wts[t, k] = wts[t, k] " " $2 }
-      fp[t, k] = ($5 == "-") ? "" : $5
-    }
-    END {
-      for (x in fp) if (fp[x] != "") { split(x, p, SUBSEP); if (++c[p[1], fp[x]] > mx[p[1]]) { mx[p[1]] = c[p[1], fp[x]]; g[p[1]] = fp[x] } }
-      # the branches of the largest fingerprint, with the unknown ones, in first-failure order
-      for (t in nb) {
-        n = 0; keys = ""; o = ""; delete own; delete wd
-        for (j = 1; j <= nb[t]; j++) {
-          k = b[t, j]
-          if (fp[t, k] != "" && fp[t, k] != g[t]) continue
-          n++; keys = keys (n > 1 ? ", " : "") k
-          m = split(wts[t, k], ws, " ")
-          for (i = 1; i <= m; i++) {
-            if (ws[i] in wd) continue
-            wd[ws[i]] = 1; q = split(sids[ws[i]], s, " ")
-            for (r = 1; r <= q; r++) if (!(s[r] in own)) { own[s[r]] = 1; o = o (o == "" ? "" : ",") s[r] }
-          }
-        }
-        if (n >= min) print t, start[t], n, keys, (o == "" ? "-" : o)
-      }
-    }' "$CACHE/cwds" - | sort |
-  while IFS=$'\t' read -r test start n keys owners; do
-    [ -z "$FLEET_SHARED_RED_OWN" ] || ! [[ "$test" =~ $FLEET_SHARED_RED_OWN ]] || continue
-    sid="shared-$(printf '%s' "$test" | tr -c 'A-Za-z0-9' _)"
-    reason="$test red on $n branches in $win: $keys"
-    fact="SHARED $test @$start"
-    nu=0; nudged "$sid" "$fact" && nu=1; e=0; escalated "$sid" "$fact" && e=1
-    printf 'SHARED\t%s\t%s\t-\t-\t-\t0\t0\t-\t%s\t%s\t-\t%s\t%s\t-\t-\t-\t-\t0\t-\t-\t-\t-\t-\t-\t-\t-\t-\t0\t%s\t-\t[]\t-\t0\t0\t0\t0\t0\t-\t-\t-\t0\t0\n' "$test" "$sid" "$nu" "$reason" "$e" "$owners" "$fact"
-  done
-}
+# checkout_rows <checkouts, one per line>: one CHECKOUT row each, born escalated, its fact the HEAD; shared_rows: one
+# SHARED row per test red on FLEET_SHARED_RED_BRANCHES branches within FLEET_SHARED_RED_MIN minutes of $TEST_FAILURES
+# and $POOL_FAILURES, owned by the live sessions in the failing worktrees ($CACHE/cwds), none for a test
+# FLEET_SHARED_RED_OWN names. Each rule and its why: the fleet crate's src/sessions/rows.rs (ar-185, ar-623, ar-2448, ar-7454).
+checkout_rows() { ledger_store checkout-rows "$CACHE" "$MAIN_CACHE" "$FLEET_BASE_TTL" <<<"$1"; }
+shared_rows() { ledger_store shared-rows "$CACHE" "$FLEET_SHARED_RED_MIN" "$FLEET_SHARED_RED_BRANCHES" "$FLEET_SHARED_RED_OWN" "$TEST_FAILURES" "$POOL_FAILURES"; }
 
 # stopped_bucket <transcript|-> <bucket> <main red|-> [<worker end line>] -> "<bucket>\t<stop minute>" when an idle
 # session's transcript ends on its own stop line (an API Error, or a resume that killed a background gate or test),
@@ -714,13 +568,12 @@ remote_panel_lines() {
 }
 
 # session_prs <transcript> -> the PRs this session opened or merged, as a JSON array of {repo, number, state,
-# merged_at}; a PR its repo's list does not reach has a null state. A Forgejo alias host is read as the store's
-# (so_canon_claims; collect runs so_canon_init once). The join: own_prs.rs session_prs.
+# merged_at}; a PR its repo's list does not reach has a null state. A Forgejo alias host is read as the store's, and
+# the join is made, in own_prs.rs session_prs.
 session_prs() {
   local f="$1" prs
   [ -f "$f" ] || { echo '[]'; return; }
-  prs="$(so_session_prs "$f" | so_canon_claims "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" 2>/dev/null | jq -c '.prs // []')" \
-    || { unreadable "PR claims (project map or alias list)"; blind_row; echo '[]'; return; }
+  prs="$(so_session_prs "$f" | jq -c '.prs // []')" || { unreadable "PR claims"; blind_row; echo '[]'; return; }
   [ -n "$prs" ] || { echo '[]'; return; }
   pass_store session-prs <<<"$prs"   # a pipe, never argv: a PR list outgrows an argument's 128 KB
 }

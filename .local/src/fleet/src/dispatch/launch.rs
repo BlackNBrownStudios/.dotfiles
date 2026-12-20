@@ -7,6 +7,7 @@
 //! claude-pin                             the model a claude item no start ran names, or nothing (launch.sh, ladder.sh)
 //! claude-only                            exit 0 when every start candidate on stdin is claude, else 1 (launch.sh)
 //! harness-key-file --harnesses F H       the key file harness H spends, from the harness map F; exit 1 for none (launch.sh, hosts.sh)
+//! harness-route --harnesses F H M        the route id model M of harness H runs on, from the harness map F, or nothing (launch.sh, canary-return.sh; depth 1, P216)
 
 use super::key_text;
 use super::op::{self, item, text_out, Ops};
@@ -97,6 +98,24 @@ pub fn key_file(map: &Value, harness: &str, home: &str) -> Option<String> {
     Some(path.trim_end_matches('\n').to_string())
 }
 
+/// The route id (the gateway deployment) a harness's model runs on: the map's
+/// `harnesses[h].models[m]`, its provider prefix cut (up to the first `/`) when an opencode
+/// launcher runs it (`harnesses[h].launcher`, else the harness itself). Empty for none.
+pub fn route(map: &Value, harness: &str, model: &str) -> String {
+    let h = map.at("harnesses").at(harness);
+    let id = key_text(h.at("models"), model);
+    let launcher = h.or("launcher", &Value::Null);
+    let opencode = if launcher.truthy() {
+        launcher.as_str() == Some("opencode")
+    } else {
+        harness == "opencode"
+    };
+    match id.split_once('/') {
+        Some((_, rest)) if opencode => rest.to_string(),
+        _ => id,
+    }
+}
+
 pub(crate) const OPS: &Ops = &[
     ("claude-effort", &[], 0, |c| {
         Ok(op::flags(effort(&item(c)?)))
@@ -110,7 +129,18 @@ pub(crate) const OPS: &Ops = &[
     ("claude-pin", &[], 0, |c| Ok(text_out(&pin(&item(c)?)))),
     ("claude-only", &[], 0, claude_only_op),
     ("harness-key-file", &["--harnesses"], 1, harness_key_file),
+    ("harness-route", &["--harnesses"], 2, harness_route),
 ];
+
+fn harness_route(c: &Call) -> Result<i32, String> {
+    let (h, m) = (c.word(0, "a harness")?, c.word(1, "a model")?);
+    // A map that cannot be read routes nothing, as jq's 2>/dev/null did: the caller asks no route.
+    let map = std::fs::read_to_string(need(c, "--harnesses")?)
+        .ok()
+        .and_then(|t| json::parse(t.trim()))
+        .unwrap_or(Value::Null);
+    Ok(text_out(&route(&map, h, m)))
+}
 
 fn claude_only_op(c: &Call) -> Result<i32, String> {
     // jq -e read a text that is no JSON, or none, as false
@@ -209,6 +239,21 @@ mod tests {
         )));
         assert!(!claude_only(&Value::Null));
         assert!(!claude_only(&v(r#"[1]"#)));
+    }
+
+    #[test]
+    fn route_is_the_model_s_id_with_an_opencode_launcher_s_prefix_cut() {
+        let m = v(r#"{"harnesses":{
+            "codex":{"models":{"gpt":"azure/gpt-5"}},
+            "oc":{"launcher":"opencode","models":{"qwen":"litellm/qwen3/x"}},
+            "opencode":{"models":{"k":"p/k2"}}}}"#);
+        assert_eq!(route(&m, "codex", "gpt"), "azure/gpt-5");
+        assert_eq!(route(&m, "oc", "qwen"), "qwen3/x");
+        assert_eq!(route(&m, "opencode", "k"), "k2");
+        // NEGATIVE CONTROL: an unknown model, harness or map routes nothing
+        assert_eq!(route(&m, "codex", "zz"), "");
+        assert_eq!(route(&m, "zz", "gpt"), "");
+        assert_eq!(route(&Value::Null, "codex", "gpt"), "");
     }
 
     #[test]

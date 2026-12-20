@@ -6,6 +6,8 @@
 #   fleet-bin.sh inputs              what the fronts build from, one path a line (files and folders)
 #   fleet-bin.sh fronts              the front binaries, one path a line
 #   fleet-bin.sh key [rev]           the cache key of rev's fronts (default HEAD), from git object ids
+#   fleet-bin.sh base-key <rev>      the key rev's own fleet-bin.sh gives rev, the one queue-bin saved
+#                                    rev's fronts under even when this checkout edits the inputs
 #   fleet-bin.sh fetch <checkout> <front>...
 #                                    env REGISTRY, PASSWORD: restore the checkout HEAD's fronts from
 #                                    the registry and check each named front's --version against it
@@ -15,7 +17,7 @@
 # under it on every run that is not a pull request, merge_group included, so the tree that lands on
 # main is in the registry before the Forgejo mirror shows it. A fetch takes the exact key or fails:
 # a nearby build would carry other bash than the checkout's, and the front's --version refuses that.
-# Callers: tests.yml (queue-bin's key and save, picks' fail-before-base) and action.yml beside this.
+# Callers: tests.yml (queue-bin's key and save, picks' fail-before-base, queue-bin-base's and the pick jobs' base-key) and action.yml beside this.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -50,6 +52,16 @@ fronts_key() {
   echo "fleet-bin-$sum"
 }
 
+# base_key <rev>: rev's own script over rev's own inputs, as queue-bin keyed rev when it ran.
+base_key() {
+  local rev=$1 own rc=0
+  own=$(mktemp "${RUNNER_TEMP:-/tmp}/fleet-bin-base.XXXXXX")
+  git show "$rev:.github/actions/fleet-bin/fleet-bin.sh" >"$own" || { rm -f "$own"; echo "fleet-bin: $rev has no fleet-bin.sh" >&2; return 1; }
+  bash "$own" key "$rev" || rc=$?
+  rm -f "$own"
+  return "$rc"
+}
+
 fetch_fronts() {
   local dir=$1 k out f why
   shift
@@ -78,9 +90,10 @@ case "${1-}" in
   inputs) inputs ;;
   fronts) front_paths ;;
   key) fronts_key "${2:-HEAD}" ;;
+  base-key) [ $# -eq 2 ] || { echo "usage: fleet-bin.sh base-key <rev>" >&2; exit 2; }; base_key "$2" ;;
   fetch) [ $# -ge 2 ] || { echo "usage: fleet-bin.sh fetch <checkout> <front>..." >&2; exit 2; }; shift; fetch_fronts "$@" ;;
   *)
-    echo "usage: fleet-bin.sh inputs | fronts | key [rev] | fetch <checkout> <front>..." >&2
+    echo "usage: fleet-bin.sh inputs | fronts | key [rev] | base-key <rev> | fetch <checkout> <front>..." >&2
     exit 2
     ;;
 esac

@@ -20,7 +20,7 @@ skipped() { grep -- '--action skipped' "$NOTES_FIXTURE/calls.log" 2>/dev/null ||
     grep -hE '(item|head)_skip ' "$L"/*.sh | grep -oE 'echo [a-z-]+' | cut -d' ' -f2
     grep -hoE 'item_skip "[^"]*" [a-z-]+' "$L"/*.sh | awk '{ print $NF }'
     grep -hoE 'head_skip [a-z-]+' "$L"/*.sh | awk '{ print $NF }'
-    sed -n '/^gate_id() {/,/^}/p' "$L/pace.sh" | grep -oE 'echo [a-z-]+' | cut -d' ' -f2
+    sed -n '/^pub fn gate_id/,/^}/p' .local/src/fleet/src/dispatch/pace.rs | grep -oE '"[a-z-]+"' | tr -d '"'
     sed -n "/^ROW_GATE_JQ=/,/;'\$/p" "$L/status.sh" | grep -oE '(: |then )"[a-z-]+"' | grep -oE '"[a-z-]+"' | tr -d '"'
   } | sort -u)
   # NEGATIVE CONTROL: the extraction finds ids from each source, so an empty match cannot pass.

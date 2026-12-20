@@ -20,7 +20,7 @@ load 'pick'
   local fix="$BATS_TEST_TMPDIR/repo" wf
   mkdir -p "$fix/tests/unit" "$fix/.local/lib" "$fix/.github/workflows"
   cp "$SUBJECT" "$fix/tests/pick.sh"
-  cp "$BATS_TEST_DIRNAME/../../.local/lib/test-pick.sh" "$BATS_TEST_DIRNAME/../../.local/lib/uncomment.sh" "$fix/.local/lib/"
+  picker_libs "$fix"
   : >"$fix/tests/broad.txt"
   printf '@test "a" {\n  run tests.yml\n}\n' >"$fix/tests/unit/a.bats"
   printf '@test "b" {\n  run nothing\n}\n' >"$fix/tests/unit/b.bats"
@@ -108,78 +108,6 @@ load 'pick'
     [ "$output" = "$all" ]
     [[ "$stderr" == *"(full: the change touches the rust gate)"* ]]
   done
-}
-
-# A path a crate source names outside its own directory: include_str!/include_bytes! resolve
-# from the source file, a CARGO_MANIFEST_DIR path from the crate. A literal that lands on the
-# repo root (a test that then names files under it) is listed by hand and skipped here.
-@test "rust-inputs.txt lists every outside path a crate source names, and each entry exists" {
-  local root c f line lit base path cov p missing=""
-  root=$(cd "$BATS_TEST_DIRNAME/../.." && pwd -P)
-  while read -r c p; do
-    [ -e "$root/$p" ] || missing+=" stale:$c:$p"
-  done < <(grep -v '^#' "$BATS_TEST_DIRNAME/../rust-inputs.txt" | grep .)
-  for c in $(cd "$root" && tests/rust-crates.sh); do
-    while IFS=: read -r f _ line; do
-      while read -r lit; do
-        lit=${lit//\"/}
-        if [[ "$line" == *include_str!* || "$line" == *include_bytes!* ]]; then
-          base=$(dirname "$root/$f")
-        elif [[ "$lit" == /* || "$line" == *CARGO_MANIFEST_DIR* ]]; then
-          base=$root/$c
-        else
-          continue
-        fi
-        path=$(realpath -m "$base/${lit#/}")
-        [[ "$path/" == "$root/$c/"* || "$path" == "$root" ]] && continue
-        cov=0
-        while read -r p; do
-          [[ "${path#"$root"/}/" == "$p"* ]] && cov=1
-        done < <(sed -n "s#^${c}[[:space:]]\{1,\}\([^[:space:]]*\).*#\1#p" "$BATS_TEST_DIRNAME/../rust-inputs.txt")
-        [ "$cov" = 1 ] || missing+=" $f:${path#"$root"/}"
-      done < <(grep -oE '"/?(\.\./)+[^"{}]*"' <<<"$line")
-    done < <(git -C "$root" grep -n -E '"/?(\.\./)+' -- "$c/*.rs")
-  done
-  [ -z "$missing" ] || fail "not in tests/rust-inputs.txt:$missing"
-}
-
-# The guard above runs only when picked: #6029 added an unlisted include_str! path, picked no part3,
-# merged green and reddened #5361 (ar-10088). A fixture repo, so the real committed diff is read.
-@test "a change that adds an outside path to a crate source, or deletes a listed one, picks the rust-inputs guard" {
-  local fix="$BATS_TEST_TMPDIR/repo" src
-  mkdir -p "$fix/tests/unit" "$fix/tests/fixtures" "$fix/.local/lib" "$fix/.local/src/c/src"
-  cp "$SUBJECT" "$fix/tests/pick.sh"
-  # crate-links.sh too: a .rs change reaches fronts, which sources it (no .local/bin link, no front).
-  cp "$BATS_TEST_DIRNAME/../../.local/lib/"{test-pick,uncomment,crate-links}.sh "$fix/.local/lib/"
-  : >"$fix/tests/broad.txt"
-  printf '.local/src/c tests/fixtures/listed.txt\n' >"$fix/tests/rust-inputs.txt"
-  printf '@test "a" {\n  run nothing\n}\n' | tee "$fix/tests/unit/a.bats" >"$fix/tests/unit/pick_part3.bats"
-  : >"$fix/tests/fixtures/listed.txt"
-  src="$fix/.local/src/c/src/lib.rs"
-  printf 'pub fn a() -> u8 { 1 }\n' >"$src"
-  git -C "$fix" init -q -b main
-  git -C "$fix" add -A
-  git -C "$fix" -c user.name=t -c user.email=t@t commit -qm base
-  # The negative control: a source change that names no outside path picks nothing.
-  sed -i 's/1 }/2 }/' "$src"
-  git -C "$fix" -c user.name=t -c user.email=t@t commit -qam plain
-  run --separate-stderr "$fix/tests/pick.sh" unit HEAD~1
-  assert_success
-  assert_output ''
-  printf 'const N: &str = include_str!("../../../../tests/fixtures/new.txt");\n' >>"$src"
-  git -C "$fix" -c user.name=t -c user.email=t@t commit -qam include
-  run --separate-stderr "$fix/tests/pick.sh" unit HEAD~1
-  assert_success
-  assert_output unit/pick_part3.bats
-  [[ "$stderr" == *"the rust-inputs guard (unit/pick_part3.bats) runs"* ]] || fail "stderr: $stderr"
-  # A change list with no diff (PICK_CHANGED) reads the source whole.
-  PICK_CHANGED=.local/src/c/src/lib.rs run --separate-stderr "$fix/tests/pick.sh" unit HEAD
-  assert_output unit/pick_part3.bats
-  git -C "$fix" rm -q tests/fixtures/listed.txt
-  git -C "$fix" -c user.name=t -c user.email=t@t commit -qm delete
-  run --separate-stderr "$fix/tests/pick.sh" unit HEAD~1
-  assert_success
-  assert_output unit/pick_part3.bats
 }
 
 @test "every broad.txt entry is a real fast-tier file" {

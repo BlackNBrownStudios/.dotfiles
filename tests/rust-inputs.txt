@@ -1,5 +1,5 @@
 # Files outside a crate's directory that its build or its tests read: <crate dir> <path or dir/>.
-# tests/pick.sh rust picks the crate when a pull request touches one. unit/pick_part3.bats fails when a
+# tests/pick.sh rust picks the crate when a pull request touches one. integ/tree_scans.bats fails when a
 # crate source names an outside path (include_str!, include_bytes!, CARGO_MANIFEST_DIR) not listed.
 .local/src/agent-core  .config/agent-panel/time-use.conf
 .local/src/agent-core  .config/agent-panel/typed-prefixes.conf
@@ -36,7 +36,6 @@
 .local/src/notes-cli   tests/fixtures/flow/flow.json
 .local/src/notes-cli   tests/fixtures/settings/settings.json
 .local/src/notes-cli   .local/bin/settings
-.local/src/notes-cli   .local/lib/settings.sh
 .local/src/notes-cli   tests/fixtures/agent-board.tsv
 .local/src/notes-cli   .local/lib/agent_web_walk.py
 # hub-core's reading::tests::empty_state_words_come_from_one_place scans these three trees by
@@ -58,7 +57,8 @@
 .local/src/fleet       .local/lib/board-keys.sh
 .local/src/fleet       .local/lib/plan-phases.sh
 .local/src/fleet       .local/lib/human-ask.sh
-.local/src/project-map .config/shared-hooks/project-name.sh
+.local/src/fleet       tests/fixtures/project-relations.json
+.local/src/fleet       tests/fixtures/project-relations.tsv
 .local/src/project-map tests/fixtures/project-names.json
 .local/src/project-map tests/fixtures/project-names.tsv
 .local/src/project-map tests/fixtures/project-relations.json

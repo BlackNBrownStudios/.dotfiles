@@ -29,8 +29,8 @@ setup() {
   # A deploy dir holding the hook and its required sibling, mirroring the stow layout.
   DEPLOY="$SANDBOX/shared-hooks"
   mkdir -p "$DEPLOY"
-  cp "$REPO_ROOT/.config/shared-hooks/session-preflight.sh" \
-     "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$DEPLOY/"
+  cp "$REPO_ROOT/.config/shared-hooks/session-preflight.sh" "$DEPLOY/"
+  ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$DEPLOY/"
 }
 
 # context -- the injected additionalContext string, or empty if the hook produced nothing.

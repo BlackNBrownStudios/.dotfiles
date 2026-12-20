@@ -19,23 +19,11 @@ planned_reboot() {
 # again the new record's conversations join that one instead of replacing it. A conversation in both
 # takes the new record's window and cwd (the newer); shell panes of the old record stay, listed only.
 world_lost() {
-  local srv=$1 n lost="$PANES/$1.lost.json"
-  n=$(jq '[.panes[] | select(.claude != "")] | length' "$PANES/$srv.json" 2>/dev/null)
+  local srv=$1 n how
+  read -r n how < <(dispatch_store lost-merge --dir "$PANES" "$srv")
+  # An unreadable old record restores nothing (restore reads it with jq too), so it is replaced, said aloud.
+  [ "$how" != replaced ] || logline "tmux server $srv: the earlier lost record was unreadable and is replaced"
   n=${n:-0}
-  if [ "$n" -eq 0 ]; then
-    rm -f "$PANES/$srv.json"
-  elif [ ! -s "$lost" ]; then
-    mv -f "$PANES/$srv.json" "$lost"
-  elif jq --slurpfile old "$lost" '
-      [.panes[] | select(.claude != "")] as $new
-      | .panes = ([$old[0].panes[] | select(.claude as $c | $c == "" or ($new | map(.claude) | index($c) | not))] + $new)' \
-      "$PANES/$srv.json" > "$lost.new"; then
-    mv -f "$lost.new" "$lost"; rm -f "$PANES/$srv.json"
-  else
-    # An unreadable old record restores nothing (restore reads it with jq too), so it is replaced, said aloud.
-    rm -f "$lost.new"; mv -f "$PANES/$srv.json" "$lost"
-    logline "tmux server $srv: the earlier lost record was unreadable and is replaced"
-  fi
   logline "tmux server $srv died with $n conversation(s) on it"
   # A planned reboot (session-snapshot down) is not an outage: its `up` pages what came back.
   ! planned_reboot || return 0

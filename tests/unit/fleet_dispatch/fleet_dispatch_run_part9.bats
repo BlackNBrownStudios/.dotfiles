@@ -71,18 +71,6 @@ load 'run'
   assert_output --partial 'started queue item fix-menu'
 }
 
-# ar-4554: NO_ROUTE is the pass's, so an item a trainee-floor start earlier in the pass left unrouted must not turn the
-# main fill's checkout hold BLOCKED; only an item this start_items call left unrouted (unrouted=1) does.
-@test "pick_stop names and settles only the items its own start_items call left unrouted, never an earlier start's" {
-  run bash -c 'source "$1/.local/src/fleet-dispatch/lib/queue.sh"
-    settle() { echo "settle $*"; }; say() { echo "say $*"; }; held_settle() { echo "held $*"; }
-    NO_ROUTE=("t1 (codex: over its pace)") n=0 PICK_FULL=0 PICK_WHY="no checkout here for web: fix-web"
-    pick_stop; unrouted=1; pick_stop' _ "$REPO_ROOT"
-  assert_success
-  assert_line --index 0 'settle NOOP no checkout here for web: fix-web'
-  assert_line --index 1 'held no source with room takes t1 (codex: over its pace); and no checkout here for web: fix-web'
-}
-
 # ar-10011: a kick hung 70 min on a git fetch holding the pass lock, and every timed pass beside it settled a green
 # NOOP "another pass is running", so nothing paged and no coordinator woke while dispatch started nothing.
 @test "a pass lock held past DISPATCH_LOCK_STALE_S fails each pass naming its holder and emits dispatch-blind once; a younger hold stays a NOOP" {

@@ -17,31 +17,11 @@ watch_fault() { routes_store watch-fault "$1"; }
 # triage_route <rows> -> key, text, priority, route, cause, item tags, a row each.
 triage_route() { routes_store triage-route <<<"$1"; }
 
-# triage_coverage -> each standing watch and runner no TRIAGE_ROUTES line resolves (the binary's
-# triage-coverage), each owned:<row> route whose row is not open (triage_owned_closed), and each
-# runner whose SKILL names nothing (agentctl skill --dangling), one a line.
+# triage_coverage [--count] -> each runner whose SKILL names nothing ($BENCH_SKILL_CMD), each standing
+# watch and runner no TRIAGE_ROUTES line resolves and each owned:<row> route whose row is not open, one
+# a line (the binary's triage-coverage); --count says how many as routes_unresolved=N. An op that fails
+# is a line too, so a check that did not run cannot read as clean.
 triage_coverage() {
-  local out cov owned
-  # Exit 1 is the answer "some are dangling"; any other failure means the check did not run, which
-  # counts too, so a missing agentctl cannot read as clean.
-  out=$(AGENTCTL_CONF_DIR="$LEDGER_CONF_DIR" $BENCH_SKILL_CMD 2>&1) || [ $? -eq 1 ] || out="the SKILL check failed: $out"
-  [ -z "$out" ] || sed 's/^/skill /' <<<"$out"
-  # A coverage read that fails counts as a line too, so it cannot read as clean.
-  cov=$(routes_store triage-coverage --agents "$LEDGER_CONF_DIR") || { echo "routes: the coverage read failed"; return 0; }
-  awk -F'\t' 'NF == 1' <<<"$cov"
-  owned=$(awk -F'\t' 'NF == 2' <<<"$cov")
-  [ -z "$owned" ] || triage_owned_closed "$owned"
-}
-
-# triage_owned_closed <key TAB row lines> -> "<key> owned:<row> <why>" for each owned route whose row
-# is not open: closed, folded into another row, or on no board this host's notes reads (a host
-# without an org's profile misses its rows). One `notes board --json --id` read, cached for the pass
-# (bench_read), finds a row wherever it sits, any version, open or closed. An unreadable feed names
-# each owned route unchecked, so a check that did not run cannot read as clean.
-triage_owned_closed() {
-  local key id feed
-  local -a ids=()
-  while IFS=$'\t' read -r key id; do ids+=(--id "$id"); done <<<"$1"
-  feed=$(bench_read $BENCH_NOTES_CMD board --json "${ids[@]}" 2>/dev/null </dev/null) || feed=
-  bench_store triage-owned-closed --pairs "$1" <<<"$feed"
+  routes_store triage-coverage --agents "$LEDGER_CONF_DIR" --skill-cmd "$BENCH_SKILL_CMD" "$@" && return
+  [ "${1:-}" = --count ] && echo "routes_unresolved=?" || echo "routes: the coverage read failed"
 }

@@ -2,8 +2,6 @@
 # one '<file> <NAME>' line each. It only shrinks: measure each, mark it '# measured: <evidence> p99 <N>s',
 # then delete its line. A new limit never gets a line here.
 .local/lib/fleet-hosts.sh FLEET_FETCH_SECS
-.local/lib/fleet-hosts.sh FLEET_ROSTER_MAX_SECS
-.local/lib/fleet-hosts.sh FLEET_ROSTER_RETRY_SECS
 .local/lib/fleet-hosts.sh FLEET_SSH_TIMEOUT
 .local/lib/fleet-hosts.sh _FH_PANEL_SECS
 .local/src/fleet-dispatch/fleet-dispatch DISPATCH_CLOSE_COMMENT_S

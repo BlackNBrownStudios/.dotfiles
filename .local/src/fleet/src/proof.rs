@@ -322,6 +322,18 @@ fn hold_write(env: &Env, name: &str, dir: &Path, verdict: &str, why: &str) {
     }
 }
 
+/// NAME's standing hold as `hold_write` keeps it: `<held_since> <held_why>`, None while none stands,
+/// which a held_since that is not all digits also reads as (status.sh's held_state).
+pub fn held(env: &Env, name: &str) -> Option<String> {
+    let dir = env.dir(name);
+    let since = read_state(&dir.join("held_since"))?;
+    if since.is_empty() || !since.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let why = read_state(&dir.join("held_why")).unwrap_or_default();
+    Some(format!("{since} {why}"))
+}
+
 /// For a runner whose one line of words is its reason when the pass failed, stalled or was
 /// blocked, and its summary otherwise.
 pub fn outcome(env: &Env, name: &str, verdict: &str, words: &str, whys: &[String]) {
@@ -402,6 +414,24 @@ mod tests {
         let l = d.join("log");
         fs::write(&l, text).unwrap();
         l
+    }
+
+    #[test]
+    fn held_reads_a_digit_since_and_its_why() {
+        let e = env(&tmp("held"));
+        let dir = e.dir("fleet-dispatch");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("held_since"), "1766000000\n").unwrap();
+        fs::write(dir.join("held_why"), "no account has room\n\n").unwrap();
+        let held = |e: &Env| super::held(e, "fleet-dispatch");
+        assert_eq!(held(&e).as_deref(), Some("1766000000 no account has room"));
+        fs::remove_file(dir.join("held_why")).unwrap();
+        assert_eq!(held(&e).as_deref(), Some("1766000000 "));
+        // NEGATIVE CONTROL: a since that is not all digits, and none, is no hold
+        fs::write(dir.join("held_since"), "17660 00000\n").unwrap();
+        assert_eq!(held(&e), None);
+        fs::remove_file(dir.join("held_since")).unwrap();
+        assert_eq!(held(&e), None);
     }
 
     #[test]

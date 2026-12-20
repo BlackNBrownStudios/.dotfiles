@@ -18,8 +18,6 @@ set -uo pipefail
 
 # shellcheck source=../lib/fmt.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/fmt.sh"   # now_utc
-# shellcheck source=../lib/settings.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/settings.sh"   # settings_get: propose.max
 
 # shellcheck source=../lib/agent-store.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
@@ -100,7 +98,7 @@ cmd_add() {
   # A past-due one still open is an ask that did not post: the sweep retries it, the cap skips it.
   open_n="$(records | jq -s --arg s "$stream" --arg p "$project" --arg t "$ts" \
     'map(select(.status == "open" and .expires >= $t and .stream == $s and .project == $p)) | length')"
-  [ -n "$AP_MAX" ] || AP_MAX=$(settings_get propose.max)
+  [ -n "$AP_MAX" ] || AP_MAX=$(agent-core settings get propose.max)
   [[ "$AP_MAX" =~ ^[0-9]+$ ]] || die "the open-proposal cap '$AP_MAX' is not a whole number (AGENT_PROPOSE_MAX, else settings get propose.max)"
   [ "$open_n" -lt "$AP_MAX" ] || die "$stream has $open_n open for $project (max $AP_MAX): decide those first"
   id="$(printf '%s' "$key" | sha256sum | cut -c1-12)"

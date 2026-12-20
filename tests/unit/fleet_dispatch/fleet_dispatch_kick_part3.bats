@@ -276,8 +276,8 @@ echo \"game-agent-\$k\""
   # Two probes, one a round, so round 2 reads the load after round 1's starts; only the first asks the kit.
   assert_equal "$(grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep -c 'FLEET_PROBE_REPOS')" 2
   assert_equal "$(grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep 'FLEET_PROBE_REPOS' | grep -cF "'kept'")" 1
-  # One ssh a round for both sessions: one a session made it 4.
-  assert_equal "$(grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep -c 'has-session')" 2
+  # One ssh for both sessions (one a session made it 2), and none in round 2: both answered live in round 1, and a kick does not ask a live session again (ar-10364).
+  assert_equal "$(grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep -c 'has-session')" 1
   grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep 'has-session' | grep -q 'lab:game-agent-1 lab:game-agent-2' ||
     fail "the room's ssh did not ask about both sessions of razer-laptop"
   # Negative control: a timed pass keeps nothing from a kick, so every probe it makes asks the kit.
@@ -285,6 +285,7 @@ echo \"game-agent-\$k\""
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   [ "$(grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep -c 'FLEET_PROBE_REPOS')" -ge 1 ]
   assert_equal "$(grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep 'FLEET_PROBE_REPOS' | grep -cF "'kept'")" 0
+  [ "$(grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep -c 'has-session')" -ge 1 ] || fail "a timed pass asked no session"
 }
 
 

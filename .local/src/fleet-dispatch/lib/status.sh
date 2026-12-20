@@ -3,16 +3,8 @@
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # held_state -> "<held_since epoch> <held_why>" from the runner state agent-proof.sh keeps (the first
-# BLOCKED pass of an unbroken run, and the latest one's reason); nothing while no hold stands.
-held_state() {
-  local dir since
-  # shellcheck source=/dev/null
-  . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null || return 0
-  dir="$(proof_state_dir)/fleet-dispatch"
-  since=$(cat "$dir/held_since" 2>/dev/null)
-  [[ "$since" =~ ^[0-9]+$ ]] || return 0
-  printf '%s %s\n' "$since" "$(cat "$dir/held_why" 2>/dev/null)"
-}
+# BLOCKED pass of an unbroken run, and the latest one's reason); nothing while no hold stands (status.rs).
+held_state() { dispatch_store held-state 2>/dev/null; }
 
 # held_clears <why> -> what ends the hold, in the words of the gate that holds.
 held_clears() {
@@ -43,18 +35,14 @@ cmd_stopped() {
 # switch that cannot be read (no `since`) clears once it can, since there is no hold to release. While human.in_loop
 # is on every stage says "<Stage> held: human in loop. Clears when the human sets human.in_loop off.", the setting's
 # words, not a hold's.
+# The lines are the stage-stopped store op's (status.rs); the stage registry and agent-hold reads stay here.
 stage_stopped() {
-  local ids s out res since why clears
+  local ids s out
   ids=$(stage_ids); [ -n "$ids" ] || ids=registry
   while IFS= read -r s; do
     out=$(stage_held "$s") || continue
-    read -r _ res _ since why <<<"$out"
-    if [ "$why" = "by human.in_loop: human in loop" ]; then
-      echo "${s^} held: human in loop. Clears when the human sets human.in_loop off."; continue
-    fi
-    clears="Clears with agent-hold release $res."; [ "$since" != - ] || clears="Clears once its switch can be read."
-    echo "${s^} held since $since ${why:-by nobody named}. $clears"
-  done <<<"$ids"
+    printf '%s\t%s\n' "$s" "$out"
+  done <<<"$ids" | dispatch_store stage-stopped
 }
 
 # stopped_line [--json] -- rc 1 and the Stopped line when a hold has stood DISPATCH_STARVED_MIN or longer:
@@ -256,10 +244,7 @@ starve_reason() {
 # starved_items <cut epoch> <runnable queue> -- sets the caller's `items` to the lines of the
 # urgent, high and run-now items queued before <cut> (cmd_starved), oldest first; fails when the queue does not parse.
 starved_items() {
-  # bounded: a number, flag or timestamp; an epoch second or a count; a numeric setting
-  items=$(jq -rs --argjson cut "$1" --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
-    [.[] | select((.priority == "urgent" or .priority == "high" or runs_now($now; $h)) and .t != null and .t < $cut)]
-    | sort_by(.t) | .[] | "\(.slug) (\(.priority)\(if ((" " + (.tags // "") + " ") | contains(" red ")) then ", red" else "" end)\(if .priority != "urgent" and fresh_ask($now; $h) then ", ask" else "" end), queued \(.queued))"' <<<"$2") || return 1
+  items=$(dispatch_store starved-items --cut "$1" --now "$(date +%s)" --fresh-h "$DISPATCH_ASK_FRESH_H" <<<"$2") || return 1
 }
 
 # starved_side <stuck_rows lines> [<unowned_streak lines>] [<fill_held_streak line>] [<starts_failing line>] -> the
@@ -400,9 +385,7 @@ starts_failing() {
 # starting nothing, and no red fired (plan plsea-look-at-all-composed-chipmunk P5).
 stalled_full() {
   [ "${TARGET_BY:-unread}" != unread ] && [ "$TOTAL_LIVE" -ge "$TARGET" ] || return 0
-  # bounded: a count
-  live_counts | jq -r --argjson target "$TARGET" 'select(.live >= $target and .stalled * 2 > .dispatch)
-    | "dispatch is at its pace target (\(.live) live sessions, the target is \($target)) with \(.stalled) of its \(.dispatch) live dispatch sessions STALLED, holding the slots so nothing starts (fleet-sessions close gives the verdict on each)"' 2>/dev/null
+  live_counts | dispatch_store stalled-full --target "$TARGET" 2>/dev/null
 }
 
 # fill_held_streak <cut epoch> -> one line when every real pass since before <cut> held its fill on a board behind
@@ -833,7 +816,7 @@ tsv_object() { jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {key: 
 # rc 2 and an `unreadable:` line when it is missing, malformed or not a whole number.
 unowned_bar() {
   local bar
-  bar=$(settings_kpi_lines "$KPI_THRESHOLDS") || { echo "unreadable: a kpi override in the settings store is malformed"; return 2; }
+  bar=$(agent-core settings kpi-lines "$KPI_THRESHOLDS") || { echo "unreadable: a kpi override in the settings store is malformed"; return 2; }
   bar=$(sed -n 's/^board_unowned_rows_max=//p' <<<"$bar")
   [ -n "$bar" ] || { echo "unreadable: no board_unowned_rows_max in $KPI_THRESHOLDS or the settings store"; return 2; }
   [[ "$bar" =~ ^[0-9]+$ ]] || { echo "unreadable: board_unowned_rows_max in $KPI_THRESHOLDS is not a whole number ($bar)"; return 2; }
@@ -946,26 +929,19 @@ routed_record() {
 
 # row_state_failed <why> -- say a pass's failed row_state_write and count it in ROW_STATE_FAIL, {since (epoch of the
 # first failed pass of the run), n (the failed passes in a row), why (the latest's)}. A count older than
-# DISPATCH_STARVED_MIN starts over: a pass between would have written a record or been stopped_line's.
+# DISPATCH_STARVED_MIN starts over: a pass between would have written a record or been stopped_line's (status.rs).
 row_state_failed() {
   say "row-state: $1"
-  mkdir -p "${ROW_STATE_FAIL%/*}" &&
-    # bounded: an epoch
-    jq -cn --slurpfile was <(kept_read "$ROW_STATE_FAIL" "$DISPATCH_STARVED_MIN" || echo '{}') --arg why "$1" --argjson now "$(date +%s)" \
-      '($was[0] // {}) as $w | {since: ($w.since // $now), n: (($w.n // 0) + 1), why: $why}' > "$ROW_STATE_FAIL.$$" &&
-    mv -f "$ROW_STATE_FAIL.$$" "$ROW_STATE_FAIL" || rm -f "$ROW_STATE_FAIL.$$"
+  dispatch_store row-state-fail --file "$ROW_STATE_FAIL" --min "$DISPATCH_STARVED_MIN" --why "$1" 2>/dev/null || true
 }
 
 # row_state_failing -> two lines when row_state_write failed on the last two passes or more and the latest is under
 # DISPATCH_STARVED_MIN old: the count and why, then a line that reads the same for the whole run, the last of the
 # evidence on a trip only it makes, so triage files one red for it. Else nothing. A write that fails every pass leaves
 # stuck_rows and unowned_streak no fresh record, so without this the page went quiet past DISPATCH_STARVED_MIN (ar-9357).
-# One failed pass is no page: the next one writes, as a fleet-liveness fault waits a second pass (ar-8865).
+# One failed pass is no page: the next one writes, as a fleet-liveness fault waits a second pass (ar-8865). (status.rs)
 row_state_failing() {
-  # bounded: an epoch and a count
-  kept_read "$ROW_STATE_FAIL" "$DISPATCH_STARVED_MIN" 2>/dev/null | jq -r 'select((.n // 0) >= 2)
-    | "row-state: the record failed to write on \(.n) passes in a row since \(.since | strflocaltime("%Y-%m-%d %H:%M")), the latest: \(.why)",
-      "the pass row-state record fails to write on every pass, so starved cannot name stuck or unowned board rows (fleet-dispatch row-state --dry-run says why)"' 2>/dev/null
+  dispatch_store row-state-failing --file "$ROW_STATE_FAIL" --min "$DISPATCH_STARVED_MIN" 2>/dev/null
   return 0
 }
 
@@ -1066,8 +1042,8 @@ row_state_facts() {
 }
 
 # kept_read <snapshot> <minutes> [jq filter] -> a snapshot the last pass wrote, through the filter, while it is
-# younger than <minutes>: headroom and hosts with no --live (DISPATCH_KEPT_MIN), stats (PASS_STALE_MIN), the row-state
-# records starved reads (stuck_rows: DISPATCH_STARVED_MIN) and its failure count (row_state_failed, row_state_failing). Status 1
+# younger than <minutes>: headroom and hosts with no --live (DISPATCH_KEPT_MIN), stats (PASS_STALE_MIN) and the row-state
+# records starved reads (stuck_rows: DISPATCH_STARVED_MIN); the failure count's ops (status.rs) keep their own copy. Status 1
 # when it is older, missing, empty or unreadable, or <minutes> is 0: the caller reads now or has no answer.
 kept_read() {
   [ "$2" -gt 0 ] && [ -s "$1" ] && [ -n "$(find "$1" -mmin -"$2" 2>/dev/null)" ] || return 1
@@ -1090,19 +1066,6 @@ KICK_LOGS_SH='d=${1:-}; [ -n "$d" ] || d=$(. "$HOME/.local/lib/agent-proof.sh" &
 shopt -s nullglob; cd "$d/fleet-dispatch-kick" 2>/dev/null || exit 0
 set -- activity.log.*.gz; [ "$#" -eq 0 ] || cat "$@"; [ ! -e activity.log ] || gzip -c activity.log'
 
-# JQ_NEAREST: the nearest-rank percentile of a sorted list, for kick_lag's two jq programs. JQ_KICK_SPLIT (the lag
-# program only) takes the starts and splits the lag of each whose line names its kick's begin epoch (`[kick <epoch>]`, settle, ar-9151;
-# split_starts counts them, older lines count in the totals only): before_kick is the kick's begin minus the wake (the
-# store carry, the path unit, a stand-down, a rewake), in_kick the line's time minus the later of the two (each clamped at 0,
-# so only a clock step back makes them sum past the lag), so a wake a later round served, which landed inside the kick, is all in_kick. Per start the two sum to its lag; their percentiles
-# are each list's own and need not sum to p50_s or p90_s.
-JQ_NEAREST='
-def nearest($v; $p): if ($v | length) == 0 then null else $v[(($p * ($v | length) | ceil) - 1) | if . < 0 then 0 else . end] end;'
-JQ_KICK_SPLIT='
-def kick_split: [.[] | (.msg | capture(" \\[kick (?<k>[0-9]{10})\\]$") | .k | tonumber) as $k | . + {k: $k}] as $s
-  | ($s | map([.k - .w, 0] | max) | sort) as $b | ($s | map([.t - ([.k, .w] | max), 0] | max) | sort) as $i
-  | {split_starts: ($s | length), before_kick: {p50_s: nearest($b; 0.5), p90_s: nearest($b; 0.9)}, in_kick: {p50_s: nearest($i; 0.5), p90_s: nearest($i; 0.9)}};'
-
 # kick_lag [days] -- stats --kick: how long a wake waited for the session it started (plan dispatch-event-wake,
 # epic ar-4935: under 60 s at p95 over 7 days closes it). Joins each kick outcome line "started queue item"
 # in the kick unit's activity log to the `[wake <epoch> <why>]` it names (settle, ar-6548): the line's own
@@ -1121,7 +1084,10 @@ def kick_split: [.[] | (.msg | capture(" \\[kick (?<k>[0-9]{10})\\]$") | .k | to
 # round_steps beside it is each start round's phase seconds and each host's launch and pull at p50 and p90 (ar-9010), from the
 # rounds this machine started (its ROUND_STEPS_LOG, named by `host`); the phases leave out a kick's serve rounds (nested), whose
 # seconds are inside the outer round's launches, and the hosts' launches and pulls keep them.
-# split_starts, before_kick and in_kick come from kick_split (JQ_KICK_SPLIT).
+# split_starts counts the starts whose line names its kick's begin epoch (`[kick <epoch>]`, settle, ar-9151; older lines
+# count in the totals only), and splits each one's lag: before_kick is the kick's begin minus the wake (the store carry,
+# the path unit, a stand-down, a rewake), in_kick the line's time minus the later of the two, each clamped at 0. The
+# summary is the kick-lag store op's (kick.rs); the read of each host's log stays here.
 kick_lag() {
   local days=${1:-7} dir h logs=0 peers=() pids=() unread=()
   case "$days:$#" in *:[2-9]* | *[!0-9:]* | 0:*) echo "usage: fleet-dispatch stats --kick [days]" >&2; return 2 ;; esac
@@ -1152,35 +1118,7 @@ kick_lag_read() {
     echo "fleet-dispatch: no kick activity log on $FLEET_HOST${peers[*]:+ or its peers}${unread[*]:+ (${unread[*]} unread)}" >&2
     return 1
   fi
-  local lag rounds='{"rounds": 0}'
-  # bounded: an epoch second or a count; a number, flag or timestamp
-  lag=$(jq -Rsc --argjson now "$(date +%s)" --argjson days "$days" --args "$JQ_EPOCH$JQ_NEAREST$JQ_KICK_SPLIT"'
-    ($now - $days * 86400) as $from
-    | [split("\n")[] | capture("^(?<h>\\S+) \\[(?<ts>[^\\]]+)\\] outcome=(?<o>[A-Z]+) (?<msg>.*) \\[wake (?<w>[0-9]{10}) ")
-        | {h, t: (.ts | epoch), o, w: (.w | tonumber), start: (.msg | test("^kick: started queue item ")), msg}] as $all
-    | [$all[] | select(.t >= $from)] as $ev
-    | [$ev[] | select(.o == "WORKED" and .start)] as $st
-    | [$st[] | .t - .w] | sort as $lag
-    | {days: $days, starts: ($lag | length), p50_s: nearest($lag; 0.5), p90_s: nearest($lag; 0.9), p95_s: nearest($lag; 0.95),
-       max_s: ($lag | max), over_60s: ($lag | map(select(. > 60)) | length),
-       wakes: ($ev | map(.w) | unique | length), covered_days: (if ($all | length) == 0 then 0 else (($now - ($all | map(.w) | min)) / 86400 * 10 | floor) / 10 end),
-       hosts: ($st | group_by(.h) | map({key: .[0].h, value: length}) | from_entries), unread: $ARGS.positional} + ($st | kick_split)
-    | . + {full_window: (.covered_days >= $days and (.unread | length) == 0)}' "${unread[@]}" <"$dir/all") || return
-  # The start rounds' phases (round_steps_say's record), over the rounds of 2 or more starts: a one-start round has no
-  # slowest launch to name, and the rows the 2-start rounds' p50 240 s, p90 871 s were read from (ar-9010) are these.
-  if [ -r "$ROUND_STEPS_LOG" ]; then
-    # bounded: an epoch second or a count
-    rounds=$(jq -Rnc --argjson now "$(date +%s)" --argjson days "$days" "$JQ_EPOCH$JQ_NEAREST"'
-      def pct($v): ($v | sort) as $s | {n: ($s | length), p50_s: nearest($s; 0.5), p90_s: nearest($s; 0.9)};
-      [inputs | fromjson? | select(type == "object" and (.ts | epoch) != null and (.ts | epoch) >= $now - $days * 86400 and .starts >= 2)] as $r
-      | [$r[] | select(.nested | not)] as $o
-      | {rounds: ($o | length), total: pct([$o[].secs]),
-         phases: (["pick", "push_before", "launches", "finish", "push_after", "pull"] | map({key: ., value: pct([$o[].phases[.]])}) | from_entries),
-         hosts: ([$r[] | (.launch | keys[]), (.pull | keys[])] | unique
-                 | map(. as $h | {key: $h, value: {launch: pct([$r[].launch[$h] | select(. != null)]), pull: pct([$r[].pull[$h] | select(. != null)])}}) | from_entries)}' "$ROUND_STEPS_LOG") || rounds='{"rounds": 0}'
-  fi
-  # bounded: the rounds summary, a few lines of percentiles
-  jq -c --argjson r "$rounds" --arg h "$(hostname -s 2>/dev/null)" '. + {round_steps: ($r + {host: $h})}' <<<"$lag"
+  dispatch_store kick-lag --days "$days" --rounds "$ROUND_STEPS_LOG" --host "$(hostname -s 2>/dev/null)" "${unread[@]}" <"$dir/all"
 }
 
 # hour_events <now> -> the hour's reap moves (item-moved events reap wrote, by REAP_BY: reap_move, out of any state
@@ -1189,13 +1127,7 @@ kick_lag_read() {
 hour_events() {
   local log
   log=$(record_read) || return 1
-  # bounded: one epoch second; the reap writer's one-word name
-  jq -r --argjson since "$(( $1 - 3600 ))" --arg reap "$REAP_BY" "$JQ_EPOCH"'select(((try (.ts | epoch) catch null) // 0) >= $since)
-    | if .stage == "queue" and .action == "item-moved" and .by == $reap
-        and ((.why // "") | test("^[a-z]+ -> [a-z]+")) and ((.why | split(" ")[0]) != "queued")
-      then "move \(.item // .id) \(.why | split(" ")[0]) \(.why | split(" ")[2])"
-      elif .stage == "dispatch" and .action == "started" and .item != null then "start \(.item) - running"
-      else empty end' <<<"$log" 2>/dev/null
+  dispatch_store hour-events --since "$(( $1 - 3600 ))" --reap "$REAP_BY" <<<"$log" 2>/dev/null
 }
 
 # stats -- one JSON object for the feed (agent-mqtt-publish summary/dispatch), numbers only where a

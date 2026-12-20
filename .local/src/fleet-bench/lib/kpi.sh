@@ -499,28 +499,11 @@ cmd_landed() {
 }
 
 # source_attr <now> -> every claude-acct source over the last BENCH_QUEUE_DAYS, and which source each
-# session and landed item spent from (store source-attr, src/bench/sources.rs, says how). Points and list
-# dollars come from VictoriaMetrics (vm_map), since Prometheus keeps about 2 days and the landed counts
-# cover the whole window. Every read runs at once (par_go); par_failed marks each that failed, so its
-# part of the object reads null.
+# session and landed item spent from: store source-attr takes every read (src/bench/sources_read.rs) and
+# scores them (src/bench/sources.rs). SOURCE_ATTR_JSON is the scorecard's one read of it.
 source_attr() {
-  [ -z "${SOURCE_ATTR_JSON:-}" ] || { printf '%s\n' "$SOURCE_ATTR_JSON"; return 0; }   # the scorecard reads it once
-  [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads source_attr "$@"; return; }
-  local t="$1" days="$BENCH_QUEUE_DAYS" step="$BENCH_POINTS_STEP_MIN" since PAR PAR_PIDS no
-  since=$(( t - days * 86400 ))
-  par_open || return 1
-  par_go sources no_stderr $BENCH_SOURCES_CMD
-  par_go pts no_stderr vm_map account "sum by (account) (sum_over_time((clamp_min(max by (account) (claude_account_week_used_percent) - max by (account) (claude_account_week_used_percent offset ${step}m), 0))[${days}d:${step}m]))" "$t"
-  # the earliest sample each account has in the window: a series younger than the window sums fewer days of rises
-  par_go first no_stderr vm_map account "min by (account) (tfirst_over_time(claude_account_week_used_percent[${days}d]))" "$t"
-  par_go usd no_stderr vm_map user_email "sum by (user_email) (increase(claude_code_cost_usage_USD_total[${days}d]))" "$t"
-  par_go holds no_stderr $BENCH_HOLDS_CMD
-  par_go items no_stderr bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$since" +%F)"
-  par_wait
-  mapfile -t no < <(par_failed sources pts first usd holds)
-  bench_store source-attr --now "$t" --days "$days" --step "$step" "${no[@]}" \
-    --sources "$PAR/sources" --pts "$PAR/pts" --first "$PAR/first" --usd "$PAR/usd" --holds "$PAR/holds" \
-    --harnesses "$BENCH_HARNESSES" --outcomes-dir "$BENCH_OUTCOMES_DIR" --items "$PAR/items"
+  [ -z "${SOURCE_ATTR_JSON:-}" ] || { printf '%s\n' "$SOURCE_ATTR_JSON"; return 0; }
+  bench_store source-attr --now "$1" --days "$BENCH_QUEUE_DAYS" --step "$BENCH_POINTS_STEP_MIN" --sources-cmd "$BENCH_SOURCES_CMD" --holds-cmd "$BENCH_HOLDS_CMD" --items-cmd "$BENCH_DONE_ITEMS_CMD" --harnesses "$BENCH_HARNESSES" --outcomes-dir "$BENCH_OUTCOMES_DIR" --vm-url "${CC_VM_URL:-}" --read-cache "${BENCH_READ_CACHE:-}" ${BENCH_PROM_TSV:+--replay}
 }
 
 # sources_json <now> -> source_attr without the per-session map; rc 1 when the sources are unreadable

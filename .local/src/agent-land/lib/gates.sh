@@ -238,7 +238,7 @@ review_why() {
 }
 
 # review_status <sha> -> "<state>\t<description>" of the newest REVIEW_CONTEXT commit status on <sha>
-# (Forgejo's own list, not so_forgejo_checks, which reads a warning as a pass), nothing when none.
+# (Forgejo's own list, not pr_head_checks, which reads a warning as a pass), nothing when none.
 review_status() {
   local raw
   raw=$(pr_statuses "$1") || return 1

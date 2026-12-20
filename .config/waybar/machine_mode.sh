@@ -2,7 +2,7 @@
 # Waybar module: the machine mode chip (custom/machine-mode), right of the disk chip on the desktop
 # bar. Every mode shows its initial (R, S, O, F), so the mode is always readable at a glance; it is
 # neutral because a mode is the human's choice, not a health state.
-# The hover is `machine-mode` as it prints. Empty when machine-mode cannot run.
+# The hover is `kblab setting mode` as it prints. Empty when kblab or machine-mode cannot run.
 
 set -u
 here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
@@ -13,7 +13,7 @@ here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 ICON=$'\uf1de'
 
 export PROM_TIMEOUT
-out="$("$here/../../.local/bin/machine-mode" 2>/dev/null)" || { emit "" "" ""; exit 0; }
+out="$("$HOME/.local/bin/kblab" setting mode 2>/dev/null)" || { emit "" "" ""; exit 0; }
 mode="${out%%$'\n'*}"
 mode="${mode#mode: }"
 initial="${mode:0:1}"

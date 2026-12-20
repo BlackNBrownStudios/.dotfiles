@@ -279,6 +279,23 @@ pub fn cmp(a: &Value, b: &Value) -> std::cmp::Ordering {
 }
 
 /// jq's `unique | length`: how many distinct values, as `cmp` tells them apart.
+/// jq's `.key`: the value, null for a missing key or a null, an error for any other non-object.
+pub fn index<'a>(v: &'a Value, key: &str) -> Result<&'a Value, String> {
+    match v {
+        Value::Obj(_) | Value::Null => Ok(v.at(key)),
+        _ => Err(format!("cannot index {} with \"{key}\"", v.to_json())),
+    }
+}
+
+/// The nearest-rank `p` percentile of the values in jq's order, null for none.
+pub fn pct(mut v: Vec<&Value>, p: f64) -> Value {
+    v.sort_by(|a, b| cmp(a, b));
+    match (v.len() as f64 * p).ceil() as usize {
+        0 => Value::Null,
+        n => v[n - 1].clone(),
+    }
+}
+
 pub fn distinct<'a>(items: impl IntoIterator<Item = &'a Value>) -> usize {
     let mut v: Vec<&Value> = items.into_iter().collect();
     v.sort_by(|a, b| cmp(a, b));
@@ -572,6 +589,17 @@ pub fn stream(s: &str) -> Stream<'_> {
 /// Each value of a JSON stream up to its first text that is not one, as jq's `inputs` reads them.
 pub fn values(text: &str) -> Vec<Value> {
     stream(text).map_while(Result::ok).map(|(v, _)| v).collect()
+}
+
+/// Every JSON value of `text`, as `jq -s` or `--slurpfile` reads them; text that stops being a value
+/// is an error naming `what` and the byte.
+pub fn slurp(text: &str, what: &str) -> Result<Vec<Value>, String> {
+    stream(text)
+        .map(|v| {
+            v.map(|(v, _)| v)
+                .map_err(|at| format!("{what}: not JSON at byte {at}"))
+        })
+        .collect()
 }
 
 pub struct Stream<'a> {

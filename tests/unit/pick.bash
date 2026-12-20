@@ -9,6 +9,16 @@ setup() {
   ALL_UNIT=$(cd "$BATS_TEST_DIRNAME/.." && shopt -s nullglob && printf '%s\n' unit/*.bats unit/*/*.bats)
 }
 
+# picker_libs <fixture root> [<lib>...]: the picker's libs (test-pick.sh, uncomment.sh and each named
+# one) copied into a fixture repo's .local/lib, with the agent-core they run linked at its .local/bin:
+# uncomment.sh runs the agent-core beside it, and pick.sh runs the whole tier without one (P199).
+picker_libs() {
+  local root=$1 src="$BATS_TEST_DIRNAME/../../.local" l
+  shift
+  mkdir -p "$root/.local/lib" "$root/.local/bin"
+  for l in test-pick uncomment "$@"; do cp "$src/lib/$l.sh" "$root/.local/lib/"; done
+  ln -s "$(readlink -f "$src/bin/agent-core")" "$root/.local/bin/agent-core"
+}
 
 # The line of a tests.yml job's key at HEAD, for a hunk that sits in that job.
 workflow_line() { git -C "$BATS_TEST_DIRNAME" show HEAD:.github/workflows/tests.yml | grep -n "^  $1:\$" | cut -d: -f1; }

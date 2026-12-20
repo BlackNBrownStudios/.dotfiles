@@ -190,7 +190,7 @@ fn blocked_heading(l: &str, ascii: bool) -> Option<bool> {
     ends.then_some(!un)
 }
 
-/// A task cut to its first line, the lines that name a plan phase (CHAIN_JQ's chain_high, which
+/// A task cut to its first line, the lines that name a plan phase (order.rs chain_high, which
 /// orders a listing) and its last `## Blocked`/`## Unblocked` heading (the line derive's hold
 /// reads), so a --brief listing's order and hold are the full one's from a fraction of the text: a
 /// full read slurped a week of done bodies, 52-170M a scorecard read (ar-9435).

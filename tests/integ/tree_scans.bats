@@ -135,17 +135,93 @@ no file: ${stale:-none}
 in two rows: ${twice:-none}"
 }
 
+# rust_inputs_missing <root>: prints each outside path a crate source under <root> names that
+# <root>/tests/rust-inputs.txt does not list, and each listed entry that does not exist. A path a
+# crate source names outside its own directory: include_str!/include_bytes! resolve from the source
+# file, a CARGO_MANIFEST_DIR path from the crate. A literal that lands on the repo root (a test that
+# then names files under it) is listed by hand and skipped here.
+rust_inputs_missing() {
+  local root list crates c f line lit base path cov p
+  root=$(cd "$1" && pwd -P)
+  list=$root/tests/rust-inputs.txt
+  # No crates is a broken read, not a clean tree.
+  crates=$(cd "$root" && tests/rust-crates.sh) && [ -n "$crates" ] || { echo "tests/rust-crates.sh listed no crate under $root"; return 1; }
+  while read -r c p; do
+    [ -e "$root/$p" ] || echo "stale:$c:$p"
+  done < <(grep -v '^#' "$list" | grep .)
+  for c in $crates; do
+    while IFS=: read -r f _ line; do
+      while read -r lit; do
+        lit=${lit//\"/}
+        if [[ "$line" == *include_str!* || "$line" == *include_bytes!* ]]; then
+          base=$(dirname "$root/$f")
+        elif [[ "$lit" == /* || "$line" == *CARGO_MANIFEST_DIR* ]]; then
+          base=$root/$c
+        else
+          continue
+        fi
+        path=$(realpath -m "$base/${lit#/}")
+        [[ "$path/" == "$root/$c/"* || "$path" == "$root" ]] && continue
+        cov=0
+        while read -r p; do
+          [[ "${path#"$root"/}/" == "$p"* ]] && cov=1
+        done < <(sed -n "s#^${c}[[:space:]]\{1,\}\([^[:space:]]*\).*#\1#p" "$list")
+        [ "$cov" = 1 ] || echo "$f:${path#"$root"/}"
+      done < <(grep -oE '"/?(\.\./)+[^"{}]*"' <<<"$line")
+    done < <(git -C "$root" grep -n -E '"/?(\.\./)+' -- "$c/*.rs")
+  done
+}
+
+# Here, not in a picker test file: no source a crate change touches names this check, so in
+# unit/pick_part3.bats no pick ran it, and #6029 merged an unlisted include_str! path that kept
+# main red until #6035 (ar-10271).
+@test "rust-inputs.txt lists every outside path a crate source names, and each entry exists" {
+  run rust_inputs_missing "$REPO_ROOT"
+  assert_success
+  [ -z "$output" ] || fail "not in tests/rust-inputs.txt (add a <crate dir> <path> line):"$'\n'"$output"
+}
+
+# The negative control: a fixture crate whose source include_str!s a path rust-inputs.txt does not
+# list fails the check, and so does a listed path that is gone; the listed, present path passes.
+@test "the rust-inputs check fails on an unlisted include_str! path and on a stale entry" {
+  local fix="$BATS_TEST_TMPDIR/repo"
+  mkdir -p "$fix/tests/fixtures" "$fix/.local/src/c/src"
+  cp "$REPO_ROOT/tests/rust-crates.sh" "$fix/tests/"
+  printf '[package]\nname = "c"\n' >"$fix/.local/src/c/Cargo.toml"
+  printf 'const N: &str = include_str!("../../../../tests/fixtures/new.txt");\n' >"$fix/.local/src/c/src/lib.rs"
+  : >"$fix/tests/fixtures/new.txt"
+  : >"$fix/tests/rust-inputs.txt"
+  git -C "$fix" init -q -b main
+  git -C "$fix" add -A
+  run rust_inputs_missing "$fix"
+  assert_success
+  assert_output .local/src/c/src/lib.rs:tests/fixtures/new.txt
+  printf '.local/src/c  tests/fixtures/new.txt\n' >"$fix/tests/rust-inputs.txt"
+  run rust_inputs_missing "$fix"
+  assert_success
+  assert_output ''
+  rm "$fix/tests/fixtures/new.txt"
+  run rust_inputs_missing "$fix"
+  assert_output --partial 'stale:.local/src/c:tests/fixtures/new.txt'
+}
+
 # The picker reads a test's dependencies from the names in it, and a directory only as
 # `<dir>/`. A recursive grep, find, rg, git grep or git ls-files over $REPO_ROOT that names no
-# such directory depends on files the picker cannot see, so it belongs in this file.
+# such directory depends on files the picker cannot see, so it belongs in this file. A variable
+# set to the repo root (X=$(cd "$BATS_TEST_DIRNAME/../.." && pwd), X=$REPO_ROOT) counts as
+# $REPO_ROOT: the rust-inputs check scanned through root=$(cd ... && pwd -P), this guard missed it,
+# and it sat in unit/pick_part3.bats until #6029 merged red (ar-10271).
 @test "a test that scans the tree names its directory as the picker reads it, or lives here" {
-  local scan='git -C "?\$\{?REPO_ROOT\}?"? (grep|ls-files)|(grep -[A-Za-z]*[rR][A-Za-z]*|(^|[^A-Za-z_-])find|(^|[^A-Za-z_-])rg) [^|]*\$\{?REPO_ROOT'
-  local seen='\$\{?REPO_ROOT\}?"?/[^"'"'"' ]+/["'"'"' *);]'
-  local broad f hits bad=
+  local alias='s/^[[:space:]]*(local[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=("?\$\(cd "?\$\{?BATS_TEST_DIRNAME\}?\/\.\.\/\.\."? && pwd|"?\$\{?REPO_ROOT\}?"?([[:space:];]|$)).*/\2/p'
+  local broad f roots scan seen hits bad=
   broad=$(sed -n 's#^\([a-z]*/[^[:space:]#]*\.bats\).*#\1#p' "$REPO_ROOT/tests/broad.txt")
   cd "$REPO_ROOT/tests"
   for f in unit/*.bats integ/*.bats ui/*.bats; do
     grep -qxF "$f" <<<"$broad" && continue
+    roots=$(sed -nE "$alias" "$f" | grep -vx REPO_ROOT | sort -u | paste -sd'|')
+    roots=REPO_ROOT${roots:+|$roots}
+    scan='git -C "?\$\{?('"$roots"')\}?"? (grep|ls-files)|(grep -[A-Za-z]*[rR][A-Za-z]*|(^|[^A-Za-z_-])find|(^|[^A-Za-z_-])rg) [^|]*\$\{?('"$roots"')'
+    seen='\$\{?('"$roots"')\}?"?/[^"'"'"' ]+/["'"'"' *);]'
     hits=$(grep -nE -- "$scan" "$f" | grep -vE '^[0-9]+:[[:space:]]*#' | grep -vF -- '--error-unmatch' |
       grep -vE -- "$seen" | cut -d: -f1 | paste -sd,)
     [ -n "$hits" ] && bad+="$f:$hits"$'\n'

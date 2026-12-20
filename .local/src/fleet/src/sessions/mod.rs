@@ -12,7 +12,7 @@
 //! PR's row reads (runs), the pass they read through (pass), the PR-store fills once a pass
 //! (fills), the PRs a session or its items hold (own_prs) and whether its branch or PR was handed
 //! on (handed), which open phases of its plan the queue's items hold (plan_items), a row's first
-//! reads of its wait, item and asks (row), the git facts a row reads (gitfacts), how its turn stopped and the
+//! reads of its wait, item and asks (row), the pass's NIGHTLY rows (rows), the git facts a row reads (gitfacts), how its turn stopped and the
 //! unlanded work it left in other repos it edited (stops), its CI health,
 //! activity and plan words (health), and the tick's reads over a pass's rows: what moved, the rows
 //! a blind source keeps, the eta cells, the overdue verdicts and the state document (tick).
@@ -40,6 +40,7 @@ pub mod proof;
 pub mod prs;
 pub mod prs_store;
 pub mod row;
+pub mod rows;
 pub mod runs;
 pub mod stops;
 pub mod tasks;

@@ -16,7 +16,7 @@ setup() {
   HOOK="$REPO_ROOT/.claude/hooks/stop-post.d/80-session-register.sh"
 
   mkdir -p "$HOME/.config/shared-hooks"
-  cp "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/"
+  ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/"
 
   # No Prometheus in a test: telemetry is best-effort and absent here.
   printf '#!/bin/sh\nexit 1\n' > "$SANDBOX/bin/agent-usage"

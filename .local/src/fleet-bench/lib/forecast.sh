@@ -306,17 +306,6 @@ epic_projects() {
   done < <(jq -r '.[] | [.name, .profile // "", .dir // ""] | @tsv' <<<"$stats")
 }
 
-# epic_scores -> every epic score, oldest first (each project's outcomes/<p>/epics/scores.jsonl)
-epic_scores() {
-  local f
-  for f in "$BENCH_OUTCOMES_DIR"/*/epics/scores.jsonl; do [ -s "$f" ] && cat "$f"; done
-}
-
-# of_project <name> -> stdin's JSON lines, only those that name that project (all of them with no name). A text filter
-# ahead of jq: the join keys everything by project, and 9.5k baseline rows of 25 projects were 0.15 s of a page's join
-# for one project's 600 (ar-9980). A row that holds the text elsewhere (a title) passes and is keyed out by the join.
-of_project() { if [ -n "${1:-}" ]; then grep -F -- "\"project\":\"$1\"" || :; else cat; fi; }
-
 # epics_read_projects [project] -> epic_projects as one JSON array, nothing when the stats could not be read
 # epic_projects' lines are compact JSON, so commas join them; a jq slurp re-parsed 2 MB (ar-10008)
 epics_read_projects() {
@@ -327,9 +316,6 @@ epics_read_projects() {
 
 # epics_read_items -> every queue item, done included, as one JSON array; nothing when the queue could not be read
 epics_read_items() { local out; out=$(bench_read $BENCH_ALL_ITEMS_CMD 2>/dev/null | jq -cs .) && printf '%s\n' "$out"; }
-
-# epics_read_accuracy -> the ETA accuracy per basis over every epic score, for epics_json to read beside its other sections
-epics_read_accuracy() { bench_store accuracy --scores <(epic_scores) "${CAL_FLAGS[@]}"; }
 
 # epics_warm_forecast: epics_json's sections that warm the forecast's four cached reads, beside the items read it
 # waits on; without flock bench_read caches nothing, so it would run them twice
@@ -351,29 +337,6 @@ epics_read_forecast() {
   printf '%s\n' "${fc:-null}"
 }
 
-# epics_json's keyed lookups, made once and not scanned per epic or per item: a scan per epic of every row and
-# plan, and of every plan per active item, was most of the 1.3 s join over 335 epics and 655 plans (ar-7871).
-# by_epic: rows or plans in -> {<epic>: [them]}, in their order (a group_by: a reduce that appended to each list
-# copied it, 0.2 s over 7k roadmap rows, ar-10008); plan_files: plans in -> the set of their file names;
-# unlinked_plans($plans; $PB): active items in -> the plans they name that no read plan is;
-# plan_keyed: items in -> the keys names_plan reads (plan_names), made once per item and not once per plan, for
-# names_base to test: 0.35 s of a 0.58 s join (ar-8853). A plan file is a .md, so an item with no plan: field
-# and no ".md" in its task names none and is left out
-EPICS_JQ='
-def plan_keyed: map(plan_names | select(.b != null or (.t | contains(".md"))));
-# plan_counts: plan_keyed items in -> {<name>: how many of them name it}, each item counted once under its plan: name
-# and each "/<name>.md" in its task, to the first ".md" after the slash; names_base run over every item for each of
-# 500 plans was 80 ms of the join (ar-10008). The two agree for a name that ends in its one ".md" (one_md), which
-# every plan file has; any other name is counted by names_base.
-def plan_counts: map([.b // empty, (.t | match("/([^/]*?\\.md)"; "g") | .captures[0].string)] | unique[])
-  | group_by(.) | map({key: .[0], value: length}) | from_entries;
-def one_md: type == "string" and endswith(".md") and (.[:-3] | contains(".md") | not);
-def by_epic: map(select(.epic != null)) | group_by(.epic) | map({key: .[0].epic, value: .}) | from_entries;
-def plan_files: map({key: (.file | split("/") | last), value: true}) | from_entries;
-def unlinked_plans($plans; $PB): map(select((.plan // "") != "") | . as $i
-  | select(($PB[.plan | split("/") | last] | not) and all($plans[]; . as $pl | $i | names_plan($pl.file) | not)) | .plan) | unique;
-'
-
 # epics_json <now> [project] -> one object: per project (only the named one when given) its flow counts, unlinked lists, ETA accuracy and
 # epics; per epic its brief, plans and phases, leaf rows, items, PRs, the derived step, an ETA
 # for open work, the newest frozen baseline, on track or behind, and its score once landed.
@@ -382,8 +345,8 @@ def unlinked_plans($plans; $PB): map(select((.plan // "") != "") | . as $i
 # after another, after the agent queue drains, at the repo's calibrated phase pace.
 # The reads are side by side (par_go), one bench_read each, so the forecast's live rows and slots
 # start with the roadmaps and the plans, not after them: one project's epics took 16s in a row,
-# every Prefix+p preview move (ar-1140). The sections go to jq as the files they are: a bash read of the 3 MB
-# of them was 0.14 s (ar-10008).
+# every Prefix+p preview move (ar-1140). The sections go to `store epics-json` (bench/epics.rs) as the files they are:
+# a bash read of the 3 MB of them was 0.14 s (ar-10008).
 epics_json() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads epics_json "$@"; return; }
   local t="$1" PAR PAR_PIDS head= map=/dev/null
@@ -393,7 +356,6 @@ epics_json() {
   par_go items epics_read_items
   epics_warm_forecast
   par_go fc epics_read_forecast "$t"
-  par_go ac epics_read_accuracy
   par_wait
   [ -s "$PAR/pj" ] || return 1
   IFS= read -r -n 2 head <"$PAR/pj"
@@ -404,85 +366,10 @@ epics_json() {
   fi
   [ -s "$PAR/items" ] || { say "epics: the agent queue could not be read"; echo '[]' >"$PAR/items"; }
   [ -s "$PAR/fc" ] || echo null >"$PAR/fc"
-  [ "$(<"$PAR/ac.rc")" = 0 ] || return 1
   [ -r "$BENCH_PROJECT_MAP" ] && map=$BENCH_PROJECT_MAP
-  # bounded: a number, flag or timestamp
-  jq -cn --argjson t "$t" --slurpfile pj "$PAR/pj" --slurpfile items "$PAR/items" \
-     --slurpfile fc "$PAR/fc" --slurpfile map "$map" --slurpfile base <(of_project "${2:-}" 2>/dev/null <"$EPIC_BASELINES") \
-     --slurpfile plans "$PAR/plans" --slurpfile sc <(epic_scores | of_project "${2:-}") --slurpfile ac "$PAR/ac" \
-     "$JQ_LIB$PLAN_ITEMS_JQ$EPICS_JQ"'
-    ($map[0] // {}) as $map | $pj[0] as $pj | $items[0] as $items | $plans as $plans | $fc[0] as $fc
-    | ($base | group_by([.project, .epic]) | map({key: "\(.[0].project)/\(.[0].epic)",
-        value: (sort_by(.made_epoch) | last + {n: length})}) | from_entries) as $B
-    | ($sc | map({key: "\(.project)/\(.epic)", value: .}) | from_entries) as $S
-    | ($ac | INDEX(.basis)) as $acc
-    | ($items | map(select((.row // "") | test(":"))) | group_by(.row) | map({key: .[0].row, value: .}) | from_entries) as $byrow
-    | ($items | map(select(.state != "done"))) as $act | ($act | plan_keyed) as $actn | ($actn | plan_counts) as $PC
-    | ($plans | by_epic) as $PE | ($plans | plan_files) as $PB
-    | {made_epoch: $t, made_at: ($t | iso),
-       projects: [$pj[] | . as $P
-      | ([$P.rm[].epics[]] | unique_by(.id) | map(. + {state: "open"})) as $open
-      | ([$P.rm[].closed_epics[]] | unique_by(.id) | map(. + {state: "closed"})) as $closed
-      | ([$P.rm[].rows[]] | unique_by(.id)) as $rows
-      | (($open + $closed) | map({key: .id, value: true}) | from_entries) as $E
-      | ($rows | INDEX(.id)) as $R
-      # a leaf climbs its #of/ links to the epic above it, three levels at most (story, subtask)
-      | def up($id; $n): ($R[$id].parent // "") as $p
-          | if $p == "" then null elif $E[$p] then $p elif $n > 0 then up($p; $n - 1) else null end;
-      ($rows | map(. + {epic: up(.id; 2)})) as $lv | ($lv | by_epic) as $LV
-      | (($map.trackers // {})[$P.name].repo // $P.name) as $repo
-      | (if $fc == null then null else ($fc.pace.repos[$repo] // $fc.pace.fleet) end) as $pace
-      | [($open + $closed)[] | . as $e | "\($P.name)/\($e.id)" as $k
-        | ($LV[$e.id] // []) as $er
-        | ($er | map(. as $r | $byrow["\($P.name):\($r.id)"] // [] | .[]
-                     | {slug, state, pr: (.pr // null), row: $r.id})) as $ei
-        | ($PE[$e.id] // [] | map(. as $pl
-            | ($pl.file | split("/") | last) as $b
-            | (if $b | one_md then $PC[$b] // 0 else $actn | map(select(names_base($b))) | length end) as $na
-            | {file, done: (.phases | map(select(.state != "open")) | length), total: (.phases | length),
-               open: (.phases | map(select(.state == "open") | .name)), queued: $na})) as $ep
-        | ($P.briefs | map(select(.epic == $e.id)) | first | .file // null) as $brief
-        | ($e.state == "closed" or ($e | leaves_landed)) as $over
-        | (if $e.state == "closed" and $e.verified then "verified" elif $over then "landed"
-           elif ($er | length) > 0 then "rows" elif ($ep | length) > 0 then "plan" elif $brief != null then "brief" else "epic" end) as $step
-        | (if $over then {eta: null, why: null}
-           else ($er | map(select(.state != "done")) | map(. as $r
-                   | ($byrow["\($P.name):\($r.id)"] // [] | map(select(.state != "done") | ($fc.ends // {})[.slug] // empty) | first))) as $ends
-             | ($ends | map(select(. != null))) as $sch
-             # the phases of a backfilled plan are the stories of its epic, so the two are the same work:
-             # the larger count is the tail, never their sum
-             | ([($ends | map(select(. == null)) | length), ($ep | map([(.open | length) - .queued, 0] | max) | add // 0)] | max) as $tail
-             | if ($sch | length) == 0 and $tail == 0 then {eta: null, why: "no rows or plan phases filed"}
-               elif $tail > 0 and $pace == null then {eta: null, why: "no phase pace measured yet"}
-               else (if $tail == 0 then "queue" elif ($sch | length) == 0 then "pace(\($pace.basis))" else "queue+pace(\($pace.basis))" end) as $basis
-                 | ([$sch[].p50] + (if $tail > 0 then [([$t, $fc.finish_p50 // $t] | max) + $tail * $pace.P] else [] end) | max | floor) as $p50
-                 | ([$sch[].slow] + (if $tail > 0 then [([$t, $fc.finish_slow // $t] | max) + $tail * $pace.S] else [] end) | max | floor) as $slow
-                 | ($acc[$basis | kind].factor) as $f
-                 | {eta: {p50: $p50, slow: ([$slow, $p50] | max), basis: $basis, scheduled: ($sch | length), unscheduled: $tail,
-                          factor: $f, cal_p50: (if $f == null then null else ($t + ($p50 - $t) * $f | floor) end)}, why: null}
-               end end) as $x
-        | $B[$k] as $b
-        | {id: $e.id, title: $e.title, system: ($e.system // ""), version: $e.version, state: $e.state, verified: $e.verified, proof: $e.proof,
-           open: $e.open, done: $e.done, open_weight: $e.open_weight, done_weight: $e.done_weight,
-           progress: ratio($e.done_weight; $e.open_weight + $e.done_weight), step: $step, brief: $brief, plans: $ep,
-           rows: ($er | map({id, kind, title, size, state, prs})), items: $ei,
-           prs: ([$er[].prs[]?, ($ei[].pr | select(. != null) | tostring | split(" ")[])] | unique),
-           eta: $x.eta, no_eta: $x.why,
-           baseline: (if $b == null then null else $b | {made_epoch, reason, total, total_weight, p50, slow, basis, n} end),
-           track: (if $b == null or $x.eta == null then null
-                   elif $t > $b.p50 or $x.eta.p50 > $b.slow then "behind" else "on track" end),
-           score: $S[$k]}] as $eps
-      | ($sc | map(select(.project == $P.name and .ratio != null))) as $ps
-      | {project: $P.name, profile: $P.profile, repo: $repo, pace: $pace,
-         flow: {ideas: ($P.ideas + ($rows | map(select(.kind == "decide" and .state != "done")) | length)),
-                briefs: ($P.briefs | length), plans: ($eps | map(.plans | length) | add // 0), epics: ($eps | length),
-                rows: ($lv | map(select(.epic != null)) | length),
-                landed: ($eps | map(select(.step == "landed")) | length), verified: ($eps | map(select(.step == "verified")) | length)},
-         unlinked: {rows: ($lv | map(select(.epic == null and .state != "done") | .id)),
-                    plans: ($act | map(select(.project == $P.name)) | unlinked_plans($plans; $PB))},
-         accuracy: {scored: ($ps | length), median_ratio: ($ps | map(.ratio) | median),
-                    on_time: ($ps | map(select(.verdict == "ahead")) | length), within_slow: ($ps | map(select(.within_slow)) | length)},
-         epics: $eps}]}'
+  # the join, the baselines, the scores and their accuracy: bench/epics.rs
+  bench_store epics-json --now "$t" ${2:+--project "$2"} --projects "$PAR/pj" --plans "$PAR/plans" --items "$PAR/items" \
+    --fc "$PAR/fc" --map "$map" --baselines "$EPIC_BASELINES" --outcomes "$BENCH_OUTCOMES_DIR" "${CAL_FLAGS[@]}"
 }
 
 # epics_sample <now>: freeze the baselines and write the scores this sample owes, and say how

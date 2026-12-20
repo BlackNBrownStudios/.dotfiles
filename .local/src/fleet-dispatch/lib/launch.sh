@@ -215,12 +215,7 @@ harness_spends_gateway() {
 # harness_route <harness> <model> -> the gateway's name of the model's route, whose deployment budget
 # the source's key budget does not show: an opencode id is <provider>/<gateway model>, every other
 # launcher passes the gateway's name. Nothing for a model the harness does not map.
-harness_route() {
-  local id
-  id=$(jq -r --arg h "$1" --arg m "$2" '.harnesses[$h].models[$m] // empty' "$HARNESSES" 2>/dev/null)
-  [ "$(harness_launcher "$1")" != opencode ] || id=${id#*/}
-  printf '%s' "$id"
-}
+harness_route() { dispatch_store harness-route --harnesses "$HARNESSES" "$1" "$2"; }
 
 # gateway_runenv <jail> <slug> <cfg> <config dir> <run dir> <harness:model> -> a sandboxed opencode run's
 # env, which its replay (gateway_replay) takes too. AGENT_RUN_PAIR names the run for agent-core.

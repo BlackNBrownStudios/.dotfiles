@@ -29,12 +29,12 @@
 # mirror: a GitHub repo whose project map tracker names a forgejo_mirror gets a mirror-sync POST on that Forgejo pull mirror, then a bounded wait until the mirror has the merge commit (mirror_sync), so a job that reads the mirror sees the merge at once; a refusal or a slow pull is a line, never a landing failure.
 # item: the queue item gets pr:, merged:, this session (only when it is the item's worker, not a coordinator landing by hand) and landed_by, the project credited by the changed files, and moves to done (ok unless --partial); a red watch item resolves its watch first (watch_gate, lib/watch-item.sh), any item resolves the watch of each cause it took over (watch_gate_taken), and an item adopt-prs filed rechecks each of ADOPT_WATCHES (watch_gate_adopt), never refusing on one. A done ok item with no PR in this PR's repo adds it to its lists; an open item's earlier PR with no merge recorded takes it from its forge, and one not merged refuses before the merge (settle_prior).
 # board: the item's row closes with proof "pr:<owner>/<repo>#<pr> commit:<sha>" on the final landing; a row with open children is un-started instead. A row another open item names stays open (row_worker). An adopt-prs item never links a PR body's Task: row whose last item was returned unfinished: once merged it is un-started (unless another open item works it) and noted "PR <ref> landed part of this; check the goal" (link_task_row, reopen_part_row).
-# plan: each phase the item runs is ticked "(#<pr>)" with no flag (landed_phases: its plan: and phases:, its task's "Phase N of the plan <file>" brief, and that brief on its row or a row it takes), as is an explicit --plan. An item and call that name no plan tick the one approved plan its board row has when it has one open phase (hand_plan). --plan ticks "- [ ] <phase>" to "- [x] <phase> (#<pr>)"; with no open phase left, each row on the plan's `rows:` line closes with the same proof.
+# plan: each phase the item runs is ticked "(#<pr>)" with no flag (landed_phases: its plan: and phases:, its task's "Phase N of the plan <file>" brief, and that brief on its row or a row it takes), as is an explicit --plan. An item and call that name no plan tick the one approved plan its board row has when it has one open phase (hand_plan). --plan ticks "- [ ] <phase>" to "- [x] <phase> (#<pr>)" (a P<N> phase by its label, so a reworded line ticks; no open match is a line to tick by hand); with no open phase left, each row on the plan's `rows:` line closes with the same proof.
 # after: one "body:" line scores the PR body (comms-lint --channel pr-body), never failing; a ~/.cache *.md or *.txt holding the merged body is deleted. Each "After deploy: <step>" line (a leading at:<time> holds it) is its own item (deploy_steps), as is each step of the repo's .agent-land/after-merge (after_merge_steps; a {role} step adds one item per role the merge changed via role_targets, and a queued item that never started carries a merge only when its Roles cover them; tagged needs:cluster because only this machine holds the keys to apply live state).
 #
 # --partial records a merged PR with partial: yes and leaves the item and row open for a final landing without it; open_pr: moves off the merged PR to the one it named before, or a pr: ref still open, else clears; on an item another session owns it records the PR without claiming the item, as does a final landing by a session that is not the item's worker. One PR per repo per item unless --partial; the next run after a session ends makes the final landing (fleet-dispatch settle_partial).
 # A full landing is refused, before anything is touched, while another open PR (GitHub or Forgejo) names the item on its first "Item:" line (split_gate; a dotfiles PR also searches its pair's owner, the public repo's org on GitHub and the private repo's user on Forgejo), or the item's plan names one as <owner>/<repo>#N, <repo>#N or a URL (plan_pr_gate), in the pair's owner too (pr_open_listed). On a dotfiles PR it is also refused while the other repo's checkout has a branch pushed named <item> or <item>-* with no PR in any state (pair_branch_gate). While Forgejo cannot be read and the forgejo hold stands for the item, both gates read the last snapshot instead (ar-9975): the PR store's open PRs (schedules-sync prs --stale-ok) and the pair checkout's cached origin heads; with no snapshot they refuse as before, and --partial is the way out.
-# A Forgejo PR (a checkout with the mirror marker, forge_canonical, or an origin host in SO_FORGEJO_HOSTS) runs the same steps through that API (lib/forge.sh: pr_view, pr_edit_body, pr_wait_checks, pr_merge pinned by head_commit_id, pr_files, pr_statuses, pr_post_status, pr_branch_policy), so this is its one writer.
+# A Forgejo PR (a checkout with the mirror marker, forge_canonical, or an origin host in SO_FORGEJO_HOSTS) runs the same steps through that API (lib/forge.sh: pr_view, pr_edit_body, pr_wait_checks, pr_merge pinned by head_commit_id, pr_files, pr_statuses, pr_post_status, pr_branch_policy; the reads and writes are `agent-land store` ops, fleet src/land/pr.rs), so this is its one writer.
 # --outage: break-glass for a GitHub Actions outage, from a session the human opened only. It merges with --admin once outage_gate holds (an open incident, a bypassable ruleset, no check and no run on a head on the remote OUTAGE_QUIET s, unit and integ picks only); outage_run runs lint, the secret scan and the picks on a fleet worker over ssh instead of the checks step; outage_note adds "Outage-land: <incident>, <worker>, <n> tests" to the body; outage_record queues tests.yml on <base> for when Actions is back (lib/outage.sh).
 #
 # An already MERGED PR skips checks, fetch and merge, so a re-run finishes a failed record step.
@@ -351,8 +351,6 @@ plan_store_ready || exit 2
 . "$LAND_BIN/../lib/judge.sh"
 # shellcheck source=../lib/caller.sh
 . "$LAND_BIN/../lib/caller.sh"
-# shellcheck source=../lib/settings.sh
-. "$LAND_BIN/../lib/settings.sh"
 # shellcheck source=../lib/watch-item.sh
 . "$LAND_BIN/../lib/watch-item.sh"
 # shellcheck source=../lib/agent-store.sh
@@ -427,7 +425,7 @@ outage_t0='' outage_open=''
 # How many merged PRs into <base> dead_required reads for a required check that never reports.
 CHECKS_DEAD_PRS="${AGENT_LAND_CHECKS_DEAD_PRS:-10}"
 dead_seen=''
-# A read that loses its connection to the API (a reset, a timeout, a 5xx) has seen no check fail: it reads again, up to CHECKS_NET_TRIES times in one wait. Only the last line is classified, and on GitHub only when no check reads as failed, since a check's name may hold any of these words. A rate limit is not here: the gh wrapper waits it out under agent-land (a GH_RESERVE_CALLERS program). A status read the Forgejo proxy still refuses after so_forgejo_get's own tries has seen no check fail either.
+# A read that loses its connection to the API (a reset, a timeout, a 5xx) has seen no check fail: it reads again, up to CHECKS_NET_TRIES times in one wait. Only the last line is classified, and on GitHub only when no check reads as failed, since a check's name may hold any of these words. A rate limit is not here: the gh wrapper waits it out under agent-land (a GH_RESERVE_CALLERS program). A status read the Forgejo proxy still refuses after the forge client's own tries has seen no check fail either.
 CHECKS_NET_TRIES="${AGENT_LAND_CHECKS_NET_TRIES:-5}" # mechanism: retries of a lost connection
 # A mirror-sync POST only queues the mirror's pull, and Forgejo sends no event when it ends, so mirror_sync reads the mirror for the merge commit up to MIRROR_TRIES times, MIRROR_POLL seconds apart (a pull takes seconds).
 MIRROR_TRIES=7 # mechanism: bounds the wait for a queued pull to 30 s
@@ -637,7 +635,7 @@ tier='' body=''
 # validate_gate: a second agent reviews before the merge: critical work (judge_work_level, judge.sh and the policy's floor lists), a PR with gate-guard's label, and one tier-3 item in REVIEW_SHARE (review_why). Checked once the checks are green and the head caught up. The author item's `validate:` names the latest validate item filed, validate-<item>-<head> (validate_item_slug), and a split item has one per PR, so a run finds its own PR's by review_pr (own_validate); that session reviews and runs this landing again with --verdict (review_verdict), which posts the REVIEW_CONTEXT commit status on the head. A success status on this head (or one this head only merged <base> into), naming the validate item, from an item none of the author's sessions worked, merges; a failure refuses (the author item goes back to the queue with the findings), past a merge only when git made it (fail_holds: a merge that resolved a conflict gets a new validate item); anything else files or names the validate item and exits 5, the author's item in review (validate_wait). Unreadable files, labels, policy or status refuse the same way. A status on the commit, not a line the author writes, is the proof.
 VALIDATE_WAIT=5
 # REVIEW_SHARE: the setting land.REVIEW_SHARE in the settings registry; the env wins, for a test.
-REVIEW_SHARE="${AGENT_LAND_REVIEW_SHARE:-$(settings_get land.REVIEW_SHARE)}"
+REVIEW_SHARE="${AGENT_LAND_REVIEW_SHARE:-$(agent-core settings get land.REVIEW_SHARE)}"
 [[ "$REVIEW_SHARE" =~ ^[1-9][0-9]*$ ]] || { echo "agent-land: the tier-3 review share '$REVIEW_SHARE' is not a whole number above 0 (AGENT_LAND_REVIEW_SHARE, else settings get land.REVIEW_SHARE)" >&2; exit 1; }
 
 # locate_row: the item's recorded row (`row`, "<board>:<key>") pointed at where it sits now. A row moved to another board or lane keeps its id, so the one open agent or human lane row carrying an id-shaped key wins, and row_board, row_lane, row_prof and row_moved say where; the recorded board answers when none does (a text key, a closed row, an unreadable feed). A second open row with the id is the moved one (ids are minted per board prefix).
@@ -991,11 +989,11 @@ fi
 reopen_part_row
 
 if [ -n "$plan" ]; then
-  plan_tick "$plan" "$phase" || fail plan "awk could not rewrite $plan"
-  # The stub's own line is a courtesy beside the canonical tick: the PR is merged, so it never fails the landing.
-  [ -z "$stub" ] || plan_tick "$stub" "$phase" || echo "plan: could not tick the stub $stub"
-  echo "plan: ticked \"$phase\""
-  close_plan_rows
+  # The PR is merged, so a line that cannot be ticked is a line, never a failed landing (as tick_landed_phases says).
+  if plan_tick "$plan" "$phase"; then
+    { [ -z "$stub" ] || plan_tick "$stub" "$phase" || echo "plan: could not tick the stub $stub"; }; echo "plan: ticked \"$phase\""; close_plan_rows
+  else echo "plan: no open line of $plan matches \"- [ ] $phase\" (a P<N> label by its number): tick it by hand"
+  fi
 fi
 [ "$done_as" = more ] || [ "$done_as" = again ] || tick_landed_phases
 # The rows the item takes close with its own row: one path for a oneshot's --takes and a plan phase's `takes <row-id>`.

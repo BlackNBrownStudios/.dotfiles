@@ -13,10 +13,12 @@
 //! judge-rows --rows FILE --call ID --rules JSON --caps JSON --policy SIG < reply
 //!                                        the verdict lines the judge's reply yields for the rows of FILE (verdicts.sh)
 //! verdict-errors --reason R --call ID --policy SIG < rows   an error verdict line for each row (verdicts.sh)
+//! auth-words-only --skip ERE --authpr ERE < text   exit 0 when the text names a tier-3 skip word and each it names is an auth word, else 1 (verdicts.sh)
 
-use super::op::{json_of, lines, text_out, Ops};
+use super::op::{self, json_of, lines, text_out, Ops};
 use crate::call::{emit, need, Call};
 use crate::clock;
+use crate::ere::Ere;
 use crate::json::{self, Value};
 use std::path::Path;
 
@@ -339,7 +341,24 @@ pub(crate) const OPS: &Ops = &[
         0,
         |c| lines(errors(&c.stdin_text()?, need(c, "--reason")?, &stamp(c)?)),
     ),
+    ("auth-words-only", &["--skip", "--authpr"], 0, |c| {
+        let (skip, authpr) = (need(c, "--skip")?, need(c, "--authpr")?);
+        Ok(op::verdict(auth_words_only(&c.stdin_text()?, skip, authpr)))
+    }),
 ];
+
+/// auth_words_only: the text names a DISPATCH_T3_SKIP_WORDS word (`skip`, matched without case as
+/// `grep -oiE` does, line by line) and every one it names is a DISPATCH_T3_AUTHPR word: login or
+/// access-control work with no secret, key, prod, money or release word beside it. Either list
+/// empty is no.
+pub fn auth_words_only(text: &str, skip: &str, authpr: &str) -> bool {
+    if skip.is_empty() || authpr.is_empty() {
+        return false;
+    }
+    let (skip, auth) = (Ere::icase(skip), Ere::icase(authpr));
+    let words: Vec<String> = text.lines().flat_map(|l| skip.each(l)).collect();
+    !words.is_empty() && words.iter().all(|w| auth.is_match(w))
+}
 
 /// The stamp of a judge call's lines: now, and the call's `--policy` and `--call`.
 fn stamp(c: &Call) -> Result<Stamp<'_>, String> {
@@ -613,5 +632,16 @@ mod tests {
         );
         // NEGATIVE CONTROL: no acts, no block
         assert_eq!(acts_block(&[]), "");
+    }
+
+    #[test]
+    fn auth_words_only_passes_auth_words_alone() {
+        let (skip, auth) = ("auth|login|secret|prod", "^(auth|login)$");
+        assert!(auth_words_only("fix the Login page\nauth flow", skip, auth));
+        // NEGATIVE CONTROL: a secret beside the auth word, no skip word, an empty list
+        assert!(!auth_words_only("login with the SECRET", skip, auth));
+        assert!(!auth_words_only("tidy the docs", skip, auth));
+        assert!(!auth_words_only("login", "", auth));
+        assert!(!auth_words_only("login", skip, ""));
     }
 }
