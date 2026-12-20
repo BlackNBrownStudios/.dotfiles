@@ -37,7 +37,7 @@ Whether to ask at all, and what the human's reply in chat does to the ask: `~/.c
 
 ## Read an answer
 
-- `kblab ask list [project|--all] [--pending|--answered] [--since 3d]`, then `kblab ask file <id>`. The `answered_by` field says human, judge, shepherd, agent or hold; `agent` is an answer typed by a session, never the human.
+- `agent-ask list [project|--all] [--pending|--answered] [--since 3d]`, then `kblab ask file <id>`. The `answered_by` field says human, judge, shepherd, agent or hold; `agent` is an answer typed by a session, never the human.
 - An answer is typed into the live session when there is one, and a judge answer at post is read there on stderr; that session carries on, so a prompt `resume` is only marked consumed (a `run:` one still runs). Otherwise `ask-resume <id>` starts a headless run of the ask's `resume` command (`agentctl-run --agent ask-resume`, max turns `ASK_RESUME_MAX_TURNS`, log `ask-resume/<project>.log` under `~/.local/state/agentctl/`, made on its first run).
 
 ## Relay the human's answer

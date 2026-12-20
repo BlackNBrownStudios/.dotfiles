@@ -28,6 +28,7 @@ read error. Why: P11 retires the old names, and a doc that still teaches one kee
 """
 import argparse
 import collections
+import functools
 import os
 import re
 import shlex
@@ -198,10 +199,21 @@ def positionals(argv):
     return out
 
 
+@functools.lru_cache(maxsize=None)
+def slots(kblab, new):
+    """How many positionals the kblab form's usage line takes: its `<name>` words, or None for no limit
+    (a `...`). A passthrough leaf runs whatever follows it, so the same argv alone would let
+    `agentctl budget <n> raise` read as `kblab budget list <n> raise`; its usage says list takes none."""
+    r = subprocess.run([kblab, *new.split()[1:], "--help"], capture_output=True, text=True)
+    usage = next((ln for ln in r.stdout.splitlines() if ln.startswith("usage:")), "")
+    return None if "..." in usage else len(re.findall(r"<[^>]+>", usage))
+
+
 def rewrite(seg, ws, hit, kblab):
     """seg with its old command as the kblab form whose dry run runs the same program and words
-    (flags may move, positionals keep their order), or None: a row leaf (no argv to compare), a --json
-    swap, a dropped --yes or a missing target leaves it to a person."""
+    (flags may move, positionals keep their order) and whose usage takes that many positionals, or None:
+    a row leaf (no argv to compare), a --json swap, a dropped --yes, a missing target or a word past the
+    usage leaves it to a person."""
     old, news, p, at = hit
     prog = old.split()[0]
     target = [i for i, w in zip(at, old.split()[1:]) if w == "{target}"]
@@ -209,6 +221,9 @@ def rewrite(seg, ws, hit, kblab):
     want = [w[2] for w in ws[p + 1:]]
     for new in news:
         args = [ws[i][2] for i in target + keep]
+        room = slots(kblab, new)
+        if room is not None and len(positionals(args)) > room:
+            continue
         r = subprocess.run([kblab, *new.split()[1:], *args, "--dry-run"], capture_output=True, text=True)
         got = r.stdout.strip().split(" ")
         if r.returncode or got[:2] != ["would", "run"] or len(got) < 3 or got[2] != prog:
@@ -398,16 +413,19 @@ def self_test():
         if rc != 2:
             fails.append(f"no mode refuses: rc {rc}")
         fake = os.path.join(d, "kblab")
-        put("kblab", '#!/bin/sh\ncase "$1 $2" in\n"item list") shift 2; set -- "$@"; n=$#; echo "would run agent-queue list $(echo "$@" | sed "s/ --dry-run$//")";;\n'
+        put("kblab", '#!/bin/sh\nfor a; do last=$a; done\nif [ "$last" = --help ]; then case "$1 $2" in\n'
+            '"item list") echo "usage: kblab item list [--project P]";;\n"board add") echo "usage: kblab board add <project> <text>";;\n'
+            '*) echo "usage: kblab $1 $2";;\nesac; exit 0; fi\n'
+            'case "$1 $2" in\n"budget list") shift 2; echo "would run agentctl budget $(echo "$@" | sed "s/ --dry-run$//")";;\n"item list") shift 2; set -- "$@"; n=$#; echo "would run agent-queue list $(echo "$@" | sed "s/ --dry-run$//")";;\n'
             '"board add") shift 3; echo "would run notes ptask p add $(echo "$@" | sed "s/ --dry-run$//")";;\n*) echo "would run action row x";;\nesac\n')
         os.chmod(fake, 0o755)
         text = ("```bash\nFOO=1 agent-queue list --project 'a b'  # all\n```\n"
-                "Then `notes ptask p --owner agent add \"row\"` and `agentctl stop x`.\n")
+                "Then `notes ptask p --owner agent add \"row\"` and `agentctl stop x`; `agentctl budget dream raise`.\n")
         got, done, left = fix(routes, text, fake)
         want = ("```bash\nFOO=1 kblab item list --project 'a b'  # all\n```\n"
-                "Then `kblab board add p --owner agent \"row\"` and `agentctl stop x`.\n")
-        if (got, done, left) != (want, 2, 1):
-            fails.append(f"--fix rewrites what kblab runs the same way, keeping quotes and comments, and leaves a row: {done} done, {left} left: {got!r}")
+                "Then `kblab board add p --owner agent \"row\"` and `agentctl stop x`; `agentctl budget dream raise`.\n")
+        if (got, done, left) != (want, 2, 2):
+            fails.append(f"--fix rewrites what kblab runs the same way, keeping quotes and comments, and leaves a row and a word past a passthrough's usage: {done} done, {left} left: {got!r}")
     finally:
         shutil.rmtree(d, ignore_errors=True)
     for f in fails:
