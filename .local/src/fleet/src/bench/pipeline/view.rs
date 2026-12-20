@@ -1,6 +1,6 @@
 //! `fleet-bench pipeline`'s text and three of its `--check` kinds, over the snapshot `json` builds
-//! (chain.sh's `cmd_pipeline` and `pipeline_check`). Each keeps the jq it replaced: a field jq
-//! interpolates is shown as jq shows it, a padded column never cuts its value.
+//! (chain.sh's `cmd_pipeline` and `pipeline_check`). A field is shown as jq's string
+//! interpolation shows it, and a padded column never cuts its value.
 
 use crate::bench::kpi::dash;
 use crate::json::{cmp, head, join_cell, num, Value};

@@ -426,7 +426,7 @@ J
 @test "auth-pr: every auth word is a skip_words word, and a key or secret word beside one keeps the row off auth-pr" {
   local w
   for w in auth oauth oauth2 authn authz authentication authorization; do
-    re_icase "fix the $w check" "$DISPATCH_T3_SKIP_WORDS" || fail "$w is no skip word"
+    grep -qiE "$DISPATCH_T3_SKIP_WORDS" <<<"fix the $w check" || fail "$w is no skip word"
     auth_words_only "fix the $w check" || fail "$w is no auth-only row"
   done
   # NEGATIVE CONTROL: other words of the list are never auth-pr's

@@ -92,14 +92,14 @@ fn dig<'a>(v: &'a Value, path: &[&str]) -> &'a Value {
     path.iter().fold(v, |v, k| v.at(k))
 }
 
-/// The entry's `total(f)`: `map(f // 0) | add // 0`.
+/// The sum of the value at `path` over the rows, a missing value 0.
 pub(super) fn tot(rows: &[&Value], path: &[&str]) -> f64 {
     rows.iter()
         .map(|r| dig(r, path).as_f64().unwrap_or(0.0))
         .fold(0.0, |a, b| a + b)
 }
 
-/// The entry's `ratio($a; $b)`: 3 places, null over none.
+/// `a / b` to 3 places, null over none.
 pub(super) fn ratio(a: f64, b: f64) -> Value {
     if b == 0.0 {
         Value::Null

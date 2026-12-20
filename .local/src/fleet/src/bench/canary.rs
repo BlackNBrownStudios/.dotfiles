@@ -512,7 +512,7 @@ fn per_task(rs: &[&Canary], i: &Value) -> f64 {
     passed(&of) as f64 / of.len() as f64
 }
 
-/// The entry's `vs_ci($a; $b)`: where interval `a` sits against `b`, null without both.
+/// Where interval `a` sits against `b`, null without both.
 fn vs_ci(a: &Value, b: &Value) -> Value {
     if a == &Value::Null || b == &Value::Null {
         return Value::Null;

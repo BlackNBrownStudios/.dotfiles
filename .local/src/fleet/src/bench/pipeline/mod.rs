@@ -64,7 +64,7 @@ fn pct_rank(xs: &[f64], p: f64) -> Value {
     num(v[i])
 }
 
-/// The entry's `pct($q)`: the value at index floor((n - 1) * q).
+/// The value at index floor((n - 1) * q).
 fn pct_index(xs: &[f64], q: f64) -> Value {
     let mut v = xs.to_vec();
     v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
