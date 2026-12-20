@@ -537,14 +537,6 @@ triage_queued_json() {
     | row_key' <<<"$1" | triage_queued_rows | jq -Rsc 'split("\n") | map(select(length > 0))'
 }
 
-# triage_spent_json -> the jq named arg spent of suggest, a JSON array of {key, ask}: each cause triage spent
-# (TRIAGE_SPENT_FILE), by the row key it files under and the one ask it posted instead of a fix item. A spent red
-# is held by that ask, not by an item triage queues, and suggest says which (ar-10761); an unreadable file is [].
-triage_spent_json() {
-  [ -r "$TRIAGE_SPENT_FILE" ] || { echo '[]'; return 0; }
-  jq -Rsc 'split("\n") | map(split("\t") | select((.[1] // "") != "") | {key: .[1], ask: (.[2] // "")})' "$TRIAGE_SPENT_FILE"
-}
-
 # SPRINT_ROW["<project>\t<id>"]: the open rows of each open sprint, from the board feed's `sprints` (a queued
 # sprint has not started), read by load_sprints from the one board read load_extras makes, or on first use:
 # 1 for a row its window holds (`tasks`, the snapshot and its interrupts), 2 for one of the open version's

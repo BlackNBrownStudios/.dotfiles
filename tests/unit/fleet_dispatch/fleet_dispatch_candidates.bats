@@ -767,7 +767,7 @@ load 'main'
   run cmd_suggest --json
   assert_success
   assert_equal "$(jq -r 'select(.key == "gr-1") | .blocked | join(";")' <<<"$output")" 'fleet-bench triage spent its cause: ask Ask1 decides it'
-  assert_equal "$(jq -r 'select(.key == "gr-3") | .blocked | join(";")' <<<"$output")" 'fleet-bench triage spent its cause, and no ask holds it yet'
+  assert_equal "$(jq -r 'select(.key == "gr-3") | .blocked | join(";")' <<<"$output")" 'fleet-bench triage spent its cause: no ask holds it yet'
   assert_equal "$(jq -r 'select(.key == "gr-5") | .blocked | join(";")' <<<"$output")" 'fleet-bench triage queues it'
   rm "$TRIAGE_SPENT_FILE"
   # negative control: on a board triage does not file on, the fill is the row's only promoter

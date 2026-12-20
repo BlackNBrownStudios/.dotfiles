@@ -7,7 +7,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/board-keys.sh"   # key_watch: the one parser of a watch red's key
 
 # TRIAGE_SPENT_FILE: the causes triage spent (triage_spent_write), cause TAB row key TAB ask id, rewritten every pass;
-# fleet-bench counts it (reds_spent) and fleet-dispatch names the ask a spent row waits on (triage_spent_json).
+# fleet-bench counts it (reds_spent) and fleet-dispatch names the ask a spent row waits on (cmd_suggest).
 : "${TRIAGE_SPENT_FILE:=${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-spent}"
 
 # triage_queues <key> <route>: the row is queued as a red item. An agent route is; so is a tripped
