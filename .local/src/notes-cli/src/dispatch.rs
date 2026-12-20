@@ -220,6 +220,8 @@ fn write_lock(prof: &Prof, sub: &Option<PtaskCmd>) -> Result<Option<crate::md::F
         | Some(
             PtaskCmd::List { .. }
             | PtaskCmd::Epics
+            | PtaskCmd::Show { .. }
+            | PtaskCmd::Dropped { .. }
             | PtaskCmd::Inbox {
                 sub: None | Some(PtaskInboxCmd::Show { .. } | PtaskInboxCmd::Dropped { .. }),
                 ..
@@ -284,6 +286,8 @@ fn cmd_ptask(
         }
         PtaskCmd::Release { id } => project_tasks::release(prof, log, &name, &id, lane),
         PtaskCmd::Wait { unstart, id } => project_tasks::wait(prof, log, &name, &id, unstart, lane),
+        PtaskCmd::Show { id } => project_tasks::show(prof, &name, &id),
+        PtaskCmd::Dropped { all, json } => project_tasks::dropped(prof, &name, all, json),
         _ => cmd_ptask_verb(&ctx, sub),
     }
 }
@@ -351,7 +355,7 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
             project_tasks::step(prof, log, name, &pick(&query)?, 1, lane, writer)
         }
         PtaskCmd::Sweep { dry_run } => project_tasks::sweep(prof, log, name, dry_run, lane),
-        // File, Edit, Owner, Retire, Release and Wait each have their own route in `cmd_ptask`.
+        // File, Edit, Owner, Retire, Release, Wait, Show and Dropped: their own route in `cmd_ptask`.
         _ => unreachable!("routed by cmd_ptask"),
     }
 }

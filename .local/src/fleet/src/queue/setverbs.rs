@@ -2,7 +2,7 @@
 //! Each refusal says what the bash verb said (`agent-queue: <why>` on stderr, exit 1); a lock that
 //! stays busy exits 75. A verb that writes an item takes the exclusive queue lock, writes under it
 //! and lets it go before notes writes a row, as the bash did (ar-3025), then syncs the store as the
-//! entry's store_hook did. `place`, `retask` and `rehome` are rowverbs.rs and `set` and `link` setlink.rs,
+//! entry's store_hook did. `place`, `edit` and `rehome` are rowverbs.rs and `set` and `link` setlink.rs,
 //! on these helpers, and so are cancel, drop and drop-evidence (cancelverbs.rs).
 
 use super::add::{self, Setting};

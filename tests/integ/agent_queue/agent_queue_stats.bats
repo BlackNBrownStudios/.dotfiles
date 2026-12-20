@@ -418,3 +418,24 @@ EOF
   run "$AQ" backfill-outcome --days x
   assert_failure
 }
+
+# P7 (ar-10730): the queue's `dropped` of the list store contract.
+@test "dropped lists the cancelled items newest first with why, and leaves out a done one and a returned one" {
+  "$AQ" add --project game --slug gone1 "first gone"; "$AQ" cancel gone1 --why "stale" --as moot
+  "$AQ" add --project game --slug kept "kept"; "$AQ" move kept done --status ok
+  "$AQ" add --project game --slug back "back"; "$AQ" cancel back --why "back to its row"
+  f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-back.md)"
+  awk '/^---$/ && !d { print "end_reason: returned"; d = 1 } { print }' "$f" > "$f.new" && mv "$f.new" "$f"
+  "$AQ" add --project game --slug gone2 "second gone"; "$AQ" cancel gone2 --why "a dup"
+  # both close within a second: gone1's finished set an hour back makes the order a fact, not a race
+  f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-gone1.md)"
+  sed -i "s/^finished: .*/finished: $(date -u -d '1 hour ago' +%FT%TZ)/" "$f"
+  grep -q "^finished: " "$f"
+  run bash -c "'$AQ' dropped | cut -f2,5 | tr '\t\n' ': '"
+  assert_success
+  assert_output "gone2:a dup gone1:stale "
+  run bash -c "'$AQ' dropped --json | jq -r .slug | tr '\n' ' '"
+  assert_output "gone2 gone1 "
+  run "$AQ" dropped --bogus
+  assert_failure
+}

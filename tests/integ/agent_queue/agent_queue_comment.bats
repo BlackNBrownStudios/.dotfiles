@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # agent-queue comment (item-comments P1): a dated line in the item's `## Comments` block, returned by show --json as
-# `comments` and kept out of `task`, its author, and the readers of the task that must not see it (fm_body, retask).
+# `comments` and kept out of `task`, its author, and the readers of the task that must not see it (fm_body, edit).
 # shard-seconds: 4
 
 load 'common'
@@ -54,10 +54,10 @@ body() { sed '1,/^---$/d' "$1"; }
   assert_failure
 }
 
-@test "retask keeps the comments, and a task's own Comments heading with no comment line under it is task text" {
+@test "edit keeps the comments, and a task's own Comments heading with no comment line under it is task text" {
   "$AQ" add --project game --slug t "old words" >/dev/null
   "$AQ" comment t --by human "the human's word"
-  "$AQ" retask t "new words" >/dev/null
+  "$AQ" edit t "new words" >/dev/null
   run "$AQ" show t --json
   [ "$(jq -r .task <<<"$output")" = "new words" ]
   [ "$(jq -r '.comments[0].text' <<<"$output")" = "the human's word" ]

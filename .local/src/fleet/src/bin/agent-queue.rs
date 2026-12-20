@@ -1,7 +1,7 @@
 //! agent-queue's front. `--version`, `store` (the store core the bash wrappers call), `add`
 //! (src/queue/add.rs), the read verbs `mine`, `ask-holds` and `lock-miss` (src/queue/reads.rs) and
-//! `human-work` (src/queue/humanwork.rs), the read verbs `list`, `next` and `show` (src/queue/lists.rs), `stats` (src/queue/stats.rs), `mix`, `admission`, `overlaps` and `owner-check` (src/queue/tallies.rs), the set verbs `comment`, `bump`, `attribute`, `credit-of` and
-//! `grant-names` (src/queue/setverbs.rs), `set` and `link` (src/queue/setlink.rs) and `place`, `retask` and `rehome` (src/queue/rowverbs.rs), `move` (src/queue/moveverbs.rs), `cancel`, `drop` and `drop-evidence` (src/queue/cancelverbs.rs), `return` and `reclose` (src/queue/returnverbs.rs), `settle-after` (src/queue/settleafter.rs), `claim`, `requeue` and `handoff` (src/queue/handverbs.rs), `reopen` and `start` (src/queue/reopen.rs) and `plan-drift` (src/queue/plandrift.rs) are native; every other verb is the bash entry's, exec'd with the same arguments, so the bash tool runs
+//! `human-work` (src/queue/humanwork.rs), the read verbs `list`, `next`, `show` and `dropped` (src/queue/lists.rs), `stats` (src/queue/stats.rs), `mix`, `admission`, `overlaps` and `owner-check` (src/queue/tallies.rs), the set verbs `comment`, `bump`, `attribute`, `credit-of` and
+//! `grant-names` (src/queue/setverbs.rs), `set` and `link` (src/queue/setlink.rs) and `place`, `edit` and `rehome` (src/queue/rowverbs.rs), `move` (src/queue/moveverbs.rs), `cancel`, `drop` and `drop-evidence` (src/queue/cancelverbs.rs), `return` and `reclose` (src/queue/returnverbs.rs), `settle-after` (src/queue/settleafter.rs), `claim`, `requeue` and `handoff` (src/queue/handverbs.rs), `reopen` and `start` (src/queue/reopen.rs) and `plan-drift` (src/queue/plandrift.rs) are native; every other verb is the bash entry's, exec'd with the same arguments, so the bash tool runs
 //! exactly as it did when the link pointed at it.
 
 fn main() {
@@ -29,7 +29,8 @@ fn main() {
             ("credit-of", fleet::queue::setverbs::credit_of),
             ("grant-names", fleet::queue::setverbs::grant_names),
             ("place", fleet::queue::rowverbs::place),
-            ("retask", fleet::queue::rowverbs::retask),
+            ("dropped", fleet::queue::lists::dropped),
+            ("edit", fleet::queue::rowverbs::edit),
             ("rehome", fleet::queue::rowverbs::rehome),
             ("move", fleet::queue::moveverbs::move_),
             ("cancel", fleet::queue::cancelverbs::cancel),
