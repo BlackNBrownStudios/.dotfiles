@@ -139,7 +139,7 @@ impl Writer {
             if admission::exempt(id) {
                 return Ok(self);
             }
-            bail!("--origin {o} files a row another record owns only while admission row {id} is on, and it is off, so nothing was added");
+            bail!("admission row {id} is off, and --origin {o} files a row another record owns only while it is on, so nothing was added");
         }
         bail!("--origin {o} files a machine row, and a machine row carries --cause <id> (QUEUE.md \"Admission\"): intake twins it, the queue's owner check refuses it and `ptask retire` closes it by that cause, so nothing was added");
     }

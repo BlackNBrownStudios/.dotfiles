@@ -379,14 +379,14 @@ fn agent_lands_record_row_of_a_merged_pr_files_at_once_or_not_at_all() {
     // While notes-admit-landed is on, agent-land's row of a PR it merged for a rowless item is
     // filed at once, whether triage reads the outbox or not (ar-10649): no outbox, no cause.
     for (env, text) in [
-        (&[HAND][..], "test(ui): a session's landed fix #size/s"),
+        (&[HAND][..], "test(ui): session fix #high #size/s"),
         (
             &[("AGENT_QUEUE_ITEM", "s1")][..],
-            "test(ui): an item's landed fix #size/s",
+            "test(ui): item fix #high #size/s",
         ),
         (
             &[HAND, TRIAGE_OFF][..],
-            "test(ui): landed with triage off #size/s",
+            "test(ui): triage off #high #size/s",
         ),
     ] {
         ok(&land("agent-land", env, text));
@@ -395,7 +395,11 @@ fn agent_lands_record_row_of_a_merged_pr_files_at_once_or_not_at_all() {
     assert!(outbox(&h).is_empty(), "{}", outbox(&h));
     // NEGATIVE CONTROL: a script not named agent-land does not vouch for the origin, so its row
     // waits in the outbox as any session's does.
-    let o = land("other", &[HAND], "test(ui): forged landed row #size/s");
+    let o = land(
+        "other",
+        &[HAND],
+        "test(ui): forged landed row #high #size/s",
+    );
     assert_eq!(o.status.code(), Some(4), "{}", stderr(&o));
     // With the row off the add is refused and nothing is written: an outbox line would be filed
     // later as an open row agent-land never closes.
@@ -403,7 +407,7 @@ fn agent_lands_record_row_of_a_merged_pr_files_at_once_or_not_at_all() {
     let o = land(
         "agent-land",
         &[HAND, ("AGENT_ADMISSION_FILE", off.as_str())],
-        "test(ui): landed while the row is off #size/s",
+        "test(ui): landed while the row is off #high #size/s",
     );
     assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
     assert!(
