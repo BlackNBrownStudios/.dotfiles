@@ -11,7 +11,7 @@ Work enters at any step. A small fix is a row and never needs a brief. The table
 | plan | a plan whose `epic:` line names the epic | `~/.local/src/docs/planning.md` | `~/.claude/hooks/plan-standard.sh` |
 | epic | an `epic(<system>):` row on the project sheet | the task row, `~/.local/src/notes-cli/README.md` | `notes doctor --projects` |
 | rows | its `#of/` children, and their queue items | the task row, `~/.local/src/notes-cli/README.md` | `notes ptask` |
-| landed | every leaf closed with merge proof | `kblab land merge` | `~/.local/lib/agent-merge-proof.sh` |
+| landed | every leaf closed with merge proof | `~/.local/bin/agent-land` | `~/.local/lib/agent-merge-proof.sh` |
 | verified | the epic closed on proof of its outcome | `kblab board done <p> --proof` | `ptask done` refuses a PR alone |
 
 These steps map onto the arrows of the work flow (`ARCHITECTURE.md` "Words", the list in `flow.json`): idea, brief, plan and epic come before it or enter it as wants through the inbox and the `intake` arrow; `rows` is the board (`QUEUE.md` "Board"), which the `promote` arrow turns into queue items that `dispatch` starts; `landed` is the `land` arrow; and `verified` follows done, when the epic closes on proof.

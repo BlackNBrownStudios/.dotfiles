@@ -24,13 +24,13 @@ Sentinel - the always-on, observe-only monitoring companion. Talk to it to keep 
 - **Style:** Deterministic-first, sparse (only on state change), advisory (recommends, never acts)
 - **Autonomy rung:** observe / diagnose (never executes, mutates, or touches release gates)
 - **Carrying primitive:** agentctl service (`sentinel`)
-- **Notify channel:** `kblab notify send` (state-change only; ntfy / desktop)
+- **Notify channel:** `agent-notify` (state-change only; ntfy / desktop)
 - **Registry:** `~/.dotfiles-private/.claude/PERSONAS.md`
 
 The standing watch companion. A persistent `agentctl` service
 (`~/.config/agentctl/agents/sentinel.conf`) runs `watch-companion-loop daemon`, which
 sweeps the registry every tick, runs each watch's probe, and is the **single notification voice**
-to the user via `kblab notify send`. This skill is how you (and other agents) talk to it: it does
+to the user via `agent-notify`. This skill is how you (and other agents) talk to it: it does
 manifest CRUD; the running service does the watching.
 
 | Concern | Owned by |
@@ -83,7 +83,7 @@ Picking the probe (deterministic-first):
 Always stamp `created:` (current ISO-8601) and `source: user`. Set `severity` (low/normal/high/urgent, meanings in `~/.local/src/docs/priority.md`) and
 `expiry`: a duration like `60m` from `created` or an ISO timestamp for a temporary ask, `null` for a standing watch (`--strict` refuses a missing, bare or `~` expiry).
 
-A standing watch's owner is its line in `~/.config/agentctl/triage-routes` (route, skill, fix), not a manifest field: add that line in the same change, before the manifest (`validate --strict` refuses a standing watch whose line is missing, by asking `kblab triage run --coverage`, ar-5748), and `kblab triage run --coverage` prints `watch <name>` for each standing watch that has none, and `watch <name> owned:<row> ...` when an `owned:<row>` route names a row that is not open.
+A standing watch's owner is its line in `~/.config/agentctl/triage-routes` (route, skill, fix), not a manifest field: add that line in the same change, before the manifest (`validate --strict` refuses a standing watch whose line is missing, by asking `fleet-triage triage --coverage`, ar-5748), and `kblab triage run --coverage` prints `watch <name>` for each standing watch that has none, and `watch <name> owned:<row> ...` when an `owned:<row>` route names a row that is not open.
 
 A watch whose trip has one known fix sets `row: <type>(<area>)`, such as `row: fix(tests)`: triage then files each trip as `<type>(<area>): <name> flipped red <day>, expected: ...` in place of `check(watch): <name> tripped since`, one row a trip (a pass on the same trip refreshes it, a new trip files a new one), and its triage-routes line matches that shape (`^fix\(tests\): <name> flipped red`). `--strict` checks the shape; a value of another shape files the plain `check(watch)` row.
 
@@ -209,7 +209,7 @@ registered it. Sentinel remains the single notification voice for whatever it's 
   `--max-turns`) is invoked only on (1) a deterministic TRIP for an `agent_evaluate: true` watch, or
   (2) a `probe: agent` watch on its slow interval. `SENTINEL_AGENT_BUDGET` (default 20/hour) hard-
   stops any storm; over budget, the watch reports "budget exhausted" instead of spending.
-- `kblab notify send` (`kblab notify send`, stowed from the private overlay) fans out to ntfy
+- `agent-notify` (`~/.local/bin/agent-notify`, stowed from the private overlay) fans out to ntfy
   (`NTFY_URL`) and desktop (`DISPLAY`). Always exits 0 - a notify never fails a pass.
 
 ## Related

@@ -24,7 +24,7 @@ The numbers here are today's conf values. The scaled load limit is what bounds a
 ## Use
 
 ```bash
-kblab setting mode            # the mode, and what each part reads right now
+machine-mode            # the mode, and what each part reads right now
 kblab setting mode reserved   # switch
 kblab setting mode next       # the next mode, wrapping
 kblab setting mode hours      # the day's parts and which one is now
@@ -33,9 +33,9 @@ kblab setting mode undo       # put back the state before the last hand switch
 kblab setting mode --json     # the status as one JSON document: mode, level, by, part, window, clock_mode, dispatch_held_by, undo_at, modes
 ```
 
-`--json` is the Settings tab's one read of the machine mode (`hub_core::settings_live`); the tab switches it with `kblab setting mode <mode>` or `kblab setting mode auto` and nothing else, so a hold or a claim is never set from there. `tests/unit/machine_mode.bats` pins the document's fields.
+`--json` is the Settings tab's one read of the machine mode (`hub_core::settings_live`); the tab switches it with `machine-mode <mode>` or `machine-mode auto` and nothing else, so a hold or a claim is never set from there. `tests/unit/machine_mode.bats` pins the document's fields.
 
-The waybar chip shows in every mode, `open` included, as the mode's initial (F, R, S or O) with the rest in its hover, right of the disk chip on the desktop bar. A click on it runs `.config/waybar/machine_mode_click.sh`: `kblab setting mode next`, then one popup (was, now, who set the one it replaced) with Undo, Infra and CI, which open the hub on those tabs. The popup lasts 10 seconds, and a second click replaces it. The chip is neutral: a mode is your choice, not a health state.
+The waybar chip shows in every mode, `open` included, as the mode's initial (F, R, S or O) with the rest in its hover, right of the disk chip on the desktop bar. A click on it runs `.config/waybar/machine_mode_click.sh`: `machine-mode next`, then one popup (was, now, who set the one it replaced) with Undo, Infra and CI, which open the hub on those tabs. The popup lasts 10 seconds, and a second click replaces it. The chip is neutral: a mode is your choice, not a health state.
 
 `Super+A m` opens the mode menu, then one key picks the mode:
 
@@ -46,7 +46,7 @@ The waybar chip shows in every mode, `open` included, as the mode's initial (F, 
 | `Super+A m o` | open |
 | `Super+A m f` | full |
 
-The leaves call `kblab setting mode <mode>`, the only writer, as the command line does (`.config/hypr/conf/leader.lua`, submap `pinbar-mode`).
+The leaves call `machine-mode <mode>`, the only writer, as the command line does (`.config/hypr/conf/leader.lua`, submap `pinbar-mode`).
 
 ## Undo
 
@@ -61,7 +61,7 @@ The system's clock hours live in one file, `.config/machine-mode/hours`: each ro
 | day | 06:00-01:00 | open | your hours: board rows wait until you are away, queued items start |
 | night | 01:00-06:00 | full | unattended: nightly builds and tests |
 
-- The systemd timer `machine-clock.timer` runs `kblab setting mode clock` at 01:00 and 06:00, the start of each part (`Persistent=true`, so a boundary missed while the machine was off applies at the next boot). It switches to that part's mode once; inside a part nothing runs, so a mode you set by hand stands until the next part begins.
+- The systemd timer `machine-clock.timer` runs `machine-mode clock` at 01:00 and 06:00, the start of each part (`Persistent=true`, so a boundary missed while the machine was off applies at the next boot). It switches to that part's mode once; inside a part nothing runs, so a mode you set by hand stands until the next part begins.
 - A mode you set by hand holds past a boundary while `fleet-presence` says you are here, so going to `reserved` at 00:30 to play a build is not undone at 01:00. The tick then exits 75 and the unit retries every 15 minutes, so the part's mode applies at the first retry after you are away, as the old runner's tick did. If you are still here at the next boundary, that boundary's own tick takes over.
 - `kblab setting mode auto` gives the mode back to the clock at once, whether you are here or not.
 - Nightly work belongs in the `night` row: a runner's `SCHEDULE=`, a CI cron, an `at:` item. The hub Schedules tab lists what runs when.
@@ -87,6 +87,6 @@ Timed values: `kblab setting set <KEY> <value> --until <time>` lays a window ove
 | `paused by machine-mode` | A hold left by a machine-mode older than this doc; no mode sets one now | `agent-hold release dispatch` |
 | `paused by <name>` | Someone holds `dispatch`; machine-mode never sets or lifts that hold | `kblab hold show dispatch`, then ask the holder |
 | `level <word> is not in .../levels, so nothing is scaled` | A mode row names a level the levels file does not list | Fix the row in `modes` or add the level to `levels`; until then the confs' own numbers apply |
-| The mode did not change at a part's start | You set the mode by hand and were here at the boundary | `kblab setting mode` shows `set by hand`; it applies at the first 15-minute retry after you are away, or run `kblab setting mode auto` to hand it back now |
+| The mode did not change at a part's start | You set the mode by hand and were here at the boundary | `machine-mode` shows `set by hand`; it applies at the first 15-minute retry after you are away, or run `kblab setting mode auto` to hand it back now |
 | `no part of .../hours holds the time now` | A hand edit left a gap in the hours file | Fix the windows so they cover the day; `machine_mode.bats` checks the shipped file |
 | `systemctl --user status machine-clock` reads failed or auto-restart | The tick could not write `~/.agent/machine-mode.env`, or a hand mode is held; `journalctl --user -u machine-clock` names it | Fix the state directory's permissions; a held mode applies at the first retry after you are away |

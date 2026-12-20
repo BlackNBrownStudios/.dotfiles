@@ -16,14 +16,16 @@ zsh, console, shell or no language), each `&&`, `||`, `|`, `;` or `$(` segment o
 skipping flags (and a `--flag`'s value), a `{target}` slot taking one word; the longest route wins. A
 bare old name (`agent-land`, `fleet-sessions`) counts when nothing, a flag or a non-word follows it,
 or it has no other route; never for a common word (BARE_SKIP). A line that also names the kblab form
-(a mapping) is not a use.
+(a mapping) is not a use, nor is a span holding `\\|` or `[^` (a pattern a lint greps for).
 
 The rule: with --base, each changed file's count may not rise over its count at REV (a rename counts
 against its old path), so no PR edits a shared baseline; a rise fails and names each use with its kblab
 form. --list prints every use at head, `path:line: <old> -> <kblab form>` (the cleanup item's list);
 --count prints the total (the plan's kblab_old_name_uses). --fix rewrites in place each use whose
 kblab form's --dry-run runs the same program with the same words (a backend leaf), and leaves the rest
-(a row leaf, a --json swap) to a person. Exit 0 clean, 1 on a rise, 2 on a usage or
+(a row leaf, a --json swap, a bare name) to a person. Its output is a draft: a line that names the
+program for what it is (a reader, a writer, what a unit or script calls) keeps the old name, so review
+each rewrite by hand. Exit 0 clean, 1 on a rise, 2 on a usage or
 read error. Why: P11 retires the old names, and a doc that still teaches one keeps sessions on it.
 """
 import argparse
@@ -44,6 +46,7 @@ BARE_SKIP = {"notes", "sessions", "settings", "lessons", "ticket"}
 SHELL_FENCES = {"", "bash", "sh", "zsh", "console", "shell"}
 FENCE = re.compile(r"^\s*(```+|~~~+)\s*([\w+-]*)")
 SPAN = re.compile(r"(`+)(.+?)\1")
+REGEX = re.compile(r"\\\||\[\^")  # a span with `\|` or `[^` is a pattern a lint greps for, not a command
 SEGMENT = re.compile(r"&&|\|\||\||;|\$\(|\)")
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 WORD = re.compile(r"^[a-z][a-z0-9-]*$")
@@ -133,7 +136,7 @@ def command_pieces(text):
             off = len(line) - len(s) + (2 if s.startswith("$ ") else 0)
             pieces = [(off, line[off:])]
         else:
-            pieces = [(m.start(2), m.group(2)) for m in SPAN.finditer(line)]
+            pieces = [(m.start(2), m.group(2)) for m in SPAN.finditer(line) if not REGEX.search(m.group(2))]
         for off, p in pieces:
             start = 0
             for sep in [*SEGMENT.finditer(p), None]:
@@ -215,8 +218,11 @@ def kblab_rewrite(seg, ws, hit, kblab):
     """seg with its old command as the kblab form whose dry run runs the same program and words
     (flags may move, positionals keep their order) and whose usage takes that many positionals, or None:
     a row leaf (no argv to compare), a --json swap, a dropped --yes, a missing target or a word past the
-    usage leaves it to a person."""
+    usage leaves it to a person, and so does a bare name: `fleet-sessions` alone most often names the
+    program (what reads a file, what a unit runs), which keeps its name."""
     old, news, p, at = hit
+    if p + 1 == len(ws):
+        return None
     prog = old.split()[0]
     target = [i for i, w in zip(at, old.split()[1:]) if w == "{target}"]
     keep = [i for i in range(p + 1, len(ws)) if i not in at]
@@ -349,6 +355,8 @@ def controls():
     expect("`kblab item list`\n", [], "the kblab form")
     expect("`settings`\n", [], "a common word bare")
     expect("agent-queue list in prose\n", [], "prose outside code")
+    expect("`agent-notify (list\\|held)`\n", [], "a pattern a lint greps for")
+    expect("`fleet-sessions [^ ]*`\n", [], "a pattern with a negated class")
 
     d = tempfile.mkdtemp(prefix="old-names.")
     me = os.path.abspath(__file__)
@@ -397,15 +405,18 @@ def controls():
             '"item list") echo "usage: kblab item list [--project P]";;\n"board add") echo "usage: kblab board add <project> <text>";;\n'
             '*) echo "usage: kblab $1 $2";;\nesac; exit 0; fi\n'
             'case "$1 $2" in\n"budget list") shift 2; echo "would run agentctl budget $(echo "$@" | sed "s/ --dry-run$//")";;\n"item list") shift 2; set -- "$@"; n=$#; echo "would run agent-queue list $(echo "$@" | sed "s/ --dry-run$//")";;\n'
-            '"board add") shift 3; echo "would run notes ptask p add $(echo "$@" | sed "s/ --dry-run$//")";;\n*) echo "would run action row x";;\nesac\n')
+            '"board add") shift 3; echo "would run notes ptask p add $(echo "$@" | sed "s/ --dry-run$//")";;\n'
+            '"session list") echo "would run fleet-sessions";;\n*) echo "would run action row x";;\nesac\n')
         os.chmod(fake, 0o755)
         text = ("```bash\nFOO=1 agent-queue list --project 'a b'  # all\n```\n"
-                "Then `notes ptask p --owner agent add \"row\"` and `agentctl stop x`; `agentctl budget dream raise`.\n")
+                "Then `notes ptask p --owner agent add \"row\"` and `agentctl stop x`; `agentctl budget dream raise`.\n"
+                "`fleet-sessions` writes it.\n")
         got, done, left = fix(routes, text, fake)
         want = ("```bash\nFOO=1 kblab item list --project 'a b'  # all\n```\n"
-                "Then `kblab board add p --owner agent \"row\"` and `agentctl stop x`; `agentctl budget dream raise`.\n")
-        if (got, done, left) != (want, 2, 2):
-            fails.append(f"--fix rewrites what kblab runs the same way, keeping quotes and comments, and leaves a row and a word past a passthrough's usage: {done} done, {left} left: {got!r}")
+                "Then `kblab board add p --owner agent \"row\"` and `agentctl stop x`; `agentctl budget dream raise`.\n"
+                "`fleet-sessions` writes it.\n")
+        if (got, done, left) != (want, 2, 3):
+            fails.append(f"--fix rewrites what kblab runs the same way, keeping quotes and comments, and leaves a row, a word past a passthrough's usage and a bare name: {done} done, {left} left: {got!r}")
     finally:
         shutil.rmtree(d, ignore_errors=True)
     for f in fails:

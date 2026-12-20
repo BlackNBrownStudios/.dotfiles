@@ -93,7 +93,7 @@ The overlay's PRs are on Forgejo, which `gh` cannot reach: open one with the for
 ## Step 3 - merge both, then clean up
 
 The user saying "land it" / "merge these" is durable authorization for the whole task - merge both
-without re-confirming. Both land with `kblab land merge`, each from its own checkout, on the session's one
+without re-confirming. Both land with `agent-land`, each from its own checkout, on the session's one
 queue item: the first with `--partial`, the last without, which closes the item and its row. Never
 `gh pr merge` (forge-guard denies it): agent-land is what records each PR on the item, adds its
 `Item:` line, and fast-forwards the stowed checkout once merged (its `live:` line).

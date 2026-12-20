@@ -1,6 +1,6 @@
 # one-shot: job mode (a work machine)
 
-A work machine (`machine-role` prints `work`) carries no agent fleet: no `agent-queue`, `kblab land merge`, `schedules-sync`, `fleet-dispatch` or `agent-ask` (`docs/operations/work-machine.md`). The job's records go to its notes profile, which `notes` resolves from the host (`.config/notes/config.toml` `hostname_map`). The steps of `../SKILL.md` not named here run unchanged.
+A work machine (`machine-role` prints `work`) carries no agent fleet: no `agent-queue`, `agent-land`, `schedules-sync`, `fleet-dispatch` or `agent-ask` (`docs/operations/work-machine.md`). The job's records go to its notes profile, which `notes` resolves from the host (`.config/notes/config.toml` `hostname_map`). The steps of `../SKILL.md` not named here run unchanged.
 
 - **Step 1a.** A plan with more than one open phase is built in this session, phase by phase in order, one PR each. There is no chain queue.
 - **Step 2.** Skip `schedules-sync` and every `agent-queue` call. `gh pr list --state open --search <words>` and `git worktree list` find work already in flight. The task's record is the plan file plus its PR; there is no item and no `Item:` line. A row on the job's sheet that the work delivers (`kblab board list <project>`, the project from `notes projects`) goes in the PR body as `Task: <id>`.
