@@ -404,7 +404,6 @@ fn a_watch_pause_names_a_watch_in_the_opposite_state() {
 
 #[test]
 fn a_request_with_a_field_it_does_not_know_is_refused() {
-    assert!(serde_json::from_str::<ModeReq>(r#"{"mode":"full","force":true}"#).is_err());
     assert!(serde_json::from_str::<WatchReq>(r#"{"name":"a","paused":true}"#).is_ok());
     assert!(serde_json::from_str::<QuarantineReq>(
         r#"{"name":"a","hours":4,"why":"x","owner":"y"}"#

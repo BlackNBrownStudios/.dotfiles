@@ -1205,7 +1205,7 @@ impl App {
             let r = hub_core::queue::add(runner.as_ref(), &add).map(|o| o.trim().to_string());
             queuedue::forget_memo(runner.as_ref());
             audited(
-                entry("queue.added", &add.project).to(serde_json::json!({ "task": add.item_text })),
+                entry("item.added", &add.project).to(serde_json::json!({ "task": add.item_text })),
                 &r,
             );
             let _ = tx.send(Msg::FixQueued(name, r));
@@ -1408,7 +1408,7 @@ impl App {
             let r =
                 hub_core::projects::set_switch(runner.as_ref(), &profile, &name, "intake", value);
             audited(
-                entry("settings.project-set", &name).to(
+                entry("project.switched", &name).to(
                     serde_json::json!({ "profile": profile, "field": "intake", "value": value }),
                 ),
                 &r,

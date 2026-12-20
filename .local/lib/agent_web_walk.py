@@ -64,8 +64,8 @@ WALK_TAG = "walked"
 WALK_FROM, WALK_TO = "low", "normal"
 WALK_WHY = "agent-web-shot --walk: its own test item"
 # Each control, in the order it runs, and the audit action its ok write leaves (hub-core audit names,
-# prefix-matched: item.returned, queue.bumped, board.tagged), or None for a control that writes nothing.
-CONTROLS = (("return-no-why", None), ("bump", "queue.bump"), ("tag", "board.tag"), ("action-load", None),
+# prefix-matched: item.returned, item.bumped, board.tagged), or None for a control that writes nothing.
+CONTROLS = (("return-no-why", None), ("bump", "item.bump"), ("tag", "board.tag"), ("action-load", None),
             ("return-why", "item.return"))
 # The session controls, run before the item's, and the audit action each ok leaves (session.parked,
 # session.unparked: hub-core audit past()).

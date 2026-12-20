@@ -23,31 +23,15 @@ use std::io::{BufRead, BufReader};
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{Args, Confirm, Ctx, Def, Kind, Param, Record, TARGET};
+use super::{opt, req, Args, Confirm, Ctx, Def, Kind, Param, Record, TARGET};
 use crate::session_actions::{self as sa, Action, Runner, Session, Step};
 use crate::session_table;
 
-const LABEL: Param = Param {
-    name: "label",
-    kind: Kind::Word,
-    required: true,
-};
+const LABEL: Param = req("label", Kind::Word);
 /// The fact the page showed: the row refuses when the session's fact has moved since.
-const FACT: Param = Param {
-    name: "fact",
-    kind: Kind::Arg,
-    required: true,
-};
-const SESSION_ID: Param = Param {
-    name: "session_id",
-    kind: Kind::Word,
-    required: true,
-};
-const SPIN_REASON: Param = Param {
-    name: "reason",
-    kind: Kind::Arg,
-    required: false,
-};
+const FACT: Param = req("fact", Kind::Arg);
+const SESSION_ID: Param = req("session_id", Kind::Word);
+const SPIN_REASON: Param = opt("reason", Kind::Arg);
 
 /// A row on a session; a fleet row sets `on` over it.
 const fn row(

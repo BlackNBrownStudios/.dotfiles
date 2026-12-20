@@ -190,7 +190,7 @@ test("a true/false switch flips the draft, marks a value off its default, and Se
   asked = [];
   click({ set: B });
   await tick(); await tick(); await tick();
-  assert.deepEqual(asked[0], ["/api/settings/set", JSON.stringify({ key: B, value: "false", from: "", until: "" })]);
+  assert.deepEqual(asked[0], ["/api/action/setting-set", JSON.stringify({ target: B, value: "false", from: "", until: "", confirm: true })]);
 });
 
 test("a search in Fleet's table reads the registry under its own view keys, and a runner's keys are rows of section Runners", async () => {
@@ -248,7 +248,7 @@ test("Set and End patch the key's row from the answer at once, before the page r
   const was = ctx.fetch;
   ctx.fetch = async (url, init) => (url === "/api/settings" ? new Promise((r) => held.push(r)) : was(url, init));
   try {
-    answer = (url) => (url === "/api/settings/set" ? json(fresh) : json(ended));
+    answer = (url) => (url === "/api/action/setting-set" ? json({ on: "setting", item: fresh }) : json({ on: "setting", item: ended }));
     edit("value", "12");
     click({ set: KEY });
     await tick(); await tick(); await tick();
@@ -269,7 +269,7 @@ test("Set posts the typed value as a standing override, and the draft is dropped
   edit("value", "12");
   click({ set: KEY });
   await tick(); await tick(); await tick();
-  assert.deepEqual(asked[0], ["/api/settings/set", JSON.stringify({ key: KEY, value: "12", from: "", until: "" })]);
+  assert.deepEqual(asked[0], ["/api/action/setting-set", JSON.stringify({ target: KEY, value: "12", from: "", until: "", confirm: true })]);
   assert.ok(asked.some(([u]) => u === "/api/settings"), "the page reads the settings again");
   assert.match(box.innerHTML, /data-sf="value" value="13"/, "the field is the fresh value, not the typed draft");
 });
@@ -302,7 +302,7 @@ test("a span sends the epoch that many seconds from now, and from-until sends th
   click({ set: KEY });
   await tick(); await tick(); await tick();
   const epoch = (m) => `@${new Date(m).getTime() / 1000}`;
-  assert.deepEqual(asked[0], ["/api/settings/set", JSON.stringify({ key: KEY, value: "30", from: epoch("2026-11-24T22:00"), until: epoch("2026-11-25T06:00") })]);
+  assert.deepEqual(asked[0], ["/api/action/setting-set", JSON.stringify({ target: KEY, value: "30", from: epoch("2026-11-24T22:00"), until: epoch("2026-11-25T06:00"), confirm: true })]);
 });
 
 test("Set with an empty value asks for it and sends nothing; a list may be empty", async () => {
@@ -316,7 +316,7 @@ test("Set with an empty value asks for it and sends nothing; a list may be empty
   answer = () => done;
   click({ set: "x.LIST" });
   await tick(); await tick(); await tick();
-  assert.deepEqual(asked[0], ["/api/settings/set", JSON.stringify({ key: "x.LIST", value: "", from: "", until: "" })]);
+  assert.deepEqual(asked[0], ["/api/action/setting-set", JSON.stringify({ target: "x.LIST", value: "", from: "", until: "", confirm: true })]);
 });
 
 test("End posts the window's start, or no start for the standing override, and a refusal shows the server's words on the key", async () => {
@@ -325,14 +325,14 @@ test("End posts the window's start, or no start for the standing override, and a
   asked = [];
   click({ end: KEY, from: "1793990000" });
   await tick(); await tick(); await tick();
-  assert.deepEqual(asked[0], ["/api/settings/end", JSON.stringify({ key: KEY, from: 1793990000 })]);
+  assert.deepEqual(asked[0], ["/api/action/setting-end", JSON.stringify({ target: KEY, from: "1793990000", confirm: true })]);
   asked = [];
   click({ end: KEY });
   await tick(); await tick(); await tick();
-  assert.deepEqual(asked[0], ["/api/settings/end", JSON.stringify({ key: KEY })]);
+  assert.deepEqual(asked[0], ["/api/action/setting-end", JSON.stringify({ target: KEY, from: "", confirm: true })]);
   click({ end: KEY, from: "1793990001" });
   await tick(); await tick(); await tick();
-  assert.match(box.innerHTML, /id="set-msg-pace\.PACE_SLACK_PCT">Could not send to settings \(HTTP 400\): settings: no window starts at 1793990001/);
+  assert.match(box.innerHTML, /id="set-msg-pace\.PACE_SLACK_PCT">Could not send to action \(HTTP 400\): settings: no window starts at 1793990001/);
 });
 
 test("Recent changes at the foot is every key's history, read when asked, newest first as the server words it, and read again after a write", async () => {
@@ -504,7 +504,7 @@ test("Flow's dispatch panel draws each project's switches: dispatch is a segment
   asked = [];
   fireFlow("click", { type: "click", target: { closest: (sel) => (sel === "button" ? { dataset: { pp: "personal/demo", pf: "dispatch", pv: "backfill" } } : null) } });
   await tick(); await tick();
-  assert.deepEqual(asked.filter(([u]) => u === "/api/settings/project"), [["/api/settings/project", JSON.stringify({ profile: "personal", name: "demo", field: "dispatch", value: "backfill" })]]);
+  assert.deepEqual(asked.filter(([u]) => u === "/api/action/project-switch"), [["/api/action/project-switch", JSON.stringify({ profile: "personal", target: "demo", field: "dispatch", value: "backfill", confirm: true })]]);
   doc.activeElement = { dataset: { pp: "personal/demo", pf: "inbox", pv: "off" }, closest: () => null };
   assert.deepEqual([...run("settingsFocus()")], ['[data-pp="personal/demo"][data-pf="inbox"]'], "a toggle keeps focus through its repaint, whichever way it now points");
   doc.activeElement = { dataset: { pp: "personal/demo", pf: "dispatch", pv: "off" }, closest: (s) => (s === ".seg" ? {} : null) };
@@ -640,7 +640,7 @@ test("the machine mode picks post at once, auto is lit while the clock rules, an
   assert.doesNotMatch(h, /<button class="on" data-lk="mode" data-la="auto"/);
   lclick("mode", "auto");
   await tick(); await tick(); await tick();
-  assert.deepEqual(posted()[0], ["/api/settings/mode", JSON.stringify({ mode: "auto" })]);
+  assert.deepEqual(posted()[0], ["/api/action/machine-mode", JSON.stringify({ mode: "auto", confirm: true })]);
 });
 
 test("a standing hold a Holds search hides still warns the Switches head: it reads every hold, not the cut", () => {
@@ -663,7 +663,7 @@ test("a mode, hold or Resume click toasts what it was and what it is, and Undo p
   assert.match(box.innerHTML, /<div class="toast" role="status"><span>Machine mode quiet \(was full, set by the clock\)\.<\/span>[^]*data-undo>Undo/);
   fire("click", { target: { closest: (sel) => (sel === "button" ? { dataset: { undo: "" } } : null) } });
   await tick(); await tick(); await tick();
-  assert.deepEqual(posted().map(([u, b]) => [u, b]), [["/api/settings/mode", JSON.stringify({ mode: "quiet" })], ["/api/settings/mode", JSON.stringify({ mode: "undo", at: "1764" })]]);
+  assert.deepEqual(posted().map(([u, b]) => [u, b]), [["/api/action/machine-mode", JSON.stringify({ mode: "quiet", confirm: true })], ["/api/action/machine-mode", JSON.stringify({ mode: "undo", at: "1764", confirm: true })]]);
   assert.doesNotMatch(box.innerHTML, /class="toast"/, "an Undo leaves no toast of its own");
   // A switch nothing can take back (no undo_at) toasts with no Undo.
   showLive(live());

@@ -704,13 +704,8 @@ fn a_write_body_with_a_field_the_route_does_not_take_is_refused() {
     assert!(serde_json::from_str::<SendBody>(r#"{"t":"a","txet":"hi"}"#).is_err());
     assert!(serde_json::from_str::<AnswerBody>(r#"{"id":"a","answer":"y","by":"judge"}"#).is_err());
     assert!(serde_json::from_str::<ParkBody>(r#"{"id":"a","unpak":true}"#).is_err());
-    assert!(serde_json::from_str::<hub_core::queue::Add>(
-        r#"{"project":"p","task":"t","priorty":"low"}"#
-    )
-    .is_err());
     // What the pages send still parses (static/app.js, waiting.js, home.js).
     assert!(serde_json::from_str::<SendBody>(r#"{"t":"a","key":"Escape"}"#).is_ok());
-    assert!(serde_json::from_str::<hub_core::queue::Add>(r#"{"project":"p","task":"t"}"#).is_ok());
 }
 
 #[tokio::test]

@@ -24,17 +24,9 @@ const AQ: &str = "agent-queue";
 const ON_ITEM_WHY: &[Param] = &[NAME, WHY];
 
 /// The queued item a dropped row goes after: its slug.
-const AFTER: Param = Param {
-    name: "after",
-    kind: Kind::Word,
-    required: false,
-};
+const AFTER: Param = opt("after", Kind::Word);
 /// `1` when the row was dropped above every other row.
-const FIRST: Param = Param {
-    name: "first",
-    kind: Kind::Flag,
-    required: false,
-};
+const FIRST: Param = opt("first", Kind::Flag);
 
 /// The human's place in the queue: a queued row dragged between two rows of the table. agent-queue
 /// owns the order (its `place` writes `pos:`, the order reads it), so the row only names the slug it
@@ -190,11 +182,7 @@ fn item_reopen() -> Def {
 }
 
 /// The board row an item is wired to: `<board>:<row id>`, as agent-queue's `row:` names it.
-const ROW: Param = Param {
-    name: "row",
-    kind: Kind::Target,
-    required: true,
-};
+const ROW: Param = req("row", Kind::Target);
 
 /// Whether `v` names a board row as `agent-queue link` takes it: a project word, a colon, a row
 /// id (`notes-cockpit:nc-160`). Checked here so a refusal names the form, not agent-queue's usage.
@@ -266,7 +254,7 @@ fn hold_repo() -> Def {
             let req = HoldReq {
                 resource,
                 hours: Some(hours),
-                reason_text: a.get("reason").cloned().unwrap_or_default(),
+                reason_text: arg(a, "reason"),
                 scope: repo.to_string(),
             };
             Ok(vec![Step {

@@ -148,3 +148,33 @@ fn every_param_a_row_takes_is_recorded_and_text_only_as_its_length() {
     assert_eq!(e.to, json!({"chars": 8}));
     assert!(!serde_json::to_string(&e).unwrap().contains("land"));
 }
+
+#[test]
+fn a_row_with_no_target_param_names_its_first_required_one() {
+    let a = Audit::new("ken", "web");
+    let add = find("item-add").unwrap();
+    let e = audited::entry(
+        &add,
+        &args(&[("project", "dotfiles"), ("mode", "plan")]),
+        &a,
+    );
+    assert_eq!(
+        (e.verb.as_str(), e.target.as_str()),
+        ("item.added", "dotfiles")
+    );
+    assert_eq!(e.to, json!({"mode": "plan"}));
+    let mode = find("machine-mode").unwrap();
+    let e = audited::entry(&mode, &args(&[("mode", "away")]), &a);
+    assert_eq!(e.target, "away");
+    // Negative control: a row with a `TARGET` param keeps its other required params in `to`.
+    let bump = find("item-bump").unwrap();
+    let e = audited::entry(
+        &bump,
+        &args(&[("target", "fix-x"), ("priority", "high")]),
+        &a,
+    );
+    assert_eq!(
+        (e.target.as_str(), &e.to),
+        ("fix-x", &json!({"priority": "high"}))
+    );
+}
