@@ -115,38 +115,6 @@ dropped_tools() {
   printf ' --disallowedTools %s' "$drop"
 }
 
-# claude_effort <item json> -- " --effort <level>" for a claude start or resume of an item that carries
-# an effort (a canary lane's), or nothing. A level claude does not take refuses the start (rc 2), so a
-# typo never runs, and scores, at the default effort under the lane's name.
-claude_effort() {
-  local e; e=$(jq -r '.effort // empty' <<<"${1:-null}")
-  case "$e" in
-    '') ;;
-    low | medium | high | xhigh | max) printf ' --effort %s' "$e" ;;
-    *) say "start: effort '$e' is not one claude takes (low, medium, high, xhigh, max)"; return 2 ;;
-  esac
-}
-
-# claude_context <item json> -- the launch flags of an item's `context:` (fleet-triage canary queue --context): nothing for
-# full; domain keeps the repo's CLAUDE.md and AGENTS.md alone, minimal no CLAUDE.md. --setting-sources drops the files on the
-# subscription, so no --bare (API key only). Every hook goes, the project's too: here the project settings hold the fleet's
-# hooks. A lane sandbox is refused, as its --settings and this one would replace each other, and so is an unknown
-# condition (rc 2), so a typo never scores as full.
-claude_context() {
-  local c src
-  [[ ${1:-} == *'"context"'* ]] || return 0   # most items: no jq on the start path
-  c=$(jq -r '.context // empty' <<<"$1")
-  case "$c" in
-    '' | full) return 0 ;;
-    domain) src=project,local ;;
-    minimal) src=local ;;
-    *) say "start: context '$c' is not one a claude start takes (full, domain, minimal)"; return 2 ;;
-  esac
-  [ -z "$DISPATCH_SANDBOX_PROFILE" ] || { say "start: context '$c' turns every hook off, which lane sandbox '$DISPATCH_SANDBOX_PROFILE' would not survive; nothing started"; return 2; }
-  printf ' --setting-sources %s' "$src"
-  printf ' --disable-slash-commands --settings %q' '{"disableAllHooks":true}'
-}
-
 # compact_arm <slug> -- set cmd_start's carm, the item's arm of the compaction A/B (plan
 # pasted-content-id-515a-efficiency-tidy-seal P3, ar-8580): DISPATCH_COMPACT_WINDOW for the items whose slug
 # cksum is odd, `control` for the rest, empty when the knob is 0 (the A/B is off). A window under 100000,
@@ -166,11 +134,6 @@ compact_arm() {
 # compact_env <arm> -> the launch-line assignment of a treated arm, nothing for control or none. claude reads
 # CLAUDE_CODE_AUTO_COMPACT_WINDOW ahead of the autoCompactWindow setting, and its subagents run in its process.
 compact_env() { [[ "${1:-}" =~ ^[0-9]+$ ]] && printf 'CLAUDE_CODE_AUTO_COMPACT_WINDOW=%s ' "$1"; return 0; }
-
-# claude_pin <item json> -> the model a claude item names before any start ran it (a canary lane's,
-# fleet-triage canary queue --model): a pin like --model, so the lane is the model it says. A model a
-# start recorded (the item has sessions) is not one, so a requeued item is picked afresh.
-claude_pin() { jq -r 'select((.agent // "claude") == "claude" and (.sessions // "") == "") | .model // empty' <<<"${1:-null}"; }
 
 # lane_sandbox <cwd> -- set the caller's sbx_env and sbx_flags for a claude start under
 # DISPATCH_SANDBOX_PROFILE, both empty when the knob is empty (the lane runs as before). The profile
@@ -248,9 +211,6 @@ harness_spends_gateway() {
   # bounded: the gateway launcher names, a handful
   jq -ne --arg h "$1" --slurpfile map "$HARNESSES" --argjson gl "$GATEWAY_LAUNCHERS" "{agent: \$h} | $SPENDS_GATEWAY_JQ" >/dev/null 2>&1
 }
-
-# harness_key_file <harness> -> the key file it spends: its own `key_file`, else the gateway's (the eval key).
-harness_key_file() { jq -r --arg h "$1" '(.harnesses[$h].key_file // .gateway.key_file) | sub("^~"; env.HOME)' "$HARNESSES"; }
 
 # harness_route <harness> <model> -> the gateway's name of the model's route, whose deployment budget
 # the source's key budget does not show: an opencode id is <provider>/<gateway model>, every other
@@ -395,7 +355,7 @@ gateway_launch() {
     left=$(claude-acct room --source "$src" --model "$(harness_route "$harness" "$model")" 2>&1) || { say "start: $harness has no room: $left"; return 1; }
   fi
   slug=$(jq -r .slug <<<"$it")
-  file=$(harness_key_file "$harness")
+  file=$(dispatch_store harness-key-file --harnesses "$HARNESSES" -- "$harness")
   takes_plan "$harness" || [ "$(jq -r .mode <<<"$it")" != plan ] || { say "start: $harness runs to its end and cannot wait on a plan; $slug is a plan item"; return 2; }
   sbx=$(harness_sandbox "$harness")
   if [ -n "$sbx" ]; then
@@ -610,12 +570,6 @@ resume_thread() {
   item_rollout "$1"
 }
 
-# claude_only_cands <candidates json> -- rc 0 when claude is the one harness among them, so no source but a Claude
-# account can take the item (claude_only_skip). Never on the trainee floor, whose candidates are the floor's harness alone.
-claude_only_cands() {
-  [ "${TRAINEE_PASS:-0}" = 0 ] && jq -e 'all(.harness == "claude")' <<<"$1" >/dev/null 2>&1   # mechanism: the trainee floor's own mark
-}
-
 # route <item json> <verdict json, or empty> -- the candidate a run start takes: ROUTE_HARNESS and
 # ROUTE_MODEL (empty for claude, which runs the verdict's model), or rc 1 with every refusal in
 # ROUTE_WHY. A pinned item's harness is its one candidate; an item with no verdict candidates runs on
@@ -636,7 +590,7 @@ claude_only_cands() {
 # harness (pay-per-use, GLM) is overflow: routed, it takes only a class it was promoted for or its trial
 # pick, only while no account has room, and only tier-1 work, so an unscored lane never spends on spare work.
 # Where the start lands must run the harness (place_harness_why): a placed worker's kit, or here the source's login.
-# Refused, it returns 2 rather than 1 when claude was its one candidate (claude_only_cands).
+# Refused, it returns 2 rather than 1 when claude was its one candidate (store claude-only), never on the trainee floor, whose candidates are its harness alone.
 route() {
   local it="$1" verdict="$2" cands h m src tier pinned=0 overflow excl='' erc='' hl pwhy project trn why=()
   ROUTE_HARNESS='' ROUTE_MODEL='' ROUTE_WHY=''
@@ -704,5 +658,5 @@ route() {
     # No readable map: claude is the one harness a start could launch.
     jq -r '.[] | select(.harness == "claude") | "claude "' <<<"$cands")
   ROUTE_WHY=$(printf '%s; ' "${why[@]}"); ROUTE_WHY=${ROUTE_WHY%; }
-  claude_only_cands "$cands" && return 2; return 1
+  [ "${TRAINEE_PASS:-0}" = 0 ] && dispatch_store claude-only <<<"$cands" && return 2; return 1   # mechanism: the trainee floor's own mark
 }
