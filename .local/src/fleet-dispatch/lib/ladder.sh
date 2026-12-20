@@ -354,7 +354,7 @@ cmd_rollup() {
   local -A open=()
   mapfile -t cids < <(cut -f2 <<<"$lines")
   opened=$(dispatch_store rollup-open "${cids[@]}" <<<"$board") || { say "rollup: could not match the open rows, so no row is filed"; rollup_done "$dry" FAILED "could not match the open rows"; return; }
-  while IFS=$'\t' read -r k v; do open[$k]=$v; done <<<"$opened"
+  while IFS=$'\t' read -r k v; do [ -n "$k" ] && open[$k]=$v; done <<<"$opened"
   while IFS=$'\t' read -r kind c cause title n pairs hs why; do
     min=$DISPATCH_ROLLUP_MIN; [ "$kind" != lane ] || min=1
     if [ "$n" -lt "$min" ]; then echo "under the bar ($n of $min): $title ($pairs)"; continue; fi
