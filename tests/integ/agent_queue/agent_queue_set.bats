@@ -403,3 +403,21 @@ load 'common'
   assert_success
   [ ! -s "$GH_FIXTURE/reads.log" ]
 }
+
+# ar-10646: ar-10626's session set pr= its open Forgejo PR after landing BlackNBrownStudios/.dotfiles#6428 --partial,
+# so pr: lost #6428 and reap's brief called the open PR merged.
+@test "a set pr= that drops a PR landed_by records on an open item is refused; one that keeps it passes" {
+  "$AQ" add --project game --running --slug part "split landing" >/dev/null
+  AQ_PR_PROVEN=1 "$AQ" set part pr=o/core#5 partial=yes landed_by=s1=o/core#5 >/dev/null
+  # NEGATIVE CONTROL: before the check this wrote pr: o/game#12 and erased the partial landing of o/core#5.
+  AQ_PR_PROVEN=1 run "$AQ" set part pr=o/game#12
+  assert_failure
+  assert_output --partial 'pr=o/game#12: o/core#5 landed on part (landed_by), and this pr: drops it; list every PR, the landed ones too: agent-queue set part pr="o/core#5 o/game#12"'
+  [ "$(field "$(item running part)" pr)" = o/core#5 ]
+  AQ_PR_PROVEN=1 run "$AQ" set part "pr=o/core#5 o/game#12"
+  assert_success
+  [ "$(field "$(item running part)" pr)" = "o/core#5 o/game#12" ]
+  # A set that rewrites landed_by too says what landed.
+  AQ_PR_PROVEN=1 run "$AQ" set part pr=o/game#12 landed_by=
+  assert_success
+}

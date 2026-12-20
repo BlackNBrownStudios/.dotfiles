@@ -372,6 +372,32 @@ fn drops_merged(new_pr: &str, old_pr: &str, old_merged: &str, done_ok: bool) -> 
     new_pr != old_pr && !(done_ok && (n == 0 || n == old_merged.split_whitespace().count()))
 }
 
+/// The PRs a set's new pr: drops that landed_by says landed on the item: on an open item they are its partial
+/// landings, and the set would erase them. ar-10626's session ran `set pr=<its open Forgejo PR>` after landing
+/// BlackNBrownStudios/.dotfiles#6428 --partial, so pr: lost #6428 and reap's brief called the open PR merged
+/// (ar-10646). A ref counts as kept by its repo name and number, so agent-land's write of refs under a renamed
+/// repo (canon_item_refs) still matches the old name landed_by keeps.
+fn drops_landed(new_pr: &str, landed_by: &str) -> Vec<String> {
+    let id = |r: &str| {
+        let (repo, n) = r.rsplit_once('#').unwrap_or((r, ""));
+        format!(
+            "{}#{n}",
+            repo.rsplit('/').next().unwrap_or(repo).to_lowercase()
+        )
+    };
+    let kept: Vec<String> = new_pr.split_whitespace().map(id).collect();
+    let mut gone: Vec<String> = Vec::new();
+    for r in landed_by
+        .split_whitespace()
+        .map(|w| w.split_once('=').map_or(w, |(_, r)| r))
+    {
+        if !r.is_empty() && !kept.contains(&id(r)) && !gone.iter().any(|g| id(g.as_str()) == id(r)) {
+            gone.push(r.to_string());
+        }
+    }
+    gone
+}
+
 /// The written form of each key=value: takes the resolved rows, session its qualified name, after a word
 /// list, pr and open_pr a PR list (a space list, as agent-land and reap split it, ar-1228), phases a word
 /// list, title one line. `has_keys`: the item has phase_keys: (add --plan wrote them), so a hand after= is
@@ -662,6 +688,25 @@ fn set_locked(s: &Setting, c: &SetCall, p: &Pre, ends: &Ends) -> Result<(PathBuf
         let new_pr = admit::pr_list(val(kv)).join(" ");
         let done_ok = done(&fs) && hold::head(&fs, "status") == "ok";
         let (old_pr, old_merged) = (hold::head(&fs, "pr"), hold::head(&fs, "merged"));
+        // The landed_by this set writes, else the item's: a set that also rewrites landed_by says what landed.
+        let landed_by = c
+            .kvs
+            .iter()
+            .rev()
+            .find(|kv| key(kv) == "landed_by")
+            .map_or_else(|| hold::head(&fs, "landed_by"), |kv| val(kv).to_string());
+        let gone = drops_landed(&new_pr, &landed_by);
+        if !done(&fs) && !gone.is_empty() {
+            let keep = format!("{} {new_pr}", gone.join(" "));
+            return Err(die(format!(
+                "pr={new_pr}: {} landed on {} (landed_by), and this pr: drops {}; list every PR, the landed ones too: agent-queue set {} pr=\"{}\"",
+                gone.join(" "),
+                c.slug,
+                if gone.len() == 1 { "it" } else { "them" },
+                c.slug,
+                keep.trim()
+            )));
+        }
         if !set_merged && drops_merged(&new_pr, &old_pr, &old_merged, done_ok) {
             drop.push("merged");
         }
@@ -1095,6 +1140,32 @@ mod tests {
             ..Checks::default()
         };
         assert_eq!(addcheck::held(&items, &q), Ok(()));
+    }
+
+    // ar-10646: a hand set pr= of the open Forgejo PR erased the partial landing of #6428.
+    #[test]
+    fn a_new_pr_that_drops_a_landed_pr_names_it() {
+        let lb = "s1=BlackNBrownStudios/.dotfiles#6428";
+        assert_eq!(
+            drops_landed("kblack0610/.dotfiles-private#583", lb),
+            ["BlackNBrownStudios/.dotfiles#6428"]
+        );
+        assert!(drops_landed(
+            "BlackNBrownStudios/.dotfiles#6428 kblack0610/.dotfiles-private#583",
+            lb
+        )
+        .is_empty());
+        // A renamed repo's ref (canon_item_refs) keeps the landing; another repo's same number does not.
+        assert!(drops_landed("kblack0610/.dotfiles#6428 o/x#1", lb).is_empty());
+        assert_eq!(
+            drops_landed("kblack0610/.dotfiles-private#6428", lb).len(),
+            1
+        );
+        assert!(drops_landed("o/r#1", "").is_empty());
+        assert_eq!(
+            drops_landed("", "s1=o/r#1 s2=O/R#1 s3=o/r#2"),
+            ["o/r#1", "o/r#2"]
+        );
     }
 
     #[test]
