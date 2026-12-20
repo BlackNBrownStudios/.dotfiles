@@ -874,7 +874,12 @@ land_brief() {
   else
     echo "This is agent-queue item $slug. Its PR $pr is open and green${head:+ at ${head:0:12}}, and the session that opened it has ended without merging it, so this session decides it: land it or close it (try $n of $DISPATCH_FIX_TRIES)."
   fi
-  ! human_approves_pr "$1" || echo "This PR is the human's to approve, and they approved its merge at ${head:0:12} in ask $(jq -r '.merge_ask // "" | split(" ")[0]' <<<"$1"): land it as it stands; a change to it needs their approval again."
+  if ! human_approves_pr "$1"; then :
+  elif merge_approved "$1" "$head"; then
+    echo "This PR is the human's to approve, and they approved its merge at ${head:0:12} in ask $(jq -r '.merge_ask // "" | split(" ")[0]' <<<"$1"): land it as it stands; a change to it needs their approval again."
+  else
+    echo "This PR is the human's to approve, and they have not approved it${head:+ at ${head:0:12}}: no agent merges it, so fix what blocks it and leave it parked for their approval."
+  fi
   echo
   echo "1. Read the PR ($how), the item (agent-queue show $slug) and its board row. Give it one verdict as ~/.claude/skills/ingest-prs/SKILL.md defines them: LAND, FIX-THEN-LAND, or CLOSE when it is superseded, already on its base, or no longer wanted. A draft, or a PR waiting on a human approval, is the human's call (below)."
   echo "2. LAND or FIX-THEN-LAND: work on the PR's own branch ($co; when another worktree has the branch, work in that one), merge its base in only to resolve a conflict, never a second PR. A tier-3 item (fleet-dispatch item-tier $slug prints 3) needs /code-review high and the line \"Review: /code-review high, <what it found and what you did>\" in the PR body first. Then run agent-land ${pr##*#}$land_repo --item $slug$(plan_land_args "$1") in the foreground."

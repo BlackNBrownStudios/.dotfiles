@@ -233,15 +233,16 @@ human_merges_pr() {
 
 # merge_approved <item json> <head> -- rc 0 when the merge ask the item records for <head> (`merge_ask: <id> <head>`,
 # merge_ask) was answered approve by the human: agent-ask decision prints nothing for an ask the judge or an agent answered.
-# The answer must be approve and nothing else: answer-names finds the word anywhere in free text, so "do not approve,
-# fix the contact address" would read as approve and merge a PR the human declined (validate-ar-10621-08f723bf).
+# The answer must be approve (or approved) and nothing else but case and closing punctuation ("Approve."): answer-names
+# finds the word anywhere in free text, so "do not approve, fix the contact address" would read as approve and merge a
+# PR the human declined (validate-ar-10621-08f723bf).
 merge_approved() {
   local id at answer
   read -r id at <<<"$(jq -r '.merge_ask // ""' <<<"$1")"
   [ -n "$id" ] && [ -n "$2" ] && [ "$at" = "$2" ] && [ -n "$(ask_read decision "$id")" ] || return 1
   answer=$(sed -n 's/^answer: //p' <<<"$(ask_show "$id")")
   answer=${answer#in session: }
-  [[ ${answer,,} =~ ^[[:space:]]*approve[[:space:]]*$ ]]
+  [[ ${answer,,} =~ ^[[:space:]]*approved?[[:space:][:punct:]]*$ ]]
 }
 
 # stack_held <slug> <item json> -- own_parked_pr's fix-ci try waits: the item is after: a live item (queued,

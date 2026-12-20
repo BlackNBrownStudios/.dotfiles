@@ -213,7 +213,7 @@ load 'fleet_dispatch_reap_pr'
     [ "$got" = "$want" ] || bad="$bad'$tags' $owner_/$owner $color '$stamp' $ANS at $head -> $got (want $want): $case"$'\n'
     n=$((n + 1))
   done < <(grep -v '^#' "$REPO_ROOT/tests/fixtures/human-merges-pr.tsv" | grep -v '^$')
-  [ "$n" -ge 17 ] || fail "the fixture lost its rows: $n"
+  [ "$n" -ge 18 ] || fail "the fixture lost its rows: $n"
   [ -z "$bad" ] || fail "$bad"
 }
 
