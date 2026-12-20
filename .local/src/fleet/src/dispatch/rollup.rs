@@ -282,6 +282,29 @@ pub fn events(log: &str, since: &str, stamps: &Value) -> Result<Vec<String>, Str
     Ok(out)
 }
 
+/// The `model-lane promote` command that puts a demoted lane or a retired trainee back.
+fn undo_cmd(e: &Value, retired: bool, lane: &str, class: &str, cand: &str) -> String {
+    let tail = if retired {
+        format!(
+            "trainee --class - --candidate {}",
+            json::join_cell(e.at("candidate"))
+        )
+    } else {
+        let c = if class.is_empty() {
+            String::new()
+        } else {
+            format!(" --class '{class}'")
+        };
+        let d = if cand.is_empty() {
+            String::new()
+        } else {
+            format!(" --candidate {cand}")
+        };
+        format!("{lane}{c}{d}")
+    };
+    format!("model-lane promote {tail}")
+}
+
 /// The rollup row of one lane event, none when it is no demote or retire, is older than `since`
 /// or already carries a newer stamp.
 fn lane_row(e: &Value, since: &str, stamps: &Value) -> Result<Option<String>, String> {
@@ -310,29 +333,7 @@ fn lane_row(e: &Value, since: &str, stamps: &Value) -> Result<Option<String>, St
     } else {
         format!("left lane {lane} for {class}")
     };
-    let undo = format!(
-        "model-lane promote {}",
-        if retired {
-            format!(
-                "trainee --class - --candidate {}",
-                json::join_cell(e.at("candidate"))
-            )
-        } else {
-            format!(
-                "{lane}{}{}",
-                if class.is_empty() {
-                    String::new()
-                } else {
-                    format!(" --class '{class}'")
-                },
-                if cand.is_empty() {
-                    String::new()
-                } else {
-                    format!(" --candidate {cand}")
-                }
-            )
-        }
-    );
+    let undo = undo_cmd(e, retired, &lane, &class, &cand);
     let cause = format!("{who} {what}");
     if !newer(&stamp(e, "ts")?, &stamped(stamps, &cause)) {
         return Ok(None);
