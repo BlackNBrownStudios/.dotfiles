@@ -690,7 +690,6 @@ row_priority() { row_priority_set "$@"; echo "$PRIORITY"; }
 # held before: a row edited A -> B -> A read judged on A's old verdict while picks read B's, so it was neither
 # judged again nor picked (ucp-4659, ar-10761).
 judged_keys() {
-  [ -f "$VERDICTS" ] || return 0
   # bounded: one line per policy rule
   latest_verdicts | jq -r --arg sig "$(policy_sig)" --argjson rules "$(policy_rules)" "$ROW_JQ"'
     if .verdict == "failed" then [.project, .owner, .key, "*", "*"]
