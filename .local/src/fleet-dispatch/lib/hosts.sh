@@ -591,8 +591,10 @@ here_source_why() {
 
 # here_src_read <source> -- fill here_src_home[<source>] with `claude-acct source-host` once a shell: route
 # calls it in the pass's shell for each source it asks of a start here, as pick_item walks every queued item each start.
+# No source (claude, claude-cloud) is no login to look up, as in here_source_why: place_verdict passed '' for them and
+# bash refused the empty subscript in every kick log (ar-10741).
 declare -gA here_src_home=()
-here_src_read() { [ -n "${here_src_home[$1]+set}" ] || here_src_home[$1]=$(claude-acct source-host "$1" 2>/dev/null); }
+here_src_read() { [ -z "$1" ] || [ -n "${here_src_home[$1]+set}" ] || here_src_home[$1]=$(claude-acct source-host "$1" 2>/dev/null); }
 
 # place_harness_why <harness> <source> -- rc 0, the reason in route's pwhy (bash scope is dynamic), when route's start cannot run <harness> where it
 # lands: placed on a worker (PLACE_HOST) that does not run it, or here, which lacks its source's login (here_source_why:
