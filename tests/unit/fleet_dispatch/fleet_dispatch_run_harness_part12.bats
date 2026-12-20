@@ -56,3 +56,13 @@ INV
   assert_called "wt new --host hp-victus --server lab --detach -c $SANDBOX/repos/game :: "
   assert_called 'agent-codex run -m gpt-6.1-sol'
 }
+
+# ar-10741: place_verdict passes harness_source of its harness, empty for claude and claude-cloud, to place_harness_why,
+# whose here_src_read wrote "here_src_home[$1]: bad array subscript" to the kick log on every such pick.
+@test "place_harness_why: a harness with no source is no login to check, and writes nothing to stderr" {
+  run --separate-stderr bash -c 'source "$1/.local/src/fleet-dispatch/lib/hosts.sh"; harness_source() { :; }
+    place_harness_why claude ""; echo "rc=$? pwhy=$pwhy"' _ "$REPO_ROOT"
+  assert_success
+  assert_output 'rc=1 pwhy='
+  [ -z "$stderr" ]
+}
