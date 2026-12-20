@@ -284,6 +284,9 @@ impl<'a> Shared<'a> {
     /// How many active items hold plan `b`'s phases: plan_counts for a name that ends in its one
     /// `.md`, else names_base over the plan_keyed items.
     fn queued(&self, b: &str) -> usize {
+        if b.is_empty() {
+            return 0; // no plan name names no item (the jq `names_base` is never asked with one)
+        }
         if one_md(b) {
             return self.pc.get(b).copied().unwrap_or(0);
         }

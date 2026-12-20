@@ -729,7 +729,7 @@ hand_plan() {
   [ -z "$(jq -r '.plan // ""' <<<"$it")" ] || return 0
   key=$(jq -r '(.row // "") | split(":")[1:] | join(":")' <<<"$it")
   f=$(plan_for_row "$key" "$item") && [ -n "$f" ] || return 0
-  open=$(awk -v mode=list -v sup=0 "$_PLAN_PHASES_AWK" "$f" | awk -F'\t' '$1 == "open" { print $2 }')
+  open=$(plan_phase_list "$f" | jq -r '.[] | select(.state == "open") | .name')
   [ -n "$open" ] && [ "$(grep -c . <<<"$open")" = 1 ] || return 0
   plan=$f phase=$open
   echo "plan: no plan named, $f is the approved plan for ${key:-$item}; its one open phase is ticked"

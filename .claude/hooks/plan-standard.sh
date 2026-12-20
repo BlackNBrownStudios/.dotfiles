@@ -164,12 +164,17 @@ target=''
 # Phases are read outside code fences, so an example checklist in a fence is no phase.
 unfenced=$(awk '/^```/ {f = !f; next} !f' <<<"$plan")
 open_phases=''
-[ -z "${_PLAN_PHASES_AWK:-}" ] || open_phases=$(awk -v mode=list "$_PLAN_PHASES_AWK" <<<"$unfenced" | sed -n 's/^open\t//p')
 multi=''
-if [ -n "${_PLAN_PHASES_AWK:-}" ]; then
-  [ "$(awk -v mode=count "$_PLAN_PHASES_AWK" <<<"$unfenced" | cut -f2)" -gt 1 ] 2>/dev/null && multi=1
+# The checklist is read by the queue's own parser (plan_phase_list, plan_phases), which takes a file: the plan goes
+# to a scratch file for the two reads. Without the parser (the lib or its binary missing) the stricter old rule stands.
+if declare -F plan_phase_list >/dev/null && [ -x "${_PP_AQ:-}" ]; then
+  pf=$(mktemp) && printf '%s\n' "$unfenced" >"$pf"
+  open_phases=$(plan_phase_list "$pf" | jq -r '.[] | select(.state == "open") | .name')
+  [ "$(plan_phases "$pf" | cut -f2)" -gt 1 ] 2>/dev/null && multi=1
+  rm -f "$pf"
+  parsed=1
 else
-  multi=$phased   # no parser: the stricter old rule, never a silent pass
+  parsed='' multi=$phased   # no parser: the stricter old rule, never a silent pass
 fi
 gaps=()
 
@@ -191,7 +196,7 @@ fi
 # would land there as this board's row (2026-11-30: the binks and trader cleanup became ar rows).
 # Only a project name ending in a colon counts, and only one whose board differs from this one.
 own_board=$(project_board "$project")
-if [ -n "$own_board" ] && [ -n "${_PLAN_PHASES_AWK:-}" ]; then
+if [ -n "$own_board" ] && [ -n "$parsed" ]; then
   while IFS= read -r ph; do
     w=$(sed -nE 's/^(P[0-9]+[a-z]?[[:space:]]+)?(\([^)]*\)[[:space:]]+)?([[:alnum:]._-]+):.*/\3/p' <<<"$ph" | tr "[:upper:]" "[:lower:]")
     { [ -n "$w" ] && project_known "$w"; } || continue
