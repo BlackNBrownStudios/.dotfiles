@@ -199,11 +199,12 @@ fi
 ran+=("house-rules")
 
 # RULE 5: a hard-coded policy default (a shell ${NAME:-<number>} or ${NAME:=<number>}, a Rust int or float const) under
-# .local/{bin,lib,src} is a settings row of its tool, carries a `mechanism: <reason>` comment, or is in
-# tests/policy-defaults.baseline, which only shrinks; on the start path a time limit is measured (measured:
+# .local/{bin,lib,src} is a settings row of its tool or carries a `mechanism: <reason>` comment, and a file holds no
+# more uncovered ones than it did at the base; on the start path a time limit is measured (measured:
 # p99, tests/start-path-limits.baseline the ones before that rule); tests/lint-policy-defaults.py holds the rule. The
-# base the baseline may not grow against: LINT_BASE, else a pull request's merge commit's first parent
-# (CI), else the merge base with origin/main. The planted default is the negative control.
+# base it counts against: LINT_BASE, else a pull request's merge commit's first parent (CI), else the merge base
+# with origin/main; with none (a merge queue run's shallow checkout) it is skipped and says so, as argjson is: each
+# queue entry's PR run counted it against its base tip, and the counts add. The planted default is the negative control.
 if command -v python3 >/dev/null 2>&1; then
   pd_base=${LINT_BASE:-}
   [ -n "$pd_base" ] || ! git rev-parse -q --verify HEAD^2 >/dev/null || pd_base=$(git rev-parse HEAD^1)
@@ -214,12 +215,15 @@ if command -v python3 >/dev/null 2>&1; then
   # The start-path plant is #5454's line: a guessed deadline under a mechanism: marker.
   mkdir -p "$pd_plant/.local/src/fleet-dispatch"
   printf 'SSH_DEADLINE=$((WORKER_PULL_SECS + 30))   # mechanism: derived\n' >"$pd_plant/.local/src/fleet-dispatch/start"
-  if tests/lint-policy-defaults.py --baseline /dev/null "$pd_plant/planted" >/dev/null 2>&1 \
-    || ! tests/lint-policy-defaults.py --baseline /dev/null "$pd_plant/marked" >/dev/null 2>&1 \
-    || tests/lint-policy-defaults.py --baseline /dev/null --start-baseline /dev/null "$pd_plant/.local/src/fleet-dispatch/start" >/dev/null 2>&1; then
+  if tests/lint-policy-defaults.py "$pd_plant/planted" >/dev/null 2>&1 \
+    || ! tests/lint-policy-defaults.py "$pd_plant/marked" >/dev/null 2>&1 \
+    || tests/lint-policy-defaults.py --start-baseline /dev/null "$pd_plant/.local/src/fleet-dispatch/start" >/dev/null 2>&1; then
     echo "house-rules: FAILED - the policy-default lint missed a planted default or guessed start limit, or refused its marked one (tests/lint-policy-defaults.py is broken)" >&2
     rc=1
-  elif ! tests/lint-policy-defaults.py ${pd_base:+--base "$pd_base"}; then
+  elif [ -z "$pd_base" ]; then
+    echo "policy-defaults: no base to count against (skipped)"
+    skipped+=("policy-defaults")
+  elif ! tests/lint-policy-defaults.py --base "$pd_base"; then
     rc=1
   fi
   rm -rf "$pd_plant"
@@ -493,17 +497,20 @@ else
 fi
 
 # RULE 16: the Rust port adds no bridge and no store-op call, and a non-fix change grows no ported tool's bash.
-# tests/lint-port-ratchet.py holds the counts and rules, tests/port-ratchet.baseline the sites left and the
-# phase that retires each; it only shrinks, but a tool's phase-retired storeop rows may rise in a PR that cuts at least as many lines of its bash (the re-cut port, P144 on). Its --self-test is the negative control. The lines rule reads the PR
-# title (LINT_PR_TITLE, which CI sets) against rule 5's base; with no title it is skipped and says so.
+# tests/lint-port-ratchet.py holds the counts and rules: each count is held to its count at rule 5's base, so no
+# PR edits a shared baseline, but a tool's own store-op calls may rise in a PR that cuts at least as many lines of its bash (the re-cut port, P144 on). Its --self-test is the negative control. The lines rule reads the PR
+# title (LINT_PR_TITLE, which CI sets); with no title it is skipped and says so, and with no base (rule 5) the counts are too.
 if command -v python3 >/dev/null 2>&1; then
   if ! tests/lint-port-ratchet.py --self-test; then
     echo "house-rules: FAILED - the port ratchet's controls (tests/lint-port-ratchet.py is broken)" >&2
     rc=1
-  elif ! tests/lint-port-ratchet.py ${pd_base:+--base "$pd_base"} ${LINT_PR_TITLE:+--title "$LINT_PR_TITLE"}; then
+  elif [ -z "$pd_base" ]; then
+    echo "port-ratchet: no base to count against (skipped)"
+    skipped+=("port-ratchet")
+  elif ! tests/lint-port-ratchet.py --base "$pd_base" ${LINT_PR_TITLE:+--title "$LINT_PR_TITLE"}; then
     rc=1
   fi
-  ran+=("port-ratchet")
+  [ -z "$pd_base" ] || ran+=("port-ratchet")
 else
   echo "port-ratchet: python3 NOT INSTALLED (skipped)"
   skipped+=("port-ratchet")
