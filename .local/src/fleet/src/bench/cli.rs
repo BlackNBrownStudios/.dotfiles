@@ -14,14 +14,11 @@
 //!   `triage-route` (rows on stdin), `triage-lookup KEY...`, `triage-coverage --agents DIR
 //!   --skill-cmd CMD [--count]`; and with none of them, `watch-key TITLE`.
 //! - `finding-limits --kpi FILE`: findings::DEFAULTS with each kpi-thresholds `finding_<name>=<number>` of FILE over them.
-//! - `finding-facts --now EPOCH --every S --prom FILE --merges FILE --progress FILE`: the facts the
-//!   rules read, from the three snapshots, merge_rows' text and the progress samples.
-//! - `finding-rows --limits JSON --required JSON`: the rows firing over the facts on stdin.
-//! - `finding-stamp --now EPOCH --limits JSON --prior FILE`: the rows on stdin with their episodes.
-//! - `finding-blind --scope S --source S --conclusion S`: one unstamped blind row.
-//! - `findings-open --now EPOCH --limits JSON --store FILE --pass FILE`: the open findings.
+//! - `findings-run --now EPOCH --dir DIR --kpi FILE --every S --required JSON --prom FILE --merges FILE
+//!   --progress FILE`: one evaluation, from the three snapshots, merge_rows' text and the progress
+//!   samples: the rows firing, stamped, appended to DIR/findings.jsonl, and the pass written to
+//!   DIR/findings.last. It never fails the sample that calls it.
 //! - `loop-episodes --now EPOCH --since EPOCH --kpi FILE --findings FILE --responses FILE`.
-//! - `health-rows` and `health-coverage`: fleet-bench health's join, reds_ops.rs.
 //! - sample.sh's readers over the progress, estimates and scores files (missing estimates or scores
 //!   read as empty, missing progress fails), one JSON line a value: `new-estimates --now EPOCH
 //!   --default-min M --basis-min N --cal-min-n N --cal-lo X --cal-hi X --progress F --estimates F
@@ -1358,17 +1355,6 @@ mod tests {
         assert_eq!(
             run_args(&["outcomes-newest", "--dir", &d, "--rows", &rows]),
             0
-        );
-    }
-
-    #[test]
-    fn a_health_op_without_its_flags_is_a_usage_error_and_an_unreadable_file_exits_1() {
-        assert_eq!(run_args(&["health-rows", "--parts", "/p"]), EX_USAGE);
-        let s = Scratch::new("bench-cli-health");
-        let missing = s.0.join("none").display().to_string();
-        assert_eq!(
-            run_args(&["health-rows", "--parts", &missing, "--tags", &missing]),
-            1
         );
     }
 }
