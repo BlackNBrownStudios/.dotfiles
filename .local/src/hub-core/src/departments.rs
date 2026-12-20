@@ -838,14 +838,8 @@ fn dept(
     }
     // After the nothing-feeds check: a lab problem is amber and must not hide that red need.
     let doctor_says = doctor_needs(doctor, &mut needs);
-    // The worst need colors the cell: a Bad need is red, a Warn one (a stale review) amber.
     needs.sort_by_key(|n| n.level);
-    let cell = match (needs.first().map(|n| n.level), fed) {
-        (Some(Level::Bad), _) => Cell::Red,
-        (Some(_), _) => Cell::Amber,
-        (None, true) => Cell::Ok,
-        (None, false) => Cell::Off,
-    };
+    let cell = cell_of(needs.first().map(|n| n.level), fed);
     Dept {
         id: d.id.clone(),
         title: Shown::title(d.title.full()),
@@ -862,6 +856,17 @@ fn dept(
         outbound: outbound::shown(&items, now),
         outbound_says,
         doctor_says,
+    }
+}
+
+/// The worst need colors the cell: a Bad need is red, a Warn one (a stale review) amber; with
+/// none, a fed department is ok and an unfed one off.
+fn cell_of(worst: Option<Level>, fed: bool) -> Cell {
+    match (worst, fed) {
+        (Some(Level::Bad), _) => Cell::Red,
+        (Some(_), _) => Cell::Amber,
+        (None, true) => Cell::Ok,
+        (None, false) => Cell::Off,
     }
 }
 
