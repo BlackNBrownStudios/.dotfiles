@@ -3,7 +3,7 @@
 //! apply of the answers approved, an outbox line moved to a project or dropped, and a project inbox
 //! line dropped. Every write is the triager's (`agentctl-inbox-triage --dry-run`, `--change`,
 //! `apply --only`, so filing runs its own path, `link_item` included), the outbox's
-//! (`notes outbox move|drop`) or the sheet's own skip (`notes ptask <p> --exact file --skip`),
+//! (`notes outbox move|drop`) or the sheet's own drop (`notes ptask <p> --exact inbox drop`),
 //! never one of this table's. A line is named by its kept answer's hash or its raw words, so a line changed since the
 //! page read it is no match and nothing is written.
 
@@ -135,8 +135,11 @@ fn drop_line(_: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
     Ok(one(argv))
 }
 
-/// A project inbox line out through the sheet's own skip, the triager's write path for a line that
-/// asks for no row: it leaves `## Inbox` byte for byte, recorded `dropped` with the why.
+/// The reason a drop the human gave none for is stamped with: `inbox drop` takes no drop without one.
+const NO_WHY: &str = "none given";
+
+/// A project inbox line out through the sheet's own drop, the triager's write path for a line that
+/// asks for no row: it moves to the sheet's `## Dropped`, recorded `dropped` with the why.
 fn inbox_drop(_: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
     let mut argv = sa::argv(&["notes", "ptask", &a["project"]]);
     match a.get("owner").map(String::as_str) {
@@ -144,10 +147,9 @@ fn inbox_drop(_: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
         Some("agent") => argv.extend(sa::argv(&["--owner", "agent"])),
         Some(o) => return Err(format!("owner is one of {}, not '{o}'", OWNERS.join(", "))),
     }
-    argv.extend(sa::argv(&["--exact", "file", "--skip"]));
-    if let Some(w) = a.get("why") {
-        argv.push(format!("--why={w}"));
-    }
+    argv.extend(sa::argv(&["--exact", "inbox", "drop"]));
+    let why = a.get("why").map(|w| w.trim()).filter(|w| !w.is_empty());
+    argv.push(format!("--why={}", why.unwrap_or(NO_WHY)));
     argv.extend(sa::argv(&["--", &a["target"]]));
     Ok(one(argv))
 }
@@ -211,7 +213,7 @@ pub(super) fn rows() -> Vec<Def> {
         ),
         super::row(
             ("inbox-drop", "Drop", "Take the line out of its project's inbox, filing nothing"),
-            on, INBOX_DROP, &["notes ptask file --skip"], inbox_drop,
+            on, INBOX_DROP, &["notes ptask inbox drop"], inbox_drop,
         ),
     ]
 }
@@ -413,7 +415,7 @@ mod tests {
     }
 
     #[test]
-    fn inbox_drop_skips_the_project_line_from_its_owners_sheet() {
+    fn inbox_drop_drops_the_project_line_from_its_owners_sheet() {
         assert_eq!(
             ran(
                 "inbox-drop",
@@ -429,8 +431,8 @@ mod tests {
                 "ptask",
                 "game",
                 "--exact",
-                "file",
-                "--skip",
+                "inbox",
+                "drop",
                 "--why=-done: #12",
                 "--",
                 "- jump"
@@ -447,7 +449,16 @@ mod tests {
             )
             .unwrap(),
             [words(&[
-                "notes", "ptask", "game", "--owner", "agent", "--exact", "file", "--skip", "--",
+                "notes",
+                "ptask",
+                "game",
+                "--owner",
+                "agent",
+                "--exact",
+                "inbox",
+                "drop",
+                "--why=none given",
+                "--",
                 "- a note"
             ])]
         );

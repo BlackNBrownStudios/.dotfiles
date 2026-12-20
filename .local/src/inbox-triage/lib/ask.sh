@@ -373,7 +373,7 @@ remove_line() {
   if [ "$from" = outbox ]; then
     notes outbox drop --why "$why" -- "$raw" >/dev/null
   else
-    notes ptask "$from" --exact file --skip --why "$why" -- "$raw" >/dev/null
+    notes ptask "$from" --exact inbox drop --why "$why" -- "$raw" >/dev/null
   fi || {
     say "$from: not dropped, left: $raw"
     # A refused record keeps the line out of later sweeps; <quiet> leaves none, so a line whose
