@@ -24,6 +24,7 @@ pub mod cancelverbs;
 pub mod cli;
 pub mod close;
 pub mod closerows;
+pub mod epicplans;
 pub mod gate;
 pub mod gateops;
 pub mod glob;

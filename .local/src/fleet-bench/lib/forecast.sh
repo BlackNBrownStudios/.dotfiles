@@ -295,7 +295,7 @@ epics_read_forecast() {
 # with no scheduled item, or the plan phases no active item carries, whichever is more) run one
 # after another, after the agent queue drains, at the repo's calibrated phase pace.
 # The reads are side by side (par_go), one bench_read each, so the forecast's live rows and slots
-# start with the plans and the items, not after them: one project's epics took 16s in a row,
+# start with the items, not after them: one project's epics took 16s in a row,
 # every Prefix+p preview move (ar-1140). The sections go to `store epics-json` (bench/epics.rs) as the files they are:
 # a bash read of the 3 MB of them was 0.14 s (ar-10008). The op reads each project's roadmap, ideas and briefs itself
 # (bench/epic_projects.rs), the stats through this read cache, and fails, saying why, when no project could be read.
@@ -303,7 +303,6 @@ epics_json() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads epics_json "$@"; return; }
   local t="$1" PAR PAR_PIDS map=/dev/null
   par_open || return 1
-  par_go plans epic_plans
   par_go items epics_read_items
   epics_warm_forecast
   par_go fc epics_read_forecast "$t"
@@ -311,9 +310,9 @@ epics_json() {
   [ -s "$PAR/items" ] || { say "epics: the agent queue could not be read"; echo '[]' >"$PAR/items"; }
   [ -s "$PAR/fc" ] || echo null >"$PAR/fc"
   [ -r "$BENCH_PROJECT_MAP" ] && map=$BENCH_PROJECT_MAP
-  # the join, the baselines, the scores and their accuracy: bench/epics.rs
+  # the plans (queue/epicplans.rs), the join, the baselines, the scores and their accuracy: bench/epics.rs
   bench_store epics-json --now "$t" ${2:+--project "$2"} --projects-cmd "$BENCH_PROJECTS_CMD" --roadmap-cmd "$BENCH_ROADMAP_CMD" \
-    --read-cache "$BENCH_READ_CACHE" --plans "$PAR/plans" --items "$PAR/items" --fc "$PAR/fc" --map "$map" --baselines "$EPIC_BASELINES" --outcomes "$BENCH_OUTCOMES_DIR" "${CAL_FLAGS[@]}"
+    --read-cache "$BENCH_READ_CACHE" --plan-dirs "$PLAN_DIRS" --items "$PAR/items" --fc "$PAR/fc" --map "$map" --baselines "$EPIC_BASELINES" --outcomes "$BENCH_OUTCOMES_DIR" "${CAL_FLAGS[@]}"
 }
 
 # epics_sample <now>: freeze the baselines and write the scores this sample owes, and say how
