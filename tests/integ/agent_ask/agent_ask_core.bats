@@ -21,16 +21,16 @@ asks() { printf '%s' "$HOME/.agent/asks"; }
   assert_output '*'
 }
 
-@test "core drop: drops those keys' lines in place and leaves no temp file; a missing file is an error" {
+@test "core unset: drops those keys' lines in place and leaves no temp file; a missing file is an error" {
   f="$(asks)/demo/A1.md"
   mkdir -p "${f%/*}"
   printf '%s\n' 'id: A1' 'status: pending' 'verdict: hold' 'note: keeps verdict: inside a value' > "$f"
-  run store drop "$f" verdict status
+  run store unset "$f" verdict status
   assert_success
   assert_equal "$(cat "$f")" "$(printf '%s\n' 'id: A1' 'note: keeps verdict: inside a value')"
   run compgen -G "$f.*"
   assert_failure
-  run store drop "$(asks)/demo/nope.md" verdict
+  run store unset "$(asks)/demo/nope.md" verdict
   assert_failure
 }
 

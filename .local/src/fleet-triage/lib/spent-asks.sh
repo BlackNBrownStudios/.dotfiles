@@ -70,7 +70,7 @@ triage_spent_ask() {
     if [ -n "${8:-}" ]; then
       # A loop: every close held for a while and the red came back, owner pass included. What is left is the
       # human's call on the check itself (its bound, window or what it counts) or a cause no fix reaches.
-      id=$(env -u CLAUDE_CODE_SESSION_ID $TRIAGE_ASK_CMD post --project "$KPI_BOARD" --blocker "fleet-bench/triage:$fam" \
+      id=$(env -u CLAUDE_CODE_SESSION_ID $TRIAGE_ASK_CMD post --file-answer --project "$KPI_BOARD" --blocker "fleet-bench/triage:$fam" \
         --context "Red \"${2#*: }\" (a red is a check the fleet reads as failing, and triage in fleet-bench queues agent fix items for each) came back after $8 closes in $TRIAGE_FIX_DAYS days ($3), then after $6, its one root-cause item on $TRIAGE_ESCALATE_MODEL. Triage queues it no more items: each close is in the queue record (fleet-bench reds), and the owner's note is below.
 What $6 found: ${7:-nothing on its note}
 What the watch says now: $(triage_watch_now "$2")" \
@@ -78,7 +78,7 @@ What the watch says now: $(triage_watch_now "$2")" \
         --recommend 'fix' --why "fixes keep merging and the red keeps returning, so the check or its cause is what is wrong" \
         "$q a call: it came back after $8 fixes and a root-cause pass. Fix the check, wait or drop?" 2>"$err" </dev/null | tail -n 1)
     else
-      id=$(env -u CLAUDE_CODE_SESSION_ID $TRIAGE_ASK_CMD post --project "$KPI_BOARD" --blocker "fleet-bench/triage:$fam" \
+      id=$(env -u CLAUDE_CODE_SESSION_ID $TRIAGE_ASK_CMD post --file-answer --project "$KPI_BOARD" --blocker "fleet-bench/triage:$fam" \
         --context "Red \"${2#*: }\" (a red is a check the fleet reads as failing, and triage in fleet-bench queues agent fix items for each) outlasted $3, the last, $6, a root-cause pass on $TRIAGE_ESCALATE_MODEL, which found a step only you can take.
 capability: $5
 What $6 found: $7
@@ -95,13 +95,15 @@ What the watch says now: $(triage_watch_now "$2")" \
 
 TRIAGE_CANCEL_WHY='the red cleared or agents are trying it again (fleet-bench triage)'
 
-# triage_spent_write <cause TAB key TAB ask lines>: the causes red now whose tries and escalation are
+# triage_spent_write <cause TAB key TAB ask lines> [routed rows]: the causes red now whose tries and escalation are
 # spent, one a cause, as TRIAGE_SPENT_FILE; the reds_spent KPI counts it. Every triage pass that reads
-# the queue rewrites it, so a cause that cleared or got a try back leaves it.
+# the queue rewrites it, so a cause that cleared or got a try back leaves it. A 4th column lists every key
+# of the cause in [routed rows] (key column 1, cause column 5), \037 between them, else the line's own
+# key: fleet-dispatch suggest told every other row of a cause "triage queues it" (ar-10761).
 triage_spent_write() {
   mkdir -p "$(dirname "$TRIAGE_SPENT_FILE")" || return 0
   # The ask of a cause that left (it cleared, or its tries aged out so agents try again) needs the human
-  # no longer: cancel it while it is still pending, so Needs you never holds a red that needs nobody.
+  # no longer: drop it while it is still pending, so Needs you never holds a red that needs nobody.
   local id left kept done=' '
   # An ask a cause still spent carries (one family's reds share one) stays, and a shared one is cancelled once.
   left=$(awk -F'\t' 'NR == FNR { if (NF) { now[$1] = 1; if ($3 != "") kept[$3] = 1 }; next } $3 != "" && !($1 in now) { print $1 "\t" $3 (($3 in kept) ? "\tkept" : "") }' <(printf '%s\n' "$1") "$TRIAGE_SPENT_FILE" 2>/dev/null)
@@ -109,12 +111,12 @@ triage_spent_write() {
     [ -n "$id" ] && [ -z "$kept" ] && [[ "$done" != *" $id "* ]] || continue
     done+="$id "
     grep -q '^status: pending' <<<"$($TRIAGE_ASK_CMD show "$id" 2>/dev/null)" || continue
-    $TRIAGE_ASK_CMD cancel "$id" "$TRIAGE_CANCEL_WHY" >/dev/null 2>&1 ||
-      say "triage: could not cancel the ask $id of a red that left"
+    $TRIAGE_ASK_CMD drop "$id" "$TRIAGE_CANCEL_WHY" >/dev/null 2>&1 ||
+      say "triage: could not drop the ask $id of a red that left"
   done <<<"$left"
   triage_held_write "$1" "$left"
   # A failed write says so and leaves no temp file; the old file then ages into reds_spent=?.
-  printf '%s' "$1" | awk -F'\t' 'NF && !seen[$1]++' > "$TRIAGE_SPENT_FILE.$$" && mv "$TRIAGE_SPENT_FILE.$$" "$TRIAGE_SPENT_FILE" \
+  awk -F'\t' -v OFS='\t' 'NR == FNR { if ($5 != "" && $5 != "-" && !s[$5 SUBSEP $1]++) m[$5] = ($5 in m ? m[$5] "\037" : "") $1; next } NF && !seen[$1]++ { print $1, $2, $3, ($1 in m ? m[$1] : $2) }' <(printf '%s\n' "${2:-}") <(printf '%s' "$1") > "$TRIAGE_SPENT_FILE.$$" && mv "$TRIAGE_SPENT_FILE.$$" "$TRIAGE_SPENT_FILE" \
     || { rm -f "$TRIAGE_SPENT_FILE.$$"; say "triage: could not write $TRIAGE_SPENT_FILE"; }
 }
 

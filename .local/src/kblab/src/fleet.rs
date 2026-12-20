@@ -20,7 +20,7 @@ pub const FLEET: &[Backend] = &[
     b("ask", "show", "agent-ask", &["card"], "<id>", "One ask as the human reads it: question, options, recommendation, context.", Json::Gap),
     b("ask", "add", "agent-ask", &["post"], "--options a=..|b=.. [--recommend a] [--why ..] [--context ..] \"<question?>\"", "Post an ask to the human; prints its id.", Json::No),
     b("ask", "answer", "agent-ask", &["answer"], "[--by who] <id> <answer...>", "Answer a pending ask.", Json::No),
-    b("ask", "drop", "agent-ask", &["cancel"], "<id> [reason...]", "Cancel an ask.", Json::No),
+    b("ask", "drop", "agent-ask", &["drop"], "<id> [reason...]", "Drop an ask.", Json::No),
     b("ask", "file", "agent-ask", &["show"], "<id>", "One ask's file as key: value lines, for a panel to read.", Json::Gap),
     b("ask", "release", "agent-ask", &["unpark"], "<id>", "Put a parked ask back on the boards now.", Json::No),
     b("ask", "seen", "agent-ask", &["delivery-seen"], "<id>", "A failed delivery was read: take it off the boards.", Json::No),

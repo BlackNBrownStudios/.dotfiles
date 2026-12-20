@@ -46,8 +46,9 @@ echo \"\${AGENTCTL_ACCOUNT:-}\" >> \"\$HOME/pass.config\"
 printf '%s' \"\${@: -1}\" > \"\$HOME/last-prompt\"
 \"$REAL_TMUX\" -L $SRV wait-for -S pass
 [ ! -e \"\$HOME/hold\" ] || exec \"$REAL_TMUX\" -L $SRV wait-for hold"
-  export PROM_LIB="$HOME/prom-stub.sh"
-  echo 'prom_q() { printf %s "{\"status\":\"success\",\"data\":{\"result\":[{\"value\":[0,\"0\"]}]}}"; }' > "$PROM_LIB"
+  # The shepherd reads Prometheus in process over curl at CC_PROM_URL.
+  export CC_PROM_URL=http://prom.test
+  stub curl 'printf %s "{\"status\":\"success\",\"data\":{\"result\":[{\"value\":[0,\"0\"]}]}}"'
 
   # hub as the human has it: the landing session, and dotfiles with an agent window.
   t new-session -d -s dotfiles -n claude -c "$HOME"

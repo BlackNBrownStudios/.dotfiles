@@ -224,10 +224,7 @@ pub fn launch_env(env: &Env, cwd: &str, item: &str) -> String {
     let f = env.home.join(".config/shared-hooks/claude-telemetry.sh");
     let mut out = String::new();
     if !item.is_empty() {
-        out = format!(
-            "AGENT_QUEUE_ITEM={} ",
-            crate::acct::accounts::shell_quote(item)
-        );
+        out = format!("AGENT_QUEUE_ITEM={} ", agent_core::conf::shell_quote(item));
     }
     let got = f
         .is_file()

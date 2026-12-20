@@ -23,7 +23,7 @@ case "$noun $verb" in
   "ask show") exec agent-ask card "$@" ;;
   "ask file") exec agent-ask show "$@" ;;
   "ask answer") exec agent-ask answer "$@" ;;
-  "ask drop") exec agent-ask cancel "$@" ;;
+  "ask drop") exec agent-ask drop "$@" ;;
   "ask release") exec agent-ask unpark "$@" ;;
   "ask seen") exec agent-ask delivery-seen "$@" ;;
   "ask wait") exec agent-ask wait-delivered "$@" ;;

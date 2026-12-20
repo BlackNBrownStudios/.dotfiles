@@ -3,17 +3,13 @@
 //! file agent-web's unit loads as its EnvironmentFile).
 
 use std::collections::BTreeMap;
-use std::process::Command;
 
 use serde::Serialize;
 use serde_json::Value;
 
-/// The timeout guard on each query, as the bash board's `curl -m 10`. `PROM_TIMEOUT` overrides it,
-/// the name `prom.sh` reads, for a caller with a tighter budget.
-const QUERY_TIMEOUT_SECS: &str = "10";
-
-/// Scrape-target labels, stripped so two exporter pods during a rollout read as one row.
-pub const W: &str = "max without (instance, pod, job, namespace, service, endpoint, container)";
+/// The endpoint settings and the scrape-label strip are agent-core's, the one reader every fleet
+/// surface shares (`agent-core prom`, which prom.sh wraps).
+pub use agent_core::prom::{config, W};
 
 #[derive(Serialize, Debug, PartialEq, Clone)]
 pub struct Series {
@@ -99,31 +95,6 @@ pub fn vm(
     flatten(&v)
 }
 
-/// A board setting: the environment wins, else its `KEY=value` line in
-/// `~/.config/command-center/env`, so a TUI started from tmux or waybar needs no wrapper.
-pub fn config(key: &str) -> Option<String> {
-    if let Ok(v) = std::env::var(key) {
-        return Some(v).filter(|v| !v.is_empty());
-    }
-    let home = std::env::var("HOME").ok()?;
-    let file = std::fs::read_to_string(format!("{home}/.config/command-center/env")).ok()?;
-    env_line(&file, key)
-}
-
-/// The value of `key` in a shell env file: the last `KEY=value` (or `export KEY=value`) line,
-/// with one level of quotes removed. Anything fancier than that is not read.
-fn env_line(file: &str, key: &str) -> Option<String> {
-    file.lines()
-        .filter_map(|l| {
-            let l = l.trim();
-            let l = l.strip_prefix("export ").unwrap_or(l);
-            let v = l.strip_prefix(key)?.strip_prefix('=')?;
-            Some(agent_core::conf::unquote(v).to_string())
-        })
-        .next_back()
-        .filter(|v| !v.is_empty())
-}
-
 /// A board setting that must be set, or why it is not.
 pub fn required(key: &str) -> Result<String, String> {
     config(key)
@@ -135,24 +106,13 @@ pub fn base() -> Result<String, String> {
     required("CC_PROM_URL")
 }
 
-/// GET `<base><path>` with `params` through curl, as JSON. Prometheus and Alertmanager share it.
+/// GET `<base><path>` with `params` through agent-core's curl call, as JSON. Prometheus and
+/// Alertmanager share it.
 pub fn get_json(base: &str, path: &str, params: &[(&str, String)]) -> Result<Value, String> {
-    let mut cmd = Command::new("curl");
-    cmd.args([
-        "-sf",
-        "-m",
-        &std::env::var("PROM_TIMEOUT").unwrap_or_else(|_| QUERY_TIMEOUT_SECS.into()),
-        "-G",
-        &format!("{base}{path}"),
-    ]);
-    for (k, v) in params {
-        cmd.arg("--data-urlencode").arg(format!("{k}={v}"));
-    }
-    let out = cmd.output().map_err(|e| format!("curl: {e}"))?;
-    if !out.status.success() {
-        return Err(format!("{base} did not answer (curl {})", out.status));
-    }
-    serde_json::from_slice(&out.stdout).map_err(|e| format!("{base}: {e}"))
+    let params: Vec<(&str, &str)> = params.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let body = agent_core::prom::curl_get(&format!("{base}{path}"), &params)
+        .map_err(|e| format!("{base} {e}"))?;
+    serde_json::from_str(&body).map_err(|e| format!("{base}: {e}"))
 }
 
 /// Ask `<base>/api/v1/<path>` (query or query_range) through curl.
@@ -193,22 +153,6 @@ mod tests {
         let s = flatten(&v).unwrap();
         assert_eq!(s[0].points, vec![(100.0, 0.0), (700.0, 2.0)]);
         assert_eq!(s[0].value, None);
-    }
-
-    #[test]
-    fn reads_a_setting_from_an_env_file() {
-        let f = "# endpoints\nCC_PROM_URL=http://old\nexport CC_PROM_URL=\"http://prom.lan\"\nCC_GRAFANA_URL='http://g'\nCC_HOSTS=\n";
-        assert_eq!(
-            env_line(f, "CC_PROM_URL").as_deref(),
-            Some("http://prom.lan")
-        );
-        assert_eq!(env_line(f, "CC_GRAFANA_URL").as_deref(), Some("http://g"));
-        assert_eq!(env_line(f, "CC_HOSTS"), None, "an empty value is no value");
-        assert_eq!(
-            env_line(f, "CC_PROM"),
-            None,
-            "a prefix of a key is not the key"
-        );
     }
 
     #[test]

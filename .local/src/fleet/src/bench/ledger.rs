@@ -82,7 +82,7 @@ pub fn page(v: &Value, last: &str) -> R<String> {
         rows.len()
     );
     section(&mut out, &live, ("Session", "target"))?;
-    out += "\n## No live session behind them\n\nHeadless asks and asks whose session has ended. Answer, or cancel with `agent-ask cancel <id>` when it no longer applies.\n\n";
+    out += "\n## No live session behind them\n\nHeadless asks and asks whose session has ended. Answer, or drop with `agent-ask drop <id>` when it no longer applies.\n\n";
     section(&mut out, &rest, ("Project", "project"))?;
     Ok(out)
 }

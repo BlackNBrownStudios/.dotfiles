@@ -4,7 +4,7 @@
 //!
 //! Exit: 0 done (an answer on stdout, a warning on stderr); 1 the op's own no, or a refusal as die
 //! said it (`agent-queue: <why>` on stderr); addcheck::EX_OWNED a row another item works;
-//! row-reopened answers 0, 1 or 2 as the bash function did; 64 a bad call.
+//! 64 a bad call.
 
 use super::addcheck::{self, Checks};
 use super::additem::{self, Ask, Item, Machine};
@@ -17,7 +17,7 @@ use project_map::Registry;
 use std::path::{Path, PathBuf};
 
 /// The add check ops and their own flags.
-const OPS: [(&str, &[&str]); 9] = [
+const OPS: [(&str, &[&str]); 8] = [
     (
         "owner-check",
         &[
@@ -39,7 +39,6 @@ const OPS: [(&str, &[&str]); 9] = [
         ],
     ),
     ("finished-ok", &["--slug", "--text", "--from"]),
-    ("row-reopened", &["--row", "--since", "--profile"]),
     ("named-row", &["--title"]),
     ("cwd-project", &["--map"]),
     ("add-guard", &["--map"]),
@@ -277,7 +276,7 @@ fn add_item(c: &Call, text: &str) -> Result<i32, String> {
     )
 }
 
-/// row_reopened over the real notes log.
+/// reopened over the real notes log.
 pub(super) fn reopened(row: &str, finished: &str, profile: &str) -> i32 {
     addcheck::reopened(row, finished, profile, clock::now(), |args| {
         hold::run("notes", args, &[])
@@ -355,7 +354,6 @@ pub fn op(c: &Call) -> Option<Result<i32, String>> {
             }
             0
         }),
-        "row-reopened" => Ok(reopened(v(c, "--row"), v(c, "--since"), v(c, "--profile"))),
         "named-row" => Ok(addcheck::named_row(v(c, "--title")).map_or(EX_NO, |id| {
             println!("{id}");
             0
@@ -396,10 +394,6 @@ mod tests {
         assert_eq!(exit(d, &["finished-ok", "--slug", "a"]), 0);
         assert_eq!(exit(d, &["named-row", "--title", "ar-1: x"]), 0);
         assert_eq!(exit(d, &["named-row", "--title", "x"]), 1);
-        assert_eq!(
-            exit(d, &["row-reopened", "--row", "ar:ar-1", "--since", ""]),
-            2
-        );
     }
 
     /// A queue lock that stays busy: the check could not run, so the call stops as the bash `|| die
