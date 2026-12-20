@@ -105,16 +105,19 @@ load 'fleet_dispatch_kick'
     assert_equal "$(grep -c '^wt new' "$NOTES_FIXTURE/calls.log")" "$1"
     assert_equal "$(queued_n)" 5
   }
-  # No launch here to judge by: the first wave caps at 3, and the failed wave is noted.
+  # No launch here to judge by: the first wave caps at 3.
   broken_kick 3
+  # The last wave here worked within DISPATCH_LAUNCH_TRUST_S: the first wave is the whole round (ar-10363).
+  mkdir -p "${last%/*}"
+  echo "ok $(date +%s)" > "$last"
+  broken_kick 5
+  # That wave failed, so it is noted, and the next kick's first wave caps again.
   assert_equal "$(cut -d' ' -f1 "$last")" fail
   broken_kick 3
   # Another host's ok is no launch here to judge by.
+  rm -f "$last"
   echo "ok $(date +%s)" > "${last%.local}.mac-mini"
   broken_kick 3
-  # The last wave here worked within DISPATCH_LAUNCH_TRUST_S: the first wave is the whole round (ar-10363).
-  echo "ok $(date +%s)" > "$last"
-  broken_kick 5
   # An ok older than the window is no launch to judge by.
   echo "ok $(( $(date +%s) - 21601 ))" > "$last"
   broken_kick 3
