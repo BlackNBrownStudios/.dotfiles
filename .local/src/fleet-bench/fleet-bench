@@ -841,12 +841,12 @@ PRS_GRAPHQL='query($q: String!, $endCursor: String) {
   search(query: $q, type: ISSUE, first: 100, after: $endCursor) {
     pageInfo { hasNextPage endCursor }
     nodes { ... on PullRequest { number title isDraft createdAt updatedAt mergeable isInMergeQueue url headRefName
-      repository { nameWithOwner } commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } } } }
+      repository { nameWithOwner } commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state contexts(first: 100) { totalCount nodes { ... on StatusContext { context state description } ... on CheckRun { name status } } } } } } } } }
   }
 }'
 
 # prs_line <pr> (jq def): one line naming the PR (a Forgejo ref carries its host) and why it is in its class
-PRS_LINE='def why: [(if .checks | IN("FAILURE", "ERROR") then "checks red" elif .checks | IN("PENDING", "EXPECTED") then "checks pending" else empty end),
+PRS_LINE='def why: [(if .checks | IN("FAILURE", "ERROR") then "checks red" elif .checks == "LANE" then "waiting on the Landing lane (#\(.lane_holder))" elif .checks | IN("PENDING", "EXPECTED") then "checks pending" else empty end),
     (if .mergeable == "CONFLICTING" then "conflicts" else empty end),
     (if .checks == "SUCCESS" and .mergeable != "CONFLICTING" and .owner.state == "running" and .owner.human_merges != true then "green, not landed" else empty end)] | join(", ");
   def branch_line: "\(.repo) \(.branch) (\(.kind)) idle \(.idle_h)h";

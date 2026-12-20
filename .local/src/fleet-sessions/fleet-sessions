@@ -167,7 +167,7 @@ for _t in FLEET_IDLE_MIN FLEET_IDLE_CLOSE_MIN AGENT_BROWSER_CAP AGENT_BROWSER_ID
   [[ "${!_t}" =~ ^[0-9]+$ ]] || { echo "fleet-sessions: $_t is not a whole number (the session.$_t setting, else the $_t env)" >&2; exit 1; }
 done
 : "${FLEET_API_ERROR_IDLE_MIN:=2}" # an idle session this many minutes past its own stop line (an API Error, a resume that killed its gate) is stopped, not working
-: "${FLEET_TIME_USE_CONF:=$HOME/.config/agent-panel/time-use.conf}" # agent-panel's gate, test and build texts (the store's open-outputs, resume-killed-gate and live-wait)
+: "${FLEET_TIME_USE_CONF:=$HOME/.config/agent-panel/time-use.conf}" # agent-panel's gate, test and build texts (the store's row-waits, resume-killed-gate and live-wait)
 : "${FLEET_SHELL_STALE_MIN:=120}" # a background shell this long past the last entry is not work:
                                   # a real gate wait is under an hour, a forgotten ugrep is not
 # FLEET_GATE_LOGS, the files a running gate writes to under its worktree, is set in fleet-worker-panel.sh, which a worker reads too.
@@ -336,7 +336,9 @@ STORE_TOPS=""
 # only while closing it would lose something (its claude is elsewhere, the human labelled it
 # manual, or it is stay or chat and quiet under FLEET_CHAT_CLOSE_H (unless session.KEEP_HAND_OPEN is off and the
 # row is DONE with no open ask, which releases both labels to the rest of the chain), a prompt in its pane, a turn under way, unlanded
-# work) or until one named step (close its item); otherwise it closes once quiet FLEET_IDLE_CLOSE_MIN.
+# work) or until one named step (close its item); otherwise it closes once quiet FLEET_IDLE_CLOSE_MIN, or at once
+# when it is DONE and its item went back to the queue (requeued: dispatch starts no item while a session of its own lives,
+# so the timer would hold the retry an hour, ar-10637).
 # The three work-left steps also set `left`, the blocker that holds the session, which fleet-shepherd
 # nudges a DONE or LANDED row on; only-item names a park in review, not a close, for an item watch_wait_text
 # reads as waiting on its watch, since agent-land and move done refuse it while the watch trips.
@@ -357,8 +359,7 @@ CLOSE_JQ='
     ((($ARGS.named.self // "") != "") and .session_id == $ARGS.named.self) as $me
     | ([.idle_min // 0, (.age_min // 0) + (.quiet_before_min // 0)] | min) as $quiet
     | ((.blockers // []) | map(select(test("^(open ask |[0-9]+ open ask)") | not))) as $other
-    | ($other | map(select(test("dirty file|not on the default branch|(^|: )PR ([^ /]+/[^ /]+)?#[0-9]+ open|commits after merged PR")))[0])
-      as $unlanded
+    | ($other | map(select(test("dirty file|not on the default branch|(^|: )PR ([^ /]+/[^ /]+)?#[0-9]+ open|commits after merged PR")))[0]) as $unlanded
     | ($other | map(select(test("is running here$|^nightly red after PR|^its item [^ ]+ failed: ")))[0]) as $held
     | ([$other[] | capture("^its item (?<s>[^ ]+) is still open with every phase done or queued$").s]) as $close_items
     | [$other[] | capture("^its item (?<s>[^ ]+) waits until watch (?<w>[^ ]+) reads OK, every phase done or queued$")] as $probe_items
@@ -383,6 +384,7 @@ CLOSE_JQ='
           ($probe_items[] | "park its item \(.s) in review (agent-queue move \(.s) review; the shepherd parks it once quiet): its watch \(.w) still trips, so agent-land and move done refuse to close it ok, and reap closes it once the watch reads OK")] | join("; ")) + ": every phase is done or queued"), left: $other[0], items: $open_items}
       elif $held then {verdict: "keep", why: "work left here: \($held)", left: $held} # step:held
       elif .wake then {verdict: "keep", why: "it wakes itself: \(.wake) (CronDelete, TaskStop or ScheduleWakeup stop ends it once the work is done)"} # step:scheduled
+      elif .bucket == "DONE" and .item.is == "moved" and .item.at == "queued" then {verdict: "now", why: "its item \(.item.slug) is back in the queue and fleet-dispatch holds it while this session lives"} # step:requeued
       elif ($me | not) and $quiet < $idle_close then {verdict: "after", why: "quiet \($quiet)m of \($idle_close)m"} # step:quiet
       else {verdict: "now", why: (if (.own_asks // 0) > 0 then "quiet \($quiet)m, its ask reopens it on an answer" else "quiet \($quiet)m, nothing to land" end)} end; # step:now
   .pct = (if (.phases_total // 0) > 0 then (100 * (.phases_done // 0) / .phases_total | floor) else null end)

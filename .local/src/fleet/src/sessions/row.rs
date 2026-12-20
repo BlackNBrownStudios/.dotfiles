@@ -258,6 +258,16 @@ pub struct ItemFacts {
     pub canary: String,
     /// The `#N` list of the session's merged PRs.
     pub landed: String,
+    /// Where a moved item went, item_of's `moved on (<at>)`: `queued`, `done`, `running in <s>`.
+    pub at: String,
+}
+
+/// Where item_of's `moved:<slug> moved on (<at>)` says the item went; `-` for any other relation.
+fn moved_at(item: &str) -> String {
+    item.rsplit_once(" moved on (")
+        .map_or("-".into(), |(_, at)| {
+            none(at.strip_suffix(')').unwrap_or(at).to_string())
+        })
 }
 
 fn none(s: String) -> String {
@@ -336,6 +346,7 @@ pub fn row_item(p: &Pass, q: &str, prs: &str, r: &ItemRow, canary: &str, now: i6
         landers: "-".into(),
         canary: "-".into(),
         landed: prs.as_ref().map_or("-".into(), merged_named),
+        at: "-".into(),
     };
     let Some((rel, _)) = r
         .item
@@ -348,6 +359,7 @@ pub fn row_item(p: &Pass, q: &str, prs: &str, r: &ItemRow, canary: &str, now: i6
     let first = |slug: &str| queue.iter().find(|v| v.at("slug").as_str() == Some(slug));
     f.rel = rel.into();
     f.slug = r.slugs.split(',').next().unwrap_or("").into();
+    f.at = moved_at(r.item);
     if let Some(it) = first(&f.slug) {
         let from = it.at("from").as_str().unwrap_or("");
         let row = match it.at("row") {
@@ -644,6 +656,22 @@ mod tests {
             row_item(&p, q, closed, &own, "", 0).landed,
             "-",
             "only a moved item's record"
+        );
+        assert_eq!(row_item(&p, q, closed, &r, "", 0).at, "done");
+        assert_eq!(row_item(&p, q, closed, &own, "", 0).at, "-");
+        // ar-10637: a moved item back in the queue says so, for the requeued close step
+        let requeued = ItemRow {
+            item: "moved:m moved on (queued)",
+            ..r
+        };
+        assert_eq!(row_item(&p, q, closed, &requeued, "", 0).at, "queued");
+        let elsewhere = ItemRow {
+            item: "moved:m moved on (running in hub:x)",
+            ..r
+        };
+        assert_eq!(
+            row_item(&p, q, closed, &elsewhere, "", 0).at,
+            "running in hub:x"
         );
     }
 }

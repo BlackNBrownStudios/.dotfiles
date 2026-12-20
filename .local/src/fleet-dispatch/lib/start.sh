@@ -418,7 +418,8 @@ start_log_lane() {
   # A routed start is not an experiment: it logs under the lane model-lane picked, with its harness.
   elif [ -n "$verdict" ]; then lane_log "$item" "$(item_headline "$it")" "$verdict" "$model" "$harness"
   elif [ "$harness" = claude-cloud ]; then :   # not a pairing the human picked, and no model of ours ran
-  else eval_log "$item" "$(item_headline "$it")" "$harness" "$model"
+  # A gateway run logs under lane eval: the human picked the pairing, and an experiment must not count against the lane that shares its model.
+  else lane_log "$item" "$(item_headline "$it")" "$(jq -cn --arg m "$model" '{lane: "eval", by: "human", model: $m}')" "$model" "$harness"
   fi
 }
 
@@ -1220,24 +1221,16 @@ lane_pick() {
 }
 
 # lane_log <slug> <task> <verdict json> <model ran> [harness] -- the started item's pick goes in model-lane's
-# log, with the verdict's task class, and its run id on the item as lane_run, so the item's close reports
+# log, with the verdict's task class and the task's area as its role (row_area, read by fleet-bench models --by role
+# for an item no outcome row names a system for), and its run id on the item as lane_run, so the item's close reports
 # the outcome (agent-queue move) and the lane, or a candidate promoted for the class, can demote on evidence. No verdict (model-lane failed) logs nothing:
 # the item ran on opus, and a broken router never blocks a start.
 lane_log() {
-  local id cls
+  local id cls role
   [ -n "$3" ] || return 0
-  cls=$(jq -r '.class // empty' <<<"$3")
+  cls=$(jq -r '.class // empty' <<<"$3"); role=$(row_area "$2")
   id=$(model-lane log --item "$1" --task "$2" --lane "$(jq -r .lane <<<"$3")" --by "$(jq -r '.by // "rule"' <<<"$3")" \
-    --picked "$(jq -r '.model // .dispatch_model' <<<"$3")" --ran "$4" ${5:+--harness "$5"} ${cls:+--class "$cls"} 2>/dev/null) && [ -n "$id" ] ||
-    { logline "model-lane log failed for queue item $1; it runs unrated"; return 0; }
-  agent-queue set "$1" "lane_run=$id" >/dev/null || logline "could not stamp lane_run=$id on queue item $1"
-}
-
-# eval_log <slug> <task> <harness> <model> -- a gateway run logs under lane eval: the human picked the
-# pairing, and an experiment must not count against the lane that shares its model.
-eval_log() {
-  local id
-  id=$(model-lane log --item "$1" --task "$2" --lane eval --by human --harness "$3" --picked "$4" --ran "$4" 2>/dev/null) && [ -n "$id" ] ||
+    --picked "$(jq -r '.model // .dispatch_model' <<<"$3")" --ran "$4" ${5:+--harness "$5"} ${cls:+--class "$cls"} ${role:+--role "$role"} 2>/dev/null) && [ -n "$id" ] ||
     { logline "model-lane log failed for queue item $1; it runs unrated"; return 0; }
   agent-queue set "$1" "lane_run=$id" >/dev/null || logline "could not stamp lane_run=$id on queue item $1"
 }
