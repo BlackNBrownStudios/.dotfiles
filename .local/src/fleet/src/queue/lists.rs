@@ -169,9 +169,8 @@ pub(super) fn snap(s: &Setting, env: &Env, sel: &Sel, how: &How) -> Result<Vec<V
                 more.extend(["--feed".into(), f.to_string_lossy().into_owned()]);
             }
             if sel.has("queued") {
-                let (rc, cfg) = s.glue(&["class-cfg"]);
-                if rc == 0 && !cfg.is_empty() {
-                    more.extend(["--classes".into(), cfg]);
+                if let Some(cfg) = super::glue::class_cfg(false) {
+                    more.extend(["--classes".into(), cfg.to_json()]);
                 }
             }
         }
@@ -196,7 +195,7 @@ pub(super) fn snap(s: &Setting, env: &Env, sel: &Sel, how: &How) -> Result<Vec<V
     match read {
         Ok(Ok(Ok(v))) => Ok(v),
         Ok(Ok(Err(e))) => {
-            eprintln!("agent-queue: {e}");
+            super::addops::note(e);
             Err(die("could not read the queue"))
         }
         Ok(Err(rc)) => Err(rc),
@@ -484,10 +483,10 @@ pub fn list(args: &[String]) -> i32 {
         return 0;
     }
     if items.is_empty() {
-        println!(
+        super::reads::print(&[format!(
             "queue: nothing {}",
             a.state.replacen("active", "queued, running or review", 1)
-        );
+        )]);
         return 0;
     }
     match table(items) {
@@ -531,9 +530,9 @@ pub fn next(args: &[String]) -> i32 {
         return 1;
     };
     if args.first().map(String::as_str) == Some("--json") {
-        println!("{}", first.to_json());
+        super::reads::print(&[first.to_json()]);
     } else {
-        println!("{}", first.at("file").text());
+        super::reads::print(&[first.at("file").text()]);
     }
     0
 }
@@ -645,9 +644,9 @@ fn show_in(
     match shown {
         Shown::Json(v) if points => {
             let joined = sizing_join(vec![v], None);
-            println!("{}", joined[0].to_json());
+            super::reads::print(&[joined[0].to_json()]);
         }
-        Shown::Json(v) => println!("{}", v.to_json()),
+        Shown::Json(v) => super::reads::print(&[v.to_json()]),
         Shown::Text { state, file, body } => {
             let mut out = std::io::stdout().lock();
             let _ = write!(out, "state: {state}\nfile: {file}\n");

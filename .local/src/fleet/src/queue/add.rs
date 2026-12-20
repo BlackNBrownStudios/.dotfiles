@@ -126,6 +126,11 @@ impl Setting {
         &self.entry
     }
 
+    /// This setting with `entry` as the glue program, for a caller whose own exe is not agent-queue.
+    pub(super) fn with_entry(self, entry: PathBuf) -> Setting {
+        Setting { entry, ..self }
+    }
+
     /// The lib an item event sources for its dispatch wake (item_event's --wake-lib).
     pub(super) fn wake_lib(&self) -> String {
         self.lib("dispatch-wake.sh").to_string_lossy().into_owned()

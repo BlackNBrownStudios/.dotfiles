@@ -281,3 +281,15 @@ fn parsed_items_read_back_the_same_so_a_restart_can_load_them() {
     assert!(items.iter().all(|i| !i.title.is_empty()));
     crate::assert_reads_back(&items);
 }
+
+#[test]
+fn only_agent_queue_read_verbs_run_in_process() {
+    let argv = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert!(in_process(&argv(&["agent-queue", "cancel", "ar-1", "--why", "x"])).is_none());
+    assert!(in_process(&argv(&["agent-queue", "show", "ar-1"])).is_none());
+    assert!(in_process(&argv(&["notes", "list", "--json"])).is_none());
+    assert!(in_process(&[]).is_none());
+    // A refusal comes back as the verb's words, with nothing spawned.
+    let r = in_process(&argv(&["agent-queue", "list", "--bogus"])).expect("list runs in process");
+    assert_eq!(r, Err("agent-queue: unknown option: --bogus".to_string()));
+}

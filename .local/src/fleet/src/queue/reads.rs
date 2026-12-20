@@ -14,7 +14,14 @@ use std::time::SystemTime;
 /// The queue's settings as the bash entry sets them, else the exit of the refusal it printed.
 pub(super) fn setting() -> Result<Setting, i32> {
     let exe = front::own_exe().map_err(|e| die(format!("cannot resolve its own path: {e}")))?;
-    add::settings(&exe).map_err(die)
+    let s = add::settings(&exe).map_err(die)?;
+    // In hub-core's process (hub.rs) the exe is agent-web's or the hub's: the glue is the tool.
+    Ok(if super::hub::active() {
+        let tool = s.tool("agent-queue");
+        s.with_entry(tool)
+    } else {
+        s
+    })
 }
 
 /// `read` under the shared queue lock, as lock_read took it; `Err` is the exit when it cannot be had.
@@ -27,10 +34,13 @@ pub(super) fn locked<T>(s: &Setting, read: impl FnOnce() -> T) -> Result<T, i32>
     }
 }
 
+/// The lines on stdout, or kept for hub-core when the verb runs in its process (hub.rs).
 pub(super) fn print(lines: &[String]) {
     let mut out = std::io::stdout().lock();
     for l in lines {
-        let _ = writeln!(out, "{l}");
+        if !super::hub::out(l) {
+            let _ = writeln!(out, "{l}");
+        }
     }
 }
 

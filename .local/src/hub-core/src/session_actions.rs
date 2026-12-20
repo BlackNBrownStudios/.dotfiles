@@ -579,6 +579,8 @@ fn exec_capped(
         .env(crate::audit::AUDITED_ENV, std::process::id().to_string())
         .env_remove("CLAUDE_CODE_SESSION_ID")
         .env_remove("AGENT_QUEUE_ITEM")
+        // Set by an in-process queue list (`queue::in_process`): no command a hub starts reads a stale PR list.
+        .env_remove("AQ_PR_STALE_OK")
         .spawn()
         .map_err(not_run)?;
     // Written beside the wait, so input larger than the pipe never blocks the read of the
@@ -632,6 +634,9 @@ impl Runner for System {
     }
 
     fn attempt(&self, argv: &[String], ok: &[i32]) -> Result<String, Failure> {
+        if let Some(read) = crate::queue::in_process(argv) {
+            return read.map_err(|e| Failure::new(Fail::Failed, e));
+        }
         let out = self.exec(argv, None)?;
         if out.status.success() || out.status.code().is_some_and(|c| ok.contains(&c)) {
             Ok(String::from_utf8_lossy(&out.stdout).into_owned())

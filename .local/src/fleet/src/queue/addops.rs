@@ -126,8 +126,13 @@ pub(super) fn machine() -> Machine<'static> {
 
 /// A refusal as die said it: on stderr, exit 1.
 pub(super) fn die(why: impl std::fmt::Display) -> i32 {
-    eprintln!("agent-queue: {why}");
+    note(why);
     EX_NO
+}
+
+/// A line `agent-queue: <why>` on stderr, or kept for hub-core when the verb runs in its process (hub.rs).
+pub(super) fn note(why: impl std::fmt::Display) {
+    super::hub::said(format!("agent-queue: {why}"));
 }
 
 /// A result as its exit: 0, or the refusal said by die.

@@ -114,7 +114,7 @@ pub fn stats(args: &[String]) -> i32 {
         Err(e) => return die(e),
     };
     if json_out {
-        println!("{}", v.to_json());
+        print(&[v.to_json()]);
         return 0;
     }
     match lines(&v) {
