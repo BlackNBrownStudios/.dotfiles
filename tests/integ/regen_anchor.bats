@@ -26,7 +26,7 @@ setup() {
   # placing.
   mkdir -p "$HOME/.config/shared-hooks" "$HOME/.agent/anchors" \
            "$HOME/.agent/plans/proj" "$HOME/.agent/outcomes/proj" "$HOME/.agent/lessons"
-  cp "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/"
+  ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/"
 
   MAP="$HOME/project-map.json"
   export PROJECT_MAP_FILE="$MAP"

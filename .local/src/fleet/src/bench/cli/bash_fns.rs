@@ -14,7 +14,7 @@ use crate::bench::chain_local::{self as chain, Local};
 use crate::bench::kpi_logs::{self, CloseStart};
 use crate::bench::records::{self, Harvest};
 use crate::bench::{
-    canary as can, forecast, items, kpi, outcomes, prom, review, sample, scorecard,
+    canary as can, forecast, items, kpi, outcomes, prio, prom, review, sample, scorecard,
 };
 use crate::bench::{vals, waits};
 use crate::json::{self, Value};
@@ -78,6 +78,35 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
     Ok(true)
 }
 
+/// prio-defaults: the board feed on stdin against the chain record in `--ingest`, as `--form` json
+/// (the counts), text (them for a human) or kv (chain_counts' `prio_default=`, `?` when the feed or
+/// the record cannot be read). json and text fail when they cannot be read.
+fn prio_defaults(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--form", "--ingest", "--gap", "--sample", "--tz"])?;
+    let form = c.flag("--form").unwrap_or("json");
+    if !matches!(form, "json" | "text" | "kv") {
+        return Err(Fail::Usage(format!("--form {form}: json, text or kv")));
+    }
+    let num = |f: &str| super::real(c, f).map_err(Fail::Usage);
+    let (gap, sample, tz) = (num("--gap")?, num("--sample")? as usize, need(c, "--tz")?);
+    let ingest = need(c, "--ingest")?;
+    let read = || -> Result<Option<Value>, Fail> {
+        let log = std::fs::read(ingest).map_err(|e| Fail::Read(format!("{ingest}: {e}")))?;
+        let o = prio::origins(&String::from_utf8_lossy(&log), gap).map_err(Fail::Read)?;
+        Ok(stdin_values()?
+            .iter()
+            .find_map(|f| prio::defaults(f, &o, sample, tz)))
+    };
+    match (form, read()) {
+        ("kv", Ok(Some(pd))) => print(&format!("prio_default={}\n", pd.at("total").text())),
+        ("kv", _) => print("prio_default=?\n"),
+        ("text", Ok(Some(pd))) => print(&chain::prio_text(&pd).map_err(Fail::Read)?),
+        (_, Ok(Some(pd))) => print(&(pd.to_json() + "\n")),
+        (_, Ok(None)) => Err(Fail::No),
+        (_, Err(e)) => Err(e),
+    }
+}
+
 /// P146's ops, each the jq, awk or sed of one band-1 function whose reads stay bash.
 fn band1(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
@@ -85,11 +114,9 @@ fn band1(c: &Call) -> Result<bool, Fail> {
             flags_only(c, &[])?;
             print_lines(&chain::items_owned(&stdin_values()?).map_err(Fail::Read)?)?;
         }
-        "prio-defaults-text" => {
-            flags_only(c, &[])?;
-            print(&chain::prio_text(&stdin_value()?).map_err(Fail::Read)?)?;
-        }
+        "prio-defaults" => prio_defaults(c)?,
         "local-figures" => local_figures(c)?,
+        "doctor-fails" => doctor_fails(c)?,
         "kv-overlay" => {
             flags_only(c, &["--keys", "--over", "--base"])?;
             let (over, base) = (
@@ -246,28 +273,45 @@ fn harvest_log(c: &Call) -> Result<(), Fail> {
     append(need(c, "--file")?, &rec)
 }
 
-/// local-figures: chain_local's lines after the doctor's, the dups command's answer on stdin and
-/// its exit code in --dups-rc; a file that cannot be read reads `?`.
+/// local-figures: chain_local's lines, from the doctor's last run in --doctor, the dups command
+/// --dups-cmd run now (words split on blanks; one that fails reads `?`) and the cost and stock
+/// files; a file that cannot be read reads `?`.
 fn local_figures(c: &Call) -> Result<(), Fail> {
     let f = [
         "--now",
+        "--doctor",
         "--cost",
         "--cost-oldest",
         "--stock",
         "--stock-max-s",
-        "--dups-rc",
+        "--dups-cmd",
     ];
     flags_only(c, &f)?;
+    let doctor = lossy(need(c, "--doctor")?);
     let (cost, stock) = (lossy(need(c, "--cost")?), lossy(need(c, "--stock")?));
-    let dups = text_of(None)?;
+    let dups = chain::dups(need(c, "--dups-cmd")?);
     print(&chain::local_figures(&Local {
         t: whole(c, "--now")?,
+        doctor: doctor.as_deref(),
         cost: cost.as_deref(),
         cost_oldest: whole(c, "--cost-oldest")?,
-        dups: (need(c, "--dups-rc")? == "0").then_some(dups.as_str()),
+        dups: dups.as_deref(),
         stock: stock.as_deref(),
         stock_max_s: whole(c, "--stock-max-s")?,
     }))
+}
+
+/// doctor-fails: the --file doctor run's FAIL lines that doctor_fail counts, as written; exit 1
+/// when it cannot be read.
+fn doctor_fails(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--file"])?;
+    let text = lossy(need(c, "--file")?).ok_or(Fail::No)?;
+    print(
+        &chain::doctor_fails(&text)
+            .iter()
+            .map(|l| format!("{l}\n"))
+            .collect::<String>(),
+    )
 }
 
 /// canary-tasks <file>...: each file's tasks, one compact line each; a file with none, or one that

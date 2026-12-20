@@ -176,33 +176,8 @@ orphan_held() {
   bench_store orphan-held --dir "$DIR" --now "$t" --gap "$CHAIN_ORPHAN_GAP_S" --grace "$(reap_grace)" "$@"
 }
 
-# stores_behind -> nothing while every store sync is current, else the probe's first red line (BENCH_SYNC_CMD, store-sync-fresh's
-# own probe), said on stderr too; one verdict per read cache, so chain_links and chain_notes agree. board_orphan_started joins
-# the queue (~/.agent) and the board (~/.notes), each synced across hosts on its own, so while one is behind, a row closed on
-# another host reads as a started row no item owns: store-sync-fresh's red, not an orphan, so the KPI reads ? (ar-6517:
-# razer-laptop's notes sync stopped 2026-12-02 11:08 to 16:54, and rows closed on cachyos, ucp-4174 among them, tripped it
-# twice). Only exit 1 with a stuck, stale or lost line is behind; a probe that cannot say (a timeout, unreadable) keeps the count.
-stores_behind() {
-  local f=${BENCH_READ_CACHE:+$BENCH_READ_CACHE/stores-behind} out rc=0
-  [ -n "$f" ] && [ -e "$f" ] && { cat "$f"; return; }
-  out=$($BENCH_SYNC_CMD 2>&1) || rc=$?
-  if [ "$rc" -eq 1 ] && out=$(grep -m1 -E 'store sync (stuck|stale|lost)' <<<"$out"); then
-    say "board_orphan_started: not counted while a store sync is behind (store-sync-fresh): $out"
-  else
-    [ "$rc" -eq 0 ] || say "board_orphan_started: counted, the store sync probe could not say ($BENCH_SYNC_CMD exit $rc)"; out=
-  fi
-  [ -z "$f" ] || printf '%s' "$out" >"$f"
-  printf '%s' "$out"
-}
-
-# orphans_unless_behind: chain_links' lines through, but board_orphan_started as ? when it counts rows while a store sync is
-# behind (stores_behind); the probe runs only then, so a count of 0 costs no ssh to the workers
-orphans_unless_behind() {
-  local links behind; links=$(cat)
-  grep -qE '^board_orphan_started=[1-9]' <<<"$links" && behind=$(stores_behind) && [ -n "$behind" ] \
-    && links=$(sed 's/^board_orphan_started=.*/board_orphan_started=?/' <<<"$links")
-  printf '%s\n' "$links"
-}
+# stores_behind -> nothing while every store sync is current, else the probe's first red line, one verdict per read cache (orphans.rs stores_behind)
+stores_behind() { bench_store stores-behind --sync-probe "$BENCH_SYNC_CMD" ${BENCH_READ_CACHE:+--read-cache "$BENCH_READ_CACHE"}; }
 
 # orphan_started_json <items json array> <board feed json> -> the rows board_orphan_started counts before its grace, as a JSON array of "<project>:<id>": the started agent rows no active item or gated row owns. The rule is row_owned (its one home, plan-phases.sh), so jq asks it; the binary gets the answer (chain-links --orphans).
 orphan_started_json() {
@@ -289,8 +264,8 @@ chain_links() {
   # that stops being one drops out. The KPI joins the queue and the board, each written and synced on its own, so one read can
   # catch a row between two writes (a close after its item's move to done, a start before its add, a gated owner missing from
   # one read of a board a sync is rewriting); each such window got its own grace (ar-6517, 8 fixes) and the next one tripped
-  # the watch again, while an orphan the reap would act on stays one.
-  [ -n "$links" ] && orphan_held "$t" --wait "$CHAIN_LOCK_WAIT_S" <<<"$links" | orphans_unless_behind
+  # the watch again, while an orphan the reap would act on stays one. While a store sync is behind, a count reads ? (stores_behind).
+  [ -n "$links" ] && orphan_held "$t" --wait "$CHAIN_LOCK_WAIT_S" --sync-probe "$BENCH_SYNC_CMD" ${BENCH_READ_CACHE:+--read-cache "$BENCH_READ_CACHE"} <<<"$links"
 }
 
 # chain_release <now> -> release_overdue and version_tag_drift
@@ -309,39 +284,23 @@ chain_board() {
 }
 
 # chain_prio -> prio_default, ? when the board cannot be read
-chain_prio() {
-  local pd
-  if pd=$(prio_defaults) && [ -n "$pd" ]; then jq -r '"prio_default=\(.total)"' <<<"$pd"; else echo "prio_default=?"; fi
-}
+chain_prio() { prio_defaults kv; }
 
-# doctor_fails -> the FAIL lines of the last notes doctor run that doctor_fail counts, as written; exit 1 when it cannot be read.
-# A stage-gate FAIL (project-map-doctor 6c, ending `; see: project-stage-check <name>`) is a project short of its declared
-# stage, and the gap rows the nightly project-index files own it; counted, it would hide a new doctor break (ar-6518).
-doctor_fails() {
-  [ -r "$BENCH_DOCTOR_LAST" ] || return 1
-  grep '^FAIL' "$BENCH_DOCTOR_LAST" | grep -vE '; see: project-stage-check [^ ]+$'
-  return 0
-}
+# doctor_fails -> the FAIL lines of the last notes doctor run that doctor_fail counts, less the stage gate's
+# (src/fleet/src/bench/chain_local.rs); exit 1 when it cannot be read.
+doctor_fails() { bench_store doctor-fails --file "$BENCH_DOCTOR_LAST"; }
 
-# chain_local <now> -> doctor_fail, estimated_token_share, copy_stock_over and fn_over_cap, read from local files, and dup_pairs, counted now
+# chain_local <now> -> doctor_fail, estimated_token_share, copy_stock_over and fn_over_cap, read from local files, and dup_pairs, counted now.
+# A fleet-cost share older than four tries is an estimator that stopped; a stock scan older than BENCH_STOCK_MAX_AGE_H reads ?.
 chain_local() {
-  local t=$1 dups rc df
-  if df=$(doctor_fails); then echo "doctor_fail=$(grep -c . <<<"$df")"; else echo "doctor_fail=?"; fi
-  dups=$($BENCH_DUPS_CMD 2>/dev/null); rc=$?
-  # a fleet-cost share older than four tries is an estimator that stopped, not today's share; the last night's scan
-  # (whichever host held the lease) older than BENCH_STOCK_MAX_AGE_H, or one from before shape-grow printed its count, reads ?
-  bench_store local-figures --now "$t" --cost "$BENCH_FLEET_COST_FILE" --cost-oldest "$((t - BENCH_FLEET_COST_EVERY_MIN * 240))" \
-    --stock "$BENCH_STOCK_LAST" --stock-max-s "$((BENCH_STOCK_MAX_AGE_H * 3600))" --dups-rc "$rc" <<<"$dups"
+  bench_store local-figures --now "$1" --doctor "$BENCH_DOCTOR_LAST" --cost "$BENCH_FLEET_COST_FILE" --cost-oldest "$(($1 - BENCH_FLEET_COST_EVERY_MIN * 240))" --stock "$BENCH_STOCK_LAST" --stock-max-s "$((BENCH_STOCK_MAX_AGE_H * 3600))" --dups-cmd "$BENCH_DUPS_CMD"
 }
 
 # chain_routes -> routes_unresolved
-chain_routes() { echo "routes_unresolved=$(triage_coverage | grep -c .)"; }
+chain_routes() { triage_coverage --count; }
 
 # chain_queue <now> -> wants_unstamped
-chain_queue() {
-  local t=$1 wants
-  if wants=$(wants_stats "$t"); then bench_store chain-queue <<<"$wants"; else echo "wants_unstamped=?"; fi
-}
+chain_queue() { wants_stats "$1" | bench_store chain-queue; }
 
 # chain_pipeline <now> -> chain_drift, chain_inbox_drift, each step's step_age_p90 and queue_net_24h (pipeline_json).
 # Each step's measure (pipeline_json), its age p90, 0 for an empty step: ? when its WIP could not be read, and
@@ -645,10 +604,7 @@ cmd_chain() {
 # prio-defaults [--json] -- the open rows that rank by default (no priority tag or no #why/<reason>) that the
 # last priority pass missed, by the filer that wrote them, most first, with sample ids: the rows behind the prio_default KPI.
 cmd_prio_defaults() {
-  local pd
-  case "${1:-}" in ""|--json) ;; *) say "usage: fleet-bench prio-defaults [--json]"; return 2 ;; esac
-  [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads cmd_prio_defaults "$@"; return; }
-  pd=$(prio_defaults) && [ -n "$pd" ] || { say "prio-defaults: the board feed or the lease holder's chain record cannot be read"; return 1; }
-  if [ "${1:-}" = --json ]; then printf '%s\n' "$pd"
-  else bench_store prio-defaults-text <<<"$pd"; fi
+  local form
+  case "${1:-}" in "") form=text ;; --json) form=json ;; *) say "usage: fleet-bench prio-defaults [--json]"; return 2 ;; esac
+  prio_defaults "$form" || { say "prio-defaults: the board feed or the lease holder's chain record cannot be read"; return 1; }
 }

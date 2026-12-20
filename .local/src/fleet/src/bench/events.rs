@@ -207,9 +207,9 @@ fn from_tag(text: &Value) -> Option<String> {
     })
 }
 
-/// `row_source`, the one rule inflow (and, until they port, landed and prio-defaults) count a
-/// board row's source by. `first` is its first added or filed event, `None` when the record never
-/// saw the row: the ingest origin; else the `#from/` its triage carried in (from the event's text,
+/// `row_source`, the one rule inflow, landed and prio-defaults count a board row's source by.
+/// `first` is its first added or filed event, `None` when the record never saw the row: the
+/// ingest origin; else the `#from/` its triage carried in (from the event's text,
 /// else `text`, the row's own); else self-check, the why a hand session row carried before ar-7422
 /// removed that path; else the human, a session (an 8-hex session id) or the writer. A row the
 /// record never saw is pre-log when its id is below `logged`, the first id the record minted for

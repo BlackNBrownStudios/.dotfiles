@@ -1,12 +1,13 @@
 //! chain.sh's depth-1 bodies that were jq, awk and sed over reads the bash already made (plan
 //! P146): which review items a live validator holds (items_owned), prio-defaults' text, the
 //! watermarked count lines over the full count's (chain_snapshot), and the local figures from the
-//! fleet-cost state, the dups answer and the last stock scan (chain_local). The bash keeps the
-//! reads: the queue, the board, the dups command and the doctor.
+//! doctor's last run, the fleet-cost state, the dups command and the last stock scan
+//! (chain_local, P194). The bash keeps the queue and board reads.
 
 use super::reds::key as idx;
 use super::vals::each;
 use crate::json::{self, Value};
+use std::process::{Command, Stdio};
 
 /// items_owned: each item, a review item marked `validate_live: true` when its validator is a live
 /// item or a live `validate`-tagged item runs after it.
@@ -94,11 +95,12 @@ pub fn kv_overlay(keys: &str, over: &str, base: &str) -> String {
     out
 }
 
-/// What chain_local reads besides the doctor: the fleet-cost state file's text (none when it
+/// What chain_local reads: the last notes doctor run's text (none when it cannot be read), the fleet-cost state file's text (none when it
 /// cannot be read), the epoch older than which its share is stale, the dups command's answer
 /// (none when it failed), and the last stock scan's text with its age bound.
 pub struct Local<'a> {
     pub t: i64,
+    pub doctor: Option<&'a str>,
     pub cost: Option<&'a str>,
     pub cost_oldest: i64,
     pub dups: Option<&'a str>,
@@ -211,10 +213,48 @@ fn stock_lines(t: i64, text: Option<&str>, max_s: i64) -> String {
     format!("copy_stock_over={over}\nfn_over_cap={caps}\n")
 }
 
-/// chain_local's lines after the doctor's.
+/// The dups command's answer (BENCH_DUPS_CMD, words split on blanks), none when it fails or
+/// cannot start.
+pub fn dups(cmd: &str) -> Option<String> {
+    let mut words = cmd.split_whitespace();
+    let prog = words.next()?;
+    let out = crate::output(
+        Command::new(prog)
+            .args(words)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The FAIL lines of the last notes doctor run that doctor_fail counts, as written. A stage-gate
+/// FAIL (project-map-doctor 6c, ending `; see: project-stage-check <name>`) is a project short of
+/// its declared stage, and the gap rows the nightly project-index files own it; counted, it would
+/// hide a new doctor break (ar-6518).
+pub fn doctor_fails(doctor: &str) -> Vec<&str> {
+    const GATE: &str = "; see: project-stage-check ";
+    let gate = |l: &str| {
+        l.rfind(GATE)
+            .map(|i| &l[i + GATE.len()..])
+            .is_some_and(|name| !name.is_empty() && !name.contains(' '))
+    };
+    doctor
+        .lines()
+        .filter(|l| l.starts_with("FAIL") && !gate(l))
+        .collect()
+}
+
+/// chain_local's lines: doctor_fail from the doctor's last text (`?` when it cannot be read),
+/// then the rest.
 pub fn local_figures(l: &Local) -> String {
+    let fails = l
+        .doctor
+        .map_or("?".into(), |d| doctor_fails(d).len().to_string());
     format!(
-        "estimated_token_share={}\ndup_pairs={}\n{}",
+        "doctor_fail={fails}\nestimated_token_share={}\ndup_pairs={}\n{}",
         token_share(l.cost, l.cost_oldest),
         dup_pairs(l.dups),
         stock_lines(l.t, l.stock, l.stock_max_s)
@@ -352,14 +392,43 @@ mod tests {
     }
 
     fn local<'a>(cost: Option<&'a str>, dups: Option<&'a str>, stock: Option<&'a str>) -> String {
-        local_figures(&Local {
+        let all = local_figures(&Local {
             t: 10_000,
+            doctor: None,
             cost,
             cost_oldest: 5_000,
             dups,
             stock,
             stock_max_s: 3_600,
-        })
+        });
+        all.strip_prefix("doctor_fail=?\n").unwrap().to_string()
+    }
+
+    #[test]
+    fn doctor_fail_counts_fail_lines_but_a_stage_gate() {
+        let doc = "OK a\nFAIL b\nFAIL c; see: project-stage-check web\nFAIL d; see: project-stage-check \n\
+                   FAIL e; see: project-stage-check two words\n  FAIL f\nFAILED g\n";
+        assert_eq!(
+            doctor_fails(doc),
+            [
+                "FAIL b",
+                "FAIL d; see: project-stage-check ",
+                "FAIL e; see: project-stage-check two words",
+                "FAILED g"
+            ]
+        );
+        let l = |doctor| Local {
+            t: 0,
+            doctor,
+            cost: None,
+            cost_oldest: 0,
+            dups: None,
+            stock: None,
+            stock_max_s: 0,
+        };
+        assert!(local_figures(&l(Some(doc))).starts_with("doctor_fail=4\nestimated_token_share="));
+        assert!(local_figures(&l(Some(""))).starts_with("doctor_fail=0\n"));
+        assert!(local_figures(&l(None)).starts_with("doctor_fail=?\n"));
     }
 
     #[test]

@@ -27,7 +27,7 @@ mod score;
 mod screen;
 mod shared;
 pub mod stats;
-mod sys;
+pub(crate) mod sys;
 mod takeover;
 
 use std::path::PathBuf;

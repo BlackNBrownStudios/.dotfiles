@@ -13,7 +13,11 @@
 //!   `--count` how many, from `DIR/chain.orphans.tsv`; with `--wait` the file is rewritten to hold just
 //!   these rows, under its lock, waiting that long for it. Exits 1 when it cannot be. With no
 //!   `--rows`, chain-links' lines on stdin go through with the `board_orphan_started=`
-//!   array turned into that count, `?` when the sightings cannot be kept (chain_links).
+//!   array turned into that count, `?` when the sightings cannot be kept (chain_links). With
+//!   `--sync-probe CMD [--read-cache DIR]` a count of 1 or more is `?` while a store sync is behind.
+//! - `stores-behind --sync-probe CMD [--read-cache DIR]`: nothing while every store sync is current,
+//!   else the probe's first red line (orphans.rs `stores_behind`; CMD is BENCH_SYNC_CMD, DIR the
+//!   pass's read cache).
 //! - `chain-notes --days N --lead-days N --ingest-path FILE [--orphans FILE] [--behind TEXT]
 //!   [--oldest FILE] [--links FILE] [--plans-old FILE] [--loose FILE] [--prio FILE] [--release FILE]
 //!   [--held TEXT] [--lead FILE] [--stats FILE]`: the lines under the chain table; a source with no
@@ -51,6 +55,10 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
         }
         "row-last" => row_last_cmd(c)?,
         "orphan-held" => orphan_cmd(c)?,
+        "stores-behind" => {
+            flags_only(c, &["--sync-probe", "--read-cache"])?;
+            print(&behind(c)?)?;
+        }
         "chain-notes" => notes_cmd(c)?,
         "epic-idle" => epic_idle_cmd(c)?,
         "ready-unstarted" => ready_cmd(c)?,
@@ -170,7 +178,15 @@ fn orphan_cmd(c: &Call) -> Result<(), Fail> {
     flags_only(
         c,
         &[
-            "--dir", "--now", "--gap", "--grace", "--rows", "--wait", "--count",
+            "--dir",
+            "--now",
+            "--gap",
+            "--grace",
+            "--rows",
+            "--wait",
+            "--count",
+            "--sync-probe",
+            "--read-cache",
         ],
     )?;
     let s = orphans::Sight {
@@ -189,7 +205,13 @@ fn orphan_cmd(c: &Call) -> Result<(), Fail> {
             Ok(orphans::held(&s, &orphan_rows(rows)?, wait)?.len())
         };
         let out = orphan_lines(&text_of(None)?, held);
-        return print(&out);
+        if c.flag("--sync-probe").is_none() || !counted(&out) {
+            return print(&out);
+        }
+        return print(&match behind(c)?.as_str() {
+            "" => out,
+            _ => unless_behind(&out),
+        });
     }
     let held = orphans::held(&s, &orphan_rows(need(c, "--rows")?)?, wait).map_err(Fail::Read)?;
     if c.flag("--count").is_some() {
@@ -210,6 +232,38 @@ fn orphan_lines(text: &str, held: impl Fn(&str) -> Result<usize, String>) -> Str
                 Err(_) => format!("{ORPHAN_KEY}?\n"),
             },
             _ => format!("{l}\n"),
+        })
+        .collect()
+}
+
+/// orphans::stores_behind over the call's `--sync-probe` and `--read-cache`.
+fn behind(c: &Call) -> Result<String, Fail> {
+    let cache = c
+        .flag("--read-cache")
+        .filter(|d| !d.is_empty())
+        .map(Path::new);
+    Ok(orphans::stores_behind(need(c, "--sync-probe")?, cache))
+}
+
+/// Whether the lines count one orphaned row or more: only then is the store sync asked.
+fn counted(lines: &str) -> bool {
+    lines.lines().any(|l| {
+        l.strip_prefix(ORPHAN_KEY)
+            .and_then(|n| n.chars().next())
+            .is_some_and(|d| matches!(d, '1'..='9'))
+    })
+}
+
+/// The lines with the `board_orphan_started=` count unreadable, while a store sync is behind.
+fn unless_behind(lines: &str) -> String {
+    lines
+        .lines()
+        .map(|l| {
+            if l.starts_with(ORPHAN_KEY) {
+                format!("{ORPHAN_KEY}?\n")
+            } else {
+                format!("{l}\n")
+            }
         })
         .collect()
 }
@@ -340,5 +394,23 @@ mod tests {
             "board_orphan_started=?\n"
         );
         assert!(orphan_rows("{}").is_err());
+    }
+
+    #[test]
+    fn a_count_of_one_or_more_asks_the_sync_and_reads_unreadable_while_behind() {
+        let lines = "ledger_coverage=1\nboard_orphan_started=12\nmerged_open_rows=0\n";
+        assert!(counted(lines));
+        for none in [
+            "board_orphan_started=0\n",
+            "board_orphan_started=?\n",
+            "x_board_orphan_started=3\n",
+            "",
+        ] {
+            assert!(!counted(none), "{none}");
+        }
+        assert_eq!(
+            unless_behind(lines),
+            "ledger_coverage=1\nboard_orphan_started=?\nmerged_open_rows=0\n"
+        );
     }
 }

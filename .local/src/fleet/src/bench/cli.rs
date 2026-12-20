@@ -11,8 +11,8 @@
 //! - The red routes (routes.rs), each taking the settings routes.sh passes (`--routes --watches
 //!   --state --skills --system-skills --alert-watch --notes --key-ere --reserved-ere`):
 //!   `watch-row W`, `watch-fault W`, `watch-title W SINCE`,
-//!   `triage-route` (rows on stdin), `triage-lookup KEY...`, `triage-coverage --agents DIR`; and
-//!   with none of them, `watch-key TITLE` and `triage-owned-closed --pairs LINES` (the feed on stdin).
+//!   `triage-route` (rows on stdin), `triage-lookup KEY...`, `triage-coverage --agents DIR
+//!   --skill-cmd CMD [--count]`; and with none of them, `watch-key TITLE`.
 //! - `finding-limits --kpi FILE`: findings::DEFAULTS with each kpi-thresholds `finding_<name>=<number>` of FILE over them.
 //! - `finding-facts --now EPOCH --every S --prom FILE --merges FILE --progress FILE`: the facts the
 //!   rules read, from the three snapshots, merge_rows' text and the progress samples.
@@ -233,7 +233,7 @@ fn newest_outcomes(c: &Call) -> Result<Vec<json::Value>, Fail> {
         .collect()
 }
 
-/// The settings every routes op but watch-key and triage-owned-closed reads.
+/// The settings every routes op but watch-key reads.
 const ROUTE_FLAGS: [&str; 9] = [
     "--routes",
     "--watches",
@@ -382,13 +382,15 @@ fn routes_op(c: &Call) -> Result<(), Fail> {
             print(&ctx.triage_lookup(keys))?;
         }
         "triage-coverage" => {
-            let (mut ctx, _) = routes_ctx(c, Some(0), &["--agents"])?;
-            print(&ctx.triage_coverage(need(c, "--agents")?))?;
-        }
-        "triage-owned-closed" => {
-            flags_only(c, &["--pairs"])?;
-            let pairs = need(c, "--pairs")?;
-            print(&routes::owned_closed(pairs, &text_of(None)?))?;
+            let (mut ctx, _) = routes_ctx(c, Some(0), &["--agents", "--skill-cmd", "--count"])?;
+            let lines = ctx.coverage(need(c, "--agents")?, need(c, "--skill-cmd")?);
+            match c.flag("--count") {
+                Some(_) => print(&format!(
+                    "routes_unresolved={}\n",
+                    lines.lines().filter(|l| !l.is_empty()).count()
+                ))?,
+                None => print(&lines)?,
+            }
         }
         op => return Err(Fail::Usage(format!("no op {op}"))),
     }
@@ -1016,9 +1018,12 @@ const SWITCHES: [&str; 15] = [
 ];
 
 pub fn run(args: &[String]) -> i32 {
-    match Call::parse(args, &[&SWITCHES[..], &sources_cmd::NO_READS].concat())
-        .map_err(Fail::Usage)
-        .and_then(|c| models_cmd::op(&c).unwrap_or_else(|| dispatch(&c)))
+    match Call::parse(
+        args,
+        &[&SWITCHES[..], &sources_cmd::SOURCE_SWITCHES].concat(),
+    )
+    .map_err(Fail::Usage)
+    .and_then(|c| models_cmd::op(&c).unwrap_or_else(|| dispatch(&c)))
     {
         Ok(code) => code,
         Err(Fail::Usage(e)) => {
@@ -1050,11 +1055,6 @@ mod tests {
             run_args(&["watch-row", "w"]),
             EX_USAGE,
             "needs the settings"
-        );
-        assert_eq!(
-            run_args(&["triage-owned-closed"]),
-            EX_USAGE,
-            "needs --pairs"
         );
         let mut all: Vec<&str> = vec!["watch-row"];
         for f in ROUTE_FLAGS {
