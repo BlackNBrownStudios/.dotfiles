@@ -50,6 +50,8 @@ SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
 # records (the dir itself, `default` for none).
 accounts() { agent-queue store accounts; }
 name_of() { agent-queue store account-name "$1"; }
+# dispatch_store <op> ... -- a function that moved to Rust (fleet src/dispatch, `fleet-dispatch store`): one call a pass, rows on stdin.
+dispatch_store() { "$SPLIT_BIN/fleet-dispatch" store "$@"; }
 
 # logline <text> -- an operational line to the journal (`journalctl --user -t fleet-dispatch`). A decision with a
 # reader is a chain event (dispatch_event, skip_event), never a logline.

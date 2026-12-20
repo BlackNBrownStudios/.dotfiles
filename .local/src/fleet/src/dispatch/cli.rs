@@ -1,12 +1,14 @@
 //! `fleet-dispatch store <op> ...`: the door the bash entry and its libs call for a function that
 //! moved to Rust. Not a user verb. Exit 64 (EX_USAGE) is a call the op table does not know, which
 //! is also what a build older than the bash that calls an op answers, so the caller stops loud.
-//! The table is empty: the ports of P124 and after add one arm each, with its doc line here.
+//! The ops: the band-0 functions of P127 (bash_fns), each doc line at its arm.
+
+mod bash_fns;
 
 use crate::call::{front, Call};
 
 fn dispatch(c: &Call) -> Result<i32, String> {
-    Err(format!("no op {}", c.op))
+    bash_fns::op(c).unwrap_or_else(|| Err(format!("no op {}", c.op)))
 }
 
 pub fn run(args: &[String]) -> i32 {
