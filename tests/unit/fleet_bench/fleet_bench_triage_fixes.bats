@@ -1290,12 +1290,13 @@ final_item() {
 }
 
 # 2026-12-20 (ar-10761): the spent line named one key of its cause, so fleet-dispatch suggest told the cause's other rows "triage queues it".
-@test "triage: spent_members lists every key of a spent cause in a 4th column; a key of no cause is its own" {
-  source "$BATS_TEST_DIRNAME/../../../.local/src/fleet-triage/lib/triage.sh"
+@test "triage: the spent file lists every key of a spent cause in a 4th column; a key of no cause is its own" {
+  log_triage_setup
+  source "$SUBJECT_TRIAGE"
   local routed spent
   routed=$'k1\t_\t_\tagent\tc1\t-\nk2\t_\t_\tagent\tc1\t-\nk1\t_\t_\tagent\tc1\t-\nk3\t_\t_\tagent\t-\t-'
   spent=$'c1\tk1\tA1\nk3\tk3\t'
-  run spent_members "$spent" "$routed"
-  assert_success
+  run triage_spent_write "$spent" "$routed"   # run: its first read of a missing spent file returns 2 under bats' set -e
+  run cat "$TRIAGE_SPENT_FILE"
   assert_output $'c1\tk1\tA1\tk1\037k2\nk3\tk3\t\tk3'
 }
