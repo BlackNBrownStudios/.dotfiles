@@ -274,13 +274,15 @@ fn rows_of(f: &Path) -> Result<Vec<Value>, String> {
 /// sample.sh's new_forecast_scores: a score line for each frozen forecast that resolved and has none
 /// yet. One frozen with no scheduled session has no end to measure, so it is never scored.
 pub fn new_forecast_scores(dir: &Path, now: i64, horizon: f64) -> Result<String, String> {
-    let frozen = rows_of(&dir.join("forecasts.jsonl"))?;
+    // a log that does not parse scores nothing (the jq this replaced failed closed on both), never every forecast again
+    let Ok(frozen) = rows_of(&dir.join("forecasts.jsonl")) else {
+        return Ok(String::new());
+    };
     let key = |r: &Value| format!("{} {}", r.at("label").text(), r.at("made_epoch").text());
-    let done: Vec<String> = rows_of(&dir.join("forecast-scores.jsonl"))
-        .unwrap_or_default()
-        .iter()
-        .map(key)
-        .collect();
+    let Ok(scored) = rows_of(&dir.join("forecast-scores.jsonl")) else {
+        return Ok(String::new());
+    };
+    let done: Vec<String> = scored.iter().map(key).collect();
     let todo: Vec<&Value> = frozen
         .iter()
         .filter(|r| !r.at("schedule").items().is_empty() && !done.contains(&key(r)))
@@ -339,6 +341,19 @@ mod tests {
             "{\"label\":\"a\",\"made_epoch\":1,\"schedule\":[]}\n",
         )
         .unwrap();
+        assert_eq!(new_forecast_scores(&d, 100, 48.0), Ok(String::new()));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_scores_log_that_does_not_parse_scores_nothing() {
+        let d = bench("corrupt");
+        fs::write(
+            d.join("forecasts.jsonl"),
+            "{\"label\":\"a\",\"made_epoch\":1,\"schedule\":[{\"session_id\":\"s\"}]}\n",
+        )
+        .unwrap();
+        fs::write(d.join("forecast-scores.jsonl"), "{\"label\":\n").unwrap();
         assert_eq!(new_forecast_scores(&d, 100, 48.0), Ok(String::new()));
         let _ = fs::remove_dir_all(&d);
     }

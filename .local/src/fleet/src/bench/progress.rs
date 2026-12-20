@@ -36,7 +36,14 @@ impl Log {
             .flatten()
             .flatten()
             .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|x| x == "jsonl") && p.is_file())
+            // the glob `*.jsonl` skips a dotfile; names are ASCII (an epoch), so path order is C order
+            .filter(|p| {
+                p.extension().is_some_and(|x| x == "jsonl")
+                    && !p
+                        .file_name()
+                        .is_some_and(|n| n.as_encoded_bytes().starts_with(b"."))
+                    && p.is_file()
+            })
             .collect();
         v.sort();
         v
