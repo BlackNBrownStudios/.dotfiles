@@ -319,10 +319,7 @@ main() {
     kpi) shift; kept kpi "$@" ;;
     chain) shift; cmd_chain "$@" ;;
     prio-defaults) shift; cmd_prio_defaults "$@" ;;
-    inflow) shift; cmd_inflow "$@" ;;
     board) shift; cmd_board "$@" ;;
-    churn) shift; cmd_churn "$@" ;;
-    startup) shift; cmd_startup "$@" ;;
     pipeline) shift; cmd_pipeline "$@" ;;
     bottleneck) shift; cmd_bottleneck "$@" ;;
     prs) shift; cmd_prs "$@" ;;
@@ -340,13 +337,9 @@ main() {
     forecast) shift; cmd_forecast "$@" ;;
     epics) shift; cmd_epics "$@" ;;
     vs) shift; cmd_vs "$@" ;;
-    queue) shift; cmd_queue "$@" ;;
-    requests) shift; cmd_requests "$@" ;;
     models) shift; cmd_models "$@" ;;
     skills) shift; cmd_skills "$@" ;;
     landed) shift; cmd_landed "$@" ;;
-    sources) shift; cmd_sources "$@" ;;
-    sizes) shift; cmd_sizes "$@" ;;
     -h | --help) usage ;;
     *) usage >&2; return 2 ;;
   esac
