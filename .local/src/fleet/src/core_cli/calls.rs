@@ -22,7 +22,7 @@ pub fn run(args: &[String]) -> i32 {
             };
             let (text, rc) = calls::record(harness, id, ms, rc, &stdin());
             if !text.is_empty() {
-                println!("{text}");
+                super::print_lines([text]);
             }
             rc
         }

@@ -21,7 +21,7 @@ fn refused(line: &str) -> i32 {
 
 /// `line` printed; exit 0.
 fn say(line: impl std::fmt::Display) -> i32 {
-    println!("{line}");
+    super::print_lines([line.to_string()]);
     0
 }
 

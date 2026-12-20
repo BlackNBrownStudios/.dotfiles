@@ -144,8 +144,9 @@ const KEYS: [&str; 3] = ["BUDGET_CALL_USD", "BUDGET_DAY_USD", "MAX_CALLS_HOUR"];
 
 /// The name's BUDGET_CALL_USD, BUDGET_DAY_USD and MAX_CALLS_HOUR, empty for a key it leaves out:
 /// its conf's line (`$AGENTCTL_CONF_DIR/<name>.conf`) under a live override of
-/// `runner.<name>.<KEY>`. A malformed override row, or a registry that cannot be read, closes the
-/// budget (0) rather than reverting to the conf's looser value.
+/// `runner.<name>.<KEY>`. A malformed override row closes the budget (0) rather than reverting to
+/// the conf's looser value; a registry that cannot be read is an empty one, as `agent-core settings
+/// override` reads it.
 pub fn conf(name: &str) -> [String; 3] {
     let home = agent_core::session::home();
     let dir = Some(var("AGENTCTL_CONF_DIR"))
@@ -154,13 +155,14 @@ pub fn conf(name: &str) -> [String; 3] {
         .unwrap_or_else(|| home.join(".config/agentctl/agents"));
     let text = std::fs::read_to_string(dir.join(format!("{name}.conf"))).unwrap_or_default();
     let kv = agent_core::conf::kv(&text, &KEYS, &home.to_string_lossy());
-    let settings = crate::front::settings();
+    let repo = crate::front::local()
+        .map(|l| agent_core::settings::checkout(&l))
+        .unwrap_or_default();
+    let paths = agent_core::settings::Paths::from_env(&repo);
+    let settings = agent_core::settings::Settings::load(paths.clone())
+        .unwrap_or_else(|_| agent_core::settings::Settings::empty(paths));
     KEYS.map(|k| {
-        let over = settings
-            .as_ref()
-            .map_err(Clone::clone)
-            .and_then(|s| s.override_of(&format!("runner.{name}.{k}")));
-        match over {
+        match settings.override_of(&format!("runner.{name}.{k}")) {
             Err(_) => "0".into(),
             Ok(Some(v)) if !v.is_empty() => v,
             Ok(_) => kv.get(k).cloned().unwrap_or_default(),
