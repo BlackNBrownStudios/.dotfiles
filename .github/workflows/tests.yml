@@ -1189,13 +1189,15 @@ jobs:
           overwrite: true
           retention-days: 30
           if-no-files-found: error
-      # The function trace map (tests/fn-trace.sh) from every shard's trace, only from a sweep run whose fast
-      # tier passed: a failed test's trace stops where it failed, so it would understate what the test reaches.
+      # The function trace map (tests/fn-trace.sh) from every shard trace a sweep run uploaded, red or green:
+      # a failed or unfinished test's trace stops early, so the map leaves out each file the run's JUnit does
+      # not show passed, and the pick judges it by the read. Why: built only from a green sweep, one red file
+      # among 12,000 tests or a lost container withheld the map from every PR (ar-10250).
       # A PR's weights job reads the newest main one (tests/weights-run.sh fn-trace), and its pick of a
       # fleet-dispatch or agent-queue change then runs only the tests whose run called a changed function.
       - uses: actions/download-artifact@v4
         id: traces
-        if: ${{ env.FULL == 'true' && needs.image.outputs.sweep == 'true' && steps.checkout.outcome == 'success' }}
+        if: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.fast.result != 'skipped' && needs.image.outputs.sweep == 'true' && steps.checkout.outcome == 'success' && steps.junit.outcome == 'success' }}
         timeout-minutes: 1
         continue-on-error: true
         with:
@@ -1208,8 +1210,8 @@ jobs:
         timeout-minutes: 1
         continue-on-error: true
         run: |
-          tests/fn-trace.sh fn-trace >"$RUNNER_TEMP/fn-trace.tsv"
-          echo "Function trace map: $(grep -c '^T' "$RUNNER_TEMP/fn-trace.tsv") test files, $(grep -c '^C' "$RUNNER_TEMP/fn-trace.tsv") test-to-function lines" | tee -a "$GITHUB_STEP_SUMMARY"
+          tests/fn-trace.sh --junit junit fn-trace >"$RUNNER_TEMP/fn-trace.tsv"
+          echo "Function trace map: $(grep -c '^T' "$RUNNER_TEMP/fn-trace.tsv") test files, $(awk -F'\t' '$1 == "T" && $3 == "-"' "$RUNNER_TEMP/fn-trace.tsv" | wc -l) of them left to the read (not traced, red or unfinished), $(grep -c '^C' "$RUNNER_TEMP/fn-trace.tsv") test-to-function lines" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: ${{ steps.trace-map.outcome == 'success' }}
         timeout-minutes: 1

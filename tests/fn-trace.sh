@@ -1,15 +1,21 @@
 #!/usr/bin/env bash
 # fn-trace.sh - the function-to-test map tests/pick.sh reads (PICK_FN_MAP), from a traced full run.
 #
-#   fn-trace.sh <trace dir>... >map.tsv
+#   fn-trace.sh --junit <junit dir> <trace dir>... >map.tsv
 #
 # A trace dir is what tests/helpers/fn-trace/hook.bash wrote in one fast shard of a run with
 # FN_TRACE=1 (tests.yml's fn-trace-<tier>-<index> artifacts): a file a test file run, named by its path
 # under tests/ with `/` as `%` and `.trace` added, one `<path>\t<function>` line a repo function that file's run called.
+# The junit dir holds the same run's bats JUnit report.xml files (tests.yml's junit-<tier>-<index>); a
+# test file's trace counts only when a suite there names it with no failure and no cut (tests/shard.sh
+# --unfinished): a failed or unfinished file's trace stops early and would understate what it reaches,
+# so it gets `-` and no C line, and pick.sh judges it by the read. Why: the map was built only from a
+# sweep whose every test passed, so one red file withheld it from every PR (ar-10250).
 # The map is for HEAD of the checkout this script sits in, which must be the commit the run tested:
 #   # fn-trace <sha>
 #   T\t<test>\t<blobs>            each .bats file of the fast tiers (pick-trace.sh _test_pick_trace_tests);
-#                                 `-` when no trace has it (it did not run) or the hook cannot see
+#                                 `-` when no trace has it (it did not run), JUnit does not say it
+#                                 passed (it failed or did not finish), or the hook cannot see
 #                                 into its run (env -i, a copy of a scope file; see below)
 #   F\t<file>\t<function>\t<sums>  each function of the trace scope (_TEST_PICK_TRACE_RE), and `(top)`
 #                                 for each file's top-level code, one sum a statement (_test_pick_trace_sums)
@@ -24,7 +30,11 @@ ROOT=$(cd "$HERE/.." && pwd -P)
 # shellcheck source=pick-trace.sh
 . "$HERE/pick-trace.sh"
 
-[ $# -ge 1 ] || { echo "usage: fn-trace.sh <trace dir>..." >&2; exit 2; }
+usage() { echo "usage: fn-trace.sh --junit <junit dir> <trace dir>..." >&2; exit 2; }
+[ $# -ge 3 ] && [ "$1" = --junit ] || usage
+junit=$2
+shift 2
+[ -d "$junit" ] || { echo "fn-trace: no JUnit dir $junit" >&2; exit 2; }
 for d in "$@"; do [ -d "$d" ] || { echo "fn-trace: no trace dir $d" >&2; exit 2; }; done
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/fn-trace.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
@@ -41,6 +51,21 @@ cut -f2 "$tmp/raw" | sort -u >"$tmp/paths"
 [ "$(wc -l <"$tmp/paths")" = "$(wc -l <"$tmp/real")" ] || { echo "fn-trace: realpath dropped a path" >&2; exit 1; }
 paste "$tmp/paths" "$tmp/real" >"$tmp/resolve"
 
+# The test files the run finished green, named as the traces name them. A suite is named by the path
+# bats was given (absolute in CI, /work/tests/unit/x.bats), so the name is cut to its part under tests/.
+# A file any suite names with a failure or an error is out, a cut one too (--unfinished writes it failed).
+find "$junit" -name report.xml -type f -exec cat {} + |
+  sed -nE 's/^<testsuite name="([^"]*)".* failures="([0-9]+)" errors="([0-9]+)".*/\1\t\2\t\3/p' |
+  awk -F'\t' '{
+    n = $1
+    if (match(n, /(^|\/)tests\/(unit|integ)\//)) n = substr(n, RSTART + (substr(n, RSTART, 1) == "/") + 6)
+    if (n !~ /^(unit|integ)\//) next
+    if ($2 + $3 > 0) bad[n]; else ok[n]
+  } END { for (n in ok) if (!(n in bad)) print n }' | sort -u >"$tmp/passed"
+# None passed is a lost JUnit upload, not a run: its map would speak for no test, yet as the newest it
+# would replace a map that does.
+[ -s "$tmp/passed" ] || { echo "fn-trace: no test file passed in the JUnit under $junit" >&2; exit 1; }
+
 # The tests the hook cannot see into: one whose text clears the environment for a process (env -i),
 # or copies a scope file out of the repo, whose run then calls the copy (the hook keeps a link, which
 # it resolves); or one beside a .bash file that does either (it may load it).
@@ -56,8 +81,8 @@ if grep -q '^-' "$tmp/funcs"; then
 fi
 
 echo "# fn-trace $(git -C "$ROOT" rev-parse HEAD)"
-_test_pick_trace_tests | awk -F'\t' 'FILENAME == ARGV[1] { ran[$0]; next } FILENAME == ARGV[2] { blind[$0]; next }
-  { d = $1; sub(/[^\/]*$/, "", d); print "T\t" $1 "\t" (($1 in ran) && !($1 in blind) && !(d in blind) ? $2 : "-") }' "$tmp/ran" "$tmp/blind" -
+_test_pick_trace_tests | awk -F'\t' 'FILENAME == ARGV[1] { ran[$0]; next } FILENAME == ARGV[2] { blind[$0]; next } FILENAME == ARGV[3] { ok[$0]; next }
+  { d = $1; sub(/[^\/]*$/, "", d); print "T\t" $1 "\t" (($1 in ran) && ($1 in ok) && !($1 in blind) && !(d in blind) ? $2 : "-") }' "$tmp/ran" "$tmp/blind" "$tmp/passed" -
 awk -F'\t' '$1 != "-" { print "F\t" $1 "\t" $2 "\t" $3 }' "$tmp/funcs"
-PICK_RE=$_TEST_PICK_TRACE_RE awk -F'\t' 'FILENAME == ARGV[1] { real[$1] = $2; next }
-  { p = real[$2]; if (p ~ ENVIRON["PICK_RE"]) print "C\t" $1 "\t" p "\t" $3 }' "$tmp/resolve" "$tmp/raw" | sort -u
+PICK_RE=$_TEST_PICK_TRACE_RE awk -F'\t' 'FILENAME == ARGV[1] { ok[$0]; next } FILENAME == ARGV[2] { real[$1] = $2; next }
+  ($1 in ok) { p = real[$2]; if (p ~ ENVIRON["PICK_RE"]) print "C\t" $1 "\t" p "\t" $3 }' "$tmp/passed" "$tmp/resolve" "$tmp/raw" | sort -u
