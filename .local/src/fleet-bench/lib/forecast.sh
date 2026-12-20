@@ -345,7 +345,7 @@ epics_read_forecast() {
 # after another, after the agent queue drains, at the repo's calibrated phase pace.
 # The reads are side by side (par_go), one bench_read each, so the forecast's live rows and slots
 # start with the roadmaps and the plans, not after them: one project's epics took 16s in a row,
-# every Prefix+p preview move (ar-1140). The sections go to `store epics` (bench/epics.rs) as the files they are:
+# every Prefix+p preview move (ar-1140). The sections go to `store epics-json` (bench/epics.rs) as the files they are:
 # a bash read of the 3 MB of them was 0.14 s (ar-10008).
 epics_json() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads epics_json "$@"; return; }
@@ -368,7 +368,7 @@ epics_json() {
   [ -s "$PAR/fc" ] || echo null >"$PAR/fc"
   [ -r "$BENCH_PROJECT_MAP" ] && map=$BENCH_PROJECT_MAP
   # the join, the baselines, the scores and their accuracy: bench/epics.rs
-  bench_store epics --now "$t" ${2:+--project "$2"} --projects "$PAR/pj" --plans "$PAR/plans" --items "$PAR/items" \
+  bench_store epics-json --now "$t" ${2:+--project "$2"} --projects "$PAR/pj" --plans "$PAR/plans" --items "$PAR/items" \
     --fc "$PAR/fc" --map "$map" --baselines "$EPIC_BASELINES" --outcomes "$BENCH_OUTCOMES_DIR" "${CAL_FLAGS[@]}"
 }
 

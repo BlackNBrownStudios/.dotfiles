@@ -7,7 +7,7 @@
 //!   --flow F --default-min M --basis-min N --cal-min-n N --cal-lo X --cal-hi X --map F --live F
 //!   --pace F --scores F`: forecast_json's document, the schedule, band, drain and placed queue items
 //!   (forecast.rs); `forecast-text` prints that document, on stdin, as cmd_forecast's lines.
-//! - `epics --now EPOCH [--project P] --projects F --plans F --items F --fc F --map F --baselines F
+//! - `epics-json --now EPOCH [--project P] --projects F --plans F --items F --fc F --map F --baselines F
 //!   --outcomes DIR --cal-min-n N --cal-lo X --cal-hi X`: epics_json's document (epics.rs) over what
 //!   it read: `--projects` epic_projects' array, `--plans` epic_plans' lines, `--items` the queue's
 //!   items as one array, `--fc` the forecast's `.items` or null, `--map` the project map (empty: none).
@@ -69,7 +69,7 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
             }
         }
         "forecast" => forecast_cmd(c)?,
-        "epics" => epics_cmd(c)?,
+        "epics-json" => epics_cmd(c)?,
         "forecast-text" => {
             flags_only(c, &[])?;
             print(&forecast::text(&stdin_value()?).map_err(Fail::Read)?)?

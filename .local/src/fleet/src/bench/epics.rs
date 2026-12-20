@@ -1,4 +1,4 @@
-//! fleet-bench epics' document (`store epics`, which forecast.sh epics_json feeds with its reads):
+//! fleet-bench epics' document (`store epics-json`, which forecast.sh epics_json feeds with its reads):
 //! per project its flow counts, unlinked rows and plans, ETA accuracy and epics; per epic its brief,
 //! plans and phases, leaf rows, items, PRs, the derived step, an ETA for open work, the newest
 //! frozen baseline, on track or behind, and its score once landed.
