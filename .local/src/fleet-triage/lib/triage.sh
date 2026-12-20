@@ -674,8 +674,16 @@ triage_promote() {
     n=$((n + 1)); [ -n "$kind" ] || capped=$((capped + 1))
     [ -z "$backs" ] || owners+="$(family_prefix "$key")"$'\n'
   done <<<"$1"
-  triage_spent_write "$spent"
+  triage_spent_write "$(spent_members "$spent" "$1")"
   echo "$n"
+}
+
+# spent_members <cause TAB key TAB ask lines> <routed rows> -> each line with a 4th column, every key of its cause in
+# <routed rows> (key column 1, cause column 5) with \037 between them; a key of no cause ("-") is its own group. Why: the
+# spent line keeps one key a cause, so fleet-dispatch suggest told every other row of the cause "triage queues it" (ar-10761).
+spent_members() {
+  awk -F'\t' -v OFS='\t' 'NR == FNR { if ($5 != "" && $5 != "-" && !s[$5 SUBSEP $1]++) m[$5] = ($5 in m ? m[$5] "\037" : "") $1; next }
+    NF { print $1, $2, $3, ($1 in m ? m[$1] : $2) }' <(printf '%s\n' "$2") <(printf '%s' "$1")
 }
 
 # group_line <board> <rows> <cause> <key> -> the board line of the fleet-bench row <key>'s cause group is filed

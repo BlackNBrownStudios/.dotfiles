@@ -440,7 +440,6 @@ TRIAGE_WATCHES="${TRIAGE_WATCHES:-$(store_dir watches)}" || exit 2   # triage: e
 : "${TRIAGE_ASK_CMD:=agent-ask}"   # triage: posts the one ask a spent cause gets, and cancels it once the cause leaves
 : "${TRIAGE_HELD_FILE:=${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-held}"   # triage: the ask of each cause that left the spent set, cause TAB ask id TAB epoch it left, kept TRIAGE_FIX_DAYS
 : "${TRIAGE_ASK_HOLD_SEC:=86400}"   # triage: a cause whose ask was cancelled (not by triage) is not asked again this long after the cancel (ar-6233)
-: "${TRIAGE_SPENT_STALE_MIN:=60}"   # reds_spent reads ? past this: four fleet-dispatch passes (*:12/15) with no triage
 : "${REDS_DAYS:=7}"                 # reds: days of red fixes the report and its KPIs read
 : "${HOLD_HOURS:=24}"               # reds: hours after a cleanup merge that a new red counts against it
 : "${REDS_ETA_SAMPLES:=5}"          # reds: merged fixes in the window before a fix in hand gets a due time (their p90 minutes)

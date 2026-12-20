@@ -763,12 +763,18 @@ load 'main'
   assert_equal "$(jq -r 'select(.key == "gr-1") | .blocked | join(";")' <<<"$output")" 'fleet-bench triage queues it'
   # 2026-12-20: a spent cause read "triage queues it" while triage queued nothing and its ask held it (ar-10761)
   mkdir -p "$(dirname "$TRIAGE_SPENT_FILE")"
-  printf 'c1\tcheck(watch): game-gate-budget tripped since\tAsk1\nc3\tcheck(watch): game-gate-spread tripped since\t\n' > "$TRIAGE_SPENT_FILE"
+  # gr-5 is another key of cause c1 (its 4th column), so it waits on the same ask; c3's line is one with no 4th column
+  printf 'c1\tcheck(watch): game-gate-budget tripped since\tAsk1\tcheck(watch): game-gate-budget tripped since\037check(alert): game Disk firing\nc3\tcheck(watch): game-gate-spread tripped since\t\n' > "$TRIAGE_SPENT_FILE"
   run cmd_suggest --json
   assert_success
   assert_equal "$(jq -r 'select(.key == "gr-1") | .blocked | join(";")' <<<"$output")" 'fleet-bench triage spent its cause: ask Ask1 decides it'
   assert_equal "$(jq -r 'select(.key == "gr-3") | .blocked | join(";")' <<<"$output")" 'fleet-bench triage spent its cause: no ask holds it yet'
-  assert_equal "$(jq -r 'select(.key == "gr-5") | .blocked | join(";")' <<<"$output")" 'fleet-bench triage queues it'
+  assert_equal "$(jq -r 'select(.key == "gr-5") | .blocked | join(";")' <<<"$output")" 'fleet-bench triage spent its cause: ask Ask1 decides it'
+  # negative control: a spent file no triage pass wrote in TRIAGE_SPENT_STALE_MIN names no ask
+  touch -d '-2 hours' "$TRIAGE_SPENT_FILE"
+  run cmd_suggest --json
+  assert_success
+  assert_equal "$(jq -r 'select(.key | IN("gr-1", "gr-3", "gr-5")) | .blocked | join(";")' <<<"$output" | sort -u)" 'fleet-bench triage queues it'
   rm "$TRIAGE_SPENT_FILE"
   # negative control: on a board triage does not file on, the fill is the row's only promoter
   export KPI_BOARD=agent-runtime

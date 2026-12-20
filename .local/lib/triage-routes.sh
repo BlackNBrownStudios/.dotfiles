@@ -6,9 +6,11 @@
 # shellcheck source=board-keys.sh
 . "$(dirname "${BASH_SOURCE[0]}")/board-keys.sh"   # key_watch: the one parser of a watch red's key
 
-# TRIAGE_SPENT_FILE: the causes triage spent (triage_spent_write), cause TAB row key TAB ask id, rewritten every pass;
-# fleet-bench counts it (reds_spent) and fleet-dispatch names the ask a spent row waits on (cmd_suggest).
+# TRIAGE_SPENT_FILE: the causes triage spent (triage_spent_write), cause TAB row key TAB ask id TAB every key of the
+# cause (\037 between them), rewritten every pass; fleet-bench counts it (reds_spent) and fleet-dispatch names the ask a
+# spent row waits on (cmd_suggest). Both read it as unknown past TRIAGE_SPENT_STALE_MIN.
 : "${TRIAGE_SPENT_FILE:=${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-spent}"
+: "${TRIAGE_SPENT_STALE_MIN:=60}"   # mechanism: four fleet-dispatch passes (*:12/15) with no triage rewrite mean triage stopped, so the file is no evidence
 
 # triage_queues <key> <route>: the row is queued as a red item. An agent route is; so is a tripped
 # watch on any route but a human's, so every tripped watch has an owner (TRIAGE_WATCH_AFTER): an
