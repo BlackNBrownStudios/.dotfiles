@@ -97,25 +97,6 @@ const GATES: [&str; 8] = [
     "hold/", "ask/", "after/", "at/", "pr/", "rbw/", "nightly/", "outbox/",
 ];
 
-/// Each board row's bare id to its `<project>:<id>` key, for an id one project alone holds: an id
-/// carries its project's code, so two projects sharing one is a feed fault, and that id then
-/// resolves to no row rather than to whichever row came last.
-fn unique_ids(rows: &[Value]) -> HashMap<String, String> {
-    let mut ids = HashMap::new();
-    for r in rows {
-        let k = format!("{}:{}", r.at("project").text(), r.at("id").text());
-        ids.entry(r.at("id").text())
-            .and_modify(|v: &mut String| {
-                if *v != k {
-                    v.clear()
-                }
-            })
-            .or_insert(k);
-    }
-    ids.retain(|_, k| !k.is_empty());
-    ids
-}
-
 /// `.k // ""` of an object as a string.
 fn field<'v>(v: &'v Value, k: &str) -> &'v str {
     v.at(k).as_str().unwrap_or("")
@@ -201,9 +182,8 @@ fn at_ep(step: &str) -> Option<i64> {
 struct Ctx<'a> {
     t: i64,
     asks: &'a HashMap<String, Ask>,
-    /// the board feed's rows by `<project>:<id>`, and that key by the bare id
+    /// the board feed's rows by `<project>:<id>`
     rows: HashMap<String, &'a Value>,
-    ids: HashMap<String, String>,
     /// the items not done, by slug, and the queued ones in queue order
     active: HashMap<&'a str, &'a Value>,
     queued: Vec<&'a str>,
@@ -219,7 +199,6 @@ impl<'a> Ctx<'a> {
             t,
             asks,
             rows: HashMap::new(),
-            ids: unique_ids(rows),
             active: HashMap::new(),
             queued: Vec::new(),
             all: HashMap::new(),
@@ -260,13 +239,19 @@ impl<'a> Ctx<'a> {
             .collect()
     }
 
-    /// The key of an after/ gate's row: in project `p`, else the row of another project with that
-    /// id (a marketing row after a dodginballs release, mkt-57 after db-722).
+    /// The key of an after/ gate's row: in project `p`, else the one row of another project with
+    /// that id (mkt-57 waits after db-722, a dodginballs row); an id two projects share holds none.
     fn after_key(&self, p: &str, id: &str) -> Option<String> {
         let k = format!("{p}:{id}");
-        Some(k)
-            .filter(|k| self.rows.contains_key(k))
-            .or_else(|| self.ids.get(id).cloned())
+        if self.rows.contains_key(&k) {
+            return Some(k);
+        }
+        let mut m = self
+            .rows
+            .keys()
+            .filter(|k| k.split_once(':').is_some_and(|(_, x)| x == id));
+        let (a, b) = (m.next(), m.next());
+        a.filter(|_| b.is_none()).cloned()
     }
 
     /// `ask <id>`, with `, parked to MM-DD HH:MM` while it is parked, for a pending or stale ask.
@@ -353,12 +338,10 @@ impl<'a> Ctx<'a> {
             .filter(|v| v.truthy())
             .map_or(String::new(), |v| format!(" ({})", v.text()));
         let head = format!("review {}{pr}", field(i, "slug"));
-        [
-            vec![head],
-            wait,
-            self.validate_step(i).into_iter().collect(),
-        ]
-        .concat()
+        let mut v = vec![head];
+        v.extend(wait);
+        v.extend(self.validate_step(i));
+        v
     }
 
     /// `queued <slug>, #<place> of <all queued>`.
