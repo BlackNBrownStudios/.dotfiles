@@ -12,7 +12,8 @@ pub struct Line {
     pub from: String,
     pub profile: String,
     pub owner: Option<String>,
-    pub raw: String,
+    #[serde(rename = "raw")]
+    pub raw_line: String,
     pub text: Shown,
     pub why: Shown,
     pub day: Option<String>,
@@ -84,7 +85,7 @@ fn append(
             from: from.into(),
             profile: profile.into(),
             owner: owner.map(str::to_string),
-            raw: e.raw,
+            raw_line: e.raw,
             text: Shown::note(&e.text),
             why: Shown::note(&e.why),
             day: e.day,
@@ -175,7 +176,7 @@ mod tests {
             .rows
             .iter()
             .any(|r| r.profile == "work" && r.owner.as_deref() == Some("human")));
-        assert!(got.rows[0].raw.contains("dropped:"));
+        assert!(got.rows[0].raw_line.contains("dropped:"));
         let view = crate::table::View::new::<Line>("profile:work owner:human", "", "day", "desc");
         let (rows, _) = view.summary(&got.rows);
         assert_eq!(rows.len(), 1);
