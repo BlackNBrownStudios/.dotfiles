@@ -308,7 +308,7 @@
       "who": "agent-land (a vouched --origin agent-land), landing a PR for a queue item with no board row",
       "trigger": "the record row of a merged PR whose item has no row: added and closed with the PR as proof in the same landing",
       "skips": "outbox, evidence gate, pause, cause",
-      "reason": "a closed row for a PR already merged is a record, not new work, so triage has nothing to decide; without it a session or hand-queued item's PR is named by no row and hub releases check reds on it (ar-10649). Off until ask TpTOeh is answered on",
+      "reason": "a closed row for a PR already merged is a record, not new work, so triage has nothing to decide; without it a session or hand-queued item's PR is named by no row and hub releases check reds on it (ar-10649).",
       "owner": "human",
       "active": true
     }

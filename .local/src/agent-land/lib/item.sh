@@ -372,8 +372,9 @@ record_closed_row() {
 # notes-admit-landed lets past the outbox, evidence gate, pause and cause door; it is recorded as the item's row, and
 # the board step closes it with the PR as proof. Left out: an item whose row waits in the outbox (intake:, which
 # inbox-triage files and links), and the work with a record of its own that agent-queue's add_story files no row for
-# (fleet src/queue/addrun.rs story): a job, a board: or ask: item, a canary or a trainee. The PR is merged, so a step
-# that fails is a line with the command, never a failed landing.
+# (fleet src/queue/addrun.rs story): a job, a board: or ask: item, a canary or a trainee. A twin (add exits 3) is not
+# adopted: it is a word match, and closing it with this PR would close an open row for other work. The PR is merged,
+# so a step that fails is a line with the command, never a failed landing.
 landed_row() {
   local proj board prof w text tags out rc=0 id
   [ -z "$row" ] || return 0
@@ -381,7 +382,7 @@ landed_row() {
     (.takes // "") != "", (.intake // "") != ""] | any' <<<"$it")" = false ] || return 0
   proj=$(jq -r '.project // ""' <<<"$it")
   board=$(project_board "$proj")
-  [ -n "$board" ] || { echo "item-row: $item names no project with a board, so #$pr gets no row"; return 0; }
+  [ -n "$board" ] || return 0 # a project with no board has no row for a release to read
   prof=$(project_field "$board" lab)
   w=(); [ -z "$prof" ] || w=(--profile "$prof")
   w+=(ptask "$board" --owner agent)
@@ -398,17 +399,17 @@ landed_row() {
     echo "item-row: the row for #$pr went to the outbox (--origin agent-land not vouched), so inbox-triage files it open: close it then with --proof pr:$pr_ref"
     return 0
   fi
-  { [ "$rc" = 0 ] || [ "$rc" = 3 ]; } && [ -n "$id" ] ||
+  if [ "$rc" = 3 ]; then
+    echo "item-row: the row for #$pr twins open row $board:${id:-?}, so nothing was added: if that row is this work, agent-queue set $item row=$board:${id:-<id>}, then re-run agent-land $pr --item $item"
+    return 0
+  fi
+  [ "$rc" = 0 ] && [ -n "$id" ] ||
     { echo "item-row: no row added for #$pr ($(lastline "$out")); by hand: notes ${w[*]} add -- \"$text $tags\", then agent-queue set $item row=$board:<id>"; return 0; }
   out=$(aq_retry set "$item" "row=$board:$id" owner=agent ${prof:+"profile=$prof"} 2>&1) ||
     { echo "item-row: $board:$id added for #$pr, not recorded ($(lastline "$out")): agent-queue set $item row=$board:$id; notes ${w[*]} done $id --proof pr:$pr_ref"; return 0; }
   it=$(land_item_json) || exit 1
   set_row
-  if [ "$rc" = 3 ]; then
-    echo "item-row: recorded $board:$id for #$pr, the open row its add matched (the item had no row)"
-  else
-    echo "item-row: added $board:$id for #$pr, an item with no row"
-  fi
+  echo "item-row: added $board:$id for #$pr, an item with no row"
 }
 
 # DEPLOY_SSH_QUOTE: a step `ssh [opts] <host> <cmd> ... '<arg>'`, a quote in its remote command after the first word,
