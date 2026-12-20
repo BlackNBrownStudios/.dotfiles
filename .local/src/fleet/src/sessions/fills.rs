@@ -9,7 +9,7 @@ use super::git::{self, pass_fill};
 use super::pass::Pass;
 use super::{prs, prs_store, runs};
 use crate::json::{self, Value};
-use agent_core::forge::remote::{self, state_dir};
+use agent_core::forge::remote::{self, state_dir, Hosts};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -124,38 +124,19 @@ pub fn prs_prefetch(p: &Pass) {
 
 /// Fill the pass cache `key` (prs_key) of `dir`'s PRs and its files beside it: one TSV line per PR
 /// ("branch, number, state, ci, head_oid, red job ids", newest first) of the repo the checkout
-/// lands on (so_checkout_store_key: a Forgejo host's or a Forgejo-canonical clone's
+/// lands on (remote::checkout_store_key: a Forgejo host's or a Forgejo-canonical clone's
 /// host/owner/repo, ar-2786, ar-2587). A failed read marks the row blind.
 pub fn prs_fill(p: &Pass, dir: &str, key: &str) {
-    pass_fill(Path::new(key), || match checkout_store_key(p, dir) {
-        Some(repo) => store_fill(p, &repo, key, Some(dir)),
-        None => String::new(),
+    let hosts = Hosts::from_env();
+    pass_fill(Path::new(key), || {
+        match remote::checkout_store_key(dir, &hosts, &state_dir(), Path::new(p.map)) {
+            Some(repo) => store_fill(p, &repo, key, Some(dir)),
+            None => String::new(),
+        }
     });
     if Path::new(&format!("{key}.failed")).is_file() {
         p.blind_row();
     }
-}
-
-/// session-outcomes.sh so_checkout_store_key of `dir`: the repo the PR store lists the checkout's
-/// PRs under, None for no origin. A bridge until that lib is ported: the rule stays in the one
-/// place every bash tool reads it from (measured: 34 ms a call, once a repo a pass).
-fn checkout_store_key(p: &Pass, dir: &str) -> Option<String> {
-    let o = crate::output(
-        Command::new("bash")
-            .args([
-                "-c",
-                r#". "$1" && SO_PROJECT_MAP="$2" so_checkout_store_key "$3""#,
-                "_",
-                p.so_lib,
-                p.map,
-                dir,
-            ])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null()),
-    )
-    .ok()?;
-    let key = stdout(&o).trim_end_matches('\n').to_string();
-    (o.status.success() && !key.is_empty()).then_some(key)
 }
 
 /// The rows (each with its newline) and files beside `key` of the repo the store lists as `repo`
@@ -248,7 +229,6 @@ pub(crate) mod tests {
             queue_label: "landing-queue",
             urgent_label: "urgent",
             ci_lib: "",
-            so_lib: "",
             map: "",
             panel_lib: "",
             ttl: 300,
