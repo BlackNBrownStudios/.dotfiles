@@ -468,7 +468,8 @@ fn a_comment_only_lib_change_picks_no_script_a_top_level_change_or_no_base_picks
     assert_eq!(fx.lib_picks_all(), LIB_TOOLS.join("\n"), "no base");
 }
 
-/// agent-queue loads its libs with lazy_lib, in `{a,b}.sh` groups and on `\`-continued lines (ar-10305).
+/// A lazy_lib line, in `{a,b}.sh` groups and on `\`-continued lines, is a source line (ar-10305);
+/// bash agent-queue was its one user until P94 made it Rust, and a cleanup item retires the form.
 #[test]
 fn a_lib_that_lazy_lib_loads_in_a_group_or_on_a_continued_line_is_sourced_by_its_tool() {
     let mut fx = Fx::lib_repo();

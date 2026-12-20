@@ -105,7 +105,6 @@ pub mod front {
     pub fn bash_hash(tool: &str) -> Option<&'static str> {
         match tool {
             "agent-land" => Some(env!("FLEET_BASH_HASH_AGENT_LAND")),
-            "agent-queue" => Some(env!("FLEET_BASH_HASH_AGENT_QUEUE")),
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
             "fleet-dispatch" => Some(env!("FLEET_BASH_HASH_FLEET_DISPATCH")),
             "fleet-sessions" => Some(env!("FLEET_BASH_HASH_FLEET_SESSIONS")),
@@ -142,7 +141,11 @@ pub mod front {
     /// `<checkout>/.local`, from this binary at `<checkout>/.local/src/fleet/target/release/<bin>`:
     /// the shared bash libs sit in its `lib/`. Resolved from the binary, as `bash_dir` resolves a tool.
     pub fn local() -> Result<PathBuf, String> {
-        let exe = own_exe().map_err(|e| format!("cannot resolve its own path: {e}"))?;
+        local_of(&own_exe().map_err(|e| format!("cannot resolve its own path: {e}"))?)
+    }
+
+    /// [`local`] of the binary at `exe`.
+    pub fn local_of(exe: &Path) -> Result<PathBuf, String> {
         match exe.ancestors().nth(5) {
             Some(l) if l.join("lib").is_dir() => Ok(l.to_path_buf()),
             _ => Err(format!(
@@ -400,15 +403,15 @@ mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
 
-    /// `<root>/.local/src/agent-queue/{agent-queue,lib/a.sh,lib/b.sh}`, and the path the binary
+    /// `<root>/.local/src/fleet-bench/{fleet-bench,lib/a.sh,lib/b.sh}`, and the path the binary
     /// would have in the same checkout.
     fn checkout(root: &Path) -> (PathBuf, PathBuf) {
-        let dir = root.join(".local/src/agent-queue");
-        write(&dir.join("agent-queue"), "#!/usr/bin/env bash\n");
+        let dir = root.join(".local/src/fleet-bench");
+        write(&dir.join("fleet-bench"), "#!/usr/bin/env bash\n");
         write(&dir.join("lib/b.sh"), "b\n");
         write(&dir.join("lib/a.sh"), "a\n");
         write(&dir.join("lib/notes.md"), "not a source\n");
-        let exe = root.join(".local/src/fleet/target/release/agent-queue");
+        let exe = root.join(".local/src/fleet/target/release/fleet-bench");
         write(&exe, "");
         (dir, exe)
     }
@@ -426,7 +429,7 @@ mod tests {
             .iter()
             .map(|p| p.strip_prefix(&dir).unwrap().display().to_string())
             .collect();
-        assert_eq!(names, ["agent-queue", "lib/a.sh", "lib/b.sh"]);
+        assert_eq!(names, ["fleet-bench", "lib/a.sh", "lib/b.sh"]);
     }
 
     #[test]
@@ -465,21 +468,21 @@ mod tests {
     fn bash_dir_is_found_from_the_binary_in_its_checkout() {
         let s = Scratch::new("dir");
         let (dir, exe) = checkout(&s.0);
-        assert_eq!(front::bash_dir(&exe, "agent-queue").unwrap(), dir);
+        assert_eq!(front::bash_dir(&exe, "fleet-bench").unwrap(), dir);
     }
 
     #[test]
     fn bash_dir_refuses_a_binary_outside_a_checkout() {
         let s = Scratch::new("outside");
-        let exe = s.0.join("bin/agent-queue");
+        let exe = s.0.join("bin/fleet-bench");
         write(&exe, "");
-        let err = front::bash_dir(&exe, "agent-queue").unwrap_err();
+        let err = front::bash_dir(&exe, "fleet-bench").unwrap_err();
         assert!(err.contains("no bash entry"), "{err}");
     }
 
     #[test]
     fn skew_is_none_only_for_the_bash_this_crate_was_built_against() {
-        let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../agent-queue");
+        let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fleet-bench");
         assert_eq!(front::skew(&here).unwrap(), None);
         let s = Scratch::new("skew");
         let (dir, _) = checkout(&s.0);
@@ -519,25 +522,25 @@ mod tests {
 
     #[test]
     fn version_line_names_both_hashes() {
-        let v = front::version_line("agent-queue");
-        assert!(v.starts_with("agent-queue "), "{v}");
+        let v = front::version_line("fleet-bench");
+        assert!(v.starts_with("fleet-bench "), "{v}");
         assert!(v.contains(&format!(" src {} ", front::SRC_HASH)), "{v}");
-        let bash = front::bash_hash("agent-queue").unwrap();
+        let bash = front::bash_hash("fleet-bench").unwrap();
         assert!(v.ends_with(&format!(" bash {bash}")), "{v}");
         assert_eq!(front::SRC_HASH.len(), 16);
         assert_eq!(bash.len(), 16);
-        for other in [
-            "agent-land",
-            "fleet-bench",
-            "fleet-dispatch",
-            "fleet-sessions",
-        ] {
+        for other in ["agent-land", "fleet-dispatch", "fleet-sessions"] {
             assert_ne!(Some(bash), front::bash_hash(other), "one hash a tool");
         }
         assert_eq!(front::bash_hash("fleet-forge"), None);
         assert!(
             front::version_line("agent-ask").ends_with(" bash none"),
             "agent-ask is all Rust: no bash to be stale against"
+        );
+        assert_eq!(
+            front::bash_hash("agent-queue"),
+            None,
+            "agent-queue is all Rust too"
         );
         assert!(front::version_line("fleet-shepherd").ends_with(" bash none"));
         assert!(front::version_line("claude-acct").ends_with(" bash none"));

@@ -22,7 +22,7 @@ load 'pick'
     [[ "$stderr" == *"rebuilds .local/bin/agent-ask .local/bin/agent-core .local/bin/agent-land .local/bin/agent-queue"* ]] || fail "$f: stderr: $stderr"
     assert_line integ/agent_queue/agent_queue_holds.bats
   done
-  PICK_CHANGED=.local/src/agent-queue/agent-queue run --separate-stderr "$SUBJECT" integ HEAD
+  PICK_CHANGED=.local/src/fleet-bench/fleet-bench run --separate-stderr "$SUBJECT" integ HEAD
   assert_success
   [[ "$stderr" != *rebuilds* ]] || fail "stderr: $stderr"
 }

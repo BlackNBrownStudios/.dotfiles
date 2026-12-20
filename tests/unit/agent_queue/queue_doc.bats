@@ -4,7 +4,7 @@
 # board, Red triage and Alert ownership. Its Proposals section is no Flows row: no watch could
 # probe it (QUEUE.md "Proposals"). Each test here reads
 # one section's enumerable facts (a state, a source, a verb, a default, a lane) and the code that
-# implements it, from the files as text, so the section cannot drift from agent-queue,
+# implements it, from the files as text, so the section cannot drift from agent-queue (its Rust, fleet src/queue),
 # fleet-dispatch or fleet-lease unseen. Change the code and its section together.
 # Skipped where the private overlay is absent (this repo's CI); the private repo runs it through
 # .github/workflows/queue-doc.yml, on its PRs and pushes and daily, where no case may skip (ar-4243).
@@ -16,7 +16,8 @@ setup() {
   PRIV="${QUEUE_DOC_PRIVATE_REPO:-${ACCOUNT_HOME:-/nonexistent}/.dotfiles-private}"
   DOC="$PRIV/.config/agentctl/QUEUE.md"
   [ -f "$DOC" ] || skip "no private overlay at $PRIV"
-  AQ="$PUB/.local/src/agent-queue/agent-queue"
+  AQ_STORE="$PUB/.local/src/fleet/src/queue/store.rs"
+  AQ_ADMIT="$PUB/.local/src/fleet/src/queue/admit.rs"
   FDS=("$PUB/.local/src/fleet-dispatch/fleet-dispatch" "$PUB"/.local/src/fleet-dispatch/lib/*.sh)
   LAND="$PUB/.local/bin/agent-land"
   FL="$PUB/.local/bin/fleet-lease"
@@ -39,7 +40,7 @@ doc_states() {
 
 @test "Queue states: the States table is agent-queue's live states plus done" {
   local active
-  active=$(sed -nE 's/^ACTIVE="([a-z ]+)"$/\1/p' "$AQ")
+  active=$(sed -nE 's/^pub const ACTIVE: \[&str; [0-9]+\] = \[(.*)\];$/\1/p' "$AQ_STORE" | tr -d '",')
   [ -n "$active" ]
   run diff <(doc_states) <(printf '%s\n' $active done | sort)
   assert_success
@@ -52,7 +53,7 @@ doc_states() {
 @test "Admission: the board-only exit the section names is agent-queue's" {
   local body
   body=$(section Admission)
-  [ "$(grep -oE 'exit [0-9]+, `why: board-only`' <<<"$body" | grep -oE '[0-9]+')" = "$(sed -nE 's/^AQ_EX_HELD=([0-9]+)$/\1/p' "$AQ")" ]
+  [ "$(grep -oE 'exit [0-9]+, `why: board-only`' <<<"$body" | grep -oE '[0-9]+')" = "$(sed -nE 's/^pub const EX_HELD: i32 = ([0-9]+);.*/\1/p' "$AQ_ADMIT")" ]
 }
 
 @test "Dispatch: the low water the fleet-dispatch contract names is the agentctl conf's" {

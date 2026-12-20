@@ -8,7 +8,7 @@
 //! read as the line gone, so the item went on waiting on P3 (ar-7789).
 //!
 //! `phases-resolve <file> [keep-after] --held [--quiet] --glue <entry>`: one item, the caller holding
-//! the exclusive lock (list, move: lib/plan.sh phases_resolve). `phases-resolve --all --glue <entry>`:
+//! the exclusive lock. `phases-resolve --all --glue <entry>`:
 //! every queued plan item, each under the lock taken here; fleet-dispatch reap runs it once a pass, and
 //! it says only what it changed, as a line it cannot follow is said by show and the start.
 //!

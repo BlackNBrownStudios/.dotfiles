@@ -2,7 +2,7 @@
 # .local/lib/test-pick.sh: which fast-tier test files a change can affect. tests/pick.sh (the PR
 # gate) and fleet-bench's hold check both read it, so a miss here is a test that skips and a red
 # that reaches main. The two tests that walk the most files are in test_pick_part2.bats and test_pick_part3.bats,
-# split off to keep each file under 175 s (ar-9431); the real agent-queue lazy_lib pick is in test_pick_part4.bats.
+# split off to keep each file under 175 s (ar-9431).
 
 setup() {
   bats_require_minimum_version 1.5.0

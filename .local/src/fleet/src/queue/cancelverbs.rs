@@ -534,7 +534,7 @@ fn close_on(s: &Setting, host: &str, args: &[&str], quiet: bool) -> bool {
 
 /// This machine's fleet name: FLEET_HOST, else `uname -n` up to its first dot (fleet-hosts.sh). uname, not
 /// /proc, so the mac-mini (no /proc) names itself too.
-fn this_host() -> String {
+pub(super) fn this_host() -> String {
     let h = env("FLEET_HOST");
     if !h.is_empty() {
         return h;

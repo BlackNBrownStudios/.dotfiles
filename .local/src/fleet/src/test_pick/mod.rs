@@ -30,10 +30,11 @@ use text::*;
 
 mod text;
 
-/// A line that sources a file: `. <path>`, `source <path>` or `lazy_lib <paths>` (agent-queue's
-/// core.sh sources each on first call), after a command separator. Why: #5967 made agent-queue load
-/// its verb libs through lazy_lib, and #6143's change to it picked no phase_close.bats (ar-10305).
-/// The source graph's own reading of it is agent_core::pick::graph::sources.
+/// A line that sources a file: `. <path>`, `source <path>` or `lazy_lib <paths>` (a stub that
+/// sources each on first call), after a command separator. Why: #5967 made bash agent-queue load its
+/// verb libs through lazy_lib, and #6143's change to it picked no phase_close.bats (ar-10305). That
+/// bash is gone (P94); a cleanup item retires the form. The source graph's own reading of it is
+/// agent_core::pick::graph::sources.
 const SOURCE_RE: &[u8] = b"(^|[[:space:];&|({])(\\.|source|lazy_lib)[[:space:]]";
 
 /// The words that put a command next on a line ([`Judge::bare`]'s wrappers).

@@ -4,8 +4,8 @@
 //! (`agent-queue store hold-for`); every answer an external program gives is asked once per call, so
 //! a listing of every queued item reads agent-hold, the presence, rbw and each PR once.
 //!
-//! The forge read (so_pr_view) and the rbw host hop (fleet_host_run) are shared bash: this runs the
-//! bash entry's `glue` verb for them, as one program, until the forge client is ported (P43).
+//! The forge read (so_pr_view) and the rbw host hop (fleet_host_run) are shared bash: this runs
+//! agent-queue's own `glue` verb for them (glue.rs), as one program, until the forge client is ported (P43).
 
 use super::{asks, gate, store, tags};
 use crate::clock;
@@ -17,7 +17,7 @@ use std::process::{Command, Stdio};
 
 mod prcache;
 
-/// What a hold reads beyond the queue: each program and setting the bash entry names (its AQ_* lines).
+/// What a hold reads beyond the queue: each program and setting the front passes (`cli::HOLD_WORLD`).
 pub struct World {
     pub dir: PathBuf,
     pub asks: PathBuf,
@@ -35,7 +35,7 @@ pub struct World {
     pub prio_words: Vec<String>,
     /// AGENT_QUEUE_NOW: `HH:MM` (today) or `YYYY-MM-DDTHH:MM`, local; none reads the wall clock.
     pub now: Option<String>,
-    /// The bash entry, whose `glue` verb reads a PR's state and rbw.
+    /// agent-queue itself, whose `glue` verb reads a PR's state and rbw.
     pub glue: String,
 }
 
