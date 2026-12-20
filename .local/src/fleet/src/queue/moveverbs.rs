@@ -129,7 +129,7 @@ impl Ends {
     }
 
     /// unrated_end: an end that says nothing about the model (no end is none).
-    fn unrated_end(&self, end: &str) -> bool {
+    pub(super) fn unrated_end(&self, end: &str) -> bool {
         !end.is_empty() && self.unrated.iter().any(|u| u == end)
     }
 

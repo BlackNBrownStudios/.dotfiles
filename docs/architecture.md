@@ -106,7 +106,6 @@ Every `.local/src/*/lib/*.sh` has one verdict here and an owner (ar-8548). The r
 | --- | --- | --- | --- | --- |
 | `agent-queue` | `holds.sh` | Rust, `src/queue/` | ar-8029 (P9) | dispatch |
 | `agent-queue` | `plan.sh` | Rust, `src/queue/`: add --plan is `planadd.rs`; what stays is the phases_resolve call that list, set and move make | plesa-wlak-me-through-expressive-p114 (P114) | dispatch |
-| `agent-queue` | `settle.sh` | Rust, `src/queue/`: cancel, drop, return and reclose are native (P167, P218); settle-after is what stays | plesa-wlak-me-through-expressive-p219 (P219) | dispatch |
 | `agent-queue` | `core.sh` | Rust, `src/queue/` | ar-8029 (P9) | dispatch |
 | `agent-queue` | `glue.sh` | Bash, run by the Rust hold evaluator as a program: the rbw listing. Its forge read moves onto agent-core's `forge` client | ar-8029 (P9) | dispatch |
 | `agent-land` | `forge.sh`, `gates.sh`, `outage.sh`, `redmain.sh` | Rust, `fleet` crate, `src/land/`; forge calls through agent-core `forge` | plesa-wlak-me-through-expressive-hamster P117, P118, P119, P179, P180, P181 | dispatch |

@@ -1,6 +1,6 @@
 //! item_event: an item's write on the chain log (stage queue), naming the item, its project, its
 //! row's key (item_row), its PR and merge commit, and its writer; and the dispatch wake an add or a
-//! close sends. The add writes it in process (addrun.rs); every other verb calls the `item-event` op.
+//! close sends. Every verb writes it in process (addrun.rs and the native verbs).
 //!
 //! `notes ingest record` is spawned by the process that holds the queue lock, so every chain log line
 //! is written by the lock's holder, and it never inherits the lock: a detached child of it would keep
@@ -9,29 +9,10 @@
 //!
 //! Best effort, as chain_event was: a record that fails is a stderr line, never a failed verb.
 
-use super::admitops::v;
 use super::board::NOTES;
 use super::hold;
-use crate::call::Call;
-use std::fs::File;
-use std::os::fd::FromRawFd;
 use std::path::Path;
 use std::process::{Command, Stdio};
-
-/// The op and its own flags.
-pub const OPS: [(&str, &[&str]); 1] = [(
-    "item-event",
-    &[
-        "--action",
-        "--file",
-        "--to",
-        "--why",
-        "--by",
-        "--aq-by",
-        "--wake-lib",
-        "--fd",
-    ],
-)];
 
 /// One event: what happened to the item in `file`, and the words a caller adds.
 pub struct Event<'a> {
@@ -147,37 +128,4 @@ pub fn record(e: &Event) {
     if e.to == "done" {
         wake(e.wake_lib, "dispatch_wake_holder", &woke);
     }
-}
-
-/// `item-event --action --file [--to] [--why] [--by] --aq-by --wake-lib --fd N`: [`record`] for a
-/// bash verb that holds the queue lock on its fd N. This process holds it on a close-on-exec copy
-/// and lets fd N go, so notes runs as a child of a holder and inherits none.
-pub fn op(c: &Call) -> Option<Result<i32, String>> {
-    if let Err(e) = c.owned(&OPS)? {
-        return Some(Err(e));
-    }
-    Some((|| {
-        let fd: i32 = match v(c, "--fd") {
-            "" => None,
-            n => Some(n.parse().map_err(|_| "--fd is a descriptor number")?),
-        }
-        .unwrap_or(-1);
-        // SAFETY: the bash wrapper passes this process its open fd N on <dir>/.lock; the copy shares
-        // its open file description, so the lock stays held here and in the bash after N closes.
-        let _held = (fd >= 0)
-            .then(|| unsafe { File::from_raw_fd(fd) })
-            .map(|f| f.try_clone())
-            .transpose()
-            .map_err(|e| format!("item-event: the queue lock on fd {fd}: {e}"))?;
-        record(&Event {
-            action: c.need("--action")?,
-            file: c.need("--file")?,
-            to: v(c, "--to"),
-            why: v(c, "--why"),
-            by: v(c, "--by"),
-            aq_by: v(c, "--aq-by"),
-            wake_lib: v(c, "--wake-lib"),
-        });
-        Ok(0)
-    })())
 }

@@ -1,18 +1,16 @@
-//! agent-queue `cancel`, `drop` and `drop-evidence`, native, and the store ops of a cancel settle-after's bash
-//! still calls (lib/settle.sh): dead-root and return-chain (run in returnchain.rs). A cancel's close and the cause an item is already
+//! agent-queue `cancel`, `drop` and `drop-evidence`, native. A cancel's close and the cause an item is already
 //! dead of are called in process here and by a return (returnchain.rs), as are the guards and stamps of P161
-//! (close.rs: cancel_refusal, cancel_why, close-stamp, the row refusal). Each refusal says what the bash verb
-//! said (`agent-queue: <why>` on stderr, exit 1); a lock that stays busy exits 75. A verb takes the exclusive
-//! queue lock for its writes (drop-evidence the shared one, for its item reads only). drop's --done-by check and
-//! `agent-ask said` run before the lock; the open-PR guard reads the forge under it, as the bash verb did.
-//!
-//! The store ops: dead-root <file> prints `<slug> <status>` of the first after: slug that closed other than ok, exit 1 when none did.
+//! (close.rs: cancel_refusal, cancel_why, close-stamp, the row refusal), and settle-after (settleafter.rs) reads
+//! the dead root of an item's hold here. Each refusal says what the bash verb said (`agent-queue: <why>` on
+//! stderr, exit 1); a lock that stays busy exits 75. A verb takes the exclusive queue lock for its writes
+//! (drop-evidence the shared one, for its item reads only). drop's --done-by check and `agent-ask said` run
+//! before the lock; the open-PR guard reads the forge under it, as the bash verb did.
 
 use super::add::Setting;
 use super::addops::die;
 use super::board::NOTES;
 use super::cancel::{cancel_answer, cancel_not, cancel_word, names, offers_cancel};
-use super::cli::{hold_world, options_of};
+use super::cli::options_of;
 use super::close::{cancel_refusal, cancel_why, row_refusal};
 use super::hold::{self, Eval, World};
 use super::itemevent::{self, chain_event, Event};
@@ -21,7 +19,6 @@ use super::owners::{self, Ask};
 use super::setverbs::{env, exclusive, find, set_header, transition, who};
 use super::{reads, store};
 use crate::ask::reply::oneline;
-use crate::call::Call;
 use crate::clock;
 use crate::ere::{self, Ere};
 use crate::json::{self, Value};
@@ -37,52 +34,6 @@ const DROP_USAGE: &str = "usage: agent-queue drop <slug> (--dup-of <live item sl
 const SLUG_WORD: &str = "[A-Za-z0-9][A-Za-z0-9_.+-]*[-0-9][A-Za-z0-9_.+-]*";
 const PR_REF: &str = "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+";
 const PR_URL: &str = "://[^/ ]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+";
-
-/// The ops, each with whether it reads the hold world, and its own flags.
-const OPS: [(&str, bool, &[&str]); 2] = [
-    ("dead-root", true, &[]),
-    (
-        "return-chain",
-        true,
-        &[
-            "--slug",
-            "--why",
-            "--ask",
-            "--drop",
-            "--failed",
-            "--cause",
-            "--files",
-            "--aq-by",
-            "--unlock-fd",
-        ],
-    ),
-];
-
-/// The op `c` names, none when it is not one of these.
-pub fn op(c: &Call) -> Option<Result<i32, String>> {
-    if let Err(e) = c.owned_world(&OPS)? {
-        return Some(Err(e));
-    }
-    Some(run_op(c))
-}
-
-fn run_op(c: &Call) -> Result<i32, String> {
-    if c.op == "return-chain" {
-        return super::returnchain::run_op(c);
-    }
-    let w = hold_world(c)?;
-    let f = Path::new(c.word(0, "an item file")?);
-    Ok(match c.op.as_str() {
-        "dead-root" => match dead_root(&w, f) {
-            Some((s, st)) => {
-                print!("{s} {st}");
-                0
-            }
-            None => 1,
-        },
-        _ => unreachable!("OPS lists every op"),
-    })
-}
 
 /// A flag's value, `${2:?<need>}`: refused when it is missing or empty.
 pub(super) fn value<'a>(args: &'a [String], i: usize, need: &str) -> Result<&'a str, i32> {
@@ -601,7 +552,7 @@ fn this_host() -> String {
 
 /// `<slug> <status>`: the first slug in the item's after: that closed other than ok, the one its dead hold
 /// names (hold_for). None when none did.
-fn dead_root(w: &World, f: &Path) -> Option<(String, String)> {
+pub(super) fn dead_root(w: &World, f: &Path) -> Option<(String, String)> {
     let mut ev = Eval::new(w);
     store::field(f, "after").split_whitespace().find_map(|s| {
         let st = ev.after_status(s);

@@ -172,7 +172,7 @@ fn comment_text(raw: &str) -> String {
         .collect()
 }
 
-/// The item with `line` added to its `## Comments` block: under the block when it has one (COMMENTS_AWK's
+/// The item with `line` added to its `## Comments` block: under the block when it has one (hold::split_comments's
 /// split), else in a new block; the file's trailing newlines cut first.
 fn with_comment(text: &str, line: &str) -> String {
     let base = text.trim_end_matches('\n');

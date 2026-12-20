@@ -81,38 +81,12 @@ hold_resource() { [[ "$1" =~ ^[A-Za-z0-9._-]+$ ]] && [ "$1" != . ] && [ "$1" != 
 # asked as no session (src/queue/hold.rs hold_pending).
 hold_pending() { hold_store hold-pending "$1"; }
 
-# ask_pending <id>[=<option>[+<option>]] -> why that agent-ask still holds an item, or nothing once
-# it is answered: with one of those options when named (the answer's first word, else the one
-# option the answer names, agent-ask answer-names), or in free text, an answer that names no option,
-# which reaches the work through the item's brief (fleet-dispatch ask_decisions). Pending, cancelled, no such ask,
-# an empty answer, an answer naming another option or several, any other answer to an ask that lists no options,
-# and free text to a want the ask does not offer all hold; a routed ask (cancelled with routed_row:) holds, not dead,
-# until its row's close answers it done, which releases any want. The rule and its history: src/queue/asks.rs pending.
-# gate: aq-ask-pending
-ask_pending() { aq_store ask-pending "$1" --asks "$AQ_ASKS" --ask-bin "$AQ_ASK" || store_rc $?; }
-
-# ask_dead <ask_pending's answer> -> 0 when that answer can never change (src/queue/asks.rs dead). hold_for reads
-# it as dead, and settle-after --all settles it (settle_dead_ask).
-ask_dead() { aq_store ask-dead "$1" || store_rc $?; }
-
-# dead_ask_tag <file> -> the item's first ask: tag whose ask can never release it (ask_dead), else nothing.
-dead_ask_tag() {
-  local t
-  for t in $(fm_get "$1" tags); do
-    [[ "$t" == ask:?* ]] && ask_dead "$(ask_pending "${t#ask:}")" && { printf '%s' "$t"; return 0; }
-  done
-  return 0
-}
-
 # add_gates <slug> <after> <tags> -- die on an after: or tag hold that never releases, as add's admit
 # does (writers.rs add_gates); add --plan checks its phases' after: with it. AQ_ROWS_FILED: the rows add
 # --plan just filed, open with no board read to say so.
 add_gates() {
   gate_store add-gates "$1" "$2" "$3" --rows-filed "${AQ_ROWS_FILED-}" >/dev/null || exit 1
 }
-
-# waits_on <file> <slug> -- the item's `after:` names that slug.
-waits_on() { gate_store waits-on "$1" "$2"; }
 
 # waits_turn <slug> <priority> -- exit 0, and say so, when agent-queue must not start the item itself:
 # a normal or low one waits for a dispatch pass, which starts the queue in priority order, so such work

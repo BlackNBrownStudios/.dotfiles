@@ -1,6 +1,5 @@
-//! The pure parts of the set verbs and settle.sh: what `set` accepts for a field (check_field, read by
-//! setlink.rs), which queued items follow a returned one (`chain-of`, a store op settle.sh calls through a
-//! one-line wrapper until it is ported whole, plan P167), and the order native `place` writes (step_target,
+//! The pure parts of the set verbs: what `set` accepts for a field (check_field, read by
+//! setlink.rs), which queued items follow a returned one (`chain-of`), and the order native `place` writes (step_target,
 //! place_plan; src/queue/rowverbs.rs).
 //!
 //! Exit: 0 done (the answer on stdout, none when there is none); 1 a refusal as die said it
