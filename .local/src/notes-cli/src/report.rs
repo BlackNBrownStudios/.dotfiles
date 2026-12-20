@@ -1,5 +1,6 @@
-//! `notes report add|list|show|edit|drop|restore|dropped|read|archive|migrate`: the one writer and reader of the reports agents
-//! file for the human, which live in `~/.notes/inbox/` and nothing else does.
+//! `notes report add|list|show|edit|drop|restore|dropped|read|archive|migrate`: the one writer
+//! and reader of the reports agents file for the human, which live in `~/.notes/inbox/` and
+//! nothing else does.
 //!
 //! The inbox holds one folder per day, `inbox/<date>/<slug>.md`, each file a **report**
 //! (frontmatter `kind: report`, written only by [`add`]). `status/inbox.md` is the one inbox
@@ -158,8 +159,7 @@ pub fn run(p: &Profile, log: &Logger, cmd: Cmd) -> Result<i32> {
         }
         Cmd::Store(c) => verbs::run(p, log, c, now),
         Cmd::Read { id } => {
-            let path = read(p, log, &id, now)?;
-            println!("{}", path.display());
+            println!("{}", read(p, log, &id, now)?.display());
             refresh_inbox(p, log);
             Ok(0)
         }
