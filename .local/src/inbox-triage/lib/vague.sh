@@ -17,6 +17,15 @@
 # vague_now: the epoch now. INBOX_NOW stubs the clock in tests.
 vague_now() { printf '%s\n' "${INBOX_NOW:-$(date +%s)}"; }
 
+# route_skip <from> <raw> <text> <how> <class> <why>: route's skip verdict (it runs inside route, whose
+# leave it calls). A session's follow-up that asks for no work leaves, with the reason; a vague line
+# of the person's own is put to them in the sweep's one ask; any other stays.
+route_skip() {
+  if is_session "$3"; then drop_session "$1" "$2" "$3" "$4" || return 1
+  elif [ "$5" = vague ]; then vague_hold "$1" "$2" "$3" "$6"
+  else leave "$6"; fi
+}
+
 # vague_hold <from> <raw> <text> <why>: route's verdict on a vague line. It waits for the sweep's one
 # ask; a later pass of the same sweep that meets the line again holds it once.
 vague_hold() {

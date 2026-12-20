@@ -410,13 +410,7 @@ route() {
         # What the person wrote around it, so the answer can be given from the card alone.
         ask_project "$text" "$why" "$(clean 600 <<<"$(ask_context "$n" "$text")")" "${cv[@]}"
         ;;
-      skip)
-        # A session's follow-up that asks for no work leaves, with the reason; a vague line of the
-        # person's own is put to them in the sweep's one ask (vague.sh); any other stays.
-        if is_session "$text"; then drop_session "$from" "$raw" "$text" "$how" || continue
-        elif [ "$class" = vague ]; then vague_hold "$from" "$raw" "$text" "${why:-skipped}"
-        else leave "${why:-skipped}"; fi
-        ;;
+      skip) route_skip "$from" "$raw" "$text" "$how" "$class" "${why:-skipped}" || continue ;;
       *) leave "${why:-skipped}" ;;
     esac
   # A repeat of a line above (field 4, line) sorts after every other answer, so the row it joins is filed first.
