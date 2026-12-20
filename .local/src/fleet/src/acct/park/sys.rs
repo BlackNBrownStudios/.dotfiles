@@ -1,8 +1,8 @@
 //! What park, unpark and move read and run: /proc, the session registry, tmux, the park lock, the
 //! usage ranking and the audit and chain records. The audit line goes through `agent_core::audit`
 //! and the chain record through `queue::itemevent`; the bash libs other tools share (tmux-pane,
-//! tmux-servers, agent-merge-proof, claude-telemetry) are called through `bridge`, so each stays
-//! the one home of its own logic; the wake budget is agent_core::wake.
+//! tmux-servers, claude-telemetry) are called through `bridge`, so each stays the one home of its
+//! own logic; the wake budget is agent_core::wake.
 
 use super::text::{cut, dialog_choice, Dest, Shell};
 use crate::acct::accounts::{env_set, stdout_of, Ctx};
@@ -201,16 +201,6 @@ pub fn tmux_servers(libs: &Path) -> Vec<String> {
     bridge_out(&libs.join("tmux-servers.sh"), "tmux_servers_all", &[], &[])
         .map(|o| o.lines().map(str::to_string).collect())
         .unwrap_or_default()
-}
-
-/// The default branch of the repo at `cwd` (agent-merge-proof.sh); `None` when it cannot tell.
-pub fn merge_proof_branch(env: &Env, cwd: &str) -> Option<String> {
-    bridge_out(
-        &env.lib("agent-merge-proof.sh"),
-        "merge_proof_branch",
-        &[cwd],
-        &[],
-    )
 }
 
 /// A line on the operator audit log (agent_core::audit, via `cli`), unless this tool's caller

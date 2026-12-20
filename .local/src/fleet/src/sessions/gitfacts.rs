@@ -7,10 +7,9 @@
 //!
 //! The dirty paths and the unlanded-file count stay in `fleet-worker-panel.sh` (`dirty_paths`,
 //! `unlanded_files`): that text is also run on each fleet worker, so it cannot become Rust-only
-//! without a second definition. One bridge per row reads both (`checkout_reads`), as `git.rs` reads
-//! `merge_proof_branch`. The superproject's base, which `unlanded_files` reads for a submodule, is
-//! computed here (`pass_base`: this pass's fetch, then the default base) and handed over, so the
-//! lib's own reader is not needed.
+//! without a second definition. One bridge per row reads both (`checkout_reads`). The
+//! superproject's base, which `unlanded_files` reads for a submodule, is computed here (`pass_base`:
+//! this pass's fetch, then the default base) and handed over, so the lib's own reader is not needed.
 
 use super::git::{self, git_ok, nonempty, NO_LAZY_FETCH};
 use super::pass::Pass;
@@ -674,7 +673,7 @@ pub fn off_default_checkouts(p: &Pass, checkouts: &[&str]) -> Vec<String> {
         }
         let cur = git_out(d, &["symbolic-ref", "-q", "--short", "HEAD"]).unwrap_or_default();
         let rem = git::canonical_remote(d, p.cache);
-        if !cur.is_empty() && cur == git::merge_proof_branch(p.merge_lib, &rem, d) {
+        if !cur.is_empty() && cur == git::merge_proof_branch(&rem, d) {
             continue;
         }
         let base = git::default_base(d, &p.base());

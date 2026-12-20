@@ -15,7 +15,7 @@
 #   mkt skip <id> [--by who]     close an item that will not go out (a revise redrafted, a stale draft)
 #   mkt list [--project P] [--state S] [--json]   the items, newest first
 #   mkt show <id>                one item as JSON
-#   mkt scorecard [--project P] [--json]          per channel and kind: sent, hand vs adapter, review time
+#   mkt scorecard [--project P] [--json]          per channel and kind: sent, hand vs adapter, review time, result, sent items with no result
 #   mkt metrics <id> <json>      how a sent item did: {metrics: {name: n}, window: {from, to, final}}
 #                                (the same numbers again write nothing)
 #   mkt costs <costs.csv> [--max-age-days N] [--age-only]   the rows older than N days (183) or not verified (--age-only: by date only); exit 1 when any
@@ -405,6 +405,8 @@ cmd_metrics() {
 
 # The scorecard: one row per project, channel and kind, skipped items left out. A send by "mkt"
 # went through an adapter, any other sender by hand; review hours run from the ask to its verdict.
+# The result is each metric name summed over the latest numbers of the row's sent items, and
+# unmeasured names the sent items with no metrics event, the gap a channel's result hides.
 SCORE='
 def median: sort | length as $n | if $n == 0 then null
   elif $n % 2 == 1 then .[($n - 1) / 2] else (.[$n / 2 - 1] + .[$n / 2]) / 2 end;
@@ -418,7 +420,10 @@ map(select(.state != "skipped")) | group_by([.project, .channel, .kind]) | map(
     review_hours: (map(select(.asked and .decided)
       | ((.decided | fromdate) - (.asked | fromdate)) / 3600) | median
       | if . == null then null else (. * 10 | round) / 10 end),
-    first_sent: ($s | map(.sent) | min), last_sent: ($s | map(.sent) | max)})
+    first_sent: ($s | map(.sent) | min), last_sent: ($s | map(.sent) | max),
+    metrics: ([$s[].metrics // {} | to_entries[]] | group_by(.key)
+      | map({key: .[0].key, value: (map(.value) | add)}) | from_entries),
+    unmeasured: ($s | map(select(.metrics == null) | .id))})
 | sort_by(.project, -.sent, .channel)'
 
 cmd_scorecard() {
@@ -434,10 +439,13 @@ cmd_scorecard() {
   out="$(items "$project" | jq -c "$SCORE")"
   if [ "$json" = 1 ]; then printf '%s\n' "$out"; return 0; fi
   [ "$(jq length <<<"$out")" -gt 0 ] || { echo "no items in $LEDGER${project:+/$project}"; return 0; }
-  { printf 'PROJECT\tCHANNEL\tKIND\tSENT\tHAND\tADAPTER\tOPEN\tREVIEW_H\tFIRST\tLAST\n'
+  { printf 'PROJECT\tCHANNEL\tKIND\tSENT\tHAND\tADAPTER\tOPEN\tREVIEW_H\tFIRST\tLAST\tRESULT\tNO_RESULT\n'
     jq -r '.[] | [.project, .channel, .kind, .sent, .hand, .adapter, .open, (.review_hours // "-"),
-      ((.first_sent // "-")[:10]), ((.last_sent // "-")[:10])] | @tsv' <<<"$out"
+      ((.first_sent // "-")[:10]), ((.last_sent // "-")[:10]),
+      (.metrics | to_entries | map("\(.key)=\(.value)") | join(",") | if . == "" then "-" else . end),
+      (.unmeasured | length)] | @tsv' <<<"$out"
   } | column -t -s $'\t'
+  jq -r '[.[].unmeasured[]] | select(length > 0) | "\(length) sent with no result (mkt metrics <id> <json>): \(join(" "))"' <<<"$out"
 }
 
 # costs <file>: the benchmark rows due a re-check, one per line, then a count. A row is due when

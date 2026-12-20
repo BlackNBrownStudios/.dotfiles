@@ -202,6 +202,28 @@ ask_of() { "$MKT" show "$1" | jq -r .ask; }
   assert_output --regexp 'dodge +reddit +post +3 +2 +1 +1 +4 '
 }
 
+@test "scorecard sums each channel's metrics and names every sent item with none" {
+  local a b c
+  a="$(draft)"; b="$(draft)"; c="$(draft)"
+  "$MKT" log "$a" https://reddit.com/r/dodge/a
+  "$MKT" log "$b" https://reddit.com/r/dodge/b
+  "$MKT" metrics "$a" '{"metrics": {"wishlist_adds_7d": 3, "clicks": 1}, "window": {"from": "2026-11-01", "to": "2026-11-03", "final": false}}'
+  # the newest event replaces the last, so a's result is 5 adds and no clicks
+  "$MKT" metrics "$a" '{"metrics": {"wishlist_adds_7d": 5}, "window": {"from": "2026-11-01", "to": "2026-11-07", "final": true}}'
+  run "$MKT" scorecard --json
+  assert_success
+  # b is sent with no numbers, c is still open and owes none
+  [ "$(jq -c '.[0] | [.metrics, .unmeasured]' <<<"$output")" = "[{\"wishlist_adds_7d\":5},[\"$b\"]]" ]
+  run "$MKT" scorecard
+  assert_output --regexp 'dodge +reddit +post +2 .* wishlist_adds_7d=5 +1'
+  assert_output --partial "1 sent with no result (mkt metrics <id> <json>): $b"
+  "$MKT" metrics "$b" '{"metrics": {"wishlist_adds_7d": 2}, "window": {"from": "2026-11-01", "to": "2026-11-07", "final": true}}'
+  run "$MKT" scorecard --json
+  [ "$(jq -c '.[0] | [.metrics, .unmeasured]' <<<"$output")" = '[{"wishlist_adds_7d":7},[]]' ]
+  run "$MKT" scorecard
+  refute_output --partial 'no result'
+}
+
 @test "costs lists rows older than the max age or not verified, and exits 1 only when one is due" {
   local f="$SANDBOX/work/costs.csv" today; today="$(date -u +%F)"
   printf 'id,item,low_usd,high_usd,unit,market,source,last_checked,notes\n' > "$f"

@@ -28,8 +28,6 @@ pub struct Pass<'a> {
     pub so_lib: &'a str,
     /// The project map so_checkout_store_key reads (SO_PROJECT_MAP).
     pub map: &'a str,
-    /// agent-merge-proof.sh, the reader of a default branch the forge does not name.
-    pub merge_lib: &'a str,
     /// fleet-worker-panel.sh, the one home of a branch's ahead paths (ahead_paths).
     pub panel_lib: &'a str,
     /// Seconds a gh answer is reused across passes (FLEET_MAIN_TTL).
@@ -74,7 +72,6 @@ impl Pass<'_> {
             cache: self.cache,
             main_cache: self.main_cache,
             ttl: self.base_ttl,
-            merge_proof_lib: self.merge_lib,
         }
     }
 

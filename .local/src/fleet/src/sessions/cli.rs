@@ -9,7 +9,7 @@
 //!   or surplus Playwright browsers, one line each on stderr.
 //! - `repo-slug [--cache C] DIR`, `forge-of [--cache C] DIR`, `canonical-remote [--cache C] DIR`:
 //!   one answer per directory per pass, kept in C.
-//! - `default-base --cache C --main-cache M --ttl S --lib L DIR`: `<remote>/<default branch>`.
+//! - `default-base --cache C --main-cache M --ttl S DIR`: `<remote>/<default branch>`.
 //! - `fetch-once --cache C DIR`: one `git fetch` per repo per pass.
 //! - `train-of --key K --dir DIR PR OID`, `queued-in --key K PR`, `queue-place --key K PR`,
 //!   `landing --key K`, `merge-queued --key K PR`, `pr-item --key K PR`, `refused-wait --key K
@@ -21,7 +21,7 @@
 //! - The landing reads (landing): `train-lapse --key K --drivers D -- WAIT LAND HOST QWAIT JOB
 //!   DIR`, `critical-of --cache C --key K -- LAND IROW PR`, and over the queue lines on stdin
 //!   `pr-owner --fields F -- CLONE XR PR OWN SID ME`, `pr-wait --key K --queue-label L --cache C
-//!   --main-cache M --ttl S --lib LIB -- G STATE XR DIR CI PR OID CHAIN SLUGS HEALTH` (two lines:
+//!   --main-cache M --ttl S -- G STATE XR DIR CI PR OID CHAIN SLUGS HEALTH` (two lines:
 //!   the landing wait, then the wait) and `pr-not-here -- HOST STATE SLUGS DIR N BRANCH PRS
 //!   TRANSCRIPT PLAN [OTHERS]` (exit 1 for no). K is `prs_key`, empty for none.
 //! - The shepherd ledger and the labels (ledger), each taking `--ledger L --closed C --nudges N
@@ -50,6 +50,9 @@
 //!   --snap S --queue Q --wait J -- CWD CPID GITDIR` (minutes, repo, PR and dir of its oldest
 //!   queue gate, Q the pass's queue lines); over transcript TX: `watched-gate --gates G [--cwd D] -- TX`,
 //!   `resume-killed-gate --conf F -- TX`; `self-wait -- PID`.
+//! - How a turn stopped (stops): `stopped-bucket --conf F -- TX BUCKET RED [END]` (the STALLED
+//!   reason and its minute, a tab between), and `watch-wait -- ITEM_OF TEXT` with the row's own
+//!   items' queue lines on stdin (TEXT with each held item's watch named, no newline).
 //! - The wakes (wakes): `pending-wakes -- TX SINCE NOW`, `wake-phrase` (pending-wakes lines on
 //!   stdin), `wake-facts --idle-min N -- TX SINCE NOW IDLE PHASES DONE TOTAL PQ`.
 //! - The handoffs (handoffs), queue lines on stdin: `carried-by -- SID ANSWER ME`.
@@ -86,7 +89,9 @@
 //! - The CI health reads (health): over run ledger rows on stdin `main-state --partial RE
 //!   --stale-hours H` and `pr-stuck --runs N --stale-hours H`; with every `PASS_FLAGS` flag plus
 //!   `--partial --stale-hours --deploy-probes RE --settle-min M --suspects-max N --pr-stuck-runs N`,
-//!   `main-health -- DIR` and `main-blame -- DIR PR` (exit 1 for none); with them plus `--edit-re
+//!   `main-health -- DIR` and `main-blame -- DIR PR` (exit 1 for none), and with the bucket's
+//!   flags too (`--bucket-idle-min` for its `--idle-min`) `edited-blockers -- CWD EDITED SID TOPS
+//!   NAMES` (stops, no newline); with them plus `--edit-re
 //!   RE`, `activity -- STATUS JOB DOING DIR BRANCH HEAD NOW`; and `phases-word -- PLAN INPLAN DONE
 //!   TOTAL`, `own-slugs -- OWNER` (no newline).
 //! - The tick reads (tick): `transitions`, `keep-blind`, `eta-cells`, `overdue` and `state-doc`,
@@ -101,8 +106,9 @@ use super::pass::Pass;
 use super::runs::{self, OpenCi};
 use super::views::{self, Shown};
 use super::{browsers, facts, fills, git, gitfacts, handed, handoffs, items, own_prs, proof, prs};
-use super::{probes, prs_store, tasks, waits, wakes};
+use super::{probes, prs_store, stops, tasks, waits, wakes};
 use crate::call::{emit, front, Call};
+use crate::queue::redclose;
 use std::io::Write;
 use std::path::Path;
 
@@ -187,6 +193,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "bucket" | "finished" | "blockers" | "handed-off" => bucket_op(c),
         "live-wait" | "queue-wait" | "watched-gate" | "self-wait" => waits_op(c),
         "resume-killed-gate" => tasks_op(c),
+        "stopped-bucket" | "watch-wait" => stops_op(c),
         "pending-wakes" | "wake-phrase" | "wake-facts" => wakes_op(c),
         "carried-by" => handoffs_op(c),
         "chain-hold" | "dispatch-tag" | "row-plan" | "plan-facts" => items_op(c),
@@ -208,7 +215,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         | "worker-git-facts"
         | "off-default-checkouts" => gitfacts_op(c),
         "main-state" | "pr-stuck" | "main-health" | "main-blame" | "activity" | "phases-word"
-        | "own-slugs" => health_cmd::op(c),
+        | "own-slugs" | "edited-blockers" => health_cmd::op(c),
         "transitions" | "keep-blind" | "eta-cells" | "overdue" | "state-doc" => tick_cmd::op(c),
         op => Err(format!("no op {op}")),
     }
@@ -378,13 +385,12 @@ fn git_op(c: &Call) -> Result<i32, String> {
             emit(git::canonical_remote(&c.words[0], cache));
         }
         "default-base" => {
-            only(c, &["--cache", "--main-cache", "--ttl", "--lib"])?;
+            only(c, &["--cache", "--main-cache", "--ttl"])?;
             exactly(c, 1)?;
             let base = git::Base {
                 cache: need(c, "--cache")?,
                 main_cache: need(c, "--main-cache")?,
                 ttl: whole(c, "--ttl")? as u64,
-                merge_proof_lib: need(c, "--lib")?,
             };
             emit(git::default_base(&c.words[0], &base).trim_end_matches('\n'));
         }
@@ -579,14 +585,7 @@ fn landing_op(c: &Call) -> Result<i32, String> {
 fn pr_wait_op(c: &Call) -> Result<i32, String> {
     only(
         c,
-        &[
-            "--key",
-            "--queue-label",
-            "--cache",
-            "--main-cache",
-            "--ttl",
-            "--lib",
-        ],
+        &["--key", "--queue-label", "--cache", "--main-cache", "--ttl"],
     )?;
     exactly(c, 10)?;
     let w = |i: usize| c.words.get(i).map_or("", String::as_str);
@@ -594,7 +593,6 @@ fn pr_wait_op(c: &Call) -> Result<i32, String> {
         cache: need(c, "--cache")?,
         main_cache: need(c, "--main-cache")?,
         ttl: whole(c, "--ttl")? as u64,
-        merge_proof_lib: need(c, "--lib")?,
     };
     let p = OpenPr {
         g: w(0),
@@ -631,7 +629,6 @@ const PASS_FLAGS: &[&str] = &[
     "--ci-lib",
     "--so-lib",
     "--map",
-    "--merge-lib",
     "--panel-lib",
     "--ttl",
     "--base-ttl",
@@ -663,7 +660,6 @@ fn pass_with<'a>(c: &'a Call, extra: &[&str]) -> Result<Pass<'a>, String> {
         ci_lib: need(c, "--ci-lib")?,
         so_lib: need(c, "--so-lib")?,
         map: need(c, "--map")?,
-        merge_lib: need(c, "--merge-lib")?,
         panel_lib: need(c, "--panel-lib")?,
         ttl: whole(c, "--ttl")? as u64,
         base_ttl: whole(c, "--base-ttl")? as u64,
@@ -1042,6 +1038,42 @@ fn tasks_op(c: &Call) -> Result<i32, String> {
             if let Some((g, at)) = conf()?.and_then(|f| tasks::resume_killed_gate(&tx, &f)) {
                 emit(format!("{g}\t{at}"));
             }
+        }
+        op => return Err(format!("no op {op}")),
+    }
+    Ok(0)
+}
+
+/// How a row's turn stopped, and the watch its own red item waits on.
+fn stops_op(c: &Call) -> Result<i32, String> {
+    match c.op.as_str() {
+        "stopped-bucket" => {
+            only(c, &["--conf"])?;
+            between(c, 3, 4)?;
+            let w = |i: usize| c.words.get(i).map_or("", String::as_str);
+            let conf_file = need(c, "--conf")?;
+            let tx = || probes::transcript(w(0));
+            let conf = || {
+                std::fs::read(conf_file)
+                    .ok()
+                    .map(|b| String::from_utf8_lossy(&b).into_owned())
+            };
+            if let Some(s) = stops::stopped_bucket(tx, w(1), w(2), w(3), conf) {
+                emit(s);
+            }
+        }
+        "watch-wait" => {
+            only(c, &[])?;
+            let [item_of, text] = words::<2>(c)?;
+            let items = c.stdin_text()?;
+            let st = redclose::sentinel_state();
+            put(&stops::watch_wait_text(
+                item_of,
+                text,
+                &items,
+                &redclose::Real,
+                &st,
+            ));
         }
         op => return Err(format!("no op {op}")),
     }

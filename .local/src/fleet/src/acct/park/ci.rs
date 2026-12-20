@@ -40,7 +40,8 @@ impl Sh for Real<'_> {
         stdout_of(Command::new("gh").args(args))
     }
     fn default_branch(&self, cwd: &str) -> Option<String> {
-        sys::merge_proof_branch(self.0, cwd)
+        use agent_core::merge_proof::{env_branch, env_remote, merge_proof_branch};
+        merge_proof_branch(cwd, &env_remote(), &env_branch())
     }
     fn prs(&self, args: &[&str]) -> (i32, String) {
         let out = crate::output(

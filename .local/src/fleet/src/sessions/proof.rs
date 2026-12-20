@@ -471,7 +471,6 @@ mod tests {
             cache: "",
             main_cache: "",
             ttl: 0,
-            merge_proof_lib: "",
         };
         let h = |oid| Head {
             oid,
