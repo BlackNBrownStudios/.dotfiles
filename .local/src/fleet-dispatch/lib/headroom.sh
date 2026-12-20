@@ -42,8 +42,8 @@ headroom_now() {
   pass_queue || { echo "headroom: the queue's runnable items could not be read" >&2; return 1; }; local items=$NEXT_QUEUED
   runnable=$(grep -c . <<<"$items" || true)
   why=$(gate)
-  local held_rec; held_rec=$(pass_held_now "$items")
-  [ -n "$why" ] || could=$(could_start "$slots" "$runnable" "$held_rec")
+  local held_rec; held_rec=$(dispatch_store pass-held --file "$PASS_HELD" <<<"$items")
+  [ -n "$why" ] || could=$(dispatch_store could-start --slots "$slots" --runnable "$runnable" <<<"$held_rec")
   local focus_runnable=0; load_focus
   [ -z "$FOCUS_PROJECTS" ] || focus_runnable=$(jq -s <<<"$items" --arg f " $FOCUS_PROJECTS " '[.[] | select(.project as $p | $f | contains(" \($p) "))] | length')
   # bounded: every --argjson here is one count, flag or number
@@ -77,32 +77,14 @@ headroom_now() {
     | .load_at_hold = (if .held_kind == "machine" and (.held | startswith("load ")) and .load != null and .load_pending != null then (.load + .load_pending) * 100 | round / 100 else null end)' | held_by_join "$held_rec"
 }
 
-# could_start <slots> <runnable> <pass held> -> the count pick_item would start: the room, over the runnable items the
-# last pass did not hold (pass_held_now).
-could_start() {
-  local n; n=$(jq '[.[].n] | add // 0' <<<"$3") || n=0
-  n=$(( $2 - n )); [ "$1" -ge "$n" ] || n=$1; echo $(( n > 0 ? n : 0 ))
-}
-
 # held_by_join <pass held> -- the headroom JSON on stdin with held_by: the runnable items held, by gate id and cause, most
-# first: what the pass held each for (pass_held_now), and those it never reached counted under the pass-wide hold
-# (held_kind). could_start plus these is every runnable item.
+# first: what the pass held each for (the pass-held op), and those it never reached counted under the pass-wide hold
+# (held_kind). The could-start op's count plus these is every runnable item.
 held_by_join() {
   # bounded: one {kind, cause, n} per gate id and cause, never one per item
   jq -c --argjson rec "$1" '.held_kind as $k | (.runnable - ([$rec[].n] | add // 0) - .could_start) as $rest
     | .held_by = ($rec + (if $k != null and $rest > 0 then [{kind: $k, cause: $k, n: $rest}] else [] end)
         | group_by([.kind, .cause]) | map(.[0] + {n: (map(.n) | add)}) | sort_by(-.n, .kind, .cause))'
-}
-
-# pass_held_now <runnable items> -> [{kind, cause, n}]: the last record of each runnable item in PASS_HELD, counted by gate
-# id and cause. An item since started or gone is not runnable, so its record is not counted.
-pass_held_now() {
-  jq -cn --rawfile rec <(cat "$PASS_HELD" 2>/dev/null) --slurpfile q <(jq -c '.slug' <<<"$1" 2>/dev/null) '
-    ($q | map({(.): true}) | add // {}) as $in
-    | [$rec | split("\n")[] | split("\t") | select(length >= 2 and $in[.[0]])
-       | {slug: .[0], kind: .[1], cause: (.[2] // .[1] | if . == "" then null else . end)}]
-    | reduce .[] as $r ({}; .[$r.slug] = $r) | [.[]]
-    | map(.cause //= .kind) | group_by([.kind, .cause]) | map({kind: .[0].kind, cause: .[0].cause, n: length})'
 }
 
 # headroom_text -> the headroom JSON on stdin as the lines a human reads

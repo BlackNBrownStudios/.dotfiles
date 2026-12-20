@@ -15,6 +15,12 @@
 //! item-points                            an item's points, from its row or its task's #pts/N, or nothing (trainee.sh)
 //! trainee-kind-ok --kinds F KIND         exit 0 when the kind registry F lets a trainee take KIND, else 1 (trainee.sh)
 //! no-diff-kind FILE                      the kind of no-diff FILE's first line declares, the file then removed; nothing with no file (trainee.sh)
+//! pass-held --file PASS_HELD             the runnable items' JSON lines -> `[{kind, cause, n}]`, what the pass held each for (headroom.sh)
+//! could-start --slots N --runnable N     pass-held's answer -> the count pick_item would start (headroom.sh)
+//! hosts-text                             host_rows' JSON lines -> one line a worker (hosts.sh)
+//! host-fails --days N [--me H --ten E]   `agent-queue list --json --state done` -> each worker's failure rate; `{}` for a list that does not read (hosts.sh)
+//! draft-scope                            a board's `<id>\t<row text>` lines -> the ids a draft dispatches (fill.sh, row-facts.sh)
+//! item-cause --fallback KEY              an item's JSON -> the cause an ask about it is keyed by (adopt.sh, settle.sh)
 //! rollup-trainee --since S --stamps JSON --lane-runs FILE | rollup-ends --since S --stamps JSON (done items as JSON lines on stdin) | rollup-events --since S --stamps JSON --lane-events FILE
 //!                                        the causes of runs that did not land as `kind cid cause title n pairs hs why` lines; an unreadable log is exit 1 for rollup-trainee, nothing for rollup-events (ladder.sh)
 //! rollup-open CID... < board             `cid TAB text` for each cid an open fleet-dispatch row holds (ladder.sh)
@@ -27,8 +33,9 @@
 //! over-pace --max M LOAD CORES [PEND]    exit 0 when LOAD plus PEND, per core, is over M (pace.sh)
 //! other-room --harnesses F < rows        exit 0 when a source a harness of F spends has room in the `claude-acct room --json` rows (pace.sh)
 
-use super::{launch, pace, restore, rollup, start, trainee, verdicts};
+use super::{board, held, hosts, launch, pace, restore, rollup, start, trainee, verdicts};
 use crate::call::{emit, front, need, say, Call};
+use crate::clock;
 use crate::json::{self, Value};
 use std::io::ErrorKind;
 
@@ -114,6 +121,23 @@ const OPS: &[(&str, &[&str], usize, Op)] = &[
     }),
     ("trainee-kind-ok", &["--kinds"], 1, trainee_kind_ok),
     ("no-diff-kind", &[], 1, no_diff_kind),
+    ("pass-held", &["--file"], 0, pass_held),
+    ("could-start", &["--slots", "--runnable"], 0, could_start),
+    ("hosts-text", &[], 0, |c| {
+        print!("{}", hosts::hosts_text(&json::values(&c.stdin_text()?)));
+        Ok(0)
+    }),
+    ("host-fails", &["--days", "--me", "--ten"], 0, host_fails),
+    ("draft-scope", &[], 0, |c| {
+        board::draft_scope(&c.stdin_text()?).iter().for_each(emit);
+        Ok(0)
+    }),
+    ("item-cause", &["--fallback"], 0, |c| {
+        let fallback = need(c, "--fallback")?;
+        let item = json::parse(c.stdin_text()?.trim());
+        emit(board::item_cause(item.as_ref(), fallback));
+        Ok(0)
+    }),
     (
         "rollup-trainee",
         &["--since", "--stamps", "--lane-runs"],
@@ -158,6 +182,42 @@ const OPS: &[(&str, &[&str], usize, Op)] = &[
     ("over-pace", &["--max"], 3, over_pace),
     ("other-room", &["--harnesses"], 0, other_room),
 ];
+
+/// A flag's value as a whole number; its absence or any other text refuses the call.
+fn int(c: &Call, flag: &str) -> Result<i64, String> {
+    let v = need(c, flag)?;
+    v.parse()
+        .map_err(|_| format!("{}: {flag} {v} is not a whole number", c.op))
+}
+
+fn pass_held(c: &Call) -> Result<i32, String> {
+    // an unreadable record is none, as the bash's `cat 2>/dev/null` read it
+    let rec = std::fs::read(need(c, "--file")?).unwrap_or_default();
+    let items = json::values(&c.stdin_text()?);
+    emit(held::pass_held(&String::from_utf8_lossy(&rec), &items).to_json());
+    Ok(0)
+}
+
+fn could_start(c: &Call) -> Result<i32, String> {
+    let (slots, runnable) = (int(c, "--slots")?, int(c, "--runnable")?);
+    let held = json::parse(c.stdin_text()?.trim());
+    emit(held::could_start(slots, runnable, held.as_ref()).to_string());
+    Ok(0)
+}
+
+fn host_fails(c: &Call) -> Result<i32, String> {
+    let since = clock::utc_z(clock::now_f64() as i64 - int(c, "--days")? * 86_400);
+    let ten = c.flag("--ten").and_then(json::tonumber);
+    let items: Result<Vec<Value>, usize> = json::stream(&c.stdin_text()?)
+        .map(|v| v.map(|v| v.0))
+        .collect();
+    let out = match items {
+        Ok(items) => hosts::host_fails(&items, &since, c.flag("--me").unwrap_or(""), ten.as_ref()),
+        Err(_) => Value::Obj(Vec::new()),
+    };
+    emit(out.to_json());
+    Ok(0)
+}
 
 fn json_of(c: &Call, flag: &str) -> Result<Value, String> {
     json::parse(need(c, flag)?).ok_or(format!("{} {flag} is not JSON", c.op))
@@ -255,9 +315,7 @@ fn claude_only(c: &Call) -> Result<i32, String> {
 
 fn harness_key_file(c: &Call) -> Result<i32, String> {
     let h = c.word(0, "a harness")?;
-    let f = c
-        .flag("--harnesses")
-        .ok_or("harness-key-file needs --harnesses")?;
+    let f = need(c, "--harnesses")?;
     let map = match std::fs::read_to_string(f).map(|t| json::parse(t.trim())) {
         Ok(Some(m)) => m,
         Ok(None) => return Err(format!("harness-key-file: {f} is no JSON value")),
@@ -372,6 +430,27 @@ mod tests {
         assert_eq!(
             run(&args(&["over-pace", "--max", "0.8", "9", "10", "0", "1"])),
             64
+        );
+    }
+
+    #[test]
+    fn an_op_refuses_a_value_it_needs_before_it_reads_stdin() {
+        let call = |a: &[&str]| dispatch(&Call::parse(&args(a), &[]).unwrap());
+        assert_eq!(
+            call(&["hosts-text", "--json", "1"]),
+            Err("hosts-text: no flag --json".into())
+        );
+        assert_eq!(
+            call(&["item-cause"]),
+            Err("item-cause needs --fallback".into())
+        );
+        assert_eq!(
+            call(&["could-start", "--slots", "two", "--runnable", "3"]),
+            Err("could-start: --slots two is not a whole number".into())
+        );
+        assert_eq!(
+            call(&["host-fails", "--days", "7d"]),
+            Err("host-fails: --days 7d is not a whole number".into())
         );
     }
 

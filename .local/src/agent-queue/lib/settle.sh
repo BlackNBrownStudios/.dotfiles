@@ -361,7 +361,7 @@ return_chain() {
     elif [ "$i" -eq 0 ]; then cause="$(dead_cause "${files[i]}")"; else cause="returned with $slug"; fi
     cancel_close "${files[i]}" "$why" "$by" "$cause" returned
   done
-  # notes writes the rows and may call agent-queue: the lock goes first, as in cmd_move (ar-3025).
+  # notes writes the rows and may call agent-queue: the lock goes first, as in move (fleet src/queue/moveverbs.rs, ar-3025).
   unlock
   # A row that stays started reads as an orphan with no item: say so and exit 1, as reopen does.
   local rc=0 did=un-started; local -A filed=()
@@ -1019,7 +1019,7 @@ quote_claim() {
   printf '%s\t%s\t%s\n' "$who" "$2" "$1" >> "$led"
 }
 
-# cancel_opt <flag> <value> -- one of cancel's options into the caller's why, ask or as (cmd_cancel, cmd_move).
+# cancel_opt <flag> <value> -- one of cancel's options into the caller's why, ask or as (cmd_cancel).
 # --as says the work needs no run: done (other work did it), duplicate (another item or row is the same
 # work) or moot (nothing needs doing any more: obsolete, superseded, overtaken by a change). fleet-dispatch reap drops the row of such a cancel with its cancel_why instead of handing it back
 # (cancel_drop), so a session's duplicate never sits open on the board (ar-7884).

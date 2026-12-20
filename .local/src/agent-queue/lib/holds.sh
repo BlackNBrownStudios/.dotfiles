@@ -117,7 +117,7 @@ dead_ask_tag() {
 
 # pr_state <owner/repo#N> [now] -> the PR's state (MERGED, OPEN, CLOSED), or nothing when its forge cannot say,
 # cached as src/queue/hold.rs pr_state says (MERGED for good, any other answer AQ_PR_TTL seconds). With `now`, for a proof that
-# it merged (landed_pr, drop --done-by), only a cached MERGED answers and any other state is read from its forge now
+# it merged (move's landed_ref in fleet src/queue/moveverbs.rs, drop --done-by), only a cached MERGED answers and any other state is read from its forge now
 # (pr_state_now). Why: a cached OPEN from just before the merge refused every close for its TTL (ar-10270).
 pr_state() { hold_store "pr-state${2:+-now}" "$1"; }
 

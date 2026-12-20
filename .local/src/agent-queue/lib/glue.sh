@@ -71,7 +71,9 @@ class_cfg() {
 # separated: with no session, this process's own (hand_start, hand_host); the session qualified with its world (qualified).
 # `plan-phases <plan>`: plan_phase_list, the checklist's one reader, for the phases-resolve op (src/queue/phaseresolve.rs).
 # `class-cfg [--mix]`: class_cfg, the class mix config (empty when the mix is off or its settings cannot be read), for the
-# native list, next and place (src/queue/lists.rs) and, with --mix, mix (src/queue/tallies.rs).
+# native list, next and place (src/queue/lists.rs) and, with --mix, mix (src/queue/tallies.rs). For the native move,
+# requeue and handoff (src/queue/moveverbs.rs, handverbs.rs): `cancel-guard <file> [<ask>]`, cancel_guard on an item the caller holds the
+# queue lock for (refused as it dies), and `handoff-head <dir>`, handoff_head.
 cmd_glue() {
   # gate: none
   local dir list session='' window='' host=''
@@ -93,8 +95,33 @@ cmd_glue() {
     class-cfg) [ $# -eq 1 ] || [ "$#:${2-}" = 2:--mix ] || die "usage: agent-queue glue class-cfg [--mix]"
       _settings_ready 2>/dev/null || true
       class_cfg ${2:+"$2"} ;;
-    *) die "usage: agent-queue glue pr-state <ref> [--now] | rbw-listing | pr-known <refs> | hand-session [<session>] | plan-phases <plan> | class-cfg [--mix]" ;;
+    # The caller holds the exclusive lock, so the owner reads under it take none of their own.
+    cancel-guard) [ $# -eq 2 ] || [ $# -eq 3 ] || die "usage: agent-queue glue cancel-guard <file> [<ask>]"
+      local AQ_HELD=excl
+      cancel_guard "$2" "${3-}" ;;
+    handoff-head) [ $# -eq 2 ] || die "usage: agent-queue glue handoff-head <dir>"
+      handoff_head "$2" ;;
+    *) die "usage: agent-queue glue pr-state <ref> [--now] | rbw-listing | pr-known <refs> | hand-session [<session>] | plan-phases <plan> | class-cfg [--mix] | cancel-guard <file> [<ask>] | handoff-head <dir>" ;;
   esac
+}
+
+# handoff_head <dir> -> the head a handoff carries, `<branch>@<sha>`, or nothing when the trunk already holds it. The work
+# must be on origin first: a checkout with uncommitted changes, or a head with work the trunk lacks that origin does not
+# have, is refused, so nothing is lost with the old window (agent-queue handoff, src/queue/handverbs.rs).
+handoff_head() {
+  local dir="$1" br sha trunk remote MERGE_PROOF_REMOTE=origin
+  git -C "$dir" rev-parse --git-dir >/dev/null 2>&1 || die "$dir is not a git checkout: pass --dir <the item's worktree>"
+  [ -z "$(git -C "$dir" status --porcelain 2>/dev/null)" ] ||
+    die "$dir has uncommitted changes: commit and push them first, so the next session starts from them"
+  sha="$(git -C "$dir" rev-parse HEAD)"
+  proof_remote "$dir" || [ $? = 1 ] || die "$dir: so_forge_remote cannot name the remote it lands on (2: Forgejo-canonical with no remote on a listed host)"
+  trunk="$(merge_proof_ref "$dir")" || die "$dir has no $MERGE_PROOF_REMOTE default branch (merge_proof_ref) to tell its work from the trunk's"
+  # A head the trunk already holds has no work to carry: the next session starts from the trunk.
+  git -C "$dir" merge-base --is-ancestor "$sha" "$trunk" 2>/dev/null && return 0
+  br="$(git -C "$dir" symbolic-ref --short -q HEAD)" || die "$dir is on a detached head: put the work on a branch and push it first"
+  remote="$(host_creds git -C "$dir" ls-remote "$MERGE_PROOF_REMOTE" "refs/heads/$br" | cut -f1)" || die "$dir cannot read $MERGE_PROOF_REMOTE: its error is above"
+  [ "$remote" = "$sha" ] || die "$br at ${sha:0:12} is not on $MERGE_PROOF_REMOTE${remote:+ ($MERGE_PROOF_REMOTE has ${remote:0:12})}: push it first (git push $MERGE_PROOF_REMOTE $br), so the next session starts from it"
+  printf '%s@%s\n' "$br" "$sha"
 }
 
 # rbw_listing -> "listed" then rbw's folder/name list, or why it could not be read (src/queue/hold.rs rbw_pending). Read-only: only
