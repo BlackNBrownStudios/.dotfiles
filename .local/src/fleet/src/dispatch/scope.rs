@@ -16,6 +16,7 @@ use crate::dispatch::key_text;
 use crate::dispatch::op::{item, line, Ops};
 use crate::dispatch::pace::has_tag;
 use crate::json::Value;
+use crate::sessions::bucket::after_last;
 
 /// The item's tags with `needs:workflow-scope` added when its PR changes a workflow and the tag is
 /// not there yet; None otherwise, a Forgejo PR included (the scope is a gh token's).

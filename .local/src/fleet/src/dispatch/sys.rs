@@ -119,8 +119,6 @@ mod tests {
     #[test]
     fn the_cuts_read_as_their_parameter_expansions() {
         assert_eq!(before_last("o/r#12", '#'), "o/r");
-        assert_eq!(after_last("o/r#12", '#'), "12");
-        assert_eq!(after_last("o/r#12", '/'), "r#12");
         assert_eq!(before_last("12", '#'), "12");
         assert!(is_repo_ref("o/r#1"));
         assert!(!is_repo_ref("o#1/r"));
