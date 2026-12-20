@@ -19,10 +19,11 @@ const GUARDED: &str = r"^(\.github|\.forgejo|\.githooks|\.husky)/";
 const SHOWN_BAD: usize = 3; // mechanism: the paths a refusal names, enough to find the rest
 const LAND_WAITS: i32 = 5; // mechanism: agent-land's exit when the PR waits on a second agent's review
 
+/// git, what it prints shown in the pane as the bash's was.
 fn git(words: &[&str]) -> i32 {
     let mut w = vec!["git"];
     w.extend_from_slice(words);
-    run(&w, &Opt::default()).code
+    sys::shown(&w)
 }
 
 fn git_out(words: &[&str]) -> Option<String> {
@@ -224,23 +225,26 @@ impl Run<'_> {
         let words = [
             "gh", "pr", "create", "--head", &branch, "--title", &title, "--body", &body,
         ];
-        let made = sys::read(&words, None);
-        if !made.ok() {
+        // its stderr shown, so a failed create says why in the pane
+        let made = run(&words, &Opt::default());
+        if made.code != 0 {
             git(&["push", "-q", "origin", "--delete", &branch]);
             return Err(self.back("gh pr create failed"));
         }
-        Ok(made.out.rsplit('/').next().unwrap_or("").to_string())
+        Ok(made
+            .out
+            .trim_end()
+            .rsplit('/')
+            .next()
+            .unwrap_or("")
+            .to_string())
     }
 
     /// agent-land on the PR: landed, parked in review, merged with a failed record, or closed and sent back.
     fn land(&self, pr: &str, here: &str) -> i32 {
         let slug = self.slug;
         // dispatch's one call into agent-land, run here (dispatch_land -), a ratcheted edge between two actors
-        let lrc = run(
-            &["agent-land", pr, "--item", slug, "--ran-checks"],
-            &Opt::default(),
-        )
-        .code;
+        let lrc = sys::shown(&["agent-land", pr, "--item", slug, "--ran-checks"]);
         if lrc == 0 {
             let drc = &self.drc;
             say(

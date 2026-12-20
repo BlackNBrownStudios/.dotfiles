@@ -112,6 +112,13 @@ fn remote(host: &str, agent: &str, ids: &[String]) -> Option<String> {
     let mut words = vec![bin.as_str(), host, "fleet-dispatch", "item-end", agent];
     words.extend(ids.iter().rev().map(String::as_str));
     let r = sys::read(&words, None);
+    if !r.ok() {
+        // a stale or missing worker build exits 3 (front's skew check): said, never read as no answer
+        sys::logline(&format!(
+            "item-end on {host} exited {}: no end reason read",
+            r.code
+        ));
+    }
     let first = r.out.lines().next()?;
     let word = !first.is_empty()
         && first
