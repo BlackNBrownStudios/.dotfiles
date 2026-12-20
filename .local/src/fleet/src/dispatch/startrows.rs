@@ -44,7 +44,8 @@ pub fn start_harness(it: &Value) -> String {
     } else {
         Value::Str(String::new())
     };
-    let pinned = *agent != claude && *agent != Value::Str("claude-cloud".into()) && *agent != routed;
+    let pinned =
+        *agent != claude && *agent != Value::Str("claude-cloud".into()) && *agent != routed;
     if pinned {
         shell_text(it.at("agent"))
     } else {
@@ -98,7 +99,9 @@ pub fn row_restart(
         let live = live.join(" ");
         return Err(format!("row {id} is started, its queue item {id} is {st}, and queue item {live} works it: fleet-dispatch start --item {live}"));
     }
-    let barred = || format!("row {id} is started and its queue item {id} is {st}, so no fresh item is filed");
+    let barred = || {
+        format!("row {id} is started and its queue item {id} is {st}, so no fresh item is filed")
+    };
     match st.as_str() {
         "done cancelled" | "done failed" => Ok(format!("{id} {}", &st[5..])),
         "done ok" if repeat && key_text(it, "pr").is_empty() => Ok(format!("{id} ok")),
@@ -118,7 +121,11 @@ pub fn lane_route(verdict: &Value, over: Option<(&str, &str, &str)>) -> Option<S
         None => {
             let picked = verdict.or("model", verdict.at("dispatch_model"));
             let by = verdict.or("by", &Value::Null);
-            let by = if by.truthy() { shell_text(by) } else { "rule".into() };
+            let by = if by.truthy() {
+                shell_text(by)
+            } else {
+                "rule".into()
+            };
             (shell_text(verdict.at("lane")), by, shell_text(picked))
         }
     };
@@ -139,7 +146,11 @@ pub fn job_fail_item(it: &Value, runner: &str, ended: &str, output: &str) -> Str
         _ => String::new(),
     };
     let prio = it.or("priority", &Value::Null);
-    let prio = if prio.truthy() { shell_text(prio) } else { "high".into() };
+    let prio = if prio.truthy() {
+        shell_text(prio)
+    } else {
+        "high".into()
+    };
     let mut task = format!("{}\n\nIts job item {slug} (runner {runner}) ended {ended}, so it is yours: find why, fix it, run the step and prove what it changed.", key_text(it, "task"));
     if !output.is_empty() {
         task += &format!("\nThe run's output, last 40 lines:\n{output}");
@@ -170,7 +181,11 @@ pub fn doc_ask_brief(d: &DocAsk) -> Vec<String> {
         format!("{dir}/docs")
     };
     let (slug, key, project) = (d.slug, d.key, d.project);
-    let flag = if matches!(d.lane, "" | "agent") { " --owner agent" } else { "" };
+    let flag = if matches!(d.lane, "" | "agent") {
+        " --owner agent"
+    } else {
+        ""
+    };
     let pf = if d.profile.is_empty() {
         String::new()
     } else {
@@ -327,7 +342,9 @@ fn pick_stop_op(c: &Call) -> Result<i32, String> {
 }
 
 pub(crate) const OPS: &Ops = &[
-    ("awaiting-line", &[], 0, |c| Ok(line(awaiting_line(&item(c)?)))),
+    ("awaiting-line", &[], 0, |c| {
+        Ok(line(awaiting_line(&item(c)?)))
+    }),
     ("start-harness", &[], 0, |c| {
         // jq -e read a text that is no JSON as no pin
         let it = json::parse(c.stdin_text()?.trim()).unwrap_or(Value::Null);
@@ -339,17 +356,45 @@ pub(crate) const OPS: &Ops = &[
         emit(item_units(&it).to_string());
         Ok(0)
     }),
-    ("row-restart", &["--project", "--id", "--repeat", "--unread"], 0, row_restart_op),
-    ("lane-route", &["--lane", "--by", "--model"], 0, lane_route_op),
-    ("job-fail-item", &["--runner", "--ended", "--output"], 0, |c| {
-        let it = item(c)?;
-        let (runner, ended) = (need(c, "--runner")?, need(c, "--ended")?);
-        emit(job_fail_item(&it, runner, ended, c.flag("--output").unwrap_or("")));
-        Ok(0)
-    }),
+    (
+        "row-restart",
+        &["--project", "--id", "--repeat", "--unread"],
+        0,
+        row_restart_op,
+    ),
+    (
+        "lane-route",
+        &["--lane", "--by", "--model"],
+        0,
+        lane_route_op,
+    ),
+    (
+        "job-fail-item",
+        &["--runner", "--ended", "--output"],
+        0,
+        |c| {
+            let it = item(c)?;
+            let (runner, ended) = (need(c, "--runner")?, need(c, "--ended")?);
+            emit(job_fail_item(
+                &it,
+                runner,
+                ended,
+                c.flag("--output").unwrap_or(""),
+            ));
+            Ok(0)
+        },
+    ),
     (
         "doc-ask-brief",
-        &["--slug", "--kind", "--project", "--profile", "--lane", "--key", "--docs"],
+        &[
+            "--slug",
+            "--kind",
+            "--project",
+            "--profile",
+            "--lane",
+            "--key",
+            "--docs",
+        ],
         0,
         |c| {
             let d = DocAsk {
@@ -367,7 +412,15 @@ pub(crate) const OPS: &Ops = &[
     ),
     (
         "pick-stop",
-        &["--why", "--started", "--unrouted", "--no-room", "--quiet", "--full", "--falls"],
+        &[
+            "--why",
+            "--started",
+            "--unrouted",
+            "--no-room",
+            "--quiet",
+            "--full",
+            "--falls",
+        ],
         0,
         pick_stop_op,
     ),
@@ -398,7 +451,10 @@ mod tests {
     #[test]
     fn start_harness_is_the_pinned_agent_else_claude() {
         assert_eq!(start_harness(&v(r#"{"agent":"codex"}"#)), "codex");
-        assert_eq!(start_harness(&v(r#"{"agent":"qwen","routed":"codex"}"#)), "qwen");
+        assert_eq!(
+            start_harness(&v(r#"{"agent":"qwen","routed":"codex"}"#)),
+            "qwen"
+        );
         // NEGATIVE CONTROL: claude, claude-cloud, a routed agent and no agent all start claude
         for it in [
             r#"{"agent":"claude"}"#,
@@ -423,18 +479,46 @@ mod tests {
 
     fn closed(st: &str, extra: &str) -> Value {
         let (state, status) = st.split_once(' ').unwrap_or((st, ""));
-        v(&format!(r#"{{"slug":"ar-1","state":"{state}","status":"{status}"{extra}}}"#))
+        v(&format!(
+            r#"{{"slug":"ar-1","state":"{state}","status":"{status}"{extra}}}"#
+        ))
     }
 
     #[test]
     fn row_restart_files_afresh_only_a_closed_failed_or_cancelled_item_no_live_item_works() {
         let none: &[Value] = &[];
-        assert_eq!(row_restart("p", "ar-1", &closed("done failed", ""), Some(none), false).unwrap(), "ar-1 failed");
-        assert_eq!(row_restart("p", "ar-1", &closed("done cancelled", ""), Some(none), false).unwrap(), "ar-1 cancelled");
+        assert_eq!(
+            row_restart("p", "ar-1", &closed("done failed", ""), Some(none), false).unwrap(),
+            "ar-1 failed"
+        );
+        assert_eq!(
+            row_restart(
+                "p",
+                "ar-1",
+                &closed("done cancelled", ""),
+                Some(none),
+                false
+            )
+            .unwrap(),
+            "ar-1 cancelled"
+        );
         // a repeat start takes an ok item with no PR, never one with a PR
-        assert_eq!(row_restart("p", "ar-1", &closed("done ok", ""), Some(none), true).unwrap(), "ar-1 ok");
-        let e = row_restart("p", "ar-1", &closed("done ok", r#","pr":"o/r#2""#), Some(none), true).unwrap_err();
-        assert_eq!(e, "row ar-1 is started and its queue item ar-1 is done ok, so no fresh item is filed");
+        assert_eq!(
+            row_restart("p", "ar-1", &closed("done ok", ""), Some(none), true).unwrap(),
+            "ar-1 ok"
+        );
+        let e = row_restart(
+            "p",
+            "ar-1",
+            &closed("done ok", r#","pr":"o/r#2""#),
+            Some(none),
+            true,
+        )
+        .unwrap_err();
+        assert_eq!(
+            e,
+            "row ar-1 is started and its queue item ar-1 is done ok, so no fresh item is filed"
+        );
         // NEGATIVE CONTROL: an ok item on a first start, a running one, a live twin and an unread queue all refuse
         assert!(row_restart("p", "ar-1", &closed("done ok", ""), Some(none), false).is_err());
         let run = v(r#"{"slug":"ar-1","state":"running"}"#);
@@ -461,9 +545,15 @@ mod tests {
     #[test]
     fn lane_route_reads_the_verdict_or_lays_a_trainee_or_eval_record_over_it() {
         let verdict = v(r#"{"lane":"fast","by":"model","model":"sonnet","class":"docs"}"#);
-        assert_eq!(lane_route(&verdict, None).unwrap(), "fast\x1fmodel\x1fsonnet\x1fdocs");
+        assert_eq!(
+            lane_route(&verdict, None).unwrap(),
+            "fast\x1fmodel\x1fsonnet\x1fdocs"
+        );
         let bare = v(r#"{"lane":"fast","dispatch_model":"haiku"}"#);
-        assert_eq!(lane_route(&bare, None).unwrap(), "fast\x1frule\x1fhaiku\x1f");
+        assert_eq!(
+            lane_route(&bare, None).unwrap(),
+            "fast\x1frule\x1fhaiku\x1f"
+        );
         // a trainee record keeps the verdict's class; an eval one has none
         assert_eq!(
             lane_route(&verdict, Some(("trainee", "rule", "qwen"))).unwrap(),
@@ -479,13 +569,20 @@ mod tests {
 
     #[test]
     fn job_fail_item_keeps_the_job_s_task_and_tags_less_at_and_adds_its_output() {
-        let it = v(r#"{"slug":"deploy-1","project":"web","tags":"deploy at:2026-12-01T10:00 x","task":"Run it\n"}"#);
+        let it = v(
+            r#"{"slug":"deploy-1","project":"web","tags":"deploy at:2026-12-01T10:00 x","task":"Run it\n"}"#,
+        );
         let out = job_fail_item(&it, "deploy-step", "failed", "line 1\nline 2");
         let (head, task) = out.split_once('\n').unwrap();
         assert_eq!(head, "web\x1fhigh\x1fdeploy-1\x1fdeploy x");
         assert_eq!(task, "Run it\n\nIts job item deploy-1 (runner deploy-step) ended failed, so it is yours: find why, fix it, run the step and prove what it changed.\nThe run's output, last 40 lines:\nline 1\nline 2");
         // NEGATIVE CONTROL: no output adds no output section; its own priority is kept
-        let quiet = job_fail_item(&v(r#"{"slug":"j","project":"p","priority":"low"}"#), "r", "with no run record", "");
+        let quiet = job_fail_item(
+            &v(r#"{"slug":"j","project":"p","priority":"low"}"#),
+            "r",
+            "with no run record",
+            "",
+        );
         assert!(quiet.starts_with("p\x1flow\x1fj\x1f\n\n\nIts job item j"));
         assert!(!quiet.contains("last 40 lines"));
     }
@@ -506,10 +603,18 @@ mod tests {
         assert_eq!(b[0], "This is agent-queue item s1, promoted from the board row \"ar-9\", a research row: it ends on a doc and an ask, never a PR, a merge or a publish.");
         assert!(b[1].starts_with("Write the doc under /lab/web/docs, then"));
         assert!(b[2].contains("ask=<ask id>; notes ptask web --owner agent done \"ar-9\" --proof doc:<doc path>; agent-queue move s1"));
-        let human = doc_ask_brief(&DocAsk { profile: "home", lane: "human", ..d });
+        let human = doc_ask_brief(&DocAsk {
+            profile: "home",
+            lane: "human",
+            ..d
+        });
         assert!(human[2].contains("; notes --profile home ptask web done \"ar-9\""));
         // NEGATIVE CONTROL: no row key and no summary name no row and the default dir
-        let bare = doc_ask_brief(&DocAsk { key: "", summary: "", ..d });
+        let bare = doc_ask_brief(&DocAsk {
+            key: "",
+            summary: "",
+            ..d
+        });
         assert!(bare[0].starts_with("This is agent-queue item s1, a research row"));
         assert!(bare[1].contains("under the docs/ dir beside the project summary.md,"));
         assert!(bare[2].contains("ask=<ask id>; agent-queue move s1 done"));
@@ -544,25 +649,71 @@ mod tests {
     fn pick_stop_names_and_settles_only_the_items_its_own_call_left_unrouted() {
         let route = ["t1 (codex: over its pace)"];
         let why = "no checkout here for web: fix-web";
-        let earlier = PickStop { no_route: &route, ..stop(why) };
+        let earlier = PickStop {
+            no_route: &route,
+            ..stop(why)
+        };
         assert_eq!(pick_stop(&earlier), (Stop::Noop, why.to_string()));
-        let own = PickStop { unrouted: true, ..earlier };
+        let own = PickStop {
+            unrouted: true,
+            ..earlier
+        };
         assert_eq!(
             pick_stop(&own),
             (Stop::Held, "no source with room takes t1 (codex: over its pace); and no checkout here for web: fix-web".to_string())
         );
-        let room = PickStop { no_room: "claude: no account has room", ..own };
-        assert!(pick_stop(&room).1.starts_with("claude: no account has room, so no source with room takes t1"));
+        let room = PickStop {
+            no_room: "claude: no account has room",
+            ..own
+        };
+        assert!(pick_stop(&room)
+            .1
+            .starts_with("claude: no account has room, so no source with room takes t1"));
     }
 
     #[test]
     fn pick_stop_says_after_a_start_noops_a_full_fleet_and_holds_the_rest() {
-        assert_eq!(pick_stop(&PickStop { started: 1, ..stop("x") }).0, Stop::Say);
-        assert_eq!(pick_stop(&PickStop { quiet: true, ..stop("x") }).0, Stop::Say);
-        assert_eq!(pick_stop(&PickStop { full: true, ..stop("x") }).0, Stop::Noop);
-        assert_eq!(pick_stop(&PickStop { falls: true, ..stop("no checkout here for a") }).0, Stop::Checkout);
+        assert_eq!(
+            pick_stop(&PickStop {
+                started: 1,
+                ..stop("x")
+            })
+            .0,
+            Stop::Say
+        );
+        assert_eq!(
+            pick_stop(&PickStop {
+                quiet: true,
+                ..stop("x")
+            })
+            .0,
+            Stop::Say
+        );
+        assert_eq!(
+            pick_stop(&PickStop {
+                full: true,
+                ..stop("x")
+            })
+            .0,
+            Stop::Noop
+        );
+        assert_eq!(
+            pick_stop(&PickStop {
+                falls: true,
+                ..stop("no checkout here for a")
+            })
+            .0,
+            Stop::Checkout
+        );
         // NEGATIVE CONTROL: any other why with nothing started holds the pass
         assert_eq!(pick_stop(&stop("account over its pace")).0, Stop::Held);
-        assert_eq!(pick_stop(&PickStop { falls: true, ..stop("account over its pace") }).0, Stop::Held);
+        assert_eq!(
+            pick_stop(&PickStop {
+                falls: true,
+                ..stop("account over its pace")
+            })
+            .0,
+            Stop::Held
+        );
     }
 }
