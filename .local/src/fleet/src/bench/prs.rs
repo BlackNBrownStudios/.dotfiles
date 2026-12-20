@@ -164,15 +164,12 @@ fn idle_h(t: i64, at: &Value) -> Result<Value, String> {
 /// rather than failing every PR's class.
 fn ran_h(p: &Value, t: i64) -> Value {
     let idle = p.at("idle_h").clone();
+    let running = p.at("owner").at("state").as_str() == Some("running");
     match p.at("owner").at("started") {
-        s @ Value::Str(_) if p.at("owner").at("state").as_str() == Some("running") => idle_h(t, s)
-            .map_or(idle, |r| {
-                if json::cmp(&r, &idle) == Ordering::Less {
-                    r
-                } else {
-                    idle
-                }
-            }),
+        s @ Value::Str(_) if running => match idle_h(t, s) {
+            Ok(r) if json::cmp(&r, &idle) == Ordering::Less => r,
+            _ => idle,
+        },
         _ => idle,
     }
 }
