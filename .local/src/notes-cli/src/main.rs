@@ -266,7 +266,8 @@ enum Cmd {
         #[arg(long, conflicts_with_all = ["json", "version", "done_days"])]
         weigh: bool,
     },
-    /// Triage the dated-capture inbox (list / add / archive). No subcommand = list.
+    /// Triage the dated-capture inbox (list / add / archive, and show / edit / drop / restore /
+    /// dropped over one capture line). No subcommand = list.
     Inbox {
         #[command(subcommand)]
         sub: Option<InboxCmd>,
@@ -1282,6 +1283,40 @@ enum InboxCmd {
         /// Archive every dated capture before YYYY-MM-DD
         #[arg(long)]
         before: Option<String>,
+    },
+    /// The first matching capture line (above its file's first `## `), oldest file first, and
+    /// its detail lines
+    Show {
+        #[command(flatten)]
+        line: crate::outbox_cmd::LineQuery,
+    },
+    /// Replace the first matching capture line's words; its bullet, marker and detail lines stay
+    Edit {
+        /// The line's new words
+        #[arg(long, value_name = "WORDS")]
+        to: String,
+        #[command(flatten)]
+        line: crate::outbox_cmd::LineQuery,
+    },
+    /// Move the first matching capture line to its file's `## Dropped`, stamped with the why,
+    /// the day and who
+    Drop {
+        /// Why it goes: vague, dup, done, stale, not-work, split, or your own words
+        #[arg(long, value_name = "REASON")]
+        why: String,
+        #[command(flatten)]
+        line: crate::outbox_cmd::LineQuery,
+    },
+    /// Put the first matching `## Dropped` entry back where it was in its capture file
+    Restore {
+        #[command(flatten)]
+        line: crate::outbox_cmd::LineQuery,
+    },
+    /// Every capture file's `## Dropped` (TSV `day<TAB>by<TAB>why<TAB>text`)
+    Dropped {
+        /// One JSON array of `{file, line, text, why, day, by, details}` instead
+        #[arg(long)]
+        json: bool,
     },
 }
 

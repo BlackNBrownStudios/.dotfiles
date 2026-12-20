@@ -5,6 +5,7 @@
 //! the file's text and returns new text, so the caller owns the lock, the write and the event.
 
 use crate::md;
+use crate::project_tasks::{Pick, Writer};
 use crate::sheet::{self, InboxLine};
 use chrono::NaiveDate;
 
@@ -51,6 +52,50 @@ pub(crate) struct Dropped {
     pub by: String,
     /// Its place among the lines of its section when it was dropped.
     pub at: usize,
+}
+
+/// Who a drop is stamped by, from the environment ([`Writer::stamp_name`]).
+pub(crate) fn who() -> String {
+    Writer::from_env(None).stamp_name()
+}
+
+/// One dropped entry as `<store> dropped --json` prints it.
+pub(crate) fn dropped_json(d: &Dropped) -> serde_json::Value {
+    serde_json::json!({
+        "line": d.entry.line, "text": d.text, "why": d.why, "day": dropped_day(d),
+        "by": d.by, "details": d.entry.details,
+    })
+}
+
+/// One dropped entry as `<store> dropped` prints it: `day<TAB>by<TAB>why<TAB>text`, `-` undated.
+pub(crate) fn dropped_tsv(d: &Dropped) -> String {
+    let on = dropped_day(d).unwrap_or_else(|| "-".into());
+    format!("{on}\t{}\t{}\t{}", d.by, d.why, d.text)
+}
+
+/// A store's `## Dropped` printed by its `dropped` verb: a JSON array or one TSV row each.
+pub(crate) fn print_dropped(gone: &[Dropped], json: bool) {
+    if json {
+        let rows: Vec<serde_json::Value> = gone.iter().map(dropped_json).collect();
+        println!("{}", serde_json::Value::Array(rows));
+    } else {
+        for d in gone {
+            println!("{}", dropped_tsv(d));
+        }
+    }
+}
+
+fn dropped_day(d: &Dropped) -> Option<String> {
+    d.on.map(|on| on.format("%Y-%m-%d").to_string())
+}
+
+/// Whether `pick` names this dropped entry: its words hold the query, or with `--exact` its
+/// whole line or its words as they read before the drop are the query.
+pub(crate) fn dropped_hits(pick: &Pick, d: &Dropped) -> bool {
+    match pick {
+        Pick::Words(q) | Pick::Id(q) => d.text.to_lowercase().contains(q.as_str()),
+        Pick::Exact(whole) => d.entry.raw == *whole || d.text == *whole,
+    }
 }
 
 /// `content` with the first line of `## <heading>` that `hits` accepts moved to the end of

@@ -2,7 +2,7 @@
 //! kept by [`crate::line_store`].
 
 use super::*;
-use crate::line_store::{self, Stamp};
+use crate::line_store::{self, dropped_hits, who, Stamp};
 
 /// `inbox add <words> [--detail <line>]...`: the words as a new line at the end of `## Inbox`.
 pub fn inbox_add(
@@ -123,24 +123,7 @@ pub fn inbox_dropped(p: &Profile, name: &str, json: bool) -> Result<i32> {
         Some((_, content)) => line_store::dropped(&content),
         None => Vec::new(),
     };
-    let day = |d: &line_store::Dropped| d.on.map(|on| on.format("%Y-%m-%d").to_string());
-    if json {
-        let rows: Vec<serde_json::Value> = gone
-            .iter()
-            .map(|d| {
-                serde_json::json!({
-                    "line": d.entry.line, "text": d.text, "why": d.why, "day": day(d),
-                    "by": d.by, "details": d.entry.details,
-                })
-            })
-            .collect();
-        println!("{}", serde_json::Value::Array(rows));
-        return Ok(0);
-    }
-    for d in &gone {
-        let on = day(d).unwrap_or_else(|| "-".into());
-        println!("{on}\t{}\t{}\t{}", d.by, d.why, d.text);
-    }
+    line_store::print_dropped(&gone, json);
     Ok(0)
 }
 
@@ -153,23 +136,4 @@ fn sheet_of(p: &Profile, name: &str) -> Result<(PathBuf, String)> {
 fn no_line(name: &str, pick: &Pick) -> Result<i32> {
     eprintln!("no inbox line matches '{pick}' in {name}");
     Ok(1)
-}
-
-/// Whether `pick` names this dropped entry: its words hold the query, or with `--exact` its
-/// whole line or its words as they read before the drop are the query.
-fn dropped_hits(pick: &Pick, d: &line_store::Dropped) -> bool {
-    match pick {
-        Pick::Words(q) | Pick::Id(q) => d.text.to_lowercase().contains(q.as_str()),
-        Pick::Exact(whole) => d.entry.raw == *whole || d.text == *whole,
-    }
-}
-
-/// Who a drop is stamped by: `human` at a terminal, else the vouched runner, else `agent`.
-fn who() -> String {
-    let w = Writer::from_env(None);
-    if w.person {
-        "human".into()
-    } else {
-        w.name.unwrap_or_else(|| "agent".into())
-    }
 }

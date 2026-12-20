@@ -393,12 +393,7 @@ fn cmd_ptask_file(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
 /// The inbox line a query names: its words, or with `--exact` its whole line or whole words. An
 /// inbox line is no row yet, so it is never resolved against the board's rows.
 fn inbox_pick(ctx: &PtaskCtx, query: &[String]) -> Result<Pick> {
-    let q = query.join(" ");
-    if ctx.exact {
-        Ok(Pick::Exact(q.trim().to_string()))
-    } else {
-        Pick::new(&q, false)
-    }
+    Pick::line(&query.join(" "), ctx.exact)
 }
 
 /// `notes ptask <name> inbox [verb]`: list the Inbox, or act on one of its lines.
@@ -542,7 +537,11 @@ fn cmd_outbox(prof: &Prof, log: &Log, sub: Option<OutboxCmd>) -> Result<i32> {
         None => outbox::list(prof, false),
         Some(OutboxCmd::List { json }) => outbox::list(prof, json),
         Some(OutboxCmd::Split) => outbox::split(prof),
-        Some(OutboxCmd::Show { json }) => outbox::show(prof, json),
+        Some(OutboxCmd::Show { exact, query, .. }) if !query.is_empty() => {
+            outbox::show_line(prof, &Pick::line(&query.join(" "), exact)?)
+        }
+        Some(OutboxCmd::Show { json, .. }) => outbox::show(prof, json),
+        Some(OutboxCmd::Edit { to, line }) => outbox::edit_line(prof, log, &line.pick()?, &to),
         Some(OutboxCmd::Put { base }) => outbox::put(prof, log, &base, &read_stdin()?),
         Some(OutboxCmd::Add { text }) => outbox::add(prof, log, &text.join(" ")),
         Some(OutboxCmd::Move { project, why, raw }) => {
@@ -551,9 +550,9 @@ fn cmd_outbox(prof: &Prof, log: &Log, sub: Option<OutboxCmd>) -> Result<i32> {
         Some(OutboxCmd::Answer { raw }) => {
             outbox::answer(prof, log, &raw.join(" "), &read_stdin()?)
         }
-        Some(OutboxCmd::Drop { why, raw }) => {
-            outbox::drop_line(prof, log, &raw.join(" "), why.as_deref())
-        }
+        Some(OutboxCmd::Drop { why, line }) => outbox::drop_line(prof, log, &line.pick()?, &why),
+        Some(OutboxCmd::Restore { line }) => outbox::restore_line(prof, log, &line.pick()?),
+        Some(OutboxCmd::Dropped { json }) => outbox::dropped(prof, json),
         Some(OutboxCmd::Idea { project, raw }) => {
             outbox::idea_line(prof, log, &project, &raw.join(" "))
         }
@@ -572,6 +571,15 @@ fn cmd_inbox(prof: &Prof, log: &Log, sub: Option<InboxCmd>) -> Result<i32> {
             stale,
             before,
         }) => inbox::archive(prof, log, target.as_deref(), stale, before.as_deref())?,
+        Some(InboxCmd::Show { line }) => return inbox::show_line(prof, &line.pick()?),
+        Some(InboxCmd::Edit { to, line }) => {
+            return inbox::edit_line(prof, log, &line.pick()?, &to)
+        }
+        Some(InboxCmd::Drop { why, line }) => {
+            return inbox::drop_line(prof, log, &line.pick()?, &why)
+        }
+        Some(InboxCmd::Restore { line }) => return inbox::restore_line(prof, log, &line.pick()?),
+        Some(InboxCmd::Dropped { json }) => return inbox::dropped(prof, json),
     }
     Ok(0)
 }

@@ -1,6 +1,23 @@
 //! `notes outbox`'s subcommands, the verbs over `<vault>/outbox.md` (`crate::outbox`).
 
-use clap::Subcommand;
+use clap::{Args, Subcommand};
+
+/// The line a line verb (`show`, `edit`, `drop`, `restore`) names: the first whose words hold
+/// QUERY, or with `--exact` the line that is QUERY byte for byte or word for word.
+#[derive(Args)]
+pub(crate) struct LineQuery {
+    /// QUERY is the whole line (a raw line, `- [ ] ...`, after `--`) or its whole words
+    #[arg(long)]
+    pub exact: bool,
+    #[arg(required = true, num_args = 1..)]
+    pub query: Vec<String>,
+}
+
+impl LineQuery {
+    pub(crate) fn pick(&self) -> anyhow::Result<crate::project_tasks::Pick> {
+        crate::project_tasks::Pick::line(&self.query.join(" "), self.exact)
+    }
+}
 
 #[derive(Subcommand)]
 pub(crate) enum OutboxCmd {
@@ -12,10 +29,23 @@ pub(crate) enum OutboxCmd {
         #[arg(long)]
         json: bool,
     },
-    /// The items as agent-web's Daily outbox edits them (`--json`: `{path, hash, text, waiting, tags}`)
+    /// The items as agent-web's Daily outbox edits them (`--json`: `{path, hash, text, waiting, tags}`);
+    /// with a QUERY, the first matching line and its detail lines
     Show {
-        #[arg(long)]
+        #[arg(long, conflicts_with = "query")]
         json: bool,
+        /// QUERY is the whole line or its whole words
+        #[arg(long, requires = "query")]
+        exact: bool,
+        query: Vec<String>,
+    },
+    /// Replace the first matching line's words; its bullet, checkbox, marker and detail lines stay
+    Edit {
+        /// The line's new words
+        #[arg(long, value_name = "WORDS")]
+        to: String,
+        #[command(flatten)]
+        line: LineQuery,
     },
     /// Replace the items with stdin when the file's hash is still BASE; exit 3 and write
     /// nothing when it changed since
@@ -44,15 +74,27 @@ pub(crate) enum OutboxCmd {
         #[arg(required = true, num_args = 1..)]
         raw: Vec<String>,
     },
-    /// Take the line that is RAW byte for byte out of the outbox, filing nothing, because the
-    /// person said it needs no row (the sweep's write path for a "drop" answer), or the triager
-    /// skipped a session's follow-up
+    /// Move the first matching line to the outbox's `## Dropped`, stamped with the why, the day
+    /// and who, filing nothing: the person said it needs no row (the sweep's write path for a
+    /// "drop" answer), or the triager skipped a session's follow-up
     Drop {
-        /// Why it was dropped, kept on its `dropped` event
+        /// Why it asks for no row: `vague`, `dup <id>`, `done`, `stale`, `not-work`, or any
+        /// words; kept on the stamp and its `dropped` event
         #[arg(long, value_name = "WHY")]
-        why: Option<String>,
-        #[arg(required = true, num_args = 1..)]
-        raw: Vec<String>,
+        why: String,
+        #[command(flatten)]
+        line: LineQuery,
+    },
+    /// Put the first matching `## Dropped` line back in `## Outbox` where it was
+    Restore {
+        #[command(flatten)]
+        line: LineQuery,
+    },
+    /// List `## Dropped`, oldest first (TSV `day<TAB>by<TAB>why<TAB>text`)
+    Dropped {
+        /// One JSON array of `{line, text, why, day, by, details}` instead
+        #[arg(long)]
+        json: bool,
     },
     /// Move the person's own line that is RAW byte for byte into PROJECT's `ideas.md` (triage's
     /// write path for an `idea`: a note to self that names no task); an agent's line exits 2
