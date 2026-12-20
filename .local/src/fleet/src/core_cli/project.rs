@@ -19,10 +19,9 @@ use project_map::Registry;
 fn answer(reg: Option<&Registry>, verb: &str, args: &[&str]) -> Option<Vec<String>> {
     let some = |v: Option<String>| v.into_iter().collect::<Vec<_>>();
     Some(match (verb, args) {
-        ("canonical", [name]) => vec![reg.map_or_else(
-            || project_map::bare_name(name),
-            |r| r.canonical(name),
-        )],
+        ("canonical", [name]) => {
+            vec![reg.map_or_else(|| project_map::bare_name(name), |r| r.canonical(name))]
+        }
         ("of-code", [code]) => some(reg.and_then(|r| r.of_code(code)).map(str::to_string)),
         ("codes", []) => vec![reg.map(|r| r.codes().join("|")).unwrap_or_default()],
         ("board", [name]) => some(reg.and_then(|r| r.board(name))),
@@ -53,7 +52,9 @@ pub fn run(args: &[String]) -> i32 {
     let reg = project_map::cached();
     match answer(reg.as_deref(), verb, &a) {
         Some(lines) => print_lines(lines),
-        None => usage(&format!("project: unknown verb or wrong arguments '{verb}'")),
+        None => usage(&format!(
+            "project: unknown verb or wrong arguments '{verb}'"
+        )),
     }
 }
 
@@ -97,7 +98,10 @@ mod tests {
     #[test]
     fn with_no_registry_the_names_are_their_own() {
         let ask = |verb: &str, args: &[&str]| answer(None, verb, args).expect("a known verb");
-        assert_eq!(ask("canonical", &["BlackNBrownStudios/.dotfiles/"]), ["dotfiles"]);
+        assert_eq!(
+            ask("canonical", &["BlackNBrownStudios/.dotfiles/"]),
+            ["dotfiles"]
+        );
         assert_eq!(ask("for-path", &["/home/u/.dotfiles"]), ["dotfiles"]);
         assert_eq!(ask("slug", &["unity-core-playground"]), ["ucp"]);
         assert_eq!(ask("slug", &["dotfiles"]), ["dotfiles"]);

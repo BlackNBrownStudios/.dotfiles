@@ -1301,17 +1301,8 @@ mod tests {
         assert!(ok, "git {args:?} in {}", dir.display());
     }
 
-    /// Every case `tests/unit/project_name.bats` pins for `resolve_project_name` (a wrapper of
-    /// `agent-core project for-path` since P177), built as real git trees and answered by
-    /// `project_for_path`. The worktree root goes in as an argument, so no test mutates the
-    /// process environment.
-    #[test]
-    fn project_for_path_answers_each_case() {
-        let root = std::env::temp_dir().join(format!("project-map-pfp-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        let s = root.canonicalize().unwrap();
-        let (repos, wt, tmp, home) = (s.join("repos"), s.join("wt"), s.join("tmp"), s.join("home"));
+    /// The monorepo `mono` under `repos` and its worktrees, one per branch rule the cases pin.
+    fn pfp_mono(repos: &Path, wt: &Path) -> PathBuf {
         let mono = repos.join("mono");
         for d in ["apps/alpha/api", "apps/beta", "packages/shared"] {
             std::fs::create_dir_all(mono.join(d)).unwrap();
@@ -1341,6 +1332,12 @@ mod tests {
         add_wt(&repos.join("mono-wt6"), "release/packages-v2.0.0");
         add_wt(&repos.join("mono-wt7"), "release/beta-web-v1.0-v2");
         add_wt(&wt.join("unrelated-name"), "side");
+        mono
+    }
+
+    /// The directories, the stray git trees and the registry around `mono`, under `s`.
+    fn pfp_registry(s: &Path, mono: &Path) -> Registry {
+        let (repos, wt, tmp, home) = (s.join("repos"), s.join("wt"), s.join("tmp"), s.join("home"));
         // git keeps no empty directory, so a worktree's subdirectories are made by hand.
         for d in [
             repos.join("mono-wt2/apps/beta"),
@@ -1383,7 +1380,22 @@ mod tests {
             }
         });
         std::fs::write(&map, json.to_string()).unwrap();
-        let reg = Registry::from_path(&map).unwrap();
+        Registry::from_path(&map).unwrap()
+    }
+
+    /// Every case `tests/unit/project_name.bats` pins for `resolve_project_name` (a wrapper of
+    /// `agent-core project for-path` since P177), built as real git trees and answered by
+    /// `project_for_path`. The worktree root goes in as an argument, so no test mutates the
+    /// process environment.
+    #[test]
+    fn project_for_path_answers_each_case() {
+        let root = std::env::temp_dir().join(format!("project-map-pfp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let s = root.canonicalize().unwrap();
+        let (repos, wt, tmp, home) = (s.join("repos"), s.join("wt"), s.join("tmp"), s.join("home"));
+        let mono = pfp_mono(&repos, &wt);
+        let reg = pfp_registry(&s, &mono);
 
         let cases: &[(PathBuf, &str)] = &[
             (mono.clone(), "mono-canon"),
