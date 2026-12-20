@@ -7,6 +7,7 @@
 use super::{findings, findings_text, flow, records, routes, watch};
 use crate::front::Verb;
 use crate::json::Value;
+use crate::queue::add::env;
 use std::path::{Path, PathBuf};
 
 /// The verbs the front runs natively.
@@ -22,10 +23,6 @@ const LOOP_WINDOW_S: i64 = 7 * 86400; // mechanism: the loop_dark KPI is defined
 
 /// What a `respond` may say it did.
 const RESPONSE_ACTIONS: [&str; 5] = ["paged", "asked", "filed-row", "cancelled", "fixed"];
-
-fn env(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|v| !v.is_empty())
-}
 
 fn fail(e: &str) -> i32 {
     agent_core::settings::say("fleet-bench", e);
