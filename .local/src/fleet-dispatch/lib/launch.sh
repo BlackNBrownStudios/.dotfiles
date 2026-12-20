@@ -590,7 +590,7 @@ resume_thread() {
 # harness (pay-per-use, GLM) is overflow: routed, it takes only a class it was promoted for or its trial
 # pick, only while no account has room, and only tier-1 work, so an unscored lane never spends on spare work.
 # Where the start lands must run the harness (place_harness_why): a placed worker's kit, or here the source's login.
-# Refused, it returns 2 rather than 1 when claude was its one candidate (store claude-only).
+# Refused, it returns 2 rather than 1 when claude was its one candidate (store claude-only), never on the trainee floor, whose candidates are its harness alone.
 route() {
   local it="$1" verdict="$2" cands h m src tier pinned=0 overflow excl='' erc='' hl pwhy project trn why=()
   ROUTE_HARNESS='' ROUTE_MODEL='' ROUTE_WHY=''
@@ -658,6 +658,5 @@ route() {
     # No readable map: claude is the one harness a start could launch.
     jq -r '.[] | select(.harness == "claude") | "claude "' <<<"$cands")
   ROUTE_WHY=$(printf '%s; ' "${why[@]}"); ROUTE_WHY=${ROUTE_WHY%; }
-  # the trainee floor's candidates are its harness alone, so only a claude-only list off that floor returns 2
   [ "${TRAINEE_PASS:-0}" = 0 ] && dispatch_store claude-only <<<"$cands" && return 2; return 1   # mechanism: the trainee floor's own mark
 }

@@ -25,10 +25,3 @@ pub(crate) fn key_text(it: &Value, key: &str) -> String {
         String::new()
     }
 }
-
-/// The bash entry's `say`: `fleet-dispatch: <text>` on stderr; SAY_QUIET=1 drops it, as it does there.
-pub(crate) fn say(text: &str) {
-    if std::env::var("SAY_QUIET").as_deref() != Ok("1") {
-        eprintln!("fleet-dispatch: {text}");
-    }
-}

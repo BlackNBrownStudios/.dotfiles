@@ -16,8 +16,8 @@
 //! trainee-kind-ok --kinds F KIND         exit 0 when the kind registry F lets a trainee take KIND, else 1 (trainee.sh)
 //! no-diff-kind FILE                      the kind of no-diff FILE's first line declares, the file then removed; nothing with no file (trainee.sh)
 
-use super::{launch, restore, say, start, trainee};
-use crate::call::{emit, front, Call};
+use super::{launch, restore, start, trainee};
+use crate::call::{emit, front, say, Call};
 use crate::json::{self, Value};
 
 /// The item's JSON on stdin: empty stdin is null; a text that does not parse refuses the call.
@@ -39,146 +39,145 @@ fn takes(c: &Call, known: &[&str], words: usize) -> Result<(), String> {
     }
 }
 
-/// Print a text unless it is empty: an empty answer is nothing on stdout, as the bash's was.
-fn say_text(s: &str) {
+/// Print a text unless it is empty, exit 0: an empty answer is nothing on stdout, as the bash's was.
+fn text_out(s: &str) -> i32 {
     if !s.is_empty() {
         emit(s);
     }
+    0
 }
 
 /// A launch flag's answer: the flags on stdout, or the refusal said and exit 2 (the start stops).
 fn flags(r: Result<String, String>) -> i32 {
     match r {
-        Ok(s) => {
-            say_text(&s);
-            0
-        }
+        Ok(s) => text_out(&s),
         Err(why) => {
-            say(&why);
+            say("fleet-dispatch", &why);
             2
         }
     }
 }
 
 fn line(l: Option<String>) -> i32 {
-    say_text(&l.unwrap_or_default());
-    0
+    text_out(&l.unwrap_or_default())
+}
+
+type Op = fn(&Call) -> Result<i32, String>;
+
+/// Each op: its name, the flags it takes, how many words, and its body.
+const OPS: &[(&str, &[&str], usize, Op)] = &[
+    ("claude-effort", &[], 0, |c| {
+        Ok(flags(launch::effort(&item(c)?)))
+    }),
+    ("claude-context", &["--sandbox"], 0, |c| {
+        Ok(flags(launch::context(
+            &item(c)?,
+            c.flag("--sandbox").unwrap_or(""),
+        )))
+    }),
+    ("claude-pin", &[], 0, |c| {
+        Ok(text_out(&launch::pin(&item(c)?)))
+    }),
+    ("claude-only", &[], 0, claude_only),
+    ("harness-key-file", &["--harnesses"], 1, harness_key_file),
+    ("newest-owner", &[], 1, newest_owner),
+    ("item-comments", &[], 0, |c| {
+        Ok(text_out(&start::comments(&item(c)?).join("\n")))
+    }),
+    ("handoff-line", &[], 0, |c| {
+        Ok(line(start::handoff_line(&item(c)?)))
+    }),
+    ("salvage-line", &[], 0, |c| {
+        Ok(line(start::salvage_line(&item(c)?)))
+    }),
+    ("lost-line", &[], 0, |c| {
+        Ok(line(start::lost_line(&item(c)?)))
+    }),
+    ("start-routed", &[], 1, |c| {
+        let h = c.word(0, "a harness")?;
+        Ok(text_out(&start::routed(&item(c)?, h)))
+    }),
+    ("item-points", &[], 0, |c| {
+        Ok(line(trainee::points(&item(c)?)))
+    }),
+    ("trainee-kind-ok", &["--kinds"], 1, trainee_kind_ok),
+    ("no-diff-kind", &[], 1, no_diff_kind),
+];
+
+fn claude_only(c: &Call) -> Result<i32, String> {
+    // jq -e read a text that is no JSON, or none, as false
+    let text = c.stdin_text()?;
+    let only = json::parse(text.trim()).is_some_and(|v| launch::claude_only(&v));
+    Ok(if only { 0 } else { 1 })
+}
+
+fn harness_key_file(c: &Call) -> Result<i32, String> {
+    let h = c.word(0, "a harness")?;
+    let f = c
+        .flag("--harnesses")
+        .ok_or("harness-key-file needs --harnesses")?;
+    let map = match std::fs::read_to_string(f).map(|t| json::parse(t.trim())) {
+        Ok(Some(m)) => m,
+        Ok(None) => return Err(format!("harness-key-file: {f} is no JSON value")),
+        Err(e) => return Err(format!("harness-key-file: {f}: {e}")),
+    };
+    let home = std::env::var("HOME").unwrap_or_default();
+    Ok(match launch::key_file(&map, h, &home) {
+        Some(p) => {
+            emit(p);
+            0
+        }
+        None => 1,
+    })
+}
+
+fn newest_owner(c: &Call) -> Result<i32, String> {
+    let id = c.word(0, "a claude id")?;
+    // jq's errors went to /dev/null: a text that is no JSON owns nothing
+    let text = c.stdin_text()?;
+    if let Some(it) = json::parse(text.trim()).filter(|it| restore::newest_owner(it, id)) {
+        emit(it.to_json());
+    }
+    Ok(0)
+}
+
+fn trainee_kind_ok(c: &Call) -> Result<i32, String> {
+    let kind = c.words.first().map_or("", String::as_str);
+    // a registry that cannot be opened passes, as `[ -r ]` let it; one that opens but does not read refuses
+    let text = match std::fs::File::open(c.flag("--kinds").unwrap_or("")) {
+        Ok(mut f) => {
+            let mut t = String::new();
+            Some(std::io::Read::read_to_string(&mut f, &mut t).map_or(String::new(), |_| t))
+        }
+        Err(_) => None,
+    };
+    Ok(if trainee::kind_ok(text.as_deref(), kind) {
+        0
+    } else {
+        1
+    })
+}
+
+fn no_diff_kind(c: &Call) -> Result<i32, String> {
+    let f = std::path::Path::new(c.word(0, "a file")?);
+    if !f.is_file() {
+        return Ok(0);
+    }
+    let text = std::fs::read(f).unwrap_or_default();
+    let first = text.split(|b| *b == b'\n').next().unwrap_or(&[]);
+    // removed before the diff is saved, so it never counts as the run's diff
+    let _ = std::fs::remove_file(f);
+    emit(trainee::no_diff_kind(first));
+    Ok(0)
 }
 
 fn dispatch(c: &Call) -> Result<i32, String> {
-    match c.op.as_str() {
-        "claude-effort" => {
-            takes(c, &[], 0)?;
-            Ok(flags(launch::effort(&item(c)?)))
-        }
-        "claude-context" => {
-            takes(c, &["--sandbox"], 0)?;
-            Ok(flags(launch::context(
-                &item(c)?,
-                c.flag("--sandbox").unwrap_or(""),
-            )))
-        }
-        "claude-pin" => {
-            takes(c, &[], 0)?;
-            say_text(&launch::pin(&item(c)?));
-            Ok(0)
-        }
-        "claude-only" => {
-            takes(c, &[], 0)?;
-            // jq -e read a text that is no JSON, or none, as false
-            let text = c.stdin_text()?;
-            let only = json::parse(text.trim()).is_some_and(|v| launch::claude_only(&v));
-            Ok(if only { 0 } else { 1 })
-        }
-        "harness-key-file" => {
-            takes(c, &["--harnesses"], 1)?;
-            let h = c.word(0, "a harness")?;
-            let f = c
-                .flag("--harnesses")
-                .ok_or("harness-key-file needs --harnesses")?;
-            let map = match std::fs::read_to_string(f).map(|t| json::parse(t.trim())) {
-                Ok(Some(m)) => m,
-                Ok(None) => return Err(format!("harness-key-file: {f} is no JSON value")),
-                Err(e) => return Err(format!("harness-key-file: {f}: {e}")),
-            };
-            let home = std::env::var("HOME").unwrap_or_default();
-            Ok(match launch::key_file(&map, h, &home) {
-                Some(p) => {
-                    emit(p);
-                    0
-                }
-                None => 1,
-            })
-        }
-        "newest-owner" => {
-            takes(c, &[], 1)?;
-            let id = c.word(0, "a claude id")?;
-            // jq's errors went to /dev/null: a text that is no JSON owns nothing
-            let text = c.stdin_text()?;
-            if let Some(it) = json::parse(text.trim()).filter(|it| restore::newest_owner(it, id)) {
-                emit(it.to_json());
-            }
-            Ok(0)
-        }
-        "item-comments" => {
-            takes(c, &[], 0)?;
-            say_text(&start::comments(&item(c)?).join("\n"));
-            Ok(0)
-        }
-        "handoff-line" => {
-            takes(c, &[], 0)?;
-            Ok(line(start::handoff_line(&item(c)?)))
-        }
-        "salvage-line" => {
-            takes(c, &[], 0)?;
-            Ok(line(start::salvage_line(&item(c)?)))
-        }
-        "lost-line" => {
-            takes(c, &[], 0)?;
-            Ok(line(start::lost_line(&item(c)?)))
-        }
-        "start-routed" => {
-            takes(c, &[], 1)?;
-            let h = c.word(0, "a harness")?;
-            say_text(&start::routed(&item(c)?, h));
-            Ok(0)
-        }
-        "item-points" => {
-            takes(c, &[], 0)?;
-            Ok(line(trainee::points(&item(c)?)))
-        }
-        "trainee-kind-ok" => {
-            takes(c, &["--kinds"], 1)?;
-            let kind = c.words.first().map_or("", String::as_str);
-            // a registry that cannot be opened passes, as `[ -r ]` let it; one that opens but does not read refuses
-            let text = match std::fs::File::open(c.flag("--kinds").unwrap_or("")) {
-                Ok(mut f) => {
-                    let mut t = String::new();
-                    Some(std::io::Read::read_to_string(&mut f, &mut t).map_or(String::new(), |_| t))
-                }
-                Err(_) => None,
-            };
-            Ok(if trainee::kind_ok(text.as_deref(), kind) {
-                0
-            } else {
-                1
-            })
-        }
-        "no-diff-kind" => {
-            takes(c, &[], 1)?;
-            let f = std::path::Path::new(c.word(0, "a file")?);
-            if !f.is_file() {
-                return Ok(0);
-            }
-            let text = std::fs::read(f).unwrap_or_default();
-            let first = text.split(|b| *b == b'\n').next().unwrap_or(&[]);
-            // removed before the diff is saved, so it never counts as the run's diff
-            let _ = std::fs::remove_file(f);
-            emit(trainee::no_diff_kind(first));
-            Ok(0)
-        }
-        _ => Err(format!("no op {}", c.op)),
-    }
+    let (_, known, words, op) = OPS
+        .iter()
+        .find(|(name, ..)| *name == c.op)
+        .ok_or_else(|| format!("no op {}", c.op))?;
+    takes(c, known, *words)?;
+    op(c)
 }
 
 pub fn run(args: &[String]) -> i32 {
