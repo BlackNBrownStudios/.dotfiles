@@ -12,20 +12,14 @@ trainee_load() {
   TRAINEE_CONF=$(model-lane trainee 2>/dev/null) && jq -e 'type == "object"' <<<"$TRAINEE_CONF" >/dev/null 2>&1 || TRAINEE_CONF='{}'
 }
 
-# trainee_harnesses -> the trainee harnesses (lanes.yaml candidates), one a line, the one whose last
-# trainee start (lane trainee in model-lane's run log, written when the start is routed, every ts in one
-# UTC format, so text order is time order) is oldest first, one with
-# none before any, ties by name; an unreadable log leaves name order. It is the order the floor walks
-# the board in, each pick taken off it before the next harness walks it. In name order nim walked before
+# trainee_harnesses -> the trainee harnesses (lanes.yaml candidates), one a line, least recently started
+# first by model-lane's run log (`store trainee-harnesses`, P215). It is the order the floor walks the board
+# in, each pick taken off it before the next harness walks it. In name order nim walked before
 # opencode-go every pass and took the one row a pass held, so go started nothing from 2026-11-28 to
 # 12-05 with its 2 slots free (ar-7624).
 trainee_harnesses() {
   trainee_load
-  # bounded: the trainee lane config, a few KB
-  { cat "$LANE_RUNS" 2>/dev/null || :; } | jq -nrR --argjson c "$TRAINEE_CONF" '
-    (reduce (inputs | fromjson? | select(type == "object" and .lane == "trainee" and (.harness // "") != "")) as $r
-      ({}; .[$r.harness] = ([.[$r.harness] // "", $r.ts // ""] | max))) as $last
-    | [$c.candidates[]?.harness] | unique | sort_by([($last[.] // ""), .])[]'
+  { cat "$LANE_RUNS" 2>/dev/null || :; } | dispatch_store trainee-harnesses --conf "$TRAINEE_CONF"
 }
 
 # item_band <item json> -> the item's size band (s, m, l, xl) in lower case: its board row's now (`size`,
@@ -157,20 +151,12 @@ trainee_file_ok() {
   grep -qE '^#!.*[/ ](ba|z)?sh([[:space:]]|$)' <<<"$(head -n 1 "$1/$2" 2>/dev/null | tr -d '\0')"
 }
 
-# trainee_brief <item json> -- a trainee's run: the task, done in its worktree and left there. The
-# sandbox lets it neither commit nor reach the queue, gh or the human, so its diff goes to review.
+# trainee_brief <item json> -- a trainee's run: the task, done in its worktree and left there
+# (`store trainee-brief`, P215), naming the trees its edits stay out of (trainee_manifests).
 trainee_brief() {
   local trees
   trees=$(trainee_manifests "$(project_repo_path "$(jq -r '.project // ""' <<<"$1")")" | paste -sd, | sed 's/,/, /g')
-  jq -r .task <<<"$1"
-  echo
-  echo "You run in a sandbox that sees this worktree alone: no skills, agent-queue, gh, push or human. Ignore any step above that needs one."
-  echo "Make the smallest change in this worktree that fully does the task, run the repo's own tests for what you changed where they run here, and stop."
-  # The review refuses a diff that touches any other file (trainee_diff_why): say so before the run, not after it
-  # (ar-5117: six rejects on 11-23 to 11-25 had edited Rust, CSS, jq, an svg or a scratch json).
-  echo "Edit only markdown files (anywhere) and shell or bats scripts (.sh, .bash, .zsh, .bats, or no extension with a shell shebang) in no directory holding a Cargo.toml or package.json${trees:+ ($trees)}, and leave no scratch file: the sandbox builds nothing else, and a diff touching any other file is rejected, however right it is. If the task needs another file, change nothing and write blocked in .no-diff."
-  echo "Do not commit, push or open a pull request: leave your edits in the working tree. They are checked and landed, or the task is sent back, after you stop."
-  echo "Before you stop, the worktree holds one of two things: your edits, or a file named .no-diff whose first line is already-fixed (the code already does what the task asks) or blocked (the task cannot be done without a decision from the human or access you lack). Your final message is thrown away: a run that stops with neither is rejected as a failure, even when its message says the task is done or cannot be done. Run each command in the foreground and wait for it: the run ends when you stop replying, so a test left running, or a check you plan to make later, is lost."
+  dispatch_store trainee-brief --trees "$trees" <<<"$1"
 }
 
 # linked_base -> HEAD of the linked worktree this runs in, rc 1 in a main checkout or none: a ladder

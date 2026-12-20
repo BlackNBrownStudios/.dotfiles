@@ -1,8 +1,11 @@
 //! row-facts.sh's depth-0 bodies (P184 of the port plan): the row and verdict sigs, the games a
 //! repo holds, the sprint rows, the gate states, the idle-pool join and the focus projects. Each
 //! that reads rows takes a whole pass's on stdin, so the bash caller makes one store call per pass,
-//! never one per row. The setters a walk calls per row (row_tier_set, kind_off_set, prio_word_set and the
-//! rest) stay bash until their walk is Rust (P130): a store call there would be a spawn per row.
+//! never one per row. P215 adds the tier-3 skips, cleanup verdict and scope hold the per-row setters
+//! read (t3_skip_into, cleanup_row_set, scope_off_set), one call a board (row_holds_load); a row read
+//! outside such a walk (tier3_pick, row_priority's lowest rank) costs one call. The other setters a walk
+//! calls per row (row_tier_set, kind_off_set, prio_word_set and the rest) stay bash until their walk
+//! is Rust: a store call there would be a spawn per row.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! sig | sigs                             the 12-hex sha256 of all of stdin, or of each newline-ended line of it (row-facts.sh)
@@ -12,9 +15,12 @@
 //! idle-pool-cfg CLASSES                  the idle_pool pools (JSON) and busy_below, a line each; exit 1 for no knob (row-facts.sh)
 //! pool-idle --idle JSON < workflows      `repo TAB pool` per repo whose CI runs on an idle pool (row-facts.sh)
 //! focus-projects < prios                 the projects on #prio/focus, space-separated (row-facts.sh)
+//! row-holds --skip S --skip-words W --cleanup-not N [--scopes H --repo R] < rows
+//!                                        `tags US full US cleanup US scope` per `key US kind US cleanup US text` row, RS-ended (row-facts.sh, P215)
 
 use super::op::{json_of, lines, text_out, Ops};
 use crate::call::{emit, Call};
+use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::sha256;
 use std::path::Path;
@@ -215,6 +221,161 @@ pub fn focus_projects(prios: &str) -> String {
         .join(" ")
 }
 
+/// The tier-3 policy and scope holds `row-holds` reads each row against (load_tier3_policy,
+/// load_gates): the skip list, the skip words (empty is off), cleanup_not, the `agent-hold scopes`
+/// lines and the repo of the rows' project (item_repo).
+pub struct Holds<'a> {
+    pub skip: &'a str,
+    pub words: &'a str,
+    pub cleanup_not: &'a str,
+    pub scopes: &'a str,
+    pub repo: &'a str,
+}
+
+/// A text before its first `<!--`, the part a row says (`${x%%<!--*}`).
+fn said(text: &str) -> &str {
+    text.find("<!--").map_or(text, |i| &text[..i])
+}
+
+/// `s` as an ERE that matches it literally, as bash quotes a `"$w"` inside `=~`.
+fn ere_literal(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        if "\\^$.[]|()*+?{}".contains(ch) {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// `t3_skip_into`: what holds the row off tier 3 by its kind (`kind/<kind>`, when the skip list
+/// names a kind) or the first tag the skip list matches, then, failing those, the whole match of
+/// the skip words in its text. Both matched case-blind; a tag is a word opening on `#` with a `/`.
+pub fn t3_skips(text: &str, kind: &str, h: &Holds) -> (String, String) {
+    let body = said(text);
+    let skip = Ere::icase(h.skip);
+    let mut tag = String::new();
+    if h.skip.contains("kind/") && !kind.is_empty() && skip.is_match(&format!("kind/{kind}")) {
+        tag = format!("kind/{kind}");
+    } else {
+        let re = Ere::new(r"^[([]?(#[A-Za-z0-9_-]+/[A-Za-z0-9_./-]*[A-Za-z0-9_-])");
+        for w in body.split([' ', '\t', '\n']).filter(|w| !w.is_empty()) {
+            let t = re.group(w, 1);
+            if !t.is_empty() && skip.is_match(&t) {
+                tag = t;
+                break;
+            }
+        }
+    }
+    let full = if !tag.is_empty() || h.words.is_empty() {
+        tag.clone()
+    } else {
+        Ere::icase(h.words).group(body, 0)
+    };
+    (tag, full)
+}
+
+/// `cleanup_row_set`'s verdict on a row of a cleanup project: 0 when its kind's `cleanup` (`true`,
+/// or a pattern its text matches case-blind) takes it and cleanup_not does not name it, else 1.
+pub fn cleanup_of(text: &str, cleanup: &str, h: &Holds) -> u8 {
+    let body = said(text);
+    let body = body
+        .strip_prefix("- [")
+        .and_then(|r| {
+            let mut cs = r.chars();
+            cs.next()?;
+            cs.as_str().strip_prefix("] ")
+        })
+        .unwrap_or(body);
+    let takes = cleanup == "true" || (!cleanup.is_empty() && Ere::icase(cleanup).is_match(body));
+    u8::from(!(takes && !Ere::icase(h.cleanup_not).is_match(body)))
+}
+
+/// `scope_off_set`: the hold whose scope the row's work lands in, or nothing. A hold that grants the
+/// row by its key or an `#of/` epic in its text passes it. A full path the text names holds a row of
+/// any project; a whole repo, or a path's last segment alone, holds only a row of that repo's
+/// project or one whose text names the repo. Text and words compare in lower case, as whole words
+/// (no letter, digit, `_` or `-` beside them).
+pub fn scope_off(key: &str, text: &str, h: &Holds) -> String {
+    let t = said(text).to_lowercase();
+    let named = |w: &str| {
+        Ere::new(&format!(
+            "(^|[^[:alnum:]_-]){}([^[:alnum:]_-]|$)",
+            ere_literal(w)
+        ))
+        .is_match(&t)
+    };
+    for l in h.scopes.split('\n') {
+        let mut f = l.splitn(4, '\t');
+        let (res, repo, path, granted) = (
+            f.next().unwrap_or(""),
+            f.next().unwrap_or(""),
+            f.next().unwrap_or(""),
+            f.next().unwrap_or(""),
+        );
+        if res.is_empty() {
+            continue;
+        }
+        let padded = format!(" {t} ");
+        if granted
+            .split(',')
+            .filter(|g| !g.is_empty())
+            .any(|g| g == key || padded.contains(&format!(" #of/{} ", g.to_lowercase())))
+        {
+            continue;
+        }
+        let path = if path == "-" { "" } else { path };
+        let w = path.to_lowercase();
+        if w.is_empty() || !named(&w) {
+            if h.repo.to_lowercase() != repo.to_lowercase() && !named(&repo.to_lowercase()) {
+                continue;
+            }
+            if !w.is_empty() && !named(w.rsplit('/').next().unwrap_or("")) {
+                continue;
+            }
+        }
+        let at = if path.is_empty() {
+            String::new()
+        } else {
+            format!(":{path}")
+        };
+        return format!(
+            "held by the {res} hold, whose scope {repo}{at} its work lands in (agent-hold show {res})"
+        );
+    }
+    String::new()
+}
+
+/// `row-holds`: for each `key US kind US cleanup US text` record on stdin, each ended by RS (kind and
+/// cleanup, the kind's `cleanup` value, empty where the caller needs none), one `tags US full US
+/// cleanup US scope` record ended by RS: its t3_skips, its cleanup_of, and its scope_off when scopes
+/// are given. A row's text may hold a newline or a tab, never US or RS.
+pub fn row_holds(input: &str, h: &Holds) -> String {
+    let mut out = String::new();
+    for rec in input.split('\x1e') {
+        if rec.is_empty() {
+            continue;
+        }
+        let mut f = rec.splitn(4, '\x1f');
+        let (key, kind, cleanup, text) = (
+            f.next().unwrap_or(""),
+            f.next().unwrap_or(""),
+            f.next().unwrap_or(""),
+            f.next().unwrap_or(""),
+        );
+        let (tag, full) = t3_skips(text, kind, h);
+        let scope = if h.scopes.is_empty() {
+            String::new()
+        } else {
+            scope_off(key, text, h)
+        };
+        let c = cleanup_of(text, cleanup, h);
+        out.push_str(&format!("{tag}\x1f{full}\x1f{c}\x1f{scope}\x1e"));
+    }
+    out
+}
+
 pub(crate) const OPS: &Ops = &[
     ("sig", &[], 0, |c| {
         emit(sig(&c.stdin_bytes()?));
@@ -243,6 +404,28 @@ pub(crate) const OPS: &Ops = &[
     ("focus-projects", &[], 0, |c| {
         Ok(text_out(&focus_projects(&c.stdin_text()?)))
     }),
+    (
+        "row-holds",
+        &[
+            "--skip",
+            "--skip-words",
+            "--cleanup-not",
+            "--scopes",
+            "--repo",
+        ],
+        0,
+        |c| {
+            let f = |k| c.flag(k).unwrap_or("");
+            let h = Holds {
+                skip: f("--skip"),
+                words: f("--skip-words"),
+                cleanup_not: f("--cleanup-not"),
+                scopes: f("--scopes"),
+                repo: f("--repo"),
+            };
+            Ok(text_out(&row_holds(&c.stdin_text()?, &h)))
+        },
+    ),
 ];
 
 /// The knob's two lines, or exit 1 when the classes file is missing or sets no knob, as `jq -e` failed.
@@ -406,5 +589,127 @@ mod tests {
         // NEGATIVE CONTROL: no focus line, or no input, is nothing
         assert_eq!(focus_projects("app\thigh\n"), "");
         assert_eq!(focus_projects(""), "");
+    }
+
+    fn holds<'a>(scopes: &'a str, repo: &'a str) -> Holds<'a> {
+        Holds {
+            skip: "needs/human-merge|kind/release",
+            words: "secret|oauth",
+            cleanup_not: "ci|gate",
+            scopes,
+            repo,
+        }
+    }
+
+    #[test]
+    fn t3_skips_reads_the_kind_then_each_tag_then_the_words() {
+        let h = holds("", "");
+        let k = |t: &str, kind: &str| t3_skips(t, kind, &h);
+        assert_eq!(
+            k("- [ ] cut v1", "release"),
+            ("kind/release".into(), "kind/release".into())
+        );
+        assert_eq!(
+            k("- [ ] fix it [#Needs/Human-Merge] now", "fix"),
+            ("#Needs/Human-Merge".into(), "#Needs/Human-Merge".into())
+        );
+        assert_eq!(
+            k("rotate the OAuth key", "fix"),
+            (String::new(), "OAuth".into())
+        );
+        // a tag after a newline is still a word of the row
+        assert_eq!(
+            k("x\n#needs/human-merge", ""),
+            ("#needs/human-merge".into(), "#needs/human-merge".into())
+        );
+        // NEGATIVE CONTROL: a tag or word in the row's comment, a tag the list does not name, a kind
+        // when the list names none, and an empty skip_words say nothing
+        assert_eq!(
+            k("fix <!-- #needs/human-merge secret -->", "fix"),
+            (String::new(), String::new())
+        );
+        assert_eq!(
+            k("fix #needs/review", "fix"),
+            (String::new(), String::new())
+        );
+        let no_kind = Holds {
+            skip: "needs/human-merge",
+            ..holds("", "")
+        };
+        assert_eq!(
+            t3_skips("cut", "release", &no_kind),
+            (String::new(), String::new())
+        );
+        let no_words = Holds {
+            words: "",
+            ..holds("", "")
+        };
+        assert_eq!(
+            t3_skips("a secret", "fix", &no_words),
+            (String::new(), String::new())
+        );
+    }
+
+    #[test]
+    fn cleanup_of_takes_the_kinds_cleanup_unless_cleanup_not_names_it() {
+        let h = holds("", "");
+        assert_eq!(cleanup_of("- [ ] tidy docs", "true", &h), 0);
+        assert_eq!(cleanup_of("- [x] Drop dead code", "^drop", &h), 0);
+        // NEGATIVE CONTROL: no cleanup value, a pattern the text misses, and cleanup_not's word hold it off
+        assert_eq!(cleanup_of("- [ ] tidy docs", "", &h), 1);
+        assert_eq!(cleanup_of("- [ ] tidy docs", "^drop", &h), 1);
+        assert_eq!(cleanup_of("- [ ] tidy the CI docs", "true", &h), 1);
+    }
+
+    #[test]
+    fn scope_off_holds_a_row_whose_work_lands_in_a_scope() {
+        let scopes = "res1\to/app\tsrc/api/auth.rs\t\nres2\to/web\t-\tar-9,big-epic\n";
+        let h = holds(scopes, "o/game");
+        let off1 = "held by the res1 hold, whose scope o/app:src/api/auth.rs its work lands in (agent-hold show res1)";
+        let off2 =
+            "held by the res2 hold, whose scope o/web its work lands in (agent-hold show res2)";
+        // a full path holds a row of any project
+        assert_eq!(scope_off("ar-1", "fix SRC/api/auth.rs leak", &h), off1);
+        // a whole repo holds a row whose text names it, or a row of its project
+        assert_eq!(scope_off("ar-1", "bump o/web deps", &h), off2);
+        assert_eq!(
+            scope_off("ar-1", "bump deps", &holds(scopes, "O/Web")),
+            off2
+        );
+        // a path's last segment holds only a row of its repo
+        assert_eq!(
+            scope_off("ar-1", "fix auth.rs", &holds(scopes, "o/app")),
+            off1
+        );
+        // NEGATIVE CONTROL: the last segment in another repo's row, a word inside a longer one, a
+        // granted key or #of/ epic, a name only in the comment, and no scopes hold nothing
+        assert_eq!(scope_off("ar-1", "fix auth.rs", &h), "");
+        assert_eq!(scope_off("ar-1", "fix src/api/auth.rs-old", &h), "");
+        assert_eq!(scope_off("ar-9", "bump o/web deps", &h), "");
+        assert_eq!(scope_off("ar-1", "bump o/web deps #of/Big-Epic", &h), "");
+        assert_eq!(scope_off("ar-1", "x <!-- o/web -->", &h), "");
+        assert_eq!(scope_off("ar-1", "bump o/web", &holds("", "o/web")), "");
+    }
+
+    #[test]
+    fn ere_literal_matches_its_text_only() {
+        let re = Ere::new(&ere_literal("a.b(c)+[d]"));
+        assert!(re.is_match("x a.b(c)+[d] y"));
+        // NEGATIVE CONTROL: what the unquoted pattern would match does not
+        assert!(!re.is_match("axb(c)+[d]"));
+        assert!(!re.is_match("a.bcc[d]"));
+    }
+
+    #[test]
+    fn row_holds_answers_each_record_ended_by_rs() {
+        let h = holds("res2\to/web\t-\t\n", "o/game");
+        let input = "ar-1\x1ffix\x1ftrue\x1f- [ ] tidy\tit\nmore #needs/human-merge\x1ear-2\x1f\x1f\x1fbump o/web\x1e";
+        assert_eq!(
+            row_holds(input, &h),
+            "#needs/human-merge\x1f#needs/human-merge\x1f0\x1f\x1e\
+             \x1f\x1f1\x1fheld by the res2 hold, whose scope o/web its work lands in (agent-hold show res2)\x1e"
+        );
+        // NEGATIVE CONTROL: no records is no output
+        assert_eq!(row_holds("", &h), "");
     }
 }

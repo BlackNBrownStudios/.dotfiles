@@ -31,6 +31,44 @@ row_kinds_load() {
   for i in "${!texts[@]}"; do ROW_KIND[${texts[$i]}]=${types[$i]}; done
 }
 
+# row_holds_load <project> [<key> <text>] -- what holds each row of the board's `key TAB text` lines on
+# stdin, or the one row given, from one `store row-holds` call (P215): T3_OF by text and by its body past
+# `- [ ] ` ("tags US full", t3_skip_into), CLEANUP_OF by text on a DISPATCH_CLEANUP_PROJECTS project
+# (cleanup_row_set) and SCOPE_OFF by "project TAB key TAB text" while SCOPE_HOLDS has any (scope_off_set).
+# A call that fails or answers short says so and holds each row a pass: T3_OF and SCOPE_OFF name the failure.
+row_holds_load() {
+  local p=$1 key text c='' ck='' i recs='' tags full cl scope KIND   # KIND local: a reader's caller keeps its own
+  local -a keys=() texts=() out=() sa=()
+  if [ $# -gt 1 ]; then keys=("$2") texts=("$3"); else
+    while IFS=$'\t' read -r key text; do [ -n "$text" ] && keys+=("$key") texts+=("$text"); done
+  fi
+  [ ${#texts[@]} -gt 0 ] || return 0
+  [ -z "$p" ] || [[ " $DISPATCH_CLEANUP_PROJECTS " != *" $p "* ]] || { ck=1; load_kinds; }
+  if [ -n "${SCOPE_HOLDS:-}" ] && [ -n "$p" ]; then
+    [ -n "${SCOPE_REPO[$p]+x}" ] || SCOPE_REPO[$p]=$(item_repo "$p")
+    sa=(--scopes "$SCOPE_HOLDS" --repo "${SCOPE_REPO[$p]}")
+  fi
+  for i in "${!texts[@]}"; do
+    KIND=''   # parsed only when the list or the cleanup verdict reads it (row_kind_set may fork)
+    [[ -z $ck && $DISPATCH_T3_SKIP != *kind/* ]] || row_kind_set "${texts[$i]}"
+    [ -z "$ck" ] || c=${KIND_CLEANUP[${KIND:-_}]:-}
+    recs+="${keys[$i]}$ROW_US$KIND$ROW_US$c$ROW_US${texts[$i]}$ROW_RS"
+  done
+  # $(...) drops the store's closing newline, which mapfile would read as one more record
+  recs=$(printf '%s' "$recs" | dispatch_store row-holds --skip "$DISPATCH_T3_SKIP" \
+    --skip-words "${DISPATCH_T3_SKIP_WORDS:-}" --cleanup-not "${DISPATCH_CLEANUP_NOT:-}" "${sa[@]}")
+  mapfile -d "$ROW_RS" -t out < <(printf '%s' "$recs")
+  [ ${#out[@]} -eq ${#texts[@]} ] || { cl='store row-holds failed'; say "$cl or answered short, so its board's rows wait a pass"
+    out=(); for i in "${!texts[@]}"; do out+=("$cl$ROW_US$cl${ROW_US}1$ROW_US$cl"); done; }
+  for i in "${!texts[@]}"; do
+    IFS=$ROW_US read -r tags full cl scope <<<"${out[$i]}"
+    text=${texts[$i]}
+    T3_OF[$text]=$tags$ROW_US$full T3_OF[${text#- \[ \] }]=$tags$ROW_US$full
+    [ -z "$ck" ] || CLEANUP_OF[$text]=$cl
+    [ ${#sa[@]} -eq 0 ] || SCOPE_OFF[$p$'\t'${keys[$i]}$'\t'$text]=$scope
+  done
+}
+
 # kind_off <kind> -> why the registry keeps a row of that kind from dispatching, nothing when it may:
 # the kind is off. The project's stage is dispatchable's to read, once. kind_off_set sets KIND_OFF.
 kind_off_set() {
@@ -67,17 +105,12 @@ row_worker() {
 # cleanup_row <project> <row text> -> 0 when the row cleans up an AI system: its project is in
 # DISPATCH_CLEANUP_PROJECTS and its kind is cleanup in kinds.json (KIND_CLEANUP: true, or a pattern
 # the body matches too) and the body names no shared infrastructure (DISPATCH_CLEANUP_NOT), else 1.
-# RANK_JQ's `cleanup`; the one source. cleanup_row_set sets CLEANUP.
+# RANK_JQ's `cleanup`; the one source is `store row-holds` (CLEANUP_OF, row_holds_load). cleanup_row_set sets CLEANUP.
 cleanup_row_set() {
-  local body="${2%%<!--*}" c
   CLEANUP=1
   [[ " $DISPATCH_CLEANUP_PROJECTS " == *" $1 "* ]] || return 0
-  load_kinds
-  row_kind_set "$2"
-  c=${KIND_CLEANUP[${KIND:-_}]:-}
-  body=${body#- \[?\] }
-  if { [ "$c" = true ] || { [ -n "$c" ] && re_icase "$body" "$c"; }; } && ! re_icase "$body" "$DISPATCH_CLEANUP_NOT"; then CLEANUP=0; fi
-  return 0
+  [ -n "${CLEANUP_OF[$2]+x}" ] || row_holds_load "$1" - "$2"
+  CLEANUP=${CLEANUP_OF[$2]:-1}
 }
 
 cleanup_row() { cleanup_row_set "$@"; echo "$CLEANUP"; }
@@ -98,24 +131,10 @@ untagged_reads() {
 # show-me-all-347-keen-karp P5). Without `tags`, DISPATCH_T3_SKIP_WORDS (empty is off) still matches the title,
 # until ask RZ6TvB is answered. The kind is parsed only when the list names one (row_kind_set may fork).
 t3_skip_into() {
-  local -n t3_o=$1
-  local body="${2%%<!--*}" t3_w t3_t t3_re='^[([]?(#[A-Za-z0-9_-]+/[A-Za-z0-9_./-]*[A-Za-z0-9_-])'
-  local -a t3_ws
-  t3_o=''
-  if [[ $DISPATCH_T3_SKIP == *kind/* ]]; then
-    row_kind_set "$2"
-    if [ -n "$KIND" ] && re_icase "kind/$KIND" "$DISPATCH_T3_SKIP"; then t3_o=kind/$KIND; return 0; fi
-  fi
-  read -ra t3_ws <<<"${body//$'\n'/ }"
-  for t3_w in "${t3_ws[@]}"; do   # a tag as tag_of reads it: `(#x/y)` and `#x/y.` are #x/y
-    [[ $t3_w =~ $t3_re ]] || continue
-    t3_t=${BASH_REMATCH[1]}   # re_icase's own =~ overwrites BASH_REMATCH
-    if re_icase "$t3_t" "$DISPATCH_T3_SKIP"; then t3_o=$t3_t; return 0; fi
-  done
-  if [ "${3:-}" != tags ] && [ -n "${DISPATCH_T3_SKIP_WORDS:-}" ] && re_icase "$body" "$DISPATCH_T3_SKIP_WORDS"; then
-    t3_o=${BASH_REMATCH[0]}
-  fi
-  return 0
+  local -n t3_o=$1; local t3_v
+  [ -n "${T3_OF[$2]+x}" ] || row_holds_load '' - "$2"
+  t3_v=${T3_OF[$2]:-}
+  if [ "${3:-}" = tags ]; then t3_o=${t3_v%%"$ROW_US"*}; else t3_o=${t3_v#*"$ROW_US"}; fi
 }
 
 # nobody_why <workers> <owner> <row text> -> why no worker takes a row row_worker turned
@@ -222,6 +241,7 @@ load_gates() {
   [ -z "${GATES_LOADED:-}" ] || return 0
   declare -gA GATE_ST=() GATE_WHY=() GATE_Q=()
   GATES_LOADED=1 GATES_FAILED='' SCOPE_HOLDS=''
+  SCOPE_OFF=()   # each verdict was read under the holds this read replaces
   local out rc=0
   SCOPE_HOLDS=$("${DISPATCH_AGENT_HOLD:-$HERE/agent-hold}" scopes 2>/dev/null) || {
     GATES_FAILED="agent-hold scopes failed"
@@ -466,26 +486,9 @@ row_off_set() {
 }
 
 scope_off_set() {
-  local res repo path granted t g w b='(^|[^[:alnum:]_-])' e='([^[:alnum:]_-]|$)' gs
-  t=${3%%<!--*}; t=${t,,}
-  while IFS=$'\t' read -r res repo path granted; do
-    [ -n "$res" ] || continue
-    IFS=, read -ra gs <<<"$granted"
-    for g in "${gs[@]}"; do
-      [ "$g" = "$2" ] || [[ " $t " == *" #of/${g,,} "* ]] && continue 2
-    done
-    [ "$path" != - ] || path=''
-    w=${path,,}
-    # A full path named in the text holds a row of any project; a whole repo, or a path's last
-    # segment alone, only a row of that repo's project or one whose text names the repo.
-    if [ -z "$w" ] || ! [[ "$t" =~ $b"$w"$e ]]; then
-      [ -n "${SCOPE_REPO[$1]+x}" ] || SCOPE_REPO[$1]=$(item_repo "$1")
-      [ "${SCOPE_REPO[$1],,}" = "${repo,,}" ] || [[ "$t" =~ $b"${repo,,}"$e ]] || continue
-      [ -z "$w" ] || { w=${w##*/}; [[ "$t" =~ $b"$w"$e ]]; } || continue
-    fi
-    OFF="held by the $res hold, whose scope $repo${path:+:$path} its work lands in (agent-hold show $res)"
-    return 0
-  done <<<"$SCOPE_HOLDS"
+  local k=$1$'\t'$2$'\t'$3
+  [ -n "${SCOPE_OFF[$k]+x}" ] || row_holds_load "$1" "$2" "$3"
+  OFF=${SCOPE_OFF[$k]:-}
 }
 
 # held_load <judged> -- the judged_keys lines into HELD, which held reads; a walk loads them once.
@@ -757,6 +760,7 @@ cmd_candidates() {
       for lane in human agent; do
         board=$(rows "$prof" "$name" "$lane"); scope=${draft:+$(dispatch_store draft-scope <<<"$board")}
         row_kinds_load <<<"$board"
+        row_holds_load "$name" <<<"$board"
         row_sigs_load <<<"$board"
         # Each value below comes from a _set helper, never $(...): a row costs no subshell (ar-4512).
         # A row's fields go into one record (ROW_RS, ROW_US) and one jq a board builds every object:

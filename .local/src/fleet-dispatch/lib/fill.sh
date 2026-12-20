@@ -860,6 +860,7 @@ take_approved_rows() {
     | ((.tags_cased // .tags // []) | map(select(startswith("ask/")))) as $a | select($a | length > 0)
     | "\(.id)\t\((.tags_cased // .tags // []) | join(" "))\t\({profile: (.profile // ""), project, owner, raw: (.raw // .text // "")} | tojson)"' <<<"$board")
   [ -n "$rows" ] || return 0
+  row_holds_load '' < <(cut -f1,3 <<<"$rows" | jq -Rr 'split("\t") | "\(.[0])\t\(.[1] | fromjson | .raw)"')   # one store call, not one a row
   v=$(latest_verdicts)
   keys=$(capability_keys "$DISPATCH_CAPABILITIES_DOC" | jq -Rsc 'split("\n") | map(select(length > 0))')
   while IFS=$'\t' read -r -u 3 id tags c; do
@@ -997,6 +998,7 @@ t3_rows() {
       n=0
       board=$(rows "$prof" "$name" agent); scope=${draft:+$(dispatch_store draft-scope <<<"$board")}
       row_kinds_load <<<"$board"
+      row_holds_load "$name" <<<"$board"
       row_sigs_load <<<"$board"
       recs=''   # one record a row, one jq a board (ROW_RECS_JQ), as cmd_candidates
       while IFS=$'\t' read -r key text; do
