@@ -524,6 +524,28 @@ fn doctor_answer(code: i32, out: &str) -> Result<Vec<String>, String> {
     }
 }
 
+/// Marketing's own reads of product `key`: its outbound ledger and its `mkt doctor` lines; none
+/// for another department.
+#[allow(clippy::type_complexity)]
+fn marketing_reads(
+    dept: &str,
+    paths: &Paths,
+    doctor: &Result<Vec<String>, String>,
+    key: &str,
+) -> (
+    Result<Vec<Item>, String>,
+    Option<Result<Vec<String>, String>>,
+) {
+    if dept != "marketing" {
+        return (Ok(vec![]), None);
+    }
+    let lines = doctor.as_ref().map(|all| doctor_lines(all, key));
+    (
+        outbound::read(&paths.outbound, key),
+        Some(lines.map_err(Clone::clone)),
+    )
+}
+
 /// The doctor lines that concern product `key`: its own (`products/<key>/...`) and the lab-wide
 /// ones, every line not about another product's folder.
 fn doctor_lines(all: &[String], key: &str) -> Vec<String> {
@@ -696,20 +718,7 @@ pub fn build(
                     vec![]
                 };
                 let due = due_at(d, kind, reqs);
-                let (ledger, doctor) = if d.id == "marketing" {
-                    (
-                        outbound::read(&paths.outbound, key),
-                        Some(
-                            inputs
-                                .doctor
-                                .as_ref()
-                                .map(|all| doctor_lines(all, key))
-                                .map_err(Clone::clone),
-                        ),
-                    )
-                } else {
-                    (Ok(vec![]), None)
-                };
+                let (ledger, doctor) = marketing_reads(&d.id, paths, &inputs.doctor, key);
                 let own = Own {
                     pipes,
                     checks: legal,
@@ -828,21 +837,7 @@ fn dept(
         });
     }
     // After the nothing-feeds check: a lab problem is amber and must not hide that red need.
-    let doctor_says = match doctor {
-        None => Shown::default(),
-        Some(Ok(lines)) => {
-            let n = lines.len();
-            needs.extend(lines.into_iter().map(|l| Need {
-                level: Level::Warn,
-                says: Shown::note(&format!("mkt doctor: {l}")),
-            }));
-            Shown::note(&format!(
-                "mkt doctor: {n} problem{}",
-                if n == 1 { "" } else { "s" }
-            ))
-        }
-        Some(Err(e)) => Shown::note(&State::NotRead(e).sentence("mkt doctor")),
-    };
+    let doctor_says = doctor_needs(doctor, &mut needs);
     // The worst need colors the cell: a Bad need is red, a Warn one (a stale review) amber.
     needs.sort_by_key(|n| n.level);
     let cell = match (needs.first().map(|n| n.level), fed) {
@@ -867,6 +862,24 @@ fn dept(
         outbound: outbound::shown(&items, now),
         outbound_says,
         doctor_says,
+    }
+}
+
+/// Marketing's `mkt doctor` count, each of its lines an amber need on `needs`; empty for another
+/// department, and `not read` when the doctor did not answer.
+fn doctor_needs(doctor: Option<Result<Vec<String>, String>>, needs: &mut Vec<Need>) -> Shown {
+    match doctor {
+        None => Shown::default(),
+        Some(Ok(lines)) => {
+            let n = lines.len();
+            needs.extend(lines.into_iter().map(|l| Need {
+                level: Level::Warn,
+                says: Shown::note(&format!("mkt doctor: {l}")),
+            }));
+            let s = if n == 1 { "" } else { "s" };
+            Shown::note(&format!("mkt doctor: {n} problem{s}"))
+        }
+        Some(Err(e)) => Shown::note(&State::NotRead(e).sentence("mkt doctor")),
     }
 }
 

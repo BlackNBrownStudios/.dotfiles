@@ -490,7 +490,6 @@ pub(crate) mod tests {
             says: Shown::note("12"),
         }];
         let mut marketing = row_of("marketing", DCell::Amber);
-        marketing.doctor_says = Shown::note("mkt doctor: 0 problems");
         marketing.outbound = vec![
             Item {
                 id: "261115-aaaaaa".into(),
@@ -715,7 +714,11 @@ pub(crate) mod tests {
     #[test]
     fn marketing_lists_its_outbound_items_under_needs_and_the_others_do_not() {
         let p = Palette::default();
-        let c = coverage();
+        let mut c = coverage();
+        let marketing = c.products.iter_mut().flat_map(|p| p.depts.iter_mut());
+        for d in marketing.filter(|d| d.id == "marketing") {
+            d.doctor_says = Shown::note("mkt doctor: 0 problems");
+        }
         let l = dept(Some(&c), "personal/garden", "marketing", p, 80);
         let t = text(&l);
         assert!(t.iter().all(|s| crate::fit::len(s) <= 80), "{t:#?}");
