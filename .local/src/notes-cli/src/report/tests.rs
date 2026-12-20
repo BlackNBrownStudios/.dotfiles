@@ -1,3 +1,4 @@
+use super::verbs::{drop, dropped, edit, restore, show};
 use super::*;
 
 use crate::md::date as d;
@@ -503,12 +504,9 @@ fn frontmatter_reads_quoted_values_and_blocks() {
     assert!(frontmatter("# T\n").is_none());
 }
 
-/// Drop takes a report off `list` and the inbox page with a stamp, `dropped` lists it newest
-/// drop first, a same-slug revision keeps the drop, and restore puts it back; edit rewrites the
-/// summary and keeps the body.
-#[test]
-fn drop_restore_dropped_edit_and_show() {
-    let (dir, p, log) = vault("drop");
+/// Two reports a day apart: (dir, profile, log, path of the first, its id, the second's id).
+fn two_reports(name: &str) -> (PathBuf, Profile, Logger, PathBuf, String, String) {
+    let (dir, p, log) = vault(name);
     let (path, id) = add(
         &p,
         &log,
@@ -523,7 +521,17 @@ fn drop_restore_dropped_edit_and_show() {
         at("2026-12-20T07:00:00-08:00"),
     )
     .unwrap();
+    (dir, p, log, path, id, other)
+}
 
+fn drop_at(p: &Profile, log: &Logger, id: &str, why: &str, by: &str, when: &str) -> Result<Entry> {
+    drop(p, log, id, why, by, at(when))
+}
+
+/// Edit rewrites the summary and keeps the body; show prints the file.
+#[test]
+fn edit_rewrites_the_summary_and_show_prints_it() {
+    let (dir, p, log, _, id, _) = two_reports("edit");
     let e = edit(
         &p,
         &log,
@@ -547,48 +555,52 @@ fn drop_restore_dropped_edit_and_show() {
         "the body is kept: {text}"
     );
     assert!(edit(&p, &log, &id, "", at("2026-12-19T08:00:00-08:00")).is_err());
+    let _ = fs::remove_dir_all(dir);
+}
 
+/// Drop takes a report off `list` and the inbox page with a stamp; show still finds it, and a
+/// second drop is refused.
+#[test]
+fn drop_takes_a_report_off_list_and_the_page() {
+    let (dir, p, log, path, id, other) = two_reports("drop");
+    let day = "2026-12-20T09:00:00-08:00";
     assert!(
-        drop(&p, &log, &id, " ", "human", at("2026-12-20T09:00:00-08:00")).is_err(),
+        drop_at(&p, &log, &id, " ", "human", day).is_err(),
         "a drop needs a why"
     );
-    drop(
-        &p,
-        &log,
-        &id,
-        "stale",
-        "human",
-        at("2026-12-20T09:00:00-08:00"),
-    )
-    .unwrap();
+    drop_at(&p, &log, &id, "stale", "human", day).unwrap();
     let text = fs::read_to_string(&path).unwrap();
     assert!(
         text.contains("\ndropped: \"stale 2026-12-20 by human\"\n"),
         "{text}"
     );
     let ids: Vec<String> = list(&p, None, false, false).iter().map(Entry::id).collect();
-    assert_eq!(ids, std::slice::from_ref(&other), "a dropped report leaves the list");
+    assert_eq!(
+        ids,
+        std::slice::from_ref(&other),
+        "a dropped report leaves the list"
+    );
     assert!(inbox_lines(&p, d("2026-12-20"))
         .iter()
         .all(|l| !l.contains("Disk report")));
     assert!(show(&p, &id).is_ok(), "show still finds a dropped report");
-    assert!(drop(
-        &p,
-        &log,
-        &id,
-        "again",
-        "human",
-        at("2026-12-20T09:00:00-08:00")
-    )
-    .is_err());
+    assert!(drop_at(&p, &log, &id, "again", "human", day).is_err());
+    let _ = fs::remove_dir_all(dir);
+}
 
-    drop(
+/// `dropped` lists newest drop first, a same-slug revision keeps the drop, and restore puts it
+/// back.
+#[test]
+fn dropped_lists_newest_first_and_restore_puts_it_back() {
+    let (dir, p, log, path, id, other) = two_reports("restore");
+    drop_at(&p, &log, &id, "stale", "human", "2026-12-20T09:00:00-08:00").unwrap();
+    drop_at(
         &p,
         &log,
         &other,
         "done",
         "ar-1",
-        at("2026-12-21T09:00:00-08:00"),
+        "2026-12-21T09:00:00-08:00",
     )
     .unwrap();
     let rows: Vec<String> = dropped(&p).iter().map(Entry::dropped_tsv).collect();
@@ -602,13 +614,8 @@ fn drop_restore_dropped_edit_and_show() {
     assert_eq!(dropped(&p)[0].dropped_json()["by"], "ar-1");
 
     // A same-slug revision is new content, but the human's drop stands.
-    add(
-        &p,
-        &log,
-        &new("Disk report", "disk at 90%", "2026-12-19"),
-        at("2026-12-20T10:00:00-08:00"),
-    )
-    .unwrap();
+    let revision = new("Disk report", "disk at 90%", "2026-12-19");
+    add(&p, &log, &revision, at("2026-12-20T10:00:00-08:00")).unwrap();
     assert_eq!(dropped(&p).len(), 2);
 
     restore(&p, &log, &id).unwrap();
