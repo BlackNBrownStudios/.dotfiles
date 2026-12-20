@@ -672,7 +672,8 @@ impl Judge {
             .side
             .each(text)
             .into_iter()
-            .filter_map(|m| find(&m, b"/../").map(|i| m[i + 4..].to_vec()))
+            // A match's first `/..` is its `/../` (no `/` comes before it in the variable).
+            .filter_map(|m| find(&m, b"/..").map(|i| m[i + 4..].to_vec()))
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
