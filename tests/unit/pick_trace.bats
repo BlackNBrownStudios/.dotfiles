@@ -167,15 +167,17 @@ fix_map() {
 
 @test "the hook records a frame of a sandbox_split_tool copy as the repo file it copies; an unmapped copy records nothing" {
   fix_init
-  mkdir -p "$FIX/.local/src/agent-queue"
-  printf 'aq() {\n  :\n}\n' >"$FIX/.local/src/agent-queue/core.sh"
-  # As a traced test's setup runs it (fleet_dispatch/common.bash copies agent-queue so), in a subshell so this
-  # file's own run, when traced, keeps its environment. Two tools, so the hook walks past a line that is not its copy.
+  # A second split tool with a bash entry: one without (Rust whole, as agent-queue is since P94) is not copied.
+  mkdir -p "$FIX/.local/src/side-tool"
+  printf 'aq() {\n  :\n}\n' >"$FIX/.local/src/side-tool/core.sh"
+  printf '#!/usr/bin/env bash\n' >"$FIX/.local/src/side-tool/side-tool"
+  # As a traced test's setup runs it, in a subshell so this file's own run, when traced, keeps its environment.
+  # Two tools, so the hook walks past a line that is not its copy.
   (
     . "$BATS_TEST_DIRNAME/../helpers/sandbox.bash"
     REPO_ROOT=$FIX SANDBOX="$BATS_TEST_TMPDIR/sb space"
     export PICK_TRACE_ROOT=$FIX PICK_TRACE_DIR=$TRACE PICK_TRACE_COPIES= BASH_ENV="$FIX/tests/helpers/fn-trace/hook.bash"
-    sandbox_split_tool agent-queue
+    sandbox_split_tool side-tool
     sandbox_split_tool fleet-dispatch
     sandbox_split_tool fleet-dispatch
     [ "$(printf '%s' "$PICK_TRACE_COPIES" | wc -l)" -eq 2 ]
