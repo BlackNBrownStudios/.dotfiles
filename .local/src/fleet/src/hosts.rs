@@ -7,7 +7,7 @@
 //! names the one a direct call left unset.
 
 use crate::json::Value;
-use crate::queue::lock::{flock_within, Mode};
+use agent_core::files::{flock_within, Mode};
 use agent_core::files::{touch, with_suffix};
 use agent_core::forge::remote::{forge_remote, git, state_dir, Hosts};
 use std::collections::HashMap;

@@ -17,6 +17,7 @@ use super::{
 use crate::call::Call;
 use crate::clock;
 use agent_core::admission::Table;
+use agent_core::files::Mode;
 use std::fs::File;
 use std::io::{BufRead, Write};
 use std::os::fd::FromRawFd;
@@ -147,9 +148,9 @@ fn op_lock(c: &Call) -> Result<i32, String> {
     // copy on exit leaves the bash's, which keeps the lock.
     let f = unsafe { File::from_raw_fd(fd) };
     let mode = if c.flag("--shared").is_some() {
-        lock::Mode::Shared
+        Mode::Shared
     } else {
-        lock::Mode::Exclusive
+        Mode::Exclusive
     };
     match lock::take(&t, f, mode)
         .map_err(|e| format!("cannot take the queue lock in {}: {e}", t.dir.display()))?
@@ -167,7 +168,7 @@ pub(super) fn take_exclusive(c: &Call, dir: &Path) -> Result<Result<File, i32>, 
     let f = File::create(dir.join(".lock"))
         .map_err(|_| format!("cannot open the queue lock in {}", dir.display()))?;
     Ok(
-        match lock::take(&t, f, lock::Mode::Exclusive)
+        match lock::take(&t, f, Mode::Exclusive)
             .map_err(|e| format!("cannot take the queue lock in {}: {e}", dir.display()))?
         {
             lock::Took::Held(held) => Ok(held),
@@ -209,7 +210,7 @@ pub(crate) fn read_shared_with<T>(
     let f = File::create(dir.join(".lock"))
         .map_err(|e| format!("cannot open the queue lock in {}: {e}", dir.display()))?;
     Ok(
-        match lock::take(&t, f, lock::Mode::Shared).map_err(|e| e.to_string())? {
+        match lock::take(&t, f, Mode::Shared).map_err(|e| e.to_string())? {
             lock::Took::Held(held) => {
                 let held = std::cell::RefCell::new(Some(held));
                 Ok(read(&|| drop(held.borrow_mut().take())))

@@ -9,7 +9,7 @@ use super::score::{self, short};
 use super::stats::{self, Reader};
 use super::{budget, check, close, due, ghost, launch, ledger, sys, takeover, Ctx};
 use crate::ere::Ere;
-use crate::queue::lock::{flock_within, Mode};
+use agent_core::files::{flock_within, Mode};
 use std::fs::{File, TryLockError};
 use std::path::PathBuf;
 

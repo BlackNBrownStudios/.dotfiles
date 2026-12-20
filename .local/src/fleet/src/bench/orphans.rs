@@ -6,7 +6,7 @@
 
 use crate::clock::epoch;
 use crate::json::{self, Value};
-use crate::queue::lock::{flock_within, Mode};
+use agent_core::files::{flock_within, Mode};
 use std::fs::{self, OpenOptions};
 use std::path::Path;
 

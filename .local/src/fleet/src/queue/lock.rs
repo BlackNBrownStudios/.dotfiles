@@ -9,23 +9,16 @@
 
 use crate::clock;
 use crate::json::quote;
+use agent_core::files::{flock_within, Mode};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
-use std::time::Duration;
 
 /// The miss log moves to `.1` past this size, so a timeout storm cannot grow it without bound.
 const MISS_LOG_MAX: u64 = 1_048_576; // mechanism: the rotation size, no operator choice
 /// A command line in a miss line is cut to this many bytes, as `cut -c1-300` cut it.
 const CMDLINE_MAX: usize = 300; // mechanism: a display width
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Mode {
-    Shared,
-    Exclusive,
-}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Stage {
@@ -51,24 +44,6 @@ pub enum Took {
     Held(File),
     /// A wait ran out; the miss is written.
     Busy,
-}
-
-/// Flock `f` within `secs`. The flock blocks in a thread and this waits on its answer, so the
-/// timeout is the channel's, with no polling. A wait that runs out leaves that thread blocked
-/// until the process exits; the caller exits on Busy.
-pub(crate) fn flock_within(f: File, mode: Mode, secs: u64) -> std::io::Result<Option<File>> {
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let r = match mode {
-            Mode::Shared => f.lock_shared(),
-            Mode::Exclusive => f.lock(),
-        };
-        let _ = tx.send(r.map(|()| f));
-    });
-    match rx.recv_timeout(Duration::from_secs(secs)) {
-        Ok(r) => r.map(Some),
-        Err(_) => Ok(None),
-    }
 }
 
 /// Take the queue lock on `lock` (`<dir>/.lock`, opened by the caller: its own, or a bash's fd 8).
