@@ -138,8 +138,8 @@ There are $n rows above. Return exactly $n verdicts in the structured output, on
     else
       # The reply is the schema's one object (SCHEMA in the agent's conf); prose yields no verdicts.
       JUDGE_VERDICTS=$(dispatch_store judge-rows --rows <(printf '%s\n' "$1") --call "$2" --rules "$3" --caps "$4" \
-        --policy "$5" <<<"$out")
-      [ -n "$JUDGE_VERDICTS" ] || { why="the reply had no verdicts"; JUDGE_REPLY=${out:0:200}; }
+        --policy "$5" <<<"$out") || { rc=$?; why="could not read the reply (store op judge-rows exit $rc)"; }
+      [ -n "$why$JUDGE_VERDICTS" ] || { why="the reply had no verdicts"; JUDGE_REPLY=${out:0:200}; }
     fi
   fi
   [ -z "$why" ] || JUDGE_WHY=$why
