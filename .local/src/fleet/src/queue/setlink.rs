@@ -110,7 +110,6 @@ const SETTABLE: &[&str] = &[
     "review_pr",
     "verdict",
     "verdict_head",
-    "compact_window",
     "outside_hold",
     "outside_cleared",
     "overlaps",
