@@ -209,7 +209,7 @@ fn client(fj: &str) -> Result<Client<api::Curl>, Fail> {
     crate::forge::client_for(fj, &crate::forge::held_token())
 }
 
-/// The ops that read only Forgejo, which a GitHub landing never calls.
+/// The ops that read only Forgejo, which a GitHub landing never calls; one called without --fj exits 1.
 const FORGEJO_ONLY: [&str; 3] = ["fj-send", "pr-files", "pr-head-checks"];
 
 /// Forgejo's reason in a refused reply's body: `.message`, nothing for a body with none, the body
@@ -802,7 +802,12 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
     let w = |i: usize| c.words[i].as_str();
     let pr = Pr::of(c);
     if pr.fj.is_empty() && FORGEJO_ONLY.contains(&c.op.as_str()) {
-        return Err(format!("{} reads Forgejo: give --fj HOST/OWNER/REPO", c.op));
+        // The function's own "no", not a usage exit, which land_store reads as fatal to the landing.
+        eprintln!(
+            "{} reads Forgejo: a GitHub landing (no --fj) has no answer",
+            c.op
+        );
+        return Ok(NO_ANSWER);
     }
     Ok(match c.op.as_str() {
         "fj-detect" => detect(),
@@ -1079,6 +1084,6 @@ mod tests {
         assert!(dispatch(&call(&["mirror-of"])).is_err());
         assert!(dispatch(&call(&["fj-detect", "--", "x"])).is_err());
         let gh_landing = dispatch(&call(&["pr-files", "--pr", "7"]));
-        assert!(gh_landing.unwrap_err().contains("--fj"));
+        assert_eq!(gh_landing, Ok(NO_ANSWER));
     }
 }
