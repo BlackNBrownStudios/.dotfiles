@@ -585,11 +585,15 @@ STUB
 @test "AQ_LOCKED or AQ_HELD from the environment takes no lock's place (plan cheerful-stardust P12)" {
   "$AQ" add --project game --slug solo "one item"
   f="$(item queued solo)"
-  # A move under another holder's lock waits on it (75 at the wait's end), whatever its environment says.
+  # A write under another holder's lock waits on it (75 at the wait's end) and writes nothing, whatever its
+  # environment says: the fail-closed write the bash item_write_ok guard checked, now the verbs' own lock (P94).
   exec {held}>"$AGENT_QUEUE_DIR/.lock"
   flock -x "$held"
   AQ_LOCKED=1 AQ_HELD=excl AGENT_QUEUE_LOCK_WAIT=1 run "$AQ" move solo running {held}>&-
+  assert_failure 75
+  AQ_LOCKED=1 AQ_HELD=excl AGENT_QUEUE_LOCK_WAIT=1 run "$AQ" set solo note=x {held}>&-
   exec {held}>&-
   assert_failure 75
   [ -f "$f" ] || fail "a move with AQ_LOCKED from the environment took no lock"
+  [ -z "$(field "$f" note)" ] || fail "a set with AQ_LOCKED from the environment took no lock"
 }
