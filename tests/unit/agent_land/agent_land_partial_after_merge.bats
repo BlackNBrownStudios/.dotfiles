@@ -374,11 +374,12 @@ step_cmds() {
 # held a session slot (4 of 11 cluster checks running as sessions at once).
 @test "after-merge: a step that is one command line goes in as a deploy-step job item, a step in words as a session item (ar-10657)" {
   local cmd='cd ansible && ./play playbooks/site.yml --limit mon-hel1 --check --diff && ./play playbooks/site.yml --limit mon-hel1'
-  local words='apply ansible at master to mon-hel1, then prove it' s1 s2
+  local words='apply ansible at master to mon-hel1, then prove it' tpl='cd ansible && ./play playbooks/site.yml --tags {role}' s1 s2 s3
   s1=after-merge-$(printf '%s' "$cmd" | sha1sum | cut -c1-7)-42-r
   s2=after-merge-$(printf '%s' "$words" | sha1sum | cut -c1-7)-42-r
-  printf '%s\n' "apps/monitoring/ $cmd" "apps/monitoring/,ansible/ $words" >"$NOTES_FIXTURE/after-merge"
-  printf '%s\n' apps/monitoring/prometheus-rules.yaml >"$NOTES_FIXTURE/files"
+  s3=after-merge-$(printf '%s' "$tpl" | sha1sum | cut -c1-7)-42-r
+  printf '%s\n' "apps/monitoring/ $cmd" "apps/monitoring/,ansible/ $words" "ansible/inventory.yml $tpl" >"$NOTES_FIXTURE/after-merge"
+  printf '%s\n' apps/monitoring/prometheus-rules.yaml ansible/inventory.yml >"$NOTES_FIXTURE/files"
   aq_add_stub
   run "$LAND" 42 --item ship
   assert_success
@@ -388,6 +389,9 @@ step_cmds() {
   assert_line --index 0 "add --project r --priority high --from item:ship --slug $s1 --tags needs:cluster --mode job --run deploy-step $s1 check(deploy): $cmd (left by o/r#42)"
   # NEGATIVE CONTROL: a step in words stays a session, which works out what to run
   assert_line --index 1 "add --project r --priority high --from item:ship --slug $s2 --tags needs:cluster check(deploy): $words (left by o/r#42)"
+  # NEGATIVE CONTROL: a {role} template with no role-targets command stays a session, though it reads as one: its
+  # roles (here all, from the inventory) are role-targets' to scope, never a wide apply run unchecked
+  assert_line --index 2 "add --project r --priority high --from item:ship --slug $s3 --tags needs:cluster check(deploy): ${tpl//\{role\}/all} (left by o/r#42)"
   # the job's task carries the line deploy-step reads its repo, merge and step from, and no Command: line
   run grep -m1 -F 'leaves this step for every merge that changes' "$SANDBOX/aq.task"
   assert_output --regexp "^o/r#42 \(merge [0-9a-f]+\) changed apps/monitoring/prometheus-rules.yaml, .* that changes apps/monitoring/: cd ansible && "

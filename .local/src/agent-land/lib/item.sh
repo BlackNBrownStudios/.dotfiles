@@ -415,7 +415,7 @@ deploy_steps() {
     ! deploy_step_is_cmd "$step" || run="deploy-step $slug"
     [[ ! "$step" =~ $DEPLOY_SSH_QUOTE ]] || { warn="It passes a quoted arg after ssh <host>: ssh joins its args into one string the remote shell parses again, so the quotes are lost and a ? * [ or {} in it globs (no matches found on a healthy host, home-config#2514). Safe form: the whole remote command as one quoted word, ssh <host> \"<cmd with inner 'quotes'>\"."; echo "deploy: warning: $step: $warn" >&2; }
     merge_step_add deploy "$slug" "$tags" "$step" '' \
-      "$pr_ref (merge ${merged:0:12}) left this step for once its change is live: $step"$'\n'"Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed.${warn:+$'\n'$warn}" "$run"
+      "$pr_ref (merge ${merged:0:12}) left this step for once its change is live: $step"$'\n'"${run:+"deploy-step runs it as soon as the repo's checkout on the tools host holds the merge, before any rollout: a step that needs one waits on it in its own command. "}Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed.${warn:+$'\n'$warn}" "$run"
   done
 }
 
@@ -522,8 +522,8 @@ after_merge_steps() {
 # a "Roles:" line when it names roles, and a "Command:" line when role_targets gave the role one.
 # An item with a command is a deploy-step job item, as a command After deploy: step is (deploy_steps): the runner
 # fast-forwards the checkout on the tools host to the base's tip, runs the command with --check --diff and, only
-# when that exits 0, without, and a failed run files one session with its output. With no command, a step that is
-# itself one command line (deploy_step_is_cmd) is a job too, which runs the step once as written, so it carries
+# when that exits 0, without, and a failed run files one session with its output. With no command and no roles, a step
+# that is itself one command line (deploy_step_is_cmd) is a job too, which runs the step once as written, so it carries
 # its own check (home-config's mon-hel1 apply: its --check --diff run && the apply). Any other (a role
 # role-targets gave none, roles "all", a step in prose) stays a session, which works out what to apply. Why: the
 # check-first judgment ar-10195 left to a session is the check run's exit code (ar-10524); home-config's helm and
@@ -534,7 +534,8 @@ after_merge_add() {
   [ -z "$5" ] || task+=$'\n'"Command: $5"$'\n'"($ROLE_TARGETS_FILE at ${merged:0:12} printed it; run it with --check --diff first, and again at the base's tip if site.yml or the inventory moved since)"
   # the job evals it on the tools host, so only one command line for one role word runs unread, as for After deploy:
   if [ -n "$5" ]; then [[ "$4" =~ ^[A-Za-z0-9_.-]+$ ]] && deploy_step_is_cmd "$5" && run="deploy-step $slug"
-  else deploy_step_is_cmd "$step" && run="deploy-step $slug"; fi
+  # a step with roles is the repo's {role} template, which role-targets scopes: with no command it stays a session
+  elif [ -z "$4" ]; then deploy_step_is_cmd "$step" && run="deploy-step $slug"; fi
   merge_step_add after-merge "$slug" needs:cluster "$step" '' \
     "$task"$'\n'"Run it at the base's tip when you start, so it carries every merge since, and prove what it changed."$'\n'"If it carries a cause: tag (a red handed to it), close it ok only after \`agent-queue set $1 proves_at=<UTC the red's probe next reads the hosts>\`, or triage queues a retry first (ar-8336)." "$run"
 }
