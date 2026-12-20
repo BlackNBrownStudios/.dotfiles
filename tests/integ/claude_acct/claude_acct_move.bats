@@ -27,7 +27,7 @@ setup() {
   usage main 30 100
   usage alt 5 10
   write_tmux_stub
-  # unpark --all draws on the wake budget (wake-pace.sh), which asks fleet-assess: the machine reads OK here.
+  # unpark --all draws on the wake budget (agent_core::wake), which asks fleet-assess: the machine reads OK here.
   printf '#!/usr/bin/env bash\n[ ! -e "$FIX/hot" ] || exit 1\necho OK\n' > "$SANDBOX/bin/fleet-assess"; chmod +x "$SANDBOX/bin/fleet-assess"
 }
 

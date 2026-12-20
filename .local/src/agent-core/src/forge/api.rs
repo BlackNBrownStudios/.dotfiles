@@ -3,6 +3,7 @@
 //! in gh's shape. The token goes to curl on its stdin (`-K -`), never in an argument or the
 //! environment, so `ps` never shows it.
 
+use crate::truthy;
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::Path;
@@ -330,11 +331,6 @@ impl<N: Net> Client<N> {
 /// One value as `jq -c` prints it, for the CLI's stdout.
 pub fn json_line(v: &impl Serialize) -> Result<String, Fail> {
     serde_json::to_string(v).map_err(|e| Fail::new(1, format!("fleet-forge: {e}\n")))
-}
-
-/// jq's truthiness: anything but null, false or missing.
-fn truthy(v: Option<&Value>) -> bool {
-    !matches!(v, None | Some(Value::Null) | Some(Value::Bool(false)))
 }
 
 fn field(v: &Value, k: &str) -> Value {

@@ -67,7 +67,7 @@
 #   fleet-dispatch run-log H SID...   the lines of this machine's H opencode log that the run claiming those ids wrote (canary score keeps them beside its log)
 #   (run, kick, reap, start, fill, promote, pull-after and route do nothing on a machine that does not hold the fleet lease: lease_guard)
 #   fleet-dispatch record [--here]   keep each world's pane record, then (on the lease holder) each fleet worker's, and take their events into this chain record (worker_records); page when a world's server died
-#   fleet-dispatch restore [--server S] [--dry-run] [--here] [--defer]  reopen a lost server's conversations as windows, here and (on the lease holder) on each fleet worker; one a queue item prompts wakes in a batch of the wake budget (wake-pace.sh), the rest under the `restore` hold; --defer hands the walk to fleet-restore.service and returns at once
+#   fleet-dispatch restore [--server S] [--dry-run] [--here] [--defer]  reopen a lost server's conversations as windows, here and (on the lease holder) on each fleet worker; one a queue item prompts wakes in a batch of the wake budget (agent-core wake), the rest under the `restore` hold; --defer hands the walk to fleet-restore.service and returns at once
 #
 # A pass walks the workers in workers.json in file order, and a row goes to the first that may
 # take it: `#worker/<name>` plus a `#tier/N` within its max_tier (tier meanings: policy.md), and
@@ -269,16 +269,14 @@ PARKED_DIR="${PARKED_DIR:-${CLAUDE_ACCT_PARKED_DIR:-$(store_dir parked)}}" || ex
 # fleet-agent image's ssh session has no jq on PATH (the smoke's `kit` read empty), so only a dispatching pass loads it.
 # shellcheck source=../lib/priority.sh
 [ -n "$DISPATCH_WORKER_VERB" ] || . "$HERE/../lib/priority.sh"   # prio_text_rank_set, PRIO_WORDS: a row's rank and word
-# shellcheck source=../lib/wake-pace.sh
-. "$HERE/../lib/wake-pace.sh"
+# The wake batch restore's owed note names, and its settle window (pace.conf; a wake is `agent-core wake`), the start-load window too
+# (pending_load): settings_get leaves a bad one empty, which would count every start, so it stops here (a worker verb reads no load).
+WAKE_BUDGET=$(settings_get pace.WAKE_BUDGET); WAKE_SETTLE_MIN=$(settings_get pace.WAKE_SETTLE_MIN)
+[ -n "$DISPATCH_WORKER_VERB" ] || [[ "$WAKE_SETTLE_MIN" =~ ^[0-9]+$ ]] || { echo "fleet-dispatch: pace.WAKE_SETTLE_MIN is not a whole number of minutes (settings get pace.WAKE_SETTLE_MIN)" >&2; exit "$EX_CONFIG"; }
 # shellcheck source=../lib/fleet-live.sh
 . "$HERE/../lib/fleet-live.sh"   # WAITS_JQ, LIVE_JQ: what pace_target counts as live
 # shellcheck source=../lib/dispatch-wake.sh
 . "$HERE/../lib/dispatch-wake.sh"   # dispatch_wake, and dispatch_wake_worker: record wakes a kick for a worker's event (worker_wake)
-# The settle window is the start-load window too (pending_load): settings_get names a bad value and prints
-# nothing, which would count every start in the log, so a window that is not whole minutes stops here. A
-# worker verb reads no load, and a node without the private registry (the fleet-agent image) still answers it.
-[ -n "$DISPATCH_WORKER_VERB" ] || [[ "$WAKE_SETTLE_MIN" =~ ^[0-9]+$ ]] || { echo "fleet-dispatch: pace.WAKE_SETTLE_MIN is not a whole number of minutes (settings get pace.WAKE_SETTLE_MIN)" >&2; exit "$EX_CONFIG"; }
 # skip_cut compares hours ago against each skip's `at`, so an hour count that is not a whole number stops
 # here (a worker verb loads no conf and reads no verdict).
 [ -n "$DISPATCH_WORKER_VERB" ] || [[ "$DISPATCH_SKIP_TTL_HOURS" =~ ^(0|[1-9][0-9]*)$ ]] || { echo "fleet-dispatch: DISPATCH_SKIP_TTL_HOURS is not a whole number of hours ($DISPATCH_CONF)" >&2; exit "$EX_CONFIG"; }

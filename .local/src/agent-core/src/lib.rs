@@ -42,6 +42,7 @@ pub mod priority;
 pub mod procmap;
 pub mod send;
 pub mod session;
+pub mod settings;
 pub mod sheet_rows;
 pub mod stages;
 pub mod store;
@@ -49,6 +50,25 @@ pub mod tmux;
 pub mod transcript;
 pub mod verdicts;
 pub mod vocab;
+pub mod wake;
+
+/// Whether `s` is a non-empty run of ASCII digits, as a bash `[[ $s =~ ^[0-9]+$ ]]` reads it.
+pub fn digits(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// A whole number written as digits alone, as `^[0-9]+$` reads one.
+pub fn whole(s: &str) -> Option<u64> {
+    digits(s).then(|| s.parse().ok()).flatten()
+}
+
+/// jq's truthiness: anything but null, false or missing.
+pub(crate) fn truthy(v: Option<&serde_json::Value>) -> bool {
+    !matches!(
+        v,
+        None | Some(serde_json::Value::Null) | Some(serde_json::Value::Bool(false))
+    )
+}
 
 /// Epoch seconds now, 0 on a clock before 1970: the one clock read of the crate.
 pub fn now_secs() -> u64 {

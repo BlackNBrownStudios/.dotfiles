@@ -510,7 +510,7 @@ live_answer_file() {
   many() { local i; for i in $(seq "$1" "$2"); do
     printf 'id: M%s\nproject: demo\nstatus: answered\nquestion: q%s?\noptions: fix|wait-for-it\nrecommend: fix\nanswer: go with wait-for-it\nanswered_at: 2026-11-01T10:00:00-0800\n' "$i" "$i" > "$d/M$i.md"
   done; }
-  count() { rm -f "$BATS_TEST_TMPDIR/jq.calls"
+  count() { : > "$BATS_TEST_TMPDIR/jq.calls"   # empty, not gone: the cap read runs no jq since P170
     PATH="$BATS_TEST_TMPDIR/shim:$PATH" run "$AGENT_ASK" precedents 2026-11-02T10:00:00-0800
     assert_success; wc -l < "$BATS_TEST_TMPDIR/jq.calls"; }
   agent_conf_set ask-judge PRECEDENTS 30

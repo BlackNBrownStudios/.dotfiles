@@ -96,7 +96,6 @@ cmd_glue() {
     plan-phases) [ $# -eq 2 ] || die "usage: agent-queue glue plan-phases <plan>"
       plan_phase_list "$2" ;;
     class-cfg) [ $# -eq 1 ] || [ "$#:${2-}" = 2:--mix ] || die "usage: agent-queue glue class-cfg [--mix]"
-      _settings_ready 2>/dev/null || true
       class_cfg ${2:+"$2"} ;;
     # The caller holds the exclusive lock, so the owner reads under it take none of their own.
     cancel-guard) [ $# -eq 2 ] || [ $# -eq 3 ] || die "usage: agent-queue glue cancel-guard <file> [<ask>]"

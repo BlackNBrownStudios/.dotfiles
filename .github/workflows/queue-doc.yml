@@ -29,6 +29,7 @@ jobs:
   queue-doc:
     name: queue doc
     runs-on: ${{ fromJSON((startsWith(inputs.runs-on, '[') || startsWith(inputs.runs-on, '"')) && inputs.runs-on || toJSON(inputs.runs-on)) }}
+    # measured: p90 75 s over 13 runs before the agent-core dev build; that build took about a minute in notes-cli (2026-12-19)
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -72,6 +73,19 @@ jobs:
       - name: Bats at the pinned refs
         working-directory: public
         run: tests/bootstrap.sh
+      # settings.sh is wrappers over `agent-core settings` (P170), which settings_registry.bats calls.
+      # It runs its checkout's .local/bin/agent-core, a link into target/release, so the dev build
+      # (faster) is linked in where that points.
+      - id: core
+        uses: ./private/.forgejo/actions/public-cargo-bin
+        with:
+          public: public
+          bin: agent-core
+          profile: dev
+      - name: The agent-core build where the checkout's link points
+        env:
+          BUILT: ${{ steps.core.outputs.path }}
+        run: mkdir -p public/.local/src/fleet/target/release && ln -sfn "$BUILT" public/.local/src/fleet/target/release/agent-core
       - name: QUEUE.md against both checkouts
         run: |
           rc=0; QUEUE_DOC_PRIVATE_REPO="$PWD/private" public/tests/vendor/bats-core/bin/bats --tap public/tests/unit/agent_queue/queue_doc.bats > "$RUNNER_TEMP/tap" || rc=$?

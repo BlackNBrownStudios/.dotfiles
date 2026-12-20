@@ -570,15 +570,9 @@ fn sets_check(p: &mut Post) -> Res<()> {
         apply_sets(p)?;
     }
     let named = format!("|{}|", p.sets);
+    let settings = crate::front::settings().ok();
     for k in settings_read(&p.check) {
-        if !sys::bash(
-            &["settings.sh"],
-            "settings_who_human \"$1\"",
-            &[&k],
-            &Opt::quiet(),
-        )
-        .ok()
-            || named.contains(&format!("|{k}="))
+        if !settings.as_ref().is_some_and(|s| s.who_human(&k)) || named.contains(&format!("|{k}="))
         {
             continue;
         }
@@ -598,6 +592,10 @@ fn apply_sets(p: &mut Post) -> Res<()> {
         return no(&format!("agent-ask post: --set has {} entries and --options {opts} options; one entry per option, empty for an option that sets nothing (a value holds no '|')", ss.len()), EX_BAD_CALL);
     }
     let mut notes: Vec<String> = p.option_notes.split('|').map(String::from).collect();
+    let settings = match crate::front::settings() {
+        Ok(s) => s,
+        Err(e) => return no(&format!("agent-ask post: --set: {e}"), EX_BAD_CALL),
+    };
     for (i, e) in ss.iter().enumerate() {
         if e.is_empty() {
             continue;
@@ -608,37 +606,14 @@ fn apply_sets(p: &mut Post) -> Res<()> {
                 EX_BAD_CALL,
             );
         };
-        if sys::bash(
-            &["settings.sh"],
-            "settings_locked \"$1\"",
-            &[k],
-            &Opt::quiet(),
-        )
-        .ok()
-        {
-            let words = sys::bash(
-                &["settings.sh"],
-                "settings_locked_words \"$1\"",
-                &[k],
-                &Opt::quiet(),
-            )
-            .out;
+        if settings.locked(k) {
             return no(
-                &format!("agent-ask post: --set: {}", words.trim_end_matches('\n')),
+                &format!("agent-ask post: --set: {}", settings.locked_words(k)),
                 EX_BAD_CALL,
             );
         }
-        let r = sys::bash(
-            &["settings.sh"],
-            "settings_check \"$1\" \"$2\"",
-            &[k, v],
-            &Opt::quiet(),
-        );
-        if !r.ok() {
-            return no(
-                &format!("agent-ask post: --set: {}", r.out.trim_end_matches('\n')),
-                EX_BAD_CALL,
-            );
+        if let Err(why) = settings.check(k, v) {
+            return no(&format!("agent-ask post: --set: {why}"), EX_BAD_CALL);
         }
         if notes.len() <= i {
             notes.resize(i + 1, String::new());

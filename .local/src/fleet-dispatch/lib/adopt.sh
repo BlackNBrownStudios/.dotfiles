@@ -670,7 +670,7 @@ pr_event() {
 # park first, once pr_event reads its PR merged, closed or red, and at no other time; the resume prompt names
 # the event (claude-acct unpark --event). Every other why is left alone: preempt is unpark_preempted's, park,
 # budget and human never this pass's. A dispatch hold holds it, and each resume takes one from the shared wake
-# budget (wake-pace.sh), the rest waiting for a later pass; a failed resume is noted in PR_WAIT_FAILED and not
+# budget (agent-core wake), the rest waiting for a later pass; a failed resume is noted in PR_WAIT_FAILED and not
 # retried for the same park and event. It runs in each pass beside unpark_preempted and in
 # each kick round (kick_start), which schedules-sync wakes on a PR's merge, close or red head (dispatch_wake).
 unpark_pr_waits() {
@@ -688,7 +688,7 @@ unpark_pr_waits() {
     tried="$key $(sed -n '/^parked=/{s///p;q;}' "$f") $ev"
     grep -qxF "$tried" "$PR_WAIT_FAILED" 2>/dev/null && continue
     if [ "$DRY" = 1 ]; then say "would unpark $key: PR $pr $ev"; continue; fi
-    wake_take pr "$key" || { say "unpark $key (PR $pr $ev) waits for the wake budget"; break; }
+    wake_take pr "$key" || { say "unpark $key (PR $pr $ev) $WAKE_REFUSED"; break; }
     if out=$(claude-acct unpark "$key" --event "$ev" 2>&1); then
       say "unparked $key: PR $pr $ev"
     else

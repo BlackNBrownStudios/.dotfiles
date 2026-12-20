@@ -35,13 +35,7 @@ pub fn table(c: &crate::call::Call) -> Result<Out, String> {
         "precedents" => {
             let before = c.word(0, "a time")?;
             let env = env()?;
-            let cap = super::sys::ok(
-                &["settings.sh"],
-                "settings_require runner.ask-judge.PRECEDENTS",
-                &[],
-            )
-            .and_then(|v| v.trim().parse::<usize>().ok());
-            let Some(cap) = cap else {
+            let Some(cap) = judge::precedents_cap() else {
                 eprintln!(
                     "agent-ask: the precedents could not be read (runner.ask-judge.PRECEDENTS)"
                 );
