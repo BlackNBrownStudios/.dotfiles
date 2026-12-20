@@ -1,9 +1,9 @@
 //! pipeline-json's reads: each file chain.sh gathered, read the way the old jq read it.
 
+use super::epoch;
 use super::ingest::{intake, read_ingest, registry, IntakeState};
 use super::snapshot::snapshot;
 use super::steps::Reads;
-use super::epoch;
 use crate::bench::board;
 use crate::json::{self, Value};
 use std::collections::HashSet;

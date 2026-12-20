@@ -957,9 +957,7 @@ fn bottleneck_op(c: &Call) -> Result<String, Fail> {
         "bottleneck-json" => {
             flags_only(
                 c,
-                &[
-                    "--scope", "--stats", "--runs", "--pool", "--jobs", "--top",
-                ],
+                &["--scope", "--stats", "--runs", "--pool", "--jobs", "--top"],
             )?;
             let (pool, jobs, top, w) = (
                 first_at(c, "--pool")?,
