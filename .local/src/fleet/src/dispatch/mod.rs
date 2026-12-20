@@ -12,6 +12,7 @@ pub mod pace;
 pub mod pass_log;
 pub mod restore;
 pub mod rollup;
+pub mod rowfacts;
 pub mod start;
 pub mod starve;
 pub mod trainee;
