@@ -29,23 +29,6 @@ use std::fs::File;
 use std::os::fd::FromRawFd;
 use std::path::{Path, PathBuf};
 
-/// The op, with whether it reads the hold world, and its own flags.
-const OPS: [(&str, bool, &[&str]); 1] = [(
-    "return-chain",
-    true,
-    &[
-        "--slug",
-        "--why",
-        "--ask",
-        "--drop",
-        "--failed",
-        "--cause",
-        "--files",
-        "--aq-by",
-        "--unlock-fd",
-    ],
-)];
-
 /// What a return does to its chain.
 #[derive(Default)]
 pub(super) struct Ret<'a> {
@@ -80,17 +63,10 @@ struct Link {
     gates: String,
 }
 
-/// The op `c` names, none when it is not this one.
-pub fn op(c: &Call) -> Option<Result<i32, String>> {
-    if let Err(e) = c.owned_world(&OPS)? {
-        return Some(Err(e));
-    }
-    Some(run_op(c))
-}
-
 /// `return-chain --slug <s> --why <w> --ask <id> --drop <1 or empty> --failed <slug> --cause <c> --files <file
-/// per line> --unlock-fd <n>`: settle-after's return of the chain its bash named, under the lock on fd n.
-fn run_op(c: &Call) -> Result<i32, String> {
+/// per line> --unlock-fd <n>`: settle-after's return of the chain its bash named, under the lock on fd n. Its
+/// flags are in cancelverbs.rs OPS, the table its op is routed by.
+pub(super) fn run_op(c: &Call) -> Result<i32, String> {
     let w = hold_world(c)?;
     let mut s = match reads::setting() {
         Ok(s) => s,
