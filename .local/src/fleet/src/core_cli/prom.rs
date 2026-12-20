@@ -34,7 +34,7 @@ pub fn run(args: &[String]) -> i32 {
         ["vm", query] => answer(prom::vm(query, None)),
         ["vm", query, at] => answer(prom::vm(query, Some(at))),
         ["range", query, start, end, step] => answer(prom::range(query, start, end, step)),
-        ["dur", secs] => out(&prom::dur(secs)),
+        ["dur", secs] => out(&agent_core::fmt::dur_text(secs)),
         ["label-re", json] => prom::label_re(json).map_or(0, |re| out(&format!("{re}\n"))),
         [verb, ..] => usage(&format!("prom: unknown verb or wrong arguments '{verb}'")),
         [] => usage("prom: no verb"),

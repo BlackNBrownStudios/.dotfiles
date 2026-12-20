@@ -153,13 +153,6 @@ pub fn label_re(json: &str) -> Option<String> {
     Some(parts.join("|"))
 }
 
-/// Seconds as text (`prom_dur`'s argument) as [`crate::fmt::dur_secs`] reads them: the whole part
-/// before any `.`, and `-` for anything that is not a number.
-pub fn dur(text: &str) -> String {
-    let whole = text.split('.').next().unwrap_or("");
-    crate::whole(whole).map_or_else(|| "-".into(), |s| crate::fmt::dur_secs(s as f64))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -192,23 +185,6 @@ mod tests {
         // Negative controls: not JSON, and JSON that is not a list.
         assert_eq!(label_re("[unity"), None);
         assert_eq!(label_re(r#""unity""#), None);
-    }
-
-    #[test]
-    fn a_duration_reads_as_prom_dur_did() {
-        for (s, want) in [
-            ("45", "45s"),
-            ("2160", "36m"),
-            ("8880.9", "2h28m"),
-            ("273600", "3d4h"),
-            ("0", "0s"),
-            ("", "-"),
-            ("-5", "-"),
-            ("abc", "-"),
-            (".5", "-"),
-        ] {
-            assert_eq!(dur(s), want, "{s:?}");
-        }
     }
 
     #[test]
