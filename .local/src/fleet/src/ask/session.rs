@@ -1,8 +1,8 @@
 //! A session an ask names: its agent-panel row while it lives (here or on a worker) and whether
 //! that row sits in a dialog, whether a Claude process holds it, its transcript and what that
 //! records (the directory it started in, the branch it last ran on), and the registry's titles.
-//! The transcript lookup, the live-process read and the workers' rows stay in their shared libs
-//! (claude-transcript.sh, live-sessions.sh, fleet-hosts.sh) and are called through the bridge.
+//! The transcript lookup and the live-process read are agent-core's (`session::transcript`,
+//! `live`); the workers' rows stay in fleet-hosts.sh and are called through the bridge.
 
 use super::sys::{self, Opt};
 use crate::json::{self, Value};
@@ -93,36 +93,16 @@ pub(crate) fn live_row(sid: &str) -> Result<Option<Live>, i32> {
     }
 }
 
-/// Whether a Claude process holding session `sid` is running (live-sessions.sh
-/// `live_session_alive`, which reads each account's per-process files, so a card does not wait on
-/// `agent-panel list`); `Err` with the exit when that read could not run.
-pub(crate) fn alive(sid: &str) -> Result<bool, i32> {
-    let r = sys::bash(
-        &["live-sessions.sh"],
-        "live_session_alive \"$1\"",
-        &[sid],
-        &Opt::quiet(),
-    );
-    if r.failed() {
-        Err(r.code)
-    } else {
-        Ok(r.ok())
-    }
+/// Whether a Claude process holding session `sid` is running (agent-core `live`, which reads
+/// each account's per-process files, so a card does not wait on `agent-panel list`); `Err` when
+/// the registry cannot be listed, which each caller reads as it must (never as "not running").
+pub(crate) fn alive(sid: &str) -> std::io::Result<bool> {
+    agent_core::live::rows().map(|rows| agent_core::live::alive(&rows, &[sid]))
 }
 
-/// The Claude transcript of session `sid` (claude-transcript.sh `session_transcript`); None when
-/// it has none.
+/// The Claude transcript of session `sid` in any account; None when it has none.
 pub(crate) fn transcript(sid: &str) -> Option<PathBuf> {
-    if sid.is_empty() {
-        return None;
-    }
-    sys::ok(
-        &["claude-transcript.sh"],
-        "session_transcript \"$1\"",
-        &[sid],
-    )
-    .filter(|t| !t.is_empty())
-    .map(PathBuf::from)
+    agent_core::session::transcript(sid)
 }
 
 /// `claude --resume` can open session `sid`, because it has a Claude transcript. A headless run

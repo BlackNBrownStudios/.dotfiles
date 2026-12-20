@@ -321,8 +321,6 @@ BENCH_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 . "$BENCH_BIN/../lib/prom.sh"
 # shellcheck source=../lib/harness-projects.sh
 . "$BENCH_BIN/../lib/harness-projects.sh"   # harness_project_why: canary queue
-# shellcheck source=../lib/claude-transcript.sh
-. "$BENCH_BIN/../lib/claude-transcript.sh"   # session_transcript: canary score's opened paths
 # shellcheck source=../lib/stage-hold.sh
 . "$BENCH_BIN/../lib/stage-hold.sh"   # stage_free: TRIAGE_HOLD_CMD, the promote stage's switch; stage_file: pipeline_json's states and stages
 # shellcheck source=../../.config/shared-hooks/project-name.sh
@@ -347,8 +345,9 @@ BENCH_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 . "$BENCH_BIN/../lib/board-keys.sh"   # BOARD_KEY_ERE: the row keys triage_retire closes by; board_key_rows
 # shellcheck source=../lib/triage-routes.sh
 . "$BENCH_BIN/../lib/triage-routes.sh"   # triage_queues, triage_queued_rows: whether a routed red is queued
-# shellcheck source=../lib/fleet-state-doc.sh
-. "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/fleet-state-doc.sh" || exit 1   # fleet_state_rows: sample's session rows
+STATE_FILE=$("$BENCH_BIN/agent-core" state file) || exit 1   # the state document sample and kpi read
+# bench_state_rows <state file> <now>: the document's session rows, or status 1 and why it is stale or missing.
+bench_state_rows() { "$BENCH_BIN/agent-core" state rows "$@"; }
 # shellcheck source=../lib/sentinel-watch.sh
 . "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/sentinel-watch.sh" ||   # watch_is_stale, watch_quarantined: the rule every watch reader shares
   { echo "fleet-bench: cannot read sentinel-watch.sh" >&2; exit 1; }
@@ -358,7 +357,7 @@ BENCH_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 : "${BENCH_BASIS_MIN_N:=3}"          # measured phases a session or project needs before its median makes ETAs
 : "${BENCH_CAL_MIN:=0.25}"           # clamp on that factor: a few odd runs cannot shrink an ETA to nothing
 : "${BENCH_CAL_MAX:=4}"              # nor stretch it to days
-: "${BENCH_SESSIONS_CMD:=fleet_state_rows}"   # <state file> <now>: the live session rows, not a --write pass of its own (ar-6797)
+: "${BENCH_SESSIONS_CMD:=bench_state_rows}"   # <state file> <now>: the live session rows, not a --write pass of its own (ar-6797)
 : "${BENCH_CI_MATCH_CMD:=hub ci --pool-match}"   # given the wait (s) a job must have waited; hub_core::ci's pool match rows
 : "${BENCH_JOBS_CMD:=schedules-sync jobs}"   # waits: given <repo> --since <ISO>, the job archive's records (its one reader)
 : "${BENCH_CI_RUNS_CMD:=schedules-sync runs}"   # waits: given <repo> --since <ISO>, the run ledger's runs, for each run's branch

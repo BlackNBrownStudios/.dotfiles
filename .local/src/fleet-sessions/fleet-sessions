@@ -85,8 +85,7 @@ sess_store() { "$SESSIONS_BIN/fleet-sessions" store "$@"; }
 # --write also publishes the rows to Prometheus (fleet_sessions.prom), on the fleet-lease holder only.
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/prom-textfile.sh"
-# shellcheck source=/dev/null
-. "$SESSIONS_BIN/../lib/fleet-state-doc.sh"   # state_stale_secs
+STATE_FILE=$("$SESSIONS_BIN/agent-core" state file) || exit 1   # the state document, its one spelling (agent-core)
 # The board counts a session's PRs the way the nightly outcomes do (so_session_prs, so_session_metrics' .prs).
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/session-outcomes.sh"

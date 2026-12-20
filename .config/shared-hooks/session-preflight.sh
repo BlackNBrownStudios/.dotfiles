@@ -150,14 +150,18 @@ if [ -n "$HOOK_SID" ]; then
 fi
 startup_mark setup
 
-# The fleet state document's reader, for a hold's setter below and the open-session count further
-# down: one staleness rule (state_stale_secs). Guarded as the libs above: without it, said on
-# stderr, neither is shown.
-FLEET_STATE_DOC_LIB="${FLEET_STATE_DOC_LIB:-$(dirname "$(realpath "$0")")/../../.local/lib/fleet-state-doc.sh}"
-FLEET_STATE="${FLEET_STATE_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"
-if [ -f "$FLEET_STATE" ] && command -v jq >/dev/null 2>&1; then
-  # shellcheck source=../../.local/lib/fleet-state-doc.sh
-  . "$FLEET_STATE_DOC_LIB" 2>/dev/null || echo "session-preflight: no $FLEET_STATE_DOC_LIB, so open sessions and a hold's live setter are not shown" >&2
+# The fleet state document, for a hold's setter below and the open-session count further down:
+# one staleness rule, FLEET_STALE from `agent-core state stale-secs`. Guarded as the libs above:
+# without agent-core, said on stderr, neither is shown.
+PREFLIGHT_AGENT_CORE="${PREFLIGHT_AGENT_CORE:-$(dirname "$(realpath "$0")")/../../.local/bin/agent-core}"
+FLEET_STATE="" FLEET_STALE=""
+if ! FLEET_STATE="$("$PREFLIGHT_AGENT_CORE" state file 2>/dev/null)"; then
+  FLEET_STATE=""
+  echo "session-preflight: no $PREFLIGHT_AGENT_CORE, so open sessions and a hold's live setter are not shown" >&2
+elif [ -f "$FLEET_STATE" ] && command -v jq >/dev/null 2>&1; then
+  # -1 (and why, on stderr) when state.conf has no number: shown as no document
+  FLEET_STALE="$("$PREFLIGHT_AGENT_CORE" state stale-secs)"
+  [ "$FLEET_STALE" -ge 0 ] 2>/dev/null || FLEET_STALE=""
 fi
 
 # hold_setter_live <by> -> " (setter live: <target>, message it ...)" when a hold's by: name is a
@@ -165,13 +169,12 @@ fi
 # dotfiles:1 without the server), a Claude session id or a label (coordinator). Rows are read as
 # the open-session count reads them: a finished bucket or PARKED is gone, a row with a host is
 # another machine's, and this session is not its own setter. A document older than
-# state_stale_secs or a missing one says nothing, so a stale row never claims a live setter.
+# FLEET_STALE or a missing one says nothing, so a stale row never claims a live setter.
 hold_setter_live() {
   local by="$1" live
-  { [ -n "$by" ] && [ "$by" != human ] && [ -f "$FLEET_STATE" ] && declare -F state_stale_secs >/dev/null \
-    && command -v jq >/dev/null 2>&1; } || return 0
+  { [ -n "$by" ] && [ "$by" != human ] && [ -n "$FLEET_STALE" ]; } || return 0
   # bounded: an epoch second, a count and one name
-  live="$(jq -r --arg by "$by" --arg me "${HOOK_SID:-}" --argjson now "$(date +%s)" --argjson age "$(state_stale_secs)" '
+  live="$(jq -r --arg by "$by" --arg me "${HOOK_SID:-}" --argjson now "$(date +%s)" --argjson age "$FLEET_STALE" '
     select($now - (.generated_epoch // 0) <= $age)
     | ((.vocab.finished // []) + ["PARKED"]) as $gone
     | [.sessions[]? | select((.harness // "claude") == "claude" and .host == null
@@ -350,17 +353,17 @@ startup_mark facts
 # sibling worktree (`dotfiles-agent-7`) counts, not only this checkout (ar-3879); a session in
 # this checkout or below it counts too, for an app whose name differs from its repo's. Only this
 # host's sessions; the document's own `vocab` says which buckets are finished, and PARKED is left
-# out too, as its claude is gone. A state file older than state_stale_secs shows nothing,
+# out too, as its claude is gone. A state file older than FLEET_STALE shows nothing,
 # since a stopped writer would count sessions long closed. The project is the cwd's (a monorepo
 # root resolves by branch, so a sibling on another app's branch is missed: a count, not a lock),
 # and the reserved `_unscoped` matches by checkout only, since its sessions are unrelated. No
 # session id (a manual run): no line, since the session could not leave itself out.
-# Guarded as the libs above: a missing fleet-state-doc.sh skips this block (sourced once, near the top).
+# Guarded as the libs above: no FLEET_STALE (no agent-core, document or jq) skips this block.
 SEC_OPEN=""
-if [ -n "$HOOK_SID" ] && [ -f "$FLEET_STATE" ] && declare -F state_stale_secs >/dev/null; then
+if [ -n "$HOOK_SID" ] && [ -n "$FLEET_STALE" ]; then
   # bounded: an epoch second or a count
   SEC_OPEN=$(jq -r --arg cwd "$(realpath "$PROJECT_DIR" 2>/dev/null || printf '%s' "$PROJECT_DIR")" \
-    --arg proj "$([ "$PROJECT_NAME" = _unscoped ] || printf '%s' "$PROJECT_NAME")" --arg me "$HOOK_SID" --argjson now "$(date +%s)" --argjson age "$(state_stale_secs)" '
+    --arg proj "$([ "$PROJECT_NAME" = _unscoped ] || printf '%s' "$PROJECT_NAME")" --arg me "$HOOK_SID" --argjson now "$(date +%s)" --argjson age "$FLEET_STALE" '
     select($now - (.generated_epoch // 0) <= $age)
     | ((.vocab.finished // []) + ["PARKED"]) as $gone
     | [.sessions[]? | select((.session_id | type) == "string" and .session_id != $me

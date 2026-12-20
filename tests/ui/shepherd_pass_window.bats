@@ -25,7 +25,7 @@ setup() {
   mkdir -p "$FLEET_SHEPHERD_DIR" "$HOME/.dotfiles"
   jq -n '{schema:1, main:[], sessions:[{target:"a", bucket:"STALLED", nudged:false, escalated:false, labels:[], fact:"f", close:{verdict:"after"}}]}' > "$FLEET_STATE_FILE"
   stub fleet-sessions ':'
-  # fleet-state.service's start (state_refresh): the document, generated now
+  # fleet-state.service's start (agent-core state refresh): the document, generated now
   stub state-refresh 'jq ".generated_epoch = (now | floor)" "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.r" && mv "$FLEET_STATE_FILE.r" "$FLEET_STATE_FILE"'
   export FLEET_STATE_REFRESH="$SANDBOX/bin/state-refresh"
   stub fleet-assess '[ "${1:-}" = --blocked ] || echo "verdict: CLEAR load 0.5x"'

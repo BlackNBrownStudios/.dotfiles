@@ -4,7 +4,7 @@
 
 use super::Ctx;
 use crate::acct::accounts::env_set;
-use crate::acct::park::sys::{bridge_out, bridge_run};
+use crate::acct::park::sys::bridge_out;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
@@ -234,26 +234,11 @@ pub fn wind_down_close(ctx: &Ctx, host: &str, server: &str, pane: &str, sid: &st
     pane_run(ctx, host, &argv)
 }
 
-/// Refresh the state document until it postdates `since` (fleet-state-doc.sh); its complaints go
-/// to stderr. Whether the document is fresh after it: a sample goes on either way, a check stops.
+/// Refresh the state document until it postdates `since` (agent-core `fleet_state::refresh`); its
+/// complaints go to stderr. Whether the document is fresh after it: a sample goes on either way,
+/// a check stops.
 pub fn state_refresh(ctx: &Ctx, since: i64) -> bool {
-    let state = ctx.state.to_string_lossy();
-    bridge_run(
-        &ctx.lib("fleet-state-doc.sh"),
-        "state_refresh",
-        &[&state, &since.to_string()],
-    )
-}
-
-/// The session ids of the live claudes in every account (live-sessions.sh).
-pub fn live_sids(ctx: &Ctx) -> Vec<String> {
-    bridge_out(&ctx.lib("live-sessions.sh"), "live_session_rows", &[], &[])
-        .map(|o| {
-            o.lines()
-                .filter_map(|l| l.split('\t').nth(2).map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default()
+    crate::core_cli::state::refresh(&ctx.state, since)
 }
 
 /// An agent-notify page; whether it was taken.

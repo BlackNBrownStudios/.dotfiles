@@ -11,7 +11,7 @@
 # human, so the fleet-bottleneck watch's stall now (stalled_now_min) leaves it out (ar-8560). A STALLED row
 # parked on an active hold (session_holds) is sampled held: true, hold: <resource>: it waits on the hold, not
 # on itself (ar-9602).
-# Status 2 when the reader says the state document is stale or missing (its status 1, fleet_state_rows'
+# Status 2 when the reader says the state document is stale or missing (its status 1, `agent-core state rows`'
 # contract: fleet-state's red to fix), 1 for any other failure: a reader that crashed or could not parse a
 # fresh document, or a step of this sampler, the sample-rows op included (src/fleet/src/bench/sample.rs session_rows).
 sample_rows() {
