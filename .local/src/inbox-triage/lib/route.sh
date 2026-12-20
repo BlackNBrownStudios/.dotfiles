@@ -314,7 +314,7 @@ route() {
   local filed_board=""
   local own rw
   feed="$(jq_feed -rR "$ANSWER_JQ" <<<"$out")" || { feed_failed "the model's answers"; return 1; }
-  while IFS=$'\x1f' read -r n action id of dest lane plan why epic own rows cands by goal check; do
+  while IFS=$'\x1f' read -r n action id of dest lane plan why epic own rows cands by goal check class; do
     [ "$n" -ge 1 ] 2>/dev/null && [ "$n" -le "${#raws[@]}" ] || continue
     raw="${raws[n - 1]}" from="${froms[n - 1]}" text="${texts[n - 1]}"
     [ -n "$raw" ] || continue
@@ -411,8 +411,10 @@ route() {
         ask_project "$text" "$why" "$(clean 600 <<<"$(ask_context "$n" "$text")")" "${cv[@]}"
         ;;
       skip)
-        # A session's follow-up that asks for no work leaves, with the reason; anyone else's stays.
+        # A session's follow-up that asks for no work leaves, with the reason; a vague line of the
+        # person's own is put to them in the sweep's one ask (vague.sh); any other stays.
         if is_session "$text"; then drop_session "$from" "$raw" "$text" "$how" || continue
+        elif [ "$class" = vague ]; then vague_hold "$from" "$raw" "$text" "${why:-skipped}"
         else leave "${why:-skipped}"; fi
         ;;
       *) leave "${why:-skipped}" ;;

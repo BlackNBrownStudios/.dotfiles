@@ -7,7 +7,7 @@ The priority, by this rule. A row you put on lane agent is filed #requested, so 
 For each numbered line, one JSON object per line, between a line INBOX-TRIAGE-START and a line INBOX-TRIAGE-END, nothing else between them:
 {"n": 1, "action": "file", "rows": ["fix(audio): the gun sound plays late #high #size/s"], "project": "<project>", "own": "<project>", "lane": "agent", "plan": false, "goal": "the gun sound plays on the shot frame", "check": "a play test asserts the sound starts within one frame of the shot", "why": "<a few words>"}
 {"n": 2, "action": "dup", "id": "<id of the open row it repeats>", "why": "<a few words>"}
-{"n": 3, "action": "skip", "why": "<a few words>"}
+{"n": 3, "action": "skip", "class": "note", "why": "<a few words>"}
 {"n": 4, "action": "file", "rows": ["feat(ui): a pause menu with resume and quit #high #size/m"], "project": "<project>", "lane": "agent", "plan": true, "epic": "epic(ui): a pause menu the player can open mid-match"}
 {"n": 5, "action": "dup", "line": 4}
 {"n": 6, "action": "ask", "projects": ["<likeliest project>", "<next>"], "why": "<why the first is likeliest, a few words>"}
@@ -20,7 +20,7 @@ dup: only when an open row below already asks for the same thing (its id), or a 
 ask: an [outbox] line that is a task, but neither it nor its neighbours say which project, or it fits two or more about equally: projects holds the two or three it most likely is, likeliest first, and the person is asked. Never guess a project for such a line, and never ask for a line in a project's inbox.
 improvement: only for a line tagged #from/<writer>. A nice-to-have by the rule above, or any follow-up no urgent or high reason fits, is kept in the project's improvements.md and files no row; the person's own line is never one. project is the project the line is about (the line's own project for an inbox line).
 idea: only for the person's own [outbox] line (no #from/) that is a thought or a note to self, not a task, about one project the line or its neighbours name: it moves word for word to that project's ideas.md and files no row.
-skip: the line is not a task (a thought or note to self of no project you can name, a question that only asks for information), or you cannot tell what it asks. A question that reports a fault or asks for a change (didn't it reset?, can we have X?) is a task. A line tagged #p:<word> that is no project: pick the project the word most plainly names (a typo or a shortened name), else skip.
+skip: the line is not a task (a thought or note to self of no project you can name, a question that only asks for information), or you cannot tell what it asks. class says which: "note" for a line that is not a task, "vague" for the person's own line when you cannot tell what it asks even with its neighbours and the open rows, so the person is asked what they meant (never vague for a line tagged #from/<writer>, a question that asks for information, or a line only a few words short that still names a task). A question that reports a fault or asks for a change (didn't it reset?, can we have X?) is a task. A line tagged #p:<word> that is no project: pick the project the word most plainly names (a typo or a shortened name), else skip.
 A filed row that belongs to an open feature epic of its project ends with #of/<the epic's id>. A line that carries its own #of/<id> keeps it: its writer split that row, so code files every row of the line under it. Otherwise give it no #of: it goes under its system's standing epic (<system> to standard) by itself. {{> rules/epic.md}}
 
 ## Lines

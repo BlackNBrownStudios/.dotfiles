@@ -1,0 +1,129 @@
+#!/usr/bin/env bats
+# agentctl-inbox-triage, the vague class of a skip (ar-10727): a line the person wrote that the sweep
+# cannot read is put to them in ONE batched approval ask per sweep; an answer with words edits the
+# line in place, `drop` drops it, and an ask left unanswered INBOX_VAGUE_ASK_DAYS drops its lines as
+# vague. A skip of any other class keeps the `left` path. The real notes and agent-ask against a
+# sandbox vault; without NOTES_BIN every case skips. The clock is INBOX_NOW, never a sleep.
+
+load 'common'
+
+# the_ask_id: the id of the one posted ask.
+the_ask_id() { basename "$(the_ask)" .md; }
+
+# record <action>: the ingest records of one action, as `from | why | text`.
+record() { jq -r --arg a "$1" 'select(.action == $a) | .from + " | " + (.why // "") + " | " + .text' "$HOME/.local/state/notes/ingest.jsonl"; }
+
+# held: the lines put to the person, the `asked` records whose `to` is vague.
+held() { jq -r 'select(.action == "asked" and .to == "vague") | .from + " | " + .why + " | " + .text' "$HOME/.local/state/notes/ingest.jsonl"; }
+
+# vague_setup: two vague lines in the outbox and one in the sheet's inbox, one model verdict each.
+vague_setup() {
+  ask_setup
+  sheet '- the thing with the other thing\n' ''
+  outbox '- [ ] do the stuff\n- [ ] fix it\n'
+  answer '{"n": 1, "action": "skip", "class": "vague", "why": "no verb or object"}' \
+    '{"n": 2, "action": "skip", "class": "vague", "why": "no object"}' \
+    '{"n": 3, "action": "skip", "class": "vague", "why": "nothing to act on"}'
+}
+
+@test "vague: the vague skips of one sweep post ONE approval ask listing each line, and a later sweep asks nothing" {
+  vague_setup
+  run "$TRIAGE"
+  assert_success
+  [ "$(the_ask | wc -l)" = 1 ] || fail "not one ask: $(the_ask)"
+  grep -q '^kind: approval' "$(the_ask)" || fail "not an approval: $(cat "$(the_ask)")"
+  for w in 'do the stuff' 'fix it' 'the thing with the other thing'; do grep -q "$w" "$(the_ask)" || fail "no $w in the ask"; done
+  [ "$(held | wc -l)" = 3 ] || fail "$(held)"
+  # the lines stay where they were, waiting on the ask, and the model is not asked about them again
+  notes outbox list | grep -q 'do the stuff' || fail "a vague line left before its answer"
+  run "$TRIAGE"
+  assert_success
+  [ "$(wc -l <"$NOTES_FIXTURE/model.log")" = 1 ] || fail "the model read a line again"
+  [ "$(the_ask | wc -l)" = 1 ] || fail "a second ask posted"
+}
+
+@test "vague: a skip of class note, or of no class, still leaves the line and posts no ask (negative control)" {
+  ask_setup
+  sheet '- maybe the boss is too easy?\n- remember the milk\n' ''
+  answer '{"n": 1, "action": "skip", "class": "note", "why": "a thought"}' '{"n": 2, "action": "skip"}'
+  run "$TRIAGE"
+  assert_success
+  [ -z "$(the_ask)" ] || fail "an ask posted: $(the_ask)"
+  run inbox
+  assert_output --partial 'maybe the boss is too easy?'
+  assert_output --partial 'remember the milk'
+  [ "$(held | wc -l)" = 0 ] || fail "a line was asked"
+  record left | grep -q 'a thought' || fail "not left with why: $(record left)"
+}
+
+@test "vague: an answer with words edits the line in place and the next sweep files it; drop for an entry drops that line" {
+  vague_setup
+  run "$TRIAGE"
+  assert_success
+  id="$(the_ask_id)"
+  agent-ask answer "$id" "1: rename the boss to Gus; 2: drop; 3: the menu flickers after a match"
+  run "$TRIAGE" --answer "$id"
+  assert_success
+  run notes outbox list
+  assert_output --partial 'rename the boss to Gus'
+  refute_output --partial 'do the stuff'
+  refute_output --partial 'fix it'
+  run inbox
+  assert_output --partial 'the menu flickers after a match'
+  refute_output --partial 'the thing with the other thing'
+  record dropped | grep -q "fix it" || fail "entry 2 not dropped: $(record dropped)"
+  record dropped | grep -q "vague (ask $id answered drop)" || fail "no drop why: $(record dropped)"
+  record dropped | grep -q "do the stuff" || fail "entry 1 not closed: $(record dropped)"
+  record dropped | grep -q "the thing with the other thing" || fail "entry 3 not closed: $(record dropped)"
+  # the edited lines are new words: the next sweep routes them
+  answer '{"n": 1, "action": "skip", "class": "note", "why": "stub"}' '{"n": 2, "action": "skip", "class": "note", "why": "stub"}'
+  run "$TRIAGE"
+  assert_success
+  grep -q 'rename the boss to Gus' "$NOTES_FIXTURE/prompt.txt" || fail "the edited line was not routed: $(cat "$NOTES_FIXTURE/prompt.txt")"
+}
+
+@test "vague: an answer of drop alone drops every line of the ask" {
+  vague_setup
+  run "$TRIAGE"
+  assert_success
+  id="$(the_ask_id)"
+  agent-ask answer "$id" drop
+  run "$TRIAGE" --answer "$id"
+  assert_success
+  run notes outbox list
+  refute_output --partial 'do the stuff'
+  refute_output --partial 'fix it'
+  run inbox
+  refute_output --partial 'the other thing'
+  [ "$(record dropped | grep -c "vague (ask $id answered drop)")" = 3 ] || fail "$(record dropped)"
+}
+
+@test "vague: an ask unanswered for the setting's days drops its lines as vague and cancels it; one day short drops nothing" {
+  vague_setup
+  run "$TRIAGE"
+  assert_success
+  id="$(the_ask_id)"
+  now="$(date +%s)"
+  INBOX_NOW=$((now + 3 * 86400 - 3600)) run "$TRIAGE"
+  assert_success
+  notes outbox list | grep -q 'do the stuff' || fail "dropped before its days ran out"
+  [ -z "$(record dropped)" ] || fail "$(record dropped)"
+  INBOX_NOW=$((now + 3 * 86400 + 3600)) run "$TRIAGE"
+  assert_success
+  run notes outbox list
+  refute_output --partial 'do the stuff'
+  refute_output --partial 'fix it'
+  run inbox
+  refute_output --partial 'the other thing'
+  [ "$(record dropped | grep -c "vague (ask $id unanswered 3d)")" = 3 ] || fail "$(record dropped)"
+  grep -q '^status: cancelled' "$(the_ask)" || fail "the ask stayed open: $(cat "$(the_ask)")"
+}
+
+@test "vague: --dry-run says what it would ask and writes nothing" {
+  vague_setup
+  run "$TRIAGE" --dry-run
+  assert_success
+  assert_output --partial 'would ask [vague]'
+  [ -z "$(the_ask)" ] || fail "a dry run posted an ask"
+  [ "$(held | wc -l)" = 0 ] || fail "a dry run recorded"
+}
