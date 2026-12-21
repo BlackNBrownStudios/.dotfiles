@@ -319,10 +319,15 @@ fn own_item_refs(q: &str, own: &str) -> BTreeSet<String> {
     refs
 }
 
+/// Minutes a green PR out of the merge queue may sit untouched and still carry its item. A landing
+/// touches its PR inside the hour (agent-land edits the body, a train merges it); 4h is past any
+/// live one.
+const GREEN_IDLE_MIN: i64 = 240; // mechanism: a bound past any live landing
+
 /// The comma list of the refs on `own`'s running items that are OPEN in the store with CI not red,
 /// or `-`: the PR rides another session's branch or a landing train, so its owner lands it and the
 /// item's idle session has nothing to do (ar-3580). A red PR is nobody's landing. A green PR
-/// untouched for `p.idle_min` and not in the merge queue carries nothing either: a lander touches
+/// untouched for `GREEN_IDLE_MIN` and not in the merge queue carries nothing either: a lander touches
 /// its PR well inside that, so no one is landing it (2026-12-15: 17 green PRs sat 2 days).
 pub fn item_open_prs(p: &Pass, q: &str, own: &str, now: i64) -> String {
     let refs = own_item_refs(q, own);
@@ -341,7 +346,7 @@ pub fn item_open_prs(p: &Pass, q: &str, own: &str, now: i64) -> String {
                 && ci != "FAIL"
                 && (ci != "PASS"
                     || r.at("merge_queue") == &Value::Bool(true)
-                    || touched > now - p.idle_min * 60);
+                    || touched > now - GREEN_IDLE_MIN * 60);
             if carried {
                 live.insert(format!("{repo}#{}", r.at("number").text()));
             }

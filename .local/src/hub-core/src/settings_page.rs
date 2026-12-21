@@ -30,9 +30,7 @@ pub const SECTIONS: &[(&str, &str, &[&str])] = &[
     (
         "sessions",
         "Sessions and landing",
-        &[
-            "session", "land", "workers", "propose", "notify", "settings",
-        ],
+        &["session", "land", "propose", "notify", "settings"],
     ),
     ("models", "Models and CI", &["model", "ci"]),
     ("kpi", "KPI bars", &["kpi"]),
@@ -720,7 +718,7 @@ mod tests {
         let s: Settings = serde_json::from_str(
             r#"{"now":1795516600,"settings":[
               {"key":"pace.RESERVE_PCT","group":"pace","type":"int","value":10,"default":10,"source":"default"},
-              {"key":"queue.AQ_HELD_DAYS","group":"queue","type":"int","value":7,"default":7,"source":"default"},
+              {"key":"queue.HANDOFF_KEEP_D","group":"queue","type":"int","value":14,"default":14,"source":"default"},
               {"key":"dispatch.ORPHAN_HOURS","group":"dispatch","type":"int","value":72,"default":72,"source":"default"},
               {"key":"classes.on","group":"classes","type":"bool","value":true,"default":true,"source":"default"},
               {"key":"kinds.fix.enabled","group":"kinds","type":"bool","value":true,"default":true,"source":"default"},

@@ -480,13 +480,6 @@ pub fn verb(args: &[String]) -> i32 {
     rc
 }
 
-/// The days the admission log keeps, as set: AGENT_QUEUE_HELD_DAYS (a test's), else
-/// queue.AQ_HELD_DAYS (the op checks it is a whole number above 0).
-pub(super) fn held_days(s: &Setting) -> String {
-    env("AGENT_QUEUE_HELD_DAYS")
-        .unwrap_or_else(|| probe(&s.bin.join("settings"), &["get", "queue.AQ_HELD_DAYS"]).1)
-}
-
 /// The call's own guard (add_guard), the sender's name (AGENT_QUEUE_BY, which no later call reads)
 /// and no plan context: then one add.
 fn add(args: &[String], s: &Setting) -> i32 {
@@ -543,7 +536,6 @@ pub(super) fn add_with(args: &[String], s: &Setting, phase: Phase, aq_by: String
         host,
         pull_ok,
         aq_by,
-        held_days: held_days(s),
     };
     let more = run_flags(&a, &caller, &phase, &ctx, s);
     let c = match call("add-run", &world, more) {
@@ -781,15 +773,14 @@ pub(super) fn pulls(a: &Args, caller: &Caller, phase: &Phase) -> Result<bool, St
         .ok_or_else(|| format!("pull-ok: no such signal in {}", sig.join(",")))
 }
 
-/// What the add settled besides its call: the session's window and host, the pull, the by-line
-/// (AGENT_QUEUE_BY) and the held-days setting.
+/// What the add settled besides its call: the session's window and host, the pull and the by-line
+/// (AGENT_QUEUE_BY).
 #[derive(Default)]
 struct Ctx {
     window: String,
     host: String,
     pull_ok: bool,
     aq_by: String,
-    held_days: String,
 }
 
 /// The add-run flags (addrun::FLAGS) of this add: its values, the caller and the queue's settings.
@@ -839,7 +830,6 @@ fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> 
         ("--item-takes", phase.takes.clone()),
         ("--why", a.why.clone()),
         ("--rows-filed", phase.rows.clone()),
-        ("--held-days", x.held_days.clone()),
         (
             "--admission-log",
             s.dir.join("admission.jsonl").to_string_lossy().into_owned(),
@@ -952,11 +942,7 @@ mod tests {
         };
         let caller = Caller::parse(r#"{"kind":"human"}"#);
         let phase = Phase::default();
-        let x = Ctx {
-            held_days: "7".into(),
-            ..Ctx::default()
-        };
-        let more = run_flags(&a, &caller, &phase, &x, &s);
+        let more = run_flags(&a, &caller, &phase, &Ctx::default(), &s);
         let c = call("add-run", &world_args(&s), more).unwrap();
         assert!(cli::only_world(&c, &addrun::FLAGS).is_ok());
         assert!(cli::hold_world(&c).is_ok());

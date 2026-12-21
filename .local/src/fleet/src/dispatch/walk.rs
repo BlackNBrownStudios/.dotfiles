@@ -77,14 +77,14 @@ impl Worker {
 pub struct Workers(pub Vec<Worker>);
 
 impl Workers {
-    /// The registry from workers.json with its live `workers.*` settings laid on (agent-core's
-    /// json-overlay), each max_tier capped at `ceiling`.
+    /// The registry from workers.json, the one home of each worker's max_tier, each capped at
+    /// `ceiling`.
     pub fn load(file: &Path, ceiling: i64) -> Result<Self, String> {
-        let text = crate::front::settings()?.json_overlay("workers", file)?;
+        let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
         Self::parse(&text, ceiling)
     }
 
-    /// `workers`' jq over the overlaid text: a missing, null or false max_tier is 0, only_tag and lane
+    /// `workers`' jq over the file's text: a missing, null or false max_tier is 0, only_tag and lane
     /// are "" when unset, untagged is `true` alone. A registry that is no object, or a max_tier that is
     /// no number, refuses, as the jq failed and printed no worker.
     pub fn parse(text: &str, ceiling: i64) -> Result<Self, String> {

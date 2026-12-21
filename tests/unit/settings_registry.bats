@@ -95,21 +95,17 @@ dispatch_lines() { grep -oE '^DISPATCH_[A-Z0-9_]+' "$1" | grep -vxF -f <(tr ' ' 
   run diff <(jq -r 'keys[] | "kinds.\(.).enabled"' "$REPO_ROOT/.config/fleet-dispatch/kinds.json" | sort) \
     <(jq -r '.settings[] | select(.conf == "kinds") | .key' "$REG" | sort)
   assert_success
-  [ "$(jq -r '[.confs.kinds.json, .confs.classes.json, .confs.workers.json] | map(tostring) | join(" ")' "$REG")" = "true true true" ]
+  [ "$(jq -r '[.confs.kinds.json, .confs.classes.json] | map(tostring) | join(" ")' "$REG")" = "true true" ]
 }
 
-# classes.json: its top-level numbers and, per class, share and (where the class has one) min_live; workers.json:
-# each worker's max_tier. A row's `path` names the element, an array's by its `name`.
+# classes.json: its top-level numbers and, per class, share and (where the class has one) min_live. A row's `path` names the element, an array's by its `name`.
 classes_keys() {
-  jq -r '"classes.on", "classes.window_days", "classes.starve_days",
+  jq -r '"classes.on", "classes.window_days",
     (.classes[] | .name as $n | "classes.\($n).share", (select(.min_live != null) | "classes.\($n).min_live"))' "$REPO_ROOT/.config/fleet-dispatch/classes.json" | sort
 }
 
-@test "every class of classes.json has its share row (and min_live row when it sets one), every worker its max_tier row, and no row is left over" {
+@test "every class of classes.json has its share row (and min_live row when it sets one), and no row is left over" {
   run diff <(classes_keys) <(jq -r '.settings[] | select(.conf == "classes") | .key' "$REG" | sort)
-  assert_success
-  run diff <(jq -r 'to_entries[] | select(.value.max_tier != null) | "workers.\(.key).max_tier"' "$REPO_ROOT/.config/fleet-dispatch/workers.json" | sort) \
-    <(jq -r '.settings[] | select(.conf == "workers") | .key' "$REG" | sort)
   assert_success
   # a per-class row names its path, which is its key
   run jq -r '.settings[] | select(.conf == "classes" and (.key | split(".") | length) == 3) | select(.path != .key) | "\(.key): path \(.path)"' "$REG"

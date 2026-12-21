@@ -295,7 +295,7 @@ row_kind() { row_kind_set "$1"; [ -z "$KIND" ] || printf '%s\n' "$KIND"; }
 row_area() { [ -z "$1" ] || printf '%s\n' "${1//$'\n'/ }" | notes row parse 2>/dev/null | awk -F'\t' '$2 != "" && $2 != "-" { print $2 }'; }
 
 # workers -> one line per worker in registry order: rank, name, max tier capped at the ceiling, only_tag,
-# lane, untagged, "-" for empty (walk.rs, with the live workers.<name>.max_tier settings laid over the file);
+# lane, untagged, "-" for empty (walk.rs);
 # `workers --reads <lane>` is 0 when an untagged worker reads that lane.
 workers() { dispatch_store workers --file "$DISPATCH_WORKERS" --ceiling "$UNATTENDED_TIER_CEILING" "$@"; }
 

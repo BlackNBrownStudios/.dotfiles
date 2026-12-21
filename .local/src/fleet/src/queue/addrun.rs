@@ -55,7 +55,7 @@ pub(super) const EX_FINISHED: i32 = 4; // mechanism: the exit contract agent-que
 
 /// The call's flags: the add's values after the verb's parse, the caller's identity and the queue's
 /// settings; with the hold world and the lock's common flags besides.
-pub(super) const FLAGS: [&str; 42] = [
+pub(super) const FLAGS: [&str; 41] = [
     "--map",
     "--project",
     "--mode",
@@ -93,7 +93,6 @@ pub(super) const FLAGS: [&str; 42] = [
     "--item-takes",
     "--why",
     "--rows-filed",
-    "--held-days",
     "--admission-log",
     "--sid",
     "--aq-by",
@@ -278,7 +277,6 @@ impl Add<'_> {
 
     fn log(&self, why: &str) -> Result<(), String> {
         admitops::admission_log(
-            self.f("--held-days"),
             Path::new(self.f("--admission-log")),
             [
                 &self.from,

@@ -143,7 +143,7 @@ load 'common'
   assert_output --partial 'its item ar-9624 is running here'
 }
 
-@test "a green PR no one has touched past FLEET_GREEN_IDLE_MIN carries nothing: STALLED, so the shepherd nudges it" {
+@test "a green PR no one has touched past 4 hours carries nothing: STALLED, so the shepherd nudges it" {
   # 2026-12-15: 17 green PRs sat 2 days after agent-land died on the private forge's 403; their sessions read WORKING
   CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"
   local old fresh
@@ -166,8 +166,6 @@ load 'common'
     run item_open_prs "$q" "${s%%:*}"
     assert_output "o/r#${s#*:}"
   done
-  FLEET_GREEN_IDLE_MIN=600 run item_open_prs "$q" s1
-  assert_output 'o/r#1'
 }
 
 @test "a queued <slug>-close item held by its at: time carries the open item, so the session is not STALLED (ar-4582)" {

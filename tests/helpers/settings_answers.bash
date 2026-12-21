@@ -42,8 +42,8 @@ EOF
 # settings_answer_of LINE -> LINE with its answer: its call run as `agent-core settings --as settings-answers`
 # (the prefix of each stderr line), an eval call in a fresh bash, its env set and its stdin fed, with the history and hook
 # report files it wrote; <repo> and <sandbox> in its args are those paths, and paths under HOME, the sandbox and the repo written as <home>, <sandbox> and <repo>.
-# A json overlay's document is held as compact JSON in its key order, which callers read (fleet-dispatch's
-# `workers` ranks by it), so a reader that sorts the keys fails here.
+# A json overlay's document is held as compact JSON in its file's key order, so a reader that
+# sorts the keys fails here.
 settings_answer_of() {
   local line=$1 dir=$BATS_TEST_TMPDIR/answer rc=0 out err files f
   mkdir -p "$dir"

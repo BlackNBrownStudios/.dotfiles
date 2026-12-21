@@ -19,13 +19,13 @@ load 'common'
   assert_failure
 }
 
-@test "dirty_names lists up to FLEET_DIRTY_NAMES paths, then a count; - when clean" {
+@test "dirty_names lists up to 3 paths, then a count; - when clean" {
   run dirty_names ''
   [ "$output" = - ] # assert_output - would read the expected text from stdin
   run dirty_names $'a\nb'
   assert_output 'a, b'
-  FLEET_DIRTY_NAMES=2 run dirty_names $'a\nb\nc\nd'
-  assert_output 'a, b, +2 more'
+  run dirty_names $'a\nb\nc\nd\ne'
+  assert_output 'a, b, c, +2 more'
 }
 
 @test "pr_for_head: with files ahead, a finished PR that does not hold HEAD yields to the open PR that does; one that holds it stays (ar-1582)" {

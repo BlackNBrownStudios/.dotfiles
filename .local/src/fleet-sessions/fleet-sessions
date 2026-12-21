@@ -111,13 +111,6 @@ CANARY_SLUG_RE='^canary-[a-z0-9-]+-20[0-9]{2}w[0-9]{2}(-[a-z0-9-]+)?$'
 # (the ask watcher, fleet-bench, the shepherd, the board) runs a pass, and on 2026-10-29 the fleet
 # spent GitHub's 5,000/hr REST limit; a PR's state is no less true five minutes later.
 : "${FLEET_MAIN_TTL:=300}"
-# FLEET_BASE_TTL: seconds a repo's default branch is reused across passes. It was one `gh repo view` per
-# repo per pass (287 of the 4,651 calls in the hour the budget ran out, 2026-11-13 05:35Z) for a name
-# that changes about never; the canonical remote's HEAD symref is the offline fallback either way.
-: "${FLEET_BASE_TTL:=3600}"
-# FLEET_ROW_SHARDS: how many rows a pass builds at once (src/sessions/collect/mod.rs shards). One at a time, a pass of 88 to 137 rows ran
-# fleet-state.service past its 120 s timeout on 2026-12-07 (ar-646).
-: "${FLEET_ROW_SHARDS:=4}"   # mechanism: how a pass fits its unit's timeout, not a policy; 1 is the serial loop, for a debug run
 # Each fleet worker's sessions are rows too (src/sessions/collect/remote.rs).
 # shellcheck source=../lib/fleet-hosts.sh
 . "${FLEET_HOSTS_LIB:-$SESSIONS_BIN/../lib/fleet-hosts.sh}"
@@ -160,7 +153,6 @@ esac
 for _t in FLEET_IDLE_MIN FLEET_IDLE_CLOSE_MIN AGENT_BROWSER_CAP AGENT_BROWSER_IDLE_MIN AGENT_BROWSER_CAP_GRACE_MIN; do
   [[ "${!_t}" =~ ^[0-9]+$ ]] || { echo "fleet-sessions: $_t is not a whole number (the session.$_t setting, else the $_t env)" >&2; exit 1; }
 done
-: "${FLEET_API_ERROR_IDLE_MIN:=2}" # an idle session this many minutes past its own stop line (an API Error, a resume that killed its gate) is stopped, not working
 : "${FLEET_TIME_USE_CONF:=$HOME/.config/agent-panel/time-use.conf}" # agent-panel's gate, test and build texts (a row's waits, resume-killed-gate and live-wait)
 : "${FLEET_SHELL_STALE_MIN:=120}" # a background shell this long past the last entry is not work:
                                   # a real gate wait is under an hour, a forgotten ugrep is not
@@ -170,15 +162,6 @@ done
                                   # waits on a queued run with no limit, and ends itself): live, never idle, whatever the output age
 : "${HUNG_REASON:=background shell is waiting on itself (tail --pid of its own parent)}"
 : "${ENDED_REASON:=background shell is a pgrep loop on a gate that has ended, and pgrep -f matches the loop's own shell, so it never exits: stop it and read the gate's output}"
-: "${FLEET_DIRTY_NAMES:=3}" # a dirty-file reason names this many paths, then "+N more"
-: "${FLEET_ITEM_DAYS:=7}" # days of done queue items read to see that a session's item moved on
-: "${FLEET_SUSPECTS_MAX:=3}" # a red workflow names its PRs as suspects only up to this many; past
-                             # it (a nightly suite after a busy day) nobody can be told it was theirs
-# One test failing on this many branches within this many minutes is a SHARED row: a shared cause
-# (the base, a runner, a flaky test), not any one branch's work. 3 in 2h hit about 4 tests a day in
-# the week to 2026-11-06.
-: "${FLEET_SHARED_RED_BRANCHES:=3}"
-: "${FLEET_SHARED_RED_MIN:=120}"
 # Tests (ERE over the test name) whose red is by design the branch's own change, so the same test red
 # on several branches is each branch's own work and makes no SHARED row. NetProtocolTests fails on any
 # branch that changes the wire shape (a unity-core pin bump does) until that branch appends the hash the
@@ -211,10 +194,8 @@ done
 # gone rides a train or loses its label, so the label alone is the wait (ar-1285: 2026-11-10 agent-2 #2149, 4th of 9
 # in the queue, read STALLED CI red while its turn had not come). Empty: off.
 : "${FLEET_QUEUE_LABEL=landing-queue}"
-# Labels of the slot holder and of a waiter seated ahead of claim order (gate-line.py SLOT and URGENT), read for
-# a held PR's place in the queue (queue_place). Empty: off.
+# The slot holder's label (gate-line.py SLOT), read for a held PR's place in the queue (queue_place). Empty: off.
 : "${FLEET_SLOT_LABEL=landing-slot}"
-: "${FLEET_URGENT_LABEL=landing-urgent}"
 # Run names (Oniguruma) of runs on a default branch that test only part of a workflow's suite, so they say
 # nothing about main's health (main_state): unity-core-playground titles its scope in run-name, and
 # a hand `Multi (named)` passing a few classes does not clear the nightly `Multi (all)` red before it.
@@ -224,21 +205,6 @@ done
 # names no PR in its range as suspect (main_health; ar-3072: platform #1602 was nudged for a red that
 # predated it). The red still reads as the repo's NIGHTLY row. Empty: off.
 : "${FLEET_DEPLOY_PROBES=Production Smoke}"
-# Minutes past a GitHub REST reset the run ledger row waits before it is the shepherd's (wait_until):
-# schedules-sync.timer syncs every 10 minutes, so the first pass after the reset needs up to that
-# long to make the ledger fresh again, and a limit that clears itself must not page (ar-230).
-: "${FLEET_LEDGER_GRACE_MIN:=15}"
-# Minutes from the start of a later run of a workflow red for one run, still open in the run ledger, that
-# its NIGHTLY row waits before it is the shepherd's (main_health's settle, the row's wait_until): the run
-# takes ~15, and the ledger shows its end up to ~20 later (the exporter re-reads finished runs every 10
-# minutes, schedules-sync its feed every 10). Why: 2026-12-01 a curl flake @e4efc6dd read due at 09:06Z
-# after the next run went green at 08:54Z (ar-7198). A second red is due at once.
-: "${FLEET_NIGHTLY_SETTLE_MIN:=40}"
-# Distinct branches whose newest PR run of a PR-only workflow must all have failed to start before the repo's
-# NIGHTLY row names it (pr_stuck): main_state reads the default branch alone, so a PR-only workflow that starts
-# no job on any PR was seen by nobody (ar-9630: dotfiles gate guard, startup_failure on every PR 12-03 to 12-08).
-# mechanism: one branch's own broken workflow file is that PR's red; three branches rule it out
-: "${FLEET_PR_STUCK_RUNS:=3}"
 # The gates' per-test failures, one line each: epoch, worktree, branch (- when detached), test. The
 # local gate writes the first; pool-test-failures sync writes the runner pool's from its artifacts.
 TEST_FAILURES="${UNITY_TEST_FAILURES:-${XDG_STATE_HOME:-$HOME/.local/state}/unity-test-runs/test-failures.tsv}"
@@ -314,12 +280,10 @@ STORE_TOPS=""
 # rule 6). It is not $CACHE/unreadable: a laptop asleep is not this machine's sources blinking. It
 # runs beside the pass's row loop, so a gap goes straight to $CACHE/blind as "+" (keep_blind), never
 # through a row's blind mark, which names the row a shard is on.
-# The rows are also published (hosts.rs panel_publish) as worker-panel.json for FLEET_PANEL_TTL seconds:
+# The rows are also published (hosts.rs panel_publish) as worker-panel.json for remote.rs's PANEL_TTL_SECS:
 # the one read of the workers' sessions each minute, which agent-ask and agent-web read instead of
 # each asking every worker over ssh, with the workers that did not answer (or read with a gap) named
-# in `silent`, which a reader asks itself. The ttl covers a pass's own timeout (fleet-state.service,
-# 120s) and the next minute's start.
-: "${FLEET_PANEL_TTL:=180}"
+# in `silent`, which a reader asks itself.
 
 # CLOSE_JQ: a row -> its `pct` (phases ticked, of the checklist) and `close` {verdict, why}:
 # whether the session may close now, after one named step, or must stay (keep). The one
