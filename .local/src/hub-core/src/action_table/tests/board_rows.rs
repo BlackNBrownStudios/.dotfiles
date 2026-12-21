@@ -223,6 +223,7 @@ fn board_action_refusals_run_nothing_and_long_existing_rows_remain_writable() {
         ("project", "demo"),
         ("owner", "human"),
         ("raw", "- [ ] work"),
+        ("proof", "pr:3"),
     ]);
     for (key, value) in [
         ("proof", ""),
@@ -238,7 +239,6 @@ fn board_action_refusals_run_nothing_and_long_existing_rows_remain_writable() {
     }
     let mut a = base;
     a.insert("raw".into(), format!("- [ ] {}", "x".repeat(TEXT_MAX + 1)));
-    a.insert("proof".into(), "pr:3".into());
     let fake = Fake(RefCell::new(vec![]));
     run_named("board-write", &a, false, &Ctx::new(&fake)).unwrap();
     assert_eq!(fake.0.borrow().len(), 1);

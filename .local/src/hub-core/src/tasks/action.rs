@@ -20,6 +20,25 @@ impl Write {
         );
         args
     }
+
+    /// The audit line for the action runner, from the same fields as the request.
+    pub fn audit_entry(&self, actor: &str, via: &str) -> crate::audit::Entry {
+        let args = self.action_args();
+        let verb = &args["verb"];
+        let row = args
+            .get("raw")
+            .or_else(|| args.get("id"))
+            .map(String::as_str)
+            .unwrap_or("");
+        let target = format!("{} {row}", self.project);
+        crate::audit::Entry::new(
+            actor,
+            &format!("board.{}", crate::audit::past(verb)),
+            target.trim(),
+            via,
+        )
+        .to(audit_fields(&args))
+    }
 }
 
 type Fields = Vec<(&'static str, Option<String>)>;
@@ -108,4 +127,40 @@ fn change_fields(verb: &Verb) -> (&'static str, Fields) {
             unreachable!("handled by fields")
         }
     }
+}
+
+fn audit_fields(args: &Args) -> serde_json::Value {
+    use serde_json::{json, Value};
+    let value = |key: &str| args.get(key).map(|v| json!(v)).unwrap_or(Value::Null);
+    match args["verb"].as_str() {
+        "add" => json!({"text": value("text"), "priority": value("priority"), "to": value("to")}),
+        "done" => json!({"proof": value("proof"), "unverified": value("unverified")}),
+        "drop" => json!({"why": value("why"), "dup": value("dup")}),
+        "move" => {
+            json!({"project": value("dest"), "to": value("to"), "children": value("children")})
+        }
+        "edit" => {
+            json!({"text": trimmed(args, "text"), "append": trimmed(args, "append"), "detail": lines(args, "detail")})
+        }
+        "reopen" => json!({"why": value("why")}),
+        "lane" => json!({"to": "agent"}),
+        "tag" => json!({"add": words(args, "add"), "remove": words(args, "remove")}),
+        _ => Value::Null,
+    }
+}
+
+fn trimmed<'a>(args: &'a Args, key: &str) -> Option<&'a str> {
+    args.get(key).map(|s| s.trim()).filter(|s| !s.is_empty())
+}
+
+fn lines<'a>(args: &'a Args, key: &str) -> Vec<&'a str> {
+    args.get(key)
+        .map(|s| s.lines().map(str::trim).filter(|s| !s.is_empty()).collect())
+        .unwrap_or_default()
+}
+
+fn words<'a>(args: &'a Args, key: &str) -> Vec<&'a str> {
+    args.get(key)
+        .map(|s| s.split_whitespace().collect())
+        .unwrap_or_default()
 }

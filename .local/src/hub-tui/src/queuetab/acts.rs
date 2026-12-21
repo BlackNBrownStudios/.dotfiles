@@ -493,9 +493,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn an_inbox_lines_menu_is_the_web_triage_and_the_inbox_switches() {
-        let r = Review {
+    fn inbox_review() -> Review {
+        Review {
             projects: vec!["lab".into()],
             inboxes: vec![hub_core::intake_review::Inbox {
                 profile: "home".into(),
@@ -504,7 +503,23 @@ mod tests {
                 off: true,
             }],
             ..Review::default()
-        };
+        }
+    }
+
+    #[test]
+    fn inbox_switch_uses_the_registered_confirmation() {
+        let m = inbox(&inbox_review(), None, &BTreeSet::new());
+        let e = m.entries.last().unwrap();
+        assert_eq!(e.confirm, Confirm::Once);
+        assert!(matches!(
+            &e.run,
+            Run::Table { name: "project-switch", args } if args["value"] == "on"
+        ));
+    }
+
+    #[test]
+    fn an_inbox_lines_menu_is_the_web_triage_and_the_inbox_switches() {
+        let r = inbox_review();
         let l = waiting("outbox", None, Some("abc"), false);
         let m = inbox(&r, Some(&l), &BTreeSet::new());
         assert_eq!(
@@ -521,11 +536,6 @@ mod tests {
                 "lab inbox on"
             ]
         );
-        assert_eq!(m.entries[8].confirm, Confirm::Once);
-        assert!(matches!(
-            &m.entries[8].run,
-            Run::Table { name: "project-switch", args } if args["value"] == "on"
-        ));
         assert_eq!(
             m.entries[0].fields[0].value, "a want",
             "File as starts from the line"
