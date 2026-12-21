@@ -263,7 +263,7 @@ async function parkAsk(id, unpark) {
     d.rows = d.rows.filter((a) => a.id !== id); d.table.total--; d.table.shown--;
     return d;
   };
-  try { await mutate({ action: unpark ? "ask-unpark" : "ask-park", params: { target: id }, into: { [PARKED_API]: gone }, throws: true }); }
+  try { await mutate({ action: unpark ? "ask-park" : "ask-unpark", params: { target: id }, into: { [PARKED_API]: gone }, throws: true }); }
   catch (x) { markSending(key, "", x.message); if (unpark) { askst.parkErr = x.message; drawAsks(); } return; }
   delete askst.sending[key];
   drawAsks();
