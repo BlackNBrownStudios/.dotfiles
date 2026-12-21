@@ -457,6 +457,9 @@ jobs:
         id: trace
         if: ${{ steps.find-trace.outputs.run != '' }}
         continue-on-error: true
+        # Its own hang guard: a hung download ate the job's 5 min clock and cancelled it, which reds the gate
+        # (run 50746921403, 288 s); now a hang fails only this step and the pick reads statically. measured: 1-2 s on 13 runs.
+        timeout-minutes: 1
         uses: actions/download-artifact@v4
         with:
           name: fn-trace
