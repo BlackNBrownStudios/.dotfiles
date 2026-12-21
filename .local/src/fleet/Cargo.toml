@@ -65,6 +65,11 @@ path = "src/bin/agent-usage.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "day-log"
+path = "src/bin/day-log.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "agent-land"
 path = "src/bin/agent-land.rs"
 required-features = ["front"]

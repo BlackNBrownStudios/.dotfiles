@@ -14,6 +14,7 @@ pub mod calls;
 pub mod claude_end;
 pub mod clock;
 pub mod core_cli;
+pub mod day_log;
 pub mod dispatch;
 pub mod ere;
 pub mod forge;
@@ -26,6 +27,7 @@ pub mod land;
 pub mod lane_runs;
 pub mod links_rules;
 pub mod moved;
+pub mod outcomes;
 pub mod plans;
 pub mod proof;
 pub mod queue;
@@ -136,6 +138,7 @@ pub mod front {
         match tool {
             "agent-land" => Some(env!("FLEET_BASH_HASH_AGENT_LAND")),
             "agent-usage" => Some(env!("FLEET_BASH_HASH_AGENT_USAGE")),
+            "day-log" => Some(env!("FLEET_BASH_HASH_DAY_LOG")),
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
             "fleet-dispatch" => Some(env!("FLEET_BASH_HASH_FLEET_DISPATCH")),
             "fleet-sessions" => Some(env!("FLEET_BASH_HASH_FLEET_SESSIONS")),

@@ -33,7 +33,7 @@
 
 use super::{flags_only, need, print, stdin_value, stdin_values, text_of, whole, Fail};
 use crate::bench::pipeline::holds;
-use crate::bench::{board, chain, notes, orphans, outcomes, ready};
+use crate::bench::{board, chain, notes, orphans, ready};
 use crate::call::Call;
 use crate::json;
 use std::path::Path;
@@ -60,7 +60,7 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
         "ready-unstarted" => ready_cmd(c)?,
         "ask-hold" => {
             flags_only(c, &["--asks"])?;
-            let asks = outcomes::read(Path::new(need(c, "--asks")?)).map_err(Fail::Read)?;
+            let asks = crate::outcomes::read(Path::new(need(c, "--asks")?)).map_err(Fail::Read)?;
             let l = holds::ask_unheld(&stdin_values()?, &asks).map_err(Fail::Read)?;
             print_strs(&Vec::from_iter(l))?;
         }

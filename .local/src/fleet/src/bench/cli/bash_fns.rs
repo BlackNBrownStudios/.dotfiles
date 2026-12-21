@@ -14,7 +14,7 @@ use super::{
 use crate::bench::canary_cmd::{read_tasks, retire, source_why, task_files};
 use crate::bench::chain_local::{self as chain, Local};
 use crate::bench::kpi_logs::{self, CloseStart};
-use crate::bench::{canary as can, items, kpi, outcomes, prio, prom, sample, scorecard};
+use crate::bench::{canary as can, items, kpi, prio, prom, sample, scorecard};
 use crate::bench::{vals, waits};
 use crate::json::{self, Value};
 
@@ -507,5 +507,5 @@ fn ablate(c: &Call, json: bool, say: impl Fn(&str, i32) -> Result<i32, Fail>) ->
 
 /// A file's text, a bad byte read as U+FFFD as jq reads it; none when it cannot be read.
 fn lossy(p: &str) -> Option<String> {
-    outcomes::read(std::path::Path::new(p)).ok()
+    crate::outcomes::read(std::path::Path::new(p)).ok()
 }

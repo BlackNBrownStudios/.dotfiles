@@ -16,7 +16,7 @@ merge commit's first parent in CI, else the merge base with origin/main):
   Counted per call, per file, so a second call on a line already counted is one more. A store op is the
   bottom-up step of a port; it is retired when the bash that calls it is ported, and the op with it.
 - lines: the shell-side lines (every tracked file but .md, tests/ and .bats) of each tool the port
-  targets (TOOLS), under .local/src/<tool>.
+  targets (TOOLS), under .local/src/<tool>, plus its files that sit elsewhere (OUTSIDE).
 
 The rules:
 
@@ -61,7 +61,10 @@ from rust_tests import heads_test_module, is_rust_test_file  # noqa: E402
 
 CRATE = ".local/src/fleet/src/"
 TOOLS = ("agent-queue", "agent-land", "fleet-dispatch", "fleet-sessions", "fleet-bench",
-         "fleet-triage", "claude-acct", "agent-ask", "fleet-shepherd")
+         "fleet-triage", "claude-acct", "agent-ask", "fleet-shepherd", "day-log")
+# A tool's file outside .local/src/<tool>/: the entry's place before a front took its name, and python the
+# port replaces. Its lines are the tool's, so a move into the tool's tree is no growth.
+OUTSIDE = {".local/bin/day-log": "day-log", ".local/lib/day-log-snapshots.py": "day-log"}
 # A shell -c script that sources the lib it is handed: `. "$1"`, `. \"$1\"`, `. "$0"`.
 SOURCES = re.compile(r'\.\s+\\?"\$[0-9]\\?"')
 # A bash file named in a string literal: the lib a bridge sources (`sys::bash(&["fleet-hosts.sh"], ..)`,
@@ -146,17 +149,18 @@ def storeops(root, files, rev=None):
 
 
 def tool_lines(root, files, rev=None, code=False):
-    """tool -> its lines under .local/src/<tool> (code=True: only code lines, for rule 3)."""
+    """tool -> its lines under .local/src/<tool> and in OUTSIDE (code=True: only code lines, for rule 3)."""
     counts = collections.Counter()
     for path in files:
         parts = path.split("/")
-        if len(parts) < 4 or parts[:2] != [".local", "src"] or parts[2] not in TOOLS:
+        tool = OUTSIDE.get(path) or (parts[2] if len(parts) > 3 and parts[:2] == [".local", "src"] else None)
+        if tool not in TOOLS:
             continue
         if path.endswith((".md", ".bats")) or "/tests/" in path or "/test/" in path:
             continue
         text = read_at(root, path, rev)
         if text is not None:
-            counts[parts[2]] += sum(1 for ln in text.splitlines() if code_line(ln)) if code else text.count("\n")
+            counts[tool] += sum(1 for ln in text.splitlines() if code_line(ln)) if code else text.count("\n")
     return counts
 
 
@@ -296,6 +300,20 @@ def self_test():
         put(".local/lib/c.sh", '#!/usr/bin/env bash\nc() { aq_store w; }\n')
         checks.append(("a shrink never lifts a store-op call outside the tool's tree", against() == 1))
         commit("lifts")
+        entry = "#!/usr/bin/env bash\n" + "".join(f"e{i}() {{ :; }}\n" for i in range(5))
+        put(".local/bin/day-log", entry)
+        put(".local/lib/day-log-snapshots.py", "a = 1\nb = 2\nc = 3\n")
+        commit("outside")
+        os.makedirs(os.path.join(d, ".local/src/day-log"))
+        ratchet_git(d, "mv", ".local/bin/day-log", ".local/src/day-log/day-log")
+        checks.append(("an entry moved into its tool's tree is no growth", against("--title", "feat(d): front") == 0))
+        put(".local/src/day-log/day-log", entry + 'g() { "$FRONT" store op; }\n')
+        checks.append(("a store-op call beside a move that cuts nothing fails", against() == 1))
+        put(".local/lib/day-log-snapshots.py", "a = 1\n")
+        checks.append(("a store-op call that replaces the tool's python outside its tree passes", against() == 0))
+        put(".local/lib/day-log-snapshots.py", "a = 1\n" * 9)
+        checks.append(("a feat that grows the tool's python outside its tree fails", against("--title", "feat(d): more") == 1))
+        commit("moved")
         dsh, drs = ".local/src/fleet-dispatch/d.sh", ".local/src/fleet/src/dispatch/m.rs"
 
         def code(n, name="f"):
