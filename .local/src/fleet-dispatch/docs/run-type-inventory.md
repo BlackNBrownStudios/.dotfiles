@@ -125,12 +125,12 @@ These files read a run type too. Their rows are checked for existence only, so a
 | `.local/src/fleet/src/queue/setlink.rs` | `(top)` | name | SETTABLE lists agent, model and routed as plain item fields | - | keep |
 | `.local/bin/agentctl` | `cmd_help` | name | the help text names claude, codex, opencode and binks | - | keep |
 | `.local/bin/agentctl` | `cmd_list_json` | branch | a codex harness with no source takes the codex source | harnesses | keep |
-| `.local/bin/agentctl-session-outcomes` | `(top)` | name | the opencode, Codex and agy record paths | end_classifier | ar-3981 |
-| `.local/bin/agentctl-session-outcomes` | `cmd_run` | branch | codex and agy rows keep their metrics | end_classifier | ar-3981 |
-| `.local/bin/agentctl-session-outcomes` | `gateway_push` | branch | prices a non-claude item at the gateway | harnesses | keep |
+| `.local/src/agentctl-session-outcomes/agentctl-session-outcomes` | `(top)` | name | the opencode, Codex and agy record paths | end_classifier | ar-3981 |
+| `.local/src/agentctl-session-outcomes/agentctl-session-outcomes` | `cmd_run_metrics` | branch | codex and agy rows keep their metrics | end_classifier | ar-3981 |
+| `.local/src/agentctl-session-outcomes/agentctl-session-outcomes` | `gateway_push` | branch | prices a non-claude item at the gateway | harnesses | keep |
 | `.local/src/fleet/src/outcomes/headless/mod.rs` | `rows` | branch | reads an opencode db, then Codex and agy records | end_classifier | ar-3981 |
-| `.local/bin/agentctl-session-outcomes` | `queue_index` | branch | a trainee item (the item_match of the run type judged by trainee-review) credits its PR to the session before its last | judged_by | done |
-| `.local/bin/agentctl-session-outcomes` | `queue_join` | branch | opencode, codex and agy rows take the PR of their queue item | harnesses | ar-3981 |
+| `.local/src/fleet/src/outcomes/index/mod.rs` | `queue_index` | branch | a trainee item (the item_match of the run type judged by trainee-review) credits its PR to the session before its last | judged_by | done |
+| `.local/src/fleet/src/outcomes/join/mod.rs` | `join` | branch | opencode, codex and agy rows take the PR of their queue item | harnesses | ar-3981 |
 | `.local/src/fleet-bench/fleet-bench` | `(top)` | name | canary paths, the harness-projects lib and the canary config repos | item_match | open |
 | `.local/src/fleet/src/bench/canary_cmd/mod.rs` | `(top)` | owner | the canary run type: its tasks, lanes, scoring, matrix and retirement, all for replays of a merged PR (the queue is fleet-triage's canary-queue.sh) | item_match | open |
 | `.local/src/fleet/src/bench/native/chain_run.rs` | `link_rules` | branch | a failed run with no end counts unless it is a canary (the shared mode reader, through canary-indices --run-types) | item_match | done |
