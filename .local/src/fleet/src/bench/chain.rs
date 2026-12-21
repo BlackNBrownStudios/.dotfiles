@@ -1,6 +1,5 @@
 //! fleet-bench chain's link KPIs over the reads bash gathers. Shared rules in links_rules.rs
-//! and runtypes.rs supply the ownership, landed-epic and canary answers. A source with no input
-//! reads `?`.
+//! supply the ownership and landed-epic answers. A source with no input reads `?`.
 
 use super::items::{landed, prkeys};
 use crate::clock;
@@ -20,29 +19,17 @@ pub struct Links {
     pub items: Option<Value>,
     pub done: Option<Value>,
     pub feed: Option<Value>,
-    pub projects: Option<Value>,
     pub ci: Option<Value>,
     pub reopens: Value,
     /// `<project>:<id>` of each started agent row no owner holds (row_owned), from the shared mode reader.
     pub orphans: Option<Value>,
     /// The epics epic_landed reads as landed (a JSON array of names), from the shared mode reader.
     pub epics: Option<Value>,
-    /// The indices of `done` items the canary profile accepts, from the shared mode reader.
-    pub canary: HashSet<usize>,
 }
 
 /// A number as jq interpolates it, `?` for none.
 fn shown(v: Option<String>) -> String {
     v.unwrap_or_else(|| UNREAD.into())
-}
-
-/// `ratio` (3 places, null over none) read through `// "-"`: the share over nothing is `-`.
-fn share(a: usize, b: usize) -> String {
-    if b == 0 {
-        "-".into()
-    } else {
-        json::num((a as f64 / b as f64 * 1000.0).round() / 1000.0)
-    }
 }
 
 /// jq's `fromdateiso8601`: `%Y-%m-%dT%H:%M:%SZ` and nothing else (a fraction fails, where
@@ -94,24 +81,24 @@ fn itemkey(row: &Value) -> Result<String, String> {
     ))
 }
 
-/// ledger_coverage and untracked_merged_prs: of the claimed PRs merged in the window (since the
-/// later of `days` back and the watermark `fix`), how many an item (active or done) names. `None` while any of the three reads is missing.
-fn coverage(l: &Links) -> Result<Option<(usize, usize)>, String> {
+/// untracked_merged_prs: of the claimed PRs merged in the window (since the later of `days` back
+/// and the watermark `fix`), how many no item (active or done) names. `None` while any of the
+/// three reads is missing.
+fn untracked(l: &Links) -> Result<Option<usize>, String> {
     let (Some(a), Some(d), Some(c)) = (&l.items, &l.done, &l.ci) else {
         return Ok(None);
     };
     let refs: HashSet<String> = a.items().iter().chain(d.items()).flat_map(prkeys).collect();
     let lo = (l.t - l.days * 86400).max(l.fix) as f64;
-    let (mut hit, mut total) = (0, 0);
+    let mut n = 0;
     for row in c
         .items()
         .iter()
         .filter(|r| merged_between(r, lo, l.t as f64))
     {
-        hit += usize::from(refs.contains(&itemkey(row)?));
-        total += 1;
+        n += usize::from(!refs.contains(&itemkey(row)?));
     }
-    Ok(Some((hit, total)))
+    Ok(Some(n))
 }
 
 /// A claimed merge in the window: a numeric `merged_epoch` after `lo` and at or before `hi`
@@ -131,38 +118,6 @@ pub(crate) fn ownerless(item: &Value) -> bool {
         && empty("session")
         && empty("sessions")
         && item.at("validate_live") != &Value::Bool(true)
-}
-
-fn agent_rows(feed: &Value) -> Vec<&Value> {
-    let rows = feed.at("rows").items();
-    rows.iter()
-        .filter(|r| r.at("owner").as_str() == Some("agent"))
-        .collect()
-}
-
-/// A row whose `tags` is missing or null has none, so it carries no `of/` tag (jq's `.tags[]?`).
-fn has_of_tag(row: &Value) -> bool {
-    row.at("tags")
-        .items()
-        .iter()
-        .filter_map(Value::as_str)
-        .any(|t| t.starts_with("of/"))
-}
-
-/// epic_linked_share: of the agent rows dispatch can link (automation on, no epic), the share
-/// that carry an `of/` tag. A row with null or missing `tags` counts as linkable and unlinked.
-fn epic_linked(l: &Links) -> Option<String> {
-    let (feed, _) = l.feed.as_ref().zip(l.projects.as_ref())?;
-    let linkable: Vec<&Value> = agent_rows(feed)
-        .into_iter()
-        .filter(|r| {
-            r.at("automation") != &Value::Bool(false) && r.at("type").as_str() != Some("epic")
-        })
-        .collect();
-    Some(share(
-        linkable.iter().filter(|r| has_of_tag(r)).count(),
-        linkable.len(),
-    ))
 }
 
 /// The newest day a child of each parent was done in the window (the feed's done rows, a dup
@@ -318,25 +273,6 @@ fn merged_open(l: &Links) -> Result<Option<usize>, String> {
     Ok(Some(n))
 }
 
-/// uncaused_close_share: of the items finished in the window, how many failed with no end reason
-/// and are no canary (a canary's run is an eval, not work).
-fn uncaused(l: &Links) -> Option<String> {
-    let d = l.done.as_ref()?;
-    let cut = l.t - l.days * 86400;
-    let w: Vec<(usize, &Value)> = d
-        .items()
-        .iter()
-        .enumerate()
-        .filter(|(_, i)| finished_after(i, cut))
-        .collect();
-    let bad = w.iter().filter(|(k, i)| {
-        i.at("status").as_str() == Some("failed")
-            && i.or("end_reason", &Value::Str(String::new())) == &Value::Str(String::new())
-            && !l.canary.contains(k)
-    });
-    Some(share(bad.count(), w.len()))
-}
-
 /// requested_unstarted_h: the hours the oldest open `#requested` agent row has waited (0 for none).
 fn requested_h(l: &Links) -> Result<Option<String>, String> {
     let Some(feed) = &l.feed else { return Ok(None) };
@@ -409,14 +345,12 @@ fn cost_per_item(l: &Links) -> Option<String> {
     Some(json::num((mean * 100.0).round() / 100.0))
 }
 
-/// The ten link KPIs as `key=value` lines, in the order KPI_CHAIN lists them.
+/// The seven link KPIs as `key=value` lines, in the order KPI_CHAIN lists them.
 pub fn lines(l: &Links) -> Result<Vec<String>, String> {
-    let cov = coverage(l)?;
     let rows = [
-        ("ledger_coverage", shown(cov.map(|(h, t)| share(h, t)))),
         (
             "untracked_merged_prs",
-            shown(cov.map(|(h, t)| (t - h).to_string())),
+            shown(untracked(l)?.map(|n| n.to_string())),
         ),
         (
             "board_orphan_started",
@@ -436,12 +370,10 @@ pub fn lines(l: &Links) -> Result<Vec<String>, String> {
                     .to_string()
             })),
         ),
-        ("epic_linked_share", shown(epic_linked(l))),
         (
             "landed_unverified",
             shown(l.epics.as_ref().map(|e| e.items().len().to_string())),
         ),
-        ("uncaused_close_share", shown(uncaused(l))),
         ("requested_unstarted_h", shown(requested_h(l)?)),
         ("cost_per_merged_item", shown(cost_per_item(l))),
     ];
@@ -476,12 +408,10 @@ mod tests {
             items: Some(v("[]")),
             done: Some(v("[]")),
             feed: Some(v(r#"{"rows":[],"open_of":{},"done":[]}"#)),
-            projects: Some(v("[]")),
             ci: Some(v("[]")),
             reopens: v("{}"),
             orphans: Some(v("[]")),
             epics: Some(v("[]")),
-            canary: HashSet::new(),
         }
     }
 
@@ -503,7 +433,7 @@ mod tests {
     }
 
     #[test]
-    fn coverage_counts_the_ci_rows_an_item_names() {
+    fn untracked_counts_the_ci_rows_no_item_names() {
         let mut l = links();
         l.items = Some(v(r#"[{"pr":"o/r#1"}]"#));
         l.done = Some(v(r#"[{"prs":"https://github.com/o/r/pull/2"}]"#));
@@ -511,7 +441,6 @@ mod tests {
             r#"[{"repo":"x/O/R","number":1,"merged_epoch":1000},{"repo":"o/r","number":2,"merged_epoch":1000},{"repo":"o/r","number":3,"merged_epoch":1000}]"#,
         ));
         l.t = 1000;
-        assert_eq!(at(&l, "ledger_coverage"), "0.667");
         assert_eq!(at(&l, "untracked_merged_prs"), "1");
         // a merge at or before the window's start, after now, or with no epoch is not counted
         l.fix = 1000 - 1;
@@ -521,9 +450,9 @@ mod tests {
         assert_eq!(at(&l, "untracked_merged_prs"), "1");
         l.fix = 0;
         l.ci = None;
-        assert_eq!(at(&l, "ledger_coverage"), "?");
+        assert_eq!(at(&l, "untracked_merged_prs"), "?");
         l.ci = Some(v("[]"));
-        assert_eq!(at(&l, "ledger_coverage"), "-");
+        assert_eq!(at(&l, "untracked_merged_prs"), "0");
     }
 
     #[test]
@@ -663,19 +592,6 @@ mod tests {
     }
 
     #[test]
-    fn the_uncaused_share_leaves_out_a_canary_and_an_item_outside_the_window() {
-        let mut l = links();
-        let (new, old) = (clock::utc_z(T - 60), clock::utc_z(T - 30 * 86400));
-        l.done = Some(v(&format!(
-            r#"[{{"status":"failed","finished":"{new}"}},{{"status":"failed","end_reason":"x","finished":"{new}"}},{{"status":"failed","finished":"{new}"}},{{"status":"failed","finished":"{old}"}},{{"status":"ok","finished":"{new}"}}]"#
-        )));
-        l.canary = HashSet::from([2]);
-        assert_eq!(at(&l, "uncaused_close_share"), "0.25");
-        l.done = Some(v("[]"));
-        assert_eq!(at(&l, "uncaused_close_share"), "-");
-    }
-
-    #[test]
     fn a_cost_string_reads_only_as_a_plain_decimal() {
         for (t, want) in [
             ("0.25", Some(0.25)),
@@ -704,18 +620,12 @@ mod tests {
     }
 
     #[test]
-    fn the_epic_link_share_and_the_landed_count_come_from_the_feed_and_the_jq_home() {
+    fn landed_unverified_counts_the_landed_epics() {
         let mut l = links();
-        l.feed = Some(v(
-            r#"{"rows":[{"owner":"agent","tags":["of/e1"]},{"owner":"agent","tags":[]},{"owner":"agent","type":"epic","tags":[]},{"owner":"agent","automation":false,"tags":[]},{"owner":"human","tags":[]}]}"#,
-        ));
-        assert_eq!(at(&l, "epic_linked_share"), "0.5");
         l.epics = Some(v(r#"["a","b","c"]"#));
         assert_eq!(at(&l, "landed_unverified"), "3");
         l.epics = None;
         assert_eq!(at(&l, "landed_unverified"), "?");
-        l.projects = None;
-        assert_eq!(at(&l, "epic_linked_share"), "?");
     }
 
     #[test]

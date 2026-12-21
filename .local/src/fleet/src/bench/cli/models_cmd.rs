@@ -14,27 +14,30 @@
 //!   --dry`'s output on stdin; a class whose kind FILE (kinds.json) bars to trainees is skipped.
 //! - `trainee-pairs`: the rows of trainee_section's table, from models `--by lane` on stdin; exits 1
 //!   with nothing printed when no pair ran in lane trainee.
-//! - `parity-kpi --min N --run-types FILE --wide FILE`: parity_kpi's object, from the 7d models
-//!   report on stdin (nothing on empty stdin) and the 28d one in `--wide` (an empty file reads
-//!   every 28d value null): each pair's parity_bad_gap and unrecorded_model_share, the KPIs read
-//!   off the models report.
+//! - `unrecorded-kpi --wide FILE`: unrecorded_model_share's object, from the 7d models report on
+//!   stdin (nothing on empty stdin) and the 28d one in `--wide` (an empty file reads its 28d value
+//!   null).
+//! - `mode-annotate --run-types FILE --mode M`: the models stream on stdin, each item tagged with whether the
+//!   mode takes it.
 
 use super::{flags_only, moved, need, print, stdin_value, text_of, whole, Fail};
 use crate::bench::{board, live, models, outcomes, unrecorded};
 use crate::call::Call;
 use crate::json::{self, Value};
+use crate::runtypes::RunTypes;
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 
 /// The ops this file answers.
-const OPS: [&str; 6] = [
+const OPS: [&str; 7] = [
     "models-json",
     "models-table",
     "trainee-pool",
     "nearest-promotion",
     "trainee-pairs",
-    "parity-kpi",
+    "unrecorded-kpi",
+    "mode-annotate",
 ];
 
 /// The models op's exit code (the trainee ops exit 1 with nothing to print), or None for an op
@@ -69,7 +72,15 @@ fn run(c: &Call) -> Result<i32, Fail> {
             flags_only(c, &[])?;
             return text_exit(models::trainee_pairs(&stdin_value()?).map_err(Fail::Read)?);
         }
-        "parity-kpi" => parity_op(c)?,
+        "unrecorded-kpi" => unrecorded_op(c)?,
+        "mode-annotate" => {
+            flags_only(c, &["--run-types", "--mode"])?;
+            let rt = RunTypes::load(need(c, "--run-types")?).map_err(Fail::Read)?;
+            let code = rt.annotate(need(c, "--mode")?).map_err(Fail::Read)?;
+            if code != 0 {
+                return Err(Fail::Read(format!("mode-annotate: jq exited {code}")));
+            }
+        }
         op => return Err(Fail::Usage(format!("no op {op}"))),
     }
     Ok(0)
@@ -175,28 +186,14 @@ fn json_op(c: &Call) -> Result<(), Fail> {
     print(&(models::models_json(&i).map_err(Fail::Read)?.to_json() + "\n"))
 }
 
-/// `store parity-kpi`: the parity object of the models reports on stdin (7d) and in `--wide`
-/// (28d), nothing for an empty stdin.
-fn parity_op(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--min", "--run-types", "--wide"])?;
-    let min = json::parse(need(c, "--min")?)
-        .and_then(|v| v.as_f64())
-        .ok_or_else(|| "parity-kpi: --min is a number".to_string())?;
-    let rt = models::RunTypes::load(Path::new(need(c, "--run-types")?)).map_err(Fail::Read)?;
-    match json::stream(&text_of(None)?)
-        .next()
-        .and_then(Result::ok)
-        .map(|(v, _)| v)
-    {
-        Some(j) => {
+/// `store unrecorded-kpi`: the unrecorded_model_share object of the models reports on stdin (7d)
+/// and in `--wide` (28d), nothing for an empty stdin.
+fn unrecorded_op(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--wide"])?;
+    match json::stream(&text_of(None)?).next().and_then(Result::ok) {
+        Some((j, _)) => {
             let wide = super::first_at(c, "--wide")?;
-            let mut o = models::parity(&j, &wide, min, &rt);
-            if let (Value::Obj(kv), Value::Obj(u)) =
-                (&mut o, unrecorded::unrecorded_share(&j, &wide))
-            {
-                kv.extend(u);
-            }
-            print(&(o.to_json() + "\n"))
+            print(&(unrecorded::unrecorded_share(&j, &wide).to_json() + "\n"))
         }
         None => Ok(()),
     }
