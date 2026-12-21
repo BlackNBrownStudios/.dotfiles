@@ -276,15 +276,15 @@ bats_require_minimum_version 1.5.0
 
 @test "stopped: a hold names its items without their causes, a long reason is cut at a clause, --json carries the line and the whole reason" {
   hold_for 90 'cluster: hc-7 (infra: k3s nodes red), hc-8 (infra: k3s nodes red), 5 more, every queue item waits'
-  run cmd_stopped
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_failure
   assert_output 'Dispatch stopped 1h30m: cluster: hc-7, hc-8, 5 more. Clears when fleet-shepherd infra reads the k3s cluster green.'
   hold_for 3000 'no account has room; bnb is the closest, 98% of its week used, inside the last 15% kept for the human, and a great many more words that will not fit, runs out Fri 10:35 at this rate, queue item x waits'
-  run cmd_stopped
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_failure
   [ "${#output}" -le 160 ] || fail "${#output} characters: $output"
   assert_output --partial 'Dispatch stopped 2d2h: no account has room; bnb is the closest, 98% of its week used'
-  run cmd_stopped --json
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped --json
   jq -e '.runner == "fleet-dispatch" and (.line | startswith("Dispatch stopped 2d2h")) and (.since | type == "number")' <<<"$output"
   # NEGATIVE CONTROL for the cut: the line is cut to 160, why is the whole reason, past the cut (ar-4985)
   run jq -r '.why, .clears' <<<"$output"
@@ -294,22 +294,22 @@ bats_require_minimum_version 1.5.0
 
 @test "stopped: the human's agent-hold reads as held with its own reason and how to release it" {
   hold_for 120 'held (agent-hold dispatch) by dotfiles: human: until the next queue is set up, queue item x waits'
-  run cmd_stopped
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_failure
   assert_output 'Dispatch stopped 2h00m: held by dotfiles: human: until the next queue is set up. Clears with agent-hold release dispatch.'
 }
 
 @test "stopped: every pass note ahead of the gate is dropped, and a judge budget stop alone clears at its reset" {
   hold_for 90 'could not judge the new rows (stopped at its budget); tagged 1 for a plan; no account has room; bnb is the closest, 4 points over its weekly pace, queue item x waits'
-  run cmd_stopped
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_failure
   assert_output 'Dispatch stopped 1h30m: no account has room; bnb is the closest, 4 points over its weekly pace. Clears when an account is back under its pace.'
   hold_for 90 'could not judge the new rows (the retry for 3 left-out row(s) stopped at its budget); no account has room; bnb is the closest'
-  run cmd_stopped
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_failure
   assert_output 'Dispatch stopped 1h30m: no account has room; bnb is the closest. Clears when an account is back under its pace.'
   hold_for 90 'budget: could not judge the new rows (stopped at its budget); tagged 1 for a plan; no new row to judge'
-  run cmd_stopped
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_failure
   assert_output "Dispatch stopped 1h30m: budget: could not judge the new rows; no new row to judge. Clears when dispatch-judge's daily budget resets."
 }

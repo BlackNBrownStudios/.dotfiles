@@ -25,7 +25,7 @@ pub(super) fn base(p: &str) -> String {
         .unwrap_or_default()
 }
 
-fn word_in(list: &str, word: &str) -> bool {
+pub(super) fn word_in(list: &str, word: &str) -> bool {
     list.split_whitespace().any(|w| w == word)
 }
 
@@ -346,7 +346,7 @@ impl Run<'_> {
                     continue;
                 }
                 let first = r.phases.split_whitespace().next().unwrap_or("");
-                let key = format!("{}-p{first}", self.prefix);
+                let key = self.chain_slug(first);
                 if r.state == "open" {
                     self.rowof.insert(key, r.id.clone());
                 } else {
@@ -400,7 +400,7 @@ impl Run<'_> {
             return Ok(());
         }
         for d in r.dep.split(',').filter(|d| !d.is_empty()) {
-            let d = format!("{}-p{d}", self.prefix);
+            let d = self.chain_slug(d);
             let Some(up) = self.unpicked.get(&d) else {
                 continue;
             };

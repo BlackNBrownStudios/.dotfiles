@@ -136,12 +136,14 @@ pub(crate) const OPS: &Ops = &[
 
 fn harness_route(c: &Call) -> Result<i32, String> {
     let (h, m) = (c.word(0, "a harness")?, c.word(1, "a model")?);
-    // A map that cannot be read routes nothing, as jq's 2>/dev/null did: the caller asks no route.
-    let map = std::fs::read_to_string(need(c, "--harnesses")?)
-        .ok()
-        .and_then(|t| json::parse(t.trim()))
-        .unwrap_or(Value::Null);
-    Ok(text_out(&route(&map, h, m)))
+    Ok(text_out(&route(&harness_map(c)?, h, m)))
+}
+
+/// The harness map in the `--harnesses` file: null when it cannot be read or holds no JSON, as jq's
+/// 2>/dev/null read it, so a caller routes nothing and trains no harness.
+pub(crate) fn harness_map(c: &Call) -> Result<Value, String> {
+    let text = std::fs::read_to_string(need(c, "--harnesses")?).unwrap_or_default();
+    Ok(json::parse(text.trim()).unwrap_or(Value::Null))
 }
 
 fn claude_only_op(c: &Call) -> Result<i32, String> {
