@@ -786,12 +786,7 @@ impl Pass<'_> {
             ""
         };
         let cleanup = row.cleanup.to_string();
-        let record = [
-            row.key,
-            row.text,
-            x.details(),
-            &f.dsig,
-            bit(x.planned),
+        let rest = [
             bit(x.plan),
             &f.line,
             &f.prio,
@@ -815,6 +810,7 @@ impl Pass<'_> {
             &f.own,
             signed_mark(fgates),
         ];
+        let record = record(row, x, &f, &rest);
         let mut v = open_row(b, &Value::Bool(p.active), &record)?;
         rank_fields(&mut v, &self.today, &self.regs);
         Ok(v)
@@ -855,12 +851,7 @@ impl Pass<'_> {
         }
         let (sprint, uncommitted) = l.feed.sprint_of(p.name, row.key);
         let (order, cleanup) = (order.to_string(), row.cleanup.to_string());
-        let record = [
-            row.key,
-            row.text,
-            x.details(),
-            &f.dsig,
-            bit(x.planned),
+        let rest = [
             row.text.strip_prefix("- [ ] ").unwrap_or(row.text),
             &f.line,
             &f.prio,
@@ -875,6 +866,7 @@ impl Pass<'_> {
             &f.t3tier,
             signed_mark(&x.gates),
         ];
+        let record = record(row, x, &f, &rest);
         let observer = (&self.requested, &self.observer, self.observer_any);
         Some(t3_row(b, observer, &record))
     }
@@ -893,6 +885,13 @@ fn bit(b: bool) -> &'static str {
     } else {
         "0"
     }
+}
+
+/// A candidate record (rank.rs open_row, t3_row): the fields every walk leads with, then its own.
+fn record<'a>(row: &Row<'a>, x: &'a Extra, f: &'a Facts, rest: &[&'a str]) -> Vec<&'a str> {
+    let mut r = vec![row.key, row.text, x.details(), &f.dsig, bit(x.planned)];
+    r.extend_from_slice(rest);
+    r
 }
 
 /// `signed` as a record field: `1`, else empty.
