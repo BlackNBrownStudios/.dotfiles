@@ -16,7 +16,7 @@ bats_require_minimum_version 1.5.0
   assert_output --partial "word: done -> queued (restored)"
   [ -z "$stderr" ]
   f="$(item queued word)"
-  [ "$(field "$f" status)" = queued ]
+  [ -z "$(field "$f" status)" ]  # a queued item carries no status: the drop's cancelled is off
   [ -z "$(field "$f" cancel_why)" ]
   [ "$(field "$f" note)" = "restored from a drop: not needed: needed after all" ]
 }
