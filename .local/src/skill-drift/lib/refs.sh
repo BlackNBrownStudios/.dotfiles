@@ -322,7 +322,7 @@ load_names() {
     IFS='|' read -r name say _ <<<"$line"
     name="${name#"${name%%[! ]*}"}" name="${name%"${name##*[! ]}"}"
     say="${say#"${say%%[! ]*}"}" say="${say%"${say##*[! ]}"}"
-    if ! [[ "$line" == *'|'*'|'* && "$name" =~ ^[A-Za-z0-9_.-]+$ && -n "$say" ]]; then
+    if ! [[ "$line" == *'|'*'|'* && "$name" =~ ^[A-Za-z0-9_.-]+( [A-Za-z0-9_.-]+)*$ && -n "$say" ]]; then
       NAME_BAD+=("line $n|is not \`name | say instead | when and why\`, so it is not enforced")
     elif [ -n "${NAME_SAY[$name]+x}" ]; then
       NAME_BAD+=("$name|line $n lists it a second time")
@@ -345,11 +345,13 @@ check_names() {
   [ ${#NAME_SAY[@]} -gt 0 ] || return 0
   alts=$(printf '\\Q%s\\E|' "${!NAME_SAY[@]}")
   re="(?<![\\w-])(?:${alts%|})(?![\\w-])"
-  err=$(mktemp)
-  hits=$(git -C "$dir" grep -nIP -e "$re" -- . ${NAME_EXEMPT[@]+"${NAME_EXEMPT[@]}"} 2>"$err")
+  hits=$(git -C "$dir" grep -nIP -e "$re" -- . ${NAME_EXEMPT[@]+"${NAME_EXEMPT[@]}"} 2>/dev/null)
   rc=$?
-  if [ "$rc" -gt 1 ]; then add WORDS "$label" "git grep" "the retired-name scan did not run (status $rc): $(head -1 "$err")"; rm -f "$err"; return 0; fi
-  rm -f "$err"
+  if [ "$rc" -gt 1 ]; then
+    # Only a failed scan needs its message, so it runs again to read stderr rather than keep a file.
+    err=$(git -C "$dir" grep -nIP -e "$re" -- . ${NAME_EXEMPT[@]+"${NAME_EXEMPT[@]}"} 2>&1)
+    add WORDS "$label" "git grep" "the retired-name scan did not run (status $rc): ${err%%$'\n'*}"; return 0
+  fi
   hits=$(grep -v 'skill-drift: ignore' <<<"$hits") && [ -n "$hits" ] || return 0
   # One pass: -o prints each hit's file:line: prefix, then each name the same match found on that line.
   while IFS=$'\t' read -r file name n first; do
