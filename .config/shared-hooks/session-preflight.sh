@@ -148,6 +148,19 @@ fi
 if [ -n "$HOOK_SID" ]; then
   python3 "$(dirname "$0")/stop-session-changes.py" start "$PROJECT_DIR" "$HOOK_SID" 2>/dev/null || true
 fi
+# The session's own cargo runs get this host's build job count (build_jobs in build-scope.sh), written to
+# the file Claude Code sources before each Bash command; a count already set wins, and with no count the
+# session starts all the same. Why: at cargo's default, a job for every CPU, the overlapping builds of
+# about 9 sessions paged NodeLoadHigh on razer-laptop (2026-12-21, ar-11107).
+BUILD_SCOPE_LIB="${BUILD_SCOPE_LIB:-$(dirname "$(realpath "$0")")/../../.local/lib/build-scope.sh}"
+if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -z "${CARGO_BUILD_JOBS:-}" ] && ! grep -qs '^export CARGO_BUILD_JOBS=' "$CLAUDE_ENV_FILE"; then
+  # shellcheck source=../../.local/lib/build-scope.sh
+  if jobs=$(. "$BUILD_SCOPE_LIB" 2>/dev/null && build_jobs) && [ -n "$jobs" ]; then
+    echo "export CARGO_BUILD_JOBS=$jobs" >>"$CLAUDE_ENV_FILE" || true
+  else
+    echo "session-preflight: no build job count from $BUILD_SCOPE_LIB, so cargo runs at its default here" >&2
+  fi
+fi
 startup_mark setup
 
 # The fleet state document, for a hold's setter below and the open-session count further down:
