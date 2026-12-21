@@ -5,12 +5,10 @@
 load 'fleet_dispatch_run_floors'
 
 
-# Review of #2589: the requested floor promotes week-old #requested rows, so a fresh ask is measured
+# Review of #2589: a pass promotes week-old #requested rows, so a fresh ask is measured
 # from the row's own created date (the feed's `since`), which promote stamps as `asked:`, never `queued`.
 @test "human floor: a #requested row promote moves carries its row's date as asked:, which fresh_ask reads" {
-  export DISPATCH_LOW_WATER=1
   local want; want=$(date -d '-7 days' +%F)
-  class_floors 5 0
   project game beta "$SANDBOX/repos/game"
   row game human 'the ask' "- [ ] fix(game): the bench is throwable #requested $T <!-- since:$want -->"
   verdict game human 'the ask' dispatch S 1 bench

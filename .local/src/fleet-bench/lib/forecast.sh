@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-bench lib/forecast.sh: Throughput and completion forecasts: the throughput, forecast, vs, flow and epics subcommands, plus the epic scores the sampler records.
+# fleet-bench lib/forecast.sh: Throughput and completion forecasts: the throughput, forecast and epics subcommands (waits, flow and vs are native: fleet/src/bench/forecast_verbs.rs), plus the epic scores the sampler records.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # The before and after any slot, hold or pace change has to state: load and idle are proxies, and the
@@ -39,37 +39,6 @@ throughput_check() {
   case "$#:${1:-}" in 0:) to=$(now) ;; 2:--to) to=$(throughput_epoch "$2") || return 2 ;; *) say "usage: fleet-bench throughput --check [--to T]"; return 2 ;; esac
   items=$(bench_read $BENCH_DONE_ITEMS_CMD --keys finished,mode,status --since "$(date -d "@$((to - 2 * 86400))" +%F)" 2>/dev/null) || { echo "unreadable: the agent queue's done items (agent-queue list --state done)"; return 2; }
   bench_store finished --now "$to" --limits <(kpi_limits) --items <(printf '%s\n' "$items")
-}
-
-# How long a burst's jobs waited for a runner, per run and runner kind: the measure a shard, picker or
-# capacity change is judged by (ci.md "Queue waits"). A job's wait is created_at to started_at, counted
-# for a job a runner took (runner_name set); one no runner has taken yet waits until --to and counts as
-# `still queued`, and one cancelled before any runner took it is `unrun`. The jobs come from the job archive
-# and the branch from the run ledger, each through its one reader; a Forgejo run is skipped, as its jobs
-# never name a runner. Why: three checks (ar-8305, ar-8455, ar-8890) rebuilt this by hand over jobs.jsonl.
-cmd_waits() {
-  local repo="$BENCH_WAITS_REPO" job="$BENCH_WAITS_JOB" from='' to='' json='' since jobs runs
-  local usage='usage: fleet-bench waits [--repo R] [--job PREFIX] [--from T] [--to T] [--json]'
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --repo|--job|--from|--to) [ -n "${2:-}" ] || { say "$usage"; return 2; } ;;&
-      --repo) repo=$2; shift 2 ;;
-      --job) job=$2; shift 2 ;;
-      --from) from=$(throughput_epoch "$2") || return 2; shift 2 ;;
-      --to) to=$(throughput_epoch "$2") || return 2; shift 2 ;;
-      --json) json=--json; shift ;;
-      *) say "$usage"; return 2 ;;
-    esac
-  done
-  [ -n "$to" ] || to=$(now)
-  [ -n "$from" ] || from=$((to - 7200))
-  [ "$to" -gt "$from" ] || { say "--to must be after --from"; return 2; }
-  since=$(date -u -d "@$from" +%Y-%m-%dT%H:%M:%SZ)
-  jobs=$($BENCH_JOBS_CMD "$repo" --since "$since") || { say "waits: the job archive is unreadable for $repo"; return 1; }
-  runs=$($BENCH_CI_RUNS_CMD "$repo" --since "$since") \
-    || { runs='[]'; say "waits: the run ledger is unreadable for $repo, so every branch reads -"; }
-  bench_store waits --to "$to" --job "$job" --repo "$repo" ${json:+--json} \
-    --jobs <(printf '%s\n' "$jobs") --runs <(printf '%s\n' "$runs")
 }
 
 # queue_slots -> how many sessions fleet-dispatch keeps live: BENCH_QUEUE_SLOTS, else the pace target its
@@ -211,58 +180,6 @@ cmd_forecast() {
   fi
   if [ "$json" = 1 ]; then printf '%s\n' "$fc"; return 0; fi
   bench_store forecast-text <<<"$fc"
-}
-
-# cmd_vs [<label>|latest] [--json]: a frozen forecast against what the fleet did since
-cmd_vs() {
-  local json=0 label=latest b t
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --json) json=1; shift ;;
-      -*) say "usage: fleet-bench vs [<label>|latest] [--json]"; return 2 ;;
-      *) label="$1"; shift ;;
-    esac
-  done
-  b=$(bench_store baseline-pick --rows "$FORECASTS" --label "$label") || { say "no baseline $label: freeze one with fleet-bench forecast --baseline <label>"; return 1; }
-  t=$(now)
-  local opt=(--now "$t")
-  [ "$json" = 1 ] || opt+=(--text)
-  bench_store vs --rows <(progress_since "$(jq -r .made_epoch <<<"$b")") --baseline <(printf '%s\n' "$b") "${opt[@]}"
-}
-
-# new_forecast_scores <now> -> a score for each frozen forecast that resolved and has none yet.
-# A forecast frozen with no scheduled session has no end to measure, so it is never scored.
-new_forecast_scores() {
-  local t="$1" b k min
-  [ -s "$FORECASTS" ] || return 0
-  local todo
-  todo=$(jq -cs --slurpfile d <(cat "$FORECAST_SCORES" 2>/dev/null) '
-    ($d | map("\(.label) \(.made_epoch)")) as $done | .[] | select((.schedule // [] | length) > 0) | select(("\(.label) \(.made_epoch)") as $k | $done | index($k) | not)' "$FORECASTS")
-  [ -n "$todo" ] || return 0
-  min=$(jq -s 'map(.made_epoch) | min' <<<"$todo")
-  bench_store forecast-scores --rows <(progress_since "$min") --todo <(printf '%s\n' "$todo") --now "$t" --horizon "$BENCH_FORECAST_HORIZON_H"
-}
-
-# cmd_flow [--from T] [--to T] [--json] [--hourly]: phases in against phases out over a window
-cmd_flow() {
-  local from='' to='' json=0 hourly=0
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --from) from=$(throughput_epoch "${2:-}") || return 2; shift 2 ;;
-      --to) to=$(throughput_epoch "${2:-}") || return 2; shift 2 ;;
-      --json) json=1; shift ;;
-      --hourly) hourly=1; shift ;;
-      *) say "usage: fleet-bench flow [--from T] [--to T] [--json] [--hourly]"; return 2 ;;
-    esac
-  done
-  [ -n "$to" ] || to=$(now)
-  [ -n "$from" ] || from=$((to - BENCH_WINDOW_H * 3600))
-  [ "$to" -gt "$from" ] || { say "--to must be after --from"; return 2; }
-  has_progress || { [ "$json" = 1 ] && echo null || echo "flow: no samples yet"; return 0; }
-  local opt=(--from "$from" --to "$to")
-  [ "$hourly" = 1 ] && opt+=(--hourly)
-  [ "$json" = 1 ] || opt+=(--text)
-  bench_store flow --rows <(progress_cat) "${opt[@]}"
 }
 
 # epics_read_items -> every queue item, done included, as one JSON array; nothing when the queue could not be read

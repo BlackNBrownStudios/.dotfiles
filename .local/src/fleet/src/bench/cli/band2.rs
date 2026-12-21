@@ -8,7 +8,7 @@ use super::{
     whole, Call, Fail,
 };
 use crate::bench::scorecard::stats;
-use crate::bench::{chain_local, findings_text, merges, outcomes, prom, prs_view, reds};
+use crate::bench::{chain_local, merges, outcomes, prom, prs_view, reds};
 use crate::json::Value;
 
 /// The ops; false for an op that is not one.
@@ -23,14 +23,6 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
                 .map(outcomes::latest)
                 .collect::<Result<Vec<_>, _>>();
             print_lines(&rows.map_err(Fail::Read)?)?;
-        }
-        "health-text" => {
-            flags_only(c, &[])?;
-            let (out, down) = findings_text::health_text(&text_of(None)?);
-            print(&out)?;
-            if down {
-                return Err(Fail::No);
-            }
         }
         "red-cleanup-items" => {
             flags_only(c, &[])?;
@@ -59,7 +51,6 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
             let text = text_of(Some(need(c, "--file")?))?;
             print(&prom::tsv_window(&text, t as f64, old as f64))?;
         }
-        "loop-text" => loop_text(c)?,
         "bench-stats" => {
             flags_only(c, &["--stats", "--ci"])?;
             let (w, ci) = (values_of(c, "--stats")?, values_of(c, "--ci")?);
@@ -89,21 +80,4 @@ fn merge_paths(c: &Call) -> Result<(), Fail> {
     let since = whole::<i64>(c, "--since")?;
     let (map, idx) = (first_at(c, "--map")?, json_flag(c, "--idx")?);
     print(&merges::merge_paths(since, &map, &idx, &stdin_values()?).map_err(Fail::Read)?)
-}
-
-/// loop-text: cmd_loop's summary and rows, or with --firing its briefing sentences, of the
-/// episodes on stdin; nothing for none.
-fn loop_text(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--now", "--firing"])?;
-    let t = whole::<i64>(c, "--now")?;
-    let rows = stdin_values()?;
-    if rows.is_empty() {
-        return Ok(());
-    }
-    let out = if c.flag("--firing").is_some() {
-        findings_text::loop_firing(t, &rows)
-    } else {
-        findings_text::loop_text(&rows)
-    };
-    print(&out.map_err(Fail::Read)?)
 }

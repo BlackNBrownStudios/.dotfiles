@@ -90,13 +90,11 @@ stopped_line() {
 # the Sentinel watch queue-starved runs it. The board starves too: rows nobody judges never reach the
 # queue, so it trips when rows wait unjudged and no pass has judged any that long, the human here or
 # away (the fill judges either way; a fleet at its pace target holds them).
-# (2026-11-05, while the human was away: 220 rows, no judge since 11-02, every pass stopped at held queue items.) And the
-# low water starves: runnable under the low water (DISPATCH_LOW_WATER), rows a pass would pick, and no run start in
-# twice DISPATCH_STARVED_MIN (low_starved), which is a fill that has stopped filling. A fill held on a board behind
+# (2026-11-05, while the human was away: 220 rows, no judge since 11-02, every pass stopped at held queue items.) A fill held on a board behind
 # origin on every pass for over DISPATCH_STARVED_MIN with rows to pick trips on every return, starts or not
 # (fill_held_streak): 2026-12-08, 33 held passes drained the queue while its last items still started.
 cmd_starved() {
-  local items board low last cut started why stopped dead kpi dry queue qrc human mine fill failing
+  local items board last cut started why stopped dead kpi dry queue qrc human mine fill failing
   load_gates   # once, for the picks and unjudged rows it counts
   cut=$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 ))
   queue=$(runnable); qrc=$?
@@ -144,14 +142,13 @@ cmd_starved() {
   starved_items "$cut" "$queue" || { starved_side "$dead" "$kpi" "$fill" "$failing" || :; echo "agent-queue unreadable"; return 1; }
   # A fleet at its pace target never reaches the fill, so its unjudged rows wait (below): no scan.
   board=''; [ -n "$TOTAL_LIVE" ] && [ "$TOTAL_LIVE" -ge "$TARGET" ] || board=$(board_starved "$cut")
-  low=$(low_starved "$(( cut - DISPATCH_STARVED_MIN * 60 ))")
-  [ -n "$stopped$items$board$low" ] || { starved_side "$dead" "$kpi" "$fill" "$failing"; return; }
+  [ -n "$stopped$items$board" ] || { starved_side "$dead" "$kpi" "$fill" "$failing"; return; }
   # A full fleet is working, not blocked (cmd_run): at its pace target no pass starts a high item,
   # so one waits on sessions finishing, and no pass reaches the fill there, so unjudged board rows
   # wait too (board_starved is not read). Only that case holds: an urgent item, a red (urgent at add) or a fresh
-  # ask may preempt a runner session there, so one of those, a standing hold or low water still trips. On 11-11 this tripped 4h at 42 of 25 live sessions. Once the
+  # ask may preempt a runner session there, so one of those or a standing hold still trips. On 11-11 this tripped 4h at 42 of 25 live sessions. Once the
   # fleet is under its target, a waiting item trips it at once.
-  if [ -n "$TOTAL_LIVE" ] && [ "$TOTAL_LIVE" -ge "$TARGET" ] && [ "$TARGET_BY" != unread ] && [ -z "$stopped$low" ] &&
+  if [ -n "$TOTAL_LIVE" ] && [ "$TOTAL_LIVE" -ge "$TARGET" ] && [ "$TARGET_BY" != unread ] && [ -z "$stopped" ] &&
     ! grep -qE '\(urgent, |, (red|ask), ' <<<"$items"; then
     echo "held by a full fleet ($TOTAL_LIVE live sessions, the pace target is $TARGET$NEEDS_NOTE), so no queued item is starved"
     starved_side "$dead" "$kpi" "$fill" "$failing"; return
@@ -179,7 +176,6 @@ cmd_starved() {
     sed 's/^/  /' <<<"$items"
   fi
   [ -z "$board" ] || { starve_mark unjudged; echo "$board"; }
-  [ -z "$low" ] || { starve_mark low; echo "$low"; }
   echo "last run start: $(if [ -n "$started" ]; then date -d "@$started" '+%Y-%m-%d %H:%M'; else echo none in the record; fi); last pass: ${last:-none recorded}"
   return 1
 }
@@ -216,7 +212,7 @@ starved_run() {
   return "$rc"
 }
 
-# starve_mark <branch>... -- notes each branch cmd_starved prints a trip for (hold, item, unjudged, low, fill, failing, stalled, held, twin, rowstate, or row:<key>
+# starve_mark <branch>... -- notes each branch cmd_starved prints a trip for (hold, item, unjudged, fill, failing, stalled, held, twin, rowstate, or row:<key>
 # for each stuck or unowned row) in the marks file of the starved_run that called it; nothing outside one.
 starve_mark() {
   [ -z "${starve_marks:-}" ] || printf '%s\n' "$@" >>"$starve_marks"
@@ -231,7 +227,6 @@ starve_reason() {
   ! grep -qx item "$1" || why+=("urgent or high items sat ready over $DISPATCH_STARVED_MIN min with no start")
   [ "$rows" = 0 ] || why+=("$rows board row(s) stuck: unowned with no route move, or on a gate that never clears")
   ! grep -qx unjudged "$1" || why+=("board rows unjudged, none judged in $DISPATCH_STARVED_MIN min")
-  ! grep -qx low "$1" || why+=("up next under the low water with rows to pick and no start")
   ! grep -qx fill "$1" || why+=("the fill held on every pass over $DISPATCH_STARVED_MIN min on a board behind origin, with rows to pick")
   ! grep -qx failing "$1" || why+=("run passes failed more starts than they made over $DISPATCH_STARVED_MIN min")
   ! grep -qx stalled "$1" || why+=("dispatch at its pace target with most of its live sessions STALLED")
@@ -341,20 +336,6 @@ stuck_rows() {
   return 0
 }
 
-# low_starved <cut epoch> -> a line when runnable is under the low water (DISPATCH_LOW_WATER), no run pass has
-# started a queue item since <cut> (twice DISPATCH_STARVED_MIN), and the board has rows a pass would
-# pick: the top-up is not happening. Else nothing. Rows waiting on a judge are board_starved's.
-low_starved() {
-  local depth started n lw=$DISPATCH_LOW_WATER
-  depth=$(queue_depth) || { echo "runnable unreadable, so the low water cannot be checked"; return 0; }
-  [ "$depth" -lt "$lw" ] || return 0
-  started=$(last_run_start)
-  [ -z "$started" ] || [ "$started" -lt "$1" ] || return 0
-  n=$(picks "$(all_open)" "$lw" | grep -c . || true)
-  [ "$n" -gt 0 ] || return 0
-  echo "runnable $depth under the low water $lw with no run start since $(date -d "@$1" +%H:%M), and $n board row(s) a pass would pick"
-}
-
 # starts_failing <cut epoch> -> one line when the run passes since <cut> failed at least two starts and more than
 # they made, else nothing. In passes.jsonl (pass_record) a FAILED line whose gate is "a start failed" is one failed
 # start, and `started` counts the rest; a kick writes no line there, failed or not, so it counts on neither side.
@@ -390,8 +371,8 @@ stalled_full() {
 
 # fill_held_streak <cut epoch> -> one line when every real pass since before <cut> held its fill on a board behind
 # origin (FILL_HELD_REC, fill_held_record: the run's first held pass before <cut>, its last at or after it), and the
-# board has rows a pass would pick (picks, as low_starved reads them); else nothing. A run start does not clear it:
-# the queue's own items still start while no row reaches it, so low_starved never saw the 2026-12-08 drain.
+# board has rows a pass would pick (picks); else nothing. A run start does not clear it:
+# the queue's own items still start while no row reaches it (the 2026-12-08 drain).
 fill_held_streak() {
   local n first last rows
   read -r n first last 2>/dev/null <"$FILL_HELD_REC" || return 0
@@ -1131,7 +1112,7 @@ hour_events() {
 # stats -- one JSON object for the feed (agent-mqtt-publish summary/dispatch), numbers only where a
 # number will do, because mqtt2prom keeps nothing else: runnable items and the oldest one's age, by
 # all and by urgent (runnable_urgent, oldest_urgent_s: urgent items and fresh asks, runs_now, and only what a start would
-# take, as next_items does) with the high ones counted apart (runnable_high, oldest_high_s); the low water and whether runnable is under it;
+# take, as next_items does) with the high ones counted apart (runnable_high, oldest_high_s);
 # the last pass and last run start; added_, started_ and done_ over 1h, 6h and 24h and failed_24h from the chain record
 # (`notes log --steps`, left out when it is unreadable); reap moves in the last hour (hour_events), and the items moved
 # DISPATCH_FLAP_MOVES or more times where reap made the same move twice in a row with no start
@@ -1151,7 +1132,7 @@ hour_events() {
 # no pass is starting work rather than that a limit holds it (2026-12-17: four passes on ctl-hel1 ran out their 30 min in reap).
 # The starved verdict is not here: the queue-starved watch publishes it (watch/queue_starved), and
 # recomputing it here made stats take 18s of the publisher's lock (ar-2310). What it tripped on is the record the
-# last `starved` run wrote (STARVED_REC, store op starve-record): starve_hold, starve_item, starve_twin, starve_rowstate, starve_unjudged, starve_low, starve_fill, starve_failing, starve_stalled and starve_held as 0/1
+# last `starved` run wrote (STARVED_REC, store op starve-record): starve_hold, starve_item, starve_twin, starve_rowstate, starve_unjudged, starve_fill, starve_failing, starve_stalled and starve_held as 0/1
 # and starve_rows a count, so the hub's starve line names its branch (queue_verdict.rs); left out when the record is
 # missing, unreadable or older than twice DISPATCH_STARVED_MIN (another host's, or a watch that stopped running).
 # stats --room prints only room_max_live, the pace target the last pass published ({} when stale), read from
@@ -1191,7 +1172,6 @@ dispatch_stats() {
     # bounded: a number, flag or timestamp; a number or flag with a null or zero default; a numeric setting; one headroom record; one starved-board verdict, a small record; an epoch second or a count; evok true or false
     jq -Rsc --argjson now "$now" --argjson evok "$evok" --slurpfile q <(printf '%s\n' "$q") \
       --argjson pass "${pass:-null}" --argjson start "${started:-null}" --argjson flap "$DISPATCH_FLAP_MOVES" --argjson hr "${hr:-null}" --argjson aq "$aq" --slurpfile flow <(printf '%s\n' "$flow") --argjson board "${board:-null}" \
-      --argjson low "$DISPATCH_LOW_WATER" \
       --slurpfile starve <(dispatch_store starve-fresh --file "$STARVED_REC" --min "$DISPATCH_STARVED_MIN" 2>/dev/null) \
       --argjson held "${held_since:-null}" --argjson cut "$(pass_steps_cut)" --argjson focus_n "$(wc -w <<<"$FOCUS_PROJECTS")" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
       [split("\n")[] | select(length > 0) | split(" ")] as $ev
@@ -1206,7 +1186,6 @@ dispatch_stats() {
          last_pass_epoch: $pass, last_run_start_epoch: $start, passes_cut: $cut,
          record_unreadable: (if $evok then 0 else 1 end),
          could_start: ($hr.could_start // null),
-         low_water: $low, under_low_water: (if ($q | length) < $low then 1 else 0 end),
          held_s: (if $held == null then 0 else $now - $held end), focus_projects: $focus_n}
       + (if $evok then {reaped_1h: ($ev | map(select(.[0] == "move")) | length), flapping_items: ($flapping | length), flapping: $flapping} else {} end)
       + ($board // {}) + ($starve[0] // {})

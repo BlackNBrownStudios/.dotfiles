@@ -32,7 +32,7 @@ setup_rows() {
 @test "promote held: a pass's fill, a hand fill and a session's promote move no row; each refusal is one promote held event; the human's own promote passes and says so" {
   setup_rows
   hold_stages promote
-  DRY=0 JUDGE_RC='' fill_day 2
+  DRY=0 JUDGE_RC='' fill_day
   assert_equal "$FILL_HELD" 'promote is held, so no row is promoted (promote since 2026-12-01T09:00:00Z by human: board audit)'
   assert_equal "$(queued_slugs)" ''
   run cmd_fill
@@ -57,51 +57,43 @@ setup_rows() {
   assert_output 1
 }
 
-# 2026-12-01: the top-up ran only under the dispatch hold, so a closed gate or a full pace target left the queue under its low water (the human: block none).
-@test "top_up_fill tops the queue up to the low water with no hold and under the dispatch hold, and starts nothing; with promote held it queues nothing" {
+# 2026-12-01: the board -> queue move ran only under the dispatch hold, so a closed gate or a full pace target left rows on the board (the human: block none).
+@test "promote_ready promotes every row the board offers with no hold and under the dispatch hold, and starts nothing; with promote held it queues nothing" {
   setup_rows
-  export DISPATCH_LOW_WATER=1
-  DRY=0 JUDGE_RC='' run top_up_fill
+  DRY=0 JUDGE_RC='' run promote_ready
   assert_success
-  assert_output --partial 'top-up: the queue is under the low water 1, so 1 row(s) may be promoted whatever holds starts'
-  assert_equal "$(agent-queue list --state queued --json | jq -s length)" 1
+  assert_equal "$(queued_slugs)" 'ga-1 ga-2'
   assert_not_called 'wt new'
-  # At the low water it promotes no more, dispatch held or not.
+  # Under the dispatch hold it promotes again: that hold stops starts, never the queue. The rows go back on the board.
+  rm "$AGENT_QUEUE_DIR"/queued/*.md
+  : > "$NOTES_FIXTURE/rows.game.agent"; a_ready_row ga-1; a_ready_row ga-2
   hold_stages dispatch
-  DRY=0 JUDGE_RC='' run top_up_fill
-  refute_output --partial 'top-up:'
-  assert_equal "$(agent-queue list --state queued --json | jq -s length)" 1
-  # Under the dispatch hold a lower queue is topped up again.
-  rm "$AGENT_QUEUE_DIR"/queued/*.md
-  DRY=0 JUDGE_RC='' run top_up_fill
-  assert_output --partial 'top-up: the queue is under the low water 1'
-  assert_equal "$(agent-queue list --state queued --json | jq -s length)" 1
+  DRY=0 JUDGE_RC='' run promote_ready
+  assert_equal "$(queued_slugs)" 'ga-1 ga-2'
   assert_not_called 'wt new'
-  # NEGATIVE CONTROL: promote held too, a lower queue still gets nothing.
+  # NEGATIVE CONTROL: promote held too, nothing is queued.
   rm "$AGENT_QUEUE_DIR"/queued/*.md
+  : > "$NOTES_FIXTURE/rows.game.agent"; a_ready_row ga-1; a_ready_row ga-2
   hold_stages dispatch promote
-  DRY=0 JUDGE_RC='' run top_up_fill
+  DRY=0 JUDGE_RC='' run promote_ready
   assert_output --partial 'fill: promote is held'
   assert_equal "$(queued_slugs)" ''
 }
 
-# 2026-12-04: the top-up walked the whole board again after the pass's fill had taken every row it offered, about 20s a pass for none (ar-7459).
-@test "top_up_fill: after a fill with no floor that took every pick, the pass does not walk the board again; a fill that left picks behind does" {
+# 2026-12-04: the promote after the pass walked the whole board again after the pass's fill had taken every row it offered, about 20s a pass for none (ar-7459).
+@test "promote_ready: after the pass's own fill, it does not walk the board again; a floor fill or a dry one does not count" {
   setup_rows
-  export DISPATCH_LOW_WATER=5
-  DRY=0 JUDGE_RC='' FILL_DRAINED=1 run top_up_fill
+  DRY=0 JUDGE_RC='' FILL_DRAINED=1 run promote_ready
   assert_success
-  assert_output --partial "top-up: this pass's fill took every row the board offers"
+  assert_output --partial "promote: this pass's fill took every row the board offers"
   assert_equal "$(queued_slugs)" ''
-  # What sets it: a fill that left a pick behind, or one of a floor, does not; one that took every pick does.
-  DRY=0 JUDGE_RC='' fill_day 1
-  [ -z "$FILL_DRAINED" ] || fail "a fill that left a pick behind read as a full one"
-  DRY=0 JUDGE_RC='' fill_day 5 cleanup
+  # What sets it: a fill with no floor; one of a floor does not.
+  DRY=0 JUDGE_RC='' fill_day sprint
   [ -z "$FILL_DRAINED" ] || fail "a floor fill read as a full one"
-  DRY=0 JUDGE_RC='' fill_day 5
-  [ "$FILL_DRAINED" = 1 ] || fail "a fill that took every pick did not say so"
+  DRY=0 JUDGE_RC='' fill_day
+  [ "$FILL_DRAINED" = 1 ] || fail "a fill with no floor did not say so"
   # A dry fill never sets it.
-  DRY=1 JUDGE_RC='' fill_day 5
+  DRY=1 JUDGE_RC='' fill_day
   [ -z "$FILL_DRAINED" ] || fail "a dry fill read as a full one"
 }
 
@@ -156,7 +148,7 @@ set_in_loop() { export SETTINGS_OVERRIDES="$SANDBOX/overrides"; printf 'human.in
   setup_rows
   stub agent-hold 'exit 0'
   set_in_loop on
-  DRY=0 JUDGE_RC='' fill_day 2
+  DRY=0 JUDGE_RC='' fill_day
   assert_equal "$FILL_HELD" 'promote is held, so no row is promoted (promote since - by human.in_loop: human in loop)'
   assert_equal "$(queued_slugs)" ''
   export AGENT_CALLER_FAKE='{"kind":"human","tool":"fleet-dispatch"}'
@@ -230,26 +222,28 @@ set_in_loop() { export SETTINGS_OVERRIDES="$SANDBOX/overrides"; printf 'human.in
 }
 
 # recursive-fern P1 (ar-4935): promote runs on a board save (fleet-promote.path), not only in the 15-min pass.
-@test "fill --wake tops the queue up on a board save outside the pass lock and reports WORKED; a save mid-run gets one more round; promote held or another promote running queues nothing" {
+@test "fill --wake promotes on a board save outside the pass lock and reports WORKED; a save mid-run gets one more round; promote held or another promote running queues nothing" {
   setup_rows
-  export DISPATCH_LOW_WATER=1 DISPATCH_PROMOTE_WAKE="$BATS_TEST_TMPDIR/board.changed"
+  export DISPATCH_PROMOTE_WAKE="$BATS_TEST_TMPDIR/board.changed"
   : > "$DISPATCH_PROMOTE_WAKE"
   mkdir -p "$DIR"; exec 9>"$DIR/.lock"; flock -n 9   # a pass holds its lock: the wake does not wait on it
   run cmd_fill --wake
   exec 9>&-
   assert_success
-  assert_output --partial 'fill --wake: promote: 1 row(s) queued on a board save'
-  assert_equal "$(agent-queue list --state queued --json | jq -s length)" 1
+  assert_output --partial 'fill --wake: promote: 2 row(s) queued on a board save'
+  assert_equal "$(queued_slugs)" 'ga-1 ga-2'
   assert_not_called 'wt new'
   # A save during the round (the stub touches the flag in its first round) gets one more round, DISPATCH_PROMOTE_ROUNDS at most.
   rm "$AGENT_QUEUE_DIR"/queued/*.md
-  export DISPATCH_LOW_WATER=2 DISPATCH_PROMOTE_ROUNDS=2
-  saved_mid_round() {   # in run's subshell, so the stub leaves the real top_up_fill to the rest of the test
-    top_up_fill() { echo round >> "$BATS_TEST_TMPDIR/rounds"; [ -e "$BATS_TEST_TMPDIR/saved" ] || { : > "$BATS_TEST_TMPDIR/saved"; touch -d '+1 min' "$DISPATCH_PROMOTE_WAKE"; }; }
+  export DISPATCH_PROMOTE_ROUNDS=2
+  saved_mid_round() {   # in run's subshell, so the stub leaves the real promote_ready to the rest of the test
+    promote_ready() { echo round >> "$BATS_TEST_TMPDIR/rounds"; [ -e "$BATS_TEST_TMPDIR/saved" ] || { : > "$BATS_TEST_TMPDIR/saved"; touch -d '+1 min' "$DISPATCH_PROMOTE_WAKE"; }; }
     cmd_fill --wake
   }
   run saved_mid_round
   assert_equal "$(wc -l < "$BATS_TEST_TMPDIR/rounds")" 2
+  # The rows go back on the board, so each control below has rows a save would queue.
+  : > "$NOTES_FIXTURE/rows.game.agent"; a_ready_row ga-1; a_ready_row ga-2
   # NEGATIVE CONTROL: another promote holds .promote, so this one queues nothing.
   exec 8>"$DIR/.promote"; flock -n 8
   run cmd_fill --wake

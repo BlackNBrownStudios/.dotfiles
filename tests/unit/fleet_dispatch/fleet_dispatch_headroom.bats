@@ -89,28 +89,6 @@ load 'main'
   refuses 'account usage unreadable'
 }
 
-@test "the cleanup floor's fill reads and judges only cleanup rows of the cleanup projects; a plain fill judges them all" {
-  export DISPATCH_CLEANUP_PROJECTS=game DISPATCH_PROFILES=bnb
-  project game beta "$SANDBOX/repos/game"
-  project app beta "$SANDBOX/repos/app"
-  row game human 'new map' "- [ ] feat(game): a new map $T"
-  row game human 'crash' "- [ ] fix(game): crash on load $T"
-  row app human 'app crash' "- [ ] fix(app): crash on open $T"
-  stub judge-stub 'printf "%s\n" "$@" > "$NOTES_FIXTURE/judge.prompt"; echo "{\"verdicts\":[]}"'
-  DRY=0 JUDGE_RC='' fill_day 2 cleanup || true
-  run cat "$NOTES_FIXTURE/judge.prompt"
-  assert_output --partial '"key":"crash"'
-  refute_output --partial '"key":"new map"'
-  refute_output --partial '"key":"app crash"'
-  # negative control: without the floor, the same fill judges every row
-  rm -f "$NOTES_FIXTURE/judge.prompt"
-  DRY=0 JUDGE_RC='' fill_day 2 || true
-  run cat "$NOTES_FIXTURE/judge.prompt"
-  assert_output --partial '"key":"new map"'
-  assert_output --partial '"key":"app crash"'
-}
-
-# 2026-12-03: no fleet-bench finding holds a start (the human: zero holds like the landing max, ar-7493).
 @test "a firing finding holds nothing: the row the fill promotes starts under a starved host" {
   game_ready
   findings "$(finding starved host)"
@@ -331,21 +309,21 @@ load 'main'
   run env -u DISPATCH_SKIP_TTL_HOURS "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
   assert_failure 78
   assert_output --partial "$DISPATCH_CONF does not set DISPATCH_SKIP_TTL_HOURS (each a bare KEY=VALUE line"
-  run env -u DISPATCH_LOW_WATER DISPATCH_CONF="$SANDBOX/none.conf" "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  run env DISPATCH_CONF="$SANDBOX/none.conf" "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_failure 78
-  assert_output --partial "$SANDBOX/none.conf does not set DISPATCH_LOW_WATER DISPATCH_ORPHAN_HOURS"
+  assert_output --partial "$SANDBOX/none.conf does not set DISPATCH_ORPHAN_HOURS DISPATCH_ORPHAN_ROW_HOURS"
 }
 
 @test "a worker with no conf still answers the verbs it runs for the dispatcher; restore without --here still exits 78" {
-  run env -u DISPATCH_LOW_WATER DISPATCH_CONF="$SANDBOX/none.conf" "$REPO_ROOT/.local/bin/fleet-dispatch" kit
+  run env DISPATCH_CONF="$SANDBOX/none.conf" "$REPO_ROOT/.local/bin/fleet-dispatch" kit
   assert_success
   refute_output --regexp 'does not set|unbound'
-  run env -u DISPATCH_LOW_WATER DISPATCH_CONF="$SANDBOX/none.conf" DISPATCH_HARNESSES="$SANDBOX/none.json" "$REPO_ROOT/.local/bin/fleet-dispatch" harness-ready nim
+  run env DISPATCH_CONF="$SANDBOX/none.conf" DISPATCH_HARNESSES="$SANDBOX/none.json" "$REPO_ROOT/.local/bin/fleet-dispatch" harness-ready nim
   assert_success
   assert_output "nim: no harness map at $SANDBOX/none.json"
-  run env -u DISPATCH_LOW_WATER DISPATCH_CONF="$SANDBOX/none.conf" "$REPO_ROOT/.local/bin/fleet-dispatch" restore --dry-run
+  run env DISPATCH_CONF="$SANDBOX/none.conf" "$REPO_ROOT/.local/bin/fleet-dispatch" restore --dry-run
   assert_failure 78
-  assert_output --partial "does not set DISPATCH_LOW_WATER"
+  assert_output --partial "does not set DISPATCH_ORPHAN_HOURS"
 }
 
 @test "the fixture conf sets exactly DISPATCH_CONF_KEYS, and the code holds no default for any of them" {

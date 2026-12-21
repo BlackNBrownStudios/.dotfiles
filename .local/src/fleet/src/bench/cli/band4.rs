@@ -1,10 +1,10 @@
 //! Plan P150's ops: the jq of fleet-bench's depth-4 to depth-6 functions (chain, core, reds,
-//! forecast, canary-harvest), whose reads stay bash. The logic lives in its domain module; an arm
+//! forecast), whose reads stay bash. The logic lives in its domain module; an arm
 //! reads the flags and stdin and prints.
 //!
 //! - `prom-snapshot`: prom_rows' tab rows on stdin as `{metric: {label: value}}`, pretty.
-//! - `hold-keys`, `chain-queue`, `chain-pipeline`, `harvest-view`: a text line or lines of each
-//!   value on stdin (a hold record, a wants answer, a pipeline answer, a harvest task);
+//! - `hold-keys`, `chain-queue`, `chain-pipeline`: a text line or lines of each value on stdin (a
+//!   hold record, a wants answer, a pipeline answer);
 //!   `chain-queue` prints `wants_unstamped=?` for none, a wants read that failed.
 //! - `ownerless [--check]`: the items_owned items on stdin, chain_notes' note or pipeline's check.
 //! - `chain-held --chain FILE --bars FILE --trust WORDS`: the lead-trust KPIs the chain JSON
@@ -18,10 +18,6 @@
 //! - `throughput-text --from E --to E --at AT --snap FILE --merges FILE --queue FILE --runs FILE
 //!   --ledger read|missing`: cmd_throughput's report, live when AT is `now`; a missing ledger's
 //!   runs are unread.
-//! - `harvest-plan --log FILE --week W`: canary_harvest's numbers and lists over the config on
-//!   stdin; a log that does not read counts as none.
-//! - `harvest-task --id ID --project P --week W --pr FILE --cfg FILE`: harvest_one's task over the
-//!   git half on stdin.
 //! - `epics-split --dir DIR`: appends each epic score on stdin to `DIR/<project>/epics/scores.jsonl`.
 
 use super::band2::each_text;
@@ -30,7 +26,7 @@ use super::{
 };
 use crate::bench::pipeline::view;
 use crate::bench::throughput_view::{self, Reads};
-use crate::bench::{chain_view, forecast, harvest, prom};
+use crate::bench::{chain_view, forecast, prom};
 use crate::call::need;
 use crate::json::{self, Value};
 use std::io::Write;
@@ -64,7 +60,6 @@ fn op(c: &Call) -> Result<bool, Fail> {
             )?;
         }
         "chain-pipeline" => each_text(c, &[], |v| Ok(chain_view::pipeline_kv(v)))?,
-        "harvest-view" => each_text(c, &[], |v| Ok(harvest::dry(v)? + "\n"))?,
         "ownerless" => ownerless(c)?,
         "chain-held" => chain_held(c)?,
         "chain-json" => chain_json(c)?,
@@ -72,8 +67,6 @@ fn op(c: &Call) -> Result<bool, Fail> {
         "pipeline-check" => pipeline_check(c)?,
         "pipeline-text" => pipeline_text(c)?,
         "throughput-text" => throughput(c)?,
-        "harvest-plan" => harvest_plan(c)?,
-        "harvest-task" => harvest_task(c)?,
         "epics-split" => epics_split(c)?,
         _ => return Ok(false),
     }
@@ -128,31 +121,6 @@ fn pipeline_text(c: &Call) -> Result<(), Fail> {
         } else {
             view::text(&pl)
         })?;
-    }
-    Ok(())
-}
-
-/// `harvest-plan`: canary_harvest's numbers and lists.
-fn harvest_plan(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--log", "--week"])?;
-    let log = std::fs::read(need(c, "--log")?).unwrap_or_default();
-    let cfg = super::stdin_value()?;
-    print(&harvest::plan(
-        &cfg,
-        &String::from_utf8_lossy(&log),
-        need(c, "--week")?,
-    ))?;
-    Ok(())
-}
-
-/// `harvest-task`: harvest_one's task per git half.
-fn harvest_task(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--id", "--project", "--week", "--pr", "--cfg"])?;
-    let (pr, cfg) = (first_at(c, "--pr")?, first_at(c, "--cfg")?);
-    let (id, project, week) = (need(c, "--id")?, need(c, "--project")?, need(c, "--week")?);
-    for git in stdin_values()? {
-        let task = harvest::task(&git, &pr, id, project, week, &cfg).map_err(Fail::Read)?;
-        print(&(task.to_json() + "\n"))?;
     }
     Ok(())
 }
