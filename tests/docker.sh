@@ -161,13 +161,25 @@ else
   # The context is the patch directory: the one thing the image copies.
   # --pull: a newer debian base under the same tag rebuilds every layer, apt included, so a
   # host's layer cache cannot carry last week's packages into this week's image.
-  "$DOCKER" build --pull \
-    --build-arg "TMUX_REF=$TMUX_REF" \
-    --build-arg "TMUX_STOCK=$TMUX_STOCK" \
-    --build-arg "FZF_REF=$FZF_REF" \
-    --build-arg "RUST_TOOLCHAIN=$RUST_TOOLCHAIN" \
-    --build-arg "PLAYWRIGHT_CORE=$PLAYWRIGHT_CORE" \
-    --target "$KIND" -t "$IMAGE" -f "$HERE/Dockerfile" "$CONTEXT" >/dev/null
+  # A hosted fast shard builds its own image, so one transient docker.io 502 pulling a stage
+  # must not eject its otherwise green merge group (run 50696578422, shellcheck; ar-10931).
+  # A retry keeps the layers already built and fetches the failed stage again. Each retry is a
+  # warning on the run's summary, so a registry that keeps failing is seen, not absorbed.
+  build_tries=3
+  for attempt in $(seq "$build_tries"); do
+    rc=0
+    "$DOCKER" build --pull \
+      --build-arg "TMUX_REF=$TMUX_REF" \
+      --build-arg "TMUX_STOCK=$TMUX_STOCK" \
+      --build-arg "FZF_REF=$FZF_REF" \
+      --build-arg "RUST_TOOLCHAIN=$RUST_TOOLCHAIN" \
+      --build-arg "PLAYWRIGHT_CORE=$PLAYWRIGHT_CORE" \
+      --target "$KIND" -t "$IMAGE" -f "$HERE/Dockerfile" "$CONTEXT" >/dev/null || rc=$?
+    [ "$rc" -ne 0 ] || break
+    [ "$attempt" -lt "$build_tries" ] || exit "$rc"
+    echo "${GITHUB_ACTIONS:+::warning::}docker.sh: image build attempt $attempt of $build_tries failed (rc $rc); retrying" >&2
+    sleep "${BUILD_RETRY_DELAY:-5}"
+  done
   # A new hash leaves the old image tagged, and prune skips tagged images, so drop this
   # tmux/fzf pair's older builds here. One another run is still using stays.
   if [ -z "${COCKPIT_TEST_IMAGE:-}" ]; then
