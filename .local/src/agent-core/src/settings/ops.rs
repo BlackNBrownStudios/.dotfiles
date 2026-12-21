@@ -236,9 +236,11 @@ impl Settings {
         &self.paths
     }
 
-    /// The registry has a row for `key`.
+    /// `key` is a setting: the registry has a row for it, or it is the switch of a runner whose conf
+    /// is there.
     pub fn has(&self, key: &str) -> bool {
         self.rows.contains_key(key)
+            || self.implicit(key) && Path::new(&self.conf_path(super::RUNNER, key)).is_file()
     }
 
     /// Every registry key (of `group`, the part before the first dot, when it is set), in its order.
@@ -316,12 +318,16 @@ impl Settings {
 
     /// The default as the old bash reader printed it: a plain conf line's value ends in a newline.
     pub fn default_text(&self, key: &str) -> String {
-        let plain = self.row(key).filter(|r| r.default.is_none()).and_then(|r| {
-            let form = self.confs.get(&r.conf).and_then(|c| c.form);
-            let file = self.conf_file(key)?;
-            form.is_none()
-                .then(|| conf_line(Path::new(&file), &self.conf_name(key), &['"', '\'']))?
-        });
+        let plain = self
+            .rows
+            .get(key)
+            .filter(|r| r.default.is_none())
+            .and_then(|r| {
+                let form = self.confs.get(&r.conf).and_then(|c| c.form);
+                let file = self.conf_file(key)?;
+                form.is_none()
+                    .then(|| conf_line(Path::new(&file), &self.conf_name(key), &['"', '\'']))?
+            });
         match plain {
             Some(v) => format!("{v}\n"),
             None => self.default(key),
@@ -426,7 +432,7 @@ impl Settings {
         Ok(out)
     }
 
-    /// One `key|value|from|until` line for each live override row whose key the registry lacks.
+    /// One `key|value|from|until` line for each live override row whose key is no setting (`has`).
     pub fn orphans(&self, text: &str, now: f64) -> String {
         let mut out = String::new();
         for l in live_rows(text, now).lines() {

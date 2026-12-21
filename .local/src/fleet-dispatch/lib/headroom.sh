@@ -101,11 +101,11 @@ headroom_text() {
 # last two days whose why opens `origin=run`, from the chain record.
 last_run_start() { record_read | dispatch_store last-run-start; }
 
-# headroom_last [snapshot] -> the last pass's headroom (HEADROOM, else the snapshot given), while it is younger than
+# headroom_last -> the last pass's headroom (HEADROOM), while it is younger than
 # PASS_STALE_MIN: an old one is no answer (null then).
 headroom_last() {
   local hr
-  hr=$(kept_read "${1:-$HEADROOM}" "$PASS_STALE_MIN") || hr=null
+  hr=$(kept_read "$HEADROOM" "$PASS_STALE_MIN") || hr=null
   printf '%s\n' "$hr"
 }
 
@@ -119,14 +119,8 @@ headroom_write() {
   else rm -f "$HEADROOM.$$"; return 1; fi
 }
 
-# room_snapshot -> the headroom file stats --room reads: HEADROOM on the holder (reads_here), else the copy the
-# holder's pass pushed here, never this machine's own HEADROOM, its last tenure's.
-room_snapshot() {
-  if reads_here; then echo "$HEADROOM"; else echo "${XDG_STATE_HOME:-$HOME/.local/state}/$HEADROOM_PUSH"; fi
-}
-
 # headroom_push -- every peer on the roster gets the HEADROOM this pass wrote, as HEADROOM_PUSH under its state root
-# (fleet_put, the one write path a push uses), all at once. Off the holder stats --room reads that copy (room_snapshot): the hop
+# (fleet_put, the one write path a push uses), all at once. Off the holder stats --room reads that copy (stats.rs): the hop
 # back to the holder it took before needs a login there, which hp-victus has not (ar-8965). A peer that does not
 # answer keeps its last copy, which ages past PASS_STALE_MIN into {}; the pass goes on either way.
 headroom_push() {

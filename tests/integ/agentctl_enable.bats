@@ -16,10 +16,8 @@ setup() {
   for n in alpha beta; do
     printf 'NAME=%s\nKIND=oneshot\nLANE=maintain\nDESCRIPTION=\047test runner %s\047\nEFFECT=none\nCOMMAND=/bin/true\nSCHEDULE=daily\n' "$n" "$n" > "$AGENTCTL_CONF_DIR/$n.conf"
   done
-  # The fixture registry names the real runners; a test runner needs its own ENABLED row.
-  jq '.settings += [range(0;2) as $i | ["alpha","beta"][$i] as $n | {key:("runner."+$n+".ENABLED"),label:($n+" on"),type:"enum",values:["yes","no"],scope:"fleet",conf:"runner",default:"yes",reader:"agentctl",description:"test"}]' \
-    "$SETTINGS_REGISTRY" > "$HOME/settings.json"
-  export SETTINGS_REGISTRY="$HOME/settings.json" SETTINGS_OVERRIDES="$HOME/.agent/settings/overrides"
+  # No registry row names these runners: a conf is all the switch needs.
+  export SETTINGS_OVERRIDES="$HOME/.agent/settings/overrides"
 }
 
 @test "reload arms a runner with no ENABLED key: it defaults to on" {
@@ -132,11 +130,14 @@ setup() {
   assert_output --partial 'runner.alpha.ENABLED'
 }
 
-@test "a runner with no ENABLED row cannot be switched, and is told so" {
-  printf 'NAME=gamma\nKIND=oneshot\nLANE=maintain\nDESCRIPTION=x\nEFFECT=none\nCOMMAND=/bin/true\nSCHEDULE=daily\n' > "$AGENTCTL_CONF_DIR/gamma.conf"
+@test "a name with no conf cannot be switched, by agentctl or by settings, and nothing is written" {
   run "$AGENTCTL_BIN" disable gamma
   assert_failure
-  assert_output --partial 'runner.gamma.ENABLED'
+  assert_output --partial 'no such agent: gamma'
+  run "$REPO_ROOT/.local/bin/settings" set runner.gamma.ENABLED no
+  assert_failure
+  assert_output --partial "'runner.gamma.ENABLED' is not a setting"
+  [ ! -s "$SETTINGS_OVERRIDES" ]
 }
 
 @test "a settings window that outlives the verb is named, not swallowed" {

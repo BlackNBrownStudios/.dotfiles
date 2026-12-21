@@ -3,7 +3,6 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! latest-verdicts --file F --tries N --skip-cut C   the newest usable verdict of each row in force in the verdicts file F, one JSON line each (verdicts.sh latest_verdicts; C is epoch seconds or empty)
-//! hour-events --since EPOCH --reap WORD < log       `move <slug> <from> <to>` and `start <slug> - running` of the log's events since EPOCH (status.sh hour_events)
 
 use super::op::{lines, Ops};
 use super::runnow::slurp;
@@ -112,7 +111,7 @@ fn move_words(why: &str) -> Option<(&str, &str)> {
         .then_some((from, to))
 }
 
-/// status.sh `hour_events`: the reap moves (an `item-moved` by `reap` out of a state but queued)
+/// The reap moves (an `item-moved` by `reap` out of a state but queued)
 /// and the starts of the log's events at or after `since`, as one line each. The error is the jq
 /// that stopped on a `why` no regex reads: the lines before it are the output.
 pub fn hour_events(events: &[Value], since: i64, reap: &str) -> (Vec<String>, Option<String>) {
@@ -149,35 +148,25 @@ pub fn hour_events(events: &[Value], since: i64, reap: &str) -> (Vec<String>, Op
     (out, None)
 }
 
-pub(crate) const OPS: &Ops = &[
-    (
-        "latest-verdicts",
-        &["--file", "--tries", "--skip-cut"],
-        0,
-        |c| {
-            let text = c.read_file("verdicts", need(c, "--file")?)?;
-            let cut = match need(c, "--skip-cut")? {
-                "" => None,
-                n => Some(
-                    n.parse()
-                        .map_err(|_| "latest-verdicts: --skip-cut is no number".to_string())?,
-                ),
-            };
-            lines(latest_verdicts(&text, whole(c, "--tries")?, cut)?)
-        },
-    ),
-    ("hour-events", &["--since", "--reap"], 0, |c| {
-        let events = slurp_lenient(&c.stdin_text()?);
-        let (out, err) = hour_events(&events.0, whole(c, "--since")?, need(c, "--reap")?);
-        if !out.is_empty() {
-            crate::call::emit(out.join("\n"));
-        }
-        Ok(if err.is_some() || events.1 { 2 } else { 0 })
-    }),
-];
+pub(crate) const OPS: &Ops = &[(
+    "latest-verdicts",
+    &["--file", "--tries", "--skip-cut"],
+    0,
+    |c| {
+        let text = c.read_file("verdicts", need(c, "--file")?)?;
+        let cut = match need(c, "--skip-cut")? {
+            "" => None,
+            n => Some(
+                n.parse()
+                    .map_err(|_| "latest-verdicts: --skip-cut is no number".to_string())?,
+            ),
+        };
+        lines(latest_verdicts(&text, whole(c, "--tries")?, cut)?)
+    },
+)];
 
 /// The values jq read before a text stopped being JSON, and whether it did.
-fn slurp_lenient(text: &str) -> (Vec<Value>, bool) {
+pub(super) fn slurp_lenient(text: &str) -> (Vec<Value>, bool) {
     match slurp(text) {
         Ok(v) => (v, false),
         Err(_) => (json::values(text), true),

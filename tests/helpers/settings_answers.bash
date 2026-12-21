@@ -35,6 +35,8 @@ hook.release-guard.MODE|off|0||test
 source.codex.reserve|12.5|0||test
 model.TRIAL_SHARE.opus|5|0||test
 EOF
+  # a runner the registry does not list: its switch needs the conf alone
+  printf 'NAME=fleet-promote\n' > "$AGENTCTL_CONF_DIR/fleet-promote.conf"
   printf '# bars\nintake_stopped_max=30\n\nci_red_per_pr_max=10 -2/week from 2026-12-01\nbuzzes_per_day_max=15\nchurn_filed_per_closed_max=40 -50/week from 2020-01-01\n' > "$SANDBOX/kpi-bars"
   printf '# the runner\n# is off\nENABLED="no"\nNAME=x\n' > "$SANDBOX/off.conf"
 }

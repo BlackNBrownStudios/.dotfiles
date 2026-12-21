@@ -115,6 +115,42 @@ pub struct Settings {
     pending: Vec<String>,
     /// The longest window `settings set` takes, as the registry writes it.
     window_max_days: String,
+    /// The row every `runner.<id>.ENABLED` with none of its own reads by ([`switch_row`]); None in a
+    /// registry with no runner conf.
+    switch: Option<Row>,
+}
+
+/// The conf group whose every file has an on and off switch with no registry row.
+const RUNNER: &str = "runner";
+
+/// The implicit row of a runner's switch: yes or no, anyone's to set, its default the conf's
+/// ENABLED line, else yes. A new runner is switchable with nothing added to the registry.
+fn switch_row() -> Row {
+    Row {
+        ty: "enum".into(),
+        min: String::new(),
+        max: String::new(),
+        values: "yes,no".into(),
+        conf: RUNNER.into(),
+        default: None,
+        path: String::new(),
+        who: "any".into(),
+        rule: "settings-who-any".into(),
+        file: String::new(),
+        reason: String::new(),
+    }
+}
+
+/// `runner.<id>.ENABLED` with an id a conf file can be named by.
+fn is_switch(key: &str) -> bool {
+    key.strip_prefix("runner.")
+        .and_then(|k| k.strip_suffix(".ENABLED"))
+        .is_some_and(|id| {
+            !id.is_empty()
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        })
 }
 
 /// The registry's `s` def: null empty, an array joined by commas, a string as it is, the rest as JSON.
@@ -227,6 +263,13 @@ pub fn conf_enabled(conf: &Path) -> String {
     conf_enabled_line(conf).unwrap_or_default()
 }
 
+/// Whether CONF leaves its runner on: its ENABLED value, yes when it gives none.
+fn conf_switch(conf: &Path) -> String {
+    Some(conf_enabled(conf))
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "yes".into())
+}
+
 /// A well-formed override row: a namespaced key, a non-empty value, an epoch from, an empty or epoch until.
 fn row_shape(k: &str, v: &str, f: &str, u: &str) -> bool {
     let key = k.split_once('.').is_some_and(|(g, rest)| {
@@ -296,7 +339,7 @@ impl Settings {
         };
         let text = std::fs::read_to_string(&paths.registry).map_err(|_| bad())?;
         let doc: Value = serde_json::from_str(&text).map_err(|_| bad())?;
-        let confs = doc
+        let confs: HashMap<String, Conf> = doc
             .get("confs")
             .and_then(Value::as_object)
             .map(|o| o.iter().map(|(n, c)| (n.clone(), Conf::of(c))).collect())
@@ -314,6 +357,7 @@ impl Settings {
             rows.insert(key, row);
         }
         Ok(Settings {
+            switch: confs.contains_key(RUNNER).then(switch_row),
             paths,
             keys,
             rows,
@@ -337,6 +381,7 @@ impl Settings {
             confs: HashMap::new(),
             pending: Vec::new(),
             window_max_days: String::new(),
+            switch: None,
         }
     }
 
@@ -345,8 +390,18 @@ impl Settings {
         Settings::load(Paths::from_env(repo))
     }
 
+    /// The key's registry row, else the implicit one of a runner's switch. The switch is told by its
+    /// shape alone, so an override of it counts where the runner's private conf is not at hand;
+    /// [`Settings::has`] is the test that asks for the conf.
     fn row(&self, key: &str) -> Option<&Row> {
-        self.rows.get(key)
+        self.rows
+            .get(key)
+            .or_else(|| self.switch.as_ref().filter(|_| is_switch(key)))
+    }
+
+    /// The key reads by the implicit row: a runner's switch the registry does not list.
+    fn implicit(&self, key: &str) -> bool {
+        !self.rows.contains_key(key) && self.row(key).is_some()
     }
 
     fn registry(&self) -> String {
@@ -429,7 +484,7 @@ impl Settings {
     /// type only, so a bound tightened later never stops a reader).
     pub fn check(&self, key: &str, v: &str) -> Result<(), String> {
         let reg = self.registry();
-        let Some(r) = self.row(key) else {
+        let Some(r) = self.row(key).filter(|_| self.has(key)) else {
             return Err(format!(
                 "'{key}' is not a setting in {reg} (settings lists them)"
             ));
@@ -472,11 +527,12 @@ impl Settings {
     }
 
     pub fn row_ok(&self, k: &str, v: &str, f: &str, u: &str) -> bool {
-        row_shape(k, v, f, u) && (!self.rows.contains_key(k) || self.type_ok(k, v))
+        row_shape(k, v, f, u) && (self.row(k).is_none() || self.type_ok(k, v))
     }
 
     /// The live override of each key `filter` names (a group when it ends in a dot), in registry
-    /// order: a window in force now, else the standing override. Err is the key of a malformed row.
+    /// order and then the runner switches it does not list, by name: a window in force now, else the
+    /// standing override. Err is the key of a malformed row.
     fn scan(&self, filter: &str) -> Result<Vec<(String, Live)>, String> {
         let Ok(text) = std::fs::read_to_string(&self.paths.overrides) else {
             return Ok(Vec::new());
@@ -514,8 +570,16 @@ impl Settings {
         }
         let pick = |k: &str| win.get(k).or_else(|| std.get(k)).cloned();
         Ok(if filter.ends_with('.') {
+            let mut switches: Vec<&String> = win
+                .keys()
+                .chain(std.keys())
+                .filter(|k| self.implicit(k))
+                .collect();
+            switches.sort_unstable();
+            switches.dedup();
             self.keys
                 .iter()
+                .chain(switches)
                 .filter_map(|k| pick(k).map(|l| (k.clone(), l)))
                 .collect()
         } else {
@@ -540,7 +604,8 @@ impl Settings {
     }
 
     /// Each `group.*` key with a live override or window in force and its value, in registry
-    /// order; Err names the file and the key of a malformed row.
+    /// order, a runner switch it does not list last; Err names the file and the key of a malformed
+    /// row.
     pub fn overrides(&self, group: &str) -> Result<Vec<(String, String)>, String> {
         self.scan(&format!("{group}."))
             .map(|v| v.into_iter().map(|(k, (val, _))| (k, val)).collect())
@@ -550,7 +615,7 @@ impl Settings {
     /// The value of the override or window in force for a key, None on its default (or for a key
     /// the registry lacks); Err on a malformed row of it.
     pub fn override_of(&self, key: &str) -> Result<Option<String>, String> {
-        if !self.rows.contains_key(key) {
+        if self.row(key).is_none() {
             return Ok(None);
         }
         self.in_force(key).map(|l| l.map(|(v, _)| v))
@@ -559,7 +624,7 @@ impl Settings {
     /// Where the value in force comes from: `default`, `override` or `window <until>`; None for a
     /// key the registry lacks or a malformed row of it.
     pub fn source(&self, key: &str) -> Option<String> {
-        self.rows.contains_key(key).then_some(())?;
+        self.has(key).then_some(())?;
         match self.in_force(key).ok()? {
             None => Some("default".into()),
             Some((_, src)) => Some(src),
@@ -622,6 +687,9 @@ impl Settings {
         let name = self.conf_name(key);
         let form = self.confs.get(&r.conf).and_then(|c| c.form);
         let file = Path::new(&file);
+        if self.implicit(key) {
+            return conf_switch(file);
+        }
         match form {
             Some(Form::Json) => std::fs::read_to_string(file)
                 .ok()
@@ -657,7 +725,7 @@ impl Settings {
     /// locked, has a malformed override row, or reads as no value of its type. A missing value
     /// never quietly becomes a default.
     pub fn get(&self, key: &str) -> Result<String, String> {
-        let Some(r) = self.row(key) else {
+        let Some(r) = self.row(key).filter(|_| self.has(key)) else {
             return Err(format!("{key} is not a setting in {}", self.registry()));
         };
         if self.locked(key) {
@@ -689,9 +757,7 @@ impl Settings {
         match self.override_of(&format!("runner.{id}.ENABLED")) {
             Err(_) => "invalid".into(),
             Ok(Some(o)) if !o.is_empty() => o,
-            Ok(_) => Some(conf_enabled(conf))
-                .filter(|v| !v.is_empty())
-                .unwrap_or_else(|| "yes".into()),
+            Ok(_) => conf_switch(conf),
         }
     }
 }
@@ -925,6 +991,58 @@ mod tests {
         )
         .unwrap();
         assert_eq!(s.runner_enabled("shepherd", &conf), "invalid");
+    }
+
+    #[test]
+    fn a_runner_with_a_conf_and_no_row_has_a_switch() {
+        const KEY: &str = "runner.kick.ENABLED";
+        let (f, s) = fx("switch", "");
+        let conf = f.dir.join("runners/kick.conf");
+        let put = |n: &str, t: &str| std::fs::write(f.dir.join(n), t).unwrap();
+        // no conf: a typo, refused by a read and a set
+        assert!(!s.has(KEY));
+        assert!(s.get(KEY).unwrap_err().contains("is not a setting in"));
+        assert!(s.check(KEY, "no").unwrap_err().contains("is not a setting"));
+        put("runners/kick.conf", "KIND=oneshot\n");
+        assert!(s.has(KEY) && !s.has("runner.kick.OTHER") && !s.has_row(KEY));
+        assert_eq!(s.get(KEY).unwrap(), "yes");
+        assert_eq!(s.source(KEY).as_deref(), Some("default"));
+        assert!(s.check(KEY, "no").is_ok());
+        assert_eq!(
+            s.check(KEY, "maybe").unwrap_err(),
+            "runner.kick.ENABLED takes one of yes, no, not 'maybe'"
+        );
+        assert_eq!(s.refusal(KEY, "hand"), None);
+        assert!(!s.keys("runner").contains(&KEY));
+        put("runners/kick.conf", "ENABLED='no '\n");
+        assert_eq!(s.get(KEY).unwrap(), "no");
+        assert_eq!(s.default_text(KEY), "no");
+
+        // its override counts, listed after the registry's own keys
+        put(
+            "overrides",
+            "runner.kick.ENABLED|yes|1||me\nrunner.shepherd.ENABLED|yes|1||me\n",
+        );
+        assert_eq!(s.get(KEY).unwrap(), "yes");
+        assert_eq!(s.source(KEY).as_deref(), Some("override"));
+        assert_eq!(s.runner_enabled("kick", &conf), "yes");
+        assert_eq!(
+            s.overrides("runner").unwrap(),
+            vec![
+                ("runner.shepherd.ENABLED".into(), "yes".into()),
+                (KEY.into(), "yes".into())
+            ]
+        );
+        put("overrides", "runner.kick.ENABLED|maybe|1||me\n");
+        assert_eq!(s.runner_enabled("kick", &conf), "invalid");
+
+        // the runner retired: its override is an orphan, and one with no conf at hand still counts
+        let row = "runner.kick.ENABLED|no|1||me\n";
+        put("overrides", row);
+        assert_eq!(s.orphans(row, 1000.0), "");
+        std::fs::remove_file(&conf).unwrap();
+        assert_eq!(s.orphans(row, 1000.0), "runner.kick.ENABLED|no|1|\n");
+        assert_eq!(s.runner_enabled("kick", &conf), "no");
     }
 
     #[test]
