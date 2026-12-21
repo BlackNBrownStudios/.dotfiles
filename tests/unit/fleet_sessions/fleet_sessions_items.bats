@@ -331,119 +331,46 @@ load 'common'
   assert_output ''
   run pr_owner "$wk" "$SANDBOX/c" - 9 sid-2 razer-laptop@lab:s1
   assert_output 'w1'
-  # handed_item: only an open PR of a session whose item is - or moved on is handed, and only when handed_off passes on
-  # it; a running or parked item keeps its own, and a moved: one keeps its relation while the PR is still this session's
-  local m='moved:a moved on (queued)'
-  run handed_item - - OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1
-  assert_output 'handed:ucp-3413 pr 9'
-  run handed_item "$m" moved OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1
-  assert_output 'handed:ucp-3413 pr 9'
-  run handed_item "$m" moved OPEN "$q" "$SANDBOX/c" - 9 2 1 - sid-9 lab:s1
-  assert_output "$m"
-  run handed_item "$m" moved OPEN "$q" "$SANDBOX/c" - 9 0 0 - sid-9 lab:s1
-  assert_output "$m"
-  run handed_item "$m" moved OPEN "$q" "$SANDBOX/c" - 9 0 1 gate sid-9 lab:s1
-  assert_output "$m"
-  run handed_item 'own:a' own OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1
-  assert_output 'own:a'
-  run handed_item 'review:a pr 9' review OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1
-  assert_output 'review:a pr 9'
-  run handed_item - - MERGED "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1
-  [ "$output" = - ]
+  # handed_item's cases: handed.rs an_open_pr_another_open_items_pr_names_is_handed_to_it_when_nothing_here_is_outside_it
 }
 
 @test "an open PR its item's queued land step names is handed to that step: DONE naming it, close --self now (ar-9523)" {
   # 2026-12-13: agent-33 filed land-ar-9360-once-git-kblab-me-answers to land #5733 behind hold:forgejo, with ar-9360 running
   # here, and sat keep "land it": the step names the PR only in its title (pr: takes only a PR whose body names the item),
   # and an own: item was never read as handed
-  git init -q "$SANDBOX/c"; git -C "$SANDBOX/c" remote add origin 'git@github.com:O/c.git'
-  local q h='handed:land-a pr 9' t
-  step() { jq -nc --arg t "$1" --arg st "${2:-queued}" '{slug: "a", state: "running", session: "lab:s1", sessions: "sid-9", pr: "o/c#9"},
-    {slug: "land-a", state: $st, after: "hc-2047", from: "item:a", title: $t}'; }
-  q="$(step 'land O/C#9 (a) once the forge answers')"
-  run handed_item 'own:a' own OPEN "$q" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
-  assert_output "$h"
-  run handed_item - - OPEN "$q" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
-  assert_output "$h"
-  run handed_item 'own:a' own OPEN "$(step 'Land: https://github.com/O/C/pull/9')" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
-  assert_output "$h"
-  # `agent-queue add "<task>"` stores no title: the first task line is the headline
-  run handed_item 'own:a' own OPEN "$(jq -nc '{slug: "land-a", state: "queued", task: "\nland o/c#9 (a) once the forge answers\nmore"}')" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
-  assert_output "$h"
+  # handed_item's cases: handed.rs an_open_pr_its_items_queued_land_step_names_is_handed_to_that_step
+  local h='handed:land-a pr 9'
   run b idle 0 0 0 30 1 0 0 9 OPEN PASS 1 - - - - none - - "$h"
   assert_output 'DONE PR #9 handed to item land-a, which owns it'
   session_finished idle 0 0 0 30 1 0 0 9 OPEN PASS 1 - - - - none - - "$h"
   [ -z "$(work_blockers '' idle 0 0 0 30 1 0 0 9 OPEN PASS 1 - - - - none - - "$h")" ]
   [ "$(SELF=s1 verdict '{session_id: "s1", bucket: "DONE", idle_min: 30, reason: "PR #9 handed to item land-a, which owns it"}' | cut -d: -f1)" = now ]
-  # negative controls: no land step of this PR (another number, a bare #9, a title that is no land word, a done step),
-  # or something here outside the PR (dirt, HEAD past it, a live gate); with own:, a pr: owner alone stays the item's
-  for t in 'land o/c#90 once the forge answers' 'land #9 once the forge answers' 'landing o/c#9' 'fix o/c#9'; do
-    run handed_item 'own:a' own OPEN "$(step "$t")" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
-    assert_output 'own:a'
-  done
-  run handed_item 'own:a' own OPEN "$(step 'land o/c#9' done)" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
-  assert_output 'own:a'
-  run handed_item 'own:a' own OPEN "$q" "$SANDBOX/c" - 9 2 1 none sid-9 lab:s1
-  assert_output 'own:a'
-  run handed_item 'own:a' own OPEN "$q" "$SANDBOX/c" - 9 0 0 none sid-9 lab:s1
-  assert_output 'own:a'
-  run handed_item 'own:a' own OPEN "$q" "$SANDBOX/c" - 9 0 1 gate sid-9 lab:s1
-  assert_output 'own:a'
-  run handed_item 'own:a' own OPEN "$(jq -nc '{slug: "ucp-3413", state: "queued", pr: "o/c#9"}')" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
-  assert_output 'own:a'
-  # the lander's own step, requeued while its session holds it, is no owner of its PR: the session is landing it
-  run handed_item 'own:land-a' own OPEN "$q" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
-  assert_output 'own:land-a'
-  run handed_item 'own:b,land-a' own OPEN "$q" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
-  assert_output 'own:b,land-a'
 }
 
 @test "an open PR its returned item's gated board row names was handed back to that row: DONE naming it, close --self now (ar-8167)" {
   # 2026-12-03: agent-20 handed unity-core#1271 back to row db-527 behind at/2026-12-04/0600 and read keep forever
+  # handed_item's cases: handed.rs an_open_pr_its_moved_items_gated_row_names_is_handed_back_to_that_row
   CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"
-  git init -q "$SANDBOX/c"; git -C "$SANDBOX/c" remote add origin 'git@github.com:O/c.git'
-  local q m='moved:db-527 moved on (cancelled)' h='handed:row:db-527 pr 9'
-  q="$(jq -nc '{slug: "db-527", state: "done", from: "board:dodginballs:db-527"}')"
+  local h='handed:row:db-527 pr 9'
   board() {
     jq -n --arg t "$1" --argjson g "$2" '{rows: [{project: "dodginballs", id: "db-527", state: "open", tags: $g, text: "feat(gameplay): dive", details: [$t]},
       {project: "dodginballs", id: "db-9", state: "open", tags: ["after/x"], text: "follow-up from o/c#9"}]}' > "$CACHE/board.json"
   }
-  board 'land the branch and C#9 once the gate clears' '["at/2026-12-04/0600"]'
-  run handed_item "$m" moved OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1 dodginballs:db-527
-  assert_output "$h"
   run b idle 0 0 0 30 1 0 2 9 OPEN FAIL 1 - - - - - - - "$h"
   assert_output 'DONE PR #9 handed back to board row db-527, which owns it'
   session_finished idle 0 0 0 30 1 0 2 9 OPEN PASS 1 - - - - - - - "$h"
   [ -z "$(work_blockers '' idle 0 0 0 30 1 0 2 9 OPEN PASS 1 - - - - - - - "$h")" ]
   [ "$(SELF=s1 verdict '{session_id: "s1", bucket: "DONE", idle_min: 30, reason: "PR #9 handed back to board row db-527, which owns it"}' | cut -d: -f1)" = now ]
-  # a full name or a pull URL names it; an open item that names it outranks the row
+  # a full name or a pull URL names it; a closed row owns nothing
   board 'land o/c#9' '["hold/gpu"]'
   run gated_row_owner dodginballs:db-527 o/c 9
   assert_output 'row:db-527'
   board 'see https://github.com/O/C/pull/9' '["ask/abc"]'
   run gated_row_owner dodginballs:db-527 o/c 9
   assert_output 'row:db-527'
-  run handed_item "$m" moved OPEN "$(jq -nc '{slug: "ucp-3413", state: "queued", pr: "o/c#9"}')" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1 dodginballs:db-527
-  assert_output 'handed:ucp-3413 pr 9'
-  # no new owner, so the PR stays the session's: a session with no item (another row naming the PR is no hand-back),
-  # an item with no row, or its row with no gate, gated on the PR itself, naming another repo or number, or closed
-  run handed_item - - OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1 dodginballs:db-9
-  [ "$output" = - ]
-  run handed_item "$m" moved OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1 -
-  assert_output "$m"
-  local t
-  for t in 'land o/c#9|["size/s"]' 'land o/c#9 #pr/o/c/9|["pr/o/c/9"]' 'land other/c#9, c-d#9 and c#90|["after/x"]'; do
-    board "${t%|*}" "${t#*|}"
-    run handed_item "$m" moved OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1 dodginballs:db-527
-    assert_output "$m"
-  done
   board 'land o/c#9' '["after/x"]'; jq '.rows[0].state = "done"' "$CACHE/board.json" > "$CACHE/b" && mv "$CACHE/b" "$CACHE/board.json"
   run gated_row_owner dodginballs:db-527 o/c 9
   assert_output ''
-  # handed back but with work outside the PR: still the session's
-  board 'land o/c#9' '["after/x"]'
-  run handed_item "$m" moved OPEN "$q" "$SANDBOX/c" - 9 2 1 - sid-9 lab:s1 dodginballs:db-527
-  assert_output "$m"
 }
 
 @test "end to end: a pending ask pages once across a branch switch and a push, and the next ask pages again (ar-233)" {
