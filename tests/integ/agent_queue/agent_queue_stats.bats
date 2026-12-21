@@ -233,22 +233,22 @@ load 'common'
   run "$FB" pipeline --check chain-lag
   assert_failure 1
   assert_output 'chain handoff over 24h is past its bound of 60m: urgent p90 90m over 1 handoffs'
-  # passes (date -Is form): held 115 to 90 min ago, a start routed off Claude while none had room 90 to 60, a start with room
+  # passes (date -Is form), 15 min apart: held 110 min ago, two starts routed off Claude while none had room, a start with room
   local d="$HOME/.local/state/agentctl/fleet-dispatch" ts
   ts() { date -d "@$((now - $1 * 60))" -Is; }
   mkdir -p "$d"
   pass() { printf '{"ts":"%s","outcome":"%s","gate":"%s","started":%s,"floor":false,"paced":%s}\n' "$(ts "$1")" "$2" "$3" "$4" "$5"; }
-  { pass 115 BLOCKED "no account has room" 0 false; pass 90 WORKED "" 1 true; pass 60 WORKED "" 1 false; } > "$d/passes.jsonl"
+  { pass 110 BLOCKED "no account has room" 0 false; pass 95 WORKED "" 1 true; pass 80 WORKED "" 1 true; pass 65 WORKED "" 1 false; } > "$d/passes.jsonl"
   run "$FB" pipeline --check chain-lag
   assert_success
   assert_output ''
   run "$AQ" stats --json --since 2000-01-01
-  assert_equal "$(jq -c '.chain.h24' <<<"$output")" '{"urgent":{"n":1,"p50":35,"p90":35,"paced":55}}'
-  # NEGATIVE CONTROL: the start at 90 min had room, so only the held pass's 25 min are the pace's and 65 trips
-  { pass 115 BLOCKED "no account has room" 0 false; pass 90 WORKED "" 1 false; pass 60 WORKED "" 1 false; } > "$d/passes.jsonl"
+  assert_equal "$(jq -c '.chain.h24' <<<"$output")" '{"urgent":{"n":1,"p50":45,"p90":45,"paced":45}}'
+  # NEGATIVE CONTROL: the same starts with room, so only the held pass's 15 min are the pace's and 75 trips
+  { pass 110 BLOCKED "no account has room" 0 false; pass 95 WORKED "" 1 false; pass 80 WORKED "" 1 false; pass 65 WORKED "" 1 false; } > "$d/passes.jsonl"
   run "$FB" pipeline --check chain-lag
   assert_failure 1
-  assert_output 'chain handoff over 24h is past its bound of 60m: urgent p90 65m over 1 handoffs'
+  assert_output 'chain handoff over 24h is past its bound of 60m: urgent p90 75m over 1 handoffs'
 }
 
 # ar-4436: a return to the queue clears `started`, so the restart read as the wait since the predecessor

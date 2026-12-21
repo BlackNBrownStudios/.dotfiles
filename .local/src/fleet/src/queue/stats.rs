@@ -35,6 +35,11 @@ const EVENT_GATES: [&str; 5] = ["ask:", "pr:", "nightly:", "rbw:", "hold:"];
 /// (fleet-dispatch lib/pass.sh) to its first clause.
 const PACE_GATE: &str = "no account has room";
 
+/// The longest a pass's record speaks for: past it no pass ran, so the gap is a quiet dispatcher's,
+/// not the pace's, and stays the chain's for chain-lag to see. measured: p99 1397 s of the 3312 gaps
+/// between passes in passes.jsonl, 2026-12-02 to 12-21 (p50 144 s, p90 932 s).
+const PACE_SPAN_MAX_S: i64 = 1400;
+
 /// The options of `agent-queue stats`: --json, --flow, the day --since names, the --fix-since epoch.
 struct Opts {
     json: bool,
@@ -332,8 +337,8 @@ fn pace_record() -> Vec<(i64, i64)> {
 }
 
 /// The spans `[from, to)` the weekly pace held dispatch: each pass whose gate is PACE_GATE or whose
-/// start is marked `paced` (pass_record), to the next pass (any outcome) or `now`. A line with no
-/// readable `ts` is skipped.
+/// start is marked `paced` (pass_record), to the next pass (any outcome) or `now`, at most
+/// PACE_SPAN_MAX_S. A line with no readable `ts` is skipped.
 fn pace_spans(passes: &str, now: i64) -> Vec<(i64, i64)> {
     let mut at: Vec<(i64, bool)> = passes
         .lines()
@@ -349,7 +354,8 @@ fn pace_spans(passes: &str, now: i64) -> Vec<(i64, i64)> {
     let mut out = Vec::new();
     for (i, (t, held)) in at.iter().enumerate() {
         if *held {
-            out.push((*t, at.get(i + 1).map_or(now, |n| n.0)));
+            let next = at.get(i + 1).map_or(now, |n| n.0);
+            out.push((*t, next.min(t + PACE_SPAN_MAX_S)));
         }
     }
     out
@@ -1008,20 +1014,23 @@ mod tests {
             r = at(100),
             s = at(10)
         ));
-        // a held pass before the ready, one inside (with a local offset, as date -Is writes it), a start
+        // a held pass before the ready, three inside 20 min apart (the first with a local offset, as
+        // date -Is writes it), a start
         let local = |m: i64| {
             let z = clock::utc_z(NOW as i64 - m * 60 - 8 * 3600);
             format!("{}-08:00", z.trim_end_matches('Z'))
         };
         let passes = format!(
-            "{{\"ts\":\"{}\",\"gate\":\"no account has room\"}}\n{{\"ts\":\"{}\",\"gate\":\"at the pace target\"}}\nnot json\n{{\"ts\":\"{}\",\"gate\":\"no account has room\"}}\n{{\"ts\":\"{}\",\"gate\":\"\"}}\n",
+            "{{\"ts\":\"{}\",\"gate\":\"no account has room\"}}\n{{\"ts\":\"{}\",\"gate\":\"at the pace target\"}}\nnot json\n{{\"ts\":\"{}\",\"gate\":\"no account has room\"}}\n{{\"ts\":\"{}\",\"gate\":\"no account has room\"}}\n{{\"ts\":\"{}\",\"gate\":\"no account has room\"}}\n{{\"ts\":\"{}\",\"gate\":\"\"}}\n",
             at(300),
             at(200),
             local(90),
+            at(70),
+            at(50),
             at(30)
         );
         let paced = pace_spans(&passes, NOW as i64);
-        assert_eq!(paced.len(), 2);
+        assert_eq!(paced.len(), 4);
         let v = tally(&it, "2000-01-01", 0, Value::Null, NOW, &paced).unwrap();
         assert_eq!(
             v.at("chain").at("h24").to_json(),
@@ -1045,17 +1054,31 @@ mod tests {
             ),
             vec![(NOW as i64 - 300, NOW as i64)]
         );
+        // a held pass with no pass after it for 3h speaks for PACE_SPAN_MAX_S, not the quiet gap
+        assert_eq!(
+            pace_spans(
+                &format!(
+                    "{{\"ts\":\"{}\",\"gate\":\"no account has room\"}}",
+                    at(180)
+                ),
+                NOW as i64
+            ),
+            vec![(
+                NOW as i64 - 180 * 60,
+                NOW as i64 - 180 * 60 + PACE_SPAN_MAX_S
+            )]
+        );
         // a start routed off Claude while no account had room (paced) holds Claude items too; a start
         // with room (paced false) and an old line with no paced field hold nothing
         let starts = format!(
             "{{\"ts\":\"{}\",\"gate\":\"\",\"paced\":true}}\n{{\"ts\":\"{}\",\"gate\":\"\",\"paced\":false}}\n{{\"ts\":\"{}\",\"gate\":\"\"}}\n",
             at(90),
-            at(60),
-            at(40)
+            at(70),
+            at(50)
         );
         assert_eq!(
             pace_spans(&starts, NOW as i64),
-            vec![(NOW as i64 - 90 * 60, NOW as i64 - 60 * 60)]
+            vec![(NOW as i64 - 90 * 60, NOW as i64 - 70 * 60)]
         );
     }
 
