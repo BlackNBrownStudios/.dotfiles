@@ -10,10 +10,12 @@
 //! trainee-brief [--trees "a, b"]          a trainee run's brief for the item on stdin (trainee.sh, P215)
 //! trainee-offer --conf J --harnesses F --verdict J --runs F --n N   the candidates on stdin with the trainee pairs ahead (launch.sh, ar-10652)
 
+use super::launch::harness_map;
 use super::op::{int, item, json_of, line, lines, text_out, Ops};
-use crate::call::{emit, Call};
+use crate::call::{emit, need, Call};
 use crate::ere::word_char;
 use crate::json::Value;
+use std::collections::{BTreeSet, HashMap};
 
 /// The item's points: its board row's now (`points`, which runnable joins from the board), else the
 /// #pts/N its task was queued with (any case, the digits ending at a non-word character), or none.
@@ -168,86 +170,50 @@ Before you stop, the worktree holds one of two things: your edits, or a file nam
 /// (ar-10652); ties, and a harness whose every pair is past the bar, go by `n` (the slug's cksum). A
 /// unit is an item's task (a run with no item is its own), as model-lane's unit_stats counts: rated
 /// when it has an outcome, landed when an ok one.
-pub fn offer(
-    conf: &Value,
-    map: &Value,
-    verdict: &Value,
-    runs: &str,
-    n: i64,
-    cands: &Value,
-) -> Value {
-    let class = verdict.at("class").as_str().unwrap_or("");
-    let mut units: std::collections::HashMap<String, [std::collections::BTreeSet<String>; 2]> =
-        std::collections::HashMap::new();
+pub fn offer(conf: &Value, map: &Value, v: &Value, runs: &str, n: i64, cands: &Value) -> Value {
+    let class = v.at("class").as_str().filter(|c| !c.is_empty());
+    let mut units: HashMap<String, [BTreeSet<String>; 2]> = HashMap::new();
     for r in runs.lines().filter_map(crate::json::parse) {
         let s = |k: &str| r.at(k).as_str().unwrap_or("").to_string();
-        let (h, m, o) = (s("harness"), s("ran"), s("outcome"));
-        if s("lane") != "trainee"
-            || class.is_empty()
-            || s("class") != class
-            || h.is_empty()
-            || m.is_empty()
-            || o.is_empty()
-        {
+        let (pair, o) = (format!("{}:{}", s("harness"), s("ran")), s("outcome"));
+        if s("lane") != "trainee" || class != Some(s("class").as_str()) || o.is_empty() {
             continue;
         }
-        let u = if r.at("item").truthy() {
-            format!("{}\x1f{}", r.at("item").text(), r.at("task").text())
-        } else {
-            format!("\x1e{}", r.at("id").text())
+        let u = match s("item").as_str() {
+            "" => format!("\u{1e}{}", r.at("id").text()),
+            i => format!("{i}\u{1f}{}", s("task")),
         };
-        let e = units.entry(format!("{h}:{m}")).or_default();
-        if o == "ok" {
-            e[1].insert(u.clone());
-        }
+        let e = units.entry(pair).or_default();
+        e[usize::from(o == "ok")].insert(u.clone());
         e[0].insert(u);
     }
     let key = |c: &Value| format!("{}:{}", c.at("harness").text(), c.at("model").text());
-    let count = |c: &Value| {
-        units
-            .get(&key(c))
-            .map_or([0, 0], |e| [e[0].len(), e[1].len()])
+    let got = |c: &Value, i: usize| units.get(&key(c)).map_or(0, |e| e[i].len());
+    let bar = |f: &str| conf.at("sample").at(f).as_f64();
+    let below = |c: &Value, i: usize, f: &str| bar(f).is_some_and(|b| (got(c, i) as f64) < b);
+    let short = |c: &Value| below(c, 0, "min_rated") || below(c, 1, "min_landed");
+    let (hs, held) = (
+        map.at("harnesses"),
+        [v.at("direct").items(), v.at("held").items()].concat(),
+    );
+    let trains = |c: &&Value| {
+        let sb = hs.at(&c.at("harness").text()).at("sandbox").as_str();
+        sb.is_some_and(|s| !s.is_empty()) && !held.iter().any(|p| p.as_str() == Some(&key(c)))
     };
-    let below = |f: &str, x: usize| {
-        conf.at("sample")
-            .at(f)
-            .as_f64()
-            .is_some_and(|b| (x as f64) < b)
-    };
-    let out: Vec<&Value> = verdict
-        .at("direct")
-        .items()
-        .iter()
-        .chain(verdict.at("held").items())
-        .collect();
-    let pool: Vec<&Value> = (conf.at("candidates").items().iter())
-        .filter(|c| {
-            let sb = map
-                .at("harnesses")
-                .at(&c.at("harness").text())
-                .at("sandbox");
-            sb.truthy()
-                && sb.as_str() != Some("")
-                && !out.iter().any(|p| p.as_str() == Some(&key(c)))
-        })
-        .collect();
-    let mut offered: Vec<Value> = Vec::new();
-    for g in crate::json::group_by(pool, |c| c.at("harness").clone()) {
-        let short: Vec<&Value> = g
-            .iter()
-            .copied()
-            .filter(|c| below("min_rated", count(c)[0]) || below("min_landed", count(c)[1]))
-            .collect();
-        let pick: Vec<&Value> = match short.iter().map(|c| count(c)[0]).max() {
-            Some(most) => short.into_iter().filter(|c| count(c)[0] == most).collect(),
-            None => g,
-        };
+    let all = conf.at("candidates").items();
+    let mut out: Vec<Value> = Vec::new();
+    for g in crate::json::group_by(all.iter().filter(trains).collect(), |c| {
+        c.at("harness").clone()
+    }) {
+        let most = g.iter().filter(|c| short(c)).map(|c| got(c, 0)).max();
+        let fits = |c: &&Value| most.is_none_or(|m| short(c) && got(c, 0) == m);
+        let pick: Vec<&Value> = g.into_iter().filter(fits).collect();
         let mut c = pick[n.rem_euclid(pick.len() as i64) as usize].clone();
         c.put("fit", Value::Num(-1.0));
-        offered.push(c);
+        out.push(c);
     }
-    offered.extend(cands.items().iter().cloned());
-    Value::Arr(offered)
+    out.extend(cands.items().iter().cloned());
+    Value::Arr(out)
 }
 
 pub(crate) const OPS: &Ops = &[
@@ -269,21 +235,18 @@ pub(crate) const OPS: &Ops = &[
 ];
 
 fn trainee_offer(c: &Call) -> Result<i32, String> {
-    // A harness map or run log that cannot be read offers no sandbox and counts no sample.
-    let read = |f: &str| std::fs::read_to_string(c.flag(f).unwrap_or("")).unwrap_or_default();
-    let map = crate::json::parse(read("--harnesses").trim()).unwrap_or(Value::Null);
-    let cands = crate::json::parse(c.stdin_text()?.trim())
-        .ok_or("trainee-offer: the candidates are not JSON")?;
-    let v = offer(
-        &json_of(c, "--conf")?,
-        &map,
-        &json_of(c, "--verdict")?,
-        &read("--runs"),
+    // A run log that cannot be read counts no sample, as a harness map that cannot be read trains none.
+    let runs = std::fs::read_to_string(need(c, "--runs")?).unwrap_or_default();
+    let (conf, v) = (json_of(c, "--conf")?, json_of(c, "--verdict")?);
+    let out = offer(
+        &conf,
+        &harness_map(c)?,
+        &v,
+        &runs,
         int(c, "--n")?,
-        &cands,
+        &item(c)?,
     );
-    emit(v.to_json());
-    Ok(0)
+    Ok(text_out(&out.to_json()))
 }
 
 fn trainee_kind_ok(c: &Call) -> Result<i32, String> {
@@ -393,68 +356,54 @@ not json
         assert!(harnesses(&v("{}"), runs).is_empty());
     }
 
-    #[test]
-    fn offer_takes_the_pair_nearest_the_sample_bar_in_the_class() {
+    /// The models `offer` puts first and their fits, for a row of `class` and a log of harness g's
+    /// runs: pair a's outcomes, then pair b's, one item each; h has no sandbox, `direct` a pair it runs.
+    fn offered(class: &str, direct: &str, a: &[&str], b: &[&str], n: i64) -> String {
         let conf = v(
             r#"{"candidates":[{"harness":"g","model":"a"},{"harness":"g","model":"b"},{"harness":"h","model":"x"}],"sample":{"min_rated":3,"min_landed":2}}"#,
         );
         let map = v(r#"{"harnesses":{"g":{"sandbox":"lane"},"h":{"sandbox":""}}}"#);
-        let run = |m: &str, i: usize, o: &str| {
+        let run = |m: &str, i: usize, o: &&str| {
             format!(
                 r#"{{"lane":"trainee","class":"fix/s","harness":"g","ran":"{m}","item":"i{i}","task":"t","outcome":"{o}"}}"#
             )
         };
-        let log = |a: &[&str], b: &[&str]| {
-            let mut l: Vec<String> = a.iter().enumerate().map(|(i, o)| run("a", i, o)).collect();
-            l.extend(b.iter().enumerate().map(|(i, o)| run("b", i, o)));
-            l.join("\n")
-        };
-        let pick = |cls: &str, runs: &str, n: i64| {
-            let vd = v(&format!(r#"{{"class":"{cls}","direct":[],"held":[]}}"#));
-            let o = offer(
-                &conf,
-                &map,
-                &vd,
-                runs,
-                n,
-                &v(r#"[{"harness":"claude","model":"s","fit":0}]"#),
-            );
-            o.items()
-                .iter()
-                .map(|c| format!("{}:{}", c.at("model").text(), c.at("fit").text()))
-                .collect::<Vec<_>>()
-                .join(" ")
-        };
+        let mut log: Vec<String> = a.iter().enumerate().map(|(i, o)| run("a", i, o)).collect();
+        log.extend(b.iter().enumerate().map(|(i, o)| run("b", i, o)));
+        let vd = v(&format!(
+            r#"{{"class":"{class}","direct":[{direct}],"held":[]}}"#
+        ));
+        let cands = v(r#"[{"harness":"claude","model":"s","fit":0}]"#);
+        let o = offer(&conf, &map, &vd, &log.join("\n"), n, &cands);
+        let pairs = o
+            .items()
+            .iter()
+            .map(|c| format!("{}:{}", c.at("model").text(), c.at("fit").text()));
+        pairs.collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn offer_takes_the_pair_nearest_the_sample_bar_in_the_class() {
         // a, two rated and one landed, is nearer the bar than b at one: it takes the class's row whatever the slug
-        let near = log(&["ok", "bad"], &["bad"]);
-        assert_eq!(
-            (pick("fix/s", &near, 0), pick("fix/s", &near, 1)),
-            ("a:-1 s:0".into(), "a:-1 s:0".into())
-        );
+        let (near, one) = (["ok", "bad"], ["bad"]);
+        assert_eq!(offered("fix/s", "", &near, &one, 0), "a:-1 s:0");
+        assert_eq!(offered("fix/s", "", &near, &one, 1), "a:-1 s:0");
         // a past both counts rotates out of the lead: b, still short, takes it; another class goes by the slug
-        let past = log(&["ok", "ok", "bad"], &["bad"]);
         assert_eq!(
-            (pick("fix/s", &past, 0), pick("feat/s", &near, 1)),
-            ("b:-1 s:0".into(), "b:-1 s:0".into())
+            offered("fix/s", "", &["ok", "ok", "bad"], &one, 0),
+            "b:-1 s:0"
         );
+        assert_eq!(offered("feat/s", "", &near, &one, 1), "b:-1 s:0");
         // NEGATIVE CONTROL: rated past the bar but landed short stays in the lead; both past goes by the slug
         assert_eq!(
-            pick("fix/s", &log(&["ok", "bad", "bad"], &["bad"]), 1),
+            offered("fix/s", "", &["ok", "bad", "bad"], &one, 1),
             "a:-1 s:0"
         );
-        let both = log(&["ok", "ok", "bad"], &["ok", "ok", "ok"]);
-        assert_eq!(
-            (pick("fix/s", &both, 0), pick("fix/s", &both, 1)),
-            ("a:-1 s:0".into(), "b:-1 s:0".into())
-        );
+        let both = ["ok", "ok", "bad"];
+        assert_eq!(offered("fix/s", "", &both, &both, 0), "a:-1 s:0");
+        assert_eq!(offered("fix/s", "", &both, &both, 1), "b:-1 s:0");
         // a pair the verdict runs direct is no trainee: the harness's other pair is offered
-        let vd = v(r#"{"class":"fix/s","direct":["g:a"],"held":[]}"#);
-        assert_eq!(
-            offer(&conf, &map, &vd, &near, 0, &v("[]")).items()[0]
-                .at("model")
-                .text(),
-            "b"
-        );
+        assert_eq!(offered("fix/s", r#""g:a""#, &near, &one, 0), "b:-1 s:0");
     }
 
     #[test]
