@@ -56,24 +56,13 @@ set_row() {
       + ["done", ($r[1:] | join(":")), "--proof"] | .[]' <<<"$it")
 }
 
-# body_norm: stdin's text without CRs, "Item:" lines (item-line adds or rewrites one) or trailing blanks.
-body_norm() { tr -d '\r' | sed -e '/^Item: /d' -e 's/[[:space:]]*$//'; }
-
-drop_body_scratch() {
-  local want f
-  want=$(printf '%s\n' "$1" | body_norm)
-  [ "${#want}" -ge "$SCRATCH_BODY_MIN" ] || return 0
-  while IFS= read -r -d '' f; do
-    if [ "$(body_norm <"$f")" = "$want" ] && rm -f -- "$f"; then echo "scratch: deleted $f, a copy of the merged body"; fi
-  done < <(find "$HOME/.cache" -maxdepth 1 -type f \( -name '*.md' -o -name '*.txt' \) -size -64k -print0 2>/dev/null)
-}
-
-# score_body: the merged body's score against comms-standard (channel pr-body), after drop_body_scratch.
+# score_body: the merged body's score against comms-standard (channel pr-body), after the store's body-scratch
+# deletes each ~/.cache copy of it (src/land/body.rs drop_scratch); on a re-run of a merged PR too.
 # A score, never a gate: the PR is already merged, and the line tells its author what to fix in the next one.
 score_body() {
   local body out rc=0
   body=$(pr_view body .body 2>&1) || { echo "body: not scored ($api pr view: $(lastline "$body"))"; return 0; }
-  drop_body_scratch "$body"
+  land_store body-scratch <<<"$body"
   command -v comms-lint >/dev/null 2>&1 || { echo "body: not scored (no comms-lint on PATH)"; return 0; }
   out=$(printf '%s\n' "$body" | comms-lint --channel pr-body - 2>&1) || rc=$?
   case "$rc" in
@@ -250,21 +239,14 @@ other_session() {
 stamp_item() {
   local new out named
   [ -n "$body" ] || body=$(pr_view body .body 2>&1) || fail item-line "$api pr view: $(lastline "$body")"
-  if grep -qxF "Item: $item" <<<"${body//$'\r'/}"; then
-    echo "item-line: present"
-    return 0
-  fi
+  # no answer: the body has the line already
+  new=$(land_store body-stamp -- "$item" <<<"$body") || { echo "item-line: present"; return 0; }
   if [ "$state" = MERGED ]; then
     named=$(tr -d '\r' <<<"$body" | sed -n '/^Item: */{s/^Item: *\([^[:space:]]*\).*/\1/p;q;}')
     if [ -n "$named" ] && aq_retry show "$named" >/dev/null 2>&1; then
       echo "item-line: merged body names another item ($named), left as is"
       return 0
     fi
-  fi
-  if grep -q '^Item: ' <<<"$body"; then
-    new=$(I="Item: $item" awk '/^Item: / { $0 = ENVIRON["I"] } { print }' <<<"$body")
-  else
-    new=$(printf '%s\n\nItem: %s' "$body" "$item")
   fi
   out=$(printf '%s\n' "$new" | pr_edit_body 2>&1) || fail item-line "$api pr edit: $(lastline "$out")"
   body=$new
@@ -433,7 +415,7 @@ DEPLOY_SSH_QUOTE="^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*ssh([[:spa
 # A step that leads with an at: tag (`After deploy: at:2026-12-10T09:00 <step>`) is held until then: the
 # tag goes on the item, not in its step. Why: #4923's `agent-usage burn --since 2026-12-09` step was
 # added ungated on 12-07, so a session started at once and found no data to read (ar-8144).
-# A step that is a command (deploy_step_is_cmd) goes in as a job item, `--run "deploy-step <slug>"`: the
+# A step that is a command (the store's step-is-cmd, src/land/body.rs is_cmd) goes in as a job item, `--run "deploy-step <slug>"`: the
 # deploy-step runner runs it on the tools host with no Claude session, and reap_jobs files one session with
 # its output only when it fails (QUEUE.md "Job items"). A step in prose stays one session: run as shell it
 # would do something nobody wrote. Any repo's: the runner waits for the repo's checkout to hold the merge, and a
@@ -442,48 +424,22 @@ DEPLOY_SSH_QUOTE="^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*ssh([[:spa
 # Why: each step was a full session, about half of them one command (ar-10195); home-config's and platform's
 # command steps stayed sessions after that, 4 of 11 cluster checks holding a slot at once (ar-10657).
 deploy_steps() {
-  local text step slug project tags at run warn steps=() repo=${pr_ref%#*}
+  local text line step slug project tags at run warn steps=() repo=${pr_ref%#*}
   text=$(pr_view body .body 2>&1) || { echo "deploy: no After deploy: step read ($api pr view: $(lastline "$text")); re-run agent-land $pr to add them" >&2; return 0; }
-  mapfile -t steps < <(tr -d '\r' <<<"$text" | awk '
-    /^[[:space:]]*(```|~~~)/ { fence = !fence; next }
-    fence || !sub(/^After deploy:[[:space:]]*/, "") { next }
-    { sub(/[[:space:]]+$/, "") }
-    $0 != "" && $0 !~ /^</ && tolower($0) !~ /^(none|n\/a|nothing|-)\.?$/')
+  # each step as "<at: hold>\x1f<step>" (src/land/body.rs steps): a hold agent-queue's check_tags would refuse stays in the step, so the step is never lost
+  mapfile -t steps < <(land_store body-steps <<<"$text")
   project=$(jq -r '.project // empty' <<<"$it")
-  for step in "${steps[@]}"; do
+  for line in "${steps[@]}"; do
     # needs:cluster, as after_merge_add: a live step reaches this machine's services or applies with rbw, SOPS
     # and the fleet ssh, which no worker has; hc-1300 ran an ansible apply on razer-laptop and failed (ar-7354).
     tags=needs:cluster run='' warn=''
-    # the at: shape agent-queue's check_tags takes (src/queue/gate.rs check_tags): one it would refuse stays in the step, ungated, so the step is never lost
-    if [[ "$step" =~ ^(at:([0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T)?([01][0-9]|2[0-3]):[0-5][0-9])[[:space:]]+(.+)$ ]]; then
-      at=${BASH_REMATCH[1]} step=${BASH_REMATCH[6]} tags+=" $at"
-    fi
+    IFS=$'\x1f' read -r at step <<<"$line"
+    [ -z "$at" ] || tags+=" $at"
     slug=$(deploy_item_slug "$pr" "$step" "$repo")
-    ! deploy_step_is_cmd "$step" || run="deploy-step $slug"
+    ! land_store step-is-cmd <<<"$step" >/dev/null || run="deploy-step $slug"
     [[ ! "$step" =~ $DEPLOY_SSH_QUOTE ]] || { warn="It passes a quoted arg after ssh <host>: ssh joins its args into one string the remote shell parses again, so the quotes are lost and a ? * [ or {} in it globs (no matches found on a healthy host, home-config#2514). Safe form: the whole remote command as one quoted word, ssh <host> \"<cmd with inner 'quotes'>\"."; echo "deploy: warning: $step: $warn" >&2; }
     merge_step_add deploy "$slug" "$tags" "$step" '' \
       "$pr_ref (merge ${merged:0:12}) left this step for once its change is live: $step"$'\n'"${run:+"deploy-step runs it as soon as the checkout of the repo on the tools host holds the merge, before any rollout: a step that needs one waits on it in its own command. "}Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed.${warn:+$'\n'$warn}" "$run"
-  done
-}
-
-# deploy_step_is_cmd <step> -- the step is one shell command line, not prose: it parses as bash, its first word
-# after any NAME=VALUE is a builtin or a program on PATH, and no bare word outside quotes and comments is an
-# English one or ends a clause (a trailing , : or . on a word with no /). A miss stays a session, which runs
-# anything; a false hit would run a sentence as shell. Of 398 past steps 211 read as commands, every one a command.
-deploy_step_is_cmd() {
-  local s=$1 bare w i=0
-  local -a words
-  case "$s" in *'`'* | *$'\n'*) return 1 ;; esac
-  bash -n <<<"$s" 2>/dev/null || return 1
-  bare=$(sed -E "s/'[^']*'//g; s/\"([^\"\\\\]|\\\\.)*\"//g; s/(^|[[:space:]])#.*$//" <<<"$s")
-  read -ra words <<<"$bare"
-  while [[ "${words[i]:-}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; do i=$((i + 1)); done
-  case "$(type -t "${words[i]:-}")" in file | builtin) ;; *) return 1 ;; esac
-  for w in "${words[@]}"; do
-    case "$w" in
-      the | a | an | and | then | shows | show | confirm | confirms | lists | returns | during | against | once | should | is | are | its | every | when | after | before | until | reads | prints | check | verify | it | no) return 1 ;;
-      *, | *: | *.) case "$w" in */* | .. | .) ;; *) return 1 ;; esac ;;
-    esac
   done
 }
 
@@ -570,7 +526,7 @@ after_merge_steps() {
 # An item with a command is a deploy-step job item, as a command After deploy: step is (deploy_steps): the runner
 # fast-forwards the checkout on the tools host to the base's tip, runs the command with --check --diff and, only
 # when that exits 0, without, and a failed run files one session with its output. With no command and no roles, a step
-# that is itself one command line (deploy_step_is_cmd) is a job too, which runs the step once as written, so it carries
+# that is itself one command line (the store's step-is-cmd) is a job too, which runs the step once as written, so it carries
 # its own check (home-config's mon-hel1 apply: its --check --diff run && the apply). Any other (a role
 # role-targets gave none, roles "all", a step in prose) stays a session, which works out what to apply. Why: the
 # check-first judgment ar-10195 left to a session is the check run's exit code (ar-10524); home-config's helm and
@@ -581,7 +537,7 @@ after_merge_add() {
   [ -z "$5" ] || task+=$'\n'"Command: $5"$'\n'"($ROLE_TARGETS_FILE at ${merged:0:12} printed it; run it with --check --diff first, and again at the base's tip if site.yml or the inventory moved since)"
   # the job evals it on the tools host, so only one command line for one role word runs unread, as for After deploy:
   # a step with roles is the repo's {role} template, which role-targets scopes: with no command it stays a session
-  if [ -n "$5" ]; then [[ "$4" =~ ^[A-Za-z0-9_.-]+$ ]] && deploy_step_is_cmd "$5"; else [ -z "$4" ] && deploy_step_is_cmd "$step"; fi && run="deploy-step $slug"
+  if [ -n "$5" ]; then [[ "$4" =~ ^[A-Za-z0-9_.-]+$ ]] && land_store step-is-cmd <<<"$5" >/dev/null; else [ -z "$4" ] && land_store step-is-cmd <<<"$step" >/dev/null; fi && run="deploy-step $slug"
   merge_step_add after-merge "$slug" needs:cluster "$step" '' \
     "$task"$'\n'"Run it at the base's tip when you start, so it carries every merge since, and prove what it changed."$'\n'"If it carries a cause: tag (a red handed to it), close it ok only after \`agent-queue set $1 proves_at=<UTC the red's probe next reads the hosts>\`, or triage queues a retry first (ar-8336)." "$run"
 }

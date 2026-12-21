@@ -608,19 +608,8 @@ def canary_batch: first(.run // "" | capture("-(?<w>[0-9]{4}w[0-9]{2})(-|$)").w)
 def canary_graded: (map(select(.control == true and .pass != null)) | group_by([canary_batch, .id])
     | map(max_by(.epoch) | select(.pass == false) | canary_batch) | unique) as $bad
   | map(if .rc == 127 or .rc == 98 or (canary_batch | IN($bad[])) then . + {pass: null, instrument: true} else . end);
-# wilson($k; $n): the Wilson 95% interval of $k passes in $n trials, {lo, hi} to 2 places; null over none, or
-# when $k is past $n (no proportion, so no interval).
-def wilson($k; $n): if ($n // 0) == 0 or $k == null or $k > $n then null else 3.8416 as $z2 | ($k / $n) as $p | (1 + $z2 / $n) as $d
-  | (($p + $z2 / (2 * $n)) / $d) as $c | (1.96 * (($p * (1 - $p) / $n + $z2 / (4 * $n * $n)) | sqrt) / $d) as $h
-  | {lo: ([$c - $h, 0] | max | . * 100 | round / 100), hi: ([$c + $h, 1] | min | . * 100 | round / 100)} end;
-# ci_cell: a rate, its interval and its n for a table cell, as "0.4 (0.12-0.77, n 5)"; - with no rate.
-def ci_cell($r; $ci; $n): if $r == null then "-" else "\($r)" + (if $ci then " (\($ci.lo)-\($ci.hi), n \($n))" else "" end) end;
-# vs_ci($a; $b): where interval $a sits against $b: above, below, or overlap (no rank between them); null without both.
-def vs_ci($a; $b): if $a == null or $b == null then null elif $a.lo > $b.hi then "above" elif $a.hi < $b.lo then "below" else "overlap" end;
-def hold_key: "fix(hold): \(.name) went red";   # the hold rows of fleet-triage (lib/triage.sh); the native reds (src/bench/native/reds) build the same key
-def ratio($a; $b): if $b == 0 then null else ($a / $b * 1000 | round) / 1000 end;   # 3 places, null over none
 # landed, rated: the stamped outcome of a done item (agent-queue, fleet src/queue/outcome.rs); rated is what a landed rate is over
-# landed, rated, sids, prkeys, itemkey and ep have a copy in src/bench/items.rs, which skills and landed read until models is ported.
+# landed, rated, sids and ep have a copy in src/bench/items.rs, which skills and landed read until models is ported.
 def landed: .outcome == "landed";
 # sids: the session ids of an item; the models, skills, sources and matrix tables share it
 def sids: (.sessions // "") | split(" ") | map(select(. != ""));
@@ -632,17 +621,7 @@ def move($b; $a; $dir; $flat): if $b == null or $a == null or $dir == 0 then "-"
   else (if $b == 0 then (if $a == 0 then 0 else ($a | if . > 0 then 1 else -1 end) end)
         else ($a - $b) / ($b | fabs) end) as $rel
   | if ($rel | fabs) <= $flat then "flat" elif $rel * $dir > 0 then "improved" else "regressed" end end;
-def total(f): map(f // 0) | add // 0;
 def key: "\(.repo)#\(.number)";
-# the lowercase owner/repo#N an item names (prkeys); the repo of a Forgejo row also carries its host
-def itemkey: "\(.repo // "" | split("/") | .[-2:] | join("/") | ascii_downcase)#\(.number)";
-# every PR an item names (pr and prs, owner/repo#N or a pull URL), lowercase owner/repo#N. A bare
-# number names no repo, so it credits nothing: PR numbers repeat across repos.
-def prkeys: [.pr, .prs] | map(strings) | join(" ") | ascii_downcase
-  | [scan("([a-z0-9_.-]+/[a-z0-9_.-]+)(?:#|/pulls?/)([0-9]+)") | "\(.[0])#\(.[1])"];
-# canon($mv): a lowercase owner/repo#N key (itemkey, prkeys) under the slug its repo moved to, $mv
-# being the ci_moved map, so a PR recorded under two slugs of a moved repo is one key (ar-9451)
-def canon($mv): index("#") as $i | (.[:$i] | ($mv[.] // .) | ascii_downcase) + .[$i:];
 # finished_since($t): a queue item finished at or after $t (the local day start agent-queue list --since reads from); one with no finished stamp is in every window
 def finished_since($t): .finished == null or (.finished | epoch) >= $t;
 # the "<project>:<id>" board row a queue item works: its row, else the board: it came from
@@ -658,10 +637,7 @@ def oldest_request($t): [.[] | select(.owner == "agent" and .requested and .stat
   | sort_by([.since, .project, .id]) | first // empty
   | {project, id, since, h: (($t - (.since + "T00:00:00Z" | fromdate)) / 3600 | floor)};
 def claimed: (.session_id // "") != "";
-def ran_gate: (.gate_runs // 0) > 0;
-def first_try: .gate_red == 0;
 def kind: sub("\\(.*"; "");
-def pct($q): sort | if length == 0 then null else .[((length - 1) * $q) | floor] end;   # pipeline_gates
 # the ETA helpers (shown_eta, phase_s, basis_label, accuracy, pace_pick, phase_minutes) are
 # fleet/src/bench/sample.rs, the forecast schedule (schedule, fleet_finish, qplace) forecast.rs: store ops
 '

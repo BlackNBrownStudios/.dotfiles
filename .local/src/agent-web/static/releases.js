@@ -509,15 +509,17 @@ function relFlagsBlock() {
 // After a flip, the flags (every app's, or the open app's: one key) are read again.
 const flagsRefresh = () => queryStale("/api/settings/apps");
 
-// A flip: guarded flags ask first, then the commit is made and the page reads again (the row shows pending until Flux applies it).
+// A flip is the `flag-set` action row, whose confirm is the click on a plain flag and a prompt on
+// a guarded one; then the commit is made and the page reads again (the row shows pending until
+// Flux applies it).
 async function flagsFlip(key, to) {
   const [app, name] = key.split("/");
   const it = (flagsData()?.tables?.flags?.rows || []).find((f) => f.app === app && f.name === name);
   if (!it || mutating("flip")) return;
-  if (it.confirm && !confirm(`${name} guards auth or compliance. Commit ${name}=${to} to ${app}'s flags on master?`)) return;
+  const ask = it.confirm ? `${name} guards auth or compliance. Commit ${name}=${to} to ${app}'s flags on master?` : true;
   flst.msg[key] = "";
   relst.render();
-  try { await mutate({ route: "/api/settings/apps/set", pending: `flip:${key}`, params: { app, name, value: to, confirm: !!it.confirm }, throws: true }); }
+  try { await mutate({ action: "flag-set", ask, pending: `flip:${key}`, params: { target: key, value: to }, throws: true }); }
   catch (e) { flst.msg[key] = e.message; }
   if (relPage()) refreshAppFlags(); else flagsRefresh();
 }

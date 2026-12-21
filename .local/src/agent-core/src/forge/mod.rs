@@ -13,6 +13,24 @@ pub mod remote;
 /// Forgejo's MAX_RESPONSE_ITEMS caps every list page at 50, whatever `limit` asks for.
 pub const PAGE: usize = 50; // mechanism: the server's page cap, not a choice
 
+/// `owner/repo#N`, the form every PR record, tag and flag carries: owner and repo each a forge name
+/// (ASCII letters, digits, `_`, `.`, `-`), N digits. The one test of it; five drifted copies in the
+/// fleet crate (each let a different set of stray characters through) call this one.
+pub fn pr_ref(v: &str) -> bool {
+    let name = |s: &str| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+    };
+    let Some((repo, n)) = v.split_once('#') else {
+        return false;
+    };
+    let Some((owner, name_part)) = repo.split_once('/') else {
+        return false;
+    };
+    name(owner) && name(name_part) && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+}
+
 /// The host of a `HOST/OWNER/REPO` name: up to its first `/` (the whole name when it has none).
 pub fn repo_host(repo: &str) -> &str {
     repo.split('/').next().unwrap_or(repo)
@@ -27,6 +45,31 @@ pub fn repo_path(repo: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pr_ref_is_owner_slash_repo_hash_digits() {
+        assert!(pr_ref("kb/dotfiles#12") && pr_ref("kblack0610/.dotfiles-private#358"));
+        assert!(pr_ref("Some_Org/re.po-x#1"));
+        // NEGATIVE CONTROLS: a missing part, a stray separator, whitespace, a non-digit number
+        for bad in [
+            "dotfiles#12",
+            "kb/dotfiles#",
+            "kb/dotfiles",
+            "/r#1",
+            "o/#1",
+            "o/r/x#1",
+            "o#x/r#1",
+            "o/r#1#2",
+            "kb/dot files#1",
+            "o r/x#1",
+            "o/r#1a",
+            "o/r# 1",
+            "o/r#1\n",
+            "h/o/r#1",
+        ] {
+            assert!(!pr_ref(bad), "{bad:?}");
+        }
+    }
 
     #[test]
     fn a_repo_name_splits_at_its_first_slash() {

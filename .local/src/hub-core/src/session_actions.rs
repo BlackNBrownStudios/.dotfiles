@@ -610,35 +610,7 @@ fn exec_capped(
     }
 }
 
-/// A queue read run in this process, answered within `limit` as `exec_capped` answers a spawned
-/// one: past it the read is left running on its own thread and the caller gets `Fail::TimedOut`.
-/// With no limit it runs on the caller's thread.
-fn read_in_process(argv: &[String], limit: Option<Duration>) -> Result<String, Failure> {
-    let failed = |e: String| Failure::new(Fail::Failed, e);
-    let Some(limit) = limit else {
-        return crate::queue::in_process(argv)
-            .unwrap_or_else(|| Err("agent-queue: not a read".into()))
-            .map_err(failed);
-    };
-    let (tx, rx) = std::sync::mpsc::channel();
-    let owned = argv.to_vec();
-    std::thread::spawn(move || {
-        let _ = tx.send(crate::queue::in_process(&owned));
-    });
-    match rx.recv_timeout(limit) {
-        Ok(read) => read
-            .unwrap_or_else(|| Err("agent-queue: not a read".into()))
-            .map_err(failed),
-        Err(_) => Err(Failure::new(
-            Fail::TimedOut,
-            format!(
-                "{}: no answer in {} s; it was left running, so read again for its result",
-                argv[0],
-                limit.as_secs()
-            ),
-        )),
-    }
-}
+mod native;
 
 impl Runner for System {
     fn memo(&self) -> Option<&crate::queue::Memo> {
@@ -662,8 +634,8 @@ impl Runner for System {
     }
 
     fn attempt(&self, argv: &[String], ok: &[i32]) -> Result<String, Failure> {
-        if crate::queue::runs_in_process(argv) {
-            return read_in_process(argv, ANSWER_WITHIN.get().copied());
+        if let Some(command) = native::command(argv) {
+            return command.run(argv, ANSWER_WITHIN.get().copied());
         }
         let out = self.exec(argv, None)?;
         if out.status.success() || out.status.code().is_some_and(|c| ok.contains(&c)) {

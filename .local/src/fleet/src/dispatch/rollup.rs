@@ -1,7 +1,6 @@
 //! The rollup of `fleet-dispatch rollup`: the causes of runs that did not land, one TSV line each
-//! (`kind cid cause title n pairs hs why`), and the open board row a cause already has. The twins
-//! of ladder.sh's `rollup_causes`, `rollup_ends`, `rollup_events`, `rollup_cause` and `rollup_open`,
-//! with the cause id (`cid`) a column of the line, so the caller spawns nothing per row.
+//! (`kind cid cause title n pairs hs why`), and the open board row a cause already has. The cause
+//! id (`cid`) is a column of the line, so the caller spawns nothing per row.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! rollup-trainee --since S --stamps JSON --lane-runs FILE | rollup-ends --since S --stamps JSON (done items as JSON lines on stdin) | rollup-events --since S --stamps JSON --lane-events FILE
