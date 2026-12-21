@@ -134,7 +134,7 @@ These files read a run type too. Their rows are checked for existence only, so a
 | `.local/bin/agentctl-session-outcomes` | `queue_join` | branch | opencode, codex and agy rows take the PR of their queue item | harnesses | ar-3981 |
 | `.local/src/fleet-bench/fleet-bench` | `(top)` | name | canary paths, the harness-projects lib and the canary config repos | item_match | open |
 | `.local/src/fleet/src/bench/canary_cmd/mod.rs` | `(top)` | owner | the canary run type: its tasks, lanes, scoring, matrix and retirement, all for replays of a merged PR (the queue is fleet-triage's canary-queue.sh) | item_match | open |
-| `.local/src/fleet-bench/lib/chain.sh` | `links_rules` | branch | a failed run with no end counts unless it is a canary (the shared mode reader) | item_match | done |
+| `.local/src/fleet/src/bench/native/chain_run.rs` | `link_rules` | branch | a failed run with no end counts unless it is a canary (the shared mode reader, through canary-indices --run-types) | item_match | done |
 | `.local/src/fleet/src/bench/canary_cmd/mod.rs` | `verb` | owner | the canary verbs: start, score, verdict, release and the lanes | judged_by | keep |
 | `.local/src/fleet-bench/lib/kpi.sh` | `cmd_effect` | name | passes the canary file to the effect jq | item_match | open |
 | `.local/src/fleet-bench/lib/scorecard.sh` | `cmd_scorecard` | name | prints the trainee section | judged_by | open |

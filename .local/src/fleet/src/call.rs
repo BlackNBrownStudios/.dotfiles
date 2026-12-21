@@ -100,6 +100,11 @@ pub fn front(
     }
 }
 
+/// Owned copies of `a`, for an argv built from literals.
+pub fn strs(a: &[&str]) -> Vec<String> {
+    a.iter().map(|s| s.to_string()).collect()
+}
+
 /// A flag's value parsed as a number, or a refusal naming the op and the flag.
 pub fn whole<T: std::str::FromStr>(c: &Call, flag: &str) -> Result<T, String> {
     need(c, flag)?

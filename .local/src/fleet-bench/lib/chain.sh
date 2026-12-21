@@ -7,42 +7,6 @@
 # a failure when the record cannot be read (its caller says so, so the op's own message is not shown).
 wants_stats() { bench_store wants-stats --ingest "$(ingest_path)" --now "$1" --days "$CHAIN_DAYS" --fix-since "$FIX_SINCE" 2>/dev/null; }
 
-# lead_time_json <now> -> {hours, p50, at_merge, in_release, unreleased, unknown}: request to live
-# for the items the human asked for (from: human) with merge proof, finished in the last
-# BENCH_LEAD_DAYS. Request is the item's queued time. Live is the item's finished time (agent-land
-# closes it at the merge) in a project release-state has no row for, since its merge is its
-# deploy; else the first tag of the project's line holding every merged commit (release-state
-# released), live at the first deploy the release graph records for that tag (hub releases
-# --json, each history row's reached), or at the tag's own time when none is. hours and p50 cover those live in the last
-# CHAIN_DAYS; unreleased counts the merged ones no tag holds yet, unknown the ones whose commit
-# the checkout lacks (one of an item's merges in another repo makes it unknown too), both over
-# the whole BENCH_LEAD_DAYS. A failure when the queue or the
-# release graph cannot be read. The reads are gathered here and computed by `fleet-bench store
-# lead-time-json` (src/bench/lead.rs); `lead-queries` names the projects release-state is asked about.
-lead_time_json() {
-  [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads lead_time_json "$@"; return; }
-  local t=$1 d n=0 q
-  d=$(mktemp -d "$BENCH_READ_CACHE/lead.XXXXXX") && mkdir "$d/released" || return 1
-  # a queue that does not read is a failure, not an empty queue (an empty one would read as no lead time to report)
-  bench_read $BENCH_DONE_ITEMS_CMD --keys "$DONE_KEYS_SIZES" --since "$(date -d "@$((t - BENCH_LEAD_DAYS * 86400))" +%F)" > "$d/items" 2>/dev/null || return 1
-  # hub exits 1 on any fault, a channel not probed included, so its exit says nothing here: a read
-  # with no rows and an error is a snapshot that did not read (the op says so).
-  bench_read $BENCH_RELEASES_CMD > "$d/graph" 2>/dev/null || :
-  bench_store lead-queries --items "$d/items" --graph "$d/graph" > "$d/queries" 2>/dev/null || return 1
-  while read -ra q; do
-    n=$((n + 1))
-    $BENCH_RELEASED_CMD "${q[@]}" > "$d/released/$(printf %04d "$n")" 2>/dev/null </dev/null || :
-  done < "$d/queries"
-  bench_store lead-time-json --now "$t" --days "$CHAIN_DAYS" --items "$d/items" --graph "$d/graph" --released-dir "$d/released" 2>/dev/null
-}
-
-# lead_untrusted <key=value lines> -> one "<kpi> <value> (min <bound>)" line per BENCH_LEAD_TRUST
-# KPI that is unread, has no min in kpi-thresholds, or sits under it; nothing when all hold, and
-# request_to_live_h reads its value only then (a lead time over a ledger that misses half the
-# merges is not one). A share over nothing (`-`, an empty window) holds: it misses no merge. When the
-# op itself fails the gate is unread, so one "lead-trust unread" line holds the lead time at ? too.
-lead_untrusted() { bench_store lead-untrusted --kv <(printf '%s\n' "$1") --bars <(kpi_lines) --trust "$BENCH_LEAD_TRUST" || echo "lead-trust unread"; }
-
 # oldest_requested <now> -> the oldest open #requested agent row as {project, id, since, h}, the row
 # behind requested_unstarted_h; nothing when there is none or the board does not read
 oldest_requested() { bench_read $BENCH_BOARD_CMD 2>/dev/null | bench_store oldest-requested --now "$1" 2>/dev/null; }
@@ -50,7 +14,7 @@ oldest_requested() { bench_read $BENCH_BOARD_CMD 2>/dev/null | bench_store oldes
 # chain_notes <now> <chain json>: the lines under the chain table that say which rows sit behind
 # its numbers, the lead time's raw value while its trust KPIs hold it at ? among them
 chain_notes() {
-  local t=$1 d held orphans behind projects rc args=()
+  local t=$1 d held orphans behind projects rc args=() reads=(${BENCH_READ_CACHE:+--read-cache "$BENCH_READ_CACHE"} ${BENCH_QUEUE_SINCE:+--share "$BENCH_QUEUE_SINCE"})
   d=$(mktemp -d "${BENCH_READ_CACHE:-${TMPDIR:-/tmp}}/notes.XXXXXX") || return 1
   items_owned 2>/dev/null | bench_store ownerless 2>/dev/null
   if orphans=$(orphan_started_rows "$t"); then
@@ -59,7 +23,7 @@ chain_notes() {
     [ -z "$orphans" ] || ! behind=$(stores_behind 2>/dev/null) || [ -z "$behind" ] || args+=(--behind "$behind")
   fi
   oldest_requested "$t" >"$d/oldest" 2>/dev/null; args+=(--oldest "$d/oldest")
-  board_links "$t" >"$d/links" 2>/dev/null; args+=(--links "$d/links")
+  bench_store board-links --now "$t" "${reads[@]}" >"$d/links" 2>/dev/null; args+=(--links "$d/links")
   plans_old_note >"$d/plans-old"; args+=(--plans-old "$d/plans-old")
   plans_loose >"$d/loose" 2>/dev/null; args+=(--loose "$d/loose")
   prio_defaults >"$d/prio" 2>/dev/null; args+=(--prio "$d/prio")
@@ -67,7 +31,7 @@ chain_notes() {
     release_kpis "$t" "$projects" >"$d/release" 2>/dev/null; args+=(--release "$d/release")
   fi
   held=$(bench_store chain-held --chain <(printf '%s\n' "$2") --bars <(kpi_lines) --trust "$BENCH_LEAD_TRUST") || held="lead-trust unread"
-  lead_time_json "$t" >"$d/lead" 2>/dev/null && args+=(--lead "$d/lead")
+  bench_store lead-read --now "$t" "${reads[@]}" >"$d/lead" 2>/dev/null && args+=(--lead "$d/lead")
   wants_stats "$t" >"$d/stats" 2>/dev/null && [ -s "$d/stats" ] && args+=(--stats "$d/stats")
   bench_store chain-notes --days "$CHAIN_DAYS" --lead-days "$BENCH_LEAD_DAYS" --ingest-path "$BENCH_INGEST" --held "$held" "${args[@]}"
   rc=$?
@@ -111,35 +75,26 @@ release_kpis() {
   done | jq -sc '{overdue: map(.overdue // empty), drift: map(.drift // empty)}'
 }
 
-# chain_counts <now> -> one key=value line per KPI_CHAIN entry, ? when its source cannot be read
-# Its sections read on their own, so they run at once and print in this order; one read cache
-# serves the queue and board reads they share, and every queue view is cut from one listing (chain_share).
+# chain_counts <now> [chain-fix-counts] -> one key=value line per KPI_CHAIN entry, ? when its source cannot be read
+# (`store chain-counts`, src/bench/native/chain_run.rs, each section on its own thread); with chain-fix-counts only the
+# lines that read FIX_SINCE: the links, wants_unstamped and reds_unfixed (chain_snapshot), a few reads and a filter, so a
+# watch with its own fix watermark counts only these. One read cache serves the queue and board reads the sections
+# share, and every queue view is cut from one listing (chain_share). The release, plan and route sections are still
+# bash's: each is a file the op reads while bash writes it. What bash works out (reap_grace, the checked run types) goes
+# in as flags; a run-types setting that does not check holds every link KPI at ?.
 chain_counts() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads chain_counts "$@"; return; }
   [ -n "${BENCH_QUEUE_SINCE:-}" ] || { chain_share "$1" chain_counts "$@"; return; }
-  local t=$1 PAR PAR_PIDS s
-  par_open || return 1
-  par_go links chain_links "$t"
-  par_go rel chain_release "$t"
-  # computed beside the links rather than after them: it is the slowest section, and it is
-  # dropped when lead_untrusted holds it at ?
-  par_go lead lead_time_json "$t"
-  par_go board chain_board "$t"
-  par_go local chain_local "$t"
-  par_go prio chain_prio
-  par_go plans chain_plans
-  par_go routes chain_routes
-  par_go queue chain_queue "$t"
-  par_go reds reds_counts "$t"
-  par_go spent reds_spent
-  par_go pipeline chain_pipeline "$t"
-  par_go epics chain_epics "$t"
-  par_go ready chain_ready "$t" --wait "$CHAIN_LOCK_WAIT_S" --count
-  par_wait
-  cat "$PAR/links" "$PAR/epics" "$PAR/rel"
-  if [ -n "$(lead_untrusted "$(cat "$PAR/links")")" ] || [ ! -s "$PAR/lead" ]; then echo "request_to_live_h=?"
-  else jq -r '"request_to_live_h=\(.p50 // "-")"' "$PAR/lead"; fi
-  for s in board prio local plans routes queue reds spent pipeline ready; do cat "$PAR/$s"; done
+  local t=$1 op=${2:-chain-counts} rt='' args
+  run_types_ok && rt=$DISPATCH_RUN_TYPES
+  args=(--now "$t" --read-cache "$BENCH_READ_CACHE" --share "$BENCH_QUEUE_SINCE" --dir "$DIR" --grace "$(reap_grace)"
+    --gap "$CHAIN_ORPHAN_GAP_S" --lock-wait "$CHAIN_LOCK_WAIT_S" --run-types "$rt" --gated-re "$BOARD_GATED_RE"
+    --map "$BENCH_PROJECT_MAP" --fix-since "$FIX_SINCE" --dispatch-state "${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}")
+  [ "$op" = chain-fix-counts ] && { bench_store chain-fix-counts "${args[@]}"; return; }
+  bench_store chain-counts "${args[@]}" --trust "$BENCH_LEAD_TRUST" --doctor "$BENCH_DOCTOR_LAST" --stock "$BENCH_STOCK_LAST" \
+    --stock-max-s "$((BENCH_STOCK_MAX_AGE_H * 3600))" --headroom "$BENCH_HEADROOM" --record-tail "$BENCH_RECORD_TAIL" \
+    --passes "$BENCH_PASSES" --room "$BENCH_ROOM_LOG" --intake-dir "$BENCH_INTAKE_DIR" \
+    --release <(chain_release "$t") --plans <(chain_plans) --routes <(triage_coverage --count)
 }
 
 # chain_ready <now> <flags> -> `store ready-unstarted` over the last dispatch pass's row-state, its room line and its
@@ -151,7 +106,7 @@ chain_ready() {
 }
 
 # reap_grace -> the seconds the reap leaves a landing's two writes alone (DISPATCH_REAP_GRACE): a row must stay orphaned
-# across counts that long before board_orphan_started counts it (chain_links), and an item must have finished that long
+# across counts that long before board_orphan_started counts it (store chain-links), and an item must have finished that long
 # ago before merged_open_rows counts its open row, since every landing moves its item to done before it closes the row
 # (agent-land, agent-queue close-row, fleet-dispatch close_row) and a count between the two read a landing still
 # running as a lost close (ar-6521). Unset or unreadable is 0, the strict count: an over-count, never a hidden one (ar-6517).
@@ -190,12 +145,6 @@ orphan_started_rows() {
 # projects_rollup -> the projects rollup (an array), nothing when it is not one
 projects_rollup() { bench_read $BENCH_PROJECTS_CMD 2>/dev/null | jq -ce 'arrays'; }
 
-# links_src <flag> <cmd...> -> adds <flag> <file> to chain_links' args (its d and args), the file holding the command's output, only when the command answered with something: a flag left out is a source the KPIs read as ?
-links_src() {
-  local f=$1; shift
-  "$@" > "$d/${f#--}" 2>/dev/null && [ -s "$d/${f#--}" ] && args+=("$f" "$d/${f#--}")
-}
-
 # links_read <cmd...> -> the command's output slurped into one JSON array, and its status
 links_read() { bench_read "$@" 2>/dev/null | jq -sc .; }
 
@@ -212,52 +161,8 @@ items_owned() {
   bench_store items-owned <<<"$items"
 }
 
-# items_owned_array -> items_owned slurped into one JSON array, for chain_links
-items_owned_array() { local out; out=$(items_owned) || return 1; jq -sc . <<<"$out"; }
-
-# links_ci -> the claimed merges (ci_claimed) in one array; the binary keeps those in the window
-links_ci() { ci_claimed | jq -sc .; }
-
 # links_feed -> the board feed (.rows, open_of, done), nothing when it has no rows
 links_feed() { bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce 'select(.rows | arrays)'; }
-
-# links_rules -> adds the shared Rust row, epic and mode answers to chain_links' args. A rule whose sources were read and that cannot answer fails the call.
-links_rules() {
-  if [ -s "$d/items" ] && [ -s "$d/feed" ]; then
-    orphan_started_json "$(<"$d/items")" "$(<"$d/feed")" > "$d/orphans" && args+=(--orphans "$d/orphans") || return 1
-  fi
-  if [ -s "$d/projects" ] && [ -s "$d/feed" ]; then
-    bench_store landed-epics --board "$d/feed" --map "$BENCH_PROJECT_MAP" < "$d/projects" | jq -c 'map(.id)' > "$d/epics" \
-      && args+=(--epics "$d/epics") || return 1
-  fi
-  if [ -s "$d/done" ]; then
-    bench_store canary-indices --run-types "$DISPATCH_RUN_TYPES" --now "$t" --days "$CHAIN_DAYS" < "$d/done" > "$d/canary" || return 1
-    args+=(--canary "$d/canary")
-  fi
-}
-
-# chain_links <now> -> the link KPIs read from the queue, the board, the projects and the CI rows: each source into a file of one read cache, and the binary counts them (bench_store chain-links, src/bench/chain.rs)
-chain_links() {
-  [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads chain_links "$@"; return; }
-  local t=$1 since d args=() links; run_types_ok || { printf '%s=?\n' ledger_coverage untracked_merged_prs board_orphan_started merged_open_rows ownerless_running epic_linked_share landed_unverified uncaused_close_share requested_unstarted_h cost_per_merged_item; return 0; }
-  since=$(date -d "@$((t - (CHAIN_DAYS + 1) * 86400))" +%F) || return 1
-  d=$(mktemp -d "$BENCH_READ_CACHE/links.XXXXXX") || return 1
-  links_src --items items_owned_array
-  links_src --done links_read $BENCH_DONE_ITEMS_CMD --since "$since"
-  links_src --feed links_feed
-  links_src --projects projects_rollup
-  bench_store row-last --ingest "$(ingest_path)" --actions reopened > "$d/reopens" && args+=(--reopens "$d/reopens")
-  [ -r "$CI" ] && links_src --ci links_ci
-  links_rules || return 1
-  links=$(bench_store chain-links --now "$t" --days "$CHAIN_DAYS" --fix "$FIX_SINCE" --grace "$(reap_grace)" "${args[@]}") || return 1
-  # board_orphan_started's rows (a JSON array) become the count of those seen orphaned on every count for reap_grace or longer,
-  # the orphan pass's own first-sighting rule (unstart_orphans; orphan_held keeps the sightings, ? when it cannot), so a row
-  # that stops being one drops out. The KPI joins the queue and the board, each written and synced on its own, so one read can
-  # catch a row between two writes (a close after its item's move to done, a start before its add, a gated owner missing from
-  # one read of a board a sync is rewriting); each such window got its own grace (ar-6517, 8 fixes) and the next one tripped
-  # the watch again, while an orphan the reap would act on stays one. While a store sync is behind, a count reads ? (stores_behind).
-  [ -n "$links" ] && orphan_held "$t" --wait "$CHAIN_LOCK_WAIT_S" --sync-probe "$BENCH_SYNC_CMD" ${BENCH_READ_CACHE:+--read-cache "$BENCH_READ_CACHE"} <<<"$links"
-}
 
 # chain_release <now> -> release_overdue and version_tag_drift
 chain_release() {
@@ -266,65 +171,13 @@ chain_release() {
   else printf '%s=?\n' release_overdue version_tag_drift; fi
 }
 
-# chain_board <now> -> the rows the board holds that no step will move (board_links)
-chain_board() {
-  local t=$1 bl
-  if bl=$(board_links "$t"); then
-    bench_store chain-board <<<"$bl"
-  else printf '%s=?\n' orphan_request_rows next_up_blocked stale_urgent_d urgent_per_board done_inline_old; fi
-}
-
-# chain_prio -> prio_default, ? when the board cannot be read
-chain_prio() { prio_defaults kv; }
-
 # doctor_fails -> the FAIL lines of the last notes doctor run that doctor_fail counts, less the stage gate's
 # (src/fleet/src/bench/chain_local.rs); exit 1 when it cannot be read.
 doctor_fails() { bench_store doctor-fails --file "$BENCH_DOCTOR_LAST"; }
 
-# chain_local <now> -> doctor_fail, estimated_token_share, copy_stock_over and fn_over_cap, read from local files, and dup_pairs, counted now.
-# A fleet-cost share older than four tries is an estimator that stopped; a stock scan older than BENCH_STOCK_MAX_AGE_H reads ?.
-chain_local() {
-  bench_store local-figures --now "$1" --doctor "$BENCH_DOCTOR_LAST" --cost "$BENCH_FLEET_COST_FILE" --cost-oldest "$(($1 - BENCH_FLEET_COST_EVERY_MIN * 240))" --stock "$BENCH_STOCK_LAST" --stock-max-s "$((BENCH_STOCK_MAX_AGE_H * 3600))" --dups-cmd "$BENCH_DUPS_CMD"
-}
-
-# chain_routes -> routes_unresolved
-chain_routes() { triage_coverage --count; }
-
-# chain_queue <now> -> wants_unstamped
-chain_queue() { wants_stats "$1" | bench_store chain-queue; }
-
-# chain_pipeline <now> -> chain_drift, chain_inbox_drift, each step's step_age_p90 and queue_net_24h (pipeline_json).
-# Each step's measure (pipeline_json), its age p90, 0 for an empty step: ? when its WIP could not be read, and
-# every key ? when the rollup failed (an unreadable stage registry), so no key goes missing and forces a recount.
-chain_pipeline() {
-  local pl
-  pl=$(pipeline_json "$1") || pl='{}'
-  bench_store chain-pipeline <<<"$pl"
-}
-
-# pipeline_record -> the step record ($BENCH_STEPS_CMD) as the fleet lease holder replays it. Only the holder takes
-# every worker's events in (fleet-dispatch worker_records), so another machine's own record lacks each move made
-# elsewhere since it last held the lease: on 2026-12-07 the workstation read a chain drift of 204 beside the
-# holder's 27 (ar-7910). A holder that does not answer leaves the record unread (drift null), never this machine's
-# partial one (holder_run).
-# shellcheck disable=SC2086 # the command and its flags are one setting, split as the local call splits it
-pipeline_record() { holder_run $BENCH_STEPS_CMD; }
-
 # holder_remote -> the lease holder's name when another machine holds it (rc 0); rc 1 on the holder itself or with none
 # known, where the record here is the holder's.
 holder_remote() { bench_store holder-remote; }
-
-# holder_run <cmd...> -> the command's output as the fleet lease holder answers it: run there over ssh off the holder,
-# here on it or with no holder known. The chain record (notes ingest.jsonl) is each machine's own and only the holder
-# imports every worker's lines (fleet-dispatch worker_records), so a reader of it off the holder reads the holder's,
-# never this machine's partial one; a holder that does not answer (from a worker that cannot reach it) fails the call.
-holder_run() {
-  local h
-  h=$(holder_remote) || { "$@"; return; }
-  # shellcheck source=/dev/null
-  declare -F fleet_host_run >/dev/null || . "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/fleet-hosts.sh" || return 1
-  fleet_host_run "$h" "$@"
-}
 
 # ingest_path -> a file path holding the chain record as the lease holder holds it, for a reader that takes a file
 # (the store ops' --ingest, a grep): BENCH_INGEST itself on the holder or with none known; off it, the holder's copy
@@ -350,7 +203,7 @@ ingest_path() { bench_store ingest-path --read-cache "${BENCH_READ_CACHE:?ingest
 # drift counts the queue items the record and the queue folders place apart: at another step, held
 # by the record but gone from the queue, or queued after the record began with no event of it. A fleet
 # worker's closes reach the lease holder's record through fleet-dispatch's worker_records, and every
-# machine reads that record (pipeline_record), so a gap that stays is an event no writer sent.
+# machine reads that record (pipeline-read, src/bench/native/chain_run.rs steps_record), so a gap that stays is an event no writer sent.
 # inbox_drift sets the lines the record holds in the inbox step (`notes log --steps` open) against the lines the outbox and every `## Inbox` hold here (the inbox WIP), apart
 # either way: more in the record is a line that left with no event, or one a worker's session wrote
 # to that worker's own outbox (its add event is imported, the line arrives only by its notes sync),
@@ -384,36 +237,13 @@ ingest_path() { bench_store ingest-path --read-cache "${BENCH_READ_CACHE:?ingest
 # queued (the queued step's wip), holder (the fleet lease holder now, which
 # runs promote; null when unread)}; null when the chain event log cannot be read. Why: the promote box on the Flow rail had only a move count (plan why-doesnt-promotehave-any-gentle-graham).
 #
-# The reads are gathered here and computed by `fleet-bench store pipeline-json` (src/bench/pipeline/, which also
-# holds the stage registry check, the 24h counts over the ingest record and the intake runner's passes). Each source
-# goes in as a file only when its command answered, so one that did not leaves its numbers null.
+# The reads are gathered by `store pipeline-read` (src/bench/native/chain_run.rs, the step record as the lease holder
+# replays it, ar-7910) and computed by `store pipeline-json` (src/bench/pipeline/, which also holds the stage registry
+# check, the 24h counts over the ingest record and the intake runner's passes). Each source goes in as a file only when
+# its command answered, so one that did not leaves its numbers null.
 pipeline_json() {
-  [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads pipeline_json "$@"; return; }
-  local t=$1 d prof='' holder ingest src args=()
-  d=$(mktemp -d "$BENCH_READ_CACHE/pipeline.XXXXXX") || return 1
-  # rc 1 is "stopped" and 0 "running"; any other rc (a stale build's skew refusal is 3) is no answer, so no --stopped
-  $BENCH_STOPPED_CMD > "$d/stopped" 2>/dev/null; src=$?; [ "$src" -le 1 ] && args+=(--stopped "$d/stopped") || echo "fleet-bench: $BENCH_STOPPED_CMD exited $src, no stopped read" >&2
-  pipeline_src --items bench_read $BENCH_ITEMS_CMD
-  pipeline_src --done bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$((t - 86400))" +%F)"
-  pipeline_src --feed bench_read $BENCH_BOARD_CMD
-  pipeline_src --record pipeline_record
-  pipeline_src --verdicts bench_read $BENCH_VERDICTS_CMD
-  [ -r "$BENCH_PASSES" ] && pipeline_src --passes tail -n "$BENCH_RECORD_TAIL" "$BENCH_PASSES"
-  ingest=$(ingest_path); [ -r "$ingest" ] && args+=(--ingest "$ingest")
-  # A headroom.json older than a pass's 45 minutes is no answer (hub_core::capacity::headroom).
-  [ -n "$(find "$BENCH_HEADROOM" -mmin -45 2>/dev/null)" ] && args+=(--headroom "$BENCH_HEADROOM")
-  holder=$("${FLEET_LEASE:-fleet-lease}" holder 2>/dev/null) || holder=''
-  kpi_limits > "$d/limits"
-  bench_profile && prof=$BENCH_PROFILE
-  bench_store pipeline-json --now "$t" --registry "$(stage_file)" --limits "$d/limits" --profile "$prof" \
-    --conf-dir "$LEDGER_CONF_DIR" --intake-dir "$BENCH_INTAKE_DIR" --intake-tail "$BENCH_INTAKE_TAIL" --holder "$holder" "${args[@]}"
-}
-
-# pipeline_src <flag> <cmd...> -> adds <flag> <file> to pipeline_json's args, the file holding the command's output,
-# only when the command answered (pipeline_json's d and args)
-pipeline_src() {
-  local f=$1; shift
-  "$@" > "$d/${f#--}" 2>/dev/null && args+=("$f" "$d/${f#--}")
+  bench_store pipeline-read --now "$1" ${BENCH_READ_CACHE:+--read-cache "$BENCH_READ_CACHE"} --headroom "$BENCH_HEADROOM" \
+    --record-tail "$BENCH_RECORD_TAIL" --passes "$BENCH_PASSES" --intake-dir "$BENCH_INTAKE_DIR"
 }
 
 # pipeline_check <age|mix|held|owner|ask-hold|chain-lag> -- one line and exit 1 when the queue's flow is off: the queued
@@ -470,20 +300,8 @@ chain_json() {
   kpi_json "$1" "$2" '{}' | bench_store chain-json --keys "${3:-$KPI_CHAIN}"
 }
 
-# chain_fix_counts <now> -> the chain_counts lines that read FIX_SINCE: the links (chain_links), wants_unstamped and
-# reds_unfixed. Their sources are a few reads and a filter, none of the minutes chain_counts spends on lead_time_json,
-# so a watch with its own fix watermark counts only these (chain_snapshot).
-chain_fix_counts() {
-  [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads chain_fix_counts "$@"; return; }
-  [ -n "${BENCH_QUEUE_SINCE:-}" ] || { chain_share "$1" chain_fix_counts "$@"; return; }
-  local t=$1 PAR PAR_PIDS
-  par_open || return 1
-  par_go links chain_links "$t"
-  par_go queue chain_queue "$t"
-  par_go reds reds_counts "$t"
-  par_wait
-  cat "$PAR/links" "$PAR/queue" "$PAR/reds"
-}
+# chain_fix_counts <now> -> chain_counts' lines that read FIX_SINCE (chain_snapshot)
+chain_fix_counts() { chain_counts "$1" chain-fix-counts; }
 
 # chain_cached <now> <file> <counter> [<key>...] -> <counter>'s lines, reused from <file> when that was counted under
 # CHAIN_SNAPSHOT_MAX_S before <now>, at or after a Sentinel recheck's start (RECHECK_AT), and read a number for each
