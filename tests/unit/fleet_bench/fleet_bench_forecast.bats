@@ -66,6 +66,7 @@ live_merges() {
 }
 
 @test "throughput: a progress log that cannot be read is !progress, never no merges" {
+  unset BENCH_MERGES_TSV
   mkdir -p "$FLEET_BENCH_DIR"
   printf '{"epoch":%s,"project":"a"}\n{"epoch":\n' "$T0" > "$FLEET_BENCH_DIR/progress.jsonl"
   printf '{"paths":{}}\n' > "$SANDBOX/map.json"
