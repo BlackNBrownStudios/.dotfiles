@@ -23,11 +23,10 @@ judge() {
       rank | to_entries | group_by(.value.project)
       | map(to_entries | map({round: .key, i: .value.key, row: .value.value})) | flatten
       | sort_by(.round, (.row.cleanup // 1), .i) | .[:$max][].row' <<<"$cands")
-  [ -r "$DISPATCH_POLICY" ] || { JUDGE_WHY="no policy at $DISPATCH_POLICY"; say "$JUDGE_WHY"; return 1; }
+  [ -r "$DISPATCH_POLICY" ] && psig=$(policy_sig) || { JUDGE_WHY="no policy at $DISPATCH_POLICY, or its sig did not read"; say "$JUDGE_WHY"; return 1; }
   [ -z "$DISPATCH_SCHEMA" ] || jq -e '.properties.verdicts.type == "array"' "$DISPATCH_SCHEMA" >/dev/null 2>&1 ||
     { JUDGE_WHY="no readable schema with a verdicts array at $DISPATCH_SCHEMA"; say "$JUDGE_WHY"; return 1; }
   mkdir -p "$DIR"
-  psig=$(policy_sig)
   cid=$(judge_call_id)
   judge_ask "$cands" "$cid" "$rules" "$caps" "$psig"; rc=$?
   # A budget stop is no verdict on any row, so it leaves no error line and they are judged again.
@@ -199,7 +198,7 @@ sheet_row() {
 # the human drops a row (notes ptask drop). SHEET_Q opens its question, which is how a reader tells a sheet from any
 # other ask. A row on it is gated #ask/<sheet>/line, a gate no answer clears (line is no option), so every answer is
 # settled line by line (settle_sheet_line), never by ask_pending's one answer for every row. A project dispatch does
-# not list (unlisted_projects), is off (DISPATCH_OFF_PROJECTS) or holds a row that is not core work (DISPATCH_CORE_PROJECTS)
+# not list (unlisted_projects), or is off (DISPATCH_OFF_PROJECTS)
 # is one line for all those rows, each gated #ask/<sheet>/project (project_join): start the project, or its rows go to
 # its Inbox, recommending leave, or inbox when no row has a brief (plan mighty-dawn P14, show-me-all-347 P6).
 # agent-ask reads SHEET_Q too, to tell an answer to a sheet (fleet src/ask/due.rs; agent_ask_standing_batch.bats fails when the two drift).
@@ -608,16 +607,3 @@ authpr_row() {
 
 # judge_failed -- the words a pass whose judge failed carries, with the judge's own reason.
 judge_failed() { printf 'could not judge the new rows%s' "${JUDGE_WHY:+ ($JUDGE_WHY)}"; }
-
-cmd_report() {
-  latest_verdicts | jq -r --arg sig "$(policy_sig)" '[.verdict, .size // "-", (.tier // "-" | tostring),
-      .project, .owner, .area // "-", .key, (.reason // "") + (if .verdict != "failed" and .policy != $sig then " (stale: policy changed)" else "" end)] | @tsv' |
-    sort | awk -F'\t' '{ printf "%-9s %-2s t%-2s %-16s %-6s %-12s %s\n           %s\n", $1, $2, $3, $4, $5, $6, substr($7, 1, 90), $8 }'
-}
-
-# cmd_verdicts -- latest_verdicts, each with plan: true when it is a skip by one of
-# DISPATCH_PLAN_RULES (a row row-state shapes); fleet-bench's next_up_blocked reads it
-cmd_verdicts() {
-  latest_verdicts | jq -c --arg rules "$DISPATCH_PLAN_RULES" \
-    '($rules | split(" ") | map(select(. != ""))) as $r | . + {plan: (.verdict == "skip" and ((.rule // "") | IN($r[])))}'
-}

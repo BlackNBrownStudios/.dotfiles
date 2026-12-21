@@ -18,7 +18,8 @@ use crate::bench::{board, prs, prs_view};
 use crate::json::{self, Value};
 use std::time::Instant;
 
-const USAGE: &str = "usage: fleet-bench prs [--json | --check stranded|blocked|aged|branches]";
+const USAGE: &str =
+    "usage: fleet-bench prs [--json | --check stranded|blocked|queued|aged|branches]";
 
 /// The open PRs the fleet authored, 100 a page: the last commit's check rollup and GitHub's
 /// mergeable verdict ride along, so a check costs one request, not one per PR. The search never
@@ -27,18 +28,19 @@ const USAGE: &str = "usage: fleet-bench prs [--json | --check stranded|blocked|a
 const GRAPHQL: &str = "query($q: String!, $endCursor: String) {
   search(query: $q, type: ISSUE, first: 100, after: $endCursor) {
     pageInfo { hasNextPage endCursor }
-    nodes { ... on PullRequest { number title isDraft createdAt updatedAt mergeable isInMergeQueue url headRefName
+    nodes { ... on PullRequest { number title isDraft createdAt updatedAt mergeable isInMergeQueue mergeQueueEntry { enqueuedAt } url headRefName
       repository { nameWithOwner } commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state contexts(first: 100) { totalCount nodes { ... on StatusContext { context state description } ... on CheckRun { name status } } } } } } } } }
   }
 }";
 
-/// One {ref, branch, title, draft, created, updated, commit, mergeable, merge_queue, url, checks,
-/// contexts} per open PR; commit is the last commit's date, which idle is measured from (updated
+/// One {ref, branch, title, draft, created, updated, commit, mergeable, merge_queue, enqueued, url,
+/// checks, contexts} per open PR; enqueued is when its merge queue entry was made (null out of the
+/// queue); commit is the last commit's date, which idle is measured from (updated
 /// moves on a comment, a label or CI churn); checks is the rollup state (SUCCESS, FAILURE, ERROR,
 /// PENDING, EXPECTED) or NONE, and contexts its first 100 checks and statuses (prs.rs reads the
 /// Landing lane from them).
 const SEARCH_JQ: &str = r#".data.search.nodes[] | select(.number) | {ref: "\(.repository.nameWithOwner)#\(.number)", branch: .headRefName, title, draft: .isDraft,
-      created: .createdAt, updated: .updatedAt, commit: .commits.nodes[0].commit.committedDate, mergeable, merge_queue: .isInMergeQueue, url,
+      created: .createdAt, updated: .updatedAt, commit: .commits.nodes[0].commit.committedDate, mergeable, merge_queue: .isInMergeQueue, enqueued: .mergeQueueEntry.enqueuedAt, url,
       checks: (.commits.nodes[0].commit.statusCheckRollup.state // "NONE"), contexts: .commits.nodes[0].commit.statusCheckRollup.contexts}"#;
 
 /// A seam's words when the test environment sets one, else None for the real read.
@@ -375,7 +377,7 @@ fn prs_json(t: i64) -> Result<Value, String> {
     prs::prs(t, &input)
 }
 
-/// `fleet-bench prs [--json | --check stranded|blocked|aged|branches]`: the fleet's open PRs and
+/// `fleet-bench prs [--json | --check stranded|blocked|queued|aged|branches]`: the fleet's open PRs and
 /// which ones stall. --check prints one `RED <line>` per PR or branch in that class, so a Sentinel
 /// quarantine covers each one (sentinel-watch.sh watch_uncovered, ar-9657), and exits 1 when any
 /// is; 2 when GitHub, Forgejo or the queue cannot be read, or (blocked) GitHub has not yet computed
@@ -384,7 +386,10 @@ pub fn prs(args: &[String]) -> i32 {
     let a = |i: usize| args.get(i).map_or("", String::as_str);
     let check = matches!(
         (a(0), a(1)),
-        ("--check", "stranded" | "blocked" | "aged" | "branches")
+        (
+            "--check",
+            "stranded" | "blocked" | "queued" | "aged" | "branches"
+        )
     );
     if !matches!(a(0), "" | "--json") && !check {
         io::say(USAGE);

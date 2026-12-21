@@ -55,7 +55,7 @@ load 'main'
   assert_equal "$(jq -r 'select(.key == "gm-3") | .line' <<<"$output")" "$(sha "- [ ] feat(game): three $u \$HOME [x] $T")"
   assert_equal "$(jq -r 'select(.key == "gm-3") | .dsig' <<<"$output")" "$(sha "$(jq -c 'select(.key == "gm-3") | .details' <<<"$output")")"
   # One single hash, the policy's (judged_keys), and one walk-facts call for the board with open rows, however many rows.
-  assert_equal "$(grep -cx sig "$SANDBOX/store.calls")" 1
+  assert_equal "$(grep -cx policy-sig "$SANDBOX/store.calls")" 1
   assert_equal "$(grep -cx walk-facts "$SANDBOX/store.calls")" 1
   # held: a verdict's exact line and dsig, its line with any details, or a failure's "*" for both.
   held_load "$(printf '%s\n' $'p\tagent\tk1\tL\tD' $'p\tagent\tk2\tL\t*' $'p\tagent\tk3\t*\t*')"
@@ -68,10 +68,10 @@ load 'main'
   ! held p human k3 M E
 }
 
-@test "candidates: a failed walk-facts call fails the walk loud, and item_tier reads one as tier 3, never a quiet tier 1" {
+@test "candidates: a failed walk-facts call fails the walk loud, and a failed item-tier call reads as tier 3, never a quiet tier 1" {
   project game beta "$SANDBOX/repos/game"
   row game human 'fix crash' "- [ ] fix crash $T"
-  dispatch_store() { [ "$1" != walk-facts ] || return 1; "$SPLIT_BIN/fleet-dispatch" store "$@"; }
+  dispatch_store() { [ "$1" != walk-facts ] && [ "$1" != item-tier ] || return 1; "$SPLIT_BIN/fleet-dispatch" store "$@"; }
   run cmd_candidates
   assert_failure
   assert_output --partial "store walk-facts failed or answered short, so game's human rows wait a pass"
@@ -145,33 +145,6 @@ load 'main'
   run cmd_candidates
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'real ask,other project'
-}
-
-@test "candidates: a backfill project's rows give the backfill reason while it waits, read once BACKFILL_OPEN is set, and stay covered" {
-  board_workers
-  mkdir -p "$SANDBOX/repos/web" "$SANDBOX/repos/fin"
-  project webapp prod "$SANDBOX/repos/web"
-  project finance beta "$SANDBOX/repos/fin"
-  export DISPATCH_BACKFILL_PROJECTS=finance
-  row webapp agent 'web fix' '- [ ] fix(api): the login redirect loops'
-  row finance agent 'fin fix' '- [ ] fix(ledger): the totals are off'
-  wait='backfill: finance waits until other boards have no row (#dispatch/backfill)'
-
-  OFF_SAY=1 run --separate-stderr cmd_candidates
-  assert_success
-  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'web fix'
-  assert_equal "$stderr" "fleet-dispatch: $wait"
-  run --separate-stderr cmd_suggest --json
-  assert_equal "$(jq -r 'select(.project == "finance") | "\(.key)=\(.auto)/\(.blocked | join("; "))"' <<<"$output")" "fin fix=false/$wait"
-  # covered keeps it: its rows are agent work that starts later, so inbox-triage still files them for a worker.
-  run cmd_covered
-  assert_equal "$(paste -sd, <<<"$output")" 'finance,webapp'
-  # Open (the pass found nothing elsewhere): its row is a candidate like any other.
-  BACKFILL_OPEN=1 run --separate-stderr cmd_candidates
-  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'fin fix,web fix'
-  # The off list still wins over an open backfill.
-  BACKFILL_OPEN=1 DISPATCH_OFF_PROJECTS=finance run off_project finance
-  assert_output 'no worker covers finance: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human'
 }
 
 @test "candidates: stage decides which projects dispatch: a prod project's row is judged, an off project's is refused with the off-list reason, a draft's is not read" {
@@ -914,11 +887,11 @@ load 'main'
 
 @test "verdicts: the latest verdict per row, plan true on a skip by a DISPATCH_PLAN_RULES rule (fleet-bench next_up_blocked)" {
   plan_fixture
-  run cmd_verdicts
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" verdicts
   assert_success
   assert_equal "$(jq -r 'select(.plan) | .key' <<<"$output" | sort | paste -sd,)" 'ga-1,ga-3,ga-5,ga-7,gh-1'
   # negative controls: a design skip and a dispatch are no split's to make
   assert_equal "$(jq -r 'select(.plan | not) | .key' <<<"$output" | sort | paste -sd,)" 'ga-2,ga-4'
-  DISPATCH_PLAN_RULES=bundle run cmd_verdicts
+  DISPATCH_PLAN_RULES=bundle run "$REPO_ROOT/.local/bin/fleet-dispatch" verdicts
   assert_equal "$(jq -r 'select(.plan) | .key' <<<"$output" | paste -sd,)" 'ga-7'
 }

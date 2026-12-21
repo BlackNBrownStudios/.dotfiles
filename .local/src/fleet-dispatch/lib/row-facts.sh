@@ -105,15 +105,13 @@ t3_skip_into() {
 # row_sig <row text> -> a verdict's cache key: the sig of the text the judge rules on (walk.rs sig_text).
 row_sig() { row_fact 9 "$1"; }
 
-# policy_sig -> changes whenever the policy does. It dates a verdict (fresh or stale), it does not void
-# one: an old verdict stays in force while the rule it names is in the policy (usable) and the row's
-# line and details are unchanged, so it is not judged again. Re-judging every row after an edit spent
-# the judge's whole day budget on 1,076 unchanged rows by 06:20 (2026-11-07), and new rows waited for
-# the next day; a rule whose meaning changes gets a new id, which re-judges exactly its rows. Before
-# that, voiding verdicts left 0 of 1,414 to pick from for 9 hours (#1222). The worker registry is not
-# in it: picks re-reads workers.json and the tier ceiling on every pass. The capabilities.md acts are,
-# since the judge prompt lists them (the store op judge-acts, ar-7495).
-policy_sig() { { cat "$DISPATCH_POLICY" 2>/dev/null; capability_acts "$DISPATCH_CAPABILITIES_DOC"; } | dispatch_store sig; }
+# policy_sig -> changes whenever the policy does: it dates a verdict, it does not void one (the policy-sig store op, reads.rs).
+# Unreadable (a stale binary prints nothing) it fails, and the judge refuses (judge, verdicts.sh), so no verdict is written with an empty sig.
+policy_sig() {
+  local s; s=$(dispatch_store policy-sig --policy "$DISPATCH_POLICY" --doc "$DISPATCH_CAPABILITIES_DOC") && [ -n "$s" ] ||
+    { warn "policy_sig: fleet-dispatch store policy-sig printed nothing (a stale fleet binary?)"; return 1; }
+  echo "$s"
+}
 # skip_cut -> the epoch seconds a cached `skip` verdict's `at` must be at or after to stay in force
 # (IN_FORCE_JQ reads `at` with its offset), or nothing when DISPATCH_SKIP_TTL_HOURS is 0 and a skip
 # holds until its row, the policy or a failure changes.
@@ -201,7 +199,6 @@ load_extras() {
     [ -n "$i" ] && PAR[$i]=1
   done < <(jq -r 'if has("open_of") then .open_of | keys[] else "-" end' <<<"$board")
   [ -z "${PAR[-]:-}" ] || say "notes board --json has no open_of, so no parent row is known and no board row starts this pass (an old notes? notes-bootstrap --build-only)"
-  [ -z "${DISPATCH_CORE_PROJECTS:-}" ] || CORE_ROW=$(core_row_ids "$board")
   [ "${#GATE_ST[@]}" -gt 0 ] || return 0
   while IFS=$'\t' read -r p l i t; do
     for g in $t; do
@@ -250,7 +247,7 @@ sprint_rows_ready() {
 }
 
 # row_sprint <project> <id> -> 0 when an open sprint holds the row (SPRINT_ROW), else 1: a candidate's
-# `sprint`, which RANK_JQ ranks first as `cleanup` ranks a cleanup row, and promote tags the item with.
+# `sprint`, which RANK_JQ ranks right after a `#requested` row, as `cleanup` ranks a cleanup row, and promote tags the item with.
 row_sprint() { row_sprint_set "$1" "$2"; echo "$SPRINT"; }
 
 # row_sprint_set <project> <id> -> sets SPRINT as row_sprint prints it, and UNCOMMITTED: 1 for a sprint row its
@@ -295,50 +292,6 @@ load_focus() {
   FOCUS_PROJECTS=$(notes projects --prios 2>/dev/null | dispatch_store focus-projects)
 }
 
-# core_row_ids <board json> -> one `<id> <verdict>` line for each row of the feed: `kind` when its kind is not core in
-# kinds.json (`core: true`), `epic` when its kind is core but its parent is not a core epic (a system's standing epic,
-# `epic(<system>): <system> to standard`, _board_standing_epics; an `epic(stage):`; or an epic tagged `#core`), `ok`
-# otherwise. Nothing when the board or the registry does not parse, so a core project then starts no row.
-core_row_ids() {
-  local std
-  [ -r "$DISPATCH_KINDS" ] || return 0
-  std=$(_board_standing_epics <(printf '%s\n' "$1") 2>/dev/null) || return 0
-  jq -r --slurpfile std <(printf '%s\n' "$std") --slurpfile kinds "$DISPATCH_KINDS" '
-    ([.rows[]? | select(.type == "epic" and (.id // "") != "")
-       | select((.id | IN($std[0][])) or ((.tags // []) | index("core") != null)
-                or ((.text // "") | sub("^- \\[.\\] "; "") | test("^epic\\(stage\\):"; "i")))
-       | .id]) as $ce
-    | .rows[]? | select((.id // "") != "")
-    | "\(.id)\t\(if (($kinds[0][.type // ""].core) // false) != true then "kind"
-        elif ((.parent // "") != "" and (.parent | IN($ce[]))) then "ok" else "epic" end)"' <<<"$1" 2>/dev/null || true
-}
-
-# core_off_set <project> <id> <kind> -> says why a row of a core project (#dispatch/core, DISPATCH_CORE_PROJECTS) is
-# parked, nothing when it may start: core_row_ids' verdict for <id> (CORE_ROW, read at load_extras) is not `ok`. A row the
-# feed does not list reads `epic`. The gate the row-state record names core-only.
-core_off_set() {
-  dispatch_off_project "${DISPATCH_CORE_PROJECTS:-}" "$1" || return 0
-  local rows=$'\n'$CORE_ROW v=epic
-  [[ $rows == *$'\n'"$2"$'\t'* ]] && { rows=${rows#*$'\n'"$2"$'\t'}; v=${rows%%$'\n'*}; }
-  case $v in
-    ok) ;;
-    kind) echo "core-only: $1 starts core work only, and $([ -n "$3" ] && echo "a $3 row" || echo 'an untyped row') is not core" ;;
-    *) echo "core-only: $1 starts core work only, and the row's parent epic is not a to-standard, stage or #core epic" ;;
-  esac
-}
-
-# core_gate <project> <id> <row text> -> core_off_set's reason for a row of a core project about to start, nothing when it
-# may. load_extras read the board's verdicts (CORE_ROW) in a fill's walk; a start outside it reads them once here and
-# leaves CORE_ROW as it was. rc 1 when that board read fails. Used by row_start_gate and, for an item already queued,
-# core_pull and outside_mark (ar-8752, ar-10596): a start reads no core verdict.
-core_gate() {
-  dispatch_off_project "${DISPATCH_CORE_PROJECTS:-}" "$1" || return 0
-  local CORE_ROW=$CORE_ROW feed
-  row_kind_set "$3"
-  [ -n "$CORE_ROW" ] || { feed=$(promote_feed) && CORE_ROW=$(core_row_ids "$feed") && [ -n "$CORE_ROW" ] || return 1; }   # no verdict reads every row as parked
-  core_off_set "$1" "$2" "$KIND"
-}
-
 # row_off_set <project> <key> <text> -> sets OFF to why the row may not dispatch whatever the judge says:
 # its kind (kind_off), or it is a parent, which closes when its children do. Nothing when it may. A
 # hand `fleet-dispatch start` reads none of this; promote refuses a parent itself (parent_gate). Every
@@ -348,7 +301,6 @@ row_off_set() {
   local why=$KIND_OFF parent='a parent: open rows name it in #of/'
   [ -z "${PAR[-]:-}" ] || parent='no parent is known: the board feed has no open_of'
   [ -n "$why" ] || [ -z "${PAR[$2]:-}${PAR[-]:-}" ] || why=$parent
-  [ -n "$why" ] || [ -z "${DISPATCH_CORE_PROJECTS:-}" ] || why=$(core_off_set "$1" "$2" "$KIND")
   OFF=$why
   [ -n "$OFF" ] || [ -z "${SCOPE_HOLDS:-}" ] || scope_off_set "$1" "$2" "$3"
 }
@@ -584,9 +536,7 @@ signed_ok() {
 # work, which picks takes with no verdict save `failed` or a compliance skip no sign-off lifts (`signed`, signed_ok; compliance_held, ar-10537) (a human-owned row is still judged, since only the verdict says the
 # human's row is agent work). `owner` also picks the worker and is the verdict key (ar-7683); `lane` is the owner the
 # list was read by, where every write goes. When the
-# gates could not be read (GATES_FAILED) it lists no row but under suggest. REQUESTED_ONLY (status's
-# requested read), SPRINT_ONLY and ASK_ONLY (fill_day's floors) read only their rows (floor_row), in the projects
-# that can hold one (floor_project); ONLY_PROJECT reads that one project alone (trainee_rows' split). A project off_project names is no candidate: it says why under OFF_SAY (the `candidates`
+# gates could not be read (GATES_FAILED) it lists no row but under suggest. ONLY_PROJECT reads that one project alone (trainee_rows' split). A project off_project names is no candidate: it says why under OFF_SAY (the `candidates`
 # command, and a pass's one judge read, so not once per read), and suggest lists its agent rows with that reason.
 cmd_candidates() {
   local judged prof name sheet _v stage draft scope repo lane key text rank worker tier line today nobody active poff recs
@@ -606,7 +556,6 @@ cmd_candidates() {
     while IFS=$'\t' read -r name sheet _v _; do
       [ -n "$name" ] || continue
       [ -z "${ONLY_PROJECT:-}" ] || [ "$name" = "$ONLY_PROJECT" ] || continue
-      ! floor_pass || floor_project "$name" || continue
       stage=$(stage_of "$sheet"); draft=$(stage_scope "$stage") || continue
       poff=$(off_project "$name")
       [ -z "$poff" ] || [ "${SUGGEST:-0}" = 1 ] || { [ "${OFF_SAY:-0}" != 1 ] || say "$poff"; continue; }
@@ -620,8 +569,8 @@ cmd_candidates() {
         board=$(rows "$prof" "$name" "$lane"); scope=${draft:+$(dispatch_store draft-scope <<<"$board")}
         board_facts_load "$name" "$lane" "$board" || wrc=1
         # Each value below comes from a _set helper, never $(...): a row costs no subshell (ar-4512).
-        # A row's fields go into one record (ROW_RS, ROW_US) and one jq a board builds every object:
-        # a jq a row was 3,704 forks a pass and most of a walk's time (ar-4911).
+        # A row's fields go into one record (ROW_RS, ROW_US) and one `store candidate-rows` a board builds every
+        # object, ranked (dispatch/rank.rs): a jq a row was 3,704 forks a pass and most of a walk's time (ar-4911).
         recs=''
         while IFS=$'\t' read -r key text; do
           [ -n "$key" ] || continue
@@ -637,7 +586,6 @@ cmd_candidates() {
           [ -n "${WF[$key]+x}" ] || continue
           IFS=$ROW_US read -r own tier t3tier rank worker wtier nobody authpr line dsig prio priority rsize <<<"${WF[$key]}"
           fgates=''; [ "$own" != agent ] || [ -n "$gwait" ] || fgates=$gates
-          ! floor_pass || floor_row "$name" "$text" "$key" || continue
           if [ -n "$poff" ] || [ -z "$worker" ]; then
             # suggest shows the agent rows no worker takes too, after the ones one does.
             [ "${SUGGEST:-0}" = 1 ] && [ "$own" = agent ] || continue
@@ -657,49 +605,12 @@ cmd_candidates() {
           recs+="$kind$ROW_US${KIND_RANK[${kind:-_}]:-1}$ROW_US${FLT["$name"$'\t'"$lane"$'\t'"$key"]:-0}$ROW_US$rsize$ROW_US$off$ROW_US"
           recs+="${RNK["$name"$'\t'"$lane"$'\t'"$key"]:-null}$ROW_US$gates$ROW_US$gwait$ROW_US${RLD["$name"$'\t'"$lane"$'\t'"$key"]:-}$ROW_US$own$ROW_US$signed$ROW_RS"
         done <<<"$board"
-        [ -z "$recs" ] || jq -Rsc --arg profile "$prof" --arg project "$name" --arg stage "$stage" \
-          --arg repo "$repo" --arg today "$today" \
-          --slurpfile active <(printf '%s\n' "$active") --arg pidle "$pidle" "$RANK_JQ$ROW_RECS_JQ"'rows_recs(
-            .[0] as $key | .[1] as $text | (.[2] | fromjson) as $details | .[3] as $dsig
-            | (.[4] | fromjson) as $planned | (.[5] | fromjson) as $plan | .[6] as $line | (.[7] | fromjson) as $prio
-            | .[8] as $priority | (.[9] | fromjson) as $tier | .[10] as $worker | (.[11] | fromjson) as $wrank
-            | (.[12] | fromjson) as $cleanup | (.[13] | fromjson) as $sprint | (.[14] | fromjson) as $uncommitted
-            | .[15] as $nobody | .[16] as $kind | (.[17] | fromjson) as $krank | (.[18] | fromjson) as $fault | .[19] as $rsize
-            | .[20] as $off | (.[21] | fromjson) as $frank | .[22] as $gates | .[23] as $gwait | .[24] as $rdue | .[25] as $owner | .[26] as $signed
-            | {profile: $profile, project: $project, stage: $stage, owner: $owner, key: $key,
-              text: $text, repo: $repo, prio: $prio, priority: $priority, tier: $tier, line: $line,
-              worker: $worker, wrank: $wrank, frank: $frank, cleanup: $cleanup, sprint: $sprint, uncommitted: $uncommitted, details: $details, dsig: $dsig, planned: ($planned == 1),
-              kind: $kind, krank: $krank, fault: ($fault == 1), row_size: $rsize}
-              + (if $plan == 1 then {plan: true} else {} end)
-              + (if $off != "" then {off: $off} else {} end)
-              + (if $rdue != "" then {release_due: $rdue} else {} end)
-              + (if $pidle != "" then {pool_idle: $pidle} else {} end)
-              + (if $gwait != "" then {gate_wait: $gwait} elif $gates != "" and $owner == "agent" then {gated: true, gates: $gates, signed: ($signed != "")} else {} end)
-              + (if $nobody != "" then {nobody: $nobody, active: $active[0]} else {} end) | rank_fields($today))' <<<"$recs"
+        [ -z "$recs" ] || dispatch_store candidate-rows --mode open --profile "$prof" --project "$name" --stage "$stage" \
+          --repo "$repo" --today "$today" --active "$active" --pidle "$pidle" <<<"$recs" || wrc=1
       done
     done < <(notes --profile "$prof" projects 2>/dev/null)
   done
   return "$wrc"
-}
-
-# floor_pass -> 0 when a scan reads the board for one floor's rows alone (REQUESTED_ONLY, SPRINT_ONLY,
-# ASK_ONLY), which every scan under it then filters by floor_project and floor_row.
-floor_pass() { [ -n "${REQUESTED_ONLY:-}${SPRINT_ONLY:-}${ASK_ONLY:-}" ]; }
-
-# floor_project <project> -> 0 for a project a floor pass may find a row in: any under REQUESTED_ONLY or
-# ASK_ONLY, one with an unstarted open sprint row (SPRINT_PROJECT) under the sprint top-up.
-floor_project() {
-  [ -n "${REQUESTED_ONLY:-}${ASK_ONLY:-}" ] && return 0
-  [ -n "${SPRINT_ONLY:-}" ] && [ -n "${SPRINT_PROJECT[$1]:-}" ]
-}
-
-# floor_row <project> <row> [id] -> 0 for a row a floor pass may read: a `#requested` row under
-# REQUESTED_ONLY, a row an open sprint holds (row_sprint on <id>) under SPRINT_ONLY, and a fresh ask row (ASK_ROW)
-# under ASK_ONLY. It sets SPRINT (row_sprint_set), so a walk copies its own before it calls this.
-floor_row() {
-  [ -n "${REQUESTED_ONLY:-}" ] && [[ "${2%%<!--*}" =~ (^|[[:space:]])#requested([[:space:]]|$) ]] && return 0
-  [ -n "${ASK_ONLY:-}" ] && [ -n "${ASK_ROW["$1"$'\t'"${3:-}"]:-}" ] && return 0
-  [ -n "${SPRINT_ONLY:-}" ] && [ -n "${3:-}" ] && row_sprint_set "$1" "$3" && [ "$SPRINT" = 0 ]
 }
 
 # all_open -- candidates without the judged filter: every open, eligible row
@@ -743,7 +654,7 @@ cmd_covered() {
   workers --reads agent || return 0
   for prof in $DISPATCH_PROFILES; do
     while IFS=$'\t' read -r name sheet _v _; do
-      [ -n "$name" ] && [ -z "$(BACKFILL_OPEN=1 off_project "$name")" ] && dispatchable "$(stage_of "$sheet")" || continue
+      [ -n "$name" ] && [ -z "$(off_project "$name")" ] && dispatchable "$(stage_of "$sheet")" || continue
       repo=$(project_repo_path "$name")
       [ -n "$repo" ] && [ -d "$repo" ] && echo "$name"
     done < <(notes --profile "$prof" projects 2>/dev/null)

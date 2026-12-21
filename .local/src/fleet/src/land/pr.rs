@@ -56,7 +56,7 @@ use agent_core::forge::remote::{self, Hosts, NotForgejo};
 
 use super::cli::NO_ANSWER;
 use super::plumb::lastline;
-use crate::call::{emit, whole, Call};
+use crate::call::{emit, strs, whole, Call};
 use crate::json::{self, Value};
 
 /// The landing flags every PR op takes.
@@ -120,10 +120,6 @@ impl Pr {
             vec!["-R".into(), self.repo.clone()]
         }
     }
-}
-
-pub(super) fn strs(a: &[&str]) -> Vec<String> {
-    a.iter().map(|s| s.to_string()).collect()
 }
 
 /// A failed forge check: its why on stderr, exit 1.

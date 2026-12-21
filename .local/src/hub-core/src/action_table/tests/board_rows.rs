@@ -295,8 +295,9 @@ fn project_switch_rows_accept_only_each_switches_own_words() {
     for (field, value, valid) in [
         ("intake", "paused", true),
         ("inbox", "off", true),
-        ("dispatch", "backfill", true),
-        ("dispatch", "core", true),
+        ("dispatch", "off", true),
+        ("dispatch", "backfill", false),
+        ("dispatch", "core", false),
         ("inbox", "paused", false),
         ("dispatch", "maybe", false),
         ("share", "30", false),

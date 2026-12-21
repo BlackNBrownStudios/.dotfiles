@@ -28,17 +28,12 @@ dispatch_conf_load() {
       "$DISPATCH_CONF" "${missing[*]}" >&2
     exit "$EX_CONFIG"
   fi
-  # DISPATCH_OFF_PROJECTS, DISPATCH_BACKFILL_PROJECTS and DISPATCH_CORE_PROJECTS are the project pages' tags, unless
-  # the environment or the conf sets them: the same settings as the conf's keys, from another home, so they are set the same way.
-  if [ -z "${DISPATCH_OFF_PROJECTS+x}" ] || [ -z "${DISPATCH_BACKFILL_PROJECTS+x}" ] || [ -z "${DISPATCH_CORE_PROJECTS+x}" ]; then
+  # DISPATCH_OFF_PROJECTS is the project pages' tags (#dispatch/off), unless the environment or the conf sets it: the same
+  # setting as the conf's keys, from another home, so it is set the same way.
+  if [ -z "${DISPATCH_OFF_PROJECTS+x}" ]; then
     local sw
     sw=$(dispatch_switches) || exit "$EX_CONFIG"
-    [ -n "${DISPATCH_OFF_PROJECTS+x}" ] ||
-      printf -v DISPATCH_OFF_PROJECTS '%s' "$(dispatch_switches_off <<<"$sw")"
-    [ -n "${DISPATCH_BACKFILL_PROJECTS+x}" ] ||
-      printf -v DISPATCH_BACKFILL_PROJECTS '%s' "$(dispatch_switches_backfill <<<"$sw")"
-    [ -n "${DISPATCH_CORE_PROJECTS+x}" ] ||
-      printf -v DISPATCH_CORE_PROJECTS '%s' "$(dispatch_switches_core <<<"$sw")"
+    printf -v DISPATCH_OFF_PROJECTS '%s' "$(dispatch_switches_off <<<"$sw")"
   fi
 }
 
@@ -120,14 +115,10 @@ stage_scope() {
 in_draft_scope() { [[ $'\n'"$1"$'\n' == *$'\n'"$2"$'\n'* ]]; }
 
 # off_project <project> -> why the project dispatches nothing whatever its stage, nothing when it may:
-# it is on DISPATCH_OFF_PROJECTS, or on DISPATCH_BACKFILL_PROJECTS while BACKFILL_OPEN is unset (a pass sets it
-# only when no other board had a row that qualifies, backfill_fill). candidates, t3_rows, take_epic and covered
-# read it; the one off list.
+# it is on DISPATCH_OFF_PROJECTS. candidates, t3_rows, take_epic and covered read it; the one off list.
 off_project() {
   if dispatch_off_project "$DISPATCH_OFF_PROJECTS" "$1"; then
     echo "no worker covers $1: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human"
-  elif [ -z "${BACKFILL_OPEN:-}" ] && dispatch_off_project "${DISPATCH_BACKFILL_PROJECTS:-}" "$1"; then
-    echo "backfill: $1 waits until other boards have no row (#dispatch/backfill)"
   fi
 }
 
@@ -416,32 +407,9 @@ parked() { park_ledger "$@" >/dev/null; }
 # is_red <item json> -- the item carries the red tag.
 is_red() { [[ " $(jq -r '.tags // ""' <<<"$1") " == *" red "* ]]; }
 
-# item_tier <item json> -> the item's tier: what its title or task says (walk.rs tier), else its `tier<N>`
-# tag (fill_day stamps one), else 3 for one on a harness project
-# (DISPATCH_CLEANUP_PROJECTS), else 1. A store call that fails warns, prints 3 and returns 1: an unreadable tier
-# is 3, as agent-land reads it. The gate rides on the item, so an item a session or the human
-# queued by hand (`agent-queue add`, no judge) on a harness project still gets the tier-3 gate:
-# item_brief names it at start, agent-land checks it at land (`fleet-dispatch item-tier`).
-item_tier() {
-  local text t tags project
-  text=$(jq -r '[.title // empty, .task // empty] | join("\n")' <<<"$1")
-  t=$(row_fact 2 "$text") || { warn "item-tier: store walk-facts failed, so the item counts as tier 3"; echo 3; return 1; }
-  tags=" $(jq -r '.tags // ""' <<<"$1") "
-  project=$(jq -r '.project // ""' <<<"$1")
-  if [ -z "$t" ]; then
-    if [[ "$tags" =~ \ tier([1-9])\  ]]; then t=${BASH_REMATCH[1]}
-    elif [[ -n "$project" && " $DISPATCH_CLEANUP_PROJECTS " == *" $project "* ]]; then t=3
-    fi
-  fi
-  echo "${t:-1}"
-}
-
-# cmd_item_tier <slug> -- print item_tier for a queue item: agent-land's tier-3 check.
-cmd_item_tier() {
-  local it
-  it=$(agent-queue show "${1:?item-tier: needs a slug}" --json 2>/dev/null) && [ -n "$it" ] || { say "item-tier: no queue item $1"; return 1; }
-  item_tier "$it"
-}
+# item_tier <item json> -> the item's tier: its title or task, else its `tier<N>` tag, else 3 on a DISPATCH_CLEANUP_PROJECTS project, else 1 (the item-tier store op, reads.rs).
+# An unreadable tier warns, prints 3 and returns 1, as agent-land's gates.sh reads it: the store door skips the skew check, so a stale binary prints nothing.
+item_tier() { local t; t=$(dispatch_store item-tier --cleanup "$DISPATCH_CLEANUP_PROJECTS" <<<"$1") && [ -n "$t" ] || { warn "item-tier: store item-tier failed, so the item counts as tier 3"; echo 3; return 1; }; echo "$t"; }
 
 # rows <profile> <project> <lane> [all] -> "<key>\t<raw line>" for each OPEN row on the open version, or with
 # `all` on every release (notes' fifth column, the version, cut). The key is the row's id, which outlives an
@@ -597,7 +565,7 @@ lease_guard() {
 # (held rc 1), or this call is the hop from another machine (FLEET_DISPATCH_HOP). They count what the holder's
 # passes wrote; this machine's copy is its last tenure's, so off the holder they read days-old numbers as
 # current (the workstation, 2026-12-07, ar-7982). No holder known (rc 2) answers here, as fleet-bench's
-# pipeline_record does: no machine has fresher numbers to read. row-state hops for another reason: which projects dispatch lists
+# pipeline-read does (chain_run.rs steps_record): no machine has fresher numbers to read. row-state hops for another reason: which projects dispatch lists
 # rests on this machine's checkouts (unlisted_projects), so hp-victus read 73 unowned rows of projects it never cloned
 # against the holder's 1 (2026-12-11, ar-9000). It reads the holder's board copy, so a notes edit here shows once notes sync
 # carries it there.
@@ -742,7 +710,7 @@ main() {
       shift; local room_line='' room_picks=0 room_reads=''; cmd_run "$@"; start_failed_end $?; local rc=$?; room_flush "$rc"   # the pass's last room read (room_record), once its picks are known; a failed pass held none
       local ran=$PASS_TIMES   # empty when the pass lost the lock (a NOOP) or left before the gates
       pass_mark "rest (${STARTED:-0} started)"
-      # After the pass, under its lock: a canary its source holds goes back to its lane (held_return). What stays queued behind another red or the core-only policy says so (outside_mark), and what runnable holds is named on the chain log (held_mark).
+      # After the pass, under its lock: a canary its source holds goes back to its lane (held_return). What stays queued behind another red says so (outside_mark), and what runnable holds is named on the chain log (held_mark).
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || { held_return; outside_mark; held_mark; }; pass_mark holds
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || exits_pass; pass_mark route   # after the starts (exits_pass)
       # A stranded PR no item names gets one, once for each probe of the watch that lists them (adopt_due).
@@ -772,21 +740,16 @@ main() {
     fill) shift; cmd_fill "$@" ;;
     promote) shift; cmd_promote "$@" ;;
     pull-after) shift; cmd_pull_after "$@" ;;
-    row-tries) shift; cmd_row_tries "$@" ;;
-    report) cmd_report ;;
-    verdicts) cmd_verdicts ;;
     route) shift; cmd_route "$@" ;;
     reap) cmd_reap ;;
     starved) starved_run ;;
     sprint-stalled) cmd_sprint_stalled ;;
     requested-stalled) cmd_requested_stalled ;; row-state) shift; cmd_row_state "$@" ;;   # one line: main() is at its shape-grow limit
     stats) shift; dispatch_stats "$@" ;;
-    stopped) shift; cmd_stopped "$@" ;;
     start) shift; cmd_start "$@" ;;
     record) shift; cmd_record "$@" ;;
     restore) shift; cmd_restore "$@" ;;
     headroom) shift; cmd_headroom "$@" ;;
-    item-tier) shift; cmd_item_tier "$@" ;;
     trainee-pool) shift; cmd_trainee_pool "$@" ;;
     trainee-review) shift; cmd_trainee_review "$@" ;;
     trainee-reject) shift; cmd_trainee_reject "$@" ;;

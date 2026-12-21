@@ -39,3 +39,28 @@ first_step() {
   done
   ((n >= 4)) || fail "found $n runs-on lines that read inputs.runs-on, expected at least 4"
 }
+
+# blob:none makes `git checkout` fetch blobs lazily, a fetch actions/checkout never retries: one GitHub
+# 503 there failed a merge_group run with no code fault (run 50833315753, ar-11027). The sparse checkout
+# may fail, a warning says so, and one more checkout with the same inputs runs only then. The inputs are
+# written out twice (a Forgejo caller, no anchor), so this keeps the copies equal.
+@test "the skill lint retries its blob:none checkout once, with the same inputs" {
+  run python3 - "$WF" <<'PY'
+import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["skills"]["steps"]
+first = next(s for s in steps if s.get("uses", "").startswith("actions/checkout@") and s.get("with", {}).get("filter") == "blob:none")
+assert first.get("id") == "checkout", "the blob:none checkout has no id: checkout"
+assert first.get("continue-on-error") is True, "the first checkout fails the job on one 503"
+assert first.get("timeout-minutes"), "the first checkout has no per-attempt cap, so a stall eats the retry's time"
+rest = steps[steps.index(first) + 1:]
+gated = [s for s in rest if s.get("if") == "steps.checkout.outcome != 'success'"]
+retry = [s for s in gated if s.get("uses") == first["uses"]]
+assert len(retry) == 1, f"want one retry gated on the first's outcome, got {len(retry)}"
+assert any("::warning::" in s.get("run", "") for s in gated), "a rescued checkout leaves no warning"
+assert retry[0]["with"] == first["with"], "the retry's inputs differ from the first checkout's"
+assert "continue-on-error" not in retry[0], "a failed retry must fail the job"
+print("ok")
+PY
+  assert_success
+  assert_output "ok"
+}

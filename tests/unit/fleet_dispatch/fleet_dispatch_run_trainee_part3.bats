@@ -127,7 +127,7 @@ load 'fleet_dispatch_run_trainee'
   assert_equal "$(jq -r 'select(.key == "tr-ok") | .state' <<<"$output")" unjudged
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'trainee floor: promoted row tr-ok to queue item tr-ok for gotrain'
+  assert_output --partial 'started queue item tr-ok on gotrain'
   for k in human dead skip; do
     [ -z "$(agent-queue show "tr-$k" --json 2>/dev/null)" ] || fail "the trainee floor promoted tr-$k"
   done

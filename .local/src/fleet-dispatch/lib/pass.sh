@@ -6,14 +6,11 @@
 # notes ahead of its gate (tier-3 and plan counts, a judge that could not judge), the item that
 # waits, the run-out forecast and the parentheses. pass_gate is its one other caller: the pass record
 # (passes.jsonl) holds the result, so fleet-bench never strips these notes itself (ar-5022).
+# Unreadable (a stale binary prints nothing) it is the whole reason, never an empty gate, which passes.jsonl reads as a start.
 held_short() {
-  # A judge's reason can hold its own parentheses ("left-out row(s)") but never "; ". A "budget:"
-  # lead is the stop itself (a pass with nothing else to do) and stays, the notes after it go.
-  sed -E 's/^(budget: could not judge the new rows[^;]*; )?((tagged [0-9]+ for a plan|could not judge the new rows[^;]*); )+/\1/
-    s/,? (queue item [^ ]+|every queue item) waits$//
-    s/, (no item waits on run units or machine pace|[0-9]+ other items? waits? on run units or machine pace)$//
-    s/, runs out [^,]* at this rate//
-    s/ \([^)]*\)//g' <<<"$1"
+  [ -n "$1" ] || return 0
+  local s; s=$(dispatch_store held-short "$1") && [ -n "$s" ] || { warn "held_short: fleet-dispatch store held-short printed nothing (a stale fleet binary?)"; s=$1; }
+  echo "$s"
 }
 
 # pass_gate <why> -> the pass's gate in a few words, the form fleet-bench tallies: held_short, then the
@@ -461,6 +458,19 @@ beside_reopen() {
   dispatch_kick_start "$DIR" "a wake landed while this pass was starting"
 }
 
+# early_promote -- the one promote: every row the board offers is judged and queued, requested rows first (RANK_JQ), so the
+# preempt and the queue pass see an ask or a sprint row this pass whatever the pace target or a gate holds (ar-3471, ar-3816).
+# A failing judge keeps its JUDGE_RC and JUDGE_WHY for the settle after the queue pass: the starts go on, and the judge is
+# called once. EARLY_RC is fill_day's, EARLY_FILLED its count.
+early_promote() {
+  [ "$DRY" = 1 ] || sync_sprint_tags
+  fill_day; EARLY_RC=$? EARLY_FILLED=$FILLED
+  [ "$FILLED" = 0 ] || [ "$DRY" = 1 ] || say "promoted $FILLED row(s) ahead of the queue pass"
+  # The promote's own item-added wakes landed after beside_shut noted .wake: the queue pass reads those items, so
+  # note them read, or beside_reopen starts a kick for wakes this pass already served.
+  [ "$DRY" = 1 ] || dispatch_wake_note "$DIR" "$(dispatch_wake_mtime "$DIR")"
+}
+
 # beside_shut -- close the window before the pass's own starts, under .beside: a kick that read the mark
 # finishes its start first, KICK_WAIT_S at most, and none reads it after, so no two starters read the same
 # room. Fails when a kick holds .beside past the wait; the mark stays shut either way. The wait is marked
@@ -714,8 +724,7 @@ cmd_run() {
   say "pace target: $TOTAL_LIVE of $TARGET live sessions (the live ones plus the Opus sessions the Claude spend has spare at pace)$NEEDS_NOTE"
   unpark_preempted; unpark_pr_waits
   pass_room; pass_mark "room$(room_said)"; [ "$DRY" = 1 ] || { hosts_probe_write; pass_mark hosts; candidates_write || true; pass_mark candidates; }
-  # Fresh asks still on the board are queued first, so the preempt and the floors below see them (ar-3471).
-  ask_top_up || JUDGE_RC=$ASK_JUDGE_RC JUDGE_WHY=$ASK_JUDGE_WHY; pass_mark asks
+  early_promote; pass_mark promote   # the one promote, before the preempt and the queue pass read the queue
   # A full fleet is working, not blocked: NOOP, unless an urgent item or fresh ask may preempt a runner session
   # (preempt_pick); then the pass, past the gate, picks among those (preempt_items) and starts at most one.
   local urgent=''; [ "$room" -gt 0 ] || { pass_queue && urgent=$(preempt_items); } || { settle FAILED "the queue's runnable items could not be read, so no urgent item may preempt"; return 1; }
@@ -726,7 +735,6 @@ cmd_run() {
     local before=${STARTED:-0} sf=${START_FAILED:-} urc; PREEMPT_PARKED=0; start_items "$urgent" 1; urc=$?
     [ "$urc" = 0 ] && [ "${STARTED:-0}" -eq "$before" ] && { [ "${PICK_FULL:-0}" = 1 ] && [ "$PREEMPT_PARKED" = 0 ] || launch_failed_only "$before" "$sf"; } || return "$urc"
   fi; pass_mark preempt
-  sprint_top_up || JUDGE_RC=$SPRINT_JUDGE_RC JUDGE_WHY=$SPRINT_JUDGE_WHY
   # Canaries are queued here (canary_top_up) and start in queue order like any item.
   canary_top_up; pass_mark top-ups
   # The trainee floor starts past the target before the queue order buries what it holds: each trainee's row
@@ -755,10 +763,9 @@ cmd_run() {
     fi
     full_skip "$queued" "$gap" || { settle FAILED "at $full, and the queue's runnable items could not be read"; return 1; }; PROOF_HELD_KEEP=1 settle_board NOOP "at $full, starting nothing"; return 0
   fi
-  # The queue comes first, then the board: every pass promotes every row the board offers (fill_day), however
-  # deep the queue is, so dispatch starts sessions and never decides how much of the board to queue. An item a
-  # hold keeps is not runnable, so the pass goes on to the board and promotes rows, the ones the same hold would
-  # keep included: a hold stops starts, never the queue. On 2026-11-05 held unity items kept every pass off the
+  # The board was promoted above (fill_day), however deep the queue is, so dispatch starts sessions and never decides
+  # how much of the board to queue. An item a hold keeps is not runnable, so the pass goes on and the promote has
+  # queued rows, the ones the same hold would keep included: a hold stops starts, never the queue. On 2026-11-05 held unity items kept every pass off the
   # board for 7h: the rows filed to fix the hold never started, and 220 rows sat unjudged.
   local items rc wake_loop=''; pass_queue && items=$NEXT_QUEUED || { settle FAILED "the queue's runnable items could not be read"; return 1; }
   if [ -n "$items" ]; then
@@ -774,9 +781,11 @@ cmd_run() {
     [ "$DRY" = 1 ] || return 0
   fi
   room=$(( room > STARTED ? room - STARTED : 0 ))
-  { fill_day && backfill_fill "" "$why"; } || { settle FAILED "$(judge_failed)"; return 1; }; pass_mark fill
+  [ "$EARLY_RC" = 0 ] || { settle FAILED "$(judge_failed)"; return 1; }; pass_mark fill
   if [ "$DRY" = 1 ]; then [ "$FILLED" -gt 0 ] || settle_board NOOP "no row qualifies this pass${FLOOR_SHORT:+; $FLOOR_SHORT}"; return 0; fi
   [ "$room" -gt 0 ] || return 0
+  # Rows the early promote queued were in the queue pass above; a pass whose early promote queued none, or a held queue pass, goes on to settle or start what is left.
+  [ "$EARLY_FILLED" = 0 ] || [ -n "$QUEUE_HELD$CHECKOUT_HELD" ] || return 0
   # Past the gates already: what fill promoted starts now, through the same start as any item.
   pass_queue && items=$NEXT_QUEUED || { settle FAILED "the queue's runnable items could not be read"; return 1; }
   [ -n "$items" ] || { settle_board NOOP "no row qualifies this pass${FILL_HELD:+; the fill held: $FILL_HELD}${FLOOR_SHORT:+; $FLOOR_SHORT}"; return 0; }

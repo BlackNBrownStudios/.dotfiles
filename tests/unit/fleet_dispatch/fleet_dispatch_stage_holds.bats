@@ -81,17 +81,15 @@ setup_rows() {
 }
 
 # 2026-12-04: the promote after the pass walked the whole board again after the pass's fill had taken every row it offered, about 20s a pass for none (ar-7459).
-@test "promote_ready: after the pass's own fill, it does not walk the board again; a floor fill or a dry one does not count" {
+@test "promote_ready: after the pass's own fill, it does not walk the board again; a dry one does not count" {
   setup_rows
   DRY=0 JUDGE_RC='' FILL_DRAINED=1 run promote_ready
   assert_success
   assert_output --partial "promote: this pass's fill took every row the board offers"
   assert_equal "$(queued_slugs)" ''
-  # What sets it: a fill with no floor; one of a floor does not.
-  DRY=0 JUDGE_RC='' fill_day sprint
-  [ -z "$FILL_DRAINED" ] || fail "a floor fill read as a full one"
+  # What sets it: a real fill.
   DRY=0 JUDGE_RC='' fill_day
-  [ "$FILL_DRAINED" = 1 ] || fail "a fill with no floor did not say so"
+  [ "$FILL_DRAINED" = 1 ] || fail "a fill did not say so"
   # A dry fill never sets it.
   DRY=1 JUDGE_RC='' fill_day
   [ -z "$FILL_DRAINED" ] || fail "a dry fill read as a full one"
@@ -99,21 +97,21 @@ setup_rows() {
 
 @test "stopped: each held stage is one line naming who, why and how it clears; --json leaves them out; none held prints none" {
   hold_stages promote land
-  run cmd_stopped
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_success
   assert_line 'Promote held since 2026-12-01T09:00:00Z by human: board audit. Clears with agent-hold release promote.'
   assert_line 'Land held since 2026-12-01T09:00:00Z by human: board audit. Clears with agent-hold release land.'
   refute_line --partial 'Intake held'
   # --json is the pass's line alone: Home shows each hold already.
-  run cmd_stopped --json
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped --json
   assert_success
   refute_output --partial 'Promote held'
   # A registry that cannot be read holds every stage, and says why.
-  AGENT_FLOW_FILE="$SANDBOX/missing.json" run cmd_stopped
+  AGENT_FLOW_FILE="$SANDBOX/missing.json" run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_output --partial 'names no hold for it, so its switch cannot be read. Clears once its switch can be read.'
   # NEGATIVE CONTROL: nothing held, nothing printed.
   stub agent-hold 'exit 0'
-  run cmd_stopped
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_success
   assert_output ''
 }
@@ -125,7 +123,7 @@ set_in_loop() { export SETTINGS_OVERRIDES="$SANDBOX/overrides"; printf 'human.in
 @test "human in loop on: stopped lists promote, dispatch and land as human in loop and never intake; off lists none; a real hold keeps its own words (ar-8564)" {
   stub agent-hold 'exit 0'
   set_in_loop on
-  run cmd_stopped
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_success
   assert_line 'Promote held: human in loop. Clears when the human sets human.in_loop off.'
   assert_line 'Dispatch held: human in loop. Clears when the human sets human.in_loop off.'
@@ -133,13 +131,13 @@ set_in_loop() { export SETTINGS_OVERRIDES="$SANDBOX/overrides"; printf 'human.in
   refute_line --partial 'Intake'
   # A hold that stands keeps its own who and why: the in-loop stop does not cover it.
   hold_stages land
-  run cmd_stopped
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_line 'Land held since 2026-12-01T09:00:00Z by human: board audit. Clears with agent-hold release land.'
   assert_line 'Promote held: human in loop. Clears when the human sets human.in_loop off.'
   # NEGATIVE CONTROL: off, nothing is listed for this cause.
   stub agent-hold 'exit 0'
   set_in_loop off
-  run cmd_stopped
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_success
   assert_output ''
 }

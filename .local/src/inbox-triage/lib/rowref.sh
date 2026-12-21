@@ -6,8 +6,8 @@
 # them were filed as human rows, plan optimized-finding-falcon): it is left, and
 # `notes ptask <p> reopen <id>` takes the row back. `(was <id>)` is a row `notes ptask unfile` sent
 # back for the planner: never typed-and-filed (that path files on the human lane), it goes to the
-# model, which picks its lane. A `(was <id>)` line of a project whose dispatch switch reads core or off
-# (HELD, seen.sh's dispatch_core_off) is left instead: filed again it would only wait on that board under a
+# model, which picks its lane. A `(was <id>)` line of a project whose dispatch switch reads off
+# (HELD, seen.sh's dispatch_off) is left instead: filed again it would only wait on that board under a
 # new id, and unfile would loop (110 rows on 2026-12-16, plan show-me-all-347-keen-karp). An [outbox]
 # line names no project to reopen in, so it takes its usual path.
 ROW_REF_RE='[(]row (?<id>[a-z][a-z0-9]*-[0-9]+)[,)]'

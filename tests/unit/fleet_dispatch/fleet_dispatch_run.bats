@@ -155,22 +155,22 @@ load 'run'
            {project: "game", queued: true, tasks: [{id: "gm-5", state: "open"}]}]' > "$NOTES_FIXTURE/board.sprints"
   # A dry run and a held pass queue no sprint row.
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-  refute_output --partial 'of the open sprint ahead of the queue pass'
+  refute_output --partial 'ahead of the queue pass'
   [ -z "$(qitem queued gm-9)" ] || fail "a dry run queued the sprint row"
   stub agent-hold 'exit 1'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  refute_output --partial 'of the open sprint ahead of the queue pass'
+  refute_output --partial 'ahead of the queue pass'
   [ -z "$(qitem queued gm-9)" ] || fail "a held pass queued the sprint row"
   stub agent-hold 'exit 0'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'queued 1 dispatchable row(s) of the open sprint ahead of the queue pass'
+  assert_output --partial 'promoted 2 row(s) ahead of the queue pass'
   assert_output --partial 'started game-agent-1: game: gm-9'
   refute_output --partial 'game: two'
   [ -n "$(qitem running gm-9)" ] || fail "the sprint row did not start: $(ls "$AGENT_QUEUE_DIR"/*/)"
   [[ " $(qfield "$(qitem running gm-9)" tags) " == *" sprint "* ]] || fail "the item has no sprint tag"
-  # The off-sprint row is queued by the pass's own fill after the queue pass, so it waits.
-  [ -n "$(qitem queued gm-5)" ] || fail "the pass's fill did not queue the off-sprint row"
+  # The off-sprint row is promoted in the same pass, behind the sprint row in the rank, so it waits.
+  [ -n "$(qitem queued gm-5)" ] || fail "the pass's promote did not queue the off-sprint row"
 }
 
 

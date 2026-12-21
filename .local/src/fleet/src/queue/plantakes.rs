@@ -148,7 +148,8 @@ pub(super) fn phase_hold(prio: &str, tags: &str, at: &str) -> (String, String) {
 /// plan_dep_wait: what a phase item waits on, and the earlier items still unfiled (`pend`) that
 /// wait cannot name yet. `base` waits on --after alone.
 pub(super) struct Waits<'a> {
-    pub prefix: &'a str,
+    /// The slug of the row whose first phase is N (Run::chain_slug).
+    pub chain: &'a dyn Fn(&str) -> String,
     pub after: &'a str,
     pub key: &'a HashMap<String, String>,
     pub item_key: &'a HashSet<String>,
@@ -164,7 +165,7 @@ impl Waits<'_> {
         }
         let (mut wait, mut pend) = (Vec::new(), Vec::new());
         for d in dep.split(',').filter(|d| !d.is_empty()) {
-            let s = format!("{}-p{d}", self.prefix);
+            let s = (self.chain)(d);
             let mut k = self.key.get(&s).cloned().unwrap_or_default();
             if !takes.is_empty() && self.item_key.contains(&s) {
                 k.clear();
@@ -250,8 +251,15 @@ mod tests {
         let item_key: HashSet<String> = HashSet::from(["p-p1".to_string()]);
         let none = HashMap::new();
         let filed = vec!["p-p1".to_string()];
+        let chain = |d: &str| {
+            if d == "3" {
+                "p-p3-2".to_string()
+            } else {
+                format!("p-p{d}")
+            }
+        };
         let w = Waits {
-            prefix: "p",
+            chain: &chain,
             after: "x",
             key: &key,
             item_key: &item_key,
@@ -265,5 +273,7 @@ mod tests {
             w.of("1,2", "ar-5"),
             ("p-p1,p-p2".into(), vec!["p-p1".into()])
         );
+        // A row unclash renamed is waited on by its own slug, not the done item's `<prefix>-p<N>`.
+        assert_eq!(w.of("3", ""), ("p-p3-2".into(), vec![]));
     }
 }

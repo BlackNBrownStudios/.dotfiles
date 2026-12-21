@@ -15,7 +15,7 @@ struct Run {
     cause: String,
 }
 
-fn s(x: &str) -> Value {
+pub(super) fn s(x: &str) -> Value {
     Value::Str(x.to_string())
 }
 

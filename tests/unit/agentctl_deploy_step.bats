@@ -191,6 +191,27 @@ EOS
 --limit h-x"
 }
 
+# ar-10942: release-state's `git fetch forgejo master` in the same checkout every 15 minutes wrote its own for-merge line
+# into FETCH_HEAD while the step's fetch ran, and `git pull --ff-only` read two heads: "Cannot fast-forward to multiple
+# branches". The hook plays that second fetcher: it appends one more for-merge line while the step's fetch updates refs.
+@test "an after-merge fast-forward holds while another fetch in the checkout writes FETCH_HEAD (ar-10942)" {
+  tip=$(upstream)
+  cat > "$CHECKOUT/.git/hooks/reference-transaction" <<'EOS'
+#!/usr/bin/env bash
+[ "$1" = committed ] || exit 0
+grep -q ' refs/remotes/' || exit 0
+printf '%s\t\tbranch '"'"'other'"'"' of elsewhere\n' "$(git rev-parse HEAD)" >> "$(git rev-parse --git-dir)/FETCH_HEAD"
+EOS
+  chmod +x "$CHECKOUT/.git/hooks/reference-transaction"
+  am_task 'apply-stub --limit h-x'
+  run "$STEP_BIN" after-merge-abc-42-x-r
+  assert_success
+  assert_output --partial 'deploy-step: WORKED: apply-stub --limit h-x'
+  assert_equal "$(git -C "$CHECKOUT" rev-parse HEAD)" "$tip"
+  # NEGATIVE CONTROL: the hook did write a second for-merge line, the one `git pull` refused on
+  assert_equal "$(grep -vc not-for-merge "$CHECKOUT/.git/FETCH_HEAD")" 2
+}
+
 @test "an after-merge checkout that does not fast-forward is FAILED before anything runs" {
   # no upstream to fast-forward to
   am_task 'apply-stub --limit h-x'

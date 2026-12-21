@@ -102,7 +102,7 @@ load 'fleet_dispatch_run_trainee'
   verdict game agent tr-vague dispatch
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'trainee floor: promoted row tr-vague to queue item tr-vague for gotrain'
+  assert_output --partial 'started queue item tr-vague on gotrain'
   # The diff is where the sandbox's limit holds: markdown anywhere and shell outside a cargo or npm tree pass.
   base=$(git -C "$r" rev-parse HEAD)
   echo 'echo there' >> "$r/scripts/setup"; echo more >> "$r/crate/README.md"; git -C "$r" add -A
@@ -133,8 +133,8 @@ load 'fleet_dispatch_run_trainee'
   assert_equal "$(jq -c '[.eligible, (.refused | map(.why))]' <<<"$output")" '[1,["it names a file which the repo does not track"]]'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'trainee floor: promoted row tr-plain to queue item tr-plain for gotrain'
-  refute_output --partial 'promoted row tr-brief'
+  assert_output --partial 'started queue item tr-plain on gotrain'
+  refute_output --partial 'started queue item tr-brief on gotrain'
 }
 
 @test "trainee floor: the harness whose last trainee start is oldest walks the board first, not the first by name, and trainee-pool shows that order (ar-7624)" {
@@ -170,6 +170,6 @@ load 'fleet_dispatch_run_trainee'
   assert_equal "$(jq -cS '[.sources[].next[]] | map({(.harness): .id}) | add' <<<"$output")" '{"atrain":null,"gotrain":"tr-one"}'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'trainee floor: promoted row tr-one to queue item tr-one for gotrain'
+  assert_output --partial 'started queue item tr-one on gotrain'
   refute_output --partial 'for atrain'
 }

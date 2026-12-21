@@ -23,6 +23,8 @@ setup() {
   # No estimates unless a test writes one: the host's fleet-bench reads the host's sessions, and a
   # failed read there is named unreadable (fleet-bench eta), so a test must never reach it.
   printf '#!/usr/bin/env bash\n' > "$SANDBOX/bin/fleet-bench"; chmod +x "$SANDBOX/bin/fleet-bench"
+  # Nothing stopped unless a test says so: a missing or skewed fleet-dispatch is named unreadable (dispatch stopped).
+  printf '#!/usr/bin/env bash\n' > "$SANDBOX/bin/fleet-dispatch"; chmod +x "$SANDBOX/bin/fleet-dispatch"
   ss_script <<'SS'
 echo "$*" >> "$LEDGER_DIR/calls"
 case "$1" in
