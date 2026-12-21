@@ -18,8 +18,8 @@ use super::{
     addsteps, admit, admitops, closerows, gate, hold, setops, setrows, store, story, storyprio,
     takes, writers,
 };
-use crate::ask::reply::oneline;
-use crate::ask::set::{pair, write_header};
+use crate::store::set::{pair, write_header};
+use crate::store::text::oneline;
 use project_map::Registry;
 use std::path::{Path, PathBuf};
 

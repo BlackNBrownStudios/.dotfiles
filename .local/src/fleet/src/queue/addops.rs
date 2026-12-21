@@ -222,7 +222,7 @@ pub(super) fn model(agent: &str, sid: &str) -> String {
     if sid.is_empty() || !matches!(agent, "" | "claude") {
         return String::new();
     }
-    crate::ask::session::transcript(sid)
+    agent_core::session::transcript(sid)
         .map(|t| agent_core::transcript::main_model(&t))
         .unwrap_or_default()
 }

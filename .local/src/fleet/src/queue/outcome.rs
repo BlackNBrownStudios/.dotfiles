@@ -17,7 +17,7 @@
 //!
 //! Ops:
 //! - `outcome-stamp <file> --held --kinds <kinds.json> --unrated <ends>`: write or drop the done item's
-//!   `outcome:` (ask/set.rs write_header), the caller holding the exclusive lock; an unchanged item is not
+//!   `outcome:` (store/set.rs write_header), the caller holding the exclusive lock; an unchanged item is not
 //!   rewritten. Every close calls it (move done, close in cancelverbs.rs), and so does a set on a done item.
 //! - `outcome-of <file> [--status S] [--end E] --kinds .. --unrated ..`: print the outcome the header gives
 //!   with those fields put in first (close.rs close-check asks the same of a close ok).
@@ -33,10 +33,10 @@
 use super::cli::{take_exclusive, whole, EX_IOERR, EX_NO};
 use super::items::header_last;
 use super::store;
-use crate::ask::set::write_header;
 use crate::call::Call;
 use crate::clock;
 use crate::json::{self, Value};
+use crate::store::set::write_header;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
