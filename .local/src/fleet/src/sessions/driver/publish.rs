@@ -2,7 +2,8 @@
 //! `@fleet_stage` and `@fleet_labels` options on each tmux window, and every fleet worker's copy.
 //! `store publish --state FILE` runs it over a document already on disk.
 
-use super::super::views;
+use super::super::collect::text_of;
+use super::super::views::{self, str_val};
 use super::lease_held;
 use crate::ask::sys::{self, Opt};
 use crate::bench::prom::{gauge, Series};
@@ -14,9 +15,7 @@ use std::path::Path;
 /// --write on another host, or a pass that outlived its lease, would write the copy `fleet-lease
 /// renew` just removed there (ar-4375).
 pub fn all(state: &Path) {
-    let doc = std::fs::read(state)
-        .ok()
-        .and_then(|b| json::parse(&String::from_utf8_lossy(&b)));
+    let doc = json::parse(&text_of(state));
     let held = lease_held();
     if held {
         metrics(doc.as_ref());
@@ -53,12 +52,8 @@ fn labelled(session: &Value, label: &str) -> bool {
         .any(|l| l.as_str() == Some(label))
 }
 
-fn str_of(s: &str) -> Value {
-    Value::Str(s.to_string())
-}
-
 fn project(s: &Value) -> Value {
-    s.or("project", &str_of("")).clone()
+    s.or("project", &str_val("")).clone()
 }
 
 /// The per-session gauges: name, help, the session's key.
@@ -148,7 +143,7 @@ fn fleet_gauges(out: &mut String, doc: &Value, sessions: &[&Value]) {
     let counts: Vec<Series> = match doc.at("counts") {
         Value::Obj(kv) => kv
             .iter()
-            .map(|(k, v)| (vec![("bucket", str_of(k))], v.clone()))
+            .map(|(k, v)| (vec![("bucket", str_val(k))], v.clone()))
             .collect(),
         _ => Vec::new(),
     };
@@ -161,7 +156,7 @@ fn fleet_gauges(out: &mut String, doc: &Value, sessions: &[&Value]) {
     let vocab = doc.at("vocab");
     let flag = |list: &str, b: &Value| {
         let held = vocab.at(list).items().contains(b);
-        str_of(if held { "1" } else { "0" })
+        str_val(if held { "1" } else { "0" })
     };
     let places = vocab
         .at("buckets")
@@ -429,7 +424,7 @@ mod tests {
     fn a_silent_worker_and_this_machine_get_no_copy() {
         let roster: Vec<Value> = ["holder", "razer-laptop", "hp-victus", ""]
             .iter()
-            .map(|n| Value::obj(vec![("name", str_of(n))]))
+            .map(|n| Value::obj(vec![("name", str_val(n))]))
             .collect();
         assert_eq!(reached(&roster, &doc(DOC), "holder"), ["razer-laptop"]);
     }

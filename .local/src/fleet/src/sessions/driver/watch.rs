@@ -5,7 +5,6 @@
 use super::super::ledger::Ledger;
 use super::super::tick;
 use super::{lease_held, now};
-use std::io::Write;
 use std::path::Path;
 
 /// The sweep a tick makes once it holds `watch.lock` and the lease, under this minute's stamp: a
@@ -28,15 +27,7 @@ pub(super) fn sweep(l: &Ledger, cur: &Path, blind: &Path, grace_h: i64) -> Resul
     let t = now();
     let stamp = crate::clock::local_minute(t).replace('T', " ");
     section(l, cur, blind, &stamp, |cells| {
-        let keep_d = super::super::ledger::keep_d()
-            .map_err(|why| {
-                crate::call::say(
-                    "fleet-sessions",
-                    &format!("{why}; no nudge entry or claim pruned"),
-                )
-            })
-            .ok();
-        l.prune_ledger(cells, grace_h, keep_d, t);
+        l.prune_ledger(cells, grace_h, super::super::ledger::keep_d_or_say(), t);
     })
     .map_err(|e| e.to_string())?;
     Ok(true)
@@ -63,8 +54,7 @@ fn section(
                         .into_iter()
                         .map(|l| l + "\n")
                         .collect();
-                    let tmp = cur.with_extension("kept");
-                    std::fs::write(&tmp, out).and_then(|()| std::fs::rename(&tmp, cur))
+                    std::fs::write(cur, out)
                 }
                 _ => Err(std::io::Error::other("a cells file could not be read")),
             };
@@ -92,12 +82,7 @@ fn log(l: &Ledger, prev: &str, cur: &str, stamp: &str) {
     if moved.is_empty() {
         return;
     }
-    let logged = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(l.dir.join("watch.log"))
-        .and_then(|mut f| f.write_all(moved.as_bytes()));
-    if let Err(e) = logged {
+    if let Err(e) = agent_core::files::append(&l.dir.join("watch.log"), &moved) {
         eprintln!("fleet-sessions: watch.log: {e}");
     }
 }

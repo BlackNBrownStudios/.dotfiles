@@ -3,21 +3,21 @@
 //! one already written (a slow 10-minute pass finishing after an ask-event pass) leaves the newer
 //! document alone. Each session carries its eta cell and its overdue verdict.
 
+use super::super::collect::text_of;
 use super::super::tick::{self, Doc};
-use super::{json_rows, print_lines, publish, read_some, unreadable, Cfg, Eta};
+use super::{json_rows, print_lines, publish, unreadable, Cfg, Eta};
+use crate::acct::cli;
 use crate::ask::{list, sys};
 use crate::dispatch::{self, live, reads};
+use crate::json::{self, Value};
 use crate::{clock, proof};
 use agent_core::asks::{self, Scope};
+use agent_core::files;
 use std::fs::{self, File};
-use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
-use std::sync::mpsc;
-use std::time::Duration;
 
 /// How long a write waits for another pass's before it gives up.
-const LOCK_WAIT: Duration = Duration::from_secs(30); // mechanism: the `flock -w 30` the bash write took; a rename holds it for milliseconds
+const LOCK_WAIT_S: u64 = 30; // mechanism: the `flock -w 30` the bash write took; a rename and a publish end well inside it
 
 /// Write the document of this pass's rows, then publish it; `print` also prints the rows as
 /// `--json` does. The exit code: 1, said on stderr, when nothing could be written.
@@ -29,17 +29,14 @@ pub(super) fn state(
     eta: &Eta,
     print: bool,
 ) -> i32 {
-    let json = if rows.is_empty() {
-        String::new()
-    } else {
-        json_rows(cfg, scratch, rows)
-    };
+    let json = json_rows(cfg, scratch, rows);
     if print {
         print_lines(&json);
     }
     match replace(cfg, scratch, started, &json, eta) {
-        Ok(true) => publish::all(cfg.ledger.state),
-        Ok(false) => (),
+        // The lock is held through the publish, so two passes never publish over each other.
+        Ok(Some(_held)) => publish::all(cfg.ledger.state),
+        Ok(None) => (),
         Err(why) => {
             eprintln!("fleet-sessions: {why}");
             return 1;
@@ -48,8 +45,15 @@ pub(super) fn state(
     0
 }
 
-/// Put the new document in place; false when a newer pass's is there already.
-fn replace(cfg: &Cfg, scratch: &Path, started: i64, json: &str, eta: &Eta) -> Result<bool, String> {
+/// Put the new document in place and return the lock it went in under; None when a newer pass's is
+/// there already.
+fn replace(
+    cfg: &Cfg,
+    scratch: &Path,
+    started: i64,
+    json: &str,
+    eta: &Eta,
+) -> Result<Option<File>, String> {
     let file = cfg.ledger.state;
     let dir = file
         .parent()
@@ -58,28 +62,7 @@ fn replace(cfg: &Cfg, scratch: &Path, started: i64, json: &str, eta: &Eta) -> Re
     fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let text = document(cfg, scratch, started, json, eta)
         .map_err(|e| format!("could not build {}: {e}", file.display()))?;
-    let ns = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let tmp = dir.join(format!(".state.{}.{ns}", std::process::id()));
-    let done = write_new(&tmp, &text)
-        .map_err(|e| format!("could not build {}: {e}", file.display()))
-        .and_then(|()| swap(dir, &tmp, file, started));
-    if !matches!(done, Ok(true)) {
-        let _ = fs::remove_file(&tmp);
-    }
-    done
-}
-
-/// A new file only its owner reads, holding all of `text`: a write cut short is an error, so half a
-/// document is never renamed into place.
-fn write_new(path: &Path, text: &str) -> std::io::Result<()> {
-    let mut f = File::options()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)?;
-    f.write_all(text.as_bytes())
+    swap(dir, file, &text, started)
 }
 
 /// The document (schema 2, its keys and their whys: tick.rs state_doc), from the pass's files, the
@@ -108,8 +91,8 @@ fn document(
             "{}\n".into()
         });
     let (unread, silent) = (
-        read_some(&scratch.join("unreadable")),
-        read_some(&scratch.join("silent")),
+        text_of(&scratch.join("unreadable")),
+        text_of(&scratch.join("silent")),
     );
     let host = std::env::var("FLEET_HOST").unwrap_or_default();
     let d = Doc {
@@ -139,7 +122,7 @@ fn stopped() -> Option<String> {
     Some(reads::stopped(held.as_deref(), clock::now(), min, true).unwrap_or_default())
 }
 
-/// Take `<dir>/.lock`, waiting at most `LOCK_WAIT`; the lock goes with the file returned.
+/// Take `<dir>/.lock`, waiting at most `LOCK_WAIT_S`; the lock goes with the file returned.
 fn lock(dir: &Path) -> Result<File, String> {
     let path = dir.join(".lock");
     let said = |e: std::io::Error| format!("{}: {e}", path.display());
@@ -149,34 +132,29 @@ fn lock(dir: &Path) -> Result<File, String> {
         .truncate(true)
         .open(&path)
         .map_err(said)?;
-    let waiter = file.try_clone().map_err(said)?;
-    let (tx, rx) = mpsc::channel();
-    // std has no timed lock: the wait blocks on its own thread and the timeout bounds it. A thread
-    // still waiting when this gives up holds only a clone, so what it takes is released with it.
-    std::thread::spawn(move || {
-        let _ = tx.send(waiter.lock());
-    });
-    match rx.recv_timeout(LOCK_WAIT) {
-        Ok(Ok(())) => Ok(file),
-        _ => Err(format!("{} busy", path.display())),
-    }
+    files::flock_within(file, files::Mode::Exclusive, LOCK_WAIT_S)
+        .map_err(said)?
+        .ok_or_else(|| format!("{} busy", path.display()))
 }
 
-/// Rename `tmp` over `file` unless a later pass wrote it, and wake a dispatch kick when the live
-/// count fell.
-fn swap(dir: &Path, tmp: &Path, file: &Path, started: i64) -> Result<bool, String> {
-    let _held = lock(dir)?;
-    if generated(file) > started as f64 {
-        return Ok(false);
+/// Rename a document of `text`, which only its owner reads, over `file` unless a later pass wrote
+/// it, and wake a dispatch kick when the live count fell.
+fn swap(dir: &Path, file: &Path, text: &str, started: i64) -> Result<Option<File>, String> {
+    let held = lock(dir)?;
+    let old = live::document(file, None);
+    let generated = old.as_ref().and_then(|d| d.at("generated_epoch").as_f64());
+    if generated.unwrap_or(0.0) > started as f64 {
+        return Ok(None);
     }
     // The document counts a session as live until a write drops it, so the wake an item's close
     // writes (agent-queue) can reach a kick that still sees it live and starts nothing. The write
     // that lowers the count is the event: wake a kick once the new document is in place, so it reads
     // the lower count (ar-5046). Here, not in the tick, so a hand or shepherd --write that lowers
     // the count wakes it too. A stale old document can add one harmless extra kick.
-    let was = live_count(file);
-    fs::rename(tmp, file).map_err(|e| format!("{}: {e}", file.display()))?;
-    match (was, live_count(file)) {
+    let was = old.as_ref().and_then(live_count);
+    cli::replace(file, text.as_bytes(), 0o600)
+        .map_err(|e| format!("could not build {}: {e}", file.display()))?;
+    match (was, json::parse(text).as_ref().and_then(live_count)) {
         (Some(was), Some(now)) if now < was => wake(was, now),
         (_, Some(_)) => (),
         (_, None) => eprintln!(
@@ -184,20 +162,13 @@ fn swap(dir: &Path, tmp: &Path, file: &Path, started: i64) -> Result<bool, Strin
             file.display()
         ),
     }
-    Ok(true)
-}
-
-/// The `generated_epoch` of the document on disk, or 0.
-fn generated(file: &Path) -> f64 {
-    crate::json::parse(&read_some(file))
-        .and_then(|d| d.at("generated_epoch").as_f64())
-        .unwrap_or(0.0)
+    Ok(Some(held))
 }
 
 /// The live sessions of a document, by the rule fleet-dispatch's pace target counts by (its
-/// live.rs); None when it is missing or unreadable.
-fn live_count(file: &Path) -> Option<usize> {
-    live::document(file, None).and_then(|d| live::live(&d).map(|l| l.len()))
+/// live.rs); None when it lists no sessions.
+fn live_count(doc: &Value) -> Option<usize> {
+    live::live(doc).map(|l| l.len())
 }
 
 fn wake(was: usize, now: usize) {
@@ -210,28 +181,22 @@ mod tests {
     use crate::test_util::Scratch;
 
     #[test]
-    fn the_document_on_disk_says_when_its_pass_started() {
-        let s = Scratch::new("state-generated");
-        let f = s.0.join("state.json");
-        assert_eq!(generated(&f), 0.0);
-        fs::write(&f, "{\"generated_epoch\": 1798000000}\n").unwrap();
-        assert_eq!(generated(&f), 1798000000.0);
-        // negative control: a file that is no document dates nothing
-        fs::write(&f, "{\"generated_epoch\": ").unwrap();
-        assert_eq!(generated(&f), 0.0);
-    }
-
-    #[test]
-    fn a_new_document_is_the_owners_alone_and_never_overwrites() {
+    fn an_older_pass_leaves_the_newer_document_and_only_the_owner_reads_it() {
         use std::os::unix::fs::PermissionsExt;
-        let s = Scratch::new("state-new");
-        let f = s.0.join(".state.1");
-        write_new(&f, "{}\n").unwrap();
+        let s = Scratch::new("state-swap");
+        let f = s.0.join("state.json");
+        let newer = "{\"generated_epoch\": 1798000000, \"sessions\": []}\n";
+        assert!(swap(&s.0, &f, newer, 1_798_000_000).unwrap().is_some());
         assert_eq!(
             fs::metadata(&f).unwrap().permissions().mode() & 0o777,
             0o600
         );
-        assert!(write_new(&f, "other\n").is_err());
-        assert_eq!(fs::read_to_string(&f).unwrap(), "{}\n");
+        let older = "{\"generated_epoch\": 1797999999, \"sessions\": []}\n";
+        assert!(swap(&s.0, &f, older, 1_797_999_999).unwrap().is_none());
+        assert_eq!(fs::read_to_string(&f).unwrap(), newer);
+        // negative control: a file that is no document dates nothing, so the same pass replaces it
+        fs::write(&f, "{\"generated_epoch\": ").unwrap();
+        assert!(swap(&s.0, &f, older, 1_797_999_999).unwrap().is_some());
+        assert_eq!(fs::read_to_string(&f).unwrap(), older);
     }
 }

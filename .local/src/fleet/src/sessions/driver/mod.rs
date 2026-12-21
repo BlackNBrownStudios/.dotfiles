@@ -10,10 +10,11 @@ mod watch;
 mod write;
 
 use super::board::{self, Joins};
-use super::collect::{append, cpu_ms, Cpu, Prof};
+use super::collect::{append, cpu_ms, text_of, Cpu, Prof};
 use super::ledger::Ledger;
 use super::{browsers, health, tick};
 use crate::ask::sys::{self, Opt};
+use crate::bench::native::lease;
 use crate::clock::now;
 use crate::json::Value;
 use crate::signals;
@@ -85,24 +86,13 @@ pub struct Cfg<'a> {
 
 /// This machine holds the fleet lease, as it last read it (no network): `fleet-lease held` exits 0.
 pub fn lease_held() -> bool {
-    let lease = std::env::var("FLEET_LEASE")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| "fleet-lease".into());
-    sys::run(&[&lease, "held"], &Opt::silent()).ok()
+    sys::run(&[&lease(), "held"], &Opt::silent()).ok()
 }
 
 /// A source the pass could not read, named in the state document; a note that cannot be written is
 /// dropped, as the shell's `>>` into a removed scratch dir was.
 fn unreadable(scratch: &Path, source: &str) {
     let _ = append(&scratch.join("unreadable"), source);
-}
-
-/// The text of a file a pass writes only when it has a line for it: missing is empty.
-fn read_some(p: &Path) -> String {
-    std::fs::read(p)
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
-        .unwrap_or_default()
 }
 
 /// Run one pass and `mode` over its rows; the exit code.
@@ -120,21 +110,12 @@ pub fn run(cfg: &Cfg, mode: Mode) -> Result<i32, String> {
     let scratch = Scratch::new()?;
     signals::catch();
     let done = pass(cfg, mode, &scratch.0, started);
-    match signals::received() {
+    let signal = signals::received();
+    if let Some(t) = &timer {
         // The run that times out is the one whose stages matter, so it is summed too (ar-8456).
-        Some(sig) => {
-            if let Some(t) = &timer {
-                t.summary("was stopped after");
-            }
-            Ok(128 + sig)
-        }
-        None => {
-            if let Some(t) = &timer {
-                t.summary("took");
-            }
-            done
-        }
+        t.summary(signal.map_or("took", |_| "was stopped after"));
     }
+    signal.map_or(done, |sig| Ok(128 + sig))
 }
 
 fn pass(cfg: &Cfg, mode: Mode, scratch: &Path, started: i64) -> Result<i32, String> {
@@ -155,8 +136,7 @@ fn pass(cfg: &Cfg, mode: Mode, scratch: &Path, started: i64) -> Result<i32, Stri
     });
     match mode {
         Mode::Rows => print_lines(&rows),
-        Mode::Json if !rows.is_empty() => print_lines(&json_rows(cfg, scratch, &rows)),
-        Mode::Json => (),
+        Mode::Json => print_lines(&json_rows(cfg, scratch, &rows)),
         Mode::Close => return Ok(close_row(cfg, scratch, &rows)),
         Mode::Write => {
             let eta = eta(cfg, scratch);
@@ -177,6 +157,9 @@ fn print_lines(text: &str) {
 /// it. A takeover ledger that cannot be read is named unreadable and read as none; a row that fails
 /// is said and left out.
 fn json_rows(cfg: &Cfg, scratch: &Path, rows: &str) -> String {
+    if rows.is_empty() {
+        return String::new();
+    }
     let mut joins = Joins::default();
     joins.read_closed(cfg.ledger.closed);
     joins.read_blind(&scratch.join("blind"));
@@ -211,11 +194,11 @@ fn close_row(cfg: &Cfg, scratch: &Path, rows: &str) -> i32 {
         eprintln!("fleet-sessions: no live session {me}");
         return 2;
     };
-    if read_some(&scratch.join("blind"))
+    if text_of(&scratch.join("blind"))
         .lines()
         .any(|l| l == me || l == "*")
     {
-        let named = read_some(&scratch.join("unreadable"));
+        let named = text_of(&scratch.join("unreadable"));
         let mut named: Vec<&str> = named.lines().collect();
         named.sort_unstable();
         named.dedup();

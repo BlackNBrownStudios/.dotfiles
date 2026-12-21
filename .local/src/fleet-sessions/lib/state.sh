@@ -261,3 +261,14 @@ held_item_now() {
     | .blockers = [(.blockers // [])[] | select((capture("^its item (?<s>[^ ]+) (is running here|is still open with every phase done or queued|waits until watch [^ ]+ reads OK, every phase done or queued|failed: its PR [^ ]+ closed without merging)$").s // "") as $s
                      | $s | IN($d[]) | not)]' "${moved_slugs[@]}" <<<"$row" 2>/dev/null || printf '%s\n' "$row"
 }
+
+# list_view: the bare table (a row per session, grouped by bucket) from the state document, the one
+# every view reads, so it costs no pass. On a worker the document is the lease holder's push (the fleet
+# crate's src/sessions/driver/publish.rs). Its age is the first line; one older than FLEET_STATE_STALE_SECS,
+# or none, exits 1 naming --fresh (a full pass) and the timer, and never runs a pass of its own.
+list_view() {
+  local worker=()
+  # A worker runs no timer, and its own pass is blind (on_worker): only the lease holder's push helps.
+  ! on_worker || worker=(--worker)
+  sess_store list-view --state "$STATE_FILE" --stale "$("$SESSIONS_BIN/agent-core" state stale-secs)" --order "$BUCKET_ORDER" "${worker[@]}"
+}

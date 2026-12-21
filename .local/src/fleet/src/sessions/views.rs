@@ -70,7 +70,7 @@ fn not_doc(f: &Path) -> String {
     format!("fleet-sessions: {} is not a state document", f.display())
 }
 
-fn str_val(s: &str) -> Value {
+pub(super) fn str_val(s: &str) -> Value {
     Value::Str(s.into())
 }
 

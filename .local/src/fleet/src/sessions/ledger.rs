@@ -24,6 +24,18 @@ pub fn keep_d() -> Result<i64, String> {
     ))
 }
 
+/// `keep_d` for a prune: a setting that cannot be read is said and None, which sweeps the labels alone.
+pub(super) fn keep_d_or_say() -> Option<i64> {
+    keep_d()
+        .map_err(|why| {
+            crate::call::say(
+                "fleet-sessions",
+                &format!("{why}; no nudge entry or claim pruned"),
+            )
+        })
+        .ok()
+}
+
 /// A refused call: the exit code the bash function returned, and its line for stderr.
 #[derive(Debug, PartialEq)]
 pub struct Refused(pub i32, pub String);

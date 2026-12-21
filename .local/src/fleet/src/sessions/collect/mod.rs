@@ -12,6 +12,7 @@
 //! with its shard thread's own, `remote@<host>` with each peer's (remote.rs).
 
 mod reads;
+pub(super) use reads::text_of;
 mod remote;
 mod row;
 

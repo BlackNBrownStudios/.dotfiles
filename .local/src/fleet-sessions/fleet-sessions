@@ -288,11 +288,6 @@ CLOSED="$LEDGER/.closed"
 # judges.md) needs this. A `*.jsonl` in the store, so store-sync merges two machines' lines as a union.
 NUDGES="$LEDGER/nudges.jsonl"
 
-# --- tmux projection ----------------------------------------------------------------------
-# The state document's stage and labels, copied onto each session's tmux window as @fleet_stage
-# and @fleet_labels, so the window-status format (.tmux.conf) and agent-panel show them. It is a
-# projection, never read back as a fact. Targets are <server>/<session>:<window>.
-
 # STORE_TOPS: the stores' roots, read once per process by store_tops (lib/core.sh) for the pass (collect's --tops).
 STORE_TOPS=""
 

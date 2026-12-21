@@ -128,13 +128,15 @@ pub fn counts(doc: &Value) -> Option<Value> {
         .iter()
         .filter(|s| s.at("by").as_str() == Some("dispatch"))
         .collect();
-    let n = |x: usize| Value::Num(x as f64);
     Some(Value::obj(vec![
-        ("live", n(live.len())),
-        ("needs", n(needs)),
-        ("working", n(live.iter().filter(working).count())),
-        ("dispatch", n(dispatch.len())),
-        ("stalled", n(dispatch.iter().filter(|s| stalled(s)).count())),
+        ("live", json::count(live.len())),
+        ("needs", json::count(needs)),
+        ("working", json::count(live.iter().filter(working).count())),
+        ("dispatch", json::count(dispatch.len())),
+        (
+            "stalled",
+            json::count(dispatch.iter().filter(|s| stalled(s)).count()),
+        ),
     ]))
 }
 
