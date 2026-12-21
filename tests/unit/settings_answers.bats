@@ -35,3 +35,18 @@ setup() {
   [ "$n" -gt 150 ]
   assert_equal "$bad" ""
 }
+
+# tests/pick.sh reads a test's code, not its fixture, so the repo files the answers hold are named here: a
+# change to kinds.json that left the recorded answer stale merged with this file unpicked (#6687).
+@test "each repo conf the fixture's answers read is named here, so a change to one picks this file" {
+  local -a confs=(
+    .config/claude-acct/pace.conf
+    .config/claude-acct/sources
+    .config/fleet-dispatch/classes.json
+    .config/fleet-dispatch/kinds.json
+    .config/fleet-dispatch/workers.json
+  )
+  run bash -c 'grep -o "<repo>/\.config/[A-Za-z0-9._/-]*" "$1" | sed "s,^<repo>/,," | LC_ALL=C sort -u' _ "$FIXTURE"
+  assert_success
+  assert_output "$(printf '%s\n' "${confs[@]}")"
+}

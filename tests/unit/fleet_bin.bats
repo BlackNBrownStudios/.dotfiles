@@ -31,9 +31,10 @@ base_key() { (cd "$REPO" && "$SUBJECT" base-key "$@"); }
   assert_line .local/src/fleet
   run "$SUBJECT" fronts
   assert_success
-  assert_equal "${#lines[@]}" 11
+  assert_equal "${#lines[@]}" 12
   assert_line .local/src/fleet/target/release/agent-core
   assert_line .local/src/fleet/target/release/agent-land
+  assert_line .local/src/fleet/target/release/agent-usage
   assert_line .local/src/fleet/target/release/agentctl-session-outcomes
   assert_line .local/src/fleet/target/release/fleet-bench
   assert_line .local/src/fleet/target/release/fleet-dispatch
