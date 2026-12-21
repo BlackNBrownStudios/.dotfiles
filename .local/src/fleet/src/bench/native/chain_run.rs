@@ -22,6 +22,7 @@ use super::conf;
 use super::io::{self, Cache, Temp};
 use super::reads;
 use crate::bench::sources_read;
+use crate::call::strs;
 use crate::call::Call;
 use crate::clock;
 use crate::json::{self, Value};
@@ -69,33 +70,18 @@ pub(super) fn op(c: &Call) -> Option<i32> {
             t: crate::call::whole(c, "--now")?,
             cache: &cache,
         };
-        Ok(match c.op.as_str() {
-            "chain-counts" => {
-                io::out(&counts(&r, false));
-                0
+        let (rc, out) = match c.op.as_str() {
+            "chain-counts" => (0, counts(&r, false)),
+            "chain-fix-counts" => (0, counts(&r, true)),
+            "board-links" => {
+                super::board_links::read(r.t, r.cache).map_or((1, String::new()), |bl| (0, bl))
             }
-            "chain-fix-counts" => {
-                io::out(&counts(&r, true));
-                0
-            }
-            "board-links" => match super::board_links::read(r.t, r.cache) {
-                Some(bl) => {
-                    io::out(&bl);
-                    0
-                }
-                None => 1,
-            },
-            "lead-read" => {
-                let (rc, out) = lead(&r);
-                io::out(&out);
-                rc
-            }
-            _ => {
-                let (rc, out) = pipeline(&r);
-                io::out(&out);
-                rc
-            }
-        })
+            "lead-read" => lead(&r),
+            "pipeline-read" => pipeline(&r),
+            op => return Err(format!("{op}: no such op")),
+        };
+        io::out(&out);
+        Ok(rc)
     })();
     Some(result.unwrap_or_else(|e| {
         eprintln!("fleet-bench: store: {e}");
@@ -139,10 +125,6 @@ impl Run<'_> {
     }
 }
 
-fn strs(xs: &[&str]) -> Vec<String> {
-    xs.iter().map(|x| x.to_string()).collect()
-}
-
 type Section<'a> = (&'static str, Box<dyn FnOnce() -> String + Send + 'a>);
 
 fn sec<'a>(name: &'static str, f: impl FnOnce() -> String + Send + 'a) -> Section<'a> {
@@ -164,15 +146,23 @@ fn run_all(sections: Vec<Section>) -> Vec<(&'static str, String)> {
     })
 }
 
+/// The count's sections in the order the bash printed them; `request` is computed from links and
+/// lead once both ran.
+const ORDER: [&str; 14] = [
+    "links", "epics", "rel", "request", "board", "prio", "local", "plans", "routes", "queue",
+    "reds", "spent", "pipeline", "ready",
+];
+
+/// The sections `chain-fix-counts` runs.
+const FIX: [&str; 3] = ["links", "queue", "reds"];
+
 fn counts(r: &Run, fix_only: bool) -> String {
     let mut sections: Vec<Section> = vec![
         sec("links", || links(r)),
         sec("queue", || queue(r)),
         sec("reds", || reds(r)),
     ];
-    let order: &[&str] = if fix_only {
-        &["links", "queue", "reds"]
-    } else {
+    if !fix_only {
         sections.extend([
             sec("epics", || epics(r)),
             sec("rel", || bash_file(r, "--release")),
@@ -186,19 +176,16 @@ fn counts(r: &Run, fix_only: bool) -> String {
             sec("pipeline", || chain_pipeline(r)),
             sec("ready", || ready(r)),
         ]);
-        &[
-            "links", "epics", "rel", "request", "board", "prio", "local", "plans", "routes",
-            "queue", "reds", "spent", "pipeline", "ready",
-        ]
-    };
+    }
     let done = run_all(sections);
     let text = |name: &str| -> &str {
         done.iter()
             .find(|(n, _)| *n == name)
             .map_or("", |(_, t)| t.as_str())
     };
-    order
+    ORDER
         .iter()
+        .filter(|n| !fix_only || FIX.contains(n))
         .map(|name| match *name {
             "request" => request_line(r, text("links"), text("lead")),
             n => text(n).to_string(),
@@ -326,8 +313,8 @@ fn items_owned(r: &Run) -> Option<String> {
     if rc != 0 {
         return None;
     }
-    let (rc, out) = io::store(&strs(&["items-owned"]), items.as_bytes());
-    (rc == 0).then(|| array(&out)).flatten()
+    let rows = crate::bench::chain_local::items_owned(&json::slurp(&items, "a read").ok()?).ok()?;
+    Some(Value::Arr(rows).to_json() + "\n")
 }
 
 /// The projects rollup, none when it is not an array.
@@ -358,90 +345,8 @@ fn ci_claimed(ci: &Path) -> Option<String> {
 
 fn links_counted(r: &Run, run_types: &str) -> Option<String> {
     let (t, days) = (r.t, r.days());
-    let since = clock::local_day(t - (days + 1) * 86400);
-    let mut src = Sources { files: Vec::new() };
-    src.add("--items", items_owned(r));
-    let (rc, done) = r.read("BENCH_DONE_ITEMS_CMD", &["--since".into(), since]);
-    src.add("--done", (rc == 0).then(|| array(&done)).flatten());
-    src.add("--feed", feed_text(r));
-    src.add("--projects", projects(r));
-    let (rc, reopens) = io::store(
-        &strs(&["row-last", "--ingest", &r.ingest(), "--actions", "reopened"]),
-        b"",
-    );
-    let reopens = (rc == 0)
-        .then(|| Temp::new(reopens.as_bytes()).ok())
-        .flatten();
-    let ci = PathBuf::from(r.flag("--dir")).join("pr-ci.jsonl");
-    if agent_core::paths::readable(&ci) {
-        src.add("--ci", ci_claimed(&ci));
-    }
-    let mut rules: Vec<(String, Temp)> = Vec::new();
-    let (items, feed, projects, done) = (
-        src.text("--items"),
-        src.text("--feed"),
-        src.text("--projects"),
-        src.text("--done"),
-    );
-    if let (Some(items), Some(feed)) = (&items, &feed) {
-        let gated = gated(feed, &r.flag("--gated-re"));
-        let (i, g) = (
-            Temp::new(items.as_bytes()).ok()?,
-            Temp::new(gated.as_bytes()).ok()?,
-        );
-        let (rc, out) = io::store(
-            &strs(&[
-                "row-owners",
-                "--items",
-                &i.arg(),
-                "--gated",
-                &g.arg(),
-                "--form",
-                "orphan-ids",
-            ]),
-            feed.as_bytes(),
-        );
-        (rc == 0).then_some(())?;
-        rules.push(("--orphans".into(), Temp::new(out.as_bytes()).ok()?));
-    }
-    if let (Some(projects), Some(_)) = (&projects, &feed) {
-        let (_, board) = src.files.iter().find(|(k, _)| k == "--feed")?;
-        let (rc, out) = io::store(
-            &strs(&[
-                "landed-epics",
-                "--board",
-                &board.arg(),
-                "--map",
-                &r.flag("--map"),
-            ]),
-            projects.as_bytes(),
-        );
-        (rc == 0).then_some(())?;
-        let Value::Arr(epics) = json::parse(out.trim())? else {
-            return None;
-        };
-        let ids: Vec<Value> = epics.iter().map(|e| e.at("id").clone()).collect();
-        rules.push((
-            "--epics".into(),
-            Temp::new((Value::Arr(ids).to_json() + "\n").as_bytes()).ok()?,
-        ));
-    }
-    if let Some(done) = &done {
-        let (rc, out) = io::store(
-            &strs(&[
-                "canary-indices",
-                "--run-types",
-                run_types,
-                "--now",
-                &t.to_string(),
-                "--days",
-                &days.to_string(),
-            ]),
-            done.as_bytes(),
-        );
-        (rc == 0).then_some(())?;
-        rules.push(("--canary".into(), Temp::new(out.as_bytes()).ok()?));
-    }
+    let (src, reopens) = links_sources(r);
+    let rules = link_rules(r, &src, run_types)?;
     let mut args = strs(&[
         "chain-links",
         "--now",
@@ -462,12 +367,112 @@ fn links_counted(r: &Run, run_types: &str) -> Option<String> {
     if rc != 0 || links.trim_end_matches('\n').is_empty() {
         return None;
     }
+    Some(held(r, &links))
+}
+
+/// links_src's files (items, done, feed, projects, the claimed CI rows) and row-last's reopens.
+fn links_sources(r: &Run) -> (Sources, Option<Temp>) {
+    let since = clock::local_day(r.t - (r.days() + 1) * 86400);
+    let mut src = Sources { files: Vec::new() };
+    src.add("--items", items_owned(r));
+    let (rc, done) = r.read("BENCH_DONE_ITEMS_CMD", &["--since".into(), since]);
+    src.add("--done", (rc == 0).then(|| array(&done)).flatten());
+    src.add("--feed", feed_text(r));
+    src.add("--projects", projects(r));
+    let (rc, reopens) = io::store(
+        &strs(&["row-last", "--ingest", &r.ingest(), "--actions", "reopened"]),
+        b"",
+    );
+    let reopens = (rc == 0)
+        .then(|| Temp::new(reopens.as_bytes()).ok())
+        .flatten();
+    let ci = PathBuf::from(r.flag("--dir")).join("pr-ci.jsonl");
+    if agent_core::paths::readable(&ci) {
+        src.add("--ci", ci_claimed(&ci));
+    }
+    (src, reopens)
+}
+
+/// links_rules: the orphan ids, landed epic ids and canary indices chain-links reads, each only
+/// when its sources were read; None when a rule that ran failed.
+fn link_rules(r: &Run, src: &Sources, run_types: &str) -> Option<Vec<(String, Temp)>> {
+    let mut rules: Vec<(String, Temp)> = Vec::new();
+    let (items, feed) = (src.text("--items"), src.text("--feed"));
+    if let (Some(items), Some(feed)) = (&items, &feed) {
+        rules.push(("--orphans".into(), orphan_ids(r, items, feed)?));
+    }
+    if let (Some(projects), Some(_)) = (src.text("--projects"), &feed) {
+        let (_, board) = src.files.iter().find(|(k, _)| k == "--feed")?;
+        rules.push(("--epics".into(), landed_epics(r, board, &projects)?));
+    }
+    if let Some(done) = src.text("--done") {
+        let (rc, out) = io::store(
+            &strs(&[
+                "canary-indices",
+                "--run-types",
+                run_types,
+                "--now",
+                &r.t.to_string(),
+                "--days",
+                &r.days().to_string(),
+            ]),
+            done.as_bytes(),
+        );
+        (rc == 0).then_some(())?;
+        rules.push(("--canary".into(), Temp::new(out.as_bytes()).ok()?));
+    }
+    Some(rules)
+}
+
+fn orphan_ids(r: &Run, items: &str, feed: &str) -> Option<Temp> {
+    let gated = gated(feed, &r.flag("--gated-re"));
+    let (i, g) = (
+        Temp::new(items.as_bytes()).ok()?,
+        Temp::new(gated.as_bytes()).ok()?,
+    );
+    let (rc, out) = io::store(
+        &strs(&[
+            "row-owners",
+            "--items",
+            &i.arg(),
+            "--gated",
+            &g.arg(),
+            "--form",
+            "orphan-ids",
+        ]),
+        feed.as_bytes(),
+    );
+    (rc == 0).then_some(())?;
+    Temp::new(out.as_bytes()).ok()
+}
+
+fn landed_epics(r: &Run, board: &Temp, projects: &str) -> Option<Temp> {
+    let (rc, out) = io::store(
+        &strs(&[
+            "landed-epics",
+            "--board",
+            &board.arg(),
+            "--map",
+            &r.flag("--map"),
+        ]),
+        projects.as_bytes(),
+    );
+    (rc == 0).then_some(())?;
+    let Value::Arr(epics) = json::parse(out.trim())? else {
+        return None;
+    };
+    let ids: Vec<Value> = epics.iter().map(|e| e.at("id").clone()).collect();
+    Temp::new((Value::Arr(ids).to_json() + "\n").as_bytes()).ok()
+}
+
+/// orphan_held over the links: the started-orphan lines a session still holds dropped.
+fn held(r: &Run, links: &str) -> String {
     let mut held = strs(&[
         "orphan-held",
         "--dir",
         &r.flag("--dir"),
         "--now",
-        &t.to_string(),
+        &r.t.to_string(),
         "--gap",
         &r.flag("--gap"),
         "--grace",
@@ -479,7 +484,7 @@ fn links_counted(r: &Run, run_types: &str) -> Option<String> {
     ]);
     held.extend(r.cache_flags().into_iter().take(2));
     let input = format!("{}\n", links.trim_end_matches('\n'));
-    Some(io::store(&held, input.as_bytes()).1)
+    io::store(&held, input.as_bytes()).1
 }
 
 /// plan-phases.sh plan_gated_rows over the feed: one `{slug, task}` line per gated open row.
@@ -492,8 +497,11 @@ fn gated(feed: &str, gated_re: &str) -> String {
 }
 
 fn board(r: &Run) -> String {
-    match super::board_links::read(r.t, r.cache) {
-        Some(bl) => io::store(&strs(&["chain-board"]), bl.as_bytes()).1,
+    match super::board_links::links_value(r.t, r.cache) {
+        Some(bl) => crate::bench::chain_local::board_kv(&bl).unwrap_or_else(|e| {
+            eprintln!("chain-board: {e}");
+            String::new()
+        }),
         None => BOARD_KEYS.iter().map(|k| format!("{k}=?\n")).collect(),
     }
 }
@@ -513,9 +521,7 @@ fn epics(r: &Run) -> String {
 
 /// reds_unfixed (`store reds-counts`).
 fn reds(r: &Run) -> String {
-    let mut args = strs(&["reds-counts", "--now", &r.t.to_string()]);
-    args.extend(r.cache_flags());
-    io::store(&args, b"").1
+    super::reds::gather::counts(r.cache, r.t)
 }
 
 /// reds_spent (`store reds-spent`).
@@ -562,12 +568,7 @@ fn local(r: &Run) -> String {
 
 /// `date +%z`: the local zone's offset now.
 fn tz_now() -> String {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
-    let off = clock::gmtoff(now);
-    let sign = if off < 0 { '-' } else { '+' };
-    format!("{sign}{:02}{:02}", off.abs() / 3600, off.abs() % 3600 / 60)
+    clock::offset(clock::now(), "")
 }
 
 /// prio_default (prio-defaults.sh prio_defaults kv).
@@ -704,19 +705,7 @@ fn lead_read(r: &Run) -> Option<(i32, String)> {
     if rc != 0 {
         return None;
     }
-    let cmd = io::words(&conf::get("BENCH_RELEASED_CMD"));
-    for (n, q) in queries.lines().enumerate() {
-        let argv: Vec<&str> = cmd
-            .iter()
-            .map(String::as_str)
-            .chain(q.split_whitespace())
-            .collect();
-        fs::write(
-            released.join(format!("{:04}", n + 1)),
-            io::command_any(&argv),
-        )
-        .ok()?;
-    }
+    released_reads(&released, &queries)?;
     Some(io::store_quiet(
         &strs(&[
             "lead-time-json",
@@ -735,13 +724,28 @@ fn lead_read(r: &Run) -> Option<(i32, String)> {
     ))
 }
 
+/// release-state's answer to each lead-queries line, one numbered file per query in `dir`.
+fn released_reads(dir: &Path, queries: &str) -> Option<()> {
+    let cmd = io::words(&conf::get("BENCH_RELEASED_CMD"));
+    for (n, q) in queries.lines().enumerate() {
+        let argv: Vec<&str> = cmd
+            .iter()
+            .map(String::as_str)
+            .chain(q.split_whitespace())
+            .collect();
+        fs::write(dir.join(format!("{:04}", n + 1)), io::command_any(&argv)).ok()?;
+    }
+    Some(())
+}
+
 /// chain_drift, chain_inbox_drift, each step's step_age_p90 and queue_net_24h (`store
 /// chain-pipeline`), every key `?` when the rollup failed.
 fn chain_pipeline(r: &Run) -> String {
     let (rc, pl) = pipeline(r);
-    let pl = if rc == 0 { pl } else { "{}".into() };
-    let input = format!("{}\n", pl.trim_end_matches('\n'));
-    io::store(&strs(&["chain-pipeline"]), input.as_bytes()).1
+    let pl = if rc == 0 { pl.trim() } else { "{}" };
+    json::parse(pl)
+        .map(|v| crate::bench::chain_view::pipeline_kv(&v))
+        .unwrap_or_default()
 }
 
 /// The step record ($BENCH_STEPS_CMD) as the fleet lease holder replays it: only the holder takes
@@ -795,11 +799,8 @@ fn profile() -> String {
         .unwrap_or_default()
 }
 
-/// chain.sh pipeline_json's reads: where every item sits and how each step scores, computed by
-/// `store pipeline-json` (src/bench/pipeline/). Each source goes in as a file only when its command
-/// answered, so one that did not leaves its numbers null.
-fn pipeline(r: &Run) -> (i32, String) {
-    let t = r.t;
+/// pipeline-json's source files, each only when its command answered.
+fn pipeline_sources(r: &Run) -> Vec<(String, Temp)> {
     let mut files: Vec<(String, Temp)> = Vec::new();
     let mut add = |flag: &str, text: Option<String>| {
         if let Some(f) = text.and_then(|t| Temp::new(t.as_bytes()).ok()) {
@@ -816,7 +817,7 @@ fn pipeline(r: &Run) -> (i32, String) {
         "--done",
         ok(r.read(
             "BENCH_DONE_ITEMS_CMD",
-            &["--since".into(), clock::local_day(t - 86400)],
+            &["--since".into(), clock::local_day(r.t - 86400)],
         )),
     );
     add("--feed", ok(r.read("BENCH_BOARD_CMD", &[])));
@@ -827,6 +828,15 @@ fn pipeline(r: &Run) -> (i32, String) {
         let n = r.flag("--record-tail").parse().unwrap_or(5000);
         add("--passes", tail(&passes, n));
     }
+    files
+}
+
+/// chain.sh pipeline_json's reads: where every item sits and how each step scores, computed by
+/// `store pipeline-json` (src/bench/pipeline/). Each source goes in as a file only when its command
+/// answered, so one that did not leaves its numbers null.
+fn pipeline(r: &Run) -> (i32, String) {
+    let t = r.t;
+    let files = pipeline_sources(r);
     let limits = Temp::new(reads::kpi_limits().trim_end().as_bytes());
     let Ok(limits) = limits else {
         return (1, String::new());
@@ -848,7 +858,7 @@ fn pipeline(r: &Run) -> (i32, String) {
         "--intake-tail",
         &conf::get("BENCH_INTAKE_TAIL"),
         "--holder",
-        &io::command_ok(&[&lease(), "holder"])
+        &io::command_ok(&[&reads::lease(), "holder"])
             .map(|h| h.trim_end_matches('\n').to_string())
             .unwrap_or_default(),
     ]);
@@ -862,13 +872,6 @@ fn pipeline(r: &Run) -> (i32, String) {
         args.extend(["--headroom".into(), headroom.display().to_string()]);
     }
     io::store(&args, b"")
-}
-
-fn lease() -> String {
-    std::env::var("FLEET_LEASE")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| "fleet-lease".into())
 }
 
 #[cfg(test)]

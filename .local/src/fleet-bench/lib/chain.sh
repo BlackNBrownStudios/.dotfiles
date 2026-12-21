@@ -106,7 +106,7 @@ chain_ready() {
 }
 
 # reap_grace -> the seconds the reap leaves a landing's two writes alone (DISPATCH_REAP_GRACE): a row must stay orphaned
-# across counts that long before board_orphan_started counts it (chain_links), and an item must have finished that long
+# across counts that long before board_orphan_started counts it (store chain-links), and an item must have finished that long
 # ago before merged_open_rows counts its open row, since every landing moves its item to done before it closes the row
 # (agent-land, agent-queue close-row, fleet-dispatch close_row) and a count between the two read a landing still
 # running as a lost close (ar-6521). Unset or unreadable is 0, the strict count: an over-count, never a hidden one (ar-6517).
@@ -203,7 +203,7 @@ ingest_path() { bench_store ingest-path --read-cache "${BENCH_READ_CACHE:?ingest
 # drift counts the queue items the record and the queue folders place apart: at another step, held
 # by the record but gone from the queue, or queued after the record began with no event of it. A fleet
 # worker's closes reach the lease holder's record through fleet-dispatch's worker_records, and every
-# machine reads that record (pipeline_record), so a gap that stays is an event no writer sent.
+# machine reads that record (pipeline-read, src/bench/native/chain_run.rs steps_record), so a gap that stays is an event no writer sent.
 # inbox_drift sets the lines the record holds in the inbox step (`notes log --steps` open) against the lines the outbox and every `## Inbox` hold here (the inbox WIP), apart
 # either way: more in the record is a line that left with no event, or one a worker's session wrote
 # to that worker's own outbox (its add event is imported, the line arrives only by its notes sync),

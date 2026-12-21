@@ -23,6 +23,7 @@
 
 use super::conf;
 use super::io::Cache;
+use crate::bench::chain::rowkey;
 use crate::bench::sources_read;
 use crate::clock;
 use crate::json::{self, Value};
@@ -31,26 +32,27 @@ use std::collections::{HashMap, HashSet};
 /// The object as one compact JSON line, or None when the board feed cannot be read. A since the
 /// board holds that is no date fails it, as jq's fromdate did.
 pub fn read(t: i64, cache: &Cache) -> Option<String> {
+    links_value(t, cache).map(|v| v.to_json() + "\n")
+}
+
+/// The object `read` prints.
+pub fn links_value(t: i64, cache: &Cache) -> Option<Value> {
     let feed = feed(cache)?;
     let later = later(&feed, cache);
-    let slurp = |argv: Vec<String>, cached: bool| -> Option<Vec<Value>> {
-        let (rc, out) = if cached {
-            cache.read(&argv)
-        } else {
-            sources_read::read_cached(None, &argv)
-        };
+    let slurp = |argv: Vec<String>| -> Option<Vec<Value>> {
+        let (rc, out) = cache.read(&argv);
         (rc == 0)
             .then(|| json::slurp(&out, "a read").ok())
             .flatten()
     };
-    let active = slurp(super::io::words(&conf::get("BENCH_ITEMS_CMD")), true);
+    let active = slurp(super::io::words(&conf::get("BENCH_ITEMS_CMD")));
     let days: i64 = conf::get("CHAIN_DAYS").trim().parse().ok()?;
     let mut done_argv = super::io::words(&conf::get("BENCH_DONE_ITEMS_CMD"));
     done_argv.extend(["--since".into(), clock::local_day(t - (days + 1) * 86400)]);
-    let done = slurp(done_argv, true);
-    let verdicts = slurp(super::io::words(&conf::get("BENCH_VERDICTS_CMD")), false);
+    let done = slurp(done_argv);
+    let verdicts = slurp(super::io::words(&conf::get("BENCH_VERDICTS_CMD")));
     let gates = gates();
-    let v = links(&Reads {
+    links(&Reads {
         t,
         feed: &feed,
         later: later.as_deref(),
@@ -59,8 +61,7 @@ pub fn read(t: i64, cache: &Cache) -> Option<String> {
         verdicts: verdicts.as_deref(),
         gates: gates.as_ref(),
     })
-    .ok()?;
-    Some(v.to_json() + "\n")
+    .ok()
 }
 
 /// The board feed: its first value with a rows array.
@@ -149,18 +150,6 @@ struct Reads<'a> {
     done: Option<&'a [Value]>,
     verdicts: Option<&'a [Value]>,
     gates: Option<&'a HashMap<String, Value>>,
-}
-
-/// fleet-bench's JQ_LIB `rowkey`, kept only when it is a string.
-fn rowkey(item: &Value) -> Option<String> {
-    let row = item.at("row");
-    if row.truthy() {
-        return row.as_str().map(String::from);
-    }
-    item.at("from")
-        .as_str()
-        .and_then(|f| f.strip_prefix("board:"))
-        .map(String::from)
 }
 
 fn null_or(v: Option<Value>) -> Value {
@@ -396,18 +385,6 @@ fn urgent_waiting(x: &Value, g: &HashMap<String, Value>) -> bool {
         && !held
 }
 
-fn day_shape(s: &str) -> bool {
-    let b = s.as_bytes();
-    b.len() == 10
-        && b.iter().enumerate().all(|(i, c)| {
-            if i == 4 || i == 7 {
-                *c == b'-'
-            } else {
-                c.is_ascii_digit()
-            }
-        })
-}
-
 fn urgent(t: i64, g: &HashMap<String, Value>, rows: &[&Value]) -> Result<(Value, Value), String> {
     let waiting: Vec<&Value> = rows
         .iter()
@@ -416,7 +393,7 @@ fn urgent(t: i64, g: &HashMap<String, Value>, rows: &[&Value]) -> Result<(Value,
         .collect();
     let mut dated = Vec::new();
     for x in &waiting {
-        let Some(since) = x.at("since").as_str().filter(|s| day_shape(s)) else {
+        let Some(since) = x.at("since").as_str().filter(|s| clock::day_shape(s)) else {
             continue;
         };
         let at = clock::from_utc_iso(&format!("{since}T00:00:00Z"))?;

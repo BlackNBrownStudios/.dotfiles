@@ -141,10 +141,10 @@ test("negative control: a tmux script or a figure CLI with its own count fails",
   const real = files();
   const tmux = [".local/src/tmux/new.sh", "asks=$(agent-ask list --pending | grep -c .)"];
   assert.deepEqual(check([...real, tmux]), [".local/src/tmux/new.sh fn main: 1 site(s) at 1, none allowed"]);
-  const shep = real.map(([f, t]) => [f, f === ".local/src/fleet-bench/board-links.sh" ? t + "\nn=\"$(hub needs --json | jq '[.needs[] | select(.score.human)] | length')\"" : t]);
+  const shep = real.map(([f, t]) => [f, f === ".local/src/fleet-bench/upsert-rows.sh" ? t + "\nn=\"$(hub needs --json | jq '[.needs[] | select(.score.human)] | length')\"" : t]);
   const bad = check(shep);
   assert.equal(bad.length, 1);
-  assert.match(bad[0], /fleet-bench\/board-links\.sh fn main: 1 site\(s\)/);
+  assert.match(bad[0], /fleet-bench\/upsert-rows\.sh fn main: 1 site\(s\)/);
 });
 
 test("negative control: an entry whose site is gone, or whose by names no open row, fails", () => {

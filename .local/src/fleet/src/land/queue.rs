@@ -25,7 +25,8 @@ use std::time::Instant;
 
 use super::cli::{words, NO_ANSWER};
 use super::plumb::{lastline, net_error};
-use super::pr::{fj_send, gh, strs, Pr, PR_FLAGS};
+use super::pr::{fj_send, gh, Pr, PR_FLAGS};
+use crate::call::strs;
 use crate::call::{emit, need, whole, Call};
 use crate::json::{self, Value};
 

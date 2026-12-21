@@ -203,13 +203,17 @@ fn this_host() -> String {
         .to_string()
 }
 
-/// chain.sh `holder_remote`: the lease holder's name when another machine holds it.
-pub fn holder_remote() -> Option<String> {
-    let lease = std::env::var("FLEET_LEASE")
+/// The fleet lease tool: FLEET_LEASE, else `fleet-lease`.
+pub fn lease() -> String {
+    std::env::var("FLEET_LEASE")
         .ok()
         .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| "fleet-lease".into());
-    let h = io::command_ok(&[&lease, "holder"])?.trim().to_string();
+        .unwrap_or_else(|| "fleet-lease".into())
+}
+
+/// chain.sh `holder_remote`: the lease holder's name when another machine holds it.
+pub fn holder_remote() -> Option<String> {
+    let h = io::command_ok(&[&lease(), "holder"])?.trim().to_string();
     (!h.is_empty() && h != this_host()).then_some(h)
 }
 
