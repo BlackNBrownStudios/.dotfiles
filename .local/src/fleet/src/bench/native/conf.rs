@@ -226,11 +226,15 @@ mod tests {
             );
         }
         assert!(text.contains(&format!("\nBOARD_SHIP_DAYS={BOARD_SHIP_DAYS} ")));
-        let lib = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
-        let libs: Vec<String> = ["board-keys.sh", "triage-routes.sh", "main-state.sh"]
-            .iter()
-            .map(|f| std::fs::read_to_string(lib.join(f)).unwrap())
-            .collect();
+        let crate_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let libs: Vec<String> = [
+            "../../lib/board-keys.sh",
+            "../../lib/triage-routes.sh",
+            "../../lib/main-state.sh",
+        ]
+        .iter()
+        .map(|f| std::fs::read_to_string(crate_dir.join(f)).unwrap())
+        .collect();
         for (key, default) in LIB_DEFAULTS {
             let found: Vec<_> = libs.iter().filter_map(|t| entry_default(t, key)).collect();
             assert_eq!(
