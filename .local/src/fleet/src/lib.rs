@@ -15,6 +15,7 @@ pub mod claude_end;
 pub mod clock;
 pub mod core_cli;
 pub mod dispatch;
+pub mod dispatch_conf;
 pub mod ere;
 pub mod forge;
 pub mod hash;

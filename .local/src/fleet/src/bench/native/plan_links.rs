@@ -6,7 +6,7 @@ use super::conf;
 use super::io::{self, Cache};
 use crate::call::{strs, Call};
 use crate::clock;
-use crate::dispatch::conf::Conf as DispatchConf;
+use crate::dispatch_conf::Conf as DispatchConf;
 use crate::json::Value;
 use crate::planlinks::{self, Feeds, Ledger, Plans};
 use agent_core::names::basename;
@@ -67,7 +67,7 @@ fn window() -> Option<(Ledger, i64)> {
 /// reconcile_plans' filing record.
 fn filed() -> String {
     set("PLANS_FILED").unwrap_or_else(|| {
-        crate::dispatch::sys::dir()
+        crate::dispatch_conf::dir()
             .join("plans-filed")
             .display()
             .to_string()
