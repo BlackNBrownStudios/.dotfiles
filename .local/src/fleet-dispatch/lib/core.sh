@@ -800,7 +800,7 @@ main() {
     direct-land) shift; cmd_direct_land "$@" ;;
     hosts) shift; cmd_hosts "$@" ;;
     harness-ready) shift; cmd_harness_ready "$@" ;;
-    kit) cmd_kit ;; mem) cmd_mem ;;   # one line: main() is at its shape-grow limit
+    mem) cmd_mem ;;
     profiles) shift; cmd_profiles "$@" ;;
     lane-sandbox) shift; cmd_lane_sandbox "$@" ;;
     harness-prep) shift; harness_prep "$@" ;;

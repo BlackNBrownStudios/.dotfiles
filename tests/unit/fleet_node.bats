@@ -494,7 +494,9 @@ exit 2
 }
 
 @test "fleet-dispatch's kit runs fleet-node ready claude from its own checkout, so no restow is needed" {
-  run grep -c '"\$HERE/fleet-node" ready claude' "$REPO_ROOT/.local/src/fleet-dispatch/lib/hosts.sh"
+  run grep -c 'local.join("bin/fleet-node")' "$REPO_ROOT/.local/src/fleet/src/dispatch/worker.rs"
+  assert_output 1
+  run grep -c '"ready", "claude"' "$REPO_ROOT/.local/src/fleet/src/dispatch/worker.rs"
   assert_output 1
 }
 

@@ -466,7 +466,7 @@ start_fresh() {
   [ -z "$host" ] || hwhy=$(host_start_why "$host" "$item" "$harness") || { say "start: $hwhy"; return 2; }
   [ -z "$host" ] || start_host_checks "$host" "$harness" "$hjson" "$it" "$cwd" "$item" || return 2
   [ -z "$host" ] || [ "$origin" != hand ] || start_hand_host_check || return 2
-  # Here or on a worker, a needs:cluster item, or one in a repo the forge bot only reads, starts only where the tools lease is, a needs:lease one only on the fleet lease holder (lease_why).
+  # Here or on a worker, a needs:cluster or needs:fleet-ssh item, or one in a repo the forge bot only reads, starts only where the tools lease is, a needs:lease one only on the fleet lease holder (lease_why).
   hwhy=$(lease_why "$it" "$host"); [ -z "$hwhy" ] || { say "start: $item stays queued: $hwhy"; return 2; }
   hwhy=$(workflow_scope_why "$it" "$host"); [ -z "$hwhy" ] || { say "start: $item stays queued: $hwhy"; return 2; }
   stack_base "$it" "$project" "$item" "$host" || return $?
@@ -789,21 +789,36 @@ plan_stage() {
 
 # pr_line <item json> -- an earlier run of the item opened its PR and stopped (on an ask, the usage
 # limit or after a partial landing, settle_item) without closing the item: the new session continues
-# that PR, or after a partial landing makes the rest, never a second PR for the same work.
+# that PR, or after a partial landing makes the rest, never a second PR for the same work. A partial names
+# the PRs it merged and the one still to land with its forge (partial_landed, partial_left), never the first
+# pr: ref, which may be the open one: ar-10626's brief said Forgejo .dotfiles-private#583 merged while it was open (ar-10646).
 pr_line() {
   # `// ""` again: "" splits to [], whose [0] is null, which -r prints as "null" (ar-1583's brief)
   # open_pr: when no pr: is recorded: an item requeued with its PR still open (agent-land pair_held_requeue) continues it.
-  local pr co fj frc; pr=$(jq -r '(if (.pr // "") != "" then .pr else (.open_pr // "") end) | split(" ")[0] // ""' <<<"$1")
+  local pr landed left; pr=$(jq -r '(if (.pr // "") != "" then .pr else (.open_pr // "") end) | split(" ")[0] // ""' <<<"$1")
   [ -n "$pr" ] || return 0
   if [ "$(jq -r '.partial // ""' <<<"$1")" = yes ]; then
-    echo "An earlier run of this item merged $pr as a partial landing (agent-land --partial): do the part that is left in the other repo, and land it with agent-land without --partial, which closes the item. If nothing is left, close it that way on $pr."
+    landed=$(partial_landed "$1") left=$(partial_left "$1")
+    if [ -n "$left" ]; then
+      echo "An earlier run of this item merged ${landed:-a PR} as a partial landing (agent-land --partial), and $left has no landing recorded yet: check out ${left%% *}'s head branch ($(pr_checkout_words "$1" "${left%% *}")), finish it there and land it with agent-land without --partial, which closes the item (a PR already merged is only recorded). Do not open a second PR."
+    else
+      landed=${landed:-$pr}
+      echo "An earlier run of this item merged $landed as a partial landing (agent-land --partial): do the part that is left in the other repo, and land it with agent-land without --partial, which closes the item. If nothing is left, close it that way on ${landed##* }."
+    fi
   else
-    fj=$(pr_fj "$1" "$pr"); frc=$?
-    if [ -n "$fj" ]; then co="it is on Forgejo ($fj), so use no gh for it: $(fj_pr_checkout "$fj" "${pr##*#}")"
-    elif [ "$frc" != 0 ]; then co=$(pr_fj_unread "$frc")
-    else co="gh pr checkout ${pr##*#}"; [[ "$pr" != */*#* ]] || co+=" -R ${pr%#*}"; fi
-    echo "An earlier run of this item already opened $pr: check out its head branch ($co), continue the work there and push to it. Do not open a second PR."
+    echo "An earlier run of this item already opened $pr: check out its head branch ($(pr_checkout_words "$1" "$pr")), continue the work there and push to it. Do not open a second PR."
   fi
+}
+
+# pr_checkout_words <item json> <ref> -> how to check out the PR's head branch on its own forge: a Forgejo PR is
+# never read with gh, whose same number on the GitHub mirror is another PR.
+pr_checkout_words() {
+  local fj frc=0 co
+  fj=$(pr_fj "$1" "$2") || frc=$?
+  if [ -n "$fj" ]; then co="it is on Forgejo ($fj), so use no gh for it: $(fj_pr_checkout "$fj" "${2##*#}")"
+  elif [ "$frc" != 0 ]; then co=$(pr_fj_unread "$frc")
+  else co="gh pr checkout ${2##*#}"; [[ "$2" != */*#* ]] || co+=" -R ${2%#*}"; fi
+  printf '%s' "$co"
 }
 
 # resume_brief <item json> -- the prompt a resumed run (resume_thread) continues on: its thread already
