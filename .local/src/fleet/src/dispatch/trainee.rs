@@ -172,16 +172,17 @@ pub(crate) const OPS: &Ops = &[
     }),
 ];
 
+/// The kind registry at `path`: None when it cannot be opened (no registry, which passes, as `[ -r ]`
+/// let it), its text when it opens, empty when it opens but does not read (which refuses).
+pub fn read_kinds(path: &str) -> Option<String> {
+    let mut f = std::fs::File::open(path).ok()?;
+    let mut t = String::new();
+    Some(std::io::Read::read_to_string(&mut f, &mut t).map_or(String::new(), |_| t))
+}
+
 fn trainee_kind_ok(c: &Call) -> Result<i32, String> {
     let kind = c.words.first().map_or("", String::as_str);
-    // a registry that cannot be opened passes, as `[ -r ]` let it; one that opens but does not read refuses
-    let text = match std::fs::File::open(c.flag("--kinds").unwrap_or("")) {
-        Ok(mut f) => {
-            let mut t = String::new();
-            Some(std::io::Read::read_to_string(&mut f, &mut t).map_or(String::new(), |_| t))
-        }
-        Err(_) => None,
-    };
+    let text = read_kinds(c.flag("--kinds").unwrap_or(""));
     Ok(if kind_ok(text.as_deref(), kind) { 0 } else { 1 })
 }
 
