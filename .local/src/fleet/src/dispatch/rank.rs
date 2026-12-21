@@ -11,6 +11,9 @@
 //!                                        open (ranked) `key US text US details-json US dsig US planned US plan US line US prio US priority US tier US worker US wrank US cleanup US sprint US uncommitted US nobody US kind US krank US fault US size US off US frank US gates US gwait US rdue US owner US signed`
 //!                                        t3 (not ranked: t3_picks does) `key US text US details-json US dsig US planned US body US line US prio US priority US order US size US cleanup US frank US sprint US uncommitted US gates US row-tier US signed`
 
+// The record readers serve the walk, which only the fronts carry.
+#![cfg_attr(not(feature = "front"), allow(dead_code))]
+
 use super::op::Ops;
 use super::rollup::s;
 use crate::call::{emit, need};
