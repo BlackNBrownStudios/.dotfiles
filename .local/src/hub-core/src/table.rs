@@ -521,6 +521,7 @@ fn row_tables() -> Vec<PhoneTable> {
         phone_table::<crate::sites::DirHost>(),
         phone_table::<crate::schedules::Schedule>(),
         phone_table::<crate::flow::lanes::LaneRow>(),
+        phone_table::<crate::flow::StageRow>(),
         phone_table::<crate::releases::App>(),
         phone_table::<crate::builds::Run>(),
         phone_table::<crate::pipelines::Pipeline>(),
