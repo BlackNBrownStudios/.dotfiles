@@ -234,16 +234,19 @@ pub(super) fn alias_var(m: &[u8]) -> &[u8] {
 
 /// `code` with each `$(dirname ...)` of the script's own path (`$0` or `${BASH_SOURCE[0]}`) written
 /// as the repo directory the script sits in: `real`, the one its link resolves to, through
-/// `readlink -f` or `realpath`, else `dir`, the one it was run from. So a sibling it runs as
-/// `"$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/<name>"` reads as the repo path `<dir>/<name>`. Why: dotfiles-drift runs dotfiles-autopull that way, so #6419's
-/// change to autopull picked no dotfiles_drift.bats and main went red (ar-10641).
+/// `readlink -f` or `realpath`, else `dir`, the one it was run from; each `dirname` nested in it
+/// takes off one more directory, and one that climbs past the repo top stays as written. So a
+/// sibling it runs as `"$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/<name>"` reads as the repo
+/// path `<dir>/<name>`. Why: dotfiles-drift runs dotfiles-autopull that way, so #6419's change to
+/// autopull picked no dotfiles_drift.bats and main went red (ar-10641).
 pub(super) fn own_dir(code: &[u8], dir: &[u8], real: &[u8]) -> Vec<u8> {
     const OPEN: &[u8] = b"$(dirname";
     let mut out = Vec::with_capacity(code.len());
     let mut i = 0;
     while let Some(k) = find(&code[i..], OPEN) {
         let p = i + k;
-        // The `)` that closes this `$(`, counting the ones nested in it.
+        // The `)` that closes this `$(` on its line, counting the ones nested in it; with none (a
+        // `\` continuation, a quoted paren) it stays as written and the scan goes on past it.
         let mut depth = 0usize;
         let mut end = None;
         for (j, c) in code[p + 1..].iter().enumerate() {
@@ -261,21 +264,38 @@ pub(super) fn own_dir(code: &[u8], dir: &[u8], real: &[u8]) -> Vec<u8> {
             }
         }
         let Some(e) = end else {
-            break;
+            out.extend_from_slice(&code[i..p + OPEN.len()]);
+            i = p + OPEN.len();
+            continue;
         };
         let inner = &code[p + OPEN.len()..e];
         let own = find(inner, b"BASH_SOURCE").is_some() || find(inner, b"$0").is_some();
-        out.extend_from_slice(&code[i..p]);
         let resolved = find(inner, b"readlink").is_some() || find(inner, b"realpath").is_some();
-        out.extend_from_slice(match (own, resolved) {
-            (false, _) => &code[p..=e],
-            (true, true) => real,
-            (true, false) => dir,
-        });
+        let up = inner.windows(7).filter(|w| *w == b"dirname").count();
+        let at = own
+            .then(|| climb(if resolved { real } else { dir }, up))
+            .flatten();
+        out.extend_from_slice(&code[i..p]);
+        out.extend_from_slice(at.unwrap_or(&code[p..=e]));
         i = e + 1;
     }
     out.extend_from_slice(&code[i..]);
     out
+}
+
+/// `dir` less its last `n` directories, the repo top as empty; None past the top.
+fn climb(dir: &[u8], n: usize) -> Option<&[u8]> {
+    let mut d = dir;
+    for _ in 0..n {
+        if d.is_empty() {
+            return None;
+        }
+        d = d
+            .iter()
+            .rposition(|c| *c == b'/')
+            .map_or(&d[..0], |k| &d[..k]);
+    }
+    Some(d)
 }
 
 /// The repo paths `$REPO_ROOT/<path>` names in `code` (`grep -oE '\$\{?REPO_ROOT\}?/[A-Za-z0-9._/-]+'`),

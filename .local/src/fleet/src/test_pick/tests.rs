@@ -366,8 +366,22 @@ fn the_one_level_hop_reads_a_script_s_own_directory_as_its_repo_directory() {
             r#"secs="$("$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/autopull" --flight-secs)""#,
             r#""$(dirname "$0")/pager" "$secs""#,
             r#""$(dirname "$HOME/x")/other" run"#,
+            // A dirname left open by a continuation stays, and the scan goes on past it.
+            r#"x=$(dirname "$0" \"#,
+            r#"  )"#,
+            r#""$(dirname "$0")/later""#,
+            // A nested dirname is the parent; one past the repo top stays as written.
+            r#""$(dirname "$(dirname "$0")")/share/helper""#,
+            r#""$(dirname "$(dirname "$(dirname "$(dirname "$0")")")")/.local/bin/top""#,
         ],
     );
+    assert!(fx.picks(".local/bin/later", T, t), "after an open dirname");
+    assert!(fx.picks(".local/share/helper", T, t), "a nested dirname");
+    assert!(
+        !fx.picks(".local/bin/share/helper", T, t),
+        "not its own directory"
+    );
+    assert!(fx.picks(".local/bin/top", T, t), "past the top, as written");
     assert!(fx.picks(".local/bin/autopull", T, t));
     assert!(fx.picks(".local/bin/pager", T, t));
     // Negative controls: the same name in another directory, and a dirname of anything but itself.
