@@ -74,7 +74,6 @@ fn op_run(c: &Call) -> Result<(), Fail> {
         });
         findings::facts(t, every as f64, prom, &merges, rows)
     };
-    let say = |m: &str| agent_core::settings::say("fleet-bench", &format!("findings: {m}"));
     let f = match facts() {
         Ok(f) => f,
         Err(e) => {
@@ -82,32 +81,40 @@ fn op_run(c: &Call) -> Result<(), Fail> {
             return Ok(());
         }
     };
-    let read = findings::prom_read(&f);
+    let read = say_unread(&f, &required);
+    let rows = findings::stamp(findings::rows(&f, &l), &prior, t, &l);
+    if let Err(e) = record(dir, &rows, read.then_some(t)) {
+        say(&format!("{}: {e}", dir.display()));
+    }
+    Ok(())
+}
+
+fn say(m: &str) {
+    agent_core::settings::say("fleet-bench", &format!("findings: {m}"));
+}
+
+/// Says on stderr which rules an unread source turned off; whether Prometheus was read at all.
+fn say_unread(f: &json::Value, required: &json::Value) -> bool {
+    let read = findings::prom_read(f);
     if !read {
         say("prometheus unreadable, so starved and host-overload are off");
     }
-    for r in findings::missing(&f, &required) {
+    for r in findings::missing(f, required) {
         say(&format!(
             "{r} is missing, so the rules that read it are off"
         ));
     }
-    let rows = findings::rows(&f, &l);
-    let rows = findings::stamp(rows, &prior, t, &l);
-    let wrote = std::fs::create_dir_all(dir)
-        .and_then(|()| {
-            let text: String = rows.iter().map(|r| r.to_json() + "\n").collect();
-            agent_core::files::append(&dir.join("findings.jsonl"), &text)
-        })
-        .and_then(|()| {
-            if read {
-                std::fs::write(dir.join("findings.last"), format!("{t}\n"))?;
-            }
-            Ok(())
-        });
-    if let Err(e) = wrote {
-        say(&format!("{}: {e}", dir.display()));
-    }
-    Ok(())
+    read
+}
+
+/// Appends the rows firing to the store, and the pass's time when it was one.
+fn record(dir: &Path, rows: &[json::Value], pass: Option<i64>) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let text: String = rows.iter().map(|r| r.to_json() + "\n").collect();
+    agent_core::files::append(&dir.join("findings.jsonl"), &text)?;
+    pass.map_or(Ok(()), |t| {
+        std::fs::write(dir.join("findings.last"), format!("{t}\n"))
+    })
 }
 
 /// The values of a store file; one that is missing or empty holds none.
