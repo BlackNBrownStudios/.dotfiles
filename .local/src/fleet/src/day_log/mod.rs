@@ -158,11 +158,6 @@ fn or_null(v: &Value) -> Value {
     }
 }
 
-/// The value at a dotted `path`, null where a step is missing.
-fn dig<'a>(v: &'a Value, path: &str) -> &'a Value {
-    path.split('.').fold(v, |v, k| v.at(k))
-}
-
 /// The items of the list `record.key`, to change in place.
 fn items_mut<'a>(record: &'a mut Value, key: &str) -> &'a mut [Value] {
     let Value::Obj(kv) = record else {
@@ -220,14 +215,14 @@ impl Gather<'_> {
 
     /// The section `got`, or the previous record's value at `path` with the source named: a section
     /// that fails costs that section, never the snapshot that carries the rest.
-    fn read(&mut self, name: &str, path: &str, got: Result<Value, String>) -> Value {
+    fn read(&mut self, name: &str, path: [&str; 2], got: Result<Value, String>) -> Value {
         let why = match got {
             Ok(Value::Null) => "an empty answer".into(),
             Ok(v) => return v,
             Err(e) => e,
         };
         self.name(format!("{name}: {why}"));
-        dig(self.prev, path).clone()
+        self.prev.dig(&path).clone()
     }
 }
 
@@ -257,7 +252,7 @@ fn phase_flow(start: &str, end: &str) -> Result<Value, String> {
     if !filled(&flow) {
         return Ok(Value::Null);
     }
-    Ok(pick(&flow, &["ticked", "added", "removed", "started"]))
+    Ok(flow.fields(&["ticked", "added", "removed", "started"]))
 }
 
 /// `fleet-sessions stages`: time per delivery stage and reason, from the shepherd's watch.log.
@@ -267,11 +262,6 @@ fn stage_flow(start: &str, end: &str) -> Result<Value, String> {
         &["stages", "--from", start, "--to", end, "--json"],
     )?;
     run_json(&argv, &[0])
-}
-
-/// The keys `keys` of `v`, each null where `v` has none.
-fn pick(v: &Value, keys: &[&str]) -> Value {
-    Value::obj(keys.iter().map(|k| (*k, v.at(k).clone())).collect())
 }
 
 /// The day's merged PRs by repo and by area.
@@ -287,6 +277,80 @@ fn merges(record: &Value) -> Value {
     Value::obj(vec![("by_repo", by("repo")), ("by_area", by("area"))])
 }
 
+/// `work`: the queue's flow, the merges, the board, the plan phases, the stage times, and who did what.
+/// Credits the record's PRs and trainee rows on the way.
+fn work(record: &mut Value, g: &mut Gather, w: &credits::Window) -> Value {
+    let day = record.at("date").text();
+    let (from, to) = (w.start.to_string(), w.end.to_string());
+    let queue = g.read("agent-queue", ["work", "queue"], queue_flow(&day));
+    let board = g.read(
+        "notes board",
+        ["work", "board"],
+        board::flow(w.start, w.end),
+    );
+    let phases = phase_flow(&from, &to);
+    let phases = g.read("fleet-bench flow", ["work", "phases"], phases);
+    let stages = stage_flow(&from, &to);
+    let stages = g.read("fleet-sessions stages", ["work", "stages"], stages);
+    let tally = match credits::credit(record, g.prev, w) {
+        Ok(tally) => tally,
+        Err(e) => {
+            // The same read as the ledger the entry named: only a fault of its own is added.
+            if !g.bad.iter().any(|b| b.as_str() == Some("queue ledger")) {
+                g.name(format!("queue credits: {e}"));
+            }
+            credits::keep(record, g.prev);
+            match g.prev.dig(&["work", "by_agent"]) {
+                Value::Null => Value::Null,
+                _ => credits::by_agent(record),
+            }
+        }
+    };
+    Value::obj(vec![
+        ("queue", queue),
+        ("merges", merges(record)),
+        ("board", board),
+        ("phases", phases),
+        ("stages", stages),
+        ("by_agent", tally),
+    ])
+}
+
+/// `agents`: the token usage, the outcomes, the open asks and the night's runner passes.
+fn agents(record: &Value, g: &mut Gather, w: &credits::Window) -> Value {
+    let day = record.at("date").text();
+    // A missing snapshot is a day the nightly has not reached, so it is null and not a fault.
+    let snap = if w.live {
+        Value::Null
+    } else {
+        seam("DAYLOG_USAGE_CMD", &["tokens", "json", "--date", &day])
+            .and_then(|argv| run_json(&argv, &[0]))
+            .unwrap_or(Value::Null)
+    };
+    let mut out = agents::usage(&snap);
+    // Today has no outcomes yet, and a past day has no live asks: it keeps its last gather's.
+    let outcomes = if w.live {
+        Value::Null
+    } else {
+        let got = agents::outcomes(w.start, w.end);
+        g.read("outcomes", ["agents", "outcomes"], got)
+    };
+    out.put("outcomes", outcomes);
+    let asks = if w.live && filled(record.at("waiting")) {
+        let now = crate::var("DAYLOG_NOW")
+            .parse()
+            .unwrap_or_else(|_| crate::clock::now_f64());
+        let got = agents::ask_ages(record.dig(&["waiting", "asks"]), now);
+        g.read("asks", ["agents", "asks"], got)
+    } else {
+        g.prev.dig(&["agents", "asks"]).clone()
+    };
+    out.put("asks", asks);
+    let runners = g.read("runners", ["agents", "runners"], agents::runners(&day));
+    out.put("runners", runners);
+    out
+}
+
 /// The record on stdin with its `work`, `agents` and `ci` sections added.
 fn enrich(c: &Call) -> Result<i32, String> {
     let (start, end): (i64, i64) = (whole(c, "--start")?, whole(c, "--end")?);
@@ -295,86 +359,16 @@ fn enrich(c: &Call) -> Result<i32, String> {
         eprintln!("{TOOL}: store: enrich: stdin is not a JSON object");
         return Ok(1);
     };
-    let day = record.at("date").text();
     let live = filled(record.at("live"));
-    let (from, to) = (start.to_string(), end.to_string());
+    let window = credits::Window { start, end, live };
     let mut g = Gather {
         prev: &prev,
         bad: record.at("unreadable").items().to_vec(),
     };
-
-    let work = vec![
-        (
-            "queue",
-            g.read("agent-queue", "work.queue", queue_flow(&day)),
-        ),
-        ("merges", merges(&record)),
-        (
-            "board",
-            g.read("notes board", "work.board", board::flow(start, end)),
-        ),
-        (
-            "phases",
-            g.read("fleet-bench flow", "work.phases", phase_flow(&from, &to)),
-        ),
-        (
-            "stages",
-            g.read(
-                "fleet-sessions stages",
-                "work.stages",
-                stage_flow(&from, &to),
-            ),
-        ),
-    ];
-    let mut work = Value::obj(work);
-    let window = credits::Window { start, end, live };
-    let tally = match credits::credit(&mut record, &prev, &window) {
-        Ok(tally) => tally,
-        Err(e) => {
-            // The same read as the ledger the entry named: only a fault of its own is added.
-            if !g.bad.iter().any(|b| b.as_str() == Some("queue ledger")) {
-                g.name(format!("queue credits: {e}"));
-            }
-            credits::keep(&mut record, &prev);
-            match dig(&prev, "work.by_agent") {
-                Value::Null => Value::Null,
-                _ => credits::by_agent(&record),
-            }
-        }
-    };
-    work.put("by_agent", tally);
+    let work = work(&mut record, &mut g, &window);
     record.put("work", work);
-
-    // A missing snapshot is a day the nightly has not reached, so it is null and not a fault.
-    let snap = if live {
-        Value::Null
-    } else {
-        seam("DAYLOG_USAGE_CMD", &["tokens", "json", "--date", &day])
-            .and_then(|argv| run_json(&argv, &[0]))
-            .unwrap_or(Value::Null)
-    };
-    let mut agents = agents::usage(&snap);
-    // Today has no outcomes yet, and a past day has no live asks: it keeps its last gather's.
-    let outcomes = if live {
-        Value::Null
-    } else {
-        g.read("outcomes", "agents.outcomes", agents::outcomes(start, end))
-    };
-    agents.put("outcomes", outcomes);
-    let asks = if live && filled(record.at("waiting")) {
-        let now = crate::var("DAYLOG_NOW")
-            .parse()
-            .unwrap_or_else(|_| crate::clock::now_f64());
-        let got = agents::ask_ages(dig(&record, "waiting.asks"), now);
-        g.read("asks", "agents.asks", got)
-    } else {
-        dig(&prev, "agents.asks").clone()
-    };
-    agents.put("asks", asks);
-    let runners = g.read("runners", "agents.runners", agents::runners(&day));
-    agents.put("runners", runners);
+    let agents = agents(&record, &mut g, &window);
     record.put("agents", agents);
-
     let ci = match c.flag("--ci-file") {
         Some(f) => load(f),
         None => prev.at("ci").clone(),

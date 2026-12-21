@@ -1,5 +1,5 @@
 //! `work.board`: the day's agent board from the notes history, rows and points opened, done
-//! (closed delivered), dropped (closed undelivered, or gone from every sheet while open) and open at
+//! (closed delivered), dropped (closed undelivered, or gone from every sheet while is_open) and open at
 //! the end, in total and by project. Done is the burn; a cleanup lands in dropped, so it never reads
 //! as work done.
 //!
@@ -26,7 +26,7 @@ const SHEETS: [&str; 4] = [
 /// Row id to `{project, id, state, weight}`.
 pub(super) type Rows = BTreeMap<String, Value>;
 
-fn open(r: &Value) -> bool {
+fn is_open(r: &Value) -> bool {
     r.at("state").as_str() == Some("open")
 }
 
@@ -86,7 +86,7 @@ pub(super) fn by_id(rows: Vec<Value>) -> Result<Rows, String> {
             Value::Null => return Err("notes board --weigh: a row with no id".into()),
             id => id.text(),
         };
-        if out.get(&id).is_none_or(open) {
+        if out.get(&id).is_none_or(is_open) {
             out.insert(id, r);
         }
     }
@@ -108,7 +108,7 @@ fn fields(
             .collect()
     };
     let (done, dropped) = (of(true), of(false));
-    let still: Vec<&Value> = now.iter().copied().filter(|r| open(r)).collect();
+    let still: Vec<&Value> = now.iter().copied().filter(|r| is_open(r)).collect();
     vec![
         ("opened", count(opened.len())),
         ("closed", count(left.len())),
@@ -122,55 +122,39 @@ fn fields(
     ]
 }
 
-/// The board section of the day `was` opened and `now` closed.
-pub(super) fn between(was: &Rows, now: &Rows) -> Value {
-    if was.is_empty() {
-        // Rows have had ids since 2026-11-04: before that there is nothing to join on.
-        let unknown = [
-            "opened",
-            "closed",
-            "done",
-            "dropped",
-            "opened_pts",
-            "done_pts",
-            "dropped_pts",
-        ];
-        let mut out: Vec<_> = unknown.iter().map(|k| (*k, Value::Null)).collect();
-        let still: Vec<&Value> = now.values().filter(|r| open(r)).collect();
-        let known = |v: Value| if now.is_empty() { Value::Null } else { v };
-        let pts = still.iter().map(|r| r.at("weight").f()).sum();
-        out.push(("open_end", known(count(still.len()))));
-        out.push(("open_pts", known(Value::Num(pts))));
-        return Value::obj(out);
-    }
-    let opened: Vec<&Value> = now
-        .iter()
-        .filter(|(id, _)| !was.contains_key(*id))
-        .map(|(_, r)| r)
-        .collect();
-    // A row leaves the open board by closing today (open at the start, or opened today) or by
-    // leaving every sheet while open, which is a drop whatever it weighed.
-    let closed = now
-        .iter()
-        .filter(|(id, r)| !open(r) && was.get(*id).is_none_or(open))
-        .map(|(_, r)| (r, r.at("state").as_str() == Some("done")));
-    let gone = was
-        .iter()
-        .filter(|(id, r)| open(r) && !now.contains_key(*id))
-        .map(|(_, r)| (r, false));
-    let left: Vec<(&Value, bool)> = closed.chain(gone).collect();
-    let all: Vec<&Value> = now.values().collect();
+/// The board section of a day whose start has no rows: rows have had ids since 2026-11-04, and before
+/// that there is nothing to join on, so only what is open at the end is known.
+fn unjoined(now: &Rows) -> Value {
+    let unknown = [
+        "opened",
+        "closed",
+        "done",
+        "dropped",
+        "opened_pts",
+        "done_pts",
+        "dropped_pts",
+    ];
+    let mut out: Vec<_> = unknown.iter().map(|k| (*k, Value::Null)).collect();
+    let still: Vec<&Value> = now.values().filter(|r| is_open(r)).collect();
+    let known = |v: Value| if now.is_empty() { Value::Null } else { v };
+    let pts = still.iter().map(|r| r.at("weight").f()).sum();
+    out.push(("open_end", known(count(still.len()))));
+    out.push(("open_pts", known(Value::Num(pts))));
+    Value::obj(out)
+}
 
+/// The same fields for each project with a row open, opened or closed, the most open points first.
+fn by_project(opened: &[&Value], left: &[(&Value, bool)], now: &[&Value]) -> Vec<Value> {
     let project = |r: &Value| r.at("project").text();
     let names: BTreeSet<String> = opened
         .iter()
         .chain(left.iter().map(|(r, _)| r))
-        .chain(&all)
+        .chain(now)
         .map(|r| project(r))
         .collect();
     let mut by = Vec::new();
-    for n in &names {
-        let mine = |r: &&Value| project(r) == *n;
+    for n in names {
+        let mine = |r: &&Value| project(r) == n;
         let of_project = fields(
             &opened.iter().copied().filter(mine).collect::<Vec<_>>(),
             &left
@@ -178,7 +162,7 @@ pub(super) fn between(was: &Rows, now: &Rows) -> Value {
                 .copied()
                 .filter(|(r, _)| mine(r))
                 .collect::<Vec<_>>(),
-            &all.iter().copied().filter(mine).collect::<Vec<_>>(),
+            &now.iter().copied().filter(mine).collect::<Vec<_>>(),
         );
         let mut row = vec![("project", Value::Str(n.clone()))];
         row.extend(of_project);
@@ -190,10 +174,35 @@ pub(super) fn between(was: &Rows, now: &Rows) -> Value {
             by.push(row);
         }
     }
-    // The most open points first; the names are in order, and the sort is stable.
+    // The names are in order, and the sort is stable.
     by.sort_by(|a, b| b.at("open_pts").f().total_cmp(&a.at("open_pts").f()));
+    by
+}
+
+/// The board section of the day `was` opened and `now` closed.
+pub(super) fn between(was: &Rows, now: &Rows) -> Value {
+    if was.is_empty() {
+        return unjoined(now);
+    }
+    let opened: Vec<&Value> = now
+        .iter()
+        .filter(|(id, _)| !was.contains_key(*id))
+        .map(|(_, r)| r)
+        .collect();
+    // A row leaves the open board by closing today (open at the start, or opened today) or by
+    // leaving every sheet while open, which is a drop whatever it weighed.
+    let closed = now
+        .iter()
+        .filter(|(id, r)| !is_open(r) && was.get(*id).is_none_or(is_open))
+        .map(|(_, r)| (r, r.at("state").as_str() == Some("done")));
+    let gone = was
+        .iter()
+        .filter(|(id, r)| is_open(r) && !now.contains_key(*id))
+        .map(|(_, r)| (r, false));
+    let left: Vec<(&Value, bool)> = closed.chain(gone).collect();
+    let all: Vec<&Value> = now.values().collect();
     let mut out = fields(&opened, &left, &all);
-    out.push(("by_project", Value::Arr(by)));
+    out.push(("by_project", Value::Arr(by_project(&opened, &left, &all))));
     Value::obj(out)
 }
 

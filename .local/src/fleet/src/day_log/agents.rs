@@ -1,7 +1,7 @@
 //! `agents`: the day's token usage, its sessions' outcomes, the asks open and their age, and last
 //! night's runner passes.
 
-use super::{epoch, filled, local, pick, round, run_json, seam};
+use super::{epoch, filled, local, round, run_json, seam};
 use crate::json::{self, count, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -13,9 +13,11 @@ const NIGHT: (&str, &str) = ("20:00", "07:00");
 pub(super) fn usage(snap: &Value) -> Value {
     let t = snap.at("totals");
     let table = |v: &Value, keys: &[&str]| match v {
-        Value::Obj(kv) if !kv.is_empty() => {
-            Value::Obj(kv.iter().map(|(k, v)| (k.clone(), pick(v, keys))).collect())
-        }
+        Value::Obj(kv) if !kv.is_empty() => Value::Obj(
+            kv.iter()
+                .map(|(k, v)| (k.clone(), v.fields(keys)))
+                .collect(),
+        ),
         _ => Value::Null,
     };
     let tokens = ["context", "responses", "input", "cache_write", "cache_read"];
@@ -24,7 +26,7 @@ pub(super) fn usage(snap: &Value) -> Value {
         (
             "tokens",
             if filled(t) {
-                pick(t, &tokens)
+                t.fields(&tokens)
             } else {
                 Value::Null
             },
@@ -138,9 +140,12 @@ pub(super) fn conf_keys(text: &str) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// Runner name to its conf's keys.
+type Confs = BTreeMap<String, BTreeMap<String, String>>;
+
 /// Every runner's conf in `dir`, by name.
-fn confs(dir: &str) -> Result<BTreeMap<String, BTreeMap<String, String>>, String> {
-    let mut out = BTreeMap::new();
+fn confs(dir: &str) -> Result<Confs, String> {
+    let mut out = Confs::new();
     let Ok(list) = std::fs::read_dir(dir) else {
         return Ok(out);
     };
@@ -165,19 +170,8 @@ fn log(var: &str) -> Result<Vec<Value>, String> {
     json::slurp(&crate::outcomes::read(Path::new(&path))?, &path)
 }
 
-/// Every agentctl runner pass that started in the night before the day, in time order: its verdict
-/// from runs.jsonl, its cost from the calls it or a call it makes (CALLER) logged while it ran, its
-/// conf's EFFECT, and its lane's judge-eval score.
-pub(super) fn runners(day: &str) -> Result<Value, String> {
-    let (start, end) = (local(day, -1, NIGHT.0)?, local(day, 0, NIGHT.1)?);
-    let (from, to) = (start as f64, end as f64);
-    let began = |r: &Value| r.at("started").as_f64();
-    let mut runs = log("DAYLOG_RUNS")?;
-    runs.retain(|r| began(r).is_some_and(|t| t.fract() == 0.0 && from <= t && t < to));
-    runs.sort_by(|a, b| a.at("started").f().total_cmp(&b.at("started").f()));
-
-    let confs = confs(&crate::var("DAYLOG_AGENTS_DIR"))?;
-    let conf = |name: &str, key: &str| confs.get(name).and_then(|c| c.get(key));
+/// Every model call logged from `from` on, with its time.
+fn calls_since(from: f64) -> Result<Vec<(f64, Value)>, String> {
     let mut calls = Vec::new();
     for c in log("DAYLOG_CALLS")? {
         // A call with no time is of no night.
@@ -190,56 +184,83 @@ pub(super) fn runners(day: &str) -> Result<Value, String> {
             calls.push((t, c));
         }
     }
+    Ok(calls)
+}
+
+/// The lane `name`'s score in `judge-eval --all --json`. An unreadable judge-eval is "?" on every
+/// row, not "-": "-" says the lane has no score.
+fn score(judged: &Value, name: &str) -> Value {
+    let mut lanes = judged.at("agents").items().iter().rev();
+    let mine = lanes.find(|a| a.at("agent").as_str() == Some(name));
+    match mine.map(|a| a.dig(&["score_7d", "text"])) {
+        Some(v) if filled(v) => v.clone(),
+        _ if filled(judged) => Value::Str("-".into()),
+        _ => Value::Str("?".into()),
+    }
+}
+
+/// How a pass ended: its outcome, else FAILED for a result that is not a success.
+fn verdict(run: &Value) -> Value {
+    match (run.at("outcome"), run.at("result")) {
+        (v, _) if filled(v) => v.clone(),
+        (_, Value::Null) => Value::Str("-".into()),
+        (_, v) if v.as_str() == Some("success") => Value::Str("-".into()),
+        _ => Value::Str("FAILED".into()),
+    }
+}
+
+/// What a pass cost: the calls its runner `name`, or a call `name` makes (CALLER), logged while it
+/// ran, null with none.
+fn cost(run: &Value, name: &str, calls: &[(f64, Value)], confs: &Confs) -> Value {
+    let began = run.at("started").f();
+    let done = match run.at("finished") {
+        v if filled(v) => v.f(),
+        _ => began,
+    };
+    let made_by = |agent: &str| {
+        let caller = confs.get(agent).and_then(|c| c.get("CALLER"));
+        agent == name || caller.is_some_and(|by| by == name)
+    };
+    let mine: Vec<f64> = calls
+        .iter()
+        .filter(|(t, _)| began <= *t && *t <= done)
+        .filter(|(_, c)| c.at("agent").as_str().is_some_and(made_by))
+        .map(|(_, c)| c.at("cost_usd").f())
+        .collect();
+    if mine.is_empty() {
+        return Value::Null;
+    }
+    Value::Num(round(mine.iter().sum(), 4))
+}
+
+/// Every agentctl runner pass that started in the night before the day, in time order: its verdict
+/// from runs.jsonl, its cost, its conf's EFFECT, and its lane's judge-eval score.
+pub(super) fn runners(day: &str) -> Result<Value, String> {
+    let (start, end) = (local(day, -1, NIGHT.0)?, local(day, 0, NIGHT.1)?);
+    let (from, to) = (start as f64, end as f64);
+    let began = |r: &Value| r.at("started").as_f64();
+    let mut runs = log("DAYLOG_RUNS")?;
+    runs.retain(|r| began(r).is_some_and(|t| t.fract() == 0.0 && from <= t && t < to));
+    runs.sort_by(|a, b| a.at("started").f().total_cmp(&b.at("started").f()));
+
+    let confs = confs(&crate::var("DAYLOG_AGENTS_DIR"))?;
+    let calls = calls_since(from)?;
     let judged = seam("DAYLOG_JUDGE_CMD", &["--all", "--json"])
         .and_then(|argv| run_json(&argv, &[0]))
         .unwrap_or(Value::Null);
-    // An unreadable judge-eval is "?" on every row, not "-": "-" says the lane has no score.
-    let unscored = if filled(&judged) { "-" } else { "?" };
-    let score = |name: &str| {
-        let lanes = judged.at("agents").items().iter().rev();
-        let mut mine = lanes.filter(|a| a.at("agent").as_str() == Some(name));
-        match mine.next().map(|a| a.at("score_7d").at("text")) {
-            Some(v) if filled(v) => v.clone(),
-            _ => Value::Str(unscored.into()),
-        }
-    };
-
     let passes = runs.iter().map(|r| {
         let name = r.at("name").as_str().unwrap_or("");
-        let began = r.at("started").f();
-        let done = match r.at("finished") {
-            v if filled(v) => v.f(),
-            _ => began,
-        };
-        let mine: Vec<f64> = calls
-            .iter()
-            .filter(|(t, _)| began <= *t && *t <= done)
-            .filter(|(_, c)| {
-                c.at("agent").as_str().is_some_and(|agent| {
-                    agent == name || conf(agent, "CALLER").is_some_and(|by| by == name)
-                })
-            })
-            .map(|(_, c)| c.at("cost_usd").f())
-            .collect();
-        let verdict = match (r.at("outcome"), r.at("result")) {
-            (v, _) if filled(v) => v.clone(),
-            (_, Value::Null) => Value::Str("-".into()),
-            (_, v) if v.as_str() == Some("success") => Value::Str("-".into()),
-            _ => Value::Str("FAILED".into()),
-        };
-        let cost = if mine.is_empty() {
-            Value::Null
-        } else {
-            Value::Num(round(mine.iter().sum(), 4))
-        };
-        let effect = conf(name, "EFFECT").map_or(Value::Null, |e| Value::Str(e.clone()));
+        let effect = confs.get(name).and_then(|c| c.get("EFFECT"));
         Value::obj(vec![
             ("at", r.at("started").clone()),
             ("name", Value::Str(name.into())),
-            ("verdict", verdict),
-            ("cost_usd", cost),
-            ("effect", effect),
-            ("score", score(name)),
+            ("verdict", verdict(r)),
+            ("cost_usd", cost(r, name, &calls, &confs)),
+            (
+                "effect",
+                effect.map_or(Value::Null, |e| Value::Str(e.clone())),
+            ),
+            ("score", score(&judged, name)),
         ])
     });
     let passes = Value::Arr(passes.collect());
