@@ -27,6 +27,7 @@ pub mod sha1;
 pub mod sha256;
 pub mod shepherd;
 pub mod streaks;
+pub mod switches;
 pub mod test_pick;
 
 /// The usage error (sysexits EX_USAGE), every front's: here at the root, which each front reaches,

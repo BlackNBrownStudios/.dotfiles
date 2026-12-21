@@ -274,7 +274,7 @@ fn off_repos(prs: &[Value]) -> Result<Vec<String>, String> {
     if names.is_empty() {
         return Ok(Vec::new());
     }
-    let off = crate::dispatch::switches::off_list().unwrap_or_else(|_| {
+    let off = crate::switches::off_list().unwrap_or_else(|_| {
         io::say("prs: the off projects (#dispatch/off) cannot be read, so none is classed off");
         String::new()
     });

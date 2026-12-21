@@ -81,7 +81,7 @@ fn context(args: &[String]) -> Result<Ctx, (String, i32)> {
     let tries = Conf::load()
         .and_then(|c| c.need("DISPATCH_FIX_TRIES"))
         .map_err(conf)?;
-    let off = crate::dispatch::switches::off_list().map_err(|e| conf(format!("adopt-prs: {e}")))?;
+    let off = crate::switches::off_list().map_err(|e| conf(format!("adopt-prs: {e}")))?;
     let watches = crate::queue::redclose::adopt_watches().join(" ");
     let lease = run(
         &["fleet-lease", "held"],
