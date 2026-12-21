@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-dispatch lib/hosts.sh: Fleet worker probing and placement, and the verbs a worker answers for the dispatcher (hosts, harness-ready, kit, harness-prep).
+# fleet-dispatch lib/hosts.sh: Fleet worker probing and placement, and `hosts`' live read; the verbs a worker answers for the dispatcher are harness-ready, harness-prep and lane-sandbox here, `kit` and `hosts`' read of the last probe in the fleet crate (dispatch/worker.rs, dispatch/hosts.rs).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # ready_probe_why <ready_probe json> [harness] -> why that profile probe fails here, rc 1, or nothing: each tool on PATH,
@@ -85,39 +85,6 @@ harness_ready_line() {
   if why=$(harness_ready_why "$1"); then echo "$1"; else echo "$1: $why"; fi
 }
 
-# cmd_kit -- one line, space-separated: each launcher this machine runs a fleet session on (claude when
-# it is on PATH and fleet-node finds every Claude account signed in, codex, opencode, agy), and srt when
-# srt can hold a run here (sandbox_srt_refusal). probe_hosts and start --host ask it on each worker, so
-# a worker takes an item on the harness it has, and a sandboxed start only where srt is.
-cmd_kit() {
-  local t kit=()
-  command -v claude >/dev/null 2>&1 && "$HERE/fleet-node" ready claude >/dev/null 2>&1 && kit+=(claude)
-  for t in codex opencode agy; do command -v "$t" >/dev/null 2>&1 && kit+=("$t"); done
-  [ -n "$(sandbox_srt_refusal)" ] || kit+=(srt)
-  ! workflow_scope_held || kit+=(ghwf)
-  echo "${kit[*]}"
-}
-
-# workflow_scope_held -- whether this machine's gh token holds the `workflow` scope (X-OAuth-Scopes of
-# `gh api -i user`), which a push of a branch that changes .github/workflows needs. A token that sends no
-# scope list (fine-grained, app) reads as none. One gh call is spent a DISPATCH_WORKFLOW_SCOPE_TTL_S, on the
-# human's REST budget (api-clients.md): the answer is kept in WORKFLOW_SCOPE_FILE as "<epoch> yes|no", and a
-# gh call that fails or outlasts DISPATCH_WORKFLOW_SCOPE_GH_S (no network, a spent budget) keeps the last one, or
-# none, and is tried again after DISPATCH_WORKFLOW_SCOPE_RETRY_S. Deleting the file re-reads it on the next call.
-workflow_scope_held() {
-  local f=${WORKFLOW_SCOPE_FILE:-${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/gh-workflow-scope} at='' held='' out scopes
-  { read -r at held <"$f"; } 2>/dev/null || :
-  if [[ "$at" =~ ^[0-9]+$ ]] && [ $(( $EPOCHSECONDS - at )) -lt "$DISPATCH_WORKFLOW_SCOPE_TTL_S" ]; then [ "$held" = yes ]; return; fi
-  if out=$(timeout "$DISPATCH_WORKFLOW_SCOPE_GH_S" gh api -i user 2>/dev/null); then
-    scopes=$(tr -d '\r' <<<"$out" | grep -i -m1 '^x-oauth-scopes:' | cut -d: -f2- | tr -d ' ') || scopes=''
-    [[ ",$scopes," == *,workflow,* ]] && held=yes || held=no
-    at=$EPOCHSECONDS
-  else at=$(( $EPOCHSECONDS - DISPATCH_WORKFLOW_SCOPE_TTL_S + DISPATCH_WORKFLOW_SCOPE_RETRY_S ))   # a failed call is tried again in RETRY_S, not every call
-  fi
-  { mkdir -p "$(dirname "$f")" && echo "$at ${held:-no}" >"$f"; } 2>/dev/null || :
-  [ "$held" = yes ]
-}
-
 # cg_kb <cgroup dir> -> its non-reclaimable memory in kB: memory.current less its file LRU and reclaimable slab,
 # the part MemAvailable does not count as free. With a second argument "ws" the active file LRU stays charged (the
 # working set: the node and claude binaries a full slice re-reads, so evicting it is the thrash, not room), and only the
@@ -172,7 +139,7 @@ cmd_mem() {
   done
 }
 
-# host_has <kit> <tool> -- the tool is in that kit (cmd_kit's line).
+# host_has <kit> <tool> -- the tool is in that kit (the kit verb's line).
 host_has() { [[ " $1 " == *" $2 "* ]]; }
 
 # host_start_why <host> <item> <harness> -> why start --host cannot open that item on that worker, rc 1;
@@ -437,7 +404,7 @@ host_why() {
   # notes is empty only from a probe older than this field, which reads as having a clone.
   [ "${notes:-1}" = 1 ] || { echo "$1 has no ~/.notes clone, so its notes and board commands fail: clone the vault there (notes-sync-bootstrap.sh, NOTES_SYNC_SETUP.md)"; return; }
   # srt and ghwf are no harness: a kit of only those runs nothing.
-  [ -n "$(sed -E 's/\<(srt|ghwf)\>//g; s/ //g' <<<"${HOST_KIT[$1]:-}")" ] || { echo "$1 reports no harness it runs (fleet-dispatch kit there: claude with every account signed in, codex, opencode; an older fleet-dispatch has no kit verb: pull its ~/.dotfiles; an unsigned account: fleet-node signin there)"; return; }
+  [ -n "$(sed -E 's/\<(srt|ghwf)\>//g; s/ //g' <<<"${HOST_KIT[$1]:-}")" ] || { echo "$1 reports no harness it runs (fleet-dispatch kit there: claude with every account signed in, codex, opencode; an older fleet-dispatch has no kit verb, or its binary is older than its checkout (kit exits 3 there): pull its ~/.dotfiles and rebuild; an unsigned account: fleet-node signin there)"; return; }
   read -r _ young _ n _ <<<"${HOST_ROOM[$1]:-0 0 0 -}"
   [ "$n" != - ] || { echo "$1 did not report its memory (fleet-dispatch mem there; an older fleet-dispatch has no mem verb: pull its ~/.dotfiles)"; return; }
   # tctl is empty from a probe older than this field and - with no sensor: neither holds. At the critical mark a
@@ -483,8 +450,8 @@ remote_open() {
 }
 
 # host_agent <item json> -> the harness a start of the item runs (route_unplaced), which a worker must run, or nothing
-# when the item stays on this machine by design: a red (see below), a cloud-ok or trainee-batch tag, a lease_item (needs:lease, needs:cluster
-# or bot-read) when this machine holds the lease it needs or no machine is known to (lease_host; host_takers names
+# when the item stays on this machine by design: a red (see below), a cloud-ok or trainee-batch tag, a lease_item (needs:lease, needs:cluster,
+# needs:fleet-ssh or bot-read) when this machine holds the lease it needs or no machine is known to (lease_host; host_takers names
 # only that holder for one), a thread it resumes here, or
 # a stack on an open PR (stacked_on: only a worktree here builds on it, stack_base, so a --host start refuses it).
 # A heavy item and a plan item go too: a worker runs no Unity editor (tests run on the runner pool),
@@ -541,7 +508,7 @@ slot_full() {
 }
 
 # here_runs <item json> -- this machine can start the item: it has the project's checkout, its harness's
-# login (here_harness_why), and for a needs:cluster or bot-read item it holds the tools lease (lease_why). An item
+# login (here_harness_why), and for a needs:cluster, needs:fleet-ssh or bot-read item it holds the tools lease (lease_why). An item
 # it cannot run goes to the workstation before it is tried here (pick_item): with razer-laptop holding the lease,
 # unity-core, tilecast and audio are cloned only on the workstation, and the agy, codex and cluster logins are only there.
 here_runs() {
@@ -621,7 +588,7 @@ here_clone_why() {
 # starts here waits for this machine; a red tagged needs:cluster goes to the tools lease holder, host_agent) and other harnesses stay here. Roster order. With
 # "first", only the workers whose fleet_first names a class of the item, the item's own
 # canary (`from: canary`, CANARY_JQ), and trainee for a trainee floor start (TRAINEE_PASS); an item with neither has none.
-# A lease_item (a needs:cluster item, or one whose repo grants the forge bot less than write, bot_read_item: a worker
+# A lease_item (a needs:cluster or needs:fleet-ssh item, or one whose repo grants the forge bot less than write, bot_read_item: a worker
 # pushes and merges as that bot, ar-8450; or a needs:lease one) has one taker at most: the worker that holds its lease (lease_host).
 host_takers() {
   local dir classes=null agent name only=
@@ -905,20 +872,12 @@ hosts_end_write() {
   hosts_write ${at:+--kick}
 }
 
-# cmd_hosts [--json] [--live] -- who holds the fleet lease (fleet-lease status), then each worker in the
-# roster, as a pass would read it now. The workers' rows are the newest probe's (HOSTS_SNAP) while it is younger than
-# DISPATCH_KEPT_MIN: a read now probes every worker, 66 s on the lease holder at load 30 (2026-12-08, ar-7988). That
-# kept read has no lease status, holder room, stuck count (the pass runs no ssh for it) or unplaceable items; --live
-# reads now.
+# cmd_hosts [--json] [--live] -- who holds the fleet lease (fleet-lease status), then each worker in the roster, as a pass
+# would read it now. The binary's `hosts` answers from the newest probe's snapshot (HOSTS_SNAP) while it is younger than
+# DISPATCH_KEPT_MIN (dispatch/hosts.rs); a call it cannot answer (--live, a stale snapshot) is this, which probes every worker.
 cmd_hosts() {
-  local a json='' live='' rows queue room
-  for a in "$@"; do case $a in --json) json=1 ;; --live) live=1 ;; esac; done
-  if [ -z "$live" ] && rows=$(kept_read "$HOSTS_SNAP" "$DISPATCH_KEPT_MIN" '.[] | select(.holder != true)'); then
-    if [ -n "$json" ]; then [ -z "$rows" ] || printf '%s\n' "$rows"; return 0; fi
-    [ -n "$rows" ] && dispatch_store hosts-text <<<"$rows" || say "no fleet workers in the last snapshot"
-    kept_said "$HOSTS_SNAP" ', with the lease status, stuck starts and the queued items no worker can take'
-    return 0
-  fi
+  local a json='' rows queue room
+  for a in "$@"; do case $a in --json) json=1 ;; esac; done
   fleet_roster_fetch
   fleet_hosts >/dev/null
   [ -n "$json" ] || fleet-lease status 2>&1

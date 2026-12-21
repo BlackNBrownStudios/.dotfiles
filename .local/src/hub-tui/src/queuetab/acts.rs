@@ -233,16 +233,19 @@ pub fn inbox(r: &Review, l: Option<&Line>, approved: &BTreeSet<String>) -> Menu 
         } else {
             ("off", "no sweep reads its lines until it is on")
         };
-        out.push(plain(
-            &format!("{} inbox {to}", b.project),
-            &format!("switch {}'s inbox {to}: {does}", b.project),
-            Run::Switch {
-                profile: b.profile.clone(),
-                project: b.project.clone(),
-                field: "inbox",
-                value: to,
-            },
-        ));
+        if let Some(mut e) = row(
+            "project-switch",
+            &[
+                ("profile", &b.profile),
+                ("target", &b.project),
+                ("field", "inbox"),
+                ("value", to),
+            ],
+        ) {
+            e.label = format!("{} inbox {to}", b.project);
+            e.describe = format!("switch {}'s inbox {to}: {does}", b.project);
+            out.push(e);
+        }
     }
     let title = l.map_or("inbox".into(), |l| format!("inbox {}: {}", l.from, l.text));
     Menu::new(title, out)
@@ -491,9 +494,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn an_inbox_lines_menu_is_the_web_triage_and_the_inbox_switches() {
-        let r = Review {
+    fn inbox_review() -> Review {
+        Review {
             projects: vec!["lab".into()],
             inboxes: vec![hub_core::intake_review::Inbox {
                 profile: "home".into(),
@@ -502,7 +504,23 @@ mod tests {
                 off: true,
             }],
             ..Review::default()
-        };
+        }
+    }
+
+    #[test]
+    fn inbox_switch_uses_the_registered_confirmation() {
+        let m = inbox(&inbox_review(), None, &BTreeSet::new());
+        let e = m.entries.last().unwrap();
+        assert_eq!(e.confirm, Confirm::Once);
+        assert!(matches!(
+            &e.run,
+            Run::Table { name: "project-switch", args } if args["value"] == "on"
+        ));
+    }
+
+    #[test]
+    fn an_inbox_lines_menu_is_the_web_triage_and_the_inbox_switches() {
+        let r = inbox_review();
         let l = waiting("outbox", None, Some("abc"), false);
         let m = inbox(&r, Some(&l), &BTreeSet::new());
         assert_eq!(

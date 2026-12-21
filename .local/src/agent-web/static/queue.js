@@ -699,15 +699,15 @@ async function qBoard(k, body, pending) {
   const at = (d, f) => { const x = d?.rows?.find((r) => qCandId(r) === k); return x ? (f(x), d) : undefined; };
   const prio = body.verb === "priority";
   const run = mutate({
-    route: "/api/board", params: { ...body, profile: c.profile, project: c.project, owner: c.owner, raw: c.raw }, pending,
+    action: "board-write", params: { ...body, profile: c.profile, project: c.project, owner: c.owner, raw: c.raw }, pending,
     patch: prio ? { [Q_CANDS]: (d) => at(d, (x) => { x.priority = body.priority; }) } : null,
-    into: prio ? { [Q_CANDS]: (d, a) => (a.row ? at(d, (x) => { x.raw = a.row; }) : undefined) } : null,
+    into: prio ? { [Q_CANDS]: (d, a) => (a.record?.row ? at(d, (x) => { x.raw = a.record.row; }) : undefined) } : null,
     invalidates: [Q_CANDS, ...Q_KEYS, "/api/board"], say: (m) => { qcd.msg = m; },
   });
   qcd.msg = ""; qcd.dropping = null; qcd.why = "";
   qcd.render();
   const r = await run;
-  if (r) qcd.msg = r.out || `${body.verb} ${c.id || shownFull(c.title)}: done.`;
+  if (r) qcd.msg = r.output || `${body.verb} ${c.id || shownFull(c.title)}: done.`;
   qcd.render();
 }
 

@@ -66,6 +66,35 @@ load 'fleet_dispatch_run_harness'
 }
 
 
+# 2026-12-20: hc-2068, "grep the mac-mini accelerator log", started on hp-victus, which no Mac trusts, and got
+# Permission denied (publickey) from the mac-mini and the workstation (ar-10773).
+@test "needs:fleet-ssh: an item that names the mac-mini, or carries the tag, stays off a worker no fleet_clients host trusts, and goes to the tools lease holder" {
+  route_ready
+  acct main:ok
+  agent-queue move fix-menu done --status ok >/dev/null   # route_ready's claude item would take the worker's one session
+  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  worker '2.0 16 1 50' true '[]' '[]'
+  agent-queue add --project game --slug mm-log --priority urgent "Grep the Mac mini accelerator log" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  refute_output --partial 'started queue item mm-log on razer-laptop'
+  [ -n "$(qitem queued mm-log)" ] || fail "the item that ssh-es to the mac-mini left the queue: $output"
+  assert_output --partial 'it ssh-es to a host that trusts only fleet clients, such as the mac-mini (needs:fleet-ssh), which only this machine, the tools lease holder, may log in to'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item mm-log --host razer-laptop
+  assert_output --partial 'mm-log stays queued: it ssh-es to a host that trusts only fleet clients'
+  [ -n "$(qitem queued mm-log)" ] || fail "the refused hand start moved the item: $output"
+  # The tag alone holds it the same.
+  agent-queue move mm-log done --status ok >/dev/null
+  agent-queue add --project game --slug tag-fs --tags needs:fleet-ssh --priority urgent "Read the runner log" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  refute_output --partial 'started queue item tag-fs on razer-laptop'
+  [ -n "$(qitem queued tag-fs)" ] || fail "the needs:fleet-ssh item left the queue: $output"
+  # Positive control: the worker that holds the tools lease takes it.
+  export FLEET_LEASE_TOOLS_HOLDER=razer-laptop
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'started queue item tag-fs on razer-laptop'
+}
+
+
 # 2026-12-05: razer-laptop held the fleet lease with only the fleet-read kubeconfig and started a needs:cluster after-deploy item (ar-7584).
 @test "needs:cluster where another machine holds the tools lease: it waits while no holder is known, a start here is refused, and a pass places it on the holder" {
   route_ready

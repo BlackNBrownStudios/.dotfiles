@@ -441,3 +441,24 @@ p=${url##*page=}; [ -f "$NOTES_FIXTURE/fj.page$p" ] && exec cat "$NOTES_FIXTURE/
   assert_success
   assert_output ''
 }
+
+
+# ar-9876: P3 of plan abstract-llama sat in review about 1h on 2026-12-15, its PR in conflict, its session gone and its
+# after: item live; stack_held wrote only a note, so its coordinator never woke. ar-10427 requeues the lander at once.
+@test "reap: a stacked PR in conflict with its base, its session gone, is requeued and coord-watch wakes on it (ar-9876)" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  started_item dep lab:game-agent-2 "" "" human review
+  agent-queue set fix-crash after=dep row=game:gm-9 >/dev/null
+  printf '# plan\n## Follow-through\n- [ ] gm-9 the crash fix lands\n' > "$SANDBOX/coord.md"
+  fix_ended "$h1" "NONE CONFLICTING"
+  : > "$NOTES_FIXTURE/log.jsonl"
+  run cmd_reap
+  assert_success
+  assert_output --partial "land queue item fix-crash (PR o/game#12 in conflict with its base at ${h1:0:12}, try 1 of 2)"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID "$REPO_ROOT/.local/bin/coord-watch" filter "$SANDBOX/coord.md" < "$NOTES_FIXTURE/log.jsonl"
+  assert_success
+  assert_line --regexp '^requeued gm-9 item=fix-crash pr=o/game#12 \| PR in conflict with its base with nobody on it: land try 1$'
+}
