@@ -1,6 +1,6 @@
 //! The test picker's state for one change list (plan plesa-wlak-me-through-expressive-hamster
-//! P213), each built once a list and handed to `.local/lib/test-pick.sh` as shell assignments
-//! ([`shell`]) that its `_test_pick_*` wrappers eval:
+//! P213), each built once a list as named variables: the judge (fleet::test_pick, P214) reads them
+//! in process, and `.local/lib/test-pick.sh` evals [`helpers`] as shell assignments ([`shell`]):
 //!
 //! - [`helpers`]: what a change to a test helper or stub reaches (`_TEST_PICK_HELPER_RE`,
 //!   `_TEST_PICK_STUB_RE`, `_TEST_PICK_STUBS`, `_TEST_PICK_STUB_CALLERS`, `_TEST_PICK_HELPER_FULL`).
@@ -192,7 +192,7 @@ fn shared(files: &[Vec<u8>]) -> HashSet<Vec<u8>> {
         .collect()
 }
 
-/// `_test_pick_names <changed>`: the words and parent/name paths a test's text is matched
+/// The words and parent/name paths a test's text is matched
 /// against, for `changed` (one a line) with the libs [`expand`] narrowed (`libs`). A shared
 /// basename ([`shared`]) is matched as `<parent>/<name>`; an extensionless name under a bin/
 /// directory is a command, matched where it runs (`_TEST_PICK_BARE`).
@@ -353,7 +353,7 @@ fn stub_aliases(text: &[u8], stubs: &[&[u8]]) -> BTreeSet<Vec<u8>> {
     }
 }
 
-/// `_test_pick_helpers <changed>`: what a change to a file under tests/helpers outside the shared
+/// What a change to a file under tests/helpers outside the shared
 /// harness (`harness`, TEST_PICK_HARNESS_RE) reaches.
 ///
 /// - `_TEST_PICK_HELPER_RE`: a test's code that names a changed helper as `helpers/<path>`, or a
@@ -509,7 +509,7 @@ fn alias_line(l: &[u8]) -> Option<(&[u8], &[u8])> {
     after_word(l, i, b"export").and_then(at).or_else(|| at(i))
 }
 
-/// `_test_pick_aliases`: `VAR repo-path` for each `VAR="$REPO_ROOT/<path>"` line of `texts` (the
+/// `VAR repo-path` for each `VAR="$REPO_ROOT/<path>"` line of `texts` (the
 /// shared helpers, tests/helpers/*.bash), and one ERE for a use of any of those variables.
 pub fn aliases(texts: &[Vec<u8>]) -> Vec<Var> {
     let mut lines = vec![];
@@ -645,7 +645,7 @@ impl Ctx<'_> {
     }
 }
 
-/// `_test_pick_expand <changed>`: the list with the scripts that source a changed lib added, to
+/// The change list with the scripts that source a changed lib added, to
 /// any depth, plus each `.local/bin` link to a tool's entry among them, and a stub's callers
 /// counted as changed (`_TEST_PICK_EXT`). Each lib whose diff names its touched functions is read
 /// by function: only a sourcer that calls one (the closure's `R` lines) joins the list, and the

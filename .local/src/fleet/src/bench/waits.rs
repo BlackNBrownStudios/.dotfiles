@@ -1,6 +1,6 @@
-//! fleet-bench waits' report (forecast.sh's cmd_waits, bash-callgraph band 1, plan P145): how long
-//! a burst's jobs waited for a runner, per run and runner kind. The bash reads the job archive and
-//! the run ledger; this is the jq that joined them.
+//! fleet-bench waits' report (forecast_verbs.rs's waits verb, plan P145 and P245): how long
+//! a burst's jobs waited for a runner, per run and runner kind. The verb reads the job archive and
+//! the run ledger; this is the report that joins them.
 
 use super::forecast::max_of;
 use super::kpi::median;

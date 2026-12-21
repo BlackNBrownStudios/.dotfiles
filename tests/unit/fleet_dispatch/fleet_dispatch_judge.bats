@@ -354,12 +354,12 @@ EOF
 @test "fill: a store that cannot be brought up to origin promotes no row and says so; a dry run still reads the board (ar-5954)" {
   game_ready
   stub store-sync 'exit 1'
-  DRY=0 JUDGE_RC='' fill_day 2
+  DRY=0 JUDGE_RC='' fill_day
   assert_equal "$FILLED" 0
   assert_equal "$FILL_HELD" 'this store could not be brought up to origin, so no row is promoted from a board that may be behind'
   grep -q 'fill held: this store could not be brought up to origin' "$FLEET_DISPATCH_JOURNAL" || fail "the hold is not in the journal"
   assert_equal "$(cut -f2 "$NOTES_FIXTURE/rows.game.human")" "- [ ] fix crash on load #high $T"
-  FRESH_BOARD='' DRY=1 JUDGE_RC='' run fill_day 2
+  FRESH_BOARD='' DRY=1 JUDGE_RC='' run fill_day
   assert_success
   assert_output --partial 'would queue: game'
 }
@@ -380,7 +380,7 @@ EOF
 @test "fill: the human's fresh asks (the ask floor) never wait on the store sync (ar-5954)" {
   game_ready
   stub store-sync 'exit 1'
-  DRY=0 JUDGE_RC='' fill_day 1 ask
+  DRY=0 JUDGE_RC='' fill_day ask
   assert_equal "$FILL_HELD" ''
   [ -z "${FRESH_BOARD:-}" ] || fail "the ask floor checked the store"
 }
@@ -389,7 +389,7 @@ EOF
   game_ready
   stub store-sync 'echo "sync $*" >> "$NOTES_FIXTURE/calls.log"'
   stub store-sync-age 'echo "age $*" >> "$NOTES_FIXTURE/calls.log"'
-  DRY=0 JUDGE_RC='' fill_day 1
+  DRY=0 JUDGE_RC='' fill_day
   assert_equal "$FILLED" 1
   grep -qx 'sync fresh' "$NOTES_FIXTURE/calls.log" || fail "the agent store was not read by a fetch"
   grep -qx 'sync --store notes fresh' "$NOTES_FIXTURE/calls.log" || fail "the notes store was not read by a fetch"
@@ -400,7 +400,7 @@ EOF
 @test "fill: the notes store not at origin holds the fill though the agent store is current (ar-8263)" {
   game_ready
   stub store-sync '[ "$1" != --store ]'   # the agent store reads current, the notes one does not
-  DRY=0 JUDGE_RC='' fill_day 1
+  DRY=0 JUDGE_RC='' fill_day
   assert_equal "$FILLED" 0
   assert_equal "$FILL_HELD" 'this store could not be brought up to origin, so no row is promoted from a board that may be behind'
 }

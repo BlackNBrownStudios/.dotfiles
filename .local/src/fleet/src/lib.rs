@@ -28,6 +28,7 @@ pub mod sha1;
 pub mod sha256;
 pub mod shepherd;
 pub mod streaks;
+pub mod test_pick;
 
 /// The usage error (sysexits EX_USAGE), every front's: here at the root, which each front reaches,
 /// so naming it pulls no module into a front's build closure (tests/pick.sh crate_bins).

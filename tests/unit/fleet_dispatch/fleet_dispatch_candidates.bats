@@ -361,7 +361,7 @@ load 'main'
   printf 'infra\tx\n' > "$NOTES_FIXTURE/rbw.list"
   rm -f "$NOTES_FIXTURE/rbw.calls"
   GATES_LOADED=''; load_gates   # as cmd_run does, once a pass
-  DRY=0 JUDGE_RC='' fill_day 2
+  DRY=0 JUDGE_RC='' fill_day
   # Committed work: no judge call and no verdict, yet it is queued.
   run grep -c 'judge called' "$NOTES_FIXTURE/calls.log"
   assert_output 0
@@ -399,7 +399,7 @@ load 'main'
   assert_equal "$(jq -r 'select(.key == "ga-1") | .blocked | join("; ")' <<<"$output")" 'waits on rbw infra/Key (not in rbw yet)'
   printf 'infra\tKey\n' > "$NOTES_FIXTURE/rbw.list"
   GATES_LOADED=''; load_gates
-  DRY=0 JUDGE_RC='' fill_day 2
+  DRY=0 JUDGE_RC='' fill_day
   [[ " $(item_tags ga-1) " == *" rbw:infra/Key "* ]]
   run grep -c 'ptask game --owner agent tag --remove rbw/infra/Key ga-1' "$NOTES_FIXTURE/calls.log"
   assert_output 1
@@ -424,7 +424,7 @@ load 'main'
   assert_failure
   assert_output --partial 'skip game: ga-3 waits on'
   GATES_LOADED=''; load_gates
-  DRY=0 JUDGE_RC='' fill_day 2
+  DRY=0 JUDGE_RC='' fill_day
   # The item keeps the gate, and agent-queue reads the same grant at its start.
   [[ " $(item_tags ga-1) " == *" hold:critical "* ]]
   [[ " $(item_tags ga-2) " == *" hold:critical "* ]]
@@ -700,7 +700,7 @@ load 'main'
   run cmd_suggest --json
   assert_equal "$(jq -r 'select(.key == "ga-1") | .blocked | join("; ")' <<<"$output")" 'waits on ask a1 (pending)'
   gate_ask a1 answered judge
-  DRY=0 JUDGE_RC='' fill_day 2
+  DRY=0 JUDGE_RC='' fill_day
   [[ " $(item_tags ga-1) " == *" ask:a1 "* ]]
 }
 

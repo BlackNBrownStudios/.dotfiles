@@ -323,7 +323,7 @@ SH
   assert_line 'dispatch gates: the chain event log is unreadable'
 }
 
-@test "pipeline: the promote stage counts its own events over 24h, with the low water and the machine that promotes" {
+@test "pipeline: the promote stage counts its own events over 24h, the queued count and the machine that promotes" {
   pipeline_fixture
   ev() { jq -cn --arg ts "$(date -d "@$((T0 - $1))" +%FT%T.123456789%:z)" "{ts: \$ts, stage: \"promote\", by: \"fleet-dispatch\"} + $2"; }
   {
@@ -338,25 +338,24 @@ SH
     ev 500 '{action: "started", stage: "dispatch", id: "g-1", from: "game"}'
     echo 'not json'
   } > "$BENCH_INGEST"
-  printf '#!/usr/bin/env bash\n[ "$*" = "get dispatch.LOW_WATER" ] && echo 500\n' > "$SANDBOX/bin/settings-stub"
   printf '#!/usr/bin/env bash\n[ "$1" = holder ] && echo razer\n' > "$SANDBOX/bin/lease-stub"
-  chmod +x "$SANDBOX/bin/settings-stub" "$SANDBOX/bin/lease-stub"
+  chmod +x "$SANDBOX/bin/lease-stub"
   # this machine is the holder razer, so the event log read is the one written above (ingest_path, ar-9017)
-  export BENCH_SETTINGS_CMD=settings-stub FLEET_LEASE=lease-stub FLEET_HOST=razer
+  export FLEET_LEASE=lease-stub FLEET_HOST=razer
   run "$SUBJECT" pipeline --json
   assert_success
   # g-6 is older than 24h, the dispatch start is another stage's, and g-3 held twice is one held row
   assert_equal "$(jq -c '.stages[] | select(.stage == "promote") | .promote_24h' <<<"$output")" \
-    '{"promoted":3,"held":2,"refused":1,"last_min":10,"by_board":[{"project":"game","n":2},{"project":"app","n":1}],"why_top":[{"action":"held","why":"promote since 09:00 by human","n":2},{"action":"refused","why":"row g-5: another item works that row","n":1}],"low_water":500,"holder":"razer","queued":1}'
+    '{"promoted":3,"held":2,"refused":1,"last_min":10,"by_board":[{"project":"game","n":2},{"project":"app","n":1}],"why_top":[{"action":"held","why":"promote since 09:00 by human","n":2},{"action":"refused","why":"row g-5: another item works that row","n":1}],"holder":"razer","queued":1}'
   run "$SUBJECT" pipeline
-  assert_line 'promote 24h: 3 promoted, 2 held, 1 refused, last 10m ago, lease holder razer; queued 1 against a low water of 500; most: held 2: promote since 09:00 by human; refused 1: row g-5: another item works that row'
-  # NEGATIVE CONTROL: no promote event and no setting or lease read gives zero counts and nulls, not an error
+  assert_line 'promote 24h: 3 promoted, 2 held, 1 refused, last 10m ago, lease holder razer; queued 1; most: held 2: promote since 09:00 by human; refused 1: row g-5: another item works that row'
+  # NEGATIVE CONTROL: no promote event and no lease read gives zero counts and nulls, not an error
   jq -c 'select(.stage != "promote")' "$BENCH_INGEST" 2>/dev/null > "$SANDBOX/kept" || :
   mv "$SANDBOX/kept" "$BENCH_INGEST"
-  export BENCH_SETTINGS_CMD=false FLEET_LEASE=false
+  export FLEET_LEASE=false
   run "$SUBJECT" pipeline --json
   assert_success
-  assert_equal "$(jq -c '.stages[] | select(.stage == "promote") | .promote_24h | [.promoted, .last_min, .low_water, .holder, .by_board]' <<<"$output")" '[0,null,null,null,[]]'
+  assert_equal "$(jq -c '.stages[] | select(.stage == "promote") | .promote_24h | [.promoted, .last_min, .holder, .by_board]' <<<"$output")" '[0,null,null,[]]'
   # an unreadable log is null and says so
   rm "$BENCH_INGEST"
   run "$SUBJECT" pipeline

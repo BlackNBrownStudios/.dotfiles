@@ -356,22 +356,19 @@ sync_sprint_tags() {
 
 # sprint_top_up -- queue an open sprint's dispatchable rows (fill_day's `sprint` floor) on every run pass,
 # before the floors and the queue pass read the queue, so the queue order (agent-queue's `sprint` bucket, and
-# pass_order for an urgent one) takes them ahead of the queued items off the sprint. The low-water fill reads the
-# board only after the queue pass, and over the low water not for sprint rows at all, so on 2026-11-21 sprint rows
-# that turned dispatchable could wait behind queued off-sprint low items (ar-3816). <room> is the pass's room: it queues up to that or DISPATCH_LOW_WATER, whichever is more,
-# as the low-water fill does. Nothing to do with no unstarted open sprint row
+# pass_order for an urgent one) takes them ahead of the queued items off the sprint. The pass's own fill reads the
+# board only after the queue pass, so on 2026-11-21 sprint rows that turned dispatchable could wait behind queued
+# off-sprint low items (ar-3816). It queues every dispatchable sprint row. Nothing to do with no unstarted open sprint row
 # (SPRINT_PROJECT) or in a dry run: a gate stops the start, never the queueing. Its judge call reads the sprint's rows alone and keeps its JUDGE_RC to itself, so the
 # pass's own fill still judges every new row; a judge that fails here fails rc 1 with SPRINT_JUDGE_RC and
 # SPRINT_JUDGE_WHY set, which cmd_run makes the pass's, so the pass calls a failing judge once.
 sprint_top_up() {
-  local want JUDGE_RC='' JUDGE_WHY='' FILLED=0
+  local JUDGE_RC='' JUDGE_WHY='' FILLED=0
   [ "$DRY" = 0 ] || return 0
   sprint_rows_ready
   sync_sprint_tags
   [ "${#SPRINT_PROJECT[@]}" -gt 0 ] || return 0
-  want=$DISPATCH_LOW_WATER; [ "${1:-0}" -le "$want" ] || want=$1
-  [ "$want" -gt 0 ] || return 0
-  if ! fill_day "$want" sprint; then
+  if ! fill_day sprint; then
     SPRINT_JUDGE_RC=$JUDGE_RC SPRINT_JUDGE_WHY=$JUDGE_WHY
     say "sprint: $(judge_failed), so no sprint row was queued ahead of the queue pass"
     return 1
@@ -406,12 +403,11 @@ ask_rows_load() {
 # never the queueing. Like sprint_top_up, its judge call keeps its JUDGE_RC to itself;
 # a judge that fails rc 1 with ASK_JUDGE_RC and ASK_JUDGE_WHY set, which cmd_run makes the pass's.
 ask_top_up() {
-  local want JUDGE_RC='' JUDGE_WHY='' FILLED=0
+  local JUDGE_RC='' JUDGE_WHY='' FILLED=0
   [ "$DRY" = 0 ] || return 0
   ask_rows_load
-  want=${#ASK_ROW[@]}
-  [ "$want" -gt 0 ] || return 0
-  if ! fill_day "$want" ask; then
+  [ "${#ASK_ROW[@]}" -gt 0 ] || return 0
+  if ! fill_day ask; then
     ASK_JUDGE_RC=$JUDGE_RC ASK_JUDGE_WHY=$JUDGE_WHY
     say "ask: $(judge_failed), so no fresh ask row was queued ahead of the queue pass"
     return 1
@@ -941,28 +937,3 @@ gate() {
   out=$(printf '%s; ' "${why[@]}"); echo "${out%; }"
 }
 
-# low_water_floors <requested gap> <cleanup gap> [project gaps] -> the classes a run pass over the low water still
-# reads the board for, space-separated: `requested` and `cleanup` while their class is under its classes.json
-# min_live (class_gap), `project:<name>` for each project of a project class under its min_live
-# (project_gaps' lines), and `gated` on every pass, for committed rows (an agent row whose #at/, #after/
-# or other gates all cleared), which wait on no depth: on 2026-11-19, with 38 items runnable, ar-2894
-# sat 10h past its #at/ and seven #after/ rows past the rows they waited on.
-low_water_floors() {
-  local only=''
-  if [ "$1" -gt 0 ]; then
-    only=requested
-    say "requested is $1 under its min_live, topping requested rows up from the board"
-  fi
-  if [ -n "${DISPATCH_CLEANUP_PROJECTS// }" ] && [ "$2" -gt 0 ]; then
-    only="${only:+$only }cleanup"
-    say "cleanup is $2 under its min_live, topping cleanup up from the board"
-  fi
-  local gap ps p
-  while read -r gap ps; do
-    [ -n "$ps" ] || continue
-    say "$ps is $gap under its min_live, topping $ps rows up from the board"
-    for p in $ps; do only="${only:+$only }project:$p"; done
-  done <<<"${3:-}"
-  only="${only:+$only }gated"
-  printf %s "$only"
-}
