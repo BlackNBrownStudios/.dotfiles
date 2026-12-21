@@ -159,6 +159,33 @@ transitions() { sess_store transitions -- "$1" "$2"; }
 # blind source no longer holds the whole fleet (ar-1116, 2026-11-08 20:27 to 11-09 03:10). The rule: tick.rs.
 keep_blind() { sess_store keep-blind -- "$1" "$2" "$3"; }
 
+# collect: the pass's rows, one a line: a row per session agent-panel, the park ledgers and every worker's
+# panel name, then the NIGHTLY, CHECKOUT and SHARED rows (`store collect`, the fleet crate's src/sessions/collect/,
+# where each step and its why live). The settings are this shell's variables, so the call carries them; the project
+# names are this shell's registry's, and the worker walk reads the roster fleet_hosts holds.
+collect() {
+  # The one `project` every row carries is the name the hooks give its directory; a pass that cannot
+  # load it fails here, not as a row with no project.
+  # shellcheck source=/dev/null
+  . "$SESSIONS_BIN/../../.config/shared-hooks/project-name.sh" || return 1
+  store_tops
+  fleet_hosts >/dev/null
+  AGENT_QUEUE_PROJECT_MAP="$(project_map_file)" WT_ROOT="$(wt_root)" FLEET_HOSTS_JSON="${FLEET_HOSTS_JSON-}" \
+    FLEET_HOST="$FLEET_HOST" FLEET_HOSTS_GROUP="$FLEET_HOSTS_GROUP" FLEET_FETCH_SECS="$FLEET_FETCH_SECS" \
+    FLEET_SSH_TIMEOUT="$FLEET_SSH_TIMEOUT" FLEET_GATE_LOGS="${FLEET_GATE_LOGS-}" health_store collect \
+    --bucket-idle-min "$FLEET_IDLE_MIN" --stale-min "$FLEET_SHELL_STALE_MIN" --hung "$HUNG_REASON" --ended "$ENDED_REASON" \
+    --canary "${CANARY_SLUG_RE:-}" --ledger "$LEDGER" --closed "$CLOSED" --nudges "$NUDGES" --labels "$LABELS" \
+    --state "$STATE_FILE" --conf "$FLEET_TIME_USE_CONF" --api-idle-min "$FLEET_API_ERROR_IDLE_MIN" \
+    --finished "$BUCKET_FINISHED" --dirty-names "$FLEET_DIRTY_NAMES" --tops "$STORE_TOPS" --item-days "$FLEET_ITEM_DAYS" \
+    --kinds "$KINDS" --gates "$FLEET_QUEUE_GATES" --asks "$ASK_ROOT" --plans "$PLANS_STORE" --edit-re "$EDIT_TOOLS_RE" \
+    --drivers "$FLEET_TRAIN_DRIVERS" --logs "${FLEET_GATE_LOGS-}" \
+    --assess "$(command -v fleet-assess || echo "$SESSIONS_BIN/fleet-assess")" --agent-panel "${AGENT_PANEL:-agent-panel}" \
+    --parked "$PARKED_DIR" --shards "$FLEET_ROW_SHARDS" --pub "$PUB" --priv "$PRIV" --panel-ttl "$FLEET_PANEL_TTL" \
+    --panel-secs "$_FH_PANEL_SECS" --grace-min "$FLEET_LEDGER_GRACE_MIN" --shared-min "$FLEET_SHARED_RED_MIN" \
+    --shared-branches "$FLEET_SHARED_RED_BRANCHES" --shared-own "$FLEET_SHARED_RED_OWN" \
+    --test-failures "$TEST_FAILURES" --pool-failures "$POOL_FAILURES"
+}
+
 # pass: one collect, its rows in PASS_ROWS, with $CACHE the scratch dir every helper of the pass
 # writes. collect runs as a job in its own process group (set -m; stdin is /dev/null, so no read in
 # it can stop it on SIGTTIN), so end_pass can end every process of the pass, its pipeline,

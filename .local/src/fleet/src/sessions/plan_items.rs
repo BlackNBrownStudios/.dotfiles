@@ -1,4 +1,4 @@
-//! Which open phases of a session's plan the queue's items hold (collect.sh collect_plan_items): the
+//! Which open phases of a session's plan the queue's items hold (collect/row.rs, its plan_items step): the
 //! holder lines once a pass (holders: live items, gated and whole-plan board rows, done items whose
 //! PR is in flight), and per row the next free phase or `queued:<slugs>`, with the session running
 //! the first open phase and whether its holders are all still queued (plan_items).

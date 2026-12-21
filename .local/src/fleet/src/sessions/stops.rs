@@ -1,4 +1,4 @@
-//! A row's stop and edit probes, collect.sh's until P159: the API Error stop a row reads from it (api_error_stop), the
+//! A row's stop and edit probes: the API Error stop a row reads from it (api_error_stop), the
 //! STALLED reason a stopped turn gives a row's bucket (stopped_bucket), the unlanded work a session
 //! left in other repositories it edited (edited_work_blockers), and a red item's held close
 //! reworded as the watch it waits on (watch_wait_text).

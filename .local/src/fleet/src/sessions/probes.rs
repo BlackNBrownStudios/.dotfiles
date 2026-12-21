@@ -448,7 +448,7 @@ fn flag_value<'a>(cmd: &'a str, flag: &str) -> Option<&'a str> {
 }
 
 /// The owner/repo of item `slug`'s recorded `pr:` entry ending `#<pr>`, in the queue lines at
-/// `queue` (the pass's one read, collect_sources' qall), or empty.
+/// `queue` (the pass's one read, collect's qall), or empty.
 fn item_repo(queue: &str, slug: &str, pr: &str) -> String {
     let text = text_of(queue).unwrap_or_default();
     let end = format!("#{pr}");

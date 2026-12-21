@@ -8,6 +8,7 @@ use super::prs_store::Labels;
 use std::io::Write;
 use std::path::Path;
 
+#[derive(Clone, Copy)]
 pub struct Pass<'a> {
     pub cache: &'a str,
     pub main_cache: &'a str,

@@ -182,7 +182,7 @@ fleet_put() {
 # `host`, its target as <host>@<server>/<session>:<window>, which names no tmux server here, so
 # nothing aimed at the row lands on a local session that shares its name, and `git`, its checkout's
 # facts read on the worker in the same ssh call (origin-repo.sh, for main_checkout, agent-merge-proof.sh, for merge_proof_ref, claude-end.sh, for claude_end, and fleet-worker-panel.sh, sent as text, with this machine's FLEET_GATE_LOGS). The one reader of a
-# worker's sessions: fleet-sessions (its store's remote-panel walk, which runs it as .local/bin/fleet-host-panel
+# worker's sessions: fleet-sessions (its pass's remote walk, src/sessions/collect/remote.rs, which runs it as .local/bin/fleet-host-panel
 # and publishes what it read) and the walk of the peers when no snapshot is fresh (fleet_panel_row) go through it.
 # Rc is the call's: 255 the host did not answer, 3 a read with a gap (its rows still print), any
 # other the worker's agent-panel failed and prints no row; 124 the read ran past _FH_PANEL_SECS (a git

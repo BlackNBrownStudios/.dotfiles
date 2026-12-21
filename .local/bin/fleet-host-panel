@@ -2,7 +2,7 @@
 # fleet-host-panel <worker> - that worker's panel rows, one JSON object a line, through the one ssh
 # path (fleet_host_panel, .local/lib/fleet-hosts.sh), and exit with its code: 0, 3 for a read with a
 # gap (its rows still print), 124 past _FH_PANEL_SECS, 255 when the worker does not answer, any other
-# its agent-panel's failure. For callers that are not bash: fleet-sessions' remote-panel store op
+# its agent-panel's failure. For callers that are not bash: fleet-sessions' pass (src/sessions/collect/remote.rs)
 # starts one per peer.
 set -uo pipefail
 HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
