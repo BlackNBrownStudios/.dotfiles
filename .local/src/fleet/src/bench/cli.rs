@@ -14,8 +14,8 @@
 //!   `triage-route` (rows on stdin), `triage-lookup KEY...`, `triage-coverage --agents DIR
 //!   --skill-cmd CMD [--count]`; and with none of them, `watch-key TITLE`.
 //! - `finding-limits --kpi FILE`: findings::DEFAULTS with each kpi-thresholds `finding_<name>=<number>` of FILE over them.
-//! - `findings-run --now EPOCH --dir DIR --kpi FILE --every S --required JSON --prom FILE --merges FILE
-//!   --progress FILE`: one evaluation, from the three snapshots, merge_rows' text and the progress
+//! - `findings-run --now EPOCH --dir DIR --kpi FILE --prom FILE --merges FILE
+//!   --progress FILE`: one evaluation, from the three snapshots, merge-rows' text and the progress
 //!   samples: the rows firing, stamped, appended to DIR/findings.jsonl, and the pass, when it read
 //!   Prometheus, written to DIR/findings.last. It never fails the sample that calls it.
 //! - `loop-episodes --now EPOCH --since EPOCH --kpi FILE --findings FILE --responses FILE`.
@@ -829,7 +829,7 @@ const SWITCHES: [&str; 15] = [
     "--count",
     "--keep",
     "--no-reds",
-    "--waiting",
+    "--match",
     "--firing",
 ];
 

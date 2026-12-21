@@ -41,6 +41,11 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ),
     ("BENCH_ROADMAP_CMD", "notes projects --roadmap"),
     ("BENCH_REVIEW_MAX_DAYS", "7"),
+    ("BENCH_CI_MATCH_CMD", "hub ci --pool-match"),
+    (
+        "BENCH_RUNS_TSV",
+        "${XDG_STATE_HOME:-$HOME/.local/state}/unity-test-runs/runs.tsv",
+    ),
     ("BENCH_SECTIONS_DAYS", "7"),
     ("BENCH_SECTIONS_TOP", "15"),
     ("BENCH_PRS_QUERY", "is:pr is:open author:@me archived:false"),

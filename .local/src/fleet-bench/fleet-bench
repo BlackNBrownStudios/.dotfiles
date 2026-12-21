@@ -270,8 +270,6 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 . "$SPLIT_DIR/lib/kpi.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/board.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/forecast.sh"
 # <<< tool libs
 
 set -uo pipefail
@@ -313,8 +311,6 @@ BENCH_BIN=$SPLIT_BIN
 . "$BENCH_BIN/../lib/test-pick.sh"
 # shellcheck source=../lib/origin-repo.sh
 . "$BENCH_BIN/../lib/origin-repo.sh"   # forge_canonical, for the matrix
-# shellcheck source=../lib/agent-merge-proof.sh
-. "$BENCH_BIN/../lib/agent-merge-proof.sh"   # merge_proof_ref, the branch merge_rows reads
 # shellcheck source=../lib/board-keys.sh
 . "$BENCH_BIN/../lib/board-keys.sh"   # BOARD_KEY_ERE: the row keys triage_retire closes by; board_key_rows
 # shellcheck source=../lib/triage-routes.sh
@@ -840,14 +836,6 @@ def closed_ok: any(.[]; .state == "done" and .status == "ok");'
 # included. fleet-assess decides for this box alone; these read the pool and the other hosts too.
 # On 2026-10-29 the pool queue was an hour old at 09:30, local runs starved from 13:00 and merges
 # collapsed at 14:20; the human found it at 19:59, because nothing read any of these for a decision.
-
-FINDING_METRICS='cc:host_load1|cc:host_cores|cc:host_cpu_busy_ratio|cc:pool_waiting|cc:pool_busy|cc:pool_slots|cc:pool_oldest_wait_seconds|cc:pool_done_24h'
-# Only throughput reads cc:pool_done_24h (findings fetches it with the rest and ignores it): it names every pool
-# that ran a job in 24h, one whose jobs ran only on GitHub's runners included, which has no slot row, so it keeps its line (ar-5963).
-# A rule whose series is missing cannot fire, so each pass says its absence on stderr. cc:pool_oldest_wait_seconds
-# is left out: it is only there while something waits.
-FINDING_REQUIRED='["cc:host_load1","cc:host_cores","cc:host_cpu_busy_ratio","cc:pool_waiting","cc:pool_busy","cc:pool_slots"]'
-FINDING_SAMPLE_S=600   # snapshots this far apart: the sampler's cadence, so "on 2 samples" holds on replay
 
 # The loop: what answered each finding. A finding of class human goes on the human's page once (the
 # ledger's escalate records it as paged); what the fleet did about it is a response: asked,

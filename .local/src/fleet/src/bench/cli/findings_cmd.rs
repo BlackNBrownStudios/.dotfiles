@@ -40,16 +40,12 @@ fn op_run(c: &Call) -> Result<(), Fail> {
             "--now",
             "--dir",
             "--kpi",
-            "--every",
-            "--required",
             "--prom",
             "--merges",
             "--progress",
         ],
     )?;
-    let (t, every) = (whole::<i64>(c, "--now")?, whole::<i64>(c, "--every")?);
-    let required = json::parse(need(c, "--required")?)
-        .ok_or("findings-run: --required is not JSON".to_string())?;
+    let t = whole::<i64>(c, "--now")?;
     let dir = Path::new(need(c, "--dir")?);
     let evaluated = findings::Limits::of(&kpi_limits_of(c)?).and_then(|l| {
         let prior = values_of_or_none(&dir.join("findings.jsonl"))?;
@@ -72,7 +68,7 @@ fn op_run(c: &Call) -> Result<(), Fail> {
             r.map(|(v, _)| v)
                 .map_err(|_| "--progress: not JSON".to_string())
         });
-        findings::facts(t, every as f64, prom, &merges, rows)
+        findings::facts(t, prom, &merges, rows)
     };
     let f = match facts() {
         Ok(f) => f,
@@ -81,7 +77,7 @@ fn op_run(c: &Call) -> Result<(), Fail> {
             return Ok(());
         }
     };
-    let read = say_unread(&f, &required);
+    let read = say_unread(&f);
     let rows = findings::stamp(findings::rows(&f, &l), &prior, t, &l);
     if let Err(e) = record(dir, &rows, read.then_some(t)) {
         say(&format!("{}: {e}", dir.display()));
@@ -94,12 +90,12 @@ fn say(m: &str) {
 }
 
 /// Says on stderr which rules an unread source turned off; whether Prometheus was read at all.
-fn say_unread(f: &json::Value, required: &json::Value) -> bool {
+fn say_unread(f: &json::Value) -> bool {
     let read = findings::prom_read(f);
     if !read {
         say("prometheus unreadable, so starved and host-overload are off");
     }
-    for r in findings::missing(f, required) {
+    for r in findings::missing(f) {
         say(&format!(
             "{r} is missing, so the rules that read it are off"
         ));
@@ -179,10 +175,6 @@ mod tests {
             &dir,
             "--kpi",
             &p("none"),
-            "--every",
-            "600",
-            "--required",
-            "[]",
             "--prom",
             &p("prom"),
             "--merges",

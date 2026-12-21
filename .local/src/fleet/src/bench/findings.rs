@@ -45,6 +45,21 @@ fn vs_num(v: &Value, x: f64) -> Ordering {
     json::cmp(v, &Value::Num(x))
 }
 
+/// The seconds between the snapshots an evaluation reads: the sampler's cadence, so "on 2 samples" holds
+/// on replay.
+pub const SAMPLE_S: i64 = 600; // mechanism: the sampler timer's cadence, which a replay has to match
+
+/// The series whose absence turns rules off: a rule whose series is missing cannot fire, so it must not
+/// read as healthy. cc:pool_oldest_wait_seconds is left out: it is only there while something waits.
+pub const REQUIRED_SERIES: [&str; 6] = [
+    "cc:host_load1",
+    "cc:host_cores",
+    "cc:host_cpu_busy_ratio",
+    "cc:pool_waiting",
+    "cc:pool_busy",
+    "cc:pool_slots",
+];
+
 /// The finding_* bars before kpi-thresholds: finding_live_floor is one session for the 2h, less one
 /// missed sampler tick (11 of 12 samples). Starting points set from the 10-29 replay; a
 /// kpi-thresholds `finding_<name>=<number>` line overrides any of them.
@@ -127,7 +142,6 @@ pub fn kpi_limits(kpi: &str) -> Value {
 /// one with no project, fails it, as jq's `.epoch` and `from_entries` did.
 pub fn facts(
     t: i64,
-    every: f64,
     prom: Vec<Value>,
     merges: &str,
     progress: impl IntoIterator<Item = Result<Value, String>>,
@@ -157,7 +171,7 @@ pub fn facts(
             .iter()
             .filter(|e| vs_num(e, (t - span) as f64).is_gt())
             .count();
-        Value::Num(n as f64 * every / span as f64)
+        Value::Num(n as f64 * SAMPLE_S as f64 / span as f64)
     };
     let live = live
         .iter()
@@ -251,14 +265,13 @@ pub fn prom_read(f: &Value) -> bool {
         .is_some_and(|a| *a != Value::Null)
 }
 
-/// The series of `required` (FINDING_REQUIRED, whose absence turns rules off) a snapshot that was
-/// read does not carry.
-pub fn missing(f: &Value, required: &Value) -> Vec<String> {
+/// The REQUIRED_SERIES a snapshot that was read does not carry.
+pub fn missing(f: &Value) -> Vec<&'static str> {
     let Some(a) = f.at("prom").items().first().filter(|_| prom_read(f)) else {
         return Vec::new();
     };
-    let named = required.items().iter().map(Value::text);
-    named.filter(|r| *a.at(r) == Value::Null).collect()
+    let unread = |r: &&str| *a.at(r) == Value::Null;
+    REQUIRED_SERIES.into_iter().filter(unread).collect()
 }
 
 /// Busy over slots, either unread.
@@ -1121,10 +1134,10 @@ mod tests {
         ];
         let none = || vec![Value::Null; 3];
         assert!(
-            facts(T, 600.0, vec![Value::Null; 2], "", ok(&[])).is_err(),
+            facts(T, vec![Value::Null; 2], "", ok(&[])).is_err(),
             "a missing snapshot"
         );
-        let f = facts(T, 600.0, none(), "!x\na\t1799990000\n", ok(&progress)).expect("facts");
+        let f = facts(T, none(), "!x\na\t1799990000\n", ok(&progress)).expect("facts");
         assert_eq!(f.at("prom").to_json(), "[null,null,null]");
         assert_eq!(f.at("unfetched").to_json(), r#"["x"]"#);
         assert_eq!(f.at("merges").to_json(), r#"{"a":[1799990000]}"#);
@@ -1140,10 +1153,10 @@ mod tests {
             &Value::Null,
             "a DONE sample is not live"
         );
-        assert!(facts(T, 600.0, none(), "a\tnot-a-time\n", ok(&[])).is_err());
-        assert!(facts(T, 600.0, none(), "", ok(&[v("1")])).is_err());
+        assert!(facts(T, none(), "a\tnot-a-time\n", ok(&[])).is_err());
+        assert!(facts(T, none(), "", ok(&[v("1")])).is_err());
         let nameless = v(r#"{"epoch":1799999400,"bucket":"WORKING"}"#);
-        assert!(facts(T, 600.0, none(), "", ok(&[nameless])).is_err());
+        assert!(facts(T, none(), "", ok(&[nameless])).is_err());
     }
 
     fn ok(vs: &[Value]) -> Vec<Result<Value, String>> {
@@ -1167,17 +1180,16 @@ mod tests {
 
     #[test]
     fn an_unread_source_fires_no_rule_and_host_overload_takes_3_samples() {
-        let req = v(r#"["cc:host_load1","cc:pool_slots","cc:none"]"#);
         let f = v(
             r#"{"t":1800000000,"prom":[null,null,null],"unfetched":["x"],"merges":{},"live":{}}"#,
         );
         assert!(rows(&f, &lim()).is_empty());
         assert!(!prom_read(&f));
-        assert!(missing(&f, &req).is_empty());
+        assert!(missing(&f).is_empty(), "said once, as Prometheus unread");
         let mut f = v(r#"{"t":1800000000,"unfetched":[],"merges":{},"live":{}}"#);
         f.put("prom", snaps([40.0, 33.0, 32.0]));
         assert!(prom_read(&f));
-        assert_eq!(missing(&f, &req), ["cc:none"]);
+        assert!(missing(&f).is_empty());
         let r = rows(&f, &lim());
         assert_eq!(rule_scopes(&r), ["host-overload h"]);
         assert_eq!(
@@ -1186,6 +1198,8 @@ mod tests {
         );
         f.put("prom", snaps([40.0, 33.0, 31.0]));
         assert!(rows(&f, &lim()).is_empty(), "one sample under");
+        f.put("prom", v(r#"[{"cc:host_load1":{"h":1}},null,null]"#));
+        assert_eq!(missing(&f), REQUIRED_SERIES[1..]);
     }
 
     /// ar-8796: arc-unity-test read 0/0 matching slots with 5 runner pods placed and 5 Pending.

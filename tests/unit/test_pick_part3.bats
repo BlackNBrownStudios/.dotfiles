@@ -37,7 +37,7 @@ setup() {
 # and main went red (ar-10272). The replay is a scratch repo of fleet-bench's tracked files, copied by tar (CI's partial clone has no blobs for git archive), with the same
 # two edits, each case a commit on that base. kpi.bats loads common.bash, which sources the entry and
 # runs its functions, so any fleet-bench change picks the file; the negative control is kpi's own run
-# line, which a change to bench_stats (only the stats arm runs it) does not pick; a cmd_ function would, since kept runs cmd_<verb>.
+# line, which a change to bench_stats (only the stats arm runs it) does not pick.
 @test "picker: a kept.sh change beside a comment in the fleet-bench entry picks fleet_bench_kpi.bats; another verb's function does not pick kpi (ar-10272)" {
   . "$REPO_ROOT/.local/lib/test-pick.sh"
   local r=$BATS_TEST_TMPDIR/r kpi=tests/unit/fleet_bench/fleet_bench_kpi.bats ch

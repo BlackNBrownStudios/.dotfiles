@@ -336,22 +336,20 @@ printf 'cc:pool_match_labels\tunity/linux,self-hosted,unity-full\t1\n'
 SH
   chmod +x "$SANDBOX/bin/ci-match-stub"
   export SANDBOX BENCH_CI_MATCH_CMD=ci-match-stub   # on PATH: the sandbox path has a space
-  source "$SUBJECT_SRC"
-  run prom_match_rows
+  stub_prom "echo '{\"status\":\"success\",\"data\":{\"result\":[]}}'"
+  run "$SUBJECT" store prom-snapshot --now "$T0" --match
   assert_success
-  assert_line "cc:pool_match_slots	unity	2"
-  assert_line "cc:pool_match_busy	unity	1"
-  assert_line "cc:pool_match_runners	unity	4"
-  assert_line "cc:pool_match_labels	unity/linux,self-hosted,unity-full	1"
-  refute_line --partial cc:pool_match_unread
+  run jq -c '[.["cc:pool_match_slots"].unity, .["cc:pool_match_busy"].unity, .["cc:pool_match_runners"].unity, .["cc:pool_match_labels"]["unity/linux,self-hosted,unity-full"], has("cc:pool_match_unread")]' <<<"$output"
+  assert_output '[2,1,4,1,false]'
   run cat "$SANDBOX/ci-match.args"
   assert_output "wait=3600"
   # ar-4653: a hub that cannot read Prometheus is one unread row, never an empty answer that reads
   # as a match of nothing; the read above printed no such row.
   printf '#!/bin/bash\necho "hub ci: did not answer" >&2\nexit 1\n' > "$SANDBOX/bin/ci-match-stub"
-  run prom_match_rows
+  run "$SUBJECT" store prom-snapshot --now "$T0" --match
   assert_success
-  assert_output "cc:pool_match_unread	-	1"
+  run jq -c . <<<"$output"
+  assert_output '{"cc:pool_match_unread":{"-":1}}'
 }
 
 @test "findings: a pool whose own slots are 0 is off, never demand over the fleet's capacity, and never reaches the human" {

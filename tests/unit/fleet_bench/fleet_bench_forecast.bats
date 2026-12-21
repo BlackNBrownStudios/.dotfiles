@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench, throughput and forecasts (lib/forecast.sh, and the native flow, vs, forecast and epics verbs, bench/forecast_verbs.rs and bench/native/epics_run.rs): merges per hour, flow, forecast and vs, epics; the findings that read merges.
+# fleet-bench, throughput and forecasts (the native throughput, flow, vs, forecast and epics verbs, bench/native/throughput_run.rs, bench/forecast_verbs.rs and bench/native/epics_run.rs): merges per hour, flow, forecast and vs, epics; the findings that read merges.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 # shard-seconds: 37 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
@@ -63,6 +63,16 @@ live_merges() {
   export BENCH_PROJECT_MAP="$SANDBOX/gone.json"
   BENCH_NOW=$T0 run "$SUBJECT" throughput
   assert_line 'merges unread: the project map is unreadable'
+}
+
+@test "throughput: a progress log that cannot be read is !progress, never no merges" {
+  unset BENCH_MERGES_TSV
+  mkdir -p "$FLEET_BENCH_DIR"
+  printf '{"epoch":%s,"project":"a"}\n{"epoch":\n' "$T0" > "$FLEET_BENCH_DIR/progress.jsonl"
+  printf '{"paths":{}}\n' > "$SANDBOX/map.json"
+  BENCH_PROJECT_MAP="$SANDBOX/map.json" run "$SUBJECT" store merge-rows --until "$T0"
+  assert_success
+  assert_line '!progress'
 }
 
 @test "throughput: a wait with no slot row of its own gets its own line, the gate subset beside the unity pool (ar-3437)" {
