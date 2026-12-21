@@ -124,3 +124,17 @@ setup() {
   assert_success
   assert_called 'agent-notify -p high -t probe fixture page'
 }
+
+# Every sandboxed test runs sandbox_split_tool agent-core, and a whole-folder copy took the crate's git-ignored
+# target/ (about 240 MB) each time: it filled an 8 GB /tmp and CI runners' disks (2026-12-20).
+@test "sandbox_split_tool copies a split folder without its cargo target/" {
+  local root="$BATS_TEST_TMPDIR/repo"
+  mkdir -p "$root/.local/src/probe/target/release" "$root/.local/src/probe/lib" "$root/.local/bin"
+  echo build > "$root/.local/src/probe/target/release/probe"
+  echo lib > "$root/.local/src/probe/lib/a.sh"
+  echo hidden > "$root/.local/src/probe/.keep"
+  REPO_ROOT="$root" sandbox_split_tool probe
+  [ -f "$SANDBOX/src/probe/lib/a.sh" ] || fail "the folder's own files were not copied"
+  [ -f "$SANDBOX/src/probe/.keep" ] || fail "a dotfile of the folder was not copied"
+  [ ! -e "$SANDBOX/src/probe/target" ] || fail "the copy took the crate's target/"
+}

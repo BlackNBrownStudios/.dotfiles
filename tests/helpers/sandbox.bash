@@ -212,7 +212,10 @@ sandbox_split_tool() {
   rm -rf "${SANDBOX:?}/src/$1"
   # A tool that is Rust whole (agent-ask, ar-10168) has no folder: only its front is laid out.
   if [ -d "$REPO_ROOT/.local/src/$1" ]; then
-    cp -r "$REPO_ROOT/.local/src/$1" "$SANDBOX/src/$1"
+    # The folder less its cargo build output: a crate's own target/ (agent-core's, about 240 MB) is git-ignored and no
+    # entry runs from it (each front is fleet's, below), and a copy per test filled CI's disk and an 8 GB /tmp (2026-12-20).
+    mkdir -p "$SANDBOX/src/$1"
+    tar -C "$REPO_ROOT/.local/src/$1" --exclude=./target -cf - . | tar -C "$SANDBOX/src/$1" -xf -
     # A traced run (tests/run-bats.sh FN_TRACE) records a frame of the copy as the repo file it copies
     # (PICK_TRACE_COPIES, tests/helpers/fn-trace/hook.bash): without it a test that runs the copy reached no function in the map.
     if [ -n "${PICK_TRACE_DIR-}" ]; then
