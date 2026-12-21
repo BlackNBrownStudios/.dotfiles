@@ -8,7 +8,7 @@
 //! - `board-table --oldest N` and `board-vs --before FILE`: that report, read on stdin, as text.
 //! - `board-tree --feed FILE --items FILE --now EPOCH`: every open row of both owners as epic trees.
 //! - `skills-json`, `landed-json`, `skills-table`, `landed-table`: cli/report.rs.
-//! - The red routes (routes.rs), each taking the settings routes.sh passes (`--routes --watches
+//! - The red routes (routes.rs), each taking the settings lib/core.sh routes_store passes (`--routes --watches
 //!   --state --skills --system-skills --alert-watch --notes --key-ere --reserved-ere`):
 //!   `watch-row W`, `watch-fault W`, `watch-title W SINCE`,
 //!   `triage-route` (rows on stdin), `triage-lookup KEY...`, `triage-coverage --agents DIR

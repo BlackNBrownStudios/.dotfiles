@@ -3,7 +3,7 @@
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 
-# collect_sources: read the queue and the panel into collect's locals (items panel off qblind restored, and q_index's), by dynamic scope.
+# collect_sources: read the queue and the panel into collect's locals (items panel off qblind, and q_index's), by dynamic scope.
 # The queue is read once, into $CACHE/qall, and indexed (q_index) for the rows' slices (q_row); the PR store's checks too (prs_prefetch).
 # The pass inputs of a row's asks (row-asks, row.rs AskPass) go to $CACHE once: qlive qhand qheld qitems panel.
 collect_sources() {
@@ -53,7 +53,8 @@ collect_sources() {
   if [ "$prc" -eq 3 ] && [ -n "$panel" ]; then echo + >> "$CACHE/blind"; else echo '*' >> "$CACHE/blind"; fi
   fi
   printf '%s\n' "$panel" > "$CACHE/panel"
-  restored="$(restored_panes "$panel")"
+  # The panes fleet-dispatch restore reopened, "<server>/<pane id> <epoch>" each: row-tail reads them (quiet_before).
+  sess_store restored-panes <<<"$panel" > "$CACHE/restored"
 }
 
 # q_index <queue jsonl>: index the pass's one queue read into collect's locals, by dynamic scope: qline (each item's JSON
@@ -92,13 +93,6 @@ q_row() {
     done
   done
   for i in "${!pick[@]}"; do printf '%s\n' "${qline[i]}"; done
-}
-
-# q_items <slug> -> every queue line of that slug, in queue order.
-q_items() {
-  local i
-  [ -n "${1:-}" ] || return 0
-  for i in ${qidx[$1]-}; do printf '%s\n' "${qline[i]}"; done
 }
 
 # collect_fields <line>: the panel row's own fields and its transcript time-use, read into the row locals.
@@ -140,7 +134,6 @@ collect_waits() {
   IFS=$'\x1f' read -r plan inplan ojob dlive bidle < <(sess_store row-waits --gates "$FLEET_QUEUE_GATES" --conf "$FLEET_TIME_USE_CONF" \
     --close-self "${CLOSE_SELF:-}" --wait "$wwait" --snap "${PROC_SNAP:-}" --panel "$CACHE/panel" --idle-min "$FLEET_IDLE_MIN" \
     --logs "$FLEET_GATE_LOGS" -- "$plan" "$status" "$doing" "$host" "$sid" "$ojob" "$transcript" "$cwd" "$cpid" "$idle" "$target")
-  detached="${dlive:+none}"
   prs="$(session_prs "$transcript")"
   tsess="${target#*/}"; tsess="${tsess%:*}"
   age=-; [[ "$started" =~ ^[0-9]+$ ]] && age=$(( (now - started) / 60 ))
@@ -180,13 +173,15 @@ collect_git() {
   if [ "$g" = 1 ] && [ "$irel" = moved ] && [ "$dirty" = 0 ] && [ "$ahead" -gt 0 ] && [ "$pr" = - ] \
      && handed_on "$host" "$qrow" "$islug" "$cwd" "$gd" "$line"; then ahead=0; fi
   # A branch PR this session did not make is another session's (pr_not_here): drop it,
-  # and the commits it holds with it. An open one stays unless a validate fail hands it back.
-  if [ "$g" = 1 ] && pr_not_here "$host" "$state" "$qrow" "$islugs" "$cwd" "$pr" "$branch" "$prs" "$transcript" "$planf" \
+  # and the commits it holds with it. An open one stays unless a validate fail hands it back. One a
+  # validate item here reviews keeps all but its conflict: merging the base in would move the head
+  # it reviews, and resolving it is the author's code (agent-land fail_holds).
+  [ "$g" = 1 ] && case "$(pr_not_here "$host" "$state" "$qrow" "$islugs" "$cwd" "$pr" "$branch" "$prs" "$transcript" "$planf" \
             "$(jq -r --arg c "$cwd" --arg s "$sid" 'select(.cwd == $c and .session_id != $s and (.host // "-") == "-")
-                | .plan_file // empty' <<<"$panel" 2>/dev/null)"; then
-    [ "$inpr" = 1 ] && ahead=0
-    pr=- state=- ci=- oid=-
-  fi
+                | .plan_file // empty' <<<"$panel" 2>/dev/null)")" in
+  pr) [ "$inpr" = 1 ] && ahead=0; pr=- state=- ci=- oid=- ;;
+  conflict) conflicts=- ;;
+  esac
   # No PR for this branch here: an open PR of its own in another repo is the row's PR. Its
   # conflict is not this clone's to measure, so it is unknown (-).
   if [ "$host" = - ] && [ "$g" = 1 ] && [ "$pr" = - ]; then
@@ -253,142 +248,18 @@ collect_wait() {
   wait_on="$(train_lapse "$wait_on" "$land_wait" "$host" "$qwait" "$ojob" "$gd")"
 }
 
-# collect_bucket: the wake facts, the bucket and its finished flag, a stopped session and the blockers.
-collect_bucket() {
-  if [ "$host" = - ] && { [ "$idle" -ge "$FLEET_IDLE_MIN" ] || [ "$sid" = "${CLOSE_SELF:-}" ]; }; then
-    IFS=$'\t' read -r wake cron < <(wake_facts "$transcript" "$started" "$now" "$idle" "$phases" "$pdone" "$ptotal" "$pq")
-  fi
-  bucket="$(session_bucket "$status" "$plan" "$asks" "$hv" "$bidle" "$g" "$dirty" "$ahead" \
-            "$pr" "$state" "$ci" "$inpr" "$red" "$phases" "$pq" "$conflicts" "$ojob" "$names" "$landed" "$bitem" "$wait_on" "$cron" - "$carried" "${detached:+${wake/#-/$detached}}" "$landers")"
-  # Every ask it waits on is parked: the human's later step, still NEEDS, never STALLED (ar-7872). The reason
-  # keeps "pending ask", so the close flow and ask_wait read it as an ask; "parked" keeps the shepherd's nudge off.
-  if [ "$asks" -gt 0 ] && [ "${parkn:-0}" -ge "$asks" ]; then
-    bucket="${bucket/" pending ask(s)"/" pending ask(s) parked for the human's later step"}"
-  fi
-  fin=0; session_finished "$status" "$plan" "$asks" "$hv" "$bidle" "$g" "$dirty" "$ahead" \
-           "$pr" "$state" "$ci" "$inpr" "$red" "$phases" "$pq" "$conflicts" "$ojob" "$names" "$landed" "$bitem" "$wait_on" - - - - "$landers" && fin=1
-  # An idle session whose transcript ends on its own stop line is stopped (stopped_bucket); a finished one is left to DONE.
-  # A worker's transcript is on the worker: its row carries how it ended (wend, wp_row), and stopped_bucket reads only that.
-  if [ "$status" = idle ] && [ "$hv" = 0 ] && [ "$ojob" != agent ] && [ "$fin" = 0 ] \
-     && [ "$idle" -ge "$FLEET_API_ERROR_IDLE_MIN" ]; then
-    if [ "$host" = - ]; then IFS=$'\t' read -r stopped stopat < <(stopped_bucket "$transcript" "$bucket" "$red")
-    else IFS=$'\t' read -r stopped stopat < <(stopped_bucket - "$bucket" "$red" "$wend"); fi
-    [ -z "$stopped" ] || bucket="$stopped"
-  fi
-  blk="$(work_blockers "$askids" "$status" "$plan" "$asks" "$hv" "$bidle" "$g" "$dirty" "$ahead" \
-           "$pr" "$state" "$ci" "$inpr" "$red" "$phases" "$pq" "$conflicts" "$ojob" "$names" "$landed" "$bitem" "$wait_on" - "$(merged_prs "$prs")" - - "$landers")"
-  [ "$host" != - ] || elsewhere="$(edited_work_blockers "$cwd" "$edited" "$sid")"
-  if [ -n "$elsewhere" ]; then
-    fin=0
-    blk="${blk:+$blk; }${elsewhere#* }"
-    case "${bucket%% *}" in
-      DONE | LANDED | CHAT) bucket="$elsewhere" ;;
-    esac
-  fi
-  if [[ "$blk$bucket" == *"is still open with every phase done or queued"* ]]; then
-    blk="$(item_failed_text "$bitem" "$qrow" "$blk"$'\x1f'"$bucket")"
-    blk="$(watch_wait_text "$bitem" "$blk")"; bucket="${blk#*$'\x1f'}"; blk="${blk%%$'\x1f'*}"
-  fi
+# collect_tail: the row's bucket, fact and record (row-tail, the fleet crate's src/sessions/tail/, where each rule and
+# its why live), from the row locals tail_cells names and its queue lines. The project names are this shell's registry's.
+collect_tail() {
+  local v w=()
+  for v in "${tail_cells[@]}"; do w+=("$v=${!v-}"); done
+  AGENT_QUEUE_PROJECT_MAP="$(project_map_file)" WT_ROOT="$(wt_root)" health_store row-tail \
+    --bucket-idle-min "$FLEET_IDLE_MIN" --stale-min "$FLEET_SHELL_STALE_MIN" --hung "$HUNG_REASON" --ended "$ENDED_REASON" \
+    --canary "${CANARY_SLUG_RE:-}" --conf "$FLEET_TIME_USE_CONF" --api-idle-min "$FLEET_API_ERROR_IDLE_MIN" \
+    --finished "$BUCKET_FINISHED" --dirty-names "$FLEET_DIRTY_NAMES" --tops "$STORE_TOPS" --ledger "$LEDGER" --closed "$CLOSED" --nudges "$NUDGES" \
+    --labels "$LABELS" --state "$STATE_FILE" "${w[@]}" <<<"$qrow"
 }
 
-# item_closed_pr <queue lines: q_row> <slug> -> the comma list of the running item's recorded PRs (`open_pr:` or `pr:`,
-# "<repo>#<n>") when the PR store lists every one and each is CLOSED; else nothing. A store that cannot answer or
-# does not list a recorded PR yet, or a PR replaced by a merged one the item also records (a landing train's), names none.
-item_closed_pr() {
-  local refs repo rows=""
-  refs="$(jq -r --arg s "$2" 'select(.state == "running" and (.slug // "") == $s)
-      | ((.open_pr // "") + " " + (.pr // "" | tostring)) | split(" ")[] | select(test("^[^#]+#[0-9]+$"))' <<<"$1" 2>/dev/null | sort -u)"
-  [ -n "$refs" ] || return 0
-  while IFS= read -r repo; do
-    rows+="$(repo_prs "$repo" | jq -c --arg r "$repo" '.[] | {ref: "\($r)#\(.number)", state}' 2>/dev/null)"$'\n'
-  done < <(sed 's/#[0-9]*$//' <<<"$refs" | sort -u)
-  jq -rn --arg refs "$refs" '($refs | split("\n")) as $want | [inputs | select(.ref as $x | $want | index($x))]
-    | if (map(.ref) | unique | length) == ($want | length) and all(.state == "CLOSED") then map(.ref) | unique | join(",") else empty end' <<<"$rows" 2>/dev/null
-}
-
-# item_failed_text <item_of answer> <queue lines: q_row> <reason text> -> the text with each own item held open with
-# every phase done or queued whose recorded PR closed unmerged (item_closed_pr) named as failed: its land never
-# happened, so the close verdict (CLOSE_JQ only-item) must not hand it to close_items_sample to move done ok, and the
-# row reads STALLED on the fail (ar-8417: dotfiles-agent-49's ask-ktwlyo-2026-12-08-answered-take-all, PR #5233).
-item_failed_text() {
-  local s pr held own="${1#own:}" text="$3"
-  [[ "$1" == own:* ]] || own=
-  for s in ${own//,/ }; do
-    held="its item $s is still open with every phase done or queued"
-    [[ "$text" == *"$held"* ]] || continue
-    pr="$(item_closed_pr "$2" "$s")"
-    [ -n "$pr" ] || continue
-    text="${text//"$held"/"its item $s failed: its PR $pr closed without merging"}"
-  done
-  printf '%s' "$text"
-}
-
-# watch_wait_text <item_of answer> <reason text> -> the text with each own item held open with every phase done or
-# queued that is a red item for a Sentinel watch whose close the watch holds named as waiting on that watch, so the
-# close verdict (CLOSE_JQ only-item) and the shepherd's nudge say to park it in review (ar-7901). The rule lives in
-# Rust (fleet sessions/stops.rs watch_wait_text); this feeds it each own item's queue rows (q_items).
-watch_wait_text() {
-  local s own="${1#own:}"
-  [[ "$1" == own:* ]] || own=
-  for s in ${own//,/ }; do q_items "$s"; done | sess_store watch-wait -- "$1" "$2"
-}
-
-# collect_fact: the fact a nudge is keyed on, and whether this one was nudged or escalated.
-collect_fact() {
-  # A sibling repo's PR is named the way GitHub cross-references it, so the nudge says where it is.
-  [ "$xr" = - ] || { bucket="${bucket//PR #$pr/PR $xr#$pr}"; blk="${blk//PR #$pr/PR $xr#$pr}"; }
-  # An open PR's fact carries its head commit, so a push that is still red is a new fact
-  # and gets a new nudge, while the same commit is never nudged twice. A conflict's fact
-  # carries the merge base instead: a push that leaves it unresolved is the same fact, and
-  # only a branch that took the base in (was clean) and conflicts again is a new one.
-  # Carrying on is activity, not a fact: a session flipping between busy and idle must never page twice.
-  fact="${bucket%, carrying on}"; [ "$pr" != - ] && fact="$fact @$branch"
-  # One error is one fact (its minute), so a second one after a nudge restarted the session is nudged again.
-  [ -z "$stopat" ] || fact="$fact at $stopat"
-  if [ "$bucket" = "STALLED PR #$pr conflicts with the default branch" ]; then
-    fact="$fact base ${fork:0:12}"
-  elif [ "$state" = OPEN ] && [ "$oid" != - ]; then fact="$fact@${oid:0:12}"; fi
-  nudged "$sid" "$fact" && n=1; escalated "$sid" "$fact" && e=1
-  [ ! -e "$CLOSED/$sid" ] || n=1
-}
-
-# wait_project <gate dir> <session cwd> [<gate repo>] -> the project the session's queue gate lands in when it is not the
-# session's own, else "-": the project of <gate repo> (queue-wait's, probes.rs queue_wait: an owner/repo other than the checkout's), else
-# of the worktree the gate runs in. A landing: line names the project the wait is in, so a unity-core-playground PR
-# gated from a dotfiles window reads as a unity-core-playground wait (ar-9013), and so does one a unity-core session
-# lands by `agent-land <N> --repo` from its own worktree (ar-10111).
-wait_project() {
-  local gp="" own
-  [ "${3:--}" = - ] || gp="$(project_lookup "$3" 2>/dev/null)" || gp=""
-  [ -n "$gp" ] || [ "$1" = - ] || gp="$(resolve_project_name "$1" 2>/dev/null)"
-  [ -n "$gp" ] || { echo -; return 0; }
-  own="$(resolve_project_name "$2" 2>/dev/null)"
-  if [ -n "$gp" ] && [ "$gp" != _unscoped ] && [ "$gp" != "$own" ]; then echo "$gp"; else echo -; fi
-}
-
-# item_priority <slug|-> -> the queue priority of item <slug> (its newest line in the pass's one queue read, q_index), or
-# "-" when the read has no such item: the critical line offers the bump only to an item not already urgent (ar-10113).
-item_priority() {
-  local i last=""
-  [ "${1:--}" = - ] || for i in ${qidx[$1]-}; do last="$i"; done
-  if [ -n "$last" ]; then jq -r '.priority // "-"' <<<"${qline[last]}" 2>/dev/null || echo -; else echo -; fi
-}
-
-# collect_emit: print the row's tab-separated record. A row with a critical path (critical_of) also carries the priority
-# of the item its bump would raise: the PR body's Item: slug (pr_item), else the session's own.
-collect_emit() {
-  local crit pit cpri=-
-  crit="$(critical_of "$land_wait" "$irow" "$gd" "$pr")"; pit="$(pr_item "$gd" "$pr")"
-  if [ "${crit%%$'\t'*}" != - ]; then
-    if [ "$pit" != - ]; then cpri="$(item_priority "$pit")"; else cpri="$(item_priority "${islugs%%,*}")"; fi
-  fi
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t-\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${bucket%% *}" "$target" "$sid" \
-    "$cwd" "$branch" "$pr" "$idle" "$ctx" "$planf" "$n" "${bucket#* }" "${pane:--}" "$e" "${dsp:--}" \
-    "$pdone" "$ptotal" "$pnext" "$fin" "$behind" "$conflicts" "$state" "$ci" "$dirty" "$ahead" \
-    "$(labels_of "$sid")" "${status:--}" "$age" "$asks" "$fact" "${blk:--}" \
-    "$prs" "$(prs_cell <<<"$prs")" "$work" "$jobs" "$human" "$parked" "$compactions" "$topic" "$doing" "$said" "$gate" "$test" "$mh" \
-    "$plj" "${acct:--}" "$islugs" "$irel" "$irow" "$iby" "$(resolve_project_name "$cwd")" "$host" "${act:--}" "$ownask" "$inplan" "$cwin" "${ojob:--}" "$qwait" "$qdepth" "$prun" "$pwq" "$wake" "$crit" "${shown:-0}" "${mman:-0}" "$(quiet_before "$restored" "$host" "${target%%/*}/$pane" "$since")" "$qrepo" "$qpr" "${mdl:--}" "${harn:--}" "${parkn:-0}" "${icanary:--}" "$pit" "$(wait_project "$qdir" "$cwd" "$qrepo")" "$cpri" "${qslot:--}" "${iat:--}"
-}
 
 # collect_shards: build the rows of the numbered lines on stdin ("<n>\t<agent-panel line>") in FLEET_ROW_SHARDS
 # shards at once, and print them in line order. Each shard takes the next line under a lock as it frees up, so
@@ -419,9 +290,9 @@ collect_row() {
   # close --self reads one row: the others' git, gh and transcript reads cost a minute (54 rows).
   [ -z "${CLOSE_SELF:-}" ] || [[ "$line" == *"$CLOSE_SELF"* ]] || return 0
   rm -f "$CACHE/blind_row${ROW_SHARD:-}"
-  local target pane status plan sid cwd since ctx planf tsess idle bidle asks ownask hv bucket fact edited \
-        pdone ptotal pnext phases fin started age oid askids blk transcript prs \
-        work jobs human parked compactions topic doing said gate test ojob acct mdl harn pq names landed cpid host cwin shown mman dlive detached wwait wend
+  local target pane status plan sid cwd since ctx planf tsess idle bidle asks ownask hv edited \
+        pdone ptotal pnext phases started age oid askids transcript prs \
+        work jobs human parked compactions topic doing said gate test ojob acct mdl harn pq names landed cpid host cwin shown mman dlive wwait wend
   prof fields collect_fields
   prof waits collect_waits
   local item parkn=0
@@ -438,7 +309,7 @@ collect_row() {
   prof git collect_git
   local plist plj
   prof plan collect_plan
-  local dsp=- n=0 e=0 prun=- pwq=- mine="$(own_slugs "$item")"
+  local dsp=- prun=- pwq=- mine="$(own_slugs "$item")"
   prof plan_items collect_plan_items
   # mh is this repo's main health for the row's main_red (RED, OK, UNKNOWN; - outside git).
   local red=- mh=- mwfs
@@ -452,13 +323,7 @@ collect_row() {
   # landing queue is, so the shepherd names a multi-hour wait on its own line (ar-2525).
   local qwait=- qdepth=- qslot=- qrepo=- qpr=- qdir=-
   prof wait collect_wait
-  # The transcript can be 40 MB, so it is read only for an idle session, or the one asking about itself (wake_facts).
-  local cron=- wake=-
-  local stopped="" stopat=""
-  local elsewhere=""
-  prof bucket collect_bucket
-  prof fact collect_fact
-  prof emit collect_emit
+  prof tail collect_tail
   [ ! -f "$CACHE/blind_row${ROW_SHARD:-}" ] || echo "$sid" >> "$CACHE/blind"
 }
 
@@ -469,10 +334,12 @@ collect() {
   # shellcheck source=/dev/null
   . "$SESSIONS_BIN/../../.config/shared-hooks/project-name.sh" || return 1
   now="$(date +%s)"
-  local panel items qrow off restored qlive="" qblind=
+  local panel items qrow off qlive="" qblind=
+  local -a tail_cells=()
   local -a qline=() qvalid=()
   local -A qidx=()
   prof sources collect_sources
+  read -ra tail_cells < <(sess_store tail-cells)
   # rows times collect_shards from its start, so its wall counts the wait on parked and remote upstream; its CPU is the row builds'.
   heavy_panes > "$CACHE/heavy"
   pending_asks > "$CACHE/pending" || { unreadable agent-ask; echo "*" >> "$CACHE/blind"; }
@@ -498,30 +365,12 @@ main_rows() { ledger_store main-rows "$CACHE" "$FLEET_LEDGER_GRACE_MIN" "${qblin
 checkout_rows() { ledger_store checkout-rows "$CACHE" "$MAIN_CACHE" "$FLEET_BASE_TTL" <<<"$1"; }
 shared_rows() { ledger_store shared-rows "$CACHE" "$FLEET_SHARED_RED_MIN" "$FLEET_SHARED_RED_BRANCHES" "$FLEET_SHARED_RED_OWN" "$TEST_FAILURES" "$POOL_FAILURES"; }
 
-# stopped_bucket <transcript|-> <bucket> <main red|-> [<worker end line>] -> "<bucket>\t<stop minute>" when an idle
-# session's transcript ends on its own stop line (an API Error, or a resume that killed a background gate or test),
-# else nothing: nothing in such a session wakes without a message. The rule lives in Rust (fleet sessions/stops.rs
-# stopped_bucket and api_error_stop, ar-8599, ar-1902).
-stopped_bucket() { sess_store stopped-bucket --conf "$FLEET_TIME_USE_CONF" -- "${1:--}" "$2" "${3:-}" "${4:-}"; }
-
 # --- bash facts ---------------------------------------------------------------------------
 # The fact reads that run outside programs (git, the worker panels) or keep per-pass state in the shell.
 
 # store_tops: read the stores' roots (":<root>:<root>:") into STORE_TOPS once. collect calls it before its row
 # loop, since edited_work_blockers runs inside each row's subshells, where a value it set would be lost with the subshell.
 store_tops() { [ -z "$STORE_TOPS" ] || return 0; STORE_TOPS="$(sess_store store-tops -- "$AGENT_STORE" "$NOTES_STORE")"; }
-
-# edited_work_blockers <cwd> <edited paths> [<sid>]: unlanded work in other repositories this session edited. Never
-# scan unrelated sibling worktrees or count their work as ours, nor a store store-sync lands (STORE_TOPS, #2719,
-# ar-3883), nor a submodule pointer there it did not move (foreign_pin). The rule lives in Rust (fleet
-# sessions/stops.rs edited_work_blockers).
-edited_work_blockers() {
-  [ -n "$2" ] || return 0
-  store_tops
-  health_store edited-blockers --bucket-idle-min "$FLEET_IDLE_MIN" --stale-min "$FLEET_SHELL_STALE_MIN" \
-    --hung "$HUNG_REASON" --ended "$ENDED_REASON" --canary "${CANARY_SLUG_RE:-}" \
-    "$1" "$2" "${3:-}" "$STORE_TOPS" "$FLEET_DIRTY_NAMES"
-}
 
 # in_checkout <dir> <checkouts, one per line>: <dir> is one of them or inside one.
 in_checkout() {

@@ -2,9 +2,9 @@
 //! (core.sh `with_reads`), the clock, `say`, and a call of this binary's own `store` ops (core.sh
 //! `bench_store`).
 
-use crate::bench::sources_read;
+use crate::bench::{board, items, sources_read};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -57,6 +57,8 @@ fn unique(tag: &str) -> PathBuf {
 pub struct Cache {
     pub dir: PathBuf,
     own: bool,
+    /// A chain count's BENCH_QUEUE_SINCE: a `queue_view` read is cut from its one listing.
+    share: Option<String>,
 }
 
 impl Cache {
@@ -65,6 +67,7 @@ impl Cache {
             return Ok(Cache {
                 dir: PathBuf::from(d),
                 own: false,
+                share: None,
             });
         }
         let dir = unique("reads");
@@ -75,20 +78,47 @@ impl Cache {
                 .create(&dir)
                 .map_err(|e| format!("{}: {e}", dir.display()))?;
         }
-        Ok(Cache { dir, own: true })
+        Ok(Cache {
+            dir,
+            own: true,
+            share: None,
+        })
     }
 
-    /// The cache a caller opened and passed by `--read-cache DIR`.
-    pub fn at(dir: &str) -> Cache {
+    /// The cache a caller opened and passed by `--read-cache DIR`, inside a chain count with its
+    /// shared day (`--share`, empty for none).
+    pub fn at(dir: &str, share: &str) -> Cache {
         Cache {
             dir: PathBuf::from(dir),
             own: false,
+            share: Some(share.to_string()).filter(|s| !s.is_empty()),
         }
     }
 
-    /// core.sh `bench_read`: the command's status and stdout, once a run under this cache.
+    /// core.sh `bench_read`: the command's status and stdout, once a run under this cache. Inside a
+    /// chain count a `queue_view` read is cut from the count's one listing, as core.sh queue_view
+    /// cuts it; an item that fails the cut fails the read.
     pub fn read(&self, argv: &[String]) -> (i32, String) {
-        sources_read::read_cached(Some(&self.dir), argv)
+        let cut = self
+            .share
+            .as_deref()
+            .and_then(|s| items::shared_cut(argv, s));
+        let Some((listing, states, since)) = cut else {
+            return sources_read::read_cached(Some(&self.dir), argv);
+        };
+        let (rc, text) = sources_read::read_cached(Some(&self.dir), &listing);
+        if rc != 0 {
+            return (rc, text);
+        }
+        let cut = board::values_in(&text, "the queue")
+            .map(|rows| items::queue_view(&rows, states, &since));
+        match cut {
+            Ok((kept, None)) => (0, kept.iter().map(|v| v.to_json() + "\n").collect()),
+            Ok((_, Some(e))) | Err(e) => {
+                say(&e);
+                (1, String::new())
+            }
+        }
     }
 }
 
@@ -139,6 +169,22 @@ pub fn store(args: &[String], input: &[u8]) -> (i32, String) {
 /// `store` with the op's stderr dropped (`2>/dev/null` in the bash that called it).
 pub fn store_quiet(args: &[String], input: &[u8]) -> (i32, String) {
     run_store(args, input, Stdio::null())
+}
+
+/// What `argv` printed given `input` on stdin (a temp file, so no pipe can deadlock), None when it
+/// could not run or failed.
+pub fn pipe(argv: &[&str], input: &[u8]) -> Option<String> {
+    let t = Temp::new(input).ok()?;
+    let file = fs::File::open(&t.0).ok()?;
+    let out = crate::output(
+        Command::new(argv.first()?)
+            .args(&argv[1..])
+            .stdin(Stdio::from(file)),
+    )
+    .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 fn run_store(args: &[String], input: &[u8], err: Stdio) -> (i32, String) {
@@ -206,11 +252,6 @@ pub fn words(s: &str) -> Vec<String> {
 /// A flag's text for a store op.
 pub fn s(x: impl ToString) -> String {
     x.to_string()
-}
-
-/// `p` exists and is readable (bash `[ -r p ]`).
-pub fn readable(p: &Path) -> bool {
-    fs::File::open(p).is_ok()
 }
 
 /// The stdout a verb prints, written whole: a closed pipe is no error.

@@ -154,7 +154,7 @@ bats_require_minimum_version 1.5.0
   run "$SUBJECT" landed --project home-config --json
   assert_equal "$(jq -c '[.landed, .rows[0].slug, .rows[0].source]' <<<"$output")" '[1,"i","unrecorded"]'
   # an unreadable reds read leaves the reds null, never 0, and the rest still scores
-  # (reds_json says why on stderr, kept apart so the JSON still parses)
+  # (the native reds read says why on stderr, kept apart so the JSON still parses)
   printf '#!/usr/bin/env bash\nexit 3\n' > "$SANDBOX/bin/notes"
   bats_require_minimum_version 1.5.0
   run --separate-stderr "$SUBJECT" landed --json

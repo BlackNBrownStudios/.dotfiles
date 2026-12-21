@@ -46,6 +46,7 @@ pub mod send;
 pub mod session;
 pub mod settings;
 pub mod sheet_rows;
+pub mod shlib;
 pub mod stages;
 pub mod store;
 pub mod tmux;

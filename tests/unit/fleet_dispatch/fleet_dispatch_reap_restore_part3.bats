@@ -10,6 +10,7 @@ load 'common'
 @test "run-log: the lines of the harness's opencode log the run claiming the session wrote, and none of another run's (negative control)" {
   jq -n --arg d "$SANDBOX/oc-h" '{harnesses: {h: {launcher: "opencode", sandbox: "fleet", config_dir: $d}}}' > "$SANDBOX/harnesses.json"
   HARNESSES="$SANDBOX/harnesses.json"
+  run_log() { DISPATCH_HARNESSES="$HARNESSES" "$REPO_ROOT/.local/bin/fleet-dispatch" run-log "$@"; }
   mkdir -p "$SANDBOX/oc-h/run/data/opencode/log"
   cat > "$SANDBOX/oc-h/run/data/opencode/log/opencode.log" <<'LOG'
 timestamp=2026-11-18T09:00:00.000Z level=INFO run=aa11 message="cli starting" args="[\"run\",\"--session\",\"ses_evala\",\"--title\",\"x\"]"
@@ -17,30 +18,30 @@ timestamp=2026-11-18T09:00:01.000Z level=INFO run=bb22 message="cli starting" ar
 timestamp=2026-11-18T09:00:02.000Z level=ERROR run=aa11 message="provider error" cause="402 budget"
 timestamp=2026-11-18T09:00:03.000Z level=INFO run=bb22 message="session.idle"
 LOG
-  run cmd_run_log h ses_evala
+  run run_log h ses_evala
   assert_success
   assert_equal "${#lines[@]}" 2
   assert_line --index 1 --partial 'run=aa11 message="provider error"'
   refute_output --partial 'run=bb22'
   # A session id that is a prefix of another's claims no run of it.
-  run cmd_run_log h ses_eval
+  run run_log h ses_eval
   assert_output ''
-  run cmd_run_log h ses_evala ses_evalb
+  run run_log h ses_evala ses_evalb
   assert_equal "${#lines[@]}" 4
   # A start line with no run= field claims no run, so lines with none are not pulled in.
   printf '%s\n' 'level=INFO message="cli starting" args="[\"run\",\"--session\",\"ses_evalc\"]"' 'level=INFO message="no run here"' >> "$SANDBOX/oc-h/run/data/opencode/log/opencode.log"
-  run cmd_run_log h ses_evalc
+  run run_log h ses_evalc
   assert_success
   assert_output ''
   # A harness with no run dir, or no log yet, prints nothing; an id that is not one is refused.
-  run cmd_run_log nope ses_evala
+  run run_log nope ses_evala
   assert_success
   assert_output ''
   rm "$SANDBOX/oc-h/run/data/opencode/log/opencode.log"
-  run cmd_run_log h ses_evala
+  run run_log h ses_evala
   assert_success
   assert_output ''
-  run cmd_run_log h 'ses;rm'
+  run run_log h 'ses;rm'
   assert_failure 2
 }
 
@@ -119,7 +120,7 @@ LOG
   provider_hold_scan
   run provider_hold_why go
   assert_failure
-  # A direct run sent back on a provider end (direct_back, ladder_back) holds its source like a trainee's.
+  # A direct run sent back on a provider end (the direct-land verb, ladder_back) holds its source like a trainee's.
   rm -f "$PROVIDER_ENDS"
   agent-queue set tr trainee= direct=go:glm end_reason=provider >/dev/null; tr_sessions ses_evald
   provider_hold_scan

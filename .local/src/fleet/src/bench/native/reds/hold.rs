@@ -1,0 +1,569 @@
+//! The cleanup holds: a red now that counts against a merged cleanup. main's red streak counts
+//! against the merges the failed bats files pick (else every merge since the last green), and a
+//! fleet-liveness trip against a merge that changed a file a runner the probe names runs from. The
+//! math is holds.rs's; this keeps the reads: the run ledger, the run logs, a merge's files and the
+//! liveness probe's reach. A read that fails says so and counts as nothing, and the caller learns
+//! it (unread), so "not red" and "unknown" stay apart.
+
+use super::super::{conf, io};
+use super::live;
+use crate::bench::{holds, outcomes, triage};
+use crate::ere::Ere;
+use crate::json::{self, Value};
+use crate::test_pick::{Config, Judge};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+/// `schedules-sync repos`, read once: the one list of watched repos; None when it cannot be read.
+pub struct Ledger(Option<Vec<Value>>);
+
+impl Ledger {
+    pub fn read() -> Ledger {
+        let out = io::command_ok(&[&conf::schedules_sync(), "repos"]);
+        Ledger(out.and_then(|o| match json::parse(&o) {
+            Some(Value::Arr(v)) => Some(v),
+            _ => None,
+        }))
+    }
+
+    /// Each listed repo, lowercased.
+    fn listed(&self) -> Option<Vec<String>> {
+        let v = self.0.as_ref()?;
+        Some(
+            v.iter()
+                .map(|r| r.at("repo").text().to_lowercase())
+                .collect(),
+        )
+    }
+
+    /// The ledger name and base branch of `repo`: a GitHub repo as listed, a Forgejo one as
+    /// `forgejo:owner/repo` (the name pr_ci uses), `prs-only` for a repo listed for its PRs alone
+    /// (a work or client repo whose runs the ledger never reads), else the repo and main.
+    pub fn name(&self, repo: &str) -> (String, String) {
+        let want = repo.to_lowercase();
+        let on = |forge: &str| {
+            self.0.iter().flatten().find(|r| {
+                r.at("forge").as_str() == Some(forge) && r.at("repo").text().to_lowercase() == want
+            })
+        };
+        let base = |r: &Value| r.at("base").text();
+        if let Some(r) = on("github") {
+            (r.at("repo").text(), base(r))
+        } else if let Some(r) = on("forgejo") {
+            (format!("forgejo:{want}"), base(r))
+        } else if let Some(r) = on("prs-only") {
+            ("prs-only".into(), base(r))
+        } else {
+            (repo.to_string(), "main".into())
+        }
+    }
+
+    /// The one old -> new slug map of fleet-bench: each owner/repo of `slugs` the ledger does not
+    /// list that moved (`fleet-forge moved`) to one it lists, under its lowercased old slug. A record
+    /// keeps its repo's slug at the time, and a moved repo's old slug is in no list
+    /// (Kblack0610/.dotfiles became kblack0610-lab/.dotfiles on 2026-12-08, then
+    /// BlackNBrownStudios/.dotfiles). A repo that did not move, a failed read, an unreadable list,
+    /// a Forgejo host/owner/repo, or a move to a slug the ledger does not list is left out.
+    pub fn moved<'a>(&self, slugs: impl IntoIterator<Item = &'a str>) -> Value {
+        let mut map = Value::Obj(Vec::new());
+        let Some(listed) = self.listed() else {
+            return map;
+        };
+        let shape = Ere::new("^[^/]+/[^/]+$");
+        let olds: BTreeSet<String> = slugs
+            .into_iter()
+            .map(str::to_lowercase)
+            .filter(|s| shape.is_match(s) && !listed.contains(s))
+            .collect();
+        for old in olds {
+            if let Ok(to) = crate::moved::repo_moved(&old, &listed) {
+                if listed.contains(&to.to_lowercase()) {
+                    map.put(&old, Value::Str(to));
+                }
+            }
+        }
+        map
+    }
+}
+
+/// The pr-ci store (`<bench dir>/pr-ci.jsonl`): every PR the review counted.
+pub fn ci_file() -> Option<PathBuf> {
+    conf::bench_dir().ok().map(|d| d.join("pr-ci.jsonl"))
+}
+
+/// The moved map over the slugs of the pr-ci store and of the newest outcomes' PRs: every join on a
+/// PR's pr-ci row keys it under the slug its repo moved to, so a PR claimed under two slugs of a
+/// moved repo is one PR (BlackNBrownStudios/.dotfiles#4974 under Kblack0610/.dotfiles too,
+/// ar-9451). The outcomes are read too because once the review keeps one row a PR, an outcome may be
+/// the only record of the old slug.
+pub fn ci_moved(ledger: &Ledger) -> Value {
+    let mut slugs = Vec::new();
+    let ci = ci_file()
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .unwrap_or_default();
+    for v in ci.lines().filter_map(json::parse) {
+        if v.at("repo").truthy() && v.at("number").truthy() {
+            slugs.extend(v.at("repo").as_str().map(str::to_string));
+        }
+    }
+    let newest = conf::outcomes_dir()
+        .and_then(|d| outcomes::files(&d))
+        .and_then(|f| outcomes::newest(&f, None))
+        .unwrap_or_default();
+    for row in newest.values().filter_map(|r| json::parse(r)) {
+        for pr in row.at("prs").items() {
+            slugs.extend(pr.at("repo").as_str().map(str::to_string));
+        }
+    }
+    ledger.moved(slugs.iter().map(String::as_str))
+}
+
+/// The runs main's pushes started on `repo`, from the run ledger; Err(5) for a repo listed for its
+/// PRs alone, else main_runs' code (3: the ledger does not sync it). A scheduled run is left out: it
+/// fails on the environment moving, not on a merge.
+fn runs(ledger: &Ledger, repo: &str) -> Result<Vec<Value>, i32> {
+    let (name, base) = ledger.name(repo);
+    if name == "prs-only" {
+        return Err(5);
+    }
+    let rows = crate::sessions::runs::main_runs(&conf::schedules_sync(), &name, Some(&base))
+        .map_err(|(rc, _)| rc)?;
+    let Some(Value::Arr(rows)) = json::parse(&rows) else {
+        return Err(1);
+    };
+    Ok(rows
+        .into_iter()
+        .filter(|r| r.at("event").as_str() == Some("push"))
+        .collect())
+}
+
+/// A read that cannot change (a run's log, a commit's files, a file at a sha), kept in MAIN_CACHE
+/// as `hold_<key>`: a red stands for many passes and every hub refresh and KPI sample reads it. A
+/// failed read is not kept; a kept one older than REDS_DAYS goes when the next is written.
+fn memo(key: &str, read: impl FnOnce() -> Option<String>) -> Option<String> {
+    let dir = PathBuf::from(conf::get("MAIN_CACHE"));
+    let file = dir.join(format!("hold_{key}"));
+    if let Ok(t) = std::fs::read_to_string(&file) {
+        return Some(t.trim_end_matches('\n').to_string());
+    }
+    let out = read()?.trim_end_matches('\n').to_string();
+    let _ = std::fs::create_dir_all(&dir);
+    purge(&dir);
+    // a temp file beside it, renamed over: concurrent readers share the dir
+    let tmp = dir.join(format!(".hold_{key}.{}.tmp", std::process::id()));
+    let _ = agent_core::files::replace_private(&tmp, &file, format!("{out}\n").as_bytes());
+    Some(out)
+}
+
+/// `find -mtime +REDS_DAYS -delete` over the kept reads: a file whole days older than that goes.
+fn purge(dir: &Path) {
+    let days = conf::whole("REDS_DAYS").unwrap_or(7).max(0) as u64;
+    let Ok(d) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in d.flatten() {
+        let old = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age.as_secs() / 86400 > days);
+        if old && e.file_name().to_string_lossy().starts_with("hold_") {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+fn gh(args: &[&str]) -> Option<String> {
+    let argv: Vec<&str> = std::iter::once("gh").chain(args.iter().copied()).collect();
+    io::command_ok(&argv)
+}
+
+/// The bats files that failed in run `id`, repo-relative, one a line; None when its log cannot be
+/// read or is not there yet. gh cannot read a Forgejo run's log, so one names no file and counts
+/// against the merges since the last green. Only a TAP diagnostic line (# first) names a failure: a
+/// bats warning (BW02) prints the same "in test file" trace without the # and named a file that
+/// passed (ar-4122).
+fn failed(ledger: &Ledger, repo: &str, id: &str) -> Option<String> {
+    if ledger.name(repo).0.starts_with("forgejo:") {
+        return Some(String::new());
+    }
+    let log = gh(&["run", "view", id, "-R", repo, "--log-failed"]).filter(|l| !l.is_empty())?;
+    let (hit, area) = (
+        Ere::new(r"#[^,]*in test file [^,]+\.bats"),
+        Ere::new(r".*[ /](unit|integ|ui)/"),
+    );
+    let files: BTreeSet<String> = log
+        .lines()
+        .flat_map(|l| hit.each(l))
+        .map(|f| area.substitute(&f, r"tests/\1/", false))
+        .collect();
+    Some(files.into_iter().map(|f| f + "\n").collect())
+}
+
+/// What the merge changed: the merge commit, not pulls/N/files, which is a 422 on a diff too big to
+/// generate (#1403, 2.7M lines), nor `pr view --json files`, which stops at 100.
+fn commit_paths(repo: &str, sha: &str) -> Option<String> {
+    let url = format!("repos/{repo}/commits/{sha}?per_page=100");
+    gh(&["api", "--paginate", &url, "--jq", ".files[].filename"])
+}
+
+fn slug_key(repo: &str) -> String {
+    repo.replace('/', "_")
+}
+
+fn paths_of(repo: &str, sha: &str) -> Option<String> {
+    memo(&format!("files_{}_{sha}", slug_key(repo)), || {
+        commit_paths(repo, sha)
+    })
+}
+
+/// The test picker this checkout's own tests/pick.sh uses (test-pick.sh's settings, embedded at
+/// build), judging the change `paths`.
+fn picks(root: &Path, paths: &str, bodies: &BTreeMap<String, String>) -> bool {
+    let env = |k: &str, d: &str| {
+        std::env::var(k)
+            .ok()
+            .filter(|v| !v.is_empty())
+            .unwrap_or(d.into())
+    };
+    let base = std::env::var("TEST_PICK_BASE").unwrap_or_default();
+    let cfg = Config {
+        base: base.as_bytes(),
+        hot: env("_TEST_PICK_HOT", env!("FLEET_TEST_PICK_HOT"))
+            .trim()
+            .parse()
+            .ok(),
+        hop_max: env("_TEST_PICK_HOP_MAX", env!("FLEET_TEST_PICK_HOP_MAX"))
+            .trim()
+            .parse()
+            .unwrap_or(0),
+        harness: env!("FLEET_TEST_PICK_HARNESS_RE").as_bytes(),
+        entry: env!("FLEET_TEST_PICK_ENTRY_RE").as_bytes(),
+    };
+    let repo = root.display().to_string();
+    crate::core_cli::pick::with_repo(&repo, |r| {
+        let judge = Judge::new(r, root, &cfg, paths.as_bytes());
+        bodies
+            .iter()
+            .any(|(f, body)| judge.picked(f.as_bytes(), body.as_bytes()))
+    })
+}
+
+/// The dotfiles checkout this binary was built in: the picker reads its graph.
+fn checkout() -> PathBuf {
+    crate::front::local()
+        .ok()
+        .and_then(|l| l.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// The record for main's red streak, if it counts against a merge: one landed at or before the
+/// first red and within HOLD_HOURS of it, each at its own push run (the item finishes after the
+/// push). The failed bats files narrow that to the merges whose area they are, the ones the picker
+/// takes for what each changed; a red that names none (lint, rust, a timeout) leaves the merges
+/// since the last green. Err when the streak's own reads fail; the bool is a merge or file that
+/// could not be read.
+fn streak(
+    ledger: &Ledger,
+    repo: &str,
+    streak: &Value,
+    runs: &Value,
+    merges: &[Value],
+    hold_s: f64,
+) -> Result<(Option<Value>, bool), String> {
+    let near = holds::near_streak(merges, streak, runs, repo, hold_s)?;
+    if near.is_empty() {
+        return Ok((None, false));
+    }
+    let red = streak.at("red");
+    let (id, sha) = (red.at("id").text(), red.at("headSha").text());
+    let failed = memo(&format!("failed_{}_{id}", slug_key(repo)), || {
+        failed(ledger, repo, &id)
+    })
+    .ok_or_else(|| format!("hold: cannot read the log of run {id} on {repo}"))?;
+    let mut unread = false;
+    let hits = if failed.is_empty() {
+        holds::since_green(&near, streak)?
+    } else {
+        let sha8 = json::head(&sha, 8);
+        let mut bodies = BTreeMap::new();
+        for f in failed.lines() {
+            let key = format!("test_{}_{sha}_{}", slug_key(repo), slug_key(f));
+            let raw = format!("repos/{repo}/contents/{f}?ref={sha}");
+            let body = memo(&key, || {
+                gh(&["api", "-H", "Accept: application/vnd.github.raw+json", &raw])
+            });
+            if body.is_none() {
+                io::say(&format!("hold: cannot read {f} on {repo} at {sha8}"));
+                unread = true;
+            }
+            bodies.insert(f.to_string(), body.unwrap_or_default());
+        }
+        let root = checkout();
+        let mut hits = Vec::new();
+        for m in near {
+            let msha = m.at("sha").text();
+            let Some(paths) = paths_of(repo, &msha) else {
+                io::say(&format!(
+                    "hold: cannot read the files of {repo} {}",
+                    json::head(&msha, 8)
+                ));
+                unread = true;
+                continue;
+            };
+            if picks(&root, &paths, &bodies) {
+                hits.push(m);
+            }
+        }
+        hits
+    };
+    if hits.is_empty() {
+        return Ok((None, unread));
+    }
+    Ok((Some(holds::streak_record(streak, &failed, hits)?), unread))
+}
+
+/// readlink -f: every link followed, the last part allowed to be missing (a link a merge left
+/// dangling still names the path it removed).
+fn resolve(f: &Path, hops: usize) -> Option<PathBuf> {
+    if let Ok(p) = std::fs::canonicalize(f) {
+        return Some(p);
+    }
+    let parent = std::fs::canonicalize(f.parent()?).ok()?;
+    let here = parent.join(f.file_name()?);
+    match std::fs::read_link(&here) {
+        Ok(to) if hops > 0 => resolve(&parent.join(to), hops - 1),
+        Ok(_) => None,
+        Err(_) => Some(here),
+    }
+}
+
+/// `owner/repo` (lowercased) and the repo path of the checkout holding `f`, links followed, so a
+/// stowed script lands in the repo it was written in; None when it is in no checkout with an origin.
+fn repo_path(f: &Path) -> Option<(String, String)> {
+    let f = resolve(f, 40)?;
+    let dir = f.parent().filter(|d| d.is_dir())?;
+    let top = io::command_ok(&[
+        "git",
+        "-C",
+        &dir.display().to_string(),
+        "rev-parse",
+        "--show-toplevel",
+    ])?;
+    let top = top.trim_end_matches('\n');
+    let url = crate::sessions::git::origin_repo(top);
+    if url.is_empty() {
+        return None;
+    }
+    let rel = f.display().to_string();
+    let rel = rel
+        .strip_prefix(&format!("{top}/"))
+        .unwrap_or(&rel)
+        .to_string();
+    Some((url.to_lowercase(), rel))
+}
+
+/// repo_path of each file a runner the fleet-liveness probe names runs from: its conf and each
+/// $HOME-, ~- or /-rooted word of its COMMAND; None when the probe's output cannot be read. The
+/// probe prints one "<runner>: <fault>" line each; a line naming no runner conf (a fleet pause)
+/// reaches nothing.
+fn liveness_reach() -> Option<Vec<(String, String)>> {
+    let out = std::fs::read_to_string(super::state().join("fleet-liveness.out")).ok()?;
+    let name = Ere::new("^[A-Za-z0-9_.-]+:");
+    let names: BTreeSet<String> = out
+        .lines()
+        .filter(|l| name.is_match(l))
+        .filter_map(|l| l.split_once(':').map(|(n, _)| n.to_string()))
+        .collect();
+    let home = std::env::var("HOME").unwrap_or_default();
+    let unquote = |s: String| s.replace(['"', '\''], "");
+    let confs: Vec<(PathBuf, String)> = live::confs()
+        .into_iter()
+        .map(|c| {
+            let text = std::fs::read_to_string(&c).unwrap_or_default();
+            (c, text)
+        })
+        .collect();
+    let mut reach = Vec::new();
+    for n in names {
+        for (c, text) in &confs {
+            let named = unquote(live::conf_value(text, "NAME").unwrap_or_default());
+            if named != n && c.file_stem().is_none_or(|s| s.to_string_lossy() != n) {
+                continue;
+            }
+            reach.extend(repo_path(c));
+            let cmd = unquote(live::conf_value(text, "COMMAND").unwrap_or_default());
+            for w in cmd.split_whitespace() {
+                let w = w.replace("${HOME}", &home).replace("$HOME", &home);
+                let w = w
+                    .strip_prefix("~/")
+                    .map_or(w.clone(), |r| format!("{home}/{r}"));
+                if w.starts_with('/') {
+                    reach.extend(repo_path(Path::new(&w)));
+                }
+            }
+            break;
+        }
+    }
+    Some(reach)
+}
+
+/// Each merge that changed a file of the reach in its repo; the bool is a merge whose files could
+/// not be read.
+fn reaching(near: Vec<Value>, reach: &[(String, String)]) -> (Vec<Value>, bool) {
+    let (mut hits, mut unread) = (Vec::new(), false);
+    for m in near {
+        let (repo, msha) = (m.at("repo").text(), m.at("sha").text());
+        let lc = repo.to_lowercase();
+        let want: BTreeSet<&str> = reach
+            .iter()
+            .filter(|(r, _)| *r == lc)
+            .map(|(_, p)| p.as_str())
+            .collect();
+        if want.is_empty() {
+            continue;
+        }
+        let Some(paths) = paths_of(&repo, &msha) else {
+            io::say(&format!(
+                "hold: cannot read the files of {repo} {}",
+                json::head(&msha, 8)
+            ));
+            unread = true;
+            continue;
+        };
+        if paths.lines().any(|p| want.contains(p)) {
+            hits.push(m);
+        }
+    }
+    (hits, unread)
+}
+
+/// One record for each red now that counts against a cleanup merge: {name, what, merges}.
+/// fleet-liveness counts once past triage's patience, so a flap stays out, and only against a merge
+/// liveness_reach says could reach a runner its probe names. A repo or run that cannot be read, or
+/// that the run ledger does not hold, says so and counts as nothing, and the bool is true so a
+/// caller that needs "not red" can tell that from "unknown". A repo the ledger lists for its PRs
+/// alone has no main to guard: it is skipped quietly.
+pub fn reds(
+    now: i64,
+    items: &Value,
+    watch: Option<&triage::WatchReds>,
+    ledger: &Ledger,
+) -> (Vec<Value>, bool) {
+    let mut merges = match holds::merges(items) {
+        Ok(m) if m.is_empty() => return (Vec::new(), false),
+        Ok(m) => m,
+        Err(e) => {
+            io::say(&format!("hold: {e}"));
+            return (Vec::new(), true);
+        }
+    };
+    // a merge of a moved repo from before its move read "not in the run ledger"
+    let moved = ledger.moved(merges.iter().filter_map(|m| m.at("repo").as_str()));
+    for m in &mut merges {
+        let lc = m.at("repo").text().to_lowercase();
+        if let Some(to) = moved.get(&lc).cloned() {
+            m.put("repo", to);
+        }
+    }
+    let hold_s = (conf::whole("HOLD_HOURS").unwrap_or(24) * 3600) as f64;
+    let (mut out, mut unread) = liveness_hold(now, watch, &merges, hold_s);
+    let stale = conf::get("MAIN_STALE_HOURS")
+        .trim()
+        .parse::<f64>()
+        .unwrap_or(0.0);
+    let repos: BTreeSet<String> = merges.iter().map(|m| m.at("repo").text()).collect();
+    for repo in repos {
+        let (recs, u) = repo_holds(ledger, &repo, &merges, hold_s, stale);
+        out.extend(recs);
+        unread |= u;
+    }
+    (out, unread)
+}
+
+/// The fleet-liveness record, when it is tripped and a cleanup merge near its trip could reach a
+/// runner its probe names; the bool is true when a read failed.
+fn liveness_hold(
+    now: i64,
+    watch: Option<&triage::WatchReds>,
+    merges: &[Value],
+    hold_s: f64,
+) -> (Vec<Value>, bool) {
+    let w = "fleet-liveness";
+    let Some(since) = watch
+        .and_then(|r| r.tripped_since(w, now))
+        .and_then(|s| s.trim().parse::<i64>().ok())
+    else {
+        return (Vec::new(), false);
+    };
+    let mut unread = false;
+    let near = holds::near_trip(merges, since as f64, hold_s).unwrap_or_else(|e| {
+        io::say(&format!("hold: {e}"));
+        unread = true;
+        Vec::new()
+    });
+    if near.is_empty() {
+        return (Vec::new(), unread);
+    }
+    let reach = liveness_reach().unwrap_or_else(|| {
+        io::say("hold: cannot read the fleet-liveness probe output");
+        unread = true;
+        Vec::new()
+    });
+    let (hits, u) = reaching(near, &reach);
+    let out = if hits.is_empty() {
+        Vec::new()
+    } else {
+        vec![holds::trip_record(since, w, hits)]
+    };
+    (out, unread || u)
+}
+
+/// The records of each green streak on `repo` main that a cleanup merge broke; the bool is true
+/// when a read failed. A repo the ledger lists for its PRs alone is skipped quietly.
+fn repo_holds(
+    ledger: &Ledger,
+    repo: &str,
+    merges: &[Value],
+    hold_s: f64,
+    stale: f64,
+) -> (Vec<Value>, bool) {
+    let runs = match runs(ledger, repo) {
+        Ok(r) => r,
+        Err(5) => return (Vec::new(), false),
+        Err(3) => {
+            io::say(&format!("hold: {repo} is not in the run ledger (schedules-sync repos), so nothing guards its main"));
+            return (Vec::new(), true);
+        }
+        Err(_) => {
+            io::say(&format!("hold: cannot read the runs on {repo} main"));
+            return (Vec::new(), true);
+        }
+    };
+    let all = Value::Arr(runs.clone());
+    let live = match crate::streaks::live(runs, stale) {
+        Ok(l) => l,
+        Err(e) => {
+            io::say(&format!("hold: the runs on {repo} main: {e}"));
+            return (Vec::new(), true);
+        }
+    };
+    let (mut out, mut unread) = (Vec::new(), false);
+    for s in crate::streaks::streaks(&live)
+        .iter()
+        .filter(|s| s.at("green").truthy())
+    {
+        match streak(ledger, repo, s, &all, merges, hold_s) {
+            Ok((rec, u)) => {
+                out.extend(rec);
+                unread |= u;
+            }
+            Err(e) => {
+                io::say(&e);
+                unread = true;
+            }
+        }
+    }
+    (out, unread)
+}

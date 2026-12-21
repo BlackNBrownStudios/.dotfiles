@@ -151,7 +151,7 @@ ASK-JUDGE-END'
   assert_line 'judge_met: reversible grounded'
 }
 
-@test "judge: the policy, the schema and judge_derive name the same criteria and types" {
+@test "judge: the policy, the schema and the derive name the same criteria and types" {
   . "$REPO_ROOT/.local/lib/judge.sh"
   local policy schema derive="$REPO_ROOT/.local/lib/judge.sh" file="$REPO_ROOT/.config/agent-ask/policy.md"
   local verdict="$REPO_ROOT/.config/agent-ask/verdict.schema.json"

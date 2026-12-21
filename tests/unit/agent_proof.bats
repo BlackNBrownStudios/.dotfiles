@@ -180,13 +180,10 @@ _pass() { mkdir -p "$AGENTCTL_STATE_DIR/$1"; printf PENDING > "$AGENTCTL_STATE_D
   [ "$(cat "$d/held_since")" -gt 1000 ] || fail "the BLOCKED pass after a start kept the first one: $(cat "$d/held_since")"
 }
 
-@test "proof_hold_end ends any hold, where proof_unhold ends only a hold that names its reason" {
+@test "proof_hold_end ends any hold" {
   export AGENTCTL_STATE_DIR="$SANDBOX/state"
   local d="$AGENTCTL_STATE_DIR/demo-runner"
   proof_outcome demo-runner BLOCKED "no account has room"
-  proof_unhold demo-runner "load 40 on 16 cores"
-  assert [ -s "$d/held_since" ]
-  proof_unhold demo-runner ""
   assert [ -s "$d/held_since" ]
   proof_hold_end demo-runner
   assert [ ! -e "$d/held_since" ]

@@ -9,6 +9,7 @@ use super::reply::oneline;
 use super::sys::{self, run, Env, Opt};
 use super::view::{render_ask, Facts, Look};
 use super::{check, delay, floor, judge, options, route, scope, set, EX_BAD_CALL, EX_MISSING};
+use crate::var;
 use agent_core::asks::{self, Ask, Scope};
 use std::fs;
 use std::io::{self, IsTerminal, Read, Write};
@@ -60,10 +61,6 @@ struct Post {
     wait: bool,
     question: String,
     owner: String,
-}
-
-fn var(k: &str) -> String {
-    std::env::var(k).unwrap_or_default()
 }
 
 /// `<owner/repo>:<cause>`, as the bash glob `?*/?*:?*` reads it.
@@ -378,8 +375,7 @@ fn derive_blocker(env: &Env, p: &Post, text: &str, floortext: &str) -> String {
         .map(|r| r.split_once('=').map_or(r, |(k, _)| k))
         .collect();
     match keys.as_slice() {
-        // A bridge that cannot say derives none: the ask stays its own.
-        [k] if floor::human_floor(env, floortext, None, None) == Ok(None) => (*k).to_string(),
+        [k] if floor::human_floor(env, floortext, None, None).is_none() => (*k).to_string(),
         _ => String::new(),
     }
 }
@@ -424,7 +420,7 @@ fn one_per_session(env: &Env, owner: &str, blocker: &str) -> Res<()> {
         if a.get("status") != "pending" {
             continue;
         }
-        let mine = stem(&f);
+        let mine = agent_core::paths::file_stem(&f);
         if env.queue().waits(&mine) {
             continue;
         }
@@ -441,11 +437,6 @@ fn one_per_session(env: &Env, owner: &str, blocker: &str) -> Res<()> {
     Ok(())
 }
 
-fn stem(f: &Path) -> String {
-    f.file_stem()
-        .map_or(String::new(), |s| s.to_string_lossy().into_owned())
-}
-
 /// question, gate or approval; an ask that would take work the human asked for off the queue is
 /// an approval.
 fn kind_floor(env: &Env, kind: &str, text: &str) -> Res<String> {
@@ -458,16 +449,11 @@ fn kind_floor(env: &Env, kind: &str, text: &str) -> Res<String> {
         return Ok(kind.into());
     }
     match floor::human_floor(env, text, None, None) {
-        Ok(Some(floor)) => {
+        Some(floor) => {
             eprintln!("agent-ask post: the ask {floor}, so it is an approval for the human");
             Ok("approval".into())
         }
-        Ok(None) => Ok(kind.into()),
-        // post.sh read a failed human_floor as no floor; the ask still goes to the judge.
-        Err(rc) => {
-            eprintln!("agent-ask post: the human_floor check failed (exit {rc}), so the ask keeps its kind");
-            Ok(kind.into())
-        }
+        None => Ok(kind.into()),
     }
 }
 
@@ -727,7 +713,7 @@ fn attended() -> bool {
 /// The session joined ask `file`: say so, then its id, or its answer with `--wait`.
 fn joined_reply(env: &Env, file: &Path, subj: &str, head: &str, wait: bool) -> Out {
     let a = env.ask(file);
-    let id = stem(file);
+    let id = agent_core::paths::file_stem(file);
     if a.routed() {
         eprintln!("agent-ask post: no ask filed: {head} is already an action on the human's sheet; ask {id} stands for it while the row is open, and closing the row answers it and tells this session.");
         return (String::new(), EX_BAD_CALL);
@@ -969,7 +955,7 @@ fn judge_step(env: &Env, file: &Path, kind: &str, extra: &str, wait: bool) -> Ou
         let out = if wait {
             a.get("answer").to_string()
         } else {
-            stem(file)
+            agent_core::paths::file_stem(file)
         };
         return (format!("{out}\n"), 0);
     }
@@ -978,7 +964,7 @@ fn judge_step(env: &Env, file: &Path, kind: &str, extra: &str, wait: bool) -> Ou
 
 /// The id on stdout (the card first in an attended pane), or the answer with `--wait`.
 fn deliver(env: &Env, file: &Path, wait: bool) -> Out {
-    let id = stem(file);
+    let id = agent_core::paths::file_stem(file);
     if attended() {
         eprint!("{}", shown(env, &env.ask(file)));
         eprintln!("End your turn on this question and its numbered options as written above, never on 'filed as ask {id}'.");

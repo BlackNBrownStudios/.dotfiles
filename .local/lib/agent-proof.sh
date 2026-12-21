@@ -129,10 +129,6 @@ proof_streak_carry() { _proof_core streak-carry "$1" || true; }
 # proof_hold_end NAME - NAME's standing hold is over: NAME started work (a fleet-dispatch kick).
 proof_hold_end() { _proof_core hold-end "$1" || true; }
 
-# proof_unhold NAME WHY - the gate that held NAME let a pass through, so a hold whose reasons
-# include WHY is over. A called runner needs this: a call that succeeds writes no outcome line.
-proof_unhold() { _proof_core unhold "$1" "$2" || true; }
-
 # proof_start_args NAME - the arguments the start of runner NAME carried (`agentctl start NAME --
 # args`), one a line. Use: mapfile -t args < <(proof_start_args "$NAME").
 proof_start_args() { _proof_core start-args "$1" || true; }

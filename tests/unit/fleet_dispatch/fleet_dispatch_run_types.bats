@@ -170,7 +170,7 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
 }
 
 @test "profiles: the real harness map's end_classifier of each harness is its run type's (skipped where the private overlay is absent)" {
-  # claude's map entry states none (ar-6693), so it takes its profile's (harness_end_classifier); any other entry states its own
+  # claude's map entry states none (ar-6693), so it takes its profile's (fleet-dispatch item-end, runend.rs classifier); any other entry states its own
   local map="${HARNESS_CONTRACT_MAP:-${ACCOUNT_HOME:-/nonexistent}/.dotfiles-private/.config/agentctl/harnesses.json}"
   [ -r "$map" ] || skip "no harness map at $map"
   real_file
@@ -207,8 +207,6 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
   run run_type_item_outside_end '{"agent":"codex"}' limit; assert_failure
   run run_type_by_judge pr; assert_success; assert_output claude-cloud   # the first type with that judge
   run run_type_by_judge nobody; assert_failure; assert_output --partial "no run type is judged by 'nobody'"
-  run run_type_end_classifier claude; assert_success; assert_output claude
-  run run_type_end_classifier opencode-go; assert_success; assert_output opencode
 }
 
 @test "readers: the canary and the trainee end outside the model on the ends the code listed before, and no harness type does" {
