@@ -379,7 +379,7 @@ pub fn stamp(body: &str, item: &str) -> Option<String> {
 }
 
 /// A merged body shorter than this is no scratch copy to look for: a short file could match it by chance.
-const SCRATCH_BODY_MIN: usize = 200;
+const SCRATCH_BODY_MIN: usize = 200; // mechanism: the shortest text no unrelated file matches by chance
 
 /// Text as a scratch copy of a body compares: no CRs, `Item:` lines (item-line adds or rewrites one) or
 /// trailing blanks.
