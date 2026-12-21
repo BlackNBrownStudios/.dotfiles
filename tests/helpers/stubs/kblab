@@ -22,9 +22,12 @@ case "$noun $verb" in
   "ask list") exec agent-ask list "$@" ;;
   "ask show") exec agent-ask card "$@" ;;
   "ask file") exec agent-ask show "$@" ;;
-  "ask answer") exec agent-ask answer "$@" ;;
+  "ask answer")
+    [ "$#" -eq 2 ] && [[ "$2" == answer=* ]] || exit 2
+    exec agent-ask answer "$1" "${2#answer=}" ;;
   "ask drop") exec agent-ask drop "$@" ;;
-  "ask release") exec agent-ask unpark "$@" ;;
+  "ask release")
+    exec agent-ask unpark "$@" ;;
   "ask seen") exec agent-ask delivery-seen "$@" ;;
   "ask wait") exec agent-ask wait-delivered "$@" ;;
   "ask target") exec agent-ask target "$@" ;;

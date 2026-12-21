@@ -201,6 +201,7 @@ fn written(s: &Shared, on: Record) {
         Record::Fleet => SNAPSHOT.clear(),
         // A Resend: the pages ntfy took leave the spool.
         Record::Pager => s.alerts.pending_written(),
+        Record::Proposal => crate::proposals::OPEN.outdate(),
         _ => {}
     }
 }
