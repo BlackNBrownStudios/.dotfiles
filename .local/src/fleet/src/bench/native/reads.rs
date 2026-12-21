@@ -133,13 +133,22 @@ pub fn progress_newest(dir: &Path) -> String {
     if let Some(l) = &lock {
         let _ = l.lock_shared();
     }
-    let file = if live_has { Some(live) } else { segs.last().cloned() };
+    let file = if live_has {
+        Some(live)
+    } else {
+        segs.last().cloned()
+    };
     let text = file
         .and_then(|f| fs::read(f).ok())
         .map(|b| String::from_utf8_lossy(&b).into_owned())
         .unwrap_or_default();
-    let rows: Vec<json::Value> = json::stream(&text).filter_map(|r| r.ok().map(|(v, _)| v)).collect();
-    let newest = rows.iter().filter_map(|r| r.at("epoch").as_f64()).fold(f64::MIN, f64::max);
+    let rows: Vec<json::Value> = json::stream(&text)
+        .filter_map(|r| r.ok().map(|(v, _)| v))
+        .collect();
+    let newest = rows
+        .iter()
+        .filter_map(|r| r.at("epoch").as_f64())
+        .fold(f64::MIN, f64::max);
     rows.iter()
         .filter(|r| r.at("epoch").as_f64() == Some(newest))
         .map(|r| r.to_json() + "\n")
@@ -187,7 +196,11 @@ fn this_host() -> String {
         .ok()
         .or_else(|| io::command_ok(&["hostname"]))
         .unwrap_or_default();
-    name.trim().split('.').next().unwrap_or_default().to_string()
+    name.trim()
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// chain.sh `holder_remote`: the lease holder's name when another machine holds it.
@@ -229,7 +242,10 @@ pub fn ingest_path(cache: &Cache) -> PathBuf {
         return own;
     };
     let f = cache.dir.join("ingest.holder");
-    let (failed, lock) = (cache.dir.join("ingest.holder.failed"), cache.dir.join("ingest.holder.lock"));
+    let (failed, lock) = (
+        cache.dir.join("ingest.holder.failed"),
+        cache.dir.join("ingest.holder.lock"),
+    );
     let guard = fs::File::create(&lock).ok();
     if let Some(g) = &guard {
         let _ = g.lock();
@@ -237,7 +253,9 @@ pub fn ingest_path(cache: &Cache) -> PathBuf {
     if !f.exists() && !failed.exists() {
         match holder_ingest(&holder, &own.display().to_string()) {
             Some(bytes) => {
-                let part = cache.dir.join(format!("ingest.holder.{}", std::process::id()));
+                let part = cache
+                    .dir
+                    .join(format!("ingest.holder.{}", std::process::id()));
                 if fs::write(&part, bytes).is_ok() && fs::rename(&part, &f).is_ok() {
                     return f;
                 }

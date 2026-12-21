@@ -1026,8 +1026,7 @@ pub fn run(args: &[String]) -> i32 {
     .and_then(|c| match super::native::op(&c) {
         Some(code) => Ok(code),
         None => models_cmd::op(&c).unwrap_or_else(|| dispatch(&c)),
-    })
-    {
+    }) {
         Ok(code) => code,
         Err(Fail::Usage(e)) => {
             eprintln!("fleet-bench: store: {e}");

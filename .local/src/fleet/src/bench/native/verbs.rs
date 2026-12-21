@@ -139,7 +139,10 @@ fn requests(args: &[String]) -> i32 {
             return 1;
         }
     };
-    let (_, etas) = io::store(&["eta".into(), "--cells".into()], reads::live_now().as_bytes());
+    let (_, etas) = io::store(
+        &["eta".into(), "--cells".into()],
+        reads::live_now().as_bytes(),
+    );
     let (Ok(all), Ok(etas)) = (
         Temp::new(format!("{items}\n{done}\n").as_bytes()),
         Temp::new(etas.as_bytes()),
@@ -147,7 +150,13 @@ fn requests(args: &[String]) -> i32 {
         return 1;
     };
     let mut call: Vec<String> = ["requests", "--items"].map(String::from).into();
-    call.extend([all.arg(), "--etas".into(), etas.arg(), "--since".into(), io::s(since)]);
+    call.extend([
+        all.arg(),
+        "--etas".into(),
+        etas.arg(),
+        "--since".into(),
+        io::s(since),
+    ]);
     if io::readable(&state) {
         call.extend(["--state".into(), state.display().to_string()]);
     }
@@ -232,7 +241,10 @@ fn startup(args: &[String]) -> i32 {
         io::say("usage: fleet-bench startup [--json|--check]");
         return 2;
     }
-    let (log, limits) = match (conf::startup_log(), Temp::new(reads::kpi_limits().as_bytes())) {
+    let (log, limits) = match (
+        conf::startup_log(),
+        Temp::new(reads::kpi_limits().as_bytes()),
+    ) {
         (Ok(l), Ok(t)) => (l, t),
         (Err(e), _) | (_, Err(e)) => {
             io::say(&e);
@@ -317,7 +329,8 @@ fn churn(args: &[String]) -> i32 {
         return if check { 2 } else { 1 };
     }
     // the dotfiles merge dates: a read that fails reads its KPIs null, never 0
-    let (rc, merges) = sources_read::read_cached(None, &io::words(&conf::get("BENCH_CHURN_MERGES_CMD")));
+    let (rc, merges) =
+        sources_read::read_cached(None, &io::words(&conf::get("BENCH_CHURN_MERGES_CMD")));
     let Ok(merges_file) = Temp::new(merges.as_bytes()) else {
         return 1;
     };
