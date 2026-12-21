@@ -848,11 +848,13 @@ on_base() {
 }
 
 # pr_files: the PR's changed paths, one a line, a rename's old path too. GitHub: so_gh_pr_files, which reads a diff
-# too big for GitHub from this checkout.
-pr_files() {
+# too big for GitHub from this checkout; its gh calls go through the gh op (stderr held back unless gh fails, run from /
+# in a checkout reaped under the landing), as the callers' 2>&1 needs: gh 2.105 hints on stderr even after a good api call.
+pr_files() (
+  gh() { land_store gh --pr-ref "${pr_ref-}" -- "$@"; }
   [ -n "$fj" ] || { so_gh_pr_files "${pr_ref%#*}" "$pr" . "$remote"; return; }
   pr_op pr-files
-}
+)
 
 # pr_open_store OP ARGS...: the open-PR search a full landing's gates run, as `agent-land store` ops (fleet
 # src/land/open_prs.rs, which keeps each step's why): GitHub's search of the PR's owner and a dotfiles landing's pair,

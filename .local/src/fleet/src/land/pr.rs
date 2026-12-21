@@ -1,5 +1,5 @@
-//! The forge adapter's PR reads and writes, as `agent-land store` ops: each one a function lib/forge.sh
-//! had in bash, which now calls it through a one-line wrapper of the same name. GitHub is read through
+//! The forge adapter's PR reads and writes, as `agent-land store` ops: the entry and its libs
+//! call each through `pr_op`. GitHub is read through
 //! gh, Forgejo through agent-core's client (`forge::client_for`, the token the bash holds on stdin).
 //! Every op takes the landing as `--pr N --repo OWNER/REPO --fj HOST/OWNER/REPO --pr-ref OWNER/REPO#N`
 //! (`--repo` is gh's `-R`, empty for the checkout's own; `--fj` empty on a GitHub landing), and every
