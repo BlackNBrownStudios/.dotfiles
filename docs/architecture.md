@@ -139,7 +139,7 @@ Every bash file of the agent system has one verdict here and an owner (ar-8548, 
 | `.local/src/agentctl` | `list.sh`, `run.sh`, `skips.sh` | Bash: glue, runs outside programs or our tools as programs, with no store logic | stays | dispatch |
 | `.local/src/claude-recall` | `warm.sh` | Bash: glue, runs outside programs or our tools as programs, with no store logic | stays | notes |
 | `.local/src/deck` | `deck` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
-| `.local/src/fleet-bench` | `board-links.sh`, `chain-plans.sh` | Rust, `src/bench/`: chain_counts as one store op | hamster P249 | telemetry |
+| `.local/src/fleet-bench` | `chain-plans.sh` | Rust, `src/bench/`: chain_plans and reap_grace read inside `store chain-counts` | hamster P264 | telemetry |
 | `.local/src/fleet-bench` | `chain-check.sh`, `prio-defaults.sh` | Rust, `src/bench/`: the chain verbs native | hamster P250 | telemetry |
 | `.local/src/fleet-bench` | `kept.sh`, `progress.sh` | Rust, `src/bench/`: the sample verbs native | hamster P253 | telemetry |
 | `.local/src/fleet-bench` | `fleet-bench`, `upsert-rows.sh` | Rust, `src/bench/`: the entry and the top-level scripts go once every verb is native | hamster P255 | telemetry |

@@ -727,7 +727,7 @@ counts_one() {
   assert_output $'release_overdue=0\nversion_tag_drift=0'
 }
 
-@test "chain: one count lists the queue once, but for lead_time_json's month of headers (ar-9440)" {
+@test "chain: one count lists the queue once, but for lead-read's month of headers (ar-9440)" {
   chain_fixture
   unset BENCH_ITEMS_CMD BENCH_DONE_ITEMS_CMD BENCH_ALL_ITEMS_CMD TRIAGE_ITEMS_CMD PLAN_QUEUE_CMD
   printf '#!/usr/bin/env bash\n[ "$1" != list ] || echo "$*" >> %q\nexit 0\n' "$SANDBOX/lists" > "$SANDBOX/bin/agent-queue"
