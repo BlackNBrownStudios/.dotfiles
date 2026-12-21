@@ -491,10 +491,10 @@ cmd_canary() {
     release) shift; canary_release "$@" ;;
     start) shift; canary_start "$@" ;;
     score) shift; canary_score "$@" ;;
-    verdict) shift; bench_store canary-verdict --canary "$CANARY" -- "$@" ;;
+    verdict) shift; bench_store canary-verdict --canary "$CANARY" --logs "$DIR/canary" -- "$@" ;;
     matrix) shift; canary_matrix "$@" ;;
     ablate) shift; bench_store canary-ablate --ablation "$BENCH_CANARY_ABLATION" --canary "$(kpi_canary)" -- "$@" ;;
     harvest) shift; canary_harvest "$@" ;;
-    *) say "usage: fleet-bench canary list [--by harness,model[,pts]] [--json] | verify [id...] | release <slug> --why <text> | start <id> | score <id> | verdict <run> | matrix [--harness h] [--days N] [--json] | ablate [--json] | shepherd [--days N] [--json] | dream [--days N] [--json] | harvest [--days N] [--dry-run]"; return 2 ;;
+    *) say "usage: fleet-bench canary list [--by harness,model[,pts]] [--json] | verify [id...] | release <slug> --why <text> | start <id> | score <id> | verdict <run> [--json] | matrix [--harness h] [--days N] [--json] | ablate [--json] | shepherd [--days N] [--json] | dream [--days N] [--json] | harvest [--days N] [--dry-run]"; return 2 ;;
   esac
 }

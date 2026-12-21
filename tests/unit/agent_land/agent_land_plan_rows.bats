@@ -143,17 +143,28 @@ EOF2
   assert_output 'notes --profile personal ptask agent-runtime --owner agent done ar-9 --proof pr:o/r#42 commit:fedcba987654'
 }
 
+@test "a plan row another open item holds only through its takes: stays open, matched without case (ar-10893)" {
+  printf '%s\n' '# plan' 'rows: ar-9' '' '## Phases' '' '- [ ] 1. only' >"$PLAN"
+  jq -n '{rows: [{profile: "personal", project: "agent-runtime", owner: "agent", id: "ar-9", state: "doing"}]}' >"$NOTES_FIXTURE/board.json"
+  item taker human '' '' 'agent-runtime:AR-9'
+  run "$LAND" 42 --item ship --plan "$PLAN" --phase "1. only"
+  assert_success
+  assert_line 'rows: ar-9 left open, taker still works it (if it is dropped: notes --profile personal ptask agent-runtime --owner agent done ar-9 --proof pr:o/r#42)'
+  run grep -c ' done ar-9' "$LOG"
+  assert_output 0
+}
+
 @test "a queue that cannot be read past the merge leaves the rows open with the command, and the plan still ticks (ar-1793)" {
   printf '%s\n' '# plan' 'rows: ar-9' '' '## Phases' '' '- [ ] 1. only' >"$PLAN"
   jq -n '{rows: [{profile: "personal", project: "agent-runtime", owner: "agent", id: "ar-9", state: "doing"}]}' >"$NOTES_FIXTURE/board.json"
   mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
-  printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != list ] || exit 1' 'exec "${0%/*}/agent-queue.real" "$@"' >"$SANDBOX/bin/agent-queue"
+  printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != owner-check ] || exit 1' 'exec "${0%/*}/agent-queue.real" "$@"' >"$SANDBOX/bin/agent-queue"
   chmod +x "$SANDBOX/bin/agent-queue"
   run "$LAND" 42 --item ship --plan "$PLAN" --phase "1. only"
   assert_success
-  assert_line 'board: agent-queue list failed, so "ship it" is not known free of another open item; close by hand: notes ptask dotfiles --owner agent done ship it --proof pr:o/r#42 commit:fedcba987654'
+  assert_line 'board: agent-queue owner-check failed, so "ship it" is not known free of another open item; close by hand: notes ptask dotfiles --owner agent done ship it --proof pr:o/r#42 commit:fedcba987654'
   assert_line 'plan: ticked "1. only"'
-  assert_line 'rows: agent-queue list failed, so no row is known free of another open item; close by hand: ar-9'
+  assert_line 'rows: agent-queue owner-check failed, so ar-9 is not known free of another open item; close by hand: notes --profile personal ptask agent-runtime --owner agent done ar-9 --proof pr:o/r#42'
   assert_line --index -1 'landed #42'
   run grep -c ' done ' <(board_calls)
   assert_output 0
@@ -571,6 +582,40 @@ EOF
   grep -qE -- '^- \[x\] feat\(menu\): a settings page .*gm-9' "$dir/README.md" ||
     fail "the plan's row did not close: $(cat "$dir/README.md")"
   grep -qE -- '^- \[ \] epic\(menu\): live menus' "$dir/README.md" || fail "the epic closed: $(cat "$dir/README.md")"
+}
+
+# ar-10649: a session or hand-queued item with no row landed unity-core-playground #3792, #3795 and #3804, and no
+# closed row named them, so the version roll and `hub releases check` could not.
+@test "end to end: an item with no row gets a done row from its title, recorded on it and closed with the PR; a canary or job item gets none" {
+  real_notes_board; export AGENT_CALLER_FAKE='{"kind":"human"}' # a person's own rows are filed, a runner's go to the outbox
+  rowless() { # rowless <slug> <from> <mode>: a running game item with a title and no row
+    mkdir -p "$AGENT_QUEUE_DIR/running"
+    printf 'slug: %s\nproject: game\nmode: %s\npriority: high\nfrom: %s\nagent: claude\ntitle: fix(menu): the save crash\nqueued: 2026-11-03T10:00:00Z\nstarted: 2026-11-03T10:00:00Z\n---\nfix the save crash\n' \
+      "$1" "$3" "$2" >"$AGENT_QUEUE_DIR/running/20261103-100000-$1.md"
+  }
+  cp "$NOTES_FIXTURE/body" "$BATS_TEST_TMPDIR/body.open"
+  rowless saved session oneshot
+  run "$LAND" 42 --item saved
+  assert_success
+  assert_line 'item-row: added game:gm-2 for #42, an item with no row'
+  assert_output --partial 'board: closed "gm-2" with pr:o/r#42 commit:'
+  grep -qE -- '^- \[x\] fix\(menu\): the save crash #size/s .*#high .*id:gm-2' "$dir/README.md" ||
+    fail "no done row: $(cat "$dir/README.md")"
+  grep -qxF '  item: saved' "$dir/README.md" || fail "the row does not name its item: $(cat "$dir/README.md")"
+  assert_equal "$(agent-queue show saved --json | jq -r '[.row, .owner, .profile, .state] | join(" ")')" 'game:gm-2 agent personal done'
+  # NEGATIVE CONTROLS: work with a record of its own gets no row, as agent-queue's add files it none.
+  for c in 'canaried canary oneshot' 'jobbed session job'; do
+    read -r slug from mode <<<"$c"
+    rowless "$slug" "$from" "$mode"
+    printf 'OPEN\n' >"$NOTES_FIXTURE/state" # each control lands its own open PR, not the one saved merged
+    cp "$BATS_TEST_TMPDIR/body.open" "$NOTES_FIXTURE/body"
+    run "$LAND" 42 --item "$slug"
+    assert_success
+    refute_output --partial 'item-row: added'
+    refute_output --partial 'gets no row'
+    assert_equal "$(agent-queue show "$slug" --json | jq -r '.row // ""')" ''
+  done
+  [ "$(grep -c 'the save crash' "$dir/README.md")" = 1 ] || fail "a second row was filed: $(cat "$dir/README.md")"
 }
 
 @test "submodule: a clean checkout on the old pin moves to the merged pin, fetching it (ucp-671 #2506)" {

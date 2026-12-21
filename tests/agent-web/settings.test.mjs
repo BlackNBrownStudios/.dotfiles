@@ -518,18 +518,18 @@ test("Flow's dispatch panel draws the dispatch, class mix and row kind groups as
   const p = page([item()], {
     groups: [
       { id: "pace", inner: "fleet", title: { role: "title", text: "Pace" }, items: [item()] },
-      { id: "dispatch", inner: "dispatch", title: { role: "title", text: "Dispatch" }, items: [item({ key: "dispatch.LOW_WATER", label: lname("Low water"), value_text: "2" })] },
+      { id: "dispatch", inner: "dispatch", title: { role: "title", text: "Dispatch" }, items: [item({ key: "dispatch.ORPHAN_HOURS", label: lname("Orphan hours"), value_text: "2" })] },
       { id: "kinds", inner: "dispatch", title: { role: "title", text: "Row kinds" }, items: [item({ key: "kinds.fix.enabled", label: lname("fix"), kind: "bool", value_text: "true" })] },
     ],
   });
   const h = showControls(p);
   assert.match(h, /<h3 class="sec">Dispatch <span class="n">1<\/span><\/h3>/);
-  assert.match(h, /<tr class="setrow" data-key="dispatch\.LOW_WATER">/);
+  assert.match(h, /<tr class="setrow" data-key="dispatch\.ORPHAN_HOURS">/);
   assert.match(h, /<tr class="setrow" data-key="kinds\.fix\.enabled">/);
   assert.doesNotMatch(h, /pace\.PACE_SLACK_PCT/, "Pace stays on Settings' Fleet");
   const fleet = show(p);
   assert.match(fleet, /<tr class="setrow" data-key="pace\.PACE_SLACK_PCT">/);
-  assert.doesNotMatch(fleet, /dispatch\.LOW_WATER|kinds\.fix\.enabled|id="sec-settings-dispatch"/, "Settings draws no dispatch group");
+  assert.doesNotMatch(fleet, /dispatch\.ORPHAN_HOURS|kinds\.fix\.enabled|id="sec-settings-dispatch"/, "Settings draws no dispatch group");
 });
 
 test("the KPI bars draw on Settings' Bars and not on Fleet, and the old KPI link opens Bars", () => {
@@ -747,10 +747,10 @@ test("a project's focus on Flow's dispatch panel is a pick on the Projects tab's
   assert.match(h, /data-pp="personal\/calm" data-pf="prio" data-pending="p:personal\/calm:prio" data-lock="p:personal\/calm"><option value="normal" selected>normal<\/option><option value="focus">focus<\/option><option value="focus:2">focus 2h<\/option>/);
   run("settingsOnFlow()");
   const pick = (name, value) => fireFlow("change", { type: "change", target: { dataset: { pp: `personal/${name}`, pf: "prio" }, value } });
-  const sent = async (name, value) => { asked = []; pick(name, value); await tick(); await tick(); return asked.find(([u]) => u === "/api/projects/prio"); };
-  assert.deepEqual(await sent("calm", "focus:8"), ["/api/projects/prio", JSON.stringify({ profile: "personal", name: "calm", prio: "focus", hours: 8 })]);
-  assert.deepEqual(await sent("calm", "focus"), ["/api/projects/prio", JSON.stringify({ profile: "personal", name: "calm", prio: "focus" })]);
-  assert.deepEqual(await sent("demo", "normal"), ["/api/projects/prio", JSON.stringify({ profile: "personal", name: "demo", prio: "normal" })]);
+  const sent = async (name, value) => { asked = []; pick(name, value); await tick(); await tick(); return asked.find(([u]) => u === "/api/action/project-focus"); };
+  assert.deepEqual(await sent("calm", "focus:8"), ["/api/action/project-focus", JSON.stringify({ profile: "personal", target: "calm", prio: "focus", hours: "8" })]);
+  assert.deepEqual(await sent("calm", "focus"), ["/api/action/project-focus", JSON.stringify({ profile: "personal", target: "calm", prio: "focus" })]);
+  assert.deepEqual(await sent("demo", "normal"), ["/api/action/project-focus", JSON.stringify({ profile: "personal", target: "demo", prio: "normal" })]);
 });
 
 test("a refused write shows the server's words under its section, and a section that cannot be read says so", async () => {

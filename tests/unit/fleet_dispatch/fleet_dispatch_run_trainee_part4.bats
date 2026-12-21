@@ -120,7 +120,7 @@ load 'fleet_dispatch_run_trainee'
 # synced store once a cause or a day, so a day's cause outlives a lease move and a journal roll (ar-10582).
 @test "trainee floor: a pass with no trainee run writes its why to the journal and the store's trainee-floor.jsonl, a dry pool and a shut floor, a steady cause once a day; a pass that starts one writes none (ar-8512, ar-10582)" {
   trainee_ready
-  export ACCT_FLEET_CAP=6 DISPATCH_LOW_WATER=0
+  export ACCT_FLEET_CAP=6
   fleet_state 8
   r="$SANDBOX/repos/game"
   mkdir -p "$r/scripts"

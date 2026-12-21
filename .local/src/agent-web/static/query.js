@@ -252,6 +252,7 @@ const QUERY_READY = {
   "/api/log/intake": ["intake"],
   "/api/log/bench": ["log-bench"],
   "/api/outbox/handled": ["outbox-steps"],
+  "/api/intake/dropped": ["intake-dropped"],
   "/api/releases": ["builds", "queue", "releases-checks"],
   "/api/releases/lanes": ["builds", "queue"],
   "/api/releases/app": ["app-page"],

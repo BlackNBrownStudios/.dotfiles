@@ -536,6 +536,7 @@ fn row_tables() -> Vec<PhoneTable> {
         phone_table::<crate::log_bench::BenchSession>(),
         phone_table::<crate::reports::Row>(),
         phone_table::<crate::intake_trace::Line>(),
+        phone_table::<crate::intake_dropped::Line>(),
         phone_table::<crate::machines::Machine>(),
         phone_table::<crate::machines::Pool>(),
         phone_table::<crate::ci::Slot>(),

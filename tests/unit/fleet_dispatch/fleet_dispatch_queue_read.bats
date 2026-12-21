@@ -23,12 +23,11 @@ list_calls() { grep -c . "$NOTES_FIXTURE/list.calls" 2>/dev/null || true; }
   queue_wrap 0
   unset NEXT_QUEUED
   queued_items >/dev/null
-  assert_equal "$(queue_depth)" 1
-  assert_equal "$(item_tag_depth requested)" 1
+  assert_equal "$(queued_items | grep -c .)" 1
   assert_equal "$(list_calls)" 1
   # A start drops the read (start_round_one): the next reader reads the queue again.
   unset NEXT_QUEUED
-  assert_equal "$(queue_depth)" 1
+  assert_equal "$(queued_items | grep -c .)" 1
   pass_queue
   assert_equal "$(list_calls)" 3
   # A read that fails drops the cache, so no later reader takes the old read or an empty one for the queue.
@@ -41,13 +40,10 @@ list_calls() { grep -c . "$NOTES_FIXTURE/list.calls" 2>/dev/null || true; }
   assert_output --partial 'runnable: agent-queue list failed'
 }
 
-@test "head_skip, queue_depth, item_tag_depth, class_gap, preempt_items, headroom and trainee-pool say a failed queue read, never an empty queue" {
+@test "head_skip, preempt_items, headroom and trainee-pool say a failed queue read, never an empty queue" {
   project game beta "$SANDBOX/repos/game"
   agent-queue add --project game --slug now-one --priority urgent "now one" >/dev/null
   # Control: while the read works, the readers see the item.
-  run queue_depth
-  assert_success
-  assert_output 1
   TARGET=2 DISPATCH_PREEMPT=1 run preempt_items
   assert_success
   assert_output --partial now-one
@@ -56,17 +52,6 @@ list_calls() { grep -c . "$NOTES_FIXTURE/list.calls" 2>/dev/null || true; }
   run head_skip state
   assert_failure
   assert_output --partial "head_skip: the queue's runnable items could not be read, so no item is marked held on state"
-  run queue_depth
-  assert_failure
-  assert_output --partial "queue_depth: the queue's runnable items could not be read"
-  run item_tag_depth requested
-  assert_failure
-  assert_output --partial "item_tag_depth: the queue's runnable items could not be read"
-  agent-queue() { [ "$1" = mix ] && { echo '{"on":true,"classes":[{"name":"requested","min_live":2}]}'; return 0; }; command agent-queue "$@"; }
-  run class_gap requested requested
-  assert_failure
-  refute_output 2
-  unset -f agent-queue
   TARGET=2 DISPATCH_PREEMPT=1 run preempt_items
   assert_failure
   assert_output --partial "preempt_items: the queue's runnable items could not be read"
@@ -103,7 +88,7 @@ list_calls() { grep -c . "$NOTES_FIXTURE/list.calls" 2>/dev/null || true; }
 
 @test "trainee floor: a queue read that fails ends the pass FAILED, never a floor with no queued row to take" {
   trainee_ready
-  export ACCT_FLEET_CAP=6 DISPATCH_LOW_WATER=0
+  export ACCT_FLEET_CAP=6
   fleet_state 0
   agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #pts/1" >/dev/null
   queue_wrap 1

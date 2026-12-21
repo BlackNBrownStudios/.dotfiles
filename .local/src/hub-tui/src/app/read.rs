@@ -1080,7 +1080,6 @@ impl App {
     pub(super) fn queue_act(
         &mut self,
         label: String,
-        e: Option<hub_core::audit::Entry>,
         f: impl FnOnce(&dyn Runner) -> Result<String, String> + Send + 'static,
     ) {
         self.qv.running = Some(label.clone());
@@ -1090,9 +1089,6 @@ impl App {
         std::thread::spawn(move || {
             let r = f(runner.as_ref());
             queuedue::forget_memo(runner.as_ref());
-            if let Some(e) = e {
-                audited(e, &r);
-            }
             let r = said(&label, r);
             let _ = tx.send(Msg::QueueActed(r));
         });
@@ -1184,7 +1180,7 @@ impl App {
     }
 
     /// Queue a fix for the first bad area not queued yet (`hometab::next_fix`), through the
-    /// same `agent-queue add` agent-web's Queue a fix posts to.
+    /// same `item-add` row agent-web's Queue a fix posts to.
     pub(super) fn queue_fix(&mut self) {
         let Some((name, fix)) = self
             .night
@@ -1196,18 +1192,15 @@ impl App {
         };
         self.fixes.insert(name.clone(), None);
         let (tx, runner) = (self.tx.clone(), self.runner.clone());
+        let gather = self.seams.gather;
         std::thread::spawn(move || {
-            let add = hub_core::queue::Add {
-                project: fix.project.into(),
-                item_text: fix.item_text,
-                ..Default::default()
-            };
-            let r = hub_core::queue::add(runner.as_ref(), &add).map(|o| o.trim().to_string());
+            let args = action_table::Args::from([
+                ("project".into(), fix.project.into()),
+                ("task".into(), fix.item_text),
+            ]);
+            let r =
+                run_table(runner.as_ref(), gather, "item-add", &args).map(|o| o.trim().to_string());
             queuedue::forget_memo(runner.as_ref());
-            audited(
-                entry("item.added", &add.project).to(serde_json::json!({ "task": add.item_text })),
-                &r,
-            );
             let _ = tx.send(Msg::FixQueued(name, r));
         });
     }
@@ -1372,10 +1365,9 @@ impl App {
         self.tv.said = None;
         let tx = self.tx.clone();
         let runner = self.runner.clone();
+        let gather = self.seams.gather;
         std::thread::spawn(move || {
-            let e = w.audit_entry(&hub_core::audit::local_actor(), "hub");
-            let r = hub_core::tasks::apply(runner.as_ref(), &w);
-            audited(e, &r);
+            let r = run_table(runner.as_ref(), gather, "board-write", &w.action_args());
             let _ = tx.send(Msg::TasksActed(said(&label, r)));
         });
     }
@@ -1383,36 +1375,42 @@ impl App {
     /// Toggle one project's focus in a worker; the answer comes back like a board write.
     pub(super) fn prio_act(&mut self, profile: String, name: String, value: &'static str) {
         let label = format!("{name} prio {value}");
-        self.tv.running = Some(label.clone());
-        self.tv.said = None;
-        let tx = self.tx.clone();
-        let runner = self.runner.clone();
-        std::thread::spawn(move || {
-            let r = hub_core::projects::set_prio(runner.as_ref(), &profile, &name, value, None);
-            audited(
-                entry("project.prio-set", &name).to(serde_json::json!({ "prio": value })),
-                &r,
-            );
-            let _ = tx.send(Msg::TasksActed(said(&label, r)));
-        });
+        let args = action_table::Args::from([
+            ("profile".into(), profile),
+            ("target".into(), name),
+            ("prio".into(), value.into()),
+        ]);
+        self.project_act(label, "project-focus", args);
     }
 
     /// Pause or reopen one project's intake in a worker; the answer comes back like a board write.
     pub(super) fn intake_act(&mut self, profile: String, name: String, value: &'static str) {
         let label = format!("{name} intake {value}");
+        let args = action_table::Args::from([
+            ("profile".into(), profile),
+            ("target".into(), name),
+            ("field".into(), "intake".into()),
+            ("value".into(), value.into()),
+        ]);
+        let def = action_table::find("project-switch").expect("project-switch row");
+        let e = crate::actmenu::Entry::row(&def, args).named(label);
+        self.pv.menu = crate::actmenu::Menu::new("project", vec![e]).armed(def.name);
+        self.scroll = 0;
+    }
+
+    pub(super) fn project_act(
+        &mut self,
+        label: String,
+        name: &'static str,
+        args: action_table::Args,
+    ) {
         self.tv.running = Some(label.clone());
         self.tv.said = None;
         let tx = self.tx.clone();
         let runner = self.runner.clone();
+        let gather = self.seams.gather;
         std::thread::spawn(move || {
-            let r =
-                hub_core::projects::set_switch(runner.as_ref(), &profile, &name, "intake", value);
-            audited(
-                entry("project.switched", &name).to(
-                    serde_json::json!({ "profile": profile, "field": "intake", "value": value }),
-                ),
-                &r,
-            );
+            let r = run_table(runner.as_ref(), gather, name, &args);
             let _ = tx.send(Msg::TasksActed(said(&label, r)));
         });
     }

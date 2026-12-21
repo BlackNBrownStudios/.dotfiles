@@ -327,7 +327,7 @@ review_verdict() {
 # merge_failed <err>: the merge step failed (`agent-land store pr-merge`, or the PR does not read MERGED after it). On a validate
 # pass (--verdict pass) whose author item waits on an unrelated ask (queued/ with an `ask:` hold), dispatch starts nothing on it until the answer, so nobody would re-land it (#5930 / ar-9054 idled 24h, ar-10109):
 # first queue a high-priority land-step item (land-<item>-<head8>, admitted by caller_land and land-step,
-# recognized by land-step.jq and fleet-bench prs) to re-land it, without touching the author's wait. A closed
+# recognized by agent-queue owner-check --land-steps and fleet-bench prs) to re-land it, without touching the author's wait. A closed
 # PR or an author not waiting on an ask (review/ gets own_parked_pr once the validate item closes) queues nothing.
 merge_failed() {
   validate_merge_handoff "$1"
@@ -450,7 +450,6 @@ quarantine_files() {
 # queue that cannot be read leaves every row in, so the check is never skipped for it.
 quarantine_rows() {
   local r
-  read_open || :
   jq -r '[.row // ""] + ((.takes // "") | split(" ")) | .[] | select(test(":"))' <<<"$it" | sort -u |
     while IFS= read -r r; do [ -n "$(row_worker "$r")" ] || echo "${r#*:}"; done | tr '[:upper:]' '[:lower:]' | sort -u
 }
@@ -556,66 +555,24 @@ dups_gate() {
   echo "dups: no added line restates another home"
 }
 
-# watch_gate <item json>: a red item for a Sentinel watch cannot close ok while its watch's probe
-# still trips. The PR merged (and autopull ran for dotfiles), so it resolves the watch with this PR,
-# which records the merge as the fix watermark (a windowed probe counts only events after it, fix-red
-# step 5) and rechecks; a bare #N with no repo rechecks only. Still red means the fix did not clear
-# it, or waits on a deploy: re-running agent-land once it clears closes the item and its board row.
-# The move to done that follows rechecks it once more (agent-queue move, fleet src/queue/moveverbs.rs): no flag skips that. A
-# watch routed to alert or owned: is the ask's or owner's job, so neither check refuses on it; its PR
-# still resolves the watch. So is one quarantined under an owner (watch_quarantine): it still trips, the
-# line says under whom and until when, and the close goes through (ar-5973).
+# watch_gate <item json>: a red item for a Sentinel watch cannot close ok while its watch's probe still trips; the
+# PR merged (and autopull ran for dotfiles), so it resolves the watch with this PR as the fix watermark (fix-red
+# step 5). Still red means the fix did not clear it, or waits on a deploy: re-running agent-land once it clears closes
+# the item and its board row. The move to done that follows rechecks it once more (fleet src/queue/moveverbs.rs). It
+# also resolves the watch of each cause the item took over (ar-9891) and rechecks ADOPT_WATCHES for an item adopt-prs
+# filed (ar-9842), never refusing on those. The rules, routes and quarantines: `agent-queue store watch-gate`
+# (fleet src/queue/redclose.rs watch_gate), whose last line is the refusal when it exits 1. Any other exit (a bad call,
+# an op this build lacks) is no verdict, so it fails naming the op rather than a blank refusal.
 # gate: al-watch-gate
 watch_gate() {
-  local w out verb route
-  w=$(json_watch "$1")
-  watch_gate_taken "$1" "$w"
-  watch_gate_adopt "$1" "$w"
-  [ -n "$w" ] || return 0
-  if route=$(watch_route_owned "$w"); then
-    # Only the refusal is the owner's: the merge is still the fix watermark, so a windowed probe counts from it.
-    [[ "$pr_ref" != */* ]] || out="$(watch_probe resolve "$w" --pr "$pr_ref")" || echo "agent-land: the fix watermark for $w: $out" >&2
-    echo "watch $w routes to $route, so its close is not probed"
-    return 0
-  fi
-  verb=(recheck "$w")
-  [[ "$pr_ref" != */* ]] || verb=(resolve "$w" --pr "$pr_ref")
-  out=$(watch_probe "${verb[@]}") || fail item "$out"
-  echo "$out"
-}
-
-# watch_gate_taken <item json> <its own watch>: a red item that took over another red's cause (fix-red section 6
-# tags the owner with its cause:) resolves that red's watch with this PR too, as watch_gate does its own, so a watch
-# probed daily reads the fix now and not at its next pass. Why: free-routes kept its pre-fix TRIP after ar-9887's PR
-# removed the route, and once TRIAGE_WATCH_AFTER passed triage read the merged fix as one that did not hold (ar-9891).
-# Never refuses: the item's own red decides its close, and a taken watch that still trips is triage's to retry.
-# The owner can be any item (fix-red names another project's work), red or not, so every cause: counts; the red causes
-# (fleet-triage triage --causes) are read only for an item with a cause: that is not just its own watch's one.
-watch_gate_taken() {
-  local tags hashes causes h key w out verb
-  tags=$(jq -r '.tags // ""' <<<"$1")
-  hashes=$(tr ' ' '\n' <<<"$tags" | sed -n 's/^cause://p')
-  [ -n "$hashes" ] || return 0
-  [ -z "$2" ] || [ "$(grep -c . <<<"$hashes")" -gt 1 ] || return 0
-  causes=$(red_causes) || { echo "agent-land: the causes this item took over were not resolved (fleet-triage triage --causes could not be read)" >&2; return 0; }
-  while IFS= read -r h; do
-    key=$(awk -F'\t' -v c="cause:$h" '{ n = split($1, t, " "); for (i = 1; i <= n; i++) if (t[i] == c) { print $2; exit } }' <<<"$causes")
-    w=$(key_watch "$key") && [ "$w" != "$2" ] || continue
-    verb=(recheck "$w")
-    [[ "$pr_ref" != */* ]] || verb=(resolve "$w" --pr "$pr_ref")
-    if out=$(watch_probe "${verb[@]}"); then echo "$out (a red this item took over)"; else echo "agent-land: $out (a red this item took over, left to triage)" >&2; fi
-  done <<<"$hashes"
-}
-
-# watch_gate_adopt <item json> <its own watch>: an item adopt-prs filed for a stranded or blocked PR (tag adopt) rechecks each of ADOPT_WATCHES once its PR
-# merges, so the watch drops that PR now. Why: #5885 merged at 20:45Z on its adopt item, pr-stranded kept the TRIP of
-# its 20:13Z probe, and triage at 20:48Z reopened ar-9842 for a PR already landed. A recheck, not a resolve: this merge
-# is no fix of the watch, so it sets no watermark. Skips the item's own watch, which watch_gate
-# probes. Never refuses: a watch still tripping on another PR, or a lock busy past the recheck's own wait, is triage's.
-watch_gate_adopt() {
-  local out w
-  [[ " $(jq -r '.tags // ""' <<<"$1") " == *" adopt "* ]] || return 0
-  for w in $ADOPT_WATCHES; do [ "$w" = "$2" ] || if out=$(watch_probe recheck "$w"); then echo "$out (this adopted PR's watch)"; else echo "agent-land: $out (this adopted PR's watch, left to triage)" >&2; fi; done
+  local out rc=0
+  out=$(agent-queue store watch-gate --pr "$pr_ref" <<<"$1") || rc=$?
+  case "$rc" in
+    0) [ -z "$out" ] || printf '%s\n' "$out"; return 0 ;;
+    1) [[ "$out" != *$'\n'* ]] || printf '%s\n' "${out%$'\n'*}"
+       fail item "${out##*$'\n'}" ;;
+    *) fail item "agent-queue store watch-gate could not run (exit $rc), so the watch was not checked; re-run once agent-queue is current" ;;
+  esac
 }
 
 # ledger_cause <store key> -> the fix(ledger) row's cause, ledger:<key>:unlisted, each byte notes' cause

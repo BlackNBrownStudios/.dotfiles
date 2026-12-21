@@ -5,9 +5,11 @@
 
 load common
 
-# real_git: the sandbox's bin stubs git; these cases need the real one (sub_fixture does the same).
+# real_git: the sandbox's bin stubs git; these cases need the real one (sub_fixture does the same). The sandbox's
+# agent-queue stays on PATH, so the gate's row_worker reads the sandbox store, never the PATH one (ar-10893).
 real_git() {
-  export PATH="${PATH#"$SANDBOX/bin:"}"
+  mkdir -p "$SANDBOX/queue-bin" && ln -sf "$SANDBOX/bin/agent-queue" "$SANDBOX/queue-bin/agent-queue"
+  export PATH="$SANDBOX/queue-bin:${PATH#"$SANDBOX/bin:"}"
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 }
 
@@ -39,11 +41,11 @@ EOF
 }
 
 # land_gate <item json> [partial] [done_as]: the shipped gate against HEAD of the current checkout, the open
-# queue read as $QUEUE (one item a line; none by default).
+# queue the sandbox store (common's `item`; none by default).
 land_gate() {
   . "$REPO_ROOT/.local/lib/scratch.sh"   # scratch_mktemp, which the entry sources; no SCRATCH, so the system temp dir
   source_untraced "$REPO_ROOT/.local/src/agent-land/agent-land"
-  it=$1 partial=${2:-0} done_as=${3:-} item=ar-x queue_read=1 queue_items=${QUEUE:-}
+  it=$1 partial=${2:-0} done_as=${3:-} item=ar-x
   fail() { printf 'agent-land: %s failed: %s\n' "$1" "$2" >&2; exit 1; }
   quarantine_gate
 }
@@ -119,7 +121,10 @@ OWNED=(
 
 @test "quarantine: a row another open item still works stays open, so its entries do not stop this landing" {
   play_repo "${OWNED[@]}"
-  QUEUE='{"slug":"ar-y","row":"agent-runtime:ar-2","takes":"unity:UCP-4542"}'
+  item ar-y board:agent-runtime:ar-2 '' '' unity:UCP-4542
+  run agent-queue owner-check --self ar-x --row unity:ucp-4542
+  assert_failure 3
+  assert_output --regexp $'^unity:ucp-4542\tar-y\trunning\t'
   run land_gate '{"row":"agent-runtime:ar-1","takes":"unity:ucp-4542"}'
   assert_success
 }

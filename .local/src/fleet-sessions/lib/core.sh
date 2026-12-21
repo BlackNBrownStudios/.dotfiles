@@ -531,8 +531,8 @@ handed_item() {
 }
 
 # pr_owner <queue lines: q_row> <clone|-> <sibling repo|-> <pr> [<session id> <server:tmux session> [<fields: pr, '' for
-# none> [<own slugs, comma list|->]]] -> the slug of the first open item whose pr: (the given fields, e.g. "pr open_pr") lists the PR or that is a land step
-# of it, else nothing. The read: handed.rs pr_owner.
+# none> [<own slugs, comma list|->]]] -> the slug of the first open item whose pr: or open_pr: lists the PR (fields not empty) or that is a land step
+# of it, else nothing. The read: handed.rs pr_owner, by owners.rs owns_pr.
 pr_owner() { sess_store pr-owner --fields "${7-pr}" -- "${2:--}" "${3:--}" "${4:-}" "${8:--}" "${5:-}" "${6:-}" <<<"$1"; }
 
 # superseded_here <queue lines: q_row> <slug> <clone> <ahead paths> <head epoch> -> exit 0 when the item that moved on

@@ -19,11 +19,12 @@ load 'fleet_dispatch_run_gates'
 
 @test "run publishes NOOP when a gate stops it or no row qualifies" {
   game_ready
-  # The low-water top-up promotes rows whatever holds starts; at 0 it stays out of this case.
-  export DISPATCH_LOW_WATER=0
   echo '30.00 30.00 30.00 1/1 1' > "$DISPATCH_LOADAVG"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_equal "$(outcome)" NOOP
+  # A gate stops starts, never the promote: the row is queued, and the case drops it to read an empty board.
+  [ -n "$(qitem queued gm-1)" ] || fail "the gated pass did not promote the row"
+  rm "$(qitem queued gm-1)"
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
   rm -f "$HOME/.local/state/agentctl/fleet-dispatch/last-outcome"
   stub fleet-presence 'echo "away 45 tmux"'

@@ -287,6 +287,7 @@ fn returned_free(items: &[Item], slug: &str, f: &Path) -> Result<(), i32> {
         value: &row,
         me: &me,
         own_plan: "",
+        ..Ask::default()
     };
     let own = owners::owners(items, &ask)
         .map_err(|_| die(format!("could not check the queue for an item on row {id}")))?;

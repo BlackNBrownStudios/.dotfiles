@@ -1,7 +1,7 @@
 //! The hub's one action menu (dashboards.md rule 8): the controls agent-web draws on a record, as
 //! a list the keys walk. A page builds its entries from the registry that names them (the Flow
 //! tab from flow.json's `actions` for a row's state, `queuetab::acts`), each entry runs through
-//! the write path the web's button uses (an action-table row, a board write, a project switch),
+//! action-table rows, including the board writes supplied by each record,
 //! and the menu asks for what the record does not supply, then for the row's confirm, before it
 //! hands the run back. It runs nothing itself.
 //!
@@ -26,16 +26,9 @@ pub enum Run {
     /// An action-table row by name (`hub_core::action_table::run`), with the params its record
     /// supplies; the typed fields are added to them.
     Table { name: &'static str, args: Args },
-    /// A board write (`hub_core::tasks::apply`, the web's `/api/board`). A typed `why` is a
+    /// A board-write row, filled from its typed write. A typed `why` is a
     /// drop's reason and a typed `level` sets the row's priority.
     Board(Write),
-    /// A project switch (`hub_core::projects::set_switch`, the web's `project-switch` row).
-    Switch {
-        profile: String,
-        project: String,
-        field: &'static str,
-        value: &'static str,
-    },
 }
 
 /// One value the record does not supply, typed before the confirm.
@@ -340,7 +333,6 @@ fn label(e: &Entry) -> String {
     let on = match &e.run {
         Run::Table { args, .. } => args.get("target").cloned().unwrap_or_default(),
         Run::Board(w) => format!("{} row", w.project),
-        Run::Switch { project, .. } => project.clone(),
     };
     format!("{} {on}", e.label.to_lowercase())
         .trim_end()
@@ -369,7 +361,6 @@ fn filled(e: &Entry) -> Result<Run, String> {
                 }
                 _ => return Err(format!("{}: takes no {name}", e.label)),
             },
-            Run::Switch { .. } => return Err(format!("{}: takes no {name}", e.label)),
         }
     }
     Ok(run)
