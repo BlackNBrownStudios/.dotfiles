@@ -179,13 +179,14 @@ test("a running link's panel says what gets through its hold and holds it until 
   const on = rail({ links: { promote: { passes: sh("note", "the human's own Start on a row") } } });
   const html = drawStrip(on, null, "promote");
   assert.match(html, /<div class="ract"><button class="btn sm" data-switch="promote" data-until="released" data-pending="rail:promote:until" data-lock="rail">Hold until released<\/button><\/div>/, "the hold sits in the head's controls row, not between fact lines");
-  assert.match(html, /<dt>While held, gets through<\/dt><dd>the human&#39;s own Start on a row<\/dd>/);
+  assert.match(drawStats(on, null, "promote"), /<dt>While held, gets through<\/dt><dd>the human&#39;s own Start on a row<\/dd>/, "what gets through is a figure, on Stats");
+  assert.doesNotMatch(html, /gets through/, "Work's panel keeps only its head");
   assert.match(html, /<span class="cchip state ok">On<\/span>/, "a running link's pill says on");
   // NEGATIVE CONTROL: a held link offers only its release, and a link with no passes says nothing of it.
-  const held = drawStrip(rail(), null, "dispatch");
+  const held = drawBoth(rail(), null, "dispatch");
   assert.doesNotMatch(held, /data-until=/);
   assert.doesNotMatch(held, /gets through/);
-  const moves = drawStrip(on, null, "running");
+  const moves = drawStats(on, null, "running");
   assert.match(moves, /<span class="muted">running -&gt; up next<\/span><span class="muted">dispatch \(held\)<\/span>/);
   assert.match(moves, /<span class="muted">running -&gt; up next<\/span><span class="muted"><\/span>/, "a move no arrow owns names no switch");
   posted = []; prompts = []; yes = true;
@@ -330,8 +331,9 @@ test("Flow is said once: the rail's head is Stats' first line in its tone, and a
 
 test("the Stats button counts Stats' red and amber lines, red when one is red, so a held stage shows on Work", () => {
   try {
-    const strip = (o) => drawStrip(rail(o)).match(/<button role="tab" data-itab="stats"[^]*?<\/button>/)?.[0];
-    assert.match(drawStrip(rail()), /<div class="seg fseg istrip kb-scroll" role="tablist"><button role="tab" data-itab="work" class="on" aria-selected="true"/, "Work is the inner tab a bare #flow opens");
+    const inner = (o) => vm.runInContext(`(() => { qfl.data = ${JSON.stringify({ line: rail(o), grafana: null })}; st.arg = ""; return qInnerStrip(); })()`, ctx);
+    const strip = (o) => inner(o).match(/<button role="tab" data-itab="stats"[^]*?<\/button>/)?.[0];
+    assert.match(inner(), /^<div class="seg fseg istrip kb-scroll" role="tablist"><button role="tab" data-itab="work" class="on" aria-selected="true"/, "Work is the inner tab a bare #flow opens");
     assert.match(strip(), /title="1 needs a look">Stats <span class="pill bad">1<\/span><\/button>$/, "the red head");
     const said = [{ line: sh("note", "22 more could start."), tone: "warn", to: "", run: "" }];
     assert.match(strip({ head: { text: sh("note", "Bottleneck: up next."), tone: "warn", key: "queued" }, links: { dispatch: { said } } }), /Stats <span class="pill warn">2<\/span>/, "amber when none is red");
@@ -343,7 +345,7 @@ test("the Stats button counts Stats' red and amber lines, red when one is red, s
 
 test("Stats reads the lanes and none of Work's panels; Work reads its picked panel and no lanes", async () => {
   load();
-  reply = (url) => (url.startsWith("/api/tasks/inbox") ? noRows() : data);
+  reply = (url) => (url.startsWith("/api/tasks/inbox") ? noRows() : url.startsWith("/api/flow?") || url === "/api/flow" ? { line: rail(), grafana: null } : data);
   try {
     const reads = async (inner) => {
       run(`st.arg = ${JSON.stringify(inner)}; qfl.node = "inbox"; queryStale(() => true)`);

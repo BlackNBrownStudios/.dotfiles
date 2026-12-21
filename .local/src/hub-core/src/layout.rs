@@ -89,7 +89,7 @@ const FLOW_SECTIONS: &[&str] = &[
     "controls",
     "stats",
 ];
-const FLOW_WORK: usize = 7;
+const FLOW_WORK: usize = 7; // mechanism: where Work's sections end in FLOW_SECTIONS, layout and no operator choice
 
 pub const TABS: [Tab; 15] = [
     // The Overview, the front page: is everything OK? Work's, the agents' and ops' headline cards
