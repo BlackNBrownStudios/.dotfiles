@@ -8,13 +8,15 @@
 //!   `--read`, a triage pass's one read: R 1 is its lines on stdin, anything else an unread log.
 //! - `red-items --now T`: bench_red_items' items, one a line; exits 1 when unread.
 //! - `red-rows [--keep] [--read R]`: triage_red_rows' rows, from the items on stdin under `--read`.
-//! - `reds-queue --now T [--read-cache DIR]`: the queue items of the last REDS_DAYS as one array; exits 1 when unread.
+//! - `reds-queue --now T [--read-cache DIR [--share DAY]]`: the queue items of the last REDS_DAYS as one array; exits 1 when unread.
 //! - `hold-reds --now T`: of the queue items' array on stdin, a hold record a line; exits 1 on a
 //!   partial read.
 //! - `reds-live --now T`: the row key of each thing red now, given the hold records on stdin.
 //! - `watch-keys STATE`, `triage-alerts`, `alert-trip KEY`, `runner-verdicts STATE_DIR` and
 //!   `failed-units` (exits 1 when systemctl cannot list them).
-//! - `reds-counts --now T [--read-cache DIR]`: the reds KPI lines. `ci-moved`: the moved-repo map of the PR ledger.
+//! - `reds-counts --now T [--read-cache DIR [--share DAY]]`: the reds KPI lines. DAY is a chain
+//!   count's BENCH_QUEUE_SINCE: the queue read is cut from its one listing (io.rs Cache::read).
+//! - `ci-moved`: the moved-repo map of the PR ledger.
 
 mod gather;
 mod hold;

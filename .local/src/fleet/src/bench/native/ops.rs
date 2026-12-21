@@ -33,7 +33,7 @@ pub fn answer(c: &Call) -> Option<i32> {
 
 pub(super) fn cache(c: &Call) -> Result<Cache, String> {
     match c.flag("--read-cache").filter(|d| !d.is_empty()) {
-        Some(d) => Ok(Cache::at(d)),
+        Some(d) => Ok(Cache::at(d, c.flag("--share").unwrap_or(""))),
         None => Cache::open(),
     }
 }

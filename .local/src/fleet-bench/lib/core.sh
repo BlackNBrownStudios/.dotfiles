@@ -64,7 +64,7 @@ bench_read() {
 # superset no done reader reads (ar-9435). A cut view keeps the listing's order, not agent-queue's order for those states (done
 # items share its class-mix interleave): no chain counter reads an item's place, only sets and counts. A --keys read (a month of headers), --date or an older day lists on its own:
 # one 28-day full listing is 14.6 CPU-s, more than the seven listings it would replace, 17 CPU-s (ar-9440). A Rust reader
-# runs the listing alone (src/bench/items.rs queue_view_argv).
+# runs the listing alone (src/bench/items.rs queue_view_argv), but one handed BENCH_QUEUE_SINCE as --share cuts it the same way (items::shared_cut).
 queue_view() {
   local share=${BENCH_QUEUE_SINCE:-} state=active since="" states out args=("$@")
   [ -n "$share" ] && [ -n "${BENCH_READ_CACHE:-}" ] || { agent-queue list --json --cached "$@"; return; }
@@ -304,7 +304,7 @@ bench_red_items() { bench_store red-items --now "$1"; }
 # triage_red_rows [keep] -> a row for each red item with no state on this machine; keep rewrites TRIAGE_RED_SINCE_FILE; in a triage pass (TRIAGE_RED_READ set) from TRIAGE_RED_ITEMS
 triage_red_rows() { bench_store red-rows ${1:+--keep} ${TRIAGE_RED_READ:+--read "$TRIAGE_RED_READ"} <<<"${TRIAGE_RED_ITEMS:-}"; }
 # reds_items <now> -> the queue items of the last REDS_DAYS as one array; rc 1 when unreadable
-reds_items() { bench_store reds-queue --now "$1" --read-cache "${BENCH_READ_CACHE:-}"; }
+reds_items() { bench_store reds-queue --now "$1" --read-cache "${BENCH_READ_CACHE:-}" --share "${BENCH_QUEUE_SINCE:-}"; }
 # hold_reds <now> <items array> -> a hold record a line for each red now that counts against a cleanup merge; rc 1 on a partial read
 hold_reds() { bench_store hold-reds --now "$1" <<<"$2"; }
 # watch_keys <state> -> the row key of every watch in that Sentinel state, one a line
@@ -316,7 +316,7 @@ alert_trip() { bench_store alert-trip -- "$1"; }
 # runner_verdicts <state dir> -> "<name> TAB <verdict>" for each scheduled runner whose verdict is current
 runner_verdicts() { bench_store runner-verdicts -- "$1"; }
 # reds_counts <now> -> the reds_unfixed and red_fix_min_p50 KPI lines
-reds_counts() { bench_store reds-counts --now "$1" --read-cache "${BENCH_READ_CACHE:-}"; }
+reds_counts() { bench_store reds-counts --now "$1" --read-cache "${BENCH_READ_CACHE:-}" --share "${BENCH_QUEUE_SINCE:-}"; }
 # ci_moved -> {old slug: new slug} for each moved repo of the pr-ci store and the newest outcomes' PRs
 ci_moved() { bench_store ci-moved; }
 

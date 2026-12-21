@@ -25,12 +25,12 @@ setup() {
 @test "picker: an agent-core that fails or is not built picks every test, never none (P214)" {
   . "$REPO_ROOT/.local/lib/test-pick.sh"
   printf '#!/bin/sh\nexit 2\n' >"$BATS_TEST_TMPDIR/core" && chmod +x "$BATS_TEST_TMPDIR/core"
-  local core
-  for core in "$BATS_TEST_TMPDIR/core" "$BATS_TEST_TMPDIR/missing"; do
-    _UNCOMMENT_CORE=$core
-    run _test_pick_files .local/bin/fleet-bench tests/unit/theme_generated.bats <"$REPO_ROOT/tests/unit/theme_generated.bats"
-    assert_success
-  done
+  # 1 is "not picked"; another code is a call that did not run, and tests/pick.sh test_pick_files
+  # then picks every file
+  _UNCOMMENT_CORE=$BATS_TEST_TMPDIR/core
+  run -2 _test_pick_files .local/bin/fleet-bench tests/unit/theme_generated.bats <"$REPO_ROOT/tests/unit/theme_generated.bats"
+  _UNCOMMENT_CORE=$BATS_TEST_TMPDIR/missing
+  run -127 _test_pick_files .local/bin/fleet-bench tests/unit/theme_generated.bats <"$REPO_ROOT/tests/unit/theme_generated.bats"
   run -127 pick_core touched "$_TEST_PICK_REPO" HEAD .local/lib/test-pick.sh
   assert_output --partial 'is not built; build it'
 }
