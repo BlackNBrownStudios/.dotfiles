@@ -35,8 +35,8 @@ const EX_MOVED_ON: i32 = 3; // mechanism: the exit contract move --if's callers 
 /// launches a fresh session and records it, and until then a stale `session:` points shepherd and
 /// fleet-sessions at a window that no longer works it. `sessions:` stays: it is the history of who worked
 /// the item. lane_run goes too, as the next start logs a run of its own, and host:, since the next start may
-/// run it here, and compact_window, its A/B arm (compact_arm), and pos, a place in the queue (ar-8246).
-pub(super) const REQUEUE_DROPS: [&str; 10] = [
+/// run it here, and pos, a place in the queue (ar-8246).
+pub(super) const REQUEUE_DROPS: [&str; 9] = [
     "session",
     "window",
     "started",
@@ -45,7 +45,6 @@ pub(super) const REQUEUE_DROPS: [&str; 10] = [
     "lane_run",
     "host",
     "desk_start",
-    "compact_window",
     "pos",
 ];
 
