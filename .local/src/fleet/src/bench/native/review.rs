@@ -241,15 +241,13 @@ impl Pass<'_> {
         let mut paths = String::new();
         if self.cfg.get(repo).is_some() {
             let oid = pr.at("mergeCommit").at("oid").text();
-            let at = format!("repos/{repo}/commits/{oid}?per_page=100");
-            let r = run(
-                &["gh", "api", "--paginate", &at, "--jq", ".files[].filename"],
-                &Opt::default(),
-            );
-            if !r.ok() {
+            let Some(out) = super::reds::commit_paths(repo, &oid) else {
+                io::say(&format!(
+                    "{repo}#{n}: the paths of merge commit {oid} cannot be read"
+                ));
                 return Err(1);
-            }
-            paths = r.out.trim_end_matches('\n').to_string();
+            };
+            paths = out.trim_end_matches('\n').to_string();
         }
         let said = |e: String| {
             io::say(&e);

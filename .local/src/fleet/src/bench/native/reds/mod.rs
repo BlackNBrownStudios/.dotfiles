@@ -28,7 +28,7 @@ use crate::call::Call;
 use std::path::PathBuf;
 
 pub use gather::{landed_verb, reds_verb, skills_verb};
-pub use hold::{ci_moved, Ledger};
+pub use hold::{ci_moved, commit_paths, Ledger};
 
 /// A routes setting (TRIAGE_ROUTES, TRIAGE_WATCH_STATE, ...) as this run's environment gives it.
 pub(super) fn set(name: &str) -> String {

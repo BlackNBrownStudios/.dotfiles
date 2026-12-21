@@ -9,7 +9,7 @@
 //! - `holder-remote`: chain.sh `holder_remote`: the lease holder's name, exit 1 when this machine holds it or none is known.
 //! - `ingest-path --read-cache DIR`: chain.sh `ingest_path`: a file holding the chain record as the holder holds it.
 //! - `live-now`: the newest progress samples as `store live` shapes them (sample.sh `live_now`).
-//! - `ci-moved`, `moved-map`, `sections-section --now T`: the review verb's reads (review.rs `op`).
+//! - `sections-section --now T`: the scorecard's sections line (review.rs `op`).
 
 use super::io::{self, Cache};
 use super::reads;

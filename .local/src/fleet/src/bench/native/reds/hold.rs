@@ -202,8 +202,9 @@ fn failed(ledger: &Ledger, repo: &str, id: &str) -> Option<String> {
 }
 
 /// What the merge changed: the merge commit, not pulls/N/files, which is a 422 on a diff too big to
-/// generate (#1403, 2.7M lines), nor `pr view --json files`, which stops at 100.
-fn commit_paths(repo: &str, sha: &str) -> Option<String> {
+/// generate (#1403, 2.7M lines), nor `pr view --json files`, which stops at 100. A squash holds the
+/// whole PR. The reds hold and the review pass's section paths both read it.
+pub fn commit_paths(repo: &str, sha: &str) -> Option<String> {
     let url = format!("repos/{repo}/commits/{sha}?per_page=100");
     gh(&["api", "--paginate", &url, "--jq", ".files[].filename"])
 }

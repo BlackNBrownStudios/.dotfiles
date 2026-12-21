@@ -153,14 +153,6 @@ vm_map() {
   vm_q "$2" "$3" | jq -ce --arg l "$1" '[.data.result[] | {key: (.metric[$l] // "-"), value: (.value[1] | tonumber)}] | from_entries'
 }
 
-# commit_paths <owner/repo> <merge sha> -> what the merge changed: the merge commit, not
-# pulls/N/files, which is a 422 on a diff too big to generate (#1403, 2.7M lines), nor `pr view
-# --json files`, which stops at 100. A squash holds the whole PR; a multi-commit rebase merge would
-# list its last commit only, and main has none.
-commit_paths() {
-  gh api --paginate "repos/$1/commits/$2?per_page=100" --jq '.files[].filename'
-}
-
 # runner_off <conf> -> succeeds when the runner is switched off: its conf's ENABLED=no, or a live
 # override of runner.<name>.ENABLED (the settings registry), as `agentctl enabled` reads it.
 runner_off() {
