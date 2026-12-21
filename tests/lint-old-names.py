@@ -16,7 +16,8 @@ zsh, console, shell or no language), each `&&`, `||`, `|`, `;` or `$(` segment o
 skipping flags (and a `--flag`'s value), a `{target}` slot taking one word; the longest route wins. A
 bare old name (`agent-land`, `fleet-sessions`) counts when nothing, a flag or a non-word follows it,
 or it has no other route; never for a common word (BARE_SKIP). A line that also names the kblab form
-(a mapping) is not a use, nor is a span holding `\\|` or `[^` (a pattern a lint greps for).
+(a mapping) is not a use, nor is a span holding `\\|` or `[^` (a pattern a lint greps for), nor a line of
+an inventory (tests/doc_inventory.py), which names files and teaches no command.
 
 The rule: with --base, each changed file's count may not rise over its count at REV (a rename counts
 against its old path), so no PR edits a shared baseline; a rise fails and names each use with its kblab
@@ -37,6 +38,7 @@ import shlex
 import subprocess
 import sys
 
+from doc_inventory import blank_inventory
 from ratchet_git import ratchet_git, read_at, scratch_commit, scratch_put, scratch_run
 
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -179,7 +181,7 @@ def words(seg):
 
 def old_hits(routes, text):
     """(line number, line, offset, words, match) of each use in a markdown text."""
-    for n, line, off, seg in command_pieces(text):
+    for n, line, off, seg in command_pieces(blank_inventory(text)):
         ws = words(seg)
         hit = match(routes, [w[2] for w in ws])
         if hit and not any(new in line for new in hit[1]):
@@ -357,6 +359,7 @@ def controls():
     expect("agent-queue list in prose\n", [], "prose outside code")
     expect("`agent-notify (list\\|held)`\n", [], "a pattern a lint greps for")
     expect("`fleet-sessions [^ ]*`\n", [], "a pattern with a negated class")
+    expect("<!-- inventory -->\n| `agent-land` |\n# Next\n`agent-land`\n", ["agent-land"], "an inventory, up to its next heading")
 
     d = tempfile.mkdtemp(prefix="old-names.")
     me = os.path.abspath(__file__)
