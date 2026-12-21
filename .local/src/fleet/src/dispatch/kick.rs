@@ -1,23 +1,131 @@
-//! status.sh's `stats --kick` summary (kick_lag_read's two jq programs, plan P217): how long a wake
-//! waited for the start it led to, over every host's kick log, and the start rounds' phase seconds.
-//! The read of each host's log (this machine's and each peer's over ssh, KICK_LOGS_SH) stays bash
-//! glue; this is the summary of what it read.
+//! `stats --kick`: how long a wake waited for the session it started, over every fleet host's kick
+//! log, and the start rounds' phase seconds. Under 60 s at p95 over 7 whole days closes epic ar-4935.
 //!
-//! Its `fleet-dispatch store` op (cli.rs routes each call to this table):
-//! kick-lag --days D --rounds F --host H [UNREAD...] < "<host> <kick log line>" lines
-//!                                        the stats --kick object: the lag summary, the rounds of F as round_steps (status.sh)
+//! Each outcome line "started queue item" is joined to the `[wake <epoch> <why>]` it names (settle,
+//! ar-6548), and its lag is the line's own time minus that wake: a start's own seconds are inside it,
+//! so it is an upper bound on kick-to-start. The wake is the newest one the kick read, so an item
+//! that waited out a NOOP wake is timed from the later one: a floor on the item's own wait. A wake
+//! that started nothing is no start. A line that also names its kick's begin (`[kick <epoch>]`,
+//! ar-9151) splits its lag into `before_kick` (the store carry, the path unit, a stand-down, a rewake)
+//! and `in_kick`.
+//!
+//! The kick runs on whichever host holds the lease, so the log is split over every host that held it:
+//! the holder's alone counted 119 of a day's 460 starts the day the lease moved (2026-12-11, ar-9103).
+//! `unread` names a host whose logs did not read whole; with one, or with `covered_days` short of the
+//! days asked, `full_window` is false and the p95 closes nothing. `round_steps` (ar-9010) is this
+//! machine's own rounds; its phases leave out a kick's serve rounds, whose seconds are inside the outer
+//! round's launches.
 
-use super::op::Ops;
-use crate::call::{emit, need, whole, Call};
+use super::{hop, worker};
+use crate::ask::sys::{run, Opt};
+use crate::call::{emit, say};
 use crate::clock;
+use crate::hosts;
 use crate::json::{self, index, pct, Value};
 
-pub(super) const OPS: &Ops = &[(
-    "kick-lag",
-    &["--days", "--rounds", "--host"],
-    usize::MAX,
-    kick_lag_op,
-)];
+/// The kick unit's activity log on the host this runs on: logrotate's rotated generations, then the
+/// live one, as one gzip stream, so a peer's history crosses ssh compressed. The state dir is the
+/// host's own unless named. A blank line leads the live log, so an empty log is a log of no starts and
+/// a host with no kick dir (it never held the lease) is the one that prints nothing.
+const LOGS: &str = r#"d=${1:-${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}}
+shopt -s nullglob; cd "$d/fleet-dispatch-kick" 2>/dev/null || exit 0
+set -- activity.log.*.gz; [ "$#" -eq 0 ] || cat "$@"
+[ ! -e activity.log ] || { echo | gzip -c; gzip -c activity.log; }"#;
+
+/// Runs its words and unpacks what they print; fails when either did.
+const UNPACK: &str = r#"set -o pipefail; "$@" | zcat -f"#;
+
+/// How long a peer may take to send its logs.
+const PEER_SECS: &str = "90"; // measured: a pull's own 60 s bound plus 30 s, the ssh deadline of every worker read
+
+const DAYS: i64 = 7; // mechanism: the window the epic's p95 is judged over
+
+/// One host's kick log text: `peer` over ssh, None this machine's. An Err is one that did not read whole.
+fn host_log(peer: Option<&str>) -> Result<String, ()> {
+    let (bin, state) = (hop::host_run(), crate::proof::Env::from_env().state_dir);
+    let state = state.to_string_lossy();
+    let mut words = vec!["bash", "-c", UNPACK, "kick-logs"];
+    match peer {
+        Some(h) => words.extend([&*bin, h, "bash", "-c", LOGS, "kick-logs"]),
+        None => words.extend(["bash", "-c", LOGS, "kick-logs", &*state]),
+    }
+    let opt = Opt {
+        env: &[("FLEET_SSH_DEADLINE", PEER_SECS)],
+        ..Opt::quiet()
+    };
+    let r = run(&words, &opt);
+    if r.ok() {
+        Ok(r.out)
+    } else {
+        Err(())
+    }
+}
+
+/// `stats --kick [days]`.
+pub(super) fn verb(args: &[String]) -> i32 {
+    let days = match args {
+        [] => Some(DAYS),
+        [d] if d.is_empty() => Some(DAYS),
+        [d] if d.bytes().all(|b| b.is_ascii_digit()) => d.parse().ok().filter(|&d| d > 0),
+        _ => None,
+    };
+    let Some(days) = days else {
+        eprintln!("usage: fleet-dispatch stats --kick [days]");
+        return 2;
+    };
+    let me = hosts::this_host();
+    let cfg = hosts::Cfg::from_env();
+    let peers: Vec<String> = hosts::list(&cfg, &cfg.group)
+        .iter()
+        .map(|h| h.at("name").text())
+        .filter(|n| *n != me)
+        .collect();
+    let read: Vec<(&str, Result<String, ()>)> = std::thread::scope(|s| {
+        let one = |h| s.spawn(move || host_log(h));
+        let jobs: Vec<_> = std::iter::once((&*me, one(None)))
+            .chain(peers.iter().map(|p| (&**p, one(Some(p)))))
+            .collect();
+        let end = |(h, j): (_, std::thread::ScopedJoinHandle<_>)| (h, j.join().unwrap_or(Err(())));
+        jobs.into_iter().map(end).collect()
+    });
+    let (mut log, mut unread) = (String::new(), Vec::new());
+    for (h, text) in &read {
+        match text {
+            Ok(t) => t.lines().for_each(|l| log.push_str(&format!("{h} {l}\n"))),
+            Err(()) => unread.push(h.to_string()),
+        }
+    }
+    if log.is_empty() {
+        let more = if peers.is_empty() {
+            ""
+        } else {
+            " or its peers"
+        };
+        let list = match unread.join(" ") {
+            l if l.is_empty() => l,
+            l => format!(" ({l} unread)"),
+        };
+        say(
+            "fleet-dispatch",
+            &format!("no kick activity log on {me}{more}{list}"),
+        );
+        return 1;
+    }
+    let rounds = std::fs::read_to_string(format!("{}/round-steps.jsonl", worker::state_dir()));
+    let host = super::sys::read(&["hostname", "-s"], None).out;
+    emit(
+        summary(
+            &log,
+            rounds.ok().as_deref(),
+            &host,
+            clock::now(),
+            days,
+            &unread,
+        )
+        .to_json(),
+    );
+    0
+}
 
 /// One kick log line, as `capture("^(?<h>\\S+) \\[(?<ts>[^\\]]+)\\] outcome=(?<o>[A-Z]+) (?<msg>.*) \\[wake (?<w>[0-9]{10}) ")` read it.
 #[derive(Debug, PartialEq)]
@@ -283,25 +391,6 @@ fn summary(
     steps.put("host", Value::Str(host.to_string()));
     out.put("round_steps", steps);
     out
-}
-
-fn kick_lag_op(c: &Call) -> Result<i32, String> {
-    let days: i64 = whole(c, "--days")?;
-    let host = need(c, "--host")?;
-    let rounds_log = std::fs::read(need(c, "--rounds")?)
-        .ok()
-        .map(|b| String::from_utf8_lossy(&b).into_owned());
-    let log = String::from_utf8_lossy(&c.stdin_bytes()?).into_owned();
-    let out = summary(
-        &log,
-        rounds_log.as_deref(),
-        host,
-        clock::now(),
-        days,
-        &c.words,
-    );
-    emit(out.to_json());
-    Ok(0)
 }
 
 #[cfg(test)]

@@ -234,9 +234,9 @@ fn host_fails_op(c: &Call) -> Result<i32, String> {
 // ---- the `hosts` verb ----
 
 /// How long the last pass's hosts snapshot answers `hosts`: DISPATCH_KEPT_MIN minutes. The same 45
-/// as PASS_STALE_MIN in the bash entry, which headroom and stats still read through kept_read until
-/// they are native (a test fails if the two drift).
-const KEPT_MIN: i64 = 45; // mechanism: three passes of the dispatch timer, so one missed pass is no gap
+/// as PASS_STALE_MIN in the bash entry, which headroom still reads through kept_read until it is
+/// native (a test fails if the two drift).
+pub(super) const KEPT_MIN: i64 = 45; // mechanism: three passes of the dispatch timer, so one missed pass is no gap
 
 /// `fleet-dispatch hosts [--json] [--live]`, native for the read of the last probe's snapshot
 /// (HOSTS_SNAP, a pass's or a kick's) while it is under DISPATCH_KEPT_MIN old: a read now probes
@@ -259,7 +259,7 @@ pub fn verb(args: &[String]) -> i32 {
         kept_rows(&snap, min, clock::now())
     };
     match kept {
-        Some((rows, at)) if reads_here() => {
+        Some((rows, at)) if super::hop::reads_here() => {
             print_kept(&rows, at, json);
             0
         }
@@ -292,16 +292,6 @@ fn kept_rows(snap: &str, min: i64, now: i64) -> Option<(Vec<Value>, i64)> {
         .filter(|r| *r.at("holder") != Value::Bool(true))
         .collect();
     Some((rows, at))
-}
-
-/// reads_here: this machine is where the read is answered: a hop's own call, or the fleet lease is
-/// not held by another (`fleet-lease held` says 1 only then).
-fn reads_here() -> bool {
-    if std::env::var("FLEET_DISPATCH_HOP").is_ok_and(|v| !v.is_empty()) {
-        return true;
-    }
-    let lease = super::worker::setting("FLEET_LEASE", || "fleet-lease".into());
-    crate::ask::sys::run(&[&lease, "held"], &crate::ask::sys::Opt::silent()).code != 1
 }
 
 fn print_kept(rows: &[Value], at: i64, json: bool) {
