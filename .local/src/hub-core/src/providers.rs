@@ -5,7 +5,7 @@
 //! `provider-status --json` is the one reader of the roster (`~/.config/provider-status/providers.tsv`)
 //! and of each provider's feed; this module only keeps its answer. The sentinel watch runs it on
 //! the lease holder alone, so the machine that renders a surface runs it here, at most once per
-//! `KEEP_SECS` for every surface on that machine (a file under `~/.cache/hub`). A failed run is
+//! `Kept::KEEP_SECS` for every surface on that machine (a file under `~/.cache/hub`). A failed run is
 //! never kept, and is never shown as all clear: no rows reads as an error, and a feed that could
 //! not be read is an `unreachable` row (dashboards.md rule 6).
 
@@ -16,9 +16,6 @@ use crate::links::Link;
 use crate::session_actions::Runner;
 use crate::table::{Row, Val};
 use crate::vocab::Level;
-
-/// How long one answer serves every reader on this machine.
-pub const KEEP_SECS: i64 = 300; // mechanism: the provider-status watch's own cadence; a feed answers no faster
 
 /// One open incident on a component we use, as provider-status names it.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
@@ -219,7 +216,8 @@ pub fn parse(code: i32, out: &str, now: i64) -> Providers {
 /// Kept for `KEEP_SECS` only when provider-status answered; `kept::read::<Providers>()` reads it.
 impl crate::kept::Kept for Providers {
     const FILE: &'static str = "providers.json";
-    const KEEP_SECS: i64 = KEEP_SECS;
+    /// How long one answer serves every reader on this machine.
+    const KEEP_SECS: i64 = 300; // mechanism: the provider-status watch's own cadence; a feed answers no faster
     fn fresh(runner: &dyn Runner, now: i64) -> Self {
         let argv = ["provider-status".to_string(), "--json".to_string()];
         match runner.output(&argv) {
@@ -326,6 +324,7 @@ mod tests {
         assert!(!path.exists(), "a failure is not kept");
 
         let ok = fake(Ok((1, OUT)));
+        let keep = <Providers as crate::kept::Kept>::KEEP_SECS;
         assert_eq!(
             crate::kept::read_with::<Providers>(&ok, &path, 1000)
                 .rows
@@ -333,13 +332,13 @@ mod tests {
             3
         );
         assert_eq!(
-            crate::kept::read_with::<Providers>(&ok, &path, 1000 + KEEP_SECS - 1).at,
+            crate::kept::read_with::<Providers>(&ok, &path, 1000 + keep - 1).at,
             1000
         );
         assert_eq!(*ok.calls.borrow(), 1, "a kept answer is not asked again");
         assert_eq!(
-            crate::kept::read_with::<Providers>(&ok, &path, 1000 + KEEP_SECS).at,
-            1000 + KEEP_SECS
+            crate::kept::read_with::<Providers>(&ok, &path, 1000 + keep).at,
+            1000 + keep
         );
         assert_eq!(*ok.calls.borrow(), 2, "a stale answer is asked again");
         let _ = std::fs::remove_dir_all(&dir);

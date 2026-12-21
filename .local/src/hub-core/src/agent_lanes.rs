@@ -15,7 +15,7 @@
 //! harness, with no canary columns. Nothing either source lacks is shown as 0: it is `-`.
 //!
 //! Both commands take seconds, so the machine that renders a surface runs them at most once per
-//! `KEEP_SECS` for every surface on it (a file under `~/.cache/hub`); a failed read is never kept.
+//! `Kept::KEEP_SECS` for every surface on it (a file under `~/.cache/hub`); a failed read is never kept.
 
 use serde::{Deserialize, Serialize};
 
@@ -23,9 +23,6 @@ use crate::costs::{self, Eval};
 use crate::display::Shown;
 use crate::session_actions::Runner;
 use crate::table::{Row, Val};
-
-/// How long one read serves every reader on this machine.
-pub const KEEP_SECS: i64 = 300; // mechanism: fleet-bench's windows are days; a lane moves no faster than its canary runs
 
 /// The canary command: one JSON object a line, one line per harness, model, effort and context.
 pub const CANARY_ARGV: [&str; 6] = [
@@ -335,7 +332,8 @@ pub fn gather(runner: &dyn Runner, now: i64) -> Lanes {
 /// Kept for `KEEP_SECS` only when both sources answered; `kept::read::<Lanes>()` reads it.
 impl crate::kept::Kept for Lanes {
     const FILE: &'static str = "agent-lanes.json";
-    const KEEP_SECS: i64 = KEEP_SECS;
+    /// How long one read serves every reader on this machine.
+    const KEEP_SECS: i64 = 300; // mechanism: fleet-bench's windows are days; a lane moves no faster than its canary runs
     fn fresh(runner: &dyn Runner, now: i64) -> Self {
         gather(runner, now)
     }

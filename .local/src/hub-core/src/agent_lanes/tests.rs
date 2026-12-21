@@ -205,12 +205,13 @@ fn a_whole_read_is_kept_for_its_window_and_a_partial_one_never() {
     assert!(!path.exists(), "a partial read is not kept");
 
     let ok = fake(Ok(CANARY), Ok(MODELS));
+    let keep = <Lanes as crate::kept::Kept>::KEEP_SECS;
     assert_eq!(
         crate::kept::read_with::<Lanes>(&ok, &path, 1000).rows.len(),
         6
     );
     assert_eq!(
-        crate::kept::read_with::<Lanes>(&ok, &path, 1000 + KEEP_SECS - 1).at,
+        crate::kept::read_with::<Lanes>(&ok, &path, 1000 + keep - 1).at,
         1000
     );
     assert_eq!(
@@ -219,8 +220,8 @@ fn a_whole_read_is_kept_for_its_window_and_a_partial_one_never() {
         "a kept read runs neither command again"
     );
     assert_eq!(
-        crate::kept::read_with::<Lanes>(&ok, &path, 1000 + KEEP_SECS).at,
-        1000 + KEEP_SECS
+        crate::kept::read_with::<Lanes>(&ok, &path, 1000 + keep).at,
+        1000 + keep
     );
     assert_eq!(*ok.calls.borrow(), 4, "a stale read runs both again");
     let _ = std::fs::remove_dir_all(&dir);
