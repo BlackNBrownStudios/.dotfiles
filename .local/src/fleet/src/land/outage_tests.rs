@@ -114,7 +114,13 @@ fn a_repo_file_line_is_a_verb_its_env_and_words_and_anything_else_refuses() {
             words: strs(&["tool", "x=y"]),
         }])
     );
-    for bad in ["run tool", "check", "check A=b"] {
+    for bad in [
+        "run tool",
+        "check",
+        "check A=b",
+        "pick A=b tool",
+        "copy a b",
+    ] {
         assert!(parse_steps(bad).is_err(), "{bad}");
     }
 }
@@ -143,13 +149,10 @@ fn write(path: &Path, text: &str) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// An origin with main and refs/pull/42/head, a checkout of it on the "worker", and a
-/// tests/docker.sh that logs each call with the merge's two parents.
-#[test]
-fn the_worker_tests_the_merge_of_the_head_into_the_base_in_a_worktree_it_removes() {
-    let root = std::env::temp_dir().join(format!("outage-work-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    let (src, origin, clone) = (root.join("src"), root.join("o/r"), root.join("w1"));
+/// An origin with main and refs/pull/42/head, a checkout of it on the "worker" (w1), and a
+/// tests/docker.sh that logs each call with the merge's two parents. The base and head commits.
+fn worker_repos(root: &Path) -> (String, String) {
+    let (src, origin) = (root.join("src"), root.join("o/r"));
     let (log, red) = (root.join("worker.log"), root.join("red"));
     for d in [&src, &origin] {
         std::fs::create_dir_all(d).unwrap();
@@ -189,8 +192,17 @@ fn the_worker_tests_the_merge_of_the_head_into_the_base_in_a_worktree_it_removes
     sh(&src, &["commit", "-qm", "pr"]);
     let head = sh(&src, &["rev-parse", "HEAD"]);
     sh(&src, &["push", "-q", &url, "HEAD:refs/pull/42/head"]);
-    sh(&root, &["clone", "-q", &url, "w1"]);
-    let clone = clone.to_string_lossy().into_owned();
+    sh(root, &["clone", "-q", &url, "w1"]);
+    (base, head)
+}
+
+#[test]
+fn the_worker_tests_the_merge_of_the_head_into_the_base_in_a_worktree_it_removes() {
+    let root = std::env::temp_dir().join(format!("outage-work-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (base, head) = worker_repos(&root);
+    let (log, red) = (root.join("worker.log"), root.join("red"));
+    let clone = root.join("w1").to_string_lossy().into_owned();
     let cache = root.join("cache");
     let job = |head| Job {
         pr: "42",

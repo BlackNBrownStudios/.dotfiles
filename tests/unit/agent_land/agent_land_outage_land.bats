@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # agent-land --outage (fleet src/land/outage.rs): the human's break-glass merge in a GitHub Actions incident. It is refused
 # without an open incident, from a session the human did not open, past a ruleset the caller cannot bypass, on a
-# head with checks or pushed under OUTAGE_QUIET ago, and on a whole-tier or rust/notes/ui pick; else it runs the
+# head with checks or pushed under AGENT_LAND_OUTAGE_QUIET ago, and on a whole-tier or rust/notes/ui pick; else it runs the
 # pick on a fleet worker over ssh, merges with --admin, writes the Outage-land line and queues tests.yml on main.
 # gh, git, provider-status, ssh and the pick are stubbed (common.bash, outage_on); the worker run on real git is a
 # unit test of the fleet crate (src/land/outage_tests.rs).

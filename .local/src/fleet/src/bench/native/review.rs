@@ -9,10 +9,10 @@ use crate::ask::sys::{run, Opt};
 use crate::bench::{board, outcomes, review};
 use crate::json::{self, Value};
 use crate::moved::NoMove;
+use crate::signals;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI32, Ordering};
 
 const REVIEW_USAGE: &str = "usage: fleet-bench review [--days N]";
 const SECTIONS_USAGE: &str = "usage: fleet-bench sections [--days N] [--json]";
@@ -77,36 +77,10 @@ fn outcome(verdict: &str, words: &str) {
     crate::proof::outcome(&crate::proof::Env::from_env(), &name, verdict, words, &[]);
 }
 
-/// The signal that ended the review, 0 while none did: the loop stops at the next PR and the
-/// keep_newest guard runs as it returns (bash's exit trap).
-static SIGNALLED: AtomicI32 = AtomicI32::new(0);
-
-extern "C" fn on_signal(n: i32) {
-    SIGNALLED.store(n, Ordering::SeqCst);
-}
-
-extern "C" {
-    fn signal(signum: i32, handler: extern "C" fn(i32)) -> usize;
-}
-
-/// SIGHUP, SIGINT and SIGTERM, the same numbers on Linux and macOS.
-const SIGNALS: [i32; 3] = [1, 2, 15]; // mechanism: the signal numbers
-
-fn catch_signals() {
-    for s in SIGNALS {
-        // SAFETY: the handler only stores to an atomic, which is async-signal-safe.
-        unsafe {
-            signal(s, on_signal);
-        }
-    }
-}
-
-/// The shell's exit for a run a signal ended, None while none did.
+/// The shell's exit for a run a signal ended, None while none did: the loop stops at the next PR and
+/// the keep_newest guard runs as it returns (bash's exit trap).
 fn signalled() -> Option<i32> {
-    match SIGNALLED.load(Ordering::SeqCst) {
-        0 => None,
-        n => Some(128 + n),
-    }
+    signals::caught().map(|n| 128 + n)
 }
 
 /// keep_newest, however the review ends: a recount leaves two lines for a PR until it runs.
@@ -372,7 +346,7 @@ pub fn review(args: &[String]) -> i32 {
     let (tally, hold) = if new.is_empty() {
         (Tally::default(), t)
     } else {
-        catch_signals();
+        signals::catch(&[signals::SIGHUP, signals::SIGINT, signals::SIGTERM]);
         let _keep = KeepNewest {
             ci: &ci,
             moved: &moved,

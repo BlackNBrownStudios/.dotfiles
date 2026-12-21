@@ -29,15 +29,16 @@ use std::os::fd::AsFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
 
-use agent_core::forge::remote::origin_repo;
+use agent_core::forge::remote;
 
+use super::checks::TIMED_OUT;
 use super::cli::NO_ANSWER;
-use super::plumb::lastline;
-use super::pr::{body_of, gh, Pr, PR_FLAGS};
+use super::plumb::{lastline, push_why};
+use super::pr::{body_of, gh, gh_text, pr_args, Pr, PR_FLAGS};
 use crate::call::{emit, need, strs, Call};
 use crate::json::{self, Value};
+use crate::signals::{self, SIGHUP, SIGINT, SIGTERM};
 
 /// The provider-status components whose open incident is a GitHub Actions outage.
 const COMPONENTS: [&str; 2] = ["Actions", "Webhooks"]; // mechanism: the status page's own component names
@@ -49,12 +50,12 @@ const RUN_TIMEOUT_S: u64 = 1800; // mechanism: a picked run takes minutes; a who
 const RECHECK_S: i64 = 3600; // mechanism: GitHub's Actions incidents run hours
 /// The lines of a red run shown.
 const TAIL: usize = 30; // mechanism: enough to name the red test
-/// The exit `timeout` gives at its limit.
-const TIMED_OUT: i32 = 124; // mechanism: coreutils timeout's exit
 /// The worker's exit for a run that could not start.
 const NOT_STARTED: i32 = 3; // mechanism: told apart from a red (1) in the output the caller shows
 /// The body line a merge past the gate leaves; fleet-bench and day-log count them.
 const MARK: &str = "Outage-land: ";
+/// The test pick's tiers, in the order asked: only unit and integ fit an outage run.
+const TIERS: [&str; 5] = ["unit", "integ", "rust", "notes", "ui"]; // mechanism: the test pick's own names
 /// The repo's own commands that stand in for its CI, read at the base commit, so a PR does not choose
 /// what judges it. A line is `<verb> [NAME=value]... <word>...`, split on spaces; its verbs:
 /// `pick` (prints a tier's test files for a merge base), `copy` (a directory the checkout has and git
@@ -126,8 +127,7 @@ fn incidents(status: &str) -> Option<String> {
 }
 
 fn read_incidents() -> Option<String> {
-    let bin = std::env::var("PROVIDER_STATUS_BIN")
-        .ok()
+    let bin = Some(crate::var("PROVIDER_STATUS_BIN"))
         .filter(|b| !b.is_empty())
         .unwrap_or_else(|| "provider-status".to_string());
     let out = crate::output(
@@ -156,19 +156,9 @@ fn run_text(cmd: &mut Command) -> Result<String, String> {
                 String::from_utf8_lossy(&o.stdout),
                 String::from_utf8_lossy(&o.stderr)
             );
-            Err(lastline(text.trim_end_matches('\n')).to_string())
+            Err(push_why(text.trim_end_matches('\n')))
         }
         Err(e) => Err(e.to_string()),
-    }
-}
-
-/// gh's stdout without the trailing newlines, else the last line it printed.
-fn gh_text(args: &[&str], pr: &Pr) -> Result<String, String> {
-    match gh(&strs(args), None, pr) {
-        Ok(out) => Ok(String::from_utf8_lossy(&out)
-            .trim_end_matches('\n')
-            .to_string()),
-        Err(f) => Err(lastline(f.text().trim_end_matches('\n')).to_string()),
     }
 }
 
@@ -177,8 +167,11 @@ fn gh_text(args: &[&str], pr: &Pr) -> Result<String, String> {
 /// worker run. Adding the bypass actor is the human's `github-lock` action (capabilities.md).
 fn bypass(pr: &Pr, base: &str) -> Result<(), String> {
     let repo = pr.owner_repo();
-    let rules = gh_text(&["api", &format!("repos/{repo}/rules/branches/{base}")], pr)
-        .map_err(|e| format!("reading {repo}/{base}'s rules: {e}"))?;
+    let rules = gh_text(
+        &strs(&["api", &format!("repos/{repo}/rules/branches/{base}")]),
+        pr,
+    )
+    .map_err(|e| format!("reading {repo}/{base}'s rules: {e}"))?;
     let Some(Value::Arr(list)) = json::parse(&rules) else {
         return Err(format!(
             "reading {repo}/{base}'s rules: not a rule list: {}",
@@ -194,8 +187,11 @@ fn bypass(pr: &Pr, base: &str) -> Result<(), String> {
     ids.dedup();
     for id in ids {
         let path = format!("repos/{repo}/rulesets/{id}");
-        let can = gh_text(&["api", &path, "--jq", ".current_user_can_bypass"], pr)
-            .map_err(|e| format!("reading ruleset {id} of {repo}: {e}"))?;
+        let can = gh_text(
+            &strs(&["api", &path, "--jq", ".current_user_can_bypass"]),
+            pr,
+        )
+        .map_err(|e| format!("reading ruleset {id} of {repo}: {e}"))?;
         if !matches!(can.as_str(), "always" | "pull_requests_only") {
             let can = if can.is_empty() { "none" } else { &can };
             return Err(format!(
@@ -225,10 +221,7 @@ fn reached(reflog: &str, head: &str) -> Option<u64> {
 fn quiet(pr: &Pr, remote: &str, head_ref: &str, open_runs: &str) -> Result<(), String> {
     let n = &pr.n;
     let short = git(&["rev-parse", "--short", "HEAD"])?;
-    let mut a = vec!["pr", "view", n];
-    let r = pr.r();
-    a.extend(r.iter().map(String::as_str));
-    a.extend(["--json", "statusCheckRollup"]);
+    let a = pr_args(pr, "view", &["--json", "statusCheckRollup"]);
     let rollup = gh_text(&a, pr).map_err(|e| format!("reading #{n}'s checks: {e}"))?;
     let listed = json::parse(&rollup)
         .map(|v| v.at("statusCheckRollup").items().len())
@@ -246,14 +239,15 @@ fn quiet(pr: &Pr, remote: &str, head_ref: &str, open_runs: &str) -> Result<(), S
     let window = env_secs("AGENT_LAND_OUTAGE_QUIET", QUIET_S);
     let head = git(&["rev-parse", "HEAD"])?;
     let tracking = format!("refs/remotes/{remote}/{head_ref}");
-    let log = git(&["reflog", "--date=unix", "--format=%H %gd", &tracking]).unwrap_or_default();
+    let log = remote::git("", &["reflog", "--date=unix", "--format=%H %gd", &tracking])
+        .unwrap_or_default();
     let Some(at) = reached(&log, &head) else {
         return Err(format!(
             "this checkout has no record of when {short} reached {remote}/{head_ref} (git reflog), so its quiet time cannot be counted: git fetch {remote}, then agent-land {n} --outage again in {}m",
             window / 60
         ));
     };
-    let since = (crate::clock::now_f64() as u64).saturating_sub(at);
+    let since = agent_core::now_secs().saturating_sub(at);
     if since < window {
         return Err(format!(
             "{short} reached {remote}/{head_ref} {}m ago, and --outage needs {}m with no checks: agent-land {n} waits out the outage and lands on recovery, or try --outage again later",
@@ -285,7 +279,12 @@ fn parse_steps(text: &str) -> Result<Vec<Line>, String> {
                 rest.next();
             }
             let words: Vec<String> = rest.map(String::from).collect();
-            if words.is_empty() || !["pick", "copy", "setup", "check", "files"].contains(&&*verb) {
+            let known = match &*verb {
+                "pick" | "copy" => env.is_empty() && words.len() == 1,
+                "setup" | "check" | "files" => !words.is_empty(),
+                _ => false,
+            };
+            if !known {
                 return Err(format!("{REPO_FILE}: not a step: {l}"));
             }
             Ok(Line { verb, env, words })
@@ -295,9 +294,9 @@ fn parse_steps(text: &str) -> Result<Vec<Line>, String> {
 
 /// `dir`'s `REPO_FILE` as `rev` holds it, none when `rev` has no such file.
 fn repo_steps(dir: &str, rev: &str) -> Result<Vec<Line>, String> {
-    match run_text(Command::new("git").args(["-C", dir, "show", &format!("{rev}:{REPO_FILE}")])) {
-        Ok(text) => parse_steps(&text),
-        Err(_) => Ok(Vec::new()),
+    match remote::git(dir, &["show", &format!("{rev}:{REPO_FILE}")]) {
+        Some(text) => parse_steps(&text),
+        None => Ok(Vec::new()),
     }
 }
 
@@ -355,7 +354,7 @@ fn pick(pr: &Pr, remote: &str, base: &str) -> Result<String, String> {
     let mb = git(&["merge-base", "HEAD", &upstream])
         .map_err(|e| format!("git merge-base HEAD {upstream}: {e}"))?;
     let mut files = Vec::new();
-    for tier in ["unit", "integ", "rust", "notes", "ui"] {
+    for tier in TIERS {
         let o = crate::output(Command::new(&pick).args([tier, &mb]).stdin(Stdio::null()))
             .map_err(|e| format!("the test pick, {tier} tier: {e}"))?;
         files.extend(judge_pick(
@@ -424,33 +423,19 @@ fn counted(out: &str) -> Option<&str> {
     })
 }
 
-/// The lint and the picked files on the first worker whose docker answers and that has a checkout of
-/// the repo (outage-probe), in the test image there, never on this machine (AGENTS.md, "Tests: CI is
-/// the gate"). The worker tests the PR head as GitHub serves it, merged into the base the gate fetched.
-/// The test count (empty when none was printed) and the worker.
-fn run_on_worker(c: &Call, pr: &Pr) -> Result<(String, String), String> {
-    let n = &pr.n;
-    let slug = pr.owner_repo();
-    let (head, bsha) = (need(c, "--head")?, need(c, "--base-sha")?);
-    let files = c.flag("--files").unwrap_or("");
+/// The first worker whose docker answers and that has a checkout of `slug` (outage-probe), and its
+/// checkouts.
+fn first_worker(ssh: &str, slug: &str) -> Result<(String, Vec<String>), String> {
     let found = workers(
         &crate::hosts::roster(),
         &crate::var("AGENT_LAND_OUTAGE_WORKERS"),
         &crate::hosts::this_host(),
     );
-    let ssh = crate::hosts::host_run();
     let probe = |(w, repos): &(String, Vec<String>)| {
         crate::status(
-            Command::new(&ssh)
-                .args([
-                    w,
-                    "agent-land",
-                    "store",
-                    "outage-probe",
-                    "--slug",
-                    slug,
-                    "--",
-                ])
+            Command::new(ssh)
+                .args([w, "agent-land", "store", "outage-probe"])
+                .args(["--slug", slug, "--"])
                 .args(repos)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
@@ -458,15 +443,42 @@ fn run_on_worker(c: &Call, pr: &Pr) -> Result<(String, String), String> {
         )
         .is_ok_and(|s| s.success())
     };
-    let Some((w, repos)) = found.iter().find(|w| probe(w)) else {
-        let names: Vec<&str> = found.iter().map(|(w, _)| w.as_str()).collect();
-        let names = if names.is_empty() {
-            "the roster lists none".to_string()
-        } else {
-            names.join(" ")
-        };
-        return Err(format!("no fleet worker answered with docker and a checkout of {slug} ({names}), and the outage run never runs on this machine (a worker on an older agent-land build answers no too)"));
+    if let Some(w) = found.iter().find(|w| probe(w)) {
+        return Ok(w.clone());
+    }
+    let names: Vec<&str> = found.iter().map(|(w, _)| w.as_str()).collect();
+    let names = if names.is_empty() {
+        "the roster lists none".to_string()
+    } else {
+        names.join(" ")
     };
+    Err(format!("no fleet worker answered with docker and a checkout of {slug} ({names}), and the outage run never runs on this machine (a worker on an older agent-land build answers no too)"))
+}
+
+/// Why a failed run on `w` merges nothing; the last lines it printed go to stderr.
+fn failed_run(n: &str, w: &str, rc: i32, limit: u64, text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    for l in &lines[lines.len().saturating_sub(TAIL)..] {
+        eprintln!("outage: {l}");
+    }
+    let past = if rc == TIMED_OUT {
+        format!(", past {limit}s")
+    } else {
+        String::new()
+    };
+    format!("the run on {w} exited {rc}{past}, so nothing merged: fix the red, or agent-land {n} waits for Actions")
+}
+
+/// The lint and the picked files on a fleet worker, in the test image there, never on this machine
+/// (AGENTS.md, "Tests: CI is the gate"). The worker tests the PR head as GitHub serves it, merged into
+/// the base the gate fetched. The test count (empty when none was printed) and the worker.
+fn run_on_worker(c: &Call, pr: &Pr) -> Result<(String, String), String> {
+    let n = &pr.n;
+    let slug = pr.owner_repo();
+    let (head, bsha) = (need(c, "--head")?, need(c, "--base-sha")?);
+    let files = c.flag("--files").unwrap_or("");
+    let ssh = crate::hosts::host_run();
+    let (w, repos) = first_worker(&ssh, slug)?;
     let limit = env_secs("AGENT_LAND_OUTAGE_RUN_TIMEOUT", RUN_TIMEOUT_S);
     eprintln!(
         "outage: on {w}: the merge into {}, the {REPO_FILE} checks and the picked files: {}",
@@ -476,10 +488,10 @@ fn run_on_worker(c: &Call, pr: &Pr) -> Result<(String, String), String> {
     let secs = limit.to_string();
     let out = crate::output(
         Command::new(&ssh)
-            .args([w, "timeout", &secs, "agent-land", "store", "outage-worker"])
+            .args([&w, "timeout", &secs, "agent-land", "store", "outage-worker"])
             .args(["--slug", slug, "--pr", n, "--head", head])
             .args(["--base-sha", bsha, "--files", files, "--"])
-            .args(repos)
+            .args(&repos)
             .stdin(Stdio::null()),
     )
     .map_err(|e| format!("{ssh}: {e}"))?;
@@ -489,19 +501,10 @@ fn run_on_worker(c: &Call, pr: &Pr) -> Result<(String, String), String> {
         String::from_utf8_lossy(&out.stderr)
     );
     if !out.status.success() {
-        let lines: Vec<&str> = text.lines().collect();
-        for l in &lines[lines.len().saturating_sub(TAIL)..] {
-            eprintln!("outage: {l}");
-        }
         let rc = out.status.code().unwrap_or(NO_ANSWER);
-        let past = if rc == TIMED_OUT {
-            format!(", past {limit}s")
-        } else {
-            String::new()
-        };
-        return Err(format!("the run on {w} exited {rc}{past}, so nothing merged: fix the red, or agent-land {n} waits for Actions"));
+        return Err(failed_run(n, &w, rc, limit, &text));
     }
-    Ok((counted(&text).unwrap_or("").to_string(), w.clone()))
+    Ok((counted(&text).unwrap_or("").to_string(), w))
 }
 
 /// The forge's name as the entry says it.
@@ -532,9 +535,7 @@ fn note(c: &Call, pr: &Pr) -> Result<String, String> {
         flag("--worker")
     );
     let body = body_of(pr).map_err(|e| format!("{} pr view: {e}", api(pr)))?;
-    let mut a = strs(&["pr", "edit", &pr.n]);
-    a.extend(pr.r());
-    a.extend(strs(&["--body-file", "-"]));
+    let a = pr_args(pr, "edit", &["--body-file", "-"]);
     gh(&a, Some(with_line(&body, &line).as_bytes()), pr).map_err(|f| {
         format!(
             "the Outage-land line goes in the body before the merge, and the edit failed: {}",
@@ -595,8 +596,9 @@ fn plan(pr: &str) -> String {
         &given
     };
     format!(
-        "outage: instead of checks: provider-status --json GitHub (an open incident on {}), gh api repos/<owner>/<repo>/rulesets/<id> --jq .current_user_can_bypass (always or pull_requests_only), no check or run on a head on the remote {quiet}s or more (git reflog), the {REPO_FILE} pick for unit|integ|rust|notes|ui (no whole tier, nothing past integ); then on the first of {workers} whose docker answers and that has a checkout (outage-probe): fleet-host-run <worker> timeout {limit} agent-land store outage-worker --slug <owner>/<repo> --pr {pr} --head <head> --base-sha <base sha> --files \"<picked files>\" -- <its checkouts>  (the merge commit, the {REPO_FILE} checks and picked files), then git fetch: a moved base refuses; before the merge the body gets \"{MARK}GitHub: <incident>, <worker>, <n> tests\", and after it agent-queue add --slug outage-ci-{pr}-<repo> --tags at:<+{RECHECK_S}s> runs tests.yml on <base> once Actions is back",
-        COMPONENTS.join(" or ")
+        "outage: instead of checks: provider-status --json GitHub (an open incident on {}), gh api repos/<owner>/<repo>/rulesets/<id> --jq .current_user_can_bypass (always or pull_requests_only), no check or run on a head on the remote {quiet}s or more (git reflog), the {REPO_FILE} pick for {tiers} (no whole tier, nothing past integ); then on the first of {workers} whose docker answers and that has a checkout (outage-probe): fleet-host-run <worker> timeout {limit} agent-land store outage-worker --slug <owner>/<repo> --pr {pr} --head <head> --base-sha <base sha> --files \"<picked files>\" -- <its checkouts>  (the merge commit, the {REPO_FILE} checks and picked files), then git fetch: a moved base refuses; before the merge the body gets \"{MARK}GitHub: <incident>, <worker>, <n> tests\", and after it agent-queue add --slug outage-ci-{pr}-<repo> --tags at:<+{RECHECK_S}s> runs tests.yml on <base> once Actions is back",
+        COMPONENTS.join(" or "),
+        tiers = TIERS.join("|"),
     )
 }
 
@@ -604,29 +606,8 @@ fn plan(pr: &str) -> String {
 fn checkout<'a>(slug: &str, dirs: &'a [String]) -> Result<&'a str, String> {
     dirs.iter()
         .map(String::as_str)
-        .find(|d| origin_repo(d) == slug)
+        .find(|d| remote::origin_repo(d) == slug)
         .ok_or_else(|| format!("no checkout of {slug} among: {}", dirs.join(" ")))
-}
-
-/// Set by a TERM, HUP or INT on the worker: the run stops at its next step and still cleans up.
-static STOPPED: AtomicBool = AtomicBool::new(false);
-
-extern "C" fn stop(_: i32) {
-    STOPPED.store(true, Ordering::SeqCst);
-}
-
-extern "C" {
-    fn signal(signum: i32, handler: extern "C" fn(i32)) -> usize;
-}
-
-/// A handler, not SIG_IGN, which a child would inherit: `timeout` signals the whole group, so the
-/// running step dies and this process lives to remove its worktree.
-fn catch_stops() {
-    for s in [1, 2, 15] {
-        // mechanism: SIGHUP, SIGINT, SIGTERM
-        // SAFETY: the handler only stores to an atomic.
-        unsafe { signal(s, stop) };
-    }
 }
 
 /// One step of the worker run, its stderr with its stdout so the caller reads them in order.
@@ -634,7 +615,7 @@ fn step(cmd: &mut Command) -> bool {
     if let Ok(out) = std::io::stdout().as_fd().try_clone_to_owned() {
         cmd.stderr(Stdio::from(out));
     }
-    !STOPPED.load(Ordering::SeqCst)
+    signals::caught().is_none()
         && crate::status(cmd.stdin(Stdio::null())).is_ok_and(|s| s.success())
 }
 
@@ -695,7 +676,6 @@ struct Job<'a> {
 /// One `REPO_FILE` line in the worktree `dir` of `clone`; a `pick` line is the gate's.
 fn run_line(line: &Line, clone: &Path, dir: &Path, files: &str) -> Result<(), (i32, String)> {
     let first = &line.words[0];
-    let not = || (NOT_STARTED, format!("{first} failed"));
     let at = |program: &Path| {
         let mut c = Command::new(program);
         c.current_dir(dir).envs(line.env.iter().cloned());
@@ -706,59 +686,34 @@ fn run_line(line: &Line, clone: &Path, dir: &Path, files: &str) -> Result<(), (i
         c.args(&line.words[1..]);
         c
     };
-    match &*line.verb {
+    let ok = match &*line.verb {
         "copy" => {
             let from = clone.join(first);
-            if from.is_dir() {
-                let mut c = at(Path::new("cp"));
-                c.arg("-a").arg(from.join(".")).arg(dir.join(first));
-                step(&mut c).then_some(()).ok_or_else(not)?;
-            }
+            let mut c = at(Path::new("cp"));
+            c.arg("-a").arg(from.join(".")).arg(dir.join(first));
+            !from.is_dir() || step(&mut c)
         }
-        "setup" => {
-            step(command().stdout(Stdio::null()))
-                .then_some(())
-                .ok_or_else(not)?;
-        }
-        "check" => {
-            step(&mut command())
-                .then_some(())
-                .ok_or_else(|| (NO_ANSWER, String::new()))?;
-        }
-        "files" if !files.is_empty() => {
-            step(command().arg(format!("FILES={files}")))
-                .then_some(())
-                .ok_or_else(|| (NO_ANSWER, String::new()))?;
-        }
-        _ => {}
+        "setup" => step(command().stdout(Stdio::null())),
+        "check" => step(&mut command()),
+        "files" if !files.is_empty() => step(command().arg(format!("FILES={files}"))),
+        _ => true,
+    };
+    if ok {
+        return Ok(());
     }
-    Ok(())
+    Err(match &*line.verb {
+        "copy" | "setup" => (NOT_STARTED, format!("{first} failed")),
+        _ => (NO_ANSWER, String::new()),
+    })
 }
 
-/// The run in `clone`, its worktree under `cache`: the line with the test count, else the exit and
-/// why (empty for a red, which the failed step already printed).
-fn work(job: &Job, clone: &str, cache: &Path) -> Result<String, (i32, String)> {
+/// The head and base into `s`'s private refs: two runs' fetches do not race on a ref of their own,
+/// which repo_fetch's lock (origin-repo.sh) guards for the shared remote-tracking ones.
+fn fetch(s: &Scratch, job: &Job) -> Result<(), String> {
     let Job {
-        pr,
-        head,
-        base_sha,
-        files,
+        pr, head, base_sha, ..
     } = *job;
-    let not = |why: String| (NOT_STARTED, why);
-    let refs = [
-        format!("refs/agent-land/outage-{pr}"),
-        format!("refs/agent-land/outage-{pr}-base"),
-    ];
-    let dir = cache.join(format!("agent-land/outage-{pr}-{}", cut(head)));
-    let s = Scratch {
-        clone: clone.to_string(),
-        dir,
-        refs,
-    };
-    s.remove_worktree(); // one a killed run left
     let [tip, base] = &s.refs;
-    // Refs private to this run, so no two fetches race on one: repo_fetch's lock (origin-repo.sh)
-    // guards the shared remote-tracking refs.
     run_text(s.git().args([
         "fetch",
         "-q",
@@ -767,51 +722,68 @@ fn work(job: &Job, clone: &str, cache: &Path) -> Result<String, (i32, String)> {
         &format!("+{base_sha}:{base}"),
     ]))
     .map_err(|e| {
-        not(format!(
-            "git fetch of #{pr}'s head and base into {clone} failed: {e}"
-        ))
+        format!(
+            "git fetch of #{pr}'s head and base into {} failed: {e}",
+            s.clone
+        )
     })?;
-    if run_text(s.git().args(["rev-parse", tip])).ok().as_deref() != Some(head) {
-        return Err(not(format!("#{pr}'s head on origin is not {head}")));
+    if remote::git(&s.clone, &["rev-parse", tip]).as_deref() != Some(head) {
+        return Err(format!("#{pr}'s head on origin is not {head}"));
     }
+    Ok(())
+}
+
+/// The worktree on the base with the head merged into it, as CI tests it.
+fn merged(s: &Scratch, job: &Job) -> Result<(), String> {
     run_text(
         s.git()
             .args(["worktree", "add", "-q", "--detach"])
             .arg(&s.dir)
-            .arg(base_sha),
-    )
-    .map_err(not)?;
+            .arg(job.base_sha),
+    )?;
     let mut merge = Command::new("git");
     merge.current_dir(&s.dir);
-    if !step(merge.args([
-        "-c",
-        "user.name=agent-land",
-        "-c",
-        "user.email=agent-land@localhost",
-        "merge",
-        "-q",
-        "--no-ff",
-        "--no-edit",
-        head,
-    ])) {
-        return Err(not(format!(
-            "#{pr} does not merge cleanly into its base {}",
-            cut(base_sha)
-        )));
+    merge.args(["-c", "user.name=agent-land"]);
+    merge.args(["-c", "user.email=agent-land@localhost"]);
+    merge.args(["merge", "-q", "--no-ff", "--no-edit", job.head]);
+    if !step(&mut merge) {
+        return Err(format!(
+            "#{} does not merge cleanly into its base {}",
+            job.pr,
+            cut(job.base_sha)
+        ));
     }
-    let steps = repo_steps(clone, base_sha).map_err(not)?;
+    Ok(())
+}
+
+/// The run in `clone`, its worktree under `cache`: the line with the test count, else the exit and
+/// why (empty for a red, which the failed step already printed).
+fn work(job: &Job, clone: &str, cache: &Path) -> Result<String, (i32, String)> {
+    let not = |why: String| (NOT_STARTED, why);
+    let s = Scratch {
+        clone: clone.to_string(),
+        dir: cache.join(format!("agent-land/outage-{}-{}", job.pr, cut(job.head))),
+        refs: [
+            format!("refs/agent-land/outage-{}", job.pr),
+            format!("refs/agent-land/outage-{}-base", job.pr),
+        ],
+    };
+    s.remove_worktree(); // one a killed run left
+    fetch(&s, job).map_err(not)?;
+    merged(&s, job).map_err(not)?;
+    let steps = repo_steps(clone, job.base_sha).map_err(not)?;
     if !steps.iter().any(|l| matches!(&*l.verb, "check" | "files")) {
         return Err(not(format!(
             "{} has no check in {REPO_FILE}",
-            cut(base_sha)
+            cut(job.base_sha)
         )));
     }
     for line in &steps {
-        run_line(line, Path::new(clone), &s.dir, files)?;
+        run_line(line, Path::new(clone), &s.dir, job.files)?;
     }
     Ok(format!(
         "outage-run: {} tests",
-        test_count(&s.dir.join("tests"), files)
+        test_count(&s.dir.join("tests"), job.files)
     ))
 }
 
@@ -836,14 +808,9 @@ fn worker(c: &Call) -> Result<i32, String> {
         base_sha: need(c, "--base-sha")?,
         files: c.flag("--files").unwrap_or(""),
     };
-    let cache = std::env::var("XDG_CACHE_HOME")
-        .ok()
-        .filter(|d| !d.is_empty())
-        .map_or_else(
-            || PathBuf::from(crate::var("HOME")).join(".cache"),
-            PathBuf::from,
-        );
-    catch_stops();
+    let cache = agent_core::paths::env_path("XDG_CACHE_HOME")
+        .unwrap_or_else(|| PathBuf::from(crate::var("HOME")).join(".cache"));
+    signals::catch(&[SIGHUP, SIGINT, SIGTERM]);
     let got = checkout(need(c, "--slug")?, &c.words)
         .map_err(|why| (NOT_STARTED, why))
         .and_then(|clone| work(&job, clone, &cache));
@@ -896,7 +863,7 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
             0
         }
         "outage-record" => {
-            let now = crate::clock::now_f64() as i64;
+            let now = agent_core::now_secs() as i64;
             for field in record(&pr, flag("--base"), flag("--merged"), flag("--line"), now) {
                 emit(field);
             }

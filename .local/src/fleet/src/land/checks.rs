@@ -64,7 +64,7 @@ pub(super) fn takes(op: &str, k: &str) -> bool {
 /// The exit `gh pr checks` gives while a check is pending.
 const PENDING: i32 = 8; // mechanism: gh's own exit for a pending check
 /// The exit `timeout` gives at its limit, which the caller reads as "still pending".
-const TIMED_OUT: i32 = 124; // mechanism: coreutils timeout's exit
+pub(super) const TIMED_OUT: i32 = 124; // mechanism: coreutils timeout's exit
 
 /// What the watch reads and does, so the tests script it.
 trait Watch {

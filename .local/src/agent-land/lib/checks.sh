@@ -457,7 +457,7 @@ checks_spent() {
 
 # outage_wait: whether GitHub's incident is why a GitHub head with workflow files has no checks (#4530:
 # GitHub drops an outage's pull_request events and never replays them). Status 0 after one
-# CHECKS_QUEUED_POLL sleep while provider-status names an open incident on an OUTAGE_COMPONENTS component
+# CHECKS_QUEUED_POLL sleep while provider-status names an open incident on Actions or Webhooks
 # (an "outage:" line when the incident is new), and once it clears after such a wait, with CI re-triggered
 # (outage_retrigger) and wait_checks' try reset, by dynamic scope, so its run is waited on as a first one.
 # 1 when none is open, the page cannot be read before one is, or the land is on Forgejo, so no_checks

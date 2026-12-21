@@ -87,9 +87,9 @@ pub fn pass_fill(file: &Path, fill: impl FnOnce() -> String) -> String {
     body
 }
 
-/// The origin URL of `dir` as a file-name-safe key: each byte outside `[A-Za-z0-9]` is one `_`. One
 pub use agent_core::forge::remote::origin_repo;
 
+/// The origin URL of `dir` as a file-name-safe key: each byte outside `[A-Za-z0-9]` is one `_`. One
 /// answer per directory per pass (`cache`), because a pass asks 700 times. None for no origin.
 pub fn repo_slug(dir: &str, cache: &str) -> Option<String> {
     let f = keyed(cache, "slug_", dir);
