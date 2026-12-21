@@ -656,7 +656,7 @@ route_place() {
   cands=$ROUTE_CANDS
   [ ${#HOST_PROBE[@]} -gt 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ] && { [ -n "${PLACE_HOST:-}" ] || [ -n "$(host_agent "$it")" ]; } && movable=1   # mechanism: the trainee floor's own mark
   # From here host_agent answers the candidate being placed (place_host's takers), not the item's cached verdict.
-  local HOST_AGENT_IT=$it HOST_AGENT_IS
+  local HOST_AGENT_IS HOST_AGENT_IT=$it
   slug=$(jq -r .slug <<<"$it")
   while read -r h m; do
     if [ -n "${PLACE_HOST:-}" ]; then
