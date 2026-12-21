@@ -1,7 +1,7 @@
 //! The scorecard's nearest-promotion line (fleet-bench store nearest-promotion), from `model-lane score --dry`.
 
-use crate::dispatch::trainee::kind_ok;
 use crate::json;
+use crate::kinds::kind_ok;
 
 /// One `trainee <class> <pair>: <verdict>` line of `model-lane score --dry`, as nearest_promotion reads it.
 struct Verdict<'a> {
@@ -46,7 +46,7 @@ fn verdict(line: &str) -> Option<Verdict<'_>> {
 /// pair and class failing the fewest bars, each bar as model-lane words it (a `; ` clause is one bar),
 /// ties to the class then the pair. A harness refusal is no bar and ranks after every pair failing
 /// bars. A class whose kind (the word before its `/`) `kinds` (kinds.json's text, None with no
-/// registry) bars to trainees, by the rule dispatch applies (trainee::kind_ok), is no pair the floor
+/// registry) bars to trainees, by the rule dispatch applies (kinds::kind_ok), is no pair the floor
 /// can feed: its sample cannot grow, so its line is dropped (ar-10653). Lines that name a verdict and
 /// parse as none read `?`, never "no pair".
 pub fn nearest_promotion(out: &str, kinds: Option<&str>) -> String {

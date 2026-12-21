@@ -59,7 +59,7 @@ fn run(c: &Call) -> Result<i32, Fail> {
         }
         "nearest-promotion" => {
             flags_only(c, &["--kinds"])?;
-            let kinds = crate::dispatch::trainee::read_kinds(need(c, "--kinds")?);
+            let kinds = crate::kinds::read_kinds(need(c, "--kinds")?);
             print(&crate::bench::promotion::nearest_promotion(
                 &text_of(None)?,
                 kinds.as_deref(),
