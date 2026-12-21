@@ -916,6 +916,22 @@ listing_report() {
   refute_output --partial "ARGSUB"
 }
 
+@test "GHWATCH: a skill that hands a session a gh watch fails and names the lines; naming the form passes" {
+  d=$(mkskill ops watcher)
+  printf '%s\n' 'Wait on it (`gh run watch <id> --exit-status`).' 'gh run watch "$(gh run list -L 1)"' \
+    'gh pr checks 5 -R o/r --watch' >> "$d/SKILL.md"
+  lint
+  assert_failure
+  assert_output --partial "GHWATCH"
+  assert_output --partial "SKILL.md:14,15,16"
+  d=$(mkskill ops watcher)
+  printf '%s\n' 'Wait without `gh run watch` (a hook bans it): `gh-run-wait <id>`.' 'Never `gh pr checks 5 --watch`.' \
+    'gh pr checks 5   # one read; a --watch is denied' >> "$d/SKILL.md"
+  lint
+  assert_success
+  refute_output --partial "GHWATCH"
+}
+
 @test "ADMIT: a board-only add example fails the lint and names its line" {
   d=$(mkskill ops queuer)
   printf '%s\n' 'File it: `agent-queue add --from board:p:<row> --slug x "t"`.' \

@@ -49,6 +49,8 @@
 #   ARGSUB     a `$N` in the body. Claude Code replaces it with argument N when the
 #              skill is called with that many arguments, so awk '{print $1}' or
 #              "costs $0" turn into argument text. It has no escape for `$N`.
+#   GHWATCH    a `gh run watch <id>` or `gh pr checks --watch` a skill tells a session to run,
+#              which the gh-workflows deny row refuses.
 #   ADMIT      an `agent-queue add` example with a concrete --from other than human and
 #              no --running: agent-queue's pull_ok makes it board-only
 #              (exit 5, nothing queued), so the reader is shown a queue item that never

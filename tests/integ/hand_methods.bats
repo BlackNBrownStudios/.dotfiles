@@ -55,6 +55,20 @@ allowed() { assert_success; assert_output ""; }
   denied
 }
 
+@test "gh pr checks --watch is denied, foreground or background; one read of the checks is allowed (ar-11002)" {
+  run run_guard 'timeout 590 gh pr checks 12 -R o/r --watch --fail-fast 2>&1 | tail -5'
+  denied
+  assert_output --partial 'gh-run-wait <run-id>'
+  run run_guard 'gh pr checks --watch 12' /tmp true
+  denied
+  run run_guard 'gh pr checks 12'
+  allowed
+  run run_guard 'gh pr checks 12 | grep -- --watch'
+  allowed
+  run run_guard 'git commit -m "deny gh pr checks 12 --watch"'
+  allowed
+}
+
 @test "gh run view, gh run list, a quoted pgrep pattern and a commit message are allowed" {
   run run_guard "pgrep -fc 'gh run watch'"
   allowed

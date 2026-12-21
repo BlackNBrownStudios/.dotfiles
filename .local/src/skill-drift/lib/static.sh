@@ -221,6 +221,17 @@ check_argsub() {
   return 0
 }
 
+# gh-workflows' metadata.replaces denies `gh run watch` and `gh pr checks --watch`, so a skill that
+# hands a session one sends it into the hook. A bare `gh run watch` names the form; one with a run
+# to watch is an instruction. A line that says never or denied is telling the truth.
+check_gh_watch() {
+  local lines
+  lines=$(grep -nE 'gh run watch +["$<0-9]|gh pr checks[^`|;]* --watch' "$2" | grep -viE 'never|denie[sd]|skill-drift: ignore' \
+    | cut -d: -f1 | paste -sd, -)
+  [ -n "$lines" ] && add GHWATCH "$1" "SKILL.md:$lines" "teaches a gh watch the hook denies (gh-workflows metadata.replaces)"
+  return 0
+}
+
 check_heading() {
   grep -qE "^${HEADING}[[:space:]]*$" "$2" || add NOHEADING "$1" SKILL.md "no '$HEADING' heading"
   return 0
