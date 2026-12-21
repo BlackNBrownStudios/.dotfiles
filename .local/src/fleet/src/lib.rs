@@ -11,6 +11,7 @@ pub mod board_keys;
 pub mod budget;
 pub mod call;
 pub mod calls;
+pub mod claude_end;
 pub mod clock;
 pub mod core_cli;
 pub mod dispatch;

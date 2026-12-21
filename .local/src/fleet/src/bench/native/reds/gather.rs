@@ -462,7 +462,7 @@ fn landed_run(project: &str, json: bool) -> Result<i32, String> {
     let cache = Cache::open()?;
     let now = io::now();
     let ingest = reads::ingest_path(&cache);
-    if !io::readable(&ingest) {
+    if !agent_core::paths::readable(&ingest) {
         return Err(
             "landed: the chain event log cannot be read ($BENCH_INGEST, or the lease holder's)"
                 .into(),

@@ -43,6 +43,7 @@ pub mod row;
 pub mod rows;
 pub mod runs;
 pub mod stops;
+pub mod tail;
 pub mod tasks;
 pub mod tick;
 pub mod views;

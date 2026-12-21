@@ -68,12 +68,12 @@ load 'common'
   assert_output ''
 }
 
-@test "prs_cell: merged over total, ? while a state is unknown, - with none" {
-  run prs_cell <<<'[]'
+@test "prs-cell: merged over total, ? while a state is unknown, - with none" {
+  run sess_store prs-cell <<<'[]'
   [ "$output" = - ]
-  run prs_cell <<<'[{"state":"MERGED"},{"state":"OPEN"},{"state":"CLOSED"}]'
+  run sess_store prs-cell <<<'[{"state":"MERGED"},{"state":"OPEN"},{"state":"CLOSED"}]'
   assert_output '1/3'
-  run prs_cell <<<'[{"state":"MERGED"},{"state":null}]'
+  run sess_store prs-cell <<<'[{"state":"MERGED"},{"state":null}]'
   assert_output '1/2?'
 }
 
@@ -124,18 +124,18 @@ load 'common'
   [ ! -s "$SANDBOX/gh.log" ]
 }
 
-@test "repo_prs: one prs read per repo per pass, under a pass cache whose path has capitals (mktemp -d)" {
+@test "repo-prs: one prs read per repo per pass, under a pass cache whose path has capitals (mktemp -d)" {
   CACHE="$SANDBOX/PassCache"; mkdir -p "$CACHE"
   printf 'feat/x\t11\tOPEN\tPENDING\tabc\t-\t\n' > "$LEDGER_DIR/prs_o_r.tsv"
   : > "$LEDGER_DIR/calls"
-  run repo_prs o/r
+  run pass_store repo-prs o/r
   assert_success
   [ "$(jq -r '.[0].number' <<<"$output")" = 11 ]
   pr_states o/r >/dev/null
-  repo_prs o/r >/dev/null
+  pass_store repo-prs o/r >/dev/null
   [ "$(grep -c '^prs ' "$LEDGER_DIR/calls")" = 1 ]
   ss_script 'exit 3'
-  run repo_prs o/other
+  run pass_store repo-prs o/other
   assert_failure 3
 }
 
@@ -165,20 +165,20 @@ load 'common'
   [ ! -e "$CACHE/blind_row" ]
 }
 
-@test "prs_prefetch: one prs all read a pass fills every repo's file, repo_prs takes it without a call, a repo it lacks reads its own (ar-7952)" {
+@test "prs_prefetch: one prs all read a pass fills every repo's file, repo-prs takes it without a call, a repo it lacks reads its own (ar-7952)" {
   CACHE="$SANDBOX/PassCache"; mkdir -p "$CACHE"
   printf '{"O/R":[{"number":11,"state":"OPEN","ci":"PASS"}],"git.example.test/o/x":[]}\n' > "$LEDGER_DIR/prs_by_repo.json"
   : > "$LEDGER_DIR/calls"
   prs_prefetch
   [ "$(grep -c '^prs ' "$LEDGER_DIR/calls")" = 1 ]
   grep -qx 'prs all --checks --by-repo' "$LEDGER_DIR/calls"
-  run repo_prs o/r
+  run pass_store repo-prs o/r
   assert_success
   [ "$(jq -c 'map([.number, .ci])' <<<"$output")" = '[[11,"PASS"]]' ]
-  run repo_prs git.example.test/o/x
+  run pass_store repo-prs git.example.test/o/x
   assert_output '[]'
   [ "$(grep -c '^prs ' "$LEDGER_DIR/calls")" = 1 ]
-  repo_prs o/other >/dev/null
+  pass_store repo-prs o/other >/dev/null
   [ "$(grep -c '^prs ' "$LEDGER_DIR/calls")" = 2 ]
   # a close --self pass reads each repo after its store_refresh, so it prefetches nothing
   CACHE="$SANDBOX/pass2"; mkdir -p "$CACHE"; : > "$LEDGER_DIR/calls"

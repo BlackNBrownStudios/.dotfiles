@@ -367,7 +367,7 @@ pub fn log_lines(now: i64, snap: &Snap) -> Option<Vec<u8>> {
         return kept.as_ref().map(|t| t.clone().into_bytes());
     }
     let sd = state_dir();
-    if !io::readable(&sd.join("runs.jsonl")) {
+    if !agent_core::paths::readable(&sd.join("runs.jsonl")) {
         return None;
     }
     let since = now - conf::whole("TRIAGE_LOG_HOURS").ok()? * 3600;

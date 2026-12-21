@@ -77,7 +77,7 @@ pub(super) fn owned(v: &[&str]) -> Vec<String> {
 /// name, the ones that say nothing about the model, the causes only a mover knows (--cause), and the
 /// causes that file a run unrated.
 #[derive(Debug, Default)]
-pub(super) struct Ends {
+pub(crate) struct Ends {
     reasons: Vec<String>,
     unrated: Vec<String>,
     causes: Vec<String>,
@@ -85,7 +85,7 @@ pub(super) struct Ends {
 }
 
 impl Ends {
-    fn parse(text: &str) -> Ends {
+    pub(crate) fn parse(text: &str) -> Ends {
         let home = env("HOME");
         let kv = agent_core::conf::kv(
             text,
@@ -128,7 +128,7 @@ impl Ends {
     }
 
     /// unrated_end: an end that says nothing about the model (no end is none).
-    pub(super) fn unrated_end(&self, end: &str) -> bool {
+    pub(crate) fn unrated_end(&self, end: &str) -> bool {
         !end.is_empty() && self.unrated.iter().any(|u| u == end)
     }
 
