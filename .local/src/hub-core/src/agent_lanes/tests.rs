@@ -154,8 +154,13 @@ fn no_real_work_reads_as_a_dash_not_zero() {
     let l = gather(&fake(Ok(CANARY), Ok(MODELS)), 100);
     let glm = lane(&l, "opencode-go/glm");
     assert_eq!(
-        (glm.cell("items"), glm.cell("landed")),
-        ("-".into(), "-".into())
+        (
+            glm.cell("items"),
+            glm.cell("landed"),
+            glm.cell("redo"),
+            glm.cell("per_pr")
+        ),
+        ("-".into(), "-".into(), "-".into(), "-".into())
     );
     assert!(!glm.in_state("work") && glm.in_state("below") && glm.in_state("canary"));
 }

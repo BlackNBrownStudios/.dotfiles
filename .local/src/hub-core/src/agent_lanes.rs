@@ -163,7 +163,10 @@ impl Lane {
             return;
         };
         // A lane with no done items has no real work to show, whatever its redo count.
-        self.items = (s.done > 0).then_some(s.done);
+        if s.done == 0 {
+            return;
+        }
+        self.items = Some(s.done);
         self.landed = s.landed;
         self.redo = Some(s.redo);
         self.per_pr = s.per_pr;
