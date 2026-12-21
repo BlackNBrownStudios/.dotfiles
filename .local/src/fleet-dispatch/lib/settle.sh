@@ -622,7 +622,7 @@ after_cleared_since() {
 # it runs inside settle_item and reads its st and it, and its set_end and requeue_blocked.
 PARTIAL_REQUEUED='its final landing' PARTIAL_PARKED='ended again without its final landing' PARTIAL_LAND_TITLE='chore(land): '
 settle_partial() {
-  local cleared='' merged='' since head a
+  local cleared='' merged='' since head a said
   if [ "$st" = review ]; then
     since=$(jq -r '.review // ""' <<<"$it")
     cleared=$(after_cleared_since "$it" "$since") || cleared=''
@@ -656,7 +656,9 @@ settle_partial() {
     # Its first requeue files the run unrated (cause partial, lib/end-reasons.sh), unless it has an end of its own
     # (a rated one, timeout or stopped, stays rated); an unpark rates the parked run.
     if [ -n "$cleared$merged" ]; then pr_owner_drop "$1" "$it" partial_parked= own_pr= || :; elif [ -z "$why" ]; then end+=(--cause partial); fi
-    requeue_blocked "$1" "$2" "$PARTIAL_REQUEUED, after $(jq -r '.pr // "a PR"' <<<"$it") merged as a partial${cleared:+, now that $cleared closed}${merged:+, now that $merged merged}"
+    # The PRs it merged, never the raw pr:, which holds the open ones too (partial_said); the rest unless it just merged.
+    if [ -n "$merged" ]; then said=$(partial_said "$it"); else said=$(partial_said "$it" rest); fi
+    requeue_blocked "$1" "$2" "$PARTIAL_REQUEUED, after $said${cleared:+, now that $cleared closed}${merged:+, now that $merged merged}"
     [ -z "$cleared$merged" ] || reap_unstuck "$1"
     return 0
   fi
@@ -665,7 +667,7 @@ settle_partial() {
   [[ "$head" == *"$PARTIAL_PARKED"* ]] ||
     note_add "$1" "$it" "session $2 $PARTIAL_PARKED; parked in review until its after: item or the rest of its PRs land"
   reap_stuck "$1" "$it" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 waits for its final landing (partial, its requeued run ended without it)" \
-    "$PARTIAL_LAND_TITLE$(jq -r '.pr // "its PR"' <<<"$it") merged as a partial and two runs ended without the final landing; land the rest or close it"
+    "$PARTIAL_LAND_TITLE$(partial_said "$it") and two runs ended without the final landing; land $(partial_left "$it" | grep . || echo the rest) or close it"
 }
 
 # awaits_checks <item json> -- the run that ended handed the item off waiting on its open PR's checks (agent-land

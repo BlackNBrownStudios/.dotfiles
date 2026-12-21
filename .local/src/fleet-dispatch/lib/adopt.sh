@@ -791,6 +791,31 @@ partial_waits_on() {
   echo "$refs"
 }
 
+# partial_landed <item json> -> the PRs a partial has merged, space-joined, for what reap and the next brief say of
+# it: each pr: with its merged: commit while the two lists are in step, then those landed_by records (agent-land
+# writes each landing there), a ref matched by repo name and number as agent-queue set's drops_landed does, since
+# agent-land writes a renamed repo's refs under the new owner. partial_left -> partial_waits_on's refs that list leaves
+# out: the part still to land. Never
+# the raw pr:, which also holds the PRs still open: ar-10626's brief and requeue note said
+# kblack0610/.dotfiles-private#583 "merged as a partial" while that Forgejo PR was still open (ar-10646).
+PARTIAL_LANDED_JQ='def rid: ascii_downcase | sub("^[^#]*/"; ""); def partial_landed: [(.pr // "") | split(" ")[] | select(. != "")] as $p | [(.merged // "") | split(" ")[] | select(. != "")] as $m
+    | (if ($p | length) == ($m | length) then $p else [] end) + [(.landed_by // "") | split(" ")[] | sub("^[^=]*="; "") | select(. != "")]
+    | reduce .[] as $x ([]; if (map(rid) | index($x | rid)) then . else . + [$x] end);'
+partial_landed() { jq -r "$PARTIAL_LANDED_JQ"' partial_landed | join(" ")' <<<"$1" 2>/dev/null; }
+partial_left() {
+  jq -r "$PARTIAL_REST_JQ$PARTIAL_LANDED_JQ"' (partial_landed | map(rid)) as $done
+    | partial_rest | map(select((rid | IN($done[])) | not)) | join(" ")' <<<"$1" 2>/dev/null
+}
+
+# partial_said <item json> [rest] -> "<landed> merged as a partial" for reap's notes, rows and asks; with rest, the
+# PRs still to land after it.
+partial_said() {
+  local landed left=''
+  landed=$(partial_landed "$1")
+  [ -z "${2:-}" ] || left=$(partial_left "$1")
+  printf '%s merged as a partial%s' "${landed:-a PR}" "${left:+, $left still to land}"
+}
+
 # partial_rest_merged <item json> <since> -> the PRs the item's final landing waits on, space-joined, once every
 # one has merged and the last of them merged after <since> (the review: stamp of its park, so a merge it
 # already acted on never sends it back twice). Those are partial_waits_on's; fails when there are none, one
