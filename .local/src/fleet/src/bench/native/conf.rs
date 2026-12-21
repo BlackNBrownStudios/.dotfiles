@@ -131,7 +131,7 @@ pub const BOARD_SHIP_DAYS: &str = "7";
 pub const DONE_KEYS_SIZES: &str =
     "finished,queued,row,size,started,status,type,work_min,outcome,from,merged,project";
 
-fn home() -> String {
+pub(super) fn home() -> String {
     agent_core::session::home().display().to_string()
 }
 

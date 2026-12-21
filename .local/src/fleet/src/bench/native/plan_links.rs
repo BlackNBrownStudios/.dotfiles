@@ -9,6 +9,7 @@ use crate::clock;
 use crate::dispatch::conf::Conf as DispatchConf;
 use crate::json::Value;
 use crate::planlinks::{self, Feeds, Ledger, Plans};
+use agent_core::names::basename;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -63,10 +64,6 @@ fn window() -> Option<(Ledger, i64)> {
     Some((ledger, conf::whole("PLAN_CUTOVER_EPOCH").ok()?))
 }
 
-fn home() -> String {
-    agent_core::session::home().display().to_string()
-}
-
 /// reconcile_plans' filing record.
 fn filed() -> String {
     set("PLANS_FILED").unwrap_or_else(|| {
@@ -84,7 +81,7 @@ fn unfiled(cache: &Cache) -> Option<Vec<(bool, String)>> {
         cache,
         board: io::words(&conf::get("BENCH_BOARD_CMD")),
     };
-    let recent = planlinks::recent_transcripts(&home(), conf::whole("PLAN_QUIET_MIN").ok()?);
+    let recent = planlinks::recent_transcripts(&conf::home(), conf::whole("PLAN_QUIET_MIN").ok()?);
     planlinks::unfiled(&ledger, &reads, &recent, &filed(), cutover)
 }
 
@@ -95,7 +92,7 @@ fn loose(cache: &Cache) -> Option<Vec<Value>> {
         cache,
         board: strs(&["notes", "board", "--json"]),
     };
-    planlinks::loose(Plans::Approved(&ledger, cutover), &reads, &home())
+    planlinks::loose(Plans::Approved(&ledger, cutover), &reads, &conf::home())
 }
 
 /// The chain count's two lines. plans_unqueued counts an old plan too, so a plan nothing carries shows
@@ -120,7 +117,7 @@ fn old_line(plans: &[(bool, String)], day: &str) -> String {
     let old: Vec<&str> = plans
         .iter()
         .filter(|(old, _)| *old)
-        .map(|(_, p)| p.rsplit('/').next().unwrap_or(p))
+        .map(|(_, p)| basename(p))
         .collect();
     if old.is_empty() {
         return String::new();

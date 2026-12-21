@@ -8,6 +8,7 @@ use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::plans;
 use crate::queue::owners::Item;
+use agent_core::names::basename;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -86,10 +87,6 @@ impl Ledger {
     }
 }
 
-fn base(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
-}
-
 /// `.key // ""`.
 fn field(v: &Value, key: &str) -> String {
     let x = v.at(key);
@@ -108,7 +105,7 @@ fn epoch(v: &Value) -> f64 {
 fn by_plan(entries: Vec<Value>) -> Vec<Vec<Value>> {
     let mut groups: std::collections::BTreeMap<String, Vec<Value>> = Default::default();
     for e in entries {
-        let name = base(&field(&e, "plan")).to_string();
+        let name = basename(&field(&e, "plan")).to_string();
         groups.entry(name).or_default().push(e);
     }
     groups.into_values().collect()
@@ -269,7 +266,7 @@ fn filed_covers(filed: &str, plan: &str) -> bool {
             let mut cells = l.split('\t');
             (cells.next().unwrap_or(""), cells.next())
         })
-        .filter(|(p, _)| base(p) == base(plan))
+        .filter(|(p, _)| basename(p) == basename(plan))
         .collect();
     if records.is_empty() {
         return false;
@@ -290,7 +287,7 @@ fn filed_covers(filed: &str, plan: &str) -> bool {
 /// plan_carried: the board carries an orphaned plan's open phases: a row ([`board_rows`]) names its
 /// file, or a filing record in `filed` covers every phase open now.
 pub fn carried(plan: &str, rows: &[String], filed: &str) -> bool {
-    let name = base(plan);
+    let name = basename(plan);
     let slug = name.strip_suffix(".md").unwrap_or(name);
     rows.iter()
         .flat_map(|r| r.lines())
@@ -474,50 +471,19 @@ struct Candidate {
 /// or the row an item of the plan works. None, never empty, when the ledger, board, chain event log or
 /// queue cannot be read: a blind pass finds none.
 pub fn loose(which: Plans, f: &dyn Feeds, home: &str) -> Option<Vec<Value>> {
-    let files: Vec<String> = match which {
-        Plans::One(p) => vec![p.to_string()],
-        Plans::Approved(l, cutover) => {
-            let mut kept: Vec<Value> = by_plan(l.recent()?)
-                .into_iter()
-                .filter_map(newest)
-                .filter(|e| epoch(e) >= cutover as f64)
-                .collect();
-            kept.sort_by(|a, b| epoch(b).total_cmp(&epoch(a)));
-            kept.iter().map(|e| field(e, "plan")).collect()
-        }
-    };
+    let files = plan_files(which)?;
     if files.is_empty() {
         return Some(Vec::new());
     }
     // the queue first: an item naming a plan makes it a candidate, as an epic: line does
     let (slugs, own_row) = plan_items(&f.queue("all")?)?;
-    let candidates: Vec<Candidate> = files
-        .into_iter()
-        .filter_map(|plan| {
-            let text = plans::read(&plan)?;
-            let name = base(&plan).to_string();
-            let epic = plans::epic_id(&text).unwrap_or_default();
-            let named = !epic.is_empty() || slugs.contains_key(&name);
-            (named && !plans::superseded(&plan)).then(|| Candidate {
-                open: plans::open(&plan, home),
-                base: name,
-                epic,
-                plan,
-            })
-        })
-        .collect();
+    let candidates = candidates(files, &slugs, home);
     if candidates.is_empty() {
         return Some(Vec::new());
     }
     let rows = feed_rows(&f.board(&[])?)?;
     let standing = standing_epics(&rows);
-    let phase = PhaseRow::new();
-    let verify = Ere::new("^(- \\[.\\] )?check\\(epics\\)");
-    let rows: Vec<&Value> = rows
-        .iter()
-        .filter(|r| open_agent(r) && r.at("type").as_str() != Some("epic"))
-        .filter(|r| !verify.is_match(&field(r, "text")) && !phase.is(r))
-        .collect();
+    let rows = claimable(&rows);
     let filed = filed_by(&f.log()?)?;
     let mut found: Vec<(&str, &Value)> = Vec::new();
     for c in &candidates {
@@ -537,27 +503,79 @@ pub fn loose(which: Plans, f: &dyn Feeds, home: &str) -> Option<Vec<Value>> {
             }
         }
     }
-    // a row any of these plans takes is owned, whichever plan found it loose
+    Some(untaken(found))
+}
+
+/// The files plans_loose reads; None when the ledger cannot be read.
+fn plan_files(which: Plans) -> Option<Vec<String>> {
+    Some(match which {
+        Plans::One(p) => vec![p.to_string()],
+        Plans::Approved(l, cutover) => {
+            let mut kept: Vec<Value> = by_plan(l.recent()?)
+                .into_iter()
+                .filter_map(newest)
+                .filter(|e| epoch(e) >= cutover as f64)
+                .collect();
+            kept.sort_by(|a, b| epoch(b).total_cmp(&epoch(a)));
+            kept.iter().map(|e| field(e, "plan")).collect()
+        }
+    })
+}
+
+/// The plans that can claim a row: one with an `epic:` line or an item naming it, not superseded.
+fn candidates(
+    files: Vec<String>,
+    slugs: &HashMap<String, Vec<String>>,
+    home: &str,
+) -> Vec<Candidate> {
+    files
+        .into_iter()
+        .filter_map(|plan| {
+            let text = plans::read(&plan)?;
+            let name = basename(&plan).to_string();
+            let epic = plans::epic_id(&text).unwrap_or_default();
+            let named = !epic.is_empty() || slugs.contains_key(&name);
+            (named && !plans::superseded(&plan)).then(|| Candidate {
+                open: plans::open(&plan, home),
+                base: name,
+                epic,
+                plan,
+            })
+        })
+        .collect()
+}
+
+/// The open agent rows a plan may claim: no epic, no check(epics) verify row, no plan's phase row.
+fn claimable(rows: &[Value]) -> Vec<&Value> {
+    let phase = PhaseRow::new();
+    let verify = Ere::new("^(- \\[.\\] )?check\\(epics\\)");
+    rows.iter()
+        .filter(|r| open_agent(r) && r.at("type").as_str() != Some("epic"))
+        .filter(|r| !verify.is_match(&field(r, "text")) && !phase.is(r))
+        .collect()
+}
+
+/// plans_loose's answer: each found row once, under the first plan that found it, a row any of these
+/// plans takes being owned whichever plan found it loose.
+fn untaken(found: Vec<(&str, &Value)>) -> Vec<Value> {
     let finders: BTreeSet<&str> = found.iter().map(|(p, _)| *p).collect();
     let taken: HashSet<String> = finders.into_iter().flat_map(taken_rows).collect();
     let mut seen = HashSet::new();
-    Some(
-        found
-            .into_iter()
-            .filter(|(_, r)| {
-                let id = field(r, "id");
-                !taken.contains(&id) && seen.insert(id)
-            })
-            .map(|(plan, r)| {
-                Value::Obj(vec![
-                    ("plan".into(), Value::Str(plan.into())),
-                    ("row".into(), r.at("id").clone()),
-                    ("project".into(), r.at("project").clone()),
-                    ("title".into(), Value::Str(title(&field(r, "text")))),
-                ])
-            })
-            .collect(),
-    )
+    found
+        .into_iter()
+        .filter(|(_, r)| {
+            let id = field(r, "id");
+            !taken.contains(&id) && seen.insert(id)
+        })
+        .map(|(plan, r)| {
+            Value::Obj(vec![
+                ("plan".into(), Value::Str(plan.into())),
+                ("row".into(), r.at("id").clone()),
+                ("project".into(), r.at("project").clone()),
+                ("title".into(), Value::Str(title(&field(r, "text")))),
+            ])
+        })
+        .collect()
 }
 
 type PlanItems = (HashMap<String, Vec<String>>, HashMap<String, String>);
@@ -573,9 +591,9 @@ fn plan_items(listing: &str) -> Option<PlanItems> {
         let mut names: BTreeSet<String> = task
             .split_whitespace()
             .flat_map(|w| named.each(w))
-            .map(|m| base(&m).to_string())
+            .map(|m| basename(&m).to_string())
             .collect();
-        names.insert(base(&field(&v, "plan")).to_string());
+        names.insert(basename(&field(&v, "plan")).to_string());
         names.remove("");
         for name in names {
             slugs.entry(name).or_default().push(slug.clone());
