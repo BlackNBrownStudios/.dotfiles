@@ -191,6 +191,8 @@ fn written(s: &Shared, on: Record) {
         Record::Runner | Record::Runners => crate::settings::written(),
         // A registry key set or ended: the Settings page and Costs' allowance line.
         Record::Setting => crate::settings::written(),
+        // An app flag's flip: the flags read, so the flag shows pending at once.
+        Record::Flag => crate::settings::APPS.clear(),
         // A sprint lock, stage, target or version, or a project switch: the Settings page shows
         // the project's stage and switches, and the project cards read intake.
         Record::Project => {

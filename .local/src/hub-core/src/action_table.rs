@@ -71,6 +71,8 @@ pub enum Record {
     Project,
     /// A key of the settings registry: `target` is the key.
     Setting,
+    /// One app's feature flag in the flags repo: `target` is `<app>/<NAME>`.
+    Flag,
     /// The fleet lease (`fleet-lease`): one per fleet, so no target.
     Lease,
     /// The fleet as a whole: the Sessions tab's head (a spin-down and back up).
