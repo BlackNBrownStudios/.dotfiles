@@ -445,6 +445,10 @@ unguarded_downloads() {
   printf '  probe:\n    steps:\n      - name: dl\n        uses: actions/download-artifact@v4\n' >"$BATS_TEST_TMPDIR/wf.yml"
   run unguarded_downloads "$BATS_TEST_TMPDIR/wf.yml"
   assert_output '3'
+  # A download its guard cut may leave part of the trace map: the pick reads it only after a whole download.
+  grep -q 'TRACE_OUTCOME: ${{ steps.trace.outcome }}' "$WF" || fail "the pick step reads no download outcome"
+  run grep 'export PICK_FN_MAP=' "$WF"
+  [ "${#lines[@]}" -eq 1 ] && [[ "$output" == *'"$TRACE_OUTCOME" != success ]'* ]] || fail "PICK_FN_MAP is set without the download's outcome: $output"
 }
 
 # kinds <wf>: "<job> <kind>" for every job that loads the test image, kind "-" when it names none

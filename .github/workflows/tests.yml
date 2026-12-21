@@ -458,7 +458,7 @@ jobs:
         if: ${{ steps.find-trace.outputs.run != '' }}
         continue-on-error: true
         # Its own hang guard: a hung download ate the job's 5 min clock and cancelled it, which reds the gate
-        # (run 50746921403, 288 s); now a hang fails only this step and the pick reads statically. measured: 1-2 s on 13 runs.
+        # (run 50746921403, 288 s); now a hang fails only this step, and the pick reads statically (it reads the map only on success). measured: 1-2 s on 13 runs.
         timeout-minutes: 1
         uses: actions/download-artifact@v4
         with:
@@ -557,10 +557,12 @@ jobs:
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
+          # A download cut by its hang guard may leave part of the map on disk: only a whole one is read.
+          TRACE_OUTCOME: ${{ steps.trace.outcome }}
         run: |
           base=$PICK_BASE
           [ ! -s "$RUNNER_TEMP/weights.tsv" ] || export SHARD_WEIGHTS=$RUNNER_TEMP/weights.tsv
-          [ ! -s "$RUNNER_TEMP/fn-trace/fn-trace.tsv" ] || export PICK_FN_MAP=$RUNNER_TEMP/fn-trace/fn-trace.tsv
+          [ "$TRACE_OUTCOME" != success ] || [ ! -s "$RUNNER_TEMP/fn-trace/fn-trace.tsv" ] || export PICK_FN_MAP=$RUNNER_TEMP/fn-trace/fn-trace.tsv
           # Each pick stops by what the guard leaves less 90 s (the hosted count's 60 and the matrix's 30) and
           # then runs the whole tier (tests/pick.sh PICK_DEADLINE_S): a 227 s pick on a loaded pod was cut by
           # the guard and turned the gate red, where the same diff picked in 78 s on another run (ar-10627).
