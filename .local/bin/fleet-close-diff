@@ -47,10 +47,10 @@ default() {
   echo "$v"
 }
 
-# build <rev|path> <slot>: that version's fleet-sessions binary. A path builds in its own target
+# build_side <rev|path> <slot>: that version's fleet-sessions binary. A path builds in its own target
 # directory and a revision from a copy of its tree with its own: cargo judges freshness by mtime, so
 # a target directory shared by two trees can hand back the other one's binary.
-build() {
+build_side() {
   local tree="$1"
   if [ ! -d "$1" ]; then
     tree="$tmp/$2"
@@ -75,7 +75,7 @@ verdicts() {
   chat="$(default "$src" FLEET_CHAT_CLOSE_H)" || return 2
   # session.KEEP_HAND_OPEN, the setting in force now; unset is the program's own default, false.
   keep="${FLEET_KEEP_HAND_OPEN:-$("$(dirname "$(readlink -f "$0")")/settings" get session.KEEP_HAND_OPEN 2>/dev/null || true)}"
-  bin="$(build "$1" "$2")" || return 2
+  bin="$(build_side "$1" "$2")" || return 2
   eval "$lib" || return 2
   SESSIONS_BIN="$(dirname "$bin")" FLEET_IDLE_CLOSE_MIN="$idle" FLEET_CHAT_CLOSE_H="$chat" FLEET_KEEP_HAND_OPEN="${keep:-false}" CLOSE_SELF=
   if [ "$self" = 0 ]; then

@@ -109,15 +109,15 @@ close_rows() {
     t { gsub(/[` ]/, "", $2); v = $5; sub(/^ +/, "", v); match(v, /^[a-z]+/); print $2, substr(v, 1, RLENGTH) }' "$1"
 }
 
-# close_tags <close.rs> -> "<step> <verdict>" for each branch of `fn verdict`, in order: its
-# `// step:<id>` tag and the first keep(, after( or now( from that line on, up to the `}` that closes
-# the chain
+# close_tags <close.rs> -> "<step> <verdict>" for each branch of the chain (`fn stays_open`, then
+# `fn verdict`), in order: its `// step:<id>` tag and the first keep(, after( or now( from that line on,
+# up to the `}` that closes its function
 close_tags() {
-  awk '/^fn verdict\(/ {on = 1}
+  awk '/^fn (stays_open|verdict)\(/ {on = 1}
     !on {next}
     match($0, /\/\/ step:[a-z0-9-]+/) { if (id != "") print id, v; id = substr($0, RSTART + 8, RLENGTH - 8); v = "" }
     id != "" && v == "" && match($0, /(keep|after|now)\(/) { v = substr($0, RSTART, RLENGTH - 1) }
-    /^}/ { if (id != "") print id, v; exit }' "$1"
+    /^}/ { if (id != "") print id, v; id = ""; on = 0 }' "$1"
 }
 
 check_steps() { # <doc> <close.rs>

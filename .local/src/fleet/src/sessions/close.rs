@@ -211,53 +211,64 @@ fn only_item(other: &[&str]) -> Option<(String, Value)> {
     Some((why, items))
 }
 
-/// The chain: the first step that holds of the row decides.
-fn verdict(row: &Value, cfg: &Cfg) -> Value {
-    let f = Facts::of(row, cfg);
-    let unlanded = f.other.iter().copied().find(|b| unlanded(b));
-    let held = f.other.iter().copied().find(|b| held(b));
-    let (quiet, mins) = (f.quiet.f(), f.quiet.to_json());
+/// The first half of the chain: the steps that keep a session for its pane or the human, whatever
+/// is left to land; None when none of them holds.
+fn stays_open(row: &Value, cfg: &Cfg, f: &Facts) -> Option<Value> {
+    let mins = f.quiet.to_json();
     let chat_h = cfg.chat_close_h.to_json();
     let working =
         f.bucket == "WORKING" || (f.bucket == "NEEDS" && f.reason.ends_with("carrying on"));
-    let item = row.at("item");
 
     // step:parked
-    if f.bucket == "PARKED" && (unlanded.is_some() || held.is_some() || f.ask_open) {
-        return keep("parked: its claude is gone, work is left here");
+    if f.bucket == "PARKED" && (f.ask_open || f.other.iter().any(|b| unlanded(b) || held(b))) {
+        return Some(keep("parked: its claude is gone, work is left here"));
     }
     // step:headless
     if row.at("activity").as_str() == Some("done") {
-        return keep(
+        return Some(keep(
             "headless run: fleet-dispatch reap closes its replay once its item leaves review",
-        );
+        ));
     }
     // step:manual
     if f.labels.contains(&"manual") || row.at("in_manual_mode").truthy() {
-        return keep("manual: the human keeps it");
+        return Some(keep("manual: the human keeps it"));
     }
     // step:stay
     if f.labels.contains(&"stay") && f.hand_held {
-        return keep(format!(
+        return Some(keep(format!(
             "stay: kept open as the human asked, quiet {mins}m of {chat_h}h"
-        ));
+        )));
     }
     // step:chat
     if f.labels.contains(&"chat") && !f.me && f.hand_held {
-        return keep(format!("chat: quiet {mins}m of {chat_h}h"));
+        return Some(keep(format!("chat: quiet {mins}m of {chat_h}h")));
     }
     // step:plan-mode
     if row.at("in_plan_mode").truthy() {
-        return keep("plan mode: the human approves or ends it");
+        return Some(keep("plan mode: the human approves or ends it"));
     }
     // step:dialog
     if f.bucket == "NEEDS" && !f.reason.contains("pending ask") {
-        return keep("a dialog waits on the human");
+        return Some(keep("a dialog waits on the human"));
     }
     // step:working
     if working && !f.me {
-        return keep("working");
+        return Some(keep("working"));
     }
+    None
+}
+
+/// The chain: the first step that holds of the row decides, [`stays_open`]'s before these.
+fn verdict(row: &Value, cfg: &Cfg) -> Value {
+    let f = Facts::of(row, cfg);
+    if let Some(v) = stays_open(row, cfg, &f) {
+        return v;
+    }
+    let unlanded = f.other.iter().copied().find(|b| unlanded(b));
+    let held = f.other.iter().copied().find(|b| held(b));
+    let (quiet, mins) = (f.quiet.f(), f.quiet.to_json());
+    let item = row.at("item");
+
     // step:unlanded
     if let Some(b) = unlanded {
         return left(keep(format!("land it: {b}")), b);
