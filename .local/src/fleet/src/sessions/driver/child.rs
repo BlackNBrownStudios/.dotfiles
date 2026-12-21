@@ -8,47 +8,8 @@ use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicI32, Ordering};
 
-const SIGHUP: i32 = 1; // mechanism: the signal numbers Linux fixes
-const SIGINT: i32 = 2; // mechanism: the signal numbers Linux fixes
-const SIGTERM: i32 = 15; // mechanism: the signal numbers Linux fixes
-
-/// The signal that asked this pass to stop, or 0.
-static SIGNALLED: AtomicI32 = AtomicI32::new(0);
-/// The collect group to end when one arrives, or 0.
-static GROUP: AtomicI32 = AtomicI32::new(0);
-
-extern "C" {
-    fn signal(signum: i32, handler: extern "C" fn(i32)) -> usize;
-    fn kill(pid: i32, sig: i32) -> i32;
-}
-
-/// End the group with TERM, not KILL, so a git in the pass removes its lock files.
-fn end_group() {
-    let group = GROUP.load(Ordering::SeqCst);
-    if group > 0 {
-        // SAFETY: kill(2) takes two integers and is async-signal-safe.
-        unsafe { kill(-group, SIGTERM) };
-    }
-}
-
-extern "C" fn on_signal(sig: i32) {
-    SIGNALLED.store(sig, Ordering::SeqCst);
-    end_group();
-}
-
-/// Take HUP, INT and TERM: the pass notes the signal, ends its collect group and cleans up.
-pub(super) fn trap() {
-    for sig in [SIGHUP, SIGINT, SIGTERM] {
-        // SAFETY: the handler only stores an atomic and calls kill(2).
-        unsafe { signal(sig, on_signal) };
-    }
-}
-
-pub(super) fn signalled() -> Option<i32> {
-    Some(SIGNALLED.load(Ordering::SeqCst)).filter(|s| *s != 0)
-}
+use crate::signals;
 
 /// A directory of this pass's own (mode 0700, under TMPDIR), removed with all it holds on drop.
 pub(super) struct Scratch(pub PathBuf);
@@ -99,16 +60,13 @@ pub(super) fn collect(
         .stdout(File::create(&rows).map_err(said)?)
         .process_group(0);
     let mut child = crate::spawn(&mut cmd).map_err(said)?;
-    GROUP.store(child.id() as i32, Ordering::SeqCst);
-    // A signal that landed before the group was known ends it here.
-    if signalled().is_some() {
-        end_group();
-    }
+    let group = child.id();
+    signals::end_on_signal(group as i32);
     let status = child.wait().map_err(said)?;
-    if signalled().is_some() {
-        reap_group();
+    if signals::received().is_some() {
+        reap_group(group);
     }
-    GROUP.store(0, Ordering::SeqCst);
+    signals::release_group();
     if !status.success() {
         return Err(format!("collect: {status}"));
     }
@@ -120,8 +78,8 @@ pub(super) fn collect(
 
 /// Wait for every process of the ended group to exit, so none still writes into the scratch dir when
 /// it goes; bounded in case one ignores TERM (run-bats.sh reaps the same way).
-fn reap_group() {
-    let group = GROUP.load(Ordering::SeqCst).to_string();
+fn reap_group(group: u32) {
+    let group = group.to_string();
     let _ = crate::ask::sys::run(
         &["timeout", "10", "pidwait", "-g", &group],
         &crate::ask::sys::Opt::silent(),

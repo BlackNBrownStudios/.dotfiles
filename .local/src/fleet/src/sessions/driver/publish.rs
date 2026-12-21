@@ -194,6 +194,11 @@ fn fleet_gauges(out: &mut String, doc: &Value, sessions: &[&Value]) {
         "Live sessions with no agent-queue item, by the item_of join.",
         vec![(Vec::new(), json::count(unlinked.count()))],
     );
+    asks_gauge(out, doc);
+}
+
+/// The open asks, with no sample on a pass that could not read them.
+fn asks_gauge(out: &mut String, doc: &Value) {
     let unread = doc.at("unreadable").items();
     let asks = match unread.iter().any(|u| u.as_str() == Some("agent-ask")) {
         true => Vec::new(),

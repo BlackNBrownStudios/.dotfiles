@@ -14,7 +14,9 @@ use super::collect::{append, cpu_ms, Cpu, Prof};
 use super::ledger::Ledger;
 use super::{browsers, health, tick};
 use crate::ask::sys::{self, Opt};
+use crate::clock::now;
 use crate::json::Value;
+use crate::signals;
 use child::Scratch;
 use std::path::Path;
 use std::time::Instant;
@@ -90,12 +92,6 @@ pub fn lease_held() -> bool {
     sys::run(&[&lease, "held"], &Opt::silent()).ok()
 }
 
-fn now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
-}
-
 /// A source the pass could not read, named in the state document; a note that cannot be written is
 /// dropped, as the shell's `>>` into a removed scratch dir was.
 fn unreadable(scratch: &Path, source: &str) {
@@ -122,9 +118,9 @@ pub fn run(cfg: &Cfg, mode: Mode) -> Result<i32, String> {
     let started = now();
     let timer = (mode == Mode::Tick).then(Timer::start).flatten();
     let scratch = Scratch::new()?;
-    child::trap();
+    signals::catch();
     let done = pass(cfg, mode, &scratch.0, started);
-    match child::signalled() {
+    match signals::received() {
         // The run that times out is the one whose stages matter, so it is summed too (ar-8456).
         Some(sig) => {
             if let Some(t) = &timer {
@@ -146,7 +142,7 @@ fn pass(cfg: &Cfg, mode: Mode, scratch: &Path, started: i64) -> Result<i32, Stri
     let rows = prof.step("collect", Cpu::Process, || {
         child::collect(&cfg.collect, scratch, mode == Mode::Tick)
     });
-    if child::signalled().is_some() {
+    if signals::received().is_some() {
         return Ok(0);
     }
     // A collect that failed built no rows, which is no fact about any session: every row is blind,
