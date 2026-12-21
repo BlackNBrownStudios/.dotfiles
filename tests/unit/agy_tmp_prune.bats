@@ -40,7 +40,7 @@ prune() { bash -c '. "$1/.local/src/agent-run/harnesses/agy.sh" && agy_tmp_prune
   # a keep that is no whole number prunes nothing and says so
   AGY_TMP_KEEP_H=soon run prune
   assert_success
-  assert_output --partial 'run.AGY_TMP_KEEP_H is not a whole number above 0'
+  assert_output --partial 'session.AGY_TMP_KEEP_H is not a whole number above 0'
   [ -d "$T/recent" ]
   rm -rf "$T"
   run prune
