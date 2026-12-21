@@ -467,9 +467,7 @@ close_proven() {
   local it=$2 line=$3 project=$4 key=$5 pr=$6 oid=$7 mine=$8 err rc=0
   err=$(agent-queue close-merged --slug "$1" ${mine:+--self-file "$mine"} --board "$project" --pr "$pr" --commit "$oid" "$key" </dev/null) || rc=$?
   if [ "$rc" = 4 ] && [[ $line == '- [/]'* ]]; then
-    reap_unstuck "$1"; logline "$err"; echo "$err"
-    settle_event "$project" "row un-started on merge proof: it closes with its open children" --item "$1" --id "$key" --pr "$pr" --sha "$oid"
-    return 1
+    reap_unstuck "$1"; logline "$err"; echo "$err"; settle_event "$project" "row un-started on merge proof: it closes with its open children" --item "$1" --id "$key" --pr "$pr" --sha "$oid"; return 1
   elif [ "$rc" = 3 ] || [ "$rc" = 75 ]; then [ "$rc" = 75 ] || reap_unstuck "$1"; return 1   # 75: the queue lock was busy, the next pass closes it
   elif [ "$rc" != 0 ]; then
     err=${err##*$'\n'}; err=${err#rows: }; [ "$rc" != 4 ] || err="it has open child rows (${err##*\(}"; err=${err:-agent-queue close-merged exit $rc}
