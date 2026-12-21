@@ -7,4 +7,4 @@ integ/tree_scans.bats      # checks that grep or list the whole tree (its last t
 unit/waybar_figures.bats   # the figure lint scans every waybar chip, tmux script and figure CLI; a CLI change alone never picked it
 unit/fleet_states_doc.bats # the Owners gate (fact-owners check) reads the whole tree: any new copy of an owned fact fails here
 unit/flow_doc.bats         # agent-web/docs/flow.md cites symbols across hub-core, agent-web and fleet-dispatch; a PR that renames or deletes one must see it
-unit/ci_bin_keys.bats     # any crate source can add an include_str! the binary keys do not hash; a .rs change alone never picked it (#6703)
+unit/ci_bin_keys.bats      # reads every crate source for the files it embeds; no source names it, so #6703 merged one the notes key misses

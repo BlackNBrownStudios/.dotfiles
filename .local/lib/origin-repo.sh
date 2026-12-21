@@ -177,7 +177,7 @@ so_forge_remote() { fleet_forge forge-remote "$1"; }
 # github_over_https -- route this process's git traffic for github.com over HTTPS, so the gh
 # credential helper (its token is in ~/.config/gh/hosts.yml, readable with nobody logged in)
 # authenticates instead of an ssh-agent key. A runner's boot catch-up starts before any login
-# loads a key: on 2026-11-17 07:40 trader-research-sync and skill-toggle both failed `git fetch`
+# loads a key: on 2026-11-17 07:40 two runners failed `git fetch`
 # with `Permission denied (publickey)`. It appends to GIT_CONFIG_COUNT, so it keeps any env config
 # already set and the checkout's remote stays as it is. Per runner, not in agentctl@.service: the
 # gh token has no `workflow` scope, so a push of a workflow file over HTTPS is refused.

@@ -908,7 +908,7 @@ set_enabled() {
     key="runner.$name.ENABLED"
     conf="$CONFIG_DIR/$name.conf"
     [ -f "$conf" ] || die "no such agent: $name"
-    agent-core settings has "$key" || die "$key is not a setting in ${SETTINGS_REGISTRY:-the settings registry}: add its row (settings.md)"
+    agent-core settings has "$key" || die "$key is not a setting: ${SETTINGS_REGISTRY:-the settings registry} cannot be read, or has no runner conf"
     def=$(agent-core settings conf-enabled "$conf")
     src=$(agent-core settings source "$key")
     # a timed window beats any standing value, so nothing written now would take effect: say so before writing one

@@ -827,6 +827,20 @@ ROWS
   assert_output no
 }
 
+@test "a runner with a conf and no row: settings env exports its switch, and promote adds the conf line and touches no registry" {
+  runner_registry
+  printf 'NAME=gamma\n' > "$AGENTCTL_CONF_DIR/gamma.conf"
+  promote_split
+  run "$ST" set runner.gamma.ENABLED no
+  assert_success
+  run "$ST" env runner.gamma
+  assert_output 'export ENABLED=no'
+  run "$ST" promote runner.gamma.ENABLED --dry-run
+  assert_success
+  assert_line ".config/agentctl/agents/gamma.conf: adds ENABLED=no (the line its readers fell back from, yes)"
+  refute_output --partial settings.json
+}
+
 @test "settings promote of a Forgejo repo's conf keeps the line's quotes and opens the PR through the Forgejo API" {
   promote_repo
   # the private repo's shape: its origin is on a listed Forgejo host, reached here through an ssh stub
@@ -895,9 +909,9 @@ ROWS
   CLAUDECODE=1 "$ST" end $K
   [ ! -s "$SETTINGS_OVERRIDES" ]
   # negative control: a who: any key sets from the agent session
-  CLAUDECODE=1 run "$ST" set runner.ask-sweep.ENABLED no
+  CLAUDECODE=1 run "$ST" set runner.ask-judge.ENABLED no
   assert_success
-  assert_equal "$(agent-core settings get runner.ask-sweep.ENABLED)" no
+  assert_equal "$(agent-core settings get runner.ask-judge.ENABLED)" no
 }
 
 @test "a locked key is shown with its reason and file, and no one sets, ends or reads it" {
