@@ -358,8 +358,18 @@ fn rows_out(
     by_slug: &Slugs,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Vec<Value> {
-    let lines: HashMap<(&str, &str), &Line> = (r.inbox.iter())
-        .map(|l| ((l.from.as_str(), l.raw_line.as_str()), l))
+    let lines: HashMap<_, _> = (r.inbox.iter())
+        .map(|l| {
+            (
+                (
+                    l.profile.as_str(),
+                    l.from.as_str(),
+                    l.owner.as_deref(),
+                    l.raw_line.as_str(),
+                ),
+                l,
+            )
+        })
         .collect();
     (kept.iter())
         .map(|t| {
@@ -370,7 +380,12 @@ fn rows_out(
                 v["detail"] = crate::queue::row_view(x, now);
             } else if t.stage == "inbox" {
                 let from = t.project.as_deref().unwrap_or("outbox");
-                if let Some(l) = lines.get(&(from, t.raw_line.as_str())) {
+                if let Some(l) = lines.get(&(
+                    t.profile.as_str(),
+                    from,
+                    t.owner.as_deref(),
+                    t.raw_line.as_str(),
+                )) {
                     v["detail"] = json!(l);
                     // The line as written, tags kept: what the File prompt starts from.
                     v["detail"]["written"] = json!(l.written());
@@ -510,6 +525,7 @@ mod tests {
             ..Item::default()
         }];
         let inbox = [Line {
+            profile: "home".into(),
             from: "outbox".into(),
             owner: None,
             raw_line: "a thought".into(),
@@ -609,6 +625,7 @@ mod tests {
     /// An outbox line with a kept answer.
     fn thought() -> Line {
         Line {
+            profile: "home".into(),
             from: "outbox".into(),
             owner: None,
             raw_line: "- a thought".into(),
@@ -619,6 +636,44 @@ mod tests {
             hash: Some("h1".into()),
             says: Some(hub_core::display::Shown::note("file it")),
             off: false,
+        }
+    }
+
+    #[test]
+    fn inbox_details_keep_identical_words_in_their_profile_and_owner() {
+        let scopes = [
+            ("home", None),
+            ("home", Some("human")),
+            ("work", Some("human")),
+            ("work", Some("agent")),
+        ];
+        let inbox: Vec<Line> = scopes
+            .iter()
+            .map(|(profile, owner)| Line {
+                profile: (*profile).into(),
+                owner: owner.map(str::to_string),
+                ..thought()
+            })
+            .collect();
+        let feed = Feed::default();
+        let actions = BTreeMap::new();
+        let r = Read {
+            feed: &feed,
+            items: &[],
+            inbox: &inbox,
+            candidates: &[],
+            actions: &actions,
+            errors: vec![],
+            midnight: 0,
+        };
+        let rows = rows_of(&r);
+        let kept: Vec<&Row> = rows.iter().collect();
+        let shown = rows_out(&r, &kept, &HashMap::new(), at("2026-12-07T12:00:00Z"));
+        assert_eq!(shown.len(), scopes.len());
+        for (shown, (profile, owner)) in shown.iter().zip(scopes) {
+            assert_eq!(shown["detail"]["profile"], profile);
+            assert_eq!(shown["detail"]["owner"], json!(owner));
+            assert_eq!(shown["project"], json!(owner.map(|_| "outbox")));
         }
     }
 

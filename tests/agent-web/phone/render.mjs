@@ -46,6 +46,7 @@ import { createRequire } from "node:module";
 import { availableParallelism, homedir } from "node:os";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { intakeCheck } from "./intake.mjs";
 import { BIG_PROJECT, FIXTURES, NOW, RUNNER_PAGES, pageRows } from "./fixtures.mjs";
 
 const VIEWPORT = { width: 390, height: 844 };
@@ -467,6 +468,12 @@ const DLGS = [
   { name: "build", hash: "releases", id: "rel-new", field: '[data-bf="version"]' },
 ];
 const DLG_CONTROL_CSS = "dialog.kb-dlg { width: 560px !important; max-width: none !important; margin: auto !important; } dialog.kb-dlg input, dialog.kb-dlg select { font-size: 13px !important; }";
+async function controlsCheck(browser, page0, css) {
+  const errors = await dialogCheck(browser, page0, css);
+  if (!css && !api) errors.push(...await intakeCheck((viewport, phone) => openPage(browser, page0, viewport, phone), ORIGIN, out, (body, drift) => withRoles(body, page0.roles, drift)));
+  return errors;
+}
+
 async function dialogCheck(browser, page0, css) {
   const errors = [];
   for (const D of DLGS) {
@@ -774,7 +781,7 @@ async function main() {
     wide || noKit ? [] : slot(() => panelCheck(browser, page, control ? PANEL_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => railCheck(browser, page, control ? RAIL_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => rowsCheck(browser, page, control ? ROWS_CONTROL_CSS : null)),
-    wide || noKit ? [] : slot(() => dialogCheck(browser, page, control ? DLG_CONTROL_CSS : null)),
+    wide || noKit ? [] : slot(() => controlsCheck(browser, page, control ? DLG_CONTROL_CSS : null)),
     noKit ? [] : Promise.all(TABS.map((spec) => slot(() => renderTab(browser, spec, page)))),
     noKit ? [] : Promise.all(TALL.map((spec) => slot(() => heightOf(browser, spec, page)))),
   ]);

@@ -123,7 +123,7 @@ pub(crate) fn no_match(what: &str, pick: &Pick) -> anyhow::Result<i32> {
 /// One dropped entry as `<store> dropped --json` prints it.
 pub(crate) fn dropped_json(d: &Dropped) -> serde_json::Value {
     serde_json::json!({
-        "line": d.entry.line, "text": d.text, "why": d.why, "day": dropped_day(d),
+        "line": d.entry.line, "raw": d.entry.raw, "text": d.text, "why": d.why, "day": dropped_day(d),
         "by": d.by, "details": d.entry.details,
     })
 }
@@ -476,8 +476,11 @@ mod tests {
             )
         );
         assert_eq!(d.entry.details, ["why it matters", "- a sub point"]);
+        let json = dropped_json(d);
+        let pick = Pick::Exact(json["raw"].as_str().unwrap().into());
+        assert!(dropped_hits(&pick, d));
 
-        let (back, was) = restore(&out, sheet::INBOX, |d| d.text == "second ask").unwrap();
+        let (back, was) = restore(&out, sheet::INBOX, |d| dropped_hits(&pick, d)).unwrap();
         assert_eq!(was.text, "second ask");
         assert_eq!(back, SHEET);
         assert!(dropped(&back).is_empty());
