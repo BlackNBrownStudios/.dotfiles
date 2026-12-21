@@ -104,6 +104,18 @@ fn say_unread(f: &json::Value, required: &json::Value) -> bool {
             "{r} is missing, so the rules that read it are off"
         ));
     }
+    let unread: Vec<String> = f
+        .at("unfetched")
+        .items()
+        .iter()
+        .map(json::Value::text)
+        .collect();
+    if !unread.is_empty() {
+        say(&format!(
+            "merges unread for {}, so throughput-drop is off there",
+            unread.join(", ")
+        ));
+    }
     read
 }
 

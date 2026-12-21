@@ -234,7 +234,7 @@ pub fn rows(f: &Value, l: &Limits) -> Vec<Value> {
     let p = f.at("prom").items();
     let snap = |i: usize| p.get(i).unwrap_or(&Value::Null);
     let a = snap(0);
-    if *a != Value::Null {
+    if prom_read(f) {
         out.extend(starved(a, l));
         out.extend(host_overload([a, snap(1), snap(2)], l));
     }

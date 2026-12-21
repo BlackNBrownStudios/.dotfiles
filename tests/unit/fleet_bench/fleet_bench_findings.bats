@@ -448,7 +448,8 @@ report"
   { cat "$FX/merges.tsv"; echo '!unity-core-playground'; } > "$SANDBOX/merges.tsv"
   export BENCH_MERGES_TSV="$SANDBOX/merges.tsv"
   run fired 15:00
-  refute_output --partial throughput-drop
+  assert_output --partial 'merges unread for unity-core-playground, so throughput-drop is off there'
+  refute_line --regexp '^throughput-drop'
   assert_line 'starved pool:unity'
 }
 

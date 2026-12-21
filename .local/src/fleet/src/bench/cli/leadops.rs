@@ -12,7 +12,7 @@
 //!   row as compact `{project, id, since, h}`; nothing when there is none.
 
 use super::{flags_only, need, print, stdin_values, whole, Fail};
-use crate::bench::{board, lead, wants};
+use crate::bench::{board, lead, oldest_request};
 use crate::call::Call;
 use crate::json;
 use std::path::Path;
@@ -60,7 +60,7 @@ fn lead_cmd(c: &Call) -> Result<(), Fail> {
 fn oldest_cmd(c: &Call) -> Result<(), Fail> {
     flags_only(c, &["--now"])?;
     let t = whole::<i64>(c, "--now")?;
-    let rows = wants::oldest(&stdin_values()?, t).map_err(Fail::Read)?;
+    let rows = oldest_request::oldest(&stdin_values()?, t).map_err(Fail::Read)?;
     print(&rows.iter().map(|r| r.to_json() + "\n").collect::<String>())
 }
 

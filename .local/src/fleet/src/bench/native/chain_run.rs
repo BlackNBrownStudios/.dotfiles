@@ -138,8 +138,7 @@ fn run_all(sections: Vec<Section>) -> Vec<(&'static str, String)> {
     })
 }
 
-/// The count's sections in the order the bash printed them; `request` is computed from lead once
-/// it ran.
+/// The count's sections in the order the bash printed them.
 const ORDER: [&str; 13] = [
     "links", "epics", "rel", "request", "board", "prio", "local", "plans", "routes", "reds",
     "spent", "pipeline", "ready",
@@ -149,12 +148,15 @@ const ORDER: [&str; 13] = [
 const FIX: [&str; 2] = ["links", "reds"];
 
 fn counts(r: &Run, fix_only: bool) -> String {
-    let mut sections: Vec<Section> = vec![sec("links", || links(r)), sec("reds", || reds(r))];
+    let mut sections: Vec<Section> = vec![
+        sec("links", || links(r).unwrap_or_default()),
+        sec("reds", || reds(r)),
+    ];
     if !fix_only {
         sections.extend([
             sec("epics", || epics(r)),
             sec("rel", || bash_file(r, "--release")),
-            sec("lead", || lead(r).1),
+            sec("request", || request_line(&lead(r).1)),
             sec("board", || board(r)),
             sec("local", || local(r)),
             sec("prio", || prio(r)),
@@ -174,10 +176,7 @@ fn counts(r: &Run, fix_only: bool) -> String {
     ORDER
         .iter()
         .filter(|n| !fix_only || FIX.contains(n))
-        .map(|name| match *name {
-            "request" => request_line(text("lead")),
-            n => text(n).to_string(),
-        })
+        .map(|name| text(name).to_string())
         .collect()
 }
 
@@ -292,11 +291,7 @@ fn ci_claimed(ci: &Path) -> Option<String> {
 /// file, counted by `store chain-links`; board_orphan_started's rows become the count of those seen
 /// orphaned for reap_grace or longer (`store orphan-held`). Nothing when a source read cannot be
 /// answered.
-fn links(r: &Run) -> String {
-    links_counted(r).unwrap_or_default()
-}
-
-fn links_counted(r: &Run) -> Option<String> {
+fn links(r: &Run) -> Option<String> {
     let (t, days) = (r.t, r.days());
     let (src, reopens) = links_sources(r);
     let rules = link_rules(r, &src)?;

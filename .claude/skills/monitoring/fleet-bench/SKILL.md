@@ -110,6 +110,7 @@ Benchmark the agent fleet from counted facts: where every live session is in its
 
 - **Demand is sessions, not runs.** Local runs fall by design once gates move to the pool, so runs/h would read that as demand gone.
 - **Episode.** The time a rule first fired for a scope. It outlives a gap up to `finding_clear_min` (60), so one outage is one episode, and a recurrence after that is a new one. `fact` is `<rule> <scope> @<episode>`, the key a ledger pages once on. There are no close rows: a finding is open while its newest row is inside the clear window.
+- **Unread source.** It is said on stderr and files no finding. A pass that failed or read no Prometheus is not recorded, so past the clear window the list prints `no evaluation since ...` instead of `none open`.
 - **Thresholds** are starting points set from the 10-29 replay. Defaults are in the code; a `finding_*=` line in `KPI_THRESHOLDS` overrides one.
 - **Replay.** `tests/fixtures/bench-replay-1029/` is that day, read through `BENCH_NOW`, `BENCH_PROM_TSV`, `BENCH_MERGES_TSV` and `BENCH_RUNS_TSV`. The rules fire at 09:30 (pool), 13:00 (local slots) and 14:20 (merges); the human found it at 19:59.
 

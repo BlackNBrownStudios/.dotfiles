@@ -524,6 +524,11 @@ caused() {
   )
 }
 
+# orphan_row: the board of $BJSON.ok plus one row marked doing that no item works, written to $BJSON
+orphan_row() {
+  jq -c '.rows += [{project: "game", owner: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+}
+
 # board_row <state> <text>: an open row on the agent board, as `notes ptask --owner agent list` prints it, with
 # the marker fleet-bench files it with (caused; its id given as `<!-- id:X -->` in the text, else ar-5<line>)
 board_row() {

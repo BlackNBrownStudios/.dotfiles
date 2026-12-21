@@ -121,16 +121,15 @@ LIB
   sed -i 's|o/other#9|9|' "$DONE"
   check 'untracked_merged_prs 1 (max 0)'
   # a started row no active item names
-  jq -c '.rows += [{project: "game", owner: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+  orphan_row
   check 'board_orphan_started 1 (max 0)'
   # under the orphan pass's DISPATCH_REAP_GRACE a row counts only once seen orphaned on every count for the grace, the
   # pass's own first-sighting rule: one read of the queue and the board can catch a row between two writes (an item done
   # before agent-land closes its row, a start before its add, a gated owner missing from one board read; ar-6517, 8 fixes
   # that each carved out one window). With no grace in the conf it is the strict count, as above.
-  g5() { jq -c '.rows += [{project: "game", owner: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"; }
   seen="$FLEET_BENCH_DIR/chain.orphans.tsv"
   printf 'DISPATCH_REAP_GRACE=600\n' > "$BENCH_DISPATCH_CONF"
-  rm -f "$seen"; g5
+  rm -f "$seen"; orphan_row
   run "$SUBJECT" chain --check
   assert_success
   assert_equal "$(cat "$seen")" "$(printf '%s\ngame:g-5\t%s' "$T0" "$T0")"
@@ -147,7 +146,7 @@ LIB
   BENCH_NOW=$((T0 + 700)) run "$SUBJECT" chain --check
   assert_success
   assert_equal "$(cat "$seen")" $((T0 + 700))
-  g5
+  orphan_row
   BENCH_NOW=$((T0 + 900)) run "$SUBJECT" chain --check
   assert_success
   # a sighting from a count CHAIN_ORPHAN_GAP_S (2h) or more ago restarts: the counts between say nothing of the row;
@@ -157,12 +156,12 @@ LIB
   assert_success
   printf '%s\ngame:g-5\t%s\n' $((T0 - 3600)) $((T0 - 7200)) > "$seen"
   check 'board_orphan_started 1 (max 0)'
-  rm -f "$BENCH_DISPATCH_CONF"; g5
+  rm -f "$BENCH_DISPATCH_CONF"; orphan_row
   check 'board_orphan_started 1 (max 0)'
   rm -f "$BENCH_INGEST"
   # while a store sync is behind (store-sync-fresh's probe fails), a row closed on another host reads as an orphan here,
   # so the KPI is unreadable, never a trip, and says which sync (ar-6517: razer-laptop's notes stalled 11:08 to 16:54)
-  jq -c '.rows += [{project: "game", owner: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+  orphan_row
   printf '#!/usr/bin/env bash\necho "this machine: store sync current: last COMPLETE 0 min ago (limit 30)"\necho "notes store sync stuck: a merge conflict"\nexit 1\n' > "$SANDBOX/bin/sync-stub"
   chmod +x "$SANDBOX/bin/sync-stub"
   BENCH_SYNC_CMD=sync-stub run "$SUBJECT" chain --check
@@ -422,7 +421,7 @@ LIB
   [ "$status" -le 2 ] || fail "doctor_fail: exit $status: $output"
   assert_equal "$(head -1 "$FLEET_BENCH_DIR/chain.0.counts")" "$T0"
   # a probe naming a fix key and another key under a watermark grades both: the other from the full count, the fix key from its own
-  jq -c '.rows += [{project: "game", owner: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
+  cp "$BJSON" "$BJSON.ok" && orphan_row
   rm -f "$FLEET_BENCH_DIR"/chain.*.counts
   SENTINEL_SINCE=$((T0 - 60)) run "$SUBJECT" kpi --check '^(board_orphan_started|merged_open_rows)$'
   assert_failure 1

@@ -34,6 +34,7 @@ pub mod merges;
 pub mod models;
 pub mod native;
 pub mod notes;
+pub mod oldest_request;
 pub mod orphans;
 pub mod outcomes;
 pub mod pipeline;
@@ -66,7 +67,6 @@ pub mod unrecorded;
 pub mod vals;
 pub mod verbs;
 pub mod waits;
-pub mod wants;
 pub mod watch;
 pub mod worktrees;
 

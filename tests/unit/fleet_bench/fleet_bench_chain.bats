@@ -19,9 +19,8 @@ bats_require_minimum_version 1.5.0
   chain_fixture
   # a started row no active item names, and the board without it
   cp "$BJSON" "$BJSON.ok"
-  orphan() { jq -c '.rows += [{project: "game", owner: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"; }
   no_orphan() { cp "$BJSON.ok" "$BJSON"; }
-  orphan
+  orphan_row
   run "$SUBJECT" chain --check --kpi board_orphan_started
   assert_failure 1
   assert_output 'board_orphan_started 1 (max 0)'
@@ -62,7 +61,7 @@ bats_require_minimum_version 1.5.0
   assert_equal "$(head -1 "$FLEET_BENCH_DIR/chain.0.counts")" "$T0"
   # a recheck reads the sources now, never a count taken before it started (ar-6517), and a later
   # watch of the same recheck reads the count it took; a daemon pass still reads the hour's count
-  orphan
+  orphan_row
   BENCH_NOW=$((T0 + 60)) run "$SUBJECT" chain --check --kpi board_orphan_started
   assert_success
   BENCH_NOW=$((T0 + 60)) SENTINEL_RECHECK_AT=$((T0 + 30)) run "$SUBJECT" chain --check --kpi board_orphan_started
@@ -78,7 +77,7 @@ bats_require_minimum_version 1.5.0
   assert_failure 2
   assert_output 'unreadable: doctor_fail could not be counted'
   # the whole chain exits 1 while any KPI is past its bound, and names the unreadable one only after
-  orphan
+  orphan_row
   run "$SUBJECT" chain --check
   assert_failure 1
   assert_output --partial 'board_orphan_started 1 (max 0)'
@@ -132,7 +131,7 @@ bats_require_minimum_version 1.5.0
 @test "kpi --check: reads the chain count the chain-<key> watches took, not a count of its own (ar-7464)" {
   chain_fixture
   cp "$BJSON" "$BJSON.ok"
-  jq -c '.rows += [{project: "game", owner: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+  orphan_row
   run "$SUBJECT" chain --check --kpi board_orphan_started
   assert_failure 1
   # the sources change, and the probe of a later watch in the same pass still grades the pass's count

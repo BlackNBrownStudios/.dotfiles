@@ -17,23 +17,27 @@
 //! - `unrecorded-kpi --wide FILE`: unrecorded_model_share's object, from the 7d models report on
 //!   stdin (nothing on empty stdin) and the 28d one in `--wide` (an empty file reads its 28d value
 //!   null).
+//! - `mode-annotate --run-types FILE --mode M`: the models stream on stdin, each item tagged with whether the
+//!   mode takes it.
 
 use super::{flags_only, moved, need, print, stdin_value, text_of, whole, Fail};
 use crate::bench::{board, live, models, outcomes, unrecorded};
 use crate::call::Call;
 use crate::json::{self, Value};
+use crate::runtypes::RunTypes;
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 
 /// The ops this file answers.
-const OPS: [&str; 6] = [
+const OPS: [&str; 7] = [
     "models-json",
     "models-table",
     "trainee-pool",
     "nearest-promotion",
     "trainee-pairs",
     "unrecorded-kpi",
+    "mode-annotate",
 ];
 
 /// The models op's exit code (the trainee ops exit 1 with nothing to print), or None for an op
@@ -69,6 +73,14 @@ fn run(c: &Call) -> Result<i32, Fail> {
             return text_exit(models::trainee_pairs(&stdin_value()?).map_err(Fail::Read)?);
         }
         "unrecorded-kpi" => unrecorded_op(c)?,
+        "mode-annotate" => {
+            flags_only(c, &["--run-types", "--mode"])?;
+            let rt = RunTypes::load(need(c, "--run-types")?).map_err(Fail::Read)?;
+            let code = rt.annotate(need(c, "--mode")?).map_err(Fail::Read)?;
+            if code != 0 {
+                return Err(Fail::Read(format!("mode-annotate: jq exited {code}")));
+            }
+        }
         op => return Err(Fail::Usage(format!("no op {op}"))),
     }
     Ok(0)
