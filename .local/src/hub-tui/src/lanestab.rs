@@ -155,8 +155,10 @@ mod tests {
     #[test]
     fn the_state_chip_keeps_only_its_lanes() {
         let l = lanes();
-        let mut t = DataTable::default();
-        t.view = hub_core::table::View::new::<Lane>("", "canary", "", "");
+        let t = DataTable {
+            view: hub_core::table::View::new::<Lane>("", "canary", "", ""),
+            ..Default::default()
+        };
         let text: Vec<String> = page(Some(&l), &t, Palette::default(), 160)
             .iter()
             .map(plain)
