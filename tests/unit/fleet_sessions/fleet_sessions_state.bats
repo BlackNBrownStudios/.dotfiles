@@ -414,6 +414,27 @@ load 'common'
   [ ! -e "$FLEET_SHEPHERD_DIR/labels/sid-recent" ]
 }
 
+@test "tick prunes a gone session's nudge entry and close claim unseen FLEET_LEDGER_KEEP_D, never a key that is not a session id (ar-10961)" {
+  landed_fixture
+  "$REPO_ROOT/.local/bin/fleet-sessions" tick
+  local gone=e771a769-45af-4e68-8e96-96ecc365031b fresh=b92ceac5-044b-437a-b01d-b7658b2b22bd
+  mkdir -p "$FLEET_SHEPHERD_DIR/.closed"
+  for f in "$gone" "$fresh" .closed/"$gone" finding-throughput-drop; do echo 'fact: DONE' > "$FLEET_SHEPHERD_DIR/$f"; done
+  touch -d '-15 days' "$FLEET_SHEPHERD_DIR/$gone" "$FLEET_SHEPHERD_DIR/.closed/$gone" "$FLEET_SHEPHERD_DIR/finding-throughput-drop"
+  touch -d '-1 day' "$FLEET_SHEPHERD_DIR/$fresh"
+  # NEGATIVE CONTROL: a keep longer than the entry's age keeps it
+  FLEET_LEDGER_KEEP_D=30 run "$REPO_ROOT/.local/bin/fleet-sessions" tick
+  assert_success
+  [ -f "$FLEET_SHEPHERD_DIR/$gone" ]
+  run "$REPO_ROOT/.local/bin/fleet-sessions" tick
+  assert_success
+  [ ! -e "$FLEET_SHEPHERD_DIR/$gone" ]
+  [ ! -e "$FLEET_SHEPHERD_DIR/.closed/$gone" ]
+  [ -f "$FLEET_SHEPHERD_DIR/$fresh" ]
+  [ -f "$FLEET_SHEPHERD_DIR/finding-throughput-drop" ]
+  [ -f "$FLEET_SHEPHERD_DIR/watch.state" ]
+}
+
 @test "label takes the short id the list views print: a unique prefix of 8 or more characters (2026-11-30)" {
   export PANEL_SID=a34ec339-5fff-41cc-85f6-9332e1e799e0
   landed_fixture

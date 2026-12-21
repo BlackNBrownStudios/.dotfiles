@@ -26,7 +26,7 @@
 //!   ones it needs: `nudged SID FACT` and `escalated SID FACT` (exit 1 for no), `mark SID FACT`,
 //!   `mark-close SID`, `mark-release SID`, `escalate --bench B SID FACT`, `release-left [CACHE]` (rows on
 //!   stdin; with the pass cache, also each green repo's NIGHTLY entry), `labels-of SID`, `resolve-sid --panel P WHO`, `label --panel P WHO OP...`,
-//!   `prune-labels --grace-h H CELLS`. A refusal exits with the bash function's own code and line.
+//!   `prune-ledger --grace-h H --keep-d D CELLS`. A refusal exits with the bash function's own code and line.
 //! - `collect` (collect, `cli/collect_cmd.rs`): the pass's rows, one tab-separated record a line,
 //!   every session's built and handed to its tail, then the NIGHTLY, CHECKOUT and SHARED rows. It
 //!   takes every flag of the health ops below plus the ledger's and its own.
@@ -172,7 +172,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "landed-named" | "pr-made-here" | "own-prs" => proof_op(c),
         "critical-of" | "pr-owner" => landing_op(c),
         "nudged" | "escalated" | "mark" | "mark-close" | "mark-release" | "escalate"
-        | "release-left" | "labels-of" | "resolve-sid" | "label" | "prune-labels" => ledger_op(c),
+        | "release-left" | "labels-of" | "resolve-sid" | "label" | "prune-ledger" => ledger_op(c),
         "pending-asks" => asks_op(c),
         "quiet-before" | "store-tops" => panes_op(c),
         "explain" | "close-view" | "list-view" | "holder-row" | "worker-view" => view_op(c),
@@ -635,6 +635,7 @@ pub(super) const LEDGER_FLAGS: &[&str] = &[
     "--bench",
     "--panel",
     "--grace-h",
+    "--keep-d",
 ];
 
 fn path<'a>(c: &'a Call, name: &str) -> Result<&'a Path, String> {
@@ -703,7 +704,7 @@ fn ledger_op(c: &Call) -> Result<i32, String> {
     })
 }
 
-/// The label ops of `ledger_op`: `labels-of`, `resolve-sid`, `label`, `prune-labels`.
+/// The label ops of `ledger_op`: `labels-of`, `resolve-sid`, `label`, `prune-ledger`.
 fn labels_op(c: &Call, l: &Ledger, t: i64) -> Result<Result<(), Refused>, String> {
     let w = |i: usize| c.words.get(i).map_or("", String::as_str);
     Ok(match c.op.as_str() {
@@ -723,9 +724,10 @@ fn labels_op(c: &Call, l: &Ledger, t: i64) -> Result<Result<(), Refused>, String
             let ops = c.words.get(1..).unwrap_or_default();
             l.label(w(0), ops, &live).map(|s| emit(&s))
         }
-        "prune-labels" => {
+        "prune-ledger" => {
             exactly(c, 1)?;
-            l.prune_labels(Path::new(w(0)), whole(c, "--grace-h")?, t);
+            let (grace_h, keep_d) = (whole(c, "--grace-h")?, whole(c, "--keep-d")?);
+            l.prune_ledger(Path::new(w(0)), grace_h, keep_d, t);
             Ok(())
         }
         op => return Err(format!("no op {op}")),
@@ -1270,7 +1272,15 @@ mod tests {
         assert_eq!(call(&["mark-close", "--", ".."]), 2, "bad session id");
         assert_eq!(call(&["escalate", "--", "sid-1"]), 2, "usage");
         assert_eq!(
-            call(&["prune-labels", "--grace-h", "x", "--", "c"]),
+            call(&[
+                "prune-ledger",
+                "--grace-h",
+                "x",
+                "--keep-d",
+                "14",
+                "--",
+                "c"
+            ]),
             EX_USAGE
         );
         assert_eq!(

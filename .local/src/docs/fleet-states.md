@@ -236,7 +236,7 @@ Where a `~/.agent` store lives, and which file writes it, is not a row here: the
 
 ## Labels and stages on screen
 
-Labels live in `~/.agent/shepherd/labels/<session id>`, one per line, and nowhere else. The window options are a copy for display: nothing reads them back as fact. Each tick touches the file of every session it has a row for and removes one unseen `FLEET_LABEL_GRACE_H` (24h, `prune_labels`), so a reboot that reads no rows until the restore keeps a `manual` hold. A session that left the fleet keeps its file until then, so letting one go is a decision, not a wait: `fleet-sessions label <full id> -name` removes a gone session's label at once (only removals; ar-10529), which clears the Sentinel `coordinator-gone` watch on its next probe.
+Labels live in `~/.agent/shepherd/labels/<session id>`, one per line, and nowhere else. The window options are a copy for display: nothing reads them back as fact. Each tick touches the file of every session it has a row for and removes one unseen `FLEET_LABEL_GRACE_H` (24h, `prune_ledger`), so a reboot that reads no rows until the restore keeps a `manual` hold. The same sweep removes a session's shepherd nudge entry and `.closed` claim unseen `FLEET_LEDGER_KEEP_D` (14 days), and never a ledger key that is not a session id (the release keys, the logs; ar-10961). A session that left the fleet keeps its file until then, so letting one go is a decision, not a wait: `fleet-sessions label <full id> -name` removes a gone session's label at once (only removals; ar-10529), which clears the Sentinel `coordinator-gone` watch on its next probe.
 
 | To | Do |
 | --- | --- |

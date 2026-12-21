@@ -256,6 +256,7 @@ wait_handoff() {
   [ "$waited" -ge "$HANDOFF_AFTER" ] || return 0
   local note out
   note="$(store_dir handoffs --write)" || { handoff_off=1; echo "wait: not handed off (no handoffs store, store_dir says why above), waiting on" >&2; return 0; }
+  handoff_prune "$note"
   note="$note/$item-land-${pr_ref//[\/#]/-}.md"
   { mkdir -p "${note%/*}" && handoff_note >"$note"; } 2>/dev/null || { handoff_off=1; return 0; }
   out=$(agent-queue handoff "$item" --note "$note" --await "$pr_ref" --dir "$PWD" 2>&1) || {
@@ -266,6 +267,19 @@ wait_handoff() {
   echo "$out"
   echo "agent-land: waited ${waited}s on #$pr's checks, past the cache TTL: $item is handed off, end this session now (/wind-down, not auto)" >&2
   exit 6
+}
+
+# handoff_prune <notes dir>: a note is read by the session its item starts next and by nothing after, and 451 sat in
+# the store on 2026-12-21 (ar-10961). Each handoff removes the notes older than land.HANDOFF_KEEP_D days
+# (AGENT_LAND_HANDOFF_KEEP_D wins) that no queued, running or review item names (an item records its note's path).
+# An unreadable keep or queue store prunes nothing, the keep saying so on stderr.
+handoff_prune() {
+  local q f keep="${AGENT_LAND_HANDOFF_KEEP_D:-$(agent-core settings get land.HANDOFF_KEEP_D)}"
+  [[ "$keep" =~ ^[1-9][0-9]*$ ]] || { echo "agent-land: land.HANDOFF_KEEP_D is not a whole number above 0 (AGENT_LAND_HANDOFF_KEEP_D, else settings get land.HANDOFF_KEEP_D); no handoff note pruned" >&2; return 0; }
+  q="${AGENT_QUEUE_DIR:-$(store_dir queue 2>/dev/null)}" && [ -d "$q" ] || return 0
+  while IFS= read -r -d '' f; do
+    grep -rqF -- "${f##*/}" "$q/queued" "$q/running" "$q/review" 2>/dev/null || rm -f -- "$f"
+  done < <(find "$1" -maxdepth 1 -type f -name '*.md' -mtime "+$keep" -print0 2>/dev/null)
 }
 
 # handoff_note: what the next session reads: the landing to re-run, as this one was started. A repo with its own

@@ -8,7 +8,8 @@
 ledger_store() {
   local op="$1"; shift
   sess_store "$op" --ledger "$LEDGER" --closed "$CLOSED" --nudges "$NUDGES" --labels "$LABELS" --state "$STATE_FILE" \
-    --bench "${FLEET_BENCH:-fleet-bench}" --panel "${AGENT_PANEL:-agent-panel}" --grace-h "${FLEET_LABEL_GRACE_H:-24}" -- "$@"
+    --bench "${FLEET_BENCH:-fleet-bench}" --panel "${AGENT_PANEL:-agent-panel}" --grace-h "${FLEET_LABEL_GRACE_H:-24}" \
+    --keep-d "$FLEET_LEDGER_KEEP_D" -- "$@"
 }
 
 # nudged <sid> <fact> -> exit 0 when this fact was already nudged for this session.
@@ -36,8 +37,9 @@ escalate() { ledger_store escalate "$@"; }
 # session's id, target, tmux target or tmux session, else the one live id it starts (8 characters or more).
 resolve_sid() { ledger_store resolve-sid "$1"; }
 
-# prune_labels <cells file>: the tick's label sweep, a file unseen FLEET_LABEL_GRACE_H (24h) removed (ar-4148).
-prune_labels() { ledger_store prune-labels "$1"; }
+# prune_ledger <cells file>: the tick's sweep, a label file unseen FLEET_LABEL_GRACE_H (24h) removed (ar-4148), and a
+# session's nudge entry and close claim unseen FLEET_LEDGER_KEEP_D days (session.FLEET_LEDGER_KEEP_D, ar-10961).
+prune_ledger() { ledger_store prune-ledger "$1"; }
 
 # label <who> [+name|-name|^name ...]: add, remove or flip labels, put them on the session's tmux window,
 # then print them. `label self` may not add the human's `manual`; a session held open takes `stay` (ar-4124).
@@ -256,7 +258,7 @@ tick() {
         || cp "$LEDGER/watch.state" "$cur"
       new="$(transitions "$LEDGER/watch.state" "$cur")"
       [ -n "$new" ] && sed "s/^/$now  /" <<<"$new" >> "$LEDGER/watch.log"
-      prune_labels "$cur"
+      prune_ledger "$cur"
     fi
     cp "$cur" "$LEDGER/watch.state"
   ) 9>"$LEDGER/watch.lock" || rc=$?

@@ -492,11 +492,15 @@ impl Ledger<'_> {
         );
     }
 
-    /// The tick's label sweep: a session with a row in `cells` (its first tab field) has its label
-    /// file touched, so the file's mtime is when a tick last saw it; a file unseen `grace_h` hours is
-    /// removed. The grace, not one pass, decides: a reboot or a partial read reads no rows for a while,
-    /// and neither may take a `manual` hold (ar-4148).
-    pub fn prune_labels(&self, cells: &Path, grace_h: i64, now: i64) {
+    /// The tick's sweep over what the ledger keeps per session: a session with a row in `cells` (its
+    /// first tab field) has its files touched, so a file's mtime is when a tick last saw it. A label
+    /// file unseen `grace_h` hours is removed: the grace, not one pass, decides, as a reboot or a
+    /// partial read reads no rows for a while, and neither may take a `manual` hold (ar-4148). A
+    /// nudge entry (`<dir>/<sid>`) or a close claim (`.closed/<sid>`) unseen `keep_d` days is removed
+    /// too: nothing reads a gone session's claims, and 3017 entries and 2104 claims had built up since
+    /// 2026-11 (ar-10961). Only a session id's name is judged there, since the dir also holds the
+    /// logs and the finding and repo keys release_green and release_left own.
+    pub fn prune_ledger(&self, cells: &Path, grace_h: i64, keep_d: i64, now: i64) {
         let seen: HashSet<String> = read(cells)
             .map(|t| {
                 lines(&t)
@@ -505,33 +509,56 @@ impl Ledger<'_> {
                     .collect()
             })
             .unwrap_or_default();
-        let cut = now - grace_h * 3600;
-        let Ok(dir) = fs::read_dir(self.labels) else {
-            return;
-        };
-        for e in dir.flatten() {
-            let name = e.file_name().to_string_lossy().into_owned();
-            let p = e.path();
-            if name.starts_with('.') || !p.is_file() {
-                continue;
-            }
-            if seen.contains(&name) {
-                let _ = fs::OpenOptions::new()
-                    .append(true)
-                    .open(&p)
-                    .and_then(|f| f.set_modified(std::time::SystemTime::now()));
-                continue;
-            }
-            let m = fs::metadata(&p)
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_secs() as i64);
-            if m.is_some_and(|m| m < cut) {
-                let _ = fs::remove_file(&p);
-            }
+        sweep(self.labels, &seen, now - grace_h * 3600, |n| {
+            !n.starts_with('.')
+        });
+        let cut = now - keep_d * 86400;
+        sweep(self.dir, &seen, cut, session_id);
+        sweep(self.closed, &seen, cut, session_id);
+    }
+}
+
+/// Touch each file `judged` names in `dir` that `seen` holds, and remove each other one last
+/// modified before `cut` (epoch seconds).
+fn sweep(dir: &Path, seen: &HashSet<String>, cut: i64, judged: fn(&str) -> bool) {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let p = e.path();
+        if !judged(&name) || !p.is_file() {
+            continue;
+        }
+        if seen.contains(&name) {
+            let _ = fs::OpenOptions::new()
+                .append(true)
+                .open(&p)
+                .and_then(|f| f.set_modified(std::time::SystemTime::now()));
+            continue;
+        }
+        let m = fs::metadata(&p)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64);
+        if m.is_some_and(|m| m < cut) {
+            let _ = fs::remove_file(&p);
         }
     }
+}
+
+/// A session id as Claude and Codex write one: 8-4-4-4-12 hex digits.
+fn session_id(n: &str) -> bool {
+    let b = n.as_bytes();
+    b.len() == 36
+        && b.iter().enumerate().all(|(i, c)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                *c == b'-'
+            } else {
+                c.is_ascii_hexdigit()
+            }
+        })
 }
 
 /// `[A-Za-z0-9][A-Za-z0-9:._-]*`
@@ -1067,26 +1094,31 @@ mod tests {
         assert!(lv.resolve("a34ec3").is_err());
     }
 
+    /// Set `p`'s mtime `secs` in the past.
+    fn age(p: &Path, secs: u64) {
+        let t = std::time::SystemTime::now() - std::time::Duration::from_secs(secs);
+        fs::OpenOptions::new()
+            .append(true)
+            .open(p)
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
+    }
+
     #[test]
     fn the_sweep_keeps_a_seen_or_fresh_label_file_and_removes_one_unseen_past_the_grace() {
         let f = Fix::new("ledger-prune");
         with(&f, |l| {
-            let old = std::time::SystemTime::now() - std::time::Duration::from_secs(48 * 3600);
             for sid in ["seen", "fresh", "stale"] {
                 write(&l.labels.join(sid), "manual\n");
             }
             write(&l.labels.join(".tmp"), "x\n");
             for sid in ["seen", "stale", ".tmp"] {
-                fs::OpenOptions::new()
-                    .append(true)
-                    .open(l.labels.join(sid))
-                    .unwrap()
-                    .set_modified(old)
-                    .unwrap();
+                age(&l.labels.join(sid), 48 * 3600);
             }
             let cells = f.s.0.join("cells");
             write(&cells, "seen\tWORKING\n");
-            l.prune_labels(&cells, 24, now());
+            l.prune_ledger(&cells, 24, 14, now());
             assert!(l.labels.join("seen").exists());
             assert!(l.labels.join("fresh").exists());
             assert!(!l.labels.join("stale").exists());
@@ -1098,8 +1130,62 @@ mod tests {
                 .unwrap()
                 .modified()
                 .unwrap();
-            assert!(m > old, "a seen file is touched");
+            assert!(
+                m > std::time::SystemTime::now() - std::time::Duration::from_secs(3600),
+                "a seen file is touched"
+            );
         });
+    }
+
+    #[test]
+    fn the_sweep_removes_a_gone_sessions_nudge_entry_and_close_claim_past_keep_days_only() {
+        let f = Fix::new("ledger-prune-keep");
+        with(&f, |l| {
+            let (seen, fresh, gone) = (
+                "6139aee4-d517-40c0-8d54-5c66b698d6ae",
+                "b92ceac5-044b-437a-b01d-b7658b2b22bd",
+                "e771a769-45af-4e68-8e96-96ecc365031b",
+            );
+            let old = 15 * 86400;
+            for sid in [seen, fresh, gone] {
+                write(&l.dir.join(sid), "fact: DONE\n");
+                write(&l.closed.join(sid), "");
+            }
+            // Keys that are not a session's: a finding, a repo, the logs. Never judged, however old.
+            for key in ["finding-throughput-drop", "unity-core-playground", "log.md"] {
+                write(&l.dir.join(key), "x\n");
+                age(&l.dir.join(key), old);
+            }
+            for sid in [seen, gone] {
+                age(&l.dir.join(sid), old);
+                age(&l.closed.join(sid), old);
+            }
+            let cells = f.s.0.join("cells");
+            write(&cells, &format!("{seen}\tWORKING\n"));
+            l.prune_ledger(&cells, 24, 14, now());
+            for d in [l.dir, l.closed] {
+                assert!(d.join(seen).exists(), "a seen session keeps its claims");
+                assert!(d.join(fresh).exists(), "inside keep_d stays");
+                assert!(!d.join(gone).exists(), "a gone session's claims go");
+            }
+            for key in ["finding-throughput-drop", "unity-core-playground", "log.md"] {
+                assert!(l.dir.join(key).exists(), "{key} is not a session id");
+            }
+            // NEGATIVE CONTROL: the same gone entry inside a longer keep_d stays.
+            write(&l.dir.join(gone), "fact: DONE\n");
+            age(&l.dir.join(gone), old);
+            l.prune_ledger(&cells, 24, 30, now());
+            assert!(l.dir.join(gone).exists());
+        });
+    }
+
+    #[test]
+    fn a_session_id_is_8_4_4_4_12_hex_and_nothing_else() {
+        assert!(session_id("6139aee4-d517-40c0-8d54-5c66b698d6ae"));
+        assert!(!session_id("6139aee4-d517-40c0-8d54-5c66b698d6a"));
+        assert!(!session_id("6139aee4_d517-40c0-8d54-5c66b698d6ae"));
+        assert!(!session_id("agent-11-261115-010927"));
+        assert!(!session_id("g139aee4-d517-40c0-8d54-5c66b698d6ae"));
     }
 
     fn now() -> i64 {

@@ -738,6 +738,29 @@ pending_checks() {
   assert_output 0
 }
 
+@test "a handoff removes the notes older than AGENT_LAND_HANDOFF_KEEP_D that no open item names, never a named or fresh one (ar-10961)" {
+  item ship
+  handoff_stub 0
+  pending_checks
+  h="$HOME/.agent/handoffs"
+  mkdir -p "$h" "$AGENT_QUEUE_DIR/queued"
+  printf 'x\n' >"$h/gone-land-o-r-1.md"
+  printf 'x\n' >"$h/open-land-o-r-2.md"
+  printf 'x\n' >"$h/fresh-land-o-r-3.md"
+  printf 'handoff: %s\n' "$h/open-land-o-r-2.md" >"$AGENT_QUEUE_DIR/queued/open.md"
+  touch -d '-20 days' "$h/gone-land-o-r-1.md" "$h/open-land-o-r-2.md"
+  touch -d '-2 days' "$h/fresh-land-o-r-3.md"
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=1 AGENT_LAND_HANDOFF_KEEP_D=30 run "$LAND" 42 --item ship
+  assert_failure 6
+  [ -f "$h/gone-land-o-r-1.md" ]
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=1 run "$LAND" 42 --item ship
+  assert_failure 6
+  [ ! -e "$h/gone-land-o-r-1.md" ]
+  [ -f "$h/open-land-o-r-2.md" ]
+  [ -f "$h/fresh-land-o-r-3.md" ]
+  [ -f "$h/ship-land-o-r-42.md" ]
+}
+
 @test "the handoff note of a repo with a landing wrapper names it, carrying only the flags it takes, not the bare agent-land argv (ar-8795)" {
   item ship
   handoff_stub 0

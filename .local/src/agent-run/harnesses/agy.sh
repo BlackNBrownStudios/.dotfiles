@@ -35,6 +35,20 @@ harness_supports() {
   return 0
 }
 
+# agy_tmp_prune <dir>: the jail's TMPDIR is shared by every agy run on this host and nothing else empties it: 194 MB
+# sat in it on 2026-12-20 (ar-10961). A run is capped at the harness's timeout_min (180), so an entry with nothing
+# modified in run.AGY_TMP_KEEP_H hours (AGY_TMP_KEEP_H wins) is a finished run's. An unreadable keep prunes nothing
+# and says so on stderr.
+agy_tmp_prune() {
+  local e keep="${AGY_TMP_KEEP_H:-$(agent-core settings get run.AGY_TMP_KEEP_H)}"
+  [[ "$keep" =~ ^[1-9][0-9]*$ ]] || { echo "agy: run.AGY_TMP_KEEP_H is not a whole number above 0 (AGY_TMP_KEEP_H, else settings get run.AGY_TMP_KEEP_H); $1 not pruned" >&2; return 0; }
+  for e in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+    [ -e "$e" ] || [ -L "$e" ] || continue
+    [ -z "$(find "$e" -mmin "-$((keep * 60))" -print -quit 2>/dev/null)" ] || continue
+    rm -rf -- "$e" 2>/dev/null || true
+  done
+}
+
 # harness_sandbox - build the srt settings once, before the run: the profile's, plus agy's binary,
 # its state dir (the login) and the jail's tmp. A missing srt tool or agy refuses. The settings go on exit.
 harness_sandbox() {
@@ -42,6 +56,7 @@ harness_sandbox() {
   [ -z "$why" ] || { SANDBOX_WHY="srt cannot hold it: $why"; return 1; }
   [ -n "${AGY_RUNS:-}" ] || { store="$(store_dir agy --write)" && AGY_RUNS="$store/runs"; } || { SANDBOX_WHY="no agy run dir: the store registry has none (store_dir agy)"; return 1; }
   mkdir -p "$AGY_RUNS/tmp" || { SANDBOX_WHY="no run dir $AGY_RUNS"; return 1; }
+  agy_tmp_prune "$AGY_RUNS/tmp"
   AGY_SRT_SETTINGS="$(mktemp "$AGY_RUNS/srt-run.XXXXXX")" || { SANDBOX_WHY="no settings file in $AGY_RUNS"; return 1; }
   trap 'rm -f -- "$AGY_SRT_SETTINGS"' EXIT
   sandbox_agy_settings "$AGY_RUNS/tmp" >"$AGY_SRT_SETTINGS" && [ -s "$AGY_SRT_SETTINGS" ] ||
