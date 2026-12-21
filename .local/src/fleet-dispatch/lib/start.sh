@@ -359,9 +359,12 @@ start_resumed() {
 
 # start_claude_cmd: the claude launch of a fresh start; sets cmd_start's model, eff, ctx, acct, mode, sid, cmd and on (and clears verdict and sets pin on a pin). Returns 1 or 2 with the reason
 start_claude_cmd() {
-  # A pin is not the lane's pick, so like --model it logs no lane run. start_record writes pin=1 with it, so the
-  # model the start records stays a pin when the item is requeued (store claude-pin; P240 lost sonnet to opus, ar-10913).
-  [ -n "$model" ] || { model=$(dispatch_store claude-pin <<<"$it"); [ -z "$model" ] || { verdict=''; pin=1; }; }
+  # A pin is not the lane's pick, so like --model it logs no lane run. Either one makes start_record write pin=1, so the
+  # model the start records stays a pin when the item is requeued (store claude-pin; P240 lost sonnet to opus, ar-10913);
+  # a pass's claude start passes no --model (start_item_launch).
+  if [ -n "$model" ]; then pin=1
+  else model=$(dispatch_store claude-pin <<<"$it"); [ -z "$model" ] || { verdict=''; pin=1; }
+  fi
   [ -n "$model" ] || model=$(jq -r '.dispatch_model // empty' <<<"$verdict" 2>/dev/null)
   model=${model:-opus}
   eff=$(dispatch_store claude-effort <<<"$it") || return 2

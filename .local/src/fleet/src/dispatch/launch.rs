@@ -233,6 +233,7 @@ mod tests {
         assert_eq!(pin(&v(r#"{"model":"sonnet","sessions":"abc"}"#)), "");
         assert_eq!(pin(&v(r#"{"model":"opus","sessions":"abc","pin":""}"#)), "");
         assert_eq!(pin(&v(r#"{"model":"","sessions":"abc","pin":"1"}"#)), "");
+        assert_eq!(pin(&v(r#"{"model":"gpt","agent":"codex"}"#)), "");
         assert_eq!(pin(&v(r#"{"model":"gpt","agent":"codex","pin":"1"}"#)), "");
     }
 
