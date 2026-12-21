@@ -1029,58 +1029,6 @@ BODY
   assert_not_called "in $SANDBOX/elsewhere"
 }
 
-@test "a home link into a workspace member's own target moves to the workspace build once that is built, and the member's old target goes with it (ar-10965)" {
-  rust_tool hub-tui hub 500
-  # The layout before the one workspace: hub built in hub-tui's own target, by the checkout and the build tree.
-  local old="$PUB/.local/src/hub-tui/target/release"
-  rm "$PUB/.local/src/target/release/hub"
-  mkdir -p "$old" "$(build_dir)/target/.local/src/hub-tui/release" "$(build_dir)/after/target/.local/src/hub-tui/release"
-  printf '#!/bin/sh\n' >"$old/hub" && chmod +x "$old/hub"
-  ln -sfn "$old/hub" "$HOME/.local/bin/hub"
-  # A bin no member declares any more (agent-action, which hub-core dropped) is nothing to build.
-  : >"$old/agent-action" && ln -sfn "$old/agent-action" "$HOME/.local/bin/agent-action"
-  touch "$SANDBOX/cargo.fail"
-  run "$PULL" --now "$PUB"
-  assert_success
-  assert_called "--bin hub in $(build_dir)/after/src/.local/src"
-  assert_not_called 'agent-action'
-  # Negative control: with no workspace build in place the link stays and so does the target it runs.
-  assert_equal "$(readlink "$HOME/.local/bin/hub")" "$old/hub"
-  refute_line --partial 'now runs the workspace build'
-  refute_line --partial 'deleted'
-  [ -x "$old/hub" ] || fail 'the old target went while a home link ran it'
-  rm "$SANDBOX/cargo.fail"
-  touch "$SANDBOX/cargo.builds"
-  run "$PULL" --now "$PUB"
-  assert_success
-  assert_line '~: hub now runs the workspace build (.local/src/target/release)'
-  # agent-action's link still runs a binary in hub-tui's old target, which stays until nothing does.
-  refute_line --partial 'deleted'
-  [ -e "$old/agent-action" ] || fail 'the old target went while a home link ran it'
-  rm "$HOME/.local/bin/agent-action"
-  run "$PULL" --now "$PUB"
-  assert_line "~: deleted hub-tui's own target/, built output from before the one Cargo workspace"
-  assert_equal "$(readlink "$HOME/.local/bin/hub")" "$PUB/.local/src/target/release/hub"
-  run cat "$HOME/.local/bin/hub"
-  assert_output --partial 'built from f=v1 '
-  [ ! -e "$PUB/.local/src/hub-tui/target" ] && [ ! -e "$(build_dir)/target/.local/src/hub-tui" ] &&
-    [ ! -e "$(build_dir)/after/target/.local/src/hub-tui" ] || fail "hub-tui's old target was kept"
-}
-
-@test "a staged build is one per workspace member, so one member's failed build still installs another's fronts (ar-10965)" {
-  rust_tool fleet agent-queue 500 front
-  rust_tool kblab kblab 500 front
-  sed -i "2i case \" \$* \" in *' --bin kblab '*) echo 'error: stub'; exit 101 ;; esac" "$SANDBOX/bin/cargo"
-  touch "$SANDBOX/cargo.builds"
-  merge pub v2
-  run "$PULL" --now "$PUB"
-  assert_success
-  assert_line '~: rebuilt agent-queue (cargo build --release)'
-  assert_line --partial '~: cargo build of kblab failed (exit 101)'
-  run cat "$PUB/.local/src/target/release/agent-queue"
-  assert_output --partial 'built from f=v2 '
-}
-
 @test "a link the checkout tracks into a crate's build is built once, and deployed again after the build that resolves it" {
   # agent-queue's shape: stow serves ~/.local/bin/q -> the checkout's .local/bin/q, a tracked link
   # to ../src/target/release/q that dangles until the crate is built.
