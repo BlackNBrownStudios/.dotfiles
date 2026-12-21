@@ -1117,13 +1117,18 @@ fn verdict(line: &str) -> Option<Verdict<'_>> {
 pub fn nearest_promotion(out: &str, kinds: Option<&str>) -> String {
     let lines: Vec<&str> = out.lines().filter(|l| l.starts_with("trainee ")).collect();
     let all: Vec<Verdict> = lines.iter().filter_map(|l| verdict(l)).collect();
-    let verdicts = lines
+    // a verdict line that parses as none: the `?` case (a "no classed work" line is no verdict)
+    let unparsed = lines
         .iter()
         .filter(|l| {
             (l.contains(": stays") || l.contains(": would promote"))
                 && !l.ends_with(": stays: no classed trainee work yet")
+                && verdict(l).is_none()
         })
         .count();
+    if kinds.is_some_and(|k| json::parse(k.trim()).is_none()) {
+        return "- Nearest to promotion: ? (kinds.json unreadable)\n".into();
+    }
     let mut rows: Vec<&Verdict> = all
         .iter()
         .filter(|r| kind_ok(kinds, r.class.split('/').next().unwrap_or("")))
@@ -1142,7 +1147,7 @@ pub fn nearest_promotion(out: &str, kinds: Option<&str>) -> String {
             n.pair, n.why
         ),
         Some(n) => format!("{head}{} {}, held by: {}\n", n.pair, n.class, n.why),
-        None if verdicts > all.len() => {
+        None if unparsed > 0 => {
             format!("{head}? (model-lane score --dry trainee lines unreadable)\n")
         }
         None if !all.is_empty() => format!(
@@ -1331,6 +1336,11 @@ trainee opencode-go:glm: stays: no classed trainee work yet\n";
         assert_eq!(
             near("trainee fix agy:h: stays: landed 1 < 5\n"),
             "- Nearest to promotion: ? (model-lane score --dry trainee lines unreadable)\n"
+        );
+        // a registry that does not read says so, never that no pair is feedable
+        assert_eq!(
+            nearest_promotion("trainee fix/s a:b: stays: landed 1 < 5\n", Some("{broken")),
+            "- Nearest to promotion: ? (kinds.json unreadable)\n"
         );
         assert_eq!(
             near("trainee opencode-go:glm: stays: no classed trainee work yet\n"),

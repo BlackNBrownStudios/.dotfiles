@@ -309,7 +309,7 @@ models_section() {
 nearest_promotion_line() {
   local out
   out=$($BENCH_PROMOTE_CMD 2>/dev/null) || { echo "- Nearest to promotion: ? (model-lane score --dry unreadable)"; return 0; }
-  bench_store nearest-promotion --kinds "$BENCH_KINDS" <<<"$out"
+  bench_store nearest-promotion --kinds "$BENCH_KINDS" <<<"$out" || echo "- Nearest to promotion: ? (store nearest-promotion unreadable)"
 }
 
 # trainee_days <now>: one line for each of the last 7 UTC days, newest first: the trainee items landed that day (done
