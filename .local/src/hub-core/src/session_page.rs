@@ -37,7 +37,7 @@ const COUNTED: usize = 4;
 /// What `fleet-bench canary verdict` says, on exit 1, for a run with no score row yet.
 const NO_SCORE: [&str; 2] = ["has no score", "no run is scored yet"];
 /// How much of the oracle's reason a Canary part shows, scrubbed; the whole log is fleet-bench's.
-const REASON_MAX: usize = 200;
+const CANARY_REASON_MAX: usize = 200; // mechanism: one line of the page, the log keeps the rest
 
 /// One labelled line of the page.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -194,13 +194,7 @@ pub fn read(
     });
     let mut errors = vec![];
     let mut fail = |source: &str, why: String| errors.push(format!("{source}: {why}"));
-    let item = (!row.slug.is_empty())
-        .then(|| {
-            queue::show(runner, &row.slug)
-                .map_err(|e| fail("agent-queue", e))
-                .ok()
-        })
-        .flatten();
+    let item = item_of(runner, &row.slug, &mut fail);
     let words = item.as_ref().map(|i| i.item_text.as_str());
     let budget = words.and_then(|t| budget(shepherd, t).map_err(|e| fail("budget", e)).ok());
     let board = item
@@ -264,6 +258,16 @@ pub fn read(
         errors: Shown::notes(errors),
         now: Now::of(live),
     })
+}
+
+/// The row's queue item, None for a row with none or one that could not be read (said in `fail`).
+fn item_of(runner: &dyn Runner, slug: &str, fail: &mut dyn FnMut(&str, String)) -> Option<Item> {
+    if slug.is_empty() {
+        return None;
+    }
+    queue::show(runner, slug)
+        .map_err(|e| fail("agent-queue", e))
+        .ok()
 }
 
 fn name(r: &SessionRow) -> String {
@@ -483,7 +487,7 @@ fn canary_part(runner: &dyn Runner, i: &Item, fail: &mut dyn FnMut(&str, String)
         // a log line can carry a remote's token or a home path, so it is scrubbed as a failure is
         Some(why) => format!(
             "{task}: {verdict}, {}",
-            cap(&reading::failure(why), REASON_MAX)
+            cap(&reading::failure(why), CANARY_REASON_MAX)
         ),
         None => format!("{task}: {verdict}"),
     };
