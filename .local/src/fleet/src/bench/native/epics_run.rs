@@ -258,7 +258,10 @@ fn gather(r: &Run, project: Option<&str>, idle: bool) -> Result<Gathered, String
             .transpose()?;
         Ok(Gathered {
             items: join(items)?,
-            fx: join(fx)??,
+            fx: join(fx)?.unwrap_or_else(|e| {
+                io::say(&format!("epics: the forecast could not be read: {e}"));
+                None
+            }),
             projects: join(projects)??,
             idle,
         })

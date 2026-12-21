@@ -11,7 +11,7 @@
 # RED line (routes.rs watch_red_sig), so a doctor fault that trips the watch after a fixed one is a new red with its own fix
 # ladder, not the old row reopened. Keyed on the watch name, five unrelated faults reopened one row seven times and read as
 # a fix that did not hold (ar-9329). A fault already standing owns the red until it clears; the rest show as evidence.
-# Past its bound, epic_idle_h prints `RED epic <project>/<id>: ...` for each epic idle past it (store epic-idle --reds) as evidence;
+# Past its bound, epic_idle_h prints `RED epic <project>/<id>: ...` for each epic idle past it (epics-read --reds) as evidence;
 # its manifest's fault: '^RED (epic) ' keeps one cause, so its alert route's one ask owns every line (ar-10498).
 # Past its bound, ready_unstarted_h prints `RED ready <project>:<key>: ...` for each ready row past it, with dispatch's reason (chain_ready --reds).
 chain_check() {

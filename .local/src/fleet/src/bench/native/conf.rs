@@ -130,13 +130,12 @@ fn xdg(name: &str, fallback: &str) -> String {
         .unwrap_or_else(|| format!("{}/{fallback}", home()))
 }
 
-/// `$PLAN_STORE`, which plan-phases.sh resolves at load: else the registry's `plans` store under the agent store
-/// (`$AGENT_STORE_DIR`, else `~/.agent`).
+/// `$PLAN_STORE`, which plan-phases.sh resolves at load: else the registry's `plans` store.
 fn plan_store() -> String {
     std::env::var("PLAN_STORE")
         .ok()
         .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| format!("{}/plans", xdg("AGENT_STORE_DIR", ".agent")))
+        .unwrap_or_else(|| agent_core::store::path("plans").display().to_string())
 }
 
 /// The environment's `key` when it is set and not empty, else its default; "" for a key with none.
