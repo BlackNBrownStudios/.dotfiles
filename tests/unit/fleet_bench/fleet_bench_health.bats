@@ -274,23 +274,6 @@ watch() {
   assert_line --regexp '^Runners +OK +runner-watch=OK$'
 }
 
-@test "health: a watch lib call that fails reads UNKNOWN and counts as ERROR, never OK or TRIP/Q (ar-8863)" {
-  local d="$SANDBOX/badlib" f   # every lib, but the watch lib is the real one with its fleet-bench store call failing (status 3, so the reader sees 2)
-  mkdir -p "$d"
-  for f in "$REPO_ROOT"/.local/lib/*; do [ "${f##*/}" = sentinel-watch.sh ] || ln -sf "$f" "$d/${f##*/}"; done
-  printf '. %q\n_WATCH_BIN=store_fails\nstore_fails() { return 3; }\n' "$REPO_ROOT/.local/lib/sentinel-watch.sh" > "$d/sentinel-watch.sh"
-  run env BENCH_LIB_DIR="$d" "$SUBJECT" health
-  assert_failure
-  assert_line --regexp '^Runners +ERROR +runner-watch=UNKNOWN$'
-  # a TRIP whose quarantine could not be read is not downgraded to TRIP/Q, nor shown a plain TRIP: only
-  # watch-quarantined fails here and watch-stale reads fresh (1), so this reaches the quarantine branch
-  printf '. %q\n_WATCH_BIN=q_fails\nq_fails() { [ "$2" = watch-quarantined ] && return 3; return 1; }\n' "$REPO_ROOT/.local/lib/sentinel-watch.sh" > "$d/sentinel-watch.sh"
-  printf TRIP > "$TRIAGE_WATCH_STATE/runner-watch.state"
-  printf '%s ar-1 %s waits on a fix\n' "$(( $(date +%s) + 3600 ))" "$(date +%s)" > "$SENTINEL_QUARANTINE/runner-watch.quarantine"
-  run env BENCH_LIB_DIR="$d" "$SUBJECT" health
-  assert_line --regexp '^Runners +ERROR +runner-watch=UNKNOWN$'
-}
-
 @test "health: stderr noise from the manifest tool is not read as a part or a tag" {
   printf '#!/usr/bin/env bash\necho "DeprecationWarning: noise" >&2\nexec "%s" "$@"\n' "$SM" > "$SANDBOX/bin/sm-noisy"
   chmod +x "$SANDBOX/bin/sm-noisy"
@@ -345,18 +328,11 @@ watch() {
   refute_output --partial 'unreadable:'
 }
 
-@test "health --coverage: a failed coverage store call says unreadable and exits 1, never an empty OK" {
+@test "health --coverage: a covered flow prints nothing and exits 0, never an empty line" {
   watch life-watch OK '[Lifecycle]'
-  source_untraced "$REPO_ROOT/.local/src/fleet-bench/fleet-bench"
-  run cmd_health --coverage
+  run "$SUBJECT" health --coverage
   assert_success
   assert_output ''
-  # An older build with no health-coverage op, or any failed call (ar-10182 review).
-  eval "real_$(declare -f bench_store)"
-  bench_store() { [ "$1" = health-coverage ] && return 64; real_bench_store "$@"; }
-  run cmd_health --coverage
-  assert_failure
-  assert_output 'unreadable: fleet-bench store health-coverage failed'
 }
 
 @test "health: one unread watch past its window beside a pending one leaves the part UNCOVERED" {

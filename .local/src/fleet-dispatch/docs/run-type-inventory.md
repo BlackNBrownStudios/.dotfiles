@@ -37,7 +37,6 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/core.sh` | `item_end` | branch | passes the Codex, opencode, agy and Claude record paths to the item-end store op, which decides (runend.rs) | end_classifier | done |
 | `.local/src/fleet-dispatch/lib/core.sh` | `item_rollout` | branch | passes the Codex sessions dir to the item-rollout store op, which finds the rollout (ladder.rs item_rollout) | end_classifier | ar-3981 |
 | `.local/src/fleet-dispatch/lib/core.sh` | `main` | name | the verbs trainee-pool, trainee-review, trainee-reject and trainee-patch | item_match | keep |
-| `.local/src/fleet-dispatch/lib/hosts.sh` | `cmd_kit` | branch | a worker's kit is claude, codex, opencode, agy and srt | host_tool | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `harness_prep` | branch | agy prepares its srt settings, the others a lane sandbox | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `harness_ready_why` | branch | a worker runs a run type with a ready_probe (its tools, command, timeout and messages are the profile's: codex login, agy usage and its model list), or a sandboxed opencode harness with a config_dir (read from the map) | ready_probe | done |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `here_source_why` | branch | claude spends an account, not a source, so only another harness's source pins it to the host its login is on (claude-acct source-host); here_harness_why asks it at the pick, route at a start here | harnesses | keep |

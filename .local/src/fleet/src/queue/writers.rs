@@ -244,12 +244,16 @@ pub fn add_gates(
             rows.push(s);
             continue;
         }
-        let known = find_item(&w.dir, s)?.is_some()
-            || store::done_status(&w.dir, s).is_some_and(|d| !d.is_empty());
+        let active = find_item(&w.dir, s)?.is_some();
+        // A row this add just filed is that row's gate unless a live item holds its id: a finished item,
+        // returned to the row, would read as a dead after.
+        if row_shaped(s) && !active && has_word(rows_filed, s) {
+            rows.push(s);
+            continue;
+        }
+        let known = active || store::done_status(&w.dir, s).is_some_and(|d| !d.is_empty());
         if !row_shaped(s) || known {
             items.push(s);
-        } else if has_word(rows_filed, s) {
-            rows.push(s);
         } else {
             let tag = format!("after/{s}");
             let mut g = Engine::new(w);
@@ -591,6 +595,7 @@ pub(crate) mod fixture {
                 &d.join("bin/glue"),
                 "case $2 in pr-state) echo OPEN;; *) exit 0;; esac",
             ),
+            stale_pr: false,
         }
     }
 
@@ -788,6 +793,20 @@ mod tests {
             (g.items.as_str(), g.rows.as_str()),
             ("a", "ar-9"),
             "a row just filed is open"
+        );
+        done(&w, "ar-9", "cancelled", "");
+        let g = add_gates(&w, "x", "ar-9", "", "ar-9").unwrap();
+        assert_eq!(
+            (g.items.as_str(), g.rows.as_str()),
+            ("", "ar-9"),
+            "a row just filed is its gate though a cancelled item returned to it has its id"
+        );
+        item(&w, "running", "ar-10", "");
+        let g = add_gates(&w, "x", "ar-10", "", "ar-9 ar-10").unwrap();
+        assert_eq!(
+            (g.items.as_str(), g.rows.as_str()),
+            ("ar-10", ""),
+            "a live item kept under the row's id is still the gate"
         );
     }
 

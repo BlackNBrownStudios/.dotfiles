@@ -632,6 +632,7 @@ fn pr_guard(w: &World, f: &Path) -> Result<(), i32> {
             value: r,
             me: &slug,
             own_plan: "",
+            ..Ask::default()
         };
         let own = owners::owners(&items, &ask).map_err(|_| {
             die(format!(

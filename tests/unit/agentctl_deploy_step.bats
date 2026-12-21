@@ -43,8 +43,9 @@ side_commit() {
   git -C "$CHECKOUT" checkout -q -
 }
 
-# task <step> [sha]: the item agent-land files for a step of o/r#42 merged at <sha> (default the checkout's HEAD).
-task() { printf 'Run the step.\no/r#42 (merge %s) left this step for once its change is live: %s\n' "${2:-$MERGE}" "$1" > "$SANDBOX/task"; }
+# task <step> [sha] [repo]: the item agent-land files for a step of <repo>#42 (default o/.dotfiles, a stowed repo)
+# merged at <sha> (default the checkout's HEAD).
+task() { printf 'Run the step.\n%s#42 (merge %s) left this step for once its change is live: %s\n' "${3:-o/.dotfiles}" "${2:-$MERGE}" "$1" > "$SANDBOX/task"; }
 
 @test "a step that exits 0 in the checkout holding the merge is WORKED, run in that checkout and logged" {
   task 'pwd > ran.txt && echo step-said-hi'
@@ -88,6 +89,24 @@ task() { printf 'Run the step.\no/r#42 (merge %s) left this step for once its ch
   run "$STEP_BIN" after-deploy-42-x
   assert_success
   assert [ ! -e "$SANDBOX/pulls" ]
+}
+
+# ar-10657: a command step of a repo that is not stowed was a session, home-config's and platform's included.
+@test "an After deploy: step of a repo that is not stowed fast-forwards a checkout behind the merge, never dotfiles-autopull" {
+  tip=$(upstream)
+  task 'touch ran.txt' "$tip" o/r
+  run "$STEP_BIN" after-deploy-42-x
+  assert_success
+  assert [ -e "$CHECKOUT/ran.txt" ]
+  assert_equal "$(git -C "$CHECKOUT" rev-parse HEAD)" "$tip"
+  assert [ ! -e "$SANDBOX/pulls" ]
+  # NEGATIVE CONTROL: a merge the upstream never got is not live, and nothing runs
+  rm "$CHECKOUT/ran.txt"
+  task 'touch ran.txt' "$(side_commit)" o/r
+  run "$STEP_BIN" after-deploy-42-x
+  assert_failure 1
+  assert_output --partial 'FAILED: the change is not live on state'
+  assert [ ! -e "$CHECKOUT/ran.txt" ]
 }
 
 @test "no slug, no item, no step line or no tools lease holder is FAILED before anything runs" {
@@ -158,11 +177,21 @@ EOS
   assert_equal "$(cat "$SANDBOX/applies")" "--limit h-x --check --diff"
 }
 
-@test "an after-merge item with no Command: line, or a checkout that does not fast-forward, is FAILED before anything runs" {
+# ar-10657: home-config's mon-hel1 and helm steps had no Command: line, so each merge to apps/monitoring/ held a session.
+@test "an after-merge item with no Command: line runs its step once as written, at the base's tip (ar-10657)" {
+  tip=$(upstream)
   am_task ''
+  sed -i 's/: apply ansible role x$/: apply-stub --limit h-x --check --diff \&\& apply-stub --limit h-x/' "$SANDBOX/task"
   run "$STEP_BIN" after-merge-abc-42-x-r
-  assert_failure 1
-  assert_output --partial 'FAILED: after-merge item after-merge-abc-42-x-r has no Command: line'
+  assert_success
+  assert_output --partial 'deploy-step: WORKED: apply-stub --limit h-x --check --diff && apply-stub --limit h-x'
+  assert_equal "$(git -C "$CHECKOUT" rev-parse HEAD)" "$tip"
+  # NEGATIVE CONTROL: no --check --diff is appended to a step that carries its own check
+  assert_equal "$(cat "$SANDBOX/applies")" "--limit h-x --check --diff
+--limit h-x"
+}
+
+@test "an after-merge checkout that does not fast-forward is FAILED before anything runs" {
   # no upstream to fast-forward to
   am_task 'apply-stub --limit h-x'
   run "$STEP_BIN" after-merge-abc-42-x-r

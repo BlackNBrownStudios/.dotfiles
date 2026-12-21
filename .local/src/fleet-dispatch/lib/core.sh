@@ -531,7 +531,7 @@ reap_item() {
   if [ -n "${REAP_ITEM[$1]-}" ]; then printf '%s\n' "${REAP_ITEM[$1]}"; else agent-queue show "$1" --json 2>/dev/null; fi
 }
 
-# LIVE_STATES: the queue states an item is live in (live_validate, adopt.sh pr_twin_owner). VALIDATE_AFTER_JQ: the
+# LIVE_STATES: the queue states an item is live in (live_validate). VALIDATE_AFTER_JQ: the
 # first validate item queued after author $a, from a slurped queue list.
 LIVE_STATES='^(queued|running|review)$'
 VALIDATE_AFTER_JQ='map(select(((.tags // "") | split(" ") | index("validate")) and .after == $a)) | (first // {}).slug // empty'
@@ -810,7 +810,7 @@ main() {
     adopt-prs) shift; cmd_adopt_prs "$@" ;;
     hosts) shift; cmd_hosts "$@" ;;
     harness-ready) shift; cmd_harness_ready "$@" ;;
-    kit) cmd_kit ;; mem) cmd_mem ;;   # one line: main() is at its shape-grow limit
+    mem) cmd_mem ;;
     profiles) shift; cmd_profiles "$@" ;;
     lane-sandbox) shift; cmd_lane_sandbox "$@" ;;
     harness-prep) shift; harness_prep "$@" ;;

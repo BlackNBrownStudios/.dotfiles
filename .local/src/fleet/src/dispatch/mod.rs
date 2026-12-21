@@ -33,6 +33,7 @@ pub mod status;
 pub mod sys;
 pub mod trainee;
 pub mod verdicts;
+pub mod worker;
 
 use crate::json::Value;
 

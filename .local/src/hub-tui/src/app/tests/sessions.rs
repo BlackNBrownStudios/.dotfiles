@@ -1201,6 +1201,37 @@ fn p_on_a_row_toggles_its_focus_through_the_cli_and_an_empty_view_writes_nothing
 }
 
 #[test]
+fn project_intake_uses_the_rows_confirm_before_writing() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut a = with_tx(Tab::Projects, tx);
+    let fake = Arc::new(Fake::default());
+    a.runner = fake.clone();
+    a.tasks = Some(Ok(crate::tasktab::tests::fixture()));
+    a.projects = Some(loaded());
+    a.handle(key('I'));
+    assert!(a.pv.menu.is_some());
+    assert!(screen(&mut a, 160, 30).contains("This will set one of this project's switches"));
+    assert!(fake.0.lock().unwrap().is_empty(), "I only asks");
+    a.handle(key('n'));
+    a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Esc))));
+    assert!(a.pv.menu.is_none());
+    assert!(fake.0.lock().unwrap().is_empty(), "no declines the write");
+    a.handle(key('I'));
+    a.handle(key('y'));
+    assert!(a.pv.menu.is_none());
+    loop {
+        if let Msg::TasksActed(r) = rx.recv().unwrap() {
+            assert!(r.is_ok(), "{r:?}");
+            break;
+        }
+    }
+    assert_eq!(
+        *fake.0.lock().unwrap(),
+        ["notes projects --intake demo --profile bnb --set paused"]
+    );
+}
+
+#[test]
 fn the_shepherd_stats_run_at_most_once_per_refresh_while_its_ledger_reads_each_time() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static READS: AtomicUsize = AtomicUsize::new(0);

@@ -64,7 +64,7 @@ impl App {
 
     /// Whether no search, filter or ladder box on the Projects list is taking typed keys, so a
     /// capital letter is a command (P focus, I intake).
-    fn list_keys_free(&self) -> bool {
+    pub(super) fn list_keys_free(&self) -> bool {
         self.pv.table.typing.is_none()
             && !self.pv.sfocus
             && !self.pv.dfocus
@@ -88,6 +88,9 @@ impl App {
     /// The Projects tab's keys: the list's (projtab.rs), or with the rows open theirs
     /// (tasktab.rs), where Esc clears a filter first and then, like Backspace, goes back.
     pub(super) fn projects_key(&mut self, k: KeyEvent) -> bool {
+        if self.project_menu_key(k) {
+            return true;
+        }
         // The tab's own inner tabs (the list, Sprints, Deliverables): Left/Right switch them.
         let typing = self.tv.typing()
             || self.pv.table.typing.is_some()
@@ -103,15 +106,7 @@ impl App {
         }
         if !self.pv.open {
             let cards = self.cards().cards;
-            if let (KeyCode::Char(key @ ('P' | 'I')), true) = (k.code, self.list_keys_free()) {
-                if let Some(c) = self.pv.selected(&cards) {
-                    let (profile, name) = (c.profile.clone(), c.project.clone());
-                    if key == 'P' {
-                        self.prio_act(profile, name, hub_core::projects::next_prio(&c.prio));
-                    } else {
-                        self.intake_act(profile, name, hub_core::projects::next_intake(&c.intake));
-                    }
-                }
+            if self.project_write_key(k, &cards) {
                 return true;
             }
             // The Ladder's Coverage table (`t` moved the keys there) before its read says it is reading; Esc goes back.
@@ -264,15 +259,11 @@ impl App {
                     true
                 }
                 queuetab::Ask::Bump(slug, prio) => {
-                    let e = entry("item.bumped", &slug).to(serde_json::json!({ "priority": prio }));
-                    self.queue_act(format!("bump {slug} to {prio}"), Some(e), move |r| {
-                        hub_core::queue::bump(r, &slug, prio)
-                    });
+                    self.queue_bump(slug, prio);
                     true
                 }
                 queuetab::Ask::Promote(label, w) => {
-                    let e = w.audit_entry(&hub_core::audit::local_actor(), "hub");
-                    self.queue_act(label, Some(e), move |r| hub_core::tasks::apply(r, &w));
+                    self.run_menu(label, crate::actmenu::Run::Board(w));
                     true
                 }
                 queuetab::Ask::Follow(l) => {
