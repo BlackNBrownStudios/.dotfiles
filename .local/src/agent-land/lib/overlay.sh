@@ -159,8 +159,7 @@ overlay_core() {
   local crate="$ov_dir/pub/.local/src/fleet" kept="$ov_dir/core.$1" out start left dest
   # Where the REV's own .local/bin/agent-core link points: the workspace build, or the fleet crate's on a REV from
   # before the one workspace (ar-10965).
-  dest=$(readlink "$ov_dir/pub/.local/bin/agent-core" 2>/dev/null) && dest="$ov_dir/pub/.local/bin/$dest" ||
-    dest="$ov_dir/pub/.local/src/target/release/agent-core"
+  dest=$ov_dir/pub/.local/bin/$(readlink "$ov_dir/pub/.local/bin/agent-core" 2>/dev/null || echo ../src/target/release/agent-core)
   rm -f "$dest"
   [ -f "$crate/Cargo.toml" ] || return 0
   if [ ! -x "$kept" ]; then

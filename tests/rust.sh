@@ -46,11 +46,11 @@ if [ "${1:-}" = --toolchain-ready ]; then
   exit
 fi
 
-# unit_of <crate dir> -> the build unit the crate gates in: the nearest directory at or above it whose
+# build_unit_of <crate dir> -> the build unit the crate gates in: the nearest directory at or above it whose
 # Cargo.toml is a [workspace] (.local/src for its members, timebox for itself), else the crate's own
 # dir. The members of one unit share one Cargo.lock and one target/, so they gate one after another
 # in one job of the pool: two cargo runs on one target/ wait on its lock (ar-10965).
-unit_of() {
+build_unit_of() {
   local d=$1
   while :; do
     if [ -f "$d/Cargo.toml" ] && grep -q '^\[workspace\]' "$d/Cargo.toml"; then
@@ -63,14 +63,14 @@ unit_of() {
   printf '%s\n' "$1"
 }
 
-# units <crate dir>... -> one line per build unit (unit_of), its crates space-separated, in the order
+# build_units <crate dir>... -> one line per build unit (build_unit_of), its crates space-separated, in the order
 # each unit first appears. With no crate, every tracked crate's.
-units() {
+build_units() {
   local c u order=() i
   declare -A of=()
   [ $# -gt 0 ] || { mapfile -t c < <(tests/rust-crates.sh) && set -- "${c[@]}"; }
   for c in "$@"; do
-    u=$(unit_of "$c")
+    u=$(build_unit_of "$c")
     [ -n "${of[$u]+x}" ] || order+=("$u")
     of[$u]+="${of[$u]:+ }$c"
   done
@@ -79,7 +79,7 @@ units() {
 # --units [crate dir...]: the units, for tests/docker.sh, which sizes the CI pool (RUST_JOBS) by them.
 if [ "${1:-}" = --units ]; then
   shift
-  units "$@"
+  build_units "$@"
   exit
 fi
 
@@ -134,7 +134,7 @@ fi
   exit 1
 }
 
-# RUST_JOBS: how many build units (unit_of) gate at once. One crate's build leaves most of a runner's cores idle
+# RUST_JOBS: how many build units (build_unit_of) gate at once. One crate's build leaves most of a runner's cores idle
 # (its own crate compiles alone at the end), and the CI rust job is the critical path of a picked
 # run: 3 crates one after another were 197 s of a 284 s job (run 44958645304). CI sets it; a
 # local push keeps the default, 1, because many worktrees push at once on this machine.
@@ -153,7 +153,7 @@ gate_crate() {
   local crate="$1" ranf="$2" name rc=0 all=()
   name="$(basename "$crate")"
   # --all on a member of the .local/src workspace would format every member, so only a root takes it.
-  [ "$(unit_of "$crate")" != "$crate" ] || all=(--all)
+  [ "$(build_unit_of "$crate")" != "$crate" ] || all=(--all)
 
   # --locked so CI fails on a stale Cargo.lock instead of silently resolving a newer
   # dependency than the one committed -- the lockfiles ARE tracked here.
@@ -200,7 +200,7 @@ gate_unit() {
 # crate still shows its last line. A background job ignores SIGINT, so an interrupt kills the
 # whole process group, cargo included. Each unit's status goes to a file, because `wait -n` frees
 # a slot without saying which unit finished; bash older than 4.3 has no `wait -n` and waits for all.
-mapfile -t UNITS < <(units "${CRATES[@]}")
+mapfile -t UNITS < <(build_units "${CRATES[@]}")
 out="$(mktemp -d)" || exit 1
 trap 'rm -rf "$out"' EXIT
 [ "$RUST_JOBS" = 1 ] || trap 'trap "" INT TERM; kill -TERM 0; exit 130' INT TERM
