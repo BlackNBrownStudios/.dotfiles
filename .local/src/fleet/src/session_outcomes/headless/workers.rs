@@ -9,7 +9,7 @@ use crate::ask::sys::{run, with, Opt, Ran};
 use crate::dispatch::sys::var;
 use crate::hosts;
 use crate::json::{self, Value};
-use crate::outcomes::{NAME, TOOL};
+use crate::session_outcomes::{NAME, TOOL};
 
 /// How long one worker's read may take; past it, what is unread waits for the next run.
 const READ_SECS: &str = "300"; // bounded: SO_WORKER_SECS sets it

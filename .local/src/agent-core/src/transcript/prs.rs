@@ -1,6 +1,6 @@
 //! The PRs a Claude session opened or merged, read from its transcript and its subagents'
 //! ([`session_prs`]). [`pr_cmd`] and [`pr_refs`] are the rule itself, which the opencode and Codex reads
-//! (fleet's `outcomes::headless`) share, so a claim reads the same from any harness.
+//! (fleet's `session_outcomes::headless`) share, so a claim reads the same from any harness.
 //!
 //! A PR counts when a PR call's own result printed it, so a PR merely viewed or pasted is not claimed, or
 //! when Claude Code wrote a pr-link record for it: that record is how a PR made in a subagent, or whose

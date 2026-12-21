@@ -35,8 +35,8 @@
 # escalations, merged PRs with their lines and CI reds), read once per run. The account is the
 # Claude config dir its transcript lives under, as `agent-usage burn` names it.
 # An opencode, Codex or agy session has no registry row, so its line comes from its launcher's own
-# records, this machine's and, over ssh, each fleet worker's (fleet src/outcomes/headless).
-# `harness` on a line is what its launcher recorded (fleet src/outcomes/join). A gateway item's real spend
+# records, this machine's and, over ssh, each fleet worker's (fleet src/session_outcomes/headless).
+# `harness` on a line is what its launcher recorded (fleet src/session_outcomes/join). A gateway item's real spend
 # goes on the item as gateway_cost_usd (gateway_push).
 # A PR's state, merge and body facts come from the PR store (`schedules-sync prs`, one read per repo
 # per run), a Forgejo PR (repo `host/owner/repo`, agent-core transcript/prs.rs) as a GitHub one. A
@@ -130,7 +130,7 @@ SO_ASKS="$(ask_root)" || exit 2  # the ask judge's verdicts
 . "$LIB_DIR/fleet-hosts.sh"   # fleet_peers, fleet_host_run: remote_reads
 
 # The reads the crate makes natively, and the one place this entry runs them: `store <op>` (fleet's
-# src/outcomes/mod.rs lists the ops) and the native verbs, through this checkout's own front.
+# src/session_outcomes/mod.rs lists the ops) and the native verbs, through this checkout's own front.
 so_front() { "$SPLIT_BIN/agentctl-session-outcomes" "$@"; }
 so_store() { so_front store "$@"; }
 
@@ -1160,7 +1160,7 @@ cmd_rework() {
 }
 
 # backfill-harness MONTH - rows written before the writer stamped a harness (#1125) get one by the
-# rule `run` uses (fleet src/outcomes/join), in place in every project's MONTH file; nothing else on a row
+# rule `run` uses (fleet src/session_outcomes/join), in place in every project's MONTH file; nothing else on a row
 # changes, and a file whose rows would differ in anything but harness is left alone. The file as it
 # was stays beside it as .bak, for the reader to compare and delete; a .bak still there from an earlier
 # backfill leaves that file alone. An unreadable queue changes nothing, as it would read a gateway

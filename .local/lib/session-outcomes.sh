@@ -59,7 +59,7 @@ so_mapped_repos() {
 # so_lesson_sigs [DIR] - the lessons that carry a sig, as one JSON array of {sig, since, claim,
 # file}. A lesson opts in by ending with `<!-- sig:YYYY-MM-DD <regex> -->`: the regex (jq) matches
 # the mistake as a Bash command, anchored so a grep for its words does not count, and the date is
-# when the lesson was written. A transcript's read (fleet src/outcomes/reads) counts a hit only on a later day, so the
+# when the lesson was written. A transcript's read (fleet src/session_outcomes/reads) counts a hit only on a later day, so the
 # session that wrote it is not its first recurrence. The same sig in several files is one lesson,
 # dated by its first writing; a lesson's claim is its first bold span, without `#` (a tag on a row).
 so_lesson_sigs() {

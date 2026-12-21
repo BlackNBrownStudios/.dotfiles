@@ -4,8 +4,8 @@
 
 fn main() {
     fleet::front::main_with(
-        fleet::outcomes::TOOL,
-        fleet::outcomes::store,
-        fleet::outcomes::VERBS,
+        fleet::session_outcomes::TOOL,
+        fleet::session_outcomes::store,
+        fleet::session_outcomes::VERBS,
     )
 }
