@@ -16,7 +16,7 @@ use super::{board, sys, verbs, walk};
 use crate::call::{need, say, Call};
 use crate::ere::Ere;
 use crate::json::{self, Value};
-use crate::row_tags;
+use crate::{row_tags, var};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -81,10 +81,6 @@ fn walk_op(c: &Call) -> Result<i32, String> {
         observer_any: pattern.is_empty(),
     };
     pass.run(&modes)
-}
-
-fn var(name: &str) -> String {
-    std::env::var(name).unwrap_or_default()
 }
 
 /// The gates of the pass (load_gates): the scope holds in force and, by gate tag (`tag@row id` for a
@@ -165,6 +161,17 @@ struct Extra {
     rank: Option<String>,
     release_due: String,
     gates: String,
+}
+
+impl Extra {
+    /// The details as JSON, an empty string's when the row has none.
+    fn details(&self) -> &str {
+        if self.details.is_empty() {
+            "\"\""
+        } else {
+            &self.details
+        }
+    }
 }
 
 /// The board feed (`notes board --json`): each row's extras by `project TAB owner TAB id`, the ids
@@ -399,6 +406,23 @@ struct Row<'a> {
     scope: String,
 }
 
+/// What the walk found of an open row it lists.
+struct Open<'a> {
+    x: &'a Extra,
+    off: String,
+    gate_wait: String,
+    f: Facts,
+    taker: Taker,
+}
+
+/// The worker of an open row (its rank, name and tier), or why none takes it.
+struct Taker {
+    rank: String,
+    worker: String,
+    tier: String,
+    nobody: String,
+}
+
 /// walk::facts' answer for a row.
 struct Facts {
     own: String,
@@ -449,67 +473,9 @@ impl Pass<'_> {
         if modes.is_empty() {
             return Ok(0);
         }
-        let ceiling: i64 = var("UNATTENDED_TIER_CEILING")
-            .parse()
-            .map_err(|_| "walk: UNATTENDED_TIER_CEILING is no number".to_string())?;
-        let workers = match walk::Workers::load(Path::new(&var("DISPATCH_WORKERS")), ceiling) {
-            Ok(w) if !w.0.is_empty() => w,
-            other => {
-                if let Err(why) = other {
-                    say(sys::TOOL, &why);
-                }
-                return Ok(i32::from(modes.contains(&Mode::T3)));
-            }
-        };
-        let detail_chars = var("DISPATCH_DETAIL_CHARS")
-            .parse()
-            .map_err(|_| "walk: DISPATCH_DETAIL_CHARS is no number".to_string())?;
-        let feed = sys::read(&["notes", "board", "--json"], None);
-        let Some(feed) = feed
-            .ok()
-            .then(|| Feed::parse(&feed.out, detail_chars, &self.gates))
-            .flatten()
-        else {
-            say(
-                sys::TOOL,
-                "notes board --json failed, so no board row starts this pass",
-            );
-            return Ok(1);
-        };
-        if feed.parents.is_none() {
-            say(sys::TOOL, "notes board --json has no open_of, so no parent row is known and no board row starts this pass (an old notes? notes-bootstrap --build-only)");
-        }
-        let file = PathBuf::from(var("DISPATCH_KINDS"));
-        if std::fs::File::open(&file).is_err() {
-            say(
-                sys::TOOL,
-                &format!(
-                    "no kind registry at {}: every kind ranks alike and dispatches",
-                    file.display()
-                ),
-            );
-        }
-        let kinds = match Kinds::load(&file) {
-            Ok(k) => k,
-            Err(why) => {
-                say(sys::TOOL, &why);
-                return Ok(sys::EX_CONFIG);
-            }
-        };
-        let ladder = var("LAB_STAGES");
-        if ladder.trim().is_empty() {
-            say(
-                sys::TOOL,
-                "notes projects --stages printed nothing: no project stage can be read",
-            );
-        }
-        let loaded = Loaded {
-            feed,
-            workers,
-            ceiling,
-            kinds,
-            map: project_map::Registry::from_path(&sys::map_path()),
-            ladder,
+        let loaded = match self.load(&modes)? {
+            Ok(l) => l,
+            Err(rc) => return Ok(rc),
         };
         for profile in var("DISPATCH_PROFILES").split_whitespace() {
             for l in notes(profile, &["projects"]).lines() {
@@ -522,6 +488,57 @@ impl Pass<'_> {
             }
         }
         Ok(0)
+    }
+
+    /// What a walk reads once; the inner Err is the exit of a walk that cannot start.
+    fn load(&self, modes: &[Mode]) -> Result<Result<Loaded, i32>, String> {
+        let ceiling: i64 = number("UNATTENDED_TIER_CEILING")?;
+        let workers = match walk::Workers::load(Path::new(&var("DISPATCH_WORKERS")), ceiling) {
+            Ok(w) if !w.0.is_empty() => w,
+            other => {
+                if let Err(why) = other {
+                    say(sys::TOOL, &why);
+                }
+                return Ok(Err(i32::from(modes.contains(&Mode::T3))));
+            }
+        };
+        let Some(feed) = read_feed(number("DISPATCH_DETAIL_CHARS")?, &self.gates) else {
+            return Ok(Err(1));
+        };
+        let kinds = match load_kinds() {
+            Ok(k) => k,
+            Err(rc) => return Ok(Err(rc)),
+        };
+        let ladder = var("LAB_STAGES");
+        if ladder.trim().is_empty() {
+            say(
+                sys::TOOL,
+                "notes projects --stages printed nothing: no project stage can be read",
+            );
+        }
+        Ok(Ok(Loaded {
+            feed,
+            workers,
+            ceiling,
+            kinds,
+            map: project_map::Registry::from_path(&sys::map_path()),
+            ladder,
+        }))
+    }
+
+    /// The modes that read a project: all of them, but for one no worker covers only suggest's open
+    /// listing, said under OFF_SAY when a walk of open rows leaves it out.
+    fn modes_for(&self, modes: &[Mode], off: Option<&str>) -> Vec<Mode> {
+        let Some(why) = off else {
+            return modes.to_vec();
+        };
+        if self.suggest {
+            return modes.iter().copied().filter(|&m| m == Mode::Open).collect();
+        }
+        if self.off_say && modes.contains(&Mode::Open) {
+            say(sys::TOOL, why);
+        }
+        Vec::new()
     }
 
     fn project(&self, l: &Loaded, modes: &[Mode], profile: &str, name: &str, sheet: &str) {
@@ -537,20 +554,7 @@ impl Pass<'_> {
             .split_whitespace()
             .any(|p| p == name)
             .then(|| format!("no worker covers {name}: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human"));
-        let modes: Vec<Mode> = modes
-            .iter()
-            .copied()
-            .filter(|&m| match &off {
-                None => true,
-                Some(why) => {
-                    let listed = m == Mode::Open && self.suggest;
-                    if !listed && m == Mode::Open && self.off_say {
-                        say(sys::TOOL, why);
-                    }
-                    listed
-                }
-            })
-            .collect();
+        let modes = self.modes_for(modes, off.as_deref());
         if modes.is_empty() {
             return;
         }
@@ -591,29 +595,8 @@ impl Pass<'_> {
 
     /// One lane of one project: its rows, each parsed once, then each candidate printed.
     fn board(&self, l: &Loaded, p: &Project, mode: Mode, lane: &str) {
-        let flag: &[&str] = if lane == "agent" {
-            &["ptask", p.name, "--owner", "agent", "list"]
-        } else {
-            &["ptask", p.name, "list"]
-        };
-        let text = keyed_rows(&notes(p.profile, flag));
-        let scope: HashSet<String> = if p.draft {
-            board::draft_scope(&text).into_iter().collect()
-        } else {
-            HashSet::new()
-        };
-        // `n` is the row's place on its board, newest first, over every line with a key.
-        let rows: Vec<(usize, &str, &str)> = text
-            .lines()
-            .filter_map(|line| {
-                let line = line.trim_start_matches('\t');
-                let (key, row) = line.split_once('\t').unwrap_or((line, ""));
-                (!key.is_empty()).then(|| (key, row.trim_matches('\t')))
-            })
-            .enumerate()
-            .map(|(i, (key, row))| (i + 1, key, row))
-            .filter(|(_, key, row)| row.starts_with("- [ ]") && (!p.draft || scope.contains(*key)))
-            .collect();
+        let text = lane_rows(p, lane);
+        let rows = open_rows(&text, p.draft);
         let texts: Vec<&str> = rows.iter().map(|r| r.2).collect();
         let kinds = row_kinds(&texts).unwrap_or_default();
         let cleanup = var("DISPATCH_CLEANUP_PROJECTS")
@@ -646,25 +629,12 @@ impl Pass<'_> {
         let mut out = Vec::new();
         for (i, &(n, key, text)) in rows.iter().enumerate() {
             let kind = kinds.get(i).map(String::as_str).unwrap_or("");
-            let (skip_tag, skip_full) = t3_skips(text, kind, &holds);
             let value = if cleanup {
                 l.kinds.cleanup(kind)
             } else {
                 String::new()
             };
-            let row = Row {
-                key,
-                text,
-                skip_tag,
-                skip_full,
-                cleanup: cleanup_of(text, &value, &holds),
-                kind,
-                scope: if self.gates.scopes.is_empty() {
-                    String::new()
-                } else {
-                    scope_off(key, text, &holds)
-                },
-            };
+            let row = read_row(key, text, kind, &value, &holds);
             let object = match mode {
                 Mode::Open => self.open(l, p, &b, lane, &row),
                 Mode::T3 => self.t3(l, p, &b, &row, n),
@@ -726,6 +696,38 @@ impl Pass<'_> {
         ) && (judging || pr_rule_verdict("auth-pr", project, "agent", row.key))
     }
 
+    /// The worker that takes an open row; None for a row none takes that the walk does not list.
+    fn taker(&self, p: &Project, row: &Row, f: &Facts) -> Option<Taker> {
+        if p.off.is_none() && !f.worker.is_empty() {
+            return Some(Taker {
+                rank: f.wrank.clone(),
+                worker: f.worker.clone(),
+                tier: f.wtier.clone(),
+                nobody: String::new(),
+            });
+        }
+        // suggest shows the agent rows no worker takes too, after the ones one does.
+        if !self.suggest || f.own != "agent" {
+            return None;
+        }
+        let tier = if f.tier.is_empty() {
+            "null".into()
+        } else {
+            f.tier.clone()
+        };
+        let nobody = match &p.off {
+            Some(why) => why.clone(),
+            None if !f.authpr.is_empty() && self.authpr(p.name, row, false) => f.authpr.clone(),
+            None => f.nobody.clone(),
+        };
+        Some(Taker {
+            rank: "99".into(),
+            worker: String::new(),
+            tier,
+            nobody,
+        })
+    }
+
     /// One open row as a candidate (cmd_candidates); None when it is none.
     fn open(
         &self,
@@ -742,79 +744,67 @@ impl Pass<'_> {
             return None;
         }
         let off = self.off(l, row);
-        if !off.is_empty() && !self.suggest {
-            return None;
-        }
         let gate_wait = self.gates.wait(&x.gates, row.key);
-        if !gate_wait.is_empty() && !self.suggest {
+        if !(off.is_empty() && gate_wait.is_empty()) && !self.suggest {
             return None;
         }
-        let details = if x.details.is_empty() {
-            "\"\""
-        } else {
-            &x.details
+        let f = self.facts(l, lane, row, x.details());
+        let taker = self.taker(p, row, &f)?;
+        if self.is_held(p.name, lane, row.key, &f) {
+            return None;
+        }
+        let open = Open {
+            x,
+            off,
+            gate_wait,
+            f,
+            taker,
         };
-        let f = self.facts(l, lane, row, details);
+        Some(self.open_object(l, p, b, row, open))
+    }
+
+    /// The candidate object of an open row the walk lists.
+    fn open_object(
+        &self,
+        l: &Loaded,
+        p: &Project,
+        b: &Board,
+        row: &Row,
+        open: Open,
+    ) -> Result<Value, String> {
+        let Open {
+            x,
+            off,
+            gate_wait,
+            f,
+            taker: t,
+        } = open;
+        let (sprint, uncommitted) = l.feed.sprint_of(p.name, row.key);
         let fgates = if f.own == "agent" && gate_wait.is_empty() {
             x.gates.as_str()
         } else {
             ""
         };
-        let (mut rank, mut worker) = (f.wrank.clone(), f.worker.clone());
-        let (mut tier, mut nobody) = (f.wtier.clone(), String::new());
-        if p.off.is_some() || f.worker.is_empty() {
-            // suggest shows the agent rows no worker takes too, after the ones one does.
-            if !self.suggest || f.own != "agent" {
-                return None;
-            }
-            (rank, worker) = ("99".into(), String::new());
-            tier = if f.tier.is_empty() {
-                "null".into()
-            } else {
-                f.tier.clone()
-            };
-            nobody = match &p.off {
-                Some(why) => why.clone(),
-                None if !f.authpr.is_empty() && self.authpr(p.name, row, false) => f.authpr.clone(),
-                None => f.nobody.clone(),
-            };
-        }
-        if self.is_held(p.name, lane, row.key, &f) {
-            return None;
-        }
-        let (sprint, uncommitted) = l.feed.sprint_of(p.name, row.key);
-        let signed = if signed(fgates, &agent_core::asks::root()) {
-            "1"
-        } else {
-            ""
-        };
-        let bit = |b: bool| if b { "1" } else { "0" };
-        let krank = l
-            .kinds
-            .0
-            .iter()
-            .find(|(n, _)| n == row.kind)
-            .map_or("1", |(_, k)| k.rank.as_str());
         let cleanup = row.cleanup.to_string();
         let record = [
             row.key,
             row.text,
-            details,
+            x.details(),
             &f.dsig,
             bit(x.planned),
             bit(x.plan),
             &f.line,
             &f.prio,
             &f.priority,
-            &tier,
-            &worker,
-            &rank,
+            &t.tier,
+            &t.worker,
+            &t.rank,
             &cleanup,
             sprint,
             uncommitted,
-            &nobody,
+            &t.nobody,
             row.kind,
-            krank,
+            l.kinds.rank_of(row.kind),
             bit(x.fault),
             &f.size,
             &off,
@@ -823,16 +813,31 @@ impl Pass<'_> {
             &gate_wait,
             &x.release_due,
             &f.own,
-            signed,
+            signed_mark(fgates),
         ];
-        Some(open_row(b, &Value::Bool(p.active), &record).map(|mut v| {
-            rank_fields(&mut v, &self.today, &self.regs);
-            v
-        }))
+        let mut v = open_row(b, &Value::Bool(p.active), &record)?;
+        rank_fields(&mut v, &self.today, &self.regs);
+        Ok(v)
     }
 
-    /// One open agent-lane row a worker may not take because of tier alone (t3_rows): no tier tag
-    /// below 3, not on the human-merge list and not the human's, save an auth row (authpr).
+    /// Whether a worker may not take an agent-lane row because of tier alone: no tier tag below 3,
+    /// not on the human-merge list and not the human's, save an auth row (authpr).
+    fn tier_alone(&self, l: &Loaded, p: &Project, row: &Row, x: &Extra, f: &Facts) -> bool {
+        let body = row.text.strip_prefix("- [ ] ").unwrap_or(row.text);
+        (f.tier.is_empty() || f.tier == "3")
+            && row.skip_tag.is_empty()
+            && (row.skip_full.is_empty() || self.authpr(p.name, row, self.judging))
+            && row_tags::owner(body, "agent") != "human"
+            && !x.plan
+            && self.off(l, row).is_empty()
+            // A gated row starts with no verdict (t3_ready), so only a #tier/3 tag makes one tier 3
+            // here; an untagged one stays with the worker path, where the board worker takes it.
+            && (x.gates.is_empty()
+                || (self.gates.wait(&x.gates, row.key).is_empty() && f.tier == "3"))
+            && !self.is_held(p.name, "agent", row.key, f)
+    }
+
+    /// One open agent-lane row only tier keeps from a worker (t3_rows); None when it is none.
     fn t3(
         &self,
         l: &Loaded,
@@ -844,47 +849,19 @@ impl Pass<'_> {
         let none = Extra::default();
         let id = format!("{}\tagent\t{}", p.name, row.key);
         let x = l.feed.rows.get(&id).unwrap_or(&none);
-        let details = if x.details.is_empty() {
-            "\"\""
-        } else {
-            &x.details
-        };
-        let f = self.facts(l, "agent", row, details);
-        if !f.tier.is_empty() && f.tier != "3" {
-            return None;
-        }
-        let body = row.text.strip_prefix("- [ ] ").unwrap_or(row.text);
-        if !row.skip_tag.is_empty()
-            || (!row.skip_full.is_empty() && !self.authpr(p.name, row, self.judging))
-            || row_tags::owner(body, "agent") == "human"
-            || x.plan
-            || !self.off(l, row).is_empty()
-        {
-            return None;
-        }
-        // A gated row starts with no verdict (t3_ready), so only a #tier/3 tag makes one tier 3 here;
-        // an untagged one stays with the worker path, where the board worker takes it.
-        if !x.gates.is_empty() && (!self.gates.wait(&x.gates, row.key).is_empty() || f.tier != "3")
-        {
-            return None;
-        }
-        if self.is_held(p.name, "agent", row.key, &f) {
+        let f = self.facts(l, "agent", row, x.details());
+        if !self.tier_alone(l, p, row, x, &f) {
             return None;
         }
         let (sprint, uncommitted) = l.feed.sprint_of(p.name, row.key);
-        let signed = if signed(&x.gates, &agent_core::asks::root()) {
-            "1"
-        } else {
-            ""
-        };
         let (order, cleanup) = (order.to_string(), row.cleanup.to_string());
         let record = [
             row.key,
             row.text,
-            details,
+            x.details(),
             &f.dsig,
-            if x.planned { "1" } else { "0" },
-            body,
+            bit(x.planned),
+            row.text.strip_prefix("- [ ] ").unwrap_or(row.text),
             &f.line,
             &f.prio,
             &f.priority,
@@ -896,10 +873,124 @@ impl Pass<'_> {
             uncommitted,
             &x.gates,
             &f.t3tier,
-            signed,
+            signed_mark(&x.gates),
         ];
         let observer = (&self.requested, &self.observer, self.observer_any);
         Some(t3_row(b, observer, &record))
+    }
+}
+
+/// A number the steering vars must carry.
+fn number<T: std::str::FromStr>(name: &str) -> Result<T, String> {
+    var(name)
+        .parse()
+        .map_err(|_| format!("walk: {name} is no number"))
+}
+
+fn bit(b: bool) -> &'static str {
+    if b {
+        "1"
+    } else {
+        "0"
+    }
+}
+
+/// `signed` as a record field: `1`, else empty.
+fn signed_mark(gates: &str) -> &'static str {
+    if signed(gates, &agent_core::asks::root()) {
+        "1"
+    } else {
+        ""
+    }
+}
+
+/// The board feed, said when it cannot be read (None) or knows no parent.
+fn read_feed(detail_chars: usize, gates: &Gates) -> Option<Feed> {
+    let r = sys::read(&["notes", "board", "--json"], None);
+    let feed = r
+        .ok()
+        .then(|| Feed::parse(&r.out, detail_chars, gates))
+        .flatten();
+    match &feed {
+        None => say(
+            sys::TOOL,
+            "notes board --json failed, so no board row starts this pass",
+        ),
+        Some(f) if f.parents.is_none() => say(sys::TOOL, "notes board --json has no open_of, so no parent row is known and no board row starts this pass (an old notes? notes-bootstrap --build-only)"),
+        Some(_) => {}
+    }
+    feed
+}
+
+/// The kind registry; the Err is the exit for one that does not parse.
+fn load_kinds() -> Result<Kinds, i32> {
+    let file = PathBuf::from(var("DISPATCH_KINDS"));
+    if std::fs::File::open(&file).is_err() {
+        say(
+            sys::TOOL,
+            &format!(
+                "no kind registry at {}: every kind ranks alike and dispatches",
+                file.display()
+            ),
+        );
+    }
+    Kinds::load(&file).map_err(|why| {
+        say(sys::TOOL, &why);
+        sys::EX_CONFIG
+    })
+}
+
+/// A lane's rows as `key TAB row` lines, as `notes ptask` lists them.
+fn lane_rows(p: &Project, lane: &str) -> String {
+    let words: &[&str] = if lane == "agent" {
+        &["ptask", p.name, "--owner", "agent", "list"]
+    } else {
+        &["ptask", p.name, "list"]
+    };
+    keyed_rows(&notes(p.profile, words))
+}
+
+/// The open rows of a listed board, each with its place on it (newest first, over every line with a
+/// key); a draft project's are those of its stage rollup.
+fn open_rows(text: &str, draft: bool) -> Vec<(usize, &str, &str)> {
+    let scope: HashSet<String> = if draft {
+        board::draft_scope(text).into_iter().collect()
+    } else {
+        HashSet::new()
+    };
+    text.lines()
+        .filter_map(|line| {
+            let line = line.trim_start_matches('\t');
+            let (key, row) = line.split_once('\t').unwrap_or((line, ""));
+            (!key.is_empty()).then(|| (key, row.trim_matches('\t')))
+        })
+        .enumerate()
+        .map(|(i, (key, row))| (i + 1, key, row))
+        .filter(|(_, key, row)| row.starts_with("- [ ]") && (!draft || scope.contains(*key)))
+        .collect()
+}
+
+/// A board row with its holds read (row-holds' rules, in process).
+fn read_row<'a>(
+    key: &'a str,
+    text: &'a str,
+    kind: &'a str,
+    cleanup: &str,
+    holds: &Holds,
+) -> Row<'a> {
+    let (skip_tag, skip_full) = t3_skips(text, kind, holds);
+    Row {
+        key,
+        text,
+        skip_tag,
+        skip_full,
+        cleanup: cleanup_of(text, cleanup, holds),
+        kind,
+        scope: if holds.scopes.is_empty() {
+            String::new()
+        } else {
+            scope_off(key, text, holds)
+        },
     }
 }
 

@@ -135,6 +135,12 @@ impl Kinds {
         Kinds(kinds)
     }
 
+    /// The kind's place in the order; 1 for a kind the registry does not know.
+    pub fn rank_of(&self, kind: &str) -> &str {
+        let k = self.0.iter().find(|(n, _)| n == kind);
+        k.map_or("1", |(_, k)| k.rank.as_str())
+    }
+
     /// The kind's cleanup value: "true", a pattern, or "" for a kind with none or none known.
     pub fn cleanup(&self, kind: &str) -> String {
         let k = self.0.iter().find(|(n, _)| n == kind);
