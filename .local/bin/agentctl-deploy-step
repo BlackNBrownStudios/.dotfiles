@@ -51,9 +51,11 @@ slug=${args[0]:-}
 task=$(agent-queue show "$slug" --json 2>/dev/null | jq -r '.task // empty') || task=''
 [ -n "$task" ] || step_fail "queue item $slug has no task to read"
 # runs: the command lines to run in order, each only once the one before exited 0.
-# ff: a pull to the checkout's upstream; a checkout off its base or diverged fails it, which is a session's.
+# ff: a fetch, then a fast-forward to the checkout's upstream; a checkout off its base or diverged fails it, which is
+# a session's. Never `git pull`: it merges what FETCH_HEAD lists, and a second fetch in the checkout meanwhile
+# (release-state's, every 15 minutes) adds its own line, so pull read two heads and refused (ar-10942).
 # shellcheck disable=SC2016 # the host's shell expands these
-ff='{ GIT_TERMINAL_PROMPT=0 git pull -q --ff-only 2>&1 || { echo "$1 does not fast-forward to its upstream"; exit 1; }; }'
+ff='{ { GIT_TERMINAL_PROMPT=0 git fetch -q && git merge -q --ff-only "@{u}"; } 2>&1 || { echo "$1 does not fast-forward to its upstream"; exit 1; }; }'
 if line=$(grep -m1 -E '^[^ ]+#[0-9]+ \(merge [0-9a-f]+\) left this step for once its change is live: ' <<<"$task"); then
   [[ "$line" =~ ^([^ ]+)#([0-9]+)\ \(merge\ ([0-9a-f]+)\)\ left\ this\ step\ for\ once\ its\ change\ is\ live:\ (.+)$ ]] || step_fail "unreadable step line: $line"
   repo=${BASH_REMATCH[1]} sha=${BASH_REMATCH[3]} step=${BASH_REMATCH[4]}
