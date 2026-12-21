@@ -515,7 +515,7 @@ man   unjudged  app app row  [#high, alpha]  blocked: no worker covers app: it i
 
 @test "rank: cleanup goes first, then the feed rank; why names due and #requested, and a lookalike tag is not #requested" {
   c() { jq -cn --arg k "$1" --argjson fr "$2" --argjson cl "$3" --arg t "$4" --argjson pr "$5" \
-    "$RANK_JQ"'{key: $k, wrank: 0, prio: $pr, frank: $fr, cleanup: $cl, stage: "beta", text: "- [ ] \($k) \($t)"} | rank_fields("2026-11-05")'; }
+    '{key: $k, wrank: 0, prio: $pr, frank: $fr, cleanup: $cl, stage: "beta", text: "- [ ] \($k) \($t)"}' | dispatch_store rank-fields --today 2026-11-05; }
   cands=$(c urgent "$(fk 3 0 1)" 1 '#urgent' 0; c cleanup "$(fk 3 2 1)" 0 '#low' 3; c asked "$(fk 3 2 0)" 1 '#low #requested' 3
     c due "$(fk 1 1 1)" 1 '#high #due1105' 1; c lookalike "$(fk 3 1 1)" 1 '#requested-ish' 1)
   run jq -sr "$RANK_JQ"'rank | map(.key) | join(" ")' <<<"$cands"
@@ -580,10 +580,37 @@ game low: fleet, #low, beta, 4d old"
 
 @test "rank: at one feed rank, the order is worker, then stage; the row's own tags decide nothing" {
   c() { jq -cn --arg k "$1" --argjson w "$2" --argjson pr "$3" --arg st "$4" \
-    "$RANK_JQ"'{key: $k, wrank: $w, prio: $pr, frank: 21000000, stage: $st, text: "- [ ] \($k)"} | rank_fields("2026-11-05")'; }
+    '{key: $k, wrank: $w, prio: $pr, frank: 21000000, stage: $st, text: "- [ ] \($k)"}' | dispatch_store rank-fields --today 2026-11-05; }
   cands=$(c alpha-urgent 1 0 alpha; c prod-high 1 1 prod; c beta-high 1 1 beta; c asked 0 2 alpha)
   run jq -sr "$RANK_JQ"'rank | map(.key) | join(" ")' <<<"$cands"
   assert_output 'asked prod-high beta-high alpha-urgent'
+}
+
+@test "rank-fields --missing 1 ranks a row with no why and leaves one that has a why; a line that is no JSON fails the op" {
+  run dispatch_store rank-fields --today 2026-11-05 --missing 1 <<<'{"text":"- [ ] a #due1105","stage":"beta","prio":1}
+{"text":"x","why":"kept","stage":"beta"}'
+  assert_success
+  assert_equal "$(jq -r .why <<<"$output" | paste -sd'|')" 'due today, #high, beta|kept'
+  run dispatch_store rank-fields --today 2026-11-05 <<<'{"text":"a"}
+not json'
+  assert_failure
+}
+
+@test "candidate-rows: one record of each mode becomes the candidate object, and a record cut short is named and left out" {
+  rec() { local IFS=$'\x1f'; printf '%s\x1e' "$*"; }
+  run dispatch_store candidate-rows --mode open --profile bnb --project game --stage beta --repo /r/game --today 2026-11-05 --active false \
+    <<<"$(rec k1 '- [ ] plain #c1001' '"d"' sg 0 0 ln 1 high 2 fleet 1 1 1 0 '' fix 0 0 M '' 7000000 '' '' '' agent '')"
+  assert_success
+  assert_equal "$(jq -r '"\(.key) \(.project) \(.prio) \(.worker) \(.due) \(.why)"' <<<"$output")" 'k1 game 1 fleet 3 fleet, #high, beta, 35d old'
+  run dispatch_store candidate-rows --mode t3 --profile bnb --project game --stage beta --repo /r/game --observer '#kpi/' \
+    <<<"$(rec k2 '- [ ] watch #kpi/x' '"d"' sg 0 '#kpi/x watch' ln 1 high 4 M 1 7000000 1 0 '' '' '')"
+  assert_success
+  assert_equal "$(jq -r '"\(.key) \(.tier) \(.rank) \(.order)"' <<<"$output")" 'k2 3 0 4'
+  run dispatch_store candidate-rows --mode t3 --profile bnb --project game --stage beta --repo /r/game --observer '[' <<<"$(rec k3 a)"
+  assert_failure
+  run dispatch_store candidate-rows --mode t3 --profile bnb --project game --stage beta --repo /r/game --observer 'x' <<<"$(rec k3 a)"
+  assert_success
+  assert_output --partial 'board row k3 left out'
 }
 
 @test "kinds: kinds.json names every notes-cli row type and no other, each with rank, entry, rung, exit and enabled, and none with stages or off" {
@@ -659,7 +686,8 @@ game low: fleet, #low, beta, 4d old"
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'game aimed,game plain'
   assert_equal "$(jq -r 'select(.key == "game aimed") | .why' <<<"$output")" 'release due in 1d, fleet, #normal, beta, 34d old'
   # Its own #due today is sooner than the target: the why names the row's own date.
-  run jq -nr "$RANK_JQ"'{text: "- [ ] x #due1105", release_due: "2026-11-06", prio: 1, stage: "beta"} | rank_fields("2026-11-05") | .why'
+  why() { jq -cn '{text: "- [ ] x #due1105", release_due: "2026-11-06", prio: 1, stage: "beta"}' | dispatch_store rank-fields --today 2026-11-05 | jq -r .why; }
+  run why
   assert_output 'due today, #high, beta'
 }
 

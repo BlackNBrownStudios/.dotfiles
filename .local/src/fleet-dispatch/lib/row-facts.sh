@@ -618,8 +618,8 @@ cmd_candidates() {
         board=$(rows "$prof" "$name" "$lane"); scope=${draft:+$(dispatch_store draft-scope <<<"$board")}
         board_facts_load "$name" "$lane" "$board" || wrc=1
         # Each value below comes from a _set helper, never $(...): a row costs no subshell (ar-4512).
-        # A row's fields go into one record (ROW_RS, ROW_US) and one jq a board builds every object:
-        # a jq a row was 3,704 forks a pass and most of a walk's time (ar-4911).
+        # A row's fields go into one record (ROW_RS, ROW_US) and one `store candidate-rows` a board builds every
+        # object, ranked (dispatch/rank.rs): a jq a row was 3,704 forks a pass and most of a walk's time (ar-4911).
         recs=''
         while IFS=$'\t' read -r key text; do
           [ -n "$key" ] || continue
@@ -655,25 +655,8 @@ cmd_candidates() {
           recs+="$kind$ROW_US${KIND_RANK[${kind:-_}]:-1}$ROW_US${FLT["$name"$'\t'"$lane"$'\t'"$key"]:-0}$ROW_US$rsize$ROW_US$off$ROW_US"
           recs+="${RNK["$name"$'\t'"$lane"$'\t'"$key"]:-null}$ROW_US$gates$ROW_US$gwait$ROW_US${RLD["$name"$'\t'"$lane"$'\t'"$key"]:-}$ROW_US$own$ROW_US$signed$ROW_RS"
         done <<<"$board"
-        [ -z "$recs" ] || jq -Rsc --arg profile "$prof" --arg project "$name" --arg stage "$stage" \
-          --arg repo "$repo" --arg today "$today" \
-          --slurpfile active <(printf '%s\n' "$active") --arg pidle "$pidle" "$RANK_JQ$ROW_RECS_JQ"'rows_recs(
-            .[0] as $key | .[1] as $text | (.[2] | fromjson) as $details | .[3] as $dsig
-            | (.[4] | fromjson) as $planned | (.[5] | fromjson) as $plan | .[6] as $line | (.[7] | fromjson) as $prio
-            | .[8] as $priority | (.[9] | fromjson) as $tier | .[10] as $worker | (.[11] | fromjson) as $wrank
-            | (.[12] | fromjson) as $cleanup | (.[13] | fromjson) as $sprint | (.[14] | fromjson) as $uncommitted
-            | .[15] as $nobody | .[16] as $kind | (.[17] | fromjson) as $krank | (.[18] | fromjson) as $fault | .[19] as $rsize
-            | .[20] as $off | (.[21] | fromjson) as $frank | .[22] as $gates | .[23] as $gwait | .[24] as $rdue | .[25] as $owner | .[26] as $signed
-            | {profile: $profile, project: $project, stage: $stage, owner: $owner, key: $key,
-              text: $text, repo: $repo, prio: $prio, priority: $priority, tier: $tier, line: $line,
-              worker: $worker, wrank: $wrank, frank: $frank, cleanup: $cleanup, sprint: $sprint, uncommitted: $uncommitted, details: $details, dsig: $dsig, planned: ($planned == 1),
-              kind: $kind, krank: $krank, fault: ($fault == 1), row_size: $rsize}
-              + (if $plan == 1 then {plan: true} else {} end)
-              + (if $off != "" then {off: $off} else {} end)
-              + (if $rdue != "" then {release_due: $rdue} else {} end)
-              + (if $pidle != "" then {pool_idle: $pidle} else {} end)
-              + (if $gwait != "" then {gate_wait: $gwait} elif $gates != "" and $owner == "agent" then {gated: true, gates: $gates, signed: ($signed != "")} else {} end)
-              + (if $nobody != "" then {nobody: $nobody, active: $active[0]} else {} end) | rank_fields($today))' <<<"$recs"
+        [ -z "$recs" ] || dispatch_store candidate-rows --mode open --profile "$prof" --project "$name" --stage "$stage" \
+          --repo "$repo" --today "$today" --active "$active" --pidle "$pidle" <<<"$recs" || wrc=1
       done
     done < <(notes --profile "$prof" projects 2>/dev/null)
   done

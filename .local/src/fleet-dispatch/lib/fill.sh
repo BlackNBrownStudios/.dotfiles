@@ -945,7 +945,7 @@ t3_rows() {
       n=0
       board=$(rows "$prof" "$name" agent); scope=${draft:+$(dispatch_store draft-scope <<<"$board")}
       board_facts_load "$name" agent "$board" || wrc=1
-      recs=''   # one record a row, one jq a board (ROW_RECS_JQ), as cmd_candidates
+      recs=''   # one record a row, one `store candidate-rows` a board, as cmd_candidates
       while IFS=$'\t' read -r key text; do
         [ -n "$key" ] || continue
         n=$(( n + 1 ))
@@ -973,20 +973,8 @@ t3_rows() {
         recs+="$key$ROW_US$text$ROW_US$dj$ROW_US$dsig$ROW_US$planned$ROW_US$body$ROW_US$line$ROW_US$prio$ROW_US$priority$ROW_US"
         recs+="$n$ROW_US$rsize$ROW_US$cleanup$ROW_US${RNK["$name"$'\t'agent$'\t'"$key"]:-null}$ROW_US$sprint$ROW_US$uncommitted$ROW_US$gates$ROW_US$t3tier$ROW_US$signed$ROW_RS"
       done <<<"$board"
-      [ -z "$recs" ] || jq -Rsc --arg project "$name" --arg stage "$stage" --arg repo "$repo" \
-        --arg obs "$DISPATCH_T3_OBSERVER" --arg profile "$prof" --arg pidle "$pidle" \
-        "$ROW_RECS_JQ"'rows_recs(
-          .[0] as $key | .[1] as $text | (.[2] | fromjson) as $details | .[3] as $dsig | (.[4] | fromjson) as $planned
-          | .[5] as $body | .[6] as $line | (.[7] | fromjson) as $prio | .[8] as $priority | (.[9] | fromjson) as $order
-          | .[10] as $rsize | (.[11] | fromjson) as $cleanup | (.[12] | fromjson) as $frank | (.[13] | fromjson) as $sprint
-          | (.[14] | fromjson) as $uncommitted | .[15] as $gates | .[16] as $rtier | .[17] as $signed
-          | {profile: $profile, project: $project, stage: $stage, owner: "agent", key: $key,
-            text: $text, repo: $repo, prio: $prio, priority: $priority, tier: 3, row_tier: (if $rtier == "" then null else ($rtier | tonumber) end), line: $line, order: $order, wrank: 0, frank: $frank, row_size: $rsize,
-            cleanup: $cleanup, sprint: $sprint, uncommitted: $uncommitted,
-            details: $details, dsig: $dsig, planned: ($planned == 1),
-            rank: (if ($body | test("(^| )#requested( |$)")) then -1 elif ($body | test($obs; "i")) then 0 else 1 end)}
-            + (if $pidle != "" then {pool_idle: $pidle} else {} end)
-            + (if $gates != "" then {gated: true, gates: $gates, signed: ($signed != "")} else {} end))' <<<"$recs"
+      [ -z "$recs" ] || dispatch_store candidate-rows --mode t3 --profile "$prof" --project "$name" --stage "$stage" \
+        --repo "$repo" --observer "$DISPATCH_T3_OBSERVER" --pidle "$pidle" <<<"$recs" || wrc=1
     done < <(notes --profile "$prof" projects 2>/dev/null)
   done
   return "$wrc"
@@ -1018,7 +1006,6 @@ t3_ready() {
 # tier3) merges behind the red-fix gate (policy.md "Tier"), which item_brief names and agent-land
 # enforces.
 t3_picks() {
-  t3_ready "$1" | jq -sc --arg today "${DISPATCH_TODAY:-$(date +%F)}" "$RANK_JQ$ROW_JQ"'
-    map(. + {worker: "tier3", t3rank: [.rank, .prio, (0 - .order)]} | rank_fields($today))
-    | rank | .[]'
+  t3_ready "$1" | jq -c '. + {worker: "tier3", t3rank: [.rank, .prio, (0 - .order)]}' |
+    dispatch_store rank-fields --today "${DISPATCH_TODAY:-$(date +%F)}" | jq -sc "$RANK_JQ"'rank | .[]'
 }

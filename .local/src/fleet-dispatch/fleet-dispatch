@@ -360,39 +360,11 @@ NO_ROUTE=()   # this pass's "<slug> (<why>)" for items no source with room could
 # order within a project is the board's own and dispatch derives none of it; a row the feed does not
 # rank goes after every ranked one), then worker order, then its kind (kinds.json `rank`: a fix
 # first), then stage.
-# rank_fields adds the counted inputs and a `why` naming them (`fault` from the feed's own fault bit, FLT), so the order explains itself; `why` only
+# `store rank-fields` (dispatch/rank.rs) adds the counted inputs and a `why` naming them (`fault` from the feed's own fault bit, FLT), so the order explains itself; `why` only
 # explains the feed's rank, it does not decide it. A row aimed at its project's Target: version carries
 # the feed's `release_due`, which the rank read as its due date when sooner, so the why says "release due".
-# Dates are this year's MMDD:
-# a due date half a year back is next year's, a created date in the future is last year's.
 # shellcheck disable=SC2016
 RANK_JQ='
-def day0($s): "\($s)T00:00:00Z" | fromdateiso8601;
-def offset($x; $today): if $x == null then null
-  else (try (((day0("\($today[0:4])-\($x.m)-\($x.d)") - day0($today)) / 86400) | floor) catch null) end;
-def tagdate($b; $tag): [$b | capture("(^|\\s)#" + $tag + "(?<m>[01][0-9])(?<d>[0-3][0-9])(\\s|$)")] | first;
-def rank_fields($today):
-  ((.text // "") | split("<!--")[0] // "") as $b
-  | (offset(tagdate($b; "due"); $today) | if . != null and . < -180 then . + 365 else . end) as $own
-  | (if .release_due == null then null
-     else (try (((day0(.release_due) - day0($today)) / 86400) | floor) catch null) end) as $rd
-  | ([$own, $rd] | map(select(. != null)) | min) as $dd
-  | (if $rd != null and ($own == null or $rd < $own) then "release " else "" end) as $rel
-  | (offset(tagdate($b; "c"); $today) | if . != null and . > 0 then . - 365 else . end) as $cd
-  | . + {due: (if $dd == null then 3 elif $dd < 0 then 0 elif $dd == 0 then 1 elif $dd <= 3 then 2 else 3 end),
-         due_in: $dd, age: (if $cd == null then 0 else -$cd end),
-         req: (if $b | test("(^|\\s)#requested(\\s|$)") then 0 else 1 end)}
-  | . + {why: ([(if .sprint != 0 then empty elif (.uncommitted // 0) == 1 then "open sprint, uncommitted" else "open sprint" end),
-                (if .cleanup == 0 then "cleanup" else empty end),
-                (if (.pool_idle // "") != "" then "idle pool \(.pool_idle)" else empty end),
-                (if .due_in == null or .due_in > 3 then empty elif .due_in < 0 then "\($rel)overdue \(-.due_in)d"
-                 elif .due_in == 0 then "\($rel)due today" else "\($rel)due in \(.due_in)d" end),
-                (if .req == 0 then "requested" else empty end),
-                (if (.worker // "") != "" then .worker else empty end),
-                ({"0": "#urgent", "1": "#high", "2": "#normal", "3": "#low"}[(.prio | tostring)] // empty),
-                (if .fault then "fault" else empty end),
-                .stage,
-                (if .age > 0 then "\(.age)d old" else empty end)] | join(", "))};
 # area_key: the area picks holds one row to; a row with no area (a gated row no verdict named one for) is its own.
 # A tier-3 row holds its area as any other (plan plsea-look-at-all-composed-chipmunk P4).
 def area_key: if (.area // "") == "" then "row:\(.key)" else .area end;
@@ -452,10 +424,8 @@ declare -gA T3_OF=() CLEANUP_OF=() SCOPE_OFF=()
 unset DET PLN PAR RNK FLT GAT RLD
 
 # A board walk's rows as records, a row's fields split by ROW_US and each row ended by ROW_RS (no row
-# text holds either), so one jq a board builds every row's object: rows_recs(f) runs f on each row's
-# field array. A row f fails on is named on stderr and left out, as its own jq call left it out.
+# text holds either), so one `store candidate-rows` call a board builds every row's object (dispatch/rank.rs).
 ROW_US=$'\x1f' ROW_RS=$'\x1e'
-ROW_RECS_JQ='def rows_recs(f): split("\u001e")[:-1][] | split("\u001f") | . as $r | try f catch ("fleet-dispatch: board row \($r[0]) left out: \(.)\n" | stderr | empty);'
 
 # WF[<key>]: the open row's facts on the board a walk reads (walk_facts_load, one `store walk-facts` call a board).
 declare -gA WF=()
