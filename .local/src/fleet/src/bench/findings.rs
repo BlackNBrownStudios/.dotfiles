@@ -1,8 +1,7 @@
-//! fleet-bench findings (lib/findings.sh): conclusions that want a decision, reached by rules over
-//! counted facts, and what answered them. The bash gathers the files (the Prometheus snapshots, the
-//! merge rows, the progress tail, the findings and responses stores, Sentinel's watch states) and
-//! runs the other tools; these compute over them and print what the jq and awk they replaced
-//! printed, byte for byte.
+//! fleet-bench findings (verbs.rs): conclusions that want a decision, reached by rules over counted
+//! facts, and what answered them. The `findings-run` op and the verbs read the files (the Prometheus
+//! snapshots sample.sh gathers, the merge rows, the progress tail, the findings and responses stores,
+//! Sentinel's watch states); these compute over them.
 
 use super::vals::{kv_json, opt, round1};
 use super::watch;

@@ -214,7 +214,7 @@ effect_lines() { cat "$EFFECT" 2>/dev/null || true; }
 # reading as one that matched nothing (2026-11-25: hub ci failed while Prometheus restarted, ar-4653).
 prom_match_rows() {
   local out
-  out=$($BENCH_CI_MATCH_CMD "$(finding_limits | jq -r .finding_pool_wait_s)" 2>/dev/null) || { printf 'cc:pool_match_unread\t-\t1\n'; return 0; }
+  out=$($BENCH_CI_MATCH_CMD "$(bench_store finding-limits --kpi "$KPI_THRESHOLDS" | jq -r .finding_pool_wait_s)" 2>/dev/null) || { printf 'cc:pool_match_unread\t-\t1\n'; return 0; }
   [ -z "$out" ] || printf '%s\n' "$out"
 }
 
@@ -329,11 +329,7 @@ main() {
     effect) shift; cmd_effect "$@" ;;
     canary) shift; cmd_canary "$@" ;;
     room) intake_room ;;
-    health) shift; cmd_health "$@" ;;
     reds) shift; cmd_reds "$@" ;;
-    findings) shift; cmd_findings "$@" ;;
-    respond) shift; cmd_respond "$@" ;;
-    loop) shift; cmd_loop "$@" ;;
     throughput) shift; if [ "${1:-}" = --check ]; then shift; throughput_check "$@"; else cmd_throughput "$@"; fi ;;
     waits) shift; cmd_waits "$@" ;;
     flow) shift; cmd_flow "$@" ;;

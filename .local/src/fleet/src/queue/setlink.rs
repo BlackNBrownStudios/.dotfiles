@@ -350,6 +350,7 @@ fn takes_owned(items: &[Item], rows: &[String], slug: &str) -> Result<(), String
             value: t,
             me: slug,
             own_plan: "",
+            ..Ask::default()
         };
         if let Some(own) = owners::owners(items, &ask)?.first() {
             let id = t.split_once(':').map_or(t.as_str(), |(_, id)| id);
@@ -632,6 +633,25 @@ struct Before {
 
 /// Under the lock: the item found, its owners checked and every field written in one rename; a done item's
 /// outcome stamped again (status, pr, type or from can change). The item's file and what it was before.
+/// A tags= that takes `shaping` off a live item that still records how its row read (shape_sig:): its task is
+/// still the shaping brief, and only the tag lets the gateless `return --why "shaped in place"` that brief names
+/// pass (returnverbs.rs held_check). hc-2277's session took it off by hand, and two later sessions were handed the
+/// same brief and refused that return (ar-10651). The refusal, or None.
+fn drops_shaping(old_tags: &str, shape_sig: &str, kvs: &[String]) -> Option<String> {
+    let has = |t: &str| t.split_whitespace().any(|w| w == "shaping");
+    let new = kvs
+        .iter()
+        .rev()
+        .find(|kv| key(kv) == "tags")
+        .map(|kv| val(kv))?;
+    (has(old_tags) && !shape_sig.is_empty() && !has(new)).then(|| {
+        "a shaping item keeps its shaping tag while it records how its row read (shape_sig:), since its task is still \
+         the shaping brief: return it shaped in place (agent-queue return <slug> --why \"shaped in place\"), close it \
+         split (agent-queue move <slug> done --status ok), or return it behind what it waits on (--gate)"
+            .to_string()
+    })
+}
+
 fn set_locked(s: &Setting, c: &SetCall, p: &Pre, ends: &Ends) -> Result<(PathBuf, Before), i32> {
     let _lock = exclusive(s)?;
     let f = target_item(s, &c.slug, &c.file)?;
@@ -639,6 +659,10 @@ fn set_locked(s: &Setting, c: &SetCall, p: &Pre, ends: &Ends) -> Result<(PathBuf
     let done = |f: &str| !c.file.is_empty() || store::state_of(&s.dir, f) == "done";
     if !done(&fs) {
         live_owners(s, &f, c, &p.takes_set)?;
+        let (tags, sig) = (hold::head(&fs, "tags"), hold::head(&fs, "shape_sig"));
+        if let Some(why) = drops_shaping(&tags, &sig, &c.kvs) {
+            return Err(die(format!("{}: {why}", c.slug)));
+        }
     }
     let moves_row = c.kvs.iter().any(|kv| matches!(key(kv), "row" | "from"));
     let before = Before {
@@ -819,11 +843,18 @@ fn link_call(args: &[String]) -> Result<LinkCall, String> {
     })
 }
 
-/// --free: the active item, not this one, that already works the row.
+/// --free: the active item, not this one, that already works or takes the row (owners.rs `works_row`).
 fn row_worker<'a>(items: &'a [Item], row: &str, slug: &str) -> Option<&'a str> {
-    items
-        .iter()
-        .find(|it| it.row == row && it.slug != slug)
+    let ask = Ask {
+        kind: "row",
+        value: row,
+        me: slug,
+        ..Ask::default()
+    };
+    owners::owners(items, &ask)
+        .ok()?
+        .into_iter()
+        .next()
         .map(|it| it.slug.as_str())
 }
 
@@ -918,6 +949,30 @@ mod tests {
             takes: takes.into(),
             ..Item::default()
         }
+    }
+
+    #[test]
+    fn a_tags_set_keeps_shaping_on_an_item_that_records_its_shape_sig() {
+        // hc-2277: tags=needs:cluster took shaping off a shaping item whose task was still the brief (ar-10651).
+        let why = drops_shaping(
+            "shaping needs:cluster",
+            "6308f4bf6870",
+            &words("tags=needs:cluster"),
+        )
+        .unwrap();
+        assert!(why.contains("keeps its shaping tag"), "{why}");
+        assert!(drops_shaping("shaping", "6308f4bf6870", &words("tags=")).is_some());
+        // Negative controls: a set that keeps it, one with no tags=, an item with no sig, or none tagged.
+        assert_eq!(
+            drops_shaping("shaping", "6308f4bf6870", &words("tags=shaping sprint")),
+            None
+        );
+        assert_eq!(
+            drops_shaping("shaping", "6308f4bf6870", &words("owner=agent")),
+            None
+        );
+        assert_eq!(drops_shaping("shaping", "", &words("tags=x")), None);
+        assert_eq!(drops_shaping("x", "6308f4bf6870", &words("tags=y")), None);
     }
 
     #[test]
@@ -1149,5 +1204,11 @@ mod tests {
         let items = [item("ar-2", "ar:ar-9", "")];
         assert_eq!(row_worker(&items, "ar:ar-9", "ar-1"), Some("ar-2"));
         assert_eq!(row_worker(&items, "ar:ar-9", "ar-2"), None);
+        let taker = [item("ar-3", "", "ar:ar-7 ar:ar-9")];
+        assert_eq!(
+            row_worker(&taker, "AR:ar-9", "ar-1"),
+            Some("ar-3"),
+            "a row held only through takes: is worked"
+        );
     }
 }
