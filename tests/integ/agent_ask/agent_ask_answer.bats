@@ -375,12 +375,12 @@ set_ask() {
   a="$(set_ask 'stop release rows?')"
   AGENT_AUDITED=$BASHPID "$AGENT_ASK" answer "$a" keep 2>/dev/null
   run "$AGENT_ASK" show "$a"; assert_line 'answer: keep'
-  run grep -c '^kinds\.release\.enabled|' "$SETTINGS_OVERRIDES"; assert_output 0
+  run grep -c '^classes\.on|' "$SETTINGS_OVERRIDES"; assert_output 0
   b="$(set_ask 'stop release rows now?')"
   AGENT_AUDITED=$BASHPID "$AGENT_ASK" answer "$b" off 2>/dev/null
   run "$AGENT_ASK" show "$b"; assert_line 'answer: off'; assert_line 'answered_by: human'
-  run grep '^kinds\.release\.enabled|' "$SETTINGS_OVERRIDES"
-  assert_output --regexp "^kinds\.release\.enabled\|false\|[0-9]+\|\|agent-web \(ask $b\)$"
+  run grep '^classes\.on|' "$SETTINGS_OVERRIDES"
+  assert_output --regexp "^classes\.on\|false\|[0-9]+\|\|agent-web \(ask $b\)$"
   run jq -r 'select(.key == "classes.on") | "\(.op) \(.value) \(.by)"' "$(dirname "$SETTINGS_OVERRIDES")/history.jsonl"
   assert_output "set false agent-web (ask $b)"
   # A second click on an ask already answered moves no setting: the answer stands and no override
@@ -390,7 +390,7 @@ set_ask() {
   assert_failure 1
   [[ "$stderr" == *"$a is answered already, so its option off does not set classes.on now"* ]] || fail "$stderr"
   run "$AGENT_ASK" show "$a"; assert_line 'status: answered'; assert_line 'answer: keep'
-  run grep -c '^kinds\.release\.enabled|' "$SETTINGS_OVERRIDES"; assert_output 0
+  run grep -c '^classes\.on|' "$SETTINGS_OVERRIDES"; assert_output 0
   # A refused set leaves the ask pending and says so.
   c="$(set_ask 'stop release rows again?')"
   run --separate-stderr env AGENT_ASK_SETTINGS_CMD=false "$AGENT_ASK" answer "$c" off
@@ -405,7 +405,7 @@ set_ask() {
   "$AGENT_ASK" judge "$c" 2>/dev/null
   run "$AGENT_ASK" show "$c"; assert_line 'judge: human'; assert_line 'status: pending'
   [ ! -s "$BATS_TEST_TMPDIR/judge.calls" ] || fail "the judge was called on a set: ask"
-  run grep -c '^kinds\.release\.enabled|' "$SETTINGS_OVERRIDES"; assert_output 0
+  run grep -c '^classes\.on|' "$SETTINGS_OVERRIDES"; assert_output 0
 }
 
 @test "settle-session: a chat pick of an option with a set: leaves the ask pending, since the session cannot apply it" {
@@ -422,7 +422,7 @@ set_ask() {
   run "$AGENT_ASK" settle-session sid-9 answered "off"
   assert_output --partial "ask $a stays pending: its option off sets classes.on to false, which only the human applies"
   run "$AGENT_ASK" show "$a"; assert_line 'status: pending'
-  run grep -c '^kinds\.release\.enabled|' "$SETTINGS_OVERRIDES"; assert_output 0
+  run grep -c '^classes\.on|' "$SETTINGS_OVERRIDES"; assert_output 0
   # nor does a session relay that pick, proof or not
   relay_fixture answer 'off' "Ask $a: stop release rows?"
   run --separate-stderr env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'off' "$a" off
