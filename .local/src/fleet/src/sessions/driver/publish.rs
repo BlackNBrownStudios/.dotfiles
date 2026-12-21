@@ -388,10 +388,8 @@ mod tests {
         ));
         assert!(line("agent_sessions_unlinked 1"), "{out}");
         assert!(line("agent_asks_open 2"));
-        assert!(
-            out.find("hub/dotfiles:1") < out.find("hub/dotfiles:2"),
-            "by target"
-        );
+        let at = |t: &str| out.find(&format!(r#"agent_session_info{{target="{t}""#));
+        assert!(at("hub/dotfiles:1") < at("hub/dotfiles:2"), "by target");
     }
 
     #[test]
