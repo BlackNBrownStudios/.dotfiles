@@ -451,6 +451,7 @@ pub fn handoff(args: &[String]) -> i32 {
             Err(rc) => return rc,
         };
         report(s, &m, &mv, &ends);
+        super::handoffprune::prune(&h.note, &s.dir);
         let (slug, note) = (&h.slug, &h.note);
         if h.wait.is_empty() {
             println!("{slug}: handed off ({n} of {max}); end this session now (/wind-down auto): the next start reads {note}");

@@ -36,8 +36,8 @@ escalate() { ledger_store escalate "$@"; }
 # session's id, target, tmux target or tmux session, else the one live id it starts (8 characters or more).
 resolve_sid() { ledger_store resolve-sid "$1"; }
 
-# prune_labels <cells file>: the tick's label sweep, a file unseen FLEET_LABEL_GRACE_H (24h) removed (ar-4148).
-prune_labels() { ledger_store prune-labels "$1"; }
+# prune_ledger <cells file>: the tick's sweep of unseen labels, nudge entries and close claims (fleet src/sessions/ledger.rs).
+prune_ledger() { ledger_store prune-ledger "$1"; }
 
 # label <who> [+name|-name|^name ...]: add, remove or flip labels, put them on the session's tmux window,
 # then print them. `label self` may not add the human's `manual`; a session held open takes `stay` (ar-4124).
@@ -256,7 +256,7 @@ tick() {
         || cp "$LEDGER/watch.state" "$cur"
       new="$(transitions "$LEDGER/watch.state" "$cur")"
       [ -n "$new" ] && sed "s/^/$now  /" <<<"$new" >> "$LEDGER/watch.log"
-      prune_labels "$cur"
+      prune_ledger "$cur"
     fi
     cp "$cur" "$LEDGER/watch.state"
   ) 9>"$LEDGER/watch.lock" || rc=$?

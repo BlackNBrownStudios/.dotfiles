@@ -1,6 +1,7 @@
 //! A return's chain (was settle.sh return_chain, return_row_back, filed_afters and return_file_row): the item and
 //! the queued items after it close cancelled with end_reason: returned, each with what it still waits on, and then,
-//! the lock let go, each goes back to its board row, or to a new row when it has none, gated the same. The native
+//! the lock let go, each goes back to its board row, or to a new row when it has none, gated the same: a close-out
+//! phase without its plan's serial order (real_after), and never by a gate that closes a cycle (acyclic, ar-10491). The native
 //! `return` verb (returnverbs.rs) and settle-after (settleafter.rs) run it under their own lock.
 //!
 //! Exit: 0 every item went back; 1 a refusal (said as `agent-queue: <why>`) or an item whose row stayed started
@@ -19,7 +20,9 @@ use super::story::Real;
 use super::storyfile::Filing;
 use super::storyops::file_with;
 use super::writers::{self, Pending};
-use super::{store, takes};
+use super::{board, plan, store, takes};
+use crate::ere::digits;
+use crate::json;
 use project_map::Registry;
 use std::collections::HashMap;
 use std::fs::File;
@@ -149,11 +152,37 @@ fn link(s: &Setting, r: &Ret, slug: &str, f: &str) -> Link {
         prof: field("profile"),
         lane: field("owner"),
         taken: takes::item_takes(f),
-        after: field("after"),
+        after: real_after(&file, slug),
         fresh: !r.drop && return_files_row(s, f),
         gates: String::new(),
         file,
     }
+}
+
+/// The `after:` a return carries to the item's row: all of it, but a close-out phase's waits on its plan's
+/// other phases (`<prefix>-p<N>`) go, unless set by hand (after_by_hand:). Its row is a loose row the plan took,
+/// whose own gates are its real ones, and plan_file_loose chained those phases in close-out order before
+/// ar-10183; phases-resolve keeps that wait on an unmarked line (ar-10422), and the 12-18 cleanup carried it to
+/// the rows as #after/ar-10140 on ar-10164, a cycle (ar-10491). Each wait left behind is said.
+fn real_after(f: &Path, slug: &str) -> String {
+    let after = store::field(f, "after");
+    let first = json::parse(&store::field(f, "phase_keys"))
+        .and_then(|k| k.items().first().and_then(|v| v.as_str().map(String::from)));
+    let close_out = first.as_deref().and_then(plan::close_out_row).is_some();
+    let Some((prefix, _)) = slug.rsplit_once("-p").filter(|_| close_out) else {
+        return after;
+    };
+    if !store::field(f, "after_by_hand").is_empty() {
+        return after;
+    }
+    let sib = format!("{prefix}-p");
+    let (plan_order, keep): (Vec<&str>, Vec<&str>) = after
+        .split_whitespace()
+        .partition(|s| s.strip_prefix(&sib).is_some_and(digits));
+    if !plan_order.is_empty() {
+        eprintln!("agent-queue: {slug}: its row does not wait on {}: a close-out phase waits on its row's own gates, not on its plan's order", plan_order.join(" "));
+    }
+    keep.join(" ")
 }
 
 /// What an item still waits on, as the board gate tags its row takes (pending_gates), worked out before any
@@ -230,7 +259,7 @@ fn back(s: &Setting, r: &Ret, links: &[Link], why: &str) -> Result<i32, i32> {
             if !ok {
                 rc = 1;
             }
-        } else if !l.row.is_empty() && !row_back(r, l, &gates, why, did) {
+        } else if !l.row.is_empty() && !row_back(r, l, &acyclic(l, &gates), why, did) {
             rc = 1;
         }
     }
@@ -262,6 +291,26 @@ fn filed_afters(filed: &HashMap<String, String>, after: &str, gates: &str) -> (S
         }
     }
     (out, ok)
+}
+
+/// `gates` without each after/<id> whose row already waits on the item's own row through the board's open rows
+/// (board::after_cycle): that gate closes a cycle none of its rows could start from, so it is refused, said.
+fn acyclic(l: &Link, gates: &str) -> String {
+    let (sheet, own) = setrows::split(&l.row);
+    let kept: Vec<&str> = gates
+        .split_whitespace()
+        .filter(|g| {
+            let Some(id) = g.strip_prefix("after/") else {
+                return true;
+            };
+            let Some(path) = board::after_cycle(board::NOTES, &l.prof, id, own) else {
+                return true;
+            };
+            eprintln!("agent-queue: {}: refused {g} on its row {own} on {sheet}: it closes a cycle ({path}), so none of those rows would ever start", l.slug);
+            false
+        })
+        .collect();
+    kept.join(" ")
 }
 
 /// return_row_back: an item back on its board row: the gates go on while the row is still started, so no pass

@@ -22,7 +22,7 @@
 //!   ones it needs: `nudged SID FACT` and `escalated SID FACT` (exit 1 for no), `mark SID FACT`,
 //!   `mark-close SID`, `mark-release SID`, `escalate --bench B SID FACT`, `release-left [CACHE]` (rows on
 //!   stdin; with the pass cache, also each green repo's NIGHTLY entry), `resolve-sid --panel P WHO`, `label --panel P WHO OP...`,
-//!   `prune-labels --grace-h H CELLS`. A refusal exits with the bash function's own code and line.
+//!   `prune-ledger --grace-h H CELLS`. A refusal exits with the bash function's own code and line.
 //! - `collect` (collect, `cli/collect_cmd.rs`): the pass's rows, one tab-separated record a line,
 //!   every session's built and handed to its tail, then the NIGHTLY, CHECKOUT and SHARED rows. It
 //!   takes every flag of the health ops below plus the ledger's and its own.
@@ -153,7 +153,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "pr-made-here" | "own-prs" => proof_op(c),
         "pr-owner" => landing_op(c),
         "nudged" | "escalated" | "mark" | "mark-close" | "mark-release" | "escalate"
-        | "release-left" | "resolve-sid" | "label" | "prune-labels" => ledger_op(c),
+        | "release-left" | "resolve-sid" | "label" | "prune-ledger" => ledger_op(c),
         "store-tops" => panes_op(c),
         "explain" | "close-view" | "list-view" | "holder-row" | "worker-view" => view_op(c),
         "bucket" | "finished" | "blockers" | "handed-off" => bucket_op(c),
@@ -563,7 +563,7 @@ fn ledger_op(c: &Call) -> Result<i32, String> {
     })
 }
 
-/// The label ops of `ledger_op`: `resolve-sid`, `label`, `prune-labels`.
+/// The label ops of `ledger_op`: `resolve-sid`, `label`, `prune-ledger`.
 fn labels_op(c: &Call, l: &Ledger, t: i64) -> Result<Result<(), Refused>, String> {
     let w = |i: usize| c.words.get(i).map_or("", String::as_str);
     Ok(match c.op.as_str() {
@@ -578,13 +578,34 @@ fn labels_op(c: &Call, l: &Ledger, t: i64) -> Result<Result<(), Refused>, String
             let ops = c.words.get(1..).unwrap_or_default();
             l.label(w(0), ops, &live).map(|s| emit(&s))
         }
-        "prune-labels" => {
+        "prune-ledger" => {
             exactly(c, 1)?;
-            l.prune_labels(Path::new(w(0)), whole(c, "--grace-h")?, t);
+            let grace_h = whole(c, "--grace-h")?;
+            let keep_d = ledger_keep_d()
+                .map_err(|why| {
+                    crate::call::say(
+                        "fleet-sessions",
+                        &format!("{why}; no nudge entry or claim pruned"),
+                    )
+                })
+                .ok();
+            l.prune_ledger(Path::new(w(0)), grace_h, keep_d, t);
             Ok(())
         }
         op => return Err(format!("no op {op}")),
     })
+}
+
+/// The ledger sweep's keep in days: `FLEET_LEDGER_KEEP_D`, else the setting session.FLEET_LEDGER_KEEP_D (ar-10961).
+fn ledger_keep_d() -> Result<i64, String> {
+    const KEY: &str = "session.FLEET_LEDGER_KEEP_D";
+    let v = match std::env::var("FLEET_LEDGER_KEEP_D") {
+        Ok(v) if !v.is_empty() => v,
+        _ => crate::front::settings()?.get(KEY)?,
+    };
+    v.trim().parse().ok().filter(|n| *n > 0).ok_or(format!(
+        "prune-ledger: {KEY} {v:?} is not a whole number above 0 (FLEET_LEDGER_KEEP_D wins)"
+    ))
 }
 
 /// Output that is already whole lines, each with its newline (none for no answer).
@@ -997,7 +1018,7 @@ mod tests {
         assert_eq!(call(&["mark-close", "--", ".."]), 2, "bad session id");
         assert_eq!(call(&["escalate", "--", "sid-1"]), 2, "usage");
         assert_eq!(
-            call(&["prune-labels", "--grace-h", "x", "--", "c"]),
+            call(&["prune-ledger", "--grace-h", "x", "--", "c"]),
             EX_USAGE
         );
         assert_eq!(
