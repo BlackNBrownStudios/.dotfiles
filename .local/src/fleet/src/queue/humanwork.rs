@@ -115,6 +115,15 @@ pub(crate) fn resume_takes(line: &str) -> Vec<Take> {
     takes_of(line, false)
 }
 
+/// Whether a drop's words, up to the next command, carry an evidence form (`--dup-of`, `--done-by`),
+/// which needs no ask and takes nothing off the queue on the human's word.
+fn drop_evidence(words: &[String]) -> bool {
+    words
+        .iter()
+        .take_while(|w| !matches!(w.as_str(), "&&" | "||" | "|" | ";"))
+        .any(|w| w == "--dup-of" || w == "--done-by")
+}
+
 fn takes_of(line: &str, inner: bool) -> Vec<Take> {
     let spaced = line
         .replace("&&", " && ")
@@ -141,18 +150,10 @@ fn takes_of(line: &str, inner: bool) -> Vec<Take> {
         if !matches!(verb, "drop" | "return" | "move") {
             continue;
         }
-        let (mut slug, mut flag, mut skip, mut evidence) = ("", "", 0, false);
+        let (mut slug, mut flag) = ("", "");
         for (j, wj) in w.iter().enumerate().skip(i + 2) {
-            if skip > 0 {
-                skip -= 1;
-                continue;
-            }
             match wj.as_str() {
                 "&&" | "||" | "|" | ";" => break,
-                "--dup-of" | "--done-by" => {
-                    evidence = true;
-                    skip = 1;
-                }
                 "--drop" => flag = "drop",
                 "--status=cancelled" => flag = "cancelled",
                 "--status" => {
@@ -168,7 +169,7 @@ fn takes_of(line: &str, inner: bool) -> Vec<Take> {
                 }
             }
         }
-        if !slug.is_empty() && !(verb == "drop" && evidence) {
+        if !slug.is_empty() && !(verb == "drop" && drop_evidence(&w[i + 2..])) {
             out.push(Take {
                 verb: verb.into(),
                 slug: slug.into(),
