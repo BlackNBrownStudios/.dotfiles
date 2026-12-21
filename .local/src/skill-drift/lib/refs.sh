@@ -322,7 +322,7 @@ load_names() {
     IFS='|' read -r name say _ <<<"$line"
     name="${name#"${name%%[! ]*}"}" name="${name%"${name##*[! ]}"}"
     say="${say#"${say%%[! ]*}"}" say="${say%"${say##*[! ]}"}"
-    if ! [[ "$line" == *'|'*'|'* && "$name" =~ ^[A-Za-z0-9_.-]+$ && -n "$say" ]]; then
+    if ! [[ "$line" == *'|'*'|'* && "$name" =~ ^[A-Za-z0-9_.-]+( [A-Za-z0-9_.-]+)*$ && -n "$say" ]]; then
       NAME_BAD+=("line $n|is not \`name | say instead | when and why\`, so it is not enforced")
     elif [ -n "${NAME_SAY[$name]+x}" ]; then
       NAME_BAD+=("$name|line $n lists it a second time")

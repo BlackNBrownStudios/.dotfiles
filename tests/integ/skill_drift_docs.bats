@@ -301,6 +301,17 @@ names_fixture() {
   assert_output --partial '2 finding(s), 2 retired name(s)'
 }
 
+@test "WORDS --words: a retired command with its flags is matched whole, the command alone is not" {
+  names_fixture
+  printf '%s\n' 'kb item add --plan | kb item plan | 2026-12-21, test' >> "$HOME/retired"
+  printf '%s\n' 'kb item add --plan p.md' 'kb item add project=p' 'kb item add --planner' > "$REPO/lib/doc.md"
+  git -C "$REPO" add -A
+  run "$DRIFT" --words "$REPO"
+  assert_failure 1
+  assert_output --regexp 'lib/doc\.md +kb item add --plan +retired: say `kb item plan` .*1 line\(s\), first at line 1'
+  refute_output --partial 'not enforced'
+}
+
 @test "WORDS --words: a longer name, an ignored line, an exempt file and an untracked file pass" {
   names_fixture
   printf '%s\n' 'gone-tool-two my-gone-tool OLD_KNOB_X' 'gone-tool # skill-drift: ignore' > "$REPO/lib/code.sh"
