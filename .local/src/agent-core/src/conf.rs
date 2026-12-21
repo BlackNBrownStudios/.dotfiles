@@ -186,7 +186,10 @@ fn word<'a>(s: &'a str, var: &dyn Fn(&str) -> Option<Held>) -> Word<'a> {
             (None, '"' | '\'') => quote = Some(c),
             (_, '\\') => w.escape(quote.is_some()),
             (_, '$') => w.dollar(quote.is_some(), var),
-            (_, '`') => w.keep(c, "only a shell can run its backticks"),
+            (_, '`') => {
+                w.keep(c, "only a shell can run its backticks");
+                w.take(w.rest.find('`').map_or(0, |i| i + 1));
+            }
             (None, '~') if home => w.home(var),
             (None, _) if ends_word(c) => {
                 w.rest = at;
@@ -213,6 +216,13 @@ impl Word<'_> {
     fn keep(&mut self, c: char, why: &str) {
         self.value.push(c);
         self.unread.get_or_insert_with(|| why.into());
+    }
+
+    /// The next `n` bytes as they stand.
+    fn take(&mut self, n: usize) {
+        let (as_is, rest) = self.rest.split_at(n);
+        self.value.push_str(as_is);
+        self.rest = rest;
     }
 
     /// What `name` holds, and that it is not what the shell has when `name` itself is not.
@@ -247,6 +257,7 @@ impl Word<'_> {
             let ansi = |n: char| !quoted && (n == '"' || n == '\'');
             if self.rest.starts_with(|n| special(n) || ansi(n)) {
                 self.keep('$', "only a shell can evaluate its `$`");
+                self.take(group(self.rest));
             } else {
                 self.value.push('$');
             }
@@ -256,8 +267,7 @@ impl Word<'_> {
             self.fill(name, held);
         } else {
             self.keep('$', &format!("${name} is not set"));
-            let named = self.rest.len() - after.len();
-            self.value.push_str(&self.rest[..named]);
+            self.take(self.rest.len() - after.len());
         }
         self.rest = after;
     }
@@ -271,6 +281,28 @@ impl Word<'_> {
             None => self.keep('~', "its `~` names no home known here"),
         }
     }
+}
+
+/// The length of the `(...)` or `{...}` that `s` opens with, one nested in it counted; 0 when it
+/// opens none or never closes it. A shell reads it as one part of the word, spaces and all.
+fn group(s: &str) -> usize {
+    let (open, close) = match s.chars().next() {
+        Some('(') => ('(', ')'),
+        Some('{') => ('{', '}'),
+        _ => return 0,
+    };
+    let mut depth = 0;
+    for (i, c) in s.char_indices() {
+        if c == open {
+            depth += 1;
+        } else if c == close {
+            depth -= 1;
+        }
+        if depth == 0 {
+            return i + c.len_utf8();
+        }
+    }
+    0
 }
 
 /// Whether an unquoted `c` ends a shell word.
@@ -420,7 +452,10 @@ mod tests {
             ("A=$(date +%s)", "its `$`", "$(date +%s)"),
             ("A=\"$(date)\"", "its `$`", "$(date)"),
             ("A=\"${E:-x}\"", "its `$`", "${E:-x}"),
-            ("A=`date`", "backticks", "`date`"),
+            ("A=`date +%s`/x", "backticks", "`date +%s`/x"),
+            ("A=$(a $(b c)) # d", "its `$`", "$(a $(b c))"),
+            ("A=\"$(a \"b c\")/d\"", "its `$`", "$(a \"b c\")/d"),
+            ("A=${E:-a b}/x", "its `$`", "${E:-a b}/x"),
             ("A=\"$NOPE/x\"", "$NOPE is not set", "$NOPE/x"),
             ("A=$'a'", "its `$`", "$a"),
             ("A=~bob/x", "names no home", "~bob/x"),
@@ -456,7 +491,7 @@ mod tests {
             assert_eq!(command(t).as_deref(), Some(want), "{t}");
         }
         // negative control: comments, blank lines and any form of assignment are no command
-        let plain = "# c\n\nA=1 # one\nexport B=\"a\n  b\"\n  C=$(ls); D=2 E=3\n";
+        let plain = "# c\n\nA=1 # one\nexport B=\"a\n  b\"\n  C=$(ls -l)/`date +%s`; D=2 E=3\n";
         assert_eq!(command(plain), None);
     }
 
