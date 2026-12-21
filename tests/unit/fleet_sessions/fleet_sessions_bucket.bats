@@ -522,7 +522,7 @@ SH
 
 @test "close --self: a submodule pointer in a worktree the session edited, not its own, is not its dirt (ar-5937)" {
   local g=(git -c user.email=t@t -c user.name=t -c protocol.file.allow=always) d="$HOME/.worktrees/other" sub="$SANDBOX/fsub"
-  CACHE="$SANDBOX/cache"; mkdir -p "$CACHE" "$sub" "$HOME/.worktrees"
+  mkdir -p "$sub" "$HOME/.worktrees"
   git init -q "$sub"; "${g[@]}" -C "$sub" commit -q --allow-empty -m one
   git init -q --bare "$SANDBOX/other.git"; git clone -q "$SANDBOX/other.git" "$d" 2>/dev/null
   "${g[@]}" -C "$d" submodule add -q "$sub" module 2>/dev/null
@@ -552,16 +552,7 @@ SH
   # A plain file beside it is still dirt in a foreign tree.
   echo x > "$d/tracked"
   run dirty_paths "$d" "$d/tracked" 1; assert_output 'tracked'
-  # The close read, from another cwd: the pointer alone holds nothing, the edited file still does.
-  gh_script 'exit 1'; MAIN_CACHE="$SANDBOX/main"; touch "$LEDGER_DIR/prs.tsv"
-  git init -q "$SANDBOX/own"
-  run edited "$SANDBOX/own" "$d/tracked"
-  assert_output --partial "unlanded work in $d: 1 dirty file(s) (tracked)"
-  git -C "$d" checkout -q tracked
-  run edited "$SANDBOX/own" "$d/tracked"; assert_output ''
-  # An edit inside the submodule keeps the pointer on the close read.
-  run edited "$SANDBOX/own" "$(printf '%s\n' "$d/tracked" "$d/module/inside")"
-  assert_output --partial "unlanded work in $d: 1 dirty file(s) (module)"
+  # The close read through edited_work_blockers: stops.rs edited_work_skips_a_foreign_submodule_pin_but_not_an_edit_beside_or_inside_it
 }
 
 @test "close verdict: each step of the fleet-states.md close flow, first match wins" {
@@ -1374,39 +1365,6 @@ exec %q "$@"
   phases_plan '- [x] Phase 1: fleet-sessions (#875)'
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .bucket <<<"$output")" = WORKING ]
-}
-
-@test "watch-wait: a held own red item whose watch reads TRIP or ERROR waits on its watch; OK, exempt, no PR or not red keeps the close reason (ar-7901)" {
-  export SENTINEL_STATE="$SANDBOX/watch-state"; mkdir -p "$SENTINEL_STATE"; echo TRIP > "$SENTINEL_STATE/queue-age.state"
-  # The Rust watch-wait op asks fleet-triage for the watch's route and watch-companion-loop for a quarantine.
-  printf '#!/usr/bin/env bash\n[ -e %q ] && printf "watch queue-age\\talert\\n"\n' "$SANDBOX/routed" > "$SANDBOX/bin/fleet-triage"
-  printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/watch-companion-loop"
-  chmod +x "$SANDBOX/bin/fleet-triage" "$SANDBOX/bin/watch-companion-loop"
-  # The row's queue lines (collect's Queue::row) on stdin, as a row's tail hands them over.
-  items() { for s in ar-1 plain nopr; do jq -nc --arg s "$s" '{state: "running", slug: $s, pr: (if $s == "nopr" then "" else "o/r#1" end),
-    tags: (if $s == "plain" then "fix" else "red watch" end), title: "check(watch): queue-age tripped since 2026-12-06"}'; done; }
-  held() { printf 'its item %s is still open with every phase done or queued' "$1"; }
-  watch_wait() { sess_store watch-wait -- "$1" "$2" <<<"$(items)"; }
-  run watch_wait own:ar-1,plain,nopr "$(held ar-1); $(held plain); $(held nopr)"
-  assert_output "its item ar-1 waits until watch queue-age reads OK, every phase done or queued; $(held plain); $(held nopr)"
-  run watch_wait own:ar-1 "STALLED PR #1 merged, $(held ar-1)"
-  assert_output "STALLED PR #1 merged, its item ar-1 waits until watch queue-age reads OK, every phase done or queued"
-  # Not its own item: nothing to read.
-  run watch_wait moved:ar-1 "$(held ar-1)"
-  assert_output "$(held ar-1)"
-  # A probe that errors refuses the close too (watch_probe), so ERROR waits like TRIP.
-  echo ERROR > "$SENTINEL_STATE/queue-age.state"
-  run watch_wait own:ar-1 "$(held ar-1)"
-  assert_output "its item ar-1 waits until watch queue-age reads OK, every phase done or queued"
-  # A watch routed to alert or owned: closes ok while it trips, so it keeps the close reason.
-  touch "$SANDBOX/routed"
-  run watch_wait own:ar-1 "$(held ar-1)"
-  assert_output "$(held ar-1)"
-  rm "$SANDBOX/routed"
-  # Negative control: the watch reads OK, so the item closes as any other.
-  echo OK > "$SENTINEL_STATE/queue-age.state"
-  run watch_wait own:ar-1 "$(held ar-1)"
-  assert_output "$(held ar-1)"
 }
 
 @test "a failed own item: the close verdict keeps it as work left here, never closed done (ar-8417)" {

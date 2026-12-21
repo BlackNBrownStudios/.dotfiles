@@ -383,7 +383,7 @@ pub fn session_carried(p: &Pass, q: &str, w: [&str; 4], now: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::fills::tests::{pass, sync};
+    use super::super::fills::tests::{calls, clone_of, pass, sync};
     use super::*;
     use crate::test_util::Scratch;
 
@@ -556,6 +556,252 @@ mod tests {
             session_carried(&p, q, ["sidA", "own:l", "lab:me", "l"], now),
             "-",
             "a lander's own PR is its own landing, not a carrier"
+        );
+    }
+
+    /// A transcript at `dir/t.jsonl` of `(command, result)` Bash calls.
+    fn transcript(dir: &Path, calls: &[(&str, &str)]) -> String {
+        let mut t = String::new();
+        for (i, (cmd, out)) in calls.iter().enumerate() {
+            let tool = Value::obj(vec![
+                ("type", Value::Str("tool_use".into())),
+                ("id", Value::Str(i.to_string())),
+                ("name", Value::Str("Bash".into())),
+                (
+                    "input",
+                    Value::obj(vec![("command", Value::Str(cmd.to_string()))]),
+                ),
+            ]);
+            let res = Value::obj(vec![
+                ("type", Value::Str("tool_result".into())),
+                ("tool_use_id", Value::Str(i.to_string())),
+                ("content", Value::Str(out.to_string())),
+            ]);
+            for (role, c) in [("assistant", tool), ("user", res)] {
+                let msg = Value::obj(vec![("content", Value::Arr(vec![c]))]);
+                let line = Value::obj(vec![("type", Value::Str(role.into())), ("message", msg)]);
+                t.push_str(&format!("{}\n", line.to_json()));
+            }
+        }
+        let f = dir.join("t.jsonl");
+        std::fs::write(&f, t).unwrap();
+        f.to_string_lossy().into_owned()
+    }
+
+    /// A session that made o/one#7 and merged o/two#9, and only viewed o/three#3, which must not count.
+    fn made_two(dir: &Path) -> String {
+        transcript(
+            dir,
+            &[
+                ("gh pr create -t x", "https://github.com/o/one/pull/7"),
+                ("gh pr merge 9", "Merged pull request o/two#9"),
+                ("gh pr view 3", "https://github.com/o/three/pull/3"),
+            ],
+        )
+    }
+
+    /// A store holding o/one#7 open and o/two#9 merged; o/two fails while `dir/fail` exists.
+    fn two_repo_store(dir: &Path) -> String {
+        let fail = dir.join("fail");
+        sync(
+            dir,
+            &format!(
+                r#"case "$2" in o/one) echo '[{{"number":7,"state":"OPEN"}}]' ;; o/two) [ -e '{}' ] && exit 1; echo '[{{"number":9,"state":"MERGED","merged_at":"2026-10-30T12:00:00Z"}}]' ;; *) exit 1 ;; esac"#,
+                fail.display()
+            ),
+        )
+    }
+
+    fn reads(dir: &Path, prefix: &str) -> usize {
+        calls(dir).lines().filter(|l| l.starts_with(prefix)).count()
+    }
+
+    // The session_prs, repo-prs, sibling_pr and Forgejo tests below were fleet_sessions_prs.bats
+    // tests of store ops that only those tests called (ar-10985).
+    #[test]
+    fn transcript_prs_joins_the_prs_made_once_a_pass_and_no_transcript_is_none() {
+        let s = Scratch::new("own-transcript-prs");
+        let ss = two_repo_store(&s.0);
+        let c = s.0.to_string_lossy().into_owned();
+        let p = pass(&c, &ss);
+        let tx = made_two(&s.0);
+        let want = r#"[{"repo":"o/one","number":7,"state":"OPEN","merged_at":null},{"repo":"o/two","number":9,"state":"MERGED","merged_at":"2026-10-30T12:00:00Z"}]"#;
+        assert_eq!(transcript_prs(&p, &tx), want);
+        assert_eq!(transcript_prs(&p, &tx), want);
+        assert_eq!(
+            reads(&s.0, "prs "),
+            2,
+            "the second call in the pass reuses both"
+        );
+        assert_eq!(transcript_prs(&p, &format!("{c}/no-such-file")), "[]");
+    }
+
+    #[test]
+    fn a_repo_the_store_cannot_answer_reads_null_once_a_pass_and_again_the_next() {
+        let s = Scratch::new("own-transcript-fail");
+        let ss = two_repo_store(&s.0);
+        std::fs::write(s.0.join("fail"), "").unwrap();
+        let tx = made_two(&s.0);
+        let pass1 = s.0.join("pass1");
+        std::fs::create_dir_all(&pass1).unwrap();
+        let c = pass1.to_string_lossy().into_owned();
+        let states = |out: String| -> Vec<String> {
+            json::parse(&out)
+                .unwrap()
+                .items()
+                .iter()
+                .map(|r| r.at("state").to_json())
+                .collect()
+        };
+        assert_eq!(
+            states(transcript_prs(&pass(&c, &ss), &tx)),
+            [r#""OPEN""#, "null"]
+        );
+        assert_eq!(
+            states(transcript_prs(&pass(&c, &ss), &tx)),
+            [r#""OPEN""#, "null"]
+        );
+        assert_eq!(reads(&s.0, "prs o/two"), 1);
+        // the next pass reads again, and the answer is now known
+        std::fs::remove_file(s.0.join("fail")).unwrap();
+        let pass2 = s.0.join("pass2");
+        std::fs::create_dir_all(&pass2).unwrap();
+        let c = pass2.to_string_lossy().into_owned();
+        assert_eq!(
+            states(transcript_prs(&pass(&c, &ss), &tx)),
+            [r#""OPEN""#, r#""MERGED""#]
+        );
+    }
+
+    #[test]
+    fn a_forgejo_pr_is_read_from_the_store_under_its_host_and_is_never_a_sibling() {
+        let s = Scratch::new("own-transcript-forgejo");
+        let ss = sync(
+            &s.0,
+            r#"case "$2" in git.example.test/o/audio) echo '[{"number":12,"state":"MERGED","merged_at":"2026-10-30T12:00:00Z"}]' ;; *) exit 1 ;; esac"#,
+        );
+        let c = s.0.to_string_lossy().into_owned();
+        let p = pass(&c, &ss);
+        let tx = transcript(
+            &s.0,
+            &[(
+                "curl -s -X POST -d @pr.json https://git.example.test/api/v1/repos/o/audio/pulls",
+                "https://git.example.test/o/audio/pulls/12",
+            )],
+        );
+        assert_eq!(
+            transcript_prs(&p, &tx),
+            r#"[{"repo":"git.example.test/o/audio","number":12,"state":"MERGED","merged_at":"2026-10-30T12:00:00Z"}]"#
+        );
+        assert_eq!(calls(&s.0), "prs git.example.test/o/audio --checks\n");
+        // gh cannot read a Forgejo PR's CI: it is never adopted as a sibling, so never viewed
+        let prs = r#"[{"repo":"git.example.test/o/audio","number":13,"state":"OPEN"}]"#;
+        assert_eq!(sibling_pr(&p, &format!("{c}/one-missing"), prs), None);
+        assert!(!s.0.join("view_failed_git.example.test_o_audio_13").exists());
+    }
+
+    #[test]
+    fn a_listed_alias_claim_takes_the_state_the_store_holds_under_its_host() {
+        let s = Scratch::new("own-session-alias-state");
+        let ss = sync(
+            &s.0,
+            r#"case "$2" in store.example/o/r) echo '[{"number":12,"state":"MERGED","merged_at":"t"}]' ;; *) exit 1 ;; esac"#,
+        );
+        let c = s.0.to_string_lossy().into_owned();
+        let map = s.0.join("map.json");
+        std::fs::write(&map, r#"{"forges":{"forgejo":"store.example"}}"#).unwrap();
+        let map_s = map.to_string_lossy().into_owned();
+        let p = Pass {
+            map: &map_s,
+            ..pass(&c, &ss)
+        };
+        let hosts = Hosts("store.example alias.example".into());
+        assert_eq!(
+            session_prs(&p, &claims(&[("alias.example/o/r", 12)]), &hosts).as_deref(),
+            Some(r#"[{"repo":"store.example/o/r","number":12,"state":"MERGED","merged_at":"t"}]"#)
+        );
+    }
+
+    #[test]
+    fn a_project_map_that_cannot_be_read_blinds_the_row_not_a_session_with_no_prs() {
+        let s = Scratch::new("own-transcript-map");
+        let ss = sync(&s.0, "exit 1");
+        let c = s.0.to_string_lossy().into_owned();
+        let map = s.0.join("map.json");
+        std::fs::write(&map, "{not json").unwrap();
+        let map_s = map.to_string_lossy().into_owned();
+        let p = Pass {
+            map: &map_s,
+            ..pass(&c, &ss)
+        };
+        let tx = made_two(&s.0);
+        assert_eq!(transcript_prs(&p, &tx), "[]");
+        let unread = std::fs::read_to_string(s.0.join("unreadable")).unwrap();
+        assert_eq!(unread, "PR claims (project map)\n");
+        assert!(s.0.join("blind_row").exists());
+    }
+
+    #[test]
+    fn repo_prs_and_pr_states_share_one_read_under_a_cache_path_with_capitals() {
+        let s = Scratch::new("own-repo-prs-caps");
+        let ss = sync(&s.0, r#"echo '[{"number":11,"state":"OPEN"}]'"#);
+        let cache = s.0.join("PassCache");
+        std::fs::create_dir_all(&cache).unwrap();
+        let c = cache.to_string_lossy().into_owned();
+        let p = pass(&c, &ss);
+        let rows = json::parse(&repo_prs(&p, "o/r").unwrap()).unwrap();
+        assert_eq!(rows.items()[0].at("number").text(), "11");
+        assert_eq!(pr_states(&p, "o/r").unwrap()[0].at("number").text(), "11");
+        repo_prs(&p, "o/r").unwrap();
+        assert_eq!(reads(&s.0, "prs "), 1);
+    }
+
+    #[test]
+    fn sibling_pr_takes_the_last_open_pr_of_another_repo_with_ci_from_its_cached_view() {
+        let s = Scratch::new("own-sibling-pr");
+        let ss = sync(&s.0, "exit 1");
+        let pass_dir = s.0.join("pass");
+        let main = s.0.join("main");
+        std::fs::create_dir_all(&pass_dir).unwrap();
+        std::fs::create_dir_all(&main).unwrap();
+        // a stand-in for pr-ci.sh's CI_JQ: the last check's state, so the view is what it reads
+        let lib = s.0.join("ci.sh");
+        std::fs::write(&lib, "CI_JQ='def ci: .statusCheckRollup[-1].state; '\n").unwrap();
+        let view = r#"{"headRefOid":"abc123","statusCheckRollup":[{"conclusion":"SUCCESS"},{"state":"PENDING"}]}"#;
+        std::fs::write(main.join("view_o_three_3.json"), view).unwrap();
+        let (c, m, l) = (
+            pass_dir.to_string_lossy().into_owned(),
+            main.to_string_lossy().into_owned(),
+            lib.to_string_lossy().into_owned(),
+        );
+        let p = Pass {
+            main_cache: &m,
+            ci_lib: &l,
+            ..pass(&c, &ss)
+        };
+        let one = clone_of(&s.0, "one", "git@github.com:o/One.git");
+        // o/one is this clone's own repo (GitHub names are case-blind), and o/two's PR is not open
+        let prs = r#"[{"repo":"o/one","number":5,"state":"OPEN"},{"repo":"o/three","number":3,"state":"OPEN"},{"repo":"o/two","number":9,"state":"MERGED"}]"#;
+        let want = Some("o/three\t3\tPENDING\tabc123".to_string());
+        assert_eq!(
+            sibling_pr(&p, &one, prs),
+            want,
+            "a fresh view is reused, never asked"
+        );
+        let own = r#"[{"repo":"o/one","number":5,"state":"OPEN"}]"#;
+        assert_eq!(sibling_pr(&p, &one, own), None);
+        // the store's state decides what is open: a merged or closed PR is never adopted
+        let shut = r#"[{"repo":"o/three","number":3,"state":"MERGED"},{"repo":"o/four","number":4,"state":"CLOSED"}]"#;
+        assert_eq!(sibling_pr(&p, &one, shut), None);
+        // a view that failed this pass is not asked again: CI unknown (-), the row blind
+        std::fs::write(pass_dir.join("view_failed_o_three_3"), "").unwrap();
+        let stale = Pass { ttl: 0, ..p };
+        let unknown = Some("o/three\t3\t-\t-".to_string());
+        assert_eq!(sibling_pr(&stale, &one, prs), unknown);
+        assert!(pass_dir.join("blind_row").exists());
+        assert!(
+            !pass_dir.join("unreadable").exists(),
+            "named once, by the failed view"
         );
     }
 }

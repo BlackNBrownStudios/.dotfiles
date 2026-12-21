@@ -177,5 +177,5 @@ These files read a run type too. Their rows are checked for existence only, so a
 | `.local/src/agent-run/lib/sandbox.sh` | `sandbox_codex_refusal` | owner | what a codex sandbox cannot hold | - | keep |
 | `.local/src/fleet/src/bench/canary_cmd/mod.rs` | `source_why` | owner | the canary lanes: which harness and model take a canary task | item_match | open |
 | `.local/src/fleet/src/dispatch/launch.rs` | `claude_only` | branch | an item whose one candidate is claude (`store claude-only`); launch.sh `route` keeps it off the trainee floor (ar-8640) | harnesses | keep |
-| `.local/src/fleet/src/dispatch/launch.rs` | `pin` | default | a claude item with no session carries its model pin (`store claude-pin`) | default | keep |
+| `.local/src/fleet/src/dispatch/launch.rs` | `pin` | default | a claude item with no session, or one whose start ran its pin or a `--model` (`pin:`), carries its model pin (`store claude-pin`) | default | keep |
 | `.local/src/fleet/src/dispatch/start.rs` | `routed` | branch | a harness other than claude records its routed model (`store start-routed`) | default | keep |

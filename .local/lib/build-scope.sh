@@ -24,6 +24,20 @@ build_mem_mb() {
   echo "$m"
 }
 
+# build_cpus -> the CPUs a build may use, as an AllowedCPUs list: DOTFILES_AUTOPULL_BUILD_CPUS, else the host's
+# agent_cpus as home-config's agent-host-budget role deploys it (AllowedCPUs= in each
+# $FLEET_CAP_DROPIN_DIR/<unit>.d/50-agent-cpus.conf, the drop-ins fleet-assess checks). Empty where no drop-in
+# holds one, or they hold more than one (the role is mid-change), and the build then may use every CPU.
+# Why: the build's scope runs in app.slice, outside every pinned agent unit, so an autopull --now build on
+# ctl-hel1 ran rustc on CPUs 0-3, on the 2 kept for sshd and the OS, and the fleet read over 90% (12-17, 12-19, ar-10762).
+build_cpus() {
+  local c=${DOTFILES_AUTOPULL_BUILD_CPUS:-}
+  [ -n "$c" ] || c=$(sed -n 's/^AllowedCPUs=//p' "${FLEET_CAP_DROPIN_DIR:-/etc/systemd/user}"/*.d/50-agent-cpus.conf 2>/dev/null | sort -u)
+  # bounded: one cpu list such as 2-3 or 2-11,18-27; two values (a newline) or anything else is none
+  [[ "$c" =~ ^[0-9][0-9,\ -]*$ ]] || c=''
+  echo "$c"
+}
+
 # The host's one build slot. build_mem_mb caps one build, not how many run: each scope may hold half of
 # MemTotal, so two at once fill a small host's user slice. ctl-hel1, 2026-12-18 13:44: two fleet-node
 # install runs and an autopull pass built at once, three rustc at 2.2, 1.8 and 1.6 GB in the 6 GB
@@ -42,36 +56,49 @@ build_slot() {
   if [ -n "${1:-}" ]; then flock -w "$1" 7 || return 75; else flock 7; fi
 }
 
+# build_scope_try <prop...>: a scope with these properties can start here, probed under a guard on a hung user bus.
+build_scope_try() {
+  local guard=()
+  command -v timeout >/dev/null 2>&1 && guard=(timeout 10) # mechanism: a guard on a hung user bus
+  "${guard[@]}" systemd-run --user --scope --quiet --collect "$@" true >/dev/null 2>&1
+}
+
 # build_scope_ok: a scope with these properties can start here (a user manager without memory delegation
 # refuses it); probed once per process, so a refusing host builds unbounded instead of never building.
 build_scope_ok() {
-  [ -n "${BUILD_SCOPE_OK:-}" ] || {
-    local guard=()
-    command -v timeout >/dev/null 2>&1 && guard=(timeout 10) # mechanism: a guard on a hung user bus
-    if "${guard[@]}" systemd-run --user --scope --quiet --collect -p MemorySwapMax=0 true >/dev/null 2>&1; then
-      BUILD_SCOPE_OK=yes
-    else
-      BUILD_SCOPE_OK=no
-    fi
-  }
+  [ -n "${BUILD_SCOPE_OK:-}" ] || { if build_scope_try -p MemorySwapMax=0; then BUILD_SCOPE_OK=yes; else BUILD_SCOPE_OK=no; fi; }
   [ "$BUILD_SCOPE_OK" = yes ]
 }
 
-# build_argv <jobs> <cmd...>: sets BUILD_ARGV to <cmd> wrapped as above, with CARGO_BUILD_JOBS <jobs> when
-# it is a positive number, else half of nproc (which counts only the CPUs of this process's cpuset, at
-# least 1) and no more than the memory budget holds at BUILD_JOB_MB each. ionice -t runs the build even
-# where the class cannot be set; macOS has no ionice, nproc, choom, systemd-run or /proc/meminfo.
+# build_pin_ok <cpus>: a scope may also carry AllowedCPUs=<cpus> here; probed once per process and set, so a
+# user manager that refuses the pin (a systemd without AllowedCPUs) builds in its scope unpinned, never not at all.
+build_pin_ok() {
+  [ "${BUILD_PIN_OK:-}" != "" ] && [ "${BUILD_PIN_OK%:*}" = "$1" ] || { if build_scope_try -p "AllowedCPUs=$1"; then BUILD_PIN_OK="$1:yes"; else BUILD_PIN_OK="$1:no"; fi; }
+  [ "${BUILD_PIN_OK#*:}" = yes ]
+}
+
+# build_argv <jobs> <cmd...>: sets BUILD_ARGV to <cmd> wrapped as above, its scope held to build_cpus when
+# that names any, with CARGO_BUILD_JOBS <jobs> when it is a positive number, else half of nproc (which
+# counts only the CPUs of this process's cpuset) or of build_cpus when that holds fewer, at least 1, and
+# no more than the memory budget holds at BUILD_JOB_MB each. ionice -t runs the build even where the class
+# cannot be set; macOS has no ionice, nproc, choom, systemd-run or /proc/meminfo.
 # Run it as "${BUILD_ARGV[@]}", under the caller's own time cap if it has one. Why half: at cargo's
 # default (every CPU) a cold build held ctl-hel1 at load 8.78 on 4 CPUs (hc-2223); nice does not lower the
 # load average, the job count does.
 build_argv() {
-  local jobs=$1 n mem cap
+  local jobs=$1 n c mem cap cpus pin=()
   shift
   mem=$(build_mem_mb)
+  cpus=$(build_cpus)
+  [ -z "$cpus" ] || pin=(-p "AllowedCPUs=$cpus")
   case $jobs in
     '' | *[!0-9]* | 0)
       n=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null)
       case $n in '' | *[!0-9]*) n=2 ;; esac
+      if [ -n "$cpus" ]; then
+        c=$(tr ', ' '\n\n' <<<"$cpus" | awk -F- 'NF == 1 && $1 != "" { n++ } NF == 2 { n += $2 - $1 + 1 } END { print n + 0 }')
+        [ "$c" -lt 1 ] || [ "$c" -ge "$n" ] || n=$c
+      fi
       jobs=$((n / 2 < 1 ? 1 : n / 2))
       if [ -n "$mem" ]; then
         cap=$((mem / BUILD_JOB_MB < 1 ? 1 : mem / BUILD_JOB_MB))
@@ -80,7 +107,8 @@ build_argv() {
   esac
   if command -v choom >/dev/null 2>&1; then set -- choom -n 1000 -- "$@"; fi
   if [ -n "$mem" ] && [ -S "${XDG_RUNTIME_DIR:-/nonexistent}/bus" ] && command -v systemd-run >/dev/null 2>&1 && build_scope_ok; then
-    set -- systemd-run --user --scope --quiet --collect -p "MemoryMax=${mem}M" -p MemorySwapMax=0 "$@"
+    [ -z "$cpus" ] || build_pin_ok "$cpus" || pin=()
+    set -- systemd-run --user --scope --quiet --collect -p "MemoryMax=${mem}M" -p MemorySwapMax=0 "${pin[@]}" "$@"
   fi
   idle_argv "$@"
   BUILD_ARGV=(env CARGO_BUILD_JOBS="$jobs" "${IDLE_ARGV[@]}")

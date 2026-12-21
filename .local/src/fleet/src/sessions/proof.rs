@@ -401,6 +401,33 @@ mod tests {
         assert_eq!(landed_named("-", &[]), "-");
     }
 
+    #[test]
+    fn landed_named_keeps_the_prs_any_of_the_plans_names_in_its_phases() {
+        let s = Scratch::new("proof-landed-named");
+        let (plan, other) = (s.0.join("plan.md"), s.0.join("other.md"));
+        write(
+            &plan,
+            "# Plan\n\n## Phases\n\n- [x] Phase 1: scoring (#875)\n- [x] Phase 2: docs (o/r#42, #43)\n- [ ] Phase 3: rollout\n\n## Results\n",
+        );
+        write(&other, "# Plan\n\nIgnored prose names #2118.\n");
+        let path = |p: &std::path::Path| p.display().to_string();
+        let plan = vec![path(&plan)];
+        assert_eq!(landed_named("#2118", &plan), "-");
+        assert_eq!(
+            landed_named("#2118,#875,#42", &plan),
+            "#875",
+            "a cross-repo o/r#42 is not this repo's #42"
+        );
+        assert_eq!(landed_named("#87", &plan), "-", "#875 is not #87");
+        let several = ["-".into(), path(&s.0.join("missing.md")), plan[0].clone()];
+        assert_eq!(landed_named("#43", &several), "#43");
+        assert_eq!(
+            landed_named("#2118", &[path(&other)]),
+            "-",
+            "no Phases section"
+        );
+    }
+
     fn claim<'a>(t: &'a str, plan: &'a str, prs: &'a str, others: &'a str) -> Claim<'a> {
         Claim {
             dir: "",

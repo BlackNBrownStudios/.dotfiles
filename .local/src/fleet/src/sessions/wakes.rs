@@ -550,5 +550,25 @@ mod tests {
             "a recurring cron b7b7b7b7\t-"
         );
         assert_eq!(wake_facts("", start, now, 20, &plan("30", "-")), "-\t-");
+        // ar-3598: no plan, or a finished one, leaves the wake alone
+        let none = Plan {
+            phases: "-",
+            done: "-",
+            total: "-",
+            ..plan("30", "-")
+        };
+        assert_eq!(
+            wake_facts(&tx, start, now, 20, &none),
+            "a recurring cron b7b7b7b7\t-"
+        );
+        let finished = Plan {
+            phases: "3/3",
+            done: "3",
+            ..plan("30", "-")
+        };
+        assert_eq!(
+            wake_facts(&tx, start, now, 20, &finished),
+            "a recurring cron b7b7b7b7\t-"
+        );
     }
 }

@@ -14,6 +14,8 @@ setup() {
   # runner's own cgroup, which on CI is a service.
   export DOTFILES_AUTOPULL_CGROUP="$SANDBOX/cgroup"
   echo '0::/user.slice/user-1000.slice/user@1000.service/app.slice/tmux-spawn-1.scope' >"$DOTFILES_AUTOPULL_CGROUP"
+  # The agent_cpus drop-ins build-scope.sh reads (build_cpus): a fixture dir, never the runner's /etc/systemd/user.
+  export FLEET_CAP_DROPIN_DIR="$SANDBOX/systemd-user"
   pair pub "$PUB"
   pair priv "$PRIV"
 }

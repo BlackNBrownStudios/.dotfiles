@@ -18,7 +18,8 @@ For sh-fn and py-fn, a comment line (one that starts with # or //) or a .md file
 names a function does not run it. For rs-pub, test code is a #[cfg(test)] item (or one gated on test and a
 feature), a file such an item declares (`#[cfg(test)] mod tests;`) and any path with a tests/ directory;
 comments, string literals and use lines are no caller either. A bin or a src dir only a doc names is live:
-a skill or a runbook that tells someone to run it is its caller.
+a skill or a runbook that tells someone to run it is its caller. An inventory (tests/doc_inventory.py), a doc
+section that lists files to give each a verdict, is not.
 
 Only tracked files are read, so a local run and CI agree. Each --callers DIR is another checkout whose tracked
 files count as callers and define nothing: the private repo's CI passes a public main checkout, because the
@@ -40,6 +41,7 @@ from collections import Counter
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))  # python3 -I drops the script dir
 from rust_text import rust_code  # noqa: E402  (tests/rust_text.py, beside this script)
+from doc_inventory import blank_inventory  # noqa: E402  (tests/doc_inventory.py)
 
 # A body brace or paren after the () marks a definition: a bare `cleanup()` call line in Python or awk is a caller.
 SH_DEF = re.compile(r'^\s*(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(\)\s*[{(]')
@@ -218,6 +220,8 @@ def name_scan(sources):
         text = read_text(base, rel)
         if text is None:
             continue
+        if rel.endswith(".md"):
+            text = blank_inventory(text)
         own_dir = rel.split("/")[2] if home and rel.startswith(".local/src/") and rel.count("/") >= 3 else None
         if not home:
             rel = None

@@ -1,14 +1,13 @@
 //! The CI health ops (`super::super::health`): a default branch's red workflows, the PR-only
-//! workflows no PR can start, a checkout's main health and the reds a PR is blamed for, what a
-//! session does now, and its row's plan and slug words.
+//! workflows no PR can start, what a session does now, and its row's phases word; and the
+//! main-health and bucket rule flags collect shares.
 
 use super::super::bucket::Rule;
 use super::super::health::{self, Activity, Rules};
-use super::super::stops::{self, Edits};
-use super::{exactly, names_of, need, only, pass_with, put, whole, words};
+use super::{exactly, need, only, pass_with, put, whole, words};
 use crate::call::{emit, Call};
 
-/// The flags `main_health` and `main_blame` take beside the pass's.
+/// The flags of main health's rules (`health::Rules`) collect takes beside the pass's.
 pub(super) const RULE_FLAGS: &[&str] = &[
     "--partial",
     "--stale-hours",
@@ -18,7 +17,7 @@ pub(super) const RULE_FLAGS: &[&str] = &[
     "--pr-stuck-runs",
 ];
 
-/// The bucket rule's flags edited-blockers takes beside RULE_FLAGS; `--bucket-idle-min` is
+/// The bucket rule's flags collect takes beside RULE_FLAGS; `--bucket-idle-min` is
 /// FLEET_IDLE_MIN, since the pass's own `--idle-min` is FLEET_GREEN_IDLE_MIN.
 pub(super) const BUCKET_FLAGS: &[&str] = &[
     "--bucket-idle-min",
@@ -84,15 +83,9 @@ fn plain_op(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
-/// The health ops: main-state, pr-stuck, main-health, activity, phases-word
-/// and edited-blockers, which reads main's health in each repository a session edited.
+/// The health ops: main-state, pr-stuck, activity and phases-word.
 pub(super) fn op(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
-        "main-health" => {
-            let p = pass_with(c, RULE_FLAGS)?;
-            let [dir] = words::<1>(c)?;
-            emit(health::main_health(&p, dir, &rules(c)?));
-        }
         "activity" => {
             let p = pass_with(c, &["--edit-re"])?;
             let [status, job, doing, dir, branch, head, now] = words::<7>(c)?;
@@ -110,20 +103,6 @@ pub(super) fn op(c: &Call) -> Result<i32, String> {
                 edit_re: need(c, "--edit-re")?,
             };
             emit(health::activity(&p, &a));
-        }
-        "edited-blockers" => {
-            let flags: Vec<&str> = RULE_FLAGS.iter().chain(BUCKET_FLAGS).copied().collect();
-            let p = pass_with(c, &flags)?;
-            let [cwd, edited, sid, tops, names] = words::<5>(c)?;
-            let rule = bucket_rule(c)?;
-            let e = Edits {
-                cwd,
-                edited,
-                sid,
-                tops,
-                names: names_of(c, names)?,
-            };
-            put(&stops::edited_work_blockers(&p, &rules(c)?, &rule, &e));
         }
         _ => return plain_op(c),
     }

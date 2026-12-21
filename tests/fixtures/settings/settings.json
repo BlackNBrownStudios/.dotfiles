@@ -399,6 +399,8 @@
     "runner.*.START_LIMIT",
     "runner.*.STATE_IDLE_DAYS",
     "runner.*.STEPS",
+    "runner.*.STORE_TRIM_DAYS",
+    "runner.*.STORE_TRIM_LOGS",
     "runner.*.TEMPERATURE",
     "runner.*.TIER",
     "runner.*.TRIAL_EVERY",

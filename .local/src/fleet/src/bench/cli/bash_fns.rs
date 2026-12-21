@@ -14,15 +14,13 @@ use super::{
 use crate::bench::canary_cmd::{read_tasks, retire, source_why, task_files};
 use crate::bench::chain_local::{self as chain, Local};
 use crate::bench::kpi_logs::{self, CloseStart};
-use crate::bench::{canary as can, forecast, items, kpi, outcomes, prio, prom, sample, scorecard};
+use crate::bench::{canary as can, items, kpi, outcomes, prio, prom, sample, scorecard};
 use crate::bench::{vals, waits};
 use crate::json::{self, Value};
 
 /// The ops; false for an op that is not one.
 pub(super) fn op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
-        "epic-freeze" => epics(c, forecast::epic_freeze)?,
-        "epic-score" => epics(c, forecast::epic_score)?,
         "baseline-pick" => baseline_pick(c)?,
         "canary-verdict" => canary_verdict(c)?,
         "kpi-past" => {
@@ -274,13 +272,6 @@ fn canary_retire(c: &Call) -> Result<(), Fail> {
         true => Ok(()),
         false => Err(Fail::No),
     }
-}
-
-/// epic-freeze and epic-score: the epics document on stdin, as of --now.
-fn epics(c: &Call, f: fn(&Value, i64) -> Result<Vec<Value>, String>) -> Result<(), Fail> {
-    flags_only(c, &["--now"])?;
-    let t = whole::<i64>(c, "--now")?;
-    print_lines(&f(&stdin_value()?, t).map_err(Fail::Read)?)
 }
 
 /// baseline-pick: the newest frozen forecast with the label, or the newest of all for `latest`.
