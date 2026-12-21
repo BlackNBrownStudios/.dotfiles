@@ -541,22 +541,32 @@ bats_require_minimum_version 1.5.0
   assert_equal "$(jq -c .passes_cut <<<"$output")" 0
 }
 
+# notes_says < <body> -- the notes on PATH runs <body>, a script; $REAL_NOTES is the shared stand-in, for a call the body leaves to it.
+notes_says() {
+  [ -e "$SANDBOX/bin/notes.shared" ] || mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes.shared"
+  stub notes "REAL_NOTES='$SANDBOX/bin/notes.shared'
+$(cat)"
+}
+
 # ar-5886: the flow by the hour is the chain record's (notes log --steps), not agent-queue's own replay.
 @test "stats: added, started and done by the hour and failed_24h come from notes log --steps; an unreadable record leaves them out, never 0" {
   queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
   mkdir -p "$FLEET_DISPATCH_DIR"
-  notes() {
-    [ "$*" = "log --steps --json" ] || { command notes "$@"; return; }
+  notes_says <<'SH'
+    [ "$*" = "log --steps --json" ] || { exec "$REAL_NOTES" "$@"; }
     jq -nc '{steps: [{step: "queued", in_1h: 1, in_6h: 2, in_24h: 3}, {step: "running", in_1h: 4, in_6h: 5, in_24h: 6},
       {step: "done", in_1h: 7, in_6h: 8, in_24h: 9, done_ok: 6, done_failed: 2, done_cancelled: 1}]}'
-  }
+SH
   run dispatch_stats
   assert_success
   assert_equal "$(jq -c '[.added_1h, .added_6h, .added_24h, .started_1h, .started_6h, .started_24h, .done_1h, .done_6h, .done_24h, .failed_24h]' <<<"$output")" '[1,2,3,4,5,6,7,8,9,2]'
   # The queue's own counts still ride along beside it.
   assert_equal "$(jq -r .queued <<<"$output")" 1
   # NEGATIVE CONTROL: no record, no flow keys, and the rest of stats still reads.
-  notes() { [ "$*" = "log --steps --json" ] && return 1; command notes "$@"; }
+  notes_says <<'SH'
+[ "$*" = "log --steps --json" ] && exit 1
+exec "$REAL_NOTES" "$@"
+SH
   run dispatch_stats
   assert_success
   assert_equal "$(jq -c '[has("done_1h"), has("added_24h"), has("failed_24h"), .runnable]' <<<"$output")" '[false,false,false,1]'
@@ -616,17 +626,23 @@ bats_require_minimum_version 1.5.0
 @test "stats: Board is the agent board from notes board totals, whatever else the totals carry; an unreadable or older board leaves them out, never 0" {
   queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
   mkdir -p "$FLEET_DISPATCH_DIR"
-  notes() { echo '{"rows":[{"owner":"agent","state":"open"}],"totals":{"open":4,"doing":1,"human":1,"agent":2,"playtest":1,"backlog":3,"sprint":{"open":5,"committed":9}}}'; }
+  notes_says <<'SH'
+echo '{"rows":[{"owner":"agent","state":"open"}],"totals":{"open":4,"doing":1,"human":1,"agent":2,"playtest":1,"backlog":3,"sprint":{"open":5,"committed":9}}}'
+SH
   run dispatch_stats
   assert_success
   assert_equal "$(jq -c '[.board_agent, has("board_backlog")]' <<<"$output")" '[2,false]'
   # Sprints are per project (the projects chip), and all-lane totals live on the hub: not on the feed.
   assert_equal "$(jq -c '[has("board_total"), has("board_sprint_open")]' <<<"$output")" '[false,false]'
-  notes() { echo '{"rows":[{"owner":"agent","state":"open"}]}'; }
+  notes_says <<'SH'
+echo '{"rows":[{"owner":"agent","state":"open"}]}'
+SH
   run dispatch_stats
   assert_success
   assert_equal "$(jq -c 'has("board_agent")' <<<"$output")" false
-  notes() { return 1; }
+  notes_says <<'SH'
+exit 1
+SH
   run dispatch_stats
   assert_success
   assert_equal "$(jq -c 'has("board_agent")' <<<"$output")" false
@@ -635,7 +651,7 @@ bats_require_minimum_version 1.5.0
 @test "stats: board_projects is each project's open agent rows, filed and shipped today and days left; the keys sum to board_agent, no shipped row leaves days_left null, no today leaves the key out" {
   queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
   mkdir -p "$FLEET_DISPATCH_DIR"
-  notes() {
+  notes_says <<'SH'
     echo '{"today":"2026-11-30","totals":{"open":5,"agent":4},
       "rows":[{"owner":"agent","project":"ops","state":"open","filed":"2026-11-30","since":null},
               {"owner":"agent","project":"ops","state":"doing","filed":null,"since":"2026-11-20"},
@@ -646,18 +662,22 @@ bats_require_minimum_version 1.5.0
               {"owner":"agent","project":"ops","state":"done","filed":null,"since":"2026-11-10","closed":"2026-11-24","prs":["o/r#2"]},
               {"owner":"agent","project":"ops","state":"done","closed":"2026-11-30","prs":[],"dup":"ops-1"},
               {"owner":"human","project":"game","state":"done","closed":"2026-11-30","prs":["o/r#3"]}]}'
-  }
+SH
   run dispatch_stats
   assert_success
   assert_equal "$(jq -c '.board_projects' <<<"$output")" '{"-":{"open":1,"filed_today":0,"closed_today":0,"closed_7d":0,"days_left":null},"game":{"open":1,"filed_today":0,"closed_today":0,"closed_7d":0,"days_left":null},"ops":{"open":2,"filed_today":2,"closed_today":1,"closed_7d":2,"days_left":7}}'
   assert_equal "$(jq -c '(.board_projects | map(.open) | add) == .board_agent' <<<"$output")" true
   # No row shipped in the window: days_left is null, the counts stay.
-  notes() { echo '{"today":"2026-11-30","totals":{"open":1,"agent":1},"rows":[{"owner":"agent","project":"ops","state":"open"}],"done":[{"owner":"agent","project":"ops","state":"done","closed":"2026-11-28","prs":[]}]}'; }
+  notes_says <<'SH'
+echo '{"today":"2026-11-30","totals":{"open":1,"agent":1},"rows":[{"owner":"agent","project":"ops","state":"open"}],"done":[{"owner":"agent","project":"ops","state":"done","closed":"2026-11-28","prs":[]}]}'
+SH
   run dispatch_stats
   assert_success
   assert_equal "$(jq -c '.board_projects.ops' <<<"$output")" '{"open":1,"filed_today":0,"closed_today":0,"closed_7d":0,"days_left":null}'
   # No `today` (an older notes) leaves the key out, so a reader shows -, never 0.
-  notes() { echo '{"totals":{"open":1,"agent":1},"rows":[{"owner":"agent","project":"ops","state":"open"}]}'; }
+  notes_says <<'SH'
+echo '{"totals":{"open":1,"agent":1},"rows":[{"owner":"agent","project":"ops","state":"open"}]}'
+SH
   run dispatch_stats
   assert_success
   assert_equal "$(jq -c '[has("board_agent"), has("board_projects")]' <<<"$output")" '[true,false]'
@@ -666,36 +686,43 @@ bats_require_minimum_version 1.5.0
 @test "stats: sprints is one object per open sprint, with size, rows in and out and days left; a queued one is not listed, no due day is null, an unreadable board leaves it out, never []" {
   queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
   mkdir -p "$FLEET_DISPATCH_DIR"
-  notes() {
+  notes_says <<'SH'
     echo '{"today":"2026-11-27","totals":{"open":4,"agent":2},"sprints":[
       {"project":"game","version":"v1","committed":5,"done":2,"due":"2026-11-30","opened":"2026-11-25","queued":false,"uncommitted":["gm-9"],"tasks":[]},
       {"project":"web","version":"v2","committed":3,"done":0,"due":"2026-12-10","opened":"2026-12-01","queued":true,"uncommitted":[],"tasks":[]},
       {"project":"ops","version":"v3","committed":1,"done":1,"due":null,"opened":"2026-11-20","queued":false,"uncommitted":[],"tasks":[]}]}'
-  }
+SH
   run dispatch_stats
   assert_success
   assert_equal "$(jq -c '.sprints' <<<"$output")" '[{"project":"game","version":"v1","size":5,"rows_in":1,"rows_out":2,"opened":"2026-11-25","due":"2026-11-30","days_left":3},{"project":"ops","version":"v3","size":1,"rows_in":0,"rows_out":1,"opened":"2026-11-20","due":null,"days_left":null}]'
   # No `today`, or a due day that is not a plain date, costs only that sprint's days_left: the totals stay.
-  notes() { echo '{"totals":{"open":4,"agent":2},"sprints":[{"project":"game","version":"v1","committed":5,"done":2,"due":"2026-11-30T10:00","opened":"2026-11-25","queued":false,"uncommitted":[],"tasks":[]}]}'; }
+  notes_says <<'SH'
+echo '{"totals":{"open":4,"agent":2},"sprints":[{"project":"game","version":"v1","committed":5,"done":2,"due":"2026-11-30T10:00","opened":"2026-11-25","queued":false,"uncommitted":[],"tasks":[]}]}'
+SH
   run dispatch_stats
   assert_success
   assert_equal "$(jq -c '[.board_agent, .sprints[0].size, .sprints[0].days_left]' <<<"$output")" '[2,5,null]'
   # A board without sprints, or one that fails, leaves the key out: a reader shows -, never 0.
-  notes() { echo '{"today":"2026-11-27","totals":{"open":4,"agent":2}}'; }
+  notes_says <<'SH'
+echo '{"today":"2026-11-27","totals":{"open":4,"agent":2}}'
+SH
   run dispatch_stats
   assert_success
   assert_equal "$(jq -c '[has("board_agent"), has("sprints")]' <<<"$output")" '[true,false]'
-  notes() { return 1; }
+  notes_says <<'SH'
+exit 1
+SH
   run dispatch_stats
   assert_success
   assert_equal "$(jq -c 'has("sprints")' <<<"$output")" false
 }
 
 @test "stats fails, saying so, when the queue is unreadable" {
-  stub agent-queue 'exit 1'
+  # The verb reads the queue in its own process, so the failure is one agent-queue's list itself gives.
+  export AGENT_QUEUE_AGE_STEP=soon
   run dispatch_stats
-  assert_failure
-  assert_line 'runnable: agent-queue list failed'
+  assert_failure 1
+  assert_line --partial 'runnable: agent-queue list failed: agent-queue: AGENT_QUEUE_AGE_STEP must be whole minutes'
   assert_line '{"error":"agent-queue unreadable"}'
 }
 

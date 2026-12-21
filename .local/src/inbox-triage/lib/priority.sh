@@ -147,15 +147,16 @@ priority_batch() {
 # An epic is never asked either: it ranks as its most urgent open row, and `ptask tag` refuses it a tag.
 # A row aimed at a later release (the feed's `later`, read with --later) is asked too: the board
 # holds the open version only, so such a row surfaced untriaged the day its release opened, already
-# older than the pass (20 rows at the v0.5.8 roll, 2026-11-30, ar-6525).
+# older than the pass (20 rows at the v0.5.8 roll, 2026-11-30, ar-6525). So is a row in `## Waiting` (the
+# feed's `waiting`): its release puts it on the board, and dispatch starts it, with no pass between (ar-11096).
 priority_pass() {
   local board rows
-  read_board --later || return 1
+  read_board --later --waiting || return 1
   board="$(managed_board <<<"$BOARD")"
   # shellcheck disable=SC2016 # jq source, not shell
   # bounded: one row per end reason
   rows="$(jq -c --arg retag "$RETAG" --arg only "$ONLY" --argjson reasons "$REASONS" '
-    (.rows + (.later // [])) as $all
+    (.rows + (.later // []) + (.waiting // [])) as $all
     | (reduce ($all[] | select(.id == null) | "\(.project)\u0000\(.owner)\u0000\(.raw)") as $k ({}; .[$k] += 1)) as $twins
     | [$all[]
     | select(.id != null or $twins["\(.project)\u0000\(.owner)\u0000\(.raw)"] == 1)
