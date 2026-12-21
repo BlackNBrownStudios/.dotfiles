@@ -31,7 +31,7 @@ use crate::fleet_cost::FleetCost;
 use crate::queue;
 use crate::reading;
 use crate::sections::{self, Sections};
-use crate::session_actions::Runner;
+use crate::session_actions::{argv, Runner};
 use crate::spend_work::{Classes, Facts};
 use crate::table::{self, Keys, Row, Summary, Val, View};
 
@@ -331,7 +331,7 @@ pub fn read(runner: &dyn Runner, paths: &Paths, now: i64) -> Costs {
         ..Costs::default()
     };
     match runner
-        .run(&crate::session_actions::argv(&MODELS_ARGV))
+        .run(&argv(&MODELS_ARGV))
         .and_then(|out| parse_models(&out))
     {
         Ok((evals, days)) => {
