@@ -4,7 +4,9 @@
 //! tab-separated records (tail/mod.rs, 78 columns), read by position: a cell is `$n` here and
 //! `.[n-1]` in the JSON, as the awk and jq programs they replace read them.
 
+use super::tick::cell;
 use crate::json::{self, Value};
+use agent_core::digits;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -13,11 +15,6 @@ const NOT_SESSIONS: [&str; 3] = ["NIGHTLY", "CHECKOUT", "SHARED"];
 
 /// The wait columns' names, in the order a tie between two equal waits is broken.
 const WAIT_NAMES: [&str; 5] = ["gate", "test", "jobs", "you", "parked"];
-
-/// awk's `$i` on a tab-split line: 1-based, empty past the last cell.
-fn cell<'a>(cells: &[&'a str], i: usize) -> &'a str {
-    cells.get(i - 1).copied().unwrap_or("")
-}
 
 /// awk's number from a string: the longest numeric prefix, 0 when there is none (`$42 + 0`).
 fn awk_num(s: &str) -> f64 {
@@ -72,10 +69,6 @@ fn against_zero(s: &str) -> std::cmp::Ordering {
     } else {
         s.cmp("0")
     }
-}
-
-fn digits(s: &str) -> bool {
-    !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit())
 }
 
 /// Minutes as 45m, 3h12m, 2d4h; `-` when they are not a whole number (the session start is unknown).
@@ -133,34 +126,33 @@ fn wait_cell(waits: [f64; 5]) -> String {
     }
 }
 
-/// One board line of a session row, without its bucket rank.
-fn board_line(c: &[&str], eta: &HashMap<&str, &str>) -> (String, String) {
+/// The sync, conflicts and tree cells: all `-` for a row with no git checkout.
+fn git_cells(c: &[&str]) -> [String; 3] {
     let f = |i| cell(c, i);
-    let target = f(2).split_once('/').map_or(f(2), |(_, t)| t);
-    let git = f(5) != "-";
-    let sync = if !git || f(20) == "-" {
+    if f(5) == "-" {
+        return ["-".into(), "-".into(), "-".into()];
+    }
+    let sync = if f(20) == "-" {
         "-".to_string()
     } else if against_zero(f(20)).is_eq() {
         "current".to_string()
     } else {
         format!("{} behind", f(20))
     };
-    let conf = if !git {
-        "-"
-    } else if f(21) == "yes" {
-        "CONFLICT"
-    } else {
-        f(21)
-    };
-    let tree = if !git {
-        "-".to_string()
-    } else if against_zero(f(24)).is_gt() {
+    let conf = if f(21) == "yes" { "CONFLICT" } else { f(21) };
+    let tree = if against_zero(f(24)).is_gt() {
         format!("{} dirty", f(24))
     } else if against_zero(f(25)).is_gt() {
         format!("{} ahead", f(25))
     } else {
         "clean".to_string()
     };
+    [sync, conf.to_string(), tree]
+}
+
+/// The pr, ci and plan cells.
+fn pr_cells(c: &[&str]) -> [String; 3] {
+    let f = |i| cell(c, i);
     let pr = if f(6) == "-" {
         "-".to_string()
     } else {
@@ -176,33 +168,52 @@ fn board_line(c: &[&str], eta: &HashMap<&str, &str>) -> (String, String) {
     } else {
         format!("{}/{}", f(16), f(17))
     };
+    [pr, ci, plan]
+}
+
+/// The comma-separated labels split into the `quality:` ones and the rest, each joined by commas.
+fn split_labels(labels: &str) -> (String, String) {
     let (mut q, mut l) = (String::new(), String::new());
-    let labels = if f(26) == "-" { "" } else { f(26) };
-    if !labels.is_empty() {
-        for lb in labels.split(',') {
-            let (acc, text) = match lb.strip_prefix("quality:") {
-                Some(rest) => (&mut q, rest),
-                None => (&mut l, lb),
-            };
-            if !acc.is_empty() {
-                acc.push(',');
-            }
-            acc.push_str(text);
+    let labels = if labels == "-" { "" } else { labels };
+    for lb in labels.split(',').filter(|_| !labels.is_empty()) {
+        let (acc, text) = match lb.strip_prefix("quality:") {
+            Some(rest) => (&mut q, rest),
+            None => (&mut l, lb),
+        };
+        if !acc.is_empty() {
+            acc.push(',');
         }
+        acc.push_str(text);
     }
+    (q, l)
+}
+
+fn dash(s: &str) -> String {
+    if s.is_empty() {
+        "-".to_string()
+    } else {
+        s.to_string()
+    }
+}
+
+/// What the session is doing: its tool call while WORKING, else its pane's last line.
+fn now_cell<'a>(c: &[&'a str]) -> &'a str {
+    let f = |i| cell(c, i);
     let now = f(40).strip_prefix("Bash: ").unwrap_or(f(40));
-    let dash = |s: &str| {
-        if s.is_empty() {
-            "-".to_string()
-        } else {
-            s.to_string()
-        }
-    };
-    let now = if f(1) == "WORKING" && now != "-" && !now.is_empty() {
+    if f(1) == "WORKING" && now != "-" && !now.is_empty() {
         now
     } else {
         f(11)
-    };
+    }
+}
+
+/// One board line of a session row, without its bucket rank.
+fn board_line(c: &[&str], eta: &HashMap<&str, &str>) -> (String, String) {
+    let f = |i| cell(c, i);
+    let target = f(2).split_once('/').map_or(f(2), |(_, t)| t);
+    let [sync, conf, tree] = git_cells(c);
+    let [pr, ci, plan] = pr_cells(c);
+    let (q, l) = split_labels(f(26));
     let wait = wait_cell([
         awk_num(f(42)),
         awk_num(f(43)),
@@ -214,7 +225,7 @@ fn board_line(c: &[&str], eta: &HashMap<&str, &str>) -> (String, String) {
         f(3).to_string(),
         target.to_string(),
         sync,
-        conf.to_string(),
+        conf,
         tree,
         pr,
         ci,
@@ -230,7 +241,7 @@ fn board_line(c: &[&str], eta: &HashMap<&str, &str>) -> (String, String) {
         hrs(f(34)),
         wait,
         dash(f(39)),
-        now.to_string(),
+        now_cell(c).to_string(),
         dash(f(51)),
     ]
     .join("\t");
@@ -453,6 +464,8 @@ fn kv(k: &str, v: Value) -> (&str, Value) {
     (k, v)
 }
 
+type Fields = Vec<(&'static str, Value)>;
+
 /// One row as the `--json` contract has it, the keys in the order the contract lists them
 /// (docs fleet-states.md), without `pct` and `close`, which the close verdict adds. `by` is who
 /// started the session, the one field every live reader takes: its item's `by` (the queue
@@ -463,6 +476,16 @@ fn kv(k: &str, v: Value) -> (&str, Value) {
 /// bucket rests on missing facts: fleet-bench never counts it as a stall (ar-5878).
 pub fn json_row(line: &str, j: &Joins) -> Result<Value, String> {
     let c = Cells(line.split('\t').collect());
+    let mut f = head_fields(&c, j)?;
+    f.extend(repo_fields(&c)?);
+    f.extend(time_fields(&c)?);
+    f.extend(who_fields(&c)?);
+    f.extend(tail_fields(&c)?);
+    Ok(Value::obj(f))
+}
+
+/// The session's identity and what the shepherd has done about it.
+fn head_fields(c: &Cells, j: &Joins) -> Result<Fields, String> {
     let sid = c.at(2);
     let paged_key = format!(
         "{}\t{}",
@@ -472,83 +495,7 @@ pub fn json_row(line: &str, j: &Joins) -> Result<Value, String> {
             f => f,
         }
     );
-    let labels_have_shepherd = c.or(25, "-").split(',').any(|l| l == "shepherd");
-    let active = {
-        let mut sum = 0.0;
-        for i in [33, 41, 42, 34] {
-            sum += c.num_or(i, "0")?.f();
-        }
-        let running =
-            ["gate", "test", "build", "checkout", "agent", "jobs"].contains(&c.or(56, "-"));
-        sum + if running { c.num(6)?.f() } else { 0.0 }
-    };
-    let item = if c.is(46, "-", "-") {
-        Value::Null
-    } else {
-        let s = c.split(46, ",")?;
-        let mut o = Value::obj(vec![
-            kv("slug", s.first().cloned().unwrap_or(Value::Null)),
-            kv("is", c.raw(47)),
-            kv("row", c.text_strict(48)),
-        ]);
-        if s.len() > 1 {
-            o.put("also", Value::Arr(s[1..].to_vec()));
-        }
-        if !c.is(72, "-", "-") {
-            o.put("canary", c.raw(72));
-        }
-        if !c.is(77, "-", "-") {
-            o.put("at", c.raw(77));
-        }
-        o
-    };
-    let critical = if c.is(62, "-", "-") {
-        Value::Null
-    } else {
-        let mut o = Value::obj(vec![
-            kv("rows", Value::Arr(c.split(62, ",")?)),
-            kv("place", c.raw(63)),
-        ]);
-        if !c.is(73, "-", "-") {
-            o.put("item", c.raw(73));
-        }
-        if !c.is(75, "-", "-") {
-            o.put("item_priority", c.raw(75));
-        }
-        o
-    };
-    let by = if labels_have_shepherd {
-        Value::Null
-    } else if c.at(49) != Some("-") {
-        c.raw(49)
-    } else {
-        Value::Str("hand".into())
-    };
-    let main_red = match c.or(43, "-") {
-        "RED" => Value::Bool(true),
-        "OK" => Value::Bool(false),
-        _ => Value::Null,
-    };
-    let context_window = {
-        let n = c.num_or(55, "0")?;
-        if n.f() > 0.0 {
-            n
-        } else {
-            Value::Null
-        }
-    };
-    let wait_until = if c.at(0) != Some("NIGHTLY") || c.is(43, "-", "-") {
-        Value::Null
-    } else {
-        c.num(43)?
-    };
-    let parked_asks = c.num_or(71, "0").unwrap_or(Value::Num(0.0));
-    let age_min = if c.is(27, "-", "-") {
-        Value::Null
-    } else {
-        c.num(27)?
-    };
-    Ok(Value::obj(vec![
+    Ok(vec![
         kv("bucket", c.raw(0)),
         kv("target", c.raw(1)),
         kv("session_id", c.raw(2)),
@@ -577,15 +524,29 @@ pub fn json_row(line: &str, j: &Joins) -> Result<Value, String> {
         kv("phases_total", c.number_strict(16)?),
         kv("next_phase", c.text_strict(17)),
         kv("finished", Value::Bool(c.at(18) == Some("1"))),
+    ])
+}
+
+/// The git and PR facts, the labels and the asks.
+fn repo_fields(c: &Cells) -> Result<Fields, String> {
+    let age_min = if c.is(27, "-", "-") {
+        Value::Null
+    } else {
+        c.num(27)?
+    };
+    let conflicts = if c.at(20) == Some("-") {
+        Value::Null
+    } else {
+        Value::Bool(c.at(20) == Some("yes"))
+    };
+    let blockers = if c.is(30, "-", "-") {
+        Value::Arr(vec![])
+    } else {
+        Value::Arr(c.split(30, "; ")?)
+    };
+    Ok(vec![
         kv("behind", c.number_strict(19)?),
-        kv(
-            "conflicts",
-            if c.at(20) == Some("-") {
-                Value::Null
-            } else {
-                Value::Bool(c.at(20) == Some("yes"))
-            },
-        ),
+        kv("conflicts", conflicts),
         kv("pr_state", c.text_strict(21)),
         kv("ci", c.text_strict(22)),
         kv("dirty", c.number_strict(23)?),
@@ -594,17 +555,32 @@ pub fn json_row(line: &str, j: &Joins) -> Result<Value, String> {
         kv("activity", c.text_strict(26)),
         kv("age_min", age_min),
         kv("asks", c.num_or(28, "0")?),
-        kv("parked_asks", parked_asks),
+        kv("parked_asks", c.num_or(71, "0").unwrap_or(Value::Num(0.0))),
         kv("fact", c.raw(29)),
-        kv(
-            "blockers",
-            if c.is(30, "-", "-") {
-                Value::Arr(vec![])
-            } else {
-                Value::Arr(c.split(30, "; ")?)
-            },
-        ),
-        kv("prs", from_json(&c, 31)?),
+        kv("blockers", blockers),
+        kv("prs", from_json(c, 31)?),
+    ])
+}
+
+/// The one count of the work time of a session (overdue_of, the fleet-bench samples): the closed
+/// minutes of its transcript but those waiting on the human or parked, plus the open gap while a job runs.
+fn active_min(c: &Cells) -> Result<f64, String> {
+    let mut sum = 0.0;
+    for i in [33, 41, 42, 34] {
+        sum += c.num_or(i, "0")?.f();
+    }
+    let running = ["gate", "test", "build", "checkout", "agent", "jobs"].contains(&c.or(56, "-"));
+    Ok(sum + if running { c.num(6)?.f() } else { 0.0 })
+}
+
+/// Where the session's minutes went, and what it is saying and doing.
+fn time_fields(c: &Cells) -> Result<Fields, String> {
+    let main_red = match c.or(43, "-") {
+        "RED" => Value::Bool(true),
+        "OK" => Value::Bool(false),
+        _ => Value::Null,
+    };
+    Ok(vec![
         kv(
             "time",
             Value::obj(vec![
@@ -616,26 +592,70 @@ pub fn json_row(line: &str, j: &Joins) -> Result<Value, String> {
                 kv("parked_min", c.num_or(36, "0")?),
             ]),
         ),
-        // The one count of the work time of a session (overdue_of, the fleet-bench samples): the closed
-        // minutes of its transcript but those waiting on the human or parked, plus the open gap while a job runs.
-        kv("active_min", Value::Num(active)),
+        kv("active_min", Value::Num(active_min(c)?)),
         kv("compactions", c.num_or(37, "0")?),
         kv("topic", c.text(38)),
         kv("doing", c.text(39)),
         kv("said", c.text(40)),
         kv("main_red", main_red),
-        kv("phases", from_json(&c, 44)?),
+        kv("phases", from_json(c, 44)?),
         kv("account", c.text(45)),
-        kv("item", item),
-        kv("by", by),
-        kv(
-            "project",
-            if c.or(50, "").is_empty() {
-                Value::Null
-            } else {
-                c.raw(50)
-            },
-        ),
+    ])
+}
+
+/// The queue item the session works, as `{slug, is, row, also?, canary?, at?}`, or null.
+fn item_value(c: &Cells) -> Result<Value, String> {
+    if c.is(46, "-", "-") {
+        return Ok(Value::Null);
+    }
+    let s = c.split(46, ",")?;
+    let mut o = Value::obj(vec![
+        kv("slug", s.first().cloned().unwrap_or(Value::Null)),
+        kv("is", c.raw(47)),
+        kv("row", c.text_strict(48)),
+    ]);
+    if s.len() > 1 {
+        o.put("also", Value::Arr(s[1..].to_vec()));
+    }
+    if !c.is(72, "-", "-") {
+        o.put("canary", c.raw(72));
+    }
+    if !c.is(77, "-", "-") {
+        o.put("at", c.raw(77));
+    }
+    Ok(o)
+}
+
+/// Who started the session: null for the shepherd's own, `hand` when its item names no origin.
+fn by_value(c: &Cells) -> Value {
+    if c.or(25, "-").split(',').any(|l| l == "shepherd") {
+        Value::Null
+    } else if c.at(49) != Some("-") {
+        c.raw(49)
+    } else {
+        Value::Str("hand".into())
+    }
+}
+
+/// The item, who started the session, and the facts of its host and its wait.
+fn who_fields(c: &Cells) -> Result<Fields, String> {
+    let context_window = {
+        let n = c.num_or(55, "0")?;
+        if n.f() > 0.0 {
+            n
+        } else {
+            Value::Null
+        }
+    };
+    let project = if c.or(50, "").is_empty() {
+        Value::Null
+    } else {
+        c.raw(50)
+    };
+    Ok(vec![
+        kv("item", item_value(c)?),
+        kv("by", by_value(c)),
+        kv("project", project),
         kv("host", c.text(51)),
         kv("activity_line", c.text(52)),
         kv("own_asks", c.num_or(53, "0")?),
@@ -648,7 +668,37 @@ pub fn json_row(line: &str, j: &Joins) -> Result<Value, String> {
         kv("phase_runner", c.text(59)),
         kv("phase_queued", Value::Bool(c.is(60, "-", "1"))),
         kv("wake", c.text(61)),
-        kv("critical", critical),
+    ])
+}
+
+/// The critical-path place of the session, `{rows, place, item?, item_priority?}`, or null.
+fn critical_value(c: &Cells) -> Result<Value, String> {
+    if c.is(62, "-", "-") {
+        return Ok(Value::Null);
+    }
+    let mut o = Value::obj(vec![
+        kv("rows", Value::Arr(c.split(62, ",")?)),
+        kv("place", c.raw(63)),
+    ]);
+    if !c.is(73, "-", "-") {
+        o.put("item", c.raw(73));
+    }
+    if !c.is(75, "-", "-") {
+        o.put("item_priority", c.raw(75));
+    }
+    Ok(o)
+}
+
+/// The last fields: the critical path, what the human sees, what the lander and the model are.
+fn tail_fields(c: &Cells) -> Result<Fields, String> {
+    // A NIGHTLY row the shepherd leaves until then (epoch), in its column 43.
+    let wait_until = if c.at(0) != Some("NIGHTLY") || c.is(43, "-", "-") {
+        Value::Null
+    } else {
+        c.num(43)?
+    };
+    Ok(vec![
+        kv("critical", critical_value(c)?),
         // The human is looking at it (attached in agent-panel: the active window of an attached tmux
         // session). Not a close step: close_sample never closes a window on screen.
         kv("attached", c.flag(64)),
@@ -664,9 +714,8 @@ pub fn json_row(line: &str, j: &Joins) -> Result<Value, String> {
         kv("model", c.text(69)),
         // The harness agent-panel found running (claude, codex, opencode, agy).
         kv("harness", c.text(70)),
-        // A NIGHTLY row the shepherd leaves until then (epoch), in its column 43.
         kv("wait_until", wait_until),
-    ]))
+    ])
 }
 
 /// `rows` as one compact JSON object a line, and what each row that failed said, by its line

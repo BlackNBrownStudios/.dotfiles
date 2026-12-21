@@ -445,7 +445,8 @@ worker_view() { sess_store worker-view --me "${FLEET_HOST:-}" -- "$1" "$2"; }
 # fleet-bench never counts it as a stall (ar-5878).
 json_rows() {
   # The rows' fields and what each joins to (the closes sent, the rows a source failed, the failed takeovers paged) are
-  # the Rust half (src/sessions/board.rs); the close verdict is CLOSE_JQ over each. A bounded numeric setting.
+  # the Rust half (src/sessions/board.rs); the close verdict is CLOSE_JQ over each.
+  # bounded: a numeric setting
   sess_store json-rows --closed "$CLOSED" --takeovers "$TAKEOVERS" ${CACHE:+--blind "$CACHE/blind" --unreadable "$CACHE/unreadable"} |
     jq -c --argjson idle_close "$FLEET_IDLE_CLOSE_MIN" --argjson chat_close_h "$FLEET_CHAT_CLOSE_H" \
       --arg keep_hand_open "$FLEET_KEEP_HAND_OPEN" ${CLOSE_SELF:+--arg self "$CLOSE_SELF"} "$CLOSE_JQ"
