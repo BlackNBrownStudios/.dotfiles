@@ -1,5 +1,5 @@
 //! The Costs tab's CPU block: each `queue-baseline cpu --record` run in the perf store's
-//! `cpu.jsonl`, one row per run and service, with its cores (CPU seconds over wall seconds) and the
+//! `cpu.jsonl`, one row per run and service, with its cores (CPU seconds over the run's window) and the
 //! change against the oldest run of the same service, the P2 baseline of epic ar-8003.
 //! queue-baseline is the one writer; this words the rows, so the hub TUI and agent-web print the
 //! same block.
@@ -21,7 +21,9 @@ pub const HEAD_UNIT: &str = "agent-web.service";
 pub struct Unit {
     pub runs: u64,
     pub cpu_s: f64,
-    /// 0 when the run kept no wall clock (a saved run): its cores divide by the window.
+    /// 0 when the run kept no wall clock (a saved run). Shown, never a divisor: a service that
+    /// runs briefly and often has far less wall time than window, so cores over wall would not
+    /// compare with a saved run's.
     pub wall_s: f64,
     pub running: bool,
 }
@@ -71,6 +73,7 @@ pub struct Line {
     pub cpu_s: f64,
     /// None when the run kept no wall clock.
     pub wall_h: Option<f64>,
+    /// CPU seconds over the run's window; None when the run names no window.
     pub cores: Option<f64>,
     /// The change in cores against the oldest run of this service; None on that run itself.
     pub change: Option<f64>,
@@ -79,11 +82,7 @@ pub struct Line {
 }
 
 fn cores(u: &Unit, hours: Option<f64>) -> Option<f64> {
-    if u.wall_s > 0.0 {
-        Some(u.cpu_s / u.wall_s)
-    } else {
-        hours.filter(|h| *h > 0.0).map(|h| u.cpu_s / (h * 3600.0))
-    }
+    hours.filter(|h| *h > 0.0).map(|h| u.cpu_s / (h * 3600.0))
 }
 
 /// The rows of every run, newest run first and its dearest service first.
@@ -200,12 +199,8 @@ pub fn board(runs: &[Run]) -> Block {
     b.lines = lines(runs);
     b.head = Shown::note(&head(&b.lines));
     let mut notes = vec![
-        "Cores are CPU seconds over wall seconds: the stopped runs in the window plus the instance still running (runs*), whose span may start before the window.".to_string(),
+        "Cores are CPU seconds over the run's window, every run alike: the stopped runs in the window plus the instance still running (runs*), whose CPU counts from its start, which may be before the window.".to_string(),
     ];
-    if b.lines.iter().any(|l| l.wall_h.is_none()) {
-        notes
-            .push("A run that kept no wall clock (wall h -) divides its CPU by its window.".into());
-    }
     notes.extend(
         runs.iter()
             .filter_map(|r| r.note.as_ref().map(|n| format!("{}: {n}", r.label))),

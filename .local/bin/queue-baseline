@@ -155,9 +155,9 @@ def cmd_cpu(args):
 def record_cpu(label, run):
     """Append one run to the perf store's cpu.jsonl, the hub Costs tab's CPU block. Each unit is
     its stopped runs in the window plus the running instance (CPU and uptime since it started,
-    which may be before the window), so a service that never stops is not a 0; the block compares
-    cores, cpu_s over wall_s, which a window edge does not skew. A unit with no wall clock (a
-    saved run that kept none) has wall_s 0, and the block divides its CPU by the window."""
+    which may be before the window), so a service that never stops is not a 0. The block divides
+    every run's CPU by its window, never by wall_s: a service that runs briefly and often has far
+    less wall time than window, and a saved run keeps no wall clock (wall_s 0)."""
     units = {}
     for unit, r in (run.get("stopped") or {}).items():
         units[unit] = {"runs": r.get("runs", 0), "cpu_s": round(r.get("cpu_s", 0.0), 1),

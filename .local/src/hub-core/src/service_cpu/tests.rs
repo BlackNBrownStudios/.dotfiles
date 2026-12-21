@@ -1,7 +1,7 @@
 use super::*;
 
 const P2: &str = r#"{"label":"P2","at":"2026-12-07T11:47:00","host":"w","hours":24,"total_cpu_s":583950,"units":{"agent-web.service":{"runs":54,"cpu_s":80564.5,"wall_s":0,"running":false},"fleet-state.service":{"runs":1268,"cpu_s":63311.7,"wall_s":0,"running":false}},"note":"from the LAB doc's table"}"#;
-const P91: &str = r#"{"label":"P91","at":"2026-12-21T17:30:00","host":"w","hours":24,"total_cpu_s":1000,"units":{"agent-web.service":{"runs":1,"cpu_s":8640,"wall_s":86400,"running":true},"new.service":{"runs":2,"cpu_s":36,"wall_s":3600,"running":false}}}"#;
+const P91: &str = r#"{"label":"P91","at":"2026-12-21T17:30:00","host":"w","hours":24,"total_cpu_s":1000,"units":{"agent-web.service":{"runs":1,"cpu_s":8640,"wall_s":86400,"running":true},"new.service":{"runs":2,"cpu_s":864,"wall_s":3600,"running":false},"fleet-state.service":{"runs":1268,"cpu_s":63311.7,"wall_s":25000,"running":false}}}"#;
 
 fn runs(lines: &[&str]) -> Vec<Run> {
     // One dir per call: the tests run in parallel and each removes its own.
@@ -41,6 +41,20 @@ fn a_later_run_compares_its_cores_against_the_oldest_run_of_the_same_service() {
         b.head.full(),
         "agent-web.service: 0.93 cores at P2 (2026-12-07), 0.10 at P91 (2026-12-21), -89%"
     );
+    // A service that runs briefly and often: the same CPU over 25000 s of wall time is still
+    // 0.73 cores of the window, so it reads unchanged against P2, which kept no wall clock.
+    let fleet = |run: &str| {
+        b.lines
+            .iter()
+            .find(|l| l.unit == "fleet-state.service" && l.run == run)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(fleet("P2").show("cores"), "0.73");
+    assert_eq!(
+        (fleet("P91").show("cores"), fleet("P91").show("change")),
+        ("0.73".into(), "+0%".into())
+    );
     // A service only the newer run has is its own base, never a change against nothing.
     let new = b.lines.iter().find(|l| l.unit == "new.service").unwrap();
     assert_eq!(
@@ -49,7 +63,7 @@ fn a_later_run_compares_its_cores_against_the_oldest_run_of_the_same_service() {
     );
     // Newest run first.
     assert_eq!(b.lines[0].run, "P91");
-    assert!(b.notes.iter().any(|n| n.full().contains("no wall clock")));
+    assert!(b.notes.iter().any(|n| n.full().contains("every run alike")));
     assert!(b
         .notes
         .iter()

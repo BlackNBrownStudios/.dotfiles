@@ -429,7 +429,9 @@ pub(super) fn cpu(b: &hub_core::service_cpu::Block, p: Palette, w: usize) -> Vec
         }
         .fit(w, p.head()),
     );
-    table_tail(out, b.rows.len(), shown, &b.notes, p, w)
+    // b.rows is one page already; the table's total counts the rows past it, the oldest runs.
+    let total = b.table.as_ref().map_or(b.rows.len(), |t| t.total);
+    table_tail(out, total, shown, &b.notes, p, w)
 }
 
 /// A folded table's end, the Sections and CPU blocks': "+N older" past the fold, the notes dim,
