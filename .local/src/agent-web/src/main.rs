@@ -78,7 +78,7 @@ use std::time::Duration;
 use agent_core::paths::{JSON, JSONL, MD};
 use agent_core::{agent, parked, session};
 use anyhow::Result;
-use asks::{answer, ask_preview, ask_trace, park};
+use asks::{ask_preview, ask_trace};
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path as UrlPath, Query, Request, State};
 use axum::http::{header, HeaderMap, Method, StatusCode};
@@ -117,8 +117,6 @@ const KEYS: &[&str] = &[
 ];
 /// The most text one send types into a pane; a paste past this is refused, not cut.
 const MAX_SEND: usize = 64 * 1024;
-/// The most text one ask answer takes; agent-ask flattens it to one line.
-const MAX_ANSWER: usize = 8 * 1024;
 
 struct AppState {
     oauth: auth::OAuth,
@@ -360,9 +358,7 @@ fn router(state: Shared) -> Router {
         .route("/api/sessions/table", get(sessions_table))
         .route("/api/sessions/page", get(sessions_page))
         .route("/api/sessions/capacity", get(sessions_capacity))
-        .route("/api/asks/answer", post(answer))
         .route("/api/asks/parked", get(parked_asks::get))
-        .route("/api/asks/park", post(park))
         .route("/api/asks/{id}/trace", get(ask_trace))
         .route("/api/asks/{id}/preview/{n}", get(ask_preview))
         .route("/api/watch", get(watch_board))
@@ -373,8 +369,6 @@ fn router(state: Shared) -> Router {
         .route("/api/home/proposals", get(proposals::list))
         .merge(head_routes())
         .route("/api/briefing", get(briefing_night))
-        .route("/api/proposals/accept", post(proposals::accept))
-        .route("/api/proposals/reject", post(proposals::reject))
         .route("/api/infra", get(infra_board))
         .route("/api/infra/machine", get(infra_machine))
         .route("/api/infra/pool", get(infra_pool))

@@ -134,41 +134,6 @@ pub const ROUTES: &[Route] = &[
     // `action_table::run` writes the line of a row, so `layer` skips `ACTION_PREFIX`; this entry
     // only satisfies `every_mutating_route_is_named`.
     route("POST", "/api/action/{name}", |_| String::new(), &[], &[]),
-    route(
-        "POST",
-        "/api/asks/answer",
-        |_| "ask.answered".into(),
-        &["id"],
-        &["answer"],
-    ),
-    route(
-        "POST",
-        "/api/asks/park",
-        |f| {
-            if f.get("unpark") == Some(&Value::Bool(true)) {
-                "ask.unparked"
-            } else {
-                "ask.parked"
-            }
-            .into()
-        },
-        &["id"],
-        &[],
-    ),
-    route(
-        "POST",
-        "/api/proposals/accept",
-        |_| "proposal.accepted".into(),
-        &["id"],
-        &[],
-    ),
-    route(
-        "POST",
-        "/api/proposals/reject",
-        |_| "proposal.rejected".into(),
-        &["id"],
-        &[],
-    ),
     route("PUT", "/api/focus", |_| "note.saved".into(), &["t"], &[]),
     route(
         "POST",
@@ -550,13 +515,6 @@ mod tests {
 
     #[test]
     fn a_request_names_its_action_target_and_what_was_asked() {
-        let e = entry(
-            "ken",
-            &Method::POST,
-            "/api/asks/park",
-            br#"{"id":"abc","unpark":true}"#,
-        );
-        assert_eq!(e.verb, "ask.unparked");
         let e = entry(
             "ken",
             &Method::PUT,

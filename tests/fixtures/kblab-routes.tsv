@@ -5,6 +5,7 @@ agent-ask delivery-seen	kblab ask seen
 agent-ask drop	kblab ask drop
 agent-ask list	kblab ask list
 agent-ask live-sessions	kblab ask live
+agent-ask park	kblab ask park
 agent-ask post	kblab ask add
 agent-ask show	kblab ask file
 agent-ask target	kblab ask target

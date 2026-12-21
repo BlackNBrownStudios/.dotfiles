@@ -1,5 +1,5 @@
 use super::*;
-use crate::asks::{ask_id_ok, AnswerBody, ParkBody};
+use crate::asks::ask_id_ok;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{oneshot, Notify};
 
@@ -702,14 +702,12 @@ async fn a_body_past_the_audit_limit_is_refused() {
 fn a_write_body_with_a_field_the_route_does_not_take_is_refused() {
     // A mistyped field used to fall back to its default and run anyway.
     assert!(serde_json::from_str::<SendBody>(r#"{"t":"a","txet":"hi"}"#).is_err());
-    assert!(serde_json::from_str::<AnswerBody>(r#"{"id":"a","answer":"y","by":"judge"}"#).is_err());
-    assert!(serde_json::from_str::<ParkBody>(r#"{"id":"a","unpak":true}"#).is_err());
     // What the pages send still parses (static/app.js, waiting.js, home.js).
     assert!(serde_json::from_str::<SendBody>(r#"{"t":"a","key":"Escape"}"#).is_ok());
 }
 
 #[tokio::test]
-async fn send_and_answer_refuse_control_bytes_and_oversize_text_before_any_command() {
+async fn send_refuses_control_bytes_and_oversize_text_before_any_command() {
     let send_err = |text: String| async move {
         send(Json(SendBody {
             t: "x".into(),
@@ -729,21 +727,6 @@ async fn send_and_answer_refuse_control_bytes_and_oversize_text_before_any_comma
         assert_eq!(code, StatusCode::BAD_REQUEST);
         assert!(msg.contains("plain lines"), "{msg}");
     }
-    for text in ["yes\u{7}".to_string(), "y".repeat(MAX_ANSWER + 1)] {
-        let (code, msg) = answer_err(text).await;
-        assert_eq!(code, StatusCode::BAD_REQUEST);
-        assert!(msg.contains("plain text"), "{msg}");
-    }
-    assert_eq!(answer_err("  \n ".into()).await.1, "empty answer");
-}
-
-async fn answer_err(text: String) -> (StatusCode, String) {
-    answer(Json(AnswerBody {
-        id: "abc123".into(),
-        answer: text,
-    }))
-    .await
-    .unwrap_err()
 }
 
 /// `/api/phone*` through the whole `router`, with the state `main` builds and a stub for `notes`.
@@ -1466,7 +1449,7 @@ mod hosts {
 
 #[test]
 fn a_put_or_a_delete_is_a_write_and_a_read_or_typing_is_not() {
-    assert!(is_write(&Method::POST, "/api/asks/park"));
+    assert!(is_write(&Method::POST, "/api/action/ask-park"));
     assert!(is_write(&Method::PUT, "/api/focus"));
     assert!(is_write(&Method::DELETE, "/api/x"));
     assert!(!is_write(&Method::POST, "/api/send"), "typing is no write");
