@@ -159,8 +159,7 @@ fn relay_proof(env: &Env, c: &Caller, id: &str, quote: &str, said: &str) -> Resu
     // Only an ask at the human floor needs its id in what the human was shown or typed: an "okay,
     // do it" given before the session showed it is no yes to a decision the human reserved.
     let text = format!("{} {opts}", ask.get("question"));
-    let floor = floor::human_floor(env, &text, Some(&f), Some(said))
-        .map_err(|rc| format!("ask {id} could not be checked against the human floor (exit {rc}), so it takes no relay"))?;
+    let floor = floor::human_floor(env, &text, Some(&f), Some(said));
     if floor.is_some() {
         let n = norm(id);
         if !hits

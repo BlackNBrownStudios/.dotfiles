@@ -394,6 +394,7 @@
     "runner.*.SO_LF_URL",
     "runner.*.SOURCE",
     "runner.*.START_LIMIT",
+    "runner.*.STATE_IDLE_DAYS",
     "runner.*.STEPS",
     "runner.*.TEMPERATURE",
     "runner.*.TIER",
