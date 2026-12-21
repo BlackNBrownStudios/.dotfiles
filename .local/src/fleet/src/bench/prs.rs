@@ -174,19 +174,7 @@ fn ran_h(p: &Value, t: i64) -> Value {
     }
 }
 
-/// The hours since a PR in GitHub's merge queue was enqueued, or None out of the queue. A PR in the
-/// queue is worked, never stranded or blocked, so this is what can stall it: #6074 sat behind a
-/// lint-red merge group for hours with no watch naming it (ar-10559). The entry can read null for a
-/// moment after the enqueue, as isInMergeQueue leads it: no age then, until a later probe reads it.
-fn queued_h(pr: &Value, t: i64) -> Result<Option<Value>, String> {
-    match (pr.at("merge_queue").truthy(), pr.at("enqueued")) {
-        (true, at @ Value::Str(_)) => idle_h(t, at).map(Some),
-        _ => Ok(None),
-    }
-}
-
-/// One open PR with its idle hours, owner and class: mirror, off, queued (in the merge queue past
-/// queued_h, `queued_h`), aged, stranded, blocked or none.
+/// One open PR with its idle hours, owner and class: mirror, off, aged, stranded, blocked or none.
 /// A mirror PR is a GitHub PR of a repo whose canonical forge is Forgejo: no item can name it (a
 /// bare ref names the Forgejo PR), and the fleet never lands one, so it is never stranded or
 /// blocked, and adopt-prs never takes it.
@@ -205,13 +193,6 @@ fn class_pr(
         own.get(&r_ref.to_ascii_lowercase())
             .map_or(Value::Null, |(_, w)| w.clone()),
     );
-    let in_queue = queued_h(pr, t)?;
-    let stalled_in_queue = in_queue
-        .as_ref()
-        .is_some_and(|q| json::cmp(q, b.at("queued_h")) != Ordering::Less);
-    if let Some(q) = in_queue {
-        p.put("queued_h", q);
-    }
     let state = p.at("owner").at("state").as_str().unwrap_or("");
     let enqueued = p.at("merge_queue").truthy();
     let orphan = !enqueued && (*p.at("owner") == Value::Null || state == "review");
@@ -239,8 +220,6 @@ fn class_pr(
         "mirror"
     } else if repo_name(pr)?.is_some_and(|n| r.off.iter().any(|o| o == n)) {
         "off"
-    } else if stalled_in_queue {
-        "queued"
     } else if old {
         if worked {
             "none"
@@ -255,6 +234,24 @@ fn class_pr(
         "none"
     };
     p.put("class", Value::Str(class.into()));
+    Ok(p)
+}
+
+/// The PR with `queued_h`, the hours since GitHub's merge queue took it, and classed queued at
+/// queued_h or more. A PR in the queue is worked, so class_pr classes it mirror, off or none: none
+/// is the one this can stall, as #6074 sat behind a lint-red merge group for hours with no watch
+/// naming it (ar-10559). The entry can read null for a moment after the enqueue, as isInMergeQueue
+/// leads it: no age then, until a later probe reads it.
+fn queued(mut p: Value, t: i64, b: &Value) -> Result<Value, String> {
+    let at = p.at("enqueued").clone();
+    if !p.at("merge_queue").truthy() || !matches!(at, Value::Str(_)) {
+        return Ok(p);
+    }
+    let h = idle_h(t, &at)?;
+    if p.at("class").as_str() == Some("none") && json::cmp(&h, b.at("queued_h")) != Ordering::Less {
+        p.put("class", Value::Str("queued".into()));
+    }
+    p.put("queued_h", h);
     Ok(p)
 }
 
@@ -298,13 +295,8 @@ pub fn prs(t: i64, r: &PrsIn) -> Result<Value, String> {
         .prs
         .iter()
         .map(|p| {
-            class_pr(
-                &lane::settle(&reread(p, &r.mergeable), t, &b, r)?,
-                t,
-                &b,
-                &own,
-                r,
-            )
+            let p = lane::settle(&reread(p, &r.mergeable), t, &b, r)?;
+            queued(class_pr(&p, t, &b, &own, r)?, t, &b)
         })
         .collect::<Result<Vec<_>, _>>()?;
     let mut branches = Vec::new();
