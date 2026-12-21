@@ -158,9 +158,9 @@ cmd_scorecard() {
     echo
     sources_section "$t"
     echo
-    canary_lanes_section
+    "$SPLIT_BIN/fleet-bench" canary section lanes
     echo
-    canary_matrix_section
+    "$SPLIT_BIN/fleet-bench" canary section matrix
     echo
     sizes_section "$t"
     echo

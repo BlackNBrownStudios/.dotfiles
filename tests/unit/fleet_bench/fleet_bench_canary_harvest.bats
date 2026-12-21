@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench, the canary harvest (lib/canary-harvest.sh): merged PRs that added tests become tasks verify passes, and the queue runs each once a lane.
+# fleet-bench, the canary harvest (src/fleet/src/bench/canary_cmd/harvest_run.rs): merged PRs that added tests become tasks verify passes, and the queue runs each once a lane.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 # shard-seconds: 8 (estimated at 0.9 s a test plus the verify worktrees)
 
@@ -8,7 +8,7 @@ bats_require_minimum_version 1.5.0
 
 # harvest_fixture: canary_fixture's repo plus three squash merges an hour before T0: #8 adds a test (`# test:` lines)
 # with its fix, #9 changes code with no test, #10 adds a test that already passes at its base. The harvest config
-# reads the repo as project game with an sh stack, and so_pr_view is a stub that gives each PR a title, body and url.
+# reads the repo as project game with an sh stack, and BENCH_PR_VIEW_CMD is a stub on PATH (a command seam splits on spaces, as the bash did) that gives each PR a title, body and url.
 harvest_fixture() {
   canary_fixture
   local c=(git -C "$CREPO" -c user.email=t@t -c user.name=t)
@@ -22,12 +22,14 @@ harvest_fixture() {
   printf '# test: greet.sh still says something\n[ -n "$(sh greet.sh)" ]\n' > "$CREPO/tests/lazy.sh"
   "${c[@]}" add -A; "${c[@]}" commit -q -m 'chore(greet): a third greeter (#10)'
   unset GIT_COMMITTER_DATE GIT_AUTHOR_DATE
-  export BENCH_CANARY_HARVEST="$SANDBOX/harvest.json" BENCH_SO_LIB="$SANDBOX/so-stub.sh"
+  export BENCH_CANARY_HARVEST="$SANDBOX/harvest.json" BENCH_PR_VIEW_CMD=pr-view-stub
   jq -n '{per_week: 5, per_run: 5, days: 7, max_chars: 200, pts: [{lines: 2, pts: 1}, {lines: 50, pts: 2}],
-    projects: {game: "sh"}, stacks: {sh: {tests: "^tests/.*\\.sh$", lay: "^tests/", name: "^# test: (?<n>.+)$", cmd: ["sh", "{tests}"]}}}' > "$BENCH_CANARY_HARVEST"
-  cat > "$BENCH_SO_LIB" <<'STUB'
-so_pr_view() { jq -nr --arg n "$1" '["title \($n)", "what it does\nItem: some-slug\nReview: /code-review high, none", "https://github.com/o/r/pull/\($n)"] | @json'; }
+    projects: {game: "sh"}, stacks: {sh: {tests: "^tests/.*\\.sh$", lay: "^tests/", name: "^# test: (.+)$", cmd: ["sh", "{tests}"]}}}' > "$BENCH_CANARY_HARVEST"
+  cat > "$SANDBOX/bin/pr-view-stub" <<'STUB'
+#!/usr/bin/env bash
+jq -nr --arg n "$1" '["title \($n)", "what it does\nItem: some-slug\nReview: /code-review high, none", "https://github.com/o/r/pull/\($n)"] | @json'
 STUB
+  chmod +x "$SANDBOX/bin/pr-view-stub"
 }
 
 @test "canary harvest: a PR that added a test becomes a task verify passes; no test, and a test that passes at base, are logged and not kept" {
@@ -55,7 +57,7 @@ STUB
   assert_equal "$(wc -l < "$FLEET_BENCH_DIR/canary-harvest.jsonl")" 3
 }
 
-@test "canary harvest: a verify that may have failed for the host's sake is tried again, retries times; a regex jq cannot compile fails the pass" {
+@test "canary harvest: a verify that may have failed for the host's sake is tried again, retries times; a regex that does not compile fails the pass" {
   harvest_fixture
   L="$FLEET_BENCH_DIR/canary-harvest.jsonl"; mkdir -p "$FLEET_BENCH_DIR"
   jq -nc '{id: "game-pr8", kept: false, retry: true, why: "BAD game-pr8: no worktree at base"}, {id: "game-pr9", kept: false, why: "no test file changed"},
@@ -65,7 +67,7 @@ STUB
   assert_output --partial 'kept 1 of 1 verified, 0 skipped'   # #8 again; #9 decided; #10 out of retries (2)
   run ls "$FLEET_BENCH_DIR/canary-harvest"
   assert_output 'game-pr8.json'
-  jq '.stacks.sh.name = "^# test: (?<n>.+$"' "$BENCH_CANARY_HARVEST" > "$SANDBOX/h" && mv "$SANDBOX/h" "$BENCH_CANARY_HARVEST"
+  jq '.stacks.sh.name = "^# test: (.+$"' "$BENCH_CANARY_HARVEST" > "$SANDBOX/h" && mv "$SANDBOX/h" "$BENCH_CANARY_HARVEST"
   run "$SUBJECT" canary harvest
   assert_failure
   assert_output --partial 'unreadable'
