@@ -1,18 +1,10 @@
-//! The rollup of `fleet-dispatch rollup`: the causes of runs that did not land, one TSV line each
-//! (`kind cid cause title n pairs hs why`), and the open board row a cause already has. The cause
-//! id (`cid`) is a column of the line, so the caller spawns nothing per row.
-//!
-//! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! rollup-trainee --since S --stamps JSON --lane-runs FILE | rollup-ends --since S --stamps JSON (done items as JSON lines on stdin) | rollup-events --since S --stamps JSON --lane-events FILE
-//!                                        the causes of runs that did not land as `kind cid cause title n pairs hs why` lines; an unreadable log is exit 1 for rollup-trainee, nothing for rollup-events (ladder.sh)
-//! rollup-open CID... < board             `cid TAB text` for each cid an open fleet-dispatch row holds (ladder.sh)
+//! The rollup's causes: the runs that did not land, one TSV line each (`kind cid cause title n pairs
+//! hs why`), and the open board row a cause already has, with the cause id (`cid`) a column of the
+//! line, so the pass (rollup_pass.rs, the `rollup` verb) spawns nothing per row.
 
-use super::op::{json_of, lines, Ops};
-use crate::call::{need, Call};
 use crate::json::{self, Value};
 use crate::lane_runs::lane_runs_each;
 use crate::sha1;
-use std::io::ErrorKind;
 
 /// One run that did not land.
 struct Run {
@@ -383,50 +375,6 @@ pub fn open(board: &str, cids: &[String]) -> Vec<String> {
         .zip(found)
         .filter_map(|(c, f)| f.map(|f| format!("{c}\t{f}")))
         .collect()
-}
-
-pub(crate) const OPS: &Ops = &[
-    (
-        "rollup-trainee",
-        &["--since", "--stamps", "--lane-runs"],
-        0,
-        rollup_trainee,
-    ),
-    ("rollup-ends", &["--since", "--stamps"], 0, rollup_ends),
-    (
-        "rollup-events",
-        &["--since", "--stamps", "--lane-events"],
-        0,
-        rollup_events,
-    ),
-    ("rollup-open", &[], usize::MAX, |c| {
-        lines(open(&c.stdin_text()?, &c.words))
-    }),
-];
-
-fn rollup_trainee(c: &Call) -> Result<i32, String> {
-    let log = c.read_file("lane runs", need(c, "--lane-runs")?)?;
-    lines(trainee(
-        &log,
-        need(c, "--since")?,
-        &json_of(c, "--stamps")?,
-    )?)
-}
-
-fn rollup_ends(c: &Call) -> Result<i32, String> {
-    let items = c.stdin_text()?;
-    lines(ends(&items, need(c, "--since")?, &json_of(c, "--stamps")?)?)
-}
-
-fn rollup_events(c: &Call) -> Result<i32, String> {
-    let log = match std::fs::read(need(c, "--lane-events")?) {
-        Ok(b) => String::from_utf8_lossy(&b).into_owned(),
-        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::PermissionDenied) => {
-            return Ok(0)
-        }
-        Err(e) => return Err(format!("{}: lane events: {e}", c.op)),
-    };
-    lines(events(&log, need(c, "--since")?, &json_of(c, "--stamps")?)?)
 }
 
 #[cfg(test)]

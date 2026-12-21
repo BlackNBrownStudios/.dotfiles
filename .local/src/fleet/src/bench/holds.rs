@@ -1,7 +1,7 @@
-//! The cleanup holds' math reds.sh ran as jq (hold_reds, hold_streak): the merged cleanups, the
-//! ones in a red's window, the ones since the last green, and the hold record a red writes over
-//! them. reds.sh keeps the reads: the run ledger, the run logs, a merge's files and the liveness
-//! probe's reach. A value jq could not have read the same way fails the call, as it failed the jq.
+//! The cleanup holds' math (hold_reds, hold_streak): the merged cleanups, the ones in a red's
+//! window, the ones since the last green, and the hold record a red writes over them.
+//! native/reds/hold.rs makes the reads: the run ledger, the run logs, a merge's files and the
+//! liveness probe's reach. A value jq could not have read the same way fails the call, as it failed the jq.
 
 use super::kpi::{put, split};
 use super::reds::{each, ep, key, tagged};

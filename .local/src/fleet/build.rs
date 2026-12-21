@@ -3,7 +3,8 @@
 // compares its own tool's to the checkout's at run time). Paths are relative to the crate, so a
 // build anywhere hashes the same. TOOLS is the one list: front::bash_hash names the same tools.
 // Without `front` (hub-core's lib) none are embedded or watched, so a bash edit leaves that build
-// alone. Always embeds board-keys.sh's two watch EREs (watch_eres), which bench::routes reads.
+// alone. Always embeds board-keys.sh's two watch EREs (watch_eres), which bench::routes reads, and
+// test-pick.sh's four picker settings (test_pick_vals), which the reds hold reads.
 
 #[path = "src/hash.rs"]
 mod hash;
@@ -59,9 +60,38 @@ fn watch_eres(keys: &Path) {
     println!("cargo:rustc-env=FLEET_WATCH_ROW_RESERVED_ERE={}", eres[1]);
 }
 
+/// FLEET_TEST_PICK_{HARNESS_RE,ENTRY_RE,HOT,HOP_MAX}: test-pick.sh's picker settings as bash sets
+/// them, so that file stays their one home (bench::native::reds::hold's picks).
+#[allow(clippy::disallowed_methods)]
+fn test_pick_vals(lib: &Path) {
+    println!("cargo:rerun-if-changed={}", lib.display());
+    let out = std::process::Command::new("bash")
+        .args(["--noprofile", "--norc", "-c"])
+        .arg(r#"unset _TEST_PICK_HOT _TEST_PICK_HOP_MAX; . "$1" && printf '%s\n' "$TEST_PICK_HARNESS_RE" "$_TEST_PICK_ENTRY_RE" "$_TEST_PICK_HOT" "$_TEST_PICK_HOP_MAX""#)
+        .arg("build")
+        .arg(lib)
+        .output()
+        .unwrap_or_else(|e| panic!("run bash on {}: {e}", lib.display()));
+    let text = String::from_utf8(out.stdout).expect("test-pick.sh settings are UTF-8");
+    let vals: Vec<&str> = text.lines().collect();
+    assert!(
+        out.status.success() && vals.len() == 4 && vals.iter().all(|v| !v.is_empty()),
+        "{} gave no picker settings: {}",
+        lib.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for (k, v) in ["HARNESS_RE", "ENTRY_RE", "HOT", "HOP_MAX"]
+        .iter()
+        .zip(vals)
+    {
+        println!("cargo:rustc-env=FLEET_TEST_PICK_{k}={v}");
+    }
+}
+
 fn main() {
     let crate_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     watch_eres(&crate_dir.join("../../lib/board-keys.sh"));
+    test_pick_vals(&crate_dir.join("../../lib/test-pick.sh"));
     if std::env::var_os("CARGO_FEATURE_FRONT").is_some() {
         front_hashes(&crate_dir);
     }

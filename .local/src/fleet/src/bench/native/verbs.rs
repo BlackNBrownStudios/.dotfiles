@@ -23,6 +23,9 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("review", super::review::review),
     ("sections", super::review::sections),
     ("prs", super::prs::prs),
+    ("reds", super::reds::reds_verb),
+    ("skills", super::reds::skills_verb),
+    ("landed", super::reds::landed_verb),
 ];
 
 /// The run's read cache, or the refusal that ends the verb.
@@ -176,7 +179,7 @@ fn requests_print(since: i64, json: bool, items: &str) -> i32 {
         "--since".into(),
         io::s(since),
     ]);
-    if io::readable(&state) {
+    if agent_core::paths::readable(&state) {
         call.extend(["--state".into(), state.display().to_string()]);
     }
     if json {
@@ -354,7 +357,7 @@ fn churn_run(days: String, check: bool, mode: &str) -> i32 {
         Err(rc) => return rc,
     };
     let ingest = reads::ingest_path(&cache);
-    if !io::readable(&ingest) {
+    if !agent_core::paths::readable(&ingest) {
         io::say(&format!(
             "churn: the chain event log cannot be read ({}, or the lease holder's)",
             conf::get("BENCH_INGEST")
@@ -444,7 +447,7 @@ fn inflow_run(project: String, days: String, json: bool) -> i32 {
     };
     let (_, board) = cache.read(&io::words(&conf::get("BENCH_BOARD_CMD")));
     let ingest: PathBuf = reads::ingest_path(&cache);
-    if !io::readable(&ingest) {
+    if !agent_core::paths::readable(&ingest) {
         io::say(&format!(
             "inflow: the chain event log cannot be read ({}, or the lease holder's)",
             conf::get("BENCH_INGEST")

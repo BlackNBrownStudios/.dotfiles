@@ -1,4 +1,4 @@
-//! fleet-bench landed (lib/kpi.sh landed_json, cmd_landed): every queue item of a
+//! fleet-bench landed (gathered by native/reds/gather.rs landed_verb): every queue item of a
 //! project finished ok with a PR in the last N days, each tagged with what it is, where its row
 //! came from and what it was for, then scored by those three. Each prints what the jq it
 //! replaced printed, byte for byte.

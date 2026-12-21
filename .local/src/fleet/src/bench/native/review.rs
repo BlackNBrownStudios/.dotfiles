@@ -2,12 +2,13 @@
 //! merged PR into pr-ci.jsonl, sections reports what each repo section cost. The counting is
 //! `bench::review`'s; this gathers what it reads: the PR store, the run ledger, each PR's view (gh
 //! through forge-pr, a Forgejo PR through its API in this process) and its merge commit's paths.
-//! The ops `ci-moved`, `moved-map` and `sections-section` serve the bash that still reads them.
+//! The op `sections-section` serves the scorecard bash that still reads it.
 
 use super::{conf, io};
 use crate::ask::sys::{run, Opt};
 use crate::bench::{board, outcomes, review};
 use crate::json::{self, Value};
+use crate::moved::NoMove;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -29,14 +30,6 @@ pub(super) fn tool(name: &str) -> String {
     crate::front::local()
         .map(|l| l.join("bin").join(name).display().to_string())
         .unwrap_or_else(|_| name.to_string())
-}
-
-/// `$SCHEDULES_SYNC` (main-state.sh's default: this checkout's own).
-pub(super) fn schedules_sync() -> String {
-    std::env::var("SCHEDULES_SYNC")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| tool("schedules-sync"))
 }
 
 /// `$BENCH_PROJECT_MAP`, else the registry's own file.
@@ -82,64 +75,6 @@ fn outcome(verdict: &str, words: &str) {
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| "fleet-bench".into());
     crate::proof::outcome(&crate::proof::Env::from_env(), &name, verdict, words, &[]);
-}
-
-/// moved_map: {lowercase old slug: the slug GitHub answers}, the one old -> new map of fleet-bench,
-/// for each owner/repo of `slugs` the run ledger does not list that moved (repo_moved, origin-repo.sh,
-/// through `forge-pr moved`) to one it lists. A record keeps its repo's slug at the time, and a moved
-/// repo's old slug is in no list: Kblack0610/.dotfiles became kblack0610-lab/.dotfiles on 2026-12-08,
-/// then BlackNBrownStudios/.dotfiles. A repo that did not move, a failed read, an unreadable list, a
-/// Forgejo host/owner/repo, or a move to a slug the ledger does not list is left out.
-pub fn moved_map<'a>(slugs: impl Iterator<Item = &'a str>) -> Value {
-    let mut moved = Value::Obj(Vec::new());
-    let r = run(&[&schedules_sync(), "repos"], &Opt::quiet());
-    let Some(listed) = r.ok().then(|| json::parse(&r.out)).flatten() else {
-        return moved;
-    };
-    let listed: Vec<String> = listed
-        .items()
-        .iter()
-        .map(|v| v.at("repo").text().to_lowercase())
-        .collect();
-    let listed_json = Value::Arr(listed.iter().cloned().map(Value::Str).collect()).to_json();
-    let want: BTreeSet<String> = slugs
-        .map(str::to_lowercase)
-        .filter(|s| matches!(s.split_once('/'), Some((o, r)) if !o.is_empty() && !r.is_empty() && !r.contains('/')))
-        .filter(|s| !listed.contains(s))
-        .collect();
-    let forge_pr = tool("forge-pr");
-    // bounded: one forge-pr call per old slug a record holds, tens at most
-    for slug in want {
-        let r = run(&[&forge_pr, "moved", &slug, &listed_json], &Opt::default());
-        let to = r.out.trim_end_matches('\n');
-        if r.ok() && listed.contains(&to.to_lowercase()) {
-            moved.put(&slug, Value::Str(to.to_string()));
-        }
-    }
-    moved
-}
-
-/// ci_moved: moved_map over the slugs of the pr-ci rows and of the newest outcomes' PRs, so every
-/// join on a PR's row keys it under the slug its repo moved to (ar-9451). The outcomes are read too:
-/// once keep_newest leaves one row, an outcome may be the only record of the old slug.
-pub fn ci_moved() -> Value {
-    let mut slugs = Vec::new();
-    if let Ok(rows) = ci_file().and_then(|f| ci_rows(&f)) {
-        slugs.extend(
-            rows.iter()
-                .filter(|r| r.at("repo").truthy() && r.at("number").truthy())
-                .map(|r| r.at("repo").text()),
-        );
-    }
-    for o in newest_outcomes().unwrap_or_default() {
-        slugs.extend(
-            o.at("prs")
-                .items()
-                .iter()
-                .filter_map(|p| p.at("repo").as_str().map(str::to_string)),
-        );
-    }
-    moved_map(slugs.iter().map(String::as_str))
 }
 
 /// The signal that ended the review, 0 while none did: the loop stops at the next PR and the
@@ -263,25 +198,27 @@ impl Pass<'_> {
             ],
             &opt,
         );
-        let (mut rc, mut runs, mut mrc, mut moved) = (first.code, first.out, 1, String::new());
-        if rc == 3 && !forgejo(repo) {
-            let m = run(&[&self.forge_pr, "moved", repo], &Opt::default());
-            (mrc, moved) = (m.code, m.out.trim_end_matches('\n').to_string());
-        }
-        if mrc != 0 {
+        let (mut rc, mut runs) = (first.code, first.out);
+        let moved = if rc == 3 && !forgejo(repo) {
+            crate::moved::repo_moved(repo, &[])
+        } else {
+            Err(NoMove::Stayed)
+        };
+        if moved.is_err() {
             eprint!("{}", first.err);
         }
-        if mrc == 2 {
-            return Err(1);
-        }
-        if mrc == 0 {
-            let r = run(
-                &[
-                    &self.ss, "runs", &moved, "--branch", branch, "--until", merged,
-                ],
-                &Opt::default(),
-            );
-            (rc, runs) = (r.code, r.out);
+        match moved {
+            Err(NoMove::Unread) => return Err(1),
+            Err(NoMove::Stayed) => {}
+            Ok(moved) => {
+                let r = run(
+                    &[
+                        &self.ss, "runs", &moved, "--branch", branch, "--until", merged,
+                    ],
+                    &Opt::default(),
+                );
+                (rc, runs) = (r.code, r.out);
+            }
         }
         match rc {
             0 => Ok(runs),
@@ -340,7 +277,7 @@ fn forgejo(repo: &str) -> bool {
 /// Each store is refreshed first (`sync-prs --wait`): `prs` refuses one over 30 minutes old (ar-1090),
 /// and a refresh that fails says why and leaves that check to decide.
 fn merged_new(since: i64, cfg: &Value, moved: &Value) -> Result<String, String> {
-    let ss = schedules_sync();
+    let ss = conf::schedules_sync();
     let iso = crate::clock::utc_z(since);
     let mut repos: Vec<&str> = match cfg {
         Value::Obj(kv) => kv.iter().map(|(k, _)| k.as_str()).collect(),
@@ -417,7 +354,7 @@ pub fn review(args: &[String]) -> i32 {
         outcome("FAILED", "project map unreadable");
         return 1;
     };
-    let moved = ci_moved();
+    let moved = super::reds::ci_moved(&super::reds::Ledger::read());
     let new = match merged_new(since, &cfg, &moved) {
         Ok(n) => n,
         Err(e) => {
@@ -429,7 +366,7 @@ pub fn review(args: &[String]) -> i32 {
         }
     };
     let mut pass = Pass {
-        ss: schedules_sync(),
+        ss: conf::schedules_sync(),
         forge_pr: tool("forge-pr"),
         cfg: &cfg,
         forgejo: Forgejo::default(),
@@ -632,19 +569,9 @@ pub fn section_text(t: i64) -> String {
     out
 }
 
-/// The ops the bash that remains reads: `ci-moved` (reds.sh, kpi.sh), `moved-map` over the slugs on
-/// stdin (reds.sh hold_moved) and `sections-section --now T` (scorecard.sh). None for another op.
+/// The op the bash that remains reads: `sections-section --now T` (scorecard.sh). None for another op.
 pub fn op(c: &crate::call::Call) -> Option<i32> {
     match c.op.as_str() {
-        "ci-moved" => io::out(&(ci_moved().to_json() + "\n")),
-        "moved-map" => {
-            let mut slugs = String::new();
-            if let Err(e) = std::io::Read::read_to_string(&mut std::io::stdin(), &mut slugs) {
-                io::say(&format!("store: moved-map: stdin: {e}"));
-                return Some(1);
-            }
-            io::out(&(moved_map(slugs.lines()).to_json() + "\n"));
-        }
         "sections-section" => match crate::call::whole(c, "--now") {
             Ok(t) => io::out(&section_text(t)),
             Err(e) => {

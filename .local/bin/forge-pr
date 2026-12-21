@@ -10,7 +10,6 @@
 #   files <owner/repo> <N> [checkout] [remote]  so_gh_pr_files: every path GitHub PR <N> changes, one a line
 #   repo-remote <checkout> <owner/repo>    so_repo_remote: the remote of <checkout> that is that repo, exit 1 for none
 #   creds <command> [args...]              host_creds: one git command over this host's credentials
-#   moved <owner/repo> [listed]            repo_moved: the slug GitHub answers now, exit 1 not moved, 2 unreadable
 # PROJECT_NAME_LIB names another project-name.sh (a test's).
 set -uo pipefail
 HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
@@ -19,7 +18,7 @@ HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 # shellcheck source=../lib/forge-pr.sh
 . "$HERE/../lib/forge-pr.sh"
 
-usage() { echo "usage: forge-pr dir <ref> [<project>] | view <ref> <checkout> <fields> <jq> | ref-forge <ref> <checkout> | files <owner/repo> <N> [checkout] [remote] | repo-remote <checkout> <owner/repo> | creds <command> [args...] | moved <owner/repo> [listed]" >&2; exit 2; }
+usage() { echo "usage: forge-pr dir <ref> [<project>] | view <ref> <checkout> <fields> <jq> | ref-forge <ref> <checkout> | files <owner/repo> <N> [checkout] [remote] | repo-remote <checkout> <owner/repo> | creds <command> [args...]" >&2; exit 2; }
 verb=${1:-}
 shift || usage
 case $verb:$# in
@@ -31,6 +30,5 @@ case $verb:$# in
   repo-remote:2) so_repo_remote "$@" ;;
   creds:0) usage ;;
   creds:*) host_creds "$@" ;;
-  moved:1 | moved:2) repo_moved "$@" ;;
   *) usage ;;
 esac

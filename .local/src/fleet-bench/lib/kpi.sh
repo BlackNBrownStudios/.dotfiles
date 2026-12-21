@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-bench lib/kpi.sh: KPI values and their breakdowns: the kpi, queue, requests, inflow, churn, startup, effect, models, skills, landed, sources and sizes subcommands.
+# fleet-bench lib/kpi.sh: KPI values and their breakdowns: the kpi, effect and models subcommands; queue, requests, inflow, churn, startup, sources, sizes, skills and landed are native (src/fleet/src/bench/native).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # kpi_live <now> -> the comms, judge, ask, startup, sandbox, pool, close-to-start, churn, owners and parity KPIs as one
@@ -381,82 +381,6 @@ cmd_models() {
   done
   j=$(models_json "$(now)" "$by") || { say "the queue, the outcomes or the run-type profiles are unreadable"; return 1; }
   if [ "$json" = 1 ]; then printf '%s\n' "$j"; else models_section "$(now)" "$by" | sed '1,4d'; fi
-}
-
-# skills_json <now>: per skill, the queue items finished in the last BENCH_QUEUE_DAYS days whose
-# sessions ran it (outcome rows' uses.skills, and uses.slash naming a dir in BENCH_SKILLS_DIR, so a
-# dispatched /one-shot counts), joined to what came of them. Landed, unrated and the CI columns read
-# as in models_json; the other columns and the two extra rows: the fleet-bench skill, `skills`. The
-# store op (src/bench/skills.rs) scores; this gathers what it reads.
-skills_json() {
-  local since reds nored= mv REDS_DAYS=$BENCH_QUEUE_DAYS; since=$(( $1 - BENCH_QUEUE_DAYS * 86400 ))
-  reds=$(reds_json "$1") || nored=1   # reds_json said why; the reds columns read ?, the rest stands
-  mv=$(bench_read bench_store ci-moved) || mv='{}'
-  bench_store skills-json --days "$BENCH_QUEUE_DAYS" --skills-dir "$BENCH_SKILLS_DIR" --outcomes-dir "$BENCH_OUTCOMES_DIR" \
-    --items <(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$since" +%F)" 2>/dev/null) \
-    --reds <(printf '%s\n' "$reds") ${nored:+--no-reds} --ci "$CI" --moved "$mv"
-}
-
-cmd_skills() {
-  local j json=0
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --json) json=1; shift ;;
-      --days) [[ "${2:-}" =~ ^[1-9][0-9]*$ ]] || { say "skills: --days takes a day count"; return 2; }
-              BENCH_QUEUE_DAYS=$2; shift 2 ;;
-      *) say "usage: fleet-bench skills [--days N] [--json]"; return 2 ;;
-    esac
-  done
-  j=$(skills_json "$(now)") || { say "the queue, the outcomes or the run-type profiles are unreadable"; return 1; }
-  if [ "$json" = 1 ]; then printf '%s\n' "$j"; return 0; fi
-  bench_store skills-table <<<"$j"
-}
-
-# landed_json <now> <project>: every queue item of the project finished ok with a PR in the last
-# LANDED_DAYS, each tagged with what it is, where its row came from and what it was for, then scored
-# by those three. kind is the item's type (the row grammar's, which agent-queue add records), else plan
-# phase for an item of a plan chain, else untyped. source is its board row's (row_source, the rule inflow counts by; no row). target
-# is the first that holds: kpi (a claim in effect.jsonl names its row or item:<slug>, or the row carried
-# #kpi/), red (a red item: its red tag, a red( task, or a reds row), requested (#requested or
-# #why/requested), why/<reason> (the last #why/ the row carried), else the ask behind the item (its plan's other
-# phases' rows, then what filed it: the human is requested, a board row or an item is that one's target, a session is
-# session, its own filing with no ask recorded; ask_target in src/bench/landed.rs), none. The row's tags are folded from
-# its ingest events in order: the text an add or file wrote, then each tagged event's +# and -#, and the board line a
-# start, run, done, edit, unstart or reopen wrote (a row inbox-triage filed carries its #why/ and priority only there:
-# its filed event holds the line as the outbox wrote it, ar-8777).
-# Per group: landed, share, dollars (gateway beats list, as in models_json) and their share, held (no
-# outcome row says its PR was reverted), the KPI claims and their verdicts, and the reds and how they
-# ended (`reds`; null when reds cannot be read). Counted, never judged. The store op (src/bench/landed.rs)
-# scores; this gathers what it reads.
-landed_json() {
-  local t="$1" p="$2" since items reds nored= REDS_DAYS=$LANDED_DAYS
-  since=$(( t - LANDED_DAYS * 86400 ))
-  [ -r "$(ingest_path)" ] || { say "landed: the chain event log cannot be read ($BENCH_INGEST, or the lease holder's)"; return 1; }
-  items=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$since" +%F)" 2>/dev/null) \
-    || { say "landed: the queue's done items cannot be read ($BENCH_DONE_ITEMS_CMD)"; return 1; }
-  # reds_queue_lines reads the done items by the day they finished, the same days as above
-  reds=$(reds_json "$t") || nored=1   # reds_json said why; the reds columns read null, the rest stands
-  bench_store landed-json --project "$p" --days "$LANDED_DAYS" --now "$t" --outcomes-dir "$BENCH_OUTCOMES_DIR" \
-    --ingest "$(ingest_path)" --items <(printf '%s\n' "$items") --effect <(effect_lines) \
-    --reds <(printf '%s\n' "$reds") ${nored:+--no-reds}
-}
-
-# landed [--project P] [--days N] [--json]: what the work that landed was, where it came from, what it
-# was for, what it cost and what of it held (landed_json), one table per split
-cmd_landed() {
-  local j json=0 p=agent-runtime
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --json) json=1; shift ;;
-      --project) p=${2:-}; [ -n "$p" ] || { say "landed: --project needs a name"; return 2; }; shift 2 ;;
-      --days) [[ "${2:-}" =~ ^[1-9][0-9]*$ ]] || { say "landed: --days takes a day count"; return 2; }
-              LANDED_DAYS=$2; shift 2 ;;
-      *) say "usage: fleet-bench landed [--project P] [--days N] [--json]"; return 2 ;;
-    esac
-  done
-  j=$(with_reads landed_json "$(now)" "$p") || return 1
-  if [ "$json" = 1 ]; then printf '%s\n' "$j"; return 0; fi
-  bench_store landed-table <<<"$j"
 }
 
 # source_attr <now> -> every claude-acct source over the last BENCH_QUEUE_DAYS, and which source each

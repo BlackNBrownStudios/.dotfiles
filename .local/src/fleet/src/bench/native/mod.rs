@@ -6,6 +6,7 @@ mod io;
 mod ops;
 mod prs;
 mod reads;
+mod reds;
 mod review;
 mod verbs;
 

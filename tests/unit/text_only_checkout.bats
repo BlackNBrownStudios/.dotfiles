@@ -97,6 +97,20 @@ checkouts() {
   assert_equal "$(grep -E '^ +[/!]' <<<"$list" | tail -1 | sed 's/^ *//')" '/.local/src/**'
 }
 
+@test "the image job's checkout is a capped, retried text-only pair (ar-10713)" {
+  # Its full checkout took 933 to 1496 s on 8 pods while the home WAN was saturated (2026-12-19 01:00-01:50Z)
+  # and ran to the job's 25 minute guard. The image tag hashes text only, so the binaries add nothing.
+  local img
+  img=$(sed -n '/^  image:$/,/^  [a-z][a-z-]*:$/p' "$WF/tests.yml")
+  [ -n "$img" ] || fail "tests.yml has no image job"
+  run checkouts <(printf '%s\n' "$img")
+  assert_output $'first\nretry'
+  [ "$(grep -c 'uses: actions/checkout@' <<<"$img")" -eq 2 ] || fail "the image job has a checkout outside its capped pair"
+  [ "$(grep -c 'with: \*text-only$' <<<"$img")" -eq 2 ] || fail "the image job's pair is not both &text-only"
+  # The tag hashes tests/docker.sh's CONTEXT, so that directory must hold no file the list excludes.
+  ! git -C "$BATS_TEST_DIRNAME/../.." ls-files .local/src/tmux/patched | grep -qE '\.(ttf|jpe?g|png|woff2|webp|wav|pb)$' || fail "a binary type sits in the image's build context, which the text-only checkout drops"
+}
+
 @test "anchor_lines reads one anchored step and not the next" {
   printf '      - id: a\n        with: &one\n          x: |\n            !*.png\n      - id: b\n        with: &two\n            !*.wav\n' > "$BATS_TEST_TMPDIR/wf.yml"
   run excludes <(anchor_lines "$BATS_TEST_TMPDIR/wf.yml" one)

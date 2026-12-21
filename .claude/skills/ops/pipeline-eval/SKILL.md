@@ -19,7 +19,7 @@ Every number comes from a deterministic source, never a model's score of a trans
 |---|---|
 | queue flow: arrivals per step, done as ok, failed and cancelled, lead, queue wait and run | `notes log --steps --from D --to E --json`, the one flow source; `agent-queue stats --flow` reads it per local day and `fleet-dispatch stats` over 1h, 6h and 24h |
 | queue wait from ready, by origin | `agent-queue stats --json --since D` (`wait_minutes_*`, `by_source`), `agent-queue list --json --state all --since D` |
-| why dispatch did not start something | `~/.local/state/agentctl/fleet-dispatch/passes.jsonl` (one `{ts, outcome, gate, started, floor}` line per pass; `fleet-bench pipeline` reads it). `activity.log` beside it is the human-readable tail |
+| why dispatch did not start something | `~/.local/state/agentctl/fleet-dispatch/passes.jsonl` (one `{ts, outcome, gate, started, floor, paced}` line per pass; `fleet-bench pipeline` reads it). `activity.log` beside it is the human-readable tail |
 | time per session stage, waits by reason, CI reruns, PR open to merged, conflicts, phase ticks and unticks, wind-down | `fleet-sessions stages --from T --to T --json` (replays `~/.agent/shepherd/watch.log`) |
 | sessions with no PR, time use, cost | the nightly session outcomes, read through the day-log record's `agents.outcomes` |
 | ETA accuracy | `fleet-bench accuracy --json` and `fleet-bench report` |

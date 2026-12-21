@@ -99,9 +99,7 @@
       ],
       "window": 10,
       "readers": [
-        ".local/src/fleet-bench/lib/reds.sh",
         ".local/src/fleet-triage/lib/triage.sh",
-        ".local/src/fleet-dispatch/lib/ladder.sh",
         ".local/src/fleet-bench/fleet-bench",
         ".local/src/fleet/src/sessions/bucket.rs"
       ]

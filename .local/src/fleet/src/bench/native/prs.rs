@@ -10,7 +10,8 @@
 //! pushed branch), BENCH_FORGEJO_CMD (host/owner/repo, one a line) and BENCH_MERGEABLE_CMD (true,
 //! false or null for one owner/repo#N); unset or empty reads the real thing.
 
-use super::review::{map_file, schedules_sync};
+use super::conf::schedules_sync;
+use super::review::map_file;
 use super::{conf, io, reads};
 use crate::ask::sys::{run, Opt};
 use crate::bench::{board, prs, prs_view};

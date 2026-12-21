@@ -5,7 +5,7 @@
 bats_require_minimum_version 1.5.0
 load 'pick'
 
-@test "a change to the fleet crate's lib.rs, build.rs or a dependency rebuilds every front; a sessions module its own and fleet-bench, whose review pass reads sessions::runs (P244), and shepherd::close only the shepherd and fleet-bench, which names shepherd::kept, since acct stopped reaching it (P170)" {
+@test "a change to the fleet crate's lib.rs, build.rs or a dependency rebuilds every front; a sessions module only fleet-sessions and fleet-bench, which reads sessions::runs (the review pass, P244, and the reds, P247), and shepherd::close only the shepherd and fleet-bench, which names shepherd::kept, since acct stopped reaching it (P170)" {
   assert_fleet_fronts <<'EOF2'
 .local/src/fleet/src/lib.rs|.local/bin/agent-ask .local/bin/agent-core .local/bin/agent-land .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-dispatch .local/bin/fleet-forge .local/bin/fleet-sessions .local/bin/fleet-shepherd
 .local/src/fleet/build.rs|.local/bin/agent-ask .local/bin/agent-core .local/bin/agent-land .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-dispatch .local/bin/fleet-forge .local/bin/fleet-sessions .local/bin/fleet-shepherd

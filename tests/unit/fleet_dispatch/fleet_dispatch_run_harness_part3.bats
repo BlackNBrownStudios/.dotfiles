@@ -54,6 +54,9 @@ load 'fleet_dispatch_run_harness'
   assert_output --partial 'started queue item fix-menu on codex (sol), routed by model-lane while no account has room'
   assert_not_called 'wt new --host'
   assert_called 'agent-codex run -m gpt-6.1-sol'
+  # ar-9852: the start went off Claude while no account had room, so its pass record says Claude was paced, and
+  # agent-queue stats takes those minutes out of a chain handoff (the start with room writes false: run_holds_part13).
+  assert_equal "$(jq -c 'select(.outcome == "WORKED") | .paced' "$HOME/.local/state/agentctl/fleet-dispatch/passes.jsonl" | tail -n 1)" true
 }
 
 

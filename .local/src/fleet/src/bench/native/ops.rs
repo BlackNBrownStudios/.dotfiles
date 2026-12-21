@@ -30,11 +30,12 @@ pub fn answer(c: &Call) -> Option<i32> {
     OPS.contains(&c.op.as_str())
         .then(|| run(c))
         .or_else(|| super::review::op(c))
+        .or_else(|| super::reds::answer(c))
 }
 
-fn cache(c: &Call) -> Result<Cache, String> {
+pub(super) fn cache(c: &Call) -> Result<Cache, String> {
     match c.flag("--read-cache").filter(|d| !d.is_empty()) {
-        Some(d) => Ok(Cache::at(d)),
+        Some(d) => Ok(Cache::at(d, c.flag("--share").unwrap_or(""))),
         None => Cache::open(),
     }
 }
