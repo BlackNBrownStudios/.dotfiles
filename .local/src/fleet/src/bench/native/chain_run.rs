@@ -797,6 +797,18 @@ fn profile() -> String {
         .unwrap_or_default()
 }
 
+/// The stopped object: exit 1 is "stopped" and 0 "running"; any other status (a stale build's skew
+/// refusal is 3) is no answer, said on stderr.
+fn stopped_read() -> Option<String> {
+    let cmd = conf::get("BENCH_STOPPED_CMD");
+    let (rc, out) = sources_read::run(&io::words(&cmd));
+    if rc <= 1 {
+        return Some(out);
+    }
+    eprintln!("fleet-bench: {cmd} exited {rc}, no stopped read");
+    None
+}
+
 /// pipeline-json's source files, each only when its command answered.
 fn pipeline_sources(r: &Run) -> Vec<(String, Temp)> {
     let mut files: Vec<(String, Temp)> = Vec::new();
@@ -806,10 +818,7 @@ fn pipeline_sources(r: &Run) -> Vec<(String, Temp)> {
         }
     };
     let ok = |(rc, out): (i32, String)| (rc == 0).then_some(out);
-    // the stopped object is read whatever the command's status
-    let stopped_cmd = conf::get("BENCH_STOPPED_CMD");
-    let stopped: Vec<&str> = stopped_cmd.split_whitespace().collect();
-    add("--stopped", Some(io::command_any(&stopped)));
+    add("--stopped", stopped_read());
     add("--items", ok(r.read("BENCH_ITEMS_CMD", &[])));
     add(
         "--done",

@@ -4,6 +4,7 @@
 # shard-seconds: 13 (split from the old agent_queue.bats and agent_queue_part2.bats, pro rata to their measured seconds)
 
 load 'common'
+load '../../helpers/pin_zone'
 
 @test "the same slug finished twice in a day keeps both records" {
   "$AQ" add --project game --slug twice "1"
@@ -397,7 +398,7 @@ EOF
 }
 
 @test "stats shipped_today and checks_today count ok slugs since local midnight, once each, never the UTC day or a failed item" {
-  export TZ=Etc/GMT+8 # west of UTC: last night's 23:59 local is already today in UTC
+  pin_west_zone # west of UTC, far from midnight: last night's 23:59 local is already today in UTC
   today="$(date +%F)"
   at() { date -u -d "@$(date -d "$1" +%s)" +%FT%TZ; } # -u alone would read $1 as UTC
   # a: shipped twice (a repeat run) counts once; k: a check run twice counts once; b: yesterday

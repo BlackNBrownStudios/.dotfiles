@@ -6,14 +6,11 @@
 # notes ahead of its gate (tier-3 and plan counts, a judge that could not judge), the item that
 # waits, the run-out forecast and the parentheses. pass_gate is its one other caller: the pass record
 # (passes.jsonl) holds the result, so fleet-bench never strips these notes itself (ar-5022).
+# Unreadable (a stale binary prints nothing) it is the whole reason, never an empty gate, which passes.jsonl reads as a start.
 held_short() {
-  # A judge's reason can hold its own parentheses ("left-out row(s)") but never "; ". A "budget:"
-  # lead is the stop itself (a pass with nothing else to do) and stays, the notes after it go.
-  sed -E 's/^(budget: could not judge the new rows[^;]*; )?((tagged [0-9]+ for a plan|could not judge the new rows[^;]*); )+/\1/
-    s/,? (queue item [^ ]+|every queue item) waits$//
-    s/, (no item waits on run units or machine pace|[0-9]+ other items? waits? on run units or machine pace)$//
-    s/, runs out [^,]* at this rate//
-    s/ \([^)]*\)//g' <<<"$1"
+  [ -n "$1" ] || return 0
+  local s; s=$(dispatch_store held-short "$1") && [ -n "$s" ] || { warn "held_short: fleet-dispatch store held-short printed nothing (a stale fleet binary?)"; s=$1; }
+  echo "$s"
 }
 
 # pass_gate <why> -> the pass's gate in a few words, the form fleet-bench tallies: held_short, then the

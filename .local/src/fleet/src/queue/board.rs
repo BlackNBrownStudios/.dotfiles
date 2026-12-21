@@ -325,6 +325,72 @@ pub fn rows_state(notes: &str, ids: &[String]) -> (HashMap<String, String>, bool
     (rs, false)
 }
 
+/// The `after/` gates of each open row in `b` by id: a closed row waits on nothing, and a gate on it is clear.
+fn open_afters(b: &Board) -> HashMap<String, Vec<String>> {
+    b.rows
+        .iter()
+        .filter(|r| r.open())
+        .filter_map(|r| {
+            let id = r.id.clone()?;
+            let on = r
+                .tags
+                .iter()
+                .filter_map(|t| t.strip_prefix("after/"))
+                .map(String::from);
+            Some((id, on.collect()))
+        })
+        .collect()
+}
+
+/// The path `own -> from -> ... -> own` when the row `from` waits on the row `own` through the open rows'
+/// `after/` gates, so a gate after/`from` on `own` closes a cycle no row of it could ever start from (ar-10491:
+/// a return put #after/ar-10140 on ar-10164, whose own chain led back to it). Read one hop at a time from the
+/// board of `profile`; none when there is no such path or a read failed: only a proven cycle refuses.
+pub fn after_cycle(notes: &str, profile: &str, from: &str, own: &str) -> Option<String> {
+    walk(from, own, |ids| {
+        read(notes, profile, ids).map(|b| open_afters(&b))
+    })
+}
+
+/// after_cycle over `read`, which gives each asked open row's `after/` targets (a row it lacks waits on nothing).
+fn walk(
+    from: &str,
+    own: &str,
+    mut read: impl FnMut(&[String]) -> Option<HashMap<String, Vec<String>>>,
+) -> Option<String> {
+    if from == own || from.is_empty() || own.is_empty() {
+        return None;
+    }
+    let mut back: HashMap<String, String> = HashMap::from([(from.to_string(), String::new())]);
+    let mut level = vec![from.to_string()];
+    while !level.is_empty() {
+        let on = read(&level)?;
+        let mut next = Vec::new();
+        for id in &level {
+            for t in on.get(id).into_iter().flatten() {
+                if t == own {
+                    // Back from the row that waits on own to `from` (whose parent is ""), then own at both ends.
+                    let mut rev = vec![own.to_string()];
+                    let mut at = id.clone();
+                    while !at.is_empty() {
+                        rev.push(at.clone());
+                        at = back.get(&at).cloned().unwrap_or_default();
+                    }
+                    rev.push(own.to_string());
+                    rev.reverse();
+                    return Some(rev.join(" -> "));
+                }
+                if !back.contains_key(t) {
+                    back.insert(t.clone(), id.clone());
+                    next.push(t.clone());
+                }
+            }
+        }
+        level = next;
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -448,5 +514,37 @@ mod tests {
             "",
         );
         assert_eq!(b.rows[0].brief, "t u d e f");
+    }
+
+    #[test]
+    fn after_cycle_finds_the_path_back_to_the_row_and_only_through_open_rows() {
+        // ar-10491: ar-10164 -> ar-10140 -> ar-10139 -> ar-10165 -> ar-10164.
+        let b = parse(
+            r#"{"rows":[{"id":"ar-10140","state":"open","tags":["after/ar-10139","of/ar-8003"]},
+                        {"id":"ar-10139","state":"doing","tags":["after/ar-10165"]},
+                        {"id":"ar-10165","state":"open","tags":["after/ar-10164","after/ar-9"]},
+                        {"id":"ar-9","state":"done","tags":["after/ar-10164"]}]}"#,
+        )
+        .unwrap();
+        let on = open_afters(&b);
+        let mut reads = 0;
+        let mut read = |_: &[String]| {
+            reads += 1;
+            Some(on.clone())
+        };
+        assert_eq!(
+            walk("ar-10140", "ar-10164", &mut read).as_deref(),
+            Some("ar-10164 -> ar-10140 -> ar-10139 -> ar-10165 -> ar-10164")
+        );
+        assert_eq!(reads, 3, "one read a hop");
+        // NEGATIVE CONTROL: a closed row's gate holds nothing, so no cycle runs through it.
+        assert_eq!(walk("ar-9", "ar-10164", |_| Some(on.clone())), None);
+        // A row that waits on others but never back on own is no cycle, and a loop among them ends.
+        let mut on2 = on.clone();
+        on2.insert("ar-10165".into(), vec!["ar-10140".into()]);
+        assert_eq!(walk("ar-10140", "ar-10164", |_| Some(on2.clone())), None);
+        // A failed read proves nothing.
+        assert_eq!(walk("ar-10140", "ar-10164", |_| None), None);
+        assert_eq!(walk("ar-10164", "ar-10164", |_| Some(on.clone())), None);
     }
 }

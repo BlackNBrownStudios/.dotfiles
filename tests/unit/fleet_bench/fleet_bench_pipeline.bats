@@ -689,6 +689,15 @@ $(r asked 'ask:k2=a+b (pending)')"
   run "$SUBJECT" pipeline --json
   run jq -c '.stages[] | select(.stage == "dispatch") | [.measure, .verdict]' <<<"$output"
   assert_output '[0,"ok"]'
+  # A stale build's skew refusal (exit 3) is no answer: what it printed is not read as the hold, and it says so
+  printf '#!/usr/bin/env bash\ncat "%s"\nexit 3\n' "$SANDBOX/stopped.json" > "$SANDBOX/bin/skew-stub"
+  chmod +x "$SANDBOX/bin/skew-stub"
+  export BENCH_STOPPED_CMD=skew-stub
+  run --separate-stderr "$SUBJECT" pipeline --json
+  assert_success
+  [[ "$stderr" == *"skew-stub exited 3, no stopped read"* ]]
+  run jq -c '.stages[] | select(.stage == "dispatch") | [.measure, .verdict]' <<<"$output"
+  assert_output '[0,"ok"]'
 }
 
 # ar-5022: the why tally reads fleet-dispatch's pass record (passes.jsonl), not the words of activity.log.
