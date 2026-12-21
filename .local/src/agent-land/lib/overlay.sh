@@ -95,9 +95,7 @@ overlay_setup() {
   local out v d pid
   ov_dir="${XDG_CACHE_HOME:-$HOME/.cache}/agent-land/overlay.$$"
   for d in "${ov_dir%/*}"/overlay*; do
-    pid=${d##*/overlay.}
-    case $pid in '' | *[!0-9]*) ;; *) kill -0 "$pid" 2>/dev/null && continue ;; esac
-    rm -rf -- "$d"
+    pid=${d##*/overlay.}; [[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null || rm -rf -- "$d"
   done
   declare -gA ov_memo=()
   { rm -rf "$ov_dir" && mkdir -p "$ov_dir"; } || fail overlay "making $ov_dir"
@@ -115,9 +113,7 @@ overlay_setup() {
     fail overlay "vendoring bats: $(lastline "$out")"
 }
 
-overlay_done() {
-  rm -rf "$ov_dir"
-}
+overlay_done() { rm -rf "$ov_dir"; }
 
 # overlay_new BASE BASE_PRIV HEAD HEAD_PRIV: ov_new, the cases red with HEAD against HEAD_PRIV and green with
 # BASE against BASE_PRIV. Run in this shell, never in $(...), so the memo keeps each run and a fail exits.
