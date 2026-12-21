@@ -165,6 +165,8 @@ aq_add_stub() {
 if [ "\$1" = add ]; then
   slug=\$(printf '%s\n' "\$@" | grep -A1 -x -- --slug | tail -1)
   ! grep -qxF "\$slug" "$SANDBOX/aq.slugs" 2>/dev/null || { echo "agent-queue: already in the queue: \$slug" >&2; exit 1; }
+  # aq.norunner: this host has no stowed runner conf, so a job add is refused as the real one refuses it (ar-10744)
+  [ ! -e "$SANDBOX/aq.norunner" ] || ! printf '%s\n' "\$@" | grep -qx -- --run || { echo "agent-queue: --run names no agentctl runner: deploy-step has no /h/.config/agentctl/agents/deploy-step.conf" >&2; exit 1; }
   printf '%s\n' "\${*%%\$'\n'*}" >>"$SANDBOX/aq.add"
   printf '%s\n---\n' "\${@: -1}" >>"$SANDBOX/aq.task"
   agent-panel caller --json | jq -r .kind >>"$SANDBOX/aq.pull"
@@ -233,6 +235,29 @@ step_cmds() {
   assert_success
   assert_line --partial "deploy: not added (agent-queue: store locked): agent-queue add --project dotfiles --priority high --from item:ship --slug $s1 --tags 'needs:cluster' --mode job --run 'deploy-step $s1'"
   assert_line 'landed #42'
+}
+
+# ar-10744: #6480 landed on hp-victus before deploy-step.conf's stow link, the job add was refused, and its step was lost.
+@test "deploy: a job add refused for its runner goes in as a session, said, so the check(deploy) item is still filed (ar-10744)" {
+  local s1
+  s1=after-deploy-42-$(printf '%s' 'notes projects --migrate game' | sha1sum | cut -c1-7)-dotfiles
+  aq_add_stub; step_cmds notes; touch "$SANDBOX/aq.norunner"
+  printf 'The change.\n\nAfter deploy: notes projects --migrate game\n\nItem: ship\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "deploy: warning: $s1 goes in as a session, not a job: agent-queue: --run names no agentctl runner: deploy-step has no /h/.config/agentctl/agents/deploy-step.conf"
+  assert_line "deploy: added $s1 as a session: notes projects --migrate game"
+  assert_line 'landed #42'
+  run cat "$SANDBOX/aq.add"
+  assert_output "add --project dotfiles --priority high --from item:ship --slug $s1 --tags needs:cluster check(deploy): notes projects --migrate game (left by o/.dotfiles#42)"
+  # NEGATIVE CONTROL: a refusal that is not the runner's (a locked store) is no reason to drop the job, so it is said with the job add
+  rm "$SANDBOX/aq.norunner"; : >"$SANDBOX/aq.slugs"; : >"$SANDBOX/aq.add"; echo 1 >"$SANDBOX/aq.add.rc"
+  run "$LAND" 42 --item ship
+  assert_success
+  refute_output --partial 'as a session'
+  assert_line --partial "deploy: not added (agent-queue: store locked): agent-queue add --project dotfiles --priority high --from item:ship --slug $s1 --tags 'needs:cluster' --mode job --run 'deploy-step $s1'"
+  run grep -c . "$SANDBOX/aq.add"
+  assert_output 1
 }
 
 # ar-8144: #4923's `agent-usage burn --since 2026-12-09` step was added ungated on 12-07, and its session found no data.
