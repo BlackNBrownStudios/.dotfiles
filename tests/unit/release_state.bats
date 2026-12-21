@@ -181,6 +181,13 @@ EOF2
   # web's line starts at v1.0.0: below it legacy, its own core flow, a later one with no tagger outside.
   assert_equal "$(jq -c '[.links.versions.web.list[] | [.version, .provenance]]' "$RELEASE_STATE_DIR/state.json")" \
     '[["v0.9.0","legacy"],["v1.0.0","flow"],["v1.1.0","outside"]]'
+  # The front reads the map this run read: another map in AGENT_QUEUE_PROJECT_MAP, which the front
+  # alone would take first, changes no word.
+  jq 'del(.trackers.web.releaseFrom)' "$PROJECT_MAP_FILE" > "$SANDBOX/aq-map"
+  run env AGENT_QUEUE_PROJECT_MAP="$SANDBOX/aq-map" "$RS" refresh
+  assert_success
+  assert_equal "$(jq -c '[.links.versions.web.list[] | [.version, .provenance]]' "$RELEASE_STATE_DIR/state.json")" \
+    '[["v0.9.0","legacy"],["v1.0.0","flow"],["v1.1.0","outside"]]'
   # Negative control: with no releaseFrom every lab version is legacy.
   jq 'del(.trackers.web.releaseFrom)' "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
   run "$RS" refresh

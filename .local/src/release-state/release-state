@@ -129,7 +129,9 @@ FLOW_CREATOR=github-actions
 # provenance`, fleet crate release_state::prov); prov runs it, one JSON line a value. refresh checks
 # the front's `--version` before it probes anything, so a stale or missing front (built against
 # other bash, exit 3) stops it with the snapshot untouched, never a run that reads every value legacy.
-prov() { "$SPLIT_BIN/release-state" provenance "$@"; }
+# The front is handed $MAP, so it reads the registry this run read (it alone would take
+# AGENT_QUEUE_PROJECT_MAP first).
+prov() { AGENT_QUEUE_PROJECT_MAP="$MAP" "$SPLIT_BIN/release-state" provenance "$@"; }
 
 # targets_json -> one JSON object per line: {project, target}, implicit release rows included.
 targets_json() {
