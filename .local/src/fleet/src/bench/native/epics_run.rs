@@ -12,6 +12,7 @@
 
 use super::io::{self, Cache};
 use super::{conf, reads, review};
+use crate::bench::epic_idle::Ask;
 use crate::bench::{
     board, epic_idle, epic_projects, epics, epics_view, flow, forecast, progress, sample,
 };
@@ -19,6 +20,7 @@ use crate::call::Call;
 use crate::json::Value;
 use crate::plans;
 use crate::queue::{epicplans, story::Real};
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
 
@@ -221,10 +223,18 @@ fn feed(cache: &Cache) -> Option<Value> {
     )
 }
 
-/// epics_json's document, with each epic's idle fields when `idle`.
-fn epics_doc(r: &Run, project: Option<&str>, idle: bool) -> Result<Value, String> {
+/// What `epics_doc` reads at once: the queue's items (None: unreadable), the forecast's fixed reads
+/// when the progress log has rows, the projects, and with `idle` the board feed and the asks.
+struct Gathered {
+    items: Option<Vec<Value>>,
+    fx: Option<Fixed>,
+    projects: Vec<Value>,
+    idle: Option<(Option<Value>, Option<HashMap<String, Ask>>)>,
+}
+
+fn gather(r: &Run, project: Option<&str>, idle: bool) -> Result<Gathered, String> {
     let has = log().has();
-    let (items, fx, projects, extra) = std::thread::scope(|s| {
+    std::thread::scope(|s| {
         let items = s.spawn(|| all_items(r.cache));
         let fx = s.spawn(|| has.then(|| fixed(r)).transpose());
         let projects = s.spawn(|| {
@@ -243,10 +253,26 @@ fn epics_doc(r: &Run, project: Option<&str>, idle: bool) -> Result<Value, String
             });
             (feed, asks)
         });
-        let extra = extra.map(|(f, a)| Ok::<_, String>((join(f)?, join(a)?)));
-        Ok::<_, String>((join(items)?, join(fx)?, join(projects)?, extra.transpose()?))
-    })?;
-    let (fx, projects) = (fx?, projects?);
+        let idle = extra
+            .map(|(f, a)| Ok::<_, String>((join(f)?, join(a)?)))
+            .transpose()?;
+        Ok(Gathered {
+            items: join(items)?,
+            fx: join(fx)??,
+            projects: join(projects)??,
+            idle,
+        })
+    })
+}
+
+/// epics_json's document, with each epic's idle fields when `idle`.
+fn epics_doc(r: &Run, project: Option<&str>, idle: bool) -> Result<Value, String> {
+    let Gathered {
+        items,
+        fx,
+        projects,
+        idle: extra,
+    } = gather(r, project, idle)?;
     let all = items.clone().unwrap_or_else(|| {
         io::say("epics: the agent queue could not be read");
         Vec::new()
