@@ -442,13 +442,15 @@ rust_targets() {
 
 # moved_target <home link target> -> the path the tool builds at now: a binary in a workspace member's own
 # target (<checkout>/.local/src/hub-tui/target/release/hub, the layout before the one workspace, ar-10965)
-# builds at <checkout>/.local/src/target/release/<bin>; any other (timebox's own workspace) stays.
-# relink_moved moves the home link once that build is in place.
+# builds at <checkout>/.local/src/target/release/<bin>; one in a crate outside the workspace (timebox's
+# own) stays; one in a member's target whose bin no member declares any more (agent-action, a bin
+# hub-core dropped) is nothing to build, so it prints nothing. relink_moved moves the home link once
+# that build is in place.
 moved_target() {
-  local bin=${1##*/}
+  local bin=${1##*/} dir=${1%/target/release/*}
   if bin_crate "${REPOS[0]}" "$bin" >/dev/null; then
     printf '%s\n' "${REPOS[0]}/.local/src/target/release/$bin"
-  else
+  elif ! ws_member "${REPOS[0]}" "${dir##*/}"; then
     printf '%s\n' "$1"
   fi
 }
@@ -484,7 +486,7 @@ prune_member_targets() {
   for m in "${REPOS[0]}"/.local/src/*/Cargo.toml; do
     dir=${m%/Cargo.toml}
     [ -d "$dir/target" ] || [ -d "$BUILD_DIR/target/.local/src/${dir##*/}" ] || [ -d "$BUILD_DIR/after/target/.local/src/${dir##*/}" ] || continue
-    grep -qE "^[[:space:]]*\"${dir##*/}\",?$" "${REPOS[0]}/.local/src/Cargo.toml" 2>/dev/null || continue
+    ws_member "${REPOS[0]}" "${dir##*/}" || continue
     for link in "$BIN_DIR"/*; do
       [ -L "$link" ] || continue
       case $(readlink "$link") in "$dir"/target/*) continue 2 ;; esac
@@ -542,13 +544,20 @@ notes_live() {
   printf '%s\n' "$live"
 }
 
-# rust_crates <rev> <class> -> "<build root in the checkout><TAB><its binaries, space-separated>" per build root
-# of rust_targets <rev> <class>, in its order: .local/src (the workspace) or timebox, one build of the named
-# binaries each (build_crate).
+# rust_crates <rev> <class> -> "<build root in the checkout><TAB><its binaries, space-separated>" per build of
+# rust_targets <rev> <class>, in its order: one per workspace member (bin_crate) in .local/src, one per other
+# root (timebox), each a build of the named binaries (build_crate). Per member, so one member's broken
+# build (notes) never holds back another's binaries (the fleet fronts) in a staged build.
 rust_crates() {
-  rust_targets "$1" "$2" | awk '{ c = $0; sub(/\/target\/release\/[^\/]*$/, "", c); b = $0; sub(/.*\//, "", b)
-    if (!(c in bins)) { order[++n] = c; bins[c] = b } else bins[c] = bins[c] " " b }
-    END { for (i = 1; i <= n; i++) print order[i] "\t" bins[order[i]] }'
+  local t root key order=()
+  local -A bins=()
+  while IFS= read -r t; do
+    root=${t%/target/release/*} key=${t%/target/release/*}
+    [ "$root" != "${REPOS[0]}/.local/src" ] || key+=$'\t'$(bin_crate "${REPOS[0]}" "${t##*/}")
+    [ -n "${bins[$key]+x}" ] || order+=("$key")
+    bins[$key]+="${bins[$key]:+ }${t##*/}"
+  done < <(rust_targets "$1" "$2")
+  for key in ${order[@]+"${order[@]}"}; do printf '%s\t%s\n' "${key%%$'\t'*}" "${bins[$key]}"; done
 }
 
 # sync_tree <sha> -> the build tree's sources ($BUILD_TREE/src) at <sha> of the public checkout, by
@@ -584,7 +593,7 @@ build_at() {
   local synced=''
   while IFS=$'\t' read -r crate bins; do
     rel=${crate#"${REPOS[0]}"/}
-    grep -qxF "$rev $rel" "$BUILD_TREE/failed" 2>/dev/null && continue
+    grep -qxF "$rev $rel $bins" "$BUILD_TREE/failed" 2>/dev/null && continue
     [ -z "$STAGING" ] || ! give_way || return 0
     if [ "$2" = staged ]; then left=$((deadline - $(date +%s))); else left=$AFTER_SECS; fi
     if ! command -v cargo >/dev/null 2>&1; then
@@ -613,7 +622,7 @@ build_at() {
     elif [ "$rc" -eq 75 ]; then
       announce "~: another build held the build slot past ${AFTER_SECS}s, $bins not rebuilt"
     else
-      printf '%s %s\n' "$rev" "$rel" >>"$BUILD_TREE/failed"
+      printf '%s %s %s\n' "$rev" "$rel" "$bins" >>"$BUILD_TREE/failed"
       log_report "cargo build --release ($bins at ${rev:0:8})" "$rc" "$out"
       announce "~: cargo build of $bins failed (exit $rc), the binary on disk stays; report in ${LOG/#"$HOME"/\~}"
     fi

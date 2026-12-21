@@ -74,8 +74,10 @@ crate_links_at() {
 # declares [[bin]] <bin>, the crate a tool's code and deploy-check live in now that every member builds
 # into the one .local/src/target; fails when no member does
 bin_crate() {
-  local m
+  local m d
   for m in "$1"/.local/src/*/Cargo.toml; do
+    d=${m%/Cargo.toml}
+    ws_member "$1" "${d##*/}" || continue
     awk -v b="$2" '/^\[/ { s = ($0 == "[[bin]]") } s && $1 == "name" && $3 == "\"" b "\"" { f = 1; exit } END { exit !f }' "$m" 2>/dev/null || continue
     m=${m#"$1/"}
     printf '%s\n' "${m%/Cargo.toml}"
@@ -83,3 +85,7 @@ bin_crate() {
   done
   return 1
 }
+
+# ws_member <checkout> <dir name> -> succeeds when .local/src/<dir name> is a member the workspace's
+# Cargo.toml lists; a crate checked out beside them (a submodule, a hand-built one) builds on its own
+ws_member() { grep -qE "^[[:space:]]*\"$2\",?\$" "$1/.local/src/Cargo.toml" 2>/dev/null; }
