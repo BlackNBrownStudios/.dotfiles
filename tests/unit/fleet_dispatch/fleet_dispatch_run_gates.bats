@@ -44,21 +44,3 @@ load 'fleet_dispatch_run_gates'
   assert_equal "$(outcome)" WORKED
   refute grep -q 'present start' "$FLEET_DISPATCH_JOURNAL"
 }
-
-
-@test "run at or over DISPATCH_LOW_WATER, with the cleanup floor off, promotes no plain row, and 0 promotes one only for an empty queue" {
-  export ACCT_FLEET_CAP=1
-  game_ready
-  export DISPATCH_LOW_WATER=2
-  agent-queue add --project game --slug one "one"
-  agent-queue add --project game --slug two "two"
-  agent-queue add --project game --slug three "three"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  refute_output --partial 'low water'
-  assert_not_called 'judge called'
-  [ -z "$(qitem queued gm-1)" ] || fail "the board was read over the low water"
-  export DISPATCH_LOW_WATER=0
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  [ -z "$(qitem queued gm-1)" ] || fail "low water 0 read the board with items runnable"
-}

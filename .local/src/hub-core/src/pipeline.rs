@@ -82,7 +82,7 @@ pub struct PromoteWhy {
 }
 
 /// The promote stage's own events over 24h (`fleet-bench store pipeline-json`, from the chain
-/// event log), with the low water that bounds it and the machine that runs it.
+/// event log), with the machine that runs it.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
 pub struct PromoteDay {
     pub promoted: u64,
@@ -96,8 +96,6 @@ pub struct PromoteDay {
     /// The top 3 held and refused reasons.
     #[serde(default)]
     pub why_top: Vec<PromoteWhy>,
-    /// `dispatch.LOW_WATER`; None when the setting could not be read.
-    pub low_water: Option<u64>,
     /// The queued step's count when the snapshot was taken.
     pub queued: Option<u64>,
     /// The fleet lease holder, the machine that promotes; None when unread.

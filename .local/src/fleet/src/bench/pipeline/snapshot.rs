@@ -326,7 +326,7 @@ fn with_counts(stages: Vec<Value>, r: &Reads, rows: &[Value]) -> Vec<Value> {
     let ing = r.ingest.as_ref();
     let gates = ing.map_or(Value::Null, |i| gates(&i.gates, r.t));
     let promo = ing.map_or(Value::Null, |i| {
-        let mut p = promote(&i.promote, r.t, &r.low_water, &r.holder);
+        let mut p = promote(&i.promote, r.t, &r.holder);
         p.put("queued", q);
         p
     });

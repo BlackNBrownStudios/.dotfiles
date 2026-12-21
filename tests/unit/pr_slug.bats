@@ -17,7 +17,8 @@ head=0123456789abcdef
   assert_equal "${#output}" 40
   run validate_item_slug abcdefghijklmnopqrstuvw "$head"
   assert_equal "${#output}" 40
-  assert_output --regexp '^validate-abcdefghijklmno-[0-9a-f]{6}-01234567$'
+  # The exact name, which fleet src/dispatch/validate.rs's tests pin too: the native verb's port cannot drift from this.
+  assert_output validate-abcdefghijklmno-630e3a-01234567
 }
 
 @test "validate_item_slug: two long items sharing their first 15 characters get different names" {
@@ -38,4 +39,5 @@ head=0123456789abcdef
   run validate_item_slug abcdefghijklmn-pqrstuvwxyz "$head"
   refute_output --partial -- --
   assert_equal "${#output}" 39
+  assert_output validate-abcdefghijklmn-14ca22-01234567
 }

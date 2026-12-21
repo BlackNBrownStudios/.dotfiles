@@ -1,6 +1,6 @@
 //! The Sessions tab's header and table. The rows are `hub_core::session_table`'s, the ones
 //! agent-web draws: every live and parked session (`hub_core::session_actions`, the same reader
-//! and the same actions as agent-web's session buttons), then what ended today. The header is
+//! and the same actions as agent-web's session buttons), then what ended this week. The header is
 //! `hub_core::capacity`'s, and each row's ETA comes from `fleet-bench forecast`, by target. One
 //! row is selected, a key per action arms a confirm line before anything runs, and Enter opens
 //! the selected session's detail under the table.
@@ -429,7 +429,7 @@ impl Controls {
         self.above.set(out.len() + 1);
         if rows.is_empty() {
             let none = if self.all.is_empty() {
-                "No sessions, live or ended today."
+                "No sessions, live or ended this week."
             } else {
                 "No sessions match."
             };

@@ -157,7 +157,7 @@ mod tests {
         ("DISPATCH_MAX_LOAD", "0.9"),
         ("CLAUDE_ACCT_PACE_SLACK_PCT", "10"),
         ("CLAUDE_ACCT_RESERVE_PCT", "7"),
-        ("DISPATCH_LOW_WATER", "500"),
+        ("DISPATCH_ORPHAN_HOURS", "72"),
     ];
 
     fn run(level: &str, extra: &[(&str, &str)]) -> String {
@@ -170,7 +170,7 @@ mod tests {
     fn mid_returns_every_value_as_given() {
         assert_eq!(
             run("mid", &[("DISPATCH_MAX_LOAD", "0.70")]),
-            "0.9 10 7 500 0.70"
+            "0.9 10 7 72 0.70"
         );
     }
 
@@ -181,12 +181,12 @@ mod tests {
             ("DISPATCH_MAX_LOAD", "0.01"),
             ("CLAUDE_ACCT_RESERVE_PCT", "0"),
         ];
-        assert_eq!(run("low", &extra), "0.54 1 13 500 1 0.01 0");
+        assert_eq!(run("low", &extra), "0.54 1 13 72 1 0.01 0");
     }
 
     #[test]
     fn an_unlisted_level_scales_nothing() {
-        assert_eq!(run("turbo", &[]), "0.9 10 7 500");
+        assert_eq!(run("turbo", &[]), "0.9 10 7 72");
     }
 
     #[test]

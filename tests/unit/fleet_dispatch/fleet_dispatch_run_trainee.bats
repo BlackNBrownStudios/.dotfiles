@@ -28,7 +28,7 @@ load 'fleet_dispatch_run_trainee'
 
 @test "trainee floor: with no queued row it takes, it promotes and starts the top board row naming only tracked shell, bats or docs files; a cargo-tree, untracked or sensitive row stays" {
   trainee_ready
-  export ACCT_FLEET_CAP=6 DISPATCH_LOW_WATER=0
+  export ACCT_FLEET_CAP=6
   fleet_state 8
   r="$SANDBOX/repos/game"
   mkdir -p "$r/scripts" "$r/crate/src"
@@ -48,8 +48,9 @@ load 'fleet_dispatch_run_trainee'
   assert_output --partial 'trainee floor: promoted row tr-ok to queue item tr-ok for gotrain'
   assert_output --regexp 'started queue item tr-ok on gotrain \((glm|kimi)\), a trainee run .*, on the trainee floor'
   assert_equal "$(qfield "$(qitem running tr-ok)" from)" 'board:game:tr-ok'
+  # The pass's own fill may queue the refused rows for a Claude session; the trainee floor takes none.
   for k in rs crate gone word; do
-    [ -z "$(agent-queue show "tr-$k" --json 2>/dev/null)" ] || fail "the trainee floor promoted tr-$k"
+    refute_output --partial "trainee floor: promoted row tr-$k to"
   done
   # Each refusal is the public check's own.
   pub() { run trainee_public_why "{\"project\":\"game\",\"title\":\"fix $1\",\"task\":\"fix $1\"}"; }
@@ -103,7 +104,7 @@ load 'fleet_dispatch_run_trainee'
 
 @test "trainee floor: it reads every area's rows, so a row behind a higher one of its area that it cannot take still starts" {
   trainee_ready
-  export ACCT_FLEET_CAP=6 DISPATCH_LOW_WATER=0
+  export ACCT_FLEET_CAP=6
   fleet_state 8
   r="$SANDBOX/repos/game"
   mkdir -p "$r/scripts"
@@ -117,12 +118,12 @@ load 'fleet_dispatch_run_trainee'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'trainee floor: promoted row tr-ok to queue item tr-ok for gotrain'
-  [ -z "$(agent-queue show tr-top --json 2>/dev/null)" ] || fail "the trainee floor promoted tr-top, which names an untracked file"
+  refute_output --partial 'trainee floor: promoted row tr-top to'
 }
 
 @test "trainee-pool: counts the board rows a trainee takes and each refusal of the rest, by the floor's own checks" {
   trainee_ready
-  export ACCT_FLEET_CAP=6 DISPATCH_LOW_WATER=0
+  export ACCT_FLEET_CAP=6
   fleet_state 8
   r="$SANDBOX/repos/game"
   mkdir -p "$r/scripts"

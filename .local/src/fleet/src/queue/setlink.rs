@@ -110,7 +110,6 @@ const SETTABLE: &[&str] = &[
     "review_pr",
     "verdict",
     "verdict_head",
-    "compact_window",
     "outside_hold",
     "outside_cleared",
     "overlaps",
@@ -351,6 +350,7 @@ fn takes_owned(items: &[Item], rows: &[String], slug: &str) -> Result<(), String
             value: t,
             me: slug,
             own_plan: "",
+            ..Ask::default()
         };
         if let Some(own) = owners::owners(items, &ask)?.first() {
             let id = t.split_once(':').map_or(t.as_str(), |(_, id)| id);
@@ -371,6 +371,68 @@ fn takes_owned(items: &[Item], rows: &[String], slug: &str) -> Result<(), String
 fn drops_merged(new_pr: &str, old_pr: &str, old_merged: &str, done_ok: bool) -> bool {
     let n = new_pr.split_whitespace().count();
     new_pr != old_pr && !(done_ok && (n == 0 || n == old_merged.split_whitespace().count()))
+}
+
+/// The PRs a set's new pr: drops from the old pr: that landed_by says landed on the item: on an open item they are
+/// its partial landings, and the set would erase them. ar-10626's session ran `set pr=<its open Forgejo PR>` after landing
+/// BlackNBrownStudios/.dotfiles#6428 --partial, so pr: lost #6428 and reap's brief called the open PR merged
+/// (ar-10646). A ref counts as kept by its repo name and number, so agent-land's write of refs under a renamed
+/// repo (canon_item_refs) still matches the old name landed_by keeps.
+fn drops_landed(old_pr: &str, new_pr: &str, landed_by: &str) -> Vec<String> {
+    let id = |r: &str| {
+        let (repo, n) = r.rsplit_once('#').unwrap_or((r, ""));
+        format!(
+            "{}#{n}",
+            repo.rsplit('/').next().unwrap_or(repo).to_lowercase()
+        )
+    };
+    let kept: Vec<String> = new_pr.split_whitespace().map(id).collect();
+    let held: Vec<String> = old_pr.split_whitespace().map(id).collect();
+    let mut gone: Vec<String> = Vec::new();
+    for r in landed_by
+        .split_whitespace()
+        .map(|w| w.split_once('=').map_or(w, |(_, r)| r))
+    {
+        let i = id(r);
+        if !r.is_empty()
+            && held.contains(&i)
+            && !kept.contains(&i)
+            && !gone.iter().any(|g| id(g) == i)
+        {
+            gone.push(r.to_string());
+        }
+    }
+    gone
+}
+
+/// Why a set's pr= on an open item is refused, when it drops a PR landed_by records (drops_landed): the
+/// landed_by this set writes, else the item's, so a set that also rewrites landed_by says what landed. A set
+/// that writes merged= too records landings (agent-land, reap's landed-by-other close and its rollback), so
+/// only a hand set of pr: alone is checked.
+fn landed_refusal(c: &SetCall, item_landed_by: &str, old_pr: &str, new_pr: &str) -> Option<String> {
+    if c.kvs.iter().any(|kv| key(kv) == "merged") {
+        return None;
+    }
+    let landed_by = c
+        .kvs
+        .iter()
+        .rev()
+        .find(|kv| key(kv) == "landed_by")
+        .map_or(item_landed_by, |kv| val(kv));
+    let gone = drops_landed(old_pr, new_pr, landed_by);
+    let them = match gone.len() {
+        0 => return None,
+        1 => "it",
+        _ => "them",
+    };
+    let keep = format!("{} {new_pr}", gone.join(" "));
+    Some(format!(
+        "pr={new_pr}: {} landed on {} (landed_by), and this pr: drops {them}; list every PR, the landed ones too: agent-queue set {} pr=\"{}\"",
+        gone.join(" "),
+        c.slug,
+        c.slug,
+        keep.trim()
+    ))
 }
 
 /// The written form of each key=value: takes the resolved rows, session its qualified name, after a word
@@ -633,6 +695,25 @@ struct Before {
 
 /// Under the lock: the item found, its owners checked and every field written in one rename; a done item's
 /// outcome stamped again (status, pr, type or from can change). The item's file and what it was before.
+/// A tags= that takes `shaping` off a live item that still records how its row read (shape_sig:): its task is
+/// still the shaping brief, and only the tag lets the gateless `return --why "shaped in place"` that brief names
+/// pass (returnverbs.rs held_check). hc-2277's session took it off by hand, and two later sessions were handed the
+/// same brief and refused that return (ar-10651). The refusal, or None.
+fn drops_shaping(old_tags: &str, shape_sig: &str, kvs: &[String]) -> Option<String> {
+    let has = |t: &str| t.split_whitespace().any(|w| w == "shaping");
+    let new = kvs
+        .iter()
+        .rev()
+        .find(|kv| key(kv) == "tags")
+        .map(|kv| val(kv))?;
+    (has(old_tags) && !shape_sig.is_empty() && !has(new)).then(|| {
+        "a shaping item keeps its shaping tag while it records how its row read (shape_sig:), since its task is still \
+         the shaping brief: return it shaped in place (agent-queue return <slug> --why \"shaped in place\"), close it \
+         split (agent-queue move <slug> done --status ok), or return it behind what it waits on (--gate)"
+            .to_string()
+    })
+}
+
 fn set_locked(s: &Setting, c: &SetCall, p: &Pre, ends: &Ends) -> Result<(PathBuf, Before), i32> {
     let _lock = exclusive(s)?;
     let f = target_item(s, &c.slug, &c.file)?;
@@ -640,6 +721,10 @@ fn set_locked(s: &Setting, c: &SetCall, p: &Pre, ends: &Ends) -> Result<(PathBuf
     let done = |f: &str| !c.file.is_empty() || store::state_of(&s.dir, f) == "done";
     if !done(&fs) {
         live_owners(s, &f, c, &p.takes_set)?;
+        let (tags, sig) = (hold::head(&fs, "tags"), hold::head(&fs, "shape_sig"));
+        if let Some(why) = drops_shaping(&tags, &sig, &c.kvs) {
+            return Err(die(format!("{}: {why}", c.slug)));
+        }
     }
     let moves_row = c.kvs.iter().any(|kv| matches!(key(kv), "row" | "from"));
     let before = Before {
@@ -663,6 +748,12 @@ fn set_locked(s: &Setting, c: &SetCall, p: &Pre, ends: &Ends) -> Result<(PathBuf
         let new_pr = admit::pr_list(val(kv)).join(" ");
         let done_ok = done(&fs) && hold::head(&fs, "status") == "ok";
         let (old_pr, old_merged) = (hold::head(&fs, "pr"), hold::head(&fs, "merged"));
+        if let Some(m) = (!done(&fs))
+            .then(|| landed_refusal(c, &hold::head(&fs, "landed_by"), &old_pr, &new_pr))
+            .flatten()
+        {
+            return Err(die(m));
+        }
         if !set_merged && drops_merged(&new_pr, &old_pr, &old_merged, done_ok) {
             drop.push("merged");
         }
@@ -820,11 +911,18 @@ fn link_call(args: &[String]) -> Result<LinkCall, String> {
     })
 }
 
-/// --free: the active item, not this one, that already works the row.
+/// --free: the active item, not this one, that already works or takes the row (owners.rs `works_row`).
 fn row_worker<'a>(items: &'a [Item], row: &str, slug: &str) -> Option<&'a str> {
-    items
-        .iter()
-        .find(|it| it.row == row && it.slug != slug)
+    let ask = Ask {
+        kind: "row",
+        value: row,
+        me: slug,
+        ..Ask::default()
+    };
+    owners::owners(items, &ask)
+        .ok()?
+        .into_iter()
+        .next()
         .map(|it| it.slug.as_str())
 }
 
@@ -919,6 +1017,30 @@ mod tests {
             takes: takes.into(),
             ..Item::default()
         }
+    }
+
+    #[test]
+    fn a_tags_set_keeps_shaping_on_an_item_that_records_its_shape_sig() {
+        // hc-2277: tags=needs:cluster took shaping off a shaping item whose task was still the brief (ar-10651).
+        let why = drops_shaping(
+            "shaping needs:cluster",
+            "6308f4bf6870",
+            &words("tags=needs:cluster"),
+        )
+        .unwrap();
+        assert!(why.contains("keeps its shaping tag"), "{why}");
+        assert!(drops_shaping("shaping", "6308f4bf6870", &words("tags=")).is_some());
+        // Negative controls: a set that keeps it, one with no tags=, an item with no sig, or none tagged.
+        assert_eq!(
+            drops_shaping("shaping", "6308f4bf6870", &words("tags=shaping sprint")),
+            None
+        );
+        assert_eq!(
+            drops_shaping("shaping", "6308f4bf6870", &words("owner=agent")),
+            None
+        );
+        assert_eq!(drops_shaping("shaping", "", &words("tags=x")), None);
+        assert_eq!(drops_shaping("x", "6308f4bf6870", &words("tags=y")), None);
     }
 
     #[test]
@@ -1098,6 +1220,39 @@ mod tests {
         assert_eq!(addcheck::held(&items, &q), Ok(()));
     }
 
+    // ar-10646: a hand set pr= of the open Forgejo PR erased the partial landing of #6428.
+    #[test]
+    fn a_new_pr_that_drops_a_landed_pr_names_it() {
+        let (lb, old) = (
+            "s1=BlackNBrownStudios/.dotfiles#6428",
+            "BlackNBrownStudios/.dotfiles#6428",
+        );
+        assert_eq!(
+            drops_landed(old, "kblack0610/.dotfiles-private#583", lb),
+            ["BlackNBrownStudios/.dotfiles#6428"]
+        );
+        assert!(drops_landed(
+            old,
+            "BlackNBrownStudios/.dotfiles#6428 kblack0610/.dotfiles-private#583",
+            lb
+        )
+        .is_empty());
+        // A renamed repo's ref (canon_item_refs) keeps the landing; another repo's same number does not.
+        assert!(drops_landed(old, "kblack0610/.dotfiles#6428 o/x#1", lb).is_empty());
+        assert_eq!(
+            drops_landed(old, "kblack0610/.dotfiles-private#6428", lb).len(),
+            1
+        );
+        assert!(drops_landed(old, "o/r#1", "").is_empty());
+        // Only a landed PR the old pr: lists is erased: an empty pr: loses nothing (reap's item_with_branch_pr).
+        assert!(drops_landed("", "o/r#9", lb).is_empty());
+        let both = "o/r#1 O/R#1 o/r#2";
+        assert_eq!(
+            drops_landed(both, "", "s1=o/r#1 s2=O/R#1 s3=o/r#2"),
+            ["o/r#1", "o/r#2"]
+        );
+    }
+
     #[test]
     fn a_new_pr_drops_merged_unless_a_done_ok_item_keeps_the_count() {
         assert!(drops_merged("o/r#2", "o/r#1", "abc", false));
@@ -1150,5 +1305,11 @@ mod tests {
         let items = [item("ar-2", "ar:ar-9", "")];
         assert_eq!(row_worker(&items, "ar:ar-9", "ar-1"), Some("ar-2"));
         assert_eq!(row_worker(&items, "ar:ar-9", "ar-2"), None);
+        let taker = [item("ar-3", "", "ar:ar-7 ar:ar-9")];
+        assert_eq!(
+            row_worker(&taker, "AR:ar-9", "ar-1"),
+            Some("ar-3"),
+            "a row held only through takes: is worked"
+        );
     }
 }

@@ -7,28 +7,29 @@
 //! - `touched <repo> <base> <file>`: the functions the change from `<base>` to HEAD touches in
 //!   `<file>`, one a line ([`agent_core::pick::reads::touched`]); exit 1, the whole file, on no base,
 //!   an empty or unreadable side or diff, a top-level change, or a file the spans cannot read.
-//! - `calls <names>`: exit 0 when stdin calls one of `<names>` (one a line), 1 when it does not
-//!   ([`agent_core::pick::reads::calls`]).
 //! - `trace-sums <repo> <dir>`: the function trace's sums of the files on stdin (one a line) at
 //!   HEAD on stdout, each text summed written to `<dir>/<id>` ([`agent_core::pick::trace::sums`]);
 //!   exit 1 when a file does not read at HEAD or `<dir>` takes no write.
 //! - `trace-read <map> <dir>`: the map read against `<dir>/sums`, `<dir>/tests` and the changed
 //!   functions in `PICK_S0` ([`agent_core::pick::trace_read::read`]); exit 2 when one does not read.
-//! - `joined <repo>`: the source lines a grep of a basename cannot find ([`graph::Repo::joined`]),
-//!   which `expand` reads on stdin, as it is too long for an argument.
 //! - `word-re [.]`: the names on stdin (one a line) as one bounded ERE ([`state::word_re`]).
-//! - `names <repo> <changed> <libs>`, `helpers <repo> <harness-ere> <changed>`, `aliases <repo>`,
-//!   `expand <repo> <base> <hot> <entry-ere> <changed> <stubs> <stub-callers>`: the per-change state
-//!   ([`state`]) as shell assignments test-pick.sh evals.
+//! - `helpers <repo> <harness-ere> <changed>`: what a change to a test helper reaches
+//!   ([`state::helpers`]) as shell assignments tests/pick.sh evals through test-pick.sh.
 //! - `bash-entry <repo> <file>`: exit 0 when `<file>` is a bash script by its shebang.
+//! - `files <repo> <base> <hot> <hop-max> <harness-ere> <entry-ere> <changed> [<test>]`: the test
+//!   files on stdin (repo paths, one a line) the change picks, one a line ([`crate::test_pick::Judge`]),
+//!   the state built once for them all; a file that does not read is not picked. With `<test>`,
+//!   stdin is that test's text, and exit 0 is picked, 1 not.
 use super::usage;
 use crate::ere::Ere;
+use crate::test_pick::{Config, Judge};
 use agent_core::pick::graph::Repo;
-use agent_core::pick::state::{self, Change};
-use agent_core::pick::{reads, trace, trace_read};
+use agent_core::pick::state;
+use agent_core::pick::{trace, trace_read};
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 /// stdin, or None after saying why.
@@ -78,7 +79,7 @@ fn git_os<'a>(repo: &str, args: impl IntoIterator<Item = &'a OsStr>) -> Option<V
 
 /// Runs `f` on the graph of `repo`: git as `git -C <repo>`, a file read as `<"$repo/$f"` when
 /// `[ -f "$repo/$f" ]`.
-fn with_repo<T>(repo: &str, f: impl FnOnce(&Repo) -> T) -> T {
+pub(crate) fn with_repo<T>(repo: &str, f: impl FnOnce(&Repo) -> T) -> T {
     let g = |args: &[&[u8]]| git_os(repo, args.iter().map(|a| OsStr::from_bytes(a)));
     let r = |p: &[u8]| {
         let path =
@@ -114,59 +115,6 @@ fn trace_read(map: &str, dir: &str) -> i32 {
     0
 }
 
-/// Each `.local/bin/<name>` symlink of `repo` and the repo path it resolves to, as `realpath -m
-/// --relative-to=<repo>` reads it: a dangling link resolves by its text.
-fn bin_links(repo: &str) -> Vec<(Vec<u8>, Vec<u8>)> {
-    let Ok(root) = std::fs::canonicalize(repo) else {
-        return vec![];
-    };
-    let Ok(dir) = std::fs::read_dir(root.join(".local/bin")) else {
-        return vec![];
-    };
-    let mut out = vec![];
-    for e in dir.flatten() {
-        let (p, name) = (e.path(), e.file_name());
-        if name.as_bytes().starts_with(b".") || !e.file_type().is_ok_and(|t| t.is_symlink()) {
-            continue;
-        }
-        let target = std::fs::canonicalize(&p).or_else(|_| {
-            let t = std::fs::read_link(&p)?;
-            let mut r = std::path::PathBuf::new();
-            for c in root.join(".local/bin").join(t).components() {
-                match c {
-                    std::path::Component::ParentDir => drop(r.pop()),
-                    std::path::Component::CurDir => {}
-                    c => r.push(c),
-                }
-            }
-            Ok::<_, std::io::Error>(r)
-        });
-        if let Some(rel) = target
-            .ok()
-            .and_then(|t| t.strip_prefix(&root).ok().map(|r| r.to_path_buf()))
-        {
-            let link = [b".local/bin/", name.as_bytes()].concat();
-            out.push((link, rel.as_os_str().as_bytes().to_vec()));
-        }
-    }
-    out.sort();
-    out
-}
-
-/// The texts of `<repo>/tests/helpers/*.bash`, in name order.
-fn helper_texts(repo: &str) -> Vec<Vec<u8>> {
-    let Ok(dir) = std::fs::read_dir(std::path::Path::new(repo).join("tests/helpers")) else {
-        return vec![];
-    };
-    let mut files: Vec<_> = dir
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.as_os_str().as_bytes().ends_with(b".bash") && p.is_file())
-        .collect();
-    files.sort();
-    files.iter().filter_map(|p| std::fs::read(p).ok()).collect()
-}
-
 /// An ERE the shell keeps, as a predicate over a path.
 fn ere(pat: &str) -> impl Fn(&[u8]) -> bool {
     let re = Ere::new(pat);
@@ -176,37 +124,15 @@ fn ere(pat: &str) -> impl Fn(&[u8]) -> bool {
 fn state_verb(args: &[String]) -> Option<i32> {
     let b = |s: &String| s.as_bytes().to_vec();
     let out = match args {
-        [v, repo] if v == "joined" => with_repo(repo, |r| r.joined()),
         [v, d @ ..] if v == "word-re" && matches!(d, [] | [_]) && d.iter().all(|d| d == ".") => {
             let Some(text) = stdin("word-re") else {
                 return Some(2);
             };
             state::word_re(text.split(|c| *c == b'\n'), !d.is_empty())
         }
-        [v, repo, changed, libs] if v == "names" => with_repo(repo, |r| {
-            state::shell(&state::names(r, &b(changed), &b(libs)))
-        }),
         [v, repo, harness, changed] if v == "helpers" => {
             let h = ere(harness);
             with_repo(repo, |r| state::shell(&state::helpers(r, &b(changed), &h)))
-        }
-        [v, repo] if v == "aliases" => state::shell(&state::aliases(&helper_texts(repo))),
-        [v, repo, base, hot, entry, changed, stubs, callers] if v == "expand" => {
-            let Some(joined) = stdin("expand") else {
-                return Some(2);
-            };
-            let entry = ere(entry);
-            let links = || bin_links(repo);
-            let c = Change {
-                base: base.as_bytes(),
-                hot: hot.trim().parse().ok(),
-                entry: &entry,
-                stubs: stubs.as_bytes(),
-                stub_callers: callers.as_bytes(),
-                joined: &joined,
-                links: &links,
-            };
-            with_repo(repo, |r| state::shell(&state::expand(r, &c, &b(changed))))
         }
         [v, repo, file] if v == "bash-entry" => {
             return Some(i32::from(!with_repo(repo, |r| {
@@ -219,6 +145,53 @@ fn state_verb(args: &[String]) -> Option<i32> {
     Some(0)
 }
 
+/// `files`: the judge built once, then each test read against it.
+fn files(args: &[String]) -> i32 {
+    let [repo, base, hot, hop_max, harness, entry, changed, test @ ..] = args else {
+        return usage(USAGE);
+    };
+    if test.len() > 1 {
+        return usage(USAGE);
+    }
+    let Ok(hop_max) = hop_max.trim().parse() else {
+        eprintln!("agent-core: pick files: hop-max {hop_max:?} is no byte count");
+        return 2;
+    };
+    let cfg = Config {
+        base: base.as_bytes(),
+        hot: hot.trim().parse().ok(),
+        hop_max,
+        harness: harness.as_bytes(),
+        entry: entry.as_bytes(),
+    };
+    let Some(input) = stdin("files") else {
+        return 2;
+    };
+    // No test and no list judges nothing: tests/pick.sh's probe that this build has the verb.
+    if test.is_empty() && input.iter().all(u8::is_ascii_whitespace) {
+        return 0;
+    }
+    let root = Path::new(repo);
+    let judge = with_repo(repo, |r| Judge::new(r, root, &cfg, changed.as_bytes()));
+    match test {
+        [t] => i32::from(!judge.picked(t.as_bytes(), &input)),
+        _ => {
+            let mut out = vec![];
+            for t in input.split(|c| *c == b'\n').filter(|t| !t.is_empty()) {
+                let Ok(text) = std::fs::read(root.join(OsStr::from_bytes(t))) else {
+                    continue;
+                };
+                if judge.picked(t, &text) {
+                    out.extend_from_slice(t);
+                    out.push(b'\n');
+                }
+            }
+            emit(&out);
+            0
+        }
+    }
+}
+
 fn touched(repo: &str, base: &str, file: &str) -> i32 {
     match with_repo(repo, |r| {
         state::touched_in(r, base.as_bytes(), file.as_bytes())
@@ -228,16 +201,6 @@ fn touched(repo: &str, base: &str, file: &str) -> i32 {
             0
         }
         None => 1,
-    }
-}
-
-fn calls(names: &str) -> i32 {
-    let Some(text) = stdin("calls") else { return 2 };
-    let names: Vec<&[u8]> = names.split('\n').map(str::as_bytes).collect();
-    if reads::calls(&text, &names) {
-        0
-    } else {
-        1
     }
 }
 
@@ -268,7 +231,7 @@ fn trace_sums(repo: &str, dir: &str) -> i32 {
     0
 }
 
-const USAGE: &str = "pick: uncomment | touched <repo> <base> <file> | calls <names> | trace-sums <repo> <dir> | trace-read <map> <dir> | joined <repo> | word-re [.] | names <repo> <changed> <libs> | helpers <repo> <harness-ere> <changed> | aliases <repo> | expand <repo> <base> <hot> <entry-ere> <changed> <stubs> <stub-callers> | bash-entry <repo> <file>";
+const USAGE: &str = "pick: uncomment | touched <repo> <base> <file> | trace-sums <repo> <dir> | trace-read <map> <dir> | word-re [.] | helpers <repo> <harness-ere> <changed> | bash-entry <repo> <file> | files <repo> <base> <hot> <hop-max> <harness-ere> <entry-ere> <changed> [<test>]";
 
 pub fn run(args: &[String]) -> i32 {
     match args {
@@ -280,9 +243,9 @@ pub fn run(args: &[String]) -> i32 {
             0
         }
         [v, repo, base, file] if v == "touched" => touched(repo, base, file),
-        [v, names] if v == "calls" => calls(names),
         [v, repo, dir] if v == "trace-sums" => trace_sums(repo, dir),
         [v, map, dir] if v == "trace-read" => trace_read(map, dir),
+        [v, rest @ ..] if v == "files" => files(rest),
         [] => usage("pick: no verb"),
         _ => state_verb(args).unwrap_or_else(|| usage(USAGE)),
     }
@@ -300,16 +263,17 @@ mod tests {
         assert_eq!(code(&["bogus"]), crate::EX_USAGE);
         assert_eq!(code(&["uncomment", "x"]), crate::EX_USAGE);
         assert_eq!(code(&["touched", "r", "b"]), crate::EX_USAGE);
-        assert_eq!(code(&["calls"]), crate::EX_USAGE);
         assert_eq!(code(&["trace-sums", "r"]), crate::EX_USAGE);
-        assert_eq!(code(&["joined"]), crate::EX_USAGE);
         assert_eq!(code(&["word-re", "x"]), crate::EX_USAGE);
-        assert_eq!(code(&["names", "r", "c"]), crate::EX_USAGE);
+        assert_eq!(code(&["bash-entry", "r"]), crate::EX_USAGE);
         assert_eq!(
-            code(&["expand", "r", "b", "40", "e", "c", "s"]),
+            code(&["files", "r", "b", "40", "1", "h", "e"]),
             crate::EX_USAGE
         );
-        assert_eq!(code(&["bash-entry", "r"]), crate::EX_USAGE);
+        assert_eq!(
+            code(&["files", "r", "b", "40", "1", "h", "e", "c", "t", "x"]),
+            crate::EX_USAGE
+        );
     }
 
     #[test]
@@ -317,28 +281,5 @@ mod tests {
         assert_eq!(code(&["touched", ".", "", "x.sh"]), 1);
         assert_eq!(code(&["trace-read", "/nonexistent/map", "/nonexistent"]), 2);
         assert_eq!(code(&["bash-entry", "/nonexistent", "x"]), 1);
-    }
-
-    /// A link resolves through the file system, a dangling one by its text; a file is no link.
-    #[test]
-    fn bin_links_resolve_each_link_to_its_repo_path() {
-        let d = std::env::temp_dir().join(format!("pick-bin-links-{}", std::process::id()));
-        let bin = d.join(".local/bin");
-        std::fs::create_dir_all(&bin).unwrap();
-        std::fs::create_dir_all(d.join(".local/src/x")).unwrap();
-        std::fs::write(d.join(".local/src/x/x"), "").unwrap();
-        std::os::unix::fs::symlink("../src/x/x", bin.join("x")).unwrap();
-        std::os::unix::fs::symlink("../src/gone/gone", bin.join("gone")).unwrap();
-        std::fs::write(bin.join("plain"), "").unwrap();
-        let got = super::bin_links(d.to_str().unwrap());
-        std::fs::remove_dir_all(&d).unwrap();
-        let want: Vec<(Vec<u8>, Vec<u8>)> = vec![
-            (
-                b".local/bin/gone".to_vec(),
-                b".local/src/gone/gone".to_vec(),
-            ),
-            (b".local/bin/x".to_vec(), b".local/src/x/x".to_vec()),
-        ];
-        assert_eq!(got, want);
     }
 }

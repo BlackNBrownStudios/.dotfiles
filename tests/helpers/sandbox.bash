@@ -212,7 +212,9 @@ sandbox_split_tool() {
   rm -rf "${SANDBOX:?}/src/$1"
   # A tool that is Rust whole (agent-ask, ar-10168) has no folder: only its front is laid out.
   if [ -d "$REPO_ROOT/.local/src/$1" ]; then
-    cp -r "$REPO_ROOT/.local/src/$1" "$SANDBOX/src/$1"
+    # Without the crate's cargo build dir: agent-core's target/ (about 240 MB) went into every test's sandbox and
+    # filled the 8 GB /tmp tmpfs in one bats run (2026-12-20, ar-10898). The front is laid out from fleet's own target below.
+    tar -C "$REPO_ROOT/.local/src" --exclude="$1/target" -cf - "$1" | tar -C "$SANDBOX/src" -xf -
     # A traced run (tests/run-bats.sh FN_TRACE) records a frame of the copy as the repo file it copies
     # (PICK_TRACE_COPIES, tests/helpers/fn-trace/hook.bash): without it a test that runs the copy reached no function in the map.
     if [ -n "${PICK_TRACE_DIR-}" ]; then
@@ -232,8 +234,9 @@ sandbox_split_tool() {
       rm -f "$SANDBOX/bin/$1"
       printf '#!/bin/sh\necho "%s: the Rust front is not built (cargo build --release -p fleet, in .local/src/fleet)" >&2\nexit 127\n' "$1" > "$SANDBOX/bin/$1"
       chmod +x "$SANDBOX/bin/$1"
-    elif [ "${2:-}" = shared ] || [ ! -d "$REPO_ROOT/.local/src/$1" ]; then
-      # A tool that is Rust whole (agent-queue, P94) has no copied entry for its front to find, so it takes this path too.
+    elif [ "${2:-}" = shared ] || [ ! -f "$REPO_ROOT/.local/src/$1/$1" ]; then
+      # A tool that is Rust whole (agent-queue, P94) has no copied entry for its front to find, so it takes this path too,
+      # even with a folder of docs: a per-test copy of its 6 MB front filled a 163-test shard's 1 GB /tmp (#6631).
       # Every sandboxed test runs this (sandbox_stubs) and a binary is about 1 MB, in a /tmp that is memory and
       # keeps each test's directory until the run ends (integ 3/6 ran it out at test 542): one copy a run, hard
       # linked into each sandbox. A hard link shares its inode, so $SANDBOX/bin/<tool> is a launcher of it, not a

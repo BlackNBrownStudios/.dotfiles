@@ -56,7 +56,7 @@ load 'main'
   assert_equal "$(jq -r 'select(.state == "ready" and .worker == "tier3") | .key' <<<"$output" | paste -sd,)" 'route the reds,retire the hook'
 }
 
-@test "tier3 gate: one row an area, as a day row (two share timers, the second waits), up to the pass limit: observer rows first, then #high, newest first" {
+@test "tier3 gate: one row an area, as a day row (two share timers, the second waits): observer rows first, then #high, newest first" {
   pr_lane_ready
   row agent-runtime agent 'add a panel' '- [ ] add a panel for y #high'
   row agent-runtime agent 'shorter briefs' '- [ ] shorter briefs for tier3 items #kpi/board_open #high'
@@ -73,8 +73,9 @@ load 'main'
   [ "$(state_of 'shorter briefs')" = '- [ ]' ] || fail "fill --dry-run started a row"
   fill
   assert_success
-  assert_equal "$(pr_lane_keys)" 'add a column,add a panel,shorter briefs'
-  [ "$(state_of 'retire the hook')" = '- [ ]' ] || fail "a fourth row was started"
+  # A real fill queues every pick the dry run named; the second timers row still waits.
+  assert_equal "$(pr_lane_keys)" 'add a column,add a panel,add w,retire the hook,shorter briefs'
+  [ "$(state_of 'retire the timer')" = '- [ ]' ] || fail "the second row of one area was started"
 }
 
 @test "tier3 gate: a typed finding and a #kpi/ row rank as observer rows, the word kpi in a body does not" {
@@ -520,13 +521,14 @@ J
   verdict app human ap-1 dispatch S 1 menu
   verdict game human gm-9 dispatch S 1 crash
   # Negative control: with no sprint in the feed the other project's row is next.
-  [[ "$(DRY=1 JUDGE_RC='' fill_day 1)" == *ap-1* ]] || fail "no sprint: ap-1 should be next: $(DRY=1 JUDGE_RC='' fill_day 1)"
+  assert_equal "$(picks_order)" 'ap-1 gm-9'
   # A sprint of game with the row open and one done, and a queued sprint of app that has not started.
   jq -nc '[{project: "game", queued: false, tasks: [{id: "gm-9", state: "open"}, {id: "gm-8", state: "done"}]},
            {project: "app", queued: true, tasks: [{id: "ap-1", state: "open"}]}]' > "$NOTES_FIXTURE/board.sprints"
-  DRY=0 JUDGE_RC='' fill_day 1
-  [ -n "$(qitem queued gm-9)" ] || fail "the sprint row was not queued first: $(ls "$AGENT_QUEUE_DIR/queued")"
-  [ -z "$(qitem queued ap-1)" ] || fail "a queued sprint's row ranked as the open sprint's"
+  assert_equal "$(picks_order)" 'gm-9 ap-1'
+  DRY=0 JUDGE_RC='' fill_day
+  [ -n "$(qitem queued gm-9)" ] || fail "the sprint row was not queued: $(ls "$AGENT_QUEUE_DIR/queued")"
+  ! grep -q '^tags:.*sprint' "$(qitem queued ap-1)" || fail "a queued sprint's row ranked as the open sprint's: $(cat "$(qitem queued ap-1)")"
   grep -q '^tags:.*sprint' "$(qitem queued gm-9)" || fail "the item has no sprint tag: $(cat "$(qitem queued gm-9)")"
 }
 
@@ -549,8 +551,8 @@ J
   jq -nc '[{project: "game", queued: false, tasks: [{id: "gm-9", state: "open"}], uncommitted: ["gm-7", "gm-9"]},
            {project: "app", queued: true, tasks: [], uncommitted: ["ap-1"]}]' > "$NOTES_FIXTURE/board.sprints"
   assert_equal "$(picks_order)" 'gm-9 gm-7 ap-1'
-  [[ "$(DRY=1 JUDGE_RC='' fill_day 4)" == *'open sprint, uncommitted'* ]] || fail "the why does not name it: $(DRY=1 JUDGE_RC='' fill_day 4)"
-  DRY=0 JUDGE_RC='' fill_day 2
+  [[ "$(DRY=1 JUDGE_RC='' fill_day)" == *'open sprint, uncommitted'* ]] || fail "the why does not name it: $(DRY=1 JUDGE_RC='' fill_day)"
+  DRY=0 JUDGE_RC='' fill_day
   grep -q '^tags:.*sprint' "$(qitem queued gm-7)" || fail "the uncommitted row's item has no sprint tag: $(cat "$(qitem queued gm-7)")"
 }
 
@@ -761,9 +763,9 @@ J
   echo 3 > "$NOTES_FIXTURE/busy"
   [ "$(DISPATCH_CLASSES=/dev/null picks_order)" = "ap-1 gm-9" ] || fail "no knob: $(DISPATCH_CLASSES=/dev/null picks_order)"
   [ "$(picks_order)" = "gm-9 ap-1" ] || fail "idle pool: $(picks_order)"
-  [[ "$(DRY=1 JUDGE_RC='' fill_day 1)" == *"gm-9 [idle pool unity,"* ]] || fail "why: $(DRY=1 JUDGE_RC='' fill_day 1)"
+  [[ "$(DRY=1 JUDGE_RC='' fill_day)" == *"gm-9 [idle pool unity,"* ]] || fail "why: $(DRY=1 JUDGE_RC='' fill_day)"
   # A real pick logs the term.
-  DRY=0 JUDGE_RC='' fill_day 1
+  DRY=0 JUDGE_RC='' fill_day
   [ -n "$(qitem queued gm-9)" ] || fail "gm-9 was not queued: $(ls "$AGENT_QUEUE_DIR/queued")"
   grep -q 'rank term idle pool unity: game human row gm-9' "$FLEET_DISPATCH_JOURNAL" || fail "no rank-term log line: $(cat "$FLEET_DISPATCH_JOURNAL")"
 }

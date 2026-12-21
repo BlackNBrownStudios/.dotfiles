@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """queue-baseline - the numbers the agent-queue Rust port is measured against.
 
-  queue-baseline cpu [--hours N] [--json]      CPU seconds per user service, from the journal's
+  queue-baseline cpu [--hours N] [--json] [--record LABEL [--from-json FILE]]
+                                               CPU seconds per user service, from the journal's
                                                "Consumed ... CPU time" lines (one per stop), plus
-                                               the running services' cumulative CPU since start
+                                               the running services' cumulative CPU since start;
+                                               --record appends the run to the perf store's cpu.jsonl
+                                               (the hub Costs tab's CPU block), --from-json records a
+                                               saved `cpu --json` instead of reading the journal
   queue-baseline calls [--hours N] [--json]    agent-queue calls per verb that Claude sessions made,
                                                from the Bash tool calls in the transcripts
   queue-baseline latency [--runs N] [--json]   wall time of the hot read verbs, p50/p95/max, run live
@@ -27,6 +31,7 @@ admission and flow tables. Env: QB_AQ is the agent-queue binary (default
 `agent-queue`), QB_HUB, QB_DISPATCH and QB_NOTES the hub, fleet-dispatch and notes binaries,
 QB_LIVE_HOME the home the copies come from (default HOME), QB_JOURNAL a file of journal lines read
 instead of journalctl, QB_PROJECTS the transcript roots (colon-separated, default ~/.claude/projects),
+QB_RUNNING a JSON file of running services read instead of systemctl (`running` of `cpu --json`),
 QB_NOW an ISO time standing in for now. Script and daemon callers of agent-queue are not counted: no
 call log exists for them.
 """
@@ -48,7 +53,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
-from agent_store import store_under  # noqa: E402
+from agent_store import store_dir, store_under  # noqa: E402
 
 CONSUMED = re.compile(
     r"(?P<unit>\S+): Consumed (?P<cpu>.+?) CPU time"
@@ -99,6 +104,15 @@ def journal_lines(hours):
 
 
 def cmd_cpu(args):
+    if args.from_json:
+        if not args.record:
+            sys.exit("queue-baseline: --from-json records a saved run, so it needs --record LABEL")
+        try:
+            saved = json.loads(Path(args.from_json).read_text())
+        except (OSError, ValueError) as e:
+            sys.exit(f"queue-baseline: cannot read {args.from_json}: {e}")
+        record_cpu(args.record, saved)
+        return
     rows = defaultdict(lambda: {"runs": 0, "cpu_s": 0.0, "wall_s": 0.0, "mem_peak_b": 0.0})
     for line in journal_lines(args.hours):
         m = CONSUMED.search(line)
@@ -113,13 +127,17 @@ def cmd_cpu(args):
     if not rows:
         sys.exit("queue-baseline: no Consumed lines in the window; a baseline of 0 would be a lie")
     running = {}
-    if not os.environ.get("QB_JOURNAL"):
+    if os.environ.get("QB_RUNNING"):
+        running = json.loads(Path(os.environ["QB_RUNNING"]).read_text())
+    elif not os.environ.get("QB_JOURNAL"):
         running = running_services()
     ranked = sorted(rows.items(), key=lambda kv: -kv[1]["cpu_s"])
     total = sum(r["cpu_s"] for _, r in ranked)
+    run = {"hours": args.hours, "total_cpu_s": round(total, 1), "stopped": dict(ranked), "running": running}
+    if args.record:
+        record_cpu(args.record, run)
     if args.json:
-        print(json.dumps({"hours": args.hours, "total_cpu_s": round(total, 1),
-                          "stopped": dict(ranked), "running": running}, indent=1))
+        print(json.dumps(run, indent=1))
         return
     print(f"CPU per user service over {args.hours}h, from journal Consumed lines (one per stop)")
     print(f"{'unit':52} {'runs':>6} {'cpu_s':>10} {'share':>6} {'mem_peak':>9}")
@@ -132,6 +150,33 @@ def cmd_cpu(args):
         print(f"{'unit':52} {'uptime_h':>9} {'cpu_s':>10} {'cpu%':>6}")
         for unit, r in sorted(running.items(), key=lambda kv: -kv[1]["cpu_s"])[: args.top]:
             print(f"{unit:52} {r['uptime_s'] / 3600:>9.1f} {r['cpu_s']:>10.1f} {r['cpu_pct']:>5.1f}%")
+
+
+def record_cpu(label, run):
+    """Append one run to the perf store's cpu.jsonl, the hub Costs tab's CPU block. Each unit is
+    its stopped runs in the window plus the running instance (CPU and uptime since it started,
+    which may be before the window), so a service that never stops is not a 0. The block divides
+    every run's CPU by its window, never by wall_s: a service that runs briefly and often has far
+    less wall time than window, and a saved run keeps no wall clock (wall_s 0)."""
+    units = {}
+    for unit, r in (run.get("stopped") or {}).items():
+        units[unit] = {"runs": r.get("runs", 0), "cpu_s": round(r.get("cpu_s", 0.0), 1),
+                       "wall_s": round(r.get("wall_s", 0.0), 1), "running": False}
+    for unit, r in (run.get("running") or {}).items():
+        u = units.setdefault(unit, {"runs": 0, "cpu_s": 0.0, "wall_s": 0.0, "running": False})
+        u["runs"] += 1
+        u["cpu_s"] = round(u["cpu_s"] + r.get("cpu_s", 0.0), 1)
+        u["wall_s"] = round(u["wall_s"] + r.get("uptime_s", 0.0), 1)
+        u["running"] = True
+    line = {"label": label, "at": clock().isoformat(timespec="seconds"), "host": socket.gethostname(),
+            "hours": run.get("hours"), "total_cpu_s": run.get("total_cpu_s"), "units": units}
+    if run.get("note"):
+        line["note"] = run["note"]
+    path = Path(store_dir("perf", write=True)) / "cpu.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as f:
+        f.write(json.dumps(line, sort_keys=True) + "\n")
+    print(f"recorded {label}: {len(units)} units -> {path}", file=sys.stderr)
 
 
 def running_services():
@@ -482,6 +527,8 @@ def main():
             p.add_argument("--hours", type=float, default=24)
         if name == "cpu":
             p.add_argument("--top", type=int, default=25)
+            p.add_argument("--record", metavar="LABEL", help="append the run to the perf store (the hub Costs tab's CPU block)")
+            p.add_argument("--from-json", metavar="FILE", help="record a saved `cpu --json` instead of reading the journal")
         if name == "runtime":
             p.add_argument("--project", default="agent-runtime")
         if name == "load":

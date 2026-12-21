@@ -907,6 +907,16 @@ workflow_code() {
   if code="$(uncomment <<<"$raw")"; then printf '%s\n' "$code"; else printf '%s\n' "$raw"; fi
 }
 
+# note_stamps <versions/vX.md> -> `{key: version, value: {rolled, uncut}}`: the epoch of the note's
+# `<!-- rolled: N -->` stamp (null with none) and the version of its whole-line `<!-- uncut: vX -->`
+# stamp, the roll's record that it closed the version with no cut and moved its rows there.
+note_stamps() {
+  jq -nc --arg v "$(basename "$1" .md)" \
+    --arg r "$(sed -n 's/.*<!-- rolled: \([0-9][0-9]*\) -->.*/\1/p' "$1" | tail -1)" \
+    --arg u "$(sed -n 's/^<!-- uncut: \(v[0-9][0-9]*\(\.[0-9][0-9]*\)*\) -->[[:space:]]*$/\1/p' "$1" | tail -1)" \
+    '{key: $v, value: {rolled: ($r | tonumber? // null), uncut: (if $u == "" then null else $u end)}}'
+}
+
 # link_facts <labs-file> -> {links: {...}}: the raw facts `hub releases check` holds the registry to, each
 # with the error that stopped its read. Per app repo (a repo an app or game ships from): the
 # GitHub environments that hold a recorded Deployment (record-deployment writes the version as
@@ -916,7 +926,7 @@ workflow_code() {
 # has no roll (agentctl-wave-roll skips it), so it carries none and no version check runs on it.
 # `since` is RELEASE_NOTES_SINCE, the day the links are enforced from.
 link_facts() {
-  local labs="$1" repos key slug dir branch ref f deploy envs out tmp proj lab root roadmap rolled manual
+  local labs="$1" repos key slug dir branch ref f deploy envs out tmp proj lab root roadmap manual
   local -A labroot=()
   project_machine_profile >/dev/null
   repos="$(jq -r --arg m "$PROJECT_MACHINE_PROFILE" --slurpfile reg "$MAP" "$PROJECT_VISIBLE_JQ"'
@@ -977,8 +987,7 @@ link_facts() {
     : >"$tmp/rolled"
     for f in "$root/$proj"/versions/*.md; do
       [ -f "$f" ] || continue
-      rolled="$(sed -n 's/.*<!-- rolled: \([0-9][0-9]*\) -->.*/\1/p' "$f" | tail -1)"
-      jq -nc --arg v "$(basename "$f" .md)" --arg r "$rolled" '{key: $v, value: ($r | tonumber? // null)}' >>"$tmp/rolled"
+      note_stamps "$f" >>"$tmp/rolled"
     done
     # Each version's place on the line (Provenance): the link checks skip a legacy one.
     prov_load "$proj"
@@ -987,7 +996,7 @@ link_facts() {
     jq -c --arg p "$proj" --slurpfile r "$tmp/rolled" --rawfile pv "$tmp/prov" '($r | from_entries) as $at
       | ($pv | split("\n") | map(select(. != "") | split("\t") | {(.[0]): .[1]}) | add // {}) as $pm
       | {key: $p, value: {list: [.[] | select(.state != "current")
-          | {version, state, rolled: $at[.version], provenance: ($pm[.version] // "legacy"),
+          | {version, state, rolled: $at[.version].rolled, uncut: $at[.version].uncut, provenance: ($pm[.version] // "legacy"),
              prs: ([.rows[]?.prs[]?] | map(tonumber? // empty) | unique)}]}}' \
       <<<"$roadmap" >>"$tmp/ver"
   done < <(jq -r --arg m "$PROJECT_MACHINE_PROFILE" --slurpfile reg "$MAP" "$PROJECT_VISIBLE_JQ"'

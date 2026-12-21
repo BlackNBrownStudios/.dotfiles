@@ -156,7 +156,7 @@ fn run_week(s: &str) -> Option<&str> {
 
 /// The entry's `canary_batch`: the ISO week a score ran in, as its run slug names it, else as its
 /// epoch falls.
-fn canary_batch(r: &Value) -> String {
+pub(super) fn canary_batch(r: &Value) -> String {
     match r.at("run").as_str().and_then(run_week) {
         Some(w) => w.to_string(),
         None => clock::local_iso_week(r.at("epoch").as_f64().unwrap_or(0.0) as i64),
@@ -226,16 +226,16 @@ pub(super) fn graded(k: Vec<Value>) -> Vec<Canary> {
         .collect()
 }
 
-/// canary verdict's word for `run` (canary.sh's canary_verdict): its newest graded score as
-/// instrument, not-run, pass or fail; none when it has no score.
-pub fn canary_verdict(k: Vec<Value>, run: &str) -> Option<&'static str> {
+/// canary verdict's word for `run` (canary_cmd's verdict): its newest graded score as
+/// instrument, not-run, pass or fail, with that score; none when it has no score.
+pub(super) fn canary_verdict(k: Vec<Value>, run: &str) -> Option<(&'static str, Canary)> {
     let run = Value::Str(run.into());
     // max_by keeps the last of the newest, as jq's does
     let newest = graded(k)
         .into_iter()
         .filter(|g| g.row.at("run") == &run)
         .max_by(|a, b| json::cmp(a.row.at("epoch"), b.row.at("epoch")))?;
-    Some(if newest.fault || newest.row.at("instrument").truthy() {
+    let word = if newest.fault || newest.row.at("instrument").truthy() {
         "instrument"
     } else if newest.pass == Value::Null {
         "not-run"
@@ -243,7 +243,8 @@ pub fn canary_verdict(k: Vec<Value>, run: &str) -> Option<&'static str> {
         "pass"
     } else {
         "fail"
-    })
+    };
+    Some((word, newest))
 }
 
 /// The rows a window reads, each as jq's `--slurpfile` read its file: `$o` the newest outcome row
@@ -903,7 +904,7 @@ fn mark(c: &Value) -> String {
     }
 }
 
-/// canary.sh's canary_matrix_text: the matrix as a grid (P proven, F failing, X excluded, - no work, . empty)
+/// canary matrix's text: the matrix as a grid (P proven, F failing, X excluded, - no work, . empty)
 /// with the modes and the exclusions beneath.
 pub fn matrix_text(m: &Value) -> String {
     let mut out = vec![format!(
@@ -964,7 +965,7 @@ fn empties(m: &Value) -> usize {
         .count()
 }
 
-/// canary.sh's canary_matrix_section table: the matrix as the scorecard's markdown, kinds by
+/// The scorecard's canary matrix section table: the matrix as the scorecard's markdown, kinds by
 /// stack, then the modes, the exclusions and the empty count.
 pub fn matrix_md(m: &Value) -> String {
     let row = |cols: Vec<String>| format!("| {} |", cols.join(" | "));

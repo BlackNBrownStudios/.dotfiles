@@ -1,26 +1,13 @@
 # shellcheck shell=bash
 # pr-slug.sh: the agent-queue slugs built from a longer name, each kept inside slugify's 40-character cut so
-# the name a filer records is the item agent-queue files.
-# pr_item_slug <owner/repo> <N> prints the slug of a PR's owner item, the one
-# fleet-dispatch adopt-prs files a stranded PR under and finds it by on the next probe.
-# Owner and repo are in the slug, so two repos' PR #N never share one. agent-queue cuts a slug at 40
-# (slugify), which gave every PR of a long repo the same slug (ar-6756): past 40, the repo part is cut
-# and a hash of the whole repo name keeps the repos apart, and the PR number stays whole at the end.
-pr_item_slug() {
-  local slug
-  slug=$(tr 'A-Z' 'a-z' <<<"pr-${1%%/*}-${1#*/}-$2" | sed -E 's/[^a-z0-9-]+/-/g; s/-+/-/g')
-  if [ ${#slug} -gt 40 ]; then
-    slug=${slug:0:$((40 - ${#2} - 8))}
-    slug="${slug%-}-$(sha1sum <<<"$1" | cut -c1-6)-$2"
-  fi
-  printf '%s\n' "$slug"
-}
-
+# the name a filer records is the item agent-queue files. A PR's owner item (pr_item_slug) is fleet src/dispatch/adopt.rs's.
 # validate_item_slug <item> [<head>] prints validate-<item>-<head:0:8>, the second agent's review of <item>'s PR at
 # <head>: fleet-dispatch validate files it, agent-land records it as the item's validate: and tells its session by
 # it. Given no head, it prints the prefix every head's name shares, ending in "-". Past 40, the item part is cut and
 # a hash of the whole item keeps two items apart; the head stays whole at the end, where agent-land reads it back
 # (vslug##*-). Why: an uncapped name pointed validate: at no item, so a long item's verdict could not post (ar-6952).
+# The native verb names it by fleet src/dispatch/validate.rs validate_slug, a port kept until agent-land's gates are
+# native: tests/unit/pr_slug.bats and that file's tests pin the same names.
 validate_item_slug() {
   local pre="validate-$1" head=${2:-}
   [ $((${#pre} + 9)) -le 40 ] || { pre=${pre:0:24}; pre="${pre%-}-$(sha1sum <<<"$1" | cut -c1-6)"; }

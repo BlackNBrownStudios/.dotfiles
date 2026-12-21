@@ -288,3 +288,22 @@ EOF
   run pr_line "$it"
   assert_output --partial 'check out its head branch (gh pr checkout 12 -R o/game)'
 }
+
+# ar-10646: ar-10626 landed BlackNBrownStudios/.dotfiles#6428 --partial, and its requeued run's brief said Forgejo
+# .dotfiles-private#583 "merged as a partial landing" while it was open: pr_line named the first pr: ref.
+@test "a partial's brief names the PR it merged and the open Forgejo PR still to land, through Forgejo, never gh" {
+  fj_item open success
+  AQ_PR_PROVEN=1 agent-queue set fix-crash partial=yes 'pr=o/game#12 o/core#5' landed_by=s1=o/core#5 >/dev/null
+  run pr_line "$(agent-queue show fix-crash --json)"
+  assert_success
+  # NEGATIVE CONTROL: before partial_landed this read "merged o/game#12 as a partial landing".
+  assert_output --partial 'merged o/core#5 as a partial landing (agent-land --partial), and o/game#12 has no landing recorded yet'
+  assert_output --partial "check out o/game#12's head branch (it is on Forgejo (git.example.test/o/game), so use no gh for it"
+  refute_output --partial 'merged o/game#12'
+  refute_output --partial 'gh pr '
+  # With nothing left to land, it names the merged PR to close on.
+  AQ_PR_PROVEN=1 agent-queue set fix-crash 'landed_by=s1=o/core#5 s2=o/game#12' >/dev/null
+  run pr_line "$(agent-queue show fix-crash --json)"
+  assert_output --partial 'merged o/core#5 o/game#12 as a partial landing'
+  assert_output --partial 'close it that way on o/game#12.'
+}
