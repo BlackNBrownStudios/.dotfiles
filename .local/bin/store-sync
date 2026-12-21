@@ -1177,9 +1177,9 @@ rollback_head() {
 # This machine's own state in the store's tree: written here, read here, never shared. A shared copy
 # is rewritten by every wake, so two peers' commits of it conflict and stop the sync (the panes file,
 # ar-3327). They go in this clone's info/exclude, as the merge attributes go in info/attributes.
-# settings/overrides.*, bench/chain.*.lock and .tmp, holds/.*.?????? and unit-exits/.*.?????? are a writer's lock or the temp file it renames (bin/settings, fleet bench/orphans.rs, agent-hold, fm_set and agent-web-exit).
+# settings/overrides.*, bench/chain.*.lock and .tmp, holds/.*.??????, unit-exits/.*.?????? and queue/events/.* are a writer's lock or the temp file it renames (bin/settings, fleet bench/orphans.rs, agent-hold, fm_set, agent-web-exit and fleet queue/events.rs).
 LOCAL_ONLY=(dispatch/.wake dispatch/.wake-read dispatch/.kick dispatch/.beside-open dispatch/.pass-wait dispatch/.beside dispatch/.reap dispatch/after-pending
-  'settings/overrides.*' 'bench/chain.*.lock' 'bench/chain.*.tmp' 'holds/.*.??????' 'unit-exits/.*.??????')
+  'settings/overrides.*' 'bench/chain.*.lock' 'bench/chain.*.tmp' 'holds/.*.??????' 'unit-exits/.*.??????' 'queue/events/.*')
 apply_local_excludes() {
   local ex a
   [ "$STORE_NAME" = agent ] || return 0
@@ -1189,7 +1189,7 @@ apply_local_excludes() {
   done
 }
 
-# wake_on_pull -- a sync that pulled an item queued or closed wakes a fleet-dispatch kick (dispatch_wake) on
+# wake_on_pull -- a sync that pulled an item queued or closed, or a start or pull asked (queue/events), wakes a fleet-dispatch kick (dispatch_wake) on
 # the lease holder, which is where a kick runs: an add or close made in a worker's store clone reaches the
 # holder only through this pull, and the holder's own writers touch .wake themselves (plan
 # dispatch-event-wake, step 5). SYNC_BASE is HEAD with this machine's own writes committed, so only
@@ -1198,7 +1198,7 @@ apply_local_excludes() {
 # early exit would SIGPIPE a long diff, and pipefail would read the match as none.
 wake_on_pull() {
   [ "$STORE_NAME" = agent ] && [ -n "${SYNC_BASE:-}" ] || return 0
-  [ -n "$(g diff --no-renames --diff-filter=AM --name-only "$SYNC_BASE" HEAD -- queue/queued queue/done 2>/dev/null)" ] || return 0
+  [ -n "$(g diff --no-renames --diff-filter=AM --name-only "$SYNC_BASE" HEAD -- queue/queued queue/done queue/events 2>/dev/null)" ] || return 0
   fleet-lease held >/dev/null 2>&1 || return 0
   dispatch_wake "store-sync pulled a change in queue/"
 }

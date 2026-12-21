@@ -4,7 +4,9 @@
 //! rows a gate is written to (gate_row) and re-pointed at once triage filed their prerequisite
 //! (outbox_filed). Each is a function of the queue and the board; the verbs that call them are bash.
 
+use super::add::Setting;
 use super::board::{self, Row, NOTES};
+use super::events::{self, Ask};
 use super::gate::{find_item, own_prs, Engine, State};
 use super::hold::{self, has_word, Eval, World};
 use super::{store, tags};
@@ -412,14 +414,12 @@ pub fn dispatch_held(w: &World, slugs: &str) -> Option<String> {
         .then(|| format!("agent-queue: dispatch is held ({why}), so {slugs} stays queued for the next dispatch pass"))
 }
 
-/// Start a just-queued item now (`fleet-dispatch start --item`): a plan session, the human's urgent
-/// ask (it waited up to a dispatch pass, ar-2944), what the human adds from their own interactive
-/// session or with --want, and each queued phase of the human's urgent or high --plan. Not a normal
-/// or low one (waits_turn), not one a hold keeps (hold_reason: a free desk resource goes to its
-/// best-ranked waiter first), not under the dispatch hold. Every outcome but a start is said here;
-/// fleet-dispatch start records the start itself. The caller holds no queue lock: the starter writes
-/// the item back through agent-queue.
-pub fn start_at_add(w: &World, file: &str, slug: &str, priority: &str) {
+/// Ask dispatch to start a just-queued item now (an event it takes on its next kick, events.rs): a plan
+/// session, the human's urgent ask (it waited up to a dispatch pass, ar-2944), what the human adds from
+/// their own interactive session or with --want, and each queued phase of the human's urgent or high
+/// --plan. Not a normal or low one (waits_turn), not one a hold keeps (hold_reason: a free desk resource
+/// goes to its best-ranked waiter first), not under the dispatch hold. The caller holds no queue lock.
+pub(super) fn start_at_add(s: &Setting, w: &World, file: &str, slug: &str, priority: &str) {
     if let Some(m) = waits_turn(slug, priority) {
         println!("{m}");
         return;
@@ -433,10 +433,9 @@ pub fn start_at_add(w: &World, file: &str, slug: &str, priority: &str) {
         eprintln!("{m}");
         return;
     }
-    let started = crate::status(Command::new("fleet-dispatch").args(["start", "--item", slug]))
-        .is_ok_and(|s| s.success());
-    if !started {
-        eprintln!("agent-queue: {slug} could not start now, so it stays queued for the next dispatch pass");
+    match events::ask(s, &Ask::Start(slug)) {
+        Ok(()) => println!("agent-queue: {slug} is asked to start now; if it cannot, it stays queued for the next dispatch pass"),
+        Err(_) => eprintln!("agent-queue: {slug} could not be asked to start now, so it stays queued for the next dispatch pass"),
     }
 }
 
@@ -580,7 +579,6 @@ pub(crate) mod fixture {
         World {
             dir: d.join("q"),
             asks: d.join("asks"),
-            ask_bin: "false".into(),
             hold_bin: script(&d.join("bin/agent-hold"), "case $1 in check) exit 0;; esac"),
             presence: script(&d.join("bin/presence"), "echo here"),
             schedules: script(&d.join("bin/schedules"), "exit 0"),

@@ -1,5 +1,5 @@
-//! The dispatch tuning a native verb reads, as the bash entry's `dispatch_conf_load` sets it: a
-//! `DISPATCH_*` value from the environment, else its live `dispatch.*` setting, else the first bare
+//! The dispatch tuning a native verb reads (fleet-dispatch's, and agent-queue's row-tries), as the bash
+//! entry's `dispatch_conf_load` sets it: a `DISPATCH_*` value from the environment, else its live `dispatch.*` setting, else the first bare
 //! `KEY=value` line of fleet-dispatch.conf (.local/lib/dispatch-conf.sh holds the bash side). A key
 //! the code needs and none of them sets is a refusal that names the conf, exit 78, never a default:
 //! the conf is the one home of the tuning.
@@ -42,7 +42,6 @@ pub fn conf_lines(text: &str) -> Vec<(String, String)> {
 impl Conf {
     /// The conf of this checkout: `$DISPATCH_CONF`, else `~/.config/agentctl/agents/fleet-dispatch.conf`,
     /// under the live `dispatch.*` overrides; Err names a malformed override or an unreadable setting layer.
-    #[cfg(feature = "front")]
     pub fn load() -> Result<Conf, String> {
         let settings = crate::front::settings()?;
         let live = settings
@@ -70,11 +69,11 @@ impl Conf {
         }
     }
 
-    /// The key's value: the environment's when it is set (even empty), else the first pair.
     pub fn file(&self) -> &Path {
         &self.file
     }
 
+    /// The key's value: the environment's when it is set (even empty), else the first pair.
     pub fn get(&self, key: &str) -> Option<String> {
         std::env::var(key).ok().or_else(|| {
             self.pairs

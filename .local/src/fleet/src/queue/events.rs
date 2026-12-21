@@ -1,0 +1,182 @@
+//! What the queue asks dispatch to do now, as a file in <queue dir>/events: `<slug>.start`, start this
+//! queued item (writers::start_at_add), and `<row id>.pull`, an item of this row closed ok, so pull the
+//! rows gated `#after/` it (moveverbs.rs). The queue writes one and wakes dispatch, and never runs it:
+//! dispatch takes them with `agent-queue events --take` on a kick and on each timed pass (serve_events,
+//! fleet-dispatch lib/pass.sh), on the lease holder, which gets another machine's through the store sync.
+//!
+//! An event is served once at most. One that is lost, or whose start fails, leaves its item in queued/ and
+//! its rows on the board, where a pass finds them, so nothing here is retried.
+
+use super::add::Setting;
+use super::addops::die;
+use super::reads::setting;
+use super::setverbs::exclusive;
+use super::{gate, itemevent, store};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+const USAGE: &str = "usage: agent-queue events --take";
+
+/// One thing asked of dispatch.
+pub enum Ask<'a> {
+    /// Start this queued item.
+    Start(&'a str),
+    /// Pull the rows gated after this row id; `queue_only` queues them and starts none.
+    Pull { id: &'a str, queue_only: bool },
+}
+
+impl Ask<'_> {
+    /// The event's file name, and its text: the line `events --take` prints for it.
+    fn parts(&self) -> (String, String) {
+        match self {
+            Ask::Start(slug) => (format!("{slug}.start"), format!("start\t{slug}\n")),
+            Ask::Pull { id, queue_only } => {
+                let only = if *queue_only { "\tqueue-only" } else { "" };
+                (format!("{id}.pull"), format!("pull\t{id}{only}\n"))
+            }
+        }
+    }
+}
+
+/// One plain file name that is no dotfile: a row key of another shape is a hand-written row's text, which
+/// no `#after/` tag can name.
+fn plain(name: &str) -> bool {
+    !name.starts_with('.')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+}
+
+/// The event written whole, in place of an older one of the same name.
+fn write(dir: &Path, ask: &Ask) -> Result<(), String> {
+    let (name, text) = ask.parts();
+    if !plain(&name) {
+        return Err(format!("{name} names no slug or row id"));
+    }
+    let d = dir.join("events");
+    std::fs::create_dir_all(&d).map_err(|e| format!("{}: {e}", d.display()))?;
+    let file = d.join(&name);
+    agent_core::files::replace_private(&d.join(format!(".{name}")), &file, text.as_bytes())
+        .map_err(|e| format!("{}: {e}", file.display()))
+}
+
+/// The event written under the queue lock, then the wake that has dispatch read it. The caller holds no
+/// lock. Err when it could not be written, its why already said.
+pub(super) fn ask(s: &Setting, ask: &Ask) -> Result<(), i32> {
+    {
+        let _lock = exclusive(s)?;
+        write(&s.dir, ask).map_err(die)?;
+    }
+    let (_, text) = ask.parts();
+    let why = format!("asked: {}", text.trim_end().replace('\t', " "));
+    itemevent::wake(&s.wake_lib(), "wake", &why);
+    Ok(())
+}
+
+/// The events in `dir`, oldest first, each removed as it is read. A start whose item is no longer queued
+/// (a pass started it first, or it was dropped) is left out. The caller holds the queue lock.
+fn take(dir: &Path) -> Vec<String> {
+    let Ok(rd) = std::fs::read_dir(dir.join("events")) else {
+        return Vec::new();
+    };
+    let mut files: Vec<(SystemTime, PathBuf)> = rd
+        .flatten()
+        .filter(|e| plain(&e.file_name().to_string_lossy()))
+        .map(|e| {
+            let at = e.metadata().and_then(|m| m.modified());
+            (at.unwrap_or(SystemTime::UNIX_EPOCH), e.path())
+        })
+        .collect();
+    files.sort();
+    let mut out = Vec::new();
+    for (_, f) in files {
+        let text = std::fs::read_to_string(&f).unwrap_or_default();
+        // Read but not removed, it would be served again on every pass.
+        if let Err(e) = std::fs::remove_file(&f) {
+            eprintln!("agent-queue: {} not taken: {e}", f.display());
+            continue;
+        }
+        let line = text.trim_end();
+        let live = match line.split_once('\t') {
+            Some(("start", slug)) => queued(dir, slug),
+            Some(("pull", id)) => !id.is_empty(),
+            _ => false,
+        };
+        if live {
+            out.push(line.to_string());
+        }
+    }
+    out
+}
+
+fn queued(dir: &Path, slug: &str) -> bool {
+    matches!(gate::find_item(dir, slug), Ok(Some(f)) if store::state_of(dir, &f.to_string_lossy()) == "queued")
+}
+
+/// `agent-queue events --take`: dispatch's read, a line an event. The store is synced only when one was
+/// taken, as every kick asks.
+pub fn events(args: &[String]) -> i32 {
+    if !matches!(args, [a] if a == "--take") {
+        die(USAGE);
+        return 2;
+    }
+    let s = match setting() {
+        Ok(s) => s,
+        Err(rc) => return rc,
+    };
+    // Most kicks find none, and that read needs no lock.
+    if std::fs::read_dir(s.dir.join("events")).map_or(true, |mut d| d.next().is_none()) {
+        return 0;
+    }
+    let taken = {
+        let _lock = match exclusive(&s) {
+            Ok(l) => l,
+            Err(rc) => return rc,
+        };
+        take(&s.dir)
+    };
+    for line in &taken {
+        println!("{line}");
+    }
+    crate::store::sync_after(&s.dir);
+    0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_util::{write as file, Scratch};
+
+    #[test]
+    fn each_event_is_taken_once_and_a_start_only_while_its_item_is_queued() {
+        let s = Scratch::new("events");
+        let d = &s.0;
+        for (state, slug) in [("queued", "ar-1"), ("running", "ar-2")] {
+            file(
+                &d.join(state).join(format!("20261221T100000-{slug}.md")),
+                &format!("slug: {slug}\n---\nx\n"),
+            );
+        }
+        let pull = |id, queue_only| Ask::Pull { id, queue_only };
+        write(d, &Ask::Start("ar-1")).unwrap();
+        write(d, &Ask::Start("ar-1")).unwrap();
+        write(d, &Ask::Start("ar-2")).unwrap();
+        write(d, &pull("ar-3", false)).unwrap();
+        write(d, &pull("ar-4", true)).unwrap();
+        // A half-written one, and a file that is no event.
+        file(&d.join("events/.ar-5.start"), "start");
+        file(&d.join("events/ar-6.start"), "");
+        let mut got = take(d);
+        got.sort();
+        assert_eq!(got, ["pull\tar-3", "pull\tar-4\tqueue-only", "start\tar-1"]);
+        assert!(take(d).is_empty());
+    }
+
+    #[test]
+    fn a_key_that_is_no_file_name_writes_no_event() {
+        let s = Scratch::new("events-name");
+        assert!(write(&s.0, &Ask::Start("../x")).is_err());
+        assert!(write(&s.0, &Ask::Start("a b")).is_err());
+        assert!(!s.0.join("events").exists());
+    }
+}

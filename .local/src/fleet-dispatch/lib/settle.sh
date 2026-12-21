@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-dispatch lib/settle.sh: Reaps items whose session is gone and settles each item and its board row by its end, PR and asks (reap, row-tries).
+# fleet-dispatch lib/settle.sh: Reaps items whose session is gone and settles each item and its board row by its end, PR and asks (reap).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # item_sessions -> one line per running or review queue item, its fields split by

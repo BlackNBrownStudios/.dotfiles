@@ -1,10 +1,10 @@
 //! `covered`: the projects whose agent rows an untagged worker takes, one a line. inbox-triage's
 //! lane rule reads it, so a line for one of them is filed where the worker reads.
 
-use super::conf::{Conf, EX_CONFIG};
 use super::sys;
 use super::walk::Workers;
 use crate::call::say;
+use crate::dispatch_conf::{Conf, EX_CONFIG};
 use crate::switches;
 use std::collections::BTreeSet;
 use std::path::Path;

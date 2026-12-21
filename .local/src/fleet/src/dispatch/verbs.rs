@@ -1,14 +1,14 @@
 //! fleet-dispatch's native verbs. The front (bin/fleet-dispatch.rs) runs one after its skew check.
-//! The read verbs (P222: `verdicts`, `report`, `row-tries`, `item-tier` and `stopped`) live here:
-//! each loads the dispatch conf (conf.rs), reads the files its bash did, and prints what reads.rs
+//! The read verbs (P222: `verdicts`, `report`, `item-tier` and `stopped`) live here:
+//! each loads the dispatch conf (dispatch_conf.rs), reads the files its bash did, and prints what reads.rs
 //! computes. adopt-prs and validate (adopt.rs, validate.rs) load what their bash did from the same
 //! conf; kit and hosts are P221's (worker.rs, hosts.rs); stats
 //! and covered are P256's (stats.rs, covered.rs); the ladder verbs are P220's (ladder.rs,
 //! canary.rs, runend.rs, rollup_pass.rs, direct.rs).
 
-use super::conf::{Conf, EX_CONFIG};
 use super::reads;
 use crate::call::say;
+use crate::dispatch_conf::{Conf, EX_CONFIG};
 use crate::front::Verb;
 use crate::json;
 use std::path::{Path, PathBuf};
@@ -21,7 +21,6 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("report", |_| {
         lines(latest().and_then(|r| Ok(reads::report_lines(&r, &sig()?))))
     }),
-    ("row-tries", row_tries),
     ("item-tier", item_tier),
     ("stopped", stopped),
     ("adopt-prs", crate::dispatch::adopt::verb),
@@ -158,43 +157,6 @@ fn sig() -> Result<String, i32> {
             .join("src/docs/capabilities.md"),
     };
     Ok(reads::policy_sig(Path::new(&policy), &doc))
-}
-
-fn row_tries(args: &[String]) -> i32 {
-    let [project, owner, key, item @ ..] = args else {
-        say(
-            "fleet-dispatch",
-            "usage: fleet-dispatch row-tries <project> <owner> <key> [<item>]",
-        );
-        return 2;
-    };
-    let run = || -> Result<i64, i32> {
-        let tries = conf()?.whole("DISPATCH_FIX_TRIES").map_err(|e| {
-            say("fleet-dispatch", &e);
-            EX_CONFIG
-        })?;
-        let file = verdicts_file().map_err(|e| {
-            say("fleet-dispatch", &e);
-            2
-        })?;
-        let row = super::verdicts::Row {
-            project,
-            owner,
-            key,
-            item: item.first().map_or("", String::as_str),
-        };
-        Ok(match std::fs::read(&file) {
-            Ok(t) => super::verdicts::row_tries(&String::from_utf8_lossy(&t), &row, tries),
-            Err(_) => tries,
-        })
-    };
-    match run() {
-        Ok(n) => {
-            println!("{n}");
-            0
-        }
-        Err(rc) => rc,
-    }
 }
 
 fn item_tier(args: &[String]) -> i32 {

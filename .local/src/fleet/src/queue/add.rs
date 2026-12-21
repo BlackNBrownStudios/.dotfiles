@@ -142,7 +142,7 @@ impl Setting {
         }
     }
 
-    /// The lib an item event sources for its dispatch wake (item_event's --wake-lib).
+    /// The program an item event runs for its dispatch wake (item_event's --wake-lib).
     pub(super) fn wake_lib(&self) -> String {
         self.lib("dispatch-wake.sh").to_string_lossy().into_owned()
     }
@@ -426,10 +426,6 @@ pub(super) fn hold_world(s: &Setting) -> Vec<String> {
     let path = |p: PathBuf| p.to_string_lossy().into_owned();
     let mut v: Vec<(&str, String)> = vec![
         ("--asks", path(agent_core::asks::root())),
-        (
-            "--ask-bin",
-            env("AGENT_ASK").unwrap_or_else(|| path(s.bin.join("agent-ask"))),
-        ),
         ("--hold-bin", path(s.bin.join("agent-hold"))),
         (
             "--presence",
@@ -558,7 +554,7 @@ pub(super) fn add_with(args: &[String], s: &Setting, phase: Phase, aq_by: String
     overlap_settle(&rec, &a, s);
     if starts_at_add(&a, &caller, &phase, &rec) {
         match cli::hold_world(&c) {
-            Ok(w) => writers::start_at_add(&w, &rec.path, &rec.slug, &rec.priority),
+            Ok(w) => writers::start_at_add(s, &w, &rec.path, &rec.slug, &rec.priority),
             Err(e) => return die(e),
         }
     }

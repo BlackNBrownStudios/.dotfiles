@@ -12,8 +12,9 @@ use super::add::{self, Setting};
 use super::addops::die;
 use super::moveverbs::{fatal, kinds, Ends};
 use super::{
-    add as addverb, cancelverbs, cli, glue, handverbs, humanwork, lists, moveverbs, plandrift,
-    reads, reopen, restore, returnverbs, rowverbs, setlink, settleafter, setverbs, stats, tallies,
+    add as addverb, cancelverbs, cli, events, glue, handverbs, humanwork, lists, moveverbs,
+    plandrift, reads, reopen, restore, returnverbs, rowtries, rowverbs, setlink, settleafter,
+    setverbs, stats, tallies,
 };
 use crate::front::Verb;
 
@@ -36,6 +37,8 @@ const VERBS: &[(&str, Verb)] = &[
     ("ask-holds", reads::ask_holds),
     ("lock-miss", reads::lock_miss),
     ("human-work", humanwork::human_work),
+    ("row-tries", rowtries::row_tries),
+    ("events", events::events),
     ("comment", setverbs::comment),
     ("bump", setverbs::bump),
     ("attribute", setverbs::attribute),

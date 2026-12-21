@@ -310,6 +310,27 @@ pass_room() {
   return 0
 }
 
+# serve_events -- what the queue asked for since the last read (agent-queue events --take, each once): a start of a
+# queued item (an add the human waits on, agent-queue start) or a pull of the rows behind a row whose item closed ok
+# (cmd_pull_after). Each runs as its own fleet-dispatch, as a hand start does: past the pace target, beside a pass
+# in its start phase, and in no global of this one. A failed start leaves its item queued, and a failed pull its rows
+# on the board, for a pass. Under the dispatch hold a start is dropped, as the add itself would have (dispatch_held); a pull still
+# queues its rows.
+serve_events() {
+  local evs kind id only
+  evs=$(agent-queue events --take) || { say "agent-queue events failed, so a start or pull it was asked for waits for a pass"; return 0; }
+  [ -n "$evs" ] || return 0
+  while IFS=$'\t' read -r -u 3 kind id only; do
+    case "$kind" in
+      start)
+        ! stage_held dispatch >/dev/null || { logline "start of $id asked under the dispatch hold: it stays queued"; continue; }
+        "$SPLIT_BIN/fleet-dispatch" start --item "$id" </dev/null 3<&- 9>&- || logline "start of $id asked by agent-queue exited $?: a pass starts it if it is still queued" ;;
+      pull) "$SPLIT_BIN/fleet-dispatch" pull-after ${only:+"--$only"} "$id" </dev/null 3<&- 9>&- || logline "pull-after $id asked by agent-queue exited $?: a pass promotes the rows after it" ;;
+      *) say "agent-queue events: no such event: $kind $id" ;;
+    esac
+  done 3<<<"$evs"
+}
+
 # cmd_kick -- the fast path an event runs: start what is already queued against the room, all of it at once (start_items).
 # The same gates, pace target and start as a pass (load_gates, pass_room, run_queue), over the queue as it
 # stands: no reap, triage, judge, board fill or floor, which the timed `run` keeps. A pass holding the lock
@@ -321,6 +342,7 @@ cmd_kick() {
   local KICK_BEGIN=$EPOCHSECONDS   # every line this kick settles names it (settle, ar-9151)
   mkdir -p "$DIR"
   kick_wake   # before the lock, so a stand-down names the wake it leaves to the pass
+  serve_events   # before the lock too: what the queue asked for waits on no pass
   exec 9>"$DIR/.lock"
   local locked=1
   if ! flock -n 9; then
@@ -346,7 +368,7 @@ cmd_kick() {
   PASS_TIMES='' PASS_MARK=$SECONDS GATES_LOADED=''
   rm -f "$(kick_cache live)" "$(kick_cache acct-room)"   # what this kick's reads keep for its later rounds (kick_cache)
   for ((round = 0; round < rounds; round++)); do
-    KICK_ROUND=""; [ "$round" = 0 ] || { KICK_ROUND="round $((round + 1)): "; kick_wake; }
+    KICK_ROUND=""; [ "$round" = 0 ] || { KICK_ROUND="round $((round + 1)): "; kick_wake; serve_events; }
     dispatch_wake_note "$DIR" "$KICK_SEEN"   # this round's queue read serves it; the unit's stop rewakes for a later one
     kick_start; start_failed_end $?; rc=$?
     [ -z "$kick_yielded" ] || break
@@ -605,6 +627,7 @@ kick_serve() {
   # The round's own per-pass state (pass_reset) is its, not the serve's.
   local HUMAN_PASS=0 RUN_GATED=0 QUEUE_HELD='' CHECKOUT_HELD='' NO_ROOM=''
   local -a NO_ROUTE=()
+  serve_events
   ! pass_waiting || return 1
   ! stage_held dispatch >/dev/null || return 1
   # The round's launches until this wake, so the serve's own marks time only its reads and starts.
@@ -711,7 +734,7 @@ cmd_run() {
   # Once a pass, so each subshell of the pass reads the same gates; after the reap, whose returns
   # write gates onto the rows they un-start (agent-queue return, writers.rs pending_gates).
   GATES_LOADED=''; load_gates; pass_mark gates
-  [ "$DRY" = 1 ] || { pull_closed_after; [ -n "$GATES_FAILED" ] || agent-queue release-waiting </dev/null || say "agent-queue release-waiting exited $?, so a Waiting row whose gates cleared waits a pass"; take_approved_rows; pass_mark pulled; }   # release-waiting: a Waiting row whose gates all clear goes to the top of Tasks, so this pass ranks it
+  [ "$DRY" = 1 ] || { serve_events; pull_closed_after; [ -n "$GATES_FAILED" ] || agent-queue release-waiting </dev/null || say "agent-queue release-waiting exited $?, so a Waiting row whose gates cleared waits a pass"; take_approved_rows; pass_mark pulled; }   # release-waiting: a Waiting row whose gates all clear goes to the top of Tasks, so this pass ranks it
   start_jobs; pass_mark jobs
   pass_reset
   [ "$DRY" = 1 ] || { : 2>/dev/null > "$PASS_HELD"; triage_pass; pass_mark triage; }   # this pass counts its own holds (pass_held); kick shares pass_reset, so not there

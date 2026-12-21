@@ -4,9 +4,8 @@
 //! is a pure function of the ask and of `answer-names` (agent-ask's own reading of which option an
 //! answer names), so it is tested with neither.
 
-use agent_core::asks::{find, Ask};
+use agent_core::asks::{find, named_options, Ask};
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 /// Strip one trailing sentence mark, as `${s%[.,;:!]}` does.
 pub(crate) fn bare(s: &str) -> &str {
@@ -65,30 +64,19 @@ pub fn releasing<'a>(words: &[&'a str]) -> Vec<&'a str> {
     }
 }
 
-/// agent-ask's answer-names could not be read.
+/// The ask could not be read.
 #[derive(Debug)]
 pub struct Unreadable;
 
-/// What `agent-ask answer-names <id>` says (its stdout, trailing newlines gone); `Err` when it
-/// cannot be read, so a failed read is no answer naming another option.
+/// The options an answered ask's answer names (`answer_names`); `Err` when it cannot be read, so a
+/// failed read is no answer naming another option.
 pub type Names<'a> = &'a dyn Fn(&str) -> Result<String, Unreadable>;
 
-/// Run `<ask_bin> answer-names <id>` with the asks root in `AGENT_ASK_ROOT`.
-pub fn answer_names(ask_bin: &str, root: &Path, id: &str) -> Result<String, Unreadable> {
-    let out = crate::output(
-        Command::new(ask_bin)
-            .args(["answer-names", id])
-            .env("AGENT_ASK_ROOT", root)
-            .stdin(Stdio::null())
-            .stderr(Stdio::null()),
-    )
-    .map_err(|_| Unreadable)?;
-    if !out.status.success() {
-        return Err(Unreadable);
-    }
-    Ok(String::from_utf8_lossy(&out.stdout)
-        .trim_end_matches('\n')
-        .to_string())
+/// The options the answer of ask `id` under `root` names, one a line, as `agent-ask answer-names`
+/// prints them ([`named_options`], the one reader); empty for an ask with no options or no answer.
+pub fn answer_names(root: &Path, id: &str) -> Result<String, Unreadable> {
+    let ask = read(root, id).ok_or(Unreadable)?;
+    Ok(named_options(ask.get("options"), ask.get("answer")).join("\n"))
 }
 
 /// Why the ask `spec` (`<id>[=<option>[+<option>]]`) still holds an item: empty once it is
