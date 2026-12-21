@@ -687,7 +687,8 @@ pub fn expand(repo: &Repo, c: &Change, changed: &[u8]) -> Vec<Var> {
     }
     ext.extend(x.links(&f.hit));
     ext.extend(f.hit.iter().cloned());
-    let vars = verbs(&x, &f, &l.entries, &l.quiet, &mut ext);
+    let chg = verb_entries(&f, &l.entries, &l.quiet, &mut ext);
+    let vars = verbs(&x, &f.out, &chg, &l.quiet, &mut ext);
     let cond = cond_words(&x, &f.miss, &ext);
     let mut head = vec![
         ("_TEST_PICK_EXT", joined(&ext)),
@@ -867,39 +868,14 @@ fn calls_main(text: &[u8]) -> bool {
 /// of a file: a touched name an arm reaches is a `V` line of the closure, and every plain label an
 /// `A` line. An entry that sources such a file and calls its main, or holds the dispatcher, is run
 /// for a touched name only by the verbs `V` names; `_TEST_PICK_VERB_NO` lists the other verbs
-/// (`<entry> <verb>`, `<entry> *` for an entry no touched name reaches). A changed entry whose
-/// touched function no arm, top-level line or other function reaches stays a changed path; one with
-/// no touched function is run by no verb, and one that joins whole (`whole`: it sources a lib read
-/// whole) stays a changed path, run by every verb. Sets `_TEST_PICK_VERB_ENT` (one alternation),
+/// (`<entry> <verb>`, `<entry> *` for an entry no touched name reaches); `chg` is the changed
+/// entries judged by verb ([`verb_entries`]). Sets `_TEST_PICK_VERB_ENT` (one alternation),
 /// `_TEST_PICK_VERB_NAMES`, `_TEST_PICK_VERB_PARENTS` (`<name>\t<dir>`), `_TEST_PICK_VERB_CHG` (the
 /// changed ones, space-padded) and `_TEST_PICK_VERB_GUARD` (1 when each is safe to source). Why: a
-/// change to the one verb `record` of fleet-dispatch picked 99 of 112 fleet_dispatch files (ar-8506);
-/// and #6056 gave kept.sh a top-level line and the fleet-bench entry a comment, the entry read as
-/// run by no verb, and fleet_bench_kpi.bats, whose kpi reaches kept.sh, was not picked (ar-10272).
-fn verbs(
-    x: &Ctx,
-    fw: &Followed,
-    entries: &[Vec<u8>],
-    quiet: &[Vec<u8>],
-    ext: &mut Set,
-) -> Vec<Var> {
-    let out = &fw.out;
+/// change to the one verb `record` of fleet-dispatch picked 99 of 112 fleet_dispatch files (ar-8506).
+fn verbs(x: &Ctx, out: &Closed, chg: &[Vec<u8>], quiet: &[Vec<u8>], ext: &mut Set) -> Vec<Var> {
     let vfiles: Set = out.v.iter().map(|(f, _)| f.clone()).collect();
     let afiles: Set = out.a.iter().map(|(f, _)| f.clone()).collect();
-    let mut chg: Vec<Vec<u8>> = vec![];
-    for e in entries {
-        let joins = fw.whole.contains(e);
-        if !joins
-            && (quiet.contains(e) || vfiles.contains(e) && !out.f.contains(e) && !out.r.contains(e))
-        {
-            chg.push(e.clone());
-        } else {
-            ext.insert(e.clone());
-        }
-    }
-    for e in &chg {
-        ext.remove(e);
-    }
     let mut v = Verbs::default();
     if vfiles.is_empty() && chg.is_empty() {
         return v.vars();
@@ -941,6 +917,32 @@ fn verbs(
         v.par.insert([base, b"\t", basename(dirname(e))].concat());
     }
     v.vars()
+}
+
+/// The changed entries [`verbs`] judges by verb, each out of `ext`; every other entry joins `ext`.
+/// A changed entry whose touched function no arm, top-level line or other function reaches stays a
+/// changed path; one with no touched function is run by no verb, and one that joins whole (`whole`:
+/// it sources a lib read whole) stays a changed path, run by every verb. Why: #6056 gave kept.sh a
+/// top-level line and the fleet-bench entry a comment, the entry read as run by no verb, and
+/// fleet_bench_kpi.bats, whose kpi reaches kept.sh, was not picked (ar-10272).
+fn verb_entries(
+    fw: &Followed,
+    entries: &[Vec<u8>],
+    quiet: &[Vec<u8>],
+    ext: &mut Set,
+) -> Vec<Vec<u8>> {
+    let out = &fw.out;
+    let by_verb =
+        |e: &Vec<u8>| out.v.iter().any(|(f, _)| f == e) && !out.f.contains(e) && !out.r.contains(e);
+    let (chg, rest): (Vec<Vec<u8>>, Vec<Vec<u8>>) = entries
+        .iter()
+        .cloned()
+        .partition(|e| !fw.whole.contains(e) && (quiet.contains(e) || by_verb(e)));
+    ext.extend(rest);
+    for e in &chg {
+        ext.remove(e);
+    }
+    chg
 }
 
 /// The verbs (`V`) and labels (`A`) of every dispatcher entry `e` shares a process with (the
