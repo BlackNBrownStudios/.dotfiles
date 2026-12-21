@@ -61,6 +61,14 @@ allowed() { assert_success; assert_output ""; }
   assert_output --partial 'gh-run-wait <run-id>'
   run run_guard 'gh pr checks --watch 12' /tmp true
   denied
+  run run_guard 'gh -R o/r pr checks 12 --watch'
+  denied
+  run run_guard 'gh --repo=o/r run watch 5'
+  denied
+  run run_guard 'gh pr checks 12 2>&1 --watch'
+  denied
+  run run_guard 'gh pr checks 12 && foo --watch'
+  allowed
   run run_guard 'gh pr checks 12'
   allowed
   run run_guard 'gh pr checks 12 | grep -- --watch'
