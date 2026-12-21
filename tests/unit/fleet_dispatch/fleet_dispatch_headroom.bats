@@ -115,12 +115,12 @@ load 'main'
   two_items
   export ACCT_FLEET_CAP=6
   mkdir -p "$HOME/.local/state/agentctl/dispatch"
-  # the pass held fix-game on memory, a kick later on core-only (the last record wins); a gone item counts for nothing
-  printf 'fix-game\tunits\tmemory on razer-laptop\nfix-game\tcore-only\t\ngone-item\tunits\trun units\n' > "$HOME/.local/state/agentctl/dispatch/pass-held.tsv"
+  # the pass held fix-game on memory, a kick later on project-off (the last record wins); a gone item counts for nothing
+  printf 'fix-game\tunits\tmemory on razer-laptop\nfix-game\tproject-off\t\ngone-item\tunits\trun units\n' > "$HOME/.local/state/agentctl/dispatch/pass-held.tsv"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_success
   assert_equal "$(jq -r '[.could_start, .runnable] | @tsv' <<<"$output")" $'1\t2'
-  assert_equal "$(jq -c .held_by <<<"$output")" '[{"kind":"core-only","cause":"core-only","n":1}]'
+  assert_equal "$(jq -c .held_by <<<"$output")" '[{"kind":"project-off","cause":"project-off","n":1}]'
   # NEGATIVE CONTROL: no record, nothing held by cause, both could start
   rm "$HOME/.local/state/agentctl/dispatch/pass-held.tsv"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json

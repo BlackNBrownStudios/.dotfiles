@@ -49,7 +49,7 @@ mod tests {
 
     #[test]
     fn off_lists_each_dispatch_off_project_once_sorted() {
-        let lines = "game\tdispatch\toff\napp\tdispatch\toff\nlab\tdispatch\tbackfill\ngame\tdispatch\toff\nweb\tprio\toff\n";
+        let lines = "game\tdispatch\toff\napp\tdispatch\toff\ngame\tdispatch\toff\nweb\tprio\toff\n";
         assert_eq!(off_of(lines), "app game");
         assert_eq!(off_of(""), "");
     }

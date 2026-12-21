@@ -445,7 +445,7 @@ test("Flow's dispatch panel opens on the Dispatch now block: the last pass, each
       { key: "units", label: lname("run units"), now: chip("2"), cap: chip("3"), room: chip("1"), binding: false, note: shown("heavy 2, light 1") },
     ], limits_error: null,
     counts: { ready: 4, held: 2, asks: 1 }, counts_error: null,
-    waiting: [{ project: "personal/held", dispatch: "off", open: 7 }, { project: "personal/later", dispatch: "backfill", open: 2 }],
+    waiting: [{ project: "personal/held", dispatch: "off", open: 7 }],
   } });
   const h = showControls(page([item()], { projects: { error: null, rows: [], focus_hours: [] } }));
   assert.match(h, /<span class="warn">BLOCKED<\/span> <span class="muted">ctl-hel1, \d\d:\d\d, 10m ago, ran 12m<\/span>/, "the holder, when, how long, and its hue");
@@ -456,7 +456,6 @@ test("Flow's dispatch panel opens on the Dispatch now block: the last pass, each
   assert.match(h, /<tr class="warn"><td class="n">load<\/td><td class="n">5\.1<\/td><td class="n muted">4\.0<\/td><td class="n muted">-1\.1<\/td><td><span class="warn" title="what held the last pass">binding<\/span><\/td><\/tr>/, "only the binding limit is marked");
   assert.equal((h.match(/>binding</g) || []).length, 1);
   assert.match(h, /<span class="n">personal\/held<\/span> <span class="warn" title="starts none of its rows">off<\/span> <span class="muted">7 open<\/span>/);
-  assert.match(h, /<span class="muted" title="taken once no other board has a row">backfill<\/span>/);
   // A stopped pass is amber, red with its run of stops when pass_health marks it red, and a stale stop says none ended since.
   const stop = { stopped: true, outcome: null, gate: shown(""), secs: 1800, slowest: { name: shown("reap sessions"), secs: 720 } };
   Object.assign(run("dnow").data.last_pass, stop, { red: true, stops_in_row: 3, stale: false });
@@ -486,14 +485,13 @@ test("Flow's dispatch panel opens on the Dispatch now block: the last pass, each
   run("dnow.data = null");
 });
 
-test("Flow's dispatch panel draws each project's switches: dispatch is a segmented on, core, backfill, off whose click posts its word", async () => {
+test("Flow's dispatch panel draws each project's switches: dispatch is a segmented on, off whose click posts its word", async () => {
   const row = { profile: "personal", name: "demo", stage: "prod", intake: "paused", inbox: "off", dispatch: "on", prio: "normal", focus_until: "" };
-  const h = showControls(page([item()], { projects: { error: null, dispatch_words: ["on", "core", "backfill", "off"], rows: [row, { ...row, name: "held", dispatch: "off" }, { ...row, name: "later", dispatch: "backfill" }], focus_hours: [2, 8, 24] } }));
-  assert.match(h, /<h3 class="sec">Projects <span class="n">3<\/span><\/h3>/);
+  const h = showControls(page([item()], { projects: { error: null, dispatch_words: ["on", "off"], rows: [row, { ...row, name: "held", dispatch: "off" }], focus_hours: [2, 8, 24] } }));
+  assert.match(h, /<h3 class="sec">Projects <span class="n">2<\/span><\/h3>/);
   assert.match(h, /<tr class="setrow" data-key="p:personal\/demo"><td><div class="c1" title="demo">demo<\/div><div class="c1 muted" title="personal">personal<\/div><\/td><td class="muted">prod<\/td>/, "a project is a setting row: its name over its profile");
-  assert.match(h, /<div class="seg" role="group" aria-label="dispatch"><button class="on" data-pp="personal\/demo" data-pf="dispatch" data-pv="on" aria-pressed="true" data-pending="p:personal\/demo:dispatch:on" data-lock="p:personal\/demo">on<\/button><button data-pp="personal\/demo" data-pf="dispatch" data-pv="core" aria-pressed="false" data-pending="p:personal\/demo:dispatch:core" data-lock="p:personal\/demo">core<\/button><button data-pp="personal\/demo" data-pf="dispatch" data-pv="backfill" aria-pressed="false" data-pending="p:personal\/demo:dispatch:backfill" data-lock="p:personal\/demo">backfill<\/button><button data-pp="personal\/demo" data-pf="dispatch" data-pv="off" aria-pressed="false" data-pending="p:personal\/demo:dispatch:off" data-lock="p:personal\/demo">off<\/button><\/div>/);
+  assert.match(h, /<div class="seg" role="group" aria-label="dispatch"><button class="on" data-pp="personal\/demo" data-pf="dispatch" data-pv="on" aria-pressed="true" data-pending="p:personal\/demo:dispatch:on" data-lock="p:personal\/demo">on<\/button><button data-pp="personal\/demo" data-pf="dispatch" data-pv="off" aria-pressed="false" data-pending="p:personal\/demo:dispatch:off" data-lock="p:personal\/demo">off<\/button><\/div>/);
   assert.match(h, /<button class="on" data-pp="personal\/held" data-pf="dispatch" data-pv="off" aria-pressed="true"[^>]*><span class="warn">off<\/span><\/button>/, "a state off its default is marked");
-  assert.match(h, /<button class="on" data-pp="personal\/later" data-pf="dispatch" data-pv="backfill" aria-pressed="true"[^>]*><span class="warn">backfill<\/span><\/button>/, "backfill is pressed and marked");
   assert.doesNotMatch(h, /data-pf="dispatch" data-pv="[a-z]+" title=/, "no two-state button for a pick of three");
   assert.doesNotMatch(h, /data-pf="share"|SHARE/, "the retired share pick is gone");
   assert.doesNotMatch(h, /data-pf="intake"|data-pf="inbox"/, "intake and inbox are on Flow's intake link");
@@ -502,9 +500,9 @@ test("Flow's dispatch panel draws each project's switches: dispatch is a segment
   run("settingsOnFlow(); settingsOnFlow(); settingsOnFlow()");
   assert.equal((onFlow.click || []).filter((f) => f === run("settingsOnClick")).length, 1, "one click handler on Flow");
   asked = [];
-  fireFlow("click", { type: "click", target: { closest: (sel) => (sel === "button" ? { dataset: { pp: "personal/demo", pf: "dispatch", pv: "backfill" } } : null) } });
+  fireFlow("click", { type: "click", target: { closest: (sel) => (sel === "button" ? { dataset: { pp: "personal/demo", pf: "dispatch", pv: "off" } } : null) } });
   await tick(); await tick();
-  assert.deepEqual(asked.filter(([u]) => u === "/api/action/project-switch"), [["/api/action/project-switch", JSON.stringify({ profile: "personal", target: "demo", field: "dispatch", value: "backfill", confirm: true })]]);
+  assert.deepEqual(asked.filter(([u]) => u === "/api/action/project-switch"), [["/api/action/project-switch", JSON.stringify({ profile: "personal", target: "demo", field: "dispatch", value: "off", confirm: true })]]);
   doc.activeElement = { dataset: { pp: "personal/demo", pf: "inbox", pv: "off" }, closest: () => null };
   assert.deepEqual([...run("settingsFocus()")], ['[data-pp="personal/demo"][data-pf="inbox"]'], "a toggle keeps focus through its repaint, whichever way it now points");
   doc.activeElement = { dataset: { pp: "personal/demo", pf: "dispatch", pv: "off" }, closest: (s) => (s === ".seg" ? {} : null) };

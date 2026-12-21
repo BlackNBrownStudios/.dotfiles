@@ -85,13 +85,13 @@ setup() {
   assert_equal "$(jq -c '.seen | keys' <<<"$rec")" '["scratch\tfix(x): six #agent","scratch\tfix(x): three #agent"]'
 }
 
-# An unfiled (was <id>) line left while its project's dispatch is core or off waits while the switch
+# An unfiled (was <id>) line left while its project's dispatch is off waits while the switch
 # holds, and is asked again once it is on (rowref.sh, plan show-me-all-347-keen-karp).
-@test "record_seen keeps an unfiled line seen only while its project's dispatch reads core or off" {
+@test "record_seen keeps an unfiled line seen only while its project's dispatch reads off" {
   RECORD="$LOG/ingest.jsonl"
-  printf '%s\n' '{"ts":"2026-11-29T01:00:00-08:00","action":"left","from":"scratch","why":"unfiled: scratch: unfiled as sc-7 while scratch'"'"'s dispatch switch reads core","text":"feat(x): one (was sc-7)"}' >"$RECORD"
+  printf '%s\n' '{"ts":"2026-11-29T01:00:00-08:00","action":"left","from":"scratch","why":"unfiled: scratch: unfiled as sc-7 while scratch'"'"'s dispatch switch reads off","text":"feat(x): one (was sc-7)"}' >"$RECORD"
   script="$REPO_ROOT/.local/bin/agentctl-inbox-triage"
-  HELD=$'other\toff\nscratch\tcore'
+  HELD=$'other\toff\nscratch\toff'
   rec="$(record_seen "$script")"
   assert_equal "$(jq -c '.seen | keys' <<<"$rec")" '["scratch\tfeat(x): one (was sc-7)"]'
   HELD=$'other\toff'
@@ -99,11 +99,11 @@ setup() {
   assert_equal "$(jq -c '.seen | keys' <<<"$rec")" '[]'
 }
 
-@test "dispatch_core_off lists the projects whose dispatch switch reads core or off, with the word" {
-  notes() { [ "$1 $2" = "projects --switches" ] && printf 'scratch\tdispatch\tcore\nother\tdispatch\ton\nthird\tdispatch\toff\nfourth\tinbox\toff\n'; }
-  run dispatch_core_off
+@test "dispatch_off lists the projects whose dispatch switch reads off, with the word" {
+  notes() { [ "$1 $2" = "projects --switches" ] && printf 'scratch\tdispatch\toff\nother\tdispatch\ton\nfourth\tinbox\toff\n'; }
+  run dispatch_off
   assert_success
-  assert_output $'scratch\tcore\nthird\toff'
+  assert_output $'scratch\toff'
 }
 
 @test "intake_paused lists the boards whose intake switch reads paused" {

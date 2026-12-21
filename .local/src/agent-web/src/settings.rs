@@ -360,7 +360,7 @@ mod tests {
         );
         assert_eq!(
             g["dispatch_words"],
-            serde_json::json!(["on", "core", "backfill", "off"])
+            serde_json::json!(["on", "off"])
         );
         assert_eq!(names(&g["intake"], "name"), ["home-config"]);
         assert_eq!(names(&g["dispatch"], "name"), ["dotfiles"]);

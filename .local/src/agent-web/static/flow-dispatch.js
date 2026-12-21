@@ -19,9 +19,8 @@ const controlsT = tblTab({
   body: () => controlsBody(sset.projects), render: () => settingsRender(),
 });
 
-// Each project's dispatch (off: dispatch starts none of its rows; core: only its core rows; backfill:
-// only once no other board has a row that qualifies; the words come from the server) and focus (its
-// release windows run as sprints until it ends).
+// Each project's dispatch (off: dispatch starts none of its rows; the words come from the server) and
+// focus (its release windows run as sprints until it ends).
 function controlsBody(g) {
   const t = g.dispatch;
   if (!t.rows.length) return tblEmpty(t.table, "No project is set up.", "panel muted");
@@ -43,7 +42,7 @@ function dispatchProjects(g) {
   if (!g) return readPanel(sset.projectsErr, "Reading the projects...");
   if (g.error) return errPanel(errText(g.error), { card: true });
   return secHead("", "Projects", g.dispatch.table.total, "", "h3") + errPanel(sset.msg["p:"], { id: "set-msg-projects" }) + controlsT.html() +
-    `<div class="muted fold">Each switch is a tag on the project's page (<code>#dispatch/off</code>, <code>#dispatch/core</code>, <code>#dispatch/backfill</code>, <code>#prio/focus</code>); <code>notes projects --switches</code> lists them. Focus posts the Projects tab's own route.</div>`;
+    `<div class="muted fold">Each switch is a tag on the project's page (<code>#dispatch/off</code>, <code>#prio/focus</code>); <code>notes projects --switches</code> lists them. Focus posts the Projects tab's own route.</div>`;
 }
 
 
@@ -53,7 +52,7 @@ const dnow = { data: null, err: null };
 const DNOW_PATH = "/api/dispatch/now";
 // An outcome's hue (dashboards rule 5): a held pass is amber, a failed one red, a quiet one grey.
 const DNOW_TONE = { WORKED: "", NOOP: "muted", BLOCKED: "warn", FAILED: "bad", STALLED: "bad" };
-const DNOW_WAITS = { off: "starts none of its rows", core: "starts only its core rows", backfill: "taken once no other board has a row" };
+const DNOW_WAITS = { off: "starts none of its rows" };
 
 // The lease holder's last pass (hub_core::pass_health), the same on every machine: a pass the unit
 // stopped is amber, red when pass_health marks it red (the dispatch node's own judgment), and a

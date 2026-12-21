@@ -30,7 +30,7 @@
 //! it; a later `## Unblocked ...` heading releases it. Why: binks-zai-rate-limit sat 6 days in
 //! queued/ with a Blocked section, read as runnable and aged as a stuck queue (ar-4471).
 //! A queued item whose `outside_hold` names what holds it from outside dispatch (fleet-dispatch
-//! outside_mark: a red cluster, or the core-only policy of its row's project) has no ready either,
+//! outside_mark: a red cluster) has no ready either,
 //! but no hold: dispatch still weighs it each pass and starts it once that hold lets go. Its
 //! `outside_cleared` (when dispatch last saw it let go) counts as a return to the queue, as
 //! `requeued` does; one that started before a pass cleared its mark is ready at its start, since the
