@@ -573,7 +573,7 @@ pub(crate) fn nest(rows: impl IntoIterator<Item = (String, String, Value)>) -> V
     Value::Obj(t.into_iter().map(|(k, r)| (k, Value::Obj(r))).collect())
 }
 
-/// core.sh's prom_snapshot: prom_rows' `metric, label, value` lines as `{metric: {label: value}}`.
+/// `store prom-snapshot`'s document: prom_rows' `metric, label, value` lines as `{metric: {label: value}}`.
 /// A line with fewer than three fields, or a value that reads as no number, fails it whole, as
 /// the jq's error did.
 pub fn snapshot(rows: &str) -> Result<Value, String> {

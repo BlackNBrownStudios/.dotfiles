@@ -1,10 +1,6 @@
 # shellcheck shell=bash
-# fleet-dispatch lib/status.sh: The read-only watch and report verbs on pace and starvation (starved, sprint-stalled, requested-stalled, row-state, stopped, stats; headroom is lib/headroom.sh).
+# fleet-dispatch lib/status.sh: The read-only watch and report verbs on pace and starvation (starved, sprint-stalled, requested-stalled, row-state, stopped; headroom is lib/headroom.sh).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
-
-# held_state -> "<held_since epoch> <held_why>" from the runner state agent-proof.sh keeps (the first
-# BLOCKED pass of an unbroken run, and the latest one's reason); nothing while no hold stands (status.rs).
-held_state() { dispatch_store held-state 2>/dev/null; }
 
 # stopped_line [--json] -> rc 1 and the Stopped line (or its JSON) when a hold has stood DISPATCH_STARVED_MIN or longer (the stopped-line store op, reads.rs).
 # Any other rc (a stale binary exits 2 with no output) is unreadable: it warns, so a standing hold is never read as none.
@@ -947,7 +943,7 @@ row_state_facts() {
 }
 
 # kept_read <snapshot> <minutes> [jq filter] -> a snapshot the last pass wrote, through the filter, while it is
-# younger than <minutes>: headroom and hosts with no --live (DISPATCH_KEPT_MIN), stats (PASS_STALE_MIN) and the row-state
+# younger than <minutes>: headroom and hosts with no --live (DISPATCH_KEPT_MIN) and the row-state
 # records starved reads (stuck_rows: DISPATCH_STARVED_MIN); the failure count's ops (status.rs) keep their own copy. Status 1
 # when it is older, missing, empty or unreadable, or <minutes> is 0: the caller reads now or has no answer.
 kept_read() {
@@ -960,169 +956,4 @@ kept_said() {
   local m
   m=$(stat -c %Y -- "$1" 2>/dev/null) || return 0
   echo "  kept:      from the pass at $(date -d "@$m" +%H:%M), $(( ($(date +%s) - m) / 60 )) min ago; --live reads now${2:-}"
-}
-
-# KICK_LOGS_SH [state dir] -- the kick unit's activity log on the host it runs on, logrotate's rotated generations
-# (activity.log.N.gz, the private agentctl/logrotate.conf: size 2M, rotate 5) and the live one, as one gzip stream, so
-# a peer's history crosses ssh compressed. The state dir is the host's own proof_state_dir unless named. A host
-# with no kick dir (it never held the lease) prints nothing and exits 0; rc 3 when it cannot name its state dir.
-# shellcheck disable=SC2016 # expanded by the bash -c that runs it, on that host
-KICK_LOGS_SH='d=${1:-}; [ -n "$d" ] || d=$(. "$HOME/.local/lib/agent-proof.sh" && proof_state_dir) && [ -n "$d" ] || exit 3
-shopt -s nullglob; cd "$d/fleet-dispatch-kick" 2>/dev/null || exit 0
-set -- activity.log.*.gz; [ "$#" -eq 0 ] || cat "$@"; [ ! -e activity.log ] || gzip -c activity.log'
-
-# kick_lag [days] -- stats --kick: how long a wake waited for the session it started (plan dispatch-event-wake,
-# epic ar-4935: under 60 s at p95 over 7 days closes it). Joins each kick outcome line "started queue item"
-# in the kick unit's activity log to the `[wake <epoch> <why>]` it names (settle, ar-6548): the line's own
-# time minus the wake epoch, so a start's own seconds are inside it (an upper bound on kick-to-start).
-# Wakes that started nothing (at the pace target, nothing queued) are not starts and are left out.
-# The clock starts at the newest wake the kick read, not at the item's own queue time: an item that waited out a
-# NOOP wake is timed from the later wake that started it, so this is wake-to-start, a floor on the item's wait.
-# The kick runs on whichever host holds the lease, so its log is split across every host that held it: this reads
-# this machine's and each fleet peer's (KICK_LOGS_SH, all at once, bounded by SSH_DEADLINE), rotated generations
-# included, and counts their union. Reading the holder's alone counted 119 of a day's 460 starts the day the lease
-# moved (2026-12-11, ar-9103). hosts is the starts each host logged; unread names a host whose logs did not read
-# whole (a peer that did not answer, a read that failed, a gzip stream cut short).
-# covered_days is the union's whole span of wake-named lines, because the join exists only since 2026-11-29;
-# full_window says whether it reaches the days asked with no host unread (an unread one may hold the missing
-# days), and a p95 over a short window closes nothing.
-# round_steps beside it is each start round's phase seconds and each host's launch and pull at p50 and p90 (ar-9010), from the
-# rounds this machine started (its ROUND_STEPS_LOG, named by `host`); the phases leave out a kick's serve rounds (nested), whose
-# seconds are inside the outer round's launches, and the hosts' launches and pulls keep them.
-# split_starts counts the starts whose line names its kick's begin epoch (`[kick <epoch>]`, settle, ar-9151; older lines
-# count in the totals only), and splits each one's lag: before_kick is the kick's begin minus the wake (the store carry,
-# the path unit, a stand-down, a rewake), in_kick the line's time minus the later of the two, each clamped at 0. The
-# summary is the kick-lag store op's (kick.rs); the read of each host's log stays here.
-kick_lag() {
-  local days=${1:-7} dir h logs=0 peers=() pids=() unread=()
-  case "$days:$#" in *:[2-9]* | *[!0-9:]* | 0:*) echo "usage: fleet-dispatch stats --kick [days]" >&2; return 2 ;; esac
-  # shellcheck source=/dev/null
-  . "$HERE/../lib/agent-proof.sh" 2>/dev/null || { echo "fleet-dispatch: agent-proof.sh unreadable" >&2; return 1; }
-  dir=$(scratch_mktemp -d) || return 1
-  scratch_run "$dir" kick_lag_read
-}
-
-# kick_lag_read -- kick_lag's read past its scratch dir $dir, in kick_lag's locals.
-kick_lag_read() {
-  fleet_hosts >/dev/null
-  mapfile -t peers < <(fleet_peers)
-  bash -c "$KICK_LOGS_SH" kick-logs "$(proof_state_dir)" </dev/null >"$dir/$FLEET_HOST.gz" 2>/dev/null
-  echo $? >"$dir/$FLEET_HOST.rc"
-  for h in "${peers[@]}"; do
-    { FLEET_SSH_DEADLINE=$SSH_DEADLINE fleet_host_run "$h" bash -c "$KICK_LOGS_SH" kick-logs </dev/null >"$dir/$h.gz" 2>/dev/null; echo $? >"$dir/$h.rc"; } &
-    pids+=("$!")
-  done
-  [ "${#pids[@]}" -eq 0 ] || wait "${pids[@]}"
-  # A host with no kick log sends nothing; an empty log still sends a gzip header, so it counts as a log of no starts.
-  : >"$dir/all"
-  for h in "$FLEET_HOST" "${peers[@]}"; do
-    zcat -f "$dir/$h.gz" 2>/dev/null | sed "s/^/$h /" >>"$dir/all"
-    if [ "${PIPESTATUS[0]}" = 0 ] && [ "$(cat "$dir/$h.rc")" = 0 ]; then [ -s "$dir/$h.gz" ] && logs=1; else unread+=("$h"); fi
-  done
-  if [ "$logs" = 0 ]; then
-    echo "fleet-dispatch: no kick activity log on $FLEET_HOST${peers[*]:+ or its peers}${unread[*]:+ (${unread[*]} unread)}" >&2
-    return 1
-  fi
-  dispatch_store kick-lag --days "$days" --rounds "$ROUND_STEPS_LOG" --host "$(hostname -s 2>/dev/null)" "${unread[@]}" <"$dir/all"
-}
-
-# hour_events <now> -> the hour's reap moves (item-moved events reap wrote, by REAP_BY: reap_move, out of any state
-# but queued) and starts from the chain record, one "move|start <slug> <from> <to>" line each; rc 1 when the record
-# cannot be read (record_read), so stats says so rather than counting no moves.
-hour_events() {
-  local log
-  log=$(record_read) || return 1
-  dispatch_store hour-events --since "$(( $1 - 3600 ))" --reap "$REAP_BY" <<<"$log" 2>/dev/null
-}
-
-# stats -- one JSON object for the feed (agent-mqtt-publish summary/dispatch), numbers only where a
-# number will do, because mqtt2prom keeps nothing else: runnable items and the oldest one's age, by
-# all and by urgent (runnable_urgent, oldest_urgent_s: urgent items and fresh asks, runs_now, and only what a start would
-# take, as next_items does) with the high ones counted apart (runnable_high, oldest_high_s);
-# the last pass and last run start; added_, started_ and done_ over 1h, 6h and 24h and failed_24h from the chain record
-# (`notes log --steps`, left out when it is unreadable); reap moves in the last hour (hour_events), and the items moved
-# DISPATCH_FLAP_MOVES or more times where reap made the same move twice in a row with no start
-# logged between: something else undid the first heal (11-04: running -> waiting twice). Moves that
-# alternate follow a session asking and being answered, which is reap working (11-10: two questions
-# in an hour), so a reap misreading the panel the same way is not caught here; a start (hand,
-# run, redispatch) sets running, and a session moving itself (to review, say) is not an undo;
-# reaped_1h, flapping_items and flapping are left out when the chain record cannot be read, and record_unreadable
-# reads 1 then (0 otherwise), so the feed shows the fault and never 0 moves;
-# the agent board's open rows (`notes board --json` totals: board_agent, the agent board (Today)), left out when the board
-# is unreadable, so the chip reads - and never 0; sprints, from the same read, one object per open
-# (not queued) sprint: project, version, size (committed), rows_in (the unstarted agent rows it does
-# not hold, which dispatch ranks as its own), rows_out (done), opened, due and days_left (due minus
-# the board's today, negative once overdue, null with no due day), left out with the totals; board_projects, the agent board per project (lib/board-projects.jq, ar-3461); held_s, how long a
-# hold has stopped the passes (0 with none, so the series never goes stale; its words are `stopped`'s);
-# passes_cut, the newest passes in a row systemd stopped having started nothing (pass_steps_cut), so the hub says
-# no pass is starting work rather than that a limit holds it (2026-12-17: four passes on ctl-hel1 ran out their 30 min in reap).
-# The starved verdict is not here: the queue-starved watch publishes it (watch/queue_starved), and
-# recomputing it here made stats take 18s of the publisher's lock (ar-2310). What it tripped on is the record the
-# last `starved` run wrote (STARVED_REC, store op starve-record): starve_hold, starve_item, starve_twin, starve_rowstate, starve_unjudged, starve_fill, starve_failing, starve_stalled and starve_held as 0/1
-# and starve_rows a count, so the hub's starve line names its branch (queue_verdict.rs); left out when the record is
-# missing, unreadable or older than twice DISPATCH_STARVED_MIN (another host's, or a watch that stopped running).
-# stats --room prints only room_max_live, the pace target the last pass published ({} when stale), read from
-# the headroom file alone: fleet-bench epics wants the slot count, not the queue, board and log reads behind
-# the rest, which took 2.4s of its read (ar-1737). Off the holder it reads the copy the holder's pass pushed
-# (room_snapshot, headroom_push), so --room makes no hop. Any other argument is a usage error.
-dispatch_stats() {
-  local now q aq flow started pass=null hr=null board held_since ev evok=true
-  case "${1:-}" in
-    "") ;;
-    --room) headroom_last "$(room_snapshot)" | jq -c 'if . == null then {} else {room_max_live: .max_live} end'; return ;;
-    --kick) shift; kick_lag "$@"; return ;;
-    *) echo "usage: fleet-dispatch stats [--room | --kick [days]]" >&2; return 2 ;;
-  esac
-  now=$(date +%s); hr=$(headroom_last)
-  q=$(runnable) || { echo '{"error":"agent-queue unreadable"}'; return 1; }
-  aq=$(agent-queue stats --json --since "$(date -d yesterday +%F)" 2>/dev/null) && jq -e .active <<<"$aq" >/dev/null 2>&1 || aq=null
-  flow=$(notes log --steps --json 2>/dev/null | jq -c -L "$HERE/../src/fleet-dispatch" 'include "flow"; flow_hours' 2>/dev/null) && [ -n "$flow" ] || flow='{}'
-  board=$(notes board --json --done-days 7 2>/dev/null | jq -c -L "$HERE/../lib" 'include "board-projects"; select(.totals.open != null)
-    | def day: strptime("%Y-%m-%d") | mktime;
-      (try (.today | day) catch null) as $today
-      | {board_agent: .totals.agent}
-      + (if (.sprints | type) == "array" then
-          {sprints: [.sprints[] | select(.queued != true) | . as $s
-            | {project: $s.project, version: $s.version, size: $s.committed, rows_in: ($s.uncommitted | length),
-               rows_out: $s.done, opened: $s.opened, due: $s.due,
-               days_left: (try (if $s.due == null then null else (($s.due | day) - $today) / 86400 end) catch null)}]}
-         else {} end) + board_projects' 2>/dev/null)
-  load_focus
-  read -r held_since _ < <(held_state)
-  started=$(last_run_start)
-  # shellcheck source=/dev/null
-  . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null &&
-    pass=$(stat -c %Y "$(proof_state_dir)/fleet-dispatch/last-outcome" 2>/dev/null || echo null)
-  ev=$(hour_events "$now") || evok=false
-  printf '%s\n' "$ev" |
-    # bounded: a number, flag or timestamp; a number or flag with a null or zero default; a numeric setting; one headroom record; one starved-board verdict, a small record; an epoch second or a count; evok true or false
-    jq -Rsc --argjson now "$now" --argjson evok "$evok" --slurpfile q <(printf '%s\n' "$q") \
-      --argjson pass "${pass:-null}" --argjson start "${started:-null}" --argjson flap "$DISPATCH_FLAP_MOVES" --argjson hr "${hr:-null}" --argjson aq "$aq" --slurpfile flow <(printf '%s\n' "$flow") --argjson board "${board:-null}" \
-      --slurpfile starve <(dispatch_store starve-fresh --file "$STARVED_REC" --min "$DISPATCH_STARVED_MIN" 2>/dev/null) \
-      --argjson held "${held_since:-null}" --argjson cut "$(pass_steps_cut)" --argjson focus_n "$(wc -w <<<"$FOCUS_PROJECTS")" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
-      [split("\n")[] | select(length > 0) | split(" ")] as $ev
-      | ($q | map(select(runs_now($now; $h)))) as $u
-      | ($q | map(select(.priority == "high" and (runs_now($now; $h) | not)))) as $hi
-      | def age(x): if (x | map(.t // empty) | length) == 0 then null else $now - (x | map(.t // empty) | min) end;
-        def undone: . as $m | any(range(1; $m | length); $m[.].kind == "move" and $m[.].from == $m[. - 1].from and $m[.].to == $m[. - 1].to);
-        ($ev | map(select(.[0] == "move" or .[0] == "start") | {kind: .[0], slug: .[1], from: .[2], to: .[3]}) | group_by(.slug)
-          | map(select((map(select(.kind == "move")) | length) >= $flap and undone) | .[0].slug)) as $flapping
-      | {state: ($q | length), runnable: ($q | length), runnable_urgent: ($u | length), runnable_high: ($hi | length),
-         oldest_runnable_s: age($q), oldest_urgent_s: age($u), oldest_high_s: age($hi),
-         last_pass_epoch: $pass, last_run_start_epoch: $start, passes_cut: $cut,
-         record_unreadable: (if $evok then 0 else 1 end),
-         could_start: ($hr.could_start // null),
-         held_s: (if $held == null then 0 else $now - $held end), focus_projects: $focus_n}
-      + (if $evok then {reaped_1h: ($ev | map(select(.[0] == "move")) | length), flapping_items: ($flapping | length), flapping: $flapping} else {} end)
-      + ($board // {}) + ($starve[0] // {})
-      # The whole queue, as agent-queue counts it, and its flow by the hour from the chain record.
-      + (if $aq == null then {} else
-          {queued: ($aq.active.queued // 0), running: ($aq.active.running // 0), review: ($aq.active.review // 0)} end) + $flow[0]
-      # The room the last pass had, with its pass-wide hold as a 0/1 per gates.tsv id (headroom held_kind).
-      + (if $hr == null then {} else
-          {room_live_runs: $hr.live_runs, room_max_live: $hr.max_live, room_live_hand: ($hr.live_hand // null),
-           room_load: $hr.load, room_load_cap: $hr.load_cap, room_load_at_hold: ($hr.load_at_hold // null), room_load1: ($hr.load1 // null), room_cpu_busy: ($hr.cpu_busy // null),
-           room_total_live: ($hr.total_live // null)}
-          + (["hold", "restore", "room", "usage", "github", "machine", "pace", "units", "state"]
-             | map({key: "room_held_\(.)", value: (if $hr.held_kind == . then 1 else 0 end)}) | from_entries) end)'
 }

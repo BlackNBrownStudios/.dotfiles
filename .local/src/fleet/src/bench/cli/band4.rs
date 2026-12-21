@@ -1,8 +1,7 @@
 //! Plan P150's ops: the jq of fleet-bench's depth-4 to depth-6 functions (chain, core, reds,
-//! forecast), whose reads stay bash. The logic lives in its domain module; an arm
+//! forecast), whose callers do the reads. The logic lives in its domain module; an arm
 //! reads the flags and stdin and prints.
 //!
-//! - `prom-snapshot`: prom_rows' tab rows on stdin as `{metric: {label: value}}`, pretty.
 //! - `chain-queue`, `chain-pipeline`: a text line or lines of each value on stdin (a wants answer,
 //!   a pipeline answer);
 //!   `chain-queue` prints `wants_unstamped=?` for none, a wants read that failed.
@@ -15,17 +14,13 @@
 //!   read on stdin; exit 1 when the read gives none, as `jq -e` did.
 //! - `pipeline-text --mix FILE [--json]`: the pipeline answer on stdin with its mix, as the table
 //!   or as compact JSON.
-//! - `throughput-text --from E --to E --at AT --snap FILE --merges FILE --queue FILE --runs FILE
-//!   --ledger read|missing`: cmd_throughput's report, live when AT is `now`; a missing ledger's
-//!   runs are unread.
 
 use super::band2::each_text;
 use super::{
     first_at, flags_only, json_flag, print, print_lines, stdin_values, text_of, Call, Fail,
 };
+use crate::bench::chain_view;
 use crate::bench::pipeline::view;
-use crate::bench::throughput_view::{self, Reads};
-use crate::bench::{chain_view, prom};
 use crate::call::need;
 use crate::json::{self, Value};
 
@@ -37,11 +32,6 @@ pub(super) fn ops(c: &Call) -> Result<bool, Fail> {
 /// The ops; false for an op that is not one.
 fn op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
-        "prom-snapshot" => {
-            flags_only(c, &[])?;
-            let snap = prom::snapshot(&text_of(None)?).map_err(Fail::Read)?;
-            print(&(snap.to_pretty() + "\n"))?;
-        }
         "chain-queue" => {
             flags_only(c, &[])?;
             let wants = stdin_values()?;
@@ -55,14 +45,13 @@ fn op(c: &Call) -> Result<bool, Fail> {
                     .collect::<String>(),
             )?;
         }
-        "chain-pipeline" => each_text(c, &[], |v| Ok(chain_view::pipeline_kv(v)))?,
+        "chain-pipeline" => each_text(c, |v| Ok(chain_view::pipeline_kv(v)))?,
         "ownerless" => ownerless(c)?,
         "chain-held" => chain_held(c)?,
         "chain-json" => chain_json(c)?,
         "keep" => keep(c)?,
         "pipeline-check" => pipeline_check(c)?,
         "pipeline-text" => pipeline_text(c)?,
-        "throughput-text" => throughput(c)?,
         _ => return Ok(false),
     }
     Ok(true)
@@ -169,37 +158,4 @@ fn pipeline_check(c: &Call) -> Result<(), Fail> {
         return Err(Fail::No);
     }
     print(&lines.iter().map(|l| format!("{l}\n")).collect::<String>())
-}
-
-/// throughput-text: cmd_throughput's report over the reads its flags name.
-fn throughput(c: &Call) -> Result<(), Fail> {
-    flags_only(
-        c,
-        &[
-            "--from", "--to", "--at", "--snap", "--merges", "--queue", "--runs", "--ledger",
-        ],
-    )?;
-    let epoch = |f: &str| -> Result<f64, Fail> {
-        need(c, f)?
-            .parse()
-            .map_err(|_| Fail::Usage(format!("throughput-text: {f} is a number")))
-    };
-    let snap = lenient(&text_of(Some(need(c, "--snap")?))?).unwrap_or(Value::Null);
-    let queue = lenient(&text_of(Some(need(c, "--queue")?))?).unwrap_or(Value::Null);
-    let merges = text_of(Some(need(c, "--merges")?))?;
-    let runs = match need(c, "--ledger")? {
-        "read" => Some(text_of(Some(need(c, "--runs")?))?),
-        "missing" => None,
-        l => return Err(Fail::Usage(format!("throughput-text: no ledger state {l}"))),
-    };
-    let reads = Reads {
-        from: epoch("--from")?,
-        to: epoch("--to")?,
-        live: need(c, "--at")? == "now",
-        snap: &snap,
-        merges: &merges,
-        runs: runs.as_deref(),
-        queue: &queue,
-    };
-    print(&throughput_view::text(&reads).map_err(Fail::Read)?)
 }

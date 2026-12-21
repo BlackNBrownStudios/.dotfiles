@@ -1,27 +1,20 @@
-//! status.sh's depth 1 reads over the runner state (plan P217): the standing dispatch hold, the
-//! count of passes whose row-state record failed to write and the page it makes, the full-fleet jam
+//! status.sh's depth 1 reads over the runner state (plan P217): the count of passes whose
+//! row-state record failed to write and the page it makes, the full-fleet jam
 //! line, and the Stopped line of each held stage. What they read through stays bash glue: the stage
 //! registry and agent-hold (stage-hold.sh); the fleet state document is live.rs.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! held-state                             `<held_since> <held_why>` of the hold standing on fleet-dispatch's runner state (proof::held), nothing with none (status.sh)
 //! row-state-fail --file F --min M --why W  one more failed row-state write counted in F ({since, n, why}, a count older than M minutes starts over) (status.sh)
 //! row-state-failing --file F --min M     the two page lines while F, under M minutes old, counts 2 or more failed passes (status.sh)
 //! stalled-full --target T < counts       the jam line when live_counts' object is at the target with most dispatch sessions STALLED (status.sh)
 
 use super::op::{int, lines, Ops};
-use crate::call::{emit, need, Call};
+use crate::call::{need, Call};
 use crate::clock;
 use crate::json::{self, Value};
 use std::path::Path;
 
 pub(super) const OPS: &Ops = &[
-    ("held-state", &[], 0, |_| {
-        if let Some(l) = crate::proof::held(&crate::proof::Env::from_env(), "fleet-dispatch") {
-            emit(l);
-        }
-        Ok(0)
-    }),
     (
         "row-state-fail",
         &["--file", "--min", "--why"],

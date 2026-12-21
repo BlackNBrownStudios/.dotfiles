@@ -8,7 +8,6 @@
 //! slowest --times T --open S             the pass's longest step (pass.sh)
 //! queue-twins --dir D                    a line for each slug two active queue files hold (status.sh)
 //! starve-record --file F                 the starve record rewritten from the run's marks on stdin (status.sh)
-//! starve-fresh --file F --min M          the starve record without its ts while fresh, else nothing (status.sh)
 //! unowned-last --file F --stale M        the last pass's unowned-row count (status.sh)
 //! parked-by --dir D WHY                  `<parked>\t<ledger>` of each parked ledger of that cause, oldest first (queue.sh)
 //! shorts-keep --file F --keep PROJECTS   the floor shortfall stamps of every other project dropped (fill.sh)
@@ -34,7 +33,6 @@ pub(super) const OPS: &Ops = &[
     ("slowest", &["--times", "--open"], 0, slowest),
     ("queue-twins", &["--dir"], 0, queue_twins),
     ("starve-record", &["--file"], 0, starve_record),
-    ("starve-fresh", &["--file", "--min"], 0, starve_fresh),
     ("unowned-last", &["--file", "--stale"], 0, unowned_last),
     ("parked-by", &["--dir"], 1, parked_by),
     ("shorts-keep", &["--file", "--keep"], 0, shorts_keep),
@@ -120,17 +118,6 @@ fn record_marks(c: &Call, marks: &str) -> Result<i32, String> {
         eprintln!("fleet-dispatch: store: {}: {path}: {e}", c.op);
         Ok(1)
     })
-}
-
-/// starve-fresh --file <STARVED_REC> --min <DISPATCH_STARVED_MIN>: the record without its ts while
-/// it is fresh; nothing when it is missing, torn or old.
-fn starve_fresh(c: &Call) -> Result<i32, String> {
-    let min: f64 = need(c, "--min")?
-        .parse()
-        .map_err(|_| format!("{}: --min is a number", c.op))?;
-    let fresh =
-        file_text(c, "--file")?.and_then(|t| starve::starve_fresh(&t, clock::now_f64(), min));
-    print(&fresh.map_or(String::new(), |v| v.to_json() + "\n"))
 }
 
 /// unowned-last --file <UNOWNED_LOG> --stale <min>: the last pass's unowned-row count, one line.

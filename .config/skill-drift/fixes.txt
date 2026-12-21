@@ -17,6 +17,7 @@
   LONGSKILL  -> move the parts read on demand to references/, templates to assets/
   NONASCII   -> plain ASCII (see the Writing Style rules)
   ARGSUB     -> write `${1}` in shell and `$(1)` in awk; money in words ("5 dollars")
+  GHWATCH    -> `gh-run-wait <run-id>`, or agent-land for a PR you land
   ADMIT      -> show the form that queues (--running), or say it files a
                 board row and exits 5 (QUEUE.md "Admission")
   KNOB       -> state the number the conf or default holds, or name the knob with no number

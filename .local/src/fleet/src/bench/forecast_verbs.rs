@@ -87,7 +87,7 @@ fn out(text: &str) -> i32 {
 
 /// `--from`/`--to` as epochs, `to` defaulting to now and `from` to `to` less `span` seconds; a window
 /// that ends before it starts is the caller's 2.
-fn window(from: Option<i64>, to: Option<i64>, span: i64) -> Result<(i64, i64), i32> {
+pub(crate) fn window(from: Option<i64>, to: Option<i64>, span: i64) -> Result<(i64, i64), i32> {
     let to = to.unwrap_or_else(now);
     let from = from.unwrap_or(to - span);
     if to > from {

@@ -468,8 +468,7 @@ short_floor_start() {
   return "$rc"
 }
 
-# record_read -> `notes log --days 2 --json`, the chain record the start window (started_epochs), the reap moves
-# (hour_events) and the last run start (last_run_start) read, with notes' rc: nonzero when it cannot be read, so a
+# record_read -> `notes log --days 2 --json`, the chain record the start window (started_epochs) and the last run start (last_run_start) read, with notes' rc: nonzero when it cannot be read, so a
 # reader fails closed rather than reading an empty record as no starts and no moves. One command keeps one read
 # (in SCRATCH, the command's scratch dir, scratch.sh) while the record file (NOTES_INGEST) is
 # unchanged: any line written since, by this command's own starts or any other writer, keys a fresh read. A failed
