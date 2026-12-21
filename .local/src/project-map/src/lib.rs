@@ -329,6 +329,11 @@ impl Registry {
         Registry { raw, index, order }
     }
 
+    /// Every `(spelling, key)` of the name index, in no order (the shell's `project_index_json`).
+    pub fn spellings(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.index.iter().map(|(s, k)| (s.as_str(), k.as_str()))
+    }
+
     /// The key `name` spells, or None when no entry names it.
     pub fn lookup(&self, name: &str) -> Option<&str> {
         suffixes(name)

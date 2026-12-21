@@ -40,16 +40,12 @@ fn op_run(c: &Call) -> Result<(), Fail> {
             "--now",
             "--dir",
             "--kpi",
-            "--every",
-            "--required",
             "--prom",
             "--merges",
             "--progress",
         ],
     )?;
-    let (t, every) = (whole::<i64>(c, "--now")?, whole::<i64>(c, "--every")?);
-    let required = json::parse(need(c, "--required")?)
-        .ok_or("findings-run: --required is not JSON".to_string())?;
+    let t = whole::<i64>(c, "--now")?;
     let dir = Path::new(need(c, "--dir")?);
     let evaluated = findings::Limits::of(&kpi_limits_of(c)?).and_then(|l| {
         let prior = values_of_or_none(&dir.join("findings.jsonl"))?;
@@ -72,10 +68,10 @@ fn op_run(c: &Call) -> Result<(), Fail> {
             r.map(|(v, _)| v)
                 .map_err(|_| "--progress: not JSON".to_string())
         });
-        findings::facts(t, every as f64, prom, &merges, rows)
+        findings::facts(t, prom, &merges, rows)
     };
     let rows = facts()
-        .map(|f| findings::rows(&f, &l, &required))
+        .map(|f| findings::rows(&f, &l, &findings::REQUIRED_SERIES))
         .unwrap_or_else(|e| {
             agent_core::settings::say("fleet-bench", &format!("findings: {e}"));
             let why = "the rules could not be evaluated, so nothing here is a healthy read";
@@ -143,10 +139,6 @@ mod tests {
             &dir,
             "--kpi",
             &p("none"),
-            "--every",
-            "600",
-            "--required",
-            "[]",
             "--prom",
             &p("prom"),
             "--merges",
