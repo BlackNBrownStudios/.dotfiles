@@ -620,8 +620,6 @@ fetch_no_recurse
 [ -z "$fj" ] || [ "$dry" -eq 1 ] || so_forgejo_auth "$fj" || die "$SO_FORGEJO_ERR"
 
 set_row
-# drop_body_scratch BODY: delete each *.md or *.txt file at the top of ~/.cache whose text is the merged BODY (body_norm on both); the PR keeps that text. A file that differs stays, and so does every file when the body is under SCRATCH_BODY_MIN chars (a short generic one may be another session's unsent draft). Runs on a re-run of a merged PR too.
-SCRATCH_BODY_MIN=200
 # link_task_row: for an adopt-prs item, a Task: row whose newest done item of the last RETURNED_DAYS was returned unfinished is not linked (returned_last). A lookback, never a limit on work: ar-8625's item was returned 5 days before adopt-prs landed its PR (2026-12-10 -> 12-15), and an older return is a row dispatch has had weeks to take again.
 RETURNED_DAYS=30
 part_row=''

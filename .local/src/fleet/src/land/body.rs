@@ -1,5 +1,5 @@
-//! The PR body lines a landing's gates hold it to, as `agent-land store` ops. Each reads the body on
-//! stdin and exits 0 with the line the gate prints, or 1 with the line it fails on.
+//! What a landing reads from the PR body, as `agent-land store` ops, each on the body on stdin. A gate
+//! op exits 0 with the line the gate prints, or 1 with the line it fails on.
 //!
 //! - `body-review`: the body has a `Review: /code-review <level>, <what it found and what you did>`
 //!   line (review_gate, a tier-3 item: fix-red step 5). The first `Review: ` line is the one read, and
@@ -8,6 +8,11 @@
 //!   name it gives in backticks is gone in the diff from the merge base with REF to HEAD (subtract_gate,
 //!   Subtract First in the global CLAUDE.md). `Removed: none, <why>` (or `nothing`) names why nothing
 //!   could go instead; a bare `none` or `n/a` is no why.
+//! - `body-escapes`: each `Dup:` or `Bash:` line names an open row that names what it lists (shape_gate).
+//! - `body-steps`: the `After deploy:` steps deploy_steps files, each as `<at: hold>\x1f<step>`.
+//! - `body-stamp -- ITEM`: the body with its one `Item: ITEM` line (stamp_item).
+//! - `body-scratch`: deletes each ~/.cache copy of the merged body (score_body), printing what went.
+//! - `step-is-cmd`: exit 0 when the step on stdin is one shell command line, not prose (deploy_steps).
 //!
 //! Why each piece is here:
 //! - Only the review gate enforced a body line before; Subtract First ("the PR body names what went, or
@@ -22,14 +27,26 @@
 //!   (`ar-10469`) and a PR ref (`#6100`).
 //! - A git that cannot answer refuses (exit 1 naming it), so a broken read never passes a claim.
 
+use std::fs;
+use std::path::Path;
 use std::process::{Command, Stdio};
+
+use agent_core::sheet_rows;
 
 use super::cli::{words, NO_ANSWER};
 use super::plumb::lastline;
 use crate::call::{emit, Call};
 
 /// The ops this module answers, each with the words it takes.
-pub(super) const OPS: [(&str, usize); 2] = [("body-review", 0), ("body-removed", 1)];
+pub(super) const OPS: [(&str, usize); 7] = [
+    ("body-review", 0),
+    ("body-removed", 1),
+    ("body-escapes", 0),
+    ("body-steps", 0),
+    ("body-stamp", 1),
+    ("body-scratch", 0),
+    ("step-is-cmd", 0),
+];
 
 const REVIEW_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 /// A what or a why that says nothing.
@@ -80,15 +97,17 @@ fn removed_text(line: &str) -> Option<&str> {
     l.strip_prefix("Removed:").map(str::trim)
 }
 
+/// A `<code>-<n>` row id, as a body line writes one (`ar-10469`).
+fn row_ref(w: &str) -> bool {
+    w.split_once('-').is_some_and(|(code, n)| {
+        let all = |s: &str, f: fn(&u8) -> bool| !s.is_empty() && s.bytes().all(|b| f(&b));
+        all(code, u8::is_ascii_lowercase) && all(n, u8::is_ascii_digit)
+    })
+}
+
 /// A backticked word that names code: no space, not a row id or a PR ref.
 fn code_name(w: &str) -> bool {
-    let row_id = w.split_once('-').is_some_and(|(code, n)| {
-        !code.is_empty()
-            && code.bytes().all(|b| b.is_ascii_lowercase())
-            && !n.is_empty()
-            && n.bytes().all(|b| b.is_ascii_digit())
-    });
-    !w.is_empty() && !w.contains(char::is_whitespace) && !w.starts_with('#') && !row_id
+    !w.is_empty() && !w.contains(char::is_whitespace) && !w.starts_with('#') && !row_ref(w)
 }
 
 /// The claim BODY's one `Removed:` line makes, else the line the gate fails on.
@@ -134,8 +153,7 @@ pub fn claim(body: &str) -> Result<Claim, String> {
 /// a binary or empty file has too (it prints no `---`/`+++` pair); with no renames, a moved file's old path
 /// is a deletion. A `-` line counts only inside a hunk, so a deleted `-- x` line is not taken for a header.
 pub fn not_gone<'a>(names: &'a [String], diff: &str) -> Vec<&'a str> {
-    let mut deleted_lines = String::new();
-    let mut deleted_files = Vec::new();
+    let (mut deleted_lines, mut deleted_files) = (Vec::new(), Vec::new());
     let (mut old, mut in_hunk) = ("", false);
     for l in diff.lines() {
         if let Some(h) = l.strip_prefix("diff --git a/") {
@@ -146,8 +164,7 @@ pub fn not_gone<'a>(names: &'a [String], diff: &str) -> Vec<&'a str> {
         } else if l.starts_with("@@ ") {
             in_hunk = true;
         } else if in_hunk && l.starts_with('-') {
-            deleted_lines.push_str(l);
-            deleted_lines.push('\n');
+            deleted_lines.push(l);
         }
     }
     let file_gone = |n: &str| {
@@ -158,24 +175,22 @@ pub fn not_gone<'a>(names: &'a [String], diff: &str) -> Vec<&'a str> {
     names
         .iter()
         .map(String::as_str)
-        .filter(|n| !deleted_lines.contains(n) && !file_gone(n))
+        .filter(|n| !deleted_lines.iter().any(|l| l.contains(n)) && !file_gone(n))
         .collect()
 }
 
 fn git(args: &[&str]) -> Result<String, String> {
+    let fail = |why: &str| format!("git {}: {why}", args.join(" "));
     let out = crate::output(Command::new("git").args(args).stdin(Stdio::null()))
-        .map_err(|e| format!("git {}: {e}", args.join(" ")))?;
-    let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    if out.status.success() {
-        Ok(text)
-    } else {
-        Err(format!(
-            "git {}: {}",
-            args.join(" "),
-            lastline(&String::from_utf8_lossy(&out.stderr))
-        ))
-    }
+        .map_err(|e| fail(&e.to_string()))?;
+    let err = String::from_utf8_lossy(&out.stderr);
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+        .ok_or_else(|| fail(lastline(&err)))
 }
+
+const DIFF: &str = "diff -U0 --no-color --no-ext-diff --no-renames --src-prefix=a/ --dst-prefix=b/";
 
 /// The line subtract_gate prints for BODY landing on REF, or the one it fails on.
 fn removed(body: &str, base_ref: &str) -> Result<String, String> {
@@ -184,20 +199,10 @@ fn removed(body: &str, base_ref: &str) -> Result<String, String> {
         Claim::Names(n) => n,
     };
     let mb = git(&["merge-base", "HEAD", base_ref])?;
-    let diff = git(&[
-        "diff",
-        "-U0",
-        "--no-color",
-        "--no-ext-diff",
-        "--no-renames",
-        "--src-prefix=a/",
-        "--dst-prefix=b/",
-        mb.trim(),
-        "HEAD",
-        "--",
-        // The whole tree whatever the cwd: `.` would cut the diff to the subdirectory agent-land runs in.
-        ":/",
-    ])?;
+    // `:/` is the whole tree whatever the cwd: `.` would cut the diff to the subdirectory agent-land runs in.
+    let mut args: Vec<&str> = DIFF.split(' ').collect();
+    args.extend([mb.trim(), "HEAD", "--", ":/"]);
+    let diff = git(&args)?;
     let miss = not_gone(&names, &diff);
     if miss.is_empty() {
         return Ok(format!("{} gone", names.join(", ")));
@@ -208,12 +213,228 @@ fn removed(body: &str, base_ref: &str) -> Result<String, String> {
     ))
 }
 
+/// Ok when each `Dup: <row id> <name>...` and `Bash: <row id> <tool>...` line of BODY (shape_gate's escapes:
+/// the copies, or the fleet tools whose bash it grows, that a row owes the fix for) names a row open (`[ ]`) or
+/// started (`[/]`) on a sheet under NOTES (agent_core::sheet_rows, the one sheet reader) whose line names each
+/// name, so a made-up or closed id, or a row about something else, is no escape; else the line it fails on.
+pub fn escapes(body: &str, notes: &Path) -> Result<(), String> {
+    for l in body.lines().map(|l| l.trim_start().trim_end_matches('\r')) {
+        let Some((kind, rest)) = ["Dup", "Bash"]
+            .into_iter()
+            .find_map(|k| Some((k, l.strip_prefix(k)?.strip_prefix(':')?)))
+        else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let (id, names) = rest.split_at(
+            rest.find(|c: char| !matches!(c, 'a'..='z' | '0'..='9' | '-'))
+                .unwrap_or(rest.len()),
+        );
+        if !row_ref(id) {
+            continue;
+        }
+        let open = |head: &str| {
+            matches!(head.as_bytes().get(3), Some(b' ' | b'/'))
+                && sheet_rows::row_id(head).as_deref() == Some(id)
+        };
+        let Some(row) =
+            sheet_rows::find_open_row(notes, &|head, _| open(head).then(|| head.to_string()))
+        else {
+            return Err(format!(
+                "{kind}: {id} is not an open or started row on any sheet under ~/.notes/lab"
+            ));
+        };
+        let names: Vec<&str> = names.split([' ', ',']).filter(|n| !n.is_empty()).collect();
+        if names.is_empty() {
+            return Err(format!(
+                "{kind}: {id} lists nothing it covers: the line is \"{kind}: <row id> <name>...\""
+            ));
+        }
+        let miss: Vec<&str> = names.into_iter().filter(|n| !has_word(&row, n)).collect();
+        if !miss.is_empty() {
+            return Err(format!("{kind}: {id} does not name {}: the row that owes the fix names each one its line lists", miss.join(" ")));
+        }
+    }
+    Ok(())
+}
+
+/// TEXT holds W with no word character ([A-Za-z0-9_]) on either side, as `grep -w` reads a word.
+fn has_word(text: &str, w: &str) -> bool {
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+    text.match_indices(w)
+        .any(|(i, _)| !word(text[..i].chars().last()) && !word(text[i + w.len()..].chars().next()))
+}
+
+/// BODY's `After deploy:` steps, each as `<at>\x1f<step>`: a line in a code fence is none, and a
+/// placeholder (`<command>`, none, n/a, nothing, -) is none. A step that leads with an `at:` hold
+/// (`at:HH:MM` or `at:YYYY-MM-DDTHH:MM`, the shape agent-queue's check_tags takes) has it split off; one
+/// it would refuse stays in the step, ungated, so the step is never lost.
+pub fn steps(body: &str) -> Vec<String> {
+    let (mut fence, mut out, body) = (false, Vec::new(), body.replace('\r', ""));
+    for l in body.lines() {
+        let t = l.trim_start();
+        if t.starts_with("```") || t.starts_with("~~~") {
+            fence = !fence;
+            continue;
+        }
+        let Some(step) = l.strip_prefix("After deploy:").filter(|_| !fence) else {
+            continue;
+        };
+        let step = step.trim();
+        let low = step.to_lowercase();
+        if step.is_empty()
+            || step.starts_with('<')
+            || PLACEHOLDER.contains(&low.strip_suffix('.').unwrap_or(&low))
+        {
+            continue;
+        }
+        let (at, step) = at_hold(step).unwrap_or(("", step));
+        out.push(format!("{at}\x1f{step}"));
+    }
+    out
+}
+
+const PLACEHOLDER: [&str; 4] = ["none", "n/a", "nothing", "-"];
+
+/// STEP's leading `at:` hold (one agent-queue takes, queue::tags::time_tag) and the step after it.
+fn at_hold(step: &str) -> Option<(&str, &str)> {
+    let (tag, rest) = step.split_once(char::is_whitespace)?;
+    let rest = rest.trim_start();
+    (crate::queue::tags::time_tag(tag) && !rest.is_empty()).then_some((tag, rest))
+}
+
+/// Words that make a step prose, not a command line.
+const PROSE: [&str; 29] = [
+    "the", "a", "an", "and", "then", "shows", "show", "confirm", "confirms", "lists", "returns",
+    "during", "against", "once", "should", "is", "are", "its", "every", "when", "after", "before",
+    "until", "reads", "prints", "check", "verify", "it", "no",
+];
+
+/// STEP is one shell command line, not prose: it parses as bash, its first word after any NAME=VALUE is a
+/// builtin or a program on PATH, and no bare word outside quotes and comments is an English one or ends a
+/// clause (a trailing , : or . on a word with no /). A miss stays a session, which runs anything; a false
+/// hit would run a sentence as shell. Of 398 past steps 211 read as commands, every one a command.
+pub fn is_cmd(step: &str) -> bool {
+    let bare = bare_words(step);
+    let words: Vec<&str> = bare.split_whitespace().collect();
+    let first = words.iter().find(|w| !assigns(w)).copied().unwrap_or("");
+    let prose = |w: &&str| {
+        let clause = w.ends_with([',', ':', '.']) && !w.contains('/') && *w != ".." && *w != ".";
+        PROSE.contains(w) || clause
+    };
+    !step.contains(['`', '\n'])
+        && !first.is_empty()
+        && !words.iter().any(prose)
+        && runs(step, first)
+}
+
+/// STEP parses as bash and FIRST is a program on PATH or a builtin, one bash asked both.
+fn runs(step: &str, first: &str) -> bool {
+    const ASK: &str = "bash -n -c \"$1\" 2>/dev/null && case $(type -t -- \"$2\") in file | builtin) ;; *) exit 1 ;; esac";
+    let mut ask = Command::new("bash");
+    crate::output(ask.args(["-c", ASK, "_", step, first]).stdin(Stdio::null()))
+        .is_ok_and(|o| o.status.success())
+}
+
+/// A NAME=VALUE word.
+fn assigns(w: &str) -> bool {
+    w.split_once('=').is_some_and(|(n, _)| {
+        n.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
+/// S's words outside quotes and before a comment: a `'` span ends at the next `'`, a `"` span at the next
+/// unescaped `"`, an unclosed quote runs to the end, and a `#` at the start or after a space starts a comment.
+fn bare_words(s: &str) -> String {
+    let (mut out, mut quote, mut esc) = (String::new(), None, false);
+    for c in s.chars() {
+        match quote {
+            Some(_) if esc => esc = false,
+            Some(q) if c == q => quote = None,
+            Some(q) => esc = q == '"' && c == '\\',
+            None if c == '\'' || c == '"' => quote = Some(c),
+            None if c == '#' && out.chars().last().is_none_or(char::is_whitespace) => break,
+            None => out.push(c),
+        }
+    }
+    out
+}
+
+/// BODY with its work item on one `Item: ITEM` line: each `Item: ` line rewritten, else the line appended.
+pub fn stamp(body: &str, item: &str) -> String {
+    let body = body.trim_end_matches('\n');
+    let line = format!("Item: {item}");
+    if !body.lines().any(|l| l.starts_with("Item: ")) {
+        return format!("{body}\n\n{line}");
+    }
+    let lines: Vec<&str> = body
+        .split('\n')
+        .map(|l| if l.starts_with("Item: ") { &line } else { l })
+        .collect();
+    lines.join("\n")
+}
+
+/// A merged body shorter than this is no scratch copy to look for: a short file could match it by chance.
+const SCRATCH_BODY_MIN: usize = 200;
+
+/// Text as a scratch copy of a body compares: no CRs, `Item:` lines (item-line adds or rewrites one) or
+/// trailing blanks.
+fn body_norm(text: &str) -> String {
+    let text = text.replace('\r', "");
+    let kept: Vec<&str> = text
+        .lines()
+        .filter(|l| !l.starts_with("Item: "))
+        .map(str::trim_end)
+        .collect();
+    kept.join("\n").trim_end_matches('\n').to_string()
+}
+
+/// Delete each *.md or *.txt file at the top of DIR (~/.cache), under 64 KiB, whose text is BODY's (body_norm
+/// on both): the PR keeps that text. A file that differs stays, and so does a short body's match. The lines say
+/// what went.
+pub fn drop_scratch(body: &str, dir: &Path) -> Vec<String> {
+    let want = body_norm(body);
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let copy = |p: &Path| {
+        let small = fs::symlink_metadata(p).is_ok_and(|m| m.is_file() && m.len() <= 63 * 1024);
+        let named = p.extension().is_some_and(|e| e == "md" || e == "txt");
+        small && named && fs::read(p).is_ok_and(|t| body_norm(&String::from_utf8_lossy(&t)) == want)
+    };
+    let long = want.chars().count() >= SCRATCH_BODY_MIN;
+    let paths = entries.flatten().map(|e| e.path()).filter(|_| long);
+    let gone = paths.filter(|p| copy(p) && fs::remove_file(p).is_ok());
+    gone.map(|p| {
+        format!(
+            "scratch: deleted {}, a copy of the merged body",
+            p.display()
+        )
+    })
+    .collect()
+}
+
 pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
     words(c, super::cli::arity(&OPS, &c.op).unwrap_or(0))?;
     let body = c.stdin_text()?;
     let got = match c.op.as_str() {
         "body-review" => review(&body).map(|()| String::new()),
         "body-removed" => removed(&body, &c.words[0]),
+        "body-escapes" => escapes(&body, &sheet_rows::notes_dir()).map(|()| String::new()),
+        "body-steps" => Ok(steps(&body).join("\n")),
+        "body-stamp" => Ok(stamp(&body, &c.words[0])),
+        "body-scratch" => {
+            let home = std::env::var("HOME").map_err(|_| "body-scratch: no HOME".to_string())?;
+            Ok(drop_scratch(&body, &Path::new(&home).join(".cache")).join("\n"))
+        }
+        "step-is-cmd" => {
+            return Ok(if is_cmd(body.strip_suffix('\n').unwrap_or(&body)) {
+                0
+            } else {
+                NO_ANSWER
+            })
+        }
         op => return Err(format!("no op {op}")),
     };
     match got {
@@ -308,5 +529,117 @@ mod tests {
             not_gone(&n(&["new_fn", "a.sh", "kept"]), diff),
             vec!["new_fn", "a.sh", "kept"]
         );
+    }
+
+    #[test]
+    fn steps_skip_fences_and_placeholders_and_split_a_hold() {
+        let body = "x\r\nAfter deploy:   notes doctor  \r\n```\nAfter deploy: in a fence\n```\nAfter deploy: <command>\n\
+                    After deploy: None.\nAfter deploy: n/a\nAfter deploy:\n> After deploy: quoted\n\
+                    After deploy: at:2026-12-10T09:00 agent-usage burn\nAfter deploy: at:09:30   notes sync\n\
+                    After deploy: at:2026-13-01T09:00 kept\nAfter deploy: at:24:00 kept\nAfter deploy: at:09:00\n";
+        assert_eq!(
+            steps(body),
+            vec![
+                "\x1fnotes doctor",
+                "at:2026-12-10T09:00\x1fagent-usage burn",
+                "at:09:30\x1fnotes sync",
+                "\x1fat:2026-13-01T09:00 kept",
+                "\x1fat:24:00 kept",
+                "\x1fat:09:00",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_command_line_is_one_and_prose_is_not() {
+        for s in [
+            "true",
+            "FOO=1 ls -la | grep -c ok",
+            "ls \"the a\" 'is it' # check it",
+            "cd .. && ls ./x.",
+        ] {
+            assert!(is_cmd(s), "{s:?}");
+        }
+        for s in [
+            "notes-no-such-program-x",
+            "ls, then confirm the count",
+            "ls the dir",
+            "ls `pwd`",
+            "ls \"unclosed",
+            "if true",
+            "ls done.",
+            "",
+        ] {
+            assert!(!is_cmd(s), "{s:?}");
+        }
+        assert_eq!(bare_words("a \"b \\\" c\" d 'e f"), "a  d ");
+        assert_eq!(bare_words("a#b 'x # y' # c"), "a#b  ");
+    }
+
+    #[test]
+    fn stamp_rewrites_each_item_line_or_appends_one() {
+        assert_eq!(stamp("Body.\n", "ship"), "Body.\n\nItem: ship");
+        assert_eq!(
+            stamp("Body.\nItem: old\nTask: t\nItem: <slug>\n", "ship"),
+            "Body.\nItem: ship\nTask: t\nItem: ship"
+        );
+    }
+
+    #[test]
+    fn scratch_drops_only_a_long_bodys_copies() {
+        let dir = std::env::temp_dir().join(format!("body-scratch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let long = "word ".repeat(50);
+        let body = format!("{long}\nItem: ship\n");
+        let w = |n: &str, t: &str| std::fs::write(dir.join(n), t).unwrap();
+        w("copy.md", &format!("{long}  \r\nItem: stale\n\n"));
+        w("other.txt", "different");
+        w("copy.json", &body);
+        let got = drop_scratch(&body, &dir);
+        assert_eq!(
+            got,
+            vec![format!(
+                "scratch: deleted {}, a copy of the merged body",
+                dir.join("copy.md").display()
+            )]
+        );
+        assert!(dir.join("other.txt").exists() && dir.join("copy.json").exists());
+        w("short.md", "Item: ship\n");
+        assert!(drop_scratch("Item: ship\n", &dir).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_escape_needs_an_open_row_naming_each_name() {
+        let notes = std::env::temp_dir().join(format!("body-escapes-{}", std::process::id()));
+        let sheet = notes.join("lab/p/x");
+        fs::create_dir_all(&sheet).unwrap();
+        let rows = "- [x] split decide and run <!-- id:hc-7 -->\n- [/] split decide, rerun_it later <!-- id:hc-8 -->\n- [-] decide <!-- id:hc-9 -->\n";
+        fs::write(sheet.join("README.md"), rows).unwrap();
+        fs::write(
+            sheet.join("doc.md"),
+            "- [ ] quoted decide <!-- id:hc-1 -->\n",
+        )
+        .unwrap();
+        let e = |b: &str| escapes(b, &notes);
+        assert_eq!(
+            e("Dup: hc-8 decide, rerun_it\r\nBash: hc-8x run\nSplit: hc-1 a"),
+            Ok(())
+        );
+        for id in ["hc-1", "hc-7", "hc-9", "ar-2"] {
+            assert!(
+                e(&format!("Dup: {id} decide"))
+                    .unwrap_err()
+                    .contains("is not an open or started row"),
+                "{id}"
+            );
+        }
+        assert!(e("Bash: hc-8")
+            .unwrap_err()
+            .contains("lists nothing it covers"));
+        assert!(e("  Dup: hc-8 decide run rerun").unwrap_err().ends_with(
+            "does not name run rerun: the row that owes the fix names each one its line lists"
+        ));
+        fs::remove_dir_all(&notes).unwrap();
     }
 }

@@ -487,19 +487,12 @@ quarantine_gate() {
 # copies) gets its verdict from the checks pr_wait_checks reads, so it does not run here; elsewhere, and under --outage, it runs here, from
 # the merge-base, so what <base> changed since never reads as this PR's. Both accept a body line
 # "Dup: <row id> <name>..." as covering the copies it lists and "Bash: <row id> <tool>..." as covering the fleet
-# tools whose bash it grows (a grown function, file or call has no escape since ar-6688 P11), and only this script reads the boards: each such row must be open (`[ ]`) or started (`[/]`) on a lab sheet (a reader of its own:
-# item.sh and fleet-dispatch take only `[ ]` as open) and name every name on its
-# line, so a made-up or closed id, or a row about something else, is no escape.
+# tools whose bash it grows (a grown function, file or call has no escape since ar-6688 P11), and only this script reads the boards:
+# the store's body-escapes op (src/land/body.rs escapes) holds the row rules.
 # gate: al-shape-gate
 shape_gate() {
-  local out rc=0 mb list kind id names row miss
-  while read -r kind id names; do
-    row=$(lab_row "$id" | grep -m1 '^[[:space:]]*- \[[ /]\]' || true)
-    [ -n "$row" ] || fail shape "$kind: $id is not an open or started row on any sheet under ~/.notes/lab"
-    [ -n "$names" ] || fail shape "$kind: $id lists nothing it covers: the line is \"$kind: <row id> <name>...\""
-    miss=$(tr ' ,' '\n\n' <<<"$names" | grep . | while read -r f; do grep -qwF -- "$f" <<<"$row" || echo "$f"; done)
-    [ -z "$miss" ] || fail shape "$kind: $id does not name $(paste -sd' ' <<<"$miss"): the row that owes the fix names each one its line lists"
-  done < <(tr -d '\r' <<<"$body" | sed -nE 's/^[[:space:]]*(Dup|Bash):[[:space:]]*([a-z]+-[0-9]+)([^a-z0-9-].*)?$/\1 \2 \3/p')
+  local out rc=0 mb list
+  out=$(land_store body-escapes <<<"$body") || fail shape "$out"
   if [ "$outage" -eq 0 ] && git grep -qF shape-grow HEAD -- .github/workflows .forgejo/workflows 2>/dev/null; then
     echo "shape: CI runs shape-grow, so the checks carry its verdict"
     return 0

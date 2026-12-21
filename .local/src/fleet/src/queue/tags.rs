@@ -148,8 +148,8 @@ fn clock(b: &[u8]) -> bool {
     b.len() == 5 && b[2] == b':' && num_in(&b[..2], 0, 23) && num_in(&b[3..], 0, 59)
 }
 
-/// `at:HH:MM` or `at:YYYY-MM-DDTHH:MM`.
-fn time_tag(tag: &str) -> bool {
+/// `at:HH:MM` or `at:YYYY-MM-DDTHH:MM` (agent-land reads an `After deploy:` hold with it too).
+pub(crate) fn time_tag(tag: &str) -> bool {
     let b = tag.strip_prefix("at:").unwrap_or("").as_bytes();
     match b.len() {
         5 => clock(b),
