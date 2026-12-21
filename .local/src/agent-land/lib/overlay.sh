@@ -153,11 +153,9 @@ overlay_reds() {
 # of one gate share the clone's path, so the second reuses the first's deps. A tree with no fleet crate builds nothing, and
 # the copy an earlier REV left (the ignored target/ outlives `git clean -fd`) is removed first, so it never runs another
 # REV's build; a failed build fails. Why no target kept across landings: the clone's path holds the PID, and fleet's path
-# deps (../agent-core) sat outside its workspace before the one workspace (ar-10965), so cargo hashes their absolute path and no landing reused another's
+# deps (../agent-core) sat outside its workspace before the one workspace (ar-10965; dest is where the REV's own agent-core link points), so cargo hashes their absolute path and no landing reused another's
 # build; each left about 1G nothing removed, 80G on hp-victus and 206G on razer-laptop in two days (ar-10933).
 overlay_core() {
-  # dest: where the REV's own .local/bin/agent-core link points, the workspace build, or the fleet crate's on a REV
-  # from before the one workspace (ar-10965).
   local crate="$ov_dir/pub/.local/src/fleet" kept="$ov_dir/core.$1" out start left dest
   dest="$ov_dir/pub/.local/bin/$(readlink "$ov_dir/pub/.local/bin/agent-core" 2>/dev/null || echo ../src/target/release/agent-core)" && rm -f "$dest"
   [ -f "$crate/Cargo.toml" ] || return 0
