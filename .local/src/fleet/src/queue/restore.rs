@@ -75,6 +75,15 @@ fn restore_note(as_: &str, why: &str, restore_why: &str) -> String {
     )
 }
 
+/// The warning for a drop that closed on evidence (`done by <PR>: ...`, `duplicate of <twin>: ...`, which
+/// drop --done-by and --dup-of write): the restore takes cancel_as: and cancel_why: off the header, so
+/// the evidence is left in note: alone and the work may run again though a PR or a twin already did it.
+fn evidence_loss(slug: &str, as_: &str, why: &str) -> Option<String> {
+    let proof = (as_ == "done" && why.starts_with("done by "))
+        || (as_ == "duplicate" && why.starts_with("duplicate of "));
+    proof.then(|| format!("{slug} was dropped on evidence ({why}): the restore takes that off its header, so it is kept in note: only, and the work runs again though the evidence says it needs no run"))
+}
+
 /// What a restore writes on the done item's header: the queued stamps and its note, and the close, drop
 /// and launch stamps off. pos: stays, the place a queued item had.
 fn restore_fields(f: &Path, why: &str) -> (Vec<Pair>, Vec<&'static str>) {
@@ -138,6 +147,13 @@ fn restore_locked(s: &Setting, slug: &str, why: &str) -> Result<PathBuf, i32> {
     let items = owners::active_items(&s.dir);
     row_free(&items, slug, &f)?;
     owners_free(&items, slug, &f)?;
+    if let Some(w) = evidence_loss(
+        slug,
+        &store::field(&f, "cancel_as"),
+        &store::field(&f, "cancel_why"),
+    ) {
+        eprintln!("agent-queue: warning: {w}");
+    }
     let (pairs, drops) = restore_fields(&f, why);
     write(&f, &pairs, &drops)?;
     let dest = store::move_to(&s.dir, &f, "queued", "")
@@ -231,6 +247,19 @@ mod tests {
         ] {
             assert_eq!(restore_args(&args(&a)).unwrap_err(), want, "{a:?}");
         }
+    }
+
+    #[test]
+    fn a_drop_on_evidence_warns_and_a_drop_on_a_word_does_not() {
+        let w = evidence_loss("x", "done", "done by Org/game#8: its P3 did it").unwrap();
+        assert!(
+            w.contains("dropped on evidence (done by Org/game#8: its P3 did it)"),
+            "{w}"
+        );
+        assert!(evidence_loss("x", "duplicate", "duplicate of twin: same").is_some());
+        assert_eq!(evidence_loss("x", "moot", "done by Org/game#8: x"), None);
+        assert_eq!(evidence_loss("x", "done", "the loader went"), None);
+        assert_eq!(evidence_loss("x", "", ""), None);
     }
 
     #[test]
