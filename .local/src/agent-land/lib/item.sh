@@ -733,32 +733,15 @@ row_closed() {
 }
 
 # close_rows <id>...: each row still open on a board closes with this PR as proof, as the item's own row
-# does, unless another open item works it. A row notes refuses for open children is un-started, as the
-# item's own row is (`agent-queue store row-parent-unstart`). The PR is merged by now, so a row it cannot close is a line
-# with the command, never a failed landing.
+# does, unless another open item works it; a row notes refuses for open children is un-started, as the item's own
+# row is. `agent-queue close-merged` is the one close on a merge (fleet src/queue/closerows.rs): it says a line a row,
+# and the PR is merged by now, so a row it cannot close is a line with the command, never a failed landing.
 close_rows() {
-  local ids feed id hit prof proj lane out flag other
-  ids=$(printf '%s\n' "$@")
-  feed=$(notes board --json 2>/dev/null) || { echo "rows: notes board --json failed; close by hand: $(paste -sd' ' <<<"$ids")"; return 0; }
-  while IFS= read -r id; do
-    hit=$(jq -r --arg id "$id" '[.rows[]? | select(.id == $id)] | if length == 1 then .[0] | [.profile // "", .project // "", .owner // ""] | join("\u001f") else empty end' <<<"$feed" 2>/dev/null) ||
-      { echo "rows: notes board --json was not JSON; close by hand: $(paste -sd' ' <<<"$ids")"; return 0; }
-    if [ -z "$hit" ]; then echo "rows: $id is not one open row on any board, left as is"; continue; fi
-    IFS=$'\x1f' read -r prof proj lane <<<"$hit"
-    flag=(); [ "$lane" = agent ] && flag=(--owner agent)
-    other=$(row_worker "$proj:$id") || { echo "rows: agent-queue owner-check failed, so $id is not known free of another open item; close by hand: notes --profile $prof ptask $proj ${flag[*]:+${flag[*]} }done $id --proof pr:${pr_ref:-$pr}"; continue; }
-    if [ -n "$other" ]; then
-      echo "rows: $id left open, $other still works it (if it is dropped: notes --profile $prof ptask $proj ${flag[*]:+${flag[*]} }done $id --proof pr:${pr_ref:-$pr})"
-      continue
-    fi
-    if out=$(notes --profile "$prof" ptask "$proj" "${flag[@]}" done "$id" --proof "pr:${pr_ref:-$pr}${merged:+ commit:${merged:0:12}}" 2>&1); then
-      echo "rows: closed $id on $proj"
-    elif agent-queue store row-parent-unstart --slug "${item:-rows}" --key "$id" --error "$out" -- --profile "$prof" ptask "$proj" "${flag[@]}"; then
-      :   # refused for open children: un-started, it closes with the last of them (ar-8343, as the board step since ar-7955)
-    else
-      echo "rows: $id not closed ($(lastline "$out")): notes --profile $prof ptask $proj ${flag[*]:+${flag[*]} }done $id --proof pr:${pr_ref:-$pr}"
-    fi
-  done <<<"$ids"
+  local out rc=0
+  out=$(aq_retry close-merged ${item:+--slug "$item"} --pr "${pr_ref:-$pr}" ${merged:+--commit "$merged"} "$@") || rc=$?
+  [ -z "$out" ] || printf '%s\n' "$out"
+  # Exits 1 to 5 are a row's own, said in its line; any other is the verb failing (a busy lock, a bad call), which says nothing.
+  [ "$rc" -le 5 ] || echo "rows: agent-queue close-merged failed (exit $rc); close by hand: $*"
 }
 
 # close_plan_rows: once --plan has no open phase left, each row on its `rows:` line closes (plan_rows_due).
