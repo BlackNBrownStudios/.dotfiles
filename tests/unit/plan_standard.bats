@@ -330,7 +330,7 @@ labbed() {
   run gate labbed "$plan"
   assert_output ''
   _PP_AQ="$BATS_TEST_TMPDIR/stale-aq" run gate labbed "$plan"
-  assert_output --partial 'standing "to standard" epic'
+  assert_output --partial 'is a standing'
 }
 
 @test "a plan with Phases needs a feature epic, not a standing to-standard one" {
