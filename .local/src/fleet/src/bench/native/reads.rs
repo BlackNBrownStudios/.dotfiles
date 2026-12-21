@@ -44,7 +44,7 @@ pub fn source_attr(now: i64, cache: &Cache) -> Result<String, String> {
         sources_cmd: &sources_cmd,
         holds_cmd: &holds_cmd,
         items_cmd: &items_cmd,
-        vm: Some(vm.as_str()).filter(|_| !replay),
+        vm: (!replay).then_some(vm.as_str()),
         harnesses: &harnesses,
         outcomes_dir: &outcomes,
         cache: Some(&cache.dir),
