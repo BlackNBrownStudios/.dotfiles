@@ -90,13 +90,20 @@ impl Ledger {
         }
         let text = std::fs::read(&self.file).ok()?;
         let since = (self.now - self.days * 86400) as f64;
-        let all = json::slurp(&String::from_utf8_lossy(&text), "the plan ledger").ok()?;
+        let all = slurp(&String::from_utf8_lossy(&text), "the plan ledger")?;
         Some(
             all.into_iter()
                 .filter(|v| v.at("epoch").as_f64().is_some_and(|e| e >= since))
                 .collect(),
         )
     }
+}
+
+/// [`json::slurp`], saying why on stderr: no answer alone reads as a pass with nothing to do.
+pub(crate) fn slurp(text: &str, what: &str) -> Option<Vec<Value>> {
+    json::slurp(text, what)
+        .map_err(|e| eprintln!("plan-phases: {e}"))
+        .ok()
 }
 
 /// `.key // ""`.
@@ -199,7 +206,7 @@ fn has_open_phase(plan: &str) -> bool {
 }
 
 fn items_of(listing: &str) -> Option<Vec<Item>> {
-    let values = json::slurp(listing, "the queue").ok()?;
+    let values = slurp(listing, "the queue")?;
     Some(values.iter().map(Item::from_json).collect())
 }
 
@@ -597,7 +604,7 @@ type PlanItems = (HashMap<String, Vec<String>>, HashMap<String, String>);
 fn plan_items(listing: &str) -> Option<PlanItems> {
     let named = Ere::new("/plans/([^/[:space:]]+/)*([^/[:space:]]+\\.md)");
     let (mut slugs, mut rows) = PlanItems::default();
-    for v in json::slurp(listing, "the queue").ok()? {
+    for v in slurp(listing, "the queue")? {
         let slug = field(&v, "slug");
         let task = field(&v, "task");
         let mut names: BTreeSet<String> = task

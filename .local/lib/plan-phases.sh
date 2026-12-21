@@ -20,9 +20,11 @@ _PP_AQ="${_PP_AQ:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/agent-q
 _pp_store() { "$_PP_AQ" store "$@"; }
 # _pp_test <op> <plan file>: a yes/no op (exit 0 yes, 1 no). Any other exit is no answer (the binary missing or
 # stale: 127, 64), so it is said on stderr and passed on, never read as a plain "no".
-_pp_test() {
+_pp_test() { _pp_checked "$1" -- "$2"; }
+# _pp_checked <op> <args...>: _pp_test for a yes/no op with flags.
+_pp_checked() {
   local rc=0
-  _pp_store "$1" -- "$2" || rc=$?
+  _pp_store "$@" || rc=$?
   [ "$rc" -le 1 ] || echo "plan-phases: the plan op $1 failed (exit $rc): the binary is missing or older than this lib" >&2
   return "$rc"
 }
@@ -465,12 +467,12 @@ plans_orphaned() {
 # read would show every plan as carried by nothing.
 plan_board_rows() { _pp_store plan-board-rows <<<"$1"; }
 
-# plan_carried <plan> <plan_board_rows output> -> 0 when the board carries an orphaned plan's open phases:
+# plan_carried <plan> <plan_board_rows output> -> 1 when nothing does (any other failure is no answer), 0 when the board carries an orphaned plan's open phases:
 # an open row names its file (`/<slug>.md`, as agent-queue's phase briefs do, or the older `<slug> P<n>`
 # title), or a reconcile_plans filing record (PLANS_FILED) covers every phase open now. A record with no
 # phase set (written before ar-4900) covers whatever is open. reconcile_plans files a plan this passes over;
 # fleet-bench's plans_unqueued counts the orphans it fails on, the ones reconcile could not carry (ar-6523).
 plan_carried() {
   plan_store_ready || return 2
-  _pp_store plan-carried --filed "${PLANS_FILED:-${FLEET_DISPATCH_DIR:-$_PP_DISPATCH}/plans-filed}" -- "$1" <<<"$2"
+  _pp_checked plan-carried --filed "${PLANS_FILED:-${FLEET_DISPATCH_DIR:-$_PP_DISPATCH}/plans-filed}" -- "$1" <<<"$2"
 }

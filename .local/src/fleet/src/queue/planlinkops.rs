@@ -7,7 +7,7 @@
 //! 64 a bad call.
 
 use crate::call::{emit, whole, Call};
-use crate::json::{self, Value};
+use crate::json::Value;
 use crate::planlinks::{self, Commands, Ledger, Plans};
 
 pub(crate) const OPS: [(&str, &[&str]); 6] = [
@@ -48,7 +48,7 @@ pub(crate) fn run(c: &Call) -> Result<i32, String> {
             json_lines(planlinks::unheld(&ledger(c)?, &Commands, &recent))
         }
         "plan-orphaned" => {
-            let unheld = json::slurp(&c.stdin_text()?, "plan-orphaned's stdin").ok();
+            let unheld = planlinks::slurp(&c.stdin_text()?, "plan-orphaned's stdin");
             json_lines(unheld.and_then(|u| planlinks::orphaned(u, &Commands)))
         }
         "plan-board-rows" => answer(planlinks::board_rows(&c.stdin_text()?)),
