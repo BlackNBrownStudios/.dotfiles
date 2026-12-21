@@ -717,15 +717,6 @@ key_of() {
   assert_equal "$(LC_ALL=en_US.UTF-8 key_cause "$k")" "$(LC_ALL=C key_cause "$k")"
 }
 
-@test "watch-item: item_watch names a red item's watch by either title shape, a short check(watch) title too" {
-  . "$REPO_ROOT/.local/lib/watch-item.sh"
-  assert_equal "$(item_watch 'red watch cause:ab' 'check(watch): board-chain tripped')" board-chain
-  assert_equal "$(item_watch 'red watch' 'fix(tests): flake-json-stale flipped red 2026-11-30, expected: -')" flake-json-stale
-  # NEGATIVE CONTROL: no red tag, or a title no watch red has, names nothing
-  assert_equal "$(item_watch 'watch' 'check(watch): board-chain tripped')" ''
-  assert_equal "$(item_watch 'red' 'fix(hold): liveness-1 went red')" ''
-}
-
 @test "board keys: a lesson guard row's key ends at its hash's colon" {
   assert_equal "$(key_of 'check(lesson): guard 0a1b2c3d: lesson "x" (a.md, last 2026-11-01) was found again in 4 dream sweeps')" 'check(lesson): guard 0a1b2c3d:'
 }

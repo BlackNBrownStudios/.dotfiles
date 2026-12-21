@@ -82,7 +82,7 @@ parked_partial() {
   echo 'MERGED 2026-06-01T00:00:00Z' > "$NOTES_FIXTURE/pr.state"
   run cmd_reap
   assert_output --partial 'ended: its final landing, after o/game#12 merged as a partial, now that o/game#12 merged)'
-  # NEGATIVE CONTROL: without partial_unpark this read "queued|fix|1 <head>|o/game#12".
+  # NEGATIVE CONTROL: without the unpark drop (pr_owner_drop) this read "queued|fix|1 <head>|o/game#12".
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, (.pr_owner // ""), (.fix_tries // ""), (.partial_parked // "")] | join("|")')" "queued|||"
 }
 

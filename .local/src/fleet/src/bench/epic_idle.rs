@@ -13,10 +13,11 @@
 //!   any of its rows, and its head waits on no time still ahead: the epics epic_idle_h grades. A
 //!   human row waits on the human by design; a time gate is a set wait.
 //! - `head`: the open agent row filed first (oldest since, then lowest number).
-//! - `blocked_by`: the steps from head to its cause: `after <row or item>` hops, then an open ask,
-//!   a hold, an item in review, the queue's own hold, a queue position, a gate tag, a row the human
-//!   owns (`owner human`) or `no owner`; five hops at most. An after/ or ask/ tag whose row closed
-//!   or whose ask was answered holds nothing.
+//! - `blocked_by`: the steps from head to its cause: `after <row or item>` hops (an after/ row of
+//!   another project too, found by its id), then an open ask, a hold, an item in review (with the
+//!   merge ask or the second agent's validate item it waits on), the queue's own hold, a queue
+//!   position, a gate tag, a row the human owns (`owner human`) or `no owner`; five hops at most.
+//!   An after/ or ask/ tag whose row closed or whose ask was answered holds nothing.
 //!
 //! and the object gains `idle_sources {items, feed, asks, moves, read}`.
 
@@ -117,7 +118,8 @@ fn rank(i: &Value) -> u8 {
     }
 }
 
-/// The asks an item waits on: its `ask` field and each `ask:<id>` or `ask:<id>=...` tag.
+/// The asks an item waits on: its `ask` field, its `merge_ask` (`<id> <head sha>`, the approval
+/// agent-land waits on) and each `ask:<id>` or `ask:<id>=...` tag.
 fn item_asks(i: &Value) -> Vec<String> {
     let tags = field(i, "tags")
         .split(' ')
@@ -125,6 +127,12 @@ fn item_asks(i: &Value) -> Vec<String> {
     let mut v: Vec<String> = tags
         .map(|t| t.split('=').next().unwrap_or("").into())
         .collect();
+    v.extend(
+        field(i, "merge_ask")
+            .split_whitespace()
+            .next()
+            .map(String::from),
+    );
     if i.at("ask").truthy() {
         v.insert(0, i.at("ask").text());
     }
@@ -231,6 +239,21 @@ impl<'a> Ctx<'a> {
             .collect()
     }
 
+    /// The key of an after/ gate's row: in project `p`, else the one row of another project with
+    /// that id (mkt-57 waits after db-722, a dodginballs row); an id two projects share holds none.
+    fn after_key(&self, p: &str, id: &str) -> Option<String> {
+        let k = format!("{p}:{id}");
+        if self.rows.contains_key(&k) {
+            return Some(k);
+        }
+        let mut m = self
+            .rows
+            .keys()
+            .filter(|k| k.split_once(':').is_some_and(|(_, x)| x == id));
+        let (a, b) = (m.next(), m.next());
+        a.filter(|_| b.is_none()).cloned()
+    }
+
     /// `ask <id>`, with `, parked to MM-DD HH:MM` while it is parked, for a pending or stale ask.
     fn ask_open(&self, id: &str) -> Option<String> {
         let a = self
@@ -272,7 +295,7 @@ impl<'a> Ctx<'a> {
         let after = g
             .iter()
             .filter_map(|t| t.strip_prefix("after/"))
-            .find(|x| self.rows.contains_key(&format!("{p}:{x}")));
+            .find_map(|x| Some((x, self.after_key(p, x)?)));
         let (st, slug, hold) = i.map_or(("", "", ""), |i| {
             (field(i, "state"), field(i, "slug"), field(i, "hold"))
         });
@@ -292,12 +315,8 @@ impl<'a> Ctx<'a> {
             vec![format!("running {slug}")]
         } else if !holds.is_empty() {
             holds
-        } else if st == "review" {
-            let pr = i
-                .map(|i| i.at("pr"))
-                .filter(|v| v.truthy())
-                .map_or(String::new(), |v| format!(" ({})", v.text()));
-            [vec![format!("review {slug}{pr}")], wait].concat()
+        } else if let Some(i) = i.filter(|_| st == "review") {
+            self.review_steps(i, wait)
         } else if !wait.is_empty() {
             wait
         } else if let Some(q) = qafter {
@@ -305,11 +324,58 @@ impl<'a> Ctx<'a> {
                 format!("after {q}"),
                 self.active.get(q).map_or("", |x| field(x, "row")),
             )
-        } else if let Some(a) = after {
-            hop(format!("after {a}"), &format!("{p}:{a}"))
+        } else if let Some((a, next)) = after {
+            hop(format!("after {a}"), &next)
         } else {
             vec![self.rest(r, i, &g)]
         }
+    }
+
+    /// An item in review: `review <slug> (<pr>)`, then the open asks it waits on (a merge ask among
+    /// them), then its second agent's check.
+    fn review_steps(&self, i: &Value, wait: Vec<String>) -> Vec<String> {
+        let pr = Some(i.at("pr"))
+            .filter(|v| v.truthy())
+            .map_or(String::new(), |v| format!(" ({})", v.text()));
+        let head = format!("review {}{pr}", field(i, "slug"));
+        let mut v = vec![head];
+        v.extend(wait);
+        v.extend(self.validate_step(i));
+        v
+    }
+
+    /// `queued <slug>, #<place> of <all queued>`.
+    fn queue_pos(&self, slug: &str) -> String {
+        let pos = self
+            .queued
+            .iter()
+            .position(|x| *x == slug)
+            .map_or(0, |x| x + 1);
+        format!("queued {slug}, #{pos} of {}", self.queued.len())
+    }
+
+    /// The step a review item's second-agent check adds: the item its `validate:` names, else a
+    /// live `validate` item filed `after:` it (the link chain_local reads too); a queued one by its
+    /// place, since its own hold only points back at the review.
+    fn validate_step(&self, review: &Value) -> Option<String> {
+        let slug = field(review, "slug");
+        let linked = |v: &&Value| {
+            field(v, "after") == slug && field(v, "tags").split(' ').any(|t| t == "validate")
+        };
+        let by_after = || {
+            let vs = self.active.values().copied().filter(linked);
+            vs.min_by(|a, b| field(a, "slug").cmp(field(b, "slug")))
+        };
+        let v = self
+            .active
+            .get(field(review, "validate"))
+            .copied()
+            .or_else(by_after)?;
+        let vs = field(v, "slug");
+        Some(match field(v, "state") {
+            "queued" => self.queue_pos(vs),
+            st => format!("{st} {vs}"),
+        })
     }
 
     /// The cause of a row nothing above holds: the queue's own hold, its queue position, a human
@@ -328,12 +394,7 @@ impl<'a> Ctx<'a> {
         if !hold.is_empty() {
             hold.into()
         } else if st == "queued" {
-            let pos = self
-                .queued
-                .iter()
-                .position(|x| *x == slug)
-                .map_or(0, |x| x + 1);
-            format!("queued {slug}, #{pos} of {}", self.queued.len())
+            self.queue_pos(slug)
         } else if owner != "agent" {
             format!("owner {owner}")
         } else {
@@ -342,7 +403,7 @@ impl<'a> Ctx<'a> {
     }
 
     /// The newest move across an epic's rows and items: a row's start, merge or close, an item's
-    /// start, review or finish, an answer to an ask they wait on.
+    /// start, review or finish, an answer to an ask they wait on (a merge ask's approval too).
     fn last_moved(
         &self,
         p: &str,
