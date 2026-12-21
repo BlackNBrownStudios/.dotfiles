@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-dispatch lib/row-facts.sh: Reads the facts of each board row (stage, kind, tier, worker, size, sprint, priority, gates, signatures, scope and holds) and emits the eligible rows (candidates, covered).
+# fleet-dispatch lib/row-facts.sh: Reads the facts of each board row (stage, kind, tier, worker, size, sprint, priority, gates, signatures, scope and holds) and emits the eligible rows (candidates).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # A row's rank is priority.sh's prio_text_rank_set (PRIO): a bare row is the row grammar's default, as the queue gets it.
@@ -228,138 +228,6 @@ asker_map() {
 # when the record does not reach the row.
 row_asker() { asker_map; jq -r --arg k "$1" '.[$k] // empty' <<<"$ASKER_MAP"; }
 
-# land_wait <slug>: 0 while reap_stuck holds a partial settle_partial parked for its final landing (PARTIAL_LAND_TITLE).
-land_wait() { [[ "$(sed -n 2p "$DIR/stuck/$1" 2>/dev/null)" == "$PARTIAL_LAND_TITLE"* ]]; }
-
-# lock_holders -> "<slug><TAB><key>" for every active queue item that holds a lock; fails on an unread queue, so runnable
-# never reads a failed read as nothing held. A lock key is "<project>:<path>" (a file the item's work changes) or one
-# merge's "<project>/deploy-pr-<N>" and "<project>/after-merge" (below), lowercased. An item holds from its start until
-# reap closes it, so a session that ended unreaped still holds. The files of an item are item_files': its worktree's diff
-# from the base while it has one here, else the file list of each PR it has open. An item that changes no file (a validate
-# item, a check, a design) holds no file, so it needs no rule of its own. A queued item holds only with work in flight
-# (no branch:, pr: or open_pr:, none: hc-1865 kept hc-1864 off for 11h, ar-8361) and with no hold: one parked on an ask, an at:,
-# an after: or a takes: gate holds nothing, PR or not, and its landing rebases onto what merged meanwhile (ar-10103, parked
-# on ask YAqQBN with #6074 open, held agent-runtime/dispatch from 2026-12-17 02:33 behind 11 queued items and about 72 rows).
-# Nor does a red item reap holds in review for its watch (watch_wait: reap read its session gone, its PR merged, and the
-# close waits on the watch reading OK): one in review whose every pr: has its merged: commit, no partial landing left, whose
-# marker was written since its started:, so a --repeat rerun's live session is not read by an old run's marker. Why: ar-3447
-# and ar-4665 held agent-runtime/watch for days (ar-8064). Nor a partial settle_partial parked in review (land_wait: reap
-# read its session gone after a second run ended without its final landing) whose every pr: and open_pr: is in landed_by,
-# agent-land's record of each merge (partial_waits_on's list, by its PARTIAL_REST_JQ, is empty), its marker again newer than
-# started:. Why: ucp-4319 held unity-core-playground/tests from 2026-12-07 with both PRs merged (ar-9022). Nor one that sat
-# past DISPATCH_ORPHAN_HOURS and waits on the ask reap_stuck posted (queued on it, its marker gone; ar-9811). Either one
-# whose rest the PR store reads closed unmerged (schedules-sync prs all --state closed) holds none either: nothing of it is
-# in flight, and its ask decides retry or close. A store that cannot be read keeps the hold (ar-9835).
-#
-# LOCK_JQ is what an item locks, once: lock_holders reads who holds and runnable who waits. in_flight is work of its own in
-# flight. named_paths are the repo paths the item's task, title and plan phase name (dir/name.ext, or an extensionless one under
-# two directories or more, such as .local/bin/agent-land), which is all the files a queued item can be known by before it has
-# changed any; an item that names none locks nothing and starts, and git resolves what two edits of one file make at rebase.
-# A path leading with "/" or "~" is outside the repo and is none, and so is a #tag at a word's start (the gates #at/YYYY-MM-DD/HHMM, #ask/<id>/<verb>,
-# #pr/<owner>/<repo>/<N> read as a path of two directories) and its untagged form, at/<date> and pr/<owner>/<repo>/<N>,
-# so two items waiting on one hour never wait on each other (ar-10654). A real ask/ or after/ directory is still a path. A validate item reads a PR and writes none: it names none, so
-# it never waits behind the author's files while the author waits on its verdict (the /code-review high of ar-10415, ar-9852).
-# The items a merge leaves are the one lock that is not a file (agent-land deploy_steps and after_merge_steps, slugs
-# after-deploy-<N>-... and after-merge-<sha7>-<N>-...): they are ordering, not a collision. merge_keys gives each its merge's
-# own key, <project>/deploy-pr-<N>, and an after-merge apply <project>/after-merge too. So one merge's After deploy: steps
-# run one at a time and only once that merge's apply is done, and a project's applies run one at a time, while steps of
-# different merges run at once. Why: one merge's steps can be a migrate then a restart, and a step checks what its apply
-# made live (the /code-review of #6099). Two repos of one project can share a PR number: those merges then wait on each other too.
-LOCK_JQ='def words: [(. // "" | tostring) | splits("\\s+") | select(. != "")];
-    def in_flight: any(.branch, .pr, .open_pr; words | length > 0);
-    def merge_pr: [.slug // "" | (capture("^after-deploy-(?<n>[0-9]+)-"), capture("^after-merge-[0-9a-f]{7}-(?<n>[0-9]+)-")) | .n][0];
-    def merge_keys: merge_pr as $n
-      | if $n == null then []
-        elif (.slug | startswith("after-deploy-")) then ["\(.project)/deploy-pr-\($n)"]
-        else ["\(.project)/after-merge", "\(.project)/deploy-pr-\($n)"] end
-      | map(ascii_downcase);
-    def validating: (.tags | words | index("validate")) != null;
-    def named_paths: if validating then [] else [((.task // ""), (.title // ""), (.phase_keys // "" | tostring)) | gsub("(?<![\\w/.~:-])#[^\\s]*"; " ")
-      | scan("(?<![\\w/.~:-])(?:(?:[\\w.-]+/)+[\\w-]+\\.[A-Za-z][A-Za-z0-9]*|(?:[\\w.-]+/){2,}[\\w-]+)") | select(test("^(at/[0-9]{4}-[0-9]{2}-[0-9]{2}|pr/[^/]+/[^/]+/[0-9]+$)") | not)] | unique end;
-    def lock_keys: if merge_pr != null then merge_keys else (.project as $p | named_paths | map("\($p):\(.)" | ascii_downcase)) end;'
-
-# item_files <session> <open PR refs> -> the repo paths an active item changes, one a line: its worktree's diff from the
-# base (committed, staged, unstaged and new files) while that worktree is here (~/.worktrees/<session name>), else the
-# file list of each GitHub PR it has open (so_gh_pr_files). What cannot be read is no file: the item holds nothing, and
-# git resolves the overlap at rebase. A list is read again only past LOCK_FILES_TTL, so a pass over 20 items is no
-# git or gh call each (files_cached).
-LOCK_FILES_TTL=120   # seconds; nothing announces a file edited in a worktree, so its list is read again on this cadence
-LOCK_PR_TTL=600      # seconds; a PR's file list moves only with a push, and each read is a gh api call (api-clients.md), so it is read at a fifth the rate
-item_files() {
-  local name=${1#*:} ref
-  if [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] && [ -e "$HOME/.worktrees/$name/.git" ]; then
-    files_cached "$LOCK_FILES_TTL" "wt-$name" wt_files "$HOME/.worktrees/$name"
-    return 0
-  fi
-  for ref in $2; do
-    [[ "$ref" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+#[0-9]+$ ]] || continue
-    files_cached "$LOCK_PR_TTL" "pr-${ref//[\/#]/_}" so_gh_pr_files "${ref%#*}" "${ref##*#}"
-  done
-  return 0
-}
-
-# wt_files <worktree> -> the paths the checkout differs from the base in, where the base is origin/HEAD's (origin/main
-# when it has no HEAD) merge base: what its PR will list.
-wt_files() {
-  local base
-  base=$(git -C "$1" merge-base HEAD origin/HEAD 2>/dev/null || git -C "$1" merge-base HEAD origin/main 2>/dev/null) || return 1
-  { git -C "$1" diff --name-only --no-renames "$base" && git -C "$1" ls-files --others --exclude-standard; } 2>/dev/null
-}
-
-# files_cached <ttl seconds> <key> <command...> -> the command's output, from the file it was kept in while that is
-# under <ttl> old; a miss also removes the lists a day old, so the directory holds only recent items. A failed read keeps the last list (touched, so it is not asked again at once), and with none
-# keeps an empty one: item_files reads no file from it.
-files_cached() {
-  local ttl=$1 f="$DIR/lock-files/$2" out; shift 2
-  if [ -e "$f" ] && [ $(( $(date +%s) - $(stat -c %Y "$f" 2>/dev/null || echo 0) )) -lt "$ttl" ]; then cat "$f"; return 0; fi
-  mkdir -p "$DIR/lock-files" 2>/dev/null
-  find "$DIR/lock-files" -type f -mtime +0 -delete 2>/dev/null
-  if out=$("$@" 2>/dev/null); then printf '%s\n' "$out" | sed '/^$/d' > "$f.$$" && mv -f "$f.$$" "$f"
-  elif [ -e "$f" ]; then touch "$f"
-  else : > "$f"; fi 2>/dev/null
-  cat "$f" 2>/dev/null
-  return 0
-}
-
-lock_holders() {
-  local f k gone=() q m rest out closed='[]' kind slug project session prs file
-  for f in "$DIR"/stuck/*; do
-    [ -e "$f" ] || continue
-    if watch_wait "${f##*/}"; then k=watch; elif land_wait "${f##*/}"; then k=land; else continue; fi
-    gone+=("${f##*/}" "$k" "$(stat -c %Y "$f")")
-  done
-  q=$(active_items) || return 1
-  m='def marked($k): ($ARGS.positional | [range(0; length; 3) as $i | {key: .[$i], value: {k: .[$i + 1], at: (.[$i + 2] | tonumber)}}]
-      | from_entries)[.slug] as $t | $t != null and $t.k == $k and $t.at >= (.started // "" | tostring | try fromdateiso8601 catch 0);
-    def partial: (.partial // "" | tostring) == "yes";
-    def parked_partial: partial and ((.state == "review" and marked("land")) or (.state == "queued" and (.tags // "" | test("(^| )ask:"))));'
-  # The PR store is read only while a parked partial still waits on a PR: one read a call then, about 0.2 s beside
-  # agent-queue list's 0.5 s (measured 2026-12-16), and none otherwise.
-  rest=$(jq -r "$PARTIAL_REST_JQ$m"'select(parked_partial) | partial_rest[]' --args ${gone[@]+"${gone[@]}"} <<<"$q" 2>/dev/null) || return 1
-  if [ -n "$rest" ]; then
-    # Exit 1 is a repo synced over 30 minutes ago, the rest still printed: a PR it reads closed stays closed.
-    # Any other failure reads nothing closed, so every rest keeps its hold.
-    out=$(schedules-sync prs all --state closed 2>/dev/null)
-    case $? in 0 | 1) closed=$(jq -c 'map("\(.repo)#\(.number)" | ascii_downcase)' <<<"$out" 2>/dev/null) || closed='[]' ;; esac
-    [ -n "$closed" ] || closed='[]'
-  fi
-  # A unit separator, not a tab: a tab is IFS whitespace, and read folds an empty field into the next.
-  out=$(jq -r --slurpfile closed <(printf '%s\n' "$closed") "$PARTIAL_REST_JQ$LOCK_JQ$m"'
-    def landed: (.pr | words | length) as $n | $n > 0 and (.merged | words | length) >= $n;
-    def rest_settled: any(.pr, .open_pr; words | length > 0) and (partial_rest | map(ascii_downcase | IN($closed[0][]) | not) | any | not);
-    select(.state != "queued" or (in_flight and .hold == null))
-    | select((parked_partial and rest_settled) or (.state == "review" and (partial | not) and landed and marked("watch")) | not)
-    | if merge_pr != null then merge_keys[] as $k | "key\u001f\(.slug)\u001f\($k)"
-      else "work\u001f\(.slug)\u001f\(.project)\u001f\(.session // "")\u001f\([.open_pr // "", (if (.merged | words | length) == 0 then .pr // "" else "" end)] | map(select(. != "")) | join(" "))\u001f\(named_paths | join(" "))" end' --args ${gone[@]+"${gone[@]}"} <<<"$q" 2>/dev/null) || return 1
-  while IFS=$'\x1f' read -r kind slug project session prs named; do
-    case $kind in
-      key) printf '%s\t%s\n' "$slug" "$project" ;;   # the key, in the third field's place
-      work) { item_files "$session" "$prs"; tr ' ' '\n' <<<"$named"; } | sed '/^$/d' | sort -u | while IFS= read -r file; do printf '%s\t%s\n' "$slug" "${project,,}:${file,,}"; done ;;
-    esac
-  done <<<"$out"
-  return 0
-}
-
 # row_lane <profile> <project> <lane> <key> -> the lane the row is on: the one given, else the other
 # board's, said on stderr; exit 1 when it is on neither. A hand start typed without --agent found
 # nothing and was told its open agent row was "no longer open" (2026-11-19).
@@ -440,20 +308,4 @@ unlisted_projects() {
     done <<<"$list"
   done
   for name in "$@"; do [ -z "${why[$name]}" ] || printf '%s\t%s\n' "$name" "${why[$name]}"; done
-}
-
-# cmd_covered -> the projects whose agent rows an untagged worker takes, one a line: each project of
-# DISPATCH_PROFILES at stage dev or later (dispatchable; a draft is not listed, though its stage rollup row and the rows under it dispatch, so triage files no new draft row for a worker), with a repo, and not off (off_project; a backfill project is listed, since its rows are agent work that starts later); none
-# when no untagged worker reads the agent lane. inbox-triage's lane rule reads it, so a line for one
-# of them is filed where the worker reads.
-cmd_covered() {
-  local prof name sheet repo _v
-  workers --reads agent || return 0
-  for prof in $DISPATCH_PROFILES; do
-    while IFS=$'\t' read -r name sheet _v _; do
-      [ -n "$name" ] && [ -z "$(off_project "$name")" ] && dispatchable "$(stage_of "$sheet")" || continue
-      repo=$(project_repo_path "$name")
-      [ -n "$repo" ] && [ -d "$repo" ] && echo "$name"
-    done < <(notes --profile "$prof" projects 2>/dev/null)
-  done | sort -u
 }

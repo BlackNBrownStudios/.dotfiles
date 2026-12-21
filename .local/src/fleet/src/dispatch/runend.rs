@@ -106,9 +106,7 @@ fn timeout_s(map: &Value, h: &str) -> String {
 /// The worker's own `fleet-dispatch item-end`, over fleet-host-run (the one ssh path); its first
 /// line when that is one end reason's word, else nothing.
 fn remote(host: &str, agent: &str, ids: &[String]) -> Option<String> {
-    let bin = crate::front::local()
-        .map(|l| l.join("bin/fleet-host-run").display().to_string())
-        .unwrap_or_else(|_| "fleet-host-run".to_string());
+    let bin = super::hop::host_run();
     // the ids in the order the item lists them, as the bash passed its words
     let mut words = vec![bin.as_str(), host, "fleet-dispatch", "item-end", agent];
     words.extend(ids.iter().rev().map(String::as_str));

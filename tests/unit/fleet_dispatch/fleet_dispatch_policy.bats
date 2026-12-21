@@ -33,9 +33,30 @@ load 'main'
   assert_failure
   assert_equal "$(held_short 'budget: out (until 09:00)' 2>/dev/null)" 'budget: out (until 09:00)'
   assert_equal "$(held_short '' 2>&1)" ''
+  # a store that answers with nothing (a reason that is all notes) keeps the reason, with no warning
+  dispatch_store() { :; }
+  assert_equal "$(held_short 'budget: out (until 09:00)' 2>&1)" 'budget: out (until 09:00)'
+  dispatch_store() { echo "fleet-dispatch store: unknown op $1" >&2; return 2; }
   run stopped_line
   assert_equal "$status" 2
   assert_output --partial 'a standing hold is unknown'
+}
+
+@test "report: a policy path only the conf sets is the one its sig hashes, as the judge's bash stamps it" {
+  local other="$SANDBOX/other-policy.md"
+  printf '%s\n' 'policy' '- (fits) another file' > "$other"
+  unset DISPATCH_POLICY
+  dispatch_conf "DISPATCH_POLICY=$other"
+  row game agent 'conf policy' "- [ ] conf policy $T"
+  DISPATCH_POLICY="$other" verdict game agent 'conf policy' dispatch
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" report
+  assert_success
+  assert_output --partial 'conf policy'
+  refute_output --partial 'stale: policy changed'
+  # NEGATIVE CONTROL: the same verdict under an edited policy file reads stale
+  echo 'policy v2' >> "$other"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" report
+  assert_output --partial 'stale: policy changed'
 }
 
 @test "tier3 gate: only rows tier 3 alone holds back; a requested row goes, decisions, devices, the human's machine and lower tiers stay out" {

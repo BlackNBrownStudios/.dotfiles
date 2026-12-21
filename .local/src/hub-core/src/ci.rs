@@ -50,9 +50,7 @@ const LONG_RUN_SECS: i64 = 3600;
 
 /// Labels every runner and job carries, left out of NEEDS: they say where, not what.
 const COMMON: &[&str] = &["self-hosted", "linux"];
-/// The machine GitHub's own runners are in the CI tables: a place a job runs, never a kind. The
-/// exporter files a job there under the kind it would have on ours, with `hosted="true"`.
-pub const HOSTED: &str = "github-hosted";
+pub use agent_core::prom::HOSTED;
 
 /// Waiting groups the glance names under NEXT.
 const NEXT: usize = 5;
@@ -287,7 +285,7 @@ pub struct JobKind {
 #[derive(Serialize, Default, Clone, Debug, PartialEq)]
 pub struct Host {
     pub host: String,
-    /// `Machine::state`: `up`, or `NotReady`, `quarantined`, `off for CI`, `cordoned` for a node that takes no job.
+    /// `Machine::state`: `up`, or `NotReady`, `quarantined`, `cordoned` for a node that takes no job.
     pub state: String,
     /// Jobs running there (`Machine::busy`).
     pub busy: u32,

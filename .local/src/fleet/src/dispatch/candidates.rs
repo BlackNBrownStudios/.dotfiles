@@ -13,7 +13,7 @@ use super::pace::has_tag;
 use super::rank::{open_row, rank_fields, t3_row, Board, Regs, Today};
 use super::rowfacts::{self, cleanup_of, scope_off, t3_skips, Holds};
 use super::walkload::{row_kinds, Kinds};
-use super::{board, sys, verbs, walk};
+use super::{board, covered, sys, verbs, walk};
 use crate::call::{need, say, Call};
 use crate::ere::Ere;
 use crate::json::{self, Value};
@@ -305,52 +305,6 @@ fn keyed_rows(list: &str) -> String {
     out.join("\n")
 }
 
-/// lab_head_tag: the first `#word` of `vocab` above the page's first `## ` heading; below it are
-/// the rows, whose tags are facts about single tasks.
-fn head_tag(page: &str, vocab: &[&str]) -> String {
-    for line in page.lines().take_while(|l| !l.starts_with("## ")) {
-        for w in line.split_whitespace() {
-            let Some(t) = w.strip_prefix('#') else {
-                continue;
-            };
-            let t: String = t
-                .to_ascii_lowercase()
-                .chars()
-                .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-".contains(*c))
-                .collect();
-            if vocab.contains(&t.as_str()) {
-                return t;
-            }
-        }
-    }
-    String::new()
-}
-
-/// stage_of: the stage the project's sheet declares on the page notes names (`notes projects
-/// --front-page`), empty when it declares none or the page could not be named (said).
-fn stage_of(sheet: &str, ladder: &[&str]) -> String {
-    let dir = Path::new(sheet)
-        .parent()
-        .map(|p| p.display().to_string())
-        .unwrap_or_default();
-    let r = sys::read(&["notes", "projects", "--front-page", &dir], None);
-    if !r.ok() || r.out.is_empty() {
-        eprintln!("lab_front_page: notes projects --front-page printed no path for {dir}");
-        return String::new();
-    }
-    let page = std::fs::read(&r.out).unwrap_or_default();
-    head_tag(&String::from_utf8_lossy(&page), ladder)
-}
-
-/// stage_scope: Some(false) for a project at dev or later, Some(true) for a draft below dev, which
-/// takes only its stage rollup row and the rows under it (board::draft_scope), None for no stage on
-/// the ladder.
-fn stage_scope(stage: &str, ladder: &[&str]) -> Option<bool> {
-    let at = |w: &str| ladder.iter().position(|l| *l == w);
-    let s = at(stage)?;
-    Some(at("dev").is_none_or(|dev| s < dev))
-}
-
 /// project_repo_path, only when it is a checkout here.
 fn repo_of(map: Option<&project_map::Registry>, project: &str) -> Option<String> {
     let p = map?.repo_path(project)?;
@@ -571,10 +525,12 @@ impl Pass<'_> {
         if ladder.is_empty() {
             return;
         }
-        let stage = stage_of(sheet, &ladder);
-        let Some(draft) = stage_scope(&stage, &ladder) else {
+        // No stage is the human's question; a draft below dev takes only its stage rows
+        // (board::draft_scope).
+        let Some(stage) = covered::stage(sheet, &ladder) else {
             return;
         };
+        let draft = !covered::dispatchable(stage, &ladder);
         let off = var("DISPATCH_OFF_PROJECTS")
             .split_whitespace()
             .any(|p| p == name)
@@ -603,7 +559,7 @@ impl Pass<'_> {
             b: Board {
                 profile,
                 project: name,
-                stage: &stage,
+                stage,
                 repo: &repo,
                 pidle,
             },
@@ -1129,28 +1085,6 @@ fn idle_repos(classes: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const LADDER: [&str; 5] = ["draft", "dev", "alpha", "beta", "prod"];
-
-    #[test]
-    fn a_stage_is_the_first_ladder_tag_above_the_first_section() {
-        assert_eq!(
-            head_tag("# G\n#urgent #Beta, #dev\n## Rows\n", &LADDER),
-            "beta"
-        );
-        // NEGATIVE CONTROLS: a row's tag, a word outside the ladder, a heading's own hashes
-        assert_eq!(head_tag("# G\n## Rows\n- [ ] x #beta\n", &LADDER), "");
-        assert_eq!(head_tag("# G\n#urgent\n", &LADDER), "");
-    }
-
-    #[test]
-    fn a_draft_dispatches_in_scope_and_no_stage_not_at_all() {
-        assert_eq!(stage_scope("dev", &LADDER), Some(false));
-        assert_eq!(stage_scope("prod", &LADDER), Some(false));
-        assert_eq!(stage_scope("draft", &LADDER), Some(true));
-        assert_eq!(stage_scope("", &LADDER), None);
-        assert_eq!(stage_scope("sunset", &LADDER), None);
-    }
 
     #[test]
     fn a_listed_row_is_keyed_by_its_id_else_its_text() {
