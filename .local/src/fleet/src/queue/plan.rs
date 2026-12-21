@@ -3,7 +3,7 @@
 //! each: add --plan (planadd.rs, planrun.rs) reads them from the checklist plans.rs gives it.
 //!
 //! The markers a line carries: `(with N)` joins phase N's item, `(independent)` waits on --after alone
-//! as an unmarked line does, `(after N[, M]; needs <result>)` waits on the items of those earlier phases, `(at <date> <HH:MM>)`
+//! as an unmarked line does, `(after N[, M]; needs <result>)` waits on the items of those phases, wherever their lines sit, `(at <date> <HH:MM>)`
 //! holds it to a time. A phase's key is its words without those markers and the PR ticks a landing
 //! appends, so it is found again when lines move or are reworded around it (ar-3190, ar-7789).
 
@@ -464,9 +464,9 @@ impl Group {
     }
 }
 
-/// plan_groups: the plan's open phases grouped into queue items, in checklist order, or the first
-/// marker error: a bad marker per line in order, then two open phases with one number, then a line's
-/// contradictions. It depends on the checklist alone, so every caller reads the markers the same way.
+/// plan_groups: the plan's open phases grouped into queue items, in wait order (walk_order), or the
+/// first marker error: a bad marker per line in order, then two open phases with one number, then a
+/// line's contradictions, then a circle of waits. It depends on the checklist alone, so every caller reads the markers the same way.
 pub fn groups(list: &[Phase]) -> Result<Vec<Group>, String> {
     let lines = lines_of(list)?;
     let dup = lines
@@ -481,10 +481,13 @@ pub fn groups(list: &[Phase]) -> Result<Vec<Group>, String> {
     let mut items: Vec<(String, Vec<&Line>)> = Vec::new();
     let item_of = |of: &[(u64, usize)], k: u64| of.iter().find(|(n, _)| *n == k).map(|(_, g)| *g);
     for l in &lines {
-        let Some(n) = n_num(&l.p.n).filter(|_| l.p.state == "open") else {
-            continue;
-        };
-        line_check(l, n, &byn)?;
+        if let Some(n) = n_num(&l.p.n).filter(|_| l.p.state == "open") {
+            line_check(l, n, &byn)?;
+        }
+    }
+    for i in walk_order(&lines, &byn)? {
+        let l = &lines[i];
+        let n = n_num(&l.p.n).unwrap_or_default();
         let w = l.with.and_then(byn);
         if let Some(w) = w.filter(|w| w.idx < l.idx && w.p.state == "open") {
             let wn = l.with.unwrap_or_default();
@@ -540,8 +543,8 @@ fn lines_of(list: &[Phase]) -> Result<Vec<Line<'_>>, String> {
     Ok(lines)
 }
 
-/// An open phase n's contradictions: (independent) beside (after), an after on no earlier phase, an
-/// after on a deferred one.
+/// An open phase n's contradictions: (independent) beside (after), an after on no phase or on itself,
+/// an after on a deferred one.
 fn line_check<'a>(
     l: &Line,
     n: u64,
@@ -558,12 +561,13 @@ fn line_check<'a>(
             "phase {n}: (independent) and (after {al}) contradict"
         ));
     }
-    if let Some(k) = l
-        .after
-        .iter()
-        .find(|&&k| byn(k).is_none_or(|t| t.idx >= l.idx))
-    {
-        return Err(format!("phase {n}: (after {k}) names no earlier phase"));
+    if let Some(k) = l.after.iter().find(|&&k| byn(k).is_none()) {
+        return Err(format!(
+            "phase {n}: (after {k}) names no phase of the checklist"
+        ));
+    }
+    if l.after.contains(&n) {
+        return Err(format!("phase {n}: (after {n}) names the phase itself"));
     }
     if let Some(k) = l
         .after
@@ -575,6 +579,67 @@ fn line_check<'a>(
         ));
     }
     Ok(())
+}
+
+/// The open numbered lines in the order their items are cut: checklist order, except that a line
+/// comes after every open line its (after) or (with) names, wherever that line sits, since a plan's
+/// lines need not be in number order (ar-10699). A circle of waits is the error, naming it.
+fn walk_order<'a>(
+    lines: &[Line<'a>],
+    byn: &dyn Fn(u64) -> Option<&'a Line<'a>>,
+) -> Result<Vec<usize>, String> {
+    let open = |l: &Line| l.p.state == "open" && n_num(&l.p.n).is_some();
+    let waits = |l: &Line| -> Vec<usize> {
+        let after = l.after.iter().filter_map(|&k| byn(k));
+        let with = l.with.and_then(byn).filter(|t| t.idx < l.idx);
+        after
+            .chain(with)
+            .filter(|t| open(t))
+            .map(|t| t.idx)
+            .collect()
+    };
+    let todo: Vec<usize> = lines.iter().filter(|l| open(l)).map(|l| l.idx).collect();
+    let mut cut = vec![false; lines.len()];
+    let mut order = Vec::with_capacity(todo.len());
+    while order.len() < todo.len() {
+        let next = todo
+            .iter()
+            .copied()
+            .find(|&i| !cut[i] && waits(&lines[i]).iter().all(|&j| cut[j]));
+        let Some(i) = next else {
+            return Err(circle(lines, &todo, &cut, &waits));
+        };
+        cut[i] = true;
+        order.push(i);
+    }
+    Ok(order)
+}
+
+/// The error for lines that wait on each other: from the first uncut line, follow an uncut wait
+/// until a line repeats, and name that loop.
+fn circle(
+    lines: &[Line],
+    todo: &[usize],
+    cut: &[bool],
+    waits: &dyn Fn(&Line) -> Vec<usize>,
+) -> String {
+    let mut path: Vec<usize> = todo.iter().copied().filter(|&i| !cut[i]).take(1).collect();
+    while let Some(next) = path
+        .last()
+        .and_then(|&i| waits(&lines[i]).into_iter().find(|&j| !cut[j]))
+    {
+        if let Some(p) = path.iter().position(|&x| x == next) {
+            path.drain(..p);
+            path.push(next);
+            break;
+        }
+        path.push(next);
+    }
+    let names: Vec<String> = path.iter().map(|&i| n_text(&lines[i].p.n)).collect();
+    format!(
+        "phases {} wait on each other in a circle; drop one marker",
+        names.join(" -> ")
+    )
 }
 
 /// A line's dep: base when it names no open phase (no marker, independent, or every after done),
@@ -862,6 +927,26 @@ mod tests {
     }
 
     #[test]
+    fn a_marker_may_name_a_phase_lower_in_the_checklist() {
+        // The hamster plan's P94 (after 114, 167) sat above P114 (ar-10699): the walk cuts 114 first.
+        let got = deps(&[
+            (
+                "open",
+                "P94 core (after 114, 167; needs plan.sh and settle gone)",
+            ),
+            ("done", "P167 settle verbs"),
+            ("open", "P95 beside it"),
+            ("open", "P96 joins 94 (with 94)"),
+            ("open", "P114 add --plan native"),
+        ])
+        .unwrap();
+        assert_eq!(
+            got,
+            vec![g("base", &[95]), g("base", &[114]), g("114", &[94, 96])]
+        );
+    }
+
+    #[test]
     fn errors_come_in_order_markers_then_numbers_then_contradictions() {
         // A bad marker on a later line wins over two lines with one number above it.
         let e = deps(&[
@@ -879,8 +964,20 @@ mod tests {
         ])
         .unwrap_err();
         assert_eq!(e, "phase 2: (independent) and (after 1) contradict");
-        let e = deps(&[("open", "P1 a (after 2; needs x)"), ("open", "P2 b")]).unwrap_err();
-        assert_eq!(e, "phase 1: (after 2) names no earlier phase");
+        let e = deps(&[("open", "P1 a (after 3; needs x)"), ("open", "P2 b")]).unwrap_err();
+        assert_eq!(e, "phase 1: (after 3) names no phase of the checklist");
+        let e = deps(&[("open", "P1 a (after 1; needs x)"), ("open", "P2 b")]).unwrap_err();
+        assert_eq!(e, "phase 1: (after 1) names the phase itself");
+        let e = deps(&[
+            ("open", "P1 a (after 3; needs x)"),
+            ("open", "P2 b (after 1; needs y)"),
+            ("open", "P3 c (after 2; needs z)"),
+        ])
+        .unwrap_err();
+        assert_eq!(
+            e,
+            "phases 1 -> 3 -> 2 -> 1 wait on each other in a circle; drop one marker"
+        );
         let e = deps(&[("deferred", "P1 a"), ("open", "P2 b (after 1; needs x)")]).unwrap_err();
         assert_eq!(
             e,
