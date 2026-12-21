@@ -227,7 +227,7 @@ load 'fleet_dispatch_run_trainee'
   done >> "$LANE_RUNS"; }
   # offered <class> <model>: a new pass (each reads the log once) routes the row of <class> to gotrain on <model>.
   offered() {
-    unset TRAINEE_SAMPLE; TRAINEE_CONF=''
+    TRAINEE_CONF=''
     route "$it" "{\"class\":\"$1\",\"candidates\":[{\"harness\":\"claude\",\"model\":\"sonnet\",\"fit\":0}],\"direct\":[],\"held\":[]}" || fail "refused: $ROUTE_WHY"
     assert_equal "$ROUTE_HARNESS $ROUTE_MODEL" "gotrain $2"
   }

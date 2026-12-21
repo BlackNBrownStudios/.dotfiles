@@ -2,22 +2,12 @@
 # fleet-dispatch lib/trainee.sh: The trainee rung: which rows a trainee may take, its floor start, batch review, patch and reject (trainee-pool, trainee-review, trainee-patch, trainee-reject), and the ladder gates a direct run shares with it (direct_why, ladder_row_why, ladder_open_why, ladder_back).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# trainee_load -- the trainee block of lanes.yaml (`model-lane trainee`) in TRAINEE_CONF, with the run log's
-# ladder slugs in TRAINEE_TRIED and its per-class sample in TRAINEE_SAMPLE, each read once in this shell so the checks route() runs in subshells reuse it; {} (no trainee lane) when it cannot be read.
+# trainee_load -- the trainee block of lanes.yaml (`model-lane trainee`) in TRAINEE_CONF, read once in
+# this shell so the checks route() runs in subshells reuse it; {} (no trainee lane) when it cannot be read.
 trainee_load() {
   # The slugs a ladder run already took (lane trainee in model-lane's run log), one read a pass: a board row
   # promoted again has a fresh queue item with no `.trainee`, so the log is the one record of the first try.
   [ -n "${TRAINEE_TRIED+x}" ] || TRAINEE_TRIED=$(jq -rR 'fromjson? | select(.lane == "trainee") | .item // empty' "$LANE_RUNS" 2>/dev/null | sort -u)
-  # Each class's trainee pairs and their sample toward the promotion bar, {class: {"harness:model": [rated, landed]}},
-  # which route()'s offer reads, also once a pass. A pair's runs count once per unit of work, an item's task (a run
-  # with no item is its own), as model-lane's unit_stats counts them: rated is the units with an outcome, landed
-  # the units with an ok one, the approved review that lands a trainee's diff (ar-10652).
-  [ -n "${TRAINEE_SAMPLE+x}" ] || TRAINEE_SAMPLE=$(jq -cnR '[inputs | fromjson? | select(type == "object" and .lane == "trainee")
-      | select((.class // "") != "" and (.harness // "") != "" and (.ran // "") != "" and (.outcome // "") != "")
-      | {c: .class, k: "\(.harness):\(.ran)", u: (if .item then "\(.item)\u001f\(.task)" else "\u001e\(.id)" end), ok: (.outcome == "ok")}]
-    | group_by(.c) | map({key: .[0].c, value: (group_by(.k)
-      | map({key: .[0].k, value: [(map(.u) | unique | length), (map(select(.ok) | .u) | unique | length)]}) | from_entries)}) | from_entries' \
-    "$LANE_RUNS" 2>/dev/null) || TRAINEE_SAMPLE='{}'
   [ -z "${TRAINEE_CONF:-}" ] || return 0
   TRAINEE_CONF=$(model-lane trainee 2>/dev/null) && jq -e 'type == "object"' <<<"$TRAINEE_CONF" >/dev/null 2>&1 || TRAINEE_CONF='{}'
 }
