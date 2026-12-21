@@ -37,15 +37,6 @@ fj_alias_setup() {
   export SO_PROJECT_MAP="$SANDBOX/map.json"
 }
 
-# One API message split across two records, a commit message that names a
-# test command, a test run, a CI poll, an edit, then a message spent after it, ending on a
-# write to its own notes, which does not reset the count.
-activity_of() {
-  # shellcheck source=/dev/null
-  . "$SO_LIB_DIR/session-outcomes.sh"
-  so_transcript_metrics "$1" | jq -c .activity
-}
-
 # worst --by reads rows straight from the outcome store: x1 and x2 are in the window, x3 is 40 days old.
 by_rows() {
   mkdir -p "$SO_OUT/wb"
@@ -113,66 +104,6 @@ EOF2
   assert_equal "$(field e '[.prs[].number] | join(",")')" "20,21"
   assert_equal "$(field e .prs_merged)" 2
   assert_equal "$(field a '[.prs[].number] | join(",")')" 10
-}
-
-@test "agent-core transcript prs: the claims so_transcript_metrics reports, on every PR fixture (ar-8333)" {
-  fj_setup
-  # gh and pr apart by an escaped tab, a pr-link record with no gh call, a PR only viewed
-  cat > "$TR/t.jsonl" <<'EOF2'
-{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"cd /x &&\tgh\tpr create --fill"}}]}}
-{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"https://github.com/o/r/pull/31\n"}]}}
-{"type":"pr-link","sessionId":"sess-t","prNumber":32,"prUrl":"https://github.com/o/r/pull/32","prRepository":"o/r"}
-{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"gh pr view 33 -R o/r"}}]}}
-{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","content":"url: https://github.com/o/r/pull/33"}]}}
-EOF2
-  . "$REPO_ROOT/.local/lib/session-outcomes.sh"
-  local f got claimed=0
-  for f in "$TR"/*.jsonl; do
-    got="$("$REPO_ROOT/.local/bin/agent-core" transcript prs "$f")"
-    assert_equal "$got" "$(so_transcript_metrics "$f" | jq -c '{prs}')"
-    [ "$(jq '.prs | length' <<<"$got")" = 0 ] || claimed=$((claimed + 1))
-  done
-  assert_equal "$claimed" 4
-  assert_equal "$("$REPO_ROOT/.local/bin/agent-core" transcript prs "$TR/t.jsonl" | jq -r '[.prs[].number] | join(",")')" "31,32"
-}
-
-@test "agent-core transcript prs: a transcript it cannot read fails the call, and so does so_transcript_metrics (ar-8333)" {
-  # shellcheck source=/dev/null
-  . "$REPO_ROOT/.local/lib/session-outcomes.sh"
-  local core="$REPO_ROOT/.local/bin/agent-core"
-  run "$core" transcript prs "$TR/missing.jsonl"
-  assert_failure
-  assert_output --partial "$TR/missing.jsonl: unreadable"
-  run so_transcript_metrics "$TR/missing.jsonl"
-  assert_failure
-  # no built agent-core: the read fails and says so, never a bare ENOENT
-  run env SO_LIB="$TR/nolib" bash -c '. "$1/.local/lib/session-outcomes.sh"; SO_LIB="$2"; so_transcript_metrics "$3"' _ "$REPO_ROOT" "$TR/nolib" "$TR/missing.jsonl"
-  assert_failure
-  assert_output --partial "agent-core is not built at $TR/nolib/../bin/agent-core"
-  : > "$TR/empty.jsonl"
-  run "$core" transcript prs "$TR/empty.jsonl"
-  assert_success
-  assert_output '{"prs":[]}'
-  # a raw NUL in the file is read as text, the claim after it kept
-  { printf '{"type":"user","message":{"content":"x\0y"}}\n'
-    printf '%s\n' '{"type":"pr-link","sessionId":"sess-n","prNumber":51,"prUrl":"https://github.com/o/r/pull/51","prRepository":"o/r"}'; } > "$TR/nul.jsonl"
-  assert_equal "$("$core" transcript prs "$TR/nul.jsonl" | jq -r '[.prs[].number] | join(",")')" 51
-}
-
-@test "so_transcript_metrics: a subagent's PR is in .prs, and an unreadable subagent file fails the call (ar-8333 on P1 ar-5419)" {
-  # shellcheck source=/dev/null
-  . "$REPO_ROOT/.local/lib/session-outcomes.sh"
-  printf '%s\n' '{"type":"pr-link","sessionId":"sess-s","prNumber":41,"prUrl":"https://github.com/o/r/pull/41","prRepository":"o/r"}' > "$TR/s.jsonl"
-  mkdir -p "$TR/s/subagents"
-  cat > "$TR/s/subagents/agent-1.jsonl" <<'EOF2'
-{"type":"assistant","message":{"content":[{"type":"tool_use","id":"g1","name":"Bash","input":{"command":"gh pr create --title 'feat: s' --body x"}}]}}
-{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"g1","content":"https://github.com/o/r/pull/42\n"}]}}
-EOF2
-  assert_equal "$(so_transcript_metrics "$TR/s.jsonl" | jq -r '[.prs[].number] | join(",")')" "41,42"
-  chmod 000 "$TR/s/subagents/agent-1.jsonl"
-  run so_transcript_metrics "$TR/s.jsonl"
-  chmod 644 "$TR/s/subagents/agent-1.jsonl"
-  assert_failure
 }
 
 @test "a PR a subagent opened is the session's even when the parent then viewed it; a session with no subagents is unchanged (P1 ar-5419)" {
@@ -401,47 +332,6 @@ EOF2
   [ ! -d "$SO_OUT/proj" ]
 }
 
-@test "SO_PR_JQ: pr_cmd takes gh pr create|merge and a POST to a Forgejo pulls API; pr_refs keys a Forgejo PR by host/owner/repo" {
-  # shellcheck source=/dev/null
-  . "$SO_LIB_DIR/session-outcomes.sh"
-  cmd() { jq -rn --arg c "$1" "$SO_PR_JQ"'$c | pr_cmd'; }
-  assert_equal "$(cmd 'gh pr create --fill')" true
-  assert_equal "$(cmd 'gh pr merge 3 --squash')" true
-  assert_equal "$(cmd 'curl -X POST https://h/api/v1/repos/o/r/pulls')" true
-  assert_equal "$(cmd 'curl --data @b.json "$API/pulls" # API=https://h/api/v1/repos/o/r')" true
-  assert_equal "$(cmd 'curl -s -X POST -H "Authorization: token $TOKEN" -d @/tmp/pr.json "$API/pulls" | jq -r .html_url')" true
-  assert_equal "$(cmd "curl -s -d'{\"Do\":\"squash\"}' \"\$API/pulls/12/merge\"")" true
-  assert_equal "$(cmd 'curl -s https://h/api/v1/repos/o/r/pulls/7')" false
-  assert_equal "$(cmd 'curl -X POST https://h/api/v1/repos/o/r/issues')" false
-  assert_equal "$(cmd 'curl -X POST -d @r.json "$API/pulls/12/reviews"')" false
-  assert_equal "$(cmd 'curl -X POST -d @c.json "$API/issues/12/comments"')" false
-  assert_equal "$(cmd 'gh pr view 9')" false
-  # run as a command: after a separator, sh -c, assignments or a wrapper; a search or quote is not one
-  assert_equal "$(cmd 'cd w && GH_TOKEN=$(t) gh pr create --title "a b"')" true
-  assert_equal "$(cmd 'bash -lc "gh pr merge 3"')" true
-  assert_equal "$(cmd "ssh mini 'gh pr create --fill'")" true
-  assert_equal "$(cmd 'if x; then timeout 30 gh pr merge 3; fi')" true
-  assert_equal "$(cmd 'GH_TOKEN=$(rbw get x) sudo gh pr create')" true
-  assert_equal "$(cmd $'git push\ngh pr create --fill')" true
-  assert_equal "$(cmd $'git commit -m "$(cat <<\'E\'\nsay "hi\nE\n)" && gh pr create')" true
-  assert_equal "$(cmd "rg -n 'gh pr create|pull/' tests/unit/session_outcomes.bats")" false
-  assert_equal "$(cmd 'grep -c "gh pr merge" x')" false
-  assert_equal "$(cmd 'echo gh pr create')" false
-  # an assignment's value is matched one way, so 60 quoted and $(...) values do not hit jq's retry limit (ar-920)
-  local i many=""
-  for i in $(seq 20); do many+="A$i=\"x\" B$i=\$(y) C$i='z' "; done
-  assert_equal "$(cmd "${many}gh pr view 9" 2>&1)" false
-  assert_equal "$(cmd "${many}gh pr create" 2>&1)" true
-  assert_equal "$(cmd 'X="a"b Y=a"b c" Z= gh pr merge 3')" true
-  assert_equal "$(cmd "MSG=don't gh pr create")" true
-  assert_equal "$(cmd 'X=$(a P=$HOME gh pr merge 3')" true
-  refs() { jq -cn --arg t "$1" "$SO_PR_JQ"'$t | pr_refs'; }
-  assert_equal "$(refs 'https://github.com/o/r/pull/10')" '[{"repo":"o/r","number":10}]'
-  assert_equal "$(refs 'Squashed and merged pull request o/r#11 (x)')" '[{"repo":"o/r","number":11}]'
-  assert_equal "$(refs '{"html_url":"https://git.example.test/o/audio/pulls/12","diff_url":"https://git.example.test/o/audio/pulls/12.diff"}')" '[{"repo":"git.example.test/o/audio","number":12}]'
-  assert_equal "$(refs 'https://github.com/o/r/pulls/3 https://h/api/v1/repos/o/r/pulls/4')" '[]'
-}
-
 @test "a Forgejo PR: claimed from its create's html_url, read from the PR store under host/owner/repo, merged; a GET is not claimed" {
   fj_setup
   run "$SUBJECT" run
@@ -623,60 +513,6 @@ EOF2
   assert_equal "$(AGENTCTL_CONF_DIR="$BATS_TEST_TMPDIR/none" so_forgejo_hosts)" ""
 }
 
-@test "activity: tool calls, test runs and CI polls come from the commands, each message's tokens once" {
-  cat > "$TR/act.jsonl" <<'EOF'
-{"type":"assistant","message":{"id":"m1","usage":{"input_tokens":1,"cache_read_input_tokens":10,"cache_creation_input_tokens":2,"output_tokens":3},"content":[{"type":"text","text":"x"}]}}
-{"type":"assistant","message":{"id":"m1","usage":{"input_tokens":1,"cache_read_input_tokens":10,"cache_creation_input_tokens":2,"output_tokens":3},"content":[{"type":"tool_use","id":"a","name":"Bash","input":{"command":"git commit -m 'make test and bats pass'"}}]}}
-{"type":"assistant","message":{"id":"m2","usage":{"output_tokens":100},"content":[{"type":"tool_use","id":"b","name":"Bash","input":{"command":"cd x && FOO=1 timeout 60 scripts/test/run.sh Bar"}},{"type":"tool_use","id":"c","name":"Edit","input":{"file_path":"/repo/a.sh"}}]}}
-{"type":"assistant","message":{"id":"m3","usage":{"output_tokens":7},"content":[{"type":"tool_use","id":"d","name":"Bash","input":{"command":"gh pr checks 5 --watch"}},{"type":"tool_use","id":"e","name":"Write","input":{"file_path":"/home/u/.agent/lessons/p.md"}}]}}
-EOF
-  run activity_of "$TR/act.jsonl"
-  assert_output '{"tool_calls":5,"edit_calls":2,"test_runs":1,"ci_polls":1,"api_messages":3,"tokens":123,"tokens_after_last_edit":7,"compactions":{"auto":0,"manual":0}}'
-}
-
-@test "plan_gate: counts every ExitPlanMode and only the gate's own denials" {
-  cat > "$TR/gate.jsonl" <<'EOF'
-{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"a","name":"ExitPlanMode","input":{"plan":"x"}}]}}
-{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"a","is_error":true,"content":"PreToolUse:ExitPlanMode hook error: plan-standard: 2 gap(s) for p (infra). Fix the plan file and call ExitPlanMode again."}]}}
-{"type":"assistant","message":{"id":"m2","content":[{"type":"tool_use","id":"b","name":"ExitPlanMode","input":{"plan":"x"}}]}}
-{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"b","is_error":true,"content":"The user doesn't want to proceed with this tool use."}]}}
-{"type":"assistant","message":{"id":"m3","content":[{"type":"tool_use","id":"c","name":"Bash","input":{"command":"ls"}}]}}
-{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"c","is_error":true,"content":"PreToolUse:Bash hook error: plan-standard: not this tool"}]}}
-EOF
-  run bash -c ". '$SO_LIB_DIR/session-outcomes.sh'; so_transcript_metrics '$TR/gate.jsonl' | jq -c .plan_gate"
-  assert_output '{"exits":2,"denied":1}'
-}
-
-@test "guards: each hook denial counted by the name its reason leads with, PreToolUse and Stop alike" {
-  cat > "$TR/guards.jsonl" <<'EOF'
-{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"a","is_error":true,"content":"PreToolUse:Bash hook error: block-poll: This foreground loop polls"}]}}
-{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"b","is_error":true,"content":"PreToolUse:Bash hook error: block-poll: `gh run watch` polls"}]}}
-{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"c","is_error":true,"content":"PreToolUse:ExitPlanMode hook error: plan-standard: 1 gap(s)"}]}}
-{"type":"user","message":{"content":"Stop hook feedback:\nfocus-gate: this session edited files"}}
-{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"d","is_error":true,"content":"PreToolUse:Bash hook error: Use uv add instead of bare pip."}]}}
-{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"e","is_error":false,"content":"PreToolUse:Bash hook error: block-poll: quoted in output"}]}}
-{"type":"user","message":{"content":"please mention Stop hook feedback:\nfocus-gate: in the doc"}}
-EOF
-  run bash -c ". '$SO_LIB_DIR/session-outcomes.sh'; so_transcript_metrics '$TR/guards.jsonl' | jq -c '[.guards, .plan_gate.denied]'"
-  assert_output '[{"block-poll":2,"plan-standard":1,"focus-gate":1},1]'
-}
-
-@test "lesson_hits: a sig counts Bash commands only on days after its date; an anchored sig skips a grep for it; a bad regex never crashes" {
-  cat > "$TR/sig.jsonl" <<'EOF'
-{"type":"assistant","timestamp":"2026-10-02T09:00:00Z","message":{"id":"m1","content":[{"type":"tool_use","id":"a","name":"Bash","input":{"command":"killall node"}}]}}
-{"type":"assistant","timestamp":"2026-10-03T09:00:00Z","message":{"id":"m2","content":[{"type":"tool_use","id":"b","name":"Bash","input":{"command":"cd x && killall node"}}]}}
-{"type":"assistant","timestamp":"2026-10-04T09:00:00Z","message":{"id":"m3","content":[{"type":"tool_use","id":"c","name":"Bash","input":{"command":"killall vite"}}]}}
-{"type":"assistant","timestamp":"2026-10-04T10:00:00Z","message":{"id":"m4","content":[{"type":"tool_use","id":"d","name":"Bash","input":{"command":"grep -rn 'killall node' ~/.agent/lessons"}}]}}
-{"type":"assistant","timestamp":"2026-10-04T11:00:00Z","message":{"id":"m5","content":[{"type":"tool_use","id":"e","name":"Read","input":{"file_path":"killall"}}]}}
-EOF
-  sigs='[{"sig":"(^|[;&|]\\s*)killall\\s","since":"2026-10-02"},{"sig":"([","since":"2026-01-01"}]'
-  run bash -c ". '$SO_LIB_DIR/session-outcomes.sh'; so_transcript_metrics '$TR/sig.jsonl' '$sigs' | jq -c .lesson_hits"
-  assert_success
-  assert_output '{"(^|[;&|]\\s*)killall\\s":2}'
-  run bash -c ". '$SO_LIB_DIR/session-outcomes.sh'; so_transcript_metrics '$TR/sig.jsonl' | jq -c .lesson_hits"
-  assert_output '{}'
-}
-
 @test "so_lesson_sigs: one entry per sig with its earliest date, file and bolded claim; lessons without a sig are left out" {
   L="$BATS_TEST_TMPDIR/lessons"; mkdir -p "$L"
   cat > "$L/a.md" <<'EOF'
@@ -731,69 +567,23 @@ EOF
   assert_failure
 }
 
-@test "activity: a commit ends the edit count, for edits made through Bash" {
-  cat > "$TR/act.jsonl" <<'EOF'
-{"type":"assistant","message":{"id":"m1","usage":{"output_tokens":100},"content":[{"type":"tool_use","id":"a","name":"Bash","input":{"command":"git add -A && git commit -m x"}}]}}
-{"type":"assistant","message":{"id":"m2","usage":{"output_tokens":7},"content":[{"type":"text","text":"done"}]}}
-EOF
-  run activity_of "$TR/act.jsonl"
-  assert_output --partial '"tokens_after_last_edit":7'
-}
-
-@test "activity: edit_calls counts edit tool calls only, not lines or Bash that name an edit tool" {
-  cat > "$TR/act.jsonl" <<'EOF'
-{"type":"system","subtype":"api-request-shape","tools":[{"name":"Edit"},{"name":"Write"},{"name":"MultiEdit"},{"name":"NotebookEdit"}]}
-{"type":"user","message":{"content":"use the Edit and Write tools"}}
-{"type":"assistant","message":{"id":"m1","usage":{"output_tokens":9},"content":[{"type":"text","text":"Edit Write"},{"type":"tool_use","id":"a","name":"Bash","input":{"command":"echo Edit Write"}}]}}
-EOF
-  run activity_of "$TR/act.jsonl"
-  assert_output --partial '"edit_calls":0'
-  cat >> "$TR/act.jsonl" <<'EOF'
-{"type":"assistant","message":{"id":"m2","usage":{"output_tokens":1},"content":[{"type":"tool_use","id":"b","name":"Edit","input":{"file_path":"/r/a.sh"}},{"type":"tool_use","id":"c","name":"MultiEdit","input":{"file_path":"/r/b.sh"}}]}}
-EOF
-  run activity_of "$TR/act.jsonl"
-  assert_output --partial '"edit_calls":2'
-}
-
-@test "uses: agents by subagent_type, Skill calls and typed /commands; quoted or tool-result tags do not count" {
-  cat > "$TR/uses.jsonl" <<'EOF'
-{"type":"user","message":{"content":"<command-name>/one-shot</command-name>"}}
-{"type":"user","message":{"content":"<command-message>one-shot</command-message>\n<command-name>/one-shot</command-name>"}}
-{"type":"user","message":{"content":"This session is being continued. Earlier: <command-name>/quoted</command-name>"}}
-{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"Agent","input":{"subagent_type":"Explore"}},{"type":"tool_use","id":"b","name":"Task","input":{}},{"type":"tool_use","id":"c","name":"Skill","input":{"skill":"final-pass"}}]}}
-{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"a","content":"<command-name>/inner</command-name>"},{"type":"text","text":"<command-name>/inner</command-name>"}]}}
-EOF
-  run bash -c '. "$SO_LIB_DIR/session-outcomes.sh"; so_transcript_metrics "$1" | jq -c .uses' _ "$TR/uses.jsonl"
-  assert_output '{"subagents":{"Explore":1,"general-purpose":1},"skills":{"final-pass":1},"slash":{"one-shot":2}}'
-}
-
 @test "activity: a transcript with no usage counts its calls and no tokens, and reaches the row" {
   "$SUBJECT" run
   run jq -sr 'map(select(.session_id == "sess-a"))[0].activity | "\(.tool_calls) \(.tokens)"' "$SO_OUT/proj/2026-10.jsonl"
   assert_output '3 0'
 }
 
-@test "time use: the row carries what agent-panel prints, and null when it cannot say" {
-  cat > "$SANDBOX/panel" <<'SH'
-#!/usr/bin/env bash
-[ "$1" = time-use ] || exit 2
-case "$2" in
-  */a.jsonl) echo '{"work_min":5,"gate_min":60,"test_min":7,"jobs_min":1,"human_min":2,"parked_min":3}' ;;
-  *) exit 1 ;;
-esac
-SH
-  chmod +x "$SANDBOX/panel"
-  AGENT_PANEL="$SANDBOX/panel" "$SUBJECT" run
-  run jq -sc 'map(select(.session_id == "sess-a"))[0].time_use | [.gate_min, .test_min, .parked_min]' "$SO_OUT/proj/2026-10.jsonl"
-  assert_output '[60,7,3]'
-  run jq -s '[.[] | select(.session_id != "sess-a" and .time_use != null)] | length' "$SO_OUT/proj/2026-10.jsonl"
-  assert_output '0'
-}
-
-@test "time use: a panel that is not installed leaves the field null and the run still writes" {
-  AGENT_PANEL="$SANDBOX/no-such-panel" "$SUBJECT" run
-  run jq -sc 'map(select(.session_id == "sess-a"))[0] | [.time_use, .transcript]' "$SO_OUT/proj/2026-10.jsonl"
-  assert_output '[null,true]'
+@test "time use: the row carries the transcript's buckets, and null with no transcript to read" {
+  local at="2026-10-19T00:0"
+  cat > "$TR/a.jsonl" <<EOF
+{"type":"assistant","timestamp":"${at}0:00.000Z","message":{"content":[{"type":"tool_use","id":"u1","name":"Bash","input":{"command":"ls"}}]}}
+{"type":"user","timestamp":"${at}3:00.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"u1","content":"x"}]}}
+EOF
+  rm "$TR/b.jsonl"
+  "$SUBJECT" run
+  assert_equal "$(field a '.time_use | keys | join(" ")')" 'gate_min human_min jobs_min parked_min test_min work_min'
+  assert_equal "$(field a '.time_use | add')" 3
+  assert_equal "$(field b '[.time_use, .transcript] | tojson')" '[null,false]'
 }
 
 @test "worst ranks the reverted session first and leaves A out" {
@@ -956,18 +746,6 @@ SH
   assert_equal "$(field a '[.account, (.models | join(",")), .cost_by_model.m1] | @tsv')" "$(printf 'claude-work\tm1,m2\t0.75')"
   assert_equal "$(field a '.uses | keys | join(",")')" 'skills,slash,subagents'
   assert_equal "$(field b '[.account, .models, .cost_by_model] | tojson')" '[null,null,null]'
-}
-
-@test "activity: compactions count compact_boundary records by trigger" {
-  cat > "$TR/compact.jsonl" <<'EOF'
-{"type":"system","subtype":"compact_boundary","compactMetadata":{"trigger":"auto","preTokens":160000}}
-{"type":"system","subtype":"compact_boundary","compactMetadata":{"trigger":"auto","preTokens":150000}}
-{"type":"system","subtype":"compact_boundary","compactMetadata":{"trigger":"manual","preTokens":90000}}
-{"type":"system","subtype":"turn_duration"}
-{"type":"user","message":{"content":"compact_boundary is only a word here"}}
-EOF
-  run bash -c '. "$SO_LIB_DIR/session-outcomes.sh"; so_transcript_metrics "$1" | jq -c .activity.compactions' _ "$TR/compact.jsonl"
-  assert_output '{"auto":2,"manual":1}'
 }
 
 @test "friction counts nudges and CI reds before merge; worst --json says why, weights included" {

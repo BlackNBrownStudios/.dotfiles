@@ -1,5 +1,5 @@
 //! How a Claude transcript says its session ended: claude_end, the twin of lib/claude-end.sh's,
-//! which session-outcomes still reads (change both together). Its own module, on json and ere
+//! which fleet-worker-panel still reads (change both together). Its own module, on json and ere
 //! alone, so fleet-dispatch's item-end and the sessions row probes (sessions::stops) share it
 //! without one front's module closure taking in the other's. Its tests are in sessions::stops,
 //! beside the transcript fixtures they share.

@@ -1,0 +1,182 @@
+//! One registry-shaped line per session of a headless launcher, none of which has a Stop hook:
+//! opencode's DBs (the shared one, and each lane sandbox's own), Codex's rollouts and agy's run logs.
+//! A source that cannot be read (a DB opencode's next upgrade reshapes) loses only its own lines,
+//! never every Claude session's row, and nothing reads as zero: no line is written, and a note says so.
+
+mod agy;
+mod codex;
+mod opencode;
+#[cfg(test)]
+mod tests;
+mod workers;
+
+use super::{print, warn};
+use crate::call::Call;
+use crate::dispatch::{ladder, sys};
+use crate::json::{self, Value};
+use agent_core::transcript::{prs, Commands};
+use std::path::{Path, PathBuf};
+
+/// The most of a source's error a note repeats.
+const NOTE_CHARS: usize = 120; // mechanism: one line of a note, never a cut of a row
+
+/// Where each launcher keeps its runs.
+struct Sources {
+    /// The harness map: each sandboxed harness's own DB, and Codex's prices.
+    map: Value,
+    opencode: String,
+    codex: PathBuf,
+    agy: PathBuf,
+    commands: Commands,
+}
+
+impl Sources {
+    fn load() -> Result<Sources, String> {
+        let home = agent_core::session::home();
+        let at =
+            |name: &str, rel: &str| sys::var(name).map_or_else(|| home.join(rel), PathBuf::from);
+        let db = at("SO_OPENCODE_DB", ".local/share/opencode/opencode.db");
+        Ok(Sources {
+            map: ladder::harness_map(&sys::var("SO_HARNESSES").unwrap_or_else(sys::harnesses)),
+            opencode: db.display().to_string(),
+            codex: at("SO_CODEX_SESSIONS", ".codex/sessions"),
+            // the logs agent-agy keeps of fleet-dispatch's agy runs
+            agy: match sys::var("SO_AGY_RUNS") {
+                Some(d) => d.into(),
+                None => agent_core::store::dir("agy")
+                    .map_err(|e| e.to_string())?
+                    .join("runs"),
+            },
+            commands: super::reads::commands(),
+        })
+    }
+
+    /// Every source's rows, and what could not be read added to `notes`.
+    fn rows(&self, notes: &mut Vec<String>) -> Vec<Value> {
+        let mut out = Vec::new();
+        let mut take = |what: &str, got: Result<Vec<Value>, String>| match got {
+            Ok(rows) => out.extend(rows),
+            Err(e) => note(notes, format!("{what}: {}", brief(&e))),
+        };
+        let lanes = ladder::harness_run_dbs(&self.map);
+        for db in std::iter::once(&self.opencode).chain(&lanes) {
+            take(
+                &format!("opencode rows unread from {db}"),
+                opencode::rows(db),
+            );
+        }
+        let prices = self.map.at("harnesses").at("codex").at("prices");
+        take(
+            "codex rows unread",
+            codex::rows(&self.codex, prices, &self.commands),
+        );
+        take("agy rows unread", agy::rows(&self.agy, &self.commands));
+        out
+    }
+}
+
+/// `headless-rows`: this machine's rows alone, the read a lease holder's `run` makes of a worker.
+pub fn verb(_: &[String]) -> i32 {
+    match Sources::load() {
+        Ok(s) => {
+            print(&s.rows(&mut Vec::new()));
+            0
+        }
+        Err(e) => {
+            warn(&e);
+            1
+        }
+    }
+}
+
+/// `store headless-rows NOTES`: this machine's rows and every fleet worker's.
+pub fn op(c: &Call) -> Result<i32, String> {
+    let file = c.word(0, "NOTES")?;
+    let mut notes = Vec::new();
+    let mut rows = Sources::load()?.rows(&mut notes);
+    rows.extend(workers::rows(&mut notes));
+    print(&rows);
+    let text: String = notes.iter().map(|n| format!("{n}\n")).collect();
+    std::fs::write(file, text).map_err(|e| format!("headless-rows: {file}: {e}"))?;
+    Ok(0)
+}
+
+/// What went unread, for the run's own line and for stderr.
+fn note(notes: &mut Vec<String>, msg: String) {
+    warn(&msg);
+    notes.push(msg);
+}
+
+/// An error's start, on one line.
+fn brief(e: &str) -> String {
+    json::head(&e.trim().replace('\n', " "), NOTE_CHARS).to_string()
+}
+
+/// The registry project a session's directory belongs to; null for a row that names none.
+fn project(dir: &Value) -> Value {
+    match dir.as_str() {
+        Some(d) => Value::Str(project_map::project_for_path(d)),
+        None => Value::Null,
+    }
+}
+
+/// jq's `+` over numbers that may be missing: null only when none is there.
+fn total<'a>(parts: impl IntoIterator<Item = &'a Value>) -> Value {
+    let known: Vec<f64> = parts.into_iter().filter_map(Value::as_f64).collect();
+    if known.is_empty() {
+        return Value::Null;
+    }
+    Value::Num(known.iter().sum())
+}
+
+/// The PRs the output of PR calls printed.
+fn claims(outputs: impl IntoIterator<Item = String>) -> Value {
+    let mut found: Vec<prs::Claim> = outputs.into_iter().flat_map(|o| prs::pr_refs(&o)).collect();
+    found.sort();
+    found.dedup();
+    super::reads::claims_value(&found)
+}
+
+/// The files under `dir` whose name `keep` takes, sorted; none for a missing dir.
+fn files(dir: &Path, keep: &dyn Fn(&str) -> bool) -> Result<Vec<PathBuf>, String> {
+    let mut out = Vec::new();
+    if dir.is_dir() {
+        super::reads::walk(dir, keep, &mut out)?;
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// The commands of `class`.
+fn of_class<'a>(cmds: &'a [Command], class: &'a str) -> impl Iterator<Item = &'a Command> + 'a {
+    cmds.iter().filter(move |c| c.class == class)
+}
+
+/// One shell command a run ran. `exit` is None when the log has no exit code for it.
+struct Command {
+    text: String,
+    out: String,
+    exit: Option<f64>,
+    class: &'static str,
+}
+
+impl Command {
+    fn failed(&self) -> bool {
+        self.exit.is_some_and(|x| x != 0.0)
+    }
+}
+
+/// `time_use` as the outcome row keeps it, for a run whose log says only how long it worked.
+fn time_use(work_min: Value) -> Value {
+    let mut v = Value::obj(vec![("work_min", work_min)]);
+    for k in [
+        "gate_min",
+        "test_min",
+        "jobs_min",
+        "human_min",
+        "parked_min",
+    ] {
+        v.put(k, Value::Null);
+    }
+    v
+}

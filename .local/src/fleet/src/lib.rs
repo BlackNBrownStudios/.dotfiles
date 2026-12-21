@@ -26,6 +26,7 @@ pub mod land;
 pub mod lane_runs;
 pub mod links_rules;
 pub mod moved;
+pub mod outcomes;
 pub mod plans;
 pub mod proof;
 pub mod queue;
@@ -134,6 +135,7 @@ pub mod front {
     pub fn bash_hash(tool: &str) -> Option<&'static str> {
         match tool {
             "agent-land" => Some(env!("FLEET_BASH_HASH_AGENT_LAND")),
+            "agentctl-session-outcomes" => Some(env!("FLEET_BASH_HASH_AGENTCTL_SESSION_OUTCOMES")),
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
             "fleet-dispatch" => Some(env!("FLEET_BASH_HASH_FLEET_DISPATCH")),
             "fleet-sessions" => Some(env!("FLEET_BASH_HASH_FLEET_SESSIONS")),

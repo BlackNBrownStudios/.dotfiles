@@ -61,7 +61,7 @@ from rust_tests import heads_test_module, is_rust_test_file  # noqa: E402
 
 CRATE = ".local/src/fleet/src/"
 TOOLS = ("agent-queue", "agent-land", "fleet-dispatch", "fleet-sessions", "fleet-bench",
-         "fleet-triage", "claude-acct", "agent-ask", "fleet-shepherd")
+         "fleet-triage", "claude-acct", "agent-ask", "fleet-shepherd", "agentctl-session-outcomes")
 # A shell -c script that sources the lib it is handed: `. "$1"`, `. \"$1\"`, `. "$0"`.
 SOURCES = re.compile(r'\.\s+\\?"\$[0-9]\\?"')
 # A bash file named in a string literal: the lib a bridge sources (`sys::bash(&["fleet-hosts.sh"], ..)`,

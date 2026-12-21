@@ -1,6 +1,6 @@
-//! The PRs a Claude session opened or merged, read from its transcript and its subagents' (`agent-core
-//! transcript prs`): the rule session-outcomes.sh's SO_PR_JQ holds for the other harnesses, hand-ported so a
-//! claim reads the same from either.
+//! The PRs a Claude session opened or merged, read from its transcript and its subagents'
+//! ([`session_prs`]). [`pr_cmd`] and [`pr_refs`] are the rule itself, which the opencode and Codex reads
+//! (fleet's `outcomes::headless`) share, so a claim reads the same from any harness.
 //!
 //! A PR counts when a PR call's own result printed it, so a PR merely viewed or pasted is not claimed, or
 //! when Claude Code wrote a pr-link record for it: that record is how a PR made in a subagent, or whose
@@ -55,15 +55,6 @@ pub fn session_prs(transcript: &Path) -> Result<Vec<Claim>, String> {
     all.sort();
     all.dedup();
     Ok(all)
-}
-
-/// `{"prs":[...]}`, the object so_transcript_metrics' `prs` field and the fleet-sessions store op read.
-pub fn prs_json(claims: &[Claim]) -> String {
-    #[derive(serde::Serialize)]
-    struct Prs<'a> {
-        prs: &'a [Claim],
-    }
-    serde_json::to_string(&Prs { prs: claims }).expect("claims serialize")
 }
 
 fn read_lossy(path: &Path) -> Result<String, String> {
@@ -200,7 +191,7 @@ fn gh_then_pr(b: &[u8]) -> bool {
     })
 }
 
-// --- the scan, hand-ported from SO_PR_JQ's regexes: `\s` is char::is_whitespace, `\w` alphanumeric or `_` ---
+// --- the scan, hand-written regexes: `\s` is char::is_whitespace, `\w` alphanumeric or `_` ---
 
 fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
@@ -233,7 +224,7 @@ fn word_starts(s: &str, i: usize) -> bool {
 /// after a shell separator, `sh -c` or `ssh host`, past assignments and wrappers like env, sudo, timeout,
 /// xargs), so a search or quoted pattern naming it is not one; or a curl POST to a Forgejo `.../pulls` or
 /// `.../pulls/N/merge` URL (a POST to a PR's comments or reviews is not one).
-fn pr_cmd(c: &str) -> bool {
+pub fn pr_cmd(c: &str) -> bool {
     starts(c)
         .into_iter()
         .any(|e| past_wrappers_gh(c, skip_ws(c, e)))
@@ -429,7 +420,7 @@ fn post(c: &str) -> bool {
 
 /// The PRs a call's output names: `github.com/O/R/pull/N`, "[Mm]erged pull request O/R#N", and
 /// `http[s]://HOST/O/R/pulls/N` on a host that is not github.com, each scanned left to right.
-fn pr_refs(t: &str) -> Vec<Claim> {
+pub fn pr_refs(t: &str) -> Vec<Claim> {
     let mut out = Vec::new();
     scan(
         t,
@@ -665,7 +656,7 @@ mod tests {
             + tail
     }
 
-    // The SO_PR_JQ cases of session_outcomes_prs.bats, so both readers hold the same rule.
+    // One case per way a PR verb is written in a command.
     #[test]
     fn pr_cmd_matches_the_jq_cases() {
         let yes = [
@@ -799,8 +790,8 @@ mod tests {
             ],
         );
         assert_eq!(
-            prs_json(&session_prs(&f).unwrap()),
-            r#"{"prs":[{"repo":"o/r","number":31},{"repo":"o/r","number":32}]}"#
+            session_prs(&f).unwrap(),
+            claims(&[("o/r", 31), ("o/r", 32)])
         );
         let _ = fs::remove_file(f);
     }
