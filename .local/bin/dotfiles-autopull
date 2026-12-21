@@ -96,6 +96,8 @@ BUILD_JOBS="${DOTFILES_AUTOPULL_BUILD_JOBS:-}"
 BUILD_DEADLINE=''
 # Set for the pre-merge build of an incoming head (pull), the one build that gives way (give_way).
 STAGING=''
+# Set once a pull of this pass fast-forwards a checkout, so a later staged build links its files first (pull).
+PASS_MOVED=''
 CHECK_SECS="${DOTFILES_AUTOPULL_CHECK_SECS:-600}" # mechanism: a guard on a hung deploy check
 BIN_DIR="${DOTFILES_AUTOPULL_BIN:-$HOME/.local/bin}"
 # Where every Rust tool is built (build_at): the public checkout's sources at the head being built and
@@ -1020,7 +1022,13 @@ pull() {
     return
   fi
   # The merge waits for this build by design: until then the checkout stays whole on the old head.
-  [ -z "$stage" ] || in_the_way "$repo" "$up" || STAGING=1 build_at "$up" staged
+  # A checkout this pass already moved (PASS_MOVED) links first: linked only by attach_all after this
+  # build, a private file pulled first sat unlinked through it, and the 6h dotfiles-deploy probe read
+  # that gap as a red (ar-10788, #621's agentctl-state-gc unlinked 23:53 to 23:55 on 2026-12-20).
+  if [ -n "$stage" ] && ! in_the_way "$repo" "$up"; then
+    [ -z "$PASS_MOVED" ] || attach_missing
+    STAGING=1 build_at "$up" staged
+  fi
   if [ -n "$stage" ] && stays "$name" "$branch" "$head" "$up" "$CUT"; then return 0; fi
   if out=$(git -C "$repo" merge --ff-only "$up" 2>&1) ||
     { restore_no_work "$repo" "$name" "$out" && out=$(git -C "$repo" merge --ff-only "$up" 2>&1); }; then
@@ -1128,6 +1136,7 @@ if [ "${1:-}" = --now ]; then
       fetched+=("$(date +%s%N)")
       line=$(pull "$r")
       lines+=("$line")
+      [[ "$line" != *": fast-forwarded "* ]] || PASS_MOVED=1
       # Another checkout speaks only when it moved or could not.
       if [ "$r" = "$repo" ]; then echo "$line"; else printf '%s\n' "$line" | grep -v ' already current at [0-9a-f]*$' || :; fi
     done
@@ -1157,6 +1166,7 @@ echo "$now" >"$STAMP"
 for repo in "${REPOS[@]}"; do
   [ -d "$repo/.git" ] || continue
   line=$(pull "$repo")
+  [[ "$line" != *": fast-forwarded "* ]] || PASS_MOVED=1
   # Only speak in the foreground: backgrounded from .zshrc it stays silent.
   if [[ -t 1 && "$line" == *": fast-forwarded "* ]]; then echo "$line"; fi
 done
