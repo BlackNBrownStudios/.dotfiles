@@ -146,7 +146,7 @@ pub fn whole(key: &str) -> Result<i64, String> {
 pub fn fix_since() -> i64 {
     std::env::var("SENTINEL_SINCE")
         .ok()
-        .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+        .filter(|v| agent_core::digits(v))
         .and_then(|v| v.parse().ok())
         .unwrap_or(0)
 }

@@ -52,16 +52,11 @@ fn quarantined(now: i64) -> Vec<String> {
     files.retain(|p| p.extension().is_some_and(|x| x == "quarantine"));
     files.sort();
     let field = |p: &Path, i: usize| {
-        let t = std::fs::read_to_string(p).unwrap_or_default();
-        t.lines()
-            .next()
-            .unwrap_or("")
-            .split_whitespace()
-            .nth(i)
-            .unwrap_or("")
-            .to_string()
+        watch::read_fields(&p.to_string_lossy())
+            .get(i)
+            .cloned()
+            .unwrap_or_default()
     };
-    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     files
         .iter()
         .filter_map(|f| {
@@ -70,7 +65,11 @@ fn quarantined(now: i64) -> Vec<String> {
                 return None;
             }
             let taken = field(&f.with_extension("quarantine.taken"), 0);
-            let at = if digits(&taken) { taken } else { field(f, 2) };
+            let at = if agent_core::digits(&taken) {
+                taken
+            } else {
+                field(f, 2)
+            };
             Some(format!("{at}\t{n}"))
         })
         .collect()
@@ -116,17 +115,20 @@ fn rowed(rows: &str) -> Vec<String> {
     let id = Ere::new("<!-- id:([a-z]+-[0-9]+)");
     let comment = Ere::new("<!--.*-->");
     let open = Ere::new(r"^- \[[ /]\]");
+    let (cause_re, origin_re) = (
+        Ere::new("(<!--| )cause:[^ ]+"),
+        Ere::new("(<!--| )origin:[^ ]+"),
+    );
     rows.lines()
         .filter_map(|l| {
             let raw = l.split('\t').nth(3)?;
             let m = comment.each(raw).into_iter().next()?;
-            let token = |k: &str| {
-                let re = Ere::new(&format!("(<!--| ){k}:[^ ]+"));
+            let token = |re: &Ere| {
                 re.each(&m)
                     .first()
                     .map(|t| t[t.find(':').unwrap_or(0) + 1..].to_string())
             };
-            let (cause, origin) = (token("cause")?, token("origin")?);
+            let (cause, origin) = (token(&cause_re)?, token(&origin_re)?);
             if !open.is_match(raw) || origin != "fleet-bench" || !id.is_match(raw) {
                 return None;
             }
@@ -169,7 +171,8 @@ pub fn reds_json(cache: &Cache, now: i64) -> Result<(Vec<Value>, bool), ()> {
         _ => String::new(),
     };
     let watch = live::watch_reds().map_err(|e| io::say(&e)).ok();
-    let (holds, mut partial) = hold::reds(now, &items, watch.as_ref());
+    let ledger_runs = hold::Ledger::read();
+    let (holds, mut partial) = hold::reds(now, &items, watch.as_ref(), &ledger_runs);
     let live = live::reds_live(now, &holds, watch.as_ref());
     let rowed = if live.is_empty() {
         Vec::new()
@@ -187,7 +190,7 @@ pub fn reds_json(cache: &Cache, now: i64) -> Result<(Vec<Value>, bool), ()> {
         }
         _ => String::new(),
     };
-    let moved = hold::ci_moved(&hold::Ledger::read());
+    let moved = hold::ci_moved(&ledger_runs);
     let lines = |t: &str| -> Vec<String> {
         t.lines()
             .filter(|l| !l.is_empty())

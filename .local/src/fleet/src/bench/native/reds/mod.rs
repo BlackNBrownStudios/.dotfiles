@@ -78,14 +78,9 @@ fn snap(c: &Call) -> Result<live::Snap, String> {
     })
 }
 
+/// `text` printed, exit 0; exit 1 with none.
 fn printed(text: Option<String>) -> i32 {
-    match text {
-        Some(t) => {
-            io::out(&t);
-            0
-        }
-        None => 1,
-    }
+    text.map_or(1, |t| shown(&t))
 }
 
 fn run(c: &Call) -> Result<i32, String> {
@@ -157,7 +152,8 @@ fn run_reds(c: &Call) -> Result<i32, String> {
         "hold-reds" => {
             let items = crate::json::parse(&c.stdin_text()?)
                 .ok_or("hold-reds: the queue items are no JSON array")?;
-            let (records, unread) = hold::reds(now()?, &items, watch().as_ref());
+            let (records, unread) =
+                hold::reds(now()?, &items, watch().as_ref(), &hold::Ledger::read());
             io::out(&lines(records.iter().map(|r| r.to_json()).collect()));
             i32::from(unread)
         }

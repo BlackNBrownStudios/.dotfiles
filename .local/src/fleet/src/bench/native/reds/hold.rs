@@ -151,12 +151,7 @@ fn memo(key: &str, read: impl FnOnce() -> Option<String>) -> Option<String> {
     purge(&dir);
     // a temp file beside it, renamed over: concurrent readers share the dir
     let tmp = dir.join(format!(".hold_{key}.{}.tmp", std::process::id()));
-    if std::fs::write(&tmp, format!("{out}\n"))
-        .and_then(|_| std::fs::rename(&tmp, &file))
-        .is_err()
-    {
-        let _ = std::fs::remove_file(&tmp);
-    }
+    let _ = agent_core::files::replace_private(&tmp, &file, format!("{out}\n").as_bytes());
     Some(out)
 }
 
@@ -383,16 +378,22 @@ fn liveness_reach() -> Option<Vec<(String, String)>> {
         .collect();
     let home = std::env::var("HOME").unwrap_or_default();
     let unquote = |s: String| s.replace(['"', '\''], "");
+    let confs: Vec<(PathBuf, String)> = live::confs()
+        .into_iter()
+        .map(|c| {
+            let text = std::fs::read_to_string(&c).unwrap_or_default();
+            (c, text)
+        })
+        .collect();
     let mut reach = Vec::new();
     for n in names {
-        for c in live::confs() {
-            let text = std::fs::read_to_string(&c).unwrap_or_default();
-            let named = unquote(live::conf_value(&text, "NAME").unwrap_or_default());
+        for (c, text) in &confs {
+            let named = unquote(live::conf_value(text, "NAME").unwrap_or_default());
             if named != n && c.file_stem().is_none_or(|s| s.to_string_lossy() != n) {
                 continue;
             }
-            reach.extend(repo_path(&c));
-            let cmd = unquote(live::conf_value(&text, "COMMAND").unwrap_or_default());
+            reach.extend(repo_path(c));
+            let cmd = unquote(live::conf_value(text, "COMMAND").unwrap_or_default());
             for w in cmd.split_whitespace() {
                 let w = w.replace("${HOME}", &home).replace("$HOME", &home);
                 let w = w
@@ -444,7 +445,12 @@ fn reaching(near: Vec<Value>, reach: &[(String, String)]) -> (Vec<Value>, bool) 
 /// that the run ledger does not hold, says so and counts as nothing, and the bool is true so a
 /// caller that needs "not red" can tell that from "unknown". A repo the ledger lists for its PRs
 /// alone has no main to guard: it is skipped quietly.
-pub fn reds(now: i64, items: &Value, watch: Option<&triage::WatchReds>) -> (Vec<Value>, bool) {
+pub fn reds(
+    now: i64,
+    items: &Value,
+    watch: Option<&triage::WatchReds>,
+    ledger: &Ledger,
+) -> (Vec<Value>, bool) {
     let mut merges = match holds::merges(items) {
         Ok(m) if m.is_empty() => return (Vec::new(), false),
         Ok(m) => m,
@@ -453,7 +459,6 @@ pub fn reds(now: i64, items: &Value, watch: Option<&triage::WatchReds>) -> (Vec<
             return (Vec::new(), true);
         }
     };
-    let ledger = Ledger::read();
     // a merge of a moved repo from before its move read "not in the run ledger"
     let moved = ledger.moved(merges.iter().filter_map(|m| m.at("repo").as_str()));
     for m in &mut merges {
@@ -470,7 +475,7 @@ pub fn reds(now: i64, items: &Value, watch: Option<&triage::WatchReds>) -> (Vec<
         .unwrap_or(0.0);
     let repos: BTreeSet<String> = merges.iter().map(|m| m.at("repo").text()).collect();
     for repo in repos {
-        let (recs, u) = repo_holds(&ledger, &repo, &merges, hold_s, stale);
+        let (recs, u) = repo_holds(ledger, &repo, &merges, hold_s, stale);
         out.extend(recs);
         unread |= u;
     }

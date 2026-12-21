@@ -90,10 +90,7 @@ fn since_lines(out: &str) -> Vec<(i64, String, String)> {
         .filter_map(|l| l.strip_prefix("since: "))
         .filter_map(|l| {
             let (t, rest) = l.trim_start().split_once(' ').unwrap_or((l.trim(), ""));
-            let t = t
-                .parse()
-                .ok()
-                .filter(|_| t.bytes().all(|b| b.is_ascii_digit()))?;
+            let t = t.parse().ok().filter(|_| agent_core::digits(t))?;
             let (name, id, kind) = read3(rest);
             Some((t, name.to_string(), alert_id(id, kind)))
         })
@@ -291,10 +288,7 @@ fn lease_tenure(lane: &str) -> (i32, Option<i64>) {
         ),
         Err(_) => (127, String::new()),
     };
-    let tenure = ten
-        .parse::<i64>()
-        .ok()
-        .filter(|_| ten.bytes().all(|b| b.is_ascii_digit()));
+    let tenure = ten.parse::<i64>().ok().filter(|_| agent_core::digits(&ten));
     (rc, tenure)
 }
 
