@@ -144,7 +144,7 @@
 #   fleet-bench effect <T | owner/repo#N> [--days N] [--compare C] [--json]
 #                                each windowed KPI over N days before a change landed against N after,
 #                                beside the same split at C (default N days earlier) as a control
-#   fleet-bench canary list [--by harness,model[,pts]] [--json] | verify [id...] | release <slug> --why <text> | start <id> | score <id> | verdict <run> | matrix [--harness h] [--days N] [--json]
+#   fleet-bench canary list [--by harness,model[,pts]] [--json] | verify [id...] | release <slug> --why <text> | start <id> | score <id> | verdict <run> [--json] | matrix [--harness h] [--days N] [--json]
 #                                | ablate [--json] | shepherd [--days N] [--json] | dream [--days N] [--json] | harvest [--days N] [--dry-run]
 #                                the fixed eval set: tasks from merged PRs, the pre-merge commit and
 #                                the PR's own tests as the oracle. fleet-triage canary queue adds one canary item per task a week (retro runs it) and retire cancels
@@ -258,7 +258,7 @@
 # State is ~/.agent/bench/*.jsonl. Every number is counted, never a model's grade.
 # Formulas, fields and outcomes: the fleet-bench skill.
 # Seams: FLEET_BENCH_DIR, BENCH_NOW, BENCH_SESSIONS_CMD, BENCH_NEEDS_CMD, BENCH_LIB_DIR, BENCH_OUTCOMES_DIR,
-# BENCH_CI_MATCH_CMD, BENCH_JOBS_CMD, BENCH_CI_RUNS_CMD, BENCH_WAITS_REPO, BENCH_WAITS_JOB, BENCH_NOTES_CMD, BENCH_WAKES_CMD, BENCH_PROM_TSV, BENCH_MERGES_TSV, BENCH_RUNS_TSV, BENCH_PROJECT_MAP, BENCH_QUEUE_CMD,
+# BENCH_CI_MATCH_CMD, BENCH_JOBS_CMD, BENCH_CI_RUNS_CMD, BENCH_WAITS_REPO, BENCH_WAITS_JOB (the last four read by the native waits verb, fleet/src/bench/forecast_verbs.rs), BENCH_NOTES_CMD, BENCH_WAKES_CMD, BENCH_PROM_TSV, BENCH_MERGES_TSV, BENCH_RUNS_TSV, BENCH_PROJECT_MAP, BENCH_QUEUE_CMD,
 # BENCH_ITEMS_CMD, BENCH_GRANT_NAMES_CMD, BENCH_HOLD_CHECK_CMD, BENCH_MIX_CMD, BENCH_CLASSES, BENCH_LESSONS_CMD, BENCH_DONE_ITEMS_CMD, BENCH_QUEUE_SLOTS, BENCH_DISPATCH_STATS_CMD, BENCH_FORECAST_HORIZON_H,
 # BENCH_QUEUE_STATS_CMD, BENCH_QUEUE_DAYS, BENCH_POINTS_STEP_MIN, BENCH_TRAINEE_CMD, BENCH_PROMOTE_CMD, BENCH_TRAINEE_FLOOR_LOG, BENCH_LANE_LOG, BENCH_LANE_VOIDS, BENCH_SOURCES_CMD, BENCH_HOLDS_CMD, BENCH_HARNESSES, BENCH_ROOM_CMD, BENCH_CANARY_LANES, BENCH_CANARY_ABLATION, BENCH_CANARY_RETRIES, BENCH_BOARD_CMD, BENCH_GATE_STATE_CMD, BENCH_PROJECTS_CMD, BENCH_HUB_PROJECTS_CMD, BENCH_ROADMAP_CMD, BENCH_ALL_ITEMS_CMD, PLAN_DIRS, BENCH_DUPS_CMD, BENCH_STOCK_LAST, BENCH_SYSTEMS_CMD, BENCH_DOCTOR_LAST, BENCH_DOCTOR_PROJECTS_CMD, CHAIN_DAYS,
 # BENCH_DISPATCH_CONF, FLEET_STATE_FILE, FLEET_SHEPHERD_DIR, WORKTREE_GC_LOG, WORKTREE_GC_STALE_H, BENCH_FLEET_COST_CMD, BENCH_FLEET_COST_FILE, BENCH_FLEET_COST_EVERY_MIN, BENCH_FLEET_COST_TIMEOUT, BENCH_HUB_FIGURE_CMD, BENCH_MERGEABLE_CMD, BENCH_MERGEABLE_BUDGET_S.
@@ -353,10 +353,6 @@ bench_state_rows() { "$BENCH_BIN/agent-core" state rows "$@"; }
 : "${BENCH_CAL_MAX:=4}"              # nor stretch it to days
 : "${BENCH_SESSIONS_CMD:=bench_state_rows}"   # <state file> <now>: the live session rows, not a --write pass of its own (ar-6797)
 : "${BENCH_CI_MATCH_CMD:=hub ci --pool-match}"   # given the wait (s) a job must have waited; hub_core::ci's pool match rows
-: "${BENCH_JOBS_CMD:=schedules-sync jobs}"   # waits: given <repo> --since <ISO>, the job archive's records (its one reader)
-: "${BENCH_CI_RUNS_CMD:=schedules-sync runs}"   # waits: given <repo> --since <ISO>, the run ledger's runs, for each run's branch
-: "${BENCH_WAITS_REPO:=BlackNBrownStudios/.dotfiles}"   # waits: the repo a burst is read in without --repo
-: "${BENCH_WAITS_JOB:=fast tier}"   # waits: the job name prefix read without --job (the dotfiles test shards)
 : "${BENCH_NEEDS_CMD:=hub needs --json}"   # hub Home's ranked NEEDS YOU (hub_core::home::needs)
 : "${BENCH_ASKS_ALL_CMD:=agent-ask list --all}"   # every ask, for the ask KPIs
 : "${BENCH_WINDOW_H:=24}"            # what a scorecard and the headline cover, and review's first window
@@ -508,7 +504,6 @@ BENCH_LANE_LOG="${BENCH_LANE_LOG:-$(store_dir model-lane)/runs.jsonl}" || exit 2
 : "${BENCH_CHURN_MERGES_CMD:=git -C $PUB log origin/main --first-parent --since=60.days.ago --format=%cd --date=format-local:%Y-%m-%d}"   # one local date per dotfiles merge (churn_merges_per_day); the CI ledger lags a day behind
 : "${CHURN_RUN_DAYS:=3}"   # complete days running that filed must exceed closed for churn --check to trip
 : "${BENCH_INGEST:=$HOME/.local/state/notes/ingest.jsonl}"   # the notes CLI's record of every row it wrote: who, from where
-: "${BENCH_SETTINGS_CMD:=settings}"   # the settings CLI, the one reader of a registry key (pipeline_json reads dispatch.LOW_WATER)
 : "${BENCH_PROFILE:=}"                             # the profile board_open and board_days read; empty asks `notes config`
 BOARD_SHIP_DAYS=7                                    # days of shipped weight board_days reads: the notes sweep's BUDGET_WINDOW_DAYS
 : "${BENCH_BOARD_CMD:=notes board --json --done-days $BOARD_SHIP_DAYS}"  # every open row, both lanes, every profile, and the rows closed in the window (board_reading reads one profile)
@@ -587,7 +582,7 @@ DREAM_TRIAL="${DREAM_TRIAL_FILE:-$(store_dir dreams)/trial.tsv}" || exit 2   # o
 NAME="${AGENTCTL_NAME:-fleet-bench}"   # each agentctl runner publishes under its own name
 SAY_PREFIX='fleet-bench'; . "$BENCH_BIN/../lib/say.sh"   # say
 # shellcheck source=../src/fleet-bench/progress.sh
-. "$BENCH_BIN/../src/fleet-bench/progress.sh"   # has_progress, progress_cat, progress_since, progress_append
+. "$BENCH_BIN/../src/fleet-bench/progress.sh"   # has_progress, progress_cat, progress_append
 # the calibration settings of the store ops that calibrate an ETA (estimates, accuracy, forecast)
 CAL_FLAGS=(--cal-min-n "$BENCH_CAL_MIN_N" --cal-lo "$BENCH_CAL_MIN" --cal-hi "$BENCH_CAL_MAX")
 

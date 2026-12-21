@@ -43,7 +43,7 @@ use std::process::{Command, Output, Stdio};
 /// entry's CANARY_RELEASE_CANCEL (canary_known) until it is ported.
 pub const RELEASE_CANCEL: &str = "canary: back to its lane";
 
-const USAGE: &str = "usage: fleet-bench canary list [--by harness,model[,pts]] [--json] | verify [id...] | release <slug> --why <text> | start <id> | score <id> | verdict <run> | matrix [--harness h] [--days N] [--json] | ablate [--json] | shepherd [--days N] [--json] | dream [--days N] [--json] | harvest [--days N] [--dry-run] | section lanes|matrix";
+const USAGE: &str = "usage: fleet-bench canary list [--by harness,model[,pts]] [--json] | verify [id...] | release <slug> --why <text> | start <id> | score <id> | verdict <run> [--json] | matrix [--harness h] [--days N] [--json] | ablate [--json] | shepherd [--days N] [--json] | dream [--days N] [--json] | harvest [--days N] [--dry-run] | section lanes|matrix";
 
 pub(crate) fn say(m: &str) {
     eprintln!("fleet-bench: {m}");
@@ -390,6 +390,8 @@ fn store_op(env: &Env, sub: &str, rest: &[String]) -> i32 {
             "canary-verdict".into(),
             "--canary".into(),
             path(&env.canary),
+            "--logs".into(),
+            path(&env.dir.join("canary")),
         ],
         _ => vec![
             "canary-ablate".into(),

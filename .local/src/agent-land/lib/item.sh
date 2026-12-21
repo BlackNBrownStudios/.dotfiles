@@ -365,6 +365,53 @@ record_closed_row() {
   echo "item-row: recorded $proj:$1 from the body's Task: line, a row already closed"
 }
 
+# landed_row: an item with no row (none recorded, none linked from a Task: line, none taken) gets one for the PR
+# it landed, so the version roll and `hub releases check` name the PR: unity-core-playground #3792, #3795 and #3804
+# were named by no row (ar-10649). The row is added on its project's agent board from the item's title (else its
+# task's first line), typed by `ptask propose`, under the vouched --origin agent-land that admission row
+# notes-admit-landed lets past the outbox, evidence gate, pause and cause door; it is recorded as the item's row, and
+# the board step closes it with the PR as proof. Left out: an item whose row waits in the outbox (intake:, which
+# inbox-triage files and links), and the work with a record of its own that agent-queue's add_story files no row for
+# (fleet src/queue/addrun.rs story): a job, a board: or ask: item, a canary or a trainee. A twin (add exits 3) is not
+# adopted: it is a word match, and closing it with this PR would close an open row for other work. The PR is merged,
+# so a step that fails is a line with the command, never a failed landing.
+landed_row() {
+  local proj board prof w text tags out rc=0 id
+  [ -z "$row" ] || return 0
+  [ "$(jq -r '[(.mode // "") == "job", ((.from // "") | test("^(board|ask):") or . == "canary" or . == "trainee"),
+    (.takes // "") != "", (.intake // "") != ""] | any' <<<"$it")" = false ] || return 0
+  proj=$(jq -r '.project // ""' <<<"$it")
+  board=$(project_board "$proj")
+  [ -n "$board" ] || return 0 # a project with no board has no row for a release to read
+  prof=$(project_field "$board" lab)
+  w=(); [ -z "$prof" ] || w=(--profile "$prof")
+  w+=(ptask "$board" --owner agent)
+  text=$(jq -r 'if (.title // "") != "" then .title else [(.task // "") | splits("\n") | select(test("\\S"))][0] // "" end' <<<"$it")
+  [ -n "$text" ] || { echo "item-row: $item has no title or task to name a row by, so #$pr gets no row"; return 0; }
+  text=$(notes "${w[@]}" propose -- "$text" 2>&1) || { echo "item-row: no row proposed for $item ($(lastline "$text")), so #$pr gets no row"; return 0; }
+  [ -n "$text" ] || { echo "item-row: notes proposed an empty title for $item, so #$pr gets no row"; return 0; }
+  tags=$(jq -r '"#" + (.priority // "" | select(test("^(urgent|high|normal|low)$")) // "normal")
+    + " " + ([(.tags // "") | scan("#size/[a-z]+")][0] // "#size/s")' <<<"$it")
+  out=$(notes "${w[@]}" add --origin agent-land --detail "item: $item" -- "$text $tags" 2>&1) || rc=$?
+  # The id token of the row's trailing marker, as credit-backfill reads it; a twin (3) prints the row it matched.
+  id=$(sed -nE '/.*<!--(.*[[:space:]])?id:([^[:space:]]+).*/{s//\2/p;q;}' <<<"$out")
+  if [ "$rc" = 4 ]; then
+    echo "item-row: the row for #$pr went to the outbox (--origin agent-land not vouched), so inbox-triage files it open: close it then with --proof pr:$pr_ref"
+    return 0
+  fi
+  if [ "$rc" = 3 ]; then
+    echo "item-row: the row for #$pr twins open row $board:${id:-?}, so nothing was added: if that row is this work, agent-queue set $item row=$board:${id:-<id>}, then re-run agent-land $pr --item $item"
+    return 0
+  fi
+  [ "$rc" = 0 ] && [ -n "$id" ] ||
+    { echo "item-row: no row added for #$pr ($(lastline "$out")); by hand: notes ${w[*]} add -- \"$text $tags\", then agent-queue set $item row=$board:<id>"; return 0; }
+  out=$(aq_retry set "$item" "row=$board:$id" owner=agent ${prof:+"profile=$prof"} 2>&1) ||
+    { echo "item-row: $board:$id added for #$pr, not recorded ($(lastline "$out")): agent-queue set $item row=$board:$id; notes ${w[*]} done $id --proof pr:$pr_ref"; return 0; }
+  it=$(land_item_json) || exit 1
+  set_row
+  echo "item-row: added $board:$id for #$pr, an item with no row"
+}
+
 # DEPLOY_SSH_QUOTE: a step `ssh [opts] <host> <cmd> ... '<arg>'`, a quote in its remote command after the first word,
 # before any | & ; < or > (from there it is local). ssh joins its args into one string that the remote shell parses
 # again, so the quotes are lost and a ? * [ or {} globs: zsh exits 1 "no matches found" on a healthy host
@@ -389,9 +436,11 @@ DEPLOY_SSH_QUOTE="^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*ssh([[:spa
 # A step that is a command (deploy_step_is_cmd) goes in as a job item, `--run "deploy-step <slug>"`: the
 # deploy-step runner runs it on the tools host with no Claude session, and reap_jobs files one session with
 # its output only when it fails (QUEUE.md "Job items"). A step in prose stays one session: run as shell it
-# would do something nobody wrote. Only the two stowed repos: there the checkout moving is the deploy, so the
-# runner can see it is live; a service's step waits on a rollout no checkout shows, so it stays a session.
-# Why: each step was a full session, about half of them one command (ar-10195).
+# would do something nobody wrote. Any repo's: the runner waits for the repo's checkout to hold the merge, and a
+# step that also needs a service's rollout waits on it in its own command (kubectl rollout status, helm --wait),
+# or it fails and opens the session it would have been anyway.
+# Why: each step was a full session, about half of them one command (ar-10195); home-config's and platform's
+# command steps stayed sessions after that, 4 of 11 cluster checks holding a slot at once (ar-10657).
 deploy_steps() {
   local text step slug project tags at run warn steps=() repo=${pr_ref%#*}
   text=$(pr_view body .body 2>&1) || { echo "deploy: no After deploy: step read ($api pr view: $(lastline "$text")); re-run agent-land $pr to add them" >&2; return 0; }
@@ -410,10 +459,10 @@ deploy_steps() {
       at=${BASH_REMATCH[1]} step=${BASH_REMATCH[6]} tags+=" $at"
     fi
     slug=$(deploy_item_slug "$pr" "$step" "$repo")
-    case "${repo##*/}" in .dotfiles | .dotfiles-private) ! deploy_step_is_cmd "$step" || run="deploy-step $slug" ;; esac
+    ! deploy_step_is_cmd "$step" || run="deploy-step $slug"
     [[ ! "$step" =~ $DEPLOY_SSH_QUOTE ]] || { warn="It passes a quoted arg after ssh <host>: ssh joins its args into one string the remote shell parses again, so the quotes are lost and a ? * [ or {} in it globs (no matches found on a healthy host, home-config#2514). Safe form: the whole remote command as one quoted word, ssh <host> \"<cmd with inner 'quotes'>\"."; echo "deploy: warning: $step: $warn" >&2; }
     merge_step_add deploy "$slug" "$tags" "$step" '' \
-      "$pr_ref (merge ${merged:0:12}) left this step for once its change is live: $step"$'\n'"Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed.${warn:+$'\n'$warn}" "$run"
+      "$pr_ref (merge ${merged:0:12}) left this step for once its change is live: $step"$'\n'"${run:+"deploy-step runs it as soon as the checkout of the repo on the tools host holds the merge, before any rollout: a step that needs one waits on it in its own command. "}Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed.${warn:+$'\n'$warn}" "$run"
   done
 }
 
@@ -520,15 +569,19 @@ after_merge_steps() {
 # a "Roles:" line when it names roles, and a "Command:" line when role_targets gave the role one.
 # An item with a command is a deploy-step job item, as a command After deploy: step is (deploy_steps): the runner
 # fast-forwards the checkout on the tools host to the base's tip, runs the command with --check --diff and, only
-# when that exits 0, without, and a failed run files one session with its output. One with no command (a role
-# role-targets gave none, or roles "all") stays a session, which works out what to apply. Why: the check-first
-# judgment ar-10195 left to a session is the check run's exit code (ar-10524).
+# when that exits 0, without, and a failed run files one session with its output. With no command and no roles, a step
+# that is itself one command line (deploy_step_is_cmd) is a job too, which runs the step once as written, so it carries
+# its own check (home-config's mon-hel1 apply: its --check --diff run && the apply). Any other (a role
+# role-targets gave none, roles "all", a step in prose) stays a session, which works out what to apply. Why: the
+# check-first judgment ar-10195 left to a session is the check run's exit code (ar-10524); home-config's helm and
+# mon-hel1 steps had no Command: and each merge to apps/monitoring/ held a session slot (ar-10657).
 after_merge_add() {
   local slug=$1 step=$2 task="$3 $2" run=''
   [ -z "$4" ] || task+=$'\n'"Roles: $4"
   [ -z "$5" ] || task+=$'\n'"Command: $5"$'\n'"($ROLE_TARGETS_FILE at ${merged:0:12} printed it; run it with --check --diff first, and again at the base's tip if site.yml or the inventory moved since)"
   # the job evals it on the tools host, so only one command line for one role word runs unread, as for After deploy:
-  [[ "$4" =~ ^[A-Za-z0-9_.-]+$ ]] && deploy_step_is_cmd "$5" && run="deploy-step $slug"
+  # a step with roles is the repo's {role} template, which role-targets scopes: with no command it stays a session
+  if [ -n "$5" ]; then [[ "$4" =~ ^[A-Za-z0-9_.-]+$ ]] && deploy_step_is_cmd "$5"; else [ -z "$4" ] && deploy_step_is_cmd "$step"; fi && run="deploy-step $slug"
   merge_step_add after-merge "$slug" needs:cluster "$step" '' \
     "$task"$'\n'"Run it at the base's tip when you start, so it carries every merge since, and prove what it changed."$'\n'"If it carries a cause: tag (a red handed to it), close it ok only after \`agent-queue set $1 proves_at=<UTC the red's probe next reads the hosts>\`, or triage queues a retry first (ar-8336)." "$run"
 }
@@ -540,8 +593,8 @@ after_merge_add() {
 # exit is report, so a clean run reads unrated, not no-pr (fleet src/queue/outcome.rs; a chore title counted 159 clean runs as
 # misses in a week, ar-8836). Its area is deploy, not after-merge: `notes ptask` links a row to its area system's
 # standing epic, and after-merge is no system (hc-1842). A <run> makes it a job item (`--mode job --run <run>`) that
-# dispatch runs with no Claude session, as a command After deploy: step or an after-merge step with a Command: is
-# (ar-10195, ar-10524). A job add the queue refuses for its runner (`--run names no agentctl runner`: this host's
+# dispatch runs with no Claude session, as a command After deploy: step or after-merge step, or an after-merge step
+# with a Command:, is (ar-10195, ar-10524, ar-10657). A job add the queue refuses for its runner (`--run names no agentctl runner`: this host's
 # stowed confs lag a runner conf that just merged) goes in again as a session, which runs any step, and says why:
 # #6480 landed on hp-victus 13 minutes after deploy-step.conf merged, before its stow link, and its step was lost (ar-10744).
 merge_step_add() {

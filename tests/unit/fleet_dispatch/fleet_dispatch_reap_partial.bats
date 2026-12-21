@@ -81,7 +81,7 @@ parked_partial() {
   agent-queue set fix-crash review=2026-01-01T00:00:00Z >/dev/null
   echo 'MERGED 2026-06-01T00:00:00Z' > "$NOTES_FIXTURE/pr.state"
   run cmd_reap
-  assert_output --partial 'ended: its final landing, after o/game#12 merged as a partial, now that o/game#12 merged)'
+  assert_output --partial 'ended: its final landing, after a PR merged as a partial, now that o/game#12 merged)'
   # NEGATIVE CONTROL: without the unpark drop (pr_owner_drop) this read "queued|fix|1 <head>|o/game#12".
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, (.pr_owner // ""), (.fix_tries // ""), (.partial_parked // "")] | join("|")')" "queued|||"
 }
@@ -161,7 +161,7 @@ open_pr_partial() {
   agent-queue set fix-crash review=2026-01-01T00:00:00Z >/dev/null
   set_pr 14 'MERGED 2026-06-01T00:00:00Z'
   run cmd_reap
-  assert_output --partial 'ended: its final landing, after o/game#12 o/game#13 merged as a partial, now that o/game#12 o/game#13 o/game#14 merged)'
+  assert_output --partial 'ended: its final landing, after a PR merged as a partial, now that o/game#12 o/game#13 o/game#14 merged)'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, (.pr_owner // ""), (.partial_parked // ""), (.own_pr // "")] | join("|")')" "queued|||"
 }
 

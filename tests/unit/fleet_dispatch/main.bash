@@ -86,8 +86,8 @@ case "$*" in
 esac'
 }
 
-# picks_order -> the row ids a dry fill of 4 would queue, in order.
-picks_order() { DRY=1 JUDGE_RC='' fill_day 4 | grep -oE ': (ap|gm)-[0-9]+ \[' | tr -d ':[ ' | paste -sd' '; }
+# picks_order -> the row ids a dry fill would queue, in order.
+picks_order() { DRY=1 JUDGE_RC='' fill_day | grep -oE ': (ap|gm)-[0-9]+ \[' | tr -d ':[ ' | paste -sd' '; }
 
 # --- pass order: a class under its min_live (ar-4890) ------------------------------------------
 

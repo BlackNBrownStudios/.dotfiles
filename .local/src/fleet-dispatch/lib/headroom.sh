@@ -97,13 +97,6 @@ headroom_text() {
         (if (.focus | length) > 0 then "  focus:     \(.focus | join(" ")), whose release windows run as sprints; \(.focus_runnable) runnable item(s) of it" else empty end)'
 }
 
-# queue_depth -> the queued items no hold stops: what the low water mark measures. rc 1, said on stderr, when
-# the queue cannot be read: a failed read is no empty queue.
-queue_depth() {
-  local q; q=$(queued_items) || { echo "queue_depth: the queue's runnable items could not be read" >&2; return 1; }
-  grep -c . <<<"$q" || true
-}
-
 # last_run_start -> the epoch of the last queue item a run pass started: the newest dispatch `started` event of the
 # last two days whose why opens `origin=run`, from the chain record.
 last_run_start() { record_read | dispatch_store last-run-start; }

@@ -56,6 +56,10 @@ pub const EXIT_INBOXED: i32 = 4;
 /// The `--origin` of a plan's phases: a row its plan already approved (`agent-queue add --plan`).
 pub(crate) const ORIGIN_PLAN: &str = "plan";
 
+/// The `--origin` of agent-land's record row: a PR it merged for an item with no board row, filed
+/// and closed in the same landing ([`Writer::landed_row`]).
+pub(crate) const ORIGIN_LANDED: &str = "agent-land";
+
 /// The origins an outbox line carries as `#origin/<name>`: agent-queue's own rows, a plan's phase
 /// and an item's story row, whose `filed` event the plan-phase gate reads once inbox-triage files
 /// them (`gate::phase_of`), and which pass a paused board. Only [`inbox_followup`]
@@ -372,9 +376,12 @@ impl Writer {
     /// The writers the evidence gate holds: a writer filing its own row while triage is off, as
     /// triage gates every follow-up (`followup_refusal`), unless the row is a carried origin's (a
     /// plan's phase, a story row) and its `notes-gate-hand-tool` row is on: that pass is keyed on
-    /// the origin alone, on either path. A person is never gated (`--want` is the gate's own row).
+    /// the origin alone, on either path. A person is never gated (`--want` is the gate's own row),
+    /// nor agent-land's record row of a merged PR ([`Writer::landed_row`]).
     pub(super) fn gated(&self) -> bool {
-        self.self_files() && !(self.carried() && admission::exempt(admission::GATE_HAND_TOOL))
+        self.self_files()
+            && !(self.carried() && admission::exempt(admission::GATE_HAND_TOOL))
+            && !self.landed_row()
     }
 
     /// The writers held to triage's grammar before they write ([`session_grammar`], the board's
@@ -388,10 +395,12 @@ impl Writer {
     /// already on the board passes, each by its row of admission.json: the person at a terminal
     /// (`notes-pause-person`), agent-queue's story row of an item already started
     /// (`notes-pause-story`, `ingest::ORIGIN_STORY`) and a plan's phase (`notes-pause-plan`,
-    /// [`ORIGIN_PLAN`]), whose plan is already approved.
+    /// [`ORIGIN_PLAN`]), whose plan is already approved. agent-land's record row of a merged PR is
+    /// no work at all ([`Writer::landed_row`]).
     pub(super) fn held_by_pause(&self) -> bool {
         let skipped = (self.person && admission::exempt(admission::PAUSE_PERSON))
-            || carried_unpaused(self.name.as_deref());
+            || carried_unpaused(self.name.as_deref())
+            || self.landed_row();
         !skipped
     }
 

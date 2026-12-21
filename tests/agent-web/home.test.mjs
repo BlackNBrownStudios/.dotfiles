@@ -772,7 +772,7 @@ test("an opened sheet row closes from its card: a refresh keeps the form, the ro
   let rows = [row, { ...row, project: "other" }];
   ctx.fetch = async (path, o) => {
     if (path.startsWith("/api/board?")) { sent.push(["read", path]); return reply({ rows }); }
-    if (path === "/api/board") { sent.push(["write", JSON.parse(o.body)]); return reply({ out: "dropped" }); }
+    if (path === "/api/action/board-write") { sent.push(["write", JSON.parse(o.body)]); return reply({ output: "dropped" }); }
     return reply(path === "/api/briefing" ? { error: "off" } : home({ needs }));
   };
   const close = () => vm.runInContext(`closeSheetRow("t-1", "p")`, ctx);

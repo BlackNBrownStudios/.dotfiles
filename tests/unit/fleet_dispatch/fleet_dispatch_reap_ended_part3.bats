@@ -82,7 +82,7 @@ load 'fleet_dispatch_reap_ended'
   [[ "$(jq -r .note <<<"$it")" != *"ended again"*"ended again"* ]] || fail 'the park note was written twice'
   agent-queue set fix-crash landed_by=s1=o/game#12 >/dev/null
   run cmd_reap
-  assert_output --partial 'requeued queue item fix-crash (game-agent-1 ended: its final landing, after o/game#12 o/game#13 merged as a partial, now that o/game#13 merged)'
+  assert_output --partial 'requeued queue item fix-crash (game-agent-1 ended: its final landing, after o/game#12 merged as a partial, now that o/game#13 merged)'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial] | join(" ")')" 'queued yes'
   # That run also ends without the landing: it parks again, and the merge it acted on does not send it back.
   agent-queue move fix-crash running >/dev/null
