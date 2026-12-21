@@ -173,9 +173,12 @@ if declare -F plan_phase_list >/dev/null && declare -F _pp_store >/dev/null && [
   # plan_phases hides a failed call as "no checklist", so the hook asks the store itself: parsed only on a count line.
   counts=$(_pp_store plan-phases -- "$pf" 2>/dev/null) || counts=''
   if [[ "$counts" == *$'\t'*$'\t'* ]]; then
-    open_phases=$(plan_phase_list "$pf" | jq -r '.[] | select(.state == "open") | .name')
-    [ "$(cut -f2 <<<"$counts")" -gt 1 ] 2>/dev/null && multi=1
-    parsed=1
+    list=$(_pp_store plan-phase-list -- "$pf" 2>/dev/null) || list=''
+    if [[ "$list" == '['* ]]; then   # both reads answered, or neither counts
+      open_phases=$(jq -r '.[] | select(.state == "open") | .name' <<<"$list")
+      [ "$(cut -f2 <<<"$counts")" -gt 1 ] 2>/dev/null && multi=1
+      parsed=1
+    fi
   fi
   rm -f "$pf"
 fi

@@ -18,6 +18,14 @@ plan_store_ready 2>/dev/null || true
 # in queue/planfile.rs), by the binary beside this lib's checkout, so a worktree's lib runs that worktree's build.
 _PP_AQ="${_PP_AQ:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/agent-queue}"   # a preset one is a test double
 _pp_store() { "$_PP_AQ" store "$@"; }
+# _pp_test <op> <plan file>: a yes/no op (exit 0 yes, 1 no). Any other exit is no answer (the binary missing or
+# stale: 127, 64), so it is said on stderr and passed on, never read as a plain "no".
+_pp_test() {
+  local rc=0
+  _pp_store "$1" -- "$2" || rc=$?
+  [ "$rc" -le 1 ] || echo "plan-phases: agent-queue store $1 failed (exit $rc): the binary is missing or older than this lib" >&2
+  return "$rc"
+}
 
 # plan_phases <plan file> -> "done \t total \t first unchecked", the one parse of the `## Phases` checklist
 # (crate::plans counts, the store op plan-phases): `- [x]` landed and `- [-]` deferred count as done, `- [ ]` does not,
@@ -41,7 +49,7 @@ plan_has_open_phase() {
 
 # plan_superseded <plan file> -> succeeds when the first line under its `# ` title says `Superseded by`
 # (`~/.local/src/docs/planning.md`, Phases), in any case: its open phases are another plan's now.
-plan_superseded() { _pp_store plan-superseded -- "$1"; }
+plan_superseded() { _pp_test plan-superseded "$1"; }
 
 # plan_left <plan file> -> how many phases are not done yet (0 once all are, and for a superseded plan), or
 # "-" with no checklist: the one "all phases done" test, `[ "$(plan_left "$f")" = 0 ]`.
@@ -54,7 +62,7 @@ plan_left() {
 # plan_open <plan file> -> succeeds while the plan is live work: a file, not superseded, and a phase still
 # unchecked, or no checklist and no `## Results` yet (a single-change plan gets one when it lands). A
 # pointer stub is judged as the plan it names (plan_pointer).
-plan_open() { _pp_store plan-open -- "$1"; }
+plan_open() { _pp_test plan-open "$1"; }
 
 # A jq def: does this queue item (agent-queue list --json) carry phases of plan $p? By file name,
 # since a plan is read from ~/.claude*/plans/ and its cache in ~/.agent/plans/<project>/: its

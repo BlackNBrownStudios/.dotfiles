@@ -175,6 +175,12 @@ MD
     [ "$(_PP_AQ=$aq plan_left "$SANDBOX/plan.md" 2>/dev/null)" = - ]
     [ "$(_PP_AQ=$aq plan_phase_list "$SANDBOX/plan.md" 2>/dev/null)" = '[]' ]
   done
+  # a yes/no op that cannot run says so on stderr and exits above 1: no answer, not a plain "no"
+  for aq in /nonexistent; do
+    run bash -c '. "$1"; _PP_AQ=$2 plan_superseded "$3" 2>&1 >/dev/null; echo "rc=$?"' _ "$REPO_ROOT/.local/lib/plan-phases.sh" "$aq" "$SANDBOX/plan.md"
+    assert_output --partial 'agent-queue store plan-superseded failed'
+    refute_output --partial 'rc=1'
+  done
 }
 
 @test "plan_phases counts the ## Phases checklist: [x] and [-] done, the first [ ] is next" {
