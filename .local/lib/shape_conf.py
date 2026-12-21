@@ -15,11 +15,15 @@ def conf_lines(text):
 
 def parse_coupling_conf(text):
     """COUPLING_CONF -> {'layer': {tool: n}, 'allow': {(from, to)}, 'conf_load': {function}, 'module': {tool: dir},
-    'upward': {(from, to): (max, row)}}. A line is `layer <n> <tool>...`, `allow <from> <to>`, `conf-load
-    <function>...`, `module <tool> <dir>` or `upward <from> <to> <max> <row>`; `#` starts a comment. An allow line
-    names two layered tools, the caller in the higher layer: the table only points down. An upward line is the
-    other way round, a known import up a layer that row <row> removes; a module line names a layered tool."""
-    conf = {'layer': {}, 'allow': set(), 'conf_load': set(), 'module': {}, 'upward': {}}
+    'upward'|'spawn': {(from, to): (max, row)}, 'sourced': {tool: (max, row)}, 'ratchet': {kind}}. A line is `layer <n>
+    <tool>...`, `allow <from> <to>`, `conf-load <function>...`, `module <tool> <dir>`, `upward|spawn <from> <to> <max>
+    <row>`, `sourced <tool> <max> <row>` or `ratchet spawn|sourced...`; `#` starts a comment. An allow line names two
+    layered tools, the caller in the higher layer: the table only points down. An upward line is the other way round,
+    a known import up a layer that row <row> removes; a spawn line is a known run of another tool's binary and a
+    sourced line a known bash lib sourced from a tool's Rust, each until row <row> removes them; a ratchet line names
+    the kinds a base conf holds to its caps; a module line names a layered tool."""
+    conf = {'layer': {}, 'allow': set(), 'conf_load': set(), 'module': {}, 'upward': {}, 'spawn': {}, 'sourced': {},
+            'ratchet': set()}
     for n, raw, line in conf_lines(text):
         if line[0] == 'layer' and len(line) >= 3 and line[1].isdigit():
             conf['layer'].update((t, int(line[1])) for t in line[2:])
@@ -29,11 +33,16 @@ def parse_coupling_conf(text):
             conf['conf_load'].update(line[1:])
         elif line[0] == 'module' and len(line) == 3:
             conf['module'][line[1]] = line[2]
-        elif line[0] == 'upward' and len(line) == 5 and line[3].isdigit():
-            conf['upward'][(line[1], line[2])] = (int(line[3]), line[4])
+        elif line[0] in ('upward', 'spawn') and len(line) == 5 and line[3].isdigit():
+            conf[line[0]][(line[1], line[2])] = (int(line[3]), line[4])
+        elif line[0] == 'sourced' and len(line) == 4 and line[2].isdigit():
+            conf['sourced'][line[1]] = (int(line[2]), line[3])
+        elif line[0] == 'ratchet' and len(line) >= 2 and set(line[1:]) <= {'spawn', 'sourced'}:
+            conf['ratchet'].update(line[1:])
         else:
             raise ValueError(f'{COUPLING_CONF}:{n}: not "layer <n> <tool>...", "allow <from> <to>", '
-                             f'"conf-load <function>...", "module <tool> <dir>" or "upward <from> <to> <max> <row>": '
+                             f'"conf-load <function>...", "module <tool> <dir>", "upward|spawn <from> <to> <max> <row>", '
+                             f'"sourced <tool> <max> <row>" or "ratchet spawn|sourced...": '
                              f'{raw.strip()}')
     lay = conf['layer']
     for src, dst in sorted(conf['allow']):
@@ -42,6 +51,12 @@ def parse_coupling_conf(text):
     for src, dst in sorted(conf['upward']):
         if src not in lay or dst not in lay or lay[src] >= lay[dst]:
             raise ValueError(f'{COUPLING_CONF}: upward {src} {dst}: both must have a layer, the importer\'s below the imported\'s')
+    for src, dst in sorted(conf['spawn']):
+        if src not in lay or dst not in lay or src == dst:
+            raise ValueError(f'{COUPLING_CONF}: spawn {src} {dst}: both must have a layer and be two tools')
+    for tool in sorted(conf['sourced']):
+        if tool not in lay:
+            raise ValueError(f'{COUPLING_CONF}: sourced {tool}: the tool has no layer')
     for tool in sorted(conf['module']):
         if tool not in lay:
             raise ValueError(f'{COUPLING_CONF}: module {tool}: the tool has no layer')

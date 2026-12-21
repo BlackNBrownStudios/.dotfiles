@@ -10,6 +10,7 @@
 //! - `ingest-path --read-cache DIR`: chain.sh `ingest_path`: a file holding the chain record as the holder holds it.
 //! - `live-now`: the newest progress samples as `store live` shapes them (sample.sh `live_now`).
 //! - `epics-read` and `epics-sample`: epics_run.rs.
+//! - `prom-snapshot`, `merge-rows` and `runs-between`: throughput_run.rs.
 //! - `sections-section --now T`: the scorecard's sections line (review.rs `op`).
 //! - `chain-counts`, `chain-fix-counts`, `board-links`, `lead-read` and `pipeline-read`: chain_run.rs.
 
@@ -35,6 +36,7 @@ pub fn answer(c: &Call) -> Option<i32> {
         .or_else(|| super::epics_run::op(c))
         .or_else(|| super::chain_run::op(c))
         .or_else(|| super::reds::answer(c))
+        .or_else(|| super::throughput_run::op(c))
 }
 
 pub(super) fn cache(c: &Call) -> Result<Cache, String> {
