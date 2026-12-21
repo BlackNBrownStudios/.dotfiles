@@ -483,8 +483,8 @@ remote_open() {
 }
 
 # host_agent <item json> -> the harness a start of the item runs (route_unplaced), which a worker must run, or nothing
-# when the item stays on this machine by design: a red (see below), a cloud-ok or trainee-batch tag, a lease_item (needs:lease, needs:cluster
-# or bot-read) when this machine holds the lease it needs or no machine is known to (lease_host; host_takers names
+# when the item stays on this machine by design: a red (see below), a cloud-ok or trainee-batch tag, a lease_item (needs:lease, needs:cluster,
+# needs:fleet-ssh or bot-read) when this machine holds the lease it needs or no machine is known to (lease_host; host_takers names
 # only that holder for one), a thread it resumes here, or
 # a stack on an open PR (stacked_on: only a worktree here builds on it, stack_base, so a --host start refuses it).
 # A heavy item and a plan item go too: a worker runs no Unity editor (tests run on the runner pool),
@@ -541,7 +541,7 @@ slot_full() {
 }
 
 # here_runs <item json> -- this machine can start the item: it has the project's checkout, its harness's
-# login (here_harness_why), and for a needs:cluster or bot-read item it holds the tools lease (lease_why). An item
+# login (here_harness_why), and for a needs:cluster, needs:fleet-ssh or bot-read item it holds the tools lease (lease_why). An item
 # it cannot run goes to the workstation before it is tried here (pick_item): with razer-laptop holding the lease,
 # unity-core, tilecast and audio are cloned only on the workstation, and the agy, codex and cluster logins are only there.
 here_runs() {
@@ -621,7 +621,7 @@ here_clone_why() {
 # starts here waits for this machine; a red tagged needs:cluster goes to the tools lease holder, host_agent) and other harnesses stay here. Roster order. With
 # "first", only the workers whose fleet_first names a class of the item, the item's own
 # canary (`from: canary`, CANARY_JQ), and trainee for a trainee floor start (TRAINEE_PASS); an item with neither has none.
-# A lease_item (a needs:cluster item, or one whose repo grants the forge bot less than write, bot_read_item: a worker
+# A lease_item (a needs:cluster or needs:fleet-ssh item, or one whose repo grants the forge bot less than write, bot_read_item: a worker
 # pushes and merges as that bot, ar-8450; or a needs:lease one) has one taker at most: the worker that holds its lease (lease_host).
 host_takers() {
   local dir classes=null agent name only=

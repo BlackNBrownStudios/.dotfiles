@@ -760,6 +760,20 @@ cluster_words() { fleet-shepherd infra 2>/dev/null; }
 # It starts only on the machine with the login, the tools lease holder (fleet_tools_host, fleet-hosts.sh).
 cluster_login_item() { dispatch_store cluster-login --projects "$DISPATCH_CLUSTER_PROJECTS" --words "${DISPATCH_CLUSTER_WORDS:-}" <<<"$1"; }
 
+# fleet_ssh_item <item json> -- rc 0 for an item whose run ssh-es to a host that trusts only home-config's fleet_clients
+# (the mac-mini, a macOS host, and the workstation): one tagged needs:fleet-ssh (a #needs/fleet-ssh row gives it, row_item_tags)
+# or whose title or task names such a host (DISPATCH_FLEET_SSH_WORDS). No fleet worker is a fleet client, so it starts
+# only on the tools lease holder, where the fleet ssh aliases and a key those hosts trust are (lease_item): hc-2068,
+# "grep the mac-mini accelerator log", started on hp-victus and got Permission denied (publickey) from the mac-mini
+# and the workstation (ar-10773).
+fleet_ssh_item() {
+  [[ " $(jq -r '.tags // ""' <<<"$1") " == *" needs:fleet-ssh "* ]] && return 0
+  local words   # a here-string, not a pipe into grep -q: pipefail reads its SIGPIPE as no match
+  [ -n "${DISPATCH_FLEET_SSH_WORDS:-}" ] || return 1   # an empty ERE matches every title
+  words=$(jq -r '[.title, .task] | map(. // "") | join(" ")' <<<"$1")
+  grep -Eqi -- "$DISPATCH_FLEET_SSH_WORDS" <<<"$words"
+}
+
 # bot_grants [dir...] -> one "<dir>|<host/owner/repo> <permission>|<why unread>" line a checkout: the grant the forge bot
 # DISPATCH_FORGE_BOT (fleet-worker, whose token every fleet worker pushes and merges with) holds on the Forgejo repo the
 # checkout at <dir> lands on (GET collaborators/<bot>/permission: none, read, write, admin or owner). The repo is the
@@ -827,9 +841,10 @@ bot_read_item() {
 }
 
 # lease_item <item json> -- rc 0 for an item only one lease's holder starts (lease_host): it reads the fleet lease
-# holder's dispatch state (a needs:lease tag), needs the cluster login (cluster_login_item) or lands on a repo whose
-# grant refuses the forge bot (bot_read_item), the last two on the tools lease holder (fleet_tools_host).
-lease_item() { dispatch_store item-tag needs:lease <<<"$1" || cluster_login_item "$1" || bot_read_item "$1" >/dev/null; }
+# holder's dispatch state (a needs:lease tag), needs the cluster login (cluster_login_item), ssh-es to a fleet_clients-only
+# host (fleet_ssh_item) or lands on a repo whose grant refuses the forge bot (bot_read_item), the last three on the tools
+# lease holder (fleet_tools_host).
+lease_item() { dispatch_store item-tag needs:lease <<<"$1" || cluster_login_item "$1" || fleet_ssh_item "$1" || bot_read_item "$1" >/dev/null; }
 
 # lease_host <item json> -> the holder of the lease a lease_item needs (fleet_lease_host): the fleet lease for a
 # needs:lease item, the tools lease otherwise; nothing for this machine, rc 1 when no holder is known.
@@ -846,6 +861,7 @@ lease_why() {
     [ "${2:-}" = "$login" ] || { printf "%s, $tail\n" "$need" "${login:-this machine}"; return 0; }
   fi
   if cluster_login_item "$1"; then need='it needs the cluster login (needs:cluster)' tail='which only %s, the tools lease holder, has'
+  elif fleet_ssh_item "$1"; then need='it ssh-es to a host that trusts only fleet clients, such as the mac-mini (needs:fleet-ssh)' tail='which only %s, the tools lease holder, may log in to'
   elif g=$(bot_read_item "$1"); then need="it lands on ${g% *}, where the forge bot $DISPATCH_FORGE_BOT has $([ "${g##* }" = read ] && echo 'read access only' || echo 'no access')" tail='so only %s, the tools lease holder, may push there'
   else return 0
   fi
