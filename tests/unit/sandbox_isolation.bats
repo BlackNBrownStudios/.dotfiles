@@ -79,7 +79,7 @@ setup() {
   assert_line AGENT_CALL_CONTEXT
 }
 
-# md_render.bats, panel_lib.bats and questions_panel.bats assert on colour escapes, which either
+# panel_lib.bats and questions_panel.bats assert on colour escapes, which either
 # switch blanks.
 @test "sandbox_init detaches from an inherited NO_COLOR and PANEL_NO_COLOR" {
   [ -z "${NO_COLOR+x}" ]
