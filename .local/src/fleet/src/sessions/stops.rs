@@ -694,13 +694,13 @@ mod tests {
         assert!(ok, "git {args:?} in {}", dir.display());
     }
 
-    // ar-5937: a submodule pin another writer staged in a worktree the session edited, not its
-    // own, is not its dirt; the edited file beside it, or an edit inside the submodule, is.
-    #[test]
-    fn edited_work_skips_a_foreign_submodule_pin_but_not_an_edit_beside_or_inside_it() {
-        let s = crate::test_util::Scratch::new("stops-foreign-pin");
-        // dirty_paths reads a tree under $HOME/.worktrees as a worktree: a lib that sources the
-        // panel lib under a scratch HOME gives it one without touching this process's HOME.
+    /// A worktree under a scratch `$HOME/.worktrees` (dirty_paths reads such a tree as a worktree)
+    /// whose submodule pin another writer staged and whose `tracked` file is edited, and a lib that
+    /// sources the panel lib under that HOME without touching this process's HOME: (lib, tree,
+    /// submodule).
+    fn foreign_pin_worktree(
+        s: &crate::test_util::Scratch,
+    ) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
         let home = s.0.join("home");
         let (sub, bare, d) = (
             s.0.join("fsub"),
@@ -737,6 +737,15 @@ mod tests {
             "/../../lib/fleet-worker-panel.sh"
         );
         std::fs::write(&lib, format!("HOME='{}'\n. '{panel}'\n", home.display())).unwrap();
+        (lib, d, module)
+    }
+
+    // ar-5937: a submodule pin another writer staged in a worktree the session edited, not its
+    // own, is not its dirt; the edited file beside it, or an edit inside the submodule, is.
+    #[test]
+    fn edited_work_skips_a_foreign_submodule_pin_but_not_an_edit_beside_or_inside_it() {
+        let s = crate::test_util::Scratch::new("stops-foreign-pin");
+        let (lib, d, module) = foreign_pin_worktree(&s);
         let (pass_dir, main) = (s.0.join("pass"), s.0.join("main"));
         std::fs::create_dir_all(&pass_dir).unwrap();
         let (cache, main) = (pass_dir.to_str().unwrap(), main.to_str().unwrap());

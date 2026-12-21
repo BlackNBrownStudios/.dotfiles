@@ -613,35 +613,27 @@ mod tests {
         assert_eq!(ci_word(&red, "other", t), None);
     }
 
-    /// 2026-11 (ar-2727, after ar-2587): a Forgejo-canonical clone's main was read off origin, the
-    /// GitHub mirror, which has no runs, so it read green with Tests red on Forgejo.
-    #[test]
-    fn a_forgejo_canonical_main_reads_its_forgejo_run_ledger() {
-        use super::super::fills::tests::{pass, sync};
-        use super::super::git::tests::{forgejo_clone, seed_forge, sh};
-        let s = crate::test_util::Scratch::new("health-fj");
-        let (wt, _) = forgejo_clone(&s);
+    /// A Forgejo-canonical clone whose master went red at a commit (#7) after a green one, pushed
+    /// to both remotes, with the forgejo run ledger of the two in `fj-runs.json`; the red sha.
+    fn forgejo_red_main(s: &crate::test_util::Scratch, wt: &std::path::Path) -> String {
+        use super::super::git::tests::sh;
         let d = wt.to_str().unwrap();
         let sha = |r: &str| agent_core::forge::remote::git(d, &["rev-parse", r]).unwrap();
         let green = sha("HEAD");
-        sh(
-            &wt,
-            &["commit", "-q", "--allow-empty", "-m", "feat: x (#7)"],
-        );
+        sh(wt, &["commit", "-q", "--allow-empty", "-m", "feat: x (#7)"]);
         let red = sha("HEAD");
-        sh(&wt, &["push", "-q", "forgejo", "HEAD:master"]);
-        sh(&wt, &["push", "-q", "origin", "HEAD:master"]);
-        sh(&wt, &["fetch", "-q", "forgejo"]);
-        sh(&wt, &["fetch", "-q", "origin"]);
+        sh(wt, &["push", "-q", "forgejo", "HEAD:master"]);
+        sh(wt, &["push", "-q", "origin", "HEAD:master"]);
+        sh(wt, &["fetch", "-q", "forgejo"]);
+        sh(wt, &["fetch", "-q", "origin"]);
         // `schedules-sync runs` syncs the Forgejo repo only: the GitHub mirror is not in it (exit 3).
         let row = |id: u32, conclusion: &str, sha: &str| {
             format!(
                 r#"{{"id":{id},"attempt":1,"event":"push","workflow":"Tests","path":"Tests.yml","branch":"master","status":"completed","conclusion":"{conclusion}","sha":"{sha}","created_at":"2026-12-01T10:0{id}:00Z"}}"#
             )
         };
-        let runs = s.0.join("fj-runs.json");
         std::fs::write(
-            &runs,
+            s.0.join("fj-runs.json"),
             format!(
                 "[{},{}]",
                 row(1, "success", &green),
@@ -649,11 +641,24 @@ mod tests {
             ),
         )
         .unwrap();
+        red
+    }
+
+    /// 2026-11 (ar-2727, after ar-2587): a Forgejo-canonical clone's main was read off origin, the
+    /// GitHub mirror, which has no runs, so it read green with Tests red on Forgejo.
+    #[test]
+    fn a_forgejo_canonical_main_reads_its_forgejo_run_ledger() {
+        use super::super::fills::tests::{pass, sync};
+        use super::super::git::tests::{forgejo_clone, seed_forge};
+        let s = crate::test_util::Scratch::new("health-fj");
+        let (wt, _) = forgejo_clone(&s);
+        let d = wt.to_str().unwrap();
+        let red = forgejo_red_main(&s, &wt);
         let ss = sync(
             &s.0,
             &format!(
                 "[ \"$1 $2\" = 'runs forgejo:o/r' ] && {{ cat '{}'; exit 0; }}\nexit 3",
-                runs.display()
+                s.0.join("fj-runs.json").display()
             ),
         );
         let calls = || std::fs::read_to_string(s.0.join("calls")).unwrap_or_default();

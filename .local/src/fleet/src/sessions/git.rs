@@ -357,7 +357,7 @@ pub(crate) mod tests {
     /// 2026-11 (ar-2583): a Forgejo-canonical checkout's merge lands on its forgejo remote first;
     /// read off origin, the GitHub mirror, it trailed until the mirror ran.
     #[test]
-    fn a_forgejo_canonical_checkout_reads_its_forgejo_default_branch() {
+    fn a_checkout_is_forgejo_canonical_only_with_the_mirror_marker() {
         let s = Scratch::new("base-fj");
         let (wt, _) = forgejo_clone(&s);
         let d = wt.to_str().unwrap();
@@ -384,8 +384,16 @@ pub(crate) mod tests {
             forge_remote(d, &hosts, &state).unwrap(),
             ("forgejo".to_string(), "fj.example/o/r".to_string())
         );
-        let fresh = Scratch::new("base-fj-pass");
-        let (pass, main) = dirs(&fresh);
+    }
+
+    /// ar-2583: once Forgejo-canonical, the default branch is read off the forgejo remote, offline
+    /// too, and the cross-pass answer is keyed by remote.
+    #[test]
+    fn a_forgejo_canonical_default_branch_is_its_forgejo_remotes() {
+        let s = Scratch::new("base-fj-read");
+        let (wt, _) = forgejo_clone(&s);
+        let d = wt.to_str().unwrap();
+        let (pass, main) = dirs(&s);
         let b = Base {
             cache: &pass,
             main_cache: &main,
