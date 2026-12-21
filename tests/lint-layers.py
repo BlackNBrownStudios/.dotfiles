@@ -6,8 +6,8 @@ bash call edges to. A tool's Rust is the module its `module <tool> <dir>` line n
 (`<dir>/` and `<dir>.rs`). Every `crate::<dir>` path in it, a `use` or an inline path, and each name in a
 `crate::{...}` group, that names another tool's module is an import of that tool. An import of a tool in the same
 layer or one below passes; one up a layer fails, unless an `upward <from> <to> <max> <row>` line covers the pair and
-the pair has at most <max> such paths. With --base <ref>, a max the base's conf also has counts as the smaller of the
-two, so a PR cannot raise its own cap. Why: once each tool is its own crate (epic ar-10964), an import up a layer is a
+the pair has at most <max> such paths. With --base <ref> the conf is the base's, which the head may only tighten
+(`stricter`), so a PR cannot loosen its own check. Why: once each tool is its own crate (epic ar-10964), an import up a layer is a
 dependency cycle Cargo cannot build, and the queue (layer 1) importing ask and acct (layer 2) is what P3 removes.
 
 Comments, string and char literals are blanked first (tests/rust_text.py), so a doc comment naming `crate::ask`
@@ -24,7 +24,8 @@ import subprocess
 import sys
 import tempfile
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', '.local', 'lib'))
+HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path[:0] = [HERE, os.path.join(HERE, '..', '.local', 'lib')]  # python3 -I drops the script dir
 from rust_text import rust_code  # noqa: E402  (tests/rust_text.py, beside this script)
 from shape_conf import COUPLING_CONF, parse_coupling_conf  # noqa: E402
 
@@ -73,14 +74,27 @@ def tool_files(root, mod):
     return sorted(found)
 
 
-def base_caps(root, base):
-    """(from, to) -> max of the base's upward lines; empty when the base has no conf or a conf this reader refuses."""
+def base_conf(root, base):
+    """The base's parsed conf, or None when the base has no conf, a conf this reader refuses, or no module line yet."""
     try:
         text = subprocess.run(['git', '-C', root, 'show', f'{base}:{COUPLING_CONF}'], capture_output=True, text=True,
                               check=True).stdout
-        return {pair: cap for pair, (cap, _) in parse_coupling_conf(text)['upward'].items()}
+        conf = parse_coupling_conf(text)
     except (subprocess.CalledProcessError, ValueError):
-        return {}
+        return None
+    return conf if conf['module'] else None
+
+
+def stricter(head, old):
+    """The conf a change is checked against: the base's, which the head may only tighten, so a PR cannot loosen its
+    own check. A tool keeps its base layer and module (the head adds tools and modules the base lacks); an upward pair
+    counts only when the base has it, at the smaller max, and at 0 when the head deleted its line."""
+    if old is None:
+        return head
+    layer = {**head['layer'], **old['layer']}
+    module = {**head['module'], **old['module']}
+    upward = {pair: (min(cap, head['upward'].get(pair, (0, row))[0]), row) for pair, (cap, row) in old['upward'].items()}
+    return {**head, 'layer': layer, 'module': module, 'upward': upward}
 
 
 def upward_imports(root, base=None):
@@ -90,12 +104,11 @@ def upward_imports(root, base=None):
             conf = parse_coupling_conf(f.read())
     except (OSError, ValueError) as e:
         return [f'{COUPLING_CONF}: {e}']
-    layer, module = conf['layer'], conf['module']
+    conf = stricter(conf, base_conf(root, base) if base else None)
+    layer, module, caps = conf['layer'], conf['module'], conf['upward']
     if not module:
         return [f'{COUPLING_CONF}: no module line, so no Rust is checked']
     tool_of = {mod: tool for tool, mod in module.items()}
-    old = base_caps(root, base) if base else {}
-    caps = {pair: (min(cap, old.get(pair, cap)), row) for pair, (cap, row) in conf['upward'].items()}
     problems, sites = [], {}
     for src, mod in sorted(module.items()):
         files = tool_files(root, mod)
@@ -120,9 +133,18 @@ def upward_imports(root, base=None):
     return problems
 
 
+def write_tree(root, files):
+    """Writes {relative path: text} under root."""
+    for rel, body in files.items():
+        os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
+        with open(os.path.join(root, rel), 'w') as f:
+            f.write(body)
+
+
 def planted_controls():
     """The planted controls: an upward import, one inside a multi-line group, and a cap overrun each fail; the same
-    tree with them blanked into comments and strings, a sideways and a downward import passes."""
+    tree with them blanked into comments and strings, a sideways and a downward import passes. Against a base, a head
+    conf that drops the importer's module line, moves the imported tool down a layer or raises the max still fails its planted import."""
     conf = ('layer 1 agent-queue\nlayer 2 agent-ask claude-acct\nlayer 3 fleet-bench\n'
             'module agent-queue queue\nmodule agent-ask ask\nmodule claude-acct acct\nmodule fleet-bench bench\n'
             'upward agent-queue agent-ask 1 ar-0\n')
@@ -133,15 +155,23 @@ def planted_controls():
     planted = {'up': {'queue/c.rs': 'fn g() { crate::bench::x(); }\n'},
                'group': {'queue/d.rs': 'use crate::{\n    clock,\n    acct::{p, q},\n};\n'},
                'cap': {'queue/e/f.rs': 'use crate::ask::other;\n'}}
+    loosened = {'no-module': conf.replace('module agent-queue queue\n', ''),
+                'layer-down': conf.replace('layer 3 fleet-bench', 'layer 1 fleet-bench'),
+                'max-up': conf.replace('agent-ask 1 ar-0', 'agent-ask 9 ar-0')}
+    cases = [('clean', {}, None), ('clean-base', {}, conf)] + [(k, v, None) for k, v in planted.items()]
+    cases += [(k, planted['cap' if k == 'max-up' else 'up'], v) for k, v in loosened.items()]
     ok = True
-    for name, extra in [('clean', {})] + list(planted.items()):
+    for name, extra, head in cases:
         with tempfile.TemporaryDirectory() as root:
-            for rel, body in [(COUPLING_CONF, conf)] + [(f'{SRC}/{k}', v) for k, v in {**clean, **extra}.items()]:
-                os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
-                with open(os.path.join(root, rel), 'w') as f:
-                    f.write(body)
-            got = upward_imports(root)
-        if (got != []) if name == 'clean' else not (got and got[0].startswith('agent-queue (layer 1) imports')):
+            write_tree(root, {COUPLING_CONF: conf, **{f'{SRC}/{k}': v for k, v in clean.items()}})
+            if head is not None:
+                git = ['git', '-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t']
+                for cmd in (['init', '-q'], ['add', '-A'], ['commit', '-qm', 'base']):
+                    subprocess.run(git + cmd, check=True, capture_output=True)
+                write_tree(root, {COUPLING_CONF: head})
+            write_tree(root, {f'{SRC}/{k}': v for k, v in extra.items()})
+            got = upward_imports(root, 'HEAD' if head is not None else None)
+        if (got != []) if name.startswith('clean') else not (got and got[0].startswith('agent-queue (layer 1) imports')):
             print(f'lint-layers self-test: the {name} tree {"failed" if got else "passed"}: {got}', file=sys.stderr)
             ok = False
     return 0 if ok else 1
