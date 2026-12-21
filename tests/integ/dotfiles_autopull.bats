@@ -699,9 +699,9 @@ git_spy() {
   refute_output --partial 'rebuilt'
 }
 
-@test "an autopull build runs half the CPUs nproc gives as cargo jobs, at least 1, at nice 19, and DOTFILES_AUTOPULL_BUILD_JOBS overrides it (hc-2223)" {
+@test "an autopull build runs half the CPUs nproc gives as cargo jobs, at least 1, at nice 19, incremental, and DOTFILES_AUTOPULL_BUILD_JOBS overrides the jobs (hc-2223, ar-10684)" {
   rust_tool fleet agent-queue 500
-  printf '#!/bin/sh\nprintf "jobs=%%s nice=%%s\\n" "$CARGO_BUILD_JOBS" "$(nice)" >>"%s/cargo.env"\n' "$SANDBOX" >"$SANDBOX/bin/cargo"
+  printf '#!/bin/sh\nprintf "jobs=%%s nice=%%s incremental=%%s\\n" "$CARGO_BUILD_JOBS" "$(nice)" "$CARGO_INCREMENTAL" >>"%s/cargo.env"\n' "$SANDBOX" >"$SANDBOX/bin/cargo"
   printf '#!/bin/sh\ncat "%s/nproc.out"\n' "$SANDBOX" >"$SANDBOX/bin/nproc"
   chmod +x "$SANDBOX/bin/cargo" "$SANDBOX/bin/nproc"
   for n in 4 1; do
@@ -709,10 +709,11 @@ git_spy() {
     run "$PULL" --now "$PUB"
     assert_success
   done
-  DOTFILES_AUTOPULL_BUILD_JOBS=3 run "$PULL" --now "$PUB"
+  # An inherited CARGO_INCREMENTAL=0 does not turn it off: a full release rebuild of the fleet lib at 1 job outran the budget (ar-10684).
+  CARGO_INCREMENTAL=0 DOTFILES_AUTOPULL_BUILD_JOBS=3 run "$PULL" --now "$PUB"
   assert_success
   run cat "$SANDBOX/cargo.env"
-  assert_output "$(printf '%s\n' 'jobs=2 nice=19' 'jobs=1 nice=19' 'jobs=3 nice=19')"
+  assert_output "$(printf '%s\n' 'jobs=2 nice=19 incremental=1' 'jobs=1 nice=19 incremental=1' 'jobs=3 nice=19 incremental=1')"
 }
 
 @test "the deploy step runs at a build's priority, nice 19, as every build does (hc-2234)" {
