@@ -71,7 +71,7 @@ SS
   source_untraced "$REPO_ROOT/.local/src/fleet-sessions/fleet-sessions"
 }
 
-# edited <cwd> <edited paths>: the unlanded work elsewhere a row's tail reads (row-tail, stops.rs edited_work_blockers),
+# edited <cwd> <edited paths>: the unlanded work elsewhere a row's tail reads (tail::row_tail, stops.rs edited_work_blockers),
 # through the op that reads it alone, with the pass's rules.
 edited() {
   store_tops

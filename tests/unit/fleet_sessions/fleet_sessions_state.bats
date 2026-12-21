@@ -637,28 +637,6 @@ seed_live() {
   [ ! -e "$wake" ] || fail "a rise in the live count woke a kick: $(cat "$wake")"
 }
 
-@test "q_row: a row reads the live items, its own and their validate items, in queue order, never the whole queue (ar-6918)" {
-  # 2026-11-30 a week of items was 7.5 MB, and each of 60 rows passed it into ten jq calls: the tick took 275s.
-  CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"
-  printf '%s\n' \
-    '{"slug":"old","state":"done"}' \
-    '{"slug":"a","state":"done","validate":"validate-a-1"}' \
-    '{"slug":"live","state":"running"}' \
-    '{"slug":"validate-a-1","state":"done","verdict":"fail","verdict_head":"abc"}' \
-    '{"slug":"a","state":"done","project":"other"}' \
-    '{"slug":"b","state":"queued"}' > "$CACHE/qall"
-  local qlive; local -a qline qvalid; local -A qidx
-  q_index "$CACHE/qall"
-  [ "$(q_row - | jq -r .slug | paste -sd' ')" = "live b" ]
-  [ "$(q_row a | jq -r .slug | paste -sd' ')" = "a live validate-a-1 a b" ]
-  # what each reader would pick in the whole queue, it picks in the slice
-  [ "$(pr_wait 1 OPEN - - PASS 9 abc '' "$(q_row a)" a GREEN | tail -n1)" = "failed validate-a-1" ]
-  # a validate slug with no item, an empty slug and an unknown one add nothing
-  printf '%s\n' '{"slug":"c","state":"done","validate":"gone"}' > "$CACHE/qall"
-  q_index "$CACHE/qall"
-  [ "$(q_row ",c,zz" | jq -r .slug)" = c ]
-}
-
 @test "tick on a machine that does not hold the fleet lease leaves the shared ledger alone (ar-3439)" {
   bats_require_minimum_version 1.5.0
   landed_fixture

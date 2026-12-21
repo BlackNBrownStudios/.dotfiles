@@ -1,8 +1,8 @@
-//! A row's tail (collect.sh's collect_row, after its wait): the bucket, its finished flag, a
-//! stopped turn and the blockers; the fact a nudge is keyed on and whether it was nudged or
-//! escalated; and the row's tab-separated record. The row's earlier steps are still bash and hand
-//! their locals over as `Cells`; the reads that touch a store or a file go through `Reads`, so the
-//! rules here are tested on facts alone.
+//! A row's tail (collect/row.rs, after its wait): the bucket, its finished flag, a stopped turn
+//! and the blockers; the fact a nudge is keyed on and whether it was nudged or escalated; and the
+//! row's tab-separated record. The row's earlier steps hand their values over as `Cells`, named as
+//! the bash collect_row's locals were (collect/row.rs fills them); the reads that touch a store or a file go through `Reads`,
+//! so the rules here are tested on facts alone.
 
 use super::bucket::{self, Facts, Rule};
 use super::own_prs::{is_ref, ref_repo};
@@ -13,8 +13,7 @@ use std::collections::HashMap;
 /// How many of `CELLS` open it as session_bucket's first arguments, in its order.
 const BUCKET_ARGS: usize = 21; // mechanism: session_bucket's argument count
 
-/// The row locals the tail reads, by their bash names: `fleet-sessions store tail-cells` prints
-/// them, so the bash call builds its words from this one list.
+/// The row values the tail reads, by the names of the bash locals they were.
 pub const CELLS: &[&str] = &[
     "status",
     "plan",
@@ -106,27 +105,33 @@ pub const CELLS: &[&str] = &[
     "age",
 ];
 
-/// The row's locals, each `name=value` word of the call; every name of `CELLS` once, no other.
+/// The row's values by name: every name of `CELLS` once, no other.
 pub struct Cells<'a>(HashMap<&'a str, &'a str>);
 
 impl<'a> Cells<'a> {
+    pub fn new(m: HashMap<&'a str, &'a str>) -> Result<Cells<'a>, String> {
+        if let Some(k) = m.keys().find(|k| !CELLS.contains(k)) {
+            return Err(format!("no cell {k}"));
+        }
+        match CELLS.iter().find(|k| !m.contains_key(*k)) {
+            Some(k) => Err(format!("cell {k} missing")),
+            None => Ok(Cells(m)),
+        }
+    }
+
+    /// The cells of `name=value` words, each name once.
+    #[cfg(test)]
     pub fn parse(words: &'a [String]) -> Result<Cells<'a>, String> {
         let mut m = HashMap::new();
         for w in words {
             let Some((k, v)) = w.split_once('=') else {
                 return Err(format!("cell {w:?} is not name=value"));
             };
-            if !CELLS.contains(&k) {
-                return Err(format!("no cell {k}"));
-            }
             if m.insert(k, v).is_some() {
                 return Err(format!("cell {k} given twice"));
             }
         }
-        match CELLS.iter().find(|k| !m.contains_key(*k)) {
-            Some(k) => Err(format!("cell {k} missing")),
-            None => Ok(Cells(m)),
-        }
+        Cells::new(m)
     }
 
     /// `$name`; a name outside `CELLS` is a bug in this file.
@@ -186,7 +191,7 @@ pub struct Tail<'a> {
     pub finished: &'a str,
 }
 
-/// collect_bucket's answer: the bucket and blockers collect_fact and collect_emit read.
+/// bucket_step's answer: the bucket and blockers fact_step and emit_line read.
 #[derive(Debug, PartialEq)]
 pub struct Verdict {
     pub bucket: String,
@@ -234,7 +239,7 @@ fn facts(c: &Cells, p22: &str, p23: &str, p24: &str, p25: &str) -> Facts {
 
 const HELD: &str = "is still open with every phase done or queued";
 
-/// collect_bucket: the wake facts (an idle local session, or the one asking about itself), the
+/// The wake facts (an idle local session, or the one asking about itself), the
 /// bucket, a parked ask's note, its finished flag, a turn stopped on its own line, the blockers,
 /// unlanded work elsewhere, and an own item held open named failed or waiting on its watch.
 pub fn bucket_step(c: &Cells, qrow: &str, t: &Tail, r: &dyn Reads) -> Verdict {
@@ -436,7 +441,7 @@ pub fn item_failed_text(item_of: &str, qrow: &str, text: &str, r: &dyn Reads) ->
     text
 }
 
-/// collect_fact: the fact a nudge is keyed on, whether it was nudged (or the session marked for
+/// The fact a nudge is keyed on, whether it was nudged (or the session marked for
 /// close) and escalated, and the bucket and blockers with a sibling repo's PR named the way GitHub
 /// cross-references it, so the nudge says where it is.
 pub struct Fact {
@@ -487,7 +492,7 @@ pub fn fact_step(c: &Cells, v: &Verdict, r: &dyn Reads) -> Fact {
 }
 
 /// wait_project: the project the session's queue gate lands in when it is not the session's own,
-/// else "-": the project of `qrepo` (queue-wait's: an owner/repo other than the checkout's), else
+/// else "-": the project of `qrepo` (the queue wait's: an owner/repo other than the checkout's), else
 /// of the worktree `qdir` the gate runs in. A landing line names the project the wait is in, so a
 /// unity-core-playground PR gated from a dotfiles window reads as a unity-core-playground wait
 /// (ar-9013), and so does one a unity-core session lands by `agent-land <N> --repo` (ar-10111).
@@ -552,7 +557,7 @@ enum Col {
     Cpri,
 }
 
-/// collect_emit's columns in their order; `Crit` is two (rows, place). The json view
+/// emit_line's columns in their order; `Crit` is two (rows, place). The json view
 /// (state.sh) reads them by index, so a column moves only with its readers.
 const COLS: &[Col] = {
     use Col::*;
@@ -637,7 +642,7 @@ const COLS: &[Col] = {
     ]
 };
 
-/// collect_emit: the row's tab-separated record. A row with a critical path also carries the
+/// The row's tab-separated record. A row with a critical path also carries the
 /// priority of the item its bump would raise: the PR body's Item: slug, else the session's own.
 pub fn emit_line(c: &Cells, v: &Verdict, f: &Fact, r: &dyn Reads) -> String {
     let (gd, pr) = (c.v("gd"), c.v("pr"));
@@ -683,11 +688,11 @@ pub fn emit_line(c: &Cells, v: &Verdict, f: &Fact, r: &dyn Reads) -> String {
 }
 
 /// `${s%%<sep>*}`.
-fn first_of(s: &str, sep: char) -> &str {
+pub(super) fn first_of(s: &str, sep: char) -> &str {
     s.split_once(sep).map_or(s, |(a, _)| a)
 }
 
-/// The row's record from its cells: collect_bucket, collect_fact and collect_emit in turn.
+/// The row's record from its cells: bucket_step, fact_step and emit_line in turn.
 pub fn row_tail(c: &Cells, qrow: &str, t: &Tail, r: &dyn Reads) -> String {
     let v = bucket_step(c, qrow, t, r);
     let f = fact_step(c, &v, r);

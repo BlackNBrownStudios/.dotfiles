@@ -11,7 +11,7 @@
 //! - `default NAME`: the default of one of those settings; exit 1 for any other name
 //! - `ssh-why HOST STDERR`: why an ssh call failed; exit 0 when the cause is lasting, 1 when passing
 //! - `panel-snapshot`: the published panel docs (exit 1 when there is none within its ttl); fleet-sessions'
-//!   `remote-panel` store op publishes them
+//!   pass publishes them (`sessions/collect/remote.rs`)
 
 use super::{print_lines, usage};
 use crate::hosts::{self, Cfg};

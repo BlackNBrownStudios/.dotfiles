@@ -641,7 +641,7 @@ case "$*" in *192.0.2.30*) [ -f "$NOTES_FIXTURE/hp.down" ] && exit 255; echo "{\
 }
 
 # publish <ttl> [<silent worker>...] -- stdin: rows. The panel document the minute record writes
-# (fleet-sessions' remote-panel store op, hosts.rs panel_doc), where fleet_panel_row reads it.
+# (fleet-sessions' pass, collect/remote.rs, hosts.rs panel_doc), where fleet_panel_row reads it.
 publish() {
   local f="$XDG_STATE_HOME/fleet/worker-panel.json"
   mkdir -p "${f%/*}"

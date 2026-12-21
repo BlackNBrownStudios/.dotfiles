@@ -58,6 +58,28 @@ fn open_refs<'a>(p: &Pass, refs: impl Iterator<Item = &'a str>) -> BTreeSet<Stri
     open
 }
 
+/// The PRs the session of transcript `tx` opened or merged, as `session_prs` joins them: `[]` for
+/// no transcript file, and `[]` with the pass named unreadable and the row blind when its claims or
+/// the project map cannot be read, so tick keeps the row's last cells.
+pub fn transcript_prs(p: &Pass, tx: &str) -> String {
+    let path = Path::new(tx);
+    if !path.is_file() {
+        return "[]".into();
+    }
+    let joined = match agent_core::transcript::prs::session_prs(path) {
+        Err(e) => {
+            eprintln!("fleet-sessions: session-prs: {e}");
+            Err("PR claims")
+        }
+        Ok(claims) => session_prs(p, &claims, &Hosts::from_env()).ok_or("PR claims (project map)"),
+    };
+    joined.unwrap_or_else(|what| {
+        p.unreadable(what);
+        p.blind_row();
+        "[]".into()
+    })
+}
+
 /// A session's claimed PRs (agent_core::transcript::prs) with each one's `state` and `merged_at`
 /// from its repo's store; null for a PR the store's list does not reach.
 /// One compact JSON array. A Forgejo claim's repo is keyed `host/owner/repo` by the host that

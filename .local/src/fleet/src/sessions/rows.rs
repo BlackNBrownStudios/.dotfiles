@@ -1,5 +1,5 @@
-//! The NIGHTLY, CHECKOUT and SHARED rows of a pass (`store main-rows`, `checkout-rows`,
-//! `shared-rows`: collect.sh's `main_rows`, `checkout_rows`, `shared_rows`).
+//! The NIGHTLY, CHECKOUT and SHARED rows of a pass (main_rows, Checkout, shared_rows), which
+//! collect builds after the session rows.
 //!
 //! The NIGHTLY rows are read from the files
 //! the pass left in its cache dir: one row per repo whose main read RED or UNKNOWN (`main_<slug>`,
@@ -24,7 +24,7 @@
 //! row is (ar-230: on 2026-10-26 13:32 one rate limit was a CI unreadable row per repo, each one a
 //! high page).
 //!
-//! A CHECKOUT row is one per main checkout off its default branch (collect.sh lists them). The
+//! A CHECKOUT row is one per main checkout off its default branch (gitfacts::off_default_checkouts lists them). The
 //! reflog says where to and when, the post-checkout hook's record for this HEAD
 //! (`checkout-moves.tsv` in the ledger dir) says who. The row is born escalated: Sentinel's
 //! main-checkout-branch watch is the one page, and it trips from an inline probe that needs nothing
@@ -112,7 +112,7 @@ pub fn item_owners(qlive: &str, slug_of: impl Fn(&str) -> Option<String>) -> Vec
         .collect()
 }
 
-/// The pass files `main-rows` reads, each from the pass's cache dir.
+/// The pass files main_rows reads, each from the pass's cache dir.
 pub struct Sources {
     /// Each `main_<slug>` file's first line, by slug, in slug order.
     pub mains: Vec<(String, String)>,

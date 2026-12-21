@@ -1,13 +1,14 @@
 //! What a store op takes from the pass (the entry's `pass_store` passes it all, whichever the op
 //! reads): its caches, the row shard's mark, the PR store's and run ledger's reader, the landing
 //! and gate settings, and the shared bash libs a rule still lives in. `unreadable` and
-//! `blind_row<shard>` are core.sh's marks, so a pass a bash step started reads them.
+//! `blind_row<shard>` are the pass's marks (collect/), which core.sh's unreadable and tick read.
 
 use super::git::Base;
 use super::prs_store::Labels;
 use std::io::Write;
 use std::path::Path;
 
+#[derive(Clone, Copy)]
 pub struct Pass<'a> {
     pub cache: &'a str,
     pub main_cache: &'a str,
@@ -48,7 +49,7 @@ impl Pass<'_> {
             .and_then(|mut f| writeln!(f, "{what}"));
     }
 
-    /// The row being built read a failed source, so tick keeps its last cells (core.sh blind_row).
+    /// The row being built read a failed source, so tick keeps its last cells (collect/row.rs build reads it).
     pub fn blind_row(&self) {
         let _ = std::fs::write(
             Path::new(self.cache).join(format!("blind_row{}", self.shard)),

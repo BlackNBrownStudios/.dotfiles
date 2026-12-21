@@ -5,7 +5,7 @@
 use super::super::bucket::Rule;
 use super::super::health::{self, Activity, Rules};
 use super::super::stops::{self, Edits};
-use super::{exactly, names_of, need, only, pass_with, put, whole, words, NO_ANSWER};
+use super::{exactly, names_of, need, only, pass_with, put, whole, words};
 use crate::call::{emit, Call};
 
 /// The flags `main_health` and `main_blame` take beside the pass's.
@@ -79,17 +79,12 @@ fn plain_op(c: &Call) -> Result<i32, String> {
             let [plan, inplan, done, total] = words::<4>(c)?;
             emit(health::phases_word(plan, inplan, done, total));
         }
-        "own-slugs" => {
-            only(c, &[])?;
-            let [owner] = words::<1>(c)?;
-            put(health::own_slugs(owner));
-        }
         op => return Err(format!("no op {op}")),
     }
     Ok(0)
 }
 
-/// The health ops: main-state, pr-stuck, main-health, main-blame, activity, phases-word, own-slugs,
+/// The health ops: main-state, pr-stuck, main-health, activity, phases-word
 /// and edited-blockers, which reads main's health in each repository a session edited.
 pub(super) fn op(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
@@ -97,14 +92,6 @@ pub(super) fn op(c: &Call) -> Result<i32, String> {
             let p = pass_with(c, RULE_FLAGS)?;
             let [dir] = words::<1>(c)?;
             emit(health::main_health(&p, dir, &rules(c)?));
-        }
-        "main-blame" => {
-            let p = pass_with(c, RULE_FLAGS)?;
-            let [dir, pr] = words::<2>(c)?;
-            match health::main_blame(&p, dir, pr, &rules(c)?) {
-                Some(s) => emit(s),
-                None => return Ok(NO_ANSWER),
-            }
         }
         "activity" => {
             let p = pass_with(c, &["--edit-re"])?;
