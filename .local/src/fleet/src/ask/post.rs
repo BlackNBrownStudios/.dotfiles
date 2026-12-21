@@ -9,6 +9,7 @@ use super::reply::oneline;
 use super::sys::{self, run, Env, Opt};
 use super::view::{render_ask, Facts, Look};
 use super::{check, delay, floor, judge, options, route, scope, set, EX_BAD_CALL, EX_MISSING};
+use crate::var;
 use agent_core::asks::{self, Ask, Scope};
 use std::fs;
 use std::io::{self, IsTerminal, Read, Write};
@@ -60,10 +61,6 @@ struct Post {
     wait: bool,
     question: String,
     owner: String,
-}
-
-fn var(k: &str) -> String {
-    std::env::var(k).unwrap_or_default()
 }
 
 /// `<owner/repo>:<cause>`, as the bash glob `?*/?*:?*` reads it.
@@ -378,8 +375,7 @@ fn derive_blocker(env: &Env, p: &Post, text: &str, floortext: &str) -> String {
         .map(|r| r.split_once('=').map_or(r, |(k, _)| k))
         .collect();
     match keys.as_slice() {
-        // A bridge that cannot say derives none: the ask stays its own.
-        [k] if floor::human_floor(env, floortext, None, None) == Ok(None) => (*k).to_string(),
+        [k] if floor::human_floor(env, floortext, None, None).is_none() => (*k).to_string(),
         _ => String::new(),
     }
 }
@@ -458,16 +454,11 @@ fn kind_floor(env: &Env, kind: &str, text: &str) -> Res<String> {
         return Ok(kind.into());
     }
     match floor::human_floor(env, text, None, None) {
-        Ok(Some(floor)) => {
+        Some(floor) => {
             eprintln!("agent-ask post: the ask {floor}, so it is an approval for the human");
             Ok("approval".into())
         }
-        Ok(None) => Ok(kind.into()),
-        // post.sh read a failed human_floor as no floor; the ask still goes to the judge.
-        Err(rc) => {
-            eprintln!("agent-ask post: the human_floor check failed (exit {rc}), so the ask keeps its kind");
-            Ok(kind.into())
-        }
+        None => Ok(kind.into()),
     }
 }
 

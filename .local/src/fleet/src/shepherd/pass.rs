@@ -258,32 +258,16 @@ fn leave(ctx: &Ctx, detail: &str) -> i32 {
 }
 
 /// The conf's day and hour caps over the passes' cost lines, as agentctl-run checks a print call:
-/// over either, no new pass (budget_stop reports BLOCKED and pages the raise once a day). A hand run
-/// (no AGENTCTL_NAME) is not checked, per the repo's hard limit. The running pass is costed when it
-/// is replaced, so the check lags one pass: a checkpoint, as the caps are. Any other failure is the
-/// check's own fault, said, and the pass still starts. True: no pass.
+/// over either, no new pass ([`crate::budget::stop`] reports BLOCKED and pages the raise once a
+/// day). A hand run (no AGENTCTL_NAME) is not checked, per the repo's hard limit. The running pass
+/// is costed when it is replaced, so the check lags one pass: a checkpoint, as the caps are. True:
+/// no pass.
 fn over_budget(ctx: &Ctx) -> bool {
-    let lib = ctx.bin.join("../src/agent-run/lib/budget.sh");
-    let lib = lib.to_string_lossy();
-    let o = sys::run_both(sys::cmd(&["bash", "-c", ". \"$0\" && budget_check", &lib]));
-    match o.rc {
-        0 => false,
-        75 => {
-            let over = o.out.strip_prefix("agentctl-run: ").unwrap_or(&o.out);
+    match crate::budget::check(&crate::proof::Env::from_env(), &[]) {
+        Ok(()) => false,
+        Err(over) => {
             println!("{}: no new pass: {over}", ctx.name);
             true
-        }
-        rc => {
-            let over = if o.out.is_empty() {
-                "no output"
-            } else {
-                &o.out
-            };
-            eprintln!(
-                "{}: budget check failed (exit {rc}): {over}; starting the pass anyway",
-                ctx.name
-            );
-            false
         }
     }
 }
