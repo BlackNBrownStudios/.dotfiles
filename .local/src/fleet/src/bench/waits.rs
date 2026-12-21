@@ -1,4 +1,4 @@
-//! fleet-bench waits' report (verbs.rs's waits verb, plan P145 and P245): how long
+//! fleet-bench waits' report (forecast_verbs.rs's waits verb, plan P145 and P245): how long
 //! a burst's jobs waited for a runner, per run and runner kind. The verb reads the job archive and
 //! the run ledger; this is the report that joins them.
 

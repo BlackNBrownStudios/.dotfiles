@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-bench lib/forecast.sh: Throughput and completion forecasts: the throughput, forecast and epics subcommands (waits, flow and vs are native: fleet/src/bench/verbs.rs), plus the epic scores the sampler records.
+# fleet-bench lib/forecast.sh: Throughput and completion forecasts: the throughput, forecast and epics subcommands (waits, flow and vs are native: fleet/src/bench/forecast_verbs.rs), plus the epic scores the sampler records.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # The before and after any slot, hold or pace change has to state: load and idle are proxies, and the

@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench, throughput and forecasts (lib/forecast.sh, and the native flow and vs verbs, bench/verbs.rs): merges per hour, flow, forecast and vs, epics; the findings that read merges.
+# fleet-bench, throughput and forecasts (lib/forecast.sh, and the native flow and vs verbs, bench/forecast_verbs.rs): merges per hour, flow, forecast and vs, epics; the findings that read merges.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 # shard-seconds: 37 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 

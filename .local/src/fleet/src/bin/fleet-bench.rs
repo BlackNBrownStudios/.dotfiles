@@ -3,7 +3,7 @@
 //! every other verb is the bash entry's, exec'd with the same arguments, so the bash tool runs
 //! exactly as it did when the link pointed at it.
 
-use fleet::bench::verbs;
+use fleet::bench::forecast_verbs as verbs;
 
 fn main() {
     fleet::front::main_with(
