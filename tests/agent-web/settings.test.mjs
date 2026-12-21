@@ -518,18 +518,18 @@ test("Flow's dispatch panel draws the dispatch, class mix and row kind groups as
   const p = page([item()], {
     groups: [
       { id: "pace", inner: "fleet", title: { role: "title", text: "Pace" }, items: [item()] },
-      { id: "dispatch", inner: "dispatch", title: { role: "title", text: "Dispatch" }, items: [item({ key: "dispatch.LOW_WATER", label: lname("Low water"), value_text: "2" })] },
+      { id: "dispatch", inner: "dispatch", title: { role: "title", text: "Dispatch" }, items: [item({ key: "dispatch.ORPHAN_HOURS", label: lname("Orphan hours"), value_text: "2" })] },
       { id: "kinds", inner: "dispatch", title: { role: "title", text: "Row kinds" }, items: [item({ key: "kinds.fix.enabled", label: lname("fix"), kind: "bool", value_text: "true" })] },
     ],
   });
   const h = showControls(p);
   assert.match(h, /<h3 class="sec">Dispatch <span class="n">1<\/span><\/h3>/);
-  assert.match(h, /<tr class="setrow" data-key="dispatch\.LOW_WATER">/);
+  assert.match(h, /<tr class="setrow" data-key="dispatch\.ORPHAN_HOURS">/);
   assert.match(h, /<tr class="setrow" data-key="kinds\.fix\.enabled">/);
   assert.doesNotMatch(h, /pace\.PACE_SLACK_PCT/, "Pace stays on Settings' Fleet");
   const fleet = show(p);
   assert.match(fleet, /<tr class="setrow" data-key="pace\.PACE_SLACK_PCT">/);
-  assert.doesNotMatch(fleet, /dispatch\.LOW_WATER|kinds\.fix\.enabled|id="sec-settings-dispatch"/, "Settings draws no dispatch group");
+  assert.doesNotMatch(fleet, /dispatch\.ORPHAN_HOURS|kinds\.fix\.enabled|id="sec-settings-dispatch"/, "Settings draws no dispatch group");
 });
 
 test("the KPI bars draw on Settings' Bars and not on Fleet, and the old KPI link opens Bars", () => {

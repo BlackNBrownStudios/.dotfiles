@@ -56,12 +56,6 @@ doc_states() {
   [ "$(grep -oE 'exit [0-9]+, `why: board-only`' <<<"$body" | grep -oE '[0-9]+')" = "$(sed -nE 's/^pub const EX_HELD: i32 = ([0-9]+);.*/\1/p' "$AQ_ADMIT")" ]
 }
 
-@test "Dispatch: the low water the fleet-dispatch contract names is the agentctl conf's" {
-  local body
-  body=$(cat "$PUB/.local/src/fleet-dispatch/docs/contract.md")
-  [ "$(grep -oE 'DISPATCH_LOW_WATER` \([0-9]+\)' <<<"$body" | grep -oE '[0-9]+')" = "$(sed -n 's/^DISPATCH_LOW_WATER=\([0-9]*\).*/\1/p' "$PRIV/.config/agentctl/agents/fleet-dispatch.conf")" ]
-}
-
 @test "Fleet lease: the fleet-dispatch verbs it names are the ones lease_guard covers" {
   local code doc
   code=$(awk '/^main\(\) \{/ {f=1} f && /lease_guard "\$1"/ {print} f && /^  esac/ {exit}' "${FDS[@]}" |
