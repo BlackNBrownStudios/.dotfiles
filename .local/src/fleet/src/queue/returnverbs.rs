@@ -8,7 +8,8 @@
 //! undelivered instead (`notes ptask drop`), the human's drop of a chain.
 //!
 //! --gate <tag> (a board gate tag, as `agent-queue gate` reads one) goes onto the item's row with the gates the
-//! item still waits on; each must be pending now, since a clear one holds nothing. A return of the caller's own
+//! item still waits on; each must be pending now, since a clear one holds nothing, and an after/ gate whose row
+//! already waits on the item's row is refused, a cycle that never clears (ar-10491). A return of the caller's own
 //! item ($AGENT_QUEUE_ITEM) that keeps its row needs one: a session hands its row back because it waits on
 //! something, and a row with no gate is promoted again on the next pass (ar-7205: bk-266 started 45 times
 //! overnight). A shaping item (tag `shaping`) is the exception once its row reads otherwise than when it was
@@ -34,7 +35,7 @@ use super::returnchain::{return_chain, Ret};
 use super::setops::chain_of;
 use super::setverbs::{env, exclusive, find, synced, transition, who};
 use super::story::Real;
-use super::{owners, store, tags, takes};
+use super::{board, owners, store, tags, takes};
 use crate::call::emit;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -131,28 +132,39 @@ fn return_in(s: &Setting, args: &[String]) -> Result<i32, i32> {
 
 /// The --gate tags, each in its board form (a queue hold tag like ask:<id>=<option> names the same gate) and
 /// pending now, space-separated, each once. Refused: one that is the item's own row (it would wait on its own
-/// close, which never comes), one already clear or that can never clear, one the gate could not read, and one
+/// close, which never comes), one whose row waits on the item's row (a cycle), one already clear or that can never clear, one the gate could not read, and one
 /// that is no board gate tag.
 fn named_gates(s: &Setting, w: &World, a: &ReturnArgs) -> Result<String, i32> {
     let slug = a.slug.as_str();
-    let own = if a.gates.is_empty() {
-        String::new()
+    let (own, prof) = if a.gates.is_empty() {
+        Default::default()
     } else {
         find(s, slug, false)?
-            .map(|f| hold::item_row(&f.to_string_lossy()))
+            .map(|f| {
+                (
+                    hold::item_row(&f.to_string_lossy()),
+                    store::field(&f, "profile"),
+                )
+            })
             .unwrap_or_default()
     };
+    let own_id = own.split_once(':').map_or("", |(_, id)| id);
     let mut out: Vec<String> = Vec::new();
     for g in &a.gates {
         let t = g.strip_prefix('#').unwrap_or(g);
         let t = tags::board_tag(t, None).unwrap_or_else(|| t.to_string());
         let behind = format!("cannot return {slug} behind {t}");
-        if own
-            .split_once(':')
-            .is_some_and(|(_, id)| t == format!("after/{id}"))
-        {
+        if !own_id.is_empty() && t == format!("after/{own_id}") {
             return Err(die(format!(
                 "{behind}: that is its own row, which would wait on itself for good"
+            )));
+        }
+        if let Some(path) = t
+            .strip_prefix("after/")
+            .and_then(|id| board::after_cycle(board::NOTES, &prof, id, own_id))
+        {
+            return Err(die(format!(
+                "{behind}: it closes a cycle ({path}), so none of those rows would ever start"
             )));
         }
         let (st, why) = gate_state(w, &t);

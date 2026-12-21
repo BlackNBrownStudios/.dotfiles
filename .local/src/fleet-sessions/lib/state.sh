@@ -36,8 +36,8 @@ escalate() { ledger_store escalate "$@"; }
 # session's id, target, tmux target or tmux session, else the one live id it starts (8 characters or more).
 resolve_sid() { ledger_store resolve-sid "$1"; }
 
-# prune_labels <cells file>: the tick's label sweep, a file unseen FLEET_LABEL_GRACE_H (24h) removed (ar-4148).
-prune_labels() { ledger_store prune-labels "$1"; }
+# prune_ledger <cells file>: the tick's sweep of unseen labels, nudge entries and close claims (fleet src/sessions/ledger.rs).
+prune_ledger() { ledger_store prune-ledger "$1"; }
 
 # label <who> [+name|-name|^name ...]: add, remove or flip labels, put them on the session's tmux window,
 # then print them. `label self` may not add the human's `manual`; a session held open takes `stay` (ar-4124).
@@ -256,7 +256,7 @@ tick() {
         || cp "$LEDGER/watch.state" "$cur"
       new="$(transitions "$LEDGER/watch.state" "$cur")"
       [ -n "$new" ] && sed "s/^/$now  /" <<<"$new" >> "$LEDGER/watch.log"
-      prune_labels "$cur"
+      prune_ledger "$cur"
     fi
     cp "$cur" "$LEDGER/watch.state"
   ) 9>"$LEDGER/watch.lock" || rc=$?
@@ -631,8 +631,8 @@ write_state() {
   dir="$(dirname "$STATE_FILE")"
   mkdir -p "$dir" || return 1
   asks="$(agent-ask list --all --pending 2>/dev/null)" || unreadable agent-ask
-  # A hold that has stopped every dispatch pass (hub Home's Stopped row); rc 1 is "stopped", not a failure.
-  stopped="$(fleet-dispatch stopped --json 2>/dev/null)"
+  # A hold that has stopped every dispatch pass (hub Home's Stopped row): rc 1 is "stopped", any rc past it (a stale build's skew refusal, 3) unreadable.
+  stopped="$(fleet-dispatch stopped --json 2>/dev/null)" || { [ $? -eq 1 ] || { unreadable "dispatch stopped"; stopped=''; }; }
   tmp="$(mktemp "$dir/.state.XXXXXX")" || return 1
   # The rows and asks go in by file: 77 sessions came to 136 KB, past the kernel's 128 KB cap on one argument.
   printf '%s' "$json" > "$CACHE/rows" && printf '%s' "$asks" > "$CACHE/asks" && printf '%s' "$stopped" > "$CACHE/stopped" || return 1

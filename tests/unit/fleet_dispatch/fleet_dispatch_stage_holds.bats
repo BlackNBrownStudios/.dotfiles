@@ -99,21 +99,21 @@ setup_rows() {
 
 @test "stopped: each held stage is one line naming who, why and how it clears; --json leaves them out; none held prints none" {
   hold_stages promote land
-  run cmd_stopped
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_success
   assert_line 'Promote held since 2026-12-01T09:00:00Z by human: board audit. Clears with agent-hold release promote.'
   assert_line 'Land held since 2026-12-01T09:00:00Z by human: board audit. Clears with agent-hold release land.'
   refute_line --partial 'Intake held'
   # --json is the pass's line alone: Home shows each hold already.
-  run cmd_stopped --json
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped --json
   assert_success
   refute_output --partial 'Promote held'
   # A registry that cannot be read holds every stage, and says why.
-  AGENT_FLOW_FILE="$SANDBOX/missing.json" run cmd_stopped
+  AGENT_FLOW_FILE="$SANDBOX/missing.json" run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_output --partial 'names no hold for it, so its switch cannot be read. Clears once its switch can be read.'
   # NEGATIVE CONTROL: nothing held, nothing printed.
   stub agent-hold 'exit 0'
-  run cmd_stopped
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_success
   assert_output ''
 }
@@ -125,7 +125,7 @@ set_in_loop() { export SETTINGS_OVERRIDES="$SANDBOX/overrides"; printf 'human.in
 @test "human in loop on: stopped lists promote, dispatch and land as human in loop and never intake; off lists none; a real hold keeps its own words (ar-8564)" {
   stub agent-hold 'exit 0'
   set_in_loop on
-  run cmd_stopped
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_success
   assert_line 'Promote held: human in loop. Clears when the human sets human.in_loop off.'
   assert_line 'Dispatch held: human in loop. Clears when the human sets human.in_loop off.'
@@ -133,13 +133,13 @@ set_in_loop() { export SETTINGS_OVERRIDES="$SANDBOX/overrides"; printf 'human.in
   refute_line --partial 'Intake'
   # A hold that stands keeps its own who and why: the in-loop stop does not cover it.
   hold_stages land
-  run cmd_stopped
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_line 'Land held since 2026-12-01T09:00:00Z by human: board audit. Clears with agent-hold release land.'
   assert_line 'Promote held: human in loop. Clears when the human sets human.in_loop off.'
   # NEGATIVE CONTROL: off, nothing is listed for this cause.
   stub agent-hold 'exit 0'
   set_in_loop off
-  run cmd_stopped
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_success
   assert_output ''
 }

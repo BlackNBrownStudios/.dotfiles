@@ -394,10 +394,6 @@ fn hold_rows(input: &str, need: bool) -> Vec<HoldRow<'_>> {
 }
 
 pub(crate) const OPS: &Ops = &[
-    ("sig", &[], 0, |c| {
-        emit(sig(&c.stdin_bytes()?));
-        Ok(0)
-    }),
     ("game-areas", &[], 0, |c| {
         emit(game_areas(&c.stdin_text()?).to_json());
         Ok(0)
