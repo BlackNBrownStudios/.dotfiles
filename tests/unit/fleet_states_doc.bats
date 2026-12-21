@@ -4,7 +4,7 @@
 # from the table's, (b) a row lacks an actor, action or pinning test, (c) a pinning test name has no
 # `@test`, or (d) a row whose actor is the shepherd is missing from fleet-shepherd's due functions.
 # The close table there drives the close flow's checks: (e) its Step ids and verdict words, in order,
-# must be the `# step:<id>` tagged branches of close_verdict in CLOSE_JQ, and (f) the committed
+# must be the `// step:<id>` tagged branches of `verdict` in src/sessions/close.rs, and (f) the committed
 # fleet-close-flow.svg must be close-flow-svg's output of it.
 # The Owners table names one writer per shared fact; `.local/bin/fact-owners check` reads it (g) its
 # forbidden copy matches nothing outside the writer file, (h) the writer functions (shell or Rust)
@@ -25,6 +25,7 @@ setup() {
   SESSIONS="$(tool_file fleet-sessions)"
   SESSIONS_RS="$(rust_text sessions/bucket.rs sessions/rows.rs)"   # the classifier (ar-8094) and the NIGHTLY rows (P111), ported to the fleet crate
   SHEPHERD="$REPO_ROOT/.local/src/fleet/src/shepherd"   # the due lines: due.rs and checks.rs
+  CLOSE_RS="$REPO_ROOT/.local/src/fleet/src/sessions/close.rs"
   SVG="$REPO_ROOT/.local/src/docs/fleet-close-flow.svg"
   GEN="$REPO_ROOT/.local/bin/close-flow-svg"
   PRIVATE="${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}"
@@ -108,20 +109,20 @@ close_rows() {
     t { gsub(/[` ]/, "", $2); v = $5; sub(/^ +/, "", v); match(v, /^[a-z]+/); print $2, substr(v, 1, RLENGTH) }' "$1"
 }
 
-# close_tags <fleet-sessions> -> "<step> <verdict>" for each branch of close_verdict in CLOSE_JQ, in
-# order: its `# step:<id>` tag and the first `verdict: "..."` from that line on, up to the `end;`
-# that closes the chain
+# close_tags <close.rs> -> "<step> <verdict>" for each branch of `fn verdict`, in order: its
+# `// step:<id>` tag and the first keep(, after( or now( from that line on, up to the `}` that closes
+# the chain
 close_tags() {
-  awk '/def close_verdict\(/ {on = 1}
+  awk '/^fn verdict\(/ {on = 1}
     !on {next}
-    match($0, /# step:[a-z0-9-]+/) { if (id != "") print id, v; id = substr($0, RSTART + 7, RLENGTH - 7); v = "" }
-    id != "" && v == "" && match($0, /verdict: "[a-z]+"/) { v = substr($0, RSTART + 10, RLENGTH - 11) }
-    / end;/ { if (id != "") print id, v; exit }' "$1"
+    match($0, /\/\/ step:[a-z0-9-]+/) { if (id != "") print id, v; id = substr($0, RSTART + 8, RLENGTH - 8); v = "" }
+    id != "" && v == "" && match($0, /(keep|after|now)\(/) { v = substr($0, RSTART, RLENGTH - 1) }
+    /^}/ { if (id != "") print id, v; exit }' "$1"
 }
 
-check_steps() { # <doc> <fleet-sessions>
+check_steps() { # <doc> <close.rs>
   [ "$(close_rows "$1" | wc -l)" -gt 0 ] || { echo "no close table in $1"; return 1; }
-  diff <(close_rows "$1") <(close_tags "$2") || { echo "close table (<) and CLOSE_JQ step tags (>) differ"; return 1; }
+  diff <(close_rows "$1") <(close_tags "$2") || { echo "close table (<) and close.rs step tags (>) differ"; return 1; }
 }
 
 check_svg() { # <doc> <svg>
@@ -189,8 +190,8 @@ check_owner_copies() { # <doc> <file>...
   assert_output --partial 'DONE: its actor is the shepherd, but no due function reads it'
 }
 
-@test "the close table's step ids and verdicts, in order, are the tagged branches of close_verdict" {
-  run check_steps "$DOC" "$SESSIONS"
+@test "the close table's step ids and verdicts, in order, are the tagged branches of the close verdict" {
+  run check_steps "$DOC" "$CLOSE_RS"
   assert_success
 }
 
@@ -201,16 +202,16 @@ check_owner_copies() { # <doc> <file>...
 
 @test "negative controls: an untagged branch, a renamed step, a moved verdict, a hand-edited SVG and a table edit with no regenerate all fail" {
   local t="$BATS_TEST_TMPDIR"
-  sed 's/ # step:held$//' "$SESSIONS" > "$t/untagged"
+  sed '/\/\/ step:held$/d' "$CLOSE_RS" > "$t/untagged"
   run check_steps "$DOC" "$t/untagged"
   assert_failure
-  assert_output --partial 'close table (<) and CLOSE_JQ step tags (>) differ'
+  assert_output --partial 'close table (<) and close.rs step tags (>) differ'
   sed 's/^| `held` |/| `kept` |/' "$DOC" > "$t/renamed.md"
-  run check_steps "$t/renamed.md" "$SESSIONS"
+  run check_steps "$t/renamed.md" "$CLOSE_RS"
   assert_failure
   assert_output --partial '< kept keep'
   sed '/^| `dialog` |/ s/| keep |$/| now |/' "$DOC" > "$t/moved.md"
-  run check_steps "$t/moved.md" "$SESSIONS"
+  run check_steps "$t/moved.md" "$CLOSE_RS"
   assert_failure
   assert_output --partial '< dialog now'
   sed 's/KEEP: land it/KEEP: ship it/' "$SVG" > "$t/hand.svg"

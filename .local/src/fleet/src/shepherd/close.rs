@@ -1,5 +1,5 @@
-//! close_sample: the timer closer. Every row it reads already has a close verdict of now (CLOSE_JQ
-//! in fleet-sessions: quiet FLEET_IDLE_CLOSE_MIN, or a DONE row whose item is back in the queue,
+//! close_sample: the timer closer. Every row it reads already has a close verdict of now
+//! (sessions/close.rs: quiet FLEET_IDLE_CLOSE_MIN, or a DONE row whose item is back in the queue,
 //! nothing that would lose work), so it re-proves none of it but the quiet, which still_quiet reads
 //! again right before it acts.
 //! - Empty prompt, nothing typed yet: claim (mark --close, once per session) and type
