@@ -204,14 +204,15 @@ sandbox_real_tools() {
 # $SANDBOX/src/<tool> and $SANDBOX/bin/<tool> linking to its entry, the layout the repo has, so the entry finds its
 # libs and its sibling tools in $SANDBOX/bin. A copy, never a link into the repo: a test that restubs it must not write through.
 # A tool whose tracked .local/bin link points at a Rust front (.local/src/fleet/target/release/<tool>) gets that layout instead:
-# the built front copied to $SANDBOX/src/fleet/target/release and $SANDBOX/bin/<tool> linking to it, so the front finds the
+# the built front at $SANDBOX/src/fleet/target/release and $SANDBOX/bin/<tool> a launcher of it, so the front finds the
 # copied entry as it finds the checkout's, and the entry's calls of "$SPLIT_BIN/<tool> store" reach the binary, not the bash.
+# Only a folder with a bash entry is copied: agent-queue's (docs/, migrate/) and agent-core's crate source are read by
+# nothing in a sandbox, and bats keeps every test's directory in the 1g /tmp until the run ends (ar-10898 follow-up).
 sandbox_split_tool() {
   local front="fleet/target/release/$1"
   mkdir -p "$SANDBOX/src" "$SANDBOX/bin"
   rm -rf "${SANDBOX:?}/src/$1"
-  # A tool that is Rust whole (agent-ask, ar-10168) has no folder: only its front is laid out.
-  if [ -d "$REPO_ROOT/.local/src/$1" ]; then
+  if [ -f "$REPO_ROOT/.local/src/$1/$1" ]; then
     # Without the crate's cargo build dir: agent-core's target/ (about 240 MB) went into every test's sandbox and
     # filled the 8 GB /tmp tmpfs in one bats run (2026-12-20, ar-10898). The front is laid out from fleet's own target below.
     tar -C "$REPO_ROOT/.local/src" --exclude="$1/target" -cf - "$1" | tar -C "$SANDBOX/src" -xf -
@@ -228,29 +229,22 @@ sandbox_split_tool() {
   fi
   if [ "$(readlink "$REPO_ROOT/.local/bin/$1" 2>/dev/null)" = "../src/$front" ]; then
     mkdir -p "$SANDBOX/src/${front%/*}"
+    rm -f "$SANDBOX/bin/$1"
     if [ "${2:-}" = shared ] && [ ! -x "$REPO_ROOT/.local/src/$front" ]; then
       # No built front (a run that is not CI's: the overlay gate runs registry suites that never call
       # the tool). Setup must not need the build, a call of it must: the launcher fails loud, never falls back to the bash.
-      rm -f "$SANDBOX/bin/$1"
       printf '#!/bin/sh\necho "%s: the Rust front is not built (cargo build --release -p fleet, in .local/src/fleet)" >&2\nexit 127\n' "$1" > "$SANDBOX/bin/$1"
-      chmod +x "$SANDBOX/bin/$1"
-    elif [ "${2:-}" = shared ] || [ ! -f "$REPO_ROOT/.local/src/$1/$1" ]; then
-      # A tool that is Rust whole (agent-queue, P94) has no copied entry for its front to find, so it takes this path too,
-      # even with a folder of docs: a per-test copy of its 6 MB front filled a 163-test shard's 1 GB /tmp (#6631).
-      # Every sandboxed test runs this (sandbox_stubs) and a binary is about 1 MB, in a /tmp that is memory and
-      # keeps each test's directory until the run ends (integ 3/6 ran it out at test 542): one copy a run, hard
-      # linked into each sandbox. A hard link shares its inode, so $SANDBOX/bin/<tool> is a launcher of it, not a
-      # link to it: a test that restubs the tool (`cat > $SANDBOX/bin/<tool>`) rewrites the launcher, never the binary.
+    else
+      # A front is about 6 MB, in a /tmp that is memory and keeps each test's directory until the run ends (integ 3/6
+      # ran it out at test 542, unit 2/52 at about 128 tests): one copy a run, hard linked into each sandbox. A hard
+      # link shares its inode, so $SANDBOX/bin/<tool> is a launcher of it, not a link to it: a test that restubs the
+      # tool (`cat > $SANDBOX/bin/<tool>`) rewrites the launcher, never the binary.
       local master="${BATS_RUN_TMPDIR:-$SANDBOX}/front-$1"
       [ -x "$master" ] || { cp "$REPO_ROOT/.local/src/$front" "$master.$$" && mv -f "$master.$$" "$master"; }   # atomic: parallel jobs share the run dir
       ln -f "$master" "$SANDBOX/src/$front" 2>/dev/null || cp "$master" "$SANDBOX/src/$front"
-      rm -f "$SANDBOX/bin/$1"
       printf '#!/bin/sh\nexec "%s/src/%s" "$@"\n' "$SANDBOX" "$front" > "$SANDBOX/bin/$1"
-      chmod +x "$SANDBOX/bin/$1"
-    else
-      cp "$REPO_ROOT/.local/src/$front" "$SANDBOX/src/$front"
-      ln -sfn "../src/$front" "$SANDBOX/bin/$1"
     fi
+    chmod +x "$SANDBOX/bin/$1"
   else
     ln -sfn "../src/$1/$1" "$SANDBOX/bin/$1"
   fi
