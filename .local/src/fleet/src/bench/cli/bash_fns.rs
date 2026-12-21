@@ -372,14 +372,17 @@ fn review_start(c: &Call) -> Result<(), Fail> {
     print(&format!("{}\n", review::review_start(t, win, days, &pass)))
 }
 
-/// canary verdict <run>: the word, or why there is none.
+/// canary verdict <run> [--json]: the word, or why there is none; `--json` is the run's row
+/// (canary::run_row), its reason read from the oracle log under `--logs`.
 fn canary_verdict(c: &Call) -> Result<(), Fail> {
-    known_flags(c, &["--canary"])?;
-    let run = match c.words.as_slice() {
-        [r] if !r.is_empty() => r,
+    known_flags(c, &["--canary", "--logs"])?;
+    let json = c.words.iter().any(|w| w == "--json");
+    let words: Vec<&String> = c.words.iter().filter(|w| *w != "--json").collect();
+    let run = match words.as_slice() {
+        [r] if !r.is_empty() => r.as_str(),
         _ => {
             return Err(Fail::Usage(
-                "usage: fleet-bench canary verdict <run>".into(),
+                "usage: fleet-bench canary verdict <run> [--json]".into(),
             ))
         }
     };
@@ -390,12 +393,34 @@ fn canary_verdict(c: &Call) -> Result<(), Fail> {
     }
     let rows = values_of(c, "--canary").ok();
     match rows.and_then(|k| kpi::canary_verdict(k, run)) {
-        Some(v) => print(&format!("{v}\n")),
+        Some((v, _)) if !json => print(&format!("{v}\n")),
+        Some((v, g)) => {
+            // run names a scored run, so it is a file name canary score wrote, never a path
+            let log = c
+                .flag("--logs")
+                .filter(|_| !run.contains('/'))
+                .and_then(|d| oracle_log(&std::path::Path::new(d).join(format!("{run}.log"))));
+            print_lines(&[can::run_row(v, &g, log.as_deref())])
+        }
         None => {
             eprintln!("fleet-bench: canary verdict: {run} has no score");
             Err(Fail::No)
         }
     }
+}
+
+/// How much of an oracle log `canary verdict --json` reads. measured: the largest of 1270 logs
+/// was 11.6 KB (2026-12-20), so this only bounds a runaway one.
+const ORACLE_LOG_MAX: u64 = 1 << 20; // mechanism: a bound on a runaway file, no operator choice
+
+/// An oracle log's text, a bad byte read as U+FFFD (a test may print any), None when it is gone.
+fn oracle_log(path: &std::path::Path) -> Option<String> {
+    use std::io::Read;
+    let mut bytes = vec![];
+    std::fs::File::open(path)
+        .and_then(|f| f.take(ORACLE_LOG_MAX).read_to_end(&mut bytes))
+        .ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// waits: the job archive's runs and the run ledger (each its first value, none read as []).
