@@ -624,11 +624,14 @@ after_merge_roles() {
 # playground). It never fails the landing: the PR is merged, and the item keeps the project it
 # was added under, so the line says why it was not credited.
 credit() {
-  local files out
+  local files out rc why
   [[ "$pr_ref" == */*#* ]] || { echo ", not credited (no repo on #$pr)"; return 0; }
   # validate_gate read them already on a merge this run made (PR_FILES), the same files squashed.
   files=${PR_FILES-$(pr_files 2>&1)} || { echo ", not credited ($api api: $(lastline "$files"))"; return 0; }
-  out=$(agent-queue attribute "$item" <<<"$files" 2>&1) || { echo ", not credited ($(lastline "$out"))"; return 0; }
+  out=$(agent-queue attribute "$item" <<<"$files" 2>&1) || {
+    rc=$? why=$(lastline "$out")
+    echo ", not credited (${why:-agent-queue attribute exited $rc with no output})"; return 0
+  }
   [ -z "$out" ] || echo ", $out"
 }
 

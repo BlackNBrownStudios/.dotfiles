@@ -239,6 +239,21 @@ other_checkout() {
   refute_output --partial 'not credited'
 }
 
+@test "an attribute that fails with no output names its exit code, and the landing still lands (ar-10711)" {
+  item mute
+  mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
+  cat >"$SANDBOX/bin/agent-queue" <<EOS
+#!/usr/bin/env bash
+[ "\$1" = attribute ] && exit 3
+exec "$SANDBOX/bin/agent-queue.real" "\$@"
+EOS
+  chmod +x "$SANDBOX/bin/agent-queue"
+  run "$LAND" 42 --item mute
+  assert_success
+  assert_line 'item: mute done with pr:o/r#42, not credited (agent-queue attribute exited 3 with no output)'
+  assert_line 'landed #42'
+}
+
 @test "a lock timeout on the item step is retried: the item still gets the PR and moves to done" {
   item tidy-loader
   lock_busy set 2
