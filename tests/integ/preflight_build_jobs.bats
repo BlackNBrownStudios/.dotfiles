@@ -45,3 +45,19 @@ preflight() { bash "$REPO_ROOT/.config/shared-hooks/session-preflight.sh" </dev/
   [[ "$stderr" == *'no build job count from'* ]]
   [ ! -e "$CLAUDE_ENV_FILE" ]
 }
+
+# /clear and a fork start a new session id with an empty env file: they get the count, and no context.
+@test "a /clear or a fork gets the job count and injects nothing, and settings.json runs the hook on both" {
+  local src
+  for src in clear fork; do
+    rm -f "$CLAUDE_ENV_FILE"
+    run --separate-stderr bash "$REPO_ROOT/.config/shared-hooks/session-preflight.sh" \
+      <<<'{"hook_event_name":"SessionStart","source":"'"$src"'","session_id":"s1"}'
+    assert_success
+    assert_output ''
+    run cat "$CLAUDE_ENV_FILE"
+    assert_output 'export CARGO_BUILD_JOBS=4'
+    run jq -e --arg s "$src" '[.hooks.SessionStart[].matcher | split("|")[]] | index($s) != null' "$REPO_ROOT/.claude/settings.json"
+    assert_success
+  done
+}
