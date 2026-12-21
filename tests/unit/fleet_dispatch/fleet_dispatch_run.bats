@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-dispatch, a `run` pass: the queue, the board top-up, the pace target and the model-lane and source routing of a start.
+# fleet-dispatch, a `run` pass: the queue, the board fill, the pace target and the model-lane and source routing of a start.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them;
 # the fixtures and setup they share are in common.bash beside it.
 # One of ten files (fleet_dispatch_run.bats, then _part2 to _part10), split so CI shards can spread them: as one file it was
@@ -118,41 +118,37 @@ load 'run'
 }
 
 
-@test "run tops the queue up from the board while fewer than DISPATCH_LOW_WATER items are runnable" {
+@test "run promotes every row the board offers after the queue pass, however deep the queue" {
   export ACCT_FLEET_CAP=1
   game_ready
   row game human 'second row' "- [ ] second row #high $T"
   verdict game human 'second row' dispatch S 1 other
-  export DISPATCH_LOW_WATER=3
   agent-queue add --project game --slug mine "mine"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'started game-agent-1: game: mine'
-  assert_output --partial 'runnable 0 is under the low water 3'
-  # Both rows queued to reach the mark; the pass's one start went to the human's item.
-  [ -n "$(qitem queued gm-1)" ] && [ -n "$(qitem queued gm-2)" ] || fail "the board did not top the queue up"
+  # Both rows queued; the pass's one start went to the human's item.
+  [ -n "$(qitem queued gm-1)" ] && [ -n "$(qitem queued gm-2)" ] || fail "the pass did not promote every row the board offers"
   assert_equal "$(grep -c 'wt new' "$NOTES_FIXTURE/calls.log")" 1
   assert_equal "$(outcome)" WORKED
 }
 
 
-@test "run over DISPATCH_LOW_WATER queues an open sprint's dispatchable row before the queue pass, which starts it ahead of queued off-sprint items" {
+@test "run queues an open sprint's dispatchable row before the queue pass, which starts it ahead of queued off-sprint items" {
   export ACCT_FLEET_CAP=1
-  export DISPATCH_LOW_WATER=2
   project game beta "$SANDBOX/repos/game"
+  agent-queue add --project game --slug one --priority low "one"
+  agent-queue add --project game --slug two --priority low "two"
+  agent-queue add --project game --slug three --priority low "three"
+  # Negative control: no open sprint and no board row yet, so the pass starts the queue's first item.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'started game-agent-1: game: one'
+  agent-queue move one done --status cancelled --why test >/dev/null
   row game human gm-9 "- [ ] fix(game): sprint crash #high $T <!-- id:gm-9 -->"
   row game human gm-5 "- [ ] fix(game): off-sprint polish #high $T <!-- id:gm-5 -->"
   verdict game human gm-9 dispatch S 1 crash
   verdict game human gm-5 dispatch S 1 polish
-  agent-queue add --project game --slug one --priority low "one"
-  agent-queue add --project game --slug two --priority low "two"
-  agent-queue add --project game --slug three --priority low "three"
-  # Negative control: no open sprint, so the pass starts the queue's first item and reads no board row.
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'started game-agent-1: game: one'
-  [ -z "$(qitem queued gm-9)" ] || fail "a row was queued with no sprint open"
-  agent-queue move one done --status cancelled --why test >/dev/null
   rm -f "$NOTES_FIXTURE/calls.log"
   # A done row of the sprint and a queued sprint of the off-sprint row change nothing.
   jq -nc '[{project: "game", queued: false, tasks: [{id: "gm-9", state: "open"}, {id: "gm-8", state: "done"}]},
@@ -173,52 +169,8 @@ load 'run'
   refute_output --partial 'game: two'
   [ -n "$(qitem running gm-9)" ] || fail "the sprint row did not start: $(ls "$AGENT_QUEUE_DIR"/*/)"
   [[ " $(qfield "$(qitem running gm-9)" tags) " == *" sprint "* ]] || fail "the item has no sprint tag"
-  [ -z "$(qitem queued gm-5)" ] || fail "the sprint top-up queued a row off the sprint"
-}
-
-
-@test "run over DISPATCH_LOW_WATER still tops cleanup rows up to the cleanup min_live, as high, and nothing else" {
-  export ACCT_FLEET_CAP=1
-  export DISPATCH_CLEANUP_PROJECTS=game DISPATCH_LOW_WATER=2
-  class_floors 0 2
-  project game beta "$SANDBOX/repos/game"
-  row game human 'new map' "- [ ] feat(game): a new map #high $T"
-  row game human 'crash' "- [ ] fix(game): crash on load #low $T"
-  verdict game human 'new map' dispatch S 1 maps
-  verdict game human 'crash' dispatch S 1 crash
-  agent-queue add --project game --slug one "one"
-  agent-queue add --project game --slug two "two"
-  agent-queue add --project game --slug three "three"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'cleanup is 2 under its min_live, topping cleanup up from the board'
-  f=$(qitem queued gm-1)
-  [ -n "$f" ] || fail "the floor did not promote the cleanup row"
-  assert_equal "$(qfield "$f" title) | $(qfield "$f" priority) | $(qfield "$f" tags)" 'fix(game): crash on load | high | cleanup tier1'
-  [ -z "$(qitem queued gm-2)" ] || fail "the floor promoted a row that is not cleanup"
-}
-
-
-@test "run over DISPATCH_LOW_WATER still tops #requested rows up to the requested min_live, on any project, and nothing else" {
-  export ACCT_FLEET_CAP=1
-  export DISPATCH_LOW_WATER=2
-  class_floors 1 0
-  project game beta "$SANDBOX/repos/game"
-  row game human 'new map' "- [ ] feat(game): a new map #high $T"
-  row game human 'the ask' "- [ ] fix(game): the bench is throwable #requested $T"
-  verdict game human 'new map' dispatch S 1 maps
-  verdict game human 'the ask' dispatch S 1 bench
-  agent-queue add --project game --slug one "one"
-  agent-queue add --project game --slug two "two"
-  agent-queue add --project game --slug three "three"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'requested is 1 under its min_live, topping requested rows up from the board'
-  f=$(qitem queued gm-1)
-  [ -n "$f" ] || fail "the floor did not promote the requested row"
-  assert_equal "$(qfield "$f" title)" 'fix(game): the bench is throwable'
-  [[ " $(qfield "$f" tags) " == *" requested "* ]] || fail "the item lost its requested tag: $(qfield "$f" tags)"
-  [ -z "$(qitem queued gm-2)" ] || fail "the floor promoted a row nobody requested"
+  # The off-sprint row is queued by the pass's own fill after the queue pass, so it waits.
+  [ -n "$(qitem queued gm-5)" ] || fail "the pass's fill did not queue the off-sprint row"
 }
 
 

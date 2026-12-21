@@ -3,7 +3,7 @@
 //! and add, start, done, drop, move, edit and tag on the open ones, and reopen on a closed one.
 //!
 //! `notes` is the sheets' only writer. The read and the writes go through `hub_core::tasks`,
-//! which the hub TUI uses too; a write passes the row's raw line to `notes ptask --exact`, so a
+//! which the hub TUI uses too. Writes use the `board-write` action row, which passes the row's raw line to `notes ptask --exact`, so a
 //! row edited since the page read it matches nothing, nothing is written, and the page shows
 //! notes' error and re-reads.
 //!
@@ -20,16 +20,16 @@ use axum::http::StatusCode;
 use axum::Json;
 use hub_core::layout;
 use hub_core::projects::{self, Stats};
-use hub_core::session_actions::{Fail, Runner, System, Watched};
+use hub_core::session_actions::{Runner, System};
 use hub_core::table::{self, View};
-use hub_core::tasks::{self, Feed, Row, Verb, Write};
+use hub_core::tasks::{self, Feed, Row};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
 use crate::cache::{off, ReadCache, Same, ViewCache, EVENT_FLOOR, KEPT_VIEW_SECS};
 use crate::queue::{Reads, ReadsKey};
-use crate::{bad, failed, ApiResult, Shared};
+use crate::{bad, ApiResult, Shared};
 
 /// The board feed Home and the cards draw, kept this long: `notes board` pushes no event, so this
 /// bounds how stale it reads, and a write through this server clears it (`wrote`). Home read it
@@ -224,179 +224,9 @@ pub async fn feed(State(s): State<Shared>, Query(q): Query<BoardQuery>) -> ApiRe
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))
 }
 
-/// One write as the page sends it: `verb` names which of the other fields count.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct WriteBody {
-    verb: String,
-    profile: String,
-    project: String,
-    /// human or agent: the owner of the row it writes, or of the row it adds.
-    owner: String,
-    #[serde(default)]
-    raw: String,
-    #[serde(default)]
-    text: String,
-    #[serde(default)]
-    priority: String,
-    #[serde(default)]
-    to: String,
-    #[serde(default)]
-    proof: String,
-    #[serde(default)]
-    unverified: String,
-    #[serde(default)]
-    why: String,
-    #[serde(default)]
-    dup: String,
-    /// A move's destination project; blank keeps the row on its own sheet.
-    #[serde(default)]
-    dest: String,
-    /// A tag write's words, space separated, `#` optional.
-    #[serde(default)]
-    add: String,
-    #[serde(default)]
-    remove: String,
-    /// A move's open children: `drop`, or the id of the row they go under.
-    #[serde(default)]
-    children: String,
-    /// An edit's words to add to the end of the text, instead of `text`.
-    #[serde(default)]
-    append: String,
-    /// An edit's detail lines to add under the row, one per line.
-    #[serde(default)]
-    detail: String,
-    /// A reopen's or an owner move's row id: each picks its row by its id, not its line.
-    #[serde(default)]
-    id: String,
-}
-
-fn words(s: &str) -> Vec<String> {
-    s.split_whitespace().map(str::to_string).collect()
-}
-
-fn some(s: String) -> Option<String> {
-    Some(s).filter(|s| !s.trim().is_empty())
-}
-
-const UNKNOWN_VERB: &str =
-    "the verb is add, done, start, drop, move, promote, demote, edit, priority, tag, reopen or lane";
-
-fn to_write(b: WriteBody) -> Result<Write, &'static str> {
-    let verb = match b.verb.as_str() {
-        "add" => Verb::Add {
-            text: b.text,
-            priority: if b.priority.is_empty() {
-                agent_core::priority::row_default().into()
-            } else {
-                b.priority
-            },
-            to: some(b.to),
-        },
-        "done" => Verb::Done {
-            raw: b.raw,
-            proof: some(b.proof),
-            unverified: some(b.unverified),
-        },
-        "start" => Verb::Start { raw: b.raw },
-        "drop" => Verb::Drop {
-            raw: b.raw,
-            why: some(b.why),
-            dup: some(b.dup),
-        },
-        "move" => Verb::Move {
-            raw: b.raw,
-            project: some(b.dest),
-            to: some(b.to),
-            children: some(b.children),
-        },
-        "promote" => Verb::Promote { raw: b.raw },
-        "demote" => Verb::Demote { raw: b.raw },
-        "edit" => Verb::Edit {
-            raw: b.raw,
-            text: some(b.text),
-            append: some(b.append),
-            detail: b.detail.lines().map(str::to_string).collect(),
-        },
-        "reopen" => Verb::Reopen {
-            id: b.id,
-            why: b.why,
-        },
-        "lane" => Verb::Lane { id: b.id },
-        "priority" => tasks::set_priority(&b.raw, &b.priority).ok_or(tasks::NOT_A_PRIORITY)?,
-        "tag" => Verb::Tag {
-            raw: b.raw,
-            add: words(&b.add),
-            remove: words(&b.remove),
-        },
-        _ => return Err(UNKNOWN_VERB),
-    };
-    Ok(Write {
-        profile: b.profile,
-        project: b.project,
-        owner: b.owner,
-        verb,
-    })
-}
-
-/// The audit line a board write records: the same one the hub TUI writes for it
-/// (`tasks::Write::audit_entry`). None when the body is not a write.
-pub fn audit_entry(
-    actor: &str,
-    fields: &serde_json::Map<String, serde_json::Value>,
-) -> Option<hub_core::audit::Entry> {
-    let b: WriteBody = serde_json::from_value(fields.clone().into()).ok()?;
-    Some(to_write(b).ok()?.audit_entry(actor, "web"))
-}
-
-/// One board verb through `notes ptask`, answered `{out, target, row}`: notes' words, the row as
-/// the page sent it, and for a tag the row as it is now (`tasks::tagged_row`, else null).
-pub async fn write(
-    State(s): State<Shared>,
-    Json(b): Json<WriteBody>,
-) -> ApiResult<Json<serde_json::Value>> {
-    // The row the write names, as the page sent it: `notes ptask` prints words, not the row, so
-    // this is what the answer can say about the record without a re-read.
-    let target = json!({
-        "verb": b.verb,
-        "profile": b.profile,
-        "project": b.project,
-        "owner": b.owner,
-        "raw": b.raw,
-        "id": b.id,
-    });
-    let w = to_write(b).map_err(|m| bad(StatusCode::BAD_REQUEST, m))?;
-    // A malformed write is the page's fault (400); one the CLI refused is the sheet's answer
-    // (409); a CLI that could not run or ran out of time is the server's (`crate::failed`).
-    tasks::argv(&w).map_err(|m| bad(StatusCode::BAD_REQUEST, m))?;
-    let sent = w.clone();
-    let out = tokio::task::spawn_blocking(move || {
-        let watched = Watched::new(&System);
-        tasks::apply(&watched, &w).map_err(|e| watched.failure(e))
-    })
-    .await
-    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-    .map_err(|f| match f.kind {
-        Fail::Failed => bad(StatusCode::CONFLICT, f.words().to_string()),
-        _ => failed(f),
-    })?;
-    // A start, done or drop moves the queue too, so the re-read shows its word at once.
-    s.queue.clear();
-    // A tag or priority rewrites the row's raw, the address the page's next write on it sends:
-    // its kept rows hold the old one until their re-read lands (`tasks::tagged_row`).
-    let row = tasks::tagged_row(&sent, &out);
-    Ok(Json(
-        json!({ "out": out.trim(), "target": target, "row": row }),
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn body(json: &str) -> WriteBody {
-        serde_json::from_str(json).unwrap()
-    }
 
     fn fixture() -> Feed {
         let row = |project: &str, priority: &str, text: &str| Row {
@@ -618,175 +448,5 @@ mod tests {
         let small = shown(&fixture(), &q);
         assert!(small["table"].get("pager").is_none(), "one page is unpaged");
         assert_eq!(texts(&small).len(), 4);
-    }
-
-    #[test]
-    fn an_add_defaults_to_normal_and_blank_fields_are_absent() {
-        let w = to_write(body(
-            r#"{"verb":"add","profile":"bnb","project":"demo","owner":"human","text":"x","to":" "}"#,
-        ))
-        .unwrap();
-        assert_eq!(
-            w.verb,
-            Verb::Add {
-                text: "x".into(),
-                priority: "normal".into(),
-                to: None,
-            }
-        );
-    }
-
-    #[test]
-    fn a_done_carries_its_raw_line_and_an_unknown_verb_is_refused() {
-        let w = to_write(body(
-            r#"{"verb":"done","profile":"bnb","project":"demo","owner":"agent","raw":"- [ ] a","proof":"pr:3"}"#,
-        ))
-        .unwrap();
-        assert_eq!(
-            tasks::argv(&w).unwrap()[5..],
-            [
-                "--owner",
-                "agent",
-                "--exact",
-                "done",
-                "--proof=pr:3",
-                "--",
-                "- [ ] a"
-            ]
-        );
-        assert!(to_write(body(
-            r#"{"verb":"sweep","profile":"bnb","project":"demo","owner":"human"}"#
-        ))
-        .is_err());
-        assert!(
-            to_write(body(
-                r#"{"verb":"rm","profile":"bnb","project":"demo","owner":"human","raw":"- [ ] a"}"#
-            ))
-            .is_err(),
-            "rm is gone: a row is dropped with a reason"
-        );
-    }
-
-    #[test]
-    fn a_drop_carries_its_reason() {
-        let w = to_write(body(
-            r#"{"verb":"drop","profile":"bnb","project":"demo","owner":"human","raw":"- [ ] a","why":"stale","dup":" "}"#,
-        ))
-        .unwrap();
-        assert_eq!(
-            tasks::argv(&w).unwrap()[5..],
-            ["--exact", "drop", "--why=stale", "--", "- [ ] a"]
-        );
-    }
-
-    #[test]
-    fn a_move_names_its_dest_apart_from_the_rows_own_project() {
-        let w = to_write(body(
-            r#"{"verb":"move","profile":"bnb","project":"demo","owner":"human","raw":"- [ ] a","dest":"other","to":""}"#,
-        ))
-        .unwrap();
-        assert_eq!(
-            tasks::argv(&w).unwrap()[2..],
-            [
-                "demo",
-                "--profile",
-                "bnb",
-                "--exact",
-                "move",
-                "--project",
-                "other",
-                "--",
-                "- [ ] a"
-            ]
-        );
-        let w = to_write(body(
-            r#"{"verb":"edit","profile":"bnb","project":"demo","owner":"agent","raw":"- [ ] a","text":"b"}"#,
-        ))
-        .unwrap();
-        assert_eq!(
-            tasks::argv(&w).unwrap()[5..],
-            ["--owner", "agent", "--exact", "edit", "--text=b", "--", "- [ ] a"]
-        );
-    }
-
-    #[test]
-    fn children_append_detail_and_a_reopen_by_id_reach_the_notes_flags() {
-        let argv = |json: &str| tasks::argv(&to_write(body(json)).unwrap());
-        assert_eq!(
-            argv(r#"{"verb":"move","profile":"bnb","project":"demo","owner":"agent","raw":"- [ ] a","dest":"other","children":"drop"}"#).unwrap()[5..],
-            ["--owner", "agent", "--exact", "move", "--project", "other", "--children", "drop", "--", "- [ ] a"]
-        );
-        assert_eq!(
-            argv(r#"{"verb":"edit","profile":"bnb","project":"demo","owner":"human","raw":"- [ ] a","append":"more","detail":"why: x\n\nsee pr:2"}"#).unwrap()[5..],
-            ["--exact", "edit", "--append=more", "--detail=why: x", "--detail=see pr:2", "--", "- [ ] a"]
-        );
-        assert_eq!(
-            argv(r#"{"verb":"reopen","profile":"bnb","project":"demo","owner":"agent","id":"ar-9","why":"reverted"}"#).unwrap()[5..],
-            ["--owner", "agent", "reopen", "--why=reverted", "--", "ar-9"]
-        );
-        assert!(
-            argv(r#"{"verb":"reopen","profile":"bnb","project":"demo","owner":"agent","raw":"- [x] a","why":"reverted"}"#).is_err(),
-            "a reopen names the id, not the line"
-        );
-        assert_eq!(
-            argv(r#"{"verb":"lane","profile":"bnb","project":"demo","owner":"human","raw":"- [ ] a","id":"dm-4"}"#).unwrap()[5..],
-            ["owner", "--", "dm-4", "agent"]
-        );
-        assert!(
-            argv(r#"{"verb":"lane","profile":"bnb","project":"demo","owner":"agent","id":"dm-4"}"#)
-                .is_err(),
-            "a row on the agent board is on the AI lane already"
-        );
-    }
-
-    #[test]
-    fn a_priority_is_one_level_and_runs_as_a_tag_add() {
-        let w = to_write(body(
-            r#"{"verb":"priority","profile":"bnb","project":"demo","owner":"agent","raw":"- [ ] a","priority":"high"}"#,
-        ))
-        .unwrap();
-        assert_eq!(
-            tasks::argv(&w).unwrap()[5..],
-            [
-                "--owner",
-                "agent",
-                "--exact",
-                "tag",
-                "--add=high",
-                "--",
-                "- [ ] a"
-            ]
-        );
-        let refused = to_write(body(
-            r#"{"verb":"priority","profile":"bnb","project":"demo","owner":"agent","raw":"- [ ] a","priority":"medium"}"#,
-        ));
-        assert!(refused.is_err(), "a retired word is refused");
-    }
-
-    #[test]
-    fn a_tag_splits_its_words_and_one_that_is_not_a_tag_is_refused() {
-        let w = to_write(body(
-            r##"{"verb":"tag","profile":"bnb","project":"demo","owner":"agent","raw":"- [ ] a","add":"#size/s  requested","remove":"ai"}"##,
-        ))
-        .unwrap();
-        assert_eq!(
-            tasks::argv(&w).unwrap()[5..],
-            [
-                "--owner",
-                "agent",
-                "--exact",
-                "tag",
-                "--add=size/s",
-                "--add=requested",
-                "--remove=ai",
-                "--",
-                "- [ ] a"
-            ]
-        );
-        let w = to_write(body(
-            r#"{"verb":"tag","profile":"bnb","project":"demo","owner":"agent","raw":"- [ ] a","add":"v0.2.0"}"#,
-        ))
-        .unwrap();
-        assert!(tasks::argv(&w).is_err(), "a release is move's");
     }
 }

@@ -73,6 +73,19 @@ Read from the lease holder's MQTT topics (`summary_dispatch`, `runner_fleet_disp
 | Gate vocabulary | Which gate holds work? | The `.config/fleet-dispatch/gates.tsv` ids, one list: `fleet-dispatch/lib/headroom.sh` `held_kind` and the `dispatch.room_held_<id>` facts (`hub-core/src/queue_verdict.rs HELD_FACT`), and `pick_item`'s kinds through `fleet-dispatch/lib/core.sh pass_held` | 30 s | none since P3 deleted the `GATES` list (slots, load, account, assess, other) |
 | Flapping, shepherd and account lines | Is a writer undoing reap, are shepherd lines unhandled, has an account no room? | `from_series` | 30 s | Those faults, each on its own line |
 
+### Inbox controls
+
+The inbox panel has Inbox and Dropped views. Edit changes a waiting line's words and preserves its details. Drop moves it into its store's `## Dropped` section with a reason. Dropped shows that saved section, including drops synced from another host; Restore returns a line to its original store. The selected view and its filters stay in the URL.
+
+`GET /api/intake/dropped` reads `notes outbox dropped --json` and each project's `inbox dropped --json` verb with its profile. The shared table uses the `d` query prefix. The read is cached for 60 seconds and cleared by outbox/settings events and intake writes. Failed sources show errors beside the rows that could be read.
+
+Every write uses the existing action table: `outbox-edit`, `inbox-edit`, `outbox-drop`, `inbox-drop`, `outbox-restore` and `inbox-restore`. These run the store's CLI with `--exact` and the displayed raw line. Project actions also carry profile and sheet owner. A changed line is refused instead of selecting a different line by a saved position.
+
+| Symptom | Check | Action |
+|---|---|---|
+| Edit or Restore says no line matches | Another writer changed or restored the displayed line | Reload the view and choose the current line |
+| Dropped lists a source error | The named CLI could not read that store | Run the shown command, fix its reported error, then reload |
+
 ### Panels
 
 A panel opens under the rail when a node or link is picked, `agent-web/static/flow.js railPanel`, with the snapshot's age on top (`agent-web/static/flow.js railSnap`).
@@ -81,7 +94,7 @@ A panel opens under the rail when a node or link is picked, `agent-web/static/fl
 |---|---|---|---|---|
 | Facts grid | What does this stage hold and why? | `hub-core/src/flow.rs state_facts`, `hub-core/src/flow.rs link_facts`, from the snapshot's `why` tallies (`fleet/src/bench/pipeline/steps.rs pass_why`) | 10 min | Held and failed counts with their reasons, the clearest cause text on the page today |
 | Held at gates now, Gate waits 24h | Which gates hold work, and for how long? | Held at gates now: `hub-core/src/flow.rs gate_lines` over the last ended pass's `held` (`hub-core/src/pass_health.rs held`), each `pick_item` kind with its cause and count ("core-only 9, memory on razer-laptop 3"), written per item by `fleet-dispatch/lib/core.sh pass_held` to `pass-held.tsv` and folded into the pass-steps line. Gate waits 24h: `fleet/src/bench/pipeline/gates.rs gate_rows` over the chain log's `skipped` events | 30 s held, 10 min waits | Only on the dispatch link's panel; the same `held` gives the up-next node its top 3 sublines (`hub-core/src/flow.rs CAUSE_SUBS`) |
-| Promote lines | Is promote keeping up? | `hub-core/src/flow.rs promote_lines` | 10 min | Promote behind low water |
+| Promote lines | Is promote keeping up? | `hub-core/src/flow.rs promote_lines` | 10 min | Promote stalled, or holding and refusing rows |
 | Moves grid | Where does work leave or loop back? | `hub-core/src/flow.rs seat_moves` over `flow.json`'s loops and exits; drawn by `agent-web/static/flow.js railMoves` | 10 min | Rework and drops. The `capped` exit has no writer left (intake has no daily cap), so it counts 0: a removal candidate in `flow.json` |
 | Problems fold | What went wrong in 24h? | `hub-core/src/flow.rs problems`, 5 shown (`agent-web/static/flow.js railProblems`) | 10 min | Failures by item |
 | Stopped line | Is this runner stopped? | `hub-core/src/flow.rs stop_text`, from `fleet-dispatch stopped --json` in the snapshot | 10 min | A runner stopped by hand |

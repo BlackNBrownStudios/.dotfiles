@@ -1,6 +1,6 @@
 //! The Sessions table on both surfaces: every session in `fleet-sessions`' state document, then
-//! the sessions that ended, so done stays visible after a window closes. An ended row comes from
-//! today's finished queue items that ran a session or landed a PR, or from
+//! the sessions that ended this week, so done stays visible after a window closes. An ended row
+//! comes from the window's finished queue items that ran a session or landed a PR, or from
 //! `agentctl-session-outcomes ended` for a session with no item, which reads the Stop-hook
 //! registry so a session shows the day it ends; each row names its source.
 //! Filtering, sorting and the chips are `crate::table`'s; this module is the join.
@@ -26,9 +26,12 @@ use crate::table::{Row, Val};
 use crate::text::headline;
 use crate::vocab::Vocab;
 
-/// How far back `agentctl-session-outcomes ended` reads. It covers today whatever the hour, and
-/// `feed` keeps only the rows that ended since local midnight, so "ended today" means today.
-pub const ENDED_DAYS: u32 = 1;
+/// How many days back, today included, the table lists ended sessions: `ended` and `feed` keep
+/// the rows that ended since local midnight that many days ago, so a session from earlier in the
+/// week is still a row to open. The `ended today` chip keeps today's, `ended 7d` all of them.
+/// The queue half is picked from the memo's window, so it can be no wider than that.
+pub const ENDED_DAYS: u32 = 7;
+const _: () = assert!(ENDED_DAYS as i64 <= queue::DONE_DAYS);
 
 /// The shepherd's session and the NIGHTLY and SHARED rows: the fleet's own, not anyone's task.
 pub fn is_machine(s: &Value) -> bool {
@@ -140,6 +143,9 @@ pub struct SessionRow {
     pub ended: String,
     /// When it ended, unix seconds.
     pub finished: Option<i64>,
+    /// An ended row that ended before local midnight (`Feed::midnight`): under `ended 7d`, not
+    /// `ended today`.
+    pub earlier: bool,
     pub cost_usd: Option<f64>,
     /// A live row's item across all its sessions, which is what the item's budget holds. A queue
     /// row has none: its `cost_usd` already is that.
@@ -181,13 +187,15 @@ impl Row for SessionRow {
         "harness", "close", "item", "source", "session", "machine",
     ];
     /// `live` first, the view the table opens on: every row not done (`in_default`). The ended
-    /// rows are one chip away, and `all` last keeps every row. Spend is Costs', not this table's.
+    /// rows are one chip away, today's or the week's (`ENDED_DAYS`), and `all` last keeps every
+    /// row. Spend is Costs', not this table's.
     const STATES: &'static [&'static str] = &[
         "live",
         "running",
         "needs you",
         "stalled",
         "ended today",
+        "ended 7d",
         "all",
     ];
     const FACETS: &'static [&'static str] = &[
@@ -234,19 +242,21 @@ impl Row for SessionRow {
             }
             "needs you" => self.bucket == "NEEDS",
             "stalled" => self.bucket == "STALLED",
-            "ended today" => self.done,
+            "ended today" => self.done && !self.earlier,
+            "ended 7d" => self.done,
             _ => false,
         }
     }
 
     /// The Sessions palette paints a NEEDS badge red (agent-web `bucketColor`), so its tile does
-    /// too; a stalled row is amber and an ended one green, each on the chip `in_state` puts it
-    /// under. A running row has no hue.
+    /// too; a stalled row is amber and an ended one green, each on the narrowest chip `in_state`
+    /// puts it under. A running row has no hue.
     fn tone(&self) -> Option<(&str, crate::vocab::Level)> {
         use crate::vocab::Level;
         match self.bucket.as_str() {
             "NEEDS" => Some(("needs you", Level::Bad)),
             "STALLED" => Some(("stalled", Level::Warn)),
+            _ if self.earlier => Some(("ended 7d", Level::Ok)),
             _ if self.done => Some(("ended today", Level::Ok)),
             _ => None,
         }
@@ -274,9 +284,12 @@ pub struct Ended {
 /// What the table reads beyond the state document.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Feed {
-    /// The active items and today's finished ones (`agent-queue list --state all`).
+    /// The active items and the window's finished ones (`agent-queue list --state all --since`).
     pub items: Vec<Item>,
     pub ended: Vec<Ended>,
+    /// Local midnight today, unix seconds: an ended row before it is `earlier`. 0 (the default)
+    /// reads every ended row as today's.
+    pub midnight: i64,
     /// Each session's cost so far, from the session registry.
     pub cost: HashMap<String, f64>,
     /// `<source>: <why>` for each source that could not be read.
@@ -392,13 +405,33 @@ fn ended_argv() -> Vec<String> {
     argv(&["agentctl-session-outcomes", "ended", "--days", &days])
 }
 
-/// The `ended` rows that ended at or after `since`: the command reads a rolling day, the table
-/// shows a calendar one.
+/// Local midnight `ENDED_DAYS - 1` days before the day of `now`: where the table's window starts.
+fn window_start(now: i64) -> i64 {
+    use chrono::{Local, TimeZone};
+    let day = Local
+        .timestamp_opt(now, 0)
+        .single()
+        .map(|t| t.date_naive() - chrono::Days::new(u64::from(ENDED_DAYS) - 1));
+    // Noon of that day, which every zone has, so its midnight is `local_day_start`'s to find.
+    let noon = day
+        .and_then(|d| d.and_hms_opt(12, 0, 0))
+        .and_then(|t| Local.from_local_datetime(&t).earliest());
+    crate::text::local_day_start(noon.map_or(now, |t| t.timestamp()))
+}
+
+/// The `ended` rows that ended at or after `since`: the command reads rolling days, the table
+/// shows calendar ones.
 fn ended_since(out: &str, since: i64) -> Vec<Ended> {
     out.lines()
         .filter_map(|l| serde_json::from_str::<Ended>(l).ok())
         .filter(|e| e.updated_epoch.is_some_and(|t| t >= since))
         .collect()
+}
+
+/// The queue items the table joins, as `queue::list_since` gives them: every active item and
+/// the ones finished in the window (`ENDED_DAYS`), from the memo when the runner has one.
+pub fn items(runner: &dyn Runner) -> Result<Vec<Item>, String> {
+    queue::list_since(runner, "all", &queue::days_ago(i64::from(ENDED_DAYS) - 1))
 }
 
 /// Read the feed: the queue and `ended` side by side on a runner that allows it (`Runner::shared`),
@@ -407,27 +440,27 @@ pub fn feed(runner: &dyn Runner, registry: &Path) -> Feed {
     let (items, ended) = match runner.shared() {
         Some(r) => std::thread::scope(|s| {
             let ended = s.spawn(|| ended(r));
-            let items = queue::list(r, "all");
+            let items = items(r);
             let ended = ended
                 .join()
                 .unwrap_or_else(|_| Err("agentctl-session-outcomes ended: panicked".into()));
             (items, ended)
         }),
-        None => (queue::list(runner, "all"), ended(runner)),
+        None => (items(runner), ended(runner)),
     };
     feed_from(registry, items, ended)
 }
 
-/// The sessions that ended since local midnight (`agentctl-session-outcomes ended`), a read
-/// of its own so a caller that holds the queue read already runs it beside its other reads.
+/// The sessions that ended in the window (`agentctl-session-outcomes ended`), a read of its own
+/// so a caller that holds the queue read already runs it beside its other reads.
 pub fn ended(runner: &dyn Runner) -> Result<Vec<Ended>, String> {
-    let since = crate::text::local_day_start(chrono::Local::now().timestamp());
+    let since = window_start(chrono::Local::now().timestamp());
     runner.run(&ended_argv()).map(|o| ended_since(&o, since))
 }
 
 /// The feed from reads the caller already holds (agent-web keeps the queue read and runs
-/// `ended` beside it), so no `agent-queue list` runs. `items` is that read as
-/// `queue::list(runner, "all")` returns it, `ended` as [`ended`] does.
+/// `ended` beside it), so no `agent-queue list` runs. `items` is that read as [`items`]
+/// returns it, `ended` as [`ended`] does.
 pub fn feed_from(
     registry: &Path,
     items: Result<Vec<Item>, String>,
@@ -449,6 +482,7 @@ pub fn feed_from(
     Feed {
         items,
         ended,
+        midnight: crate::text::local_day_start(chrono::Local::now().timestamp()),
         cost,
         errors: crate::display::Shown::notes(errors),
     }
@@ -657,6 +691,9 @@ pub fn rows(
             ended.push(outcome_row(e));
         }
     }
+    for r in ended.iter_mut() {
+        r.earlier = r.finished.is_some_and(|t| t < feed.midnight);
+    }
     ended.sort_by_key(|a| std::cmp::Reverse(a.finished));
     live.append(&mut ended);
     live
@@ -754,6 +791,7 @@ mod tests {
                 },
             ],
             cost: HashMap::from([("s1".to_string(), 1.2)]),
+            midnight: 0,
             errors: vec![],
         }
     }
@@ -1068,6 +1106,7 @@ mod tests {
                 ("needs you", 1),
                 ("stalled", 0),
                 ("ended today", 3),
+                ("ended 7d", 3),
                 ("all", 6)
             ]
         );
@@ -1089,6 +1128,63 @@ mod tests {
         assert_eq!((tone("live"), tone("all")), (Some(None), Some(None)));
         let v = View::new::<SessionRow>("", "Needs You", "", "");
         assert_eq!(v.apply(&r).len(), 1);
+    }
+
+    #[test]
+    fn a_row_that_ended_before_midnight_is_under_ended_7d_only() {
+        // Between ucp-394 (17:00Z) and h1: the item ended earlier in the week, h1 today.
+        let f = Feed {
+            midnight: 1_793_990_000,
+            ..feed()
+        };
+        let r = rows(&state(), &vocab(), &f, &[]);
+        let earlier: Vec<&str> = r
+            .iter()
+            .filter(|x| x.earlier)
+            .map(|x| x.key.as_str())
+            .collect();
+        assert_eq!(earlier, ["ucp-394"], "a live finished row is today's");
+        let v = View::new::<SessionRow>("", "", "", "");
+        let chips = v.states(&r);
+        let chip = |name| {
+            chips
+                .iter()
+                .find(|c| c.state == name)
+                .map(|c| (c.n, c.tone))
+        };
+        let ok = Some(crate::vocab::Level::Ok);
+        assert_eq!(chip("ended today"), Some((2, ok)));
+        assert_eq!(chip("ended 7d"), Some((3, ok)));
+        let kept = View::new::<SessionRow>("", "ended 7d", "", "").apply(&r);
+        let keys: Vec<&str> = kept.iter().map(|x| x.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            ["lab/d:4", "h1", "ucp-394"],
+            "newest first, the week's at the end"
+        );
+    }
+
+    #[test]
+    fn the_window_starts_at_midnight_six_days_back() {
+        use chrono::{Local, TimeZone};
+        let now = chrono::Local::now().timestamp();
+        let start = window_start(now);
+        assert_eq!(crate::text::local_day_start(start), start, "a midnight");
+        let day = |t| Local.timestamp_opt(t, 0).single().unwrap().date_naive();
+        assert_eq!(
+            (day(now) - day(start)).num_days(),
+            i64::from(ENDED_DAYS) - 1
+        );
+        let since = ended_since(
+            &format!(
+                "{}\n{}\n",
+                json!({"session_id": "in", "updated_epoch": start}),
+                json!({"session_id": "out", "updated_epoch": start - 1})
+            ),
+            start,
+        );
+        let ids: Vec<&str> = since.iter().map(|e| e.session_id.as_str()).collect();
+        assert_eq!(ids, ["in"]);
     }
 
     #[test]
@@ -1236,7 +1332,7 @@ mod tests {
     }
 
     #[test]
-    fn the_feed_drops_an_ended_row_from_before_midnight() {
+    fn the_feed_keeps_the_week_and_drops_an_ended_row_from_before_it() {
         struct R;
         impl Runner for R {
             fn run(&self, argv: &[String]) -> Result<String, String> {
@@ -1246,6 +1342,7 @@ mod tests {
                     _ => [
                         json!({"session_id":"now","updated_epoch":now}),
                         json!({"session_id":"two days ago","updated_epoch":now - 2 * 86_400}),
+                        json!({"session_id":"eight days ago","updated_epoch":now - 8 * 86_400}),
                     ]
                     .map(|v| v.to_string())
                     .join("\n"),
@@ -1254,7 +1351,7 @@ mod tests {
         }
         let f = super::feed(&R, Path::new("/nonexistent"));
         let ids: Vec<&str> = f.ended.iter().map(|e| e.session_id.as_str()).collect();
-        assert_eq!(ids, ["now"]);
+        assert_eq!(ids, ["now", "two days ago"]);
     }
 
     #[test]

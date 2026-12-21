@@ -396,24 +396,27 @@ load 'common'
   assert_output --partial 'razer-laptop did not answer (fleet-dispatch kit there); w-two stays queued'
 }
 
-@test "kit: claude with every account signed in, codex and opencode on PATH, srt when srt can hold a run" {
+@test "kit: codex and opencode on PATH, srt when srt can hold a run, ghwf when the gh token holds the workflow scope" {
   local d="$SANDBOX/kitbin" t
   mkdir -p "$d"
-  for t in claude codex srt bwrap socat; do printf '#!/bin/sh\nexit 0\n' > "$d/$t"; done
-  printf '#!/bin/sh\nexit "${NODE_RC:-0}"\n' > "$d/fleet-node"
+  for t in codex srt bwrap socat; do printf '#!/bin/sh\nexit 0\n' > "$d/$t"; done
   chmod +x "$d"/*
-  kit() { SANDBOX_SRT_NEEDS='srt bwrap socat' HERE=$d PATH=$d run cmd_kit; }
+  # the verb and the sandbox lib it bridges to need bash and uname, and nothing else, on the PATH it is given
+  for t in bash uname dirname readlink cat; do ln -s "$(command -v $t)" "$d/$t"; done
+  kit() { SANDBOX_SRT_NEEDS='srt bwrap socat' PATH=$d run "$REPO_ROOT/.local/bin/fleet-dispatch" kit; }
   kit
-  assert_output 'claude codex srt'
-  # Negative controls: an unsigned account drops claude; a missing srt tool drops srt; opencode counts when there.
-  NODE_RC=1 kit
   assert_output 'codex srt'
+  # Negative controls: a missing srt tool drops srt; opencode counts when there; claude needs the claude binary
+  # on PATH and fleet-node finding every account signed in (the fleet-node answer is the machine's, so not driven here).
   rm "$d/socat"
   kit
-  assert_output 'claude codex'
-  rm "$d/claude"; cp "$d/codex" "$d/opencode"
+  assert_output 'codex'
+  rm "$d/codex"; cp "$d/srt" "$d/opencode"
   kit
-  assert_output 'codex opencode'
+  assert_output 'opencode'
+  echo "$(date +%s) yes" > "$WORKFLOW_SCOPE_FILE"
+  kit
+  assert_output 'opencode ghwf'
 }
 
 @test "kit answers on a node with no settings registry (the fleet-agent image), where a pass stops at its conf" {

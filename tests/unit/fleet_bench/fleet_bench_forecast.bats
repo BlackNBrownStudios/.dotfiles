@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench, throughput and forecasts (lib/forecast.sh): merges per hour, flow, forecast and vs, epics; the findings that read merges.
+# fleet-bench, throughput and forecasts (lib/forecast.sh, and the native flow and vs verbs, bench/forecast_verbs.rs): merges per hour, flow, forecast and vs, epics; the findings that read merges.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 # shard-seconds: 37 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
@@ -126,7 +126,7 @@ live_merges() {
 @test "findings: a repo that cannot be fetched is blind, its old refs are not read as no merges" {
   live_merges
   git -C "$SANDBOX/plat" remote set-url origin "$SANDBOX/gone.git"
-  BENCH_NOW=$T0 "$SUBJECT" findings --run
+  BENCH_NOW=$T0 run_findings
   run jq -r .scope "$FLEET_BENCH_DIR/findings.jsonl"
   assert_line merges:platform
 }
@@ -134,7 +134,7 @@ live_merges() {
 @test "findings: a project with no repo in the map is blind, never quietly skipped" {
   live_merges
   printf '{"epoch":%s,"project":"unmapped","bucket":"WORKING"}\n' $((T0 - 600)) >> "$FLEET_BENCH_DIR/progress.jsonl"
-  BENCH_NOW=$T0 "$SUBJECT" findings --run
+  BENCH_NOW=$T0 run_findings
   run jq -r .scope "$FLEET_BENCH_DIR/findings.jsonl"
   assert_line merges:unmapped
   refute_line merges:platform
@@ -143,7 +143,7 @@ live_merges() {
 @test "findings: a worktree name the map lacks reads its repo by the <repo>-<slug> convention, never blind" {
   live_merges
   printf '{"epoch":%s,"project":"%s","bucket":"WORKING"}\n' $((T0 - 600)) platform-agent-40-b $((T0 - 600)) plat-x >> "$FLEET_BENCH_DIR/progress.jsonl"
-  BENCH_NOW=$T0 "$SUBJECT" findings --run
+  BENCH_NOW=$T0 run_findings
   run jq -r 'select(.rule == "blind") | .scope' "$FLEET_BENCH_DIR/findings.jsonl"
   refute_output --partial merges:
   BENCH_NOW=$T0 run "$SUBJECT" throughput

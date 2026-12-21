@@ -433,6 +433,25 @@ test("a poll while a section table's search has focus repaints only that table, 
   assert.match(box.innerHTML, /id="sec-sections"/);
 });
 
+// hub_core::service_cpu::Block as serialized: the headline, then one printed row per run and service.
+const CPU_KEYS = ["unit", "run", "at", "runs", "cpu_s", "wall_h", "cores", "change"];
+const cpu = () => ({
+  head: sh("agent-web.service: 0.93 cores at P2 (2026-12-07), 0.10 at P91 (2026-12-21), -89%"), columns: CPU_KEYS, headers: ["service", "run", "at", "runs", "cpu s", "wall h", "cores", "vs base"],
+  rows: [["agent-web.service", "P91", "2026-12-21 17:30", "1*", "8640", "24.0", "0.10", "-89%"], ["agent-web.service", "P2", "2026-12-07 11:47", "54", "80564", "-", "0.93", "base"]],
+  notes: [sh("Cores are CPU seconds over the run's window, every run alike.")],
+  table: { ...board().table, total: 2, shown: 2, columns: CPU_KEYS.map((k) => col(k, null, [k, "desc"])) },
+});
+
+test("the CPU block draws the headline, its own search and one row per run, and nothing with no run", () => {
+  const h = show(board({ cpu: cpu() }));
+  assert.match(h, /data-k="cpu" id="sec-cpu"[^>]*><summary><h2 class="sec">Service CPU <span class="n">2<\/span>/, "a count on the head");
+  assert.match(h, /<div class="panel">agent-web\.service: 0\.93 cores at P2 \(2026-12-07\), 0\.10 at P91 \(2026-12-21\), -89%<\/div>/);
+  assert.match(h, /<input id="costs-cpu-q" data-tsearch placeholder="search, or unit:agent-web"/);
+  assert.match(h, /<td class="">agent-web\.service<\/td><td class="">P91<\/td><td class="">2026-12-21 17:30<\/td><td class="n">1\*<\/td>[\s\S]*<td class="n">-89%<\/td>/);
+  assert.doesNotMatch(show(board()), /sec-cpu/);
+  assert.doesNotMatch(show(board({ cpu: { ...cpu(), rows: [], table: null } })), /sec-cpu/);
+});
+
 test("no Sections data draws no block", () => {
   assert.doesNotMatch(show(board()), /sec-sections/);
   assert.doesNotMatch(show(board({ sections: { days: 7, head: "", columns: SEC_KEYS, headers: [], all: [], rows: [], notes: [], table: null } })), /sec-sections/);
@@ -991,7 +1010,7 @@ test("Costs no longer holds the pace config table, the schedule or the form: tho
   const h = show(board());
   assert.doesNotMatch(h, /sec-pace|Pace config|pace-set|data-pace-end|pace-value|data-sk=/);
   assert.equal(run("typeof paceAct"), "undefined");
-  assert.deepEqual(JSON.parse(run("JSON.stringify(INNER_TABS.costs.tabs.find((t) => t[0] === 'limits')[2])")), ["burn", "allowance", "consumers"]);
+  assert.deepEqual(JSON.parse(run("JSON.stringify(INNER_TABS.costs.tabs.find((t) => t[0] === 'limits')[2])")), ["burn", "allowance", "consumers", "cpu"]);
 });
 
 test("an unreadable pace config says why in the allowance, and an old server's board draws none", () => {

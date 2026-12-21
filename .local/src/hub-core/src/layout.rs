@@ -305,6 +305,7 @@ pub const TABS: [Tab; 15] = [
             "burn",
             "allowance",
             "consumers",
+            "cpu",
             "tokens",
             "langfuse",
             "budget",
@@ -322,7 +323,7 @@ pub const TABS: [Tab; 15] = [
             Inner {
                 id: "limits",
                 title: "Limits",
-                sections: &["burn", "allowance", "consumers"],
+                sections: &["burn", "allowance", "consumers", "cpu"],
             },
             Inner {
                 id: "tokens",

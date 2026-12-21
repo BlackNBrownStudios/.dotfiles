@@ -171,6 +171,27 @@ EOF2
   assert_equal "$(jq -c '[.links.versions.web.list[].provenance] | unique' "$RELEASE_STATE_DIR/state.json")" '["legacy"]'
 }
 
+@test "link facts: a version note's uncut stamp names where its rows moved, and only a whole-line stamp counts" {
+  mkdir -p "$SANDBOX/lab/current/web/versions"
+  jq '.trackers.web.lab = "bnb"' "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
+  printf '# web\n\n<!-- rolled: 1797533580 -->\n<!-- uncut: v1.1.0 -->\n' > "$SANDBOX/lab/current/web/versions/v1.0.0.md"
+  printf '# web\n\nprose naming <!-- uncut: v1.2.0 --> inline\n<!-- rolled: 1797533581 -->\n' > "$SANDBOX/lab/current/web/versions/v1.1.0.md"
+  cat > "$SANDBOX/bin/notes" <<EOF2
+#!/usr/bin/env bash
+case "\$*" in
+  "--profile bnb path projects") echo "$SANDBOX/lab/current/" ;;
+  "--profile bnb projects --roadmap web --json")
+    echo '[{"version":"v1.0.0","state":"shipped"},{"version":"v1.1.0","state":"shipped"},{"version":"v1.2.0","state":"current"}]' ;;
+  *) exit 1 ;;
+esac
+EOF2
+  chmod +x "$SANDBOX/bin/notes"
+  run "$RS" refresh
+  assert_success
+  assert_equal "$(jq -c '[.links.versions.web.list[] | [.version, .rolled, .uncut]]' "$RELEASE_STATE_DIR/state.json")" \
+    '[["v1.0.0",1797533580,"v1.1.0"],["v1.1.0",1797533581,null]]'
+}
+
 @test "drift_since carries across refreshes while the same drift holds" {
   export KUBE_IMAGE=reg/web:v0.9.0
   "$RS" refresh >/dev/null

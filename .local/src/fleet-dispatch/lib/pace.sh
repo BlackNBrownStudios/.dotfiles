@@ -356,22 +356,19 @@ sync_sprint_tags() {
 
 # sprint_top_up -- queue an open sprint's dispatchable rows (fill_day's `sprint` floor) on every run pass,
 # before the floors and the queue pass read the queue, so the queue order (agent-queue's `sprint` bucket, and
-# pass_order for an urgent one) takes them ahead of the queued items off the sprint. The low-water fill reads the
-# board only after the queue pass, and over the low water not for sprint rows at all, so on 2026-11-21 sprint rows
-# that turned dispatchable could wait behind queued off-sprint low items (ar-3816). <room> is the pass's room: it queues up to that or DISPATCH_LOW_WATER, whichever is more,
-# as the low-water fill does. Nothing to do with no unstarted open sprint row
+# pass_order for an urgent one) takes them ahead of the queued items off the sprint. The pass's own fill reads the
+# board only after the queue pass, so on 2026-11-21 sprint rows that turned dispatchable could wait behind queued
+# off-sprint low items (ar-3816). It queues every dispatchable sprint row. Nothing to do with no unstarted open sprint row
 # (SPRINT_PROJECT) or in a dry run: a gate stops the start, never the queueing. Its judge call reads the sprint's rows alone and keeps its JUDGE_RC to itself, so the
 # pass's own fill still judges every new row; a judge that fails here fails rc 1 with SPRINT_JUDGE_RC and
 # SPRINT_JUDGE_WHY set, which cmd_run makes the pass's, so the pass calls a failing judge once.
 sprint_top_up() {
-  local want JUDGE_RC='' JUDGE_WHY='' FILLED=0
+  local JUDGE_RC='' JUDGE_WHY='' FILLED=0
   [ "$DRY" = 0 ] || return 0
   sprint_rows_ready
   sync_sprint_tags
   [ "${#SPRINT_PROJECT[@]}" -gt 0 ] || return 0
-  want=$DISPATCH_LOW_WATER; [ "${1:-0}" -le "$want" ] || want=$1
-  [ "$want" -gt 0 ] || return 0
-  if ! fill_day "$want" sprint; then
+  if ! fill_day sprint; then
     SPRINT_JUDGE_RC=$JUDGE_RC SPRINT_JUDGE_WHY=$JUDGE_WHY
     say "sprint: $(judge_failed), so no sprint row was queued ahead of the queue pass"
     return 1
@@ -406,12 +403,11 @@ ask_rows_load() {
 # never the queueing. Like sprint_top_up, its judge call keeps its JUDGE_RC to itself;
 # a judge that fails rc 1 with ASK_JUDGE_RC and ASK_JUDGE_WHY set, which cmd_run makes the pass's.
 ask_top_up() {
-  local want JUDGE_RC='' JUDGE_WHY='' FILLED=0
+  local JUDGE_RC='' JUDGE_WHY='' FILLED=0
   [ "$DRY" = 0 ] || return 0
   ask_rows_load
-  want=${#ASK_ROW[@]}
-  [ "$want" -gt 0 ] || return 0
-  if ! fill_day "$want" ask; then
+  [ "${#ASK_ROW[@]}" -gt 0 ] || return 0
+  if ! fill_day ask; then
     ASK_JUDGE_RC=$JUDGE_RC ASK_JUDGE_WHY=$JUDGE_WHY
     say "ask: $(judge_failed), so no fresh ask row was queued ahead of the queue pass"
     return 1
@@ -760,6 +756,20 @@ cluster_words() { fleet-shepherd infra 2>/dev/null; }
 # It starts only on the machine with the login, the tools lease holder (fleet_tools_host, fleet-hosts.sh).
 cluster_login_item() { dispatch_store cluster-login --projects "$DISPATCH_CLUSTER_PROJECTS" --words "${DISPATCH_CLUSTER_WORDS:-}" <<<"$1"; }
 
+# fleet_ssh_item <item json> -- rc 0 for an item whose run ssh-es to a host that trusts only home-config's fleet_clients
+# (the mac-mini, a macOS host, and the workstation): one tagged needs:fleet-ssh (a #needs/fleet-ssh row gives it, row_item_tags)
+# or whose title or task names such a host (DISPATCH_FLEET_SSH_WORDS). No fleet worker is a fleet client, so it starts
+# only on the tools lease holder, where the fleet ssh aliases and a key those hosts trust are (lease_item): hc-2068,
+# "grep the mac-mini accelerator log", started on hp-victus and got Permission denied (publickey) from the mac-mini
+# and the workstation (ar-10773).
+fleet_ssh_item() {
+  [[ " $(jq -r '.tags // ""' <<<"$1") " == *" needs:fleet-ssh "* ]] && return 0
+  local words   # a here-string, not a pipe into grep -q: pipefail reads its SIGPIPE as no match
+  [ -n "${DISPATCH_FLEET_SSH_WORDS:-}" ] || return 1   # an empty ERE matches every title
+  words=$(jq -r '[.title, .task] | map(. // "") | join(" ")' <<<"$1")
+  grep -Eqi -- "$DISPATCH_FLEET_SSH_WORDS" <<<"$words"
+}
+
 # bot_grants [dir...] -> one "<dir>|<host/owner/repo> <permission>|<why unread>" line a checkout: the grant the forge bot
 # DISPATCH_FORGE_BOT (fleet-worker, whose token every fleet worker pushes and merges with) holds on the Forgejo repo the
 # checkout at <dir> lands on (GET collaborators/<bot>/permission: none, read, write, admin or owner). The repo is the
@@ -827,9 +837,10 @@ bot_read_item() {
 }
 
 # lease_item <item json> -- rc 0 for an item only one lease's holder starts (lease_host): it reads the fleet lease
-# holder's dispatch state (a needs:lease tag), needs the cluster login (cluster_login_item) or lands on a repo whose
-# grant refuses the forge bot (bot_read_item), the last two on the tools lease holder (fleet_tools_host).
-lease_item() { dispatch_store item-tag needs:lease <<<"$1" || cluster_login_item "$1" || bot_read_item "$1" >/dev/null; }
+# holder's dispatch state (a needs:lease tag), needs the cluster login (cluster_login_item), ssh-es to a fleet_clients-only
+# host (fleet_ssh_item) or lands on a repo whose grant refuses the forge bot (bot_read_item), the last three on the tools
+# lease holder (fleet_tools_host).
+lease_item() { dispatch_store item-tag needs:lease <<<"$1" || cluster_login_item "$1" || fleet_ssh_item "$1" || bot_read_item "$1" >/dev/null; }
 
 # lease_host <item json> -> the holder of the lease a lease_item needs (fleet_lease_host): the fleet lease for a
 # needs:lease item, the tools lease otherwise; nothing for this machine, rc 1 when no holder is known.
@@ -846,6 +857,7 @@ lease_why() {
     [ "${2:-}" = "$login" ] || { printf "%s, $tail\n" "$need" "${login:-this machine}"; return 0; }
   fi
   if cluster_login_item "$1"; then need='it needs the cluster login (needs:cluster)' tail='which only %s, the tools lease holder, has'
+  elif fleet_ssh_item "$1"; then need='it ssh-es to a host that trusts only fleet clients, such as the mac-mini (needs:fleet-ssh)' tail='which only %s, the tools lease holder, may log in to'
   elif g=$(bot_read_item "$1"); then need="it lands on ${g% *}, where the forge bot $DISPATCH_FORGE_BOT has $([ "${g##* }" = read ] && echo 'read access only' || echo 'no access')" tail='so only %s, the tools lease holder, may push there'
   else return 0
   fi
@@ -856,12 +868,12 @@ lease_why() {
 }
 
 # workflow_scope_why <item json> <host, empty for here> -> why that machine cannot start this item, or nothing
-# when it can (it has no needs:workflow-scope tag, or its gh token holds the scope: here workflow_scope_held, a worker
+# when it can (it has no needs:workflow-scope tag, or its gh token holds the scope: here the store op workflow-scope-held (dispatch/worker.rs), a worker
 # `ghwf` in its kit).
 workflow_scope_why() {
   local kit
   dispatch_store item-tag needs:workflow-scope <<<"$1" || return 0
-  if [ -z "${2:-}" ]; then workflow_scope_held && return 0
+  if [ -z "${2:-}" ]; then dispatch_store workflow-scope-held && return 0
   else
     if [ -n "${HOST_KIT[$2]+set}" ]; then kit=${HOST_KIT[$2]}; else kit=$(fleet_host_run "$2" fleet-dispatch kit 2>/dev/null) || kit=''; fi
     host_has "$kit" ghwf && return 0
@@ -925,28 +937,3 @@ gate() {
   out=$(printf '%s; ' "${why[@]}"); echo "${out%; }"
 }
 
-# low_water_floors <requested gap> <cleanup gap> [project gaps] -> the classes a run pass over the low water still
-# reads the board for, space-separated: `requested` and `cleanup` while their class is under its classes.json
-# min_live (class_gap), `project:<name>` for each project of a project class under its min_live
-# (project_gaps' lines), and `gated` on every pass, for committed rows (an agent row whose #at/, #after/
-# or other gates all cleared), which wait on no depth: on 2026-11-19, with 38 items runnable, ar-2894
-# sat 10h past its #at/ and seven #after/ rows past the rows they waited on.
-low_water_floors() {
-  local only=''
-  if [ "$1" -gt 0 ]; then
-    only=requested
-    say "requested is $1 under its min_live, topping requested rows up from the board"
-  fi
-  if [ -n "${DISPATCH_CLEANUP_PROJECTS// }" ] && [ "$2" -gt 0 ]; then
-    only="${only:+$only }cleanup"
-    say "cleanup is $2 under its min_live, topping cleanup up from the board"
-  fi
-  local gap ps p
-  while read -r gap ps; do
-    [ -n "$ps" ] || continue
-    say "$ps is $gap under its min_live, topping $ps rows up from the board"
-    for p in $ps; do only="${only:+$only }project:$p"; done
-  done <<<"${3:-}"
-  only="${only:+$only }gated"
-  printf %s "$only"
-}

@@ -128,7 +128,7 @@ function sessionsBody(d) {
   // A phone draws the side list's compact rows; the table's facets and sort then sit in the bar.
   return rows.length
     ? (isPhone() ? `<div class="panel">${rows.map(sideRow).join("")}</div>` : tblPanel(tblHead(t, SESSION_COLS), rows.map(sessionRow)))
-    : `<div class="panel">${t.total ? "No sessions match." : "No sessions, live or ended today."}</div>`;
+    : `<div class="panel">${t.total ? "No sessions match." : "No sessions, live or ended this week."}</div>`;
 }
 
 const sessionId = (a) => a.session || a.target;

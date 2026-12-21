@@ -339,25 +339,25 @@ bats_require_minimum_version 1.5.0
   queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
   rm -f "$STARVED_REC"
   run dispatch_stats
-  assert_equal "$(jq -c '[.starve_hold, .starve_item, .starve_rows, .starve_unjudged, .starve_low]' <<<"$output")" '[null,null,null,null,null]'
+  assert_equal "$(jq -c '[.starve_hold, .starve_item, .starve_rows, .starve_unjudged]' <<<"$output")" '[null,null,null,null]'
   mkdir -p "${STARVED_REC%/*}"
-  local rec='"starve_hold":0,"starve_item":0,"starve_rows":13,"starve_unjudged":0,"starve_low":1}'
+  local rec='"starve_hold":0,"starve_item":0,"starve_rows":13,"starve_unjudged":1}'
   echo "{\"ts\":$(date +%s),$rec" > "$STARVED_REC"
   run dispatch_stats
-  assert_equal "$(jq -c '[.starve_hold, .starve_item, .starve_rows, .starve_unjudged, .starve_low]' <<<"$output")" '[0,0,13,0,1]'
+  assert_equal "$(jq -c '[.starve_hold, .starve_item, .starve_rows, .starve_unjudged]' <<<"$output")" '[0,0,13,1]'
   jq -e 'has("ts") | not' <<<"$output"
   # A record older than twice DISPATCH_STARVED_MIN (another host's, or a watch that stopped) is left out, and so is a
   # broken one, while the rest of stats stands.
   echo "{\"ts\":$(( $(date +%s) - DISPATCH_STARVED_MIN * 121 )),$rec" > "$STARVED_REC"
   run dispatch_stats
-  assert_equal "$(jq -c '[.starve_rows, .low_water != null]' <<<"$output")" '[null,true]'
+  assert_equal "$(jq -c '[.starve_rows, .runnable != null]' <<<"$output")" '[null,true]'
   echo '{"ts":' > "$STARVED_REC"
   run dispatch_stats
-  assert_equal "$(jq -c '[.starve_rows, .low_water != null]' <<<"$output")" '[null,true]'
+  assert_equal "$(jq -c '[.starve_rows, .runnable != null]' <<<"$output")" '[null,true]'
   # NEGATIVE CONTROL: a run that passes records every branch 0.
   run starved_run
   assert_success
-  assert_equal "$(jq -c '[.starve_hold, .starve_item, .starve_rows, .starve_unjudged, .starve_low]' "$STARVED_REC")" '[0,0,0,0,0]'
+  assert_equal "$(jq -c '[.starve_hold, .starve_item, .starve_rows, .starve_unjudged]' "$STARVED_REC")" '[0,0,0,0]'
 }
 
 @test "stats: held_s is how long the hold has stood, 0 with none" {
@@ -416,35 +416,12 @@ bats_require_minimum_version 1.5.0
   done
 }
 
-@test "starved: runnable under the low water with a row a pass would pick and no run start in twice the limit trips it; a recent start, low water 0 or nothing to pick does not" {
-  game_ready
-  stub fleet-presence 'echo "here 0 tmux"'
-  run cmd_starved
-  assert_failure
-  assert_output --partial 'runnable 0 under the low water 3 with no run start since'
-  assert_output --partial '1 board row(s) a pass would pick'
-  DISPATCH_LOW_WATER=0 run cmd_starved
-  assert_success
-  # A run start 90 minutes ago: past the item limit but inside twice it, so the top-up is turning.
-  mkdir -p "$FLEET_DISPATCH_DIR"
-  dispatch_started '-90 min' x run
-  run cmd_starved
-  assert_success
-  sed -i '/"stage":"dispatch"/d' "$NOTES_FIXTURE/log.jsonl"
-  # Nothing a pass would pick: the row was judged a skip.
-  verdict game human 'fix crash on load' skip
-  run cmd_starved
-  assert_success
-}
-
-# 2026-12-08: 33 passes in a row held their fill on a board behind origin while the queue's own items still started,
-# so the low water branch never tripped and the queue drained to 5 (plan why-th-fuck-is-polymorphic-llama P2).
 @test "starved: a fill held on every pass over the limit with a row to pick trips it, run starts or not; a shorter or old run of held passes, or nothing to pick, does not" {
   local now lim n first last
   now=$(date +%s) lim=$(( DISPATCH_STARVED_MIN * 60 ))
   game_ready
   stub fleet-presence 'echo "here 0 tmux"'
-  # A run start in the window clears the item and low water branches, so only the fill can trip.
+  # A run start in the window clears the item branch, so only the fill can trip.
   dispatch_started '-5 min' x run
   run cmd_starved
   assert_success
@@ -463,7 +440,7 @@ bats_require_minimum_version 1.5.0
   assert_line --index 0 "reason: the fill held on every pass over $DISPATCH_STARVED_MIN min on a board behind origin, with rows to pick"
   assert_output --partial 'the fill held on 5 passes in a row since'
   assert_output --partial '1 board row(s) a pass would pick wait unpromoted'
-  assert_equal "$(jq -c '[.starve_fill, .starve_low, .starve_item]' "$STARVED_REC")" '[1,0,0]'
+  assert_equal "$(jq -c '[.starve_fill, .starve_item]' "$STARVED_REC")" '[1,0]'
   # A held pass carries that run on.
   FRESH_BOARD=no fill_held_record
   read -r n first last < "$FILL_HELD_REC"
@@ -488,21 +465,6 @@ bats_require_minimum_version 1.5.0
   verdict game human 'fix crash on load' skip
   run cmd_starved
   assert_success
-}
-
-@test "stats: the low water and whether runnable is under it" {
-  local new
-  new=$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)
-  queued_item one high "$new"
-  mkdir -p "$FLEET_DISPATCH_DIR"
-  run dispatch_stats
-  assert_success
-  assert_equal "$(jq -c '{low_water, under_low_water}' <<<"$output")" '{"low_water":3,"under_low_water":1}'
-  DISPATCH_LOW_WATER=1 run dispatch_stats
-  assert_equal "$(jq -c '.under_low_water' <<<"$output")" 0
-  # The water is DISPATCH_LOW_WATER as set, with no cap under it (2026-12-06).
-  DISPATCH_LOW_WATER=500 run dispatch_stats
-  assert_equal "$(jq -c '{low_water, under_low_water}' <<<"$output")" '{"low_water":500,"under_low_water":1}'
 }
 
 @test "stats: moves that follow a session, a start or the session's own park are not a flap; reap making one move twice is" {

@@ -131,7 +131,7 @@ const ACTION_ASKS = { no: 0, once: 1, twice: 2 };
 // The one write layer, TanStack Query's useMutation in plain JS: every POST, PUT and DELETE in
 // static/ goes through mutate (text.test.mjs refuses one anywhere else). o:
 //   action       an action-table row (POST /api/action/<name>, hub_core::action_table), or
-//   route        a write route ("/api/board"), sent as o.method (POST unless named)
+//   route        a write route ("/api/focus"), sent as o.method (POST unless named)
 //   params       the body (an action row's required params left blank are refused here, with no
 //                request: missingParams), or an async fn giving it for a write that reads first (Home's sheet
 //                close reads its row): the control is pending through that read, and a throw in

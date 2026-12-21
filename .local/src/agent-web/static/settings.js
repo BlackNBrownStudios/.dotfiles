@@ -214,8 +214,8 @@ async function settingsAct(key, action, body, done, pending = `set:${key}:set`) 
   if (wrote && sset.recent) settingsRecentLoad();
 }
 
-// The pick's words as the route takes them: `normal` clears the focus, `focus` takes notes' default length, `focus:H` sets H hours.
-const settingsPrioBody = (v) => (v === "normal" ? { prio: "normal" } : v.startsWith("focus:") ? { prio: "focus", hours: Number(v.slice(6)) } : { prio: "focus" });
+// The pick's words as the action row takes them: `normal` clears the focus, `focus` takes notes' default length, `focus:H` sets H hours.
+const settingsPrioBody = (v) => (v === "normal" ? { prio: "normal" } : v.startsWith("focus:") ? { prio: "focus", hours: v.slice(6) } : { prio: "focus" });
 
 // A project switch: pending for its write, then the registry is read again (and Projects' list, which a
 // prio moves); a refusal is shown above the table.
@@ -227,7 +227,7 @@ async function settingsProjectSet(key, field, value, pending) {
   sset.msg[sec] = "";
   settingsRender();
   try {
-    if (field === "prio") await mutate({ route: "/api/projects/prio", params: { profile, name, ...settingsPrioBody(value) }, pending, invalidates: ["/api/settings/projects", "/api/projects"], throws: true });
+    if (field === "prio") await mutate({ action: "project-focus", params: { profile, target: name, ...settingsPrioBody(value) }, pending, invalidates: ["/api/settings/projects", "/api/projects"], throws: true });
     else await mutate({ action: "project-switch", params: { profile, target: name, field, value }, ask: true, pending, invalidates: ["/api/settings/projects"], throws: true });
   } catch (e) { sset.msg[sec] = `${key} ${field}: ${e.message}`; }
   settingsRender();

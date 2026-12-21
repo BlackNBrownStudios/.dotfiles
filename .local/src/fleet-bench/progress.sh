@@ -53,11 +53,6 @@ progress_newest() {
   ) 7>>"$PROGRESS_LOCK"
 }
 
-# progress_since <epoch>: the progress rows from an hour before it on, so a flow from that epoch
-# has the sample before it and the whole history is not slurped.
-# bounded: arithmetic, one number
-progress_since() { jq -c --argjson a "$(($1 - 3600))" 'select(.epoch >= $a)' <(progress_cat "$(($1 - 3600))"); }
-
 # progress_append <rows>: seal the live file past BENCH_PROGRESS_SEAL_BYTES, then append the rows.
 # A seal that fails leaves the live file growing and says so; the rows still go in. A sample's rows go in
 # one write after the seal, so they never span two files: progress_newest reads the newest file alone.

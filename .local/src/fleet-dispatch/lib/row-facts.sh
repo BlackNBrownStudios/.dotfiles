@@ -551,7 +551,9 @@ land_wait() { [[ "$(sed -n 2p "$DIR/stuck/$1" 2>/dev/null)" == "$PARTIAL_LAND_TI
 # flight. named_paths are the repo paths the item's task, title and plan phase name (dir/name.ext, or an extensionless one under
 # two directories or more, such as .local/bin/agent-land), which is all the files a queued item can be known by before it has
 # changed any; an item that names none locks nothing and starts, and git resolves what two edits of one file make at rebase.
-# A path leading with "/" or "~" is outside the repo and is none. A validate item reads a PR and writes none: it names none, so
+# A path leading with "/" or "~" is outside the repo and is none, and so is a #tag at a word's start (the gates #at/YYYY-MM-DD/HHMM, #ask/<id>/<verb>,
+# #pr/<owner>/<repo>/<N> read as a path of two directories) and its untagged form, at/<date> and pr/<owner>/<repo>/<N>,
+# so two items waiting on one hour never wait on each other (ar-10654). A real ask/ or after/ directory is still a path. A validate item reads a PR and writes none: it names none, so
 # it never waits behind the author's files while the author waits on its verdict (the /code-review high of ar-10415, ar-9852).
 # The items a merge leaves are the one lock that is not a file (agent-land deploy_steps and after_merge_steps, slugs
 # after-deploy-<N>-... and after-merge-<sha7>-<N>-...): they are ordering, not a collision. merge_keys gives each its merge's
@@ -568,8 +570,8 @@ LOCK_JQ='def words: [(. // "" | tostring) | splits("\\s+") | select(. != "")];
         else ["\(.project)/after-merge", "\(.project)/deploy-pr-\($n)"] end
       | map(ascii_downcase);
     def validating: (.tags | words | index("validate")) != null;
-    def named_paths: if validating then [] else [((.task // ""), (.title // ""), (.phase_keys // "" | tostring))
-      | scan("(?<![\\w/.~:-])(?:(?:[\\w.-]+/)+[\\w-]+\\.[A-Za-z][A-Za-z0-9]*|(?:[\\w.-]+/){2,}[\\w-]+)")] | unique end;
+    def named_paths: if validating then [] else [((.task // ""), (.title // ""), (.phase_keys // "" | tostring)) | gsub("(?<![\\w/.~:-])#[^\\s]*"; " ")
+      | scan("(?<![\\w/.~:-])(?:(?:[\\w.-]+/)+[\\w-]+\\.[A-Za-z][A-Za-z0-9]*|(?:[\\w.-]+/){2,}[\\w-]+)") | select(test("^(at/[0-9]{4}-[0-9]{2}-[0-9]{2}|pr/[^/]+/[^/]+/[0-9]+$)") | not)] | unique end;
     def lock_keys: if merge_pr != null then merge_keys else (.project as $p | named_paths | map("\($p):\(.)" | ascii_downcase)) end;'
 
 # item_files <session> <open PR refs> -> the repo paths an active item changes, one a line: its worktree's diff from the
@@ -720,8 +722,8 @@ signed_ok() {
 # work, which picks takes with no verdict save `failed` or a compliance skip no sign-off lifts (`signed`, signed_ok; compliance_held, ar-10537) (a human-owned row is still judged, since only the verdict says the
 # human's row is agent work). `owner` also picks the worker and is the verdict key (ar-7683); `lane` is the owner the
 # list was read by, where every write goes. When the
-# gates could not be read (GATES_FAILED) it lists no row but under suggest. CLEANUP_ONLY,
-# REQUESTED_ONLY, GATED_ONLY, SPRINT_ONLY, ASK_ONLY and FLOOR_PROJECTS (fill_day's floors) read only their rows (floor_row), in the projects
+# gates could not be read (GATES_FAILED) it lists no row but under suggest. REQUESTED_ONLY (status's
+# requested read), SPRINT_ONLY and ASK_ONLY (fill_day's floors) read only their rows (floor_row), in the projects
 # that can hold one (floor_project); ONLY_PROJECT reads that one project alone (trainee_rows' split). A project off_project names is no candidate: it says why under OFF_SAY (the `candidates`
 # command, and a pass's one judge read, so not once per read), and suggest lists its agent rows with that reason.
 cmd_candidates() {
@@ -772,7 +774,7 @@ cmd_candidates() {
           gwait=''; [ -z "$gates" ] || gwait=$(gate_wait "$gates" "$key")
           [ -z "$gwait" ] || [ "${SUGGEST:-0}" = 1 ] || continue
           row_owner_set "$text" "$lane"; own=$OWNER fgates=''; [ "$own" != agent ] || [ -n "$gwait" ] || fgates=$gates
-          ! floor_pass || floor_row "$name" "$text" "$fgates" "$key" || continue
+          ! floor_pass || floor_row "$name" "$text" "$key" || continue
           nobody=''
           if [ -n "$poff" ] || ! row_worker "$table" "$own" "$text"; then
             # suggest shows the agent rows no worker takes too, after the ones one does.
@@ -821,32 +823,24 @@ cmd_candidates() {
   done
 }
 
-# floor_pass -> 0 when fill_day reads the board for its floors' rows alone (CLEANUP_ONLY, REQUESTED_ONLY,
-# GATED_ONLY, SPRINT_ONLY, ASK_ONLY, FLOOR_PROJECTS), which every scan under it then filters by floor_project and floor_row.
-floor_pass() { [ -n "${CLEANUP_ONLY:-}${REQUESTED_ONLY:-}${GATED_ONLY:-}${SPRINT_ONLY:-}${ASK_ONLY:-}${FLOOR_PROJECTS:-}" ]; }
+# floor_pass -> 0 when a scan reads the board for one floor's rows alone (REQUESTED_ONLY, SPRINT_ONLY,
+# ASK_ONLY), which every scan under it then filters by floor_project and floor_row.
+floor_pass() { [ -n "${REQUESTED_ONLY:-}${SPRINT_ONLY:-}${ASK_ONLY:-}" ]; }
 
-# floor_project <project> -> 0 for a project a floor pass may find a row in: any under the requested or
-# gated floor, one of DISPATCH_CLEANUP_PROJECTS under the cleanup floor, one of FLOOR_PROJECTS under its
-# project floor, one with an unstarted open sprint row (SPRINT_PROJECT) under the sprint top-up.
+# floor_project <project> -> 0 for a project a floor pass may find a row in: any under REQUESTED_ONLY or
+# ASK_ONLY, one with an unstarted open sprint row (SPRINT_PROJECT) under the sprint top-up.
 floor_project() {
-  [ -n "${REQUESTED_ONLY:-}${GATED_ONLY:-}${ASK_ONLY:-}" ] && return 0
-  [ -n "${CLEANUP_ONLY:-}" ] && [[ " $DISPATCH_CLEANUP_PROJECTS " == *" $1 "* ]] && return 0
-  [ -n "${FLOOR_PROJECTS:-}" ] && [[ " $FLOOR_PROJECTS " == *" $1 "* ]] && return 0
+  [ -n "${REQUESTED_ONLY:-}${ASK_ONLY:-}" ] && return 0
   [ -n "${SPRINT_ONLY:-}" ] && [ -n "${SPRINT_PROJECT[$1]:-}" ]
 }
 
-# floor_row <project> <row> [gates] [id] -> 0 for a row a floor pass may read: a `#requested` row when the
-# requested floor is under, a cleanup row of DISPATCH_CLEANUP_PROJECTS when the cleanup floor is, an
-# agent row whose gates all cleared (<gates>, cmd_candidates' `gated`) under GATED_ONLY, any row of a
-# FLOOR_PROJECTS project under its project floor, a row an open sprint holds (row_sprint on <id>) under SPRINT_ONLY, and a fresh ask row (ASK_ROW) under ASK_ONLY. It sets SPRINT, CLEANUP and KIND (row_sprint_set,
-# cleanup_row_set), so a walk copies its own before it calls this.
+# floor_row <project> <row> [id] -> 0 for a row a floor pass may read: a `#requested` row under
+# REQUESTED_ONLY, a row an open sprint holds (row_sprint on <id>) under SPRINT_ONLY, and a fresh ask row (ASK_ROW)
+# under ASK_ONLY. It sets SPRINT (row_sprint_set), so a walk copies its own before it calls this.
 floor_row() {
-  [ -n "${GATED_ONLY:-}" ] && [ -n "${3:-}" ] && return 0
   [ -n "${REQUESTED_ONLY:-}" ] && [[ "${2%%<!--*}" =~ (^|[[:space:]])#requested([[:space:]]|$) ]] && return 0
-  [ -n "${ASK_ONLY:-}" ] && [ -n "${ASK_ROW["$1"$'\t'"${4:-}"]:-}" ] && return 0
-  [ -n "${FLOOR_PROJECTS:-}" ] && [[ " $FLOOR_PROJECTS " == *" $1 "* ]] && return 0
-  [ -n "${SPRINT_ONLY:-}" ] && [ -n "${4:-}" ] && row_sprint_set "$1" "$4" && [ "$SPRINT" = 0 ] && return 0
-  [ -n "${CLEANUP_ONLY:-}" ] && [[ " $DISPATCH_CLEANUP_PROJECTS " == *" $1 "* ]] && cleanup_row_set "$1" "$2" && [ "$CLEANUP" = 0 ]
+  [ -n "${ASK_ONLY:-}" ] && [ -n "${ASK_ROW["$1"$'\t'"${3:-}"]:-}" ] && return 0
+  [ -n "${SPRINT_ONLY:-}" ] && [ -n "${3:-}" ] && row_sprint_set "$1" "$3" && [ "$SPRINT" = 0 ]
 }
 
 # all_open -- candidates without the judged filter: every open, eligible row
