@@ -19,7 +19,6 @@ use super::super::{facts, fills, landing, probes, prs, runs, wakes};
 use super::health_cmd::{bucket_rule, rules, BUCKET_FLAGS, RULE_FLAGS};
 use super::{ledger_of, names_of, need, only, pass_with, whole};
 use crate::call::{emit, Call};
-use crate::core_cli::project::for_path;
 use crate::queue::redclose;
 use project_map::Registry;
 use std::path::PathBuf;
@@ -192,7 +191,7 @@ impl Reads for Real<'_> {
     }
 
     fn project_of(&self, path: &str) -> String {
-        for_path(self.reg.as_deref(), path)
+        project_map::project_for_path(path)
     }
 
     fn project_named(&self, name: &str) -> Option<String> {
