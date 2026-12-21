@@ -8,7 +8,7 @@ use super::{
     whole, Call, Fail,
 };
 use crate::bench::scorecard::stats;
-use crate::bench::{chain_local, merges, outcomes, prom, prs_view, reds};
+use crate::bench::{chain_local, merges, outcomes, prom, prs_view};
 use crate::json::Value;
 
 /// The ops; false for an op that is not one.
@@ -23,11 +23,6 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
                 .map(outcomes::latest)
                 .collect::<Result<Vec<_>, _>>();
             print_lines(&rows.map_err(Fail::Read)?)?;
-        }
-        "red-cleanup-items" => {
-            flags_only(c, &[])?;
-            let items = reds::red_cleanup(stdin_values()?).map_err(Fail::Read)?;
-            print(&(Value::Arr(items).to_json() + "\n"))?;
         }
         "forgejo-prs" => {
             flags_only(c, &["--repo"])?;

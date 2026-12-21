@@ -19,6 +19,9 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("startup", startup),
     ("churn", churn),
     ("inflow", inflow),
+    ("reds", super::reds::reds_verb),
+    ("skills", super::reds::skills_verb),
+    ("landed", super::reds::landed_verb),
 ];
 
 /// The run's read cache, or the refusal that ends the verb.

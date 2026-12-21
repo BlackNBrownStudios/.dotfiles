@@ -15,6 +15,8 @@
 //!   SO_FORGEJO_HOSTS lacks is kept, so the caller's store read drops its claim. rc 1, and
 //!   nothing printed, when MAP or FILE cannot be read or FILE stops being JSON. A file, not stdin, since
 //!   fleet_forge's stdin carries the token.
+//! - `moved OWNER/REPO [LISTED]`: repo_moved, the slug GitHub answers now (src/moved.rs); rc 1 not
+//!   moved, 2 GitHub unread.
 //! - `auth REPO`: the token on stdout; rc 1 no token, rc 2 a host not listed, why on stderr.
 //! - `get REPO PATH [CURL ARG...]`: one call, curl's stderr and exit code, the body on stdout.
 //! - `pages REPO PATH [MAX]`: every item, one JSON array.
@@ -33,7 +35,7 @@ use agent_core::forge::api::{self, Client, Curl, Fail};
 use agent_core::forge::remote::{self, Hosts, NotForgejo};
 
 fn usage(msg: &str) -> i32 {
-    eprintln!("fleet-forge: {msg} (verbs: hosts, forge-remote, marked, canonical, repo-name, failover-file, failover-on, store-key, checkout-key, canon-claims, auth, get, pages, pr, checks)");
+    eprintln!("fleet-forge: {msg} (verbs: hosts, forge-remote, marked, canonical, repo-name, failover-file, failover-on, moved, store-key, checkout-key, canon-claims, auth, get, pages, pr, checks)");
     EX_USAGE
 }
 
@@ -165,6 +167,9 @@ fn local_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
                 }
                 None => 1,
             })
+        }
+        "moved" => {
+            crate::moved::verb(rest).ok_or_else(|| usage("moved takes <owner/repo> [listed]"))
         }
         "failover-file" => {
             one()?;

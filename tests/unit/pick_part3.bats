@@ -170,7 +170,7 @@ load 'pick'
     [ "$output" = "$all" ]
     [[ "$stderr" == *"(full: the change touches the test image)"* ]]
   done
-  # A crate the binary is not built from is no full pick: only the files test_picked takes
+  # A crate the binary is not built from is no full pick: only the files _test_pick_files takes
   # run (CI run 45759647694 took unit/prepush_hook.bats for this one).
   PICK_CHANGED=.local/src/hub-tui/src/main.rs run --separate-stderr "$SUBJECT" notes HEAD
   assert_success

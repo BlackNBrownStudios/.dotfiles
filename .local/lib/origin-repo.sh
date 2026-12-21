@@ -137,38 +137,9 @@ forge_ready() { fleet_forge hosts >/dev/null; }
 
 # repo_moved <owner/repo> [listed] -> the slug GitHub answers now for a repo that moved (renamed or
 # transferred); rc 1 when it did not move (or GitHub has no such repo), rc 2 when GitHub cannot be
-# read and no kept move answers. The one move rule: fleet-bench (reds.sh moved_map and hold_moved,
-# review.sh pr_ci and ci_moved) and session-outcomes (cmd_run_pr_repos) all follow it, since a record keeps a repo's slug
-# from when it was written and the run ledger and PR store list only the current one.
-# A move is kept under $XDG_CACHE_HOME/repo-moved for 30 days, a "not moved" never (the
-# repo's next move would make it wrong). A repo can move again (.dotfiles moved twice on
-# 2026-12-08), so a kept answer is followed a few hops; GitHub's own answer is current, so it ends
-# the walk. [listed], a JSON array of lowercased slugs, ends it at the first kept slug it names.
-repo_moved() {
-  local dir="${XDG_CACHE_HOME:-$HOME/.cache}/repo-moved" to=$1 next key file tmp hop moved=1
-  # mechanism: a kept move only saves a GitHub call, so one past a month is asked again; dropped before
-  # any read, so an old answer is never followed
-  [ ! -d "$dir" ] || find "$dir" -maxdepth 1 -type f -mtime +30 -delete 2>/dev/null || true
-  # bounded: a repo moved more than four times keeps the slug of its fourth kept move
-  for hop in 1 2 3 4; do
-    [ "$hop" = 1 ] || [ -z "${2:-}" ] || ! jq -e --arg r "${to,,}" 'index($r)' <<<"$2" >/dev/null || break
-    key=${to,,} && file="$dir/${key//\//_}"
-    if [ -s "$file" ]; then
-      next=$(<"$file") && to=$next moved=0 && continue
-    fi
-    if ! next=$(gh api "repos/$to" --jq .full_name 2>&1); then
-      # a 404 is a repo GitHub does not have, so no move; any other failure is no answer (ar-9067)
-      [ "$moved" = 0 ] || [[ "$next" == *"HTTP 404"* ]] || return 2
-      break
-    fi
-    [ -n "$next" ] && [ "${next,,}" != "${to,,}" ] || break
-    { mkdir -p "$dir" && tmp=$(mktemp "$file.XXXXXX") && printf '%s\n' "$next" > "$tmp" && mv "$tmp" "$file"; } 2>/dev/null || true
-    to=$next moved=0
-    break
-  done
-  [ "$moved" = 0 ] && [ "${to,,}" != "${1,,}" ] || return 1
-  printf '%s\n' "$to"
-}
+# read and no kept move answers. [listed] is a JSON array of lowercased slugs that ends the walk. The
+# one move rule, its cache and its readers: .local/src/fleet/src/moved.rs.
+repo_moved() { fleet_forge moved "$@"; }
 
 # forge_marked <checkout> -- exit 0 when the checkout commits the mirror workflow, the marker that
 # says Forgejo is the repo's canonical forge (home-config), whether or not failover is on: in its

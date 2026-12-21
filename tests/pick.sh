@@ -23,7 +23,7 @@
 # one of them as a path dependency, at any depth; only the rust gate's own files count as harness.
 # For notes it is the bats files the notes job names in its FILES (tests.yml): every one when the
 # rust pick takes notes-cli (its sources, a crate it builds from, the rust gate) or the change
-# touches the bats or image harness, else the ones test_picked takes; an empty pick skips the job,
+# touches the bats or image harness, else the ones _test_pick_files takes; an empty pick skips the job,
 # which took 4 to 7 minutes on a docs-only PR (ar-5836). ui picks like unit and integ, and takes the
 # whole tier when the change touches the image, the tier's suite setup (tests/ui/*.bash, which no
 # file names) or anything the rust pick says reaches the agent-panel binary the job builds for it

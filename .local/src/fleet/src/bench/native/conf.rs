@@ -40,6 +40,45 @@ pub const DEFAULTS: &[(&str, &str)] = &[
         "notes board --json --done-days $BOARD_SHIP_DAYS",
     ),
     ("BENCH_ROADMAP_CMD", "notes projects --roadmap"),
+    ("LEDGER_CONF_DIR", "$HOME/.config/agentctl/agents"),
+    ("TRIAGE_SYSTEMCTL", "systemctl"),
+    ("TRIAGE_LOG_HOURS", "24"),
+    (
+        "TRIAGE_ERR_RE",
+        "error|fatal|traceback|failed|argument list too long|command not found|no such file|: line [0-9]+: ",
+    ),
+    (
+        "TRIAGE_INFO_RE",
+        "^([^ :]+: (kick: )?started [0-9]+ queue item|inbox-triage: [^:]+: left in [^:]+: .*#from/fleet-bench |HEAD is now at |[^ :]+: line [0-9]+: warning: )",
+    ),
+    ("TRIAGE_CAUSE_BACKS", "2"),
+    ("REDS_DAYS", "7"),
+    ("HOLD_HOURS", "24"),
+    ("REDS_ETA_SAMPLES", "5"),
+    ("TRIAGE_ITEMS_CMD", "queue_view --state all"),
+    ("TRIAGE_RED_CMD", "bench_red_items"),
+    (
+        "TRIAGE_RED_SINCE_FILE",
+        "${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-red-since",
+    ),
+    ("TRIAGE_RED_GAP", "21600"),
+    ("TRIAGE_WATCH_AFTER", "1800"),
+    ("TRIAGE_WATCH_HIGH_AFTER", "900"),
+    ("BENCH_GUARD_RECUR", "2"),
+    ("LANDED_DAYS", "14"),
+];
+
+/// The settings the reds read whose `: "${KEY:=default}"` line is a shared lib's under `.local/lib`
+/// (board-keys, triage-routes, main-state): `KEY` and its default as written there.
+pub const LIB_DEFAULTS: &[(&str, &str)] = &[
+    ("KPI_BOARD", "agent-runtime"),
+    (
+        "TRIAGE_SPENT_FILE",
+        "${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-spent",
+    ),
+    ("TRIAGE_SPENT_STALE_MIN", "60"),
+    ("MAIN_STALE_HOURS", "72"),
+    ("MAIN_CACHE", "${XDG_CACHE_HOME:-$HOME/.cache}/fleet"),
 ];
 
 /// The entry's `BOARD_SHIP_DAYS=7` (a plain assignment, so no env override).
@@ -61,6 +100,14 @@ fn pub_repo() -> String {
         .unwrap_or_else(|| format!("{}/.dotfiles", home()))
 }
 
+/// `$NAME` when set and not empty, else `fallback` under `$HOME` (`${NAME:-$HOME/fallback}`).
+fn xdg(name: &str, fallback: &str) -> String {
+    std::env::var(name)
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| format!("{}/{fallback}", home()))
+}
+
 /// The environment's `key` when it is set and not empty, else its default; "" for a key with none.
 pub fn get(key: &str) -> String {
     if let Some(v) = std::env::var(key).ok().filter(|v| !v.is_empty()) {
@@ -68,11 +115,21 @@ pub fn get(key: &str) -> String {
     }
     DEFAULTS
         .iter()
+        .chain(LIB_DEFAULTS)
         .find(|(k, _)| *k == key)
-        .map(|(_, d)| {
-            d.replace("$HOME", &home())
-                .replace("$PUB", &pub_repo())
-                .replace("$BOARD_SHIP_DAYS", BOARD_SHIP_DAYS)
+        .map(|(_, d)| *d)
+        .map(|d| {
+            d.replace(
+                "${XDG_STATE_HOME:-$HOME/.local/state}",
+                &xdg("XDG_STATE_HOME", ".local/state"),
+            )
+            .replace(
+                "${XDG_CACHE_HOME:-$HOME/.cache}",
+                &xdg("XDG_CACHE_HOME", ".cache"),
+            )
+            .replace("$HOME", &home())
+            .replace("$PUB", &pub_repo())
+            .replace("$BOARD_SHIP_DAYS", BOARD_SHIP_DAYS)
         })
         .unwrap_or_default()
 }
@@ -83,6 +140,28 @@ pub fn whole(key: &str) -> Result<i64, String> {
     v.trim()
         .parse()
         .map_err(|_| format!("{key} is {v:?}, not a whole number"))
+}
+
+/// The entry's FIX_SINCE: Sentinel's fix watermark (`SENTINEL_SINCE`) when it is an epoch, else 0.
+pub fn fix_since() -> i64 {
+    std::env::var("SENTINEL_SINCE")
+        .ok()
+        .filter(|v| agent_core::digits(v))
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
+}
+
+/// main-state.sh's SCHEDULES_SYNC: the run ledger's client, `<checkout>/.local/bin/schedules-sync`.
+pub fn schedules_sync() -> String {
+    std::env::var("SCHEDULES_SYNC")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .or_else(|| {
+            crate::front::local()
+                .ok()
+                .map(|l| l.join("bin/schedules-sync").display().to_string())
+        })
+        .unwrap_or_else(|| "schedules-sync".into())
 }
 
 /// The bench store (`FLEET_BENCH_DIR`, else `<store>/bench`): the progress samples and the estimates.
@@ -147,6 +226,23 @@ mod tests {
             );
         }
         assert!(text.contains(&format!("\nBOARD_SHIP_DAYS={BOARD_SHIP_DAYS} ")));
+        let crate_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let libs: Vec<String> = [
+            "../../lib/board-keys.sh",
+            "../../lib/triage-routes.sh",
+            "../../lib/main-state.sh",
+        ]
+        .iter()
+        .map(|f| std::fs::read_to_string(crate_dir.join(f)).unwrap())
+        .collect();
+        for (key, default) in LIB_DEFAULTS {
+            let found: Vec<_> = libs.iter().filter_map(|t| entry_default(t, key)).collect();
+            assert_eq!(
+                found,
+                [default.to_string()],
+                "{key}: one lib line, with this default"
+            );
+        }
         assert!(text.contains(&format!("\nDONE_KEYS_SIZES={DONE_KEYS_SIZES}\n")));
     }
 
