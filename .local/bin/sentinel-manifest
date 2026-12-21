@@ -105,8 +105,8 @@ it compiles, has a group and reads the same to fleet-triage as to YAML.
 not the health of a running system. It is optional and false when absent; the Command Center caps such
 a watch at a warning. `validate` requires a boolean.
 
-`confirm: <n>` is how many probes in a row must agree before the watch changes state. `env` fills in
-DEFAULT_CONFIRM (2) for a manifest without it, the one home of that default: at 1, queue-starved,
+`confirm: <n>` is how many probes in a row must agree before the watch changes state. Without it the loop
+takes 2 (watch-companion-loop confirm_held, the one home of that default): at 1, queue-starved,
 shepherd-stuck and provider-status paged on one bad pass 12 times in 72h and cleared on the next
 (ar-10734). `confirm: 1` is for a probe that would not read the same fault twice (a counter that grew
 since the last pass, a window shorter than two intervals) or that repeats the check itself, and
@@ -373,10 +373,6 @@ def load(path):
 LIST_KEYS = ("signal",)
 
 
-# The probes in a row that must agree when a manifest has no `confirm:` (docstring above).
-DEFAULT_CONFIRM = 2
-
-
 def cmd_env(path):
     doc = load(path)
     out = []
@@ -404,9 +400,6 @@ def cmd_env(path):
     trip = (scalar(doc.get("trip") or "") or f"{subject} failing").rstrip(".")
     out = [line for line in out if not line.startswith(("W_subject=", "W_trip="))]
     out += [f"W_subject={shlex.quote(subject)}", f"W_trip={shlex.quote(trip)}"]
-    if not scalar(doc.get("confirm")):
-        out = [line for line in out if not line.startswith("W_confirm=")]
-        out.append(f"W_confirm={DEFAULT_CONFIRM}")
     # The caller reads these counts unconditionally under `set -u`, so every
     # list key must be defined even when the manifest omits it entirely.
     for key in LIST_KEYS:
@@ -996,8 +989,8 @@ def confirm_errors(doc):
     if not confirm.isdigit() or int(confirm) != 1 or scalar(doc.get("confirm_why")).strip():
         return []
     return [
-        "confirm: 1 pages on one bad pass and has no 'confirm_why'; drop it (the default is "
-        f"{DEFAULT_CONFIRM}), or say why a second probe would not read the same fault"
+        "confirm: 1 pages on one bad pass and has no 'confirm_why'; drop it (the default "
+        "is 2), or say why a second probe would not read the same fault"
     ]
 
 

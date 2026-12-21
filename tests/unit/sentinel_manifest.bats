@@ -444,29 +444,7 @@ EOF
   assert_output --partial 'confirm'
 }
 
-# -- confirm: one bad pass never pages by default (ar-10734) --------------------
-
-@test "a watch with no confirm, or an empty one, needs 2 agreeing probes" {
-  base
-  run "$SM" env "$M"
-  assert_success
-  assert_line 'W_confirm=2'
-  echo 'confirm:' >> "$M"
-  run "$SM" env "$M"
-  assert_success
-  assert_line 'W_confirm=2'
-  refute_line "W_confirm=''"
-}
-
-@test "a declared confirm is passed on as written, not replaced by the default" {
-  for n in 1 5; do
-    base; echo "confirm: $n" >> "$M"
-    run "$SM" env "$M"
-    assert_success
-    assert_line "W_confirm=$n"
-    refute_line 'W_confirm=2'
-  done
-}
+# -- confirm: 1 pages on one bad pass, so it says why (ar-10734) ----------------
 
 @test "--strict refuses confirm: 1 with no confirm_why, and takes it with one" {
   legible; echo 'confirm: 1' >> "$M"
