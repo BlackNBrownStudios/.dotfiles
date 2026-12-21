@@ -10,6 +10,7 @@ use crate::acct::cli;
 use crate::ask::{list, sys};
 use crate::dispatch::{self, live, reads};
 use crate::json::{self, Value};
+use crate::signals;
 use crate::{clock, proof};
 use agent_core::asks::{self, Scope};
 use agent_core::files;
@@ -29,7 +30,9 @@ pub(super) fn state(
     eta: &Eta,
     print: bool,
 ) -> i32 {
-    let json = json_rows(cfg, scratch, rows);
+    let Some(json) = json_rows(cfg, scratch, rows) else {
+        return 1;
+    };
     if print {
         print_lines(&json);
     }
@@ -62,6 +65,10 @@ fn replace(
     fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let text = document(cfg, scratch, started, json, eta)
         .map_err(|e| format!("could not build {}: {e}", file.display()))?;
+    // A signal killed whatever child was running, so what was just built is not the fleet.
+    if signals::received().is_some() {
+        return Ok(None);
+    }
     swap(dir, file, &text, started)
 }
 
@@ -83,7 +90,11 @@ fn document(
         unreadable(scratch, "dispatch stopped");
         String::new()
     });
-    let overdue = tick::overdue(started as f64, &cfg.overdue_floor, json, &eta.raw)
+    let overdue = cfg
+        .overdue_floor
+        .as_ref()
+        .map_err(Clone::clone)
+        .and_then(|floor| tick::overdue(started as f64, floor, json, &eta.raw))
         .map(|v| v.to_json() + "\n")
         .unwrap_or_else(|why| {
             eprintln!("fleet-sessions: overdue: {why}");

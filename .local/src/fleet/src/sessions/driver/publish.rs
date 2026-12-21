@@ -8,6 +8,7 @@ use super::lease_held;
 use crate::ask::sys::{self, Opt};
 use crate::bench::prom::{gauge, Series};
 use crate::json::{self, Value};
+use crate::signals;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -24,7 +25,8 @@ pub fn all(state: &Path) {
     }
     let Some(doc) = doc else { return };
     tmux(&doc);
-    if held {
+    // A signal ends the publish before the slow pushes.
+    if held && signals::received().is_none() {
         workers(state, &doc);
     }
 }
@@ -226,7 +228,7 @@ fn windows(doc: &Value) -> Vec<Window<'_>> {
             let (server, at) = s.at("target").as_str()?.split_once('/')?;
             let colon = at.find(':')?;
             let labels: Vec<String> = s.at("labels").items().iter().map(Value::text).collect();
-            (!server.is_empty() && colon > 0).then(|| Window {
+            (!server.is_empty() && !server.contains('@') && colon > 0).then(|| Window {
                 server,
                 at,
                 stage: s.at("bucket").text(),

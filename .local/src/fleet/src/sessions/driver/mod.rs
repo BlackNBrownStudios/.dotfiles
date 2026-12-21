@@ -74,14 +74,15 @@ pub struct Cfg<'a> {
     pub ledger: Ledger<'a>,
     pub takeovers: &'a str,
     pub bench: &'a str,
-    pub grace_h: i64,
+    /// Err in this and the two below is a mistyped setting: it fails the one step that reads it.
+    pub grace_h: Result<i64, String>,
     pub order: &'a str,
     pub finished: &'a str,
     pub progress: &'a str,
     pub idle_min: &'a str,
-    pub overdue_floor: Value,
+    pub overdue_floor: Result<Value, String>,
     pub verdict: Verdict<'a>,
-    pub browsers: Browsers<'a>,
+    pub browsers: Result<Browsers<'a>, String>,
 }
 
 /// This machine holds the fleet lease, as it last read it (no network): `fleet-lease held` exits 0.
@@ -136,7 +137,10 @@ fn pass(cfg: &Cfg, mode: Mode, scratch: &Path, started: i64) -> Result<i32, Stri
     });
     match mode {
         Mode::Rows => print_lines(&rows),
-        Mode::Json => print_lines(&json_rows(cfg, scratch, &rows)),
+        Mode::Json => match json_rows(cfg, scratch, &rows) {
+            Some(json) => print_lines(&json),
+            None => return Ok(1),
+        },
         Mode::Close => return Ok(close_row(cfg, scratch, &rows)),
         Mode::Write => {
             let eta = eta(cfg, scratch);
@@ -155,10 +159,10 @@ fn print_lines(text: &str) {
 
 /// The rows as `--json` objects (board.rs), each with its close verdict: the entry's CLOSE_JQ over
 /// it. A takeover ledger that cannot be read is named unreadable and read as none; a row that fails
-/// is said and left out.
-fn json_rows(cfg: &Cfg, scratch: &Path, rows: &str) -> String {
+/// is said and left out. None, said, when the jq gave nothing at all: that is no empty fleet.
+fn json_rows(cfg: &Cfg, scratch: &Path, rows: &str) -> Option<String> {
     if rows.is_empty() {
-        return String::new();
+        return Some(String::new());
     }
     let mut joins = Joins::default();
     joins.read_closed(cfg.ledger.closed);
@@ -183,7 +187,13 @@ fn json_rows(cfg: &Cfg, scratch: &Path, rows: &str) -> String {
         stdin: Some(&input),
         ..Opt::default()
     };
-    sys::run(&words, &o).out.trim_end_matches('\n').to_string()
+    let ran = sys::run(&words, &o);
+    let out = ran.out.trim_end_matches('\n');
+    if !ran.ok() && out.is_empty() {
+        eprintln!("fleet-sessions: json-rows: the close verdict's jq gave no row");
+        return None;
+    }
+    Some(out.to_string())
 }
 
 /// `close --self`: the asking session's own `--json` row, which the entry's close_report reads. No
@@ -208,7 +218,10 @@ fn close_row(cfg: &Cfg, scratch: &Path, rows: &str) -> i32 {
         ));
         return 1;
     }
-    print_lines(&json_rows(cfg, scratch, row));
+    let Some(json) = json_rows(cfg, scratch, row) else {
+        return 1;
+    };
+    print_lines(&json);
     0
 }
 
@@ -246,8 +259,17 @@ fn tick_rows(cfg: &Cfg, scratch: &Path, started: i64, rows: &str, prof: &Prof) -
             eprintln!("fleet-sessions: {}: {e}", cells.display());
         }
     });
+    // A signal ends the tick at the next step, so nothing is built from a child it killed.
+    if signals::received().is_some() {
+        return 0;
+    }
     // A moved lease ends the tick: another machine's pass owns the ledger now.
-    match watch::sweep(&cfg.ledger, &cells, &scratch.join("blind"), cfg.grace_h) {
+    let blind = scratch.join("blind");
+    let swept = cfg
+        .grace_h
+        .clone()
+        .and_then(|grace_h| watch::sweep(&cfg.ledger, &cells, &blind, grace_h));
+    match swept {
         Ok(false) => return 0,
         Ok(true) => (),
         Err(why) => eprintln!("fleet-sessions: tick-log: {why}"),
@@ -260,10 +282,18 @@ fn tick_rows(cfg: &Cfg, scratch: &Path, started: i64, rows: &str, prof: &Prof) -
     prof.step("write_state", Cpu::Process, || {
         write::state(cfg, scratch, started, rows, &eta, false)
     });
-    let b = &cfg.browsers;
-    prof.step("browsers", Cpu::Process, || {
-        browsers::reap(Path::new(b.proc), b.root, b.rule, now())
-    });
+    if signals::received().is_some() {
+        return 0;
+    }
+    match &cfg.browsers {
+        Ok(b) => prof.step("browsers", Cpu::Process, || {
+            browsers::reap(Path::new(b.proc), b.root, b.rule, now())
+        }),
+        Err(why) => {
+            eprintln!("fleet-sessions: browsers: {why}");
+            return 1;
+        }
+    }
     0
 }
 

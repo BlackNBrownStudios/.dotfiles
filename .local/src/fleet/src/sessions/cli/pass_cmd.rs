@@ -65,12 +65,12 @@ fn pass(c: &Call) -> Result<i32, String> {
         ledger: ledger_of(c)?,
         takeovers: need(c, "--takeovers")?,
         bench: need(c, "--bench")?,
-        grace_h: whole(c, "--grace-h")?,
+        grace_h: whole(c, "--grace-h"),
         order: need(c, "--order")?,
         finished: need(c, "--finished")?,
         progress: need(c, "--progress")?,
         idle_min: need(c, "--bucket-idle-min")?,
-        overdue_floor: number(c, "--overdue-floor")?,
+        overdue_floor: number(c, "--overdue-floor"),
         verdict: Verdict {
             jq: need(c, "--close-jq")?,
             idle_close: need(c, "--idle-close")?,
@@ -78,17 +78,21 @@ fn pass(c: &Call) -> Result<i32, String> {
             keep_hand_open: need(c, "--keep-hand-open")?,
             close_self: need(c, "--close-self")?,
         },
-        browsers: Browsers {
-            proc: need(c, "--browser-proc")?,
-            root: need(c, "--browser-root")?,
-            rule: browsers::Rule {
-                idle_min: whole(c, "--browser-idle-min")?,
-                cap: whole(c, "--browser-cap")?,
-                grace_min: whole(c, "--browser-grace-min")?,
-            },
-        },
+        browsers: browsers_of(c),
     };
     driver::run(&cfg, mode)
+}
+
+fn browsers_of<'a>(c: &'a Call) -> Result<Browsers<'a>, String> {
+    Ok(Browsers {
+        proc: need(c, "--browser-proc")?,
+        root: need(c, "--browser-root")?,
+        rule: browsers::Rule {
+            idle_min: whole(c, "--browser-idle-min")?,
+            cap: whole(c, "--browser-cap")?,
+            grace_min: whole(c, "--browser-grace-min")?,
+        },
+    })
 }
 
 fn overdue(c: &Call) -> Result<i32, String> {
