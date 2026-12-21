@@ -204,7 +204,7 @@ fn board_and_focus_rows_preserve_audit_names_once_on_each_surface() {
             ),
             ("board.done", "demo - [ ] work", via)
         );
-        assert_eq!(lines[0].to, json!({"proof":"pr:3","unverified":null}));
+        assert_eq!(lines[0].to, json!({"proof":"pr:3"}));
         let focus = args(&[
             ("profile", "home"),
             ("target", "demo"),

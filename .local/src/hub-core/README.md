@@ -6,6 +6,14 @@ What the hub boards read and the session actions they offer, as one Rust library
 - The rules every view follows: `~/.local/src/docs/dashboards.md`. The tabs, inner tabs and section order that ship: `src/layout.rs`.
 - Where the hub sits in the agent system: `~/.config/agentctl/ARCHITECTURE.md`, the Observability row of its Layers table.
 
+## Writes
+
+Board edits, project focus and switches, and queue add and priority changes run through `action_table::run` in the web and TUI. The `board-write` row uses `tasks::Write` validation and exact row matching; `project-focus` uses `projects::prio_argv`. Each execution writes one audit entry through the action table. The CLI exposes the same rows as `kblab board write` and `kblab project focus`.
+
+| Symptom | Check |
+|---|---|
+| A board edit fails or appears twice in Log | Check the `board-write` result and the row's current raw text. Callers must use `action_table::run` with an audited context, without adding a second audit entry. |
+
 ## Module map
 
 Each module's first `//!` line says what it reads and for which part; this map only groups them by the tab they serve. `readme_names_every_module` (`src/lib.rs`) fails when a `pub mod` is missing here or a name here is no module.
@@ -27,11 +35,3 @@ Each module's first `//!` line says what it reads and for which part; this map o
 | Costs | `costs`, `burn`, `budget`, `fleet_cost`, `gateway`, `sections`, `spend_history`, `spend_work`, `tokens`, `money`, `outbound` |
 | Schedules, Settings | `schedules`, `settings`, `settings_page`, `settings_live`, `settings_rows`, `stage_switch`, `app_flags` |
 | Shared by every part | `layout`, `display`, `links`, `reading`, `table`, `count_line`, `text`, `vocab`, `plans`, `areas`, `jsonl` |
-
-## Writes
-
-Board edits, project focus and switches, and queue add and priority changes run through `action_table::run` in the web and TUI. The `board-write` row uses `tasks::Write` validation and exact row matching; `project-focus` uses `projects::prio_argv`. Each execution writes one audit entry through the action table. The CLI exposes the same rows as `kblab board write` and `kblab project focus`.
-
-| Symptom | Check |
-|---|---|
-| A board edit fails or appears twice in Log | Check the `board-write` result and the row's current raw text. Callers must use `action_table::run` with an audited context, without adding a second audit entry. |
