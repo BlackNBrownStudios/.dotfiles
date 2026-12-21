@@ -31,7 +31,8 @@ use std::path::Path;
 
 const INTERRUPT: &str = "[Request interrupted by user";
 const REFUSED: &str = "The user doesn't want to proceed";
-const LESSONS: &str = ".agent/lessons/";
+/// A lesson file, as a transcript spells its path.
+const LESSONS: &str = "/.agent/lessons/";
 /// The session's own notes: a change there is not the work.
 const NOTES: [&str; 3] = ["/.agent/", "/.claude/plans/", "/.claude/projects/"];
 
@@ -258,7 +259,7 @@ impl<'a> Fold<'a> {
             if !NOTES.iter().any(|n| file.contains(n)) {
                 self.since_edit.clear();
             }
-            if file.contains(&format!("/{LESSONS}")) {
+            if file.contains(LESSONS) {
                 self.lesson_ids.insert(call.at("id").text());
             }
         }
@@ -274,7 +275,7 @@ impl<'a> Fold<'a> {
         if cmd.contains("commit") && self.with.commit.is_match(cmd) {
             self.since_edit.clear();
         }
-        if cmd.contains(LESSONS) && self.with.lesson_append.is_match(cmd) {
+        if self.with.lesson_append.is_match(cmd) {
             self.lesson_ids.insert(id.text());
         }
         if cmd.contains("ptask") && self.with.row_done.is_match(cmd) {

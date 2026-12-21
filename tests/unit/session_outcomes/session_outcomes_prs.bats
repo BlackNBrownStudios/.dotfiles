@@ -829,3 +829,25 @@ EOF
   run "$SUBJECT" card
   assert_failure 2
 }
+
+@test "so_checkout_store_key: a Forgejo alias host is the store's host, a GitHub origin is owner/repo (ar-2786)" {
+  printf '{"forges":{"forgejo":"store.example"}}\n' > "$SANDBOX/map.json"
+  export SO_PROJECT_MAP="$SANDBOX/map.json" SO_FORGEJO_HOSTS="store.example alias.example"
+  local c="$SANDBOX/clone"
+  . "$REPO_ROOT/.local/lib/session-outcomes.sh"
+  git init -q "$c"
+  git -C "$c" remote add origin https://alias.example/o/r.git
+  run so_checkout_store_key "$c"
+  assert_output store.example/o/r
+  git -C "$c" remote set-url origin https://store.example/o/r.git
+  run so_checkout_store_key "$c"
+  assert_output store.example/o/r
+  git -C "$c" remote set-url origin https://github.com/o/r.git
+  run so_checkout_store_key "$c"
+  assert_output o/r
+  # negative control: no origin is no key, so a caller reads no PRs rather than a wrong repo's
+  git -C "$c" remote remove origin
+  run so_checkout_store_key "$c"
+  assert_failure
+  assert_output ''
+}
