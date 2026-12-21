@@ -75,6 +75,22 @@ fn restore_note(as_: &str, why: &str, restore_why: &str) -> String {
     )
 }
 
+/// The warning for a drop that closed on evidence (`done by <PR>: ...`, `duplicate of <twin>: ...`, which
+/// drop --done-by and --dup-of write): the restore takes cancel_as: and cancel_why: off the header, so
+/// the evidence is left in note: as text and the work may run again though a PR or a twin already did it.
+/// A heuristic on the written form (drop_note in cancelverbs.rs): the reason opens `done by <owner/repo#N>:`
+/// or `duplicate of <slug>:`; a word drop that happens to start so warns too, which costs a line of stderr.
+fn evidence_loss(slug: &str, as_: &str, why: &str) -> Option<String> {
+    let subject = |head: &str| {
+        why.strip_prefix(head)
+            .and_then(|r| r.split_once(": "))
+            .is_some_and(|(who, _)| !who.is_empty() && !who.contains(' '))
+    };
+    let proof =
+        (as_ == "done" && subject("done by ")) || (as_ == "duplicate" && subject("duplicate of "));
+    proof.then(|| format!("{slug} was dropped on evidence ({why}): the restore takes that off its header, so it stays in note: as text only, and the work runs again though the evidence says it needs no run"))
+}
+
 /// What a restore writes on the done item's header: the queued stamps and its note, and the close, drop
 /// and launch stamps off. pos: stays, the place a queued item had.
 fn restore_fields(f: &Path, why: &str) -> (Vec<Pair>, Vec<&'static str>) {
@@ -138,6 +154,11 @@ fn restore_locked(s: &Setting, slug: &str, why: &str) -> Result<PathBuf, i32> {
     let items = owners::active_items(&s.dir);
     row_free(&items, slug, &f)?;
     owners_free(&items, slug, &f)?;
+    let lost = evidence_loss(
+        slug,
+        &store::field(&f, "cancel_as"),
+        &store::field(&f, "cancel_why"),
+    );
     let (pairs, drops) = restore_fields(&f, why);
     write(&f, &pairs, &drops)?;
     let dest = store::move_to(&s.dir, &f, "queued", "")
@@ -150,6 +171,9 @@ fn restore_locked(s: &Setting, slug: &str, why: &str) -> Result<PathBuf, i32> {
         &format!("restored: done (cancelled) -> queued{}", colon(why)),
     );
     println!("{slug}: done -> queued (restored)");
+    if let Some(w) = lost {
+        eprintln!("agent-queue: warning: {w}");
+    }
     Ok(dest)
 }
 
@@ -231,6 +255,27 @@ mod tests {
         ] {
             assert_eq!(restore_args(&args(&a)).unwrap_err(), want, "{a:?}");
         }
+    }
+
+    #[test]
+    fn a_drop_on_evidence_warns_and_a_drop_on_a_word_does_not() {
+        let w = evidence_loss("x", "done", "done by Org/game#8: its P3 did it").unwrap();
+        assert!(
+            w.contains("dropped on evidence (done by Org/game#8: its P3 did it)"),
+            "{w}"
+        );
+        assert!(evidence_loss("x", "duplicate", "duplicate of twin: same").is_some());
+        assert_eq!(evidence_loss("x", "moot", "done by Org/game#8: x"), None);
+        assert_eq!(evidence_loss("x", "done", "the loader went"), None);
+        assert_eq!(evidence_loss("x", "", ""), None);
+        assert_eq!(
+            evidence_loss("x", "done", "done by hand last week: x"),
+            None
+        );
+        assert_eq!(
+            evidence_loss("x", "duplicate", "duplicate of the old row"),
+            None
+        );
     }
 
     #[test]
