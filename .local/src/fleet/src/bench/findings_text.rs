@@ -1,6 +1,6 @@
-//! The text views of findings.sh's depth-2 and depth-3 verbs (plan P148): cmd_health's table and
-//! verdict over health_rows, and cmd_loop's summary and its briefing line over loop_episodes. The
-//! bash keeps the reads and the verbs' words.
+//! The text views of the `health` and `loop` verbs (verbs.rs): the health table and verdict over
+//! health_rows, and the loop summary and its briefing line over loop_episodes. The verbs keep the
+//! reads and their words.
 
 use super::kpi::median;
 use super::reds::key;
@@ -23,7 +23,7 @@ fn field<'a>(r: &[&'a str], i: usize) -> &'a str {
     r.get(i).copied().unwrap_or("")
 }
 
-/// cmd_health's table, one `part state detail` line per row (a `!` row a stale flows name), then
+/// The health table, one `part state detail` line per row (a `!` row a stale flows name), then
 /// its verdict line; true when a row is a TRIP or an ERROR, which the verb exits 1 on.
 pub fn health_text(rows: &str) -> (String, bool) {
     let recs: Vec<Vec<&str>> = records(rows)
@@ -56,7 +56,7 @@ pub fn health_text(rows: &str) -> (String, bool) {
     (out, down)
 }
 
-/// cmd_health's verdict line: RED on a TRIP or an ERROR, GAPS on anything unwatched, quarantined,
+/// The health verdict line: RED on a TRIP or an ERROR, GAPS on anything unwatched, quarantined,
 /// pending or stale, else GREEN, with each count and the parts down or quarantined.
 fn health_verdict(recs: &[Vec<&str>]) -> String {
     let (mut n, mut stale, mut c) = (0, 0, HashMap::<&str, i64>::new());
@@ -116,7 +116,7 @@ fn by_episode(rows: &[Value]) -> R<Vec<&Value>> {
     }))
 }
 
-/// cmd_loop --firing: the briefing's sentence for each dark episode still firing at `t`.
+/// `loop --firing`: the briefing's sentence for each dark episode still firing at `t`.
 pub fn loop_firing(t: i64, rows: &[Value]) -> R<String> {
     let mut out = String::new();
     for r in by_episode(rows)? {
@@ -172,7 +172,7 @@ fn loop_row(r: &Value) -> R<String> {
     ))
 }
 
-/// cmd_loop's summary of the window's episodes, then one row each.
+/// The `loop` summary of the window's episodes, then one row each.
 pub fn loop_text(rows: &[Value]) -> R<String> {
     let mut dark = 0;
     let mut firing = 0;

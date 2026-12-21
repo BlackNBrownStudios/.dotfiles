@@ -96,6 +96,8 @@ row() {
 }
 
 # sample_at <offset-seconds>: one sample of whatever $SNAP holds
+# run_findings: one findings evaluation at BENCH_NOW, as each sample makes it (sample.sh's findings_run, sourced: no verb runs it)
+run_findings() { bash -c '. "$1"; findings_run "$(now)"' _ "$SUBJECT_SRC"; }
 sample_at() { BENCH_NOW=$((T0 + $1)) "$SUBJECT" sample; }
 
 outcome() { cat "$AGENTCTL_STATE_DIR/fleet-bench/last-outcome"; }

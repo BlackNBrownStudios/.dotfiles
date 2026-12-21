@@ -120,9 +120,12 @@ impl Cache {
         }
     }
 
-    /// `all` as `session_table::feed_from` takes it.
+    /// Every active item and the ones finished in the Sessions table's window, as
+    /// `session_table::feed_from` takes them (`session_table::items`).
     pub(crate) async fn feed_items(&self) -> Read<Vec<Item>> {
-        self.all().await
+        let since = hub_queue::days_ago(i64::from(hub_core::session_table::ENDED_DAYS) - 1);
+        self.pick(move |items| hub_queue::done_since(items, &since))
+            .await
     }
 
     /// The queued, running and review items, what `agent-queue list --state active`
@@ -444,7 +447,7 @@ mod tests {
     /// `sheet_view::feed`, which runs `agent-queue list` and `stats` per request: 4 to 19 s.
     /// The hub-core calls that run `agent-queue list` or `stats`, under any `use` alias
     /// (`hub_queue::list(` and `hub_core::queue::list(` both hold `queue::list(`).
-    const RUNS_AGENT_QUEUE: [&str; 9] = [
+    const RUNS_AGENT_QUEUE: [&str; 10] = [
         "Queue::read(",
         "sheet_view::feed(",
         "queue::list(",
@@ -454,6 +457,7 @@ mod tests {
         "queue_items(",
         "actions::read(",
         "session_table::feed(",
+        "session_table::items(",
     ];
 
     fn runs_agent_queue(text: &str) -> Vec<&'static str> {

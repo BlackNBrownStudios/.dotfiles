@@ -127,7 +127,6 @@ fn band1(c: &Call) -> Result<bool, Fail> {
         }
         "queue-view" => queue_view(c)?,
         "canary-tasks" => canary_tasks(c)?,
-        "respond-log" => respond_log(c)?,
         "harvest-log" => harvest_log(c)?,
         "claimed" => {
             flags_only(c, &[])?;
@@ -228,22 +227,6 @@ fn queue_view(c: &Call) -> Result<(), Fail> {
     let (kept, err) = items::queue_view(&rows, need(c, "--states")?, need(c, "--since")?);
     print_lines(&kept)?;
     err.map_or(Ok(()), |e| Err(Fail::Read(e)))
-}
-
-/// respond-log: one response row appended to --file.
-fn respond_log(c: &Call) -> Result<(), Fail> {
-    flags_only(
-        c,
-        &["--file", "--now", "--fact", "--actor", "--action", "--ref"],
-    )?;
-    let rec = records::respond(
-        json_flag(c, "--now")?,
-        need(c, "--fact")?,
-        need(c, "--actor")?,
-        need(c, "--action")?,
-        need(c, "--ref")?,
-    );
-    append(need(c, "--file")?, &rec)
 }
 
 /// harvest-log: one harvest decision appended to --file; --now, --kept and --retry are JSON.
