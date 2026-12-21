@@ -39,7 +39,7 @@ SELF="$(realpath "$0")"
 
 : "${AGENTCTL_CONF_DIR:=$HOME/.config/agentctl/agents}"   # the runner confs; the env names a test's
 # Both names, same precedence as .local/bin/agentctl - see the note there.
-AGENTCTL_STATE_DIR="${AGENTCTL_STATE_DIR:-${AGENTCTL_STATE:-$HOME/.local/state/agentctl}}"
+AGENTCTL_STATE_DIR="${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}"
 # Staleness is judged once, in the shared lib, so this view and the MQTT/Prometheus
 # publisher cannot disagree about which watches are stale.
 # The lib beside this script, so the two always come from one checkout.

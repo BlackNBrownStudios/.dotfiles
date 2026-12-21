@@ -269,17 +269,16 @@ sandbox_detach_env() {
   # Detach from any inherited agentctl identity, for the same reason and with a worse
   # blast radius: rewriting $HOME is NOT enough to isolate agentctl state.
   #
-  # agentctl@.service exports both of these, and systemd expands %h at unit-load time, so
-  # a runner unit carries a LITERAL absolute path. `agentctl` resolves
-  # `${AGENTCTL_STATE:-$HOME/...}`, so the fallback the $HOME rewrite relies on never
-  # fires. The assertions below read $AGENTCTL_STATE_DIR (sandboxed), while the forked
-  # real binary writes production -- the suite passes from a terminal and corrupts live
-  # state from inside a runner, which is why local runs never reproduced it.
+  # agentctl@.service exports AGENTCTL_STATE_DIR and AGENTCTL_NAME, and systemd expands %h
+  # at unit-load time, so a runner unit carries a LITERAL absolute path that beats the
+  # $HOME fallback. sandbox_init re-exports AGENTCTL_STATE_DIR into the sandbox below; left
+  # inherited, the forked real binary writes production -- the suite passes from a terminal
+  # and corrupts live state from inside a runner, which is why local runs never reproduced it.
   #
   # AGENTCTL_NAME is the worse half. A script that reports under
   # `--name "${AGENTCTL_NAME:-...}"` lands its fixtures on the SUPERVISING runner's own
   # row, and the fleet view renders them as real.
-  unset AGENTCTL_STATE AGENTCTL_NAME
+  unset AGENTCTL_NAME
 
   # The suite runs from inside a Claude session, whose id, attended flag and dispatched queue
   # item would otherwise be read as the test's own: an attended post renders into the pane,

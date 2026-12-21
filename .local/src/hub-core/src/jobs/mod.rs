@@ -298,9 +298,7 @@ impl Paths {
                 .map(PathBuf::from)
         };
         let state = agent_core::paths::state_home();
-        let agentctl = env("AGENTCTL_STATE_DIR")
-            .or_else(|| env("AGENTCTL_STATE"))
-            .unwrap_or_else(|| state.join("agentctl"));
+        let agentctl = env("AGENTCTL_STATE_DIR").unwrap_or_else(|| state.join("agentctl"));
         Paths {
             unity_runs: env("UNITY_RUN_LEDGER")
                 .unwrap_or_else(|| state.join("unity-test-runs/runs.tsv")),

@@ -310,10 +310,8 @@ def night_set(repo, base, prev, t):
     if doc is None:  # a broken file is shown as one, never read as an empty night
         return {"night": {"night": {}, "wide": {}, "held": {}, "sha": got["sha"], "etag": etag, "error": NIGHT_BROKEN}}
     pick = lambda k: {f: str(n) for f, n in (doc.get(k) or {}).items()} if isinstance(doc.get(k), dict) else {}
-    # The file's tiers are core and extended; night and held are their names before the rename (ucp-3480),
-    # read until it lands. The state keeps night/held, which the hub's Pipelines view reads.
-    tier = lambda new, old: pick(new if new in doc else old)
-    return {"night": {"night": tier("core", "night"), "wide": pick("wide"), "held": tier("extended", "held"),
+    # The file's tiers are core and extended; the state keeps them as night and held, which the hub's Pipelines view reads.
+    return {"night": {"night": pick("core"), "wide": pick("wide"), "held": pick("extended"),
                       "sha": got["sha"], "etag": etag}}
 
 

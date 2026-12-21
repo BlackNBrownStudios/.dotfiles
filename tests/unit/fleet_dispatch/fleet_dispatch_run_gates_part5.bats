@@ -152,7 +152,7 @@ EOF
   kline 6000 peer-rot1 | gzip > "$wh/.local/state/agentctl/fleet-dispatch-kick/activity.log.1.gz"
   kline 9000 peer-rot2 | gzip > "$wh/.local/state/agentctl/fleet-dispatch-kick/activity.log.2.gz"
   # The worker resolves its own state dir from its own HOME, as a real one does.
-  stub ssh "[ ! -e '$SANDBOX/ssh.rc' ] || exit \"\$(cat '$SANDBOX/ssh.rc')\"; eval \"set -- \${*: -1}\"; HOME='$wh' AGENTCTL_STATE_DIR= AGENTCTL_STATE= \"\$@\""
+  stub ssh "[ ! -e '$SANDBOX/ssh.rc' ] || exit \"\$(cat '$SANDBOX/ssh.rc')\"; eval \"set -- \${*: -1}\"; HOME='$wh' AGENTCTL_STATE_DIR= \"\$@\""
   run dispatch_stats --kick 1
   assert_success
   assert_equal "$(jq -c '[.starts, .hosts["razer-laptop"], .unread, .full_window]' <<<"$output")" '[4,3,[],true]'

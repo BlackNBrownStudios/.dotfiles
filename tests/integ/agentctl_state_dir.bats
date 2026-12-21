@@ -1,20 +1,13 @@
 #!/usr/bin/env bats
-# One state dir, two env names, and the bug that lived in the gap between them.
+# One state dir, one env name: AGENTCTL_STATE_DIR (agentctl@.service exports it).
 #
-# `agentctl` (the WRITER) resolved its state dir from $AGENTCTL_STATE, which
-# agentctl@.service exports into every unit. Every READER -- agent-proof.sh,
-# fleet.sh, the bats sandbox -- resolved it from $AGENTCTL_STATE_DIR.
-# Two names for one directory.
-#
-# That is invisible while both are unset, because both default to the same path.
-# It only bites when something sets ONE of them: the writer then publishes to one
-# directory while the reader inspects another, and BOTH report success. A status
-# that is written and never read is worse than one that is missing, because the
-# missing one is at least legible as missing.
-#
-# These tests pin the invariant directly: whatever combination of the two names
-# is set, the writer's file must be where the reader looks. They assert on the
-# FILESYSTEM rather than on a printed path, because the contract is the location.
+# The writer (`agentctl`) once read AGENTCTL_STATE while every reader read
+# AGENTCTL_STATE_DIR. That is invisible while both are unset, because both default
+# to the same path; set one and the writer publishes where no reader looks, and
+# both report success. The second name is gone, so these tests pin that the
+# writer's file is where the reader looks, and that the retired name moves neither.
+# They assert on the FILESYSTEM rather than on a printed path, because the
+# contract is the location.
 #
 # Subprocess-level, throwaway dirs under $BATS_TEST_TMPDIR, no daemon.
 
@@ -26,26 +19,18 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
 
-  # sandbox_init exports AGENTCTL_STATE_DIR and unsets AGENTCTL_STATE. This file
-  # is specifically about what happens when that is NOT the arrangement, so each
-  # test sets the combination it is about, from a clean slate.
-  unset AGENTCTL_STATE AGENTCTL_STATE_DIR
+  # sandbox_init exports AGENTCTL_STATE_DIR; each test sets what it is about, from a clean slate.
+  unset AGENTCTL_STATE_DIR
 
   A="$SANDBOX/state-a"
   B="$SANDBOX/state-b"
   export A B
 }
 
-# The two halves are deliberately exercised through the REAL pre-existing entry
-# points, not through any helper introduced by the fix -- otherwise these tests
-# would fail against the old code merely because a new function is missing,
-# which proves nothing about the bug.
-#
-#   writer  `agentctl report`  -> <state>/probe/status       (honoured $AGENTCTL_STATE)
-#   reader  `proof_report`     -> <state>/probe/last-outcome (honoured $AGENTCTL_STATE_DIR)
-#
-# Both have existed all along. The invariant is that the two files land in the
-# SAME directory; the bug was that they did not.
+# The two halves go through the real entry points:
+#   writer  `agentctl report`  -> <state>/probe/status
+#   reader  `proof_report`     -> <state>/probe/last-outcome
+# The invariant is that the two files land in the SAME directory.
 write_status() { "$AGENTCTL_BIN" report --name probe item=hello; }
 
 write_outcome() {
@@ -73,27 +58,13 @@ landed_dirs() {
   assert_output "$A/probe"
 }
 
-# THE REGRESSION TEST. This is the systemd shape: agentctl@.service exports
-# AGENTCTL_STATE and nothing exports AGENTCTL_STATE_DIR. Before this change the
-# writer honoured it and every reader ignored it, so a runner's status was
-# published into $AGENTCTL_STATE while fleet.sh read $HOME/.local/state/agentctl.
-@test "AGENTCTL_STATE alone (the systemd shape): reader follows the writer" {
+# The retired name: a leftover AGENTCTL_STATE in an old unit's environment moves neither half.
+@test "AGENTCTL_STATE (retired) is ignored by writer and reader alike" {
   export AGENTCTL_STATE="$A"
   write_status
   write_outcome
-  # One directory, not two. Before the fix this produced $A/probe for the status
-  # and $HOME/.local/state/agentctl/probe for the outcome, and nothing complained.
   run landed_dirs
-  assert_output "$A/probe"
-}
-
-@test "both set: writer and reader agree, and STATE_DIR wins" {
-  export AGENTCTL_STATE="$A" AGENTCTL_STATE_DIR="$B"
-  write_status
-  write_outcome
-  # The point is not which name wins, it is that both halves pick the SAME one.
-  run landed_dirs
-  assert_output "$B/probe"
+  assert_output "$HOME/.local/state/agentctl/probe"
 }
 
 @test "neither set: both fall back to the same default under HOME" {
