@@ -407,7 +407,7 @@ pub fn waits_turn(slug: &str, priority: &str) -> Option<String> {
 }
 
 /// The dispatch hold (asked as no session) keeps agent-queue from starting these items itself, at add
-/// or when the item they wait on closes; a failing agent-hold holds. The one place both starts check it.
+/// or when a start it asked for is taken (events.rs); a failing agent-hold holds. The one place both check it.
 pub fn dispatch_held(w: &World, slugs: &str) -> Option<String> {
     let why = Eval::new(w).hold_pending("dispatch", "");
     (!why.is_empty())
@@ -433,7 +433,7 @@ pub(super) fn start_at_add(s: &Setting, w: &World, file: &str, slug: &str, prior
         eprintln!("{m}");
         return;
     }
-    match events::ask(s, &Ask::Start(slug)) {
+    match events::ask(s, &Ask::Start(slug.into())) {
         Ok(()) => println!("agent-queue: {slug} is asked to start now; if it cannot, it stays queued for the next dispatch pass"),
         Err(_) => eprintln!("agent-queue: {slug} could not be asked to start now, so it stays queued for the next dispatch pass"),
     }

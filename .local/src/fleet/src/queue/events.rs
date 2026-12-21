@@ -9,22 +9,25 @@
 
 use super::add::Setting;
 use super::addops::die;
+use super::moveverbs::world;
 use super::reads::setting;
 use super::setverbs::exclusive;
+use super::writers::dispatch_held;
 use super::{gate, itemevent, store};
+use std::fs::DirEntry;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 /// One thing asked of dispatch.
 #[derive(Debug, PartialEq)]
-pub enum Ask<'a> {
+pub enum Ask {
     /// Start this queued item.
-    Start(&'a str),
+    Start(String),
     /// Pull the rows gated after this row id; `queue_only` queues them and starts none.
-    Pull { id: &'a str, queue_only: bool },
+    Pull { id: String, queue_only: bool },
 }
 
-impl Ask<'_> {
+impl Ask {
     /// The event's file name, and its text, which `read` reads back.
     fn parts(&self) -> (String, String) {
         match self {
@@ -38,7 +41,7 @@ impl Ask<'_> {
 }
 
 /// An event's text as what it asks; None for one that is half written or names no event.
-pub fn read(text: &str) -> Option<Ask<'_>> {
+fn read(text: &str) -> Option<Ask> {
     let (kind, rest) = text.trim_end().split_once('\t')?;
     let (id, queue_only) = match rest.split_once('\t') {
         None => (rest, false),
@@ -47,8 +50,11 @@ pub fn read(text: &str) -> Option<Ask<'_>> {
     };
     match kind {
         _ if id.is_empty() => None,
-        "start" if !queue_only => Some(Ask::Start(id)),
-        "pull" => Some(Ask::Pull { id, queue_only }),
+        "start" if !queue_only => Some(Ask::Start(id.into())),
+        "pull" => Some(Ask::Pull {
+            id: id.into(),
+            queue_only,
+        }),
         _ => None,
     }
 }
@@ -90,13 +96,13 @@ pub(super) fn ask(s: &Setting, ask: &Ask) -> Result<(), i32> {
 
 /// The events in `dir`, oldest first, each removed as it is read. A start whose item is no longer queued
 /// (a pass started it first, or it was dropped) is left out. The caller holds the queue lock.
-fn take(dir: &Path) -> Vec<String> {
+fn take(dir: &Path) -> Vec<Ask> {
     let Ok(rd) = std::fs::read_dir(dir.join("events")) else {
         return Vec::new();
     };
     let mut files: Vec<(SystemTime, PathBuf)> = rd
         .flatten()
-        .filter(|e| plain(&e.file_name().to_string_lossy()))
+        .filter(is_event)
         .map(|e| {
             let at = e.metadata().and_then(|m| m.modified());
             (at.unwrap_or(SystemTime::UNIX_EPOCH), e.path())
@@ -111,14 +117,10 @@ fn take(dir: &Path) -> Vec<String> {
             eprintln!("agent-queue: {} not taken: {e}", f.display());
             continue;
         }
-        let live = match read(&text) {
-            Some(Ask::Start(slug)) => queued(dir, slug),
-            Some(Ask::Pull { .. }) => true,
-            None => false,
-        };
-        if live {
-            out.push(text);
-        }
+        out.extend(read(&text).filter(|a| match a {
+            Ask::Start(slug) => queued(dir, slug),
+            Ask::Pull { .. } => true,
+        }));
     }
     out
 }
@@ -127,19 +129,31 @@ fn queued(dir: &Path, slug: &str) -> bool {
     matches!(gate::find_item(dir, slug), Ok(Some(f)) if store::state_of(dir, &f.to_string_lossy()) == "queued")
 }
 
-/// What was asked since the last call, each event's text (`read`) handed over once. The store is synced only
-/// when one was taken, as every kick asks. Err is an exit code, its why already said.
-pub fn taken() -> Result<Vec<String>, i32> {
+fn is_event(e: &DirEntry) -> bool {
+    plain(&e.file_name().to_string_lossy())
+}
+
+/// What was asked since the last call, each event handed over once; a start asked before the dispatch hold
+/// went up is dropped here, its item queued. The store is synced only when one was taken, as every kick
+/// asks. Err is an exit code, its why already said.
+pub fn taken() -> Result<Vec<Ask>, i32> {
     let s = setting()?;
     // Most kicks find none, and that read needs no lock.
-    if std::fs::read_dir(s.dir.join("events")).map_or(true, |mut d| d.next().is_none()) {
+    if !std::fs::read_dir(s.dir.join("events")).is_ok_and(|d| d.flatten().any(|e| is_event(&e))) {
         return Ok(Vec::new());
     }
-    let taken = {
+    let mut taken = {
         let _lock = exclusive(&s)?;
         take(&s.dir)
     };
     crate::store::sync_after(&s.dir);
+    let is_start = |a: &Ask| matches!(a, Ask::Start(_));
+    if taken.iter().any(is_start) {
+        if let Some(why) = dispatch_held(&world(&s)?, "a start asked for") {
+            eprintln!("{why}");
+            taken.retain(|a| !is_start(a));
+        }
+    }
     Ok(taken)
 }
 
@@ -158,30 +172,35 @@ mod tests {
                 &format!("slug: {slug}\n---\nx\n"),
             );
         }
-        let pull = |id, queue_only| Ask::Pull { id, queue_only };
-        write(d, &Ask::Start("ar-1")).unwrap();
-        write(d, &Ask::Start("ar-1")).unwrap();
-        write(d, &Ask::Start("ar-2")).unwrap();
+        let pull = |id: &str, queue_only| Ask::Pull {
+            id: id.into(),
+            queue_only,
+        };
+        write(d, &Ask::Start("ar-1".into())).unwrap();
+        write(d, &Ask::Start("ar-1".into())).unwrap();
+        write(d, &Ask::Start("ar-2".into())).unwrap();
         write(d, &pull("ar-3", false)).unwrap();
         write(d, &pull("ar-4", true)).unwrap();
         // A half-written one, and a file that is no event.
         file(&d.join("events/.ar-5.start"), "start");
         file(&d.join("events/ar-6.start"), "");
-        let mut got = take(d);
-        got.sort();
-        let got: Vec<_> = got.iter().filter_map(|t| read(t)).collect();
-        assert_eq!(
-            got,
-            [pull("ar-3", false), pull("ar-4", true), Ask::Start("ar-1")]
-        );
+        let got = take(d);
+        assert_eq!(got.len(), 3, "{got:?}");
+        for a in [
+            pull("ar-3", false),
+            pull("ar-4", true),
+            Ask::Start("ar-1".into()),
+        ] {
+            assert!(got.contains(&a), "{a:?} not in {got:?}");
+        }
         assert!(take(d).is_empty());
     }
 
     #[test]
     fn a_key_that_is_no_file_name_writes_no_event() {
         let s = Scratch::new("events-name");
-        assert!(write(&s.0, &Ask::Start("../x")).is_err());
-        assert!(write(&s.0, &Ask::Start("a b")).is_err());
+        assert!(write(&s.0, &Ask::Start("../x".into())).is_err());
+        assert!(write(&s.0, &Ask::Start("a b".into())).is_err());
         assert!(!s.0.join("events").exists());
     }
 

@@ -672,10 +672,8 @@ fn ask_guard(w: &World, slug: &str, ask: &str) -> Result<(), i32> {
     let ans = answer_word(&ask_head(&text, "answer"));
     if !cancel_answer(&ans) {
         // A worded answer counts when agent-ask reads exactly one option in it, and that one cancels.
-        let named = super::asks::answer_names(&w.asks, ask)
-            .unwrap_or_default()
-            .to_lowercase();
-        if !(cancel_answer(&named) && named.lines().filter(|l| !l.is_empty()).count() == 1) {
+        let named = super::asks::answer_names(&w.asks, ask);
+        if !matches!(&named[..], [one] if cancel_answer(one)) {
             let ans = if ans.is_empty() { "nothing" } else { &ans };
             return Err(die(format!("{slug}: ask {ask} is answered {ans}, not cancel or drop: --ask names an ask answered cancel or drop")));
         }

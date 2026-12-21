@@ -175,11 +175,8 @@ fn decision_in(root: &Path, args: &[String]) -> Result<String, (i32, String)> {
 /// Each option the answer names, one a line; nothing for an ask with no options or no answer.
 fn answer_names_in(root: &Path, args: &[String]) -> Result<String, (i32, String)> {
     let (_, ask) = ask_named(root, args, "answer-names")?;
-    let (options, answer) = (ask.get("options"), ask.get("answer"));
-    if options.is_empty() || answer.is_empty() {
-        return Ok(String::new());
-    }
-    Ok(named_options(options, answer)
+    Ok(ask
+        .answer_names()
         .iter()
         .map(|o| format!("{o}\n"))
         .collect())

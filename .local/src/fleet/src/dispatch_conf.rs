@@ -101,9 +101,14 @@ impl Conf {
     }
 }
 
-/// The dispatch store's verdicts file: under `$FLEET_DISPATCH_DIR`, else the agent store's `dispatch` dir.
+/// DIR: dispatch's synced store, `$FLEET_DISPATCH_DIR` else the agent store's `dispatch` dir.
+pub fn dir() -> PathBuf {
+    agent_core::store::env_dir("FLEET_DISPATCH_DIR", "dispatch")
+}
+
+/// The dispatch store's verdicts file.
 pub fn verdicts_file() -> PathBuf {
-    agent_core::store::env_dir("FLEET_DISPATCH_DIR", "dispatch").join("verdicts.jsonl")
+    dir().join("verdicts.jsonl")
 }
 
 #[cfg(test)]

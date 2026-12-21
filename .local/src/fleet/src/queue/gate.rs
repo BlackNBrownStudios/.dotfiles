@@ -170,9 +170,8 @@ pub fn check_tags(
         },
         board_gate,
     };
-    let names = |id: &str| asks::answer_names(&w.asks, id);
     let notes = agent_core::sheet_rows::notes_dir();
-    let pending = |spec: &str| asks::pending(Some(&w.asks), &notes, spec, &names);
+    let pending = |spec: &str| asks::pending(Some(&w.asks), &notes, spec);
     let options = |id: &str| cli::options_of(&w.asks, id);
     tags::check(
         tags,

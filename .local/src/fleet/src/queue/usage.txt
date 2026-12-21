@@ -93,13 +93,11 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       Exit the first row's that was no close: 1 notes refused, 2 not one open row, 3 another item works it, 4 un-started, 5 board or queue unread
   settle-after <slug> [<ask id>] | --all   the queued items after: an item that closed failed (move done --status failed runs it):
       returned to their rows as above, cancel_cause: naming the failed item and each row gated after/<its row>, when that row has
-      tries left (row-tries), every item has a row and none is the human's work; else one ask for the chain
+      tries left (fleet src/queue/rowtries.rs), every item has a row and none is the human's work; else one ask for the chain
       (return or retry, drop), its id stamped as dead_ask: so no second one is filed, acted on once answered (its resume runs this
       with the id); a chain of validate items closes cancelled with no ask. --all: each failed slug a queued item's dead hold names (fleet-dispatch reap runs it), then each queued item
       held on a closed ask (cancelled, missing, answered with another option: fleet src/queue/asks.rs dead), returned with the items after it to
       its row carrying that #ask/ gate, which the board settles; a chain item with no row asks once instead (release, drop)
-  row-tries <project> <owner> <key> [<item>]   the failed runs a board row has left before its retries stop, less those since its last clear (0: one holds it);
-      with <item>, that item's own end is not one (fleet src/queue/rowtries.rs)
   phases-resolve --all   each queued add --plan item follows its plan lines as they read now: phases: where its lines
       sit, phase_keys: their words, and a queued item's after: the wait its first line's marker gives (its plan's other phases only;
       a P<N> label finds a line whose words changed; an after: set by hand stays). show and the move to running do the same for one item; fleet-dispatch reap runs --all

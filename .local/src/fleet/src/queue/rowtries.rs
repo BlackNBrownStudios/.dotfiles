@@ -1,13 +1,10 @@
 //! The fix tries a board row has left: DISPATCH_FIX_TRIES (dispatch_conf.rs) less the failures the
 //! dispatch store's verdicts.jsonl holds since the row's last `cleared`, 0 once one of them holds it.
 //! settle-after returns the items after a failed one only while its row has a try left
-//! (settleafter.rs), and `agent-queue row-tries` prints it.
+//! (settleafter.rs), and dispatch's own hold reads the same rule (dispatch/records.rs in_force).
 
-use super::addops::die;
-use crate::dispatch_conf::{verdicts_file, Conf, EX_CONFIG};
+use crate::dispatch_conf::{verdicts_file, Conf};
 use crate::json::{self, Value};
-
-const USAGE: &str = "usage: agent-queue row-tries <project> <owner> <key> [<item>]";
 
 /// A row: its project, lane and key, and the item whose own end a try leaves out ("" for none).
 struct Row<'a> {
@@ -17,39 +14,45 @@ struct Row<'a> {
     item: &'a str,
 }
 
-/// `tries` less the row's failed verdicts since its last cleared one, never below 0; 0 when one of
-/// those holds it. A failure the item's own end wrote is not a try. A line that is not a JSON object
-/// is skipped.
+fn is(v: &Value, k: &str, want: &str) -> bool {
+    v.at(k).as_str() == Some(want)
+}
+
+/// The failures among one row's verdicts, in file order, since its last `cleared`.
+pub fn failed_since_clear<'a>(rows: &[&'a Value]) -> Vec<&'a Value> {
+    let after = rows
+        .iter()
+        .rposition(|v| is(v, "verdict", "cleared"))
+        .map_or(0, |c| c + 1);
+    let failed = rows[after..].iter().filter(|v| is(v, "verdict", "failed"));
+    failed.copied().collect()
+}
+
+/// `tries` less those `failed`, never below 0; 0 when one of them holds the row.
+pub fn tries_left(failed: &[&Value], tries: i64) -> i64 {
+    if failed.iter().any(|v| v.at("hold") == &Value::Bool(true)) {
+        return 0;
+    }
+    (tries - failed.len() as i64).max(0)
+}
+
+/// The tries `row` has left in the `verdicts` file's text. A failure the item's own end wrote is not a
+/// try. A line that is not a JSON object is skipped.
 fn count(verdicts: &str, row: &Row, tries: i64) -> i64 {
-    let is = |v: &Value, k: &str, want: &str| v.at(k).as_str() == Some(want);
-    let mine: Vec<Value> = verdicts
-        .lines()
-        .filter_map(json::parse)
+    let all: Vec<Value> = verdicts.lines().filter_map(json::parse).collect();
+    let mine: Vec<&Value> = all
+        .iter()
         .filter(|v| matches!(v, Value::Obj(_)))
         .filter(|v| {
             is(v, "project", row.project) && is(v, "owner", row.owner) && is(v, "key", row.key)
         })
-        .filter(|v| is(v, "verdict", "failed") || is(v, "verdict", "cleared"))
         .collect();
-    let after = mine
-        .iter()
-        .rposition(|v| is(v, "verdict", "cleared"))
-        .map_or(0, |c| c + 1);
     let own_end = format!("queue item {} ended", row.item);
-    let failed: Vec<&Value> = mine[after..]
-        .iter()
-        .filter(|v| is(v, "verdict", "failed"))
-        .filter(|v| {
-            row.item.is_empty() || !v.at("reason").as_str().unwrap_or("").starts_with(&own_end)
-        })
-        .collect();
-    if failed
-        .iter()
-        .any(|v| matches!(v.at("hold"), Value::Bool(true)))
-    {
-        return 0;
-    }
-    (tries - failed.len() as i64).max(0)
+    let mut failed = failed_since_clear(&mine);
+    failed.retain(|v| {
+        row.item.is_empty() || !v.at("reason").as_str().unwrap_or("").starts_with(&own_end)
+    });
+    tries_left(&failed, tries)
 }
 
 /// The tries row `project`:`key` of lane `owner` has left, the failure `item`'s own end wrote left
@@ -66,28 +69,6 @@ pub fn left(project: &str, owner: &str, key: &str, item: &str) -> Result<i64, St
         Ok(t) => count(&String::from_utf8_lossy(&t), &row, tries),
         Err(_) => tries,
     })
-}
-
-/// `agent-queue row-tries <project> <owner> <key> [<item>]`: exit 78 when it cannot be read.
-pub fn row_tries(args: &[String]) -> i32 {
-    let (row, item) = match args {
-        [p, o, k] => ([p, o, k], ""),
-        [p, o, k, i] => ([p, o, k], i.as_str()),
-        _ => {
-            die(USAGE);
-            return 2;
-        }
-    };
-    match left(row[0], row[1], row[2], item) {
-        Ok(n) => {
-            println!("{n}");
-            0
-        }
-        Err(e) => {
-            die(e);
-            EX_CONFIG
-        }
-    }
 }
 
 #[cfg(test)]

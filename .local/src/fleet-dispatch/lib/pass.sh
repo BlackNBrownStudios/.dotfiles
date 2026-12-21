@@ -609,7 +609,7 @@ kick_serve() {
   # The round's own per-pass state (pass_reset) is its, not the serve's.
   local HUMAN_PASS=0 RUN_GATED=0 QUEUE_HELD='' CHECKOUT_HELD='' NO_ROOM=''
   local -a NO_ROUTE=()
-  serve_events; ! pass_waiting || return 1
+  ! pass_waiting || return 1; serve_events
   ! stage_held dispatch >/dev/null || return 1
   # The round's launches until this wake, so the serve's own marks time only its reads and starts.
   pass_mark "${round_of}launches until a wake"

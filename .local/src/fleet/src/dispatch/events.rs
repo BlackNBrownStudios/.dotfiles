@@ -1,66 +1,57 @@
 //! `fleet-dispatch serve-events`: what the queue asked of dispatch since the last read (queue/events.rs, each
 //! event once), run by a kick and by each timed pass (lib/pass.sh). A start is a queued item (an add the
 //! human waits on), a pull the rows behind a row whose item closed ok. Each runs as its own
-//! fleet-dispatch, as a hand start does: past the pace target, and beside a pass in its start phase. A
-//! failed start leaves its item queued, and a failed pull its rows on the board, for a pass. Under the
-//! dispatch hold a start is dropped, its item queued; a pull still queues its rows.
+//! fleet-dispatch, as a hand start does: past the pace target, beside the others and beside a pass in its
+//! start phase. A failed start leaves its item queued, and a failed pull its rows on the board, for a pass.
 
 use super::sys::logline;
-use crate::queue::events::{read, taken, Ask};
-use std::process::{Command, Stdio};
+use crate::queue::events::{taken, Ask};
+use std::process::{Child, Command, Stdio};
 
-/// This tool with `args`, its output this one's: the exit, 127 when it could not run.
-fn own(args: &[&str]) -> i32 {
-    let Ok(exe) = std::env::current_exe() else {
-        return 127;
-    };
-    crate::status(Command::new(exe).args(args).stdin(Stdio::null()))
-        .map_or(127, |s| s.code().unwrap_or(1))
+/// This tool started with `args`, its output this one's.
+fn own(args: &[&str]) -> std::io::Result<Child> {
+    let mut cmd = Command::new(crate::front::own_exe()?);
+    crate::spawn(cmd.args(args).stdin(Stdio::null()))
 }
 
-fn serve(ask: &Ask) {
-    let (args, what, left) = match ask {
-        Ask::Start(slug) if super::verbs::is_held("dispatch") => {
-            return logline(&format!(
-                "start of {slug} asked under the dispatch hold: it stays queued"
-            ));
-        }
+/// What `ask` runs, and where a failure leaves it.
+fn args(ask: &Ask) -> (Vec<&str>, &'static str) {
+    match ask {
         Ask::Start(slug) => (
             vec!["start", "--item", slug],
-            format!("start of {slug}"),
             "a pass starts it if it is still queued",
         ),
         Ask::Pull { id, queue_only } => {
-            let mut args = vec!["pull-after"];
+            let mut args = vec!["pull-after", id];
             if *queue_only {
-                args.push("--queue-only");
+                args.insert(1, "--queue-only");
             }
-            args.push(id);
-            (
-                args,
-                format!("pull-after {id}"),
-                "a pass promotes the rows after it",
-            )
+            (args, "a pass promotes the rows after it")
         }
-    };
-    let rc = own(&args);
-    if rc != 0 {
-        logline(&format!("{what} asked by agent-queue exited {rc}: {left}"));
     }
 }
 
 pub fn verb(_: &[String]) -> i32 {
-    match taken() {
-        Ok(asks) => {
-            asks.iter().filter_map(|t| read(t)).for_each(|a| serve(&a));
-            0
-        }
+    let asks = match taken() {
+        Ok(asks) => asks,
         Err(rc) => {
             crate::call::say(
                 "fleet-dispatch",
                 "the queue's events could not be read, so a start or pull it asked for waits for a pass",
             );
-            rc
+            return rc;
+        }
+    };
+    let runs: Vec<_> = asks.iter().map(|a| (args(a), own(&args(a).0))).collect();
+    for ((args, left), child) in runs {
+        let end = child.and_then(|mut c| c.wait());
+        if !end.as_ref().is_ok_and(|s| s.success()) {
+            let end = end.map_or_else(|e| e.to_string(), |s| s.to_string());
+            logline(&format!(
+                "{} asked by agent-queue failed ({end}): {left}",
+                args.join(" ")
+            ));
         }
     }
+    0
 }

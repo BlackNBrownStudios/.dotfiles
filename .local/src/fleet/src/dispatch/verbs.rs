@@ -233,20 +233,11 @@ fn stage_rows() -> Vec<String> {
         all.iter().map(|(s, _)| s.as_str()).collect()
     };
     ids.into_iter()
-        .filter_map(|s| stage_held(s, hold_of(&all, s)).map(|out| format!("{s}\t{out}")))
+        .filter_map(|s| {
+            let res = all.iter().find(|(id, _)| id == s).map(|(_, r)| r.as_str());
+            stage_held(s, res).map(|out| format!("{s}\t{out}"))
+        })
         .collect()
-}
-
-/// The agent-hold resource the registry's `all` names for `stage`.
-fn hold_of<'a>(all: &'a [(String, String)], stage: &str) -> Option<&'a str> {
-    all.iter()
-        .find(|(id, _)| id == stage)
-        .map(|(_, r)| r.as_str())
-}
-
-/// Whether `stage`'s switch is held.
-pub(super) fn is_held(stage: &str) -> bool {
-    stage_held(stage, hold_of(&arrows().unwrap_or_default(), stage)).is_some()
 }
 
 /// stage-hold.sh `stage_held`: the stage's hold line while it is held (a registry that names no hold for

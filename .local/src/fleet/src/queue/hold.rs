@@ -675,13 +675,10 @@ impl<'a> Eval<'a> {
     }
 
     pub(crate) fn ask_pending(&self, spec: &str) -> String {
-        let root = &self.w.asks;
-        let names = |id: &str| asks::answer_names(root, id);
         asks::pending(
-            Some(root),
+            Some(&self.w.asks),
             &agent_core::sheet_rows::notes_dir(),
             spec,
-            &names,
         )
     }
 

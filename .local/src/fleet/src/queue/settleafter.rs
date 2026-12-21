@@ -179,7 +179,7 @@ impl Settle<'_> {
             return self.ask_chain(slug, &why, row, !rowless.is_empty(), end);
         }
         if left.is_none() {
-            eprintln!("agent-queue: the tries left on {slug}'s row {id} could not be read (agent-queue row-tries), so the items after it go back to the board, where that row's own retry gate still holds it");
+            eprintln!("agent-queue: the tries left on {slug}'s row {id} could not be read, so the items after it go back to the board, where that row's own retry gate still holds it");
         }
         // A return files no ask, and it reads the chain again under the queue lock: the settle lock goes.
         drop(guard);
@@ -571,10 +571,8 @@ impl Settle<'_> {
         if let Some(o) = opts.iter().find(|o| **o == ans.to_lowercase()) {
             return (o.to_string(), ans);
         }
-        let names = asks::answer_names(&self.w.asks, aid).unwrap_or_default();
-        let mut lines = names.lines().filter(|l| !l.is_empty());
-        let pick = match (lines.next(), lines.next()) {
-            (Some(one), None) => one.to_lowercase(),
+        let pick = match &asks::answer_names(&self.w.asks, aid)[..] {
+            [one] => one.clone(),
             _ => String::new(),
         };
         (pick, ans)

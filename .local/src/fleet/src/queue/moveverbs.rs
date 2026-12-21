@@ -840,7 +840,11 @@ fn pull_after(s: &Setting, dest: &Path) {
     }
     let id = row.split_once(':').map_or(row.as_str(), |(_, id)| id);
     let queue_only = !matches!(env("AGENT_QUEUE_START").as_str(), "" | "1");
-    if events::ask(s, &Ask::Pull { id, queue_only }).is_err() {
+    let pull = Ask::Pull {
+        id: id.into(),
+        queue_only,
+    };
+    if events::ask(s, &pull).is_err() {
         eprintln!("agent-queue: the rows after {id} were not asked for now, so the next dispatch pass promotes them");
     }
 }

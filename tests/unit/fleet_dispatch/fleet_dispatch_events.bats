@@ -38,13 +38,15 @@ no_events() { [ -z "$(ls -A "$AGENT_QUEUE_DIR/events" 2>/dev/null)" ] || fail "a
 @test "a start asked under the dispatch hold is dropped, its item left queued for a pass, and one that fails is not asked again (ar-11080)" {
   game_ready
   asked_add mine
-  stub agent-hold 'exit 1'
+  stub agent-hold 'exit 1'   # the kick's own read of the switch; the queue reads the checkout's agent-hold
+  "$REPO_ROOT/.local/bin/agent-hold" set dispatch --by human --until released "a test hold" >/dev/null
   kick
   assert_success
   assert_not_called 'wt new'
   [ -n "$(qitem queued mine)" ] || fail "a start asked under the hold moved the item"
   no_events
-  grep -q 'start of mine asked under the dispatch hold' "$FLEET_DISPATCH_JOURNAL" || fail "the dropped start left no line"
+  assert_output --partial 'dispatch is held'
+  "$REPO_ROOT/.local/bin/agent-hold" release dispatch --by human >/dev/null
   stub agent-hold 'exit 0'
   export ACCT_FLEET_CAP=6
   fleet_state 6
@@ -54,7 +56,7 @@ no_events() { [ -z "$(ls -A "$AGENT_QUEUE_DIR/events" 2>/dev/null)" ] || fail "a
   kick
   assert_success
   [ -n "$(qitem queued late)" ] || fail "a failed start did not leave its item queued"
-  grep -q 'start of late asked by agent-queue exited' "$FLEET_DISPATCH_JOURNAL" || fail "the failed start left no line"
+  grep -q 'start --item late asked by agent-queue failed' "$FLEET_DISPATCH_JOURNAL" || fail "the failed start left no line"
   no_events
 }
 
