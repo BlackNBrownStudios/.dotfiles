@@ -17,7 +17,7 @@ use std::fs::{self, File};
 use std::path::Path;
 
 /// How long a write waits for another pass's before it gives up.
-const LOCK_WAIT_S: u64 = 30; // mechanism: the `flock -w 30` the bash write took; a rename and a publish end well inside it
+const LOCK_WAIT_S: u64 = 30; // mechanism: a hung holder fails a write after this; a rename and a publish end well inside it
 
 /// Write the document of this pass's rows, then publish it; `print` also prints the rows as
 /// `--json` does. The exit code: 1, said on stderr, when nothing could be written.

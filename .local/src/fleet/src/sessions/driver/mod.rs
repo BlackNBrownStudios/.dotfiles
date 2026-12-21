@@ -89,8 +89,8 @@ pub fn lease_held() -> bool {
     sys::run(&[&lease(), "held"], &Opt::silent()).ok()
 }
 
-/// A source the pass could not read, named in the state document; a note that cannot be written is
-/// dropped, as the shell's `>>` into a removed scratch dir was.
+/// A source the pass could not read, named in the state document; a note that cannot be written (the
+/// scratch dir is already gone) is dropped.
 fn unreadable(scratch: &Path, source: &str) {
     let _ = append(&scratch.join("unreadable"), source);
 }

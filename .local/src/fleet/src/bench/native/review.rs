@@ -78,7 +78,7 @@ fn outcome(verdict: &str, words: &str) {
 }
 
 /// The shell's exit for a run a signal ended, None while none did: the loop stops at the next PR
-/// and the keep_newest guard runs as it returns (bash's exit trap).
+/// and the keep_newest guard runs as it returns.
 fn signalled() -> Option<i32> {
     signals::received().map(|n| 128 + n)
 }
