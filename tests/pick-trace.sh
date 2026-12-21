@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # pick-trace.sh - the function trace pick (plan ci-queue-run-pick P5), on top of .local/lib/test-pick.sh, which
 # its callers source first: tests/pick.sh when it is given a map (PICK_FN_MAP), and tests/fn-trace.sh,
-# which builds the map. Only those two use it, so it sits beside them; test-pick.sh stays under its line cap.
+# which builds the map. Only those two use it, so it sits beside them.
 
 # The function trace (plan ci-queue-run-pick P5). A full run records which repo functions each test
 # file's run called (tests/run-bats.sh FN_TRACE, tests/helpers/fn-trace/hook.bash), tests/fn-trace.sh

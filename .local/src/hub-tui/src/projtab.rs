@@ -60,6 +60,8 @@ const HEADER: [&str; 23] = [
 pub struct ProjView {
     /// The list's search, chip and sort, and its selected row.
     pub table: DataTable,
+    /// A project action awaiting the action table's confirmation.
+    pub menu: Option<crate::actmenu::Menu>,
     /// The rows are open (tasktab), for one project or for every project.
     pub open: bool,
     /// A `hub tab projects <name>` that came before the cards: opened when they arrive.
@@ -126,6 +128,7 @@ impl Default for ProjView {
     fn default() -> ProjView {
         ProjView {
             table: DataTable::default(),
+            menu: None,
             open: false,
             want: None,
             inner: OVERVIEW,

@@ -6,7 +6,7 @@
 // `when` its queue state and forecast or its close day and PRs, the hub's words for both. A row opens under itself with its actions.
 // Add, start, done, drop, move (to a project or a version, an epic saying where its open children
 // go), a release sooner or later, edit (new text or words added to the end, and a detail line),
-// priority and tags go through `notes ptask --exact` with the row's raw line (POST /api/board), so
+// priority and tags go through `notes ptask --exact` with the row's raw line (the board-write action row), so
 // a row changed elsewhere since this page read it fails the write, and the page says so and
 // re-reads. Add and each action that asks for words (done, drop, move, edit, priority, tags,
 // reopen) open a dialog (ui.md rule 7); start and a release sooner or later write at once. A
@@ -271,7 +271,7 @@ function bMutate(body, say, pending) {
     if (gone) d.rows = d.rows.filter((x) => !same(x)); else d.rows.filter(same).forEach((x) => one(x, body));
     return d;
   } } : null;
-  return mutate({ route: "/api/board", params: body, pending, patch, invalidates: B_WRITES, say: (m) => say(m, true) });
+  return mutate({ action: "board-write", params: body, pending, patch, invalidates: B_WRITES, say: (m) => say(m, true) });
 }
 
 // Add from the dialog: a refusal stays in it with the draft, a success closes it and says so
@@ -322,7 +322,7 @@ $("b-root").addEventListener("click", (e) => {
 // A row button's write (Start, Sooner, Later, To AI lane): pending on the button in the click, said under the head.
 async function bRowWrite(button, body, r, okMsg) {
   const a = await bMutate(Object.assign(body, rowTarget(r)), bSay, button.dataset.pending);
-  if (a) bSay(okMsg || a.out || "");
+  if (a) bSay(okMsg || a.output || "");
 }
 
 // A row action that asks for words opens its own dialog (ui.md rule 7), mounted once at the end of

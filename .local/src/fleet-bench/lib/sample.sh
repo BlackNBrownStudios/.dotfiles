@@ -131,7 +131,7 @@ cmd_sample() {
   sc=$(new_scores) || { report_outcome FAILED "score step failed"; return 1; }
   [ -n "$sc" ] && printf '%s\n' "$sc" >> "$SCORES"
   local fs
-  fs=$(new_forecast_scores "$t") || { report_outcome FAILED "forecast score step failed"; return 1; }
+  fs=$(bench_store new-forecast-scores --dir "$DIR" --now "$t" --horizon "$BENCH_FORECAST_HORIZON_H") || { report_outcome FAILED "forecast score step failed"; return 1; }
   [ -n "$fs" ] && printf '%s\n' "$fs" >> "$FORECAST_SCORES"
   local n e s
   n=$(grep -c . <<<"$rows"); e=$(grep -c . <<<"$est"); s=$(grep -c . <<<"$sc")

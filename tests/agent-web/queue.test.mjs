@@ -822,7 +822,7 @@ test("a board verb posts for the row its board address names, when another row s
   load(data, {}, "");
   run("qfl.node = 'backlog'");
   posted = []; asked = [];
-  reply = (url) => (url.startsWith("/api/board") ? { out: "ok" } : url.startsWith("/api/tasks/backlog") ? cands() : data);
+  reply = (url) => (url.startsWith("/api/action/board-write") ? { output: "ok" } : url.startsWith("/api/tasks/backlog") ? cands() : data);
   const where = { profile: "home", project: "trader", owner: "agent", raw: "- [ ] cand 2 #id/ar-2" };
   const body = (p) => JSON.parse(p.slice(p.indexOf(" ") + 1));
   try {
@@ -833,7 +833,7 @@ test("a board verb posts for the row its board address names, when another row s
     run(`qcd.data = ${JSON.stringify(d)}`);
     fire("click", { type: "click", target: { id: "", dataset: { cact: "start", k: K2 }, closest: () => null } });
     await settle();
-    assert.match(posted[0], /^\/api\/board /);
+    assert.match(posted[0], /^\/api\/action\/board-write /);
     assert.deepEqual(body(posted[0]), { verb: "start", ...where });
     assert.ok(asked.includes("/api/tasks/backlog"), asked.join(" "));
     for (const verb of ["promote", "demote"]) {
@@ -860,9 +860,9 @@ test("a priority picked on a candidate shows at once, holds over re-reads from b
   const selected = () => run("qCandRow(qcd.data.rows[1], {})").match(/<option selected>(\w+)/)[1];
   posted = [];
   reply = (url) => {
-    if (!url.startsWith("/api/board")) return url.startsWith("/api/tasks/backlog") ? served(beforeWrite(url) ? "high" : board) : data;
+    if (!url.startsWith("/api/action/board-write")) return url.startsWith("/api/tasks/backlog") ? served(beforeWrite(url) ? "high" : board) : data;
     board = JSON.parse(posted.at(-1).slice(posted.at(-1).indexOf(" ") + 1)).priority;
-    return { out: `tagged ${raw(board)}`, row: raw(board) };
+    return { output: `tagged ${raw(board)}`, record: { row: raw(board) } };
   };
   try {
     await run("qcd.refresh()");
@@ -893,7 +893,7 @@ test("Drop asks why before it posts, and posts nothing without one", async () =>
   load(data, {}, "");
   run("qfl.node = 'backlog'");
   posted = [];
-  reply = (url) => (url.startsWith("/api/board") ? { out: "dropped" } : url.startsWith("/api/tasks/backlog") ? cands() : data);
+  reply = (url) => (url.startsWith("/api/action/board-write") ? { output: "dropped" } : url.startsWith("/api/tasks/backlog") ? cands() : data);
   try {
     run(`qcd.data = ${JSON.stringify(cands())}`);
     fire("click", { type: "click", target: { id: "", dataset: { cact: "drop", k: K2 }, closest: () => null } });

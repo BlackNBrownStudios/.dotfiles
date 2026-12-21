@@ -328,11 +328,8 @@ main() {
     room) intake_room ;;
     reds) shift; cmd_reds "$@" ;;
     throughput) shift; if [ "${1:-}" = --check ]; then shift; throughput_check "$@"; else cmd_throughput "$@"; fi ;;
-    waits) shift; cmd_waits "$@" ;;
-    flow) shift; cmd_flow "$@" ;;
     forecast) shift; cmd_forecast "$@" ;;
     epics) shift; cmd_epics "$@" ;;
-    vs) shift; cmd_vs "$@" ;;
     models) shift; cmd_models "$@" ;;
     skills) shift; cmd_skills "$@" ;;
     landed) shift; cmd_landed "$@" ;;

@@ -3,7 +3,7 @@
 //!
 //! agent-queue is the only writer of `~/.agent/queue` (design: `~/.config/agentctl/QUEUE.md`).
 //! The list, add and bump go through `hub_core::queue`, which the hub TUI uses too. A backlog
-//! row's verbs post to the board (`POST /api/board`), and an item's row actions go through
+//! row's verbs use the `board-write` action row, and an item's row actions go through
 //! `/api/action`. Every call is plain arguments, never a shell, and
 //! agent-queue's stderr comes back as the error the page shows.
 
