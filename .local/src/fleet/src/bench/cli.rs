@@ -14,8 +14,8 @@
 //!   `triage-route` (rows on stdin), `triage-lookup KEY...`, `triage-coverage --agents DIR
 //!   --skill-cmd CMD [--count]`; and with none of them, `watch-key TITLE`.
 //! - `finding-limits --kpi FILE`: findings::DEFAULTS with each kpi-thresholds `finding_<name>=<number>` of FILE over them.
-//! - `findings-run --now EPOCH --dir DIR --kpi FILE --every S --required JSON --prom FILE --merges FILE
-//!   --progress FILE`: one evaluation, from the three snapshots, merge_rows' text and the progress
+//! - `findings-run --now EPOCH --dir DIR --kpi FILE --prom FILE --merges FILE
+//!   --progress FILE`: one evaluation, from the three snapshots, merge-rows' text and the progress
 //!   samples: the rows firing, stamped, appended to DIR/findings.jsonl, and the pass written to
 //!   DIR/findings.last. It never fails the sample that calls it.
 //! - `loop-episodes --now EPOCH --since EPOCH --kpi FILE --findings FILE --responses FILE`.
@@ -54,7 +54,7 @@
 //!   lines, starts the SessionStart log, calls calls.jsonl, pool the 7d then the 28d
 //!   VictoriaMetrics answer (nothing with no pool knob).
 //! - `startup --now EPOCH --limits FILE --starts FILE [--json|--check]`: startup's line, or its
-//!   JSON; `--check` exits 1 past the threshold, 2 stale or blind. `finished`, `worktrees`: cli/*_cmd.rs.
+//!   JSON; `--check` exits 1 past the threshold, 2 stale or blind. `worktrees`: cli/*_cmd.rs.
 //! - The models report's ops (`models-json`, `models-table`, `trainee-pool`, `nearest-promotion`,
 //!   `trainee-pairs`, `parity-kpi`): their flags and inputs are in `cli/models_cmd.rs`.
 //! - `churn <churn> --now EPOCH --days N --run-days K [--json|--check]`: churn's table, or its rows;
@@ -108,7 +108,6 @@ use std::path::Path;
 mod chain;
 mod events_cmd;
 mod findings_cmd;
-mod finished_cmd;
 mod forecast_verbs_cmd;
 mod leadops;
 mod models_cmd;
@@ -307,7 +306,6 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
         "canary-dream" | "canary-shepherd" | "canary-ablate" => return bash_fns::canary(c),
-        "finished" => return finished_cmd::op(c),
         "worktrees" => return worktrees_cmd::op(c),
         "churn" | "inflow" => return events_cmd::op(c),
         "source-attr" | "sources-brief" | "sources-table" | "sizes" => return sources_cmd::op(c),
@@ -857,7 +855,7 @@ const SWITCHES: [&str; 15] = [
     "--count",
     "--keep",
     "--no-reds",
-    "--waiting",
+    "--match",
     "--firing",
 ];
 

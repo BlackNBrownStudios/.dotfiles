@@ -1,4 +1,4 @@
-//! fleet-bench throughput --check (lib/forecast.sh throughput_check): the queue items that closed
+//! fleet-bench throughput --check (native/throughput_run.rs): the queue items that closed
 //! ok in the 24h to now against finished_items_day_min in kpi-thresholds, the probe of the Sentinel
 //! watch fleet-throughput (ar-10067). Why: items finished fell 604 -> 290 -> 84 a day over
 //! 2026-12-12..14 and no watch paged for 42h. Start failures page through queue-starved

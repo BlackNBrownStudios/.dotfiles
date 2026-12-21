@@ -230,7 +230,7 @@ reap_stuck() {
 reap_unstuck() { [ ! -e "$DIR/stuck/$1" ] || rm -f "$DIR/stuck/$1"; }
 
 # reap_move <slug> <state> [move flags...] -- reap's `agent-queue move`, its item-moved event written by REAP_BY
-# (AGENT_QUEUE_BY), the one writer hour_events counts as a reap move: a move by any other step of a
+# (AGENT_QUEUE_BY), the one writer stats counts (stats.rs) as a reap move: a move by any other step of a
 # fleet-dispatch runner, or by a reap a session ran by hand, read as reap's or as none (#4915 review, ar-10092).
 REAP_BY=fleet-dispatch-reap
 reap_move() { local -x AGENT_QUEUE_BY=$REAP_BY; agent-queue move "$@"; }

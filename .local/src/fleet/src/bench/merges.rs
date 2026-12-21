@@ -1,10 +1,11 @@
-//! core.sh merge_rows' choice of checkouts (plan P148): which project and path each project the
-//! samples since a time name is read from. The bash keeps the reads: the project map, its index,
-//! the samples, and the git fetch and log over each line printed here.
+//! merge-rows' choice of checkouts (plan P148): which project and path each project the samples since
+//! a time name is read from. native/throughput_run.rs does the reads: the project map, its index, the
+//! samples, and the git fetch and log over each line printed here.
 
 use super::reds::key;
 use super::vals::{each, entry_key};
 use crate::json::{self, Value};
+use std::collections::BTreeSet;
 
 /// `$obj[$k]` for a string key; a non-string key fails, as jq's index does.
 fn at<'a>(obj: &'a Value, k: &Value) -> Result<&'a Value, String> {
@@ -43,15 +44,15 @@ fn by_name(map: &Value) -> Result<Value, String> {
     Ok(out)
 }
 
-/// merge_rows' jq: one `<project> <path>` line per project named by a sample at or after `since`,
+/// merge-rows' checkouts: `(project, path)` for each project named by a sample at or after `since`,
 /// its path from the map by its index name, else from the longest indexed base it starts with
-/// (`<base>-`), else `<project> ` with no path; sorted, each once.
+/// (`<base>-`), else the project with an empty path; sorted, each once.
 pub fn merge_paths(
     since: i64,
     map: &Value,
     index: &Value,
     rows: &[Value],
-) -> Result<String, String> {
+) -> Result<Vec<(String, String)>, String> {
     let path = by_name(map)?;
     let mut bases = Vec::new();
     if let Value::Obj(kv) = index {
@@ -72,14 +73,14 @@ pub fn merge_paths(
             }
         }
     }
-    let mut lines = Vec::new();
+    let mut checkouts = BTreeSet::new();
     for n in json::unique(names) {
         let low = downcase(&n)?;
         let alias = key(index, &low)?;
         let k = if alias.truthy() { alias } else { &n };
         let direct = or_empty(at(&path, k)?);
-        let line = if direct != Value::Str(String::new()) {
-            format!("{} {}", n.text(), direct.text())
+        checkouts.insert(if direct != Value::Str(String::new()) {
+            (n.text(), direct.text())
         } else {
             let hit = bases
                 .iter()
@@ -89,16 +90,12 @@ pub fn merge_paths(
                     _ => Some(x),
                 });
             match hit {
-                Some((b, p)) => format!("{b} {}", p.text()),
-                None => format!("{} ", n.text()),
+                Some((b, p)) => (b.to_string(), p.text()),
+                None => (n.text(), String::new()),
             }
-        };
-        lines.push(Value::Str(line));
+        });
     }
-    Ok(json::unique(lines)
-        .iter()
-        .map(|l| l.text() + "\n")
-        .collect())
+    Ok(checkouts.into_iter().collect())
 }
 
 #[cfg(test)]
@@ -125,7 +122,13 @@ mod tests {
 {"epoch":9,"project":"game"}"#,
         );
         let out = merge_paths(5, &map, &index, &rows).unwrap();
-        assert_eq!(out, "Dot /src/dot\ngame /src/game\nhome /src/home\nlone \n");
+        let want = [
+            ("Dot", "/src/dot"),
+            ("game", "/src/game"),
+            ("home", "/src/home"),
+            ("lone", ""),
+        ];
+        assert_eq!(out, want.map(|(p, d)| (p.to_string(), d.to_string())));
     }
 
     #[test]
