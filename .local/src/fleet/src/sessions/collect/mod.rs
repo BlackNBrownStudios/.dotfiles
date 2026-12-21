@@ -1,7 +1,7 @@
 //! A pass's rows (`fleet-sessions store collect`, the bash `collect`): one per session the local
 //! agent-panel, the park ledgers and every worker's panel name, then the pass's NIGHTLY, CHECKOUT
 //! and SHARED rows. The sources are read once into the pass cache (`sources`): the queue (`qall`,
-//! indexed for each row's slice, `Queue::row`), its live items, held asks, handed doc+ask items and
+//! indexed for each row's slice, `QueueIndex::row`), its live items, held asks, handed doc+ask items and
 //! item lines, the local panel and its restored panes, the PR store's checks. The rows are built in
 //! `--shards` shards at once, each taking the next line as it frees up, so a slow row holds one
 //! shard, and printed in line order. Why shards: a pass of 88 to 137 rows ran past its unit's
@@ -140,7 +140,7 @@ pub fn run(cfg: &Cfg, out: &mut dyn Write) -> Result<(), String> {
 
 /// What `sources` read for the rows.
 struct Sources {
-    queue: Queue,
+    queue: QueueIndex,
     /// `<slug>\t<project>: <slug>` per item dispatch started in a tmux session (dispatch_tag).
     items: String,
     /// The local agent-panel's output, its trailing newlines dropped.
@@ -169,7 +169,7 @@ fn sources(cfg: &Cfg, now: i64) -> Result<Sources, String> {
     }
     let qall = reads::text_of(&qall_path);
     let all = json::values(&qall);
-    let queue = Queue::index(&all);
+    let queue = QueueIndex::index(&all);
     fills::prs_prefetch(p);
     let live: Vec<&Value> = all
         .iter()
@@ -320,7 +320,7 @@ fn item_line(v: &Value) -> String {
 
 /// The pass's one queue read, indexed for the rows' slices. A row reads its slice, never the
 /// whole queue: a week of items is 3,500 lines and 7.5 MB (ar-6918).
-pub(super) struct Queue {
+pub(super) struct QueueIndex {
     /// Each item's JSON, in queue order.
     lines: Vec<String>,
     /// Its `validate:` slug, empty for none.
@@ -331,9 +331,9 @@ pub(super) struct Queue {
     live: Vec<usize>,
 }
 
-impl Queue {
-    fn index(all: &[Value]) -> Queue {
-        let mut q = Queue {
+impl QueueIndex {
+    fn index(all: &[Value]) -> QueueIndex {
+        let mut q = QueueIndex {
             lines: Vec::new(),
             valid: Vec::new(),
             idx: HashMap::new(),
@@ -672,9 +672,9 @@ mod tests {
     use super::*;
     use crate::sessions::landing;
 
-    fn queue(lines: &[&str]) -> Queue {
+    fn queue(lines: &[&str]) -> QueueIndex {
         let all: Vec<Value> = lines.iter().filter_map(|l| json::parse(l)).collect();
-        Queue::index(&all)
+        QueueIndex::index(&all)
     }
 
     fn slugs(rows: &str) -> String {

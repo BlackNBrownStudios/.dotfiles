@@ -14,7 +14,7 @@ use super::super::row::{self, AskPass, AskRow, ItemRow, WaitRow};
 use super::super::tail::{self, first_of, Cells, Tail, CELLS};
 use super::super::{fills, git, items, ledger, own_prs, probes, runs, waits};
 use super::reads::Real;
-use super::{append, Cfg, Cpu, Prof, Queue};
+use super::{append, Cfg, Cpu, Prof, QueueIndex};
 use crate::json::{self, Value};
 use std::cell::OnceCell;
 use std::collections::HashMap;
@@ -23,7 +23,7 @@ use std::path::Path;
 /// What every row of a pass reads.
 pub(super) struct Ctx<'a> {
     pub(super) cfg: &'a Cfg<'a>,
-    pub(super) queue: &'a Queue,
+    pub(super) queue: &'a QueueIndex,
     /// `<slug>\t<project>: <slug>` per item dispatch started (dispatch_tag).
     pub(super) items: &'a str,
     /// The local agent-panel's rows.
@@ -50,24 +50,19 @@ pub(super) fn build(ctx: &Ctx, p: &Pass, real: &Real, line: &str, prof: &Prof) -
         return None;
     };
     let mut r = Row::new(ctx, p, line);
-    macro_rules! step {
-        ($name:literal, $f:ident) => {
-            prof.step($name, Cpu::Thread, || r.$f())
-        };
-    }
     prof.step("fields", Cpu::Thread, || r.fields(&v));
-    step!("waits", waits);
-    step!("asks", asks);
-    step!("item", item);
+    step(prof, &mut r, "waits", Row::waits);
+    step(prof, &mut r, "asks", Row::asks);
+    step(prof, &mut r, "item", Row::item);
     r.chain_and_job();
-    step!("git", git);
-    step!("plan", plan);
+    step(prof, &mut r, "git", Row::git);
+    step(prof, &mut r, "plan", Row::plan);
     r.set("mine", health::own_slugs(r.v("item")).to_string());
-    step!("plan_items", plan_items);
-    step!("main", main);
-    step!("activity", activity);
+    step(prof, &mut r, "plan_items", Row::plan_items);
+    step(prof, &mut r, "main", Row::main);
+    step(prof, &mut r, "activity", Row::activity);
     r.bitem();
-    step!("wait", wait);
+    step(prof, &mut r, "wait", Row::wait);
     let out = prof.step("tail", Cpu::Thread, || r.tail(real));
     if blind.exists() {
         let _ = append(&p.file("blind"), r.v("sid"));
@@ -75,12 +70,17 @@ pub(super) fn build(ctx: &Ctx, p: &Pass, real: &Real, line: &str, prof: &Prof) -
     Some(out)
 }
 
+/// One of a row's steps, timed under its profile `name`.
+fn step<'a>(prof: &Prof, r: &mut Row<'a>, name: &str, f: fn(&mut Row<'a>)) {
+    prof.step(name, Cpu::Thread, || f(r));
+}
+
 /// A row being built: its values by bash name, the cells and the locals only its steps read.
 struct Row<'a> {
     ctx: &'a Ctx<'a>,
     p: &'a Pass<'a>,
     line: &'a str,
-    /// The row's slice of the queue (Queue::row), every queue reader's input.
+    /// The row's slice of the queue (QueueIndex::row), every queue reader's input.
     qrow: String,
     m: HashMap<&'static str, String>,
 }
