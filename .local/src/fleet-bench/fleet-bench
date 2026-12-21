@@ -133,11 +133,10 @@
 #                                Forgejo repos in the PR store) joined to the queue items that own them,
 #                                idle counted from the last commit: stranded (no running or
 #                                queued item, idle past pr_idle_h_max), blocked (red, conflicting or
-#                                pending checks, or green with a running item that never lands it, idle
-#                                past pr_blocked_h_max), queued (in GitHub's merge queue past
-#                                pr_queued_h_max since its enqueue) and aged (a draft, or one
-#                                opened before pr_window_d, that no live item works); off and mirror (a
-#                                GitHub mirror PR of a Forgejo repo) show in the listing and --json only;
+#                                pending checks, or green with a running item that never lands it, idle past
+#                                pr_blocked_h_max), queued (in GitHub's merge queue pr_queued_h_max since its
+#                                enqueue) and aged (a draft, or one opened before pr_window_d, that no live
+#                                item works); off and mirror (a GitHub mirror PR of a Forgejo repo) show in the listing and --json only;
 #                                a Forgejo PR's ref names its host (host/owner/repo#N); then the pushed
 #                                branches no PR owns, salvage/* included (land, open a PR or delete);
 #                                --check exits 1 on any in that class, 2 unreadable (stranded, blocked
