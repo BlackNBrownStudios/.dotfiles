@@ -106,6 +106,9 @@ checkouts() {
   run checkouts <(printf '%s\n' "$img")
   assert_output $'first\nretry'
   [ "$(grep -c 'uses: actions/checkout@' <<<"$img")" -eq 2 ] || fail "the image job has a checkout outside its capped pair"
+  [ "$(grep -c 'with: \*text-only$' <<<"$img")" -eq 2 ] || fail "the image job's pair is not both &text-only"
+  # The tag hashes tests/docker.sh's CONTEXT, so that directory must hold no file the list excludes.
+  ! git -C "$BATS_TEST_DIRNAME/../.." ls-files .local/src/tmux/patched | grep -qE '\.(ttf|jpe?g|png|woff2|webp|wav|pb)$' || fail "a binary type sits in the image's build context, which the text-only checkout drops"
 }
 
 @test "anchor_lines reads one anchored step and not the next" {
