@@ -229,6 +229,22 @@ pub fn phase_label(s: &str) -> Option<&str> {
     (d > 1 && !b.get(d).is_some_and(u8::is_ascii_alphanumeric)).then(|| &s[1..d])
 }
 
+/// The row a close-out phase line takes: `P<n> close out <row>: <title> (takes <row>)`, the line
+/// plan-phases.sh plan_loose_phase_text writes for a loose row (fleet-dispatch plan_file_loose). Such a phase
+/// is the row's own work, so the row's gates are its real ones and a wait on the plan's other phases is plan
+/// order (ar-10491). None for any other line.
+pub fn close_out_row(line: &str) -> Option<&str> {
+    let n = phase_label(line)?;
+    let rest = line[1 + n.len()..]
+        .trim_start()
+        .strip_prefix("close out ")?;
+    let (row, _) = rest.split_once(':')?;
+    (!row.is_empty()
+        && !row.contains(char::is_whitespace)
+        && rest.contains(&format!("(takes {row})")))
+    .then_some(row)
+}
+
 /// `[Pp]?[0-9]+(, *[Pp]?[0-9]+)*` at the start of `b`: where it ends and its numbers.
 fn phase_list_at(b: &[u8]) -> Option<(usize, Vec<u64>)> {
     let num = |i: usize| -> Option<(usize, u64)> {
@@ -1019,5 +1035,22 @@ mod tests {
         let keys = json::parse(r#"["P3 three"]"#).unwrap();
         assert_eq!(open_of(&l, "", &keys).unwrap(), "3");
         assert_eq!(open_of(&l, "1 2", &Value::Null).unwrap(), "2");
+    }
+
+    #[test]
+    fn close_out_row_reads_only_a_close_out_line_that_takes_its_row() {
+        let l = "P13 close out ar-10164: feat(dispatch): list.sh read verbs native (P9) (takes ar-10164)";
+        assert_eq!(close_out_row(l), Some("ar-10164"));
+        assert_eq!(
+            close_out_row(&format!("{l} (independent)")),
+            Some("ar-10164")
+        );
+        // NEGATIVE CONTROL: a phase that takes a row by its own words, or another row, is no close-out.
+        assert_eq!(
+            close_out_row("P2 Second (after 1; needs its fix), takes lv-2"),
+            None
+        );
+        assert_eq!(close_out_row("P3 close out lv-3: x (takes lv-4)"), None);
+        assert_eq!(close_out_row("close out lv-3: x (takes lv-3)"), None);
     }
 }
