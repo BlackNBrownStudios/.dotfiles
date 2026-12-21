@@ -34,7 +34,7 @@ pub const SECTIONS: &[(&str, &str, &[&str])] = &[
             "session", "land", "workers", "propose", "notify", "settings",
         ],
     ),
-    ("models", "Models and CI", &["model", "ci"]),
+    ("models", "Models", &["model"]),
     ("kpi", "KPI bars", &["kpi"]),
     ("queue", "Queue", &["queue"]),
     ("dispatch", "Dispatch", &["dispatch"]),
@@ -725,7 +725,7 @@ mod tests {
               {"key":"classes.on","group":"classes","type":"bool","value":true,"default":true,"source":"default"},
               {"key":"kinds.fix.enabled","group":"kinds","type":"bool","value":true,"default":true,"source":"default"},
               {"key":"kpi.judge_precision_min","group":"kpi","type":"int","value":90,"default":90,"source":"default"},
-              {"key":"ci.gate.on","group":"ci","type":"bool","value":true,"default":true,"source":"default"}],
+              {"key":"model.gate.on","group":"model","type":"bool","value":true,"default":true,"source":"default"}],
               "schedule":[]}"#,
         )
         .unwrap();
