@@ -21,10 +21,6 @@ pub const CI_TAINT: &str = ".+/ci";
 /// The taint home-config puts on a quarantined node, matched the same way.
 pub const DEGRADED_TAINT: &str = ".+/degraded";
 
-/// The taint `ci-node apply` puts on a node switched off for CI (`ci.<node>.ENABLED` no), matched
-/// the same way. Prometheus anchors a regex, so `.+/ci` never matches it.
-pub const CI_OFF_TAINT: &str = ".+/ci-off";
-
 /// The board's queries of the CI nodes' pods and resources, by name (`infra::instant_queries`).
 pub fn queries() -> Vec<(&'static str, String)> {
     vec![
@@ -36,8 +32,8 @@ pub fn queries() -> Vec<(&'static str, String)> {
         ("ci_alloc", alloc_query()),
         // What the pods of other namespaces request on each CI node: taken units too.
         ("ci_other", other_query()),
-        // Each node NotReady, quarantined (the degraded taint), off for CI (the ci-off taint) or
-        // cordoned, for the machine rows' state.
+        // Each node NotReady, quarantined (the degraded taint) or cordoned, for the machine rows'
+        // state.
         ("node_state", node_state_query()),
         // The warm Unity trees the CI nodes offer, by tree resource: what the Unity scale sets can
         // really run, whatever their maxRunners (`ci::unity`).
@@ -101,22 +97,21 @@ pub fn alloc_query() -> String {
 }
 
 /// The warm Unity trees by tree resource (`<domain>_unity_tree`, `<domain>_unity_build_tree`) on
-/// the CI nodes a pod can land on: none NotReady, quarantined, off for CI or cordoned
+/// the CI nodes a pod can land on: none NotReady, quarantined or cordoned
 /// (`node_state_query`'s states). A resource the cluster reports only on such nodes is 0, so no
 /// series means no node reports it at all (`ci::unity_trees` reads that as unread).
 pub fn trees_query() -> String {
     let trees = r#"kube_node_status_allocatable{resource=~".+_unity_(build_)?tree"}"#;
     format!(
-        r#"sum by (resource) ({trees} and on (node) kube_node_spec_taint{{key=~"{CI_TAINT}"}} unless on (node) kube_node_spec_taint{{key=~"{DEGRADED_TAINT}|{CI_OFF_TAINT}"}} unless on (node) (kube_node_status_condition{{condition="Ready",status="true"}} == 0) unless on (node) (kube_node_spec_unschedulable == 1)) or sum by (resource) ({trees} * 0)"#
+        r#"sum by (resource) ({trees} and on (node) kube_node_spec_taint{{key=~"{CI_TAINT}"}} unless on (node) kube_node_spec_taint{{key=~"{DEGRADED_TAINT}"}} unless on (node) (kube_node_status_condition{{condition="Ready",status="true"}} == 0) unless on (node) (kube_node_spec_unschedulable == 1)) or sum by (resource) ({trees} * 0)"#
     )
 }
 
 /// Each node's state, one series per state it is in: `NotReady` (its Ready condition is not
-/// true), `quarantined` (the home-config degraded taint, matched by name), `off for CI` (the
-/// `ci-node` taint) or `cordoned` (unschedulable). A healthy node has none.
+/// true), `quarantined` (the home-config degraded taint, matched by name) or `cordoned`
+/// (unschedulable). A healthy node has none.
 pub fn node_state_query() -> String {
     let degraded = format!(r#"max by (node) (kube_node_spec_taint{{key=~"{DEGRADED_TAINT}"}})"#);
-    let ci_off = format!(r#"max by (node) (kube_node_spec_taint{{key=~"{CI_OFF_TAINT}"}})"#);
     let tag =
         |q: &str, state: &str| format!(r#"label_replace({q}, "state", "{state}", "node", ".*")"#);
     [
@@ -125,7 +120,6 @@ pub fn node_state_query() -> String {
             "NotReady",
         ),
         tag(&degraded, "quarantined"),
-        tag(&ci_off, "off for CI"),
         tag(
             "max by (node) (kube_node_spec_unschedulable == 1)",
             "cordoned",
@@ -614,7 +608,7 @@ pub fn read_nodes() -> Result<BTreeMap<String, Booked>, String> {
     Ok(nodes_booked(&alloc, &requests))
 }
 
-/// Each node's states by machine, worst first: `NotReady`, `quarantined`, `off for CI`, `cordoned` (dropped
+/// Each node's states by machine, worst first: `NotReady`, `quarantined`, `cordoned` (dropped
 /// beside `quarantined`, which cordons the node as part of it). A healthy node is absent.
 pub fn node_states(infra: &Infra) -> BTreeMap<String, String> {
     let alias = infra.aliases();
@@ -627,7 +621,7 @@ pub fn node_states(infra: &Infra) -> BTreeMap<String, String> {
     by.into_iter()
         .filter_map(|(h, have)| {
             let quarantined = have.contains(&"quarantined");
-            let order = ["NotReady", "quarantined", "off for CI", "cordoned"];
+            let order = ["NotReady", "quarantined", "cordoned"];
             let line: Vec<&str> = order
                 .into_iter()
                 .filter(|o| have.contains(o) && !(quarantined && *o == "cordoned"))
