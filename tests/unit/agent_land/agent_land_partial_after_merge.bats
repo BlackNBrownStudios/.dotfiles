@@ -242,7 +242,7 @@ step_cmds() {
   local s1
   s1=after-deploy-42-$(printf '%s' 'notes projects --migrate game' | sha1sum | cut -c1-7)-dotfiles
   aq_add_stub; step_cmds notes; touch "$SANDBOX/aq.norunner"
-  printf 'The change.\n\nAfter deploy: notes projects --migrate game\n\nItem: ship\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\n\nAfter deploy: notes projects --migrate game\n\nItem: ship\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_success
   assert_line "deploy: warning: $s1 goes in as a session, not a job: agent-queue: --run names no agentctl runner: deploy-step has no /h/.config/agentctl/agents/deploy-step.conf"

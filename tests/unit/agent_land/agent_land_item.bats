@@ -22,7 +22,7 @@ EOF
   printf 'The change.\n\nItem: fix-crash\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   AGENT_QUEUE_ITEM=fix-crash run "$LAND" 42
   assert_success
-  assert_line --index 9 'board: closed "fix crash: on load" with pr:o/r#42 commit:fedcba987654'
+  assert_line --index 10 'board: closed "fix crash: on load" with pr:o/r#42 commit:fedcba987654'
   run board_calls
   assert_output 'notes --profile bnb ptask game done fix crash: on load --proof pr:o/r#42 commit:fedcba987654'
 }
