@@ -414,14 +414,60 @@ round_slot_hold() {
 # pick add up to the round's seconds.
 round_mark() { rs[$1]=$(( ${rs[$1]:-0} + SECONDS - rs_t )); rs_t=$SECONDS; }
 
-# round_steps_say -- summarize the completed round and retain its record; sparse indices name the launch files.
+# round_steps_say -- one `round steps:` line for the round start_round_run just ran, as `kick steps:` is a kick's, and
+# the same numbers as a record in ROUND_STEPS_LOG for `stats --kick`: the round's starts, each phase's seconds (pick is
+# start_round_pick's, the rest start_round_run's), the slowest launch with its item and host, the slowest worker pull,
+# and after `by host:` each host's slowest launch and its pull (a start with no host is `local`). Why: a round's logged
+# lines covered 3 of its 10 minutes, so the step holding rounds of 2+ starts (p50 240 s, p90 871 s) had no name or
+# host (ar-9010). A launch's seconds are start_item_launch's own (<dir>/<i>.secs), a pull's round_pull's (<dir>/pull.<host>).
+# The launches phase includes a kick's serve beside them (round_wait), which says a round steps line of its own.
 round_steps_say() {
-  local i rows line
-  rows=$(for i in "${!r_it[@]}"; do printf '%s\t%s\t%s\n' "$i" "${r_slug[i]}" "${r_host[i]:-local}"; done)
-  line=$(dispatch_store round-steps --dir "$d" --phases "$rd_pick ${rs[push_before]} ${rs[launches]} ${rs[finish]} ${rs[push_after]} ${rs[pull]}" \
-    --pull-hosts "$(printf '%s\n' "${!pull[@]}")" --marks "[${pick_marks:-}]" --nested "$([ -n "${KICK_SERVING:-}" ] && echo true || echo false)" \
-    --log "$ROUND_STEPS_LOG" --keep "$ROUND_STEPS_KEEP" --ts "$(date -Is)" <<<"$rows") || { say "round steps: could not summarize the round"; return 0; }
-  say "$line"
+  local i h s slow_i='' slow_s=-1 pslow='' pslow_s=-1 byhost='' total hostj pullj ph line
+  local -A hl=() hp=()
+  for i in "${!r_it[@]}"; do
+    s=$(cat "$d/$i.secs" 2>/dev/null); [[ "$s" =~ ^[0-9]+$ ]] || continue
+    h=${r_host[i]:-local}
+    if [ "$s" -gt "$slow_s" ]; then slow_s=$s slow_i=$i; fi
+    if [ "$s" -gt "${hl[$h]:--1}" ]; then hl[$h]=$s; fi
+  done
+  for h in "${!pull[@]}"; do
+    s=$(cat "$d/pull.$h" 2>/dev/null); [[ "$s" =~ ^[0-9]+$ ]] || continue
+    hp[$h]=$s
+    if [ "$s" -gt "$pslow_s" ]; then pslow_s=$s pslow=$h; fi
+  done
+  total=$rd_pick
+  for ph in push_before launches finish push_after pull; do total=$(( total + ${rs[$ph]:-0} )); done
+  line="${#r_it[@]} starts, pick ${rd_pick}s, push before ${rs[push_before]}s, launches ${rs[launches]}s"
+  [ -z "$slow_i" ] || line+=" (slowest ${r_slug[slow_i]} on ${r_host[slow_i]:-local})"
+  line+=", finish ${rs[finish]}s, push after ${rs[push_after]}s, pull ${rs[pull]}s"
+  [ -z "$pslow" ] || line+=" (slowest $pslow)"
+  line+="; ${total}s in all"
+  for h in "${!hl[@]}"; do byhost+="${byhost:+, }launch $h ${hl[$h]}s"; done
+  for h in "${!hp[@]}"; do byhost+="${byhost:+, }pull $h ${hp[$h]}s"; done
+  hostj=$(for h in "${!hl[@]}"; do printf '%s %s\n' "$h" "${hl[$h]}"; done | jq -Rnc '[inputs | split(" ") | {(.[0]): (.[1] | tonumber)}] | add // {}')
+  pullj=$(for h in "${!hp[@]}"; do printf '%s %s\n' "$h" "${hp[$h]}"; done | jq -Rnc '[inputs | split(" ") | {(.[0]): (.[1] | tonumber)}] | add // {}')
+  [ -z "$byhost" ] || line+="; by host: $byhost"
+  say "round steps: $line"
+  # Only rounds of 2 or more starts are kept (stats --kick's), and a serve's is flagged: its seconds are also inside the outer round's launches.
+  [ "${#r_it[@]}" -lt 2 ] || round_steps_record "$total" "$hostj" "$pullj" "${slow_i:+${r_slug[slow_i]}}" "${slow_i:+${r_host[slow_i]:-local}}" "${slow_s#-1}"
+}
+
+# round_steps_record <total s> <launch json> <pull json> <slowest item> <its host> <its s> -- the round's line in
+# ROUND_STEPS_LOG for round_steps_say (start_round_run's rd_pick, rs and r_it): {ts, starts, secs, phases, launch (host
+# -> its slowest launch's seconds), pull (host -> seconds), slowest, nested (a kick's serve, inside the outer round's launches)}. Appended, and cut to ROUND_STEPS_KEEP lines once
+# it is 100 over; a failed write is no failure of the round. pick_marks holds each attempt's substep microseconds.
+round_steps_record() {
+  local line nested=false
+  [ -z "${KICK_SERVING:-}" ] || nested=true
+  # bounded: second counts and a start count
+  line=$(jq -cn --arg ts "$(date -Is)" --argjson n "${#r_it[@]}" --argjson t "$1" --argjson l "$2" --argjson p "$3" \
+    --arg si "$4" --arg sh "$5" --argjson ss "${6:-0}" --argjson pick "$rd_pick" --argjson nested "$nested" --argjson pm "[${pick_marks:-}]" \
+    --argjson pb "${rs[push_before]}" --argjson la "${rs[launches]}" --argjson fin "${rs[finish]}" --argjson pa "${rs[push_after]}" --argjson pu "${rs[pull]}" \
+    '{ts: $ts, starts: $n, secs: $t, phases: {pick: $pick, push_before: $pb, launches: $la, finish: $fin, push_after: $pa, pull: $pu},
+      pick_marks: $pm, nested: $nested, launch: $l, pull: $p, slowest: {item: $si, host: $sh, secs: $ss}}') || return 0
+  { mkdir -p "${ROUND_STEPS_LOG%/*}" && printf '%s\n' "$line" >> "$ROUND_STEPS_LOG"; } 2>/dev/null || { say "round steps: cannot append to $ROUND_STEPS_LOG, so stats --kick will not see this round"; return 0; }
+  [ "$(wc -l < "$ROUND_STEPS_LOG")" -le $(( ROUND_STEPS_KEEP + 100 )) ] ||
+    { tail -n "$ROUND_STEPS_KEEP" "$ROUND_STEPS_LOG" > "$ROUND_STEPS_LOG.$$" && mv -f "$ROUND_STEPS_LOG.$$" "$ROUND_STEPS_LOG"; } 2>/dev/null || rm -f "$ROUND_STEPS_LOG.$$"
 }
 
 # round_wait -- wait for each launch of start_round_run (its left: pid -> round index) into its rcs, in the order they
