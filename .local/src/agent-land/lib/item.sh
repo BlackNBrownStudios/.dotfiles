@@ -331,9 +331,9 @@ reopen_part_row() {
   IFS=$'\x1f' read -r prof proj lane id back noted <<<"$part_row"
   w=(); [ -z "$prof" ] || w=(--profile "$prof")
   w+=(ptask "$proj"); [ "$lane" != agent ] || w+=(--owner agent)
-  if ! read_open; then
-    echo "board: agent-queue list failed, so \"$id\" is not known free of another open item; reopen by hand: notes ${w[*]} unstart $id"
-  elif other=$(row_worker "$proj:$id") && [ -n "$other" ]; then
+  if ! other=$(row_worker "$proj:$id"); then
+    echo "board: agent-queue owner-check failed, so \"$id\" is not known free of another open item; reopen by hand: notes ${w[*]} unstart $id"
+  elif [ -n "$other" ]; then
     echo "board: \"$id\" left as is, $other works it now"
   elif out=$(notes "${w[@]}" unstart "$id" 2>&1); then
     echo "board: \"$id\" back to open, its item $back was returned unfinished"
@@ -541,17 +541,19 @@ after_merge_add() {
 # misses in a week, ar-8836). Its area is deploy, not after-merge: `notes ptask` links a row to its area system's
 # standing epic, and after-merge is no system (hc-1842). A <run> makes it a job item (`--mode job --run <run>`) that
 # dispatch runs with no Claude session, as a command After deploy: step or an after-merge step with a Command: is
-# (ar-10195, ar-10524).
+# (ar-10195, ar-10524). A job add the queue refuses for its runner (`--run names no agentctl runner`: this host's
+# stowed confs lag a runner conf that just merged) goes in again as a session, which runs any step, and says why:
+# #6480 landed on hp-victus 13 minutes after deploy-step.conf merged, before its stow link, and its step was lost (ar-10744).
 merge_step_add() {
-  local out rc=0 title=${5:-"check(deploy): $4 (left by $pr_ref)"} job=()
-  [ -z "${7:-}" ] || job=(--mode job --run "$7")
-  out=$(aq_retry add --project "$project" --priority high --from "item:$item" --slug "$2" --tags "$3" "${job[@]}" "$title"$'\n\n'"$6" 2>&1) || rc=$?
+  local out rc title=${5:-"check(deploy): $4 (left by $pr_ref)"} run=${7:-} why=''
+  while rc=0; out=$(aq_retry add --project "$project" --priority high --from "item:$item" --slug "$2" --tags "$3" ${run:+--mode job --run "$run"} "$title"$'\n\n'"$6" 2>&1) || rc=$?; [ -n "$run" ] && [[ "$(lastline "$out")" == "agent-queue: --run "* ]]; do
+    why=$(lastline "$out") run=''; echo "$1: warning: $2 goes in as a session, not a job: $why" >&2; done
   case "$rc" in
-    0) echo "$1: added $2${7:+ as a job ($7)}: $4" ;;
+    0) echo "$1: added $2${run:+ as a job ($run)}${why:+ as a session}: $4" ;;
     5) echo "$1: $2 filed on the $project board, the queue takes it from there: $4" ;;
     4) echo "$1: $2 already ran: $4" ;;
     *) if [[ "$out" == *"already in the queue"* ]]; then echo "$1: $2 already queued: $4"
-       else echo "$1: not added ($(lastline "$out")): agent-queue add --project $project --priority high --from item:$item --slug $2 --tags '$3'${7:+ --mode job --run '$7'} '$title'" >&2; fi ;;
+       else echo "$1: not added ($(lastline "$out")): agent-queue add --project $project --priority high --from item:$item --slug $2 --tags '$3'${run:+ --mode job --run '$run'} '$title'" >&2; fi ;;
   esac
 }
 
@@ -652,13 +654,13 @@ locate_row() {
   row=$(printf '%s\n' "${w[@]}" done "$row_key" --proof)
 }
 
-read_open() { [ -n "$queue_read" ] || { queue_items=$(aq_retry list --json 2>/dev/null) && queue_read=1; }; }
-
-# row_worker <board>:<id> -> the slug of another open item (read_open) that works or takes that row, else nothing.
-# A row two items name closes with the last of them to land, never under the other: agent-queue's
-# link_row and repoint_row (fleet src/queue/setrows.rs) keep the same rule (ar-1793).
+# row_worker <board>:<id> -> the slug of another open item that works or takes that row, else nothing; rc 1
+# when the queue cannot be read. A row two items name closes with the last of them to land, never under the
+# other. The rule is agent-queue's one owner rule (owner-check, fleet src/queue/owners.rs `works_row`) (ar-1793).
 row_worker() {
-  jq -rs --arg r "${1,,}" --arg s "$item" 'first(.[] | select(.slug != $s and ((.row // "" | ascii_downcase) == $r or ((.takes // "" | ascii_downcase | split(" ")) | index($r)) != null)) | .slug) // empty' <<<"$queue_items"
+  local out rc=0
+  out=$(aq_retry owner-check ${item:+--self "$item"} --row "$1" 2>/dev/null) || rc=$?
+  case $rc in 0) ;; 3) cut -f2 <<<"$out" ;; *) return 1 ;; esac
 }
 
 # item_taken_rows -> the id of each row the item takes (its `takes:`, one `<board>:<id>` each), one a line, its
@@ -685,14 +687,13 @@ close_rows() {
   local ids feed id hit prof proj lane out flag other
   ids=$(printf '%s\n' "$@")
   feed=$(notes board --json 2>/dev/null) || { echo "rows: notes board --json failed; close by hand: $(paste -sd' ' <<<"$ids")"; return 0; }
-  read_open || { echo "rows: agent-queue list failed, so no row is known free of another open item; close by hand: $(paste -sd' ' <<<"$ids")"; return 0; }
   while IFS= read -r id; do
     hit=$(jq -r --arg id "$id" '[.rows[]? | select(.id == $id)] | if length == 1 then .[0] | [.profile // "", .project // "", .owner // ""] | join("\u001f") else empty end' <<<"$feed" 2>/dev/null) ||
       { echo "rows: notes board --json was not JSON; close by hand: $(paste -sd' ' <<<"$ids")"; return 0; }
     if [ -z "$hit" ]; then echo "rows: $id is not one open row on any board, left as is"; continue; fi
     IFS=$'\x1f' read -r prof proj lane <<<"$hit"
     flag=(); [ "$lane" = agent ] && flag=(--owner agent)
-    other=$(row_worker "$proj:$id")
+    other=$(row_worker "$proj:$id") || { echo "rows: agent-queue owner-check failed, so $id is not known free of another open item; close by hand: notes --profile $prof ptask $proj ${flag[*]:+${flag[*]} }done $id --proof pr:${pr_ref:-$pr}"; continue; }
     if [ -n "$other" ]; then
       echo "rows: $id left open, $other still works it (if it is dropped: notes --profile $prof ptask $proj ${flag[*]:+${flag[*]} }done $id --proof pr:${pr_ref:-$pr})"
       continue

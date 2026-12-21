@@ -8,13 +8,12 @@
 //! arm here reads the flags and stdin and prints.
 
 use super::{
-    first_at, flags_only, json_flag, known_flags, need, print, print_lines, rows_at, stdin_value,
+    first_at, flags_only, known_flags, need, print, print_lines, rows_at, stdin_value,
     stdin_values, text_of, values_of, whole, Call, Fail,
 };
 use crate::bench::canary_cmd::{read_tasks, retire, source_why, task_files};
 use crate::bench::chain_local::{self as chain, Local};
 use crate::bench::kpi_logs::{self, CloseStart};
-use crate::bench::records;
 use crate::bench::{
     canary as can, forecast, items, kpi, outcomes, prio, prom, review, sample, scorecard,
 };
@@ -123,7 +122,6 @@ fn band1(c: &Call) -> Result<bool, Fail> {
         "canary-tasks" => canary_tasks(c)?,
         "canary-source-why" => canary_source_why(c)?,
         "canary-retire" => canary_retire(c)?,
-        "respond-log" => respond_log(c)?,
         "claimed" => {
             flags_only(c, &[])?;
             let rows = stdin_values()?;
@@ -182,22 +180,6 @@ fn queue_view(c: &Call) -> Result<(), Fail> {
     let (kept, err) = items::queue_view(&rows, need(c, "--states")?, need(c, "--since")?);
     print_lines(&kept)?;
     err.map_or(Ok(()), |e| Err(Fail::Read(e)))
-}
-
-/// respond-log: one response row appended to --file.
-fn respond_log(c: &Call) -> Result<(), Fail> {
-    flags_only(
-        c,
-        &["--file", "--now", "--fact", "--actor", "--action", "--ref"],
-    )?;
-    let rec = records::respond(
-        json_flag(c, "--now")?,
-        need(c, "--fact")?,
-        need(c, "--actor")?,
-        need(c, "--action")?,
-        need(c, "--ref")?,
-    );
-    append(need(c, "--file")?, &rec)
 }
 
 /// local-figures: chain_local's lines, from the doctor's last run in --doctor, the dups command
@@ -296,12 +278,6 @@ fn canary_retire(c: &Call) -> Result<(), Fail> {
         true => Ok(()),
         false => Err(Fail::No),
     }
-}
-
-/// A record appended to a JSON-lines file as one compact line, as `jq -c ... >> file` did.
-fn append(path: &str, rec: &Value) -> Result<(), Fail> {
-    agent_core::files::append(std::path::Path::new(path), &(rec.to_json() + "\n"))
-        .map_err(|e| Fail::Read(format!("{path}: {e}")))
 }
 
 /// epic-freeze and epic-score: the epics document on stdin, as of --now.

@@ -232,9 +232,11 @@ ledger_points() {
 
 # ledger_local <now> -> loop_dark, lesson_held_share and the worktree counts
 ledger_local() {
-  local t=$1
+  local t=$1 f=$FINDINGS r=$RESPONSES
   # loop_dark: the dark episodes still firing; `fleet-bench loop` lists every episode, cleared ones too
-  loop_episodes "$t" $((t - LOOP_WINDOW_S)) | jq -sr '"loop_dark=\(map(select(.dark and .open)) | length)"'
+  [ -s "$f" ] || f=/dev/null
+  [ -s "$r" ] || r=/dev/null
+  bench_store loop-episodes --now "$t" --since $((t - LOOP_WINDOW_S)) --kpi "$KPI_THRESHOLDS" --findings "$f" --responses "$r" | jq -sr '"loop_dark=\(map(select(.dark and .open)) | length)"'
   # lesson_held_share: of the lessons with a sig whose before and after windows are both read, the share
   # that held (session-outcomes lessons); ? when none has a verdict yet or the cache cannot be read
   echo "lesson_held_share=$($BENCH_LESSONS_CMD 2>/dev/null | jq -er '(.held + .recurring) as $n
