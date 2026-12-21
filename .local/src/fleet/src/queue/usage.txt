@@ -140,7 +140,7 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       the one field every reader counts; a set on a done item stamps it again.
   backfill-outcome [--days N] [--dry-run]    stamp outcome: on the done items of the last N days (30) that lack it or disagree
   backfill-briefs [--dry-run | --check]    each open agent row with no brief gets the brief of the item that worked it, and an open
-      item with no row (not canary, trainee, auto:epics or ask:, nor one whose row intake decides, intake:) gets a story row with its brief: the row is the one record of a brief
+      item with no row (not a job, a board row's, canary, trainee, auto:epics or ask:, nor one whose row intake decides, intake:) gets a story row with its brief: the row is the one record of a brief
   link <slug> <board>:<id> [profile=<p>] [owner=<o>] [--free]   give an item with no row its filed or named row and mark the row by the item's state (triage's link_item, agent-land's Task: link); refused when it has a row, and with --free (route) when another active item works the row
   edit <slug> [task...]    replace a queued item's task (the brief its session gets) and its board row's brief, from args or stdin
   comment <slug> [--by <author>] [text...]    add a dated line to an active item's `## Comments` block, from args or stdin: its next run
