@@ -10,58 +10,67 @@ const ANSWER: &[Param] = &[
 ];
 const DECISION: &[Param] = &[req("target", Kind::Word), opt("by", Kind::Word)];
 const ID: &[Param] = &[req("target", Kind::Word)];
+// mechanism: preserves the web answer request-size bound; this is no operator setting.
 const MAX_ANSWER: usize = 8 * 1024;
 
 pub(super) fn rows() -> [Def; 5] {
     [
-        ask_row(
+        decision_row(
             "ask-answer",
             "Answer",
             "answer",
             "answer the pending ask",
             ANSWER,
             &["agent-ask answer"],
+            Record::Ask,
         ),
-        ask_row(
+        decision_row(
             "ask-park",
             "Park",
             "park",
             "park the ask until its revisit date",
             ID,
             &["agent-ask park"],
+            Record::Ask,
         ),
-        ask_row(
+        decision_row(
             "ask-unpark",
             "Unpark",
             "release",
             "put the parked ask back now",
             ID,
             &["agent-ask unpark"],
+            Record::Ask,
         ),
-        proposal_row(
+        decision_row(
             "proposal-accept",
             "Accept",
             "accept",
             "run the proposal and record its acceptance",
+            DECISION,
             &["agent-propose accept"],
+            Record::Proposal,
         ),
-        proposal_row(
+        decision_row(
             "proposal-reject",
             "Reject",
             "reject",
             "reject the proposal without running it",
+            DECISION,
             &["agent-propose reject"],
+            Record::Proposal,
         ),
     ]
 }
 
-fn ask_row(
+fn decision_row(
     name: &'static str,
     label: &'static str,
     verb: &'static str,
     describe: &'static str,
     params: &'static [Param],
     cli: &'static [&'static str],
+    on: Record,
 ) -> Def {
     Def {
         name,
@@ -70,52 +79,32 @@ fn ask_row(
         params,
         cli,
         verb,
+        on,
         danger: false,
         confirm: Confirm::No,
-        on: Record::Ask,
         noun: "ask",
         build: Build::Do(|d, a, ctx| {
-            let id = &a["target"];
-            if !crate::boards::ask_id_ok(id) {
-                return Err("bad ask id".into());
-            }
-            let verb = if d.verb == "release" {
-                "unpark"
+            let argv = if d.on == Record::Proposal {
+                crate::proposals::decision_argv(d.verb, &a["target"])?
             } else {
-                d.verb
+                ask_argv(d.verb, a)?
             };
-            let mut argv = sa::argv(&["agent-ask", verb, id]);
-            if d.verb == "answer" {
-                argv.push(answer_text(&a["answer"])?);
-            }
             Ok(one(with_options(argv, a, ctx, &["by", "quote"])?))
         }),
     }
 }
 
-fn proposal_row(
-    name: &'static str,
-    label: &'static str,
-    verb: &'static str,
-    describe: &'static str,
-    cli: &'static [&'static str],
-) -> Def {
-    Def {
-        name,
-        label,
-        describe,
-        cli,
-        verb,
-        danger: false,
-        confirm: Confirm::No,
-        on: Record::Proposal,
-        noun: "ask",
-        params: DECISION,
-        build: Build::Do(|d, a, ctx| {
-            let argv = crate::proposals::decision_argv(d.verb, &a["target"])?;
-            Ok(one(with_options(argv, a, ctx, &["by"])?))
-        }),
+fn ask_argv(verb: &str, args: &Args) -> Result<Vec<String>, String> {
+    let id = &args["target"];
+    if !crate::boards::ask_id_ok(id) {
+        return Err("bad ask id".into());
     }
+    let verb = if verb == "release" { "unpark" } else { verb };
+    let mut argv = sa::argv(&["agent-ask", verb, id]);
+    if verb == "answer" {
+        argv.push(answer_text(&args["answer"])?);
+    }
+    Ok(argv)
 }
 
 fn answer_text(text: &str) -> Result<String, String> {
