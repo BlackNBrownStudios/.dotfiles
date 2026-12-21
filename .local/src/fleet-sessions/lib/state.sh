@@ -203,7 +203,9 @@ pass() {
   prof collect collect < /dev/null > "$CACHE/rows" &
   PASS_PID=$!
   set +m
-  wait "$PASS_PID"
+  # A collect that failed built no rows, which is no fact about any session: every row is blind, so
+  # tick keeps the last state and close --self waits (keep_blind's `*`).
+  wait "$PASS_PID" || { unreadable collect; echo '*' >> "$CACHE/blind"; }
   PASS_PID=
   PASS_ROWS="$(< "$CACHE/rows")"
 }

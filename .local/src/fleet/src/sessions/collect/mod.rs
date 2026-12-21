@@ -422,7 +422,7 @@ fn shards(ctx: &row::Ctx, panel: &str, prof: &Prof) -> Result<Vec<String>, Strin
         };
         let mut out = Vec::new();
         while let Some((i, line)) = next() {
-            if let Some(r) = row::build(ctx, &p, &real, &line, prof) {
+            if let Some(r) = guarded(|| row::build(ctx, &p, &real, &line, prof), &p, &line) {
                 out.push((i, r));
             }
         }
@@ -451,6 +451,18 @@ fn shards(ctx: &row::Ctx, panel: &str, prof: &Prof) -> Result<Vec<String>, Strin
         eprintln!("fleet-sessions: {e}");
     }
     Ok(rows)
+}
+
+/// `build`'s row, or None, its session blind, when it panics: one row's bad input costs that row,
+/// which keeps its last cells (its id and `+` in `blind`, keep_blind's), never the pass's other
+/// rows. The panic hook has already printed where it failed.
+fn guarded(build: impl FnOnce() -> Option<String>, p: &Pass, line: &str) -> Option<String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(build)).unwrap_or_else(|_| {
+        let sid = json::parse(line).map_or_else(|| "-".into(), |v| text_or_dash(v.at("session_id")));
+        eprintln!("fleet-sessions: the row of session {sid} failed to build, so it keeps its last cells");
+        let _ = append(&p.file("blind"), &format!("{sid}\n+"));
+        None
+    })
 }
 
 /// FLEET_ROW_SHARDS as a count: digits, no leading zero, not 0; None for any other value.
@@ -723,6 +735,19 @@ mod tests {
         assert_eq!(item_line(&v), want);
         let v = json::parse(r#"{"state":"queued","slug":"t","finished":"soon","pr":5}"#).unwrap();
         assert_eq!(item_line(&v), "queued\t-\t-\tt\t0\t5\t-\t-");
+    }
+
+    #[test]
+    fn a_row_that_panics_costs_its_own_row_and_keeps_its_last_cells() {
+        let dir = crate::test_util::Scratch::new("collect-guarded");
+        let cache = dir.0.to_string_lossy().into_owned();
+        let p = crate::sessions::fills::tests::pass(&cache, "");
+        let blind = dir.0.join("blind");
+        let line = r#"{"session_id":"s1"}"#;
+        assert_eq!(guarded(|| Some("row".into()), &p, line).as_deref(), Some("row"));
+        assert!(!blind.exists(), "a row that builds marks nothing");
+        assert_eq!(guarded(|| panic!("bad input"), &p, line), None);
+        assert_eq!(std::fs::read_to_string(&blind).unwrap(), "s1\n+\n");
     }
 
     #[test]
