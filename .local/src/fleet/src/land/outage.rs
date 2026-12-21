@@ -140,7 +140,7 @@ fn read_incidents() -> Option<String> {
     incidents(&String::from_utf8_lossy(&out.stdout))
 }
 
-/// git in the cwd: its stdout without the trailing newlines, else the last line it printed.
+/// git in the cwd: its stdout without the trailing newlines, else the line naming the cause.
 fn git(args: &[&str]) -> Result<String, String> {
     run_text(Command::new("git").args(args))
 }
