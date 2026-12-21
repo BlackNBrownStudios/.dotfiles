@@ -534,9 +534,8 @@ load 'common'
   # lane_run), the launched session's preflight show first, as wt new starts it before the record.
   run "$AQ" add --project game --mode plan --slug p1 "plan this"
   assert_success
-  local kind i
-  read -r kind i < <("$AQ" events --take)
-  assert_equal "$kind $i" "start p1"
+  assert_equal "$(asked)" "start p1"
+  local i=p1
   export AGENT_QUEUE_LOCK_WAIT=1
   "$AQ" show "$i" --json >/dev/null
   "$AQ" set "$i" session=lab:agent-1 account=main origin=hand model=opus agent=claude routed= >/dev/null
@@ -549,22 +548,6 @@ load 'common'
   [ "$(field "$f" sessions)" = sid-s ]
   [ "$(field "$f" lane_run)" = run1 ]
   [ -n "$(field "$f" started)" ]
-}
-
-@test "events --take hands each asked start over once, only while its item is queued, and a second ask of one is one start (ar-11080)" {
-  for s in e1 e2 e3; do "$AQ" add --project game --mode plan --slug "$s" "plan $s" >/dev/null; done
-  # A pass started e2 before the kick read its event, and e3 was dropped.
-  "$AQ" move e2 running >/dev/null
-  "$AQ" drop e3 --why "not wanted" >/dev/null
-  "$AQ" start e1 >/dev/null 2>&1 || true   # asked again by hand
-  run "$AQ" events --take
-  assert_success
-  assert_output "$(printf 'start\te1')"
-  run "$AQ" events --take
-  assert_success
-  assert_output ''
-  run "$AQ" events
-  assert_failure 2
 }
 
 @test "an item in two active states stops every command that resolves it, naming both files, and writes neither; one copy again works (plan cheerful-stardust P12)" {

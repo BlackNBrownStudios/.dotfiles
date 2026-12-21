@@ -30,6 +30,8 @@ setup() {
 # (fleet src/queue/events.rs). assert_asked <line> wants that whole line, refute_asked <words> no line holding them.
 asked() { cat "$AGENT_QUEUE_DIR"/events/* 2>/dev/null | tr '\t' ' '; }
 assert_asked() { local a; a=$(asked); grep -qxF -- "$1" <<<"$a" || fail "not asked: $1; asked: $a"; }
+# served: dispatch took what was asked.
+served() { rm -f -- "$AGENT_QUEUE_DIR"/events/*; }
 refute_asked() { ! asked | grep -F -- "$1" || fail "asked: $1"; }
 
 # The file is a redirect, not an operand: awk reads stdin for an empty one, which hangs a local run (ar-3455).

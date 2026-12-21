@@ -11,7 +11,7 @@ load 'common'
   run "$AQ" move ph1 done --status ok
   assert_success
   assert_equal "$(asked)" 'pull lv-9'
-  "$AQ" events --take >/dev/null
+  served
   # NEGATIVE CONTROLS: a failed close and an item with no row pull nothing.
   "$AQ" add --project level --running --slug f1 "fails" >/dev/null
   "$AQ" move f1 done --status failed >/dev/null
@@ -74,7 +74,7 @@ load 'common'
   assert_line --index 4 --regexp '^would queue my-plan-p6	phases 6	after my-plan-p4$'
   [ "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" -eq 1 ]
   AGENT_QUEUE_START=0 "$AQ" move base done --status ok >/dev/null
-  "$AQ" events --take >/dev/null; : > "$NOTES_FIXTURE/calls.log"   # the close's own pull is not the add's
+  served; : > "$NOTES_FIXTURE/calls.log"   # the close's own pull is not the add's
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --after base --priority high --tags ui
   assert_success
   # P2 can start, so it alone is queued; each phase whose line names another is its own board row, gated #after/ the row it waits on.

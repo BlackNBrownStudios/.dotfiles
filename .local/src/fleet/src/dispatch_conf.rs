@@ -101,6 +101,11 @@ impl Conf {
     }
 }
 
+/// The dispatch store's verdicts file: under `$FLEET_DISPATCH_DIR`, else the agent store's `dispatch` dir.
+pub fn verdicts_file() -> PathBuf {
+    agent_core::store::env_dir("FLEET_DISPATCH_DIR", "dispatch").join("verdicts.jsonl")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

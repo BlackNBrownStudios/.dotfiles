@@ -706,7 +706,7 @@ cmd_promote() {
 # --queue-only (an item closed under AGENT_QUEUE_START=0, the shepherd's idle close) queues the rows and
 # starts none.
 cmd_pull_after() {
-  local id='' board c pri err rc queue_only='' a
+  local id='' board c pri err rc queue_only='' a held
   for a in "$@"; do
     case "$a" in
       --queue-only) queue_only=1 ;;
@@ -715,7 +715,6 @@ cmd_pull_after() {
     esac
   done
   [ -n "$id" ] || { say "usage: fleet-dispatch pull-after [--queue-only] <row id>"; return 2; }
-  local held
   if held=$(stage_held promote); then say "pull-after $id: promote is held, so the rows after it stay on the board (${held#held: })"; return 0; fi
   # The dispatch hold stops starts only: the rows are queued and the pass after its release starts them.
   ! stage_held dispatch >/dev/null || queue_only=1

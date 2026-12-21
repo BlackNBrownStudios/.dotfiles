@@ -15,6 +15,7 @@ pub mod cli;
 #[cfg(feature = "front")]
 pub mod covered;
 pub mod direct;
+pub mod events;
 pub mod held;
 pub mod hop;
 pub mod hosts;

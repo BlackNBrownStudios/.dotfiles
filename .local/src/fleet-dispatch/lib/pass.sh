@@ -310,26 +310,9 @@ pass_room() {
   return 0
 }
 
-# serve_events -- what the queue asked for since the last read (agent-queue events --take, each once): a start of a
-# queued item (an add the human waits on, agent-queue start) or a pull of the rows behind a row whose item closed ok
-# (cmd_pull_after). Each runs as its own fleet-dispatch, as a hand start does: past the pace target, beside a pass
-# in its start phase, and in no global of this one. A failed start leaves its item queued, and a failed pull its rows
-# on the board, for a pass. Under the dispatch hold a start is dropped, as the add itself would have (dispatch_held); a pull still
-# queues its rows.
-serve_events() {
-  local evs kind id only
-  evs=$(agent-queue events --take) || { say "agent-queue events failed, so a start or pull it was asked for waits for a pass"; return 0; }
-  [ -n "$evs" ] || return 0
-  while IFS=$'\t' read -r -u 3 kind id only; do
-    case "$kind" in
-      start)
-        ! stage_held dispatch >/dev/null || { logline "start of $id asked under the dispatch hold: it stays queued"; continue; }
-        "$SPLIT_BIN/fleet-dispatch" start --item "$id" </dev/null 3<&- 9>&- || logline "start of $id asked by agent-queue exited $?: a pass starts it if it is still queued" ;;
-      pull) "$SPLIT_BIN/fleet-dispatch" pull-after ${only:+"--$only"} "$id" </dev/null 3<&- 9>&- || logline "pull-after $id asked by agent-queue exited $?: a pass promotes the rows after it" ;;
-      *) say "agent-queue events: no such event: $kind $id" ;;
-    esac
-  done 3<<<"$evs"
-}
+# serve_events -- run what the queue asked for since the last read (src/dispatch/events.rs), without the kick's lock fd
+# (9), which a session it starts would keep. A failure is its own line there and stops no pass.
+serve_events() { "$SPLIT_BIN/fleet-dispatch" serve-events </dev/null 9>&- || :; }
 
 # cmd_kick -- the fast path an event runs: start what is already queued against the room, all of it at once (start_items).
 # The same gates, pace target and start as a pass (load_gates, pass_room, run_queue), over the queue as it
@@ -341,8 +324,7 @@ cmd_kick() {
   KICK=1 DRY=0
   local KICK_BEGIN=$EPOCHSECONDS   # every line this kick settles names it (settle, ar-9151)
   mkdir -p "$DIR"
-  kick_wake   # before the lock, so a stand-down names the wake it leaves to the pass
-  serve_events   # before the lock too: what the queue asked for waits on no pass
+  kick_wake; serve_events   # before the lock, so a stand-down names the wake it leaves to the pass, and what the queue asked for waits on no pass
   exec 9>"$DIR/.lock"
   local locked=1
   if ! flock -n 9; then
@@ -627,8 +609,7 @@ kick_serve() {
   # The round's own per-pass state (pass_reset) is its, not the serve's.
   local HUMAN_PASS=0 RUN_GATED=0 QUEUE_HELD='' CHECKOUT_HELD='' NO_ROOM=''
   local -a NO_ROUTE=()
-  serve_events
-  ! pass_waiting || return 1
+  serve_events; ! pass_waiting || return 1
   ! stage_held dispatch >/dev/null || return 1
   # The round's launches until this wake, so the serve's own marks time only its reads and starts.
   pass_mark "${round_of}launches until a wake"

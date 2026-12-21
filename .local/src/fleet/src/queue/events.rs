@@ -1,8 +1,8 @@
 //! What the queue asks dispatch to do now, as a file in <queue dir>/events: `<slug>.start`, start this
 //! queued item (writers::start_at_add), and `<row id>.pull`, an item of this row closed ok, so pull the
 //! rows gated `#after/` it (moveverbs.rs). The queue writes one and wakes dispatch, and never runs it:
-//! dispatch takes them with `agent-queue events --take` on a kick and on each timed pass (serve_events,
-//! fleet-dispatch lib/pass.sh), on the lease holder, which gets another machine's through the store sync.
+//! dispatch takes them (`fleet-dispatch serve-events`, dispatch/events.rs) on a kick and on each timed pass,
+//! on the lease holder, which gets another machine's through the store sync.
 //!
 //! An event is served once at most. One that is lost, or whose start fails, leaves its item in queued/ and
 //! its rows on the board, where a pass finds them, so nothing here is retried.
@@ -15,9 +15,8 @@ use super::{gate, itemevent, store};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-const USAGE: &str = "usage: agent-queue events --take";
-
 /// One thing asked of dispatch.
+#[derive(Debug, PartialEq)]
 pub enum Ask<'a> {
     /// Start this queued item.
     Start(&'a str),
@@ -26,7 +25,7 @@ pub enum Ask<'a> {
 }
 
 impl Ask<'_> {
-    /// The event's file name, and its text: the line `events --take` prints for it.
+    /// The event's file name, and its text, which `read` reads back.
     fn parts(&self) -> (String, String) {
         match self {
             Ask::Start(slug) => (format!("{slug}.start"), format!("start\t{slug}\n")),
@@ -35,6 +34,22 @@ impl Ask<'_> {
                 (format!("{id}.pull"), format!("pull\t{id}{only}\n"))
             }
         }
+    }
+}
+
+/// An event's text as what it asks; None for one that is half written or names no event.
+pub fn read(text: &str) -> Option<Ask<'_>> {
+    let (kind, rest) = text.trim_end().split_once('\t')?;
+    let (id, queue_only) = match rest.split_once('\t') {
+        None => (rest, false),
+        Some((id, "queue-only")) => (id, true),
+        Some(_) => return None,
+    };
+    match kind {
+        _ if id.is_empty() => None,
+        "start" if !queue_only => Some(Ask::Start(id)),
+        "pull" => Some(Ask::Pull { id, queue_only }),
+        _ => None,
     }
 }
 
@@ -96,14 +111,13 @@ fn take(dir: &Path) -> Vec<String> {
             eprintln!("agent-queue: {} not taken: {e}", f.display());
             continue;
         }
-        let line = text.trim_end();
-        let live = match line.split_once('\t') {
-            Some(("start", slug)) => queued(dir, slug),
-            Some(("pull", id)) => !id.is_empty(),
-            _ => false,
+        let live = match read(&text) {
+            Some(Ask::Start(slug)) => queued(dir, slug),
+            Some(Ask::Pull { .. }) => true,
+            None => false,
         };
         if live {
-            out.push(line.to_string());
+            out.push(text);
         }
     }
     out
@@ -113,33 +127,20 @@ fn queued(dir: &Path, slug: &str) -> bool {
     matches!(gate::find_item(dir, slug), Ok(Some(f)) if store::state_of(dir, &f.to_string_lossy()) == "queued")
 }
 
-/// `agent-queue events --take`: dispatch's read, a line an event. The store is synced only when one was
-/// taken, as every kick asks.
-pub fn events(args: &[String]) -> i32 {
-    if !matches!(args, [a] if a == "--take") {
-        die(USAGE);
-        return 2;
-    }
-    let s = match setting() {
-        Ok(s) => s,
-        Err(rc) => return rc,
-    };
+/// What was asked since the last call, each event's text (`read`) handed over once. The store is synced only
+/// when one was taken, as every kick asks. Err is an exit code, its why already said.
+pub fn taken() -> Result<Vec<String>, i32> {
+    let s = setting()?;
     // Most kicks find none, and that read needs no lock.
     if std::fs::read_dir(s.dir.join("events")).map_or(true, |mut d| d.next().is_none()) {
-        return 0;
+        return Ok(Vec::new());
     }
     let taken = {
-        let _lock = match exclusive(&s) {
-            Ok(l) => l,
-            Err(rc) => return rc,
-        };
+        let _lock = exclusive(&s)?;
         take(&s.dir)
     };
-    for line in &taken {
-        println!("{line}");
-    }
     crate::store::sync_after(&s.dir);
-    0
+    Ok(taken)
 }
 
 #[cfg(test)]
@@ -168,7 +169,11 @@ mod tests {
         file(&d.join("events/ar-6.start"), "");
         let mut got = take(d);
         got.sort();
-        assert_eq!(got, ["pull\tar-3", "pull\tar-4\tqueue-only", "start\tar-1"]);
+        let got: Vec<_> = got.iter().filter_map(|t| read(t)).collect();
+        assert_eq!(
+            got,
+            [pull("ar-3", false), pull("ar-4", true), Ask::Start("ar-1")]
+        );
         assert!(take(d).is_empty());
     }
 
@@ -178,5 +183,19 @@ mod tests {
         assert!(write(&s.0, &Ask::Start("../x")).is_err());
         assert!(write(&s.0, &Ask::Start("a b")).is_err());
         assert!(!s.0.join("events").exists());
+    }
+
+    #[test]
+    fn a_text_that_names_no_event_reads_as_none() {
+        for t in [
+            "",
+            "start",
+            "start\t",
+            "stop\tar-1",
+            "start\tar-1\tqueue-only",
+            "pull\tar-1\tx",
+        ] {
+            assert_eq!(read(t), None, "{t:?}");
+        }
     }
 }

@@ -4,9 +4,8 @@
 //! (settleafter.rs), and `agent-queue row-tries` prints it.
 
 use super::addops::die;
-use crate::dispatch_conf::{Conf, EX_CONFIG};
+use crate::dispatch_conf::{verdicts_file, Conf, EX_CONFIG};
 use crate::json::{self, Value};
-use std::path::PathBuf;
 
 const USAGE: &str = "usage: agent-queue row-tries <project> <owner> <key> [<item>]";
 
@@ -53,17 +52,8 @@ fn count(verdicts: &str, row: &Row, tries: i64) -> i64 {
     (tries - failed.len() as i64).max(0)
 }
 
-/// The verdicts file: `$FLEET_DISPATCH_DIR`, else the agent store's `dispatch` dir.
-fn verdicts_file() -> Result<PathBuf, String> {
-    let dir = match std::env::var("FLEET_DISPATCH_DIR") {
-        Ok(d) if !d.is_empty() => PathBuf::from(d),
-        _ => agent_core::store::dir("dispatch").map_err(|e| e.to_string())?,
-    };
-    Ok(dir.join("verdicts.jsonl"))
-}
-
 /// The tries row `project`:`key` of lane `owner` has left, the failure `item`'s own end wrote left
-/// out; every try with no verdicts file. Err names the conf or the store that could not be read.
+/// out; every try with no verdicts file. Err names the conf that could not be read.
 pub fn left(project: &str, owner: &str, key: &str, item: &str) -> Result<i64, String> {
     let tries = Conf::load()?.whole("DISPATCH_FIX_TRIES")?;
     let row = Row {
@@ -72,7 +62,7 @@ pub fn left(project: &str, owner: &str, key: &str, item: &str) -> Result<i64, St
         key,
         item,
     };
-    Ok(match std::fs::read(verdicts_file()?) {
+    Ok(match std::fs::read(verdicts_file()) {
         Ok(t) => count(&String::from_utf8_lossy(&t), &row, tries),
         Err(_) => tries,
     })

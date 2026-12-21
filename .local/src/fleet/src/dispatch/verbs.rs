@@ -3,12 +3,12 @@
 //! each loads the dispatch conf (dispatch_conf.rs), reads the files its bash did, and prints what reads.rs
 //! computes. adopt-prs and validate (adopt.rs, validate.rs) load what their bash did from the same
 //! conf; kit and hosts are P221's (worker.rs, hosts.rs); stats
-//! and covered are P256's (stats.rs, covered.rs); the ladder verbs are P220's (ladder.rs,
+//! and covered are P256's (stats.rs, covered.rs); serve-events is events.rs; the ladder verbs are P220's (ladder.rs,
 //! canary.rs, runend.rs, rollup_pass.rs, direct.rs).
 
 use super::reads;
 use crate::call::say;
-use crate::dispatch_conf::{Conf, EX_CONFIG};
+use crate::dispatch_conf::{verdicts_file, Conf, EX_CONFIG};
 use crate::front::Verb;
 use crate::json;
 use std::path::{Path, PathBuf};
@@ -31,6 +31,7 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("hosts", crate::dispatch::hosts::verb),
     ("stats", crate::dispatch::stats::verb),
     ("covered", crate::dispatch::covered::verb),
+    ("serve-events", crate::dispatch::events::verb),
     (
         "provider-holds",
         crate::dispatch::ladder::provider_holds_verb,
@@ -43,18 +44,6 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("rollup", crate::dispatch::rollup_pass::rollup_verb),
     ("direct-land", crate::dispatch::direct::direct_land_verb),
 ];
-
-/// The verdicts file: `$FLEET_DISPATCH_DIR`, else the agent store's `dispatch` dir.
-fn verdicts_file() -> Result<PathBuf, String> {
-    let dir = match std::env::var("FLEET_DISPATCH_DIR")
-        .ok()
-        .filter(|d| !d.is_empty())
-    {
-        Some(d) => PathBuf::from(d),
-        None => agent_core::store::dir("dispatch").map_err(|e| e.to_string())?,
-    };
-    Ok(dir.join("verdicts.jsonl"))
-}
 
 /// The conf, or exit 78 having said why.
 fn conf() -> Result<Conf, i32> {
@@ -78,11 +67,7 @@ fn latest() -> Result<Vec<String>, i32> {
         say("fleet-dispatch", &e);
         EX_CONFIG
     };
-    let file = verdicts_file().map_err(|e| {
-        say("fleet-dispatch", &e);
-        2
-    })?;
-    let Ok(text) = std::fs::read(&file) else {
+    let Ok(text) = std::fs::read(verdicts_file()) else {
         return Ok(Vec::new());
     };
     let tries = c.whole("DISPATCH_FIX_TRIES").map_err(refuse)? as f64;
@@ -248,11 +233,20 @@ fn stage_rows() -> Vec<String> {
         all.iter().map(|(s, _)| s.as_str()).collect()
     };
     ids.into_iter()
-        .filter_map(|s| {
-            let res = all.iter().find(|(id, _)| id == s).map(|(_, r)| r.as_str());
-            stage_held(s, res).map(|out| format!("{s}\t{out}"))
-        })
+        .filter_map(|s| stage_held(s, hold_of(&all, s)).map(|out| format!("{s}\t{out}")))
         .collect()
+}
+
+/// The agent-hold resource the registry's `all` names for `stage`.
+fn hold_of<'a>(all: &'a [(String, String)], stage: &str) -> Option<&'a str> {
+    all.iter()
+        .find(|(id, _)| id == stage)
+        .map(|(_, r)| r.as_str())
+}
+
+/// Whether `stage`'s switch is held.
+pub(super) fn is_held(stage: &str) -> bool {
+    stage_held(stage, hold_of(&arrows().unwrap_or_default(), stage)).is_some()
 }
 
 /// stage-hold.sh `stage_held`: the stage's hold line while it is held (a registry that names no hold for

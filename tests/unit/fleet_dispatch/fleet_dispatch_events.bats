@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# serve_events (fleet-dispatch lib/pass.sh): what the queue asked dispatch for, `agent-queue events --take`, run by a kick
+# serve_events (fleet-dispatch lib/pass.sh): what the queue asked dispatch for (fleet src/queue/events.rs), run by a kick
 # and by a timed pass (ar-11080). Before it, agent-queue ran fleet-dispatch itself, a call up a layer.
 # shard-seconds: 30 (four kicks and a pass, against fleet_dispatch_kick.bats's times; tests/shard.sh reads it until main's table lists this file)
 

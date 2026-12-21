@@ -100,8 +100,6 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       its row carrying that #ask/ gate, which the board settles; a chain item with no row asks once instead (release, drop)
   row-tries <project> <owner> <key> [<item>]   the failed runs a board row has left before its retries stop, less those since its last clear (0: one holds it);
       with <item>, that item's own end is not one (fleet src/queue/rowtries.rs)
-  events --take   dispatch's read of what the queue asks it to do now, a line each, taken once: `start <slug>` (a queued
-      item) and `pull <row id> [queue-only]` (the rows gated #after/ it), tab-separated (fleet src/queue/events.rs)
   phases-resolve --all   each queued add --plan item follows its plan lines as they read now: phases: where its lines
       sit, phase_keys: their words, and a queued item's after: the wait its first line's marker gives (its plan's other phases only;
       a P<N> label finds a line whose words changed; an after: set by hand stays). show and the move to running do the same for one item; fleet-dispatch reap runs --all
