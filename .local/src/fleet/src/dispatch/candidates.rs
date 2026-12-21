@@ -9,6 +9,7 @@
 //! idle-repos CLASSES                          `repo TAB pool` per repo whose CI runs on an idle pool (row-facts.sh)
 
 use super::op::{lines, Ops};
+use super::pace::has_tag;
 use super::rank::{open_row, rank_fields, t3_row, Board, Regs, Today};
 use super::rowfacts::{self, cleanup_of, scope_off, t3_skips, Holds};
 use super::walkload::{row_kinds, Kinds};
@@ -16,7 +17,10 @@ use super::{board, sys, verbs, walk};
 use crate::call::{need, say, Call};
 use crate::ere::Ere;
 use crate::json::{self, Value};
+use crate::switches::off_why;
 use crate::{row_tags, var};
+use agent_core::sheet_rows::row_id;
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -51,6 +55,16 @@ fn walk_op(c: &Call) -> Result<i32, String> {
     let judged = parts.next().unwrap_or("");
     let idle = parts.next().unwrap_or("");
     let today = var("DISPATCH_TODAY");
+    // Unset is no empty list: a walk without the human-merge list would hold nothing.
+    for hold in [
+        "DISPATCH_T3_SKIP",
+        "DISPATCH_T3_SKIP_WORDS",
+        "DISPATCH_CLEANUP_NOT",
+    ] {
+        if std::env::var_os(hold).is_none() {
+            return Err(format!("walk: {hold} is unset"));
+        }
+    }
     let pattern = var("DISPATCH_T3_OBSERVER");
     let observer = Ere::icase(&pattern);
     if !observer.ok() {
@@ -79,6 +93,7 @@ fn walk_op(c: &Call) -> Result<i32, String> {
         requested: Ere::new("(^| )#requested( |$)"),
         observer,
         observer_any: pattern.is_empty(),
+        verdicts: OnceCell::new(),
     };
     pass.run(&modes)
 }
@@ -142,7 +157,8 @@ fn signed(gates: &str, root: &Path) -> bool {
             [.., "left" | "line" | "project"] if parts.len() > 1 => false,
             [id] => {
                 !id.is_empty()
-                    && !crate::ask::cli::human_decision(root, id).starts_with("Decision sheet:")
+                    && !crate::ask::cli::human_decision(root, id)
+                        .starts_with(crate::ask::due::SHEET_Q)
             }
             [_, _] => true,
             _ => false,
@@ -183,6 +199,8 @@ struct Feed {
     rows: HashMap<String, Extra>,
     parents: Option<HashSet<String>>,
     sprint: HashMap<String, String>,
+    /// What a row the feed does not list adds: nothing.
+    none: Extra,
 }
 
 impl Feed {
@@ -242,7 +260,13 @@ impl Feed {
             rows,
             parents,
             sprint,
+            none: Extra::default(),
         })
+    }
+
+    fn extra(&self, project: &str, lane: &str, key: &str) -> &Extra {
+        let id = format!("{project}\t{lane}\t{key}");
+        self.rows.get(&id).unwrap_or(&self.none)
     }
 
     /// A row's `sprint` and `uncommitted` rank keys: 0 in an open sprint else 1, and 1 for a sprint
@@ -259,7 +283,6 @@ impl Feed {
 /// `notes ptask`'s `list` as `key TAB row` lines: columns 3 and 4, the key the row's `id:` (which
 /// outlives an edit to its text) when the row carries one.
 fn keyed_rows(list: &str) -> String {
-    let id = Ere::new("<!--([^>]* )?id:([a-z]{2,4}-[0-9]+)( [^>]*)?-->[[:space:]]*$");
     let mut out = Vec::new();
     for line in list.lines() {
         let f: Vec<&str> = line.split('\t').collect();
@@ -273,10 +296,10 @@ fn keyed_rows(list: &str) -> String {
                 .collect::<Vec<_>>()
                 .join("\t")
         };
-        match cut.split_once('\t') {
-            Some((_, row)) if id.is_match(row) => out.push(format!("{}\t{row}", id.group(row, 2))),
-            _ => out.push(cut),
-        }
+        let by_id = cut
+            .split_once('\t')
+            .and_then(|(_, row)| Some(format!("{}\t{row}", row_id(row)?)));
+        out.push(by_id.unwrap_or(cut));
     }
     out.join("\n")
 }
@@ -333,7 +356,7 @@ fn repo_of(map: Option<&project_map::Registry>, project: &str) -> Option<String>
     Path::new(p).is_dir().then(|| p.to_string())
 }
 
-/// item_repo: the repo name the checkout's code is pushed to (the runner exporter's `repo` label),
+/// The repo name the checkout's code is pushed to (the runner exporter's `repo` label),
 /// else the checkout's own name.
 fn pushed_as(dir: &str) -> String {
     let url = agent_core::forge::remote::git(dir, &["remote", "get-url", "origin"])
@@ -368,6 +391,8 @@ struct Pass<'a> {
     requested: Ere,
     observer: Ere,
     observer_any: bool,
+    /// The verdicts in force, read once and only when an auth row asks.
+    verdicts: OnceCell<Vec<Value>>,
 }
 
 /// What one walk loads once.
@@ -382,11 +407,10 @@ struct Loaded {
 
 /// One project board a walk reads.
 struct Project<'a> {
-    profile: &'a str,
-    name: &'a str,
-    stage: &'a str,
-    repo: &'a str,
-    pidle: &'a str,
+    /// What every record of its boards carries.
+    b: Board<'a>,
+    /// pushed_as, read once; empty with no scope hold and no idle pool to match it.
+    pushed: &'a str,
     draft: bool,
     /// Why no worker covers it, when it is on DISPATCH_OFF_PROJECTS.
     off: Option<String>,
@@ -553,7 +577,7 @@ impl Pass<'_> {
         let off = var("DISPATCH_OFF_PROJECTS")
             .split_whitespace()
             .any(|p| p == name)
-            .then(|| format!("no worker covers {name}: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human"));
+            .then(|| off_why(name));
         let modes = self.modes_for(modes, off.as_deref());
         if modes.is_empty() {
             return;
@@ -561,10 +585,12 @@ impl Pass<'_> {
         let Some(repo) = repo_of(l.map.as_ref(), name) else {
             return;
         };
-        let pidle = (!self.idle.is_empty())
-            .then(|| self.idle.get(&pushed_as(&repo)).cloned())
-            .flatten()
-            .unwrap_or_default();
+        let pushed = if self.idle.is_empty() && self.gates.scopes.is_empty() {
+            String::new()
+        } else {
+            pushed_as(&repo)
+        };
+        let pidle = self.idle.get(&pushed).map_or("", String::as_str);
         let active = self.suggest
             && modes.contains(&Mode::Open)
             && agent_core::forge::remote::git(
@@ -573,11 +599,14 @@ impl Pass<'_> {
             )
             .is_some_and(|h| !h.trim().is_empty());
         let p = Project {
-            profile,
-            name,
-            stage: &stage,
-            repo: &repo,
-            pidle: &pidle,
+            b: Board {
+                profile,
+                project: name,
+                stage: &stage,
+                repo: &repo,
+                pidle,
+            },
+            pushed: &pushed,
             draft,
             off,
             active,
@@ -601,30 +630,18 @@ impl Pass<'_> {
         let kinds = row_kinds(&texts).unwrap_or_default();
         let cleanup = var("DISPATCH_CLEANUP_PROJECTS")
             .split_whitespace()
-            .any(|c| c == p.name);
+            .any(|c| c == p.b.project);
         let (skip, words, cleanup_not) = (
             var("DISPATCH_T3_SKIP"),
             var("DISPATCH_T3_SKIP_WORDS"),
             var("DISPATCH_CLEANUP_NOT"),
         );
-        let pushed = if self.gates.scopes.is_empty() {
-            String::new()
-        } else {
-            pushed_as(p.repo)
-        };
         let holds = Holds {
             skip: &skip,
             words: &words,
             cleanup_not: &cleanup_not,
             scopes: &self.gates.scopes,
-            repo: &pushed,
-        };
-        let b = Board {
-            profile: p.profile,
-            project: p.name,
-            stage: p.stage,
-            repo: p.repo,
-            pidle: p.pidle,
+            repo: p.pushed,
         };
         let mut out = Vec::new();
         for (i, &(n, key, text)) in rows.iter().enumerate() {
@@ -636,8 +653,8 @@ impl Pass<'_> {
             };
             let row = read_row(key, text, kind, &value, &holds);
             let object = match mode {
-                Mode::Open => self.open(l, p, &b, lane, &row),
-                Mode::T3 => self.t3(l, p, &b, &row, n),
+                Mode::Open => self.open(l, p, lane, &row),
+                Mode::T3 => self.t3(l, p, &row, n),
             };
             match object {
                 Some(Ok(v)) => out.push(v.to_json()),
@@ -688,12 +705,30 @@ impl Pass<'_> {
     /// auth-pr rule: its text names auth words alone, and its item carries the rule or its verdict in
     /// force is an auth-pr dispatch. Judging passes any such row, so the judge can name the rule.
     fn authpr(&self, project: &str, row: &Row, judging: bool) -> bool {
-        let text = row.text.split("<!--").next().unwrap_or("");
+        let text = row_tags::said(row.text);
         super::verdicts::auth_words_only(
             text,
             &var("DISPATCH_T3_SKIP_WORDS"),
             &var("DISPATCH_T3_AUTHPR"),
-        ) && (judging || pr_rule_verdict("auth-pr", project, "agent", row.key))
+        ) && (judging || self.pr_rule_verdict("auth-pr", project, "agent", row.key))
+    }
+
+    /// pr_rule_verdict: the row's item carries the rule as a tag, or the row's verdict in force is a
+    /// dispatch under it.
+    fn pr_rule_verdict(&self, rule: &str, project: &str, lane: &str, key: &str) -> bool {
+        sys::show(key).is_some_and(|it| has_tag(&it, rule))
+            || self
+                .verdicts
+                .get_or_init(|| latest().unwrap_or_default())
+                .iter()
+                .any(|v| {
+                    let at = |k: &str| v.at(k).as_str().unwrap_or("").to_string();
+                    at("project") == project
+                        && at("owner") == lane
+                        && at("key") == key
+                        && at("verdict") == "dispatch"
+                        && at("rule") == rule
+                })
     }
 
     /// The worker that takes an open row; None for a row none takes that the walk does not list.
@@ -717,7 +752,9 @@ impl Pass<'_> {
         };
         let nobody = match &p.off {
             Some(why) => why.clone(),
-            None if !f.authpr.is_empty() && self.authpr(p.name, row, false) => f.authpr.clone(),
+            None if !f.authpr.is_empty() && self.authpr(p.b.project, row, false) => {
+                f.authpr.clone()
+            }
             None => f.nobody.clone(),
         };
         Some(Taker {
@@ -733,13 +770,10 @@ impl Pass<'_> {
         &self,
         l: &Loaded,
         p: &Project,
-        b: &Board,
         lane: &str,
         row: &Row,
     ) -> Option<Result<Value, String>> {
-        let none = Extra::default();
-        let id = format!("{}\t{lane}\t{}", p.name, row.key);
-        let x = l.feed.rows.get(&id).unwrap_or(&none);
+        let x = l.feed.extra(p.b.project, lane, row.key);
         if x.plan && !self.suggest {
             return None;
         }
@@ -749,10 +783,10 @@ impl Pass<'_> {
             return None;
         }
         let f = self.facts(l, lane, row, x.details());
-        let taker = self.taker(p, row, &f)?;
-        if self.is_held(p.name, lane, row.key, &f) {
+        if self.is_held(p.b.project, lane, row.key, &f) {
             return None;
         }
+        let taker = self.taker(p, row, &f)?;
         let open = Open {
             x,
             off,
@@ -760,18 +794,11 @@ impl Pass<'_> {
             f,
             taker,
         };
-        Some(self.open_object(l, p, b, row, open))
+        Some(self.open_object(l, p, row, open))
     }
 
     /// The candidate object of an open row the walk lists.
-    fn open_object(
-        &self,
-        l: &Loaded,
-        p: &Project,
-        b: &Board,
-        row: &Row,
-        open: Open,
-    ) -> Result<Value, String> {
+    fn open_object(&self, l: &Loaded, p: &Project, row: &Row, open: Open) -> Result<Value, String> {
         let Open {
             x,
             off,
@@ -779,7 +806,7 @@ impl Pass<'_> {
             f,
             taker: t,
         } = open;
-        let (sprint, uncommitted) = l.feed.sprint_of(p.name, row.key);
+        let (sprint, uncommitted) = l.feed.sprint_of(p.b.project, row.key);
         let fgates = if f.own == "agent" && gate_wait.is_empty() {
             x.gates.as_str()
         } else {
@@ -811,7 +838,7 @@ impl Pass<'_> {
             signed_mark(fgates),
         ];
         let record = record(row, x, &f, &rest);
-        let mut v = open_row(b, &Value::Bool(p.active), &record)?;
+        let mut v = open_row(&p.b, &Value::Bool(p.active), &record)?;
         rank_fields(&mut v, &self.today, &self.regs);
         Ok(v)
     }
@@ -822,7 +849,6 @@ impl Pass<'_> {
         let body = row.text.strip_prefix("- [ ] ").unwrap_or(row.text);
         (f.tier.is_empty() || f.tier == "3")
             && row.skip_tag.is_empty()
-            && (row.skip_full.is_empty() || self.authpr(p.name, row, self.judging))
             && row_tags::owner(body, "agent") != "human"
             && !x.plan
             && self.off(l, row).is_empty()
@@ -830,7 +856,9 @@ impl Pass<'_> {
             // here; an untagged one stays with the worker path, where the board worker takes it.
             && (x.gates.is_empty()
                 || (self.gates.wait(&x.gates, row.key).is_empty() && f.tier == "3"))
-            && !self.is_held(p.name, "agent", row.key, f)
+            && !self.is_held(p.b.project, "agent", row.key, f)
+            // last: it reads the row's item and the verdicts
+            && (row.skip_full.is_empty() || self.authpr(p.b.project, row, self.judging))
     }
 
     /// One open agent-lane row only tier keeps from a worker (t3_rows); None when it is none.
@@ -838,18 +866,15 @@ impl Pass<'_> {
         &self,
         l: &Loaded,
         p: &Project,
-        b: &Board,
         row: &Row,
         order: usize,
     ) -> Option<Result<Value, String>> {
-        let none = Extra::default();
-        let id = format!("{}\tagent\t{}", p.name, row.key);
-        let x = l.feed.rows.get(&id).unwrap_or(&none);
+        let x = l.feed.extra(p.b.project, "agent", row.key);
         let f = self.facts(l, "agent", row, x.details());
         if !self.tier_alone(l, p, row, x, &f) {
             return None;
         }
-        let (sprint, uncommitted) = l.feed.sprint_of(p.name, row.key);
+        let (sprint, uncommitted) = l.feed.sprint_of(p.b.project, row.key);
         let (order, cleanup) = (order.to_string(), row.cleanup.to_string());
         let rest = [
             row.text.strip_prefix("- [ ] ").unwrap_or(row.text),
@@ -868,7 +893,7 @@ impl Pass<'_> {
         ];
         let record = record(row, x, &f, &rest);
         let observer = (&self.requested, &self.observer, self.observer_any);
-        Some(t3_row(b, observer, &record))
+        Some(t3_row(&p.b, observer, &record))
     }
 }
 
@@ -942,11 +967,11 @@ fn load_kinds() -> Result<Kinds, i32> {
 /// A lane's rows as `key TAB row` lines, as `notes ptask` lists them.
 fn lane_rows(p: &Project, lane: &str) -> String {
     let words: &[&str] = if lane == "agent" {
-        &["ptask", p.name, "--owner", "agent", "list"]
+        &["ptask", p.b.project, "--owner", "agent", "list"]
     } else {
-        &["ptask", p.name, "list"]
+        &["ptask", p.b.project, "list"]
     };
-    keyed_rows(&notes(p.profile, words))
+    keyed_rows(&notes(p.b.profile, words))
 }
 
 /// The open rows of a listed board, each with its place on it (newest first, over every line with a
@@ -1000,22 +1025,6 @@ fn covered(held: &HashSet<String>, row: [&str; 3], line: &str, dsig: &str) -> bo
     [(line, dsig), (line, "*"), ("*", "*")]
         .iter()
         .any(|(l, d)| held.contains(&format!("{k}\t{l}\t{d}")))
-}
-
-/// pr_rule_verdict: the row's item carries the rule as a tag, or the row's verdict in force is a
-/// dispatch under it.
-fn pr_rule_verdict(rule: &str, project: &str, lane: &str, key: &str) -> bool {
-    let tagged =
-        sys::show(key).is_some_and(|it| it.at("tags").text().split(' ').any(|t| t == rule));
-    tagged
-        || latest().unwrap_or_default().iter().any(|v| {
-            let at = |k: &str| v.at(k).as_str().unwrap_or("").to_string();
-            at("project") == project
-                && at("owner") == lane
-                && at("key") == key
-                && at("verdict") == "dispatch"
-                && at("rule") == rule
-        })
 }
 
 /// latest_verdicts over the caller's VERDICTS file (all_open and suggest read /dev/null), else the

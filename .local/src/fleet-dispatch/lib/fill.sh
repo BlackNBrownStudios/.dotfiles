@@ -320,7 +320,7 @@ take_epic() {
 # parent_gate <project> <key> -- refuse (return 1, the why said) a row the board feed's open_of names as a
 # parent: one closes when its children do, so its own session runs empty (ar-1836, started three times under
 # its open child ar-5600). `start --now` (START_NOW) takes one and logs it. A feed it cannot read, or one
-# with no open_of (an old notes), is said and passes: load_extras already holds a pass on it, and a failed
+# with no open_of (an old notes), is said and passes: the walk already holds a pass on it, and a failed
 # read must not stop every hand start and triage restart over a check that matters to few rows.
 parent_gate() {
   local feed kids=''

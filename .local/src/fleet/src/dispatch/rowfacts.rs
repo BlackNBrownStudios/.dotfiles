@@ -215,7 +215,7 @@ pub fn focus_projects(prios: &str) -> String {
 
 /// The tier-3 policy and scope holds `row-holds` reads each row against (load_tier3_policy,
 /// load_gates): the skip list, the skip words (empty is off), cleanup_not, the `agent-hold scopes`
-/// lines and the repo of the rows' project (item_repo).
+/// lines and the repo of the rows' project (candidates.rs pushed_as).
 pub struct Holds<'a> {
     pub skip: &'a str,
     pub words: &'a str,
@@ -279,7 +279,7 @@ pub fn cleanup_of(text: &str, cleanup: &str, h: &Holds) -> u8 {
     u8::from(!(takes && !Ere::icase(h.cleanup_not).is_match(body)))
 }
 
-/// `scope_off_set`: the hold whose scope the row's work lands in, or nothing. A hold that grants the
+/// The hold whose scope the row's work lands in, or nothing. A hold that grants the
 /// row by its key or an `#of/` epic in its text passes it. A full path the text names holds a row of
 /// any project; a whole repo, or a path's last segment alone, holds only a row of that repo's
 /// project or one whose text names the repo. Text and words compare in lower case, as whole words

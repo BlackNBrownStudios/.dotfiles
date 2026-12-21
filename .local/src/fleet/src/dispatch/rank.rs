@@ -1,18 +1,15 @@
 //! The candidate records and `rank_fields` of the board walk (P241 of the port plan): the object a
 //! walk emits for each open row, and the counted inputs (due, age, requested) and the `why` that
-//! names what ranked it. Both walks (row-facts.sh cmd_candidates, fill.sh t3_rows) hand their
-//! rows over as records, a row's fields split by US and each row ended by RS (no row text holds
-//! either), so one call a board builds every object, and t3_picks and trainee_rows rank rows
-//! through `rank-fields`.
+//! names what ranked it. The walk (candidates.rs) builds each object from a row's record
+//! (open_row, t3_row), and t3_picks and trainee_rows rank rows through `rank-fields`.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! rank-fields --today YYYY-MM-DD [--missing 1] < JSON lines
 //!                                        each row with due, due_in, age, req and why added; with --missing 1 only a row with no `why` (trainee_rows)
-//! candidate-rows --mode open|t3 --profile P --project N --stage S --repo R [--pidle POOL] < records
-//!                                        open also takes --today D and --active true|false; t3 takes --observer ERE (POSIX, case-blind; one that does not compile fails the op)
-//!                                        one JSON line per record: open (cmd_candidates, ranked) fields `key US text US details-json US dsig US planned US plan US line US prio US priority US tier US worker US wrank US cleanup US sprint US uncommitted US nobody US kind US krank US fault US size US off US frank US gates US gwait US rdue US owner US signed`;
-//!                                        t3 (t3_rows, not ranked: t3_picks does) fields `key US text US details-json US dsig US planned US body US line US prio US priority US order US size US cleanup US frank US sprint US uncommitted US gates US row-tier US signed`.
-//!                                        A record that does not read is named on stderr and left out.
+//!
+//! A record's fields, in order:
+//!                                        open (ranked) `key US text US details-json US dsig US planned US plan US line US prio US priority US tier US worker US wrank US cleanup US sprint US uncommitted US nobody US kind US krank US fault US size US off US frank US gates US gwait US rdue US owner US signed`
+//!                                        t3 (not ranked: t3_picks does) `key US text US details-json US dsig US planned US body US line US prio US priority US order US size US cleanup US frank US sprint US uncommitted US gates US row-tier US signed`
 
 use super::op::Ops;
 use super::rollup::s;
@@ -20,91 +17,22 @@ use crate::call::{emit, need};
 use crate::ere::Ere;
 use crate::json::{self, Value};
 
-pub(super) const OPS: &Ops = &[
-    ("rank-fields", &["--today", "--missing"], 0, |c| {
-        let today = Today::new(need(c, "--today")?)?;
-        let missing = c.flag("--missing").is_some_and(|m| m == "1");
-        let regs = Regs::new();
-        let mut out = Vec::new();
-        for mut row in json::slurp(&c.stdin_text()?, "rank-fields")? {
-            if !missing || !row.at("why").truthy() {
-                rank_fields(&mut row, &today, &regs);
-            }
-            out.push(row.to_json());
+pub(super) const OPS: &Ops = &[("rank-fields", &["--today", "--missing"], 0, |c| {
+    let today = Today::new(need(c, "--today")?)?;
+    let missing = c.flag("--missing").is_some_and(|m| m == "1");
+    let regs = Regs::new();
+    let mut out = Vec::new();
+    for mut row in json::slurp(&c.stdin_text()?, "rank-fields")? {
+        if !missing || !row.at("why").truthy() {
+            rank_fields(&mut row, &today, &regs);
         }
-        if !out.is_empty() {
-            emit(out.join("\n"));
-        }
-        Ok(0)
-    }),
-    (
-        "candidate-rows",
-        &[
-            "--mode",
-            "--profile",
-            "--project",
-            "--stage",
-            "--repo",
-            "--today",
-            "--active",
-            "--pidle",
-            "--observer",
-        ],
-        0,
-        |c| {
-            let b = Board {
-                profile: need(c, "--profile")?,
-                project: need(c, "--project")?,
-                stage: need(c, "--stage")?,
-                repo: need(c, "--repo")?,
-                pidle: c.flag("--pidle").unwrap_or(""),
-            };
-            let (text, regs) = (c.stdin_text()?, Regs::new());
-            let rows = text.split('\x1e').collect::<Vec<_>>();
-            // every record ends in RS, so the split leaves one empty piece after the last
-            let rows = &rows[..rows.len().saturating_sub(1)];
-            let mut out = Vec::new();
-            let mut each = |built: &dyn Fn(&[&str]) -> Result<Value, String>| {
-                for r in rows {
-                    let f = r.split('\x1f').collect::<Vec<_>>();
-                    match built(&f) {
-                        Ok(v) => out.push(v.to_json()),
-                        Err(e) => eprintln!(
-                            "fleet-dispatch: board row {} left out: {e}",
-                            f.first().copied().unwrap_or("")
-                        ),
-                    }
-                }
-            };
-            match need(c, "--mode")? {
-                "open" => {
-                    let today = Today::new(need(c, "--today")?)?;
-                    let active = Value::Bool(need(c, "--active")? == "true");
-                    each(&|f| {
-                        let mut v = open_row(&b, &active, f)?;
-                        rank_fields(&mut v, &today, &regs);
-                        Ok(v)
-                    });
-                }
-                "t3" => {
-                    let pat = need(c, "--observer")?;
-                    let (req, obs) = (Ere::new("(^| )#requested( |$)"), Ere::icase(pat));
-                    if !obs.ok() {
-                        return Err(format!(
-                            "candidate-rows: --observer {pat:?} is no POSIX ERE"
-                        ));
-                    }
-                    each(&|f| t3_row(&b, (&req, &obs, pat.is_empty()), f));
-                }
-                m => return Err(format!("candidate-rows: --mode {m} is open or t3")),
-            }
-            if !out.is_empty() {
-                emit(out.join("\n"));
-            }
-            Ok(0)
-        },
-    ),
-];
+        out.push(row.to_json());
+    }
+    if !out.is_empty() {
+        emit(out.join("\n"));
+    }
+    Ok(0)
+})];
 
 /// What one board's records share.
 pub(super) struct Board<'a> {

@@ -596,23 +596,6 @@ not json'
   assert_failure
 }
 
-@test "candidate-rows: one record of each mode becomes the candidate object, and a record cut short is named and left out" {
-  rec() { local IFS=$'\x1f'; printf '%s\x1e' "$*"; }
-  run dispatch_store candidate-rows --mode open --profile bnb --project game --stage beta --repo /r/game --today 2026-11-05 --active false \
-    <<<"$(rec k1 '- [ ] plain #c1001' '"d"' sg 0 0 ln 1 high 2 fleet 1 1 1 0 '' fix 0 0 M '' 7000000 '' '' '' agent '')"
-  assert_success
-  assert_equal "$(jq -r '"\(.key) \(.project) \(.prio) \(.worker) \(.due) \(.why)"' <<<"$output")" 'k1 game 1 fleet 3 fleet, #high, beta, 35d old'
-  run dispatch_store candidate-rows --mode t3 --profile bnb --project game --stage beta --repo /r/game --observer '#kpi/' \
-    <<<"$(rec k2 '- [ ] watch #kpi/x' '"d"' sg 0 '#kpi/x watch' ln 1 high 4 M 1 7000000 1 0 '' '' '')"
-  assert_success
-  assert_equal "$(jq -r '"\(.key) \(.tier) \(.rank) \(.order)"' <<<"$output")" 'k2 3 0 4'
-  run dispatch_store candidate-rows --mode t3 --profile bnb --project game --stage beta --repo /r/game --observer '[' <<<"$(rec k3 a)"
-  assert_failure
-  run dispatch_store candidate-rows --mode t3 --profile bnb --project game --stage beta --repo /r/game --observer 'x' <<<"$(rec k3 a)"
-  assert_success
-  assert_output --partial 'board row k3 left out'
-}
-
 @test "kinds: kinds.json names every notes-cli row type and no other, each with rank, entry, rung, exit and enabled, and none with stages or off" {
   run kinds_match "$DISPATCH_KINDS"
   assert_success

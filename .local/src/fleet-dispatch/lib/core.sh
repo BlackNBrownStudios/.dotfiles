@@ -100,11 +100,11 @@ stage_of() {
 }
 
 # dispatchable <stage>: agents build from dev on; a draft is still a concept (only its stage rollup row and the rows under it
-# dispatch, draft-scope), and no stage is a question for the human, so it gets no session.
+# dispatch), and no stage is a question for the human, so it gets no session.
 dispatchable() { lab_stage_at_least "$1" dev; }
 
 # stage_scope <stage> -> rc 0 when the project dispatches, printing 1 for a stage below dev (a draft), which takes only its stage
-# rollup row and the rows under it (the draft-scope op, fleet/src/dispatch/board.rs) and nothing for the rest. The stage gate refuses a move up while that row's gaps
+# rollup row and the rows under it (draft_scope, fleet/src/dispatch/board.rs) and nothing for the rest. The stage gate refuses a move up while that row's gaps
 # stand, so a draft that dispatched nothing could never reach dev (ar-7190). No stage is not on the ladder: still the human's.
 stage_scope() {
   dispatchable "$1" && return 0
@@ -591,16 +591,6 @@ holder_hop() {
   echo "unreadable: $1 answers on the fleet lease holder, and $(fleet_ssh_why "$holder" "$err") (rc 255)"
   [ "$1" != row-state ] || unowned_last
   return 2
-}
-
-# item_repo <project> -> the repo name its code is pushed to, the runner exporter's `repo` label
-# (origin's last path segment), else its checkout's basename; nothing for a notes-only project.
-item_repo() {
-  local dir url
-  dir=$(project_repo_path "$1"); [ -n "$dir" ] || return 0
-  url=$(git -C "$dir" remote get-url origin 2>/dev/null) || url=$dir
-  url=$(url_repo "$url"); url=${url##*/}   # owner/repo -> repo
-  printf '%s' "${url##*:}"                 # an scp-form origin with no owner: host:repo
 }
 
 # item_headline <item json> -> its title, else the first non-blank line of its task: the one name a
