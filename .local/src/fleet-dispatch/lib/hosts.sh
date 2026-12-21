@@ -805,43 +805,18 @@ lease_tenure() {
 
 # holder_row <fails> -> the snapshot's figures for this machine while it holds the fleet lease, which hosts_write lays over
 # its probed row (host_rows), or stores alone when the roster does not list it: the bar reads the holder's cap, free slots
-# and note as what a pass starts here, not as a worker's room (ar-7611). Its size and free slots are the pass's headroom (units_max, its live units plus the ones its
-# memory and the pace target leave, and slots_free, as fleet-assess run_units reads the holder's size), why is the gate that held the pass
-# (headroom `held`), and when that held nothing, the hold this machine's own pace puts on local starts ('starts here
-# held: <machine_why>', with '; workers take them' while a worker is open, remote_open; and when that is empty too and
-# no run unit is free, 'memory room full: <live> run units of <units_max> (this machine's memory: <room_why>)', ar-8387), boot this machine's btime,
-# probed when that why was read (headroom's mtime for its held, which a kick does not rewrite; now for machine_why);
-# room_why headroom's, which goes with its size; each null or empty when unread. Nothing on a machine that does not hold the lease. machine_why is read once per
-# hosts_write, only when headroom held is empty, so an empty machine_why leaves why as it was: headroom held, or empty.
+# and note as what a pass starts here, not as a worker's room (ar-7611). Nothing on a machine that does not hold the lease.
+# The figures and the why are fleet-dispatch's holder-row op (fleet/src/dispatch/hosts.rs), from the pass's headroom and,
+# only when that held nothing, machine_why, read once per hosts_write.
 holder_row() {
-  local hr boot why mw at=''
+  local hr at='' mw='' open=''
   fleet-lease held >/dev/null 2>&1 || return 0
   hr=$(headroom_last)
   [ "$hr" = null ] || at=$(stat -c %Y "$HEADROOM" 2>/dev/null)
-  boot=$(awk '/^btime/ {print $2}' /proc/stat 2>/dev/null)
-  why=$(jq -r '.held // ""' <<<"$hr")
-  if [ -z "$why" ]; then
-    mw=$(machine_why)
-    [ -z "$mw" ] || { why="starts here held: $mw$(remote_open && echo '; workers take them')"; at=$EPOCHSECONDS; }
-  fi
-  # Full with nothing held: a worker is open, so the pass's gate named no hold, yet this machine takes no start of its own.
-  if [ -z "$why" ]; then
-    why=$(jq -r 'def n: .live_runs? | if type == "number" then . else null end;
-      if (.slots_free? | type) == "number" and .slots_free <= 0 and (.units_max? | type) == "number" then
-        ((.max_live? | type) == "number" and .units_max < .max_live) as $mem
-        | (if $mem then "memory room full" else "run units full" end) as $lead
-        | (if n == null then "\($lead): the \(.units_max) run units are used"
-           elif n >= .units_max then "\($lead): \(n) run units of \(.units_max)"
-           else "\($lead): \(n) run units and the sessions waiting on the human of \(.units_max)" end)
-          + (if $mem and (.room_why // "") != "" then " (this machine'"'"'s memory: \(.room_why))" else "" end)
-      else "" end' <<<"$hr")
-    [ -z "$why" ] || ! remote_open || why+='; workers take them'
-  fi
-  # bounded: hr is one headroom record, fl one fails count per fleet machine
-  jq -cn --arg name "$FLEET_HOST" --argjson hr "$hr" --arg b "$boot" --arg w "$why" --arg at "$at" --arg al "$(host_alerts "$FLEET_HOST")" --argjson fl "$1" '
-    def num: if type == "number" then . else null end;
-    {name: $name, holder: true, max_live: ($hr.units_max? // $hr.max_live? | num), free: ($hr.slots_free? | num | if . == null then null elif . < 0 then 0 else . end),
-     why: $w, room_why: ($hr.room_why? // null), boot: ($b | tonumber? // null), probed: ($at | tonumber? // null), alerts: ($al | split("\n") | map(select(. != ""))), fails: ($fl[$name] // null)}'
+  jq -e '.held // "" | . != ""' <<<"$hr" >/dev/null || mw=$(machine_why)
+  ! remote_open || open=1
+  dispatch_store holder-row --name "$FLEET_HOST" --machine "$mw" --open "$open" --read "$at" --boot "$(awk '/^btime/ {print $2}' /proc/stat 2>/dev/null)" \
+    --alerts "$(host_alerts "$FLEET_HOST")" --fails "$1" <<<"$hr"
 }
 
 # hosts_write -- the table as `hosts --json` reads it, this machine's row under its headroom while it holds the lease (holder_row), one

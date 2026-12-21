@@ -749,8 +749,7 @@ cmd_run() {
   fi
   pass_mark floors
   if [ "$room" -le 0 ]; then
-    local workers; workers=$(probed_workers)
-    local full="$live of $TARGET run units (this machine's memory room ${HOLDER_FREE:-unread})${workers:+, every fleet worker full}"
+    local full="$live of $TARGET run units (this machine's memory room ${HOLDER_FREE:-unread})$([ -z "$(probed_workers)" ] || echo ', every fleet worker full')"
     [ "$gap" -gt 0 ] || full="$TOTAL_LIVE live sessions, the pace target is $TARGET$NEEDS_NOTE"
     # No red, chain or sprint floor goes past a full fleet: their items start first once room frees (pass_order),
     # through the same load, memory and weekly pace gates as any start (plan floors-obey-load P1).
