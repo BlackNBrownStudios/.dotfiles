@@ -123,18 +123,18 @@ classes_keys() {
   assert_output ''
 }
 
-@test "every runner conf has a runner.<id>.ENABLED row, and a row has a conf iff the conf has the line" {
+# A runner's ENABLED needs no row (any runner with a conf has the switch): a row is one the Settings page lists.
+@test "a runner.<id>.ENABLED row is of a runner with a conf, and names the conf iff the conf has the line" {
   [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO)"
-  local dir="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" c id bad=""
-  for c in "$dir"/*.conf; do
-    id=$(basename "$c" .conf)
-    jq -e --arg k "runner.$id.ENABLED" '.settings[] | select(.key == $k)' "$REG" >/dev/null || { bad+="$id has no ENABLED row"$'\n'; continue; }
-    if grep -q '^ENABLED=' "$c"; then
-      [[ "$(jq -r --arg k "runner.$id.ENABLED" '.settings[] | select(.key == $k) | .conf // ""' "$REG")" == runner ]] || bad+="$id has an ENABLED line but its row has no conf"$'\n'
+  local dir="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" id conf bad=""
+  while read -r id conf; do
+    if [[ ! -f "$dir/$id.conf" ]]; then bad+="$id has an ENABLED row and no conf"$'\n'
+    elif grep -q '^ENABLED=' "$dir/$id.conf"; then
+      [[ "$conf" == runner ]] || bad+="$id has an ENABLED line but its row has no conf"$'\n'
     else
-      [[ "$(jq -r --arg k "runner.$id.ENABLED" '.settings[] | select(.key == $k) | .conf // ""' "$REG")" == "" ]] || bad+="$id has no ENABLED line but its row names the conf"$'\n'
+      [[ -z "$conf" ]] || bad+="$id has no ENABLED line but its row names the conf"$'\n'
     fi
-  done
+  done < <(jq -r '.settings[] | select(.key | test("^runner\\.[^.]+\\.ENABLED$")) | "\(.key | split(".")[1]) \(.conf // "")"' "$REG")
   [[ -z "$bad" ]] || fail "$bad"
 }
 

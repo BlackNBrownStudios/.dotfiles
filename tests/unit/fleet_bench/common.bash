@@ -435,6 +435,7 @@ stub_vm() { export CC_VM_URL=http://vm.test; printf '%s\n' "$1" > "$SANDBOX/vm-b
 # no body is down (exit 7)
 stub_curl() {
   unset BENCH_PROM_TSV
+  export CC_PROM_URL=http://prom.test   # the native reader has no placeholder endpoint: unset, it asks nothing
   cat > "$SANDBOX/bin/curl" <<EOF
 #!/usr/bin/env bash
 case "\$*" in

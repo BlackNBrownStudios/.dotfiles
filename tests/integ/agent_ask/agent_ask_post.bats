@@ -720,7 +720,7 @@ load 'common'
   [[ "$stderr" == *"reads classes.on, a who: human setting"*"--set 'classes.on=<value>|'"* ]] || fail "$stderr"
   [ -z "$(the_ask)" ] || fail "a refused post filed an ask"
   # a quoted key, or a who: human key read after another key, is caught too
-  for c in '[ "$(settings get "classes.on")" = nope ]' '[ "$(settings get runner.ask-sweep.ENABLED)$(settings get classes.on)" = x ]'; do
+  for c in '[ "$(settings get "classes.on")" = nope ]' '[ "$(settings get runner.ask-judge.ENABLED)$(settings get classes.on)" = x ]'; do
     run --separate-stderr "$AGENT_ASK" post --project demo --options 'on=x|off=y' --check "$c" 'turn release rows on?'
     assert_failure 2
     [[ "$stderr" == *"reads classes.on, a who: human setting"* ]] || fail "$c: $stderr"
@@ -743,7 +743,7 @@ load 'common'
   assert_line 'option_notes: dispatch release rows, sets classes.on to true|leave them'
   rm -rf "$HOME/.agent/asks/demo"
   # negative control: a check on a who: any key needs no --set
-  run "$AGENT_ASK" post --project demo --options 'on=x|off=y' --check '[ "$(settings get runner.ask-sweep.ENABLED)" = nope ]' 'sweep on?'
+  run "$AGENT_ASK" post --project demo --options 'on=x|off=y' --check '[ "$(settings get runner.ask-judge.ENABLED)" = nope ]' 'judge on?'
   assert_success
   run cat "$(the_ask)"
   refute_line --regexp '^set: '
