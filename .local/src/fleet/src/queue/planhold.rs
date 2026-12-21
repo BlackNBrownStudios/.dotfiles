@@ -25,7 +25,7 @@ pub(super) fn base(p: &str) -> String {
         .unwrap_or_default()
 }
 
-fn word_in(list: &str, word: &str) -> bool {
+pub(super) fn word_in(list: &str, word: &str) -> bool {
     list.split_whitespace().any(|w| w == word)
 }
 

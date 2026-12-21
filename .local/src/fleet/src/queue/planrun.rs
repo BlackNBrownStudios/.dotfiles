@@ -14,7 +14,7 @@ use super::owners::{self, Ask};
 use super::plan::{self, Group};
 use super::planepic;
 use super::planfile;
-use super::planhold::base;
+use super::planhold::{base, word_in};
 use super::plantakes::{self, Rank, Waits};
 use super::story::Notes;
 use super::{addcheck, additem, addops, addsteps, gate, hold, planscan, store, takes, writers};
@@ -286,7 +286,7 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// Whether the newest done item of `slug` was filed from this plan for other lines than `phases`:
+    /// Whether the newest done item of `slug` was filed from this plan for lines none of `phases` is:
     /// its `phase_keys:` find their lines (plan::resolve) at other numbers. An item with no keys, from
     /// another plan, or whose keys find no line or two, is no clash, so finished_ok still reads it.
     fn done_holds_other(&self, slug: &str, phases: &str) -> bool {
@@ -304,7 +304,11 @@ impl<'a> Run<'a> {
             .as_deref()
             .and_then(|r| r.split_once('\t'))
         {
-            Some((now, _)) => !now.is_empty() && now != phases,
+            // Disjoint, not unequal: a row that joins the item's own line with another (`(with N)`)
+            // is still that item's work, which finished_ok reads.
+            Some((now, _)) => {
+                !now.is_empty() && now.split_whitespace().all(|n| !word_in(phases, n))
+            }
             None => false,
         }
     }

@@ -1106,4 +1106,12 @@ EOF2
   [ "$(field "$(item queued mp-p2-2)" phases)" = 2 ]
   [ "$(field "$(item queued mp-p2-2)" phase_keys)" = '["a new step"]' ]
   [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-mp-p[34].md 2>/dev/null)" ] || fail "a finished phase was queued again"
+  # NEGATIVE CONTROL: a row that joins the done item's own line with a new one ((with N)) is that item's work, not
+  # another line's: it keeps the slug and finished_ok reads it, so its landed work is not queued again.
+  plan="$SANDBOX/rg.md"; canon=$(realpath -m "$plan")
+  printf '%s\n' '# rg' '' '## Phases' '' '- [ ] one' '- [ ] two (with 1)' > "$plan"
+  done_rec rg-p1 1 one 'BNB/x#5'
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$plan" --project game --dry-run
+  refute_output --partial "rg-p1-2"
+  assert_output --partial "skipped rg-p1 already finished ok"
 }
