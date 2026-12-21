@@ -8,7 +8,7 @@
 # Two task shapes, both run on the tools host (fleet_tools_host: rbw, the cluster login and the checkouts are there,
 # ar-7584) in the repo's checkout (project_repo_path):
 # - After deploy: the line "<owner/repo>#<N> (merge <sha>) left this step for once its change is live: <step>"
-#   (agent-land deploy_steps; only a step deploy_step_is_cmd reads as one command line is filed so). The step runs
+#   (agent-land deploy_steps; only a step the store's step-is-cmd reads as one command line is filed so). The step runs
 #   once the checkout holds the merge, pulled once when it does not: dotfiles-autopull --now for the two stowed
 #   repos, where the checkout moving is the deploy, a fast-forward to its upstream for any other (ar-10657). A step
 #   that needs a service's rollout too waits on it in its own command, or fails into a session.

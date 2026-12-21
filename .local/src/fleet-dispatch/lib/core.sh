@@ -301,10 +301,6 @@ row_area() { [ -z "$1" ] || printf '%s\n' "${1//$'\n'/ }" | notes row parse 2>/d
 # `workers --reads <lane>` is 0 when an untagged worker reads that lane.
 workers() { dispatch_store workers --file "$DISPATCH_WORKERS" --ceiling "$UNATTENDED_TIER_CEILING" "$@"; }
 
-# re_icase <text> <ERE> -> 0 when the ERE matches the one-line text case-blind, as `grep -qiE` does, with
-# no fork: bash's =~ is the same glibc regex, \b included. A board walk asked grep 8,400 times a pass (ar-4911).
-re_icase() { local r on=; shopt -q nocasematch && on=1; shopt -s nocasematch; [[ $1 =~ $2 ]]; r=$?; [ -n "$on" ] || shopt -u nocasematch; return "$r"; }
-
 # held <project> <lane> <key> <line> <dsig> -- a judged_keys line (HELD) still covers the row
 held() {
   local k="$1"$'\t'"$2"$'\t'"$3"
@@ -793,7 +789,6 @@ main() {
     hosts) shift; cmd_hosts "$@" ;;
     harness-ready) shift; cmd_harness_ready "$@" ;;
     mem) cmd_mem ;;
-    profiles) shift; cmd_profiles "$@" ;;
     lane-sandbox) shift; cmd_lane_sandbox "$@" ;;
     harness-prep) shift; harness_prep "$@" ;;
     trainee-patch) shift; cmd_trainee_patch "$@" ;;

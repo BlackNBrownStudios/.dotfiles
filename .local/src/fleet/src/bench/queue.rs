@@ -1,4 +1,4 @@
-//! fleet-bench queue (lib/kpi.sh cmd_queue, queue_section): `agent-queue stats`' answer for the last
+//! fleet-bench queue (native/verbs.rs queue, lib/kpi.sh queue_section): `agent-queue stats`' answer for the last
 //! BENCH_QUEUE_DAYS days as the one line the briefing prints and as the scorecard's queue section.
 //! kpi.sh runs `agent-queue stats`; agent-queue owns the store and the formulas, this only reads
 //! them. Each prints what the jq it replaced printed, byte for byte, and an answer jq could not

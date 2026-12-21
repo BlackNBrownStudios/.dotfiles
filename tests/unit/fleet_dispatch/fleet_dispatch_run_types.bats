@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # fleet-dispatch run-type profiles (ar-3979): .config/fleet-dispatch/run-types.json holds one profile per
-# run type, run-types.sh loads it and fails loudly, `fleet-dispatch profiles` prints it, and
+# run type, run-types.sh loads it and fails loudly, and
 # docs/run-type-inventory.md lists every branch on a run type, checked here against the code. One of the
 # tests/unit/fleet_dispatch/*.bats files; the fixtures and setup they share are in fleet_dispatch/common.bash.
 
@@ -35,14 +35,6 @@ hits() {
 
 fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_SRC/*.sh); }
 
-@test "profiles: one line per run type, and the seven the epic names are among them" {
-  real_file
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" profiles
-  assert_success
-  assert_equal "${#lines[@]}" "$(jq '.run_types | length' "$DISPATCH_RUN_TYPES")"
-  for t in claude codex opencode nim ocfree canary trainee raw; do assert_output --regexp "(^|"$'\n'")$t"$'\t'; done
-}
-
 @test "profiles: every run type has every schema field, and every enum value is one the schema lists" {
   real_file
   run jq -r '.schema as $s | .run_types | to_entries[] | .key as $k | .value as $p
@@ -53,13 +45,10 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
   assert_output ""
 }
 
-@test "profiles: the real file passes the loader's check, and --json is its run_types" {
+@test "profiles: the real file passes the loader's check" {
   real_file
   run run_types_check
   assert_success
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" profiles --json
-  assert_success
-  assert_equal "$(jq -S . <<<"$output")" "$(jq -S .run_types "$DISPATCH_RUN_TYPES")"
 }
 
 @test "profiles: a profile missing a field fails and names the run type and the field (negative control)" {
@@ -67,9 +56,6 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
   run run_types_check
   assert_failure
   assert_output --partial 'codex: missing field liveness'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" profiles
-  assert_failure
-  refute_output --partial $'codex\t'
 }
 
 @test "profiles: an extra field, a value off its enum, a false default dropped, or a bad filter each fail" {
@@ -130,7 +116,6 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
   profile_file '.run_types.zeta = {kind: "harness", harnesses: ["zeta-h"], default: false, item_match: "", liveness: "none", process_match: "", ready_probe: null, judged_by: "end_classifier", end_classifier: "claude", outside_ends: []}'
   run run_types_check; assert_success
   run run_type_of_harness zeta-h; assert_success; assert_output zeta
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" profiles; assert_success; assert_output --partial $'zeta\tharness\tharnesses=zeta-h'
 }
 
 @test "profiles: the real harness map's every harness is in exactly one profile (skipped where the private overlay is absent)" {

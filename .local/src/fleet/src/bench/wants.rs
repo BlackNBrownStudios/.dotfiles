@@ -1,7 +1,7 @@
 //! fleet-bench's wants (`fleet-bench store wants-stats` and `oldest-requested`): how many of the
 //! rows the human's channels added carry no `#requested`, over the notes ingest record, and the
 //! oldest open `#requested` agent row on the board feed. The field rules are documented at
-//! `wants_stats` and `oldest_requested` in chain.sh. Each reads the way the jq it replaced did.
+//! `wants_stats` and `oldest_requested` in chain.sh.
 
 use super::lead::entry_key;
 use super::pipeline::epoch;

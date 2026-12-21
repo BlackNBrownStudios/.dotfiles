@@ -336,7 +336,7 @@ pub fn row(pr: &Value, runs: &Value, id: &RowIn) -> Result<Value, String> {
     Ok(Value::obj(kv))
 }
 
-/// JQ_LIB `ratio`: 3 places, null over none.
+/// `a / b` to 3 places, null over none.
 fn ratio(a: f64, b: f64) -> Value {
     if b == 0.0 {
         Value::Null
@@ -345,7 +345,7 @@ fn ratio(a: f64, b: f64) -> Value {
     }
 }
 
-/// JQ_LIB `total(.k)`: the sum, a missing value 0.
+/// The sum of `k` over the rows, a missing value 0.
 fn total(rows: &[&Value], k: &str) -> Result<f64, String> {
     rows.iter()
         .map(|r| match r.at(k) {

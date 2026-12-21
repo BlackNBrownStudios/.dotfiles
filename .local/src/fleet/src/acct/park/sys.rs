@@ -109,10 +109,6 @@ pub fn capture(server: &str, pane: &str) -> String {
     tmux_read(server, &["capture-pane", "-p", "-t", pane]).unwrap_or_default()
 }
 
-pub fn has_session(server: &str, session: &str) -> bool {
-    tmux_read(server, &["has-session", "-t", &format!("={session}")]).is_some()
-}
-
 /// The tmux session that pane is in; `None` when the server has no such pane.
 pub fn pane_session(server: &str, pane: &str) -> Option<String> {
     tmux_read(

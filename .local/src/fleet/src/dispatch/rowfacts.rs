@@ -10,7 +10,7 @@
 //! sig                                    the 12-hex sha256 of all of stdin (row-facts.sh)
 //! game-areas < candidates                `{project: [game...]}` for each candidate repo with an Assets/Games (row-facts.sh)
 //! sprint-rows < board                    `row TAB p TAB id TAB 1|2` per sprint row, then `project TAB p` per sprint project (row-facts.sh)
-//! gate-lines < gate --json lines         `key US state US why US queue` per gate tag, a row hold keyed tag@row (row-facts.sh)
+//! gate-lines < gate --json lines         `key US state US why US queue US clause` per gate tag (clause: queue gate.rs wait_clause), a row hold keyed tag@row (row-facts.sh)
 //! idle-pool-cfg CLASSES                  the idle_pool pools (JSON) and busy_below, a line each; exit 1 for no knob (row-facts.sh)
 //! pool-idle --idle JSON < workflows      `repo TAB pool` per repo whose CI runs on an idle pool (row-facts.sh)
 //! focus-projects < prios                 the projects on #prio/focus, space-separated (row-facts.sh)
@@ -131,8 +131,9 @@ pub fn sprint_rows(board: &str) -> Vec<String> {
     out
 }
 
-/// `gates_record`: from `agent-queue gate --json` lines, `key US state US why US queue` for each
-/// tag that is a gate (state not none), keyed `<tag>@<row>` when the line names a row. A unit
+/// `gates_record`: from `agent-queue gate --json` lines, `key US state US why US queue US clause` for
+/// each tag that is a gate (state not none), keyed `<tag>@<row>` when the line names a row; the
+/// clause is what gate_wait says of it (gate.rs `wait_clause`, empty for a clear one). A unit
 /// separator, not a tab: a tab is IFS whitespace, and read folds an empty why into the next field.
 pub fn gate_lines(text: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -141,6 +142,8 @@ pub fn gate_lines(text: &str) -> Vec<String> {
         if tag.is_empty() || state == "none" {
             continue;
         }
+        let why = g.at("why").text();
+        let say = crate::queue::gate::wait_clause(&tag, &state, &why).unwrap_or_default();
         let row = g.at("row");
         let key = if row.truthy() && row.text() != "" {
             format!("{tag}@{}", row.text())
@@ -148,8 +151,7 @@ pub fn gate_lines(text: &str) -> Vec<String> {
             tag
         };
         out.push(format!(
-            "{key}\x1f{state}\x1f{}\x1f{}",
-            g.at("why").text(),
+            "{key}\x1f{state}\x1f{why}\x1f{}\x1f{say}",
             g.at("queue").text()
         ));
     }
@@ -514,9 +516,9 @@ mod tests {
         assert_eq!(
             gate_lines(text),
             [
-                "after/ar-1\x1fpending\x1far-1 open\x1fafter:ar-1",
-                "hold/x@ar-9\x1fclear\x1f\x1f",
-                "ask/Ab\x1fdead\x1fnull\x1fask:Ab",
+                "after/ar-1\x1fpending\x1far-1 open\x1fafter:ar-1\x1fwaits on ar-1 open",
+                "hold/x@ar-9\x1fclear\x1f\x1f\x1f",
+                "ask/Ab\x1fdead\x1fnull\x1fask:Ab\x1fgate #ask/Ab never clears: null",
             ]
         );
         // NEGATIVE CONTROL: no lines, or a stream that breaks, records nothing past the break

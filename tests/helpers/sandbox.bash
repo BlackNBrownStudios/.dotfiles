@@ -320,7 +320,7 @@ sandbox_detach_env() {
   export AGENT_QUEUE_AGE_STEP=0
 
   # A runner shell that exports NO_COLOR or PANEL_NO_COLOR would blank every palette the
-  # colour fixtures assert on (md_render, panel_lib, questions_panel). A test that wants no
+  # colour fixtures assert on (panel_lib, questions_panel). A test that wants no
   # colour sets it itself, after sandbox_init.
   unset NO_COLOR PANEL_NO_COLOR
 

@@ -29,6 +29,7 @@ load 'common'
   assert_output - <<'EOF'
 item-line: added "Item: ship" to the body
 shape: clean
+subtract: none, a test body
 checks: green
 fetch: current with origin/main
 validate: repo work, no second agent needed
@@ -118,6 +119,7 @@ EOF
   run cat "$NOTES_FIXTURE/linted.txt"
   assert_output - <<'EOF'
 The change and why.
+Removed: none, a test body
 
 Item: ship
 EOF
@@ -126,10 +128,10 @@ EOF
 @test "the scratch copy of the merged body in ~/.cache is deleted; other files stay" {
   mkdir -p "$HOME/.cache/tool"
   long=$(printf 'The change and why, at the length a real body has. %.0s' 1 2 3 4)
-  printf '%s\n' "$long" >"$NOTES_FIXTURE/body"
+  printf '%s\nRemoved: none, a test body\n' "$long" >"$NOTES_FIXTURE/body"
   # the file gh pr create was given: no Item line (item-line added it), CRLF, a trailing blank
-  printf '%s\r\n\n' "$long" >"$HOME/.cache/ship-pr.md"
-  printf '%s\nItem: stale\n' "$long" >"$HOME/.cache/ship-pr.txt"
+  printf '%s\r\nRemoved: none, a test body\r\n\n' "$long" >"$HOME/.cache/ship-pr.md"
+  printf '%s\nRemoved: none, a test body\nItem: stale\n' "$long" >"$HOME/.cache/ship-pr.txt"
   printf '%s Edited later.\n' "$long" >"$HOME/.cache/other-pr.md"
   printf '%s\n' "$long" >"$HOME/.cache/ship.log"
   printf '%s\n' "$long" >"$HOME/.cache/tool/ship-pr.md"
@@ -153,7 +155,7 @@ EOF
 }
 
 @test "a body of only its Item line deletes no blank scratch file (negative control)" {
-  printf 'Item: ship\n' >"$NOTES_FIXTURE/body"
+  printf 'Item: ship\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   mkdir -p "$HOME/.cache"
   printf '\n\n' >"$HOME/.cache/blank.md"
   printf 'Item: ship\n' >"$HOME/.cache/item-only.md"
@@ -166,7 +168,7 @@ EOF
 }
 
 @test "item-line: a body that names the item is not edited" {
-  printf 'The change.\n\nItem: ship\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\n\nItem: ship\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_success
   assert_line --index 0 'item-line: present'
@@ -175,7 +177,7 @@ EOF
 }
 
 @test "item-line: a stale Item line is rewritten in place, not added twice" {
-  printf 'The change.\nItem: old-slug\nTask: ar-1\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\nItem: old-slug\nTask: ar-1\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_success
   run cat "$NOTES_FIXTURE/body"
@@ -183,6 +185,7 @@ EOF
 The change.
 Item: ship
 Task: ar-1
+Removed: none, a test body
 EOF
 }
 
@@ -190,7 +193,7 @@ EOF
   # NEGATIVE CONTROL: before ar-4252 this rewrote #42's "Item: old-slug" to "Item: ship", cutting old-slug's link.
   item old-slug 'board:dotfiles:the first item'
   printf 'MERGED\n' >"$NOTES_FIXTURE/state"
-  printf 'The change.\nItem: old-slug\nTask: ar-1\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\nItem: old-slug\nTask: ar-1\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_output --partial 'item-line: merged body names another item (old-slug), left as is'
   run grep -c 'pr edit' "$LOG"
@@ -200,17 +203,18 @@ EOF
 The change.
 Item: old-slug
 Task: ar-1
+Removed: none, a test body
 EOF2
 }
 
 @test "item-line: a MERGED PR's placeholder or unknown Item line is still rewritten (ar-4252)" {
   printf 'MERGED\n' >"$NOTES_FIXTURE/state"
-  printf 'The change.\nItem: <slug>\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\nItem: <slug>\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   refute_output --partial 'left as is'
   run grep -cx 'Item: ship' "$NOTES_FIXTURE/body"
   assert_output 1
-  printf 'The change.\nItem: no-such-item\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\nItem: no-such-item\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   run grep -cx 'Item: ship' "$NOTES_FIXTURE/body"
   assert_output 1
@@ -285,7 +289,7 @@ EOF
   assert_output 0
 
   # A Review: line, but no checks ever ran: the local gate is not enough for tier 3.
-  printf 'The change.\n\nReview: /code-review high, 2 findings fixed\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\n\nReview: /code-review high, 2 findings fixed\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   printf "no checks reported on the 'x' branch\n" >"$NOTES_FIXTURE/checks.out"
   : >"$LOG"
   AGENT_LAND_CHECKS_POLL=0 AGENT_LAND_CHECKS_TRIES=2 run "$LAND" 42 --item prune
@@ -345,7 +349,7 @@ EOF
   printf 'b.sh:3 copy function run_it, also c.sh:9 [Dup: hc-1205]\n' >"$NOTES_FIXTURE/shape.out"
   mkdir -p "$HOME/.notes/lab/projects/current/x"
   printf -- '- [/] refactor(gov): split decide and handle #of/hc-1 <!-- id:hc-1204 filed:2026-11-18 -->\n- [ ] fold run_it into c.sh <!-- id:hc-1205 -->\n' >"$HOME/.notes/lab/projects/current/x/README.md"
-  printf 'The change.\n\nDup: hc-1205 run_it\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\n\nDup: hc-1205 run_it\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_success
   assert_output --partial 'shape: clean, covered: b.sh:3 copy function run_it, also c.sh:9 [Dup: hc-1205]'
@@ -356,19 +360,19 @@ EOF
   : >"$NOTES_FIXTURE/ci.shape"
   mkdir -p "$HOME/.notes/lab/projects/current/x"
   printf -- '- [x] refactor: split decide and run <!-- id:hc-7 -->\n- [ ] refactor: split decide, rerun later <!-- id:hc-8 -->\n- [ ] refactor: split decide and run <!-- id:ar-10 -->\n' >"$HOME/.notes/lab/projects/current/x/README.md"
-  printf 'The change.\n\nDup: ar-1 decide\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\n\nDup: ar-1 decide\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_failure 1
   assert_output --partial 'shape failed: Dup: ar-1 is not an open or started row on any sheet under ~/.notes/lab'
-  printf 'The change.\n\nDup: hc-7 decide\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\n\nDup: hc-7 decide\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_failure 1
   assert_output --partial 'shape failed: Dup: hc-7 is not an open or started row'
-  printf 'The change.\n\nDup: hc-8\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\n\nDup: hc-8\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_failure 1
   assert_output --partial 'shape failed: Dup: hc-8 lists nothing it covers'
-  printf 'The change.\n\nDup: hc-8 decide run\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\n\nDup: hc-8 decide run\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_failure 1
   assert_output --partial 'shape failed: Dup: hc-8 does not name run:'
@@ -380,11 +384,11 @@ EOF
   : >"$NOTES_FIXTURE/ci.shape"
   mkdir -p "$HOME/.notes/lab/projects/current/x"
   printf -- '- [ ] refactor(fleet): carry fleet-bench pick to Rust <!-- id:ar-11 -->\n' >"$HOME/.notes/lab/projects/current/x/README.md"
-  printf 'The change.\n\nBash: ar-11 fleet-bench fleet-dispatch\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\n\nBash: ar-11 fleet-bench fleet-dispatch\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_failure 1
   assert_output --partial 'shape failed: Bash: ar-11 does not name fleet-dispatch:'
-  printf 'The change.\n\nBash: ar-11 fleet-bench\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\n\nBash: ar-11 fleet-bench\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_success
   assert_output --partial 'merge: #42 MERGED'
@@ -392,7 +396,7 @@ EOF
 
 @test "shape: a Split: line is no escape and no row is checked for it (ar-6688 P11)" {
   : >"$NOTES_FIXTURE/ci.shape"
-  printf 'The change.\n\nSplit: ar-1 decide\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\n\nSplit: ar-1 decide\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_success
   assert_output --partial 'shape: CI runs shape-grow, so the checks carry its verdict'
@@ -415,7 +419,7 @@ EOF
   assert_output --partial 'review failed: tier-3 item fix-ci-probe: no "Review: /code-review <level>'
   run grep -c 'pr merge' "$LOG"
   assert_output 0
-  printf 'fix(ci): retry the flaky runner probe\n\nReview: /code-review high, 1 finding fixed\n' >"$NOTES_FIXTURE/body"
+  printf 'fix(ci): retry the flaky runner probe\n\nReview: /code-review high, 1 finding fixed\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item fix-ci-probe
   assert_success
   assert_output --partial 'review: present (tier 3)'

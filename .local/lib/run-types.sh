@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # run-types.sh - the run-type profiles: one entry per kind of run, as data in DISPATCH_RUN_TYPES
-# (.config/fleet-dispatch/run-types.json). The one reader: fleet-dispatch (whose `profiles` verb is cmd_profiles),
+# (.config/fleet-dispatch/run-types.json). The one reader: fleet-dispatch,
 # fleet-bench and agentctl-session-outcomes source it, so no second parser exists. Schema and the inventory of branches the
 # profiles replace: .local/src/fleet-dispatch/docs/run-type-inventory.md.
 # Every function fails loudly: a missing file, an unknown run type, a key outside the schema, or a value
@@ -200,12 +200,4 @@ run_type_jq() {
       "def run_type: run_type_of(.harness // .agent);",
       "def run_type_harnesses: \([$t[] | select(.value.kind == "harness") | {key, value: .value.harnesses}] | from_entries | tojson);",
       "def run_mode_is($k): \(($modes + ["error(\"run-types: no mode \\($k)\")"]) | join(" else ") + ($modes | map(" end") | join("")));"' "$DISPATCH_RUN_TYPES"
-}
-
-# cmd_profiles [--json] -- one line per run type: its name, kind and fields; --json is the file's run_types.
-cmd_profiles() {
-  run_types_check || return 1
-  if [ "${1:-}" = --json ]; then jq -c '.run_types' "$DISPATCH_RUN_TYPES"; return; fi
-  jq -r '.run_types | to_entries[] | .value as $p
-    | "\(.key)\t\($p.kind)\tharnesses=\($p.harnesses | join(",") | if . == "" then "-" else . end)\tliveness=\($p.liveness)\(if $p.process_match != "" then "(\($p.process_match))" else "" end)\tready_probe=\($p.ready_probe | if . == null then "-" else (.cmd | join(" ")) end)\tjudged_by=\($p.judged_by)\tend_classifier=\($p.end_classifier)\toutside_ends=\($p.outside_ends | join(",") | if . == "" then "-" else . end)\(if $p.default then "\tdefault" else "" end)"' "$DISPATCH_RUN_TYPES"
 }
