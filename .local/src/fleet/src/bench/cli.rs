@@ -1023,7 +1023,7 @@ pub fn run(args: &[String]) -> i32 {
         &[&SWITCHES[..], &sources_cmd::SOURCE_SWITCHES].concat(),
     )
     .map_err(Fail::Usage)
-    .and_then(|c| match super::native::op(&c) {
+    .and_then(|c| match super::native::answer(&c) {
         Some(code) => Ok(code),
         None => models_cmd::op(&c).unwrap_or_else(|| dispatch(&c)),
     }) {

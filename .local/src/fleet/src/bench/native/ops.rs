@@ -25,7 +25,7 @@ const OPS: [&str; 7] = [
 ];
 
 /// The op's exit code, or None for an op that is not one of these.
-pub fn op(c: &Call) -> Option<i32> {
+pub fn answer(c: &Call) -> Option<i32> {
     OPS.contains(&c.op.as_str()).then(|| run(c))
 }
 

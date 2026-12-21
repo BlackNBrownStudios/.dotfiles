@@ -7,5 +7,5 @@ mod ops;
 mod reads;
 mod verbs;
 
-pub use ops::op;
+pub use ops::answer;
 pub use verbs::VERBS;

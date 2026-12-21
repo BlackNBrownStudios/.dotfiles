@@ -85,6 +85,14 @@ fn since_default(now: i64) -> Result<i64, i32> {
 /// `fleet-bench requests [--json] [--since T]`: the human's requests, from the queue, the fleet state
 /// document and the ETAs. T defaults to the last rundown, so a finished request is told once.
 fn requests(args: &[String]) -> i32 {
+    match requests_args(args) {
+        Ok((json, since)) => requests_run(json, since),
+        Err(rc) => rc,
+    }
+}
+
+/// `requests`' flags: whether `--json`, and the `--since` time when one is given.
+fn requests_args(args: &[String]) -> Result<(bool, Option<i64>), i32> {
     let (mut json, mut since) = (false, None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -92,14 +100,19 @@ fn requests(args: &[String]) -> i32 {
             "--json" => json = true,
             "--since" => match io::throughput_epoch(it.next().map_or("", String::as_str)) {
                 Some(t) => since = Some(t),
-                None => return 2,
+                None => return Err(2),
             },
             _ => {
                 io::say("usage: fleet-bench requests [--json] [--since T]");
-                return 2;
+                return Err(2);
             }
         }
     }
+    Ok((json, since))
+}
+
+/// `requests` once its flags are read: gather the queue, the state file and the ETAs, and print.
+fn requests_run(json: bool, since: Option<i64>) -> i32 {
     let t = io::now();
     let since = match since.map_or_else(|| since_default(t), Ok) {
         Ok(s) => s,
@@ -279,6 +292,15 @@ fn whole_days(s: &str) -> Option<i64> {
 /// `--check` prints nothing when it holds; when filed exceeded closed on each of the last CHURN_RUN_DAYS
 /// complete days it prints those days and exits 1.
 fn churn(args: &[String]) -> i32 {
+    let (days, check, mode) = match churn_args(args) {
+        Ok(a) => a,
+        Err(rc) => return rc,
+    };
+    churn_run(days, check, mode)
+}
+
+/// `churn`'s flags: the day count as given, whether `--check`, and the store's mode flag.
+fn churn_args(args: &[String]) -> Result<(String, bool, &'static str), i32> {
     let (mut days, mut check, mut mode) = (String::from("7"), false, "");
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -287,7 +309,7 @@ fn churn(args: &[String]) -> i32 {
                 Some(n) => days = n.clone(),
                 None => {
                     eprintln!("fleet-bench: --days needs a number");
-                    return 1;
+                    return Err(1);
                 }
             },
             "--json" => {
@@ -301,10 +323,15 @@ fn churn(args: &[String]) -> i32 {
             }
             _ => {
                 io::say("usage: fleet-bench churn [--days N] [--json|--check]");
-                return 2;
+                return Err(2);
             }
         }
     }
+    Ok((days, check, mode))
+}
+
+/// `churn` once its flags are read: the days checked, the chain record and the merge dates read, and printed.
+fn churn_run(days: String, check: bool, mode: &str) -> i32 {
     let Some(mut days) = whole_days(&days) else {
         io::say("churn: --days is a whole number of days");
         return 2;
@@ -362,6 +389,14 @@ fn churn(args: &[String]) -> i32 {
 /// `fleet-bench inflow [--project P] [--days N] [--json]`: every open agent-lane row of a project
 /// attributed to the source that filed it, with each source's arrivals a day and how they ended.
 fn inflow(args: &[String]) -> i32 {
+    match inflow_args(args) {
+        Ok((project, days, json)) => inflow_run(project, days, json),
+        Err(rc) => rc,
+    }
+}
+
+/// `inflow`'s flags: the project, the day count as given and whether `--json`.
+fn inflow_args(args: &[String]) -> Result<(String, String, bool), i32> {
     let (mut project, mut days, mut json) = (
         String::from("agent-runtime"),
         conf::get("INFLOW_DAYS"),
@@ -373,7 +408,7 @@ fn inflow(args: &[String]) -> i32 {
             "--project" | "--days" => {
                 let Some(v) = it.next() else {
                     eprintln!("fleet-bench: {a} needs a value");
-                    return 1;
+                    return Err(1);
                 };
                 if a == "--project" {
                     project = v.clone();
@@ -384,10 +419,15 @@ fn inflow(args: &[String]) -> i32 {
             "--json" => json = true,
             _ => {
                 io::say("usage: fleet-bench inflow [--project P] [--days N] [--json]");
-                return 2;
+                return Err(2);
             }
         }
     }
+    Ok((project, days, json))
+}
+
+/// `inflow` once its flags are read: the board and the chain record read, and printed.
+fn inflow_run(project: String, days: String, json: bool) -> i32 {
     let Some(days) = whole_days(&days) else {
         io::say("inflow: --days is a whole number of days");
         return 2;
