@@ -126,8 +126,10 @@ notes inbox add	kblab note inbox-capture
 notes meeting new	kblab note meeting-create
 notes outbox add	kblab inbox add
 notes outbox drop	kblab intake outbox-drop
+notes outbox edit	kblab intake outbox-edit
 notes outbox list	kblab inbox outbox
 notes outbox move	kblab intake outbox-move
+notes outbox restore	kblab intake outbox-restore
 notes outbox tags	kblab inbox tags
 notes projects --commit	kblab project sprint-lock
 notes projects --prio	kblab project focus
@@ -137,6 +139,8 @@ notes projects --stage	kblab project stage
 notes projects --target	kblab project target
 notes ptask	kblab board write
 notes ptask inbox drop	kblab intake inbox-drop
+notes ptask inbox edit	kblab intake inbox-edit
+notes ptask inbox restore	kblab intake inbox-restore
 notes ptask {target} add	kblab board add
 notes ptask {target} done	kblab board done
 notes ptask {target} drop	kblab board drop

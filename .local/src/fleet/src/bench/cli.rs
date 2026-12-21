@@ -1042,6 +1042,31 @@ mod tests {
     }
 
     #[test]
+    fn the_canary_ops_fleet_triage_calls_take_their_words() {
+        let none = "/nonexistent/canary";
+        assert_eq!(
+            run_args(&["canary-tasks", "--dir", none, "--", "x"]),
+            1,
+            "no task x"
+        );
+        let why = [
+            "canary-source-why",
+            "--harnesses",
+            none,
+            "--room",
+            "false",
+            "--holds",
+            "null",
+        ];
+        assert_eq!(
+            run_args(&[&why[..], &["--", "h", "m"]].concat()),
+            0,
+            "h has no source"
+        );
+        assert_eq!(run_args(&[&why[..], &["--", "h"]].concat()), EX_USAGE);
+    }
+
+    #[test]
     fn a_routes_op_without_its_settings_or_words_is_a_usage_error() {
         assert_eq!(run_args(&["watch-key"]), EX_USAGE, "needs a title");
         assert_eq!(run_args(&["watch-key", "a", "--x", "1"]), EX_USAGE);

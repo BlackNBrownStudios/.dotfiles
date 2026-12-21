@@ -520,6 +520,7 @@ impl CostsView {
                     }
                 }
                 "sections" => out.extend(sections(&b.sections, self.sections_open, p, w)),
+                "cpu" => out.extend(cpu(&b.cpu, p, w)),
                 "budget" => out.extend(budget(&b.budget, p, now, w)),
                 _ => {}
             }
