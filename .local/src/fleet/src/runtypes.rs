@@ -67,9 +67,7 @@ impl RunTypes {
         let it = format!("{item}\n");
         self.kind("mode")
             .find(|(k, _)| {
-                let Ok(f) = self.mode_filter(k) else {
-                    return false;
-                };
+                let f = self.mode_filter(k);
                 let o = Opt {
                     stdin: Some(&it),
                     ..Opt::silent()
@@ -96,16 +94,20 @@ impl RunTypes {
 
     /// Evaluate a named mode independently of profile ordering. The expression is profile data,
     /// so jq remains its interpreter; Rust owns lookup and every caller uses this reader.
-    pub fn mode_filter(&self, mode: &str) -> Result<String, String> {
+    /// A missing mode fails when evaluated, preserving empty streams and empty selections.
+    pub fn mode_filter(&self, mode: &str) -> String {
         self.kind("mode")
             .find(|(k, _)| k == mode)
             .map(|(_, t)| format!("({})", t.at("item_match").text()))
-            .ok_or_else(|| format!("run-types: no mode {mode}"))
+            .unwrap_or_else(|| {
+                let message = Value::Str(format!("run-types: no mode {mode}")).to_json();
+                format!("error({message})")
+            })
     }
 
     /// Annotate the input stream without buffering the queue in memory.
     pub fn annotate(&self, mode: &str) -> Result<i32, String> {
-        let filter = format!(". + {{canary: {}}}", self.mode_filter(mode)?);
+        let filter = format!(". + {{canary: {}}}", self.mode_filter(mode));
         crate::status(std::process::Command::new("jq").args(["-c", &filter]))
             .map(|s| s.code().unwrap_or(1))
             .map_err(|e| format!("run-types: jq: {e}"))
@@ -115,7 +117,7 @@ impl RunTypes {
     pub fn mode_indices(&self, mode: &str, items: &Value) -> Result<Value, String> {
         let filter = format!(
             "[to_entries[] | select(.value | {}) | .key]",
-            self.mode_filter(mode)?
+            self.mode_filter(mode)
         );
         let input = items.to_json();
         let answer = run(
@@ -177,6 +179,12 @@ mod tests {
             Some("canary")
         );
         assert!(rt.mode_indices("unknown", &items).is_err());
+        assert_eq!(
+            rt.mode_indices("unknown", &Value::Arr(vec![]))
+                .unwrap()
+                .to_json(),
+            "[]"
+        );
         let changed = RT.replace(r#"(.from // \"\") == \"canary\""#, "false");
         let changed = RunTypes::parse("changed", &changed).unwrap();
         assert_eq!(
