@@ -43,8 +43,11 @@ fn landed_goes_to_who_agent_land_named_else_to_an_items_only_session() {
     // it landed the item from outside: credited with the PR, never with the item
     assert_eq!(landed(named, "s3"), r#"["o/r#2"]"#);
     assert_eq!(*index(named, &[]).at("s3").at("items"), Value::Null);
-    let alone = r#"[{"slug":"x","pr":"o/r#1 h/o/r#2","sessions":"s1 s1"}]"#;
+    let alone = r#"[{"slug":"x","pr":"o/r#1 h/o/r#2","sessions":"s1"}]"#;
     assert_eq!(landed(alone, "s1"), r#"["o/r#1","h/o/r#2"]"#);
+    // resumed, so listed twice: still the only one (queue-join drops the repeat)
+    let resumed = r#"[{"slug":"x","pr":"o/r#1","sessions":"s1 s1"}]"#;
+    assert_eq!(landed(resumed, "s1"), r#"["o/r#1","o/r#1"]"#);
     let shared = r#"[{"slug":"x","pr":"o/r#1","sessions":"s1 s2"}]"#;
     assert_eq!(landed(shared, "s1"), "[]");
 }

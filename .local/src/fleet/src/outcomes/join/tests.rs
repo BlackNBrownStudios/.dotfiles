@@ -69,7 +69,7 @@ fn credited_prs_join_the_rows_own_once_a_mapped_forgejo_repo_under_its_host() {
     let r = joined(row, r#"{"landed":["o/audio#2"],"pr":"o/r#5"}"#, "{}");
     assert_eq!(
         r.at("prs").to_json(),
-        r#"[{"repo":"git.example.test/o/audio","number":2},{"repo":"o/r","number":1}]"#
+        r#"[{"repo":"o/r","number":1},{"repo":"git.example.test/o/audio","number":2}]"#
     );
     assert_eq!(
         r.at("landed").to_json(),

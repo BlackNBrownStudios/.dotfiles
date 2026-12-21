@@ -16,7 +16,8 @@ merge commit's first parent in CI, else the merge base with origin/main):
   Counted per call, per file, so a second call on a line already counted is one more. A store op is the
   bottom-up step of a port; it is retired when the bash that calls it is ported, and the op with it.
 - lines: the shell-side lines (every tracked file but .md, tests/ and .bats) of each tool the port
-  targets (TOOLS), under .local/src/<tool>.
+  targets (TOOLS), under .local/src/<tool>, and its entry at .local/bin/<tool> while that is a file and
+  not yet a link into the tree, so moving the entry reads as a move and not as new bash.
 
 The rules:
 
@@ -146,11 +147,13 @@ def storeops(root, files, rev=None):
 
 
 def tool_lines(root, files, rev=None, code=False):
-    """tool -> its lines under .local/src/<tool> (code=True: only code lines, for rule 3)."""
+    """tool -> its lines under .local/src/<tool> and in a .local/bin/<tool> that is no link (code=True: only code lines, for rule 3)."""
     counts = collections.Counter()
     for path in files:
         parts = path.split("/")
-        if len(parts) < 4 or parts[:2] != [".local", "src"] or parts[2] not in TOOLS:
+        in_tree = len(parts) > 3 and parts[:2] == [".local", "src"]
+        entry = len(parts) == 3 and parts[:2] == [".local", "bin"]
+        if not (in_tree or entry) or parts[2] not in TOOLS:
             continue
         if path.endswith((".md", ".bats")) or "/tests/" in path or "/test/" in path:
             continue
@@ -296,6 +299,15 @@ def self_test():
         put(".local/lib/c.sh", '#!/usr/bin/env bash\nc() { aq_store w; }\n')
         checks.append(("a shrink never lifts a store-op call outside the tool's tree", against() == 1))
         commit("lifts")
+        put(".local/bin/agent-ask", "#!/usr/bin/env bash\nf() { :; }\ng() { :; }\n")
+        commit("entry in bin")
+        os.makedirs(os.path.join(d, ".local/src/agent-ask"))
+        ratchet_git(d, "mv", ".local/bin/agent-ask", ".local/src/agent-ask/agent-ask")
+        os.symlink("../src/agent-ask/agent-ask", os.path.join(d, ".local/bin/agent-ask"))
+        checks.append(("an entry moved from .local/bin into the tool's tree is no new bash", against("--title", "feat(ask): move") == 0))
+        put(".local/src/agent-ask/more.sh", "#!/usr/bin/env bash\nh() { :; }\n")
+        checks.append(("a feat that moves it and adds bash fails", against("--title", "feat(ask): move") == 1))
+        commit("entry moved")
         dsh, drs = ".local/src/fleet-dispatch/d.sh", ".local/src/fleet/src/dispatch/m.rs"
 
         def code(n, name="f"):
