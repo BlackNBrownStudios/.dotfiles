@@ -14,6 +14,7 @@
 //! it merged a PR; forgejo: a project whose checkout is Forgejo-canonical, forge::remote::canonical).
 
 use super::{say, Env};
+use crate::bench::vals::s;
 use crate::bench::{kpi, outcomes};
 use crate::json::{self, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -74,10 +75,6 @@ fn whole(d: &str) -> bool {
 
 fn read_json(f: &std::path::Path) -> Option<Value> {
     json::parse(&std::fs::read_to_string(f).ok()?)
-}
-
-fn s(v: &str) -> Value {
-    Value::Str(v.into())
 }
 
 /// `.k // null` as a string, none for null, false or a missing key.
@@ -153,8 +150,6 @@ fn status(pass: usize, fail: usize, ex: bool, work: usize) -> &'static str {
 /// The matrix the scorecard and `canary matrix` print; why not and its exit code (2 a bad input
 /// the human named, 1 a source that could not be read).
 pub(super) fn build(env: &Env, h: &str, days: i64) -> Result<Value, (String, i32)> {
-    let bad = |m: String| (format!("canary matrix: {m}"), 2);
-    let unread = |m: &str| (format!("canary matrix: {m}"), 1);
     let mfile = env.matrix.display().to_string();
     let m = read_json(&env.matrix)
         .filter(|m| {
@@ -167,360 +162,32 @@ pub(super) fn build(env: &Env, h: &str, days: i64) -> Result<Value, (String, i32
     let Value::Obj(stacks) = m.at("stacks") else {
         unreachable!()
     };
-
-    // The harness's map entry adds what route() refuses it: a stack every project of which its
-    // projects allowlist leaves out (failing closed as route() does), plan items, and each capability
-    // of the map's vocabulary the entry does not list, with its stack or mode.
-    let hfile = env.harnesses.display().to_string();
-    let mut hd = Value::Obj(Vec::new());
-    let mut lacks = Vec::new();
-    let mut xstacks = Vec::new();
-    if env.harnesses.exists() {
-        let no = || {
-            bad(format!(
-                "{hfile} is unreadable, or its {h} entry is no object"
-            ))
-        };
-        let map = read_json(&env.harnesses).ok_or_else(no)?;
-        let entry = map.at("harnesses").at(h);
-        match entry {
-            Value::Null => {}
-            Value::Obj(_) => {
-                hd = entry.clone();
-                let has: Vec<&str> = entry
-                    .at("capabilities")
-                    .items()
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .collect();
-                if let Value::Obj(voc) = map.at("capabilities") {
-                    lacks = voc
-                        .iter()
-                        .filter(|(k, _)| !has.contains(&k.as_str()))
-                        .cloned()
-                        .collect();
-                }
-            }
-            _ => return Err(no()),
-        }
-        if let Value::Obj(kv) = &hd {
-            if kv.iter().any(|(k, _)| k == "projects") {
-                for (st, v) in stacks {
-                    let ps = v.at("projects").items();
-                    if ps.is_empty() {
-                        continue;
-                    }
-                    let mut refused = true;
-                    for p in ps.iter().map(Value::text) {
-                        if project_ok(&hd, &p, &hfile).map_err(|w| bad(format!("{h}: {w}")))? {
-                            refused = false;
-                            break;
-                        }
-                    }
-                    if refused {
-                        let why = format!("{h}: none of its projects is in its projects allowlist (harnesses.json)");
-                        xstacks.push(Value::obj(vec![("stack", s(st)), ("why", s(&why))]));
-                    }
-                }
-            }
-        }
-    }
-    // The kinds that open a PR, which a stack-bound capability refuses a harness without it (route()).
-    let prkinds: Vec<String> = match read_json(&env.kinds) {
-        Some(Value::Obj(kv)) => kv
-            .iter()
-            .filter(|(_, v)| matches!(v.at("exit").as_str().unwrap_or(""), "" | "pr"))
-            .map(|(k, _)| k.clone())
-            .collect(),
-        _ => kinds.clone(),
-    };
+    let hn = harness(env, h, stacks)?;
     let since = crate::clock::utc_z(env.now - days * 86400)[..10].to_string();
-    let since_epoch = crate::clock::from_utc_iso(&format!("{since}T00:00:00Z")).unwrap_or(0);
-
     let tasks = parsed_tasks(env)?;
     let items =
         done_items(env, &since).ok_or_else(|| unread("the done items could not be read"))?;
-    let forgejo = forgejo(env, &items);
     let os = recent_outcomes(env, &since)
         .map_err(|e| unread(&format!("the outcomes could not be read: {e}")))?;
-    let by_sid: HashMap<String, &Value> = os
-        .iter()
-        .filter_map(|o| Some((o.at("session_id").as_str()?.to_string(), o)))
-        .collect();
-
-    let stack_of = |v: &Value| -> Option<String> {
-        if let Some(own) = opt(v, "stack") {
-            return Some(own);
-        }
-        let sc = opt(v, "area");
-        let p = v.at("project");
-        let has = |list: &Value, x: &Value| list.items().iter().any(|i| i == x);
-        let by_scope = sc
-            .as_ref()
-            .and_then(|sc| stacks.iter().find(|(_, st)| has(st.at("scopes"), &s(sc))));
-        by_scope
-            .or_else(|| stacks.iter().find(|(_, st)| has(st.at("projects"), p)))
-            .map(|(k, _)| k.clone())
-    };
-    let kind_of = |v: &Value| {
-        if tagged(v, "research") {
-            Some("research".to_string())
-        } else {
-            opt(v, "type")
-        }
-    };
     let ends =
         unrated_ends().map_err(|e| unread(&format!("the unrated ends could not be read: {e}")))?;
-    let unrated = |v: &Value| {
-        ends.iter()
-            .any(|u| Some(u.as_str()) == v.at("end_reason").as_str())
+    let cx = Cx {
+        h,
+        stacks,
+        by_sid: os
+            .iter()
+            .filter_map(|o| Some((o.at("session_id").as_str()?.to_string(), o)))
+            .collect(),
+        forgejo: forgejo(env, &items),
+        ends,
     };
-    let verdict = |v: &Value| match v.at("status").as_str() {
-        Some("ok") => Some("pass"),
-        Some("failed") if !unrated(v) => Some("fail"),
-        _ => None,
-    };
-    let sids = |v: &Value| -> Vec<String> {
-        v.at("sessions")
-            .as_str()
-            .unwrap_or("")
-            .split(' ')
-            .filter(|x| !x.is_empty())
-            .map(String::from)
-            .collect()
-    };
-    let modes_of = |v: &Value| -> Vec<&'static str> {
-        let mode = v.at("mode").as_str();
-        let (night, red) = (tagged(v, "night"), tagged(v, "red"));
-        let mut out = Vec::new();
-        if mode == Some("oneshot") && !night && !red {
-            out.push("oneshot");
-        }
-        if night {
-            out.push("night");
-        }
-        if red {
-            out.push("red");
-        }
-        if mode == Some("plan") {
-            out.push("plan");
-        }
-        if format!(" {}", v.at("tags").as_str().unwrap_or("")).contains(" ask:") {
-            out.push("ask-resume");
-        }
-        if v.at("salvage").as_str().is_some_and(|x| !x.is_empty()) {
-            out.push("salvage-resume");
-        }
-        let fans = sids(v).iter().any(|sid| {
-            by_sid.get(sid).is_some_and(|o| {
-                o.at("harness").as_str() == Some(h)
-                    && matches!(o.at("uses").at("subagents"), Value::Obj(x) if !x.is_empty())
-            })
-        });
-        if fans {
-            out.push("fan-out");
-        }
-        if v.at("project")
-            .as_str()
-            .is_some_and(|p| forgejo.contains(p))
-        {
-            out.push("forgejo");
-        }
-        out
-    };
-
     let all: Vec<&Value> = items
         .iter()
         .filter(|i| i.at("from").as_str() != Some("canary"))
         .collect();
-    let tk: HashMap<String, (Option<String>, Option<String>)> = tasks
-        .iter()
-        .map(|t| (t.at("id").text(), (kind_of(t), stack_of(t))))
-        .collect();
-    let k = env
-        .scores()
-        .map_err(|e| unread(&format!("the canary scores could not be read: {e}")))?;
-    let mut scores = Vec::new();
-    for g in kpi::graded(k) {
-        let r = &g.row;
-        let harness = r.at("harness").as_str().unwrap_or("claude");
-        let epoch = r.at("epoch").as_f64().unwrap_or(0.0);
-        if harness != h || epoch < since_epoch as f64 {
-            continue;
-        }
-        let Some((kind, stack)) = tk.get(&r.at("id").text()) else {
-            continue;
-        };
-        let v = match g.pass {
-            Value::Null => None,
-            ref p if p.truthy() => Some("pass"),
-            _ => Some("fail"),
-        };
-        scores.push(Ev {
-            kind: kind.clone(),
-            stack: stack.clone(),
-            modes: Vec::new(),
-            v,
-            at: crate::clock::utc_z(epoch as i64),
-            r#ref: r.at("run").clone(),
-        });
-    }
-    let live: Vec<Ev> = all
-        .iter()
-        .filter(|i| i.at("agent").as_str().unwrap_or("claude") == h)
-        .map(|i| Ev {
-            kind: kind_of(i),
-            stack: stack_of(i),
-            modes: modes_of(i),
-            v: verdict(i),
-            at: i.at("finished").as_str().unwrap_or("").to_string(),
-            r#ref: i.at("slug").clone(),
-        })
-        .collect();
-    let demand: Vec<(Option<String>, Option<String>)> =
-        all.iter().map(|i| (kind_of(i), stack_of(i))).collect();
-    let claimed: BTreeSet<String> = all.iter().flat_map(|i| sids(i)).collect();
-    let hand: Vec<Ev> = os
-        .iter()
-        .filter(|o| o.at("harness").as_str() == Some(h))
-        .filter(|o| !claimed.contains(o.at("session_id").as_str().unwrap_or("")))
-        .map(|o| Ev {
-            kind: None,
-            stack: None,
-            modes: Vec::new(),
-            v: o.at("prs_merged")
-                .as_f64()
-                .is_some_and(|n| n > 0.0)
-                .then_some("pass"),
-            at: o.at("updated").as_str().unwrap_or("").to_string(),
-            r#ref: o.at("session_id").clone(),
-        })
-        .collect();
-
-    // The exclusions: the matrix's own (for every harness or this one), the allowlist's stacks, the
-    // capabilities it lacks, and plan items when it runs headless with no resume.
-    let mut exs: Vec<Value> = m
-        .at("excluded")
-        .items()
-        .iter()
-        .filter(|x| matches!(x.at("harness"), Value::Null) || x.at("harness").as_str() == Some(h))
-        .cloned()
-        .collect();
-    exs.extend(xstacks);
-    for (cap, c) in &lacks {
-        let why = format!(
-            "{h} lacks the {cap} capability (harnesses.json): {}",
-            c.at("why")
-                .as_str()
-                .map_or_else(|| text_or_empty(c.at("why")), str::to_string)
-        );
-        if !matches!(c.at("mode"), Value::Null) {
-            exs.push(Value::obj(vec![
-                ("mode", c.at("mode").clone()),
-                ("why", s(&why)),
-            ]));
-        }
-    }
-    for (cap, c) in &lacks {
-        let why = format!(
-            "{h} lacks the {cap} capability (harnesses.json): {}",
-            c.at("why")
-                .as_str()
-                .map_or_else(|| text_or_empty(c.at("why")), str::to_string)
-        );
-        if !matches!(c.at("stack"), Value::Null) {
-            for kd in kinds.iter().filter(|kd| prkinds.contains(kd)) {
-                exs.push(Value::obj(vec![
-                    ("kind", s(kd)),
-                    ("stack", c.at("stack").clone()),
-                    ("why", s(&why)),
-                ]));
-            }
-        }
-    }
-    if hd.at("headless") == &Value::Bool(true) && hd.at("resume") != &Value::Bool(true) {
-        let why = format!(
-            "{h} runs headless and cannot resume, so it takes no plan item (harnesses.json)"
-        );
-        exs.push(Value::obj(vec![("mode", s("plan")), ("why", s(&why))]));
-    }
-    let excluded =
-        |kind: Option<&str>, stack: Option<&str>, mode: Option<&str>| -> Option<&Value> {
-            let key = |x: &Value, k: &str| x.at(k).as_str().map(str::to_string);
-            let is = |x: &Value, k: &str, w: Option<&str>| {
-                key(x, k).as_deref() == w && (w.is_some() || matches!(x.at(k), Value::Null))
-            };
-            exs.iter()
-                .find(|x| is(x, "kind", kind) && is(x, "stack", stack) && is(x, "mode", mode))
-                .or_else(|| {
-                    exs.iter().find(|x| {
-                        stack.is_some()
-                            && is(x, "stack", None)
-                            && is(x, "mode", None)
-                            && kind.is_some()
-                            && key(x, "kind").as_deref() == kind
-                    })
-                })
-                .or_else(|| {
-                    exs.iter().find(|x| {
-                        kind.is_some()
-                            && is(x, "kind", None)
-                            && is(x, "mode", None)
-                            && stack.is_some()
-                            && key(x, "stack").as_deref() == stack
-                    })
-                })
-        };
-    let why_of = |ex: Option<&Value>| ex.map_or(Value::Null, |x| x.at("why").clone());
-    let row = |head: Vec<(&str, Value)>,
-               (pass, fail, ev): (usize, usize, Value),
-               st: &str,
-               why: Value| {
-        let mut kv = head;
-        kv.extend([
-            ("pass", Value::Num(pass as f64)),
-            ("fail", Value::Num(fail as f64)),
-            ("evidence", ev),
-            ("status", s(st)),
-            ("why", why),
-        ]);
-        Value::obj(kv)
-    };
-
-    let mut cells = Vec::new();
-    for kd in &kinds {
-        for (st, _) in stacks {
-            let is = |e: &&Ev| e.kind.as_deref() == Some(kd) && e.stack.as_deref() == Some(st);
-            let rs: Vec<&Ev> = scores.iter().chain(&live).filter(is).collect();
-            let c = cell(&rs);
-            let ex = excluded(Some(kd), Some(st), None);
-            let work = demand
-                .iter()
-                .filter(|(k, s)| k.as_deref() == Some(kd) && s.as_deref() == Some(st))
-                .count();
-            let stt = status(c.0, c.1, ex.is_some(), work);
-            cells.push(row(
-                vec![("kind", s(kd)), ("stack", s(st))],
-                c,
-                stt,
-                why_of(ex),
-            ));
-        }
-    }
-    let mut modes = Vec::new();
-    for md in m.at("modes").items().iter().map(Value::text) {
-        let rs: Vec<&Ev> = match md.as_str() {
-            "interactive" => hand.iter().collect(),
-            _ => live
-                .iter()
-                .filter(|e| e.modes.contains(&md.as_str()))
-                .collect(),
-        };
-        let c = cell(&rs);
-        let ex = excluded(None, None, Some(&md));
-        let stt = status(c.0, c.1, ex.is_some(), 1);
-        modes.push(row(vec![("mode", s(&md))], c, stt, why_of(ex)));
-    }
+    let mut ev = cx.evidence(&all, &os);
+    ev.scores = scores(env, &cx, &tasks, &since)?;
+    let exs = exclusions(&m, h, &hn, &kinds, &prkinds(env, &kinds));
     let shown: Vec<Value> = exs
         .iter()
         .filter(|x| {
@@ -538,10 +205,424 @@ pub(super) fn build(env: &Env, h: &str, days: i64) -> Result<Value, (String, i32
             "stacks",
             Value::Arr(stacks.iter().map(|(k, _)| s(k)).collect()),
         ),
-        ("cells", Value::Arr(cells)),
-        ("modes", Value::Arr(modes)),
+        ("cells", Value::Arr(cells(&kinds, stacks, &ev, &exs))),
+        ("modes", Value::Arr(mode_rows(&m, &ev, &exs))),
         ("excluded", Value::Arr(shown)),
     ]))
+}
+
+fn bad(m: String) -> (String, i32) {
+    (format!("canary matrix: {m}"), 2)
+}
+
+fn unread(m: &str) -> (String, i32) {
+    (format!("canary matrix: {m}"), 1)
+}
+
+/// What the harness's map entry adds: the entry, each capability of the map's vocabulary it does
+/// not list, and the stacks every project of which its projects allowlist leaves out.
+struct Harness {
+    entry: Value,
+    lacks: Vec<(String, Value)>,
+    xstacks: Vec<Value>,
+}
+
+fn harness(env: &Env, h: &str, stacks: &[(String, Value)]) -> Result<Harness, (String, i32)> {
+    let hfile = env.harnesses.display().to_string();
+    let mut hn = Harness {
+        entry: Value::Obj(Vec::new()),
+        lacks: Vec::new(),
+        xstacks: Vec::new(),
+    };
+    if !env.harnesses.exists() {
+        return Ok(hn);
+    }
+    let no = || {
+        bad(format!(
+            "{hfile} is unreadable, or its {h} entry is no object"
+        ))
+    };
+    let map = read_json(&env.harnesses).ok_or_else(no)?;
+    let entry = map.at("harnesses").at(h);
+    match entry {
+        Value::Null => return Ok(hn),
+        Value::Obj(kv) => {
+            let has: Vec<&str> = entry
+                .at("capabilities")
+                .items()
+                .iter()
+                .filter_map(Value::as_str)
+                .collect();
+            if let Value::Obj(voc) = map.at("capabilities") {
+                hn.lacks = voc
+                    .iter()
+                    .filter(|(k, _)| !has.contains(&k.as_str()))
+                    .cloned()
+                    .collect();
+            }
+            if kv.iter().any(|(k, _)| k == "projects") {
+                hn.xstacks = refused_stacks(entry, h, stacks, &hfile)?;
+            }
+            hn.entry = entry.clone();
+        }
+        _ => return Err(no()),
+    }
+    Ok(hn)
+}
+
+/// The stacks with projects none of which the entry's projects allowlist names (route() fails closed).
+fn refused_stacks(
+    entry: &Value,
+    h: &str,
+    stacks: &[(String, Value)],
+    hfile: &str,
+) -> Result<Vec<Value>, (String, i32)> {
+    let mut out = Vec::new();
+    for (st, v) in stacks {
+        let ps = v.at("projects").items();
+        if ps.is_empty() {
+            continue;
+        }
+        let mut refused = true;
+        for p in ps.iter().map(Value::text) {
+            if project_ok(entry, &p, hfile).map_err(|w| bad(format!("{h}: {w}")))? {
+                refused = false;
+                break;
+            }
+        }
+        if refused {
+            let why =
+                format!("{h}: none of its projects is in its projects allowlist (harnesses.json)");
+            out.push(Value::obj(vec![("stack", s(st)), ("why", s(&why))]));
+        }
+    }
+    Ok(out)
+}
+
+/// The kinds that open a PR, which a stack-bound capability refuses a harness without it (route()).
+fn prkinds(env: &Env, kinds: &[String]) -> Vec<String> {
+    match read_json(&env.kinds) {
+        Some(Value::Obj(kv)) => kv
+            .iter()
+            .filter(|(_, v)| matches!(v.at("exit").as_str().unwrap_or(""), "" | "pr"))
+            .map(|(k, _)| k.clone())
+            .collect(),
+        _ => kinds.to_vec(),
+    }
+}
+
+/// What every item's kind, stack, verdict and modes are read against.
+struct Cx<'a> {
+    h: &'a str,
+    stacks: &'a [(String, Value)],
+    by_sid: HashMap<String, &'a Value>,
+    forgejo: BTreeSet<String>,
+    ends: Vec<String>,
+}
+
+/// The evidence: canary scores, the harness's items, every item's (kind, stack), and the harness's
+/// outcome rows no item claims.
+struct Evidence {
+    scores: Vec<Ev>,
+    live: Vec<Ev>,
+    demand: Vec<(Option<String>, Option<String>)>,
+    hand: Vec<Ev>,
+}
+
+impl Cx<'_> {
+    fn stack_of(&self, v: &Value) -> Option<String> {
+        if let Some(own) = opt(v, "stack") {
+            return Some(own);
+        }
+        let p = v.at("project");
+        let has = |list: &Value, x: &Value| list.items().iter().any(|i| i == x);
+        let by_scope = opt(v, "area").and_then(|sc| {
+            self.stacks
+                .iter()
+                .find(|(_, st)| has(st.at("scopes"), &s(&sc)))
+        });
+        by_scope
+            .or_else(|| self.stacks.iter().find(|(_, st)| has(st.at("projects"), p)))
+            .map(|(k, _)| k.clone())
+    }
+
+    fn verdict(&self, v: &Value) -> Option<&'static str> {
+        let unrated = self
+            .ends
+            .iter()
+            .any(|u| Some(u.as_str()) == v.at("end_reason").as_str());
+        match v.at("status").as_str() {
+            Some("ok") => Some("pass"),
+            Some("failed") if !unrated => Some("fail"),
+            _ => None,
+        }
+    }
+
+    fn modes_of(&self, v: &Value) -> Vec<&'static str> {
+        let mode = v.at("mode").as_str();
+        let (night, red) = (tagged(v, "night"), tagged(v, "red"));
+        let fans = sids(v).iter().any(|sid| {
+            self.by_sid.get(sid).is_some_and(|o| {
+                o.at("harness").as_str() == Some(self.h)
+                    && matches!(o.at("uses").at("subagents"), Value::Obj(x) if !x.is_empty())
+            })
+        });
+        let on = [
+            ("oneshot", mode == Some("oneshot") && !night && !red),
+            ("night", night),
+            ("red", red),
+            ("plan", mode == Some("plan")),
+            (
+                "ask-resume",
+                format!(" {}", v.at("tags").as_str().unwrap_or("")).contains(" ask:"),
+            ),
+            (
+                "salvage-resume",
+                v.at("salvage").as_str().is_some_and(|x| !x.is_empty()),
+            ),
+            ("fan-out", fans),
+            (
+                "forgejo",
+                v.at("project")
+                    .as_str()
+                    .is_some_and(|p| self.forgejo.contains(p)),
+            ),
+        ];
+        on.iter().filter(|(_, b)| *b).map(|(m, _)| *m).collect()
+    }
+
+    /// The items' and outcome rows' evidence; the scores come from `scores`.
+    fn evidence(&self, all: &[&Value], os: &[Value]) -> Evidence {
+        let live = all
+            .iter()
+            .filter(|i| i.at("agent").as_str().unwrap_or("claude") == self.h)
+            .map(|i| Ev {
+                kind: kind_of(i),
+                stack: self.stack_of(i),
+                modes: self.modes_of(i),
+                v: self.verdict(i),
+                at: i.at("finished").as_str().unwrap_or("").to_string(),
+                r#ref: i.at("slug").clone(),
+            })
+            .collect();
+        let claimed: BTreeSet<String> = all.iter().flat_map(|i| sids(i)).collect();
+        let hand = os
+            .iter()
+            .filter(|o| o.at("harness").as_str() == Some(self.h))
+            .filter(|o| !claimed.contains(o.at("session_id").as_str().unwrap_or("")))
+            .map(|o| Ev {
+                kind: None,
+                stack: None,
+                modes: Vec::new(),
+                v: o.at("prs_merged")
+                    .as_f64()
+                    .is_some_and(|n| n > 0.0)
+                    .then_some("pass"),
+                at: o.at("updated").as_str().unwrap_or("").to_string(),
+                r#ref: o.at("session_id").clone(),
+            })
+            .collect();
+        Evidence {
+            scores: Vec::new(),
+            live,
+            demand: all.iter().map(|i| (kind_of(i), self.stack_of(i))).collect(),
+            hand,
+        }
+    }
+}
+
+fn kind_of(v: &Value) -> Option<String> {
+    if tagged(v, "research") {
+        Some("research".to_string())
+    } else {
+        opt(v, "type")
+    }
+}
+
+fn sids(v: &Value) -> Vec<String> {
+    v.at("sessions")
+        .as_str()
+        .unwrap_or("")
+        .split(' ')
+        .filter(|x| !x.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+/// The harness's graded canary scores since `since` on tasks the matrix knows.
+fn scores(env: &Env, cx: &Cx, tasks: &[Value], since: &str) -> Result<Vec<Ev>, (String, i32)> {
+    let since_epoch = crate::clock::from_utc_iso(&format!("{since}T00:00:00Z")).unwrap_or(0);
+    let tk: HashMap<String, (Option<String>, Option<String>)> = tasks
+        .iter()
+        .map(|t| (t.at("id").text(), (kind_of(t), cx.stack_of(t))))
+        .collect();
+    let k = env
+        .scores()
+        .map_err(|e| unread(&format!("the canary scores could not be read: {e}")))?;
+    let mut out = Vec::new();
+    for g in kpi::graded(k) {
+        let r = &g.row;
+        let harness = r.at("harness").as_str().unwrap_or("claude");
+        let epoch = r.at("epoch").as_f64().unwrap_or(0.0);
+        if harness != cx.h || epoch < since_epoch as f64 {
+            continue;
+        }
+        let Some((kind, stack)) = tk.get(&r.at("id").text()) else {
+            continue;
+        };
+        let v = match g.pass {
+            Value::Null => None,
+            ref p if p.truthy() => Some("pass"),
+            _ => Some("fail"),
+        };
+        out.push(Ev {
+            kind: kind.clone(),
+            stack: stack.clone(),
+            modes: Vec::new(),
+            v,
+            at: crate::clock::utc_z(epoch as i64),
+            r#ref: r.at("run").clone(),
+        });
+    }
+    Ok(out)
+}
+
+/// The exclusions: the matrix's own (for every harness or this one), the allowlist's stacks, the
+/// capabilities it lacks (a mode, or each PR-opening kind on a stack), and plan items when it runs
+/// headless with no resume.
+fn exclusions(
+    m: &Value,
+    h: &str,
+    hn: &Harness,
+    kinds: &[String],
+    prkinds: &[String],
+) -> Vec<Value> {
+    let mut exs: Vec<Value> = m
+        .at("excluded")
+        .items()
+        .iter()
+        .filter(|x| matches!(x.at("harness"), Value::Null) || x.at("harness").as_str() == Some(h))
+        .cloned()
+        .collect();
+    exs.extend(hn.xstacks.iter().cloned());
+    let mut by_stack = Vec::new();
+    for (cap, c) in &hn.lacks {
+        let why = format!(
+            "{h} lacks the {cap} capability (harnesses.json): {}",
+            c.at("why")
+                .as_str()
+                .map_or_else(|| text_or_empty(c.at("why")), str::to_string)
+        );
+        if !matches!(c.at("mode"), Value::Null) {
+            exs.push(Value::obj(vec![
+                ("mode", c.at("mode").clone()),
+                ("why", s(&why)),
+            ]));
+        }
+        if !matches!(c.at("stack"), Value::Null) {
+            for kd in kinds.iter().filter(|kd| prkinds.contains(kd)) {
+                by_stack.push(Value::obj(vec![
+                    ("kind", s(kd)),
+                    ("stack", c.at("stack").clone()),
+                    ("why", s(&why)),
+                ]));
+            }
+        }
+    }
+    exs.extend(by_stack);
+    let e = &hn.entry;
+    if e.at("headless") == &Value::Bool(true) && e.at("resume") != &Value::Bool(true) {
+        let why = format!(
+            "{h} runs headless and cannot resume, so it takes no plan item (harnesses.json)"
+        );
+        exs.push(Value::obj(vec![("mode", s("plan")), ("why", s(&why))]));
+    }
+    exs
+}
+
+/// The first exclusion that covers a cell or mode: an exact match, then one naming the kind alone,
+/// then one naming the stack alone.
+fn excluded<'a>(
+    exs: &'a [Value],
+    kind: Option<&str>,
+    stack: Option<&str>,
+    mode: Option<&str>,
+) -> Option<&'a Value> {
+    let key = |x: &Value, k: &str| x.at(k).as_str().map(str::to_string);
+    let is = |x: &Value, k: &str, w: Option<&str>| {
+        key(x, k).as_deref() == w && (w.is_some() || matches!(x.at(k), Value::Null))
+    };
+    let alone = |x: &Value, k: &str, w: Option<&str>, other: &str, ow: Option<&str>| {
+        ow.is_some()
+            && is(x, other, None)
+            && is(x, "mode", None)
+            && w.is_some()
+            && key(x, k).as_deref() == w
+    };
+    exs.iter()
+        .find(|x| is(x, "kind", kind) && is(x, "stack", stack) && is(x, "mode", mode))
+        .or_else(|| exs.iter().find(|x| alone(x, "kind", kind, "stack", stack)))
+        .or_else(|| exs.iter().find(|x| alone(x, "stack", stack, "kind", kind)))
+}
+
+fn row(
+    head: Vec<(&str, Value)>,
+    (pass, fail, ev): (usize, usize, Value),
+    ex: Option<&Value>,
+    work: usize,
+) -> Value {
+    let mut kv = head;
+    kv.extend([
+        ("pass", Value::Num(pass as f64)),
+        ("fail", Value::Num(fail as f64)),
+        ("evidence", ev),
+        ("status", s(status(pass, fail, ex.is_some(), work))),
+        ("why", ex.map_or(Value::Null, |x| x.at("why").clone())),
+    ]);
+    Value::obj(kv)
+}
+
+fn cells(kinds: &[String], stacks: &[(String, Value)], ev: &Evidence, exs: &[Value]) -> Vec<Value> {
+    let mut out = Vec::new();
+    for kd in kinds {
+        for (st, _) in stacks {
+            let is = |e: &&Ev| e.kind.as_deref() == Some(kd) && e.stack.as_deref() == Some(st);
+            let rs: Vec<&Ev> = ev.scores.iter().chain(&ev.live).filter(is).collect();
+            let work = ev
+                .demand
+                .iter()
+                .filter(|(k, s)| k.as_deref() == Some(kd) && s.as_deref() == Some(st))
+                .count();
+            let ex = excluded(exs, Some(kd), Some(st), None);
+            out.push(row(
+                vec![("kind", s(kd)), ("stack", s(st))],
+                cell(&rs),
+                ex,
+                work,
+            ));
+        }
+    }
+    out
+}
+
+fn mode_rows(m: &Value, ev: &Evidence, exs: &[Value]) -> Vec<Value> {
+    m.at("modes")
+        .items()
+        .iter()
+        .map(Value::text)
+        .map(|md| {
+            let rs: Vec<&Ev> = match md.as_str() {
+                "interactive" => ev.hand.iter().collect(),
+                _ => ev
+                    .live
+                    .iter()
+                    .filter(|e| e.modes.contains(&md.as_str()))
+                    .collect(),
+            };
+            let ex = excluded(exs, None, None, Some(&md));
+            row(vec![("mode", s(&md))], cell(&rs), ex, 1)
+        })
+        .collect()
 }
 
 /// jq's string interpolation of a non-string `.why // ""`.

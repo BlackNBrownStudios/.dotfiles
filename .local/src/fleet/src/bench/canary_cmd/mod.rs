@@ -50,6 +50,7 @@ pub(crate) fn say(m: &str) {
 }
 
 /// The settings a canary verb reads, each from its variable else the entry's default.
+#[derive(Default)]
 pub(crate) struct Env {
     pub now: i64,
     /// FLEET_BENCH_DIR, else the bench store
@@ -84,17 +85,24 @@ pub(crate) struct Env {
     pub name: String,
 }
 
-fn var(k: &str) -> String {
-    std::env::var(k).unwrap_or_default()
-}
-
 /// `${k:-d}`: the variable when it is set and not empty, else the default.
 fn or(k: &str, d: impl FnOnce() -> String) -> String {
-    Some(var(k)).filter(|v| !v.is_empty()).unwrap_or_else(d)
+    std::env::var(k)
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(d)
 }
 
-fn words(s: &str) -> Vec<String> {
-    s.split_whitespace().map(str::to_string).collect()
+fn var(k: &str) -> String {
+    or(k, String::new)
+}
+
+/// A command seam: the variable else `d`, split on whitespace as bash splits an unquoted word.
+fn cmd_or(k: &str, d: &str) -> Vec<String> {
+    or(k, || d.into())
+        .split_whitespace()
+        .map(String::from)
+        .collect()
 }
 
 impl Env {
@@ -106,10 +114,6 @@ impl Env {
             _ => agent_core::store_write_dir!("bench").map_err(|e| e.to_string())?,
         };
         let tasks_dir = or("BENCH_CANARY_DIR", || h(".config/fleet-bench/canary"));
-        let store = |var: &str, name: &'static str| agent_core::store::env_dir(var, name);
-        let state = or("XDG_STATE_HOME", || h(".local/state"));
-        let pubr = or("DOTFILES", || h(".dotfiles"));
-        let privr = or("DOTFILES_PRIVATE", || h(".dotfiles-private"));
         Ok(Env {
             now: var("BENCH_NOW")
                 .parse()
@@ -119,27 +123,48 @@ impl Env {
                 dir.join("canary-harvest").to_string_lossy().into_owned()
             })),
             harvest_log: dir.join("canary-harvest.jsonl"),
-            harvest_cfg: or("BENCH_CANARY_HARVEST", || {
-                h(".config/fleet-bench/canary-harvest.json")
-            })
-            .into(),
             oracles: or("BENCH_CANARY_ORACLES", || {
                 format!("{tasks_dir}/../canary-oracles")
             })
             .into(),
-            queue: words(&or("BENCH_CANARY_QUEUE_CMD", || "agent-queue".into())),
+            queue: cmd_or("BENCH_CANARY_QUEUE_CMD", "agent-queue"),
             timeout: or("BENCH_CANARY_TIMEOUT", || "900".into()),
             wrap: var("BENCH_CANARY_WRAP"),
             harness: var("BENCH_CANARY_HARNESS"),
             model: var("BENCH_CANARY_MODEL"),
             run_log: var("BENCH_CANARY_RUN_LOG"),
+            done_items: cmd_or(
+                "BENCH_DONE_ITEMS_CMD",
+                "agent-queue list --json --cached --state done --brief",
+            ),
+            pr_view: cmd_or("BENCH_PR_VIEW_CMD", "forge-pr view"),
+            item: var("AGENT_QUEUE_ITEM"),
+            name: or("AGENTCTL_NAME", || "fleet-bench".into()),
+            tasks_dir: tasks_dir.into(),
+            dir,
+            ..Env::files(&h)
+        })
+    }
+
+    /// The config files and stores the verbs read, each from its variable else its default.
+    fn files(h: &dyn Fn(&str) -> String) -> Env {
+        let store = |var: &str, name: &'static str| agent_core::store::env_dir(var, name);
+        let state = or("XDG_STATE_HOME", || h(".local/state"));
+        let pubr = or("DOTFILES", || h(".dotfiles"));
+        let privr = or("DOTFILES_PRIVATE", || h(".dotfiles-private"));
+        let path = |k: &str, rel: &str| PathBuf::from(or(k, || h(rel)));
+        Env {
+            harvest_cfg: path(
+                "BENCH_CANARY_HARVEST",
+                ".config/fleet-bench/canary-harvest.json",
+            ),
             config_repos: or("BENCH_CANARY_CONFIG_REPOS", || format!("{pubr}:{privr}")),
-            ablation: or("BENCH_CANARY_ABLATION", || {
-                h(".config/fleet-bench/canary-ablation")
-            })
-            .into(),
-            matrix: or("BENCH_MATRIX", || h(".config/fleet-bench/matrix.json")).into(),
-            harnesses: or("BENCH_HARNESSES", || h(".config/agentctl/harnesses.json")).into(),
+            ablation: path(
+                "BENCH_CANARY_ABLATION",
+                ".config/fleet-bench/canary-ablation",
+            ),
+            matrix: path("BENCH_MATRIX", ".config/fleet-bench/matrix.json"),
+            harnesses: path("BENCH_HARNESSES", ".config/agentctl/harnesses.json"),
             kinds: or("BENCH_KINDS", || {
                 or("DISPATCH_KINDS", || h(".config/fleet-dispatch/kinds.json"))
             })
@@ -159,15 +184,8 @@ impl Env {
                 f if !f.is_empty() => f.into(),
                 _ => agent_core::store::path("dreams").join("trial.tsv"),
             },
-            done_items: words(&or("BENCH_DONE_ITEMS_CMD", || {
-                "agent-queue list --json --cached --state done --brief".into()
-            })),
-            pr_view: words(&or("BENCH_PR_VIEW_CMD", || "forge-pr view".into())),
-            item: var("AGENT_QUEUE_ITEM"),
-            name: or("AGENTCTL_NAME", || "fleet-bench".into()),
-            tasks_dir: tasks_dir.into(),
-            dir,
-        })
+            ..Env::default()
+        }
     }
 
     /// The week a run is scored in, as `date +%Gw%V` prints it.
@@ -256,16 +274,16 @@ pub(crate) fn task_files(
     if ids.is_empty() {
         let mut out = Vec::new();
         for d in &dirs {
-            let mut fs: Vec<PathBuf> = std::fs::read_dir(d)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| {
-                    p.file_name()
-                        .map(|n| n.to_string_lossy())
-                        .is_some_and(|n| n.ends_with(".json") && !n.starts_with('.'))
-                })
+            let Ok(rd) = std::fs::read_dir(d) else {
+                continue;
+            };
+            let is_task = |p: &PathBuf| {
+                let n = p.file_name().map(|n| n.to_string_lossy());
+                n.is_some_and(|n| n.ends_with(".json") && !n.starts_with('.'))
+            };
+            let mut fs: Vec<PathBuf> = rd
+                .filter_map(|e| Some(e.ok()?.path()))
+                .filter(is_task)
                 .collect();
             fs.sort();
             out.extend(fs);
@@ -317,21 +335,7 @@ pub(crate) fn read_tasks(files: &[PathBuf]) -> Result<Vec<Value>, (Vec<Value>, S
 pub fn verb(args: &[String]) -> i32 {
     let sub = args.first().map_or("", String::as_str);
     let rest = args.get(1..).unwrap_or(&[]);
-    if !matches!(
-        sub,
-        "list"
-            | "shepherd"
-            | "dream"
-            | "verify"
-            | "release"
-            | "start"
-            | "score"
-            | "verdict"
-            | "matrix"
-            | "ablate"
-            | "harvest"
-            | "section"
-    ) {
+    if !SUBS.contains(&sub) {
         say(USAGE);
         return 2;
     }
@@ -342,44 +346,9 @@ pub fn verb(args: &[String]) -> i32 {
             return 2;
         }
     };
-    let now = env.now.to_string();
-    let path = |p: &Path| p.to_string_lossy().into_owned();
-    // dream, shepherd, ablate and verdict are the store's ops, the verb's words after `--`.
-    let op = |a: &[String]| {
-        let mut all: Vec<String> = a.to_vec();
-        all.push("--".into());
-        all.extend(rest.iter().cloned());
-        super::cli::run(&all)
-    };
-    let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
     match sub {
         "list" => list(&env, rest),
-        "shepherd" => op(&s(&[
-            "canary-shepherd",
-            "--passes",
-            &path(&env.passes),
-            "--now",
-            &now,
-        ])),
-        "dream" => op(&s(&[
-            "canary-dream",
-            "--trial",
-            &path(&env.dream_trial),
-            "--tokens-dir",
-            &path(&env.tokens_dir),
-            "--live",
-            &path(&env.cost_file),
-            "--now",
-            &now,
-        ])),
-        "verdict" => op(&s(&["canary-verdict", "--canary", &path(&env.canary)])),
-        "ablate" => op(&s(&[
-            "canary-ablate",
-            "--ablation",
-            &path(&env.ablation),
-            "--canary",
-            &path(&env.scores_file()),
-        ])),
+        "shepherd" | "dream" | "verdict" | "ablate" => store_op(&env, sub, rest),
         "verify" => tree::verify(&env, rest),
         "start" => tree::start(&env, rest),
         "score" => tree::score(&env, rest),
@@ -388,6 +357,53 @@ pub fn verb(args: &[String]) -> i32 {
         "harvest" => harvest_run::verb(&env, rest),
         _ => section(&env, rest),
     }
+}
+
+const SUBS: [&str; 12] = [
+    "list", "shepherd", "dream", "verify", "release", "start", "score", "verdict", "matrix",
+    "ablate", "harvest", "section",
+];
+
+/// dream, shepherd, ablate and verdict are the store's ops, the verb's words after `--`.
+fn store_op(env: &Env, sub: &str, rest: &[String]) -> i32 {
+    let now = env.now.to_string();
+    let path = |p: &Path| p.to_string_lossy().into_owned();
+    let head: Vec<String> = match sub {
+        "shepherd" => vec![
+            "canary-shepherd".into(),
+            "--passes".into(),
+            path(&env.passes),
+            "--now".into(),
+            now,
+        ],
+        "dream" => vec![
+            "canary-dream".into(),
+            "--trial".into(),
+            path(&env.dream_trial),
+            "--tokens-dir".into(),
+            path(&env.tokens_dir),
+            "--live".into(),
+            path(&env.cost_file),
+            "--now".into(),
+            now,
+        ],
+        "verdict" => vec![
+            "canary-verdict".into(),
+            "--canary".into(),
+            path(&env.canary),
+        ],
+        _ => vec![
+            "canary-ablate".into(),
+            "--ablation".into(),
+            path(&env.ablation),
+            "--canary".into(),
+            path(&env.scores_file()),
+        ],
+    };
+    let mut all = head;
+    all.push("--".into());
+    all.extend(rest.iter().cloned());
+    super::cli::run(&all)
 }
 
 /// canary list [--by harness,model[,pts]] [--json]: each task with its newest score, or one row per

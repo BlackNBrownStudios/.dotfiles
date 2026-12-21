@@ -5,6 +5,7 @@
 use super::{say, Env};
 use crate::bench::kpi;
 use crate::json::{self, Value};
+use crate::shepherd::rows::s;
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -46,10 +47,6 @@ fn code(s: std::io::Result<std::process::ExitStatus>) -> i32 {
         Ok(s) => s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0)),
         Err(_) => 127,
     }
-}
-
-fn s(v: &Value) -> &str {
-    v.as_str().unwrap_or("")
 }
 
 fn strs(v: &Value) -> Vec<String> {
@@ -625,57 +622,84 @@ pub(super) fn start(env: &Env, args: &[String]) -> i32 {
         say(&format!("canary start: {td} has uncommitted changes"));
         return 2;
     }
-    let Some(mk) = mark(&top) else { return 1 };
+    let Some((mk, orig)) = record_orig(&top, &commit) else {
+        return 1;
+    };
+    let Some(from) = git(&top, &["rev-parse", "HEAD"]) else {
+        return 1;
+    };
+    // Listed before the checkout, while the .gitignore that ignores them is still in the tree.
+    let ign = ignored(&top);
+    if !git_status(&top, &["checkout", "-q", "--detach", &base]) {
+        let _ = fs::remove_file(&mk);
+        return 1;
+    }
+    match arrive(&top, &base, &from, &orig, &ign) {
+        0 => {}
+        rc => return rc,
+    }
+    println!(
+        "canary {id}: {td} is at {}\n{}",
+        short(&base),
+        s(t.at("task"))
+    );
+    0
+}
+
+/// Where the caller stands, recorded in the tree's git dir with the base's commit before the
+/// checkout, so a start killed between the two still knows where to go back to: the mark's path and
+/// the place.
+fn record_orig(top: &Path, commit: &str) -> Option<(PathBuf, String)> {
+    let mk = mark(top)?;
     // A record counts only while HEAD is the base it was left at, detached: an earlier start's.
     // Anywhere else the caller is where it stands (a branch by its full ref, since --short can
     // print an ambiguous heads/<name>).
-    let orig = marked(&top)
+    let orig = marked(top)
         .or_else(|| {
-            git(&top, &["symbolic-ref", "-q", "HEAD"])
+            git(top, &["symbolic-ref", "-q", "HEAD"])
                 .map(|r| r.strip_prefix("refs/heads/").unwrap_or(&r).to_string())
         })
-        .or_else(|| git(&top, &["rev-parse", "HEAD"]));
-    let Some(orig) = orig else { return 1 };
-    // Written before the checkout, so a start killed between the two still knows where to go back to.
-    let sha = git(&top, &["rev-parse", &commit]).unwrap_or_default();
+        .or_else(|| git(top, &["rev-parse", "HEAD"]))?;
+    let sha = git(top, &["rev-parse", commit]).unwrap_or_default();
     if fs::write(&mk, format!("{orig}\t{sha}\n")).is_err() {
         say(&format!(
             "canary start: could not record {orig} in {}",
             mk.display()
         ));
-        return 1;
+        return None;
     }
-    let Some(from) = git(&top, &["rev-parse", "HEAD"]) else {
-        return 1;
-    };
-    // Listed before the checkout, while the .gitignore that ignores them is still in the tree.
-    let ign: Vec<String> = git(
-        &top,
-        &[
-            "ls-files",
-            "-z",
-            "--others",
-            "--ignored",
-            "--exclude-standard",
-            "--directory",
-        ],
-    )
-    .unwrap_or_default()
-    .split('\0')
-    .filter(|p| !p.is_empty())
-    .map(str::to_string)
-    .collect();
-    if !git_status(&top, &["checkout", "-q", "--detach", &base]) {
-        let _ = fs::remove_file(&mk);
-        return 1;
-    }
-    let mut left = left_of(&top, &from);
-    if !left.is_empty() && !ign.is_empty() && clear_ignored(&top, &left, &ign) {
-        left = left_of(&top, &from);
+    Some((mk, orig))
+}
+
+/// The files and directories the tree ignores now.
+fn ignored(top: &Path) -> Vec<String> {
+    let args = [
+        "ls-files",
+        "-z",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+        "--directory",
+    ];
+    git(top, &args)
+        .unwrap_or_default()
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// After the checkout: a base that leaves a tracked path untracked puts the tree back (2, or 1 when
+/// it cannot), then tests/vendor is linked in (1 when it cannot be); 0 when the tree is ready.
+fn arrive(top: &Path, base: &str, from: &str, orig: &str, ign: &[String]) -> i32 {
+    let td = top.display();
+    let mut left = left_of(top, from);
+    if !left.is_empty() && !ign.is_empty() && clear_ignored(top, &left, ign) {
+        left = left_of(top, from);
     }
     if !left.is_empty() {
         let left = left.join(" ");
-        if !restore(&top, &orig) {
+        if !restore(top, orig) {
             say(&format!("canary start: {base} leaves {left} untracked in {td}, and {td} could not be put back at {orig}"));
             return 1;
         }
@@ -683,9 +707,9 @@ pub(super) fn start(env: &Env, args: &[String]) -> i32 {
         return 2;
     }
     // Here, outside the lane sandbox, so the run can run the tests its brief names.
-    if let Err(e) = vendor(&top, &base) {
+    if let Err(e) = vendor(top, base) {
         eprintln!("{e}");
-        if !restore(&top, &orig) {
+        if !restore(top, orig) {
             say(&format!(
                 "canary start: {td} could not be put back at {orig}"
             ));
@@ -695,11 +719,6 @@ pub(super) fn start(env: &Env, args: &[String]) -> i32 {
         ));
         return 1;
     }
-    println!(
-        "canary {id}: {td} is at {}\n{}",
-        short(&base),
-        s(t.at("task"))
-    );
     0
 }
 
@@ -822,50 +841,16 @@ pub(super) fn score(env: &Env, args: &[String]) -> i32 {
         "" => format!("canary-{id}-{}", env.week()),
         it => it.to_string(),
     };
-    let scores = env.scores().unwrap_or_default();
-    if scores
-        .iter()
-        .any(|r| r.at("run").as_str() == Some(&run) && !matches!(r.at("pass"), Value::Null))
-    {
-        say(&format!("canary score: {run} is already scored"));
-        return 3;
-    }
-    // A run of a queue item names its model: a row without one says nothing about what ran, so the
-    // tree is left as the run made it until the item has one.
     let lane = lane(env);
-    if !env.item.is_empty() && s(lane.at("model")).is_empty() {
-        let it = &env.item;
-        say(&format!("canary score: {run} records no model (queue item {it} has none, and dispatch's start sets it), so the row would not say what ran: agent-queue set {it} model=<model>, then score again"));
-        return 1;
+    if let Err(rc) = may_score(env, &run, &lane) {
+        return rc;
     }
     let dir = env.dir.join("canary");
     let _ = fs::create_dir_all(&dir);
     let log = dir.join(format!("{run}.log"));
     let ld = log.display();
     let _ = File::create(&log);
-    // The harness's own log of the run, kept before its shared log rotates it away.
-    if !env.run_log.is_empty() {
-        let hl = dir.join(format!("{run}.harness.log"));
-        let rc = match (File::create(&hl), append_to(&log)) {
-            (Ok(out), Ok(err)) => code(crate::status(
-                Command::new("timeout")
-                    .args([&env.timeout, "bash", "-c", &env.run_log])
-                    .stdin(Stdio::null())
-                    .stdout(out)
-                    .stderr(err),
-            )),
-            _ => 1,
-        };
-        if rc != 0 {
-            note(
-                &log,
-                &format!("canary score: the harness log command exited {rc}"),
-            );
-        }
-        if fs::metadata(&hl).map_or(true, |m| m.len() == 0) {
-            let _ = fs::remove_file(&hl);
-        }
-    }
+    harness_log(env, &dir, &run, &log);
     let base = s(t.at("base")).to_string();
     let reset = keep(&top, &base, &dir.join(format!("{run}.patch")));
     // A tree it resets is its own to relink; one it leaves as the run left it keeps its own tests/vendor.
@@ -879,36 +864,112 @@ pub(super) fn score(env: &Env, args: &[String]) -> i32 {
         }
     }
     let rc = oracle(env, &t, &top, &log);
-    let cfg = config(&env.config_repos);
     let end = s(lane.at("end_reason")).to_string();
     if !env.item.is_empty() && end.is_empty() {
         say("canary score: the session's end is unknown (the item has no end_reason: the harness record said nothing), so the oracle alone scores it");
     }
-    let (mut pass, mut verdict) = match rc {
-        0 => (Value::Bool(true), "pass".to_string()),
-        _ => (Value::Bool(false), "fail".to_string()),
-    };
-    match outside_end(&end) {
-        Ok(true) => (pass, verdict) = (Value::Null, format!("not run (the session ended: {end})")),
-        Ok(false) => {}
+    let (pass, verdict) = match verdict_of(rc, &end) {
+        Ok(v) => v,
         Err(e) => {
             say(&e);
             return 1;
         }
-    }
+    };
     if rc == 98 {
-        (pass, verdict) = (Value::Null, "instrument".into());
         say(&format!("canary score: the oracle could not be laid over {td}, or its script or runner was not found, so the run reads instrument (log {ld})"));
     }
-    let pts1 = t.at("pts").as_f64() == Some(1.0);
-    let control = kpi::canary_base(&lane)
+    let row = score_row(env, &t, &lane, &run, (&pass, rc, &end));
+    if agent_core::files::append(&env.canary, &(row.to_json() + "\n")).is_err() {
+        say(&format!(
+            "canary score: could not record {run} in {}",
+            env.canary.display()
+        ));
+        return 1;
+    }
+    println!("canary {id}: {verdict} (exit {rc}), log {ld}");
+    if row.at("control").truthy() && pass == Value::Bool(false) {
+        let batch = kpi::canary_batch(&row);
+        say(&format!("canary score: the positive control failed, so every run of {batch} reads instrument, in no rate (fix the oracle or the sandbox, then rerun)"));
+    }
+    put_back(&top, &base, reset);
+    0
+}
+
+/// A run scores once (a second score is refused, 3, unless the first was not run), and a queue
+/// item's run names its model: a row without one says nothing about what ran, so the tree is left
+/// as the run made it until the item has one (1).
+fn may_score(env: &Env, run: &str, lane: &Value) -> Result<(), i32> {
+    let scores = env.scores().unwrap_or_default();
+    if scores
+        .iter()
+        .any(|r| r.at("run").as_str() == Some(run) && !matches!(r.at("pass"), Value::Null))
+    {
+        say(&format!("canary score: {run} is already scored"));
+        return Err(3);
+    }
+    if !env.item.is_empty() && s(lane.at("model")).is_empty() {
+        let it = &env.item;
+        say(&format!("canary score: {run} records no model (queue item {it} has none, and dispatch's start sets it), so the row would not say what ran: agent-queue set {it} model=<model>, then score again"));
+        return Err(1);
+    }
+    Ok(())
+}
+
+/// The harness's own log of the run, kept before its shared log rotates it away.
+fn harness_log(env: &Env, dir: &Path, run: &str, log: &Path) {
+    if env.run_log.is_empty() {
+        return;
+    }
+    let hl = dir.join(format!("{run}.harness.log"));
+    let rc = match (File::create(&hl), append_to(log)) {
+        (Ok(out), Ok(err)) => code(crate::status(
+            Command::new("timeout")
+                .args([&env.timeout, "bash", "-c", &env.run_log])
+                .stdin(Stdio::null())
+                .stdout(out)
+                .stderr(err),
+        )),
+        _ => 1,
+    };
+    if rc != 0 {
+        note(
+            log,
+            &format!("canary score: the harness log command exited {rc}"),
+        );
+    }
+    if fs::metadata(&hl).map_or(true, |m| m.len() == 0) {
+        let _ = fs::remove_file(&hl);
+    }
+}
+
+/// The oracle's exit read as pass and verdict: an end outside the model is not run, and an oracle
+/// it could not lay or run (98) is instrument.
+fn verdict_of(rc: i32, end: &str) -> Result<(Value, String), String> {
+    let outside = outside_end(end)?;
+    Ok(match rc {
+        98 => (Value::Null, "instrument".into()),
+        _ if outside => (Value::Null, format!("not run (the session ended: {end})")),
+        0 => (Value::Bool(true), "pass".to_string()),
+        _ => (Value::Bool(false), "fail".to_string()),
+    })
+}
+
+/// The score row; a positive control run (an opus base lane on a 1-point task with no merge) is
+/// marked control.
+fn score_row(
+    env: &Env,
+    t: &Value,
+    lane: &Value,
+    run: &str,
+    (pass, rc, end): (&Value, i32, &str),
+) -> Value {
+    let control = kpi::canary_base(lane)
         && lane.at("model").as_str() == Some("opus")
-        && pts1
+        && t.at("pts").as_f64() == Some(1.0)
         && matches!(t.at("merge"), Value::Null);
-    let now = Value::Num(env.now as f64);
     let mut row = Value::obj(vec![
-        ("epoch", now.clone()),
-        ("run", Value::Str(run.clone())),
+        ("epoch", Value::Num(env.now as f64)),
+        ("run", Value::Str(run.into())),
         ("id", t.at("id").clone()),
         ("project", t.at("project").clone()),
         ("pr", t.at("pr").clone()),
@@ -923,11 +984,11 @@ pub(super) fn score(env: &Env, args: &[String]) -> i32 {
             if end.is_empty() {
                 Value::Null
             } else {
-                Value::Str(end.clone())
+                Value::Str(end.into())
             },
         ),
-        ("config", cfg),
-        ("opened", opened(&lane)),
+        ("config", config(&env.config_repos)),
+        ("opened", opened(lane)),
     ]);
     if lane.at("context").truthy() {
         row.put("context", lane.at("context").clone());
@@ -935,55 +996,44 @@ pub(super) fn score(env: &Env, args: &[String]) -> i32 {
     if control {
         row.put("control", Value::Bool(true));
     }
-    if agent_core::files::append(&env.canary, &(row.to_json() + "\n")).is_err() {
-        say(&format!(
-            "canary score: could not record {run} in {}",
-            env.canary.display()
-        ));
-        return 1;
-    }
-    println!("canary {id}: {verdict} (exit {rc}), log {ld}");
-    if control && pass == Value::Bool(false) {
-        let batch = kpi::canary_batch(&Value::obj(vec![
-            ("run", Value::Str(run.clone())),
-            ("epoch", now),
-        ]));
-        say(&format!("canary score: the positive control failed, so every run of {batch} reads instrument, in no rate (fix the oracle or the sandbox, then rerun)"));
-    }
-    // The score is recorded, so a tree left dirty is said, not failed: the run's item still closes.
+    row
+}
+
+/// The score is recorded, so a tree left dirty is said, not failed: the run's item still closes. A
+/// tree keep reset goes back to base, clean, then where start found it.
+fn put_back(top: &Path, base: &str, reset: bool) {
+    let td = top.display();
     if !reset {
-        if let Some(orig) = marked(&top) {
-            say(&format!("canary score: canary start found {td} at {orig}, and it stays where the run left it{}", kept_note(&top)));
+        if let Some(orig) = marked(top) {
+            say(&format!("canary score: canary start found {td} at {orig}, and it stays where the run left it{}", kept_note(top)));
         }
-        return 0;
+        return;
     }
-    if !(git_status(&top, &["reset", "-q", "--hard", &base])
-        && git_status(&top, &["clean", "-fdq"]))
-    {
+    if !(git_status(top, &["reset", "-q", "--hard", base]) && git_status(top, &["clean", "-fdq"])) {
         say(&format!(
             "canary score: could not put {td} back at {}, so wt reap leaves it",
-            short(&base)
+            short(base)
         ));
-        return 0;
+        return;
     }
     // A repo the run made (its own .git directory) goes too; a submodule's copy (.git a file) stays,
     // since what it holds is in no patch (ar-5933).
-    for p in untracked(&top) {
+    for p in untracked(top) {
         if p.ends_with('/') && top.join(format!("{p}.git")).is_dir() {
             let _ = fs::remove_dir_all(top.join(&p));
         }
     }
     // Then back where start found it, so a session's tree is on its branch again (ar-5935).
-    if let Some(orig) = marked(&top) {
-        if !restore(&top, &orig) {
+    if let Some(orig) = marked(top) {
+        if !restore(top, &orig) {
             say(&format!(
                 "canary score: could not put {td} back on {orig}, so it stays at {}",
-                short(&base)
+                short(base)
             ));
         }
     }
     let dirty = git(
-        &top,
+        top,
         &["-c", "core.quotePath=false", "status", "--porcelain"],
     )
     .unwrap_or_default();
@@ -994,7 +1044,6 @@ pub(super) fn score(env: &Env, args: &[String]) -> i32 {
             paths.join(" ")
         ));
     }
-    0
 }
 
 /// canary verify [id...]: each oracle must fail at base and pass at merge (with its known answer

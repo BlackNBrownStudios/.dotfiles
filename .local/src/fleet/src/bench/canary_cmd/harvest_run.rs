@@ -91,28 +91,10 @@ struct Pass {
 }
 
 pub(super) fn verb(env: &Env, args: &[String]) -> i32 {
-    let (mut days, mut dry) = (None, false);
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            "--days" => match it.next().and_then(|d| {
-                d.parse::<u64>()
-                    .ok()
-                    .filter(|_| !d.starts_with('0') && !d.starts_with('+'))
-            }) {
-                Some(d) if d > 0 => days = Some(d),
-                _ => {
-                    say(USAGE);
-                    return 2;
-                }
-            },
-            "--dry-run" => dry = true,
-            _ => {
-                say(USAGE);
-                return 2;
-            }
-        }
-    }
+    let Some((days, dry)) = parse(args) else {
+        say(USAGE);
+        return 2;
+    };
     let file = env.harvest_cfg.display().to_string();
     let Some(cfg) = config(&env.harvest_cfg) else {
         say(&format!(
@@ -123,23 +105,8 @@ pub(super) fn verb(env: &Env, args: &[String]) -> i32 {
     };
     let week = env.week();
     let log = std::fs::read(&env.harvest_log).unwrap_or_default();
-    let mut plan = BTreeMap::new();
-    let mut seen = BTreeSet::new();
-    let mut projects = Vec::new();
-    for line in harvest::plan(&cfg, &String::from_utf8_lossy(&log), &week).lines() {
-        let mut f = line.split('\t');
-        match (f.next(), f.next(), f.next()) {
-            (Some("seen"), Some(id), _) => {
-                seen.insert(id.to_string());
-            }
-            (Some("project"), Some(p), Some(s)) => projects.push((p.to_string(), s.to_string())),
-            (Some(k), Some(v), _) => {
-                plan.insert(k.to_string(), v.to_string());
-            }
-            _ => {}
-        }
-    }
-    let at = |k: &str| plan.get(k).cloned().unwrap_or_default();
+    let plan = Plan::read(&cfg, &String::from_utf8_lossy(&log), &week);
+    let at = |k: &str| plan.at.get(k).cloned().unwrap_or_default();
     let days = days.unwrap_or_else(|| at("days").parse::<f64>().unwrap_or(7.0) as u64);
     let kept: f64 = at("kept").parse().unwrap_or(0.0);
     let left: f64 = at("left").parse().unwrap_or(0.0);
@@ -157,38 +124,7 @@ pub(super) fn verb(env: &Env, args: &[String]) -> i32 {
         env.report("FAILED", "the harvest dir is the hand-made set's");
         return 1;
     }
-    let mut pass = Pass::default();
-    'projects: for (proj, stack) in &projects {
-        let Some(repo) = env.repo_mapped(proj) else {
-            say(&format!(
-                "harvest: no checkout of {proj} in {}",
-                env.project_map.display()
-            ));
-            continue;
-        };
-        for (sha, num) in candidates(env, &repo, days) {
-            if !dry && pass.ran as f64 >= left {
-                break 'projects;
-            }
-            let id = format!("{proj}-pr{num}");
-            let known =
-                super::task_files(&env.tasks_dir, &env.harvest_dir, std::slice::from_ref(&id))
-                    .is_ok();
-            if seen.contains(&id) || known {
-                continue;
-            }
-            let pr = PrRef {
-                proj,
-                stack,
-                repo: &repo,
-                sha: &sha,
-                num: &num,
-                id: &id,
-                week: &week,
-            };
-            one(env, &cfg, &pr, dry, &mut pass);
-        }
-    }
+    let pass = walk(env, &cfg, &plan, &week, days, (!dry).then_some(left));
     if dry {
         return 0;
     }
@@ -204,6 +140,94 @@ pub(super) fn verb(env: &Env, args: &[String]) -> i32 {
     say(&format!("harvest: {line}"));
     env.report(if pass.kept > 0 { "WORKED" } else { "NOOP" }, &line);
     0
+}
+
+/// `[--days N] [--dry-run]`: the days (none: the config's) and whether dry; none on a bad word.
+fn parse(args: &[String]) -> Option<(Option<u64>, bool)> {
+    let (mut days, mut dry) = (None, false);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--days" => {
+                let d = it.next()?;
+                let n = d.parse::<u64>().ok();
+                days = Some(n.filter(|&n| n > 0 && !d.starts_with('0') && !d.starts_with('+'))?);
+            }
+            "--dry-run" => dry = true,
+            _ => return None,
+        }
+    }
+    Some((days, dry))
+}
+
+/// harvest::plan's answer: its settings, the ids already decided, and each project with its stack.
+struct Plan {
+    at: BTreeMap<String, String>,
+    seen: BTreeSet<String>,
+    projects: Vec<(String, String)>,
+}
+
+impl Plan {
+    fn read(cfg: &Value, log: &str, week: &str) -> Plan {
+        let mut p = Plan {
+            at: BTreeMap::new(),
+            seen: BTreeSet::new(),
+            projects: Vec::new(),
+        };
+        for line in harvest::plan(cfg, log, week).lines() {
+            let mut f = line.split('\t');
+            match (f.next(), f.next(), f.next()) {
+                (Some("seen"), Some(id), _) => {
+                    p.seen.insert(id.to_string());
+                }
+                (Some("project"), Some(pj), Some(s)) => {
+                    p.projects.push((pj.to_string(), s.to_string()))
+                }
+                (Some(k), Some(v), _) => {
+                    p.at.insert(k.to_string(), v.to_string());
+                }
+                _ => {}
+            }
+        }
+        p
+    }
+}
+
+/// Each project's new merged PRs decided on, newest first, until `left` (none when dry) have run.
+fn walk(env: &Env, cfg: &Value, plan: &Plan, week: &str, days: u64, left: Option<f64>) -> Pass {
+    let mut pass = Pass::default();
+    for (proj, stack) in &plan.projects {
+        let Some(repo) = env.repo_mapped(proj) else {
+            say(&format!(
+                "harvest: no checkout of {proj} in {}",
+                env.project_map.display()
+            ));
+            continue;
+        };
+        for (sha, num) in candidates(env, &repo, days) {
+            if left.is_some_and(|l| pass.ran as f64 >= l) {
+                return pass;
+            }
+            let id = format!("{proj}-pr{num}");
+            let known =
+                super::task_files(&env.tasks_dir, &env.harvest_dir, std::slice::from_ref(&id))
+                    .is_ok();
+            if plan.seen.contains(&id) || known {
+                continue;
+            }
+            let pr = PrRef {
+                proj,
+                stack,
+                repo: &repo,
+                sha: &sha,
+                num: &num,
+                id: &id,
+                week,
+            };
+            one(env, cfg, &pr, left.is_none(), &mut pass);
+        }
+    }
+    pass
 }
 
 /// harvest_candidates: `(sha, pr number)` of each commit on the checkout's main line (its merge
@@ -389,6 +413,32 @@ fn git_half(cfg: &Value, pr: &PrRef) -> Result<Value, String> {
         return Err("no new test".into());
     }
     let numstat = git(&["diff", "--numstat", "--no-renames", &base, pr.sha]).unwrap_or_default();
+    let pts = pts_of(cfg, &stack, &numstat)?;
+    let tests: BTreeSet<&str> = names.iter().map(|(f, _)| f.as_str()).collect();
+    let n: Vec<&str> = names.iter().map(|(_, n)| n.as_str()).collect();
+    let paths: BTreeSet<&str> = files
+        .iter()
+        .copied()
+        .filter(|f| stack.oracle_path(f))
+        .collect();
+    let strs = |v: Vec<&str>| Value::Arr(v.into_iter().map(|s| Value::Str(s.into())).collect());
+    Ok(Value::obj(vec![
+        ("base", Value::Str(base.clone())),
+        ("merge", Value::Str(pr.sha.into())),
+        ("pts", pts),
+        ("accept", strs(n.clone())),
+        (
+            "oracle",
+            Value::obj(vec![
+                ("paths", strs(paths.into_iter().collect())),
+                ("cmd", Value::Arr(oracle_cmd(&stack, &tests, &n))),
+            ]),
+        ),
+    ]))
+}
+
+/// The task's size: the first `pts` band whose `lines` holds the lines changed outside its tests.
+fn pts_of(cfg: &Value, stack: &Stack, numstat: &str) -> Result<Value, String> {
     let lines: f64 = numstat
         .lines()
         .map(|l| l.split('\t').collect::<Vec<_>>())
@@ -405,41 +455,25 @@ fn git_half(cfg: &Value, pr: &PrRef) -> Result<Value, String> {
             .map(|b| b.at("pts").clone()),
         _ => None,
     };
-    let pts = pts.filter(|p| !matches!(p, Value::Null)).ok_or_else(|| {
+    pts.filter(|p| !matches!(p, Value::Null)).ok_or_else(|| {
         format!(
             "{} lines changed outside its tests, past the last size",
             json::num(lines)
         )
-    })?;
-    let tests: BTreeSet<&str> = names.iter().map(|(f, _)| f.as_str()).collect();
-    let n: Vec<&str> = names.iter().map(|(_, n)| n.as_str()).collect();
-    let paths: BTreeSet<&str> = files
-        .iter()
-        .copied()
-        .filter(|f| stack.oracle_path(f))
-        .collect();
+    })
+}
+
+/// The stack's command with `{tests}` the test files and `{filter}` the added names' filter.
+fn oracle_cmd(stack: &Stack, tests: &BTreeSet<&str>, names: &[&str]) -> Vec<Value> {
     let mut cmd = Vec::new();
     for c in &stack.cmd {
         match c.as_str() {
             "{tests}" => cmd.extend(tests.iter().map(|t| Value::Str(t.to_string()))),
-            "{filter}" => cmd.push(Value::Str(filter(&n))),
+            "{filter}" => cmd.push(Value::Str(filter(names))),
             _ => cmd.push(Value::Str(c.clone())),
         }
     }
-    let strs = |v: Vec<&str>| Value::Arr(v.into_iter().map(|s| Value::Str(s.into())).collect());
-    Ok(Value::obj(vec![
-        ("base", Value::Str(base.clone())),
-        ("merge", Value::Str(pr.sha.into())),
-        ("pts", pts),
-        ("accept", strs(n.clone())),
-        (
-            "oracle",
-            Value::obj(vec![
-                ("paths", strs(paths.into_iter().collect())),
-                ("cmd", Value::Arr(cmd)),
-            ]),
-        ),
-    ]))
+    cmd
 }
 
 /// Each test name the diff adds (`+`) and does not remove (`-`), with the file it was added in, one
