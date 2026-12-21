@@ -1,10 +1,8 @@
-//! The finding ops cli.rs documents (`finding-limits`, `finding-facts`, `finding-rows`,
-//! `finding-stamp`, `finding-blind`, `findings-open`, `loop-episodes`), over findings.rs.
+//! The finding ops cli.rs documents (`finding-limits`, `findings-run`, `loop-episodes`), over
+//! findings.rs.
 
-use super::{
-    flags_only, need, print_lines, stdin_value, stdin_values, text_of, values_of, whole, Fail,
-};
-use crate::bench::findings;
+use super::{flags_only, need, print_lines, text_of, values_of, whole, Fail};
+use crate::bench::{findings, verbs};
 use crate::call::Call;
 use crate::json;
 use std::path::Path;
@@ -13,38 +11,16 @@ use std::path::Path;
 pub(super) fn op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
         "finding-limits" => op_limits(c)?,
-        "finding-facts" => op_facts(c)?,
-        "finding-rows" => op_rows(c)?,
-        "finding-stamp" => op_stamp(c)?,
-        "finding-blind" => op_blind(c)?,
-        "findings-open" => op_open(c)?,
+        "findings-run" => op_run(c)?,
         "loop-episodes" => op_loop(c)?,
         _ => return Ok(false),
     }
     Ok(true)
 }
 
-fn limits_of(c: &Call) -> Result<findings::Limits, Fail> {
-    findings::Limits::parse(need(c, "--limits")?).map_err(Fail::Read)
-}
-
-/// The finding_* bars over the kpi-thresholds file `--kpi` names: its bars with their live kpi.<name>
-/// overrides laid in (settings' kpi_lines), over findings::DEFAULTS. An unreadable file is no
-/// override; a settings layer that cannot be read is said and is none, as the bash pipe it replaced
-/// went on with `{}`.
+/// The finding_* bars over the kpi-thresholds file `--kpi` names (verbs::kpi_limits_at).
 fn kpi_limits_of(c: &Call) -> Result<json::Value, Fail> {
-    let file = Path::new(need(c, "--kpi")?);
-    let kpi = if std::fs::File::open(file).is_err() {
-        String::new()
-    } else {
-        crate::front::settings()
-            .and_then(|s| s.kpi_lines(file))
-            .unwrap_or_else(|e| {
-                agent_core::settings::say("fleet-bench", &e);
-                String::new()
-            })
-    };
-    Ok(findings::kpi_limits(&kpi))
+    Ok(verbs::kpi_limits_at(Path::new(need(c, "--kpi")?)))
 }
 
 /// finding-limits: the finding_* bars, one object.
@@ -53,53 +29,74 @@ fn op_limits(c: &Call) -> Result<(), Fail> {
     print_lines(&[kpi_limits_of(c)?])
 }
 
-fn op_facts(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--now", "--every", "--prom", "--merges", "--progress"])?;
+/// findings-run: one evaluation of the rules, appended to the store. A failed evaluation leaves a
+/// blind row, because no rows is what a healthy pass looks like; when not even that can be made (the
+/// limits or the prior rows cannot be read), no pass is recorded, so the store reads stale. Exit 0
+/// either way: it never fails the sample that calls it.
+fn op_run(c: &Call) -> Result<(), Fail> {
+    flags_only(
+        c,
+        &[
+            "--now",
+            "--dir",
+            "--kpi",
+            "--every",
+            "--required",
+            "--prom",
+            "--merges",
+            "--progress",
+        ],
+    )?;
     let (t, every) = (whole::<i64>(c, "--now")?, whole::<i64>(c, "--every")?);
-    let merges = text_of(Some(need(c, "--merges")?))?;
-    let (prom, progress) = (
-        values_of(c, "--prom")?,
-        text_of(Some(need(c, "--progress")?))?,
-    );
-    // parsed row by row and dropped unless live: a day of samples is tens of thousands of rows
-    let rows = json::stream(&progress).map(|r| {
-        r.map(|(v, _)| v)
-            .map_err(|_| "--progress: not JSON".to_string())
+    let required = json::parse(need(c, "--required")?)
+        .ok_or("findings-run: --required is not JSON".to_string())?;
+    let dir = Path::new(need(c, "--dir")?);
+    let evaluated = findings::Limits::of(&kpi_limits_of(c)?).and_then(|l| {
+        let prior = values_of_or_none(&dir.join("findings.jsonl"))?;
+        Ok((l, prior))
     });
-    let f = findings::facts(t, every as f64, prom, &merges, rows).map_err(Fail::Read)?;
-    print_lines(&[f])
+    let (l, prior) = match evaluated {
+        Ok(x) => x,
+        Err(e) => {
+            agent_core::settings::say("fleet-bench", &e);
+            return Ok(());
+        }
+    };
+    let facts = || -> Result<_, String> {
+        let merges = text_of(Some(need(c, "--merges")?)).map_err(|_| "--merges unreadable")?;
+        let progress =
+            text_of(Some(need(c, "--progress")?)).map_err(|_| "--progress unreadable")?;
+        let prom = values_of(c, "--prom").map_err(|_| "--prom unreadable")?;
+        // parsed row by row and dropped unless live: a day of samples is tens of thousands of rows
+        let rows = json::stream(&progress).map(|r| {
+            r.map(|(v, _)| v)
+                .map_err(|_| "--progress: not JSON".to_string())
+        });
+        findings::facts(t, every as f64, prom, &merges, rows)
+    };
+    let rows = facts()
+        .map(|f| findings::rows(&f, &l, &required))
+        .unwrap_or_else(|e| {
+            agent_core::settings::say("fleet-bench", &format!("findings: {e}"));
+            let why = "the rules could not be evaluated, so nothing here is a healthy read";
+            vec![findings::blind("findings", "fleet-bench", why)]
+        });
+    let rows = findings::stamp(rows, &prior, t, &l);
+    let wrote = std::fs::create_dir_all(dir)
+        .and_then(|()| {
+            let text: String = rows.iter().map(|r| r.to_json() + "\n").collect();
+            agent_core::files::append(&dir.join("findings.jsonl"), &text)
+        })
+        .and_then(|()| std::fs::write(dir.join("findings.last"), format!("{t}\n")));
+    if let Err(e) = wrote {
+        agent_core::settings::say("fleet-bench", &format!("findings: {}: {e}", dir.display()));
+    }
+    Ok(())
 }
 
-fn op_rows(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--limits", "--required"])?;
-    let req = json::parse(need(c, "--required")?)
-        .ok_or("finding-rows: --required is not JSON".to_string())?;
-    let l = limits_of(c)?;
-    print_lines(&findings::rows(&stdin_value()?, &l, &req))
-}
-
-fn op_stamp(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--now", "--limits", "--prior"])?;
-    let (t, l) = (whole::<i64>(c, "--now")?, limits_of(c)?);
-    let prior = values_of(c, "--prior")?;
-    let rows = stdin_values()?;
-    print_lines(&findings::stamp(rows, &prior, t, &l))
-}
-
-fn op_blind(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--scope", "--source", "--conclusion"])?;
-    let (scope, source) = (need(c, "--scope")?, need(c, "--source")?);
-    print_lines(&[findings::blind(scope, source, need(c, "--conclusion")?)])
-}
-
-fn op_open(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--now", "--limits", "--store", "--pass"])?;
-    let t = whole::<i64>(c, "--now")?;
-    // findings.last as `$((t - ${last:-0}))` read it: missing or no number is never
-    let last = std::fs::read_to_string(need(c, "--pass")?).ok();
-    let last = last.and_then(|s| s.trim().parse().ok()).unwrap_or(0);
-    let store = values_of(c, "--store")?;
-    print_lines(&findings::open(&store, t, last, &limits_of(c)?))
+/// The values of a store file; one that is missing or empty holds none.
+fn values_of_or_none(f: &Path) -> Result<Vec<json::Value>, String> {
+    verbs::stored(f)
 }
 
 fn op_loop(c: &Call) -> Result<(), Fail> {
@@ -125,32 +122,59 @@ mod tests {
 
     #[test]
     fn a_finding_op_without_its_flags_is_a_usage_error() {
-        assert_eq!(run_args(&["finding-blind", "--scope", "s"]), EX_USAGE);
-        assert_eq!(run_args(&["finding-rows", "--required", "[]"]), EX_USAGE);
-        assert_eq!(run_args(&["finding-stamp", "--now", "x"]), EX_USAGE);
-        assert_eq!(
-            run_args(&["findings-open", "--now", "1", "--extra", "1"]),
-            EX_USAGE
-        );
+        assert_eq!(run_args(&["findings-run", "--now", "x"]), EX_USAGE);
         assert_eq!(run_args(&["loop-episodes", "--now", "1"]), EX_USAGE);
         assert_eq!(run_args(&["finding-limits", "--defaults", "{}"]), EX_USAGE);
-        let blind = ["finding-blind", "--scope", "s", "--source", "x"];
-        assert_eq!(run_args(&[&blind[..], &["--conclusion", "c"]].concat()), 0);
     }
 
     #[test]
-    fn a_bad_file_exits_1_and_a_missing_kpi_file_is_no_override() {
+    fn a_pass_with_unread_snapshots_records_a_row_and_the_pass() {
+        let s = Scratch::new("bench-cli-findings-run");
+        let p = |n: &str| s.0.join(n).display().to_string();
+        write(&s.0.join("prom"), "null\nnull\nnull\n");
+        write(&s.0.join("merges"), "");
+        write(&s.0.join("progress"), "");
+        let dir = p("bench");
+        let args = [
+            "findings-run",
+            "--now",
+            "1793160000",
+            "--dir",
+            &dir,
+            "--kpi",
+            &p("none"),
+            "--every",
+            "600",
+            "--required",
+            "[]",
+            "--prom",
+            &p("prom"),
+            "--merges",
+            &p("merges"),
+            "--progress",
+            &p("progress"),
+        ];
+        assert_eq!(run_args(&args), 0);
+        let last = std::fs::read_to_string(s.0.join("bench/findings.last")).unwrap();
+        assert_eq!(last, "1793160000\n");
+        assert!(s.0.join("bench/findings.jsonl").exists());
+        // a snapshot file that is not there: the sample is not failed, and the evaluation says blind
+        let gone = args.map(|a| {
+            if a == p("prom") {
+                p("nope")
+            } else {
+                a.to_string()
+            }
+        });
+        let gone: Vec<&str> = gone.iter().map(String::as_str).collect();
+        assert_eq!(run_args(&gone), 0);
+        let rows = std::fs::read_to_string(s.0.join("bench/findings.jsonl")).unwrap();
+        assert!(rows.contains("could not be evaluated"), "{rows}");
+    }
+
+    #[test]
+    fn a_bad_store_exits_1_and_a_missing_kpi_file_is_no_override() {
         let s = Scratch::new("bench-cli-findings");
-        write(&s.0.join("bad.jsonl"), "{\"epoch\":\n");
-        let bad = s.0.join("bad.jsonl").display().to_string();
-        let lim = r#"{"finding_clear_min":60}"#;
-        let open = ["findings-open", "--now", "1", "--limits", lim];
-        let files = ["--store", &bad, "--pass", &bad];
-        assert_eq!(
-            run_args(&[&open[..], &files].concat()),
-            1,
-            "a limits object short of a bar"
-        );
         let missing = s.0.join("none").display().to_string();
         assert_eq!(
             run_args(&["finding-limits", "--kpi", &missing]),

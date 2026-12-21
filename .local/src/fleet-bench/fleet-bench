@@ -191,9 +191,9 @@
 #                                or more of its items closed, with its item count
 #                                A cleanup hold it cannot read prints an unreadable: line first
 #                                (on stderr with --json, which still exits 0)
-#   fleet-bench findings [--open|--json|--run]
+#   fleet-bench findings [--open|--json]
 #                                conclusions that want a decision, from rules over counted facts
-#                                on every machine; --run evaluates and appends (each sample does)
+#                                on every machine; each sample evaluates and appends them
 #   fleet-bench respond '<rule> <scope> @<episode>' <actor> <paged|asked|filed-row|cancelled|fixed> [ref]
 #                                record what answered a finding (its fact), in responses.jsonl
 #   fleet-bench loop [--json|--firing]
@@ -286,8 +286,6 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 . "$SPLIT_DIR/lib/reds.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/routes.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/findings.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/forecast.sh"
 # shellcheck source=/dev/null
@@ -559,7 +557,6 @@ FIX_SINCE=0; if [[ "${SENTINEL_SINCE:-}" =~ ^[0-9]+$ ]]; then FIX_SINCE=$SENTINE
 : "${BENCH_RELEASES_CMD:=hub releases --json}"   # request_to_live_h: a project with a row goes live at its tag's first deploy (hub_core::release_graph), one without on its merge
 : "${BENCH_RELEASED_CMD:=release-state released}"     # given <project> <sha>...: the first tag of its line holding each
 : "${BENCH_LEAD_TRUST=ledger_coverage epic_linked_share}"   # request_to_live_h reads ? until each is inside its kpi-thresholds bound; set empty, no gate
-: "${HEALTH_MANIFEST_CMD:=sentinel-manifest}"   # health: its `parts` (the fleet's parts) and `tags` (each watch's flows:) verbs
 : "${BENCH_SKILL_CMD:=agentctl skill --dangling}"   # each runner whose SKILL= names no skill, as "<runner> SKILL=<name>"
 : "${BENCH_SYSTEMS_CMD:=timeout 60 skill-drift --systems --json}"   # each system with its skills: systems_no_skill
 : "${BENCH_DISPATCH_STATS_CMD:=timeout 60 fleet-dispatch stats --room}"   # room_max_live: the pace target, the slots items run on (the last pass's headroom; `headroom --json` itself takes about a minute)
@@ -583,7 +580,6 @@ RESPONSES="$DIR/responses.jsonl"   # fleet-bench respond: what answered each fin
 FORECASTS="$DIR/forecasts.jsonl"
 FORECAST_SCORES="$DIR/forecast-scores.jsonl"
 EPIC_BASELINES="$DIR/epic-baselines.jsonl"   # an open epic's ETA, frozen when first seen and on each scope change
-FINDINGS_PASS="$DIR/findings.last"   # epoch of the last evaluation: a healthy pass writes no findings row
 REVIEW_PASS="$DIR/review.last"   # review: the epoch before which every merge is counted or left out for good; the next window starts there
 SHEPHERD_STORE="${FLEET_SHEPHERD_DIR:-$(store_dir shepherd)}" || exit 2
 RUNDOWNS="$SHEPHERD_STORE/rundowns"   # the newest one is the last summary
@@ -948,7 +944,6 @@ FINDING_SAMPLE_S=600   # snapshots this far apart: the sampler's cadence, so "on
 # filed-row, cancelled or fixed. An episode that reached class human with nothing but pages is dark:
 # the loop saw it and nothing acted. On 2026-11-05 starved pools paged from 23:31 to 06:07 and no
 # pass did anything else, which no number showed.
-RESPONSE_ACTIONS="paged asked filed-row cancelled fixed"
 LOOP_WINDOW_S=$((7 * 86400))   # the KPI table's 7d
 
 # --- canary: a fixed eval set run weekly, so "the agents got better" reads apart from "the task

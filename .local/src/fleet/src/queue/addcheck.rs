@@ -251,6 +251,7 @@ pub fn check(items: &[Item], q: &Checks, steps: &[Step]) -> Result<Said, String>
             value: &value,
             me: &me,
             own_plan: q.own_plan,
+            ..Ask::default()
         };
         let held = owners::owners(items, &ask)?;
         if let Step::Area = step {

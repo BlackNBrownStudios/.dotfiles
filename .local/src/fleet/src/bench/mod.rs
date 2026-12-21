@@ -63,6 +63,7 @@ pub mod throughput_view;
 pub mod triage;
 pub mod unrecorded;
 pub mod vals;
+pub mod verbs;
 pub mod waits;
 pub mod wants;
 pub mod watch;

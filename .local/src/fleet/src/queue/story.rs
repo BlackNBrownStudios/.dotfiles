@@ -305,6 +305,7 @@ pub fn row_owner(items: &[Item], row: &str, own_plan: &str) -> Result<Option<Str
         value: row,
         me: "",
         own_plan,
+        ..super::owners::Ask::default()
     };
     Ok(super::owners::owners(items, &q)?
         .first()

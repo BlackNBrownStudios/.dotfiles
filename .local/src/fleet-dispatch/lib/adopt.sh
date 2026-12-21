@@ -158,44 +158,30 @@ queue_stall_held() {
   return 1
 }
 
-# pr_twin_owner <slug> <item json> -> the other live queue item that owns this one's PR: one queued or running
-# that names any PR of this item's pr: (in its pr: or open_pr:), else the item in review queued
-# first (slug order on a tie). Prints nothing when this item is the owner. `add --pr` refuses a twin
-# (agent-queue add_owners, src/queue/addcheck.rs), but `set pr=` never does, so two items can park on one PR: ucp-486 and
-# ucp-486-finish-landing both named #2127 and each got an owner (2026-11-29, ar-6427). A land step of the PR (its title,
-# .local/lib/land-step.jq lands_pr) names it too: it cannot carry it in pr:, and a blocked session files one to land its
-# item's PR behind the blocker, so a lander here would land around that hold (land-ar-9360-once-git-kblab-me-answers,
-# ar-9523). A validate item reviews a PR it does not own (live_owner pr), and a bare pr: names no repo to match.
-# Within a reap it picks from the reap's one read of the queue (REAP_SNAP), as live_validate does, and an owner
-# found there that has since closed sends it to a live read (LIVE_STATES: core.sh).
+# pr_twin_owner <slug> <item json> -> the other live queue item that owns this one's PR, by agent-queue's one owner
+# rule (owner-check --twin, fleet src/queue/owners.rs): one queued or running that names any PR of this item's pr: (in
+# its pr: or open_pr:) or lands it, else the item in review queued first (slug order on a tie). Prints nothing when
+# this item is the owner, or the queue cannot be read. `add --pr` refuses a twin (agent-queue add_owners,
+# src/queue/addcheck.rs), but `set pr=` never does, so two items can park on one PR: ucp-486 and ucp-486-finish-landing
+# both named #2127 and each got an owner (2026-11-29, ar-6427). A land step of the PR (its title names it) owns it too:
+# it cannot carry it in pr:, and a blocked session files one to land its item's PR behind the blocker, so a lander here
+# would land around that hold (land-ar-9360-once-git-kblab-me-answers, ar-9523). A validate item reviews a PR it does
+# not own, and a bare pr: names no repo to match. A land step in review that holds no PR of its own (owner-check's
+# step column) and whose session is gone (session_live) owns nothing, so its parked item's second lander starts
+# (ar-9850: ar-8863's step sat in review with no pr: and held its land try 2). One owner-check per item replaces the
+# REAP_SNAP jq walk (ar-9334): measured: 4 ms a call over 185 active items (2026-12-20).
 pr_twin_owner() {
-  local refs twin
-  refs=$(jq -c '[.pr // "" | ascii_downcase | split(" ")[] | select(test("^[^/ ]+/[^/ ]+#[0-9]+$"))]' <<<"$2")
-  [ "$refs" != '[]' ] || return 0
-  if [ -n "${REAP_SNAP+x}" ]; then
-    twin=$(pr_twin_pick "$1" "$refs" "$2" <<<"$REAP_SNAP")
-    [ -n "$twin" ] || return 0
-    if [[ "$(item_state "$twin")" =~ $LIVE_STATES ]]; then printf '%s\n' "$twin"; return 0; fi
-  fi
-  agent-queue list --json 2>/dev/null | pr_twin_pick "$1" "$refs" "$2"
-}
-
-# pr_twin_pick <slug> <refs json> <item json> -- pr_twin_owner's pick from stdin's queue items. A land step in review whose
-# session is gone (session_live) and that holds no PR of its own owns nothing, so its parked item's second lander starts
-# (ar-9850: ar-8863's step sat in review with no pr: and held its land try 2).
-pr_twin_pick() {
-  local snap s sess host gone=''
-  snap=$(cat)
-  while IFS=$'\t' read -r s sess host; do session_live "${sess#*:}" "${sess%%:*}" "$host" || gone+=" $s"; done < <(jq -rs --slurpfile refs <(printf '%s\n' "$2") "${LAND_STEP_JQ:?land-step.jq not loaded}"'
-    .[] | select(.state == "review" and (.pr // "") == "" and (.open_pr // "") == "" and (. as $i | any($refs[0][]; . as $r | $i | lands_pr($r))))
-    | [.slug, .session // "", .host // ""] | @tsv' <<<"$snap")
-  jq -rs --arg s "$1" --arg gone "$gone " --slurpfile refs <(printf '%s\n' "$2") --arg q "$(jq -r '.queued // ""' <<<"$3")" "$LAND_STEP_JQ"'
-    def words: [(.pr // ""), (.open_pr // "") | ascii_downcase | split(" ")[] | select(. != "")];
-    [.[] | select(.slug != $s and ((" " + (.tags // "") + " ") | contains(" validate ") | not) and (.slug as $x | $gone | contains(" " + $x + " ") | not))
-      | select(. as $i | any(words[]; . as $w | $refs[0] | any(. == $w)) or any($refs[0][]; . as $r | $i | lands_pr($r)))] as $on
-    | (($on | map(select(.state | test("^(queued|running)$"))) | first)
-       // ($on | map(select(.state == "review" and [(.queued // ""), .slug] < [$q, $s])) | sort_by([(.queued // ""), .slug]) | first))
-    | .slug // empty' <<<"$snap"
+  local prs=() refs=() r _ref slug _state step sess host
+  read -ra prs <<<"$(jq -r '.pr // "" | ascii_downcase' <<<"$2")"
+  for r in "${prs[@]}"; do [[ $r =~ ^[^/\ ]+/[^/\ ]+#[0-9]+$ ]] && refs+=(--pr "$r"); done
+  [ "${#refs[@]}" -gt 0 ] || return 0
+  while IFS=$'\t' read -r _ref slug _state step sess host; do
+    [ "$sess" != - ] || sess=''
+    [ "$host" != - ] || host=''
+    [ "$step" = 1 ] && ! session_live "${sess#*:}" "${sess%%:*}" "$host" && continue
+    printf '%s\n' "$slug"
+    return 0
+  done < <(agent-queue owner-check --self "$1" --land-steps --twin --all "${refs[@]}" 2>/dev/null)
 }
 
 # fix_human_escalated <stamp> <owner> <head> -- whether the `fix_human: <head> <owner>...` stamp (own_parked_pr
@@ -550,13 +536,13 @@ dispatch_land() {
   "${run[@]}" agent-land "$@"
 }
 
-# adopt_due -- a watch of ADOPT_WATCHES reads TRIP and has probed since the last adoption ($DIR/adopt-prs).
+# adopt_due -- a watch of ADOPT_WATCHES (agent-queue store adopt-watches, fleet src/queue/redclose.rs) reads TRIP and has probed since the last adoption ($DIR/adopt-prs).
 # A session that ends without landing its PR emits nothing, so the watch's probe is the one signal, and
 # one adoption a probe keeps this to the watch's cadence with no timer of its own. agent-land's recheck after it lands an
-# adopted PR (watch_gate_adopt) counts as a probe: a pass then adopts only PRs no item names yet.
+# adopted PR (its watch-gate store op) counts as a probe: a pass then adopts only PRs no item names yet.
 adopt_due() {
   local w
-  for w in $ADOPT_WATCHES; do [ "$(cat "$ADOPT_WATCH_DIR/$w.state" 2>/dev/null)" = TRIP ] && [ "$ADOPT_WATCH_DIR/$w.lastrun" -nt "$DIR/adopt-prs" ] && return 0; done; return 1
+  for w in $(agent-queue store adopt-watches); do [ "$(cat "$ADOPT_WATCH_DIR/$w.state" 2>/dev/null)" = TRIP ] && [ "$ADOPT_WATCH_DIR/$w.lastrun" -nt "$DIR/adopt-prs" ] && return 0; done; return 1
 }
 
 # adopt_task <ref> <title> -> the task of an item cmd_adopt_prs files: what land_brief and fix_ci_brief
@@ -598,7 +584,7 @@ adopt_head() {
 # one, which fleet-bench names host/owner/repo#N: its item records the bare owner/repo#N, as every Forgejo item does
 # (ar-9902). A PR on neither forge is left alone. A PR whose item (pr-<owner>-<repo>-<N>) exists in any state has had
 # its owner: it stays on the watch for a red session, never adopted twice. Once it queues any owner it rechecks
-# each of ADOPT_WATCHES (adopt_recheck), as agent-land does on an adopted PR's merge (watch_gate_adopt).
+# each of ADOPT_WATCHES (adopt_recheck), as agent-land does on an adopted PR's merge (its watch-gate store op).
 cmd_adopt_prs() {
   local dry='' prs full ref url checks mergeable title class repo project slug owner why head it out rc as=() adopted=''
   case "$*" in
@@ -664,8 +650,8 @@ cmd_adopt_prs() {
 # new probe for adopt_due. A unit still running from an earlier pass makes the start fail: that recheck covers this one.
 adopt_recheck() {
   systemd-run --user --unit=fleet-dispatch-adopt-recheck --collect --quiet --property=WorkingDirectory=/ "--setenv=PATH=$PATH" -- bash -c \
-    'for w in $1; do watch-companion-loop recheck "$w" >/dev/null 2>&1; done; touch "$2"' _ "$ADOPT_WATCHES" "$DIR/adopt-prs" >/dev/null 2>&1 ||
-    logline "adopt-prs: the recheck of $ADOPT_WATCHES did not start (its unit still running, or no user systemd), so the next probe reads them"
+    'for w in $1; do watch-companion-loop recheck "$w" >/dev/null 2>&1; done; touch "$2"' _ "$(agent-queue store adopt-watches)" "$DIR/adopt-prs" >/dev/null 2>&1 ||
+    logline "adopt-prs: the recheck of the adopt watches did not start (its unit still running, or no user systemd), so the next probe reads them"
 }
 
 # pr_event <ledger> -> what the PR of a why=pr ledger (its pr=<owner>/<repo>#<N>) did, read from the PR store
@@ -780,13 +766,15 @@ partial_owned() {
   jq -e --arg r "$refs" '(.partial_parked // "") != "" and (.partial_parked == $r or .partial_parked == (.pr // ""))' <<<"$1" >/dev/null
 }
 
-# partial_unpark <slug> <item json> -- before settle_partial requeues a parked partial for its final landing,
-# drop what own_parked_pr stamped: item_brief reads pr_owner with its tries first, so that run would be briefed
-# to fix or land a PR that merged, not to make the final landing. pr_owner: human (a `legal-pr` or `auth-pr` item's) stays.
-partial_unpark() {
-  local clear=(partial_parked= own_pr= fix_tries= land_tries= fix_human= queue_stall= queue_stall_given=)
+# pr_owner_drop <slug> <item json> [<field>= ...] -- drop what own_parked_pr stamped on an item whose PR merged, and any
+# field given: item_brief reads pr_owner with its tries first, so its next run would be briefed to fix or land a
+# merged PR (land_brief: "in conflict at <head>") instead of its rest. pr_owner: human (a `legal-pr` or `auth-pr`
+# item's) stays. Returns agent-queue set's status, for the caller to log or ignore. settle_partial, before it requeues
+# a parked partial for its final landing, also drops its park (partial_parked= own_pr=).
+pr_owner_drop() {
+  local clear=("${@:3}" fix_tries= land_tries= fix_human= queue_stall= queue_stall_given=)
   [[ "$(jq -r '.pr_owner // ""' <<<"$2")" =~ ^(fix|land)$ ]] && clear+=(pr_owner=)
-  agent-queue set "$1" "${clear[@]}" >/dev/null || :
+  agent-queue set "$1" "${clear[@]}" >/dev/null
 }
 
 # partial_waits_on <item json> -> the PRs a parked partial's final landing waits on, space-joined: those its

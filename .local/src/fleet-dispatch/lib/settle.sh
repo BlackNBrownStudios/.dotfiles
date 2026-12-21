@@ -247,14 +247,13 @@ watch_wait() { [[ "$(sed -n 2p "$DIR/stuck/$1" 2>/dev/null)" == 'fix(red): '* ]]
 # refusal is agent-queue's exit 6 (AQ_EX_WATCH_OPEN); exit 7 (fleet src/queue/close.rs EX_VALIDATE_OPEN: its open PR waits on its validate
 # item's verdict, ar-8576) parks it in review for that verdict's agent-land to close; any other leaves the item as it was.
 # An item reap already holds for its watch (watch_wait) is not probed again while the loop's own reading since that
-# hold began still trips (watch_close_held): each pass's recheck of one such item cost 85 s of a 165 s reap
+# hold began still trips (agent-queue store watch-close-held): each pass's recheck of one such item cost 85 s of a 165 s reap
 # (2026-12-12, ar-9334), and the loop's next OK reading lets the close through on the pass after it. The hold's start
 # (reap_stuck's first epoch) is a live close refused after the merge, so a red reading taken before the fix merged,
 # as one after a park on the open PR can be, never skips the recheck.
 reap_close_ok() {
-  local rc=0 w held _f still
-  if [ "$4" = review ] && watch_wait "$1" && read -r held _f <"$DIR/stuck/$1" && w=$(json_watch "$2") && [ -n "$w" ] \
-    && watch_close_held "$w" "$held"; then
+  local rc=0 held _f still
+  if [ "$4" = review ] && watch_wait "$1" && read -r held _f <"$DIR/stuck/$1" && agent-queue store watch-close-held --epoch "$held" <<<"$2"; then
     rc=6
   else
     RED_CAUSES_FILE=$(reap_red_causes "$2") SENTINEL_LOCK_WAIT=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S} reap_move "$1" "done" --status ok --if "$4" --why "reaped: ${5//$'\n'/ }" >/dev/null 2>&1 || rc=$?
@@ -269,7 +268,7 @@ reap_close_ok() {
   fi
   [ "$rc" = 6 ] || return 1
   # exit 6 is a watch that still trips, or for a red item with no watch its cause triage still lists (red-close-check)
-  still="its watch still trips"; [ -n "$(json_watch "$2")" ] || still="its cause is still red"
+  still="its watch still trips"; [ -n "$(agent-queue store json-watch <<<"$2")" ] || still="its cause is still red"
   if [ "$4" != review ]; then
     reap_move "$1" review --if "$4" >/dev/null || return 1
     note_add "$1" "$2" "session $3 ended; $5 and $still, so it stays in review until that clears"
@@ -279,21 +278,14 @@ reap_close_ok() {
   return 1
 }
 
-# reap_red_causes <item json> -> the file of this pass's red causes list when red-close-check reads it for the item
-# (red_cause_needs), for its close's RED_CAUSES_FILE; nothing for any other item. The first such close of a pass reads
-# the list into $DIR/red-causes, which cmd_reap removes a pass, so N parked red items cost one read of about 8 s, not N
-# (code-review of ar-9813). A list that cannot be read is said once and leaves the file empty: the pass's closes find
-# no cause listed, as one close that cannot read it goes through.
+# reap_red_causes <item json> -> $DIR/red-causes, this pass's red causes list, when red-close-check reads it for the item,
+# for its close's RED_CAUSES_FILE; nothing for any other item (`agent-queue store red-causes-file`). The first such close of
+# a pass reads the list there, which cmd_reap removes a pass, so N parked red items cost one read of about 8 s, not N
+# (code-review of ar-9813). A list that cannot be read (exit 3) is said once and leaves the file empty: the pass's closes
+# find no cause listed, as one close that cannot read it goes through.
 reap_red_causes() {
-  local f="$DIR/red-causes" t
-  t=$(jq -r '[.tags // "", .title // ((.task // "") | split("\n")[0]), .merged // "", .proves_at // ""] | join("\u001f")' <<<"$1") || return 0
-  IFS=$'\x1f' read -r -a t <<<"$t"
-  [ -n "$(red_cause_needs "${t[0]-}" "${t[1]-}" "${t[2]-}" "${t[3]-}")" ] || return 0
-  if [ ! -e "$f" ]; then
-    red_causes > "$f.tmp" || { : > "$f.tmp"; logline "reap: fleet-triage triage --causes could not be read, so this pass's red closes find no cause listed"; }
-    mv "$f.tmp" "$f"
-  fi
-  echo "$f"
+  agent-queue store red-causes-file --file "$DIR/red-causes" <<<"$1" ||
+    logline "reap: fleet-triage triage --causes could not be read, so this pass's red closes find no cause listed"
 }
 
 # host_claude_live <host> <session ids> -- exit 0 when a Claude process for one of those ids runs on that fleet
@@ -429,13 +421,14 @@ close_row() {
   [ "$lane" = agent ] && flag=(--owner agent)
   line=$(row_line "$prof" "$project" "$lane" "$key")
   [[ $line == '- [/]'* || ( "${2:-}" = open && $line == '- [ ]'* ) ]] || { reap_unstuck "$1"; return 0; }
-  # A row another open item names closes with that item's landing, as agent-land's row_worker leaves it: an
-  # ask's resume item shares its asking item's row (ask-resume asking_row). A --repeat rerun keeps the slug,
-  # so the other item is told by its file (row_newer_item). A queue that cannot be read leaves the row too.
-  local shared
-  shared=$(active_items |
-    jq -s --slurpfile it <(printf '%s\n' "$it") 'any(.[]; (.row // "" | ascii_downcase) == ($it[0].row // "" | ascii_downcase) and .file != $it[0].file)') || return 0
-  [ "$shared" = false ] || { reap_unstuck "$1"; return 0; }
+  # A row another open item works or takes closes with that item's landing, as agent-land's row_worker leaves it:
+  # an ask's resume item shares its asking item's row (ask-resume asking_row). The rule is agent-queue's
+  # owner-check (fleet src/queue/owners.rs). A --repeat rerun keeps the slug, so the other item is told by its
+  # file (row_newer_item), or by its slug when it has none. A queue that cannot be read leaves the row too.
+  local src=0 self=(--self "$1") mine
+  mine=$(jq -r '.file // ""' <<<"$it"); [ -z "$mine" ] || self=(--self-file "$mine")
+  agent-queue owner-check "${self[@]}" --row "$(jq -r .row <<<"$it")" >/dev/null 2>&1 || src=$?
+  case $src in 0) ;; 3) reap_unstuck "$1"; return 0 ;; *) echo "close_row: agent-queue owner-check exit $src, $key left open" >&2; return 0 ;; esac
   # The row closes on the item's first PR: pr: and merged: are lists in step, one PR per repo.
   oid=$(jq -r '.merged // "" | split(" ")[0] // empty' <<<"$it"); pr=$(jq -r '.pr // "" | split(" ")[0] // empty' <<<"$it")
   dir=$(so_pr_dir "$pr" "$project")
@@ -662,7 +655,7 @@ settle_partial() {
     set_end
     # Its first requeue files the run unrated (cause partial, lib/end-reasons.sh), unless it has an end of its own
     # (a rated one, timeout or stopped, stays rated); an unpark rates the parked run.
-    if [ -n "$cleared$merged" ]; then partial_unpark "$1" "$it"; elif [ -z "$why" ]; then end+=(--cause partial); fi
+    if [ -n "$cleared$merged" ]; then pr_owner_drop "$1" "$it" partial_parked= own_pr= || :; elif [ -z "$why" ]; then end+=(--cause partial); fi
     requeue_blocked "$1" "$2" "$PARTIAL_REQUEUED, after $(jq -r '.pr // "a PR"' <<<"$it") merged as a partial${cleared:+, now that $cleared closed}${merged:+, now that $merged merged}"
     [ -z "$cleared$merged" ] || reap_unstuck "$1"
     return 0
@@ -1382,7 +1375,7 @@ session_reused() {
 
 # reap_once reads the active queue once for its loop, as pass_room reads one for its counts (ar-7539): the items
 # listed (reap_items), their worker sessions asked one ssh a host (SESSION_SNAP), and the candidates live_validate
-# and pr_twin_owner pick from (REAP_SNAP). Each item read the whole queue again and asked its session on its own
+# picks from (REAP_SNAP). Each item read the whole queue again and asked its session on its own
 # ssh: 355 s of a 468 s reap on razer-laptop with 58 items in review (2026-12-12, ar-9334). A read that fails lists
 # live. host_down is asked only for an item listed running, the only one settle_item reads it for: its
 # journal read is an ssh, and every review item gone on a worker paid one each pass (ar-9334). The review items'
