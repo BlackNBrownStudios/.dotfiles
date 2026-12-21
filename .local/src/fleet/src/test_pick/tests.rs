@@ -353,6 +353,45 @@ fn a_script_the_test_runs_by_path_is_read_one_level_down_for_the_repo_paths_it_n
     assert!(!fx.picks(".local/bin/wt", T, hook), "a bare name");
 }
 
+/// A script the test runs by path names a sibling through its own directory, `$(dirname "$0")` or
+/// `$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")`: that is the sibling's repo path (ar-10641:
+/// dotfiles-drift runs dotfiles-autopull so, and #6419's autopull change picked no dotfiles_drift.bats).
+#[test]
+fn the_one_level_hop_reads_a_script_s_own_directory_as_its_repo_directory() {
+    let fx = Fx::plain("hop-own-dir");
+    let t = r#"run "$REPO_ROOT/.local/bin/drift""#;
+    fx.write_lines(
+        ".local/bin/drift",
+        &[
+            r#"secs="$("$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/autopull" --flight-secs)""#,
+            r#""$(dirname "$0")/pager" "$secs""#,
+            r#""$(dirname "$HOME/x")/other" run"#,
+        ],
+    );
+    assert!(fx.picks(".local/bin/autopull", T, t));
+    assert!(fx.picks(".local/bin/pager", T, t));
+    // Negative controls: the same name in another directory, and a dirname of anything but itself.
+    assert!(!fx.picks(".local/lib/autopull", T, t), "another directory");
+    assert!(!fx.picks(".local/bin/other", T, t), "not its own directory");
+    // A link: readlink -f and realpath read the directory it resolves to, $0 the one it was run from.
+    fx.write_lines(
+        ".local/src/tool/tool",
+        &[
+            r#""$(dirname "$(realpath "${BASH_SOURCE[0]}")")/part""#,
+            r#""$(dirname "$0")/peer""#,
+        ],
+    );
+    std::fs::create_dir_all(fx.path(".local/bin")).unwrap();
+    std::os::unix::fs::symlink("../src/tool/tool", fx.path(".local/bin/tool")).unwrap();
+    let t = r#"run "$REPO_ROOT/.local/bin/tool""#;
+    assert!(fx.picks(".local/src/tool/part", T, t));
+    assert!(
+        !fx.picks(".local/bin/part", T, t),
+        "realpath resolves the link"
+    );
+    assert!(fx.picks(".local/bin/peer", T, t));
+}
+
 /// ar-6686: pick.sh ui ran 8h41m in uncomment's per-character awk on a built binary a test names.
 #[test]
 fn the_one_level_hop_skips_a_binary_or_an_oversized_file_a_test_names() {
