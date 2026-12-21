@@ -979,6 +979,16 @@ stays() {
   return 1
 }
 
+# stage_build <checkout> <up>: pull's pre-merge build of the incoming head, unless local files are in
+# the way. A checkout this pass already moved (PASS_MOVED) links first: linked only by attach_all after
+# this build, a private file pulled first sat unlinked through it, and the 6h dotfiles-deploy probe
+# read that gap as a red (ar-10788, #621's agentctl-state-gc unlinked 23:53 to 23:55 on 2026-12-20).
+stage_build() {
+  in_the_way "$1" "$2" && return 0
+  [ -z "$PASS_MOVED" ] || attach_missing
+  STAGING=1 build_at "$2" staged
+}
+
 # pull <checkout> -> one line on stdout saying what happened, after build_at's and install_built's
 # lines and one line per file restore_no_work restored; every outcome but "already current" is logged,
 # so the silent shell pass leaves a trace of a checkout it could not move. The public checkout, outside
@@ -1022,13 +1032,7 @@ pull() {
     return
   fi
   # The merge waits for this build by design: until then the checkout stays whole on the old head.
-  # A checkout this pass already moved (PASS_MOVED) links first: linked only by attach_all after this
-  # build, a private file pulled first sat unlinked through it, and the 6h dotfiles-deploy probe read
-  # that gap as a red (ar-10788, #621's agentctl-state-gc unlinked 23:53 to 23:55 on 2026-12-20).
-  if [ -n "$stage" ] && ! in_the_way "$repo" "$up"; then
-    [ -z "$PASS_MOVED" ] || attach_missing
-    STAGING=1 build_at "$up" staged
-  fi
+  [ -z "$stage" ] || stage_build "$repo" "$up"
   if [ -n "$stage" ] && stays "$name" "$branch" "$head" "$up" "$CUT"; then return 0; fi
   if out=$(git -C "$repo" merge --ff-only "$up" 2>&1) ||
     { restore_no_work "$repo" "$name" "$out" && out=$(git -C "$repo" merge --ff-only "$up" 2>&1); }; then
