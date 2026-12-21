@@ -38,8 +38,7 @@ import subprocess
 import sys
 from collections import Counter
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", ".local", "lib"))
-from rust_text import rust_code  # noqa: E402
+from rust_text import rust_code  # tests/rust_text.py, beside this script
 
 # A body brace or paren after the () marks a definition: a bare `cleanup()` call line in Python or awk is a caller.
 SH_DEF = re.compile(r'^\s*(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(\)\s*[{(]')

@@ -1,4 +1,4 @@
-"""The one Rust text scanner the tree's Python checks share, read by tests/lint-dead-code.py (callers of a pub fn) and
+"""The one Rust text scanner the tree's Python lints share, read by tests/lint-dead-code.py (callers of a pub fn) and
 tests/lint-layers.py (imports between the fleet tools): Rust with its comments and literals blanked, so a name in a
 comment or a string is neither code nor an import. Block comments nest, as Rust's do."""
 import re

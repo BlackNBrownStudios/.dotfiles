@@ -10,7 +10,7 @@ the pair has at most <max> such paths. With --base <ref>, a max the base's conf 
 two, so a PR cannot raise its own cap. Why: once each tool is its own crate (epic ar-10964), an import up a layer is a
 dependency cycle Cargo cannot build, and the queue (layer 1) importing ask and acct (layer 2) is what P3 removes.
 
-Comments, string and char literals are blanked first (.local/lib/rust_text.py), so a doc comment naming `crate::ask` imports nothing. A
+Comments, string and char literals are blanked first (tests/rust_text.py), so a doc comment naming `crate::ask` imports nothing. A
 `super::` path that climbs out of its tool is not read: every cross-tool import in the crate today goes by `crate::`.
 
 Usage: lint-layers.py [-C <dir>] [--base <ref>]   (prints file:line: text per upward import, and each conf error;
@@ -24,7 +24,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', '.local', 'lib'))
-from rust_text import rust_code  # noqa: E402
+from rust_text import rust_code  # noqa: E402  (tests/rust_text.py, beside this script)
 from shape_conf import COUPLING_CONF, parse_coupling_conf  # noqa: E402
 
 SRC = '.local/src/fleet/src'
@@ -119,7 +119,7 @@ def upward_imports(root, base=None):
     return problems
 
 
-def controls():
+def planted_controls():
     """The planted controls: an upward import, one inside a multi-line group, and a cap overrun each fail; the same
     tree with them blanked into comments and strings, a sideways and a downward import passes."""
     conf = ('layer 1 agent-queue\nlayer 2 agent-ask claude-acct\nlayer 3 fleet-bench\n'
@@ -149,7 +149,7 @@ def controls():
 def main(argv):
     root, base = '.', None
     if argv == ['--self-test']:
-        return controls()
+        return planted_controls()
     while argv:
         if argv[0] == '-C' and len(argv) > 1:
             root, argv = argv[1], argv[2:]
