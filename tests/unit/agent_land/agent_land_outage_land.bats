@@ -255,7 +255,7 @@ refused() {
 @test "--outage replaces an earlier Outage-land line, and a re-run on the merged PR still files tests.yml from it" {
   outage_on
   outage_board
-  printf 'The change.\n\nOutage-land: GitHub: old, w9, 1 tests\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\n\nOutage-land: GitHub: old, w9, 1 tests\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   : >"$NOTES_FIXTURE/ci.shape"
   land_outage
   assert_success
