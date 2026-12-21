@@ -574,17 +574,25 @@ route() {
   if [ "$pinned" = 1 ]; then cands=$(jq -c '[{harness: .agent, model: (.model // ""), fit: 0}]' <<<"$it")
   else cands=$(jq -c '.candidates // empty | select(length > 0)' <<<"${verdict:-null}" 2>/dev/null); fi
   [ -n "$cands" ] || cands='[{"harness": "claude", "model": "", "fit": 0}]'
-  # A trainee row (trainee_why) offers the trainees ahead of every other fit, one model per harness picked
-  # by the slug, so a trainee takes it whenever its source has room, the Claude hold or not; a trainee
-  # past its cap or with no room falls to the verdict's own candidates. Only a harness in a lane sandbox
-  # trains: that is where its cap and review hand-off are applied (sandbox_item_why, gateway_launch). A
-  # pair the verdict promoted for the class is no trainee there (it runs direct), nor is one it holds (`held`).
+  # A trainee row (trainee_why) offers the trainees ahead of every other fit, one model per harness, so a
+  # trainee takes it whenever its source has room, the Claude hold or not; a trainee past its cap or with
+  # no room falls to the verdict's own candidates. Only a harness in a lane sandbox trains: that is where
+  # its cap and review hand-off are applied (sandbox_item_why, gateway_launch). A pair the verdict promoted
+  # for the class is no trainee there (it runs direct), nor is one it holds (`held`). Of a harness's pairs
+  # short of the promotion bar's sample in the row's class (model-lane trainee's `sample`, counted from the
+  # run log: TRAINEE_SAMPLE), the one with the most rated items takes it, so one pair reaches the bar rather
+  # than each sharing a few landings a day (ar-10652); ties, and a harness whose every pair is past the
+  # bar (a held rate must not starve the others), go by the slug's cksum.
   if [ "$pinned" = 0 ] && trainee_why "$it" >/dev/null &&
-    # bounded: the trainee lane config, a few KB; an epoch second or a count; a number or flag with a null or zero default
+    # bounded: the trainee lane config, a few KB; the per-class sample, a few KB; an epoch second or a count; a number or flag with a null or zero default
     trn=$(jq -c --argjson t "$TRAINEE_CONF" --slurpfile H "$HARNESSES" --argjson n "$(cksum <<<"$(jq -r .slug <<<"$it")" | cut -d' ' -f1)" \
-      --argjson v "${verdict:-null}" '. as $c | ((($v // {}).direct // []) + (($v // {}).held // [])) as $p
+      --argjson v "${verdict:-null}" --argjson s "${TRAINEE_SAMPLE:-"{}"}" '. as $c | ((($v // {}).direct // []) + (($v // {}).held // [])) as $p
+        | ($s[($v // {}).class // ""] // {}) as $cs | $t.sample as $bar
         | [$t.candidates[] | select(($H[0].harnesses[.harness].sandbox // "") != "" and ("\(.harness):\(.model)" as $k | $p | index($k) | not))]
-        | [group_by(.harness)[] | .[$n % length] | . + {fit: -1}] + $c' <<<"$cands"); then
+        | [group_by(.harness)[] | map(. + {r: ($cs["\(.harness):\(.model)"] // [0, 0])}) as $g
+          | [$g[] | select($bar and (.r[0] < $bar.min_rated or .r[1] < $bar.min_landed))] as $u
+          | (if $u == [] then $g else ($u | map(.r[0]) | max) as $m | [$u[] | select(.r[0] == $m)] end) | .[$n % length]
+          | del(.r) + {fit: -1}] + $c' <<<"$cands"); then
     cands=$trn
   fi
   # A trainee-floor start (trainee_floor_start) takes the floor's harness as a trainee, nothing else.
