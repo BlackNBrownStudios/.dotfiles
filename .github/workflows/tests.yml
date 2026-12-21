@@ -131,12 +131,12 @@ env:
 # shards: the weights job counts the GitHub-hosted slots free right now (the repo variable
 # CI_HOSTED_CAP less what tests/hosted-busy.sh finds in flight, since the cap is the account's,
 # not a run's), sends at most that many shards hosted and the rest to the pool, at most the repo
-# variable CI_POOL_SHARDS (N) there, and no more than the repo variable CI_POOL_CAP less the pool
-# jobs other runs hold or planned (tests/hosted-busy.sh --with-pool; a soft cap, since runs that
+# variable CI_POOL_SHARDS (N) there, and no more than the pool's room (the runner pod's env CI_POOL_ROOM,
+# from home-config, which holds it equal to the arc-repo-room quota) less the pool jobs other runs hold or planned (tests/hosted-busy.sh --with-pool; a soft cap, since runs that
 # start together read the same room), and any past those hosted, the last ones of the tiers with the most
 # shards (tests/shard.sh --matrix); the split gives a pool shard a third of a hosted one's load (the
 # matrix `runner` and `pool_shards` fields), and a fork's shards always go hosted; with
-# CI_HOSTED_CAP unset hosted gets what a full pick leaves it, CI_POOL_CAP unset leaves N the only pool ceiling, and with all three unset every shard runs
+# CI_HOSTED_CAP unset hosted gets what a full pick leaves it, a runner with no CI_POOL_ROOM (hosted) leaves N the only pool ceiling, and with all three unset every shard runs
 # where &job-pod says. A hosted shard has no
 # job container and loads the test image from the Actions cache, as a fork does.
 jobs:
@@ -347,11 +347,6 @@ jobs:
       # N, the ceiling on a run's pool pods whatever hosted has free (the arc-repo-room quota,
       # ar-6373): empty = no ceiling.
       SHARD_POOL_MAX: ${{ vars.CI_POOL_SHARDS }}
-      # The home pool's job room (the arc-repo-room quota less what its CPU books, ar-9053): the pool
-      # shards of this run are capped at it less the pool jobs other runs hold or have planned
-      # (tests/hosted-busy.sh --with-pool), so 30 open PRs stop queueing ~990 jobs on ~80 pods.
-      # empty = no live cap, N alone is the ceiling.
-      POOL_CAP: ${{ vars.CI_POOL_CAP }}
       SHARD_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '1' || '' }}
       SHARD_SECONDS: 170
       # timeout-minutes, so the hosted count gives up by what the guard leaves (the plan step).
@@ -571,6 +566,13 @@ jobs:
           cat "$RUNNER_TEMP/why.unit" "$RUNNER_TEMP/why.integ" >"$RUNNER_TEMP/why"
           $pick_ok || { cat "$RUNNER_TEMP/why"; exit 1; }
           cat "$RUNNER_TEMP/picked.unit" "$RUNNER_TEMP/picked.integ" >"$RUNNER_TEMP/picked"
+          # The home pool's job room, in repo pods: the pool shards of this run are capped at it less the pool jobs
+          # other runs hold or have planned (tests/hosted-busy.sh --with-pool), so 30 open PRs stop queueing ~990
+          # jobs on ~80 pods (ar-9053). The runner pod carries it (home-config repo-scale-sets.yaml, held equal to
+          # the arc-repo-room quota by check-scale-set-sizes.py): a repo variable copied by hand read 64 after the
+          # room fell to 19, and shards queued for pods that did not exist, p90 597 s (ar-10938). A hosted runner
+          # has none: no live cap, N alone is the ceiling.
+          POOL_CAP=${CI_POOL_ROOM-}
           if { [ -n "$HOSTED_CAP" ] || [ -n "$POOL_CAP" ]; } && [ -z "$SHARD_FORK" ]; then
             for v in HOSTED_CAP POOL_CAP; do
               [[ -z ${!v} || ${!v} =~ ^[0-9]+$ ]] || { echo "::error::$v '${!v}' is not a whole number of jobs"; exit 1; }
