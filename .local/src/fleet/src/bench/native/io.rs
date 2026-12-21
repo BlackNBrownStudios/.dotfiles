@@ -8,8 +8,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-pub const TOOL: &str = "fleet-bench";
-
 /// core.sh `now`: `$BENCH_NOW`, else the clock.
 pub fn now() -> i64 {
     std::env::var("BENCH_NOW")
@@ -23,10 +21,7 @@ pub fn now() -> i64 {
         })
 }
 
-/// lib/say.sh with `SAY_PREFIX=fleet-bench`: `fleet-bench: <msg>` on stderr.
-pub fn say(msg: &str) {
-    crate::call::say(TOOL, msg);
-}
+pub(super) use crate::bench::routes::say;
 
 /// core.sh `throughput_epoch`: a count of seconds as it is, else whatever `date -d` reads.
 pub fn throughput_epoch(s: &str) -> Option<i64> {
