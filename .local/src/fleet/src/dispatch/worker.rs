@@ -17,7 +17,7 @@ use crate::clock;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-const TOOL: &str = "fleet-dispatch";
+use super::sys::TOOL;
 const EX_CONFIG: i32 = 78; // mechanism: sysexits EX_CONFIG, the code a verb refuses with when it cannot find its checkout
 
 pub const OPS: &Ops = &[("workflow-scope-held", &[], 0, |_| {

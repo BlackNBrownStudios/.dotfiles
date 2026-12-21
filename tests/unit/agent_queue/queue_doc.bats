@@ -56,10 +56,19 @@ doc_states() {
   [ "$(grep -oE 'exit [0-9]+, `why: board-only`' <<<"$body" | grep -oE '[0-9]+')" = "$(sed -nE 's/^pub const EX_HELD: i32 = ([0-9]+);.*/\1/p' "$AQ_ADMIT")" ]
 }
 
-@test "Fleet lease: the fleet-dispatch verbs it names are the ones lease_guard covers" {
+# native_lease_verbs -- each native fleet-dispatch verb whose module runs `fleet-lease held`.
+native_lease_verbs() {
+  local v m
+  sed -nE 's/^ *\("([a-z-]+)", crate::dispatch::([a-z_]+)::verb\),?$/\1 \2/p' "$PUB/.local/src/fleet/src/dispatch/verbs.rs" |
+    while read -r v m; do if grep -qF '&["fleet-lease", "held"]' "$PUB/.local/src/fleet/src/dispatch/$m.rs"; then echo "$v"; fi; done
+}
+
+@test "Fleet lease: the fleet-dispatch verbs it names are the ones lease_guard or a native verb covers" {
   local code doc
   code=$(awk '/^main\(\) \{/ {f=1} f && /lease_guard "\$1"/ {print} f && /^  esac/ {exit}' "${FDS[@]}" |
-    sed -E 's/^ *//; s/\).*//' | tr -d ' ' | tr '|' '\n' | sort)
+    sed -E 's/^ *//; s/\).*//' | tr -d ' ' | tr '|' '\n')
+  # A native verb (fleet src/dispatch/verbs.rs) checks the lease in its own module.
+  code=$(printf '%s\n' "$code" $(native_lease_verbs) | sort)
   [ -n "$code" ]
   doc=$(section 'The fleet lease' | grep -m1 -oE '`fleet-dispatch run`[^(]*check the same lease' |
     grep -oE '`[a-z -]+`' | tr -d '`' | sed 's/^fleet-dispatch //' | sort)
