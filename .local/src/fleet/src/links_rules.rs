@@ -5,9 +5,11 @@ use crate::json::{self, Value};
 use crate::queue::owners::Item;
 use std::collections::BTreeMap;
 
+/// The words that open a whole-plan row's brief, before the plan's path.
+pub(crate) const LEAD: &str = "Run the open phases of the approved plan ";
+
 /// The plan named by a whole-plan row's brief, on one line and with the shortest path.
 pub fn row_plan(details: &str) -> Option<&str> {
-    const LEAD: &str = "Run the open phases of the approved plan ";
     details.match_indices(LEAD).find_map(|(k, _)| {
         let rest = details[k + LEAD.len()..].strip_prefix('/')?;
         let (at, _) = rest.match_indices(".md in order").find(|(i, _)| *i > 0)?;

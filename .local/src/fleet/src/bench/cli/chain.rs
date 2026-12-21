@@ -307,7 +307,7 @@ fn notes_cmd(c: &Call) -> Result<(), Fail> {
         oldest: value("--oldest"),
         links: value("--links"),
         plans_old: &held_note,
-        loose: Some(loose),
+        loose,
         prio: value("--prio"),
         release: value("--release"),
         held: c.flag("--held").unwrap_or(""),

@@ -44,13 +44,17 @@ impl Conf {
     /// under the live `dispatch.*` overrides; Err names a malformed override or an unreadable setting layer.
     #[cfg(feature = "front")]
     pub fn load() -> Result<Conf, String> {
-        let file = std::env::var_os("DISPATCH_CONF")
+        Conf::load_at(&Conf::path())
+    }
+
+    /// `$DISPATCH_CONF`, else `~/.config/agentctl/agents/fleet-dispatch.conf`.
+    pub fn path() -> PathBuf {
+        std::env::var_os("DISPATCH_CONF")
             .filter(|v| !v.is_empty())
             .map_or_else(
                 || agent_core::session::home().join(".config/agentctl/agents/fleet-dispatch.conf"),
                 PathBuf::from,
-            );
-        Conf::load_at(&file)
+            )
     }
 
     /// [`Conf::load`] over the conf at `file`.

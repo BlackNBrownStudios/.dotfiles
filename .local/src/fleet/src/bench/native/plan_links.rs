@@ -39,7 +39,7 @@ impl Feeds for Reads<'_> {
     }
 
     fn log(&self) -> Option<String> {
-        self.run(&strs(&["notes", "log", "--days", "7", "--json"]))
+        self.run(&strs(&planlinks::LOG_ARGV))
     }
 
     fn live_sessions(&self) -> Option<String> {
@@ -59,7 +59,7 @@ fn window() -> Option<(Ledger, i64)> {
         file: set("PLAN_LEDGER")
             .unwrap_or_else(|| format!("{}/approved.jsonl", conf::plan_store())),
         now: clock::now(),
-        days: conf::whole("PLAN_LEDGER_DAYS").ok()?,
+        days: conf::PLAN_LEDGER_DAYS,
     };
     Some((ledger, conf::whole("PLAN_CUTOVER_EPOCH").ok()?))
 }
@@ -67,7 +67,7 @@ fn window() -> Option<(Ledger, i64)> {
 /// reconcile_plans' filing record.
 fn filed() -> String {
     set("PLANS_FILED").unwrap_or_else(|| {
-        agent_core::store::env_dir("FLEET_DISPATCH_DIR", "dispatch")
+        crate::dispatch::sys::dir()
             .join("plans-filed")
             .display()
             .to_string()
@@ -81,7 +81,7 @@ fn unfiled(cache: &Cache) -> Option<Vec<(bool, String)>> {
         cache,
         board: io::words(&conf::get("BENCH_BOARD_CMD")),
     };
-    let recent = planlinks::recent_transcripts(&conf::home(), conf::whole("PLAN_QUIET_MIN").ok()?);
+    let recent = planlinks::recent_transcripts(&conf::home(), conf::PLAN_QUIET_MIN);
     planlinks::unfiled(&ledger, &reads, &recent, &filed(), cutover)
 }
 
@@ -90,7 +90,7 @@ fn loose(cache: &Cache) -> Option<Vec<Value>> {
     let (ledger, cutover) = window()?;
     let reads = Reads {
         cache,
-        board: strs(&["notes", "board", "--json"]),
+        board: strs(&planlinks::BOARD_ARGV),
     };
     planlinks::loose(Plans::Approved(&ledger, cutover), &reads, &conf::home())
 }
@@ -146,12 +146,7 @@ pub fn plan_notes(c: &Call) -> (String, Vec<Value>) {
 /// unreadable is 0, the strict count: an over-count, never a hidden one (ar-6517). lib/chain.sh
 /// `reap_grace` is the same reading for the bash orphan_held.
 pub(super) fn reap_grace() -> i64 {
-    let file = set("BENCH_DISPATCH_CONF")
-        .or_else(|| set("DISPATCH_CONF"))
-        .map_or_else(
-            || agent_core::session::home().join(".config/agentctl/agents/fleet-dispatch.conf"),
-            PathBuf::from,
-        );
+    let file = set("BENCH_DISPATCH_CONF").map_or_else(DispatchConf::path, PathBuf::from);
     DispatchConf::load_at(&file)
         .ok()
         .and_then(|c| {

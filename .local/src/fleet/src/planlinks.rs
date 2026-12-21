@@ -1,11 +1,13 @@
 //! Which approved plans and board rows are linked, the one reader of each rule: the plans no session
 //! holds, the orphans among them, the board rows that carry one, and the open rows a plan has no phase
-//! for. plan-phases.sh reaches it through the `agent-queue store` plan ops (queue/planfile.rs), and
+//! for. plan-phases.sh reaches it through the `agent-queue store` plan ops (queue/planlinkops.rs), and
 //! fleet-bench counts plans_unqueued and plan_rows_loose with it in process (bench/native). The
-//! numbers (days, quiet minutes, cutover) are plan-phases.sh's, passed in by the caller.
+//! numbers (days, quiet minutes, cutover) are plan-phases.sh's: its wrappers pass them to the store ops, and
+//! the bench takes its mirrors of them (bench/native/conf.rs, pinned to the lib by a test).
 
 use crate::ere::Ere;
 use crate::json::{self, Value};
+use crate::links_rules::LEAD;
 use crate::plans;
 use crate::queue::owners::Item;
 use agent_core::names::basename;
@@ -26,6 +28,11 @@ pub trait Feeds {
     fn live_sessions(&self) -> Option<String>;
 }
 
+/// The week of the chain event log, where a filed row names its item.
+pub const LOG_ARGV: [&str; 5] = ["notes", "log", "--days", "7", "--json"];
+/// Every open row of both lanes.
+pub const BOARD_ARGV: [&str; 3] = ["notes", "board", "--json"];
+
 /// The reads as commands off PATH.
 pub struct Commands;
 
@@ -35,9 +42,10 @@ fn stdout_of(argv: &[&str]) -> Option<String> {
         .stdin(Stdio::null())
         .stderr(Stdio::null());
     let out = crate::output(&mut cmd).ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    out.status.success().then(|| {
+        String::from_utf8(out.stdout)
+            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+    })
 }
 
 impl Feeds for Commands {
@@ -46,13 +54,13 @@ impl Feeds for Commands {
     }
 
     fn board(&self, ids: &[String]) -> Option<String> {
-        let mut argv = vec!["notes", "board", "--json"];
+        let mut argv = BOARD_ARGV.to_vec();
         argv.extend(ids.iter().flat_map(|i| ["--id", i.as_str()]));
         stdout_of(&argv)
     }
 
     fn log(&self) -> Option<String> {
-        stdout_of(&["notes", "log", "--days", "7", "--json"])
+        stdout_of(&LOG_ARGV)
     }
 
     fn live_sessions(&self) -> Option<String> {
@@ -70,10 +78,14 @@ pub struct Ledger {
 }
 
 impl Ledger {
+    fn is_empty(&self) -> bool {
+        std::fs::metadata(&self.file).map_or(true, |m| m.len() == 0)
+    }
+
     /// Its entries approved within the window: none for a missing or empty ledger, None for one that
     /// does not parse.
     fn recent(&self) -> Option<Vec<Value>> {
-        if std::fs::metadata(&self.file).map_or(true, |m| m.len() == 0) {
+        if self.is_empty() {
             return Some(Vec::new());
         }
         let text = std::fs::read(&self.file).ok()?;
@@ -131,13 +143,14 @@ pub fn recent_transcripts(home: &str, quiet_min: i64) -> HashSet<String> {
             .flatten()
             .collect::<Vec<_>>()
     };
+    let fresh = |e: &std::fs::DirEntry| {
+        e.metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| now.duration_since(t).map_or(true, |age| age < quiet))
+    };
     let mut note = |e: &std::fs::DirEntry| {
         let name = e.file_name().to_string_lossy().into_owned();
-        let fresh = e
-            .metadata()
-            .and_then(|m| m.modified())
-            .is_ok_and(|t| now.duration_since(t).map_or(true, |age| age < quiet));
-        if name.ends_with(".jsonl") && fresh {
+        if name.ends_with(".jsonl") && fresh(e) {
             out.insert(name);
         }
     };
@@ -160,7 +173,7 @@ pub fn recent_transcripts(home: &str, quiet_min: i64) -> HashSet<String> {
 /// session's, and an add --plan on it would queue its phases a second time. None when the ledger or
 /// the sessions cannot be read: a blind pass acts on nothing.
 pub fn unheld(l: &Ledger, f: &dyn Feeds, recent: &HashSet<String>) -> Option<Vec<Value>> {
-    if std::fs::metadata(&l.file).map_or(true, |m| m.len() == 0) {
+    if l.is_empty() {
         return Some(Vec::new());
     }
     let live = f.live_sessions()?;
@@ -182,8 +195,7 @@ pub fn unheld(l: &Ledger, f: &dyn Feeds, recent: &HashSet<String>) -> Option<Vec
 }
 
 fn has_open_phase(plan: &str) -> bool {
-    let [done, total, _] = plans::counts(plan);
-    matches!((done.parse::<usize>(), total.parse::<usize>()), (Ok(d), Ok(t)) if d < t)
+    plans::phases(plan, true).iter().any(|p| p.state == "open")
 }
 
 fn items_of(listing: &str) -> Option<Vec<Item>> {
@@ -343,7 +355,7 @@ struct PhaseRow(Ere);
 impl PhaseRow {
     fn new() -> PhaseRow {
         PhaseRow(Ere::new(&format!(
-            "(^|[[:space:]])({PHASE_SENTENCE}|Run the open phases of the approved plan )"
+            "(^|[[:space:]])({PHASE_SENTENCE}|{LEAD})"
         )))
     }
 

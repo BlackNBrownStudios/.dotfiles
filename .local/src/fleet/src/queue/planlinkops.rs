@@ -6,7 +6,7 @@
 //! Exit: 0 done (the answer on stdout); 1 a read that failed, so no answer, and plan-carried's no;
 //! 64 a bad call.
 
-use crate::call::{emit, Call};
+use crate::call::{emit, whole, Call};
 use crate::json::{self, Value};
 use crate::planlinks::{self, Commands, Ledger, Plans};
 
@@ -31,17 +31,11 @@ fn json_lines(out: Option<Vec<Value>>) -> i32 {
     answer(out.map(|v| v.into_iter().map(|v| v.to_json())))
 }
 
-fn number(c: &Call, flag: &str) -> Result<i64, String> {
-    c.need(flag)?
-        .parse()
-        .map_err(|_| format!("{}: {flag} is a whole number", c.op))
-}
-
 fn ledger(c: &Call) -> Result<Ledger, String> {
     Ok(Ledger {
         file: c.need("--ledger")?.into(),
         now: crate::clock::now(),
-        days: number(c, "--days")?,
+        days: whole(c, "--days")?,
     })
 }
 
@@ -50,7 +44,7 @@ pub(crate) fn run(c: &Call) -> Result<i32, String> {
     let home = || super::add::env("HOME").unwrap_or_default();
     Ok(match c.op.as_str() {
         "plan-unheld" => {
-            let recent = planlinks::recent_transcripts(&home(), number(c, "--quiet-min")?);
+            let recent = planlinks::recent_transcripts(&home(), whole(c, "--quiet-min")?);
             json_lines(planlinks::unheld(&ledger(c)?, &Commands, &recent))
         }
         "plan-orphaned" => {
@@ -67,7 +61,7 @@ pub(crate) fn run(c: &Call) -> Result<i32, String> {
             let found = match c.words.first() {
                 Some(plan) => planlinks::loose(Plans::One(plan), &Commands, &home()),
                 None => {
-                    let (l, cut) = (ledger(c)?, number(c, "--cut")?);
+                    let (l, cut) = (ledger(c)?, whole(c, "--cut")?);
                     planlinks::loose(Plans::Approved(&l, cut), &Commands, &home())
                 }
             };

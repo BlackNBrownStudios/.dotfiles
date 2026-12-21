@@ -68,6 +68,7 @@ pub(super) fn op(c: &Call) -> Option<i32> {
             c,
             t: crate::call::whole(c, "--now")?,
             cache: &cache,
+            grace: super::plan_links::reap_grace().to_string(),
         };
         let (rc, out) = match c.op.as_str() {
             "chain-counts" => (0, counts(&r, false)),
@@ -92,6 +93,8 @@ struct Run<'a> {
     c: &'a Call,
     t: i64,
     cache: &'a Cache,
+    /// DISPATCH_REAP_GRACE, which both link reads wait out.
+    grace: String,
 }
 
 impl Run<'_> {
@@ -368,7 +371,7 @@ fn links_counted(r: &Run, run_types: &str) -> Option<String> {
         "--fix",
         &r.flag("--fix-since"),
         "--grace",
-        &super::plan_links::reap_grace().to_string(),
+        &r.grace,
     ]);
     args.extend(src.args());
     if let Some(f) = &reopens {
@@ -482,7 +485,7 @@ fn held(r: &Run, links: &str) -> String {
     let mut held = r.gap_args("orphan-held");
     held.extend(strs(&[
         "--grace",
-        &super::plan_links::reap_grace().to_string(),
+        &r.grace,
         "--wait",
         &r.flag("--lock-wait"),
         "--sync-probe",
