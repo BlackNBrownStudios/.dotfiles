@@ -9,7 +9,7 @@ use super::{exactly, names_of, need, only, pass_with, put, whole, words, NO_ANSW
 use crate::call::{emit, Call};
 
 /// The flags `main_health` and `main_blame` take beside the pass's.
-const RULE_FLAGS: &[&str] = &[
+pub(super) const RULE_FLAGS: &[&str] = &[
     "--partial",
     "--stale-hours",
     "--deploy-probes",
@@ -20,7 +20,7 @@ const RULE_FLAGS: &[&str] = &[
 
 /// The bucket rule's flags edited-blockers takes beside RULE_FLAGS; `--bucket-idle-min` is
 /// FLEET_IDLE_MIN, since the pass's own `--idle-min` is FLEET_GREEN_IDLE_MIN.
-const BUCKET_FLAGS: &[&str] = &[
+pub(super) const BUCKET_FLAGS: &[&str] = &[
     "--bucket-idle-min",
     "--stale-min",
     "--hung",
@@ -37,7 +37,7 @@ fn hours(c: &Call) -> Result<f64, String> {
         .ok_or(format!("{}: --stale-hours {v:?} is not a number", c.op))
 }
 
-fn rules(c: &Call) -> Result<Rules<'_>, String> {
+pub(super) fn rules(c: &Call) -> Result<Rules<'_>, String> {
     Ok(Rules {
         partial: need(c, "--partial")?,
         stale_hours: hours(c)?,
@@ -45,6 +45,17 @@ fn rules(c: &Call) -> Result<Rules<'_>, String> {
         settle_min: whole(c, "--settle-min")?,
         suspects_max: whole(c, "--suspects-max")? as usize,
         stuck_runs: health::stuck_runs(need(c, "--pr-stuck-runs")?),
+    })
+}
+
+/// The bucket rule from `BUCKET_FLAGS`.
+pub(super) fn bucket_rule(c: &Call) -> Result<Rule, String> {
+    Ok(Rule {
+        idle_min: whole(c, "--bucket-idle-min")?,
+        stale_min: whole(c, "--stale-min")?,
+        hung: need(c, "--hung")?.to_string(),
+        ended: need(c, "--ended")?.to_string(),
+        canary: need(c, "--canary")?.to_string(),
     })
 }
 
@@ -117,13 +128,7 @@ pub(super) fn op(c: &Call) -> Result<i32, String> {
             let flags: Vec<&str> = RULE_FLAGS.iter().chain(BUCKET_FLAGS).copied().collect();
             let p = pass_with(c, &flags)?;
             let [cwd, edited, sid, tops, names] = words::<5>(c)?;
-            let rule = Rule {
-                idle_min: whole(c, "--bucket-idle-min")?,
-                stale_min: whole(c, "--stale-min")?,
-                hung: need(c, "--hung")?.to_string(),
-                ended: need(c, "--ended")?.to_string(),
-                canary: need(c, "--canary")?.to_string(),
-            };
+            let rule = bucket_rule(c)?;
             let e = Edits {
                 cwd,
                 edited,

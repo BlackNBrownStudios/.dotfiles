@@ -555,12 +555,12 @@ SH
   # The close read, from another cwd: the pointer alone holds nothing, the edited file still does.
   gh_script 'exit 1'; MAIN_CACHE="$SANDBOX/main"; touch "$LEDGER_DIR/prs.tsv"
   git init -q "$SANDBOX/own"
-  run edited_work_blockers "$SANDBOX/own" "$d/tracked"
+  run edited "$SANDBOX/own" "$d/tracked"
   assert_output --partial "unlanded work in $d: 1 dirty file(s) (tracked)"
   git -C "$d" checkout -q tracked
-  run edited_work_blockers "$SANDBOX/own" "$d/tracked"; assert_output ''
+  run edited "$SANDBOX/own" "$d/tracked"; assert_output ''
   # An edit inside the submodule keeps the pointer on the close read.
-  run edited_work_blockers "$SANDBOX/own" "$(printf '%s\n' "$d/tracked" "$d/module/inside")"
+  run edited "$SANDBOX/own" "$(printf '%s\n' "$d/tracked" "$d/module/inside")"
   assert_output --partial "unlanded work in $d: 1 dirty file(s) (module)"
 }
 
@@ -665,7 +665,7 @@ SH
   [ "$(verdict '{bucket: "STALLED", blockers: ["PR owner/repo#9 open, waiting on its train"]}')" = "keep: land it: PR owner/repo#9 open, waiting on its train" ]
   # Same-repo PR: unchanged.
   [ "$(verdict '{bucket: "STALLED", blockers: ["PR #9 open, CI FAIL"]}')" = "keep: land it: PR #9 open, CI FAIL" ]
-  # A second clone the session edited names its PR after the dir (edited_work_blockers), same repo or sibling.
+  # A second clone the session edited names its PR after the dir (stops.rs edited_work_blockers), same repo or sibling.
   [ "$(verdict '{bucket: "STALLED", blockers: ["unlanded work in /w/repo2: PR #9 open, CI FAIL"]}')" = "keep: land it: unlanded work in /w/repo2: PR #9 open, CI FAIL" ]
   [ "$(verdict '{bucket: "STALLED", blockers: ["unlanded work in /w/repo2: PR o/r#9 open, CI FAIL"]}')" = "keep: land it: unlanded work in /w/repo2: PR o/r#9 open, CI FAIL" ]
   # Negative controls: a PR that closed unmerged holds nothing; a PR number inside other prose is not an open PR of this
@@ -1426,54 +1426,44 @@ exec %q "$@"
   [ "$(jq -r .bucket <<<"$output")" = WORKING ]
 }
 
-@test "watch_wait_text: a held own red item whose watch reads TRIP or ERROR waits on its watch; OK, exempt, no PR or not red keeps the close reason (ar-7901)" {
+@test "watch-wait: a held own red item whose watch reads TRIP or ERROR waits on its watch; OK, exempt, no PR or not red keeps the close reason (ar-7901)" {
   export SENTINEL_STATE="$SANDBOX/watch-state"; mkdir -p "$SENTINEL_STATE"; echo TRIP > "$SENTINEL_STATE/queue-age.state"
   # The Rust watch-wait op asks fleet-triage for the watch's route and watch-companion-loop for a quarantine.
   printf '#!/usr/bin/env bash\n[ -e %q ] && printf "watch queue-age\\talert\\n"\n' "$SANDBOX/routed" > "$SANDBOX/bin/fleet-triage"
   printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/watch-companion-loop"
   chmod +x "$SANDBOX/bin/fleet-triage" "$SANDBOX/bin/watch-companion-loop"
-  q_items() { jq -nc --arg s "$1" '{state: "running", slug: $s, pr: (if $s == "nopr" then "" else "o/r#1" end),
-    tags: (if $s == "plain" then "fix" else "red watch" end), title: "check(watch): queue-age tripped since 2026-12-06"}'; }
+  # The row's queue lines (q_row) on stdin, as row-tail hands them over.
+  items() { for s in ar-1 plain nopr; do jq -nc --arg s "$s" '{state: "running", slug: $s, pr: (if $s == "nopr" then "" else "o/r#1" end),
+    tags: (if $s == "plain" then "fix" else "red watch" end), title: "check(watch): queue-age tripped since 2026-12-06"}'; done; }
   held() { printf 'its item %s is still open with every phase done or queued' "$1"; }
-  run watch_wait_text own:ar-1,plain,nopr "$(held ar-1); $(held plain); $(held nopr)"
+  watch_wait() { sess_store watch-wait -- "$1" "$2" <<<"$(items)"; }
+  run watch_wait own:ar-1,plain,nopr "$(held ar-1); $(held plain); $(held nopr)"
   assert_output "its item ar-1 waits until watch queue-age reads OK, every phase done or queued; $(held plain); $(held nopr)"
-  run watch_wait_text own:ar-1 "STALLED PR #1 merged, $(held ar-1)"
+  run watch_wait own:ar-1 "STALLED PR #1 merged, $(held ar-1)"
   assert_output "STALLED PR #1 merged, its item ar-1 waits until watch queue-age reads OK, every phase done or queued"
   # Not its own item: nothing to read.
-  run watch_wait_text moved:ar-1 "$(held ar-1)"
+  run watch_wait moved:ar-1 "$(held ar-1)"
   assert_output "$(held ar-1)"
   # A probe that errors refuses the close too (watch_probe), so ERROR waits like TRIP.
   echo ERROR > "$SENTINEL_STATE/queue-age.state"
-  run watch_wait_text own:ar-1 "$(held ar-1)"
+  run watch_wait own:ar-1 "$(held ar-1)"
   assert_output "its item ar-1 waits until watch queue-age reads OK, every phase done or queued"
   # A watch routed to alert or owned: closes ok while it trips, so it keeps the close reason.
   touch "$SANDBOX/routed"
-  run watch_wait_text own:ar-1 "$(held ar-1)"
+  run watch_wait own:ar-1 "$(held ar-1)"
   assert_output "$(held ar-1)"
   rm "$SANDBOX/routed"
   # Negative control: the watch reads OK, so the item closes as any other.
   echo OK > "$SENTINEL_STATE/queue-age.state"
-  run watch_wait_text own:ar-1 "$(held ar-1)"
+  run watch_wait own:ar-1 "$(held ar-1)"
   assert_output "$(held ar-1)"
 }
 
-@test "item_failed_text: a held own item whose recorded PR closed unmerged reads failed, never closed done (ar-8417)" {
+@test "a failed own item: the close verdict keeps it as work left here, never closed done (ar-8417)" {
   # 2026-12-08: dotfiles-agent-49's land item ask-ktwlyo-2026-12-08-answered-take-all read STALLED "every phase done
-  # or queued" with its PR #5233 closed unmerged, and close_items_sample could move it done ok.
-  CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"
-  printf 'agent-49\t5233\tCLOSED\tPASS\tabc\t-\t\nold\t5100\tMERGED\tPASS\tdef\t-\t\nopen\t5300\tOPEN\tPASS\tghi\t-\t\n' > "$LEDGER_DIR/prs.tsv"
+  # or queued" with its PR #5233 closed unmerged, and close_items_sample could move it done ok. The failed text itself
+  # is tail.rs item_failed_text (its Rust tests); here the verdicts read it.
   local s=ask-ktwlyo-2026-12-08-answered-take-all
-  local q="{\"slug\":\"$s\",\"state\":\"running\",\"sessions\":\"sidA\",\"pr\":\"o/r#5233\"}
-{\"slug\":\"train\",\"state\":\"running\",\"sessions\":\"sidA\",\"pr\":\"o/r#5233 o/r#5100\"}
-{\"slug\":\"open\",\"state\":\"running\",\"sessions\":\"sidA\",\"open_pr\":\"o/r#5300\"}
-{\"slug\":\"nopr\",\"state\":\"running\",\"sessions\":\"sidA\"}
-{\"slug\":\"fresh\",\"state\":\"running\",\"sessions\":\"sidA\",\"pr\":\"o/r#5233\",\"open_pr\":\"o/r#5400\"}
-{\"slug\":\"gone\",\"state\":\"done\",\"sessions\":\"sidA\",\"pr\":\"o/r#5233\"}"
-  held() { printf 'its item %s is still open with every phase done or queued' "$1"; }
-  run item_closed_pr "$q" "$s"
-  assert_output 'o/r#5233'
-  run item_failed_text "own:$s" "$q" "STALLED clean, nothing on the branch, all 1 phases done, $(held "$s")"
-  assert_output "STALLED clean, nothing on the branch, all 1 phases done, its item $s failed: its PR o/r#5233 closed without merging"
   # The close verdict keeps it as work left here: no items, so close_items_sample never moves it done.
   run verdict "{bucket: \"STALLED\", finished: false, blockers: [\"its item $s failed: its PR o/r#5233 closed without merging\"]}"
   assert_output "keep: work left here: its item $s failed: its PR o/r#5233 closed without merging"
@@ -1484,13 +1474,4 @@ exec %q "$@"
   run jq -nc --argjson idle_close 60 --argjson chat_close_h 24 '{bucket: "STALLED", idle_min: 90, age_min: 300, finished: false,
     blockers: ["its item s is still open with every phase done or queued"]} | '"$CLOSE_JQ"' | .close.items // []'
   assert_output '["s"]'
-  # Negative controls: replaced by a merged PR (a train), an open PR, no PR, a recorded PR the store does not list yet,
-  # a done item, and a store that cannot answer.
-  for x in train open nopr fresh gone; do
-    run item_failed_text "own:$x" "$q" "$(held "$x")"
-    assert_output "$(held "$x")"
-  done
-  rm -rf "$CACHE"; mkdir -p "$CACHE"; touch "$LEDGER_DIR/PRS_FAIL"
-  run item_failed_text "own:$s" "$q" "$(held "$s")"
-  assert_output "$(held "$s")"
 }

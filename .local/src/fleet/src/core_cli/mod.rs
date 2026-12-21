@@ -8,7 +8,7 @@ mod capabilities;
 mod hosts;
 mod machine_mode;
 pub(crate) mod pick;
-mod project;
+pub(crate) mod project;
 mod prom;
 mod proof;
 mod session;

@@ -446,42 +446,6 @@ load 'common'
   kill "$pid"; wait "$pid" 2>/dev/null || true
 }
 
-@test "wait_project names the project of the worktree a queue gate runs in, only when it is not the session's own (ar-9013)" {
-  # 2026-12-11 hp-victus dotfiles-agent-6 gated a unity-core-playground PR and its landing: line read as a dotfiles wait.
-  resolve_project_name() { case "$1" in */ucp-wt*) echo unity-core-playground ;; */dot-wt*) echo dotfiles ;; /tmp*) echo _unscoped ;; esac; }
-  run wait_project /w/ucp-wt/scripts /w/dot-wt
-  assert_output unity-core-playground
-  # negative controls: the session's own project, no gate dir, a dir no project owns
-  run wait_project /w/dot-wt/scripts /w/dot-wt
-  [ "$output" = - ]
-  run wait_project - /w/dot-wt
-  [ "$output" = - ]
-  run wait_project /w/elsewhere /w/dot-wt
-  [ "$output" = - ]
-  # the reserved name for a path no project owns (a scratch dir, a removed worktree) is no project
-  run wait_project /tmp/scratch /w/dot-wt
-  [ "$output" = - ]
-}
-
-@test "wait_project names the project of the repo a gate lands in, run from the session's own worktree (ar-10111)" {
-  # 2026-12-16 unity-core sessions ran agent-land on unity-core-playground PRs from their unity-core worktrees, and
-  # the landing: line read 'unity-core, 0 PRs in the landing queue'.
-  resolve_project_name() { case "$1" in */uc-wt*) echo unity-core ;; */ucp-wt*) echo unity-core-playground ;; esac; }
-  project_lookup() { case "$1" in */unity-core-playground) echo unity-core-playground ;; */unity-core) echo unity-core ;; *) return 1 ;; esac; }
-  run wait_project /w/uc-wt /w/uc-wt O/unity-core-playground
-  assert_output unity-core-playground
-  # the repo wins over the gate's directory, and a repo no project names falls back to that directory
-  run wait_project /w/ucp-wt /w/uc-wt O/unity-core
-  [ "$output" = - ]
-  run wait_project /w/ucp-wt /w/uc-wt O/unknown
-  assert_output unity-core-playground
-  # negative controls: no repo is the directory's answer, as before; a worker's gate (no directory) still names its repo's
-  run wait_project /w/uc-wt /w/uc-wt -
-  [ "$output" = - ]
-  run wait_project - /w/uc-wt O/unity-core-playground
-  assert_output unity-core-playground
-}
-
 @test "self_wait finds a tail --pid on its own parent under the claude, and nothing else (ar-1118)" {
   # 2026-11-09 agent-51: a shell waited 100m on tail --pid=<its own pid> while the row read WORKING.
   # root stands in for the session's claude; `; :` keeps bash from exec-ing tail in its place.
@@ -965,14 +929,14 @@ load 'common'
   jq -cn '{type: "user", timestamp: "2026-11-13T09:00:00.000Z", message: {content: "<task-notification>\n<tool-use-id>toolu_x</tool-use-id>\n<status>stopped</status>\n<summary>Background shell command didn'"'"'t finish before the previous session ended</summary>\n</task-notification>"}}' >> "$SANDBOX/t3.jsonl"
   run resume_killed_gate "$SANDBOX/t3.jsonl"
   assert_output "$(printf 'gate gate-and-land.sh\t2026-11-12T15:43')"
-  # stopped_bucket: a nightly-red suspect, a PR conflict and a red CI run keep their own row; another STALLED row does not
-  run stopped_bucket "$SANDBOX/t3.jsonl" 'STALLED nightly red after PR #12: Tests (all)' 'Tests (all)'
+  # stopped-bucket: a nightly-red suspect, a PR conflict and a red CI run keep their own row; another STALLED row does not
+  run sess_store stopped-bucket --conf "$FLEET_TIME_USE_CONF" -- "$SANDBOX/t3.jsonl" 'STALLED nightly red after PR #12: Tests (all)' 'Tests (all)'
   assert_output ''
-  run stopped_bucket "$SANDBOX/t3.jsonl" 'STALLED PR #12 conflicts with the default branch' -
+  run sess_store stopped-bucket --conf "$FLEET_TIME_USE_CONF" -- "$SANDBOX/t3.jsonl" 'STALLED PR #12 conflicts with the default branch' -
   assert_output ''
-  run stopped_bucket "$SANDBOX/t3.jsonl" 'STALLED PR #12 CI red' -
+  run sess_store stopped-bucket --conf "$FLEET_TIME_USE_CONF" -- "$SANDBOX/t3.jsonl" 'STALLED PR #12 CI red' -
   assert_output ''
-  run stopped_bucket "$SANDBOX/t3.jsonl" 'STALLED 2 dirty file(s), no PR' -
+  run sess_store stopped-bucket --conf "$FLEET_TIME_USE_CONF" -- "$SANDBOX/t3.jsonl" 'STALLED 2 dirty file(s), no PR' -
   assert_output "$(printf 'STALLED resume killed its background gate (gate-and-land.sh) before it finished\t2026-11-12T15:43')"
   # every phase ticked and the PR merged: finished, so not this row's
   landed_fixture
@@ -1207,13 +1171,13 @@ load 'common'
   local t="$BATS_TEST_TMPDIR/c.jsonl" start now
   start="$(date -u -d 2026-11-15T00:00:00Z +%s)"; now="$(date -u -d 2026-11-15T12:00:00Z +%s)"
   cron_line 2026-11-15T10:00:00Z 'Scheduled recurring job b7b7b7b7 (Every hour at :17). Next run: x. Session-only.' > "$t"
-  run wake_facts "$t" "$start" "$now" 30 1/3 1 3 -; assert_output "$(printf 'a recurring cron b7b7b7b7\tyes')"
+  run sess_store wake-facts --idle-min "$FLEET_IDLE_MIN" -- "$t" "$start" "$now" 30 1/3 1 3 -; assert_output "$(printf 'a recurring cron b7b7b7b7\tyes')"
   # mid-turn (close --self), no plan, a finished plan or a queued phase: the wake alone
-  run wake_facts "$t" "$start" "$now" 0 1/3 1 3 -; assert_output "$(printf 'a recurring cron b7b7b7b7\t-')"
-  run wake_facts "$t" "$start" "$now" 30 - - - -; assert_output "$(printf 'a recurring cron b7b7b7b7\t-')"
-  run wake_facts "$t" "$start" "$now" 30 3/3 3 3 -; assert_output "$(printf 'a recurring cron b7b7b7b7\t-')"
-  run wake_facts "$t" "$start" "$now" 30 1/3 1 3 queued:x; assert_output "$(printf 'a recurring cron b7b7b7b7\t-')"
-  run wake_facts "$BATS_TEST_TMPDIR/none.jsonl" "$start" "$now" 30 1/3 1 3 -; assert_output "$(printf -- '-\t-')"
+  run sess_store wake-facts --idle-min "$FLEET_IDLE_MIN" -- "$t" "$start" "$now" 0 1/3 1 3 -; assert_output "$(printf 'a recurring cron b7b7b7b7\t-')"
+  run sess_store wake-facts --idle-min "$FLEET_IDLE_MIN" -- "$t" "$start" "$now" 30 - - - -; assert_output "$(printf 'a recurring cron b7b7b7b7\t-')"
+  run sess_store wake-facts --idle-min "$FLEET_IDLE_MIN" -- "$t" "$start" "$now" 30 3/3 3 3 -; assert_output "$(printf 'a recurring cron b7b7b7b7\t-')"
+  run sess_store wake-facts --idle-min "$FLEET_IDLE_MIN" -- "$t" "$start" "$now" 30 1/3 1 3 queued:x; assert_output "$(printf 'a recurring cron b7b7b7b7\t-')"
+  run sess_store wake-facts --idle-min "$FLEET_IDLE_MIN" -- "$BATS_TEST_TMPDIR/none.jsonl" "$start" "$now" 30 1/3 1 3 -; assert_output "$(printf -- '-\t-')"
 }
 
 @test "wake_phrase names the soonest wake in words and counts the rest (ar-3598)" {

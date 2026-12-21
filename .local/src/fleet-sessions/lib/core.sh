@@ -180,12 +180,6 @@ pending_asks() { sess_store pending-asks --root "$ASK_ROOT"; }
 # heavy_panes -> the panes (<server>/<pane id>) fleet-assess names as holding a heavy process, one per line (ar-290).
 heavy_panes() { sess_store heavy-panes --assess "$(command -v fleet-assess || echo "$SESSIONS_BIN/fleet-assess")"; }
 
-# restored_panes <agent-panel rows> -> "<server>/<pane id> <epoch>" of each pane fleet-dispatch restore reopened.
-restored_panes() { sess_store restored-panes <<<"$1"; }
-
-# quiet_before <restored_panes lines> <host> <server>/<pane id> <since epoch> -> quiet_before_min, or - (ar-4141).
-quiet_before() { sess_store quiet-before -- "$2" "$3" "$4" <<<"$1"; }
-
 # main_state: main_runs JSON (any order) on stdin -> "workflow \t first_red_sha \t last_green_sha|- \t open_epoch|-"
 # per workflow whose latest decided run failed (health.rs main_state: what decides a run, and its whys).
 main_state() { sess_store main-state --partial "$FLEET_PARTIAL_RUNS" --stale-hours "$MAIN_STALE_HOURS"; }
@@ -287,11 +281,11 @@ phases_word() { sess_store phases-word -- "$1" "$2" "$3" "$4"; }
 #                [<landing wait: "train #T", the open landing train the OPEN PR rides (train_of), "the landing queue" (queued_in),
 #                 "slot holder #H", the PR whose slot refused it (slot_refuser), "lapsed train #T" when nothing lands
 #                 that train (train_lapse), the item's validate wait or "failed <validate slug>" (pr_wait), or ->]
-#                [<cron: yes when a recurring cron the session scheduled is still live (wake_facts), or ->]
+#                [<cron: yes when a recurring cron the session scheduled is still live (wakes.rs wake_facts), or ->]
 #                [<merged PRs: work_blockers' 23rd, - here>]
 #                [<carried: the live items its own running items filed (carried_by) and the open PRs they record (item_open_prs, "<repo>#<n>"), comma-separated, or ->]
 #                [<detached: an idle session's gate, test or queue process (probes.rs detached_gate) runs detached: the session's next
-#                 wake-up (wake_facts' wake, not tied to the gate's end), none when it has none, or - when no such process runs>]
+#                 wake-up (wakes.rs wake_facts' wake, not tied to the gate's end), none when it has none, or - when no such process runs>]
 #                [<landers: its own running items own_parked_pr stamped pr_owner: land (handoffs.rs item_landers), comma-separated, or ->]
 #   -> "BUCKET reason"
 # <git> is 1 in a repo, 0 outside one, gone when the cwd itself no longer exists (a reaped worktree).
@@ -331,8 +325,6 @@ resume_killed_gate() { sess_store resume-killed-gate --conf "$FLEET_TIME_USE_CON
 pending_wakes() { sess_store pending-wakes -- "${1:--}" "${2:--}" "${3:-}"; }
 # wake_phrase: pending_wakes lines on stdin -> the soonest in words, or nothing.
 wake_phrase() { sess_store wake-phrase; }
-# wake_facts <transcript> <claude start epoch|-> <now epoch> <idle min> <phases> <done> <total> <phase queue> -> "<wake|->\t<cron yes|->".
-wake_facts() { sess_store wake-facts --idle-min "$FLEET_IDLE_MIN" -- "${1:--}" "${2:--}" "${3:-}" "${4:-0}" "${5:--}" "${6:-0}" "${7:-0}" "${8:--}"; }
 # carried_by <queue lines: q_row> <session id> <item_of's answer> <server:tmux session> -> the live items its own running items filed, or -.
 carried_by() { sess_store carried-by -- "$2" "$3" "$4" <<<"$1"; }
 
@@ -365,10 +357,6 @@ prs_key() {
   slug="$(repo_slug "$1")" || return 1
   printf '%s\n' "$CACHE/${slug}_$(canonical_remote "$1")"
 }
-
-# repo_prs <store key> -> the store's PR list of that repo with checks, read once a pass; its exit code is the store's
-# (3 for a repo it does not list). The read: fills.rs repo_prs.
-repo_prs() { pass_store repo-prs "$1"; }
 
 # prs_prefetch: every repo's PR list in one store read, so a pass makes one call, not one per repo (fills.rs).
 prs_prefetch() { pass_store prs-prefetch; }
@@ -440,24 +428,6 @@ board_feed() { pass_store board-feed; }
 # (BOARD_GATED_RE) and names the PR, else nothing (ar-8167). The read: handed.rs gated_row_owner.
 gated_row_owner() { pass_store gated-row-owner "${1:-}" "${2:-}" "${3:-}"; }
 
-# pr_item <dir> <pr> -> the slug on the first `Item:` line of PR #<pr>'s body, as the PR store reads it, or "-" (ar-8844).
-pr_item() {
-  local key
-  if [ "$2" != - ] && key="$(prs_key "$1")"; then
-    prs_fill "$1" "$key"
-    sess_store pr-item --key "$key" "$2"
-  else echo -; fi
-}
-
-# critical_of <wait_on> <item row> <dir> <pr> -> "<rows> TAB <place>", or "- TAB -": the board rows a PR held by the
-# landing slot keeps waiting (ar-3761). The read: landing.rs critical_of, over the pass's one board read.
-critical_of() {
-  { [ -z "$1" ] || [ "$2" = - ]; } && { printf -- '-\t-\n'; return 0; }
-  local key=""
-  key="$(prs_key "$3")" || key=""   # a set land_wait means pr_wait filled this store this pass
-  sess_store critical-of --cache "$CACHE" --key "$key" -- "$1" "$2" "$4"
-}
-
 # runs_all <dir> -> the file holding every branch's runs of the repo <dir> lands on, filled once a pass; rc 1 for no origin.
 runs_all() { pass_store runs-all "$@"; }
 
@@ -491,12 +461,6 @@ pr_states() { pass_store pr-states "$1"; }
 # inflight_done: the done items of this pass whose recorded PRs include one still OPEN, one JSON line each, read once
 # a run (ar-1429). The read: own_prs.rs inflight_done.
 inflight_done() { pass_store inflight-done; }
-
-# merged_prs <session_prs json> -> "#7,#9" for the PRs that merged, "-" for none (work_blockers' 23rd argument).
-merged_prs() { sess_store merged-prs <<<"$1"; }
-
-# prs_cell: session_prs output on stdin -> "<merged>/<total>", with a ? while any state is unknown, or - with no PRs.
-prs_cell() { sess_store prs-cell; }
 
 # refused_wait <dir> <pr> -> the slot holder open_pr_ci found PR #<pr> waiting on this pass, or nothing.
 refused_wait() {

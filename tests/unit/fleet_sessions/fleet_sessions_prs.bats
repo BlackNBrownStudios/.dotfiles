@@ -68,12 +68,12 @@ load 'common'
   assert_output ''
 }
 
-@test "prs_cell: merged over total, ? while a state is unknown, - with none" {
-  run prs_cell <<<'[]'
+@test "prs-cell: merged over total, ? while a state is unknown, - with none" {
+  run sess_store prs-cell <<<'[]'
   [ "$output" = - ]
-  run prs_cell <<<'[{"state":"MERGED"},{"state":"OPEN"},{"state":"CLOSED"}]'
+  run sess_store prs-cell <<<'[{"state":"MERGED"},{"state":"OPEN"},{"state":"CLOSED"}]'
   assert_output '1/3'
-  run prs_cell <<<'[{"state":"MERGED"},{"state":null}]'
+  run sess_store prs-cell <<<'[{"state":"MERGED"},{"state":null}]'
   assert_output '1/2?'
 }
 

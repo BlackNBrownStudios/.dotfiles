@@ -99,6 +99,8 @@
 //!   NAMES` (stops, no newline); with them plus `--edit-re
 //!   RE`, `activity -- STATUS JOB DOING DIR BRANCH HEAD NOW`; and `phases-word -- PLAN INPLAN DONE
 //!   TOTAL`, `own-slugs -- OWNER` (no newline).
+//! - A row's tail (tail, in cli/tail_cmd.rs): `row-tail -- CELLS` prints its record from the
+//!   `name=value` cells `tail-cells` names, the row's queue lines on stdin.
 //! - The tick reads (tick): `transitions`, `keep-blind`, `eta-cells`, `overdue` and `state-doc`,
 //!   whose words `cli/tick_cmd.rs` lists.
 //!
@@ -124,6 +126,7 @@ mod plan_cmd;
 mod remote_cmd;
 mod row_cmd;
 mod rows_cmd;
+mod tail_cmd;
 mod tick_cmd;
 
 /// The op found nothing to say: the bash function it replaced returned 1.
@@ -208,6 +211,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "row-waits" | "row-asks" | "row-item" => row_cmd::op(c),
         "main-rows" | "checkout-rows" | "shared-rows" => rows_cmd::op(c),
         "remote-panel" => remote_cmd::op(c),
+        "tail-cells" | "row-tail" => tail_cmd::op(c),
         "runs-all" | "branch-runs" | "gate-ci" | "open-pr-ci" => runs_op(c),
         "repo-prs" | "prs-prefetch" | "prs-fill" | "landing-of" | "board-feed" => fills_op(c),
         "pr-states" | "session-prs" | "sibling-pr" | "inflight-done" | "item-open-prs" => {
