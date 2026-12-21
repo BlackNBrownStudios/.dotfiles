@@ -135,88 +135,97 @@ struct Word<'a> {
 
 /// The shell word `s` starts with, its variables filled from `var`.
 fn word<'a>(s: &'a str, var: &dyn Fn(&str) -> Option<String>) -> Word<'a> {
-    let mut value = String::new();
-    let mut unread: Option<String> = None;
+    let mut w = Word {
+        value: String::new(),
+        unread: None,
+        rest: s,
+    };
     let mut quote: Option<char> = None;
     let mut tilde = true; // an unquoted `~` here names a home: the value's start, or after a `:`
-    let mut rest = s;
-    while let Some(c) = rest.chars().next() {
-        let at = rest;
-        rest = &rest[c.len_utf8()..];
-        let next = rest.chars().next();
+    while let Some(c) = w.rest.chars().next() {
+        let at = w.rest;
+        w.rest = &at[c.len_utf8()..];
         let home = std::mem::replace(&mut tilde, quote.is_none() && c == ':');
         match (quote, c) {
             (Some(q), _) if c == q => quote = None,
-            (Some('\''), _) => value.push(c),
+            (Some('\''), _) => w.value.push(c),
             (None, '"' | '\'') => quote = Some(c),
-            (_, '\\') => {
-                let Some(n) = next else {
-                    value.push(c);
-                    continue;
-                };
-                rest = &rest[n.len_utf8()..];
-                if quote.is_some() && !"$`\"\\\n".contains(n) {
-                    value.push(c);
-                }
-                if n != '\n' {
-                    value.push(n);
-                }
-            }
-            (_, '$') => {
-                let (name, after) = var_name(rest);
-                match name.map(|n| (n, var(n))) {
-                    Some((_, Some(v))) => {
-                        value.push_str(&v);
-                        rest = after;
-                    }
-                    Some((n, None)) => {
-                        unread.get_or_insert(format!("${n} is not set"));
-                        value.push_str(&at[..at.len() - after.len()]);
-                        rest = after;
-                    }
-                    None => {
-                        value.push(c);
-                        let special = |n: char| "({@*#?$!-0123456789".contains(n);
-                        let ansi = |n: char| quote.is_none() && (n == '"' || n == '\'');
-                        if next.is_some_and(|n| special(n) || ansi(n)) {
-                            unread.get_or_insert("only a shell can evaluate its `$`".into());
-                        }
-                    }
-                }
-            }
-            (_, '`') => {
-                value.push(c);
-                unread.get_or_insert("only a shell can run its backticks".into());
-            }
-            (None, '~') if home => {
-                let whole = next.is_none_or(|n| n == '/' || n == ':' || ends_word(n));
-                match var("HOME").filter(|_| whole) {
-                    Some(h) => value.push_str(&h),
-                    None => {
-                        value.push(c);
-                        unread.get_or_insert("its `~` names no home known here".into());
-                    }
-                }
-            }
+            (_, '\\') => w.escape(quote.is_some()),
+            (_, '$') => w.dollar(quote.is_some(), var),
+            (_, '`') => w.keep(c, "only a shell can run its backticks"),
+            (None, '~') if home => w.home(var),
             (None, _) if ends_word(c) => {
-                rest = at;
+                w.rest = at;
                 break;
             }
-            _ => value.push(c),
+            _ => w.value.push(c),
         }
     }
     if quote.is_some() {
         let (line, next) = s.split_once('\n').unwrap_or((s, ""));
-        return Word {
+        w = Word {
             value: line.trim().to_string(),
             unread: Some("it opens a quote no line closes".into()),
             rest: next,
         };
     }
-    Word {
-        value,
-        unread,
-        rest,
+    w
+}
+
+/// The special characters of a word, each read with `rest` just past it.
+impl Word<'_> {
+    /// `c` as it stands, and why the word is not what the shell would set (the first reason stays).
+    fn keep(&mut self, c: char, why: &str) {
+        self.value.push(c);
+        self.unread.get_or_insert_with(|| why.into());
+    }
+
+    /// A backslash: the next character bare, or both where double quotes leave them.
+    fn escape(&mut self, quoted: bool) {
+        let Some(n) = self.rest.chars().next() else {
+            self.value.push('\\');
+            return;
+        };
+        self.rest = &self.rest[n.len_utf8()..];
+        if quoted && !"$`\"\\\n".contains(n) {
+            self.value.push('\\');
+        }
+        if n != '\n' {
+            self.value.push(n);
+        }
+    }
+
+    /// A `$`: the variable it names, else the `$` itself, marked when a shell would evaluate it.
+    fn dollar(&mut self, quoted: bool, var: &dyn Fn(&str) -> Option<String>) {
+        let (name, after) = var_name(self.rest);
+        let Some(name) = name else {
+            let special = |n: char| "({@*#?$!-0123456789".contains(n);
+            let ansi = |n: char| !quoted && (n == '"' || n == '\'');
+            if self.rest.starts_with(|n| special(n) || ansi(n)) {
+                self.keep('$', "only a shell can evaluate its `$`");
+            } else {
+                self.value.push('$');
+            }
+            return;
+        };
+        if let Some(v) = var(name) {
+            self.value.push_str(&v);
+        } else {
+            self.keep('$', &format!("${name} is not set"));
+            let named = self.rest.len() - after.len();
+            self.value.push_str(&self.rest[..named]);
+        }
+        self.rest = after;
+    }
+
+    /// A `~` where a home may stand: the home when it is the whole name, as in `~/x`.
+    fn home(&mut self, var: &dyn Fn(&str) -> Option<String>) {
+        let next = self.rest.chars().next();
+        let whole = next.is_none_or(|n| n == '/' || n == ':' || ends_word(n));
+        match var("HOME").filter(|_| whole) {
+            Some(h) => self.value.push_str(&h),
+            None => self.keep('~', "its `~` names no home known here"),
+        }
     }
 }
 
