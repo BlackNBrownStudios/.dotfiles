@@ -1035,27 +1035,21 @@ mod tests {
         )
     }
 
-    #[test]
-    fn a_canary_session_shows_its_task_grade_and_the_oracles_reason_after_ci() {
+    /// A canary session's page, read through `t`.
+    fn canary_page(t: Fake) -> SessionPage {
         let row = SessionRow {
             slug: "canary-greet-2026w51-codex-sol".into(),
             ..live_row()
         };
-        let page = |t: &Fake| {
-            read(
-                t,
-                &no_ledger(),
-                SID,
-                std::slice::from_ref(&row),
-                &[],
-                &no_registry(),
-            )
-            .unwrap()
-        };
+        read(&t, &no_ledger(), SID, &[row], &[], &no_registry()).unwrap()
+    }
+
+    #[test]
+    fn a_canary_session_shows_its_task_grade_and_the_oracles_reason_after_ci() {
         let fail = json!({"run": "canary-greet-2026w51-codex-sol", "id": "greet", "harness": "codex",
             "model": "sol", "effort": null, "end_reason": null, "verdict": "fail",
             "reason": "not ok 1 the greeting says hello"});
-        let p = page(&canary(Ok(fail.to_string() + "\n")));
+        let p = canary_page(canary(Ok(fail.to_string() + "\n")));
         assert_eq!(
             text(&p, "Canary"),
             "greet: fail, not ok 1 the greeting says hello"
@@ -1067,31 +1061,34 @@ mod tests {
         // A pass has no reason; not-run reads as words.
         let pass = json!({"id": "greet", "verdict": "pass", "reason": ""});
         assert_eq!(
-            text(&page(&canary(Ok(pass.to_string()))), "Canary"),
+            text(&canary_page(canary(Ok(pass.to_string()))), "Canary"),
             "greet: pass"
         );
         let cut = json!({"id": "greet", "verdict": "not-run", "reason": "the session ended outside the model (limit)"});
         assert_eq!(
-            text(&page(&canary(Ok(cut.to_string()))), "Canary"),
+            text(&canary_page(canary(Ok(cut.to_string()))), "Canary"),
             "greet: not run, the session ended outside the model (limit)"
         );
 
         // A log line that carries a remote's token shows scrubbed.
         let leak = json!({"id": "greet", "verdict": "fail",
             "reason": "error: failed to fetch https://bot:s3cr3t@github.com/o/r.git"});
-        let shown = text(&page(&canary(Ok(leak.to_string()))), "Canary").to_string();
+        let shown = text(&canary_page(canary(Ok(leak.to_string()))), "Canary").to_string();
         assert!(shown.starts_with("greet: fail, "), "{shown}");
         assert!(!shown.contains("s3cr3t"), "{shown}");
+    }
 
+    #[test]
+    fn a_canary_part_says_a_run_not_scored_yet_an_unreadable_verdict_and_nothing_for_other_items() {
         // A run still going has no score yet, which is no fault.
-        let p = page(&canary(Err(
+        let p = canary_page(canary(Err(
             "fleet-bench: canary verdict: canary-greet-2026w51-codex-sol has no score".into(),
         )));
         assert_eq!(text(&p, "Canary"), "greet: not scored yet");
         assert!(p.errors.is_empty(), "{:?}", p.errors);
 
         // fleet-bench that cannot answer says so, amber, and names why.
-        let p = page(&canary(Err("fleet-bench: not found".into())));
+        let p = canary_page(canary(Err("fleet-bench: not found".into())));
         let part = p.parts.iter().find(|x| x.label == "Canary").unwrap();
         assert_eq!(
             (part.text.full(), part.warn),

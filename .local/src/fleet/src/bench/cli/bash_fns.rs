@@ -428,7 +428,7 @@ fn canary_verdict(c: &Call) -> Result<(), Fail> {
 
 /// How much of an oracle log `canary verdict --json` reads. measured: the largest of 1270 logs
 /// was 11.6 KB (2026-12-20), so this only bounds a runaway one.
-const ORACLE_LOG_MAX: u64 = 1 << 20;
+const ORACLE_LOG_MAX: u64 = 1 << 20; // mechanism: a bound on a runaway file, no operator choice
 
 /// An oracle log's text, a bad byte read as U+FFFD (a test may print any), None when it is gone.
 fn oracle_log(path: &std::path::Path) -> Option<String> {
