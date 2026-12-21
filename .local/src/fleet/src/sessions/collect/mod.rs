@@ -458,8 +458,11 @@ fn shards(ctx: &row::Ctx, panel: &str, prof: &Prof) -> Result<Vec<String>, Strin
 /// rows. The panic hook has already printed where it failed.
 fn guarded(build: impl FnOnce() -> Option<String>, p: &Pass, line: &str) -> Option<String> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(build)).unwrap_or_else(|_| {
-        let sid = json::parse(line).map_or_else(|| "-".into(), |v| text_or_dash(v.at("session_id")));
-        eprintln!("fleet-sessions: the row of session {sid} failed to build, so it keeps its last cells");
+        let sid =
+            json::parse(line).map_or_else(|| "-".into(), |v| text_or_dash(v.at("session_id")));
+        eprintln!(
+            "fleet-sessions: the row of session {sid} failed to build, so it keeps its last cells"
+        );
         let _ = append(&p.file("blind"), &format!("{sid}\n+"));
         None
     })
@@ -744,7 +747,10 @@ mod tests {
         let p = crate::sessions::fills::tests::pass(&cache, "");
         let blind = dir.0.join("blind");
         let line = r#"{"session_id":"s1"}"#;
-        assert_eq!(guarded(|| Some("row".into()), &p, line).as_deref(), Some("row"));
+        assert_eq!(
+            guarded(|| Some("row".into()), &p, line).as_deref(),
+            Some("row")
+        );
         assert!(!blind.exists(), "a row that builds marks nothing");
         assert_eq!(guarded(|| panic!("bad input"), &p, line), None);
         assert_eq!(std::fs::read_to_string(&blind).unwrap(), "s1\n+\n");
