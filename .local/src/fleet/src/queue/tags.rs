@@ -251,8 +251,11 @@ fn check_one(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
         check_desk(tag, ctx)
     } else if tag.starts_with("needs:") {
         refuse(
-            tag == "needs:cluster" || tag == "needs:workflow-scope" || tag == "needs:lease",
-            "a needs tag is needs:cluster (an item that needs the cluster login stays on the workstation), needs:workflow-scope (an item whose PR changes .github/workflows stays on a host whose gh token holds the workflow scope) or needs:lease (an item whose proof reads the fleet lease holder's dispatch state starts only there), not {tag}",
+            tag == "needs:cluster"
+                || tag == "needs:workflow-scope"
+                || tag == "needs:fleet-ssh"
+                || tag == "needs:lease",
+            "a needs tag is needs:cluster (an item that needs the cluster login stays on the workstation), needs:workflow-scope (an item whose PR changes .github/workflows stays on a host whose gh token holds the workflow scope), needs:fleet-ssh (an item that ssh-es to a host that trusts only fleet clients, such as the mac-mini, starts only on the tools lease holder) or needs:lease (an item whose proof reads the fleet lease holder's dispatch state starts only there), not {tag}",
         )
     } else if tag.starts_with("rbw:") {
         refuse(
@@ -572,7 +575,7 @@ mod tests {
             ..Ctx::default()
         };
         check_with(
-            "at:09:00 at:2026-12-05T23:59 pr:o/r#7 nightly:ci hold:mac-desk desk:auth needs:cluster needs:workflow-scope needs:lease rbw:/key rbw:dev/a/b ask:Zz ask:A1=go+stop size/s validate",
+            "at:09:00 at:2026-12-05T23:59 pr:o/r#7 nightly:ci hold:mac-desk desk:auth needs:cluster needs:workflow-scope needs:fleet-ssh needs:lease rbw:/key rbw:dev/a/b ask:Zz ask:A1=go+stop size/s validate",
             &ctx,
         )
         .unwrap();

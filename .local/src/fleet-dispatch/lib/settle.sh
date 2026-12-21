@@ -421,13 +421,14 @@ close_row() {
   [ "$lane" = agent ] && flag=(--owner agent)
   line=$(row_line "$prof" "$project" "$lane" "$key")
   [[ $line == '- [/]'* || ( "${2:-}" = open && $line == '- [ ]'* ) ]] || { reap_unstuck "$1"; return 0; }
-  # A row another open item names closes with that item's landing, as agent-land's row_worker leaves it: an
-  # ask's resume item shares its asking item's row (ask-resume asking_row). A --repeat rerun keeps the slug,
-  # so the other item is told by its file (row_newer_item). A queue that cannot be read leaves the row too.
-  local shared
-  shared=$(active_items |
-    jq -s --slurpfile it <(printf '%s\n' "$it") 'any(.[]; (.row // "" | ascii_downcase) == ($it[0].row // "" | ascii_downcase) and .file != $it[0].file)') || return 0
-  [ "$shared" = false ] || { reap_unstuck "$1"; return 0; }
+  # A row another open item works or takes closes with that item's landing, as agent-land's row_worker leaves it:
+  # an ask's resume item shares its asking item's row (ask-resume asking_row). The rule is agent-queue's
+  # owner-check (fleet src/queue/owners.rs). A --repeat rerun keeps the slug, so the other item is told by its
+  # file (row_newer_item), or by its slug when it has none. A queue that cannot be read leaves the row too.
+  local src=0 self=(--self "$1") mine
+  mine=$(jq -r '.file // ""' <<<"$it"); [ -z "$mine" ] || self=(--self-file "$mine")
+  agent-queue owner-check "${self[@]}" --row "$(jq -r .row <<<"$it")" >/dev/null 2>&1 || src=$?
+  case $src in 0) ;; 3) reap_unstuck "$1"; return 0 ;; *) echo "close_row: agent-queue owner-check exit $src, $key left open" >&2; return 0 ;; esac
   # The row closes on the item's first PR: pr: and merged: are lists in step, one PR per repo.
   oid=$(jq -r '.merged // "" | split(" ")[0] // empty' <<<"$it"); pr=$(jq -r '.pr // "" | split(" ")[0] // empty' <<<"$it")
   dir=$(so_pr_dir "$pr" "$project")
@@ -621,7 +622,7 @@ after_cleared_since() {
 # it runs inside settle_item and reads its st and it, and its set_end and requeue_blocked.
 PARTIAL_REQUEUED='its final landing' PARTIAL_PARKED='ended again without its final landing' PARTIAL_LAND_TITLE='chore(land): '
 settle_partial() {
-  local cleared='' merged='' since head a
+  local cleared='' merged='' since head a said
   if [ "$st" = review ]; then
     since=$(jq -r '.review // ""' <<<"$it")
     cleared=$(after_cleared_since "$it" "$since") || cleared=''
@@ -654,8 +655,10 @@ settle_partial() {
     set_end
     # Its first requeue files the run unrated (cause partial, lib/end-reasons.sh), unless it has an end of its own
     # (a rated one, timeout or stopped, stays rated); an unpark rates the parked run.
-    if [ -n "$cleared$merged" ]; then partial_unpark "$1" "$it"; elif [ -z "$why" ]; then end+=(--cause partial); fi
-    requeue_blocked "$1" "$2" "$PARTIAL_REQUEUED, after $(jq -r '.pr // "a PR"' <<<"$it") merged as a partial${cleared:+, now that $cleared closed}${merged:+, now that $merged merged}"
+    if [ -n "$cleared$merged" ]; then pr_owner_drop "$1" "$it" partial_parked= own_pr= || :; elif [ -z "$why" ]; then end+=(--cause partial); fi
+    # The PRs it merged, never the raw pr:, which holds the open ones too (partial_said); the rest unless it just merged.
+    if [ -n "$merged" ]; then said=$(partial_said "$it"); else said=$(partial_said "$it" rest); fi
+    requeue_blocked "$1" "$2" "$PARTIAL_REQUEUED, after $said${cleared:+, now that $cleared closed}${merged:+, now that $merged merged}"
     [ -z "$cleared$merged" ] || reap_unstuck "$1"
     return 0
   fi
@@ -664,7 +667,7 @@ settle_partial() {
   [[ "$head" == *"$PARTIAL_PARKED"* ]] ||
     note_add "$1" "$it" "session $2 $PARTIAL_PARKED; parked in review until its after: item or the rest of its PRs land"
   reap_stuck "$1" "$it" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 waits for its final landing (partial, its requeued run ended without it)" \
-    "$PARTIAL_LAND_TITLE$(jq -r '.pr // "its PR"' <<<"$it") merged as a partial and two runs ended without the final landing; land the rest or close it"
+    "$PARTIAL_LAND_TITLE$(partial_said "$it") and two runs ended without the final landing; land $(partial_left "$it" | grep . || echo the rest) or close it"
 }
 
 # awaits_checks <item json> -- the run that ended handed the item off waiting on its open PR's checks (agent-land
@@ -1374,7 +1377,7 @@ session_reused() {
 
 # reap_once reads the active queue once for its loop, as pass_room reads one for its counts (ar-7539): the items
 # listed (reap_items), their worker sessions asked one ssh a host (SESSION_SNAP), and the candidates live_validate
-# and pr_twin_owner pick from (REAP_SNAP). Each item read the whole queue again and asked its session on its own
+# picks from (REAP_SNAP). Each item read the whole queue again and asked its session on its own
 # ssh: 355 s of a 468 s reap on razer-laptop with 58 items in review (2026-12-12, ar-9334). A read that fails lists
 # live. host_down is asked only for an item listed running, the only one settle_item reads it for: its
 # journal read is an ssh, and every review item gone on a worker paid one each pass (ar-9334). The review items'

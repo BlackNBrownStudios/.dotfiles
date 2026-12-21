@@ -297,6 +297,8 @@ start_load_item() {
     # the hold went pending reads a planned wait there, not a failed launch (start_item_done, ar-8741).
     hold=$(jq -r '.hold // empty' <<<"$it")
     [ -z "$hold" ] || { say "start: $item waits on $hold; it starts once that clears"; exec 7>&-; return 7; }; start_merged "$item" "$it" && { exec 7>&-; return 4; }
+    # start_merged drops a partial's fix or land try on a PR that merged (ar-10647), so the brief reads the item it left.
+    ! jq -e "$STALE_TRY_JQ" <<<"$it" >/dev/null || it=$(agent-queue show "$item" --json --points 2>/dev/null) || { say "start: no queue item: $item"; exec 7>&-; return 2; }
     hwhy=$(item_live_why "$it") && { say "start: $item $hwhy; it stays queued until that run ends"; exec 7>&-; return 6; }
     hwhy=''
   fi
@@ -464,7 +466,7 @@ start_fresh() {
   [ -z "$host" ] || hwhy=$(host_start_why "$host" "$item" "$harness") || { say "start: $hwhy"; return 2; }
   [ -z "$host" ] || start_host_checks "$host" "$harness" "$hjson" "$it" "$cwd" "$item" || return 2
   [ -z "$host" ] || [ "$origin" != hand ] || start_hand_host_check || return 2
-  # Here or on a worker, a needs:cluster item, or one in a repo the forge bot only reads, starts only where the tools lease is, a needs:lease one only on the fleet lease holder (lease_why).
+  # Here or on a worker, a needs:cluster or needs:fleet-ssh item, or one in a repo the forge bot only reads, starts only where the tools lease is, a needs:lease one only on the fleet lease holder (lease_why).
   hwhy=$(lease_why "$it" "$host"); [ -z "$hwhy" ] || { say "start: $item stays queued: $hwhy"; return 2; }
   hwhy=$(workflow_scope_why "$it" "$host"); [ -z "$hwhy" ] || { say "start: $item stays queued: $hwhy"; return 2; }
   stack_base "$it" "$project" "$item" "$host" || return $?
@@ -787,21 +789,36 @@ plan_stage() {
 
 # pr_line <item json> -- an earlier run of the item opened its PR and stopped (on an ask, the usage
 # limit or after a partial landing, settle_item) without closing the item: the new session continues
-# that PR, or after a partial landing makes the rest, never a second PR for the same work.
+# that PR, or after a partial landing makes the rest, never a second PR for the same work. A partial names
+# the PRs it merged and the one still to land with its forge (partial_landed, partial_left), never the first
+# pr: ref, which may be the open one: ar-10626's brief said Forgejo .dotfiles-private#583 merged while it was open (ar-10646).
 pr_line() {
   # `// ""` again: "" splits to [], whose [0] is null, which -r prints as "null" (ar-1583's brief)
   # open_pr: when no pr: is recorded: an item requeued with its PR still open (agent-land pair_held_requeue) continues it.
-  local pr co fj frc; pr=$(jq -r '(if (.pr // "") != "" then .pr else (.open_pr // "") end) | split(" ")[0] // ""' <<<"$1")
+  local pr landed left; pr=$(jq -r '(if (.pr // "") != "" then .pr else (.open_pr // "") end) | split(" ")[0] // ""' <<<"$1")
   [ -n "$pr" ] || return 0
   if [ "$(jq -r '.partial // ""' <<<"$1")" = yes ]; then
-    echo "An earlier run of this item merged $pr as a partial landing (agent-land --partial): do the part that is left in the other repo, and land it with agent-land without --partial, which closes the item. If nothing is left, close it that way on $pr."
+    landed=$(partial_landed "$1") left=$(partial_left "$1")
+    if [ -n "$left" ]; then
+      echo "An earlier run of this item merged ${landed:-a PR} as a partial landing (agent-land --partial), and $left has no landing recorded yet: check out ${left%% *}'s head branch ($(pr_checkout_words "$1" "${left%% *}")), finish it there and land it with agent-land without --partial, which closes the item (a PR already merged is only recorded). Do not open a second PR."
+    else
+      landed=${landed:-$pr}
+      echo "An earlier run of this item merged $landed as a partial landing (agent-land --partial): do the part that is left in the other repo, and land it with agent-land without --partial, which closes the item. If nothing is left, close it that way on ${landed##* }."
+    fi
   else
-    fj=$(pr_fj "$1" "$pr"); frc=$?
-    if [ -n "$fj" ]; then co="it is on Forgejo ($fj), so use no gh for it: $(fj_pr_checkout "$fj" "${pr##*#}")"
-    elif [ "$frc" != 0 ]; then co=$(pr_fj_unread "$frc")
-    else co="gh pr checkout ${pr##*#}"; [[ "$pr" != */*#* ]] || co+=" -R ${pr%#*}"; fi
-    echo "An earlier run of this item already opened $pr: check out its head branch ($co), continue the work there and push to it. Do not open a second PR."
+    echo "An earlier run of this item already opened $pr: check out its head branch ($(pr_checkout_words "$1" "$pr")), continue the work there and push to it. Do not open a second PR."
   fi
+}
+
+# pr_checkout_words <item json> <ref> -> how to check out the PR's head branch on its own forge: a Forgejo PR is
+# never read with gh, whose same number on the GitHub mirror is another PR.
+pr_checkout_words() {
+  local fj frc=0 co
+  fj=$(pr_fj "$1" "$2") || frc=$?
+  if [ -n "$fj" ]; then co="it is on Forgejo ($fj), so use no gh for it: $(fj_pr_checkout "$fj" "${2##*#}")"
+  elif [ "$frc" != 0 ]; then co=$(pr_fj_unread "$frc")
+  else co="gh pr checkout ${2##*#}"; [[ "$2" != */*#* ]] || co+=" -R ${2%#*}"; fi
+  printf '%s' "$co"
 }
 
 # resume_brief <item json> -- the prompt a resumed run (resume_thread) continues on: its thread already
@@ -939,12 +956,18 @@ doc_ask_brief() {
 # then exits 4 (no session started, the item taken: start_item reads that as another start's), and a validate item,
 # which reviews its author's PR, is never closed by it.
 # Why: an item on a PR another session had already merged started a session that found nothing to do (#2539).
+# A merged PR whose close agent-queue refuses also returns 1 and the start goes on, with merged: put back as it was
+# (agent-land's record of a partial landing). A partial (STALE_TRY_JQ: it waits on its final landing) also has
+# own_parked_pr's fix or land stamp dropped (pr_owner_drop): that stamp named the PR while it was open, so the run would
+# be briefed to land a merged PR. Any other refusal (a start that won the race) leaves the stamps. Why: p158's #6342
+# merged at a3f450f1 as a partial, and two starts briefed "in conflict at 6df3beb69c" from its stale land_tries (ar-10647).
+STALE_TRY_JQ='(.partial // "") != "" and ((.fix_tries // "") + (.land_tries // "")) != ""'
 # The close of a red watch item rechecks its watch under the Sentinel pass lock, so it waits REAP_WATCH_WAIT_S for
 # that lock, not the loop's 600 s, the wait reap_close_ok uses; busy, the item stays queued for the next pass and no
 # session starts on its merged PR. Why: a kick held the dispatch lock 10 min per close while a 22 min Sentinel pass
 # ran, and every dispatch pass beside it was a NOOP (2026-11-29).
 start_merged() {
-  local info state oid rc=0 wait=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S}
+  local info state oid rc=0 wait=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S} was=$(jq -r '.merged // ""' <<<"$2")
   [ -n "$(jq -r '.pr // ""' <<<"$2")" ] && ! jq -e '(.tags // "") | split(" ") | index("validate")' <<<"$2" >/dev/null || return 1
   info=${3:-$(item_pr_state "$1" "$2")} || return 1
   read -r state oid _ <<<"$info"; oid=${oid#-} oid=${oid//,/ }
@@ -953,11 +976,12 @@ start_merged() {
   AQ_PR_PROVEN=1 agent-queue set "$1" "pr=$(jq -r .pr <<<"$2")" "merged=$oid" >/dev/null || return 1
   SENTINEL_LOCK_WAIT=$wait agent-queue move "$1" done --status ok --if queued >/dev/null || rc=$?
   if [ "$rc" = "$EX_TEMPFAIL" ]; then
-    agent-queue set "$1" merged= >/dev/null; REAP_WATCH_BUSY=0
+    agent-queue set "$1" "merged=$was" >/dev/null; REAP_WATCH_BUSY=0
     logline "start: queue item $1 not started: its PR $(jq -r .pr <<<"$2") merged, and its close found a lock busy (exit 75, waited ${wait}s); it stays queued for the next pass"
     say "start: $1 not started: its PR $(jq -r .pr <<<"$2") merged but its close found a lock busy; it stays queued"; return 0
   fi
-  [ "$rc" = 0 ] || { agent-queue set "$1" merged= >/dev/null; return 1; }
+  [ "$rc" = 0 ] || { agent-queue set "$1" "merged=$was" >/dev/null; ! jq -e "$STALE_TRY_JQ" <<<"$2" >/dev/null ||
+    logline "start: queue item $1: its PR $(jq -r .pr <<<"$2") merged but it does not close yet (a partial, exit $rc); its fix or land try on that PR $(pr_owner_drop "$1" "$2" && echo 'dropped, so its run does the rest' || echo 'did not drop (agent-queue set failed): its brief may name a merged PR')"; return 1; }
   logline "start: queue item $1 not started: its PR $(jq -r .pr <<<"$2") merged; closed done"
   say "start: $1 not started: its PR $(jq -r .pr <<<"$2") already merged; closed done"
   close_row "$1" open || true

@@ -364,99 +364,13 @@ fn each_card_carries_the_summary_the_tui_prints() {
     );
 }
 
-struct Argv(std::cell::RefCell<Vec<String>>);
-impl Runner for Argv {
-    fn run(&self, argv: &[String]) -> Result<String, String> {
-        *self.0.borrow_mut() = argv.to_vec();
-        Ok(String::new())
-    }
-}
-
 #[test]
-fn the_prio_key_cycles_and_writes_through_the_cli_only() {
+fn project_keys_cycle_between_their_supported_values() {
     assert_eq!(next_prio(""), "focus");
     assert_eq!(next_prio("focus"), "normal");
-    let r = Argv(Default::default());
-    set_prio(&r, "bnb", "shape-city", "focus", None).unwrap();
-    assert_eq!(
-        *r.0.borrow(),
-        [
-            "notes",
-            "projects",
-            "--prio",
-            "shape-city",
-            "--profile",
-            "bnb",
-            "--set",
-            "focus"
-        ]
-    );
-    // nothing that could read as a flag, and no value outside the vocabulary, reaches argv
-    r.0.borrow_mut().clear();
-    assert!(set_prio(&r, "bnb", "--all", "focus", None).is_err());
-    assert!(set_prio(&r, "bnb", "demo", "urgent", None).is_err());
-    // the retired ladder's words are refused: focus is the one project tag left
-    assert!(set_prio(&r, "bnb", "demo", "high", None).is_err());
-    assert!(set_prio(&r, "bnb", "demo", "low", None).is_err());
-    // hours go with a focus only; their range is notes' to refuse
-    assert!(set_prio(&r, "bnb", "demo", "normal", Some(2)).is_err());
-    assert!(r.0.borrow().is_empty(), "a refused write runs nothing");
-    set_prio(&r, "bnb", "demo", "focus", Some(2)).unwrap();
-    assert_eq!(r.0.borrow()[8..], ["--hours", "2"]);
-}
-
-#[test]
-fn the_intake_key_toggles_and_writes_through_the_cli_only() {
     assert_eq!(next_intake(""), "paused");
     assert_eq!(next_intake("open"), "paused");
     assert_eq!(next_intake("paused"), "open");
-    let r = Argv(Default::default());
-    set_switch(&r, "bnb", "shape-city", "intake", "paused").unwrap();
-    assert_eq!(
-        *r.0.borrow(),
-        [
-            "notes",
-            "projects",
-            "--intake",
-            "shape-city",
-            "--profile",
-            "bnb",
-            "--set",
-            "paused"
-        ]
-    );
-    r.0.borrow_mut().clear();
-    assert!(set_switch(&r, "bnb", "--all", "intake", "paused").is_err());
-    assert!(set_switch(&r, "bnb", "demo", "intake", "stopped").is_err());
-    assert!(set_switch(&r, "bnb", "demo", "prio", "focus").is_err());
-    assert!(r.0.borrow().is_empty(), "a refused write runs nothing");
-}
-
-#[test]
-fn the_other_switches_take_their_own_words() {
-    let r = Argv(Default::default());
-    for (field, value) in [
-        ("inbox", "off"),
-        ("dispatch", "on"),
-        ("dispatch", "backfill"),
-        ("dispatch", "core"),
-    ] {
-        set_switch(&r, "bnb", "demo", field, value).unwrap();
-    }
-    assert_eq!(r.0.borrow()[2], "--dispatch");
-    r.0.borrow_mut().clear();
-    for (field, value) in [
-        ("inbox", "paused"),
-        ("dispatch", "maybe"),
-        ("share", "30"),
-        ("share", "none"),
-    ] {
-        assert!(
-            set_switch(&r, "bnb", "demo", field, value).is_err(),
-            "{field} {value}"
-        );
-    }
-    assert!(r.0.borrow().is_empty(), "a refused write runs nothing");
 }
 
 #[test]

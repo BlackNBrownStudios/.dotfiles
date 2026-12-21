@@ -158,44 +158,30 @@ queue_stall_held() {
   return 1
 }
 
-# pr_twin_owner <slug> <item json> -> the other live queue item that owns this one's PR: one queued or running
-# that names any PR of this item's pr: (in its pr: or open_pr:), else the item in review queued
-# first (slug order on a tie). Prints nothing when this item is the owner. `add --pr` refuses a twin
-# (agent-queue add_owners, src/queue/addcheck.rs), but `set pr=` never does, so two items can park on one PR: ucp-486 and
-# ucp-486-finish-landing both named #2127 and each got an owner (2026-11-29, ar-6427). A land step of the PR (its title,
-# .local/lib/land-step.jq lands_pr) names it too: it cannot carry it in pr:, and a blocked session files one to land its
-# item's PR behind the blocker, so a lander here would land around that hold (land-ar-9360-once-git-kblab-me-answers,
-# ar-9523). A validate item reviews a PR it does not own (live_owner pr), and a bare pr: names no repo to match.
-# Within a reap it picks from the reap's one read of the queue (REAP_SNAP), as live_validate does, and an owner
-# found there that has since closed sends it to a live read (LIVE_STATES: core.sh).
+# pr_twin_owner <slug> <item json> -> the other live queue item that owns this one's PR, by agent-queue's one owner
+# rule (owner-check --twin, fleet src/queue/owners.rs): one queued or running that names any PR of this item's pr: (in
+# its pr: or open_pr:) or lands it, else the item in review queued first (slug order on a tie). Prints nothing when
+# this item is the owner, or the queue cannot be read. `add --pr` refuses a twin (agent-queue add_owners,
+# src/queue/addcheck.rs), but `set pr=` never does, so two items can park on one PR: ucp-486 and ucp-486-finish-landing
+# both named #2127 and each got an owner (2026-11-29, ar-6427). A land step of the PR (its title names it) owns it too:
+# it cannot carry it in pr:, and a blocked session files one to land its item's PR behind the blocker, so a lander here
+# would land around that hold (land-ar-9360-once-git-kblab-me-answers, ar-9523). A validate item reviews a PR it does
+# not own, and a bare pr: names no repo to match. A land step in review that holds no PR of its own (owner-check's
+# step column) and whose session is gone (session_live) owns nothing, so its parked item's second lander starts
+# (ar-9850: ar-8863's step sat in review with no pr: and held its land try 2). One owner-check per item replaces the
+# REAP_SNAP jq walk (ar-9334): measured: 4 ms a call over 185 active items (2026-12-20).
 pr_twin_owner() {
-  local refs twin
-  refs=$(jq -c '[.pr // "" | ascii_downcase | split(" ")[] | select(test("^[^/ ]+/[^/ ]+#[0-9]+$"))]' <<<"$2")
-  [ "$refs" != '[]' ] || return 0
-  if [ -n "${REAP_SNAP+x}" ]; then
-    twin=$(pr_twin_pick "$1" "$refs" "$2" <<<"$REAP_SNAP")
-    [ -n "$twin" ] || return 0
-    if [[ "$(item_state "$twin")" =~ $LIVE_STATES ]]; then printf '%s\n' "$twin"; return 0; fi
-  fi
-  agent-queue list --json 2>/dev/null | pr_twin_pick "$1" "$refs" "$2"
-}
-
-# pr_twin_pick <slug> <refs json> <item json> -- pr_twin_owner's pick from stdin's queue items. A land step in review whose
-# session is gone (session_live) and that holds no PR of its own owns nothing, so its parked item's second lander starts
-# (ar-9850: ar-8863's step sat in review with no pr: and held its land try 2).
-pr_twin_pick() {
-  local snap s sess host gone=''
-  snap=$(cat)
-  while IFS=$'\t' read -r s sess host; do session_live "${sess#*:}" "${sess%%:*}" "$host" || gone+=" $s"; done < <(jq -rs --slurpfile refs <(printf '%s\n' "$2") "${LAND_STEP_JQ:?land-step.jq not loaded}"'
-    .[] | select(.state == "review" and (.pr // "") == "" and (.open_pr // "") == "" and (. as $i | any($refs[0][]; . as $r | $i | lands_pr($r))))
-    | [.slug, .session // "", .host // ""] | @tsv' <<<"$snap")
-  jq -rs --arg s "$1" --arg gone "$gone " --slurpfile refs <(printf '%s\n' "$2") --arg q "$(jq -r '.queued // ""' <<<"$3")" "$LAND_STEP_JQ"'
-    def words: [(.pr // ""), (.open_pr // "") | ascii_downcase | split(" ")[] | select(. != "")];
-    [.[] | select(.slug != $s and ((" " + (.tags // "") + " ") | contains(" validate ") | not) and (.slug as $x | $gone | contains(" " + $x + " ") | not))
-      | select(. as $i | any(words[]; . as $w | $refs[0] | any(. == $w)) or any($refs[0][]; . as $r | $i | lands_pr($r)))] as $on
-    | (($on | map(select(.state | test("^(queued|running)$"))) | first)
-       // ($on | map(select(.state == "review" and [(.queued // ""), .slug] < [$q, $s])) | sort_by([(.queued // ""), .slug]) | first))
-    | .slug // empty' <<<"$snap"
+  local prs=() refs=() r _ref slug _state step sess host
+  read -ra prs <<<"$(jq -r '.pr // "" | ascii_downcase' <<<"$2")"
+  for r in "${prs[@]}"; do [[ $r =~ ^[^/\ ]+/[^/\ ]+#[0-9]+$ ]] && refs+=(--pr "$r"); done
+  [ "${#refs[@]}" -gt 0 ] || return 0
+  while IFS=$'\t' read -r _ref slug _state step sess host; do
+    [ "$sess" != - ] || sess=''
+    [ "$host" != - ] || host=''
+    [ "$step" = 1 ] && ! session_live "${sess#*:}" "${sess%%:*}" "$host" && continue
+    printf '%s\n' "$slug"
+    return 0
+  done < <(agent-queue owner-check --self "$1" --land-steps --twin --all "${refs[@]}" 2>/dev/null)
 }
 
 # fix_human_escalated <stamp> <owner> <head> -- whether the `fix_human: <head> <owner>...` stamp (own_parked_pr
@@ -780,13 +766,15 @@ partial_owned() {
   jq -e --arg r "$refs" '(.partial_parked // "") != "" and (.partial_parked == $r or .partial_parked == (.pr // ""))' <<<"$1" >/dev/null
 }
 
-# partial_unpark <slug> <item json> -- before settle_partial requeues a parked partial for its final landing,
-# drop what own_parked_pr stamped: item_brief reads pr_owner with its tries first, so that run would be briefed
-# to fix or land a PR that merged, not to make the final landing. pr_owner: human (a `legal-pr` or `auth-pr` item's) stays.
-partial_unpark() {
-  local clear=(partial_parked= own_pr= fix_tries= land_tries= fix_human= queue_stall= queue_stall_given=)
+# pr_owner_drop <slug> <item json> [<field>= ...] -- drop what own_parked_pr stamped on an item whose PR merged, and any
+# field given: item_brief reads pr_owner with its tries first, so its next run would be briefed to fix or land a
+# merged PR (land_brief: "in conflict at <head>") instead of its rest. pr_owner: human (a `legal-pr` or `auth-pr`
+# item's) stays. Returns agent-queue set's status, for the caller to log or ignore. settle_partial, before it requeues
+# a parked partial for its final landing, also drops its park (partial_parked= own_pr=).
+pr_owner_drop() {
+  local clear=("${@:3}" fix_tries= land_tries= fix_human= queue_stall= queue_stall_given=)
   [[ "$(jq -r '.pr_owner // ""' <<<"$2")" =~ ^(fix|land)$ ]] && clear+=(pr_owner=)
-  agent-queue set "$1" "${clear[@]}" >/dev/null || :
+  agent-queue set "$1" "${clear[@]}" >/dev/null
 }
 
 # partial_waits_on <item json> -> the PRs a parked partial's final landing waits on, space-joined: those its
@@ -801,6 +789,31 @@ partial_waits_on() {
   local refs
   refs=$(jq -r "$PARTIAL_REST_JQ"' partial_rest | join(" ")' <<<"$1" 2>/dev/null) && [ -n "$refs" ] || return 1
   echo "$refs"
+}
+
+# partial_landed <item json> -> the PRs a partial has merged, space-joined, for what reap and the next brief say of
+# it: each pr: with its merged: commit while the two lists are in step, then those landed_by records (agent-land
+# writes each landing there), a ref matched by repo name and number as agent-queue set's drops_landed does, since
+# agent-land writes a renamed repo's refs under the new owner. partial_left -> partial_waits_on's refs that list leaves
+# out: the part still to land. Never
+# the raw pr:, which also holds the PRs still open: ar-10626's brief and requeue note said
+# kblack0610/.dotfiles-private#583 "merged as a partial" while that Forgejo PR was still open (ar-10646).
+PARTIAL_LANDED_JQ='def rid: ascii_downcase | sub("^[^#]*/"; ""); def partial_landed: [(.pr // "") | split(" ")[] | select(. != "")] as $p | [(.merged // "") | split(" ")[] | select(. != "")] as $m
+    | (if ($p | length) == ($m | length) then $p else [] end) + [(.landed_by // "") | split(" ")[] | sub("^[^=]*="; "") | select(. != "")]
+    | reduce .[] as $x ([]; if (map(rid) | index($x | rid)) then . else . + [$x] end);'
+partial_landed() { jq -r "$PARTIAL_LANDED_JQ"' partial_landed | join(" ")' <<<"$1" 2>/dev/null; }
+partial_left() {
+  jq -r "$PARTIAL_REST_JQ$PARTIAL_LANDED_JQ"' (partial_landed | map(rid)) as $done
+    | partial_rest | map(select((rid | IN($done[])) | not)) | join(" ")' <<<"$1" 2>/dev/null
+}
+
+# partial_said <item json> [rest] -> "<landed> merged as a partial" for reap's notes, rows and asks; with rest, the
+# PRs still to land after it.
+partial_said() {
+  local landed left=''
+  landed=$(partial_landed "$1")
+  [ -z "${2:-}" ] || left=$(partial_left "$1")
+  printf '%s merged as a partial%s' "${landed:-a PR}" "${left:+, $left still to land}"
 }
 
 # partial_rest_merged <item json> <since> -> the PRs the item's final landing waits on, space-joined, once every
