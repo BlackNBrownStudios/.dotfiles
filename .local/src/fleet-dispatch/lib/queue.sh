@@ -893,10 +893,9 @@ start_item_prep() {
   fi
   harness=$ROUTE_HARNESS
   prep_floor "$it"
-  r_harness[i]=$harness r_floor[i]=$floor r_verdict[i]=$verdict r_acct[i]=$ACCT_DIR r_model[i]=${ROUTE_MODEL:-}
-  # Paced: Claude had no room for a start with no floor (no account had room, or this one went past its pace), so a
+  # paced: Claude had no room for a start with no floor (no account had room, or this one went past its pace), so a
   # Claude item waited on the weekly pace beside it (pass_record, agent-queue stats; ar-9852).
-  [ "$ACCT_RC" != 1 ] && [ "${ACCT_PAST_PACE:-0}" != 1 ] || r_paced[i]=1
+  r_harness[i]=$harness r_floor[i]=$floor r_verdict[i]=$verdict r_acct[i]=$ACCT_DIR r_model[i]=${ROUTE_MODEL:-} r_paced[i]=$(( ACCT_RC == 1 || ${ACCT_PAST_PACE:-0} == 1 ))
 }
 
 # prep_floor <item json> -- start_item_prep's words for the floor or route its start goes through, into its floor

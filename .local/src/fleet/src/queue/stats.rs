@@ -122,12 +122,7 @@ pub fn stats(args: &[String]) -> i32 {
         Err(rc) => return rc,
     };
     let now = clock::now_f64();
-    let passes = crate::proof::Env::from_env()
-        .state_dir
-        .join("fleet-dispatch/passes.jsonl");
-    // A missing record takes nothing out: every minute counts as the chain's, as before it.
-    let paced = pace_spans(&fs::read_to_string(passes).unwrap_or_default(), now as i64);
-    let v = match tally(&items, &since, fix, flows, now, &paced) {
+    let v = match tally(&items, &since, fix, flows, now, &pace_record(now as i64)) {
         Ok(v) => v,
         Err(e) => return die(e),
     };
@@ -315,6 +310,26 @@ struct Handoff {
     m: i64,
     paced: i64,
     at: Value,
+}
+
+/// The pace spans of fleet-dispatch's passes.jsonl (pace_spans). A missing record takes nothing out,
+/// so every minute counts as the chain's; one that cannot be read is named and takes nothing out.
+fn pace_record(now: i64) -> Vec<(i64, i64)> {
+    let path = crate::proof::Env::from_env()
+        .state_dir
+        .join("fleet-dispatch/passes.jsonl");
+    match fs::read_to_string(&path) {
+        Ok(text) => pace_spans(&text, now),
+        Err(e) => {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                super::addops::note(format!(
+                    "{} could not be read ({e}), so chain handoffs keep the weekly pace's minutes",
+                    path.display()
+                ));
+            }
+            Vec::new()
+        }
+    }
 }
 
 /// The spans `[from, to)` the weekly pace held dispatch: each pass whose gate is PACE_GATE or whose
