@@ -26,14 +26,13 @@ sample_rows() {
 # hand it to one `store findings-run`, which evaluates, stamps and appends to findings.jsonl (src/fleet/src/bench/cli/findings_cmd.rs;
 # the rules and their whys: src/bench/findings.rs). A source that cannot be read is null there, so the rule says it is blind.
 # Never fails the sample that calls it, and a failed evaluation leaves a row, because no rows is what a healthy pass looks like.
-# prom_rows, merge_rows and progress_cat stay bash until forecast, scorecard and sample port the readers they share.
 findings_run() {
   local t="$1" s0 s1 s2
-  s0=$(prom_snapshot "$t" match) && s1=$(prom_snapshot $((t - FINDING_SAMPLE_S))) && s2=$(prom_snapshot $((t - 2 * FINDING_SAMPLE_S))) \
+  s0=$(bench_store prom-snapshot --now "$t" --match) && s1=$(bench_store prom-snapshot --now "$t" --back 1) && s2=$(bench_store prom-snapshot --now "$t" --back 2) \
     || s0='null' s1='null' s2='null'
   mkdir -p "$DIR"
-  bench_store findings-run --now "$t" --dir "$DIR" --kpi "$KPI_THRESHOLDS" --every "$FINDING_SAMPLE_S" --required "$FINDING_REQUIRED" \
-    --prom <(printf '%s\n' "$s0" "$s1" "$s2") --merges <(merge_rows "$t") --progress <(progress_cat $((t - 86400))) || :
+  bench_store findings-run --now "$t" --dir "$DIR" --kpi "$KPI_THRESHOLDS" \
+    --prom <(printf '%s\n' "$s0" "$s1" "$s2") --merges <(bench_store merge-rows --until "$t") --progress <(progress_cat $((t - 86400))) || :
 }
 
 # carry_runs <now> <rows> -> the rows, each stamped by `store run-carry` with the seconds its stall or wait

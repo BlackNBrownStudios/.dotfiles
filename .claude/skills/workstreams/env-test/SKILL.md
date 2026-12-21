@@ -60,7 +60,7 @@ Run the env loader as a dry run first. Read its output: what each PR contributes
 
 ## Step 5 - deploy
 
-Find the deploy run for the pushed SHA and wait on it (`gh run watch <id> --exit-status`). That is the signal. Never use a sleep. If it goes red, read the failed run's logs (`gh run view <id> --log-failed`), fix the root cause on the PR that caused it (step 3), then go back to step 4.
+Find the deploy run for the pushed SHA and wait on it: `gh-run-wait <id>`, or on a work machine (`machine-role` prints `work`), which does not have it, `gh run watch` with that id and `--exit-status`. That is the signal. Never use a sleep. If it goes red, read the failed run's logs (`gh run view <id> --log-failed`), fix the root cause on the PR that caused it (step 3), then go back to step 4.
 
 ## Step 6 - prove it on the env
 

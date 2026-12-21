@@ -16,6 +16,11 @@ use serde_json::Value;
 /// module whose tick is shorter cannot be stalled by a dead endpoint.
 pub const TIMEOUT_SECS: &str = "10"; // mechanism: a guard on a dead endpoint, unchanged from prom.sh
 
+/// The machine GitHub's own runners are in the CI tables, and their pool in the wait queries: a place a
+/// job runs, never a kind. The exporter files a job there under the kind it would have on ours, with
+/// `hosted="true"`.
+pub const HOSTED: &str = "github-hosted";
+
 /// Scrape-target labels, stripped so two exporter pods during a rollout read as one row.
 pub const W: &str = "max without (instance, pod, job, namespace, service, endpoint, container)";
 
