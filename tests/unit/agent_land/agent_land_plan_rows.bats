@@ -253,8 +253,8 @@ EOF2
   item tidy-loader
   CLAUDE_CODE_SESSION_ID=sid-l run "$LAND" 42 --item tidy-loader
   assert_success
-  assert_line --index 8 'item: tidy-loader done with pr:o/r#42'
-  assert_line --index 9 'landed #42'
+  assert_line --index 9 'item: tidy-loader done with pr:o/r#42'
+  assert_line --index 10 'landed #42'
   run board_calls
   assert_output ''
   run agent-queue show tidy-loader --json
@@ -382,7 +382,7 @@ EOF
   agent-queue set menus row=db:db-12
   run "$LAND" 42 --item menus
   assert_success
-  assert_line --index 9 'board: closed "db-12" with pr:o/r#42 commit:fedcba987654'
+  assert_line --index 10 'board: closed "db-12" with pr:o/r#42 commit:fedcba987654'
   run board_calls
   assert_output 'notes --profile bnb ptask db --owner agent done db-12 --proof pr:o/r#42 commit:fedcba987654'
 }
@@ -457,7 +457,7 @@ EOF
   printf 'The change.\n\nItem: by-hand\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42
   assert_success
-  assert_line --index 8 'item: by-hand done with pr:o/r#42'
+  assert_line --index 9 'item: by-hand done with pr:o/r#42'
   run agent-queue show by-hand --json
   assert_equal "$(jq -r '"\(.state) \(.pr)"' <<<"$output")" 'done o/r#42'
 }
