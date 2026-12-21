@@ -29,7 +29,8 @@ echo "\$CARGO_BUILD_JOBS/\$RUST_JOBS" >> "$LOG.jobs"
   echo 'failed to solve: koalaman/shellcheck: manifest HEAD https://docker.io: 502 Bad Gateway' >&2
   exit 1
 }
-[ "\$1" = build ] && [ "\${FAIL_BUILD:-}" = 1 ] && exit 17
+[ "\$1" = build ] && [ "\${FAIL_BUILD:-}" = 502 ] && { echo 'unexpected status from HEAD request: 502 Bad Gateway' >&2; exit 17; }
+[ "\$1" = build ] && [ "\${FAIL_BUILD:-}" = 1 ] && { echo 'failed to solve: process "/bin/sh -c apt-get install" did not complete' >&2; exit 17; }
 exit 0
 FAKE
   chmod +x "$T/bin/docker"
@@ -72,20 +73,29 @@ FAKE
   FAIL_BUILD_502=1 BUILD_RETRY_DELAY=0 run "$T/tests/docker.sh" --build
   assert_success
   assert_output --partial 'koalaman/shellcheck: manifest HEAD https://docker.io: 502 Bad Gateway'
-  assert_output --partial 'image build attempt 1 of 3 failed (rc 1); retrying'
+  assert_output --partial 'image build attempt 1 of 3 hit a registry fault (rc 1); retrying'
   run grep -c '^build ' "$LOG"
   assert_output 2
   run grep -c '^run ' "$LOG"
   assert_output 0
 }
 
-@test "a build that fails on every try fails with docker's rc after 3 tries" {
-  FAIL_BUILD=1 BUILD_RETRY_DELAY=0 run "$T/tests/docker.sh" --build
+@test "a registry fault on every try fails with docker's rc after 3 tries" {
+  FAIL_BUILD=502 BUILD_RETRY_DELAY=0 run "$T/tests/docker.sh" --build
   assert_failure 17
-  assert_output --partial 'image build attempt 2 of 3 failed (rc 17); retrying'
-  refute_output --partial 'attempt 3 of 3 failed'
+  assert_output --partial 'image build attempt 2 of 3 hit a registry fault (rc 17); retrying'
+  refute_output --partial 'attempt 3 of 3'
   run grep -c '^build ' "$LOG"
   assert_output 3
+}
+
+@test "a build error that is no registry fault fails on its first try, never retried" {
+  FAIL_BUILD=1 BUILD_RETRY_DELAY=0 run "$T/tests/docker.sh" --build
+  assert_failure 17
+  assert_output --partial 'did not complete'
+  refute_output --partial 'retrying'
+  run grep -c '^build ' "$LOG"
+  assert_output 1
 }
 
 @test "an image present under its tag is not built again" {
