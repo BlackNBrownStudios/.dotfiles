@@ -3,7 +3,8 @@
 //!
 //! `row-tail` takes every `PASS_FLAGS` flag, the health rule's (`RULE_FLAGS`) and the bucket's
 //! (`BUCKET_FLAGS`), plus `--conf F` (FLEET_TIME_USE_CONF), `--api-idle-min N`
-//! (FLEET_API_ERROR_IDLE_MIN), `--dirty-names N` (FLEET_DIRTY_NAMES), `--tops T` (STORE_TOPS) and
+//! (FLEET_API_ERROR_IDLE_MIN), `--finished W` (BUCKET_FINISHED), `--dirty-names N`
+//! (FLEET_DIRTY_NAMES), `--tops T` (STORE_TOPS) and
 //! the ledger's `--ledger --closed --nudges --labels --state`; its words are the row's cells as
 //! `name=value`, each of `tail-cells` once, and stdin is the row's queue lines (q_row). It reads
 //! the pass's restored panes from `$CACHE/restored` and its queue from `$CACHE/qall`; the project
@@ -27,6 +28,7 @@ use std::sync::Arc;
 const OWN_FLAGS: &[&str] = &[
     "--conf",
     "--api-idle-min",
+    "--finished",
     "--dirty-names",
     "--tops",
     "--ledger",
@@ -68,6 +70,7 @@ pub(super) fn op(c: &Call) -> Result<i32, String> {
         rule: &rule,
         api_idle_min: whole(c, "--api-idle-min")?,
         close_self: need(c, "--close-self")?,
+        finished: need(c, "--finished")?,
     };
     emit(tail::row_tail(&cells, &c.stdin_text()?, &t, &real));
     Ok(0)

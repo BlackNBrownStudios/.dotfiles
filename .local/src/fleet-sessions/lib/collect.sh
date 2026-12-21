@@ -254,7 +254,7 @@ collect_tail() {
   AGENT_QUEUE_PROJECT_MAP="$(project_map_file)" WT_ROOT="$(wt_root)" health_store row-tail \
     --bucket-idle-min "$FLEET_IDLE_MIN" --stale-min "$FLEET_SHELL_STALE_MIN" --hung "$HUNG_REASON" --ended "$ENDED_REASON" \
     --canary "${CANARY_SLUG_RE:-}" --conf "$FLEET_TIME_USE_CONF" --api-idle-min "$FLEET_API_ERROR_IDLE_MIN" \
-    --dirty-names "$FLEET_DIRTY_NAMES" --tops "$STORE_TOPS" --ledger "$LEDGER" --closed "$CLOSED" --nudges "$NUDGES" \
+    --finished "$BUCKET_FINISHED" --dirty-names "$FLEET_DIRTY_NAMES" --tops "$STORE_TOPS" --ledger "$LEDGER" --closed "$CLOSED" --nudges "$NUDGES" \
     --labels "$LABELS" --state "$STATE_FILE" "${w[@]}" <<<"$qrow"
 }
 

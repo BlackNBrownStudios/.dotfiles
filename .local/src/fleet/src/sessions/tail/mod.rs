@@ -182,6 +182,8 @@ pub struct Tail<'a> {
     pub api_idle_min: i64,
     /// CLOSE_SELF, the session asking about itself, "" for none.
     pub close_self: &'a str,
+    /// BUCKET_FINISHED, the buckets of a session whose work is done.
+    pub finished: &'a str,
 }
 
 /// collect_bucket's answer: the bucket and blockers collect_fact and collect_emit read.
@@ -266,7 +268,8 @@ pub fn bucket_step(c: &Cells, qrow: &str, t: &Tail, r: &dyn Reads) -> Verdict {
         } else {
             format!("{blk}; {why}")
         };
-        if matches!(first_word(&bucket), "DONE" | "LANDED" | "CHAT") {
+        let word = first_word(&bucket);
+        if word == "CHAT" || t.finished.split_whitespace().any(|f| f == word) {
             bucket = elsewhere.clone();
         }
     }

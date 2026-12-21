@@ -1167,7 +1167,7 @@ load 'common'
   run pending_wakes "$t.p" "$start" "$(date -u -d 2026-11-20T18:00:00Z +%s)"; assert_output "$(printf 'monitor\tp1p1p1p1\t-')"
 }
 
-@test "wake_facts: the wake for any session, the plan's cron only for an idle one with a phase no item holds (ar-3598)" {
+@test "wake-facts: the wake for any session, the plan's cron only for an idle one with a phase no item holds (ar-3598)" {
   local t="$BATS_TEST_TMPDIR/c.jsonl" start now
   start="$(date -u -d 2026-11-15T00:00:00Z +%s)"; now="$(date -u -d 2026-11-15T12:00:00Z +%s)"
   cron_line 2026-11-15T10:00:00Z 'Scheduled recurring job b7b7b7b7 (Every hour at :17). Next run: x. Session-only.' > "$t"

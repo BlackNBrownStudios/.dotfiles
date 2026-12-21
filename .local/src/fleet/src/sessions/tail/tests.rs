@@ -126,6 +126,7 @@ fn tail(r: &Rule) -> Tail<'_> {
         rule: r,
         api_idle_min: 2,
         close_self: "",
+        finished: "DONE LANDED",
     }
 }
 
