@@ -21,6 +21,15 @@
 //!
 //! `close-done-rows --slug <s> --file <item>`: both, as cmd_move's done ok runs them.
 //!
+//! `close-merged [--slug <s>] [--self-file <path>] --pr <ref> [--commit <sha>] <id>...` (the verb
+//! `agent-queue close-merged`): each row `<id>` the board holds open closes on a merged PR, with
+//! `pr_proof` as its proof. It is the one close on a merge: agent-land's taken and plan rows and
+//! fleet-dispatch's close_row call it. A row another active item works (not the item `--self-file`
+//! names, else not `--slug`: a --repeat rerun keeps its slug) stays open, a parent notes refuses for open children is un-started, and every row
+//! says what came of it on stdout. Exit: the first row's that came to anything but a close: 0 closed,
+//! 1 notes refused, 2 not one open row on any board, 3 another item works it, 4 un-started for open
+//! children, 5 the board or the queue could not be read.
+//!
 //! Each prints `<slug>: board row <id> closed` per row it closed, which settle's reclose reads, and
 //! warns on stderr with the notes command that closes a row it left open. Exit: 0; 64 a bad call;
 //! 75 the lock was busy.
@@ -38,13 +47,20 @@ use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::os::unix::fs::MetadataExt;
 
-pub(crate) const OPS: [(&str, &[&str]); 3] = [
+pub(crate) const OPS: [(&str, &[&str]); 4] = [
+    (
+        "close-merged",
+        &["--slug", "--self-file", "--pr", "--commit", "--held"],
+    ),
     ("close-row", &["--slug", "--file", "--linked", "--held"]),
     ("close-plan-rows", &["--slug", "--file", "--held"]),
     ("close-done-rows", &["--slug", "--file", "--held"]),
 ];
 
 pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
+    if c.op == "close-merged" {
+        return merged_rows(c, n);
+    }
     for line in said(c, n)? {
         match line {
             Ok(l) => emit(&l),
@@ -52,6 +68,138 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
         }
     }
     Ok(0)
+}
+
+/// The proof a merge closes a row with, the one string every closer writes: `pr:<ref>`, and
+/// ` commit:<12 of the merge commit>` once there is one. A bare `#N` or `N` is `N`, a ref that names
+/// its repo (`o/r#N`) stays whole.
+pub(super) fn pr_proof(pr: &str, commit: &str) -> String {
+    let pr = if pr.contains('/') && pr.contains('#') {
+        pr
+    } else {
+        pr.rsplit('#').next().unwrap_or(pr)
+    };
+    match commit.get(..12).unwrap_or(commit) {
+        "" => format!("pr:{pr}"),
+        c => format!("pr:{pr} commit:{c}"),
+    }
+}
+
+const REFUSED: i32 = 1;
+const NO_ROW: i32 = 2;
+const WORKED: i32 = 3;
+const UNSTARTED: i32 = 4;
+const UNREAD: i32 = 5;
+
+/// The `close-merged` op: its ids are `c.words`.
+fn merged_rows(c: &Call, n: &dyn Notes) -> Result<i32, String> {
+    let (pr, commit) = (c.need("--pr")?, c.flag("--commit").unwrap_or(""));
+    c.need("--dir")?;
+    let ids: Vec<&str> = c.words.iter().map(String::as_str).collect();
+    let (slug, me_file) = (
+        c.flag("--slug").unwrap_or(""),
+        c.flag("--self-file").unwrap_or(""),
+    );
+    let read = OnceCell::new();
+    let active = || read.get_or_init(|| items(c).ok().flatten()).as_deref();
+    let said = close_merged(n, slug, me_file, &pr_proof(pr, commit), &ids, &active);
+    said.iter().for_each(|(_, l)| emit(l));
+    Ok(said
+        .iter()
+        .map(|(rc, _)| *rc)
+        .find(|rc| *rc != 0)
+        .unwrap_or(0))
+}
+
+/// The one open row with this `id` in a `notes board --json` feed: `(profile, project, owner)`.
+/// None when no row or two carry it.
+fn one_row(feed: &Value, id: &str) -> Option<(String, String, String)> {
+    let rows = feed.at("rows").items();
+    let mut hits = rows.iter().filter(|r| r.at("id").as_str() == Some(id));
+    let (Some(hit), None) = (hits.next(), hits.next()) else {
+        return None;
+    };
+    let text = |k: &str| hit.at(k).as_str().unwrap_or("").to_string();
+    Some((text("profile"), text("project"), text("owner")))
+}
+
+/// Close each row `ids` names on a merge with `proof`: `(exit, line)` for each, as the module says.
+/// `slug` and `me_file` are the item landing, whose own claim on a row is no other worker's: by file when
+/// there is one, since a --repeat rerun is another item under the same slug.
+pub(super) fn close_merged(
+    n: &dyn Notes,
+    slug: &str,
+    me_file: &str,
+    proof: &str,
+    ids: &[&str],
+    active: &Active,
+) -> Vec<(i32, String)> {
+    let by_hand = ids.join(" ");
+    let (rc, out) = story::call(n, "", &["board", "--json"]);
+    let feed = match (rc, json::parse(&out)) {
+        (0, Some(f)) => f,
+        (0, None) => {
+            return vec![(
+                UNREAD,
+                format!("rows: notes board --json was not JSON; close by hand: {by_hand}"),
+            )]
+        }
+        _ => {
+            return vec![(
+                UNREAD,
+                format!("rows: notes board --json failed; close by hand: {by_hand}"),
+            )]
+        }
+    };
+    let mut said = Vec::new();
+    for id in ids {
+        let Some((prof, proj, owner)) = one_row(&feed, id) else {
+            said.push((
+                NO_ROW,
+                format!("rows: {id} is not one open row on any board, left as is"),
+            ));
+            continue;
+        };
+        let words = ptask_words(&prof, &proj, agent_lane(&owner));
+        let hint = format!("notes {} done {id} --proof {proof}", words.join(" "));
+        let Some(items) = active() else {
+            said.push((UNREAD, format!("rows: agent-queue owner-check failed, so {id} is not known free of another open item; close by hand: {hint}")));
+            continue;
+        };
+        let row = format!("{proj}:{id}");
+        let other = items.iter().find(|i| {
+            (if me_file.is_empty() {
+                i.slug != slug
+            } else {
+                i.file != me_file
+            }) && i.works_row(&row)
+        });
+        if let Some(other) = other {
+            said.push((
+                WORKED,
+                format!(
+                    "rows: {id} left open, {} still works it (if it is dropped: {hint})",
+                    other.slug
+                ),
+            ));
+            continue;
+        }
+        let mut args = words.clone();
+        args.extend(["done", id, "--proof", proof]);
+        let (rc, out) = story::merged(n, "", &args);
+        let label = if slug.is_empty() { "rows" } else { slug };
+        said.push(if rc == 0 {
+            (0, format!("rows: closed {id} on {proj}"))
+        } else if let Some(line) = rowparent::unstart(n, label, id, &out, &words) {
+            (UNSTARTED, line)
+        } else {
+            (
+                REFUSED,
+                format!("rows: {id} not closed ({}): {hint}", last_line(&out)),
+            )
+        });
+    }
+    said
 }
 
 /// What the op `c` names says, a line each, once its rows are closed: reclose reads it.
@@ -221,9 +369,10 @@ fn close_plan_rows(
     let Some(ids) = plans::rows_due(&plan) else {
         return Vec::new();
     };
+    let merged = kv(head, "merged").split(' ').next().unwrap_or("");
     let proof = match kv(head, "pr").split(' ').next().unwrap_or("") {
         "" => format!("item:{slug}"),
-        pr => format!("pr:{pr}"),
+        pr => pr_proof(pr, merged),
     };
     let (rc, out) = story::call(n, "", &["board", "--json"]);
     let Some(active) = active().filter(|_| rc == 0) else {
@@ -234,13 +383,9 @@ fn close_plan_rows(
     let finished = std::fs::metadata(&plan).map_or(String::new(), |m| clock::local_is(m.mtime()));
     let mut said = Vec::new();
     for id in &ids {
-        let rows = feed.at("rows").items();
-        let mut hits = rows.iter().filter(|r| r.at("id").as_str() == Some(id));
-        let (Some(hit), None) = (hits.next(), hits.next()) else {
+        let Some((prof, proj, owner)) = one_row(&feed, id) else {
             continue;
         };
-        let text = |k: &str| hit.at(k).as_str().unwrap_or("").to_string();
-        let (prof, proj, owner) = (text("profile"), text("project"), text("owner"));
         let row = format!("{proj}:{id}");
         let worked = active
             .iter()
@@ -347,6 +492,88 @@ mod tests {
         ]);
         let said = close_row(&n, "s", &h, false, &none);
         assert!(matches!(&said, Some(Ok(l)) if l.contains("un-started")));
+    }
+
+    #[test]
+    fn the_proof_is_one_string_whoever_closes() {
+        assert_eq!(pr_proof("o/r#5", ""), "pr:o/r#5");
+        assert_eq!(
+            pr_proof("o/r#5", "0123456789abcdef"),
+            "pr:o/r#5 commit:0123456789ab"
+        );
+        assert_eq!(pr_proof("#7", "abc"), "pr:7 commit:abc");
+        assert_eq!(pr_proof("7", ""), "pr:7");
+    }
+
+    const FEED: &str = r#"{"rows":[{"project":"ar","id":"ar-7","owner":"agent","profile":"p"},{"project":"game","id":"g-1","owner":"human"}]}"#;
+
+    #[test]
+    fn close_merged_closes_each_row_on_its_board_and_lane_with_the_proof() {
+        let n = Fake::new(&[("board --json", 0, FEED)]);
+        let said = close_merged(&n, "s", "", "pr:o/r#5", &["ar-7", "g-1", "zz-9"], &none);
+        assert_eq!(
+            said,
+            vec![
+                (0, "rows: closed ar-7 on ar".to_string()),
+                (0, "rows: closed g-1 on game".to_string()),
+                (
+                    2,
+                    "rows: zz-9 is not one open row on any board, left as is".to_string()
+                ),
+            ]
+        );
+        assert!(n.saw("|--profile p ptask ar --owner agent done ar-7 --proof pr:o/r#5"));
+        assert!(n.saw("|ptask game done g-1 --proof pr:o/r#5"));
+    }
+
+    #[test]
+    fn close_merged_leaves_a_row_another_item_works_or_takes_but_not_its_own() {
+        let n = Fake::new(&[("board --json", 0, FEED)]);
+        let busy = [item("t", "", "ar:ar-7"), item("s", "ar:ar-7", "")];
+        let said = close_merged(&n, "s", "", "pr:5", &["ar-7"], &|| Some(&busy[..]));
+        assert_eq!(said, vec![(3, "rows: ar-7 left open, t still works it (if it is dropped: notes --profile p ptask ar --owner agent done ar-7 --proof pr:5)".to_string())]);
+        assert!(!n.saw(" done "));
+        let only_me = [item("s", "ar:ar-7", "")];
+        let said = close_merged(&n, "s", "", "pr:5", &["ar-7"], &|| Some(&only_me[..]));
+        assert_eq!(said[0].0, 0);
+        let said = close_merged(&n, "s", "", "pr:5", &["ar-7"], &|| None);
+        assert!(
+            said[0].0 == 5
+                && said[0]
+                    .1
+                    .contains("close by hand: notes --profile p ptask ar --owner agent done ar-7")
+        );
+    }
+
+    #[test]
+    fn close_merged_unstarts_a_parent_and_says_a_refusal_with_the_command() {
+        let n = Fake::new(&[
+            ("board --json", 0, FEED),
+            (" done ", 1, "1 open child row(s) (ar-8)"),
+            (" unstart ", 0, ""),
+        ]);
+        let said = close_merged(&n, "", "", "pr:5", &["ar-7"], &none);
+        assert_eq!(said[0].0, 4);
+        assert!(said[0].1.starts_with("rows: board row ar-7 un-started"));
+        let n = Fake::new(&[("board --json", 0, FEED), (" done ", 1, "no\nrefused")]);
+        let said = close_merged(&n, "s", "", "pr:5", &["g-1"], &none);
+        assert_eq!(
+            said,
+            vec![(
+                1,
+                "rows: g-1 not closed (refused): notes ptask game done g-1 --proof pr:5"
+                    .to_string()
+            )]
+        );
+        let n = Fake::new(&[("board --json", 1, "")]);
+        let said = close_merged(&n, "s", "", "pr:5", &["ar-7", "g-1"], &none);
+        assert_eq!(
+            said,
+            vec![(
+                5,
+                "rows: notes board --json failed; close by hand: ar-7 g-1".to_string()
+            )]
+        );
     }
 
     fn plan(s: &Scratch, ticked: &str) -> String {

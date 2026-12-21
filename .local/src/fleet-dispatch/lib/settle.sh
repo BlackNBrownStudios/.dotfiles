@@ -411,14 +411,13 @@ settle_held() { stage_held land >/dev/null; }
 # agent-land closed it, or closed the item before its PR merged (land_orphan). Closed only on merge proof (agent-merge-proof.sh) of the item's
 # merged: commit in the checkout of the repo its PR names, with proof "pr:<N> commit:<sha12>"; with no proof the
 # row is left started and the reason logged once (reap_stuck), so a false close never happens. A started parent notes refuses
-# for open children waits un-started (parent_wait); any other refusal is logged that way, keyed on the row so a changing error is one fact.
+# for open children waits un-started (close-merged); any other refusal is logged that way, keyed on the row so a changing error is one fact.
 close_row() {
-  local it=${3:-} row prof project lane key flag=() oid pr dir out err rc=1 info state r line frc MERGE_PROOF_REMOTE=${MERGE_PROOF_REMOTE:-origin}
+  local it=${3:-} row prof project lane key oid pr dir out err rc=1 info state r line frc MERGE_PROOF_REMOTE=${MERGE_PROOF_REMOTE:-origin}
   ! settle_held || return 0
   [ -n "$it" ] || it=$(agent-queue show "$1" --json 2>/dev/null) || return 0
   row=$(item_board_row "$it"); [ -n "$row" ] || return 0
   IFS=$'\x1f' read -r prof project lane key <<<"$row"
-  [ "$lane" = agent ] && flag=(--owner agent)
   line=$(row_line "$prof" "$project" "$lane" "$key")
   [[ $line == '- [/]'* || ( "${2:-}" = open && $line == '- [ ]'* ) ]] || { reap_unstuck "$1"; return 0; }
   # A row another open item works or takes closes with that item's landing, as agent-land's row_worker leaves it:
@@ -455,10 +454,17 @@ close_row() {
       "chore(board): no merge proof for PR $pr ($out); close $project row $key with its proof, or correct the item's merged:"
     return 0
   fi
-  if ! err=$(np "$prof" ptask "$project" "${flag[@]}" done "$key" --proof "pr:$([[ "$pr" == */*#* ]] && echo "$pr" || echo "${pr##*#}") commit:${oid:0:12}" 2>&1); then
-    ! parent_wait "$1" "$key" "$line" "$err" "$pr" "$oid" "$prof" "$project" "${flag[@]}" || return 0
-    err=$(grep -m1 . <<<"$err"); err=${err#error: }
-    reap_stuck "$1" "$it" "$DISPATCH_ORPHAN_HOURS" "queue item $1: closing $project row $key failed: ${err:-notes gave no reason}" \
+  # The close is agent-queue's (close-merged, fleet src/queue/closerows.rs), which writes the proof agent-land writes: a parent
+  # notes refuses for open children is un-started (rc 4, a started row only: on an open one notes' unstart is a no-op), any other refusal is reap_stuck's.
+  rc=0; err=$(agent-queue close-merged --slug "$1" ${mine:+--self-file "$mine"} --pr "$pr" --commit "$oid" "$key" </dev/null) || rc=$?
+  if [ "$rc" = 4 ] && [[ $line == '- [/]'* ]]; then
+    reap_unstuck "$1"; logline "$err"; echo "$err"
+    settle_event "$project" "row un-started on merge proof: it closes with its open children" --item "$1" --id "$key" --pr "$pr" --sha "$oid"
+    return 0
+  elif [ "$rc" = 3 ]; then reap_unstuck "$1"; return 0
+  elif [ "$rc" != 0 ]; then
+    err=${err##*$'\n'}; err=${err#rows: }; [ "$rc" != 4 ] || err="it has open child rows (${err##*\(}"
+    reap_stuck "$1" "$it" "$DISPATCH_ORPHAN_HOURS" "queue item $1: closing $project row $key failed: $err" \
       "chore(board): dispatch cannot close $project row $key on merged PR $pr; run notes ptask $project done $key to see why, then fix the row or close it"
     return 0
   fi
