@@ -547,6 +547,7 @@ mod tests {
         assert!(record("slug: a\nstatus: ok\nplan: /x/p.md\nphases: 1\n---\nt\n").is_none());
         assert!(record("slug: a\nstatus: ok\nend_reason: landed_by_other\n---\nt\n").is_some());
         assert!(record("slug: a\nstatus: ok\npr: o/r#1\npartial: yes\n---\nt\n").is_none());
+        assert!(record("slug: a\nstatus: ok\npr: o/r#1\ntags: red validate\n---\nt\n").is_none());
     }
 
     #[test]

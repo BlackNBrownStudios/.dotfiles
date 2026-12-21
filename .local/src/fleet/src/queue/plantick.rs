@@ -30,7 +30,7 @@ pub(super) fn tick(item: &Path) {
     }
 }
 
-/// Whether the box was open and is now ticked with the item's PR, or with its slug when it has none.
+/// Whether the box was open and is now ticked with the item's PRs, or with its slug when it has none.
 fn tick_one(l: &Landed) -> io::Result<bool> {
     if !Path::new(&l.plan).is_file() {
         return Ok(false);
@@ -38,9 +38,10 @@ fn tick_one(l: &Landed) -> io::Result<bool> {
     let Some(_held) = flock_within(fs::File::open(&l.plan)?, Mode::Exclusive, LOCK_S)? else {
         return Err(io::Error::other("its lock is busy"));
     };
-    let proof = match l.pr.split(' ').next().and_then(|r| r.rsplit_once('#')) {
-        Some((_, n)) => format!("#{n}"),
-        None => format!("no PR: item {}", l.slug),
+    // Each ref whole: settle_landed reads a bare `#N` as a PR of the project's origin repo.
+    let proof = match l.pr.as_str() {
+        "-" => format!("no PR: item {}", l.slug),
+        refs => refs.split_whitespace().collect::<Vec<_>>().join(", "),
     };
     let Some(new) = plans::ticked(&fs::read_to_string(&l.plan)?, l.n, &proof) else {
         return Ok(false);
