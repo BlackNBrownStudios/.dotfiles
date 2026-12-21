@@ -122,29 +122,6 @@ impl RunTypes {
             .map_err(|e| format!("run-types: jq: {e}"))
     }
 
-    /// Matching indices of one array, evaluated in one process. A bad filter fails the read.
-    pub fn mode_indices(&self, mode: &str, items: &Value) -> Result<Value, String> {
-        let filter = format!(
-            "[to_entries[] | select(.value | {}) | .key]",
-            self.mode_filter(mode)
-        );
-        let input = items.to_json();
-        let answer = run(
-            &["jq", "-c", &filter],
-            &Opt {
-                stdin: Some(&input),
-                ..Opt::default()
-            },
-        );
-        if !answer.ok() {
-            return Err(format!(
-                "run-types: {mode} match failed (exit {})",
-                answer.code
-            ));
-        }
-        crate::json::parse(answer.out.trim()).ok_or_else(|| "run-types: jq returned no JSON".into())
-    }
-
     pub fn file(&self) -> &str {
         &self.file
     }
@@ -186,43 +163,16 @@ mod tests {
     #[test]
     fn modes_use_profile_expressions_independently_of_file_order() {
         let rt = RunTypes::parse("rt", RT).unwrap();
-        let items =
-            crate::json::parse(r#"[{"from":"canary","trainee":"yes"},{"trainee":"yes"},{}]"#)
-                .unwrap();
-        assert_eq!(rt.mode_indices("canary", &items).unwrap().to_json(), "[0]");
-        assert_eq!(
-            rt.mode_indices("trainee", &items).unwrap().to_json(),
-            "[0,1]"
-        );
         assert_eq!(
             rt.item_mode(r#"{"from":"canary","trainee":"yes"}"#),
             Some("canary")
         );
-        assert!(rt.mode_indices("unknown", &items).is_err());
-        assert_eq!(
-            rt.mode_indices("unknown", &Value::Arr(vec![]))
-                .unwrap()
-                .to_json(),
-            "[]"
-        );
         let changed = RT.replace(r#"(.from // \"\") == \"canary\""#, "false");
         let changed = RunTypes::parse("changed", &changed).unwrap();
         assert_eq!(
-            changed.mode_indices("canary", &items).unwrap().to_json(),
-            "[]"
+            changed.item_mode(r#"{"from":"canary","trainee":"yes"}"#),
+            Some("trainee")
         );
-    }
-
-    #[test]
-    fn invalid_mode_expressions_fail_instead_of_counting_zero() {
-        let rt = RunTypes::parse(
-            "rt",
-            r#"{"run_types":{"bad":{"kind":"mode","item_match":"error(\"broken\")"}}}"#,
-        )
-        .unwrap();
-        assert!(rt
-            .mode_indices("bad", &Value::Arr(vec![Value::Null]))
-            .is_err());
     }
 
     #[test]

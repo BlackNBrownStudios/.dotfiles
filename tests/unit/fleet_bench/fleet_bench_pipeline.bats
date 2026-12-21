@@ -846,7 +846,7 @@ $(r asked 'ask:k2=a+b (pending)')"
   assert_output --partial 'cannot be read'
   run --separate-stderr chain_counts "$T0"
   local k
-  for k in chain_drift chain_inbox_drift step_age_p90_{backlog,queued,running,review} queue_net_24h; do assert_line "$k=?"; done
+  for k in chain_drift chain_inbox_drift step_age_p90_{queued,running,review} queue_net_24h; do assert_line "$k=?"; done
 }
 
 @test "pipeline: a tick writes the snapshot before the gauges, even with no session progress" {
