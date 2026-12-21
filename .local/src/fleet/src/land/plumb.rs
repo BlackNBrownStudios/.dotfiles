@@ -10,7 +10,7 @@ pub fn lastline(s: &str) -> &str {
 }
 
 /// The last-line errors that are the connection's, not the request's: a read that hit one is
-/// read again (checks.sh, forge.sh). "the proxy in front of Forgejo refused" is agent-core's
+/// read again (checks.sh, the PR ops). "the proxy in front of Forgejo refused" is agent-core's
 /// forge/api.rs wording; reword both together.
 const NET_ERRORS: [&str; 13] = [
     "connection reset by peer",

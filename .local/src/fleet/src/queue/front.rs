@@ -193,7 +193,7 @@ pub fn phases_resolve(args: &[String]) -> i32 {
 /// `agent-queue backfill-briefs [<args>]`: give a row its item's brief and a row-less item its row
 /// (briefops.rs).
 pub fn backfill_briefs(args: &[String]) -> i32 {
-    let in_session = if crate::ask::relay::Caller::load().in_session() {
+    let in_session = if crate::store::caller::Caller::load().in_session() {
         "1"
     } else {
         ""

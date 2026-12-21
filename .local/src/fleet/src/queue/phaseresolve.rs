@@ -13,7 +13,7 @@
 //! it says only what it changed, as a line it cannot follow is said by show and the start.
 //!
 //! The plan is read by `<entry> glue plan-phases <plan>` (plan_phase_list, the checklist's one
-//! reader), once per plan per call. The item's header is written in one rewrite (ask/set.rs
+//! reader), once per plan per call. The item's header is written in one rewrite (store/set.rs
 //! write_header).
 //!
 //! Exit: 0 it wrote (the wrapper arms the store hook); 1 nothing to write; EX_DATAERR one item in two
@@ -22,10 +22,10 @@
 use super::cli::{take_exclusive, twins, EX_DATAERR, EX_IOERR, EX_NO};
 use super::plan::{self, Phase};
 use super::store;
-use crate::ask::set::write_header;
 use crate::call::Call;
 use crate::ere::digits;
 use crate::json;
+use crate::store::set::write_header;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
