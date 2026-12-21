@@ -35,3 +35,12 @@ setup() {
   [ "$n" -gt 150 ]
   assert_equal "$bad" ""
 }
+
+# The answers hold these files' content, and tests/pick.sh picks a file only by a path its code names: unnamed,
+# an edit to one leaves its answer stale until the next full run (kinds.json lost its core field in #6687).
+@test "each repo file the answers read is named here, so a change to it picks this file" {
+  run bash -c 'grep -oE "<repo>/[A-Za-z0-9_./-]+" "$1" | sort -u' _ "$FIXTURE"
+  assert_output "$(printf '<repo>/%s\n' \
+    .config/claude-acct/pace.conf .config/claude-acct/sources .config/fleet-dispatch/classes.json \
+    .config/fleet-dispatch/kinds.json .config/fleet-dispatch/workers.json tests/fixtures/settings/settings.json)"
+}
