@@ -18,7 +18,7 @@ chain_check() {
   local unread
   bench_store kpi-past <<<"$1" || {
     [ "$(jq -r '.doctor_fail.status // empty' <<<"$1")" != past ] || doctor_fails | sed 's/^FAIL[[:space:]]*/RED  /'
-    [ "$(jq -r '.epic_idle_h.status // empty' <<<"$1")" != past ] || epics_idle_json "$(now)" "" --reds "$(jq -r '.epic_idle_h.threshold' <<<"$1")"
+    [ "$(jq -r '.epic_idle_h.status // empty' <<<"$1")" != past ] || epics_read "$(now)" --reds "$(jq -r '.epic_idle_h.threshold' <<<"$1")"
     [ "$(jq -r '.ready_unstarted_h.status // empty' <<<"$1")" != past ] || chain_ready "$(now)" --reds "$(jq -r '.ready_unstarted_h.threshold' <<<"$1")"
     return 1
   }

@@ -282,8 +282,6 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 . "$SPLIT_DIR/lib/board.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/forecast.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/epic-idle.sh"
 # <<< tool libs
 
 set -uo pipefail
