@@ -247,7 +247,7 @@ round_picks() {
     start_item_prep "$PICKED" "$i"; rc=$?
     [ "$rc" -ne 3 ] || { usage=1; room_flush 1; return 0; }   # a fault, not a hold: what fit stays owed (room_flush)
     [ "$rc" -eq 0 ] || continue
-    r_it[i]=$PICKED   # r_host: start_item_prep's, the pick's place or the worker place_verdict moved it to
+    r_it[i]=$PICKED   # r_host: start_item_prep's, the pick's place or the worker route_place moved it to
     start_units "$PICKED" "${r_host[i]}" -1
     room_picks=$(( ${room_picks:-0} + 1 ))   # the room read's starts: what it owed (room_flush) # mechanism: a count, from none
     START_PENDING=$(( START_PENDING + 1 )) CLAUDE_ACCT_PENDING+="${r_harness[i]}"$'\t'"${r_acct[i]}"$'\n'
@@ -841,7 +841,7 @@ start_run() {
   return "$rc"
 }
 
-# start_item_prep <item json> <i> -- past the gates: route it (route) and say where it starts, into slot <i> of
+# start_item_prep <item json> <i> -- past the gates: route and place it (route_place) and say where it starts, into slot <i> of
 # start_items' round arrays (r_slug, r_host, r_harness, r_floor, r_verdict, r_acct, r_model) for start_item_launch
 # and start_item_done. The quick part of a start, run one item at a time; the launch runs beside the round's others.
 # rc 0 when it is ready to launch (a dry run says what it would start and is ready too). rc 3 when usage cannot
@@ -849,7 +849,7 @@ start_run() {
 # has room (an Opus item while only lazer-reserve has room, a pinned harness whose source is spent), its
 # project is hidden here: the pass goes on to the next item, which may.
 start_item_prep() {
-  local it="$1" i="$2" slug verdict='' cached floor='' harness=claude rrc=0 moved
+  local it="$1" i="$2" slug verdict='' cached floor='' harness=claude rrc=0 ROUTE_HOST=''
   local ACCT_ROWS='' ACCT_DIR='' ACCT_WHY ACCT_PAST_PACE ACCT_RC=0 SHORT_PASS=${SHORT_PASS:-0}
   slug=$(jq -r .slug <<<"$it")
   r_slug[i]=$slug r_host[i]=${PLACE_HOST:-} r_harness[i]='' r_floor[i]='' r_verdict[i]='' r_acct[i]='' r_model[i]='' r_paced[i]=0
@@ -871,9 +871,10 @@ start_item_prep() {
   if [ "$ACCT_RC" = 2 ] && { [ "${TRAINEE_PASS:-0}" = 0 ] || [ -z "$ACCT_ROWS" ]; }; then
     settle BLOCKED "queue item $slug waits: account usage unreadable ($ACCT_WHY)"; item_skip "$it" usage; return 3
   fi
-  # Today's verdict for an item no source could take skips it without asking model-lane again; a
-  # start always classifies afresh, and cmd_start logs that verdict, so model-lane is asked once.
-  # route's rc 2, claude its one candidate, is kept on the cached verdict as claude_only (claude_only_skip).
+  # Today's verdict for an item no source could take skips it without asking model-lane again: route weighs cost
+  # alone, so the skip says no source has room, never that this machine lacks a login (route_place places the
+  # fresh verdict below). A start always classifies afresh, and cmd_start logs that verdict, so model-lane is asked
+  # once. route's rc 2, claude its one candidate, is kept on the cached verdict as claude_only (claude_only_skip).
   cached=$(lane_cached "$slug")
   [ -z "$cached" ] || route "$it" "$cached" || rrc=$?
   if [ "$rrc" != 0 ]; then
@@ -881,9 +882,8 @@ start_item_prep() {
     [ "${TRAINEE_PASS:-0}" = 1 ] || [ "$(jq -r '.claude_only // false' <<<"$cached")" = "$([ "$rrc" = 2 ] && echo true || echo false)" ] || lane_cache "$slug" "$cached" "$(( rrc == 2 ))"   # mechanism: the trainee floor's own mark
   else
     item_pinned "$it" || cloud_routed "$slug" || verdict=$(lane_pick "$slug" claude)
-    moved=$(place_verdict "$it" "$verdict"); r_host[i]=${moved:-${r_host[i]}}
     # A broken router is not a fact about the item: the next pass asks again.
-    PLACE_HOST=${r_host[i]} route "$it" "$verdict" || rrc=$?
+    PLACE_HOST=${r_host[i]} route_place "$it" "$verdict" || rrc=$?
     [ "$rrc" = 0 ] || [ -z "$verdict" ] || lane_cache "$slug" "$verdict" "$(( rrc == 2 ))"
   fi
   if [ -z "$ROUTE_HARNESS" ]; then
@@ -891,7 +891,7 @@ start_item_prep() {
     NO_ROUTE+=("$slug ($ROUTE_WHY)"); unrouted=1; [ "$ACCT_RC" = 0 ] || NO_ROOM=$ACCT_WHY
     item_skip "$it" "$([ "$ACCT_RC" = 0 ] && echo no-route || echo room)"; return 5
   fi
-  harness=$ROUTE_HARNESS
+  harness=$ROUTE_HARNESS r_host[i]=$ROUTE_HOST
   prep_floor "$it"
   # paced: Claude had no room for a start with no floor (no account had room, or this one went past its pace), so a
   # Claude item waited on the weekly pace beside it (pass_record, agent-queue stats; ar-9852).
