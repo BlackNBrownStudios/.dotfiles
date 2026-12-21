@@ -345,11 +345,12 @@ test("the Stats button counts Stats' red and amber lines, red when one is red, s
 
 test("Stats reads the lanes and none of Work's panels; Work reads its picked panel and no lanes", async () => {
   load();
-  reply = (url) => (url.startsWith("/api/tasks/inbox") ? noRows() : url.startsWith("/api/flow?") || url === "/api/flow" ? { line: rail(), grafana: null } : data);
+  reply = (url) => (url.startsWith("/api/tasks/inbox") ? noRows() : data);
   try {
     const reads = async (inner) => {
-      run(`st.arg = ${JSON.stringify(inner)}; qfl.node = "inbox"; queryStale(() => true)`);
+      // Cleared first: queryStale already fires the open tab's reads (queryTab restale).
       asked = [];
+      run(`st.arg = ${JSON.stringify(inner)}; qfl.node = "inbox"; queryStale(() => true)`);
       await run("flowQ.show()");
       await settle();
       return asked;
