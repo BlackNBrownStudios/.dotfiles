@@ -865,19 +865,9 @@ pub(super) fn score(env: &Env, args: &[String]) -> i32 {
     }
     let rc = oracle(env, &t, &top, &log);
     let end = s(lane.at("end_reason")).to_string();
-    if !env.item.is_empty() && end.is_empty() {
-        say("canary score: the session's end is unknown (the item has no end_reason: the harness record said nothing), so the oracle alone scores it");
-    }
-    let (pass, verdict) = match verdict_of(rc, &end) {
-        Ok(v) => v,
-        Err(e) => {
-            say(&e);
-            return 1;
-        }
+    let Some((pass, verdict)) = verdict_of(env, rc, &end, (&top, &log)) else {
+        return 1;
     };
-    if rc == 98 {
-        say(&format!("canary score: the oracle could not be laid over {td}, or its script or runner was not found, so the run reads instrument (log {ld})"));
-    }
     let row = score_row(env, &t, &lane, &run, (&pass, rc, &end));
     if agent_core::files::append(&env.canary, &(row.to_json() + "\n")).is_err() {
         say(&format!(
@@ -942,11 +932,24 @@ fn harness_log(env: &Env, dir: &Path, run: &str, log: &Path) {
     }
 }
 
-/// The oracle's exit read as pass and verdict: an end outside the model is not run, and an oracle
-/// it could not lay or run (98) is instrument.
-fn verdict_of(rc: i32, end: &str) -> Result<(Value, String), String> {
-    let outside = outside_end(end)?;
-    Ok(match rc {
+/// The oracle's exit read as pass and verdict, each doubt said: an end outside the model is not
+/// run, and an oracle it could not lay or run (98) is instrument; none, said, when the run type's
+/// ends cannot be read.
+fn verdict_of(
+    env: &Env,
+    rc: i32,
+    end: &str,
+    (top, log): (&Path, &Path),
+) -> Option<(Value, String)> {
+    if !env.item.is_empty() && end.is_empty() {
+        say("canary score: the session's end is unknown (the item has no end_reason: the harness record said nothing), so the oracle alone scores it");
+    }
+    let outside = outside_end(end).map_err(|e| say(&e)).ok()?;
+    if rc == 98 {
+        let (td, ld) = (top.display(), log.display());
+        say(&format!("canary score: the oracle could not be laid over {td}, or its script or runner was not found, so the run reads instrument (log {ld})"));
+    }
+    Some(match rc {
         98 => (Value::Null, "instrument".into()),
         _ if outside => (Value::Null, format!("not run (the session ended: {end})")),
         0 => (Value::Bool(true), "pass".to_string()),

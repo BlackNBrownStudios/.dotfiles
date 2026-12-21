@@ -14,6 +14,7 @@
 //! it merged a PR; forgejo: a project whose checkout is Forgejo-canonical, forge::remote::canonical).
 
 use super::{say, Env};
+use crate::bench::items::sids;
 use crate::bench::vals::s;
 use crate::bench::{kpi, outcomes};
 use crate::json::{self, Value};
@@ -169,8 +170,6 @@ pub(super) fn build(env: &Env, h: &str, days: i64) -> Result<Value, (String, i32
         done_items(env, &since).ok_or_else(|| unread("the done items could not be read"))?;
     let os = recent_outcomes(env, &since)
         .map_err(|e| unread(&format!("the outcomes could not be read: {e}")))?;
-    let ends =
-        unrated_ends().map_err(|e| unread(&format!("the unrated ends could not be read: {e}")))?;
     let cx = Cx {
         h,
         stacks,
@@ -179,7 +178,8 @@ pub(super) fn build(env: &Env, h: &str, days: i64) -> Result<Value, (String, i32
             .filter_map(|o| Some((o.at("session_id").as_str()?.to_string(), o)))
             .collect(),
         forgejo: forgejo(env, &items),
-        ends,
+        ends: unrated_ends()
+            .map_err(|e| unread(&format!("the unrated ends could not be read: {e}")))?,
     };
     let all: Vec<&Value> = items
         .iter()
@@ -188,15 +188,6 @@ pub(super) fn build(env: &Env, h: &str, days: i64) -> Result<Value, (String, i32
     let mut ev = cx.evidence(&all, &os);
     ev.scores = scores(env, &cx, &tasks, &since)?;
     let exs = exclusions(&m, h, &hn, &kinds, &prkinds(env, &kinds));
-    let shown: Vec<Value> = exs
-        .iter()
-        .filter(|x| {
-            x.at("kind")
-                .as_str()
-                .is_none_or(|k| !kinds.iter().any(|kd| kd == k))
-        })
-        .cloned()
-        .collect();
     Ok(Value::obj(vec![
         ("harness", s(h)),
         ("since", s(&since)),
@@ -207,8 +198,20 @@ pub(super) fn build(env: &Env, h: &str, days: i64) -> Result<Value, (String, i32
         ),
         ("cells", Value::Arr(cells(&kinds, stacks, &ev, &exs))),
         ("modes", Value::Arr(mode_rows(&m, &ev, &exs))),
-        ("excluded", Value::Arr(shown)),
+        ("excluded", Value::Arr(shown(&exs, &kinds))),
     ]))
+}
+
+/// The exclusions no cell shows: those on no kind of the matrix.
+fn shown(exs: &[Value], kinds: &[String]) -> Vec<Value> {
+    exs.iter()
+        .filter(|x| {
+            x.at("kind")
+                .as_str()
+                .is_none_or(|k| !kinds.iter().any(|kd| kd == k))
+        })
+        .cloned()
+        .collect()
 }
 
 fn bad(m: String) -> (String, i32) {
@@ -362,7 +365,7 @@ impl Cx<'_> {
         let mode = v.at("mode").as_str();
         let (night, red) = (tagged(v, "night"), tagged(v, "red"));
         let fans = sids(v).iter().any(|sid| {
-            self.by_sid.get(sid).is_some_and(|o| {
+            self.by_sid.get(*sid).is_some_and(|o| {
                 o.at("harness").as_str() == Some(self.h)
                     && matches!(o.at("uses").at("subagents"), Value::Obj(x) if !x.is_empty())
             })
@@ -405,7 +408,7 @@ impl Cx<'_> {
                 r#ref: i.at("slug").clone(),
             })
             .collect();
-        let claimed: BTreeSet<String> = all.iter().flat_map(|i| sids(i)).collect();
+        let claimed: BTreeSet<&str> = all.iter().flat_map(|i| sids(i)).collect();
         let hand = os
             .iter()
             .filter(|o| o.at("harness").as_str() == Some(self.h))
@@ -437,16 +440,6 @@ fn kind_of(v: &Value) -> Option<String> {
     } else {
         opt(v, "type")
     }
-}
-
-fn sids(v: &Value) -> Vec<String> {
-    v.at("sessions")
-        .as_str()
-        .unwrap_or("")
-        .split(' ')
-        .filter(|x| !x.is_empty())
-        .map(String::from)
-        .collect()
 }
 
 /// The harness's graded canary scores since `since` on tasks the matrix knows.
