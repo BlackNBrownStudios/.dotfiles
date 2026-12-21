@@ -80,7 +80,7 @@ age_sightings() {
 # reader queries nothing without one.
 pool_prom() {
   export CC_PROM_URL=http://prom.test
-  stub curl'printf "%s\n" "$*" >> "$NOTES_FIXTURE/curl.log"
+  stub curl 'printf "%s\n" "$*" >> "$NOTES_FIXTURE/curl.log"
 case "$*" in
   *github_pool_workflow*) echo "{\"status\":\"success\",\"data\":{\"result\":[{\"metric\":{\"pool\":\"unity\",\"repo\":\"game\"},\"value\":[0,\"3\"]}]}}" ;;
   *) if [ "$(cat "$NOTES_FIXTURE/busy")" -lt 7 ]; then r="{\"metric\":{\"pool\":\"unity\"},\"value\":[0,\"0.2\"]}"; else r=""; fi
