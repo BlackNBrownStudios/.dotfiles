@@ -455,7 +455,7 @@ round_steps_say() {
 # round_steps_record <total s> <launch json> <pull json> <slowest item> <its host> <its s> -- the round's line in
 # ROUND_STEPS_LOG for round_steps_say (start_round_run's rd_pick, rs and r_it): {ts, starts, secs, phases, launch (host
 # -> its slowest launch's seconds), pull (host -> seconds), slowest, nested (a kick's serve, inside the outer round's launches)}. Appended, and cut to ROUND_STEPS_KEEP lines once
-# it is 100 over; a failed write is no failure of the round.
+# it is 100 over; a failed write is no failure of the round. pick_marks holds each attempt's substep microseconds.
 round_steps_record() {
   local line nested=false
   [ -z "${KICK_SERVING:-}" ] || nested=true

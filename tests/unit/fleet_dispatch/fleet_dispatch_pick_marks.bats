@@ -11,7 +11,6 @@ setup() {
   pick_marks='' pick_attempt=1 pick_t=10000000
 }
 
-
 @test "pick marks retain subsecond durations and clamp a backward clock" {
   EPOCHREALTIME=10.125000
   round_pick_mark acct
