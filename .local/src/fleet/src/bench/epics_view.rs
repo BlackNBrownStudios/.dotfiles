@@ -1,4 +1,4 @@
-//! `fleet-bench epics`' text view (`store epic-idle --text`): epics_json's object, with the idle
+//! `fleet-bench epics`' text view (native/epics_run.rs): epics_json's object, with the idle
 //! fields epic_idle.rs adds, as the lines the verb prints. A header of counts, then per project its
 //! flow, each epic's step, progress and ETA or score, and on an epic epic_idle_h counts how long it
 //! has sat still and what holds it.

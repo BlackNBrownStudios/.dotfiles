@@ -265,8 +265,6 @@ pub struct Node {
     pub moves: Vec<Move>,
     /// The flow verdict's lines about this state (`queue_verdict`), each with its Do.
     pub said: Vec<Said>,
-    /// The rail's lines under it ([`strip::strip`]): 24h in and out, wait, work held, reasons.
-    pub strip: Vec<Shown>,
 }
 
 /// One stage between two main states, drawn before the state it feeds.
@@ -518,7 +516,7 @@ fn land_causes(s: &Step) -> impl Iterator<Item = (&str, u64)> {
 }
 
 /// A land failure's cause, `checks: gate` of `land failed, checks: gate` (fleet-bench
-/// `review_step`); None for any other reason, which the strip says instead.
+/// `review_step`); None for any other reason, which the Stats table says instead.
 fn land_cause(reason: &str) -> Option<&str> {
     reason.strip_prefix("land failed, ")
 }
@@ -933,15 +931,6 @@ fn node_head(n: &Node) -> Option<Head> {
     Some(head(text, Level::Bad, &n.key))
 }
 
-/// Work time in whole hours, or whole minutes under an hour so a small pile never reads "0h".
-fn work_time(min: f64) -> String {
-    if min < 60.0 {
-        format!("{}m", min.round())
-    } else {
-        format!("{}h", (min / 60.0).round())
-    }
-}
-
 /// The head: a held link or a stopped state (red), then a paused link, then where work piles up
 /// ([`Ctx::pile_rank`]); within a level the first in flow order. A verdict line is said under its
 /// entry and a bound on its node, never as the head (ar-10157: a fixed exception wording headed
@@ -1054,7 +1043,6 @@ impl Ctx<'_> {
             problems,
             moves: vec![],
             said: vec![],
-            strip: Shown::notes(strip::strip(self.p, &st.id)),
         }
     }
 
@@ -1401,6 +1389,7 @@ mod action_tests;
 mod age_tests;
 pub mod lanes;
 mod strip;
+pub use strip::{stats, StageRow};
 #[cfg(test)]
 pub(crate) mod tests;
 #[cfg(test)]

@@ -117,6 +117,45 @@ const qcd = tblTab({
   head: (t) => qCandHead(t), body: (t) => qCandBody(t), render: () => qCandPaint(),
 });
 
+// The stages table on Stats (/api/flow/stats, hub-core flow/strip.rs `stats`): one row per main
+// state, its 24h in and out, its wait p50 and p90, the work it held with its share of the in-flight
+// work, and the top reason work stops there, on the shared table under the `f` view keys. A blank
+// cell is a figure the snapshot lacks, never a 0. flowQ reads it only while Stats shows (dashboards
+// rule 10) and qStats paints it in #flow-stats, under the head and verdict lines.
+const STATS_API = "/api/flow/stats";
+const statLabels = {
+  stage: ["stage"], in: ["in 24h", "n"], out: ["out 24h", "n"], p50: ["wait p50", "n"], p90: ["wait p90", "n"],
+  work: ["work held", "n"], share: ["share", "n"], reason: ["top reason"],
+};
+const statNum = (v, f = String) => `<td class="n">${v == null ? "" : esc(f(v))}</td>`;
+const statCells = {
+  stage: (x) => `<td>${esc(shownFull(x.label))}</td>`,
+  in: (x) => statNum(x.in_24h), out: (x) => statNum(x.out_24h),
+  p50: (x) => statNum(x.wait_p50_min, dur), p90: (x) => statNum(x.wait_p90_min, dur),
+  work: (x) => statNum(x.work_min, dur), share: (x) => statNum(x.work_pct, (n) => n + "%"),
+  reason: (x) => `<td>${x.reason ? esc(`${shownFull(x.reason)} ${x.reason_n}`) : ""}</td>`,
+};
+const stg = tblTab({
+  tab: "flow", id: "flow-st", el: "flow-stats", on: "flow", pre: "f", api: STATS_API,
+  hint: "search a stage or a reason",
+  // Its own block, so a sort or search here is its view and not the stage table's (table.js tblOf).
+  wrap: (h) => `<div data-tbl="f">${h}</div>`,
+  body: (t) => tableRows(t.data, statLabels, statCells, "No stage in the snapshot."),
+  render: () => statsPaint(),
+});
+
+// The table once read, else why it was not (an unread snapshot is never a table of blanks).
+function statsHtml() {
+  const d = stg.data, why = stg.err || d?.error;
+  return why ? errPanel(`Stages ${NOT_READ}: ${why}`) : d ? stg.html() : `<div class="muted">reading</div>`;
+}
+
+// A view change on the stages repaints their table alone, around a search in use.
+function statsPaint() {
+  if (!$("flow-stats")) return;
+  if (!stg.repaint()) paint($("flow-stats"), statsHtml(), qst.open);
+}
+
 // The lanes table on Stats (/api/flow/lanes, hub-core flow/lanes.rs): each live item's time in
 // each in-flight step over the last 24h, longest in its current step first, a row's title opening
 // the item. The shared table under the `l` view keys, in a fold under the picked entry's figures;
@@ -139,6 +178,7 @@ const laneCells = {
 const lnt = tblTab({
   tab: "flow", id: "flow-ln", el: "flow-lanes", on: "flow", pre: "l", api: LANES_API,
   hint: "search, or project:dotfiles step:running",
+  wrap: (h) => `<div data-tbl="l">${h}</div>`,
   head: (t) => lanesNote(t.data),
   body: (t) => tableRows(t.data, () => laneLabels(t.data), laneCells, "No live item in the record."),
   render: () => lanesPaint(),
@@ -584,13 +624,13 @@ function qFlow() {
 }
 
 // Stats under the rail: the one worst thing in its tone (hub-core `Rail::head`), every verdict
-// line with its Run now, the moves note and what was not read (flow.js `railStats`), then the
-// picked entry's figures (`railFigures`, the snapshot's age on top) and the lanes fold.
+// line with its Run now, the moves note and what was not read (flow.js `railStats`), the stages
+// table, then the picked entry's figures (`railFigures`, the snapshot's age on top) and the lanes fold.
 function qStats(r) {
   if (!r) return "";
   const p = qPick(), e = p?.[0];
   const figs = e && e.key !== Q_ACTIVE ? railFigures(e, p[1], qst.open, railSnap(r)) : `<div class="muted fnote">Pick a stage on the rail for its figures.</div>`;
-  return `<div id="sec-stats">${railStats(r)}${figs}<div id="flow-lanes">${lanesFold(qst.open)}</div></div>`;
+  return `<div id="sec-stats">${railStats(r)}<div id="flow-stats">${statsHtml()}</div>${figs}<div id="flow-lanes">${lanesFold(qst.open)}</div></div>`;
 }
 
 function qPanelHead() {
@@ -885,12 +925,13 @@ $("flow").addEventListener("keydown", (e) => {
 // rail's answer opens reads as it lands, still beside the table's read.
 const flowQ = queryTab("flow", {
   reads: () => [qPath(), "/api/flow", !qst.projects.length && "/api/queue/projects",
-    qOnStats() && lnt.path(), qCandShown() && qcd.path(), qInboxShown() && triTable().path(), qIntakeShown() && "/api/log/intake/hours", qIntakeShown() && intakeTab.path(), (qIntakeShown() || qDispatchShown()) && settingsPath(), (qIntakeShown() || qDispatchShown()) && settingsProjectsPath(), qDispatchShown() && DNOW_PATH],
-  keys: [...Q_KEYS, "/api/flow", "/api/queue/projects", LANES_API, Q_CANDS, TRI_API, TRI_DROPPED_API, "/api/log/intake/hours", INTAKE_TRACE_API, "/api/settings", "/api/settings/projects", "/api/dispatch/now"],
+    qOnStats() && stg.path(), qOnStats() && lnt.path(), qCandShown() && qcd.path(), qInboxShown() && triTable().path(), qIntakeShown() && "/api/log/intake/hours", qIntakeShown() && intakeTab.path(), (qIntakeShown() || qDispatchShown()) && settingsPath(), (qIntakeShown() || qDispatchShown()) && settingsProjectsPath(), qDispatchShown() && DNOW_PATH],
+  keys: [...Q_KEYS, "/api/flow", "/api/queue/projects", STATS_API, LANES_API, Q_CANDS, TRI_API, TRI_DROPPED_API, "/api/log/intake/hours", INTAKE_TRACE_API, "/api/settings", "/api/settings/projects", "/api/dispatch/now"],
   got(p, path) {
     if (Q_KEYS.includes(p.key)) return qTake(p, path);
     if (p.key === "/api/flow") { if (p.data !== undefined) qfl.data = p.data; qfl.err = p.err; if (st.tab === "flow" && p.data) qSync(); return; }
     if (p.key === "/api/queue/projects") { if (p.data !== undefined) qst.projects = p.data; qst.projectsErr = p.err; return; }
+    if (p.key === STATS_API) return stg.take(p);
     if (p.key === LANES_API) return lnt.take(p);
     if (p.key === Q_CANDS) return qcd.take(p);
     if (p.key === TRI_API) return tri.take(p);
@@ -911,7 +952,7 @@ const flowQ = queryTab("flow", {
   // A pick or a filter reads only the table: the rail moves when the queue does. fleet-dispatch
   // writes the candidates' snapshot. Outbox lines move in bursts: the panels wait for quiet.
   kinds: { queue: [...Q_KEYS, "/api/flow", "/api/dispatch/now"], candidates: [Q_CANDS], settings: ["/api/settings", "/api/dispatch/now"], "settings-projects": ["/api/settings/projects"] },
-  ms: FLOW_REFRESH_MS, every: ["/api/flow", "/api/dispatch/now"],
+  ms: FLOW_REFRESH_MS, every: ["/api/flow", STATS_API, "/api/dispatch/now"],
 });
 
 TABS.flow = {

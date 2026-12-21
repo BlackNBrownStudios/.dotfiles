@@ -363,6 +363,17 @@ impl App {
         }
     }
 
+    /// Sessions > Lanes' keys: its table's, Esc clears a view once nothing is typed. False for
+    /// the rest, the page's scroll keys.
+    fn lanes_key(&mut self, k: KeyEvent) -> bool {
+        let t = &mut self.polls.lanes_table;
+        if k.code == KeyCode::Esc && t.typing.is_none() && !t.is_default() {
+            t.clear();
+            return true;
+        }
+        t.key::<hub_core::agent_lanes::Lane>(k.code) != Took::No
+    }
+
     /// The Sessions tab's keys (controls.rs): j/k pick a session, a letter arms an action's
     /// confirm, and with one armed every key is the confirm's; `/ f s S` are the shared table's
     /// and Esc clears its view; T reloads the runners when a timer is stopped; Enter opens the selected session's
@@ -372,7 +383,9 @@ impl App {
         let armed = |c: &Controls| c.confirm.is_some() || c.starting.is_some();
         // Left/Right step the inner tabs from a list only: not while a query is typed, a confirm
         // wants an account, or a session's detail or a runner's page is open.
-        let typing = self.controls.table.typing.is_some() || self.fleet_table.typing.is_some();
+        let typing = self.controls.table.typing.is_some()
+            || self.fleet_table.typing.is_some()
+            || self.polls.lanes_table.typing.is_some();
         let list = !self.controls.open && self.fleet_page.is_none();
         if list
             && !typing
@@ -386,6 +399,7 @@ impl App {
         match self.sessions_inner {
             "runners" => return self.fleet_key(k),
             "shepherd" => return false,
+            "lanes" => return self.lanes_key(k),
             _ => {}
         }
         let was = (

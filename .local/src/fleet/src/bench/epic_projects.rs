@@ -1,4 +1,4 @@
-//! epics_json's project read (`store epics-json --projects-cmd`, plan P202): each project the notes
+//! The epics document's project read (plan P202): each project the notes
 //! stats list (only the one asked for, when one is) with its roadmap, its open ideas and the epic
 //! each of its briefs names. The stats go through the run's read cache (sources_read.rs
 //! `read_cached`), so chain.sh's read of the same command line shares the answer. A project whose

@@ -8,9 +8,10 @@
 //! basename (not as a stub, a fake written by redirect, an assertion's expected text, an argument
 //! or a stem, or a directory) or a directory a changed file sits under as `<dir>/` or `<dir>/*`,
 //! or a script it runs as `$REPO_ROOT/<path>` (or through a helper's variable for one) names a
-//! changed path in its code, or a test-side file it runs as `$BATS_TEST_DIRNAME/../<dir>/<file>`
-//! changed or names that directory, or it names a changed fixture entry, or it loads, names or
-//! runs a changed helper or stub (`helpers`); a change to the shared harness picks every file.
+//! changed path in its code (its `$(dirname ...)` of itself read as its own repo directory), or a
+//! test-side file it runs as `$BATS_TEST_DIRNAME/../<dir>/<file>` changed or names that directory,
+//! or it names a changed fixture entry, or it loads, names or runs a changed helper or stub
+//! (`helpers`); a change to the shared harness picks every file.
 //! Each reading below says what it drops and the incident that made it.
 //!
 //! The judge reads a test's text as bash read it: NUL bytes dropped and trailing newlines cut, as
@@ -838,9 +839,24 @@ impl Judge {
             .filter(|m| m.len() <= self.hop_max)
             .and_then(|_| std::fs::read(&p).ok())
             .filter(|t| !t.contains(&0) && t.iter().any(|c| *c != b'\n'))
-            .map(|t| Rc::new(trim_nl(uncomment(&t))));
+            .map(|t| Rc::new(self.own_dir(r, &trim_nl(uncomment(&t)))));
         self.hops.borrow_mut().insert(r.to_vec(), b.clone());
         b
+    }
+
+    /// `code` of the script at `rel` with its own directory written in ([`own_dir`]): `rel`'s
+    /// directory, and the repo directory its link resolves to; a script that resolves outside the
+    /// repo, or sits at its top, keeps its text.
+    fn own_dir(&self, rel: &[u8], code: &[u8]) -> Vec<u8> {
+        let dir = |p: &[u8]| p.iter().rposition(|c| *c == b'/').map(|k| p[..k].to_vec());
+        let real = std::fs::canonicalize(self.path(rel)).ok().and_then(|p| {
+            let root = std::fs::canonicalize(&self.root).ok()?;
+            Some(p.strip_prefix(root).ok()?.as_os_str().as_bytes().to_vec())
+        });
+        match (dir(rel), real.as_deref().and_then(dir)) {
+            (Some(d), Some(r)) => own_dir(code, &d, &r),
+            _ => code.to_vec(),
+        }
     }
 
     /// The text without each line that only points a variable at a lib

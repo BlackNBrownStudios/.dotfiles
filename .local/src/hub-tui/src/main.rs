@@ -29,6 +29,7 @@ mod infratables;
 mod innertabs;
 mod jobs;
 mod laddertab;
+mod lanestab;
 mod logtab;
 mod machinetab;
 mod outboxtab;
@@ -375,7 +376,10 @@ fn providers(args: Vec<String>) -> i32 {
     if args != ["--json"] {
         die(USAGE);
     }
-    println!("{}", hub_core::providers::read().doc());
+    println!(
+        "{}",
+        hub_core::kept::read::<hub_core::providers::Providers>().doc()
+    );
     0
 }
 

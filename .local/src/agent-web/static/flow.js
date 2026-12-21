@@ -27,17 +27,17 @@ const railSub = (s) => `<span class="rsub${s.hot ? " hot" : ""}">${esc(shownFull
 const railTone = (e) => (e.stopped || e.state === "held" ? "bad" : e.hot || e.state === "paused" ? "warn" : null);
 const railCls = (e) => ({ bad: " stopped", warn: " hot" })[railTone(e)] || "";
 
-// A state on the rail: one number and one word, its tone the class. Its sublines and strip (hub-core
-// `strip`: 24h in and out, wait p50 and p90, work held, top reasons) are its figures' (`railLines`).
+// A state on the rail: one number and one word, its tone the class. Its sublines are its figures'
+// (`railLines`), and its 24h in and out, wait, work held and top reason a row of Stats' stages table.
 function railNode(n, open) {
   const cls = "rnode" + railCls(n) + (open ? " sel" : "");
   return `<button class="${cls}" data-rail="${esc(n.key)}" aria-pressed="${open}"><span class="rdot"></span>` +
     `<span class="rcount">${esc(n.count ?? "-")}</span><span class="rlabel">${esc(shownFull(n.label))}</span></button>`;
 }
 
-// A picked state's sublines with no place of their own, then its strip, one line each.
+// A picked state's sublines with no place of their own, one line each.
 function railLines(n) {
-  const lines = [...n.subs.filter((s) => !(s.to || s.href)).map(railSub), ...(n.strip || []).map((t) => railSub({ text: t }))];
+  const lines = n.subs.filter((s) => !(s.to || s.href)).map(railSub);
   return lines.length ? `<div class="rlines">${lines.join("")}</div>` : "";
 }
 
@@ -194,7 +194,7 @@ function railPanel(e, isLink, acts = "") {
 const railTitle = (e, pill = "") => `<div class="ftitle">${secHead("", shownFull(e.label), e.count ?? "-", railTone(e), "h3")}${pill}</div>`;
 
 // The picked entry's figures on Stats, a card under its title: the snapshot's age (`snap`), a
-// state's other sublines and its strip (`railLines`), why it stopped, its facts as a name/value
+// state's other sublines (`railLines`), why it stopped, its facts as a name/value
 // grid (a link's path, owner and what passes while held first), its moves and its problems.
 function railFigures(e, isLink, open, snap) {
   const where = isLink ? [["Path", e.path], ["Owner", e.owner], ["While held, gets through", shownFull(e.passes)]] : [];

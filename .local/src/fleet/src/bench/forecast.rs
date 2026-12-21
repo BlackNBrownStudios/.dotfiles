@@ -1,4 +1,4 @@
-//! fleet-bench forecast (lib/forecast.sh): when the live work should be done, and in what order.
+//! fleet-bench forecast (native/epics_run.rs): when the live work should be done, and in what order.
 //! `forecast` builds the one object forecast_json printed: each open phase of each live session on
 //! the schedule (`schedule`), the fleet's all-done-by at both ends of the band (`fleet_finish`),
 //! the drain against the last window's flow, the board rows queued behind, and the agent queue's

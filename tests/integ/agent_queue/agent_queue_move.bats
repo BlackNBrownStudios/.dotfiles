@@ -46,6 +46,63 @@ load 'common'
   refute grep -q ' tag ' "$NOTES_FIXTURE/calls.log"
 }
 
+# ar-10491: the 12-18 cleanup returned a close-out chain plan_file_loose had filed serially, and its rows took
+# that order as #after gates: ar-10164 got #after/ar-10140, which closed a cycle with the rows' own gates.
+@test "return gives a close-out phase's row its real gates, never its plan's serial chain, and refuses a gate that closes a cycle (ar-10491)" {
+  closeout() { legacy "$1" "${3:+after: $3\n}${4:+$4\n}phase_keys: [\"P${1##*-p} close out $2: work $2 (takes $2)\"]" --project game --from shepherd "close out $2"
+    "$AQ" set "$1" row="game:$2" >/dev/null; }
+  "$AQ" add --project game --running --from shepherd --slug up "upstream" >/dev/null
+  "$AQ" set up row=game:gm-9 >/dev/null
+  closeout lp-p11 gm-1
+  closeout lp-p12 gm-2 lp-p11
+  closeout lp-p13 gm-3 "lp-p12 up"
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" return lp-p11 --why "queue cleanup"
+  assert_success
+  assert_output --partial "lp-p12: its row does not wait on lp-p11"
+  assert_output --partial "lp-p13: its row does not wait on lp-p12"
+  # The chain still goes back whole, each row un-started, and none waits on another's row.
+  for s in lp-p11 lp-p12 lp-p13; do [ "$(field "$(done_item "$s")" end_reason)" = returned ]; done
+  refute grep -E 'after/gm-[12]' "$NOTES_FIXTURE/calls.log"
+  # NEGATIVE CONTROL: a wait outside the plan is real and goes onto the row.
+  assert_called "ptask game --owner agent tag --add after/gm-9 gm-3"
+  # NEGATIVE CONTROL: a wait set by hand is real too, close-out or not.
+  closeout lh-p1 gm-4
+  closeout lh-p2 gm-5 lh-p1 "after_by_hand: yes"
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" return lh-p1 --why "back"
+  assert_success
+  assert_called "tag --add after/gm-4 gm-5"
+  # A gate whose row already waits on this row through the board closes a cycle: refused, the row un-started.
+  jq -n '{rows: [{id: "gm-7", state: "open", tags: ["after/gm-8"]}, {id: "gm-8", state: "open", tags: ["after/gm-6"]}]}' > "$NOTES_FIXTURE/board.json"
+  "$AQ" add --project game --running --from shepherd --slug cu "cycle upstream" >/dev/null
+  "$AQ" set cu row=game:gm-7 >/dev/null
+  legacy cw "after: cu" --project game --from shepherd "cycle waiter"
+  "$AQ" set cw row=game:gm-6 >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" return cw --why "back"
+  assert_success
+  assert_output --partial "cw: refused after/gm-7 on its row gm-6 on game: it closes a cycle (gm-6 -> gm-7 -> gm-8 -> gm-6)"
+  refute grep -q 'after/gm-7' "$NOTES_FIXTURE/calls.log"
+  assert_called "unstart gm-6"
+  # NEGATIVE CONTROL: a closed row in the path holds nothing, so the gate goes on.
+  jq '.rows[1].state = "done"' "$NOTES_FIXTURE/board.json" > "$SANDBOX/b.json" && mv "$SANDBOX/b.json" "$NOTES_FIXTURE/board.json"
+  legacy cv "after: cu" --project game --from shepherd "no cycle now"
+  "$AQ" set cv row=game:gm-6 >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" return cv --why "back"
+  assert_success
+  assert_called "tag --add after/gm-7 gm-6"
+  # A --gate that closes one is refused before anything closes.
+  "$AQ" add --project game --from shepherd --slug cg "named gate" >/dev/null
+  "$AQ" set cg row=game:gm-8 >/dev/null
+  jq '.rows[1].state = "open"' "$NOTES_FIXTURE/board.json" > "$SANDBOX/b.json" && mv "$SANDBOX/b.json" "$NOTES_FIXTURE/board.json"
+  run "$AQ" return cg --why "back" --gate after/gm-7
+  assert_failure
+  assert_output --partial "cannot return cg behind after/gm-7: it closes a cycle (gm-8 -> gm-7 -> gm-8)"
+  [ -n "$(item queued cg)" ]
+}
+
 # ar-4042: an item gated on the PR it opened waits for its own merge and never starts again.
 @test "a pr: gate on the item's own PR is refused by set and stripped by return, another PR's gate stays (ar-4042)" {
   story_notes
@@ -734,6 +791,31 @@ notes --profile bnb ptask game --owner agent run gm-9"
   assert_success
   [ -z "$(field "$(item queued m)" salvage)" ]
   [ "$(field "$(item queued m)" handoffs)" = 1 ]
+}
+
+@test "a handoff whose note is in the handoffs store removes the notes there older than AGENT_HANDOFF_KEEP_D that no open item names, never a named or fresh one, nor a plan file (ar-10961)" {
+  handoff_repo
+  git -C "$WT" push -q origin feat 2>/dev/null
+  H="$HOME/.agent/handoffs"; mkdir -p "$H"
+  for n in gone open fresh; do echo x > "$H/$n.md"; done
+  touch -d '20 days ago' "$H/gone.md" "$H/open.md"
+  touch -d '20 days ago' "$NOTE"
+  cp "$NOTE" "$H/now.md"
+  # NEGATIVE CONTROL: a keep longer than the oldest note keeps every one. Queued o now names open.md.
+  "$AQ" add --project game --running --slug o "o" >/dev/null
+  AGENT_HANDOFF_KEEP_D=30 run "$AQ" handoff o --note "$H/open.md" --dir "$WT"
+  assert_success
+  [ -f "$H/gone.md" ] || fail "a 30-day keep removed a 20-day note"
+  "$AQ" add --project game --running --slug a "a" >/dev/null
+  # A note outside the store judges nothing.
+  "$AQ" add --project game --running --slug b "b" >/dev/null
+  run "$AQ" handoff b --note "$NOTE" --dir "$WT"
+  assert_success
+  [ -f "$H/gone.md" ] || fail "a plan-file handoff pruned the store"
+  run "$AQ" handoff a --note "$H/now.md" --dir "$WT"
+  assert_success
+  [ ! -e "$H/gone.md" ] || fail "the 20-day note no open item names was kept"
+  [ -f "$H/open.md" ] && [ -f "$H/fresh.md" ] && [ -f "$H/now.md" ] && [ -f "$NOTE" ]
 }
 
 # 2026-12-17: a home-config worktree has only its `forgejo` remote, and agent-land's handoff past the cache

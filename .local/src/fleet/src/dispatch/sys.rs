@@ -11,7 +11,7 @@ use crate::json::{self, Value};
 use std::path::PathBuf;
 
 pub const TOOL: &str = "fleet-dispatch";
-const EX_CONFIG: i32 = 78; // mechanism: sysexits, a conf that is missing or lost a key
+pub(crate) const EX_CONFIG: i32 = 78; // mechanism: sysexits, a conf that is missing or lost a key
 
 /// `${VAR:-default}`: the variable when it is set and not empty.
 pub fn var(name: &str) -> Option<String> {
