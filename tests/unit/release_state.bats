@@ -94,18 +94,18 @@ load 'release_state/common'
 }
 
 @test "link facts: an agent-core that does not run pick uncomment keeps the raw file, so a marker over-reads, never misses (P199)" {
-  # A copy of release-state whose libs sit beside an agent-core that fails: uncomment.sh runs the one
-  # beside it, and every other bin links to the real one.
+  # A copy of release-state's bash entry whose libs sit beside an agent-core that fails: uncomment.sh
+  # runs the one beside it, and every other bin (the release-state front among them) links to the real one.
   local fix="$SANDBOX/rs" b
-  mkdir -p "$fix/.local/bin" "$CLONE/.github/workflows"
+  mkdir -p "$fix/.local/bin" "$fix/.local/src/release-state" "$CLONE/.github/workflows"
   cp -r "$REPO_ROOT/.local/lib" "$fix/.local/"
-  cp "$RS" "$fix/.local/bin/"
+  cp "$REPO_ROOT/.local/src/release-state/release-state" "$fix/.local/src/release-state/"
   for b in "$REPO_ROOT"/.local/bin/*; do [ -e "$fix/.local/bin/${b##*/}" ] || ln -s "$b" "$fix/.local/bin/${b##*/}"; done
   ln -sfn /bin/false "$fix/.local/bin/agent-core"
   printf 'name: Roll\njobs:\n  t:\n    steps:\n      - run: kubectl apply -f k8s\n' > "$CLONE/.github/workflows/roll.yml"
   git -C "$CLONE" add -A; git -C "$CLONE" commit -qm wf; git -C "$CLONE" push -q origin main 2>/dev/null
   git -C "$CLONE" remote set-head origin main
-  run "$fix/.local/bin/release-state" refresh
+  run "$fix/.local/src/release-state/release-state" refresh
   assert_success
   assert_equal "$(jq -c '[.links.workflows.infra.files[] | [.path, .deploy]]' "$RELEASE_STATE_DIR/state.json")" '[[".github/workflows/roll.yml",true]]'
 }
