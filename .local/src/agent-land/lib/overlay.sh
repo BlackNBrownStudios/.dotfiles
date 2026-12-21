@@ -156,10 +156,10 @@ overlay_reds() {
 # deps (../agent-core) sat outside its workspace before the one workspace (ar-10965), so cargo hashes their absolute path and no landing reused another's
 # build; each left about 1G nothing removed, 80G on hp-victus and 206G on razer-laptop in two days (ar-10933).
 overlay_core() {
-  local crate="$ov_dir/pub/.local/src/fleet" kept="$ov_dir/core.$1" out start left dest
-  # Where the REV's own .local/bin/agent-core link points: the workspace build, or the fleet crate's on a REV from
-  # before the one workspace (ar-10965).
-  dest=$ov_dir/pub/.local/bin/$(readlink "$ov_dir/pub/.local/bin/agent-core" 2>/dev/null || echo ../src/target/release/agent-core)
+  # dest: where the REV's own .local/bin/agent-core link points, the workspace build, or the fleet crate's on a REV
+  # from before the one workspace (ar-10965).
+  local crate="$ov_dir/pub/.local/src/fleet" kept="$ov_dir/core.$1" out start left \
+    dest="$ov_dir/pub/.local/bin/$(readlink "$ov_dir/pub/.local/bin/agent-core" 2>/dev/null || echo ../src/target/release/agent-core)"
   rm -f "$dest"
   [ -f "$crate/Cargo.toml" ] || return 0
   if [ ! -x "$kept" ]; then
