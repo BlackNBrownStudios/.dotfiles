@@ -145,6 +145,11 @@ fn requests_run(json: bool, since: Option<i64>) -> i32 {
         io::say("the agent queue's done items are unreadable");
         return 1;
     }
+    requests_print(since, json, &format!("{items}\n{done}\n"))
+}
+
+/// The last step of `requests`: the ETAs of the live sessions and the state file, then `store requests`.
+fn requests_print(since: i64, json: bool, items: &str) -> i32 {
     let state = match reads::state_file() {
         Ok(f) => f,
         Err(e) => {
@@ -156,10 +161,7 @@ fn requests_run(json: bool, since: Option<i64>) -> i32 {
         &["eta".into(), "--cells".into()],
         reads::live_now().as_bytes(),
     );
-    let (Ok(all), Ok(etas)) = (
-        Temp::new(format!("{items}\n{done}\n").as_bytes()),
-        Temp::new(etas.as_bytes()),
-    ) else {
+    let (Ok(all), Ok(etas)) = (Temp::new(items.as_bytes()), Temp::new(etas.as_bytes())) else {
         return 1;
     };
     let mut call: Vec<String> = ["requests", "--items"].map(String::from).into();
