@@ -159,9 +159,11 @@ pub struct SessionRow {
     /// The MACHINE column: a live row's `host`, or `LOCAL_MACHINE` for this one; empty for a
     /// queued or ended row, which runs nowhere.
     pub runs_on: String,
-    /// The model a live row runs, as fleet-bench keys it (`costs::alias`: opus, sonnet): the one its
-    /// transcript names (fleet-sessions `model`), else its queue item's (a run whose log agent-panel
-    /// reads no model from); empty before the first turn of a session with no item model, never guessed.
+    /// The model it runs or ran, as fleet-bench keys it (`costs::keyed`: opus, sonnet, sol), so a
+    /// lane's link finds it. A live row's is the one its transcript names (fleet-sessions `model`),
+    /// else its queue item's (a run whose log agent-panel reads no model from); an ended item's is
+    /// the item's. Empty, never guessed, before the first turn of a session with no item model, on
+    /// an ended item that names none, and on an outcome row (the outcomes name no model).
     pub model: String,
     /// A live row's queue item was started as a trainee run (its `trainee:` header, harness:model).
     pub trainee: bool,
@@ -184,7 +186,7 @@ pub struct SessionRow {
 impl Row for SessionRow {
     const COLUMNS: &'static [&'static str] = &[
         "bucket", "activity", "project", "task", "by", "pr", "phases", "idle", "ctx", "acct",
-        "harness", "close", "item", "source", "session", "machine",
+        "harness", "model", "close", "item", "source", "session", "machine",
     ];
     /// `live` first, the view the table opens on: every row not done (`in_default`). The ended
     /// rows are one chip away, today's or the week's (`ENDED_DAYS`), and `all` last keeps every
@@ -199,7 +201,7 @@ impl Row for SessionRow {
         "all",
     ];
     const FACETS: &'static [&'static str] = &[
-        "bucket", "project", "by", "acct", "harness", "close", "machine",
+        "bucket", "project", "by", "acct", "harness", "model", "close", "machine",
     ];
     const LEAD: &'static str = "task";
     const GLANCE: &'static [&'static str] = &["bucket", "project", "idle"];
@@ -216,6 +218,7 @@ impl Row for SessionRow {
             "idle" => self.idle_min.map_or(Val::None, |n| Val::Num(n as f64)),
             "acct" => Val::word(&self.account),
             "harness" => Val::word(&self.harness),
+            "model" => Val::word(&self.model),
             "close" => Val::word(&self.close),
             "item" if self.unlinked => Val::Text("none".into()),
             "item" => Val::word(&self.slug),
@@ -535,11 +538,7 @@ fn live_row(s: &Value, feed: &Feed, items: &HashMap<&str, &Item>) -> SessionRow 
         ),
         host: str_of(s, "host").to_string(),
         runs_on: runs_on(str_of(s, "host")),
-        model: Some(str_of(s, "model"))
-            .filter(|m| !m.is_empty())
-            .or_else(|| item.and_then(|i| i.model.as_deref()).map(str::trim))
-            .map(crate::costs::alias)
-            .unwrap_or_default(),
+        model: crate::costs::keyed(str_of(s, "model"), item.map_or("", |i| item_model(i))),
         trainee: item.is_some_and(|i| i.is_trainee()),
         close: s["close"]["verdict"].as_str().unwrap_or("").to_string(),
         unlinked: is_live(s) && is_unlinked(s),
@@ -551,6 +550,11 @@ fn live_row(s: &Value, feed: &Feed, items: &HashMap<&str, &Item>) -> SessionRow 
 /// `owner/repo#12` as `12`; a bare number stays as it is.
 fn pr_number(pr: &str) -> String {
     pr.rsplit('#').next().unwrap_or(pr).to_string()
+}
+
+/// The model the item was started on, empty when it names none.
+fn item_model(i: &Item) -> &str {
+    queue::said(&i.model).unwrap_or("")
 }
 
 /// The item's `sessions:` ids (`Item::session_ids`).
@@ -608,6 +612,7 @@ fn queue_row(i: &Item, feed: &Feed) -> SessionRow {
         cost_usd: item_cost(i, &sids, feed),
         account: i.account.clone().unwrap_or_default(),
         harness: queue::harness_of(i.harness(), i.account.as_deref().unwrap_or("")),
+        model: crate::costs::alias(item_model(i)),
         source: Source::Queue,
         done: true,
         ..SessionRow::default()
@@ -720,6 +725,7 @@ fn stray_row(a: &Agent, s: &Session, feed: &Feed) -> SessionRow {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::links::{Kind, Link};
     use crate::table::View;
     use agent_core::account::GATEWAY;
     use serde_json::json;
@@ -996,6 +1002,49 @@ mod tests {
         let v = View::new::<SessionRow>("harness:codex", "", "", "");
         let kept: Vec<&str> = v.apply(&r).iter().map(|x| x.key.as_str()).collect();
         assert_eq!(kept, ["lab/d:1"]);
+    }
+
+    #[test]
+    fn every_row_names_its_model_and_a_lanes_link_finds_its_sessions() {
+        let mut s = state();
+        s[0]["model"] = json!("gpt-5.6-sol");
+        s[1]["model"] = json!("claude-opus-5-5");
+        s[2]["model"] = json!("claude-opus-5-5");
+        s[2]["account"] = json!(GATEWAY);
+        let mut f = feed();
+        for i in 0..2 {
+            f.items[i].extra.insert("agent".into(), "codex".into());
+            f.items[i].model = Some("sol".into());
+        }
+        let r = rows(&s, &vocab(), &f, &[]);
+        let m = |k: &str| r.iter().find(|x| x.key == k).unwrap().model.as_str();
+        assert_eq!(m("lab/d:1"), "sol", "a live row by its item's name");
+        assert_eq!(m("lab/d:2"), "opus", "a live row by its alias");
+        assert_eq!(m("ucp-394"), "sol", "an ended item");
+        assert_eq!(m("h1"), "", "an outcome row names none");
+        let found = |harness: &str, model: &str| {
+            let lane = crate::agent_lanes::Lane {
+                harness: harness.into(),
+                model: model.into(),
+                ..Default::default()
+            };
+            let Some(Link::To(Kind::SessionsView, q)) = lane.link("model") else {
+                panic!("{harness}/{model} links nowhere");
+            };
+            let v = View::new::<SessionRow>(&q, "all", "", "");
+            let mut k: Vec<String> = v.apply(&r).iter().map(|x| x.key.clone()).collect();
+            k.sort();
+            k
+        };
+        assert_eq!(
+            found("codex", "sol"),
+            ["lab/d:1", "ucp-394"],
+            "live and ended"
+        );
+        // NEGATIVE CONTROL: claude-lazer's opus session is not the claude lane's.
+        assert_eq!(found("claude", "claude-opus-5-5"), ["lab/d:2"]);
+        assert_eq!(found("claude-lazer", "opus"), ["lab/d:3"]);
+        assert!(found("codex", "astra").is_empty());
     }
 
     #[test]

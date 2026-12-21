@@ -459,7 +459,7 @@ h3.sub { font-size: var(--fs-md); margin: var(--sp-3) 0 var(--sp-2); }
 .tfacet.busy .tfmenu { cursor: progress; }
 .tfacet.busy .tfmenu label, .tfacet.busy .tfclear { opacity: .5; }
 .tfclear { all: unset; display: block; width: 100%; box-sizing: border-box; padding: var(--sp-1) var(--sp-2); font-size: var(--fs-sm); color: var(--accent); cursor: pointer; border-bottom: 1px solid var(--line); margin-bottom: var(--sp-half); }
-.tbl tr.click { cursor: pointer; } .tbl td.wrap { white-space: normal; }
+.tbl tr.click, .tbl tr.lnr { cursor: pointer; } .tbl td.wrap { white-space: normal; }
 .tbl .m { width: 30%; }
 .tbl .m .meter { width: 100%; }
 .tbl .mp { display: flex; align-items: center; gap: var(--sp-2); }
@@ -526,7 +526,7 @@ span.warn { color: var(--b-stalled); }
 .tbl tr.bopen > td { white-space: normal; padding: 0; }
 .bopen .kb-card { position: sticky; left: 0; max-width: min(100%, calc(100vw - 32px)); box-sizing: border-box; }
 .tbl tr.rc, .tbl tr.rh { cursor: pointer; }
-.tbl tr.jr:hover td, .tbl tr.wr:hover td, .tbl tr.prop:hover td, .tbl tr.qr:hover td, .tbl tr.rc:hover td, .tbl tr.rh:hover td, .tbl tr.click:hover td { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.tbl tr.jr:hover td, .tbl tr.wr:hover td, .tbl tr.prop:hover td, .tbl tr.qr:hover td, .tbl tr.rc:hover td, .tbl tr.rh:hover td, .tbl tr.click:hover td, .tbl tr.lnr:hover td { background: color-mix(in srgb, var(--accent) 9%, transparent); }
 /* Any opened row is the accent tint: the one cue it has, so no row class is left out. */
 .tbl tr.sel td { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 /* An expanded table row: Schedules and Proposals. */

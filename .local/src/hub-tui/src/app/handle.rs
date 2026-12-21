@@ -944,10 +944,21 @@ impl App {
             }
             (Tab::Flow, Some(q)) => self.open_queue(&q),
             // An inner tab's or a section's name (`runners`, `fleet`, `shepherd`) shows that inner
-            // tab; any other word is a session to open.
+            // tab, `sessions` with a query after it (a lane's link: `sessions harness:=codex
+            // model:=sol`) the table under it, ended rows too; any other word is a session to open.
             (Tab::Sessions, Some(q)) => match innertabs::named(innertabs::of("sessions"), &q) {
                 Some(id) => self.sessions_go(id),
-                None => self.open_session(q.trim()),
+                None => match q.trim().strip_prefix("sessions ") {
+                    Some(query) => {
+                        self.controls.open = false;
+                        self.controls.table.clear();
+                        self.controls.table.view.q = query.trim().to_string();
+                        self.controls.table.view.state =
+                            hub_core::links::SESSIONS_VIEW_STATE.into();
+                        self.sessions_go("sessions");
+                    }
+                    None => self.open_session(q.trim()),
+                },
             },
             // An inner tab's or a section's name shows that inner tab, `flow` with the project
             // and window after it (`flow trader 24h`); any other word is the query.

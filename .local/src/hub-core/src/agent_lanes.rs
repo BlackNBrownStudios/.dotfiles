@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::costs::{self, Eval};
 use crate::display::Shown;
+use crate::links::{Kind, Link};
 use crate::session_actions::Runner;
 use crate::table::{Row, Val};
 
@@ -231,6 +232,21 @@ impl Row for Lane {
             "work" => self.items.is_some(),
             _ => true,
         }
+    }
+
+    /// The model opens the lane's sessions. Both terms are exact, so `claude` is not
+    /// `claude-lazer`, and the model is by its fleet-bench key, which is what a session row
+    /// carries: `claude-opus-5-5` finds `opus`. A lane on its harness's default model names no
+    /// model, so it opens every session of the harness.
+    fn link(&self, col: &str) -> Option<Link> {
+        if col != Self::LEAD {
+            return None;
+        }
+        let mut q = format!("harness:={}", self.harness);
+        if !self.model.is_empty() {
+            q.push_str(&format!(" model:={}", costs::alias(&self.model)));
+        }
+        Some(Link::to(Kind::SessionsView, q))
     }
 }
 

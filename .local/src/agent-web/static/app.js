@@ -118,7 +118,7 @@ function select(a) {
 }
 
 // No session open: the page is the inner tabs' strip and one group each, the table (sessions.js)
-// and the folds under it, the runners (fleet.js), the shepherd (shepherd.js) and the lanes; TABS.sessions
+// and the folds under it, the runners (fleet.js), the shepherd (shepherd.js) and the lanes (lanes.js); TABS.sessions
 // reads only the one shown. It draws only the empty boards: its one caller, TABS.sessions.show,
 // then calls inner(), whose render of the shown inner tab fills its board.
 function overview() {
@@ -133,7 +133,7 @@ function overview() {
     innerWrap("sessions", "sessions", `<div id="ov-sessions"></div>`) +
     innerWrap("sessions", "fleet", `<div id="sec-fleet" data-tbl="${RUNNERS_PRE}"><div id="ov-runners"></div></div>`) +
     innerWrap("sessions", "shepherd", `<div id="sec-shepherd"><div id="ov-shepherd"></div></div>`) +
-    innerWrap("sessions", "lanes", `<div id="sec-lanes"><div id="ov-lanes"><p class="muted">Lanes is drawn in the hub TUI (hub --tab 'sessions lanes') until this page reads it.</p></div></div>`) + `</div>`;
+    innerWrap("sessions", "lanes", `<div id="sec-lanes"><div id="ov-lanes"></div></div>`) + `</div>`;
   renderFacts(); renderSide();
 }
 
