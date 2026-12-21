@@ -461,4 +461,201 @@ mod tests {
         assert!(salvaged_here(&salv, "x", &d));
         assert!(!salvaged_here(&salv, "y", &d));
     }
+
+    /// A clone at `dir/c` whose origin is O/c, the repo every PR below is of.
+    fn origin_clone(s: &Scratch) -> String {
+        let c = s.0.join("c");
+        std::fs::create_dir_all(&c).unwrap();
+        git(&c, &["init", "-q"]);
+        git(&c, &["remote", "add", "origin", "git@github.com:O/c.git"]);
+        c.to_string_lossy().into_owned()
+    }
+
+    /// handed_item's words for open PR o/c#9 of `clone`, clean and in the PR, run by sid-9 on lab:s1.
+    fn open9<'a>(clone: &'a str, answer: &'a str, rel: &'a str) -> Handed<'a> {
+        Handed {
+            answer,
+            rel,
+            state: "OPEN",
+            clone,
+            xr: "-",
+            pr: "9",
+            dirty: "0",
+            in_pr: "1",
+            job: "-",
+            sid: "sid-9",
+            me: "lab:s1",
+            row: "-",
+        }
+    }
+
+    const REGATE: &str = r#"{"slug":"own","state":"done","pr":"o/c#9"}
+{"slug":"bare","state":"queued","pr":"9"}
+{"slug":"other","state":"queued","pr":"o/c#90 o/d#9"}
+{"slug":"ucp-3413","state":"queued","pr":"o/x#1 O/C#9"}
+{"slug":"sib","state":"running","pr":"o/s#9"}"#;
+
+    // ar-5184: agent-60 handed red #3320 to the re-gate item ucp-3413 and read STALLED CI red.
+    #[test]
+    fn an_open_pr_another_open_items_pr_names_is_handed_to_it_when_nothing_here_is_outside_it() {
+        let s = Scratch::new("handed-regate");
+        let (cache, c) = (s.0.to_string_lossy().into_owned(), origin_clone(&s));
+        let p = super::super::fills::tests::pass(&cache, "");
+        let m = "moved:a moved on (queued)";
+        let want = "handed:ucp-3413 pr 9";
+        let of = |h: &Handed| handed_item(&p, REGATE, h);
+        assert_eq!(of(&open9(&c, "-", "-")), want);
+        assert_eq!(of(&open9(&c, m, "moved")), want);
+        let dirty = Handed {
+            dirty: "2",
+            ..open9(&c, m, "moved")
+        };
+        assert_eq!(of(&dirty), m, "dirt outside the PR");
+        let past = Handed {
+            in_pr: "0",
+            ..open9(&c, m, "moved")
+        };
+        assert_eq!(of(&past), m, "HEAD past the PR");
+        let gate = Handed {
+            job: "gate",
+            ..open9(&c, m, "moved")
+        };
+        assert_eq!(of(&gate), m, "a live gate");
+        assert_eq!(of(&open9(&c, "own:a", "own")), "own:a", "a pr: owner alone");
+        assert_eq!(of(&open9(&c, "review:a pr 9", "review")), "review:a pr 9");
+        let merged = Handed {
+            state: "MERGED",
+            ..open9(&c, "-", "-")
+        };
+        assert_eq!(of(&merged), "-");
+    }
+
+    /// Item a running here on PR o/c#9 and its land step land-a in state `st`, titled `t`.
+    fn step(t: &str, st: &str) -> String {
+        format!(
+            r#"{{"slug":"a","state":"running","session":"lab:s1","sessions":"sid-9","pr":"o/c#9"}}
+{{"slug":"land-a","state":"{st}","after":"hc-2047","from":"item:a","title":"{t}"}}"#
+        )
+    }
+
+    // ar-9523: agent-33 filed a land step for #5733 behind hold:forgejo, named only in its title,
+    // and sat keep "land it" with ar-9360 running here.
+    #[test]
+    fn an_open_pr_its_items_queued_land_step_names_is_handed_to_that_step() {
+        let s = Scratch::new("handed-land-step");
+        let (cache, c) = (s.0.to_string_lossy().into_owned(), origin_clone(&s));
+        let p = super::super::fills::tests::pass(&cache, "");
+        let want = "handed:land-a pr 9";
+        let own = |q: &str, h: Handed| handed_item(&p, q, &Handed { job: "none", ..h });
+        let q = step("land O/C#9 (a) once the forge answers", "queued");
+        assert_eq!(own(&q, open9(&c, "own:a", "own")), want);
+        assert_eq!(own(&q, open9(&c, "-", "-")), want);
+        let url = step("Land: https://github.com/O/C/pull/9", "queued");
+        assert_eq!(own(&url, open9(&c, "own:a", "own")), want);
+        // agent-queue add "<task>" stores no title: the first task line is the headline
+        let task = r#"{"slug":"land-a","state":"queued","task":"\nland o/c#9 (a) once the forge answers\nmore"}"#;
+        assert_eq!(own(task, open9(&c, "own:a", "own")), want);
+        for t in [
+            "land o/c#90 once the forge answers",
+            "land #9 once the forge answers",
+            "landing o/c#9",
+            "fix o/c#9",
+        ] {
+            let q = step(t, "queued");
+            assert_eq!(own(&q, open9(&c, "own:a", "own")), "own:a", "{t}");
+        }
+        let done = step("land o/c#9", "done");
+        assert_eq!(
+            own(&done, open9(&c, "own:a", "own")),
+            "own:a",
+            "a done step"
+        );
+        let dirty = Handed {
+            dirty: "2",
+            ..open9(&c, "own:a", "own")
+        };
+        assert_eq!(own(&q, dirty), "own:a");
+        let past = Handed {
+            in_pr: "0",
+            ..open9(&c, "own:a", "own")
+        };
+        assert_eq!(own(&q, past), "own:a");
+        let gate = Handed {
+            job: "gate",
+            ..open9(&c, "own:a", "own")
+        };
+        assert_eq!(handed_item(&p, &q, &gate), "own:a", "a live gate");
+        let pr_only = r#"{"slug":"ucp-3413","state":"queued","pr":"o/c#9"}"#;
+        assert_eq!(
+            own(pr_only, open9(&c, "own:a", "own")),
+            "own:a",
+            "with own, a pr: owner alone"
+        );
+        // the lander's own step, requeued while its session holds it: the session is landing it
+        assert_eq!(own(&q, open9(&c, "own:land-a", "own")), "own:land-a");
+        assert_eq!(own(&q, open9(&c, "own:b,land-a", "own")), "own:b,land-a");
+    }
+
+    // ar-8167: agent-20 handed unity-core#1271 back to row db-527 behind at/2026-12-04/0600 and
+    // read keep forever.
+    #[test]
+    fn an_open_pr_its_moved_items_gated_row_names_is_handed_back_to_that_row() {
+        let s = Scratch::new("handed-row");
+        let c = origin_clone(&s);
+        let row = |t: &str, tags: &str| {
+            board(
+                &s,
+                &format!(
+                    r#"{{"project":"dodginballs","id":"db-527","state":"open","tags":{tags},"text":"feat(gameplay): dive","details":["{t}"]}},
+                       {{"project":"dodginballs","id":"db-9","state":"open","tags":["after/x"],"text":"follow-up from o/c#9"}}"#
+                ),
+            )
+        };
+        let q = r#"{"slug":"db-527","state":"done","from":"board:dodginballs:db-527"}"#;
+        let m = "moved:db-527 moved on (cancelled)";
+        let db527 = Handed {
+            row: "dodginballs:db-527",
+            ..open9(&c, m, "moved")
+        };
+        let of = |cache: &str, q: &str, h: &Handed| {
+            let mut p = super::super::fills::tests::pass(cache, "");
+            p.gated_re = RE;
+            handed_item(&p, q, h)
+        };
+        let cache = row(
+            "land the branch and C#9 once the gate clears",
+            r#"["at/2026-12-04/0600"]"#,
+        );
+        assert_eq!(of(&cache, q, &db527), "handed:row:db-527 pr 9");
+        let item = r#"{"slug":"ucp-3413","state":"queued","pr":"o/c#9"}"#;
+        assert_eq!(
+            of(&cache, item, &db527),
+            "handed:ucp-3413 pr 9",
+            "an open item outranks the row"
+        );
+        let other = Handed {
+            row: "dodginballs:db-9",
+            ..open9(&c, "-", "-")
+        };
+        assert_eq!(of(&cache, q, &other), "-", "no item, so no hand-back");
+        assert_eq!(
+            of(&cache, q, &open9(&c, m, "moved")),
+            m,
+            "an item with no row"
+        );
+        for (t, tags) in [
+            ("land o/c#9", r#"["size/s"]"#),
+            ("land o/c#9 #pr/o/c/9", r#"["pr/o/c/9"]"#),
+            ("land other/c#9, c-d#9 and c#90", r#"["after/x"]"#),
+        ] {
+            let cache = row(t, tags);
+            assert_eq!(of(&cache, q, &db527), m, "{t} {tags}");
+        }
+        let cache = row("land o/c#9", r#"["after/x"]"#);
+        let dirty = Handed {
+            dirty: "2",
+            ..db527
+        };
+        assert_eq!(of(&cache, q, &dirty), m, "work outside the PR");
+    }
 }

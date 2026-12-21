@@ -1024,18 +1024,6 @@ J
   assert_output "$(cat "$SANDBOX/prev")"
 }
 
-@test "the pending asks: a store that cannot be read is a failed read, no store is no asks" {
-  # whose ask is whose (by Claude session, never by tmux name), parked ones and blocker owners: facts.rs
-  # a store that cannot be read is a failed read, never an empty one; no store is no asks
-  : > "$HOME/not-a-dir"
-  ASK_ROOT="$HOME/not-a-dir" run pending_asks
-  assert_failure
-  assert_output ''
-  ASK_ROOT="$HOME/no-store" run pending_asks
-  assert_success
-  assert_output ''
-}
-
 @test "--write: an audit ask carries audit_of into the state document, any other ask carries none" {
   landed_fixture
   PANEL_STATUS=shell panel "$SANDBOX/wt" "$SANDBOX/plan.md"

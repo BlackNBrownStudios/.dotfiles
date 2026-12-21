@@ -450,14 +450,17 @@ mod tests {
         assert!(!called.get(), "no conf read where no resume is asked");
     }
 
+    /// A transcript whose resume killed the gate `gh pr checks 9 --watch` at 2026-11-12T07:43.
+    const KILLED_GATE: &str = concat!(
+        r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"gh pr checks 9 --watch"}}]}}"#,
+        "\n",
+        r#"{"type":"user","timestamp":"2026-11-12T07:43:10.000Z","message":{"content":"<task-notification><tool-use-id>t1</tool-use-id><status>stopped</status>Background shell command didn't finish before the previous session ended</task-notification>"}}"#,
+        "\n"
+    );
+
     #[test]
     fn stopped_bucket_names_a_gate_the_resume_killed() {
-        let tx = concat!(
-            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"gh pr checks 9 --watch"}}]}}"#,
-            "\n",
-            r#"{"type":"user","timestamp":"2026-11-12T07:43:10.000Z","message":{"content":"<task-notification><tool-use-id>t1</tool-use-id><status>stopped</status>Background shell command didn't finish before the previous session ended</task-notification>"}}"#,
-            "\n"
-        );
+        let tx = KILLED_GATE;
         let conf = || Some(GATE_CONF.to_string());
         assert_eq!(
             stopped_bucket(|| Some(tx.into()), "STALLED idle 40m", "-", "", conf),
@@ -466,6 +469,30 @@ mod tests {
         assert_eq!(
             stopped_bucket(|| Some(tx.into()), "WORKING", "-", "", || None),
             None
+        );
+    }
+
+    // ar-1902: a nightly-red suspect, a PR conflict and a red CI run keep their own row; another
+    // STALLED row reads the gate its resume killed.
+    #[test]
+    fn a_nightly_red_a_conflict_and_a_red_ci_keep_their_row_over_a_killed_gate() {
+        let said = |b: &str, red: &str| {
+            stopped_bucket(
+                || Some(KILLED_GATE.into()),
+                b,
+                red,
+                "",
+                || Some(GATE_CONF.into()),
+            )
+        };
+        let red = "STALLED nightly red after PR #12: Tests (all)";
+        assert_eq!(said(red, "Tests (all)"), None);
+        let conflict = "STALLED PR #12 conflicts with the default branch";
+        assert_eq!(said(conflict, "-"), None);
+        assert_eq!(said("STALLED PR #12 CI red", "-"), None);
+        assert_eq!(
+            said("STALLED 2 dirty file(s), no PR", "-"),
+            Some("STALLED resume killed its background gate (gh pr checks) before it finished\t2026-11-12T07:43".into())
         );
     }
 
@@ -645,6 +672,106 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
 
+    /// git in `dir` as a test user, file-protocol submodules allowed.
+    fn sh(dir: &Path, args: &[&str]) {
+        let ok = crate::status(
+            Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args(["-c", "user.email=t@t", "-c", "user.name=t"])
+                .args([
+                    "-c",
+                    "commit.gpgsign=false",
+                    "-c",
+                    "protocol.file.allow=always",
+                ])
+                .args(args)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null()),
+        )
+        .is_ok_and(|s| s.success());
+        assert!(ok, "git {args:?} in {}", dir.display());
+    }
+
+    // ar-5937: a submodule pin another writer staged in a worktree the session edited, not its
+    // own, is not its dirt; the edited file beside it, or an edit inside the submodule, is.
+    #[test]
+    fn edited_work_skips_a_foreign_submodule_pin_but_not_an_edit_beside_or_inside_it() {
+        let s = crate::test_util::Scratch::new("stops-foreign-pin");
+        // dirty_paths reads a tree under $HOME/.worktrees as a worktree: a lib that sources the
+        // panel lib under a scratch HOME gives it one without touching this process's HOME.
+        let home = s.0.join("home");
+        let (sub, bare, d) = (
+            s.0.join("fsub"),
+            s.0.join("other.git"),
+            home.join(".worktrees/other"),
+        );
+        std::fs::create_dir_all(home.join(".worktrees")).unwrap();
+        sh(&s.0, &["init", "-q", sub.to_str().unwrap()]);
+        sh(&sub, &["commit", "-q", "--allow-empty", "-m", "one"]);
+        sh(&s.0, &["init", "-q", "--bare", bare.to_str().unwrap()]);
+        sh(
+            &s.0,
+            &["clone", "-q", bare.to_str().unwrap(), d.to_str().unwrap()],
+        );
+        sh(
+            &d,
+            &["submodule", "add", "-q", sub.to_str().unwrap(), "module"],
+        );
+        std::fs::write(d.join("tracked"), "original\n").unwrap();
+        sh(&d, &["add", "tracked"]);
+        sh(&d, &["commit", "-qm", "init"]);
+        sh(&d, &["push", "-q", "origin", "HEAD:main"]);
+        sh(&d, &["fetch", "-q", "origin"]);
+        // Another writer stages a pin bump.
+        sh(&sub, &["commit", "-q", "--allow-empty", "-m", "two"]);
+        let module = d.join("module");
+        sh(&module, &["fetch", "-q", "origin"]);
+        sh(&module, &["checkout", "-q", "--detach", "origin/HEAD"]);
+        sh(&d, &["add", "module"]);
+        std::fs::write(d.join("tracked"), "x\n").unwrap();
+        let lib = s.0.join("panel.sh");
+        let panel = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../lib/fleet-worker-panel.sh"
+        );
+        std::fs::write(&lib, format!("HOME='{}'\n. '{panel}'\n", home.display())).unwrap();
+        let (pass_dir, main) = (s.0.join("pass"), s.0.join("main"));
+        std::fs::create_dir_all(&pass_dir).unwrap();
+        let (cache, main) = (pass_dir.to_str().unwrap(), main.to_str().unwrap());
+        let sync = super::super::fills::tests::sync(&s.0, "exit 3");
+        let p = Pass {
+            main_cache: main,
+            panel_lib: lib.to_str().unwrap(),
+            ..super::super::fills::tests::pass(cache, &sync)
+        };
+        let ds = d.to_str().unwrap();
+        for dir in [ds, module.to_str().unwrap()] {
+            std::fs::write(super::super::runs::prs_key(dir, cache).unwrap(), "").unwrap();
+        }
+        let rules = Rules {
+            partial: r"\(named\)$",
+            stale_hours: 72.0,
+            deploy_probes: "",
+            settle_min: 40,
+            suspects_max: 3,
+            stuck_runs: 3,
+        };
+        let own = git_init(&s.0.join("own"));
+        let edited =
+            |paths: &str| edited_work_blockers(&p, &rules, &bucket_rule(), &edits(&own, paths, ""));
+        let tracked = format!("{ds}/tracked");
+        let out = edited(&tracked);
+        let beside = format!("unlanded work in {ds}: 1 dirty file(s) (tracked)");
+        assert!(out.contains(&beside), "{out}");
+        sh(&d, &["checkout", "-q", "tracked"]);
+        assert_eq!(edited(&tracked), "", "the pin alone holds nothing");
+        let out = edited(&format!("{tracked}\n{ds}/module/inside"));
+        let inside = format!("unlanded work in {ds}: 1 dirty file(s) (module)");
+        assert!(out.contains(&inside), "{out}");
+    }
+
     struct NoProgs;
 
     impl Progs for NoProgs {
@@ -694,6 +821,46 @@ mod tests {
         assert_eq!(
             watch_wait_text("own:ar-1", &text, &items, &NoProgs, &st),
             text
+        );
+        std::fs::remove_dir_all(st).unwrap();
+    }
+
+    /// fleet-triage routes every watch's red to alert.
+    struct Routed;
+
+    impl Progs for Routed {
+        fn on_path(&self, _: &str) -> bool {
+            true
+        }
+        fn run(&self, prog: &str, _: &[&str], _: bool) -> (i32, String) {
+            match prog {
+                "fleet-triage" => (0, "watch queue-age\talert".into()),
+                _ => (1, String::new()),
+            }
+        }
+    }
+
+    // ar-7901: an ERROR probe refuses the close like a TRIP, the reworded clause keeps the text
+    // around it, and a watch routed to alert closes ok while it trips.
+    #[test]
+    fn an_erroring_watch_waits_too_and_an_alert_routed_one_keeps_the_reason() {
+        let st = tmp("watch-error");
+        std::fs::write(st.join("queue-age.state"), "ERROR\n").unwrap();
+        let items = item("ar-1", "red watch", "o/r#1");
+        let waits =
+            "its item ar-1 waits until watch queue-age reads OK, every phase done or queued";
+        assert_eq!(
+            watch_wait_text("own:ar-1", &held("ar-1"), &items, &NoProgs, &st),
+            waits
+        );
+        let merged = format!("STALLED PR #1 merged, {}", held("ar-1"));
+        assert_eq!(
+            watch_wait_text("own:ar-1", &merged, &items, &NoProgs, &st),
+            format!("STALLED PR #1 merged, {waits}")
+        );
+        assert_eq!(
+            watch_wait_text("own:ar-1", &held("ar-1"), &items, &Routed, &st),
+            held("ar-1")
         );
         std::fs::remove_dir_all(st).unwrap();
     }

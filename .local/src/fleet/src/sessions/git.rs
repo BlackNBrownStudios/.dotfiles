@@ -287,10 +287,162 @@ pub fn fetch_once(dir: &str, cache: &str) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::test_util::Scratch;
     use std::cell::Cell;
+
+    /// `git -C dir <args>` as a test user with no global config, which must succeed.
+    pub(crate) fn sh(dir: &Path, args: &[&str]) {
+        let ok = crate::status(
+            Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args(["-c", "user.email=t@t", "-c", "user.name=t"])
+                .args(["-c", "protocol.file.allow=always"])
+                .args(args)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null()),
+        )
+        .is_ok_and(|s| s.success());
+        assert!(ok, "git -C {} {args:?}", dir.display());
+    }
+
+    /// The pass's answer to which forge `dir` lands on (forge_of's `canon_` file), so a test reads a
+    /// Forgejo-canonical checkout without SO_FORGEJO_HOSTS, which is process-wide.
+    pub(crate) fn seed_forge(cache: &str, dir: &str, answer: &str) {
+        std::fs::write(keyed(cache, "canon_", dir).unwrap(), format!("{answer}\n")).unwrap();
+    }
+
+    /// A clone of the GitHub mirror `gh.git` at `wt` with a `forgejo` remote on `fj.git`, master
+    /// pushed to both, then one more commit pushed to forgejo alone: the merge the mirror has not
+    /// carried yet (ar-2583). Both remotes' HEAD name master.
+    pub(crate) fn forgejo_clone(s: &Scratch) -> (PathBuf, PathBuf) {
+        let (gh, fj, wt) = (s.0.join("gh.git"), s.0.join("fj.git"), s.0.join("wt"));
+        for bare in [&gh, &fj] {
+            sh(&s.0, &["init", "-q", "--bare", bare.to_str().unwrap()]);
+        }
+        sh(&s.0, &["clone", "-q", gh.to_str().unwrap(), "wt"]);
+        sh(&wt, &["commit", "-q", "--allow-empty", "-m", "init"]);
+        sh(&wt, &["push", "-q", "origin", "HEAD:master"]);
+        sh(&wt, &["remote", "add", "forgejo", fj.to_str().unwrap()]);
+        sh(&wt, &["commit", "-q", "--allow-empty", "-m", "merged"]);
+        sh(&wt, &["push", "-q", "forgejo", "HEAD:master"]);
+        sh(&wt, &["fetch", "-q", "forgejo"]);
+        sh(&wt, &["fetch", "-q", "origin"]);
+        sh(&wt, &["remote", "set-head", "forgejo", "master"]);
+        sh(&wt, &["remote", "set-head", "origin", "master"]);
+        (wt, fj)
+    }
+
+    fn dirs(s: &Scratch) -> (String, String) {
+        let (pass, main) = (s.0.join("pass"), s.0.join("main"));
+        std::fs::create_dir_all(&pass).unwrap();
+        std::fs::create_dir_all(&main).unwrap();
+        (
+            pass.to_string_lossy().into_owned(),
+            main.to_string_lossy().into_owned(),
+        )
+    }
+
+    fn drop_bases(dir: &str) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            if e.file_name().to_string_lossy().starts_with("base_") {
+                std::fs::remove_file(e.path()).unwrap();
+            }
+        }
+    }
+
+    /// 2026-11 (ar-2583): a Forgejo-canonical checkout's merge lands on its forgejo remote first;
+    /// read off origin, the GitHub mirror, it trailed until the mirror ran.
+    #[test]
+    fn a_forgejo_canonical_checkout_reads_its_forgejo_default_branch() {
+        let s = Scratch::new("base-fj");
+        let (wt, _) = forgejo_clone(&s);
+        let d = wt.to_str().unwrap();
+        let (pass, main) = dirs(&s);
+        let b = Base {
+            cache: &pass,
+            main_cache: &main,
+            ttl: 3600,
+        };
+        // No mirror marker: not Forgejo-canonical, so origin it is.
+        assert_eq!(default_base(d, &b), "origin/master");
+        // The marker on a remote on a listed host makes it Forgejo-canonical (agent-core's rule,
+        // which forge_of keeps for the pass in `canon_`).
+        sh(
+            &wt,
+            &["remote", "set-url", "forgejo", "https://fj.example/o/r.git"],
+        );
+        let hosts = Hosts("fj.example".into());
+        let state = s.0.join("state");
+        assert!(forge_remote(d, &hosts, &state).is_err());
+        std::fs::create_dir_all(wt.join(".forgejo/workflows")).unwrap();
+        std::fs::write(wt.join(".forgejo/workflows/mirror-to-github.yaml"), "").unwrap();
+        assert_eq!(
+            forge_remote(d, &hosts, &state).unwrap(),
+            ("forgejo".to_string(), "fj.example/o/r".to_string())
+        );
+        let fresh = Scratch::new("base-fj-pass");
+        let (pass, main) = dirs(&fresh);
+        let b = Base {
+            cache: &pass,
+            main_cache: &main,
+            ttl: 3600,
+        };
+        seed_forge(&pass, d, "forgejo fj.example/o/r");
+        assert_eq!(canonical_remote(d, &pass), "forgejo");
+        assert_eq!(default_base(d, &b), "forgejo/master");
+        // Offline, with no HEAD symref on the forgejo remote: its own master names the branch.
+        drop_bases(&pass);
+        sh(
+            &wt,
+            &["symbolic-ref", "--delete", "refs/remotes/forgejo/HEAD"],
+        );
+        assert_eq!(default_base(d, &b), "forgejo/master");
+        // The cross-pass answer is keyed by remote: origin's never answers for forgejo, and
+        // forgejo's own is read while fresh.
+        let slug = repo_slug(d, &pass).unwrap();
+        drop_bases(&pass);
+        std::fs::write(
+            Path::new(&main).join(format!("base_{slug}_origin")),
+            "origin/main\n",
+        )
+        .unwrap();
+        assert_eq!(default_base(d, &b), "forgejo/master");
+        drop_bases(&pass);
+        std::fs::write(
+            Path::new(&main).join(format!("base_{slug}_forgejo")),
+            "forgejo/trunk\n",
+        )
+        .unwrap();
+        assert_eq!(default_base(d, &b), "forgejo/trunk");
+        drop_bases(&pass);
+        let stale = Base { ttl: 0, ..b };
+        assert_eq!(default_base(d, &stale), "forgejo/master");
+    }
+
+    #[test]
+    fn fetch_once_fetches_the_canonical_remote_once_a_pass() {
+        let s = Scratch::new("fetch-once");
+        let (wt, _) = forgejo_clone(&s);
+        let d = wt.to_str().unwrap();
+        let (pass, _) = dirs(&s);
+        seed_forge(&pass, d, "forgejo fj.example/o/r");
+        let tip = |r: &str| remote::git(d, &["rev-parse", "-q", "--verify", r]);
+        // A tip pushed to forgejo alone arrives.
+        sh(&wt, &["commit", "-q", "--allow-empty", "-m", "later"]);
+        sh(&wt, &["push", "-q", "forgejo", "HEAD:master"]);
+        sh(&wt, &["update-ref", "-d", "refs/remotes/forgejo/master"]);
+        fetch_once(d, &pass);
+        assert_eq!(tip("refs/remotes/forgejo/master"), tip("HEAD"));
+        // Once a pass: a second call fetches nothing, and with no pass dir nothing is fetched.
+        sh(&wt, &["update-ref", "-d", "refs/remotes/forgejo/master"]);
+        fetch_once(d, &pass);
+        fetch_once(d, "");
+        assert_eq!(tip("refs/remotes/forgejo/master"), None);
+    }
 
     fn init(dir: &Path, origin: &str) {
         let run = |a: &[&str]| {
