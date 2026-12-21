@@ -1,7 +1,7 @@
 //! fleet-bench models (lib/kpi.sh models_json): the queue items finished in the window and the
 //! model-lane runs, joined to the sessions' outcomes, as one row per model, run type and (by
 //! --by) class, role or lane; and the tables the scorecard cuts from those rows (models_section,
-//! trainee_section, parity_kpi). Each prints what the jq it replaced printed, byte for byte.
+//! trainee_section). Each prints what the jq it replaced printed, byte for byte.
 //!
 //! The run-type profiles (run-types.json) provide the harness keys and lists used here.
 //! A mode's `item_match` is a jq filter, so bash (models_items) tags each item with `canary` first.
@@ -1102,86 +1102,6 @@ pub fn trainee_pairs(j: &Value) -> Result<Option<String>, String> {
     ))
 }
 
-/// parity_kpi: one `parity_bad_gap_<run type>_<model>` per pair of a run type other than the
-/// default with a done item in either models window, `j` the queue window's report (7d) and `wide`
-/// the 28-day one (null when unread): in each window its non-landing share less the default type's
-/// own over that window, null under `min` done items. `n`, `bad_rate` and `claude_rate` are the
-/// 7d window's.
-pub fn parity(j: &Value, wide: &Value, min: f64, rt: &RunTypes) -> Value {
-    let (narrow, wide) = (gaps(j, min, rt), gaps(wide, min, rt));
-    let mut o: Obj = Vec::new();
-    for key in narrow.iter().chain(&wide).map(|g| &g.key) {
-        if o.iter().any(|(k, _)| k == key) {
-            continue;
-        }
-        let of = |w: &[Gap]| w.iter().rev().find(|g| &g.key == key).cloned();
-        let (n7, n28) = (of(&narrow), of(&wide));
-        let mut v = Vec::new();
-        if let Some(g) = &n7 {
-            v.push(("n".into(), g.n.clone()));
-            v.push(("bad_rate".into(), g.bad.clone()));
-            v.push(("claude_rate".into(), g.base.clone()));
-        }
-        let gap = |g: Option<Gap>| g.map_or(Value::Null, |g| g.gap);
-        v.push(("7d".into(), gap(n7)));
-        v.push(("28d".into(), gap(n28)));
-        put(&mut o, key, Value::Obj(v));
-    }
-    Value::Obj(o)
-}
-
-/// One pair's reading over one models window.
-#[derive(Clone)]
-struct Gap {
-    key: String,
-    n: Value,
-    bad: Value,
-    base: Value,
-    gap: Value,
-}
-
-/// Every pair of a run type other than the default with a done item in a models report, read
-/// against that report's default type.
-fn gaps(j: &Value, min: f64, rt: &RunTypes) -> Vec<Gap> {
-    let models = j.at("models").items();
-    let num = |r: &Value, k: &str| r.at(k).as_f64().unwrap_or(0.0);
-    let base: Vec<&Value> = models
-        .iter()
-        .filter(|r| r.at("run_type").as_str() == Some(&rt.default))
-        .collect();
-    let done: f64 = base.iter().map(|r| num(r, "done")).sum();
-    let cr = (done != 0.0).then(|| 1.0 - base.iter().map(|r| num(r, "landed")).sum::<f64>() / done);
-    let rate = |x: f64| cut(x, 3);
-    models
-        .iter()
-        .filter(|r| r.at("run_type").as_str() != Some(&rt.default) && num(r, "done") > 0.0)
-        .map(|r| {
-            let mut key = String::from("parity_bad_gap_");
-            let mut gap = false;
-            for c in format!("{}_{}", r.at("run_type").text(), r.at("model").text()).chars() {
-                if c.is_ascii_alphanumeric() {
-                    key.push(c.to_ascii_lowercase());
-                    gap = false;
-                } else if !gap {
-                    key.push('_');
-                    gap = true;
-                }
-            }
-            let b = 1.0 - num(r, "landed") / num(r, "done");
-            Gap {
-                key,
-                n: r.at("done").clone(),
-                bad: rate(b),
-                base: cr.map_or(Value::Null, rate),
-                gap: match cr {
-                    Some(cr) if num(r, "done") >= min => rate(b - cr),
-                    _ => Value::Null,
-                },
-            }
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1371,34 +1291,5 @@ mod tests {
             .map(|r| format!("{}:{}", r.at("model").text(), r.at("done").text()))
             .collect();
         assert_eq!(rows, ["opus:1", "sonnet:1", "unrecorded:2"]);
-    }
-
-    #[test]
-    fn a_parity_gap_reads_each_window_on_its_own_items_and_baseline() {
-        let w = |rows: &str| v(&format!(r#"{{"models":[{rows}]}}"#));
-        let claude = |done: u32, landed: u32| {
-            format!(r#"{{"run_type":"claude","model":"opus","done":{done},"landed":{landed}}}"#)
-        };
-        let pair = |m: &str, done: u32, landed: u32| {
-            format!(r#"{{"run_type":"codex","model":"{m}","done":{done},"landed":{landed}}}"#)
-        };
-        // sol: 4 done in 7d, under min 10; 12 in 28d. mini: only in 28d. idle: no done in either.
-        let d7 = w(&[claude(10, 10), pair("sol", 4, 1), pair("idle", 0, 0)].join(","));
-        let d28 = w(&[
-            claude(40, 30),
-            pair("sol", 12, 6),
-            pair("mini", 10, 10),
-            pair("idle", 0, 0),
-        ]
-        .join(","));
-        assert_eq!(
-            parity(&d7, &d28, 10.0, &rt()).to_json(),
-            r#"{"parity_bad_gap_codex_sol":{"n":4,"bad_rate":0.75,"claude_rate":0,"7d":null,"28d":0.25},"parity_bad_gap_codex_mini":{"7d":null,"28d":-0.25}}"#
-        );
-        // an unread 28d report reads every 28d gap null and keeps the 7d pairs
-        assert_eq!(
-            parity(&d7, &Value::Null, 4.0, &rt()).to_json(),
-            r#"{"parity_bad_gap_codex_sol":{"n":4,"bad_rate":0.75,"claude_rate":0,"7d":0.75,"28d":null}}"#
-        );
     }
 }

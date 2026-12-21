@@ -89,8 +89,8 @@ CLAUDE_CODE_CHILD_SESSION         # 1 in a child of another session; claude_laun
 CLAUDE_CODE_BRIDGE_SESSION_ID     # the remote-control bridge's session id; claude_launch_env (claude-telemetry.sh) drops it on launch, no routing effect
 CLAUDE_CODE_MESSAGING_SOCKET      # the local inter-session message socket, not a model endpoint; claude_launch_env drops it
 CLAUDE_CODE_MESSAGING_TOKEN       # auth for that local socket only, not a model credential; claude_launch_env drops it
-CLAUDE_CODE_ENTRYPOINT            # how claude was started (cli, sdk); startup-telemetry.sh records it, no routing effect
-CLAUDE_CODE_EXECPATH              # the running claude binary; startup-telemetry.sh reads its version from it, no routing effect
+CLAUDE_CODE_ENTRYPOINT            # how claude was started (cli, sdk); caller.rs tells a headless run by it, no routing effect
+CLAUDE_CODE_EXECPATH              # the running claude binary, no routing effect
 CLAUDE_CODE_ENABLE_TELEMETRY      # observability only
 CLAUDE_CODE_ENHANCED_TELEMETRY_BETA
 CLAUDE_CODE_ARTIFACT              # Artifact tool on/off (claude-telemetry.sh defaults it to 0); a tool toggle, no routing effect

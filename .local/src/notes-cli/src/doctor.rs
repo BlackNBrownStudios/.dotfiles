@@ -3,6 +3,7 @@
 //! headings, stale sync, dead links. Exit code is non-zero only on hard FAILs
 //! (broken config / missing vault root); WARNs are informational.
 
+use crate::board::{URGENT_AGE_DAYS, URGENT_PER_BOARD};
 use crate::config::Profile;
 use crate::index;
 use crate::projects;
@@ -233,30 +234,19 @@ pub fn run(p: &Profile, log: &Logger) -> Result<i32> {
 
 /// Urgent that piles up or ages is not urgent: it hides the row that is.
 fn check_urgent(r: &mut Report, p: &Profile) {
-    let (max, days) = match crate::config::urgent_bars() {
-        Ok(bars) => bars,
-        Err(e) => {
-            r.add(
-                Status::Warn,
-                "urgent rows",
-                &format!("cannot read the bars: {e:#}"),
-            );
-            return;
-        }
-    };
-    let urgent = crate::board::agent_urgent_findings(p, max, days);
+    let urgent = crate::board::agent_urgent_findings(p);
     if urgent.is_empty() {
         r.add(
             Status::Pass,
             "urgent rows",
-            &format!("no board over {max} or older than {days}d"),
+            &format!("no board over {URGENT_PER_BOARD} or older than {URGENT_AGE_DAYS}d"),
         );
     } else {
         r.add(
             Status::Warn,
             "urgent rows",
             &format!(
-                "{} (over {max} per board or older than {days}d)",
+                "{} (over {URGENT_PER_BOARD} per board or older than {URGENT_AGE_DAYS}d)",
                 urgent.join("; ")
             ),
         );

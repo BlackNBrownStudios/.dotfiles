@@ -177,27 +177,23 @@ fn queue_view(c: &Call) -> Result<(), Fail> {
 }
 
 /// local-figures: chain_local's lines, from the doctor's last run in --doctor, the dups command
-/// --dups-cmd run now (words split on blanks; one that fails reads `?`) and the cost and stock
-/// files; a file that cannot be read reads `?`.
+/// --dups-cmd run now (words split on blanks; one that fails reads `?`) and the stock file; a file
+/// that cannot be read reads `?`.
 fn local_figures(c: &Call) -> Result<(), Fail> {
     let f = [
         "--now",
         "--doctor",
-        "--cost",
-        "--cost-oldest",
         "--stock",
         "--stock-max-s",
         "--dups-cmd",
     ];
     flags_only(c, &f)?;
     let doctor = lossy(need(c, "--doctor")?);
-    let (cost, stock) = (lossy(need(c, "--cost")?), lossy(need(c, "--stock")?));
+    let stock = lossy(need(c, "--stock")?);
     let dups = chain::dups(need(c, "--dups-cmd")?);
     print(&chain::local_figures(&Local {
         t: whole(c, "--now")?,
         doctor: doctor.as_deref(),
-        cost: cost.as_deref(),
-        cost_oldest: whole(c, "--cost-oldest")?,
         dups: dups.as_deref(),
         stock: stock.as_deref(),
         stock_max_s: whole(c, "--stock-max-s")?,
