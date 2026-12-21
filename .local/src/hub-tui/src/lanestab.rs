@@ -12,10 +12,22 @@ use crate::datatable::DataTable;
 use crate::fit::{cell, clip_line, Table};
 use crate::fmt::{heading, Palette};
 
-/// The columns that stay as the terminal narrows, most important first: the lane, its canary
-/// pass rate beside claude's, and its real-work landed rate.
-const KEEP: [&str; 7] = [
-    "harness", "model", "pass", "claude", "landed", "effort", "context",
+/// Every column, most important first, so the last drop first as the terminal narrows (a column
+/// not listed never shows): the lane, its canary pass rate beside claude's, and its real work.
+const KEEP: [&str; 13] = [
+    "harness",
+    "model",
+    "pass",
+    "claude",
+    "vs_claude",
+    "landed",
+    "items",
+    "per_pr",
+    "effort",
+    "context",
+    "runs",
+    "redo",
+    "min_run",
 ];
 const RIGHT: [&str; 5] = ["runs", "items", "redo", "per_pr", "min_run"];
 
