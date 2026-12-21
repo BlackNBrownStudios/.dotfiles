@@ -837,6 +837,7 @@ pub(super) fn score(env: &Env, args: &[String]) -> i32 {
         return 2;
     };
     let td = top.display();
+    // A run is the queue item, else the task and week.
     let run = match env.item.as_str() {
         "" => format!("canary-{id}-{}", env.week()),
         it => it.to_string(),
@@ -845,11 +846,8 @@ pub(super) fn score(env: &Env, args: &[String]) -> i32 {
     if let Err(rc) = may_score(env, &run, &lane) {
         return rc;
     }
-    let dir = env.dir.join("canary");
-    let _ = fs::create_dir_all(&dir);
-    let log = dir.join(format!("{run}.log"));
+    let (dir, log) = run_log(env, &run);
     let ld = log.display();
-    let _ = File::create(&log);
     harness_log(env, &dir, &run, &log);
     let base = s(t.at("base")).to_string();
     let reset = keep(&top, &base, &dir.join(format!("{run}.patch")));
@@ -903,6 +901,15 @@ fn may_score(env: &Env, run: &str, lane: &Value) -> Result<(), i32> {
         return Err(1);
     }
     Ok(())
+}
+
+/// The run's directory and its log there, emptied.
+fn run_log(env: &Env, run: &str) -> (PathBuf, PathBuf) {
+    let dir = env.dir.join("canary");
+    let _ = fs::create_dir_all(&dir);
+    let log = dir.join(format!("{run}.log"));
+    let _ = File::create(&log);
+    (dir, log)
 }
 
 /// The harness's own log of the run, kept before its shared log rotates it away.
