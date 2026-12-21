@@ -12,7 +12,7 @@ use super::super::plan_items;
 use super::super::proof::{self, Claim};
 use super::super::row::{self, AskPass, AskRow, ItemRow, WaitRow};
 use super::super::tail::{self, first_of, Cells, Tail, CELLS};
-use super::super::{fills, git, items, own_prs, probes, runs, waits};
+use super::super::{fills, git, items, ledger, own_prs, probes, runs, waits};
 use super::reads::Real;
 use super::{append, Cfg, Cpu, Prof, Queue};
 use crate::json::{self, Value};
@@ -141,7 +141,6 @@ impl<'a> Row<'a> {
     fn fields(&mut self, v: &Value) {
         let s = |x: &Value| one_line(&truthy_text(x), &['\n', '\x1f']);
         let or_dash = |t: String| if t.is_empty() { "-".to_string() } else { t };
-        let bit = |x: &Value| if x.truthy() { "1" } else { "0" }.to_string();
         let host_text = s(v.at("host"));
         let worker = !host_text.is_empty();
         let pane = truthy_text(v.at("pane"));
@@ -174,7 +173,7 @@ impl<'a> Row<'a> {
                 s(v.at("target")),
                 pane,
                 s(v.at("status")),
-                bit(v.at("plan_mode")),
+                bit(v.at("plan_mode").truthy()),
                 s(v.at("session_id")),
                 s(v.at("cwd")),
                 num_text(v.at("idle_since")),
@@ -184,8 +183,8 @@ impl<'a> Row<'a> {
                 num_text(v.at("pid")),
                 or_dash(host_text),
                 num_text(v.at("context_window")),
-                bit(v.at("attached")),
-                bit(v.at("manual_mode")),
+                bit(v.at("attached").truthy()),
+                bit(v.at("manual_mode").truthy()),
                 wwait,
                 wend,
             ],
@@ -751,20 +750,18 @@ impl<'a> Row<'a> {
     /// A wait on a landing train that nothing lands names the lapse (landing.rs train_lapse).
     fn train_lapse(&mut self, gd: &str) {
         let k = prs_key(self.p, gd);
-        {
-            let t = TrainWait {
-                wait: self.v("wait_on"),
-                land: self.v("land_wait"),
-                host: self.v("host"),
-                qwait: self.v("qwait"),
-                job: self.v("ojob"),
-                dir: gd,
-                key: &k,
-                drivers: self.ctx.cfg.drivers,
-            };
-            let lapse = landing::train_lapse(&t);
-            self.set("wait_on", lapse.trim_end_matches('\n'));
-        }
+        let t = TrainWait {
+            wait: self.v("wait_on"),
+            land: self.v("land_wait"),
+            host: self.v("host"),
+            qwait: self.v("qwait"),
+            job: self.v("ojob"),
+            dir: gd,
+            key: &k,
+            drivers: self.ctx.cfg.drivers,
+        };
+        let lapse = landing::train_lapse(&t);
+        self.set("wait_on", lapse.trim_end_matches('\n'));
     }
 
     /// The row's bucket, fact and record (tail::row_tail, where each rule and its
@@ -872,7 +869,7 @@ fn gate_probes(
 
 /// The tmux session of a target `[host@]server/session:window`.
 fn tmux_session(target: &str) -> String {
-    let t = target.split_once('/').map_or(target, |(_, t)| t);
+    let t = ledger::past_server(target);
     t.rsplit_once(':').map_or(t, |(t, _)| t).to_string()
 }
 
@@ -961,8 +958,8 @@ fn in_checkout(dir: &str, checkouts: &[String]) -> bool {
         .any(|c| d.starts_with(&format!("{c}/")))
 }
 
-/// `(v // "")` as text: empty for null or false.
-fn truthy_text(v: &Value) -> String {
+/// `(v // "")` as text, jq's `//` then string interpolation: empty for null or false.
+pub(super) fn truthy_text(v: &Value) -> String {
     if v.truthy() {
         v.text()
     } else {

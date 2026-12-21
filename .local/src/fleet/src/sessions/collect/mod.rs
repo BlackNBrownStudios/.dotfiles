@@ -23,6 +23,7 @@ use super::row::AskPass;
 use super::{facts, fills, git, gitfacts, rows};
 use crate::clock;
 use crate::json::{self, Value};
+use row::truthy_text;
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -245,18 +246,9 @@ fn panel_read(p: &Pass, panel: &str) -> Result<String, String> {
     Ok(rows)
 }
 
-/// jq's `//` then string interpolation: the value's text, empty for null or false.
-fn text_or_empty(v: &Value) -> String {
-    if v.truthy() {
-        v.text()
-    } else {
-        String::new()
-    }
-}
-
-/// `text_or_empty`, `-` for empty.
+/// `truthy_text`, `-` for empty.
 fn text_or_dash(v: &Value) -> String {
-    match text_or_empty(v) {
+    match truthy_text(v) {
         s if s.is_empty() => "-".into(),
         s => s,
     }
@@ -274,7 +266,7 @@ fn handed_doc_asks(kinds: &str, all: &[Value]) -> Vec<String> {
     let filed = |v: &Value| v.truthy() && v.as_str() != Some("");
     all.iter()
         .filter(|v| {
-            let t = text_or_empty(v.at("type"));
+            let t = truthy_text(v.at("type"));
             !t.is_empty()
                 && k.at(&t).at("exit").as_str() == Some("doc+ask")
                 && filed(v.at("report"))
@@ -289,7 +281,7 @@ fn handed_doc_asks(kinds: &str, all: &[Value]) -> Vec<String> {
 /// it from, whatever state the item reaches before the answer (ar-764); facts.rs handed_asks says
 /// which sessions those are.
 fn held_asks(v: &Value) -> Vec<String> {
-    let sessions = text_or_empty(v.at("sessions"));
+    let sessions = truthy_text(v.at("sessions"));
     v.at("tags")
         .as_str()
         .unwrap_or("")
@@ -308,7 +300,7 @@ fn item_line(v: &Value) -> String {
         .filter(|s| s.len() == 20 && s.ends_with('Z'))
         .and_then(clock::iso_epoch)
         .unwrap_or(0);
-    let pr = text_or_empty(v.at("pr"));
+    let pr = truthy_text(v.at("pr"));
     let pr = pr.rsplit_once('#').map_or(pr.as_str(), |(_, n)| n);
     [
         v.at("state").text(),
@@ -349,11 +341,11 @@ impl Queue {
         };
         for (i, v) in all.iter().enumerate() {
             q.lines.push(v.to_json());
-            q.valid.push(text_or_empty(v.at("validate")));
-            if text_or_empty(v.at("state")) != "done" {
+            q.valid.push(truthy_text(v.at("validate")));
+            if truthy_text(v.at("state")) != "done" {
                 q.live.push(i);
             }
-            let slug = text_or_empty(v.at("slug"));
+            let slug = truthy_text(v.at("slug"));
             if !slug.is_empty() {
                 q.idx.entry(slug).or_default().push(i);
             }
@@ -656,13 +648,7 @@ impl Prof {
     fn line(&self, name: &str, t0: Instant, cpu: u64) {
         let Some(p) = &self.0 else { return };
         let wall = t0.elapsed().as_millis();
-        if let Ok(mut o) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(p)
-        {
-            let _ = o.write_all(format!("{name}\t{wall}\t{cpu}\n").as_bytes());
-        }
+        let _ = append(p, &format!("{name}\t{wall}\t{cpu}"));
     }
 }
 

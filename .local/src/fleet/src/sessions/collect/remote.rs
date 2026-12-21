@@ -13,7 +13,7 @@
 use super::append;
 use crate::hosts;
 use crate::json::Value;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::ExitStatus;
@@ -220,13 +220,7 @@ fn why(rc: i32, panel_secs: &str) -> String {
 
 /// The `prof` line for one peer, appended to the profile file; a write that fails drops it.
 fn profile(p: &Path, host: &str, wall_ms: u128, cpu_ms: u64) {
-    if let Ok(mut o) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(p)
-    {
-        let _ = writeln!(o, "remote@{host}\t{wall_ms}\t{cpu_ms}");
-    }
+    let _ = append(p, &format!("remote@{host}\t{wall_ms}\t{cpu_ms}"));
 }
 
 #[cfg(test)]
