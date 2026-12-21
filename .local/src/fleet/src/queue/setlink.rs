@@ -52,6 +52,7 @@ const SETTABLE: &[&str] = &[
     "window",
     "account",
     "model",
+    "pin",
     "effort",
     "context",
     "size",
