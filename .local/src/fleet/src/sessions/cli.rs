@@ -23,7 +23,7 @@
 //!   `pr-owner --fields F -- CLONE XR PR OWN SID ME`, `pr-wait --key K --queue-label L --cache C
 //!   --main-cache M --ttl S -- G STATE XR DIR CI PR OID CHAIN SLUGS HEALTH` (two lines:
 //!   the landing wait, then the wait) and `pr-not-here -- HOST STATE SLUGS DIR N BRANCH PRS
-//!   TRANSCRIPT PLAN [OTHERS]` (exit 1 for no). K is `prs_key`, empty for none.
+//!   TRANSCRIPT PLAN [OTHERS]` (`pr` or `conflict`, the part not this session's; exit 1 for none). K is `prs_key`, empty for none.
 //! - The shepherd ledger and the labels (ledger), each taking `--ledger L --closed C --nudges N
 //!   --labels B --state S` (the entry's LEDGER, CLOSED, NUDGES, LABELS, STATE_FILE) and reading the
 //!   ones it needs: `nudged SID FACT` and `escalated SID FACT` (exit 1 for no), `mark SID FACT`,
@@ -83,7 +83,7 @@
 //!     on stdin `handed-item -- ANSWER REL STATE CLONE XR PR DIRTY IN_PR JOB SID ME [ROW]`,
 //!     `superseded-here -- SLUG CLONE PATHS HEAD_AT` and `handed-on -- HOST SLUG CWD CLONE ROW`
 //!     (each exit 1 for no);
-//!   - the plan's held phases, `plan-items`, and the plain op `plan-pointer`: cli/plan_cmd.rs;
+//!   - the plan's held phases, `plan-items`: cli/plan_cmd.rs;
 //!   - the git facts of a row (gitfacts): `git-facts -- DIR EDITED SHELL CHAIN FOREIGN TOPS NAMES`
 //!     and, with the worker's row on stdin, `worker-git-facts -- CLONE SHELL CHAIN NAMES` (each the
 //!     line git_facts printed), `pr-of-head -- DIR BRANCH [HEAD UP]`, `pr-for-head -- DIR BRANCH
@@ -207,7 +207,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "pending-wakes" | "wake-phrase" | "wake-facts" => wakes_op(c),
         "carried-by" => handoffs_op(c),
         "chain-hold" | "dispatch-tag" | "row-plan" | "plan-facts" => items_op(c),
-        "plan-pointer" | "plan-items" => plan_cmd::op(c),
+        "plan-items" => plan_cmd::op(c),
         "row-waits" | "row-asks" | "row-item" => row_cmd::op(c),
         "main-rows" | "checkout-rows" | "shared-rows" => rows_cmd::op(c),
         "remote-panel" => remote_cmd::op(c),
@@ -584,15 +584,24 @@ fn landing_op(c: &Call) -> Result<i32, String> {
             }
         }
         "pr-wait" => return pr_wait_op(c),
-        "pr-not-here" => {
-            only(c, &[])?;
-            let claim = claim_of(c, 3)?;
-            let no = !landing::pr_not_here(&c.stdin_text()?, w(0), w(1), w(2), &claim);
-            return Ok(if no { NO_ANSWER } else { 0 });
-        }
+        "pr-not-here" => return pr_not_here_op(c),
         op => return Err(format!("no op {op}")),
     }
     Ok(0)
+}
+
+/// `pr-not-here`: the part of the row's PR that is not this session's (`pr` or `conflict`), exit 1 for none.
+fn pr_not_here_op(c: &Call) -> Result<i32, String> {
+    only(c, &[])?;
+    let claim = claim_of(c, 3)?;
+    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
+    match landing::pr_not_here(&c.stdin_text()?, w(0), w(1), w(2), &claim) {
+        Some(part) => {
+            emit(part);
+            Ok(0)
+        }
+        None => Ok(NO_ANSWER),
+    }
 }
 
 fn pr_wait_op(c: &Call) -> Result<i32, String> {

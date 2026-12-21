@@ -52,7 +52,7 @@ const ctx = vm.createContext({
   fetch: async (url, o) => {
     asked.push(url);
     if (o?.method === "POST") posted.push({ url, body: JSON.parse(o.body) });
-    if (url === "/api/settings/apps/set" && refuseSet) return { ok: false, status: 400, headers: { get: () => "text/plain" }, text: async () => refuseSet };
+    if (url === "/api/action/flag-set" && refuseSet) return { ok: false, status: 400, headers: { get: () => "text/plain" }, text: async () => refuseSet };
     const text = url.startsWith("/api/builds/log");
     const json = url.startsWith("/api/builds/detail") ? detail : url.startsWith("/api/builds") ? builds : url.startsWith("/api/releases/changelog") ? cl : url.startsWith("/api/releases/app") ? status : url.startsWith("/api/releases/lanes") ? lanes : url.startsWith("/api/releases/release") ? relpage : url.startsWith("/api/releases/version") ? verpage : url === "/api/settings/apps" ? appsNow : url.startsWith("/api/settings/apps?app=") ? appFlagsNow : body;
     return { ok: true, status: 200, headers: { get: () => (text ? "text/plain" : "application/json") }, json: async () => json, text: async () => "FAIL: step 3 exited 1" };
@@ -842,12 +842,12 @@ test("a Flags read that failed says so, and one not yet answered says it is read
   assert.match(box.innerHTML, /<div class="kb-phead"><h2 class="sec" id="sec-flags">Flags<\/h2><\/div>.*Reading the app flags\.\.\./s, "the head shows while the read is out");
 });
 
-test("Turn off commits the flip, and a guarded flag asks first: declined, nothing is posted", async () => {
+test("Turn off runs the flag-set row confirmed by its click, and a guarded flag asks first: declined, nothing is posted", async () => {
   await showFlags(flagData([flag(), flag({ name: "AUTH_DISABLED", value: "false", on: false, confirm: true })]));
   posted.length = 0;
   flip("a/X_ENABLED", "false");
   await settled(); await settled();
-  assert.deepEqual(posted[0], { url: "/api/settings/apps/set", body: { app: "a", name: "X_ENABLED", value: "false", confirm: false } });
+  assert.deepEqual(posted[0], { url: "/api/action/flag-set", body: { target: "a/X_ENABLED", value: "false", confirm: true } });
   assert.equal(prompts.length, 0, "an ordinary flag is not asked about");
   asked.length = 0; posted.length = 0; yes = false;
   flip("a/AUTH_DISABLED", "true");
@@ -858,7 +858,7 @@ test("Turn off commits the flip, and a guarded flag asks first: declined, nothin
   yes = true;
   flip("a/AUTH_DISABLED", "true");
   await settled(); await settled();
-  assert.deepEqual(posted[0], { url: "/api/settings/apps/set", body: { app: "a", name: "AUTH_DISABLED", value: "true", confirm: true } });
+  assert.deepEqual(posted[0], { url: "/api/action/flag-set", body: { target: "a/AUTH_DISABLED", value: "true", confirm: true } });
   assert.ok(asked.includes("/api/settings/apps"), "the page reads the flags again");
 });
 
@@ -887,7 +887,7 @@ test("an app's page lists its own flags from /api/settings/apps?app=, and a flip
   asked.length = 0; posted.length = 0; yes = true;
   flip("a/X_ENABLED", "false");
   await settled(); await settled();
-  assert.deepEqual(posted[0], { url: "/api/settings/apps/set", body: { app: "a", name: "X_ENABLED", value: "false", confirm: false } });
+  assert.deepEqual(posted[0], { url: "/api/action/flag-set", body: { target: "a/X_ENABLED", value: "false", confirm: true } });
   assert.ok(asked.includes("/api/settings/apps?app=binks"), asked.join(" "));
   // NEGATIVE CONTROL: an app with no flag file says where every app's are, never a bare empty section.
   Object.assign(run("afst"), { data: noFlags, err: null });

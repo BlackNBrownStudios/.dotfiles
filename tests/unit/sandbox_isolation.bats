@@ -79,7 +79,7 @@ setup() {
   assert_line AGENT_CALL_CONTEXT
 }
 
-# md_render.bats, panel_lib.bats and questions_panel.bats assert on colour escapes, which either
+# panel_lib.bats and questions_panel.bats assert on colour escapes, which either
 # switch blanks.
 @test "sandbox_init detaches from an inherited NO_COLOR and PANEL_NO_COLOR" {
   [ -z "${NO_COLOR+x}" ]
@@ -146,4 +146,34 @@ setup() {
   [ -f "$SANDBOX/src/faketool/faketool" ]
   [ -f "$SANDBOX/src/faketool/src/lib.rs" ]
   [ ! -e "$SANDBOX/src/faketool/target" ]
+}
+
+# bats keeps every test's directory in the 1g /tmp until the run ends: a per-test copy of agent-queue's Rust
+# front (its folder kept docs/ and migrate/, so it took the cp branch) and agent-core's crate source added up
+# to a full /tmp in unit shards (runs 50716929381, 50714840571; ar-10898 follow-up). A front is one hard
+# link of a per-run master; a folder with no bash entry is not copied.
+@test "sandbox_split_tool and sandbox_stubs put under 256 KB of their own files in a sandbox" {
+  local root="$BATS_TEST_TMPDIR/repo" t
+  mkdir -p "$root/.local/bin" "$root/.local/src/fleet/target/release" "$root/.local/src/faq/docs" "$root/.local/src/faq/migrate" "$root/.local/src/agent-core/src"
+  for t in faq agent-ask agent-core; do
+    truncate -s 5M "$root/.local/src/fleet/target/release/$t"
+    chmod +x "$root/.local/src/fleet/target/release/$t"
+    ln -s "../src/fleet/target/release/$t" "$root/.local/bin/$t"
+  done
+  : > "$root/.local/src/faq/docs/contract.md"
+  truncate -s 512K "$root/.local/src/faq/migrate/001.sql" "$root/.local/src/agent-core/src/lib.rs"
+  : > "$root/.local/src/agent-core/Cargo.toml"
+  (
+    SANDBOX="$BATS_TEST_TMPDIR/fresh" REPO_ROOT=$root BATS_RUN_TMPDIR="$BATS_TEST_TMPDIR/run"   # its own masters, not the run's real ones
+    mkdir -p "$SANDBOX/bin" "$BATS_RUN_TMPDIR"
+    sandbox_stubs
+    sandbox_split_tool faq
+    [ ! -e "$SANDBOX/src/faq" ]
+    [ ! -e "$SANDBOX/src/agent-core" ]
+    [ "$SANDBOX/src/fleet/target/release/faq" -ef "$BATS_RUN_TMPDIR/front-faq" ]
+    grep -q "exec \"$SANDBOX/src/fleet/target/release/faq\"" "$SANDBOX/bin/faq"
+    own=$(find "$SANDBOX" -type f -links 1 -printf '%s\n' | awk '{s += $1} END {print s + 0}')
+    echo "files owned only by the sandbox: $own bytes"
+    [ "$own" -lt 262144 ]
+  )
 }

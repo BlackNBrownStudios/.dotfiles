@@ -1,5 +1,7 @@
 # shellcheck shell=bash
-# lib/calls.sh - one line per registered agent call in ~/.local/state/agentctl/calls.jsonl.
+# lib/calls.sh - one line per registered agent call in ~/.local/state/agentctl/calls.jsonl. The
+# line is built and appended by `agent-core calls` (.local/src/fleet/src/calls.rs), which reads
+# CALLS_RAW_MAX and CALLS_RC_CAPPED from this file.
 #
 # Written only here: by agentctl-run for a named print call (--agent, or a runner by its
 # unit's AGENTCTL_NAME, calls_name), and by calls_session for a runner whose model runs in an
@@ -12,9 +14,11 @@
 # A caller may set AGENTCTL_CALL_ID to link its own record (an ask's judge_call) to this line.
 
 AGENTCTL_CALLS="${AGENTCTL_CALLS:-${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/calls.jsonl}"
+# shellcheck disable=SC2034 # read by calls.rs (agent_core::shlib)
 CALLS_RAW_MAX=4096
 # A call that stopped at its per-call cap (--max-budget-usd; the result's subtype
 # error_max_budget_usd) exits this, so a caller can shrink its batch on the code, never on text.
+# shellcheck disable=SC2034 # read by its callers and calls.rs (agent_core::shlib)
 CALLS_RC_CAPPED=76
 
 # shellcheck source=../../../lib/exit-codes.sh
@@ -31,7 +35,20 @@ EX_OFF=$EX_TEMPFAIL
 # calls_name -> the name a call is recorded (and budgeted) under, empty for a hand run
 calls_name() { printf '%s' "${AGENTCTL_AGENT:-${AGENTCTL_NAME:-}}"; }
 
-calls_new_id() { od -An -tx1 -N6 /dev/urandom | tr -d ' \n'; }
+# _calls_core VERB ARGS... - one `agent-core calls` call. The fields a line takes from the
+# caller's shell are passed by name, since agent_load sets them unexported.
+_calls_core() {
+  command -v agent-core >/dev/null || {
+    echo "calls: agent-core is not on PATH; build it: cargo build --release --features front --manifest-path ~/.dotfiles/.local/src/fleet/Cargo.toml" >&2
+    return 127
+  }
+  AGENTCTL_CALLS="$AGENTCTL_CALLS" AGENTCTL_AGENT="${AGENTCTL_AGENT-}" AGENTCTL_NAME="${AGENTCTL_NAME-}" \
+    ROLE_NAME="${ROLE_NAME-}" ROUTE_ACCOUNT="${ROUTE_ACCOUNT-}" \
+    SANDBOX_FILE="${SANDBOX_FILE-}" SANDBOX_PROFILE="${SANDBOX_PROFILE-}" \
+    LLM_MODEL="${LLM_MODEL-}" ANTHROPIC_MODEL="${ANTHROPIC_MODEL-}" \
+    AGENT_PROMPT="${AGENT_PROMPT-}" AGENT_PROMPT_SHA="${AGENT_PROMPT_SHA-}" \
+    agent-core calls "$@"
+}
 
 # calls_kill <pid> - TERM a call and its children. A harness whose call is a shell function runs a
 # pipeline in it (agy's env -i, srt and agy, then jq), and a TERM to the function's subshell alone
@@ -53,9 +70,8 @@ calls_kill() {
 # error result with no result key (error_max_budget_usd, error_during_execution) prints its
 # `errors`, one line, and keeps its subtype on the call line. A capped call returns CALLS_RC_CAPPED.
 calls_record() {
-  local harness="$1" id t0 t1 out rc=0 text tmp pid="" killed="" traps wfd rfd
+  local harness="$1" t0 t1 rc=0 tmp pid="" killed="" traps wfd rfd
   shift
-  id="${AGENTCTL_CALL_ID:-$(calls_new_id)}"
   t0="$(date +%s%3N)"
   # A call its caller kills (agent-ask's timeout guard) still leaves its line, with the signal's
   # exit code: killed inside a command substitution it left none, so three hung ask-judge calls on
@@ -76,41 +92,9 @@ calls_record() {
   if [ -n "$killed" ]; then rc=0; wait "$pid" || rc=$?; [ "$rc" -gt 128 ] || rc=143; fi
   trap - TERM INT HUP; eval "$traps"
   exec {wfd}>&-
-  out="$(cat <&"$rfd")"; exec {rfd}<&-
   t1="$(date +%s%3N)"
-  # A non-JSON reply (a crash before the result object) is still the call's output.
-  if text="$(jq -cer 'if type != "object" then error
-    elif has("result") or has("structured_output") then .structured_output // .result
-    elif has("choices") or has("error") then .choices[0].message.content // ""
-    elif .type == "result" then .errors // [] | map(tostring) | join("; ")
-    else error end' <<<"$out" 2>/dev/null)"; then
-    [ -n "$text" ] && printf '%s\n' "$text"
-  else
-    text="$out"; out='{}'
-    [ -n "$text" ] && printf '%s\n' "$text"
-  fi
-  mkdir -p "$(dirname "$AGENTCTL_CALLS")"
-  # bounded: arithmetic, one number; a number, flag or timestamp; a numeric setting
-  jq -cn --slurpfile r <(printf '%s\n' "$out") --arg id "$id" --arg agent "$(calls_name)" \
-    --arg role "${ROLE_NAME:-}" --arg model "$([ "$harness" = raw ] && printf '%s' "${LLM_MODEL:-}" || printf '%s' "${ANTHROPIC_MODEL:-}")" --arg harness "$harness" \
-    --arg account "${ROUTE_ACCOUNT:-}" --arg sandbox "${SANDBOX_FILE:+${SANDBOX_PROFILE:-}}" --arg at "$(date -Iseconds)" --argjson ms "$((t1 - t0))" --argjson exit "$rc" \
-    --arg prompt "${AGENT_PROMPT:-}" --arg sha "${AGENT_PROMPT_SHA:-}" --arg text "$text" \
-    --argjson max "$CALLS_RAW_MAX" '
-    {id: $id, agent: $agent, role: $role, harness: $harness, account: $account, sandbox: $sandbox, at: $at, duration_ms: $ms, exit: $exit,
-     "gen_ai.request.model": $model,
-     "gen_ai.response.model": ((($r[0].modelUsage // {}) | keys | first) // $r[0].model),
-     prompt: $prompt, prompt_sha: $sha,
-     session_id: $r[0].session_id, subtype: $r[0].subtype,
-     is_error: (if $r[0] | has("is_error") then $r[0].is_error elif $r[0] | has("error") then true else null end),
-     "gen_ai.usage.input_tokens": ($r[0].usage.input_tokens // $r[0].usage.prompt_tokens),
-     "gen_ai.usage.output_tokens": ($r[0].usage.output_tokens // $r[0].usage.completion_tokens),
-     cache_read_tokens: $r[0].usage.cache_read_input_tokens,
-     cache_write_tokens: $r[0].usage.cache_creation_input_tokens,
-     cost_usd: $r[0].total_cost_usd,
-     raw: ($text | .[0:$max])}
-    | with_entries(select(.value != null and .value != ""))' \
-    | flock "$AGENTCTL_CALLS" tee -a "$AGENTCTL_CALLS" >/dev/null || true
-  [ "$(jq -r '.subtype? // ""' <<<"$out" 2>/dev/null)" = error_max_budget_usd ] && rc=$CALLS_RC_CAPPED
+  _calls_core record "$harness" "${AGENTCTL_CALL_ID:-}" "$((t1 - t0))" "$rc" <&"$rfd" || rc=$?
+  exec {rfd}<&-
   return "$rc"
 }
 
@@ -118,21 +102,4 @@ calls_record() {
 # as an interactive session and so has no print result. <usage json> is `agent-usage session <id>
 # --json`, the session's measured cost. The model is the one that spent the most. A session with
 # no cost writes nothing, never a $0 line.
-calls_session() {
-  local row
-  # bounded: a number, flag or timestamp
-  row="$(jq -c --arg agent "$1" --arg role "${ROLE_NAME:-}" --arg account "${ROUTE_ACCOUNT:-}" \
-    --arg at "$(date -Iseconds -d "@$2")" --argjson ms "$3" '
-    select((.cost_usd // 0) > 0)
-    | ((.cost_by_model // {}) | to_entries | max_by(.value) | .key?) as $model
-    | {id: .session_id[0:12], agent: $agent, role: $role, harness: "claude", account: $account, at: $at,
-       duration_ms: $ms, exit: 0, "gen_ai.request.model": $model, "gen_ai.response.model": $model,
-       session_id, is_error: false,
-       "gen_ai.usage.input_tokens": .tokens.input, "gen_ai.usage.output_tokens": .tokens.output,
-       cache_read_tokens: .tokens.cacheRead, cache_write_tokens: .tokens.cacheCreation,
-       cost_usd, cost_by_model, usage_source}
-    | with_entries(select(.value != null and .value != ""))' <<<"$4" 2>/dev/null)" || return 0
-  [ -n "$row" ] || return 0
-  mkdir -p "$(dirname "$AGENTCTL_CALLS")"
-  printf '%s\n' "$row" | flock "$AGENTCTL_CALLS" tee -a "$AGENTCTL_CALLS" >/dev/null || true
-}
+calls_session() { _calls_core session "$1" "$2" "$3" <<<"$4" || true; }

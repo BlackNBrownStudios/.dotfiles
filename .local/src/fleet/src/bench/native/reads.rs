@@ -1,0 +1,281 @@
+//! What the native verbs gather before a store op shapes it: the reads fleet-bench's bash did with
+//! `bench_read`, `par_go` and a few helper functions, each now one function here. The bash that
+//! still wants one of them calls the store op in `ops.rs`, never a copy.
+
+use super::conf;
+use super::io::{self, Cache, Temp};
+use crate::bench::{sources, sources_read};
+use crate::clock;
+use crate::json;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// kpi.sh `queue_stats`: agent-queue's own stats over the last BENCH_QUEUE_DAYS days as one compact
+/// JSON line, or none when they cannot be read. The command's own status is not looked at: what it
+/// printed is what `store queue-stats` accepts or refuses, as the bash pipe left it.
+pub fn queue_stats(now: i64) -> Option<String> {
+    let days = conf::whole("BENCH_QUEUE_DAYS").ok()?;
+    let mut argv = io::words(&conf::get("BENCH_QUEUE_STATS_CMD"));
+    argv.extend(["--since".into(), clock::local_day(now - days * 86400)]);
+    let (_, text) = sources_read::read_cached(None, &argv);
+    match io::store_quiet(&["queue-stats".into()], text.as_bytes()) {
+        (0, s) => Some(s.trim_end_matches('\n').to_string()),
+        _ => None,
+    }
+}
+
+/// kpi.sh `source_attr`: every claude-acct source over the last BENCH_QUEUE_DAYS days and what each
+/// session and landed item spent from, as compact JSON. A BENCH_PROM_TSV run replays: no point is read.
+pub fn source_attr(now: i64, cache: &Cache) -> Result<String, String> {
+    let (sources_cmd, holds_cmd, items_cmd) = (
+        conf::get("BENCH_SOURCES_CMD"),
+        conf::get("BENCH_HOLDS_CMD"),
+        conf::get("BENCH_DONE_ITEMS_CMD"),
+    );
+    let harnesses = PathBuf::from(conf::get("BENCH_HARNESSES"));
+    let outcomes = conf::outcomes_dir()?;
+    let vm = std::env::var("CC_VM_URL").unwrap_or_default();
+    let replay = std::env::var("BENCH_PROM_TSV").is_ok_and(|v| !v.is_empty());
+    let r = sources_read::Reads {
+        now,
+        days: conf::whole("BENCH_QUEUE_DAYS")?,
+        step: conf::whole("BENCH_POINTS_STEP_MIN")?,
+        sources_cmd: &sources_cmd,
+        holds_cmd: &holds_cmd,
+        items_cmd: &items_cmd,
+        vm: (!replay).then_some(vm.as_str()),
+        harnesses: &harnesses,
+        outcomes_dir: &outcomes,
+        cache: Some(&cache.dir),
+    };
+    Ok(sources_read::attr(&r)?.to_json())
+}
+
+/// kpi.sh `sources_json`: `source_attr` without the per-session map; none when the sources are unreadable.
+pub fn sources_brief(attr: &str) -> Option<json::Value> {
+    sources::brief(&json::parse(attr)?)
+}
+
+/// kpi.sh `sizes_run`: the size calibration over BENCH_SIZES_DAYS, printed as `store sizes` prints
+/// it for `flags` (`--json`, `--check`); 70 when the done queue items cannot be read.
+pub fn sizes_run(now: i64, flags: &[String], cache: &Cache) -> i32 {
+    let (Ok(days), Ok(bdays), Ok(min)) = (
+        conf::whole("BENCH_SIZES_DAYS"),
+        conf::whole("BENCH_BANDS_DAYS"),
+        conf::whole("BENCH_SIZES_MIN"),
+    ) else {
+        io::say("sizes: a BENCH_SIZES_* setting is not a whole number");
+        return 1;
+    };
+    let (since, bsince) = (now - days * 86400, now - bdays * 86400);
+    let mut argv = io::words(&conf::get("BENCH_DONE_ITEMS_CMD"));
+    argv.extend([
+        "--keys".into(),
+        conf::DONE_KEYS_SIZES.into(),
+        "--since".into(),
+        clock::local_day(since.min(bsince)),
+    ]);
+    let (rc, items) = cache.read(&argv);
+    if rc != 0 {
+        return 70;
+    }
+    let Ok(file) = Temp::new(items.as_bytes()) else {
+        return 1;
+    };
+    let mut args: Vec<String> = ["sizes", "--now"].map(String::from).into();
+    args.extend([
+        io::s(now),
+        "--days".into(),
+        io::s(days),
+        "--bands-days".into(),
+        io::s(bdays),
+        "--min".into(),
+        io::s(min),
+        "--items".into(),
+        file.arg(),
+        "--roadmap-cmd".into(),
+        conf::get("BENCH_ROADMAP_CMD"),
+    ]);
+    args.extend(flags.iter().cloned());
+    let (rc, text) = io::store(&args, b"");
+    io::out(&text);
+    rc
+}
+
+/// The files of the progress samples under the bench store: the live file and the sealed segments.
+fn progress_files(dir: &Path) -> (PathBuf, Vec<PathBuf>) {
+    let sealed = dir.join("progress.d");
+    let mut segs: Vec<PathBuf> = fs::read_dir(&sealed)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "jsonl") && p.is_file())
+        .collect();
+    segs.sort();
+    (dir.join("progress.jsonl"), segs)
+}
+
+/// progress.sh `progress_newest`: the rows of the newest sample, read from the newest file alone (the
+/// live file, else the last sealed segment), one compact line each; none with no sample.
+pub fn progress_newest(dir: &Path) -> String {
+    let (live, segs) = progress_files(dir);
+    let live_has = fs::metadata(&live).is_ok_and(|m| m.len() > 0);
+    if !live_has && segs.is_empty() {
+        return String::new();
+    }
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join(".progress.lock"))
+        .ok();
+    if let Some(l) = &lock {
+        let _ = l.lock_shared();
+    }
+    let file = if live_has {
+        Some(live)
+    } else {
+        segs.last().cloned()
+    };
+    let text = file
+        .and_then(|f| fs::read(f).ok())
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default();
+    let rows: Vec<json::Value> = json::stream(&text)
+        .filter_map(|r| r.ok().map(|(v, _)| v))
+        .collect();
+    let newest = rows
+        .iter()
+        .filter_map(|r| r.at("epoch").as_f64())
+        .fold(f64::MIN, f64::max);
+    rows.iter()
+        .filter(|r| r.at("epoch").as_f64() == Some(newest))
+        .map(|r| r.to_json() + "\n")
+        .collect()
+}
+
+/// sample.sh `live_now`: the newest sample's sessions with where each stands now; empty with no sample.
+pub fn live_now() -> String {
+    let Ok(dir) = conf::bench_dir() else {
+        return String::new();
+    };
+    let (live, segs) = progress_files(&dir);
+    if !fs::metadata(&live).is_ok_and(|m| m.len() > 0) && segs.is_empty() {
+        return String::new();
+    }
+    let Ok(rows) = Temp::new(progress_newest(&dir).as_bytes()) else {
+        return String::new();
+    };
+    let (_, text) = io::store(
+        &[
+            "live".into(),
+            "--progress".into(),
+            rows.arg(),
+            "--estimates".into(),
+            dir.join("estimates.jsonl").display().to_string(),
+        ],
+        b"",
+    );
+    text
+}
+
+/// What `agent-core state file` names: the fleet state document sample and kpi read.
+pub fn state_file() -> Result<PathBuf, String> {
+    io::command_ok(&["agent-core", "state", "file"])
+        .map(|t| PathBuf::from(t.trim_end_matches('\n')))
+        .ok_or_else(|| "agent-core state file failed".to_string())
+}
+
+/// The short name of this machine: `$FLEET_HOST`, else its hostname up to the first dot.
+fn this_host() -> String {
+    if let Some(h) = std::env::var("FLEET_HOST").ok().filter(|v| !v.is_empty()) {
+        return h;
+    }
+    let name = fs::read_to_string("/proc/sys/kernel/hostname")
+        .ok()
+        .or_else(|| io::command_ok(&["hostname"]))
+        .unwrap_or_default();
+    name.trim()
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// chain.sh `holder_remote`: the lease holder's name when another machine holds it.
+pub fn holder_remote() -> Option<String> {
+    let lease = std::env::var("FLEET_LEASE")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "fleet-lease".into());
+    let h = io::command_ok(&[&lease, "holder"])?.trim().to_string();
+    (!h.is_empty() && h != this_host()).then_some(h)
+}
+
+/// The holder's shell for `holder_ingest`: the record as a path under its own home, whole or only the
+/// lines matching an egrep; grep's 1 is no match, not a failed read.
+const HOLDER_SH: &str = r#"case $1 in /*) f=$1 ;; *) f=$HOME/$1 ;; esac; [ -r "$f" ] || exit 2; if [ -n "$2" ]; then grep -hE "$2" "$f"; [ $? -le 1 ]; else cat "$f"; fi"#;
+
+/// chain.sh `holder_ingest`: the chain record as the lease holder holds it, read over the one ssh path
+/// (`fleet-host-run`). A record under this machine's home goes as a path under the holder's.
+fn holder_ingest(holder: &str, record: &str) -> Option<Vec<u8>> {
+    let home = format!("{}/", agent_core::session::home().display());
+    let rel = record.strip_prefix(&home).unwrap_or(record);
+    let out = crate::output(
+        Command::new("fleet-host-run")
+            .args([holder, "sh", "-c", HOLDER_SH, "ingest-record", rel, ""])
+            .stdin(Stdio::null())
+            .stderr(Stdio::inherit()),
+    )
+    .ok()?;
+    out.status.success().then_some(out.stdout)
+}
+
+/// chain.sh `ingest_path`: a file holding the chain record as the lease holder holds it. BENCH_INGEST
+/// itself on the holder or with none known; off it, the holder's copy fetched once into the run's read
+/// cache, so one dead holder costs one ssh, not one per reader. A holder that does not answer leaves a
+/// path that names no file: every reader sees an unreadable record, never this machine's partial one.
+pub fn ingest_path(cache: &Cache) -> PathBuf {
+    let own = PathBuf::from(conf::get("BENCH_INGEST"));
+    let Some(holder) = holder_remote() else {
+        return own;
+    };
+    let f = cache.dir.join("ingest.holder");
+    let (failed, lock) = (
+        cache.dir.join("ingest.holder.failed"),
+        cache.dir.join("ingest.holder.lock"),
+    );
+    let guard = fs::File::create(&lock).ok();
+    if let Some(g) = &guard {
+        let _ = g.lock();
+    }
+    if !f.exists() && !failed.exists() {
+        match holder_ingest(&holder, &own.display().to_string()) {
+            Some(bytes) => {
+                let part = cache
+                    .dir
+                    .join(format!("ingest.holder.{}", std::process::id()));
+                if fs::write(&part, bytes).is_ok() && fs::rename(&part, &f).is_ok() {
+                    return f;
+                }
+                let _ = fs::remove_file(&part);
+                let _ = fs::write(&failed, "");
+            }
+            None => {
+                let _ = fs::write(&failed, "");
+            }
+        }
+    }
+    f
+}
+
+/// core.sh `kpi_limits`: the kpi-thresholds as one JSON object, `{}` with no readable file.
+pub fn kpi_limits() -> String {
+    let file = conf::get("KPI_THRESHOLDS");
+    if !io::readable(Path::new(&file)) {
+        return "{}".into();
+    }
+    let lines = io::command_any(&["agent-core", "settings", "kpi-lines", &file]);
+    io::store(&["kv-json".into()], lines.as_bytes()).1
+}

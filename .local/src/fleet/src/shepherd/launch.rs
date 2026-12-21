@@ -237,8 +237,7 @@ fn launcher(ctx: &Ctx, id: &str, model: &str, acct: &str, tail: &str) -> String 
 /// shepherd (2026-11-20). A value systemd prints escaped (`$'...'`) is left out. False only when
 /// there is no user manager to read.
 fn ensure_session(ctx: &Ctx) -> bool {
-    let has = format!("={}", ctx.session);
-    if sys::quiet(tmux(ctx, &["has-session", "-t", &has])) == 0 {
+    if agent_core::tmux::has_session(&ctx.server, &ctx.session, crate::status) {
         return true;
     }
     let ensure = ["ensure", ctx.server.as_str(), ctx.session.as_str()];

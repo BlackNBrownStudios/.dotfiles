@@ -99,7 +99,7 @@ last_line() { grep ' outcome=' "$AGENTCTL_STATE_DIR/$1/activity.log" | tail -n 1
   assert_equal "$(state gc)" FAILED
 }
 
-@test "a held runner's held_why is the blocked step's own reason, so proof_unhold can match it" {
+@test "a held runner's held_why is the blocked step's own reason, so the budget gate's unhold can match it" {
   export AGENTCTL_NAME=gc
   run "$STEPS_BIN" 'a=say WORKED; b=say BLOCKED day-cap'
   assert_failure 75

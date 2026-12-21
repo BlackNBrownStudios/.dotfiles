@@ -234,16 +234,8 @@ fn field(v: &json::Value, key: &str) -> String {
 /// own authority, or words that set one. One that could take the human's work off the queue is
 /// judged: only an answer that would is held for them (`decide`).
 fn floor(env: &Env, text: &str, file: &Path) -> Option<String> {
-    match floor::human_floor(env, text, None, None) {
-        Ok(Some(name)) => Some(name),
-        // A floor that cannot be read is the human's, never "no floor".
-        Err(_) => Some(BRIDGE_DOWN.into()),
-        Ok(None) => floor::sets_words_of(file),
-    }
+    floor::human_floor(env, text, None, None).or_else(|| floor::sets_words_of(file))
 }
-
-/// What a guard names when its bash bridge failed: the ask stays with the human.
-const BRIDGE_DOWN: &str = "a check that could not run (the bash bridge failed)";
 
 /// `agent-ask judge <id>`: what the answer judge would do with this ask, recorded on it. Runs
 /// once per pending ask; an approval is the human's without a model call. `said` is what the
@@ -283,7 +275,7 @@ pub fn judge(env: &Env, id: &str, said: Option<String>) -> i32 {
     // one of which may be this same question.
     let older = older_asks(env, &ask).join("\n");
     let prompt = prompt_of(&ask, &precedents, &older, &said_in);
-    let cid = sys::ok(&["judge.sh"], "judge_call_id", &[]).unwrap_or_default();
+    let cid = crate::calls::new_id();
     let out = match call_model(env, &f, id, &prompt, &cid) {
         Ok(out) => out,
         Err(rc) => return rc,
@@ -331,17 +323,7 @@ pub(crate) fn precedents_cap() -> Option<usize> {
 
 /// The reply is the schema's one object (SCHEMA in the agent's conf); anything else is no verdict.
 fn derive(out: &str) -> Option<json::Value> {
-    let derived = sys::bash(
-        &["judge.sh"],
-        "judge_derive",
-        &[],
-        &Opt {
-            stdin: Some(&format!("{out}\n")),
-            quiet: true,
-            ..Opt::default()
-        },
-    );
-    json::parse(derived.out.trim()).filter(|v| matches!(v, json::Value::Obj(_)))
+    crate::judge::derive(out)
 }
 
 /// The asks the judge needs no model call for: an approval, a floor name, or a switched-off judge.
@@ -524,17 +506,8 @@ fn level_of(env: &Env, ask: &Ask, v: &dyn Fn(&str) -> String) -> (String, String
     let (level, lev_ev) = (v("level"), v("level_evidence"));
     if level == "self" || level == "repo" {
         let policy = env.ctx.conf("PROMPT", "");
-        match sys::probe(
-            &["judge.sh"],
-            "judge_floor_hit \"$1\" \"$2\" \"Fleet floor\"",
-            &[&policy, &ask_text(ask)],
-        ) {
-            sys::Probe::Yes(floor) => {
-                return ("fleet".into(), format!("the ask names {floor}"), true)
-            }
-            // A floor that cannot be read raises the level, never lowers it.
-            sys::Probe::Failed => return ("fleet".into(), BRIDGE_DOWN.into(), true),
-            sys::Probe::No => {}
+        if let Some(floor) = crate::judge::floor_hit(&policy, &ask_text(ask), &["Fleet floor"]) {
+            return ("fleet".into(), format!("the ask names {floor}"), true);
         }
     }
     (level, lev_ev, false)
