@@ -1,10 +1,9 @@
-//! The reds helpers fleet-triage calls that read files or the lines reds.sh hands them: the
+//! The reds helpers fleet-triage calls that read files or the lines native/reds hands them: the
 //! stderr error signatures of the runners' logs (triage_log_rows' rows and log_recent's keys, one
 //! aggregation for both), the failed units' rows and resets, the cc:red_now rows another host
 //! watches, the spent-causes count, the queue items as one array and a watch's last trip.
-//! reds.sh keeps the reads that run other programs (log_lines' runs ledger and byte ranges,
-//! failed_units' systemctl, the Prometheus and agent-queue reads) and what rests on
-//! sentinel-watch.sh. The log lines are bytes, as the awk and sed read them: a stderr log need
+//! native/reds/live.rs makes the reads that run other programs (log_lines' runs ledger and byte
+//! ranges, failed_units' systemctl, the Prometheus and agent-queue reads). The log lines are bytes, as the awk and sed read them: a stderr log need
 //! not be UTF-8, and its sample is cut at a byte, as `cut -c` cuts.
 
 use super::routes::{is_space, lines_of, listed, tab_read, watch_key, Ctx};

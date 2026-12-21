@@ -69,10 +69,15 @@ fn main_run(r: &Value) -> Value {
 
 /// `schedules-sync runs <repo>` as main_runs reads it: the rows mapped (one JSON line), or its rc:
 /// 3 for a repo the ledger does not sync, 4 for a ledger down for every repo (its exit 5), with
-/// the reader's stderr as the cause, else 1.
-fn main_runs(sync: &str, repo: &str) -> Result<String, (i32, String)> {
-    let out = crate::output(Command::new(sync).args(["runs", repo]).stdin(Stdio::null()))
-        .map_err(|e| (1, e.to_string()))?;
+/// the reader's stderr as the cause, else 1. `branch` keeps that branch's runs only (fleet-bench's
+/// cleanup holds read the base's).
+pub fn main_runs(sync: &str, repo: &str, branch: Option<&str>) -> Result<String, (i32, String)> {
+    let mut cmd = Command::new(sync);
+    cmd.args(["runs", repo]).stdin(Stdio::null());
+    if let Some(b) = branch {
+        cmd.args(["--branch", b]);
+    }
+    let out = crate::output(&mut cmd).map_err(|e| (1, e.to_string()))?;
     let why = String::from_utf8_lossy(&out.stderr).into_owned();
     match out.status.code() {
         Some(0) => {}
@@ -105,7 +110,7 @@ pub fn runs_all(p: &Pass, dir: &str) -> Option<PathBuf> {
 fn runs_all_fill(p: &Pass, dir: &str, all: &Path) -> String {
     let read = ledger_repo(dir, p.cache)
         .ok_or((1, String::new()))
-        .and_then(|repo| main_runs(p.sync, &repo));
+        .and_then(|repo| main_runs(p.sync, &repo, None));
     match read {
         Ok(rows) => format!("{rows}\n"),
         Err((3, _)) => "[]\n".into(),

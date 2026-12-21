@@ -258,18 +258,22 @@ pub fn local_md_hm(t: i64) -> String {
     )
 }
 
-/// Days since 1970-01-01 of a `YYYY-MM-DD` (strptime's `%Y-%m-%d`, then timegm, which carries a
-/// day past its month into the next).
-pub fn day_num(s: &str) -> Option<i64> {
-    let shape = s.len() == 10
+/// `s` is shaped `YYYY-MM-DD` (bash's `^[0-9]{4}-[0-9]{2}-[0-9]{2}$`), its digits unchecked.
+pub fn day_shape(s: &str) -> bool {
+    s.len() == 10
         && s.bytes().enumerate().all(|(i, c)| {
             if i == 4 || i == 7 {
                 c == b'-'
             } else {
                 c.is_ascii_digit()
             }
-        });
-    if !shape {
+        })
+}
+
+/// Days since 1970-01-01 of a `YYYY-MM-DD` (strptime's `%Y-%m-%d`, then timegm, which carries a
+/// day past its month into the next).
+pub fn day_num(s: &str) -> Option<i64> {
+    if !day_shape(s) {
         return None;
     }
     let (y, m, dd): (i64, i64, i64) = (

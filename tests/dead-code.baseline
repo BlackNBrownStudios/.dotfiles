@@ -19,3 +19,4 @@ bin gh-run-chain  # run by hand: N green runs of one workflow in a row
 bin mercury-auth-probe  # run by hand: why an app's api pod cannot authenticate to Mercury
 bin path-trace  # run by hand: time every command another command spawns through PATH
 bin proc-callers  # run by hand: sample /proc and list each run of a command with its callers
+sh-fn _test_pick_files  # tests/pick.sh, the CI picker, sources it from tests/, which this lint reads as tests; its other caller, the fleet-bench hold check, judges in Rust since P247

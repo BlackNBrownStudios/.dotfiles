@@ -519,7 +519,7 @@ cmd_transcript_reads() {
 # repo the store does not list (a test fixture's o/r in a pr-link or printed URL, or one
 # `schedules-sync repos` lacks) is skipped, its claims are dropped from every line, and the report names it.
 cmd_run_pr_repos() {
-  local work="$1" repo to unlisted=0
+  local work="$1" repo to mrc unlisted=0
   so_rework_repos "$PROJECT_MAP" > "$work/clones.tsv"
   { cat "$work"/m.*.json; jq -c '{prs: (.prs // [])}' "$work/due.jsonl"; } | jq -r 'select(. != null) | .prs[].repo' |
     sort -u > "$work/repos.due"
@@ -529,7 +529,11 @@ cmd_run_pr_repos() {
     [ -n "$repo" ] || continue
     cmd_run_pr_read "$work" "$repo" && continue
     # A GitHub repo the store does not list may have moved: its claims are read under the slug GitHub answers now.
-    if [[ "$repo" != */*/* ]] && to=$(repo_moved "$repo"); then
+    mrc=1
+    [[ "$repo" == */*/* ]] || { mrc=0; to=$(repo_moved "$repo") || mrc=$?; }
+    # a code repo_moved does not name (127 unbuilt fleet-forge, 64 usage) is no "not moved"
+    [ "$mrc" -le 2 ] || die_stalled "repo_moved $repo failed (rc $mrc)"
+    if [ "$mrc" -eq 0 ]; then
       printf '%s\t%s\n' "$repo" "$to" >> "$work/repos.moved"
     else
       printf '%s\n' "$repo" >> "$work/repos.gone"
