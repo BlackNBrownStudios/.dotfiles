@@ -39,8 +39,8 @@ use std::time::Instant;
 
 use super::cli::NO_ANSWER;
 use super::plumb::lastline;
-use super::pr::{gh, gh_out, reaped, strs, Pr, PR_FLAGS};
-use crate::call::{emit, need, Call};
+use super::pr::{gh, gh_out, reaped, Pr, PR_FLAGS};
+use crate::call::{emit, need, strs, Call};
 use crate::json::{self, Value};
 
 /// The ops this module answers, each with the words it takes (gh and gh-read take any number).
