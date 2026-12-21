@@ -667,6 +667,18 @@ seed_live() {
   cmp "$doc" "$SANDBOX/before.json"
 }
 
+@test "--write: a TERM during a step ends the write before the rename, with the document kept" {
+  landed_fixture
+  local doc="$XDG_STATE_HOME/fleet/state.json"
+  "$REPO_ROOT/.local/bin/fleet-sessions" --write >/dev/null
+  jq '.kept = true' "$doc" > "$SANDBOX/marked.json" && cp "$SANDBOX/marked.json" "$doc"
+  # the stub's parent is the pass itself, so the signal lands while the pass waits on this step
+  printf '#!/usr/bin/env bash\nkill -TERM "$PPID"\n' > "$SANDBOX/bin/fleet-bench"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --write
+  assert_failure 143
+  jq -e .kept "$doc" >/dev/null || fail "a signalled pass wrote the document"
+}
+
 @test "--write: a session says who started it (by, its item's origin) and carries its overdue verdict; an unread fleet-bench eta is named unreadable" {
   landed_fixture
   local doc="$XDG_STATE_HOME/fleet/state.json" since=$(( $(date +%s) - 200 * 60 ))
