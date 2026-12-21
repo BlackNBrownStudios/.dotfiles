@@ -736,6 +736,40 @@ pub fn panel_snapshot() -> Vec<String> {
         .map_or_else(|_| Vec::new(), |t| panel_fresh(&t, crate::clock::now_f64()))
 }
 
+/// Who holds a lease, from the lease record this machine last saw (no network).
+#[derive(Debug, PartialEq)]
+pub enum Holder {
+    /// This machine holds it.
+    Here,
+    /// The machine of this name does.
+    Other(String),
+    /// No machine is known to: no record, or this machine's own lapsed one.
+    Unknown,
+}
+
+/// fleet_lease_host (fleet-hosts.sh), ported: `fleet-lease held --lease L` exit 0 is this machine;
+/// else `fleet-lease holder --lease L` names the holder, unless it names none or this machine
+/// ([`this_host`]), whose record `held` just refused as lapsed.
+pub fn lease_holder(lease: &str) -> Holder {
+    let run = |verb: &str| {
+        let mut c = Command::new("fleet-lease");
+        c.args([verb, "--lease", lease])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null());
+        crate::code_and_out(&mut c)
+    };
+    if run("held").0 == 0 {
+        return Holder::Here;
+    }
+    let (rc, out) = run("holder");
+    let h = out.trim_end_matches('\n');
+    if rc == 0 && !h.is_empty() && h != this_host() {
+        Holder::Other(h.to_string())
+    } else {
+        Holder::Unknown
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

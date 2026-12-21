@@ -16,7 +16,8 @@ merge commit's first parent in CI, else the merge base with origin/main):
   Counted per call, per file, so a second call on a line already counted is one more. A store op is the
   bottom-up step of a port; it is retired when the bash that calls it is ported, and the op with it.
 - lines: the shell-side lines (every tracked file but .md, tests/ and .bats) of each tool the port
-  targets (TOOLS), under .local/src/<tool>.
+  targets (TOOLS), under .local/src/<tool>. An entry moved from .local/bin/<tool> to .local/src/<tool>/<tool>
+  (its link left in .local/bin, as a Rust front does) counts against its old path at REV, for every count.
 
 The rules:
 
@@ -60,7 +61,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..
 from rust_tests import heads_test_module, is_rust_test_file  # noqa: E402
 
 CRATE = ".local/src/fleet/src/"
-TOOLS = ("agent-queue", "agent-land", "fleet-dispatch", "fleet-sessions", "fleet-bench",
+TOOLS = ("agent-queue", "agent-land", "fleet-dispatch", "fleet-sessions", "fleet-bench", "judge-eval",
          "fleet-triage", "claude-acct", "agent-ask", "fleet-shepherd")
 # A shell -c script that sources the lib it is handed: `. "$1"`, `. \"$1\"`, `. "$0"`.
 SOURCES = re.compile(r'\.\s+\\?"\$[0-9]\\?"')
@@ -70,9 +71,9 @@ SOURCES = re.compile(r'\.\s+\\?"\$[0-9]\\?"')
 # counted, and the helper retires with its lib.
 LIB_LITERAL = re.compile(r'([\w./-]+\.sh)"')
 # A bash call into a Rust store op: the tool run with `store`, or a wrapper that does.
-STORE_WRAPPERS = ("aq_store", "bench_store", "acct_store", "sess_store", "_watch_store", "dispatch_store")
+STORE_WRAPPERS = ("aq_store", "bench_store", "acct_store", "sess_store", "_watch_store", "dispatch_store", "je_store")
 STORE_CALL = re.compile(
-    r"(?:\b(?:agent-queue|fleet-bench|fleet-sessions|claude-acct|agent-ask|fleet-shepherd|agent-land|fleet-dispatch)"
+    r"(?:\b(?:agent-queue|fleet-bench|fleet-sessions|claude-acct|agent-ask|fleet-shepherd|agent-land|fleet-dispatch|judge-eval)"
     r'|"\$[A-Za-z_]+(?:/[a-z-]+)?")"?\s+store\s'
     r"|(?<![\w-])(?:" + "|".join(STORE_WRAPPERS) + r")(?![\w-])"
 )
@@ -145,11 +146,26 @@ def storeops(root, files, rev=None):
     return counts
 
 
-def tool_lines(root, files, rev=None, code=False):
-    """tool -> its lines under .local/src/<tool> (code=True: only code lines, for rule 3)."""
+def moved_entries(root, files, base_files, base):
+    """{old: new} for each tool entry moved out of .local/bin to .local/src/<tool>/<tool> since <base>,
+    where its link now stands: the move is the same file, so it counts against its old path at the base."""
+    have, had = set(files), set(base_files)
+    out = {}
+    for path in have - had:
+        parts = path.split("/")
+        old = f".local/bin/{parts[-1]}"
+        if len(parts) == 4 and parts[:2] == [".local", "src"] and parts[2] == parts[3] and old in had \
+                and read_at(root, old, base) is not None:
+            out[old] = path
+    return out
+
+
+def tool_lines(root, files, rev=None, code=False, moves=None):
+    """tool -> its lines under .local/src/<tool> (code=True: only code lines, for rule 3); <moves> names
+    a file at <rev> by the path it has now (moved_entries)."""
     counts = collections.Counter()
     for path in files:
-        parts = path.split("/")
+        parts = (moves or {}).get(path, path).split("/")
         if len(parts) < 4 or parts[:2] != [".local", "src"] or parts[2] not in TOOLS:
             continue
         if path.endswith((".md", ".bats")) or "/tests/" in path or "/test/" in path:
@@ -176,13 +192,13 @@ def ratio_conf(text):
     return ratio, floor, ports
 
 
-def port_counts(root, files, rev, ports):
+def port_counts(root, files, rev, ports, moves=None):
     """tool -> (Rust code lines under its crate dir, its bash code lines) over <files> at <rev>."""
-    bash = tool_lines(root, files, rev, code=True)
+    bash = tool_lines(root, files, rev, code=True, moves=moves)
     return {t: (sum(1 for _ in crate_code_lines(root, files, rev, d)), bash[t]) for t, (_, _, d) in ports.items()}
 
 
-def ratio_findings(root, base, files, now_c, then_c):
+def ratio_findings(root, base, files, now_c, then_c, moves):
     """Rule 3's findings, and a line to print when it is skipped. The bar is the conf at REV; the conf
     at head is only parsed, so a broken one fails the change that writes it, never the ones after."""
     out = []
@@ -203,7 +219,7 @@ def ratio_findings(root, base, files, now_c, then_c):
         return out, f"no ratio line in {RATIO_CONF} at {base}, the ratio rule skipped"
     ports = {t: v for t, v in ports.items() if any(p.startswith(v[2]) for p in now_c + then_c)}
     head, cut_now, cut_then = (port_counts(root, files, None, ports), port_counts(root, now_c, None, ports),
-                               port_counts(root, then_c, base, ports))
+                               port_counts(root, then_c, base, ports, moves))
     for t, (bash0, rust0, _) in sorted(ports.items()):
         # REV's totals: head's, less the changed files at head, plus the same files at REV.
         rust, bash = head[t]
@@ -296,6 +312,21 @@ def self_test():
         put(".local/lib/c.sh", '#!/usr/bin/env bash\nc() { aq_store w; }\n')
         checks.append(("a shrink never lifts a store-op call outside the tool's tree", against() == 1))
         commit("lifts")
+        entry = '#!/usr/bin/env bash\nf() { "$ASK" store op; }\ng() { :; }\n'
+        put(".local/bin/agent-land", entry)
+        commit("entry in bin")
+        ratchet_git(d, "rm", "-q", ".local/bin/agent-land")
+        put(".local/src/agent-land/agent-land", entry)
+        os.makedirs(os.path.join(d, ".local/bin"), exist_ok=True)
+        os.symlink("../src/agent-land/agent-land", os.path.join(d, ".local/bin/agent-land"))
+        ratchet_git(d, "add", "-A")
+        checks.append(("a tool entry moved out of .local/bin, its link left, is not new bash or a new call",
+                       against("--title", "feat(land): front") == 0))
+        put(".local/src/agent-land/agent-land", entry + 'h() { "$ASK" store op2; }\n')
+        checks.append(("the moved entry grown fails as its old path would (negative control)",
+                       against("--title", "feat(land): front") == 1))
+        put(".local/src/agent-land/agent-land", entry)
+        commit("moved")
         dsh, drs = ".local/src/fleet-dispatch/d.sh", ".local/src/fleet/src/dispatch/m.rs"
 
         def code(n, name="f"):
@@ -382,9 +413,11 @@ def main():
     have = site_counts(root, files)
     now_c, then_c = sorted(changed & set(files)), sorted(changed & set(base_files))
     # Unchanged files count the same at REV, so the delta over the changed ones is the whole delta.
-    grew, was = site_counts(root, now_c), site_counts(root, then_c, a.base)
+    moves = moved_entries(root, files, base_files, a.base)
+    grew = site_counts(root, now_c)
+    was = {(k, moves.get(p, p)): n for (k, p), n in site_counts(root, then_c, a.base).items()}
     now = tool_lines(root, files)
-    cut_now, cut_then = tool_lines(root, now_c), tool_lines(root, then_c, a.base)
+    cut_now, cut_then = tool_lines(root, now_c), tool_lines(root, then_c, a.base, moves=moves)
     then = {t: now[t] - cut_now[t] + cut_then[t] for t in TOOLS}
 
     up = {key: grew.get(key, 0) - was.get(key, 0) for key in set(grew) | set(was)}
@@ -414,7 +447,7 @@ def main():
                     out.append(f"lines {t}: {then[t]} -> {now[t]}. A non-fix change to a tool the port targets adds no net bash: write it in Rust, or delete as much as it adds")
     else:
         print("port-ratchet: no PR title, the lines rule skipped")
-    found, skipped = ratio_findings(root, a.base, files, now_c, then_c)
+    found, skipped = ratio_findings(root, a.base, files, now_c, then_c, moves)
     out += found
     if skipped:
         print(f"port-ratchet: {skipped}")

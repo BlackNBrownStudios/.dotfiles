@@ -8,7 +8,7 @@
 use crate::json::{self, Value};
 use crate::var;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// `AGENTCTL_CALLS`, else `${XDG_STATE_HOME:-~/.local/state}/agentctl/calls.jsonl`.
 pub fn path() -> PathBuf {
@@ -23,6 +23,45 @@ pub fn path() -> PathBuf {
         PathBuf::from(state)
     };
     state.join("agentctl/calls.jsonl")
+}
+
+/// The call log at `calls` and its rotations (`calls.jsonl.N`, the older ones gzipped), in name order.
+pub fn files(calls: &Path) -> Vec<PathBuf> {
+    let (Some(dir), Some(base)) = (calls.parent(), calls.file_name().and_then(|b| b.to_str()))
+    else {
+        return Vec::new();
+    };
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    };
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|d| {
+            d.flatten()
+                .filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with(base)))
+                .map(|e| e.path())
+                .collect()
+        })
+        .unwrap_or_default();
+    files.sort();
+    files
+}
+
+/// Every line of the call log and its rotations, the gzipped ones read through `zcat -f`; empty
+/// when there is no log.
+pub fn text(calls: &Path) -> String {
+    let files = files(calls);
+    if files.is_empty() {
+        return String::new();
+    }
+    let mut cmd = std::process::Command::new("zcat");
+    cmd.arg("-f")
+        .arg("--")
+        .args(&files)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    crate::code_and_out(&mut cmd).1
 }
 
 /// The name a call is recorded (and budgeted) under: AGENTCTL_AGENT, else AGENTCTL_NAME; empty

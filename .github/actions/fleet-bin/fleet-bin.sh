@@ -29,7 +29,7 @@ inputs() {
   # them (unit/ci_front_inputs.bats).
   printf '%s\n' tests/rust-toolchain tests/Dockerfile \
     .local/src/agent-core .local/src/project-map .local/src/fleet .local/src/agent-land \
-    .local/src/fleet-bench .local/src/fleet-dispatch .local/src/fleet-sessions \
+    .local/src/fleet-bench .local/src/fleet-dispatch .local/src/fleet-sessions .local/src/judge-eval \
     .config/agent-stores/stores.json .local/lib/board-keys.sh .local/lib/plan-phases.sh .local/lib/human-ask.sh .local/lib/end-reasons.conf .local/src/agent-run/lib/sandbox.sh .local/lib/agent-proof.sh .local/lib/judge.sh \
     .local/src/agent-run/lib/budget.sh .local/src/agent-run/lib/calls.sh .local/src/tmux/panel-palette.sh \
     .local/lib/test-pick.sh .local/lib/triage-routes.sh .local/lib/main-state.sh .local/lib/fleet-worker-panel.sh \
@@ -38,7 +38,7 @@ inputs() {
     tests/fixtures/time-use-commands.tsv tests/fixtures/typed-prompts.tsv
 }
 
-front_paths() { printf "$REL/%s\n" agent-queue agent-land claude-acct agent-ask fleet-bench fleet-dispatch fleet-sessions fleet-forge fleet-shepherd agent-core; }
+front_paths() { printf "$REL/%s\n" agent-queue agent-land claude-acct agent-ask fleet-bench fleet-dispatch fleet-sessions judge-eval fleet-forge fleet-shepherd agent-core; }
 
 # fronts_key <rev>: an input missing at rev hashes as missing, so adding it later moves the key.
 fronts_key() {
