@@ -396,7 +396,7 @@ fn close_plan_rows(
         "" => return Vec::new(),
         p => plans::canon(p, home),
     };
-    let Some(ids) = plans::rows_due(&plan) else {
+    let Ok(ids) = plans::rows_due(&plan) else {
         return Vec::new();
     };
     let merged = kv(head, "merged").split(' ').next().unwrap_or("");

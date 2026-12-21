@@ -108,14 +108,19 @@ impl Item {
     }
 
     /// A canary replays a landed phase's task word for word and owns no phase.
-    fn replay(&self) -> bool {
+    pub fn replay(&self) -> bool {
         self.from == "canary"
     }
 
     /// PLAN_ITEMS_JQ `names_plan`: its `plan:` is a file of that name, or (a canary aside) its task
     /// names the file.
     pub fn names_plan(&self, plan: &str) -> bool {
-        let b = base(plan);
+        self.names_base(base(plan))
+    }
+
+    /// PLAN_ITEMS_JQ `names_base`: names_plan for a plan file's name, which a caller that tests many
+    /// plans against many items has cut once (bench/epics.rs, ar-8853).
+    pub fn names_base(&self, b: &str) -> bool {
         base(&self.plan) == b || (!self.replay() && self.task.contains(&format!("/{b}")))
     }
 
