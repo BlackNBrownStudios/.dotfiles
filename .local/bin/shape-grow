@@ -53,7 +53,9 @@ map and the counts at its base are that plan, "Concern map at 24381e1e9").
 Escape: only a copy and grown fleet bash have one. --body names a file, or - for stdin (the PR body; pre-push passes the pushed
 commit messages), whose lines "Dup: <row id> <name or path>..." cover the copies they list (a copy's name is
 the function, the constant, or for a block the path it copies), and "Bash: <row id> <tool>..." the tools
-whose bash it grows (the row is the one that carries the tool to Rust, which then owes the lines). A grown function, file or call site has no
+whose bash it grows (the row is the one that carries the tool to Rust, which then owes the lines). A tool whose
+`.local/bin` entry at <base> is a Rust front (a link into a cargo target dir) has no `Bash:` escape: its logic
+already runs in Rust, so the fix goes there. A grown function, file or call site has no
 escape: the epic's allowance for one ("Split:") ended with its last phase (ar-6688 P11), so the fix is the
 split. A covered line is printed with its escape and does not fail. That the row is open on a board and
 names each one is checked by agent-land, the only reader of the boards.
@@ -1015,13 +1017,34 @@ def stem(name):
     return re.sub(r'\.[a-z]+$', '', name)
 
 
+def bin_links(ref, cwd):
+    """entry name -> link target, for each `.local/bin` entry at <ref> that is a link."""
+    r = git(['ls-tree', '-r', '-z', '--full-tree', ref, '--', '.local/bin'], cwd)
+    links = {}
+    for rec in r.stdout.split('\0'):
+        if rec.startswith('120000 '):
+            meta, path = rec.split('\t', 1)
+            links[path] = meta.split()[2]
+    texts = blobs(cwd, sorted(set(links.values())))
+    return {os.path.basename(path): texts[sha].strip() for path, sha in links.items()}
+
+
+# A Rust front: a `.local/bin` link into a cargo target dir (`../src/fleet/target/release/agent-land`).
+RUST_FRONT = re.compile(r'\.\./src/[^/]+/target/[^/]+/[^/]+')
+
+
+def rust_fronts(ref, cwd):
+    """The tools whose `.local/bin` entry at <ref> is a Rust front: a `Bash:` line covers none of them, since
+    their logic already runs in Rust and the fix goes there (reactive-castle P4: agent-land grew 2894 -> 3147
+    bash lines behind `Bash:` lines after its Rust front landed)."""
+    return {name for name, target in bin_links(ref, cwd).items() if RUST_FRONT.fullmatch(target)}
+
+
 def folder_tools(ref, cwd):
     """name -> folder: the tools whose `.local/bin` entry is a link into a `.local/src/<folder>/`, by
     folder name, and by entry name when the folder has one entry."""
-    r = git(['ls-tree', '-r', '-z', '--full-tree', ref, '--', '.local/bin'], cwd)
-    shas = [rec.split()[2] for rec in r.stdout.split('\0') if rec.startswith('120000 ')]
     entries = {}
-    for target in blobs(cwd, shas).values():
+    for target in bin_links(ref, cwd).values():
         m = re.fullmatch(r'\.\./src/([\w.-]+)/([\w.-]+)', target.strip())
         if m:
             entries.setdefault(m.group(1), []).append(stem(m.group(2)))
@@ -1404,10 +1427,13 @@ def main(argv):
         return 2
     files = list(changed(r.stdout))
     esc = escapes(body)
+    fronts = rust_fronts(base, cwd) if esc['Bash'] else set()
     failed = 0
     for kind_, key, line in (grow_hits(files, base, head, cwd) + copy_hits(files, base, head, cwd, conf)
                              + coupling_hits(files, base, head, cwd)):
         row = esc.get(kind_, {}).get(key)
+        if row and kind_ == 'Bash' and key in fronts:
+            line, row = f'{line} (no Bash: escape, {key} has a Rust front)', None
         print(f'{line} [{kind_}: {row}]' if row else line)
         failed += not row
     if failed:
@@ -1417,8 +1443,8 @@ def main(argv):
               '.local/lib when two tools share it). A copy: use or extend the one it names instead of adding a second; a namesake that does another job: rename it. Only a copy that '
               'cannot be avoided here has an escape: the PR body names an open board row that names it, "Dup: <row id> <name or path>...". '
               'Grown fleet bash: write the logic in the fleet crate, or delete as many lines of the tool; a fix that cannot shrink it names '
-              'the open row that carries the tool to Rust and names it, "Bash: <row id> <tool>..."; '
-              'CI reads the body when its lint job runs, so push or re-run that job after adding the line', file=sys.stderr)
+              'the open row that carries the tool to Rust and names it, "Bash: <row id> <tool>..." (a tool whose .local/bin entry is a Rust front has no escape: '
+              'its fix goes in the fleet crate); CI reads the body when its lint job runs, so push or re-run that job after adding the line', file=sys.stderr)
     return 1 if failed else 0
 
 
