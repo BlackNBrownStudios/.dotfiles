@@ -129,11 +129,11 @@ row_task() {
 # pass's starts: the dispatch hold, a closed gate or a full pace target stops starts only, never board -> queue.
 # Only the promote hold and a board behind origin (fill_day) stop it (the human, 2026-12-01: nothing stops
 # board -> queue): promote never reads how deep the queue is.
-# The run verb calls it after the pass, under its lock, just before the judge (main).
+# The run verb calls it after the pass, under its lock, just before the judge (main). A pass that started sessions walks again: the early fill ran before them.
 promote_ready() {
   # The pass's own fill already took every row the board offered, and the judge ran once a pass: a second
   # walk this pass would find the same rows (a sibling picks left out for a promoted row's area waits for the next pass), about 20s for none (ar-7459).
-  if [ -n "${FILL_DRAINED:-}" ]; then say "promote: this pass's fill took every row the board offers, so the board is not walked again"; return 0; fi
+  if [ -n "${FILL_DRAINED:-}" ] && [[ "${STARTED:-}" != [1-9]* ]]; then say "promote: this pass's fill took every row the board offers, so the board is not walked again"; return 0; fi
   fill_day
 }
 

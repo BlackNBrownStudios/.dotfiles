@@ -377,6 +377,20 @@ EOF
   assert_equal "$(cut -d' ' -f1 "$FILL_HELD_REC")" 0
 }
 
+@test "fill: a board behind origin holds the fill whole, a #requested row included (ar-5954; the ask floor's exemption went with the floor, ar-11031)" {
+  game_ready
+  stub store-sync 'exit 1'
+  DRY=0 JUDGE_RC='' fill_day
+  [ -n "$FILL_HELD" ] || fail "a stale board did not hold the fill"
+  assert_equal "$FILLED" 0
+  # NEGATIVE CONTROL: the store up to origin, the same board promotes.
+  stub store-sync 'exit 0'
+  FRESH_BOARD=''   # the store check is read once a process
+  DRY=0 JUDGE_RC='' fill_day
+  assert_equal "$FILL_HELD" ''
+  assert_equal "$FILLED" 1
+}
+
 @test "fill: a store brought up to origin reads each store by an origin fetch, never a full sync or a sync.log age, then promotes (ar-5954, ar-8263)" {
   game_ready
   stub store-sync 'echo "sync $*" >> "$NOTES_FIXTURE/calls.log"'

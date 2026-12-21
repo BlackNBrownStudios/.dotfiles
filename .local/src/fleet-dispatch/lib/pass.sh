@@ -784,8 +784,8 @@ cmd_run() {
   { [ "$EARLY_RC" = 0 ] && backfill_fill "" "$why"; } || { settle FAILED "$(judge_failed)"; return 1; }; pass_mark fill
   if [ "$DRY" = 1 ]; then [ "$FILLED" -gt 0 ] || settle_board NOOP "no row qualifies this pass${FLOOR_SHORT:+; $FLOOR_SHORT}"; return 0; fi
   [ "$room" -gt 0 ] || return 0
-  # Rows the early promote queued were in the queue pass above; only a backfill fill (after an empty early one) has rows it has not seen.
-  [ "$EARLY_FILLED" = 0 ] || return 0
+  # Rows the early promote queued were in the queue pass above; only a backfill fill (after an empty early one) or a held queue pass has rows it did not start.
+  [ "$EARLY_FILLED" = 0 ] || [ -n "$QUEUE_HELD$CHECKOUT_HELD" ] || return 0
   # Past the gates already: what fill promoted starts now, through the same start as any item.
   pass_queue && items=$NEXT_QUEUED || { settle FAILED "the queue's runnable items could not be read"; return 1; }
   [ -n "$items" ] || { settle_board NOOP "no row qualifies this pass${FILL_HELD:+; the fill held: $FILL_HELD}${FLOOR_SHORT:+; $FLOOR_SHORT}"; return 0; }

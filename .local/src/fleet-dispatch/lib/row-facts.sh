@@ -248,7 +248,7 @@ sprint_rows_ready() {
 }
 
 # row_sprint <project> <id> -> 0 when an open sprint holds the row (SPRINT_ROW), else 1: a candidate's
-# `sprint`, which RANK_JQ ranks first as `cleanup` ranks a cleanup row, and promote tags the item with.
+# `sprint`, which RANK_JQ ranks right after a `#requested` row, as `cleanup` ranks a cleanup row, and promote tags the item with.
 row_sprint() { row_sprint_set "$1" "$2"; echo "$SPRINT"; }
 
 # row_sprint_set <project> <id> -> sets SPRINT as row_sprint prints it, and UNCOMMITTED: 1 for a sprint row its
