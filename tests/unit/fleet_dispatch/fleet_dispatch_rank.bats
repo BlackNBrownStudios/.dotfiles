@@ -550,7 +550,7 @@ man   unjudged  app app row  [#high, alpha]  blocked: no worker covers app: it i
   assert_output 'suggest: no open agent row'
   run cmd_suggest --json
   assert_success
-  assert_output ''
+  assert_output --partial 'board row k3 left out'
 }
 
 @test "rank: the feed rank (due, priority, age) orders every project's rows, each named in why; a focus project ranks nothing" {
@@ -584,6 +584,33 @@ game low: fleet, #low, beta, 4d old"
   cands=$(c alpha-urgent 1 0 alpha; c prod-high 1 1 prod; c beta-high 1 1 beta; c asked 0 2 alpha)
   run jq -sr "$RANK_JQ"'rank | map(.key) | join(" ")' <<<"$cands"
   assert_output 'asked prod-high beta-high alpha-urgent'
+}
+
+@test "rank-fields --missing 1 ranks a row with no why and leaves one that has a why; a line that is no JSON fails the op" {
+  run dispatch_store rank-fields --today 2026-11-05 --missing 1 <<<'{"text":"- [ ] a #due1105","stage":"beta","prio":1}
+{"text":"x","why":"kept","stage":"beta"}'
+  assert_success
+  assert_equal "$(jq -r .why <<<"$output" | paste -sd'|')" 'due today, #high, beta|kept'
+  run dispatch_store rank-fields --today 2026-11-05 <<<'{"text":"a"}
+not json'
+  assert_failure
+}
+
+@test "candidate-rows: one record of each mode becomes the candidate object, and a record cut short is named and left out" {
+  rec() { local IFS=$'\x1f'; printf '%s\x1e' "$*"; }
+  run dispatch_store candidate-rows --mode open --profile bnb --project game --stage beta --repo /r/game --today 2026-11-05 --active false \
+    <<<"$(rec k1 '- [ ] plain #c1001' '"d"' sg 0 0 ln 1 high 2 fleet 1 1 1 0 '' fix 0 0 M '' 7000000 '' '' '' agent '')"
+  assert_success
+  assert_equal "$(jq -r '"\(.key) \(.project) \(.prio) \(.worker) \(.due) \(.why)"' <<<"$output")" 'k1 game 1 fleet 3 fleet, #high, beta, 35d old'
+  run dispatch_store candidate-rows --mode t3 --profile bnb --project game --stage beta --repo /r/game --observer '#kpi/' \
+    <<<"$(rec k2 '- [ ] watch #kpi/x' '"d"' sg 0 '#kpi/x watch' ln 1 high 4 M 1 7000000 1 0 '' '' '')"
+  assert_success
+  assert_equal "$(jq -r '"\(.key) \(.tier) \(.rank) \(.order)"' <<<"$output")" 'k2 3 0 4'
+  run dispatch_store candidate-rows --mode t3 --profile bnb --project game --stage beta --repo /r/game --observer '[' <<<"$(rec k3 a)"
+  assert_failure
+  run dispatch_store candidate-rows --mode t3 --profile bnb --project game --stage beta --repo /r/game --observer 'x' <<<"$(rec k3 a)"
+  assert_success
+  assert_output ''
 }
 
 @test "kinds: kinds.json names every notes-cli row type and no other, each with rank, entry, rung, exit and enabled, and none with stages or off" {

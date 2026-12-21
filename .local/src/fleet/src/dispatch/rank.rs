@@ -8,12 +8,14 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! rank-fields --today YYYY-MM-DD [--missing 1] < JSON lines
 //!                                        each row with due, due_in, age, req and why added; with --missing 1 only a row with no `why` (trainee_rows)
-//! candidate-rows --mode open|t3 --profile P --project N --stage S --repo R --today D [--active true|false] [--pidle POOL] [--observer ERE] < records
+//! candidate-rows --mode open|t3 --profile P --project N --stage S --repo R [--pidle POOL] < records
+//!                                        open also takes --today D and --active true|false; t3 takes --observer ERE (POSIX, case-blind; one that does not compile fails the op)
 //!                                        one JSON line per record: open (cmd_candidates, ranked) fields `key US text US details-json US dsig US planned US plan US line US prio US priority US tier US worker US wrank US cleanup US sprint US uncommitted US nobody US kind US krank US fault US size US off US frank US gates US gwait US rdue US owner US signed`;
 //!                                        t3 (t3_rows, not ranked: t3_picks does) fields `key US text US details-json US dsig US planned US body US line US prio US priority US order US size US cleanup US frank US sprint US uncommitted US gates US row-tier US signed`.
 //!                                        A record that does not read is named on stderr and left out.
 
 use super::op::Ops;
+use super::rollup::s;
 use crate::call::{emit, need};
 use crate::ere::Ere;
 use crate::json::{self, Value};
@@ -24,7 +26,7 @@ pub(super) const OPS: &Ops = &[
         let missing = c.flag("--missing").is_some_and(|m| m == "1");
         let regs = Regs::new();
         let mut out = Vec::new();
-        for mut row in json::values(&c.stdin_text()?) {
+        for mut row in json::slurp(&c.stdin_text()?, "rank-fields")? {
             if !missing || !row.at("why").truthy() {
                 rank_fields(&mut row, &today, &regs);
             }
@@ -85,9 +87,14 @@ pub(super) const OPS: &Ops = &[
                     });
                 }
                 "t3" => {
-                    let obs = need(c, "--observer")?;
-                    let (req, obs) = (Ere::new("(^| )#requested( |$)"), Ere::icase(obs));
-                    each(&|f| t3_row(&b, (&req, &obs, need(c, "--observer")?.is_empty()), f));
+                    let pat = need(c, "--observer")?;
+                    let (req, obs) = (Ere::new("(^| )#requested( |$)"), Ere::icase(pat));
+                    if !obs.ok() {
+                        return Err(format!(
+                            "candidate-rows: --observer {pat:?} is no POSIX ERE"
+                        ));
+                    }
+                    each(&|f| t3_row(&b, (&req, &obs, pat.is_empty()), f));
                 }
                 m => return Err(format!("candidate-rows: --mode {m} is open or t3")),
             }
@@ -181,11 +188,17 @@ fn offset(re: &Ere, body: &str, today: &Today) -> Option<i64> {
     Some(day0(&format!("{year}-{m}-{d}"))? - today.day)
 }
 
-/// rank_fields: due (0 overdue, 1 today, 2 within three days, 3 later or none), due_in, age, req
-/// and the `why` that names the counted inputs. A due date half a year back is next year's, a
-/// created date in the future is last year's. The row's own `#due` against the release's
-/// `release_due`: the sooner one counts, and the why says "release" when it is the release's.
-pub(super) fn rank_fields(row: &mut Value, today: &Today, regs: &Regs) {
+/// The counted inputs of a row's rank: the days to its due date (its own `#due` or its release's,
+/// whichever is sooner), the bucket that falls in, its age and whether it was requested.
+struct Counted {
+    dd: Option<i64>,
+    rel: &'static str,
+    due: i64,
+    age: i64,
+    req: i64,
+}
+
+fn counted(row: &Value, today: &Today, regs: &Regs) -> Counted {
     let text = row.at("text").as_str().unwrap_or("").to_string();
     let b = text.split("<!--").next().unwrap_or("");
     let own = offset(&regs.due, b, today).map(|n| if n < -180 { n + 365 } else { n });
@@ -195,15 +208,12 @@ pub(super) fn rank_fields(row: &mut Value, today: &Today, regs: &Regs) {
         .and_then(day0)
         .map(|d| d - today.day);
     let dd = [own, rd].into_iter().flatten().min();
-    let rel = if matches!((rd, own), (Some(_), None))
-        || matches!((rd, own), (Some(r), Some(o)) if r < o)
-    {
-        "release "
-    } else {
-        ""
+    let release_sooner = match (rd, own) {
+        (Some(_), None) => true,
+        (Some(r), Some(o)) => r < o,
+        _ => false,
     };
     let created = offset(&regs.created, b, today).map(|n| if n > 0 { n - 365 } else { n });
-    let age = created.map_or(0, |n| -n);
     let due = match dd {
         None => 3,
         Some(n) if n < 0 => 0,
@@ -211,16 +221,28 @@ pub(super) fn rank_fields(row: &mut Value, today: &Today, regs: &Regs) {
         Some(n) if n <= 3 => 2,
         Some(_) => 3,
     };
-    let req = i64::from(!regs.requested.is_match(b));
-    let int = |n: Option<i64>| n.map_or(Value::Null, |n| Value::Num(n as f64));
-    row.put("due", int(Some(due)));
-    row.put("due_in", int(dd));
-    row.put("age", int(Some(age)));
-    row.put("req", int(Some(req)));
+    Counted {
+        dd,
+        rel: if release_sooner { "release " } else { "" },
+        due,
+        age: created.map_or(0, |n| -n),
+        req: i64::from(!regs.requested.is_match(b)),
+    }
+}
+
+/// The words of a row's `why`, in the order the ranking reads them.
+fn why_words(row: &Value, k: &Counted) -> Vec<String> {
+    let nonempty = |key: &str| {
+        row.at(key)
+            .as_str()
+            .filter(|w| !w.is_empty())
+            .map(String::from)
+    };
     let mut why: Vec<String> = Vec::new();
     if row.at("sprint").as_f64() == Some(0.0) {
+        let unc = row.at("uncommitted").as_f64() == Some(1.0);
         why.push(
-            if row.at("uncommitted").as_f64() == Some(1.0) {
+            if unc {
                 "open sprint, uncommitted"
             } else {
                 "open sprint"
@@ -231,37 +253,28 @@ pub(super) fn rank_fields(row: &mut Value, today: &Today, regs: &Regs) {
     if row.at("cleanup").as_f64() == Some(0.0) {
         why.push("cleanup".into());
     }
-    if let Some(p) = row
-        .or("pool_idle", &Value::Null)
-        .as_str()
-        .filter(|p| !p.is_empty())
-    {
-        why.push(format!("idle pool {p}"));
-    }
-    match dd {
+    why.extend(nonempty("pool_idle").map(|p| format!("idle pool {p}")));
+    let rel = k.rel;
+    match k.dd {
         Some(n) if n < 0 => why.push(format!("{rel}overdue {}d", -n)),
         Some(0) => why.push(format!("{rel}due today")),
         Some(n) if n <= 3 => why.push(format!("{rel}due in {n}d")),
         _ => {}
     }
-    if req == 0 {
+    if k.req == 0 {
         why.push("requested".into());
     }
-    if let Some(w) = row
-        .or("worker", &Value::Null)
-        .as_str()
-        .filter(|w| !w.is_empty())
-    {
-        why.push(w.into());
-    }
-    let prio = match row.at("prio").as_f64() {
-        Some(0.0) => Some("#urgent"),
-        Some(1.0) => Some("#high"),
-        Some(2.0) => Some("#normal"),
-        Some(3.0) => Some("#low"),
-        _ => None,
-    };
-    why.extend(prio.map(String::from));
+    why.extend(nonempty("worker"));
+    why.extend(
+        match row.at("prio").as_f64() {
+            Some(0.0) => Some("#urgent"),
+            Some(1.0) => Some("#high"),
+            Some(2.0) => Some("#normal"),
+            Some(3.0) => Some("#low"),
+            _ => None,
+        }
+        .map(String::from),
+    );
     if row.at("fault").truthy() {
         why.push("fault".into());
     }
@@ -270,19 +283,30 @@ pub(super) fn rank_fields(row: &mut Value, today: &Today, regs: &Regs) {
         Value::Null => String::new(),
         s => s.text(),
     });
-    if age > 0 {
-        why.push(format!("{age}d old"));
+    if k.age > 0 {
+        why.push(format!("{}d old", k.age));
     }
-    row.put("why", Value::Str(why.join(", ")));
+    why
+}
+
+/// rank_fields: due (0 overdue, 1 today, 2 within three days, 3 later or none), due_in, age, req
+/// and the `why` that names the counted inputs. A due date half a year back is next year's, a
+/// created date in the future is last year's. The row's own `#due` against the release's
+/// `release_due`: the sooner one counts, and the why says "release" when it is the release's.
+pub(super) fn rank_fields(row: &mut Value, today: &Today, regs: &Regs) {
+    let k = counted(row, today, regs);
+    let int = |n: Option<i64>| n.map_or(Value::Null, |n| Value::Num(n as f64));
+    row.put("due", int(Some(k.due)));
+    row.put("due_in", int(k.dd));
+    row.put("age", int(Some(k.age)));
+    row.put("req", int(Some(k.req)));
+    let why = why_words(row, &k).join(", ");
+    row.put("why", Value::Str(why));
 }
 
 /// One record's field as the JSON jq's `fromjson` reads from it.
 fn fj(s: &str) -> Result<Value, String> {
     json::parse(s).ok_or(format!("{s:?} is no JSON"))
-}
-
-fn s(x: &str) -> Value {
-    Value::Str(x.to_string())
 }
 
 fn is_one(v: &Value) -> Value {
@@ -549,9 +573,8 @@ mod tests {
         pidle: "",
     };
 
-    #[test]
-    fn an_open_record_is_the_candidate_object_with_what_its_gates_and_nobody_add() {
-        let f = rec(&[
+    fn open_fields() -> Vec<&'static str> {
+        rec(&[
             "k1",
             "- [ ] game plain #c1001",
             "\"d\"",
@@ -579,12 +602,22 @@ mod tests {
             "",
             "agent",
             "",
-        ]);
+        ])
+    }
+
+    #[test]
+    fn an_open_record_is_the_candidate_object_with_what_its_gates_and_nobody_add() {
+        let f = open_fields();
         let v = open_row(&BOARD, &Value::Bool(false), &f).unwrap();
         assert_eq!(
             v.to_json(),
             r##"{"profile":"bnb","project":"game","stage":"beta","owner":"agent","key":"k1","text":"- [ ] game plain #c1001","repo":"/r/game","prio":1,"priority":"high","tier":2,"line":"ln","worker":"fleet","wrank":1,"frank":7000000,"cleanup":1,"sprint":1,"uncommitted":0,"details":"d","dsig":"sg","planned":false,"kind":"fix","krank":0,"fault":false,"row_size":"M"}"##
         );
+    }
+
+    #[test]
+    fn an_open_records_gates_and_nobody_add_their_fields_and_a_bad_field_leaves_it_out() {
+        let f = open_fields();
         // a gate wait, and a row whose gates all cleared: gated, signed by a sign-off
         let mut g = f.clone();
         g[22] = "ask/ab/x";

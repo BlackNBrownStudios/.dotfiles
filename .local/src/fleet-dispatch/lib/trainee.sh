@@ -674,7 +674,7 @@ trainee_rows() {
   for prof in "${projects[@]}"; do [ -z "$prof" ] || walks+=("t3"$'\t'"$prof" "open"$'\t'"$prof"); done
   fan_out "$w" trainee_walk -- "${walks[@]}" >"$d/rows" || { echo "fleet-dispatch: trainee_rows: a board walk failed" >&2; rm -rf "$d"; return 1; }
   # a tier-3 row carries no why yet: the store ranks it, as it does t3_picks' rows
-  dispatch_store rank-fields --today "${DISPATCH_TODAY:-$(date +%F)}" --missing 1 <"$d/rows" |
+  dispatch_store rank-fields --today "${DISPATCH_TODAY:-$(date +%F)}" --missing 1 <"$d/rows" >"$d/ranked" || { echo "fleet-dispatch: trainee_rows: rank-fields failed" >&2; rm -rf "$d"; return 1; }
   # bounded: one line per dispatch policy rule; project area names, one per project
   jq -sc --slurpfile triage_queued <(triage_queued_json "$(cat "$d/rows")") --argjson prules "$(policy_rules)" --argjson games "$(dispatch_store game-areas <"$d/rows")" \
     --slurpfile v <(latest_verdicts) --slurpfile b "$d/board" "$RANK_JQ$ROW_JQ"'
@@ -684,7 +684,7 @@ trainee_rows() {
       | select($d == null or ($d.verdict != "failed" and (if $c.gated == true then ($d | compliance_held($c) | not)
           else $d.verdict != "skip" or (($d | usable($prules)) and ($d | holds($c))) == false end)))
       | . + {area: row_area($d; $games), brief: ($briefs[[.project, .owner, .key] | tostring] // "")})
-    | unique_by([.project, .key]) | rank | .[]'
+    | unique_by([.project, .key]) | rank | .[]' "$d/ranked"
   rm -rf "$d"
 }
 
