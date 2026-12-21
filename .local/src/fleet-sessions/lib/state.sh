@@ -94,54 +94,8 @@ eta_cells() {
 # changing, and reason rides along to explain a stage change. Newer cells come last so a
 # watch.state written before them still lines up. now is what WHY shows: on a WORKING row, the
 # session's last action (its reason only says busy or shell), else the reason. NIGHTLY, CHECKOUT and SHARED
-# rows are rendered separately.
-board_cells() {
-  awk -F'\t' -v OFS='\t' -v etaf="${1:-}" -v order="$BUCKET_ORDER" '
-    # minutes -> 45m, 3h12m, 2d4h; "-" when the session start is unknown
-    function dur(m) {
-      if (m !~ /^[0-9]+$/) return "-"
-      if (m < 60) return m "m"
-      if (m < 1440) return int(m / 60) "h" (m % 60) "m"
-      return int(m / 1440) "d" int((m % 1440) / 60) "h"
-    }
-    # minutes -> 45m or 3h, rounded: a share of an age, not a clock. "-" when none or unknown.
-    function hrs(m) {
-      if (m !~ /^[0-9]+$/ || m == 0) return "-"
-      return m < 60 ? m "m" : int(m / 60 + 0.5) "h"
-    }
-    # the largest wait that is not work, named; a tie goes to the first of gate, test, jobs, you, parked
-    function wait_cell(g, t, j, h, p,    n, i, v, top, name) {
-      n = split(g " " t " " j " " h " " p, v, " ")
-      for (i = 1; i <= n; i++) if (v[i] + 0 > top + 0) { top = v[i]; name = i }
-      return name ? wait_names[name] " " hrs(top) : "-"
-    }
-    BEGIN {
-      n = split(order, o, " "); for (i = 1; i <= n; i++) rank[o[i]] = i
-      split("gate test jobs you parked", wait_names, " ")
-      if (etaf != "") while ((getline l < etaf) > 0) { split(l, kv, "\t"); eta[kv[1]] = kv[2] }
-    }
-    $1 == "NIGHTLY" || $1 == "CHECKOUT" || $1 == "SHARED" { next }
-    {
-      t = $2; sub(/^[^\/]*\//, "", t)
-      git = ($5 != "-")
-      sync = !git || $20 == "-" ? "-" : ($20 == 0 ? "current" : $20 " behind")
-      conf = !git ? "-" : ($21 == "yes" ? "CONFLICT" : $21)
-      tree = !git ? "-" : ($24 > 0 ? $24 " dirty" : ($25 > 0 ? $25 " ahead" : "clean"))
-      pr = $6 == "-" ? "-" : "#" $6 " " tolower($22)
-      ci = $23 == "-" ? "-" : tolower($23)
-      plan = $16 == "-" ? "-" : $16 "/" $17
-      q = ""; l = ""
-      m = split($26 == "-" ? "" : $26, ls, ",")
-      for (i = 1; i <= m; i++)
-        if (ls[i] ~ /^quality:/) q = q (q == "" ? "" : ",") substr(ls[i], 9)
-        else l = l (l == "" ? "" : ",") ls[i]
-      now = $40; sub(/^Bash: /, "", now)
-      print (rank[$1] ? rank[$1] : 9), $3, t, sync, conf, tree, pr, ci, plan,
-            (q == "" ? "-" : q), $1, (l == "" ? "-" : l), $7 "m", dur($28), $11,
-            ($3 in eta ? eta[$3] : "-"), ($33 == "" ? "-" : $33), hrs($34), wait_cell($42 + 0, $43 + 0, $35 + 0, $36 + 0, $37 + 0),
-            ($39 == "" ? "-" : $39), ($1 == "WORKING" && now != "-" && now != "" ? now : $11), ($51 == "" ? "-" : $51)
-    }' | sort -t$'\t' -k1,1n -k3,3 | cut -f2-
-}
+# rows are rendered separately. The cells and their rule: the fleet crate's src/sessions/board.rs.
+board_cells() { sess_store board-cells --order "$BUCKET_ORDER" ${1:+--eta "$1"}; }
 
 # transitions <previous cells file> <current cells file> -> one line per session that
 # appeared, left, or changed a stage cell: "target  ci pending -> fail, stage ... (reason)". The
@@ -243,23 +197,11 @@ tick() {
   prof eta eta_cells "$CACHE/eta.json" > "$CACHE/eta"
   cur="$CACHE/cells"; prof cells board_cells "$CACHE/eta" <<<"$rows" > "$cur"
   now="$(date '+%Y-%m-%d %H:%M')"
-  mkdir -p "$LEDGER"
-  (
-    flock 9
-    # Read again at the write: a pass takes up to two minutes, and a holder whose lease lapsed
-    # in it must not write over the next holder's ledger (ar-3439).
-    lease_held || { echo "fleet-sessions: tick skipped: the fleet lease moved during this pass" >&2; exit 3; }
-    # What a source could not read did not change: those rows keep their last good cells.
-    if [ -f "$LEDGER/watch.state" ]; then
-      # keep_blind failing keeps the whole last state: a blink must never become the baseline.
-      [ ! -s "$CACHE/blind" ] || { keep_blind "$LEDGER/watch.state" "$cur" "$CACHE/blind" > "$cur.kept" && mv "$cur.kept" "$cur"; } \
-        || cp "$LEDGER/watch.state" "$cur"
-      new="$(transitions "$LEDGER/watch.state" "$cur")"
-      [ -n "$new" ] && sed "s/^/$now  /" <<<"$new" >> "$LEDGER/watch.log"
-      prune_ledger "$cur"
-    fi
-    cp "$cur" "$LEDGER/watch.state"
-  ) 9>"$LEDGER/watch.lock" || rc=$?
+  # Under watch.lock, and only while this machine holds the lease: a pass takes up to two minutes, and a holder
+  # whose lease lapsed in it must not write over the next holder's ledger (ar-3439; exit 3). What a source could not
+  # read keeps its last good cells, what moved is logged to watch.log, the ledger is pruned and the cells become
+  # watch.state (src/sessions/cli/tick_cmd.rs tick-log).
+  ledger_store tick-log "$cur" "$CACHE/blind" "$now" || rc=$?
   [ "$rc" != 3 ] || { tick_summary took; return 0; }
   prof release release_left "$rows"
   prof write_state write_state "$t0" "$rows" > /dev/null
@@ -493,109 +435,20 @@ worker_state_push() {
 # worker_view <worker> <state document> -> the document as that worker reads it (worker_state_push).
 worker_view() { sess_store worker-view --me "${FLEET_HOST:-}" -- "$1" "$2"; }
 
-# takeover_pages -> {"<sid>\t<fact>": true} for each page line in $TAKEOVERS (json_rows' takeover_paged), with or
-# without its epoch; the shepherd drops a line once its session works again (takeover_unpage). No ledger
-# is no page; one that cannot be read is named unreadable and read as none, so the pass says what it could not see.
-# The ledger only grows, so json_rows takes this by file (--slurpfile), never as one argument (128 KB cap).
-takeover_pages() {
-  local pages
-  [ -e "$TAKEOVERS" ] || { echo '{}'; return 0; }
-  pages="$(awk -F'\t' '$1 == "page" && NF >= 3 { print $2 "\t" $3 }' "$TAKEOVERS" 2>/dev/null)" \
-    || { unreadable "takeover ledger $TAKEOVERS"; echo '{}'; return 0; }
-  jq -Rn '[inputs | select(length > 0) | {(.): true}] | add // {}' <<<"$pages"
-}
-
-# blind_rows -> {sid: true} for each row a source failed this pass ($CACHE/blind, keep_blind's set), "*" for
-# every row. {} outside a pass or with no failure; a set it cannot read leaves every row blind.
-blind_rows() {
-  [ -n "${CACHE:-}" ] && [ -e "$CACHE/blind" ] || { echo '{}'; return 0; }
-  jq -Rn '[inputs | select(length > 0) | {(.): true}] | add // {}' "$CACHE/blind" || echo '{"*": true}'
-}
-
 # json_rows: collect's rows on stdin -> one JSON object per row (the --json contract), each with
 # its close verdict (CLOSE_JQ). `by` is who started the session, the one field every live reader
 # takes: its item's `by` (agent-queue's items engine, fleet src/queue/items.rs derive_by), hand for a session with no item or an item that
 # names no origin (a --running record), null for the shepherd's own. `takeover_paged`: the shepherd paged the
 # human about this session's current fact after a failed takeover (a `page` line in $TAKEOVERS, keyed on sid and
 # fact as takeover_sample writes it), so it waits on the human (WAITS_JQ) until its fact moves on (ar-8000).
-# `blind`: a source this row reads failed this pass (blind_rows), so its bucket rests on missing facts:
+# `blind`: a source this row reads failed this pass ($CACHE/blind, keep_blind's set, "*" for every row), so its bucket rests on missing facts:
 # fleet-bench never counts it as a stall (ar-5878).
 json_rows() {
-  local closed
-  closed="$(find "$CLOSED" -mindepth 1 -maxdepth 1 -type f -printf '%f\n' 2>/dev/null | jq -Rn '[inputs | {(.): true}] | add // {}')"
-  # bounded: a numeric setting
-  jq -cR --argjson idle_close "$FLEET_IDLE_CLOSE_MIN" --argjson chat_close_h "$FLEET_CHAT_CLOSE_H" --slurpfile closed <(printf '%s\n' "$closed") \
-    --slurpfile blind <(blind_rows) --slurpfile paged <(takeover_pages) --arg keep_hand_open "$FLEET_KEEP_HAND_OPEN" ${CLOSE_SELF:+--arg self "$CLOSE_SELF"} 'split("\t") | {bucket: .[0], target: .[1], session_id: .[2],
-      close_sent: ($closed[0][.[2]] // false), blind: ($blind[0]["*"] or $blind[0][.[2]]), takeover_paged: ($paged[0][.[2] + "\t" + ((.[29] // "") | if . == "" then "-" else . end)] // false),
-      cwd: .[3], branch: .[4], pr: .[5], idle_min: (.[6] | tonumber), context_tokens: (.[7] | tonumber),
-      plan_file: .[8], nudged: (.[9] == "1"), reason: .[10], pane: .[11], escalated: (.[12] == "1"),
-      owners: (if .[13] == "-" then [] else .[13] | split(",") end),
-      dispatch: (if .[14] == "-" then null else .[14] end),
-      phases_done: (if .[15] == "-" then null else .[15] | tonumber end),
-      phases_total: (if .[16] == "-" then null else .[16] | tonumber end),
-      next_phase: (if .[17] == "-" then null else .[17] end), finished: (.[18] == "1"),
-      behind: (if .[19] == "-" then null else .[19] | tonumber end),
-      conflicts: (if .[20] == "-" then null else .[20] == "yes" end),
-      pr_state: (if .[21] == "-" then null else .[21] end), ci: (if .[22] == "-" then null else .[22] end),
-      dirty: (if .[23] == "-" then null else .[23] | tonumber end),
-      ahead: (if .[24] == "-" then null else .[24] | tonumber end),
-      labels: (if .[25] == "-" then [] else .[25] | split(",") end),
-      activity: (if .[26] == "-" then null else .[26] end),
-      age_min: (if (.[27] // "-") == "-" then null else .[27] | tonumber end),
-      asks: ((.[28] // "0") | tonumber), parked_asks: ((.[71] // "0") | tonumber? // 0),
-      fact: .[29],
-      blockers: (if (.[30] // "-") == "-" then [] else .[30] | split("; ") end),
-      prs: ((.[31] // "[]") | fromjson),
-      time: {work_min: ((.[33] // "0") | tonumber), gate_min: ((.[41] // "0") | tonumber),
-             test_min: ((.[42] // "0") | tonumber), jobs_min: ((.[34] // "0") | tonumber),
-             human_min: ((.[35] // "0") | tonumber), parked_min: ((.[36] // "0") | tonumber)},
-      # The one count of the work time of a session (overdue_of, the fleet-bench samples): the closed
-      # minutes of its transcript but those waiting on the human or parked, plus the open gap while a job runs.
-      active_min: (. as $c | ([$c[33], $c[41], $c[42], $c[34]] | map((. // "0") | tonumber) | add)
-        + (if ($c[56] // "-") | IN("gate", "test", "build", "checkout", "agent", "jobs") then $c[6] | tonumber else 0 end)),
-      compactions: ((.[37] // "0") | tonumber),
-      topic: (if (.[38] // "-") == "-" then null else .[38] end),
-      doing: (if (.[39] // "-") == "-" then null else .[39] end),
-      said: (if (.[40] // "-") == "-" then null else .[40] end),
-      main_red: (if (.[43] // "-") == "RED" then true elif (.[43] // "-") == "OK" then false else null end),
-      phases: ((.[44] // "[]") | fromjson),
-      account: (if (.[45] // "-") == "-" then null else .[45] end),
-      item: (if (.[46] // "-") == "-" then null else
-        (.[46] | split(",")) as $s
-        | {slug: $s[0], is: .[47], row: (if .[48] == "-" then null else .[48] end)}
-        + (if ($s | length) > 1 then {also: $s[1:]} else {} end) + (if (.[72] // "-") == "-" then {} else {canary: .[72]} end) + (if (.[77] // "-") == "-" then {} else {at: .[77]} end) end),
-      by: (if (.[25] // "-") | split(",") | index("shepherd") then null
-           elif .[49] != "-" then .[49] else "hand" end),
-      project: (if (.[50] // "") == "" then null else .[50] end),
-      host: (if (.[51] // "-") == "-" then null else .[51] end),
-      activity_line: (if (.[52] // "-") == "-" then null else .[52] end),
-      own_asks: ((.[53] // "0") | tonumber), in_plan_mode: ((.[54] // "0") == "1"),
-      context_window: ((.[55] // "0") | tonumber | if . > 0 then . else null end),
-      open_job: (if (.[56] // "-") == "-" then null else .[56] end),
-      wait_min: (if (.[57] // "-") == "-" then null else .[57] | tonumber end),
-      landing_queue: (if (.[58] // "-") == "-" then null else .[58] | tonumber end), landing_slot: (if (.[76] // "-") == "-" then null else .[76] | split(",") end),
-      phase_runner: (if (.[59] // "-") == "-" then null else .[59] end),
-      phase_queued: ((.[60] // "-") == "1"),
-      wake: (if (.[61] // "-") == "-" then null else .[61] end),
-      critical: (if (.[62] // "-") == "-" then null else {rows: (.[62] | split(",")), place: .[63]} + (if (.[73] // "-") == "-" then {} else {item: .[73]} end) + (if (.[75] // "-") == "-" then {} else {item_priority: .[75]} end) end),
-      # The human is looking at it (attached in agent-panel: the active window of an attached tmux
-      # session). Not a close step (no presence keeps, fleet-states.md): close_sample never closes a
-      # window on screen, so session-close-overdue skips a row with it.
-      attached: ((.[64] // "0") == "1"),
-      # The manual (default) permission mode is investigate-only and set by the human: the close verdict keeps it (step:manual).
-      in_manual_mode: ((.[65] // "0") == "1"),
-      # fleet-dispatch restore reopened it: the quiet it had when its server was last seen (CLOSE_JQ).
-      quiet_before_min: (if (.[66] // "-") == "-" then null else .[66] | tonumber end),
-      # The repo and PR the queue gate of the session lands, where its lander runs in another worktree (probes.rs queue_gate_of).
-      wait_repo: (if (.[67] // "-") == "-" then null else .[67] end),
-      wait_pr: (if (.[68] // "-") == "-" then null else .[68] end), wait_project: (if (.[74] // "-") == "-" then null else .[74] end),
-      # The model id running (agent-panel, from the last turn of the transcript), null before the first turn, never guessed.
-      # A run whose log names no model has none: hub-core takes the model of its queue item, and shortens either (costs::alias).
-      model: (if (.[69] // "-") == "-" then null else .[69] end),
-      # The harness agent-panel found running (claude, codex, opencode, agy); hub-core prefers the one of the queue item.
-      harness: (if (.[70] // "-") == "-" then null else .[70] end),
-      # A NIGHTLY row the shepherd leaves until then (epoch), in its column 43: the run ledger row of a rate limit, or the settle of a one-run red (main_rows, ar-7198).
-      wait_until: (if .[0] != "NIGHTLY" or (.[43] // "-") == "-" then null else .[43] | tonumber end)} | '"$CLOSE_JQ"
+  # The rows' fields and what each joins to (the closes sent, the rows a source failed, the failed takeovers paged) are
+  # the Rust half (src/sessions/board.rs); the close verdict is CLOSE_JQ over each. A bounded numeric setting.
+  sess_store json-rows --closed "$CLOSED" --takeovers "$TAKEOVERS" ${CACHE:+--blind "$CACHE/blind" --unreadable "$CACHE/unreadable"} |
+    jq -c --argjson idle_close "$FLEET_IDLE_CLOSE_MIN" --argjson chat_close_h "$FLEET_CHAT_CLOSE_H" \
+      --arg keep_hand_open "$FLEET_KEEP_HAND_OPEN" ${CLOSE_SELF:+--arg self "$CLOSE_SELF"} "$CLOSE_JQ"
 }
 
 # overdue_of <now epoch> <rows file> <eta file> -> {session_id: verdict}: the one overdue rule, which
