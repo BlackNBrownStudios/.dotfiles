@@ -394,13 +394,8 @@ struct Tally {
 /// sync, or one its forge says does not exist, is left out and holds nothing. A --days window moves
 /// it only when it reached the start.
 pub fn review(args: &[String]) -> i32 {
-    let days = match args.first().map_or("", String::as_str) {
-        "" => None,
-        "--days" => match days_arg(args.get(1).map_or("", String::as_str)) {
-            Some(d) => Some(d),
-            None => return usage(REVIEW_USAGE),
-        },
-        _ => return usage(REVIEW_USAGE),
+    let Some(days) = review_days(args) else {
+        return usage(REVIEW_USAGE);
     };
     let (dir, ci) = match conf::bench_dir().and_then(|d| ci_file().map(|c| (d, c))) {
         Ok(p) => p,
@@ -453,6 +448,15 @@ pub fn review(args: &[String]) -> i32 {
         }
     };
     finish(&tally, since <= start, &pass_file, hold)
+}
+
+/// review's --days window: Some(None) with no flag, None on a usage error.
+fn review_days(args: &[String]) -> Option<Option<i64>> {
+    match args.first().map_or("", String::as_str) {
+        "" => Some(None),
+        "--days" => days_arg(args.get(1).map_or("", String::as_str)).map(Some),
+        _ => None,
+    }
 }
 
 /// The pass's start (the cursor's window) and how far back it reads (--days, else the start).
