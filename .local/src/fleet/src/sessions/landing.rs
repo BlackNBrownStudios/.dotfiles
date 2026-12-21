@@ -9,8 +9,7 @@ use super::git::{self, Base};
 use super::proof::{self, Claim, Head};
 use super::prs;
 use crate::json::{self, Value};
-use crate::queue::admit::land_step_refs;
-use crate::queue::store::headline;
+use crate::queue::owners::Item;
 use agent_core::forge::remote;
 use std::path::Path;
 
@@ -156,13 +155,14 @@ pub enum Keep {
     Live,
 }
 
-/// The item fields that list a PR: `pr:`, and `open_pr:`, which agent-land sets before its checks
-/// (a stacked item's base holds its PR there, ar-10339).
+/// The item fields that list a PR (owners.rs `owns_pr`), as fleet-sessions' `pr-owner --fields`
+/// names them; an empty list counts only a land step.
 pub const PR_FIELDS: &str = "pr open_pr";
 
-/// What `open_pr_owner` looks for: `pr`, `<owner/repo>#<n>` lowercased; the item `fields` that list
-/// PRs, space-separated; the `own` item slugs (comma list, `-` for none); this session's `sid` and
-/// `<server:tmux session>` `me` (empty for none). A live owner may also be a land step of the PR.
+/// What `open_pr_owner` looks for: `pr`, `<owner/repo>#<n>` lowercased; whether an item's `pr:`
+/// and `open_pr:` list it (`fields` not empty) or only a land step owns it; the `own` item slugs
+/// (comma list, `-` for none); this session's `sid` and `<server:tmux session>` `me` (empty for
+/// none). A live owner may also be a land step of the PR.
 pub struct Ask<'a> {
     pub pr: &'a str,
     pub keep: Keep,
@@ -181,30 +181,10 @@ fn or_text(v: &Value) -> String {
     }
 }
 
-/// The item is this session's own: its `session:` is `me`, or it has none (or `me` past its
-/// `<host>@`) and its `sessions:` lists `sid`. A `sessions:` that is not a string is jq's error.
-fn own_session(item: &Value, a: &Ask) -> Result<bool, ()> {
-    let empty = Value::Str(String::new());
-    let session = item.or("session", &empty).as_str();
-    if session == Some(a.me) && !a.me.is_empty() {
-        return Ok(true);
-    }
-    let bare = match a.me.split_once('@') {
-        Some((host, rest)) if !host.contains(':') => rest,
-        _ => a.me,
-    };
-    if !matches!(session, Some(s) if s.is_empty() || s == bare) || a.sid.is_empty() {
-        return Ok(false);
-    }
-    match item.at("sessions") {
-        v if !v.truthy() => Ok(false),
-        Value::Str(s) => Ok(s.split(' ').any(|x| x == a.sid)),
-        _ => Err(()),
-    }
-}
-
-/// One queue item owns the PR as `a` asks; Err where jq's read of it would fail, which ends the
-/// lookup with no answer.
+/// One queue item owns the PR as `a` asks, by owners.rs's rule (`owns_pr`; this session's own
+/// item, `of_session`, owns nothing for it unless queued); Err where jq's read of it would fail
+/// (an item that is no object, a slug or `sessions:` that is no string), which ends the lookup
+/// with no answer.
 fn owns(item: &Value, a: &Ask) -> Result<bool, ()> {
     match item {
         Value::Null => return Ok(false),
@@ -227,26 +207,18 @@ fn owns(item: &Value, a: &Ask) -> Result<bool, ()> {
     if format!(",{},", a.own).contains(&format!(",{slug},")) {
         return Ok(false);
     }
-    if item.at("state").as_str() != Some("queued") && own_session(item, a)? {
-        return Ok(false);
+    let it = Item::from_json(item);
+    if item.at("state").as_str() != Some("queued") {
+        if it.of_session(a.me, a.sid) {
+            return Ok(false);
+        }
+        let sessions = item.at("sessions");
+        let odd = sessions.truthy() && sessions.as_str().is_none();
+        if odd && !a.sid.is_empty() && it.reads_sessions(a.me) {
+            return Err(());
+        }
     }
-    let listed = a.fields.split(' ').filter(|f| !f.is_empty()).any(|f| {
-        or_text(item.at(f))
-            .to_ascii_lowercase()
-            .split(' ')
-            .any(|r| r == a.pr)
-    });
-    Ok(listed || (a.keep == Keep::Live && lands_pr(item, a.pr)))
-}
-
-/// The item is a land step of `pr` (land-step.jq's rule, its Rust twin `land_step_refs`).
-fn lands_pr(item: &Value, pr: &str) -> bool {
-    let head = headline(item);
-    let line = head.to_ascii_lowercase();
-    let listed = or_text(item.at("pr")).to_ascii_lowercase();
-    land_step_refs(&head, &line, &listed)
-        .iter()
-        .any(|r| r.to_ascii_lowercase() == pr)
+    Ok(it.owns_pr(a.pr, !a.fields.trim().is_empty(), a.keep == Keep::Live))
 }
 
 /// The slug of the first queue item in `q` (q_row lines) that owns the PR as `a` asks, else None.
@@ -473,6 +445,12 @@ mod tests {
             open_pr_owner(bad, &ask("-", "", "")).as_deref(),
             Some("x"),
             "and reads it only with a sid"
+        );
+        let other = r#"{"slug":"x","state":"running","session":"w:agent-5","pr":"o/c#9","sessions":["s2"]}"#;
+        assert_eq!(
+            open_pr_owner(other, &ask("-", "s2", "w:agent-1")).as_deref(),
+            Some("x"),
+            "nor when its session: is another's"
         );
     }
 

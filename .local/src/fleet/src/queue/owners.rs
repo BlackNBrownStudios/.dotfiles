@@ -1,10 +1,12 @@
-//! Who already holds a piece of work: the one reader of the queue for "is this taken" (the store op
-//! `owners`, the native `overlaps` and `owner-check` (tallies) and `row_last_done`, and the plan phase a task names). An add, a set, a plan's
-//! queueing and notes' overlap report all ask it, so one red, one row, one PR and one plan phase
-//! each have one live item. It reads the active item files as item-list lists them (the
-//! header's last value of a key wins, `row` as items.rs derive_row derives it), under the shared lock the store op
-//! takes unless the caller passes `--held`.
+//! Who already holds a piece of work: the one rule and reader of the queue for "is this taken" (the
+//! store op `owners`, the native `overlaps` and `owner-check` (tallies) and `row_last_done`, and the
+//! plan phase a task names). An add, a set, a plan's queueing, notes' overlap report, dispatch's PR
+//! twin and row close, agent-land's row close and fleet-sessions' PR owner all ask it, so one red,
+//! one row, one PR and one plan phase each have one live item. It reads the active item files as
+//! item-list lists them (the header's last value of a key wins, `row` as items.rs derive_row
+//! derives it), under the shared lock the store op takes unless the caller passes `--held`.
 
+use super::admit::land_step_refs;
 use super::store;
 use crate::clock;
 use crate::json::Value;
@@ -31,6 +33,13 @@ pub struct Item {
     pub plan: String,
     pub phases: String,
     pub from: String,
+    pub title: String,
+    pub queued: String,
+    pub host: String,
+    /// Its file's path, as `list --json` and `show --json` give it (empty for JSON with none): a
+    /// `--repeat` rerun keeps the slug and often the file name, so its path tells it from the item it
+    /// repeats.
+    pub file: String,
     /// The body after the header, its trailing newlines cut.
     pub task: String,
 }
@@ -71,6 +80,9 @@ impl Item {
                 "plan" => it.plan = v,
                 "phases" => it.phases = v,
                 "from" => it.from = v,
+                "title" => it.title = v,
+                "queued" => it.queued = v,
+                "host" => it.host = v,
                 _ => {}
             }
         }
@@ -133,8 +145,82 @@ impl Item {
             plan: f("plan"),
             phases: f("phases"),
             from: f("from"),
+            title: f("title"),
+            queued: f("queued"),
+            host: f("host"),
+            file: f("file"),
             task: f("task"),
         }
+    }
+
+    /// Its headline: its title, else the first non-blank line of its task, leading spaces cut
+    /// (store.rs `headline`).
+    fn headline(&self) -> &str {
+        if !self.title.trim().is_empty() {
+            return &self.title;
+        }
+        self.task
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("")
+            .trim_start()
+    }
+
+    /// It is a land step of `pr` (lowercased): admit.rs `land_step_refs` reads its headline and
+    /// `pr:`. A blocked session files one to land its item's PR behind the blocker, and it rarely
+    /// carries the PR in `pr:` (ar-9523).
+    pub fn lands_pr(&self, pr: &str) -> bool {
+        let head = self.headline();
+        land_step_refs(
+            head,
+            &head.to_ascii_lowercase(),
+            &self.pr.to_ascii_lowercase(),
+        )
+        .iter()
+        .any(|r| r.eq_ignore_ascii_case(pr))
+    }
+
+    /// The PR rule: with `lists` its `pr:` or `open_pr:` (agent-land sets it before its checks; a
+    /// stacked item's base holds its PR there, ar-10339) lists `pr` (lowercased), or with `steps` it
+    /// is a land step of it. A validate item reviews a PR and owns none.
+    pub fn owns_pr(&self, pr: &str, lists: bool, steps: bool) -> bool {
+        !self.tagged("validate")
+            && ((lists
+                && (words(&self.pr).iter().any(|w| w == pr)
+                    || words(&self.open_pr).iter().any(|w| w == pr)))
+                || (steps && self.lands_pr(pr)))
+    }
+
+    /// A land step in review with no PR of its own: it owns its PR only while its session lives,
+    /// which the caller probes (ar-9850: ar-8863's step sat in review with no pr: and held its land
+    /// try 2).
+    pub fn step_only(&self) -> bool {
+        self.state == "review" && self.pr.is_empty() && self.open_pr.is_empty()
+    }
+
+    /// The row rule: its `row:` is `row`, or its `takes:` lists it, in any case. A row two items
+    /// name closes with the last of them to land (ar-1793).
+    pub fn works_row(&self, row: &str) -> bool {
+        self.row.eq_ignore_ascii_case(row) || words(&self.takes).contains(&row.to_ascii_lowercase())
+    }
+
+    /// The asker's own item, which owns nothing for it: its `session:` is `me`, or `reads_sessions`
+    /// and its `sessions:` lists `sid`.
+    pub fn of_session(&self, me: &str, sid: &str) -> bool {
+        (!me.is_empty() && self.session == me)
+            || (self.reads_sessions(me)
+                && !sid.is_empty()
+                && self.sessions.split(' ').any(|x| x == sid))
+    }
+
+    /// `of_session` reads its `sessions:`: its `session:` is not `me` but is empty or `me` past
+    /// its `<host>@`.
+    pub fn reads_sessions(&self, me: &str) -> bool {
+        let bare = match me.split_once('@') {
+            Some((host, rest)) if !host.contains(':') => rest,
+            _ => me,
+        };
+        !(self.session == me && !me.is_empty()) && (self.session.is_empty() || self.session == bare)
     }
 
     /// PLAN_ITEMS_JQ `holds_plan`: it holds phases of `plan` for a session reading its own plan's
@@ -335,7 +421,10 @@ pub fn active_items(dir: &Path) -> Vec<Item> {
                     if it.is_none() {
                         skip_headerless(dir, &f);
                     }
-                    it
+                    it.map(|mut it| {
+                        it.file = f.to_string_lossy().into_owned();
+                        it
+                    })
                 })
         })
         .collect()
@@ -368,18 +457,38 @@ pub(crate) fn skip_headerless(dir: &Path, f: &Path) {
     }
 }
 
-/// What one owner check asks: the kind, the value it owns, the item not counted, and the plan an
-/// add --plan is queueing (`AQ_ITEM_PLAN`), whose later phases share a cause with it.
+/// What one owner check asks: the kind, the value it owns, the item not counted (by slug, and by
+/// file path), the plan an add --plan is queueing (`AQ_ITEM_PLAN`), whose later phases share a
+/// cause with it, whether a land step owns the PR it names, and whether `me` stays parked on the PR
+/// beside its owner (`twin`, dispatch's pr_twin_owner: one PR, one lander) rather than leaving it.
+#[derive(Default)]
 pub struct Ask<'a> {
     pub kind: &'a str,
     pub value: &'a str,
     pub me: &'a str,
+    pub me_file: &'a str,
     pub own_plan: &'a str,
+    pub steps: bool,
+    pub twin: bool,
+}
+
+/// The order PR owners rank in: queued and running ones first, as listed, then review ones by
+/// `(queued, slug)`, so of two items parked on one PR the first queued owns it.
+pub fn rank(found: &mut [&Item]) {
+    found.sort_by_key(|it| rank_key(it));
+}
+
+/// An owner's `rank` key: none for a queued or running one, which keeps its listed place first.
+pub fn rank_key(it: &Item) -> Option<(String, String)> {
+    (it.state == "review").then(|| (it.queued.clone(), it.slug.clone()))
 }
 
 /// live_owner: the items, `me` aside, that own the value. Kinds, by value:
-/// `area <project>:<area>`, `cause cause:<id>`, `row <board>:<id>` (its row or one it takes),
-/// `pr <owner>/<repo>#<N>` (a validate item reviews and owns none), `plan <file>[#<phase>]`.
+/// `area <project>:<area>`, `cause cause:<id>`, `row <board>:<id>` (`works_row`), `plan
+/// <file>[#<phase>]`, and `pr <owner>/<repo>#<N>` (`owns_pr`). With `twin` the PR owners are
+/// ranked by `rank`, and for a `me` in the queue a review item owns it only when it was queued
+/// before `me` (ucp-486 and ucp-486-finish-landing both parked on #2127 and each got a lander,
+/// ar-6427).
 pub fn owners<'a>(items: &'a [Item], q: &Ask) -> Result<Vec<&'a Item>, String> {
     let lv = q.value.to_ascii_lowercase();
     let mut hash = q.value.split('#');
@@ -395,20 +504,27 @@ pub fn owners<'a>(items: &'a [Item], q: &Ask) -> Result<Vec<&'a Item>, String> {
                 it.project.eq_ignore_ascii_case(area_project) && it.area.eq_ignore_ascii_case(area)
             }
             "cause" => it.tagged(q.value) && (q.own_plan.is_empty() || !it.names_plan(q.own_plan)),
-            "row" => it.row == q.value || words(&it.takes).contains(&lv),
-            "pr" => {
-                (words(&it.pr).contains(&lv) || words(&it.open_pr).contains(&lv))
-                    && !it.tagged("validate")
-            }
+            "row" => it.works_row(q.value),
+            "pr" => it.owns_pr(&lv, true, q.steps),
             "plan" => it.names_plan(file) && phase.is_none_or(|n| it.holds_phase(file, n)),
             k => return Err(format!("live_owner: no kind {k}")),
         })
     };
+    let mine = items.iter().find(|it| it.slug == q.me);
+    let before_me = |it: &Item| {
+        it.state != "review" || mine.is_none_or(|m| (&it.queued, &it.slug) < (&m.queued, &m.slug))
+    };
     let mut out = Vec::new();
-    for it in items.iter().filter(|it| it.slug != q.me) {
-        if owns(it)? {
+    for it in items
+        .iter()
+        .filter(|it| it.slug != q.me && (q.me_file.is_empty() || it.file != q.me_file))
+    {
+        if owns(it)? && (q.kind != "pr" || !q.twin || before_me(it)) {
             out.push(it);
         }
+    }
+    if q.kind == "pr" && q.twin {
+        rank(&mut out);
     }
     Ok(out)
 }
@@ -544,6 +660,7 @@ mod tests {
             value,
             me,
             own_plan,
+            ..Ask::default()
         };
         owners(items, &q)
             .unwrap()
@@ -615,9 +732,10 @@ mod tests {
             "takes reads any case"
         );
         assert_eq!(slugs(&items, "row", "ar:ar-4", "", ""), ["c"]);
-        assert!(
-            slugs(&items, "row", "AR:AR-1", "", "").is_empty(),
-            "row: is exact"
+        assert_eq!(
+            slugs(&items, "row", "AR:AR-1", "", ""),
+            ["a"],
+            "row: reads any case, as takes: does"
         );
         assert!(slugs(&items, "row", "ar:ar-11", "", "").is_empty());
     }
@@ -634,6 +752,115 @@ mod tests {
         assert!(slugs(&items, "pr", "o/game#70", "", "").is_empty());
         assert!(slugs(&items, "pr", "o/app#7", "", "").is_empty());
         assert!(slugs(&items, "pr", "o/game#9", "", "").is_empty());
+    }
+
+    #[test]
+    fn a_land_step_owns_its_pr_only_when_asked_and_a_review_twin_queued_later_owns_none() {
+        let items = [
+            item("slug: me\nqueued: 2026-12-13T10:00:00Z\npr: o/game#12", "t"),
+            item(
+                "slug: a-step\nqueued: 2026-12-13T10:00:00Z\ntitle: land o/game#12 once it is green",
+                "t",
+            ),
+            item("slug: bare\ntitle: land o/game#12 after #3", "t"),
+            item("slug: v\ntags: validate\ntitle: land o/game#12", "t"),
+        ];
+        let ask = |me: &'static str, steps: bool| Ask {
+            kind: "pr",
+            value: "o/game#12",
+            me,
+            steps,
+            twin: steps,
+            ..Ask::default()
+        };
+        let of = |items: &[Item], q: &Ask| -> Vec<String> {
+            owners(items, q)
+                .unwrap()
+                .into_iter()
+                .map(|it| it.slug.clone())
+                .collect()
+        };
+        assert_eq!(of(&items, &ask("me", false)), Vec::<String>::new());
+        assert_eq!(
+            of(&items, &ask("me", true)),
+            ["a-step"],
+            "a headline with a bare #3 names no repo, and a validate item owns nothing"
+        );
+        // Both in review on one stamp: the earlier slug owns, the later one owns nothing for it.
+        let mut parked = items.clone();
+        for it in &mut parked {
+            it.state = "review".into();
+        }
+        assert_eq!(of(&parked, &ask("me", true)), ["a-step"]);
+        assert_eq!(of(&parked, &ask("a-step", true)), Vec::<String>::new());
+        let leaving = Ask {
+            twin: false,
+            ..ask("a-step", true)
+        };
+        assert_eq!(
+            of(&parked, &leaving),
+            ["me"],
+            "an item leaving the PR (a cancel) is no twin: the later one takes it over"
+        );
+        assert!(parked[1].step_only() && !parked[0].step_only());
+        // An asker not in the queue (an add) meets every owner, queued ones first.
+        assert_eq!(of(&parked[..2], &ask("new", true)), ["a-step", "me"]);
+        let mut mixed = parked[..2].to_vec();
+        mixed[1].state = "running".into();
+        assert_eq!(of(&mixed, &ask("new", true)), ["a-step", "me"]);
+        mixed[0].state = "queued".into();
+        mixed[1].state = "review".into();
+        assert_eq!(of(&mixed, &ask("new", true)), ["me", "a-step"]);
+    }
+
+    #[test]
+    fn a_row_held_only_through_takes_is_owned_and_a_repeat_is_told_by_its_file() {
+        let mut items = [
+            item("slug: fix\nrow: game:gm-1", "t"),
+            item("slug: other\ntakes: game:GM-2", "t"),
+        ];
+        items[0].file = "/q/queued/20261220-100000-fix.md".into();
+        let ask = |me: &'static str, me_file: &'static str, value: &'static str| Ask {
+            kind: "row",
+            value,
+            me,
+            me_file,
+            ..Ask::default()
+        };
+        assert_eq!(
+            owners(&items, &ask("", "", "game:gm-2")).unwrap()[0].slug,
+            "other"
+        );
+        assert!(owners(&items, &ask("other", "", "game:gm-2"))
+            .unwrap()
+            .is_empty());
+        // The item done and its --repeat rerun queued under the same slug: only the file tells them apart.
+        let found = owners(
+            &items,
+            &ask("", "/q/done/2026-12/20261220-100000-fix.md", "game:gm-1"),
+        )
+        .unwrap();
+        assert_eq!(found[0].slug, "fix");
+        assert!(owners(
+            &items,
+            &ask("", "/q/queued/20261220-100000-fix.md", "game:gm-1")
+        )
+        .unwrap()
+        .is_empty());
+    }
+
+    #[test]
+    fn the_asker_owns_nothing_for_itself_unless_its_session_differs() {
+        let it = item("slug: a\nsession: w:agent-1\nsessions: s1 s2", "t");
+        assert!(it.of_session("w:agent-1", ""));
+        assert!(
+            it.of_session("box@w:agent-1", "s2"),
+            "a worker's row is its bare session"
+        );
+        assert!(!it.of_session("box@w:agent-1", ""));
+        assert!(!it.of_session("w:agent-2", "s2"));
+        let bare = item("slug: b\nsessions: s1", "t");
+        assert!(bare.of_session("w:agent-9", "s1") && !bare.of_session("", ""));
     }
 
     #[test]
@@ -749,8 +976,7 @@ mod tests {
         let q = Ask {
             kind: "nope",
             value: "x",
-            me: "",
-            own_plan: "",
+            ..Ask::default()
         };
         assert!(owners(&[item("slug: a", "t")], &q).is_err());
     }

@@ -186,6 +186,7 @@ impl<'a> Run<'a> {
             value,
             me,
             own_plan: "",
+            ..Ask::default()
         };
         owners::owners(&items, &q)
             .map(|v| v.iter().map(|i| i.slug.clone()).collect())
