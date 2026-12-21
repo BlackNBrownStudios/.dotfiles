@@ -558,7 +558,9 @@ land_wait() { [[ "$(sed -n 2p "$DIR/stuck/$1" 2>/dev/null)" == "$PARTIAL_LAND_TI
 # flight. named_paths are the repo paths the item's task, title and plan phase name (dir/name.ext, or an extensionless one under
 # two directories or more, such as .local/bin/agent-land), which is all the files a queued item can be known by before it has
 # changed any; an item that names none locks nothing and starts, and git resolves what two edits of one file make at rebase.
-# A path leading with "/" or "~" is outside the repo and is none. A validate item reads a PR and writes none: it names none, so
+# A path leading with "/" or "~" is outside the repo and is none, and so is a #tag at a word's start (the gates #at/YYYY-MM-DD/HHMM, #ask/<id>/<verb>,
+# #pr/<owner>/<repo>/<N> read as a path of two directories) and its untagged form, at/<date> and pr/<owner>/<repo>/<N>,
+# so two items waiting on one hour never wait on each other (ar-10654). A real ask/ or after/ directory is still a path. A validate item reads a PR and writes none: it names none, so
 # it never waits behind the author's files while the author waits on its verdict (the /code-review high of ar-10415, ar-9852).
 # The items a merge leaves are the one lock that is not a file (agent-land deploy_steps and after_merge_steps, slugs
 # after-deploy-<N>-... and after-merge-<sha7>-<N>-...): they are ordering, not a collision. merge_keys gives each its merge's
@@ -575,8 +577,8 @@ LOCK_JQ='def words: [(. // "" | tostring) | splits("\\s+") | select(. != "")];
         else ["\(.project)/after-merge", "\(.project)/deploy-pr-\($n)"] end
       | map(ascii_downcase);
     def validating: (.tags | words | index("validate")) != null;
-    def named_paths: if validating then [] else [((.task // ""), (.title // ""), (.phase_keys // "" | tostring))
-      | scan("(?<![\\w/.~:-])(?:(?:[\\w.-]+/)+[\\w-]+\\.[A-Za-z][A-Za-z0-9]*|(?:[\\w.-]+/){2,}[\\w-]+)")] | unique end;
+    def named_paths: if validating then [] else [((.task // ""), (.title // ""), (.phase_keys // "" | tostring)) | gsub("(?<![\\w/.~:-])#[^\\s]*"; " ")
+      | scan("(?<![\\w/.~:-])(?:(?:[\\w.-]+/)+[\\w-]+\\.[A-Za-z][A-Za-z0-9]*|(?:[\\w.-]+/){2,}[\\w-]+)") | select(test("^(at/[0-9]{4}-[0-9]{2}-[0-9]{2}|pr/[^/]+/[^/]+/[0-9]+$)") | not)] | unique end;
     def lock_keys: if merge_pr != null then merge_keys else (.project as $p | named_paths | map("\($p):\(.)" | ascii_downcase)) end;'
 
 # item_files <session> <open PR refs> -> the repo paths an active item changes, one a line: its worktree's diff from the
