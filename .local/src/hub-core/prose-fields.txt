@@ -83,6 +83,7 @@ key command
 key completed_at
 key component # a ci domain part, the component label of cc:component_status (ci.rs)
 key consumer
+key context # a canary context condition, `minimal` (agent_lanes.rs)
 key context_md
 key count
 key coverage_state
@@ -113,6 +114,7 @@ key due
 key due_at
 key due_on
 key effect_mode
+key effort # a model effort word, `high` (agent_lanes.rs)
 key ended
 key ended_at
 key ends
@@ -414,6 +416,7 @@ key verdict
 key version
 key version_href
 key via
+key vs_claude # `above`, `below` or `overlap`, fleet-bench's interval word (agent_lanes.rs)
 key waiting
 key watch
 key weight

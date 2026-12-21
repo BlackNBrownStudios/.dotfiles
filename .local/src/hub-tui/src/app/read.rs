@@ -804,6 +804,7 @@ impl App {
         match self.sessions_inner {
             "runners" => self.read_fleet_shown(),
             "shepherd" => self.read_shepherd(),
+            "lanes" => self.read_lanes(),
             _ => {
                 self.read_forecast();
                 self.read_sessions();
@@ -848,6 +849,11 @@ impl App {
         match self.sessions_inner {
             "runners" => self.fleet = Some(hub_core::fleet::files(&paths)),
             "shepherd" => self.shepherd_once(),
+            "lanes" => {
+                self.polls
+                    .lanes
+                    .got(hub_core::kept::read::<hub_core::agent_lanes::Lanes>());
+            }
             _ => {}
         }
     }
@@ -1423,11 +1429,25 @@ impl App {
             });
         }
         // Apart from the gather, so a slow status feed never holds the Prometheus numbers; the
-        // answer is kept for `providers::KEEP_SECS`, so most of these reads are a file read.
+        // answer is kept for `Providers`' `Kept::KEEP_SECS`, so most of these reads are a file read.
         if self.polls.providers.read.want() {
             let tx = self.tx.clone();
             std::thread::spawn(move || {
-                let _ = tx.send(Msg::Providers(Box::new(hub_core::providers::read())));
+                let _ = tx.send(Msg::Providers(Box::new(hub_core::kept::read::<
+                    hub_core::providers::Providers,
+                >())));
+            });
+        }
+    }
+    /// Sessions' Lanes: fleet-bench's canary grades joined with its real work. The answer is
+    /// kept for `Lanes`' `Kept::KEEP_SECS`, so most of these reads are a file read.
+    pub fn read_lanes(&mut self) {
+        if self.polls.lanes.read.want() {
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(Msg::Lanes(Box::new(hub_core::kept::read::<
+                    hub_core::agent_lanes::Lanes,
+                >())));
             });
         }
     }
