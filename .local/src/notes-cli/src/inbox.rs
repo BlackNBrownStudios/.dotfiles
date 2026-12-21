@@ -248,7 +248,7 @@ fn lock(p: &Profile) -> Result<md::FileLock> {
 }
 
 /// The capture files the line verbs look through, oldest first, each with its text.
-fn files(p: &Profile) -> Result<Vec<(PathBuf, String)>> {
+pub(crate) fn files(p: &Profile) -> Result<Vec<(PathBuf, String)>> {
     let mut out = Vec::new();
     for i in scan(&p.captures, Local::now().date_naive())? {
         let content = fs::read_to_string(&i.path)?;

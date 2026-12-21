@@ -22,9 +22,10 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         .or_else(|| route(c, super::held::OPS))
         .or_else(|| route(c, super::hosts::OPS))
         .or_else(|| route(c, super::board::OPS))
-        .or_else(|| route(c, super::rollup::OPS))
+        .or_else(|| route(c, super::runend::OPS))
         .or_else(|| route(c, super::verdicts::OPS))
         .or_else(|| route(c, super::rowfacts::OPS))
+        .or_else(|| route(c, super::walk::OPS))
         .or_else(|| route(c, super::pace::OPS))
         .or_else(|| route(c, super::ladder::OPS))
         .or_else(|| route(c, super::runnow::OPS))
@@ -33,6 +34,9 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         .or_else(|| route(c, super::lost::OPS))
         .or_else(|| route(c, super::kick::OPS))
         .or_else(|| route(c, super::status::OPS))
+        .or_else(|| route(c, crate::dispatch::validate::OPS))
+        .or_else(|| route(c, crate::dispatch::scope::OPS))
+        .or_else(|| route(c, super::worker::OPS))
         .unwrap_or_else(|| Err(format!("no op {}", c.op)))
 }
 
@@ -217,36 +221,12 @@ mod tests {
     }
 
     #[test]
-    fn run_log_and_rollup_done_refuse_a_bad_word_and_fail_only_on_failed() {
-        let s = Scratch::new("dispatch-runlog");
-        let none = s.0.join("none").to_string_lossy().into_owned();
-        // run-log refuses a harness or id no awk should read before it looks for a log
-        assert_eq!(
-            run(&args(&["run-log", "--run-dir", "", "--", "h", "ses_a"])),
-            0
-        );
-        assert_eq!(
-            run(&args(&["run-log", "--run-dir", &none, "--", "h", "ses_a"])),
-            0
-        );
-        assert_eq!(
-            run(&args(&["run-log", "--run-dir", "", "--", "h", "ses;rm"])),
-            2
-        );
-        assert_eq!(
-            run(&args(&["run-log", "--run-dir", "", "--", "H", "ses_a"])),
-            2
-        );
-        assert_eq!(run(&args(&["run-log", "--run-dir", ""])), 2);
-        // a dry pass reports nothing, and only FAILED is a failed pass
-        assert_eq!(
-            run(&args(&["rollup-done", "--dry", "1", "--", "NOOP", "x"])),
-            0
-        );
-        assert_eq!(
-            run(&args(&["rollup-done", "--dry", "1", "--", "FAILED", "x"])),
-            1
-        );
-        assert_eq!(run(&args(&["rollup-done", "--dry", "1"])), 64);
+    fn run_log_refuses_a_bad_word_before_it_looks_for_a_log() {
+        use super::super::ladder::run_log_verb;
+        // a harness or id no awk or path should read
+        assert_eq!(run_log_verb(&args(&["h", "ses;rm"])), 2);
+        assert_eq!(run_log_verb(&args(&["H", "ses_a"])), 2);
+        assert_eq!(run_log_verb(&args(&["h", "../x"])), 2);
+        assert_eq!(run_log_verb(&args(&[])), 2);
     }
 }

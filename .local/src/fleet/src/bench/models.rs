@@ -38,7 +38,7 @@ fn ratio(a: f64, b: f64) -> Value {
     }
 }
 
-/// The entry's `wilson($k; $n)`: the Wilson 95% interval of `k` in `n`, {lo, hi} to 2 places.
+/// The Wilson 95% interval of `k` in `n`, {lo, hi} to 2 places.
 pub(super) fn wilson(k: f64, n: f64) -> Value {
     if n == 0.0 || k > n {
         return Value::Null;
@@ -116,7 +116,7 @@ impl RunTypes {
     }
 }
 
-/// The entry's `itemkey`: the lowercase owner/repo#N a row names (a Forgejo repo also carries its host).
+/// The lowercase owner/repo#N a row names (a Forgejo repo also carries its host).
 fn itemkey(v: &Value) -> String {
     let repo = v.at("repo").as_str().unwrap_or("");
     let parts: Vec<&str> = if repo.is_empty() {
@@ -132,7 +132,7 @@ fn itemkey(v: &Value) -> String {
     )
 }
 
-/// The entry's `canon($mv)`: a lowercase owner/repo#N key under the slug its repo moved to, so a
+/// A lowercase owner/repo#N key under the slug its repo moved to, so a
 /// PR recorded under two slugs of a moved repo is one key (ar-9451).
 fn canon(k: &str, mv: &Value) -> String {
     let (repo, n) = k.split_at(k.find('#').unwrap_or(k.len()));
@@ -140,7 +140,7 @@ fn canon(k: &str, mv: &Value) -> String {
     format!("{}{n}", to.to_ascii_lowercase())
 }
 
-/// The entry's `prkeys`: every PR an item names (`pr` and `prs`, owner/repo#N or a pull URL), as
+/// Every PR an item names (`pr` and `prs`, owner/repo#N or a pull URL), as
 /// lowercase owner/repo#N; a bare number names no repo, so it credits nothing.
 fn prkeys(v: &Value) -> Vec<String> {
     let all = [v.at("pr"), v.at("prs")]

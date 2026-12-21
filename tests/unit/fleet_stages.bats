@@ -147,7 +147,7 @@ import importlib.util, sys
 spec = importlib.util.spec_from_file_location("fs", sys.argv[1]); fs = importlib.util.module_from_spec(spec); spec.loader.exec_module(fs)
 print(fs.stage_key("STALLED", "something new"))' "$SUBJECT"
   assert_output 'STALLED:other'
-  # collect_bucket's rewrite (watch_wait_text) is not an echo the grep above sees, so it is named here (ar-7901)
+  # row-tail's rewrite (stops.rs watch_wait_text) is not an echo the grep above sees, so it is named here (ar-7901)
   run python3 -c '
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("fs", sys.argv[1]); fs = importlib.util.module_from_spec(spec); spec.loader.exec_module(fs)

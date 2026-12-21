@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench, fleet-triage rows (lib/reds.sh): watch, unit, runner and log rows, board keys, and how a row closes or reopens.
+# fleet-bench, fleet-triage rows (the native reds ops, src/fleet/src/bench/native/reds): watch, unit, runner and log rows, board keys, and how a row closes or reopens.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 # shard-seconds: 39 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
@@ -715,15 +715,6 @@ key_of() {
   # one key is one cause in every locale: a UTF-8 process lowercases no byte the C locale keeps
   k=$(printf '%b' 'check(alert): \xc3\x89t\xc3\xa9 x firing')
   assert_equal "$(LC_ALL=en_US.UTF-8 key_cause "$k")" "$(LC_ALL=C key_cause "$k")"
-}
-
-@test "watch-item: item_watch names a red item's watch by either title shape, a short check(watch) title too" {
-  . "$REPO_ROOT/.local/lib/watch-item.sh"
-  assert_equal "$(item_watch 'red watch cause:ab' 'check(watch): board-chain tripped')" board-chain
-  assert_equal "$(item_watch 'red watch' 'fix(tests): flake-json-stale flipped red 2026-11-30, expected: -')" flake-json-stale
-  # NEGATIVE CONTROL: no red tag, or a title no watch red has, names nothing
-  assert_equal "$(item_watch 'watch' 'check(watch): board-chain tripped')" ''
-  assert_equal "$(item_watch 'red' 'fix(hold): liveness-1 went red')" ''
 }
 
 @test "board keys: a lesson guard row's key ends at its hash's colon" {

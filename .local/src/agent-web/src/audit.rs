@@ -134,42 +134,6 @@ pub const ROUTES: &[Route] = &[
     // `action_table::run` writes the line of a row, so `layer` skips `ACTION_PREFIX`; this entry
     // only satisfies `every_mutating_route_is_named`.
     route("POST", "/api/action/{name}", |_| String::new(), &[], &[]),
-    route(
-        "POST",
-        "/api/asks/answer",
-        |_| "ask.answered".into(),
-        &["id"],
-        &["answer"],
-    ),
-    route(
-        "POST",
-        "/api/asks/park",
-        |f| {
-            if f.get("unpark") == Some(&Value::Bool(true)) {
-                "ask.unparked"
-            } else {
-                "ask.parked"
-            }
-            .into()
-        },
-        &["id"],
-        &[],
-    ),
-    route(
-        "POST",
-        "/api/proposals/accept",
-        |_| "proposal.accepted".into(),
-        &["id"],
-        &[],
-    ),
-    route(
-        "POST",
-        "/api/proposals/reject",
-        |_| "proposal.rejected".into(),
-        &["id"],
-        &[],
-    ),
-    own("POST", "/api/board", crate::board::audit_entry),
     route("PUT", "/api/focus", |_| "note.saved".into(), &["t"], &[]),
     route(
         "POST",
@@ -177,13 +141,6 @@ pub const ROUTES: &[Route] = &[
         |_| "report.read".into(),
         &["id"],
         &[],
-    ),
-    route(
-        "POST",
-        "/api/projects/prio",
-        |_| "project.prio-set".into(),
-        &["name"],
-        &["profile", "prio", "hours"],
     ),
     route("PUT", "/api/outbox", |_| "outbox.saved".into(), &[], &[]),
     route(
@@ -213,13 +170,6 @@ pub const ROUTES: &[Route] = &[
         |_| "watch.unquarantined".into(),
         &["name"],
         &[],
-    ),
-    route(
-        "POST",
-        "/api/settings/apps/set",
-        |_| "settings.flag_flipped".into(),
-        &["app", "name"],
-        &["value"],
     ),
     route("POST", SIGNIN_KEY, |_| "signin.started".into(), &[], &[]),
     route("POST", "/logout", |_| "signin.ended".into(), &[], &[]),
@@ -560,27 +510,6 @@ mod tests {
     fn a_request_names_its_action_target_and_what_was_asked() {
         let e = entry(
             "ken",
-            &Method::POST,
-            "/api/projects/prio",
-            br#"{"profile":"home","name":"demo","prio":"normal"}"#,
-        );
-        assert_eq!(
-            (e.verb.as_str(), e.target.as_str()),
-            ("project.prio-set", "demo")
-        );
-        assert_eq!(
-            e.to,
-            serde_json::json!({"profile": "home", "prio": "normal"})
-        );
-        let e = entry(
-            "ken",
-            &Method::POST,
-            "/api/asks/park",
-            br#"{"id":"abc","unpark":true}"#,
-        );
-        assert_eq!(e.verb, "ask.unparked");
-        let e = entry(
-            "ken",
             &Method::PUT,
             "/api/focus",
             br#"{"t":"status/inbox","base":"x","text":"long"}"#,
@@ -612,26 +541,6 @@ mod tests {
         );
         assert_eq!(e.to, serde_json::json!({"submit": true, "chars": 7}));
         assert!(!serde_json::to_string(&e).unwrap().contains("hunter2"));
-    }
-
-    #[test]
-    fn a_board_write_records_what_the_hub_records() {
-        let e = entry(
-            "ken",
-            &Method::POST,
-            "/api/board",
-            br#"{"verb":"move","profile":"home","project":"demo","owner":"agent","raw":"- [ ] tidy","dest":"garden"}"#,
-        );
-        assert_eq!(
-            (e.verb.as_str(), e.target.as_str()),
-            ("board.moved", "demo - [ ] tidy")
-        );
-        assert_eq!(e.to["project"], "garden");
-        let bad = entry("ken", &Method::POST, "/api/board", br#"{"verb":"nuke"}"#);
-        assert_eq!(
-            bad.verb, "POST /api/board",
-            "a body it cannot read is still recorded"
-        );
     }
 
     #[test]

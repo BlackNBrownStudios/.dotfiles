@@ -4,10 +4,13 @@
 //! `head` expects.
 
 mod audit;
+mod budget;
+mod calls;
 mod capabilities;
 mod hosts;
+mod judge;
 mod machine_mode;
-mod pick;
+pub(crate) mod pick;
 mod project;
 mod prom;
 mod proof;
@@ -23,9 +26,18 @@ use crate::EX_USAGE;
 
 pub(crate) fn usage(msg: &str) -> i32 {
     eprintln!(
-        "agent-core: {msg} (groups: audit, capabilities, hosts, machine-mode, pick, project, prom, proof, live, transcript, state, settings, telemetry, wake)"
+        "agent-core: {msg} (groups: audit, budget, calls, capabilities, hosts, judge, machine-mode, pick, project, prom, proof, live, transcript, state, settings, telemetry, wake)"
     );
     EX_USAGE
+}
+
+/// All of stdin as text, bytes that are not UTF-8 replaced (as `$(cat)` keeps them); an
+/// unreadable stdin reads as empty.
+pub(crate) fn stdin() -> String {
+    use std::io::Read;
+    let mut b = Vec::new();
+    let _ = std::io::stdin().read_to_end(&mut b);
+    String::from_utf8_lossy(&b).into_owned()
 }
 
 /// Print each line, stopping quietly when the reader has gone.
@@ -47,8 +59,11 @@ pub fn run(args: &[String]) -> i32 {
     };
     let code = match group.as_str() {
         "audit" => audit::run(rest),
+        "budget" => budget::run(rest),
+        "calls" => calls::run(rest),
         "capabilities" => capabilities::run(rest),
         "hosts" => hosts::run(rest),
+        "judge" => judge::run(rest),
         "machine-mode" => machine_mode::run(rest),
         "pick" => pick::run(rest),
         "project" => project::run(rest),
@@ -95,5 +110,15 @@ mod tests {
         assert_eq!(code(&["state", "rows", "f", "x"]), EX_USAGE);
         assert_eq!(code(&["state", "refresh", "f", "x"]), EX_USAGE);
         assert_eq!(code(&["transcript"]), EX_USAGE);
+        assert_eq!(code(&["budget"]), EX_USAGE);
+        assert_eq!(code(&["budget", "batch", "n", "many"]), EX_USAGE);
+        assert_eq!(code(&["budget", "batch-note", "n", "maybe", "1"]), EX_USAGE);
+        assert_eq!(code(&["calls", "record", "claude", "", "x", "0"]), EX_USAGE);
+        assert_eq!(code(&["calls", "session", "n"]), EX_USAGE);
+        assert_eq!(code(&["judge", "work-level", "p"]), EX_USAGE);
+        assert_eq!(
+            code(&["judge", "langfuse-events", "c", "now", "0"]),
+            EX_USAGE
+        );
     }
 }

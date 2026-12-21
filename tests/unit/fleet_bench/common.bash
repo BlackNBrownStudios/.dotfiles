@@ -35,7 +35,6 @@ setup() {
   export BENCH_PROFILE=personal BENCH_LESSONS_CMD=false BENCH_DONE_ITEMS_CMD=false BENCH_BOARD_CMD=false BENCH_BOARD_IDS_CMD=false BENCH_PROJECTS_CMD=false BENCH_HUB_PROJECTS_CMD=false BENCH_DOCTOR_LAST="$SANDBOX/doctor.last" BENCH_STOCK_LAST="$SANDBOX/stock.last" BENCH_INGEST="$SANDBOX/ingest.jsonl"
   export BENCH_STEPS_CMD=false BENCH_MIX_CMD=false   # nor the real chain event log or class mix
   export BENCH_CHURN_MERGES_CMD=false   # nor the real merge log: the churn KPIs read no merges unless a test serves them
-  export BENCH_SETTINGS_CMD=false   # nor the real settings: the promote block reads no low water unless a test serves one
   export BENCH_STOPPED_CMD=false PIPELINE_SNAPSHOT="$SANDBOX/pipeline/pipeline.json" FLEET_LEASE=false   # nor the real dispatch, snapshot or lease (no tick pushes to a peer)
   export BENCH_HEADROOM="$SANDBOX/headroom.json" BENCH_PASSES="$SANDBOX/passes.jsonl" BENCH_INTAKE_DIR="$SANDBOX/inbox-triage"   # nor the real dispatch pass, its record or the intake runner's state
   export BENCH_FLEET_COST_CMD=false BENCH_FLEET_COST_FILE="$SANDBOX/fleet-cost.json" BENCH_HUB_FIGURE_CMD=false   # nor the real estimator or hub
@@ -97,6 +96,8 @@ row() {
 }
 
 # sample_at <offset-seconds>: one sample of whatever $SNAP holds
+# run_findings: one findings evaluation at BENCH_NOW, as each sample makes it (sample.sh's findings_run, sourced: no verb runs it)
+run_findings() { bash -c '. "$1"; findings_run "$(now)"' _ "$SUBJECT_SRC"; }
 sample_at() { BENCH_NOW=$((T0 + $1)) "$SUBJECT" sample; }
 
 outcome() { cat "$AGENTCTL_STATE_DIR/fleet-bench/last-outcome"; }
@@ -511,7 +512,7 @@ item() {
 
 # caused <text> <id>: the marker body of a row: its id, and on a keyed text (leading #tags cut, as
 # board_key_rows cuts them) the cause and origin fleet-bench files that key's row with (key_cause of the
-# pass's key, which has no trailing space: runner-rows.sh writes `fix(runner): <name> is`)
+# pass's key, which has no trailing space: the native runner rows write `fix(runner): <name> is`)
 caused() {
   (
     # shellcheck source=../../../.local/lib/board-keys.sh

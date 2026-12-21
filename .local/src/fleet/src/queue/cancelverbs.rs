@@ -21,6 +21,7 @@ use super::{reads, store};
 use crate::ask::reply::oneline;
 use crate::clock;
 use crate::ere::{self, Ere};
+use crate::hosts::this_host;
 use crate::json::{self, Value};
 use std::io::Write;
 use std::path::Path;
@@ -532,24 +533,6 @@ fn close_on(s: &Setting, host: &str, args: &[&str], quiet: bool) -> bool {
     crate::status(&mut cmd).is_ok_and(|st| st.success())
 }
 
-/// This machine's fleet name: FLEET_HOST, else `uname -n` up to its first dot (fleet-hosts.sh). uname, not
-/// /proc, so the mac-mini (no /proc) names itself too.
-pub(super) fn this_host() -> String {
-    let h = env("FLEET_HOST");
-    if !h.is_empty() {
-        return h;
-    }
-    let out = crate::output(Command::new("uname").arg("-n").stderr(Stdio::null()))
-        .map(|o| o.stdout)
-        .unwrap_or_default();
-    String::from_utf8_lossy(&out)
-        .trim()
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .to_string()
-}
-
 /// `<slug> <status>`: the first slug in the item's after: that closed other than ok, the one its dead hold
 /// names (hold_for). None when none did.
 pub(super) fn dead_root(w: &World, f: &Path) -> Option<(String, String)> {
@@ -632,6 +615,7 @@ fn pr_guard(w: &World, f: &Path) -> Result<(), i32> {
             value: r,
             me: &slug,
             own_plan: "",
+            ..Ask::default()
         };
         let own = owners::owners(&items, &ask).map_err(|_| {
             die(format!(

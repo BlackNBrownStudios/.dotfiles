@@ -3,15 +3,14 @@
 //! that reads rows takes a whole pass's on stdin, so the bash caller makes one store call per pass,
 //! never one per row. P215 adds the tier-3 skips, cleanup verdict and scope hold the per-row setters
 //! read (t3_skip_into, cleanup_row_set, scope_off_set), one call a board (row_holds_load); a row read
-//! outside such a walk (tier3_pick, row_priority's lowest rank) costs one call. The other setters a walk
-//! calls per row (row_tier_set, kind_off_set, prio_word_set and the rest) stay bash until their walk
-//! is Rust: a store call there would be a spawn per row.
+//! outside such a walk (tier3_pick, row_priority's lowest rank) costs one call. The pure row facts a
+//! walk reads (tier, worker, sigs, priority) are walk.rs's, one call a board (P240).
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! sig | sigs                             the 12-hex sha256 of all of stdin, or of each newline-ended line of it (row-facts.sh)
+//! sig                                    the 12-hex sha256 of all of stdin (row-facts.sh)
 //! game-areas < candidates                `{project: [game...]}` for each candidate repo with an Assets/Games (row-facts.sh)
 //! sprint-rows < board                    `row TAB p TAB id TAB 1|2` per sprint row, then `project TAB p` per sprint project (row-facts.sh)
-//! gate-lines < gate --json lines         `key US state US why US queue` per gate tag, a row hold keyed tag@row (row-facts.sh)
+//! gate-lines < gate --json lines         `key US state US why US queue US clause` per gate tag (clause: queue gate.rs wait_clause), a row hold keyed tag@row (row-facts.sh)
 //! idle-pool-cfg CLASSES                  the idle_pool pools (JSON) and busy_below, a line each; exit 1 for no knob (row-facts.sh)
 //! pool-idle --idle JSON < workflows      `repo TAB pool` per repo whose CI runs on an idle pool (row-facts.sh)
 //! focus-projects < prios                 the projects on #prio/focus, space-separated (row-facts.sh)
@@ -22,20 +21,13 @@ use super::op::{json_of, lines, text_out, Ops};
 use crate::call::{emit, Call};
 use crate::ere::Ere;
 use crate::json::{self, Value};
+use crate::row_tags::said;
 use crate::sha256;
 use std::path::Path;
 
 /// `sig`: the first 12 hex digits of the SHA-256 of `data`, as `sha256sum | cut -c1-12` printed.
 pub fn sig(data: &[u8]) -> String {
     sha256::hex(data)[..12].to_string()
-}
-
-/// `sigs_load`'s hasher: the sig of each newline-ended line; a last piece with no newline is left
-/// out, as the python hasher it replaces split.
-pub fn sigs(data: &[u8]) -> Vec<String> {
-    let mut parts: Vec<&[u8]> = data.split(|b| *b == b'\n').collect();
-    parts.pop();
-    parts.into_iter().map(sig).collect()
 }
 
 /// A JSON stream's values up to the first whose `.key` jq cannot read (anything but an object or
@@ -139,8 +131,9 @@ pub fn sprint_rows(board: &str) -> Vec<String> {
     out
 }
 
-/// `gates_record`: from `agent-queue gate --json` lines, `key US state US why US queue` for each
-/// tag that is a gate (state not none), keyed `<tag>@<row>` when the line names a row. A unit
+/// `gates_record`: from `agent-queue gate --json` lines, `key US state US why US queue US clause` for
+/// each tag that is a gate (state not none), keyed `<tag>@<row>` when the line names a row; the
+/// clause is what gate_wait says of it (gate.rs `wait_clause`, empty for a clear one). A unit
 /// separator, not a tab: a tab is IFS whitespace, and read folds an empty why into the next field.
 pub fn gate_lines(text: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -149,6 +142,8 @@ pub fn gate_lines(text: &str) -> Vec<String> {
         if tag.is_empty() || state == "none" {
             continue;
         }
+        let why = g.at("why").text();
+        let say = crate::queue::gate::wait_clause(&tag, &state, &why).unwrap_or_default();
         let row = g.at("row");
         let key = if row.truthy() && row.text() != "" {
             format!("{tag}@{}", row.text())
@@ -156,8 +151,7 @@ pub fn gate_lines(text: &str) -> Vec<String> {
             tag
         };
         out.push(format!(
-            "{key}\x1f{state}\x1f{}\x1f{}",
-            g.at("why").text(),
+            "{key}\x1f{state}\x1f{why}\x1f{}\x1f{say}",
             g.at("queue").text()
         ));
     }
@@ -230,11 +224,6 @@ pub struct Holds<'a> {
     pub cleanup_not: &'a str,
     pub scopes: &'a str,
     pub repo: &'a str,
-}
-
-/// A text before its first `<!--`, the part a row says (`${x%%<!--*}`).
-fn said(text: &str) -> &str {
-    text.find("<!--").map_or(text, |i| &text[..i])
 }
 
 /// `s` as an ERE that matches it literally, as bash quotes a `"$w"` inside `=~`.
@@ -381,7 +370,6 @@ pub(crate) const OPS: &Ops = &[
         emit(sig(&c.stdin_bytes()?));
         Ok(0)
     }),
-    ("sigs", &[], 0, |c| lines(sigs(&c.stdin_bytes()?))),
     ("game-areas", &[], 0, |c| {
         emit(game_areas(&c.stdin_text()?).to_json());
         Ok(0)
@@ -453,17 +441,11 @@ mod tests {
     use crate::test_util::Scratch;
 
     #[test]
-    fn sig_is_the_sha256sum_prefix_and_sigs_hash_each_ended_line() {
+    fn sig_is_the_sha256sum_prefix() {
         // printf '' | sha256sum; printf 'abc' | sha256sum
         assert_eq!(sig(b""), "e3b0c44298fc");
         assert_eq!(sig(b"abc"), "ba7816bf8f01");
-        assert_eq!(
-            sigs(b"abc\n\nabc\n"),
-            ["ba7816bf8f01", "e3b0c44298fc", "ba7816bf8f01"]
-        );
-        // NEGATIVE CONTROL: a last piece with no newline is no line, and no input is no sig
-        assert_eq!(sigs(b"abc\nabc"), ["ba7816bf8f01"]);
-        assert!(sigs(b"").is_empty());
+        // NEGATIVE CONTROL: a trailing newline is hashed, so it changes the sig
         assert_ne!(sig(b"abc\n"), sig(b"abc"));
     }
 
@@ -534,9 +516,9 @@ mod tests {
         assert_eq!(
             gate_lines(text),
             [
-                "after/ar-1\x1fpending\x1far-1 open\x1fafter:ar-1",
-                "hold/x@ar-9\x1fclear\x1f\x1f",
-                "ask/Ab\x1fdead\x1fnull\x1fask:Ab",
+                "after/ar-1\x1fpending\x1far-1 open\x1fafter:ar-1\x1fwaits on ar-1 open",
+                "hold/x@ar-9\x1fclear\x1f\x1f\x1f",
+                "ask/Ab\x1fdead\x1fnull\x1fask:Ab\x1fgate #ask/Ab never clears: null",
             ]
         );
         // NEGATIVE CONTROL: no lines, or a stream that breaks, records nothing past the break

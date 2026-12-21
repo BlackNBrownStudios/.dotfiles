@@ -13,8 +13,6 @@ OVERLAY_SUITE_TIMEOUT="${AGENT_LAND_OVERLAY_SUITE_TIMEOUT:-300}" # mechanism: a 
 # A guard on one fetch from the private forge, so an unreachable host falls back to the cached main (overlay_main) at
 # once instead of waiting out a dead connection. measured: about 1.1s a fetch of private main (6 runs, 2026-12-16).
 OVERLAY_FETCH_TIMEOUT="${AGENT_LAND_OVERLAY_FETCH_TIMEOUT:-30}" # mechanism: a guard on a hung fetch
-# Where the public tree's agent-core is built (overlay_core): kept across landings, so a build reuses the deps.
-OVERLAY_TARGET="${AGENT_LAND_OVERLAY_TARGET:-${XDG_CACHE_HOME:-$HOME/.cache}/agent-land/overlay-target}"
 # One deadline on an agent-core build, its wait for the host's build slot included, so a hung or held slot never holds the
 # landing past minutes. measured: a cold dev build took 22s, a no-op one 0s (workstation at load 4, 2026-12-19).
 OVERLAY_BUILD_TIMEOUT="${AGENT_LAND_OVERLAY_BUILD_TIMEOUT:-600}" # mechanism: a guard on a hung build, about 27x the cold build
@@ -91,9 +89,14 @@ overlay_fetch() {
 
 # overlay_setup: two clones that share their repo's objects (no worktree to register or reap) under the
 # cache, and the bats the suites load. A clone is removed on every exit (overlay_done, or the EXIT trap).
+# A gate killed past its trap (SIGKILL, an OOM kill, a reboot) leaves its overlay.<pid>, a 1G build with
+# overlay_core's target, so every overlay entry that is not a live gate's overlay.<pid> goes first (ar-10933).
 overlay_setup() {
-  local out v
+  local out v d pid
   ov_dir="${XDG_CACHE_HOME:-$HOME/.cache}/agent-land/overlay.$$"
+  for d in "${ov_dir%/*}"/overlay*; do
+    pid=${d##*/overlay.}; [[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null || rm -rf -- "$d"
+  done
   declare -gA ov_memo=()
   { rm -rf "$ov_dir" && mkdir -p "$ov_dir"; } || fail overlay "making $ov_dir"
   # Added to the EXIT trap scratch_open set, which keeps it (lib/scratch.sh).
@@ -110,9 +113,7 @@ overlay_setup() {
     fail overlay "vendoring bats: $(lastline "$out")"
 }
 
-overlay_done() {
-  rm -rf "$ov_dir"
-}
+overlay_done() { rm -rf "$ov_dir"; }
 
 # overlay_new BASE BASE_PRIV HEAD HEAD_PRIV: ov_new, the cases red with HEAD against HEAD_PRIV and green with
 # BASE against BASE_PRIV. Run in this shell, never in $(...), so the memo keeps each run and a fail exits.
@@ -147,10 +148,13 @@ overlay_reds() {
 # overlay_core REV: the public clone, checked out at REV, gets REV's agent-core where its .local/bin/agent-core link
 # points, built in the dev profile as queue-doc.yml builds it. Why: the tests' sandbox runs that link (P170, P187), the clone
 # has no build, and every `agent-core settings` call there exited 127, so settings_registry.bats read red on both sides (ar-10754).
-# The build runs in the host's one build slot and scope (build-scope.sh) into OVERLAY_TARGET, and the binary is copied
-# out, never linked, while the slot is still held, so two concurrent landings never test each other's build. Each REV
-# builds once per gate ($ov_dir/core.REV). A tree with no fleet crate builds nothing, and the copy an earlier REV left (the
-# ignored target/ outlives `git clean -fd`) is removed first, so it never runs another REV's build; a failed build fails.
+# The build runs in the host's one build slot and scope (build-scope.sh) into $ov_dir/target, which goes with the clones,
+# and the binary is copied out, never linked. Each REV builds once per gate ($ov_dir/core.REV), and the base and head builds
+# of one gate share the clone's path, so the second reuses the first's deps. A tree with no fleet crate builds nothing, and
+# the copy an earlier REV left (the ignored target/ outlives `git clean -fd`) is removed first, so it never runs another
+# REV's build; a failed build fails. Why no target kept across landings: the clone's path holds the PID, and fleet's path
+# deps (../agent-core) sit outside its workspace, so cargo hashes their absolute path and no landing reused another's
+# build; each left about 1G nothing removed, 80G on hp-victus and 206G on razer-laptop in two days (ar-10933).
 overlay_core() {
   local crate="$ov_dir/pub/.local/src/fleet" kept="$ov_dir/core.$1" out start left
   rm -f "$crate/target/release/agent-core"
@@ -160,9 +164,8 @@ overlay_core() {
     out=$( (start=$SECONDS
       build_slot "$OVERLAY_BUILD_TIMEOUT" || { echo "no build slot within ${OVERLAY_BUILD_TIMEOUT}s"; exit 75; }
       left=$((OVERLAY_BUILD_TIMEOUT - SECONDS + start)) # never 0, which `timeout` reads as no limit
-      mkdir -p "$OVERLAY_TARGET" &&
-        CARGO_TARGET_DIR="$OVERLAY_TARGET" timeout "$((left > 0 ? left : 1))" "${BUILD_ARGV[@]}" 7>&- &&
-        cp "$OVERLAY_TARGET/debug/agent-core" "$kept.new" && mv -f "$kept.new" "$kept") 2>&1) ||
+      CARGO_TARGET_DIR="$ov_dir/target" timeout "$((left > 0 ? left : 1))" "${BUILD_ARGV[@]}" 7>&- &&
+        cp "$ov_dir/target/debug/agent-core" "$kept.new" && mv -f "$kept.new" "$kept") 2>&1) ||
       fail overlay "building agent-core at ${1:0:8}: $(lastline "${out:-exit $?}")"
   fi
   out=$(mkdir -p "$crate/target/release" 2>&1 && cp "$kept" "$crate/target/release/agent-core" 2>&1) ||

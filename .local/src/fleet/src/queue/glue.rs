@@ -23,9 +23,9 @@
 
 use super::add::{self, env, Setting};
 use super::addops::die;
-use super::cancelverbs::this_host;
 use super::reads::own_session;
 use crate::front;
+use crate::hosts::this_host;
 use crate::json::{self, Value};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -445,7 +445,7 @@ fn class_cfg_verb(mix: bool) -> i32 {
 /// needs `on: true`; with `mix` (agent-queue mix) it may be on or off and also needs a starve_days
 /// of whole days (default 3) inside the window. Only mix checks starve_days, so a bad watch setting
 /// never turns the order off. None for any other file.
-fn class_cfg(mix: bool) -> Option<Value> {
+pub(super) fn class_cfg(mix: bool) -> Option<Value> {
     let file = env("AGENT_QUEUE_CLASSES").map_or_else(
         || agent_core::session::home().join(".config/fleet-dispatch/classes.json"),
         PathBuf::from,
@@ -454,7 +454,7 @@ fn class_cfg(mix: bool) -> Option<Value> {
     let text = match front::settings().and_then(|st| st.json_overlay("classes", &file)) {
         Ok(t) => t,
         Err(e) => {
-            eprintln!("agent-queue: {e}");
+            super::addops::note(e);
             return None;
         }
     };

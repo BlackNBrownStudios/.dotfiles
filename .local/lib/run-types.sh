@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # run-types.sh - the run-type profiles: one entry per kind of run, as data in DISPATCH_RUN_TYPES
-# (.config/fleet-dispatch/run-types.json). The one reader: fleet-dispatch (whose `profiles` verb is cmd_profiles),
+# (.config/fleet-dispatch/run-types.json). The one reader: fleet-dispatch,
 # fleet-bench and agentctl-session-outcomes source it, so no second parser exists. Schema and the inventory of branches the
 # profiles replace: .local/src/fleet-dispatch/docs/run-type-inventory.md.
 # Every function fails loudly: a missing file, an unknown run type, a key outside the schema, or a value
@@ -130,10 +130,6 @@ run_type_by_judge() {
     { echo "run-types: no run type is judged by '$1'" >&2; return 1; }
 }
 
-# run_type_bench_scored <run type> -> rc 0 when fleet-bench judges that type's runs, so a backfill of end_reason leaves
-# them to its scorer (the item's end_reason is written when it is scored).
-run_type_bench_scored() { run_types_ok && [ "$(run_type_get "$1" judged_by)" = fleet-bench ]; }
-
 # run_type_outside_end <run type> <end reason> -> rc 0 when a run of that type that ended so is queued again
 # unscored: the end says nothing about the model for that type (its `outside_ends`).
 # rc 1: it does not. rc 2: it cannot tell (a bad profile file or an unknown run type), never read as "not outside".
@@ -176,14 +172,6 @@ run_type_ready_probe() {
   run_type_get "$t" ready_probe | jq -c 'select(. != null)'
 }
 
-# run_type_end_classifier <harness> -> which reader classifies why a run on that harness ended, for a harness whose
-# map entry states none (claude): the `end_classifier` of its run type. Unknown harness: nothing, rc 1.
-run_type_end_classifier() {
-  local t
-  t=$(run_type_of_harness "$1" 2>/dev/null) && [ -n "$t" ] || return 1
-  run_type_get "$t" end_classifier
-}
-
 # run_type_jq -> the profiles as jq defs, for a reader that keys records inside jq (fleet-bench): run_type_default, the
 # default profile's name; run_type_of($h), the run type of harness $h (the default for none, `unprofiled` for a harness no
 # profile takes, so a record keys to exactly one name); run_type, a record's own key, from .harness (a model-lane run) or
@@ -200,12 +188,4 @@ run_type_jq() {
       "def run_type: run_type_of(.harness // .agent);",
       "def run_type_harnesses: \([$t[] | select(.value.kind == "harness") | {key, value: .value.harnesses}] | from_entries | tojson);",
       "def run_mode_is($k): \(($modes + ["error(\"run-types: no mode \\($k)\")"]) | join(" else ") + ($modes | map(" end") | join("")));"' "$DISPATCH_RUN_TYPES"
-}
-
-# cmd_profiles [--json] -- one line per run type: its name, kind and fields; --json is the file's run_types.
-cmd_profiles() {
-  run_types_check || return 1
-  if [ "${1:-}" = --json ]; then jq -c '.run_types' "$DISPATCH_RUN_TYPES"; return; fi
-  jq -r '.run_types | to_entries[] | .value as $p
-    | "\(.key)\t\($p.kind)\tharnesses=\($p.harnesses | join(",") | if . == "" then "-" else . end)\tliveness=\($p.liveness)\(if $p.process_match != "" then "(\($p.process_match))" else "" end)\tready_probe=\($p.ready_probe | if . == null then "-" else (.cmd | join(" ")) end)\tjudged_by=\($p.judged_by)\tend_classifier=\($p.end_classifier)\toutside_ends=\($p.outside_ends | join(",") | if . == "" then "-" else . end)\(if $p.default then "\tdefault" else "" end)"' "$DISPATCH_RUN_TYPES"
 }

@@ -98,7 +98,7 @@ start_items() {
   local items="$1" room="$2" n=0 taken=0 late_held=0 slot_held=0 why fails=0 gated usage yielded fail_run=${DISPATCH_LAUNCH_FAIL_RUN:-3} rd_t rd_pick=0 unrouted=0
   # unrouted: 1 once this call itself left an item with no source with room (claude_only_skip, start_item_prep), as
   # NO_ROUTE is the pass's and holds an earlier start_items' (the trainee floor's) too.
-  local -a r_it r_host r_slug r_harness r_floor r_verdict r_acct r_model
+  local -a r_it r_host r_slug r_harness r_floor r_verdict r_acct r_model r_paced
   [ -z "${START_FAILED:-}" ] || items=$(jq -c --arg s "$START_FAILED" 'select(.slug as $x | ($s | split(" ") | index($x)) == null)' <<<"$items")
   claude_only_skip
   while [ -n "$items" ] && { [ "$n" -lt "$room" ] || pass_wake_room "$n"; }; do
@@ -223,7 +223,7 @@ round_picks() {
   # A kick's serve beside its round's launches (kick_serve): each launch still running is a pick of this round on
   # its account (LAUNCHING_ACCT) and to the load gate (LAUNCHING_N, pending_load); pass_room took it off the room.
   local -x CLAUDE_ACCT_PENDING=${LAUNCHING_ACCT:-} CLAUDE_ACCT_BASE=${PICK_SHARE:+$PICK_SHARE/acct-base}   # base: the round's inputs
-  r_it=() r_host=() r_slug=() r_harness=() r_floor=() r_verdict=() r_acct=() r_model=()
+  r_it=() r_host=() r_slug=() r_harness=() r_floor=() r_verdict=() r_acct=() r_model=() r_paced=()
   while [ -n "$items" ] && [ $(( n + START_PENDING )) -lt "$room" ]; do
     ! kick_yields || { yielded=1; room_flush 1; return 0; }   # the pass it yields to starts what fit (room_flush)
     PICK_ACCT_ROWS=$(ACCT_ROWS='' PICK_ACCT_ROWS='' acct_rows)   # a fresh read: neither an earlier pick's nor the caller's
@@ -337,7 +337,7 @@ start_round_run() {
   done
   for i in "${todo[@]}"; do
     start_units "${r_it[i]}" "${r_host[i]}" 1
-    for a in r_it r_host r_slug r_harness r_floor r_verdict r_acct r_model; do unset "${a}[$i]"; done
+    for a in r_it r_host r_slug r_harness r_floor r_verdict r_acct r_model r_paced; do unset "${a}[$i]"; done
   done
   pids=()
   [ "${#pull[@]}" -eq 0 ] || round_push "after their starts" "${post# }" "its worker's pull below reads each one"
@@ -385,7 +385,7 @@ round_slot_hold() {
       start_units "${r_it[i]}" "${r_host[i]}" 1; item_skip "${r_it[i]}" slot
       taken=$((taken + 1)) slot_held=$((slot_held + 1))
       say "queue item ${r_slug[i]} waits for a free worktree slot${r_host[i]:+ on ${r_host[i]}}; it stays queued, as a launch this round found none"
-      for a in r_it r_host r_slug r_harness r_floor r_verdict r_acct r_model; do unset "${a}[$i]"; done
+      for a in r_it r_host r_slug r_harness r_floor r_verdict r_acct r_model r_paced; do unset "${a}[$i]"; done
     else keep+=("$i"); fi
   done
   todo=("${keep[@]}")
@@ -597,13 +597,13 @@ start_failed_end() {
 }
 
 # pick_holds <item json> -- pick_item's holds on an item with a place, read in turn until one holds: the tools
-# lease for a needs:cluster item, or one in a repo the forge bot only reads, or the fleet lease for a needs:lease one, placed where it is not (lease_why, its place in pick_item's host), the cluster
+# lease for a needs:cluster or needs:fleet-ssh item, or one in a repo the forge bot only reads, or the fleet lease for a needs:lease one, placed where it is not (lease_why, its place in pick_item's host), the cluster
 # for cluster work, then, for a start here, a checkout of its repo here (here_clone_why)
 # and its harness's login here (here_harness_why), and a free worktree slot of its repo here (slot_full). It sets pick_item's why, cause
 # and kind and counts the hold in chit (bash scope is dynamic), and reads the cluster once a pick (cread).
 pick_holds() {
   why=$(lease_why "$1" "$host")
-  [ -z "$why" ] || { kind=login; if dispatch_store item-tag needs:lease <<<"$1"; then cause='fleet lease'; elif cluster_login_item "$1"; then cause='cluster login'; else cause='bot grant'; fi; return; }
+  [ -z "$why" ] || { kind=login; if dispatch_store item-tag needs:lease <<<"$1"; then cause='fleet lease'; elif cluster_login_item "$1"; then cause='cluster login'; elif fleet_ssh_item "$1"; then cause='fleet ssh'; else cause='bot grant'; fi; return; }
   why=$(workflow_scope_why "$1" "$host")
   [ -z "$why" ] || { cause='workflow scope' kind=scope; return; }
   # Cluster work waits while the cluster (`fleet-shepherd infra`) is red or unreadable; nothing else does.
@@ -852,7 +852,7 @@ start_item_prep() {
   local it="$1" i="$2" slug verdict='' cached floor='' harness=claude rrc=0 moved
   local ACCT_ROWS='' ACCT_DIR='' ACCT_WHY ACCT_PAST_PACE ACCT_RC=0 SHORT_PASS=${SHORT_PASS:-0}
   slug=$(jq -r .slug <<<"$it")
-  r_slug[i]=$slug r_host[i]=${PLACE_HOST:-} r_harness[i]='' r_floor[i]='' r_verdict[i]='' r_acct[i]='' r_model[i]=''
+  r_slug[i]=$slug r_host[i]=${PLACE_HOST:-} r_harness[i]='' r_floor[i]='' r_verdict[i]='' r_acct[i]='' r_model[i]='' r_paced[i]=0
   # A client's work project is hidden here (project_visible); agent-queue add refuses one, and this
   # catches an item queued before that guard or written by hand (ar-6083).
   local project; project=$(jq -r '.project // ""' <<<"$it")
@@ -893,7 +893,9 @@ start_item_prep() {
   fi
   harness=$ROUTE_HARNESS
   prep_floor "$it"
-  r_harness[i]=$harness r_floor[i]=$floor r_verdict[i]=$verdict r_acct[i]=$ACCT_DIR r_model[i]=${ROUTE_MODEL:-}
+  # paced: Claude had no room for a start with no floor (no account had room, or this one went past its pace), so a
+  # Claude item waited on the weekly pace beside it (pass_record, agent-queue stats; ar-9852).
+  r_harness[i]=$harness r_floor[i]=$floor r_verdict[i]=$verdict r_acct[i]=$ACCT_DIR r_model[i]=${ROUTE_MODEL:-} r_paced[i]=$(( ACCT_RC == 1 || ACCT_PAST_PACE == 1 ))
 }
 
 # prep_floor <item json> -- start_item_prep's words for the floor or route its start goes through, into its floor
@@ -955,7 +957,7 @@ start_item_done() {
     [ "$harness" = claude ] || item_pinned "$PICKED" || agent-queue set "$slug" "routed=$harness" >/dev/null ||
       say "could not record routed=$harness on queue item $slug"
     # A floor start: the claude chain above reached a floor branch (floor is set only there), or a trainee floor pass.
-    PASS_STARTED=1 PASS_FLOOR=0
+    PASS_STARTED=1 PASS_FLOOR=0 PASS_PACED=${r_paced[i]}
     { [ "$harness" = claude ] && [ -n "$floor" ]; } || [ "${TRAINEE_PASS:-0}" = 1 ] || [ "${BATCH_PASS:-0}" = 1 ] && PASS_FLOOR=1
     settle WORKED "started queue item $slug${PLACE_HOST:+ on $PLACE_HOST}$floor"
   elif [ "$(item_state "$slug")" != queued ]; then

@@ -209,7 +209,6 @@ pub(super) fn epic_plans(
         &crate::live_plans::root(),
         &board,
         &epics,
-        &crate::live_plans::lib(),
     ))
 }
 

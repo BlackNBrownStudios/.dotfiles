@@ -5,6 +5,7 @@ agent-ask delivery-seen	kblab ask seen
 agent-ask drop	kblab ask drop
 agent-ask list	kblab ask list
 agent-ask live-sessions	kblab ask live
+agent-ask park	kblab ask park
 agent-ask post	kblab ask add
 agent-ask show	kblab ask file
 agent-ask target	kblab ask target
@@ -64,6 +65,7 @@ agentctl stop	kblab runner stop
 agentctl-inbox-triage --change	kblab intake change
 agentctl-inbox-triage --dry-run	kblab intake propose
 agentctl-inbox-triage apply	kblab intake apply
+app-flags set	kblab flag set
 claude-acct move	kblab session move
 claude-acct park	kblab session park
 claude-acct park	kblab session park-cancel-ci
@@ -126,15 +128,21 @@ notes inbox add	kblab note inbox-capture
 notes meeting new	kblab note meeting-create
 notes outbox add	kblab inbox add
 notes outbox drop	kblab intake outbox-drop
+notes outbox edit	kblab intake outbox-edit
 notes outbox list	kblab inbox outbox
 notes outbox move	kblab intake outbox-move
+notes outbox restore	kblab intake outbox-restore
 notes outbox tags	kblab inbox tags
 notes projects --commit	kblab project sprint-lock
+notes projects --prio	kblab project focus
 notes projects --release	kblab project version-release
 notes projects --set	kblab project switch
 notes projects --stage	kblab project stage
 notes projects --target	kblab project target
+notes ptask	kblab board write
 notes ptask inbox drop	kblab intake inbox-drop
+notes ptask inbox edit	kblab intake inbox-edit
+notes ptask inbox restore	kblab intake inbox-restore
 notes ptask {target} add	kblab board add
 notes ptask {target} done	kblab board done
 notes ptask {target} drop	kblab board drop

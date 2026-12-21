@@ -1,7 +1,7 @@
 //! What the skills and landed reports (and the models report after them) read of a done queue
 //! item: its session ids, the PRs it names, and what the outcome rows of its sessions say of
-//! those PRs. fleet-bench's JQ_LIB `sids`, `prkeys`, `itemkey`, `landed`, `rated` and `ep`, and
-//! core.sh's outcomes_by_session, as one home.
+//! those PRs. fleet-bench's JQ_LIB `sids`, `landed`, `rated` and `ep`, and core.sh's
+//! outcomes_by_session, as one home.
 
 use super::outcomes;
 use crate::clock;
@@ -202,6 +202,58 @@ pub fn queue_view_argv(words: &[String]) -> Option<Vec<String>> {
     })
 }
 
+/// core.sh queue_view's shared cut inside a chain count: for `queue_view --state S [--since D]
+/// [--brief]` with S a state it knows and D a day at or after `share`, the one `--state all --since
+/// share` listing the count reads and the states and day to cut from it; none for a view that lists
+/// on its own (other args, an older or malformed day).
+pub fn shared_cut(words: &[String], share: &str) -> Option<(Vec<String>, &'static str, String)> {
+    let (first, mut rest) = words.split_first()?;
+    if first != "queue_view" || share.is_empty() {
+        return None;
+    }
+    let (mut state, mut since) = ("active", None);
+    while let Some((flag, tail)) = rest.split_first() {
+        match flag.as_str() {
+            "--state" | "--since" => {
+                let (v, tail) = tail.split_first()?;
+                if flag == "--state" {
+                    state = v;
+                } else {
+                    since = Some(v.as_str());
+                }
+                rest = tail;
+            }
+            "--brief" => rest = tail,
+            _ => return None,
+        }
+    }
+    let states = match state {
+        "active" => "review running queued",
+        "all" => "review running queued done",
+        "queued" => "queued",
+        "running" => "running",
+        "review" => "review",
+        "done" => "done",
+        _ => return None,
+    };
+    let since = match since {
+        Some(d) if !clock::day_shape(d) || d < share => return None,
+        Some(d) => d.to_string(),
+        None => clock::local_day(clock::now()),
+    };
+    let listing = [
+        "agent-queue",
+        "list",
+        "--json",
+        "--cached",
+        "--state",
+        "all",
+        "--since",
+        share,
+    ];
+    Some((listing.map(String::from).to_vec(), states, since))
+}
+
 /// core.sh's queue_view filter over `agent-queue list --state all`: an item whose state is one of
 /// `states` (space-separated), a done one only when its file sits in a day dir at or after `since`
 /// (`YYYY-MM-DD`). A done item with no file says the listing changed shape, so the read fails; as
@@ -296,6 +348,48 @@ mod tests {
         assert_eq!(ep(&v(r#""soon""#)), None);
         assert_eq!(ep(&v(r#""2026-12-08T12:52:07.5Z""#)), Some(1_796_734_327));
         assert_eq!(ep(&v(r#""2026.12.08T12:52:07.5Z""#)), None);
+    }
+
+    #[test]
+    fn a_chain_count_cuts_a_view_from_its_one_listing_and_an_older_or_odd_one_lists_alone() {
+        let w = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
+        let listing = w("agent-queue list --json --cached --state all --since 2026-10-20");
+        assert_eq!(
+            shared_cut(
+                &w("queue_view --state all --since 2026-10-21"),
+                "2026-10-20"
+            ),
+            Some((
+                listing.clone(),
+                "review running queued done",
+                "2026-10-21".into()
+            ))
+        );
+        assert_eq!(
+            shared_cut(
+                &w("queue_view --state done --brief --since 2026-10-20"),
+                "2026-10-20"
+            ),
+            Some((listing, "done", "2026-10-20".into()))
+        );
+        // NEGATIVE CONTROL: an older day, a --keys read, an odd state or day, no share, no queue_view
+        for (cmd, share) in [
+            ("queue_view --state all --since 2026-10-19", "2026-10-20"),
+            (
+                "queue_view --state all --keys --since 2026-10-21",
+                "2026-10-20",
+            ),
+            ("queue_view --state gone --since 2026-10-21", "2026-10-20"),
+            ("queue_view --state all --since 2026-1-21", "2026-10-20"),
+            ("queue_view --state all --since", "2026-10-20"),
+            ("queue_view --state all --since 2026-10-21", ""),
+            (
+                "agent-queue list --state all --since 2026-10-21",
+                "2026-10-20",
+            ),
+        ] {
+            assert_eq!(shared_cut(&w(cmd), share), None, "{cmd}");
+        }
     }
 
     #[test]

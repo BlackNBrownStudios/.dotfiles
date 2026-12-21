@@ -2,8 +2,9 @@
 //! files (`triage_shape`), the watch readers its title, key, row and fault come from, and the
 //! `triage --route` and `--coverage` readers fleet-triage answers with. The route table
 //! (`TRIAGE_ROUTES`) and a watch's `fault:` are POSIX EREs, matched by libc's regcomp as bash's `=~`
-//! matched them (crate::ere). Each fn keeps the name of the bash function it replaced in
-//! `lib/routes.sh`, which now calls it through `fleet-bench store` (cli).
+//! matched them (crate::ere). Each fn keeps the name of the bash function it replaced; fleet-bench's
+//! lib/core.sh `routes_store` wrappers call them through `fleet-bench store` (cli), and native/reds
+//! in process.
 
 mod coverage;
 

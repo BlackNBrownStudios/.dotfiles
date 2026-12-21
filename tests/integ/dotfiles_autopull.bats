@@ -1058,6 +1058,21 @@ BODY
   assert_output "$(printf '%s\n' "$build" deploy "$build")"
 }
 
+@test "--now from the private checkout links its pulled file before the public checkout's staged build (ar-10788)" {
+  rust_tool fleet agent-queue 500 front
+  printf '#!/bin/sh\necho deploy >>"$NOTES_FIXTURE/calls.log"\n' >"$SANDBOX/deploy-stub"
+  chmod +x "$SANDBOX/deploy-stub"
+  export DOTFILES_DEPLOY="$SANDBOX/deploy-stub"
+  merge priv v2
+  merge pub v2
+  run "$PULL" --now "$PRIV"
+  assert_success
+  assert_line --regexp '^~/\.dotfiles: fast-forwarded main '
+  run grep -E '^(cargo|deploy)' "$NOTES_FIXTURE/calls.log"
+  local build="cargo build --release --quiet in $(build_dir)/src/.local/src/fleet"
+  assert_output "$(printf '%s\n' deploy "$build" deploy "$build")"
+}
+
 @test "a failed crate build keeps the home link into the checkout's crate link, which runs once the crate is built (ar-8362)" {
   export DOTFILES_DEPLOY="$REPO_ROOT/.local/bin/dotfiles-deploy"
   rm -rf "$PRIV" # both fixtures track f; one repo keeps the manifest free of dual ownership

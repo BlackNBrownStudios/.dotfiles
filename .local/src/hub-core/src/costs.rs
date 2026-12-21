@@ -283,6 +283,9 @@ pub struct Costs {
     /// The `work` cut's map, `.config/spend-work/classes` as the read found it.
     #[serde(default)]
     pub classes: Classes,
+    /// The CPU block's runs, `queue-baseline cpu --record` in the perf store, oldest first.
+    #[serde(default)]
+    pub cpu: Vec<crate::service_cpu::Run>,
 }
 
 /// The queue items a read found, by slug.
@@ -303,6 +306,8 @@ pub struct Paths {
     pub budget: PathBuf,
     /// `claude-acct gateway`'s snapshot.
     pub gateway: PathBuf,
+    /// `queue-baseline cpu --record`'s runs.
+    pub cpu: PathBuf,
 }
 
 impl Paths {
@@ -315,6 +320,7 @@ impl Paths {
             fleet_cost: crate::boards::fleet_cost(),
             budget: crate::boards::budget(),
             gateway: crate::boards::gateway_snapshot(),
+            cpu: agent_core::store::path("perf").join("cpu.jsonl"),
         }
     }
 }
@@ -509,6 +515,9 @@ fn read_files(c: &mut Costs, paths: &Paths, now: i64) {
     let today = local_date(now, "%Y-%m-%d");
     c.spend_days = crate::spend_history::read(&paths.tokens);
     c.history = crate::spend_history::build(&c.spend_days, &today);
+    let (cpu, cpu_err) = crate::service_cpu::read(&paths.cpu);
+    c.cpu = cpu;
+    c.errors.extend(cpu_err.map(|e| Shown::note(&e)));
     read_cash(c, paths, now);
 }
 
@@ -1249,6 +1258,8 @@ pub struct Board {
     /// the window (the snapshots are nightly).
     pub tokens: Option<crate::tokens::Tokens>,
     pub sections: sections::Block,
+    /// The CPU block: each recorded service CPU run against the oldest (the P2 baseline).
+    pub cpu: crate::service_cpu::Block,
     pub sources: Vec<Source>,
     pub errors: Vec<Shown>,
     /// This cut's columns, the only ones drawn.
@@ -1312,6 +1323,21 @@ pub fn window(w: &str) -> (&'static str, i64) {
         .unwrap_or(WINDOWS[0])
 }
 
+/// No snapshot in the window carries the allocation yet, so the tool or skill cut has calls
+/// and tokens but no dollars: the surfaces print "-" and say why, never $0.
+fn unpriced(c: &Costs, by: &str, secs: i64) -> bool {
+    match by {
+        "tool" => !in_window(&c.snapshots, c.at, secs).any(|s| {
+            s.unallocated_usd.is_some() || s.tools.iter().any(|t| t.allocated_cost_usd.is_some())
+        }),
+        "skill" => !in_window(&c.snapshots, c.at, secs).any(|s| {
+            s.skill_unallocated_usd.is_some()
+                || s.skills.iter().any(|k| k.allocated_cost_usd.is_some())
+        }),
+        _ => false,
+    }
+}
+
 /// The view `by`/`w`/`q`/`sort`/`dir` over one read.
 ///
 /// `sec` is the Sections block's own view keys, which the main table's do not touch, and
@@ -1365,18 +1391,7 @@ pub fn board(
             (lines, s, n)
         }
     };
-    // No snapshot in the window carries the allocation yet, so the tool or skill cut has calls
-    // and tokens but no dollars: the surfaces print "-" and say why, never $0.
-    let unpriced = match by {
-        "tool" => !in_window(&c.snapshots, c.at, secs).any(|s| {
-            s.unallocated_usd.is_some() || s.tools.iter().any(|t| t.allocated_cost_usd.is_some())
-        }),
-        "skill" => !in_window(&c.snapshots, c.at, secs).any(|s| {
-            s.skill_unallocated_usd.is_some()
-                || s.skills.iter().any(|k| k.allocated_cost_usd.is_some())
-        }),
-        _ => false,
-    };
+    let unpriced = unpriced(c, by, secs);
     let shown_usd: f64 = lines.iter().map(|l| l.cost).sum();
     for l in &mut lines {
         l.share = if shown_usd > 0.0 {
@@ -1436,6 +1451,7 @@ pub fn board(
         consumers,
         tokens: c.tokens.clone(),
         sections: sections::board(&c.sections, sec),
+        cpu: crate::service_cpu::board(&c.cpu),
         sources: sources(c),
         errors: c.errors.clone(),
         columns: cols,

@@ -84,6 +84,9 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       a row any gate still holds stays put. --dry-run prints what it would move and what holds the rest. Exit 1 a release failed, 2 the board could not be read
   held-tasks   the held-Tasks invariant: exit 1 naming each open Tasks or Later row an after, at or ask gate still holds (it belongs in Waiting),
       2 when the board or an after/ row's state could not be read, 0 with the rows read when none is held
+  close-merged [--slug <s>] [--self-file <path>] --pr <ref> [--commit <sha>] <id>...   close each board row a merged PR finished, with the proof
+      "pr:<ref> commit:<12>", unless another active item works it; a parent notes refuses for open children is un-started. One line a row.
+      Exit the first row's that was no close: 1 notes refused, 2 not one open row, 3 another item works it, 4 un-started, 5 board or queue unread
   settle-after <slug> [<ask id>] | --all   the queued items after: an item that closed failed (move done --status failed runs it):
       returned to their rows as above, cancel_cause: naming the failed item and each row gated after/<its row>, when that row has
       tries left (fleet-dispatch row-tries), every item has a row and none is the human's work; else one ask for the chain
@@ -114,7 +117,7 @@ agent-queue - the one intake for agent work, and the only writer of its store.
   set <slug> [--file <done item file>] <key=value>... | move <slug> <state> [--status ok|failed|cancelled] [--end <reason>] [--cause <cause>] [--why <text>] [--as done|duplicate|moot] [--ask <id>] [--if <state>]
       set title= retitles an item, a done one too, on one line as add --title writes it
       set writes the slug's active item, else its newest finished one; --file names one finished item of the slug by its file
-      (list --json's .file), so an older run of a reused slug takes its own fields (backfill-end's end_reason)
+      (list --json's .file), so an older run of a reused slug takes its own fields (an end_reason written after a later run)
       --why and --ask are cancel's: with --status cancelled they record and guard as cancel does. --why also goes with --status failed (close-stamp)
       and with a move to queued, one line, as the reason in its item-moved event (fleet-dispatch queue_on_ask's "on ask <id>"),
       and with --status ok, one line: a close that stamps no-pr records it as close_why: and in the item-moved event, and a session or script

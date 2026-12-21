@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-bench lib/kpi.sh: KPI values and their breakdowns: the kpi, queue, requests, inflow, churn, startup, effect, models, skills, landed, sources and sizes subcommands.
+# fleet-bench lib/kpi.sh: KPI values and their breakdowns: the kpi, effect and models subcommands; queue, requests, inflow, churn, startup, sources, sizes, skills and landed are native (src/fleet/src/bench/native).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # kpi_live <now> -> the comms, judge, ask, startup, sandbox, pool, close-to-start, churn, owners and parity KPIs as one
@@ -178,46 +178,7 @@ vitals_table() { bench_store vitals --spec "$BENCH_VITALS" --form table <<<"$1";
 # A background-task wake whose run passed has nothing left to decide: its target is WAKE_CALLS_TARGET.
 # queue_stats <now>: agent-queue's own stats over the last BENCH_QUEUE_DAYS days, or a failure
 # when it cannot be read. agent-queue owns the store and the formulas; this only reads them.
-queue_stats() {
-  local since
-  since=$(date -d "@$(( $1 - BENCH_QUEUE_DAYS * 86400 ))" +%F)
-  $BENCH_QUEUE_STATS_CMD --since "$since" 2>/dev/null | bench_store queue-stats 2>/dev/null
-}
-
-cmd_queue() {
-  local s
-  case "${1:-}" in ""|--json) ;; *) say "usage: fleet-bench queue [--json]"; return 2 ;; esac
-  s=$(queue_stats "$(now)") || { say "agent-queue stats unreadable"; return 1; }
-  if [ "${1:-}" = --json ]; then printf '%s\n' "$s"; else bench_store queue-line --days "$BENCH_QUEUE_DAYS" <<<"$s"; fi
-}
-
-# cmd_requests [--json] [--since T]: the human's requests, from the queue, the fleet state document
-# and the ETAs. T defaults to the last rundown, so a finished request is told once. Rust shapes
-# them (store requests: bench/requests.rs); this gathers.
-cmd_requests() {
-  local json=0 since='' t items first done_items etas last state=() as=()
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --json) json=1; shift ;;
-      --since) since=$(throughput_epoch "${2:-}") || return 2; shift 2 ;;
-      *) say "usage: fleet-bench requests [--json] [--since T]"; return 2 ;;
-    esac
-  done
-  t=$(now)
-  if [ -z "$since" ]; then
-    last=$(ls -t "$RUNDOWNS"/*.md 2>/dev/null | awk 'NR==1')
-    if [ -n "$last" ]; then since=$(stat -c %Y "$last"); else since=$((t - BENCH_WINDOW_H * 3600)); fi
-  fi
-  items=$(bench_read $BENCH_ITEMS_CMD) || { say "the agent queue is unreadable"; return 1; }
-  # Done items go back to the oldest live chain as well as to T: an earlier phase holds its report.
-  first=$(bench_store requests-first --since "$since" <<<"$items") || return 1
-  done_items=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$first" +%F)") || { say "the agent queue's done items are unreadable"; return 1; }
-  [ -r "$STATE_FILE" ] && state=(--state "$STATE_FILE")
-  [ "$json" = 1 ] && as=(--json)
-  etas=$(live_now | bench_store eta --cells)
-  bench_store requests --items <(printf '%s\n%s\n' "$items" "$done_items") --etas <(printf '%s\n' "$etas") \
-    --since "$since" "${state[@]}" "${as[@]}"
-}
+queue_stats() { BENCH_QUEUE_DAYS=$BENCH_QUEUE_DAYS bench_store queue-read --now "$1"; }
 
 # queue_section <now>: the queue line, what is active now, and the outcomes by project and by
 # source (human, shepherd, board, ...), in the scorecard
@@ -303,7 +264,7 @@ models_section() {
   local j by="${2:-}" cols=""
   echo "## Models"
   echo
-  echo "Queue items finished in the last ${BENCH_QUEUE_DAYS} days by the model and run type they started on (the run-type profile of the item's harness, \`fleet-dispatch profiles\`; unprofiled is a harness no profile takes), joined to their sessions' outcomes; redo is model-lane's runs on that pairing that were put back in the queue (\`model-lane report\`), less the runs \`model-lane void\` voided. Each item is counted by the \`outcome\` agent-queue stamped at its close: Landed is done ok with a PR; No PR is done ok with no PR on a kind whose exit is a PR; Unrated is an item whose verdict says nothing of the model (a check or doc kind that opened no PR, an end outside the model); Rate is Landed over Landed, No PR and Failed; Returned are items sent back to their board row to wait on an ask, a hold or a gate (cancelled, \`end_reason: returned\`): a workflow wait, in no Done, Rate or Failed. Source says what a cost is: list is an estimate at list price, not money paid; gateway is dollars metered at the LiteLLM gateway; mixed holds both. Per PR counts only PRs with a known cost. CI red is red CI runs per landed PR with a \`pr-ci\` row, first pass the share of those green first time. Points are percent points of the pairing's sources' weekly windows its landed items' sessions used (\`fleet-bench sources\`), per PR with a known share. Counts, not a winner: pairings ran different tasks."
+  echo "Queue items finished in the last ${BENCH_QUEUE_DAYS} days by the model and run type they started on (the run-type profile of the item's harness, in \`.config/fleet-dispatch/run-types.json\`; unprofiled is a harness no profile takes), joined to their sessions' outcomes; redo is model-lane's runs on that pairing that were put back in the queue (\`model-lane report\`), less the runs \`model-lane void\` voided. Each item is counted by the \`outcome\` agent-queue stamped at its close: Landed is done ok with a PR; No PR is done ok with no PR on a kind whose exit is a PR; Unrated is an item whose verdict says nothing of the model (a check or doc kind that opened no PR, an end outside the model); Rate is Landed over Landed, No PR and Failed; Returned are items sent back to their board row to wait on an ask, a hold or a gate (cancelled, \`end_reason: returned\`): a workflow wait, in no Done, Rate or Failed. Source says what a cost is: list is an estimate at list price, not money paid; gateway is dollars metered at the LiteLLM gateway; mixed holds both. Per PR counts only PRs with a known cost. CI red is red CI runs per landed PR with a \`pr-ci\` row, first pass the share of those green first time. Points are percent points of the pairing's sources' weekly windows its landed items' sessions used (\`fleet-bench sources\`), per PR with a known share. Counts, not a winner: pairings ran different tasks."
   echo
   j=$(models_json "$1" "$by") || { echo "- models: ? (queue, outcomes or run-type profiles unreadable)"; return 0; }
   case ",$by," in *,class,*)
@@ -422,88 +383,12 @@ cmd_models() {
   if [ "$json" = 1 ]; then printf '%s\n' "$j"; else models_section "$(now)" "$by" | sed '1,4d'; fi
 }
 
-# skills_json <now>: per skill, the queue items finished in the last BENCH_QUEUE_DAYS days whose
-# sessions ran it (outcome rows' uses.skills, and uses.slash naming a dir in BENCH_SKILLS_DIR, so a
-# dispatched /one-shot counts), joined to what came of them. Landed, unrated and the CI columns read
-# as in models_json; the other columns and the two extra rows: the fleet-bench skill, `skills`. The
-# store op (src/bench/skills.rs) scores; this gathers what it reads.
-skills_json() {
-  local since reds nored= mv REDS_DAYS=$BENCH_QUEUE_DAYS; since=$(( $1 - BENCH_QUEUE_DAYS * 86400 ))
-  reds=$(reds_json "$1") || nored=1   # reds_json said why; the reds columns read ?, the rest stands
-  mv=$(bench_read ci_moved) || mv='{}'
-  bench_store skills-json --days "$BENCH_QUEUE_DAYS" --skills-dir "$BENCH_SKILLS_DIR" --outcomes-dir "$BENCH_OUTCOMES_DIR" \
-    --items <(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$since" +%F)" 2>/dev/null) \
-    --reds <(printf '%s\n' "$reds") ${nored:+--no-reds} --ci "$CI" --moved "$mv"
-}
-
-cmd_skills() {
-  local j json=0
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --json) json=1; shift ;;
-      --days) [[ "${2:-}" =~ ^[1-9][0-9]*$ ]] || { say "skills: --days takes a day count"; return 2; }
-              BENCH_QUEUE_DAYS=$2; shift 2 ;;
-      *) say "usage: fleet-bench skills [--days N] [--json]"; return 2 ;;
-    esac
-  done
-  j=$(skills_json "$(now)") || { say "the queue, the outcomes or the run-type profiles are unreadable"; return 1; }
-  if [ "$json" = 1 ]; then printf '%s\n' "$j"; return 0; fi
-  bench_store skills-table <<<"$j"
-}
-
-# landed_json <now> <project>: every queue item of the project finished ok with a PR in the last
-# LANDED_DAYS, each tagged with what it is, where its row came from and what it was for, then scored
-# by those three. kind is the item's type (the row grammar's, which agent-queue add records), else plan
-# phase for an item of a plan chain, else untyped. source is its board row's (row_source, the rule inflow counts by; no row). target
-# is the first that holds: kpi (a claim in effect.jsonl names its row or item:<slug>, or the row carried
-# #kpi/), red (a red item: its red tag, a red( task, or a reds row), requested (#requested or
-# #why/requested), why/<reason> (the last #why/ the row carried), else the ask behind the item (its plan's other
-# phases' rows, then what filed it: the human is requested, a board row or an item is that one's target, a session is
-# session, its own filing with no ask recorded; ask_target in src/bench/landed.rs), none. The row's tags are folded from
-# its ingest events in order: the text an add or file wrote, then each tagged event's +# and -#, and the board line a
-# start, run, done, edit, unstart or reopen wrote (a row inbox-triage filed carries its #why/ and priority only there:
-# its filed event holds the line as the outbox wrote it, ar-8777).
-# Per group: landed, share, dollars (gateway beats list, as in models_json) and their share, held (no
-# outcome row says its PR was reverted), the KPI claims and their verdicts, and the reds and how they
-# ended (`reds`; null when reds cannot be read). Counted, never judged. The store op (src/bench/landed.rs)
-# scores; this gathers what it reads.
-landed_json() {
-  local t="$1" p="$2" since items reds nored= REDS_DAYS=$LANDED_DAYS
-  since=$(( t - LANDED_DAYS * 86400 ))
-  [ -r "$(ingest_path)" ] || { say "landed: the chain event log cannot be read ($BENCH_INGEST, or the lease holder's)"; return 1; }
-  items=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$since" +%F)" 2>/dev/null) \
-    || { say "landed: the queue's done items cannot be read ($BENCH_DONE_ITEMS_CMD)"; return 1; }
-  # reds_queue_lines reads the done items by the day they finished, the same days as above
-  reds=$(reds_json "$t") || nored=1   # reds_json said why; the reds columns read null, the rest stands
-  bench_store landed-json --project "$p" --days "$LANDED_DAYS" --now "$t" --outcomes-dir "$BENCH_OUTCOMES_DIR" \
-    --ingest "$(ingest_path)" --items <(printf '%s\n' "$items") --effect <(effect_lines) \
-    --reds <(printf '%s\n' "$reds") ${nored:+--no-reds}
-}
-
-# landed [--project P] [--days N] [--json]: what the work that landed was, where it came from, what it
-# was for, what it cost and what of it held (landed_json), one table per split
-cmd_landed() {
-  local j json=0 p=agent-runtime
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --json) json=1; shift ;;
-      --project) p=${2:-}; [ -n "$p" ] || { say "landed: --project needs a name"; return 2; }; shift 2 ;;
-      --days) [[ "${2:-}" =~ ^[1-9][0-9]*$ ]] || { say "landed: --days takes a day count"; return 2; }
-              LANDED_DAYS=$2; shift 2 ;;
-      *) say "usage: fleet-bench landed [--project P] [--days N] [--json]"; return 2 ;;
-    esac
-  done
-  j=$(with_reads landed_json "$(now)" "$p") || return 1
-  if [ "$json" = 1 ]; then printf '%s\n' "$j"; return 0; fi
-  bench_store landed-table <<<"$j"
-}
-
 # source_attr <now> -> every claude-acct source over the last BENCH_QUEUE_DAYS, and which source each
 # session and landed item spent from: store source-attr takes every read (src/bench/sources_read.rs) and
 # scores them (src/bench/sources.rs). SOURCE_ATTR_JSON is the scorecard's one read of it.
 source_attr() {
   [ -z "${SOURCE_ATTR_JSON:-}" ] || { printf '%s\n' "$SOURCE_ATTR_JSON"; return 0; }
-  bench_store source-attr --now "$1" --days "$BENCH_QUEUE_DAYS" --step "$BENCH_POINTS_STEP_MIN" --sources-cmd "$BENCH_SOURCES_CMD" --holds-cmd "$BENCH_HOLDS_CMD" --items-cmd "$BENCH_DONE_ITEMS_CMD" --harnesses "$BENCH_HARNESSES" --outcomes-dir "$BENCH_OUTCOMES_DIR" --vm-url "${CC_VM_URL:-}" --read-cache "${BENCH_READ_CACHE:-}" ${BENCH_PROM_TSV:+--replay}
+  BENCH_QUEUE_DAYS=$BENCH_QUEUE_DAYS bench_store source-read --now "$1" --read-cache "${BENCH_READ_CACHE:-}"
 }
 
 # sources_json <now> -> source_attr without the per-session map; rc 1 when the sources are unreadable
@@ -522,32 +407,12 @@ sources_section() {
   bench_store sources-table <<<"$j"
 }
 
-cmd_sources() {
-  local j json=0
-  case "${1:-}" in
-    '') ;;
-    --json) json=1 ;;
-    *) say "usage: fleet-bench sources [--json]"; return 2 ;;
-  esac
-  j=$(sources_json "$(now)") || { say "the sources are unreadable (claude-acct status)"; return 1; }
-  if [ "$json" = 1 ]; then printf '%s\n' "$j"; else bench_store sources-table <<<"$j"; fi
-}
-
 # sizes_run <now> [--json|--check] -> the size calibration and per-kind cycle time over BENCH_SIZES_DAYS as
 # tables, or with a flag as store sizes' JSON or its band row (src/bench/sizes.rs says how each is
-# computed). The done queue items are read here, the earlier of the two windows back; the roadmaps are
-# asked by the store, one a project the items name. Fails, printing nothing, when the items cannot be read
-# (70 when this read failed).
-sizes_run() {
-  [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads sizes_run "$@"; return; }
-  local t="$1" since bsince items
-  shift
-  since=$(( t - BENCH_SIZES_DAYS * 86400 )) bsince=$(( t - BENCH_BANDS_DAYS * 86400 ))
-  items=$(mktemp "$BENCH_READ_CACHE/items.XXXXXX") || return 1
-  bench_read $BENCH_DONE_ITEMS_CMD --keys "$DONE_KEYS_SIZES" --since "$(date -d "@$(( since < bsince ? since : bsince ))" +%F)" >"$items" 2>/dev/null || return 70
-  bench_store sizes --now "$t" --days "$BENCH_SIZES_DAYS" --bands-days "$BENCH_BANDS_DAYS" --min "$BENCH_SIZES_MIN" \
-    --items "$items" --roadmap-cmd "$BENCH_ROADMAP_CMD" "$@"
-}
+# computed). The store op sizes-run (src/bench/native/reads.rs) reads the done queue items, the earlier of
+# the two windows back; the roadmaps are asked by the store, one a project the items name. Fails, printing
+# nothing, when the items cannot be read (70 when this read failed).
+sizes_run() { bench_store sizes-run --now "$1" --read-cache "${BENCH_READ_CACHE:-}" "${@:2}"; }
 
 # sizes_section <now>: the size calibration, the band row and the per-kind cycle time, in the scorecard
 sizes_section() {
@@ -562,20 +427,6 @@ sizes_section() {
     70) echo "- sizes: ? (the done queue items are unreadable)" ;;
     *) echo "- sizes: ? (fleet-bench store sizes failed, exit $rc)" ;;
   esac
-}
-
-# sizes [--json|--check]: --check prints the band row and exits 1 when it is inverted, 2 when the
-# closes are unreadable. A thin window (a band under BENCH_SIZES_MIN items) exits 0, unlike
-# startup --check's blind recorder: a quiet week leaves the rubric unmeasured, not wrong.
-cmd_sizes() {
-  local rc=0
-  case "${1:-}" in ""|--json|--check) ;; *) say "usage: fleet-bench sizes [--json|--check]"; return 2 ;; esac
-  sizes_run "$(now)" "$@" || rc=$?
-  if [ "$rc" = 70 ]; then
-    say "sizes: the done queue items are unreadable"
-    rc=1; [ "${1:-}" != --check ] || rc=2
-  fi
-  return "$rc"
 }
 
 cmd_kpi() {
@@ -630,60 +481,6 @@ cmd_kpi() {
   if [ "$vitals" = 1 ]; then
     if [ "$json" = 1 ]; then vitals_json "$t"; else vitals_table "$t"; fi
   elif [ "$json" = 1 ]; then jq -c . <<<"$t"; else kpi_table "$t"; fi
-}
-
-# inflow [--project P] [--days N] [--json] -- every open agent-lane row of a project attributed to the source
-# that filed it, and each source's arrivals per day, how its arrivals ended and the age of its open rows
-# (store inflow, src/bench/inflow.rs; the chain events are read by src/bench/events.rs, as churn reads them).
-cmd_inflow() {
-  local project=agent-runtime days=$INFLOW_DAYS json_flag=() ingest
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --project) project=${2:?--project needs a name}; shift ;;
-      --days) days=${2:?--days needs a number}; shift ;;
-      --json) json_flag=(--json) ;;
-      *) say "usage: fleet-bench inflow [--project P] [--days N] [--json]"; return 2 ;;
-    esac
-    shift
-  done
-  case "$days" in ""|*[!0-9]*|0) say "inflow: --days is a whole number of days"; return 2 ;; esac
-  [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads cmd_inflow --project "$project" --days "$days" "${json_flag[@]}"; return; }
-  bench_read $BENCH_BOARD_CMD 2>/dev/null > "$BENCH_READ_CACHE/inflow.board" || :
-  ingest=$(ingest_path)
-  [ -r "$ingest" ] || { say "inflow: the chain event log cannot be read ($BENCH_INGEST, or the lease holder's)"; return 1; }
-  bench_store inflow --ingest "$ingest" --board "$BENCH_READ_CACHE/inflow.board" --project "$project" \
-    --days "$days" --now "$(now)" "${json_flag[@]}"
-}
-
-# churn [--days N] [--json|--check] -- agent-runtime's churn a local day, oldest first: N complete days and today so far.
-# --check prints nothing when it holds; when filed exceeded closed on each of the last CHURN_RUN_DAYS complete days it prints those days and exits 1.
-cmd_churn() {
-  [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads cmd_churn "$@"; return; }
-  local days=7 check=0 mode=
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --days) days=${2:?--days needs a number}; shift ;;
-      --json) [ "$check" = 1 ] || mode=--json ;;
-      --check) check=1; mode=--check ;;
-      *) say "usage: fleet-bench churn [--days N] [--json|--check]"; return 2 ;;
-    esac
-    shift
-  done
-  case "$days" in ""|*[!0-9]*|0) say "churn: --days is a whole number of days"; return 2 ;; esac
-  [ "$check" = 0 ] || [ "$days" -ge "$CHURN_RUN_DAYS" ] || days=$CHURN_RUN_DAYS
-  [ -r "$(ingest_path)" ] || { say "churn: the chain event log cannot be read ($BENCH_INGEST, or the lease holder's)"; [ "$check" = 0 ] && return 1; return 2; }
-  churn_reads bench_store churn --now "$(now)" --days "$days" --run-days "$CHURN_RUN_DAYS" ${mode:+"$mode"}
-}
-
-# startup [--json|--check] -- Claude Code start times over the last startup_rolling_n (20) starts:
-# the medians of ready, process (harness boot) and hook ms, each hook phase and each MCP server's
-# spawn. The threshold and window are kpi-thresholds keys, the same startup_ready_ms_p50_max the KPI
-# table uses. --check is the claude-startup watch's probe: exit 1 past the threshold, 2 when no
-# SessionStart row (a resume counts) is newer than startup_stale_h (48) or the newest start has no
-# ready time: a quiet or blind recorder trips too.
-cmd_startup() {
-  case "${1:-}" in ""|--json|--check) ;; *) say "usage: fleet-bench startup [--json|--check]"; return 2 ;; esac
-  bench_store startup --now "$(now)" --limits <(kpi_limits) --starts "$CLAUDE_STARTUP_LOG" ${1:+"$1"}
 }
 
 # effect <T | owner/repo#N> [--days N] [--compare C] [--json] -- what changed after a change landed:

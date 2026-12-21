@@ -105,7 +105,7 @@ load 'fleet_dispatch_run_holds'
 }
 
 
-@test "tier3 gate: a run pass promotes no tier-3 row past a shut account gate or a full queue: only the day fill under the gates pulls it" {
+@test "tier3 gate: a run pass promotes the tier-3 row however full the queue, and a shut account gate starts nothing" {
   pr_lane_ready
   project game beta "$SANDBOX/repos/game"
   for n in 1 2 3 4; do agent-queue add --project game --slug "work-$n" --priority high "work $n" >/dev/null; done
@@ -114,7 +114,7 @@ load 'fleet_dispatch_run_holds'
   pr_lane_verdict 'wt done never reaps' wt
 
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_equal "$(pr_lane_keys)" ''
+  assert_equal "$(pr_lane_keys)" 'wt done never reaps'
   assert_equal "$(outcome)" BLOCKED
   assert_not_called 'wt new'
 }

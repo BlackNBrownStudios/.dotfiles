@@ -163,6 +163,23 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_equal "$(jq -r '"\(.slug) \(.held.by) \(.held.lock)"' <<<"$output" | sort)" "$(printf 'dup early agent-runtime:.local/bin/agent-land\nsame early agent-runtime:lib/a.sh')"
 }
 
+# 2026-12-19 (ar-10654): the gate tag #at/2026-12-19/0600 read as a path of two directories, so two rows gated on one hour held
+# the same lock and one waited on the other.
+@test "runnable: gate tags and their untagged forms name no file, so two items on one #at hour both start (ar-10654)" {
+  task_item one '' queued agent-runtime 'fix a #at/2026-12-19/0600'
+  task_item two '' queued agent-runtime 'fix b #at/2026-12-19/0600 #ask/ar-1/go #pr/o/x/31 and (#at/1), pr/o/x/3 and at/2026-12-19/0600'
+  # NEGATIVE CONTROL: a real path beside the tags is still a lock, and a tag glued to a path leaves the path.
+  task_item real1 '' queued agent-runtime 'edit lib/a.sh #at/2026-12-19/0600'
+  task_item real2 '' queued agent-runtime 'edit lib/a.sh#L10 #ask/ar-1/go'
+  task_item dir1 '' queued agent-runtime 'edit ask/x/due.rs and after/plugin/y.lua'
+  task_item dir2 '' queued agent-runtime 'fix after/plugin/y.lua'
+  run runnable
+  assert_success
+  assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'dir1,one,real1,two'
+  run runnable_held
+  assert_equal "$(jq -r '"\(.slug) \(.held.by) \(.held.lock)"' <<<"$output" | sort)" "$(printf 'dir2 dir1 agent-runtime:after/plugin/y.lua\nreal2 real1 agent-runtime:lib/a.sh')"
+}
+
 @test "lock_holders: an item with a PR open holds the PR's files, read once for the cache lifetime; an unreadable list holds nothing (ar-10415)" {
   so_gh_pr_files() { printf '%s\n' "$1 $2" >> "$SANDBOX/prfiles.calls"; case $2 in 4) printf 'lib/a.sh\nlib/Z.sh\n' ;; *) return 1 ;; esac; }
   started_item prlive '' '' '' '' running agent-runtime
@@ -436,43 +453,31 @@ man   unjudged  app app row  [#high, alpha]  blocked: no worker covers app: it i
   # active: no repo here has a commit, so a row nobody takes is never marked worked on today.
   assert_equal "$(jq -r 'select(.key == "app row") | .active' <<<"$output")" false
   # With no untagged worker on the agent lane, an untiered row is the tier-3 gate's, and a tier-1 one has no path.
-  run nobody_why "$(echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"; workers)" agent '- [ ] chore(box): tidy the docs'
-  assert_output 'tier3 only: no day worker reads the agent lane'
-  run nobody_why "$(workers)" agent '- [ ] chore(box): tidy the docs #tier/1'
-  assert_output 'no untagged worker reads the agent lane'
+  echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
+  assert_equal "$(walk_of '- [ ] chore(box): tidy the docs')" '|tier3 only: no day worker reads the agent lane|'
+  assert_equal "$(walk_of '- [ ] chore(box): tidy the docs #tier/1')" '|no untagged worker reads the agent lane|'
 }
 
 # The human-merge list reads a row's kind and tags, never its words: title words held about 60 rows of agent work
 # that named auth, prod or sudo in passing (plan show-me-all-347-keen-karp P5, ar-10077).
 @test "t3 skip: #needs/human-merge keeps a row from every worker at any tier; a title word holds only through skip_words, and not with it off; a kind the list names holds" {
   echo '{"board": {"max_tier": 2, "lane": "agent", "untagged": true}}' > "$DISPATCH_WORKERS"
-  run row_worker "$(workers)" agent '- [ ] fix(box): rotate the token #needs/human-merge'
-  assert_failure; assert_output ''   # refused, not crashed
+  assert_equal "$(walk_of '- [ ] fix(box): rotate the token #needs/human-merge')" '|tier3 skip: #needs/human-merge|'
   # NEGATIVE CONTROL: the same row without the tag goes to the untagged worker
-  run row_worker "$(workers)" agent '- [ ] fix(box): rotate the token'
-  assert_success
-  run nobody_why "$(workers)" agent '- [ ] fix(box): rotate the token #NEEDS/Human-Merge <!-- id:x-1 -->'
-  assert_output 'tier3 skip: #NEEDS/Human-Merge'
+  assert_equal "$(walk_of '- [ ] fix(box): rotate the token')" 'board||'
+  assert_equal "$(walk_of '- [ ] fix(box): rotate the token #NEEDS/Human-Merge <!-- id:x-1 -->')" '|tier3 skip: #NEEDS/Human-Merge|'
   # read as tag_of reads a tag: one closing a sentence or in parentheses is still the tag
-  run nobody_why "$(workers)" agent '- [ ] fix(box): rotate the token, see #needs/human-merge.'
-  assert_output 'tier3 skip: #needs/human-merge'
-  run row_worker "$(workers)" agent '- [ ] fix(box): rotate the token (#needs/human-merge)'
-  assert_failure; assert_output ''   # refused, not crashed
-  run nobody_why "$(workers)" agent '- [ ] fix(box): rotate the token #tier/3 #needs/human-merge'
-  assert_output 'tier3 skip: #needs/human-merge'
-  # a title word, held on the tier-3 path while skip_words is on and not with it off; a word in the id comment never
-  run nobody_why "$(workers)" agent '- [ ] chore(box): run it with sudo #tier/3'
-  assert_output 'tier3 skip: sudo'
-  DISPATCH_T3_SKIP_WORDS='' run nobody_why "$(workers)" agent '- [ ] chore(box): run it with sudo #tier/3'
-  assert_output 'tier3 only: the tier-3 gate takes it'
-  run nobody_why "$(workers)" agent '- [ ] chore(box): tidy it #tier/3 <!-- id:x-2 sudo #needs/human-merge -->'
-  assert_output 'tier3 only: the tier-3 gate takes it'
+  assert_equal "$(walk_of '- [ ] fix(box): rotate the token, see #needs/human-merge.')" '|tier3 skip: #needs/human-merge|'
+  assert_equal "$(walk_of '- [ ] fix(box): rotate the token (#needs/human-merge)')" '|tier3 skip: #needs/human-merge|'
+  assert_equal "$(walk_of '- [ ] fix(box): rotate the token #tier/3 #needs/human-merge')" '|tier3 skip: #needs/human-merge|'
+  # a title word, held on the tier-3 path while skip_words is on (auth-pr may let it through) and not with it off; a word in the id comment never
+  assert_equal "$(walk_of '- [ ] chore(box): run it with sudo #tier/3')" '|tier3 skip: sudo|tier3 only: the tier-3 gate takes it under auth-pr, as a PR the human merges'
+  assert_equal "$(DISPATCH_T3_SKIP_WORDS='' walk_of '- [ ] chore(box): run it with sudo #tier/3')" '|tier3 only: the tier-3 gate takes it|'
+  assert_equal "$(walk_of '- [ ] chore(box): tidy it #tier/3 <!-- id:x-2 sudo #needs/human-merge -->')" '|tier3 only: the tier-3 gate takes it|'
   # a tag-shaped word that is not the tag does not match: the list anchors each tag whole
-  run nobody_why "$(workers)" agent '- [ ] chore(box): tidy it #tier/3 #needs/human-mergeish'
-  assert_output 'tier3 only: the tier-3 gate takes it'
+  assert_equal "$(walk_of '- [ ] chore(box): tidy it #tier/3 #needs/human-mergeish')" '|tier3 only: the tier-3 gate takes it|'
   # a kind the list names, as kind/<kind>
-  DISPATCH_T3_SKIP='^#needs/human-merge$|^kind/release$' run nobody_why "$(workers)" agent '- [ ] release(box): ship v1 #tier/3'
-  assert_output 'tier3 skip: kind/release'
+  assert_equal "$(DISPATCH_T3_SKIP='^#needs/human-merge$|^kind/release$' walk_of '- [ ] release(box): ship v1 #tier/3')" '|tier3 skip: kind/release|'
 }
 
 @test "rank: a cleanup kind (kinds.json) of an AI system outranks the rest of its bucket; a feature, docs or an adding refactor there, or a fix elsewhere, does not" {

@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-dispatch lib/pass.sh: The pass loop itself: the run and kick verbs, their lock, wake, timing marks and settle record (run, kick).
+# fleet-dispatch lib/pass.sh: The pass loop itself: the run and kick verbs, their lock, wake, timing marks and settle record (run, kick), and two of its steps, the provider-hold scan and the canary top-up.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # held_short <why> -> the pass's reason without what the Stopped line says elsewhere: the pass's
@@ -53,43 +53,44 @@ settle() {
     [ -z "${KICK_WAKE:-}" ] || set -- "$1" "$2${KICK_BEGIN:+ [kick $KICK_BEGIN]} [wake $KICK_WAKE]"
   fi
   say "$2"; SETTLED=$1
-  [ "$DRY" = 0 ] || { PASS_GATE='' PASS_STARTED=0 PASS_FLOOR=0; return 0; }
+  [ "$DRY" = 0 ] || { pass_clear; return 0; }
   # A kick is no pass: its outcome is its own unit's (fleet-dispatch-kick), never fleet-dispatch's, which
   # would set the hold and the liveness proof of the pass that reads the whole fleet (KICK, cmd_kick).
   # Run by hand it has no unit and publishes nothing (proof_runner_outcome). The unit's own outcome keeps
   # agentctl from reading a run that said nothing as STALLED. Its start (WORKED), by hand too, still ends the
   # pass's standing hold, as a pass's start does (agent-proof.sh), so the Stopped line never counts through it.
   # shellcheck source=/dev/null
-  . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null || { PASS_GATE='' PASS_STARTED=0 PASS_FLOOR=0; return 0; }
+  . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null || { pass_clear; return 0; }
   if [ "${KICK:-0}" = 0 ]; then
     proof_outcome fleet-dispatch "$1" "$2" 2>/dev/null || true
     pass_record "$1" "$2"
   else
     proof_runner_outcome "$1" "$2" 2>/dev/null || true
     [ "$1" != WORKED ] || proof_hold_end fleet-dispatch
-    PASS_GATE='' PASS_STARTED=0 PASS_FLOOR=0
+    pass_clear
   fi
 }
 
 # pass_record <outcome> <why> -- the outcome a pass publishes, one JSON line in passes.jsonl beside activity.log
 # (one for each activity.log outcome line: a pass that starts N items publishes N WORKED, and an under-used
-# line after them with started 0): {ts, outcome, gate, started, floor}. gate is the reason a pass that started nothing gives (pass_gate; empty
-# for a start, "a start failed" for a failed one: PASS_GATE names it), started the starts that outcome made (0 or 1)
-# and floor whether a start went past a pace floor (PASS_STARTED, PASS_FLOOR, set where the start settles).
+# line after them with started 0): {ts, outcome, gate, started, floor, paced}. gate is the reason a pass that started nothing gives (pass_gate; empty
+# for a start, "a start failed" for a failed one: PASS_GATE names it), started the starts that outcome made (0 or 1),
+# floor whether a start went past a pace floor and paced whether Claude had no room beside a start (a start routed off
+# Claude while no account had room, or one past an account's pace: PASS_STARTED, PASS_FLOOR, PASS_PACED, set where the start settles).
 # fleet-bench pipeline_json reads this, never the log's words (ar-5022). Cleared for the next pass.
 pass_record() {
   local dir gate
   dir="$(proof_state_dir)/fleet-dispatch"
-  case "$1" in
-    WORKED) gate='' ;;
-    *) gate=${PASS_GATE:-$(pass_gate "$2")} ;;
-  esac
+  gate=''; [ "$1" = WORKED ] || gate=${PASS_GATE:-$(pass_gate "$2")}
   mkdir -p "$dir" 2>/dev/null &&
     # bounded: a number or flag with a null or zero default
-    jq -cn --arg ts "$(date -Is)" --arg o "$1" --arg g "$gate" --argjson n "${PASS_STARTED:-0}" --argjson f "${PASS_FLOOR:-0}" \
-      '{ts: $ts, outcome: $o, gate: $g, started: $n, floor: ($f == 1)}' >> "$dir/passes.jsonl" 2>/dev/null || true
-  PASS_GATE='' PASS_STARTED=0 PASS_FLOOR=0
+    jq -cn --arg ts "$(date -Is)" --arg o "$1" --arg g "$gate" --argjson n "${PASS_STARTED:-0}" --argjson f "${PASS_FLOOR:-0}" --arg p "${PASS_PACED-}" \
+      '{ts: $ts, outcome: $o, gate: $g, started: $n, floor: ($f == 1), paced: ($p == "1")}' >> "$dir/passes.jsonl" 2>/dev/null || true
+  pass_clear
 }
+
+# pass_clear -- clear what a start set for its pass record (pass_record), once an outcome settles.
+pass_clear() { PASS_GATE='' PASS_STARTED=0 PASS_FLOOR=0 PASS_PACED=0; }
 
 # room_record <active items json> <room> [<room before the launches>] -- one line in room.jsonl beside passes.jsonl a real room read (pass_room):
 # {ts, runnable, room, live, target, wake}. runnable counts the queued items nothing holds (RUNNABLE_JQ), room the
@@ -163,7 +164,7 @@ room_fits() {
     it=$(jq -cn --arg s "$slug" 'first(inputs | select(.slug == $s))' <<<"$1")
     need=$(weight_units "$w")
     HOST_AGENT_IT='' HOST_AGENT_IS=$(host_agent "$it"); HOST_AGENT_IT=$it   # read once: host_takers asks it again
-    key="$p $need $(cluster_login_item "$it" && echo cluster) $(dispatch_store item-tag needs:workflow-scope <<<"$it" && echo workflow) $(dispatch_store item-tag needs:lease <<<"$it" && echo lease) $HOST_AGENT_IS"
+    key="$p $need $(cluster_login_item "$it" && echo cluster) $(fleet_ssh_item "$it" && echo fleetssh) $(dispatch_store item-tag needs:workflow-scope <<<"$it" && echo workflow) $(dispatch_store item-tag needs:lease <<<"$it" && echo lease) $HOST_AGENT_IS"
     [ -n "${places[$key]+set}" ] || places[$key]=$(for place in $(host_takers "$it"); do
         [ -n "${HOST_PROBE[$place]:-}" ] && [ -z "$(host_why "$place" "$need")" ] && echo "$place"; done; here_runs "$it" && echo .; true)
     for place in ${places[$key]}; do
@@ -725,7 +726,7 @@ cmd_run() {
     local before=${STARTED:-0} sf=${START_FAILED:-} urc; PREEMPT_PARKED=0; start_items "$urgent" 1; urc=$?
     [ "$urc" = 0 ] && [ "${STARTED:-0}" -eq "$before" ] && { [ "${PICK_FULL:-0}" = 1 ] && [ "$PREEMPT_PARKED" = 0 ] || launch_failed_only "$before" "$sf"; } || return "$urc"
   fi; pass_mark preempt
-  sprint_top_up "$room" || JUDGE_RC=$SPRINT_JUDGE_RC JUDGE_WHY=$SPRINT_JUDGE_WHY
+  sprint_top_up || JUDGE_RC=$SPRINT_JUDGE_RC JUDGE_WHY=$SPRINT_JUDGE_WHY
   # Canaries are queued here (canary_top_up) and start in queue order like any item.
   canary_top_up; pass_mark top-ups
   # The trainee floor starts past the target before the queue order buries what it holds: each trainee's row
@@ -754,25 +755,16 @@ cmd_run() {
     fi
     full_skip "$queued" "$gap" || { settle FAILED "at $full, and the queue's runnable items could not be read"; return 1; }; PROOF_HELD_KEEP=1 settle_board NOOP "at $full, starting nothing"; return 0
   fi
-  # The queue comes first; the board tops it up while fewer than DISPATCH_LOW_WATER items are
-  # runnable, so the next pass has work before this one runs dry. An item a hold keeps is
-  # not runnable, so the pass goes on to the board and promotes rows, the ones the same hold would keep
-  # included: a hold stops starts, never the queue. On 2026-11-05 held
-  # unity items kept every pass off the board for 7h: the rows filed to fix the hold never started,
-  # and 220 rows sat unjudged. Above the low water, a floor still reads the board for its own rows
-  # only (low_water_floors).
-  local items rc depth want cgap rgap pgaps lw=$DISPATCH_LOW_WATER only='' wake_loop=''; pass_queue && items=$NEXT_QUEUED || { settle FAILED "the queue's runnable items could not be read"; return 1; }
+  # The queue comes first, then the board: every pass promotes every row the board offers (fill_day), however
+  # deep the queue is, so dispatch starts sessions and never decides how much of the board to queue. An item a
+  # hold keeps is not runnable, so the pass goes on to the board and promotes rows, the ones the same hold would
+  # keep included: a hold stops starts, never the queue. On 2026-11-05 held unity items kept every pass off the
+  # board for 7h: the rows filed to fix the hold never started, and 220 rows sat unjudged.
+  local items rc wake_loop=''; pass_queue && items=$NEXT_QUEUED || { settle FAILED "the queue's runnable items could not be read"; return 1; }
   if [ -n "$items" ]; then
     wake_loop=1; HELD_FALLS_THROUGH=1 run_queue "$items" "$room"; rc=$?; wake_loop=''; pass_mark "queue (${STARTED:-0} started$(room_reads_said))"; room_reads=''
     if [ -z "$QUEUE_HELD$CHECKOUT_HELD" ]; then
       [ "$rc" -eq 0 ] && [ "$RUN_GATED" = 0 ] || return "$rc"
-      pass_queue && depth=$(queue_depth) || { settle FAILED "after its starts, the queue's runnable items could not be read"; return 1; }
-      if [ "$depth" -lt "$lw" ]; then
-        say "runnable $depth is under the low water $lw, topping the queue up from the board"
-      else
-        rgap=$(class_gap requested requested); cgap=$(class_gap cleanup cleanup); pgaps=$(project_gaps)   # the queue read above is cached
-        only=$(low_water_floors "$rgap" "$cgap" "$pgaps"); [ -n "$only" ] || return 0
-      fi
     fi
   fi
   # Every gate: presence is none of them, here or away.
@@ -782,30 +774,91 @@ cmd_run() {
     [ "$DRY" = 1 ] || return 0
   fi
   room=$(( room > STARTED ? room - STARTED : 0 ))
-  # Promote to the low water, or to the units this pass can start if that is more.
-  want=$(( lw - ${depth:-0} )); [ "$want" -gt "$room" ] || want=$room
-  if [ -n "$only" ]; then
-    want=0
-    [[ " $only " != *" requested "* ]] || want=$rgap
-    [[ " $only " != *" cleanup "* ]] || want=$(( want + cgap ))
-    want=$(( want + $(awk '{ n += $1 } END { print n + 0 }' <<<"$pgaps") ))
-  fi
-  # Committed rows go too, ahead of the floors' and the low water's picks (fill_day).
-  { fill_day "$want" "$only" committed && backfill_fill "$want" "$only" "$why"; } || { settle FAILED "$(judge_failed)"; return 1; }; pass_mark fill
+  { fill_day && backfill_fill "" "$why"; } || { settle FAILED "$(judge_failed)"; return 1; }; pass_mark fill
   if [ "$DRY" = 1 ]; then [ "$FILLED" -gt 0 ] || settle_board NOOP "no row qualifies this pass${FLOOR_SHORT:+; $FLOOR_SHORT}"; return 0; fi
   [ "$room" -gt 0 ] || return 0
-  fill_brought "$only" "$FILLED" || return 0
   # Past the gates already: what fill promoted starts now, through the same start as any item.
   pass_queue && items=$NEXT_QUEUED || { settle FAILED "the queue's runnable items could not be read"; return 1; }
   [ -n "$items" ] || { settle_board NOOP "no row qualifies this pass${FILL_HELD:+; the fill held: $FILL_HELD}${FLOOR_SHORT:+; $FLOOR_SHORT}"; return 0; }
   wake_loop=1; start_items "$(pass_order "$items")" "$room"
 }
 
-# fill_brought <floors> <promoted> -> rc 1 when the pass has nothing new to start: committed rows alone (the
-# `gated` floor; a project floor, `project:<name>`, counts as gated) brought it over the low water, run_queue
-# already ran the queue, and the fill promoted nothing.
-fill_brought() {
-  local f rest=''
-  for f in $1; do [[ "$f" == project:* ]] || rest="${rest:+$rest }$f"; done
-  [ "$rest" != gated ] || [ "$2" -gt 0 ]
+live_canaries() { live_where "$CANARY_JQ"' canary_item'; }
+
+# provider_hold_scan -- once a pass: the runs of the last hold window that ended (done, in review, or requeued on a
+# provider end, whose end is its requeued: stamp, ar-3463) on
+# an opencode harness with a source, each classified once by item_end into PROVIDER_ENDS. A run that
+# ended `provider` holds its source until its end plus the harness's provider_hold_min
+# (DISPATCH_PROVIDER_HOLD_MIN when it names none). One ledger row a run, dropped once the run is older
+# than the window; a queued item a trainee or direct run was sent back from (ladder_back, agent claude) is read as a run on its
+# `trainee:`/`direct:` harness, its hold counted from the requeue that follows the end within minutes; a run item_end cannot read (a worker that does not answer) is asked again next pass.
+# The scan is the dispatcher's, so a hold covers runs on every fleet worker, which a worker's own tail could not.
+provider_hold_scan() {
+  local win now it slug src agent end ended hold file sessions reason key
+  local -A seen=() keep=()
+  # bounded: a numeric setting
+  win=$(jq -r --argjson d "$DISPATCH_PROVIDER_HOLD_MIN" '[.harnesses[] | select(.source != null) | .provider_hold_min // $d] | max // empty' "$HARNESSES" 2>/dev/null) || return 0
+  [[ "$win" =~ ^[0-9]+$ ]] || return 0
+  now=$(date +%s)
+  # A hold still standing is kept whatever the queue read says, so an unreadable queue never lifts one.
+  [ ! -r "$PROVIDER_ENDS" ] || while IFS=$'\t' read -r key src hold; do
+    seen[$key]="$src	$hold"; [ "${hold:-0}" -le "$now" ] || keep[$key]="$src	$hold"
+  done <"$PROVIDER_ENDS"
+  while IFS= read -r it; do
+    [ -n "$it" ] || continue
+    IFS=$'\t' read -r slug agent file ended sessions reason < <(jq -r '[.slug, .agent, .file // "-", (if .state == "queued" then .requeued else .finished end) // "-", .sessions // "-", .end_reason // "-"] | @tsv' <<<"$it")
+    if [ "$ended" != - ]; then ended=$(date -d "$ended" +%s 2>/dev/null) || continue
+    else ended=$(stat -c %Y "$file" 2>/dev/null) || continue; fi
+    [ "$ended" -gt $(( now - win * 60 )) ] || continue
+    key="$slug@${sessions##* }"   # a requeued slug runs under a new session id, so each run is read once
+    keep[$key]="${seen[$key]:-}"
+    [ -z "${seen[$key]:-}" ] || continue
+    src=$(harness_source "$agent")
+    if [ "$reason" != - ]; then end=$reason; else end=$(item_end "$it"); fi
+    [ -n "$end" ] || continue   # unread: asked again next pass
+    hold=0
+    # bounded: a numeric setting
+    [ "$end" != provider ] || hold=$(( ended + $(jq -r --arg h "$agent" --argjson d "$DISPATCH_PROVIDER_HOLD_MIN" '.harnesses[$h].provider_hold_min // $d' "$HARNESSES") * 60 ))
+    keep[$key]="$src	$hold"
+    [ "$hold" = 0 ] || logline "provider hold: $slug ended on a provider refusal, so $src takes no start until $(date -d "@$hold" "+%F %H:%M")"
+  done < <({ agent-queue list --json --state done --since "$(date -d "-$win minutes" +%F)" 2>/dev/null; agent-queue list --json --state review 2>/dev/null
+    agent-queue list --json --state queued 2>/dev/null | jq -c 'select(.end_reason == "provider")'; } |
+    jq -c --slurpfile H "$HARNESSES" '
+      # A ladder run sent back (ladder_back) is on claude, its harness the `trainee:` or `direct:` stamp: with that stamp, one
+      # session (only the ladder run has run, its id no claude uuid) and the end recorded provider, the run on the stamp'"'"'s harness is what ended. A
+      # second session is a claude run, whose own end is no refusal of the ladder'"'"'s source (ar-4264: 9 ocfree trainee runs
+      # ended on a refusal with no hold, since the scan read the claude item).
+      (if .state == "queued" and .end_reason == "provider" and (([.trainee, .direct] | map(select(. != null and . != "")) | first // "") != "") and ((.sessions // "" | tostring | split(" ") | map(select(. != "")) | (length <= 1 and (last // "" | test("^[0-9a-f]{8}-[0-9a-f]{4}-") | not))))
+        then .agent = ([.trainee, .direct] | map(select(. != null and . != "")) | first | split(":")[0]) else . end)
+      | select(.agent != null and ($H[0].harnesses[.agent].source // null) != null and (($H[0].harnesses[.agent].launcher // "") | IN("opencode", "agy")))' 2>/dev/null)
+  mkdir -p "${PROVIDER_ENDS%/*}" && for key in "${!keep[@]}"; do [ -z "${keep[$key]}" ] || printf '%s\t%s\n' "$key" "${keep[$key]}"; done >"$PROVIDER_ENDS.tmp" &&
+    mv "$PROVIDER_ENDS.tmp" "$PROVIDER_ENDS"
+}
+
+# canary_top_up -- hold DISPATCH_CANARY_KEEP canary items queued or running: the ones missing are
+# queued by `fleet-triage canary queue --max N` as dispatch's own pull (kind dispatch: it runs under fleet-dispatch, so
+# agent-queue takes them), one task a lane a round, so a week's set trickles in as each one finishes
+# instead of sitting in the queue whole (the queue age counts every queued item). They start
+# in queue order like any item, the class mix (classes.json `cleanup`, tag `canary`) keeping their class
+# from falling behind. Skipped in a dry run, at 0, and
+# while floor_gate is shut (a red cluster with the gateway down), dispatch's hold included; a failure is said once, never the end of the pass. A top-up that queued nothing is not asked again in
+# its ISO week for DISPATCH_CANARY_IDLE_MIN (the canary-idle store op).
+canary_top_up() {
+  local live have want out rc=0 note='' FLOOR_WHY
+  [ "$DRY" = 0 ] && [ "${DISPATCH_CANARY_KEEP:-0}" -gt 0 ] 2>/dev/null || return 0
+  have=$(agent-queue list --json --state queued 2>/dev/null | jq -s "$CANARY_JQ"'[.[] | select(canary_item)] | length') || have=
+  [[ "$have" =~ ^[0-9]+$ ]] || { say "canary top-up: the queue is unreadable, so none is queued"; return 0; }
+  live=$(live_canaries | grep -c . || true)
+  want=$(( DISPATCH_CANARY_KEEP - have - live ))
+  [ "$want" -gt 0 ] || return 0
+  dispatch_store canary-idle --stamp "$DIR/canary-idle" --min "$DISPATCH_CANARY_IDLE_MIN" && return 0
+  floor_gate; [ -z "$FLOOR_WHY" ] || return 0   # only when canaries are missing: it reads gate and the gateway
+  out=$(fleet-triage canary queue --max "$want" 2>&1) || rc=$?
+  [ "$rc" = 0 ] || note="$note, not every lane queued"
+  [ -n "$out" ] || [ "$rc" = 0 ] || out="fleet-triage exited $rc"
+  [ -z "$out" ] || say "canary top-up (keep $DISPATCH_CANARY_KEEP, $have queued, $want wanted$note): ${out//$'\n'/; }"
+  # A top-up that failed (rc not 0: an unreadable queue or scores, a lane that could not queue) is not
+  # stamped, so the next pass asks again; one that ran and queued nothing waits (canary-idle).
+  if grep -qE ': [1-9][0-9]* queued for ' <<<"$out"; then rm -f "$DIR/canary-idle"; unset NEXT_QUEUED
+  elif [ "$rc" = 0 ]; then printf '%s %s\n' "$(date +%Gw%V)" "$(date +%s)" >"$DIR/canary-idle"; fi
 }

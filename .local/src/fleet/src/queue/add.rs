@@ -14,11 +14,12 @@ use super::addops::die;
 use super::addrun::{self, End, Record, EX_FINISHED};
 use super::cli::{self, EX_NO, SWITCHES};
 use super::{addcheck, additem, addops, admission, admit, admitops, gate, store, story};
-use super::{hold, takes, writers};
+use super::{takes, writers};
 use crate::ask::relay::Caller;
 use crate::call::{Call, EX_TEMPFAIL};
 use crate::front;
 use agent_core::admission::Table;
+use agent_core::forge::pr_ref;
 use project_map::Registry;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -117,6 +118,8 @@ pub(super) struct Setting {
     entry: PathBuf,
     bin: PathBuf,
     pub(super) map: PathBuf,
+    /// A page read (`list --cached`): the glue answers a PR from the open list it has, however stale.
+    stale_pr: bool,
 }
 
 impl Setting {
@@ -124,6 +127,19 @@ impl Setting {
     /// runs for a read it leaves to the shared libs.
     pub(super) fn entry(&self) -> &Path {
         &self.entry
+    }
+
+    /// This setting with `entry` as the glue program, for a caller whose own exe is not agent-queue.
+    pub(super) fn with_entry(self, entry: PathBuf) -> Setting {
+        Setting { entry, ..self }
+    }
+
+    /// This setting for a page read: the PR holds it evaluates take the open-PR list as it is (ar-9980).
+    pub(super) fn with_stale_pr(self) -> Setting {
+        Setting {
+            stale_pr: true,
+            ..self
+        }
     }
 
     /// The lib an item event sources for its dispatch wake (item_event's --wake-lib).
@@ -148,7 +164,7 @@ impl Setting {
     }
 }
 
-pub(super) fn env(k: &str) -> Option<String> {
+pub(crate) fn env(k: &str) -> Option<String> {
     std::env::var(k).ok().filter(|v| !v.is_empty())
 }
 
@@ -263,7 +279,7 @@ fn set(
 /// refuses). Err is the exit, its why said.
 fn pr_arg(given: &str, entry: &Path) -> Result<String, i32> {
     let pr = admit::pr_list(given).join(" ");
-    if !pr_shaped(&pr) {
+    if !pr_ref(&pr) {
         return Err(die(format!(
             "--pr is <owner>/<repo>#<N> or its PR URL, not {given}"
         )));
@@ -271,11 +287,6 @@ fn pr_arg(given: &str, entry: &Path) -> Result<String, i32> {
     let refs: Vec<String> = pr.split_whitespace().map(String::from).collect();
     super::setlink::pr_known_add(entry, &refs).map_err(die)?;
     Ok(pr)
-}
-
-/// One PR ref, `<owner>/<repo>#<N>`, as `^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$` reads one.
-fn pr_shaped(pr: &str) -> bool {
-    !pr.contains(char::is_whitespace) && hold::whole_ref(pr)
 }
 
 /// A `from` the queue knows (add_check_args).
@@ -354,6 +365,7 @@ pub(super) fn settings(exe: &Path) -> Result<Setting, String> {
         entry: exe.to_path_buf(),
         bin: local.join("bin"),
         map,
+        stale_pr: false,
     })
 }
 
@@ -432,6 +444,9 @@ pub(super) fn hold_world(s: &Setting) -> Vec<String> {
     ];
     if let Some(now) = env("AGENT_QUEUE_NOW") {
         v.push(("--now", now));
+    }
+    if s.stale_pr {
+        v.push(("--pr-stale", "1".into()));
     }
     v.into_iter()
         .flat_map(|(k, x)| [k.to_string(), x])
@@ -926,6 +941,7 @@ mod tests {
             entry: "/src/fleet/target/release/agent-queue".into(),
             bin: "/bin".into(),
             map: "/map.json".into(),
+            stale_pr: false,
         };
         let a = Args {
             mode: "oneshot".into(),
@@ -955,10 +971,10 @@ mod tests {
 
     #[test]
     fn a_pr_ref_and_a_from_are_read_as_the_bash_patterns_read_them() {
-        assert!(pr_shaped("o/r#12"));
-        assert!(!pr_shaped("o/r#12 o/r#13"));
-        assert!(!pr_shaped("o/r/x#1"));
-        assert!(!pr_shaped("o/r#"));
+        assert!(pr_ref("o/r#12"));
+        assert!(!pr_ref("o/r#12 o/r#13"));
+        assert!(!pr_ref("o/r/x#1"));
+        assert!(!pr_ref("o/r#"));
         assert!(from_known("board:agent-runtime:ar-1"));
         assert!(from_known("auto:land"));
         assert!(!from_known("board:x"));

@@ -137,8 +137,8 @@ async fn run(
 /// what it printed, the kind of record it wrote (`on`) and its `target` param. A row on one queue
 /// item adds the item as agent-queue holds it now (`queue::shown`), a row on one setting the key's
 /// row as the registry holds it now (`settings::shown`); a row whose command printed
-/// JSON adds that as `record`. Nothing else is read or made up: a row that prints words gives
-/// those words.
+/// JSON adds that as `record`. A board write adds the tagged raw line as `record.row`, so
+/// another write can address it before the board read catches up. Other stdout stays in `output`.
 async fn answer(
     action: &'static str,
     on: Record,
@@ -146,9 +146,15 @@ async fn answer(
     output: String,
 ) -> serde_json::Value {
     let target = params.get("target").cloned();
-    let record = serde_json::from_str::<serde_json::Value>(output.trim())
-        .ok()
-        .filter(|v| v.is_object() || v.is_array());
+    let record = if action == "board-write" {
+        action_table::board_write(params)
+            .ok()
+            .map(|write| serde_json::json!({ "row": hub_core::tasks::tagged_row(&write, &output) }))
+    } else {
+        serde_json::from_str::<serde_json::Value>(output.trim())
+            .ok()
+            .filter(|v| v.is_object() || v.is_array())
+    };
     let item = match (&on, &target) {
         (Record::Item, Some(slug)) => crate::queue::shown(slug.clone()).await,
         (Record::Setting, Some(key)) => crate::settings::shown(key).await,
@@ -169,6 +175,11 @@ async fn answer(
 /// by `wrote`, and so is Home.
 fn written(s: &Shared, on: Record) {
     match on {
+        Record::Board => {
+            crate::board::clear();
+            crate::projects::GATHERED.clear();
+            crate::projects::written();
+        }
         // agent-hold writes its own dir; Settings' live switches and Alerts' hold rows show it.
         Record::Hold => {
             crate::settings::live_written();
@@ -180,6 +191,8 @@ fn written(s: &Shared, on: Record) {
         Record::Runner | Record::Runners => crate::settings::written(),
         // A registry key set or ended: the Settings page and Costs' allowance line.
         Record::Setting => crate::settings::written(),
+        // An app flag's flip: the flags read, so the flag shows pending at once.
+        Record::Flag => crate::settings::APPS.clear(),
         // A sprint lock, stage, target or version, or a project switch: the Settings page shows
         // the project's stage and switches, and the project cards read intake.
         Record::Project => {
@@ -190,6 +203,7 @@ fn written(s: &Shared, on: Record) {
         Record::Fleet => SNAPSHOT.clear(),
         // A Resend: the pages ntfy took leave the spool.
         Record::Pager => s.alerts.pending_written(),
+        Record::Proposal => crate::proposals::OPEN.outdate(),
         _ => {}
     }
 }
@@ -233,6 +247,24 @@ mod tests {
             serde_json::to_value(action_table::find("inbox-capture").unwrap()).unwrap()["on"],
             "daily"
         );
+    }
+
+    #[tokio::test]
+    async fn a_board_tag_answers_the_new_raw_address_for_the_next_write() {
+        let params = Args::from([
+            ("verb".into(), "priority".into()),
+            ("profile".into(), "home".into()),
+            ("project".into(), "demo".into()),
+            ("owner".into(), "agent".into()),
+            ("raw".into(), "  - [ ] tidy #normal".into()),
+            ("priority".into(), "high".into()),
+        ]);
+        let output = "tagged - [ ] tidy #high\n";
+        let got = answer("board-write", Record::Board, &params, output.into()).await;
+        assert_eq!(got["output"], output);
+        assert_eq!(got["record"]["row"], "  - [ ] tidy #high");
+        let got = answer("board-write", Record::Board, &params, "no row".into()).await;
+        assert!(got["record"]["row"].is_null(), "no fabricated raw address");
     }
 
     #[test]

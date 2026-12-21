@@ -222,12 +222,9 @@ fn pass_cost(ctx: &Ctx, id: &str, start: i64, tp: Option<&Path>) {
         );
         return;
     }
-    let ms = ((ended(tp) - start) * 1000).to_string();
-    let lib = ctx.bin.join("../src/agent-run/lib/calls.sh");
-    let mut c = sys::cmd(&["bash", "-c", ". \"$0\" && calls_session \"$@\""]);
-    c.arg(lib)
-        .args([&ctx.name, &start.to_string(), &ms, &usage]);
-    sys::run(c);
+    if let Some(v) = &v {
+        crate::calls::session(&ctx.name, start, (ended(tp) - start) * 1000, v);
+    }
 }
 
 /// The kind of each missed line (watch, overdue, escalate NEEDS, ...), comma joined, else `-`:

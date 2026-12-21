@@ -1,6 +1,6 @@
-//! The reds math reds.sh ran as jq: each red fix's outcome and due time and each cleanup merge's
-//! (reds_json), the KPI lines (reds_counts) and the reds table (cmd_reds). reds.sh keeps the
-//! reads: the queue items, the live reds, the holds, the parsed and routed titles, the watches.
+//! The reds math: each red fix's outcome and due time and each cleanup merge's (reds_json), the
+//! KPI lines (reds_counts) and the reds table (cmd_reds). native/reds makes the reads: the queue
+//! items, the live reds, the holds, the parsed and routed titles, the watches.
 //! A value jq could not have read the same way (a title or tags that are not text, a time that is
 //! not a string) fails the call, as it failed the jq.
 
@@ -434,7 +434,7 @@ fn owner(n: usize, reds: &[Value], titles: &[&str], f: &Facts) -> R<Value> {
         .map_or(Value::Null, |(id, _)| s(&format!("row:{id}"))))
 }
 
-/// `id TAB key` lines (reds.sh's board read, the key off each row's cause) as Facts' rowed, the key lowercased, as a key is
+/// `id TAB key` lines (native/reds/gather.rs's board read, the key off each row's cause) as Facts' rowed, the key lowercased, as a key is
 /// matched; a line with no tab is skipped.
 pub fn rowed(lines: &[String]) -> Vec<(String, String)> {
     lines

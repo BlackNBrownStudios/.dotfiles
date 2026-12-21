@@ -10,6 +10,7 @@
 # The test picker: what it leaves out, CI never runs. Reported like the rest.
 tests/pick.sh
 .local/lib/test-pick.sh
+.local/src/fleet/src/test_pick/*
 # The copy and shape gate (P1) and its tuning.
 .local/bin/shape-grow
 .config/shape-grow/*

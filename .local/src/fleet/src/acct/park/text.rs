@@ -398,20 +398,6 @@ fn lower_word(v: &str) -> bool {
         && cs.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c))
 }
 
-fn pr_ref(v: &str) -> bool {
-    let part = |s: &str| {
-        !s.is_empty()
-            && s.chars()
-                .all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
-    };
-    v.split_once('#').is_some_and(|(repo, n)| {
-        repo.split_once('/')
-            .is_some_and(|(o, r)| part(o) && part(r))
-            && !n.is_empty()
-            && n.bytes().all(|b| b.is_ascii_digit())
-    })
-}
-
 /// park's own flag: for park only, and the value of --why, --for (a lowercase word) or --pr
 /// (`<owner>/<repo>#<N>`).
 fn park_arg_ok(verb: &str, flag: &str, v: &str) -> Result<(), String> {
@@ -419,7 +405,7 @@ fn park_arg_ok(verb: &str, flag: &str, v: &str) -> Result<(), String> {
         return Err(format!("claude-acct: {verb}: {flag} is for park"));
     }
     let (ok, need) = if flag == "--pr" {
-        (pr_ref(v), "<owner>/<repo>#<N>")
+        (agent_core::forge::pr_ref(v), "<owner>/<repo>#<N>")
     } else {
         (lower_word(v), "a lowercase word")
     };

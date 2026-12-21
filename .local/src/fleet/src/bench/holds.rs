@@ -1,25 +1,14 @@
-//! The cleanup holds' math reds.sh ran as jq (hold_reds, hold_streak): the merged cleanups, the
-//! ones in a red's window, the ones since the last green, and the hold record a red writes over
-//! them. reds.sh keeps the reads: the run ledger, the run logs, a merge's files and the liveness
-//! probe's reach. A value jq could not have read the same way fails the call, as it failed the jq.
+//! The cleanup holds' math (hold_reds, hold_streak): the merged cleanups, the ones in a red's
+//! window, the ones since the last green, and the hold record a red writes over them.
+//! native/reds/hold.rs makes the reads: the run ledger, the run logs, a merge's files and the
+//! liveness probe's reach. A value jq could not have read the same way fails the call, as it failed the jq.
 
 use super::kpi::{put, split};
 use super::reds::{each, ep, key, tagged};
 use super::vals::s;
 use super::R;
 use crate::json::{head, Value};
-
-/// `^[^/# ]+/[^/# ]+#[0-9]+$`: an `owner/repo#N` PR.
-fn pr_ref(t: &str) -> bool {
-    let word = |w: &str| !w.is_empty() && !w.contains(['/', '#', ' ']);
-    let Some((repo, n)) = t.split_once('#') else {
-        return false;
-    };
-    let Some((owner, name)) = repo.split_once('/') else {
-        return false;
-    };
-    word(owner) && word(name) && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
-}
+use agent_core::forge::pr_ref;
 
 /// A number jq compares as one; anything else fails (a merge's `at` is always one).
 fn at(m: &Value) -> R<f64> {
@@ -227,8 +216,6 @@ mod tests {
             ]
             .join("\n")
         );
-        assert!(pr_ref("o/r#12") && !pr_ref("o/r#") && !pr_ref("o#1") && !pr_ref("o/r/x#1"));
-        assert!(!pr_ref("o/r#1a") && !pr_ref("o r/x#1") && !pr_ref("/r#1"));
         assert!(merges(&v(r#"[{"tags":"cleanup","merged":"x","finished":5}]"#)).is_err());
         assert!(merges(&v("{}")).is_err());
     }

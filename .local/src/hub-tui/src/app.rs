@@ -1223,6 +1223,18 @@ fn table_ctx<'a>(
     }
 }
 
+/// Run a row selected by a key or an already confirmed menu.
+fn run_table(
+    runner: &dyn Runner,
+    gather: fn(&dyn Runner) -> Snapshot,
+    name: &str,
+    args: &action_table::Args,
+) -> Result<String, String> {
+    let actor = hub_core::audit::local_actor();
+    let ctx = table_ctx(runner, gather, &actor);
+    action_table::run_named(name, args, true, &ctx).map_err(String::from)
+}
+
 /// The card the views have open, by name and stage; None on the list or with All open.
 fn opened(
     pv: &ProjView,

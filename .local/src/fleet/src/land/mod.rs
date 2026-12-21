@@ -4,9 +4,11 @@
 //! out in; the cross-repo open-PR search its gates run before an item closes (open_prs); and the
 //! forge adapter's PR reads and writes on GitHub and Forgejo (pr), over gh and agent-core's Forgejo
 //! client; and a GitHub base's merge queue: the merge that enqueues and waits, the dequeue before a
-//! push, the stall stamp (queue). The bash reaches them through `agent-land store <op>` (cli), one-line wrappers in the
+//! push, the stall stamp (queue); and the PR body lines the gates hold a landing to, its Review: and
+//! Removed: lines (body). The bash reaches them through `agent-land store <op>` (cli), one-line wrappers in the
 //! entry and lib/forge.sh, until the steps that call them are ported.
 
+pub mod body;
 pub mod cli;
 #[cfg(test)]
 mod fake;

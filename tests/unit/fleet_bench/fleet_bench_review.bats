@@ -317,6 +317,17 @@ forgejo_outcome() {
   assert_output '["o/r",7]'
 }
 
+@test "review: repo_moved failing with a code it does not name (127 unbuilt fleet-forge) holds the PR, never drops it" {
+  run bash -c '
+    . "$1"
+    so_pr_dir() { :; }
+    so_pr_view() { echo "{\"headRefName\":\"b7\",\"mergedAt\":\"2026-12-01T00:00:00Z\"}"; }
+    ss() { echo "o/r: not in the run ledger" >&2; return 3; }; SCHEDULES_SYNC=ss
+    repo_moved() { return 127; }
+    pr_ci o/r 7 s1 "{}" "$2"' _ "$REPO_ROOT/.local/src/fleet-bench/lib/review.sh" "$SANDBOX"
+  assert_failure 1
+}
+
 # sections_map: o/r has sections, its gate is the workflow file test.yml
 sections_map() {
   export BENCH_PROJECT_MAP="$SANDBOX/project-map.json"

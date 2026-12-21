@@ -457,6 +457,9 @@ jobs:
         id: trace
         if: ${{ steps.find-trace.outputs.run != '' }}
         continue-on-error: true
+        # Its own hang guard: a hung download ate the job's 5 min clock and cancelled it, which reds the gate
+        # (run 50746921403, 288 s); now a hang fails only this step, and the pick reads statically (it reads the map only on success). measured: 1-2 s on 13 runs.
+        timeout-minutes: 1
         uses: actions/download-artifact@v4
         with:
           name: fn-trace
@@ -554,10 +557,12 @@ jobs:
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
+          # A download cut by its hang guard may leave part of the map on disk: only a whole one is read.
+          TRACE_OUTCOME: ${{ steps.trace.outcome }}
         run: |
           base=$PICK_BASE
           [ ! -s "$RUNNER_TEMP/weights.tsv" ] || export SHARD_WEIGHTS=$RUNNER_TEMP/weights.tsv
-          [ ! -s "$RUNNER_TEMP/fn-trace/fn-trace.tsv" ] || export PICK_FN_MAP=$RUNNER_TEMP/fn-trace/fn-trace.tsv
+          [ "$TRACE_OUTCOME" != success ] || [ ! -s "$RUNNER_TEMP/fn-trace/fn-trace.tsv" ] || export PICK_FN_MAP=$RUNNER_TEMP/fn-trace/fn-trace.tsv
           # Each pick stops by what the guard leaves less 90 s (the hosted count's 60 and the matrix's 30) and
           # then runs the whole tier (tests/pick.sh PICK_DEADLINE_S): a 227 s pick on a loaded pod was cut by
           # the guard and turned the gate red, where the same diff picked in 78 s on another run (ar-10627).
@@ -753,7 +758,27 @@ jobs:
     env:
       SWEEP: ${{ github.event.schedule == '17 4 * * *' || github.event_name == 'workflow_dispatch' }}
     steps:
-      - uses: actions/checkout@v4
+      # Text only and capped, as in weights: the tag hashes the Dockerfile and the patch directory's
+      # text, and the fast shards compute the same tag from a text-only checkout, so the binaries add
+      # nothing here. This job's full checkout took 933 to 1496 s on 8 pods in 2026-12-19 01:00-01:50Z
+      # (ar-10713) and nothing cut it short before the 25 minute job guard. Every pool checkout ran
+      # slow in that window and none outside it (hosted runners were fine): the router's WAN rx held
+      # 550-880 Mbps, 400-526 of it into the workstation while its Steam ran a download (01:10-01:50Z).
+      # The nights of 12-20 and 12-21 ran the same 01:00Z freqtrade-walkforward cron with no pool
+      # checkout over 25 s, so the cron was not the fault.
+      - id: checkout
+        uses: actions/checkout@v4
+        timeout-minutes: 2
+        continue-on-error: true
+        with: *text-only
+      - name: Say the first checkout failed
+        if: steps.checkout.outcome != 'success'
+        run: echo "::warning::the first checkout ended ${{ steps.checkout.outcome }} (a silent transfer is cut at 20 s, any stall at 2 minutes); checking out once more"
+      - name: Check out again after a stalled checkout
+        if: steps.checkout.outcome != 'success'
+        uses: actions/checkout@v4
+        timeout-minutes: 2
+        with: *text-only
       # Smallest stage first: the later stages build on its layers in this pod's docker.
       - name: Seed the lean stage
         id: lean
@@ -1637,7 +1662,7 @@ jobs:
   # of merge_group run 50210060048 ran out its 10-minute guard with every test ok. The binary has a
   # cache of its own, keyed on the sources it is built from (the notes-bin action, which fail-before
   # runs too, holds the one copy of the key; ci_notes.bats checks its crate list and ci_bin_keys.bats
-  # its embedded files): a run whose notes-cli, agent-core and project-map match main's restores that
+  # its embedded files): a run whose notes-cli, agent-core, fleet and project-map match main's restores that
   # one file and skips the shared restore and the build. Only a run that is not a pull request saves
   # (with no push trigger, ar-7177: the three-hourly schedule or a manual run), and the shared cargo
   # key stays the rust job's. It skips when picks picks no notes file, as the notes job does, and

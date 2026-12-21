@@ -1,4 +1,4 @@
-//! The queue and settings write rows: item-add, item-bump, setting-set, setting-end, project-switch, machine-mode.
+//! The queue and settings write rows: item-add, item-bump, setting-set, setting-end, project-switch, machine-mode, flag-set.
 
 use super::hold_rows::ran;
 use super::*;
@@ -9,6 +9,11 @@ const SETTINGS: &str = r#"{"now":1795516600,"window_max_days":7,"overrides":"/x"
     "source":"window","until":1795586400,"min":0,"max":1000}],
   "schedule":[{"key":"pace.BURN_OVER_PCT","value":300,"from":1795516000,"until":1795586400,
     "by":"agent-web","state":"in_force"}]}"#;
+
+/// `app-flags --json` with one plain flag, one guarded and one that is not a switch.
+const FLAGS: &str = r#"{"repo":"o/r","ref":"master","links":[],"apps":[{"app":"a","path":"apps/a/flags.properties",
+  "flags":[{"name":"X_ENABLED","value":"true","confirm":false},{"name":"AUTH_DISABLED","value":"false","confirm":true},
+    {"name":"MODE","value":"fast","confirm":false}]}]}"#;
 
 const MODES: &str =
     r#"{"mode":"quiet","modes":[{"name":"full","level":"high"},{"name":"quiet","level":"low"}]}"#;
@@ -21,6 +26,7 @@ impl Runner for Reads {
         match argv.join(" ").as_str() {
             "settings --json" => Ok(SETTINGS.into()),
             "machine-mode --json" => Ok(MODES.into()),
+            "app-flags --json" => Ok(FLAGS.into()),
             said => {
                 self.0.borrow_mut().push(said.into());
                 Ok(String::new())
@@ -202,4 +208,35 @@ fn the_machine_mode_is_one_it_lists_auto_or_an_undo_of_a_named_switch() {
         audit_action(&find("machine-mode").unwrap()),
         "setting.mode-set"
     );
+}
+
+#[test]
+fn a_flag_flips_only_confirmed_and_the_rows_confirm_is_a_guarded_flags() {
+    let off = [("target", "a/X_ENABLED"), ("value", "false")];
+    let (r, said) = read_first("flag-set", &off, false);
+    assert!(
+        r.is_err() && said.is_empty(),
+        "a flip ran unconfirmed: {said:?}"
+    );
+    let (r, said) = read_first("flag-set", &off, true);
+    assert!(r.is_ok(), "{r:?}");
+    assert_eq!(said, ["app-flags set a X_ENABLED false"]);
+    let (r, said) = read_first(
+        "flag-set",
+        &[("target", "a/AUTH_DISABLED"), ("value", "true")],
+        true,
+    );
+    assert!(r.is_ok(), "{r:?}");
+    assert_eq!(said, ["app-flags set a AUTH_DISABLED true --confirm"]);
+    for kv in [
+        [("target", "a/NOPE"), ("value", "true")],
+        [("target", "a/MODE"), ("value", "true")],
+        [("target", "a/X_ENABLED"), ("value", "yes")],
+        [("target", "X_ENABLED"), ("value", "true")],
+        [("target", "b/X_ENABLED"), ("value", "true")],
+    ] {
+        let (r, said) = read_first("flag-set", &kv, true);
+        assert!(r.is_err() && said.is_empty(), "{kv:?} ran {said:?}");
+    }
+    assert_eq!(audit_action(&find("flag-set").unwrap()), "flag.set");
 }

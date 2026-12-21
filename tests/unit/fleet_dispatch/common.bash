@@ -103,7 +103,7 @@ setup() {
   export DISPATCH_PROFILES=bnb
   # The tuning these cases are written against: the code defaults of the keys the agentctl conf sets
   # hold every start ("a key the conf sets gets a neutral default"), and the sandbox has no conf.
-  export ACCT_FLEET_CAP=25 DISPATCH_MAX_LOAD=0.7 DISPATCH_LOW_WATER=3
+  export ACCT_FLEET_CAP=25 DISPATCH_MAX_LOAD=0.7
   export DISPATCH_PROJECT_MAP="$SANDBOX/map.json"
   export DISPATCH_POLICY="$SANDBOX/policy.md"
   export DISPATCH_WORKERS="$SANDBOX/workers.json"
@@ -172,7 +172,7 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   stub model-lane 'echo "{\"dispatch_model\":\"opus\"}"'
   stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
   stub judge-stub 'echo "judge called" >> "$NOTES_FIXTURE/calls.log"; cat "$NOTES_FIXTURE/judge.out" 2>/dev/null'
-  # The real agent-queue, copied (never linked: a test that restubs it must not write through).
+  # The real agent-queue front, a launcher of a hard link (sandbox_split_tool): a test that restubs it rewrites the launcher.
   sandbox_split_tool agent-queue
   export WORKFLOW_SCOPE_FILE="$SANDBOX/gh-workflow-scope"; echo "$(date +%s) no" > "$WORKFLOW_SCOPE_FILE"   # kit never reads the real gh token (workflow_scope_held)
   # The ladder `notes projects --stages` prints; the stub answers projects lists only.
@@ -196,8 +196,8 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
 }
 
 # class_floors <requested min_live> <cleanup min_live> [game min_live] -> a classes.json mix with those
-# minimums: the board top-up above the low water reads them (class_gap, and project_gaps for the third, a
-# `game` project class). A case that never calls it has no mix, so no floor.
+# minimums: the queue's mix ranks by them, and project_gaps (floor_shortfall) reads the third, a `game`
+# project class. A case that never calls it has no mix.
 class_floors() {
   export AGENT_QUEUE_CLASSES="$SANDBOX/classes.json"
   # bounded: a test fixture value
@@ -208,7 +208,7 @@ class_floors() {
     {name: "rest", share: 30, default: true}]}' > "$AGENT_QUEUE_CLASSES"
 }
 
-# The rm first: $SANDBOX/bin/agent-queue is a link into its split folder (sandbox_split_tool), and a write through it
+# The rm first: $SANDBOX/bin/<tool> of a bash-only split tool is a link into its copied folder (sandbox_split_tool), and a write through it
 # made the real entry the stub, so a stub that execs the real tool looped on itself (ar-6698).
 # The first line of every systemd-run stub: a `--unit fleet-land-*` start (headless_land) logs and exits land-unit.rc, else 1.
 LAND_UNIT_STUB='case " $* " in *" --unit fleet-land-"*) echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; exit "$(cat "$NOTES_FIXTURE/land-unit.rc" 2>/dev/null || echo 1)" ;; esac
@@ -546,6 +546,14 @@ line_of() {
   local text
   text=$(awk -F'\t' -v k="$3" '$1 == k { print $2; exit }' "$NOTES_FIXTURE/rows.$1.$2" 2>/dev/null)
   [ -z "$text" ] || row_sig "$text"
+}
+
+# walk_of <row text> -> "worker|nobody|authpr" for one agent-lane row, as walk_facts_load reads it for a walk.
+walk_of() {
+  local -A DET=(); local -a f
+  board_facts_load '' agent $'k\t'"$1"
+  IFS=$ROW_US read -r -a f <<<"${WF[k]:-}"
+  echo "${f[4]}|${f[6]}|${f[7]}"
 }
 
 # verdict <project> <lane> <key> <verdict> [size] [tier] [area] -- made under the current policy for the row's current text

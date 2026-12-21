@@ -610,6 +610,8 @@ fn exec_capped(
     }
 }
 
+mod native;
+
 impl Runner for System {
     fn memo(&self) -> Option<&crate::queue::Memo> {
         Some(crate::queue::Memo::system())
@@ -632,6 +634,9 @@ impl Runner for System {
     }
 
     fn attempt(&self, argv: &[String], ok: &[i32]) -> Result<String, Failure> {
+        if let Some(command) = native::command(argv) {
+            return command.run(argv, ANSWER_WITHIN.get().copied());
+        }
         let out = self.exec(argv, None)?;
         if out.status.success() || out.status.code().is_some_and(|c| ok.contains(&c)) {
             Ok(String::from_utf8_lossy(&out.stdout).into_owned())

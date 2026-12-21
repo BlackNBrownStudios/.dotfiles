@@ -1,4 +1,4 @@
--- opencode's own DB, the two tables so_opencode_rows and item_oc_end read: one root session that spent tokens
+-- opencode's own DB, the two tables so_opencode_rows and fleet-dispatch item-end read: one root session that spent tokens
 -- and cost, whose last assistant message finished (stop), so it ended stopped.
 CREATE TABLE session_v2 (id text, parent_id text, directory text, title text, model text, summary_files integer, cost real, tokens_input integer, tokens_output integer, tokens_reasoning integer, tokens_cache_read integer, tokens_cache_write integer, time_created integer, time_updated integer);
 CREATE TABLE session_message (id text PRIMARY KEY, session_id text NOT NULL, type text NOT NULL, seq integer NOT NULL, time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL);

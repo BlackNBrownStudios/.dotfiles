@@ -526,16 +526,16 @@ test("accept and reject post the id to their own route, and a refusal stays on t
   const before = ctx.fetch;
   ctx.fetch = async (path, o) => {
     if (path === "/api/briefing") return { ...reply, json: async () => ({ error: "off" }) };
-    if (!path.startsWith("/api/proposals/")) return { ...reply, json: async () => home({ proposals: [prop("a1")], proposals_table: table(1) }) };
+    if (!path.startsWith("/api/action/proposal-")) return { ...reply, json: async () => home({ proposals: [prop("a1")], proposals_table: table(1) }) };
     sent.push([path, o.body]);
-    return path.endsWith("/reject") ? { ok: false, status: 500, statusText: "", text: async () => "already decided" } : reply;
+    return path.endsWith("proposal-reject") ? { ok: false, status: 500, statusText: "", text: async () => "already decided" } : reply;
   };
   try {
     await vm.runInContext(`propDecide("accept", "a1")`, ctx);
     assert.equal(vm.runInContext("hst.prop.err", ctx), null);
     await vm.runInContext(`propDecide("reject", "a1")`, ctx);
   } finally { ctx.fetch = before; }
-  assert.deepEqual(sent, [["/api/proposals/accept", '{"id":"a1"}'], ["/api/proposals/reject", '{"id":"a1"}']]);
+  assert.deepEqual(sent, [["/api/action/proposal-accept", '{"target":"a1"}'], ["/api/action/proposal-reject", '{"target":"a1"}']]);
   assert.match(vm.runInContext("hst.prop.err", ctx), /already decided/);
   assert.equal(vm.runInContext(`mutating("prop:a1")`, ctx), false);
   vm.runInContext("hst.prop.err = null", ctx);
@@ -772,7 +772,7 @@ test("an opened sheet row closes from its card: a refresh keeps the form, the ro
   let rows = [row, { ...row, project: "other" }];
   ctx.fetch = async (path, o) => {
     if (path.startsWith("/api/board?")) { sent.push(["read", path]); return reply({ rows }); }
-    if (path === "/api/board") { sent.push(["write", JSON.parse(o.body)]); return reply({ out: "dropped" }); }
+    if (path === "/api/action/board-write") { sent.push(["write", JSON.parse(o.body)]); return reply({ output: "dropped" }); }
     return reply(path === "/api/briefing" ? { error: "off" } : home({ needs }));
   };
   const close = () => vm.runInContext(`closeSheetRow("t-1", "p")`, ctx);

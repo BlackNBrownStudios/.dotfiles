@@ -1,20 +1,18 @@
-//! ladder.sh's depth 0: the canary top-up's idle stamp, the line a headless run's replay shows, a
-//! direct run's PR body, the provider holds, the opencode log lines of one run, and a rollup pass's
-//! outcome. The glue beside them (ladder_back, cmd_canary_close, the end classifiers) stays bash: it
-//! runs agent-queue, fleet-bench and the shared classifier libs, and reads no store itself.
+//! What the ladder reads and says with no program of its own: the canary top-up's idle stamp, the
+//! line a headless run's replay shows, a direct run's PR body, the provider holds, the opencode log
+//! lines of one run and a harness's lane-sandbox run dir. The verbs run-result, run-log and
+//! provider-holds are native (src/bin/fleet-dispatch.rs); the ladder glue the pass still calls
+//! (provider_hold_scan, ladder_back, canary_top_up) stays bash in lib/trainee.sh and lib/pass.sh.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! canary-idle --stamp F --min N          exit 0 while stamp F says the last canary top-up queued nothing, this ISO week, under N minutes ago, else 1 (ladder.sh)
-//! run-result --patch F                   a headless run's replay line: patch F's files and lines, else the item's PR, note or state (ladder.sh)
-//! direct-pr-body PAIR [KEY]              a direct run's PR body (ladder.sh)
-//! provider-hold --ends F SRC             why SRC takes no start under the provider-ends ledger F, exit 0, or nothing and exit 1 (ladder.sh, canary-return.sh)
-//! provider-holds --ends F < sources      the JSON object source -> why for each held source (ladder.sh)
-//! run-log --run-dir D H ID...            the lines of D's opencode log the runs claiming session IDs wrote; exit 2 refuses a bad harness or id (ladder.sh)
-//! rollup-done --dry D VERDICT WORDS      a rollup pass's outcome reported for $AGENTCTL_NAME unless D is a dry run; exit 1 for FAILED (ladder.sh)
-//! item-rollout --harnesses F --dir D < item   `<thread id> <rollout file>` of the newest thread the item's Codex run claimed whose rollout is under D, else nothing (ladder.sh, launch.sh)
+//! canary-idle --stamp F --min N          exit 0 while stamp F says the last canary top-up queued nothing, this ISO week, under N minutes ago, else 1 (pass.sh)
+//! provider-hold --ends F SRC             why SRC takes no start under the provider-ends ledger F, exit 0, or nothing and exit 1 (trainee.sh, canary-return.sh)
+//! item-rollout --harnesses F --dir D < item   `<thread id> <rollout file>` of the newest thread the item's Codex run claimed whose rollout is under D, else nothing (core.sh, launch.sh)
+//! ladder-counts --harness H < items  how many of the items are trainee or direct runs on harness H (trainee.sh)
 
 use super::op::{self, int, item, text_out, Ops};
 use super::runnow::slurp;
+use super::sys::{self, TOOL};
 use crate::call::{emit, need, say, Call};
 use crate::clock;
 use crate::json::{self, Value};
@@ -258,24 +256,11 @@ pub fn ladder_counts(items: &[Value], harness: &str) -> Result<usize, String> {
 
 pub(crate) const OPS: &Ops = &[
     ("canary-idle", &["--stamp", "--min"], 0, canary_idle_op),
-    ("run-result", &["--patch"], 0, run_result),
-    ("direct-pr-body", &[], 2, |c| {
-        let pair = c.word(0, "a pair")?;
-        let key = c.words.get(1).map_or("", String::as_str);
-        Ok(text_out(&direct_pr_body(&item(c)?, pair, key)))
-    }),
     ("provider-hold", &["--ends"], 1, |c| {
         let src = c.words.first().map_or("", String::as_str);
         let why = ledger(c)?.and_then(|l| hold_why(&l, src, clock::now()));
         Ok(why.map_or(1, |w| text_out(&w)))
     }),
-    ("provider-holds", &["--ends"], 0, |c| {
-        let l = ledger(c)?.unwrap_or_default();
-        emit(holds(&l, &c.stdin_text()?, clock::now()));
-        Ok(0)
-    }),
-    ("run-log", &["--run-dir"], usize::MAX, run_log_op),
-    ("rollup-done", &["--dry"], 2, rollup_done),
     ("item-rollout", &["--harnesses", "--dir"], 0, |c| {
         let (map, dir) = (need(c, "--harnesses")?, need(c, "--dir")?);
         let it = item(c)?;
@@ -365,63 +350,105 @@ fn canary_idle_op(c: &Call) -> Result<i32, String> {
     Ok(op::verdict(idle))
 }
 
-fn run_result(c: &Call) -> Result<i32, String> {
-    // `[ -s ]`: a patch with any bytes is the run's answer, and its item is not read
-    if let Some(p) = readable(need(c, "--patch")?).filter(|p| !p.is_empty()) {
-        return Ok(text_out(&patch_line(&p)));
+/// `fleet-dispatch run-result <slug>`: a headless run's replay line, from its trainee patch when
+/// that has any bytes, else from its queue item (none: "no queue item").
+pub fn run_result_verb(args: &[String]) -> i32 {
+    let slug = args.first().map_or("", String::as_str);
+    let slug_ok = slug
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b));
+    if slug.is_empty() || !slug_ok {
+        say(TOOL, "run-result: no slug");
+        return 2;
     }
-    Ok(text_out(&item_line(&item(c)?)))
+    let patch = format!("{}/{slug}.patch", sys::trainee_dir());
+    // `[ -s ]`: a patch with any bytes is the run's answer, and its item is not read
+    if let Some(p) = readable(&patch).filter(|p| !p.is_empty()) {
+        return text_out(&patch_line(&p));
+    }
+    text_out(&item_line(&sys::show(slug).unwrap_or(Value::Null)))
 }
 
-fn run_log_op(c: &Call) -> Result<i32, String> {
-    let h = c.words.first().map_or("", String::as_str);
-    let ids = c.words.get(1..).unwrap_or(&[]);
-    // the bash's `^[a-z0-9-]+$` and `^[A-Za-z0-9_-]+$`: a word no awk or path can read as more
-    let word = |s: &str, ok: fn(u8) -> bool| !s.is_empty() && s.bytes().all(ok);
-    if !word(h, |b| {
-        b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'
-    }) {
-        say("fleet-dispatch", "run-log: no harness");
-        return Ok(2);
+/// `fleet-dispatch run-log <harness> <session id>...`: the lines of the harness's lane-sandbox
+/// opencode log the runs claiming those ids wrote; exit 2 refuses a bad harness or id, and a harness
+/// with no run dir or log prints nothing.
+pub fn run_log_verb(args: &[String]) -> i32 {
+    let h = args.first().map_or("", String::as_str);
+    let ids = args.get(1..).unwrap_or(&[]);
+    // a word no awk or path can read as more
+    if !sys::harness_word(h) {
+        say(TOOL, "run-log: no harness");
+        return 2;
     }
-    if let Some(id) = ids
-        .iter()
-        .find(|id| !word(id, |b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
-    {
-        say(
-            "fleet-dispatch",
-            &format!("run-log: {id} is not a session id"),
-        );
-        return Ok(2);
+    if let Some(id) = ids.iter().find(|id| !sys::id_word(id)) {
+        say(TOOL, &format!("run-log: {id} is not a session id"));
+        return 2;
     }
-    let dir = c.flag("--run-dir").unwrap_or("");
-    if dir.is_empty() {
-        return Ok(0);
-    }
+    let map = harness_map(&sys::harnesses());
+    let Some(dir) = harness_run_dir(&map, h) else {
+        return 0;
+    };
     let Some(log) = readable(&format!("{dir}/data/opencode/log/opencode.log")) else {
-        return Ok(0);
+        return 0;
     };
     let out = run_log(&log, ids);
-    if !out.is_empty() {
-        use std::io::Write;
-        std::io::stdout()
-            .write_all(&out)
-            .map_err(|e| format!("{}: {e}", c.op))?;
-    }
-    Ok(0)
+    use std::io::Write;
+    let _ = std::io::stdout().write_all(&out);
+    0
 }
 
-fn rollup_done(c: &Call) -> Result<i32, String> {
-    let verdict = c.word(0, "a verdict")?;
-    let words = c.words.get(1).map_or("", String::as_str);
-    if need(c, "--dry")? == "0" {
-        let env = crate::proof::Env::from_env();
-        // outside agentctl there is no runner to report for
-        if !env.name.is_empty() {
-            crate::proof::outcome(&env, &env.name.clone(), verdict, words, &[]);
-        }
-    }
-    Ok(op::verdict(verdict != "FAILED"))
+/// `fleet-dispatch provider-holds`: the JSON object source -> why for each source the harness map
+/// names (sorted, once each) that the provider-ends ledger holds; `{}` when none is held.
+pub fn provider_holds_verb(_: &[String]) -> i32 {
+    let map = harness_map(&sys::harnesses());
+    let mut sources: Vec<String> = match map.at("harnesses") {
+        Value::Obj(kv) => kv
+            .iter()
+            .map(|(_, e)| e.at("source"))
+            .filter(|s| s.truthy())
+            .map(Value::text)
+            .collect(),
+        _ => vec![],
+    };
+    sources.sort();
+    sources.dedup();
+    let ledger = readable(&sys::provider_ends())
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default();
+    emit(holds(&ledger, &sources.join("\n"), clock::now()));
+    0
+}
+
+/// The harness map at `path`, Null when it cannot be read or is no JSON.
+pub fn harness_map(path: &str) -> Value {
+    readable(path)
+        .and_then(|b| json::parse(&String::from_utf8_lossy(&b)))
+        .unwrap_or(Value::Null)
+}
+
+/// harness_run_dir: where harness `h`'s lane sandbox keeps its runs' data, `<config_dir>/run` with
+/// `~` for HOME and its trailing slashes cut; None for a harness with no config_dir.
+pub fn harness_run_dir(map: &Value, h: &str) -> Option<String> {
+    let Value::Str(d) = map.at("harnesses").at(h).at("config_dir") else {
+        return None;
+    };
+    let d = match d.strip_prefix('~') {
+        Some(rest) => format!("{}{rest}", std::env::var("HOME").unwrap_or_default()),
+        None => d.clone(),
+    };
+    Some(format!("{}/run", d.trim_end_matches('/')))
+}
+
+/// harness_run_dbs: the opencode.db of each harness that runs in its own lane sandbox, in map order.
+pub fn harness_run_dbs(map: &Value) -> Vec<String> {
+    let Value::Obj(kv) = map.at("harnesses") else {
+        return vec![];
+    };
+    kv.iter()
+        .filter(|(_, e)| e.at("sandbox").truthy() && e.at("config_dir").truthy())
+        .filter_map(|(h, _)| harness_run_dir(map, h))
+        .map(|d| format!("{d}/data/opencode/opencode.db"))
+        .collect()
 }
 
 #[cfg(test)]

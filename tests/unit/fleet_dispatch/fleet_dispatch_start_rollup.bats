@@ -454,6 +454,15 @@ lane_event() {
   refute_output --partial 'ended its wait on the checks'
 }
 
+# vbrief [--forgejo <host/owner/repo>] [--partial] -- the brief fleet-dispatch validate files for fix-crash's o/game#12, each
+# call at a head of its own (a live review item for one head is not filed twice)
+vbrief() {
+  echo >> "$SANDBOX/vbrief.n"
+  local h; h=$(printf '%08x0123' "$(wc -l < "$SANDBOX/vbrief.n")")
+  "$REPO_ROOT/.local/bin/fleet-dispatch" validate fix-crash --pr o/game#12 --head "$h" --why critical "$@" 2>/dev/null || return
+  agent-queue show "validate-fix-crash-${h:0:8}" --json | jq -r .task
+}
+
 # ar-5334: ar-5237's validate session landed #3444 with no --plan/--phase, so the author's plan box stayed open.
 @test "a validate brief lands an author holding one open plan phase with that phase's --plan and --phase" {
   started_item fix-crash lab:game-agent-9 run
@@ -467,33 +476,33 @@ lane_event() {
 - [ ] P3 last
 EOF
   agent-queue set fix-crash "plan=$SANDBOX/plan.md" phases=2 >/dev/null
-  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical
+  run vbrief
   assert_output --partial "agent-land 12 --repo o/game --item fix-crash --plan $SANDBOX/plan.md --phase 'P2 the user'\\''s fix (after 1)'"
   # NEGATIVE CONTROL: an author holding two phases, or none, gets the bare landing.
   agent-queue set fix-crash phases='2 3' >/dev/null
-  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical
+  run vbrief
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --verdict <pass|fail>'
 }
 
 # ar-8740: a PR of a split item (another open PR names the item) lands --partial, so its validate brief must too.
 @test "a validate brief for a partial PR of a split item lands it with agent-land --partial" {
   started_item fix-crash lab:game-agent-9 run
-  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical '' partial
+  run vbrief --partial
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --partial --verdict <pass|fail>'
-  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical git.example/o/game partial
+  run vbrief --forgejo git.example/o/game --partial
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --partial --verdict <pass|fail>'
   # agent-land refuses --partial beside --plan/--phase, so an author holding one open phase gets neither on a partial brief.
   printf '# p\n\n## Phases\n\n- [ ] P1 only\n' > "$SANDBOX/plan.md"
   agent-queue set fix-crash "plan=$SANDBOX/plan.md" phases=1 >/dev/null
-  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical '' partial
+  run vbrief --partial
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --partial --verdict <pass|fail>'
   refute_output --partial '--phase'
   # NEGATIVE CONTROL: the same author on a full landing keeps its plan and phase.
-  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical
+  run vbrief
   assert_output --partial "--item fix-crash --plan $SANDBOX/plan.md --phase 'P1 only' --verdict"
   agent-queue set fix-crash plan= phases= >/dev/null
   # NEGATIVE CONTROL: no 7th arg, or any other word, is the full landing.
-  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical
+  run vbrief
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --verdict <pass|fail>'
   refute_output --partial 'item fix-crash --partial'
 }
@@ -501,7 +510,7 @@ EOF
 # validate-ar-6542-8475223e read .dotfiles-private#5 with gh, which is the GitHub mirror's old #5, and failed a right PR.
 @test "a validate brief for a Forgejo PR reads it with git and the Forgejo API, never gh" {
   started_item fix-crash lab:game-agent-9 run
-  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical git.example/o/game
+  run vbrief --forgejo git.example/o/game
   assert_output --partial 'This PR is on Forgejo (git.example/o/game), not GitHub'
   assert_output --partial 'git fetch <remote> pull/12/head && git checkout --detach FETCH_HEAD'
   assert_output --partial 'https://git.example/api/v1/repos/o/game/pulls/12'
@@ -512,7 +521,7 @@ EOF
   refute_output --partial 'gh pr '
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --verdict <pass|fail>'
   # NEGATIVE CONTROL: a GitHub PR keeps the gh steps.
-  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical
+  run vbrief
   assert_output --partial 'gh pr checkout 12 -R o/game --detach'
   refute_output --partial 'Forgejo'
 }
@@ -568,6 +577,35 @@ EOF
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item val-1
   refute_output --partial 'already merged'
   ! compgen -G "$AGENT_QUEUE_DIR/done/*/*-val-1.md" >/dev/null || fail "a validate item was closed by its author's merged PR"
+}
+
+# ar-10647: p158's #6342 merged as a partial at a3f450f1, and two starts briefed a land try "in conflict at 6df3beb69c"
+# from the land_tries stamped while it was open: the partial's close is refused, so the start goes on.
+@test "start on a partial whose PR merged keeps merged:, drops its stale land try and briefs no conflict (ar-10647)" {
+  pr_item MERGED
+  agent-queue add --project game --slug split-1 --pr o/game#13 "land the split" >/dev/null
+  agent-queue set split-1 "merged=$OID" partial=yes pr_owner=land "land_tries=1 6df3beb69cfa4fa6cfd3aa55eba2545393a0ca30 conflict" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item split-1
+  refute_output --partial 'already merged; closed done'
+  it=$(agent-queue show split-1 --json)
+  assert_equal "$(jq -r '[.merged // "", .pr_owner // "", .land_tries // ""] | join("|")' <<<"$it")" "$OID||"
+  run item_brief "$it"
+  refute_output --partial 'in conflict'
+  refute_output --partial '6df3beb69c'
+  grep -qF 'start: queue item split-1: its PR o/game#13 merged but it does not close yet' "$FLEET_DISPATCH_JOURNAL" || fail "no journal line for the dropped land try"
+  # A fix try goes the same way; pr_owner: human (a legal-pr or auth-pr item's) stays.
+  agent-queue add --project game --slug split-3 --pr o/game#16 "land the legal split" >/dev/null
+  agent-queue set split-3 "merged=$OID" partial=yes pr_owner=human "fix_tries=1 6df3beb69cfa4fa6cfd3aa55eba2545393a0ca30" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item split-3
+  assert_equal "$(agent-queue show split-3 --json | jq -r '[.merged // "", .pr_owner // "", .fix_tries // ""] | join("|")')" "$OID|human|"
+  # NEGATIVE CONTROL: the same stamp on an open PR is a land try, briefed in conflict at its head.
+  printf 'OPEN -\n' > "$NOTES_FIXTURE/pr.state"
+  agent-queue add --project game --slug split-2 --pr o/game#14 "land the open one" >/dev/null
+  agent-queue set split-2 pr_owner=land "land_tries=1 6df3beb69cfa4fa6cfd3aa55eba2545393a0ca30 conflict" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item split-2
+  assert_equal "$(agent-queue show split-2 --json | jq -r '.pr_owner // ""')" land
+  run item_brief "$(agent-queue show split-2 --json)"
+  assert_output --partial 'in conflict with its base at 6df3beb69cfa'
 }
 
 @test "start: a merged red watch item whose close finds the Sentinel lock busy waits REAP_WATCH_WAIT_S, not 600 s, stays queued and starts no session" {

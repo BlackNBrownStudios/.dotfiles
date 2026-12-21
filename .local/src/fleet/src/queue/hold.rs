@@ -37,6 +37,8 @@ pub struct World {
     pub now: Option<String>,
     /// agent-queue itself, whose `glue` verb reads a PR's state and rbw.
     pub glue: String,
+    /// A page read (`list --cached`): the glue answers a PR from the open-PR list it has (AQ_PR_STALE_OK).
+    pub stale_pr: bool,
 }
 
 /// hold_for's answer: why the item waits (empty: it may start), whether that wait can never
@@ -307,21 +309,6 @@ fn pr_tag(tag: &str) -> Option<&str> {
             })
     });
     ok.then_some(r)
-}
-
-/// `^[^/]+/([^/#]+)#[0-9]+$`: a whole PR ref.
-pub(super) fn whole_ref(r: &str) -> bool {
-    let Some((owner, rest)) = r.split_once('/') else {
-        return false;
-    };
-    let Some((repo, n)) = rest.split_once('#') else {
-        return false;
-    };
-    !owner.is_empty()
-        && !repo.is_empty()
-        && !repo.contains('/')
-        && !n.is_empty()
-        && n.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// `^rbw:[^/[:space:]]*/[^[:space:]]+$`: an rbw tag in the queue form.
@@ -967,6 +954,7 @@ mod tests {
             prio_words: ["urgent", "high", "normal", "low"].map(String::from).to_vec(),
             now: Some("2026-12-08T12:00".into()),
             glue: script(&d.join("bin/glue"), "case $2 in pr-state) echo OPEN;; rbw-listing) printf 'listed\\nf\\tk\\n';; *) exit 0;; esac"),
+            stale_pr: false,
         }
     }
 

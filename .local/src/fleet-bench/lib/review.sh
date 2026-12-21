@@ -25,17 +25,6 @@ merged_new() {
   bench_store review-merged --since "$1" --cfg "$2" --ci "$CI" --moved "$3" --dir "$BENCH_OUTCOMES_DIR" "${stores[@]}"
 }
 
-# ci_moved -> moved_map (reds.sh) over the slugs of the pr-ci store and of the newest outcomes' PRs:
-# every join on a PR's pr-ci row keys it under the slug its repo moved to, so a PR claimed under two
-# slugs of a moved repo is one PR (BlackNBrownStudios/.dotfiles#4974 under Kblack0610/.dotfiles too,
-# ar-9451). The outcomes are read too because once ci_keep_newest leaves one row, an outcome may be
-# the only record of the old slug. Rows keep the slug they were written with.
-ci_moved() {
-  { [ ! -s "$CI" ] || jq -r 'select(.repo and .number) | .repo' "$CI" 2>/dev/null
-    bench_store outcomes-newest --dir "$BENCH_OUTCOMES_DIR" 2>/dev/null | jq -r '.prs[]?.repo | strings' 2>/dev/null
-  } | moved_map
-}
-
 # ci_keep_newest <moved> -> the newest line per PR (under its canonical slug by the ci_moved map
 # <moved>) stays, so a recount replaces its row
 ci_keep_newest() { bench_store review-keep-newest --ci "$CI" --moved "$1"; }
@@ -71,14 +60,15 @@ pr_ci() {
   # A GitHub repo that moved is in the ledger under the slug GitHub answers now (repo_moved), while
   # its merges keep the slug they were recorded under: the 2026-12-07 merges of Kblack0610/.dotfiles
   # read "not in the run ledger" and were left out for good (ar-9067). The row keeps the recorded slug.
-  # GitHub unreadable (repo_moved exit 2) cannot count it now, so it holds the cursor. The first
+  # GitHub unreadable (repo_moved exit 2), or a code the rule does not name (127 unbuilt fleet-forge,
+  # 64 usage), cannot count it now, so it holds the cursor. The first
   # read's "not in the run ledger" is said only when no move answers, so a moved repo's PR it counts
   # prints nothing (a 6-day review printed it for 180 counted PRs).
   if [ "$rc" -eq 3 ] && [[ "$1" != */*/* ]]; then
     mrc=0; moved=$(repo_moved "$1") || mrc=$?
   fi
   [ "$mrc" -eq 0 ] || cat "$err" >&2
-  [ "$mrc" -ne 2 ] || return 1
+  [ "$mrc" -lt 2 ] || return 1
   if [ "$mrc" -eq 0 ]; then
     rc=0; runs=$("$SCHEDULES_SYNC" runs "$moved" --branch "$branch" --until "$merged") || rc=$?
   fi
@@ -282,7 +272,7 @@ prs_branches() {
 # or queued item owns it, so nobody will land it; a review item's session has ended, so review
 # counts as no owner) once idle past pr_idle_h_max; else blocked once idle past pr_blocked_h_max: checks
 # still pending (CI that never started or hung, whoever owns it), green with a running item that has not
-# landed it (a live item is no proof of progress: 30 such PRs sat 1 to 6 days after the 2026-12-13 forge
+# landed it, its clock from the later of the last commit and the item's start (ar-10910) (a live item is no proof of progress: 30 such PRs sat 1 to 6 days after the 2026-12-13 forge
 # outage, every watch reading their item as at work; one the human merges, pr_owner human or a legal-pr or auth-pr item, waits on the human), or red checks
 # or a conflict with no running or queued item on it (a queued one is the fix waiting its turn), and never
 # one in GitHub's merge queue, which lands it with no session (ar-10350), and never one pending only on the

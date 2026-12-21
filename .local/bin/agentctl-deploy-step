@@ -8,13 +8,16 @@
 # Two task shapes, both run on the tools host (fleet_tools_host: rbw, the cluster login and the checkouts are there,
 # ar-7584) in the repo's checkout (project_repo_path):
 # - After deploy: the line "<owner/repo>#<N> (merge <sha>) left this step for once its change is live: <step>"
-#   (agent-land deploy_steps; only a step deploy_step_is_cmd reads as one command line is filed so). The step runs
-#   once the checkout holds the merge after one dotfiles-autopull --now (agent-land files one only for the two
-#   stowed repos, where the checkout moving is the deploy).
+#   (agent-land deploy_steps; only a step the store's step-is-cmd reads as one command line is filed so). The step runs
+#   once the checkout holds the merge, pulled once when it does not: dotfiles-autopull --now for the two stowed
+#   repos, where the checkout moving is the deploy, a fast-forward to its upstream for any other (ar-10657). A step
+#   that needs a service's rollout too waits on it in its own command, or fails into a session.
 # - after-merge: the line "<owner/repo>#<N> (merge <sha>) changed ... leaves this step for every merge that
-#   changes ...", with its "Command: <command>" line (agent-land after_merge_add; only a role the repo's role-targets
-#   gave a command is filed so, ar-10524). The checkout is fast-forwarded to its upstream, the base's tip, so the run
-#   carries every merge since; then "<command> --check --diff" runs, and only when it exits 0 the command itself.
+#   changes <paths>: <step>" (agent-land after_merge_add). The checkout is fast-forwarded to its upstream, the base's
+#   tip, so the run carries every merge since. With a "Command: <command>" line (a role the repo's role-targets gave
+#   a command, ar-10524), "<command> --check --diff" runs, and only when it exits 0 the command itself; with none,
+#   the step itself runs once, agent-land having filed it as a job only when it reads as one command line that
+#   carries its own check (ar-10657).
 # Its output goes to stdout, which the agentctl run ledger keeps, and to $INBOX/<slug>.log.
 # WORKED when the step exits 0; FAILED when a run exits non-zero (a failed check run applies nothing), the checkout
 # lacks the merge or does not fast-forward, or the item, its step or the tools host cannot be read. reap_jobs closes
@@ -48,22 +51,29 @@ slug=${args[0]:-}
 task=$(agent-queue show "$slug" --json 2>/dev/null | jq -r '.task // empty') || task=''
 [ -n "$task" ] || step_fail "queue item $slug has no task to read"
 # runs: the command lines to run in order, each only once the one before exited 0.
+# ff: a pull to the checkout's upstream; a checkout off its base or diverged fails it, which is a session's.
+# shellcheck disable=SC2016 # the host's shell expands these
+ff='{ GIT_TERMINAL_PROMPT=0 git pull -q --ff-only 2>&1 || { echo "$1 does not fast-forward to its upstream"; exit 1; }; }'
 if line=$(grep -m1 -E '^[^ ]+#[0-9]+ \(merge [0-9a-f]+\) left this step for once its change is live: ' <<<"$task"); then
   [[ "$line" =~ ^([^ ]+)#([0-9]+)\ \(merge\ ([0-9a-f]+)\)\ left\ this\ step\ for\ once\ its\ change\ is\ live:\ (.+)$ ]] || step_fail "unreadable step line: $line"
   repo=${BASH_REMATCH[1]} sha=${BASH_REMATCH[3]} step=${BASH_REMATCH[4]}
   runs=("$step")
-  # A stowed checkout's own pull is the deploy, taken only when the checkout lacks the merge.
+  # Taken only when the checkout lacks the merge: a stowed checkout's own pull is the deploy; any other fast-forwards.
   # shellcheck disable=SC2016 # the host's shell expands these
-  pull='git merge-base --is-ancestor "$2" HEAD 2>/dev/null || dotfiles-autopull --now "$1" >/dev/null'
-elif line=$(grep -m1 -E '^[^ ]+#[0-9]+ \(merge [0-9a-f]+\) changed .* leaves this step for every merge that changes ' <<<"$task"); then
-  [[ "$line" =~ ^([^ ]+)#[0-9]+\ \(merge\ ([0-9a-f]+)\) ]] || step_fail "unreadable step line: $line"
-  repo=${BASH_REMATCH[1]} sha=${BASH_REMATCH[2]}
-  step=$(grep -m1 '^Command: ' <<<"$task") && step=${step#Command: }
-  [ -n "$step" ] || step_fail "after-merge item $slug has no Command: line, so it needs a session to work out what to apply"
-  runs=("$step --check --diff" "$step")
+  case "${repo##*/}" in .dotfiles | .dotfiles-private) pull='dotfiles-autopull --now "$1" >/dev/null' ;; *) pull=$ff ;; esac
+  pull='git merge-base --is-ancestor "$2" HEAD 2>/dev/null || '$pull
+elif line=$(grep -m1 -E '^[^ ]+#[0-9]+ \(merge [0-9a-f]+\) changed .* leaves this step for every merge that changes [^ ]+: .' <<<"$task"); then
+  re='^([^ ]+)#[0-9]+ \(merge ([0-9a-f]+)\) changed .* leaves this step for every merge that changes [^ ]+: (.+)$'
+  [[ "$line" =~ $re ]] || step_fail "unreadable step line: $line"
+  repo=${BASH_REMATCH[1]} sha=${BASH_REMATCH[2]} step=${BASH_REMATCH[3]}
+  if cmd=$(grep -m1 '^Command: ' <<<"$task"); then
+    step=${cmd#Command: }
+    runs=("$step --check --diff" "$step")
+  else
+    runs=("$step")
+  fi
   # Always to the base's tip, so the run carries every merge since; a checkout off its base or diverged is a session's.
-  # shellcheck disable=SC2016 # the host's shell expands these
-  pull='GIT_TERMINAL_PROMPT=0 git pull -q --ff-only 2>&1 || { echo "$1 does not fast-forward to its upstream"; exit 1; }'
+  pull=$ff
 else
   step_fail "queue item $slug names no After deploy: or after-merge step (no '<repo>#<N> (merge <sha>) left this step' or '... leaves this step for every merge' line)"
 fi

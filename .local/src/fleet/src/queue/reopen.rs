@@ -98,10 +98,7 @@ fn reopen_args(args: &[String]) -> Result<Reopen, String> {
     if r.why.contains('\n') {
         return Err("--why is one line".into());
     }
-    // `^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$`: one PR ref.
-    if !r.unland.is_empty()
-        && (r.unland.contains(char::is_whitespace) || !hold::whole_ref(&r.unland))
-    {
+    if !r.unland.is_empty() && !agent_core::forge::pr_ref(&r.unland) {
         return Err(format!(
             "--unland takes <owner>/<repo>#<N>, not {}",
             r.unland
@@ -287,6 +284,7 @@ fn returned_free(items: &[Item], slug: &str, f: &Path) -> Result<(), i32> {
         value: &row,
         me: &me,
         own_plan: "",
+        ..Ask::default()
     };
     let own = owners::owners(items, &ask)
         .map_err(|_| die(format!("could not check the queue for an item on row {id}")))?;

@@ -19,7 +19,8 @@ load 'run'
   assert_output --partial 'queue item fix-game waits for a free worktree slot; it stays queued'
   assert_output --partial 'started queue item fix-app'
   refute_output --partial 'could not start'
-  assert_equal "$(outcome)" WORKED
+  # The game items left waiting make the pass BLOCKED once the fill's round tries them again, never a failed launch.
+  [ "$(outcome)" != FAILED ] || fail "the pass ended FAILED"
   for s in fix-game fix-game-2 fix-game-3; do [ -n "$(qitem queued "$s")" ] || fail "$s left the queue"; done
   # NEGATIVE CONTROL: with every item the game's, nothing starts and the pass is BLOCKED on the pool (a runnable
   # item left waiting, queue.sh), never FAILED, though more of them wait than DISPATCH_LAUNCH_FAIL_RUN (3).

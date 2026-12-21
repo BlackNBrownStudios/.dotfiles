@@ -37,6 +37,6 @@ chain_phase() {
   agent-queue add --plan "$SANDBOX/$b.md" --project game --priority "$2" --from session --after "$b-one" >/dev/null
 }
 
-# ar-5022: each pass ends in one passes.jsonl line, {ts, outcome, gate, started, floor}, so fleet-bench never
+# ar-5022: each pass ends in one passes.jsonl line, {ts, outcome, gate, started, floor, paced}, so fleet-bench never
 # reads activity.log's words. The gate is held_short once, here, at the writer.
 last_pass() { tail -n 1 "$HOME/.local/state/agentctl/fleet-dispatch/passes.jsonl" | jq -c 'del(.ts)'; }

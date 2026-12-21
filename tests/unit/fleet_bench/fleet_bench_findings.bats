@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench, findings (lib/findings.sh): respond and loop with the loop_dark KPI, and the 2026-10-29 outage replay.
+# fleet-bench, findings (the native findings verbs, fleet/src/bench/verbs.rs): respond and loop with the loop_dark KPI, and the 2026-10-29 outage replay.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 # shard-seconds: 30 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
@@ -90,7 +90,7 @@ loop_fixture() {
   assert_equal "$(jq -c '[.loop_dark["7d"], has("loop_dark_7d")]' <<<"$output")" '[1,false]'
 }
 
-eval_at() { BENCH_NOW="$(clock "$@")" "$SUBJECT" findings --run; }
+eval_at() { BENCH_NOW="$(clock "$@")" run_findings; }
 
 # open_at <HH:MM> [next] -> "rule scope" per open finding, sorted
 open_at() { BENCH_NOW="$(clock "$@")" "$SUBJECT" findings --json | jq -r '"\(.rule) \(.scope)"' | sort; }
@@ -492,7 +492,7 @@ report"
 
 @test "findings: the live reader asks prometheus for the moment it is judging" {
   stub_prom 'echo "{\"status\":\"success\",\"data\":{\"result\":[{\"metric\":{\"__name__\":\"cc:host_load1\",\"host\":\"h\"},\"value\":[1,\"99\"]},{\"metric\":{\"__name__\":\"cc:host_cores\",\"host\":\"h\"},\"value\":[1,\"4\"]}]}}"'
-  BENCH_NOW=$T0 run "$SUBJECT" findings --run
+  BENCH_NOW=$T0 run run_findings
   assert_success
   run grep -c "time=$((T0 - 1200))" "$SANDBOX/curl.log"
   assert_output 2   # the finding metrics, and the repos waiting in each pool
@@ -505,7 +505,7 @@ report"
 
 @test "findings: a dead prometheus through the live reader is blind" {
   stub_prom 'exit 7'
-  BENCH_NOW=$T0 "$SUBJECT" findings --run
+  BENCH_NOW=$T0 run_findings
   run jq -r .scope "$FLEET_BENCH_DIR/findings.jsonl"
   assert_output prom
 }
