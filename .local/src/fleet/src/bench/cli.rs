@@ -306,7 +306,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         _ if super::reds_ops::op(c)? || report::op(c)? || super::rules_ops::op(c)? => {}
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
-        "canary-dream" | "canary-shepherd" | "canary-ablate" => return bash_fns::canary(c),
+        "canary-ablate" => return bash_fns::canary(c),
         "finished" => return finished_cmd::op(c),
         "worktrees" => return worktrees_cmd::op(c),
         "churn" | "inflow" => return events_cmd::op(c),

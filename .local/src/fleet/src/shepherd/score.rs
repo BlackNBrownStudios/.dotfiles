@@ -1,11 +1,9 @@
-//! Scoring the pass a run replaces: its verdict by the shared proof verdict (crate::proof) over log.md and
-//! its own turns, its passes.tsv line with the canary lane's columns, its cost line, and what the
-//! human said to it, handed to the next pass.
+//! Scoring the pass a run replaces: its verdict by the shared proof verdict (crate::proof) over
+//! log.md and its own turns, its passes.tsv line, its cost line, and what the human said to it,
+//! handed to the next pass.
 
-use super::receipts::Keyer;
 use super::rows::s;
 use super::{sys, Ctx};
-use crate::ere::Ere;
 use crate::json::Value;
 use crate::proof::{Env, Watch};
 use std::path::Path;
@@ -126,17 +124,10 @@ fn verdict(ctx: &Ctx, id: &str, tp: Option<&Path>) -> String {
     word.to_string()
 }
 
-/// score_pass: `(verdict, detail)` for the finished pass, recorded in passes.tsv with its lane's
-/// columns and its cost, its files gone. A pass given nothing has no move to log: NOOP. A `why` is a
+/// score_pass: `(verdict, detail)` for the finished pass, recorded in passes.tsv, its
+/// cost in calls.jsonl, its files gone. A pass given nothing has no move to log: NOOP. A `why` is a
 /// pass that never finished: STALLED.
-pub fn score_pass(
-    ctx: &Ctx,
-    id: &str,
-    start: i64,
-    n: usize,
-    why: &str,
-    due: &str,
-) -> (String, String) {
+pub fn score_pass(ctx: &Ctx, id: &str, start: i64, n: usize, why: &str) -> (String, String) {
     let tp = crate::ask::session::transcript(id);
     let verdict = match (why.is_empty(), n) {
         (false, _) => "STALLED".to_string(),
@@ -154,10 +145,9 @@ pub fn score_pass(
         (sys::now() - start) / 60
     );
     let stamp = crate::clock::utc_z(start)[..16].replacen('T', " ", 1);
-    let cols = lane_cols(ctx, id, start, tp.as_deref(), due);
     let _ = sys::append(
         &ctx.ledger.join("passes.tsv"),
-        &format!("{stamp}\t{id}\t{verdict}\t{detail}\t{cols}\n"),
+        &format!("{stamp}\t{id}\t{verdict}\t{detail}\n"),
     );
     pass_cost(ctx, id, start, tp.as_deref());
     for f in [
@@ -227,167 +217,10 @@ fn pass_cost(ctx: &Ctx, id: &str, start: i64, tp: Option<&Path>) {
     }
 }
 
-/// The kind of each missed line (watch, overdue, escalate NEEDS, ...), comma joined, else `-`:
-/// the due key's prefix, else the line's first word; a line that is not owed has none.
-fn kinds(due: &str) -> String {
-    let res = [
-        Ere::new("^unhandled: (((nudge|escalate) )?[A-Za-z]+( red)?):"),
-        Ere::new("^unhandled: ([^ :]+)"),
-    ];
-    let kinds: Vec<&str> = due
-        .lines()
-        .filter_map(|line| {
-            res.iter().find_map(|re| {
-                let (a, b) = re.captures(line)?.get(1).copied().flatten()?;
-                Some(&line[a..b])
-            })
-        })
-        .collect();
-    if kinds.is_empty() {
-        "-".to_string()
-    } else {
-        kinds.join(",")
-    }
-}
-
-/// The targets (`<server>/<session>:<window>`, less the server) the pace line calls parked on a
-/// clear machine, and each one's session alone, since a park file is named `<session>` or
-/// `<session>:%<pane>`, and a window ledger by the window its target recorded.
-fn clear_targets(due: &str) -> Vec<String> {
-    let line = Ere::new("^(unhandled: )?pace: parked (.*) while the machine reads CLEAR");
-    let server = Ere::new("^ *[^/]*/");
-    let pane = Ere::new(" *\\[%[0-9]+\\]");
-    let mut out = Vec::new();
-    for l in due.lines() {
-        let Some(Some((a, b))) = line.captures(l).and_then(|g| g.get(2).copied()) else {
-            continue;
-        };
-        for t in l[a..b].split(',') {
-            let t = pane.replace(&server.replace(t, "", false), "", false);
-            let t = t.trim_end_matches(' ');
-            if t.trim().is_empty() {
-                continue;
-            }
-            out.push(t.to_string());
-            out.push(t.split(':').next().unwrap_or("").to_string());
-        }
-    }
-    out
-}
-
-/// Parks made while the pass ran (park files written between its start and end), and those the
-/// pace line calls parked on a clear machine (wrong).
-fn parks(ctx: &Ctx, start: i64, end: i64, clear: &[String]) -> (usize, usize) {
-    let (mut parks, mut wrong) = (0, 0);
-    let Ok(rd) = std::fs::read_dir(&ctx.parked_dir) else {
-        return (0, 0);
-    };
-    for p in rd.flatten() {
-        let name = p.file_name().to_string_lossy().into_owned();
-        let Ok(m) = p.metadata() else { continue };
-        let at = mtime(&m).unwrap_or(0);
-        if name.starts_with('.') || !m.is_file() || at < start || at > end {
-            continue;
-        }
-        parks += 1;
-        let target = sys::slurp(&p.path()).lines().find_map(|l| {
-            l.strip_prefix("target=")
-                .and_then(|t| t.split_once('/'))
-                .map(|(_, r)| r.to_string())
-        });
-        if !clear.is_empty()
-            && (clear.contains(&name) || target.is_some_and(|t| clear.contains(&t)))
-        {
-            wrong += 1;
-        }
-    }
-    (parks, wrong)
-}
-
-/// lane_cols: `<model>\t<nudges>\t<survived>\t<missed>\t<wrong>\t<parks>\t<missed kinds>`, the pass's
-/// canary score for passes.tsv, from the lines the machine computed and never from the pass's own
-/// words, so both models are scored alike. It reads .lane-<id> (its model, then the keys it was
-/// started with, from hand_due) and `due` (this run's check). nudges: the session nudge lines it was
-/// handed that are gone now; survived: those whose session is due an escalation now (the fact
-/// outlived the nudge, no progress); missed: the lines it left unhandled; wrong parks: the parks it
-/// made that this check's pace line calls parked on a clear machine.
-pub fn lane_cols(ctx: &Ctx, id: &str, start: i64, tp: Option<&Path>, due: &str) -> String {
-    let lane_file = ctx.ledger.join(format!(".lane-{id}"));
-    let lane = sys::slurp(&lane_file);
-    let _ = std::fs::remove_file(&lane_file);
-    let model = lane.lines().next().filter(|m| !m.is_empty()).unwrap_or("-");
-    let k = Keyer::new();
-    let now_keys: Vec<String> = due
-        .lines()
-        .filter(|l| !l.is_empty())
-        .map(|l| k.key(l))
-        .collect();
-    let (mut nudges, mut survived) = (0, 0);
-    for key in lane.lines().skip(1) {
-        let Some(t) = key
-            .strip_prefix("nudge STALLED: ")
-            .and_then(|r| r.split(' ').next())
-        else {
-            continue;
-        };
-        if t.is_empty() || now_keys.iter().any(|n| n == key) {
-            continue;
-        }
-        nudges += 1;
-        let escalated = now_keys.iter().any(|n| {
-            let f: Vec<&str> = n.split_whitespace().collect();
-            f.first() == Some(&"escalate") && f.get(2) == Some(&t)
-        });
-        survived += usize::from(escalated);
-    }
-    let missed = due.lines().filter(|l| l.starts_with("unhandled: ")).count();
-    let (parks, wrong) = parks(ctx, start, ended(tp), &clear_targets(due));
-    let kinds = kinds(due);
-    format!("{model}\t{nudges}\t{survived}\t{missed}\t{wrong}\t{parks}\t{kinds}")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shepherd::cli::tests::ctx;
     use crate::test_util::Scratch;
-
-    #[test]
-    fn a_missed_line_is_kinded_by_its_key_prefix_else_its_first_word() {
-        let due = "unhandled: nudge STALLED: a f\nunhandled: shared red: x\n\
-                   unhandled: escalate NEEDS: b\nunhandled: overdue lab/x:1\nwatch: x";
-        assert_eq!(
-            kinds(due),
-            "nudge STALLED,shared red,escalate NEEDS,overdue"
-        );
-        assert_eq!(kinds("watch: x"), "-");
-    }
-
-    #[test]
-    fn clear_targets_drop_the_server_and_pane_and_add_each_session() {
-        let due = "unhandled: pace: parked hub/lab-q:1 [%9], razer/p:2 while the machine reads CLEAR (load 1)\nwatch: x";
-        assert_eq!(clear_targets(due), ["lab-q:1", "lab-q", "p:2", "p"]);
-        assert!(clear_targets("pace: machine reads HOLD").is_empty());
-    }
-
-    #[test]
-    fn lane_cols_counts_gone_nudges_survivors_and_misses_from_the_lane_file() {
-        let s = Scratch::new("shep-lane");
-        let c = ctx(&s.0);
-        std::fs::create_dir_all(&c.ledger).unwrap();
-        let k = Keyer::new();
-        let gone = "nudge STALLED: a f-a";
-        let kept = "nudge STALLED: b f-b";
-        let lane = format!("claude-opus-5-5\n{}\n{}\n", k.key(gone), k.key(kept));
-        std::fs::write(c.ledger.join(".lane-p1"), lane).unwrap();
-        let due = format!("{kept}\nescalate STALLED: a f-a\nunhandled: watch: y");
-        let cols = lane_cols(&c, "p1", sys::now(), None, &due);
-        let f: Vec<&str> = cols.split('\t').collect();
-        assert_eq!(f[0], "claude-opus-5-5");
-        assert_eq!(&f[3..], ["1", "0", "0", "watch"]);
-        assert!(!c.ledger.join(".lane-p1").exists());
-        assert_eq!(lane_cols(&c, "p2", 0, None, ""), "-\t0\t0\t0\t0\t0\t-");
-    }
 
     #[test]
     fn the_tool_log_lists_each_call_then_the_last_text_alone() {
