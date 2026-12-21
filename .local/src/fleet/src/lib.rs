@@ -8,7 +8,10 @@ pub mod acct;
 pub mod ask;
 pub mod bench;
 pub mod board_keys;
+pub mod budget;
 pub mod call;
+pub mod calls;
+pub mod claude_end;
 pub mod clock;
 pub mod core_cli;
 pub mod dispatch;
@@ -17,6 +20,7 @@ pub mod forge;
 pub mod hash;
 pub mod hosts;
 pub mod json;
+pub mod judge;
 pub mod land;
 pub mod lane_runs;
 pub mod plans;
@@ -32,6 +36,7 @@ pub mod test_pick;
 /// The usage error (sysexits EX_USAGE), every front's: here at the root, which each front reaches,
 /// so naming it pulls no module into a front's build closure (tests/pick.sh crate_bins).
 pub const EX_USAGE: i32 = 64; // mechanism: the sysexits code, an exit contract
+pub const EX_TEMPFAIL: i32 = 75; // mechanism: sysexits, a lock or a turn that stayed busy
 
 /// How long a spawn keeps retrying an exec that fails with ETXTBSY, and its first and longest
 /// pause: the busy window is one fork-to-exec of another thread, short unless that thread is
@@ -84,6 +89,11 @@ pub(crate) fn status(cmd: &mut std::process::Command) -> std::io::Result<std::pr
 }
 
 /// Field `i` of a tab-separated row, as awk -F'\t' reads it (empty past the last).
+/// `$k`, empty when unset or not unicode.
+pub(crate) fn var(k: &str) -> String {
+    std::env::var(k).unwrap_or_default()
+}
+
 pub(crate) fn field(row: &str, i: usize) -> &str {
     row.split('\t').nth(i).unwrap_or("")
 }

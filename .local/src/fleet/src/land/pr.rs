@@ -10,7 +10,8 @@
 //!   with the line saying why for a Forgejo-canonical checkout with no remote on a listed host.
 //! - `fj-send -- METHOD PATH JSON`: one authed write to the PR's Forgejo repo.
 //! - `pr-view -- FIELDS JQ`: `gh pr view --json FIELDS -q JQ`; on Forgejo the API's PR in gh's field
-//!   names, so one query reads both.
+//!   names (agent-core `forge::api::Pr`, the shape fleet-forge's pr prints too), so one query reads
+//!   both; a PR the forge lost exits 3, as fleet-forge's pr does.
 //! - `pr-edit-body`: stdin (after the token line) becomes the PR body.
 //! - `pr-files`: the PR's changed paths on Forgejo, one a line, a rename's old path too (GitHub stays
 //!   so_gh_pr_files, which reads a diff too big for GitHub from the checkout).
@@ -267,66 +268,25 @@ pub(super) fn fj_send(fj: &str, method: &str, path: &str, data: &str) -> i32 {
     }
 }
 
-/// A Forgejo PR in gh's `pr view` field names, keys in the order gh's own query reads them.
-fn shape(pr: &Value) -> Value {
-    let state = if pr.at("merged").truthy() {
-        "MERGED"
-    } else if pr.at("state") == &Value::Str("open".into()) {
-        "OPEN"
-    } else {
-        "CLOSED"
-    };
-    let s = |v: &str| Value::Str(v.to_string());
-    let full = |side: &str| pr.at(side).at("repo").at("full_name").clone();
-    let labels = pr
-        .at("labels")
-        .items()
-        .iter()
-        .map(|l| Value::obj(vec![("name", l.at("name").clone())]))
-        .collect();
-    Value::obj(vec![
-        ("state", s(state)),
-        ("baseRefName", pr.at("base").at("ref").clone()),
-        ("url", pr.at("html_url").clone()),
-        ("headRefOid", pr.at("head").at("sha").clone()),
-        ("headRefName", pr.at("head").at("ref").clone()),
-        (
-            "isCrossRepository",
-            Value::Bool(full("head") != full("base")),
-        ),
-        ("body", pr.or("body", &s("")).clone()),
-        (
-            "mergeable",
-            s(if pr.at("mergeable").truthy() {
-                "MERGEABLE"
-            } else {
-                "UNKNOWN"
-            }),
-        ),
-        ("createdAt", pr.at("created_at").clone()),
-        ("mergedAt", pr.at("merged_at").clone()),
-        ("labels", Value::Arr(labels)),
-        (
-            "mergeCommit",
-            Value::obj(vec![("oid", pr.or("merge_commit_sha", &s("")).clone())]),
-        ),
-    ])
+/// The Forgejo PR as gh's `pr view` prints it (agent-core `forge::api::Pr`, headRefName the branch
+/// agent-land checks out), one JSON line. A PR the forge lost is Client::pr's rc 3, its line said.
+fn fj_pr<N: Net>(cl: &mut Client<N>, fj: &str, n: &str) -> Result<String, Fail> {
+    let (pr, err) = cl.pr(fj, n).map_err(|mut f| {
+        if f.rc == 3 {
+            f.err = format!("Forgejo: {fj} has no PR #{n} (a 404 while its pull list reads)\n");
+        }
+        f
+    })?;
+    eprint!("{err}");
+    api::json_line(&pr.with_branch())
 }
 
 /// pr-view on Forgejo: the PR shaped as gh's, through `jq -r JQ`.
 fn fj_view(pr: &Pr, query: &str) -> i32 {
-    let mut cl = match client(&pr.fj) {
-        Ok(cl) => cl,
+    let raw = match client(&pr.fj).and_then(|mut cl| fj_pr(&mut cl, &pr.fj, &pr.n)) {
+        Ok(raw) => raw,
+        Err(f) if f.rc == 3 => return crate::forge::fail(f),
         Err(f) => return no(f),
-    };
-    let r = cl.get(&pr.fj, &format!("pulls/{}", pr.n), &[]);
-    eprint!("{}", String::from_utf8_lossy(&r.err));
-    if r.rc != 0 {
-        return NO_ANSWER;
-    }
-    let Some(raw) = json::parse(&String::from_utf8_lossy(&r.body)) else {
-        eprintln!("Forgejo pulls/{}: not a PR", pr.n);
-        return NO_ANSWER;
     };
     let mut jq = Command::new("jq");
     jq.args(["-r", query])
@@ -334,7 +294,7 @@ fn fj_view(pr: &Pr, query: &str) -> i32 {
         .stdout(Stdio::piped());
     let out = crate::spawn(&mut jq).and_then(|mut child| {
         if let Some(mut w) = child.stdin.take() {
-            w.write_all(shape(&raw).to_json().as_bytes())?;
+            w.write_all(raw.as_bytes())?;
         }
         child.wait_with_output()
     });
@@ -843,27 +803,52 @@ mod tests {
 
     #[test]
     fn a_forgejo_pr_reads_in_ghs_field_names() {
-        let pr = v(
-            r#"{"merged":false,"state":"open","base":{"ref":"main","repo":{"full_name":"o/r"}},
+        let api = r#"{"number":4,"merged":false,"state":"open","base":{"ref":"main","repo":{"full_name":"o/r"}},
             "head":{"sha":"abc","ref":"b","repo":{"full_name":"f/r"}},"html_url":"u","body":null,
             "mergeable":false,"created_at":"t","merged_at":null,"labels":[{"name":"x","id":1}],
-            "merge_commit_sha":null}"#,
+            "merge_commit_sha":null}"#;
+        let mut cl = fake(vec![reply(0, api, "")]);
+        let got = v(&fj_pr(&mut cl, "h/o/r", "4").unwrap());
+        assert!(cl.net.1[0].last().unwrap().ends_with("/pulls/4"));
+        // Every field agent-land reads, as the shape this replaced gave it (land/pr.rs `shape`); the
+        // one change is an unmerged mergeCommit, null as gh prints it, where `shape` gave {"oid":""}.
+        let was = v(
+            r#"{"state":"OPEN","baseRefName":"main","url":"u","headRefOid":"abc","headRefName":"b","isCrossRepository":true,"body":"","mergeable":"UNKNOWN","createdAt":"t","mergedAt":null,"labels":[{"name":"x"}]}"#,
         );
-        assert_eq!(
-            shape(&pr).to_json(),
-            r#"{"state":"OPEN","baseRefName":"main","url":"u","headRefOid":"abc","headRefName":"b","isCrossRepository":true,"body":"","mergeable":"UNKNOWN","createdAt":"t","mergedAt":null,"labels":[{"name":"x"}],"mergeCommit":{"oid":""}}"#
+        for k in [
+            "state",
+            "baseRefName",
+            "url",
+            "headRefOid",
+            "headRefName",
+            "isCrossRepository",
+            "body",
+            "mergeable",
+            "createdAt",
+            "mergedAt",
+            "labels",
+        ] {
+            assert_eq!(got.at(k), was.at(k), "{k}");
+        }
+        assert_eq!(got.at("mergeCommit"), &Value::Null);
+        let merged = r#"{"merged":true,"state":"closed","mergeable":true,"merge_commit_sha":"m"}"#;
+        let got = v(&fj_pr(&mut fake(vec![reply(0, merged, "")]), "h/o/r", "5").unwrap());
+        assert_eq!(got.at("state").text(), "MERGED");
+        assert_eq!(got.at("mergeable").text(), "MERGEABLE");
+        assert_eq!(got.at("mergeCommit").at("oid").text(), "m");
+        assert_eq!(got.at("isCrossRepository"), &Value::Bool(false));
+        // NEGATIVE CONTROL: a PR the forge lost (a JSON 404 while the pull list reads) is rc 3, said
+        let gone = reply(
+            22,
+            r#"{"message":"not found"}"#,
+            "curl: (22) The requested URL returned error: 404\n",
         );
-        let merged =
-            v(r#"{"merged":true,"state":"closed","mergeable":true,"merge_commit_sha":"m"}"#);
-        let s = shape(&merged);
-        assert_eq!(s.at("state").text(), "MERGED");
-        assert_eq!(s.at("mergeable").text(), "MERGEABLE");
-        assert_eq!(s.at("mergeCommit").at("oid").text(), "m");
-        assert_eq!(s.at("isCrossRepository"), &Value::Bool(false));
-        assert_eq!(
-            shape(&v(r#"{"state":"closed"}"#)).at("state").text(),
-            "CLOSED"
-        );
+        let f = fj_pr(&mut fake(vec![gone, reply(0, "[]", "")]), "h/o/r", "9").unwrap_err();
+        assert_eq!(f.rc, 3);
+        assert!(f.err.contains("h/o/r has no PR #9"), "{}", f.err);
+        // and any other refusal stays the forge's own failure
+        let f = fj_pr(&mut fake(vec![reply(22, "", "boom\n")]), "h/o/r", "9").unwrap_err();
+        assert_eq!((f.rc, f.err.as_str()), (1, "boom\n"));
     }
 
     #[test]

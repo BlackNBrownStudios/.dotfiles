@@ -1,5 +1,5 @@
 //! Home's Proposals section: hub_core::proposals filtered and sorted here by `hub_core::table`,
-//! so the page only draws, and the accept and reject buttons.
+//! so the page only draws. Decisions run through the action table.
 
 use axum::extract::Query;
 use axum::http::StatusCode;
@@ -8,10 +8,8 @@ use hub_core::home::{Home, SHOWN};
 use hub_core::proposals::{self, Proposal, StreamRow};
 use hub_core::table::{self, Summary, View};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
 
 use crate::cache::{off, ReadCache};
-use crate::queue::act;
 use crate::{bad, ApiResult};
 
 /// The table views, the same keys the page keeps in its URL: Proposals' plain ones and the
@@ -114,33 +112,6 @@ pub async fn list(Query(q): Query<ViewQuery>) -> ApiResult<Json<ProposalsPage>> 
 pub(crate) static OPEN: ReadCache<Vec<Proposal>, OPEN_SECS> = ReadCache::new("proposals");
 // mechanism: a backstop for a missed store event; the event outdates it first
 const OPEN_SECS: u64 = 60;
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct IdBody {
-    id: String,
-}
-
-pub async fn accept(Json(b): Json<IdBody>) -> ApiResult<Json<Value>> {
-    decide(b.id, "accepted", proposals::accept).await
-}
-
-pub async fn reject(Json(b): Json<IdBody>) -> ApiResult<Json<Value>> {
-    decide(b.id, "rejected", proposals::reject).await
-}
-
-/// An accept or reject, answered with the id it decided and its new state, so the page drops
-/// the row from what it holds without a re-read; agent-propose prints no record of its own.
-async fn decide(
-    id: String,
-    state: &'static str,
-    f: fn(&dyn hub_core::session_actions::Runner, &str) -> Result<String, String>,
-) -> ApiResult<Json<Value>> {
-    let target = id.clone();
-    act(move |r| f(r, &id)).await?;
-    OPEN.outdate();
-    Ok(Json(json!({ "id": target, "state": state })))
-}
 
 #[cfg(test)]
 mod tests {

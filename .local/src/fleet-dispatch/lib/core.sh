@@ -44,6 +44,19 @@ dispatch_conf_load() {
 
 # The Rust front's store door: one op per call, rows on stdin (docs/architecture.md "Fleet code").
 dispatch_store() { "$SPLIT_BIN/fleet-dispatch" store "$@"; }
+
+# item_end <item json> -> why an item's run ended (end_reason), from its harness's own record, by the classifier its
+# harness map entry or run type names (fleet src/dispatch/runend.rs); nothing when there is none or no record is found.
+# The paths are passed, so a caller's (a test's) shell value is the one read.
+item_end() {
+  dispatch_store item-end --harnesses "$HARNESSES" --run-types "$DISPATCH_RUN_TYPES" --claude-projects "$CLAUDE_PROJECTS" \
+    --codex-sessions "$CODEX_SESSIONS" --codex-jq "$CODEX_ROLLOUT_JQ" --oc-db "$OC_DB" --oc-jq "$OC_SESSION_JQ" \
+    --agy-runs "$AGY_RUNS" --agy-jq "$AGY_RESULT_JQ" --me "${FLEET_HOST:-}" <<<"$1"
+}
+
+# item_rollout <item json> -> "<thread id> <rollout file>" of the newest thread its last run, on a Codex
+# launcher, claimed in `sessions:` whose rollout is on disk; nothing for another launcher or no rollout (ladder.rs).
+item_rollout() { dispatch_store item-rollout --harnesses "$HARNESSES" --dir "$CODEX_SESSIONS" <<<"$1" 2>/dev/null; }
 SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
 # shellcheck source=../../../lib/dispatch-conf.sh
 . "$SPLIT_BIN/../lib/dispatch-conf.sh"   # dispatch_conf_pairs, dispatch_switches, dispatch_off_project (dispatch_conf_load, off_project)
@@ -761,23 +774,14 @@ main() {
     restore) shift; cmd_restore "$@" ;;
     headroom) shift; cmd_headroom "$@" ;;
     trainee-pool) shift; cmd_trainee_pool "$@" ;;
-    provider-holds) cmd_provider_holds ;;
     trainee-review) shift; cmd_trainee_review "$@" ;;
     trainee-reject) shift; cmd_trainee_reject "$@" ;;
-    rollup) shift; cmd_rollup "$@" ;;
-    direct-land) shift; cmd_direct_land "$@" ;;
     hosts) shift; cmd_hosts "$@" ;;
     harness-ready) shift; cmd_harness_ready "$@" ;;
     mem) cmd_mem ;;
     lane-sandbox) shift; cmd_lane_sandbox "$@" ;;
     harness-prep) shift; harness_prep "$@" ;;
     trainee-patch) shift; cmd_trainee_patch "$@" ;;
-    run-result) shift; cmd_run_result "$@" ;;
-    item-end) shift; cmd_item_end "$@" ;;
-    record-end) shift; cmd_record_end "$@" ;;
-    canary-close) shift; cmd_canary_close "$@" ;;
-    run-log) shift; cmd_run_log "$@" ;;
-    backfill-end) shift; cmd_backfill_end "$@" ;;
     -h | --help) usage ;;
     *) usage 19 >&2; return 2 ;;
   esac

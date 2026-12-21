@@ -68,12 +68,12 @@ load 'common'
   assert_output ''
 }
 
-@test "prs_cell: merged over total, ? while a state is unknown, - with none" {
-  run prs_cell <<<'[]'
+@test "prs-cell: merged over total, ? while a state is unknown, - with none" {
+  run sess_store prs-cell <<<'[]'
   [ "$output" = - ]
-  run prs_cell <<<'[{"state":"MERGED"},{"state":"OPEN"},{"state":"CLOSED"}]'
+  run sess_store prs-cell <<<'[{"state":"MERGED"},{"state":"OPEN"},{"state":"CLOSED"}]'
   assert_output '1/3'
-  run prs_cell <<<'[{"state":"MERGED"},{"state":null}]'
+  run sess_store prs-cell <<<'[{"state":"MERGED"},{"state":null}]'
   assert_output '1/2?'
 }
 
@@ -124,18 +124,18 @@ load 'common'
   [ ! -s "$SANDBOX/gh.log" ]
 }
 
-@test "repo_prs: one prs read per repo per pass, under a pass cache whose path has capitals (mktemp -d)" {
+@test "repo-prs: one prs read per repo per pass, under a pass cache whose path has capitals (mktemp -d)" {
   CACHE="$SANDBOX/PassCache"; mkdir -p "$CACHE"
   printf 'feat/x\t11\tOPEN\tPENDING\tabc\t-\t\n' > "$LEDGER_DIR/prs_o_r.tsv"
   : > "$LEDGER_DIR/calls"
-  run repo_prs o/r
+  run pass_store repo-prs o/r
   assert_success
   [ "$(jq -r '.[0].number' <<<"$output")" = 11 ]
   pr_states o/r >/dev/null
-  repo_prs o/r >/dev/null
+  pass_store repo-prs o/r >/dev/null
   [ "$(grep -c '^prs ' "$LEDGER_DIR/calls")" = 1 ]
   ss_script 'exit 3'
-  run repo_prs o/other
+  run pass_store repo-prs o/other
   assert_failure 3
 }
 
@@ -165,20 +165,20 @@ load 'common'
   [ ! -e "$CACHE/blind_row" ]
 }
 
-@test "prs_prefetch: one prs all read a pass fills every repo's file, repo_prs takes it without a call, a repo it lacks reads its own (ar-7952)" {
+@test "prs_prefetch: one prs all read a pass fills every repo's file, repo-prs takes it without a call, a repo it lacks reads its own (ar-7952)" {
   CACHE="$SANDBOX/PassCache"; mkdir -p "$CACHE"
   printf '{"O/R":[{"number":11,"state":"OPEN","ci":"PASS"}],"git.example.test/o/x":[]}\n' > "$LEDGER_DIR/prs_by_repo.json"
   : > "$LEDGER_DIR/calls"
   prs_prefetch
   [ "$(grep -c '^prs ' "$LEDGER_DIR/calls")" = 1 ]
   grep -qx 'prs all --checks --by-repo' "$LEDGER_DIR/calls"
-  run repo_prs o/r
+  run pass_store repo-prs o/r
   assert_success
   [ "$(jq -c 'map([.number, .ci])' <<<"$output")" = '[[11,"PASS"]]' ]
-  run repo_prs git.example.test/o/x
+  run pass_store repo-prs git.example.test/o/x
   assert_output '[]'
   [ "$(grep -c '^prs ' "$LEDGER_DIR/calls")" = 1 ]
-  repo_prs o/other >/dev/null
+  pass_store repo-prs o/other >/dev/null
   [ "$(grep -c '^prs ' "$LEDGER_DIR/calls")" = 2 ]
   # a close --self pass reads each repo after its store_refresh, so it prefetches nothing
   CACHE="$SANDBOX/pass2"; mkdir -p "$CACHE"; : > "$LEDGER_DIR/calls"
@@ -337,8 +337,8 @@ SH
   [ "$(jq -c .blockers <<<"$output")" = '["PR o/other#42 open, CI -","no plan file and nothing merged"]' ]
 }
 
-# reviewer_item <state> <tags> [verdict]: session s1's own queue item, a review of fix-wave-save (after:, on lab:s2)
-# tagged <tags>, recording <verdict> on the PR head when given; done items finish now.
+# reviewer_item <state> <tags> [verdict] [review_pr]: session s1's own queue item, a review of fix-wave-save (after:, on
+# lab:s2) PR <review_pr> (default o/c#9), tagged <tags>, recording <verdict> on the PR head when given; done items finish now.
 reviewer_item() {
   local d="$HOME/.agent/queue/$1" v="" oid; oid="$(git -C "$SANDBOX/wt" rev-parse HEAD)"
   rm -rf "$HOME/.agent/queue"; mkdir -p "$HOME/.agent/queue/queued"
@@ -347,8 +347,8 @@ reviewer_item() {
   [ "$1" != done ] || v="${v}finished: $(date -u +%FT%TZ)\n"
   printf 'slug: fix-wave-save\nproject: apociseum\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-11-03T10:00:00Z\nsession: lab:s2\n---\nfix wave save\n' \
     > "$HOME/.agent/queue/queued/20261103-100000-fix-wave-save.md"
-  printf "slug: validate-fix-wave-save-${oid:0:8}\nproject: apociseum\nmode: oneshot\npriority: high\nfrom: auto:validate\nagent: claude\nqueued: 2026-11-03T11:00:00Z\nsession: lab:s1\nafter: fix-wave-save\ntags: %s\n${v}---\ncheck(validate): fix-wave-save, apociseum#9\n" \
-    "$2" > "$d/20261103-110000-validate-fix-wave-save-${oid:0:8}.md"
+  printf "slug: validate-fix-wave-save-${oid:0:8}\nproject: apociseum\nmode: oneshot\npriority: high\nfrom: auto:validate\nagent: claude\nqueued: 2026-11-03T11:00:00Z\nsession: lab:s1\nafter: fix-wave-save\nreview_pr: %s\ntags: %s\n${v}---\ncheck(validate): fix-wave-save, apociseum#9\n" \
+    "${4:-o/c#9}" "$2" > "$d/20261103-110000-validate-fix-wave-save-${oid:0:8}.md"
 }
 
 @test "end to end: a validate session that failed the PR it reviewed closes off it; a pass or no verdict keeps (ar-5260)" {
@@ -578,6 +578,32 @@ reviewer_item() {
   mark sid-9 "$(jq -r .fact <<<"$output")"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .nudged <<<"$output")" = true ]
+}
+
+@test "end to end: a validate item's session reads no conflict on the PR it reviews; the author's item does (ar-10712)" {
+  # 2026-12-19 the shepherd told validate-after-teh-kblab-6365f0-1434aa54 (dotfiles-agent-9) to merge main into
+  # #6369, a head the reviewer must not move: resolving the conflict is the author's code.
+  conflict_fixture
+  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache"
+  ledger feat/x '[]'; open_pr PASS
+  reviewer_item running validate
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ "$(jq -r .pr <<<"$output")" = 9 ]
+  [ "$(jq -r .conflicts <<<"$output")" != true ]
+  [[ "$(jq -r .reason <<<"$output")" != *conflicts* ]]
+  [[ "$(jq -r .fact <<<"$output")" != *conflicts* ]]
+
+  # negative controls: a validate item here that reviews another PR, and the same row as the author's
+  # item (no validate tag), still read the conflict nudge
+  reviewer_item running validate "" o/c#8
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .reason <<<"$output")" = 'PR #9 conflicts with the default branch' ]
+  reviewer_item running ""
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .conflicts <<<"$output")" = true ]
+  [ "$(jq -r .reason <<<"$output")" = 'PR #9 conflicts with the default branch' ]
+  [[ "$(jq -r .fact <<<"$output")" == "STALLED PR #9 conflicts with the default branch @feat/x base "* ]]
 }
 
 @test "end to end: the same conflict at a new head is the same fact; conflicting again after a resolve is new" {

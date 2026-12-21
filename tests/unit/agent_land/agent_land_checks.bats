@@ -36,7 +36,7 @@ load 'common'
   # A land that lands on the local gate does not take the first-run wait.
   AGENT_LAND_CHECKS_POLL=0 AGENT_LAND_CHECKS_TRIES=3 AGENT_LAND_CHECKS_FIRST_RUN_TRIES=5 run "$LAND" 42 --item ship
   assert_success
-  assert_line --index 2 'checks: none reported'
+  assert_line --index 3 'checks: none reported'
   run grep -c 'pr checks 42$' "$LOG"
   assert_output 3
 }
@@ -72,7 +72,7 @@ load 'common'
 
 @test "the #1710 case: a tier-3 land whose PR's first run registers late waits for it and lands on its green" {
   ITEM_PROJECT=agent-runtime item prune 'human'
-  printf 'The change.\n\nReview: /code-review high, 2 findings fixed\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\n\nReview: /code-review high, 2 findings fixed\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   for _ in 1 2 3; do printf "no checks reported on the 'x' branch\n"; done >"$NOTES_FIXTURE/checks.seq"
   echo green >>"$NOTES_FIXTURE/checks.seq"
   fake_sleep
@@ -196,7 +196,7 @@ fj_runs() {   # <run> <status> posted first, then <run> <status> posted last, fo
   echo '{"required_status_checks":{"strict":true,"contexts":[],"checks":[]}}' >"$NOTES_FIXTURE/protection.json"
   AGENT_LAND_CHECKS_POLL=0 AGENT_LAND_CHECKS_TRIES=1 run "$LAND" 42 --item ship
   assert_success
-  assert_line --index 2 'checks: none reported'
+  assert_line --index 3 'checks: none reported'
 }
 
 @test "no checks reported while an Actions run is queued: it keeps waiting past the bound" {

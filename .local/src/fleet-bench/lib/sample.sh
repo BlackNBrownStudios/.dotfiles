@@ -194,11 +194,8 @@ latest_live() {
 }
 
 # live_now -> latest_live without the phase history (phase_since_epoch, phase_active_base): the newest
-# sample alone (progress_newest), for a reader of where each session stands now (the forecast, requests)
-live_now() {
-  has_progress || return 0
-  bench_store live --progress <(progress_newest) --estimates "$ESTIMATES"
-}
+# sample alone (`store live-now`, src/bench/native/reads.rs), for a reader of where each session stands now (the forecast, requests)
+live_now() { bench_store live-now; }
 
 cmd_eta() {
   case "${1:-}" in

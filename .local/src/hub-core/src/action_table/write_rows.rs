@@ -1,15 +1,16 @@
 //! The queue and settings writes agent-web's pages make: a task queued
 //! (Queue's Add, Home's "Queue a fix", a release job), a queued item's priority, a registry key set
-//! or ended, a project's switch and the machine mode. Each row builds its argv through the hub-core
-//! writer that checks it (`queue::add_argv`, `settings::set_argv`, `projects::switch_argv`,
-//! `settings_live::mode_argv`), so the checks stay in one place.
+//! or ended, a project's switch, the machine mode and an app flag's flip. Each row builds its argv
+//! through the hub-core writer that checks it (`queue::add_argv`, `settings::set_argv`,
+//! `projects::switch_argv`, `settings_live::mode_argv`, `app_flags::set_argv`), so the checks stay
+//! in one place.
 
 use super::*;
 use crate::queue::{self, Add};
 use crate::settings::{End, Set};
 use crate::settings_live::ModeReq;
 
-pub(super) fn rows() -> [Def; 6] {
+pub(super) fn rows() -> [Def; 7] {
     [
         item_add(),
         item_bump(),
@@ -17,6 +18,7 @@ pub(super) fn rows() -> [Def; 6] {
         setting_end(),
         project_switch(),
         machine_mode(),
+        flag_set(),
     ]
 }
 
@@ -48,6 +50,8 @@ const SWITCH: &[Param] = &[
 ];
 /// `at` is the hand switch an `undo` takes back (`Mode::undo_at`).
 const MODE: &[Param] = &[req("mode", Kind::Word), opt("at", Kind::Word)];
+/// `target` is `<app>/<NAME>`, the flag as Releases' Flags keys it; `value` is true or false.
+const FLAG: &[Param] = &[req("target", Kind::Target), req("value", Kind::Word)];
 
 /// A task from the human. `queue::add_argv` owns the checks and the defaults (an empty mode or
 /// priority is a high oneshot). agent-queue's exit `HELD` is an answer, not a refusal: the board
@@ -213,6 +217,37 @@ fn machine_mode() -> Def {
                 at: arg(a, "at"),
             };
             Ok(one(crate::settings_live::mode_argv(&m, &req)?))
+        }),
+    }
+}
+
+/// Flip one app flag on the flags repo's master: a commit Flux rolls out, so every flip asks, and
+/// that confirm is the one a guarded flag (auth, compliance) needs, passed on as `--confirm`.
+/// `app_flags::set_argv` checks the flag against master's list and both values are true or false,
+/// so master's flags are read first; a read that failed is the refusal.
+fn flag_set() -> Def {
+    Def {
+        name: "flag-set",
+        label: "Flip flag",
+        describe: "turn one app flag on or off: a commit to the flags repo that Flux rolls out",
+        danger: false,
+        confirm: Confirm::Once,
+        on: Record::Flag,
+        noun: "flag",
+        verb: "set",
+        params: FLAG,
+        cli: &["app-flags set"],
+        build: Build::Do(|_, a, ctx| {
+            let (app, flag) = a["target"]
+                .split_once('/')
+                .ok_or_else(|| format!("flag-set: {} is not <app>/<NAME>", a["target"]))?;
+            let set = crate::app_flags::Set {
+                app: app.into(),
+                flag: flag.into(),
+                setting: arg(a, "value"),
+            };
+            let raw = crate::app_flags::read_raw(ctx.runner)?;
+            Ok(one(crate::app_flags::set_argv(&raw, &set)?))
         }),
     }
 }

@@ -1,0 +1,131 @@
+//! The run-type profiles (`DISPATCH_RUN_TYPES`, run-types.json) as the native verbs read them: a
+//! harness's end classifier, the mode an item is, and whether a mode lists an end as outside the
+//! model. The readers are lib/run-types.sh's run_type_of_harness, run_type_item_mode and
+//! run_type_item_outside_end; its run_types_check stays the schema's one check (CI holds the
+//! checked-in file to it), and a file these readers cannot use is refused here as it is there.
+
+use crate::ask::sys::{run, Opt};
+use crate::json::Value;
+
+pub struct RunTypes {
+    file: String,
+    types: Vec<(String, Value)>,
+}
+
+impl RunTypes {
+    pub fn load(file: &str) -> Result<RunTypes, String> {
+        let bad = |why: &str| format!("run-types: {file} {why}");
+        let text =
+            std::fs::read_to_string(file).map_err(|e| bad(&format!("cannot be read: {e}")))?;
+        RunTypes::parse(file, &text).ok_or_else(|| bad("has no run_types object of profiles"))
+    }
+
+    fn parse(file: &str, text: &str) -> Option<RunTypes> {
+        let Value::Obj(types) = crate::json::parse(text)?.at("run_types").clone() else {
+            return None;
+        };
+        types
+            .iter()
+            .all(|(_, t)| matches!(t, Value::Obj(_)))
+            .then(|| RunTypes {
+                file: file.to_string(),
+                types,
+            })
+    }
+
+    fn kind<'a>(&'a self, k: &'a str) -> impl Iterator<Item = &'a (String, Value)> + 'a {
+        self.types
+            .iter()
+            .filter(move |(_, t)| t.at("kind").as_str() == Some(k))
+    }
+
+    /// run_type_end_classifier: the `end_classifier` of the harness type that lists `h` (the
+    /// default type for none), as text; None for `none` or a harness no profile takes.
+    pub fn end_classifier(&self, h: &str) -> Option<String> {
+        let (_, t) = self.kind("harness").find(|(_, t)| {
+            if h.is_empty() {
+                t.at("default").truthy()
+            } else {
+                t.at("harnesses")
+                    .items()
+                    .iter()
+                    .any(|x| x.as_str() == Some(h))
+            }
+        })?;
+        let c = match t.at("end_classifier") {
+            Value::Str(s) => s.clone(),
+            Value::Null => "null".to_string(),
+            v => v.to_json(),
+        };
+        (c != "none").then_some(c)
+    }
+
+    /// run_type_item_mode: the first mode whose `item_match` filter jq finds true of the item, in
+    /// file order; None for an item that is no mode's. The filter runs in parentheses, the position
+    /// run_types_check compiled it in.
+    pub fn item_mode(&self, item: &str) -> Option<&str> {
+        let it = format!("{item}\n");
+        self.kind("mode")
+            .find(|(_, t)| {
+                let m = t.at("item_match").text();
+                let f = format!("({m})");
+                let o = Opt {
+                    stdin: Some(&it),
+                    ..Opt::silent()
+                };
+                run(&["jq", "-e", &f], &o).ok()
+            })
+            .map(|(k, _)| k.as_str())
+    }
+
+    /// run_type_item_outside_end: the item is a mode's and that mode lists `end` in `outside_ends`.
+    pub fn item_outside_end(&self, item: &str, end: &str) -> bool {
+        let Some(k) = self.item_mode(item) else {
+            return false;
+        };
+        let end = if end.is_empty() { "none" } else { end };
+        self.types.iter().any(|(n, t)| {
+            n == k
+                && t.at("outside_ends")
+                    .items()
+                    .iter()
+                    .any(|x| x.as_str() == Some(end))
+        })
+    }
+
+    pub fn file(&self) -> &str {
+        &self.file
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RT: &str = r#"{"run_types":{
+      "claude":{"kind":"harness","default":true,"harnesses":["claude","lazer"],"end_classifier":"claude"},
+      "cloud":{"kind":"harness","default":false,"harnesses":["claude-cloud"],"end_classifier":"none"},
+      "codex":{"kind":"harness","default":false,"harnesses":["codex"],"end_classifier":"codex"},
+      "canary":{"kind":"mode","item_match":"(.from // \"\") == \"canary\"","outside_ends":["limit","cut"]},
+      "trainee":{"kind":"mode","item_match":"(.trainee // \"\") != \"\"","outside_ends":["refused"]}}}"#;
+
+    #[test]
+    fn a_harness_takes_its_types_classifier_and_none_is_none() {
+        let rt = RunTypes::parse("rt", RT).unwrap();
+        assert_eq!(rt.end_classifier("lazer").as_deref(), Some("claude"));
+        assert_eq!(rt.end_classifier("").as_deref(), Some("claude"));
+        assert_eq!(rt.end_classifier("codex").as_deref(), Some("codex"));
+        // NEGATIVE CONTROL: a type that says none, and a harness no profile takes
+        assert_eq!(rt.end_classifier("claude-cloud"), None);
+        assert_eq!(rt.end_classifier("ocfree"), None);
+    }
+
+    #[test]
+    fn a_file_with_no_profiles_is_refused() {
+        assert!(RunTypes::parse("rt", r#"{"run_types":{"a":{"kind":"mode"}}}"#).is_some());
+        // NEGATIVE CONTROL
+        assert!(RunTypes::parse("rt", r#"{"run_types":[]}"#).is_none());
+        assert!(RunTypes::parse("rt", r#"{"run_types":{"a":3}}"#).is_none());
+        assert!(RunTypes::parse("rt", "not json").is_none());
+    }
+}

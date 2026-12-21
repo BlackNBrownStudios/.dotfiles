@@ -215,7 +215,7 @@ pub fn live(ch: Option<&Churn>, t: i64) -> Obj {
     windows(|d| kpis(ch, t, d))
 }
 
-/// cmd_churn's rows: `n` complete days and today so far, oldest first.
+/// `churn`'s rows (native/verbs.rs): `n` complete days and today so far, oldest first.
 pub fn table_rows(ch: &Churn, t: i64, n: i64) -> Vec<Value> {
     let today = clock::local_day(t);
     let n0 = noon(t);

@@ -1,0 +1,345 @@
+//! `fleet-dispatch direct-land <slug> [--rc <n>]`: the tail of a direct run (gateway_launch),
+//! outside its sandbox, in its worktree, given the run's exit status. The diff a run that ended
+//! clean left is committed on the worktree's branch, pushed, opened as a PR and landed by agent-land
+//! once checks that ran are green (--ran-checks), with no review; agent-land records the PR on the
+//! item and closes its row. A run that exited non-zero, no diff, a diff on GUARDED paths, or a
+//! commit, push, PR or landing that fails closes the PR and sends the row back (`back`); a PR that
+//! merged before agent-land failed stays.
+
+use super::sys::{self, TOOL};
+use crate::ask::sys::{run, Opt};
+use crate::call::say;
+use crate::ere::Ere;
+use crate::json::Value;
+
+/// Paths a direct run's diff may not touch, as an ERE on the repo-relative path. Its commit runs
+/// the repo's hooks outside the sandbox and lands on its CI, so a diff that edits either would run
+/// or grade itself; core.hooksPath is added to these.
+const GUARDED: &str = r"^(\.github|\.forgejo|\.githooks|\.husky)/";
+const SHOWN_BAD: usize = 3; // mechanism: the paths a refusal names, enough to find the rest
+const LAND_WAITS: i32 = 5; // mechanism: agent-land's exit when the PR waits on a second agent's review
+
+/// git, what it prints shown in the pane as the bash's was.
+fn git(words: &[&str]) -> i32 {
+    let mut w = vec!["git"];
+    w.extend_from_slice(words);
+    sys::shown(&w)
+}
+
+fn git_out(words: &[&str]) -> Option<String> {
+    let mut w = vec!["git"];
+    w.extend_from_slice(words);
+    let r = sys::read(&w, None);
+    r.ok().then_some(r.out)
+}
+
+/// linked_base: HEAD of the linked worktree this runs in, None in a main checkout or outside a
+/// repo, where `back`'s reset would discard work. In a main checkout --git-dir and
+/// --git-common-dir are the same path.
+fn linked_base() -> Option<String> {
+    let head = git_out(&["rev-parse", "HEAD"])?;
+    let dirs = git_out(&[
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-dir",
+        "--git-common-dir",
+    ])?;
+    let mut l = dirs.lines();
+    let (gitdir, common) = (l.next().unwrap_or(""), l.next().unwrap_or(""));
+    (!gitdir.is_empty() && !common.is_empty() && gitdir != common).then_some(head)
+}
+
+/// The board's trailing tags (#pts/3 #size/s) are no part of a commit or PR title.
+fn title_of(headline: &str) -> String {
+    let mut s = headline;
+    let mut cut = false;
+    loop {
+        let t = s.trim_end();
+        let Some(i) = t.rfind(char::is_whitespace) else {
+            break;
+        };
+        let tail = &t[i..].trim_start();
+        if !(tail.starts_with('#') && tail.len() > 1) {
+            break;
+        }
+        s = &t[..i];
+        cut = true;
+    }
+    if cut { s.trim_end() } else { headline }.to_string()
+}
+
+/// The row key of item_board_row: the part of `.row` after its project, nothing with no row.
+fn row_key(it: &Value) -> String {
+    let row = it.at("row").as_str().unwrap_or("");
+    row.split_once(':').map_or("", |(_, k)| k).to_string()
+}
+
+/// The paths of the staged diff that GUARDED (or the repo's hooks path) names, the first few.
+fn guarded(names: &str, hooks: Option<&str>) -> Vec<String> {
+    let pat = match hooks {
+        Some(hp) => format!("{GUARDED}|^{}/", hp.trim_end_matches('/')),
+        None => GUARDED.to_string(),
+    };
+    let re = Ere::new(&pat);
+    names
+        .lines()
+        .filter(|n| re.is_match(n))
+        .take(SHOWN_BAD)
+        .map(String::from)
+        .collect()
+}
+
+struct Run<'a> {
+    slug: &'a str,
+    drc: String,
+    base: String,
+}
+
+impl Run<'_> {
+    /// direct_back: the row back on claude, the note saying why (agent-queue move reads the running
+    /// -> queued step as a redo on the run, which model-lane counts), and the worktree back at its
+    /// base so wt reaps it; its `direct:` stays, so no ladder run takes it again (ladder_row_why).
+    fn back(&self, why: &str) -> i32 {
+        let note = format!("note=direct run {} did not land: {why}", self.drc);
+        let sent = sys::quiet(&[
+            "agent-queue",
+            "set",
+            self.slug,
+            "agent=claude",
+            "model=",
+            "routed=",
+            &note,
+        ]) == 0
+            && sys::quiet(&["agent-queue", "move", self.slug, "queued"]) == 0;
+        if !sent {
+            say(
+                TOOL,
+                &format!(
+                    "direct-land: could not send {} back to the queue ({why})",
+                    self.slug
+                ),
+            );
+            return 1;
+        }
+        if git(&["reset", "-q", "--hard", &self.base]) != 0 || git(&["clean", "-fdq"]) != 0 {
+            let here = std::env::current_dir().unwrap_or_default();
+            say(
+                TOOL,
+                &format!(
+                    "direct-land: could not put {} back at {}, so wt reap leaves it",
+                    here.display(),
+                    self.base
+                ),
+            );
+        }
+        say(
+            TOOL,
+            &format!(
+                "direct-land: {} is back in the queue, on claude: {why}",
+                self.slug
+            ),
+        );
+        0
+    }
+}
+
+pub fn direct_land_verb(args: &[String]) -> i32 {
+    let Some(slug) = args.first().filter(|s| !s.is_empty()) else {
+        say(TOOL, "direct-land: needs a slug");
+        return 2;
+    };
+    let rc = match args.get(1).map(String::as_str) {
+        Some("--rc") => args
+            .get(2)
+            .filter(|s| !s.is_empty())
+            .map_or("1", String::as_str),
+        _ => "0",
+    };
+    let Some(it) = sys::show(slug) else {
+        say(TOOL, &format!("direct-land: no queue item {slug}"));
+        return 1;
+    };
+    let drc = super::key_text(&it, "direct");
+    if drc.is_empty() {
+        say(TOOL, &format!("direct-land: no direct run took {slug}"));
+        return 2;
+    }
+    let state = super::shell_text(it.at("state"));
+    if state != "running" {
+        say(
+            TOOL,
+            &format!("direct-land: {slug} is {state}, not running"),
+        );
+        return 2;
+    }
+    let here = std::env::current_dir()
+        .unwrap_or_default()
+        .display()
+        .to_string();
+    let Some(base) = linked_base() else {
+        say(TOOL, &format!("direct-land: {here} is no linked worktree"));
+        return 1;
+    };
+    let r = Run { slug, drc, base };
+    if rc != "0" {
+        return r.back(&format!(
+            "the run exited {rc} (a timeout, crash or provider error)"
+        ));
+    }
+    match r.open_pr(&it) {
+        Ok(pr) => r.land(&pr, &here),
+        Err(code) => code,
+    }
+}
+
+impl Run<'_> {
+    /// The run's diff committed, pushed and opened as a PR: its number, or the exit of sending it back.
+    fn open_pr(&self, it: &Value) -> Result<String, i32> {
+        let Some(branch) = git_out(&["symbolic-ref", "--short", "-q", "HEAD"]) else {
+            return Err(self.back("its worktree is on no branch"));
+        };
+        if git(&["add", "-A"]) != 0 {
+            return Err(self.back("its diff could not be staged"));
+        }
+        if git(&["diff", "--cached", "--quiet"]) == 0 {
+            return Err(self.back("it left no diff"));
+        }
+        let names = git_out(&["diff", "--cached", "--name-only"]).unwrap_or_default();
+        let hooks = git_out(&["config", "--local", "core.hooksPath"]);
+        let bad = guarded(&names, hooks.as_deref()).join(",");
+        if !bad.is_empty() {
+            return Err(self.back(&format!(
+                "its diff touches hook or CI paths ({bad}), which a direct run may not"
+            )));
+        }
+        let title = title_of(&crate::queue::store::headline(it));
+        // The commit runs the repo's own hooks (the token scan), which the sandboxed run could not reach.
+        let trailer = format!("Direct: {}", self.drc);
+        if git(&["commit", "-q", "-m", &title, "-m", &trailer]) != 0 {
+            return Err(self.back("the commit failed (the repo's hooks)"));
+        }
+        if git(&["push", "-q", "-u", "origin", &branch]) != 0 {
+            return Err(self.back(&format!("the push of {branch} failed")));
+        }
+        let body = super::ladder::direct_pr_body(it, &self.drc, &row_key(it));
+        let words = [
+            "gh", "pr", "create", "--head", &branch, "--title", &title, "--body", &body,
+        ];
+        // its stderr shown, so a failed create says why in the pane
+        let made = run(&words, &Opt::default());
+        if made.code != 0 {
+            git(&["push", "-q", "origin", "--delete", &branch]);
+            return Err(self.back("gh pr create failed"));
+        }
+        Ok(made
+            .out
+            .trim_end()
+            .rsplit('/')
+            .next()
+            .unwrap_or("")
+            .to_string())
+    }
+
+    /// agent-land on the PR: landed, parked in review, merged with a failed record, or closed and sent back.
+    fn land(&self, pr: &str, here: &str) -> i32 {
+        let slug = self.slug;
+        // dispatch's one call into agent-land, run here (dispatch_land -), a ratcheted edge between two actors
+        let lrc = sys::shown(&["agent-land", pr, "--item", slug, "--ran-checks"]);
+        if lrc == 0 {
+            let drc = &self.drc;
+            say(
+                TOOL,
+                &format!("direct-land: {slug} landed as #{pr}, by {drc} with no review"),
+            );
+            return 0;
+        }
+        // The PR waits on its validate item (critical, gate-change or a sampled tier-3 item), whose session lands it.
+        if lrc == LAND_WAITS {
+            if sys::quiet(&["agent-queue", "move", slug, "review"]) != 0 {
+                say(
+                    TOOL,
+                    &format!("direct-land: could not park {slug} in review; it stays running"),
+                );
+            }
+            say(
+                TOOL,
+                &format!(
+                    "direct-land: #{pr} waits on a second agent's review; {slug} is in review"
+                ),
+            );
+            return 0;
+        }
+        // agent-land can fail after its merge (the record, the row); the work is in, so nothing is redone.
+        if merged(pr, here) {
+            say(TOOL, &format!("direct-land: #{pr} merged, but agent-land failed after it; {slug} stays running: agent-land {pr} --item {slug} records it"));
+            return 1;
+        }
+        let why = format!(
+            "agent-land refused or failed this direct run of {}; the row goes back to the queue, on claude.",
+            self.drc
+        );
+        if sys::quiet(&[
+            "gh",
+            "pr",
+            "close",
+            pr,
+            "--delete-branch",
+            "--comment",
+            &why,
+        ]) != 0
+        {
+            say(TOOL, &format!("direct-land: could not close #{pr}"));
+        }
+        self.back(&format!("agent-land #{pr} failed"))
+    }
+}
+
+/// so_pr_view's state of the PR, read by the shared forge program (forge-pr), MERGED or not.
+fn merged(pr: &str, here: &str) -> bool {
+    let Ok(local) = crate::front::local() else {
+        return false;
+    };
+    let tool = local.join("bin/forge-pr").display().to_string();
+    sys::read(&[&tool, "view", pr, here, "state", ".state"], None).out == "MERGED"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_title_drops_the_boards_trailing_tags() {
+        assert_eq!(
+            title_of("fix(x): a thing #pts/3 #size/s"),
+            "fix(x): a thing"
+        );
+        assert_eq!(title_of("fix(x): a  thing #size/s  "), "fix(x): a  thing");
+        // NEGATIVE CONTROL: a tag inside the title stays, and so does a title of tags alone
+        assert_eq!(title_of("fix: #42 is wrong"), "fix: #42 is wrong");
+        assert_eq!(title_of("#size/s"), "#size/s");
+    }
+
+    #[test]
+    fn the_guard_names_ci_and_hook_paths_and_the_repos_hooks_path() {
+        let names = ".github/workflows/ci.yml\nsrc/a.rs\n.githooks/pre-commit\nhooks/x\n.husky/a\n.forgejo/b";
+        assert_eq!(
+            guarded(names, None),
+            [
+                ".github/workflows/ci.yml",
+                ".githooks/pre-commit",
+                ".husky/a"
+            ]
+        );
+        assert_eq!(guarded("hooks/x\nsrc/a", Some("hooks/")), ["hooks/x"]);
+        // NEGATIVE CONTROL: a path that only contains a guarded name is no hit
+        assert!(guarded("src/.github/x\ndocs/.husky", None).is_empty());
+    }
+
+    #[test]
+    fn the_row_key_is_the_part_after_the_project() {
+        let it = crate::json::parse(r#"{"row":"agent-runtime:ar-1:x"}"#).unwrap();
+        assert_eq!(row_key(&it), "ar-1:x");
+        // NEGATIVE CONTROL: no row, no key
+        assert_eq!(row_key(&crate::json::parse("{}").unwrap()), "");
+    }
+}

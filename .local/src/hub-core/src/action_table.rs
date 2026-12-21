@@ -59,6 +59,10 @@ pub enum Record {
     Item,
     /// One task on a project board.
     Board,
+    /// An ask waiting for the human.
+    Ask,
+    /// A proposal awaiting a decision.
+    Proposal,
     /// One line the shepherd says is due.
     Due,
     /// One Sentinel watch.
@@ -71,6 +75,8 @@ pub enum Record {
     Project,
     /// A key of the settings registry: `target` is the key.
     Setting,
+    /// One app's feature flag in the flags repo: `target` is `<app>/<NAME>`.
+    Flag,
     /// The fleet lease (`fleet-lease`): one per fleet, so no target.
     Lease,
     /// The fleet as a whole: the Sessions tab's head (a spin-down and back up).
@@ -790,6 +796,7 @@ fn project_and_setting_rows() -> Vec<Def> {
     ]
 }
 
+mod ask_rows;
 mod board_rows;
 mod hold_rows;
 mod item_rows;
@@ -811,6 +818,7 @@ pub fn table() -> Vec<Def> {
     t.extend(notes::rows());
     t.extend(write_rows::rows());
     t.extend(board_rows::rows());
+    t.extend(ask_rows::rows());
     t
 }
 
@@ -948,6 +956,7 @@ fn run_row(def: &Def, args: &Args, confirmed: bool, ctx: &Ctx) -> Result<String,
 
 #[cfg(test)]
 mod tests {
+    mod ask_rows;
     mod audit_rows;
     mod board_rows;
     mod hints;

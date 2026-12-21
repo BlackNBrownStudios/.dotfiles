@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-land lib/gates.sh: The pre-merge gates: admin origin, workflow, hold, review and the --verdict review record, loose, the open_pr record, validate, pin, shape, watch, unlisted-repo and split.
+# agent-land lib/gates.sh: The pre-merge gates: admin origin, workflow, hold, review and the --verdict review record, loose, the open_pr record, validate, pin, shape, subtract, watch, unlisted-repo and split.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # --admin skips a required approving review, so only a session the human opened may ask for it: never a
@@ -90,11 +90,8 @@ hold_park() {
 review_gate() {
   tier=$("$LAND_BIN/fleet-dispatch" item-tier "$item" 2>/dev/null) || tier=3
   [ "$tier" = 3 ] || return 0
-  local line
-  line=$(grep -m1 '^Review: ' <<<"$body" || true)
-  [[ "$line" =~ ^Review:\ /code-review\ (low|medium|high|xhigh|max),\ *([^[:space:]].*)$ ]] &&
-    ! [[ "${BASH_REMATCH[2],,}" =~ ^(n/?a|none|-|tbd|todo)[[:space:].]*$ ]] ||
-    fail review "tier-3 item $item: no \"Review: /code-review <level>, <what it found and what you did>\" line in the PR body${line:+ (found: $line)}. Run /code-review high, fix or answer each finding, then add that line (~/.claude/skills/fix-red/SKILL.md step 5)"
+  local out
+  out=$(land_store body-review <<<"$body") || fail review "tier-3 item $item: $out"
   echo "review: present (tier 3)"
 }
 
@@ -489,19 +486,12 @@ quarantine_gate() {
 # copies) gets its verdict from the checks pr_wait_checks reads, so it does not run here; elsewhere, and under --outage, it runs here, from
 # the merge-base, so what <base> changed since never reads as this PR's. Both accept a body line
 # "Dup: <row id> <name>..." as covering the copies it lists and "Bash: <row id> <tool>..." as covering the fleet
-# tools whose bash it grows (a grown function, file or call has no escape since ar-6688 P11), and only this script reads the boards: each such row must be open (`[ ]`) or started (`[/]`) on a lab sheet (a reader of its own:
-# item.sh and fleet-dispatch take only `[ ]` as open) and name every name on its
-# line, so a made-up or closed id, or a row about something else, is no escape.
+# tools whose bash it grows (a grown function, file or call has no escape since ar-6688 P11), and only this script reads the boards:
+# the store's body-escapes op (src/land/body.rs escapes) holds the row rules.
 # gate: al-shape-gate
 shape_gate() {
-  local out rc=0 mb list kind id names row miss
-  while read -r kind id names; do
-    row=$(lab_row "$id" | grep -m1 '^[[:space:]]*- \[[ /]\]' || true)
-    [ -n "$row" ] || fail shape "$kind: $id is not an open or started row on any sheet under ~/.notes/lab"
-    [ -n "$names" ] || fail shape "$kind: $id lists nothing it covers: the line is \"$kind: <row id> <name>...\""
-    miss=$(tr ' ,' '\n\n' <<<"$names" | grep . | while read -r f; do grep -qwF -- "$f" <<<"$row" || echo "$f"; done)
-    [ -z "$miss" ] || fail shape "$kind: $id does not name $(paste -sd' ' <<<"$miss"): the row that owes the fix names each one its line lists"
-  done < <(tr -d '\r' <<<"$body" | sed -nE 's/^[[:space:]]*(Dup|Bash):[[:space:]]*([a-z]+-[0-9]+)([^a-z0-9-].*)?$/\1 \2 \3/p')
+  local out rc=0 mb list
+  out=$(land_store body-escapes <<<"$body") || fail shape "$out"
   if [ "$outage" -eq 0 ] && git grep -qF shape-grow HEAD -- .github/workflows .forgejo/workflows 2>/dev/null; then
     echo "shape: CI runs shape-grow, so the checks carry its verdict"
     return 0
@@ -515,6 +505,13 @@ shape_gate() {
     *) fail shape "shape-grow $mb HEAD: $(lastline "$out")" ;;
   esac
 }
+
+# subtract_gate: the body's one "Removed:" line names in backticks what the change deleted, each name on a
+# line or file the diff from the merge-base deletes, or says "Removed: none, <why>" (Subtract First, the
+# global CLAUDE.md; the store's body-removed op holds the rules and their why). Only review held it before,
+# and ports landed the new code beside the old (fleet-dispatch's dispatch PRs, 2026-12-20).
+# gate: al-subtract-gate
+subtract_gate() { local out; out=$(land_store body-removed -- "$remote/$base" <<<"$body") || fail subtract "$out"; echo "subtract: $out"; }
 
 # dups_gate: a dotfiles PR (a repo named in DUPS_REPOS) adds no line that restates another home's instruction,
 # the pairs fleet-bench's dup_pairs KPI counts against dup_pairs_max=0. Why: every chain-dup_pairs red since

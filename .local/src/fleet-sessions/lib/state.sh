@@ -32,9 +32,6 @@ release_left() { ledger_store release-left "${CACHE:-}" <<<"$1"; }
 # escalate <sid> <fact>: put the fact on the human's list; a finding's page goes to fleet-bench too.
 escalate() { ledger_store escalate "$@"; }
 
-# labels_of <sid> -> the session's labels, comma-joined in the order set, or "-".
-labels_of() { ledger_store labels-of "$1"; }
-
 # resolve_sid <who> -> a session id: `self` is the live session in this tmux pane; anything else a live
 # session's id, target, tmux target or tmux session, else the one live id it starts (8 characters or more).
 resolve_sid() { ledger_store resolve-sid "$1"; }

@@ -16,8 +16,7 @@
 
 use super::scope::workflow_scope;
 use super::sys::{
-    forge_pr, item_state, last_line, logline, map_path, pr_dir, ref_forge, show, split_ref,
-    state_dir, TOOL,
+    forge_pr, item_state, last_line, logline, map_path, pr_dir, ref_forge, show, split_ref, TOOL,
 };
 use super::validate::hash6;
 use crate::ask::sys::{run, Opt};
@@ -131,7 +130,7 @@ fn context(args: &[String]) -> Result<Ctx, (String, i32)> {
 /// every pass (adopt_due reads its time). A dir it cannot make or a stamp it cannot write is the
 /// next pass's adoption again, as the bash's `mkdir -p && touch` under `|| :` was.
 fn stamp_probe() {
-    let Ok(dir) = state_dir() else { return };
+    let dir = super::sys::dir();
     let _ = std::fs::create_dir_all(&dir);
     let f = std::fs::File::options()
         .create(true)
@@ -393,23 +392,7 @@ fn stamp(cx: &Ctx, it: &Value, slug: &str, rf: &str, owner: &str, try1: &str, cl
         &format!("adopt-prs: queued {slug} but could not stamp its PR {rf}, so it is cancelled"),
     );
     let why = format!("adopt-prs could not stamp its PR {rf}");
-    let cancel = [
-        "agent-queue",
-        "move",
-        slug,
-        "done",
-        "--status",
-        "cancelled",
-        "--why",
-        &why,
-    ];
-    run(
-        &cancel,
-        &Opt {
-            mute: true,
-            ..Opt::default()
-        },
-    );
+    super::sys::cancel_item(slug, &why);
     false
 }
 
@@ -456,9 +439,10 @@ pub fn row_key(it: &Value) -> String {
 /// after the rechecks, so they are no new probe for adopt_due. A unit still running from an
 /// earlier pass makes the start fail: that recheck covers this one.
 fn recheck(watches: &str) {
-    let stamp = state_dir()
-        .map(|d| d.join("adopt-prs").to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let stamp = super::sys::dir()
+        .join("adopt-prs")
+        .to_string_lossy()
+        .into_owned();
     let path = format!(
         "--setenv=PATH={}",
         std::env::var("PATH").unwrap_or_default()

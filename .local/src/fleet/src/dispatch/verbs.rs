@@ -2,7 +2,8 @@
 //! The read verbs (P222: `verdicts`, `report`, `row-tries`, `item-tier` and `stopped`) live here:
 //! each loads the dispatch conf (conf.rs), reads the files its bash did, and prints what reads.rs
 //! computes. adopt-prs and validate (adopt.rs, validate.rs) load what their bash did from the same
-//! conf; kit and hosts are P221's (worker.rs, hosts.rs).
+//! conf; kit and hosts are P221's (worker.rs, hosts.rs); the ladder verbs are P220's (ladder.rs,
+//! canary.rs, runend.rs, rollup_pass.rs, direct.rs).
 
 use super::conf::{Conf, EX_CONFIG};
 use super::reads;
@@ -28,6 +29,17 @@ pub const VERBS: &[(&str, Verb)] = &[
     // read of the last probe's snapshot is native and whose live read is the bash entry's.
     ("kit", crate::dispatch::worker::kit),
     ("hosts", crate::dispatch::hosts::verb),
+    (
+        "provider-holds",
+        crate::dispatch::ladder::provider_holds_verb,
+    ),
+    ("run-log", crate::dispatch::ladder::run_log_verb),
+    ("run-result", crate::dispatch::ladder::run_result_verb),
+    ("canary-close", crate::dispatch::canary::canary_close_verb),
+    ("item-end", crate::dispatch::runend::item_end_verb),
+    ("record-end", crate::dispatch::runend::record_end_verb),
+    ("rollup", crate::dispatch::rollup_pass::rollup_verb),
+    ("direct-land", crate::dispatch::direct::direct_land_verb),
 ];
 
 /// The verdicts file: `$FLEET_DISPATCH_DIR`, else the agent store's `dispatch` dir.

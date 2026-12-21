@@ -195,7 +195,7 @@ async function propDecide(verb, id) {
   hst.prop.err = null;
   renderHome();
   // Pending until Home is read again, so the decided row never offers its buttons twice.
-  try { await mutate({ route: "/api/proposals/" + verb, params: { id }, pending: `prop:${id}:${verb}`, after: refreshHome, throws: true }); } catch (e) { hst.prop.err = e.message; refreshHome(); }
+  try { await mutate({ action: "proposal-" + verb, params: { target: id }, pending: `prop:${id}:${verb}`, after: refreshHome, throws: true }); } catch (e) { hst.prop.err = e.message; refreshHome(); }
 }
 
 const needKey = (n) => `${n.kind}:${n.id}`;
