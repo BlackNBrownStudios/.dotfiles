@@ -574,17 +574,14 @@ route() {
   if [ "$pinned" = 1 ]; then cands=$(jq -c '[{harness: .agent, model: (.model // ""), fit: 0}]' <<<"$it")
   else cands=$(jq -c '.candidates // empty | select(length > 0)' <<<"${verdict:-null}" 2>/dev/null); fi
   [ -n "$cands" ] || cands='[{"harness": "claude", "model": "", "fit": 0}]'
-  # A trainee row (trainee_why) offers the trainees ahead of every other fit, one model per harness picked
-  # by the slug, so a trainee takes it whenever its source has room, the Claude hold or not; a trainee
-  # past its cap or with no room falls to the verdict's own candidates. Only a harness in a lane sandbox
-  # trains: that is where its cap and review hand-off are applied (sandbox_item_why, gateway_launch). A
-  # pair the verdict promoted for the class is no trainee there (it runs direct), nor is one it holds (`held`).
+  # A trainee row (trainee_why) offers the trainees ahead of every other fit, one model per harness (store
+  # trainee-offer: the pair nearest the promotion bar's sample in the row's class, ar-10652), so a trainee
+  # takes it whenever its source has room, the Claude hold or not; a trainee past its cap or with no room
+  # falls to the verdict's own candidates. Only a harness in a lane sandbox trains (sandbox_item_why,
+  # gateway_launch), and no pair the verdict runs direct for the class or holds.
   if [ "$pinned" = 0 ] && trainee_why "$it" >/dev/null &&
-    # bounded: the trainee lane config, a few KB; an epoch second or a count; a number or flag with a null or zero default
-    trn=$(jq -c --argjson t "$TRAINEE_CONF" --slurpfile H "$HARNESSES" --argjson n "$(cksum <<<"$(jq -r .slug <<<"$it")" | cut -d' ' -f1)" \
-      --argjson v "${verdict:-null}" '. as $c | ((($v // {}).direct // []) + (($v // {}).held // [])) as $p
-        | [$t.candidates[] | select(($H[0].harnesses[.harness].sandbox // "") != "" and ("\(.harness):\(.model)" as $k | $p | index($k) | not))]
-        | [group_by(.harness)[] | .[$n % length] | . + {fit: -1}] + $c' <<<"$cands"); then
+    trn=$(dispatch_store trainee-offer --conf "$TRAINEE_CONF" --harnesses "$HARNESSES" --verdict "${verdict:-null}" --runs "$LANE_RUNS" \
+      --n "$(cksum <<<"$(jq -r .slug <<<"$it")" | cut -d' ' -f1)" <<<"$cands"); then
     cands=$trn
   fi
   # A trainee-floor start (trainee_floor_start) takes the floor's harness as a trainee, nothing else.
