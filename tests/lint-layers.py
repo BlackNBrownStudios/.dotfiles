@@ -10,8 +10,9 @@ the pair has at most <max> such paths. With --base <ref>, a max the base's conf 
 two, so a PR cannot raise its own cap. Why: once each tool is its own crate (epic ar-10964), an import up a layer is a
 dependency cycle Cargo cannot build, and the queue (layer 1) importing ask and acct (layer 2) is what P3 removes.
 
-Comments, string and char literals are blanked first (tests/rust_text.py), so a doc comment naming `crate::ask` imports nothing. A
-`super::` path that climbs out of its tool is not read: every cross-tool import in the crate today goes by `crate::`.
+Comments, string and char literals are blanked first (tests/rust_text.py), so a doc comment naming `crate::ask`
+imports nothing. A `super::` path that climbs out of its tool is not read: every cross-tool import in the crate today
+goes by `crate::`.
 
 Usage: lint-layers.py [-C <dir>] [--base <ref>]   (prints file:line: text per upward import, and each conf error;
        exit 1 when any)
