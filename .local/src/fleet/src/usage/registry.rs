@@ -1,0 +1,282 @@
+//! The session registry (`<sessions store>/<project>/sessions.jsonl`, one line per finished session)
+//! as rows: `agent-usage rows` and `rollup`, and the rows `changelog` renders. No network and no
+//! recompute, since the cockpit calls these on every keypress.
+
+use std::cmp::Ordering;
+use std::path::{Path, PathBuf};
+
+use crate::ere::collate;
+use crate::json::{self, Value};
+
+/// The columns of a row, in print order.
+pub const ID: usize = 0; // mechanism: column index
+pub const UPDATED: usize = 1; // mechanism: column index
+pub const EDITS: usize = 2; // mechanism: column index
+pub const COST: usize = 3; // mechanism: column index
+/// `1` when the session has no telemetry, so a caller renders `-` and not a `$0.00` that reads as free.
+pub const NOCOST: usize = 4; // mechanism: column index
+pub const TOKENS: usize = 5; // mechanism: column index
+pub const MODELS: usize = 6; // mechanism: column index
+pub const LABEL: usize = 8; // mechanism: column index
+
+/// One session's row as text cells. An empty field is `-`, never blank: TAB is IFS whitespace in
+/// bash, so `read` collapses an empty middle field and every later one lands a column left.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row(pub Vec<String>);
+
+impl Row {
+    /// Cell `i` as a number, 0 for text.
+    pub fn n(&self, i: usize) -> f64 {
+        self.0[i].parse().unwrap_or(0.0)
+    }
+
+    pub fn nocost(&self) -> bool {
+        self.0[NOCOST] == "1"
+    }
+
+    fn line(&self) -> String {
+        self.0.join("\t")
+    }
+}
+
+/// `rows` as TSV, a line each.
+fn tsv(rows: &[Row]) -> String {
+    rows.iter().map(|r| r.line() + "\n").collect()
+}
+
+/// Every registry file under `root`, one project's when named.
+pub fn files(root: &Path, project: &str) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = if project.is_empty() {
+        std::fs::read_dir(root)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|d| d.path().join("sessions.jsonl"))
+            .collect()
+    } else {
+        vec![root.join(project).join("sessions.jsonl")]
+    };
+    out.retain(|f| f.is_file());
+    out.sort();
+    out
+}
+
+/// The sessions store.
+pub fn root() -> PathBuf {
+    agent_core::store::path("sessions")
+}
+
+/// A window of `updated` stamps, both ends included, read as jq reads the flag: a JSON number.
+/// `None` for one that is not a number, which matches no row.
+fn window(since: &str, until: &str) -> Option<(Value, Value)> {
+    Some((json::number(since)?, json::number(until)?))
+}
+
+/// The one projection of a registry record, shared by `rows`, `rollup` and `changelog`; `None`
+/// outside the window or with no session id. The label is the title, else the commit or prompt.
+fn row(r: &Value, (since, until): &(Value, Value)) -> Option<Row> {
+    let zero = Value::Num(0.0);
+    let updated = r.or("updated", &zero);
+    let inside = json::cmp(updated, since) != Ordering::Less
+        && json::cmp(updated, until) != Ordering::Greater;
+    if !r.at("session_id").truthy() || !inside {
+        return None;
+    }
+    let title = Some(r.or("title", &Value::Null)).filter(|t| t.truthy() && !t.text().is_empty());
+    let label = title.unwrap_or_else(|| r.or("head_commit", r.at("first_prompt")));
+    let models: Vec<String> = r.at("models").items().iter().map(json::join_cell).collect();
+    let cells = [
+        r.at("session_id").text(),
+        updated.text(),
+        r.or("edits", &zero).text(),
+        r.or("cost_usd", &zero).text(),
+        if *r.at("cost_usd") == Value::Null {
+            "1"
+        } else {
+            "0"
+        }
+        .into(),
+        r.at("tokens").or("total", &zero).text(),
+        models.join(","),
+        r.or("duration_s", &zero).text(),
+        json::or_dash(label),
+    ];
+    let cell = |c: String| match c.is_empty() {
+        true => "-".into(),
+        false => json::tsv_escape(&c),
+    };
+    Some(Row(cells.into_iter().map(cell).collect()))
+}
+
+/// The rows of one registry file, in file order.
+fn read(file: &Path, window: &(Value, Value)) -> Vec<Row> {
+    let text = std::fs::read(file).unwrap_or_default();
+    String::from_utf8_lossy(&text)
+        .lines()
+        .filter_map(json::parse)
+        .filter_map(|r| row(&r, window))
+        .collect()
+}
+
+/// `sort -t TAB -k<i+1>,<i+1>rn`: the largest `cell` first, equal ones by the whole line.
+fn largest_first(rows: &mut [Row], i: usize) {
+    rows.sort_by(|a, b| {
+        b.n(i)
+            .total_cmp(&a.n(i))
+            .then_with(|| collate(&a.line(), &b.line()))
+    });
+}
+
+/// The latest second a window runs to when no `--until` is given.
+const UNTIL_MAX: &str = "99999999999"; // mechanism: past any epoch stamp
+
+/// A project's sessions updated since `since`, newest first.
+pub fn rows(root: &Path, project: &str, since: &str) -> Vec<Row> {
+    let Some(w) = window(since, UNTIL_MAX) else {
+        return Vec::new();
+    };
+    let mut out: Vec<Row> = files(root, project)
+        .iter()
+        .flat_map(|f| read(f, &w))
+        .collect();
+    largest_first(&mut out, UPDATED);
+    out
+}
+
+/// `rows <project> [--since E] [--limit N]`.
+pub fn rows_verb(argv: &[String]) -> i32 {
+    let a = match super::args(argv, &["--since", "--limit"], &[]) {
+        Ok(a) => a,
+        Err(rc) => return rc,
+    };
+    if a.what.is_empty() {
+        return super::usage("rows <project> [--since E]");
+    }
+    let limit = match a.value("--limit", "0").parse::<i64>() {
+        Ok(n) if n > 0 => n as usize,
+        _ => usize::MAX,
+    };
+    let mut rows = rows(&root(), &a.what, a.value("--since", "0"));
+    rows.truncate(limit);
+    super::put(&tsv(&rows))
+}
+
+/// A fold of rows: `name, sessions, edits, tokens, cost, nocost`. `nocost` counts the sessions with
+/// no telemetry, so a caller can say how much of the cost was measured; a bare total reads as all.
+fn fold(name: &str, rows: &[Row]) -> Row {
+    let sum = |i: usize| rows.iter().map(|r| r.n(i)).sum::<f64>();
+    let nocost = rows.iter().filter(|r| r.nocost()).count();
+    totals(
+        name,
+        rows.len() as f64,
+        [sum(EDITS), sum(TOKENS), sum(COST), nocost as f64],
+    )
+}
+
+fn totals(name: &str, n: f64, [edits, tokens, cost, nocost]: [f64; 4]) -> Row {
+    let int = |x: f64| format!("{:.0}", x.trunc());
+    Row(vec![
+        name.into(),
+        int(n),
+        int(edits),
+        int(tokens),
+        format!("{cost:.2}"),
+        int(nocost),
+    ])
+}
+
+/// Each project's fold in the window, the dearest first, then a `TOTAL` of the figures shown;
+/// nothing with no session.
+fn rollup(root: &Path, project: &str, since: &str, until: &str) -> Vec<Row> {
+    let Some(w) = window(since, until) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for f in files(root, project) {
+        let rows = read(&f, &w);
+        let name = f.parent().and_then(Path::file_name).unwrap_or_default();
+        if !rows.is_empty() {
+            out.push(fold(&name.to_string_lossy(), &rows));
+        }
+    }
+    largest_first(&mut out, 4);
+    if !out.is_empty() {
+        let sum = |i: usize| out.iter().map(|r| r.n(i)).sum::<f64>();
+        out.push(totals("TOTAL", sum(1), [sum(2), sum(3), sum(4), sum(5)]));
+    }
+    out
+}
+
+/// `rollup [--project P | P] [--since E] [--until E]`.
+pub fn rollup_verb(argv: &[String]) -> i32 {
+    let a = match super::args(argv, &["--project", "--since", "--until"], &[]) {
+        Ok(a) => a,
+        Err(rc) => return rc,
+    };
+    let project = a.value("--project", &a.what);
+    let (since, until) = (a.value("--since", "0"), a.value("--until", UNTIL_MAX));
+    super::put(&tsv(&rollup(&root(), project, since, until)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_util::{write, Scratch};
+
+    fn store(name: &str, projects: &[(&str, &str)]) -> Scratch {
+        let root = Scratch::new(name);
+        for (p, text) in projects {
+            write(&root.0.join(p).join("sessions.jsonl"), text);
+        }
+        root
+    }
+
+    fn lines(rows: &[Row]) -> Vec<String> {
+        rows.iter().map(Row::line).collect()
+    }
+
+    const DEMO: &str = r#"{"session_id":"s1","edits":5,"title":"has models","updated":2000,"cost_usd":1.5,"tokens":{"total":100},"models":["m1","m2"],"duration_s":60}
+{"session_id":"s2","edits":6,"title":"","head_commit":"abc fix","updated":3000,"cost_usd":null,"tokens":{"total":200},"models":[],"duration_s":0}
+not json
+{"session_id":"s3","first_prompt":"a\tb","updated":2000}
+{"title":"no id","updated":2000}
+"#;
+
+    #[test]
+    fn rows_are_newest_first_with_no_blank_cell_and_ties_by_line() {
+        let root = store("usage-rows", &[("demo", DEMO)]);
+        assert_eq!(
+            lines(&rows(&root.0, "demo", "0")),
+            [
+                "s2\t3000\t6\t0\t1\t200\t-\t0\tabc fix",
+                "s1\t2000\t5\t1.5\t0\t100\tm1,m2\t60\thas models",
+                "s3\t2000\t0\t0\t1\t0\t-\t0\ta\\tb",
+            ]
+        );
+        assert_eq!(rows(&root.0, "demo", "2001").len(), 1);
+        assert!(rows(&root.0, "demo", "soon").is_empty());
+        assert!(rows(&root.0, "absent", "0").is_empty());
+    }
+
+    #[test]
+    fn rollup_sorts_by_cost_and_totals_the_figures_shown() {
+        let two = "{\"session_id\":\"a\",\"updated\":5,\"cost_usd\":2.004,\"edits\":1,\"tokens\":{\"total\":7}}\n{\"session_id\":\"b\",\"updated\":9,\"cost_usd\":0.5}\n";
+        let root = store(
+            "usage-rollup",
+            &[("demo", DEMO), ("two", two), ("empty", "")],
+        );
+        assert_eq!(
+            lines(&rollup(&root.0, "", "0", UNTIL_MAX)),
+            [
+                "two\t2\t1\t7\t2.50\t0",
+                "demo\t3\t11\t300\t1.50\t2",
+                "TOTAL\t5\t12\t307\t4.00\t2",
+            ]
+        );
+        assert_eq!(
+            lines(&rollup(&root.0, "two", "0", "8")),
+            ["two\t1\t1\t7\t2.00\t0", "TOTAL\t1\t1\t7\t2.00\t0"]
+        );
+        assert!(rollup(&root.0, "", "10000", UNTIL_MAX).is_empty());
+    }
+}
