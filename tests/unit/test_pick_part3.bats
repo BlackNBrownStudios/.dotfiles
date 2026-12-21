@@ -31,3 +31,34 @@ setup() {
   refute_line unit/fleet_dispatch/fleet_dispatch_candidates.bats
   refute_output --partial 'full:'
 }
+
+# #6056 (d72bc04) gave kept.sh a top-level line and the fleet-bench entry a comment. kpi answers through
+# kept (lib/core.sh main), yet its run picked no fleet_bench_kpi.bats: the entry read as run by no verb,
+# and main went red (ar-10272). The replay is a scratch repo of fleet-bench's files at HEAD with the same
+# two edits, each case a commit on that base. kpi.bats loads common.bash, which sources the entry and
+# runs its functions, so any fleet-bench change picks the file; the negative control is kpi's own run
+# line, which a change to throughput_check (only the throughput arm runs it) does not pick.
+@test "picker: a kept.sh change beside a comment in the fleet-bench entry picks fleet_bench_kpi.bats; another verb's function does not pick kpi (ar-10272)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  local r=$BATS_TEST_TMPDIR/r kpi=tests/unit/fleet_bench/fleet_bench_kpi.bats ch
+  mkdir "$r"
+  git -C "$REPO_ROOT" archive HEAD .local/src/fleet-bench .local/lib .local/bin/fleet-bench tests/unit/fleet_bench tests/helpers | tar -x -C "$r"
+  git -C "$r" init -q && git -C "$r" add -A && git -C "$r" -c user.name=t -c user.email=t@t commit -qm base
+  _TEST_PICK_REPO=$r TEST_PICK_BASE=$(git -C "$r" rev-parse HEAD)
+  sed -i '1a # a note' "$r/.local/src/fleet-bench/fleet-bench"
+  sed -i '/^: "\${BENCH_HOP_VERBS:=/a : "${BENCH_HOP_NOTE:=1}"' "$r/.local/src/fleet-bench/kept.sh"
+  git -C "$r" -c user.name=t -c user.email=t@t commit -qam kept
+  ch=$'.local/src/fleet-bench/fleet-bench\n.local/src/fleet-bench/kept.sh'
+  run _test_pick_files "$ch" "$kpi" <"$r/$kpi"
+  assert_success
+  run _test_pick_files "$ch" tests/x.bats <<<'run fleet-bench kpi --json'
+  assert_success
+  git -C "$r" checkout -q "$TEST_PICK_BASE" -- .local/src/fleet-bench/kept.sh
+  sed -i '/^throughput_check() {$/a \  : a note' "$r/.local/src/fleet-bench/lib/forecast.sh"
+  git -C "$r" -c user.name=t -c user.email=t@t commit -qam throughput
+  ch=$'.local/src/fleet-bench/fleet-bench\n.local/src/fleet-bench/lib/forecast.sh'
+  run _test_pick_files "$ch" tests/x.bats <<<'run fleet-bench kpi --json'
+  assert_failure 1
+  run _test_pick_files "$ch" tests/x.bats <<<'run fleet-bench throughput --check'
+  assert_success
+}
