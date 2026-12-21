@@ -215,17 +215,7 @@ fn item_tier(args: &[String]) -> i32 {
         Ok(c) => c,
         Err(rc) => return rc,
     };
-    let shown = crate::output(
-        Command::new("agent-queue")
-            .args(["show", slug, "--json"])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null()),
-    );
-    let item = shown
-        .ok()
-        .filter(|o| o.status.success())
-        .and_then(|o| json::parse(String::from_utf8_lossy(&o.stdout).trim()));
-    let Some(item) = item else {
+    let Some(item) = super::sys::show(slug) else {
         say(
             "fleet-dispatch",
             &format!("item-tier: no queue item {slug}"),

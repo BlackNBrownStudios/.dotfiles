@@ -243,8 +243,7 @@ impl Run<'_> {
     /// agent-land on the PR: landed, parked in review, merged with a failed record, or closed and sent back.
     fn land(&self, pr: &str, here: &str) -> i32 {
         let slug = self.slug;
-        // dispatch's one call into agent-land, run here (dispatch_land -), a ratcheted edge between two actors
-        let lrc = sys::shown(&["agent-land", pr, "--item", slug, "--ran-checks"]);
+        let lrc = crate::land::landing::land(pr, slug);
         if lrc == 0 {
             let drc = &self.drc;
             say(

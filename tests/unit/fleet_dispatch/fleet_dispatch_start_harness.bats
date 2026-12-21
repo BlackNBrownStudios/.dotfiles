@@ -753,6 +753,7 @@ echo pass'
   base=$(git -C "$w" rev-parse HEAD)
   gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; [ "$1 $2" != "pr create" ] || echo https://github.com/o/game/pull/77; [ "$1 $2" != "pr view" ] || echo "${PR_STATE:-OPEN}"'
   stub agent-land 'echo "agent-land $*" >> "$NOTES_FIXTURE/calls.log"; exit ${LAND_RC:-0}'
+  export AGENT_LAND_ENTRY="$SANDBOX/bin/agent-land"
   land() { run bash -c "cd $(printf %q "$w") && $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") direct-land $1"; }
   # No diff: the row goes back on claude, its direct: kept so no ladder run takes it again.
   land d-empty
