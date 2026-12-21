@@ -10,6 +10,7 @@
 //! each peer appends `remote@<host>\t<wall ms>\t<cpu ms>` there, as `super::Prof` does, its CPU
 //! the peer's own (wait4's rusage), since the row shards reap children of this process too.
 
+use super::append;
 use crate::hosts;
 use crate::json::Value;
 use std::io::{Read, Write};
@@ -180,8 +181,8 @@ fn settle(
     let why = match read {
         Ok((0, rows)) => return Ok(Some(rows)),
         Ok((GAP, rows)) => {
-            append(dir, "unreadable", &format!("agent-panel@{name}"))?;
-            append(dir, "blind", "+")?;
+            append(&dir.join("unreadable"), &format!("agent-panel@{name}"))?;
+            append(&dir.join("blind"), "+")?;
             return Ok(Some(rows));
         }
         Ok((rc, _)) => why(rc, panel_secs),
@@ -191,7 +192,7 @@ fn settle(
         ("host", Value::Str(name.to_string())),
         ("why", Value::Str(why)),
     ]);
-    append(dir, "silent", &line.to_json())?;
+    append(&dir.join("silent"), &line.to_json())?;
     Ok(None)
 }
 
@@ -215,17 +216,6 @@ fn why(rc: i32, panel_secs: &str) -> String {
         124 => format!("ran past {panel_secs}s"),
         rc => format!("ran agent-panel, which exited {rc}"),
     }
-}
-
-/// One line appended to the pass file `name` in `dir`.
-fn append(dir: &Path, name: &str, line: &str) -> Result<(), String> {
-    let f = dir.join(name);
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&f)
-        .and_then(|mut o| writeln!(o, "{line}"))
-        .map_err(|e| format!("collect: {}: {e}", f.display()))
 }
 
 /// The `prof` line for one peer, appended to the profile file; a write that fails drops it.

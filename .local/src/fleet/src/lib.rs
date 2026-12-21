@@ -77,6 +77,18 @@ pub(crate) fn output(cmd: &mut std::process::Command) -> std::io::Result<std::pr
     busy_retry(BUSY_BUDGET, || cmd.output())
 }
 
+/// A command's exit code and stdout: 1 for one a signal ended, 127 and no output for one that
+/// could not start.
+pub(crate) fn code_and_out(cmd: &mut std::process::Command) -> (i32, String) {
+    match output(cmd) {
+        Ok(o) => (
+            o.status.code().unwrap_or(1),
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+        ),
+        Err(_) => (127, String::new()),
+    }
+}
+
 /// `cmd.spawn()` through `busy_retry`: the one raw call clippy.toml allows.
 #[allow(clippy::disallowed_methods)]
 pub(crate) fn spawn(cmd: &mut std::process::Command) -> std::io::Result<std::process::Child> {

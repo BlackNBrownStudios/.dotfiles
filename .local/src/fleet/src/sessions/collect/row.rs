@@ -11,7 +11,7 @@ use super::super::pass::Pass;
 use super::super::plan_items;
 use super::super::proof::{self, Claim};
 use super::super::row::{self, AskPass, AskRow, ItemRow, WaitRow};
-use super::super::tail::{self, Cells, Tail, CELLS};
+use super::super::tail::{self, first_of, Cells, Tail, CELLS};
 use super::super::{fills, git, items, own_prs, probes, runs, waits};
 use super::reads::Real;
 use super::{append, Cfg, Cpu, Prof, Queue};
@@ -70,7 +70,7 @@ pub(super) fn build(ctx: &Ctx, p: &Pass, real: &Real, line: &str, prof: &Prof) -
     step!("wait", wait);
     let out = prof.step("tail", Cpu::Thread, || r.tail(real));
     if blind.exists() {
-        let _ = append(p, "blind", r.v("sid"));
+        let _ = append(&p.file("blind"), r.v("sid"));
     }
     Some(out)
 }
@@ -190,60 +190,29 @@ impl<'a> Row<'a> {
                 wend,
             ],
         );
-        let edited = match v.at("edited_files") {
-            f if f.truthy() => f
-                .items()
-                .iter()
-                .map(Value::text)
-                .collect::<Vec<_>>()
-                .join("\n"),
-            _ => String::new(),
-        };
-        self.set("edited", edited.trim_end_matches('\n'));
+        self.set("edited", edited_of(v));
+        self.time_use(v);
+        self.set("gd", self.s("cwd"));
+    }
+
+    /// The panel row's tab-read cells (TAB_CELLS): its transcript, time-use minutes and texts,
+    /// split as the bash `read` over tabs split them.
+    fn time_use(&mut self, v: &Value) {
         let text = |x: &Value| match truthy_text(x) {
             t if t.is_empty() => "-".to_string(),
             t => one_line(&t, &['\t', '\n']),
         };
-        let min = |k: &str| or_zero(v.at("time_use").at(k));
-        let joined = [
-            text(v.at("transcript")),
-            min("work_min"),
-            min("jobs_min"),
-            min("human_min"),
-            min("parked_min"),
-            or_zero(v.at("compactions")),
-            text(v.at("summary")),
-            text(v.at("doing")),
-            text(v.at("said")),
-            min("gate_min"),
-            min("test_min"),
-            text(v.at("open_job")),
-            text(v.at("account")),
-            text(v.at("model")),
-            text(v.at("harness")),
-        ]
-        .join("\t");
-        self.set_all(
-            &[
-                "transcript",
-                "work",
-                "jobs",
-                "human",
-                "parked",
-                "compactions",
-                "topic",
-                "doing",
-                "said",
-                "gate",
-                "test",
-                "ojob",
-                "acct",
-                "mdl",
-                "harn",
-            ],
-            read_ws(&joined, 15, &['\t']),
-        );
-        self.set("gd", self.s("cwd"));
+        let joined = TAB_CELLS
+            .iter()
+            .map(|(_, src)| match *src {
+                Src::Text(k) => text(v.at(k)),
+                Src::Min(k) => or_zero(v.at("time_use").at(k)),
+                Src::Num(k) => or_zero(v.at(k)),
+            })
+            .collect::<Vec<_>>()
+            .join("\t");
+        let cells = read_ws(&joined, TAB_CELLS.len(), &['\t']);
+        self.set_all(&TAB_CELLS.map(|(n, _)| n), cells);
     }
 
     /// The plan approval and open job (row.rs row_waits, where the rules and their
@@ -254,8 +223,8 @@ impl<'a> Row<'a> {
     fn waits(&mut self) {
         let (cfg, p, now) = (self.ctx.cfg, self.p, self.ctx.now);
         let idle = (now - int(self.v("since"))) / 60;
-        let snap = p.file("procs").to_string_lossy().into_owned();
         let panel = p.file("panel").to_string_lossy().into_owned();
+        let live = self.live();
         let (local, wwait, cwd, cpid) =
             (self.local(), self.v("wwait"), self.v("cwd"), self.v("cpid"));
         let (status, tx, target) = (self.v("status"), self.v("transcript"), self.v("target"));
@@ -268,32 +237,13 @@ impl<'a> Row<'a> {
             listed: !wwait.is_empty(),
             ojob: self.v("ojob"),
         };
-        // A worker's row with no wait has no processes here: its cwd is a path on the worker.
-        let found = OnceCell::new();
-        let live = || {
-            *found.get_or_init(|| {
-                let procs = if local || !wwait.is_empty() {
-                    probes::session_procs(&snap, cwd, cpid, wwait)
-                } else {
-                    Vec::new()
-                };
-                waits::live_wait(&procs, cfg.gates, cfg.conf)
-            })
-        };
         let w = row::row_waits(
             &r,
-            live,
+            &live,
             || waits::watched_gate(tx, cfg.gates, Some(cwd).filter(|d| !d.is_empty())),
             || waits::self_wait(if cpid.is_empty() { "0" } else { cpid }),
         );
-        let k = probes::Knobs {
-            idle_min: cfg.rule.idle_min,
-            logs: cfg.logs,
-            conf: cfg.conf,
-            panel: &panel,
-            home: self.ctx.home,
-            now,
-        };
+        let k = self.knobs(&panel);
         let pr = probes::Row {
             local,
             status,
@@ -304,27 +254,14 @@ impl<'a> Row<'a> {
             tx,
             wait: wwait,
         };
-        let detached = probes::detached_gate(&pr, &k, live);
-        let ojob = detached.unwrap_or(&w.ojob).to_string();
-        let pr = match detached {
-            Some(_) => probes::Row {
-                status: "detached",
-                ojob: &ojob,
-                ..pr
-            },
-            None => pr,
-        };
-        let bidle = probes::gate_log_idle(&pr, &k);
-        let prs = own_prs::transcript_prs(p, tx);
-        let tsess = target.split_once('/').map_or(target, |(_, t)| t);
-        let tsess = tsess.rsplit_once(':').map_or(tsess, |(t, _)| t).to_string();
-        let started = self.v("started");
-        let age = if !started.is_empty() && started.bytes().all(|b| b.is_ascii_digit()) {
-            ((now - int(started)) / 60).to_string()
-        } else {
-            "-".into()
-        };
+        let (ojob, dlive, bidle) = gate_probes(pr, &k, &live);
+        let tsess = tmux_session(target);
         let me = format!("{}:{tsess}", first_of(target, '/'));
+        let (prs, age) = (
+            own_prs::transcript_prs(p, tx),
+            age_min(self.v("started"), now),
+        );
+        drop(live);
         self.set_all(
             &[
                 "plan", "inplan", "ojob", "dlive", "bidle", "idle", "prs", "tsess", "age", "me",
@@ -332,8 +269,8 @@ impl<'a> Row<'a> {
             vec![
                 bit(w.plan),
                 bit(w.inplan),
-                ojob.clone(),
-                detached.unwrap_or("").into(),
+                ojob,
+                dlive.into(),
                 bidle.to_string(),
                 idle.to_string(),
                 prs,
@@ -342,6 +279,38 @@ impl<'a> Row<'a> {
                 me,
             ],
         );
+    }
+
+    /// The pass's settings the probes read, its panel rows at `panel`.
+    fn knobs<'b>(&'b self, panel: &'b str) -> probes::Knobs<'b> {
+        let cfg = self.ctx.cfg;
+        probes::Knobs {
+            idle_min: cfg.rule.idle_min,
+            logs: cfg.logs,
+            conf: cfg.conf,
+            panel,
+            home: self.ctx.home,
+            now: self.ctx.now,
+        }
+    }
+
+    /// The row's live gate or test (waits.rs live_wait), read once and only when a wait asks: its
+    /// processes from the pass's /proc snapshot (probes.rs Snap), or a worker's wait in their
+    /// place. A worker's row with no wait has no processes here: its cwd is a path on the worker.
+    fn live(&self) -> impl Fn() -> Option<&'static str> + '_ {
+        let snap = self.p.file("procs").to_string_lossy().into_owned();
+        let found = OnceCell::new();
+        move || {
+            *found.get_or_init(|| {
+                let (wwait, cwd, cpid) = (self.v("wwait"), self.v("cwd"), self.v("cpid"));
+                let procs = if self.local() || !wwait.is_empty() {
+                    probes::session_procs(&snap, cwd, cpid, wwait)
+                } else {
+                    Vec::new()
+                };
+                waits::live_wait(&procs, self.ctx.cfg.gates, self.ctx.cfg.conf)
+            })
+        }
     }
 
     /// The session's queue item, its own asks and a handed-off doc ask (row.rs
@@ -470,27 +439,15 @@ impl<'a> Row<'a> {
             self.set("whead", whead);
             self.set("gd", gd);
         }
-        self.set_all(
-            &[
-                "g",
-                "dirty",
-                "ahead",
-                "pr",
-                "state",
-                "ci",
-                "inpr",
-                "branch",
-                "behind",
-                "conflicts",
-                "fork",
-                "oid",
-                "names",
-            ],
-            read_ws(&facts, 13, &[' ', '\t']),
-        );
+        self.set_all(&GIT_CELLS, read_ws(&facts, GIT_CELLS.len(), &[' ', '\t']));
         self.drop_not_here();
-        // No PR for this branch here: an open PR of its own in another repo is the row's PR. Its
-        // conflict is not this clone's to measure, so it is unknown (-).
+        self.sibling_pr();
+    }
+
+    /// No PR for this branch here: an open PR of its own in another repo is the row's PR. Its
+    /// conflict is not this clone's to measure, so it is unknown (-).
+    fn sibling_pr(&mut self) {
+        let p = self.p;
         if self.local() && self.is("g", "1") && self.is("pr", "-") {
             let row = own_prs::sibling_pr(p, self.v("cwd"), self.v("prs")).unwrap_or_default();
             let mut f = read_ws(&row, 4, &['\t']).into_iter();
@@ -509,7 +466,7 @@ impl<'a> Row<'a> {
 
     /// The parts of the row's git facts that are not this session's work.
     fn drop_not_here(&mut self) {
-        let (ctx, p) = (self.ctx, self.p);
+        let ctx = self.ctx;
         let g = self.is("g", "1");
         // What a deployed checkout off its default branch holds is one fault, its CHECKOUT row,
         // and no session's work: 2026-11-06 it read 9 files ahead on all 16 sessions there, each
@@ -522,21 +479,8 @@ impl<'a> Row<'a> {
         }
         // A run that handed its item off, or another run that landed it, left nothing here to
         // land (handed.rs handed_on).
-        if g && self.is("irel", "moved")
-            && self.is("dirty", "0")
-            && int_of(self.v("ahead")).is_some_and(|a| a > 0)
-            && self.is("pr", "-")
-        {
-            let w = [
-                self.v("host"),
-                self.v("islug"),
-                self.v("cwd"),
-                self.v("gd"),
-                self.line,
-            ];
-            if handed::handed_on(p, &self.qrow, w) {
-                self.set("ahead", "0");
-            }
+        if g && self.handed_on() {
+            self.set("ahead", "0");
         }
         if !g {
             return;
@@ -546,19 +490,7 @@ impl<'a> Row<'a> {
         // hands it back. One a validate item here reviews keeps all but its conflict: merging the
         // base in would move the head it reviews, and resolving it is the author's code.
         let (cwd, sid) = (self.v("cwd"), self.v("sid"));
-        let others = ctx
-            .panel
-            .iter()
-            .filter(|r| {
-                let h = r.at("host");
-                r.at("cwd").as_str() == Some(cwd)
-                    && r.at("session_id").as_str() != Some(sid)
-                    && (!h.truthy() || h.as_str() == Some("-"))
-            })
-            .filter(|r| r.at("plan_file").truthy())
-            .map(|r| r.at("plan_file").text())
-            .collect::<Vec<_>>()
-            .join("\n");
+        let others = other_plans(ctx.panel, cwd, sid);
         let claim = Claim {
             dir: cwd,
             n: self.v("pr"),
@@ -588,6 +520,23 @@ impl<'a> Row<'a> {
             Some("conflict") => self.set("conflicts", "-"),
             _ => {}
         }
+    }
+
+    /// Its item moved on with commits here and nothing else to land: a run that handed its item
+    /// off, or another run that landed it, left nothing here to land (handed.rs handed_on).
+    fn handed_on(&self) -> bool {
+        let moved = self.is("irel", "moved")
+            && self.is("dirty", "0")
+            && int_of(self.v("ahead")).is_some_and(|a| a > 0)
+            && self.is("pr", "-");
+        let w = [
+            self.v("host"),
+            self.v("islug"),
+            self.v("cwd"),
+            self.v("gd"),
+            self.line,
+        ];
+        moved && handed::handed_on(self.p, &self.qrow, w)
     }
 
     /// The plan's phases and its copy under another file name (items.rs plan_facts,
@@ -749,16 +698,9 @@ impl<'a> Row<'a> {
     fn wait(&mut self) {
         let (cfg, p) = (self.ctx.cfg, self.p);
         let (g, gd) = (self.is("g", "1"), self.s("gd"));
-        let key = |gd: &str| {
-            if gd == "-" {
-                String::new()
-            } else {
-                runs::prs_key(gd, p.cache).unwrap_or_default()
-            }
-        };
         if g && self.is("state", "OPEN") && self.is("xr", "-") {
             // An open PR here was read by pr_of_head or pr_holding_head, so its fill is a pass-cache hit.
-            let k = key(&gd);
+            let k = prs_key(p, &gd);
             if !k.is_empty() {
                 fills::prs_fill(p, &gd, &k);
             }
@@ -802,16 +744,23 @@ impl<'a> Row<'a> {
             self.set_all(&["qdepth", "qslot"], read_ws(&l, 2, &['\t']));
         }
         if self.v("wait_on").starts_with("train #") {
-            let k = key(&gd);
+            self.train_lapse(&gd);
+        }
+    }
+
+    /// A wait on a landing train that nothing lands names the lapse (landing.rs train_lapse).
+    fn train_lapse(&mut self, gd: &str) {
+        let k = prs_key(self.p, gd);
+        {
             let t = TrainWait {
                 wait: self.v("wait_on"),
                 land: self.v("land_wait"),
                 host: self.v("host"),
                 qwait: self.v("qwait"),
                 job: self.v("ojob"),
-                dir: &gd,
+                dir: gd,
                 key: &k,
-                drivers: cfg.drivers,
+                drivers: self.ctx.cfg.drivers,
             };
             let lapse = landing::train_lapse(&t);
             self.set("wait_on", lapse.trim_end_matches('\n'));
@@ -840,19 +789,129 @@ impl<'a> Row<'a> {
 
     /// One line appended to the pass file `name`; a write that fails says so.
     fn append(&self, name: &str, line: &str) {
-        if let Err(e) = append(self.p, name, line) {
+        if let Err(e) = append(&self.p.file(name), line) {
             eprintln!("fleet-sessions: {e}");
         }
     }
 }
 
-fn bit(b: bool) -> String {
-    if b { "1" } else { "0" }.into()
+/// Where a tab-read cell of a panel row comes from: a text field, a time-use minute or a count.
+#[derive(Clone, Copy)]
+enum Src {
+    Text(&'static str),
+    Min(&'static str),
+    Num(&'static str),
 }
 
-/// `${s%%<sep>*}`.
-fn first_of(s: &str, sep: char) -> &str {
-    s.split_once(sep).map_or(s, |(a, _)| a)
+/// The tab-read cells and their sources, in the order the bash read took them.
+const TAB_CELLS: [(&str, Src); 15] = [
+    ("transcript", Src::Text("transcript")),
+    ("work", Src::Min("work_min")),
+    ("jobs", Src::Min("jobs_min")),
+    ("human", Src::Min("human_min")),
+    ("parked", Src::Min("parked_min")),
+    ("compactions", Src::Num("compactions")),
+    ("topic", Src::Text("summary")),
+    ("doing", Src::Text("doing")),
+    ("said", Src::Text("said")),
+    ("gate", Src::Min("gate_min")),
+    ("test", Src::Min("test_min")),
+    ("ojob", Src::Text("open_job")),
+    ("acct", Src::Text("account")),
+    ("mdl", Src::Text("model")),
+    ("harn", Src::Text("harness")),
+];
+
+/// The git facts' cells, in git_facts' order.
+const GIT_CELLS: [&str; 13] = [
+    "g",
+    "dirty",
+    "ahead",
+    "pr",
+    "state",
+    "ci",
+    "inpr",
+    "branch",
+    "behind",
+    "conflicts",
+    "fork",
+    "oid",
+    "names",
+];
+
+/// The panel row's edited files, one a line.
+fn edited_of(v: &Value) -> String {
+    let f = v.at("edited_files");
+    if !f.truthy() {
+        return String::new();
+    }
+    let files = f.items().iter().map(Value::text).collect::<Vec<_>>();
+    files.join("\n").trim_end_matches('\n').to_string()
+}
+
+/// An idle session's detached gate and the idle minutes its gate's logs reset (probes.rs
+/// detached_gate, gate_log_idle): the open job, the gate (empty for none) and those minutes.
+fn gate_probes(
+    pr: probes::Row,
+    k: &probes::Knobs,
+    live: impl FnOnce() -> Option<&'static str>,
+) -> (String, &'static str, i64) {
+    let detached = probes::detached_gate(&pr, k, live);
+    let ojob = detached.unwrap_or(pr.ojob).to_string();
+    let pr = match detached {
+        Some(_) => probes::Row {
+            status: "detached",
+            ojob: &ojob,
+            ..pr
+        },
+        None => pr,
+    };
+    let bidle = probes::gate_log_idle(&pr, k);
+    (ojob, detached.unwrap_or(""), bidle)
+}
+
+/// The tmux session of a target `[host@]server/session:window`.
+fn tmux_session(target: &str) -> String {
+    let t = target.split_once('/').map_or(target, |(_, t)| t);
+    t.rsplit_once(':').map_or(t, |(t, _)| t).to_string()
+}
+
+/// The minutes since `started` (epoch seconds), `-` when it is not a number.
+fn age_min(started: &str, now: i64) -> String {
+    if !started.is_empty() && started.bytes().all(|b| b.is_ascii_digit()) {
+        ((now - int(started)) / 60).to_string()
+    } else {
+        "-".into()
+    }
+}
+
+/// The plan files of the other local sessions in `cwd`, one a line.
+fn other_plans(panel: &[Value], cwd: &str, sid: &str) -> String {
+    panel
+        .iter()
+        .filter(|r| {
+            let h = r.at("host");
+            r.at("cwd").as_str() == Some(cwd)
+                && r.at("session_id").as_str() != Some(sid)
+                && (!h.truthy() || h.as_str() == Some("-"))
+        })
+        .filter(|r| r.at("plan_file").truthy())
+        .map(|r| r.at("plan_file").text())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The PR store key of the repo at `gd`, empty for none (`-`) or one it cannot key.
+fn prs_key(p: &Pass, gd: &str) -> String {
+    if gd == "-" {
+        String::new()
+    } else {
+        runs::prs_key(gd, p.cache).unwrap_or_default()
+    }
+}
+
+fn bit(b: bool) -> String {
+    if b { "1" } else { "0" }.into()
 }
 
 /// `text` with each of `chars` a space.

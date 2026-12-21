@@ -102,18 +102,12 @@ fn run(words: &[String]) -> (i32, String) {
     let Some((prog, args)) = argv.split_first() else {
         return (127, String::new());
     };
-    match crate::output(
+    crate::code_and_out(
         Command::new(prog)
             .args(args)
             .stdin(Stdio::null())
             .stderr(Stdio::null()),
-    ) {
-        Ok(o) => (
-            o.status.code().unwrap_or(1),
-            String::from_utf8_lossy(&o.stdout).into_owned(),
-        ),
-        Err(_) => (127, String::new()),
-    }
+    )
 }
 
 /// The command's stdout when it exits 0, else none: a read par_failed would name.

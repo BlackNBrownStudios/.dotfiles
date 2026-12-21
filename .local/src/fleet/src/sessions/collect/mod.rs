@@ -99,7 +99,7 @@ pub fn run(cfg: &Cfg, out: &mut dyn Write) -> Result<(), String> {
         None => {
             write(p, "pending", "")?;
             p.unreadable("agent-ask");
-            append(p, "blind", "*")?;
+            append(&p.file("blind"), "*")?;
         }
     }
     let ctx = row::Ctx {
@@ -174,10 +174,10 @@ fn sources(cfg: &Cfg, now: i64) -> Result<Sources, String> {
         .iter()
         .filter(|v| v.at("state").as_str() != Some("done"))
         .collect();
-    write(p, "qlive", &lines(live.iter().map(|v| v.to_json())))?;
-    write(p, "qhand", &lines(handed_doc_asks(cfg.kinds, &all)))?;
-    write(p, "qheld", &lines(live.iter().flat_map(|v| held_asks(v))))?;
-    write(p, "qitems", &lines(all.iter().map(item_line)))?;
+    write_lines(p, "qlive", live.iter().map(|v| v.to_json()))?;
+    write_lines(p, "qhand", handed_doc_asks(cfg.kinds, &all))?;
+    write_lines(p, "qheld", live.iter().flat_map(|v| held_asks(v)))?;
+    write_lines(p, "qitems", all.iter().map(item_line))?;
     let items = live
         .iter()
         .filter(|v| v.at("state").as_str() != Some("queued"))
@@ -224,24 +224,17 @@ fn queue_read(to: &Path, since: &str) -> bool {
 /// is a gap, `+`, like a worker's), so tick never logs a blink as a change; the rows it printed
 /// are kept.
 fn panel_read(p: &Pass, panel: &str) -> Result<String, String> {
-    let (rc, rows) = match crate::output(
+    let (rc, rows) = crate::code_and_out(
         Command::new(panel)
             .args(["list", "--json"])
             .stdin(Stdio::null())
             .stderr(Stdio::null()),
-    ) {
-        Ok(o) => (
-            o.status.code().unwrap_or(1),
-            String::from_utf8_lossy(&o.stdout).into_owned(),
-        ),
-        Err(_) => (127, String::new()),
-    };
+    );
     let rows = rows.trim_end_matches('\n').to_string();
     if rc != 0 {
         p.unreadable("agent-panel");
         append(
-            p,
-            "blind",
+            &p.file("blind"),
             if rc == 3 && !rows.is_empty() {
                 "+"
             } else {
@@ -527,7 +520,7 @@ fn main_rows(cfg: &Cfg, qblind: bool) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
     for r in rows::main_rows(&rows::Sources::read(dir, owners, cfg.grace_min)) {
         if qblind {
-            append(p, "blind", &r.sid)?;
+            append(&p.file("blind"), &r.sid)?;
         }
         out.push(r.line(l.nudged(&r.sid, &r.fact), l.escalated(&r.sid, &r.fact)));
     }
@@ -579,9 +572,13 @@ fn shared_rows(cfg: &Cfg) -> Vec<String> {
         .collect()
 }
 
-/// Each line with its newline.
-fn lines(it: impl IntoIterator<Item = String>) -> String {
-    it.into_iter().map(|l| l + "\n").collect()
+/// The pass file `name`, written whole, each line with its newline.
+fn write_lines(p: &Pass, name: &str, it: impl IntoIterator<Item = String>) -> Result<(), String> {
+    write(
+        p,
+        name,
+        &it.into_iter().map(|l| l + "\n").collect::<String>(),
+    )
 }
 
 /// The pass file `name`, written whole.
@@ -590,14 +587,13 @@ fn write(p: &Pass, name: &str, text: &str) -> Result<(), String> {
     std::fs::write(&f, text).map_err(|e| format!("collect: {}: {e}", f.display()))
 }
 
-/// One line appended to the pass file `name`, in one write, so shards that append at once never
-/// interleave.
-pub(super) fn append(p: &Pass, name: &str, line: &str) -> Result<(), String> {
-    let f = p.file(name);
+/// One line appended to the pass file `f`, in one write, so shards (and the remote walk beside
+/// them) that append at once never interleave.
+pub(super) fn append(f: &Path, line: &str) -> Result<(), String> {
     std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(&f)
+        .open(f)
         .and_then(|mut o| o.write_all(format!("{line}\n").as_bytes()))
         .map_err(|e| format!("collect: {}: {e}", f.display()))
 }

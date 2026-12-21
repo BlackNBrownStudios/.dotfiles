@@ -688,7 +688,7 @@ pub fn emit_line(c: &Cells, v: &Verdict, f: &Fact, r: &dyn Reads) -> String {
 }
 
 /// `${s%%<sep>*}`.
-fn first_of(s: &str, sep: char) -> &str {
+pub(super) fn first_of(s: &str, sep: char) -> &str {
     s.split_once(sep).map_or(s, |(a, _)| a)
 }
 
