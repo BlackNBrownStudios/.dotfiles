@@ -34,7 +34,7 @@ setup() {
 
 # #6056 (d72bc04) gave kept.sh a top-level line and the fleet-bench entry a comment. kpi answers through
 # kept (lib/core.sh main), yet its run picked no fleet_bench_kpi.bats: the entry read as run by no verb,
-# and main went red (ar-10272). The replay is a scratch repo of fleet-bench's files at HEAD with the same
+# and main went red (ar-10272). The replay is a scratch repo of fleet-bench's tracked files, copied by tar (CI's partial clone has no blobs for git archive), with the same
 # two edits, each case a commit on that base. kpi.bats loads common.bash, which sources the entry and
 # runs its functions, so any fleet-bench change picks the file; the negative control is kpi's own run
 # line, which a change to throughput_check (only the throughput arm runs it) does not pick.
@@ -42,7 +42,7 @@ setup() {
   . "$REPO_ROOT/.local/lib/test-pick.sh"
   local r=$BATS_TEST_TMPDIR/r kpi=tests/unit/fleet_bench/fleet_bench_kpi.bats ch
   mkdir "$r"
-  git -C "$REPO_ROOT" archive HEAD .local/src/fleet-bench .local/lib .local/bin/fleet-bench tests/unit/fleet_bench tests/helpers | tar -x -C "$r"
+  git -C "$REPO_ROOT" ls-files -z -- .local/src/fleet-bench .local/lib .local/bin/fleet-bench tests/unit/fleet_bench tests/helpers | tar -C "$REPO_ROOT" --null -T - -cf - | tar -x -C "$r"
   git -C "$r" init -q && git -C "$r" add -A && git -C "$r" -c user.name=t -c user.email=t@t commit -qm base
   _TEST_PICK_REPO=$r TEST_PICK_BASE=$(git -C "$r" rev-parse HEAD)
   sed -i '1a # a note' "$r/.local/src/fleet-bench/fleet-bench"
