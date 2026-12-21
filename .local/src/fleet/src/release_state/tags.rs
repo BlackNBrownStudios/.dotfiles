@@ -519,10 +519,9 @@ mod tests {
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     }
 
-    #[test]
-    fn first_tags_is_each_commits_oldest_tag_of_the_line_by_creation() {
-        let s = crate::test_util::Scratch::new("first-tags");
-        let r = s.0.as_path();
+    /// The line `git_release.bats` drew for git_first_tags: app tags out of version order by
+    /// creation, a sibling product's tag, a side line, a tree tag. Returns (base, sha, side, late).
+    fn tag_line(r: &std::path::Path) -> (String, String, String, String) {
         let commit = |m: &str| {
             sh(r, None, &["commit", "-q", "--allow-empty", "-m", m]);
             sh(r, None, &["rev-parse", "HEAD"])
@@ -547,6 +546,14 @@ mod tests {
         let tree = sh(r, None, &["rev-parse", "HEAD^{tree}"]);
         sh(r, None, &["tag", "app-v0.0.0-tree", &tree]);
         let late = commit("d");
+        (base, sha, side, late)
+    }
+
+    #[test]
+    fn first_tags_is_each_commits_oldest_tag_of_the_line_by_creation() {
+        let s = crate::test_util::Scratch::new("first-tags");
+        let r = s.0.as_path();
+        let (base, sha, side, late) = tag_line(r);
         let repo = r.to_str().unwrap();
         let ids = |v: &[&String]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
 

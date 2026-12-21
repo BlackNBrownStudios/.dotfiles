@@ -819,8 +819,7 @@ note_stamps() {
 # has no roll (agentctl-wave-roll skips it), so it carries none and no version check runs on it.
 # `since` is RELEASE_NOTES_SINCE, the day the links are enforced from.
 link_facts() {
-  local labs="$1" repos key slug dir branch ref f deploy envs out tmp proj lab root roadmap manual
-  local -a tagged=()
+  local labs="$1" repos key slug dir branch ref f deploy envs out tmp proj lab root roadmap manual tagged
   local -A labroot=()
   project_machine_profile >/dev/null
   repos="$(jq -r --arg m "$PROJECT_MACHINE_PROFILE" --slurpfile reg "$MAP" "$PROJECT_VISIBLE_JQ"'
@@ -884,14 +883,11 @@ link_facts() {
       note_stamps "$f" >>"$tmp/rolled"
     done
     # Each version's place on the line (Provenance): the link checks skip a legacy one.
-    tagged=()
-    while IFS= read -r f; do tagged+=("$f" ""); done \
-      < <(jq -r '.[] | select(.state != "current") | .version | strings | select(test("^[^\t\n]+$"))' <<<"$roadmap")
+    mapfile -t tagged < <(jq -r '.[] | select(.state != "current") | .version | strings | select(test("^[^\n]+$")) | ., ""' <<<"$roadmap")
     : >"$tmp/prov"
-    [ "${#tagged[@]}" -eq 0 ] \
-      || prov --tagged "$proj" "${tagged[@]}" | jq -r '"\(.value)\t\(.provenance)"' >"$tmp/prov"
-    jq -c --arg p "$proj" --slurpfile r "$tmp/rolled" --rawfile pv "$tmp/prov" '($r | from_entries) as $at
-      | ($pv | split("\n") | map(select(. != "") | split("\t") | {(.[0]): .[1]}) | add // {}) as $pm
+    [ "${#tagged[@]}" -eq 0 ] || prov --tagged "$proj" "${tagged[@]}" >"$tmp/prov"
+    jq -c --arg p "$proj" --slurpfile r "$tmp/rolled" --slurpfile pv "$tmp/prov" '($r | from_entries) as $at
+      | ($pv | map({(.value): .provenance}) | add // {}) as $pm
       | {key: $p, value: {list: [.[] | select(.state != "current")
           | {version, state, rolled: $at[.version].rolled, uncut: $at[.version].uncut, provenance: ($pm[.version] // "legacy"),
              prs: ([.rows[]?.prs[]?] | map(tonumber? // empty) | unique)}]}}' \

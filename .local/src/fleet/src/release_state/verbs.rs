@@ -5,7 +5,7 @@ use super::prov::{epoch_value, Line};
 use super::scope;
 use super::tags;
 use crate::front::Verb;
-use crate::json::Value;
+use crate::json::{str_or_null, Value};
 
 pub const VERBS: &[(&str, Verb)] = &[
     ("provenance", provenance),
@@ -52,14 +52,6 @@ fn header(text: &str) -> String {
         }
     }
     out
-}
-
-fn opt(s: &str) -> Value {
-    if s.is_empty() {
-        Value::Null
-    } else {
-        Value::Str(s.to_string())
-    }
 }
 
 /// `branch_ref <dir> <branch>`: `<remote>/<branch>`, the remote the branch tracks, else origin.
@@ -115,58 +107,52 @@ fn provenance(args: &[String]) -> i32 {
         eprintln!("release-state: {proj}: tags not fetched, reading the local ones");
     }
     let line = Line::load(&reg, proj);
-    let pairs = |what: &str| -> Result<(), i32> {
-        if vals.len() % 2 == 0 {
-            Ok(())
-        } else {
-            Err(die(&format!(
-                "provenance {mode} takes <value> <{what}> pairs"
-            )))
-        }
-    };
     match mode {
         "--line" => println!("{}", line.facts().to_json()),
-        "--dated" => {
-            if let Err(c) = pairs("epoch") {
-                return c;
-            }
-            for p in vals.chunks(2) {
-                let v = Value::obj(vec![
-                    ("value", Value::Str(p[0].clone())),
-                    ("at", epoch_value(&p[1])),
-                    ("provenance", Value::Str(line.of_value(&p[0], &p[1]).into())),
-                ]);
-                println!("{}", v.to_json());
-            }
-        }
-        "--tagged" => {
-            if let Err(c) = pairs("tagger") {
-                return c;
-            }
-            for p in vals.chunks(2) {
-                let v = Value::obj(vec![
-                    ("value", Value::Str(p[0].clone())),
-                    ("tagger", opt(&p[1])),
-                    ("provenance", Value::Str(line.of(&p[0], &p[1], "").into())),
-                ]);
-                println!("{}", v.to_json());
-            }
-        }
-        _ if !vals.is_empty() => {
-            for t in vals {
-                let v = Value::obj(vec![
-                    ("value", Value::Str(t.clone())),
-                    ("provenance", Value::Str(line.of_value(t, "").into())),
-                ]);
-                println!("{}", v.to_json());
-            }
-        }
+        _ if !vals.is_empty() || !mode.is_empty() => match placed(&line, mode, vals) {
+            Ok(rows) => rows.iter().for_each(|r| println!("{}", r.to_json())),
+            Err(what) => return die(&format!("provenance {mode} takes <value> <{what}> pairs")),
+        },
         _ => match line.tags() {
             Some(rows) => rows.iter().for_each(|r| println!("{}", r.to_json())),
             None => return die(&format!("{proj} has no checkout, so no tags to read")),
         },
     }
     0
+}
+
+/// One row per value given: `--dated` <value> <epoch> pairs as {value, at, provenance},
+/// `--tagged` <version> <tagger> pairs as {value, tagger, provenance}, else each value as {value,
+/// provenance}. Err names the pair's second word when a pair mode has an odd count.
+fn placed(line: &Line, mode: &str, vals: &[String]) -> Result<Vec<Value>, &'static str> {
+    let row = |p: &[String]| -> Value {
+        let v = Value::Str(p[0].clone());
+        match mode {
+            "--dated" => Value::obj(vec![
+                ("value", v),
+                ("at", epoch_value(&p[1])),
+                ("provenance", Value::Str(line.of_value(&p[0], &p[1]).into())),
+            ]),
+            "--tagged" => Value::obj(vec![
+                ("value", v),
+                ("tagger", str_or_null(&p[1])),
+                ("provenance", Value::Str(line.of(&p[0], &p[1], "").into())),
+            ]),
+            _ => Value::obj(vec![
+                ("value", v),
+                ("provenance", Value::Str(line.of_value(&p[0], "").into())),
+            ]),
+        }
+    };
+    let (n, what) = match mode {
+        "--dated" => (2, "epoch"),
+        "--tagged" => (2, "tagger"),
+        _ => (1, ""),
+    };
+    if !vals.len().is_multiple_of(n) {
+        return Err(what);
+    }
+    Ok(vals.chunks(n).map(row).collect())
 }
 
 /// The project's checkout fetches its remote's tags (the remote its default branch tracks),
@@ -248,22 +234,10 @@ fn changelog(args: &[String]) -> i32 {
     let Some(s) = scope::tag_scope(&reg, &proj) else {
         return die(&format!("{proj} has no checkout, so no tags to read"));
     };
-    let repo = s.repo.as_str();
-    let mut glob = s.glob.clone();
-    let mut all = tags::tags(repo, &proj, s.scoped, &glob);
-    // A game with no release family yet reads its per-build tags, as history does.
-    if all.is_empty() && !s.builds.is_empty() {
-        glob = s.builds.clone();
-        all = tags::tags(repo, &proj, s.scoped, &glob);
-    }
-    if all.is_empty() {
-        let b = if s.builds.is_empty() {
-            ""
-        } else {
-            " and no build tags"
-        };
-        return die(&format!("{proj} has no release tags{b}"));
-    }
+    let (all, glob) = match release_tags(&proj, &s) {
+        Ok(t) => t,
+        Err(msg) => return die(&msg),
+    };
     if list {
         all.iter().for_each(|t| println!("{t}"));
         return 0;
@@ -280,51 +254,35 @@ fn changelog(args: &[String]) -> i32 {
     if !all.contains(&tag) {
         return die(&format!("{tag} is not a release tag of {proj}"));
     }
-    let prev = tags::prev_tag(repo, &proj, s.scoped, &glob, &tag);
-    let path = scope::field(&reg, &proj, "path");
-    let branch = branch_of(&reg, &proj, repo);
-    let ver = tags::tag_version(&tag);
-    // A root CHANGELOG.md is this project's own only when it is its repo or has no folder of its
-    // own: in a monorepo it may hold another product's `## 1.1.0`.
-    let root = path.is_empty() || !s.scoped;
-    // The tag's own file first; a project that writes its entry after tagging has it on the branch.
-    let mut refs = vec![tag.clone()];
-    if !branch.is_empty() {
-        refs.push(branch_ref(repo, &branch));
-    }
-    let mut files = Vec::new();
-    if !path.is_empty() {
-        files.push(format!("{path}/CHANGELOG.md"));
-    }
-    if root {
-        files.push("CHANGELOG.md".to_string());
-    }
-    let found = refs.iter().find_map(|r| {
-        files
-            .iter()
-            .map(|f| tags::changelog_section(repo, r, f, ver))
-            .find(|t| !t.is_empty())
-    });
-    let (source, text) = match found {
-        Some(t) => ("CHANGELOG.md", t),
-        None => (
-            "merged PRs",
-            merged_text(repo, &prev, &tag, &path, s.scoped),
-        ),
-    };
+    let prev = tags::prev_tag(&s.repo, &proj, s.scoped, &glob, &tag);
+    let found = shipped(&reg, &proj, &s, &tag, &prev);
+    show_changelog(json, &proj, &s.repo, &tag, &prev, found, all);
+    0
+}
+
+/// The changelog as `--json` prints it (pretty, with every tag to pick from) or as text.
+fn show_changelog(
+    json: bool,
+    proj: &str,
+    repo: &str,
+    tag: &str,
+    prev: &str,
+    (source, text): (&str, String),
+    all: Vec<String>,
+) {
     let range = if prev.is_empty() {
-        tag.clone()
+        tag.to_string()
     } else {
         format!("{prev}..{tag}")
     };
     if json {
         // at: when the tag was made (epoch; a lightweight tag's commit date), so a caller can tell
         // a new one
-        let at = tags::tag_at(repo, &tag);
+        let at = tags::tag_at(repo, tag);
         let v = Value::obj(vec![
-            ("project", Value::Str(proj.clone())),
-            ("tag", Value::Str(tag.clone())),
-            ("prev", opt(&prev)),
+            ("project", Value::Str(proj.into())),
+            ("tag", Value::Str(tag.into())),
+            ("prev", str_or_null(prev)),
             ("at", epoch_value(at.split(' ').nth(1).unwrap_or_default())),
             ("source", Value::Str(source.into())),
             ("range", Value::Str(range)),
@@ -343,7 +301,67 @@ fn changelog(args: &[String]) -> i32 {
         };
         println!("{proj} {tag} ({range}, from {source})\n\n{text}");
     }
-    0
+}
+
+/// The project's release tags newest first and the glob that read them: a game with no release
+/// family yet reads its per-build tags, as history does. Err says there are none.
+fn release_tags(proj: &str, s: &scope::Scope) -> Result<(Vec<String>, String), String> {
+    let all = tags::tags(&s.repo, proj, s.scoped, &s.glob);
+    if !all.is_empty() {
+        return Ok((all, s.glob.clone()));
+    }
+    let builds = if s.builds.is_empty() {
+        Vec::new()
+    } else {
+        tags::tags(&s.repo, proj, s.scoped, &s.builds)
+    };
+    if builds.is_empty() {
+        let b = if s.builds.is_empty() {
+            ""
+        } else {
+            " and no build tags"
+        };
+        return Err(format!("{proj} has no release tags{b}"));
+    }
+    Ok((builds, s.builds.clone()))
+}
+
+/// What `tag` shipped and where that came from: its CHANGELOG.md section, the tag's own file first
+/// (a project that writes its entry after tagging has it on the branch), else its merged PRs.
+fn shipped(
+    reg: &project_map::Registry,
+    proj: &str,
+    s: &scope::Scope,
+    tag: &str,
+    prev: &str,
+) -> (&'static str, String) {
+    let repo = s.repo.as_str();
+    let path = scope::field(reg, proj, "path");
+    let branch = branch_of(reg, proj, repo);
+    let ver = tags::tag_version(tag);
+    let mut refs = vec![tag.to_string()];
+    if !branch.is_empty() {
+        refs.push(branch_ref(repo, &branch));
+    }
+    let mut files = Vec::new();
+    if !path.is_empty() {
+        files.push(format!("{path}/CHANGELOG.md"));
+    }
+    // A root CHANGELOG.md is this project's own only when it is its repo or has no folder of its
+    // own: in a monorepo it may hold another product's `## 1.1.0`.
+    if path.is_empty() || !s.scoped {
+        files.push("CHANGELOG.md".to_string());
+    }
+    let found = refs.iter().find_map(|r| {
+        files
+            .iter()
+            .map(|f| tags::changelog_section(repo, r, f, ver))
+            .find(|t| !t.is_empty())
+    });
+    match found {
+        Some(t) => ("CHANGELOG.md", t),
+        None => ("merged PRs", merged_text(repo, prev, tag, &path, s.scoped)),
+    }
 }
 
 /// The merged PRs a tag shipped, listed. A product in a monorepo ships what the whole repo merged
@@ -454,28 +472,7 @@ fn released(args: &[String]) -> i32 {
         return die(&format!("{proj} has no checkout, so no tags to read"));
     };
     let short = crate::ere::Ere::new("^[0-9a-f]{7,40}$");
-    let ok: Vec<&str> = shas
-        .iter()
-        .map(String::as_str)
-        .filter(|x| short.is_match(x))
-        .collect();
-    let full: std::collections::HashMap<&str, String> = if ok.is_empty() {
-        Default::default()
-    } else {
-        ok.iter()
-            .copied()
-            .zip(tags::resolve(&s.repo, &ok))
-            .filter_map(|(k, v)| Some((k, v?)))
-            .collect()
-    };
-    let hits = if full.is_empty() {
-        Some(Default::default())
-    } else {
-        let mut ids: Vec<String> = full.values().cloned().collect();
-        ids.sort();
-        ids.dedup();
-        tags::first_tags(&s.repo, proj, s.scoped, &s.glob, &ids)
-    };
+    let (full, hits) = place(proj, &s, shas, &short);
     for sha in shas {
         let (hit, err) = if !short.is_match(sha) {
             ("", "not a commit sha")
@@ -506,6 +503,43 @@ fn released(args: &[String]) -> i32 {
         println!("{}", v.to_json());
     }
     0
+}
+
+type Resolved<'a> = std::collections::HashMap<&'a str, String>;
+
+/// Each sha `short` accepts resolved to its full id in one cat-file (one the checkout lacks left
+/// out), and the full ids placed on the project's tag line in one walk: None when that walk fails.
+fn place<'a>(
+    proj: &str,
+    s: &scope::Scope,
+    shas: &'a [String],
+    short: &crate::ere::Ere,
+) -> (
+    Resolved<'a>,
+    Option<std::collections::HashMap<String, String>>,
+) {
+    let ok: Vec<&str> = shas
+        .iter()
+        .map(String::as_str)
+        .filter(|x| short.is_match(x))
+        .collect();
+    let full: Resolved = if ok.is_empty() {
+        Default::default()
+    } else {
+        ok.iter()
+            .copied()
+            .zip(tags::resolve(&s.repo, &ok))
+            .filter_map(|(k, v)| Some((k, v?)))
+            .collect()
+    };
+    if full.is_empty() {
+        return (full, Some(Default::default()));
+    }
+    let mut ids: Vec<String> = full.values().cloned().collect();
+    ids.sort();
+    ids.dedup();
+    let hits = tags::first_tags(&s.repo, proj, s.scoped, &s.glob, &ids);
+    (full, hits)
 }
 
 #[cfg(test)]

@@ -7,7 +7,7 @@
 
 use super::scope::{self, Scope};
 use super::tags;
-use crate::json::Value;
+use crate::json::{str_or_null, Value};
 use project_map::Registry;
 use std::cell::OnceCell;
 
@@ -221,17 +221,10 @@ impl Line {
 
     /// `{from, cutter, note}`: the line's facts for a reader that shows them (refresh's history).
     pub fn facts(&self) -> Value {
-        let opt = |s: &str| {
-            if s.is_empty() {
-                Value::Null
-            } else {
-                Value::Str(s.to_string())
-            }
-        };
         Value::obj(vec![
-            ("from", opt(&self.from)),
-            ("cutter", opt(&self.cutter)),
-            ("note", opt(&self.note)),
+            ("from", str_or_null(&self.from)),
+            ("cutter", str_or_null(&self.cutter)),
+            ("note", str_or_null(&self.note)),
         ])
     }
 }
