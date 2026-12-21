@@ -126,7 +126,7 @@ mod tests {
         assert!(runs(&args(&["stats", "--json"])));
         assert!(runs(&args(&["show", "ar-1", "--json"])));
         assert!(!runs(&args(&["show", "ar-1"])));
-        assert!(!runs(&args(&["cancel", "ar-1"])));
+        assert!(!runs(&args(&["drop", "ar-1"])));
         assert!(!runs(&[]));
         assert!(run(&args(&["add", "--project", "x"])).is_none());
     }

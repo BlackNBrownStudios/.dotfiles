@@ -926,7 +926,7 @@ fn human_work_options(env: &Env, file: &Path) -> Res<()> {
             .or_else(|e| no(&format!("agent-ask post: {e}"), EX_MISSING));
     }
     let _ = fs::remove_file(file);
-    no(&format!("agent-ask post: the ask could take {floor} off the queue, work the human asked for, and agent-queue cancels or drops it only on a drop or cancel answer: post it again with --options 'drop=<what dropping does>|keep=<what keeping does>'"), EX_BAD_CALL)
+    no(&format!("agent-ask post: the ask could take {floor} off the queue, work the human asked for, and agent-queue drops it only on a drop or cancel answer: post it again with --options 'drop=<what dropping does>|keep=<what keeping does>'"), EX_BAD_CALL)
 }
 
 /// The judge's first pass: a verdict that joins another ask, a knowledge route, a standing

@@ -58,7 +58,7 @@ load 'fleet_dispatch_reap_ended'
   assert_not_called 'ptask game --owner agent add chore(land)'
   assert_equal "$(grep -c 'validate-fix-crash-11111111 lands its final landing' "$FLEET_DISPATCH_JOURNAL")" 1
   # NEGATIVE CONTROL: with no live validate item, an ended run goes back for its final landing as before.
-  agent-queue cancel validate-fix-crash-11111111 --why test >/dev/null
+  agent-queue drop validate-fix-crash-11111111 --why test >/dev/null
   agent-queue move fix-crash running >/dev/null
   agent-queue set fix-crash session=lab:game-agent-1 >/dev/null
   run cmd_reap

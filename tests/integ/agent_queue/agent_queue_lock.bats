@@ -10,7 +10,7 @@ load 'common'
   "$AQ" add --project game --slug second --after first-missing "y" 2>/dev/null || true
   run "$AQ" add --project game --slug second --after first "y"
   assert_failure; assert_output --partial "no item has that slug"
-  run "$AQ" cancel first
+  run "$AQ" drop first
   assert_failure
   "$AQ" add --project game --slug first "f"
   run "$AQ" bump first urgent

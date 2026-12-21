@@ -570,8 +570,8 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
   stub agent-ask 'echo other-session'
   approved_plan orphan gone-session '- [x] one\n- [ ] two (independent)\n- [ ] three (independent)'
   reconcile_plans
-  agent-queue cancel orphan-p3 >/dev/null
-  agent-queue cancel orphan-p2 >/dev/null
+  agent-queue drop orphan-p3 >/dev/null
+  agent-queue drop orphan-p2 >/dev/null
   run reconcile_plans
   assert_success
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
@@ -611,7 +611,7 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
   assert_output --partial 'Every gap row carries both the goal: and the check: line'
   # once: the next pass, and one after the item was cancelled, add nothing
   reconcile_epics
-  agent-queue cancel verify-gm-5-3 >/dev/null
+  agent-queue drop verify-gm-5-3 >/dev/null
   reconcile_epics
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
   # a gap row landing raises the done count: the next round gets its own check
@@ -653,12 +653,12 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
   # a leaf landing in either rollup raises the summed count: the next round gets its one check
   epics_fixture '[{"name": "playground", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 2}]},
     {"name": "game", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 3}]}]'
-  agent-queue cancel verify-gm-5-4 >/dev/null
+  agent-queue drop verify-gm-5-4 >/dev/null
   reconcile_epics
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-5'
   # the home rollup still holding a leaf open holds it, however landed the playground's reads; a childless
   # home listing (no leaves of its own there) does not, and the verify is still the home's: its epic row is there
-  agent-queue cancel verify-gm-5-5 >/dev/null
+  agent-queue drop verify-gm-5-5 >/dev/null
   epics_fixture '[{"name": "playground", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 4}]},
     {"name": "game", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 2, "done": 3}]}]'
   reconcile_epics
@@ -669,7 +669,7 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-6'
   assert_equal "$(agent-queue show verify-gm-5-6 --json | jq -r .project)" game
   # an automation-off home is the epic's home still: the playground's rollup never takes its verify
-  agent-queue cancel verify-gm-5-6 >/dev/null
+  agent-queue drop verify-gm-5-6 >/dev/null
   epics_fixture '[{"name": "playground", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 1}]},
     {"name": "game", "profile": "bnb", "automation": false, "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 3}]}]'
   reconcile_epics
@@ -726,7 +726,7 @@ died() {
   # outbox, gm-7's in another project's Inbox (routed by its #p:) and gm-8 on an open ask; gm-9's was
   # cancelled by hand. An ask naming verify-gm-5-3 does not name gm-5.
   for s in verify-gm-5-3 verify-gm-6-2 verify-gm-7-4 verify-gm-8-1; do agent-queue move "$s" done --status ok >/dev/null; done
-  agent-queue cancel verify-gm-9-2 >/dev/null
+  agent-queue drop verify-gm-9-2 >/dev/null
   printf '7\tfix(ui): lobby join button #p:game #of/gm-6\n' > "$NOTES_FIXTURE/outbox"
   echo '- fix(ui): rank card missing #p:home #of/gm-7' > "$NOTES_FIXTURE/inbox.home"
   printf 'Ab12Cd\tgame\tbnb\tpending\tquestion\tClose epic gm-8 as it is?\nEf34Gh\tgame\tbnb\tpending\tquestion\tWhy did verify-gm-5-3 end?\n' > "$NOTES_FIXTURE/asks"

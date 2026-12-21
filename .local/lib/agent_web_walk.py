@@ -203,7 +203,7 @@ class Record:
         if not self.added:
             return True
         clean, row = True, self.row
-        cancel = ["agent-queue", "cancel", self.slug, "--as", "moot", "--why", WALK_WHY]
+        cancel = ["agent-queue", "drop", self.slug, "--as", "moot", "--why", WALK_WHY]
         try:
             i = item_of(self.slug, self.run)
         except QueueUnread as e:

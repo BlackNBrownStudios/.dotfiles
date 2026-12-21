@@ -769,7 +769,7 @@ impl<'a> Eval<'a> {
                     h.why = format!("after {s} closed {st}, dead: it never releases (queue {s} again, or set after= without it); who closed it and why: agent-queue show {s}");
                     // The human's own work is theirs to drop: say so before a cleanup loop tries.
                     if !file.is_empty() && human_work(&head(file, "from"), tags) {
-                        h.why.push_str("; a cancel by hand takes --why and --ask <an ask naming it, answered cancel or drop>");
+                        h.why.push_str("; a drop by hand takes --why and --ask <an ask naming it, answered cancel or drop>");
                     }
                     return h;
                 }
@@ -824,7 +824,7 @@ impl<'a> Eval<'a> {
             return match self.memo(tag, |e| e.pr_state(r)).as_str() {
                 "MERGED" => None,
                 // Closed unmerged, it can never release: say so.
-                "CLOSED" => Some((format!("{tag} closed unmerged, never releases: cancel the item or set its tags without it"), true)),
+                "CLOSED" => Some((format!("{tag} closed unmerged, never releases: drop the item or set its tags without it"), true)),
                 _ => held(format!("{tag} not merged")),
             };
         }
@@ -921,7 +921,7 @@ fn no_author_hold(after: &str, tags: &str, file: &str) -> Option<Hold> {
     };
     Some(Hold {
         dead: true,
-        why: format!("a validate item whose after: names no author item, so it validates nothing: dead (cancel it: agent-queue cancel {own} --why \"<its author closed, or its PR landed>\")"),
+        why: format!("a validate item whose after: names no author item, so it validates nothing: dead (drop it: agent-queue drop {own} --why \"<its author closed, or its PR landed>\")"),
         ..Hold::default()
     })
 }

@@ -4,7 +4,7 @@
 # human-ask.sh - the one home of "did the human ask for this", read by agent-queue and fleet-dispatch.
 #
 # It answers the item question only: whose work this is. HUMAN_ASK_JQ's defs for jq (dispatch's pass order,
-# floors and caps) and human_work for shell (agent-queue's cancel guard). requested_tag and the jq `requested`
+# floors and caps) and human_work for shell (agent-queue's drop guard). requested_tag and the jq `requested`
 # def are one test written twice; tests/unit/human_ask.bats pins the two to one truth table. Who is calling is
 # lib/caller.sh's question (agent-panel caller), never this file's.
 # The item questions, in jq (every def reads one queue item):
@@ -17,7 +17,7 @@
 #                   No asker (a row the record does not reach, or an item from before it) keeps the tag's word.
 #   human_urgent_item  an urgent item the human queued
 #   human_plan_item    a phase of a plan the human queued (agent-queue admits no machine filer's plan as approved)
-#   human_work      (shell only) the work the human asked for, as agent-queue's cancel guard protects it: from
+#   human_work      (shell only) the work the human asked for, as agent-queue's drop guard protects it: from
 #                   human, or any #requested row, the asker not read. Wider than human_ask on purpose: a guard
 #                   errs toward keeping the work, a priority rule toward not promoting an agent's follow-up. It
 #                   reads an item with no `from` as not the human's, where human_from reads it as the human's.
