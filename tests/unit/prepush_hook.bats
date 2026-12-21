@@ -404,7 +404,7 @@ PY
   printf 'fn main() {}\n' >"$two/$crate/build.rs"
   git -C "$two" add "$crate/build.rs" && git -C "$two" commit -qm "build script two"
   # one's build script panics outside its own tree, as agent-5's did on a dir agent-13 had deleted
-  printf 'fn main() {\n    assert!(std::path::Path::new("only-in-one").exists(), "ran the build script of another worktree");\n}\n' >"$W/$crate/build.rs"
+  printf 'fn main() {\n    assert!(\n        std::path::Path::new("only-in-one").exists(),\n        "ran the build script of another worktree"\n    );\n}\n' >"$W/$crate/build.rs"
   : >"$W/$crate/only-in-one"
   git -C "$W" add "$crate" && git -C "$W" commit -qm "build script one"
   PREPUSH_CHANGED=$crate/src/main.rs run --separate-stderr hook
