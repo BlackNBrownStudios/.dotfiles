@@ -442,7 +442,12 @@ mod tests {
 
     #[test]
     fn the_plan_rules_default_is_the_bash_entrys() {
-        let entry = include_str!("../../../fleet-dispatch/fleet-dispatch");
+        // Read when the test runs, not embedded: a build input here would have to join the notes
+        // and fleet binary keys (tests/unit/ci_bin_keys.bats).
+        let entry = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../fleet-dispatch/fleet-dispatch"),
+        )
+        .expect("the fleet-dispatch entry");
         let line = entry
             .lines()
             .find(|l| l.starts_with(": \"${DISPATCH_PLAN_RULES:="))
