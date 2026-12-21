@@ -424,7 +424,7 @@ fn one_per_session(env: &Env, owner: &str, blocker: &str) -> Res<()> {
         if a.get("status") != "pending" {
             continue;
         }
-        let mine = stem(&f);
+        let mine = agent_core::paths::file_stem(&f);
         if env.queue().waits(&mine) {
             continue;
         }
@@ -439,11 +439,6 @@ fn one_per_session(env: &Env, owner: &str, blocker: &str) -> Res<()> {
         return no(&format!("One open question per session. Fold this decision into that one: agent-ask drop {mine} superseded, then post one question that covers both (several decisions -> options like 'take-all=<each recommendation>|one-by-one=go through them here', the per-decision detail in --context). If {mine} is moot, drop it and post this one."), EX_BAD_CALL);
     }
     Ok(())
-}
-
-fn stem(f: &Path) -> String {
-    f.file_stem()
-        .map_or(String::new(), |s| s.to_string_lossy().into_owned())
 }
 
 /// question, gate or approval; an ask that would take work the human asked for off the queue is
@@ -727,7 +722,7 @@ fn attended() -> bool {
 /// The session joined ask `file`: say so, then its id, or its answer with `--wait`.
 fn joined_reply(env: &Env, file: &Path, subj: &str, head: &str, wait: bool) -> Out {
     let a = env.ask(file);
-    let id = stem(file);
+    let id = agent_core::paths::file_stem(file);
     if a.routed() {
         eprintln!("agent-ask post: no ask filed: {head} is already an action on the human's sheet; ask {id} stands for it while the row is open, and closing the row answers it and tells this session.");
         return (String::new(), EX_BAD_CALL);
@@ -969,7 +964,7 @@ fn judge_step(env: &Env, file: &Path, kind: &str, extra: &str, wait: bool) -> Ou
         let out = if wait {
             a.get("answer").to_string()
         } else {
-            stem(file)
+            agent_core::paths::file_stem(file)
         };
         return (format!("{out}\n"), 0);
     }
@@ -978,7 +973,7 @@ fn judge_step(env: &Env, file: &Path, kind: &str, extra: &str, wait: bool) -> Ou
 
 /// The id on stdout (the card first in an attended pane), or the answer with `--wait`.
 fn deliver(env: &Env, file: &Path, wait: bool) -> Out {
-    let id = stem(file);
+    let id = agent_core::paths::file_stem(file);
     if attended() {
         eprint!("{}", shown(env, &env.ask(file)));
         eprintln!("End your turn on this question and its numbered options as written above, never on 'filed as ask {id}'.");

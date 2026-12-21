@@ -89,47 +89,76 @@ fn printed(text: Option<String>) -> i32 {
 }
 
 fn run(c: &Call) -> Result<i32, String> {
-    let now = || crate::call::whole::<i64>(c, "--now");
-    let watch = || live::watch_reds().map_err(|e| io::say(&e)).ok();
+    match c.op.as_str() {
+        "red-items" | "reds-queue" | "hold-reds" | "reds-live" | "reds-counts" | "ci-moved" => {
+            run_reds(c)
+        }
+        _ => run_live(c),
+    }
+}
+
+/// The watch reds Sentinel's state holds, None (said) when it cannot be read.
+fn watch() -> Option<crate::bench::triage::WatchReds> {
+    live::watch_reds().map_err(|e| io::say(&e)).ok()
+}
+
+/// `text` printed, exit 0.
+fn shown(text: &str) -> i32 {
+    io::out(text);
+    0
+}
+
+/// The ops over what is red now: rows, logs, watch keys, alerts, runners and units.
+fn run_live(c: &Call) -> Result<i32, String> {
     Ok(match c.op.as_str() {
         "triage-rows" => {
             let gone = std::env::var("TRIAGE_GONE").unwrap_or_default();
-            io::out(&live::triage_rows(io::now(), &gone, watch().as_ref()));
-            0
+            shown(&live::triage_rows(io::now(), &gone, watch().as_ref()))
         }
         "log-lines" => printed(
             live::log_lines(io::now(), &snap(c)?).map(|b| String::from_utf8_lossy(&b).into_owned()),
         ),
-        "log-rows" => {
-            io::out(&String::from_utf8_lossy(&live::log_rows(
-                io::now(),
-                &snap(c)?,
-            )));
-            0
+        "log-rows" => shown(&String::from_utf8_lossy(&live::log_rows(
+            io::now(),
+            &snap(c)?,
+        ))),
+        "red-rows" => shown(&live::red_rows(
+            io::now(),
+            c.flag("--keep").is_some(),
+            &snap(c)?,
+        )),
+        "watch-keys" => {
+            let state = c.word(0, "a watch state")?;
+            shown(&live::watch_reds()?.keys(state))
         }
+        "triage-alerts" => shown(&live::alerts()),
+        "alert-trip" => shown(
+            &live::alert_trip(c.word(0, "a row key")?)
+                .map(|t| format!("{t}\n"))
+                .unwrap_or_default(),
+        ),
+        "runner-verdicts" => shown(&live::runner_verdicts(std::path::Path::new(
+            c.word(0, "a state dir")?,
+        ))),
+        _ => printed(live::failed_units()),
+    })
+}
+
+/// The ops over the red queue items, the cleanup holds and the PR ledger's moved repos.
+fn run_reds(c: &Call) -> Result<i32, String> {
+    let now = || crate::call::whole::<i64>(c, "--now");
+    let lines = |v: Vec<String>| v.into_iter().map(|l| l + "\n").collect::<String>();
+    Ok(match c.op.as_str() {
         "red-items" => printed(live::red_cmd(now()?)),
-        "red-rows" => {
-            let s = snap(c)?;
-            io::out(&live::red_rows(io::now(), c.flag("--keep").is_some(), &s));
-            0
-        }
         "reds-queue" => match gather::queue_items(&super::ops::cache(c)?, now()?) {
-            Ok(items) => {
-                io::out(&(crate::json::Value::Arr(items).to_json() + "\n"));
-                0
-            }
+            Ok(items) => shown(&(crate::json::Value::Arr(items).to_json() + "\n")),
             Err(_) => 1,
         },
         "hold-reds" => {
             let items = crate::json::parse(&c.stdin_text()?)
                 .ok_or("hold-reds: the queue items are no JSON array")?;
             let (records, unread) = hold::reds(now()?, &items, watch().as_ref());
-            io::out(
-                &records
-                    .iter()
-                    .map(|r| r.to_json() + "\n")
-                    .collect::<String>(),
-            );
+            io::out(&lines(records.iter().map(|r| r.to_json()).collect()));
             i32::from(unread)
         }
         "reds-live" => {
@@ -138,44 +167,9 @@ fn run(c: &Call) -> Result<i32, String> {
                 .lines()
                 .filter_map(crate::json::parse)
                 .collect();
-            io::out(
-                &live::reds_live(now()?, &holds, watch().as_ref())
-                    .iter()
-                    .map(|k| k.clone() + "\n")
-                    .collect::<String>(),
-            );
-            0
+            shown(&lines(live::reds_live(now()?, &holds, watch().as_ref())))
         }
-        "watch-keys" => {
-            let state = c.word(0, "a watch state")?;
-            let r = live::watch_reds()?;
-            io::out(&r.keys(state));
-            0
-        }
-        "triage-alerts" => {
-            io::out(&live::alerts());
-            0
-        }
-        "alert-trip" => {
-            if let Some(t) = live::alert_trip(c.word(0, "a row key")?) {
-                io::out(&format!("{t}\n"));
-            }
-            0
-        }
-        "runner-verdicts" => {
-            io::out(&live::runner_verdicts(std::path::Path::new(
-                c.word(0, "a state dir")?,
-            )));
-            0
-        }
-        "failed-units" => printed(live::failed_units()),
-        "reds-counts" => {
-            io::out(&gather::counts(&super::ops::cache(c)?, now()?));
-            0
-        }
-        _ => {
-            io::out(&(hold::ci_moved(&hold::Ledger::read()).to_json() + "\n"));
-            0
-        }
+        "reds-counts" => shown(&gather::counts(&super::ops::cache(c)?, now()?)),
+        _ => shown(&(hold::ci_moved(&hold::Ledger::read()).to_json() + "\n")),
     })
 }

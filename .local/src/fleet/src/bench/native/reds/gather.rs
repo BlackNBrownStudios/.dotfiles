@@ -404,6 +404,21 @@ pub fn skills_verb(args: &[String]) -> i32 {
 /// `fleet-bench landed [--project P] [--days N] [--json]`: what the work that landed was, where it
 /// came from, what it was for, what it cost and what of it held (src/bench/landed.rs scores).
 pub fn landed_verb(args: &[String]) -> i32 {
+    let (json, project) = match landed_args(args) {
+        Ok(a) => a,
+        Err(rc) => return rc,
+    };
+    match landed_run(&project, json) {
+        Ok(rc) => rc,
+        Err(e) => {
+            io::say(&e);
+            1
+        }
+    }
+}
+
+/// landed's flags: (--json, the project); --days sets LANDED_DAYS. Err is the usage exit, said.
+fn landed_args(args: &[String]) -> Result<(bool, String), i32> {
     let (mut json, mut project) = (false, "agent-runtime".to_string());
     let mut i = 0;
     while i < args.len() {
@@ -414,7 +429,7 @@ pub fn landed_verb(args: &[String]) -> i32 {
                     Some(p) => project = p.clone(),
                     None => {
                         io::say("landed: --project needs a name");
-                        return 2;
+                        return Err(2);
                     }
                 }
                 i += 1;
@@ -422,67 +437,63 @@ pub fn landed_verb(args: &[String]) -> i32 {
             "--days" => {
                 let Some(d) = day_count(args.get(i + 1)) else {
                     io::say("landed: --days takes a day count");
-                    return 2;
+                    return Err(2);
                 };
                 std::env::set_var("LANDED_DAYS", d);
                 i += 1;
             }
             _ => {
                 io::say("usage: fleet-bench landed [--project P] [--days N] [--json]");
-                return 2;
+                return Err(2);
             }
         }
         i += 1;
     }
-    let run = || -> Result<i32, String> {
-        let days = conf::whole("LANDED_DAYS")?;
-        std::env::set_var("REDS_DAYS", days.to_string());
-        let cache = Cache::open()?;
-        let now = io::now();
-        let ingest = reads::ingest_path(&cache);
-        if !io::readable(&ingest) {
-            return Err(
-                "landed: the chain event log cannot be read ($BENCH_INGEST, or the lease holder's)"
-                    .into(),
-            );
-        }
-        let items = done_items(&cache, now, days).ok_or_else(|| {
-            format!(
-                "landed: the queue's done items cannot be read ({})",
-                conf::get("BENCH_DONE_ITEMS_CMD")
-            )
-        })?;
-        let items = io::Temp::new(items.as_bytes())?;
-        let (reds, _keep) = reds_flag(&cache, now)?;
-        let effect = conf::bench_dir()?.join("effect.jsonl");
-        let effect = io::Temp::new(&std::fs::read(effect).unwrap_or_default())?;
-        let mut a: Vec<String> = vec![
-            "landed-json".into(),
-            "--project".into(),
-            project.clone(),
-            "--days".into(),
-            days.to_string(),
-            "--now".into(),
-            now.to_string(),
-            "--outcomes-dir".into(),
-            path(conf::outcomes_dir())?,
-            "--ingest".into(),
-            ingest.display().to_string(),
-            "--items".into(),
-            items.arg(),
-            "--effect".into(),
-            effect.arg(),
-        ];
-        a.extend(reds);
-        Ok(score(a, json, "landed-table"))
-    };
-    match run() {
-        Ok(rc) => rc,
-        Err(e) => {
-            io::say(&e);
-            1
-        }
+    Ok((json, project))
+}
+
+/// landed's gather: its inputs read, then landed-json (and with no --json, landed-table) scores them.
+fn landed_run(project: &str, json: bool) -> Result<i32, String> {
+    let days = conf::whole("LANDED_DAYS")?;
+    std::env::set_var("REDS_DAYS", days.to_string());
+    let cache = Cache::open()?;
+    let now = io::now();
+    let ingest = reads::ingest_path(&cache);
+    if !io::readable(&ingest) {
+        return Err(
+            "landed: the chain event log cannot be read ($BENCH_INGEST, or the lease holder's)"
+                .into(),
+        );
     }
+    let items = done_items(&cache, now, days).ok_or_else(|| {
+        format!(
+            "landed: the queue's done items cannot be read ({})",
+            conf::get("BENCH_DONE_ITEMS_CMD")
+        )
+    })?;
+    let items = io::Temp::new(items.as_bytes())?;
+    let (reds, _keep) = reds_flag(&cache, now)?;
+    let effect = conf::bench_dir()?.join("effect.jsonl");
+    let effect = io::Temp::new(&std::fs::read(effect).unwrap_or_default())?;
+    let mut a: Vec<String> = vec![
+        "landed-json".into(),
+        "--project".into(),
+        project.into(),
+        "--days".into(),
+        days.to_string(),
+        "--now".into(),
+        now.to_string(),
+        "--outcomes-dir".into(),
+        path(conf::outcomes_dir())?,
+        "--ingest".into(),
+        ingest.display().to_string(),
+        "--items".into(),
+        items.arg(),
+        "--effect".into(),
+        effect.arg(),
+    ];
+    a.extend(reds);
+    Ok(score(a, json, "landed-table"))
 }
 
 #[cfg(test)]

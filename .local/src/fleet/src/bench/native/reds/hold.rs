@@ -463,72 +463,100 @@ pub fn reds(now: i64, items: &Value, watch: Option<&triage::WatchReds>) -> (Vec<
         }
     }
     let hold_s = (conf::whole("HOLD_HOURS").unwrap_or(24) * 3600) as f64;
-    let (mut out, mut unread) = (Vec::new(), false);
-    let w = "fleet-liveness";
-    if let Some(since) = watch
-        .and_then(|r| r.tripped_since(w, now))
-        .and_then(|s| s.trim().parse::<i64>().ok())
-    {
-        let near = holds::near_trip(&merges, since as f64, hold_s).unwrap_or_else(|e| {
-            io::say(&format!("hold: {e}"));
-            unread = true;
-            Vec::new()
-        });
-        if !near.is_empty() {
-            let reach = liveness_reach().unwrap_or_else(|| {
-                io::say("hold: cannot read the fleet-liveness probe output");
-                unread = true;
-                Vec::new()
-            });
-            let (hits, u) = reaching(near, &reach);
-            unread |= u;
-            if !hits.is_empty() {
-                out.push(holds::trip_record(since, w, hits));
-            }
-        }
-    }
+    let (mut out, mut unread) = liveness_hold(now, watch, &merges, hold_s);
     let stale = conf::get("MAIN_STALE_HOURS")
         .trim()
         .parse::<f64>()
         .unwrap_or(0.0);
     let repos: BTreeSet<String> = merges.iter().map(|m| m.at("repo").text()).collect();
     for repo in repos {
-        let runs = match runs(&ledger, &repo) {
-            Ok(r) => r,
-            Err(5) => continue,
-            Err(3) => {
-                io::say(&format!("hold: {repo} is not in the run ledger (schedules-sync repos), so nothing guards its main"));
-                unread = true;
-                continue;
+        let (recs, u) = repo_holds(&ledger, &repo, &merges, hold_s, stale);
+        out.extend(recs);
+        unread |= u;
+    }
+    (out, unread)
+}
+
+/// The fleet-liveness record, when it is tripped and a cleanup merge near its trip could reach a
+/// runner its probe names; the bool is true when a read failed.
+fn liveness_hold(
+    now: i64,
+    watch: Option<&triage::WatchReds>,
+    merges: &[Value],
+    hold_s: f64,
+) -> (Vec<Value>, bool) {
+    let w = "fleet-liveness";
+    let Some(since) = watch
+        .and_then(|r| r.tripped_since(w, now))
+        .and_then(|s| s.trim().parse::<i64>().ok())
+    else {
+        return (Vec::new(), false);
+    };
+    let mut unread = false;
+    let near = holds::near_trip(merges, since as f64, hold_s).unwrap_or_else(|e| {
+        io::say(&format!("hold: {e}"));
+        unread = true;
+        Vec::new()
+    });
+    if near.is_empty() {
+        return (Vec::new(), unread);
+    }
+    let reach = liveness_reach().unwrap_or_else(|| {
+        io::say("hold: cannot read the fleet-liveness probe output");
+        unread = true;
+        Vec::new()
+    });
+    let (hits, u) = reaching(near, &reach);
+    let out = if hits.is_empty() {
+        Vec::new()
+    } else {
+        vec![holds::trip_record(since, w, hits)]
+    };
+    (out, unread || u)
+}
+
+/// The records of each green streak on `repo` main that a cleanup merge broke; the bool is true
+/// when a read failed. A repo the ledger lists for its PRs alone is skipped quietly.
+fn repo_holds(
+    ledger: &Ledger,
+    repo: &str,
+    merges: &[Value],
+    hold_s: f64,
+    stale: f64,
+) -> (Vec<Value>, bool) {
+    let runs = match runs(ledger, repo) {
+        Ok(r) => r,
+        Err(5) => return (Vec::new(), false),
+        Err(3) => {
+            io::say(&format!("hold: {repo} is not in the run ledger (schedules-sync repos), so nothing guards its main"));
+            return (Vec::new(), true);
+        }
+        Err(_) => {
+            io::say(&format!("hold: cannot read the runs on {repo} main"));
+            return (Vec::new(), true);
+        }
+    };
+    let all = Value::Arr(runs.clone());
+    let live = match crate::streaks::live(runs, stale) {
+        Ok(l) => l,
+        Err(e) => {
+            io::say(&format!("hold: the runs on {repo} main: {e}"));
+            return (Vec::new(), true);
+        }
+    };
+    let (mut out, mut unread) = (Vec::new(), false);
+    for s in crate::streaks::streaks(&live)
+        .iter()
+        .filter(|s| s.at("green").truthy())
+    {
+        match streak(ledger, repo, s, &all, merges, hold_s) {
+            Ok((rec, u)) => {
+                out.extend(rec);
+                unread |= u;
             }
-            Err(_) => {
-                io::say(&format!("hold: cannot read the runs on {repo} main"));
-                unread = true;
-                continue;
-            }
-        };
-        let all = Value::Arr(runs.clone());
-        let live = match crate::streaks::live(runs, stale) {
-            Ok(l) => l,
             Err(e) => {
-                io::say(&format!("hold: the runs on {repo} main: {e}"));
+                io::say(&e);
                 unread = true;
-                continue;
-            }
-        };
-        for s in crate::streaks::streaks(&live)
-            .iter()
-            .filter(|s| s.at("green").truthy())
-        {
-            match streak(&ledger, &repo, s, &all, &merges, hold_s) {
-                Ok((rec, u)) => {
-                    out.extend(rec);
-                    unread |= u;
-                }
-                Err(e) => {
-                    io::say(&e);
-                    unread = true;
-                }
             }
         }
     }

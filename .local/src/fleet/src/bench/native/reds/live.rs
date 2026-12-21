@@ -216,11 +216,6 @@ pub fn confs() -> Vec<PathBuf> {
     v
 }
 
-fn stem(p: &Path) -> String {
-    p.file_stem()
-        .map_or(String::new(), |s| s.to_string_lossy().into_owned())
-}
-
 /// The runner's name when it is scheduled, None for one fired by hand: fleet-liveness's roster. A
 /// retired runner keeps its state dir, and a conf with no SCHEDULE or AUTOSTART=yes is fired by
 /// hand, so neither can count as bad.
@@ -232,7 +227,7 @@ fn scheduled_runner(c: &Path, text: &str) -> Option<String> {
         .then(|| {
             conf_value(text, "NAME")
                 .filter(|n| !n.is_empty())
-                .unwrap_or_else(|| stem(c))
+                .unwrap_or_else(|| agent_core::paths::file_stem(c))
         })
 }
 
@@ -256,7 +251,7 @@ pub fn runner_verdicts(sd: &Path) -> String {
         if text.lines().any(|l| call.is_match(l)) {
             continue;
         }
-        let lane = stem(&c);
+        let lane = agent_core::paths::file_stem(&c);
         if settings
             .as_ref()
             .is_some_and(|s| s.runner_enabled(&lane, &c) == "no")
@@ -266,48 +261,60 @@ pub fn runner_verdicts(sd: &Path) -> String {
         let Some(name) = scheduled_runner(&c, &text) else {
             continue;
         };
-        let last = sd.join(&name).join("last-outcome");
-        let v = std::fs::read_to_string(&last)
-            .ok()
-            .and_then(|t| {
-                t.lines()
-                    .next()
-                    .and_then(|l| l.split_whitespace().next())
-                    .map(str::to_string)
-            })
-            .unwrap_or_default();
-        let ten = crate::output(
-            std::process::Command::new("fleet-lease")
-                .args(["tenure", "--lane", &lane])
-                .env("AGENTCTL_CONF_DIR", conf::get("LEDGER_CONF_DIR"))
-                .stdin(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null()),
-        );
-        let (rc, ten) = match ten {
-            Ok(o) => (
-                o.status.code().unwrap_or(1),
-                String::from_utf8_lossy(&o.stdout).trim().to_string(),
-            ),
-            Err(_) => (127, String::new()),
-        };
+        let (rc, tenure) = lease_tenure(&lane);
         if rc == 1 {
             continue;
         }
-        let at = std::fs::metadata(&last)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_secs() as i64);
-        let tenure = ten
-            .parse::<i64>()
-            .ok()
-            .filter(|_| ten.bytes().all(|b| b.is_ascii_digit()));
+        let (v, at) = last_outcome(&sd.join(&name).join("last-outcome"));
         if rc == 0 && matches!((tenure, at), (Some(t), Some(a)) if a < t) {
             continue;
         }
         out += &format!("{name}\t{v}\n");
     }
     out
+}
+
+/// `fleet-lease tenure --lane <lane>`: its exit (127 with no fleet-lease) and the epoch this
+/// machine's tenure began, when it printed one.
+fn lease_tenure(lane: &str) -> (i32, Option<i64>) {
+    let ten = crate::output(
+        std::process::Command::new("fleet-lease")
+            .args(["tenure", "--lane", lane])
+            .env("AGENTCTL_CONF_DIR", conf::get("LEDGER_CONF_DIR"))
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null()),
+    );
+    let (rc, ten) = match ten {
+        Ok(o) => (
+            o.status.code().unwrap_or(1),
+            String::from_utf8_lossy(&o.stdout).trim().to_string(),
+        ),
+        Err(_) => (127, String::new()),
+    };
+    let tenure = ten
+        .parse::<i64>()
+        .ok()
+        .filter(|_| ten.bytes().all(|b| b.is_ascii_digit()));
+    (rc, tenure)
+}
+
+/// A runner's last-outcome file: its verdict (the first word, "" when unread) and when it was written.
+fn last_outcome(last: &Path) -> (String, Option<i64>) {
+    let v = std::fs::read_to_string(last)
+        .ok()
+        .and_then(|t| {
+            t.lines()
+                .next()
+                .and_then(|l| l.split_whitespace().next())
+                .map(str::to_string)
+        })
+        .unwrap_or_default();
+    let at = std::fs::metadata(last)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64);
+    (v, at)
 }
 
 /// key, text and priority for each scheduled runner whose last-outcome is FAILED (#high) or

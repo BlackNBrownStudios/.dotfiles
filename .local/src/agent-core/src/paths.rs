@@ -102,6 +102,12 @@ pub fn stem<'a>(name: &'a str, ext: &str) -> &'a str {
     strip_suffix(name, ext).unwrap_or(name)
 }
 
+/// The path's file name without its last extension, "" for a path with none (`Path::file_stem`).
+pub fn file_stem(p: &Path) -> String {
+    p.file_stem()
+        .map_or(String::new(), |s| s.to_string_lossy().into_owned())
+}
+
 /// The folders directly under `dir`, any name, a symlink to one included; none when it cannot be
 /// read.
 pub fn subdirs(dir: &Path) -> Vec<PathBuf> {
