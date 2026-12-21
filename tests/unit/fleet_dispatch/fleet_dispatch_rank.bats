@@ -513,13 +513,13 @@ man   unjudged  app app row  [#high, alpha]  blocked: no worker covers app: it i
   assert_equal "$(row_priority '- [ ] chore(app): prune the cache #low')" low
 }
 
-@test "rank: cleanup goes first, then the feed rank; why names due and #requested, and a lookalike tag is not #requested" {
+@test "rank: a #requested row goes first, then cleanup, then the feed rank; why names due and #requested, and a lookalike tag is not #requested" {
   c() { jq -cn --arg k "$1" --argjson fr "$2" --argjson cl "$3" --arg t "$4" --argjson pr "$5" \
     "$RANK_JQ"'{key: $k, wrank: 0, prio: $pr, frank: $fr, cleanup: $cl, stage: "beta", text: "- [ ] \($k) \($t)"} | rank_fields("2026-11-05")'; }
   cands=$(c urgent "$(fk 3 0 1)" 1 '#urgent' 0; c cleanup "$(fk 3 2 1)" 0 '#low' 3; c asked "$(fk 3 2 0)" 1 '#low #requested' 3
     c due "$(fk 1 1 1)" 1 '#high #due1105' 1; c lookalike "$(fk 3 1 1)" 1 '#requested-ish' 1)
   run jq -sr "$RANK_JQ"'rank | map(.key) | join(" ")' <<<"$cands"
-  assert_output 'cleanup due urgent lookalike asked'
+  assert_output 'asked cleanup due urgent lookalike'
   run jq -sr "$RANK_JQ"'rank[] | select(.key == "asked") | .why' <<<"$cands"
   assert_output 'requested, #low, beta'
   run jq -sr "$RANK_JQ"'rank[] | select(.key == "due") | .why' <<<"$cands"

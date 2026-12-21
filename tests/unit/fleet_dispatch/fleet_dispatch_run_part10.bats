@@ -30,7 +30,7 @@ load 'run'
   line=$(grep 'pass steps: ' <<<"$output")
   for step in 'reap wait' 'reap rows' 'reap jobs' 'reap settle-after' 'reap ask-held' 'reap landed' 'reap queued-merged' 'reap sessions' 'reap replays' 'reap orphans' \
       'reap held rows' 'reap answered gates' 'reap moved gates' 'reap plans' 'reap epics' scan gates triage \
-      exits beside pace room asks preempt top-ups floors fill 'rest (1 started)' judge; do
+      exits beside pace room promote preempt top-ups floors fill 'rest (1 started)' judge; do
     [[ "$line" == *"$step "[0-9]*s* ]] || fail "no $step step in: $line"
   done
   # The line is on stderr, which fleet-triage triage greps with TRIAGE_ERR_RE: a step name that matches it

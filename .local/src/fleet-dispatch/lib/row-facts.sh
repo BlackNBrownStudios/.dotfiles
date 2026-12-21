@@ -582,9 +582,7 @@ signed_ok() {
 # work, which picks takes with no verdict save `failed` or a compliance skip no sign-off lifts (`signed`, signed_ok; compliance_held, ar-10537) (a human-owned row is still judged, since only the verdict says the
 # human's row is agent work). `owner` also picks the worker and is the verdict key (ar-7683); `lane` is the owner the
 # list was read by, where every write goes. When the
-# gates could not be read (GATES_FAILED) it lists no row but under suggest. REQUESTED_ONLY (status's
-# requested read), SPRINT_ONLY and ASK_ONLY (fill_day's floors) read only their rows (floor_row), in the projects
-# that can hold one (floor_project); ONLY_PROJECT reads that one project alone (trainee_rows' split). A project off_project names is no candidate: it says why under OFF_SAY (the `candidates`
+# gates could not be read (GATES_FAILED) it lists no row but under suggest. ONLY_PROJECT reads that one project alone (trainee_rows' split). A project off_project names is no candidate: it says why under OFF_SAY (the `candidates`
 # command, and a pass's one judge read, so not once per read), and suggest lists its agent rows with that reason.
 cmd_candidates() {
   local judged prof name sheet _v stage draft scope repo lane key text rank worker tier line today nobody active poff recs
@@ -604,7 +602,6 @@ cmd_candidates() {
     while IFS=$'\t' read -r name sheet _v _; do
       [ -n "$name" ] || continue
       [ -z "${ONLY_PROJECT:-}" ] || [ "$name" = "$ONLY_PROJECT" ] || continue
-      ! floor_pass || floor_project "$name" || continue
       stage=$(stage_of "$sheet"); draft=$(stage_scope "$stage") || continue
       poff=$(off_project "$name")
       [ -z "$poff" ] || [ "${SUGGEST:-0}" = 1 ] || { [ "${OFF_SAY:-0}" != 1 ] || say "$poff"; continue; }
@@ -635,7 +632,6 @@ cmd_candidates() {
           [ -n "${WF[$key]+x}" ] || continue
           IFS=$ROW_US read -r own tier t3tier rank worker wtier nobody authpr line dsig prio priority rsize <<<"${WF[$key]}"
           fgates=''; [ "$own" != agent ] || [ -n "$gwait" ] || fgates=$gates
-          ! floor_pass || floor_row "$name" "$text" "$key" || continue
           if [ -n "$poff" ] || [ -z "$worker" ]; then
             # suggest shows the agent rows no worker takes too, after the ones one does.
             [ "${SUGGEST:-0}" = 1 ] && [ "$own" = agent ] || continue
@@ -678,26 +674,6 @@ cmd_candidates() {
     done < <(notes --profile "$prof" projects 2>/dev/null)
   done
   return "$wrc"
-}
-
-# floor_pass -> 0 when a scan reads the board for one floor's rows alone (REQUESTED_ONLY, SPRINT_ONLY,
-# ASK_ONLY), which every scan under it then filters by floor_project and floor_row.
-floor_pass() { [ -n "${REQUESTED_ONLY:-}${SPRINT_ONLY:-}${ASK_ONLY:-}" ]; }
-
-# floor_project <project> -> 0 for a project a floor pass may find a row in: any under REQUESTED_ONLY or
-# ASK_ONLY, one with an unstarted open sprint row (SPRINT_PROJECT) under the sprint top-up.
-floor_project() {
-  [ -n "${REQUESTED_ONLY:-}${ASK_ONLY:-}" ] && return 0
-  [ -n "${SPRINT_ONLY:-}" ] && [ -n "${SPRINT_PROJECT[$1]:-}" ]
-}
-
-# floor_row <project> <row> [id] -> 0 for a row a floor pass may read: a `#requested` row under
-# REQUESTED_ONLY, a row an open sprint holds (row_sprint on <id>) under SPRINT_ONLY, and a fresh ask row (ASK_ROW)
-# under ASK_ONLY. It sets SPRINT (row_sprint_set), so a walk copies its own before it calls this.
-floor_row() {
-  [ -n "${REQUESTED_ONLY:-}" ] && [[ "${2%%<!--*}" =~ (^|[[:space:]])#requested([[:space:]]|$) ]] && return 0
-  [ -n "${ASK_ONLY:-}" ] && [ -n "${ASK_ROW["$1"$'\t'"${3:-}"]:-}" ] && return 0
-  [ -n "${SPRINT_ONLY:-}" ] && [ -n "${3:-}" ] && row_sprint_set "$1" "$3" && [ "$SPRINT" = 0 ]
 }
 
 # all_open -- candidates without the judged filter: every open, eligible row

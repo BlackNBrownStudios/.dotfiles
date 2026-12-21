@@ -161,24 +161,21 @@ fill_promote_held() {
   echo "promote is held, so no row is promoted (${held#held: })"
 }
 
-# fill_day [floor] -- promote every row day_picks offers into the queue, `from: board:`: no count, so promote never
-# reads how deep the queue is. A cleanup row's item is
-# tagged `cleanup`, and every item `tier<N>` (item_tier). With `sprint` or `ask` (sprint_top_up's and ask_top_up's
-# floors, on every pass) every scan under it, the judge's included when this pass has not judged yet, reads only
-# those rows (floor_row). FILL_DRAINED is set when a real fill with no floor ran, which promote_ready reads.
+# fill_day -- promote every row day_picks offers into the queue, `from: board:`: no count, so promote never
+# reads how deep the queue is. The pass calls it once, early, so a requested or sprint row (RANK_JQ ranks them first)
+# is queued before the preempt and the queue pass read the queue. A cleanup row's item is tagged `cleanup`, and
+# every item `tier<N>` (item_tier). FILL_DRAINED is set when a real fill ran, which promote_ready reads.
 fill_day() {
-  local picked c tags pl SPRINT_ONLY=${SPRINT_ONLY:-} ASK_ONLY=${ASK_ONLY:-}
-  [ "${1:-}" != sprint ] || SPRINT_ONLY=1
-  [ "${1:-}" != ask ] || ASK_ONLY=1
+  local picked c tags pl
   local filled_projects=''
   FILLED=0 FLOOR_SHORT='' FILL_DRAINED=''
-  # The promote hold stops a fill; then a real fill wants its board up to origin, but not the `ask` floor (promote reads its gates).
-  FILL_HELD=$(fill_promote_held) || [ "$DRY" = 1 ] || [ -n "$ASK_ONLY" ] || stores_fresh board 'fill held: this store could not be brought up to origin, so its board may be behind' || FILL_HELD="this store could not be brought up to origin, so no row is promoted from a board that may be behind"
+  # The promote hold stops a fill; then a real fill wants its board up to origin.
+  FILL_HELD=$(fill_promote_held) || [ "$DRY" = 1 ] || stores_fresh board 'fill held: this store could not be brought up to origin, so its board may be behind' || FILL_HELD="this store could not be brought up to origin, so no row is promoted from a board that may be behind"
   [ -z "$FILL_HELD" ] || { say "fill: $FILL_HELD"; return 0; }
   load_pool_idle   # once, before the judge's and the picks' subshells
   judge_once || return 1
   picked=$(day_picks)
-  [ -n "${1:-}" ] || [ "$DRY" = 1 ] || FILL_DRAINED=1
+  [ "$DRY" = 1 ] || FILL_DRAINED=1
   while IFS= read -r c; do
     [ -n "$c" ] || continue
     FILLED=$(( FILLED + 1 )); filled_projects+="$(jq -r '.project // ""' <<<"$c") "
@@ -192,7 +189,7 @@ fill_day() {
     fi
   done <<<"$picked"
   [ "$FILLED" = 0 ] || [ "$DRY" = 1 ] || unset NEXT_QUEUED   # promoted rows changed the queue (pass_queue)
-  [ -n "${1:-}" ] || floor_shortfall "$filled_projects"   # the main fill: say what a project class lacks
+  floor_shortfall "$filled_projects"   # say what a project class lacks
   return 0
 }
 
@@ -272,7 +269,7 @@ floor_shorts_keep() {
 #     any other (not approved, or its own session still holds it) holds the epic for the human.
 #  3. the board: its agent-lane leaves stay there, and dispatch takes them leaf by leaf. The human's
 #     own Start ([repeat], cmd_promote) tags each open s or m one whose kind dispatches
-#     (kind_off) #requested, so the requested floor takes them first; an l or xl leaf is named
+#     (kind_off) #requested, so the promote ranks them first; an l or xl leaf is named
 #     as needing a plan (row-state shapes it as it does any l row).
 # rc 1, the why said, when nothing is taken; else rc 0 with nothing for the caller to start, and what
 # was taken in EPIC_TOOK (cmd_start --brief says it).
@@ -937,7 +934,6 @@ t3_rows() {
       [ -n "$name" ] || continue
       [ -z "${ONLY_PROJECT:-}" ] || [ "$name" = "$ONLY_PROJECT" ] || continue
       [ -z "$(off_project "$name")" ] || continue
-      ! floor_pass || floor_project "$name" || continue
       stage=$(stage_of "$sheet"); draft=$(stage_scope "$stage") || continue
       repo=$(project_repo_path "$name")
       [ -n "$repo" ] && [ -d "$repo" ] || continue
@@ -964,7 +960,6 @@ t3_rows() {
         # A gated row starts with no verdict (t3_ready), so only a #tier/3 tag makes one tier 3 here;
         # an untagged one stays with the worker path, where the board worker takes it.
         [ -z "$gates" ] || [ "$t" = 3 ] || continue
-        ! floor_pass || floor_row "$name" "$text" "$key" || continue
         x=${DET["$name"$'\t'agent$'\t'"$key"]:-$'0\t""'}
         planned=${x%%$'\t'*} dj=${x#*$'\t'}
         held "$name" agent "$key" "$line" "$dsig" && continue
