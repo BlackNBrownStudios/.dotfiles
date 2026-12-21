@@ -591,7 +591,9 @@ STUB
   run agent-queue show land-crit-01234567 --json
   assert_success
   assert_equal "$(jq -r '[.state, .priority, .from] | join("|")' <<<"$output")" 'queued|high|auto:validate'
-  assert_equal "$(jq -r "$(cat "$REPO_ROOT/.local/lib/land-step.jq")"' lands_pr("o/r#42")' <<<"$output")" true
+  run agent-queue owner-check --self crit --land-steps --pr o/r#42
+  assert_failure 3
+  assert_output --regexp $'^o/r#42\tland-crit-01234567\tqueued\t'
   # A queue run that reads merged while the PR still reads OPEN fails after the store's pr-merge and goes through the same
   # handoff; land-crit-01234567 already exists, so it is not duplicated.
   echo "$GATE_LISTED" >"$NOTES_FIXTURE/checks.cancelled"

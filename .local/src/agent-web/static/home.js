@@ -195,7 +195,7 @@ async function propDecide(verb, id) {
   hst.prop.err = null;
   renderHome();
   // Pending until Home is read again, so the decided row never offers its buttons twice.
-  try { await mutate({ route: "/api/proposals/" + verb, params: { id }, pending: `prop:${id}:${verb}`, after: refreshHome, throws: true }); } catch (e) { hst.prop.err = e.message; refreshHome(); }
+  try { await mutate({ action: "proposal-" + verb, params: { target: id }, pending: `prop:${id}:${verb}`, after: refreshHome, throws: true }); } catch (e) { hst.prop.err = e.message; refreshHome(); }
 }
 
 const needKey = (n) => `${n.kind}:${n.id}`;
@@ -290,7 +290,7 @@ async function closeSheetRow(id, project) {
     return { verb, [how]: v, ...rowTarget(r) };
   };
   try {
-    await mutate({ route: "/api/board", params, pending: `close:${id}`, invalidates: ["/api/board", "/api/projects"], after: refreshHome, throws: true });
+    await mutate({ action: "board-write", params, pending: `close:${id}`, invalidates: ["/api/board", "/api/projects"], after: refreshHome, throws: true });
     delete hst.close[id];
     hst.open.delete(`sheet:${id}`);
     renderHome();

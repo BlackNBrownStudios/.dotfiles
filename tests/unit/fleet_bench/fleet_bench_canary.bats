@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench, the canary eval set (lib/canary.sh): verify, the oracles, start and score in a worktree, control, dream and shepherd lanes.
+# fleet-bench, the canary eval set (src/fleet/src/bench/canary_cmd): verify, the oracles, start and score in a worktree, control, dream and shepherd lanes.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 # shard-seconds: 15 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 

@@ -32,6 +32,7 @@ pub mod glob;
 pub mod glue;
 pub mod handverbs;
 pub mod hold;
+pub mod hub;
 pub mod humanwork;
 pub mod itemevent;
 pub mod items;

@@ -81,7 +81,7 @@ fn fold_item(exceptions: &[Line], gate: Option<&str>, item: Option<&str>) -> (Ve
 
 /// The queue-starved probe's branches as `fleet-dispatch stats` publishes them (`starve_<branch>`,
 /// the record `fleet-dispatch starved` writes), in the order their lines are raised. Hold and item
-/// are dispatch's (queued -> running); unowned rows, unjudged rows, low water and a held fill are
+/// are dispatch's (queued -> running); unowned rows, unjudged rows and a held fill are
 /// promote's (backlog -> queued), which a dispatch pass cannot clear. A twin (one slug in two active
 /// queue files) rides its own line too: no pass or gate clears it, only deleting the extra copy. So
 /// does a row-state record that fails to write every pass (`rowstate`), which leaves rows unnamed. Failing
@@ -92,8 +92,7 @@ fn fold_item(exceptions: &[Line], gate: Option<&str>, item: Option<&str>) -> (Ve
 /// item with a board row held over an hour on what that row could carry) rides its own line too: no start
 /// clears it, only reap returning the item to its row.
 const TRIPS: &[&str] = &[
-    "failing", "stalled", "hold", "item", "twin", "held", "rows", "rowstate", "unjudged", "low",
-    "fill",
+    "failing", "stalled", "hold", "item", "twin", "held", "rows", "rowstate", "unjudged", "fill",
 ];
 
 /// A branch whose line rides dispatch's starve sentence; the rest each say their own line. `unnamed`
@@ -140,7 +139,7 @@ fn promote_says(trip: &str, rows: i64) -> String {
         "rowstate" => "The row-state record failed to write on every pass, so no stuck row can be named".into(),
         "fill" => "The fill held pass after pass on a board behind origin, with rows to pick".into(),
         "held" => "Queue items sat held over an hour on a gate their board row could carry".into(),
-        _ => "Up next ran low with rows to pick and no start".into(),
+        _ => format!("The queue-starved watch tripped on {trip}"),
     }
 }
 
@@ -161,7 +160,7 @@ fn cut_line(cut: Option<i64>, runnable: Option<i64>) -> Option<(Level, String, &
 /// a renamed command is one edit here.
 fn act(key: &str) -> &'static str {
     match key {
-        "pace" | "units" | "state" | "low" => "Run fleet-dispatch headroom",
+        "pace" | "units" | "state" => "Run fleet-dispatch headroom",
         "rows" | "rowstate" => "Run fleet-dispatch row-state --dry-run",
         "unjudged" => "Run agentctl logs fleet-dispatch",
         "fill" => "Run store-sync, which says why the store cannot reach origin",
@@ -208,7 +207,7 @@ fn to(key: &str) -> &'static str {
     match key {
         "pace" | "units" | "machine" | "room" | "usage" | "github" | "hold" | "restore"
         | "state" | "cut" | "blocked" | "starved" | "unnamed" | "twin" | "held" => UP_NEXT,
-        "rows" | "rowstate" | "unjudged" | "low" | "fill" => BACKLOG,
+        "rows" | "rowstate" | "unjudged" | "fill" => BACKLOG,
         "flapping" | "failed" | "failing" | "stopped" | "late" | "nofeed" => "#sessions/runners",
         "shepherd" | "stalled" => "#sessions/shepherd",
         _ => "",
@@ -221,7 +220,7 @@ fn to(key: &str) -> &'static str {
 fn node(key: &str) -> &'static str {
     match key {
         "shepherd" | "stalled" => "running",
-        "rows" | "rowstate" | "unjudged" | "low" | "fill" => "promote",
+        "rows" | "rowstate" | "unjudged" | "fill" => "promote",
         _ => "dispatch",
     }
 }
@@ -1136,17 +1135,7 @@ pub(crate) mod tests {
             "watch_queue_starved.tripped=1",
             "summary_dispatch.starve_rows=13",
         ];
-        // Low water and unjudged rows are promote's too.
-        let low = judge(&[kv[0], "summary_dispatch.starve_low=1"]);
-        let l = low.lines(Ready::default);
-        assert_eq!(
-            (l[0].text.full(), l[0].act.full(), l[0].node),
-            (
-                "Up next ran low with rows to pick and no start",
-                "Run fleet-dispatch headroom",
-                "promote"
-            )
-        );
+        // Unjudged rows are promote's too.
         let unjudged = judge(&[kv[0], "summary_dispatch.starve_unjudged=1"]);
         assert_eq!(unjudged.lines(Ready::default)[0].node, "promote");
         // An item trip beside a rows trip: dispatch's line leads, promote's follows.

@@ -79,7 +79,7 @@ setup() {
   assert_line AGENT_CALL_CONTEXT
 }
 
-# md_render.bats, panel_lib.bats and questions_panel.bats assert on colour escapes, which either
+# panel_lib.bats and questions_panel.bats assert on colour escapes, which either
 # switch blanks.
 @test "sandbox_init detaches from an inherited NO_COLOR and PANEL_NO_COLOR" {
   [ -z "${NO_COLOR+x}" ]
@@ -125,16 +125,55 @@ setup() {
   assert_called 'agent-notify -p high -t probe fixture page'
 }
 
-# P94 (#6584) made agent-queue Rust whole, but its folder still holds docs, so the old "no folder" test copied its
-# front into every sandbox: a shard of about 190 fleet-dispatch tests ran a hosted runner's /tmp out (PR 6610).
-@test "sandbox_split_tool lays agent-queue's front out as the run's one copy, hard linked, never a copy a test" {
-  [ -x "$REPO_ROOT/.local/src/fleet/target/release/agent-queue" ] || skip "agent-queue's front is not built"
+# A Rust-whole tool keeps a folder of docs (agent-queue: docs/, migrate/), and a per-test copy of its front
+# filled a 163-test shard's 1 GB tmpfs /tmp (#6631): its front is the run's one copy, hard linked.
+@test "sandbox_split_tool lays a Rust-whole tool's front as the run's one copy, even with a docs folder" {
+  [ -x "$REPO_ROOT/.local/src/fleet/target/release/agent-queue" ] || skip "the Rust fronts are not built"
+  [ -d "$REPO_ROOT/.local/src/agent-queue" ] && [ ! -e "$REPO_ROOT/.local/src/agent-queue/agent-queue" ]
   sandbox_split_tool agent-queue
-  [ "$SANDBOX/src/fleet/target/release/agent-queue" -ef "$BATS_RUN_TMPDIR/front-agent-queue" ] ||
-    fail "agent-queue's front in the sandbox is its own copy, not the run's one copy"
-  # NEGATIVE CONTROL: a tool whose folder holds its bash entry still gets its own copy beside that entry
-  [ -x "$REPO_ROOT/.local/src/fleet/target/release/fleet-dispatch" ] || skip "fleet-dispatch's front is not built"
-  sandbox_split_tool fleet-dispatch
-  [ ! "$SANDBOX/src/fleet/target/release/fleet-dispatch" -ef "$BATS_RUN_TMPDIR/front-fleet-dispatch" ]
-  [ -f "$SANDBOX/src/fleet-dispatch/fleet-dispatch" ]
+  [ "$(stat -c %h "$SANDBOX/src/fleet/target/release/agent-queue")" -gt 1 ]
+}
+
+# sandbox_split_tool copied a crate's git-ignored cargo target/ (agent-core's, about 240 MB) into every
+# test's sandbox, and one bats run filled the 8 GB /tmp tmpfs (2026-12-20, ar-10898).
+@test "sandbox_split_tool copies a tool's folder without its cargo target/" {
+  local root="$BATS_TEST_TMPDIR/repo"
+  mkdir -p "$root/.local/src/faketool/src" "$root/.local/src/faketool/target/release" "$root/.local/bin"
+  printf '#!/bin/sh\n' > "$root/.local/src/faketool/faketool"
+  : > "$root/.local/src/faketool/src/lib.rs"
+  : > "$root/.local/src/faketool/target/release/faketool"
+  REPO_ROOT="$root" sandbox_split_tool faketool
+  [ -f "$SANDBOX/src/faketool/faketool" ]
+  [ -f "$SANDBOX/src/faketool/src/lib.rs" ]
+  [ ! -e "$SANDBOX/src/faketool/target" ]
+}
+
+# bats keeps every test's directory in the 1g /tmp until the run ends: a per-test copy of agent-queue's Rust
+# front (its folder kept docs/ and migrate/, so it took the cp branch) and agent-core's crate source added up
+# to a full /tmp in unit shards (runs 50716929381, 50714840571; ar-10898 follow-up). A front is one hard
+# link of a per-run master; a folder with no bash entry is not copied.
+@test "sandbox_split_tool and sandbox_stubs put under 256 KB of their own files in a sandbox" {
+  local root="$BATS_TEST_TMPDIR/repo" t
+  mkdir -p "$root/.local/bin" "$root/.local/src/fleet/target/release" "$root/.local/src/faq/docs" "$root/.local/src/faq/migrate" "$root/.local/src/agent-core/src"
+  for t in faq agent-ask agent-core; do
+    truncate -s 5M "$root/.local/src/fleet/target/release/$t"
+    chmod +x "$root/.local/src/fleet/target/release/$t"
+    ln -s "../src/fleet/target/release/$t" "$root/.local/bin/$t"
+  done
+  : > "$root/.local/src/faq/docs/contract.md"
+  truncate -s 512K "$root/.local/src/faq/migrate/001.sql" "$root/.local/src/agent-core/src/lib.rs"
+  : > "$root/.local/src/agent-core/Cargo.toml"
+  (
+    SANDBOX="$BATS_TEST_TMPDIR/fresh" REPO_ROOT=$root BATS_RUN_TMPDIR="$BATS_TEST_TMPDIR/run"   # its own masters, not the run's real ones
+    mkdir -p "$SANDBOX/bin" "$BATS_RUN_TMPDIR"
+    sandbox_stubs
+    sandbox_split_tool faq
+    [ ! -e "$SANDBOX/src/faq" ]
+    [ ! -e "$SANDBOX/src/agent-core" ]
+    [ "$SANDBOX/src/fleet/target/release/faq" -ef "$BATS_RUN_TMPDIR/front-faq" ]
+    grep -q "exec \"$SANDBOX/src/fleet/target/release/faq\"" "$SANDBOX/bin/faq"
+    own=$(find "$SANDBOX" -type f -links 1 -printf '%s\n' | awk '{s += $1} END {print s + 0}')
+    echo "files owned only by the sandbox: $own bytes"
+    [ "$own" -lt 262144 ]
+  )
 }

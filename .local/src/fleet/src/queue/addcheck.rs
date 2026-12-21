@@ -88,8 +88,7 @@ impl<'a> Checks<'a> {
             }
         }
         let validate = self.tags.split_whitespace().any(|t| t == "validate");
-        // `^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$`: one PR ref.
-        if !validate && !self.pr.contains(char::is_whitespace) && hold::whole_ref(self.pr) {
+        if !validate && agent_core::forge::pr_ref(self.pr) {
             out.push(Step::Pr(self.pr));
         }
         let (file, phases) = if !self.plan.is_empty() {
@@ -251,6 +250,7 @@ pub fn check(items: &[Item], q: &Checks, steps: &[Step]) -> Result<Said, String>
             value: &value,
             me: &me,
             own_plan: q.own_plan,
+            ..Ask::default()
         };
         let held = owners::owners(items, &ask)?;
         if let Step::Area = step {

@@ -321,10 +321,7 @@ pipeline_record() { holder_run $BENCH_STEPS_CMD; }
 
 # holder_remote -> the lease holder's name when another machine holds it (rc 0); rc 1 on the holder itself or with none
 # known, where the record here is the holder's.
-holder_remote() {
-  local h
-  h=$("${FLEET_LEASE:-fleet-lease}" holder 2>/dev/null) && [ -n "$h" ] && [ "$h" != "${FLEET_HOST:-${HOSTNAME%%.*}}" ] && printf '%s' "$h"
-}
+holder_remote() { bench_store holder-remote; }
 
 # holder_run <cmd...> -> the command's output as the fleet lease holder answers it: run there over ssh off the holder,
 # here on it or with no holder known. The chain record (notes ingest.jsonl) is each machine's own and only the holder
@@ -338,33 +335,13 @@ holder_run() {
   fleet_host_run "$h" "$@"
 }
 
-# holder_ingest [<egrep>] -> the chain record (BENCH_INGEST) as the lease holder holds it, only the lines matching <egrep>
-# with one. The read runs where the record is, so a filter sends only its matches; grep's 1 is no match, not a failed
-# read. A record under this machine's home goes as a path under the holder's, which may differ (the mac-mini's /Users).
-holder_ingest() {
-  # shellcheck disable=SC2016 # the holder's shell expands these
-  holder_run sh -c 'case $1 in /*) f=$1 ;; *) f=$HOME/$1 ;; esac; [ -r "$f" ] || exit 2; if [ -n "$2" ]; then grep -hE "$2" "$f"; [ $? -le 1 ]; else cat "$f"; fi' \
-    ingest-record "${BENCH_INGEST#"$HOME"/}" "${1:-}"
-}
-
 # ingest_path -> a file path holding the chain record as the lease holder holds it, for a reader that takes a file
 # (the store ops' --ingest, a grep): BENCH_INGEST itself on the holder or with none known; off it, the holder's copy
 # fetched once into the read cache (with_reads), so a run reads it once. A holder that does not answer leaves a path
 # that names no file, so every reader sees an unreadable record, never this machine's partial one (ar-9017); the
-# failure is kept for the run (.failed), so one dead holder costs one ssh timeout, not one per reader. Each fetch
-# writes its own temp file, so two readers on a machine with no flock never share a half-written one.
-ingest_path() {
-  local f="${BENCH_READ_CACHE:?ingest_path runs inside with_reads}/ingest.holder" part
-  holder_remote >/dev/null || { printf '%s' "$BENCH_INGEST"; return; }
-  {
-    if command -v flock >/dev/null; then flock 9; fi
-    if [ ! -e "$f" ] && [ ! -e "$f.failed" ]; then
-      part=$(mktemp "$f.XXXXXX") || return 1
-      if holder_ingest >"$part" 9>&-; then mv -f "$part" "$f"; else rm -f "$part"; : >"$f.failed"; fi
-    fi
-  } 9>"$f.lock"
-  printf '%s' "$f"
-}
+# failure is kept for the run (.failed), so one dead holder costs one ssh timeout, not one per reader. The store op
+# (src/bench/native/reads.rs) owns the fetch.
+ingest_path() { bench_store ingest-path --read-cache "${BENCH_READ_CACHE:?ingest_path runs inside with_reads}"; }
 
 # pipeline_json <now> -> where every item sits and how each step scores: {since, drift, inbox_drift, doors_24h,
 # out_24h, bottleneck, headline, steps, stages}. The steps are the stage registry's states and the stages its stages
@@ -412,8 +389,8 @@ ingest_path() {
 # then ended_24h. It is [] when nothing was skipped and null when the chain event log cannot be read.
 # The promote stage gets `promote_24h`, from its own events over the last 24h: {promoted (events), held, refused
 # (distinct rows: a held row is written again on every pass while the hold is on), last_min, by_board: [{project, n}]
-# (top 4), why_top: [{action, why, n}] (the top 3 held and refused reasons, n in distinct rows), low_water
-# (dispatch.LOW_WATER, null when unread), queued (the queued step's wip), holder (the fleet lease holder now, which
+# (top 4), why_top: [{action, why, n}] (the top 3 held and refused reasons, n in distinct rows),
+# queued (the queued step's wip), holder (the fleet lease holder now, which
 # runs promote; null when unread)}; null when the chain event log cannot be read. Why: the promote box on the Flow rail had only a move count (plan why-doesnt-promotehave-any-gentle-graham).
 #
 # The reads are gathered here and computed by `fleet-bench store pipeline-json` (src/bench/pipeline/, which also
@@ -421,7 +398,7 @@ ingest_path() {
 # goes in as a file only when its command answered, so one that did not leaves its numbers null.
 pipeline_json() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads pipeline_json "$@"; return; }
-  local t=$1 d prof='' lw holder ingest args=()
+  local t=$1 d prof='' holder ingest args=()
   d=$(mktemp -d "$BENCH_READ_CACHE/pipeline.XXXXXX") || return 1
   # the stopped object is read whatever the command's status
   { $BENCH_STOPPED_CMD 2>/dev/null || :; } > "$d/stopped"; args+=(--stopped "$d/stopped")
@@ -434,7 +411,6 @@ pipeline_json() {
   ingest=$(ingest_path); [ -r "$ingest" ] && args+=(--ingest "$ingest")
   # A headroom.json older than a pass's 45 minutes is no answer (hub_core::capacity::headroom).
   [ -n "$(find "$BENCH_HEADROOM" -mmin -45 2>/dev/null)" ] && args+=(--headroom "$BENCH_HEADROOM")
-  lw=$($BENCH_SETTINGS_CMD get dispatch.LOW_WATER 2>/dev/null | grep -m1 -xE '0|[1-9][0-9]*') && args+=(--low-water "$lw")
   holder=$("${FLEET_LEASE:-fleet-lease}" holder 2>/dev/null) || holder=''
   kpi_limits > "$d/limits"
   bench_profile && prof=$BENCH_PROFILE

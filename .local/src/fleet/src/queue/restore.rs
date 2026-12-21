@@ -104,6 +104,7 @@ fn row_free(items: &[owners::Item], slug: &str, f: &Path) -> Result<(), i32> {
         value: &row,
         me: slug,
         own_plan: "",
+        ..Default::default()
     };
     let own = owners::owners(items, &ask).map_err(|_| {
         die(format!(

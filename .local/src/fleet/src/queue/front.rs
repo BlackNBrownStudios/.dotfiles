@@ -63,6 +63,7 @@ const VERBS: &[(&str, Verb)] = &[
     ("outbox-filed", outbox_filed),
     ("release-waiting", release_waiting),
     ("held-tasks", held_tasks),
+    ("close-merged", close_merged),
     ("phases-resolve", phases_resolve),
     ("backfill-briefs", backfill_briefs),
     ("backfill-outcome", backfill_outcome),
@@ -149,6 +150,20 @@ pub fn release_waiting(args: &[String]) -> i32 {
 pub fn held_tasks(args: &[String]) -> i32 {
     match reads::setting() {
         Ok(s) => held_op(&s, "held-tasks", args),
+        Err(rc) => rc,
+    }
+}
+
+/// `agent-queue close-merged [--slug <s>] [--self-file <path>] --pr <ref> [--commit <sha>] <id>...`:
+/// close the board rows a merged PR finished, with the one proof string (closerows.rs).
+pub fn close_merged(args: &[String]) -> i32 {
+    match reads::setting() {
+        Ok(s) => {
+            let mut argv = vec!["close-merged".to_string()];
+            argv.extend(add::common_args(&s));
+            argv.extend_from_slice(args);
+            cli::run(&argv)
+        }
         Err(rc) => rc,
     }
 }

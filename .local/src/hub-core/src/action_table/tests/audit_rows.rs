@@ -178,3 +178,76 @@ fn a_row_with_no_target_param_names_its_first_required_one() {
         ("fix-x", &json!({"priority": "high"}))
     );
 }
+
+#[test]
+fn board_and_focus_rows_preserve_audit_names_once_on_each_surface() {
+    taken();
+    for via in ["cli", "hub", "web"] {
+        let fake = Fake(RefCell::new(vec![]));
+        let ctx = ctx_for(&fake, Some(who("ken", via)));
+        let board = args(&[
+            ("verb", "done"),
+            ("profile", "home"),
+            ("project", "demo"),
+            ("owner", "human"),
+            ("raw", "- [ ] work"),
+            ("proof", "pr:3"),
+        ]);
+        run_named("board-write", &board, false, &ctx).unwrap();
+        let lines = taken();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(
+            (
+                lines[0].verb.as_str(),
+                lines[0].target.as_str(),
+                lines[0].via.as_str()
+            ),
+            ("board.done", "demo - [ ] work", via)
+        );
+        assert_eq!(lines[0].to, json!({"proof":"pr:3"}));
+        let focus = args(&[
+            ("profile", "home"),
+            ("target", "demo"),
+            ("prio", "focus"),
+            ("hours", "2"),
+        ]);
+        run_named("project-focus", &focus, false, &ctx).unwrap();
+        let lines = taken();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(
+            (lines[0].verb.as_str(), lines[0].target.as_str()),
+            ("project.prio-set", "demo")
+        );
+        assert_eq!(
+            lines[0].to,
+            json!({"profile":"home","prio":"focus","hours":"2"})
+        );
+    }
+}
+
+#[test]
+fn ask_and_proposal_rows_keep_their_audit_names_once_per_surface() {
+    for via in ["web", "cli", "hub"] {
+        for (row, verb) in [
+            ("ask-answer", "ask.answered"),
+            ("ask-park", "ask.parked"),
+            ("ask-unpark", "ask.unparked"),
+            ("proposal-accept", "proposal.accepted"),
+            ("proposal-reject", "proposal.rejected"),
+        ] {
+            taken();
+            let fake = Fake(RefCell::new(vec![]));
+            let mut sent = args(&[("target", "a1")]);
+            if row == "ask-answer" {
+                sent.insert("answer".into(), "yes".into());
+            }
+            run_named(row, &sent, false, &ctx_for(&fake, Some(who("ken", via)))).unwrap();
+            let lines = taken();
+            assert_eq!(lines.len(), 1);
+            assert_eq!(lines[0].verb, verb);
+            assert_eq!(lines[0].target, "a1");
+            assert_eq!(lines[0].via, via);
+            assert!(lines[0].ok());
+        }
+    }
+}

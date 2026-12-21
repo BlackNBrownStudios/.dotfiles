@@ -88,6 +88,9 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       a row any gate still holds stays put. --dry-run prints what it would move and what holds the rest. Exit 1 a release failed, 2 the board could not be read
   held-tasks   the held-Tasks invariant: exit 1 naming each open Tasks or Later row an after, at or ask gate still holds (it belongs in Waiting),
       2 when the board or an after/ row's state could not be read, 0 with the rows read when none is held
+  close-merged [--slug <s>] [--self-file <path>] --pr <ref> [--commit <sha>] <id>...   close each board row a merged PR finished, with the proof
+      "pr:<ref> commit:<12>", unless another active item works it; a parent notes refuses for open children is un-started. One line a row.
+      Exit the first row's that was no close: 1 notes refused, 2 not one open row, 3 another item works it, 4 un-started, 5 board or queue unread
   settle-after <slug> [<ask id>] | --all   the queued items after: an item that closed failed (move done --status failed runs it):
       returned to their rows as above, cancel_cause: naming the failed item and each row gated after/<its row>, when that row has
       tries left (fleet-dispatch row-tries), every item has a row and none is the human's work; else one ask for the chain

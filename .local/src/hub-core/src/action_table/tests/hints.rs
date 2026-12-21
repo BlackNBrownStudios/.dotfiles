@@ -56,6 +56,10 @@ const CONTROLS: &[&str] = &[
     "agentctl-inbox-triage apply",
     "notes outbox move",
     "notes outbox drop",
+    "notes outbox edit",
+    "notes outbox restore",
+    "notes ptask inbox edit",
+    "notes ptask inbox restore",
 ];
 
 /// The controls a hint still names with no row, each with the phase of the agent-web epic

@@ -791,7 +791,7 @@ EOF
 }
 
 @test "validate: one tier-3 item in REVIEW_SHARE waits on a fresh review; the rest land on their Review: line" {
-  printf 'The change.\n\nReview: /code-review high, 2 findings fixed\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\n\nReview: /code-review high, 2 findings fixed\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   printf 'README.md\n' >"$NOTES_FIXTURE/files"
   # cksum("review:sampled") % 10 == 0, cksum("review:prune") % 10 == 8
   ITEM_PROJECT=agent-runtime item sampled 'human'
@@ -807,7 +807,7 @@ EOF
 }
 
 @test "validate: AGENT_LAND_REVIEW_SHARE moves the sample, and a share that is not a whole number above 0 stops the landing" {
-  printf 'The change.\n\nReview: /code-review high, 2 findings fixed\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\n\nReview: /code-review high, 2 findings fixed\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   printf 'README.md\n' >"$NOTES_FIXTURE/files"
   # cksum("review:prune") % 10 == 8, so it is not sampled at the setting's 10 and is at 2
   ITEM_PROJECT=agent-runtime item prune 'human'

@@ -19,10 +19,10 @@ EOF
 
 @test "AGENT_QUEUE_ITEM is the default item; a board item closes its own row with lane and profile" {
   item fix-crash 'board:game:fix crash: on load' human bnb
-  printf 'The change.\n\nItem: fix-crash\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\n\nItem: fix-crash\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   AGENT_QUEUE_ITEM=fix-crash run "$LAND" 42
   assert_success
-  assert_line --index 9 'board: closed "fix crash: on load" with pr:o/r#42 commit:fedcba987654'
+  assert_line --index 10 'board: closed "fix crash: on load" with pr:o/r#42 commit:fedcba987654'
   run board_calls
   assert_output 'notes --profile bnb ptask game done fix crash: on load --proof pr:o/r#42 commit:fedcba987654'
 }
@@ -97,7 +97,7 @@ EOF
   printf 'https://github.com/o/r/pull/43\n' >"$NOTES_FIXTURE/url"
   printf 'OPEN\n' >"$NOTES_FIXTURE/state"
   # #43 is another PR, with its own body: #42's carries "Item: store" now.
-  printf 'The change and why.\n\nItem: tool\n' >"$NOTES_FIXTURE/body"
+  printf 'The change and why.\n\nItem: tool\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   AGENT_QUEUE_ITEM=tool run "$LAND" 43
   assert_success
   assert_output --partial 'item: tool done with pr:o/r#43'
@@ -121,7 +121,7 @@ EOF
 @test "an item taken from the session refuses a PR whose body names another item, and takes one that names it (ar-3047)" {
   item fix-crash
   item other-item
-  printf 'The change.\n\nItem: other-item\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\n\nItem: other-item\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   AGENT_QUEUE_ITEM=fix-crash run "$LAND" 42
   assert_failure 2
   assert_output --partial 'its body names its item, other-item. Pass --item other-item for the item #42 is the work of'
@@ -129,7 +129,7 @@ EOF
   assert_output 0
   # NEGATIVE CONTROL: a body that names this item lands, though its open_pr names an earlier PR.
   agent-queue set fix-crash open_pr=o/r#41 >/dev/null
-  printf 'The change.\n\nItem: fix-crash\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\n\nItem: fix-crash\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   AGENT_QUEUE_ITEM=fix-crash run "$LAND" 42
   assert_success
   assert_output --partial 'item: fix-crash done with pr:o/r#42'
@@ -140,14 +140,14 @@ EOF
   # its overnight release watch from agent-queue mine, stamped "Item:" on the body and closed it.
   item watch-beta 'board:dotfiles:watch the beta cut'
   agent-queue claim watch-beta --sid sid-coord >/dev/null
-  printf 'The iOS export fix.\n' >"$NOTES_FIXTURE/body"
+  printf 'The iOS export fix.\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   CLAUDE_CODE_SESSION_ID=sid-coord run "$LAND" 42
   assert_failure 2
   assert_output --partial "#42 (o/r#42) may be a side fix, not watch-beta's work, taken from agent-queue mine: its body has no \"Item: watch-beta\" line"
   assert_output --partial 'add that line to the body or pass --item watch-beta; else give it its own item'
   untouched watch-beta
   # A placeholder names no item either.
-  printf 'The iOS export fix.\n\nItem: <slug>\n' >"$NOTES_FIXTURE/body"
+  printf 'The iOS export fix.\n\nItem: <slug>\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   AGENT_QUEUE_ITEM=watch-beta run "$LAND" 42
   assert_failure 2
   assert_output --partial 'taken from $AGENT_QUEUE_ITEM: its body has no "Item: watch-beta" line'
@@ -245,7 +245,7 @@ EOF
   agent-queue return park --why "session dotfiles-agent-16 ended on ask OtPvmy: its board row waits on that ask" >/dev/null
   run agent-queue show park --json
   assert_output --partial '"end_reason":"returned"'
-  printf 'The change.\n\nItem: park\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\n\nItem: park\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item park --dry-run
   assert_success
   assert_output --partial 'item: park was returned to its board row; a landing reopens it'
@@ -358,7 +358,7 @@ EOF
   echo https://github.com/o/r/pull/595 >"$NOTES_FIXTURE/url"
   printf 'agent-7\n' >"$NOTES_FIXTURE/head.ref"
   touch "$NOTES_FIXTURE/head.foreign"
-  printf 'Item: some-other-item\n' >"$NOTES_FIXTURE/body"
+  printf 'Item: some-other-item\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 595 --item p3
   assert_failure 1
   assert_output --partial 'match failed: #595 (o/r#595, from agent-7) is merged, and nothing ties it to p3'
@@ -375,7 +375,7 @@ EOF
   item other 'board:dotfiles:the other item'
   printf 'MERGED\n' >"$NOTES_FIXTURE/state"
   touch "$NOTES_FIXTURE/head.foreign"
-  printf 'The change.\nItem: other\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\nItem: other\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_failure 1
   assert_output --partial 'If #42 replaced ship'"'"'s own PR and you closed that one: --supersedes <its number>'
@@ -408,7 +408,7 @@ EOF
   # NEGATIVE CONTROL: each would record #42 on ship with no tie between them.
   printf 'MERGED\n' >"$NOTES_FIXTURE/state"
   touch "$NOTES_FIXTURE/head.foreign"
-  printf 'Item: other\n' >"$NOTES_FIXTURE/body"
+  printf 'Item: other\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   local args
   for args in 'OPEN|Item: ship|#41 in o/r is OPEN, not closed' 'MERGED|Item: ship|#41 merged, so nothing replaced it' \
               'CLOSED|Item: other|nothing ties #41 to ship' 'CLOSED|Item: ship|#42 merged before #41 was opened|2026-11-12T00:00:00Z'; do
@@ -436,7 +436,7 @@ EOF
   chmod +x "$SANDBOX/bin/date"
   printf 'MERGED\n' >"$NOTES_FIXTURE/state"
   touch "$NOTES_FIXTURE/head.foreign"
-  printf 'Item: other\n' >"$NOTES_FIXTURE/body"
+  printf 'Item: other\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   # NEGATIVE CONTROL: Forgejo's -01:00 puts 08:00 at 09:00Z, after the 08:39Z merge; a parse that drops the offset passes it
   jq -nc '{state: "CLOSED", headRefOid: "5eed", body: "Item: ship", createdAt: "2026-11-11T08:00:00-01:00"}' >"$NOTES_FIXTURE/sup.json"
   run "$LAND" 42 --item ship --supersedes 41
@@ -452,7 +452,7 @@ EOF
 @test "a MERGED PR whose head is not in HEAD is the item's when its body names the item, CRLF or not" {
   printf 'MERGED\n' >"$NOTES_FIXTURE/state"
   touch "$NOTES_FIXTURE/head.foreign"
-  printf 'The change.\r\n\r\nItem: ship\r\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\r\n\r\nItem: ship\r\nRemoved: none, a test body\r\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_success
   assert_line 'landed #42'

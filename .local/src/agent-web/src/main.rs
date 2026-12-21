@@ -38,6 +38,7 @@ mod heap;
 mod hosts;
 mod infra;
 mod intake;
+mod intake_dropped;
 mod jobs;
 mod logbench;
 mod outbox;
@@ -77,7 +78,7 @@ use std::time::Duration;
 use agent_core::paths::{JSON, JSONL, MD};
 use agent_core::{agent, parked, session};
 use anyhow::Result;
-use asks::{answer, ask_preview, ask_trace, park};
+use asks::{ask_preview, ask_trace};
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path as UrlPath, Query, Request, State};
 use axum::http::{header, HeaderMap, Method, StatusCode};
@@ -116,8 +117,6 @@ const KEYS: &[&str] = &[
 ];
 /// The most text one send types into a pane; a paste past this is refused, not cut.
 const MAX_SEND: usize = 64 * 1024;
-/// The most text one ask answer takes; agent-ask flattens it to one line.
-const MAX_ANSWER: usize = 8 * 1024;
 
 struct AppState {
     oauth: auth::OAuth,
@@ -140,6 +139,7 @@ struct AppState {
     jobs: jobs::Cache,
     actions: feed::Cache,
     intake: intake::Cache,
+    dropped: intake_dropped::Cache,
     /// The inbox lines the task list joins (`outbox::ReviewCache`).
     inbox: outbox::ReviewCache,
     /// Daily's outbox "Handled today" (`outbox::handled`).
@@ -225,6 +225,7 @@ fn new_state(
         restarts: restarts::Sources::load(),
         actions: feed::Cache::new(events.subscribe()),
         intake: intake::Cache::new(events.subscribe()),
+        dropped: intake_dropped::Cache::new(events.subscribe()),
         inbox: outbox::ReviewCache::new(events.subscribe()),
         steps: outbox::StepsCache::new(events.subscribe()),
         bench: logbench::Cache::new(events.subscribe()),
@@ -340,6 +341,7 @@ fn health_routes() -> Router<Shared> {
 fn log_routes() -> Router<Shared> {
     Router::new()
         .route("/api/log/intake", get(intake::get))
+        .route("/api/intake/dropped", get(intake_dropped::get))
         .route("/api/log/intake/hours", get(intake::hours))
         .route("/api/log/bench", get(logbench::get))
         .route("/api/outbox/handled", get(outbox::handled))
@@ -356,9 +358,7 @@ fn router(state: Shared) -> Router {
         .route("/api/sessions/table", get(sessions_table))
         .route("/api/sessions/page", get(sessions_page))
         .route("/api/sessions/capacity", get(sessions_capacity))
-        .route("/api/asks/answer", post(answer))
         .route("/api/asks/parked", get(parked_asks::get))
-        .route("/api/asks/park", post(park))
         .route("/api/asks/{id}/trace", get(ask_trace))
         .route("/api/asks/{id}/preview/{n}", get(ask_preview))
         .route("/api/watch", get(watch_board))
@@ -369,8 +369,6 @@ fn router(state: Shared) -> Router {
         .route("/api/home/proposals", get(proposals::list))
         .merge(head_routes())
         .route("/api/briefing", get(briefing_night))
-        .route("/api/proposals/accept", post(proposals::accept))
-        .route("/api/proposals/reject", post(proposals::reject))
         .route("/api/infra", get(infra_board))
         .route("/api/infra/machine", get(infra_machine))
         .route("/api/infra/pool", get(infra_pool))
@@ -394,7 +392,7 @@ fn router(state: Shared) -> Router {
         .route("/api/pipelines", get(pipelines_list))
         .route("/api/pipelines/detail", get(pipelines_detail))
         .route("/api/tests/cases", get(tests_cases))
-        .route("/api/board", get(board::feed).post(board::write))
+        .route("/api/board", get(board::feed))
         .route("/api/sprints", get(sprints::get))
         .route("/api/sprints/page", get(sprints::page))
         .route("/api/sprints/across", get(sprints::across))
@@ -402,7 +400,6 @@ fn router(state: Shared) -> Router {
         .route("/api/stages", get(stages::get_projects))
         .route("/api/stages/requirements", get(stages::get_requirements))
         .route("/api/projects", get(projects::get))
-        .route("/api/projects/prio", post(projects::set_prio))
         .merge(project_lists::routes())
         .route("/api/projects/{name}/departments", get(project_departments))
         .route("/api/coverage", get(departments::get))
@@ -561,6 +558,7 @@ async fn wrote(State(s): State<Shared>, req: Request, next: Next) -> Response {
         s.home.clear();
         s.watch.clear();
         s.inbox.clear();
+        s.dropped.clear();
         s.steps.clear();
         projects::GATHERED.clear();
         projects::written();

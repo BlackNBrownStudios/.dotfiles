@@ -97,6 +97,26 @@ OUT
 }
 
 
+@test "reap: a merged PR's row stays open while another open item holds it only through takes: (ar-10893)" {
+  pr_item MERGED
+  run cmd_reap
+  assert_success
+  # The same done item on a row with no space in its id, which a takes: list can name.
+  row game agent gm-7 '- [/] ship it'
+  local done_it; done_it=$(agent-queue show fix-crash --json | jq -c '.row = "game:gm-7"')
+  started_item taker lab:game-agent-2 '' '' human queued
+  sed -i '/^---$/i takes: game:GM-7' "$AGENT_QUEUE_DIR"/queued/*-taker.md
+  run close_row fix-crash '' "$done_it"
+  assert_success
+  refute_output --partial 'closed game: gm-7'
+  # Negative control: with the taker gone, the same close takes the row.
+  rm "$AGENT_QUEUE_DIR"/queued/*-taker.md
+  run close_row fix-crash '' "$done_it"
+  assert_success
+  assert_output --partial 'closed game: gm-7'
+}
+
+
 @test "reap: a merged PR whose commit is not on origin/main closes the item but never the row" {
   pr_item MERGED 0123456789abcdef0123456789abcdef01234567
   run cmd_reap
@@ -122,7 +142,7 @@ OUT
   assert_success
   refute_output --partial 'closed game'
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)" status)" ok
-  grep -qF 'closing game row fix crash failed: fix crash: the agent sheet is locked by another writer' "$FLEET_DISPATCH_JOURNAL" || fail "no reason logged: $(cat "$FLEET_DISPATCH_JOURNAL")"
+  grep -qF 'closing game row fix crash failed: fix crash not closed (error: fix crash: the agent sheet is locked by another writer)' "$FLEET_DISPATCH_JOURNAL" || fail "no reason logged: $(cat "$FLEET_DISPATCH_JOURNAL")"
   run close_row fix-crash
   run close_row fix-crash
   assert_equal "$(grep -c 'closing game row fix crash failed' "$FLEET_DISPATCH_JOURNAL")" 1
@@ -173,7 +193,7 @@ OUT
   run close_row fix-crash open "$(agent-queue show fix-crash --json)"
   assert_success
   refute_output --partial 'un-started'
-  grep -qF 'closing game row fix crash failed: fix crash has 2 open child row(s)' "$FLEET_DISPATCH_JOURNAL" || fail "open parent's refusal not logged"
+  grep -qF 'closing game row fix crash failed: it has open child rows (gm-7, gm-8)' "$FLEET_DISPATCH_JOURNAL" || fail "open parent's refusal not logged"
   run close_row fix-crash open "$(agent-queue show fix-crash --json)"
   assert_equal "$(grep -c 'closing game row fix crash failed' "$FLEET_DISPATCH_JOURNAL")" 1
 }
