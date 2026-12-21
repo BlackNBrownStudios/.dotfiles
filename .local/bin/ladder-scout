@@ -64,7 +64,8 @@ while read -r source kind rest; do
         echo "$source: no gateway catalog, its models are hand-added (harnesses.json models, canary-lanes, lanes.yaml)"
         continue
     fi
-    [[ "$kind" == litellm-key && " $rest " == *" priority=low "* ]] || continue   # a free fleet key; a must or unlabeled key (reserve, eval) serves the human's own work
+    read -ra words <<<"$rest"   # claude-acct splits on any blank, so a tab counts too
+    [[ "$kind" == litellm-key && " ${words[*]} " == *" priority=low "* ]] || continue   # a free fleet key; a must or unlabeled key (reserve, eval) serves the human's own work
     harness=$(jq -r --arg s "$source" '.harnesses | to_entries | map(select(.value.source == $s)) | first | .key // empty' "$HARNESSES")
     if [[ -z "$harness" ]]; then echo "$source: no harness in harnesses.json spends it, skipped"; continue; fi
     catalog=$("$ACCT" models "$source" 2>"$STATE/acct.err"); rc=$?
