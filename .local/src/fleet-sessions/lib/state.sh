@@ -631,8 +631,8 @@ write_state() {
   dir="$(dirname "$STATE_FILE")"
   mkdir -p "$dir" || return 1
   asks="$(agent-ask list --all --pending 2>/dev/null)" || unreadable agent-ask
-  # A hold that has stopped every dispatch pass (hub Home's Stopped row); rc 1 is "stopped", not a failure.
-  stopped="$(fleet-dispatch stopped --json 2>/dev/null)"
+  # A hold that has stopped every dispatch pass (hub Home's Stopped row): rc 1 is "stopped", any rc past it (a stale build's skew refusal, 3) unreadable.
+  stopped="$(fleet-dispatch stopped --json 2>/dev/null)" || { [ $? -eq 1 ] || { unreadable "dispatch stopped"; stopped=''; }; }
   tmp="$(mktemp "$dir/.state.XXXXXX")" || return 1
   # The rows and asks go in by file: 77 sessions came to 136 KB, past the kernel's 128 KB cap on one argument.
   printf '%s' "$json" > "$CACHE/rows" && printf '%s' "$asks" > "$CACHE/asks" && printf '%s' "$stopped" > "$CACHE/stopped" || return 1
