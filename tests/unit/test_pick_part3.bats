@@ -42,7 +42,7 @@ setup() {
   . "$REPO_ROOT/.local/lib/test-pick.sh"
   local r=$BATS_TEST_TMPDIR/r kpi=tests/unit/fleet_bench/fleet_bench_kpi.bats ch
   mkdir "$r"
-  git -C "$REPO_ROOT" ls-files -z -- .local/src/fleet-bench .local/lib .local/bin/fleet-bench tests/unit/fleet_bench tests/helpers | tar -C "$REPO_ROOT" --null -T - -cf - | tar -x -C "$r"
+  git -C "$REPO_ROOT" ls-files -z -- "$REPO_ROOT/.local/src/fleet-bench/" "$REPO_ROOT/.local/lib/" "$REPO_ROOT/.local/bin/fleet-bench" "$REPO_ROOT/tests/unit/fleet_bench/" "$REPO_ROOT/tests/helpers/" | tar -C "$REPO_ROOT" --null -T - -cf - | tar -x -C "$r"
   git -C "$r" init -q && git -C "$r" add -A && git -C "$r" -c user.name=t -c user.email=t@t commit -qm base
   _TEST_PICK_REPO=$r TEST_PICK_BASE=$(git -C "$r" rev-parse HEAD)
   sed -i '1a # a note' "$r/.local/src/fleet-bench/fleet-bench"
