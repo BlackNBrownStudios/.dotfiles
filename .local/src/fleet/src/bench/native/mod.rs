@@ -2,7 +2,7 @@
 //! bash entry stays the home of every verb not listed in `VERBS`.
 
 pub mod conf;
-pub(crate) mod io;
+mod io;
 mod ops;
 mod reads;
 mod verbs;
