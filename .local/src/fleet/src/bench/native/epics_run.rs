@@ -223,13 +223,16 @@ fn feed(cache: &Cache) -> Option<Value> {
     )
 }
 
+/// The board feed and the asks the idle annotation reads, each None when unreadable.
+type Idle = (Option<Value>, Option<HashMap<String, Ask>>);
+
 /// What `epics_doc` reads at once: the queue's items (None: unreadable), the forecast's fixed reads
 /// when the progress log has rows, the projects, and with `idle` the board feed and the asks.
 struct Gathered {
     items: Option<Vec<Value>>,
     fx: Option<Fixed>,
     projects: Vec<Value>,
-    idle: Option<(Option<Value>, Option<HashMap<String, Ask>>)>,
+    idle: Option<Idle>,
 }
 
 fn gather(r: &Run, project: Option<&str>, idle: bool) -> Result<Gathered, String> {
@@ -553,23 +556,23 @@ mod tests {
         let file = plan.to_str().unwrap();
         let live = [
             Value::obj(vec![
-                ("session_id".into(), Value::Str("s1".into())),
-                ("plan_file".into(), Value::Str(file.into())),
+                ("session_id", Value::Str("s1".into())),
+                ("plan_file", Value::Str(file.into())),
             ]),
-            Value::obj(vec![("session_id".into(), Value::Str("s2".into()))]),
+            Value::obj(vec![("session_id", Value::Str("s2".into()))]),
         ];
         let names = live_open_phases(&live);
         assert_eq!(names.at("s1").to_json(), r#"["two","three"]"#);
         assert!(names.at("s2").as_str().is_none() && names.at("s2").to_json() == "null");
         let items = [
             Value::obj(vec![
-                ("slug".into(), Value::Str("i1".into())),
-                ("plan".into(), Value::Str(file.into())),
+                ("slug", Value::Str("i1".into())),
+                ("plan", Value::Str(file.into())),
             ]),
             Value::obj(vec![
-                ("slug".into(), Value::Str("i2".into())),
-                ("plan".into(), Value::Str(file.into())),
-                ("phases".into(), Value::Str("2".into())),
+                ("slug", Value::Str("i2".into())),
+                ("plan", Value::Str(file.into())),
+                ("phases", Value::Str("2".into())),
             ]),
         ];
         let counts = iphases(&items);
