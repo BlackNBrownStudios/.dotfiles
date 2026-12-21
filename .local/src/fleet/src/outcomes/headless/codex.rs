@@ -5,9 +5,9 @@
 //! Two rollout formats exist, one per run: the item format has a CommandExecution per command with its
 //! exit code and output; the older one has exec_command calls and no exit code. Commands come from the
 //! first if it has any. A fact a format lacks is null, never 0: tool_errors 0 would claim every command
-//! passed. `metrics` has the shape a Claude transcript's read gives, so one row builder reads both.
+//! passed.
 
-use super::{claims, files, of_class, project, time_use, total, Command};
+use super::{claims, files, of_class, project, total, Command, Did};
 use crate::clock::jq_epoch;
 use crate::ere::Ere;
 use crate::json::{self, count, head, Value};
@@ -79,126 +79,16 @@ impl<'a> Reader<'a> {
         let first = times.iter().copied().reduce(f64::min)?;
         let last = times.iter().copied().reduce(f64::max)?;
         let cmds = self.commands_of(&log);
-        let exits = cmds.iter().any(|c| c.exit.is_some());
-
         let used = log.tokens().map(|i| i.at("total_token_usage"));
         let used = used.filter(|u| u.truthy()).last();
-        let turns = || log.payloads("turn_context");
-        let models = turns().map(|t| t.at("model")).filter(|m| m.truthy());
-        let models = unique(models.cloned().collect());
+        let models = log.payloads("turn_context").map(|t| t.at("model"));
+        let models = unique(models.filter(|m| m.truthy()).cloned().collect());
         let cost = used.and_then(|u| self.cost(u, &models));
-        let effort = turns().find_map(|t| {
-            let set = t.at("collaboration_mode").at("settings");
-            let all = [t.at("effort"), set.at("reasoning_effort")];
-            all.into_iter().find(|e| e.truthy())
-        });
-
-        // git's own count of the files each commit printed; a run that never committed falls back to
-        // its patched files, and one with neither is null, not 0, since Codex also edits through shell.
-        let changed: HashSet<&str> = log
-            .items("FileChange")
-            .filter_map(|i| match i.at("changes") {
-                Value::Obj(kv) => Some(kv.iter().map(|(k, _)| k.as_str())),
-                _ => None,
-            })
-            .flatten()
-            .collect();
-        let patches = match changed.len() {
-            0 => log
-                .payloads("response_item")
-                .filter(|r| r.at("name").as_str() == Some("apply_patch"))
-                .count(),
-            n => n,
-        };
-        let committed: Vec<f64> = cmds
-            .iter()
-            .filter(|c| c.text.contains("commit") && self.commit.is_match(&c.text))
-            .filter_map(|c| self.committed.group(&c.out, 1).parse().ok())
-            .collect();
-        let edits = match (committed.is_empty(), patches) {
-            (false, _) => Value::Num(committed.iter().sum()),
-            (true, 0) => Value::Null,
-            (true, n) => count(n),
-        };
-
-        let errors: Vec<&Value> = log
-            .events("task_complete")
-            .map(|e| e.at("error"))
-            .filter(|e| **e != Value::Null)
-            .collect();
-        let error = match errors.last().map(|e| e.at("codex_error_info")) {
-            Some(Value::Obj(kv)) => kv
-                .iter()
-                .map(|(k, _)| k)
-                .min()
-                .map_or(Value::Null, |k| Value::Str(k.clone())),
-            e => e.cloned().unwrap_or(Value::Null),
-        };
-        let failed = |of: &mut dyn Iterator<Item = &Command>| match exits {
-            true => count(of.filter(|c| c.failed()).count()),
-            false => Value::Null,
-        };
-        let answers: HashSet<String> = log
-            .payloads("token_usage_record")
-            .map(|p| p.at("response_id"))
-            .filter(|i| i.truthy())
-            .map(Value::to_json)
-            .collect();
-        let sum = |u: &Value| Value::Num(u.at("input_tokens").f() + u.at("output_tokens").f());
-        let cached = |u: &Value| u.at("cached_input_tokens").f();
-        let worked = log.worked_secs(last)?;
-        let metrics = Value::obj(vec![
-            ("prs", Value::Arr(vec![])),
-            (
-                "hard_errors",
-                Value::obj(vec![
-                    ("api_error", count(errors.len())),
-                    ("denied", Value::Null),
-                    ("tool_errors", failed(&mut cmds.iter())),
-                ]),
-            ),
-            (
-                "activity",
-                Value::obj(vec![
-                    ("tool_calls", count(cmds.len() + patches)),
-                    ("test_runs", count(of_class(&cmds, "test").count())),
-                    ("test_failures", failed(&mut of_class(&cmds, "test"))),
-                    ("ci_polls", count(of_class(&cmds, "gate").count())),
-                    (
-                        "api_messages",
-                        match answers.len() {
-                            0 => Value::Null,
-                            n => count(n),
-                        },
-                    ),
-                    ("tokens", used.map_or(Value::Null, sum)),
-                    ("tokens_after_last_edit", Value::Null),
-                    ("compactions", Value::Null),
-                ]),
-            ),
-            (
-                "time_use",
-                time_use(worked.map_or(Value::Null, |s| Value::Num((s / 60.0).floor()))),
-            ),
-        ]);
-        let tokens = used.map_or(Value::Null, |u| {
-            Value::obj(vec![
-                ("input", Value::Num(u.at("input_tokens").f() - cached(u))),
-                ("output", u.at("output_tokens").clone()),
-                (
-                    "cacheCreation",
-                    Value::Num(u.at("cache_write_input_tokens").f()),
-                ),
-                ("cacheRead", Value::Num(cached(u))),
-                ("total", sum(u)),
-            ])
-        });
-        let peak = log
-            .tokens()
-            .filter_map(|i| i.at("last_token_usage").at("input_tokens").as_f64())
-            .reduce(f64::max);
-        let account = self.account.group(file, 1);
+        let by_model = cost.map(|c| Value::Obj(vec![(models[0].text(), Value::Num(c))]));
+        let account = Some(self.account.group(file, 1)).filter(|a| !a.is_empty());
         let parent = meta.at("source").at("subagent").at("thread_spawn");
+        let metrics = did(&log, &cmds, used, last)?.metrics(&cmds);
+        let edits = self.edits(&log, &cmds);
         let printed = cmds.into_iter().filter(|c| pr_cmd(&c.text)).map(|c| c.out);
         let row = Value::obj(vec![
             ("session_id", id.clone()),
@@ -207,25 +97,14 @@ impl<'a> Reader<'a> {
             ("updated", Value::Num(last.floor())),
             ("duration_s", Value::Num((last - first).floor())),
             ("edits", edits),
-            ("effort", effort.cloned().unwrap_or(Value::Null)),
-            ("error", error),
+            ("effort", log.effort()),
+            ("error", log.last_error()),
             ("rollout", Value::Str(file.to_string())),
-            (
-                "account",
-                match account.is_empty() {
-                    true => Value::Null,
-                    false => Value::Str(account),
-                },
-            ),
-            (
-                "cost_by_model",
-                cost.map_or(Value::Null, |c| {
-                    Value::Obj(vec![(models[0].text(), Value::Num(c))])
-                }),
-            ),
+            ("account", account.map_or(Value::Null, Value::Str)),
+            ("cost_by_model", by_model.unwrap_or(Value::Null)),
             ("models", Value::Arr(models)),
-            ("tokens", tokens),
-            ("peak_context", peak.map_or(Value::Null, Value::Num)),
+            ("tokens", used.map_or(Value::Null, tokens)),
+            ("peak_context", log.peak_context()),
             ("metrics", metrics),
             ("prs", claims(printed)),
         ]);
@@ -235,6 +114,21 @@ impl<'a> Reader<'a> {
             cwd: meta.at("cwd").clone(),
             unpriced: used.is_some() && cost.is_none(),
         })
+    }
+
+    /// git's own count of the files each commit printed; a run that never committed falls back to its
+    /// patched files, and one with neither is null, not 0, since Codex also edits through shell.
+    fn edits(&self, log: &Log, cmds: &[Command]) -> Value {
+        let committed: Vec<f64> = cmds
+            .iter()
+            .filter(|c| c.text.contains("commit") && self.commit.is_match(&c.text))
+            .filter_map(|c| self.committed.group(&c.out, 1).parse().ok())
+            .collect();
+        match (committed.is_empty(), log.patches()) {
+            (false, _) => Value::Num(committed.iter().sum()),
+            (true, 0) => Value::Null,
+            (true, n) => count(n),
+        }
     }
 
     /// A ChatGPT plan bills no dollars, so a cost is an estimate: tokens times the model's price in
@@ -307,6 +201,49 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// None for a log with a turn stamp that is no time.
+fn did(log: &Log, cmds: &[Command], used: Option<&Value>, last: f64) -> Option<Did> {
+    let exits = cmds.iter().any(|c| c.exit.is_some());
+    let failed = |of: &mut dyn Iterator<Item = &Command>| match exits {
+        true => count(of.filter(|c| c.failed()).count()),
+        false => Value::Null,
+    };
+    let answers: HashSet<String> = log
+        .payloads("token_usage_record")
+        .map(|p| p.at("response_id"))
+        .filter(|i| i.truthy())
+        .map(Value::to_json)
+        .collect();
+    let messages = Some(answers.len()).filter(|n| *n > 0);
+    let worked = log.worked_secs(last)?;
+    Some(Did {
+        api_errors: count(log.errors().count()),
+        tool_errors: failed(&mut cmds.iter()),
+        tool_calls: count(cmds.len() + log.patches()),
+        test_failures: failed(&mut of_class(cmds, "test")),
+        messages: messages.map_or(Value::Null, count),
+        tokens: used.map_or(Value::Null, spent),
+        work_min: worked.map_or(Value::Null, |s| Value::Num((s / 60.0).floor())),
+    })
+}
+
+fn spent(used: &Value) -> Value {
+    Value::Num(used.at("input_tokens").f() + used.at("output_tokens").f())
+}
+
+/// OpenAI's input counts the cached part, so input here is what was not cached.
+fn tokens(used: &Value) -> Value {
+    let cached = used.at("cached_input_tokens").f();
+    let written = used.at("cache_write_input_tokens").f();
+    Value::obj(vec![
+        ("input", Value::Num(used.at("input_tokens").f() - cached)),
+        ("output", used.at("output_tokens").clone()),
+        ("cacheCreation", Value::Num(written)),
+        ("cacheRead", Value::Num(cached)),
+        ("total", spent(used)),
+    ])
+}
+
 /// A command's text: the script of a `<shell> -lc <script>` argv, else its words.
 fn shell_cmd(argv: &Value) -> String {
     let Value::Arr(words) = argv else {
@@ -348,6 +285,56 @@ impl<'a> Log<'a> {
 
     fn tokens(&self) -> impl Iterator<Item = &'a Value> + 'a {
         self.events("token_count").map(|p| p.at("info"))
+    }
+
+    /// The files it patched, or its apply_patch calls when the log names no file.
+    fn patches(&self) -> usize {
+        let changes = self.items("FileChange").map(|i| i.at("changes"));
+        let files: HashSet<&str> = changes
+            .filter_map(|c| match c {
+                Value::Obj(kv) => Some(kv.iter().map(|(k, _)| k.as_str())),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        let calls = self.payloads("response_item").map(|r| r.at("name"));
+        match files.len() {
+            0 => calls.filter(|n| n.as_str() == Some("apply_patch")).count(),
+            n => n,
+        }
+    }
+
+    fn errors(&self) -> impl Iterator<Item = &'a Value> + 'a {
+        let ends = self.events("task_complete").map(|e| e.at("error"));
+        ends.filter(|e| **e != Value::Null)
+    }
+
+    /// What its last error was: the kind's name, for one that carries details.
+    fn last_error(&self) -> Value {
+        match self.errors().last().map(|e| e.at("codex_error_info")) {
+            Some(Value::Obj(kv)) => {
+                let kind = kv.iter().map(|(k, _)| k).min();
+                kind.map_or(Value::Null, |k| Value::Str(k.clone()))
+            }
+            e => e.cloned().unwrap_or(Value::Null),
+        }
+    }
+
+    fn effort(&self) -> Value {
+        let set = self.payloads("turn_context").find_map(|t| {
+            let mode = t.at("collaboration_mode").at("settings");
+            let all = [t.at("effort"), mode.at("reasoning_effort")];
+            all.into_iter().find(|e| e.truthy())
+        });
+        set.cloned().unwrap_or(Value::Null)
+    }
+
+    fn peak_context(&self) -> Value {
+        let asked = self
+            .tokens()
+            .map(|i| i.at("last_token_usage").at("input_tokens"));
+        let peak = asked.filter_map(Value::as_f64).reduce(f64::max);
+        peak.map_or(Value::Null, Value::Num)
     }
 
     /// Every record's epoch; None when one has a stamp that is no time.

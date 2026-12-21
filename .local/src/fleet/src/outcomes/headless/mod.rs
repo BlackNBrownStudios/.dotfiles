@@ -13,7 +13,7 @@ mod workers;
 use super::{print, warn};
 use crate::call::Call;
 use crate::dispatch::{ladder, sys};
-use crate::json::{self, Value};
+use crate::json::{self, count, Value};
 use agent_core::transcript::{prs, Commands};
 use std::path::{Path, PathBuf};
 
@@ -163,6 +163,46 @@ struct Command {
 impl Command {
     fn failed(&self) -> bool {
         self.exit.is_some_and(|x| x != 0.0)
+    }
+}
+
+/// What a run did, as its log counts it. A fact the log lacks is null, never 0.
+struct Did {
+    api_errors: Value,
+    tool_errors: Value,
+    tool_calls: Value,
+    test_failures: Value,
+    messages: Value,
+    tokens: Value,
+    work_min: Value,
+}
+
+impl Did {
+    /// `metrics` in the shape a Claude transcript's read gives, so one row builder reads every
+    /// harness. Its `prs` stay empty: a headless run's are on the row itself.
+    fn metrics(self, cmds: &[Command]) -> Value {
+        let of = |class| count(of_class(cmds, class).count());
+        let hard_errors = vec![
+            ("api_error", self.api_errors),
+            ("denied", Value::Null),
+            ("tool_errors", self.tool_errors),
+        ];
+        let activity = vec![
+            ("tool_calls", self.tool_calls),
+            ("test_runs", of("test")),
+            ("test_failures", self.test_failures),
+            ("ci_polls", of("gate")),
+            ("api_messages", self.messages),
+            ("tokens", self.tokens),
+            ("tokens_after_last_edit", Value::Null),
+            ("compactions", Value::Null),
+        ];
+        Value::obj(vec![
+            ("prs", Value::Arr(vec![])),
+            ("hard_errors", Value::obj(hard_errors)),
+            ("activity", Value::obj(activity)),
+            ("time_use", time_use(self.work_min)),
+        ])
     }
 }
 
