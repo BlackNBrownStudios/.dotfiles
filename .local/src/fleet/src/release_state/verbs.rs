@@ -376,10 +376,8 @@ fn merged_text(repo: &str, prev: &str, tag: &str, path: &str, scoped: bool) -> S
             .filter(|s| !mine.contains(s.as_str()))
             .collect();
         if !elsewhere.is_empty() {
-            let n = elsewhere.len();
-            let s = if n == 1 { "" } else { "s" };
-            let said =
-                format!("{n} merged PR{s} elsewhere in the repo, touching nothing under {path}:");
+            let prs = agent_core::fmt::plural(elsewhere.len(), "merged PR", "merged PRs");
+            let said = format!("{prs} elsewhere in the repo, touching nothing under {path}:");
             text = if text.is_empty() {
                 format!("No merged PR touches {path}. {said}")
             } else {
