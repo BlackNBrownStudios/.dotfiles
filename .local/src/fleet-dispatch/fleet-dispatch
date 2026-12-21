@@ -229,8 +229,6 @@ LAND_STEP_JQ="$(grep -v '^#' "$HERE/../lib/land-step.jq")" || exit 1
 . "$HERE/../lib/human-ask.sh"   # HUMAN_ASK_JQ: human_ask, fresh_ask, human_urgent_item, human_plan_item
 # shellcheck source=../lib/board-keys.sh
 . "$HERE/../lib/board-keys.sh"   # BOARD_KEY_ERE: the rows fleet-triage triage files by key, whose lane route leaves to it
-# shellcheck source=../lib/watch-item.sh
-. "$HERE/../lib/watch-item.sh"   # json_watch, watch_close_held: reap_close_ok's red item whose watch still trips
 # shellcheck source=../lib/triage-routes.sh
 . "$HERE/../lib/triage-routes.sh"   # triage_queued_rows: the keyed rows triage_promote queues, for triage_queued_json
 BOARD_KEY_JQ=$(jq -rn --arg e "$BOARD_KEY_ERE" '$e | tojson')   # that ERE as a jq string literal, for ROW_JQ's bench_keyed
@@ -728,7 +726,7 @@ PR_STATE_JSON=state,mergeCommit,headRefOid,statusCheckRollup,mergeable
 PR_STATE_JQ="$CI_JQ"' [.state, (.mergeCommit.oid // "-"), (.headRefOid // "-"),
   (if infra then "INFRA" else ci end), (.mergeable // "-"), red_runs, red] | join(" ")'
 
-# Where Sentinel keeps the state of ADOPT_WATCHES (lib/watch-item.sh): cmd_adopt_prs runs once for each probe
+# Where Sentinel keeps the state of ADOPT_WATCHES (agent-queue store adopt-watches): cmd_adopt_prs runs once for each probe
 # of one while it reads TRIP (adopt_due).
 : "${ADOPT_WATCH_DIR:=$HOME/.local/state/watch-companion}"
 
