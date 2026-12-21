@@ -506,8 +506,8 @@ refused_wait() {
   sess_store refused-wait --key "$key" "$2"
 }
 
-# pr_not_here <host> <state> <queue lines: q_row> <item slugs, comma list|-> <pr_made_here's arguments...> -> true when
-# the row's branch PR is not this session's work (ar-5260). The read: landing.rs pr_not_here.
+# pr_not_here <host> <state> <queue lines: q_row> <item slugs, comma list|-> <pr_made_here's arguments...> -> what of
+# the row's branch PR is not this session's work: pr (ar-5260), conflict (ar-10712), nothing. The read: landing.rs pr_not_here.
 pr_not_here() { sess_store pr-not-here -- "$1" "$2" "$4" "${@:5}" <<<"$3"; }
 
 # pr_wait <git> <pr state> <sibling repo> <clone> <ci> <pr> <head oid> <chain> [<queue lines: q_row> <item slugs> <base

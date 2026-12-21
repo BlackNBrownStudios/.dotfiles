@@ -79,6 +79,18 @@ private_pr() {
   assert_output --partial 'until kblack0610/.dotfiles-private#7 lands'
 }
 
+@test "a gate killed past its trap leaves nothing: a dead gate's dir and any other overlay entry go, a live gate's stays" {
+  printf 'a\nb\n' >"$T/priv/rows"
+  git -C "$T/priv" commit -qam 'row b' && git -C "$T/priv" push -q origin main 2>/dev/null
+  dead=$(bash -c 'echo $$')
+  mkdir -p "$T/cache/agent-land/overlay.$dead/target/debug" "$T/cache/agent-land/overlay-target/debug" "$T/cache/agent-land/overlay.$$"
+  run land
+  assert_success
+  [ ! -e "$T/cache/agent-land/overlay.$dead" ]
+  [ ! -e "$T/cache/agent-land/overlay-target" ]
+  [ -d "$T/cache/agent-land/overlay.$$" ]
+}
+
 @test "a head red against private main is refused, naming the open private PR to land first with --partial" {
   private_pr
   run land
@@ -222,7 +234,7 @@ BATS
   git -C "$T/pub" add -A && git -C "$T/pub" commit -qm 'the suite runs agent-core'
   cat >"$T/bin/cargo" <<'SH'
 #!/usr/bin/env bash
-echo "$*" >>"$CARGO_LOG"
+echo "target=$CARGO_TARGET_DIR $*" >>"$CARGO_LOG"
 [ -z "${CARGO_FAIL:-}" ] || { echo 'error: could not compile `fleet` (bin "agent-core")' >&2; exit 101; }
 mkdir -p "$CARGO_TARGET_DIR/debug" && printf '#!/bin/sh\necho core "$@"\n' >"$CARGO_TARGET_DIR/debug/agent-core" && chmod +x "$CARGO_TARGET_DIR/debug/agent-core"
 SH
@@ -238,7 +250,9 @@ SH
   # One build: the base has no fleet crate, and the head builds once across its runs.
   assert_equal "$(wc -l <"$T/cargo.log")" 1
   grep -q -- '--profile dev --locked --quiet --manifest-path .*/pub/.local/src/fleet/Cargo.toml --bin agent-core' "$T/cargo.log"
-  [ -x "$T/cache/agent-land/overlay-target/debug/agent-core" ]
+  # The build went to the gate's own target, which goes with its clones: no landing leaves a build behind (ar-10933).
+  grep -q '^target=.*/agent-land/overlay\.[0-9]*/target ' "$T/cargo.log"
+  [ -z "$(ls -A "$T/cache/agent-land" 2>/dev/null)" ]
   [ -e "$T/cache/dotfiles-autopull/build/build.lock" ]
 }
 

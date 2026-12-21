@@ -25,7 +25,6 @@ use crate::call::say;
 use crate::dispatch::op::{item, text_out, Ops};
 use crate::dispatch::{key_text, shell_text};
 use crate::json::Value;
-use crate::queue::hold::whole_ref;
 
 /// The bash verb's refusal of a call it cannot read: a shell's usage exit.
 const EX_ARGS: i32 = 2; // mechanism: cmd_validate's `return 2`, which agent-land's validate_gate reads
@@ -79,7 +78,7 @@ pub fn parse(args: &[String]) -> Result<Ask, String> {
         slot.clone_from(v);
         rest = r;
     }
-    if !(whole_ref(&a.pr) && is_head(&a.head) && !a.why.is_empty()) {
+    if !(agent_core::forge::pr_ref(&a.pr) && is_head(&a.head) && !a.why.is_empty()) {
         return Err(
             "validate: needs --pr <owner>/<repo>#<N>, --head <sha> and --why <text>".into(),
         );

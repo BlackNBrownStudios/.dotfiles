@@ -1,0 +1,62 @@
+#!/usr/bin/env bats
+# agent-land: the subtract gate (subtract_gate, the store's body-removed op): a PR body's one Removed: line names
+# in backticks what the diff deletes, or says why nothing could go. gh, git and notes are stubbed (common.bash);
+# hunks.head is what `git diff -U0 <merge-base> HEAD -- :/` prints.
+
+load 'common'
+
+@test "subtract: a body with no Removed: line stops the landing before the checks, naming the fix" {
+  printf 'The change.\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'subtract failed: no "Removed:" line in the PR body (Subtract First'
+  assert_output --partial 'Removed: none, <why>'
+  run grep -c 'pr checks\|pr merge' "$LOG"
+  assert_output 0
+}
+
+@test "subtract: a name on a deleted line or a deleted file lands, and the line says what went" {
+  printf 'The change.\n\n- Removed: `old_fn` and `lib/old.sh` (row `ar-12`)\n' >"$NOTES_FIXTURE/body"
+  printf 'diff --git a/lib/old.sh b/lib/old.sh\ndeleted file mode 100644\nBinary files a/lib/old.sh and /dev/null differ\ndiff --git a/a.sh b/a.sh\n--- a/a.sh\n+++ b/a.sh\n@@ -3 +3 @@\n-old_fn() { :; }\n+new_fn() { :; }\n' >"$NOTES_FIXTURE/hunks.head"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_output --partial 'subtract: old_fn, lib/old.sh gone'
+  assert_output --partial 'merge: #42 MERGED'
+}
+
+@test "subtract: a name the diff only adds or never touches is refused, naming it" {
+  printf 'The change.\n\nRemoved: `old_fn`, `kept_fn`\n' >"$NOTES_FIXTURE/body"
+  printf 'diff --git a/a.sh b/a.sh\n--- a/a.sh\n+++ b/a.sh\n@@ -3 +3 @@\n-old_fn() { :; }\n+kept_fn() { :; }\n' >"$NOTES_FIXTURE/hunks.head"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'subtract failed: "Removed:" names kept_fn but this change deletes no line or file of it'
+  run grep -c 'pr merge' "$LOG"
+  assert_output 0
+}
+
+@test "subtract: none needs a why, prose with no backticked name is refused, and two lines are one too many" {
+  printf 'The change.\n\nRemoved: none\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'gives no why'
+  printf 'The change.\n\nRemoved: the jq bodies of those five\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'names nothing in backticks'
+  printf 'The change.\n\nRemoved: `a`\nRemoved: none, it adds a verb\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial '2 "Removed:" lines in the PR body: keep one'
+  printf 'The change.\n\nRemoved: nothing, the fix edits one guard in place\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_output --partial 'subtract: none, the fix edits one guard in place'
+}
+
+@test "subtract: a PR already merged is only recorded, so its body is not held to the line" {
+  printf 'MERGED\n' >"$NOTES_FIXTURE/state"
+  printf 'The change.\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ship
+  assert_success
+  refute_output --partial 'subtract'
+}

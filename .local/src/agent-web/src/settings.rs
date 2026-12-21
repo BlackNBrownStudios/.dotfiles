@@ -2,9 +2,8 @@
 //! runs `settings --json` and words every registry key; Fleet and Bars are each one shared table of
 //! those keys (`hub_core::settings_rows::SettingRow`, a section column and facet), cut to the view
 //! their keys ask for, and `groups` keeps only the sections Flow's link panels draw. History is read
-//! when asked: one key's, or with no key the newest changes of every key (Fleet's Recent changes), a shared table under its own view keys. The writes are action table rows through `/api/action` (`hub_core::action_table`, `write_rows`): `setting-set` and `setting-end` check the key against the registry and the value's type, bounds and times before any argv is built, `project-switch` sets a project's switch (intake and inbox on the Intake inner tab, dispatch and share on Projects) through `notes projects`, and `machine-mode` switches the live mode; `action::written` drops these reads after each. The Apps inner tab is `hub_core::app_flags`: the
-//! flags of home-config's apps read from Forgejo master, and one audited write, a commit that Flux
-//! rolls out. The same read cut to one Releases app is that app's page's Flags (`?app=`), and its
+//! when asked: one key's, or with no key the newest changes of every key (Fleet's Recent changes), a shared table under its own view keys. The writes are action table rows through `/api/action` (`hub_core::action_table`, `write_rows`): `setting-set` and `setting-end` check the key against the registry and the value's type, bounds and times before any argv is built, `project-switch` sets a project's switch (intake and inbox on the Intake inner tab, dispatch and share on Projects) through `notes projects`, `machine-mode` switches the live mode and `flag-set` flips an app flag; `action::written` drops these reads after each. The Apps inner tab is `hub_core::app_flags`: the
+//! flags of home-config's apps read from Forgejo master; a flip is a commit that Flux rolls out. The same read cut to one Releases app is that app's page's Flags (`?app=`), and its
 //! sizes are the counts on a project's Releases tab (`/api/settings/apps/counts`).
 
 use axum::extract::Query;
@@ -12,7 +11,7 @@ use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing;
 use axum::{Json, Router};
-use hub_core::app_flags::{self, Set as FlagSet};
+use hub_core::app_flags;
 use hub_core::layout;
 use hub_core::projects;
 use hub_core::release_lists;
@@ -28,7 +27,6 @@ use std::sync::Arc;
 
 use crate::cache::{off, ReadCache};
 use crate::infra::ViewQuery;
-use crate::queue::act;
 use crate::{bad, ApiResult};
 
 /// A change arrives as an event (the watcher follows the overrides file) and a write drops the
@@ -57,7 +55,7 @@ const APPS_SECS: u64 = 30;
 
 pub(crate) static APPS: ReadCache<app_flags::Page, APPS_SECS> = ReadCache::new("settings-apps");
 
-/// The Settings tab's routes: the page, the history (one key's or every key's), the live switches and the Apps group with its flag write. The registry, project switch and machine mode writes are `/api/action` rows.
+/// The Settings tab's routes: the page, the history (one key's or every key's), the live switches and the Apps group. The registry, project switch, machine mode and app flag writes are `/api/action` rows.
 pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
         .route("/api/settings", routing::get(get))
@@ -66,7 +64,6 @@ pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/api/settings/live", routing::get(live))
         .route("/api/settings/apps", routing::get(apps))
         .route("/api/settings/apps/counts", routing::get(counts))
-        .route("/api/settings/apps/set", routing::post(flip))
 }
 
 /// The page, unless it is the error page: that is answered and tried again on the next request.
@@ -286,16 +283,6 @@ pub struct CountsQuery {
 pub async fn counts(Query(q): Query<CountsQuery>) -> ApiResult<Json<app_flags::Counts>> {
     let (p, rel) = tokio::try_join!(flags(), releases())?;
     Ok(Json(app_flags::counts(&p, &rel, &q.project)))
-}
-
-/// Flip one flag on master: a commit that Flux rolls out, so the page reads again at once and shows
-/// it pending until the cluster holds it.
-pub async fn flip(Json(b): Json<FlagSet>) -> ApiResult<StatusCode> {
-    let r = act(move |r| app_flags::set(r, &b)).await;
-    if r.is_ok() {
-        APPS.clear();
-    }
-    r
 }
 
 #[cfg(test)]

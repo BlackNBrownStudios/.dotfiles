@@ -338,9 +338,13 @@ fn field(v: &Value, k: &str) -> Value {
 }
 
 /// A Forgejo PR in the JSON shape gh's PR view prints for state, headRefName, headRefOid, body,
-/// createdAt, mergedAt, additions, deletions, changedFiles and mergeCommit (so_pr_view's Forgejo side). headRefName is `#N`, the branch the run ledger files a Forgejo
-/// PR's runs under (schedules-sync forgejo_rows): the API's head.ref reads refs/pull/N/head once
-/// the branch is deleted.
+/// createdAt, mergedAt, additions, deletions, changedFiles, mergeCommit, baseRefName, url,
+/// isCrossRepository, mergeable and labels: so_pr_view's Forgejo side (fleet-forge pr) and
+/// agent-land's pr-view (fleet land/pr.rs), the one copy of that shape. headRefName is `#N`, the
+/// branch the run ledger files a Forgejo PR's runs under (schedules-sync forgejo_rows): the API's
+/// head.ref reads refs/pull/N/head once the branch is deleted. `with_branch` gives the branch itself.
+/// A body Forgejo sends as null is "" and an unmerged PR's mergeCommit null, as gh prints them.
+/// mergeable false is UNKNOWN, never CONFLICTING: Forgejo reads false while it still checks a head.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Pr {
@@ -354,11 +358,24 @@ pub struct Pr {
     pub deletions: Value,
     pub changed_files: Value,
     pub merge_commit: Option<Oid>,
+    pub base_ref_name: Value,
+    pub url: Value,
+    pub is_cross_repository: bool,
+    pub mergeable: &'static str,
+    pub labels: Vec<Label>,
+    /// head.ref, the PR's branch.
+    #[serde(skip)]
+    pub head_branch: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Oid {
     pub oid: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Label {
+    pub name: Value,
 }
 
 impl Pr {
@@ -376,11 +393,21 @@ impl Pr {
             _ => "null".to_string(),
         };
         let sha = v.get("merge_commit_sha");
+        let side = |s: &str| v.get(s).unwrap_or(&Value::Null);
+        let full = |s: &str| {
+            side(s)
+                .get("repo")
+                .map_or(Value::Null, |r| field(r, "full_name"))
+        };
+        let labels = v.get("labels").and_then(Value::as_array);
         Pr {
             state,
             head_ref_name: format!("#{number}"),
-            head_ref_oid: v.get("head").map_or(Value::Null, |h| field(h, "sha")),
-            body: field(v, "body"),
+            head_ref_oid: field(side("head"), "sha"),
+            body: match field(v, "body") {
+                Value::Null => Value::String(String::new()),
+                b => b,
+            },
             created_at: field(v, "created_at"),
             merged_at: field(v, "merged_at"),
             additions: field(v, "additions"),
@@ -389,7 +416,34 @@ impl Pr {
             merge_commit: truthy(sha).then(|| Oid {
                 oid: sha.cloned().unwrap_or(Value::Null),
             }),
+            base_ref_name: field(side("base"), "ref"),
+            url: field(v, "html_url"),
+            is_cross_repository: full("head") != full("base"),
+            mergeable: if truthy(v.get("mergeable")) {
+                "MERGEABLE"
+            } else {
+                "UNKNOWN"
+            },
+            labels: labels.map_or_else(Vec::new, |ls| {
+                ls.iter()
+                    .map(|l| Label {
+                        name: field(l, "name"),
+                    })
+                    .collect()
+            }),
+            head_branch: side("head")
+                .get("ref")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
         }
+    }
+
+    /// The PR with headRefName its branch, as gh's own reads it, for a caller that checks the branch
+    /// out or fetches it (agent-land), where the run ledger's `#N` names no branch.
+    pub fn with_branch(mut self) -> Pr {
+        self.head_ref_name = std::mem::take(&mut self.head_branch);
+        self
     }
 }
 
@@ -687,13 +741,44 @@ mod tests {
         let (pr, _) = c.pr(REPO, "12").unwrap();
         assert_eq!(
             serde_json::to_string(&pr).unwrap(),
-            r##"{"state":"MERGED","headRefName":"#12","headRefOid":"abc","body":"b","createdAt":"c","mergedAt":"m","additions":3,"deletions":4,"changedFiles":2,"mergeCommit":{"oid":"def"}}"##
+            r##"{"state":"MERGED","headRefName":"#12","headRefOid":"abc","body":"b","createdAt":"c","mergedAt":"m","additions":3,"deletions":4,"changedFiles":2,"mergeCommit":{"oid":"def"},"baseRefName":null,"url":null,"isCrossRepository":false,"mergeable":"UNKNOWN","labels":[]}"##
         );
         let open = Pr::from_api(
             &json!({"number": 1, "merged": false, "state": "open", "merge_commit_sha": null}),
         );
         assert_eq!((open.state, open.merge_commit), ("OPEN", None));
         assert_eq!(Pr::from_api(&json!({"state": "closed"})).state, "CLOSED");
+    }
+
+    #[test]
+    fn a_pr_reads_agent_lands_fields_and_its_branch() {
+        // The fields agent-land's pr-view reads (land/pr.rs), from the API shape: a fork's PR, open,
+        // a null body, Forgejo still checking the head.
+        let api = json!({"number": 7, "merged": false, "state": "open", "html_url": "u", "body": null,
+            "base": {"ref": "main", "repo": {"full_name": "o/r"}},
+            "head": {"sha": "abc", "ref": "fix-x", "repo": {"full_name": "f/r"}},
+            "mergeable": false, "created_at": "t", "merged_at": null, "merge_commit_sha": null,
+            "labels": [{"name": "x", "id": 1}]});
+        let pr = Pr::from_api(&api);
+        assert_eq!(pr.head_ref_name, "#7", "fleet-forge keeps the ledger's #N");
+        assert_eq!(
+            serde_json::to_string(&pr.with_branch()).unwrap(),
+            r#"{"state":"OPEN","headRefName":"fix-x","headRefOid":"abc","body":"","createdAt":"t","mergedAt":null,"additions":null,"deletions":null,"changedFiles":null,"mergeCommit":null,"baseRefName":"main","url":"u","isCrossRepository":true,"mergeable":"UNKNOWN","labels":[{"name":"x"}]}"#
+        );
+        let same = Pr::from_api(
+            &json!({"merged": true, "mergeable": true, "merge_commit_sha": "m",
+            "base": {"repo": {"full_name": "o/r"}}, "head": {"repo": {"full_name": "o/r"}}}),
+        );
+        assert_eq!(
+            (same.state, same.mergeable, same.is_cross_repository),
+            ("MERGED", "MERGEABLE", false)
+        );
+        // NEGATIVE CONTROL: no head at all is no branch, and no repos read as the same repo
+        let bare = Pr::from_api(&json!({"state": "closed"})).with_branch();
+        assert_eq!(
+            (bare.head_ref_name.as_str(), bare.is_cross_repository),
+            ("", false)
+        );
     }
 
     #[test]

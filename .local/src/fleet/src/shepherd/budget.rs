@@ -6,6 +6,7 @@ use super::rows::{clean, kept, s, tostring, Doc};
 use super::sys::{self, cmd, last_reason};
 use super::Ctx;
 use crate::json::{num, Value};
+use agent_core::forge::pr_ref;
 
 /// The first `#size/` tag of a row's text, as row-tags.sh `tag_of` reads it: before any `<!--`,
 /// after whitespace, its last character no dot.
@@ -233,22 +234,6 @@ fn budget_page(ctx: &Ctx, title: &str, msg: &str) {
     sys::page(&["-p", "high", "-t", title, "-r", &r, msg]);
 }
 
-/// `owner/repo#N`.
-fn pr_ref(t: &str) -> bool {
-    let name = |p: &str| {
-        !p.is_empty()
-            && p.chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
-    };
-    let Some((repo, n)) = t.split_once('#') else {
-        return false;
-    };
-    let Some((owner, name_part)) = repo.split_once('/') else {
-        return false;
-    };
-    name(owner) && name(name_part) && !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())
-}
-
 /// The rows PR park reads: a dispatched session of this machine on its own item, with an open PR
 /// that is not red and is pending or waited on, quiet `--idle-close-min`, asking nothing, not in
 /// plan mode and not on screen. `[sid, target, slug, pr number, repo]`, `-` for none.
@@ -414,15 +399,6 @@ mod tests {
             "xl",
             "a dots-only tag is skipped"
         );
-    }
-
-    #[test]
-    fn pr_ref_is_owner_repo_number() {
-        assert!(pr_ref("kb/dotfiles#12"));
-        assert!(!pr_ref("dotfiles#12"));
-        assert!(!pr_ref("kb/dotfiles#"));
-        assert!(!pr_ref("kb/dot files#1"));
-        assert!(!pr_ref("kb/dotfiles#1a"));
     }
 
     #[test]

@@ -14,6 +14,13 @@ Board edits, project focus and switches, and queue add and priority changes run 
 |---|---|
 | A board edit fails or appears twice in Log | Check the `board-write` result and the row's current raw text. Callers must use `action_table::run` with an audited context, without adding a second audit entry. |
 
+Ask answer, park and unpark, and proposal accept and reject are action rows too. The web posts them through `/api/action/<row>`. The CLI uses `kblab ask answer <id> answer="<text>"`, `kblab ask park <id>`, `kblab ask release <id>` and `kblab ask accept|reject <id>`. Ask execution preserves caller authority: human calls run in process; agent calls use the guarded backend.
+
+| Symptom | Check |
+|---|---|
+| An ask answer is refused | Read the row error: the id must name an ask and the answer must be nonempty plain text within 8 KB. Agent calls still need the backend's answer authority. |
+| A proposal stays visible after deciding it | Check the action result and refresh Home; proposal writes invalidate the cached list, including a failed write that may have changed the store. |
+
 ## Module map
 
 Each module's first `//!` line says what it reads and for which part; this map only groups them by the tab they serve. `readme_names_every_module` (`src/lib.rs`) fails when a `pub mod` is missing here or a name here is no module.

@@ -1,6 +1,5 @@
-//! The one parse of a plan's `## Phases` checklist in Rust, twin of `.local/lib/plan-phases.sh`
-//! (`_PLAN_PHASES_AWK`, `_PLAN_SUP_AWK`, `PHASE_LIST_JQ`), which keeps its bash
-//! for the readers not yet ported: change both together. `- [x]` landed and `- [-]` deferred count
+//! The one parse of a plan's `## Phases` checklist, which `.local/lib/plan-phases.sh` reaches through
+//! the `agent-queue store` plan ops (queue/planfile.rs). `- [x]` landed and `- [-]` deferred count
 //! as done, `- [ ]` does not; only unindented items are phases. A superseded plan's open phases
 //! are another plan's now: they count as done and list as deferred.
 
@@ -240,8 +239,7 @@ fn pointed(rest: &str) -> Option<&str> {
 /// whose first 8 hold a line `Phase N of <path>.md` (agent-queue writes one into ~/.claude*/plans/)
 /// whose plan exists (`~` read as `home`); else None. The queue items name the canonical plan and
 /// hold its phase numbers, so a stub's open phase is the canonical's phase N. 2026-11-14: three
-/// sessions with a stub read LANDED, next phase, while their phases were queue items. The bash
-/// twin in plan-phases.sh keeps its other callers: change both together.
+/// sessions with a stub read LANDED, next phase, while their phases were queue items.
 pub fn pointer(file: &str, home: &str) -> Option<(String, u64)> {
     let text = read(file)?;
     if text.matches('\n').count() > 40 {
@@ -648,23 +646,54 @@ pub fn phase_takes(line: &str) -> Vec<String> {
 }
 
 /// plan_rows_due: the plan's `rows:` ids once its last phase is ticked (a checklist with none left
-/// open), not superseded and with no phase deferred; else None, and those rows stay open. The bash
-/// twin in plan-phases.sh keeps agent-land's and fleet-dispatch's callers: change both together.
-pub fn rows_due(file: &str) -> Option<Vec<String>> {
-    let ids = rows(&read(file)?);
+/// open), not superseded and with no phase deferred. Else the exit code that says why, which agent-land
+/// reads: 1 a phase open, no checklist or no `rows:` line; 2 superseded; 3 a deferred phase. Those rows
+/// stay open.
+pub fn rows_due(file: &str) -> Result<Vec<String>, i32> {
+    let ids = read(file)
+        .map(|t| rows(&t))
+        .filter(|r| !r.is_empty())
+        .ok_or(1)?;
     let [done, total, _] = counts(file);
-    if ids.is_empty() || total == "-" || done != total {
-        return None;
+    if total == "-" || done != total {
+        return Err(1);
+    }
+    if superseded(file) {
+        return Err(2);
     }
     let deferred = phase_list(file)
         .iter()
         .any(|p| p.at("state").as_str() == Some("deferred"));
-    (!superseded(file) && !deferred).then_some(ids)
+    if deferred {
+        return Err(3);
+    }
+    Ok(ids)
 }
 
-/// plan_canon: the canonical plan a pointer stub names (pointer), else `file` itself.
+/// The canonical plan a pointer stub names (pointer), else `file` itself: `open` and the closerows reads judge a stub as the plan it names.
 pub fn canon(file: &str, home: &str) -> String {
     pointer(file, home).map_or_else(|| file.to_string(), |(c, _)| c)
+}
+
+/// plan_open: the plan is live work: a file (a pointer stub is judged as the plan it names), not
+/// superseded, and a phase still unchecked, or no checklist and no `## Results` heading yet (a
+/// single-change plan gets one when it lands).
+pub fn open(file: &str, home: &str) -> bool {
+    let f = canon(file, home);
+    let Some(text) = read(&f) else {
+        return false;
+    };
+    if superseded_text(&text) {
+        return false;
+    }
+    let [done, total, _] = counts(&f);
+    if total == "-" {
+        return !text.lines().any(|l| {
+            l.get(..10)
+                .is_some_and(|h| h.eq_ignore_ascii_case("## results"))
+        });
+    }
+    matches!((done.parse::<usize>(), total.parse::<usize>()), (Ok(d), Ok(t)) if d < t)
 }
 
 #[cfg(test)]
@@ -994,18 +1023,45 @@ mod tests {
             "d.md",
             "# D\nrows: ab-2, AB-1\n## Phases\n- [x] one (#1)\n",
         );
-        assert_eq!(rows_due(&done), Some(vec!["ab-1".into(), "ab-2".into()]));
+        assert_eq!(rows_due(&done), Ok(vec!["ab-1".into(), "ab-2".into()]));
         let open = plan(
             &s,
             "o.md",
             "# O\nrows: ab-1\n## Phases\n- [x] one\n- [ ] two\n",
         );
-        assert_eq!(rows_due(&open), None);
+        assert_eq!(rows_due(&open), Err(1));
         let none = plan(&s, "n.md", "# N\nrows: ab-1\n");
-        assert_eq!(rows_due(&none), None);
+        assert_eq!(rows_due(&none), Err(1));
         let bare = plan(&s, "b.md", "# B\n## Phases\n- [x] one\n");
-        assert_eq!(rows_due(&bare), None);
-        assert_eq!(rows_due(&format!("{done}.gone")), None);
+        assert_eq!(rows_due(&bare), Err(1));
+        let sup = plan(
+            &s,
+            "s.md",
+            "# S\n\nSuperseded by other.md\nrows: ab-1\n## Phases\n- [ ] one\n",
+        );
+        assert_eq!(rows_due(&sup), Err(2));
+        let def = plan(
+            &s,
+            "f.md",
+            "# F\nrows: ab-1\n## Phases\n- [x] one\n- [-] two\n",
+        );
+        assert_eq!(rows_due(&def), Err(3));
+        assert_eq!(rows_due(&format!("{done}.gone")), Err(1));
         assert_eq!(canon(&done, "/nowhere"), done);
+    }
+
+    #[test]
+    fn open_is_a_file_not_superseded_with_a_phase_left_or_no_results() {
+        let s = Scratch::new("plans-open");
+        let o = |name: &str, body: &str| open(&plan(&s, name, body), "/nohome");
+        assert!(o("a.md", "# A\n## Phases\n- [x] one\n- [ ] two\n"));
+        assert!(!o("b.md", "# B\n## Phases\n- [x] one\n"));
+        assert!(!o(
+            "c.md",
+            "# C\n\nSuperseded by ar-1.\n## Phases\n- [ ] one\n"
+        ));
+        assert!(o("d.md", "# D\n\nno checklist yet\n"));
+        assert!(!o("e.md", "# E\n\n## Results\nlanded\n"));
+        assert!(!open(&s.0.join("none.md").to_string_lossy(), "/nohome"));
     }
 }
