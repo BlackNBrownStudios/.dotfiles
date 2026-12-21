@@ -11,6 +11,7 @@ use super::ladder::{harness_launcher, harness_map, harness_run_dbs, item_rollout
 use super::op::{item, text_out, Ops};
 use super::runtypes::RunTypes;
 use super::sys::{self, EndPaths, TOOL};
+use crate::bench::native::io::readable;
 use crate::call::{need, say, Call};
 use crate::json::{self, Value};
 use std::path::{Path, PathBuf};
@@ -133,11 +134,6 @@ fn jq_end(words: &[&str], stdin: Option<&str>) -> Option<String> {
     (!r.out.is_empty()).then_some(r.out)
 }
 
-/// `[ -r f ]`: the file opens for reading.
-fn readable(f: &str) -> bool {
-    std::fs::File::open(f).is_ok()
-}
-
 /// item_oc_end: the end of the newest opencode session the item claimed that an opencode.db holds:
 /// the shared one, then each lane-sandboxed harness's own (ocfree's runs never reach the shared
 /// one). The id goes into SQL, so only `ses_<alnum>` passes.
@@ -150,7 +146,7 @@ fn oc_end(ids: &[String], t: &str, p: &EndPaths, map: &Value) -> Option<String> 
             .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric()))
     }) {
         let sql = format!("SELECT type, time_created, time_updated, json_extract(data, '$.finish') AS finish,\n        json_extract(data, '$.error.type') AS etype FROM session_message WHERE session_id = '{id}' ORDER BY seq");
-        for db in dbs.iter().filter(|d| readable(d)) {
+        for db in dbs.iter().filter(|d| readable(Path::new(d))) {
             let rows = sys::read(&["sqlite3", "-readonly", "-json", db, &sql], None);
             if !rows.ok() || rows.out.is_empty() {
                 continue;
@@ -174,7 +170,7 @@ fn agy_end(ids: &[String], t: &str, p: &EndPaths) -> Option<String> {
                 .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
         })
         .map(|id| format!("{}/{id}.jsonl", p.agy_runs))
-        .filter(|f| readable(f))
+        .filter(|f| readable(Path::new(f)))
         .find_map(|f| {
             let jq = [
                 "jq",

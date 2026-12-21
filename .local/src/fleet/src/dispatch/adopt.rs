@@ -392,23 +392,7 @@ fn stamp(cx: &Ctx, it: &Value, slug: &str, rf: &str, owner: &str, try1: &str, cl
         &format!("adopt-prs: queued {slug} but could not stamp its PR {rf}, so it is cancelled"),
     );
     let why = format!("adopt-prs could not stamp its PR {rf}");
-    let cancel = [
-        "agent-queue",
-        "move",
-        slug,
-        "done",
-        "--status",
-        "cancelled",
-        "--why",
-        &why,
-    ];
-    run(
-        &cancel,
-        &Opt {
-            mute: true,
-            ..Opt::default()
-        },
-    );
+    super::sys::cancel_item(slug, &why);
     false
 }
 

@@ -72,17 +72,7 @@ fn no_start(slug: &str, out: &str) -> i32 {
         why
     };
     let note = format!("canary start failed: {why}");
-    let words = [
-        "agent-queue",
-        "move",
-        slug,
-        "done",
-        "--status",
-        "cancelled",
-        "--why",
-        &note,
-    ];
-    let rc = sys::quiet(&words);
+    let rc = sys::cancel_item(slug, &note);
     if rc == 0 {
         say(
             TOOL,

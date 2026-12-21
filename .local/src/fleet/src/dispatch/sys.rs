@@ -212,6 +212,20 @@ pub fn logline(msg: &str) {
     run(&["logger", "-t", TOOL, "--", msg], &Opt::silent());
 }
 
+/// `agent-queue move <slug> done --status cancelled --why <why>`, its stdout dropped: the exit.
+pub fn cancel_item(slug: &str, why: &str) -> i32 {
+    quiet(&[
+        "agent-queue",
+        "move",
+        slug,
+        "done",
+        "--status",
+        "cancelled",
+        "--why",
+        why,
+    ])
+}
+
 /// `agent-queue show <slug> --json`: the item, None when the queue has none or answers no JSON.
 pub fn show(slug: &str) -> Option<Value> {
     let r = run(&["agent-queue", "show", slug, "--json"], &Opt::quiet());
