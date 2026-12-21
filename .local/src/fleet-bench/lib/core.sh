@@ -290,8 +290,6 @@ main() {
     scorecard) cmd_scorecard ;;
     sessions) shift; cmd_sessions "$@" ;;
     stats) shift; bench_stats "$@" ;;
-    review) shift; cmd_review "$@" ;;
-    sections) shift; cmd_sections "$@" ;;
     asks) shift; cmd_asks "$@" ;;
     ledger) shift; kept ledger "$@" ;;
     rules) shift; kept rules "$@" ;;
@@ -303,7 +301,6 @@ main() {
     board) shift; cmd_board "$@" ;;
     pipeline) shift; cmd_pipeline "$@" ;;
     bottleneck) shift; cmd_bottleneck "$@" ;;
-    prs) shift; cmd_prs "$@" ;;
     effect) shift; cmd_effect "$@" ;;
     room) intake_room ;;
     reds) shift; cmd_reds "$@" ;;

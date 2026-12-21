@@ -1,4 +1,5 @@
-//! fleet-bench's native verbs: queue, requests, sources, sizes, startup, churn and inflow. Each parses
+//! fleet-bench's native verbs: queue, requests, sources, sizes, startup, churn and inflow (review,
+//! sections and prs live in review.rs and prs.rs). Each parses
 //! its arguments as the bash `cmd_*` did (the same usage line, exit 2), gathers its inputs here (reads.rs)
 //! and has a store op shape them. `fleet-bench --help`-style text stays in the bash entry's header.
 
@@ -19,6 +20,9 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("startup", startup),
     ("churn", churn),
     ("inflow", inflow),
+    ("review", super::review::review),
+    ("sections", super::review::sections),
+    ("prs", super::prs::prs),
 ];
 
 /// The run's read cache, or the refusal that ends the verb.

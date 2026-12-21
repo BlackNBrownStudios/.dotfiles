@@ -1,5 +1,5 @@
-//! fleet-bench review (lib/review.sh): the CI history of merged PRs, over what review.sh's reads
-//! gather (gh, Forgejo, the PR store, the run ledger, git); the open PRs are classed in prs.rs.
+//! fleet-bench review: the CI history of merged PRs, over what native/review.rs's reads gather
+//! (gh, Forgejo, the PR store, the run ledger, git); the open PRs are classed in prs.rs.
 //! `merged` picks the PRs a review counts, `keep_newest` keeps one pr-ci.jsonl row per PR, `row`
 //! builds a PR's row, `sections` and `sections_table` cost the sections. Each prints what the jq it replaced printed, byte for byte, except that
 //! `keep_newest` keeps each line as written where `jq -c` re-wrote it: the same bytes for a line

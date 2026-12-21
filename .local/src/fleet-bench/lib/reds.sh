@@ -120,7 +120,7 @@ reds_spent() { bench_store reds-spent --file "$TRIAGE_SPENT_FILE" --stale-min "$
 
 # hold_ledger <owner/repo> -> "<ledger name> <base branch>" from `schedules-sync repos`, the one
 # list of watched repos: a GitHub repo as listed, else a Forgejo one as forgejo:owner/repo (the
-# name pr_ci uses), else "prs-only" for a repo listed only for its PRs (a work or client repo whose
+# name the review verb uses), else "prs-only" for a repo listed only for its PRs (a work or client repo whose
 # runs the ledger never reads), else the repo and main, which the ledger then answers for.
 hold_ledger() {
   { "$SCHEDULES_SYNC" repos 2>/dev/null || echo '[]'; } | jq -r --arg want "${1,,}" --arg fallback "$1 main" '
@@ -129,31 +129,12 @@ hold_ledger() {
       // (on("prs-only") | "prs-only \(.base)") // $fallback'
 }
 
-# moved_map <slugs, one a line> -> {lowercase old slug: the slug GitHub answers}, the one old -> new map of
-# fleet-bench: each owner/repo the run ledger does not list that moved (repo_moved, origin-repo.sh) to
-# one it lists. A record keeps its repo's slug at the time, and a moved repo's old slug is in no list:
-# Kblack0610/.dotfiles became kblack0610-lab/.dotfiles on 2026-12-08, then BlackNBrownStudios/.dotfiles.
-# A repo that did not move, a failed read, an unreadable list, a Forgejo host/owner/repo, or a move to
-# a slug the ledger does not list is left out, so its slug stands.
-moved_map() {
-  local listed repo to moved='{}'
-  listed=$("$SCHEDULES_SYNC" repos 2>/dev/null </dev/null | jq -c 'map(.repo | ascii_downcase)' 2>/dev/null) || listed=''
-  [ -n "$listed" ] || { echo '{}'; return 0; }
-  while IFS= read -r repo; do
-    to=$(repo_moved "$repo" "$listed" </dev/null) || continue
-    jq -e --arg r "${to,,}" 'index($r)' <<<"$listed" >/dev/null || continue
-    moved=$(jq -c --arg f "$repo" --arg t "$to" '. + {($f): $t}' <<<"$moved")
-  # bounded: listed is the ledger's repo list (tens of slugs), moved one pair per moved repo
-  done < <(jq -Rrn --argjson l "$listed" '[inputs | ascii_downcase | select(test("^[^/]+/[^/]+$"))] | unique[] | select(IN($l[]) | not)')
-  printf '%s\n' "$moved"
-}
-
-# hold_moved <merges, one a line> -> the merges, one a line, each repo renamed by moved_map: a merge of a
+# hold_moved <merges, one a line> -> the merges, one a line, each repo renamed by the moved-map op (src/bench/native/review.rs): a merge of a
 # moved repo from before its move read "not in the run ledger" and was held against nothing. A slug
-# moved_map leaves out stays, which hold_reds then names.
+# it leaves out stays, which hold_reds then names.
 hold_moved() {
   local moved
-  moved=$(jq -r '.repo' <<<"$1" | moved_map)
+  moved=$(jq -r '.repo' <<<"$1" | bench_store moved-map) || moved='{}'
   # bounded: one old -> new slug pair per moved repo
   jq -c --argjson m "$moved" '.repo = ($m[.repo | ascii_downcase] // .repo)' <<<"$1"
 }
@@ -443,7 +424,7 @@ reds_json() {
   # argument can carry, so they go in as files
   bench_store reds-json --live <(printf '%s\n' "$live") --watch-state "$TRIAGE_WATCH_STATE" \
     --holds <(printf '%s\n' "$holds") --parsed <(printf '%s\n' "$parsed") --routed <(printf '%s\n' "$routed") \
-    --quarantined <(printf '%s\n' "$quarantined") --ledger "${CI:-/dev/null}" --moved <(declare -F ci_moved >/dev/null && ci_moved || echo '{}') --rowed <(printf '%s\n' "$rowed") --now "$t" --hold-s "$((HOLD_HOURS * 3600))" \
+    --quarantined <(printf '%s\n' "$quarantined") --ledger "${CI:-/dev/null}" --moved <(bench_store ci-moved || echo '{}') --rowed <(printf '%s\n' "$rowed") --now "$t" --hold-s "$((HOLD_HOURS * 3600))" \
     --samples "$REDS_ETA_SAMPLES" <<<"$items" || return 1
   return "$partial"
 }

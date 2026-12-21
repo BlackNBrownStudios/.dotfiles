@@ -40,6 +40,11 @@ pub const DEFAULTS: &[(&str, &str)] = &[
         "notes board --json --done-days $BOARD_SHIP_DAYS",
     ),
     ("BENCH_ROADMAP_CMD", "notes projects --roadmap"),
+    ("BENCH_REVIEW_MAX_DAYS", "7"),
+    ("BENCH_SECTIONS_DAYS", "7"),
+    ("BENCH_SECTIONS_TOP", "15"),
+    ("BENCH_PRS_QUERY", "is:pr is:open author:@me archived:false"),
+    ("BENCH_MERGEABLE_BUDGET_S", "30"),
 ];
 
 /// The entry's `BOARD_SHIP_DAYS=7` (a plain assignment, so no env override).

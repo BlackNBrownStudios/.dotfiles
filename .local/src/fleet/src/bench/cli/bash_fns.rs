@@ -8,15 +8,13 @@
 //! arm here reads the flags and stdin and prints.
 
 use super::{
-    first_at, flags_only, known_flags, need, print, print_lines, rows_at, stdin_value,
-    stdin_values, text_of, values_of, whole, Call, Fail,
+    flags_only, known_flags, need, print, print_lines, rows_at, stdin_value, stdin_values, text_of,
+    values_of, whole, Call, Fail,
 };
 use crate::bench::canary_cmd::{read_tasks, retire, source_why, task_files};
 use crate::bench::chain_local::{self as chain, Local};
 use crate::bench::kpi_logs::{self, CloseStart};
-use crate::bench::{
-    canary as can, forecast, items, kpi, outcomes, prio, prom, review, sample, scorecard,
-};
+use crate::bench::{canary as can, forecast, items, kpi, outcomes, prio, prom, sample, scorecard};
 use crate::bench::{vals, waits};
 use crate::json::{self, Value};
 
@@ -39,8 +37,6 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
             flags_only(c, &[])?;
             print(&(vals::kv_json(&text_of(None)?).to_pretty() + "\n"))?;
         }
-        "section-cfg" => section_cfg(c)?,
-        "review-start" => review_start(c)?,
         "waits" => waits_op(c)?,
         "close-start" => close_start(c)?,
         "trainee-days" => {
@@ -301,26 +297,6 @@ fn baseline_pick(c: &Call) -> Result<(), Fail> {
         Some(r) => print_lines(&[r]),
         None => Err(Fail::No),
     }
-}
-
-/// section-cfg: the bash's `[ -r ]` kept, so a map it cannot open is no sections and a map it
-/// cannot parse a fault.
-fn section_cfg(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--map"])?;
-    let out = match std::fs::File::open(need(c, "--map")?) {
-        Ok(_) => review::section_cfg(&first_at(c, "--map")?).map_err(Fail::Read)?,
-        Err(_) => Value::Obj(Vec::new()),
-    };
-    print_lines(&[out])
-}
-
-/// review-start over its settings and the pass file, which may not exist yet.
-fn review_start(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--now", "--win", "--max-days", "--pass"])?;
-    let (t, win) = (whole::<i64>(c, "--now")?, whole::<i64>(c, "--win")?);
-    let days = whole::<i64>(c, "--max-days")?;
-    let pass = std::fs::read_to_string(need(c, "--pass")?).unwrap_or_default();
-    print(&format!("{}\n", review::review_start(t, win, days, &pass)))
 }
 
 /// canary verdict <run> [--json]: the word, or why there is none; `--json` is the run's row

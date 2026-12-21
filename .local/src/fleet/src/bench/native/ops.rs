@@ -9,6 +9,7 @@
 //! - `holder-remote`: chain.sh `holder_remote`: the lease holder's name, exit 1 when this machine holds it or none is known.
 //! - `ingest-path --read-cache DIR`: chain.sh `ingest_path`: a file holding the chain record as the holder holds it.
 //! - `live-now`: the newest progress samples as `store live` shapes them (sample.sh `live_now`).
+//! - `ci-moved`, `moved-map`, `sections-section --now T`: the review verb's reads (review.rs `op`).
 
 use super::io::{self, Cache};
 use super::reads;
@@ -26,7 +27,9 @@ const OPS: [&str; 7] = [
 
 /// The op's exit code, or None for an op that is not one of these.
 pub fn answer(c: &Call) -> Option<i32> {
-    OPS.contains(&c.op.as_str()).then(|| run(c))
+    OPS.contains(&c.op.as_str())
+        .then(|| run(c))
+        .or_else(|| super::review::op(c))
 }
 
 fn cache(c: &Call) -> Result<Cache, String> {

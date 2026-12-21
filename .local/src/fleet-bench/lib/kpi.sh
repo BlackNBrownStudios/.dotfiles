@@ -249,9 +249,9 @@ models_items() {
 
 # models_json <now> [by]: the counting is the store op models-json (src/bench/models.rs, which also folds
 # model-lane's run log as lib/lane-runs.jq does) over models_items' cut, the outcome rows, the run log and its
-# voids, the pr-ci rows, the ci_moved map and source_attr's sessions.
+# voids, the pr-ci rows, the ci-moved map and source_attr's sessions.
 models_json() {
-  local since qday eday by="${2:-}" rt mv; since=$(( $1 - BENCH_QUEUE_DAYS * 86400 )) eday=$(date -d "@$(( $1 - BENCH_ESCAPE_DAYS * 86400 ))" +%F); qday=$(date -d "@$since" +%F); rt=$(run_type_jq) || return 1; mv=$(bench_read ci_moved) || mv='{}'
+  local since qday eday by="${2:-}" rt mv; since=$(( $1 - BENCH_QUEUE_DAYS * 86400 )) eday=$(date -d "@$(( $1 - BENCH_ESCAPE_DAYS * 86400 ))" +%F); qday=$(date -d "@$since" +%F); rt=$(run_type_jq) || return 1; mv=$(bench_read bench_store ci-moved) || mv='{}'
   bench_store models-json --now "$1" --days "$BENCH_QUEUE_DAYS" --escape-days "$BENCH_ESCAPE_DAYS" --qday "$(date -d "$qday" +%s)" --eday "$(date -d "$eday" +%s)" \
     --by "$by" --run-types "$DISPATCH_RUN_TYPES" --items <(models_items "$1" "$by" "$rt") --outcomes <(outcomes_latest) --moved "$mv" \
     --lane-log "$BENCH_LANE_LOG" --voids "$BENCH_LANE_VOIDS" --ci "$CI" --sessions <(source_attr "$1" | jq -c '.sessions')
@@ -391,7 +391,7 @@ cmd_models() {
 skills_json() {
   local since reds nored= mv REDS_DAYS=$BENCH_QUEUE_DAYS; since=$(( $1 - BENCH_QUEUE_DAYS * 86400 ))
   reds=$(reds_json "$1") || nored=1   # reds_json said why; the reds columns read ?, the rest stands
-  mv=$(bench_read ci_moved) || mv='{}'
+  mv=$(bench_read bench_store ci-moved) || mv='{}'
   bench_store skills-json --days "$BENCH_QUEUE_DAYS" --skills-dir "$BENCH_SKILLS_DIR" --outcomes-dir "$BENCH_OUTCOMES_DIR" \
     --items <(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$since" +%F)" 2>/dev/null) \
     --reds <(printf '%s\n' "$reds") ${nored:+--no-reds} --ci "$CI" --moved "$mv"
