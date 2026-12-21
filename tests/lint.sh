@@ -532,6 +532,28 @@ else
   skipped+=("old-names")
 fi
 
+# RULE 18: a fleet tool's Rust module imports no tool in a higher layer of .config/shape-grow/coupling.conf, past the
+# `upward` debt lines there; the max on such a line is read at rule 5's base too, so a PR cannot raise its own. Once each
+# tool is its own crate an upward import is a cycle Cargo cannot build (epic ar-10964). tests/lint-layers.py holds the
+# rule; its --self-test is the negative control.
+if command -v python3 >/dev/null 2>&1; then
+  if ! tests/lint-layers.py --self-test; then
+    echo "house-rules: FAILED - the layer lint's controls (tests/lint-layers.py is broken)" >&2
+    rc=1
+  elif ! ly_hits=$(tests/lint-layers.py ${pd_base:+--base "$pd_base"}); then
+    echo "house-rules: FAILED - a fleet tool's Rust imports a tool in a higher layer:" >&2
+    printf '%s\n' "$ly_hits" | sed 's/^/  /' >&2
+    echo "  Import down a layer, or move the shared piece down to the importer's layer. See tests/lint.sh rule 18." >&2
+    rc=1
+  else
+    echo "house-rules: no fleet tool's Rust imports up a layer"
+  fi
+  ran+=("layers")
+else
+  echo "layers: python3 NOT INSTALLED (skipped)"
+  skipped+=("layers")
+fi
+
 # lint_stopped <files done>: the shellcheck pass ran into LINT_DEADLINE. It says how far it got and what CPU this
 # container had: cpu.weight 37 is the job pod's 950m share, 1 a request of 0 (a resize that never applied), and
 # cpu.stat's usage_usec against the wall says whether the pass was starved or busy. The pass needs about 250 CPU-s.
