@@ -17,7 +17,7 @@
 # every PR run spends of the token's budget). The pool number is the jobs not yet completed on any
 # other runner (the home pool; a queued one counts, it takes a pod) plus the pool shards a run's
 # weights job planned whose fast jobs do not exist yet (its "pool shards" notice, read like the
-# hosted one, and also while its queue-bin job waits for a pod: those shards will queue on the pool). tests.yml's weights job caps its pool shards at CI_POOL_CAP less that (ar-9053).
+# hosted one, and also while its queue-bin job waits for a pod: those shards will queue on the pool). tests.yml's weights job caps its pool shards at the runner's CI_POOL_ROOM less that (ar-9053, ar-10938).
 # Why: 2026-12-08 23:30Z, 31 PR runs held 990 queued jobs on a pool of about 80 pods, 20-47 pods
 # Pending, and personal waited 637 job-hours in a night.
 #
