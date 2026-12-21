@@ -111,15 +111,12 @@ fn usage(line: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn v(a: &[&str]) -> Vec<String> {
-        a.iter().map(|s| s.to_string()).collect()
-    }
+    use crate::call::strs;
 
     #[test]
     fn flags_take_their_value_and_the_last_positional_wins() {
         let a = args(
-            &v(&["one", "--since", "5", "--json", "two"]),
+            &strs(&["one", "--since", "5", "--json", "two"]),
             &["--since"],
             &["--json"],
         )
@@ -132,8 +129,8 @@ mod tests {
 
     #[test]
     fn a_flag_with_no_value_reads_its_default_and_an_unknown_one_is_refused() {
-        let a = args(&v(&["p", "--since"]), &["--since"], &[]).unwrap();
+        let a = args(&strs(&["p", "--since"]), &["--since"], &[]).unwrap();
         assert_eq!(a.value("--since", "0"), "0");
-        assert_eq!(args(&v(&["--nope"]), &["--since"], &[]), Err(2));
+        assert_eq!(args(&strs(&["--nope"]), &["--since"], &[]), Err(2));
     }
 }

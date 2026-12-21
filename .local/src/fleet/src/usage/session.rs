@@ -2,9 +2,10 @@
 //! `backfill` writes into a registry row.
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::PathBuf;
 
 use agent_core::fmt::{dur_secs, tokens, usd};
+use agent_core::store;
 
 use super::transcript::{self, Tokens, Transcript};
 use crate::json::{self, Value};
@@ -95,10 +96,10 @@ fn round10(n: f64) -> f64 {
 }
 
 impl Usage {
-    /// Session `id`'s usage. The transcript is always read: it alone has the wall time, the request
-    /// count and the first request.
-    pub fn of(root: &Path, id: &str) -> Usage {
-        let transcript = transcript::path_of(root, id).and_then(|p| transcript::read(&p).ok());
+    /// Session `id`'s usage, its transcript at `file`. The transcript is always read: it alone has
+    /// the wall time, the request count and the first request.
+    pub fn of(id: &str, file: Option<PathBuf>) -> Usage {
+        let transcript = file.and_then(|p| transcript::read(&p).ok());
         Usage {
             id: id.into(),
             metrics: metrics(id),
@@ -140,12 +141,6 @@ impl Usage {
         self.transcript.as_ref().map_or(0, |t| t.requests)
     }
 
-    fn first_request(&self) -> Value {
-        self.transcript
-            .as_ref()
-            .map_or(Value::Null, |t| t.first.json())
-    }
-
     /// The record `session --json` prints; the session-register hook and `backfill` store its
     /// fields in the registry.
     pub fn json(&self) -> Value {
@@ -153,14 +148,17 @@ impl Usage {
             true => "otel",
             false => "transcript",
         };
-        let by_model = match self.cost() {
-            None => Value::Null,
-            Some(_) => {
-                let cost = &self.metrics.as_ref().expect("a cost is a metric").cost;
-                let cents = |v: f64| Value::Num((v * 1e4).round() / 1e4);
-                Value::obj(cost.iter().map(|(m, v)| (m.as_str(), cents(*v))).collect())
-            }
-        };
+        let costed = self.metrics.as_ref().filter(|m| !m.cost.is_empty());
+        let by_model = costed.map_or(Value::Null, |m| {
+            let round4 = |v: f64| Value::Num((v * 1e4).round() / 1e4);
+            Value::obj(
+                m.cost
+                    .iter()
+                    .map(|(m, v)| (m.as_str(), round4(*v)))
+                    .collect(),
+            )
+        });
+        let read = self.transcript.as_ref();
         let t = self.tokens();
         let models = self.models().into_iter().map(Value::Str).collect();
         Value::obj(vec![
@@ -182,7 +180,10 @@ impl Usage {
                     ("total", Value::Num(t.total())),
                 ]),
             ),
-            ("first_request", self.first_request()),
+            (
+                "first_request",
+                read.map_or(Value::Null, |t| t.first.json()),
+            ),
         ])
     }
 
@@ -206,19 +207,9 @@ impl Usage {
         );
         out += &format!("requests  {}\n", self.requests());
         out += &format!("duration  {}\n", dur_secs(self.duration_s() as f64));
-        if let first @ Value::Obj(_) = self.first_request() {
-            let parts: Vec<String> = match first.at("parts") {
-                Value::Obj(kv) => kv
-                    .iter()
-                    .map(|(p, n)| format!("{p} {}", n.text()))
-                    .collect(),
-                _ => Vec::new(),
-            };
-            out += &format!(
-                "first req {} chars; {} tools\n",
-                parts.join(", "),
-                first.at("tools").text()
-            );
+        if let Some((parts, tools)) = self.transcript.as_ref().and_then(|t| t.first.parts()) {
+            let parts: Vec<String> = parts.iter().map(|(p, n)| format!("{p} {n}")).collect();
+            out += &format!("first req {} chars; {tools} tools\n", parts.join(", "));
         }
         out += &match (self.measured(), self.cost()) {
             (_, Some(c)) => {
@@ -249,7 +240,8 @@ pub fn run(argv: &[String]) -> i32 {
         return super::usage("session <id> [--json]");
     }
     bound_queries();
-    let u = Usage::of(&super::registry::root(), &a.what);
+    let file = transcript::path_of(&store::path("sessions"), &a.what);
+    let u = Usage::of(&a.what, file);
     super::put(&match a.has("--json") {
         true => u.json().to_json() + "\n",
         false => u.text(),

@@ -244,25 +244,29 @@ impl First {
         }
     }
 
-    /// `{"parts": {part: chars, the largest first}, "tools": n}`; null when the transcript recorded
-    /// no request or not its shape.
-    pub fn json(&self) -> Value {
-        let Some((shape, tail)) = &self.request else {
-            return Value::Null;
-        };
-        let Some((shape, tools)) = self.shapes.get(shape) else {
-            return Value::Null;
-        };
+    /// The chars of each part, the largest first, and the number of tools; `None` when the
+    /// transcript recorded no request or not its shape.
+    pub fn parts(&self) -> Option<(Vec<(&'static str, usize)>, usize)> {
+        let (shape, tail) = self.request.as_ref()?;
+        let (shape, tools) = self.shapes.get(shape)?;
         let mut parts = shape.clone();
         for blob in tail.iter().filter_map(|h| self.blobs.get(h)) {
             parts.merge(blob);
         }
         parts.0.retain(|(_, n)| *n > 0);
         parts.0.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
-        let parts = parts.0.iter().map(|(p, n)| (*p, json::count(*n))).collect();
+        Some((parts.0, *tools))
+    }
+
+    /// [`First::parts`] as `{"parts": {part: chars}, "tools": n}`, null for none.
+    pub fn json(&self) -> Value {
+        let Some((parts, tools)) = self.parts() else {
+            return Value::Null;
+        };
+        let parts = parts.into_iter().map(|(p, n)| (p, json::count(n)));
         Value::obj(vec![
-            ("parts", Value::obj(parts)),
-            ("tools", json::count(*tools)),
+            ("parts", Value::obj(parts.collect())),
+            ("tools", json::count(tools)),
         ])
     }
 }

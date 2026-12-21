@@ -5,6 +5,8 @@
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
+use agent_core::store;
+
 use crate::ere::collate;
 use crate::json::{self, Value};
 
@@ -59,11 +61,6 @@ pub fn files(root: &Path, project: &str) -> Vec<PathBuf> {
     out.retain(|f| f.is_file());
     out.sort();
     out
-}
-
-/// The sessions store.
-pub fn root() -> PathBuf {
-    agent_core::store::path("sessions")
 }
 
 /// A window of `updated` stamps, both ends included, read as jq reads the flag: a JSON number.
@@ -156,21 +153,30 @@ pub fn rows_verb(argv: &[String]) -> i32 {
         Ok(n) if n > 0 => n as usize,
         _ => usize::MAX,
     };
-    let mut rows = rows(&root(), &a.what, a.value("--since", "0"));
+    let mut rows = rows(&store::path("sessions"), &a.what, a.value("--since", "0"));
     rows.truncate(limit);
     super::put(&tsv(&rows))
 }
 
+/// The total of a column.
+pub fn sum(rows: &[Row], i: usize) -> f64 {
+    rows.iter().map(|r| r.n(i)).sum()
+}
+
+/// How many rows have no telemetry.
+pub fn uncosted(rows: &[Row]) -> usize {
+    rows.iter().filter(|r| r.nocost()).count()
+}
+
+/// The cost column of a fold.
+const FOLD_COST: usize = 4; // mechanism: column index
+
 /// A fold of rows: `name, sessions, edits, tokens, cost, nocost`. `nocost` counts the sessions with
 /// no telemetry, so a caller can say how much of the cost was measured; a bare total reads as all.
 fn fold(name: &str, rows: &[Row]) -> Row {
-    let sum = |i: usize| rows.iter().map(|r| r.n(i)).sum::<f64>();
-    let nocost = rows.iter().filter(|r| r.nocost()).count();
-    totals(
-        name,
-        rows.len() as f64,
-        [sum(EDITS), sum(TOKENS), sum(COST), nocost as f64],
-    )
+    let [edits, tokens, cost] = [EDITS, TOKENS, COST].map(|i| sum(rows, i));
+    let nocost = uncosted(rows) as f64;
+    totals(name, rows.len() as f64, [edits, tokens, cost, nocost])
 }
 
 fn totals(name: &str, n: f64, [edits, tokens, cost, nocost]: [f64; 4]) -> Row {
@@ -199,10 +205,10 @@ fn rollup(root: &Path, project: &str, since: &str, until: &str) -> Vec<Row> {
             out.push(fold(&name.to_string_lossy(), &rows));
         }
     }
-    largest_first(&mut out, 4);
+    largest_first(&mut out, FOLD_COST);
     if !out.is_empty() {
-        let sum = |i: usize| out.iter().map(|r| r.n(i)).sum::<f64>();
-        out.push(totals("TOTAL", sum(1), [sum(2), sum(3), sum(4), sum(5)]));
+        let [n, rest @ ..] = [1, 2, 3, FOLD_COST, 5].map(|i| sum(&out, i));
+        out.push(totals("TOTAL", n, rest));
     }
     out
 }
@@ -215,7 +221,12 @@ pub fn rollup_verb(argv: &[String]) -> i32 {
     };
     let project = a.value("--project", &a.what);
     let (since, until) = (a.value("--since", "0"), a.value("--until", UNTIL_MAX));
-    super::put(&tsv(&rollup(&root(), project, since, until)))
+    super::put(&tsv(&rollup(
+        &store::path("sessions"),
+        project,
+        since,
+        until,
+    )))
 }
 
 #[cfg(test)]

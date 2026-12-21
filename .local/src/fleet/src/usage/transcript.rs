@@ -49,8 +49,7 @@ pub struct Transcript {
     pub first: First,
 }
 
-/// The transcript of session `id`: the one its registry row names, else the one found under
-/// `~/.claude/projects`.
+/// The transcript of session `id`: the one its registry row names, else the one found on disk.
 pub fn path_of(root: &Path, id: &str) -> Option<PathBuf> {
     let needle = format!("\"session_id\":\"{id}\"");
     let named = registry::files(root, "").into_iter().find_map(|f| {
@@ -62,25 +61,13 @@ pub fn path_of(root: &Path, id: &str) -> Option<PathBuf> {
             .filter_map(|r| Some(PathBuf::from(r.at("transcript").as_str()?)))
             .find(|t| t.is_file())
     });
-    named.or_else(|| {
-        let name = format!("{id}.jsonl");
-        if name.contains('/') {
-            return None;
-        }
-        std::fs::read_dir(Path::new(&crate::var("HOME")).join(".claude/projects"))
-            .ok()?
-            .flatten()
-            .map(|d| d.path().join(&name))
-            .find(|t| t.is_file())
-    })
+    named.or_else(|| agent_core::session::transcript(id))
 }
 
 /// The first `"timestamp":"..."` of a line.
 fn stamp(line: &str) -> Option<&str> {
-    line.split("\"timestamp\":\"").skip(1).find_map(|r| {
-        let end = r.find('"')?;
-        Some(&r[..end])
-    })
+    let (_, rest) = line.split_once("\"timestamp\":\"")?;
+    rest.split_once('"').map(|(at, _)| at)
 }
 
 /// Seconds from the first stamp to the last, 0 when either is missing, unread or they run back.

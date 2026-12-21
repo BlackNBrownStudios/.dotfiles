@@ -1,6 +1,7 @@
 //! `agent-usage changelog`: a version's agent sessions as markdown, for its note.
 
 use agent_core::fmt::{counted, noun, tokens, usd};
+use agent_core::store;
 
 use super::registry::{self, Row, COST, EDITS, ID, LABEL, MODELS, TOKENS, UPDATED};
 
@@ -13,7 +14,7 @@ pub fn run(argv: &[String]) -> i32 {
     if a.what.is_empty() {
         return super::usage("changelog <project> --since E");
     }
-    let mut rows = registry::rows(&registry::root(), &a.what, a.value("--since", "0"));
+    let mut rows = registry::rows(&store::path("sessions"), &a.what, a.value("--since", "0"));
     if let Some(until) = a.value("--until", "0").parse().ok().filter(|u| *u > 0.0) {
         rows.retain(|r| r.n(UPDATED) <= until);
     }
@@ -26,8 +27,8 @@ pub fn run(argv: &[String]) -> i32 {
 /// The section. No duration: a transcript's first-to-last span counts the nights a resumed session
 /// sat idle, so it would read as "this took 201h".
 fn markdown(rows: &[Row]) -> String {
-    let sum = |i: usize| rows.iter().map(|r| r.n(i)).sum::<f64>();
-    let nocost = rows.iter().filter(|r| r.nocost()).count();
+    let sum = |i: usize| registry::sum(rows, i);
+    let nocost = registry::uncosted(rows);
     let mut out = format!(
         "## Agent work\n\n{} - {:.0} edits - {} tokens - {}\n\n",
         counted(rows.len(), "session"),

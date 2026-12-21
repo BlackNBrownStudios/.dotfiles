@@ -7,7 +7,7 @@
 //!    hundreds of MB, would only give the same partial numbers again.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use agent_core::files::{flock_within, replace_private, with_suffix, Mode};
 
@@ -59,25 +59,32 @@ fn filled(r: &Value, u: &Usage) -> Option<Value> {
     (out != *r).then_some(out)
 }
 
+/// The usage of the session in row `r`: the transcript it names, else the one found on disk.
+fn looked_up(id: &str, r: &Value) -> Usage {
+    let named = r.at("transcript").as_str().map(PathBuf::from);
+    let named = named.filter(|t| t.is_file());
+    Usage::of(id, named.or_else(|| agent_core::session::transcript(id)))
+}
+
 /// Fill one registry file and count the rows changed. The sources are read first; then, under the
 /// lock the register hook takes, the file is read again and only the lines looked up are replaced,
 /// so a row written meanwhile is kept.
-fn fill(file: &Path, since: i64, usage: impl Fn(&str) -> Usage) -> Result<usize, String> {
-    let read = || std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()));
+fn fill(file: &Path, since: i64, usage: impl Fn(&str, &Value) -> Usage) -> Result<usize, String> {
+    let failed = |e: std::io::Error| format!("{}: {e}", file.display());
+    let read = || std::fs::read(file).map_err(failed);
     let mut fills: HashMap<Vec<u8>, String> = HashMap::new();
     for line in read()?.split(|b| *b == b'\n') {
         let row = std::str::from_utf8(line).ok().and_then(json::parse);
         let Some((r, id)) = row.and_then(|r| wanting(&r, since).map(|id| (r, id))) else {
             continue;
         };
-        if let Some(new) = filled(&r, &usage(&id)) {
+        if let Some(new) = filled(&r, &usage(&id, &r)) {
             fills.insert(line.to_vec(), new.to_json());
         }
     }
     if fills.is_empty() {
         return Ok(0);
     }
-    let failed = |e: std::io::Error| format!("{}: {e}", file.display());
     let lock = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -128,7 +135,7 @@ pub fn run(argv: &[String]) -> i32 {
     bound_queries();
     let (mut n, mut rc) = (0, 0);
     for f in registry::files(&root, project) {
-        match fill(&f, since, |id| Usage::of(&root, id)) {
+        match fill(&f, since, looked_up) {
             Ok(k) => n += k,
             Err(e) => {
                 eprintln!("agent-usage: {e}");
@@ -199,7 +206,7 @@ mod tests {
         let keep = "not json\n{\"session_id\":\"b\", \"title\":\"t\",\"cost_usd\":1.50}\n";
         write(&f, &format!("{{\"session_id\":\"a\",\"n\":1}}\n{keep}"));
         let late = "{\"session_id\":\"late\"}\n";
-        let n = fill(&f, 0, |id| {
+        let n = fill(&f, 0, |id, _| {
             assert_eq!(id, "a");
             let text = std::fs::read_to_string(&f).unwrap();
             write(&f, &(text + late));
@@ -219,7 +226,7 @@ mod tests {
         let dir = Scratch::new("usage-backfill-none");
         let f = dir.0.join("sessions.jsonl");
         write(&f, "{\"session_id\":\"a\"}\n\n");
-        assert_eq!(fill(&f, 0, |_| usage(None, None)), Ok(0));
+        assert_eq!(fill(&f, 0, |_, _| usage(None, None)), Ok(0));
         assert_eq!(
             std::fs::read_to_string(&f).unwrap(),
             "{\"session_id\":\"a\"}\n\n"
