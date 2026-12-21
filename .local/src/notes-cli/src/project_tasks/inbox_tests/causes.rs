@@ -435,6 +435,7 @@ fn the_cause_door_refuses_a_vouched_machine_origin_with_no_cause() {
         "project-stage-check",
         "credit-backfill",
         "comms",
+        "agent-land",
     ] {
         assert!(runner(owned).cause_door(Some(owned)).is_ok(), "{owned}");
     }

@@ -31,6 +31,10 @@ const REG_EXTENDED: c_int = 1; // mechanism: the same on glibc, musl and macOS
 const REG_ICASE: c_int = 2; // mechanism: the same on glibc, musl and macOS
 const REG_NOTBOL: c_int = 1; // mechanism: the same on glibc, musl and macOS
 #[cfg(target_os = "macos")]
+const REG_NEWLINE: c_int = 8; // mechanism: <regex.h>
+#[cfg(not(target_os = "macos"))]
+const REG_NEWLINE: c_int = 4; // mechanism: <regex.h>, glibc and musl
+#[cfg(target_os = "macos")]
 const LC_ALL: c_int = 0; // mechanism: <locale.h>
 #[cfg(not(target_os = "macos"))]
 const LC_ALL: c_int = 6; // mechanism: <locale.h>
@@ -102,7 +106,12 @@ impl Ere {
         Ere::compile(pat, REG_EXTENDED | REG_ICASE)
     }
 
-    fn compile(pat: &str, flags: c_int) -> Ere {
+    /// A pattern held as bytes (a picker's alternation of path names).
+    pub fn bytes(pat: &[u8]) -> Ere {
+        Ere::compile(pat, REG_EXTENDED)
+    }
+
+    fn compile(pat: impl Into<Vec<u8>>, flags: c_int) -> Ere {
         locale();
         let Ok(c) = CString::new(pat) else {
             return Ere(None);
@@ -153,23 +162,7 @@ impl Ere {
     /// [`Ere::replace`] with `\1` to `\9` in `with` standing for the groups, as sed reads them.
     pub fn substitute(&self, text: &str, with: &str, all: bool) -> String {
         self.sed(text, all, |out, t, g| {
-            let w = with.as_bytes();
-            let mut i = 0;
-            while i < w.len() {
-                let d = w.get(i + 1).filter(|d| w[i] == b'\\' && d.is_ascii_digit());
-                match d {
-                    Some(d) => {
-                        if let Some(Some((x, y))) = g.get((d - b'0') as usize) {
-                            out.extend_from_slice(&t[*x..*y]);
-                        }
-                        i += 2;
-                    }
-                    None => {
-                        out.push(w[i]);
-                        i += 1;
-                    }
-                }
-            }
+            groups_into(out, t, g, with.as_bytes())
         })
     }
 
@@ -193,30 +186,10 @@ impl Ere {
         all: bool,
         emit: impl Fn(&mut Vec<u8>, &[u8], &[Option<(usize, usize)>]),
     ) -> String {
-        let Ok(c) = CString::new(text) else {
+        if text.contains('\0') {
             return text.to_string();
-        };
-        let t = c.as_bytes();
-        let mut out = Vec::with_capacity(t.len());
-        let mut at = 0;
-        while at <= t.len() {
-            let Some(g) = self.find_at(&c, at) else {
-                break;
-            };
-            let Some((a, b)) = g[0] else { break };
-            out.extend_from_slice(&t[at..a]);
-            emit(&mut out, t, &g);
-            at = b;
-            if a == b {
-                out.extend_from_slice(t.get(b..=b).unwrap_or_default());
-                at += 1;
-            }
-            if !all {
-                break;
-            }
         }
-        out.extend_from_slice(t.get(at..).unwrap_or_default());
-        String::from_utf8(out)
+        String::from_utf8(self.sed_bytes(text.as_bytes(), all, emit))
             .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
     }
 
@@ -233,6 +206,63 @@ impl Ere {
                 .map(|g| (g.so >= 0).then_some((g.so as usize, g.eo as usize)))
                 .collect()
         })
+    }
+
+    /// The span of the first match in `s` from byte `from` on, as [`Ere::find_at`] reads it.
+    pub fn find(&self, s: &Subject, from: usize) -> Option<(usize, usize)> {
+        self.find_at(&s.0, from.min(s.bytes().len()))?[0]
+    }
+
+    /// [`Ere::find`] with every group's span.
+    pub fn find_groups(&self, s: &Subject, from: usize) -> Option<Vec<Option<(usize, usize)>>> {
+        self.find_at(&s.0, from.min(s.bytes().len()))
+    }
+
+    /// [`Ere::is_match`] over bytes, NULs dropped ([`Subject`]).
+    pub fn hit(&self, text: &[u8]) -> bool {
+        self.find(&Subject::new(text), 0).is_some()
+    }
+
+    /// [`Ere::replace`] over bytes, NULs dropped ([`Subject`]).
+    pub fn replace_bytes(&self, text: &[u8], with: &[u8], all: bool) -> Vec<u8> {
+        self.sed_bytes(text, all, |out, _, _| out.extend_from_slice(with))
+    }
+
+    /// [`Ere::substitute`] over bytes, NULs dropped ([`Subject`]).
+    pub fn substitute_bytes(&self, text: &[u8], with: &[u8], all: bool) -> Vec<u8> {
+        self.sed_bytes(text, all, |out, t, g| groups_into(out, t, g, with))
+    }
+
+    /// The match loop of [`Ere::replace_bytes`], `emit` writing each match's replacement from the
+    /// text's bytes and the match's groups.
+    fn sed_bytes(
+        &self,
+        text: &[u8],
+        all: bool,
+        emit: impl Fn(&mut Vec<u8>, &[u8], &[Option<(usize, usize)>]),
+    ) -> Vec<u8> {
+        let s = Subject::new(text);
+        let t = s.bytes();
+        let mut out = Vec::with_capacity(t.len());
+        let mut at = 0;
+        while at <= t.len() {
+            let Some(g) = self.find_groups(&s, at) else {
+                break;
+            };
+            let Some((a, b)) = g[0] else { break };
+            out.extend_from_slice(&t[at..a]);
+            emit(&mut out, t, &g);
+            at = b;
+            if a == b {
+                out.extend_from_slice(t.get(b..=b).unwrap_or_default());
+                at += 1;
+            }
+            if !all {
+                break;
+            }
+        }
+        out.extend_from_slice(t.get(at..).unwrap_or_default());
+        out
     }
 
     /// The pattern compiled: `is_match` reads a refused one as matching nothing.
@@ -256,6 +286,110 @@ impl Ere {
             .and_then(|(a, b)| text.get(a..b))
             .unwrap_or_default()
             .to_string()
+    }
+}
+
+/// `with` for one match, `\1` to `\9` standing for its groups (`g`, spans in `t`), as sed reads them.
+fn groups_into(out: &mut Vec<u8>, t: &[u8], g: &[Option<(usize, usize)>], with: &[u8]) {
+    let mut i = 0;
+    while i < with.len() {
+        match with
+            .get(i + 1)
+            .filter(|d| with[i] == b'\\' && d.is_ascii_digit())
+        {
+            Some(d) => {
+                if let Some(Some((x, y))) = g.get((d - b'0') as usize) {
+                    out.extend_from_slice(&t[*x..*y]);
+                }
+                i += 2;
+            }
+            None => {
+                out.push(with[i]);
+                i += 1;
+            }
+        }
+    }
+}
+
+/// A text as regexec reads it, with its NUL bytes dropped, as bash drops them from `$(cat)`.
+pub struct Subject(CString);
+
+impl Subject {
+    pub fn new(text: &[u8]) -> Subject {
+        let v: Vec<u8> = text.iter().copied().filter(|c| *c != 0).collect();
+        Subject(CString::new(v).expect("no NUL is left"))
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        self.0.as_bytes()
+    }
+}
+
+/// `grep -E <pat>` over the lines of a text, a text being its lines as a here-string hands them to
+/// grep (`<<<"$x"`: `x` split at each newline). A refused pattern matches no line, as grep's
+/// status 2 reads in an `&&`. The whole text is searched once, with `^`, `$` and a negated list
+/// stopping at a newline (REG_NEWLINE): no match there is no line's, and a match that spans no
+/// newline is one line's; only a match across lines (`[[:space:]]` matches a newline) is checked
+/// line by line.
+pub struct Grep {
+    line: Ere,
+    text: Ere,
+}
+
+impl Grep {
+    pub fn new(pat: &[u8]) -> Grep {
+        Grep {
+            line: Ere::compile(pat, REG_EXTENDED),
+            text: Ere::compile(pat, REG_EXTENDED | REG_NEWLINE),
+        }
+    }
+
+    /// `grep -qE`: some line matches.
+    pub fn any(&self, text: &[u8]) -> bool {
+        let s = Subject::new(text);
+        match self.text.find(&s, 0) {
+            None => false,
+            Some((a, b)) if !s.bytes()[a..b].contains(&b'\n') => true,
+            Some(_) => s.bytes().split(|c| *c == b'\n').any(|l| self.matches(l)),
+        }
+    }
+
+    /// One line matches.
+    pub fn matches(&self, line: &[u8]) -> bool {
+        self.line.hit(line)
+    }
+
+    /// `grep -vE`: the lines that do not match, one a line, none trailing.
+    pub fn without(&self, text: &[u8]) -> Vec<u8> {
+        let kept: Vec<&[u8]> = text
+            .split(|c| *c == b'\n')
+            .filter(|l| !self.matches(l))
+            .collect();
+        kept.join(&b'\n')
+    }
+
+    /// `grep -oE`: each line's matches, leftmost longest, left to right, an empty one skipped.
+    pub fn each(&self, text: &[u8]) -> Vec<Vec<u8>> {
+        let mut out = vec![];
+        if !self.any(text) {
+            return out;
+        }
+        for l in text.split(|c| *c == b'\n') {
+            let s = Subject::new(l);
+            let mut at = 0;
+            while at <= s.bytes().len() {
+                let Some((a, b)) = self.line.find(&s, at) else {
+                    break;
+                };
+                if a < b {
+                    out.push(s.bytes()[a..b].to_vec());
+                    at = b;
+                } else {
+                    at = b + 1;
+                }
+            }
+        }
+        out
     }
 }
 
@@ -340,6 +474,27 @@ mod tests {
         );
         assert!(Ere::icase("error").is_match("FATAL ERROR here"));
         assert!(!Ere::new("error").is_match("FATAL ERROR here"));
+    }
+
+    #[test]
+    fn grep_reads_lines_as_grep_e_does() {
+        let g = Grep::new(b"^b[[:space:]]*c$");
+        assert!(!g.any(b"a b\nc"), "a match across lines is no line's");
+        assert!(g.any(b"a\nb c\nd"));
+        assert!(Grep::new(b"^$").any(b""), "an empty text is one empty line");
+        let sp = Grep::new(b"x[[:space:]]+y");
+        assert!(!sp.any(b"x\ny"));
+        assert!(sp.any(b"x\ny\nx y"));
+        assert_eq!(
+            Grep::new(b"[a-z]+").each(b"ab 12 cd\n\nef"),
+            vec![b"ab".to_vec(), b"cd".to_vec(), b"ef".to_vec()]
+        );
+        assert_eq!(Grep::new(b"^#").without(b"#a\nb\n#c\nd"), b"b\nd");
+        assert!(!Grep::new(b"(bad").any(b"(bad"));
+        assert!(
+            Grep::new(b"a.c").any(b"a\0bc"),
+            "a NUL is dropped, as $(cat) drops it"
+        );
     }
 
     #[test]

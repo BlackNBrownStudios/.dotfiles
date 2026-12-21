@@ -144,7 +144,7 @@
 #   fleet-bench effect <T | owner/repo#N> [--days N] [--compare C] [--json]
 #                                each windowed KPI over N days before a change landed against N after,
 #                                beside the same split at C (default N days earlier) as a control
-#   fleet-bench canary list [--by harness,model[,pts]] [--json] | verify [id...] | release <slug> --why <text> | start <id> | score <id> | verdict <run> | matrix [--harness h] [--days N] [--json]
+#   fleet-bench canary list [--by harness,model[,pts]] [--json] | verify [id...] | release <slug> --why <text> | start <id> | score <id> | verdict <run> [--json] | matrix [--harness h] [--days N] [--json]
 #                                | ablate [--json] | shepherd [--days N] [--json] | dream [--days N] [--json] | harvest [--days N] [--dry-run]
 #                                the fixed eval set: tasks from merged PRs, the pre-merge commit and
 #                                the PR's own tests as the oracle. fleet-triage canary queue adds one canary item per task a week (retro runs it) and retire cancels
@@ -258,7 +258,7 @@
 # State is ~/.agent/bench/*.jsonl. Every number is counted, never a model's grade.
 # Formulas, fields and outcomes: the fleet-bench skill.
 # Seams: FLEET_BENCH_DIR, BENCH_NOW, BENCH_SESSIONS_CMD, BENCH_NEEDS_CMD, BENCH_LIB_DIR, BENCH_OUTCOMES_DIR,
-# BENCH_CI_MATCH_CMD, BENCH_JOBS_CMD, BENCH_CI_RUNS_CMD, BENCH_WAITS_REPO, BENCH_WAITS_JOB, BENCH_NOTES_CMD, BENCH_WAKES_CMD, BENCH_PROM_TSV, BENCH_MERGES_TSV, BENCH_RUNS_TSV, BENCH_PROJECT_MAP, BENCH_QUEUE_CMD,
+# BENCH_CI_MATCH_CMD, BENCH_JOBS_CMD, BENCH_CI_RUNS_CMD, BENCH_WAITS_REPO, BENCH_WAITS_JOB (the last four read by the native waits verb, fleet/src/bench/forecast_verbs.rs), BENCH_NOTES_CMD, BENCH_WAKES_CMD, BENCH_PROM_TSV, BENCH_MERGES_TSV, BENCH_RUNS_TSV, BENCH_PROJECT_MAP, BENCH_QUEUE_CMD,
 # BENCH_ITEMS_CMD, BENCH_GRANT_NAMES_CMD, BENCH_HOLD_CHECK_CMD, BENCH_MIX_CMD, BENCH_CLASSES, BENCH_LESSONS_CMD, BENCH_DONE_ITEMS_CMD, BENCH_QUEUE_SLOTS, BENCH_DISPATCH_STATS_CMD, BENCH_FORECAST_HORIZON_H,
 # BENCH_QUEUE_STATS_CMD, BENCH_QUEUE_DAYS, BENCH_POINTS_STEP_MIN, BENCH_TRAINEE_CMD, BENCH_PROMOTE_CMD, BENCH_TRAINEE_FLOOR_LOG, BENCH_LANE_LOG, BENCH_LANE_VOIDS, BENCH_SOURCES_CMD, BENCH_HOLDS_CMD, BENCH_HARNESSES, BENCH_ROOM_CMD, BENCH_CANARY_LANES, BENCH_CANARY_ABLATION, BENCH_CANARY_RETRIES, BENCH_BOARD_CMD, BENCH_GATE_STATE_CMD, BENCH_PROJECTS_CMD, BENCH_HUB_PROJECTS_CMD, BENCH_ROADMAP_CMD, BENCH_ALL_ITEMS_CMD, PLAN_DIRS, BENCH_DUPS_CMD, BENCH_STOCK_LAST, BENCH_SYSTEMS_CMD, BENCH_DOCTOR_LAST, BENCH_DOCTOR_PROJECTS_CMD, CHAIN_DAYS,
 # BENCH_DISPATCH_CONF, FLEET_STATE_FILE, FLEET_SHEPHERD_DIR, WORKTREE_GC_LOG, WORKTREE_GC_STALE_H, BENCH_FLEET_COST_CMD, BENCH_FLEET_COST_FILE, BENCH_FLEET_COST_EVERY_MIN, BENCH_FLEET_COST_TIMEOUT, BENCH_HUB_FIGURE_CMD, BENCH_MERGEABLE_CMD, BENCH_MERGEABLE_BUDGET_S.
@@ -290,10 +290,6 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 . "$SPLIT_DIR/lib/forecast.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/epic-idle.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/canary.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/canary-harvest.sh"
 # <<< tool libs
 
 set -uo pipefail
@@ -302,7 +298,7 @@ BENCH_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 # shellcheck source=../lib/end-reasons.sh
 . "$BENCH_BIN/../lib/end-reasons.sh"
 # shellcheck source=../lib/run-types.sh
-. "$BENCH_BIN/../lib/run-types.sh"   # run_type_by_judge, run_type_outside_end: the ends a canary scores not run
+. "$BENCH_BIN/../lib/run-types.sh"   # run_type_jq: chain and kpi read each item's run type
 # shellcheck source=../lib/scratch.sh
 . "$BENCH_BIN/../lib/scratch.sh"   # SCRATCH: the command's temp files, gone however it ends
 . "$BENCH_BIN/../lib/dotfiles-repos.sh"
@@ -357,10 +353,6 @@ bench_state_rows() { "$BENCH_BIN/agent-core" state rows "$@"; }
 : "${BENCH_CAL_MAX:=4}"              # nor stretch it to days
 : "${BENCH_SESSIONS_CMD:=bench_state_rows}"   # <state file> <now>: the live session rows, not a --write pass of its own (ar-6797)
 : "${BENCH_CI_MATCH_CMD:=hub ci --pool-match}"   # given the wait (s) a job must have waited; hub_core::ci's pool match rows
-: "${BENCH_JOBS_CMD:=schedules-sync jobs}"   # waits: given <repo> --since <ISO>, the job archive's records (its one reader)
-: "${BENCH_CI_RUNS_CMD:=schedules-sync runs}"   # waits: given <repo> --since <ISO>, the run ledger's runs, for each run's branch
-: "${BENCH_WAITS_REPO:=BlackNBrownStudios/.dotfiles}"   # waits: the repo a burst is read in without --repo
-: "${BENCH_WAITS_JOB:=fast tier}"   # waits: the job name prefix read without --job (the dotfiles test shards)
 : "${BENCH_NEEDS_CMD:=hub needs --json}"   # hub Home's ranked NEEDS YOU (hub_core::home::needs)
 : "${BENCH_ASKS_ALL_CMD:=agent-ask list --all}"   # every ask, for the ask KPIs
 : "${BENCH_WINDOW_H:=24}"            # what a scorecard and the headline cover, and review's first window
@@ -498,8 +490,7 @@ BENCH_TOKENS_DIR="${BENCH_TOKENS_DIR:-$(store_dir token-usage)}" || exit 2  # th
 # The done items the 28-30 day readers read are cut to the keys each reads (`agent-queue list --keys`, given after the command):
 # a month of done items is 14k records of 50 keys, 126M of jq with the body cut and 52M with these. A key a reader
 # comes to read goes in its list, or it reads the item without it: close_start_kpi's, sizes_run's and lead_time_json's
-# (one list, so the two share one read), models_json's and canary_matrix's (MATRIX_JQ's), with the helpers it takes from JQ_LIB, epic-landed.jq and a run-type's item_match.
-DONE_KEYS_CANARY=agent,area,end_reason,finished,from,mode,project,salvage,sessions,slug,stack,status,tags,type
+# (one list, so the two share one read) and models_json's, with the helpers it takes from JQ_LIB, epic-landed.jq and a run-type's item_match (canary matrix keeps its own, canary_cmd/matrix.rs KEYS).
 DONE_KEYS_CLOSE=slug,mode,started,first_started,finished
 DONE_KEYS_SIZES=finished,queued,row,size,started,status,type,work_min,outcome,from,merged,project
 DONE_KEYS_MODELS=agent,ask,branch,by,canary,cost_usd,effort,end_reason,finished,from,gateway_cost_usd,harness,lane,lane_run,mode,model,outcome,pr,prs,profile,project,queued,review,review_fix,row,session,sessions,size,slug,status,tags,trainee,type
@@ -513,7 +504,6 @@ BENCH_LANE_LOG="${BENCH_LANE_LOG:-$(store_dir model-lane)/runs.jsonl}" || exit 2
 : "${BENCH_CHURN_MERGES_CMD:=git -C $PUB log origin/main --first-parent --since=60.days.ago --format=%cd --date=format-local:%Y-%m-%d}"   # one local date per dotfiles merge (churn_merges_per_day); the CI ledger lags a day behind
 : "${CHURN_RUN_DAYS:=3}"   # complete days running that filed must exceed closed for churn --check to trip
 : "${BENCH_INGEST:=$HOME/.local/state/notes/ingest.jsonl}"   # the notes CLI's record of every row it wrote: who, from where
-: "${BENCH_SETTINGS_CMD:=settings}"   # the settings CLI, the one reader of a registry key (pipeline_json reads dispatch.LOW_WATER)
 : "${BENCH_PROFILE:=}"                             # the profile board_open and board_days read; empty asks `notes config`
 BOARD_SHIP_DAYS=7                                    # days of shipped weight board_days reads: the notes sweep's BUDGET_WINDOW_DAYS
 : "${BENCH_BOARD_CMD:=notes board --json --done-days $BOARD_SHIP_DAYS}"  # every open row, both lanes, every profile, and the rows closed in the window (board_reading reads one profile)
@@ -592,7 +582,7 @@ DREAM_TRIAL="${DREAM_TRIAL_FILE:-$(store_dir dreams)/trial.tsv}" || exit 2   # o
 NAME="${AGENTCTL_NAME:-fleet-bench}"   # each agentctl runner publishes under its own name
 SAY_PREFIX='fleet-bench'; . "$BENCH_BIN/../lib/say.sh"   # say
 # shellcheck source=../src/fleet-bench/progress.sh
-. "$BENCH_BIN/../src/fleet-bench/progress.sh"   # has_progress, progress_cat, progress_since, progress_append
+. "$BENCH_BIN/../src/fleet-bench/progress.sh"   # has_progress, progress_cat, progress_append
 # the calibration settings of the store ops that calibrate an ETA (estimates, accuracy, forecast)
 CAL_FLAGS=(--cal-min-n "$BENCH_CAL_MIN_N" --cal-lo "$BENCH_CAL_MIN" --cal-hi "$BENCH_CAL_MAX")
 
@@ -608,21 +598,18 @@ def tagged($t): (" " + (.tags // "") + " ") | contains(" \($t) ");
 # A canary score on the claude baseline: claude as dispatch runs it. A claude lane pins an effort (canary queue), so it is never pooled in,
 # nor is a run under a context condition (canary queue --context: less text loaded than a dispatched start).
 def canary_base: (.harness // "claude") == "claude" and (.effort // "") == "" and (.context // "full") == "full";
-def lane_label: "\(.harness)/\(.model // "-")\(if .effort then "@\(.effort)" else "" end)\(if .context then "#\(.context)" else "" end)";   # a canary lane, as list and scorecard print it
 # canary_control($t): a lane (score row) running task $t is the positive control: the claude baseline on opus
 # doing a 1-point known-answer task, which the instrument must see pass. A row with no model is not one: its
 # harness record was lost (a free lane run has scored as bare claude), so it vouches for nothing.
 def canary_control($t): canary_base and .model == "opus" and $t.pts == 1 and ($t.merge // null) == null;
-# An end that says nothing about the model (UNRATED_ENDS, lib/end-reasons.sh) is no evidence for or against it.
-def unrated: (.end_reason // "") | IN('"$(unrated_json)"'[]);
-# A canary score whose session ended outside the model (canary_score, the canary profile outside_ends) has pass null: not run, in no pass rate.
+# A canary score whose session ended outside the model (canary score, the canary profile outside_ends) has pass null: not run, in no pass rate.
 def canary_ran: .pass != null;
 # canary_batch: the ISO week a score ran in, as its run slug names it (canary_slug), else as its epoch falls.
 def canary_batch: first(.run // "" | capture("-(?<w>[0-9]{4}w[0-9]{2})(-|$)").w) // (.epoch // 0 | strflocaltime("%Gw%V"));
-# canary_graded (src/bench/kpi.rs graded is the copy the KPIs read until the canary verbs are ported): the score rows
+# canary_graded (src/bench/kpi.rs graded is the copy the canary verb and the KPIs read; this one is for fleet-triage until P23): the score rows
 # with every instrument fault made not run (pass null, instrument true), so no
 # rate reads one: a runner not found (rc 127), an oracle canary score could not lay or run (rc 98), and every run in a batch whose positive control (control
-# true, canary_score) failed on its latest run of a task, since the oracle or the sandbox, not the model, is what
+# true, canary score) failed on its latest run of a task, since the oracle or the sandbox, not the model, is what
 # that week measured; a rerun that passes clears the week.
 def canary_graded: (map(select(.control == true and .pass != null)) | group_by([canary_batch, .id])
     | map(max_by(.epoch) | select(.pass == false) | canary_batch) | unique) as $bad
@@ -950,23 +937,8 @@ FINDING_SAMPLE_S=600   # snapshots this far apart: the sampler's cadence, so "on
 # pass did anything else, which no number showed.
 LOOP_WINDOW_S=$((7 * 86400))   # the KPI table's 7d
 
-# --- canary: a fixed eval set run weekly, so "the agents got better" reads apart from "the task
-# mix changed". A task is one merged PR as data in BENCH_CANARY_DIR/<id>.json: {id, project, pr,
-# base (the commit before it), merge, task (its row text), pts (its size on the board's #pts/ scale,
-# scored by the size rubric, .config/inbox-size/rubric.md; a score row never copies it), accept (the oracle's test names),
-# oracle: {paths, cmd}}. The oracle is the PR's own tests, laid over the session's tree from
-# merge, so a session can neither see nor edit what scores it. A cmd run from tests/vendor (bats) needs the
-# link canary start, score and verify lay (canary_vendor); by hand, link the main checkout's tests/vendor first. A task with no merged PR (a known-answer
-# fix at a pinned base) has no merge and no paths: its oracle is a script from BENCH_CANARY_ORACLES that
-# fleet-bench pipes into cmd's stdin (`oracle.script`, the same guarantee), and verify proves it on the
-# known answer, `oracle.answer: {script, cmd}`, written into the tree in place of the merge. A score row in canary.jsonl is
-# {epoch, run, id, project, pr, session_id, harness, model, effort, pass (null: not run, canary_score), rc, end_reason, config,
-# control (true only on a positive control run, canary_control)}; every reader grades the rows first (canary_graded); cost, minutes,
-# turns and tokens come from the session's outcome row by session_id, never copied here. A lane is
-# a harness, model and effort (null: the harness's own default): the same tasks run under each, so
-# lanes compare on equal work. A task may name its `stack` (else its project's, by BENCH_MATRIX);
-# its kind is its task text's prefix. The canary_
-# KPIs read the claude lane alone (a row without harness is claude), one baseline week to week.
+# --- canary: the verb is native (src/fleet/src/bench/canary_cmd, P248), which documents the task and score row formats.
+# What stays here is what fleet-triage's canary queue reads from this entry until it is ported (P23).
 
 # canary_known_load -> reads the titles and slugs of the week's window into CANARY_KNOWN once (CANARY_KNOWN_ON=1),
 # so a pass forks no `show` per task and lane. Rc 1 when the queue cannot be read: queueing blind would add twice.
@@ -977,75 +949,6 @@ LOOP_WINDOW_S=$((7 * 86400))   # the KPI table's 7d
 # release (CANARY_RELEASE_CANCEL) never ran and spends no retry: its lane takes it back whenever its source has room.
 CANARY_SET_CANCEL="canary: its model and canary id could not be set"
 CANARY_RELEASE_CANCEL="canary: back to its lane"
-
-# shellcheck source=../src/fleet-bench/canary-lanes.sh
-. "$BENCH_BIN/../src/fleet-bench/canary-lanes.sh"   # canary_source_why, canary_retire, canary_release
-
-# The canary profile's outside_ends (run-types.json): a session end that leaves a canary run not run (pass null), out of every pass rate: UNRATED_ENDS, and a timeout too, since the pass rate grades the diff a finished session left and the lane's minutes already show a slow model.
-# 12 of 16 failed free-model 2 and 3 point runs on 2026-11-19 were provider refusals scored as model fails (agent-runtime docs/canary-free-failures-2026-11-19.md).
-
-# canary matrix [--harness h] [--days N] [--json]: the task matrix for one harness (default codex),
-# from BENCH_MATRIX. A kind-by-stack cell counts that harness's canary scores on tasks of the kind and
-# stack, and its own items done in the last N days (default 30; canaries come in by score, not item):
-# a pass is a passed score or an item closed ok; a fail is a failed score or an item closed failed,
-# except an end that says nothing about the model (UNRATED_ENDS; a score not run, canary_ran). Proven
-# is a pass, failing is fails and no pass, excluded is BENCH_MATRIX's why (an entry naming a `harness`
-# holds that one alone) or what route() refuses the harness by its harnesses.json entry (a stack none of
-# whose projects its `projects` allowlist names, plan items when headless with no resume, and a mode or a
-# stack's PR-opening kinds whose capability its `capabilities` list leaves out), no work is a cell no item
-# on any harness touched in the window, empty is the rest. A kind and scope are a row's type and area from
-# `notes row parse`, the grammar's one home (agent-queue add records them on an item); an untyped one is in
-# no cell. Each mode is mode_of's test on the item
-# (interactive: the harness's own outcome rows no item claims, a pass when it merged a PR; forgejo: a
-# project whose checkout mirrors to GitHub from Forgejo, as fleet-dispatch forge_canonical reads it).
-MATRIX_JQ='
-  def kind_of: if tagged("research") then "research" else .type // null end;
-  def stack_of($m): (.stack // null) as $own | (.area // null) as $sc | .project as $p
-    | $own // first($m.stacks | to_entries[] | select(($sc != null) and ((.value.scopes // []) | index($sc))) | .key)
-      // first($m.stacks | to_entries[] | select(.value.projects | index($p)) | .key) // null;
-  def verdict: if .status == "ok" then "pass" elif .status == "failed" and (unrated | not) then "fail" else null end;
-  def mode_of($os): [
-    (select(.mode == "oneshot" and (tagged("night") | not) and (tagged("red") | not)) | "oneshot"),
-    (select(tagged("night")) | "night"), (select(tagged("red")) | "red"), (select(.mode == "plan") | "plan"),
-    (select((" " + (.tags // "")) | test(" ask:")) | "ask-resume"),
-    (select((.salvage // "") != "") | "salvage-resume"),
-    (select(sids | any(. as $s | $os[$s] | select(.harness == $h) | (.uses.subagents // {}) | length > 0)) | "fan-out"),
-    (select(.project as $p | $forgejo | index($p)) | "forgejo")];
-  def cell($rs): {pass: ($rs | map(select(.v == "pass")) | length), fail: ($rs | map(select(.v == "fail")) | length),
-    evidence: ($rs | map(select(.v)) | sort_by(.at) | last | .ref // null)};
-  def status($c; $ex; $work): if $ex then "excluded" elif $c.pass > 0 then "proven" elif $c.fail > 0 then "failing"
-    elif $work == 0 then "no work" else "empty" end;
-  ($items | map(select(.from != "canary"))) as $all
-  | ($o | INDEX(.session_id)) as $os
-  | ($ts | map({key: .id, value: {kind: kind_of, stack: stack_of($m)}}) | from_entries) as $tk
-  | ([$k | canary_graded | .[] | select((.harness // "claude") == $h and (.epoch // 0) >= ($since + "T00:00:00Z" | fromdateiso8601))
-      | . as $r | $tk[$r.id] | select(.)
-      | {kind, stack, v: (if ($r | canary_ran | not) then null elif $r.pass then "pass" else "fail" end), at: ($r.epoch | todate), ref: $r.run}]) as $scores
-  | ([$all[] | select((.agent // "claude") == $h)
-      | {kind: kind_of, stack: stack_of($m), modes: mode_of($os), v: verdict, at: (.finished // ""), ref: .slug}]) as $live
-  | ($all | map({kind: kind_of, stack: stack_of($m)})) as $demand
-  | ($all | map(.sessions // "" | split(" ")[]) | map(select(. != "")) | INDEX(.)) as $claimed
-  | ([$o[] | select(.harness == $h and ($claimed[.session_id // ""] | not))
-      | {v: (if (.prs_merged // 0) > 0 then "pass" else null end), at: (.updated // ""), ref: .session_id}]) as $hand
-  | ([$hd.lacks[]? | "\($h) lacks the \(.cap) capability (harnesses.json): \(.why // "")" as $w | select(.mode != null) | {mode, why: $w}]
-      + [$hd.lacks[]? | "\($h) lacks the \(.cap) capability (harnesses.json): \(.why // "")" as $w | select(.stack != null) | .stack as $st
-         | $m.kinds[] | select(. as $kd | ($prkinds // $m.kinds) | index($kd)) | {kind: ., stack: $st, why: $w}]) as $caps
-  | ([$m.excluded[]? | select(.harness == null or .harness == $h)] + $xstacks + $caps
-      + if $hd.headless == true and $hd.resume != true
-        then [{mode: "plan", why: "\($h) runs headless and cannot resume, so it takes no plan item (harnesses.json)"}] else [] end) as $exs
-  | def excluded($kind; $stack; $mode): first($exs[] | select((.kind // null) == $kind and (.stack // null) == $stack
-      and (.mode // null) == $mode)) // first($exs[] | select(.stack == null and .mode == null and .kind == $kind and $stack != null))
-      // first($exs[] | select(.kind == null and .mode == null and .stack == $stack and $kind != null)) // null;
-  {harness: $h, since: $since, kinds: $m.kinds, stacks: ($m.stacks | keys_unsorted),
-   cells: [$m.kinds[] as $kd | $m.stacks | keys_unsorted[] as $st
-     | (($scores + $live) | map(select(.kind == $kd and .stack == $st))) as $rs | cell($rs) as $c
-     | excluded($kd; $st; null) as $ex
-     | {kind: $kd, stack: $st} + $c + {status: status($c; $ex; ($demand | map(select(.kind == $kd and .stack == $st)) | length)), why: ($ex.why // null)}],
-   modes: [$m.modes[] as $md
-     | (if $md == "interactive" then $hand else $live | map(select(.modes | index($md))) end) as $rs | cell($rs) as $c
-     | excluded(null; null; $md) as $ex
-     | {mode: $md} + $c + {status: status($c; $ex; 1), why: ($ex.why // null)}],
-   excluded: [$exs[] | select((.kind // null) as $x | ($m.kinds | index($x)) | not)]}'
 
 # Sourceable for tests; runs main only when executed.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then

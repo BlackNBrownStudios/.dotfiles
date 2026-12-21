@@ -290,7 +290,7 @@ async function closeSheetRow(id, project) {
     return { verb, [how]: v, ...rowTarget(r) };
   };
   try {
-    await mutate({ route: "/api/board", params, pending: `close:${id}`, invalidates: ["/api/board", "/api/projects"], after: refreshHome, throws: true });
+    await mutate({ action: "board-write", params, pending: `close:${id}`, invalidates: ["/api/board", "/api/projects"], after: refreshHome, throws: true });
     delete hst.close[id];
     hst.open.delete(`sheet:${id}`);
     renderHome();

@@ -169,7 +169,6 @@ pub const ROUTES: &[Route] = &[
         &["id"],
         &[],
     ),
-    own("POST", "/api/board", crate::board::audit_entry),
     route("PUT", "/api/focus", |_| "note.saved".into(), &["t"], &[]),
     route(
         "POST",
@@ -177,13 +176,6 @@ pub const ROUTES: &[Route] = &[
         |_| "report.read".into(),
         &["id"],
         &[],
-    ),
-    route(
-        "POST",
-        "/api/projects/prio",
-        |_| "project.prio-set".into(),
-        &["name"],
-        &["profile", "prio", "hours"],
     ),
     route("PUT", "/api/outbox", |_| "outbox.saved".into(), &[], &[]),
     route(
@@ -561,20 +553,6 @@ mod tests {
         let e = entry(
             "ken",
             &Method::POST,
-            "/api/projects/prio",
-            br#"{"profile":"home","name":"demo","prio":"normal"}"#,
-        );
-        assert_eq!(
-            (e.verb.as_str(), e.target.as_str()),
-            ("project.prio-set", "demo")
-        );
-        assert_eq!(
-            e.to,
-            serde_json::json!({"profile": "home", "prio": "normal"})
-        );
-        let e = entry(
-            "ken",
-            &Method::POST,
             "/api/asks/park",
             br#"{"id":"abc","unpark":true}"#,
         );
@@ -612,26 +590,6 @@ mod tests {
         );
         assert_eq!(e.to, serde_json::json!({"submit": true, "chars": 7}));
         assert!(!serde_json::to_string(&e).unwrap().contains("hunter2"));
-    }
-
-    #[test]
-    fn a_board_write_records_what_the_hub_records() {
-        let e = entry(
-            "ken",
-            &Method::POST,
-            "/api/board",
-            br#"{"verb":"move","profile":"home","project":"demo","owner":"agent","raw":"- [ ] tidy","dest":"garden"}"#,
-        );
-        assert_eq!(
-            (e.verb.as_str(), e.target.as_str()),
-            ("board.moved", "demo - [ ] tidy")
-        );
-        assert_eq!(e.to["project"], "garden");
-        let bad = entry("ken", &Method::POST, "/api/board", br#"{"verb":"nuke"}"#);
-        assert_eq!(
-            bad.verb, "POST /api/board",
-            "a body it cannot read is still recorded"
-        );
     }
 
     #[test]

@@ -13,6 +13,9 @@ stranded() {
     '{ref: $r, url: $u, checks: $c, mergeable: $m, title: "fix(x): work", class: $k, owner: null}' >> "$SANDBOX/prs.jsonl"
 }
 
+# adopt_prs [--dry-run] -- the native verb, as the pass runs it
+adopt_prs() { "$REPO_ROOT/.local/bin/fleet-dispatch" adopt-prs "$@"; }
+
 # prs_stub -- fleet-bench prs --json answers with the PRs stranded() wrote
 prs_stub() {
   stub fleet-bench "[ \"\$1 \$2\" = 'prs --json' ] || exit 0; jq -sc '{prs: .}' '$SANDBOX/prs.jsonl'"
@@ -26,7 +29,7 @@ prs_stub() {
   stranded o/game#2 FAILURE MERGEABLE
   stranded o/game#3 FAILURE CONFLICTING
   prs_stub
-  run cmd_adopt_prs
+  run adopt_prs
   assert_success
   assert_output --partial 'adopted o/game#1 as pr-o-game-1 (land)'
   local h=0123456789abcdef0123456789abcdef01234567
@@ -62,7 +65,7 @@ prs_stub() {
   stub gh 'case "$*" in "api repos/o/game/pulls/21/files "*) printf "src/a.rs\n.github/workflows/ci.yml\n" ;; "api repos/o/game/pulls/22/files "*) echo src/b.rs ;;
     "api repos/o/game/pulls/23/files "*) echo "{\"errors\":[{\"code\":\"not_available\"}],\"status\":\"422\"}"; exit 1 ;;
     "pr view 23 -R o/game --json baseRefOid,headRefOid "*) echo "'"$base $head"'" ;; *) echo 0123456789abcdef0123456789abcdef01234567 ;; esac'
-  run cmd_adopt_prs
+  run adopt_prs
   assert_success
   assert_equal "$(agent-queue show pr-o-game-21 --json | jq -r .tags)" "adopt needs:workflow-scope"
   assert_equal "$(agent-queue show pr-o-game-22 --json | jq -r .tags)" "adopt"
@@ -97,7 +100,7 @@ prs_stub() {
   stranded o/game#24 SUCCESS MERGEABLE
   prs_stub
   stub gh 'case "$*" in "api repos/o/game/pulls/24/files "*) echo "{\"errors\":[{\"code\":\"not_available\"}],\"status\":\"422\"}"; exit 1 ;; *) echo 0123456789abcdef0123456789abcdef01234567 ;; esac'
-  run cmd_adopt_prs
+  run adopt_prs
   assert_success
   assert_equal "$(agent-queue show pr-o-game-24 --json | jq -r .tags)" "adopt"
   run cat "$FLEET_DISPATCH_JOURNAL"
@@ -112,9 +115,13 @@ prs_stub() {
   # #11's bare ref resolves to no Forgejo repo (no remote or map names it), so it would be read on the GitHub mirror.
   stranded git.example/o/game#11 SUCCESS UNKNOWN https://git.example/o/game/pulls/11
   prs_stub
-  so_ref_forgejo() { [ "${1##*#}" = 11 ] || echo "git.example/${1%#*}"; }
-  so_pr_view() { echo "so_pr_view $1 $3 $4" >> "$NOTES_FIXTURE/calls.log"; echo fedcba9876543210fedcba9876543210fedcba98; }
-  run cmd_adopt_prs
+  # forge-pr's ref-forge and view answer for the Forgejo host; every other verb is the repo's own.
+  stub forge-pr "case \"\$1\" in
+    ref-forge) r=\$2; [ \"\${r##*#}\" = 11 ] || echo \"git.example/\${r%#*}\" ;;
+    view) echo \"so_pr_view \$2 \$4 \$5\" >> '$NOTES_FIXTURE/calls.log'; echo fedcba9876543210fedcba9876543210fedcba98 ;;
+    *) exec '$REPO_ROOT/.local/bin/forge-pr' \"\$@\" ;;
+  esac"
+  run adopt_prs
   assert_success
   assert_output "$(printf '%s\n' 'adopted o/game#9 as pr-o-game-9 (land)' 'adopted o/game#10 as pr-o-game-10 (fix-ci)')"
   [ -z "$(agent-queue show pr-o-game-11 --json 2>/dev/null)" ] || fail "pr-o-game-11 was adopted on a ref that reads another forge"
@@ -137,7 +144,7 @@ prs_stub() {
   agent-queue add --project game --slug pr-o-game-7 "chore(review): land or close stranded PR o/game#7" >/dev/null
   agent-queue move pr-o-game-7 done --status failed >/dev/null
   prs_stub
-  run cmd_adopt_prs
+  run adopt_prs
   assert_success
   refute_output --partial adopted
   for s in pr-o-game-4 pr-o-game-5 pr-o-nowhere-6; do [ -z "$(agent-queue show "$s" --json 2>/dev/null)" ] || fail "$s was adopted"; done
@@ -150,7 +157,7 @@ prs_stub() {
   : > "$SANDBOX/prs.jsonl"
   stranded o/game#8 FAILURE MERGEABLE
   prs_stub
-  run cmd_adopt_prs --dry-run
+  run adopt_prs --dry-run
   assert_success
   assert_output 'would adopt o/game#8 as pr-o-game-8 (fix-ci)'
   [ -z "$(agent-queue show pr-o-game-8 --json 2>/dev/null)" ] || fail "the dry run queued pr-o-game-8"
@@ -167,7 +174,7 @@ prs_stub() {
   run adopt_due
   assert_success
   : > "$SANDBOX/prs.jsonl"; prs_stub
-  cmd_adopt_prs >/dev/null
+  adopt_prs >/dev/null
   run adopt_due
   assert_failure
   touch -d '+1 min' "$ADOPT_WATCH_DIR/pr-stranded.lastrun"
@@ -185,10 +192,10 @@ prs_stub() {
   project game beta "$SANDBOX/repos/game"
   : > "$SANDBOX/prs.jsonl"; prs_stub
   : > "$NOTES_FIXTURE/watch.calls"
-  cmd_adopt_prs >/dev/null
+  adopt_prs >/dev/null
   assert [ ! -s "$NOTES_FIXTURE/watch.calls" ]
   stranded o/game#41 SUCCESS MERGEABLE
-  run cmd_adopt_prs
+  run adopt_prs
   assert_success
   assert_output 'adopted o/game#41 as pr-o-game-41 (land)'
   assert_equal "$(cat "$NOTES_FIXTURE/watch.calls")" "$(printf '%s\n' 'recheck pr-stranded' 'recheck pr-blocked')"
@@ -216,7 +223,7 @@ prs_stub() {
   stranded o/game#33 FAILURE MERGEABLE '' aged
   jq -c '.ref = "o/game#34" | .class = "blocked" | .owner = {slug: "x", state: "review"}' <<<"$(tail -n 1 "$SANDBOX/prs.jsonl")" >> "$SANDBOX/prs.jsonl"
   prs_stub
-  run cmd_adopt_prs
+  run adopt_prs
   assert_success
   assert_output "$(printf '%s\n' 'adopted o/game#31 as pr-o-game-31 (land)' 'adopted o/game#32 as pr-o-game-32 (fix-ci)')"
   assert_equal "$(agent-queue show pr-o-game-31 --json | jq -r '[.state, .pr_owner, .land_tries] | join("|")')" "queued|land|1 0123456789abcdef0123456789abcdef01234567 conflict"
@@ -235,7 +242,7 @@ prs_stub() {
   jq -c '.title = "fix(x): two\nlines"' <<<"$(tail -n 1 "$SANDBOX/prs.jsonl")" > "$SANDBOX/last" &&
     { sed -i '$d' "$SANDBOX/prs.jsonl"; cat "$SANDBOX/last" >> "$SANDBOX/prs.jsonl"; }
   prs_stub
-  run cmd_adopt_prs
+  run adopt_prs
   assert_success
   assert_output --partial 'adopted o/game#9 as pr-o-game-9'
   assert_output --partial 'adopted p/game#9 as pr-p-game-9'
@@ -248,7 +255,7 @@ prs_stub() {
   stranded someorganization/a-long-game-repository#3501 SUCCESS MERGEABLE
   stranded someorganization/a-long-game-repository#3502 FAILURE MERGEABLE
   prs_stub
-  run cmd_adopt_prs
+  run adopt_prs
   assert_success
   refute_output --partial 'could not queue'
   local s1 s2
@@ -257,13 +264,13 @@ prs_stub() {
   [ -n "$s1" ] && [ -n "$s2" ] && [ "$s1" != "$s2" ] || fail "one item each was not filed: '$s1' '$s2'"
   [ "${#s1}" -le 40 ] && [[ $s1 == *-3501 ]] || fail "slug $s1 does not fit 40 or lost its PR number"
   # A second probe finds both by slug and adopts neither again.
-  run cmd_adopt_prs
+  run adopt_prs
   refute_output --partial adopted
 }
 
 @test "adopt-prs: an argument it does not know is refused before anything is read or written" {
   : > "$SANDBOX/prs.jsonl"; prs_stub
-  run cmd_adopt_prs --dry
+  run adopt_prs --dry
   assert_failure 2
   assert_output --partial 'usage: fleet-dispatch adopt-prs [--dry-run]'
   assert [ ! -e "$FLEET_DISPATCH_DIR/adopt-prs" ]
@@ -277,16 +284,16 @@ prs_stub() {
   stranded o/game#15 SUCCESS MERGEABLE
   prs_stub
   # o/game#13's board refuses its row (exit 6); the PRs after it are still adopted.
-  agent-queue() {
-    if [ "$1" = add ] && [[ " $* " == *" pr-o-game-13 "* ]]; then echo "agent-queue: game's board refused pr-o-game-13 (the reason is above): nothing was filed or kept" >&2; return 6; fi
-    command agent-queue "$@"
-  }
-  run cmd_adopt_prs
+  local real; real=$(command -v agent-queue)
+  mkdir -p "$SANDBOX/wrap"
+  printf '#!/usr/bin/env bash\nif [ "$1" = add ] && [[ " $* " == *" pr-o-game-13 "* ]]; then echo "agent-queue: game'"'"'s board refused pr-o-game-13 (the reason is above): nothing was filed or kept" >&2; exit 6; fi\nexec %q "$@"\n' "$real" > "$SANDBOX/wrap/agent-queue"
+  chmod +x "$SANDBOX/wrap/agent-queue"
+  PATH="$SANDBOX/wrap:$PATH" run adopt_prs
   assert_success
   assert_output --partial 'could not queue pr-o-game-13'
   assert_output --partial 'adopted o/game#14 as pr-o-game-14 (land)'
   assert_output --partial 'adopted o/game#15 as pr-o-game-15 (land)'
-  [ -z "$(command agent-queue show pr-o-game-13 --json 2>/dev/null)" ] || fail "pr-o-game-13 was queued"
+  [ -z "$(agent-queue show pr-o-game-13 --json 2>/dev/null)" ] || fail "pr-o-game-13 was queued"
 }
 
 @test "adopt-prs: --dry-run lists every PR the real pass would adopt" {
@@ -295,7 +302,7 @@ prs_stub() {
   stranded o/game#16 SUCCESS MERGEABLE
   stranded o/game#17 FAILURE MERGEABLE
   prs_stub
-  run cmd_adopt_prs --dry-run
+  run adopt_prs --dry-run
   assert_success
   assert_output "$(printf '%s\n' 'would adopt o/game#16 as pr-o-game-16 (land)' 'would adopt o/game#17 as pr-o-game-17 (fix-ci)')"
 }
@@ -305,14 +312,14 @@ prs_stub() {
   : > "$SANDBOX/prs.jsonl"
   stranded o/game#1 SUCCESS MERGEABLE
   prs_stub
-  DISPATCH_OFF_PROJECTS=game run cmd_adopt_prs
+  DISPATCH_OFF_PROJECTS=game run adopt_prs
   assert_success
   refute_output --partial 'adopted'
   [ -z "$(item_state pr-o-game-1)" ]
   run grep -c 'adopt-prs: PR o/game#1 is stranded, but no worker covers game' "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
   # Negative control: back on, the same PR is adopted.
-  DISPATCH_OFF_PROJECTS='' run cmd_adopt_prs
+  DISPATCH_OFF_PROJECTS='' run adopt_prs
   assert_output --partial 'adopted o/game#1 as pr-o-game-1 (land)'
 }
 

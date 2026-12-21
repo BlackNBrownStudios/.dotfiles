@@ -180,7 +180,7 @@ fn why_top(ev: &[Event]) -> Value {
 }
 
 /// The promote stage's 24h, before the queued step's wip is added.
-pub(super) fn promote(ev: &[Event], t: i64, low_water: &Value, holder: &str) -> Value {
+pub(super) fn promote(ev: &[Event], t: i64, holder: &str) -> Value {
     let with = |a: &str| -> Vec<&Value> {
         ev.iter()
             .filter(|(_, x)| x.at("action").as_str() == Some(a))
@@ -202,7 +202,6 @@ pub(super) fn promote(ev: &[Event], t: i64, low_water: &Value, holder: &str) -> 
         ),
         ("by_board", by_board(&p)),
         ("why_top", why_top(ev)),
-        ("low_water", low_water.clone()),
         (
             "holder",
             if holder.is_empty() {

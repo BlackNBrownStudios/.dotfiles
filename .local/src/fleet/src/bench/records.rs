@@ -1,6 +1,6 @@
 //! The one-line records two fleet-bench verbs append (plan P146): a response to a finding
-//! (`respond`, verbs.rs) and a harvest decision (canary-harvest.sh harvest_log). The bash keeps
-//! the argument checks and the mkdir; the op appends the line.
+//! (`respond`, verbs.rs) and a harvest decision (canary harvest, `canary_cmd::harvest_run`). The
+//! caller appends the line.
 
 use crate::json::Value;
 

@@ -411,14 +411,13 @@ settle_held() { stage_held land >/dev/null; }
 # agent-land closed it, or closed the item before its PR merged (land_orphan). Closed only on merge proof (agent-merge-proof.sh) of the item's
 # merged: commit in the checkout of the repo its PR names, with proof "pr:<N> commit:<sha12>"; with no proof the
 # row is left started and the reason logged once (reap_stuck), so a false close never happens. A started parent notes refuses
-# for open children waits un-started (parent_wait); any other refusal is logged that way, keyed on the row so a changing error is one fact.
+# for open children waits un-started (close-merged); any other refusal is logged that way, keyed on the row so a changing error is one fact.
 close_row() {
-  local it=${3:-} row prof project lane key flag=() oid pr dir out err rc=1 info state r line frc MERGE_PROOF_REMOTE=${MERGE_PROOF_REMOTE:-origin}
+  local it=${3:-} row prof project lane key oid pr dir out err rc=1 info state r line frc MERGE_PROOF_REMOTE=${MERGE_PROOF_REMOTE:-origin}
   ! settle_held || return 0
   [ -n "$it" ] || it=$(agent-queue show "$1" --json 2>/dev/null) || return 0
   row=$(item_board_row "$it"); [ -n "$row" ] || return 0
   IFS=$'\x1f' read -r prof project lane key <<<"$row"
-  [ "$lane" = agent ] && flag=(--owner agent)
   line=$(row_line "$prof" "$project" "$lane" "$key")
   [[ $line == '- [/]'* || ( "${2:-}" = open && $line == '- [ ]'* ) ]] || { reap_unstuck "$1"; return 0; }
   # A row another open item works or takes closes with that item's landing, as agent-land's row_worker leaves it:
@@ -455,17 +454,27 @@ close_row() {
       "chore(board): no merge proof for PR $pr ($out); close $project row $key with its proof, or correct the item's merged:"
     return 0
   fi
-  if ! err=$(np "$prof" ptask "$project" "${flag[@]}" done "$key" --proof "pr:$([[ "$pr" == */*#* ]] && echo "$pr" || echo "${pr##*#}") commit:${oid:0:12}" 2>&1); then
-    ! parent_wait "$1" "$key" "$line" "$err" "$pr" "$oid" "$prof" "$project" "${flag[@]}" || return 0
-    err=$(grep -m1 . <<<"$err"); err=${err#error: }
-    reap_stuck "$1" "$it" "$DISPATCH_ORPHAN_HOURS" "queue item $1: closing $project row $key failed: ${err:-notes gave no reason}" \
-      "chore(board): dispatch cannot close $project row $key on merged PR $pr; run notes ptask $project done $key to see why, then fix the row or close it"
-    return 0
-  fi
+  close_proven "$1" "$it" "$line" "$project" "$key" "$pr" "$oid" "$mine" || return 0
   reap_unstuck "$1"
   logline "closed $project $lane row on merge proof ($out): $key"
   settle_event "$project" "row closed on merge proof" --item "$1" --id "$key" --pr "$pr" --sha "$oid"
   echo "closed $project: $key (queue item $1, PR $pr merged)"
+}
+
+# close_proven <slug> <item json> <row line> <project> <key> <pr> <oid> <self file> -- close_row's close after the merge is proven: agent-queue's
+# close-merged (fleet src/queue/closerows.rs). Returns 0 when closed; 1 when left (rc 4 on a started parent: un-started for its open children).
+close_proven() {
+  local it=$2 line=$3 project=$4 key=$5 pr=$6 oid=$7 mine=$8 err rc=0
+  err=$(agent-queue close-merged --slug "$1" ${mine:+--self-file "$mine"} --board "$project" --pr "$pr" --commit "$oid" "$key" </dev/null) || rc=$?
+  if [ "$rc" = 4 ] && [[ $line == '- [/]'* ]]; then
+    reap_unstuck "$1"; logline "$err"; echo "$err"; settle_event "$project" "row un-started on merge proof: it closes with its open children" --item "$1" --id "$key" --pr "$pr" --sha "$oid"; return 1
+  elif [ "$rc" = 3 ] || [ "$rc" = 75 ]; then [ "$rc" = 75 ] || reap_unstuck "$1"; return 1   # 75: the queue lock was busy, the next pass closes it
+  elif [ "$rc" != 0 ]; then
+    err=${err##*$'\n'}; err=${err#rows: }; [ "$rc" != 4 ] || err="it has open child rows (${err##*\(}"; err=${err:-agent-queue close-merged exit $rc}
+    reap_stuck "$1" "$it" "$DISPATCH_ORPHAN_HOURS" "queue item $1: closing $project row $key failed: $err" \
+      "chore(board): dispatch cannot close $project row $key on merged PR $pr; run notes ptask $project done $key to see why, then fix the row or close it"
+    return 1
+  fi
 }
 
 # settle_row <slug> -- an item with a row that ended failed or cancelled hands it back: un-start it
@@ -622,7 +631,7 @@ after_cleared_since() {
 # it runs inside settle_item and reads its st and it, and its set_end and requeue_blocked.
 PARTIAL_REQUEUED='its final landing' PARTIAL_PARKED='ended again without its final landing' PARTIAL_LAND_TITLE='chore(land): '
 settle_partial() {
-  local cleared='' merged='' since head a
+  local cleared='' merged='' since head a said
   if [ "$st" = review ]; then
     since=$(jq -r '.review // ""' <<<"$it")
     cleared=$(after_cleared_since "$it" "$since") || cleared=''
@@ -656,7 +665,9 @@ settle_partial() {
     # Its first requeue files the run unrated (cause partial, lib/end-reasons.sh), unless it has an end of its own
     # (a rated one, timeout or stopped, stays rated); an unpark rates the parked run.
     if [ -n "$cleared$merged" ]; then pr_owner_drop "$1" "$it" partial_parked= own_pr= || :; elif [ -z "$why" ]; then end+=(--cause partial); fi
-    requeue_blocked "$1" "$2" "$PARTIAL_REQUEUED, after $(jq -r '.pr // "a PR"' <<<"$it") merged as a partial${cleared:+, now that $cleared closed}${merged:+, now that $merged merged}"
+    # The PRs it merged, never the raw pr:, which holds the open ones too (partial_said); the rest unless it just merged.
+    if [ -n "$merged" ]; then said=$(partial_said "$it"); else said=$(partial_said "$it" rest); fi
+    requeue_blocked "$1" "$2" "$PARTIAL_REQUEUED, after $said${cleared:+, now that $cleared closed}${merged:+, now that $merged merged}"
     [ -z "$cleared$merged" ] || reap_unstuck "$1"
     return 0
   fi
@@ -665,7 +676,7 @@ settle_partial() {
   [[ "$head" == *"$PARTIAL_PARKED"* ]] ||
     note_add "$1" "$it" "session $2 $PARTIAL_PARKED; parked in review until its after: item or the rest of its PRs land"
   reap_stuck "$1" "$it" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 waits for its final landing (partial, its requeued run ended without it)" \
-    "$PARTIAL_LAND_TITLE$(jq -r '.pr // "its PR"' <<<"$it") merged as a partial and two runs ended without the final landing; land the rest or close it"
+    "$PARTIAL_LAND_TITLE$(partial_said "$it") and two runs ended without the final landing; land $(partial_left "$it" | grep . || echo the rest) or close it"
 }
 
 # awaits_checks <item json> -- the run that ended handed the item off waiting on its open PR's checks (agent-land
