@@ -93,14 +93,13 @@ fn flat(s: &str) -> String {
 pub struct Kinds(pub Vec<(String, Kind)>);
 
 impl Kinds {
-    /// The registry with each live `kinds.<kind>.*` setting laid over it (agent-core's json-overlay),
-    /// so a kind turned off by hand moves its rows in the same pass. No file is no registry: every
-    /// kind ranks alike, dispatches and is no cleanup. Err is an overlay that failed.
+    /// The registry, kinds.json, its one home. No file is no registry: every kind ranks alike,
+    /// dispatches and is no cleanup. Err is a file that cannot be read.
     pub fn load(file: &Path) -> Result<Kinds, String> {
         if !file.exists() {
             return Ok(Kinds(Vec::new()));
         }
-        let text = crate::front::settings()?.json_overlay("kinds", file)?;
+        let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
         Ok(Kinds::parse(&text))
     }
 
@@ -198,7 +197,7 @@ mod tests {
     }
 
     #[test]
-    fn no_registry_file_is_no_kind_and_no_overlay_read() {
+    fn no_registry_file_is_no_kind() {
         let k = Kinds::load(Path::new("/nonexistent/kinds.json")).unwrap();
         assert!(k.0.is_empty());
     }

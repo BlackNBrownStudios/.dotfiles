@@ -23,7 +23,6 @@ use crate::settings::{at, source_text, text, Row, Setting, Settings};
 /// giant list"). A group listed nowhere is its own section, its id with a capital, after these;
 /// the locked rows are one section whatever their group's.
 pub const SECTIONS: &[(&str, &str, &[&str])] = &[
-    ("human", "Human in loop", &["human"]),
     ("capacity", "Capacity", &["pace", "source", "gh"]),
     ("runners", "Runners", &["runner"]),
     ("hooks", "Hooks", &["hook"]),
@@ -39,7 +38,6 @@ pub const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("queue", "Queue", &["queue"]),
     ("dispatch", "Dispatch", &["dispatch"]),
     ("classes", "Class mix", &["classes"]),
-    ("kinds", "Row kinds", &["kinds"]),
     // `locked` is no registry group: every locked row comes here, whatever its key's
     ("locked", "Locked", &["locked"]),
 ];
@@ -51,7 +49,7 @@ pub const INTAKE_GROUPS: &[&str] = &["queue"];
 /// The registry groups Flow's dispatch link draws: what fleet-dispatch reads to pick and start a row
 /// (2026-12-07, the human: dispatch's controls go where intake's went). Every other group is
 /// Settings' Fleet.
-pub const DISPATCH_GROUPS: &[&str] = &["dispatch", "classes", "kinds"];
+pub const DISPATCH_GROUPS: &[&str] = &["dispatch", "classes"];
 
 /// The sections Settings' Bars inner tab draws: the scorecard's bars, targets the work is held to
 /// rather than controls the fleet runs on, so they no longer fill half of Fleet.
@@ -725,7 +723,6 @@ mod tests {
               {"key":"queue.AQ_HELD_DAYS","group":"queue","type":"int","value":7,"default":7,"source":"default"},
               {"key":"dispatch.ORPHAN_HOURS","group":"dispatch","type":"int","value":72,"default":72,"source":"default"},
               {"key":"classes.on","group":"classes","type":"bool","value":true,"default":true,"source":"default"},
-              {"key":"kinds.fix.enabled","group":"kinds","type":"bool","value":true,"default":true,"source":"default"},
               {"key":"kpi.judge_precision_min","group":"kpi","type":"int","value":90,"default":90,"source":"default"},
               {"key":"ci.gate.on","group":"ci","type":"bool","value":true,"default":true,"source":"default"}],
               "schedule":[]}"#,
@@ -746,7 +743,6 @@ mod tests {
                 ("queue", "intake"),
                 ("dispatch", "dispatch"),
                 ("classes", "dispatch"),
-                ("kinds", "dispatch"),
             ]
         );
     }

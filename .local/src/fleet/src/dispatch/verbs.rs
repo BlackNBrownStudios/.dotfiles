@@ -300,9 +300,7 @@ fn stage_held(stage: &str, res: Option<&str>) -> Option<String> {
             .stderr(Stdio::null()),
     );
     match out {
-        Ok(o) if o.status.success() => {
-            in_loop().then(|| format!("held: {res} since - by human.in_loop: human in loop"))
-        }
+        Ok(o) if o.status.success() => None,
         out => {
             let text = out.map(|o| {
                 String::from_utf8_lossy(&o.stdout)
@@ -313,43 +311,6 @@ fn stage_held(stage: &str, res: Option<&str>) -> Option<String> {
                 Ok(t) if !t.is_empty() => t,
                 _ => format!("held: {res} since - by agent-hold: agent-hold check {res} failed, so the switch cannot be read"),
             })
-        }
-    }
-}
-
-/// stage-hold.sh `stage_in_loop`: whether `human.in_loop` is on; a setting that cannot be read is off,
-/// said on stderr. `$STAGE_SETTINGS_BIN get` stands for the settings layer in a test.
-fn in_loop() -> bool {
-    let read: Result<String, String> = match std::env::var("STAGE_SETTINGS_BIN")
-        .ok()
-        .filter(|b| !b.is_empty())
-    {
-        Some(bin) => crate::output(
-            Command::new(bin)
-                .args(["get", "human.in_loop"])
-                .stdin(Stdio::null()),
-        )
-        .map_err(|e| e.to_string())
-        .and_then(|o| {
-            let t = String::from_utf8_lossy(&[o.stdout.as_slice(), o.stderr.as_slice()].concat())
-                .trim()
-                .to_string();
-            if o.status.success() {
-                Ok(t)
-            } else {
-                Err(t)
-            }
-        }),
-        None => crate::front::settings().and_then(|s| s.get("human.in_loop")),
-    };
-    match read.as_ref().map(String::as_str).map_err(String::as_str) {
-        Ok("on") => true,
-        Ok("off") => false,
-        Ok(other) | Err(other) => {
-            let last = other.lines().last().unwrap_or("");
-            let cut: String = last.chars().take(200).collect();
-            eprintln!("stage_held: human.in_loop cannot be read ({cut}), so it reads as off");
-            false
         }
     }
 }

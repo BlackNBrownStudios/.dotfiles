@@ -54,14 +54,6 @@ setup() {
   [[ -z "$bad" ]] || fail "a locked row names a file this repo does not have: $bad"
 }
 
-@test "human.in_loop is one who: human off/on row, off by default, with its reason (ar-8563)" {
-  run jq -r '.settings[] | select(.key == "human.in_loop") | [.type, (.values | join("/")), .who, .default, .rule, ((.detail // .description) | test("Why it is human only"))] | join(" ")' "$REG"
-  assert_success
-  assert_output 'enum off/on human off settings-who-human true'
-  run jq -r '[.settings[] | select(.key | startswith("human."))] | length' "$REG"
-  assert_output 1
-}
-
 @test "every pace.conf line has a pace.* row and every pace.* row a pace.conf line" {
   local conf="$REPO_ROOT/$(jq -r '.confs.pace.path' "$REG")"
   run diff <(sed -n 's/^\([A-Z][A-Z0-9_]*\)=.*/pace.\1/p' "$conf" | sort) \
@@ -91,11 +83,11 @@ dispatch_lines() { grep -oE '^DISPATCH_[A-Z0-9_]+' "$1" | grep -vxF -f <(tr ' ' 
   assert_failure
 }
 
-@test "every kinds.json kind has a kinds.<kind>.enabled row and every row a kind; the json confs are marked json" {
-  run diff <(jq -r 'keys[] | "kinds.\(.).enabled"' "$REPO_ROOT/.config/fleet-dispatch/kinds.json" | sort) \
-    <(jq -r '.settings[] | select(.conf == "kinds") | .key' "$REG" | sort)
-  assert_success
-  [ "$(jq -r '[.confs.kinds.json, .confs.classes.json, .confs.workers.json] | map(tostring) | join(" ")' "$REG")" = "true true true" ]
+@test "the json confs are marked json, and kinds.json has no registry row: its file is the one home of each kind's switch" {
+  [ "$(jq -r '[.confs.classes.json, .confs.workers.json] | map(tostring) | join(" ")' "$REG")" = "true true" ]
+  run jq -r '[.settings[] | select(.conf == "kinds" or (.key | startswith("kinds.") or startswith("human.")))] | length' "$REG"
+  assert_output 0
+  [ "$(jq -r '.confs | has("kinds")' "$REG")" = false ]
 }
 
 # classes.json: its top-level numbers and, per class, share and (where the class has one) min_live; workers.json:
@@ -177,8 +169,8 @@ classes_keys() {
     export AGENTCTL_CONF_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" AGENTCTL_KPI_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl" DISPATCH_CONF="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents/fleet-dispatch.conf"
     export MODEL_LANE_YAML="$SETTINGS_PRIVATE_REPO/.claude/skills/ops/model-lane/lanes.yaml"
   else runner_confs=0; fi
-  # classes.*, workers.* and kinds.*.enabled read the repo's own files, not the sandbox's tier3-only classes copy
-  export DISPATCH_CLASSES="$REPO_ROOT/.config/fleet-dispatch/classes.json" DISPATCH_KINDS="$REPO_ROOT/.config/fleet-dispatch/kinds.json" DISPATCH_WORKERS="$REPO_ROOT/.config/fleet-dispatch/workers.json"
+  # classes.* and workers.* read the repo's own files, not the sandbox's tier3-only classes copy
+  export DISPATCH_CLASSES="$REPO_ROOT/.config/fleet-dispatch/classes.json" DISPATCH_WORKERS="$REPO_ROOT/.config/fleet-dispatch/workers.json"
   while IFS= read -r k; do
     # the kpi conf (the KPI thresholds file) and the model conf (model-lane's lanes.yaml) are private too
     [[ "$runner_confs" == 1 || ( "$k" != runner.* && ! "$(jq -r --arg k "$k" '.settings[] | select(.key == $k) | .conf // ""' "$REG")" =~ ^(kpi|model)$ ) ]] || continue

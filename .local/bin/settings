@@ -422,7 +422,7 @@ json_value() {
 # line at or after the first one that matches ANCHOR (a regex) replaced by TEXT, every other byte as it was. The result must be
 # the JSON that CHECK (a jq program over the old file, given the JQ ARGs) makes of it, or the file is
 # left as it was and it prints why and fails: a layout with no one line to change is refused, never
-# rewritten whole (jq would reformat every line of kinds.json and the registry).
+# rewritten whole (jq would reformat every line of classes.json and the registry).
 json_line_edit() {
     local file=$1 anchor=$2 field=$3 text=$4 check=$5 err
     shift 5
@@ -503,7 +503,7 @@ promote_edit() {
 # it then. Where the default lives decides the edits, each in the file its readers read (through the
 # stow link, so the repo is the checkout that file is in):
 #   line   a conf line (pace.conf, fleet-dispatch.conf, a runner's conf), in its quotes
-#   json   a value of a json conf (kinds.json, classes.json), on its own line
+#   json   a value of a json conf (classes.json, workers.json), on its own line
 #   default  a registry row's own default (intake, queue, propose, ci), in the private registry and its
 #            byte-identical public fixture: two PRs, the fixture's first, as the private CI compares the
 #            registry with public main's fixture
