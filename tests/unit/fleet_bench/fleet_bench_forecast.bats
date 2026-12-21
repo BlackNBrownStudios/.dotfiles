@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench, throughput and forecasts (lib/forecast.sh, and the native flow and vs verbs, bench/forecast_verbs.rs): merges per hour, flow, forecast and vs, epics; the findings that read merges.
+# fleet-bench, throughput and forecasts (lib/forecast.sh, and the native flow, vs, forecast and epics verbs, bench/forecast_verbs.rs and bench/native/epics_run.rs): merges per hour, flow, forecast and vs, epics; the findings that read merges.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 # shard-seconds: 37 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
@@ -602,18 +602,6 @@ epics_fixture() {
   [[ "$stderr" == *"epics: no roadmap for other"* ]]
 }
 
-@test "forecast_items - lets go of the queue read's lock before it writes, so a reader of the same read beside it never waits on it for good (ar-10008)" {
-  epics_fixture
-  # 6000 open items of 300 bytes, 2 MB: a pipe and jq held 0.34 MB and not 0.7 MB on the workstation. The reader takes the first line, so the
-  # writer is under way, then reads the queue through bench_read, as forecast_iphases does beside the forecast's items
-  jq -cn --arg pad "$(printf '%0300d' 0)" 'range(6000) | {slug: "b\(.)", project: "game", mode: "oneshot", state: "queued", task: $pad}' >> "$SANDBOX/all-items.jsonl"
-  run timeout 60 bash -c 'source "$1"
-    side() { forecast_items - | { IFS= read -r _; bench_read $BENCH_ALL_ITEMS_CMD | wc -l; wc -l; }; }
-    with_reads side' items "$SUBJECT_SRC"
-  assert_success
-  assert_output $'6003\n6001'
-}
-
 @test "epics --project reads only that project's roadmap, and a project not listed fails naming it" {
   epics_fixture
   jq -cn --arg d "$SANDBOX/lab/game" '[{name: "game", profile: "lab", dir: $d}, {name: "other", profile: "lab", dir: $d}]' > "$SANDBOX/projects.json"
@@ -647,7 +635,7 @@ epics_fixture() {
   assert_output --partial 'no project nosuch: not listed, or its roadmap could not be read'
 }
 
-@test "epics reads the queue and the dispatcher's stats once beside its other reads, and its forecast skips only the drain (ar-1140)" {
+@test "epics reads the queue and the dispatcher's stats once beside its other reads, (ar-1140)" {
   epics_fixture
   row a lab/game-agent-1:1 0 1 > "$SNAP"; sample_at 0
   printf '#!/usr/bin/env bash\necho q >> "%s"\ncat "%s"\n' "$SANDBOX/calls" "$SANDBOX/all-items.jsonl" > "$SANDBOX/bin/all-items-stub"
@@ -662,11 +650,6 @@ epics_fixture() {
   assert_output '[10800,"queue+pace(default)"]'
   run sort "$SANDBOX/calls"
   assert_output $'q\ns'
-  # the items mode drops the drain and nothing else: .items is the same as the full forecast's
-  run bash -c '. "$1"; export BENCH_QUEUE_SLOTS=1; i=$(all-items-stub | jq -c "select(.state != \"done\")")
-    full=$(forecast_json "$2" "" "$i"); part=$(forecast_json "$2" "" "$i" items)
-    jq -e .drain <<<"$full" >/dev/null && jq -e ".drain == null" <<<"$part" >/dev/null && [ "$(jq -cS .items <<<"$full")" = "$(jq -cS .items <<<"$part")" ] && echo same' _ "$SUBJECT_SRC" "$T0"
-  assert_output same
   # a queue that cannot be read is said (pipefail carries its status), not read as an empty queue
   BENCH_ALL_ITEMS_CMD=false BENCH_DISPATCH_STATS_CMD=stats-stub BENCH_NOW=$T0 run "$SUBJECT" epics --json --project game
   assert_line --partial 'epics: the agent queue could not be read'
@@ -693,47 +676,6 @@ epics_fixture() {
   BENCH_DISPATCH_STATS_CMD=stats-none BENCH_NOW=$T0 run bash -c '"$0" epics --json --project game 2>/dev/null' "$SUBJECT"
   assert_success
   assert_equal "$failed" "$output"
-}
-
-@test "progress_pace keeps each session's first row and each move of its phases, and a row it cannot split whole (ar-1737)" {
-  mkdir -p "$FLEET_BENCH_DIR"
-  r() { jq -cn --arg s "$1" --argjson e "$2" --argjson d "$3" --argjson t "$4" --arg p "$5" \
-      '{epoch: $e, session_id: $s, project: "game", phases_done: $d, phases_total: $t, finished: false, plan_file: $p}'; }
-  { r a 60 0 4 pa; r a 120 0 4 pa; r b 120 1 3 pb; r a 180 1 4 pa; r a 240 1 4 pa; r b 240 1 3 pb; r c 300 1 4 pc; r c 360 1 5 pc
-    echo '{"epoch": 400, "session_id": "x", "project": "game", "phases_done": 2}'
-    r a 600 2 4 pa; r a 1200 3 4 pa; r a 1300 3 4 pa; } > "$FLEET_BENCH_DIR/progress.jsonl"
-  run bash -c '. "$1"; progress_pace | jq -r "[.epoch, .session_id] | @tsv" | tr "\t\n" " "' _ "$SUBJECT_SRC"
-  # each session's first row, each move of done or total (a:180, c:360, a:600, a:1200), and the odd row whole;
-  # the rows that repeat the one before (a:120, a:240, b:240, a:1300) are left out
-  assert_output "60 a 120 b 180 a 300 c 360 c 400 x 600 a 1200 a "
-  # the pace and plan size are the full history's: the same forecast items from the pace rows and from every row
-  run bash -c '. "$1"; export BENCH_QUEUE_SLOTS=1 BENCH_BASIS_MIN_N=2; i=$(printf "%s\n" "{\"slug\":\"q1\",\"project\":\"game\",\"state\":\"queued\",\"mode\":\"plan\"}")
-    a=$(forecast_json 100 "" "$i" items | jq -cS .items)
-    progress_pace() { cat "$PROGRESS"; }
-    b=$(forecast_json 100 "" "$i" items | jq -cS .items)
-    jq -e ".pace.fleet.basis | test(\"fleet-median\")" <<<"$a" >/dev/null && [ "$a" = "$b" ] && echo same' _ "$SUBJECT_SRC"
-  assert_output same
-}
-
-@test "progress_pace keeps a sealed segment's compaction and reads it again as it is, a boundary repeat dropped as one pass drops it (ar-9942)" {
-  mkdir -p "$FLEET_BENCH_DIR/progress.d"
-  r() { jq -cn --arg s "$1" --argjson e "$2" --argjson d "$3" '{epoch: $e, session_id: $s, project: "game", phases_done: $d, phases_total: 4, finished: false, plan_file: "pa"}'; }
-  { r a 60 0; r a 120 0; r a 180 1; } > "$FLEET_BENCH_DIR/progress.d/0001.jsonl"
-  { r a 240 1; r a 300 2; r b 310 0; } > "$FLEET_BENCH_DIR/progress.jsonl"
-  export BENCH_PACE_CACHE="$SANDBOX/pace-cache"
-  run bash -c '. "$1"; progress_pace | jq -r "[.epoch, .session_id] | @tsv" | tr "\t\n" " "' _ "$SUBJECT_SRC"
-  # a:240 repeats a:180's phases across the segment boundary
-  assert_output "60 a 180 a 300 a 310 b "
-  run bash -c 'ls "$1"' _ "$BENCH_PACE_CACHE"
-  assert_output --regexp '^0001\.jsonl\.[0-9]+$'
-  # a hit is read from the cache, not the segment: the segment's rows are gone from the log but the cache still gives them
-  cached=$(ls "$BENCH_PACE_CACHE"/*) && printf '%s\n' "$(r z 5 0)" > "$cached"
-  run bash -c '. "$1"; progress_pace | jq -r ".session_id" | tr "\n" " "' _ "$SUBJECT_SRC"
-  assert_output "z a a b "
-  # a segment that changed size is a new key, so the stale cache is not read
-  r a 400 3 >> "$FLEET_BENCH_DIR/progress.d/0001.jsonl"
-  run bash -c '. "$1"; progress_pace | jq -r ".epoch" | tr "\n" " "' _ "$SUBJECT_SRC"
-  assert_output "60 180 400 240 300 310 "
 }
 
 @test "epic_plans reads a store once however many PLAN_DIRS reach it, and a store nested inside another by a link or a dir, but still reads _archive/_live (ar-9942)" {

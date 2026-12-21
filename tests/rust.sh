@@ -32,7 +32,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 # rustup calls it partial, and installing over it while another install runs fails with
 # "detected conflict". The list check comes first so the proxy never sees an unlisted toolchain,
 # which a rustup that ignores RUSTUP_AUTO_INSTALL would download. `--toolchain-ready` answers
-# only that, for tests that need the real toolchain (tests/unit/prepush_hook.bats).
+# only that, for tests that need the real toolchain (tests/unit/prepush_hook.bats); tests.yml's picks
+# step reads a call of it in a fix's changed test file and runs fail-before in the rust stage.
 toolchain_ready() {
   local tc
   tc="$(<tests/rust-toolchain)"
@@ -104,8 +105,8 @@ fi
 RUST_JOBS="${RUST_JOBS:-1}"
 [[ "$RUST_JOBS" =~ ^[1-9][0-9]*$ ]] || { echo "rust: RUST_JOBS must be a positive integer, got '$RUST_JOBS'" >&2; exit 1; }
 
-# Incremental state only helps a rebuild in place, and a gate checks each tree once: the shared
-# pre-push target (~/.cache/dotfiles-prepush/target) grew 204G of it in 13 days and took the
+# Incremental state only helps a rebuild in place, and a gate checks each tree once: the pre-push
+# target then shared by all worktrees (~/.cache/dotfiles-prepush/target) grew 204G of it in 13 days and took the
 # workstation under 20% free (NodeDiskLow, 2026-12-02). CI already sets 0 (tests.yml, rust job).
 export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
 

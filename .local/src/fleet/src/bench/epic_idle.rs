@@ -1,5 +1,5 @@
-//! fleet-bench epics' idle fields and the epic_idle_h chain KPI (`store epic-idle`, which
-//! lib/epic-idle.sh feeds): how long each open epic has sat still and what holds it. Why: ar-8003's
+//! fleet-bench epics' idle fields and the epic_idle_h chain KPI (native/epics_run.rs gathers
+//! its reads): how long each open epic has sat still and what holds it. Why: ar-8003's
 //! head sat six days behind an ask parked behind another ask, and no watch paged (plan
 //! pasted-content-id-d60e-it-swift-panda, P2).
 //!

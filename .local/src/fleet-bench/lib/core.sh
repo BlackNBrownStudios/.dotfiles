@@ -309,6 +309,10 @@ alert_trip() { bench_store alert-trip -- "$1"; }
 runner_verdicts() { bench_store runner-verdicts -- "$1"; }
 # reds_counts <now> -> the reds_unfixed and red_fix_min_p50 KPI lines
 reds_counts() { bench_store reds-counts --now "$1" --read-cache "${BENCH_READ_CACHE:-}" --share "${BENCH_QUEUE_SINCE:-}"; }
+# epics_read <now> [--idle | --text | --count | --reds BOUND]: the epics doc, as fleet-bench epics reads it (epics_run.rs); rc 1 when a read failed
+epics_read() { bench_store epics-read --now "$1" --read-cache "${BENCH_READ_CACHE:-}" --share "${BENCH_QUEUE_SINCE:-}" "${@:2}"; }
+# chain_epics <now> -> epic_idle_h=<the most idle hours of a counted epic, 0 with none>, ? when a read failed
+chain_epics() { epics_read "$1" --count 2>/dev/null || echo "epic_idle_h=?"; }
 
 # usage: the verb list at the top of this file, through the line before its State note
 usage() { awk 'NR > 1 { if (/^# State is/) exit; print }' "$0"; }
@@ -337,8 +341,6 @@ main() {
     effect) shift; cmd_effect "$@" ;;
     room) intake_room ;;
     throughput) shift; if [ "${1:-}" = --check ]; then shift; throughput_check "$@"; else cmd_throughput "$@"; fi ;;
-    forecast) shift; cmd_forecast "$@" ;;
-    epics) shift; cmd_epics "$@" ;;
     models) shift; cmd_models "$@" ;;
     -h | --help) usage ;;
     *) usage >&2; return 2 ;;

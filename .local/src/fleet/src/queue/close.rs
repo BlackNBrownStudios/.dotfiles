@@ -410,7 +410,7 @@ pub(super) fn cancel_refusal(why: &str, as_: &str, who: &str) -> Option<String> 
             "--as {as_} drops the item's board row with its --why: give --why \"<what did it, or what it duplicates>\""
         ))
     } else if why.is_empty() && !who.is_empty() {
-        Some("a drop or a move to cancelled from a session or script needs --why \"<reason>\": who dropped it and why stay on the item".into())
+        Some("a drop or a move to cancelled from a session or script needs --why \"<reason>\": agent-queue drop <slug> --why \"<reason>\" (or --dup-of <live twin> | --done-by <owner/repo#N> with the --why); who dropped it and why stay on the item".into())
     } else {
         None
     }

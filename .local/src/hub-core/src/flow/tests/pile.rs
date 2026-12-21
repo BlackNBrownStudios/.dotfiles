@@ -106,14 +106,14 @@ fn the_head_names_on_a_pr_when_more_piled_there_and_it_lists_land_failures_by_ca
         oldest.href.as_deref(),
         Some("https://github.com/BlackNBrownStudios/.dotfiles/pull/6012")
     );
-    // The causes are its sublines, whole, so the strip does not cut them again; a reason that is
-    // no land failure stays in the strip and is never worded "failed".
-    let strip: Vec<&str> = review.strip.iter().map(|l| l.full()).collect();
-    assert!(
-        strip.iter().all(|l| !l.contains("land failed")),
-        "{strip:?}"
+    // The causes are its sublines, whole, so its Stats row does not say them again: its top
+    // reason is the one that is no land failure, never worded "failed".
+    let rows = stats(Some(&prs_piled(pipe(0.5))), &stages()).unwrap();
+    let row = rows.iter().find(|r| r.key == "review").unwrap();
+    assert_eq!(
+        (row.reason.as_ref().map(|r| r.full()), row.reason_n),
+        (Some("no PR found"), Some(2))
     );
-    assert!(strip.contains(&"no PR found 2"), "{strip:?}");
     let drawn = serde_json::to_string(&r).unwrap();
     for never in ["a limit holds them", "sat ready too long"] {
         assert!(!drawn.contains(never), "{never}: {drawn}");

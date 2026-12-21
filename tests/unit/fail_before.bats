@@ -295,6 +295,24 @@ print([s for s in steps if s.get("id") == "jobs"][0]["run"])' "$SRC/../.github/w
   assert_output "$(printf '%s\n' fail-before= fail-before-notes=)"
 }
 
+@test "the picks job flags a fix whose changed test file needs the pinned toolchain, so fail-before runs it in the rust stage (ar-10674)" {
+  local w=$BATS_TEST_TMPDIR/w
+  mkdir -p "$w/tests/unit"
+  # t.bats checks for the toolchain as prepush_hook.bats does; q.bats only quotes the call in a comment.
+  printf 'have_toolchain() { "$REPO/tests/rust.sh" --toolchain-ready; }\n' >"$w/tests/unit/t.bats"
+  printf '# "$REPO/tests/rust.sh" --toolchain-ready\n' >"$w/tests/unit/q.bats"
+  export JOBS_OUT='^fail-before(-toolchain)?='
+  run jobs_step pull_request 'fix: a' tests/unit/t.bats ''
+  assert_output "$(printf '%s\n' fail-before=true fail-before-toolchain=true)"
+  run jobs_step pull_request 'fix: a' "$(printf 'tests/unit/q.bats\ntests/unit/t.bats')" ''
+  assert_output "$(printf '%s\n' fail-before=true fail-before-toolchain=true)"
+  # Negative controls: a file that only quotes the call, a title that is not a fix.
+  run jobs_step pull_request 'fix: a' tests/unit/q.bats ''
+  assert_output "$(printf '%s\n' fail-before=true fail-before-toolchain=)"
+  run jobs_step pull_request 'feat: a' tests/unit/t.bats ''
+  assert_output "$(printf '%s\n' fail-before= fail-before-toolchain=)"
+}
+
 @test "the picks job builds the base's fronts only for a fix that touches what they build from (ar-8489)" {
   export JOBS_OUT='^fail-before-base='
   STUB_DIFF_RC=1 run jobs_step pull_request 'fix: a' tests/unit/x.bats ''

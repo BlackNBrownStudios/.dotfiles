@@ -49,6 +49,16 @@ impl Log {
         v
     }
 
+    /// The read lock; one that cannot be taken is a read with none, as `flock -s 7 || true`.
+    fn shared(&self) -> Option<fs::File> {
+        OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(&self.lock)
+            .ok()
+            .and_then(|f| f.lock_shared().ok().map(|()| f))
+    }
+
     /// Any sample at all: a live file with bytes, or a sealed segment.
     pub fn has(&self) -> bool {
         fs::metadata(&self.live).is_ok_and(|m| m.len() > 0) || !self.segments().is_empty()
@@ -60,13 +70,7 @@ impl Log {
         if !self.has() {
             return String::new();
         }
-        // a lock that cannot be taken is a read with none, as `flock -s 7 || true`
-        let _guard = OpenOptions::new()
-            .append(true)
-            .create(true)
-            .open(&self.lock)
-            .ok()
-            .and_then(|f| f.lock_shared().ok().map(|()| f));
+        let _guard = self.shared();
         let segs = self.segments();
         let starts = |p: &Path| -> Option<i64> {
             let n = p.file_stem()?.to_str()?;
@@ -90,6 +94,25 @@ impl Log {
         String::from_utf8_lossy(&out).into_owned()
     }
 
+    /// The rows that moved a session's (phases_done, phases_total), in file order (the retired forecast.sh's
+    /// progress_pace): the first row of each session and plan, then each row whose pair differs from the
+    /// one before it. The pace medians and the phases a plan has read only those, the 13k rows that
+    /// carry them, not all 170k. A row the splitting cannot read is kept whole.
+    pub fn pace(&self) -> String {
+        if !self.has() {
+            return String::new();
+        }
+        let _guard = self.shared();
+        let mut last = std::collections::HashMap::new();
+        let mut out = String::new();
+        for p in self.segments().iter().chain([&self.live]) {
+            if let Ok(b) = fs::read(p) {
+                moved(&String::from_utf8_lossy(&b), &mut last, &mut out);
+            }
+        }
+        out
+    }
+
     /// The rows from an hour before `epoch` on, so a flow from that epoch has the sample before it and
     /// the whole history is not slurped.
     pub fn since(&self, epoch: i64) -> Result<Vec<Value>, String> {
@@ -104,6 +127,42 @@ impl Log {
     /// Every row.
     pub fn all(&self) -> Result<Vec<Value>, String> {
         board::values_in(&self.cat(0), "progress")
+    }
+}
+
+/// The text after the first `marker` in `row`, empty with none; with `field`, up to its first comma
+/// (empty with none).
+fn after<'a>(row: &'a str, marker: &str, field: bool) -> &'a str {
+    let rest = row.find(marker).map_or("", |i| &row[i + marker.len()..]);
+    match (field, rest.find(',')) {
+        (false, _) => rest,
+        (true, Some(i)) => &rest[..i],
+        (true, None) => "",
+    }
+}
+
+/// `rows` less the repeats: into `out` each row whose session, plan and (done, total) pair differ from
+/// the last one seen for that session and plan. The plan is the rest of the row from `plan_file`.
+fn moved(rows: &str, last: &mut std::collections::HashMap<String, String>, out: &mut String) {
+    for row in rows.split('\n').filter(|r| !r.is_empty()) {
+        let (s, d) = (
+            after(row, "\"session_id\":", true),
+            after(row, "\"phases_done\":", true),
+        );
+        let (t, p) = (
+            after(row, "\"phases_total\":", true),
+            after(row, "\"plan_file\":", false),
+        );
+        let keep = if [s, d, t, p].contains(&"") {
+            true
+        } else {
+            let (k, v) = (format!("{s}\x1c{p}"), format!("{d}\x1c{t}"));
+            last.insert(k, v.clone()).is_none_or(|old| old != v)
+        };
+        if keep {
+            out.push_str(row);
+            out.push('\n');
+        }
     }
 }
 
@@ -156,6 +215,30 @@ mod tests {
         let d = bench("none");
         assert!(!Log::at(&d).has());
         assert_eq!(Log::at(&d).cat(0), "");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn pace_keeps_each_sessions_first_row_and_each_move_and_a_row_it_cannot_split() {
+        let d = bench("pace");
+        let r = |n: i64, s: &str, done: u32| {
+            format!(
+                "{{\"epoch\":{n},\"session_id\":\"{s}\",\"phases_done\":{done},\"phases_total\":3,\"plan_file\":\"/p/{s}.md\"}}\n"
+            )
+        };
+        fs::write(
+            d.join("progress.d/100.jsonl"),
+            r(1, "a", 0) + &r(2, "a", 0) + &r(3, "b", 1),
+        )
+        .unwrap();
+        fs::write(
+            d.join("progress.jsonl"),
+            r(4, "a", 1) + &r(5, "b", 1) + "not a row\n" + &r(6, "a", 1),
+        )
+        .unwrap();
+        // 2, 5 and 6 repeat the pair their session had; the line it cannot split stays whole
+        let want = r(1, "a", 0) + &r(3, "b", 1) + &r(4, "a", 1) + "not a row\n";
+        assert_eq!(Log::at(&d).pace(), want);
         let _ = fs::remove_dir_all(&d);
     }
 }

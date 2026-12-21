@@ -24,7 +24,7 @@
 //!   --default-min M --basis-min N --cal-min-n N --cal-lo X --cal-hi X --progress F --estimates F
 //!   --scores F`, `new-scores` (those three files), `window-stats --since EPOCH --cap SECS
 //!   --progress F` and `live --progress F --estimates F [--phases]` (latest_live, else live_now).
-//! - The ETA readers `eta` and `accuracy`, and `forecast` and `forecast-text`: cli/eta.rs.
+//! - The ETA readers `eta` and `accuracy`: cli/eta.rs.
 //! - The textfile lines: `bench-prom --window-h H --vitals SPEC --pipeline F --kpis F --windows F
 //!   --requested F --prio F`, `projects-prom` (hub's projects JSON on stdin) and `after-merge-prom
 //!   --since EPOCH` (queue items on stdin); `vitals --spec SPEC` prints BENCH_VITALS as JSON.
@@ -97,8 +97,8 @@ mod bash_fns;
 mod eta;
 mod modes;
 use super::{
-    board, churn, flow, forecast, kpi, live, outcomes, pipeline, prom, queue, requests, routes,
-    sample, startup,
+    board, churn, flow, kpi, live, outcomes, pipeline, prom, queue, requests, routes, sample,
+    startup,
 };
 use crate::call::Call;
 use crate::json;

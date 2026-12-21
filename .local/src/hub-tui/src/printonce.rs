@@ -286,7 +286,9 @@ fn read_infra_once(a: &mut App, tab: Option<Tab>) -> bool {
         a.handle(Msg::Pipes(Box::new(s)));
         // Providers is read beside the gather in the live app (read_infra); a provider's own
         // outage is on the page and never fails the run, which says whether our sources read.
-        a.handle(Msg::Providers(Box::new(hub_core::providers::read())));
+        a.handle(Msg::Providers(Box::new(hub_core::kept::read::<
+            hub_core::providers::Providers,
+        >())));
     }
     failed
 }

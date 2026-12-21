@@ -18,7 +18,6 @@
 //! - `throughput-text --from E --to E --at AT --snap FILE --merges FILE --queue FILE --runs FILE
 //!   --ledger read|missing`: cmd_throughput's report, live when AT is `now`; a missing ledger's
 //!   runs are unread.
-//! - `epics-split --dir DIR`: appends each epic score on stdin to `DIR/<project>/epics/scores.jsonl`.
 
 use super::band2::each_text;
 use super::{
@@ -26,10 +25,9 @@ use super::{
 };
 use crate::bench::pipeline::view;
 use crate::bench::throughput_view::{self, Reads};
-use crate::bench::{chain_view, forecast, prom};
+use crate::bench::{chain_view, prom};
 use crate::call::need;
 use crate::json::{self, Value};
-use std::io::Write;
 
 /// Band 2 then band 4, as one dispatch arm.
 pub(super) fn ops(c: &Call) -> Result<bool, Fail> {
@@ -65,7 +63,6 @@ fn op(c: &Call) -> Result<bool, Fail> {
         "pipeline-check" => pipeline_check(c)?,
         "pipeline-text" => pipeline_text(c)?,
         "throughput-text" => throughput(c)?,
-        "epics-split" => epics_split(c)?,
         _ => return Ok(false),
     }
     Ok(true)
@@ -205,24 +202,4 @@ fn throughput(c: &Call) -> Result<(), Fail> {
         queue: &queue,
     };
     print(&throughput_view::text(&reads).map_err(Fail::Read)?)
-}
-
-/// epics-split: each project's scores appended to its `epics/scores.jsonl` under --dir.
-fn epics_split(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--dir"])?;
-    let dir = std::path::Path::new(need(c, "--dir")?);
-    for (project, lines) in forecast::score_files(&stdin_values()?) {
-        let epics = dir.join(&project).join("epics");
-        let path = epics.join("scores.jsonl");
-        std::fs::create_dir_all(&epics)
-            .and_then(|()| {
-                std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(&path)
-            })
-            .and_then(|mut f| f.write_all(lines.as_bytes()))
-            .map_err(|e| Fail::Read(format!("{}: {e}", path.display())))?;
-    }
-    Ok(())
 }

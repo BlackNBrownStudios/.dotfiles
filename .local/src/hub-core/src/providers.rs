@@ -5,11 +5,9 @@
 //! `provider-status --json` is the one reader of the roster (`~/.config/provider-status/providers.tsv`)
 //! and of each provider's feed; this module only keeps its answer. The sentinel watch runs it on
 //! the lease holder alone, so the machine that renders a surface runs it here, at most once per
-//! `KEEP_SECS` for every surface on that machine (a file under `~/.cache/hub`). A failed run is
+//! `Kept::KEEP_SECS` for every surface on that machine (a file under `~/.cache/hub`). A failed run is
 //! never kept, and is never shown as all clear: no rows reads as an error, and a feed that could
 //! not be read is an `unreachable` row (dashboards.md rule 6).
-
-use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -18,9 +16,6 @@ use crate::links::Link;
 use crate::session_actions::Runner;
 use crate::table::{Row, Val};
 use crate::vocab::Level;
-
-/// How long one answer serves every reader on this machine.
-pub const KEEP_SECS: i64 = 300; // mechanism: the provider-status watch's own cadence; a feed answers no faster
 
 /// One open incident on a component we use, as provider-status names it.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
@@ -218,54 +213,24 @@ pub fn parse(code: i32, out: &str, now: i64) -> Providers {
     }
 }
 
-/// Where this machine keeps the last answer: hub's cache dir.
-pub fn cache_path() -> PathBuf {
-    crate::jobs::Paths::from_env().cache.join("providers.json")
-}
-
-/// The answer kept at `path` while it is younger than `KEEP_SECS`, else a fresh run of
-/// provider-status, kept there when it answered.
-pub fn read_with(runner: &dyn Runner, path: &Path, now: i64) -> Providers {
-    let kept = std::fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str::<Providers>(&s).ok())
-        .filter(|p| p.error.is_none() && (0..KEEP_SECS).contains(&(now - p.at)));
-    if let Some(p) = kept {
-        return p;
+/// Kept for `KEEP_SECS` only when provider-status answered; `kept::read::<Providers>()` reads it.
+impl crate::kept::Kept for Providers {
+    const FILE: &'static str = "providers.json";
+    /// How long one answer serves every reader on this machine.
+    const KEEP_SECS: i64 = 300; // mechanism: the provider-status watch's own cadence; a feed answers no faster
+    fn fresh(runner: &dyn Runner, now: i64) -> Self {
+        let argv = ["provider-status".to_string(), "--json".to_string()];
+        match runner.output(&argv) {
+            Ok((code, out)) => parse(code, &out, now),
+            Err(e) => Providers::failed(e),
+        }
     }
-    let argv = ["provider-status".to_string(), "--json".to_string()];
-    let fresh = match runner.output(&argv) {
-        Ok((code, out)) => parse(code, &out, now),
-        Err(e) => Providers::failed(e),
-    };
-    if fresh.error.is_none() {
-        keep(path, &fresh);
+    fn at(&self) -> i64 {
+        self.at
     }
-    fresh
-}
-
-/// Write the answer whole or not at all: a reader never sees half a file, and two writers in one
-/// process (agent-web's refresh beside a request) each write their own temp file.
-fn keep(path: &Path, p: &Providers) {
-    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let Ok(body) = serde_json::to_string(p) else {
-        return;
-    };
-    let Some(dir) = path.parent() else { return };
-    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tmp = dir.join(format!(".providers.{}.{n}.tmp", std::process::id()));
-    if std::fs::create_dir_all(dir).is_ok() && std::fs::write(&tmp, body).is_ok() {
-        let _ = std::fs::rename(&tmp, path);
+    fn whole(&self) -> bool {
+        self.error.is_none()
     }
-}
-
-/// This machine's answer: the kept one, or provider-status run now.
-pub fn read() -> Providers {
-    read_with(
-        &crate::session_actions::System,
-        &cache_path(),
-        crate::jobs::now(),
-    )
 }
 
 #[cfg(test)]
@@ -353,14 +318,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
 
         let failing = fake(Err("provider-status: not found"));
-        assert!(read_with(&failing, &path, 1000).error.is_some());
+        assert!(crate::kept::read_with::<Providers>(&failing, &path, 1000)
+            .error
+            .is_some());
         assert!(!path.exists(), "a failure is not kept");
 
         let ok = fake(Ok((1, OUT)));
-        assert_eq!(read_with(&ok, &path, 1000).rows.len(), 3);
-        assert_eq!(read_with(&ok, &path, 1000 + KEEP_SECS - 1).at, 1000);
+        let keep = <Providers as crate::kept::Kept>::KEEP_SECS;
+        assert_eq!(
+            crate::kept::read_with::<Providers>(&ok, &path, 1000)
+                .rows
+                .len(),
+            3
+        );
+        assert_eq!(
+            crate::kept::read_with::<Providers>(&ok, &path, 1000 + keep - 1).at,
+            1000
+        );
         assert_eq!(*ok.calls.borrow(), 1, "a kept answer is not asked again");
-        assert_eq!(read_with(&ok, &path, 1000 + KEEP_SECS).at, 1000 + KEEP_SECS);
+        assert_eq!(
+            crate::kept::read_with::<Providers>(&ok, &path, 1000 + keep).at,
+            1000 + keep
+        );
         assert_eq!(*ok.calls.borrow(), 2, "a stale answer is asked again");
         let _ = std::fs::remove_dir_all(&dir);
     }

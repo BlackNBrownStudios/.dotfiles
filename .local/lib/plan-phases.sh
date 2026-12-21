@@ -140,16 +140,6 @@ task_plan_phases() {
   return 0   # a brief line with no .md path is no phase, never a failed parse (set -e callers)
 }
 
-# plan_session_phases <plan file> -> plan_phase_list of the phases the session on this plan works: the
-# file's own, or for a pointer stub only the canonical plan's phase N (the stub owns no checklist).
-plan_session_phases() {
-  local tgt n
-  IFS=$'\t' read -r tgt n < <(plan_pointer "$1") || true
-  if [ -z "${tgt:-}" ]; then plan_phase_list "$1"; return; fi
-  # bounded: a number, flag or timestamp
-  plan_phase_list "$tgt" | jq -c --argjson n "$n" 'if $n < 1 then [] else [first(.[] | select(.n == $n)) // empty] end'
-}
-
 # plan_epic <plan file> -> the `<code>-<N>` of the plan's lowercase `epic:` line, or nothing. An
 # `epic: new` proposal reads as the epic inbox-triage filed or joined it to (plan_epic_verdict), and
 # as nothing while it waits or once it was dropped. epic-plans (queue/epicplans.rs) applies the same rule to many plans at once.
@@ -270,7 +260,7 @@ plan_epic_propose() { _pp_store plan-epic-propose --board "$(project_board "$2")
 : "${PLAN_DIRS:=$HOME/.claude/plans:$HOME/.claude-personal/plans${PLAN_STORE:+:$PLAN_STORE}}"
 
 # epic_plans -> one JSON line per plan whose `epic:` line names an epic: {file, epic, phases}, from
-# the colon-separated PLAN_DIRS, each store read once. fleet-bench epics (in process, `store epics-json`) and
+# the colon-separated PLAN_DIRS, each store read once. fleet-bench epics (in process, fleet src/bench/native/epics_run.rs) and
 # fleet-dispatch take_epic both read an epic's plans here. Rust: queue/epicplans.rs (ar-1737, ar-7871, ar-9942).
 epic_plans() { _pp_store epic-plans --dirs "$PLAN_DIRS"; }
 
@@ -536,7 +526,7 @@ plan_row_plan() {
 
 # _epic_line <key> [<file>]: the one parse of an epic id after `<key>:`, outside code fences, so an
 # example in a fence is no epic. Reads stdin with no file: plan-standard.sh holds the plan as text.
-# With multi=1 it reads every file given and prints "file \t id" for each that has one (forecast.sh epic_projects).
+# With multi=1 it reads every file given and prints "file \t id" for each that has one (the epics project read, epics_run.rs).
 _EPIC_LINE_AWK='FNR == 1 { f = 0; got = 0 } got { next } /^```/ { f = !f; next } f { next }
   $0 ~ "^" k ":[ \t]*[a-z0-9]+-[0-9]+([^0-9]|$)" {
     sub("^" k ":[ \t]*", ""); match($0, /^[a-z0-9]+-[0-9]+/); id = substr($0, 1, RLENGTH)
