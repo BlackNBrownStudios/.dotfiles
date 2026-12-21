@@ -213,7 +213,9 @@ pub const TABS: [Tab; 15] = [
         // cap, the admission window, each board's intake and inbox, and the hours) and every
         // line's trace through them (`intake`), or, for the
         // dispatch link, its controls (`controls`: the dispatch, class mix and row kind settings,
-        // and each project's dispatch, share and focus).
+        // and each project's dispatch, share and focus). Those are Work; Stats (`stats`) holds the
+        // head line, the verdict lines and the picked entry's snapshot figures, and the lanes.
+        // Both draw the rail, since picking a node is how either moves between stages.
         sections: &[
             "flow",
             "state",
@@ -222,8 +224,28 @@ pub const TABS: [Tab; 15] = [
             "gates",
             "intake",
             "controls",
+            "stats",
         ],
-        inner: &[],
+        inner: &[
+            Inner {
+                id: "work",
+                title: "Work",
+                sections: &[
+                    "flow",
+                    "state",
+                    "inbox",
+                    "candidates",
+                    "gates",
+                    "intake",
+                    "controls",
+                ],
+            },
+            Inner {
+                id: "stats",
+                title: "Stats",
+                sections: &["stats"],
+            },
+        ],
     },
     // Every agent at work: the sessions (one row each, an opened one's page), the runners that
     // work on their own (agentctl's lanes and budgets, each with its page), and the shepherd's

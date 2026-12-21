@@ -22,11 +22,15 @@ The browser re-reads `/api/flow` every 60 s (`agent-web/static/queue.js FLOW_REF
 
 Pain is the stall the element can show when it is working; "none" marks a removal candidate for P3 and P4 of plan `nothign-is-running-parallel-shore` (Subtract First).
 
+### Inner tabs: Work and Stats
+
+The tab has two inner tabs (`hub-core/src/layout.rs TABS`), each under the rail, since picking a node or link is how either moves between stages. Work (`#flow`, `#flow/work`) is the picked entry's panel head, `agent-web/static/flow.js railPanel` (title, state pill, question, controls), then the stage table or the panel that replaces it, and the sections below. Stats (`#flow/stats`, `agent-web/static/queue.js qStats`) holds what Work used to show over the table: the head line and the verdict lines (`agent-web/static/flow.js railStats`), the picked entry's snapshot figures (`agent-web/static/flow.js railFigures`) and the lanes fold. The lanes are read only while Stats shows. The Stats button carries a count of the red and amber lines it holds, red when any is red (`agent-web/static/flow.js railFlagged`), so a held dispatch still shows on Work. A section link (`#flow/candidates`) opens Work and scrolls there; an item link (`#flow/<slug>`) opens the item on Work.
+
 ### Header and head line
 
 | Element | Question | Field and writer | Refresh | Pain it shows |
 |---|---|---|---|---|
-| Head line | Where does work stop or pile up now, why, and who owns the move out? | `Rail.head`, picked by `hub-core/src/flow.rs worst`: a held link or stopped state (red), then a paused link (amber), then the pile, `hub-core/src/flow.rs pile_rank`: the most up-next items the last pass held on one cause against the largest 24h in-out gap of an in-flight state past its bound (a day's ordinary growth is no pile), worded "Bottleneck: on a PR, 24h in 20, out 2: land failed, checks: fast tier (19). Owner: agent-land." The owner is the `flow.json` `owner` of the arrow out of that state. A verdict line or a past-bound state is said on its own node or link, never as the head; drawn by `agent-web/static/flow.js railHeadLine` | 60 s poll over the snapshot and the feed | The stage where work piles up, its top cause and the move that drains it (P4). Running and waiting have no arrow owner, so their head names none |
+| Head line | Where does work stop or pile up now, why, and who owns the move out? | `Rail.head`, picked by `hub-core/src/flow.rs worst`: a held link or stopped state (red), then a paused link (amber), then the pile, `hub-core/src/flow.rs pile_rank`: the most up-next items the last pass held on one cause against the largest 24h in-out gap of an in-flight state past its bound (a day's ordinary growth is no pile), worded "Bottleneck: on a PR, 24h in 20, out 2: land failed, checks: fast tier (19). Owner: agent-land." The owner is the `flow.json` `owner` of the arrow out of that state. A verdict line or a past-bound state is said on its own node or link, never as the head; drawn on Stats by `agent-web/static/flow.js railHeadLine` | 60 s poll over the snapshot and the feed | The stage where work piles up, its top cause and the move that drains it (P4). Running and waiting have no arrow owner, so their head names none |
 | "as of" age | How old are the snapshot figures? | `Rail.as_of` and `Rail.stale` from `hub-core/src/pipeline.rs as_of_label` and `hub-core/src/flow.rs snapshot_age`; drawn by `agent-web/static/flow.js railAge` | 10 min snapshot | A dead `fleet-bench sample`. It says nothing about the feed or the queue, which have their own clocks |
 | "human in loop" pill | Does a human gate every promote? | `Rail.human_in_loop` (`hub-core/src/flow.rs Rail`), from the stage switch `hub-core/src/stage_switch.rs HUMAN_IN_LOOP_STOP` | per request | That promote waits on the human |
 | Grafana link | Where is the trend? | `agent-web/src/tasks.rs rail` | none | none; a link to the trend |
@@ -43,8 +47,8 @@ A node is a `flow.json` state with a `chip`: inbox, backlog, up next (`queued`),
 | Running count | Which sessions are working now, and how old is the oldest? | `stage_counts` | 60 s | Volume only. ar-10121, 9 h with no PR, showed nowhere: no per-size run budget exists yet to call one past it (P4 left it to a follow-up) |
 | On a PR count | Which items wait for their PR to merge, and why do they fail to land? | `stage_counts`; the sublines in its panel name the land failures by cause and link the oldest PR | 60 s | 20 waiting PRs with 19 fast-tier land failures now read as "failed checks: fast tier 19" |
 | Done count | What finished today, and how did each one end? | the queue's done today | 60 s | Output falling, if you know the usual |
-| Sublines | Is this stage past its bound, and what holds it? | Drawn in the picked state's panel, never on the rail node (one number and one word); a subline with a place of its own is a link in the panel's control row. `hub-core/src/flow.rs subs`: "past bound, +N in 24h", up next "N ready" and its held causes, running "N stuck", on a PR its land failures by cause (`hub-core/src/flow.rs land_failed_subs`, top `CAUSE_SUBS`, "failed checks: fast tier 19") and its oldest item by its PR, linked, or by its slug with "no PR" (`hub-core/src/flow.rs oldest_pr`, `Sub.href`); drawn by `agent-web/static/flow.js railSub`, and in the panel as links | 60 s over the snapshot's `score` and the queue | A stage over its p90 bound; why PRs fail to land. "N ready" counts runnable items, which is more than a pass would start |
-| Strip | What moved through this stage in 24h? | Drawn in the picked state's panel, under its sublines. `hub-core/src/flow/strip.rs strip`: "24h in X, out Y", "wait p50, p90", work held (`hub-core/src/flow/strip.rs work_words`), then 2 reasons cut at 44 characters (`hub-core/src/flow/strip.rs REASON_CHARS`), except a land failure, which on a PR says whole in its sublines (`hub-core/src/flow.rs land_cause`); written by the `*_step` functions in `fleet/src/bench/pipeline/steps.rs` | 10 min | In against out shows a pile. The reasons are fragments: "no verdict yet 98" |
+| Sublines | Is this stage past its bound, and what holds it? | Drawn in the picked state's figures on Stats, never on the rail node (one number and one word); a subline with a place of its own is a link in Work's panel control row. `hub-core/src/flow.rs subs`: "past bound, +N in 24h", up next "N ready" and its held causes, running "N stuck", on a PR its land failures by cause (`hub-core/src/flow.rs land_failed_subs`, top `CAUSE_SUBS`, "failed checks: fast tier 19") and its oldest item by its PR, linked, or by its slug with "no PR" (`hub-core/src/flow.rs oldest_pr`, `Sub.href`); drawn by `agent-web/static/flow.js railSub`, and in Work's panel as links | 60 s over the snapshot's `score` and the queue | A stage over its p90 bound; why PRs fail to land. "N ready" counts runnable items, which is more than a pass would start |
+| Strip | What moved through this stage in 24h? | Drawn in the picked state's figures on Stats, under its sublines. `hub-core/src/flow/strip.rs strip`: "24h in X, out Y", "wait p50, p90", work held (`hub-core/src/flow/strip.rs work_words`), then 2 reasons cut at 44 characters (`hub-core/src/flow/strip.rs REASON_CHARS`), except a land failure, which on a PR says whole in its sublines (`hub-core/src/flow.rs land_cause`); written by the `*_step` functions in `fleet/src/bench/pipeline/steps.rs` | 10 min | In against out shows a pile. The reasons are fragments: "no verdict yet 98" |
 | Tone | Is this stage stopped or past its bound? | `Node.hot` (the snapshot's `score` past its bound) draws it hot with a "past bound" subline; `hub-core/src/flow.rs node_head` makes a stopped runner the head | 60 s | A stopped runner, a stage past its bound |
 
 ### Links (arrows)
@@ -62,7 +66,7 @@ A link is a `flow.json` arrow: intake, promote, dispatch, land. Built by `hub-co
 
 ### Verdict lines
 
-Read from the lease holder's MQTT topics (`summary_dispatch`, `runner_fleet_dispatch`, `watch_queue_starved`, `summary_shepherd`, the account room reason) in one Prometheus query, `hub-core/src/queue_verdict.rs query`, and judged by `hub-core/src/queue_verdict.rs from_series`. Placed on their node or link by `hub-core/src/flow.rs seat_said`, drawn by `agent-web/static/flow.js saidRow`.
+Read from the lease holder's MQTT topics (`summary_dispatch`, `runner_fleet_dispatch`, `watch_queue_starved`, `summary_shepherd`, the account room reason) in one Prometheus query, `hub-core/src/queue_verdict.rs query`, and judged by `hub-core/src/queue_verdict.rs from_series`. Placed on their node or link by `hub-core/src/flow.rs seat_said`, drawn on Stats by `agent-web/static/flow.js saidRow`, each named by its node or link.
 
 | Element | Question | Field and writer | Refresh | Pain it shows |
 |---|---|---|---|---|
@@ -86,9 +90,9 @@ Every write uses the existing action table: `outbox-edit`, `inbox-edit`, `outbox
 | Edit or Restore says no line matches | Another writer changed or restored the displayed line | Reload the view and choose the current line |
 | Dropped lists a source error | The named CLI could not read that store | Run the shown command, fix its reported error, then reload |
 
-### Panels
+### Panels and figures
 
-A panel opens under the rail when a node or link is picked, `agent-web/static/flow.js railPanel`, with the snapshot's age on top (`agent-web/static/flow.js railSnap`).
+Picking a node or link opens its panel head on Work (`agent-web/static/flow.js railPanel`) and its figures card on Stats (`agent-web/static/flow.js railFigures`), with the snapshot's age on top (`agent-web/static/flow.js railSnap`). The facts grid, moves grid, problems fold and stopped line are the figures; Dispatch now and the intake panels stay on Work.
 
 | Element | Question | Field and writer | Refresh | Pain it shows |
 |---|---|---|---|---|
@@ -107,7 +111,7 @@ A panel opens under the rail when a node or link is picked, `agent-web/static/fl
 | Element | Question | Field and writer | Refresh | Pain it shows |
 |---|---|---|---|---|
 | Stage table | Which items sit in this stage? | `/api/tasks/<stage>`, the same list the count comes from | 60 s | Each item, sortable by age |
-| Lanes fold | How long has each item sat? | `hub-core/src/flow/lanes.rs lanes` via `agent-web/src/flow_lanes.rs get_lanes` | 60 s | The oldest items per stage |
+| Lanes fold | How long has each item sat? | On Stats, under the figures: `hub-core/src/flow/lanes.rs lanes` via `agent-web/src/flow_lanes.rs get_lanes`, read only while Stats shows | 60 s | The oldest items per stage |
 | Backlog candidates | What would promote pick next? | `fleet-dispatch suggest --write` | 1 h cache | none for stalls; a planning view |
 
 ## Reading a stall: 2026-12-17

@@ -1,5 +1,7 @@
 "use strict";
-// The Flow tab: its rail (flow.js), the picked entry's panel under it, and one table. Every
+// The Flow tab: its two inner tabs (hub_core::layout), each under the rail (flow.js). Work is the
+// picked entry's panel head and one table; Stats is the head line, the verdict lines, the picked
+// entry's snapshot figures and the lanes. Every
 // table on it is the one task list (hub_core::tasks::all) under a stage's preset, read from
 // /api/tasks/<stage>: the rail's counts are those lists' totals. The state table lists up next,
 // running, on a PR or done today (`/api/tasks/queued`, `running`, `review`, `done`), on the shared
@@ -47,10 +49,11 @@ const qst = tblTab({
     need: {},
     open: {},
   },
-  head: (t) => qHead() + (t.msg ? (t.bad ? errPanel(t.msg) : `<div class="cline muted">${esc(t.msg)}</div>`) : "") + qFlow(),
-  lead: () => qHead(),
-  // The picked panel holds the table, the Candidates instead, or no table at all.
-  wrap: (h) => qPanelBody(h),
+  head: (t) => qInnerStrip() + qHead() + (t.msg ? (t.bad ? errPanel(t.msg) : `<div class="cline muted">${esc(t.msg)}</div>`) : "") + qFlow(),
+  lead: () => qInnerStrip() + qHead(),
+  // On Work the picked panel holds the table, the Candidates instead, or no table at all; Stats
+  // draws no table.
+  wrap: (h) => (qOnStats() ? "" : innerWrap("flow", "state", qPanelBody(h))),
   body: qBody,
   draw: (html) => {
     // Focus in the Candidates' bar: their table repaints around it. Otherwise a redraw keeps a
@@ -60,10 +63,11 @@ const qst = tblTab({
   },
 });
 
-// The tab's sections (hub_core::layout, assets.rs `the_flow_page_is_one_table_under_the_rail`):
-// a link to one (`#flow/state?s=running`, `#flow/candidates`, `#flow/inbox`) scrolls there, never
-// names an item.
-const Q_SECS = ["flow", "state", "inbox", "candidates", "gates", "intake", "controls"];
+// Whether Stats is the inner tab open (`#flow/stats`). A section link (`#flow/candidates`) is
+// Work's: app.js innerRoute makes it Work's arg, with the section left to scroll to.
+const qOnStats = () => innerOf("flow", st.arg)[0] === "stats";
+// The item a link names (`#flow/<slug>`), "" when the arg is an inner tab's id or empty.
+const qItemArg = () => (INNER_TABS.flow.tabs.some((t) => t[0] === st.arg) ? "" : st.arg);
 // The states the one table lists, by their chip, each with the stage its read is under
 // (`/api/tasks/<stage>`), and back. The keys are one per
 // stage, since query.js keys a read by its path. Active is every in-progress stage together
@@ -113,10 +117,10 @@ const qcd = tblTab({
   head: (t) => qCandHead(t), body: (t) => qCandBody(t), render: () => qCandPaint(),
 });
 
-// The lanes table under the rail (/api/flow/lanes, hub-core flow/lanes.rs): each live item's time
-// in each in-flight step over the last 24h, longest in its current step first, a row's title opening
-// the item. The shared table under the `l` view keys, in a fold so the rail stays the page's first
-// row; flowQ reads it with the rail and qFlow paints it in #flow-lanes.
+// The lanes table on Stats (/api/flow/lanes, hub-core flow/lanes.rs): each live item's time in
+// each in-flight step over the last 24h, longest in its current step first, a row's title opening
+// the item. The shared table under the `l` view keys, in a fold under the picked entry's figures;
+// flowQ reads it only while Stats shows (dashboards rule 10) and qStats paints it in #flow-lanes.
 const LANES_K = "lanes";
 const LANES_API = "/api/flow/lanes";
 // The stage columns' labels come with the read (`cols`, in IN_FLIGHT order).
@@ -206,7 +210,6 @@ function qSync() {
 // panels they are (an old link layout::MOVED sends here names the section itself).
 function qTakeArg() {
   if (st.tab !== "flow") return;
-  if (Q_SECS.includes(st.arg.toLowerCase())) { st.section = st.arg.toLowerCase(); st.arg = ""; }
   const panel = { candidates: "backlog", inbox: "inbox", gates: "intake", intake: "intake", controls: "dispatch" }[st.section];
   // The intake trace has its own head under the gates, so its link scrolls there.
   if (panel) { qfl.node = panel; if (st.section !== "intake") st.section = "state"; }
@@ -218,7 +221,8 @@ function qPath() {
   const p = qParams(), old = (p.get("s") || "").toLowerCase() === "stuck";
   p.delete("s");
   if (old && !p.get("only")) p.set("only", "stuck");
-  if (st.tab === "flow" && st.arg) p.set("sel", st.arg);
+  const item = st.tab === "flow" && qItemArg();
+  if (item) p.set("sel", item);
   const q = p.toString();
   return `/api/tasks/${Q_STAGE[qUrlState()] || "queued"}` + (q ? "?" + q : "");
 }
@@ -245,8 +249,9 @@ function qTake(p, path) {
   // Any arg is an item (`#flow/<slug>`, a Home row or a session page's link): it opens, and the URL
   // names its state and page, so the next read keeps it on screen. One no read finds is searched
   // for once on every row, and the read that answers opens it.
-  if (st.arg) {
-    const arg = st.arg, pg = d.table.pager?.page;
+  const arg = qItemArg();
+  if (arg) {
+    const pg = d.table.pager?.page;
     if (d.rows.some((r) => qOf(r).slug === arg) || d.sel?.slug === arg) {
       st.arg = ""; qSelect(arg); qfl.node = null;
       setQuery(d.sel?.state === "done" ? st.views.flow : tblSet(st.views.flow, { s: qst.state, only: qst.only, pg: pg > 1 ? String(pg) : "" }));
@@ -255,7 +260,7 @@ function qTake(p, path) {
     } else st.arg = "";
   }
   // The rail may have answered first, before there was a table to set its chip on.
-  if (!st.arg) qSync();
+  if (!qItemArg()) qSync();
   readNeed();
 }
 
@@ -561,14 +566,30 @@ function renderQueue() {
   qst.render();
 }
 
-// The rail under the page head, always open (dashboards rule 5: worst first): the one worst thing
-// on it in its tone (hub-core `Rail::head`), the rail, then the picked entry's panel card: its
-// label and count, its lines (flow.js `railPanel`), and its own controls. The table or the
-// Candidates follow it (`qPanelBody`).
+// The inner tabs' strip over the page head. Stats' button counts its lines in red or amber
+// (flow.js `railFlagged`), so a blocked dispatch still shows on Work (dashboards rule 5).
+function qInnerStrip() {
+  const f = railFlagged(qfl.data?.line);
+  return innerStrip("flow", [], { stats: f.n }, { stats: f.tone });
+}
+
+// The rail under the page head, always open, on both inner tabs. Work: the active chip, then the
+// picked entry's panel card: its label and count, state, question and its own controls (flow.js
+// `railPanel`); the table or the Candidates follow it (`qPanelBody`). Stats: `qStats`.
 function qFlow() {
   const r = qfl.data?.line;
   const rail = r ? railHtml(r, qPicked()) : `<div class="flow muted">${qfl.err ? esc(qfl.err) : "reading"}</div>`;
-  return `<div>${railHeadLine(r)}${rail}${qActiveChip()}</div>` + `<div id="flow-lanes">${lanesFold(qst.open)}</div>` + qPanelHead();
+  return rail + (qOnStats() ? innerWrap("flow", "stats", qStats(r)) : innerWrap("flow", "state", qActiveChip() + qPanelHead()));
+}
+
+// Stats under the rail: the one worst thing in its tone (hub-core `Rail::head`), every verdict
+// line with its Run now, the moves note and what was not read (flow.js `railStats`), then the
+// picked entry's figures (`railFigures`, the snapshot's age on top) and the lanes fold.
+function qStats(r) {
+  if (!r) return "";
+  const p = qPick(), e = p?.[0];
+  const figs = e && e.key !== Q_ACTIVE ? railFigures(e, p[1], qst.open, railSnap(r)) : `<div class="muted fnote">Pick a stage on the rail for its figures.</div>`;
+  return `<div id="sec-stats">${railStats(r)}${figs}<div id="flow-lanes">${lanesFold(qst.open)}</div></div>`;
 }
 
 function qPanelHead() {
@@ -576,7 +597,7 @@ function qPanelHead() {
   if (!p) return "";
   const [e, isLink] = p, chip = qChipOf(e);
   const acts = e.key === "dispatch" ? actBar("dispatch", ["dispatch-reap", "dispatch-restore"], {}, refreshQueue) : "";
-  const head = e.key === Q_ACTIVE ? qActiveHead() : railPanel(e, isLink, qst.open, acts, railSnap(qfl.data?.line));
+  const head = e.key === Q_ACTIVE ? qActiveHead() : railPanel(e, isLink, acts);
   return head + (chip && chip !== "ready" ? qOnlyChips() : "");
 }
 
@@ -860,7 +881,7 @@ $("flow").addEventListener("keydown", (e) => {
 // rail's answer opens reads as it lands, still beside the table's read.
 const flowQ = queryTab("flow", {
   reads: () => [qPath(), "/api/flow", !qst.projects.length && "/api/queue/projects",
-    lnt.path(), qCandShown() && qcd.path(), qInboxShown() && triTable().path(), qIntakeShown() && "/api/log/intake/hours", qIntakeShown() && intakeTab.path(), (qIntakeShown() || qDispatchShown()) && settingsPath(), (qIntakeShown() || qDispatchShown()) && settingsProjectsPath(), qDispatchShown() && DNOW_PATH],
+    qOnStats() && lnt.path(), qCandShown() && qcd.path(), qInboxShown() && triTable().path(), qIntakeShown() && "/api/log/intake/hours", qIntakeShown() && intakeTab.path(), (qIntakeShown() || qDispatchShown()) && settingsPath(), (qIntakeShown() || qDispatchShown()) && settingsProjectsPath(), qDispatchShown() && DNOW_PATH],
   keys: [...Q_KEYS, "/api/flow", "/api/queue/projects", LANES_API, Q_CANDS, TRI_API, TRI_DROPPED_API, "/api/log/intake/hours", INTAKE_TRACE_API, "/api/settings", "/api/settings/projects", "/api/dispatch/now"],
   got(p, path) {
     if (Q_KEYS.includes(p.key)) return qTake(p, path);
@@ -896,6 +917,8 @@ TABS.flow = {
     qTakeArg();
     return flowQ.show();
   },
+  // Work and Stats read differently (the lanes are Stats' alone): the one now shown reads and draws.
+  inner() { return flowQ.show(); },
   // A read starts only while Flow shows; a kind that fell while it did not is read on its next show.
   onEvent(ev) {
     flowQ.onEvent(ev);

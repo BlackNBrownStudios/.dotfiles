@@ -678,8 +678,12 @@ mod tests {
         assert!(flow.contains("function railHtml(") && flow.contains("data-rail="));
         assert!(queue.contains("railHtml(r, qPicked())") && queue.contains("[data-rail]"));
         assert!(
-            queue.contains("railPanel(e, isLink, qst.open, acts, railSnap("),
-            "the picked entry's panel is under the rail"
+            queue.contains("railPanel(e, isLink, acts)"),
+            "the picked entry's panel is under the rail on Work"
+        );
+        assert!(
+            queue.contains("railFigures(e, p[1], qst.open, railSnap(r))"),
+            "the picked entry's figures are under the rail on Stats"
         );
         assert!(
             !queue.contains("qfl.data.flow"),
@@ -710,7 +714,7 @@ mod tests {
         assert!(include_str!("../static/queue.js").contains("TABS.flow = {"));
         assert!(include_str!("../src/index.html").contains("<section id=\"flow\""));
         // The rail is a header, never a fold, drawn in hub-core's order with each state's loops
-        // and exits in its own panel (flow.js `railPanel`).
+        // and exits in its own figures on Stats (flow.js `railFigures`).
         let flow = include_str!("../static/flow.js");
         assert!(flow.contains("r.order.map") && flow.contains("railMoves(e.moves)"));
         assert!(!flow.contains("pfold"));
@@ -739,28 +743,31 @@ mod tests {
 
     #[test]
     fn the_flow_page_is_one_table_under_the_rail() {
-        // The rail picks a state and one table lists it: the layout keeps the rail, that table, the
+        // The rail picks a state and one table lists it: Work keeps the rail, that table, the
         // inbox's waiting lines, the candidates, the intake and dispatch link panels and the
-        // intake trace under the intake panel.
+        // intake trace under the intake panel; Stats the figures (P2 of
+        // we-ned-stats-on-composed-thunder.md).
         let tab = hub_core::layout::resolve("flow").expect("flow");
-        assert_eq!(
-            tab.sections,
-            [
-                "flow",
-                hub_core::flow::STATE_TABLE,
-                hub_core::flow::INBOX_TABLE,
-                "candidates",
-                "gates",
-                "intake",
-                "controls"
-            ]
-        );
+        let work = [
+            "flow",
+            hub_core::flow::STATE_TABLE,
+            hub_core::flow::INBOX_TABLE,
+            "candidates",
+            "gates",
+            "intake",
+            "controls",
+        ];
+        let groups: Vec<(&str, &[&str])> = tab.inner.iter().map(|i| (i.id, i.sections)).collect();
+        assert_eq!(groups, [("work", &work[..]), ("stats", &["stats"][..])]);
+        // Work's panels share one slot under the panel head, and the rail draws on both: queue.js
+        // puts the slot in Work's group and the figures in Stats'.
         let js = include_str!("../static/queue.js");
-        let secs: Vec<String> = tab.sections.iter().map(|s| format!("\"{s}\"")).collect();
-        assert!(
-            js.contains(&format!("const Q_SECS = [{}];", secs.join(", "))),
-            "queue.js Q_SECS is the layout's flow sections"
-        );
+        for s in ["state", "stats"] {
+            assert!(
+                js.contains(&format!("innerWrap(\"flow\", \"{s}\"")),
+                "queue.js never puts {s} in its inner tab"
+            );
+        }
         assert!(
             !js.contains("Q_PRE") && !js.contains("/api/queue/stats") && !js.contains("counts=1")
         );
@@ -1218,11 +1225,11 @@ mod tests {
         assert_eq!(got, serde_json::Value::Object(want));
         // Every section a group names is one the page wraps in its inner tab's group, so a
         // section never shows under every inner tab or under none. Releases is checked per
-        // inner tab below: its table and detail share one group.
-        for t in hub_core::layout::TABS
-            .iter()
-            .filter(|t| !t.inner.is_empty() && !["releases", "log", "sessions"].contains(&t.id))
-        {
+        // inner tab below: its table and detail share one group. Flow's is
+        // `the_flow_page_is_one_table_under_the_rail`.
+        for t in hub_core::layout::TABS.iter().filter(|t| {
+            !t.inner.is_empty() && !["releases", "log", "sessions", "flow"].contains(&t.id)
+        }) {
             // A tab's page is its own `<id>.js`.
             let (_, _, bytes) = FILES
                 .iter()

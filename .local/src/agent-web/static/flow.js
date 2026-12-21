@@ -1,9 +1,11 @@
 "use strict";
 // The rail that heads the Flow tab: hub-core's `flow::Rail` (`line` in /api/flow), the six main
-// states in flow order with the link (stage) that feeds each drawn before it. The picked entry's
-// panel sits under the rail (`railPanel`, drawn by queue.js over the one table): the head's entry
-// (`open`) starts picked; a click picks another, the same one again shuts it. A state is amber
-// past its bound and red when nothing can leave it; a link is red when a hold stops it and amber
+// states in flow order with the link (stage) that feeds each drawn before it, on both of Flow's
+// inner tabs. On Work the picked entry's panel head sits under the rail (`railPanel`, drawn by
+// queue.js over the one table); on Stats the head line, verdict lines (`railStats`) and the
+// picked entry's figures (`railFigures`) do. The head's entry (`open`) starts picked; a click
+// picks another, the same one again shuts it. A state is amber past its bound and red when nothing
+// can leave it; a link is red when a hold stops it and amber
 // when a gate paused it. A link's switch holds or releases its stage (`hold-set`,
 // `hold-release`), asked first and undone from its toast; a running link's panel also offers a hold
 // until released, for a stage the human closes until they say so (ar-7723). The hub draws the same
@@ -16,7 +18,7 @@ function flowHref(to) {
   return hrefTo("section", to.section ? to.tab + "/" + to.section : to.tab) + q;
 }
 
-// A state's sub line, drawn in its panel and never on the rail: `past bound, +752 in 24h`, `23 ready`.
+// A state's sub line, drawn in its figures and never on the rail: `past bound, +752 in 24h`, `23 ready`.
 // One with a place of its own (`to`: a chipless part's own table; `href`: on a PR's oldest PR) is a
 // link in the panel's control row instead.
 const railSub = (s) => `<span class="rsub${s.hot ? " hot" : ""}">${esc(shownFull(s.text))}</span>`;
@@ -27,7 +29,7 @@ const railTone = (e) => (e.stopped || e.state === "held" ? "bad" : e.hot || e.st
 const railCls = (e) => ({ bad: " stopped", warn: " hot" })[railTone(e)] || "";
 
 // A state on the rail: one number and one word, its tone the class. Its sublines and strip (hub-core
-// `strip`: 24h in and out, wait p50 and p90, work held, top reasons) are its panel's (`railLines`).
+// `strip`: 24h in and out, wait p50 and p90, work held, top reasons) are its figures' (`railLines`).
 function railNode(n, open) {
   const cls = "rnode" + railCls(n) + (open ? " sel" : "");
   return `<button class="${cls}" data-rail="${esc(n.key)}" aria-pressed="${open}"><span class="rdot"></span>` +
@@ -173,29 +175,34 @@ function railPill(e, isLink) {
   return statePill(word, tone || "ok");
 }
 
-// The picked entry's panel, a card: its head (title and count, state pill, the stage's question
-// from flow.json, then one row of its controls: a link's Hold until released, the views its subs
-// open, the page that lists it, and `acts`, the caller's own buttons), then a state's other sublines
-// and its strip (`railLines`), why it stopped, its
-// facts as a name/value grid (a link's path, owner and what passes while held first), its moves
-// and its problems. A view on the Flow tab itself is the table under the panel, so only another
-// page's gets an `open` link.
-function railPanel(e, isLink, open, acts = "", snap = "") {
+// The picked entry's panel on Work, a card: its head (title and count, state pill, the stage's
+// question from flow.json, then one row of its controls: a link's Hold until released, the views
+// its subs open, the page that lists it, and `acts`, the caller's own buttons). Its figures are
+// Stats' (`railFigures`). A view on the Flow tab itself is the table under the panel, so only
+// another page's gets an `open` link.
+function railPanel(e, isLink, acts = "") {
   const off = e.table && !(e.table.tab === "flow" && e.table.section);
   const until = isLink && e.switch === "hold"
     ? `<button class="btn sm" data-switch="${esc(e.key)}" data-until="${RAIL_UNTIL}"${railPend(e.key, ":until")}>Hold until released</button>` : "";
   const subs = isLink ? [] : e.subs.filter((s) => s.to || s.href).map((s) => `<a class="glink" href="${esc(s.href || flowHref(s.to))}">${esc(shownFull(s.text))}</a>`);
   const bar = [until, acts, ...subs, off ? `<a class="glink" href="${esc(flowHref(e.table))}">open</a>` : ""].filter(Boolean);
-  const head = `<div class="fhead rhead"><div class="ftitle">${secHead("", shownFull(e.label), e.count ?? "-", railTone(e), "h3")}${railPill(e, isLink)}</div>` +
+  return `<div id="sec-state" class="spanel kb-card"><div class="fhead rhead"><div class="ftitle">${secHead("", shownFull(e.label), e.count ?? "-", railTone(e), "h3")}${railPill(e, isLink)}</div>` +
     (e.question ? `<div class="muted fq">${esc(shownFull(e.question))}</div>` : "") +
-    (bar.length ? `<div class="ract">${bar.join("")}</div>` : "") + `</div>`;
+    (bar.length ? `<div class="ract">${bar.join("")}</div>` : "") + `</div></div>`;
+}
+
+// The picked entry's figures on Stats, a card under its title: the snapshot's age (`snap`), a
+// state's other sublines and its strip (`railLines`), why it stopped, its facts as a name/value
+// grid (a link's path, owner and what passes while held first), its moves and its problems.
+function railFigures(e, isLink, open, snap = "") {
   const where = isLink ? [["Path", e.path], ["Owner", e.owner], ["While held, gets through", shownFull(e.passes)]] : [];
   const grid = facts([...where, ...e.facts.map((f) => [shownFull(f.label), shownFull(f.value)])]);
-  return `<div id="sec-state" class="spanel kb-card">${head}${snap}${isLink ? "" : railLines(e)}${railStop(e, isLink)}` + (grid ? `<div class="rfacts">${grid}</div>` : "") +
+  return `<div class="spanel kb-card"><div class="fhead rhead"><div class="ftitle">${secHead("", shownFull(e.label), e.count ?? "-", railTone(e), "h3")}</div></div>` +
+    `${snap}${isLink ? "" : railLines(e)}${railStop(e, isLink)}` + (grid ? `<div class="rfacts">${grid}</div>` : "") +
     (isLink ? "" : railMoves(e.moves)) + railProblems(e, open) + `</div>`;
 }
 
-// The panel's note on the snapshot's age: its facts, moves, problems and a stop the snapshot called
+// The figures' note on the snapshot's age: its facts, moves, problems and a stop the snapshot called
 // are read from fleet-bench's snapshot (red past `STALE_SECS`, or when it names no time). A link's
 // path, owner and a live hold are current, so the note names the snapshot's figures, not every line.
 // The page head says when the snapshot was written (`railAge`); this says how old that makes the
@@ -220,7 +227,7 @@ function railWalk(r) {
   return r.order.map((k) => at.get(k)).filter(Boolean);
 }
 
-// The flow verdict's lines (hub-core `queue_verdict`), each under the rail in its tone's hue and
+// The flow verdict's lines (hub-core `queue_verdict`), each on Stats in its tone's hue and
 // named by the entry it is about, with the page that shows its cause. A line whose Do is a runner's
 // pass carries that runner (`run`): its Run now sits on the line. The ones that name no entry (the
 // verdict could not be read) come first. A verdict line is never the head (hub-core `worst`).
@@ -237,15 +244,36 @@ function railSaid(r, walk) {
     walk.flatMap(([e]) => (e.said || []).map((l) => saidRow(shownFull(e.label), l))).join("");
 }
 
-// `picked` is the entry whose panel is open under the rail, "" for none.
+// The rail alone, on both inner tabs (picking an entry is how either moves between stages); its
+// head, verdict lines and figures are Stats' (`railStats`). `picked` is the entry whose panel is
+// open under the rail, "" for none.
 function railHtml(r, picked) {
-  const walk = railWalk(r);
-  const pts = walk.map(([e, isLink]) => (isLink ? railLink : railNode)(e, e.key === picked)).join("");
-  const trouble = [r.error ? `inbox: ${shownFull(r.error)}` : r.absent ? "inbox: no snapshot" : "",
-    r.stages_error ? `stages: ${shownFull(r.stages_error)}` : ""].filter(Boolean);
-  return `<div class="flow">${railNote()}<div class="rail">${pts}</div>${railSaid(r, walk)}` +
-    (r.moves_note ? `<div class="muted fnote">${esc(shownFull(r.moves_note))}</div>` : "") +
-    trouble.map((t) => `<div class="rstop">${esc(t)}</div>`).join("") + `</div>`;
+  const pts = railWalk(r).map(([e, isLink]) => (isLink ? railLink : railNode)(e, e.key === picked)).join("");
+  return `<div class="flow">${railNote()}<div class="rail">${pts}</div></div>`;
+}
+
+// What the rail could not read, each a red line on Stats.
+const railTrouble = (r) => [r.error ? `inbox: ${shownFull(r.error)}` : r.absent ? "inbox: no snapshot" : "",
+  r.stages_error ? `stages: ${shownFull(r.stages_error)}` : ""].filter(Boolean);
+
+// Stats' lines over the picked entry's figures: the head, every verdict line, the moves note and
+// what the rail could not read.
+function railStats(r) {
+  const said = railSaid(r, railWalk(r)), note = r.moves_note ? `<div class="muted fnote">${esc(shownFull(r.moves_note))}</div>` : "";
+  const trouble = railTrouble(r).map((t) => `<div class="rstop">${esc(t)}</div>`).join("");
+  return railHeadLine(r) + (said || note || trouble ? `<div class="flow">${said}${note}${trouble}</div>` : "");
+}
+
+// The count the Stats strip button carries, and its tone: each of Stats' lines in red or amber
+// (the head, the verdict lines) and each read that failed, so a red line still shows on Work
+// (dashboards rule 5). Red when any of them is.
+function railFlagged(r) {
+  if (!r) return { n: 0, tone: "" };
+  const lines = [r.head, ...(r.unplaced || []), ...railWalk(r).flatMap(([e]) => e.said || [])].filter(Boolean)
+    .map((l) => toneClass(l.tone)).filter((t) => t === "bad" || t === "warn");
+  const bad = railTrouble(r).length + lines.filter((t) => t === "bad").length;
+  const n = bad + lines.filter((t) => t === "warn").length;
+  return { n, tone: bad ? "bad" : n ? "warn" : "" };
 }
 
 // The page head's right side: the snapshot's age (red when stale) and the graph of it.
