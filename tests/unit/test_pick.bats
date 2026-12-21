@@ -251,6 +251,15 @@ setup() {
   assert_success
 }
 
+# #6419 changed dotfiles-autopull, which dotfiles-drift runs as its own sibling
+# ("$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/dotfiles-autopull"), picked no dotfiles_drift.bats,
+# and main went red (ar-10641). The test's own line that names autopull is left out, so the hop alone picks it.
+@test "picker: a test that runs dotfiles-drift picks on dotfiles-autopull, the sibling it runs (ar-10641)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  run _test_pick_files .local/bin/dotfiles-autopull tests/integ/dotfiles_drift.bats < <(grep -v 'bin/dotfiles-autopull' "$REPO_ROOT/tests/integ/dotfiles_drift.bats")
+  assert_success
+}
+
 # A miss main paid for (ar-4674): agent_web_queue.bats runs node tests from tests/agent-web, and
 # readers.test.mjs reads .local/src/agent-web/src/, so #3200's change there was not picked.
 @test "picker: the change #3200 made under agent-web picks agent_web_queue.bats, which runs a node test (ar-4674)" {
