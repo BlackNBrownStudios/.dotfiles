@@ -350,7 +350,9 @@ cmd_sprint_stalled() {
   stall_reads linked board || return 2
   # cmd_candidates reads an empty board or worker table as no rows, which would wipe the sightings.
   jq -e 'has("sprints")' >/dev/null <<<"$board" || { echo "unreadable: notes board --json failed or has no sprints"; return 2; }
-  cands=$(VERDICTS=/dev/null SUGGEST=1 SPRINT_ONLY=1 cmd_candidates | jq -c 'select(.owner == "agent"
+  # The walk reads every row, so with no open sprint row nobody has started it is skipped: no row holds a sprint then.
+  load_sprints "$board"; cands=''
+  [ "${#SPRINT_PROJECT[@]}" = 0 ] || cands=$(VERDICTS=/dev/null SUGGEST=1 cmd_candidates | jq -c 'select(.sprint == 0 and .owner == "agent"
     and (.gate_wait // "") == "" and (.off // "") == "")')
   now=$(date +%s)
   while IFS=$'\t' read -r project key; do
@@ -454,7 +456,7 @@ cmd_requested_stalled() {
 
 # requested_stalled_rows -- cmd_requested_stalled's read past its scratch dir $facts, in cmd_requested_stalled's locals.
 requested_stalled_rows() {
-  REQUESTED_ONLY=1 SUGGEST=1 VERDICTS=/dev/null cmd_candidates > "$facts/cands.jsonl" || { echo "unreadable: fleet-dispatch candidates failed"; return 2; }
+  SUGGEST=1 VERDICTS=/dev/null cmd_candidates > "$facts/cands.jsonl" || { echo "unreadable: fleet-dispatch candidates failed"; return 2; }
   jq -sc 'map({key: "\(.project)\t\(.key)", value: {gate_wait, off, gated, gates, nobody, plan}}) | from_entries' "$facts/cands.jsonl" > "$facts/cands.json" ||
     { echo "unreadable: fleet-dispatch candidates did not parse"; return 2; }
   jq -c 'select(.owner == "agent") | {key: "\(.project)\t\(.key)", value: "\(.verdict)\(if (.reason // "") != "" then ": \(.reason)" else "" end)"}' \
@@ -906,14 +908,12 @@ row_state_facts() {
   # ahead: picks takes one row a free area, the first in rank, so each other row of it names that one (ar-8230:
   # two rows of one free area both read ready on 2026-12-06, and fill promoted only the first). It reads day_ranked,
   # the ranking day_picks cuts, tier-3 rows included, so the row day_picks starts heads its free area (ar-10337: two
-  # tier-3 rows of one area both read ready while day_picks starts only one). A floor's fill reads only its own rows (floor_row), so a row a floor takes that
-  # its head is not taken by can start first and stays ready: the floors read here are gated, cleanup, sprint and
-  # requested (an ask floor row is a #requested one).
+  # tier-3 rows of one area both read ready while day_picks starts only one). A requested or sprint row ranks first
+  # (RANK_JQ), so it heads its area and needs no exception; the floors read here are gated and cleanup.
   pin=$(jq -c 'select(.plan != true and (.off // "") == "" and (.gate_wait // "") == "" and (.nobody // "") == "")' "$1/cands.jsonl") &&
     ranked=$(day_ranked "$pin") ||
     { echo "unreadable: picks over the candidates failed"; return 2; }
-  jq -c "$RANK_JQ"'def floors: [if .gated == true then "gated" else empty end, if .cleanup == 0 then "cleanup" else empty end,
-        if .sprint == 0 then "sprint" else empty end, if .req == 0 then "requested" else empty end];
+  jq -c "$RANK_JQ"'def floors: [if .gated == true then "gated" else empty end, if .cleanup == 0 then "cleanup" else empty end];
       group_by([.project, area_key])
       | map(.[0] as $h | ($h | floors) as $hf | .[1:][] | select(floors - $hf == [])
           | {key: "\(.project)\t\(.key)", value: {ahead: $h.key, ahead_area: .area}}) | from_entries' <<<"$ranked" > "$1/ahead.json" ||

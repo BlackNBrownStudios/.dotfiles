@@ -45,6 +45,8 @@ load 'fleet_dispatch_run_harness'
 @test "with no account room, an unpinned item whose verdict lists codex is placed here, not on a claude-only worker, and runs on codex" {
   route_ready
   srcs codex:ok:5
+  # The fixture board row is not under test: the early promote would queue it and start it with the item, so the board starts empty.
+  : > "$NOTES_FIXTURE/rows.game.human"
   worker '0.5 16 1 50' true '[]' '[]' 'claude srt'
   # The first pick has no verdict to place by: the worker takes it, route refuses codex there and caches the verdict.
   # The pass's next pick places it by that verdict's route, codex, which runs here and not on the worker.

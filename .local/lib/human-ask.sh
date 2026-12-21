@@ -23,7 +23,7 @@
 #                   reads an item with no `from` as not the human's, where human_from reads it as the human's.
 #   fresh_ask($now; $h)  a human_ask whose row was asked in the last $h hours: `asked:` is the row's own created
 #                   date (the board feed's `since`), stamped at promote, so its asked day ends inside the window.
-#                   Not `queued`: the requested floor promotes week-old rows, which would read as asked today.
+#                   Not `queued`: the promote queues week-old requested rows, which would read as asked today.
 #                   Not `from: human`: that is agent-queue's default for an add with no --from, so a session's
 #                   own follow-ups carry it too (all 21 fresh ones, 2026-11-18). Not a bare #requested either:
 #                   an agent's `--want` stamps it too. An item with no `asked:` is no fresh ask.
