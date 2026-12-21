@@ -753,7 +753,27 @@ jobs:
     env:
       SWEEP: ${{ github.event.schedule == '17 4 * * *' || github.event_name == 'workflow_dispatch' }}
     steps:
-      - uses: actions/checkout@v4
+      # Text only and capped, as in weights: the tag hashes the Dockerfile and the patch directory's
+      # text, and the fast shards compute the same tag from a text-only checkout, so the binaries add
+      # nothing here. This job's full checkout took 933 to 1496 s on 8 pods in 2026-12-19 01:00-01:50Z
+      # (ar-10713) and nothing cut it short before the 25 minute job guard. Every pool checkout ran
+      # slow in that window and none outside it (hosted runners were fine): the router's WAN rx held
+      # 550-880 Mbps, 400-526 of it into the workstation while its Steam ran a download (01:10-01:50Z).
+      # The nights of 12-20 and 12-21 ran the same 01:00Z freqtrade-walkforward cron with no pool
+      # checkout over 25 s, so the cron was not the fault.
+      - id: checkout
+        uses: actions/checkout@v4
+        timeout-minutes: 2
+        continue-on-error: true
+        with: *text-only
+      - name: Say the first checkout failed
+        if: steps.checkout.outcome != 'success'
+        run: echo "::warning::the first checkout ended ${{ steps.checkout.outcome }} (a silent transfer is cut at 20 s, any stall at 2 minutes); checking out once more"
+      - name: Check out again after a stalled checkout
+        if: steps.checkout.outcome != 'success'
+        uses: actions/checkout@v4
+        timeout-minutes: 2
+        with: *text-only
       # Smallest stage first: the later stages build on its layers in this pod's docker.
       - name: Seed the lean stage
         id: lean
