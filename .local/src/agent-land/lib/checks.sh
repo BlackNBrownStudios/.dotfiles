@@ -255,7 +255,7 @@ wait_handoff() {
   waited="$(land_waited)" || exit 2
   [ "$waited" -ge "$HANDOFF_AFTER" ] || return 0
   note="$(store_dir handoffs --write)" || { handoff_off=1; echo "wait: not handed off (no handoffs store, store_dir says why above), waiting on" >&2; return 0; }
-  land_store handoff-prune -- "$note"   # the notes no open item names, past land.HANDOFF_KEEP_D (fleet src/land/handoff.rs)
+  "$LAND_BIN/agent-land" store handoff-prune -- "$note" || true   # past land.HANDOFF_KEEP_D (fleet src/land/handoff.rs); never stops a landing
   note="$note/$item-land-${pr_ref//[\/#]/-}.md"
   { mkdir -p "${note%/*}" && handoff_note >"$note"; } 2>/dev/null || { handoff_off=1; return 0; }
   out=$(agent-queue handoff "$item" --note "$note" --await "$pr_ref" --dir "$PWD" 2>&1) || {

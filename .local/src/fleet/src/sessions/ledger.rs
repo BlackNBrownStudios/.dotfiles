@@ -499,8 +499,9 @@ impl Ledger<'_> {
     /// nudge entry (`<dir>/<sid>`) or a close claim (`.closed/<sid>`) unseen `keep_d` days is removed
     /// too: nothing reads a gone session's claims, and 3017 entries and 2104 claims had built up since
     /// 2026-11 (ar-10961). Only a session id's name is judged there, since the dir also holds the
-    /// logs and the finding and repo keys release_green and release_left own.
-    pub fn prune_ledger(&self, cells: &Path, grace_h: i64, keep_d: i64, now: i64) {
+    /// logs and the finding and repo keys release_green and release_left own. With no `keep_d` (an
+    /// unreadable setting) only the labels are swept.
+    pub fn prune_ledger(&self, cells: &Path, grace_h: i64, keep_d: Option<i64>, now: i64) {
         let seen: HashSet<String> = read(cells)
             .map(|t| {
                 lines(&t)
@@ -512,9 +513,11 @@ impl Ledger<'_> {
         sweep(self.labels, &seen, now - grace_h * 3600, |n| {
             !n.starts_with('.')
         });
-        let cut = now - keep_d * 86400;
-        sweep(self.dir, &seen, cut, session_id);
-        sweep(self.closed, &seen, cut, session_id);
+        if let Some(keep_d) = keep_d {
+            let cut = now - keep_d * 86400;
+            sweep(self.dir, &seen, cut, session_id);
+            sweep(self.closed, &seen, cut, session_id);
+        }
     }
 }
 
@@ -1118,7 +1121,7 @@ mod tests {
             }
             let cells = f.s.0.join("cells");
             write(&cells, "seen\tWORKING\n");
-            l.prune_ledger(&cells, 24, 14, now());
+            l.prune_ledger(&cells, 24, Some(14), now());
             assert!(l.labels.join("seen").exists());
             assert!(l.labels.join("fresh").exists());
             assert!(!l.labels.join("stale").exists());
@@ -1162,7 +1165,7 @@ mod tests {
             }
             let cells = f.s.0.join("cells");
             write(&cells, &format!("{seen}\tWORKING\n"));
-            l.prune_ledger(&cells, 24, 14, now());
+            l.prune_ledger(&cells, 24, Some(14), now());
             for d in [l.dir, l.closed] {
                 assert!(d.join(seen).exists(), "a seen session keeps its claims");
                 assert!(d.join(fresh).exists(), "inside keep_d stays");
@@ -1174,7 +1177,10 @@ mod tests {
             // NEGATIVE CONTROL: the same gone entry inside a longer keep_d stays.
             write(&l.dir.join(gone), "fact: DONE\n");
             age(&l.dir.join(gone), old);
-            l.prune_ledger(&cells, 24, 30, now());
+            l.prune_ledger(&cells, 24, Some(30), now());
+            assert!(l.dir.join(gone).exists());
+            // An unreadable keep (None) sweeps the labels alone.
+            l.prune_ledger(&cells, 24, None, now());
             assert!(l.dir.join(gone).exists());
         });
     }

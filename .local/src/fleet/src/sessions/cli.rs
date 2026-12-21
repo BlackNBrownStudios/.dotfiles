@@ -726,7 +726,15 @@ fn labels_op(c: &Call, l: &Ledger, t: i64) -> Result<Result<(), Refused>, String
         "prune-ledger" => {
             exactly(c, 1)?;
             let grace_h = whole(c, "--grace-h")?;
-            l.prune_ledger(Path::new(w(0)), grace_h, ledger_keep_d()?, t);
+            let keep_d = ledger_keep_d()
+                .map_err(|why| {
+                    crate::call::say(
+                        "fleet-sessions",
+                        &format!("{why}; no nudge entry or claim pruned"),
+                    )
+                })
+                .ok();
+            l.prune_ledger(Path::new(w(0)), grace_h, keep_d, t);
             Ok(())
         }
         op => return Err(format!("no op {op}")),
