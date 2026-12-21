@@ -35,33 +35,28 @@ load 'main'
   assert_equal "$(grep -c '^notes row parse' "$NOTES_FIXTURE/calls.log")" 1
 }
 
-@test "candidates: a row costs no hasher of its own: line and details sigs come in one batch, and held reads a map (ar-4512)" {
-  local u=$'\xc3\xbcn\xc3\xafcode'   # multibyte text, which the batch must hash byte for byte
+@test "candidates: a row costs no hasher of its own: line and details sigs come in one walk-facts call a board, and held reads a map (ar-4512)" {
+  local u=$'\xc3\xbcn\xc3\xafcode'   # multibyte text, which the walk must hash byte for byte
   project game beta "$SANDBOX/repos/game"
-  row game agent gm-1 "- [ ] fix(game): one $T <!-- id:gm-1 -->"
+  row game agent gm-1 "- [ ] fix(game): one #high $T <!-- id:gm-1 -->"
   row game agent gm-2 "- [ ] chore(game): two #low $T <!-- id:gm-2 -->"
   row game agent gm-3 "- [ ] feat(game): three $u \$HOME [x] $T <!-- id:gm-3 -->"
   board_row game agent gm-1 '[]' '["the jump clips on ledges", "repro: level 2"]'
   board_row game agent gm-3 '[]' "[\"$u: a \\\"quoted\\\" word\"]"
   verdict game agent gm-2 skip
-  # The batch hash is sha256sum's 12-digit prefix, string by string.
-  for s in 'fix(game): one' "$u \$HOME [x] * @" '["a", "b\\nc"]'; do
-    SIG_OF=(); sigs_load "$s"; sig_set "$s"
-    assert_equal "$SIG" "$(printf '%s' "$s" | sha256sum | cut -c1-12)"
-  done
-  # The baseline, every sig made by a fork: then each row's sig must match it.
-  SIG_OF=()
-  local want; want=$(cmd_candidates | jq -c '[.key, .line, .dsig]')
   eval "real_$(declare -f dispatch_store)"
   dispatch_store() { echo "$1" >> "$SANDBOX/store.calls"; real_dispatch_store "$@"; }
-  SIG_OF=()
   run cmd_candidates
   assert_success
-  assert_equal "$(jq -c '[.key, .line, .dsig]' <<<"$output")" "$want"
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gm-1,gm-3'
-  # One single hash, the policy's (judged_keys), however many rows: the rows' come in `store sigs` batches.
+  # The line sig is sha256sum's 12-digit prefix of the said text, its priority tag left out; the dsig, of the details json.
+  sha() { printf '%s' "$1" | sha256sum | cut -c1-12; }
+  assert_equal "$(jq -r 'select(.key == "gm-1") | .line' <<<"$output")" "$(sha "- [ ] fix(game): one $T")"
+  assert_equal "$(jq -r 'select(.key == "gm-3") | .line' <<<"$output")" "$(sha "- [ ] feat(game): three $u \$HOME [x] $T")"
+  assert_equal "$(jq -r 'select(.key == "gm-3") | .dsig' <<<"$output")" "$(sha "$(jq -c 'select(.key == "gm-3") | .details' <<<"$output")")"
+  # One single hash, the policy's (judged_keys), and one walk-facts call for the board with open rows, however many rows.
   assert_equal "$(grep -cx sig "$SANDBOX/store.calls")" 1
-  grep -qx sigs "$SANDBOX/store.calls"
+  assert_equal "$(grep -cx walk-facts "$SANDBOX/store.calls")" 1
   # held: a verdict's exact line and dsig, its line with any details, or a failure's "*" for both.
   held_load "$(printf '%s\n' $'p\tagent\tk1\tL\tD' $'p\tagent\tk2\tL\t*' $'p\tagent\tk3\t*\t*')"
   held p agent k1 L D
@@ -71,6 +66,19 @@ load 'main'
   ! held p agent k2 M E
   held p agent k3 M E
   ! held p human k3 M E
+}
+
+@test "candidates: a failed walk-facts call fails the walk loud, and item_tier reads one as tier 3, never a quiet tier 1" {
+  project game beta "$SANDBOX/repos/game"
+  row game human 'fix crash' "- [ ] fix crash $T"
+  dispatch_store() { [ "$1" != walk-facts ] || return 1; "$SPLIT_BIN/fleet-dispatch" store "$@"; }
+  run cmd_candidates
+  assert_failure
+  assert_output --partial "store walk-facts failed or answered short, so game's human rows wait a pass"
+  run item_tier '{"project": "game", "title": "fix: x"}'
+  assert_failure
+  assert_line 3
+  assert_output --partial 'counts as tier 3'
 }
 
 @test "candidates: a dev project is built by agents; a project with no stage is not" {

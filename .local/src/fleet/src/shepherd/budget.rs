@@ -8,30 +8,13 @@ use super::Ctx;
 use crate::json::{num, Value};
 use agent_core::forge::pr_ref;
 
-/// The first `#size/` tag of a row's text, as row-tags.sh `tag_of` reads it: before any `<!--`,
-/// after whitespace, its last character no dot.
-pub fn size_tag(text: &str) -> &str {
-    let body = text.split("<!--").next().unwrap_or("");
-    let ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-');
-    let mut prev_space = true; // tag_of reads " " + the text
-    for (i, c) in body.char_indices() {
-        if prev_space && body[i..].starts_with("#size/") {
-            let rest = &body[i + 6..];
-            let run = &rest[..rest.find(|c: char| !ok(c)).unwrap_or(rest.len())];
-            let tag = run.trim_end_matches('.');
-            if !tag.is_empty() {
-                return tag;
-            }
-        }
-        prev_space = matches!(c, ' ' | '\t' | '\n' | '\x0b' | '\x0c' | '\r');
-    }
-    ""
-}
-
 /// A task's size and the `FLEET_SHEPHERD_BUDGET_<key>` its dollars come from: by row_size_set's
 /// one size, and an xl or unsized item gets the unsized budget, having none of its own.
 pub fn size_of(task: &str) -> (&'static str, &'static str) {
-    match size_tag(task).to_ascii_lowercase().as_str() {
+    match crate::row_tags::tag_of(task, "size")
+        .to_ascii_lowercase()
+        .as_str()
+    {
         "s" => ("s", "S"),
         "m" => ("m", "M"),
         "l" => ("l", "L"),
@@ -383,23 +366,6 @@ fn pr_park_mark(ctx: &Ctx, sid: &str, reff: &str, state: &str, line: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn size_tag_reads_the_first_tag_before_any_comment() {
-        assert_eq!(size_tag("fix it #size/m #size/l"), "m");
-        assert_eq!(size_tag("#size/S. trailing dot"), "S");
-        assert_eq!(size_tag("fix it <!-- #size/l -->"), "");
-        assert_eq!(
-            size_tag("fix#size/m glued"),
-            "",
-            "a tag after no space is none"
-        );
-        assert_eq!(
-            size_tag("x #size/... #size/xl"),
-            "xl",
-            "a dots-only tag is skipped"
-        );
-    }
 
     #[test]
     fn pr_park_rows_take_a_quiet_own_session_on_a_pending_pr() {
