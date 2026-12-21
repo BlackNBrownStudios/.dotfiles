@@ -478,16 +478,10 @@ pub(super) fn run_row(word: &str, g: &Canary, log: Option<&str>) -> Value {
         ("not-run", Some(end)) => format!("the session ended outside the model ({end})"),
         _ => log.map_or_else(|| "no oracle log".to_string(), oracle_reason),
     };
-    Value::obj(vec![
-        ("run", r.at("run").clone()),
-        ("id", r.at("id").clone()),
-        ("harness", r.at("harness").clone()),
-        ("model", r.at("model").clone()),
-        ("effort", r.at("effort").clone()),
-        ("end_reason", r.at("end_reason").clone()),
-        ("verdict", s(word)),
-        ("reason", s(&why)),
-    ])
+    let keys = ["run", "id", "harness", "model", "effort", "end_reason"];
+    let mut row: Vec<_> = keys.map(|k| (k, r.at(k).clone())).into();
+    row.extend([("verdict", s(word)), ("reason", s(&why))]);
+    Value::obj(row)
 }
 
 /// The line of an oracle log that says why a run failed: the oracle's own `oracle:` line, else the
