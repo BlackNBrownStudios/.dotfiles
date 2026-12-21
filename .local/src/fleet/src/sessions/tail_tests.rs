@@ -97,16 +97,55 @@ fn rule() -> Rule {
 /// A local idle session in a clean checkout, its one plan phase done: every cell set, `over` changed.
 fn words(over: &[(&str, &str)]) -> Vec<String> {
     let base: HashMap<&str, &str> = [
-        ("host", "-"), ("idle", "60"), ("sid", "sid-1"), ("transcript", "-"), ("started", "-"),
-        ("now", "0"), ("phases", "1/1"), ("pdone", "1"), ("ptotal", "1"), ("pq", "-"),
-        ("status", "idle"), ("plan", "1"), ("asks", "0"), ("hv", "0"), ("bidle", "60"), ("g", "1"),
-        ("dirty", "0"), ("ahead", "0"), ("pr", "-"), ("state", "-"), ("ci", "-"), ("inpr", "0"),
-        ("red", "-"), ("conflicts", "0"), ("ojob", ""), ("names", ""), ("landed", "-"),
-        ("bitem", "-"), ("wait_on", ""), ("carried", "-"), ("dlive", ""), ("landers", "-"),
-        ("parkn", "0"), ("wend", ""), ("askids", ""), ("prs", "[]"), ("cwd", "/w/dot-wt"),
-        ("edited", ""), ("xr", "-"), ("branch", "main"), ("fork", "-"), ("oid", "-"),
-        ("land_wait", ""), ("irow", "-"), ("gd", "/w/dot-wt"), ("islugs", "-"),
-        ("target", "main/dot:1"), ("pane", "%1"), ("dsp", "-"),
+        ("host", "-"),
+        ("idle", "60"),
+        ("sid", "sid-1"),
+        ("transcript", "-"),
+        ("started", "-"),
+        ("now", "0"),
+        ("phases", "1/1"),
+        ("pdone", "1"),
+        ("ptotal", "1"),
+        ("pq", "-"),
+        ("status", "idle"),
+        ("plan", "1"),
+        ("asks", "0"),
+        ("hv", "0"),
+        ("bidle", "60"),
+        ("g", "1"),
+        ("dirty", "0"),
+        ("ahead", "0"),
+        ("pr", "-"),
+        ("state", "-"),
+        ("ci", "-"),
+        ("inpr", "0"),
+        ("red", "-"),
+        ("conflicts", "0"),
+        ("ojob", ""),
+        ("names", ""),
+        ("landed", "-"),
+        ("bitem", "-"),
+        ("wait_on", ""),
+        ("carried", "-"),
+        ("dlive", ""),
+        ("landers", "-"),
+        ("parkn", "0"),
+        ("wend", ""),
+        ("askids", ""),
+        ("prs", "[]"),
+        ("cwd", "/w/dot-wt"),
+        ("edited", ""),
+        ("xr", "-"),
+        ("branch", "main"),
+        ("fork", "-"),
+        ("oid", "-"),
+        ("land_wait", ""),
+        ("irow", "-"),
+        ("gd", "/w/dot-wt"),
+        ("islugs", "-"),
+        ("target", "main/dot:1"),
+        ("pane", "%1"),
+        ("dsp", "-"),
     ]
     .into_iter()
     .collect();
@@ -197,7 +236,11 @@ fn a_parked_ask_names_the_humans_later_step_only_when_every_ask_is_parked() {
         let w = words(&[("asks", "2"), ("hv", "2"), ("parkn", n)]);
         bucket_step(&Cells::parse(&w).unwrap(), "", &tail(&r), &f).bucket
     };
-    assert!(parked("2").contains(" pending ask(s) parked for the human's later step"), "{}", parked("2"));
+    assert!(
+        parked("2").contains(" pending ask(s) parked for the human's later step"),
+        "{}",
+        parked("2")
+    );
     assert!(!parked("1").contains("parked for"), "{}", parked("1"));
 }
 
@@ -237,7 +280,10 @@ fn unlanded_work_elsewhere_holds_a_done_session_and_joins_its_blockers() {
     let w = words(&[("edited", "/w/other/x")]);
     let v = bucket_step(&Cells::parse(&w).unwrap(), "", &tail(&r), &f);
     assert!(!v.fin);
-    assert_eq!(v.bucket, "STALLED unlanded work in /w/other: 1 dirty file(s)");
+    assert_eq!(
+        v.bucket,
+        "STALLED unlanded work in /w/other: 1 dirty file(s)"
+    );
     assert_eq!(v.blk, "unlanded work in /w/other: 1 dirty file(s)");
     // negative controls: nothing edited reads nothing, and a worker's edits are on the worker
     for over in [&[][..], &[("edited", "/w/other/x"), ("host", "razer")][..]] {
@@ -268,7 +314,10 @@ fn item_failed_text_names_an_own_item_whose_recorded_pr_closed_unmerged() {
         ..Fake::default()
     };
     assert_eq!(item_closed_pr(&q, s, &f).as_deref(), Some("o/r#5233"));
-    let text = format!("STALLED clean, nothing on the branch, all 1 phases done, {}", held(s));
+    let text = format!(
+        "STALLED clean, nothing on the branch, all 1 phases done, {}",
+        held(s)
+    );
     assert_eq!(
         item_failed_text(&format!("own:{s}"), &q, &text, &f),
         format!("STALLED clean, nothing on the branch, all 1 phases done, its item {s} failed: its PR o/r#5233 closed without merging")
@@ -276,11 +325,21 @@ fn item_failed_text_names_an_own_item_whose_recorded_pr_closed_unmerged() {
     // negative controls: replaced by a merged PR (a train), an open PR, no PR, a recorded PR the
     // store does not list yet, a done item, an item not the row's own, and a store that cannot answer
     for x in ["train", "open", "nopr", "fresh", "gone"] {
-        assert_eq!(item_failed_text(&format!("own:{x}"), &q, &held(x), &f), held(x), "{x}");
+        assert_eq!(
+            item_failed_text(&format!("own:{x}"), &q, &held(x), &f),
+            held(x),
+            "{x}"
+        );
     }
-    assert_eq!(item_failed_text(&format!("moved:{s}"), &q, &held(s), &f), held(s));
+    assert_eq!(
+        item_failed_text(&format!("moved:{s}"), &q, &held(s), &f),
+        held(s)
+    );
     let blind = Fake::default();
-    assert_eq!(item_failed_text(&format!("own:{s}"), &q, &held(s), &blind), held(s));
+    assert_eq!(
+        item_failed_text(&format!("own:{s}"), &q, &held(s), &blind),
+        held(s)
+    );
 }
 
 #[test]
@@ -289,15 +348,28 @@ fn a_held_reason_in_the_bucket_is_reworded_there_and_in_the_blockers() {
     let s = "it-1";
     let q = format!(r#"{{"slug":"{s}","state":"running","pr":"o/r#7"}}"#);
     let f = Fake {
-        prs: [("o/r".to_string(), r#"[{"number":7,"state":"CLOSED"}]"#.to_string())].into(),
+        prs: [(
+            "o/r".to_string(),
+            r#"[{"number":7,"state":"CLOSED"}]"#.to_string(),
+        )]
+        .into(),
         ..Fake::default()
     };
     // A held own item is STALLED with every phase done (bucket.rs), its reason in both.
-    let w = words(&[("bitem", "own:it-1"), ("phases", "2/2"), ("pdone", "2"), ("ptotal", "2"), ("plan", "1")]);
+    let w = words(&[
+        ("bitem", "own:it-1"),
+        ("phases", "2/2"),
+        ("pdone", "2"),
+        ("ptotal", "2"),
+        ("plan", "1"),
+    ]);
     let v = bucket_step(&Cells::parse(&w).unwrap(), &q, &tail(&r), &f);
     let failed = "its item it-1 failed: its PR o/r#7 closed without merging";
     if v.bucket.contains("its item") || v.blk.contains("its item") {
-        assert!(!v.bucket.contains(&held(s)) && !v.blk.contains(&held(s)), "{v:?}");
+        assert!(
+            !v.bucket.contains(&held(s)) && !v.blk.contains(&held(s)),
+            "{v:?}"
+        );
         assert!(v.bucket.contains(failed) || v.blk.contains(failed), "{v:?}");
     }
     // The split keeps each half: the text the reword reads is "<blk>\x1f<bucket>".
@@ -316,22 +388,47 @@ fn the_fact_carries_the_branch_the_head_or_the_merge_base_and_names_a_sibling_re
         wake: "-".into(),
         cron: "-".into(),
     };
-    let w = words(&[("pr", "9"), ("state", "OPEN"), ("branch", "b"), ("oid", "0123456789abcdef"), ("fork", "fedcba9876543210")]);
+    let w = words(&[
+        ("pr", "9"),
+        ("state", "OPEN"),
+        ("branch", "b"),
+        ("oid", "0123456789abcdef"),
+        ("fork", "fedcba9876543210"),
+    ]);
     let c = Cells::parse(&w).unwrap();
-    assert_eq!(fact_step(&c, &v("STALLED PR #9 red, carrying on"), &f).fact, "STALLED PR #9 red @b@0123456789ab");
     assert_eq!(
-        fact_step(&c, &v("STALLED PR #9 conflicts with the default branch"), &f).fact,
+        fact_step(&c, &v("STALLED PR #9 red, carrying on"), &f).fact,
+        "STALLED PR #9 red @b@0123456789ab"
+    );
+    assert_eq!(
+        fact_step(
+            &c,
+            &v("STALLED PR #9 conflicts with the default branch"),
+            &f
+        )
+        .fact,
         "STALLED PR #9 conflicts with the default branch @b base fedcba987654"
     );
     // A sibling repo's PR is named as GitHub cross-references it, in the bucket and the blockers.
-    let w = words(&[("pr", "9"), ("state", "MERGED"), ("branch", "b"), ("xr", "o/side")]);
+    let w = words(&[
+        ("pr", "9"),
+        ("state", "MERGED"),
+        ("branch", "b"),
+        ("xr", "o/side"),
+    ]);
     let c = Cells::parse(&w).unwrap();
     let x = fact_step(&c, &v("STALLED PR #9 merged"), &f);
-    assert_eq!((x.bucket.as_str(), x.blk.as_str()), ("STALLED PR o/side#9 merged", "PR o/side#9 open"));
+    assert_eq!(
+        (x.bucket.as_str(), x.blk.as_str()),
+        ("STALLED PR o/side#9 merged", "PR o/side#9 open")
+    );
     assert_eq!(x.fact, "STALLED PR o/side#9 merged @b");
     // negative control: no PR, no branch or head in the fact
     let w = words(&[]);
-    assert_eq!(fact_step(&Cells::parse(&w).unwrap(), &v("CHAT"), &f).fact, "CHAT");
+    assert_eq!(
+        fact_step(&Cells::parse(&w).unwrap(), &v("CHAT"), &f).fact,
+        "CHAT"
+    );
     let _ = r;
 }
 
@@ -352,8 +449,21 @@ fn a_close_mark_reads_as_nudged() {
         (x.nudged, x.escalated)
     };
     assert_eq!(fact(&Fake::default()), (false, false));
-    assert_eq!(fact(&Fake { closed: true, ..Fake::default() }), (true, false));
-    assert_eq!(fact(&Fake { nudged: true, escalated: true, ..Fake::default() }), (true, true));
+    assert_eq!(
+        fact(&Fake {
+            closed: true,
+            ..Fake::default()
+        }),
+        (true, false)
+    );
+    assert_eq!(
+        fact(&Fake {
+            nudged: true,
+            escalated: true,
+            ..Fake::default()
+        }),
+        (true, true)
+    );
 }
 
 /// 2026-12-11 hp-victus dotfiles-agent-6 gated a unity-core-playground PR and its landing: line
@@ -361,10 +471,17 @@ fn a_close_mark_reads_as_nudged() {
 #[test]
 fn wait_project_names_the_gate_dirs_project_only_when_it_is_not_the_sessions_own() {
     let f = Fake {
-        projects: vec![("/ucp-wt", "unity-core-playground"), ("/dot-wt", "dotfiles"), ("/tmp", "_unscoped")],
+        projects: vec![
+            ("/ucp-wt", "unity-core-playground"),
+            ("/dot-wt", "dotfiles"),
+            ("/tmp", "_unscoped"),
+        ],
         ..Fake::default()
     };
-    assert_eq!(wait_project("/w/ucp-wt/scripts", "/w/dot-wt", "-", &f), "unity-core-playground");
+    assert_eq!(
+        wait_project("/w/ucp-wt/scripts", "/w/dot-wt", "-", &f),
+        "unity-core-playground"
+    );
     // negative controls: the session's own project, no gate dir, a dir no project owns, the
     // reserved name for a path no project owns
     for dir in ["/w/dot-wt/scripts", "-", "/w/elsewhere", "/tmp/scratch"] {
@@ -378,17 +495,35 @@ fn wait_project_names_the_gate_dirs_project_only_when_it_is_not_the_sessions_own
 #[test]
 fn wait_project_names_the_repo_a_gate_lands_in_before_its_dir() {
     let f = Fake {
-        projects: vec![("/uc-wt", "unity-core"), ("/ucp-wt", "unity-core-playground")],
-        named: vec![("/unity-core-playground", "unity-core-playground"), ("/unity-core", "unity-core")],
+        projects: vec![
+            ("/uc-wt", "unity-core"),
+            ("/ucp-wt", "unity-core-playground"),
+        ],
+        named: vec![
+            ("/unity-core-playground", "unity-core-playground"),
+            ("/unity-core", "unity-core"),
+        ],
         ..Fake::default()
     };
-    assert_eq!(wait_project("/w/uc-wt", "/w/uc-wt", "O/unity-core-playground", &f), "unity-core-playground");
+    assert_eq!(
+        wait_project("/w/uc-wt", "/w/uc-wt", "O/unity-core-playground", &f),
+        "unity-core-playground"
+    );
     // the repo wins over the gate's directory; a repo no project names falls back to the directory
-    assert_eq!(wait_project("/w/ucp-wt", "/w/uc-wt", "O/unity-core", &f), "-");
-    assert_eq!(wait_project("/w/ucp-wt", "/w/uc-wt", "O/unknown", &f), "unity-core-playground");
+    assert_eq!(
+        wait_project("/w/ucp-wt", "/w/uc-wt", "O/unity-core", &f),
+        "-"
+    );
+    assert_eq!(
+        wait_project("/w/ucp-wt", "/w/uc-wt", "O/unknown", &f),
+        "unity-core-playground"
+    );
     // no repo is the directory's answer; a worker's gate (no directory) still names its repo's
     assert_eq!(wait_project("/w/uc-wt", "/w/uc-wt", "-", &f), "-");
-    assert_eq!(wait_project("-", "/w/uc-wt", "O/unity-core-playground", &f), "unity-core-playground");
+    assert_eq!(
+        wait_project("-", "/w/uc-wt", "O/unity-core-playground", &f),
+        "unity-core-playground"
+    );
 }
 
 #[test]

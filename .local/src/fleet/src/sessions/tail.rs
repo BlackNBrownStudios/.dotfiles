@@ -5,6 +5,7 @@
 //! rules here are tested on facts alone.
 
 use super::bucket::{self, Facts, Rule};
+use super::own_prs::{is_ref, ref_repo};
 use super::prs_store;
 use crate::json;
 use std::collections::HashMap;
@@ -12,15 +13,94 @@ use std::collections::HashMap;
 /// The row locals the tail reads, by their bash names: `fleet-sessions store tail-cells` prints
 /// them, so the bash call builds its words from this one list.
 pub const CELLS: &[&str] = &[
-    "host", "idle", "sid", "transcript", "started", "now", "phases", "pdone", "ptotal", "pq",
-    "status", "plan", "asks", "hv", "bidle", "g", "dirty", "ahead", "pr", "state", "ci", "inpr",
-    "red", "conflicts", "ojob", "names", "landed", "bitem", "wait_on", "carried", "dlive",
-    "landers", "parkn", "wend", "askids", "prs", "cwd", "edited", "xr", "branch", "fork", "oid",
-    "land_wait", "irow", "gd", "islugs", "target", "ctx", "planf", "pane", "dsp", "pnext",
-    "behind", "work", "jobs", "human", "parked", "compactions", "topic", "doing", "said", "gate",
-    "test", "mh", "plj", "acct", "irel", "iby", "act", "ownask", "inplan", "cwin", "qwait",
-    "qdepth", "prun", "pwq", "shown", "mman", "since", "qrepo", "qpr", "mdl", "harn", "icanary",
-    "qdir", "qslot", "iat", "age",
+    "host",
+    "idle",
+    "sid",
+    "transcript",
+    "started",
+    "now",
+    "phases",
+    "pdone",
+    "ptotal",
+    "pq",
+    "status",
+    "plan",
+    "asks",
+    "hv",
+    "bidle",
+    "g",
+    "dirty",
+    "ahead",
+    "pr",
+    "state",
+    "ci",
+    "inpr",
+    "red",
+    "conflicts",
+    "ojob",
+    "names",
+    "landed",
+    "bitem",
+    "wait_on",
+    "carried",
+    "dlive",
+    "landers",
+    "parkn",
+    "wend",
+    "askids",
+    "prs",
+    "cwd",
+    "edited",
+    "xr",
+    "branch",
+    "fork",
+    "oid",
+    "land_wait",
+    "irow",
+    "gd",
+    "islugs",
+    "target",
+    "ctx",
+    "planf",
+    "pane",
+    "dsp",
+    "pnext",
+    "behind",
+    "work",
+    "jobs",
+    "human",
+    "parked",
+    "compactions",
+    "topic",
+    "doing",
+    "said",
+    "gate",
+    "test",
+    "mh",
+    "plj",
+    "acct",
+    "irel",
+    "iby",
+    "act",
+    "ownask",
+    "inplan",
+    "cwin",
+    "qwait",
+    "qdepth",
+    "prun",
+    "pwq",
+    "shown",
+    "mman",
+    "since",
+    "qrepo",
+    "qpr",
+    "mdl",
+    "harn",
+    "icanary",
+    "qdir",
+    "qslot",
+    "iat",
+    "age",
 ];
 
 /// The row's locals, each `name=value` word of the call; every name of `CELLS` once, no other.
@@ -140,8 +220,27 @@ fn pair(s: &str) -> (String, String) {
 /// The 26 session_bucket arguments, with positions 22 to 25 given.
 fn facts(c: &Cells, p22: &str, p23: &str, p24: &str, p25: &str) -> Facts {
     let mut a: Vec<String> = [
-        "status", "plan", "asks", "hv", "bidle", "g", "dirty", "ahead", "pr", "state", "ci", "inpr",
-        "red", "phases", "pq", "conflicts", "ojob", "names", "landed", "bitem", "wait_on",
+        "status",
+        "plan",
+        "asks",
+        "hv",
+        "bidle",
+        "g",
+        "dirty",
+        "ahead",
+        "pr",
+        "state",
+        "ci",
+        "inpr",
+        "red",
+        "phases",
+        "pq",
+        "conflicts",
+        "ojob",
+        "names",
+        "landed",
+        "bitem",
+        "wait_on",
     ]
     .iter()
     .map(|n| c.v(n).to_string())
@@ -156,62 +255,24 @@ const HELD: &str = "is still open with every phase done or queued";
 /// bucket, a parked ask's note, its finished flag, a turn stopped on its own line, the blockers,
 /// unlanded work elsewhere, and an own item held open named failed or waiting on its watch.
 pub fn bucket_step(c: &Cells, qrow: &str, t: &Tail, r: &dyn Reads) -> Verdict {
-    let local = c.v("host") == "-";
-    let idle = int(c.v("idle"));
-    let (mut wake, mut cron) = ("-".to_string(), "-".to_string());
-    if local && (idle.is_some_and(|i| i >= t.rule.idle_min) || c.v("sid") == t.close_self) {
-        (wake, cron) = pair(&r.wakes(c));
-    }
-    let detached = if c.v("dlive").is_empty() {
-        String::new()
-    } else {
-        match wake.strip_prefix('-') {
-            Some(rest) => format!("none{rest}"),
-            None => wake.clone(),
-        }
-    };
-    let mut bucket = bucket::session_bucket(
-        &facts(c, &cron, "-", c.v("carried"), &detached),
-        t.rule,
-    );
-    let asks = int(c.v("asks"));
-    if asks.is_some_and(|a| a > 0) && int(c.or("parkn", "0")).zip(asks).is_some_and(|(p, a)| p >= a) {
-        bucket = bucket.replacen(
-            " pending ask(s)",
-            " pending ask(s) parked for the human's later step",
-            1,
-        );
-    }
+    let (wake, cron) = wakes(c, t, r);
+    let facts_now = facts(c, &cron, "-", c.v("carried"), &detached(c, &wake));
+    let mut bucket = parked_note(c, bucket::session_bucket(&facts_now, t.rule));
     let mut fin = bucket::session_finished(&facts(c, "-", "-", "-", "-"), t.rule);
     let mut stopat = String::new();
-    if c.v("status") == "idle"
-        && c.v("hv") == "0"
-        && c.v("ojob") != "agent"
-        && !fin
-        && idle.is_some_and(|i| i >= t.api_idle_min)
-    {
-        let stop = if local {
-            r.stopped(c.or("transcript", "-"), &bucket, c.v("red"), "")
-        } else {
-            r.stopped("-", &bucket, c.v("red"), c.v("wend"))
-        };
-        if let Some(s) = stop {
-            let (stopped, at) = pair(&s);
-            if !stopped.is_empty() {
-                bucket = stopped;
-            }
-            stopat = at;
+    if let Some((stopped, at)) = stop_of(c, &bucket, fin, t, r) {
+        if !stopped.is_empty() {
+            bucket = stopped;
         }
+        stopat = at;
     }
-    let merged = prs_store::merged_prs(&format!("{}\n", c.v("prs"))).0.join("\n");
-    let mut blk = bucket::work_blockers(
-        c.v("askids"),
-        &facts(c, "-", &merged, "-", "-"),
-        t.rule,
-    )
-    .trim_end_matches('\n')
-    .to_string();
-    let elsewhere = if local && !c.v("edited").is_empty() {
+    let merged = prs_store::merged_prs(&format!("{}\n", c.v("prs")))
+        .0
+        .join("\n");
+    let mut blk = bucket::work_blockers(c.v("askids"), &facts(c, "-", &merged, "-", "-"), t.rule)
+        .trim_end_matches('\n')
+        .to_string();
+    let elsewhere = if c.v("host") == "-" && !c.v("edited").is_empty() {
         r.edited(c.v("cwd"), c.v("edited"), c.v("sid"))
     } else {
         String::new()
@@ -219,19 +280,16 @@ pub fn bucket_step(c: &Cells, qrow: &str, t: &Tail, r: &dyn Reads) -> Verdict {
     if !elsewhere.is_empty() {
         fin = false;
         let why = after_word(&elsewhere);
-        blk = if blk.is_empty() { why.into() } else { format!("{blk}; {why}") };
+        blk = if blk.is_empty() {
+            why.into()
+        } else {
+            format!("{blk}; {why}")
+        };
         if matches!(first_word(&bucket), "DONE" | "LANDED" | "CHAT") {
             bucket = elsewhere.clone();
         }
     }
-    if format!("{blk}{bucket}").contains(HELD) {
-        let both = item_failed_text(c.v("bitem"), qrow, &format!("{blk}\x1f{bucket}"), r);
-        let both = r.watch_wait(c.v("bitem"), &both, qrow);
-        match both.split_once('\x1f') {
-            Some((b, k)) => (blk, bucket) = (b.into(), k.into()),
-            None => (blk, bucket) = (both.clone(), both),
-        }
-    }
+    let (blk, bucket) = held_open(c, qrow, blk, bucket, r);
     Verdict {
         bucket,
         fin,
@@ -239,6 +297,86 @@ pub fn bucket_step(c: &Cells, qrow: &str, t: &Tail, r: &dyn Reads) -> Verdict {
         stopat,
         wake,
         cron,
+    }
+}
+
+/// The wake facts, "-" twice unless the session is local and idle past the bucket's idle minutes,
+/// or is the one asking about itself.
+fn wakes(c: &Cells, t: &Tail, r: &dyn Reads) -> (String, String) {
+    let idle = int(c.v("idle")).is_some_and(|i| i >= t.rule.idle_min);
+    if c.v("host") == "-" && (idle || c.v("sid") == t.close_self) {
+        pair(&r.wakes(c))
+    } else {
+        ("-".into(), "-".into())
+    }
+}
+
+/// `${dlive:+${wake/#-/none}}`: a live detached job's wake, its leading "-" read as "none".
+fn detached(c: &Cells, wake: &str) -> String {
+    if c.v("dlive").is_empty() {
+        return String::new();
+    }
+    match wake.strip_prefix('-') {
+        Some(rest) => format!("none{rest}"),
+        None => wake.into(),
+    }
+}
+
+/// A bucket whose every pending ask is parked says so, so the nudge does not chase the human.
+fn parked_note(c: &Cells, bucket: String) -> String {
+    let asks = int(c.v("asks")).filter(|a| *a > 0);
+    match asks.zip(int(c.or("parkn", "0"))) {
+        Some((a, p)) if p >= a => bucket.replacen(
+            " pending ask(s)",
+            " pending ask(s) parked for the human's later step",
+            1,
+        ),
+        _ => bucket,
+    }
+}
+
+/// stopped_bucket for an idle session past `api_idle_min` with no live job and no finished flag:
+/// "(bucket, stop minute)", None when it was not asked or the turn did not stop on its own line.
+fn stop_of(
+    c: &Cells,
+    bucket: &str,
+    fin: bool,
+    t: &Tail,
+    r: &dyn Reads,
+) -> Option<(String, String)> {
+    let asked = c.v("status") == "idle"
+        && c.v("hv") == "0"
+        && c.v("ojob") != "agent"
+        && !fin
+        && int(c.v("idle")).is_some_and(|i| i >= t.api_idle_min);
+    if !asked {
+        return None;
+    }
+    let stop = if c.v("host") == "-" {
+        r.stopped(c.or("transcript", "-"), bucket, c.v("red"), "")
+    } else {
+        r.stopped("-", bucket, c.v("red"), c.v("wend"))
+    };
+    stop.map(|s| pair(&s))
+}
+
+/// An own item held open with every phase done or queued, in the blockers or the bucket: named
+/// failed when its PR closed unmerged, else waiting on its watch when it waits on one.
+fn held_open(
+    c: &Cells,
+    qrow: &str,
+    blk: String,
+    bucket: String,
+    r: &dyn Reads,
+) -> (String, String) {
+    if !format!("{blk}{bucket}").contains(HELD) {
+        return (blk, bucket);
+    }
+    let both = item_failed_text(c.v("bitem"), qrow, &format!("{blk}\x1f{bucket}"), r);
+    let both = r.watch_wait(c.v("bitem"), &both, qrow);
+    match both.split_once('\x1f') {
+        Some((b, k)) => (b.into(), k.into()),
+        None => (both.clone(), both),
     }
 }
 
@@ -250,7 +388,9 @@ pub fn item_closed_pr(qrow: &str, slug: &str, r: &dyn Reads) -> Option<String> {
     let mut refs: Vec<String> = qrow
         .lines()
         .filter_map(json::parse)
-        .filter(|v| v.at("state").as_str() == Some("running") && v.at("slug").as_str() == Some(slug))
+        .filter(|v| {
+            v.at("state").as_str() == Some("running") && v.at("slug").as_str() == Some(slug)
+        })
         .flat_map(|v| {
             let open = v.at("open_pr").as_str().unwrap_or("").to_string();
             let pr = match v.at("pr") {
@@ -269,7 +409,7 @@ pub fn item_closed_pr(qrow: &str, slug: &str, r: &dyn Reads) -> Option<String> {
     if refs.is_empty() {
         return None;
     }
-    let mut repos: Vec<&str> = refs.iter().map(|s| s.rsplit_once('#').map_or(s.as_str(), |(r, _)| r)).collect();
+    let mut repos: Vec<&str> = refs.iter().map(|s| ref_repo(s)).collect();
     repos.sort();
     repos.dedup();
     let mut seen: Vec<(String, String)> = Vec::new();
@@ -290,16 +430,6 @@ pub fn item_closed_pr(qrow: &str, slug: &str, r: &dyn Reads) -> Option<String> {
     (named.len() == refs.len() && seen.iter().all(|(_, s)| s == "CLOSED")).then(|| named.join(","))
 }
 
-/// `^[^#]+#[0-9]+$`.
-fn is_ref(s: &str) -> bool {
-    s.rsplit_once('#').is_some_and(|(repo, n)| {
-        !repo.is_empty()
-            && !repo.contains('#')
-            && !n.is_empty()
-            && n.bytes().all(|b| b.is_ascii_digit())
-    })
-}
-
 /// item_failed_text: `text` with each own item held open with every phase done or queued whose
 /// recorded PR closed unmerged (item_closed_pr) named as failed: its land never happened, so the
 /// close verdict (CLOSE_JQ only-item) must not hand it to close_items_sample to move done ok, and
@@ -313,7 +443,10 @@ pub fn item_failed_text(item_of: &str, qrow: &str, text: &str, r: &dyn Reads) ->
             continue;
         }
         if let Some(pr) = item_closed_pr(qrow, s, r) {
-            text = text.replace(&held, &format!("its item {s} failed: its PR {pr} closed without merging"));
+            text = text.replace(
+                &held,
+                &format!("its item {s} failed: its PR {pr} closed without merging"),
+            );
         }
     }
     text
@@ -342,7 +475,10 @@ pub fn fact_step(c: &Cells, v: &Verdict, r: &dyn Reads) -> Fact {
     // a new nudge, while the same commit is never nudged twice. A conflict's fact carries the merge
     // base instead: a push that leaves it unresolved is the same fact. Carrying on is activity, not
     // a fact: a session flipping between busy and idle must never page twice.
-    let mut fact = bucket.strip_suffix(", carrying on").unwrap_or(&bucket).to_string();
+    let mut fact = bucket
+        .strip_suffix(", carrying on")
+        .unwrap_or(&bucket)
+        .to_string();
     if pr != "-" {
         fact = format!("{fact} @{}", c.v("branch"));
     }
@@ -398,8 +534,7 @@ pub fn item_priority(queue: &str, slug: &str) -> String {
     queue
         .lines()
         .filter_map(json::parse)
-        .filter(|v| v.at("slug").as_str() == Some(slug))
-        .last()
+        .rfind(|v| v.at("slug").as_str() == Some(slug))
         .map_or_else(
             || "-".into(),
             |v| match v.at("priority") {
@@ -409,106 +544,158 @@ pub fn item_priority(queue: &str, slug: &str) -> String {
         )
 }
 
+/// One column of the row's record: a cell as it is (`V`), a cell with its default when empty
+/// (`Or`, `${name:-<alt>}`), a literal, or a fact the tail computed.
+enum Col {
+    V(&'static str),
+    Or(&'static str, &'static str),
+    Lit(&'static str),
+    Word,
+    Reason,
+    Nudged,
+    Escalated,
+    Fin,
+    Labels,
+    Fact,
+    Blk,
+    PrsCell,
+    Project,
+    Wake,
+    Crit,
+    Quiet,
+    Pit,
+    WaitProject,
+    Cpri,
+}
+
+/// collect_emit's columns in their order; `Crit` is two (rows, place). The json view
+/// (state.sh) reads them by index, so a column moves only with its readers.
+const COLS: &[Col] = {
+    use Col::*;
+    &[
+        Word,
+        V("target"),
+        V("sid"),
+        V("cwd"),
+        V("branch"),
+        V("pr"),
+        V("idle"),
+        V("ctx"),
+        V("planf"),
+        Nudged,
+        Reason,
+        Or("pane", "-"),
+        Escalated,
+        Lit("-"),
+        Or("dsp", "-"),
+        V("pdone"),
+        V("ptotal"),
+        V("pnext"),
+        Fin,
+        V("behind"),
+        V("conflicts"),
+        V("state"),
+        V("ci"),
+        V("dirty"),
+        V("ahead"),
+        Labels,
+        Or("status", "-"),
+        V("age"),
+        V("asks"),
+        Fact,
+        Blk,
+        V("prs"),
+        PrsCell,
+        V("work"),
+        V("jobs"),
+        V("human"),
+        V("parked"),
+        V("compactions"),
+        V("topic"),
+        V("doing"),
+        V("said"),
+        V("gate"),
+        V("test"),
+        V("mh"),
+        V("plj"),
+        Or("acct", "-"),
+        V("islugs"),
+        V("irel"),
+        V("irow"),
+        V("iby"),
+        Project,
+        V("host"),
+        Or("act", "-"),
+        V("ownask"),
+        V("inplan"),
+        V("cwin"),
+        Or("ojob", "-"),
+        V("qwait"),
+        V("qdepth"),
+        V("prun"),
+        V("pwq"),
+        Wake,
+        Crit,
+        Or("shown", "0"),
+        Or("mman", "0"),
+        Quiet,
+        V("qrepo"),
+        V("qpr"),
+        Or("mdl", "-"),
+        Or("harn", "-"),
+        Or("parkn", "0"),
+        Or("icanary", "-"),
+        Pit,
+        WaitProject,
+        Cpri,
+        Or("qslot", "-"),
+        Or("iat", "-"),
+    ]
+};
+
 /// collect_emit: the row's tab-separated record. A row with a critical path also carries the
 /// priority of the item its bump would raise: the PR body's Item: slug, else the session's own.
 pub fn emit_line(c: &Cells, v: &Verdict, f: &Fact, r: &dyn Reads) -> String {
     let (gd, pr) = (c.v("gd"), c.v("pr"));
     let crit = r.critical(c.v("land_wait"), c.v("irow"), gd, pr);
     let pit = r.pr_item(gd, pr);
-    let mut cpri = "-".to_string();
-    if crit.split('\t').next() != Some("-") {
-        let slug = if pit != "-" {
-            pit.as_str()
-        } else {
-            c.v("islugs").split(',').next().unwrap_or("")
-        };
-        cpri = item_priority(&r.queue(), slug);
-    }
-    let prs = c.v("prs");
-    let prs_cell = prs_store::prs_cell(&format!("{prs}\n")).0.join("\n");
-    let target = c.v("target");
-    let pane_key = format!("{}/{}", first_of(target, '/'), c.v("pane"));
-    let bit = |b: bool| if b { "1" } else { "0" };
-    let fields: Vec<String> = vec![
-        first_word(&f.bucket).into(),
-        target.into(),
-        c.v("sid").into(),
-        c.v("cwd").into(),
-        c.v("branch").into(),
-        pr.into(),
-        c.v("idle").into(),
-        c.v("ctx").into(),
-        c.v("planf").into(),
-        bit(f.nudged).into(),
-        after_word(&f.bucket).into(),
-        c.or("pane", "-").into(),
-        bit(f.escalated).into(),
-        "-".into(),
-        c.or("dsp", "-").into(),
-        c.v("pdone").into(),
-        c.v("ptotal").into(),
-        c.v("pnext").into(),
-        bit(v.fin).into(),
-        c.v("behind").into(),
-        c.v("conflicts").into(),
-        c.v("state").into(),
-        c.v("ci").into(),
-        c.v("dirty").into(),
-        c.v("ahead").into(),
-        r.labels(c.v("sid")),
-        c.or("status", "-").into(),
-        c.v("age").into(),
-        c.v("asks").into(),
-        f.fact.clone(),
-        if f.blk.is_empty() { "-".into() } else { f.blk.clone() },
-        prs.into(),
-        prs_cell,
-        c.v("work").into(),
-        c.v("jobs").into(),
-        c.v("human").into(),
-        c.v("parked").into(),
-        c.v("compactions").into(),
-        c.v("topic").into(),
-        c.v("doing").into(),
-        c.v("said").into(),
-        c.v("gate").into(),
-        c.v("test").into(),
-        c.v("mh").into(),
-        c.v("plj").into(),
-        c.or("acct", "-").into(),
-        c.v("islugs").into(),
-        c.v("irel").into(),
-        c.v("irow").into(),
-        c.v("iby").into(),
-        r.project_of(c.v("cwd")),
-        c.v("host").into(),
-        c.or("act", "-").into(),
-        c.v("ownask").into(),
-        c.v("inplan").into(),
-        c.v("cwin").into(),
-        c.or("ojob", "-").into(),
-        c.v("qwait").into(),
-        c.v("qdepth").into(),
-        c.v("prun").into(),
-        c.v("pwq").into(),
-        v.wake.clone(),
-        crit,
-        c.or("shown", "0").into(),
-        c.or("mman", "0").into(),
-        r.quiet_before(c.v("host"), &pane_key, c.v("since")),
-        c.v("qrepo").into(),
-        c.v("qpr").into(),
-        c.or("mdl", "-").into(),
-        c.or("harn", "-").into(),
-        c.or("parkn", "0").into(),
-        c.or("icanary", "-").into(),
-        pit,
-        wait_project(c.v("qdir"), c.v("cwd"), c.v("qrepo"), r),
-        cpri,
-        c.or("qslot", "-").into(),
-        c.or("iat", "-").into(),
-    ];
-    fields.join("\t")
+    let cpri = if crit.split('\t').next() == Some("-") {
+        "-".to_string()
+    } else {
+        let own = c.v("islugs").split(',').next().unwrap_or("");
+        item_priority(&r.queue(), if pit != "-" { &pit } else { own })
+    };
+    let bit = |b: bool| if b { "1" } else { "0" }.to_string();
+    let col = |k: &Col| -> String {
+        match k {
+            Col::V(n) => c.v(n).into(),
+            Col::Or(n, alt) => c.or(n, alt).into(),
+            Col::Lit(s) => (*s).into(),
+            Col::Word => first_word(&f.bucket).into(),
+            Col::Reason => after_word(&f.bucket).into(),
+            Col::Nudged => bit(f.nudged),
+            Col::Escalated => bit(f.escalated),
+            Col::Fin => bit(v.fin),
+            Col::Labels => r.labels(c.v("sid")),
+            Col::Fact => f.fact.clone(),
+            Col::Blk if f.blk.is_empty() => "-".into(),
+            Col::Blk => f.blk.clone(),
+            Col::PrsCell => prs_store::prs_cell(&format!("{}\n", c.v("prs")))
+                .0
+                .join("\n"),
+            Col::Project => r.project_of(c.v("cwd")),
+            Col::Wake => v.wake.clone(),
+            Col::Crit => crit.clone(),
+            Col::Quiet => {
+                let pane = format!("{}/{}", first_of(c.v("target"), '/'), c.v("pane"));
+                r.quiet_before(c.v("host"), &pane, c.v("since"))
+            }
+            Col::Pit => pit.clone(),
+            Col::WaitProject => wait_project(c.v("qdir"), c.v("cwd"), c.v("qrepo"), r),
+            Col::Cpri => cpri.clone(),
+        }
+    };
+    COLS.iter().map(col).collect::<Vec<_>>().join("\t")
 }
 
 /// `${s%%<sep>*}`.

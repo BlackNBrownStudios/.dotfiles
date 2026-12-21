@@ -107,7 +107,12 @@ impl Reads for Real<'_> {
             pq: or("pq", "-"),
         };
         let tx = probes::transcript(or("transcript", "-")).unwrap_or_default();
-        let now = c.v("now").trim().parse::<f64>().ok().filter(|n| n.is_finite());
+        let now = c
+            .v("now")
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|n| n.is_finite());
         wakes::wake_facts(
             &tx,
             or("started", "-"),
@@ -118,7 +123,11 @@ impl Reads for Real<'_> {
     }
 
     fn stopped(&self, tx: &str, bucket: &str, red: &str, end: &str) -> Option<String> {
-        let conf = || std::fs::read(self.conf).ok().map(|b| String::from_utf8_lossy(&b).into_owned());
+        let conf = || {
+            std::fs::read(self.conf)
+                .ok()
+                .map(|b| String::from_utf8_lossy(&b).into_owned())
+        };
         stops::stopped_bucket(|| probes::transcript(tx), bucket, red, end, conf)
     }
 
@@ -168,7 +177,9 @@ impl Reads for Real<'_> {
     }
 
     fn pr_item(&self, gd: &str, pr: &str) -> String {
-        let key = (pr != "-").then(|| runs::prs_key(gd, self.p.cache)).flatten();
+        let key = (pr != "-")
+            .then(|| runs::prs_key(gd, self.p.cache))
+            .flatten();
         let Some(key) = key else {
             return "-".into();
         };

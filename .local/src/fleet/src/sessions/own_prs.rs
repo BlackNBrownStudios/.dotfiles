@@ -33,14 +33,14 @@ pub fn pr_states(p: &Pass, repo: &str) -> Option<Vec<Value>> {
 }
 
 /// `<owner/repo>#<n>`: a ref as an item's `pr:` records it (`^[^#]+#[0-9]+$`).
-fn is_ref(s: &str) -> bool {
+pub(super) fn is_ref(s: &str) -> bool {
     s.split_once('#').is_some_and(|(r, n)| {
         !r.is_empty() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
     })
 }
 
 /// The repo of a ref: its text before the last `#`.
-fn ref_repo(r: &str) -> &str {
+pub(super) fn ref_repo(r: &str) -> &str {
     r.rsplit_once('#').map_or(r, |(repo, _)| repo)
 }
 
