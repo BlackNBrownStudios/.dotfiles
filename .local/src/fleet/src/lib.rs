@@ -545,4 +545,20 @@ mod tests {
         assert!(front::version_line("fleet-shepherd").ends_with(" bash none"));
         assert!(front::version_line("claude-acct").ends_with(" bash none"));
     }
+
+    /// ar-10684: the release profile stays incremental, or a fleet edit rebuilds the whole lib past
+    /// autopull's budget on a 1-job host (Cargo.toml says why).
+    #[test]
+    fn release_profile_is_incremental() {
+        let manifest = include_str!("../Cargo.toml");
+        let release = manifest
+            .split("\n[profile.release]\n")
+            .nth(1)
+            .expect("Cargo.toml has a [profile.release] table");
+        let table = release.split("\n[").next().unwrap_or_default();
+        assert!(
+            table.lines().any(|l| l.trim() == "incremental = true"),
+            "[profile.release] must set incremental = true"
+        );
+    }
 }
