@@ -245,16 +245,16 @@ item_skips_put() {
 }
 
 load_kinds() {
-  local k r e on x c doc
+  local k r e on x doc
   [ "$KINDS_LOADED" = 1 ] && return 0
   KINDS_LOADED=1
   [ -r "$DISPATCH_KINDS" ] || { say "no kind registry at $DISPATCH_KINDS: every kind ranks alike and dispatches"; return 0; }
   # The file with each live kinds.<kind>.enabled setting laid over it (store kinds); fill and row-state read KIND_ON,
   # so a kind turned off by hand moves its rows in the same pass. "-" stands for empty: read collapses empty tab fields.
   doc=$(dispatch_store kinds --file "$DISPATCH_KINDS") || exit "$EX_CONFIG"
-  while IFS=$'\t' read -r k r e on x c; do
+  # the cleanup column is store row-holds' own read (--kinds), so it goes unread here
+  while IFS=$'\t' read -r k r e on x _; do
     KIND_RANK[$k]=$r KIND_ENTRY[$k]=${e#-} KIND_ON[$k]=$on KIND_EXIT[$k]=${x#-}
-    KIND_CLEANUP[$k]=${c#-}
   done <<<"$doc"
 }
 

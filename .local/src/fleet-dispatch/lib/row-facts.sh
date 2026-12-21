@@ -78,7 +78,7 @@ kind_off_set() {
 kind_off() { kind_off_set "$1"; [ -z "$KIND_OFF" ] || echo "$KIND_OFF"; }
 
 # cleanup_row <project> <row text> -> 0 when the row cleans up an AI system: its project is in
-# DISPATCH_CLEANUP_PROJECTS and its kind is cleanup in kinds.json (KIND_CLEANUP: true, or a pattern
+# DISPATCH_CLEANUP_PROJECTS and its kind is cleanup in kinds.json (its `cleanup`: true, or a pattern
 # the body matches too) and the body names no shared infrastructure (DISPATCH_CLEANUP_NOT), else 1.
 # RANK_JQ's `cleanup`; the one source is `store row-holds` (CLEANUP_OF, row_holds_load). cleanup_row_set sets CLEANUP.
 cleanup_row_set() {
@@ -133,11 +133,10 @@ policy_rules() { judge_rules "$DISPATCH_POLICY" | jq -Rsc 'split("\n") | map(sel
 load_gates() {
   [ -z "${GATES_LOADED:-}" ] || return 0
   declare -gA GATE_ST=() GATE_WHY=() GATE_Q=() GATE_SAY=()
-  GATES_LOADED=1 GATES_FAILED='' SCOPE_HOLDS=''
-  local out t s w q say
-  out=$(dispatch_store gates --hold "${DISPATCH_AGENT_HOLD:-$HERE/agent-hold}") ||
-    { GATES_FAILED=${out:-store gates failed}; say "$GATES_FAILED, so no board row starts this pass"; return 0; }
-  SCOPE_HOLDS=${out%%"$ROW_RS"*}
+  local out t s w q say fail=''
+  out=$(dispatch_store gates --hold "${DISPATCH_AGENT_HOLD:-$HERE/agent-hold}") || { fail=${out:-store gates failed}; out=''; }
+  GATES_LOADED=1 GATES_FAILED=$fail SCOPE_HOLDS=${out%%"$ROW_RS"*}
+  [ -z "$fail" ] || { say "$fail, so no board row starts this pass"; return 0; }
   while IFS=$'\x1f' read -r t s w q say; do
     [ -z "$t" ] || GATE_ST[$t]=$s GATE_WHY[$t]=$w GATE_Q[$t]=$q GATE_SAY[$t]=$say
   done <<<"${out#*"$ROW_RS"}"

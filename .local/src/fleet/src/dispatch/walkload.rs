@@ -135,7 +135,7 @@ impl Kinds {
         Kinds(kinds)
     }
 
-    /// The kind's cleanup value (KIND_CLEANUP): "true", a pattern, or "" for a kind with none or none known.
+    /// The kind's cleanup value: "true", a pattern, or "" for a kind with none or none known.
     pub fn cleanup(&self, kind: &str) -> String {
         let k = self.0.iter().find(|(n, _)| n == kind);
         k.map(|(_, k)| flat(&k.cleanup)).unwrap_or_default()
