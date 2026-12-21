@@ -1,0 +1,9 @@
+# The commands `agent-land --outage` runs in place of CI during a GitHub Actions outage, on the merge of
+# the PR head into its base (.local/src/fleet/src/land/outage.rs, which keeps the verbs). They are what
+# tests.yml's lint job and its fast job's test-files run.
+pick tests/pick.sh
+copy tests/vendor
+setup tests/bootstrap.sh
+check TEST_IMAGE_KIND=lean tests/docker.sh lint
+check TEST_IMAGE_KIND=lean tests/docker.sh --run tests/secret-scan.sh
+files TEST_IMAGE_KIND=editors tests/docker.sh test-files

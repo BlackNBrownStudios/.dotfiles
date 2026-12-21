@@ -133,19 +133,9 @@ fn forge(s: &Setting, args: &[&str], quiet: bool) -> Ran {
         }))
 }
 
-/// fleet_hosts: the roster's hosts, one JSON object a line; FLEET_HOSTS_JSON, when set, is the roster
-/// as given (a caller's or a test's), as fleet-hosts.sh reads it.
-fn roster() -> Vec<Value> {
-    if let Ok(given) = std::env::var("FLEET_HOSTS_JSON") {
-        return given.lines().filter_map(json::parse).collect();
-    }
-    let cfg = crate::hosts::Cfg::from_env();
-    crate::hosts::list(&cfg, &cfg.group)
-}
-
 /// fleet_host: `name` is on the roster.
 fn on_roster(name: &str) -> bool {
-    roster()
+    crate::hosts::roster()
         .iter()
         .any(|h| h.get("name").and_then(Value::as_str) == Some(name))
 }

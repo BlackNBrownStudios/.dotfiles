@@ -5,7 +5,7 @@
 //! forge adapter's PR reads and writes on GitHub and Forgejo (pr), over gh and agent-core's Forgejo
 //! client; and a GitHub base's merge queue: the merge that enqueues and waits, the dequeue before a
 //! push, the stall stamp (queue); the gh calls and check reads (checks); and the PR body lines the gates hold a landing to, its Review: and
-//! Removed: lines (body). The bash reaches them through `agent-land store <op>` (cli), calls from the entry
+//! Removed: lines (body); and `--outage`, the merge past a gate GitHub cannot run (outage). The bash reaches them through `agent-land store <op>` (cli), calls from the entry
 //! and its libs.
 
 pub mod body;
@@ -14,6 +14,7 @@ pub mod cli;
 #[cfg(test)]
 mod fake;
 pub mod open_prs;
+pub mod outage;
 pub mod plumb;
 pub mod pr;
 pub mod queue;

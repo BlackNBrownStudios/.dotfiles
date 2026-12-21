@@ -106,7 +106,7 @@ impl Pr {
     }
 
     /// `OWNER/REPO` of `--pr-ref` (bash's `${pr_ref%#*}`).
-    fn owner_repo(&self) -> &str {
+    pub(super) fn owner_repo(&self) -> &str {
         self.pr_ref
             .rsplit_once('#')
             .map_or(&self.pr_ref, |(r, _)| r)
@@ -629,6 +629,28 @@ fn detect() -> i32 {
             NO_ANSWER
         }
     }
+}
+
+/// The PR's body on either forge (Forgejo reads the held token on stdin), else the last line of why not.
+pub(super) fn body_of(pr: &Pr) -> Result<String, String> {
+    let why = |text: &str| lastline(text.trim_end_matches('\n')).to_string();
+    if !pr.fj.is_empty() {
+        let raw = client(&pr.fj)
+            .and_then(|mut cl| fj_pr(&mut cl, &pr.fj, &pr.n))
+            .map_err(|f| why(&f.err))?;
+        return match json::parse(&raw).as_ref().map(|v| v.at("body")) {
+            Some(Value::Str(body)) => Ok(body.clone()),
+            Some(_) => Ok(String::new()),
+            None => Err(why(&raw)),
+        };
+    }
+    let mut a = strs(&["pr", "view", &pr.n]);
+    a.extend(pr.r());
+    a.extend(strs(&["--json", "body", "-q", ".body"]));
+    let out = gh(&a, None, pr).map_err(|f| why(&f.text()))?;
+    Ok(String::from_utf8_lossy(&out)
+        .trim_end_matches('\n')
+        .to_string())
 }
 
 /// pr-view FIELDS QUERY.
