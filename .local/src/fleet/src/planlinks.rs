@@ -331,7 +331,7 @@ pub fn unfiled(
     )
 }
 
-/// plan_taken_rows: each board row the plan owns, sorted: what every phase line takes, ticked or not,
+/// Each board row the plan owns, sorted: what every phase line takes, ticked or not,
 /// and its `rows:` line, which its last phase closes. None of a plan that is not there.
 fn taken_rows(plan: &str) -> BTreeSet<String> {
     let Some(text) = plans::read(plan) else {
