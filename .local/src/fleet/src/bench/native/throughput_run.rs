@@ -316,7 +316,10 @@ mod tests {
 
     #[test]
     fn the_scorecards_bash_names_the_hosted_pool_the_same() {
-        let bash = include_str!("../../../../fleet-bench/lib/scorecard.sh");
+        // Read as the test runs: an include_str! would make it an input of every binary built from here.
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../fleet-bench/lib/scorecard.sh");
+        let bash = std::fs::read_to_string(p).unwrap();
         let line = format!(r#"POOL_HOSTED='"pool", "{HOSTED}", "hosted", "true"'"#);
         assert!(bash.contains(&line), "scorecard.sh lacks {line}");
     }
