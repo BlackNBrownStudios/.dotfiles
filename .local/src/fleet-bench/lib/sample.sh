@@ -24,8 +24,8 @@ sample_rows() {
 
 # findings_run <now>: gather what the rules read (Prometheus now and a sample and two back, the merges, a day of progress) and
 # hand it to one `store findings-run`, which evaluates, stamps and appends to findings.jsonl (src/fleet/src/bench/cli/findings_cmd.rs;
-# the rules and their whys: src/bench/findings.rs). A source that cannot be read is null there, so the rule says it is blind.
-# Never fails the sample that calls it, and a failed evaluation leaves a row, because no rows is what a healthy pass looks like.
+# the rules and their whys: src/bench/findings.rs). A source that cannot be read is null there, and the pass says so on stderr.
+# Never fails the sample that calls it, and a pass that read no Prometheus or failed is not recorded, so the store reads as not current.
 # prom_rows, merge_rows and progress_cat stay bash until forecast, scorecard and sample port the readers they share.
 findings_run() {
   local t="$1" s0 s1 s2

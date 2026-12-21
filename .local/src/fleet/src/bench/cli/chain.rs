@@ -1,10 +1,10 @@
 //! The chain ops read what chain.sh gathered:
 //!
 //! - `chain-links --now EPOCH --days N --fix EPOCH --grace SECONDS [--items FILE] [--done FILE]
-//!   [--feed FILE] [--projects FILE] [--ci FILE] [--reopens FILE] [--orphans FILE] [--epics FILE]
-//!   [--canary FILE]`: chain_links' ten `key=value` lines over the reads it gathered; a source with
-//!   no flag is one it could not read, so its KPIs print `?`. `--orphans`, `--epics` and `--canary`
-//!   are the answers of the shared links_rules and runtypes readers.
+//!   [--feed FILE] [--ci FILE] [--reopens FILE] [--orphans FILE] [--epics FILE]`: chain_links'
+//!   seven `key=value` lines over the reads it gathered; a source with no flag is one it could not
+//!   read, so its KPIs print `?`. `--orphans` and `--epics` are the answers of the shared
+//!   links_rules readers.
 //! - `chain-release`: release_kpis' `{overdue, drift}` on stdin as chain_release's two lines.
 //! - `row-last --ingest FILE --actions A|B`: `{"<from>:<id>": <epoch of its newest event>}`, compact,
 //!   over the record's events of those actions (literal words); `{}` when the record cannot be read.
@@ -18,10 +18,10 @@
 //! - `stores-behind --sync-probe CMD [--read-cache DIR]`: nothing while every store sync is current,
 //!   else the probe's first red line (orphans.rs `stores_behind`; CMD is BENCH_SYNC_CMD, DIR the
 //!   pass's read cache).
-//! - `chain-notes --days N --lead-days N --ingest-path FILE [--orphans FILE] [--behind TEXT]
-//!   [--oldest FILE] [--links FILE] [--plans-old FILE] [--loose FILE] [--prio FILE] [--release FILE]
-//!   [--held TEXT] [--lead FILE] [--stats FILE]`: the lines under the chain table; a source with no
-//!   flag is one that could not be read.
+//! - `chain-notes --days N --lead-days N [--orphans FILE] [--behind TEXT] [--oldest FILE]
+//!   [--links FILE] [--plans-old FILE] [--loose FILE] [--prio FILE] [--release FILE]
+//!   [--lead FILE]`: the lines under the chain table; a source with no flag is one that could not
+//!   be read.
 //! - `pipeline --check ask-hold`'s check over the queue items on stdin (pipeline/holds.rs): `ask-hold
 //!   --asks FILE` (FILE: `agent-ask list --all`), the check's line, or nothing.
 //! - `ready-unstarted --dir DIR --now EPOCH --gap SECS [--state FILE] [--room FILE] [--candidates
@@ -85,12 +85,10 @@ fn links_cmd(c: &Call) -> Result<(), Fail> {
             "--items",
             "--done",
             "--feed",
-            "--projects",
             "--ci",
             "--reopens",
             "--orphans",
             "--epics",
-            "--canary",
         ],
     )?;
     let read = |f: &str| -> Result<Option<json::Value>, Fail> {
@@ -106,16 +104,10 @@ fn links_cmd(c: &Call) -> Result<(), Fail> {
         items: read("--items")?,
         done: read("--done")?,
         feed: read("--feed")?,
-        projects: read("--projects")?,
         ci: read("--ci")?,
         reopens: read("--reopens")?.unwrap_or(json::Value::Obj(vec![])),
         orphans: read("--orphans")?,
         epics: read("--epics")?,
-        canary: read("--canary")?
-            .iter()
-            .flat_map(|v| v.items())
-            .filter_map(|v| v.as_f64().map(|n| n as usize))
-            .collect(),
     };
     print_strs(&chain::lines(&l).map_err(Fail::Read)?)
 }
@@ -279,10 +271,9 @@ fn ready_cmd(c: &Call) -> Result<(), Fail> {
 
 /// chain-notes: the lines under the chain table, over the sources chain.sh gathered.
 fn notes_cmd(c: &Call) -> Result<(), Fail> {
-    const KNOWN: [&str; 14] = [
+    const KNOWN: [&str; 11] = [
         "--days",
         "--lead-days",
-        "--ingest-path",
         "--orphans",
         "--behind",
         "--oldest",
@@ -291,9 +282,7 @@ fn notes_cmd(c: &Call) -> Result<(), Fail> {
         "--loose",
         "--prio",
         "--release",
-        "--held",
         "--lead",
-        "--stats",
     ];
     flags_only(c, &KNOWN)?;
     let text = |f: &str| c.flag(f).and_then(|p| std::fs::read(p).ok());
@@ -316,10 +305,7 @@ fn notes_cmd(c: &Call) -> Result<(), Fail> {
         loose,
         prio: value("--prio"),
         release: value("--release"),
-        held: c.flag("--held").unwrap_or(""),
         lead: value("--lead"),
-        stats: value("--stats"),
-        ingest: need(c, "--ingest-path")?,
         days: need(c, "--days")?,
         lead_days: need(c, "--lead-days")?,
     };
@@ -334,10 +320,10 @@ mod tests {
     fn orphan_lines_count_the_array_and_pass_the_rest() {
         let held = |r: &str| Ok(orphan_rows(r)?.len());
         let text =
-            "ledger_coverage=1\nboard_orphan_started=[\"a:1\",\"b:2\"]\nmerged_open_rows=0\n";
+            "untracked_merged_prs=1\nboard_orphan_started=[\"a:1\",\"b:2\"]\nmerged_open_rows=0\n";
         assert_eq!(
             orphan_lines(text, held),
-            "ledger_coverage=1\nboard_orphan_started=2\nmerged_open_rows=0\n"
+            "untracked_merged_prs=1\nboard_orphan_started=2\nmerged_open_rows=0\n"
         );
         assert_eq!(
             orphan_lines("board_orphan_started=?\n", held),
@@ -352,7 +338,7 @@ mod tests {
 
     #[test]
     fn a_count_of_one_or_more_asks_the_sync_and_reads_unreadable_while_behind() {
-        let lines = "ledger_coverage=1\nboard_orphan_started=12\nmerged_open_rows=0\n";
+        let lines = "untracked_merged_prs=1\nboard_orphan_started=12\nmerged_open_rows=0\n";
         assert!(counted(lines));
         for none in [
             "board_orphan_started=0\n",
@@ -364,7 +350,7 @@ mod tests {
         }
         assert_eq!(
             unless_behind(lines),
-            "ledger_coverage=1\nboard_orphan_started=?\nmerged_open_rows=0\n"
+            "untracked_merged_prs=1\nboard_orphan_started=?\nmerged_open_rows=0\n"
         );
     }
 }

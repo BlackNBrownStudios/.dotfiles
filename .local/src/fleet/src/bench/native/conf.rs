@@ -89,18 +89,12 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("BENCH_RELEASES_CMD", "hub releases --json"),
     ("BENCH_RELEASED_CMD", "release-state released"),
     ("BENCH_VERDICTS_CMD", "fleet-dispatch verdicts"),
-    ("BENCH_GATE_STATE_CMD", "agent-queue gate --json --all"),
     ("BENCH_BOARD_IDS_CMD", "notes board --json"),
     ("BENCH_SYNC_CMD", "timeout 30 store-sync-age --peers --notes"),
     ("BENCH_DUPS_CMD", "timeout 60 skill-drift --dups --json"),
     ("BENCH_STEPS_CMD", "notes log --steps --json"),
     ("BENCH_STOPPED_CMD", "fleet-dispatch stopped --json"),
     ("BENCH_INTAKE_TAIL", "1000"),
-    (
-        "BENCH_FLEET_COST_FILE",
-        "${XDG_STATE_HOME:-$HOME/.local/state}/fleet/fleet-cost.json",
-    ),
-    ("BENCH_FLEET_COST_EVERY_MIN", "30"),
     ("PRIO_SAMPLE", "3"),
 ];
 
@@ -226,16 +220,6 @@ pub fn shepherd_dir() -> Result<PathBuf, String> {
     match std::env::var_os("FLEET_SHEPHERD_DIR").filter(|v| !v.is_empty()) {
         Some(d) => Ok(PathBuf::from(d)),
         None => agent_core::store::dir("shepherd").map_err(|e| e.to_string()),
-    }
-}
-
-/// `CLAUDE_STARTUP_LOG`: one row a SessionStart.
-pub fn startup_log() -> Result<PathBuf, String> {
-    match std::env::var_os("CLAUDE_STARTUP_LOG").filter(|v| !v.is_empty()) {
-        Some(f) => Ok(PathBuf::from(f)),
-        None => Ok(agent_core::store::dir("telemetry")
-            .map_err(|e| e.to_string())?
-            .join("claude-startup.jsonl")),
     }
 }
 

@@ -15,82 +15,61 @@ bats_require_minimum_version 1.5.0
   assert_equal "$(jq -c '.queue_net_24h["7d"]' <<<"$output")" null
 }
 
-@test "chain: uncaused_close_share counts the failed closes in the window with no end_reason over every close, and a threshold trips it" {
-  chain_fixture
-  printf '%s\n' uncaused_close_share_max=0.02 >> "$KPI_THRESHOLDS"
-  at() { date -u -d "@$((T0 - $1))" +%Y-%m-%dT%H:%M:%SZ; }
-  {
-    item ok1 done high board:game:g-2 "{\"status\":\"ok\",\"finished\":\"$(at 3600)\"}"
-    item f1 done high board:game:g-3 "{\"status\":\"failed\",\"end_reason\":\"provider\",\"finished\":\"$(at 3600)\"}"
-    item f2 done high board:game:g-4 "{\"status\":\"failed\",\"finished\":\"$(at 3600)\"}"
-    item f3 done high board:game:g-5 "{\"status\":\"failed\",\"finished\":\"$(at 864000)\"}"
-    item c1 done high canary "{\"status\":\"failed\",\"finished\":\"$(at 3600)\"}"
-  } > "$DONE"
-  run "$SUBJECT" chain --json
-  assert_success
-  # f2 is the one uncaused close of the four in the window (c1 is a canary failed by its oracle: a cause); f3 closed before it
-  assert_equal "$(jq -r '.uncaused_close_share["7d"]' <<<"$output")" 0.25
-  run "$SUBJECT" chain --check
-  assert_failure
-  assert_output --partial 'uncaused_close_share 0.25 (max 0.02)'
-}
-
 @test "chain --kpi: trips on its own KPI only, reads one count an hour, and refuses a key outside the chain" {
   chain_fixture
-  printf '%s\n' uncaused_close_share_max=0.02 >> "$KPI_THRESHOLDS"
-  at() { date -u -d "@$((T0 - $1))" +%Y-%m-%dT%H:%M:%SZ; }
-  {
-    item ok1 done high board:game:g-2 "{\"status\":\"ok\",\"finished\":\"$(at 3600)\"}"
-    item f2 done high board:game:g-4 "{\"status\":\"failed\",\"finished\":\"$(at 3600)\"}"
-  } > "$DONE"
-  run "$SUBJECT" chain --check --kpi uncaused_close_share
+  # a started row no active item names, and the board without it
+  cp "$BJSON" "$BJSON.ok"
+  orphan() { jq -c '.rows += [{project: "game", owner: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"; }
+  no_orphan() { cp "$BJSON.ok" "$BJSON"; }
+  orphan
+  run "$SUBJECT" chain --check --kpi board_orphan_started
   assert_failure 1
-  assert_output 'uncaused_close_share 0.5 (max 0.02)'
+  assert_output 'board_orphan_started 1 (max 0)'
   # negative control: another chain KPI's watch passes while this one is past
   run "$SUBJECT" chain --check --kpi doctor_fail
   assert_success
   assert_output ''
-  run "$SUBJECT" chain --json --kpi uncaused_close_share
-  assert_equal "$(jq -r 'keys | join(" ")' <<<"$output")" uncaused_close_share
+  run "$SUBJECT" chain --json --kpi board_orphan_started
+  assert_equal "$(jq -r 'keys | join(" ")' <<<"$output")" board_orphan_started
   # the second probe of the hour reads the first one's count, not the sources
-  : > "$DONE"
-  BENCH_NOW=$((T0 + 3299)) run "$SUBJECT" chain --check --kpi uncaused_close_share
+  no_orphan
+  BENCH_NOW=$((T0 + 3299)) run "$SUBJECT" chain --check --kpi board_orphan_started
   assert_failure 1
   # the cache holds counts, not verdicts: a bound edited since grades the cached count at once
-  printf '%s\n' uncaused_close_share_max=0.9 >> "$KPI_THRESHOLDS"
-  BENCH_NOW=$((T0 + 3299)) run "$SUBJECT" chain --check --kpi uncaused_close_share
+  printf '%s\n' board_orphan_started_max=5 >> "$KPI_THRESHOLDS"
+  BENCH_NOW=$((T0 + 3299)) run "$SUBJECT" chain --check --kpi board_orphan_started
   assert_success
-  printf '%s\n' uncaused_close_share_max=0.02 >> "$KPI_THRESHOLDS"
+  printf '%s\n' board_orphan_started_max=0 >> "$KPI_THRESHOLDS"
   # a watch with a fix watermark on a KPI that ignores one reads the hour's count: one count per resolved
   # chain-<key> watch held the pass lock an hour (ar-7458)
-  SENTINEL_SINCE=$((T0 - 60)) run "$SUBJECT" chain --check --kpi uncaused_close_share
+  SENTINEL_SINCE=$((T0 - 60)) run "$SUBJECT" chain --check --kpi board_orphan_started
   assert_failure 1
-  [ ! -e "$FLEET_BENCH_DIR/chain.$((T0 - 60)).counts" ] || fail "uncaused_close_share counted again under a watermark it ignores"
+  [ ! -e "$FLEET_BENCH_DIR/chain.$((T0 - 60)).counts" ] || fail "board_orphan_started counted again under a watermark it ignores"
   # NEGATIVE CONTROL: each CHAIN_FIX_KEYS KPI reads its own count, never one taken without its watermark
   local k
-  for k in ledger_coverage untracked_merged_prs merged_open_rows wants_unstamped reds_unfixed; do
+  for k in untracked_merged_prs merged_open_rows reds_unfixed; do
     rm -f "$FLEET_BENCH_DIR/chain.$((T0 - 60)).counts"
     SENTINEL_SINCE=$((T0 - 60)) run "$SUBJECT" chain --check --kpi "$k"
     [ "$status" -le 2 ] || fail "$k: exit $status: $output"
     assert_equal "$(head -1 "$FLEET_BENCH_DIR/chain.$((T0 - 60)).counts" 2>/dev/null)" "$T0"
   done
   # past CHAIN_SNAPSHOT_MAX_S it counts again, and a count from the future is never reused
-  BENCH_NOW=$((T0 + 3300)) run "$SUBJECT" chain --check --kpi uncaused_close_share
+  BENCH_NOW=$((T0 + 3300)) run "$SUBJECT" chain --check --kpi board_orphan_started
   assert_success
   assert_equal "$(head -1 "$FLEET_BENCH_DIR/chain.0.counts")" $((T0 + 3300))
-  run "$SUBJECT" chain --check --kpi uncaused_close_share
+  run "$SUBJECT" chain --check --kpi board_orphan_started
   assert_success
   assert_equal "$(head -1 "$FLEET_BENCH_DIR/chain.0.counts")" "$T0"
   # a recheck reads the sources now, never a count taken before it started (ar-6517), and a later
   # watch of the same recheck reads the count it took; a daemon pass still reads the hour's count
-  item f2 done high board:game:g-4 "{\"status\":\"failed\",\"finished\":\"$(at 3600)\"}" > "$DONE"
-  BENCH_NOW=$((T0 + 60)) run "$SUBJECT" chain --check --kpi uncaused_close_share
+  orphan
+  BENCH_NOW=$((T0 + 60)) run "$SUBJECT" chain --check --kpi board_orphan_started
   assert_success
-  BENCH_NOW=$((T0 + 60)) SENTINEL_RECHECK_AT=$((T0 + 30)) run "$SUBJECT" chain --check --kpi uncaused_close_share
+  BENCH_NOW=$((T0 + 60)) SENTINEL_RECHECK_AT=$((T0 + 30)) run "$SUBJECT" chain --check --kpi board_orphan_started
   assert_failure 1
   assert_equal "$(head -1 "$FLEET_BENCH_DIR/chain.0.counts")" $((T0 + 60))
-  : > "$DONE"
-  BENCH_NOW=$((T0 + 90)) SENTINEL_RECHECK_AT=$((T0 + 30)) run "$SUBJECT" chain --check --kpi uncaused_close_share
+  no_orphan
+  BENCH_NOW=$((T0 + 90)) SENTINEL_RECHECK_AT=$((T0 + 30)) run "$SUBJECT" chain --check --kpi board_orphan_started
   assert_failure 1
   # a source that cannot be read leaves the KPI unknown, never past and never clear (ar-5413), and is
   # counted again on the next probe
@@ -99,16 +78,16 @@ bats_require_minimum_version 1.5.0
   assert_failure 2
   assert_output 'unreadable: doctor_fail could not be counted'
   # the whole chain exits 1 while any KPI is past its bound, and names the unreadable one only after
+  orphan
   run "$SUBJECT" chain --check
   assert_failure 1
-  assert_output --partial 'untracked_merged_prs 1 (max 0)'
+  assert_output --partial 'board_orphan_started 1 (max 0)'
   refute_output --partial 'unreadable:'
   # with every chain KPI bounded and none past, it names each one the count could not read (this
   # fixture has no source for several), and only those
   cp "$KPI_THRESHOLDS" "$SANDBOX/thresholds"
   sed -n 's/^KPI_CHAIN="\(.*\)"$/\1/p' "$SUBJECT_SRC" | tr ' ' '\n' > "$SANDBOX/chain.keys"
   sed 's/$/_max=1000000/' "$SANDBOX/chain.keys" > "$KPI_THRESHOLDS"
-  printf '%s\n' ledger_coverage_min=0 epic_linked_share_min=0 >> "$KPI_THRESHOLDS"
   run "$SUBJECT" chain --check
   assert_failure 2
   [[ "$output" =~ ^unreadable:\ (.*)\ could\ not\ be\ counted$ ]] || fail "$output"
@@ -126,10 +105,6 @@ bats_require_minimum_version 1.5.0
   assert_failure 1
   refute_output --partial 'unreadable:'
   exec 9>&-
-  # an empty window is a share over nothing, read: it neither trips nor reads unreadable
-  run "$SUBJECT" chain --check --kpi uncaused_close_share
-  assert_success
-  grep -qx 'uncaused_close_share=-' "$FLEET_BENCH_DIR/chain.0.counts" || fail "$(cat "$FLEET_BENCH_DIR/chain.0.counts")"
   # a stage-gate FAIL is a project short of its stage, owned by its gap rows: not counted (ar-6518)
   printf 'FAIL  lab project "shooter" fails 1 row(s) of #beta (at beta); see: project-stage-check shooter\n' > "$BENCH_DOCTOR_LAST"
   run "$SUBJECT" chain --check --kpi doctor_fail
@@ -156,22 +131,21 @@ bats_require_minimum_version 1.5.0
 
 @test "kpi --check: reads the chain count the chain-<key> watches took, not a count of its own (ar-7464)" {
   chain_fixture
-  printf '%s\n' uncaused_close_share_max=0.02 >> "$KPI_THRESHOLDS"
-  at() { date -u -d "@$((T0 - $1))" +%Y-%m-%dT%H:%M:%SZ; }
-  item f2 done high board:game:g-4 "{\"status\":\"failed\",\"finished\":\"$(at 3600)\"}" > "$DONE"
-  run "$SUBJECT" chain --check --kpi uncaused_close_share
+  cp "$BJSON" "$BJSON.ok"
+  jq -c '.rows += [{project: "game", owner: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+  run "$SUBJECT" chain --check --kpi board_orphan_started
   assert_failure 1
   # the sources change, and the probe of a later watch in the same pass still grades the pass's count
-  : > "$DONE"
-  BENCH_NOW=$((T0 + 60)) run "$SUBJECT" kpi --check '^uncaused_close_share$'
+  cp "$BJSON.ok" "$BJSON"
+  BENCH_NOW=$((T0 + 60)) run "$SUBJECT" kpi --check '^board_orphan_started$'
   assert_failure 1
-  assert_output --partial 'uncaused_close_share 1 '
+  assert_output --partial 'board_orphan_started 1 '
   # negative control: the KPI table a person reads counts now
   BENCH_NOW=$((T0 + 60)) run "$SUBJECT" kpi --json
   assert_success
-  [ "$(jq -c '.uncaused_close_share["7d"]' <<<"$output")" != 1 ] || fail "kpi --json read the cached count"
+  [ "$(jq -c '.board_orphan_started["7d"]' <<<"$output")" != 1 ] || fail "kpi --json read the cached count"
   # a recheck counts now
-  BENCH_NOW=$((T0 + 60)) SENTINEL_RECHECK_AT=$((T0 + 30)) run "$SUBJECT" kpi --check '^uncaused_close_share$'
+  BENCH_NOW=$((T0 + 60)) SENTINEL_RECHECK_AT=$((T0 + 30)) run "$SUBJECT" kpi --check '^board_orphan_started$'
   assert_success
   # a scope that names no chain KPI takes no chain count, nor waits on another probe's
   rm "$FLEET_BENCH_DIR/chain.0.counts"
@@ -179,9 +153,9 @@ bats_require_minimum_version 1.5.0
   [ ! -e "$FLEET_BENCH_DIR/chain.0.counts" ] || fail "a check that names no chain KPI counted the chain"
   # a chain count it could not take (here the lock cannot open) is UNKNOWN to Sentinel, never clear
   rm -f "$FLEET_BENCH_DIR/chain.lock" && mkdir "$FLEET_BENCH_DIR/chain.lock"
-  BENCH_NOW=$((T0 + 90)) run "$SUBJECT" kpi --check '^uncaused_close_share$'
+  BENCH_NOW=$((T0 + 90)) run "$SUBJECT" kpi --check '^board_orphan_started$'
   assert_failure 2
-  assert_output --partial 'unreadable: uncaused_close_share'
+  assert_output --partial 'unreadable: board_orphan_started'
 }
 
 @test "chain: a Forgejo row (host/owner/repo) is covered by the item that names owner/repo#N" {
@@ -201,7 +175,7 @@ bats_require_minimum_version 1.5.0
   assert_success
   run jq -c 'with_entries(.value |= [.["7d"], .status])' <<<"$output"
   # the fixture has no chain record, so prio_default reads ?, never every row counted without filing times (ar-8982)
-  assert_output '{"ledger_coverage":[1,"ok"],"untracked_merged_prs":[0,"ok"],"board_orphan_started":[0,"ok"],"merged_open_rows":[0,"ok"],"ownerless_running":[0,"ok"],"uncaused_close_share":[null,"-"],"epic_linked_share":[1,"ok"],"landed_unverified":[0,"ok"],"epic_idle_h":[null,"-"],"release_overdue":[0,"ok"],"version_tag_drift":[0,"ok"],"doctor_fail":[0,"ok"],"dup_pairs":[null,"-"],"copy_stock_over":[null,"-"],"fn_over_cap":[null,"-"],"plans_unqueued":[0,"-"],"plan_rows_loose":[0,"-"],"routes_unresolved":[0,"-"],"reds_unfixed":[0,"-"],"reds_spent":[null,"-"],"requested_unstarted_h":[0,"-"],"ready_unstarted_h":[null,"-"],"orphan_request_rows":[0,"ok"],"next_up_blocked":[0,"ok"],"stale_urgent_d":[0,"ok"],"urgent_per_board":[0,"ok"],"done_inline_old":[0,"ok"],"prio_default":[null,"-"],"request_to_live_h":[null,"-"],"wants_unstamped":[null,"-"],"chain_drift":[null,"-"],"chain_inbox_drift":[null,"-"],"step_age_p90_backlog":[0,"-"],"step_age_p90_queued":[0,"-"],"step_age_p90_running":[null,"-"],"step_age_p90_review":[0,"-"],"queue_net_24h":[null,"-"],"estimated_token_share":[null,"-"]}'
+  assert_output '{"untracked_merged_prs":[0,"ok"],"board_orphan_started":[0,"ok"],"merged_open_rows":[0,"ok"],"ownerless_running":[0,"ok"],"landed_unverified":[0,"ok"],"epic_idle_h":[null,"-"],"release_overdue":[0,"ok"],"version_tag_drift":[0,"ok"],"doctor_fail":[0,"ok"],"dup_pairs":[null,"-"],"copy_stock_over":[null,"-"],"fn_over_cap":[null,"-"],"plans_unqueued":[0,"-"],"plan_rows_loose":[0,"-"],"routes_unresolved":[0,"-"],"reds_unfixed":[0,"-"],"reds_spent":[null,"-"],"requested_unstarted_h":[0,"-"],"ready_unstarted_h":[null,"-"],"orphan_request_rows":[0,"ok"],"next_up_blocked":[0,"ok"],"done_inline_old":[0,"ok"],"prio_default":[null,"-"],"request_to_live_h":[null,"-"],"chain_drift":[null,"-"],"chain_inbox_drift":[null,"-"],"step_age_p90_queued":[0,"-"],"step_age_p90_running":[null,"-"],"step_age_p90_review":[0,"-"],"queue_net_24h":[null,"-"]}'
   # the done items are read back a day past the window (8 days before T0, a local date), so an item
   # done before its PR merged counts; the pipeline reads the last day's
   run sort -u "$DONE.calls"
@@ -526,24 +500,13 @@ lead_fixture() {
   assert_line --partial 'request_to_live_h: p50 48h over 3 live in 7d (2 on merge, 1 in a tag)'
 }
 
-@test "chain: request_to_live_h reads ? while a trust KPI is under its bound, and its note says which" {
-  # NEGATIVE CONTROL: the same fixture with the gate off reads 48, so the ? below is the gate
+@test "chain: request_to_live_h reads ? while the release graph is unreadable, and its note says so" {
+  # NEGATIVE CONTROL: the same fixture with the graph readable reads 48
   lead_fixture
-  ci_row '{repo: "o/r", number: 8, session_id: "h1", merged_epoch: ($t - 3600), ci_red: 0}'
-  BENCH_LEAD_TRUST= run "$SUBJECT" chain --json
-  assert_equal "$(jq -c '.request_to_live_h["7d"]' <<<"$output")" 48
   run "$SUBJECT" chain --json
   assert_success
-  assert_equal "$(jq -c '.request_to_live_h["7d"]' <<<"$output")" null
-  run "$SUBJECT" chain
-  assert_line 'request_to_live_h: p50 48h over 3 live in 7d (2 on merge, 1 in a tag); of those merged in 28d, 1 in no tag yet, 1 unknown; reads ? until ledger_coverage 0.667 (min 0.95)'
-  # a trust KPI with no bound is not trusted either
-  sed -i '/^epic_linked_share_min=/d' "$KPI_THRESHOLDS"
-  sed -i '$d' "$FLEET_BENCH_DIR/pr-ci.jsonl"
-  run "$SUBJECT" chain
-  assert_line --partial '; reads ? until epic_linked_share 1 (no min)'
-  # the release graph unreadable: ? with the gate open, and the note says so
-  export BENCH_RELEASES_CMD=false BENCH_LEAD_TRUST=
+  assert_equal "$(jq -c '.request_to_live_h["7d"]' <<<"$output")" 48
+  export BENCH_RELEASES_CMD=false
   run "$SUBJECT" chain --json
   assert_equal "$(jq -c '.request_to_live_h["7d"]' <<<"$output")" null
   run "$SUBJECT" chain
@@ -629,8 +592,8 @@ lead_fixture() {
   ci_row '{session_id: "h4", merged_epoch: ($t - 3600), ci_red: 0}'
   run "$SUBJECT" chain --json
   assert_success
-  run jq -c '[.ledger_coverage["7d"], .untracked_merged_prs["7d"], .ownerless_running["7d"]]' <<<"$output"
-  assert_output '[0.667,1,0]'
+  run jq -c '[.untracked_merged_prs["7d"], .ownerless_running["7d"]]' <<<"$output"
+  assert_output '[1,0]'
 }
 
 @test "chain: an unreadable source reads ? and never trips a bound; the KPIs ride the kpi table and its gauges" {
@@ -644,7 +607,7 @@ lead_fixture() {
   run "$SUBJECT" kpi
   assert_line '| board_orphan_started (now) | - | - | max 0 | - |'
   assert_line '| ownerless_running (now) | 0 | - | max 0 | ok |'
-  assert_line '| ledger_coverage (now) | 1 | - | min 0.95 | ok |'
+  assert_line '| untracked_merged_prs (now) | 0 | - | max 0 | ok |'
   run "$SUBJECT" ledger
   assert_line 'doctor_fail=?'
 }
@@ -710,13 +673,13 @@ counts_one() {
 @test "chain: store chain-links reads a source it was not handed as ?, each KPI on its own flags" {
   run "$SUBJECT" store chain-links --now 1800000000 --days 7 --fix 20260101 --grace 0
   assert_success
-  assert_equal "$(grep -c '=?$' <<<"$output")" 10
-  printf '[]\n' > "$SANDBOX/done.json"
-  run "$SUBJECT" store chain-links --now 1800000000 --days 7 --fix 20260101 --grace 0 --done "$SANDBOX/done.json"
+  assert_equal "$(grep -c '=?$' <<<"$output")" 7
+  printf '[]\n' > "$SANDBOX/items.json"
+  run "$SUBJECT" store chain-links --now 1800000000 --days 7 --fix 20260101 --grace 0 --items "$SANDBOX/items.json"
   assert_success
-  assert_line 'uncaused_close_share=-'
+  assert_line 'ownerless_running=0'
   assert_line 'cost_per_merged_item=?'
-  assert_equal "$(grep -c '=?$' <<<"$output")" 9
+  assert_equal "$(grep -c '=?$' <<<"$output")" 6
   run "$SUBJECT" store chain-links --now 1800000000 --days 7 --fix 20260101 --grace 0 --nope x
   assert_failure 64
 }

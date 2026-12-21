@@ -227,46 +227,38 @@ fn row(
     ])
 }
 
-/// finding_blind: one unstamped row for a source no rule could read.
-pub fn blind(scope: &str, source: &str, conclusion: &str) -> Value {
-    let ev = (Value::obj(vec![]), "now", source);
-    row(
-        "blind",
-        scope.into(),
-        "report",
-        ev,
-        conclusion.into(),
-        String::new(),
-    )
-}
-
 /// finding_rows: one row per rule firing now over `f` (finding_facts). Pure: the same facts give
-/// the same rows. `required` is FINDING_REQUIRED, the series whose absence turns rules off.
-pub fn rows(f: &Value, l: &Limits, required: &Value) -> Vec<Value> {
+/// the same rows. A rule whose source is unread fires nothing; `prom_read` and `missing` say which.
+pub fn rows(f: &Value, l: &Limits) -> Vec<Value> {
     let mut out = Vec::new();
-    for u in f.at("unfetched").items() {
-        let u = u.text();
-        let why = format!("merges for {u} unreadable (no mapped repo, or the fetch failed), so throughput-drop is off for it");
-        out.push(blind(&format!("merges:{u}"), "git log", &why));
-    }
     let p = f.at("prom").items();
     let snap = |i: usize| p.get(i).unwrap_or(&Value::Null);
     let a = snap(0);
-    if *a == Value::Null {
-        let why = "prometheus unreadable, so starved and host-overload are off";
-        out.push(blind("prom", "prometheus", why));
-    } else {
-        for r in required.items().iter().map(Value::text) {
-            if *a.at(&r) == Value::Null {
-                let why = format!("{r} is missing, so the rules that read it are off");
-                out.push(blind(&format!("prom:{r}"), "prometheus", &why));
-            }
-        }
+    if *a != Value::Null {
         out.extend(starved(a, l));
         out.extend(host_overload([a, snap(1), snap(2)], l));
     }
     out.extend(throughput_drop(f, l));
     out
+}
+
+/// Whether the newest Prometheus snapshot of `f` was read: without it starved and host-overload
+/// are off, so the pass is no evaluation.
+pub fn prom_read(f: &Value) -> bool {
+    f.at("prom")
+        .items()
+        .first()
+        .is_some_and(|a| *a != Value::Null)
+}
+
+/// The series of `required` (FINDING_REQUIRED, whose absence turns rules off) a snapshot that was
+/// read does not carry.
+pub fn missing(f: &Value, required: &Value) -> Vec<String> {
+    let Some(a) = f.at("prom").items().first().filter(|_| prom_read(f)) else {
+        return Vec::new();
+    };
+    let named = required.items().iter().map(Value::text);
+    named.filter(|r| *a.at(r) == Value::Null).collect()
 }
 
 /// Busy over slots, either unread.
@@ -808,20 +800,24 @@ pub fn stamp(rows: Vec<Value>, prior: &[Value], t: i64, l: &Limits) -> Vec<Value
         .collect()
 }
 
-/// findings_open: the newest row of each finding still inside its episode, worst class first. A
-/// store nobody has evaluated since `last` (findings.last, 0 for never) says so first, because its
-/// emptiness is not health.
-pub fn open(store: &[Value], t: i64, last: i64, l: &Limits) -> Vec<Value> {
-    let mut out = Vec::new();
-    if t - last > l.clear_s().floor() as i64 {
-        let since = if last == 0 {
-            "ever".to_string()
-        } else {
-            clock::local_hm(last)
-        };
-        let why = format!("no evaluation since {since}, so this list is not current");
-        out = stamp(vec![blind("sampler", "findings.last", &why)], store, t, l);
+/// The line that says a store nobody has evaluated since `last` (findings.last, 0 for never) is not
+/// current, because its emptiness is not health; None while the last pass is inside the clear window.
+pub fn stale(t: i64, last: i64, l: &Limits) -> Option<String> {
+    if t - last <= l.clear_s().floor() as i64 {
+        return None;
     }
+    let since = if last == 0 {
+        "ever".to_string()
+    } else {
+        clock::local_hm(last)
+    };
+    Some(format!(
+        "no evaluation since {since}, so this list is not current"
+    ))
+}
+
+/// findings_open: the newest row of each finding still inside its episode, worst class first.
+pub fn open(store: &[Value], t: i64, l: &Limits) -> Vec<Value> {
     let tf = t as f64;
     let mut rows: Vec<&Value> =
         newest_each(store.iter().filter(|r| vs_num(r.at("epoch"), tf).is_le()))
@@ -838,8 +834,7 @@ pub fn open(store: &[Value], t: i64, last: i64, l: &Limits) -> Vec<Value> {
         Value::Arr(vec![class, r.at("episode").clone()])
     };
     rows.sort_by(|a, b| json::cmp(&rank(a), &rank(b)));
-    out.extend(rows.into_iter().cloned());
-    out
+    rows.into_iter().cloned().collect()
 }
 
 /// The first of `rows` with the least epoch (`min_by(.epoch)`), its epoch; null when none.
@@ -1171,28 +1166,26 @@ mod tests {
     }
 
     #[test]
-    fn rows_say_blind_for_what_they_cannot_read_and_fire_host_overload_on_3_samples() {
+    fn an_unread_source_fires_no_rule_and_host_overload_takes_3_samples() {
         let req = v(r#"["cc:host_load1","cc:pool_slots","cc:none"]"#);
         let f = v(
             r#"{"t":1800000000,"prom":[null,null,null],"unfetched":["x"],"merges":{},"live":{}}"#,
         );
-        let r = rows(&f, &lim(), &req);
-        assert_eq!(rule_scopes(&r), ["blind merges:x", "blind prom"]);
-        assert_eq!(r[1].at("decision_class").as_str(), Some("report"));
+        assert!(rows(&f, &lim()).is_empty());
+        assert!(!prom_read(&f));
+        assert!(missing(&f, &req).is_empty());
         let mut f = v(r#"{"t":1800000000,"unfetched":[],"merges":{},"live":{}}"#);
         f.put("prom", snaps([40.0, 33.0, 32.0]));
-        let r = rows(&f, &lim(), &req);
-        assert_eq!(rule_scopes(&r), ["blind prom:cc:none", "host-overload h"]);
+        assert!(prom_read(&f));
+        assert_eq!(missing(&f, &req), ["cc:none"]);
+        let r = rows(&f, &lim());
+        assert_eq!(rule_scopes(&r), ["host-overload h"]);
         assert_eq!(
-            r[1].at("conclusion").text(),
+            r[0].at("conclusion").text(),
             "load 40 on 16 cores for 20m (2.5x)"
         );
         f.put("prom", snaps([40.0, 33.0, 31.0]));
-        assert_eq!(
-            rule_scopes(&rows(&f, &lim(), &req)),
-            ["blind prom:cc:none"],
-            "one sample under"
-        );
+        assert!(rows(&f, &lim()).is_empty(), "one sample under");
     }
 
     /// ar-8796: arc-unity-test read 0/0 matching slots with 5 runner pods placed and 5 Pending.
@@ -1276,7 +1269,7 @@ mod tests {
     fn open_lists_the_newest_row_of_each_live_finding_worst_class_first() {
         let store = [
             v(
-                r#"{"epoch":1799999000,"rule":"blind","scope":"prom","decision_class":"report","episode":1799990000}"#,
+                r#"{"epoch":1799999000,"rule":"throughput-drop","scope":"p","decision_class":"report","episode":1799990000}"#,
             ),
             v(
                 r#"{"epoch":1799998000,"rule":"starved","scope":"pool:a","decision_class":"shepherd","episode":1799998000}"#,
@@ -1291,29 +1284,30 @@ mod tests {
                 r#"{"epoch":1800000600,"rule":"starved","scope":"pool:later","decision_class":"human","episode":1800000600}"#,
             ),
         ];
-        let r = open(&store, T, T, &lim());
-        assert_eq!(rule_scopes(&r), ["starved pool:a", "blind prom"]);
+        let r = open(&store, T, &lim());
+        assert_eq!(rule_scopes(&r), ["starved pool:a", "throughput-drop p"]);
         assert_eq!(
             r[0].at("decision_class").as_str(),
             Some("human"),
             "the newest row of pool:a"
         );
-        let r = open(&store, T, 0, &lim());
-        assert_eq!(rule_scopes(&r)[0], "blind sampler");
+    }
+
+    #[test]
+    fn a_store_unevaluated_past_the_clear_window_is_not_current() {
+        let say = |last: i64| stale(T, last, &lim());
         assert_eq!(
-            r[0].at("conclusion").text(),
-            "no evaluation since ever, so this list is not current"
+            say(0).as_deref(),
+            Some("no evaluation since ever, so this list is not current")
         );
-        let r = open(&[], T, T - 3601, &lim());
-        let want = format!(
-            "no evaluation since {}, so this list is not current",
-            clock::local_hm(T - 3601)
+        let since = clock::local_hm(T - 3601);
+        assert_eq!(
+            say(T - 3601),
+            Some(format!(
+                "no evaluation since {since}, so this list is not current"
+            ))
         );
-        assert_eq!(r[0].at("conclusion").text(), want);
-        assert!(
-            open(&[], T, T - 3600, &lim()).is_empty(),
-            "an hour is inside the clear window"
-        );
+        assert_eq!(say(T - 3600), None, "an hour is inside the clear window");
     }
 
     #[test]

@@ -16,8 +16,8 @@
 //! - `finding-limits --kpi FILE`: findings::DEFAULTS with each kpi-thresholds `finding_<name>=<number>` of FILE over them.
 //! - `findings-run --now EPOCH --dir DIR --kpi FILE --every S --required JSON --prom FILE --merges FILE
 //!   --progress FILE`: one evaluation, from the three snapshots, merge_rows' text and the progress
-//!   samples: the rows firing, stamped, appended to DIR/findings.jsonl, and the pass written to
-//!   DIR/findings.last. It never fails the sample that calls it.
+//!   samples: the rows firing, stamped, appended to DIR/findings.jsonl, and the pass, when it read
+//!   Prometheus, written to DIR/findings.last. It never fails the sample that calls it.
 //! - `loop-episodes --now EPOCH --since EPOCH --kpi FILE --findings FILE --responses FILE`.
 //! - sample.sh's readers over the progress, estimates and scores files (missing estimates or scores
 //!   read as empty, missing progress fails), one JSON line a value: `new-estimates --now EPOCH
@@ -48,15 +48,13 @@
 //! that cannot be read leaves the KPIs null), and `--merges FILE`, the dotfiles merge dates;
 //! `--no-merges` says that input could not be read, which leaves its KPIs null.
 //!
-//! - `kpi-live <churn> --at EPOCH --comms FILE --judge FILE --owners FILE --parity FILE --close FILE
-//!   --asks FILE [--no-asks] --starts FILE --calls FILE --pool FILE`: kpi_live's object, compact.
-//!   comms, judge, owners, parity and close are what those readers printed, asks `agent-ask list --all`'s
-//!   lines, starts the SessionStart log, calls calls.jsonl, pool the 7d then the 28d
-//!   VictoriaMetrics answer (nothing with no pool knob).
-//! - `startup --now EPOCH --limits FILE --starts FILE [--json|--check]`: startup's line, or its
-//!   JSON; `--check` exits 1 past the threshold, 2 stale or blind. `finished`, `worktrees`: cli/*_cmd.rs.
+//! - `kpi-live <churn> --at EPOCH --comms FILE --judge FILE --owners FILE --unrecorded FILE --close FILE
+//!   --asks FILE [--no-asks] --calls FILE --pool FILE`: kpi_live's object, compact.
+//!   comms, judge, owners, unrecorded and close are what those readers printed, asks `agent-ask list --all`'s
+//!   lines, calls calls.jsonl, pool the 7d then the 28d VictoriaMetrics answer (nothing with no pool knob).
+//! - `worktrees`: cli/worktrees_cmd.rs.
 //! - The models report's ops (`models-json`, `models-table`, `trainee-pool`, `nearest-promotion`,
-//!   `trainee-pairs`, `parity-kpi`): their flags and inputs are in `cli/models_cmd.rs`.
+//!   `trainee-pairs`, `unrecorded-kpi`): their flags and inputs are in `cli/models_cmd.rs`.
 //! - `churn <churn> --now EPOCH --days N --run-days K [--json|--check]`: churn's table, or its rows;
 //!   `--check` prints the days and exits 1 when filed exceeded closed K complete days running.
 //! - `inflow --ingest FILE --board FILE --project P --days N --now EPOCH [--json]`: inflow's table,
@@ -98,7 +96,6 @@ mod eta;
 mod modes;
 use super::{
     board, churn, flow, kpi, live, outcomes, pipeline, prom, queue, requests, routes, sample,
-    startup,
 };
 use crate::call::Call;
 use crate::json;
@@ -108,7 +105,6 @@ use std::path::Path;
 mod chain;
 mod events_cmd;
 mod findings_cmd;
-mod finished_cmd;
 mod forecast_verbs_cmd;
 mod leadops;
 mod models_cmd;
@@ -305,9 +301,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         _ if sample_op(c)? || eta::op(c)? || prom_op(c)? || bash_fns::op(c)? || band4::ops(c)? => {}
         _ if super::reds_ops::op(c)? || report::op(c)? || super::rules_ops::op(c)? => {}
         op if op.starts_with("kpi-") => kpi_op(c)?,
-        "startup" => return startup_op(c),
         "canary-dream" | "canary-shepherd" | "canary-ablate" => return bash_fns::canary(c),
-        "finished" => return finished_cmd::op(c),
         "worktrees" => return worktrees_cmd::op(c),
         "churn" | "inflow" => return events_cmd::op(c),
         "source-attr" | "sources-brief" | "sources-table" | "sizes" => return sources_cmd::op(c),
@@ -574,7 +568,13 @@ fn objects_flag(c: &Call, flag: &str) -> Result<Vec<json::Value>, Fail> {
 /// kpi-live: kpi_live's object over what its readers gathered.
 fn kpi_live(c: &Call) -> Result<(), Fail> {
     let files = [
-        "--comms", "--judge", "--owners", "--parity", "--asks", "--starts", "--calls", "--pool",
+        "--comms",
+        "--judge",
+        "--owners",
+        "--unrecorded",
+        "--asks",
+        "--calls",
+        "--pool",
         "--close",
     ];
     flags_only(
@@ -591,37 +591,14 @@ fn kpi_live(c: &Call) -> Result<(), Fail> {
         comms: objects_flag(c, "--comms")?,
         judge: objects_flag(c, "--judge")?,
         asks: text_flag(c, "--asks")?,
-        starts: objects_flag(c, "--starts")?,
         calls,
         pool: board::values(Path::new(need(c, "--pool")?)).ok(),
         close: objects_flag(c, "--close")?,
         churn: events_cmd::churn_in(c)?,
         owners: objects_flag(c, "--owners")?,
-        parity: objects_flag(c, "--parity")?,
+        unrecorded: objects_flag(c, "--unrecorded")?,
     };
     print(&(live::report(&i, t).to_json() + "\n"))
-}
-
-/// startup: its line, or with `--json` its JSON; `--check` exits on its status.
-fn startup_op(c: &Call) -> Result<i32, Fail> {
-    flags_only(c, &["--now", "--limits", "--starts", "--json", "--check"])?;
-    let t = whole(c, "--now")?;
-    let lim = first_at(c, "--limits")?;
-    let j = startup::report(&objects_flag(c, "--starts")?, &lim, t)
-        .ok_or_else(|| Fail::Read("startup: a limit or an MCP name is not one jq reads".into()))?;
-    if c.flag("--json").is_some() {
-        print(&(j.to_json() + "\n"))?;
-        return Ok(0);
-    }
-    match startup::text(&j) {
-        Some(line) => print(&line)?,
-        None => eprintln!("fleet-bench startup: a hook phase has no p50, so there is no line"),
-    }
-    Ok(if c.flag("--check").is_some() {
-        startup::code(&j)
-    } else {
-        0
-    })
 }
 
 fn kpi_op(c: &Call) -> Result<(), Fail> {
@@ -1077,7 +1054,7 @@ mod tests {
     }
 
     #[test]
-    fn requests_and_startup_read_their_json_from_files_an_empty_one_reads_null() {
+    fn requests_reads_its_json_from_files_an_empty_one_reads_null() {
         let (s, e, _) = kpi_scratch("bench-cli-requests-files");
         write(&s.0.join("etas"), "{\"a\":\"1h\"}\n");
         let etas = s.0.join("etas").display().to_string();
@@ -1085,8 +1062,6 @@ mod tests {
             let args = ["requests", "--items", &e, "--etas", f, "--since", "1"];
             assert_eq!(run_args(&args), 0, "{f}");
         }
-        let a = ["startup", "--now", "1", "--limits", &etas, "--starts", &e];
-        assert_eq!(run_args(&a), 0);
     }
 
     #[test]

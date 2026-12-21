@@ -3,12 +3,8 @@
 //! reads the flags and stdin and prints.
 //!
 //! - `prom-snapshot`: prom_rows' tab rows on stdin as `{metric: {label: value}}`, pretty.
-//! - `chain-queue`, `chain-pipeline`: a text line or lines of each value on stdin (a wants answer,
-//!   a pipeline answer);
-//!   `chain-queue` prints `wants_unstamped=?` for none, a wants read that failed.
+//! - `chain-pipeline`: the text lines of each pipeline answer on stdin.
 //! - `ownerless [--check]`: the items_owned items on stdin, chain_notes' note or pipeline's check.
-//! - `chain-held --chain FILE --bars FILE --trust WORDS`: the lead-trust KPIs the chain JSON
-//!   leaves under their bars, joined by ", ".
 //! - `chain-json --keys WORDS`: each KPI table on stdin cut to those keys, compact.
 //! - `keep --type array|object`: the stdin values of that type, compact; exit 1 for none.
 //! - `pipeline-check --kind age|mix|chain-lag [--limits JSON]`: pipeline --check's line over its
@@ -42,22 +38,8 @@ fn op(c: &Call) -> Result<bool, Fail> {
             let snap = prom::snapshot(&text_of(None)?).map_err(Fail::Read)?;
             print(&(snap.to_pretty() + "\n"))?;
         }
-        "chain-queue" => {
-            flags_only(c, &[])?;
-            let wants = stdin_values()?;
-            if wants.is_empty() {
-                print("wants_unstamped=?\n")?;
-            }
-            print(
-                &wants
-                    .iter()
-                    .map(|v| chain_view::queue_kv(v) + "\n")
-                    .collect::<String>(),
-            )?;
-        }
         "chain-pipeline" => each_text(c, &[], |v| Ok(chain_view::pipeline_kv(v)))?,
         "ownerless" => ownerless(c)?,
-        "chain-held" => chain_held(c)?,
         "chain-json" => chain_json(c)?,
         "keep" => keep(c)?,
         "pipeline-check" => pipeline_check(c)?,
@@ -77,19 +59,6 @@ fn ownerless(c: &Call) -> Result<(), Fail> {
     } else if let Some(note) = chain_view::ownerless_note(&items) {
         print(&(note + "\n"))?;
     }
-    Ok(())
-}
-
-/// `chain-held`: the lead-trust KPIs under their bars.
-fn chain_held(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--chain", "--bars", "--trust"])?;
-    let chain = lenient(&text_of(Some(need(c, "--chain")?))?);
-    let held = chain_view::held(
-        chain.as_ref(),
-        &text_of(Some(need(c, "--bars")?))?,
-        need(c, "--trust")?,
-    );
-    print(&(held + "\n"))?;
     Ok(())
 }
 

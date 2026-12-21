@@ -31,7 +31,7 @@ the map lists it as `gungan` (hc-1694).
 
 Anywhere else, `gh pr merge` is denied too, naming `agent-land`: a GitHub PR lands through
 agent-land, the one writer of a queue item's pr:, so the work ledger can credit it. 2026-11-09: of
-the 62 merged PRs since 11-07 that no item named (fleet-bench ledger_coverage), 41 were merged by a
+the 62 merged PRs since 11-07 that no item named (fleet-bench untracked_merged_prs), 41 were merged by a
 bare `gh pr merge` in a session that had an item (ar-1153).
 
 A merge through a forge's PR API (`curl -X POST .../pulls/N/merge`, `gh api -X PUT .../pulls/N/merge`)
@@ -73,7 +73,7 @@ MSG = (
 
 LAND_MSG = (
     "forge-guard: `gh pr merge` records the PR on no queue item, so the work ledger never credits it "
-    "(fleet-bench ledger_coverage). From the PR's own checkout, run `agent-land {pr}{repo} --item <slug>` with this session's "
+    "(fleet-bench untracked_merged_prs). From the PR's own checkout, run `agent-land {pr}{repo} --item <slug>` with this session's "
     "queue item: it adds the \"Item: <slug>\" line, waits for the checks, merges, and records the PR "
     "on the item (--partial on every PR of a task but its last). A PR already merged: "
     "the same command records it. No item yet: `agent-queue add --running` first."
@@ -81,7 +81,7 @@ LAND_MSG = (
 
 API_MSG = (
     "forge-guard: {what} merges through the forge's PR API and records the PR on no queue item, so "
-    "the work ledger never credits it (fleet-bench ledger_coverage; ar-1213). From the PR's own "
+    "the work ledger never credits it (fleet-bench untracked_merged_prs; ar-1213). From the PR's own "
     "checkout, run `agent-land {pr} --item <slug>` with this session's queue item: on a Forgejo repo "
     "it merges through that API, pinned to the head, and records the PR on the item. A PR already "
     "merged: the same command records it."

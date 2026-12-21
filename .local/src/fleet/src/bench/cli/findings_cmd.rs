@@ -29,10 +29,10 @@ fn op_limits(c: &Call) -> Result<(), Fail> {
     print_lines(&[kpi_limits_of(c)?])
 }
 
-/// findings-run: one evaluation of the rules, appended to the store. A failed evaluation leaves a
-/// blind row, because no rows is what a healthy pass looks like; when not even that can be made (the
-/// limits or the prior rows cannot be read), no pass is recorded, so the store reads stale. Exit 0
-/// either way: it never fails the sample that calls it.
+/// findings-run: one evaluation of the rules, appended to the store. An evaluation that failed or
+/// read no Prometheus snapshot is said on stderr and records no pass, because no rows is what a
+/// healthy pass looks like: past the clear window the store reads as not current. Exit 0 either
+/// way: it never fails the sample that calls it.
 fn op_run(c: &Call) -> Result<(), Fail> {
     flags_only(
         c,
@@ -74,22 +74,38 @@ fn op_run(c: &Call) -> Result<(), Fail> {
         });
         findings::facts(t, every as f64, prom, &merges, rows)
     };
-    let rows = facts()
-        .map(|f| findings::rows(&f, &l, &required))
-        .unwrap_or_else(|e| {
-            agent_core::settings::say("fleet-bench", &format!("findings: {e}"));
-            let why = "the rules could not be evaluated, so nothing here is a healthy read";
-            vec![findings::blind("findings", "fleet-bench", why)]
-        });
+    let say = |m: &str| agent_core::settings::say("fleet-bench", &format!("findings: {m}"));
+    let f = match facts() {
+        Ok(f) => f,
+        Err(e) => {
+            say(&e);
+            return Ok(());
+        }
+    };
+    let read = findings::prom_read(&f);
+    if !read {
+        say("prometheus unreadable, so starved and host-overload are off");
+    }
+    for r in findings::missing(&f, &required) {
+        say(&format!(
+            "{r} is missing, so the rules that read it are off"
+        ));
+    }
+    let rows = findings::rows(&f, &l);
     let rows = findings::stamp(rows, &prior, t, &l);
     let wrote = std::fs::create_dir_all(dir)
         .and_then(|()| {
             let text: String = rows.iter().map(|r| r.to_json() + "\n").collect();
             agent_core::files::append(&dir.join("findings.jsonl"), &text)
         })
-        .and_then(|()| std::fs::write(dir.join("findings.last"), format!("{t}\n")));
+        .and_then(|()| {
+            if read {
+                std::fs::write(dir.join("findings.last"), format!("{t}\n"))?;
+            }
+            Ok(())
+        });
     if let Err(e) = wrote {
-        agent_core::settings::say("fleet-bench", &format!("findings: {}: {e}", dir.display()));
+        say(&format!("{}: {e}", dir.display()));
     }
     Ok(())
 }
@@ -128,10 +144,11 @@ mod tests {
     }
 
     #[test]
-    fn a_pass_with_unread_snapshots_records_a_row_and_the_pass() {
+    fn a_pass_records_itself_only_when_prometheus_was_read() {
         let s = Scratch::new("bench-cli-findings-run");
         let p = |n: &str| s.0.join(n).display().to_string();
-        write(&s.0.join("prom"), "null\nnull\nnull\n");
+        write(&s.0.join("prom"), "{}\n{}\n{}\n");
+        write(&s.0.join("dark"), "null\nnull\nnull\n");
         write(&s.0.join("merges"), "");
         write(&s.0.join("progress"), "");
         let dir = p("bench");
@@ -157,19 +174,19 @@ mod tests {
         assert_eq!(run_args(&args), 0);
         let last = std::fs::read_to_string(s.0.join("bench/findings.last")).unwrap();
         assert_eq!(last, "1793160000\n");
-        assert!(s.0.join("bench/findings.jsonl").exists());
-        // a snapshot file that is not there: the sample is not failed, and the evaluation says blind
-        let gone = args.map(|a| {
-            if a == p("prom") {
-                p("nope")
-            } else {
-                a.to_string()
-            }
-        });
-        let gone: Vec<&str> = gone.iter().map(String::as_str).collect();
-        assert_eq!(run_args(&gone), 0);
-        let rows = std::fs::read_to_string(s.0.join("bench/findings.jsonl")).unwrap();
-        assert!(rows.contains("could not be evaluated"), "{rows}");
+        // no snapshot read, or a snapshot file that is not there: the sample is not failed, and
+        // the pass before stays the last one
+        for unread in ["dark", "nope"] {
+            let args = args.map(|a| match a {
+                "1793160000" => "1793160600".to_string(),
+                a if a == p("prom") => p(unread),
+                a => a.to_string(),
+            });
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            assert_eq!(run_args(&args), 0);
+            let last = std::fs::read_to_string(s.0.join("bench/findings.last")).unwrap();
+            assert_eq!(last, "1793160000\n", "{unread}");
+        }
     }
 
     #[test]

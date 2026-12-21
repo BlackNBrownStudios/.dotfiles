@@ -338,7 +338,7 @@ main() {
     bottleneck) shift; cmd_bottleneck "$@" ;;
     effect) shift; cmd_effect "$@" ;;
     room) intake_room ;;
-    throughput) shift; if [ "${1:-}" = --check ]; then shift; throughput_check "$@"; else cmd_throughput "$@"; fi ;;
+    throughput) shift; cmd_throughput "$@" ;;
     models) shift; cmd_models "$@" ;;
     -h | --help) usage ;;
     *) usage >&2; return 2 ;;
