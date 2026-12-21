@@ -121,8 +121,7 @@ pub fn stats(args: &[String]) -> i32 {
         Ok(v) => v,
         Err(rc) => return rc,
     };
-    let now = clock::now_f64();
-    let v = match tally(&items, &since, fix, flows, now, &pace_record(now as i64)) {
+    let v = match tally(&items, &since, fix, flows, clock::now_f64(), &pace_record()) {
         Ok(v) => v,
         Err(e) => return die(e),
     };
@@ -314,12 +313,12 @@ struct Handoff {
 
 /// The pace spans of fleet-dispatch's passes.jsonl (pace_spans). A missing record takes nothing out,
 /// so every minute counts as the chain's; one that cannot be read is named and takes nothing out.
-fn pace_record(now: i64) -> Vec<(i64, i64)> {
+fn pace_record() -> Vec<(i64, i64)> {
     let path = crate::proof::Env::from_env()
         .state_dir
         .join("fleet-dispatch/passes.jsonl");
     match fs::read_to_string(&path) {
-        Ok(text) => pace_spans(&text, now),
+        Ok(text) => pace_spans(&text, clock::now_f64() as i64),
         Err(e) => {
             if e.kind() != std::io::ErrorKind::NotFound {
                 super::addops::note(format!(
@@ -341,7 +340,8 @@ fn pace_spans(passes: &str, now: i64) -> Vec<(i64, i64)> {
         .filter_map(json::parse)
         .filter_map(|v| {
             let t = clock::epoch(v.at("ts").as_str()?)?;
-            let held = v.at("gate").as_str() == Some(PACE_GATE) || v.at("paced") == &Value::Bool(true);
+            let held =
+                v.at("gate").as_str() == Some(PACE_GATE) || v.at("paced") == &Value::Bool(true);
             Some((t, held))
         })
         .collect();
@@ -1039,7 +1039,10 @@ mod tests {
         );
         // a held last pass runs to now
         assert_eq!(
-            pace_spans(&format!("{{\"ts\":\"{}\",\"gate\":\"no account has room\"}}", at(5)), NOW as i64),
+            pace_spans(
+                &format!("{{\"ts\":\"{}\",\"gate\":\"no account has room\"}}", at(5)),
+                NOW as i64
+            ),
             vec![(NOW as i64 - 300, NOW as i64)]
         );
         // a start routed off Claude while no account had room (paced) holds Claude items too; a start

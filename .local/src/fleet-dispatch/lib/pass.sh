@@ -84,8 +84,8 @@ pass_record() {
   gate=''; [ "$1" = WORKED ] || gate=${PASS_GATE:-$(pass_gate "$2")}
   mkdir -p "$dir" 2>/dev/null &&
     # bounded: a number or flag with a null or zero default
-    jq -cn --arg ts "$(date -Is)" --arg o "$1" --arg g "$gate" --argjson n "${PASS_STARTED:-0}" --argjson f "${PASS_FLOOR:-0}" --argjson p "${PASS_PACED:-0}" \
-      '{ts: $ts, outcome: $o, gate: $g, started: $n, floor: ($f == 1), paced: ($p == 1)}' >> "$dir/passes.jsonl" 2>/dev/null || true
+    jq -cn --arg ts "$(date -Is)" --arg o "$1" --arg g "$gate" --argjson n "${PASS_STARTED:-0}" --argjson f "${PASS_FLOOR:-0}" --arg p "${PASS_PACED-}" \
+      '{ts: $ts, outcome: $o, gate: $g, started: $n, floor: ($f == 1), paced: ($p == "1")}' >> "$dir/passes.jsonl" 2>/dev/null || true
   pass_clear
 }
 
