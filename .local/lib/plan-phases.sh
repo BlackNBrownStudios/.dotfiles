@@ -23,7 +23,7 @@ _pp_store() { "$_PP_AQ" store "$@"; }
 _pp_test() {
   local rc=0
   _pp_store "$1" -- "$2" || rc=$?
-  [ "$rc" -le 1 ] || echo "plan-phases: agent-queue store $1 failed (exit $rc): the binary is missing or older than this lib" >&2
+  [ "$rc" -le 1 ] || echo "plan-phases: the plan op $1 failed (exit $rc): the binary is missing or older than this lib" >&2
   return "$rc"
 }
 
