@@ -1196,7 +1196,7 @@ settle_landed() {
 # MERGED: ar-10195-settings-fixture kept an old merged pr: beside an open open_pr:. A job item, a partial (one PR of a
 # split landed) and one already recording merged: stay where they are. Why: item_sessions lists no queued item, reap_prs
 # reads only review ones and start_merged runs only on a start, so an item requeued onto its PR and then held by a
-# start gate never read the merge: ucp-4534 sat behind core-only for 6 days after unity-core-playground#3821 merged
+# start gate never read the merge: ucp-4534 sat behind a start gate for 6 days after unity-core-playground#3821 merged
 # (ar-10522).
 settle_queued_merged() {
   local items lines line it

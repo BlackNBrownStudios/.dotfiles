@@ -182,10 +182,9 @@ pub(crate) const INTAKES: [&str; 1] = ["intake/paused"];
 /// The head tag of a project whose `## Inbox` inbox-triage leaves alone (`notes projects --inbox`).
 pub(crate) const INBOXES: [&str; 1] = ["inbox/off"];
 
-/// The head tags of a project's dispatch switch (`notes projects --dispatch`): `off` starts none of
-/// its rows, `core` only its core rows (a kind `kinds.json` marks `core`, under a standing epic or one
-/// tagged `#core`), `backfill` starts them only once no other board has a row that qualifies.
-pub(crate) const DISPATCHES: [&str; 3] = ["dispatch/off", "dispatch/core", "dispatch/backfill"];
+/// The head tag of a project's dispatch switch (`notes projects --dispatch`): `off` starts none of
+/// its rows.
+pub(crate) const DISPATCHES: [&str; 1] = ["dispatch/off"];
 
 /// What a `--prio` write strips from the head: the focus, and the retired ladder's words, so a
 /// page still carrying `#prio/high` or `#prio/low` loses it on its next set, and `--set normal`
@@ -617,11 +616,9 @@ pub fn inbox(p: &Profile, log: &Logger, name: &str, value: Option<&str>) -> Resu
     switch(p, log, name, value, "inbox", &INBOXES, &ON_OFF)
 }
 
-/// `notes projects --dispatch <name> [--set on|core|backfill|off]`: read or set whether dispatch starts the
-/// project's rows. `off` tags the head `#dispatch/off` (the rows stay with the human), `core`
-/// `#dispatch/core` (only core rows start, the rest wait parked until it is set back), `backfill`
-/// `#dispatch/backfill` (dispatch takes them once no other board has a row that qualifies), `on`
-/// drops either tag.
+/// `notes projects --dispatch <name> [--set on|off]`: read or set whether dispatch starts the
+/// project's rows. `off` tags the head `#dispatch/off` (the rows stay with the human), `on`
+/// drops it.
 pub fn dispatch(p: &Profile, log: &Logger, name: &str, value: Option<&str>) -> Result<()> {
     switch(
         p,
@@ -644,8 +641,8 @@ fn read_page(p: &Profile, name: &str) -> Result<(PathBuf, String)> {
 
 /// The words of a two-state switch: `on` is no tag, `off` its one tag.
 const ON_OFF: [&str; 2] = ["on", "off"];
-/// The dispatch switch's words, `on` then one per `DISPATCHES` tag in its order.
-const DISPATCH_WORDS: [&str; 4] = ["on", "off", "core", "backfill"];
+/// The dispatch switch's words: `on` is no tag, `off` its one tag.
+const DISPATCH_WORDS: [&str; 2] = ["on", "off"];
 
 /// One switch's read and set: `words[0]` is the value with none of `vocab`'s tags on the head, and
 /// each later word sets the tag at its index less one, replacing the others. Reading prints the word.
@@ -675,8 +672,7 @@ fn switch(
     Ok(())
 }
 
-/// The switch's word by the head: the word of the first `vocab` tag it carries (so `#dispatch/off`
-/// wins over `#dispatch/backfill`), else `words[0]`.
+/// The switch's word by the head: the word of the first `vocab` tag it carries, else `words[0]`.
 fn switch_word<'a>(content: &str, vocab: &[&str], words: &[&'a str]) -> &'a str {
     vocab
         .iter()
@@ -694,8 +690,7 @@ pub(crate) fn switches_of(dir: &Path) -> (&'static str, &'static str) {
 }
 
 /// `notes projects --switches`: every profile's indexed projects with a switch off its default, one
-/// `project<TAB>field<TAB>value` line each (`intake paused`, `inbox off`, `dispatch off`, `dispatch
-/// core`, `dispatch backfill`). The one cheap read fleet-dispatch (its off list) and inbox-triage take, so
+/// `project<TAB>field<TAB>value` line each (`intake paused`, `inbox off`, `dispatch off`). The one cheap read fleet-dispatch (its off list) and inbox-triage take, so
 /// neither keeps the list in a conf; it reads only each front page's head.
 pub fn switches() -> Result<()> {
     each_indexed(|name, dir| {

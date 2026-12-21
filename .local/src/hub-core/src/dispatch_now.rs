@@ -39,8 +39,7 @@ pub struct Counts {
     pub asks: usize,
 }
 
-/// A project dispatch does not take now: `off` starts none of its rows, `core` only its core rows,
-/// `backfill` only once no other board has one. `open` is its open row count.
+/// A project dispatch does not take now: `off` starts none of its rows. `open` is its open row count.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Waiting {
     pub project: String,
@@ -293,7 +292,7 @@ mod tests {
     }
 
     #[test]
-    fn waiting_lists_off_and_backfill_projects_most_open_first() {
+    fn waiting_lists_off_projects_most_open_first() {
         let row = |name: &str, dispatch: &'static str, open: u32| ProjectRow {
             profile: "bnb".into(),
             project: name.into(),
@@ -304,7 +303,7 @@ mod tests {
         let w = waiting(&[
             row("a", "on", 9),
             row("b", "off", 29),
-            row("c", "backfill", 209),
+            row("c", "off", 209),
             row("d", "off", 29),
         ]);
         let got: Vec<_> = w
@@ -314,7 +313,7 @@ mod tests {
         assert_eq!(
             got,
             [
-                ("bnb/c", "backfill", 209),
+                ("bnb/c", "off", 209),
                 ("bnb/b", "off", 29),
                 ("bnb/d", "off", 29)
             ]

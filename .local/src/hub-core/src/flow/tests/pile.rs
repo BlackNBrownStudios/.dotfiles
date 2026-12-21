@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 2026-12-17's queue: the pass held 9 items core-only and 3 on razer-laptop's memory.
+/// 2026-12-17's queue: the pass held 9 items on hold and 3 on razer-laptop's memory.
 fn queue_held_on_razer() -> Queue {
     let feed = [
         "summary_dispatch.passes_cut=4",
@@ -68,7 +68,7 @@ fn the_head_names_the_most_held_cause_with_its_owner() {
     assert_eq!(
         (h.text.full(), h.tone, h.key.as_str()),
         (
-            "Bottleneck: up next, 9 held: core-only. Owner: fleet-dispatch run, kick, start.",
+            "Bottleneck: up next, 9 held: hold. Owner: fleet-dispatch run, kick, start.",
             Level::Warn,
             "queued"
         )

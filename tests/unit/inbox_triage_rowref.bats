@@ -58,15 +58,15 @@ setup() {
   assert_output --partial 'feat(ui): a score board #normal (was sc-6, shape it)'
 }
 
-@test "a (was <id>) line of a project whose dispatch reads core or off is left with its reopen, never filed again" {
-  SWITCHES='scratch\tdispatch\tcore\nother\tdispatch\toff\nthird\tdispatch\ton\n'
+@test "a (was <id>) line of a project whose dispatch reads off is left with its reopen, never filed again" {
+  SWITCHES='scratch\tdispatch\toff\nother\tdispatch\toff\nthird\tdispatch\ton\n'
   run pass
   run cat "$LOG/typed" "$LOG/routed"
   refute_output --partial 'team board'
   refute_output --partial 'score board'
   assert_output --partial 'chore(build): drop the old cache'
   run cat "$LOG/left"
-  assert_output --partial "unfiled: scratch: unfiled as sc-7 while scratch's dispatch switch reads core, so it waits here, not filed again: notes ptask scratch reopen --why <why> sc-7 takes it back"
+  assert_output --partial "unfiled: scratch: unfiled as sc-7 while scratch's dispatch switch reads off, so it waits here, not filed again: notes ptask scratch reopen --why <why> sc-7 takes it back"
   assert_output --partial 'unfiled as sc-6 while'
   assert_output --partial 'names its row sc-9'
 }

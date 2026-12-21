@@ -4,7 +4,6 @@
 # the fixtures and setup they share are in common.bash beside it.
 
 load 'common'
-load 'fleet_dispatch_run_gates'
 
 
 @test "room gone by the start: BLOCKED names the closest account and how far past its pace, from room's own line" {

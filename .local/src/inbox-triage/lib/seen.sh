@@ -10,13 +10,13 @@ intake_paused() {
   notes projects --switches 2>/dev/null | awk -F'\t' '$2 == "intake" && $3 == "paused" { print $1 }' | sort -u
 }
 
-# dispatch_core_off: the projects whose dispatch switch reads core or off (Settings -> Projects), one
+# dispatch_off: the projects whose dispatch switch reads off (Settings -> Projects), one
 # `<project>\t<word>` line each: an unfiled `(was <id>)` line of one waits in its Inbox (rowref.sh).
 # A failed read stops the pass, never an empty list, which would file every such line again.
-dispatch_core_off() {
+dispatch_off() {
   local out
   out="$(notes projects --switches 2>&1)" || { say "notes projects --switches failed: $out"; proof_why "notes projects --switches failed: $out"; return 1; }
-  awk -F'\t' '$2 == "dispatch" && ($3 == "core" || $3 == "off") { print $1 "\t" $3 }' <<<"$out" | sort -u
+  awk -F'\t' '$2 == "dispatch" && $3 == "off" { print $1 "\t" $3 }' <<<"$out" | sort -u
 }
 
 # record_seen <script>...: the chain event log read for pass, {seen, near}. seen: the lines left or
@@ -25,7 +25,7 @@ dispatch_core_off() {
 # the CLI refuses the row the scripts built, so a script fix can file it (ar-10096: line_words gave a
 # #normal row a #high reason, refusing every #why/red-main session line for good). A line a paused board refused (`paused: <board>:`,
 # route.sh) waits while that board is paused (PAUSED, intake_paused's list) and is asked again once it
-# reopens. An unfiled line left while its project's dispatch is core or off (`unfiled: <project>:`,
+# reopens. An unfiled line left while its project's dispatch is off (`unfiled: <project>:`,
 # rowref.sh) waits while HELD still lists that project. A line the board refused in other words (`the board refused it:`) waits out the day it was
 # refused (TODAY, the local date), since the scripts cannot tell when that board takes it. A line left for the planner (`plan: `, leave_for_plan) is the planner's until it plans the
 # line (a later `planned` record of the same words), so no sweep asks it again; the same words typed

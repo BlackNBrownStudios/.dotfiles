@@ -137,22 +137,6 @@ promote_ready() {
   fill_day
 }
 
-# backfill_fill <floors> <gate> -- after the pass's own fill: when it found no row that qualifies (FILLED 0)
-# with no floor, no gate and no promote hold, open the backfill projects (#dispatch/backfill, BACKFILL_OPEN: off_project
-# lets them through, for this one fill only) and fill once more, so their rows go only once no other board has one.
-# Rows a gate holds (load, pace: <gate>) never open it, and a real pass at a gate never gets here. While the fill
-# took rows, or the judge stopped on its budget with rows of other boards unread, it says the backfill projects wait.
-# The judge runs again, so their unjudged rows are judged.
-backfill_fill() {
-  [ -n "${DISPATCH_BACKFILL_PROJECTS:-}" ] && [ -z "${BACKFILL_OPEN:-}" ] && [ -z "$1$2$FILL_HELD" ] || return 0
-  if [ "$FILLED" -gt 0 ]; then say "backfill: $DISPATCH_BACKFILL_PROJECTS wait, since other boards have rows that qualify"; return 0; fi
-  if [ "${JUDGE_RC:-}" = "$EX_BUDGET" ]; then say "backfill: $DISPATCH_BACKFILL_PROJECTS wait, since the judge stopped on its budget before every other board's rows were judged"; return 0; fi
-  say "backfill: no other board has a row that qualifies, so the backfill projects ($DISPATCH_BACKFILL_PROJECTS) are read"
-  local BACKFILL_OPEN=1
-  unset JUDGE_RC
-  fill_day
-}
-
 # fill_promote_held -> rc 0 and why on stdout while the promote stage's hold (stage_held promote) stops a fill:
 # fill_day reads it before the judge's model calls, and promote() reads it again for each row (promote_held).
 fill_promote_held() {
@@ -247,8 +231,7 @@ floor_shortfall() {
 
 # floor_short_event <project> <short> <line> -- one dispatch `floor-short` event with <line> when <project>'s FLOOR_SHORTS
 # stamp names another short count, or none, or is a day old, so a shortfall that lasts writes once a day while it does
-# (a day-window reader still sees it), never once a pass (the timer's 15 min, and the backfill fill calls
-# floor_shortfall again in the same pass), as skipped events go by change of gate. A dry run writes nothing.
+# (a day-window reader still sees it), never once a pass (the timer's 15 min), as skipped events go by change of gate. A dry run writes nothing.
 floor_short_event() {
   [ "${DRY:-0}" != 1 ] || return 0   # mechanism: DRY is a dry run's own mark, never a setting
   dispatch_store shorts-mark --file "$FLOOR_SHORTS" "$1" "$2" || return 0
@@ -367,22 +350,17 @@ promote_held() {
   return 0
 }
 
-# row_start_gate <project> <key> <row line> -- the last refusals before a row's start (return 1, the why said). An off
+# row_start_gate <project> <key> -- the last refusals before a row's start (return 1, the why said). An off
 # project's row stays with the human on every path to the queue (off_project): a hand promote, the Board
 # tab's Start and a triage --restart too, since a queue-or-off pass promoted ~300 game rows past
 # #dispatch/off (2026-12-01, ar-7273). Only `start --now` (START_NOW) takes one, logged once the row also
 # passed parent_gate. An epic never gets here: take_epic reads off_project itself.
 row_start_gate() {
-  local off core
+  local off
   off=$(off_project "$1")
   [ -z "$off" ] || [ -n "${START_NOW:-}" ] || { say "skip $1: $2: $off (only fleet-dispatch start --now takes it)"; return 1; }
   parent_gate "$1" "$2" || return 1
   [ -z "$off" ] || logline "human start past #dispatch/off: $1 $2"
-  # A core project (#dispatch/core) starts its core rows alone, on this path too: its parked rows were refused by the
-  # fill's walk, and a hand promote or the Board tab's Start must not take one past it.
-  core=$(core_gate "$1" "$2" "$3") || { say "skip $1: $2: notes board --json failed, so the core-only check has no board"; return 1; }
-  [ -z "$core" ] || [ -n "${START_NOW:-}" ] || { say "skip $1: $2: $core (only fleet-dispatch start --now takes it)"; return 1; }
-  [ -z "$core" ] || logline "human start past #dispatch/core: $1 $2"
 }
 
 # promote_refused -- what promote does with a row agent-queue add refused (rc, out), reading promote's locals: the
@@ -585,7 +563,7 @@ promote() {
       say "take $key: taken, but its cleared gates (${gates[*]}) are still on its row"
     return 0
   fi
-  row_start_gate "$project" "$key" "$line" || return 1
+  row_start_gate "$project" "$key" || return 1
   if [ -n "$restart" ]; then
     id=$restart
   else
@@ -852,7 +830,6 @@ fill_wake() {
   fi
   while [ "$round" -lt "$DISPATCH_PROMOTE_ROUNDS" ]; do
     round=$((round + 1)) seen=$(fill_wake_mtime)
-    core_pull   # a save may have switched a project to core or parked a row: no parked item waits in the queue (ar-10596)
     local JUDGE_RC='' FILLED=0 FILL_DRAINED='' FILL_HELD=''   # this round's, read by the fill it calls
     promote_ready || { fill_wake_outcome FAILED "promote: the judge failed (${JUDGE_WHY:-no reason given}), so no row was promoted"; return 1; }
     promoted=$((promoted + FILLED))

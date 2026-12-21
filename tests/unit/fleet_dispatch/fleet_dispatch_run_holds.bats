@@ -27,6 +27,18 @@ load 'fleet_dispatch_run_holds'
 }
 
 
+# ar-11032: the core-only policy is gone; an item it marked before the removal drops the stale mark on the next pass.
+@test "an item still carrying a retired core-only outside hold has it cleared by the next pass, stamped outside_cleared" {
+  project game beta "$SANDBOX/repos/game"
+  agent-queue add --project game --slug fix-old --priority high "fix the old mark" >/dev/null
+  agent-queue set fix-old outside_hold="core-only: game starts core work only, and the row is not core" >/dev/null
+  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  run bash -c "agent-queue list --json --state queued 2>/dev/null | jq -c 'select(.slug == \"fix-old\") | [.outside_hold, (.outside_cleared != null)]'"
+  assert_output '["",true]'
+}
+
 # ar-4554 (ask eUUTE6): hc-1103 waited 435m behind NotReady k3s nodes and tripped queue-age, which the
 # node watch had already reported.
 @test "an item another red holds records it as its outside hold, so it has no ready; once that red clears it is ready from then, with no hold either way" {

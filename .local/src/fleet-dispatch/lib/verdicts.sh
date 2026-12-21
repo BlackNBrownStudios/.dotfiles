@@ -198,7 +198,7 @@ sheet_row() {
 # the human drops a row (notes ptask drop). SHEET_Q opens its question, which is how a reader tells a sheet from any
 # other ask. A row on it is gated #ask/<sheet>/line, a gate no answer clears (line is no option), so every answer is
 # settled line by line (settle_sheet_line), never by ask_pending's one answer for every row. A project dispatch does
-# not list (unlisted_projects), is off (DISPATCH_OFF_PROJECTS) or holds a row that is not core work (DISPATCH_CORE_PROJECTS)
+# not list (unlisted_projects), or is off (DISPATCH_OFF_PROJECTS)
 # is one line for all those rows, each gated #ask/<sheet>/project (project_join): start the project, or its rows go to
 # its Inbox, recommending leave, or inbox when no row has a brief (plan mighty-dawn P14, show-me-all-347 P6).
 # agent-ask reads SHEET_Q too, to tell an answer to a sheet (fleet src/ask/due.rs; agent_ask_standing_batch.bats fails when the two drift).

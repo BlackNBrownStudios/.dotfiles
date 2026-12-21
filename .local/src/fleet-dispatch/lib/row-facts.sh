@@ -199,7 +199,6 @@ load_extras() {
     [ -n "$i" ] && PAR[$i]=1
   done < <(jq -r 'if has("open_of") then .open_of | keys[] else "-" end' <<<"$board")
   [ -z "${PAR[-]:-}" ] || say "notes board --json has no open_of, so no parent row is known and no board row starts this pass (an old notes? notes-bootstrap --build-only)"
-  [ -z "${DISPATCH_CORE_PROJECTS:-}" ] || CORE_ROW=$(core_row_ids "$board")
   [ "${#GATE_ST[@]}" -gt 0 ] || return 0
   while IFS=$'\t' read -r p l i t; do
     for g in $t; do
@@ -293,50 +292,6 @@ load_focus() {
   FOCUS_PROJECTS=$(notes projects --prios 2>/dev/null | dispatch_store focus-projects)
 }
 
-# core_row_ids <board json> -> one `<id> <verdict>` line for each row of the feed: `kind` when its kind is not core in
-# kinds.json (`core: true`), `epic` when its kind is core but its parent is not a core epic (a system's standing epic,
-# `epic(<system>): <system> to standard`, _board_standing_epics; an `epic(stage):`; or an epic tagged `#core`), `ok`
-# otherwise. Nothing when the board or the registry does not parse, so a core project then starts no row.
-core_row_ids() {
-  local std
-  [ -r "$DISPATCH_KINDS" ] || return 0
-  std=$(_board_standing_epics <(printf '%s\n' "$1") 2>/dev/null) || return 0
-  jq -r --slurpfile std <(printf '%s\n' "$std") --slurpfile kinds "$DISPATCH_KINDS" '
-    ([.rows[]? | select(.type == "epic" and (.id // "") != "")
-       | select((.id | IN($std[0][])) or ((.tags // []) | index("core") != null)
-                or ((.text // "") | sub("^- \\[.\\] "; "") | test("^epic\\(stage\\):"; "i")))
-       | .id]) as $ce
-    | .rows[]? | select((.id // "") != "")
-    | "\(.id)\t\(if (($kinds[0][.type // ""].core) // false) != true then "kind"
-        elif ((.parent // "") != "" and (.parent | IN($ce[]))) then "ok" else "epic" end)"' <<<"$1" 2>/dev/null || true
-}
-
-# core_off_set <project> <id> <kind> -> says why a row of a core project (#dispatch/core, DISPATCH_CORE_PROJECTS) is
-# parked, nothing when it may start: core_row_ids' verdict for <id> (CORE_ROW, read at load_extras) is not `ok`. A row the
-# feed does not list reads `epic`. The gate the row-state record names core-only.
-core_off_set() {
-  dispatch_off_project "${DISPATCH_CORE_PROJECTS:-}" "$1" || return 0
-  local rows=$'\n'$CORE_ROW v=epic
-  [[ $rows == *$'\n'"$2"$'\t'* ]] && { rows=${rows#*$'\n'"$2"$'\t'}; v=${rows%%$'\n'*}; }
-  case $v in
-    ok) ;;
-    kind) echo "core-only: $1 starts core work only, and $([ -n "$3" ] && echo "a $3 row" || echo 'an untyped row') is not core" ;;
-    *) echo "core-only: $1 starts core work only, and the row's parent epic is not a to-standard, stage or #core epic" ;;
-  esac
-}
-
-# core_gate <project> <id> <row text> -> core_off_set's reason for a row of a core project about to start, nothing when it
-# may. load_extras read the board's verdicts (CORE_ROW) in a fill's walk; a start outside it reads them once here and
-# leaves CORE_ROW as it was. rc 1 when that board read fails. Used by row_start_gate and, for an item already queued,
-# core_pull and outside_mark (ar-8752, ar-10596): a start reads no core verdict.
-core_gate() {
-  dispatch_off_project "${DISPATCH_CORE_PROJECTS:-}" "$1" || return 0
-  local CORE_ROW=$CORE_ROW feed
-  row_kind_set "$3"
-  [ -n "$CORE_ROW" ] || { feed=$(promote_feed) && CORE_ROW=$(core_row_ids "$feed") && [ -n "$CORE_ROW" ] || return 1; }   # no verdict reads every row as parked
-  core_off_set "$1" "$2" "$KIND"
-}
-
 # row_off_set <project> <key> <text> -> sets OFF to why the row may not dispatch whatever the judge says:
 # its kind (kind_off), or it is a parent, which closes when its children do. Nothing when it may. A
 # hand `fleet-dispatch start` reads none of this; promote refuses a parent itself (parent_gate). Every
@@ -346,7 +301,6 @@ row_off_set() {
   local why=$KIND_OFF parent='a parent: open rows name it in #of/'
   [ -z "${PAR[-]:-}" ] || parent='no parent is known: the board feed has no open_of'
   [ -n "$why" ] || [ -z "${PAR[$2]:-}${PAR[-]:-}" ] || why=$parent
-  [ -n "$why" ] || [ -z "${DISPATCH_CORE_PROJECTS:-}" ] || why=$(core_off_set "$1" "$2" "$KIND")
   OFF=$why
   [ -n "$OFF" ] || [ -z "${SCOPE_HOLDS:-}" ] || scope_off_set "$1" "$2" "$3"
 }
@@ -724,7 +678,7 @@ cmd_covered() {
   workers --reads agent || return 0
   for prof in $DISPATCH_PROFILES; do
     while IFS=$'\t' read -r name sheet _v _; do
-      [ -n "$name" ] && [ -z "$(BACKFILL_OPEN=1 off_project "$name")" ] && dispatchable "$(stage_of "$sheet")" || continue
+      [ -n "$name" ] && [ -z "$(off_project "$name")" ] && dispatchable "$(stage_of "$sheet")" || continue
       repo=$(project_repo_path "$name")
       [ -n "$repo" ] && [ -d "$repo" ] && echo "$name"
     done < <(notes --profile "$prof" projects 2>/dev/null)
