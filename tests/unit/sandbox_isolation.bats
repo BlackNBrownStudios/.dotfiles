@@ -125,6 +125,15 @@ setup() {
   assert_called 'agent-notify -p high -t probe fixture page'
 }
 
+# A Rust-whole tool keeps a folder of docs (agent-queue: docs/, migrate/), and a per-test copy of its front
+# filled a 163-test shard's 1 GB tmpfs /tmp (#6631): its front is the run's one copy, hard linked.
+@test "sandbox_split_tool lays a Rust-whole tool's front as the run's one copy, even with a docs folder" {
+  [ -x "$REPO_ROOT/.local/src/fleet/target/release/agent-queue" ] || skip "the Rust fronts are not built"
+  [ -d "$REPO_ROOT/.local/src/agent-queue" ] && [ ! -e "$REPO_ROOT/.local/src/agent-queue/agent-queue" ]
+  sandbox_split_tool agent-queue
+  [ "$(stat -c %h "$SANDBOX/src/fleet/target/release/agent-queue")" -gt 1 ]
+}
+
 # sandbox_split_tool copied a crate's git-ignored cargo target/ (agent-core's, about 240 MB) into every
 # test's sandbox, and one bats run filled the 8 GB /tmp tmpfs (2026-12-20, ar-10898).
 @test "sandbox_split_tool copies a tool's folder without its cargo target/" {
