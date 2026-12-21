@@ -565,11 +565,11 @@ resume_thread() {
 # harness (pay-per-use, GLM) is overflow: routed, it takes only a class it was promoted for or its trial
 # pick, only while no account has room, and only tier-1 work, so an unscored lane never spends on spare work.
 # It checks no machine: which machine runs the harness is route_place's, the one placement step (ar-11070).
-# ROUTE_CANDS lists every harness it allows, "<harness> <model>" a line in its order; ROUTE_HARNESS and ROUTE_MODEL are the first.
+# ROUTE_CANDS lists every harness it allows, "<harness> <model>" a line in its order, set when it returns 0; ROUTE_HARNESS and ROUTE_MODEL are route_place's.
 # Refused, it returns 2 rather than 1 when claude was its one candidate (store claude-only), never on the trainee floor, whose candidates are its harness alone.
 route() {
-  local it="$1" verdict="$2" cands h m src tier pinned=0 overflow excl='' erc='' hl pwhy project trn why=()
-  ROUTE_HARNESS='' ROUTE_MODEL='' ROUTE_WHY='' ROUTE_CANDS=''
+  local it="$1" verdict="$2" cands h m src tier pinned=0 overflow excl='' erc='' hl pwhy project trn why=() ok=''
+  ROUTE_WHY=''
   project=$(jq -r '.project // ""' <<<"$it")
   item_pinned "$it" && pinned=1
   if [ "$pinned" = 1 ]; then cands=$(jq -c '[{harness: .agent, model: (.model // ""), fit: 0}]' <<<"$it")
@@ -595,7 +595,7 @@ route() {
   while read -r h m; do
     if [ "$h" = claude ]; then
       [ "${CLAUDE_FULL:-0}" = 0 ] || { why+=("claude: the Claude pace target is full"); continue; }
-      [ "${ACCT_RC:-1}" = 0 ] && { ROUTE_CANDS+="claude "$'\n'; continue; }
+      [ "${ACCT_RC:-1}" = 0 ] && { ok+="claude "$'\n'; continue; }
       why+=("claude: no account has room"); continue
     fi
     src=$(harness_source "$h") hl=0
@@ -620,7 +620,7 @@ route() {
       ! { [ -n "$(harness_sandbox "$h")" ] && trainee_why "$it" "$h" >/dev/null; }; then
       why+=("$h: tier $tier is past the unattended ceiling")
     elif pwhy=$(source_held_why "$h" "$m" "$src"); then why+=("$h: $pwhy")
-    else ROUTE_CANDS+="$h $m"$'\n'
+    else ok+="$h $m"$'\n'
     fi
   done < <(jq -r --slurpfile c <(printf '%s\n' "$cands") --arg d "${ACCT_DIR:-}" --slurpfile map "$HARNESSES" '. as $r | ($map[0].harnesses // {}) as $hs
       | $c[0] | map(.rank = (if .harness == "claude" then ([$r.accounts[]? | select(.dir == $d) | .rank] | first)
@@ -629,6 +629,6 @@ route() {
     # No readable map: claude is the one harness a start could launch.
     jq -r '.[] | select(.harness == "claude") | "claude "' <<<"$cands")
   ROUTE_WHY=$(printf '%s; ' "${why[@]}"); ROUTE_WHY=${ROUTE_WHY%; }
-  [ -z "$ROUTE_CANDS" ] || { read -r ROUTE_HARNESS ROUTE_MODEL <<<"$ROUTE_CANDS"; return 0; }
+  [ -z "$ok" ] || { ROUTE_CANDS=$ok; return 0; }
   [ "${TRAINEE_PASS:-0}" = 0 ] && dispatch_store claude-only <<<"$cands" && return 2; return 1   # mechanism: the trainee floor's own mark
 }

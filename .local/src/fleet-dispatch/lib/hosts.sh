@@ -460,7 +460,7 @@ remote_open() {
 # item several times (pick_item, unplaced) sets HOST_AGENT_IT to the item and HOST_AGENT_IS to its answer, read once.
 host_agent() {
   [ "${HOST_AGENT_IT-}" != "$1" ] || { [ -z "${HOST_AGENT_IS:-}" ] || echo "$HOST_AGENT_IS"; return 0; }
-  local agent login=''
+  local agent login='' ACCT_RC=${ACCT_RC-}
   if lease_item "$1"; then login=$(lease_host "$1") && [ -n "$login" ] || return 0; fi
   # A red stays here, unless it needs the cluster login another machine holds: its session found it cannot
   # fix the red here, and nowhere else may start it (lease_why). Red ar-7312, needs:cluster after its
@@ -471,7 +471,7 @@ host_agent() {
   if [ "${TRAINEE_PASS:-0}" = 1 ] && [ -n "${TRAINEE_HARNESS:-}" ]; then agent=$TRAINEE_HARNESS; else
     # route's pick from the cached verdict (lane_cached) and the caller's account room, read now when it read none; the item's own agent when it picks none.
     agent=$([ -n "${ACCT_RC-}" ] || { ACCT_RC=0; acct_room || ACCT_RC=$?; }
-      if route "$1" "$(lane_cached "$(jq -r .slug <<<"$1")")"; then echo "$ROUTE_HARNESS"; else jq -r '.agent // "claude"' <<<"$1"; fi)
+      if route "$1" "$(lane_cached "$(jq -r .slug <<<"$1")")"; then echo "${ROUTE_CANDS%% *}"; else jq -r '.agent // "claude"' <<<"$1"; fi)
   fi
   [ -z "$(resume_thread "$1" "$agent")" ] || return 0
   echo "$agent"
@@ -651,33 +651,36 @@ place_ahead() {
 # Before it, a cached verdict was routed against here and dropped before its fresh one could move it, so with razer-laptop
 # holding the lease (no codex login) no codex item left it (ar-11070); placement by a fresh verdict was ar-10376.
 route_place() {
-  local it=$1 h m pwhy host slug cands movable=0 why=() from=${PLACE_HOST:-${FLEET_HOST:-this machine}}
-  ROUTE_HOST=${PLACE_HOST:-}
+  local it=$1 h m pwhy host at='' ok=0 w slug cands movable=0 why=() from=${PLACE_HOST:-${FLEET_HOST:-this machine}}
   route "$it" "$2" || return
-  cands=$ROUTE_CANDS ROUTE_HARNESS='' ROUTE_MODEL=''
+  cands=$ROUTE_CANDS
   [ ${#HOST_PROBE[@]} -gt 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ] && { [ -n "${PLACE_HOST:-}" ] || [ -n "$(host_agent "$it")" ]; } && movable=1   # mechanism: the trainee floor's own mark
+  # From here host_agent answers the candidate being placed (place_host's takers), not the item's cached verdict.
+  local HOST_AGENT_IT=$it HOST_AGENT_IS
   slug=$(jq -r .slug <<<"$it")
   while read -r h m; do
     if [ -n "${PLACE_HOST:-}" ]; then
-      host_runs "$PLACE_HOST" "$h" && { ROUTE_HARNESS=$h ROUTE_MODEL=$m; return 0; }
+      host_runs "$PLACE_HOST" "$h" && { ok=1 at=$PLACE_HOST; break; }
       pwhy="placed on $PLACE_HOST, which does not run it (its kit and fleet_harnesses, fleet-dispatch hosts)"
     else
       here_src_read "$(harness_source "$h")"
       pwhy=$(here_source_why "$h")
-      [ -n "$pwhy" ] || { ROUTE_HARNESS=$h ROUTE_MODEL=$m; return 0; }
+      [ -n "$pwhy" ] || { ok=1; break; }
       pwhy="${pwhy#"$h "}, and this start is here"
     fi
+    HOST_AGENT_IS=$h
     if [ "$movable" = 1 ] && [ -z "$(resume_thread "$it" "$h")" ]; then
-      if host=$(HOST_AGENT_IT=$it HOST_AGENT_IS=$h; place_host "$it" || place_host "$it" last); then
+      if host=$(place_host "$it" || place_host "$it" last); then
         say "queue item $slug moves from $from to $host: its lane verdict runs it on $h, and $pwhy"
-        ROUTE_HARNESS=$h ROUTE_MODEL=$m ROUTE_HOST=$host; return 0
+        ok=1 at=$host; break
       fi
       say "queue item $slug stays on $from: its lane verdict runs it on $h, $pwhy, and no fleet worker that runs $h has room"
     fi
     why+=("$h: $pwhy")
   done < <(printf "%s" "$cands")
-  [ ${#why[@]} = 0 ] || { ROUTE_WHY=${ROUTE_WHY:+$ROUTE_WHY; }$(printf '%s; ' "${why[@]}"); ROUTE_WHY=${ROUTE_WHY%; }; }
-  return 1
+  [ "$ok" = 1 ] || { h='' m=''; w=$(printf '%s; ' ${ROUTE_WHY:+"$ROUTE_WHY"} "${why[@]}"); ROUTE_WHY=${w%; }; }
+  ROUTE_HARNESS=$h ROUTE_MODEL=$m ROUTE_HOST=$at
+  [ "$ok" = 1 ]
 }
 
 # oom_here <item json> -- an earlier run of the item was OOM-killed on this machine (`oom:` lists $FLEET_HOST): place_host

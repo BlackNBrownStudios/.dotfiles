@@ -849,7 +849,7 @@ start_run() {
 # has room (an Opus item while only lazer-reserve has room, a pinned harness whose source is spent), its
 # project is hidden here: the pass goes on to the next item, which may.
 start_item_prep() {
-  local it="$1" i="$2" slug verdict='' cached floor='' harness=claude rrc=0 ROUTE_HOST=''
+  local it="$1" i="$2" slug verdict='' cached floor='' harness=claude rrc=0 ROUTE_HARNESS='' ROUTE_MODEL='' ROUTE_HOST=''
   local ACCT_ROWS='' ACCT_DIR='' ACCT_WHY ACCT_PAST_PACE ACCT_RC=0 SHORT_PASS=${SHORT_PASS:-0}
   slug=$(jq -r .slug <<<"$it")
   r_slug[i]=$slug r_host[i]=${PLACE_HOST:-} r_harness[i]='' r_floor[i]='' r_verdict[i]='' r_acct[i]='' r_model[i]='' r_paced[i]=0
