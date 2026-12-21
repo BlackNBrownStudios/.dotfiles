@@ -25,6 +25,7 @@ pub mod pass_log;
 pub mod records;
 pub mod restore;
 pub mod rollup;
+pub mod round_steps;
 pub mod rowfacts;
 pub mod runnow;
 pub mod scope;
