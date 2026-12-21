@@ -2,6 +2,7 @@
 //! resume prompt and command, the flags a resume keeps, and the shell and dialog readers. No tmux,
 //! no /proc, no process: each takes its facts as arguments.
 
+use crate::store::text::cut;
 use agent_core::conf::shell_quote;
 
 /// The `from` of a session that ran on the gateway, the name agent-panel gives it: never an account dir.
@@ -226,11 +227,6 @@ impl Shell {
     pub fn line(&self) -> String {
         format!("{}  {}", self.pid, self.cmd)
     }
-}
-
-/// `s` cut to `n` characters.
-pub fn cut(s: &str, n: usize) -> String {
-    s.chars().take(n).collect()
 }
 
 /// Why park must not stop these shells, or `None` when every one is a remote wait. A local run is

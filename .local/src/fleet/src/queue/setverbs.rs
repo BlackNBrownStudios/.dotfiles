@@ -10,9 +10,9 @@ use super::addops::die;
 use super::itemevent::{self, Event};
 use super::reads::setting;
 use super::{cli, gate, hold, setops, story, storyprio, writers};
-use crate::ask::reply::oneline;
-use crate::ask::set::{pair, rewrite, write_header};
 use crate::clock;
+use crate::store::set::{pair, rewrite, write_header};
+use crate::store::text::oneline;
 use project_map::Registry;
 use std::fs::File;
 use std::io::IsTerminal;
@@ -71,7 +71,7 @@ pub(super) fn synced(run: impl FnOnce(&Setting) -> i32) -> i32 {
         Err(rc) => return rc,
     };
     let rc = run(&s);
-    crate::ask::cli::sync_after(&s.dir);
+    crate::store::sync_after(&s.dir);
     rc
 }
 

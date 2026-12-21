@@ -145,16 +145,18 @@ def planted_controls():
     """The planted controls: an upward import, one inside a multi-line group, and a cap overrun each fail; the same
     tree with them blanked into comments and strings, a sideways and a downward import passes. Against a base, a head
     conf that drops the importer's module line, moves the imported tool down a layer or raises the max still fails its planted import."""
-    conf = ('layer 1 agent-queue\nlayer 2 agent-ask claude-acct\nlayer 3 fleet-bench\n'
-            'module agent-queue queue\nmodule agent-ask ask\nmodule claude-acct acct\nmodule fleet-bench bench\n'
+    conf = ('layer 1 agent-queue fleet-store\nlayer 2 agent-ask claude-acct\nlayer 3 fleet-bench\n'
+            'module agent-queue queue\nmodule fleet-store store\nmodule agent-ask ask\nmodule claude-acct acct\nmodule fleet-bench bench\n'
             'upward agent-queue agent-ask 1 ar-0\n')
     clean = {'queue/a.rs': 'use crate::ask::set;\n// use crate::bench::x;\nconst S: &str = "crate::acct";\n'
              'const R: &str = r#"crate::bench"#;\nconst C: char = \'"\';\n/* crate::bench /* nested */ crate::acct */\n',
              'ask/b.rs': 'use crate::{clock, acct::x};\nuse crate::queue::y;\n',
+             'store/mod.rs': 'use crate::queue::item;\n',
              'acct/c.rs': 'use crate::queue::item;\n', 'bench.rs': 'fn f() { crate::queue::z(); crate::ask::w(); }\n'}
     planted = {'up': {'queue/c.rs': 'fn g() { crate::bench::x(); }\n'},
                'group': {'queue/d.rs': 'use crate::{\n    clock,\n    acct::{p, q},\n};\n'},
-               'cap': {'queue/e/f.rs': 'use crate::ask::other;\n'}}
+               'cap': {'queue/e/f.rs': 'use crate::ask::other;\n'},
+               'store-up': {'store/write.rs': 'use crate::ask::answer;\n'}}
     loosened = {'no-module': conf.replace('module agent-queue queue\n', ''),
                 'layer-down': conf.replace('layer 3 fleet-bench', 'layer 1 fleet-bench'),
                 'max-up': conf.replace('agent-ask 1 ar-0', 'agent-ask 9 ar-0')}
@@ -171,7 +173,7 @@ def planted_controls():
                 write_tree(root, {COUPLING_CONF: head})
             write_tree(root, {f'{SRC}/{k}': v for k, v in extra.items()})
             got = upward_imports(root, 'HEAD' if head is not None else None)
-        if (got != []) if name.startswith('clean') else not (got and got[0].startswith('agent-queue (layer 1) imports')):
+        if (got != []) if name.startswith('clean') else not (got and got[0].startswith(('fleet-store' if name == 'store-up' else 'agent-queue') + ' (layer 1) imports')):
             print(f'lint-layers self-test: the {name} tree {"failed" if got else "passed"}: {got}', file=sys.stderr)
             ok = False
     return 0 if ok else 1

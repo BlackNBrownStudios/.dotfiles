@@ -766,7 +766,7 @@ fn resolve_phases(
     };
     drop(lock);
     if wrote {
-        crate::ask::cli::sync_after(dir);
+        crate::store::sync_after(dir);
     }
     Ok(None)
 }
