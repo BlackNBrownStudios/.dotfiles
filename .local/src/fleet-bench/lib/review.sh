@@ -60,14 +60,15 @@ pr_ci() {
   # A GitHub repo that moved is in the ledger under the slug GitHub answers now (repo_moved), while
   # its merges keep the slug they were recorded under: the 2026-12-07 merges of Kblack0610/.dotfiles
   # read "not in the run ledger" and were left out for good (ar-9067). The row keeps the recorded slug.
-  # GitHub unreadable (repo_moved exit 2) cannot count it now, so it holds the cursor. The first
+  # GitHub unreadable (repo_moved exit 2), or a code the rule does not name (127 unbuilt fleet-forge,
+  # 64 usage), cannot count it now, so it holds the cursor. The first
   # read's "not in the run ledger" is said only when no move answers, so a moved repo's PR it counts
   # prints nothing (a 6-day review printed it for 180 counted PRs).
   if [ "$rc" -eq 3 ] && [[ "$1" != */*/* ]]; then
     mrc=0; moved=$(repo_moved "$1") || mrc=$?
   fi
   [ "$mrc" -eq 0 ] || cat "$err" >&2
-  [ "$mrc" -ne 2 ] || return 1
+  [ "$mrc" -lt 2 ] || return 1
   if [ "$mrc" -eq 0 ]; then
     rc=0; runs=$("$SCHEDULES_SYNC" runs "$moved" --branch "$branch" --until "$merged") || rc=$?
   fi
