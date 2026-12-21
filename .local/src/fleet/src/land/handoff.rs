@@ -1,0 +1,137 @@
+//! `agent-land store handoff-prune -- NOTES`: the handoff notes' retention (ar-10961). A note is read by
+//! the session its item starts next and by nothing after, and 451 sat in the store on 2026-12-21. Each
+//! checks-wait handoff (`wait_handoff`) removes the notes in NOTES older than land.HANDOFF_KEEP_D days
+//! (`AGENT_LAND_HANDOFF_KEEP_D` wins) that no queued, running or review item names; an item records its
+//! note's path in `handoff:`. The prune never stops a landing: an unreadable keep or queue store prunes
+//! nothing and says why on stderr.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+const KEY: &str = "land.HANDOFF_KEEP_D";
+
+/// The queue states whose items may still read their note.
+const OPEN: [&str; 3] = ["queued", "running", "review"];
+
+/// The keep in days, from the env or the setting; Err says why.
+fn keep_days() -> Result<u64, String> {
+    let v = match std::env::var("AGENT_LAND_HANDOFF_KEEP_D") {
+        Ok(v) if !v.is_empty() => v,
+        _ => crate::front::settings()?.get(KEY)?,
+    };
+    v.trim().parse().ok().filter(|n| *n > 0).ok_or(format!(
+        "{KEY} {v:?} is not a whole number above 0 (AGENT_LAND_HANDOFF_KEEP_D wins)"
+    ))
+}
+
+/// Every open item's text, one string per item file.
+fn open_items(queue: &Path) -> Vec<String> {
+    let mut texts = Vec::new();
+    let mut dirs: Vec<PathBuf> = OPEN.iter().map(|s| queue.join(s)).collect();
+    while let Some(d) = dirs.pop() {
+        for e in fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else if let Ok(t) = fs::read_to_string(&p) {
+                texts.push(t);
+            }
+        }
+    }
+    texts
+}
+
+/// The notes in NOTES last modified before CUT that no item in TEXTS names, by file name.
+pub(super) fn stale(notes: &Path, cut: SystemTime, texts: &[String]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for e in fs::read_dir(notes).into_iter().flatten().flatten() {
+        let p = e.path();
+        let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let old = e
+            .metadata()
+            .ok()
+            .filter(|m| m.is_file())
+            .and_then(|m| m.modified().ok())
+            .is_some_and(|t| t < cut);
+        if old && name.ends_with(".md") && !texts.iter().any(|t| t.contains(name)) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// The op: remove the stale notes in NOTES. Always exit 0.
+pub(super) fn prune(notes: &Path) -> i32 {
+    let keep = match keep_days() {
+        Ok(k) => k,
+        Err(why) => {
+            crate::call::say("agent-land", &format!("{why}; no handoff note pruned"));
+            return 0;
+        }
+    };
+    let queue = agent_core::store::env_dir("AGENT_QUEUE_DIR", "queue");
+    if !queue.is_dir() {
+        crate::call::say(
+            "agent-land",
+            &format!(
+                "no queue store at {}; no handoff note pruned",
+                queue.display()
+            ),
+        );
+        return 0;
+    }
+    let cut = SystemTime::now() - Duration::from_secs(keep * 86_400);
+    for p in stale(notes, cut, &open_items(&queue)) {
+        let _ = fs::remove_file(p);
+    }
+    0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_util::{write, Scratch};
+
+    fn aged(p: &Path, days: u64) {
+        let t = SystemTime::now() - Duration::from_secs(days * 86_400);
+        fs::File::options()
+            .write(true)
+            .open(p)
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
+    }
+
+    #[test]
+    fn a_note_past_the_keep_that_no_open_item_names_is_stale_and_a_named_or_fresh_one_is_not() {
+        let s = Scratch::new("handoff-prune");
+        let (notes, queue) = (s.0.join("handoffs"), s.0.join("queue"));
+        for (n, d) in [
+            ("gone-land-o-r-1.md", 20),
+            ("open-land-o-r-2.md", 20),
+            ("fresh-land-o-r-3.md", 2),
+        ] {
+            write(&notes.join(n), "x\n");
+            aged(&notes.join(n), d);
+        }
+        write(&notes.join("old.txt"), "x\n");
+        aged(&notes.join("old.txt"), 20);
+        let named = format!("handoff: {}\n", notes.join("open-land-o-r-2.md").display());
+        write(&queue.join("review/open.md"), &named);
+        write(&queue.join("done/gone.md"), "handoff: gone-land-o-r-1.md\n");
+        let cut = SystemTime::now() - Duration::from_secs(14 * 86_400);
+        let got = stale(&notes, cut, &open_items(&queue));
+        assert_eq!(
+            got,
+            vec![notes.join("gone-land-o-r-1.md")],
+            "a done item does not keep its note"
+        );
+        // NEGATIVE CONTROL: a keep longer than the oldest note keeps every one.
+        let cut = SystemTime::now() - Duration::from_secs(30 * 86_400);
+        assert!(stale(&notes, cut, &open_items(&queue)).is_empty());
+        assert!(stale(&s.0.join("missing"), cut, &[]).is_empty());
+    }
+}

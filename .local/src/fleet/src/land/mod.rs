@@ -12,6 +12,7 @@ pub mod body;
 pub mod cli;
 #[cfg(test)]
 mod fake;
+mod handoff;
 pub mod open_prs;
 pub mod plumb;
 pub mod pr;
