@@ -6,9 +6,9 @@
 use super::op::{json_of, Ops};
 use crate::call::{emit, need, say, whole, Call};
 use crate::json::Value;
+use agent_core::files::{append, with_suffix};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Write;
 use std::path::Path;
 
 const PHASES: [&str; 6] = [
@@ -26,7 +26,6 @@ struct Round {
     launch: BTreeMap<String, u64>,
     pull: BTreeMap<String, u64>,
     slowest: Option<(String, String, u64)>,
-    slow_pull: Option<(String, u64)>,
 }
 
 fn seconds(path: &Path) -> Option<u64> {
@@ -45,7 +44,6 @@ impl Round {
             launch: BTreeMap::new(),
             pull: BTreeMap::new(),
             slowest: None,
-            slow_pull: None,
         };
         for row in rows.lines().filter(|row| !row.is_empty()) {
             let mut fields = row.splitn(3, '\t');
@@ -70,28 +68,30 @@ impl Round {
             let Some(s) = seconds(&dir.join(format!("pull.{host}"))) else {
                 continue;
             };
-            if r.slow_pull.as_ref().is_none_or(|(_, old)| s > *old) {
-                r.slow_pull = Some((host.into(), s));
-            }
             r.pull.insert(host.into(), s);
         }
         r
     }
 
     fn summary(&self) -> String {
-        let [pick, before, launches, finish, after, pull] = self.phases;
-        let mut line = format!(
-            "round steps: {} starts, pick {pick}s, push before {before}s, launches {launches}s",
-            self.starts
-        );
-        if let Some((item, host, _)) = &self.slowest {
-            line.push_str(&format!(" (slowest {item} on {host})"));
-        }
-        line.push_str(&format!(
-            ", finish {finish}s, push after {after}s, pull {pull}s"
-        ));
-        if let Some((host, _)) = &self.slow_pull {
-            line.push_str(&format!(" (slowest {host})"));
+        let mut line = format!("round steps: {} starts", self.starts);
+        for (phase, secs) in PHASES.iter().zip(self.phases) {
+            line.push_str(&format!(", {} {secs}s", phase.replace('_', " ")));
+            let slow = match *phase {
+                "launches" => self
+                    .slowest
+                    .as_ref()
+                    .map(|(item, host, _)| format!("{item} on {host}")),
+                "pull" => self
+                    .pull
+                    .iter()
+                    .max_by_key(|(_, secs)| *secs)
+                    .map(|(host, _)| host.clone()),
+                _ => None,
+            };
+            if let Some(slow) = slow {
+                line.push_str(&format!(" (slowest {slow})"));
+            }
         }
         line.push_str(&format!("; {}s in all", self.phases.iter().sum::<u64>()));
         let hosts: Vec<String> = self
@@ -112,32 +112,26 @@ impl Round {
             Value::Obj(map.iter().map(|(h, s)| (h.clone(), num(*s))).collect())
         };
         let (item, host, secs) = self.slowest.clone().unwrap_or_default();
+        let phases = PHASES
+            .iter()
+            .zip(self.phases)
+            .map(|(p, s)| ((*p).into(), num(s)))
+            .collect();
+        let slowest = Value::obj(vec![
+            ("item", Value::Str(item)),
+            ("host", Value::Str(host)),
+            ("secs", num(secs)),
+        ]);
         Value::obj(vec![
             ("ts", Value::Str(ts.into())),
             ("starts", num(self.starts as u64)),
             ("secs", num(self.phases.iter().sum())),
-            (
-                "phases",
-                Value::Obj(
-                    PHASES
-                        .iter()
-                        .zip(self.phases)
-                        .map(|(p, s)| ((*p).into(), num(s)))
-                        .collect(),
-                ),
-            ),
+            ("phases", Value::Obj(phases)),
             ("pick_marks", marks),
             ("nested", Value::Bool(nested)),
             ("launch", host_map(&self.launch)),
             ("pull", host_map(&self.pull)),
-            (
-                "slowest",
-                Value::obj(vec![
-                    ("item", Value::Str(item)),
-                    ("host", Value::Str(host)),
-                    ("secs", num(secs)),
-                ]),
-            ),
+            ("slowest", slowest),
         ])
     }
 }
@@ -147,17 +141,12 @@ fn append_record(log: &Path, keep: usize, record: &Value) -> std::io::Result<()>
         fs::create_dir_all(parent)?;
     }
     let line = format!("{}\n", record.to_json());
-    fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(log)?
-        .write_all(line.as_bytes())?;
+    append(log, &line)?;
     let text = fs::read_to_string(log)?;
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     // mechanism: the existing round log retains its last keep lines after 100 extra records.
     if lines.len() > keep.saturating_add(100) {
-        let mut tmp = log.as_os_str().to_owned();
-        tmp.push(format!(".{}", std::process::id()));
+        let tmp = with_suffix(log, &format!(".{}", std::process::id()));
         let result = fs::write(&tmp, lines[lines.len() - keep..].concat())
             .and_then(|()| fs::rename(&tmp, log));
         if result.is_err() {
