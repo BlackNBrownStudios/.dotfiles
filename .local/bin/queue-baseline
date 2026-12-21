@@ -275,7 +275,7 @@ def cmd_latency(args):
 
 # The env an agent session exports that would make a scratch add another item's child or read the live store;
 # the test harness keeps the same list for its sandbox (tests/helpers/suite_home.bash), so add a new one to both.
-SCRATCH_UNSET = ("AGENT_QUEUE_ITEM", "AGENTCTL_STATE", "AGENTCTL_STATE_DIR", "AGENTCTL_NAME", "AGENTCTL_INBOX",
+SCRATCH_UNSET = ("AGENT_QUEUE_ITEM", "AGENTCTL_STATE_DIR", "AGENTCTL_NAME", "AGENTCTL_INBOX",
                  "AGENT_ADMISSION_FILE", "AGENT_FLOW_FILE", "CLAUDE_CONFIG_DIR", "PASS_TOOLS", "FLEET_HOSTS_JSON")
 # The brief's bar for a project page (agent-runtime brief 2026-11-05: "opens in under 2 seconds").
 PAGE_BAR_MS = 2000

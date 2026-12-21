@@ -82,25 +82,14 @@ setup() {
   [ "${#missing[@]}" -eq 0 ] || { printf 'unlinted: %s\n' "${missing[@]}" >&2; return 1; }
 }
 
-# The state-dir resolvers (agentctl_state_dir.bats tests their behaviour) must stay byte-identical in precedence. They are in separate
-# files that no single change touches together, which is exactly how they came
-# apart the first time. Written as a scan so a NEW reader that honours only one
-# name is caught the day it lands, rather than the day someone sets a variable.
-@test "every state-dir resolver honours BOTH names" {
-  local offenders=()
-  local f
-  for f in .local/bin/agentctl .local/lib/agent-proof.sh \
-           .local/src/tmux/fleet.sh .local/bin/agent-mqtt-publish .local/src/fleet-bench/fleet-bench; do
-    # the line that establishes the state dir must mention both names
-    grep -qE 'AGENTCTL_STATE_DIR:-\$\{?AGENTCTL_STATE' "$REPO_ROOT/$f" || offenders+=("$f")
-  done
-  assert [ "${#offenders[@]}" -eq 0 ]
-  # A NEW resolver anywhere under .local must join the list in this test rather than
-  # quietly honouring one name. The count is also the empty-input guard: if the
-  # grep matched nothing at all, this fails rather than reading as "all fine".
-  # -I: a built binary that embeds agent-proof.sh (agent_core::verdicts, include_str!) is no resolver.
-  run bash -c "grep -rlIE 'AGENTCTL_STATE_DIR:-\\\$\\{?AGENTCTL_STATE' '$REPO_ROOT'/.local | wc -l"
-  assert_output '5'
+# A split tool's libs block sets SPLIT_BIN unconditionally, so a `${SPLIT_BIN:-<own dir>}` fallback
+# (left from the monolith layout) never runs and only hides a missing block. The count of entries that
+# set it is the empty-input guard: a scan that found no libs block at all would read as clean.
+@test "no split tool falls back from SPLIT_BIN" {
+  run bash -c "grep -rlI '^SPLIT_BIN=' '$REPO_ROOT'/.local/src | wc -l"
+  [ "$output" -ge 4 ]
+  run grep -rnIF 'SPLIT_BIN:-' "$REPO_ROOT/.local"
+  assert_output ''
 }
 
 # The store registry: every ~/.agent store name the code spells has a line in

@@ -67,8 +67,8 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 
 set -uo pipefail
 
-# .local/bin: where the sibling tools and ../lib are. A tool folder gets it from SPLIT_BIN (the tool libs block).
-SESSIONS_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
+# .local/bin: where the sibling tools and ../lib are (SPLIT_BIN, set by the tool libs block).
+SESSIONS_BIN=$SPLIT_BIN
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/dotfiles-repos.sh"
 
