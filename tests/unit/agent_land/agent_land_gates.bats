@@ -500,7 +500,7 @@ EOF
   run "$LAND" 42 --item crit --partial
   assert_failure 5
   assert_output --partial 'queued validate-crit-01234567'
-  refute_output --partial 'could not cancel'
+  refute_output --partial 'could not drop'
   # #43's live item is neither cancelled nor replaced; #42 got its own, whose brief lands it --partial.
   assert_equal "$(agent-queue show validate-crit-89abcdef --json | jq -r '"\(.state) \(.status // "")"')" 'running '
   run agent-queue show validate-crit-01234567 --json

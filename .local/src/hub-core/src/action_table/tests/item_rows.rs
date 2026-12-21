@@ -28,11 +28,7 @@ fn each_item_row_runs_its_agent_queue_verb_after_a_confirm() {
             &[("target", "a-1"), ("why", "flaky gate")],
             "agent-queue reopen a-1 --why flaky gate",
         ),
-        (
-            "item-cancel",
-            &[("target", "a-1")],
-            "agent-queue cancel a-1",
-        ),
+        ("item-cancel", &[("target", "a-1")], "agent-queue drop a-1"),
     ];
     for (name, kv, want) in cases {
         let (r, said) = ran(name, kv, false);

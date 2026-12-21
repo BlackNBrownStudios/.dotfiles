@@ -38,7 +38,7 @@ const CONTROLS: &[&str] = &[
     "notes projects --target",
     "notes projects --release",
     "settings promote",
-    "agent-queue cancel",
+    "agent-queue drop",
     "agent-queue bump",
     "claude-acct park",
     "claude-acct unpark",

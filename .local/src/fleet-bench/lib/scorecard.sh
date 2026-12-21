@@ -164,7 +164,7 @@ cmd_scorecard() {
     echo
     sizes_section "$t"
     echo
-    sections_section "$t"
+    bench_store sections-section --now "$t"
     echo
     depth_section "$t"
     echo

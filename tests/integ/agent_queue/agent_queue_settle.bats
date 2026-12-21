@@ -7,23 +7,23 @@ load 'common'
 
 @test "cancel moves a queued item to done, and kills the session dispatch made for a running item" {
   "$AQ" add --project game --slug q "q"
-  run "$AQ" cancel q
+  run "$AQ" drop q
   assert_success
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-q.md)" status)" = cancelled ]
   run grep -c kill-session "$NOTES_FIXTURE/calls.log"
   assert_output 0
   "$AQ" add --project game --running --session game-agent-2 --slug r "r"
   "$AQ" set r origin=run
-  run "$AQ" cancel r
+  run "$AQ" drop r
   assert_success
   run grep -- "-L lab kill-session -t =game-agent-2" "$NOTES_FIXTURE/calls.log"
   assert_success
-  run "$AQ" cancel r
+  run "$AQ" drop r
   assert_failure; assert_output --partial "nothing active"
   # fleet-dispatch writes <server>:<tmux session>: the kill goes to that server.
   "$AQ" add --project game --running --session default:game-agent-3 --slug s "s"
   "$AQ" set s origin=hand
-  run "$AQ" cancel s
+  run "$AQ" drop s
   assert_success
   run grep -- "-L default kill-session -t =game-agent-3" "$NOTES_FIXTURE/calls.log"
   assert_success
@@ -35,7 +35,7 @@ load 'common'
   "$AQ" add --project game --running --from shepherd --session lab:game-agent-4 --slug mine "mine"
   "$AQ" set mine origin=run
   echo game-agent-4 > "$NOTES_FIXTURE/tmux.session"
-  TMUX="/tmp/tmux-1000/lab,1,0" AGENT_QUEUE_ITEM=mine run "$AQ" cancel mine --why "done another way"
+  TMUX="/tmp/tmux-1000/lab,1,0" AGENT_QUEUE_ITEM=mine run "$AQ" drop mine --why "done another way"
   assert_success
   assert_output --partial "left lab:game-agent-4 open: it is the caller's own session"
   run grep -c kill-session "$NOTES_FIXTURE/calls.log"
@@ -43,7 +43,7 @@ load 'common'
   # negative control: the same item closed from another session kills its session
   "$AQ" add --project game --running --from shepherd --session lab:game-agent-5 --slug theirs "theirs"
   "$AQ" set theirs origin=run
-  TMUX="/tmp/tmux-1000/lab,1,0" AGENT_QUEUE_ITEM=mine run "$AQ" cancel theirs --why "done another way"
+  TMUX="/tmp/tmux-1000/lab,1,0" AGENT_QUEUE_ITEM=mine run "$AQ" drop theirs --why "done another way"
   assert_success
   run grep -- "-L lab kill-session -t =game-agent-5" "$NOTES_FIXTURE/calls.log"
   assert_success
@@ -54,55 +54,55 @@ load 'common'
 }
 
 # ar-7884: ar-3360 and ar-3430 were cancelled as a duplicate and as done, and reap handed their rows back.
-@test "cancel --as done, duplicate or moot records cancel_as:, needs a why, and takes no other value" {
+@test "drop --as done, duplicate or moot records cancel_as:, needs a why, and takes no other value" {
   "$AQ" add --project game --from shepherd --slug d1 "d1"
   "$AQ" add --project game --from shepherd --slug d2 "d2"
   "$AQ" add --project game --from shepherd --slug d3 "d3"
-  run "$AQ" cancel d1 --as gone --why "x"
+  run "$AQ" drop d1 --as gone --why "x"
   assert_failure; assert_output --partial "is done, duplicate or moot, not gone"
-  run "$AQ" cancel d1 --as duplicate
+  run "$AQ" drop d1 --as duplicate
   assert_failure; assert_output --partial "duplicate drops the item's board row with its --why"
   [ -n "$(item queued d1)" ]
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel d1 --as duplicate --why "duplicate of d2"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop d1 --as duplicate --why "duplicate of d2"
   assert_success
   f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-d1.md)"
   [ "$(field "$f" cancel_as)" = duplicate ]
   [ "$(field "$f" cancel_why)" = "duplicate of d2" ]
-  # move done --status cancelled takes it too; a plain cancel records none, and no other move takes it
+  # move done --status cancelled takes it too; a plain drop records none, and no other move takes it
   run "$AQ" move d2 running --as done
   assert_failure; assert_output --partial "and --ask record a cancel"
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" move d2 done --status cancelled --as done --why "landed by #12"
   assert_success
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-d2.md)" cancel_as)" = done ]
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel d3 --why "blocked"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop d3 --why "blocked"
   assert_success
   [ -z "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-d3.md)" cancel_as)" ]
 }
 
 # ar-8161: sessions cancelled moot, stale and owned-by work plainly, and agent-land so cancelled a validate item
 # whose PR head moved; reap read each as a failed run, un-started the row, and the next fill ran it again.
-@test "a session's plain cancel of a row item is refused; --as moot or a terminal cancel closes it" {
+@test "a session's plain drop of a row item is refused; --as moot or a terminal drop closes it" {
   "$AQ" add --project game --from board:game:g2-7 --slug r1 "row work" >/dev/null
   "$AQ" add --project game --from shepherd --slug r2 "linked row work" >/dev/null
   "$AQ" set r2 row=game:g2-8 >/dev/null
   "$AQ" add --project game --from board:game:g2-9 --slug r3 "row work, the human's hand" >/dev/null
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel r1 --why "moot: the loader rewrite removed it"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop r1 --why "moot: the loader rewrite removed it"
   assert_failure
-  assert_output --partial "r1 works board row game:g2-7, and a plain cancel hands that row back to run again"
+  assert_output --partial "r1 works board row game:g2-7, and a plain drop hands that row back to run again"
   # Owned by another item: the refusal points at a return gated on the owner's row (agent_queue_move.bats tests that gate).
   assert_output --partial "agent-queue return r1"
   assert_output --partial "--gate after/<that item's row id>"
   AGENT_QUEUE_ITEM=sweeper run "$AQ" move r2 done --status cancelled --why "stale"
   assert_failure; assert_output --partial "r2 works board row game:g2-8"
   [ -n "$(item queued r1)" ] && [ -n "$(item queued r2)" ]
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel r1 --as moot --why "moot: the loader rewrite removed it"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop r1 --as moot --why "moot: the loader rewrite removed it"
   assert_success
   [ "$(field "$(done_item r1)" cancel_as)" = moot ]
   AGENT_QUEUE_ITEM=sweeper run "$AQ" move r2 done --status cancelled --as moot --why "stale: the watch it fixed is gone"
   assert_success
   [ "$(field "$(done_item r2)" cancel_as)" = moot ]
   # NEGATIVE CONTROL: the human at a terminal is not held, and records no canceller.
-  run "$AQ" cancel r3
+  run "$AQ" drop r3
   assert_success
   [ -z "$(field "$(done_item r3)" cancel_as)" ]
 }
@@ -111,11 +111,11 @@ load 'common'
 @test "cancel from a session needs --why, and records who and why on the item and in the event" {
   "$AQ" add --project game --from shepherd --slug w1 "w1"
   "$AQ" add --project game --from shepherd --slug w2 "w2"
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel w1
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop w1
   assert_failure; assert_output --partial "needs --why"
   [ -n "$(item queued w1)" ]
   : > "$NOTES_FIXTURE/calls.log"
-  CLAUDE_CODE_SESSION_ID=sess-9 AGENT_QUEUE_ITEM=other run "$AQ" cancel w1 --why "superseded by w2"
+  CLAUDE_CODE_SESSION_ID=sess-9 AGENT_QUEUE_ITEM=other run "$AQ" drop w1 --why "superseded by w2"
   assert_success
   f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-w1.md)"
   [ "$(field "$f" status)" = cancelled ]
@@ -124,23 +124,23 @@ load 'common'
   assert_called "--action item-cancelled"
   assert_called "--by sess-9 --why superseded by w2"
   # a script with only the item slug is named by it
-  AGENT_QUEUE_ITEM=sweeper run "$AQ" cancel w2
+  AGENT_QUEUE_ITEM=sweeper run "$AQ" drop w2
   assert_failure; assert_output --partial "needs --why"
-  AGENT_QUEUE_ITEM=sweeper run "$AQ" cancel w2 --why "dup"
+  AGENT_QUEUE_ITEM=sweeper run "$AQ" drop w2 --why "dup"
   assert_success
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-w2.md)" cancelled_by)" = sweeper ]
 }
 
 @test "cancel at a terminal with no session needs no --why and writes no canceller" {
   "$AQ" add --project game --slug h1 "h1"
-  run "$AQ" cancel h1
+  run "$AQ" drop h1
   assert_success
   f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-h1.md)"
   [ "$(field "$f" status)" = cancelled ]
   [ -z "$(field "$f" cancelled_by)" ]
   [ -z "$(field "$f" cancel_why)" ]
   "$AQ" add --project game --slug h2 "h2"
-  run "$AQ" cancel h2 --why "not needed"
+  run "$AQ" drop h2 --why "not needed"
   assert_success
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-h2.md)" cancel_why)" = "not needed" ]
 }
@@ -211,27 +211,27 @@ load 'common'
 @test "return of an item already behind a dead after: keeps that root cause" {
   "$AQ" add --project game --from shepherd --slug va "a"
   legacy vb "after: va" --project game --from shepherd "b"
-  CLAUDE_CODE_SESSION_ID=sess-1 "$AQ" cancel va --why "set aside"
+  CLAUDE_CODE_SESSION_ID=sess-1 "$AQ" drop va --why "set aside"
   "$AQ" return vb --why "back"
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-vb.md)" cancel_cause)" = "after va closed cancelled by sess-1: set aside" ]
 }
 
-@test "negative control: a plain cancel of A still leaves B dead, and cancelling B records A as the cause" {
+@test "negative control: a plain drop of A still leaves B dead, and cancelling B records A as the cause" {
   "$AQ" add --project game --from shepherd --slug na "a"
   legacy nb "after: na" --project game --from shepherd "b"
   legacy nc "after: nb" --project game --from shepherd "c"
-  CLAUDE_CODE_SESSION_ID=sess-1 "$AQ" cancel na --why "set aside"
+  CLAUDE_CODE_SESSION_ID=sess-1 "$AQ" drop na --why "set aside"
   run bash -c "'$AQ' show nb --json | jq -r .hold"
   assert_output --partial "after na closed cancelled, dead"
   [ -n "$(item queued nb)" ]
   # the cleanup loop that cancels the dead ones leaves the root cause on each, down the chain
-  CLAUDE_CODE_SESSION_ID=sess-2 "$AQ" cancel nb --why "dead chain"
-  CLAUDE_CODE_SESSION_ID=sess-2 "$AQ" cancel nc --why "dead chain"
+  CLAUDE_CODE_SESSION_ID=sess-2 "$AQ" drop nb --why "dead chain"
+  CLAUDE_CODE_SESSION_ID=sess-2 "$AQ" drop nc --why "dead chain"
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-nb.md)" cancel_cause)" = "after na closed cancelled by sess-1: set aside" ]
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-nc.md)" cancel_cause)" = "after na closed cancelled by sess-1: set aside" ]
   # a cancel with nothing dead before it records no cause
   "$AQ" add --project game --slug nd "d"
-  "$AQ" cancel nd
+  "$AQ" drop nd
   [ -z "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-nd.md)" cancel_cause)" ]
 }
 
@@ -727,12 +727,12 @@ tags: validate" --project game --from shepherd "validate a"
   "$AQ" add --project game --from board:game:g2-9 --tags requested --slug asked "row the human asked for" >/dev/null
   "$AQ" add --project game --from shepherd --slug chore "chore" >/dev/null
   # The terminal cancel (no session env) is the human's: mkt-16 goes, and its chain is dead.
-  "$AQ" cancel mkt-16 >/dev/null
+  "$AQ" drop mkt-16 >/dev/null
   run bash -c "'$AQ' show mkt-17 --json | jq -r .hold"
-  assert_output --partial "a cancel by hand takes --why and --ask <an ask naming it, answered cancel or drop>"
+  assert_output --partial "a drop by hand takes --why and --ask <an ask naming it, answered cancel or drop>"
   # The replay: the dead-chain loop refuses every from: human item and the #requested one.
   for s in mkt-17 mkt-18 mkt-19 mkt-20 asked; do
-    CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel "$s" --why "dead chain"
+    CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop "$s" --why "dead chain"
     assert_failure; assert_output --partial "$s is work the human asked for"
     [ -n "$(item queued "$s")" ]
   done
@@ -740,40 +740,40 @@ tags: validate" --project game --from shepherd "validate a"
   assert_failure; assert_output --partial "work the human asked for"
   # An ask nobody has answered is no decision.
   ask p1 pending
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel mkt-17 --why "dead chain" --ask p1
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mkt-17 --why "dead chain" --ask p1
   assert_failure; assert_output --partial "ask p1 is pending"
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel mkt-17 --why "dead chain" --ask nope
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mkt-17 --why "dead chain" --ask nope
   assert_failure; assert_output --partial "no such ask"
   [ -n "$(item queued mkt-17)" ]
-  run "$AQ" cancel mkt-17 --ask "h1=a"
+  run "$AQ" drop mkt-17 --ask "h1=a"
   assert_failure; assert_output --partial "--ask takes an ask id"
   # An answer about other work is not about this item.
   ask h0 answered drop human
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel mkt-17 --why "dead chain" --ask h0
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mkt-17 --why "dead chain" --ask h0
   assert_failure; assert_output --partial "ask h0 does not name mkt-17"
   # A sibling slug is other work: grep -w read mkt-17 in mkt-17-2, and a period ends a sentence, not mkt-17.2 (ar-2717).
   ask s1 answered drop human
   echo "question: drop mkt-17-2 and mkt-17.2? they wait on mkt-16" >> "$AGENT_ASK_ROOT/game/s1.md"
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel mkt-17 --why "dead chain" --ask s1
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mkt-17 --why "dead chain" --ask s1
   assert_failure; assert_output --partial "ask s1 does not name mkt-17"
   # Only cancel or drop authorizes it, whatever the caller says: "keep" on an ask naming the item does not.
   ask k1 answered keep human
   echo "question: drop mkt-17? it waits on mkt-16, which you cancelled" >> "$AGENT_ASK_ROOT/game/k1.md"
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel mkt-17 --why "dead chain" --ask k1
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mkt-17 --why "dead chain" --ask k1
   assert_failure; assert_output --partial "ask k1 is answered keep, not cancel or drop"
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel mkt-17 --why "dead chain" --ask k1=keep
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mkt-17 --why "dead chain" --ask k1=keep
   assert_failure; assert_output --partial "--ask takes an ask id"
   # A free-text ask, or one whose options do not cancel, has no answer the guard reads as a cancel.
   printf 'id: f1\nstatus: answered\nanswer: sure, drop it\nanswered_by: human\nquestion: drop mkt-17?\n' > "$AGENT_ASK_ROOT/game/f1.md"
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel mkt-17 --why "dead chain" --ask f1
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mkt-17 --why "dead chain" --ask f1
   assert_failure; assert_output --partial "ask f1 offers no cancel or drop option"
   printf 'id: y1\nstatus: answered\noptions: yes|no\nanswer: yes\nanswered_by: human\nquestion: drop mkt-17?\n' > "$AGENT_ASK_ROOT/game/y1.md"
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel mkt-17 --why "dead chain" --ask y1
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mkt-17 --why "dead chain" --ask y1
   assert_failure; assert_output --partial "ask y1 offers no cancel or drop option"
   # A free-text answer on an ask with a drop option names none of them.
   ask t1 answered whatever human
   echo "question: drop mkt-17? it waits on mkt-16, which you cancelled" >> "$AGENT_ASK_ROOT/game/t1.md"
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel mkt-17 --why "dead chain" --ask t1
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mkt-17 --why "dead chain" --ask t1
   assert_failure; assert_output --partial "ask t1 is answered whatever, not cancel or drop"
   [ -n "$(item queued mkt-17)" ]
   # A conditional move that no longer applies is left alone (exit 3) before the guard reads it.
@@ -782,7 +782,7 @@ tags: validate" --project game --from shepherd "validate a"
   # The human's answer to an ask naming the items lets them go, and the item names the ask.
   ask h1 answered drop human
   echo "question: drop mkt-17, mkt-18? both wait on mkt-16, which you cancelled" >> "$AGENT_ASK_ROOT/game/h1.md"
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel mkt-17 --why "dead chain" --ask h1
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mkt-17 --why "dead chain" --ask h1
   assert_success
   f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-mkt-17.md)"
   [ "$(field "$f" cancel_why)" = "dead chain (ask h1)" ]
@@ -793,24 +793,24 @@ tags: validate" --project game --from shepherd "validate a"
   # A session's own answer is no ruling, even on an ask naming the item.
   ask a1 answered drop agent
   echo "question: drop mkt-19? it waits on mkt-16, which you cancelled" >> "$AGENT_ASK_ROOT/game/a1.md"
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel mkt-19 --why "dead chain" --ask a1
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mkt-19 --why "dead chain" --ask a1
   assert_failure; assert_output --partial "ask a1 is answered by agent"
   [ -n "$(item queued mkt-19)" ]
   # The judge's answer to an ask naming the item lets it go the same way (ar-4765).
   ask j1 answered drop judge
   echo "question: drop mkt-19? it waits on mkt-16, which you cancelled" >> "$AGENT_ASK_ROOT/game/j1.md"
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel mkt-19 --why "dead chain" --ask j1
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mkt-19 --why "dead chain" --ask j1
   assert_success
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-mkt-19.md)" cancel_why)" = "dead chain (ask j1)" ]
-  # Negative controls: other work cancels from a session with a reason, and --ask is cancel's alone.
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel chore --why "dup" --ask nope
+  # Negative controls: other work cancels from a session with a reason, and --ask is drop's alone.
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop chore --why "dup" --ask nope
   assert_failure; assert_output --partial "no such ask"
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel chore --why "dup"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop chore --why "dup"
   assert_success
   run "$AQ" move mkt-20 done --status failed --ask h1
   assert_failure; assert_output --partial "--ask record a cancel"
   # The human at a terminal is never held.
-  run "$AQ" cancel asked
+  run "$AQ" drop asked
   assert_success
 }
 
@@ -830,25 +830,25 @@ EOF
   "$AQ" add --project game --from human --slug p4 "the human's phase" >/dev/null
   "$AQ" add --project game --from human --slug p5 "another phase" >/dev/null
   # Words the human never typed in this session: refused, the item stays.
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel p4 --why "no fable" --quote "cancel it"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop p4 --why "no fable" --quote "cancel it"
   assert_failure; assert_output --partial "is not the human's words in this session"
   # Words that do not ask for a cancel are refused before the transcript is read.
   echo 'keep it' > "$SANDBOX/said"
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel p4 --why "no fable" --quote "keep it"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop p4 --why "no fable" --quote "keep it"
   assert_failure; assert_output --partial "does not say cancel or drop"
   # A negation, one word, or an ask beside the quote: refused, the transcript never read.
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel p4 --why "no fable" --quote "do not cancel it"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop p4 --why "no fable" --quote "do not cancel it"
   assert_failure; assert_output --partial "says not, don't, never or keep"
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel p4 --why "no fable" --quote "cancel"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop p4 --why "no fable" --quote "cancel"
   assert_failure; assert_output --partial "is one word"
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel p4 --why "no fable" --ask a1 --quote "cancel it"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop p4 --why "no fable" --ask a1 --quote "cancel it"
   assert_failure; assert_output --partial "--ask or --quote, not both"
   [ -n "$(item queued p4)" ]
   run grep -cE 'keep it|not cancel' "$SANDBOX/said.log"
   assert_output 0
   # The human's words, misspelt as typed: the item goes, and names the words and the session.
   echo 'NO CANCLE IT NOW' > "$SANDBOX/said"
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel p4 --why "no fable" --quote "NO CANCLE IT NOW"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop p4 --why "no fable" --quote "NO CANCLE IT NOW"
   assert_success
   f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-p4.md)"
   [ "$(field "$f" status)" = cancelled ]
@@ -858,11 +858,11 @@ EOF
   run grep -c '^said --since @' "$SANDBOX/said.log"
   assert_output 2
   # One quote cancels one item: the same words from the same session do not take p5 too.
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel p5 --why "no fable" --quote "NO CANCLE IT NOW"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop p5 --why "no fable" --quote "NO CANCLE IT NOW"
   assert_failure; assert_output --partial "already cancelled p4"
   [ -n "$(item queued p5)" ]
   # Negative control: with neither --ask nor --quote the guard still holds.
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel p5 --why "dup"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop p5 --why "dup"
   assert_failure; assert_output --partial "p5 is work the human asked for"
   [ -n "$(item queued p5)" ]
 }
@@ -877,11 +877,11 @@ EOF
   "$AQ" add --project game --from board:game:g2-9 --tags requested --slug asked "row the human asked for" >/dev/null
   "$AQ" add --project game --from shepherd --slug chore "chore" >/dev/null
   # A resume that cancels the human's work, its words read as a shell reads them.
-  ask r1 'a|b' "run: agent-queue cancel mine --why \"it's moot\" --ask <id>"
+  ask r1 'a|b' "run: agent-queue drop mine --why \"it's moot\" --ask <id>"
   hw r1 mine
-  ask r2 'a|b' 'run: agent-queue cancel chore --why moot'
+  ask r2 'a|b' 'run: agent-queue drop chore --why moot'
   hw r2 ''
-  ask r3 'a|b' 'run: ~/.local/bin/agent-queue return asked --why moot --drop && agent-queue cancel chore'
+  ask r3 'a|b' 'run: ~/.local/bin/agent-queue return asked --why moot --drop && agent-queue drop chore'
   hw r3 asked
   ask r4 'a|b' 'run: agent-queue move mine done --status cancelled --why moot'
   hw r4 mine
@@ -894,7 +894,7 @@ EOF
   # A flag before the slug, a command quoted for bash -c, and ; with no spaces are read too.
   ask r7 'a|b' 'run: agent-queue return --drop asked --why moot'
   hw r7 asked
-  ask r8 'a|b' "run: bash -c 'cd /tmp;agent-queue cancel mine --why moot'"
+  ask r8 'a|b' "run: bash -c 'cd /tmp;agent-queue drop mine --why moot'"
   hw r8 mine
   # A cancel or drop option on an ask naming the item, the answer cancel_guard reads; a sibling slug is other work.
   ask o1 'drop|keep' '' 'drop asked and chore, not mine-2?'
@@ -920,11 +920,11 @@ EOF
 
 @test "cancel keeps a backslash in --why as typed, refuses a multi-line one before touching the item, and carries why to a record-only cancel" {
   "$AQ" add --project game --slug b1 "b1"
-  run "$AQ" cancel b1 --why $'two\nlines'
+  run "$AQ" drop b1 --why $'two\nlines'
   assert_failure; assert_output --partial "one line"
   [ -n "$(item queued b1)" ]
   [ -z "$(field "$(item queued b1)" status)" ]
-  "$AQ" cancel b1 --why 'C:\tmp a\nb'
+  "$AQ" drop b1 --why 'C:\tmp a\nb'
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-b1.md)" cancel_why)" = 'C:\tmp a\nb' ]
 }
 
@@ -944,20 +944,20 @@ esac
 EOF
   chmod +x "$SANDBOX/bin/notes"
   # a write the record never took is no cancel
-  NOTES_DROP=1 run "$AQ" cancel ghost
+  NOTES_DROP=1 run "$AQ" drop ghost
   assert_failure; assert_output --partial "ghost is still active in the record"
   : > "$NOTES_FIXTURE/calls.log"
-  run "$AQ" cancel ghost
+  run "$AQ" drop ghost
   assert_success
   assert_output "cancelled ghost in the record: its file was already gone"
   assert_called "notes ingest record --stage queue --action item-cancelled --from game --item ghost --to done -- probe"
   # a session's reason and name reach the event of a cancel with no file, too
   : > "$NOTES_FIXTURE/calls.log"
-  NOTES_DROP=1 CLAUDE_CODE_SESSION_ID=sess-7 run "$AQ" cancel ghost --why "file deleted"
+  NOTES_DROP=1 CLAUDE_CODE_SESSION_ID=sess-7 run "$AQ" drop ghost --why "file deleted"
   assert_called "--item ghost --to done --by sess-7 --why file deleted -- probe"
   # one the record has closed, or never held, is still nothing active
   for s in gone never; do
-    run "$AQ" cancel "$s"
+    run "$AQ" drop "$s"
     assert_failure; assert_output --partial "nothing active with slug $s"
   done
 }
@@ -967,7 +967,7 @@ EOF
 @test "cancel of an item recorded on a hub:dotfiles window closes its window, never the session" {
   "$AQ" add --project game --running --session hub:dotfiles --slug by-hand "by hand"
   "$AQ" set by-hand window=@9
-  run "$AQ" cancel by-hand
+  run "$AQ" drop by-hand
   assert_success
   assert_output --partial "closed window @9 of dotfiles"
   run grep -- "tmux -L hub kill-window -t @9" "$NOTES_FIXTURE/calls.log"
@@ -983,7 +983,7 @@ EOF
   f="$(item running by-hand)"
   [ "$(field "$f" session)" = lab:game-agent-1 ]
   [ "$(field "$f" window)" = @9 ]
-  run "$AQ" cancel by-hand
+  run "$AQ" drop by-hand
   assert_success
   run grep -- "tmux -L lab kill-window -t @9" "$NOTES_FIXTURE/calls.log"
   assert_success
@@ -993,7 +993,7 @@ EOF
 
 @test "cancel of a hand-started item that recorded no window kills nothing" {
   "$AQ" add --project game --running --session hub:dotfiles --slug old "recorded before windows were"
-  run "$AQ" cancel old
+  run "$AQ" drop old
   assert_success
   assert_output --partial "left hub:dotfiles open"
   run grep -cE "kill-(session|window)" "$NOTES_FIXTURE/calls.log"
@@ -1034,7 +1034,7 @@ EOF
   export TMUX_SERVERS_DIR="$REPO_ROOT/.config/tmux-servers"
   "$AQ" add --project game --running --session hub:dotfiles --slug wrong "a bad record"
   "$AQ" set wrong origin=run
-  run "$AQ" cancel wrong
+  run "$AQ" drop wrong
   assert_success
   assert_output --partial "dotfiles is a world session"
   run grep -c kill-session "$NOTES_FIXTURE/calls.log"
@@ -1079,15 +1079,15 @@ already"
 }
 
 # ar-8459: 14 of 43 approvals in 7 days asked whether to drop a duplicate or an item another PR already did.
-@test "drop --done-by a merged PR or --dup-of a live twin closes the human's item with no ask; with no evidence it refuses" {
+@test "drop --done-by a merged PR or --dup-of a live twin closes the human's item with no ask; with no evidence and no why it refuses" {
   export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
   gh_script "cat \"$SANDBOX/pr-\$3\""
   echo OPEN > "$SANDBOX/pr-7"; echo MERGED > "$SANDBOX/pr-8"
   "$AQ" add --project game --from human --slug mine "the human's phase" >/dev/null
   "$AQ" add --project game --from human --slug mine2 "the human's other phase" >/dev/null
   "$AQ" add --project game --from shepherd --slug twin "the same work" >/dev/null
-  # The plain cancel stays guarded: the item is the human's.
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel mine --why "done by Org/game#8"
+  # The plain drop stays guarded: the item is the human's.
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --why "done by Org/game#8"
   assert_failure; assert_output --partial "mine is work the human asked for"
   # A PR that is open, a twin that is not live, itself, both flags and neither: refused, the item stays.
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --done-by Org/game#7 --why x
@@ -1099,7 +1099,7 @@ already"
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --dup-of twin --done-by Org/game#8 --why x
   assert_failure; assert_output --partial "not both"
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine
-  assert_failure; assert_output --partial "usage: agent-queue drop"
+  assert_failure; assert_output --partial "needs --why"
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --dup-of twin
   assert_failure; assert_output --partial "drop needs --why"
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop mine --done-by 8 --why x
@@ -1142,7 +1142,7 @@ already"
   "$AQ" add --project app --from human --slug app-p1 "another project" >/dev/null
   run "$AQ" drop-evidence mine-p6 --text "a duplicate of app-p1"
   assert_failure; assert_output ""
-  "$AQ" cancel twin-p3
+  "$AQ" drop twin-p3
   run "$AQ" drop-evidence mine-p6 --text "a duplicate of twin-p3"
   assert_failure; assert_output ""
   run "$AQ" drop-evidence no-such --text "Org/game#8"
@@ -1157,7 +1157,7 @@ already"
   echo OPEN > "$SANDBOX/pr-7"; echo CLOSED > "$SANDBOX/pr-8"; echo MERGED > "$SANDBOX/pr-9"
   "$AQ" add --project game --running --from shepherd --slug own "own work" >/dev/null
   "$AQ" set own open_pr=Org/game#7 >/dev/null
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel own --why "moot"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop own --why "moot"
   assert_failure; assert_output --partial "own lists PR Org/game#7, OPEN here, and no other live item owns it"
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" move own done --status cancelled --why "moot"
   assert_failure; assert_output --partial "strands it"
@@ -1167,17 +1167,17 @@ already"
   [ -n "$(item running own)" ]
   # A pr: with no merged: is not landed either; a merged: says it is.
   "$AQ" set own open_pr= pr=Org/game#7 >/dev/null
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel own --why "moot"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop own --why "moot"
   assert_failure; assert_output --partial "own lists PR Org/game#7"
   # Handed off: the live item that takes it over lists the PR, so the cancel closes.
   "$AQ" set twin open_pr=Org/game#7 >/dev/null
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel own --why "twin carries its PR"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop own --why "twin carries its PR"
   assert_success
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-own.md)" status)" = cancelled ]
   # A closed or a merged PR strands nothing.
   "$AQ" add --project game --running --from shepherd --slug shut "shut" >/dev/null
   "$AQ" set shut open_pr=Org/game#8 >/dev/null
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel shut --why "closed unmerged"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop shut --why "closed unmerged"
   assert_success
   "$AQ" add --project game --running --from shepherd --slug gone "gone" >/dev/null
   "$AQ" set gone open_pr=Org/game#9 >/dev/null
@@ -1187,21 +1187,21 @@ already"
   echo OPEN > "$SANDBOX/pr-10"
   "$AQ" add --project game --running --from shepherd --slug again "again" >/dev/null
   "$AQ" set again open_pr=Org/game#10 >/dev/null
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel again --why "moot"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop again --why "moot"
   assert_failure; assert_output --partial "strands it"
   echo CLOSED > "$SANDBOX/pr-10"
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel again --why "PR closed"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop again --why "PR closed"
   assert_success
   # A validate item lists the PR it reviews and owns none, so its cancel is not held.
   "$AQ" set twin open_pr= >/dev/null
   "$AQ" add --project game --from shepherd --slug base "base" >/dev/null
   "$AQ" add --project game --from shepherd --slug rev --tags validate --after base "review PR 7" >/dev/null
   "$AQ" set rev pr=Org/game#7 >/dev/null
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel rev --why "its author closed"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop rev --why "its author closed"
   assert_success
   # NEGATIVE CONTROL: the human at a terminal is not held.
   "$AQ" add --project game --running --from shepherd --slug term "term" >/dev/null
   "$AQ" set term open_pr=Org/game#7 >/dev/null
-  run "$AQ" cancel term
+  run "$AQ" drop term
   assert_success
 }

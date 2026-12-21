@@ -33,20 +33,25 @@ pub fn prs_key(dir: &str, cache: &str) -> Option<String> {
 
 /// The run ledger's key of the repo `dir` lands on (forge_of): `forgejo:owner/repo` for a clone on
 /// a Forgejo host or a Forgejo-canonical one (home-config, whose origin is the GitHub mirror, which
-/// has no runs), as forge-pr.sh so_ledger_repo builds it, else origin's owner/repo. None for a
+/// has no runs), as forgejo_ledger builds it, else origin's owner/repo. None for a
 /// Forgejo answer that is not HOST/OWNER/REPO, or no origin.
 pub fn ledger_repo(dir: &str, cache: &str) -> Option<String> {
     let f = git::forge_of(dir, cache);
     if f != "origin" {
-        let hostrepo = f.split_once(' ').map_or("", |(_, r)| r);
-        return (hostrepo.splitn(3, '/').count() == 3).then(|| {
-            format!(
-                "forgejo:{}",
-                hostrepo.split_once('/').map_or("", |(_, r)| r)
-            )
-        });
+        return forgejo_ledger(f.split_once(' ').map_or("", |(_, r)| r));
     }
     Some(git::origin_repo(dir)).filter(|r| !r.is_empty())
+}
+
+/// The run ledger's key of a Forgejo HOST/OWNER/REPO, `forgejo:OWNER/REPO` (`schedules-sync runs`
+/// keys it without its host), the one home of that name; None for any other shape.
+pub fn forgejo_ledger(hostrepo: &str) -> Option<String> {
+    (hostrepo.splitn(3, '/').count() == 3).then(|| {
+        format!(
+            "forgejo:{}",
+            hostrepo.split_once('/').map_or("", |(_, r)| r)
+        )
+    })
 }
 
 /// One ledger row as main-state.sh main_runs maps it, the shape every reader of branch_runs takes.
@@ -615,6 +620,15 @@ pub fn open_pr_ci(p: &Pass, o: &OpenCi) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_forgejo_repo_is_keyed_without_its_host_and_no_other_shape_is() {
+        assert_eq!(
+            forgejo_ledger("forge.test/o/r").as_deref(),
+            Some("forgejo:o/r")
+        );
+        assert_eq!(forgejo_ledger("o/r"), None);
+    }
 
     fn run(wf: &str, status: &str, concl: &str, sha: &str, at: &str, event: &str) -> String {
         format!(

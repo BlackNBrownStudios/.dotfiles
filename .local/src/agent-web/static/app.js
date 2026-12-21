@@ -360,7 +360,7 @@ const MOVED = {
 };
 // hub_core::layout's inner tabs: a strip of sub-views inside one tab, each a group of its sections.
 // assets.rs `inner_tabs_are_the_layout` fails when this line drifts.
-const INNER_TABS = {"reports":{"tabs":[["today","Today",["reports"]],["archive","Archive",["archive"]],["rundowns","Rundowns",["rundowns"]]]},"log":{"tabs":[["work","Work",["work"]],["day","Day",["day","history"]],["actions","Actions",["actions"]],["changes","Changes",["changes"]]]},"sessions":{"tabs":[["sessions","Sessions",["sessions","detail"]],["runners","Runners",["fleet"]],["shepherd","Shepherd",["shepherd"]]]},"projects":{"tabs":[["list","Projects",["cards"]],["sprints","Sprints",["sprints"]],["deliverables","Deliverables",["deliverables"]],["ladder","Ladder",["stages","requirements","coverage"]]]},"releases":{"tabs":[["apps","Apps",["table","detail"]],["flow","Timeline",["swimlanes"]],["flags","Flags",["flags"]]]},"alerts":{"tabs":[["firing","Firing",["health","firing"]],["fixes","Fixes",["fixes"]],["watches","Watches",["watches"]],["history","History",["history"]]]},"infra":{"tabs":[["machines","Machines",["machines","pools"]],["runners","CI runners",["ci","waiting","local"]],["runs","Runs",["runs"]],["pipelines","Pipelines",["pipelines"]],["tests","Tests",["tests","quarantine"]],["jobs","Jobs",["jobs"]],["providers","Providers",["providers"]]]},"costs":{"tabs":[["spend","Spend",["totals","sessions","spend","table","sections"]],["limits","Limits",["burn","allowance","consumers","cpu"]],["tokens","Tokens",["tokens","langfuse"]],["budget","Budget",["budget"]]]},"settings":{"tabs":[["fleet","Fleet",["settings"]],["bars","Bars",["bars"]],["switches","Switches",["switches"]]]}};
+const INNER_TABS = {"reports":{"tabs":[["today","Today",["reports"]],["archive","Archive",["archive"]],["rundowns","Rundowns",["rundowns"]]]},"log":{"tabs":[["work","Work",["work"]],["day","Day",["day","history"]],["actions","Actions",["actions"]],["changes","Changes",["changes"]]]},"flow":{"tabs":[["work","Work",["flow","state","inbox","candidates","gates","intake","controls"]],["stats","Stats",["stats"]]]},"sessions":{"tabs":[["sessions","Sessions",["sessions","detail"]],["runners","Runners",["fleet"]],["shepherd","Shepherd",["shepherd"]]]},"projects":{"tabs":[["list","Projects",["cards"]],["sprints","Sprints",["sprints"]],["deliverables","Deliverables",["deliverables"]],["ladder","Ladder",["stages","requirements","coverage"]]]},"releases":{"tabs":[["apps","Apps",["table","detail"]],["flow","Timeline",["swimlanes"]],["flags","Flags",["flags"]]]},"alerts":{"tabs":[["firing","Firing",["health","firing"]],["fixes","Fixes",["fixes"]],["watches","Watches",["watches"]],["history","History",["history"]]]},"infra":{"tabs":[["machines","Machines",["machines","pools"]],["runners","CI runners",["ci","waiting","local"]],["runs","Runs",["runs"]],["pipelines","Pipelines",["pipelines"]],["tests","Tests",["tests","quarantine"]],["jobs","Jobs",["jobs"]],["providers","Providers",["providers"]]]},"costs":{"tabs":[["spend","Spend",["totals","sessions","spend","table","sections"]],["limits","Limits",["burn","allowance","consumers","cpu"]],["tokens","Tokens",["tokens","langfuse"]],["budget","Budget",["budget"]]]},"settings":{"tabs":[["fleet","Fleet",["settings"]],["bars","Bars",["bars"]],["switches","Switches",["switches"]]]}};
 // hub_core::layout::PROJECT_PAGE: an opened project's inner tabs (`#projects/<profile>/<name>/<id>`),
 // Overview first. assets.rs `project_page_is_the_layout` fails when this line drifts.
 const PROJECT_PAGE = [["overview","Overview",["p-needs","p-flight","p-systems"]],["sprint","Sprint",["p-sprint","p-sprint-past","p-sprint-across"]],["rows","Board",["p-rows"]],["deliverables","Deliverables",["p-build"]],["releases","Releases",["p-versions","p-apps","p-legacy"]],["stage","Stage",["p-stage"]],["activity","Activity",["p-shipped","p-timeline","p-note"]],["knowledge","Knowledge",["p-space-head","p-space-docs","p-space-repo","p-space-adrs","p-space-changelog","p-space-plans","p-space-lessons","p-space-sessions","p-space-outcomes","p-space-notes","p-space-work"]],["departments","Departments",["p-departments"]]];
@@ -396,10 +396,10 @@ function innerOf(tab, name) {
 const homeOf = (tab, section) => (INNER_TABS[tab] ? INNER_TABS[tab].tabs.find((t) => t[2].includes(section)) : undefined);
 // The inner tab each tab last showed, so a tab button brings it back as it was.
 const lastInner = {};
-// A tab whose arg also names a record (`#projects/<profile>/<name>`, `#reports/<id or date>`) keeps
-// an arg that is not one of its inner tabs: projects.js draws the record's page under its first
-// inner tab, reports.js opens the report or the day.
-const RECORD_ARGS = ["projects", "reports"];
+// A tab whose arg also names a record (`#projects/<profile>/<name>`, `#reports/<id or date>`,
+// `#flow/<slug>`) keeps an arg that is not one of its inner tabs: projects.js draws the record's
+// page under its first inner tab, reports.js opens the report or the day, queue.js the item.
+const RECORD_ARGS = ["projects", "reports", "flow"];
 // A record page an older link named with no word (`#sessions/<id>`, before a session's page sat
 // under `sessions/` so an id named like an inner tab still opens): any other arg is its id.
 const BARE_PAGES = { sessions: "sessions" };
@@ -553,16 +553,19 @@ function innerGo(tab, id) {
   if (st.tab === tab && TABS[tab] && TABS[tab].inner) TABS[tab].inner(id);
 }
 // The strip: one button per inner tab, the open one marked, a count pill beside one whose
-// sections need a look (`flagged`: section ids, or `counts` by inner id) and only above zero.
-const innerStrip = (tab, flagged, counts) => stripHtml(INNER_TABS[tab].tabs, innerOf(tab, st.arg)[0], "itab", flagged, counts);
+// sections need a look (`flagged`: section ids, or `counts` by inner id) and only above zero;
+// `tones` by inner id makes a pill red (`bad`), amber otherwise.
+const innerStrip = (tab, flagged, counts, tones) => stripHtml(INNER_TABS[tab].tabs, innerOf(tab, st.arg)[0], "itab", flagged, counts, tones);
 // A strip's html: `tabs` are [id, title, sections] (an INNER_TABS or PROJECT_PAGE list), `on` the
 // open id, `attr` the data- key its buttons carry (itab, or ptab on a project's page, pdept for
 // its department chips). A count comes from `flagged` (section ids) or from `counts` by id, and
-// shows only above zero, and its button's title says what it counts.
-function stripHtml(tabs, on, attr, flagged, counts) {
+// shows only above zero, in the tone `tones` gives its id (warn without one), and its button's
+// title says what it counts.
+function stripHtml(tabs, on, attr, flagged, counts, tones) {
   return `<div class="seg fseg istrip kb-scroll" role="tablist">` + tabs.map(([id, title, secs]) => {
     const n = (counts && counts[id]) || secs.filter((s) => (flagged || []).includes(s)).length;
-    return `<button role="tab" data-${attr}="${id}" class="${id === on ? "on" : ""}" aria-selected="${id === on}" tabindex="${id === on ? 0 : -1}"${n ? ` title="${n} ${n === 1 ? "needs" : "need"} a look"` : ""}>${title}${n ? ` <span class="pill warn">${n}</span>` : ""}</button>`;
+    const tone = (tones && tones[id]) === "bad" ? "bad" : "warn";
+    return `<button role="tab" data-${attr}="${id}" class="${id === on ? "on" : ""}" aria-selected="${id === on}" tabindex="${id === on ? 0 : -1}"${n ? ` title="${n} ${n === 1 ? "needs" : "need"} a look"` : ""}>${title}${n ? ` <span class="pill ${tone}">${n}</span>` : ""}</button>`;
   }).join("") + `</div>`;
 }
 // Mark strip button `id` open among the `attr` buttons inside `root`, for a strip that flips in place.

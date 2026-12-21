@@ -985,6 +985,35 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
   [ "$(field "$(item queued end)" row)" = level:lv-6 ]
 }
 
+# ar-10697: a title that names an epic linked the epic as the item's row, so return --drop dropped the epic.
+@test "an add whose title names an epic files a row of its own, and return --drop never drops the epic (ar-10697)" {
+  story_notes
+  echo '{"rows":[{"project":"level","id":"lv-5","type":"epic","state":"open"},{"project":"level","id":"lv-2","type":"fix","state":"open"}]}' > "$NOTES_FIXTURE/board.json"
+  run "$AQ" add --project level --from shepherd --slug epicnamed "fix(menu): close it for good (lv-5)"
+  assert_success
+  assert_output --partial "names epic lv-5, which is no item's row"
+  refute_output --partial "works row lv-5"
+  [ "$(field "$(item queued epicnamed)" row)" = level:lv-9 ]
+  run grep -cE ' (start|run) lv-5' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" return epicnamed --why "not wanted" --drop
+  assert_success
+  assert_called "ptask level --owner agent drop lv-9"
+  run grep -cE ' (drop|done|unstart) lv-5' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  # A by-hand add that names the epic is not told to --takes it either: landing would close the epic.
+  run "$AQ" add --project level --from session --slug epicwarn "fix(menu): redo the layout again (lv-5)"
+  assert_success
+  refute_output --partial "pass --takes lv-5"
+  [ "$(field "$(item queued epicwarn)" row)" != level:lv-5 ]
+  # NEGATIVE CONTROL: a fix row in the same feed is still the row a title names.
+  run "$AQ" add --running --project game --slug rownamed "fix(menu): close it for good (lv-2)"
+  assert_success
+  assert_output --partial "rownamed works row lv-2, which its title names"
+  [ "$(field "$(item running rownamed)" row)" = level:lv-2 ]
+}
+
 @test "--row takes one row id, on one item, with no story options" {
   story_notes
   : > "$NOTES_FIXTURE/calls.log"
@@ -1053,7 +1082,7 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
   "$AQ" move chain running >/dev/null
   "$AQ" move chain done --status ok >/dev/null
   "$AQ" add --project game --from board:level:lv-3 --slug gone "y" >/dev/null
-  "$AQ" cancel gone >/dev/null
+  "$AQ" drop gone >/dev/null
   run grep -o 'ingest record --stage queue --action [a-z-]* --from level --item [a-z]* --id [a-z0-9-]*' "$NOTES_FIXTURE/calls.log"
   assert_output - <<'OUT'
 ingest record --stage queue --action item-added --from level --item chain --id lv-2

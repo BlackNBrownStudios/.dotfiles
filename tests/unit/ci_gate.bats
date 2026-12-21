@@ -426,6 +426,31 @@ host_installs() {
   [[ "$output" == *apt-get* && "$output" == *"rustup toolchain"* && "$output" == *GITHUB_PATH* ]]
 }
 
+# unguarded_downloads <wf>: the line of every download-artifact step with no timeout-minutes of its own
+unguarded_downloads() {
+  awk '
+    function flush() { if (dl && !to) print start }
+    /^      - / { flush(); start = NR; dl = 0; to = 0 }
+    /^  [A-Za-z0-9_-]+:$/ { flush(); dl = 0; to = 0 }
+    /^ {8}uses: actions\/download-artifact|^      - uses: actions\/download-artifact/ { dl = 1 }
+    /^ {8}timeout-minutes:/ { to = 1 }
+    END { flush() }' "$1"
+}
+
+@test "every artifact download step carries its own hang guard (run 50746921403: a hung one ate the job's clock and red the gate)" {
+  run unguarded_downloads "$WF"
+  assert_success
+  assert_output ''
+  # Negative control: a download step with no timeout-minutes is named by its line.
+  printf '  probe:\n    steps:\n      - name: dl\n        uses: actions/download-artifact@v4\n' >"$BATS_TEST_TMPDIR/wf.yml"
+  run unguarded_downloads "$BATS_TEST_TMPDIR/wf.yml"
+  assert_output '3'
+  # A download its guard cut may leave part of the trace map: the pick reads it only after a whole download.
+  grep -q 'TRACE_OUTCOME: ${{ steps.trace.outcome }}' "$WF" || fail "the pick step reads no download outcome"
+  run grep 'export PICK_FN_MAP=' "$WF"
+  [ "${#lines[@]}" -eq 1 ] && [[ "$output" == *'"$TRACE_OUTCOME" != success ]'* ]] || fail "PICK_FN_MAP is set without the download's outcome: $output"
+}
+
 # kinds <wf>: "<job> <kind>" for every job that loads the test image, kind "-" when it names none
 # A job names its stage in its env (6 spaces); the image job, which seeds every stage and the sweep's tmux versions, names one in each
 # step's env (10 spaces), in the order they run.

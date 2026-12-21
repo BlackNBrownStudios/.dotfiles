@@ -7,9 +7,9 @@ load 'common'
 
 @test "the same slug finished twice in a day keeps both records" {
   "$AQ" add --project game --slug twice "1"
-  "$AQ" cancel twice
+  "$AQ" drop twice
   "$AQ" add --project game --slug twice "2"
-  "$AQ" cancel twice
+  "$AQ" drop twice
   [ "$(ls "$AGENT_QUEUE_DIR"/done/*/ | grep -c twice)" -eq 2 ]
   run bash -c "'$AQ' show twice | tail -1"
   assert_output 2
@@ -17,7 +17,7 @@ load 'common'
 
 @test "list --since reads done items from that day on, across days" {
   local slug day
-  for slug in old edge new; do "$AQ" add --project game --slug "$slug" "t"; "$AQ" cancel "$slug"; done
+  for slug in old edge new; do "$AQ" add --project game --slug "$slug" "t"; "$AQ" drop "$slug"; done
   for slug in old:2026-11-01 edge:2026-11-02 new:2026-11-03; do
     day="$AGENT_QUEUE_DIR/done/${slug#*:}"; mkdir -p "$day"
     mv "$AGENT_QUEUE_DIR"/done/"$(date +%F)"/*-"${slug%:*}".md "$day/"
@@ -56,7 +56,7 @@ load 'common'
   assert_output --partial "nothing"
   "$AQ" add --project game --slug q1 "q"
   "$AQ" add --project game --running --session s1 --slug r1 "r"
-  "$AQ" add --project game --slug d1 "d"; "$AQ" cancel d1
+  "$AQ" add --project game --slug d1 "d"; "$AQ" drop d1
   run bash -c "'$AQ' list | cut -f1,3"
   assert_output $'running\tr1\nqueued\tq1'
   run bash -c "'$AQ' list --state all --json | jq -r .state | sort | uniq -c | awk '{print \$2\":\"\$1}' | tr '\n' ' '"
@@ -457,12 +457,12 @@ EOF
 
 # P7 (ar-10730): the queue's `dropped` of the list store contract.
 @test "dropped lists the cancelled items newest first with why, and leaves out a done one and a returned one" {
-  "$AQ" add --project game --slug gone1 "first gone"; "$AQ" cancel gone1 --why "stale" --as moot
+  "$AQ" add --project game --slug gone1 "first gone"; "$AQ" drop gone1 --why "stale" --as moot
   "$AQ" add --project game --slug kept "kept"; "$AQ" move kept done --status ok
-  "$AQ" add --project game --slug back "back"; "$AQ" cancel back --why "back to its row"
+  "$AQ" add --project game --slug back "back"; "$AQ" drop back --why "back to its row"
   f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-back.md)"
   awk '/^---$/ && !d { print "end_reason: returned"; d = 1 } { print }' "$f" > "$f.new" && mv "$f.new" "$f"
-  "$AQ" add --project game --slug gone2 "second gone"; "$AQ" cancel gone2 --why "a dup"
+  "$AQ" add --project game --slug gone2 "second gone"; "$AQ" drop gone2 --why "a dup"
   # both close within a second: gone1's finished set an hour back makes the order a fact, not a race
   f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-gone1.md)"
   sed -i "s/^finished: .*/finished: $(date -u -d '1 hour ago' +%FT%TZ)/" "$f"

@@ -695,7 +695,30 @@ fn the_inner_tab_a_word_opens() {
     let (tab, sec) = moved("costs", "models").unwrap();
     assert_eq!(inner_tab(tab, Some(sec)).map(|i| i.id), Some("tokens"));
     // a tab with no inner tabs has none
-    assert_eq!(inner_tab(resolve("flow").unwrap(), Some("state")), None);
+    assert_eq!(inner_tab(resolve("tasks").unwrap(), Some("table")), None);
+}
+
+#[test]
+fn flow_opens_on_work_and_its_old_links_still_land_there() {
+    // Flow's figures went to Stats (P2 of we-ned-stats-on-composed-thunder.md); every old
+    // section link still opens Work, where its panel is.
+    let flow = resolve("flow").unwrap();
+    let at = |n: Option<&str>| inner_tab(flow, n).map(|i| i.id);
+    assert_eq!(at(None), Some("work"));
+    for sec in [
+        "flow",
+        "state",
+        "inbox",
+        "candidates",
+        "gates",
+        "intake",
+        "controls",
+    ] {
+        assert_eq!(at(Some(sec)), Some("work"), "{sec}");
+    }
+    assert_eq!(at(Some("stats")), Some("stats"));
+    // an item's slug (`#flow/<slug>`) is no inner tab: it opens Work
+    assert_eq!(at(Some("ucp-412")), Some("work"));
 }
 
 #[test]

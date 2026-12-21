@@ -23,15 +23,19 @@ pub mod json;
 pub mod judge;
 pub mod land;
 pub mod lane_runs;
+pub mod links_rules;
 pub mod moved;
 pub mod plans;
 pub mod proof;
 pub mod queue;
+pub mod row_tags;
+pub mod runtypes;
 pub mod sessions;
 pub mod sha1;
 pub mod sha256;
 pub mod shepherd;
 pub mod streaks;
+pub mod switches;
 pub mod test_pick;
 
 /// The usage error (sysexits EX_USAGE), every front's: here at the root, which each front reaches,

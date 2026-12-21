@@ -1,4 +1,4 @@
-//! dispatch-conf.sh's dispatch_off_list, native for the verbs that run without the bash (adopt-prs):
+//! dispatch-conf.sh's dispatch_off_list, native for the verbs that run without the bash (adopt-prs, fleet-bench prs):
 //! the DISPATCH_OFF_PROJECTS value, the environment's when it is set (a test, a hand override, empty
 //! included), else the projects whose pages carry `#dispatch/off`, as `notes projects --switches`
 //! prints them (`<project>\t<field>\t<value>`; DISPATCH_SWITCHES_CMD, one command, for a test). A

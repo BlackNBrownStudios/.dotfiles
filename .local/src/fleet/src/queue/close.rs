@@ -1,4 +1,4 @@
-//! The close side of `move` and `cancel` (src/queue/moveverbs.rs, src/queue/cancelverbs.rs): the checks a close ok
+//! The close side of `move` and `drop` (src/queue/moveverbs.rs, src/queue/cancelverbs.rs): the checks a close ok
 //! passes and what a close writes past the move. The verb keeps the flow (the lock, the forge read of a
 //! landed_by_other --why, the watch and red checks, the move itself) and calls these:
 //!
@@ -17,10 +17,10 @@
 //!   its kind ([`phase_is_check`]) and its --why, a landed_by_other one on its note ahead of any it had,
 //!   any other as close_why:. A landed or cancelled close drops end_reason: (landed_by_other keeps it),
 //!   and every close drops a close_why: from an earlier one.
-//! - In process, for cancel, drop and return (cancelverbs.rs, returnverbs.rs): a cancel's --why is one line, a
-//!   cancel --as has a --why to drop the row with, and a session or script cancels with a reason
+//! - In process, for drop and return (cancelverbs.rs, returnverbs.rs): a cancel's --why is one line, a
+//!   drop --as has a --why to drop the row with, and a session or script drops with a reason
 //!   ([`cancel_refusal`]); the reason a cancel records, with the ask or the human's words that settled it
-//!   ([`cancel_why`]); and a session's plain cancel of an item that works a board row is refused: reap reads
+//!   ([`cancel_why`]); and a session's plain drop of an item that works a board row is refused: reap reads
 //!   it as a failed run and the next fill starts the row again while the work is moot or owned elsewhere
 //!   (ar-8161, [`row_refusal`]).
 //!
@@ -400,7 +400,7 @@ fn close_stamp(c: &Call, who: &str) -> Result<i32, String> {
     })
 }
 
-/// A cancel's flags refused: a --why of two lines, a cancel --as with no --why to drop its row with, and
+/// A cancel's flags refused: a --why of two lines, a drop --as with no --why to drop its row with, and
 /// a session's or script's cancel with no reason.
 pub(super) fn cancel_refusal(why: &str, as_: &str, who: &str) -> Option<String> {
     if why.contains('\n') {
@@ -410,7 +410,7 @@ pub(super) fn cancel_refusal(why: &str, as_: &str, who: &str) -> Option<String> 
             "--as {as_} drops the item's board row with its --why: give --why \"<what did it, or what it duplicates>\""
         ))
     } else if why.is_empty() && !who.is_empty() {
-        Some("a cancel from a session or script needs --why \"<reason>\": who cancelled it and why stay on the item".into())
+        Some("a drop or a move to cancelled from a session or script needs --why \"<reason>\": who dropped it and why stay on the item".into())
     } else {
         None
     }
@@ -431,7 +431,7 @@ pub(super) fn row_refusal(f: &str, as_: &str, words: &str, who: &str) -> Option<
     }
     let slug = store::field(Path::new(f), "slug");
     Some(format!(
-        "{slug} works board row {row}, and a plain cancel hands that row back to run again: --as done|duplicate|moot --why \"<what did it, what it duplicates, or why it is no longer needed>\" drops the row; to hand it back behind what holds it, agent-queue return {slug} --why \"<why>\" --gate <tag> (owned by another item: --gate after/<that item's row id>)"
+        "{slug} works board row {row}, and a plain drop hands that row back to run again: --as done|duplicate|moot --why \"<what did it, what it duplicates, or why it is no longer needed>\" drops the row; to hand it back behind what holds it, agent-queue return {slug} --why \"<why>\" --gate <tag> (owned by another item: --gate after/<that item's row id>)"
     ))
 }
 

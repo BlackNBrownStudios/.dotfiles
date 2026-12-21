@@ -124,7 +124,7 @@ load 'common'
   sandbox_worlds
   "$AQ" add --project game --running --session lab:x --slug bare "bare"
   sed -i 's/^session: .*/session: dotfiles/' "$(item running bare)"
-  run "$AQ" cancel bare
+  run "$AQ" drop bare
   assert_success
   assert_not_called 'kill-session'
 }
@@ -318,7 +318,7 @@ load 'common'
   assert_success
   "$AQ" set mine origin=hand
   [ "$(field "$(item running mine)" host)" = razer-laptop ]
-  TMUX="$SANDBOX/tmp/tmux-1000/lab,1,0" AGENT_QUEUE_ITEM=mine run "$AQ" cancel mine --why "done another way"
+  TMUX="$SANDBOX/tmp/tmux-1000/lab,1,0" AGENT_QUEUE_ITEM=mine run "$AQ" drop mine --why "done another way"
   assert_success
   assert_output --partial "left lab:dotfiles-agent-4 open: it is the caller's own session"
 }

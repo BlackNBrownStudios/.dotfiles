@@ -840,7 +840,7 @@ esac'
       [ "$4" = - ] || printf 'pr: %s\nmerged: 0123456789abcdef0123456789abcdef01234567\n' "$4"
       printf -- '---\n%s\n' "$1"
     } > "$AGENT_QUEUE_DIR/running/20261103-100000-$1.md"
-    if [ "$3" = cancelled ]; then "$aq" cancel "$1" >/dev/null; else "$aq" move "$1" done --status "$3" ${6:+--end "$6"} >/dev/null; fi
+    if [ "$3" = cancelled ]; then "$aq" drop "$1" >/dev/null; else "$aq" move "$1" done --status "$3" ${6:+--end "$6"} >/dev/null; fi
   }
   # shipped_today counts what finished since local midnight, so a midnight between the closes and the
   # stats read splits the fixture (2026-12-19T00:00Z: dotfiles#6393 read short of 2). Pin a zone whose

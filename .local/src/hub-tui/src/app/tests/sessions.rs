@@ -1042,9 +1042,14 @@ fn a_twice_confirmed_cancel_runs_agent_queue_through_the_action_table() {
     // The re-read after it may already be running agent-queue list.
     assert_eq!(
         ran.first().map(String::as_str),
-        Some("agent-queue cancel pick-sides")
+        Some("agent-queue drop pick-sides")
     );
-    assert_eq!(ran.iter().filter(|c| c.contains("cancel")).count(), 1);
+    assert_eq!(
+        ran.iter()
+            .filter(|c| c.starts_with("agent-queue drop "))
+            .count(),
+        1
+    );
 }
 
 /// A runner over a held memo, as `tui` sets up `System`, its lists empty.

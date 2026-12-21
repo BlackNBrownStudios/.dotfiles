@@ -1,5 +1,5 @@
-//! fleet-bench prs (lib/review.sh prs_json): the classing of the open PRs and the idle branches no
-//! PR owns, over what prs_json gathers (the PR search, the queue items, the pushed branches, the
+//! fleet-bench prs: the classing of the open PRs and the idle branches no
+//! PR owns, over what native/prs.rs gathers (the PR search, the queue items, the pushed branches, the
 //! KPI limits, the off and Forgejo repos, and each unread PR's own read of `mergeable`). Each prints
 //! what the jq it replaced printed, byte for byte.
 

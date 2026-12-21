@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # lib/human-ask.sh: the one home of "did the human ask for this", read by agent-queue and fleet-dispatch.
-# The item tests are written twice, in jq (dispatch) and in shell (agent-queue's cancel guard), so the first
+# The item tests are written twice, in jq (dispatch) and in shell (agent-queue's drop guard), so the first
 # test holds the two to one truth table; the rest pin each predicate. The caller questions are lib/caller.sh's
 # (tests/unit/caller_lib.bats).
 

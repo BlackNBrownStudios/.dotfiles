@@ -28,7 +28,7 @@ fn each_state_carries_the_registrys_row_actions() {
             "item-link"
         ]
     );
-    // Every state `agent-queue cancel` takes (the `cancelled` exit) is cancelled from its opened
+    // Every state `agent-queue drop` takes (the `cancelled` exit) is cancelled from its opened
     // row (P6, ar-7774).
     let reg = agent_core::stages::fixture();
     let exit = reg.exits.iter().find(|e| e.id == "cancelled").unwrap();

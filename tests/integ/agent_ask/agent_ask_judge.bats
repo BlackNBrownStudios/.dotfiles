@@ -245,7 +245,7 @@ ASK-JUDGE-END'
 # drop_ask <slug> [<resume>]: PVqj0D's shape (ar-5962), an ask whose resume cancels a queue item.
 drop_ask() {
   CLAUDE_CODE_SESSION_ID="sid-$1" "$AGENT_ASK" post --project demo --options 'drop=drop the row as moot|keep=keep it open' --recommend drop \
-    --context "$1 is a queue item" --resume "${2:-run: agent-queue cancel $1 --why moot --ask <id>}" "$1 is moot; drop it?"
+    --context "$1 is a queue item" --resume "${2:-run: agent-queue drop $1 --why moot --ask <id>}" "$1 is moot; drop it?"
 }
 
 # drop_items: hc-820, a #requested row dispatch promoted as in 67SUbf; mine, the human's own add; chore, a shepherd's.
@@ -293,10 +293,10 @@ drop_items() {
   run "$AGENT_ASK" show "$id"; assert_line 'kind: question'; assert_line 'answered_by: judge'; assert_line 'answer: keep'
   # With no options it offers drop|keep, so the human's drop lets the session's cancel through cancel_guard.
   id="$(CLAUDE_CODE_SESSION_ID=sid-n "$AGENT_ASK" post --project demo --context 'hc-820 is a queue item' \
-    --resume 'run: agent-queue cancel hc-820 --why moot --ask <id>' 'is hc-820 moot now?' 2>/dev/null)"
+    --resume 'run: agent-queue drop hc-820 --why moot --ask <id>' 'is hc-820 moot now?' 2>/dev/null)"
   run "$AGENT_ASK" show "$id"; assert_line 'kind: question'; assert_line 'options: drop|keep'
   "$AGENT_ASK" answer "$id" drop
-  run "$AGENT_ASK_QUEUE_CMD" cancel hc-820 --why moot --ask "$id"
+  run "$AGENT_ASK_QUEUE_CMD" drop hc-820 --why moot --ask "$id"
   assert_success
   # Negative control: the same ask for work the human did not ask for is answered drop by the judge.
   run --separate-stderr drop_ask chore
@@ -306,7 +306,7 @@ drop_items() {
   # PVqj0D's a|b options: no answer of the human's could pass cancel_guard, so post refuses it and files nothing.
   local n; n="$(find "$HOME/.agent/asks" -name '*.md' | wc -l)"
   run --separate-stderr env CLAUDE_CODE_SESSION_ID=sid-ab "$AGENT_ASK" post --project demo --options 'a=drop it|b=keep it' \
-    --context 'mine is a queue item' --resume 'run: agent-queue cancel mine --why moot --ask <id>' 'drop mine?'
+    --context 'mine is a queue item' --resume 'run: agent-queue drop mine --why moot --ask <id>' 'drop mine?'
   assert_failure 2
   [[ "$stderr" == *"post it again with --options 'drop="* ]]
   assert_equal "$(find "$HOME/.agent/asks" -name '*.md' | wc -l)" "$n"

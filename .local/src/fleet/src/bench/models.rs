@@ -3,7 +3,7 @@
 //! --by) class, role or lane; and the tables the scorecard cuts from those rows (models_section,
 //! trainee_section, parity_kpi). Each prints what the jq it replaced printed, byte for byte.
 //!
-//! The run-type profiles (run-types.json) are read here as `run_type_jq` writes them as jq defs.
+//! The run-type profiles (run-types.json) provide the harness keys and lists used here.
 //! A mode's `item_match` is a jq filter, so bash (models_items) tags each item with `canary` first.
 //! `lane_runs` (crate::lane_runs) is the fold lib/lane-runs.jq holds, shared with fleet-dispatch's rollup.
 
@@ -53,7 +53,7 @@ pub(super) fn wilson(k: f64, n: f64) -> Value {
     Value::Obj(vec![("lo".into(), lo), ("hi".into(), hi)])
 }
 
-/// The run-type profiles, as `run_type_jq` defines them: the default type, each harness's type and
+/// The harness profiles: the default type, each harness's type and
 /// each harness type's harness list.
 pub struct RunTypes {
     default: String,

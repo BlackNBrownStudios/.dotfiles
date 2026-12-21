@@ -3,7 +3,7 @@
 //! `return <slug> --why <text> [--ask <id>] [--gate <tag>]... [--drop]` sends an item back to its board: it
 //! closes as cancelled with end_reason: returned, its board row is un-started (the row holds the brief, so
 //! nothing goes with the item), and every queued item after: it goes back too, transitively, each with
-//! cancel_cause: naming the item returned (returnchain). A plain cancel leaves those items dead, and a cleanup
+//! cancel_cause: naming the item returned (returnchain). A plain drop leaves those items dead, and a cleanup
 //! that cancelled the dead ones one by one lost about 40 chains on 2026-11-12 (ar-2299). --drop closes each row
 //! undelivered instead (`notes ptask drop`), the human's drop of a chain.
 //!

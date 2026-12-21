@@ -285,7 +285,7 @@ fn parsed_items_read_back_the_same_so_a_restart_can_load_them() {
 #[test]
 fn only_agent_queue_read_verbs_run_in_process() {
     let argv = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    assert!(in_process(&argv(&["agent-queue", "cancel", "ar-1", "--why", "x"])).is_none());
+    assert!(in_process(&argv(&["agent-queue", "drop", "ar-1", "--why", "x"])).is_none());
     assert!(in_process(&argv(&["agent-queue", "show", "ar-1"])).is_none());
     assert!(in_process(&argv(&["agent-queue", "list"])).is_none());
     assert!(runs_in_process(&argv(&["agent-queue", "list", "--json"])));

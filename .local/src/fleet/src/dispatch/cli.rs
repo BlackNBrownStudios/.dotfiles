@@ -13,7 +13,8 @@ use crate::call::{front, Call};
 mod bash_fns;
 
 fn dispatch(c: &Call) -> Result<i32, String> {
-    route(c, super::launch::OPS)
+    crate::links_rules::op(c)
+        .or_else(|| route(c, super::launch::OPS))
         .or_else(|| route(c, super::restore::OPS))
         .or_else(|| route(c, super::start::OPS))
         .or_else(|| route(c, super::startrows::OPS))
@@ -25,6 +26,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         .or_else(|| route(c, super::runend::OPS))
         .or_else(|| route(c, super::verdicts::OPS))
         .or_else(|| route(c, super::rowfacts::OPS))
+        .or_else(|| route(c, super::walk::OPS))
         .or_else(|| route(c, super::pace::OPS))
         .or_else(|| route(c, super::ladder::OPS))
         .or_else(|| route(c, super::runnow::OPS))

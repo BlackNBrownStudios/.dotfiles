@@ -1,9 +1,6 @@
-//! fleet-bench chain's link KPIs (lib/chain.sh chain_links and chain_release), over the reads the
-//! bash gathers. The rules that decide who owns a started row (row_owned), which epic has landed
-//! (epic_landed) and which done item is a canary (run_mode_is) stay in the shared jq libs
-//! fleet-dispatch reads too (.local/lib plan-phases.sh, epic-landed.jq, run-types.sh): chain.sh
-//! asks them and hands the answers in (`orphans`, `epics`, `canary`), so no second copy of a
-//! rule lives here. A source with no input reads `?`.
+//! fleet-bench chain's link KPIs over the reads bash gathers. Shared rules in links_rules.rs
+//! and runtypes.rs supply the ownership, landed-epic and canary answers. A source with no input
+//! reads `?`.
 
 use super::items::{landed, prkeys};
 use crate::clock;
@@ -26,11 +23,11 @@ pub struct Links {
     pub projects: Option<Value>,
     pub ci: Option<Value>,
     pub reopens: Value,
-    /// `<project>:<id>` of each started agent row no owner holds (row_owned), from the jq home.
+    /// `<project>:<id>` of each started agent row no owner holds (row_owned), from the shared mode reader.
     pub orphans: Option<Value>,
-    /// The epics epic_landed reads as landed (a JSON array of names), from the jq home.
+    /// The epics epic_landed reads as landed (a JSON array of names), from the shared mode reader.
     pub epics: Option<Value>,
-    /// The indices of `done` items run_mode_is("canary") accepts, from the jq home.
+    /// The indices of `done` items the canary profile accepts, from the shared mode reader.
     pub canary: HashSet<usize>,
 }
 

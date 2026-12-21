@@ -192,7 +192,7 @@ queue_section() {
   bench_store queue-section --days "$BENCH_QUEUE_DAYS" <<<"$s" || echo "- queue ${BENCH_QUEUE_DAYS}d: ? (\`agent-queue stats\` has a table that does not read)"
 }
 
-# models_json <now> [by]: per model and run type (run_type: lib/run-types.sh run_type_jq, the run-type profile of the item's agent; the default when unset, unprofiled for a harness no profile takes), the queue items
+# models_json <now> [by]: per model and run type (run_type: src/bench/models.rs, the run-type profile of the item's agent; the default when unset, unprofiled for a harness no profile takes), the queue items
 # finished in the last BENCH_QUEUE_DAYS days (the model= fleet-dispatch stamped at start) joined to
 # their sessions' outcomes (cost_usd, escaped PRs), and model-lane's runs in the same days by the model
 # and run type of the harness they ran on (redo). Each item's verdict is the outcome agent-queue stamped on it at close
@@ -220,7 +220,7 @@ queue_section() {
 # week only once session-outcomes re-reads it at SO_REWORK_VERIFY_DAYS. Rows are the pairings of the
 # 7-day window; one with nothing in it shows no escapes.
 # landed_rate is landed over landed_n, the items a harness could have landed (landed, no_pr, failed);
-# an unrated item (a cause outside the model, a check or doc that opened no PR) is in done only, and a canary (the canary profile's item_match, run_mode_is) in canary alone. A run model-lane voided
+# an unrated item (a cause outside the model, a check or doc that opened no PR) is in done only, and a canary (the canary profile's item_match, the shared mode reader) in canary alone. A run model-lane voided
 # (voids.jsonl, `model-lane void`) is left out of runs, rated and redo; it still names its item's lane.
 # by is a comma list of class, role and lane. role is the system a session outcome row carries (`system`:
 # the `(area)` of the item's board row, fix(ci) -> ci, stamped by agentctl-session-outcomes), else the role
@@ -232,9 +232,9 @@ queue_section() {
 # run its lane_run= names; unrouted when it has none), so a lane's trial candidate is scored on its
 # own lane's landings; with lane alone, redo counts the runs of that lane. This is the evidence a
 # lane graduates or demotes on.
-# models_items <now> <by> <run-type jq> -> the done items models_json reads, one line each, then {"ok": true} when the
+# models_items <now> <by> -> the done items models_json reads, one line each, then {"ok": true} when the
 # cut exited 0, so a cut that died fails the call; a queue read that failed is no items, as it was before the cut. Memory follows the window, not the stores (ar-9434): each item is
-# cut to the fields models_json reads, its canary mode decided first (run_mode_is may read any field), and one older
+# cut to the fields models_json reads, its canary mode decided first (the shared mode reader may read any field), and one older
 # than the queue window counts only if landed (escaped); with role every item names its role to the runs of the
 # window, so then all are kept. A field models_json starts to read on an item goes in this cut.
 models_items() {
@@ -243,17 +243,19 @@ models_items() {
   case ",$2," in *,role,*) keep=true ;; esac
   # bounded: an epoch second
   { bench_read $BENCH_DONE_ITEMS_CMD --keys "$DONE_KEYS_MODELS" --since "$([[ $qday < $eday ]] && echo "$qday" || echo "$eday")" 2>/dev/null || :; } \
-    | jq -c --argjson qs "$(date -d "$qday" +%s)" "$JQ_LIB$3"'select('"$keep"') | {slug, model, harness, agent, outcome, end_reason, finished, sessions, lane_run, gateway_cost_usd, review_fix, pr, prs, canary: run_mode_is("canary")}' \
+    | jq -c --argjson qs "$(date -d "$qday" +%s)" "$JQ_LIB"'select('"$keep"')' \
+    | bench_store mode-annotate --run-types "$DISPATCH_RUN_TYPES" --mode canary \
+    | jq -c '{slug, model, harness, agent, outcome, end_reason, finished, sessions, lane_run, gateway_cost_usd, review_fix, pr, prs, canary}' \
     && echo '{"ok":true}'
 }
 
 # models_json <now> [by]: the counting is the store op models-json (src/bench/models.rs, which also folds
 # model-lane's run log as lib/lane-runs.jq does) over models_items' cut, the outcome rows, the run log and its
-# voids, the pr-ci rows, the ci_moved map and source_attr's sessions.
+# voids, the pr-ci rows, the ci-moved map and source_attr's sessions.
 models_json() {
-  local since qday eday by="${2:-}" rt mv; since=$(( $1 - BENCH_QUEUE_DAYS * 86400 )) eday=$(date -d "@$(( $1 - BENCH_ESCAPE_DAYS * 86400 ))" +%F); qday=$(date -d "@$since" +%F); rt=$(run_type_jq) || return 1; mv=$(bench_read ci_moved) || mv='{}'
+  local since qday eday by="${2:-}" mv; since=$(( $1 - BENCH_QUEUE_DAYS * 86400 )) eday=$(date -d "@$(( $1 - BENCH_ESCAPE_DAYS * 86400 ))" +%F); qday=$(date -d "@$since" +%F); run_types_ok || return 1; mv=$(bench_read bench_store ci-moved) || mv='{}'
   bench_store models-json --now "$1" --days "$BENCH_QUEUE_DAYS" --escape-days "$BENCH_ESCAPE_DAYS" --qday "$(date -d "$qday" +%s)" --eday "$(date -d "$eday" +%s)" \
-    --by "$by" --run-types "$DISPATCH_RUN_TYPES" --items <(models_items "$1" "$by" "$rt") --outcomes <(outcomes_latest) --moved "$mv" \
+    --by "$by" --run-types "$DISPATCH_RUN_TYPES" --items <(models_items "$1" "$by") --outcomes <(outcomes_latest) --moved "$mv" \
     --lane-log "$BENCH_LANE_LOG" --voids "$BENCH_LANE_VOIDS" --ci "$CI" --sessions <(source_attr "$1" | jq -c '.sessions')
 }
 

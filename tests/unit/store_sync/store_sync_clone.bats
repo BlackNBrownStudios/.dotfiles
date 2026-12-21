@@ -1035,7 +1035,7 @@ EOF
   export AGENT_STORE_DIR="$HOME/.agent"
   mkdir -p "$HOME/.agent/queue"
   local v
-  for v in claim cancel return move requeue handoff start reopen; do
+  for v in claim drop return move requeue handoff start reopen restore; do
     PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" "$v" some-item >/dev/null 2>&1 || true
     run grep -cx "fresh some-item" "$SANDBOX/hook.log"
     assert_output 1

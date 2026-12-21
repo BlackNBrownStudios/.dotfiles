@@ -192,8 +192,8 @@ validate_gate() {
     if [ "$cov" = 1 ]; then
       validate_wait "$(printf '#%s needs a second agent'"'"'s review (%s), so it waits on %s; that session lands it on a pass' "$pr" "$why" "$vslug")"
     fi
-    aq_retry cancel "$vslug" --as duplicate --why "#$pr moved on to ${head:0:8}, which a new validate item reviews" >/dev/null 2>&1 ||
-      echo "validate: could not cancel $vslug, which reviews an older head of #$pr" >&2
+    aq_retry drop "$vslug" --as duplicate --why "#$pr moved on to ${head:0:8}, which a new validate item reviews" >/dev/null 2>&1 ||
+      echo "validate: could not drop $vslug, which reviews an older head of #$pr" >&2
   fi
   vslug=$(validate_item_slug "$item" "$head")
   out=$("$LAND_BIN/fleet-dispatch" validate "$item" --pr "$pr_ref" --head "$head" --why "$why" ${fj:+--forgejo "$fj"} ${pa:+--partial} 2>&1) &&
@@ -487,11 +487,12 @@ quarantine_gate() {
 # the merge-base, so what <base> changed since never reads as this PR's. Both accept a body line
 # "Dup: <row id> <name>..." as covering the copies it lists and "Bash: <row id> <tool>..." as covering the fleet
 # tools whose bash it grows (a grown function, file or call has no escape since ar-6688 P11), and only this script reads the boards:
-# the store's body-escapes op (src/land/body.rs escapes) holds the row rules.
+# the store's body-escapes op (src/land/body.rs escapes) holds the row rules, and refuses a "Bash:" line naming
+# a tool whose .local/bin entry is a Rust front (shape-grow refuses it too).
 # gate: al-shape-gate
 shape_gate() {
   local out rc=0 mb list
-  out=$(land_store body-escapes <<<"$body") || fail shape "$out"
+  out=$(land_store body-escapes -- "$remote/$base" <<<"$body") || fail shape "$out"
   if [ "$outage" -eq 0 ] && git grep -qF shape-grow HEAD -- .github/workflows .forgejo/workflows 2>/dev/null; then
     echo "shape: CI runs shape-grow, so the checks carry its verdict"
     return 0

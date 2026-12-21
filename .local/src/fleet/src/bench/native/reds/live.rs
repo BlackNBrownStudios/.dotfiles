@@ -43,7 +43,7 @@ pub fn watch_reds() -> Result<triage::WatchReds, String> {
     Ok(triage::WatchReds {
         ctx: routes::Ctx::from_env(&routes::process_env, &watches)?,
         quarantine: quarantine_dir().unwrap_or_default(),
-        off: crate::dispatch::switches::off_list().ok(),
+        off: crate::switches::off_list().ok(),
         prio: agent_core::priority::words()
             .iter()
             .map(|w| w.to_string())

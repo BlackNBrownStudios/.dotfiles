@@ -32,19 +32,18 @@ pub mod rollup_pass;
 pub mod rowfacts;
 pub mod runend;
 pub mod runnow;
-pub mod runtypes;
 pub mod scope;
 pub mod start;
 pub mod startrows;
 pub mod starve;
 pub mod status;
-pub mod switches;
 pub mod sys;
 pub mod trainee;
 pub mod validate;
 #[cfg(feature = "front")]
 pub mod verbs;
 pub mod verdicts;
+pub mod walk;
 pub mod worker;
 
 use crate::json::Value;
