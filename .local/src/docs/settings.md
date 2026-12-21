@@ -110,7 +110,7 @@ The caps and switches dispatch and intake read are rows too, so the Settings tab
 | Group | Default from | Reader |
 | --- | --- | --- |
 | `dispatch.<NAME>` | the `DISPATCH_<NAME>=` line of `~/.config/agentctl/agents/fleet-dispatch.conf` | `dispatch_conf_pairs` (`.local/lib/dispatch-conf.sh`) puts each live override ahead of the conf lines, for fleet-dispatch's `dispatch_conf_load` and every `dispatch_conf_value` caller; a `DISPATCH_*` variable beats both |
-| `kinds.<kind>.enabled` | `.config/fleet-dispatch/kinds.json` | fleet-dispatch's `load_kinds` reads the file through `agent-core settings json-overlay kinds`, and the hub's Ladder through `settings::read` |
+| `kinds.<kind>.enabled` | `.config/fleet-dispatch/kinds.json` | fleet-dispatch's `load_kinds` and `row_holds_load` read the file through `fleet-dispatch store kinds` and `store row-holds --kinds` (the settings overlay, `dispatch/walkload.rs`), and the hub's Ladder through `settings::read` |
 | `classes.on`, `classes.window_days`, `classes.starve_days`, `classes.<class>.share`, `classes.<class>.min_live` | `.config/fleet-dispatch/classes.json` | agent-queue's `class_cfg` (pick, mix) reads the file through `agent-core settings json-overlay classes`; a class row's `path` names the class by its `name` (`classes.bug.share`), a class that sets no `min_live` has no row for it, and `starve_days` must stay at or under `window_days` or `agent-queue mix` refuses the file |
 | `workers.<name>.max_tier` | `.config/fleet-dispatch/workers.json` | fleet-dispatch's `workers` reads the file through `agent-core settings json-overlay workers`; the unattended tier ceiling still caps it |
 | `propose.max` | its row | `agent-propose add`; `AGENT_PROPOSE_MAX` wins |

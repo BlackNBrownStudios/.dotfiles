@@ -245,23 +245,17 @@ item_skips_put() {
 }
 
 load_kinds() {
-  local k r e on x c doc
+  local k r e on x doc
   [ "$KINDS_LOADED" = 1 ] && return 0
   KINDS_LOADED=1
   [ -r "$DISPATCH_KINDS" ] || { say "no kind registry at $DISPATCH_KINDS: every kind ranks alike and dispatches"; return 0; }
-  # The file with each live kinds.<kind>.enabled setting laid over it; fill and row-state read KIND_ON, so a
-  # kind turned off by hand moves its rows in the same pass.
-  doc=$(agent-core settings json-overlay kinds "$DISPATCH_KINDS") || exit "$EX_CONFIG"
-  # "-" stands for empty, because read collapses empty tab fields; join, not @tsv, so a cleanup
-  # pattern keeps its backslashes.
-  while IFS=$'\t' read -r k r e on x c; do
+  # The file with each live kinds.<kind>.enabled setting laid over it (store kinds); fill and row-state read KIND_ON,
+  # so a kind turned off by hand moves its rows in the same pass. "-" stands for empty: read collapses empty tab fields.
+  doc=$(dispatch_store kinds --file "$DISPATCH_KINDS") || exit "$EX_CONFIG"
+  # the cleanup column is store row-holds' own read (--kinds), so it goes unread here
+  while IFS=$'\t' read -r k r e on x _; do
     KIND_RANK[$k]=$r KIND_ENTRY[$k]=${e#-} KIND_ON[$k]=$on KIND_EXIT[$k]=${x#-}
-    KIND_CLEANUP[$k]=${c#-}
-  done < <(jq -r 'def d: if . == "" then "-" else . end;
-    to_entries[] | [.key, (.value.rank // 1), (.value.entry // "" | d), (.value.enabled // false),
-      (.value.exit // "" | d),
-      (.value.cleanup // false | if . == true then "true" elif type == "string" then d else "-" end)]
-    | map(tostring | gsub("[\t\n]"; " ")) | join("\t")' <<<"$doc")
+  done <<<"$doc"
 }
 
 # load_tier3_policy: DISPATCH_T3_SKIP, DISPATCH_T3_SKIP_WORDS, DISPATCH_T3_AUTHPR, DISPATCH_T3_OBSERVER and

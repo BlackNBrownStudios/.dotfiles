@@ -32,7 +32,7 @@ impl State {
 }
 
 /// Why a row may not start yet for one gate tag in state `state` (a `State::word`), the clause
-/// fleet-dispatch's gate_wait joins (row-facts.sh, through its `store gate-lines`): none for a clear
+/// fleet-dispatch's gate_wait joins (row-facts.sh, through its `store gates`): none for a clear
 /// gate or a tag that is no gate, a dead one "never clears", any other "waits on" its why (the tag
 /// when it has none). The one copy of that wording.
 pub fn wait_clause(tag: &str, state: &str, why: &str) -> Option<String> {
