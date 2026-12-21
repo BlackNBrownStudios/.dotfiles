@@ -274,10 +274,10 @@ cpu_slots() {
 agent_cores() { dispatch_store cpuset-count "$(fleet_host "$1" | jq -r '.agent_cpus // "" | tostring')"; }
 
 # table_rows -> the inventory row of each machine in the table probe_hosts fills and host_rows prints: every worker, then
-# this machine while it holds the fleet lease and the roster lists it. Off the lease this machine is another holder's worker.
+# this machine, tagged `holder: true`, while it holds the fleet lease and the roster lists it. Off the lease this machine is another holder's worker.
 table_rows() {
   fleet_peer_rows
-  if fleet-lease held >/dev/null 2>&1; then fleet_host "$FLEET_HOST"; fi
+  if fleet-lease held >/dev/null 2>&1; then fleet_host "$FLEET_HOST" | jq -c '.holder = true'; fi
   return 0
 }
 
@@ -306,8 +306,7 @@ probe_hosts() {
   d=$(scratch_mktemp -d) && { bot_grants > "$d/grants" & gpid=$!; } || d=''   # the forge bot's grants beside the ssh (bot_grants_keep)
   while IFS='|' read -r name place listed bad repos; do
     [ -z "${1:-}" ] || [ "$name" = "$1" ] || continue
-    # fleet_place is about taking a holder's items, so the holder's own row is probed whatever it says.
-    [ "$place" = true ] || [ -n "${1:-}" ] || [ "$name" = "$FLEET_HOST" ] || continue
+    [ "$place" = true ] || [ -n "${1:-}" ] || continue
     mode=_; [ -z "${HOST_KIT[$name]+x}" ] || mode=kept listed=''
     p_name[i]=$name p_mode[i]=$mode p_listed[i]=$listed p_bad[i]=$bad
     # No temp dir: no probe can be kept, so every worker reads unreachable, as an ssh that failed.
@@ -317,8 +316,9 @@ probe_hosts() {
       p_pid[i]=$!
     fi
     i=$((i + 1))
+  # fleet_place is about taking a holder's items, so the holder's own row is probed whatever it says.
   # '|', not a tab: IFS collapses a run of tabs, so an empty listed would shift bad into it.
-  done < <(if [ -n "${1:-}" ]; then fleet_peer_rows; else table_rows; fi | jq -r '(.harnesses // [] | map(tostring)) as $h | [.name, .place, ($h | map(select(test("^[a-z0-9][a-z0-9-]*$"))) | join(" ")), ($h | map(select(test("^[a-z0-9][a-z0-9-]*$") | not) | gsub("[|\n]"; "?")) | join(", ")), (.repos // [] | map(tostring | select(test("^/[^ |]+$"))) | join(" "))] | map(tostring) | join("|")')
+  done < <(if [ -n "${1:-}" ]; then fleet_peer_rows; else table_rows; fi | jq -r '(.harnesses // [] | map(tostring)) as $h | [.name, (.place == true or .holder == true), ($h | map(select(test("^[a-z0-9][a-z0-9-]*$"))) | join(" ")), ($h | map(select(test("^[a-z0-9][a-z0-9-]*$") | not) | gsub("[|\n]"; "?")) | join(", ")), (.repos // [] | map(tostring | select(test("^/[^ |]+$"))) | join(" "))] | map(tostring) | join("|")')
   # The trainee lane every item's route reads (host_agent), in this shell while the ssh runs: the per-item loops after
   # a probe (pick_item, room_fits, unplaced) call host_agent in a subshell, so unread here each ran `model-lane trainee`,
   # 2 s an item, and held passes at the 30m RuntimeMaxSec from 2026-12-09 (ar-8959). A one-worker probe (hand_host_why) routes nothing.
@@ -346,7 +346,7 @@ probe_hosts() {
   done
   [ -z "$d" ] || { bot_grants_keep "$gpid" "$d/grants"; rm -rf "$d"; }
   # The fleet's figure is the workers' alone: the holder's sessions are the ones no worker may run, so not a worker's size.
-  fig=$(for name in "${!mem[@]}"; do [ "$name" = "$FLEET_HOST" ] || printf '%s\n' "${mem[$name]}"; done | dispatch_store mem-figure --settle "$(( WAKE_SETTLE_MIN * 60 ))")
+  fig=$(for name in $(probed_workers); do printf '%s\n' "${mem[$name]:-}"; done | dispatch_store mem-figure --settle "$(( WAKE_SETTLE_MIN * 60 ))")
   for name in "${!HOST_PROBE[@]}"; do HOST_ROOM[$name]=$(host_room "$name" "${mem[$name]:-}" "$fig"); done
 }
 
@@ -756,15 +756,15 @@ host_sizes() {
 # ssh per worker, and no reader of the snapshot wants it; the holder's is null too, for its items name no host. [fails] is host_fails' object when the caller read it already.
 # A row that does not build stops it, status 1.
 host_rows() {
-  local h name own stuck fails=${2:-}
+  local h name stuck fails=${2:-}
   [ -n "$fails" ] || fails=$(host_fails)
   jq -e 'type == "object"' <<<"$fails" >/dev/null 2>&1 || fails='{}'
   while IFS= read -r h; do
     [ -n "$h" ] || continue
-    name=$(jq -r .name <<<"$h") own='' stuck=''
-    if [ "$name" = "$FLEET_HOST" ]; then own=1; elif [ -n "${1:-}" ]; then stuck=$(stuck_on "$name" <<<"$1"); fi
+    name=$(jq -r .name <<<"$h") stuck=''
+    [ -z "${1:-}" ] || [ "$name" = "$FLEET_HOST" ] || stuck=$(stuck_on "$name" <<<"$1")
     # bounded: one fail count per fleet host, a handful
-    jq -c --arg p "${HOST_PROBE[$name]:-}" --arg f "$([ -z "${HOST_ROOM[$name]+x}" ] || host_free "$name")" --arg w "$(host_why "$name")" --arg s "$stuck" --arg own "$own" \
+    jq -c --arg p "${HOST_PROBE[$name]:-}" --arg f "$([ -z "${HOST_ROOM[$name]+x}" ] || host_free "$name")" --arg w "$(host_why "$name")" --arg s "$stuck" \
       --arg hr "${HOST_HARN[$name]:-}" --arg hw "${HOST_HARN_WHY[$name]:-}" --arg k "${HOST_KIT[$name]:-}" --arg ms "${HOST_MISSING[$name]:-}" \
       --arg al "$(host_alerts "$name")" --argjson fl "$fails" \
       --arg bk "$(host_booking "$name")" --arg bw "$(booked_why)" --arg cp "$(agent_cores "$name")" \
@@ -773,7 +773,7 @@ host_rows() {
         agent_cores: ($cp | tonumber? // null), booked: ($bk | split(" ") | if length == 2 then {cpu: (.[0] | tonumber? // 0), mem_kb: (.[1] | tonumber? // 0)} else null end), booked_why: $bw,
         harnesses: (.harnesses // []), harness_ready: ($hr | split(" ") | map(select(. != ""))), harness_why: $hw, missing: ($ms | split("\n") | map(select(. != ""))),
         boot: (($p | split(" ")[7]? // "") | tonumber? // null), probed: (($p | split(" ")[8]? // "") | tonumber? // null), alerts: ($al | split("\n") | map(select(. != ""))), fails: ($fl[.name] // null)}
-        + (if $own == "1" then {holder: true} else {} end)' <<<"$h" || return 1
+        + (if .holder then {holder: true} else {} end)' <<<"$h" || return 1
   done < <(table_rows)
 }
 
@@ -787,12 +787,12 @@ host_alerts() {
   awk -v h="$1" '$2 == h && $1 ~ /^[A-Za-z][A-Za-z0-9_]*$/ { print $1 }' "$d/$ALERTS_WATCH.out" 2>/dev/null | sort -u
 }
 
-# host_fails [<holder> <tenure epoch>] -> one JSON object, {"<worker>": {"failed": n, "total": n}}, over the last
+# host_fails -> one JSON object, {"<worker>": {"failed": n, "total": n}}, over the last
 # HOST_FAIL_DAYS days of done items: the rule is fleet-dispatch's host-fails op (fleet/src/dispatch/hosts.rs).
 # {} when agent-queue does not answer, never a failure: the snapshot is then written without it.
 host_fails() {
   local q; q=$(agent-queue list --json --state done --since "${HOST_FAIL_DAYS}d" 2>/dev/null) || { echo '{}'; return 0; }
-  dispatch_store host-fails --days "$HOST_FAIL_DAYS" --me "${1:-}" --ten "${2:-}" <<<"$q" 2>/dev/null || echo '{}'
+  dispatch_store host-fails --days "$HOST_FAIL_DAYS" --me "$FLEET_HOST" --ten "$(lease_tenure)" <<<"$q" 2>/dev/null || echo '{}'
 }
 
 # lease_tenure -> the epoch this machine's tenure of the fleet lease began (fleet-lease tenure), when it
@@ -813,8 +813,7 @@ holder_row() {
   fleet-lease held >/dev/null 2>&1 || return 0
   hr=$(headroom_last)
   [ "$hr" = null ] || at=$(stat -c %Y "$HEADROOM" 2>/dev/null)
-  jq -e '.held // "" | . != ""' <<<"$hr" >/dev/null || mw=$(machine_why)
-  ! remote_open || open=1
+  jq -e '.held // "" | . != ""' <<<"$hr" >/dev/null || { mw=$(machine_why); ! remote_open || open=1; }
   dispatch_store holder-row --name "$FLEET_HOST" --machine "$mw" --open "$open" --read "$at" --boot "$(awk '/^btime/ {print $2}' /proc/stat 2>/dev/null)" \
     --alerts "$(host_alerts "$FLEET_HOST")" --fails "$1" <<<"$hr"
 }
@@ -833,7 +832,7 @@ hosts_write() {
   fleet_hosts >/dev/null
   mkdir -p "${HOSTS_SNAP%/*}"
   if [ "${1:-}" = --kick ]; then fails=$(jq -c 'map(select(.name | type == "string") | {key: .name, value: .fails}) | from_entries' "$HOSTS_SNAP" 2>/dev/null)
-  else fails=$(host_fails "$FLEET_HOST" "$(lease_tenure)"); fi
+  else fails=$(host_fails); fi
   jq -e 'type == "object"' <<<"$fails" >/dev/null 2>&1 || fails='{}'
   own=$(holder_row "$fails") || { own=''; say "hosts snapshot: this machine's headroom row did not build, so its row is the probe's alone"; }
   # bounded: own is one row

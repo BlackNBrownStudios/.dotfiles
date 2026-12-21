@@ -168,15 +168,14 @@ pub fn host_fails(items: &[Value], since: &str, me: &str, ten: Option<&Value>) -
 /// rewrite, and `now` for `machine`. `open`: a worker is open, so workers take what is held here.
 fn holder_row(hr: &Value, machine: &str, open: bool, read: Value, now: i64) -> Value {
     let takes = if open { "; workers take them" } else { "" };
-    let empty = Value::Str(String::new());
-    let held = hr.or("held", &empty).text();
+    let held = hr.at("held").as_str().unwrap_or("");
     let (why, probed) = if !held.is_empty() {
-        (held, read)
+        (held.into(), read)
     } else if !machine.is_empty() {
         let why = format!("starts here held: {machine}{takes}");
         (why, Value::Num(now as f64))
     } else {
-        (full_why(hr).map_or(held, |w| w + takes), read)
+        (full_why(hr).map_or_else(String::new, |w| w + takes), read)
     };
     let num = |v: &Value| v.as_f64().map_or(Value::Null, Value::Num);
     let free = hr.at("slots_free").as_f64();
@@ -206,8 +205,10 @@ fn full_why(hr: &Value) -> Option<String> {
         Some(n) if n >= max => format!("{n} run units of {max}"),
         Some(n) => format!("{n} run units and the sessions waiting on the human of {max}"),
     };
-    let room = Some(json::or_dash(hr.at("room_why"))).filter(|r| mem && r != "-" && !r.is_empty());
-    let room = room.map_or(String::new(), |r| format!(" (this machine's memory: {r})"));
+    let room = match hr.at("room_why").as_str() {
+        Some(r) if mem && !r.is_empty() => format!(" (this machine's memory: {r})"),
+        _ => String::new(),
+    };
     Some(format!("{lead}: {used}{room}"))
 }
 
