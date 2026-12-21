@@ -212,7 +212,12 @@ row_sigs_load() {
 }
 
 # policy_sig -> changes whenever the policy does: it dates a verdict, it does not void one (the policy-sig store op, reads.rs).
-policy_sig() { dispatch_store policy-sig --policy "$DISPATCH_POLICY" --doc "$DISPATCH_CAPABILITIES_DOC"; }
+# Unreadable (a stale binary prints nothing) it fails, and the judge refuses (judge, verdicts.sh), so no verdict is written with an empty sig.
+policy_sig() {
+  local s; s=$(dispatch_store policy-sig --policy "$DISPATCH_POLICY" --doc "$DISPATCH_CAPABILITIES_DOC") && [ -n "$s" ] ||
+    { warn "policy_sig: fleet-dispatch store policy-sig printed nothing (a stale fleet binary?)"; return 1; }
+  echo "$s"
+}
 # skip_cut -> the epoch seconds a cached `skip` verdict's `at` must be at or after to stay in force
 # (IN_FORCE_JQ reads `at` with its offset), or nothing when DISPATCH_SKIP_TTL_HOURS is 0 and a skip
 # holds until its row, the policy or a failure changes.

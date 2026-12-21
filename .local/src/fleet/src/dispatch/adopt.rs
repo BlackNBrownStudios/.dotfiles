@@ -414,16 +414,21 @@ fn stamp(cx: &Ctx, it: &Value, slug: &str, rf: &str, owner: &str, try1: &str, cl
 }
 
 /// The item's tier as `fleet-dispatch item-tier` prints it, the gate agent-land checks at land;
-/// empty when it cannot be read.
+/// "3" when it cannot be read, as agent-land's gates.sh counts an unreadable tier.
 fn tier(slug: &str) -> String {
     let Ok(exe) = crate::front::own_exe() else {
-        return String::new();
+        return "3".into();
     };
     let exe = exe.to_string_lossy();
-    run(&[exe.as_ref(), "item-tier", slug], &Opt::quiet())
+    let t = run(&[exe.as_ref(), "item-tier", slug], &Opt::quiet())
         .out
         .trim()
-        .to_string()
+        .to_string();
+    if t.is_empty() {
+        "3".into()
+    } else {
+        t
+    }
 }
 
 /// chain_row_key: the key of the board row the item works, its row: else a from: board:, past

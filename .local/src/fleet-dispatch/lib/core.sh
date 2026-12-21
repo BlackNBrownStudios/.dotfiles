@@ -418,7 +418,8 @@ parked() { park_ledger "$@" >/dev/null; }
 is_red() { [[ " $(jq -r '.tags // ""' <<<"$1") " == *" red "* ]]; }
 
 # item_tier <item json> -> the item's tier: its title or task, else its `tier<N>` tag, else 3 on a DISPATCH_CLEANUP_PROJECTS project, else 1 (the item-tier store op, reads.rs).
-item_tier() { dispatch_store item-tier --cleanup "$DISPATCH_CLEANUP_PROJECTS" <<<"$1"; }
+# An unreadable tier is 3, as agent-land's gates.sh reads it: the store door skips the skew check, so a stale binary prints nothing.
+item_tier() { local t; t=$(dispatch_store item-tier --cleanup "$DISPATCH_CLEANUP_PROJECTS" <<<"$1") && [ -n "$t" ] || t=3; echo "$t"; }
 
 # rows <profile> <project> <lane> [all] -> "<key>\t<raw line>" for each OPEN row on the open version, or with
 # `all` on every release (notes' fifth column, the version, cut). The key is the row's id, which outlives an

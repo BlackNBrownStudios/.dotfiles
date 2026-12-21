@@ -23,11 +23,10 @@ judge() {
       rank | to_entries | group_by(.value.project)
       | map(to_entries | map({round: .key, i: .value.key, row: .value.value})) | flatten
       | sort_by(.round, (.row.cleanup // 1), .i) | .[:$max][].row' <<<"$cands")
-  [ -r "$DISPATCH_POLICY" ] || { JUDGE_WHY="no policy at $DISPATCH_POLICY"; say "$JUDGE_WHY"; return 1; }
+  [ -r "$DISPATCH_POLICY" ] && psig=$(policy_sig) || { JUDGE_WHY="no policy at $DISPATCH_POLICY, or its sig did not read"; say "$JUDGE_WHY"; return 1; }
   [ -z "$DISPATCH_SCHEMA" ] || jq -e '.properties.verdicts.type == "array"' "$DISPATCH_SCHEMA" >/dev/null 2>&1 ||
     { JUDGE_WHY="no readable schema with a verdicts array at $DISPATCH_SCHEMA"; say "$JUDGE_WHY"; return 1; }
   mkdir -p "$DIR"
-  psig=$(policy_sig)
   cid=$(judge_call_id)
   judge_ask "$cands" "$cid" "$rules" "$caps" "$psig"; rc=$?
   # A budget stop is no verdict on any row, so it leaves no error line and they are judged again.
