@@ -269,7 +269,13 @@ pub fn utc_of(spec: &str) -> Option<String> {
 }
 
 /// The conf keys the verbs read: ask-judge.conf's, by `judge_conf`.
-pub const CONF: &[&str] = &["DELAY_RULES", "PROMPT", "STANDING_BAR", "STANDING_DAYS"];
+pub const CONF: &[&str] = &[
+    "DELAY_RULES",
+    "GRACE_RULES",
+    "PROMPT",
+    "STANDING_BAR",
+    "STANDING_DAYS",
+];
 
 /// A command line a conf holds (`AGENT_ASK_QUEUE_CMD=agent-queue`, a word list) as its words.
 pub fn words(line: &str) -> Vec<&str> {
@@ -305,7 +311,7 @@ impl Ctx {
     /// The shared libs' values, and the conf keys asked for (`judge_conf`, which reads
     /// AGENT_ASK_<key> in the environment first).
     const DUMP: &'static str = r#"
-for v in EX_BUDGET JUDGE_HARD_STOPS JUDGE_LEVELS FLEET_HOST AGENTCTL_CALLS C_BOLD C_DIM C_INP C_SEL C_ERR C_OFF; do
+for v in EX_BUDGET JUDGE_HARD_STOPS JUDGE_HUMAN_CRITERIA JUDGE_LEVELS FLEET_HOST AGENTCTL_CALLS C_BOLD C_DIM C_INP C_SEL C_ERR C_OFF; do
   printf '%s\0%s\0' "$v" "${!v-}"
 done
 for k in "$@"; do printf '%s\0%s\0' "conf:$k" "$(judge_conf "$k" "")"; done"#;

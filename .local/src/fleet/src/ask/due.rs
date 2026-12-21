@@ -108,11 +108,13 @@ pub fn rejudge(env: &Env, file: &Path, guard: Option<&str>) -> String {
 /// Whether the pending ask `a` carries a verdict the judge answers now with no wait, yet no one
 /// answered it: its post died between the verdict and the answer, or `agent-ask judge` wrote it
 /// (that verb only records). An armed ask is the armed pass's.
-fn left_live(cells: &[delay::Cell], a: &Ask) -> bool {
+fn left_live(cells: &delay::Live, a: &Ask) -> bool {
     a.get("status") == "pending"
         && a.get("assume_at").is_empty()
         && delay::live_answer(cells, a).is_some()
-        && delay::delay_of(cells, a.get("judge_rule"), a.get("judge_level")).is_some_and(|w| w <= 0)
+        && cells
+            .wait(a.get("judge_rule"), a.get("judge_level"))
+            .is_some_and(|w| w <= 0)
 }
 
 /// The key `rejudge_missed` stamps on a left-live ask it judges again: one try an ask, as a timeout
@@ -120,7 +122,7 @@ fn left_live(cells: &[delay::Cell], a: &Ask) -> bool {
 const LIVE_RETRIED: &str = "judge_live_retried";
 
 /// A left-live ask `rejudge_missed` has not tried yet.
-fn live_untried(cells: &[delay::Cell], a: &Ask) -> bool {
+fn live_untried(cells: &delay::Live, a: &Ask) -> bool {
     a.get(LIVE_RETRIED).is_empty() && left_live(cells, a)
 }
 
@@ -191,7 +193,7 @@ pub fn rejudge_missed(env: &Env) {
 /// ended. Its answer is typed into the asker's pane, so a session in a dialog (or one the bridge
 /// cannot read) keeps it for the next pass: false then, with nothing called. A call the guard ends, or
 /// one that writes no verdict, puts the verdict the ask kept back, so it never reads as a timeout at post.
-fn rejudge_live(env: &Env, cells: &[delay::Cell], file: &Path, a: &Ask, reason: &str) -> bool {
+fn rejudge_live(env: &Env, cells: &delay::Live, file: &Path, a: &Ask, reason: &str) -> bool {
     let id = a.get("id");
     if in_dialog_or_unknown(id, a.get("claude_session")) {
         return false;
@@ -287,6 +289,7 @@ pub fn assume_due(env: &Env) -> Out {
             check_settle(env, &f, &a, true);
         }
     }
+    let live = delay::live(env);
     for (f, _) in open_files(env) {
         let ask = env.ask(&f);
         let armed = first(&ask, "assume_at");
@@ -298,7 +301,7 @@ pub fn assume_due(env: &Env) -> Out {
             continue;
         }
         let id = ask.get("id").to_string();
-        let ans = delay::live_answer(&delay::live(env), &ask);
+        let ans = delay::live_answer(&live, &ask);
         if ans.as_deref() != Some(ask.get("assume_answer")) {
             drop_arm(&f, &[]);
             env.changed();
@@ -352,7 +355,7 @@ fn in_dialog_or_unknown(id: &str, sid: &str) -> bool {
 pub fn demote_check(env: &Env, file: &Path) {
     let ask = env.ask(file);
     let (rule, level, id) = (ask.get("judge_rule"), ask.get("judge_level"), ask.get("id"));
-    if rule.is_empty() || delay::delay_of(&delay::live(env), rule, level).is_none() {
+    if rule.is_empty() || delay::live(env).wait(rule, level).is_none() {
         return;
     }
     let (bar, min, precision) = (
@@ -1363,7 +1366,10 @@ mod tests {
             level: level.into(),
             wait,
         };
-        let cells = [cell("repo", 0), cell("fleet", 30)];
+        let cells = delay::Live {
+            delay: vec![cell("repo", 0), cell("fleet", 30)],
+            ..delay::Live::default()
+        };
         let ask = |extra: &str| {
             Ask::parse(&format!(
                 "status: pending\njudge: take-recommend\njudge_rule: t\njudge_level: repo\nrecommend: a\n{extra}"
