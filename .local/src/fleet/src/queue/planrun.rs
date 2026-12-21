@@ -17,9 +17,9 @@ use super::planfile;
 use super::planhold::base;
 use super::plantakes::{self, Rank, Waits};
 use super::story::Notes;
-use super::{addcheck, additem, addops, addsteps, gate, hold, takes, writers};
+use super::{addcheck, additem, addops, addsteps, gate, hold, planscan, store, takes, writers};
 use crate::ask::relay::Caller;
-use crate::json::Value;
+use crate::json::{self, Value};
 use crate::plans;
 use project_map::Registry;
 use std::collections::{HashMap, HashSet};
@@ -110,6 +110,8 @@ pub(super) struct Run<'a> {
     pub filed: Vec<String>,
     pub added: Vec<String>,
     pub pend: Vec<String>,
+    /// Each row's slug by its first phase number: `<prefix>-p<N>`, or the name unclash gave it.
+    pub slugs: HashMap<String, String>,
 }
 
 /// plan_groups: the plan's open phases as one list and the groups the items are cut from.
@@ -169,6 +171,7 @@ impl<'a> Run<'a> {
             filed: Vec::new(),
             added: Vec::new(),
             pend: Vec::new(),
+            slugs: HashMap::new(),
         }
     }
 
@@ -246,6 +249,7 @@ impl<'a> Run<'a> {
             .map_err(|e| addops::die(format!("--plan {planf}: its item rows: {e}")))?;
         self.rows = lines.iter().map(|l| Row::from_line(l)).collect();
         self.list = list;
+        self.unclash();
         let items: Vec<(String, String)> = self
             .rows
             .iter()
@@ -253,6 +257,70 @@ impl<'a> Run<'a> {
             .collect();
         self.ranked = plantakes::rank(self.n, &items, &self.a.priority, &planf)?;
         self.check_keep()
+    }
+
+    /// The item a phase starting at `first` is filed under: its row's slug, else `<prefix>-p<first>`.
+    pub(super) fn chain_slug(&self, first: &str) -> String {
+        self.slugs
+            .get(first)
+            .cloned()
+            .unwrap_or_else(|| format!("{}-p{first}", self.prefix))
+    }
+
+    /// A chain slug `<prefix>-p<N>` names the line that sat at N when it was filed. A line inserted
+    /// above moves that phase down while its done item keeps the slug, so the new line at N would read
+    /// as finished and be skipped: it takes the first `<prefix>-p<N>-<k>` whose done item, if any,
+    /// holds this line (ar-10705).
+    fn unclash(&mut self) {
+        let mut rows = std::mem::take(&mut self.rows);
+        for r in &mut rows {
+            let stem = r.slug.clone();
+            let mut k = 1;
+            while self.done_holds_other(&r.slug, &r.phases) {
+                k += 1;
+                r.slug = format!("{stem}-{k}");
+            }
+            if k > 1 {
+                eprintln!(
+                    "agent-queue: phase {} of {} is filed as {}: {stem} is a done item of another line of it",
+                    r.phases,
+                    base(&self.planf),
+                    r.slug
+                );
+            }
+            let first = r.phases.split_whitespace().next().unwrap_or("");
+            self.slugs.insert(first.to_string(), r.slug.clone());
+        }
+        self.rows = rows;
+    }
+
+    /// Whether the newest done item of `slug` was filed from this plan for other lines than `phases`:
+    /// its `phase_keys:` find their lines (plan::resolve) at other numbers. An item with no keys, from
+    /// another plan, or whose keys find no line or two, is no clash, so finished_ok still reads it.
+    fn done_holds_other(&self, slug: &str, phases: &str) -> bool {
+        let Some(f) = store::latest_done(&self.s.dir, slug) else {
+            return false;
+        };
+        let plan = store::field(&f, "plan");
+        if plan.is_empty() || planscan::realpath_m(&planscan::expand_home(&plan)) != self.planf {
+            return false;
+        }
+        let Some(keys) = json::parse(&store::field(&f, "phase_keys")) else {
+            return false;
+        };
+        match plan::resolve(&self.list, &keys)
+            .as_deref()
+            .and_then(|r| r.split_once('\t'))
+        {
+            Some((now, _)) => {
+                let mut a: Vec<&str> = now.split_whitespace().collect();
+                let mut b: Vec<&str> = phases.split_whitespace().collect();
+                a.sort_unstable();
+                b.sort_unstable();
+                !a.is_empty() && a != b
+            }
+            None => false,
+        }
     }
 
     /// Open sub-phases are never queued by the plan add: say so.
@@ -332,10 +400,24 @@ impl<'a> Run<'a> {
                     && self.phases_landed_by(&r.phases).is_none())
         });
         if !open {
-            eprintln!(
-                "agent-queue: every phase of {} already landed; tick its boxes (nothing was added)",
-                self.planf
-            );
+            let bare: Vec<&str> = self
+                .rows
+                .iter()
+                .filter(|r| self.phases_landed_by(&r.phases).is_none())
+                .map(|r| r.phases.as_str())
+                .collect();
+            if bare.is_empty() {
+                eprintln!(
+                    "agent-queue: every phase of {} already landed; tick its boxes (nothing was added)",
+                    self.planf
+                );
+            } else {
+                eprintln!(
+                    "agent-queue: every phase of {} already finished ok, but phases {} closed with no landing: pass --repeat to queue them again (nothing was added)",
+                    self.planf,
+                    bare.join(" ")
+                );
+            }
             return Err(addrun::EX_FINISHED);
         }
         if self.a.dry {
@@ -585,6 +667,7 @@ impl<'a> Run<'a> {
         let tk = plantakes::ids(&self.ranked, s).to_string();
         let (wait, pend) = Waits {
             prefix: &self.prefix,
+            slugs: &self.slugs,
             after: &self.a.after,
             key: &self.key,
             item_key: &self.item_key,
@@ -601,7 +684,13 @@ impl<'a> Run<'a> {
         }
         let why = self.skip_why(s, ph);
         if !why.is_empty() {
-            eprintln!("agent-queue: skipped {why}; tick its box in {}", self.planf);
+            // Only a landed phase has a box to tick: a no-PR ok close did no phase work (ar-10505).
+            let tick = if self.phases_landed_by(ph).is_some() {
+                format!("; tick its box in {}", self.planf)
+            } else {
+                String::new()
+            };
+            eprintln!("agent-queue: skipped {why}{tick}");
             t.skipped += 1;
             return Ok(());
         }

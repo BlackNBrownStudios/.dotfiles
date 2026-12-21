@@ -1069,3 +1069,41 @@ EOF2
   assert_success
   refute_output --partial '--why'
 }
+
+@test "add --plan: a phase inserted mid-list where a finished phase's chain slug sat is filed under a new slug, and only a landed phase is told to tick its box (ar-10705)" {
+  local plan="$SANDBOX/mp.md" canon d="$AGENT_QUEUE_DIR/done/2026-12-08"
+  canon=$(realpath -m "$plan")
+  mkdir -p "$d"
+  # done_rec <slug> <phases> <phase key> [<pr>]: a done ok item add --plan filed from this plan.
+  done_rec() {
+    local pr=""
+    [ -z "${4:-}" ] || pr="pr: $4"$'\n'
+    printf 'slug: %s\nproject: game\nmode: oneshot\nstatus: ok\nplan: %s\nphases: %s\nphase_keys: ["%s"]\n%sfinished: 2026-12-08T10:00:00Z\n---\nPhase %s of the plan %s: %s\n' \
+      "$1" "$canon" "$2" "$3" "$pr" "$2" "$canon" "$3" > "$d/20261208-100000-$1.md"
+  }
+  # The chain was filed when the plan read: the reader, the writer, docs. Then a step went in after the reader,
+  # so the writer's item mp-p2 (landed, its box left open) now holds line 3, and mp-p4 (docs) closed ok with no PR.
+  printf '%s\n' '# mp' '' '## Phases' '' '- [x] the reader' '- [ ] a new step' '- [ ] the writer' '- [ ] docs' > "$plan"
+  done_rec mp-p4 4 docs
+  # NEGATIVE CONTROL: an mp-p2 that held the line at 2 is that phase's own item: no new slug, refused as finished,
+  # and with no PR it landed nothing, so no box is named to tick.
+  done_rec mp-p2 2 'a new step'
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$plan" --project game --dry-run
+  assert_success
+  assert_line --partial "skipped mp-p2 already finished ok"
+  refute_output --partial "mp-p2-2"
+  refute_line --regexp "skipped mp-p[24] .*tick its box"
+  done_rec mp-p2 2 'the writer' 'BNB/x#2'
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$plan" --project game
+  assert_success
+  assert_output --partial "phase 2 of mp.md is filed as mp-p2-2: mp-p2 is a done item of another line of it"
+  refute_output --partial "skipped mp-p2 already finished ok"
+  # The writer landed: its box is the one to tick. docs finished with no PR: pass --repeat, no box to tick.
+  assert_line "agent-queue: skipped phase 3 of mp.md already landed on item mp-p2; tick its box in $canon"
+  assert_line --partial "skipped mp-p4 already finished ok"
+  refute_line --regexp "skipped mp-p4 .*tick its box"
+  # The new phase is filed, keyed to its own line.
+  [ "$(field "$(item queued mp-p2-2)" phases)" = 2 ]
+  [ "$(field "$(item queued mp-p2-2)" phase_keys)" = '["a new step"]' ]
+  [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-mp-p[34].md 2>/dev/null)" ] || fail "a finished phase was queued again"
+}
