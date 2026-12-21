@@ -138,3 +138,25 @@ load 'common'
   assert_success
   refute_output --partial 'already merged; closed done'
 }
+
+# #6372 and #6632 left main's merge queue after their lander sessions ended, dispatch closed both items itself, and
+# both plan boxes stayed open (ar-10505). Both of its closes tick: a queued item's (start_merged), its plan named by
+# its task brief alone, and a gone session's (settle_item). NEGATIVE CONTROL: a validate item ticks nothing.
+@test "reap: an item dispatch closes on its merged PR ticks its plan's phase box; a validate item does not (ar-10505)" {
+  pr_item MERGED
+  q="$AGENT_QUEUE_DIR/queued"; mkdir -p "$q"
+  plan="$SANDBOX/tick-plan.md"
+  printf '# p\n\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two\n- [ ] P3 three\n' > "$plan"
+  agent-queue set fix-crash plan="$plan" phases=1 >/dev/null
+  queued_item held high 2026-12-11T14:59:05Z
+  sed -i "/^queued: /a pr: o/game#12" "$q"/*-held.md
+  sed -i "\$a Phase 2 of the plan $plan: two." "$q"/*-held.md
+  queued_item judged high 2026-12-11T14:59:05Z
+  sed -i "/^queued: /a pr: o/game#12\ntags: validate\nplan: $plan\nphases: 3" "$q"/*-judged.md
+  run cmd_reap
+  assert_success
+  run cat "$plan"
+  assert_line '- [x] P1 one (#12)'
+  assert_line '- [x] P2 two (#12)'
+  assert_line '- [ ] P3 three'
+}
