@@ -11,7 +11,7 @@ use crate::json;
 use std::collections::HashMap;
 
 /// How many of `CELLS` open it as session_bucket's first arguments, in its order.
-const BUCKET_ARGS: usize = 21;
+const BUCKET_ARGS: usize = 21; // mechanism: session_bucket's argument count
 
 /// The row locals the tail reads, by their bash names: `fleet-sessions store tail-cells` prints
 /// them, so the bash call builds its words from this one list.
