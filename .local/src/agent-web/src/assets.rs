@@ -997,7 +997,7 @@ mod tests {
             (
                 "lanes.js",
                 "LANES_PRE",
-                format!("\"{}\"", crate::agent_lanes::PRE),
+                format!("\"{}\"", crate::agent_lanes::LANES_PRE),
             ),
         ]
         .into_iter()

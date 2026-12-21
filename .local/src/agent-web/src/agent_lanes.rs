@@ -23,7 +23,7 @@ pub fn routes() -> Router<Shared> {
 }
 
 /// The view keys' prefix; lanes.js `LANES_PRE` is written from it.
-pub const PRE: &str = "l";
+pub const LANES_PRE: &str = "l";
 
 /// hub-core keeps a whole answer for `Lanes`' `Kept::KEEP_SECS` in a file, so most fills are a
 /// file read, and `warm::kept` holds the last one across a restart; an answer missing a source is
@@ -48,7 +48,7 @@ async fn get_lanes(Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<V
 /// Every lane the view keeps, each cell worded by hub-core, and what could not be read: a source
 /// that failed is named in `errors`, so its columns of `-` never read as no canaries or no work.
 fn shown(l: &Lanes, q: &HashMap<String, String>) -> Value {
-    let (rows, table) = Keys::of(q, PRE).view::<Lane>().summary(&l.rows);
+    let (rows, table) = Keys::of(q, LANES_PRE).view::<Lane>().summary(&l.rows);
     let rows: Vec<Value> = rows
         .iter()
         .map(|r| {

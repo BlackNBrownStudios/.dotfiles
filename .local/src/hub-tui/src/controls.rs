@@ -553,6 +553,8 @@ impl Controls {
             Source::Live => fleet::short(r.target),
             _ => x.session_id.chars().take(8).collect(),
         };
+        let attached = r.live.is_some_and(|(_, s)| s.attached);
+        let here = if attached { "here" } else { "" };
         vec![
             stage,
             dash(x.activity.text()).into(),
@@ -572,14 +574,7 @@ impl Controls {
             session.into(),
             cell(dash(&x.runs_on), p.dim()),
             self.eta(r, p, now),
-            cell(
-                if r.live.is_some_and(|(_, s)| s.attached) {
-                    "here"
-                } else {
-                    ""
-                },
-                p.good(),
-            ),
+            cell(here, p.good()),
             ask,
             why,
         ]
