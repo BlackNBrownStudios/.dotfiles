@@ -5,11 +5,10 @@
 // queue.js over the one table); on Stats the head line, verdict lines (`railStats`) and the
 // picked entry's figures (`railFigures`) do. The head's entry (`open`) starts picked; a click
 // picks another, the same one again shuts it. A state is amber past its bound and red when nothing
-// can leave it; a link is red when a hold stops it and amber
-// when a gate paused it. A link's switch holds or releases its stage (`hold-set`,
-// `hold-release`), asked first and undone from its toast; a running link's panel also offers a hold
-// until released, for a stage the human closes until they say so (ar-7723). The hub draws the same
-// builder (`flowline.rs`) and writes no hold.
+// can leave it; a link is red when a hold stops it and amber when a gate paused it. A link's switch
+// holds or releases its stage (`hold-set`, `hold-release`), asked first and undone from its toast;
+// a running link's panel also offers a hold until released, for a stage the human closes until they
+// say so (ar-7723). The hub draws the same builder (`flowline.rs`) and writes no hold.
 
 // A step's view: the Flow tab's one table under its state's chip, or the tab it names on its chip. A tab can carry its section (`flow/inbox`), so
 // it takes the nested slot, which keeps the slash.
@@ -186,18 +185,21 @@ function railPanel(e, isLink, acts = "") {
     ? `<button class="btn sm" data-switch="${esc(e.key)}" data-until="${RAIL_UNTIL}"${railPend(e.key, ":until")}>Hold until released</button>` : "";
   const subs = isLink ? [] : e.subs.filter((s) => s.to || s.href).map((s) => `<a class="glink" href="${esc(s.href || flowHref(s.to))}">${esc(shownFull(s.text))}</a>`);
   const bar = [until, acts, ...subs, off ? `<a class="glink" href="${esc(flowHref(e.table))}">open</a>` : ""].filter(Boolean);
-  return `<div id="sec-state" class="spanel kb-card"><div class="fhead rhead"><div class="ftitle">${secHead("", shownFull(e.label), e.count ?? "-", railTone(e), "h3")}${railPill(e, isLink)}</div>` +
+  return `<div id="sec-state" class="spanel kb-card"><div class="fhead rhead">${railTitle(e, railPill(e, isLink))}` +
     (e.question ? `<div class="muted fq">${esc(shownFull(e.question))}</div>` : "") +
     (bar.length ? `<div class="ract">${bar.join("")}</div>` : "") + `</div></div>`;
 }
 
+// The title row both cards open with: the entry's label and count in its tone, then `pill`.
+const railTitle = (e, pill = "") => `<div class="ftitle">${secHead("", shownFull(e.label), e.count ?? "-", railTone(e), "h3")}${pill}</div>`;
+
 // The picked entry's figures on Stats, a card under its title: the snapshot's age (`snap`), a
 // state's other sublines and its strip (`railLines`), why it stopped, its facts as a name/value
 // grid (a link's path, owner and what passes while held first), its moves and its problems.
-function railFigures(e, isLink, open, snap = "") {
+function railFigures(e, isLink, open, snap) {
   const where = isLink ? [["Path", e.path], ["Owner", e.owner], ["While held, gets through", shownFull(e.passes)]] : [];
   const grid = facts([...where, ...e.facts.map((f) => [shownFull(f.label), shownFull(f.value)])]);
-  return `<div class="spanel kb-card"><div class="fhead rhead"><div class="ftitle">${secHead("", shownFull(e.label), e.count ?? "-", railTone(e), "h3")}</div></div>` +
+  return `<div class="spanel kb-card"><div class="fhead rhead">${railTitle(e)}</div>` +
     `${snap}${isLink ? "" : railLines(e)}${railStop(e, isLink)}` + (grid ? `<div class="rfacts">${grid}</div>` : "") +
     (isLink ? "" : railMoves(e.moves)) + railProblems(e, open) + `</div>`;
 }
@@ -269,11 +271,9 @@ function railStats(r) {
 // (dashboards rule 5). Red when any of them is.
 function railFlagged(r) {
   if (!r) return { n: 0, tone: "" };
-  const lines = [r.head, ...(r.unplaced || []), ...railWalk(r).flatMap(([e]) => e.said || [])].filter(Boolean)
-    .map((l) => toneClass(l.tone)).filter((t) => t === "bad" || t === "warn");
-  const bad = railTrouble(r).length + lines.filter((t) => t === "bad").length;
-  const n = bad + lines.filter((t) => t === "warn").length;
-  return { n, tone: bad ? "bad" : n ? "warn" : "" };
+  const tones = [...railTrouble(r).map(() => "bad"), ...[r.head, ...(r.unplaced || []), ...railWalk(r).flatMap(([e]) => e.said || [])]
+    .filter(Boolean).map((l) => toneClass(l.tone)).filter((t) => t === "bad" || t === "warn")];
+  return { n: tones.length, tone: tones.includes("bad") ? "bad" : tones.length ? "warn" : "" };
 }
 
 // The page head's right side: the snapshot's age (red when stale) and the graph of it.

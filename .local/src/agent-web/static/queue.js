@@ -1,9 +1,9 @@
 "use strict";
 // The Flow tab: its two inner tabs (hub_core::layout), each under the rail (flow.js). Work is the
 // picked entry's panel head and one table; Stats is the head line, the verdict lines, the picked
-// entry's snapshot figures and the lanes. Every
-// table on it is the one task list (hub_core::tasks::all) under a stage's preset, read from
-// /api/tasks/<stage>: the rail's counts are those lists' totals. The state table lists up next,
+// entry's snapshot figures and the lanes. Every table on it is the one task list
+// (hub_core::tasks::all) under a stage's preset, read from /api/tasks/<stage>: the rail's counts
+// are those lists' totals. The state table lists up next,
 // running, on a PR or done today (`/api/tasks/queued`, `running`, `review`, `done`), on the shared
 // table (table.js) with only the columns that state needs; hub-core filters, sorts and pages, and
 // the durations are its `timing` minutes. Running and on a PR carry `[all N] [stuck M]`, the stuck
@@ -207,7 +207,8 @@ function qSync() {
 }
 
 // A section's link scrolls to it; Candidates' picks the backlog and Inbox's the inbox, whose
-// panels they are (an old link layout::MOVED sends here names the section itself).
+// panels they are. app.js innerRoute has made the link's id the section (an old link
+// layout::MOVED sends here names it itself).
 function qTakeArg() {
   if (st.tab !== "flow") return;
   const panel = { candidates: "backlog", inbox: "inbox", gates: "intake", intake: "intake", controls: "dispatch" }[st.section];
@@ -634,10 +635,13 @@ function qPanelBody(h) {
   return qOpened();
 }
 
+// The entry whose panel shows under Work's panel head, "" on Stats or off Flow: its reads follow it
+// (dashboards rule 10).
+const qWorkPick = () => (st.tab === "flow" && !qOnStats() && qPick()?.[0]?.key) || "";
 // The inbox's panel reads its lines when it is picked and on the kinds that move one.
-const qInboxShown = () => st.tab === "flow" && qPick()?.[0]?.key === "inbox";
-const qIntakeShown = () => st.tab === "flow" && qPick()?.[0]?.key === "intake";
-const qDispatchShown = () => st.tab === "flow" && qPick()?.[0]?.key === "dispatch";
+const qInboxShown = () => qWorkPick() === "inbox";
+const qIntakeShown = () => qWorkPick() === "intake";
+const qDispatchShown = () => qWorkPick() === "dispatch";
 
 // The board verbs on a candidate row, as flow.json's backlog `actions` name them: Start queues it,
 // Sooner and Later are the board's promote and demote (one release), Priority re-ranks it, and
@@ -695,7 +699,7 @@ function qCandHead(t) {
 }
 
 // The backlog's panel: its rows once read, else the read's error or the wait.
-const qCandShown = () => st.tab === "flow" && qPick()?.[0]?.key === "backlog";
+const qCandShown = () => qWorkPick() === "backlog";
 function qCandFold() {
   if (qcd.data) return qcd.html();
   return qcd.err ? errPanel(`Candidates ${NOT_READ}: ${qcd.err}`, { card: true }) : `<div class="kb-card muted">Reading candidates...</div>`;
