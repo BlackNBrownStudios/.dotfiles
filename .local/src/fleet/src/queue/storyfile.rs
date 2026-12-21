@@ -1199,8 +1199,14 @@ mod tests {
         assert!(!is_epic_row(&n, "ar", "ar-2"), "a fix row is a row");
         assert!(!is_epic_row(&n, "ar", "ar-3"), "a closed epic is not open");
         assert!(!is_epic_row(&n, "ar", "ar-4"), "no such row");
-        assert!(!is_epic_row(&n, "ar", "x-5"), "the epic of another board is not this board's row");
-        assert!(!is_epic_row(&Fake::new(&[("board", 1, "")]), "ar", "ar-1"), "an unread board");
+        assert!(
+            !is_epic_row(&n, "ar", "x-5"),
+            "the epic of another board is not this board's row"
+        );
+        assert!(
+            !is_epic_row(&Fake::new(&[("board", 1, "")]), "ar", "ar-1"),
+            "an unread board"
+        );
     }
 
     #[test]

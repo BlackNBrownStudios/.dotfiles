@@ -223,14 +223,11 @@ pub fn takes_warn(n: &dyn Notes, a: &Names) -> Vec<String> {
             ![a.story_row, a.row, a.epic].contains(&id.as_str()) && !taken.contains(&id.as_str())
         })
         .filter(|id| {
-            feed.at("rows")
-                .items()
-                .iter()
-                .any(|r| {
-                    r.at("id").as_str() == Some(id)
-                        && r.at("state").as_str() == Some("open")
-                        && r.at("type").as_str() != Some("epic")
-                })
+            feed.at("rows").items().iter().any(|r| {
+                r.at("id").as_str() == Some(id)
+                    && r.at("state").as_str() == Some("open")
+                    && r.at("type").as_str() != Some("epic")
+            })
         })
         .map(|id| {
             format!(
