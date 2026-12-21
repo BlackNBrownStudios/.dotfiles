@@ -71,15 +71,6 @@ SS
   source_untraced "$REPO_ROOT/.local/src/fleet-sessions/fleet-sessions"
 }
 
-# edited <cwd> <edited paths>: the unlanded work elsewhere a row's tail reads (tail::row_tail, stops.rs edited_work_blockers),
-# through the op that reads it alone, with the pass's rules.
-edited() {
-  store_tops
-  health_store edited-blockers --bucket-idle-min "$FLEET_IDLE_MIN" --stale-min "$FLEET_SHELL_STALE_MIN" \
-    --hung "$HUNG_REASON" --ended "$ENDED_REASON" --canary "${CANARY_SLUG_RE:-}" \
-    "$1" "$2" "" "$STORE_TOPS" "$FLEET_DIRTY_NAMES"
-}
-
 # A test that starts stand-in processes lists them here, so they die even when it fails.
 teardown() {
   # shellcheck disable=SC2086

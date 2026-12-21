@@ -954,6 +954,304 @@ mod tests {
         assert_eq!(pr_for_head(&p, &s.dir, "slot", "5", &gone, "", ""), None);
     }
 
+    /// fleet-worker-panel.sh, whose dirty_paths and unlanded_files git_facts sources.
+    const PANEL: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../lib/fleet-worker-panel.sh"
+    );
+
+    /// A worker's `git` read as fleet-worker-panel.sh's wp_git writes it, on branch feat/x.
+    fn worker_row(main: &str, origin: &str, head: &str, unpushed: u32) -> String {
+        format!(
+            r#"{{"host":"w1","git":{{"in":1,"main":"{main}","origin":"{origin}","branch":"feat/x","head":"{head}","upstream":"feat/x","unpushed":{unpushed},"ahead":2,"dirty":[]}}}}"#
+        )
+    }
+
+    #[test]
+    fn a_workers_head_is_out_of_its_pr_only_with_commits_no_remote_holds() {
+        let s = Scratch::new("gf-worker");
+        let (origin, other) = (s.0.join("origin.git"), s.0.join("other.git"));
+        let (origin, other) = (origin.to_str().unwrap(), other.to_str().unwrap());
+        git(s.0.to_str().unwrap(), &["init", "-q", "--bare", origin]);
+        git(s.0.to_str().unwrap(), &["clone", "-q", origin, "wt"]);
+        let wt = s.0.join("wt").to_string_lossy().into_owned();
+        let cache = s.0.join("pass").to_string_lossy().into_owned();
+        std::fs::create_dir_all(&cache).unwrap();
+        // The ledger does not sync this repo, so an open PR's CI cell is the store's.
+        let sync = super::super::fills::tests::sync(&s.0, "exit 3");
+        let p = super::super::fills::tests::pass(&cache, &sync);
+        std::fs::write(
+            runs::prs_key(&wt, &cache).unwrap(),
+            "feat/x\t9\tOPEN\tPASS\toid-pr\n",
+        )
+        .unwrap();
+        let facts = |row: &str, clone: &str| worker_git_facts(&p, row, clone, "-", "", "", 3);
+        // The PR head moved on and nothing on HEAD is unpushed: HEAD is in the PR.
+        assert_eq!(
+            facts(&worker_row(&wt, origin, "oid-old", 0), &wt),
+            "1 0 2 9 OPEN PASS 1 feat/x - - - oid-pr -"
+        );
+        // Commits on HEAD no remote holds, and HEAD is not the PR head: commits after the PR.
+        assert_eq!(
+            facts(&worker_row(&wt, origin, "oid-new", 2), &wt),
+            "1 0 2 9 OPEN PASS 0 feat/x - - - oid-pr -"
+        );
+        // No clone of its repo here: no PR, and the pass names the gap and keeps the row's cells.
+        assert_eq!(worker_clone(&wt, other), None);
+        assert_eq!(worker_clone(&wt, origin), Some(wt.clone()));
+        assert_eq!(
+            facts(&worker_row(&wt, other, "oid-new", 0), "-"),
+            "1 0 2 - - - 1 feat/x - - - - -"
+        );
+        let unreadable = || std::fs::read_to_string(p.file("unreadable")).unwrap_or_default();
+        assert!(unreadable()
+            .lines()
+            .any(|l| l == format!("PR store for {other} (no clone here)")));
+        assert!(p.file("blind_row").exists());
+        // A row that is not JSON is a read with a gap, never a checkout outside git.
+        assert_eq!(facts("not json", &wt), "0 0 0 - - - 1 - - - - - -");
+        assert!(unreadable().lines().any(|l| l == "git facts on a worker"));
+        // A checkout with no commit has no PR: never this clone's HEAD and its PR in its place.
+        assert_eq!(
+            facts(&worker_row(&wt, origin, "", 0), &wt),
+            "1 0 2 - - - 1 feat/x - - - - -"
+        );
+        // A HEAD this clone has was pushed, so commits the worker's remote refs lack are not after
+        // the PR.
+        git(&wt, &["commit", "-q", "--allow-empty", "-m", "c1"]);
+        let head = git_out(&wt, &["rev-parse", "HEAD"]).unwrap();
+        assert_eq!(
+            facts(&worker_row(&wt, origin, &head, 2), &wt),
+            "1 0 2 9 OPEN PASS 1 feat/x - - - oid-pr -"
+        );
+    }
+
+    /// 2026-12-17 (ar-10315): two sessions sat on one HEAD under stacked PRs; a worker's facts carry
+    /// the session's own PR through, and with none the oldest holder is read.
+    #[test]
+    fn a_workers_facts_read_the_pr_it_owns_on_a_shared_head() {
+        let s = stack("gf-worker-own", rows);
+        let p = pass(&s);
+        let row = |head: &str| {
+            format!(
+                r#"{{"host":"w1","git":{{"in":1,"origin":"https://github.com/o/r.git","branch":"slot","head":"{head}","upstream":"","unpushed":0,"ahead":2,"dirty":[]}}}}"#
+            )
+        };
+        let pr = |own: &str| {
+            let out = worker_git_facts(&p, &row(&s.shas[0]), &s.dir, "-", "", own, 3);
+            out.split(' ').nth(3).unwrap().to_string()
+        };
+        assert_eq!(pr("3"), "3");
+        assert_eq!(pr("7"), "2");
+        assert_eq!(pr(""), "2");
+    }
+
+    /// The bare repos `gh.git` (the GitHub mirror) and `fj.git` (Forgejo), and `wt` cloned from the
+    /// mirror with a `forgejo` remote and the mirror marker, branch fix/pxe changing site.yml off
+    /// master, which Forgejo squash-merged as #1084 with a line the branch never had, then rewrote
+    /// (ar-2587: neither ar-89's blob match nor ar-7881's patch-id finds it). Returns wt and fix/pxe.
+    fn squashed_on_forgejo(s: &Scratch) -> (String, String) {
+        let root = s.0.to_str().unwrap();
+        for bare in ["gh.git", "fj.git"] {
+            git(root, &["init", "-q", "--bare", bare]);
+        }
+        git(root, &["clone", "-q", &format!("{root}/gh.git"), "wt"]);
+        let wt = format!("{root}/wt");
+        git(
+            &wt,
+            &["remote", "add", "forgejo", &format!("{root}/fj.git")],
+        );
+        std::fs::create_dir_all(format!("{wt}/.forgejo/workflows")).unwrap();
+        std::fs::write(format!("{wt}/.forgejo/workflows/mirror-to-github.yaml"), "").unwrap();
+        let put = |body: &str, msg: &str| {
+            std::fs::write(format!("{wt}/site.yml"), body).unwrap();
+            git(&wt, &["add", "."]);
+            git(&wt, &["commit", "-qm", msg]);
+        };
+        put("a\nb\nc\n", "init");
+        git(&wt, &["push", "-q", "forgejo", "HEAD:master"]);
+        git(&wt, &["checkout", "-qb", "fix/pxe"]);
+        put("pxe\nb\nc\n", "pxe");
+        let head = git_out(&wt, &["rev-parse", "HEAD"]).unwrap();
+        git(&wt, &["checkout", "-qb", "m", "HEAD~1"]);
+        put("a0\nb\nhost\n", "host (#1083)");
+        put("pxe\nb\nhost\n", "pxe (#1084)");
+        put("2\n", "later (#1090)");
+        // The mirror has run too, so origin/master is the same tip.
+        git(&wt, &["push", "-q", "forgejo", "m:master"]);
+        git(&wt, &["push", "-q", "origin", "m:master"]);
+        git(&wt, &["checkout", "-q", "fix/pxe"]);
+        for r in ["forgejo", "origin"] {
+            git(&wt, &["fetch", "-q", r]);
+            git(&wt, &["remote", "set-head", r, "master"]);
+        }
+        git(
+            &wt,
+            &["remote", "set-url", "forgejo", "https://fj.example/o/r.git"],
+        );
+        (wt, head)
+    }
+
+    fn health_rules() -> super::super::health::Rules<'static> {
+        super::super::health::Rules {
+            partial: r"\(named\)$",
+            stale_hours: 72.0,
+            deploy_probes: "",
+            settle_min: 40,
+            suspects_max: 3,
+            stuck_runs: 3,
+        }
+    }
+
+    fn bucket_rule() -> super::super::bucket::Rule {
+        super::super::bucket::Rule {
+            idle_min: 10,
+            stale_min: 120,
+            hung: "HUNG".into(),
+            ended: "ENDED".into(),
+            canary: String::new(),
+        }
+    }
+
+    /// edited_work_blockers for a session in `cwd` that edited `edited`.
+    fn edited(p: &Pass, cwd: &str, edited: &str) -> String {
+        super::super::stops::edited_work_blockers(
+            p,
+            &health_rules(),
+            &bucket_rule(),
+            &super::super::stops::Edits {
+                cwd,
+                edited,
+                sid: "",
+                tops: "",
+                names: 3,
+            },
+        )
+    }
+
+    fn checkout(dir: &str) -> Checkout<'_> {
+        Checkout {
+            dir,
+            edited: "",
+            shell: "-",
+            chain: "",
+            foreign: "",
+            own: "",
+            tops: "",
+            names: 3,
+        }
+    }
+
+    /// git_facts' words, split.
+    fn facts_of(p: &Pass, dir: &str) -> Vec<String> {
+        git_facts(p, &checkout(dir))
+            .split(' ')
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn a_forgejo_canonical_squash_merge_reads_its_merged_pr_from_the_forgejo_store() {
+        let s = Scratch::new("gf-fj-squash");
+        let (wt, head) = squashed_on_forgejo(&s);
+        let (pass_dir, main) = (s.0.join("pass"), s.0.join("main"));
+        std::fs::create_dir_all(&pass_dir).unwrap();
+        let (cache, main) = (pass_dir.to_str().unwrap(), main.to_str().unwrap());
+        let sync = super::super::fills::tests::sync(&s.0, "exit 3");
+        let p = Pass {
+            main_cache: main,
+            panel_lib: PANEL,
+            ..super::super::fills::tests::pass(cache, &sync)
+        };
+        super::super::git::tests::seed_forge(cache, &wt, "forgejo fj.example/o/r");
+        // The store holds the PR under its Forgejo name only.
+        let key = runs::prs_key(&wt, cache).unwrap();
+        assert!(key.ends_with("_forgejo"), "{key}");
+        std::fs::write(
+            &key,
+            format!("fix/pxe\t1084\tMERGED\tPASS\t{head}\t-\t2026-11-17T01:01:08Z\n"),
+        )
+        .unwrap();
+        // site.yml differs from the master tip, so ahead alone would call it unlanded.
+        let f = facts_of(&p, &wt);
+        assert_eq!(f[2..5], ["1", "1084", "MERGED"], "{f:?}");
+        assert_eq!(f[6], "1", "{f:?}");
+        let elsewhere = s.0.to_str().unwrap();
+        assert_eq!(edited(&p, elsewhere, &format!("{wt}/site.yml")), "");
+        // NEGATIVE CONTROL: landing on origin, the GitHub mirror, whose PR list lacks #1084, the
+        // same tree is unlanded with no PR.
+        let fresh = Scratch::new("gf-fj-squash-origin");
+        let cache = fresh.0.to_str().unwrap();
+        let p = Pass { cache, ..p };
+        super::super::git::tests::seed_forge(cache, &wt, "origin");
+        std::fs::write(runs::prs_key(&wt, cache).unwrap(), "").unwrap();
+        let f = facts_of(&p, &wt);
+        assert_eq!(f[2..4], ["1", "-"], "{f:?}");
+        let why = edited(&p, elsewhere, &format!("{wt}/site.yml"));
+        assert!(why.contains("not on the default branch, no PR"), "{why}");
+    }
+
+    /// 2026-11 (ar-2606, ar-2518): ucp agent-14 sat on a pin-merge commit off its submodule's
+    /// master that the superproject's main pinned, and read STALLED for work that was landed.
+    #[test]
+    fn a_submodule_is_unlanded_only_off_both_its_default_branch_and_the_pin() {
+        let s = Scratch::new("gf-pin");
+        let root = s.0.to_str().unwrap();
+        for bare in ["sub.git", "super.git"] {
+            git(root, &["init", "-q", "--bare", bare]);
+        }
+        git(root, &["clone", "-q", &format!("{root}/sub.git"), "subw"]);
+        let subw = format!("{root}/subw");
+        git(&subw, &["commit", "-q", "--allow-empty", "-m", "s0"]);
+        git(&subw, &["push", "-q", "origin", "HEAD:master"]);
+        git(root, &["clone", "-q", &format!("{root}/super.git"), "wt"]);
+        let wt = format!("{root}/wt");
+        git(&wt, &["commit", "-q", "--allow-empty", "-m", "init"]);
+        let add = ["-c", "protocol.file.allow=always", "submodule", "-q", "add"];
+        git(
+            &wt,
+            &[&add[..], &[&format!("{root}/sub.git"), "External/core"]].concat(),
+        );
+        git(&wt, &["commit", "-qm", "pin"]);
+        git(&wt, &["push", "-q", "origin", "HEAD:main"]);
+        let sm = format!("{wt}/External/core");
+        // A pin-merge commit off master that the superproject's main pins.
+        git(&sm, &["checkout", "-qb", "pin-merge"]);
+        commit(&sm, "f");
+        git(&wt, &["add", "External/core"]);
+        git(&wt, &["commit", "-qm", "pin the pin-merge"]);
+        git(&wt, &["push", "-q", "origin", "HEAD:main"]);
+        git(&wt, &["fetch", "-q", "origin"]);
+        let (pass_dir, main) = (s.0.join("pass"), s.0.join("main"));
+        std::fs::create_dir_all(&pass_dir).unwrap();
+        let (cache, main) = (pass_dir.to_str().unwrap(), main.to_str().unwrap());
+        let sync = super::super::fills::tests::sync(&s.0, "exit 3");
+        let p = Pass {
+            main_cache: main,
+            panel_lib: PANEL,
+            ..super::super::fills::tests::pass(cache, &sync)
+        };
+        std::fs::write(runs::prs_key(&sm, cache).unwrap(), "").unwrap();
+        let ahead = || facts_of(&p, &sm)[2].clone();
+        // HEAD is the pin, so nothing is unlanded, though it is off master.
+        assert_eq!(ahead(), "0");
+        // The pin clears it, not the push, which leaves the read unchanged (ar-2518).
+        git(&sm, &["push", "-q", "origin", "pin-merge"]);
+        git(&sm, &["fetch", "-q", "origin"]);
+        assert_eq!(edited(&p, &wt, &format!("{sm}/f")), "");
+        // A commit past the pin that is on neither branch is unlanded work.
+        commit(&sm, "g");
+        assert_eq!(ahead(), "1");
+        assert_eq!(
+            edited(&p, &wt, &format!("{sm}/g")),
+            format!("STALLED unlanded work in {sm}: 1 file(s) not on the default branch, no PR")
+        );
+        // Merged to the submodule's master but not yet pinned: landed.
+        git(&sm, &["push", "-q", "origin", "HEAD:master"]);
+        git(&sm, &["fetch", "-q", "origin"]);
+        assert_eq!(ahead(), "0");
+    }
+
     #[test]
     fn after_slash_drops_the_remote() {
         assert_eq!(after_slash("origin/main"), "main");

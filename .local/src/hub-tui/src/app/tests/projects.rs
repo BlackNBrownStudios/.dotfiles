@@ -749,6 +749,7 @@ fn sessions_inner_tabs_step_and_each_reads_only_while_shown() {
     a.forecast_read.busy = true;
     a.fleet_read.busy = true;
     a.shepherd_pass.read.busy = true;
+    a.polls.lanes.read.busy = true;
     assert_eq!(a.sessions_inner, "sessions");
     assert!(screen(&mut a, 160, 20).contains("[Sessions]"));
     // Negative control: on the Sessions inner tab an agentctl or ledger event reads nothing.
@@ -784,11 +785,15 @@ fn sessions_inner_tabs_step_and_each_reads_only_while_shown() {
         s.contains("[Shepherd]") && s.contains("Nothing due."),
         "{s}"
     );
+    assert!(!a.polls.lanes.read.again, "Lanes is not shown");
+    press(&mut a, KeyCode::Right);
+    assert_eq!(a.sessions_inner, "lanes");
+    assert!(a.polls.lanes.read.again, "showing Lanes reads fleet-bench");
     // Right wraps to Sessions, Left goes back.
     press(&mut a, KeyCode::Right);
     assert_eq!(a.sessions_inner, "sessions");
     press(&mut a, KeyCode::Left);
-    assert_eq!(a.sessions_inner, "shepherd");
+    assert_eq!(a.sessions_inner, "lanes");
     // `hub tab 'sessions runners'` and `'sessions shepherd'` select the inner tab.
     a.handle(Msg::Tab(Tab::Sessions, Some("runners".into())));
     assert_eq!(a.sessions_inner, "runners");

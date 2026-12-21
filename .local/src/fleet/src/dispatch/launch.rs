@@ -4,7 +4,7 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! claude-effort                          ` --effort <level>` of an item, or nothing; exit 2 refuses an unknown level (launch.sh)
 //! claude-context [--sandbox P]           the launch flags of an item's `context:`; exit 2 refuses an unknown one, or any under lane sandbox P (launch.sh)
-//! claude-pin                             the model a claude item no start ran names, or nothing (launch.sh, ladder.sh)
+//! claude-pin                             the model a claude item no start ran names, or one a start ran as its pin (pin:), or nothing (launch.sh, ladder.sh)
 //! claude-only                            exit 0 when every start candidate on stdin is claude, else 1 (launch.sh)
 //! harness-key-file --harnesses F H       the key file harness H spends, from the harness map F; exit 1 for none (launch.sh, hosts.sh)
 //! harness-route --harnesses F H M        the route id model M of harness H runs on, from the harness map F, or nothing (launch.sh, canary-return.sh; depth 1, P216)
@@ -55,14 +55,16 @@ pub fn context(it: &Value, sandbox: &str) -> Result<String, String> {
 }
 
 /// The model a claude item names before any start ran it (a canary lane's, fleet-triage canary
-/// queue --model): a pin like --model, so the lane is the model it says. A model a start recorded
-/// (the item has sessions) is not one, so a requeued item is picked afresh.
+/// queue --model): a pin like --model, so the lane is the model it says. Once a start ran it (the
+/// item has sessions), `model:` is what that start recorded: a pin still when the start ran the pin
+/// (`pin:`, start_claude_cmd), so a requeue after an oom or a validate fail restarts on it (ar-10913),
+/// and a lane's pick otherwise, so a requeued item is picked afresh.
 pub fn pin(it: &Value) -> String {
     let agent = it.at("agent");
     let claude = !agent.truthy() || agent.as_str() == Some("claude");
     let sessions = it.at("sessions");
     let fresh = !sessions.truthy() || sessions.as_str() == Some("");
-    if claude && fresh {
+    if claude && (fresh || !key_text(it, "pin").is_empty()) {
         key_text(it, "model")
     } else {
         String::new()
@@ -222,9 +224,17 @@ mod tests {
             "haiku"
         );
         assert_eq!(pin(&Value::Null), "");
-        // NEGATIVE CONTROL: a started item or another agent's model is no pin
+        // a start that ran the pin keeps it past a requeue (ar-10913)
+        assert_eq!(
+            pin(&v(r#"{"model":"sonnet","sessions":"abc","pin":"1"}"#)),
+            "sonnet"
+        );
+        // NEGATIVE CONTROL: a lane's pick a start recorded, a cleared pin, or another agent's model is no pin
         assert_eq!(pin(&v(r#"{"model":"sonnet","sessions":"abc"}"#)), "");
+        assert_eq!(pin(&v(r#"{"model":"opus","sessions":"abc","pin":""}"#)), "");
+        assert_eq!(pin(&v(r#"{"model":"","sessions":"abc","pin":"1"}"#)), "");
         assert_eq!(pin(&v(r#"{"model":"gpt","agent":"codex"}"#)), "");
+        assert_eq!(pin(&v(r#"{"model":"gpt","agent":"codex","pin":"1"}"#)), "");
     }
 
     #[test]

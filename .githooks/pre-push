@@ -9,7 +9,7 @@
 #   CI only: fast weights picks image queue-bin queue-bin-base ui gate notes-bin notes skills fail-before queue-guard
 # lint here needs shellcheck installed (LINT_REQUIRE_SHELLCHECK=1): a missing one refuses the push, not skips.
 # One step is no tests.yml job: the launch table check of the private repo's ledger.yml.
-# The first push per crate or toolchain builds its dependencies cold (minutes); later ones reuse the cache.
+# The first push per worktree, crate or toolchain builds its dependencies cold (minutes); later ones reuse the cache.
 # fast stays CI only: the unit bats took 17 s to over 120 s a push, past the 10 s budget.
 # weights, picks and gate check nothing: they pick the shards and the jobs, and total the jobs.
 # image, queue-bin, queue-bin-base and notes-bin build the test image, the agent-queue binary and the notes binary in the registry pod (minutes cold). ui, notes and fail-before run
@@ -122,7 +122,10 @@ if picked=$(PICK_CHANGED=$changed tests/pick.sh rust HEAD 2>"$why"); then
   if [[ $why_text == *"full:"* ]]; then
     echo "pre-push: rust left to CI ($why_text)" >&2
   elif [ -n "$picked" ]; then
-    export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles-prepush/target}
+    # Each crate builds in its own git-ignored target/ in this worktree, never one target shared by
+    # worktrees: cargo keys a crate's units by its path inside the checkout and calls them fresh by
+    # mtime, so a worktree whose build.rs is older than another's build ran the other's build script
+    # (ar-10674). An agent slot is reused across tasks, so its cache stays warm.
     mapfile -t crates <<<"$picked"
     step "rust fmt+clippy" env CLIPPY=1 RUST_TESTS=0 tests/rust.sh "${crates[@]}"
   fi

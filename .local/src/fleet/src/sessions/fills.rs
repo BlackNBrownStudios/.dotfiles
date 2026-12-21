@@ -252,8 +252,17 @@ pub(crate) mod tests {
         f.to_string_lossy().into_owned()
     }
 
-    fn calls(dir: &Path) -> String {
+    pub(crate) fn calls(dir: &Path) -> String {
         std::fs::read_to_string(dir.join("calls")).unwrap_or_default()
+    }
+
+    /// A git checkout at `dir/name` whose origin is `origin`.
+    pub(crate) fn clone_of(dir: &Path, name: &str, origin: &str) -> String {
+        let g = dir.join(name).to_string_lossy().into_owned();
+        assert!(crate::status(Command::new("git").args(["init", "-q", &g])).is_ok());
+        let add = ["-C", &g, "remote", "add", "origin", origin];
+        assert!(crate::status(Command::new("git").args(add)).is_ok());
+        g
     }
 
     #[test]
@@ -359,5 +368,69 @@ pub(crate) mod tests {
         .is_ok());
         store_fill(&p, "o/r", &key, Some(&g));
         assert!(Path::new(&format!("{key}.failed")).exists());
+    }
+
+    // Was fleet_sessions_prs.bats "prs_prefetch" (ar-7952), the store op it ran gone (ar-10985).
+    #[test]
+    fn a_prefetch_is_one_by_repo_read_and_none_on_a_close_self_pass_or_a_stale_store() {
+        let s = Scratch::new("fills-prefetch-one");
+        let ss = sync(&s.0, "echo '{}'");
+        let c = &s.0.to_string_lossy().into_owned();
+        prs_prefetch(&pass(c, &ss));
+        assert_eq!(calls(&s.0), "prs all --checks --by-repo\n");
+        // a close --self pass reads each repo after its store_refresh, so it prefetches nothing
+        let t = Scratch::new("fills-prefetch-self");
+        let ss = sync(&t.0, "echo '{\"o/r\":[]}'");
+        let c = &t.0.to_string_lossy().into_owned();
+        let p = Pass {
+            close_self: true,
+            ..pass(c, &ss)
+        };
+        prs_prefetch(&p);
+        assert_eq!(calls(&t.0), "");
+        // a stale store lists nothing: every repo keeps its own read
+        let u = Scratch::new("fills-prefetch-stale");
+        let ss = sync(&u.0, "exit 1");
+        let c = &u.0.to_string_lossy().into_owned();
+        prs_prefetch(&pass(c, &ss));
+        let raw = std::fs::read_dir(&u.0)
+            .unwrap()
+            .filter(|e| {
+                e.as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("prsraw_")
+            })
+            .count();
+        assert_eq!(raw, 0);
+    }
+
+    // Was fleet_sessions_prs.bats "landing_of" (ar-10111), the store op it ran gone (ar-10985).
+    // 2026-12-16 unity-core sessions landing unity-core-playground PRs read unity-core's empty
+    // queue while playground had #3978 in the slot and 2 queued.
+    #[test]
+    fn landing_of_reads_the_gate_repos_line_and_nothing_of_a_repo_it_cannot_read() {
+        let s = Scratch::new("fills-landing-of");
+        let pg = r#"[{"branch":"a","number":3978,"state":"OPEN","labels":["landing-slot"]},{"branch":"b","number":3979,"state":"OPEN","labels":["landing-queue"]},{"branch":"c","number":3980,"state":"OPEN","labels":["landing-queue","urgent"]},{"branch":"d","number":3970,"state":"MERGED","labels":["landing-queue"]}]"#;
+        let body = format!(
+            "case \"$2\" in O/unity-core-playground) echo '{pg}' ;; O/unity-core) echo '[]' ;; O/unlisted) exit 3 ;; *) exit 1 ;; esac"
+        );
+        let ss = sync(&s.0, &body);
+        let cache = s.0.join("PassCache");
+        std::fs::create_dir_all(&cache).unwrap();
+        let c = &cache.to_string_lossy().into_owned();
+        let p = pass(c, &ss);
+        let uc = clone_of(&s.0, "uc", "git@github.com:O/unity-core.git");
+        assert_eq!(landing_of(&p, &uc, "O/unity-core-playground"), "2\t3978");
+        // negative control: with no gate repo the checkout's own repo answers, none queued, no slot
+        assert_eq!(landing_of(&p, &uc, "-"), "0\t-");
+        // a gate repo the store cannot read, or does not list, says nothing, never the checkout's
+        // counts, and names no unreadable PR store (a held session's close would refuse on it)
+        assert_eq!(landing_of(&p, &uc, "O/other"), "-\t-");
+        assert_eq!(landing_of(&p, &uc, "O/unlisted"), "-\t-");
+        let unread = std::fs::read_to_string(cache.join("unreadable")).unwrap_or_default();
+        assert!(!unread.contains("PR store"), "{unread}");
+        assert!(!cache.join("blind_row").exists());
     }
 }

@@ -971,16 +971,6 @@ MD
   [ "$(jq -r .plan_file <<<"$output")" = "$SANDBOX/plan.md" ]
 }
 
-@test "landed_named keeps only the PRs a plan's Phases section names" {
-  phases_plan '- [x] Phase 1: scoring (#875)' '- [x] Phase 2: docs (o/r#42, #43)' '- [ ] Phase 3: rollout'
-  printf '# Plan\n\nIgnored prose names #2118.\n' > "$SANDBOX/other.md"
-  run landed_named '#2118' "$SANDBOX/plan.md"; [ "$output" = - ]
-  run landed_named '#2118,#875,#42' "$SANDBOX/plan.md"; assert_output '#875'   # a cross-repo o/r#42 is not this repo's #42
-  run landed_named '#87' "$SANDBOX/plan.md"; [ "$output" = - ]   # #875 is not #87
-  run landed_named '#43' - "$SANDBOX/missing.md" "$SANDBOX/plan.md"; assert_output '#43'
-  run landed_named '#2118' "$SANDBOX/other.md"; [ "$output" = - ]
-}
-
 @test "end to end: a merged PR no phase of the plan names is not claimed by the row (ar-2606)" {
   # 2026-11-16 hub/dotfiles:1 read "its PRs #2118 merged, next phase: P3": #2118 was a chore item of the
   # session, named by no phase, so the row said a phase landed that did not.

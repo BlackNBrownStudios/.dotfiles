@@ -1055,5 +1055,5 @@ ladder_route_why() {
 # that cause (MOVE_CAUSES; requeue when none). An [end] (an outside_ends one) is recorded on the item, and an UNRATED_ENDS
 # one files the run unrated by itself.
 ladder_back() {
-  agent-queue set "$1" agent=claude model= routed= "note=$2" >/dev/null && agent-queue move "$1" queued ${3:+--cause "$3"} ${4:+--end "$4"} >/dev/null
+  agent-queue set "$1" agent=claude model= pin= routed= "note=$2" >/dev/null && agent-queue move "$1" queued ${3:+--cause "$3"} ${4:+--end "$4"} >/dev/null
 }

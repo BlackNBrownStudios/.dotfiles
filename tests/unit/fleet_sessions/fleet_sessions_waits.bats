@@ -929,15 +929,7 @@ load 'common'
   jq -cn '{type: "user", timestamp: "2026-11-13T09:00:00.000Z", message: {content: "<task-notification>\n<tool-use-id>toolu_x</tool-use-id>\n<status>stopped</status>\n<summary>Background shell command didn'"'"'t finish before the previous session ended</summary>\n</task-notification>"}}' >> "$SANDBOX/t3.jsonl"
   run resume_killed_gate "$SANDBOX/t3.jsonl"
   assert_output "$(printf 'gate gate-and-land.sh\t2026-11-12T15:43')"
-  # stopped-bucket: a nightly-red suspect, a PR conflict and a red CI run keep their own row; another STALLED row does not
-  run sess_store stopped-bucket --conf "$FLEET_TIME_USE_CONF" -- "$SANDBOX/t3.jsonl" 'STALLED nightly red after PR #12: Tests (all)' 'Tests (all)'
-  assert_output ''
-  run sess_store stopped-bucket --conf "$FLEET_TIME_USE_CONF" -- "$SANDBOX/t3.jsonl" 'STALLED PR #12 conflicts with the default branch' -
-  assert_output ''
-  run sess_store stopped-bucket --conf "$FLEET_TIME_USE_CONF" -- "$SANDBOX/t3.jsonl" 'STALLED PR #12 CI red' -
-  assert_output ''
-  run sess_store stopped-bucket --conf "$FLEET_TIME_USE_CONF" -- "$SANDBOX/t3.jsonl" 'STALLED 2 dirty file(s), no PR' -
-  assert_output "$(printf 'STALLED resume killed its background gate (gate-and-land.sh) before it finished\t2026-11-12T15:43')"
+  # stopped_bucket over such a gate: stops.rs a_nightly_red_a_conflict_and_a_red_ci_keep_their_row_over_a_killed_gate
   # every phase ticked and the PR merged: finished, so not this row's
   landed_fixture
   phases_plan '- [x] Phase 1: fleet-sessions (#875)'
@@ -1165,19 +1157,6 @@ load 'common'
   # a fire row with no taskId is skipped, not a jq error that blanks every wake
   echo '{"type":"system","subtype":"scheduled_task_fire","timestamp":"2026-11-20T12:30:00Z"}' >> "$t.p"
   run pending_wakes "$t.p" "$start" "$(date -u -d 2026-11-20T18:00:00Z +%s)"; assert_output "$(printf 'monitor\tp1p1p1p1\t-')"
-}
-
-@test "wake-facts: the wake for any session, the plan's cron only for an idle one with a phase no item holds (ar-3598)" {
-  local t="$BATS_TEST_TMPDIR/c.jsonl" start now
-  start="$(date -u -d 2026-11-15T00:00:00Z +%s)"; now="$(date -u -d 2026-11-15T12:00:00Z +%s)"
-  cron_line 2026-11-15T10:00:00Z 'Scheduled recurring job b7b7b7b7 (Every hour at :17). Next run: x. Session-only.' > "$t"
-  run sess_store wake-facts --idle-min "$FLEET_IDLE_MIN" -- "$t" "$start" "$now" 30 1/3 1 3 -; assert_output "$(printf 'a recurring cron b7b7b7b7\tyes')"
-  # mid-turn (close --self), no plan, a finished plan or a queued phase: the wake alone
-  run sess_store wake-facts --idle-min "$FLEET_IDLE_MIN" -- "$t" "$start" "$now" 0 1/3 1 3 -; assert_output "$(printf 'a recurring cron b7b7b7b7\t-')"
-  run sess_store wake-facts --idle-min "$FLEET_IDLE_MIN" -- "$t" "$start" "$now" 30 - - - -; assert_output "$(printf 'a recurring cron b7b7b7b7\t-')"
-  run sess_store wake-facts --idle-min "$FLEET_IDLE_MIN" -- "$t" "$start" "$now" 30 3/3 3 3 -; assert_output "$(printf 'a recurring cron b7b7b7b7\t-')"
-  run sess_store wake-facts --idle-min "$FLEET_IDLE_MIN" -- "$t" "$start" "$now" 30 1/3 1 3 queued:x; assert_output "$(printf 'a recurring cron b7b7b7b7\t-')"
-  run sess_store wake-facts --idle-min "$FLEET_IDLE_MIN" -- "$BATS_TEST_TMPDIR/none.jsonl" "$start" "$now" 30 1/3 1 3 -; assert_output "$(printf -- '-\t-')"
 }
 
 @test "wake_phrase names the soonest wake in words and counts the rest (ar-3598)" {

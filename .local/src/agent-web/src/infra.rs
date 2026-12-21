@@ -56,7 +56,7 @@ pub const PROVIDERS_PRE: &str = "v";
 
 /// provider-status's answer for the Providers section (`hub_core::providers`), read beside the
 /// gather and never inside it, so a slow status feed never holds the Prometheus numbers.
-/// hub-core keeps the answer for `providers::KEEP_SECS` in a file, so a fill here is mostly a
+/// hub-core keeps the answer for `Providers`' `Kept::KEEP_SECS` in a file, so a fill here is mostly a
 /// file read; an answer with an error is shown and read again on the next request.
 static PROVIDERS: ReadCache<Providers, 60> = ReadCache::new("providers");
 
@@ -88,7 +88,7 @@ const PROVIDERS_WAIT: std::time::Duration = std::time::Duration::from_secs(2); /
 
 pub(crate) async fn providers() -> Arc<Providers> {
     let fill = async {
-        let read = off(hub_core::providers::read);
+        let read = off(hub_core::kept::read::<hub_core::providers::Providers>);
         match PROVIDERS.get_if((), read, |p| p.error.is_none()).await {
             Ok(p) => p,
             Err(e) => Arc::new(Providers::failed(e)),

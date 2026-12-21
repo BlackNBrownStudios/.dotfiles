@@ -366,6 +366,9 @@ mod tests {
         assert_eq!(merged_prs("[]").0, vec!["-"]);
         assert_eq!(prs_cell(prs), (vec!["2/3?".to_string()], None));
         assert_eq!(prs_cell(r#"[{"state":"OPEN"}]"#).0, vec!["0/1"]);
+        // a closed PR counts in the total, never as merged (was a fleet_sessions_prs.bats test, ar-10985)
+        let shut = r#"[{"state":"MERGED"},{"state":"OPEN"},{"state":"CLOSED"}]"#;
+        assert_eq!(prs_cell(shut).0, vec!["1/3"]);
         assert_eq!(prs_cell("[]").0, vec!["-"]);
         assert!(
             prs_cell("true").1.is_some(),

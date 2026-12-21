@@ -31,9 +31,12 @@ use crate::fleet_cost::FleetCost;
 use crate::queue;
 use crate::reading;
 use crate::sections::{self, Sections};
-use crate::session_actions::Runner;
+use crate::session_actions::{argv, Runner};
 use crate::spend_work::{Classes, Facts};
 use crate::table::{self, Keys, Row, Summary, Val, View};
+
+mod evals;
+pub use evals::{evals_of, joins, summed, Summed};
 
 /// A day in seconds: the unit the fleet, cost and outbound pages count windows and ages in.
 pub const DAY: i64 = 24 * 3600;
@@ -96,6 +99,16 @@ pub struct Eval {
 struct Evals {
     days: Option<u32>,
     models: Vec<Eval>,
+}
+
+/// The model evaluation's command: the Costs tab and Sessions > Lanes (`agent_lanes`) both run it.
+pub const MODELS_ARGV: [&str; 3] = ["fleet-bench", "models", "--json"];
+
+/// `fleet-bench models --json` as its rows and its window in days: the one parser of that answer.
+pub fn parse_models(out: &str) -> Result<(Vec<Eval>, Option<u32>), String> {
+    serde_json::from_str::<Evals>(out.trim())
+        .map(|e| (e.models, e.days))
+        .map_err(|e| e.to_string())
 }
 
 /// One runner call from `calls.jsonl`.
@@ -323,15 +336,14 @@ pub fn read(runner: &dyn Runner, paths: &Paths, now: i64) -> Costs {
         grafana: crate::infra::grafana(),
         ..Costs::default()
     };
-    let argv = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    match runner.run(&argv(&["fleet-bench", "models", "--json"])) {
-        Ok(out) => match serde_json::from_str::<Evals>(out.trim()) {
-            Ok(e) => {
-                c.evals = e.models;
-                c.eval_days = e.days;
-            }
-            Err(e) => c.errors.note(format!("fleet-bench models: {e}")),
-        },
+    match runner
+        .run(&argv(&MODELS_ARGV))
+        .and_then(|out| parse_models(&out))
+    {
+        Ok((evals, days)) => {
+            c.evals = evals;
+            c.eval_days = days;
+        }
         Err(e) => c.errors.note(format!("fleet-bench models: {e}")),
     }
     match runner
@@ -938,34 +950,14 @@ fn by_field(
     .collect()
 }
 
-/// fleet-bench's figures summed over `evals`: counts add, and the rates are the ratio of the sums.
+/// A cut line's evaluation columns from `evals` (`summed`).
 fn evaluate(l: &mut Line, evals: &[&Eval]) {
-    if evals.is_empty() {
-        return;
-    }
-    let sum = |f: fn(&Eval) -> u64| evals.iter().map(|e| f(e)).sum::<u64>();
-    let (rated, landed) = (sum(|e| e.landed_n), sum(|e| e.landed));
-    // Cost and its divisor come from the same rows: one with no cost adds to neither.
-    let priced: u64 = evals
-        .iter()
-        .filter(|e| e.cost_usd.is_some())
-        .map(|e| e.priced)
-        .sum();
-    let cost: f64 = evals.iter().filter_map(|e| e.cost_usd).sum();
-    l.landed = (rated > 0).then(|| landed as f64 / rated as f64);
-    l.redo = Some(sum(|e| e.redo));
-    l.reverts = Some(sum(|e| e.reverts));
-    l.per_pr = (priced > 0).then(|| cost / priced as f64);
-    let srcs: BTreeSet<&str> = evals
-        .iter()
-        .map(|e| e.source.as_str())
-        .filter(|s| !s.is_empty() && *s != "-")
-        .collect();
-    l.src = match srcs.len() {
-        0 => None,
-        1 => srcs.into_iter().next().map(String::from),
-        _ => Some("mixed".into()),
-    };
+    let Some(s) = summed(evals) else { return };
+    l.landed = s.landed;
+    l.redo = Some(s.redo);
+    l.reverts = Some(s.reverts);
+    l.per_pr = s.per_pr;
+    l.src = s.src;
 }
 
 /// A work class's landed rate and $ per PR from the items its slices worked: landed items over
@@ -1052,11 +1044,7 @@ fn outcome_lines(cut: &str, kept: &[&Slice], evals: &[Eval]) -> Vec<Line> {
         .map(|(mut l, ms)| {
             // Every slice in the group has the group's model, so the first one's alias is its.
             let (s0, h) = (ms[0], l.harness.clone().unwrap_or_default());
-            let mine: Vec<&Eval> = evals
-                .iter()
-                .filter(|e| takes(e, &h) && names_eval(e, &s0.alias, &s0.model))
-                .collect();
-            evaluate(&mut l, &mine);
+            evaluate(&mut l, &evals_of(evals, &h, &s0.alias, &s0.model));
             l
         })
         .collect(),

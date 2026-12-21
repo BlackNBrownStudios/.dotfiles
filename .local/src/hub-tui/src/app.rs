@@ -423,6 +423,8 @@ pub enum Msg {
     Infra(Box<Infra>),
     /// provider-status's answer (`hub_core::providers`), read beside each Infra read.
     Providers(Box<hub_core::providers::Providers>),
+    /// Sessions' Lanes table (`hub_core::agent_lanes`), read while it is shown.
+    Lanes(Box<hub_core::agent_lanes::Lanes>),
     Jobs(Box<Jobs>),
     Schedules(Box<Schedules>),
     Releases(Box<Releases>),
@@ -554,11 +556,15 @@ impl Read {
 }
 
 /// The polled reads: the Settings tab's (`SETTINGS_REFRESH`);
-/// Infra's Providers, read beside each Infra read; the Trader card's (`TRADER_REFRESH`).
+/// Infra's Providers, read beside each Infra read; Sessions' Lanes, read while it is shown;
+/// the Trader card's (`TRADER_REFRESH`).
 #[derive(Default)]
 pub struct Polls {
     pub settings: Polled<crate::settingstab::Read>,
     pub providers: Polled<hub_core::providers::Providers>,
+    pub lanes: Polled<hub_core::agent_lanes::Lanes>,
+    /// Sessions' Lanes table: `/` query, `f` state, `s`/`S` sort, `x` clear; no row is picked.
+    pub lanes_table: DataTable,
     pub trader: Polled<Vec<hub_core::money::Source>>,
 }
 
@@ -660,8 +666,8 @@ pub struct App {
     pub fleet_table: DataTable,
     /// A key moved the Runners selection: the next draw scrolls its row into view.
     fleet_follow: bool,
-    /// The Sessions inner tab shown (`hub_core::layout`'s Sessions groups): Sessions, Runners or
-    /// Shepherd; only the shown one is read.
+    /// The Sessions inner tab shown (`hub_core::layout`'s Sessions groups): Sessions, Runners,
+    /// Shepherd or Lanes; only the shown one is read.
     pub sessions_inner: &'static str,
     /// Shepherd's read of `fleet-shepherd`'s ledger; None until the first.
     pub shepherd: Option<boards::Due>,

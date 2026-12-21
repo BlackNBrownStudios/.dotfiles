@@ -23,6 +23,12 @@ description: >-
   host's link; the rust stage, cold-built under the notes job's 10-minute guard, never finished
   to seed itself; ar-5740).
 inputs:
+  week:
+    description: >-
+      The run's ISO week (%G-W%V), read once by the tests.yml image job and passed to every consumer
+      (needs.image.outputs.week), so a run that crosses Monday 00:00 UTC loads the tag the seed job
+      checked. Required: the action never reads the clock for it.
+    required: true
   seed:
     description: 'true: make sure the registry holds the image (build and push on a miss), load nothing'
     default: 'false'
@@ -47,12 +53,17 @@ runs:
       env:
         TMUX_REF: ${{ inputs.tmux }}
         SEED: ${{ inputs.seed }}
+        WEEK: ${{ inputs.week }}
       # The week is in the key because the image also takes in what the hash cannot see: the
       # debian base tag and unpinned apt packages. A gate never tests an image over a week old.
       # A pool runner keeps its images between jobs, so one already present and built this week
       # skips the restore; an older one is replaced by this week's, as on a hosted runner.
       run: |
-        tag=$(tests/docker.sh --image) week=$(date -u +%G-W%V)
+        if [[ ! "$WEEK" =~ ^[0-9]{4}-W[0-9]{2}$ ]]; then
+          echo "::error::the week input is '$WEEK', not a %G-W%V week: the caller passes the image job's week"
+          exit 1
+        fi
+        tag=$(tests/docker.sh --image) week=$WEEK
         echo "tag=$tag" >> "$GITHUB_OUTPUT"
         echo "week=$week" >> "$GITHUB_OUTPUT"
         # A seed run asks the registry, whatever this daemon holds.

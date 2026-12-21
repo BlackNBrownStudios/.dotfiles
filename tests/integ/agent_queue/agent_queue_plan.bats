@@ -833,9 +833,6 @@ EOF
   assert_output --partial "skipped open sub-phase(s) 3b"
   assert_line --regexp '^would queue letter-p2	phases 2	after -$'
   assert_line --regexp '^would queue letter-p4	phases 4	after letter-p2$'
-  # A stub's phase N is the line numbered N, not the Nth line.
-  printf 'Phase 2 of %s/my-plan.md\n' "$SANDBOX" > "$SANDBOX/stub.md"
-  [ "$(plan_session_phases "$SANDBOX/stub.md" | jq -c 'map(.name)')" = '["2. Second thing: details"]' ]
   # Names that only look like a label are phases with a place: `P2P sync`, `3D models`, `2D. Layout`.
   printf '## Phases\n\n- [ ] P2P sync\n- [ ] 3D models\n- [ ] 2D. Layout\n' > "$SANDBOX/look.md"
   [ "$(plan_phase_list "$SANDBOX/look.md" | jq -c 'map(.n)')" = '[1,2,3]' ]

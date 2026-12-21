@@ -360,45 +360,6 @@ SH
   assert_equal "$(jq -r '.unreadable | index("git facts on razer-laptop") != null' "$SANDBOX/state.json")" true
 }
 
-@test "worker_git_facts: HEAD is out of its PR only with commits no remote holds; a repo with no clone here is a gap" {
-  CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"
-  local row='{"host":"w1","git":{"in":1,"main":"%s","origin":"%s","branch":"feat/x","head":"%s","upstream":"feat/x","unpushed":%s,"ahead":2,"dirty":[]}}'
-  git init -q --bare "$SANDBOX/origin.git"
-  git clone -q "$SANDBOX/origin.git" "$SANDBOX/wt" 2>/dev/null
-  printf 'feat/x\t9\tOPEN\tPASS\toid-pr\n' > "$LEDGER_DIR/prs.tsv"
-  # The PR head moved on and nothing on HEAD is unpushed: HEAD is in the PR.
-  run worker_git_facts "$(printf "$row" "$SANDBOX/wt" "$SANDBOX/origin.git" oid-old 0)" "$SANDBOX/wt" -
-  assert_output '1 0 2 9 OPEN PASS 1 feat/x - - - oid-pr -'
-  # Commits on HEAD no remote holds, and HEAD is not the PR head: commits after the PR.
-  run worker_git_facts "$(printf "$row" "$SANDBOX/wt" "$SANDBOX/origin.git" oid-new 2)" "$SANDBOX/wt" -
-  assert_output '1 0 2 9 OPEN PASS 0 feat/x - - - oid-pr -'
-  # No clone of its repo here: no PR, and the pass names the gap.
-  run worker_git_facts "$(printf "$row" "$SANDBOX/wt" "$SANDBOX/other.git" oid-new 0)" - -
-  assert_output '1 0 2 - - - 1 feat/x - - - - -'
-  grep -qxF "PR store for $SANDBOX/other.git (no clone here)" "$CACHE/unreadable"
-  run worker_clone "$SANDBOX/wt" "$SANDBOX/other.git"
-  assert_output ''
-  run worker_clone "$SANDBOX/wt" "$SANDBOX/origin.git"
-  assert_output "$SANDBOX/wt"
-  # The same repo spelled another way on the worker is still this clone's.
-  git -C "$SANDBOX/wt" remote set-url origin https://github.com/o/r.git
-  run worker_clone "$SANDBOX/wt" git@github.com:o/r
-  assert_output "$SANDBOX/wt"
-  run worker_clone "$SANDBOX/wt" git@github.com:o/other
-  assert_output ''
-  # A row jq cannot read is a read with a gap, never a checkout outside git.
-  run worker_git_facts 'not json' "$SANDBOX/wt" -
-  assert_output '0 0 0 - - - 1 - - - - - -'
-  # A checkout with no commit has no PR: never this clone's HEAD and its PR in its place.
-  git -C "$SANDBOX/wt" remote set-url origin "$SANDBOX/origin.git"
-  run worker_git_facts "$(printf "$row" "$SANDBOX/wt" "$SANDBOX/origin.git" '' 0)" "$SANDBOX/wt" -
-  assert_output '1 0 2 - - - 1 feat/x - - - - -'
-  # A HEAD this clone has was pushed, so commits the worker's remote refs lack are not after the PR.
-  git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t commit -q --allow-empty -m c1
-  run worker_git_facts "$(printf "$row" "$SANDBOX/wt" "$SANDBOX/origin.git" "$(git -C "$SANDBOX/wt" rev-parse HEAD)" 2)" "$SANDBOX/wt" -
-  assert_output '1 0 2 9 OPEN PASS 1 feat/x - - - oid-pr -'
-}
-
 @test "end to end: a merged PR in an idle worktree comes out LANDED with its fact" {
   landed_fixture
 
@@ -705,104 +666,8 @@ SH
   [ "$(jq -r '.blockers | join("; ")' <<<"$output")" = "1 dirty file(s) (synced), no PR; 1 file(s) not on the default branch, no PR" ]
 }
 
-@test "default_base: a Forgejo-canonical checkout reads its forgejo remote, not the GitHub mirror origin (ar-2583)" {
-  local g=(git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t)
-  git init -q --bare "$SANDBOX/gh-mirror.git"
-  git init -q --bare "$SANDBOX/fj.git"
-  git clone -q "$SANDBOX/gh-mirror.git" "$SANDBOX/wt" 2>/dev/null
-  "${g[@]}" commit -q --allow-empty -m init
-  "${g[@]}" push -q origin HEAD:master 2>/dev/null
-  # the merge landed on Forgejo; the mirror has not run, so origin/master still lacks it
-  "${g[@]}" remote add forgejo "$SANDBOX/fj.git"
-  "${g[@]}" commit -q --allow-empty -m merged
-  "${g[@]}" push -q forgejo HEAD:master 2>/dev/null
-  "${g[@]}" fetch -q forgejo; "${g[@]}" remote set-head forgejo master; "${g[@]}" remote set-head origin master
-  gh_script 'exit 1'
-  export SO_FORGEJO_HOSTS="fj.example"
-  CACHE="$SANDBOX/pass"; MAIN_CACHE="$SANDBOX/main"; mkdir -p "$CACHE"
-  "${g[@]}" remote set-url forgejo "https://fj.example/o/r.git"
-
-  # NEGATIVE CONTROL: with no mirror marker the checkout is not Forgejo-canonical, so origin it is
-  run default_base "$SANDBOX/wt"
-  assert_output origin/master
-  rm -f "$CACHE"/*
-
-  mkdir -p "$SANDBOX/wt/.forgejo/workflows"; touch "$SANDBOX/wt/.forgejo/workflows/mirror-to-github.yaml"
-  run canonical_remote "$SANDBOX/wt"
-  assert_output forgejo
-  run default_base "$SANDBOX/wt"
-  assert_output forgejo/master
-  # offline, with no HEAD symref on the forgejo remote (git remote add sets none): its own master names the branch
-  rm -f "$CACHE"/base_*; git -C "$SANDBOX/wt" symbolic-ref --delete refs/remotes/forgejo/HEAD
-  run default_base "$SANDBOX/wt"
-  assert_output forgejo/master
-  # GitHub's answer is kept per remote, so a clone without the forgejo remote never reads forgejo/<b>
-  rm -f "$CACHE"/base_*
-  gh_script 'case "$1" in repo) echo master ;; esac'
-  run default_base "$SANDBOX/wt"
-  assert_output forgejo/master
-  [ "$(cat "$MAIN_CACHE"/base_*_forgejo)" = forgejo/master ]
-  [ -z "$(ls "$MAIN_CACHE" | grep -v '_forgejo$')" ]
-  # fetch_once fetches the canonical remote: a tip pushed to forgejo alone arrives
-  # (canonical_remote is already answered for this pass, so the remote may point at the bare repo meanwhile)
-  "${g[@]}" remote set-url forgejo "$SANDBOX/fj.git"
-  "${g[@]}" commit -q --allow-empty -m later; "${g[@]}" push -q forgejo HEAD:master 2>/dev/null
-  "${g[@]}" update-ref -d refs/remotes/forgejo/master
-  FLEET_FETCH=1 fetch_once "$SANDBOX/wt"
-  git -C "$SANDBOX/wt" rev-parse -q --verify refs/remotes/forgejo/master >/dev/null
-}
-
-@test "git_facts: a Forgejo-canonical branch squash-merged, its file rewritten on master since, reads its merged PR from Forgejo (ar-2587)" {
-  local g=(git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t)
-  git init -q --bare "$SANDBOX/gh-mirror.git"; git init -q --bare "$SANDBOX/fj.git"
-  git clone -q "$SANDBOX/gh-mirror.git" "$SANDBOX/wt" 2>/dev/null
-  "${g[@]}" remote add forgejo "$SANDBOX/fj.git"
-  mkdir -p "$SANDBOX/wt/.forgejo/workflows"; touch "$SANDBOX/wt/.forgejo/workflows/mirror-to-github.yaml"
-  printf 'a\nb\nc\n' > "$SANDBOX/wt/site.yml"
-  "${g[@]}" add .forgejo site.yml; "${g[@]}" commit -q -m init; "${g[@]}" push -q forgejo HEAD:master 2>/dev/null
-  # the branch changes site.yml; master changes the same line and another, Forgejo squash-merges the branch as
-  # #1084 with the line resolved (a blob and a diff the branch never had, so neither ar-89's blob match nor
-  # ar-7881's patch-id finds it), then master rewrites the file
-  "${g[@]}" checkout -q -b fix/pxe
-  printf 'pxe\nb\nc\n' > "$SANDBOX/wt/site.yml"; "${g[@]}" commit -q -am 'pxe'
-  local head; head="$("${g[@]}" rev-parse HEAD)"
-  "${g[@]}" checkout -q -b m HEAD~1
-  printf 'a0\nb\nhost\n' > "$SANDBOX/wt/site.yml"; "${g[@]}" commit -q -am 'host (#1083)'
-  printf 'pxe\nb\nhost\n' > "$SANDBOX/wt/site.yml"; "${g[@]}" commit -q -am 'pxe (#1084)'
-  echo 2 > "$SANDBOX/wt/site.yml"; "${g[@]}" commit -q -am 'later (#1090)'
-  # the mirror has run too, so origin/master is the same tip
-  "${g[@]}" push -q forgejo m:master 2>/dev/null; "${g[@]}" push -q origin m:master 2>/dev/null
-  "${g[@]}" checkout -q fix/pxe
-  "${g[@]}" fetch -q forgejo; "${g[@]}" fetch -q origin
-  "${g[@]}" remote set-head forgejo master; "${g[@]}" remote set-head origin master
-  "${g[@]}" remote set-url forgejo "https://fj.example/o/r.git"
-  gh_script 'exit 1'
-  export SO_FORGEJO_HOSTS="fj.example"
-  CACHE="$SANDBOX/pass"; MAIN_CACHE="$SANDBOX/main"; mkdir -p "$CACHE"
-  # the store holds the PR under its Forgejo name only; the GitHub mirror lists none
-  printf 'fix/pxe\t1084\tMERGED\tPASS\t%s\t-\t2026-11-17T01:01:08Z\n' "$head" > "$LEDGER_DIR/prs_fj.example_o_r.tsv"
-  touch "$LEDGER_DIR/prs.tsv"
-  # the file differs from the master tip, so ahead alone would call it unlanded
-  run ahead_files "$SANDBOX/wt" forgejo/master
-  assert_output 1
-  run git_facts "$SANDBOX/wt"; local f; read -r -a f <<<"$output"
-  [ "${f[2]} ${f[3]} ${f[4]} ${f[6]}" = "1 1084 MERGED 1" ]
-  grep -qx 'prs fj.example/o/r --checks' "$LEDGER_DIR/calls"
-  run work_blockers '' idle 0 0 0 30 "${f[@]:0:7}" - 1/1 - "${f[9]}" -
-  assert_output ''
-  # NEGATIVE CONTROL: without the mirror marker the checkout lands on origin, the GitHub mirror,
-  # whose PR list lacks #1084, so the same tree is unlanded with no PR
-  # (a fetched Forgejo branch with the marker counts too, hc-1694, so the control drops that ref)
-  rm "$SANDBOX/wt/.forgejo/workflows/mirror-to-github.yaml"
-  "${g[@]}" remote set-head forgejo -d; "${g[@]}" update-ref -d refs/remotes/forgejo/master
-  rm -rf "$CACHE" "$MAIN_CACHE"; mkdir -p "$CACHE"
-  run git_facts "$SANDBOX/wt"; read -r -a f <<<"$output"
-  [ "${f[2]} ${f[3]}" = "1 -" ]
-  run work_blockers '' idle 0 0 0 30 "${f[@]:0:7}" - 1/1 - "${f[9]}" -
-  assert_output --partial 'not on the default branch, no PR'
-}
-
-@test "branch_runs and main_health read a Forgejo-canonical checkout's run ledger under its Forgejo repo, not origin (ar-2727)" {
+@test "branch_runs reads a Forgejo-canonical checkout's run ledger under its Forgejo repo, not origin (ar-2727)" {
+  # main_health over the same ledger: health.rs a_forgejo_canonical_main_reads_its_forgejo_run_ledger
   local g=(git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t) green red
   git init -q --bare "$SANDBOX/gh-mirror.git"; git init -q --bare "$SANDBOX/fj.git"
   git clone -q "$SANDBOX/gh-mirror.git" "$SANDBOX/wt" 2>/dev/null
@@ -825,20 +690,19 @@ echo "\$*" >> "$LEDGER_DIR/calls"
 [ "\$1 \$2" = "runs forgejo:o/r" ] && { cat "$SANDBOX/fj-runs.json"; exit 0; }
 exit 3
 SS
-  run main_health "$SANDBOX/wt"
-  assert_output "RED"$'\t'"Tests @${red:0:8} (#7)"$'\t'"${red:0:8}"
-  grep -qx 'runs forgejo:o/r' "$LEDGER_DIR/calls"
-  # gate_ci and activity_line read the same rows through branch_runs
+  # gate_ci and activity_line read these rows
   run branch_runs "$SANDBOX/wt" master
   assert_success
   [ "$(jq 'length' <<<"$output")" = 2 ]
+  grep -qx 'runs forgejo:o/r' "$LEDGER_DIR/calls"
   # NEGATIVE CONTROL: without the mirror marker the checkout lands on origin, whose ledger has no runs
   # (a fetched Forgejo branch with the marker counts too, hc-1694, so the control drops that ref)
   rm "$SANDBOX/wt/.forgejo/workflows/mirror-to-github.yaml"
   "${g[@]}" remote set-head forgejo -d; "${g[@]}" update-ref -d refs/remotes/forgejo/master
   rm -rf "$CACHE" "$MAIN_CACHE"; mkdir -p "$CACHE"; : > "$LEDGER_DIR/calls"
-  run main_health "$SANDBOX/wt"
-  assert_output OK
+  run branch_runs "$SANDBOX/wt" master
+  assert_success
+  [ "$(jq 'length' <<<"$output")" = 0 ]
   grep -q '^runs ' "$LEDGER_DIR/calls"
   [ -z "$(grep 'forgejo:' "$LEDGER_DIR/calls")" ]
 }
@@ -1078,8 +942,9 @@ SS
   assert_output ''
 }
 
-@test "submodule_pin: a submodule is unlanded only when off both its default branch and the superproject's pin (ar-2606)" {
-  local g=(git -c user.email=t@t -c user.name=t -c protocol.file.allow=always); CACHE="$SANDBOX/cache"; mkdir -p "$CACHE"
+@test "submodule_pin: a submodule's pin is the superproject's default branch's, and a commit past it is ahead of it (ar-2606)" {
+  # git_facts and edited_work_blockers over the same shape: gitfacts.rs a_submodule_is_unlanded_only_off_both_its_default_branch_and_the_pin
+  local g=(git -c user.email=t@t -c user.name=t -c protocol.file.allow=always)
   git init -q --bare "$SANDBOX/sub.git"; git init -q --bare "$SANDBOX/super.git"
   git clone -q "$SANDBOX/sub.git" "$SANDBOX/subw" 2>/dev/null
   "${g[@]}" -C "$SANDBOX/subw" commit -q --allow-empty -m s0; "${g[@]}" -C "$SANDBOX/subw" push -q origin HEAD:master 2>/dev/null
@@ -1094,25 +959,15 @@ SS
   "${g[@]}" -C "$SANDBOX/wt" add External/core; "${g[@]}" -C "$SANDBOX/wt" commit -q -m 'pin the pin-merge'
   "${g[@]}" -C "$SANDBOX/wt" push -q origin HEAD:main 2>/dev/null; "${g[@]}" -C "$SANDBOX/wt" fetch -q origin
   run ahead_files "$sm" origin/master; assert_output 1                               # the old read: off master
-  gh_script 'exit 1'; MAIN_CACHE="$SANDBOX/main"; touch "$LEDGER_DIR/prs.tsv"
-  unlanded() { git_facts "$1" | cut -d' ' -f3; }
-  reader() { fetch_once "$1"; default_base "$1"; }
-  run submodule_pin "$sm" reader; assert_output "$(git -C "$sm" rev-parse HEAD)"
-  [ "$(unlanded "$sm")" = 0 ]
-  # close --self from the superproject, in the reported shape (ar-2518, ucp agent-14 at 50758455: pin-merge pushed):
-  # no unlanded blocker. The pin clears it, not the push, which leaves the read unchanged.
-  "${g[@]}" -C "$sm" push -q origin pin-merge 2>/dev/null; "${g[@]}" -C "$sm" fetch -q origin
-  run edited "$SANDBOX/wt" "$sm/f"; assert_output ''
-  # a commit past the pin that is on neither branch is unlanded work
+  # the default reader (wp_base) names the superproject's origin/main, whose pin is HEAD
+  run submodule_pin "$sm"; assert_output "$(git -C "$sm" rev-parse HEAD)"
+  run unlanded_files "$sm" origin/master; assert_output 0
+  # a commit past the pin that is on neither branch is ahead of the pin too
   echo 2 > "$sm/g"; "${g[@]}" -C "$sm" add g; "${g[@]}" -C "$sm" commit -q -m extra
-  [ "$(unlanded "$sm")" = 1 ]
-  run edited "$SANDBOX/wt" "$sm/g"; assert_output "STALLED unlanded work in $sm: 1 file(s) not on the default branch, no PR"
-  # merged to the submodule's master but not yet pinned: landed, not unlanded
-  "${g[@]}" -C "$sm" push -q origin HEAD:master 2>/dev/null; "${g[@]}" -C "$sm" fetch -q origin
-  run ahead_files "$sm" "$(submodule_pin "$sm" reader)"; assert_output 1
-  [ "$(unlanded "$sm")" = 0 ]
-  # outside a submodule there is no pin and the base is the base
-  run submodule_pin "$SANDBOX/wt" reader; assert_output ''
+  run ahead_files "$sm" "$(submodule_pin "$sm")"; assert_output 1
+  run unlanded_files "$sm" origin/master; assert_output 1
+  # outside a submodule there is no pin
+  run submodule_pin "$SANDBOX/wt"; assert_output ''
 }
 
 @test "pr_holding_head: one walk names the oldest open PR whose head holds HEAD; a head the clone lacks, a side branch and a closed PR hold nothing (ar-8333)" {
@@ -1168,10 +1023,7 @@ SS
   # a local checkout reads HEAD from the clone: the same answer
   run pr_of_head "$SANDBOX/c" agent-20 '' '' 11
   assert_output --partial $'agent-22\t11\t'
-  # a worker's facts carry the owned PR through
-  local row='{"host":"w1","git":{"in":1,"main":"%s","origin":"%s","branch":"agent-20","head":"%s","upstream":"","unpushed":0,"ahead":2,"dirty":[]}}'
-  run worker_git_facts "$(printf "$row" "$SANDBOX/c" git@github.com:o/c.git "$shared")" "$SANDBOX/c" - '' 11
-  assert_equal "$(cut -d' ' -f4 <<<"$output")" 11
+  # a worker's facts carry the owned PR through: gitfacts.rs a_workers_facts_read_the_pr_it_owns_on_a_shared_head
   # negative controls: an owned PR that does not hold HEAD, or no owned PR, falls back to the oldest holder
   run pr_for_head "$SANDBOX/c" agent-20 1 "$shared" '' 12
   assert_output --partial $'agent-15\t10\t'

@@ -4,24 +4,8 @@
 
 # A row's rank is priority.sh's prio_text_rank_set (PRIO): a bare row is the row grammar's default, as the queue gets it.
 
-# row_kinds_load -- the `key TAB text` lines of `rows` on stdin: every text's type into ROW_KIND with
-# one `notes row parse`, which answers a line per line. A parse that fails or answers short loads
-# nothing and says so, and row_kind then parses row by row.
-row_kinds_load() {
-  local -a texts=() types=()
-  local key text i
-  while IFS=$'\t' read -r key text; do [ -n "$text" ] && texts+=("$text"); done
-  [ ${#texts[@]} -gt 0 ] || return 0
-  mapfile -t types < <(printf '%s\n' "${texts[@]}" | notes row parse 2>/dev/null | cut -f1)
-  if [ ${#types[@]} -ne ${#texts[@]} ]; then
-    say "notes row parse failed or answered short (an old notes? notes-bootstrap --build-only)"
-    return 0
-  fi
-  for i in "${!texts[@]}"; do ROW_KIND[${texts[$i]}]=${types[$i]}; done
-}
-
-# board_facts_load <project> <lane> <rows> -- a walk's per-board reads, one call each: kinds, holds and the row facts.
-board_facts_load() { row_kinds_load <<<"$3"; row_holds_load "$1" <<<"$3"; walk_facts_load "$1" "$2" <<<"$3"; }
+# board_facts_load <project> <lane> <rows> -- a walk's per-board reads, one call each: kinds and holds, then the row facts.
+board_facts_load() { row_holds_load "$1" all <<<"$3"; walk_facts_load "$1" "$2" <<<"$3"; }
 
 # walk_facts_load <project> <lane> -- the open rows of the board's `key TAB text` lines on stdin: each one's
 # facts into WF by key, from one `store walk-facts` call (walk.rs has the fields), fed what row_holds_load
@@ -47,40 +31,38 @@ walk_facts_load() {
 
 row_fact() { local r; r=$(printf '%s' "-$ROW_US$2$ROW_US$ROW_US$ROW_US${3:-1}$ROW_US$ROW_RS" | dispatch_store walk-facts --lane agent) && cut -d "$ROW_US" -f "$1" <<<"$r"; }
 
-# row_holds_load <project> [<key> <text>] -- what holds each row of the board's `key TAB text` lines on
+# row_holds_load <project> [all | <key> <text>] -- what holds each row of the board's `key TAB text` lines on
 # stdin, or the one row given, from one `store row-holds` call (P215): T3_OF by the text's body past
 # `- [ ] ` ("tags US full", t3_skip_into), CLEANUP_OF by "project TAB text" on a DISPATCH_CLEANUP_PROJECTS
 # project (cleanup_row_set) and SCOPE_OFF by scope_key_into while SCOPE_HOLDS has any (scope_off_set).
+# The store parses a row's kind (`notes row parse`, one call) when a skip or the cleanup verdict reads it,
+# or for every row with `all` (a walk's board), into ROW_KIND; a kind ROW_KIND holds goes in, not parsed again.
 # A call that fails or answers short says so and holds each row a pass: T3_OF and SCOPE_OFF name the failure.
 row_holds_load() {
-  local key text tags full cl scope sk KIND p=$1 c='' ck='' i recs=''   # KIND local: a reader's caller keeps its own
-  local -a keys=() texts=() out=() sa=()
-  if [ $# -gt 1 ]; then keys=("$2") texts=("$3"); else
+  local key text kind tags full cl scope sk p=$1 ck='' sc='' i recs=''
+  local -a keys=() texts=() out=() fa=()
+  if [ $# -gt 2 ]; then keys=("$2") texts=("$3"); else
+    [ "${2:-}" != all ] || fa=(--parse 1)
     while IFS=$'\t' read -r key text; do [ -n "$text" ] && keys+=("$key") texts+=("$text"); done
   fi
   [ ${#texts[@]} -gt 0 ] || return 0
-  [ -z "$p" ] || [[ " $DISPATCH_CLEANUP_PROJECTS " != *" $p "* ]] || { ck=1; load_kinds; }
-  if [ -n "${SCOPE_HOLDS:-}" ] && [ -n "$p" ]; then
-    sa=(--scopes "$SCOPE_HOLDS" --repo "$(item_repo "$p")")   # one read a board, and only while a scope hold is set
-  fi
-  for i in "${!texts[@]}"; do
-    KIND=''   # parsed only when the list or the cleanup verdict reads it (row_kind_set may fork)
-    [[ -z $ck && $DISPATCH_T3_SKIP != *kind/* ]] || row_kind_set "${texts[$i]}"
-    [ -z "$ck" ] || c=${KIND_CLEANUP[${KIND:-_}]:-}
-    recs+="${keys[$i]}$ROW_US$KIND$ROW_US$c$ROW_US${texts[$i]}$ROW_RS"
-  done
+  [ -z "$p" ] || [[ " $DISPATCH_CLEANUP_PROJECTS " != *" $p "* ]] || { ck=1; fa+=(--kinds "$DISPATCH_KINDS"); }
+  # one read a board, and only while a scope hold is set
+  [ -z "${SCOPE_HOLDS:-}" ] || [ -z "$p" ] || { sc=1; fa+=(--scopes "$SCOPE_HOLDS" --repo "$(item_repo "$p")"); }
+  for i in "${!texts[@]}"; do recs+="${keys[$i]}$ROW_US${ROW_KIND[${texts[$i]}]-?}$ROW_US${texts[$i]}$ROW_RS"; done
   # $(...) drops the store's closing newline, which mapfile would read as one more record
   recs=$(printf '%s' "$recs" | dispatch_store row-holds --skip "$DISPATCH_T3_SKIP" \
-    --skip-words "${DISPATCH_T3_SKIP_WORDS:-}" --cleanup-not "${DISPATCH_CLEANUP_NOT:-}" "${sa[@]}")
+    --skip-words "${DISPATCH_T3_SKIP_WORDS:-}" --cleanup-not "${DISPATCH_CLEANUP_NOT:-}" "${fa[@]}")
   mapfile -d "$ROW_RS" -t out < <(printf '%s' "$recs")
   [ ${#out[@]} -eq ${#texts[@]} ] || { cl='store row-holds failed'; say "$cl or answered short, so its board's rows wait a pass"
-    out=(); for i in "${!texts[@]}"; do out+=("$cl$ROW_US$cl${ROW_US}1$ROW_US$cl"); done; }
+    out=(); for i in "${!texts[@]}"; do out+=("?$ROW_US$cl$ROW_US$cl${ROW_US}1$ROW_US$cl"); done; }
   for i in "${!texts[@]}"; do
-    IFS=$ROW_US read -r tags full cl scope <<<"${out[$i]}"
+    IFS=$ROW_US read -r kind tags full cl scope <<<"${out[$i]}"
     text=${texts[$i]}
+    [ "$kind" = '?' ] || ROW_KIND[$text]=$kind
     T3_OF[${text#- \[ \] }]=$tags$ROW_US$full
     [ -z "$ck" ] || CLEANUP_OF[$p$'\t'$text]=$cl
-    [ ${#sa[@]} -eq 0 ] || { scope_key_into sk "$p" "${keys[$i]}" "$text"; SCOPE_OFF[$sk]=$scope; }
+    [ -z "$sc" ] || { scope_key_into sk "$p" "${keys[$i]}" "$text"; SCOPE_OFF[$sk]=$scope; }
   done
 }
 
@@ -96,7 +78,7 @@ kind_off_set() {
 kind_off() { kind_off_set "$1"; [ -z "$KIND_OFF" ] || echo "$KIND_OFF"; }
 
 # cleanup_row <project> <row text> -> 0 when the row cleans up an AI system: its project is in
-# DISPATCH_CLEANUP_PROJECTS and its kind is cleanup in kinds.json (KIND_CLEANUP: true, or a pattern
+# DISPATCH_CLEANUP_PROJECTS and its kind is cleanup in kinds.json (its `cleanup`: true, or a pattern
 # the body matches too) and the body names no shared infrastructure (DISPATCH_CLEANUP_NOT), else 1.
 # RANK_JQ's `cleanup`; the one source is `store row-holds` (CLEANUP_OF, row_holds_load). cleanup_row_set sets CLEANUP.
 cleanup_row_set() {
@@ -141,36 +123,23 @@ skip_cut() { [ "$DISPATCH_SKIP_TTL_HOURS" = 0 ] || echo $(( $(date +%s) - DISPAT
 policy_rules() { judge_rules "$DISPATCH_POLICY" | jq -Rsc 'split("\n") | map(select(length > 0))'; }
 
 # load_gates -- SCOPE_HOLDS, `agent-hold scopes` (resource, repo, path, granted per --scope entry of a hold in
-# force, which scope_off_set reads), and GATE_ST, GATE_WHY, GATE_Q and GATE_SAY by board gate tag: its state (clear, pending or dead),
-# hold_for's words, its queue form and gate_wait's clause, for every gate an open row carries, from one
-# `agent-queue gate --json --all` (the one evaluator; it reads rbw and the board once). Once a pass:
-# each entry point calls it before its subshells, as fleet_hosts, and load_extras when none did. A
-# read that failed leaves GATES_FAILED, and then no board row starts (cmd_candidates, t3_rows): any
-# row could carry a gate that is not clear.
+# force, which scope_off_set reads), and GATE_ST, GATE_WHY, GATE_Q and GATE_SAY by board gate tag: its state (clear,
+# pending or dead), hold_for's words, its queue form and gate_wait's clause, for every gate an open row carries, from
+# one `store gates` (walkload.rs: it reads the holds and `agent-queue gate --json --all`, the one evaluator, which reads
+# rbw and the board once). A line naming a row (a held #hold/ the hold grants that row by its row, epic or plan id) is
+# keyed <tag>@<row id>, which gate_wait reads for that row before the tag's own state. Once a pass: each entry point
+# calls it before its subshells, as fleet_hosts, and load_extras when none did. A read that failed leaves GATES_FAILED,
+# and then no board row starts (cmd_candidates, t3_rows): any row could carry a gate that is not clear.
 load_gates() {
   [ -z "${GATES_LOADED:-}" ] || return 0
   declare -gA GATE_ST=() GATE_WHY=() GATE_Q=() GATE_SAY=()
-  GATES_LOADED=1
-  local out rc=0 fail=''
-  if ! SCOPE_HOLDS=$("${DISPATCH_AGENT_HOLD:-$HERE/agent-hold}" scopes 2>/dev/null); then
-    fail="agent-hold scopes failed"
-  else
-    out=$(agent-queue gate --json --all 2>/dev/null) || rc=$?
-    [ "$rc" = 0 ] || [ "$rc" = 3 ] || fail="agent-queue gate --all failed (exit $rc)"
-  fi
-  GATES_FAILED=$fail
+  local out t s w q say fail=''
+  out=$(dispatch_store gates --hold "${DISPATCH_AGENT_HOLD:-$HERE/agent-hold}") || { fail=${out:-store gates failed}; out=''; }
+  GATES_LOADED=1 GATES_FAILED=$fail SCOPE_HOLDS=${out%%"$ROW_RS"*}
   [ -z "$fail" ] || { say "$fail, so no board row starts this pass"; return 0; }
-  gates_record "$out"
-}
-
-# gates_record <agent-queue gate --json lines> -- GATE_ST, GATE_WHY, GATE_Q and GATE_SAY (gate_wait's clause) from each line (`store gate-lines`);
-# a tag that is no gate (state none) is left out. A line naming a row (a held #hold/ the hold grants that row by its
-# row, epic or plan id) is keyed <tag>@<row id>, which gate_wait reads for that row before the tag's own state.
-gates_record() {
-  local t s w q say
   while IFS=$'\x1f' read -r t s w q say; do
-    GATE_ST[$t]=$s GATE_WHY[$t]=$w GATE_Q[$t]=$q GATE_SAY[$t]=$say
-  done < <(dispatch_store gate-lines <<<"$1")
+    [ -z "$t" ] || GATE_ST[$t]=$s GATE_WHY[$t]=$w GATE_Q[$t]=$q GATE_SAY[$t]=$say
+  done <<<"${out#*"$ROW_RS"}"
 }
 
 # gate_wait <gate tags> [<row id>] -> why the row may not start yet, one clause a gate that is not clear

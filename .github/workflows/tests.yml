@@ -634,6 +634,7 @@ jobs:
       notes: ${{ steps.jobs.outputs.notes }}
       fail-before: ${{ steps.jobs.outputs.fail-before }}
       fail-before-notes: ${{ steps.jobs.outputs.fail-before-notes }}
+      fail-before-toolchain: ${{ steps.jobs.outputs.fail-before-toolchain }}
       fail-before-base: ${{ steps.jobs.outputs.fail-before-base }}
       ui: ${{ steps.jobs.outputs.ui }}
       ui_files: ${{ steps.jobs.outputs.ui_files }}
@@ -676,7 +677,7 @@ jobs:
           PR_API: ${{ github.event.pull_request.url }}
           EVENT_TITLE: ${{ github.event.pull_request.title }}
         run: |
-          base=$PICK_BASE fix= fixnotes= fixbase= idle=()
+          base=$PICK_BASE fix= fixnotes= fixtool= fixbase= idle=()
           crates=$(tests/pick.sh rust $base 2>"$RUNNER_TEMP/why") || { cat "$RUNNER_TEMP/why"; exit 1; }
           tee -a "$GITHUB_STEP_SUMMARY" <"$RUNNER_TEMP/why"
           [ -n "$crates" ] || idle+=(rust)
@@ -698,12 +699,16 @@ jobs:
               # A file whose cases skip without a built notes (ar-7956) gets one built by the job. The
               # guard is the line ci_gate.bats' notes_bin_unlisted reads, anchored so a file that only
               # quotes it does not count, in the file or in a helper it loads (load 'common', load common,
-              # load "h/common": quoted or bare, a path from the file's directory).
+              # load "h/common": quoted or bare, a path from the file's directory). A file whose cases skip
+              # without the pinned toolchain (they call tests/rust.sh --toolchain-ready, prepush_hook.bats)
+              # gets the rust stage, which has it (ar-10674).
               for f in $fix; do
                 files=$f
                 for h in $(sed -nE "s/^load +['\"]?([A-Za-z0-9_./-]+).*/\1/p" "$f" 2>/dev/null); do files="$files ${f%/*}/$h.bash"; done
                 # shellcheck disable=SC2086
-                if grep -qsE '^ *\[ -n "\$\{NOTES_BIN:-\}" \] \|\| skip "NOTES_BIN' $files; then fixnotes=true; break; fi
+                if grep -qsE '^ *\[ -n "\$\{NOTES_BIN:-\}" \] \|\| skip "NOTES_BIN' $files; then fixnotes=true; fi
+                # shellcheck disable=SC2086
+                if grep -qsE '^[^#]*"\$REPO/tests/rust\.sh" --toolchain-ready' $files; then fixtool=true; fi
               done
               # git diff exits 1 on a difference; anything above is an error, not a difference.
               rc=0
@@ -724,6 +729,7 @@ jobs:
             echo "ui_files=$(paste -sd' ' <<<"$ui")"
             echo "fail-before=$([ -z "$fix" ] || echo true)"
             echo "fail-before-notes=$([ -z "$fixnotes" ] || echo true)"
+            echo "fail-before-toolchain=$([ -z "$fixtool" ] || echo true)"
             echo "fail-before-base=$([ -z "$fixbase" ] || echo true)"
             echo "idle=$(jq -cn '$ARGS.positional' --args "${idle[@]}")"; } >>"$GITHUB_OUTPUT"
 
@@ -752,12 +758,20 @@ jobs:
       rust-image: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.rust.outputs.ref || '' }}
       job-pod: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref != '' && vars.LINUX_RUNNER_JOB_POD || '' }}
       sweep: ${{ env.SWEEP }}
+      week: ${{ steps.week.outputs.week }}
     # The one place that decides a drift sweep: the 04:17 schedule run and a manual run. The seed
     # steps below and the ui matrix read it; the other three-hourly runs load tmux 3.8 only. The same
     # run traces its fast tier for the function trace map (fast FN_TRACE, the gate's trace steps).
     env:
       SWEEP: ${{ github.event.schedule == '17 4 * * *' || github.event_name == 'workflow_dispatch' }}
     steps:
+      # The run's one image week, read once and first: every seed step below and every consumer job
+      # (needs.image.outputs.week) passes it to the test-image action, which never reads the clock. A
+      # consumer that read its own pulled last week's tag when the run crossed Monday 00:00 UTC, after
+      # this job had checked that tag (#6569 run 50697376671, ar-10929). A --failed rerun reuses this
+      # output, as it does job-image, so its consumers load the tag this run's seed checked.
+      - id: week
+        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
       # Text only and capped, as in weights: the tag hashes the Dockerfile and the patch directory's
       # text, and the fast shards compute the same tag from a text-only checkout, so the binaries add
       # nothing here. This job's full checkout took 933 to 1496 s on 8 pods in 2026-12-19 01:00-01:50Z
@@ -787,6 +801,7 @@ jobs:
           TEST_IMAGE_KIND: lean
         with:
           seed: true
+          week: ${{ steps.week.outputs.week }}
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - name: Seed the editors stage
@@ -796,6 +811,7 @@ jobs:
           TEST_IMAGE_KIND: editors
         with:
           seed: true
+          week: ${{ steps.week.outputs.week }}
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - name: Seed the rust stage
@@ -805,6 +821,7 @@ jobs:
           TEST_IMAGE_KIND: rust
         with:
           seed: true
+          week: ${{ steps.week.outputs.week }}
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - name: Seed the full stage
@@ -813,6 +830,7 @@ jobs:
           TEST_IMAGE_KIND: full
         with:
           seed: true
+          week: ${{ steps.week.outputs.week }}
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
 
@@ -825,6 +843,7 @@ jobs:
         with:
           tmux: '3.4'
           seed: true
+          week: ${{ steps.week.outputs.week }}
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - name: Seed the full stage, tmux 3.5a
@@ -835,6 +854,7 @@ jobs:
         with:
           tmux: '3.5a'
           seed: true
+          week: ${{ steps.week.outputs.week }}
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - name: Seed the full stage, tmux 3.6a
@@ -845,6 +865,7 @@ jobs:
         with:
           tmux: '3.6a'
           seed: true
+          week: ${{ steps.week.outputs.week }}
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - name: Seed the full stage, tmux 3.7b
@@ -855,6 +876,7 @@ jobs:
         with:
           tmux: '3.7b'
           seed: true
+          week: ${{ steps.week.outputs.week }}
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
 
@@ -961,6 +983,7 @@ jobs:
       - if: steps.pick.outputs.run == 'true' && (needs.image.outputs.job-image == '' || matrix.runner == 'hosted')
         uses: ./.github/actions/test-image
         with:
+          week: ${{ needs.image.outputs.week }}
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       # The shard's clock: the shard step's deadline counts from here, the step right before it, so the
@@ -1081,6 +1104,7 @@ jobs:
       # own workflow: shell: 'script -q -e -c "bash {0}"' with TERM=linux.
       - uses: ./.github/actions/test-image
         with:
+          week: ${{ needs.image.outputs.week }}
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
           tmux: ${{ matrix.tmux }}
@@ -1385,6 +1409,7 @@ jobs:
       # which clippy lints a run checks.
       - uses: ./.github/actions/test-image
         with:
+          week: ${{ needs.image.outputs.week }}
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - uses: ./.github/actions/bats-vendor
@@ -1499,6 +1524,7 @@ jobs:
       - if: needs.image.outputs.rust-image == ''
         uses: ./.github/actions/test-image
         with:
+          week: ${{ needs.image.outputs.week }}
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       # No cargo cache: the rust job's holds debug-profile artifacts and this build is --release, so
@@ -1604,6 +1630,7 @@ jobs:
       - if: needs.image.outputs.rust-image == ''
         uses: ./.github/actions/test-image
         with:
+          week: ${{ needs.image.outputs.week }}
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       # No cargo cache for the build, as in queue-bin: a --release build reuses none of its debug artifacts.
@@ -1686,6 +1713,7 @@ jobs:
       - if: needs.image.outputs.rust-image == ''
         uses: ./.github/actions/test-image
         with:
+          week: ${{ needs.image.outputs.week }}
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - name: Restore or build the notes binary
@@ -1762,6 +1790,7 @@ jobs:
       - if: needs.image.outputs.rust-image == ''
         uses: ./.github/actions/test-image
         with:
+          week: ${{ needs.image.outputs.week }}
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - uses: ./.github/actions/bats-vendor
@@ -1786,11 +1815,11 @@ jobs:
       - name: List store verbs, on the real notes and fleet fronts
         if: matrix.part == 'plan'
         run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/store_verbs_live.bats" BATS_FLAGS="--print-output-on-failure"
-      # The pre-push hook's negative control needs the pinned toolchain, which the fast tier's lean
-      # image lacks (it skips there), so it runs here, in the rust image.
-      - name: Pre-push hook, rust fmt and clippy refusals
+      # The pre-push hook's tests that build a crate need the pinned toolchain, which the fast tier's
+      # lean image lacks (they skip there), so they run here, in the rust image.
+      - name: Pre-push hook, rust fmt and clippy refusals, each worktree's own build script
         if: matrix.part == 'triage'
-        run: tests/docker.sh test-files FILES="unit/prepush_hook.bats" BATS_FLAGS="--print-output-on-failure --filter 'clippy sort_by'"
+        run: tests/docker.sh test-files FILES="unit/prepush_hook.bats" BATS_FLAGS="--print-output-on-failure --filter 'clippy sort_by|own build script'"
       - name: Brief backfill, on the real notes
         if: matrix.part == 'triage'
         run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/agent_queue/agent_queue_backfill.bats" BATS_FLAGS="--print-output-on-failure"
@@ -1845,6 +1874,7 @@ jobs:
       - if: needs.image.outputs.job-image == ''
         uses: ./.github/actions/test-image
         with:
+          week: ${{ needs.image.outputs.week }}
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - uses: ./.github/actions/bats-vendor
@@ -1926,8 +1956,8 @@ jobs:
     runs-on: *pool
     timeout-minutes: 10
     env:
-      # editors: bats and git, as the fast tier, plus bun and nvim, since it reruns any changed fast file, editors.txt's too, on the base; rust when a changed file reads NOTES_BIN
-      TEST_IMAGE_KIND: ${{ needs.picks.outputs.fail-before-notes == 'true' && 'rust' || 'editors' }}
+      # editors: bats and git, as the fast tier, plus bun and nvim, since it reruns any changed fast file, editors.txt's too, on the base; rust when a changed file reads NOTES_BIN or needs the pinned toolchain
+      TEST_IMAGE_KIND: ${{ (needs.picks.outputs.fail-before-notes == 'true' || needs.picks.outputs.fail-before-toolchain == 'true') && 'rust' || 'editors' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -1935,6 +1965,7 @@ jobs:
           fetch-depth: 2
       - uses: ./.github/actions/test-image
         with:
+          week: ${{ needs.image.outputs.week }}
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - uses: ./.github/actions/bats-vendor
