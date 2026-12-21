@@ -3,9 +3,9 @@
 
 use super::floor;
 use super::learn;
-use super::reply::oneline;
 use super::sys::{self, fm_drop, fm_set, Env, Opt};
 use crate::json;
+use crate::store::text::oneline;
 use agent_core::asks::Ask;
 use std::path::{Path, PathBuf};
 

@@ -304,24 +304,12 @@ models_section() {
 # <bar>; <bar>` or `: would promote`) and keeps no figure of its own. A pair with no classed work, a promoted
 # class and a retire have no such line. A harness refusal (`stays: <why>`, every one names harnesses.json) is
 # no bar and no distance: it ranks after every pair failing bars. Lines that name a verdict and match none of
-# this read `?`, never "no pair".
+# this read `?`, never "no pair". A class whose kind (the word before the `/`) kinds.json bars to trainees
+# is no pair the floor can feed, so it is dropped (store nearest-promotion, by dispatch's own kind rule).
 nearest_promotion_line() {
   local out
   out=$($BENCH_PROMOTE_CMD 2>/dev/null) || { echo "- Nearest to promotion: ? (model-lane score --dry unreadable)"; return 0; }
-  jq -Rrs '[split("\n")[] | select(startswith("trainee "))] as $lines
-    | [$lines[] | capture("^trainee (?<cls>[a-z]+/[^ ]+) (?<pair>[^ ]+): (?<v>.*)$")?
-      | select(.v | test("^(stays|would promote)"))
-      | . + {why: (.v | sub("^stays( sent back)?: "; "")), clear: (.v | startswith("would promote"))}
-      | . + {refused: ((.clear | not) and (.why | contains("harnesses.json")))}
-      | . + {holds: (if .clear then 0 else (.why | split("; ") | length) end)}] as $rows
-    | ($lines | map(select(test(": (stays|would promote)") and (test(": stays: no classed trainee work yet$") | not))) | length) as $verdicts
-    | ($rows | sort_by([.refused, .holds, .cls, .pair]) | .[0]) as $n
-    | if $n != null then
-        (if $n.clear then "- Nearest to promotion: \($n.pair) \($n.cls) clears every bar, so the next `model-lane score` promotes it"
-         elif $n.refused then "- Nearest to promotion: none; every pair with classed work is refused (\($n.pair): \($n.why))"
-         else "- Nearest to promotion: \($n.pair) \($n.cls), held by: \($n.why)" end)
-      elif $verdicts > 0 then "- Nearest to promotion: ? (model-lane score --dry trainee lines unreadable)"
-      else "- Nearest to promotion: no trainee pair waits on a promotion bar" end' <<<"$out"
+  bench_store nearest-promotion --kinds "$BENCH_KINDS" <<<"$out" || echo "- Nearest to promotion: ? (store nearest-promotion unreadable)"
 }
 
 # trainee_days <now>: one line for each of the last 7 UTC days, newest first: the trainee items landed that day (done

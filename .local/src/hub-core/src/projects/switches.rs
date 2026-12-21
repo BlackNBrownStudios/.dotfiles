@@ -4,7 +4,7 @@
 pub const SWITCHES: &[(&str, &[&str])] = &[
     ("intake", &["paused", "open"]),
     ("inbox", &["on", "off"]),
-    ("dispatch", &["on", "core", "backfill", "off"]),
+    ("dispatch", &["on", "off"]),
 ];
 
 fn switch_words(field: &str) -> &'static [&'static str] {

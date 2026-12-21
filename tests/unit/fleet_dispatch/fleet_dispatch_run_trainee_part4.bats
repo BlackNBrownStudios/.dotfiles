@@ -153,7 +153,7 @@ $(date -u +%F)"
   row game agent tr-ok "- [ ] fix(menu): fix scripts/setup #pts/1 #low $T <!-- id:tr-ok -->"
   verdict game agent tr-ok dispatch
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'trainee floor: promoted row tr-ok to queue item tr-ok for gotrain'
+  assert_output --partial 'started queue item tr-ok on gotrain'
   run grep -c 'trainee floor:' "$FLEET_DISPATCH_JOURNAL"
   assert_output 0
   # A shut floor names its gate.

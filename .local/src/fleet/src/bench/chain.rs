@@ -67,7 +67,7 @@ fn finished_after(item: &Value, cut: i64) -> bool {
 
 /// jq's `rowkey`: the `<project>:<id>` board row an item works, its `row` or the `board:` it
 /// came from; only a string counts (`rowkey | strings`).
-fn rowkey(item: &Value) -> Option<String> {
+pub(crate) fn rowkey(item: &Value) -> Option<String> {
     let row = item.at("row");
     if row.truthy() {
         return row.as_str().map(String::from);

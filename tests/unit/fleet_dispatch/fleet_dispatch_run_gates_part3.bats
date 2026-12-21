@@ -3,7 +3,6 @@
 # shard-seconds: 174 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
-load 'fleet_dispatch_run_gates'
 
 
 @test "an item already queued in a client's work project is never started on another machine; the next item is (ar-6083)" {

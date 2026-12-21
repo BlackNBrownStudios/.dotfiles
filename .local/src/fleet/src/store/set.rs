@@ -4,7 +4,7 @@
 //! new one. An ask is flat (`FM_FLAT=1`): a `---` line ends nothing and a new key goes at the end. A
 //! queue item has a header ([`write_header`]): its first `---` ends it, a new key goes just above that
 //! line, and `header_del`'s drop (core.sh) runs in the same rewrite. This file is the asks store's one
-//! native writer (stores.json): state.rs and drop.rs write through its lock, its rewrite and its marker
+//! native writer (stores.json): ask/state.rs and drop.rs write through its lock, its rewrite and its marker
 //! touch; the queue's phases-resolve (queue/phaseresolve.rs) writes an item through it. The temp file
 //! sits beside the file (the readers take `*.md` only), so the rename is on one filesystem and a killed
 //! process leaves no cut-short file.

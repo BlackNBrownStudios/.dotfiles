@@ -682,11 +682,13 @@ pub fn expand(repo: &Repo, c: &Change, changed: &[u8]) -> Vec<Var> {
         follow(&x, &mut l)
     };
     if !l.whole.is_empty() {
-        f.hit.extend(x.fanout(&l.whole));
+        f.whole.extend(x.fanout(&l.whole));
+        f.hit.extend(f.whole.iter().cloned());
     }
     ext.extend(x.links(&f.hit));
-    ext.extend(f.hit);
-    let vars = verbs(&x, &f.out, &l.entries, &l.quiet, &mut ext);
+    ext.extend(f.hit.iter().cloned());
+    let chg = verb_entries(&f, &l.entries, &l.quiet, &mut ext);
+    let vars = verbs(&x, &f.out, &chg, &l.quiet, &mut ext);
     let cond = cond_words(&x, &f.miss, &ext);
     let mut head = vec![
         ("_TEST_PICK_EXT", joined(&ext)),
@@ -763,6 +765,9 @@ struct Followed {
     out: Closed,
     /// The sourcers that join the change, the ones that do not, and the tools named for theirs.
     hit: Set,
+    /// Those of `hit` that join whole: they source a lib read whole, or one whose top-level code
+    /// runs a touched name.
+    whole: Set,
     miss: Set,
     own: Set,
 }
@@ -784,12 +789,13 @@ fn follow(x: &Ctx, l: &mut Libs) -> Followed {
         &joined(&l.funcs),
         depth.to_string().as_bytes(),
     ));
-    let mut hit = Set::new();
+    let mut whole = Set::new();
     if !out.f.is_empty() {
         l.libs.retain(|f| !out.f.contains(f));
         let top = out.f.iter().cloned().chain(x.fanout(&out.f));
-        hit.extend(top.filter(|f| deps.contains(f)));
+        whole.extend(top.filter(|f| deps.contains(f)));
     }
+    let mut hit = whole.clone();
     hit.extend(out.r.iter().cloned());
     let own = if depth <= 1 {
         own_tools(&out.r)
@@ -800,6 +806,7 @@ fn follow(x: &Ctx, l: &mut Libs) -> Followed {
     Followed {
         out,
         hit,
+        whole,
         miss,
         own,
     }
@@ -861,26 +868,14 @@ fn calls_main(text: &[u8]) -> bool {
 /// of a file: a touched name an arm reaches is a `V` line of the closure, and every plain label an
 /// `A` line. An entry that sources such a file and calls its main, or holds the dispatcher, is run
 /// for a touched name only by the verbs `V` names; `_TEST_PICK_VERB_NO` lists the other verbs
-/// (`<entry> <verb>`, `<entry> *` for an entry no touched name reaches). A changed entry whose
-/// touched function no arm, top-level line or other function reaches stays a changed path; one with
-/// no touched function is run by no verb. Sets `_TEST_PICK_VERB_ENT` (one alternation),
+/// (`<entry> <verb>`, `<entry> *` for an entry no touched name reaches); `chg` is the changed
+/// entries judged by verb ([`verb_entries`]). Sets `_TEST_PICK_VERB_ENT` (one alternation),
 /// `_TEST_PICK_VERB_NAMES`, `_TEST_PICK_VERB_PARENTS` (`<name>\t<dir>`), `_TEST_PICK_VERB_CHG` (the
 /// changed ones, space-padded) and `_TEST_PICK_VERB_GUARD` (1 when each is safe to source). Why: a
 /// change to the one verb `record` of fleet-dispatch picked 99 of 112 fleet_dispatch files (ar-8506).
-fn verbs(x: &Ctx, out: &Closed, entries: &[Vec<u8>], quiet: &[Vec<u8>], ext: &mut Set) -> Vec<Var> {
+fn verbs(x: &Ctx, out: &Closed, chg: &[Vec<u8>], quiet: &[Vec<u8>], ext: &mut Set) -> Vec<Var> {
     let vfiles: Set = out.v.iter().map(|(f, _)| f.clone()).collect();
     let afiles: Set = out.a.iter().map(|(f, _)| f.clone()).collect();
-    let mut chg: Vec<Vec<u8>> = vec![];
-    for e in entries {
-        if quiet.contains(e) || vfiles.contains(e) && !out.f.contains(e) && !out.r.contains(e) {
-            chg.push(e.clone());
-        } else {
-            ext.insert(e.clone());
-        }
-    }
-    for e in &chg {
-        ext.remove(e);
-    }
     let mut v = Verbs::default();
     if vfiles.is_empty() && chg.is_empty() {
         return v.vars();
@@ -922,6 +917,32 @@ fn verbs(x: &Ctx, out: &Closed, entries: &[Vec<u8>], quiet: &[Vec<u8>], ext: &mu
         v.par.insert([base, b"\t", basename(dirname(e))].concat());
     }
     v.vars()
+}
+
+/// The changed entries [`verbs`] judges by verb, each out of `ext`; every other entry joins `ext`.
+/// A changed entry whose touched function no arm, top-level line or other function reaches stays a
+/// changed path; one with no touched function is run by no verb, and one that joins whole (`whole`:
+/// it sources a lib read whole) stays a changed path, run by every verb. Why: #6056 gave kept.sh a
+/// top-level line and the fleet-bench entry a comment, the entry read as run by no verb, and
+/// fleet_bench_kpi.bats, whose kpi reaches kept.sh, was not picked (ar-10272).
+fn verb_entries(
+    fw: &Followed,
+    entries: &[Vec<u8>],
+    quiet: &[Vec<u8>],
+    ext: &mut Set,
+) -> Vec<Vec<u8>> {
+    let out = &fw.out;
+    let by_verb =
+        |e: &Vec<u8>| out.v.iter().any(|(f, _)| f == e) && !out.f.contains(e) && !out.r.contains(e);
+    let (chg, rest): (Vec<Vec<u8>>, Vec<Vec<u8>>) = entries
+        .iter()
+        .cloned()
+        .partition(|e| !fw.whole.contains(e) && (quiet.contains(e) || by_verb(e)));
+    ext.extend(rest);
+    for e in &chg {
+        ext.remove(e);
+    }
+    chg
 }
 
 /// The verbs (`V`) and labels (`A`) of every dispatcher entry `e` shares a process with (the

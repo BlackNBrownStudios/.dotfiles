@@ -159,18 +159,15 @@ held_mark() {
 }
 
 # outside_mark -- records on each queued item what holds it from outside dispatch's own wait, as agent-queue's
-# `outside_hold`: another open red ("cluster <fleet-shepherd infra>" for cluster work), or the human's core-only
-# policy for its row (core_gate's reason, the words core_pull returns it with). It clears the mark with an
+# `outside_hold`: another open red ("cluster <fleet-shepherd infra>" for cluster work). It clears the mark with an
 # `outside_cleared` stamp once nothing holds it, so `ready` and the queued age count only the wait dispatch itself
 # owns (ask eUUTE6, ar-4554). The item keeps no hold, so the pass weighs it as before and starts it once it may.
 # A board that cannot be read leaves an item's mark as it was.
 # Why: each fix since 2026-11-24 let one held class out of the age, and the next trip came from a class still
 # counted: on 2026-12-01 hc-1103 (k3s NotReady) and db-429, db-461 (the unity pool finding) made the p90 436m against
-# its 420m bound while each outage had its own watch; on 2026-12-11 four unity-core-playground items core-only held
-# made it 790m with ten items ready.
+# its 420m bound while each outage had its own watch.
 outside_mark() {
-  local it slug why was now cwords='' cread=0 row feed
-  local CORE_ROW=$CORE_ROW
+  local it slug why was now cwords='' cread=0
   now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   while IFS= read -r it; do
     [ -n "$it" ] || continue
@@ -178,12 +175,6 @@ outside_mark() {
     if dispatch_store cluster-item --projects "$DISPATCH_CLUSTER_PROJECTS" <<<"$it"; then
       [ "$cread" = 1 ] || { cwords=$(cluster_words); cread=1; }
       [ -z "$cwords" ] || why="cluster $cwords"
-    fi
-    row=$(jq -r '.row // ""' <<<"$it")
-    if [ -z "$why" ] && [ -n "$row" ]; then
-      # The board's core verdicts, read once for the whole loop (core_gate runs in a subshell and keeps none).
-      [ -n "$CORE_ROW" ] || ! dispatch_off_project "${DISPATCH_CORE_PROJECTS:-}" "${row%%:*}" || ! feed=$(promote_feed </dev/null) || CORE_ROW=$(core_row_ids "$feed")
-      why=$(core_gate "${row%%:*}" "${row#*:}" "$(jq -r '.task // "" | split("\n")[0]' <<<"$it")" </dev/null) || continue
     fi
     was=$(jq -r '.outside_hold // ""' <<<"$it")
     [ "$why" != "$was" ] || continue
@@ -352,68 +343,6 @@ sync_sprint_tags() {
   done < <(agent-queue list --json --state queued 2>/dev/null |
     jq -r 'select((.row // "") != "") | [(.slug // ""), (.row // ""), (.tags // "")] | @tsv' 2>/dev/null)
   return 0
-}
-
-# sprint_top_up -- queue an open sprint's dispatchable rows (fill_day's `sprint` floor) on every run pass,
-# before the floors and the queue pass read the queue, so the queue order (agent-queue's `sprint` bucket, and
-# pass_order for an urgent one) takes them ahead of the queued items off the sprint. The pass's own fill reads the
-# board only after the queue pass, so on 2026-11-21 sprint rows that turned dispatchable could wait behind queued
-# off-sprint low items (ar-3816). It queues every dispatchable sprint row. Nothing to do with no unstarted open sprint row
-# (SPRINT_PROJECT) or in a dry run: a gate stops the start, never the queueing. Its judge call reads the sprint's rows alone and keeps its JUDGE_RC to itself, so the
-# pass's own fill still judges every new row; a judge that fails here fails rc 1 with SPRINT_JUDGE_RC and
-# SPRINT_JUDGE_WHY set, which cmd_run makes the pass's, so the pass calls a failing judge once.
-sprint_top_up() {
-  local JUDGE_RC='' JUDGE_WHY='' FILLED=0
-  [ "$DRY" = 0 ] || return 0
-  sprint_rows_ready
-  sync_sprint_tags
-  [ "${#SPRINT_PROJECT[@]}" -gt 0 ] || return 0
-  if ! fill_day sprint; then
-    SPRINT_JUDGE_RC=$JUDGE_RC SPRINT_JUDGE_WHY=$JUDGE_WHY
-    say "sprint: $(judge_failed), so no sprint row was queued ahead of the queue pass"
-    return 1
-  fi
-  [ "$FILLED" = 0 ] && return 0
-  say "queued $FILLED dispatchable row(s) of the open sprint ahead of the queue pass"
-}
-
-ask_rows_load() {
-  local p i b
-  ASK_ROW=()
-  [ "${DISPATCH_ASK_FRESH_H:-0}" -gt 0 ] 2>/dev/null || return 0
-  b=$(notes board --json 2>/dev/null) || return 0
-  asker_map
-  while IFS=$'\t' read -r p i; do
-    [ -n "$p" ] && [ -n "$i" ] || continue
-    ASK_ROW["$p"$'\t'"$i"]=1
-  # bounded: an epoch second or a count; a numeric setting; one entry per asking role
-  done < <(jq -r --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" --argjson askers "$ASKER_MAP" '
-    .rows[]? | select(.state == "open" and .id != null and any(.tags[]?; . == "requested") and (($askers[.id] // "") != "agent"))
-    | select(((.since // "") | try ("\(.)T00:00:00Z" | fromdateiso8601) catch null) as $t
-        | $t != null and ($t + 86400) > ($now - $h * 3600))
-    | "\(.project)\t\(.id)"' <<<"$b" 2>/dev/null)
-}
-
-# ask_top_up -- queue the human's fresh asks still on the board (fill_day's `ask` floor) on every run pass,
-# before the pass reads the queue, so a full pace target or the weekly pace no longer leaves them unqueued:
-# the human floor and the preempt only ever saw a QUEUED fresh ask, and the board fill does not run at a full
-# target or past a gate, so a row asked today sat as a row until the pace cleared (ar-3471, as sprint_top_up
-# for ar-3816). It only queues: what starts is the human floor's and the preempt's, past the same gates.
-# Nothing to do with no fresh ask row or in a dry run: a gate stops the floor's start,
-# never the queueing. Like sprint_top_up, its judge call keeps its JUDGE_RC to itself;
-# a judge that fails rc 1 with ASK_JUDGE_RC and ASK_JUDGE_WHY set, which cmd_run makes the pass's.
-ask_top_up() {
-  local JUDGE_RC='' JUDGE_WHY='' FILLED=0
-  [ "$DRY" = 0 ] || return 0
-  ask_rows_load
-  [ "${#ASK_ROW[@]}" -gt 0 ] || return 0
-  if ! fill_day ask; then
-    ASK_JUDGE_RC=$JUDGE_RC ASK_JUDGE_WHY=$JUDGE_WHY
-    say "ask: $(judge_failed), so no fresh ask row was queued ahead of the queue pass"
-    return 1
-  fi
-  [ "$FILLED" = 0 ] && return 0
-  say "queued $FILLED fresh ask row(s) (asked in the last ${DISPATCH_ASK_FRESH_H}h, DISPATCH_ASK_FRESH_H) ahead of the queue pass"
 }
 
 # human_floor_open -- HUMAN_PASS says the start is the human's urgent item or fresh ask (human_floor_start): an account

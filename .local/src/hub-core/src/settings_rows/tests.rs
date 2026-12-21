@@ -83,7 +83,7 @@ fn projects() -> Vec<ProjectRow> {
         project("dotfiles", "open", "on", "on"),
         project("game", "paused", "on", "on"),
         project("notes", "open", "off", "off"),
-        project("unity", "open", "on", "backfill"),
+        project("unity", "open", "on", "on"),
     ]
 }
 
@@ -106,17 +106,11 @@ fn the_intake_chips_keep_a_paused_board_and_an_inbox_off() {
 }
 
 #[test]
-fn the_dispatch_chips_keep_an_off_a_core_a_backfill_and_a_focused_project() {
+fn the_dispatch_chips_keep_an_off_and_a_focused_project() {
     let rows: Vec<DispatchSwitches> = projects().into_iter().map(DispatchSwitches).collect();
     let name = |r: &DispatchSwitches| r.0.project.clone();
     let v = View::new::<DispatchSwitches>("", "off", "", "");
     assert_eq!(names(&v, &rows, name), ["notes"]);
-    let v = View::new::<DispatchSwitches>("", "backfill", "", "");
-    assert_eq!(names(&v, &rows, name), ["unity"]);
-    let mut with_core = rows.clone();
-    with_core.push(DispatchSwitches(project("dodgin", "open", "on", "core")));
-    let v = View::new::<DispatchSwitches>("", "core", "", "");
-    assert_eq!(names(&v, &with_core, name), ["dodgin"]);
     let v = View::new::<DispatchSwitches>("focus:focus", "", "", "");
     assert_eq!(names(&v, &rows, name), ["game"]);
 }

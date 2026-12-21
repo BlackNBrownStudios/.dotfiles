@@ -128,19 +128,19 @@
 #                                high chain whose handoff p90 over 24h (agent-queue stats chain.h24, ready to
 #                                started) is past chain_handoff_p90_max, 2 when its source cannot be read (one
 #                                Sentinel watch each)
-#   fleet-bench prs [--json | --check stranded|blocked|aged|branches]
+#   fleet-bench prs [--json | --check stranded|blocked|queued|aged|branches]
 #                                the fleet's open PRs (one gh GraphQL search, plus every open PR of the
 #                                Forgejo repos in the PR store) joined to the queue items that own them,
 #                                idle counted from the last commit: stranded (no running or
 #                                queued item, idle past pr_idle_h_max), blocked (red, conflicting or
-#                                pending checks, or green with a running item that never lands it, idle
-#                                past pr_blocked_h_max) and aged (a draft, or one
-#                                opened before pr_window_d, that no live item works); off and mirror (a
-#                                GitHub mirror PR of a Forgejo repo) show in the listing and --json only;
+#                                pending checks, or green with a running item that never lands it, idle past
+#                                pr_blocked_h_max), queued (in GitHub's merge queue pr_queued_h_max since its
+#                                enqueue) and aged (a draft, or one opened before pr_window_d, that no live
+#                                item works); off and mirror (a GitHub mirror PR of a Forgejo repo) show in the listing and --json only;
 #                                a Forgejo PR's ref names its host (host/owner/repo#N); then the pushed
 #                                branches no PR owns, salvage/* included (land, open a PR or delete);
-#                                --check exits 1 on any in that class, 2 unreadable (stranded and
-#                                blocked are the pr-stranded and pr-blocked watches)
+#                                --check exits 1 on any in that class, 2 unreadable (stranded, blocked
+#                                and queued are the pr-stranded, pr-blocked and pr-queue-stuck watches)
 #   fleet-bench effect <T | owner/repo#N> [--days N] [--compare C] [--json]
 #                                each windowed KPI over N days before a change landed against N after,
 #                                beside the same split at C (default N days earlier) as a control
@@ -308,7 +308,7 @@ BENCH_BIN=$SPLIT_BIN
 # shellcheck source=../lib/harness-projects.sh
 . "$BENCH_BIN/../lib/harness-projects.sh"   # harness_project_why: canary queue
 # shellcheck source=../lib/stage-hold.sh
-. "$BENCH_BIN/../lib/stage-hold.sh"   # stage_free: TRIAGE_HOLD_CMD, the promote stage's switch; stage_file: pipeline_json's states and stages
+. "$BENCH_BIN/../lib/stage-hold.sh"   # stage_free: TRIAGE_HOLD_CMD, the promote stage's switch; stage_file: the flow registry pipeline-read hands its stages
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-$BENCH_BIN/../../.config/shared-hooks/project-name.sh}"
 # shellcheck source=../lib/dispatch-conf.sh
@@ -479,7 +479,7 @@ BENCH_TOKENS_DIR="${BENCH_TOKENS_DIR:-$(store_dir token-usage)}" || exit 2  # th
 : "${BENCH_DONE_ITEMS_CMD:=queue_view --state done --brief}"   # given --since <day>: each item's task cut to its first line, no reader of done items reads a body (ar-9435)
 # The done items the 28-30 day readers read are cut to the keys each reads (`agent-queue list --keys`, given after the command):
 # a month of done items is 14k records of 50 keys, 126M of jq with the body cut and 52M with these. A key a reader
-# comes to read goes in its list, or it reads the item without it: close_start_kpi's, sizes_run's and lead_time_json's
+# comes to read goes in its list, or it reads the item without it: close_start_kpi's, sizes_run's and lead-read's
 # (one list, so the two share one read) and models_json's, with the helpers it takes from JQ_LIB and a run-type's item_match (canary matrix keeps its own, canary_cmd/matrix.rs KEYS).
 DONE_KEYS_CLOSE=slug,mode,started,first_started,finished
 DONE_KEYS_SIZES=finished,queued,row,size,started,status,type,work_min,outcome,from,merged,project
@@ -697,12 +697,12 @@ def kind: sub("\\(.*"; "");
 # than CHAIN_ORPHAN_GAP_S; it names no gate, so a gate, hold or cap that keeps a ready row from starting while there is room
 # trips it by its effect. Its RED lines name each row past the bound and the reason dispatch gave for skipping it (lib/chain.sh chain_ready).
 # orphan_request_rows, next_up_blocked, stale_urgent_d, urgent_per_board and done_inline_old: the
-# rows the board holds that no step will move, from board_links (which says what each counts).
+# rows the board holds that no step will move, from `store board-links` (src/bench/native/board_links.rs says what each counts).
 # prio_default: open agent and human rows with no priority tag or no #why/<reason> (the default rank
 # normal still applies to them) that the last nightly priority pass missed, by the filer that wrote each
 # (prio_defaults, from the lease holder's chain record); 0 when every row it saw has both, ? when the board or that record cannot be read.
-# request_to_live_h: the p50 hours from request to live (lead_time_json), ? until every
-# BENCH_LEAD_TRUST KPI holds its bound (lead_untrusted).
+# request_to_live_h: the p50 hours from request to live (`store lead-read`), ? until every
+# BENCH_LEAD_TRUST KPI holds its bound (`store lead-untrusted`).
 # wants_unstamped: of the agent-lane rows the human's channels added over the last CHAIN_DAYS
 # (ingest.jsonl: an added or filed event the human wrote by hand, writer "human" or unnamed, or one
 # naming its channel, `want` from `ptask --want`, whichever runner wrote it; only an agent row can
@@ -724,8 +724,6 @@ KPI_CHAIN="ledger_coverage untracked_merged_prs board_orphan_started merged_open
 
 # shellcheck source=../src/fleet-bench/gates.sh
 . "$BENCH_BIN/../src/fleet-bench/gates.sh"   # rules_new, cmd_gates
-# shellcheck source=../src/fleet-bench/board-links.sh
-. "$BENCH_BIN/../src/fleet-bench/board-links.sh"   # board_links: the rows behind five chain KPIs
 # shellcheck source=../src/fleet-bench/upsert-rows.sh
 . "$BENCH_BIN/../src/fleet-bench/upsert-rows.sh"   # upsert_closed, upsert_unreasoned, upsert_reason: board_upsert's reads
 # shellcheck source=../src/fleet-bench/prio-defaults.sh

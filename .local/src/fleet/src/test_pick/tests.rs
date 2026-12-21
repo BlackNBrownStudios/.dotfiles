@@ -1168,6 +1168,26 @@ fn a_comment_only_change_to_the_entry_does_not_hide_a_verb_a_changed_lib_reaches
     );
 }
 
+/// ar-10272: #6056 gave kept.sh a top-level line, so it read whole, and the fleet-bench entry beside it
+/// a comment; the entry read as run by no verb and fleet_bench_kpi.bats was not picked. An entry that
+/// sources a lib read whole is run by every verb, its own comment or not.
+#[test]
+fn a_comment_only_change_to_the_entry_does_not_hide_a_lib_it_sources_read_whole() {
+    let fx = Fx::disp_repo();
+    fx.edit(
+        ".local/src/dd/dd",
+        r"s/^#!\/usr\/bin\/env bash$/&\n# the entry, a note/",
+    );
+    fx.change(".local/src/dd/lib/verbs.sh", r#"1i : "${DD_X:=1}""#);
+    let both = ".local/src/dd/dd\n.local/src/dd/lib/verbs.sh";
+    assert!(fx.picks(both, T, "run dd record"));
+    assert!(fx.picks(both, T, "run dd status"), "every verb");
+    assert!(
+        !fx.picks(both, T, "run other-tool"),
+        "a tool that sources no part of it"
+    );
+}
+
 /// ar-8506: a comment-only change to the entry still picks a test that reads the entry with sed or grep.
 #[test]
 fn a_comment_only_change_to_the_entry_still_picks_a_test_that_reads_the_entry_with_sed_or_grep() {

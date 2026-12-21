@@ -4,7 +4,8 @@
 
 use super::judge::{ask_text, joinable};
 use super::sys::{self, fm_set, Env, Opt};
-use super::{delay, floor, learn, session, set};
+use super::{delay, floor, learn, session};
+use crate::store::set;
 use agent_core::asks::Ask;
 use std::io::Write;
 use std::path::Path;

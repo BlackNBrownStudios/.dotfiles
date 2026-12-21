@@ -15,6 +15,7 @@ use super::op::{int, item, json_of, line, lines, text_out, Ops};
 use crate::call::{emit, need, Call};
 use crate::ere::word_char;
 use crate::json::Value;
+use crate::kinds::{kind_ok, read_kinds};
 use std::collections::{BTreeSet, HashMap};
 
 /// The item's points: its board row's now (`points`, which runnable joins from the board), else the
@@ -42,30 +43,6 @@ pub fn points(it: &Value) -> Option<String> {
         from = start;
     }
     None
-}
-
-/// Whether kinds.json (`kinds`, its text; None when there is none to read) lets a trainee take a
-/// row of `kind`: its `trainee` flag, or with none, the kind is not `human_only`. No kind, a kind
-/// the registry lacks, or no registry passes, as load_kinds lets such a row dispatch; a registry
-/// that does not parse, or a kind entry that is no object, refuses.
-pub fn kind_ok(kinds: Option<&str>, kind: &str) -> bool {
-    let Some(text) = kinds.filter(|_| !kind.is_empty()) else {
-        return true;
-    };
-    let Some(reg) = crate::json::parse(text.trim()) else {
-        return false;
-    };
-    let entry = match &reg {
-        Value::Obj(_) | Value::Null => reg.at(kind),
-        _ => return false,
-    };
-    match entry {
-        Value::Obj(_) => match entry.at("trainee") {
-            Value::Null => entry.at("human_only") != &Value::Bool(true),
-            t => t == &Value::Bool(true),
-        },
-        v => !v.truthy(),
-    }
 }
 
 /// The kind of no-diff a trainee declared on the first line of its worktree's .no-diff (`first`,
@@ -234,14 +211,7 @@ pub(crate) const OPS: &Ops = &[
 
 fn trainee_kind_ok(c: &Call) -> Result<i32, String> {
     let kind = c.words.first().map_or("", String::as_str);
-    // a registry that cannot be opened passes, as `[ -r ]` let it; one that opens but does not read refuses
-    let text = match std::fs::File::open(c.flag("--kinds").unwrap_or("")) {
-        Ok(mut f) => {
-            let mut t = String::new();
-            Some(std::io::Read::read_to_string(&mut f, &mut t).map_or(String::new(), |_| t))
-        }
-        Err(_) => None,
-    };
+    let text = read_kinds(c.flag("--kinds").unwrap_or(""));
     Ok(if kind_ok(text.as_deref(), kind) { 0 } else { 1 })
 }
 
@@ -290,22 +260,6 @@ mod tests {
         assert_eq!(points(&v(r##"{"task":"#pts/3x #pts/ #pts/"}"##)), None);
         assert_eq!(points(&v(r##"{"points":2.5}"##)), None);
         assert_eq!(points(&Value::Null), None);
-    }
-
-    #[test]
-    fn a_kind_takes_a_trainee_by_its_flag_else_by_not_being_human_only() {
-        let reg = r##"{"fix":{"trainee":true},"docs":{},"ops":{"human_only":true},
-            "plan":{"trainee":false,"human_only":false},"odd":"x","off":false}"##;
-        for k in ["fix", "docs", "unknown", "off", ""] {
-            assert!(kind_ok(Some(reg), k), "{k}");
-        }
-        assert!(kind_ok(None, "ops"));
-        // NEGATIVE CONTROL: a refusing flag, human_only, a broken entry or registry refuse
-        for k in ["ops", "plan", "odd"] {
-            assert!(!kind_ok(Some(reg), k), "{k}");
-        }
-        assert!(!kind_ok(Some("{bad"), "fix"));
-        assert!(!kind_ok(Some("[1]"), "fix"));
     }
 
     #[test]

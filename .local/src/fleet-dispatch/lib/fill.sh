@@ -129,27 +129,11 @@ row_task() {
 # pass's starts: the dispatch hold, a closed gate or a full pace target stops starts only, never board -> queue.
 # Only the promote hold and a board behind origin (fill_day) stop it (the human, 2026-12-01: nothing stops
 # board -> queue): promote never reads how deep the queue is.
-# The run verb calls it after the pass, under its lock, just before the judge (main).
+# The run verb calls it after the pass, under its lock, just before the judge (main). A pass that started sessions walks again: the early fill ran before them.
 promote_ready() {
   # The pass's own fill already took every row the board offered, and the judge ran once a pass: a second
   # walk this pass would find the same rows (a sibling picks left out for a promoted row's area waits for the next pass), about 20s for none (ar-7459).
-  if [ -n "${FILL_DRAINED:-}" ]; then say "promote: this pass's fill took every row the board offers, so the board is not walked again"; return 0; fi
-  fill_day
-}
-
-# backfill_fill <floors> <gate> -- after the pass's own fill: when it found no row that qualifies (FILLED 0)
-# with no floor, no gate and no promote hold, open the backfill projects (#dispatch/backfill, BACKFILL_OPEN: off_project
-# lets them through, for this one fill only) and fill once more, so their rows go only once no other board has one.
-# Rows a gate holds (load, pace: <gate>) never open it, and a real pass at a gate never gets here. While the fill
-# took rows, or the judge stopped on its budget with rows of other boards unread, it says the backfill projects wait.
-# The judge runs again, so their unjudged rows are judged.
-backfill_fill() {
-  [ -n "${DISPATCH_BACKFILL_PROJECTS:-}" ] && [ -z "${BACKFILL_OPEN:-}" ] && [ -z "$1$2$FILL_HELD" ] || return 0
-  if [ "$FILLED" -gt 0 ]; then say "backfill: $DISPATCH_BACKFILL_PROJECTS wait, since other boards have rows that qualify"; return 0; fi
-  if [ "${JUDGE_RC:-}" = "$EX_BUDGET" ]; then say "backfill: $DISPATCH_BACKFILL_PROJECTS wait, since the judge stopped on its budget before every other board's rows were judged"; return 0; fi
-  say "backfill: no other board has a row that qualifies, so the backfill projects ($DISPATCH_BACKFILL_PROJECTS) are read"
-  local BACKFILL_OPEN=1
-  unset JUDGE_RC
+  if [ -n "${FILL_DRAINED:-}" ] && [[ "${STARTED:-}" != [1-9]* ]]; then say "promote: this pass's fill took every row the board offers, so the board is not walked again"; return 0; fi
   fill_day
 }
 
@@ -161,24 +145,21 @@ fill_promote_held() {
   echo "promote is held, so no row is promoted (${held#held: })"
 }
 
-# fill_day [floor] -- promote every row day_picks offers into the queue, `from: board:`: no count, so promote never
-# reads how deep the queue is. A cleanup row's item is
-# tagged `cleanup`, and every item `tier<N>` (item_tier). With `sprint` or `ask` (sprint_top_up's and ask_top_up's
-# floors, on every pass) every scan under it, the judge's included when this pass has not judged yet, reads only
-# those rows (floor_row). FILL_DRAINED is set when a real fill with no floor ran, which promote_ready reads.
+# fill_day -- promote every row day_picks offers into the queue, `from: board:`: no count, so promote never
+# reads how deep the queue is. The pass calls it once, early, so a requested or sprint row (RANK_JQ ranks them first)
+# is queued before the preempt and the queue pass read the queue. A cleanup row's item is tagged `cleanup`, and
+# every item `tier<N>` (item_tier). FILL_DRAINED is set when a real fill ran, which promote_ready reads.
 fill_day() {
-  local picked c tags pl SPRINT_ONLY=${SPRINT_ONLY:-} ASK_ONLY=${ASK_ONLY:-}
-  [ "${1:-}" != sprint ] || SPRINT_ONLY=1
-  [ "${1:-}" != ask ] || ASK_ONLY=1
+  local picked c tags pl
   local filled_projects=''
   FILLED=0 FLOOR_SHORT='' FILL_DRAINED=''
-  # The promote hold stops a fill; then a real fill wants its board up to origin, but not the `ask` floor (promote reads its gates).
-  FILL_HELD=$(fill_promote_held) || [ "$DRY" = 1 ] || [ -n "$ASK_ONLY" ] || stores_fresh board 'fill held: this store could not be brought up to origin, so its board may be behind' || FILL_HELD="this store could not be brought up to origin, so no row is promoted from a board that may be behind"
+  # The promote hold stops a fill; then a real fill wants its board up to origin.
+  FILL_HELD=$(fill_promote_held) || [ "$DRY" = 1 ] || stores_fresh board 'fill held: this store could not be brought up to origin, so its board may be behind' || FILL_HELD="this store could not be brought up to origin, so no row is promoted from a board that may be behind"
   [ -z "$FILL_HELD" ] || { say "fill: $FILL_HELD"; return 0; }
   load_pool_idle   # once, before the judge's and the picks' subshells
   judge_once || return 1
   picked=$(day_picks)
-  [ -n "${1:-}" ] || [ "$DRY" = 1 ] || FILL_DRAINED=1
+  [ "$DRY" = 1 ] || FILL_DRAINED=1
   while IFS= read -r c; do
     [ -n "$c" ] || continue
     FILLED=$(( FILLED + 1 )); filled_projects+="$(jq -r '.project // ""' <<<"$c") "
@@ -192,7 +173,7 @@ fill_day() {
     fi
   done <<<"$picked"
   [ "$FILLED" = 0 ] || [ "$DRY" = 1 ] || unset NEXT_QUEUED   # promoted rows changed the queue (pass_queue)
-  [ -n "${1:-}" ] || floor_shortfall "$filled_projects"   # the main fill: say what a project class lacks
+  floor_shortfall "$filled_projects"   # say what a project class lacks
   return 0
 }
 
@@ -247,8 +228,7 @@ floor_shortfall() {
 
 # floor_short_event <project> <short> <line> -- one dispatch `floor-short` event with <line> when <project>'s FLOOR_SHORTS
 # stamp names another short count, or none, or is a day old, so a shortfall that lasts writes once a day while it does
-# (a day-window reader still sees it), never once a pass (the timer's 15 min, and the backfill fill calls
-# floor_shortfall again in the same pass), as skipped events go by change of gate. A dry run writes nothing.
+# (a day-window reader still sees it), never once a pass (the timer's 15 min), as skipped events go by change of gate. A dry run writes nothing.
 floor_short_event() {
   [ "${DRY:-0}" != 1 ] || return 0   # mechanism: DRY is a dry run's own mark, never a setting
   dispatch_store shorts-mark --file "$FLOOR_SHORTS" "$1" "$2" || return 0
@@ -272,7 +252,7 @@ floor_shorts_keep() {
 #     any other (not approved, or its own session still holds it) holds the epic for the human.
 #  3. the board: its agent-lane leaves stay there, and dispatch takes them leaf by leaf. The human's
 #     own Start ([repeat], cmd_promote) tags each open s or m one whose kind dispatches
-#     (kind_off) #requested, so the requested floor takes them first; an l or xl leaf is named
+#     (kind_off) #requested, so the promote ranks them first; an l or xl leaf is named
 #     as needing a plan (row-state shapes it as it does any l row).
 # rc 1, the why said, when nothing is taken; else rc 0 with nothing for the caller to start, and what
 # was taken in EPIC_TOOK (cmd_start --brief says it).
@@ -367,22 +347,17 @@ promote_held() {
   return 0
 }
 
-# row_start_gate <project> <key> <row line> -- the last refusals before a row's start (return 1, the why said). An off
+# row_start_gate <project> <key> -- the last refusals before a row's start (return 1, the why said). An off
 # project's row stays with the human on every path to the queue (off_project): a hand promote, the Board
 # tab's Start and a triage --restart too, since a queue-or-off pass promoted ~300 game rows past
 # #dispatch/off (2026-12-01, ar-7273). Only `start --now` (START_NOW) takes one, logged once the row also
 # passed parent_gate. An epic never gets here: take_epic reads off_project itself.
 row_start_gate() {
-  local off core
+  local off
   off=$(off_project "$1")
   [ -z "$off" ] || [ -n "${START_NOW:-}" ] || { say "skip $1: $2: $off (only fleet-dispatch start --now takes it)"; return 1; }
   parent_gate "$1" "$2" || return 1
   [ -z "$off" ] || logline "human start past #dispatch/off: $1 $2"
-  # A core project (#dispatch/core) starts its core rows alone, on this path too: its parked rows were refused by the
-  # fill's walk, and a hand promote or the Board tab's Start must not take one past it.
-  core=$(core_gate "$1" "$2" "$3") || { say "skip $1: $2: notes board --json failed, so the core-only check has no board"; return 1; }
-  [ -z "$core" ] || [ -n "${START_NOW:-}" ] || { say "skip $1: $2: $core (only fleet-dispatch start --now takes it)"; return 1; }
-  [ -z "$core" ] || logline "human start past #dispatch/core: $1 $2"
 }
 
 # promote_refused -- what promote does with a row agent-queue add refused (rc, out), reading promote's locals: the
@@ -585,7 +560,7 @@ promote() {
       say "take $key: taken, but its cleared gates (${gates[*]}) are still on its row"
     return 0
   fi
-  row_start_gate "$project" "$key" "$line" || return 1
+  row_start_gate "$project" "$key" || return 1
   if [ -n "$restart" ]; then
     id=$restart
   else
@@ -852,7 +827,6 @@ fill_wake() {
   fi
   while [ "$round" -lt "$DISPATCH_PROMOTE_ROUNDS" ]; do
     round=$((round + 1)) seen=$(fill_wake_mtime)
-    core_pull   # a save may have switched a project to core or parked a row: no parked item waits in the queue (ar-10596)
     local JUDGE_RC='' FILLED=0 FILL_DRAINED='' FILL_HELD=''   # this round's, read by the fill it calls
     promote_ready || { fill_wake_outcome FAILED "promote: the judge failed (${JUDGE_WHY:-no reason given}), so no row was promoted"; return 1; }
     promoted=$((promoted + FILLED))
@@ -937,7 +911,6 @@ t3_rows() {
       [ -n "$name" ] || continue
       [ -z "${ONLY_PROJECT:-}" ] || [ "$name" = "$ONLY_PROJECT" ] || continue
       [ -z "$(off_project "$name")" ] || continue
-      ! floor_pass || floor_project "$name" || continue
       stage=$(stage_of "$sheet"); draft=$(stage_scope "$stage") || continue
       repo=$(project_repo_path "$name")
       [ -n "$repo" ] && [ -d "$repo" ] || continue
@@ -945,7 +918,7 @@ t3_rows() {
       n=0
       board=$(rows "$prof" "$name" agent); scope=${draft:+$(dispatch_store draft-scope <<<"$board")}
       board_facts_load "$name" agent "$board" || wrc=1
-      recs=''   # one record a row, one jq a board (ROW_RECS_JQ), as cmd_candidates
+      recs=''   # one record a row, one `store candidate-rows` a board, as cmd_candidates
       while IFS=$'\t' read -r key text; do
         [ -n "$key" ] || continue
         n=$(( n + 1 ))
@@ -964,7 +937,6 @@ t3_rows() {
         # A gated row starts with no verdict (t3_ready), so only a #tier/3 tag makes one tier 3 here;
         # an untagged one stays with the worker path, where the board worker takes it.
         [ -z "$gates" ] || [ "$t" = 3 ] || continue
-        ! floor_pass || floor_row "$name" "$text" "$key" || continue
         x=${DET["$name"$'\t'agent$'\t'"$key"]:-$'0\t""'}
         planned=${x%%$'\t'*} dj=${x#*$'\t'}
         held "$name" agent "$key" "$line" "$dsig" && continue
@@ -973,20 +945,8 @@ t3_rows() {
         recs+="$key$ROW_US$text$ROW_US$dj$ROW_US$dsig$ROW_US$planned$ROW_US$body$ROW_US$line$ROW_US$prio$ROW_US$priority$ROW_US"
         recs+="$n$ROW_US$rsize$ROW_US$cleanup$ROW_US${RNK["$name"$'\t'agent$'\t'"$key"]:-null}$ROW_US$sprint$ROW_US$uncommitted$ROW_US$gates$ROW_US$t3tier$ROW_US$signed$ROW_RS"
       done <<<"$board"
-      [ -z "$recs" ] || jq -Rsc --arg project "$name" --arg stage "$stage" --arg repo "$repo" \
-        --arg obs "$DISPATCH_T3_OBSERVER" --arg profile "$prof" --arg pidle "$pidle" \
-        "$ROW_RECS_JQ"'rows_recs(
-          .[0] as $key | .[1] as $text | (.[2] | fromjson) as $details | .[3] as $dsig | (.[4] | fromjson) as $planned
-          | .[5] as $body | .[6] as $line | (.[7] | fromjson) as $prio | .[8] as $priority | (.[9] | fromjson) as $order
-          | .[10] as $rsize | (.[11] | fromjson) as $cleanup | (.[12] | fromjson) as $frank | (.[13] | fromjson) as $sprint
-          | (.[14] | fromjson) as $uncommitted | .[15] as $gates | .[16] as $rtier | .[17] as $signed
-          | {profile: $profile, project: $project, stage: $stage, owner: "agent", key: $key,
-            text: $text, repo: $repo, prio: $prio, priority: $priority, tier: 3, row_tier: (if $rtier == "" then null else ($rtier | tonumber) end), line: $line, order: $order, wrank: 0, frank: $frank, row_size: $rsize,
-            cleanup: $cleanup, sprint: $sprint, uncommitted: $uncommitted,
-            details: $details, dsig: $dsig, planned: ($planned == 1),
-            rank: (if ($body | test("(^| )#requested( |$)")) then -1 elif ($body | test($obs; "i")) then 0 else 1 end)}
-            + (if $pidle != "" then {pool_idle: $pidle} else {} end)
-            + (if $gates != "" then {gated: true, gates: $gates, signed: ($signed != "")} else {} end))' <<<"$recs"
+      [ -z "$recs" ] || dispatch_store candidate-rows --mode t3 --profile "$prof" --project "$name" --stage "$stage" \
+        --repo "$repo" --observer "$DISPATCH_T3_OBSERVER" --pidle "$pidle" <<<"$recs" || wrc=1
     done < <(notes --profile "$prof" projects 2>/dev/null)
   done
   return "$wrc"
@@ -1018,7 +978,6 @@ t3_ready() {
 # tier3) merges behind the red-fix gate (policy.md "Tier"), which item_brief names and agent-land
 # enforces.
 t3_picks() {
-  t3_ready "$1" | jq -sc --arg today "${DISPATCH_TODAY:-$(date +%F)}" "$RANK_JQ$ROW_JQ"'
-    map(. + {worker: "tier3", t3rank: [.rank, .prio, (0 - .order)]} | rank_fields($today))
-    | rank | .[]'
+  t3_ready "$1" | jq -c '. + {worker: "tier3", t3rank: [.rank, .prio, (0 - .order)]}' |
+    dispatch_store rank-fields --today "${DISPATCH_TODAY:-$(date +%F)}" | jq -sc "$RANK_JQ"'rank | .[]'
 }

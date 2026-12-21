@@ -61,7 +61,7 @@ set_row() {
 # A score, never a gate: the PR is already merged, and the line tells its author what to fix in the next one.
 score_body() {
   local body out rc=0
-  body=$(pr_view body .body 2>&1) || { echo "body: not scored ($api pr view: $(lastline "$body"))"; return 0; }
+  body=$(pr_op pr-view body .body 2>&1) || { echo "body: not scored ($api pr view: $(lastline "$body"))"; return 0; }
   land_store body-scratch <<<"$body"
   command -v comms-lint >/dev/null 2>&1 || { echo "body: not scored (no comms-lint on PATH)"; return 0; }
   out=$(printf '%s\n' "$body" | comms-lint --channel pr-body - 2>&1) || rc=$?
@@ -118,7 +118,7 @@ own_item() {
     [ "$ref" = "$pr_ref" ] || { [[ "$ref" != */*#* || "$pr_ref" != */*#* ]] && [ "${ref##*#}" = "$pr" ]; } || continue
     return 0
   done
-  body=$(pr_view body .body 2>&1) || fail item-line "$api pr view: $(lastline "$body")"
+  body=$(pr_op pr-view body .body 2>&1) || fail item-line "$api pr view: $(lastline "$body")"
   named=$(tr -d '\r' <<<"$body" | sed -n '/^Item: */{s/^Item: *\([^[:space:]]*\).*/\1/p;q;}')
   [ "$named" != "$item" ] || return 0
   # A placeholder ("Item: <slug>", "Item: n/a") names no item, as no line does.
@@ -143,7 +143,7 @@ own_merged() {
   for ref in "${refs[@]}"; do
     [ "$ref" != "$pr_ref" ] && { [[ "$ref" == */*#* ]] || [ "$ref" != "$pr" ]; } || return 0
   done
-  body=$(pr_view body .body 2>&1) || fail item-line "$api pr view: $(lastline "$body")"
+  body=$(pr_op pr-view body .body 2>&1) || fail item-line "$api pr view: $(lastline "$body")"
   ! grep -qxF "Item: $item" <<<"${body//$'\r'/}" || return 0
   ! git merge-base --is-ancestor "$head_oid" HEAD 2>/dev/null || return 0
   [ -z "$sup_ref" ] || return 0
@@ -163,7 +163,7 @@ supersedes_mine() {
   local out st sh opened merged_at ref refs
   [ "$state" = MERGED ] || die "--supersedes takes a merged PR, and #$pr is $state: let the session that made it land it, then re-run"
   ref="${pr_ref%#*}#$sup"; [[ "$pr_ref" == */*#* ]] || ref=$sup
-  out=$(pr=$sup; pr_view state,headRefOid,body,createdAt '{state, headRefOid, body, createdAt} | tojson' 2>&1) ||
+  out=$(pr=$sup; pr_op pr-view state,headRefOid,body,createdAt '{state, headRefOid, body, createdAt} | tojson' 2>&1) ||
     die "--supersedes $sup: $api pr view $sup in ${pr_ref%#*}: $(lastline "$out")"
   read -r st sh opened < <(jq -r '"\(.state) \(.headRefOid) \(.createdAt)"' <<<"$out")
   case "$st" in
@@ -171,7 +171,7 @@ supersedes_mine() {
   MERGED) die "--supersedes $sup: #$sup merged, so nothing replaced it: land it with agent-land $sup" ;;
   *) die "--supersedes $sup: #$sup in ${pr_ref%#*} is ${st:-unreadable}, not closed: close it first (gh pr close $sup --comment \"superseded by #$pr\"), then re-run" ;;
   esac
-  merged_at=$(pr_view mergedAt .mergedAt 2>&1) || die "--supersedes $sup: $api pr view $pr: $(lastline "$merged_at")"
+  merged_at=$(pr_op pr-view mergedAt .mergedAt 2>&1) || die "--supersedes $sup: $api pr view $pr: $(lastline "$merged_at")"
   opened=$(iso_epoch "$opened") && merged_at=$(iso_epoch "$merged_at") ||
     die "--supersedes $sup: cannot read when #$sup opened or #$pr merged"
   [ "$merged_at" -ge "$opened" ] || die "--supersedes $sup: #$pr merged before #$sup was opened, so it did not replace it"
@@ -238,7 +238,7 @@ other_session() {
 # so it stays; a placeholder or an unknown slug is rewritten as on an open PR (ar-4252).
 stamp_item() {
   local new out named
-  [ -n "$body" ] || body=$(pr_view body .body 2>&1) || fail item-line "$api pr view: $(lastline "$body")"
+  [ -n "$body" ] || body=$(pr_op pr-view body .body 2>&1) || fail item-line "$api pr view: $(lastline "$body")"
   # no answer: the body has the line already
   new=$(land_store body-stamp -- "$item" <<<"$body") || { echo "item-line: present"; return 0; }
   if [ "$state" = MERGED ]; then
@@ -425,7 +425,7 @@ DEPLOY_SSH_QUOTE="^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*ssh([[:spa
 # command steps stayed sessions after that, 4 of 11 cluster checks holding a slot at once (ar-10657).
 deploy_steps() {
   local text line step slug project tags at run warn steps=() repo=${pr_ref%#*}
-  text=$(pr_view body .body 2>&1) || { echo "deploy: no After deploy: step read ($api pr view: $(lastline "$text")); re-run agent-land $pr to add them" >&2; return 0; }
+  text=$(pr_op pr-view body .body 2>&1) || { echo "deploy: no After deploy: step read ($api pr view: $(lastline "$text")); re-run agent-land $pr to add them" >&2; return 0; }
   # each step as "<at: hold>\x1f<step>" (src/land/body.rs steps): a hold agent-queue's check_tags would refuse stays in the step, so the step is never lost
   mapfile -t steps < <(land_store body-steps <<<"$text")
   project=$(jq -r '.project // empty' <<<"$it")
@@ -858,4 +858,10 @@ mark_partial() {
   [ "$partial" -eq 1 ] || return 0
   local out
   out=$(aq_retry set "$item" partial=yes 2>&1) || fail item "$(lastline "$out")"
+}
+
+# pr_edit_body: stdin becomes the PR body (after the held token's line).
+pr_edit_body() {
+  { printf '%s\n' "${SO_FORGEJO_TOKEN-}"; cat; } |
+    forge_env pr-edit-body --pr "$pr" --repo "${R[1]-}" --fj "${fj-}" --pr-ref "${pr_ref-}"
 }

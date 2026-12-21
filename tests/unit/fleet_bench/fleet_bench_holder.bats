@@ -7,7 +7,7 @@ load 'common'
 bats_require_minimum_version 1.5.0
 
 # off_holder: another machine ("holder") holds the fleet lease, so a reader of the chain record reads the holder's
-# (holder_run). BENCH_INGEST is this machine's own record, under the home as notes keeps it, and empty; the holder's is
+# (reads.rs holder_remote, over fleet-host-run). BENCH_INGEST is this machine's own record, under the home as notes keeps it, and empty; the holder's is
 # $HOLDER_RECORD, which a test fills. The ssh stub runs the command here, on that file in place of the one the command
 # names; ssh.log keeps each call. this_holds_lease and other_holds_lease switch who holds it (the other, from the start).
 off_holder() {

@@ -1,7 +1,7 @@
 //! An ask's options as `slug=meaning` specs: the one parse post and line share, and the merge
 //! that adds a decision-sheet line's answers to an open ask (ar-10079).
 
-use super::reply::oneline;
+use crate::store::text::oneline;
 use agent_core::asks::Ask;
 
 /// Each `slug=meaning` of a pipe-separated option spec as a (slug, meaning) pair, both one line;

@@ -84,6 +84,24 @@ pub const DEFAULTS: &[(&str, &str)] = &[
         "timeout 60 fleet-dispatch stats --room",
     ),
     ("BENCH_ALL_ITEMS_CMD", "queue_view --state all"),
+    ("CHAIN_DAYS", "7"),
+    ("BENCH_LEAD_DAYS", "28"),
+    ("BENCH_RELEASES_CMD", "hub releases --json"),
+    ("BENCH_RELEASED_CMD", "release-state released"),
+    ("BENCH_VERDICTS_CMD", "fleet-dispatch verdicts"),
+    ("BENCH_GATE_STATE_CMD", "agent-queue gate --json --all"),
+    ("BENCH_BOARD_IDS_CMD", "notes board --json"),
+    ("BENCH_SYNC_CMD", "timeout 30 store-sync-age --peers --notes"),
+    ("BENCH_DUPS_CMD", "timeout 60 skill-drift --dups --json"),
+    ("BENCH_STEPS_CMD", "notes log --steps --json"),
+    ("BENCH_STOPPED_CMD", "fleet-dispatch stopped --json"),
+    ("BENCH_INTAKE_TAIL", "1000"),
+    (
+        "BENCH_FLEET_COST_FILE",
+        "${XDG_STATE_HOME:-$HOME/.local/state}/fleet/fleet-cost.json",
+    ),
+    ("BENCH_FLEET_COST_EVERY_MIN", "30"),
+    ("PRIO_SAMPLE", "3"),
 ];
 
 /// The settings the reds read whose `: "${KEY:=default}"` line is a shared lib's under `.local/lib`

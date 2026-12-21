@@ -51,7 +51,33 @@ jobs:
         run: ci-fresh-workspace
       # All history, for the ratchet's merge base, but no old file contents, and only the
       # paths the lint reads: a game repo's tree would not fit this job's timeout.
-      - uses: actions/checkout@v4
+      # blob:none makes `git checkout` fetch each kept file from the promisor remote, and the action
+      # retries its `git fetch` but not that: one GitHub 503 there failed a merge_group run with no code
+      # fault (run 50833315753, ar-11027). So a failed attempt gets one more, as tests.yml's fast job
+      # does (its comment has why the retry starts clean). 16 attempts in 8 runs took 1 to 6 s, so each is
+      # capped at 2 minutes (both: 4 of the job's 5; the lint is under 20 s). The two `with:` blocks are
+      # written out, not a YAML anchor: the private overlay calls this from Forgejo, whose anchor support is
+      # unverified; tests/unit/skill_lint_workflow.bats keeps them equal. The public-repo checkout
+      # below takes no filter, so it has no lazy fetch and the action's own retry covers it.
+      - id: checkout
+        uses: actions/checkout@v4
+        timeout-minutes: 2
+        continue-on-error: true
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.claude/
+            /tests/skill-lint.baseline
+            /.config/shared-hooks/project-map.json
+      - name: Say the first checkout failed
+        if: steps.checkout.outcome != 'success'
+        run: echo "::warning::the first checkout ended ${{ steps.checkout.outcome }} (a GitHub 5xx or a silent transfer); checking out once more"
+      - name: Check out again after a failed checkout
+        if: steps.checkout.outcome != 'success'
+        uses: actions/checkout@v4
+        timeout-minutes: 2
         with:
           fetch-depth: 0
           filter: blob:none

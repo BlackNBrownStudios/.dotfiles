@@ -15,9 +15,9 @@ use super::addrun::{self, End, Record, EX_FINISHED};
 use super::cli::{self, EX_NO, SWITCHES};
 use super::{addcheck, additem, addops, admission, admit, admitops, gate, store, story};
 use super::{takes, writers};
-use crate::ask::relay::Caller;
 use crate::call::{Call, EX_TEMPFAIL};
 use crate::front;
+use crate::store::caller::Caller;
 use agent_core::admission::Table;
 use agent_core::forge::pr_ref;
 use project_map::Registry;
@@ -243,7 +243,7 @@ fn set(
     match f {
         "--project" => a.project = val()?,
         "--mode" => a.mode = val()?,
-        "--run" => a.run = crate::ask::reply::oneline(&val()?),
+        "--run" => a.run = crate::store::text::oneline(&val()?),
         "--priority" => (a.priority, a.priority_given) = (val()?, true),
         "--weight" => a.weight = val()?,
         "--tags" => a.tags = takes::word_list(&val()?).join(" "),
@@ -251,7 +251,7 @@ fn set(
         "--from" => (a.from, a.from_given) = (val()?, true),
         "--agent" => a.agent = val()?,
         "--slug" => a.slug = val()?,
-        "--title" => a.title = crate::ask::reply::oneline(&val()?),
+        "--title" => a.title = crate::store::text::oneline(&val()?),
         "--epic" => a.epic = val()?,
         "--want" if caller.headless => {
             val()?;
@@ -476,7 +476,7 @@ pub fn verb(args: &[String]) -> i32 {
     } else {
         add(args, &s)
     };
-    crate::ask::cli::sync_after(&s.dir);
+    crate::store::sync_after(&s.dir);
     rc
 }
 

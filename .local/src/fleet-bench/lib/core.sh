@@ -91,7 +91,7 @@ queue_view() {
 }
 
 # chain_share <now> <counter> [<args>...] -> the counter run with every queue_view cut from one listing: back to the oldest
-# day a chain count reads but lead_time_json's --keys read, the reds (REDS_DAYS) or the done links (CHAIN_DAYS + 1). A
+# day a chain count reads but lead-read's --keys read, the reds (REDS_DAYS) or the done links (CHAIN_DAYS + 1). A
 # reader that asks further back lists on its own (queue_view), so a longer window costs a listing, never a count.
 chain_share() {
   local BENCH_QUEUE_SINCE days=$((REDS_DAYS > CHAIN_DAYS + 1 ? REDS_DAYS : CHAIN_DAYS + 1))
@@ -311,8 +311,6 @@ runner_verdicts() { bench_store runner-verdicts -- "$1"; }
 reds_counts() { bench_store reds-counts --now "$1" --read-cache "${BENCH_READ_CACHE:-}" --share "${BENCH_QUEUE_SINCE:-}"; }
 # epics_read <now> [--idle | --text | --count | --reds BOUND]: the epics doc, as fleet-bench epics reads it (epics_run.rs); rc 1 when a read failed
 epics_read() { bench_store epics-read --now "$1" --read-cache "${BENCH_READ_CACHE:-}" --share "${BENCH_QUEUE_SINCE:-}" "${@:2}"; }
-# chain_epics <now> -> epic_idle_h=<the most idle hours of a counted epic, 0 with none>, ? when a read failed
-chain_epics() { epics_read "$1" --count 2>/dev/null || echo "epic_idle_h=?"; }
 
 # usage: the verb list at the top of this file, through the line before its State note
 usage() { awk 'NR > 1 { if (/^# State is/) exit; print }' "$0"; }
