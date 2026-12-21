@@ -36,8 +36,7 @@ escalate() { ledger_store escalate "$@"; }
 # session's id, target, tmux target or tmux session, else the one live id it starts (8 characters or more).
 resolve_sid() { ledger_store resolve-sid "$1"; }
 
-# prune_ledger <cells file>: the tick's sweep, a label file unseen FLEET_LABEL_GRACE_H (24h) removed (ar-4148), and a
-# session's nudge entry and close claim unseen FLEET_LEDGER_KEEP_D days (session.FLEET_LEDGER_KEEP_D, ar-10961).
+# prune_ledger <cells file>: the tick's sweep of unseen labels, nudge entries and close claims (fleet src/sessions/ledger.rs).
 prune_ledger() { ledger_store prune-ledger "$1"; }
 
 # label <who> [+name|-name|^name ...]: add, remove or flip labels, put them on the session's tmux window,
