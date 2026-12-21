@@ -7,10 +7,10 @@ metadata:
   system: [ci]
   reviewed: "2026-11-22"
   replaces:
-    - match: '(?:^|[;&|(){}\s])gh\s+run\s+watch(?=[;&|(){}\s]|$)'
-      use: "a PR: `agent-land <N>` waits for its checks (foreground with `timeout: 600000` when the gate and checks run under 10 minutes; a long gate such as unity-core-playground's: run_in_background). Any other run: `gh-run-wait <run-id> [label]` (foreground with `timeout: 600000` when it runs under 10 minutes, else run_in_background); do not write your own waiter"
+    - match: '(?:^|[;&|(){}\s])gh(?:\s+(?:-R|--repo)[\s=]\S+)*\s+(?:run\s+watch|pr\s+checks(?:\s(?:[^;&|\n]|>&|&>)*)?\s--watch)(?=[;&|(){}\s]|$)'
+      use: "a PR: `agent-land <N>` waits for its checks (foreground with `timeout: 600000` when the gate and checks run under 10 minutes; a long gate such as unity-core-playground's: run_in_background). Any other run, or a PR you are not landing (its run ids: `gh run list --commit <full head sha>`): `gh-run-wait <run-id> [label]`, for another repo with `GH_REPO=<owner>/<repo>` before it (foreground with `timeout: 600000` when it runs under 10 minutes, else run_in_background); do not write your own waiter"
       mode: deny
-      why: gh run watch polls the GitHub API for the whole wait and blocks the turn (337 playground sessions tried it in 30 days to 2026-11-09)
+      why: "a watch polls the GitHub API for the whole wait on the human's own budget and blocks the turn (337 playground sessions tried gh run watch in 30 days to 2026-11-09; gh pr checks --watch, not denied then, ran 475 times in the 14 days to 2026-12-21)"
     - match: '(?:^|[;&|(){}\s/])gh\s+(?:run\s+rerun(?![\w-])|api\s(?:[^;&|\n]*actions/(?:runs|jobs)/[^/\s]+/rerun(?:-failed-jobs)?(?![\w-])|\s*Q\s[^;&|\n]*(?:-X\s+|--method[\s=]+)(?i:POST)(?![\w-])|[^;&|\n]*(?:-X\s+|--method[\s=]+)(?i:POST)\s+Q\s))'
       use: "diagnose the red first (`fix-ci`; a runner slot fault across runs: `ci-cleanup`). Rerun only for an infra fault the log names (runner lost, registry 5xx, rate limit), once per PR tip, and name it on the command: `gh run rerun <id> --failed  # infra: <fault>`"
       mode: deny
@@ -88,7 +88,7 @@ gh run list --workflow=ci.yml --branch=main
 gh run view <run-id>
 gh run view <run-id> --log-failed
 gh-run-wait <run-id> [label]          # wait on the run (foreground with timeout: 600000 under 10 min, else in the background); exit code is its result (gh run watch is denied: this skill's metadata.replaces)
-gh pr checks <number>                 # one read; to wait on a PR's checks, gh-run-wait its run, or agent-land when landing (a --watch is never routed to the App: it spends the human's budget)
+gh pr checks <number>                 # one read; to wait on a PR's checks, gh-run-wait its run, or agent-land when landing (its --watch is denied too: never routed to the App, it spends the human's budget)
 gh run cancel <run-id>  # own: #<N> superseded   (only your own PR's run, or `# stuck: <live step>`; another PR's run never)
 
 gh workflow list
