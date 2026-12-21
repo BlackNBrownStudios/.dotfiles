@@ -357,7 +357,7 @@ pub struct Said {
 /// then the pile ([`pile_rank`]). A verdict line or a bound is said on its entry, never here.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Head {
-    /// `Bottleneck: up next, 9 held on project-off. Owner: fleet-dispatch run, kick, start.` A held
+    /// `Bottleneck: up next, 9 held on hold. Owner: fleet-dispatch run, kick, start.` A held
     /// or paused link and a stopped state read `Bottleneck: intake held.`: their whole stop
     /// sentence is the open entry's panel line, so the head does not say it again.
     pub text: Shown,
@@ -767,7 +767,7 @@ fn link_facts(key: &str, s: Option<&Step>, review: Option<&Step>, held: &[Held])
     facts
 }
 
-/// The dispatch gates in words. `Held at gates now` / `project-off 9, memory on razer-laptop 3` is
+/// The dispatch gates in words. `Held at gates now` / `hold 9, memory on razer-laptop 3` is
 /// what the newest pass held by cause (`Verdict::held_by`, the pass's own count), and
 /// `Gate waits, 24h` / `load 30 (p50 12m, p90 1h05m)` is how long the waits that ended took, from
 /// the snapshot's `gates`. Nothing held or ended says nothing; an unread log says so.
@@ -802,7 +802,7 @@ fn gate_lines(s: &Step, held: &[Held]) -> Vec<Fact> {
     out
 }
 
-/// The first `top` causes the pass held, `project-off 9`, in the pass's order (most first).
+/// The first `top` causes the pass held, `hold 9`, in the pass's order (most first).
 fn held_words(held: &[Held], top: usize) -> String {
     let words: Vec<String> = held
         .iter()
@@ -898,7 +898,7 @@ fn first_reason(s: &Step) -> Option<String> {
 }
 
 /// The head's sentence, its cause after a colon and its owner last, each when known:
-/// `Bottleneck: up next, 9 held: project-off. Owner: fleet-dispatch run, kick, start.`
+/// `Bottleneck: up next, 9 held: hold. Owner: fleet-dispatch run, kick, start.`
 fn bottleneck(parts: &str, reason: Option<String>, owner: Option<&str>) -> String {
     let mut out = match reason {
         Some(r) => format!("Bottleneck: {parts}: {r}."),
@@ -934,7 +934,7 @@ fn node_head(n: &Node) -> Option<Head> {
 /// The head: a held link or a stopped state (red), then a paused link, then where work piles up
 /// ([`Ctx::pile_rank`]); within a level the first in flow order. A verdict line is said under its
 /// entry and a bound on its node, never as the head (ar-10157: a fixed exception wording headed
-/// the rail while 9 items sat held on project-off and 20 PRs failed to land).
+/// the rail while 9 items sat held on hold and 20 PRs failed to land).
 fn worst(nodes: &[Node], links: &[Link], pile: Option<Head>) -> Option<Head> {
     let link_in = |state| links.iter().find_map(|l| link_head(l, state));
     (link_in(LinkState::Held))
@@ -1047,7 +1047,7 @@ impl Ctx<'_> {
     }
 
     /// A state's sublines: past bound (and the growth while it grows), then its own part; up
-    /// next adds the top 3 causes the newest pass held its work by (`project-off 9`), on a PR its
+    /// next adds the top 3 causes the newest pass held its work by (`hold 9`), on a PR its
     /// top 3 land failures by cause and its oldest PR, linked.
     fn subs(&self, n: &mut Node) {
         if n.hot {
@@ -1118,7 +1118,7 @@ impl Ctx<'_> {
     /// names its gate. Its owner is the `owner` of the arrow that drains the state (flow.json).
     /// Amber, under a hold or a stop. None when no pass held an item and no step past its bound
     /// let out less than came in.
-    /// `Bottleneck: up next, 9 held: project-off. Owner: fleet-dispatch run, kick, start.`
+    /// `Bottleneck: up next, 9 held: hold. Owner: fleet-dispatch run, kick, start.`
     /// `Bottleneck: on a PR, 24h in 20, out 2: land failed, checks: fast tier (19). Owner: agent-land.`
     fn pile_rank(&self, links: &[Link]) -> Option<Head> {
         let owner = |k: &str| {

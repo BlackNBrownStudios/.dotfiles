@@ -3,7 +3,6 @@
 # shard-seconds: 185 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
-load 'fleet_dispatch_run_gates'
 
 
 @test "a real pass leaves its headroom for stats; a dry pass, or one older than three passes, gives none" {

@@ -32,7 +32,7 @@ pub struct Step {
 }
 
 /// Runnable work a pass held, counted by the gate id it waits on (gates.tsv) and its cause in
-/// words: `project-off 9`, `memory on razer-laptop 3` (headroom's `held_by`, on the steps line).
+/// words: `hold 9`, `memory on razer-laptop 3` (headroom's `held_by`, on the steps line).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Held {
     pub kind: String,
@@ -271,11 +271,11 @@ pub(crate) mod tests {
     );
 
     /// 2026-12-17's facts (ar-10156): razer-laptop's pass ended starting nothing, holding 9 items
-    /// project-off and 3 on its memory, then ctl-hel1's four passes were stopped at 1800 s.
+    /// hold and 3 on its memory, then ctl-hel1's four passes were stopped at 1800 s.
     pub(crate) fn held_on_razer() -> String {
         STOPPED_ON_HEL1.replacen(
             r#""open":0}"#,
-            r#""open":0,"held":[{"kind":"project-off","cause":"project-off","n":9},{"kind":"units","cause":"memory on razer-laptop","n":3},{"kind":"pace","n":0}]}"#,
+            r#""open":0,"held":[{"kind":"hold","cause":"hold","n":9},{"kind":"units","cause":"memory on razer-laptop","n":3},{"kind":"pace","n":0}]}"#,
             1,
         )
     }
@@ -292,10 +292,7 @@ pub(crate) mod tests {
         // A cause of no items is no hold; a cause the pass left out is its kind.
         assert_eq!(
             held,
-            [
-                ("project-off", "project-off", 9),
-                ("units", "memory on razer-laptop", 3)
-            ]
+            [("hold", "hold", 9), ("units", "memory on razer-laptop", 3)]
         );
         // NEGATIVE CONTROL: passes that never carried a count hold nothing.
         assert!(last(STOPPED_ON_HEL1).unwrap().held.is_empty());
