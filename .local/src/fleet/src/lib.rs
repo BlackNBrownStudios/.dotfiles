@@ -27,6 +27,7 @@ pub mod moved;
 pub mod plans;
 pub mod proof;
 pub mod queue;
+pub mod row_tags;
 pub mod sessions;
 pub mod sha1;
 pub mod sha256;

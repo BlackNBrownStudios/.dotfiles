@@ -140,7 +140,7 @@ mod tests {
         let dead = logging_stub(&s.0, 1, "");
         assert_eq!(go(&dead, None), None);
         for line in [
-            "resume: agent-queue cancel hc-820",
+            "resume: agent-queue drop hc-820",
             "options: cancel|keep",
             "options: keep|drop",
             "options: a|drop|b",
@@ -154,7 +154,7 @@ mod tests {
         }
         crate::test_util::write(
             &f,
-            "id: H1\noptions: dropped|keep\nnote: agent-queue cancel\n",
+            "id: H1\noptions: dropped|keep\nnote: agent-queue drop\n",
         );
         assert_eq!(go(&dead, None), None);
     }
@@ -163,9 +163,7 @@ mod tests {
     fn an_unread_queue_holds_an_ask_that_drops_or_runs_the_queue() {
         assert!(unreadable_queue_floor("id: A\noptions: keep|drop\n"));
         assert!(unreadable_queue_floor("options: cancel\n"));
-        assert!(unreadable_queue_floor(
-            "resume: run: agent-queue cancel x\n"
-        ));
+        assert!(unreadable_queue_floor("resume: run: agent-queue drop x\n"));
         assert!(!unreadable_queue_floor("options: keep|undrop|dropped\n"));
         assert!(!unreadable_queue_floor(
             "question: drop it?\noptions: yes|no\n"

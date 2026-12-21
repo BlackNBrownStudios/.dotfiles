@@ -139,7 +139,7 @@ The layers are stores < actors < read-only observers: `agent-queue` is the store
 - A change may not add an UPPER_CASE write that is not `local` to a tool, outside its conf-load functions (`conf-load` lines in the conf). `shape-grow --coupling` prints the count per tool.
 - Fleet bash only shrinks: a change that adds lines of shell code to one of the nine tools fails with `<tool> fleet_bash_lines grew`; comments and blank lines are free. New logic goes in the fleet crate, or the change deletes as many lines of the tool. `shape-grow --coupling` prints the count per tool (`bash <tool> <n>`).
 
-The confs are read at the base commit, so a PR cannot loosen its own check. Only a copy and grown fleet bash have an escape (`Dup: <row> <name>`, `Bash: <row> <tool>` in the PR body, the row open and naming each one: for `Bash:`, the row that carries the tool to Rust); a grown function, file or call site has none, so the fix is the split. The facts the tools share (caller identity, harness readiness, admission, priority) are rows in `.local/src/docs/fleet-states.md` Owners.
+The confs are read at the base commit, so a PR cannot loosen its own check. Only a copy and grown fleet bash have an escape (`Dup: <row> <name>`, `Bash: <row> <tool>` in the PR body, the row open and naming each one: for `Bash:`, the row that carries the tool to Rust, and no tool whose `.local/bin` entry at the base is already a Rust front, so agent-land's or fleet-dispatch's new logic goes in the fleet crate); a grown function, file or call site has none, so the fix is the split. The facts the tools share (caller identity, harness readiness, admission, priority) are rows in `.local/src/docs/fleet-states.md` Owners.
 
 ### Tool libs block
 

@@ -8,7 +8,9 @@
 //!   name it gives in backticks is gone in the diff from the merge base with REF to HEAD (subtract_gate,
 //!   Subtract First in the global CLAUDE.md). `Removed: none, <why>` (or `nothing`) names why nothing
 //!   could go instead; a bare `none` or `n/a` is no why.
-//! - `body-escapes`: each `Dup:` or `Bash:` line names an open row that names what it lists (shape_gate).
+//! - `body-escapes -- REF`: each `Dup:` or `Bash:` line names an open row that names what it lists, and a
+//!   `Bash:` line names no tool whose `.local/bin` entry at the merge base with REF is a Rust front
+//!   (shape_gate; shape-grow refuses the same line).
 //! - `body-steps`: the `After deploy:` steps deploy_steps files, each as `<at: hold>\x1f<step>`.
 //! - `body-stamp -- ITEM`: the body with its one `Item: ITEM` line (stamp_item).
 //! - `body-scratch`: deletes each ~/.cache copy of the merged body (score_body), printing what went.
@@ -41,7 +43,7 @@ use crate::call::{emit, Call};
 pub(super) const OPS: [(&str, usize); 7] = [
     ("body-review", 0),
     ("body-removed", 1),
-    ("body-escapes", 0),
+    ("body-escapes", 1),
     ("body-steps", 0),
     ("body-stamp", 1),
     ("body-scratch", 0),
@@ -217,7 +219,14 @@ fn removed(body: &str, base_ref: &str) -> Result<String, String> {
 /// the copies, or the fleet tools whose bash it grows, that a row owes the fix for) names a row open (`[ ]`) or
 /// started (`[/]`) on a sheet under NOTES (agent_core::sheet_rows, the one sheet reader) whose line names each
 /// name, so a made-up or closed id, or a row about something else, is no escape; else the line it fails on.
-pub fn escapes(body: &str, notes: &Path) -> Result<(), String> {
+/// A `Bash:` line naming a tool FRONT says is a Rust front fails too: that tool's logic already runs in Rust,
+/// so the fix goes there (reactive-castle P4: agent-land grew 2894 -> 3147 bash lines behind `Bash:` lines
+/// after its Rust front landed).
+pub fn escapes(
+    body: &str,
+    notes: &Path,
+    front: &dyn Fn(&str) -> Result<bool, String>,
+) -> Result<(), String> {
     for l in body.lines().map(|l| l.trim_start().trim_end_matches('\r')) {
         let Some((kind, rest)) = ["Dup", "Bash"]
             .into_iter()
@@ -249,12 +258,40 @@ pub fn escapes(body: &str, notes: &Path) -> Result<(), String> {
                 "{kind}: {id} lists nothing it covers: the line is \"{kind}: <row id> <name>...\""
             ));
         }
+        if kind == "Bash" {
+            for n in &names {
+                if front(n)? {
+                    return Err(format!("Bash: {id} names {n}, whose .local/bin entry is a Rust front: a Bash: line covers no such tool, so write the new logic in the fleet crate or delete as many lines of {n}'s bash"));
+                }
+            }
+        }
         let miss: Vec<&str> = names.into_iter().filter(|n| !has_word(&row, n)).collect();
         if !miss.is_empty() {
             return Err(format!("{kind}: {id} does not name {}: the row that owes the fix names each one its line lists", miss.join(" ")));
         }
     }
     Ok(())
+}
+
+/// Whether TOOL's `.local/bin` entry at the merge base of HEAD and BASE_REF is a Rust front: a link into a
+/// cargo target dir (`../src/fleet/target/release/agent-land`), the shape shape-grow's RUST_FRONT reads.
+fn rust_front(base_ref: &str, tool: &str) -> Result<bool, String> {
+    let mb = git(&["merge-base", "HEAD", base_ref])?;
+    let path = format!(".local/bin/{tool}");
+    let entry = git(&["ls-tree", "--full-tree", mb.trim(), "--", &path])?;
+    let Some(sha) = entry
+        .strip_prefix("120000 blob ")
+        .and_then(|r| r.split('\t').next())
+    else {
+        return Ok(false);
+    };
+    Ok(is_front(&git(&["cat-file", "blob", sha])?))
+}
+
+/// TARGET is `../src/<crate dir>/target/<profile>/<bin>`, one name a part.
+fn is_front(target: &str) -> bool {
+    let parts: Vec<&str> = target.trim().split('/').collect();
+    matches!(parts.as_slice(), ["..", "src", d, "target", p, b] if [d, p, b].iter().all(|s| !s.is_empty()))
 }
 
 /// TEXT holds W with no word character ([A-Za-z0-9_]) on either side, as `grep -w` reads a word.
@@ -426,7 +463,10 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
     let got = match c.op.as_str() {
         "body-review" => review(&body).map(|()| String::new()),
         "body-removed" => removed(&body, &c.words[0]),
-        "body-escapes" => escapes(&body, &sheet_rows::notes_dir()).map(|()| String::new()),
+        "body-escapes" => escapes(&body, &sheet_rows::notes_dir(), &|t| {
+            rust_front(&c.words[0], t)
+        })
+        .map(|()| String::new()),
         "body-steps" => Ok(steps(&body).join("\n")),
         "body-stamp" => stamp(&body, &c.words[0]).ok_or_else(String::new),
         "body-scratch" => Ok(drop_scratch(&body, &session::home().join(".cache")).join("\n")),
@@ -606,18 +646,26 @@ mod tests {
     }
 
     #[test]
+    fn a_rust_front_is_a_link_into_a_cargo_target_dir() {
+        assert!(is_front("../src/fleet/target/release/agent-land\n"));
+        assert!(!is_front("../src/fleet-triage/fleet-triage"));
+        assert!(!is_front("../src/fleet/target/agent-land"));
+        assert!(!is_front("../lib/x/target/release/y"));
+    }
+
+    #[test]
     fn an_escape_needs_an_open_row_naming_each_name() {
         let notes = std::env::temp_dir().join(format!("body-escapes-{}", std::process::id()));
         let sheet = notes.join("lab/p/x");
         fs::create_dir_all(&sheet).unwrap();
-        let rows = "- [x] split decide and run <!-- id:hc-7 -->\n- [/] split decide, rerun_it later <!-- id:hc-8 -->\n- [-] decide <!-- id:hc-9 -->\n";
+        let rows = "- [x] split decide and run <!-- id:hc-7 -->\n- [/] split decide, rerun_it later <!-- id:hc-8 -->\n- [-] decide <!-- id:hc-9 -->\n- [ ] carry agent-land and fleet-bench to Rust <!-- id:hc-3 -->\n";
         fs::write(sheet.join("README.md"), rows).unwrap();
         fs::write(
             sheet.join("doc.md"),
             "- [ ] quoted decide <!-- id:hc-1 -->\n",
         )
         .unwrap();
-        let e = |b: &str| escapes(b, &notes);
+        let e = |b: &str| escapes(b, &notes, &|t| Ok(t == "agent-land"));
         assert_eq!(
             e("Dup: hc-8 decide, rerun_it\r\nBash: hc-8x run\nSplit: hc-1 a"),
             Ok(())
@@ -633,6 +681,16 @@ mod tests {
         assert!(e("Bash: hc-8")
             .unwrap_err()
             .contains("lists nothing it covers"));
+        assert_eq!(e("Bash: hc-3 fleet-bench"), Ok(()));
+        assert!(e("Bash: hc-3 fleet-bench agent-land")
+            .unwrap_err()
+            .starts_with("Bash: hc-3 names agent-land, whose .local/bin entry is a Rust front"));
+        assert_eq!(e("Dup: hc-3 agent-land"), Ok(()));
+        assert!(
+            escapes("Bash: hc-3 fleet-bench", &notes, &|_| Err("git: no".into()))
+                .unwrap_err()
+                .contains("git: no")
+        );
         assert!(e("  Dup: hc-8 decide run rerun").unwrap_err().ends_with(
             "does not name run rerun: the row that owes the fix names each one its line lists"
         ));

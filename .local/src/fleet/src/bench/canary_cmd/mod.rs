@@ -578,7 +578,7 @@ fn release(env: &Env, args: &[String]) -> i32 {
     }
     let why = format!("{RELEASE_CANCEL}: {why}");
     let ok = env
-        .queue_cmd(&["cancel", slug, "--why", &why])
+        .queue_cmd(&["drop", slug, "--why", &why])
         .and_then(|mut c| crate::status(c.stdin(Stdio::null()).stdout(Stdio::null())).ok())
         .is_some_and(|s| s.success());
     if !ok {
@@ -609,7 +609,7 @@ pub(crate) fn retire(queue: &[String], week: &str) -> bool {
         let Some(slug) = v.at("slug").as_str().filter(|s| old && !s.is_empty()) else {
             continue;
         };
-        match output(cmd(queue, &["cancel", slug, "--why", &why])) {
+        match output(cmd(queue, &["drop", slug, "--why", &why])) {
             Some(o) if o.status.success() => n += 1,
             o => {
                 let text =

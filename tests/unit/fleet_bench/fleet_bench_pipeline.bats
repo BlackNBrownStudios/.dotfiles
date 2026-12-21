@@ -371,6 +371,7 @@ SH
     mv 900 'review -> queued'
     mv 1000 'running -> queued: on ask'; mv 1100 'review -> queued: on ask'
     mv 1300 'done (a failed close reopened) -> running'
+    mv 1350 'restored: done (cancelled) -> queued'
     ev 1400 '{stage: "intake", action: "added", from: "outbox", item: "i1", text: "a follow-up"}'
     ev 1450 '{stage: "intake", action: "added", from: "outbox", text: "a line with no item is no follow-up"}'
     ev 1500 '{stage: "queue", action: "item-cancelled", item: "i2", why: "returned: made room"}'
@@ -395,7 +396,7 @@ SH
   json=$output
   # every registry id, in its order, and nothing else
   assert_equal "$(jq -c '[.loops, .exits | keys_unsorted]' <<<"$json")" "$(jq -c '[[.loops[].id], [.exits[].id]]' "$AGENT_FLOW_FILE")"
-  assert_equal "$(jq -c '.loops' <<<"$json")" '{"requeue":2,"back-to-queue":1,"ask":2,"reopen":1,"follow-up":1,"return":1}'
+  assert_equal "$(jq -c '.loops' <<<"$json")" '{"requeue":2,"back-to-queue":1,"ask":2,"reopen":1,"restore":1,"follow-up":1,"return":1}'
   assert_equal "$(jq -c '.exits' <<<"$json")" '{"dropped":1,"dup":1,"refused":1,"capped":1,"to-sheet":1,"cancelled":2}'
   # an arrow counts its own forward moves only (its ledger forward): a capture that only reached the inbox (an added
   # with no item, a held promote, a settle) is none, and dispatch counts an item once however often it started
@@ -405,7 +406,7 @@ SH
   AGENT_FLOW_FILE="$SANDBOX/flow.json" run "$SUBJECT" pipeline --json
   assert_equal "$(jq -c '.stages[2].moves_24h' <<<"$output")" 4
   run "$SUBJECT" pipeline
-  assert_line 'loops 24h: requeue 2, back-to-queue 1, ask 2, reopen 1, follow-up 1, return 1'
+  assert_line 'loops 24h: requeue 2, back-to-queue 1, ask 2, reopen 1, restore 1, follow-up 1, return 1'
   assert_line 'exits 24h: dropped 1, dup 1, refused 1, capped 1, to-sheet 1, cancelled 2'
   # NEGATIVE CONTROL: a loop planted in the registry is counted by its own ledger, so the list is the registry's
   jq '.loops += [{"id": "planted", "from": ["queued"], "to": ["queued"], "ledger": {"stage": "queue", "action": "item-moved", "where": {"why": ["queued -> running"]}}}]' "$AGENT_FLOW_FILE" > "$SANDBOX/flow.json"

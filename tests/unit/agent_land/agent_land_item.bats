@@ -236,7 +236,7 @@ EOF
 
 # ar-8222: OtPvmy's resume ran "agent-land 3361 --item ar-2567" after reap had returned ar-2567 to its row
 # behind the ask, and read "done cancelled, not open".
-@test "an item returned to its row behind an answered ask is reopened and lands; a refused reopen merges nothing; a plain cancel is still refused" {
+@test "an item returned to its row behind an answered ask is reopened and lands; a refused reopen merges nothing; a plain drop is still refused" {
   jq -n '{rows: [{project: "agent-runtime", owner: "agent", id: "ar-77", state: "open", tags_cased: ["ask/OtPvmy"]}]}' >"$NOTES_FIXTURE/board.json"
   mkdir -p "$AGENT_ASK_ROOT/dotfiles"
   printf 'id: OtPvmy\nstatus: answered\nanswer: yes\nanswered_by: human\n' >"$AGENT_ASK_ROOT/dotfiles/OtPvmy.md"
@@ -272,7 +272,7 @@ EOF
   assert_line --partial 'ptask agent-runtime --owner agent done ar-77 --proof pr:o/r#42'
   # NEGATIVE CONTROL: a cancel that is no return stays a closed decision.
   item gone 'board:agent-runtime:ar-78' agent
-  agent-queue cancel gone >/dev/null
+  agent-queue drop gone >/dev/null
   printf 'https://github.com/o/r/pull/43\n' >"$NOTES_FIXTURE/url"
   printf 'OPEN\n' >"$NOTES_FIXTURE/state"
   run "$LAND" 43 --item gone

@@ -128,8 +128,8 @@ fn item_cancel() -> Def {
         noun: "item",
         verb: "cancel",
         params: ON_NAME,
-        cli: &["agent-queue cancel"],
-        build: Build::Do(|_, a, _| Ok(vec![cmd(&[AQ, "cancel", &a["target"]])])),
+        cli: &["agent-queue drop"],
+        build: Build::Do(|_, a, _| Ok(vec![cmd(&[AQ, "drop", &a["target"]])])),
     }
 }
 

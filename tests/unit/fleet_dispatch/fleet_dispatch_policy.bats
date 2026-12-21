@@ -121,7 +121,7 @@ load 'main'
   [ "$(state_of 'fix it')" = '- [/]' ] || fail "row not started"
   # Every tier-3 item names its profile now; drop the line to prove the default-profile hand-back still holds.
   sed -i "/^profile: /d" "$(qitem queued gm-1)"
-  agent-queue cancel gm-1
+  agent-queue drop gm-1
   run cmd_reap
   assert_output --partial 'un-started agent-runtime: gm-1 (queue item gm-1 ended cancelled)'
   [ "$(state_of 'fix it')" = '- [ ]' ] || fail "row left started"
@@ -401,13 +401,15 @@ J
   run t3_rows '' judging
   assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'auth fits,auth judged,auth unjudged'
   # NEGATIVE CONTROL: the row with no auth-pr verdict still reads as the human's to merge
-  nobody_why_set '' agent '- [ ] feat(web): a read-only login page in src/auth.rs #tier/3' agent-runtime 'auth judged'
-  assert_equal "$NOBODY" 'tier3 only: the tier-3 gate takes it under auth-pr, as a PR the human merges'
-  nobody_why_set '' agent '- [ ] feat(web): show the user name after auth #tier/3' agent-runtime 'auth unjudged'
-  assert_equal "$NOBODY" 'tier3 skip: auth'
+  # (the walk names the auth-pr line for a row a word holds; candidates takes it when authpr_row passes)
+  assert_equal "$(walk_of '- [ ] feat(web): a read-only login page in src/auth.rs #tier/3')" '|tier3 skip: auth|tier3 only: the tier-3 gate takes it under auth-pr, as a PR the human merges'
+  run authpr_row agent-runtime 'auth judged' '- [ ] feat(web): a read-only login page in src/auth.rs #tier/3'
+  assert_success
+  assert_equal "$(walk_of '- [ ] feat(web): show the user name after auth #tier/3')" '|tier3 skip: auth|tier3 only: the tier-3 gate takes it under auth-pr, as a PR the human merges'
+  run authpr_row agent-runtime 'auth unjudged' '- [ ] feat(web): show the user name after auth #tier/3'
+  assert_failure
   # auth-pr lets through words alone: the same auth-pr row tagged #needs/human-merge stays the human's (P5, ar-10077)
-  nobody_why_set '' agent '- [ ] feat(web): a read-only login page in src/auth.rs #tier/3 #needs/human-merge' agent-runtime 'auth judged'
-  assert_equal "$NOBODY" 'tier3 skip: #needs/human-merge'
+  assert_equal "$(walk_of '- [ ] feat(web): a read-only login page in src/auth.rs #tier/3 #needs/human-merge')" '|tier3 skip: #needs/human-merge|'
   run t3_held agent-runtime 'auth judged' 'feat(web): a read-only login page in src/auth.rs #tier/3 #needs/human-merge'
   assert_success
   run t3_held agent-runtime 'auth judged' 'feat(web): a read-only login page in src/auth.rs #tier/3'

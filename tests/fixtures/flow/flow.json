@@ -112,6 +112,15 @@
       "ledger": {"stage": "queue", "action": "item-moved", "where": {"why": ["done ("]}}
     },
     {
+      "id": "restore",
+      "from": ["done"],
+      "to": ["queued"],
+      "owner": "agent-queue restore (the human, a session undoing a drop)",
+      "governed_by": null,
+      "causes": ["a dropped item restored"],
+      "ledger": {"stage": "queue", "action": "item-moved", "where": {"why": ["restored: "]}}
+    },
+    {
       "id": "follow-up",
       "from": ["done"],
       "to": ["inbox"],
@@ -136,7 +145,7 @@
     {"id": "refused", "from": ["want"], "owner": "notes gate", "ledger": {"stage": "intake", "action": "refused"}, "governed_by": "intake"},
     {"id": "capped", "from": ["want"], "owner": "notes gate (admission cap)", "ledger": {"stage": "intake", "action": "capped"}, "governed_by": "intake"},
     {"id": "to-sheet", "from": ["inbox"], "owner": "agentctl-inbox-triage", "ledger": {"stage": "intake", "action": "filed", "where": {"lane": ["human"]}}, "governed_by": "intake"},
-    {"id": "cancelled", "from": ["queued", "running", "review"], "owner": "agent-queue cancel", "ledger": {"stage": "queue", "action": "item-cancelled", "unless": {"why": ["returned"]}}, "governed_by": null}
+    {"id": "cancelled", "from": ["queued", "running", "review"], "owner": "agent-queue drop", "ledger": {"stage": "queue", "action": "item-cancelled", "unless": {"why": ["returned"]}}, "governed_by": null}
   ],
   "ledger_other": [
     {"stage": "queue", "actions": ["item-added", "item-moved", "item-set", "item-claimed", "item-cancelled"], "why": "agent-queue's own item writes; no arrow"}

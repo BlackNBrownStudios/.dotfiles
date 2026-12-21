@@ -46,7 +46,7 @@ The line format is at the top of `hub.conf`. A world listed in `hidden` on this 
 | `agent-notify triage` (a page's Triage action) | hub, as session `triage-HHMM`: a conversation you start, not a worktree agent (2026-11-18, the human) |
 | `sessions resume --window` | `tmux-world route` on the session's directory |
 
-An item's `session:` is always `<server>:<session>`. `agent-queue cancel` and the dispatch reap act on what it names, so a hand start from a declared session such as `hub:dotfiles` records nothing. Such an item closes with `agent-land <N> --item <slug>`. Automation closes through `tmux-close`, which never kills a session a manifest declares.
+An item's `session:` is always `<server>:<session>`. `kblab item drop` and the dispatch reap act on what it names, so a hand start from a declared session such as `hub:dotfiles` records nothing. Such an item closes with `agent-land <N> --item <slug>`. Automation closes through `tmux-close`, which never kills a session a manifest declares.
 
 ## Troubleshooting
 

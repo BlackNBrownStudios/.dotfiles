@@ -224,7 +224,7 @@ load 'common'
   assert_success
   assert_equal "$(field "$(done_item s4)" end_reason)" limit
   "$AQ" add --running --project game --slug s5 "s5" >/dev/null
-  run "$AQ" cancel s5
+  run "$AQ" drop s5
   assert_success
   assert_equal "$(field "$(done_item s5)" end_reason)" ""
   "$AQ" add --running --project game --from canary --slug s6 "s6" >/dev/null   # its oracle's verdict is its cause
@@ -376,7 +376,7 @@ load 'common'
   run "$AQ" list --state queued
   assert_output --partial "hold:mac-desktop (behind hot, listing)"
   # Control: with hot gone, the oldest heads (late waits behind it), not waits, which its after: holds.
-  "$AQ" cancel hot --why "test" >/dev/null
+  "$AQ" drop hot --why "test" >/dev/null
   run "$AQ" list --state queued
   assert_output --partial "hold:mac-desktop (behind old, listing)"
   refute_output --partial "behind waits"
@@ -454,7 +454,7 @@ notes ptask game --owner agent run gm-7"
   assert_failure; assert_output --partial "could not be started again"
   [ -n "$(item running cut)" ] || fail "a failed row restart left the item done"
   # A cancel was a decision and an ok close may have started the items after it: neither is a reopen.
-  "$AQ" cancel cut >/dev/null
+  "$AQ" drop cut >/dev/null
   run "$AQ" reopen cut
   assert_failure; assert_output --partial "closed cancelled, not failed"
   "$AQ" add --project game --running --slug cut "cut the beta again" >/dev/null
@@ -466,7 +466,7 @@ notes ptask game --owner agent run gm-7"
 }
 
 # ar-8222: reap returns the item of a session that ended on an ask to its row behind that ask (ask_home), and
-# the ask's resume lands under it with agent-land --item, which reopens it; a plain cancel stays refused.
+# the ask's resume lands under it with agent-land --item, which reopens it; a plain drop stays refused.
 @test "reopen puts back an item returned behind an answered ask, its cancel stamps off; a closed row, a gate still waiting, no ask or another live item on the row is refused" {
   cat > "$SANDBOX/bin/notes" <<'STUB'
 #!/usr/bin/env bash
@@ -1051,7 +1051,7 @@ notes --profile bnb ptask game --owner agent run gm-9"
   [ ! -e "$wake" ] || fail "an add of a running item wrote a wake"
   "$AQ" add --project game --slug w3 "w3"
   rm -f "$wake"
-  "$AQ" cancel w3 --why "not wanted"
+  "$AQ" drop w3 --why "not wanted"
   grep -q 'w3' "$wake" || fail "a cancel wrote no wake"
 }
 

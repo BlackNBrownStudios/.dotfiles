@@ -38,9 +38,9 @@ const REOPEN_USAGE: &str =
     "usage: agent-queue reopen <slug> [--why text] [--unland <owner>/<repo>#<N>] [--queue]";
 const START_USAGE: &str = "usage: agent-queue start <slug>";
 /// The close's own headers, which a reopen takes off.
-const CLOSE_DROPS: [&str; 4] = ["status", "finished", "outcome", "close_why"];
+pub(super) const CLOSE_DROPS: [&str; 4] = ["status", "finished", "outcome", "close_why"];
 /// The cancel stamps a return (returnverbs.rs) left, off with a returned close.
-const RETURN_DROPS: [&str; 5] = [
+pub(super) const RETURN_DROPS: [&str; 5] = [
     "end_reason",
     "cancelled_by",
     "cancel_why",
@@ -113,7 +113,7 @@ fn reopen_args(args: &[String]) -> Result<Reopen, String> {
 }
 
 /// `: <text>` for a text, nothing for none.
-fn colon(t: &str) -> String {
+pub(super) fn colon(t: &str) -> String {
     if t.is_empty() {
         String::new()
     } else {
@@ -299,7 +299,7 @@ fn returned_free(items: &[Item], slug: &str, f: &Path) -> Result<(), i32> {
 
 /// The owner checks of a reopen (the owner checks set makes, over its tags, plan and phases): a cause another live item owns,
 /// or a plan phase another holds, refuses it, as a set of them would.
-fn owners_free(items: &[Item], slug: &str, f: &Path) -> Result<(), i32> {
+pub(super) fn owners_free(items: &[Item], slug: &str, f: &Path) -> Result<(), i32> {
     let (tags, plan) = (store::field(f, "tags"), store::field(f, "plan"));
     let phases = takes::word_list(&store::field(f, "phases")).join(" ");
     let (me, own_plan) = (env("AGENT_QUEUE_ITEM"), env("AQ_ITEM_PLAN"));

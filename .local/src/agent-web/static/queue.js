@@ -467,7 +467,7 @@ function qBars(i) {
   if (!names.length) return "";
   // Each bar keeps its own record's rows as they are read (actbar.js opts.on), so a detail drawn
   // before /api/action answers fills in when it does.
-  // A running item has a live session, which agent-queue cancel closes with it.
+  // A running item has a live session, which agent-queue drop closes with it.
   const label = i.state === "running" ? { label: { "item-cancel": "Stop and cancel" } } : {};
   return actBar(`item:${i.slug}`, names, { target: i.slug }, refreshQueue, { on: "item", ...label }) +
     (i.repo ? actBar(`repo:${i.slug}`, names, { target: i.repo, hours: "4" }, refreshQueue,

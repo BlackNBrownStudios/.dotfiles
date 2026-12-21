@@ -548,6 +548,14 @@ line_of() {
   [ -z "$text" ] || row_sig "$text"
 }
 
+# walk_of <row text> -> "worker|nobody|authpr" for one agent-lane row, as walk_facts_load reads it for a walk.
+walk_of() {
+  local -A DET=(); local -a f
+  board_facts_load '' agent $'k\t'"$1"
+  IFS=$ROW_US read -r -a f <<<"${WF[k]:-}"
+  echo "${f[4]}|${f[6]}|${f[7]}"
+}
+
 # verdict <project> <lane> <key> <verdict> [size] [tier] [area] -- made under the current policy for the row's current text
 verdict() {
   mkdir -p "$FLEET_DISPATCH_DIR"

@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# plan-standard.sh - holds plans to four rules of ~/.local/src/docs/planning.md (Epic and its one board, Phases,
-# Chain, Owners), read at the two moments a plan forms, and its phase markers at every later edit:
+# plan-standard.sh - holds plans to five rules of ~/.local/src/docs/planning.md (Epic and its one board, Phases,
+# Chain, Owners, Removes), read at the two moments a plan forms, and its phase markers at every later edit:
 #   UserPromptSubmit in plan mode: inject those rules.
 #   PreToolUse on ExitPlanMode: deny, naming each gap, before the human sees the plan.
 #   PreToolUse on Edit, Write or MultiEdit of a plan file: deny an edit that breaks its Phases checklist,
 #   or that leaves open a phase a done item landed there (a new plan on a used path gets a fresh name).
 # The doc's Sections table is the written standard and is not checked here (the human released
 # that gate, 2026-11-22). A rule that must be recalled at a trigger does not hold, which is why
-# these four are a check. Fails open: a missing doc or an empty plan passes. "plan-standard:"
+# these five are a check. Fails open: a missing doc or an empty plan passes. "plan-standard:"
 # opens every deny; session outcomes count on it.
 
 DOC="$HOME/.local/src/docs/planning.md"
@@ -122,7 +122,7 @@ if [ "$event" = UserPromptSubmit ]; then
   tp=$(jq -r '.transcript_path // empty' <<<"$INPUT")
   [ -n "$tp" ] && [ -r "$tp" ] && grep -qF "Plan standard for $label." "$tp" && exit 0
   # A rule's "Why:" history is for editing the doc; the deny below names any gap.
-  rules=$(grep -E '^(Chain|Phases|Owners): ' "$DOC")
+  rules=$(grep -E '^(Chain|Phases|Owners|Removes): ' "$DOC")
   ! epic_checked || rules+=$'\n'$(grep -E '^Epic: ' "$DOC")
   rules=$(sed -E 's/ Why: .*//' <<<"$rules")
   verb="ExitPlanMode is denied unless the plan meets these rules:"
@@ -226,6 +226,80 @@ if . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../.local/lib/row-tags.
     case $SIZE in L | XL) gaps+=("phase \"${ph:0:80}\" is sized $SIZE: split it into phases sized S or M (planning.md Phases)") ;; esac
   done <<<"$open_phases"
 fi
+
+# The doc's Removes: rule, Subtract First at plan time: `## Changes` carries a `Removes:` line, the items
+# the plan deletes or `none: <why>`. The label opens a line or a bullet, or follows a sentence; one in a
+# code fence, or itself inside backticks, is prose about the rule, not the line. A backticked span in the
+# value is a named item (`foo.sh`), and a bare label takes the bullet on the next line as its value.
+# Each value prints as "R:<value>", so a label with no value still counts as a line.
+removes=$(awk '/^```/ { f = !f; next } !f && /^## / { on = ($0 ~ /^## Changes[[:space:]]*$/); next } !f && on' <<<"$plan" |
+  sed -E 's/`[^`]*`/x/g' | awk '
+    pend && /^[[:space:]]*$/ { next }
+    pend { pend = 0; if (sub(/^[[:space:]]*[-*+][[:space:]]+/, "")) { print "R:" $0; next } print "R:" }
+    match($0, /(^[[:space:]]*([-*+][[:space:]]+)?|[.;][[:space:]]+)[*_]*Removes[*_]*:/) {
+      v = substr($0, RSTART + RLENGTH); sub(/^[*_]*[[:space:]]*/, "", v); sub(/[[:space:]]+$/, "", v)
+      if (v == "") pend = 1; else print "R:" v
+    }
+    END { if (pend) print "R:" }')
+removes_gap() {
+  local r why
+  [ -n "$removes" ] || { echo "## Changes has no Removes: line: name what this plan deletes (the files, functions or paths it replaces), or write Removes: none: <why nothing goes>"; return; }
+  while IFS= read -r r; do
+    r=${r#R:}
+    [ -n "$r" ] || continue
+    if grep -qiE '^(none|nothing|n/a|-+)([^[:alnum:]]|$)' <<<"$r"; then
+      # The reason follows the none word and its separator (":", "," or "-"), in any case.
+      why=$(tr '[:upper:]' '[:lower:]' <<<"$r" | sed -nE 's#^(none|nothing|n/a)[[:space:]]*[:,-][[:space:]]*##p')
+      [ "$(wc -w <<<"$why")" -lt 3 ] || return 0
+    else
+      return 0
+    fi
+  done <<<"$removes"
+  r=$(head -n1 <<<"$removes"); r=${r#R:}
+  if [ -z "$r" ]; then
+    echo "Removes: line is empty: name what this plan deletes, or give the reason nothing goes as Removes: none: <why>, a few words"
+  else
+    echo "Removes: line says \"${r:0:80}\": name what this plan deletes, or give the reason nothing goes as Removes: none: <why>, a few words"
+  fi
+}
+rm_gap=$(removes_gap)
+[ -z "$rm_gap" ] || gaps+=("$rm_gap")
+
+# The doc's Phases rule, a phase that replaces something deletes what it replaces: an open phase that
+# keeps an old path alive (a wrapper, shim, compat layer, fallback, "keep the old", "for now", a depth
+# band) is denied unless it names the caller that still needs it and the open phase that deletes it,
+# "(wrapper for <caller>, deleted in P<n>)". A delete or a negation in the three words before it ("drop the
+# shim", "no fallback"), or a passive one right after it ("the wrapper is deleted"), removes the path, so it
+# passes. Read outside backticks and quotes.
+keep_re='(wrappers?|shims?|compat(ibility)?|fall(s|ing)?[ -]?backs?|keep(s|ing)? the old|for now|depth band|depth[ -]?[0-9]+)'
+gone_re='(^|[^[:alpha:]])(delete[sd]?|deleting|remove[sd]?|removing|drop(s|ped|ping)?|retire[sd]?|retiring|kill(s|ed|ing)?|cut(s|ting)?|goes|gone|no|without|never|replaces?|replacing)([^[:alpha:]]|$)'
+gone_after='[[:space:]]+((is|are|gets?|being)[[:space:]]+)?(deleted|removed|dropped|retired|gone|goes)'
+open_labels=$(sed -nE 's/^(P[0-9]+[a-z]?)[[:space:]].*/\1/p' <<<"$open_phases")
+while IFS= read -r ph; do
+  [ -n "$ph" ] || continue
+  rest=$(sed -E 's/`[^`]*`//g; s/"[^"]*"//g' <<<"$ph")
+  own=$(sed -nE 's/^(P[0-9]+[a-z]?)[[:space:]].*/\1/p' <<<"$ph")
+  # Each "(... for <caller>, deleted in P<n>)" names an open phase of this plan, not this one; it is
+  # then taken out, and what is left is read for a kept path.
+  bad=''
+  while read -r n; do
+    [ -n "$n" ] || continue
+    if [ "$n" = "$own" ] || ! grep -qxF -- "$n" <<<"$open_labels"; then bad=$n; break; fi
+  done < <(grep -oE '\([^()]*[^[:alpha:]]for [^,()]+,[[:space:]]*deleted in P[0-9]+[a-z]?\)' <<<"$rest" | sed -E 's/.*deleted in (P[0-9]+[a-z]?)\)$/\1/')
+  if [ -n "$bad" ]; then
+    gaps+=("phase \"${ph:0:80}\" says its old path is deleted in $bad, which is $([ "$bad" = "$own" ] && echo "this phase" || echo "no open phase of this plan"): name the open phase that deletes it (planning.md Phases)")
+    continue
+  fi
+  rest=$(sed -E 's/\([^()]*[^[:alpha:]]for [^,()]+,[[:space:]]*deleted in P[0-9]+[a-z]?\)//g; s/deleted in P[0-9]+[a-z]?//g' <<<"$rest")
+  kept=''
+  while IFS= read -r m; do
+    [ -n "$m" ] || continue
+    grep -qiE "$gone_re" <<<"$m" || { kept=$m; break; }
+  done < <(grep -oiE "([[:alnum:]'/-]+[^[:alnum:]]+){0,3}$keep_re($gone_after|[^[:alpha:]]|\$)" <<<"$rest")
+  kept=$(sed -E 's/[^[:alnum:]]+$//' <<<"$kept")
+  [ -z "$kept" ] ||
+    gaps+=("phase \"${ph:0:80}\" keeps an old path alive (\"$kept\"): a phase that replaces something deletes what it replaces, cut per caller or verb (planning.md Phases); if a caller still needs it, name that caller and the open phase that deletes it as (wrapper for <caller>, deleted in P<n>)")
+done <<<"$open_phases"
 
 # The phase markers, by the one parser that files phases (marker_error, above).
 if [ -n "$phased" ] && tmpd=$(mktemp -d); then
