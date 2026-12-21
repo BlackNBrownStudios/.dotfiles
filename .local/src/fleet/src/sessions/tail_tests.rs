@@ -94,61 +94,19 @@ fn rule() -> Rule {
     }
 }
 
-/// A local idle session in a clean checkout, its one plan phase done: every cell set, `over` changed.
+/// A local idle session in a clean checkout, its one plan phase done; a cell it does not name is "-".
+const BASE: &str = "host=- idle=60 sid=sid-1 transcript=- started=- now=0 phases=1/1 pdone=1 ptotal=1
+    pq=- status=idle plan=1 asks=0 hv=0 bidle=60 g=1 dirty=0 ahead=0 pr=- state=- ci=- inpr=0 red=-
+    conflicts=0 ojob= names= landed=- bitem=- wait_on= carried=- dlive= landers=- parkn=0 wend= askids=
+    prs=[] cwd=/w/dot-wt edited= xr=- branch=main fork=- oid=- land_wait= irow=- gd=/w/dot-wt islugs=-
+    target=main/dot:1 pane=%1 dsp=-";
+
+/// Every cell set from `BASE`, `over` changed.
 fn words(over: &[(&str, &str)]) -> Vec<String> {
-    let base: HashMap<&str, &str> = [
-        ("host", "-"),
-        ("idle", "60"),
-        ("sid", "sid-1"),
-        ("transcript", "-"),
-        ("started", "-"),
-        ("now", "0"),
-        ("phases", "1/1"),
-        ("pdone", "1"),
-        ("ptotal", "1"),
-        ("pq", "-"),
-        ("status", "idle"),
-        ("plan", "1"),
-        ("asks", "0"),
-        ("hv", "0"),
-        ("bidle", "60"),
-        ("g", "1"),
-        ("dirty", "0"),
-        ("ahead", "0"),
-        ("pr", "-"),
-        ("state", "-"),
-        ("ci", "-"),
-        ("inpr", "0"),
-        ("red", "-"),
-        ("conflicts", "0"),
-        ("ojob", ""),
-        ("names", ""),
-        ("landed", "-"),
-        ("bitem", "-"),
-        ("wait_on", ""),
-        ("carried", "-"),
-        ("dlive", ""),
-        ("landers", "-"),
-        ("parkn", "0"),
-        ("wend", ""),
-        ("askids", ""),
-        ("prs", "[]"),
-        ("cwd", "/w/dot-wt"),
-        ("edited", ""),
-        ("xr", "-"),
-        ("branch", "main"),
-        ("fork", "-"),
-        ("oid", "-"),
-        ("land_wait", ""),
-        ("irow", "-"),
-        ("gd", "/w/dot-wt"),
-        ("islugs", "-"),
-        ("target", "main/dot:1"),
-        ("pane", "%1"),
-        ("dsp", "-"),
-    ]
-    .into_iter()
-    .collect();
+    let base: HashMap<&str, &str> = BASE
+        .split_whitespace()
+        .filter_map(|w| w.split_once('='))
+        .collect();
     CELLS
         .iter()
         .map(|k| {
@@ -180,7 +138,10 @@ fn cells_take_every_name_once_and_no_other() {
     let w = words(&[]);
     assert!(Cells::parse(&w).is_ok());
     let missing = w[1..].to_vec();
-    assert_eq!(Cells::parse(&missing).err().unwrap(), "cell host missing");
+    assert_eq!(
+        Cells::parse(&missing).err().unwrap(),
+        format!("cell {} missing", CELLS[0])
+    );
     let mut extra = w.clone();
     extra.push("restored=x".into());
     assert_eq!(Cells::parse(&extra).err().unwrap(), "no cell restored");

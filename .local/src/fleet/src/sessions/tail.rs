@@ -10,19 +10,12 @@ use super::prs_store;
 use crate::json;
 use std::collections::HashMap;
 
+/// How many of `CELLS` open it as session_bucket's first arguments, in its order.
+const BUCKET_ARGS: usize = 21;
+
 /// The row locals the tail reads, by their bash names: `fleet-sessions store tail-cells` prints
 /// them, so the bash call builds its words from this one list.
 pub const CELLS: &[&str] = &[
-    "host",
-    "idle",
-    "sid",
-    "transcript",
-    "started",
-    "now",
-    "phases",
-    "pdone",
-    "ptotal",
-    "pq",
     "status",
     "plan",
     "asks",
@@ -36,12 +29,22 @@ pub const CELLS: &[&str] = &[
     "ci",
     "inpr",
     "red",
+    "phases",
+    "pq",
     "conflicts",
     "ojob",
     "names",
     "landed",
     "bitem",
     "wait_on",
+    "host",
+    "idle",
+    "sid",
+    "transcript",
+    "started",
+    "now",
+    "pdone",
+    "ptotal",
     "carried",
     "dlive",
     "landers",
@@ -219,32 +222,10 @@ fn pair(s: &str) -> (String, String) {
 
 /// The 26 session_bucket arguments, with positions 22 to 25 given.
 fn facts(c: &Cells, p22: &str, p23: &str, p24: &str, p25: &str) -> Facts {
-    let mut a: Vec<String> = [
-        "status",
-        "plan",
-        "asks",
-        "hv",
-        "bidle",
-        "g",
-        "dirty",
-        "ahead",
-        "pr",
-        "state",
-        "ci",
-        "inpr",
-        "red",
-        "phases",
-        "pq",
-        "conflicts",
-        "ojob",
-        "names",
-        "landed",
-        "bitem",
-        "wait_on",
-    ]
-    .iter()
-    .map(|n| c.v(n).to_string())
-    .collect();
+    let mut a: Vec<String> = CELLS[..BUCKET_ARGS]
+        .iter()
+        .map(|n| c.v(n).to_string())
+        .collect();
     a.extend([p22, p23, p24, p25, c.v("landers")].map(String::from));
     Facts::new(&a)
 }
