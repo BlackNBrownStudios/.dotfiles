@@ -64,7 +64,6 @@
 #                                and --check on it exits 2, unreadable:),
 #                                the churn_* rows from the notes ingest record and the dotfiles merge log),
 #                                owner_debt and unowned counted now by BENCH_OWNERS_CMD (fact-owners count --json),
-#                                one parity_bad_gap_<harness>_<model> per non-claude pair (non-landing share less claude's, from models),
 #                                unrecorded_model_share (the models window's items a model ran with no model recorded, from models),
 #                                against KPI_THRESHOLDS; plain and --json off the lease holder are the holder's own kept
 #                                answer over ssh (kept.sh kept_hop), or "unreadable: <why>" and exit 2 within seconds when the holder
@@ -99,11 +98,6 @@
 #                                filed, closed, dropped, reopened and filed straight by a session; the rows behind the churn_* KPIs.
 #                                --check exits 1 when filed exceeded closed on each of the last CHURN_RUN_DAYS complete days (the
 #                                runtime-churn watch's probe)
-#   fleet-bench startup [--json|--check]
-#                                Claude Code start times (CLAUDE_STARTUP_LOG): medians over the last
-#                                startup_rolling_n starts; --check exits 1 past startup_ready_ms_p50_max,
-#                                2 with no SessionStart row in startup_stale_h or a start with no ready
-#                                time (the claude-startup watch)
 #   fleet-bench bottleneck [--json | --check [stalled|waiting|pools]]
 #                                the scorecard's Bottlenecks table on its own, or its rows as JSON;
 #                                --check with no name runs all three, each its line, the worst exit code;
@@ -203,10 +197,6 @@
 #   fleet-bench throughput [--from T] [--to T]
 #                                runs/h, failures, merges/h, pool wait and load on every host, and a
 #                                `wait <pool>:` line for each exporter wait with no slots (unity-gate)
-#   fleet-bench throughput --check [--to T]
-#                                the fleet-throughput watch's probe: exit 1 when fewer than
-#                                finished_items_day_min (kpi-thresholds) queue items closed ok in the 24h
-#                                to T, 2 when the items or the bound are unreadable
 #   fleet-bench waits [--repo R] [--job PREFIX] [--from T] [--to T] [--json]
 #                                per run created in the window (default 2h), the jobs whose name starts with
 #                                PREFIX: per runner kind how many a runner took, the longest created->started
@@ -260,7 +250,7 @@
 # Seams: FLEET_BENCH_DIR, BENCH_NOW, BENCH_SESSIONS_CMD, BENCH_NEEDS_CMD, BENCH_LIB_DIR, BENCH_OUTCOMES_DIR,
 # BENCH_CI_MATCH_CMD, BENCH_JOBS_CMD, BENCH_CI_RUNS_CMD, BENCH_WAITS_REPO, BENCH_WAITS_JOB (the last four read by the native waits verb, fleet/src/bench/forecast_verbs.rs), BENCH_NOTES_CMD, BENCH_WAKES_CMD, BENCH_PROM_TSV, BENCH_MERGES_TSV, BENCH_RUNS_TSV, BENCH_PROJECT_MAP, BENCH_QUEUE_CMD,
 # BENCH_ITEMS_CMD, BENCH_GRANT_NAMES_CMD, BENCH_HOLD_CHECK_CMD, BENCH_MIX_CMD, BENCH_CLASSES, BENCH_LESSONS_CMD, BENCH_DONE_ITEMS_CMD, BENCH_QUEUE_SLOTS, BENCH_DISPATCH_STATS_CMD, BENCH_FORECAST_HORIZON_H,
-# BENCH_QUEUE_STATS_CMD, BENCH_QUEUE_DAYS, BENCH_POINTS_STEP_MIN, BENCH_TRAINEE_CMD, BENCH_PROMOTE_CMD, BENCH_TRAINEE_FLOOR_LOG, BENCH_LANE_LOG, BENCH_LANE_VOIDS, BENCH_SOURCES_CMD, BENCH_HOLDS_CMD, BENCH_HARNESSES, BENCH_ROOM_CMD, BENCH_CANARY_LANES, BENCH_CANARY_ABLATION, BENCH_CANARY_RETRIES, BENCH_BOARD_CMD, BENCH_GATE_STATE_CMD, BENCH_PROJECTS_CMD, BENCH_HUB_PROJECTS_CMD, BENCH_ROADMAP_CMD, BENCH_ALL_ITEMS_CMD, PLAN_DIRS, BENCH_DUPS_CMD, BENCH_STOCK_LAST, BENCH_SYSTEMS_CMD, BENCH_DOCTOR_LAST, BENCH_DOCTOR_PROJECTS_CMD, CHAIN_DAYS,
+# BENCH_QUEUE_STATS_CMD, BENCH_QUEUE_DAYS, BENCH_POINTS_STEP_MIN, BENCH_TRAINEE_CMD, BENCH_PROMOTE_CMD, BENCH_TRAINEE_FLOOR_LOG, BENCH_LANE_LOG, BENCH_LANE_VOIDS, BENCH_SOURCES_CMD, BENCH_HOLDS_CMD, BENCH_HARNESSES, BENCH_ROOM_CMD, BENCH_CANARY_LANES, BENCH_CANARY_ABLATION, BENCH_CANARY_RETRIES, BENCH_BOARD_CMD, BENCH_PROJECTS_CMD, BENCH_HUB_PROJECTS_CMD, BENCH_ROADMAP_CMD, BENCH_ALL_ITEMS_CMD, PLAN_DIRS, BENCH_DUPS_CMD, BENCH_STOCK_LAST, BENCH_SYSTEMS_CMD, BENCH_DOCTOR_LAST, BENCH_DOCTOR_PROJECTS_CMD, CHAIN_DAYS,
 # BENCH_DISPATCH_CONF, FLEET_STATE_FILE, FLEET_SHEPHERD_DIR, WORKTREE_GC_LOG, WORKTREE_GC_STALE_H, BENCH_FLEET_COST_CMD, BENCH_FLEET_COST_FILE, BENCH_FLEET_COST_EVERY_MIN, BENCH_FLEET_COST_TIMEOUT, BENCH_HUB_FIGURE_CMD, BENCH_MERGEABLE_CMD, BENCH_MERGEABLE_BUDGET_S.
 
 # >>> tool libs: sources this tool's libs (docs/architecture.md "Fleet code")
@@ -280,8 +270,6 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 . "$SPLIT_DIR/lib/kpi.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/board.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/forecast.sh"
 # <<< tool libs
 
 set -uo pipefail
@@ -323,8 +311,6 @@ BENCH_BIN=$SPLIT_BIN
 . "$BENCH_BIN/../lib/test-pick.sh"
 # shellcheck source=../lib/origin-repo.sh
 . "$BENCH_BIN/../lib/origin-repo.sh"   # forge_canonical, for the matrix
-# shellcheck source=../lib/agent-merge-proof.sh
-. "$BENCH_BIN/../lib/agent-merge-proof.sh"   # merge_proof_ref, the branch merge_rows reads
 # shellcheck source=../lib/board-keys.sh
 . "$BENCH_BIN/../lib/board-keys.sh"   # BOARD_KEY_ERE: the row keys triage_retire closes by; board_key_rows
 # shellcheck source=../lib/triage-routes.sh
@@ -458,7 +444,6 @@ TRIAGE_WATCHES="${TRIAGE_WATCHES:-$(store_dir watches)}" || exit 2   # triage: e
 : "${BENCH_TOKENS_CMD:=agent-usage tokens line}"   # the newest nightly token-usage snapshot's row
 WORKTREE_GC_LOG="${WORKTREE_GC_LOG:-$(store_dir telemetry)/worktree-gc.jsonl}" || exit 2   # one row a night: trees by state (agentctl-worktree-gc is its writer)
 : "${WORKTREE_GC_STALE_H:=48}"                                   # a roster host whose newest row is older reads dark, a dead runner is not a flat count
-CLAUDE_STARTUP_LOG="${CLAUDE_STARTUP_LOG:-$(store_dir telemetry)/claude-startup.jsonl}" || exit 2   # one row per SessionStart (startup-telemetry.sh)
 : "${BENCH_CALLS:=${AGENTCTL_CALLS:-${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/calls.jsonl}}"   # one row per agent call (agent-run lib/calls.sh)
 : "${BENCH_CLASSES:=${DISPATCH_CLASSES:-$HOME/.config/fleet-dispatch/classes.json}}"   # the file fleet-dispatch reads; its idle_pool.pools: the pools pool_busy_share reads (pool_reads)
 BENCH_TOKENS_DIR="${BENCH_TOKENS_DIR:-$(store_dir token-usage)}" || exit 2  # the nightly token-usage snapshots: the token KPIs' days
@@ -519,11 +504,11 @@ BENCH_TRAINEE_FLOOR_LOG="${BENCH_TRAINEE_FLOOR_LOG:-${FLEET_DISPATCH_DIR:-$(stor
 : "${BENCH_INTAKE_TAIL:=1000}"   # mechanism: the outcome lines of its activity.log pipeline_json reads, over two days of passes (up to 390 a day, 2026-11-24..29)
 BENCH_RECORD_TAIL=5000   # lines of the dispatch record pipeline_json reads: more than a day of passes (about 1000 a day, 2026-11-23)
 : "${PIPELINE_SNAPSHOT:=${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/pipeline/pipeline.json}"   # what the Queue tab's pipeline line reads
-: "${CHAIN_DAYS:=7}"                 # the merged PRs ledger_coverage counts
+: "${CHAIN_DAYS:=7}"                 # the merged PRs untracked_merged_prs counts
 CHAIN_SNAPSHOT_MAX_S=3300            # how old a chain count `chain --kpi` reuses: under the chain-<key> watches' 1h interval
 CHAIN_LOCK_WAIT_S=${CHAIN_LOCK_WAIT_S:-600}   # how long a `chain --kpi` probe waits on another probe's count before it reads unreadable
 CHAIN_ORPHAN_GAP_S=$(( 2 * CHAIN_SNAPSHOT_MAX_S ))   # a board_orphan_started sighting written this long before a count restarts there (the orphan-held store op)
-CHAIN_FIX_KEYS="ledger_coverage untracked_merged_prs merged_open_rows wants_unstamped reds_unfixed"   # the chain KPIs whose count reads FIX_SINCE: only these read a count per watermark, of the sections that read it (chain_fix_counts, chain_snapshot); a new FIX_SINCE reader fails fleet_bench_chain.bats until it is named here
+CHAIN_FIX_KEYS="untracked_merged_prs merged_open_rows reds_unfixed"   # the chain KPIs whose count reads FIX_SINCE: only these read a count per watermark, of the sections that read it (chain_fix_counts, chain_snapshot); a new FIX_SINCE reader fails fleet_bench_chain.bats until it is named here
 # A Sentinel probe's fix watermark (SENTINEL_SINCE, set by watch-companion-loop resolve), an epoch, 0 for
 # none. The CHAIN_FIX_KEYS chain KPIs, pipeline --check chain-lag and bottleneck --check stalled count from the later of their
 # window start and this, so a watch's fixed red stops counting the
@@ -540,12 +525,10 @@ FIX_SINCE=0; if [[ "${SENTINEL_SINCE:-}" =~ ^[0-9]+$ ]]; then FIX_SINCE=$SENTINE
 : "${BENCH_HUB_FIGURE_CMD:=hub-figure}"   # the hub Costs card's figures (costs_headline, costs_api_cash, costs_sub_burn): the fleet's 24h dollars
 : "${BENCH_RELEASES_CMD:=hub releases --json}"   # request_to_live_h: a project with a row goes live at its tag's first deploy (hub_core::release_graph), one without on its merge
 : "${BENCH_RELEASED_CMD:=release-state released}"     # given <project> <sha>...: the first tag of its line holding each
-: "${BENCH_LEAD_TRUST=ledger_coverage epic_linked_share}"   # request_to_live_h reads ? until each is inside its kpi-thresholds bound; set empty, no gate
 : "${BENCH_SKILL_CMD:=agentctl skill --dangling}"   # each runner whose SKILL= names no skill, as "<runner> SKILL=<name>"
 : "${BENCH_SYSTEMS_CMD:=timeout 60 skill-drift --systems --json}"   # each system with its skills: systems_no_skill
 : "${BENCH_DISPATCH_STATS_CMD:=timeout 60 fleet-dispatch stats --room}"   # room_max_live: the pace target, the slots items run on (the last pass's headroom; `headroom --json` itself takes about a minute)
 : "${BENCH_VERDICTS_CMD:=fleet-dispatch verdicts}"   # the judge's latest verdict per row: next_up_blocked
-: "${BENCH_GATE_STATE_CMD:=agent-queue gate --json --all}"   # each gate tag on the open board, clear or pending: stale_urgent_d leaves out a row a gate holds
 : "${BENCH_RUNS_TSV:=${XDG_STATE_HOME:-$HOME/.local/state}/unity-test-runs/runs.tsv}"
 : "${BENCH_ROADMAP_CMD:=notes projects --roadmap}"   # given <project> --json: open and closed epics, leaf rows
 : "${BENCH_ALL_ITEMS_CMD:=queue_view --state all}"   # every item, done included: an epic's items and PRs
@@ -648,9 +631,9 @@ def kind: sub("\\(.*"; "");
 : "${LEDGER_GATED:=runners timers}"
 
 # The work chain, intake -> board row -> queue item -> session -> PR -> merge -> closed row, as
-# counts taken now; each is 0 (or 1 for a share) when every link holds. A backlog size or age here
-# (requested_unstarted_h, next_up_blocked) has no bar in kpi-thresholds, so it prints but never trips --check. ledger_coverage and
-# untracked_merged_prs: of the PRs merged in the last CHAIN_DAYS (pr-ci.jsonl), how many an item
+# counts taken now; each is 0 when every link holds. A backlog size or age here
+# (requested_unstarted_h, next_up_blocked) has no bar in kpi-thresholds, so it prints but never trips --check.
+# untracked_merged_prs: of the PRs merged in the last CHAIN_DAYS (pr-ci.jsonl), how many no item
 # names (owner/repo#N, a forge URL, or a bare N by number). board_orphan_started: started agent rows
 # no active item owns (row_owned, the orphan pass's rule), each seen so on every count for the orphan pass's grace (orphan_held). merged_open_rows: done items, not cancelled, with merge proof whose row is still open and
 # was not reopened after the item finished (the row's reopened: marker token, or the chain event log's newest reopened
@@ -668,11 +651,6 @@ def kind: sub("\\(.*"; "");
 # Nor is an item finished within the reap's grace (reap_grace): its landing closes the row just after the move to done.
 # A finish a host with a clock ahead stamped after the count waits the same, a few minutes late, never hidden for good.
 # ownerless_running: running items with no session (reap flags them).
-# epic_linked_share: the agent rows filed under an epic (#of/), over every project automation manages;
-# a project with no epic yet counts, all its rows unlinked, since the link pass gives each row one.
-# uncaused_close_share: the done items finished in the window that closed failed with no end_reason, over every one
-# finished; end_reason is the one record of why a run ended (lib/end-reasons.sh), so a failed close with none is a
-# cause no reader can find (ar-5427).
 # landed_unverified: open epics whose every leaf is done, waiting on proof of the outcome; not a standing epic, which
 # stays open by design, nor one an open row in another project names as its #of/ parent, which a per-project
 # rollup cannot see (ar-6771: home-config's hc-913 under ar-4938).
@@ -696,18 +674,12 @@ def kind: sub("\\(.*"; "");
 # sessions sat under the pace target (the last room line), 0 with none, ? when either cannot be read or that line is older
 # than CHAIN_ORPHAN_GAP_S; it names no gate, so a gate, hold or cap that keeps a ready row from starting while there is room
 # trips it by its effect. Its RED lines name each row past the bound and the reason dispatch gave for skipping it (lib/chain.sh chain_ready).
-# orphan_request_rows, next_up_blocked, stale_urgent_d, urgent_per_board and done_inline_old: the
+# orphan_request_rows, next_up_blocked and done_inline_old: the
 # rows the board holds that no step will move, from `store board-links` (src/bench/native/board_links.rs says what each counts).
 # prio_default: open agent and human rows with no priority tag or no #why/<reason> (the default rank
 # normal still applies to them) that the last nightly priority pass missed, by the filer that wrote each
 # (prio_defaults, from the lease holder's chain record); 0 when every row it saw has both, ? when the board or that record cannot be read.
-# request_to_live_h: the p50 hours from request to live (`store lead-read`), ? until every
-# BENCH_LEAD_TRUST KPI holds its bound (`store lead-untrusted`).
-# wants_unstamped: of the agent-lane rows the human's channels added over the last CHAIN_DAYS
-# (ingest.jsonl: an added or filed event the human wrote by hand, writer "human" or unnamed, or one
-# naming its channel, `want` from `ptask --want`, whichever runner wrote it; only an agent row can
-# carry #requested), the share that carry no #requested. A `want` event was stamped by the writer.
-# A runner's own row is not a channel: `notes` names its writer (AGENTCTL_NAME) since #1688.
+# request_to_live_h: the p50 hours from request to live (`store lead-read`).
 # routes_unresolved: standing watches, runners and the hold row no triage-routes line resolves, owned:<row> routes whose row is not open, and runners whose SKILL= names nothing (triage_coverage).
 # reds_spent: causes red now whose TRIAGE_FIX_TRIES and escalation are spent (triage_spent_write), each carried by one ask, so a red no try is left for shows on the scorecard.
 # reds_unfixed: red fixes merged in the last REDS_DAYS whose red is still or again red (the native reds-counts, src/bench/native/reds) and nothing owns:
@@ -720,7 +692,7 @@ def kind: sub("\\(.*"; "");
 # release_overdue and version_tag_drift are the release link (release_kpis): a project a day past its
 # target date with that version uncut, else a sheet-counter project, or a prod app its tag owns, a day past
 # its cadence due date with done rows and no cut; and a tagged project whose sheet is not its tag plus one patch.
-KPI_CHAIN="ledger_coverage untracked_merged_prs board_orphan_started merged_open_rows ownerless_running uncaused_close_share epic_linked_share landed_unverified epic_idle_h release_overdue version_tag_drift doctor_fail dup_pairs copy_stock_over fn_over_cap plans_unqueued plan_rows_loose routes_unresolved reds_unfixed reds_spent requested_unstarted_h ready_unstarted_h orphan_request_rows next_up_blocked stale_urgent_d urgent_per_board done_inline_old prio_default request_to_live_h wants_unstamped chain_drift chain_inbox_drift step_age_p90_backlog step_age_p90_queued step_age_p90_running step_age_p90_review queue_net_24h estimated_token_share"
+KPI_CHAIN="untracked_merged_prs board_orphan_started merged_open_rows ownerless_running landed_unverified epic_idle_h release_overdue version_tag_drift doctor_fail dup_pairs copy_stock_over fn_over_cap plans_unqueued plan_rows_loose routes_unresolved reds_unfixed reds_spent requested_unstarted_h ready_unstarted_h orphan_request_rows next_up_blocked done_inline_old prio_default request_to_live_h chain_drift chain_inbox_drift step_age_p90_queued step_age_p90_running step_age_p90_review queue_net_24h"
 
 # shellcheck source=../src/fleet-bench/gates.sh
 . "$BENCH_BIN/../src/fleet-bench/gates.sh"   # rules_new, cmd_gates
@@ -793,7 +765,6 @@ KPI_NOW="runners_bad failed_unexplained board_open board_days points_per_pr loop
 KPI_COMMS="buzzes_per_day comms_pass_pct rows_pass_pct pages_held_per_day"
 KPI_JUDGE="judge_errors judge_precision ask_answered_pct ask_unclear_pct judge_human_only_live_pct ask_human_only_pct dispatch_false_defer_pct review_precision review_recall"
 KPI_ASKS="human_answered_per_day ask_wait_p90_min"
-KPI_STARTUP="startup_ready_ms_p50"
 KPI_SANDBOX="sandboxed_lane_pct"
 KPI_POOL="pool_busy_share"
 KPI_CLOSE="close_to_start_p90_s"
@@ -865,14 +836,6 @@ def closed_ok: any(.[]; .state == "done" and .status == "ok");'
 # included. fleet-assess decides for this box alone; these read the pool and the other hosts too.
 # On 2026-10-29 the pool queue was an hour old at 09:30, local runs starved from 13:00 and merges
 # collapsed at 14:20; the human found it at 19:59, because nothing read any of these for a decision.
-
-FINDING_METRICS='cc:host_load1|cc:host_cores|cc:host_cpu_busy_ratio|cc:pool_waiting|cc:pool_busy|cc:pool_slots|cc:pool_oldest_wait_seconds|cc:pool_done_24h'
-# Only throughput reads cc:pool_done_24h (findings fetches it with the rest and ignores it): it names every pool
-# that ran a job in 24h, one whose jobs ran only on GitHub's runners included, which has no slot row, so it keeps its line (ar-5963).
-# A rule whose series is missing cannot fire, so its absence must not read as healthy. cc:pool_oldest_wait_seconds
-# is left out: it is only there while something waits.
-FINDING_REQUIRED='["cc:host_load1","cc:host_cores","cc:host_cpu_busy_ratio","cc:pool_waiting","cc:pool_busy","cc:pool_slots"]'
-FINDING_SAMPLE_S=600   # snapshots this far apart: the sampler's cadence, so "on 2 samples" holds on replay
 
 # The loop: what answered each finding. A finding of class human goes on the human's page once (the
 # ledger's escalate records it as paged); what the fleet did about it is a response: asked,

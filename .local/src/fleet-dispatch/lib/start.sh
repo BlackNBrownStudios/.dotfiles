@@ -142,7 +142,7 @@ new_session() {
 # placed on, else this machine when the roster lists it (agent-queue hand_host's rule), else nothing. A start here
 # that recorded none read as the next lease holder's own run once the lease moved: the workstation, holder from
 # 2026-12-08 15:45, failed razer-laptop's live plesa-wlak-me-through-expressive-p16 at 15:51, and 32 reaps in 7 days
-# looked for a transcript on the wrong machine and named no end (uncaused_close_share). The machine `host:` names
+# looked for a transcript on the wrong machine and named no end. The machine `host:` names
 # reads it as its own (item_sessions, item_end).
 run_host() {
   [ -z "$1" ] || { printf '%s\n' "$1"; return; }
