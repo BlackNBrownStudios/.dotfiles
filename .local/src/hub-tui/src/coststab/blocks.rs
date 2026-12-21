@@ -393,14 +393,7 @@ pub(super) fn sections(b: &Block, open: bool, p: Palette, w: usize) -> Vec<Line<
         }
         .fit(w, p.head()),
     );
-    if let Some(more) = crate::fmt::older(b.rows.len(), shown, p) {
-        out.push(more);
-    }
-    for n in &b.notes {
-        out.push(clip_line(Line::styled(n.full().to_string(), p.dim()), w));
-    }
-    out.push(Line::raw(""));
-    out
+    table_tail(out, b.rows.len(), shown, &b.notes, p, w)
 }
 
 /// The CPU block: the headline, then one row per recorded run and service (newest run first),
@@ -419,7 +412,9 @@ pub(super) fn cpu(b: &hub_core::service_cpu::Block, p: Palette, w: usize) -> Vec
     let shown = b.rows.len().min(hub_core::layout::FOLD_ROWS);
     let at = |k: &str| b.columns.iter().position(|c| *c == k);
     // The service, its cores and the change never drop; the run's own figures go first.
-    let order = ["unit", "cores", "change", "run", "at", "cpu_s", "wall_h", "runs"];
+    let order = [
+        "unit", "cores", "change", "run", "at", "cpu_s", "wall_h", "runs",
+    ];
     out.extend(
         Table {
             header: b.headers.clone(),
@@ -434,10 +429,23 @@ pub(super) fn cpu(b: &hub_core::service_cpu::Block, p: Palette, w: usize) -> Vec
         }
         .fit(w, p.head()),
     );
-    if let Some(more) = crate::fmt::older(b.rows.len(), shown, p) {
+    table_tail(out, b.rows.len(), shown, &b.notes, p, w)
+}
+
+/// A folded table's end, the Sections and CPU blocks': "+N older" past the fold, the notes dim,
+/// a blank line.
+fn table_tail(
+    mut out: Vec<Line<'static>>,
+    rows: usize,
+    shown: usize,
+    notes: &[Shown],
+    p: Palette,
+    w: usize,
+) -> Vec<Line<'static>> {
+    if let Some(more) = crate::fmt::older(rows, shown, p) {
         out.push(more);
     }
-    for n in &b.notes {
+    for n in notes {
         out.push(clip_line(Line::styled(n.full().to_string(), p.dim()), w));
     }
     out.push(Line::raw(""));

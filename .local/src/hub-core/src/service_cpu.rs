@@ -113,11 +113,8 @@ pub fn lines(runs: &[Run]) -> Vec<Line> {
         }
     }
     out.sort_by(|a, b| {
-        b.at.cmp(&a.at).then(
-            b.cores
-                .unwrap_or(-1.0)
-                .total_cmp(&a.cores.unwrap_or(-1.0)),
-        )
+        b.at.cmp(&a.at)
+            .then(b.cores.unwrap_or(-1.0).total_cmp(&a.cores.unwrap_or(-1.0)))
     });
     out
 }
@@ -206,13 +203,13 @@ pub fn board(runs: &[Run]) -> Block {
         "Cores are CPU seconds over wall seconds: the stopped runs in the window plus the instance still running (runs*), whose span may start before the window.".to_string(),
     ];
     if b.lines.iter().any(|l| l.wall_h.is_none()) {
-        notes.push("A run that kept no wall clock (wall h -) divides its CPU by its window.".into());
+        notes
+            .push("A run that kept no wall clock (wall h -) divides its CPU by its window.".into());
     }
-    notes.extend(runs.iter().filter_map(|r| {
-        r.note
-            .as_ref()
-            .map(|n| format!("{}: {n}", r.label))
-    }));
+    notes.extend(
+        runs.iter()
+            .filter_map(|r| r.note.as_ref().map(|n| format!("{}: {n}", r.label))),
+    );
     b.notes = Shown::notes(notes);
     b.view(Keys::default(), crate::layout::page_rows("cpu"));
     b

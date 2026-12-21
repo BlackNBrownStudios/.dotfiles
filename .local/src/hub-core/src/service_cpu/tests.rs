@@ -43,17 +43,27 @@ fn a_later_run_compares_its_cores_against_the_oldest_run_of_the_same_service() {
     );
     // A service only the newer run has is its own base, never a change against nothing.
     let new = b.lines.iter().find(|l| l.unit == "new.service").unwrap();
-    assert_eq!((new.show("cores"), new.show("change")), ("0.01".into(), "base".into()));
+    assert_eq!(
+        (new.show("cores"), new.show("change")),
+        ("0.01".into(), "base".into())
+    );
     // Newest run first.
     assert_eq!(b.lines[0].run, "P91");
     assert!(b.notes.iter().any(|n| n.full().contains("no wall clock")));
-    assert!(b.notes.iter().any(|n| n.full() == "P2: from the LAB doc's table"));
+    assert!(b
+        .notes
+        .iter()
+        .any(|n| n.full() == "P2: from the LAB doc's table"));
 }
 
 #[test]
 fn one_run_says_no_later_run_and_no_file_draws_no_table() {
     let b = board(&runs(&[P2]));
-    assert!(b.head.full().ends_with("no later run yet"), "{}", b.head.full());
+    assert!(
+        b.head.full().ends_with("no later run yet"),
+        "{}",
+        b.head.full()
+    );
     assert_eq!(b.table.as_ref().unwrap().total, 2);
     // Negative control: no file is no runs, no error and no table.
     let (r, err) = read(Path::new("/nonexistent/cpu.jsonl"));
@@ -76,9 +86,7 @@ fn a_bad_line_is_counted_and_the_rest_still_show() {
 #[test]
 fn the_view_filters_by_service_under_its_own_keys() {
     let mut b = board(&runs(&[P2, P91]));
-    let all = std::collections::HashMap::from([
-        ("uq".to_string(), "unit:agent-web".to_string()),
-    ]);
+    let all = std::collections::HashMap::from([("uq".to_string(), "unit:agent-web".to_string())]);
     b.view(Keys::of(&all, "u"), 50);
     assert_eq!(b.rows.len(), 2);
     assert!(b.rows.iter().all(|r| r[0] == HEAD_UNIT));

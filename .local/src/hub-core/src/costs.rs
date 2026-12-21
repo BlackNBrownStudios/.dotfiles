@@ -1335,6 +1335,21 @@ pub fn window(w: &str) -> (&'static str, i64) {
         .unwrap_or(WINDOWS[0])
 }
 
+/// No snapshot in the window carries the allocation yet, so the tool or skill cut has calls
+/// and tokens but no dollars: the surfaces print "-" and say why, never $0.
+fn unpriced(c: &Costs, by: &str, secs: i64) -> bool {
+    match by {
+        "tool" => !in_window(&c.snapshots, c.at, secs).any(|s| {
+            s.unallocated_usd.is_some() || s.tools.iter().any(|t| t.allocated_cost_usd.is_some())
+        }),
+        "skill" => !in_window(&c.snapshots, c.at, secs).any(|s| {
+            s.skill_unallocated_usd.is_some()
+                || s.skills.iter().any(|k| k.allocated_cost_usd.is_some())
+        }),
+        _ => false,
+    }
+}
+
 /// The view `by`/`w`/`q`/`sort`/`dir` over one read.
 ///
 /// `sec` is the Sections block's own view keys, which the main table's do not touch, and
@@ -1388,18 +1403,7 @@ pub fn board(
             (lines, s, n)
         }
     };
-    // No snapshot in the window carries the allocation yet, so the tool or skill cut has calls
-    // and tokens but no dollars: the surfaces print "-" and say why, never $0.
-    let unpriced = match by {
-        "tool" => !in_window(&c.snapshots, c.at, secs).any(|s| {
-            s.unallocated_usd.is_some() || s.tools.iter().any(|t| t.allocated_cost_usd.is_some())
-        }),
-        "skill" => !in_window(&c.snapshots, c.at, secs).any(|s| {
-            s.skill_unallocated_usd.is_some()
-                || s.skills.iter().any(|k| k.allocated_cost_usd.is_some())
-        }),
-        _ => false,
-    };
+    let unpriced = unpriced(c, by, secs);
     let shown_usd: f64 = lines.iter().map(|l| l.cost).sum();
     for l in &mut lines {
         l.share = if shown_usd > 0.0 {
