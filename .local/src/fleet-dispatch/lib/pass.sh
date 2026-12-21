@@ -6,11 +6,11 @@
 # notes ahead of its gate (tier-3 and plan counts, a judge that could not judge), the item that
 # waits, the run-out forecast and the parentheses. pass_gate is its one other caller: the pass record
 # (passes.jsonl) holds the result, so fleet-bench never strips these notes itself (ar-5022).
-# Unreadable (a stale binary prints nothing) it is the whole reason, never an empty gate, which passes.jsonl reads as a start.
+# A reason that is all notes, or one the store cannot read (warned), stays whole: never an empty gate, which passes.jsonl reads as a start.
 held_short() {
   [ -n "$1" ] || return 0
-  local s; s=$(dispatch_store held-short "$1") && [ -n "$s" ] || { warn "held_short: fleet-dispatch store held-short printed nothing (a stale fleet binary?)"; s=$1; }
-  echo "$s"
+  local s; s=$(dispatch_store held-short "$1") || { warn "held_short: fleet-dispatch store held-short failed (a stale fleet binary?)"; s=''; }
+  echo "${s:-$1}"
 }
 
 # pass_gate <why> -> the pass's gate in a few words, the form fleet-bench tallies: held_short, then the
