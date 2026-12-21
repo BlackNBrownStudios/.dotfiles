@@ -26,7 +26,7 @@
 //!   ones it needs: `nudged SID FACT` and `escalated SID FACT` (exit 1 for no), `mark SID FACT`,
 //!   `mark-close SID`, `mark-release SID`, `escalate --bench B SID FACT`, `release-left [CACHE]` (rows on
 //!   stdin; with the pass cache, also each green repo's NIGHTLY entry), `labels-of SID`, `resolve-sid --panel P WHO`, `label --panel P WHO OP...`,
-//!   `prune-ledger --grace-h H --keep-d D CELLS`. A refusal exits with the bash function's own code and line.
+//!   `prune-ledger --grace-h H CELLS`. A refusal exits with the bash function's own code and line.
 //! - `collect` (collect, `cli/collect_cmd.rs`): the pass's rows, one tab-separated record a line,
 //!   every session's built and handed to its tail, then the NIGHTLY, CHECKOUT and SHARED rows. It
 //!   takes every flag of the health ops below plus the ledger's and its own.
@@ -635,7 +635,6 @@ pub(super) const LEDGER_FLAGS: &[&str] = &[
     "--bench",
     "--panel",
     "--grace-h",
-    "--keep-d",
 ];
 
 fn path<'a>(c: &'a Call, name: &str) -> Result<&'a Path, String> {
@@ -726,12 +725,24 @@ fn labels_op(c: &Call, l: &Ledger, t: i64) -> Result<Result<(), Refused>, String
         }
         "prune-ledger" => {
             exactly(c, 1)?;
-            let (grace_h, keep_d) = (whole(c, "--grace-h")?, whole(c, "--keep-d")?);
-            l.prune_ledger(Path::new(w(0)), grace_h, keep_d, t);
+            let grace_h = whole(c, "--grace-h")?;
+            l.prune_ledger(Path::new(w(0)), grace_h, ledger_keep_d()?, t);
             Ok(())
         }
         op => return Err(format!("no op {op}")),
     })
+}
+
+/// The ledger sweep's keep in days: `FLEET_LEDGER_KEEP_D`, else the setting session.FLEET_LEDGER_KEEP_D (ar-10961).
+fn ledger_keep_d() -> Result<i64, String> {
+    const KEY: &str = "session.FLEET_LEDGER_KEEP_D";
+    let v = match std::env::var("FLEET_LEDGER_KEEP_D") {
+        Ok(v) if !v.is_empty() => v,
+        _ => crate::front::settings()?.get(KEY)?,
+    };
+    v.trim().parse().ok().filter(|n| *n > 0).ok_or(format!(
+        "prune-ledger: {KEY} {v:?} is not a whole number above 0 (FLEET_LEDGER_KEEP_D wins)"
+    ))
 }
 
 /// Output that is already whole lines, each with its newline (none for no answer).
@@ -1272,15 +1283,7 @@ mod tests {
         assert_eq!(call(&["mark-close", "--", ".."]), 2, "bad session id");
         assert_eq!(call(&["escalate", "--", "sid-1"]), 2, "usage");
         assert_eq!(
-            call(&[
-                "prune-ledger",
-                "--grace-h",
-                "x",
-                "--keep-d",
-                "14",
-                "--",
-                "c"
-            ]),
+            call(&["prune-ledger", "--grace-h", "x", "--", "c"]),
             EX_USAGE
         );
         assert_eq!(

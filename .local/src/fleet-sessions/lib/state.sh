@@ -8,8 +8,7 @@
 ledger_store() {
   local op="$1"; shift
   sess_store "$op" --ledger "$LEDGER" --closed "$CLOSED" --nudges "$NUDGES" --labels "$LABELS" --state "$STATE_FILE" \
-    --bench "${FLEET_BENCH:-fleet-bench}" --panel "${AGENT_PANEL:-agent-panel}" --grace-h "${FLEET_LABEL_GRACE_H:-24}" \
-    --keep-d "$FLEET_LEDGER_KEEP_D" -- "$@"
+    --bench "${FLEET_BENCH:-fleet-bench}" --panel "${AGENT_PANEL:-agent-panel}" --grace-h "${FLEET_LABEL_GRACE_H:-24}" -- "$@"
 }
 
 # nudged <sid> <fact> -> exit 0 when this fact was already nudged for this session.
