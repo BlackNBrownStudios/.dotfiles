@@ -19,6 +19,10 @@ use super::tail::HELD;
 use crate::ere::Ere;
 use crate::json::{self, Value};
 
+/// The one bucket two steps single out. Not the finished set (the state document's `vocab.finished`,
+/// which holds LANDED too): a LANDED row keeps its label and is not read as requeued.
+const DONE: &str = "DONE";
+
 /// What the verdict reads beside the row.
 pub struct Cfg {
     /// FLEET_IDLE_CLOSE_MIN, minutes.
@@ -127,6 +131,8 @@ fn left(mut v: Value, blocker: &str) -> Value {
 /// The facts of a row that more than one step reads.
 struct Facts<'a> {
     bucket: &'a str,
+    /// The bucket is [`DONE`].
+    done: bool,
     reason: &'a str,
     labels: Vec<&'a str>,
     me: bool,
@@ -166,14 +172,16 @@ impl<'a> Facts<'a> {
             idle.clone()
         };
         let own_asks = row.at("own_asks").f();
+        let done = bucket == DONE;
         let released = !cfg.keep_hand_open
-            && bucket == "DONE"
+            && done
             && own_asks == 0.0
             && !ask_open
             && !labels.contains(&"coordinator");
         let hand_held = !released && quiet.f() < cfg.chat_close_h.f() * 60.0;
         Facts {
             bucket,
+            done,
             reason: row.at("reason").as_str().unwrap_or(""),
             labels,
             me: !cfg.asker.is_empty() && row.at("session_id").as_str() == Some(&cfg.asker),
@@ -291,9 +299,7 @@ fn verdict(row: &Value, cfg: &Cfg) -> Value {
         ));
     }
     // step:requeued
-    if f.bucket == "DONE"
-        && item.at("is").as_str() == Some("moved")
-        && item.at("at").as_str() == Some("queued")
+    if f.done && item.at("is").as_str() == Some("moved") && item.at("at").as_str() == Some("queued")
     {
         return now(format!(
             "its item {} is back in the queue and fleet-dispatch holds it while this session lives",
