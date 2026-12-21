@@ -173,8 +173,8 @@ classes_keys() {
     export AGENTCTL_CONF_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" AGENTCTL_KPI_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl" DISPATCH_CONF="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents/fleet-dispatch.conf"
     export MODEL_LANE_YAML="$SETTINGS_PRIVATE_REPO/.claude/skills/ops/model-lane/lanes.yaml"
   else runner_confs=0; fi
-  # classes.*, workers.* and kinds.*.enabled read the repo's own files, not the sandbox's tier3-only classes copy
-  export DISPATCH_CLASSES="$REPO_ROOT/.config/fleet-dispatch/classes.json" DISPATCH_KINDS="$REPO_ROOT/.config/fleet-dispatch/kinds.json" DISPATCH_WORKERS="$REPO_ROOT/.config/fleet-dispatch/workers.json"
+  # classes.* and kinds.*.enabled read the repo's own files, not the sandbox's tier3-only classes copy
+  export DISPATCH_CLASSES="$REPO_ROOT/.config/fleet-dispatch/classes.json" DISPATCH_KINDS="$REPO_ROOT/.config/fleet-dispatch/kinds.json"
   while IFS= read -r k; do
     # the kpi conf (the KPI thresholds file) and the model conf (model-lane's lanes.yaml) are private too
     [[ "$runner_confs" == 1 || ( "$k" != runner.* && ! "$(jq -r --arg k "$k" '.settings[] | select(.key == $k) | .conf // ""' "$REG")" =~ ^(kpi|model)$ ) ]] || continue
