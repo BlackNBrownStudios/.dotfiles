@@ -327,7 +327,7 @@ pub fn pr_wait(q: &str, p: &OpenPr, key: &str, queue_label: &str, base: &Base) -
 /// PR: a finished one (MERGED or CLOSED) on this machine (`host` `-`) with a transcript that another
 /// session made (`pr_made_here` says no), or an open one whose validate item here recorded a fail
 /// verdict (ar-5260): it is the author's to fix. `conflict`, its conflict with the base alone: an
-/// open one a validate item here reviews, whose head it must not move (ar-10712).
+/// open one a validate item here reviews (its `review_pr`), whose head it must not move (ar-10712).
 pub fn pr_not_here(
     q: &str,
     host: &str,
@@ -342,7 +342,7 @@ pub fn pr_not_here(
         .then_some("pr"),
         "OPEN" if islugs == "-" => None,
         "OPEN" if proof::validate_failed_here(q, islugs) => Some("pr"),
-        "OPEN" => proof::validate_here(q, islugs).then_some("conflict"),
+        "OPEN" => proof::validate_reviews(q, islugs, c.n).then_some("conflict"),
         _ => None,
     }
 }
@@ -617,10 +617,15 @@ mod tests {
         );
         assert!(pr_not_here("", "-", "OPEN", "-", &claim).is_none());
         assert!(pr_not_here("", "-", "DRAFT", "a", &claim).is_none());
-        let review = r#"{"slug":"v","tags":"validate"}"#;
+        let review = r#"{"slug":"v","tags":"validate","review_pr":"o/r#9"}"#;
         assert_eq!(
             pr_not_here(review, "-", "OPEN", "v", &claim),
             Some("conflict")
+        );
+        let other = r#"{"slug":"v","tags":"validate","review_pr":"o/r#8"}"#;
+        assert!(
+            pr_not_here(other, "-", "OPEN", "a,v", &claim).is_none(),
+            "it reviews another PR"
         );
         let failed = r#"{"slug":"v","tags":"validate","verdict":"fail"}"#;
         assert_eq!(pr_not_here(failed, "-", "OPEN", "v", &claim), Some("pr"));

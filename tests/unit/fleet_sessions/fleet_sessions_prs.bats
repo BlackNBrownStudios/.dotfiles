@@ -337,8 +337,8 @@ SH
   [ "$(jq -c .blockers <<<"$output")" = '["PR o/other#42 open, CI -","no plan file and nothing merged"]' ]
 }
 
-# reviewer_item <state> <tags> [verdict]: session s1's own queue item, a review of fix-wave-save (after:, on lab:s2)
-# tagged <tags>, recording <verdict> on the PR head when given; done items finish now.
+# reviewer_item <state> <tags> [verdict] [review_pr]: session s1's own queue item, a review of fix-wave-save (after:, on
+# lab:s2) PR <review_pr> (default o/c#9), tagged <tags>, recording <verdict> on the PR head when given; done items finish now.
 reviewer_item() {
   local d="$HOME/.agent/queue/$1" v="" oid; oid="$(git -C "$SANDBOX/wt" rev-parse HEAD)"
   rm -rf "$HOME/.agent/queue"; mkdir -p "$HOME/.agent/queue/queued"
@@ -347,8 +347,8 @@ reviewer_item() {
   [ "$1" != done ] || v="${v}finished: $(date -u +%FT%TZ)\n"
   printf 'slug: fix-wave-save\nproject: apociseum\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-11-03T10:00:00Z\nsession: lab:s2\n---\nfix wave save\n' \
     > "$HOME/.agent/queue/queued/20261103-100000-fix-wave-save.md"
-  printf "slug: validate-fix-wave-save-${oid:0:8}\nproject: apociseum\nmode: oneshot\npriority: high\nfrom: auto:validate\nagent: claude\nqueued: 2026-11-03T11:00:00Z\nsession: lab:s1\nafter: fix-wave-save\ntags: %s\n${v}---\ncheck(validate): fix-wave-save, apociseum#9\n" \
-    "$2" > "$d/20261103-110000-validate-fix-wave-save-${oid:0:8}.md"
+  printf "slug: validate-fix-wave-save-${oid:0:8}\nproject: apociseum\nmode: oneshot\npriority: high\nfrom: auto:validate\nagent: claude\nqueued: 2026-11-03T11:00:00Z\nsession: lab:s1\nafter: fix-wave-save\nreview_pr: %s\ntags: %s\n${v}---\ncheck(validate): fix-wave-save, apociseum#9\n" \
+    "${4:-o/c#9}" "$2" > "$d/20261103-110000-validate-fix-wave-save-${oid:0:8}.md"
 }
 
 @test "end to end: a validate session that failed the PR it reviewed closes off it; a pass or no verdict keeps (ar-5260)" {
@@ -594,7 +594,11 @@ reviewer_item() {
   [[ "$(jq -r .reason <<<"$output")" != *conflicts* ]]
   [[ "$(jq -r .fact <<<"$output")" != *conflicts* ]]
 
-  # negative control: the same row as the author's item (no validate tag) still reads the conflict nudge
+  # negative controls: a validate item here that reviews another PR, and the same row as the author's
+  # item (no validate tag), still read the conflict nudge
+  reviewer_item running validate "" o/c#8
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .reason <<<"$output")" = 'PR #9 conflicts with the default branch' ]
   reviewer_item running ""
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .conflicts <<<"$output")" = true ]
