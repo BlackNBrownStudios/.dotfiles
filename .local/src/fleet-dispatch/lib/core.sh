@@ -111,9 +111,6 @@ stage_scope() {
   lab_stage_at_least "$1" "${LAB_STAGES%% *}" && echo 1
 }
 
-# in_draft_scope <scope: the draft-scope op's ids> <id> -> rc 0 when the id is one of them.
-in_draft_scope() { [[ $'\n'"$1"$'\n' == *$'\n'"$2"$'\n'* ]]; }
-
 # off_project <project> -> why the project dispatches nothing whatever its stage, nothing when it may:
 # it is on DISPATCH_OFF_PROJECTS. candidates, t3_rows, take_epic and covered read it; the one off list.
 off_project() {
@@ -244,8 +241,8 @@ load_kinds() {
   # so a kind turned off by hand moves its rows in the same pass. "-" stands for empty: read collapses empty tab fields.
   doc=$(dispatch_store kinds --file "$DISPATCH_KINDS") || exit "$EX_CONFIG"
   # the cleanup column is store row-holds' own read (--kinds), so it goes unread here
-  while IFS=$'\t' read -r k r e on x _; do
-    KIND_RANK[$k]=$r KIND_ENTRY[$k]=${e#-} KIND_ON[$k]=$on KIND_EXIT[$k]=${x#-}
+  while IFS=$'\t' read -r k _ e on x _; do
+    KIND_ENTRY[$k]=${e#-} KIND_ON[$k]=$on KIND_EXIT[$k]=${x#-}
   done <<<"$doc"
 }
 
@@ -261,7 +258,7 @@ load_kinds() {
 #    work, plan show-me-all-347-keen-karp P5), kept until the human answers ask RZ6TvB.
 #  - authpr: the auth words of skip_words, matched (case-insensitive ERE) against each skip_words match. A row whose
 #    every match is one is an auth row, which policy.md's auth-pr rule may still start as a PR the human merges
-#    (authpr_row); a skip tag or kind holds it all the same.
+#    (candidates.rs authpr); a skip tag or kind holds it all the same.
 #  - observer: an improvement row (`#kpi/<k>`, filed by `fleet-bench improve`) or a typed finding retro and
 #    triage file. jq (Oniguruma) regex, matched case-insensitively against the row body.
 #  - cleanup_not: a row that touches what policy.md's tier 3 calls shared infrastructure is never cleanup,
@@ -298,12 +295,6 @@ row_area() { [ -z "$1" ] || printf '%s\n' "${1//$'\n'/ }" | notes row parse 2>/d
 # lane, untagged, "-" for empty (walk.rs, with the live workers.<name>.max_tier settings laid over the file);
 # `workers --reads <lane>` is 0 when an untagged worker reads that lane.
 workers() { dispatch_store workers --file "$DISPATCH_WORKERS" --ceiling "$UNATTENDED_TIER_CEILING" "$@"; }
-
-# held <project> <lane> <key> <line> <dsig> -- a judged_keys line (HELD) still covers the row
-held() {
-  local k="$1"$'\t'"$2"$'\t'"$3"
-  [ -n "${HELD["$k"$'\t'"$4"$'\t'"$5"]+x}" ] || [ -n "${HELD["$k"$'\t'"$4"$'\t*']+x}" ] || [ -n "${HELD["$k"$'\t*\t*']+x}" ]
-}
 
 # np <profile> <args...> -> notes, under that profile, or notes' own default when it is empty
 # (a hand `start` may leave the profile to the CLI).

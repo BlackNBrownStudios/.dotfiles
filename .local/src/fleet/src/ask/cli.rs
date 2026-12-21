@@ -172,6 +172,12 @@ fn decision_in(root: &Path, args: &[String]) -> Result<String, (i32, String)> {
     })
 }
 
+/// The human's decision on ask `id` as `decision` prints it, empty for one they have not answered
+/// or one that cannot be read.
+pub(crate) fn human_decision(root: &Path, id: &str) -> String {
+    decision_in(root, &[id.to_string()]).unwrap_or_default()
+}
+
 /// Each option the answer names, one a line; nothing for an ask with no options or no answer.
 fn answer_names_in(root: &Path, args: &[String]) -> Result<String, (i32, String)> {
     let (_, ask) = ask_named(root, args, "answer-names")?;

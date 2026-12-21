@@ -789,7 +789,7 @@ take_approved_rows() {
     | ((.tags_cased // .tags // []) | map(select(startswith("ask/")))) as $a | select($a | length > 0)
     | "\(.id)\t\((.tags_cased // .tags // []) | join(" "))\t\({profile: (.profile // ""), project, owner, raw: (.raw // .text // "")} | tojson)"' <<<"$board")
   [ -n "$rows" ] || return 0
-  row_holds_load '' < <(cut -f1,3 <<<"$rows" | jq -Rr 'split("\t") | "\(.[0])\t\(.[1] | fromjson | .raw)"')   # one store call, not one a row
+  row_holds_load '' < <(cut -f3 <<<"$rows" | jq -r .raw)   # one store call, not one a row
   v=$(latest_verdicts)
   keys=$(capability_keys "$DISPATCH_CAPABILITIES_DOC" | jq -Rsc 'split("\n") | map(select(length > 0))')
   while IFS=$'\t' read -r -u 3 id tags c; do
@@ -880,77 +880,14 @@ cmd_fill() {
   [ -z "$unj" ] || jq -r '"unjudged  \(.project) (\(.stage)) \(.owner): \(.key)"' <<<"$unj"
 }
 
-# t3_held <project> <key> <row body> [judging] -> rc 0 when the tier-3 gate leaves the row with the human: a tag or
-# kind on the human-merge list (t3_skip_into), a skip_words match the auth-pr rule does not take (authpr_row), or the
-# human owns it.
-t3_held() {
-  local skip
-  t3_skip_into skip "$3" tags; [ -z "$skip" ] || return 0
-  { t3_skip_into skip "$3"; [ -n "$skip" ] && ! authpr_row "$1" "$2" "${3%%<!--*}" "${4:-}"; } || row_human_owned "$3"
-}
-
-# t3_rows <judged> [judging] -> the open agent-owned rows on the agent board of every DISPATCH_PROFILES project at stage dev or later (a draft: its stage rollup row and the rows under it, draft-scope)
-# that a worker may not take because of tier alone: no tier tag below 3 and not on the human-merge list
-# (t3_held), save an auth row authpr_row lets through (judging: unjudged_rows, so the judge sees it). `order` is the
-# row's place on its board, newest first; `rank` puts what the human asked for, then observer rows,
-# first (cleanup rows rank by kinds.json like any other, in t3_picks).
-# A row with a gate not yet clear is left out, as a #plan row is, and one whose gates all cleared is
-# `gated` (cmd_candidates); none when the gates could not be read (GATES_FAILED). ONLY_PROJECT: that project alone.
-t3_rows() {
-  local judged="$1" judging="${2:-}" prof name sheet _v stage draft scope repo key text body t line n x planned dj dsig board gates pidle recs
-  local prio priority cleanup sprint uncommitted rsize signed t3tier _w wrc=0
-  held_load "$judged"
-  if ! declare -p DET >/dev/null 2>&1; then
-    local -A DET=() PLN=() PAR=() RNK=() FLT=() GAT=() RLD=()
-    load_extras
-  fi
-  [ -z "${GATES_FAILED:-}" ] || return 0
-  load_kinds
-  for prof in $DISPATCH_PROFILES; do
-    while IFS=$'\t' read -r name sheet _v _; do
-      [ -n "$name" ] || continue
-      [ -z "${ONLY_PROJECT:-}" ] || [ "$name" = "$ONLY_PROJECT" ] || continue
-      [ -z "$(off_project "$name")" ] || continue
-      stage=$(stage_of "$sheet"); draft=$(stage_scope "$stage") || continue
-      repo=$(project_repo_path "$name")
-      [ -n "$repo" ] && [ -d "$repo" ] || continue
-      pidle=$(pool_idle_of "$name")
-      n=0
-      board=$(rows "$prof" "$name" agent); scope=${draft:+$(dispatch_store draft-scope <<<"$board")}
-      board_facts_load "$name" agent "$board" || wrc=1
-      recs=''   # one record a row, one `store candidate-rows` a board, as cmd_candidates
-      while IFS=$'\t' read -r key text; do
-        [ -n "$key" ] || continue
-        n=$(( n + 1 ))
-        case "$text" in '- [ ]'*) ;; *) continue ;; esac
-        [ -z "$draft" ] || in_draft_scope "$scope" "$key" || continue
-        [ -n "${WF[$key]+x}" ] || continue
-        # t3tier: an untagged row on a lane no untagged worker reads is tier 3, as the walk's nobody says
-        IFS=$ROW_US read -r _w t t3tier _w _w _w _w _w line dsig prio priority rsize <<<"${WF[$key]}"
-        [ -z "$t" ] || [ "$t" = 3 ] || continue
-        body=${text#- \[ \] }
-        t3_held "$name" "$key" "$body" "$judging" && continue   # human-merge (save an auth-pr row), or the human's
-        [ -z "${PLN["$name"$'\t'agent$'\t'"$key"]:-}" ] || continue
-        row_off_set "$name" "$key" "$text"; [ -z "$OFF" ] || continue
-        gates=${GAT["$name"$'\t'agent$'\t'"$key"]:-}
-        [ -z "$gates" ] || [ -z "$(gate_wait "$gates" "$key")" ] || continue
-        # A gated row starts with no verdict (t3_ready), so only a #tier/3 tag makes one tier 3 here;
-        # an untagged one stays with the worker path, where the board worker takes it.
-        [ -z "$gates" ] || [ "$t" = 3 ] || continue
-        x=${DET["$name"$'\t'agent$'\t'"$key"]:-$'0\t""'}
-        planned=${x%%$'\t'*} dj=${x#*$'\t'}
-        held "$name" agent "$key" "$line" "$dsig" && continue
-        cleanup=${CLEANUP_OF[$name$'\t'$text]:-1}
-        row_sprint_set "$name" "$key"; sprint=$SPRINT uncommitted=$UNCOMMITTED signed=''; ! signed_ok "$gates" || signed=1
-        recs+="$key$ROW_US$text$ROW_US$dj$ROW_US$dsig$ROW_US$planned$ROW_US$body$ROW_US$line$ROW_US$prio$ROW_US$priority$ROW_US"
-        recs+="$n$ROW_US$rsize$ROW_US$cleanup$ROW_US${RNK["$name"$'\t'agent$'\t'"$key"]:-null}$ROW_US$sprint$ROW_US$uncommitted$ROW_US$gates$ROW_US$t3tier$ROW_US$signed$ROW_RS"
-      done <<<"$board"
-      [ -z "$recs" ] || dispatch_store candidate-rows --mode t3 --profile "$prof" --project "$name" --stage "$stage" \
-        --repo "$repo" --observer "$DISPATCH_T3_OBSERVER" --pidle "$pidle" <<<"$recs" || wrc=1
-    done < <(notes --profile "$prof" projects 2>/dev/null)
-  done
-  return "$wrc"
-}
+# t3_rows <judged> [judging] -> the open agent-owned rows on the agent board of every DISPATCH_PROFILES project at
+# stage dev or later (a draft: its stage rollup row and the rows under it) that a worker may not take because of tier
+# alone: no tier tag below 3 and not on the human-merge list, save an auth row the auth-pr rule lets through (judging:
+# unjudged_rows, so the judge sees it). `order` is the row's place on its board, newest first; `rank` puts what the
+# human asked for, then observer rows, first (cleanup rows rank by kinds.json like any other, in t3_picks). A row with
+# a gate not yet clear is left out, as a #plan row is, and one whose gates all cleared is `gated` (cmd_candidates);
+# none when the gates could not be read (GATES_FAILED). The walk is candidates.rs.
+t3_rows() { walk_store t3 "$1" "${2:-}"; }
 
 # t3_ready <rows> -> the t3_rows whose verdict, under a policy that still defines its rule and for the row's current
 # text, is a `dispatch` the judge read as tier 3, S or M, clear, agent-only and in one area, with that

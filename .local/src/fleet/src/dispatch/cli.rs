@@ -28,6 +28,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         .or_else(|| route(c, super::rowfacts::OPS))
         .or_else(|| route(c, super::walk::OPS))
         .or_else(|| route(c, super::rank::OPS))
+        .or_else(|| route(c, super::candidates::OPS))
         .or_else(|| route(c, super::walkload::OPS))
         .or_else(|| route(c, super::pace::OPS))
         .or_else(|| route(c, super::ladder::OPS))

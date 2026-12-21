@@ -15,10 +15,10 @@ use std::process::{Command, Stdio};
 
 pub const VERBS: &[(&str, Verb)] = &[
     ("verdicts", |_| {
-        lines(latest().and_then(|r| Ok(reads::verdict_lines(&r, &plan_rules()?))))
+        lines(latest(None).and_then(|r| Ok(reads::verdict_lines(&r, &plan_rules()?))))
     }),
     ("report", |_| {
-        lines(latest().and_then(|r| Ok(reads::report_lines(&r, &sig()?))))
+        lines(latest(None).and_then(|r| Ok(reads::report_lines(&r, &sig()?))))
     }),
     ("row-tries", row_tries),
     ("item-tier", item_tier),
@@ -69,17 +69,21 @@ fn plan_rules() -> Result<String, i32> {
         .unwrap_or_else(|| reads::PLAN_RULES_DEFAULT.to_string()))
 }
 
-/// `latest_verdicts`: each row's latest verdict as a JSON line; nothing for no verdicts file.
-fn latest() -> Result<Vec<String>, i32> {
+/// `latest_verdicts`: each row's latest verdict of `file` (none: the store's) as a JSON line;
+/// nothing for no verdicts file.
+pub(super) fn latest(file: Option<PathBuf>) -> Result<Vec<String>, i32> {
     let c = conf()?;
     let refuse = |e: String| {
         say("fleet-dispatch", &e);
         EX_CONFIG
     };
-    let file = verdicts_file().map_err(|e| {
-        say("fleet-dispatch", &e);
-        2
-    })?;
+    let file = match file {
+        Some(f) => f,
+        None => verdicts_file().map_err(|e| {
+            say("fleet-dispatch", &e);
+            2
+        })?,
+    };
     let Ok(text) = std::fs::read(&file) else {
         return Ok(Vec::new());
     };
@@ -120,7 +124,7 @@ fn lines(r: Result<Vec<String>, i32>) -> i32 {
 
 /// `policy_sig`: the policy file is `$DISPATCH_POLICY`, else the PROMPT of dispatch-judge.conf; the
 /// capabilities doc is `$DISPATCH_CAPABILITIES_DOC`, else the checkout's `.local/src/docs/capabilities.md`.
-fn sig() -> Result<String, i32> {
+pub(super) fn sig() -> Result<String, i32> {
     let set = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     let policy = set("DISPATCH_POLICY").unwrap_or_else(|| {
         let dir = set("AGENTCTL_CONF_DIR").map_or_else(

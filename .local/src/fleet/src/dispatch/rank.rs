@@ -107,12 +107,12 @@ pub(super) const OPS: &Ops = &[
 ];
 
 /// What one board's records share.
-struct Board<'a> {
-    profile: &'a str,
-    project: &'a str,
-    stage: &'a str,
-    repo: &'a str,
-    pidle: &'a str,
+pub(super) struct Board<'a> {
+    pub(super) profile: &'a str,
+    pub(super) project: &'a str,
+    pub(super) stage: &'a str,
+    pub(super) repo: &'a str,
+    pub(super) pidle: &'a str,
 }
 
 /// The day a walk ranks against: `YYYY-MM-DD`, as `date +%F` and DISPATCH_TODAY give it.
@@ -136,7 +136,7 @@ pub(super) struct Regs {
 }
 
 impl Regs {
-    fn new() -> Regs {
+    pub(super) fn new() -> Regs {
         let tag = |t: &str| {
             Ere::new(&format!(
                 "(^|[[:space:]])#{t}([01][0-9])([0-3][0-9])([[:space:]]|$)"
@@ -322,7 +322,7 @@ fn fields<'a>(f: &[&'a str], n: usize) -> Result<Vec<&'a str>, String> {
 }
 
 /// A cmd_candidates record's object, before it is ranked.
-fn open_row(b: &Board, active: &Value, f: &[&str]) -> Result<Value, String> {
+pub(super) fn open_row(b: &Board, active: &Value, f: &[&str]) -> Result<Value, String> {
     let f = fields(f, 27)?;
     let (plan, planned, fault) = (fj(f[5])?, fj(f[4])?, fj(f[18])?);
     let mut v = Value::obj(vec![
@@ -379,7 +379,11 @@ fn open_row(b: &Board, active: &Value, f: &[&str]) -> Result<Value, String> {
 
 /// A t3_rows record's object: tier 3 by the gate, ranked `rank` -1 for what the human asked for,
 /// 0 for an observer row (`obs`, case-blind; empty matches every row, as jq's `test("")` did), else 1.
-fn t3_row(b: &Board, (req, obs, any): (&Ere, &Ere, bool), f: &[&str]) -> Result<Value, String> {
+pub(super) fn t3_row(
+    b: &Board,
+    (req, obs, any): (&Ere, &Ere, bool),
+    f: &[&str],
+) -> Result<Value, String> {
     let f = fields(f, 18)?;
     let (planned, order, body) = (fj(f[4])?, fj(f[9])?, f[5]);
     let row_tier = match f[16] {
