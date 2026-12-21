@@ -18,7 +18,6 @@
 #   fleet-dispatch starved           rc 1 naming an urgent or high queue item no pass has started in DISPATCH_STARVED_MIN,
 #                                    an urgent one from the human even under a dispatch hold or load,
 #                                    or board rows no pass has judged in that time (the human here or away; not at a full fleet),
-#                                    or a queue under the low water (DISPATCH_LOW_WATER) with rows to pick and no start in twice that,
 #                                    or any slug in two active queue files (store op queue-twins), which nothing else clears,
 #                                    or a fill held on a board behind origin on every pass for that long with rows to pick, starts or not,
 #                                    or a queue item with a board row held that long on what the row could carry (held_queued), starts or not,
@@ -75,7 +74,7 @@
 # (dispatchable) less DISPATCH_OFF_PROJECTS (off_project), never a list per worker. A worker marked `untagged`
 # takes rows with no `#worker` tag instead, and with no `#tier` tag the judge's reading decides.
 # The human assigns `fleet` rows; agents may assign `requested` rows, which must carry `#requested`.
-# The queue comes first, and the board tops it up while fewer than DISPATCH_LOW_WATER items are runnable.
+# The queue comes first, then the board: each pass promotes every row the board offers, however deep the queue is.
 # A board item starts under the same gates as any queue item, the human here or away.
 # Facts are code; the judgment (is this row clear, agent-only, in one area and really that tier?)
 # is one model call per pass against policy.md, cached per row in verdicts.jsonl until the
@@ -146,7 +145,7 @@ set -uo pipefail
 # matching vocabulary the judge policy names, and switches whose empty value is off.
 export DISPATCH_CONF="${DISPATCH_CONF:-$HOME/.config/agentctl/agents/fleet-dispatch.conf}"   # exported, as DISPATCH_WORKERS/KINDS/CLASSES are: `agent-core settings` reads each as a conf path
 DISPATCH_CONF_KEYS=(
-  DISPATCH_PROFILES DISPATCH_LOW_WATER DISPATCH_ORPHAN_HOURS DISPATCH_ORPHAN_ROW_HOURS
+  DISPATCH_PROFILES DISPATCH_ORPHAN_HOURS DISPATCH_ORPHAN_ROW_HOURS
   DISPATCH_MAX_LOAD
   DISPATCH_HOST_MEM_MIN_PCT DISPATCH_START_LOAD
   DISPATCH_FIX_TRIES DISPATCH_SKIP_TTL_HOURS DISPATCH_TRAINEE_REVIEW_HOURS
@@ -316,7 +315,7 @@ CANDIDATES="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/candid
 ROW_STATE="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/row-state.json"   # the last real pass's `row-state --dry-run --json` (row_state_write), which starved reads and route moves rows from
 ROW_STATE_PREV="${ROW_STATE%.json}.prev.json"   # the pass before's, so starved names a row unowned on two passes in a row
 ROW_STATE_FAIL="${ROW_STATE%.json}.fail.json"   # {since, n, why}: the passes in a row whose row_state_write failed (row_state_failed), which starved pages on (row_state_failing); a written record removes it
-STARVED_REC="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/starved.json"   # the last `starved` run's branches, {ts, starve_hold, starve_item, starve_twin, starve_rowstate, starve_rows, starve_unjudged, starve_low, starve_fill, starve_failing, starve_stalled, starve_held}, each 0 unless that run tripped on it (starve_rows: how many rows) (store op starve-record), which stats publishes for the hub's starve line
+STARVED_REC="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/starved.json"   # the last `starved` run's branches, {ts, starve_hold, starve_item, starve_twin, starve_rowstate, starve_rows, starve_unjudged, starve_fill, starve_failing, starve_stalled, starve_held}, each 0 unless that run tripped on it (starve_rows: how many rows) (store op starve-record), which stats publishes for the hub's starve line
 FILL_HELD_REC="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/fill-held"   # `<passes> <first epoch> <last epoch>`: how many real passes in a row held their fill on a board behind origin, since when, and when the last pass wrote it (fill_held_record), which starved reads (fill_held_streak); this machine's, as the passes are the lease holder's
 ITEM_SKIPS="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/item-skips.tsv"   # <slug> TAB <gate id> TAB <epoch>: the gate each held queue item last had a skipped event for (item_skip); derived, so out of the autocommitted agent store
 PASS_HELD="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/pass-held.tsv"   # <slug> TAB <gate id> TAB <cause>: each item the last real pass (and the kicks since) held, every pass (item_skip, pass_held); headroom counts it as held_by, and the pass steps line carries that; derived

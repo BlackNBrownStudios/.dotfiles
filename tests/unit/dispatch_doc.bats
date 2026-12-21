@@ -1,9 +1,7 @@
 #!/usr/bin/env bats
 # fleet-dispatch/docs/contract.md leads each behaviour bullet with the verb it describes. Each
 # verb it names must be one fleet-dispatch dispatches, a bash case or a native verb (fleet
-# src/dispatch/verbs.rs), so a renamed verb fails here. Public: runs
-# in CI without the private overlay (the low-water check against the agentctl conf is in
-# queue_doc.bats, which needs it).
+# src/dispatch/verbs.rs), so a renamed verb fails here. Public: runs in CI without the private overlay.
 
 setup() {
   load "../vendor/bats-support/load"

@@ -7,8 +7,8 @@ use crate::json::{self, Value};
 use std::path::Path;
 
 /// The branches `starved` marks, in the record's key order.
-const BRANCHES: [&str; 10] = [
-    "hold", "item", "unjudged", "low", "fill", "failing", "stalled", "held", "twin", "rowstate",
+const BRANCHES: [&str; 9] = [
+    "hold", "item", "unjudged", "fill", "failing", "stalled", "held", "twin", "rowstate",
 ];
 
 /// queue_twins: one line a slug two or more active queue files hold (agent-queue refuses every op
@@ -190,7 +190,7 @@ mod tests {
         let r = starve_record("hold\nrow:a\ntwin\nrow:a\nrow:b\n", 100);
         assert_eq!(
             r.to_json(),
-            "{\"ts\":100,\"starve_hold\":1,\"starve_item\":0,\"starve_unjudged\":0,\"starve_low\":0,\"starve_fill\":0,\"starve_failing\":0,\"starve_stalled\":0,\"starve_held\":0,\"starve_twin\":1,\"starve_rowstate\":0,\"starve_rows\":2}"
+            "{\"ts\":100,\"starve_hold\":1,\"starve_item\":0,\"starve_unjudged\":0,\"starve_fill\":0,\"starve_failing\":0,\"starve_stalled\":0,\"starve_held\":0,\"starve_twin\":1,\"starve_rowstate\":0,\"starve_rows\":2}"
         );
         // NEGATIVE CONTROL: no marks set no branch
         assert!(!starve_record("", 100).to_json().contains(":1,"));

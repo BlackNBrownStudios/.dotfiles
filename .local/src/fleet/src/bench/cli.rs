@@ -100,7 +100,7 @@
 //! - `pipeline-json --now EPOCH --registry FILE --limits FILE --profile P --intake-dir DIR
 //!   --intake-tail N [--ingest FILE] [--conf-dir DIR] [--stopped FILE] [--items FILE] [--done FILE]
 //!   [--feed FILE] [--record FILE] [--verdicts FILE] [--headroom FILE] [--passes FILE]
-//!   [--low-water N] [--holder HOST]`: chain.sh's pipeline snapshot, compact, over the reads it
+//!   [--holder HOST]`: chain.sh's pipeline snapshot, compact, over the reads it
 //!   gathered; a source with no flag is one it could not read, so its numbers are null. Exits 1
 //!   when the stage registry cannot be read.
 
@@ -945,7 +945,7 @@ fn scores_cmd(c: &Call) -> Result<(), Fail> {
 
 /// pipeline-json: the pipeline snapshot over the sources chain.sh gathered.
 fn pipeline_cmd(c: &Call) -> Result<(), Fail> {
-    const OPTIONAL: [&str; 13] = [
+    const OPTIONAL: [&str; 12] = [
         "--ingest",
         "--conf-dir",
         "--stopped",
@@ -956,7 +956,6 @@ fn pipeline_cmd(c: &Call) -> Result<(), Fail> {
         "--verdicts",
         "--headroom",
         "--passes",
-        "--low-water",
         "--holder",
         "--intake-dir",
     ];
@@ -969,10 +968,6 @@ fn pipeline_cmd(c: &Call) -> Result<(), Fail> {
     ];
     flags_only(c, &[&OPTIONAL[..], &required].concat())?;
     let path = |f: &str| c.flag(f).map(Path::new);
-    let low_water = match c.flag("--low-water") {
-        Some(_) => Some(whole::<f64>(c, "--low-water")?),
-        None => None,
-    };
     let src = pipeline::Sources {
         t: whole(c, "--now")?,
         registry: Path::new(need(c, "--registry")?),
@@ -990,7 +985,6 @@ fn pipeline_cmd(c: &Call) -> Result<(), Fail> {
         verdicts: path("--verdicts"),
         headroom: path("--headroom"),
         passes: path("--passes"),
-        low_water,
         holder: c.flag("--holder").unwrap_or(""),
     };
     print(&(pipeline::json(&src).map_err(Fail::Read)?.to_json() + "\n"))

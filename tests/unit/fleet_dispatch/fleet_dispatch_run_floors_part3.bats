@@ -117,18 +117,16 @@ load 'fleet_dispatch_run_floors'
   full_fleet
   row game human sp-1 "- [ ] fix(game): boss soft-locks #urgent $T <!-- id:sp-1 -->"
   verdict game human sp-1 dispatch S 1 boss
-  # The top-up queues up to DISPATCH_LOW_WATER at a full fleet; one queued item already meets that low water,
-  # so the low-water fill (which promotes any row whatever holds starts) takes nothing.
-  export DISPATCH_LOW_WATER=1
-  queued_item filler low "$(date -u +%FT%TZ)"
-  # Negative control: no open sprint, so the row stays on the board behind the full target.
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  [ -z "$(qitem queued sp-1)" ] || fail "the row was queued with no sprint open"
+  # Negative control: a row off the sprint, which the sprint top-up leaves to the pass's own promote.
+  row game human sp-2 "- [ ] fix(game): menu flicker #urgent $T <!-- id:sp-2 -->"
+  verdict game human sp-2 dispatch S 1 menu
   jq -nc '[{project: "game", queued: false, tasks: [{id: "sp-1", state: "open"}]}]' > "$NOTES_FIXTURE/board.sprints"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'queued 1 dispatchable row(s) of the open sprint ahead of the queue pass'
   [ -n "$(qitem queued sp-1)" ] || fail "the open sprint's row was not queued"
+  grep -q '^tags:.*sprint' "$(qitem queued sp-1)" || fail "the sprint row's item has no sprint tag"
+  [ -n "$(qitem queued sp-2)" ] || fail "the pass's promote did not queue the off-sprint row"
+  ! grep -q '^tags:.*sprint' "$(qitem queued sp-2)" || fail "the off-sprint row was queued as a sprint row"
   refute_output --partial 'started queue item sp-1'
 }
