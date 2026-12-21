@@ -270,6 +270,9 @@ pub struct Costs {
     /// The `work` cut's map, `.config/spend-work/classes` as the read found it.
     #[serde(default)]
     pub classes: Classes,
+    /// The CPU block's runs, `queue-baseline cpu --record` in the perf store, oldest first.
+    #[serde(default)]
+    pub cpu: Vec<crate::service_cpu::Run>,
 }
 
 /// The queue items a read found, by slug.
@@ -290,6 +293,8 @@ pub struct Paths {
     pub budget: PathBuf,
     /// `claude-acct gateway`'s snapshot.
     pub gateway: PathBuf,
+    /// `queue-baseline cpu --record`'s runs.
+    pub cpu: PathBuf,
 }
 
 impl Paths {
@@ -302,6 +307,7 @@ impl Paths {
             fleet_cost: crate::boards::fleet_cost(),
             budget: crate::boards::budget(),
             gateway: crate::boards::gateway_snapshot(),
+            cpu: agent_core::store::path("perf").join("cpu.jsonl"),
         }
     }
 }
@@ -497,6 +503,9 @@ fn read_files(c: &mut Costs, paths: &Paths, now: i64) {
     let today = local_date(now, "%Y-%m-%d");
     c.spend_days = crate::spend_history::read(&paths.tokens);
     c.history = crate::spend_history::build(&c.spend_days, &today);
+    let (cpu, cpu_err) = crate::service_cpu::read(&paths.cpu);
+    c.cpu = cpu;
+    c.errors.extend(cpu_err.map(|e| Shown::note(&e)));
     read_cash(c, paths, now);
 }
 
@@ -1261,6 +1270,8 @@ pub struct Board {
     /// the window (the snapshots are nightly).
     pub tokens: Option<crate::tokens::Tokens>,
     pub sections: sections::Block,
+    /// The CPU block: each recorded service CPU run against the oldest (the P2 baseline).
+    pub cpu: crate::service_cpu::Block,
     pub sources: Vec<Source>,
     pub errors: Vec<Shown>,
     /// This cut's columns, the only ones drawn.
@@ -1448,6 +1459,7 @@ pub fn board(
         consumers,
         tokens: c.tokens.clone(),
         sections: sections::board(&c.sections, sec),
+        cpu: crate::service_cpu::board(&c.cpu),
         sources: sources(c),
         errors: c.errors.clone(),
         columns: cols,

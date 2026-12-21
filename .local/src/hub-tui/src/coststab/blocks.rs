@@ -1,4 +1,4 @@
-//! The costs tab's burn, consumers, sections and history blocks.
+//! The costs tab's burn, consumers, sections, cpu and history blocks.
 
 use super::*;
 
@@ -389,6 +389,47 @@ pub(super) fn sections(b: &Block, open: bool, p: Palette, w: usize) -> Vec<Line<
                     )
                 })
             }),
+            ..Default::default()
+        }
+        .fit(w, p.head()),
+    );
+    if let Some(more) = crate::fmt::older(b.rows.len(), shown, p) {
+        out.push(more);
+    }
+    for n in &b.notes {
+        out.push(clip_line(Line::styled(n.full().to_string(), p.dim()), w));
+    }
+    out.push(Line::raw(""));
+    out
+}
+
+/// The CPU block: the headline, then one row per recorded run and service (newest run first),
+/// then what cores mean. No run recorded draws nothing.
+pub(super) fn cpu(b: &hub_core::service_cpu::Block, p: Palette, w: usize) -> Vec<Line<'static>> {
+    if b.table.is_none() {
+        return vec![];
+    }
+    let mut out = vec![clip_line(
+        Line::from(vec![
+            Span::styled("CPU  ", p.head()),
+            Span::raw(b.head.full().to_string()),
+        ]),
+        w,
+    )];
+    let shown = b.rows.len().min(hub_core::layout::FOLD_ROWS);
+    let at = |k: &str| b.columns.iter().position(|c| *c == k);
+    // The service, its cores and the change never drop; the run's own figures go first.
+    let order = ["unit", "cores", "change", "run", "at", "cpu_s", "wall_h", "runs"];
+    out.extend(
+        Table {
+            header: b.headers.clone(),
+            rows: b.rows[..shown]
+                .iter()
+                .map(|r| r.iter().map(|c| cell(c.clone(), Style::new())).collect())
+                .collect(),
+            keep: order.iter().filter_map(|k| at(k)).collect(),
+            right: (3..b.columns.len()).collect(),
+            cap: vec![(0, 40)],
             ..Default::default()
         }
         .fit(w, p.head()),

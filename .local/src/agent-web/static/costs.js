@@ -42,6 +42,7 @@ const COST_TABLES = {
   d: costTable("d", "costs-day", (d) => d.day?.table, (d) => dayRows(d.day)),
   c: costTable("c", "costs-cons", (d) => d.consumers?.table, (d) => consumerRows(d.consumers)),
   s: costTable("s", "costs-sec", (d) => d.sections?.table, (d) => sectionRows(d.sections)),
+  u: costTable("u", "costs-cpu", (d) => d.cpu?.table, (d) => cpuRows(d.cpu)),
   b: costTable("b", "costs-bill", (d) => d.budget?.table, (d) => billRows(d.budget)),
   gr: costTable("gr", "costs-grp", (d) => d.day?.group_table, (d) => groupRows(d.day)),
   h: costTable("h", "costs-per", (d) => d.history?.table, (d) => periodRows(d.history)),
@@ -522,10 +523,28 @@ function costsSections(d) {
     { k: "sections", id: "sec-sections", open: secOpen(cost.open, "sections") });
 }
 
+// The CPU block (hub_core::service_cpu, the TUI's coststab/blocks.rs `cpu`): each recorded
+// queue-baseline run, cores per service against the oldest run (the P2 baseline). Cells come printed.
+function cpuRows(b) {
+  const cells = (r) => `<tr>` + r.map((c, i) => `<td class="${i > 2 ? "n" : ""}">${esc(c)}</td>`).join("") + `</tr>`;
+  return tblPanel(tblHead(b.table, Object.fromEntries(b.columns.map((k, i) => [k, i > 2 ? [b.headers[i], "n"] : [b.headers[i]]]))),
+    b.rows.map(cells).join(""));
+}
+
+function costsCpu(d) {
+  const b = d.cpu;
+  if (!b || !b.table) return "";
+  return fold("csec", secHead("", "CPU", tblCount(b.table)),
+    `<div class="panel">${esc(shownFull(b.head))}</div>` +
+    tblBlock("u", "costs-cpu", b.table, "search, or unit:agent-web", () => cpuRows(b)) +
+    `<div class="muted fold">${b.notes.map((n) => esc(shownFull(n))).join(" ")}</div>`,
+    { k: "cpu", id: "sec-cpu", open: secOpen(cost.open, "cpu") });
+}
+
 // The page is the layout's inner tabs (hub_core::layout, app.js INNER_TABS): the strip first, then
 // each section inside its inner tab's group in the layout's order (Spend: the tile row, the spend table,
 // the history chart and period rows, the outcomes table, the sections table; Limits: burn, allowance,
-// consumers; Tokens: tokens, langfuse; Budget).
+// consumers, cpu; Tokens: tokens, langfuse; Budget).
 function costsHead(d) {
   const asOf = (d.sources || []).map((s) => `<span class="${s.stale ? "warn" : "muted"}">${esc(s.name)} ${s.as_of ? when(s.as_of) : NO_DATA}</span>`).join(" &middot; ");
   const g = d.grafana ? ` <a class="glink" href="${esc(d.grafana)}" target="_blank" rel="noopener">trends in Grafana</a>` : "";
@@ -543,7 +562,7 @@ function costsTail(d) {
   const note = `<div class="muted fold">${d.unpriced ? `<span class="warn">${esc(d.unpriced)}.</span> ` : ""}Rows: ${esc(d.source)}.${ev} ` +
     `${d.table.shown} of ${d.table.total} rows, ${d.unpriced ? "-" : usd(d.shown_usd)}.</div>`;
   // Sections sits under the table on Spend, then the Limits and Tokens sections, as the layout lists them.
-  return innerWrap("costs", "table", note) + innerWrap("costs", "sections", costsSections(d)) + innerWrap("costs", "burn", costsBurn(d)) + innerWrap("costs", "allowance", costsAllowance(d)) + innerWrap("costs", "consumers", costsConsumers(d)) +
+  return innerWrap("costs", "table", note) + innerWrap("costs", "sections", costsSections(d)) + innerWrap("costs", "burn", costsBurn(d)) + innerWrap("costs", "allowance", costsAllowance(d)) + innerWrap("costs", "consumers", costsConsumers(d)) + innerWrap("costs", "cpu", costsCpu(d)) +
     innerWrap("costs", "tokens", tokensSection(d)) +
     innerWrap("costs", "langfuse", langfuseSection(d)) +
     innerWrap("costs", "budget", budgetSection(d));
