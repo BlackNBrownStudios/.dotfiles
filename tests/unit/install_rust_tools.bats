@@ -135,3 +135,14 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   run grep -c '^cargo ' "$LOG"
   assert_output 1
 }
+
+@test "an installer build of a workspace member's bin runs in that member's dir, so cargo selects that package alone; timebox builds at its own root (ar-10965)" {
+  # From .local/src cargo selects every member: fleet's default `front` then lands in hub-core's build and fails it.
+  stub cargo 'printf "cargo %s in %s\n" "$*" "$PWD" >>"'"$LOG"'"'
+  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run build_local_rust_tools hub timebox agent-queue
+  assert_success
+  run grep '^cargo ' "$LOG"
+  assert_output "$(printf '%s\n' "cargo build --release --bin hub in $HOME/.dotfiles/.local/src/hub-tui" \
+    "cargo build --release --bin timebox in $HOME/.dotfiles/.local/src/timebox" \
+    "cargo build --release --bin agent-queue in $HOME/.dotfiles/.local/src/fleet")"
+}

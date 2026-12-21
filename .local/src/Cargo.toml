@@ -1,7 +1,8 @@
 # The one Cargo workspace of the dotfiles' Rust: one Cargo.lock and one target/ (.local/src/target)
 # for every crate here but timebox, which keeps a workspace of its own. A tool's binary builds at
-# .local/src/target/release/<bin> (`cargo build --release --bin <bin>` from this directory), where the
-# .local/bin links point. Why one tree: nine lockfiles and target dirs built fleet and agent-core
+# .local/src/target/release/<bin> (`cargo build --release --bin <bin>` from its member's directory: one
+# cargo run from here selects every member and unifies their features, so fleet's default `front` lands in
+# hub-core's build and fails it), where the .local/bin links point. Why one tree: nine lockfiles and target dirs built fleet and agent-core
 # again in hub-core, hub-tui and agent-web (ar-10965).
 [workspace]
 resolver = "2"

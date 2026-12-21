@@ -70,20 +70,30 @@ crate_links_at() {
   done
 }
 
-# bin_crate <checkout> <bin> -> the workspace member dir (relative to <checkout>) whose Cargo.toml
+# bin_crate <checkout> <bin> [rev] -> the workspace member dir (relative to <checkout>) whose Cargo.toml
 # declares [[bin]] <bin>, the crate a tool's code and deploy-check live in now that every member builds
-# into the one .local/src/target; fails when no member does
+# into the one .local/src/target; read at [rev] when given (a pull builds a head whose members the checkout
+# lacks yet); fails when no member does
 bin_crate() {
-  local m d
-  for m in "$1"/.local/src/*/Cargo.toml; do
-    d=${m%/Cargo.toml}
-    ws_member "$1" "${d##*/}" || continue
-    awk -v b="$2" '/^\[/ { s = ($0 == "[[bin]]") } s && $1 == "name" && $3 == "\"" b "\"" { f = 1; exit } END { exit !f }' "$m" 2>/dev/null || continue
-    m=${m#"$1/"}
-    printf '%s\n' "${m%/Cargo.toml}"
+  local d
+  for d in $(crate_file "$1" .local/src/Cargo.toml "${3:-}" | sed -n 's/^[[:space:]]*"\([^"]*\)",\{0,1\}$/\1/p'); do
+    crate_file "$1" ".local/src/$d/Cargo.toml" "${3:-}" |
+      awk -v b="$2" '/^\[/ { s = ($0 == "[[bin]]") } s && $1 == "name" && $3 == "\"" b "\"" { f = 1 } END { exit !f }' || continue
+    printf '.local/src/%s\n' "$d"
     return 0
   done
   return 1
+}
+
+# crate_file <checkout> <path> [rev] -> <path>'s content, at [rev] when given, else on disk
+crate_file() { if [ -n "${3:-}" ]; then git -C "$1" show "$3:$2" 2>/dev/null; else cat "$1/$2" 2>/dev/null; fi; }
+
+# bin_build_dir <checkout> <root> <bin> -> the dir a build of <bin> runs in: its workspace member's, so cargo
+# selects that package alone and no other member's features unify into it (fleet's default `front` on hub-core's
+# fleet-tools fails hub-core's build, ar-10965); <root> for a crate outside the workspace
+bin_build_dir() {
+  local m
+  if m=$(bin_crate "$1" "$3"); then printf '%s\n' "$1/$m"; else printf '%s\n' "$2"; fi
 }
 
 # ws_member <checkout> <dir name> -> succeeds when .local/src/<dir name> is a member the workspace's

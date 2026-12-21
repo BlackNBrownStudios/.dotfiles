@@ -56,7 +56,7 @@ cmd_run() {
   done
   [ -n "$out" ] || die "run needs -o <outdir>"
   core=$(readlink -f "$core") && "$core" pick uncomment </dev/null >/dev/null 2>&1 ||
-    die "the agent-core $core does not run pick uncomment; build the picker rev's: cargo build --release --manifest-path .local/src/Cargo.toml --bin agent-core"
+    die "the agent-core $core does not run pick uncomment; build the picker rev's: cargo build --release --manifest-path .local/src/fleet/Cargo.toml --bin agent-core"
   mkdir -p "$out" && out=$(cd "$out" && pwd -P)
   if [ -n "$commits" ]; then
     cp "$commits" "$out/commits"

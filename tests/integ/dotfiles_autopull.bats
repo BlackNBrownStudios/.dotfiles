@@ -1049,7 +1049,7 @@ BODY
   assert_success
   assert_line '~: rebuilt q (cargo build --release)'
   run grep -E '^(cargo|deploy)' "$NOTES_FIXTURE/calls.log"
-  assert_output "$(printf '%s\n' 'deploy with q dangles' "cargo build --release --quiet --bin q in $(build_dir)/src/.local/src" 'deploy with q resolves')"
+  assert_output "$(printf '%s\n' 'deploy with q dangles' "cargo build --release --quiet --bin q in $(build_dir)/src/.local/src/fleet" 'deploy with q resolves')"
 }
 
 @test "a pulled file is linked right after the fast-forward, before the pass's own builds, and a pass whose builds change nothing deploys once (ar-6981)" {
@@ -1063,7 +1063,7 @@ BODY
   assert_line --index 1 '~: linked 1 missing file(s) into $HOME (dotfiles-deploy --apply --missing)'
   run grep -E '^(cargo|deploy)' "$NOTES_FIXTURE/calls.log"
   # The incoming head's build runs before the move, so it leaves no pulled file unlinked.
-  local build="cargo build --release --quiet --bin agent-queue in $(build_dir)/src/.local/src"
+  local build="cargo build --release --quiet --bin agent-queue in $(build_dir)/src/.local/src/fleet"
   assert_output "$(printf '%s\n' "$build" deploy "$build")"
 }
 
@@ -1078,7 +1078,7 @@ BODY
   assert_success
   assert_line --regexp '^~/\.dotfiles: fast-forwarded main '
   run grep -E '^(cargo|deploy)' "$NOTES_FIXTURE/calls.log"
-  local build="cargo build --release --quiet --bin agent-queue in $(build_dir)/src/.local/src"
+  local build="cargo build --release --quiet --bin agent-queue in $(build_dir)/src/.local/src/fleet"
   assert_output "$(printf '%s\n' deploy "$build" deploy "$build")"
 }
 
@@ -1165,8 +1165,8 @@ STUB
   assert_line --index 1 --regexp '^~/\.dotfiles: fast-forwarded main '
   # The incoming head's build ran before the move; the pass's own build of the new head is a no-op.
   run grep '^cargo' "$NOTES_FIXTURE/calls.log"
-  assert_output "$(printf '%s\n' "cargo in $(build_dir)/src/.local/src into $(build_dir)/target/.local/src, checkout unmoved" \
-    "cargo in $(build_dir)/src/.local/src into $(build_dir)/target/.local/src, checkout moved")"
+  assert_output "$(printf '%s\n' "cargo in $(build_dir)/src/.local/src/fleet into $(build_dir)/target/.local/src, checkout unmoved" \
+    "cargo in $(build_dir)/src/.local/src/fleet into $(build_dir)/target/.local/src, checkout moved")"
   ! compgen -G "$PUB/.local/src/target/release/q.new.*" >/dev/null || fail 'the copy was left beside the binary'
   run "$HOME/.local/bin/q"
   assert_success

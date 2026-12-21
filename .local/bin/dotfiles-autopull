@@ -544,20 +544,20 @@ notes_live() {
   printf '%s\n' "$live"
 }
 
-# rust_crates <rev> <class> -> "<build root in the checkout><TAB><its binaries, space-separated>" per build of
-# rust_targets <rev> <class>, in its order: one per workspace member (bin_crate) in .local/src, one per other
+# rust_crates <rev> <class> -> "<build root in the checkout><TAB><its binaries, space-separated><TAB><member dir>" per build
+# of rust_targets <rev> <class>, in its order: one per workspace member (bin_crate, built in its dir: bin_build_dir's why), one per other
 # root (timebox), each a build of the named binaries (build_crate). Per member, so one member's broken
 # build (notes) never holds back another's binaries (the fleet fronts) in a staged build.
 rust_crates() {
   local t root key order=()
   local -A bins=()
   while IFS= read -r t; do
-    root=${t%/target/release/*} key=${t%/target/release/*}
-    [ "$root" != "${REPOS[0]}/.local/src" ] || key+=$'\t'$(bin_crate "${REPOS[0]}" "${t##*/}")
+    root=${t%/target/release/*} key=${t%/target/release/*}$'\t'
+    [ "$root" != "${REPOS[0]}/.local/src" ] || key+=$(bin_crate "${REPOS[0]}" "${t##*/}" "$1")
     [ -n "${bins[$key]+x}" ] || order+=("$key")
     bins[$key]+="${bins[$key]:+ }${t##*/}"
   done < <(rust_targets "$1" "$2")
-  for key in ${order[@]+"${order[@]}"}; do printf '%s\t%s\n' "${key%%$'\t'*}" "${bins[$key]}"; done
+  for key in ${order[@]+"${order[@]}"}; do printf '%s\t%s\t%s\n' "${key%%$'\t'*}" "${bins[$key]}" "${key#*$'\t'}"; done
 }
 
 # sync_tree <sha> -> the build tree's sources ($BUILD_TREE/src) at <sha> of the public checkout, by
@@ -591,7 +591,7 @@ build_at() {
   # A runner's or a unit's PATH often lacks rustup's bin dir.
   command -v cargo >/dev/null 2>&1 || PATH="$HOME/.cargo/bin:$PATH"
   local synced=''
-  while IFS=$'\t' read -r crate bins; do
+  while IFS=$'\t' read -r crate bins member; do
     rel=${crate#"${REPOS[0]}"/}
     grep -qxF "$rev $rel $bins" "$BUILD_TREE/failed" 2>/dev/null && continue
     [ -z "$STAGING" ] || ! give_way || return 0
@@ -610,7 +610,7 @@ build_at() {
     }
     # A crate <rev> does not track (a hand-built tool in an untracked dir) has no source to build.
     [ -f "$BUILD_TREE/src/$rel/Cargo.toml" ] || { log "$rel is not tracked at ${rev:0:8}, $bins not rebuilt"; continue; }
-    out=$(build_crate "$BUILD_TREE/src/$rel" "$BUILD_TREE/target/$rel" "$2" "$deadline" "$bins")
+    out=$(build_crate "$BUILD_TREE/src/${member:-$rel}" "$BUILD_TREE/target/$rel" "$2" "$deadline" "$bins")
     rc=$?
     if [ "$rc" -eq 0 ]; then
       for b in $bins; do BUILT+="$crate/target/release/$b"$'\n'; done

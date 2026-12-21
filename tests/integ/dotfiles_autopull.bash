@@ -82,7 +82,7 @@ bins=$(printf '%s\n' "$@" | awk 'b { print; b = 0; next } $0 == "--bin" { b = 1 
 echo "built ${bins% } with the checkout at f=$(cat "$PUB/f")" >>"$NOTES_FIXTURE/calls.log"
 mkdir -p "$CARGO_TARGET_DIR/release"
 for b in $bins; do
-  printf 'built from f=%s at %s\n' "$(cat ../../f)" "$(date +%s%N)" >"$CARGO_TARGET_DIR/release/$b"
+  printf 'built from f=%s at %s\n' "$(cat "${PWD%%/.local/src*}/f")" "$(date +%s%N)" >"$CARGO_TARGET_DIR/release/$b"
   chmod +x "$CARGO_TARGET_DIR/release/$b"
 done
 STUB

@@ -511,6 +511,8 @@ build_local_rust_tools() {
     # shellcheck source=../../lib/build-scope.sh
     . "$HOME/.dotfiles/.local/lib/build-scope.sh"
     build_argv '' cargo build --release --bin
+    # shellcheck source=../../lib/crate-links.sh
+    . "$HOME/.dotfiles/.local/lib/crate-links.sh"
 
     local entry name src
     while IFS= read -r entry; do
@@ -523,7 +525,7 @@ build_local_rust_tools() {
             continue
         fi
         log_info "Building $name (cargo build --release --bin $name)..."
-        if ( cd "$src" && build_slot && "${BUILD_ARGV[@]}" "$name" 7>&- ); then
+        if ( cd "$(bin_build_dir "$HOME/.dotfiles" "$src" "$name")" && build_slot && "${BUILD_ARGV[@]}" "$name" 7>&- ); then
             ln -sf "$src/target/release/$name" "$HOME/.local/bin/$name"
             log_info "✓ Installed $name -> ~/.local/bin/$name"
         else
@@ -533,8 +535,6 @@ build_local_rust_tools() {
 
     # A link the checkout tracks into a crate's build (crate_links: agent-queue) is stow's to place, so
     # it gets no ln here, only the build it dangles without.
-    # shellcheck source=../../lib/crate-links.sh
-    . "$HOME/.dotfiles/.local/lib/crate-links.sh"
     local bin
     while IFS=$'\t' read -r name bin; do
         [[ $# -eq 0 ]] || [[ " $* " == *" $name "* ]] || continue
@@ -544,7 +544,7 @@ build_local_rust_tools() {
             continue
         fi
         log_info "Building $name (cargo build --release --bin $name)..."
-        if ( cd "$src" && build_slot && "${BUILD_ARGV[@]}" "$name" 7>&- ); then
+        if ( cd "$(bin_build_dir "$HOME/.dotfiles" "$src" "$name")" && build_slot && "${BUILD_ARGV[@]}" "$name" 7>&- ); then
             log_info "Built $name, linked by stow as ~/.local/bin/$name"
         else
             log_warn "$name build failed; existing binary (if any) left in place."
