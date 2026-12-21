@@ -543,7 +543,8 @@ so_pr_index() {
 # it, as its PR (#N) or its sha, is VERIFIED. A candidate is a lead, never a defect: a fix often
 # rewrites lines it did not find wrong. The human samples the verified label (`rework --sample`).
 # A PR merged with a merge commit is read by that commit alone, so its branch's lines are not seen.
-: "${SO_REWORK_DAYS:=7}" "${SO_REWORK_VERIFY_DAYS:=30}"
+SO_REWORK_DAYS=7
+: "${SO_REWORK_VERIFY_DAYS:=30}"
 SO_REWORK_FIX_RE='^(fix|revert|hotfix)([^a-z0-9_]|$)'   # on the lowercased subject
 # A path blame skips: docs and data, and the lockfiles a dependency fix regenerates.
 SO_REWORK_NONCODE_RE='([.](md|json|jsonl|txt|lock|lockb)|(^|/)(pnpm-lock[.]yaml|go[.]sum))$'

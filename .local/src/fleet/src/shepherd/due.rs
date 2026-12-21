@@ -18,6 +18,9 @@ use super::{checks, infra, ledger, sys, Ctx};
 use crate::json::Value;
 use std::collections::HashSet;
 
+/// Minutes a session's nudge line waits after it was last nudged.
+const NUDGE_GAP_MIN: i64 = 60; // mechanism: one nudge an hour, so a session has time to act on the last
+
 /// `date -d` of the stamps the shepherd reads (a ledger `at:`, a transcript or GitHub time).
 pub fn epoch_of(t: &str) -> Option<i64> {
     crate::clock::stamp_epoch(t).or_else(|| crate::clock::iso_epoch(t))
@@ -227,7 +230,7 @@ fn held_off(ctx: &Ctx, doc: &Doc) -> HashSet<String> {
             continue;
         }
         let at = nudged_at(&nudges, &sid);
-        if (at > 0 && now - at < ctx.nudge_gap_min * 60)
+        if (at > 0 && now - at < NUDGE_GAP_MIN * 60)
             || last_human_epoch(&sid, 1).is_some_and(|at| now - at < ctx.lease_min * 60)
         {
             held.insert(sid);

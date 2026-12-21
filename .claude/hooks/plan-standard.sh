@@ -20,12 +20,9 @@ case $(jq -r '.tool_name // empty' <<<"$INPUT" 2>/dev/null) in
     edit_path=$(jq -r '.tool_input.file_path // empty' <<<"$INPUT" 2>/dev/null)
     case "$edit_path" in */.agent/plans/*.md | */.claude*/plans/*.md) ;; *) exit 0 ;; esac ;;
 esac
-# hook.plan-standard.MODE: off does nothing, report logs the gaps it would have denied on and allows
-MODE=$(agent-core settings hook-mode plan-standard 2>/dev/null || echo deny)
-[ "$MODE" != off ] || exit 0
-# deny <reason>: the PreToolUse deny, or in report mode the logged line and an allow.
+[ "$(agent-core settings hook-mode plan-standard 2>/dev/null)" != off ] || exit 0
+# deny <reason>: the PreToolUse deny.
 deny() {
-  [ "$MODE" != report ] || { agent-core settings hook-report plan-standard "$1" 2>/dev/null; exit 0; }
   # gate: hook-plan-standard
   jq -nc --arg r "$1" \
     '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
@@ -125,8 +122,6 @@ if [ "$event" = UserPromptSubmit ]; then
   rules=$(grep -E '^(Chain|Phases|Owners|Removes): ' "$DOC")
   ! epic_checked || rules+=$'\n'$(grep -E '^Epic: ' "$DOC")
   rules=$(sed -E 's/ Why: .*//' <<<"$rules")
-  verb="ExitPlanMode is denied unless the plan meets these rules:"
-  [ "$MODE" != report ] || verb="A plan that does not meet these rules is logged (report mode, nothing is denied):"
   # The Overlap: shortlist the ExitPlanMode check holds an `epic: new` plan to, as far as the prompt
   # can tell: shown here the session reads it before it writes the plan, not first in the denial
   # (ar-8073). Fails open: no notes or an empty shortlist adds nothing.
@@ -140,7 +135,7 @@ if [ "$event" = UserPromptSubmit ]; then
         | "- \(.id) (\(.owner // .kind), \(.percent // 0)%)" + ((.text // "") | tostring | gsub("\\s+"; " ") | if . == "" then "" else ": " + .[:100] end)' 2>/dev/null)
     [ -z "$near" ] || rules+=$'\n'"The $board rows, epics and plans closest to this prompt (the top 8; the check names every id of the shortlist for your epic title, on the board your plan's rows name, so for an epic: new run notes ptask <board> similar --epic -- \"<your epic title>\" first):"$'\n'"$near"
   fi
-  jq -nc --arg c "Plan standard for $label. $verb
+  jq -nc --arg c "Plan standard for $label. ExitPlanMode is denied unless the plan meets these rules:
 $rules
 Full text and where to look: $DOC" \
     '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $c}}'

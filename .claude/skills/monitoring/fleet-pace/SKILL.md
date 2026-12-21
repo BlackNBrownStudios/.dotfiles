@@ -13,27 +13,22 @@ metadata:
     - match: |-
         (?:^|[^A-Za-z0-9_.-])(?:pkill|killall)(?:[ \t]+[^;&|\s]+)*[ \t]+(?:node|nodejs|bun|deno|python(?:[23](?:\.\d+)?)?|perl|ruby|java|sh)(?:[ \t;&|)"']|$)
       use: "kill a PID you hold: `$!`, a pidfile, or the process you started; never kill a generic interpreter by name on a shared host"
-      mode: deny
       why: "killing a generic interpreter kills other sessions' runners, bridges and MCP servers on a shared host (2026-11-12: pkill -x node killed both GitHub runners, emotiv-bridge and playwright-mcp on mac-mini)"
     - match: |-
         (?m)\A(?=.*(?:^|[;&|(`]|\$\(|xargs(?:\s+[^;&|\s]+)*)[ \t]*(?:sudo[ \t]+)?kill(?:\s|$))(?=.*(?:^|[^A-Za-z0-9_.-])(?:pgrep|pidof)(?:[ \t]+[^;&|\s]+)*[ \t]+(?:node|nodejs|bun|deno|python(?:[23](?:\.\d+)?)?|perl|ruby|java|sh)(?:[ \t;&|)"']|$))
       use: "kill a PID you hold: `$!`, a pidfile, or the process you started; a pgrep or pidof of an interpreter finds every session's copy"
-      mode: deny
       why: "the same kill as a pkill of the interpreter, by its PIDs (the pkill -x node incident of 2026-11-12)"
     - match: |-
         (?:^|[^A-Za-z0-9_.-])pkill(?:[ \t]+[^;&|\s]+)*[ \t]+(?:-[a-eg-zA-Z0-9]*f[A-Za-z0-9]*|--full)(?![ \t]+\^?\$\{?PWD\}?/[^\s;&|)])(?:[ \t;&|)"']|$)
       use: "kill a PID you hold: `$!`, a pidfile, or the process you started; `pkill -x <name>` only for a name no other session runs, never an interpreter. A -f pattern passes unquoted when it starts with `$PWD/` or `^$PWD/` (the shell's argv holds `$PWD`, not its expansion): `pkill -f $PWD/tests/x`, or `cd` into your /tmp sandbox first. To search or write about the command, break the phrase, e.g. `rg 'pkill[ ]-f'`"
-      mode: deny
       why: "a -f pattern also matches this command's own shell (whose argv holds the command text) and other sessions' processes, so it kills them (a test-file pattern once killed every worktree's bats run; 291 session-days of the lesson before the guard)"
     - match: |-
         (?m)\A(?=.*(?:^|[;&|(`]|\$\(|xargs(?:\s+[^;&|\s]+)*)[ \t]*(?:sudo[ \t]+)?kill(?:\s|$))(?=.*(?:^|[^A-Za-z0-9_.-])pgrep(?:[ \t]+[^;&|\s]+)*[ \t]+(?:-[a-eg-zA-Z0-9]*f[A-Za-z0-9]*|--full)(?![ \t]+\^?\$\{?PWD\}?/[^\s;&|)])(?:[ \t;&|)"']|$))
       use: "`pgrep -x <name>`, or a PID you hold, before `kill`; a -f pattern starting with `$PWD/` or `^$PWD/`, unquoted, passes"
-      mode: deny
       why: "the -f pattern is on the shell's own command line, so the pgrep matches that shell and the kill takes it down"
     - match: |-
         (?:^|[\s;&|(){}`])(?:\S*/)?(?:(?:find|bfs|fd|fdfind|rg|ugrep)|e?grep(?=[^;&|()`\n]{0,400}\s(?:-[A-Za-z0-9]*[rR][A-Za-z0-9]*|--(?:dereference-)?recursive)(?=\s|$)))(?=\s)(?![^;&|()`\n]{0,400}\s(?:-xdev|-mount|--one-file-system)(?=\s|$))[^;&|()`\n]{0,400}?\s(?<!-path\s)(?<!-ipath\s)(?<!-wholename\s)(?<!-iwholename\s)(?<!-newer\s)(?<!-samefile\s)(?<!-regex\s)/(?:mnt(?:/nas(?:/(?:private|public))?)?)?/*(?=\s|[;&|()`]|$)
       use: "search the working directory (a repo's code, submodules included, is under it) or a named subdirectory; to search the share, name a subdirectory of it, or add `-xdev` / `--one-file-system`"
-      mode: deny
       why: "a recursive walk from / or /mnt enters the CIFS mount /mnt/nas and blocks on it for tens of minutes (2026-10-29: three sessions, load 28 on 24 cores at 0% CPU); a new network mount adds its path here"
 ---
 

@@ -42,12 +42,6 @@ impl Paths {
         crate::paths::env_path("SETTINGS_HISTORY")
             .unwrap_or_else(|| PathBuf::from(format!("{}/history.jsonl", self.dir())))
     }
-
-    /// SETTINGS_HOOK_REPORT, else `hook-report.jsonl` beside the overrides.
-    pub fn hook_report(&self) -> PathBuf {
-        crate::paths::env_path("SETTINGS_HOOK_REPORT")
-            .unwrap_or_else(|| PathBuf::from(format!("{}/hook-report.jsonl", self.dir())))
-    }
 }
 
 /// awk's records of a text: its lines, a carriage return kept, the last one without its newline too.
@@ -151,21 +145,6 @@ pub fn log(
         js(by)
     );
     append(&paths.history(), &line)
-}
-
-/// One line in the hook report, the denial NAME would have made in report mode (TEXT's first 500
-/// characters); silent, as a hook must never fail on its report.
-pub fn hook_report(paths: &Paths, name: &str, text: &str) {
-    let text: String = text.chars().take(500).collect();
-    let sid = std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default();
-    let line = format!(
-        "{{\"at\":{},\"hook\":{},\"mode\":\"report\",\"session\":{},\"text\":{}}}",
-        paths.now,
-        js(name),
-        js(&sid),
-        js(&text)
-    );
-    let _ = append(&paths.hook_report(), &line);
 }
 
 /// The path array of dot path `p` in the JSON file, compact (`null` when a step before the last is
@@ -461,12 +440,11 @@ impl Settings {
         out
     }
 
-    /// deny, report or off, for hook.NAME.MODE: a hook with no row, a locked row or an unreadable
+    /// deny or off, for hook.NAME.MODE: a hook with no row, a locked row or an unreadable
     /// value runs as deny, so a hook never relaxes by accident.
     pub fn hook_mode(&self, name: &str) -> &'static str {
         let key = format!("hook.{name}.MODE");
         match self.get(&key).as_deref() {
-            Ok("report") => "report",
             Ok("off") => "off",
             _ => "deny",
         }
