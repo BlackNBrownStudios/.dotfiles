@@ -6,9 +6,9 @@
 //! SETTINGS_AGENT_ENV), `lines [GROUP] [--why]` (every list line in one call), `meta KEY FIELD`,
 //! `conf-meta CONF FIELD` and `path-of FILE DOTPATH`, for the `settings` CLI.
 
-use super::usage;
+use super::{stdin, usage};
 use agent_core::settings::{self, Paths, Settings};
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::Path;
 
 /// Days after which a standing override reads as stale; SETTINGS_STALE_DAYS (a test's) overrides it.
@@ -91,12 +91,6 @@ fn emit(a: Answer, tool: &str) -> i32 {
 /// Argument `i`, empty when missing, as a bash function reads one.
 fn arg(rest: &[String], i: usize) -> &str {
     rest.get(i).map_or("", String::as_str)
-}
-
-fn stdin() -> String {
-    let mut t = String::new();
-    let _ = std::io::stdin().read_to_string(&mut t);
-    t
 }
 
 /// A shell word in single quotes.

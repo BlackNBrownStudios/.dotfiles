@@ -624,11 +624,11 @@ after_merge_roles() {
 # playground). It never fails the landing: the PR is merged, and the item keeps the project it
 # was added under, so the line says why it was not credited.
 credit() {
-  local files out
+  local files out rc
   [[ "$pr_ref" == */*#* ]] || { echo ", not credited (no repo on #$pr)"; return 0; }
   # validate_gate read them already on a merge this run made (PR_FILES), the same files squashed.
   files=${PR_FILES-$(pr_files 2>&1)} || { echo ", not credited ($api api: $(lastline "$files"))"; return 0; }
-  out=$(agent-queue attribute "$item" <<<"$files" 2>&1) || { echo ", not credited ($(lastline "$out"))"; return 0; }
+  out=$(agent-queue attribute "$item" <<<"$files" 2>&1) || { rc=$?; echo ", not credited ($([ -n "$out" ] && lastline "$out" || echo "agent-queue attribute exited $rc with no output"))"; return 0; }
   [ -z "$out" ] || echo ", $out"
 }
 
@@ -722,7 +722,7 @@ hand_plan() {
   [ -z "$(jq -r '.plan // ""' <<<"$it")" ] || return 0
   key=$(jq -r '(.row // "") | split(":")[1:] | join(":")' <<<"$it")
   f=$(plan_for_row "$key" "$item") && [ -n "$f" ] || return 0
-  open=$(awk -v mode=list -v sup=0 "$_PLAN_PHASES_AWK" "$f" | awk -F'\t' '$1 == "open" { print $2 }')
+  open=$(plan_phase_list "$f" | jq -r '.[] | select(.state == "open") | .name')
   [ -n "$open" ] && [ "$(grep -c . <<<"$open")" = 1 ] || return 0
   plan=$f phase=$open
   echo "plan: no plan named, $f is the approved plan for ${key:-$item}; its one open phase is ticked"

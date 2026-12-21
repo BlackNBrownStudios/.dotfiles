@@ -194,6 +194,22 @@ fn validate_tagged(rec: &Value) -> Result<bool, ()> {
 /// verdict, in the queue lines `q`. Its verdict_head is not compared: a push after the fail is a
 /// new head, reviewed by a new validate item.
 pub fn validate_failed_here(q: &str, slugs: &str) -> bool {
+    validate_item_here(q, slugs, |rec| rec.at("verdict").as_str() == Some("fail"))
+}
+
+/// One of the items `slugs` is a validate item whose `review_pr` is PR number `n`, whatever its
+/// verdict: this session reviews that PR, whose head it must not move (ar-10712).
+pub fn validate_reviews(q: &str, slugs: &str, n: &str) -> bool {
+    validate_item_here(q, slugs, |rec| {
+        rec.at("review_pr")
+            .as_str()
+            .is_some_and(|r| r.rsplit_once('#').is_some_and(|(_, m)| m == n))
+    })
+}
+
+/// One of the items `slugs` (`-` for none) is a validate item that `pick` accepts, in the queue lines `q`;
+/// an unreadable line reads no.
+fn validate_item_here(q: &str, slugs: &str, pick: impl Fn(&Value) -> bool) -> bool {
     if slugs == "-" {
         return false;
     }
@@ -202,9 +218,8 @@ pub fn validate_failed_here(q: &str, slugs: &str) -> bool {
         let Ok((rec, _)) = r else {
             return false;
         };
-        let hit = in_set(&rec, &set).and_then(|yes| {
-            Ok(yes && validate_tagged(&rec)? && rec.at("verdict").as_str() == Some("fail"))
-        });
+        let hit =
+            in_set(&rec, &set).and_then(|yes| Ok(yes && validate_tagged(&rec)? && pick(&rec)));
         match hit {
             Ok(true) => return true,
             Ok(false) => {}
@@ -463,6 +478,15 @@ mod tests {
         );
         let tagged = r#"{"slug":"v","tags":["validate",1],"verdict":"fail"}"#;
         assert!(validate_failed_here(tagged, "v"));
+        // any verdict or none, but only the PR it reviews (ar-10712)
+        let pending = r#"{"slug":"v","tags":"validate","review_pr":"o/r#9"}"#;
+        assert!(validate_reviews(pending, "v", "9") && !validate_failed_here(pending, "v"));
+        assert!(!validate_reviews(pending, "v", "19") && !validate_reviews(pending, "v", "-"));
+        assert!(
+            !validate_reviews(q, "validate-ar-1-abc123", "9"),
+            "no review_pr"
+        );
+        assert!(!validate_reviews(pending, "ar-1", "9") && !validate_reviews(pending, "-", "9"));
         assert!(!validate_failed_here(
             r#"{"slug":"v","tags":[[1]],"verdict":"fail"}"#,
             "v"

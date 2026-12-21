@@ -23,9 +23,9 @@
 
 use super::add::{self, env, Setting};
 use super::addops::die;
-use super::cancelverbs::this_host;
 use super::reads::own_session;
 use crate::front;
+use crate::hosts::this_host;
 use crate::json::{self, Value};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};

@@ -70,13 +70,10 @@ fn answer_of(env: &Env, a: &Ask) -> Option<String> {
 }
 
 /// The floor the ask's words name, and with an answer the floor that answer meets
-/// (floor.rs `human_floor`); a floor that could not be read holds the ask for the human.
+/// (floor.rs `human_floor`).
 fn floor(env: &Env, a: &Ask, file: &Path, ans: Option<&str>) -> Option<String> {
     let text = format!("{} {}", a.get("question"), a.get("options"));
-    match floor::human_floor(env, &text, ans.map(|_| file), ans) {
-        Ok(f) => f,
-        Err(_) => Some("names a check that could not run (the bash bridge failed)".into()),
-    }
+    floor::human_floor(env, &text, ans.map(|_| file), ans)
 }
 
 /// Answer the pending ask in `file` as the judge when its check passes on its host, a parked one
