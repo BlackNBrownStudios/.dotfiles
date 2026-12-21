@@ -1,22 +1,36 @@
 #!/usr/bin/env python3
-"""A fleet tool's Rust imports no tool in a higher layer: tests/lint.sh rule 18.
+"""A fleet tool's Rust imports no tool in a higher layer, runs no fleet tool's binary and sources no bash lib:
+tests/lint.sh rule 18.
 
 The layers are .config/shape-grow/coupling.conf's (stores < actors < observers), the same table shape-grow holds the
 bash call edges to. A tool's Rust is the module its `module <tool> <dir>` line names under .local/src/fleet/src/
-(`<dir>/` and `<dir>.rs`). Every `crate::<dir>` path in it, a `use` or an inline path, and each name in a
-`crate::{...}` group, that names another tool's module is an import of that tool. An import of a tool in the same
-layer or one below passes; one up a layer fails, unless an `upward <from> <to> <max> <row>` line covers the pair and
-the pair has at most <max> such paths. With --base <ref> the conf is the base's, which the head may only tighten
-(`stricter`), so a PR cannot loosen its own check. Why: once each tool is its own crate (epic ar-10964), an import up a layer is a
-dependency cycle Cargo cannot build, and the queue (layer 1) importing ask and acct (layer 2) is what P3 removes.
+(`<dir>/` and `<dir>.rs`), its test code left out (a `#[cfg(test)] mod` block or file). Three edges are read:
 
-Comments, string and char literals are blanked first (tests/rust_text.py), so a doc comment naming `crate::ask`
-imports nothing. A `super::` path that climbs out of its tool is not read: every cross-tool import in the crate today
-goes by `crate::`.
+- import: every `crate::<dir>` path in it, a `use` or an inline path, and each name in a `crate::{...}` group, that
+  names another tool's module. One of a tool in the same layer or one below passes; one up a layer fails, unless an
+  `upward <from> <to> <max> <row>` line covers the pair and the pair has at most <max> such paths.
+- spawn: a string literal that is another layered tool's binary name where a program name goes: the argument of
+  `Command::new(`, the first word of an argv array (`["agent-queue", ...]`) or a `.join(` onto a bin dir, or the
+  first word (past a `timeout <n>`) of a command default after its env name (`("BENCH_X_CMD", "agent-queue stats")`,
+  `cmd_or("BENCH_X_CMD", "agent-queue")`); only a
+  tool with a `module` line counts, as only those are built from the crate. Any direction fails: a tool in the crate calls the code, and up a layer it is the import
+  above by another road. A `spawn <from> <to> <max> <row>` line holds the known ones.
+- sourced: a string literal that sources a file (`. "$1"`, `source "$1"`) at its start or after `;`, `&`, `|`, `{`
+  or `(`: the Rust running a bash lib's function. A `sourced <tool> <max> <row>` line holds the known ones.
 
-Usage: lint-layers.py [-C <dir>] [--base <ref>]   (prints file:line: text per upward import, and each conf error;
+With --base <ref> the conf is the base's, which the head may only tighten (`stricter`), so a PR cannot loosen its own
+check; a spawn or sourced line counts only once the base names its kind on a `ratchet` line. Why: once each tool is
+its own crate (epic ar-10964) an import up a layer is a dependency cycle Cargo cannot build, and a spawn or a sourced
+lib is the same coupling the crate check cannot see (plan are-we-positivel-all-glittery-sutherland).
+
+Comments are blanked first (tests/rust_text.py), so a doc comment naming `crate::ask` or `agent-queue` is no edge. A
+`super::` path that climbs out of its tool is not read: every cross-tool import in the crate today goes by `crate::`.
+A tool name used as data (`tool == "agent-land"`) or passed in a later argv slot is not read as a spawn, nor is a
+command line built at run time (`format!`) or a default with no `_CMD` env name before it: those are known gaps.
+
+Usage: lint-layers.py [-C <dir>] [--base <ref>]   (prints file:line: text per edge over its cap, and each conf error;
        exit 1 when any)
-       lint-layers.py --self-test   (the negative control: a planted upward import must fail, a clean tree pass)
+       lint-layers.py --self-test   (the negative control: planted edges must fail, a clean tree pass)
 """
 import os
 import re
@@ -26,7 +40,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, '..', '.local', 'lib')]  # python3 -I drops the script dir
-from rust_text import rust_code  # noqa: E402  (tests/rust_text.py, beside this script)
+from rust_text import rust_code, rust_strings  # noqa: E402  (tests/rust_text.py, beside this script)
 from shape_conf import COUPLING_CONF, parse_coupling_conf  # noqa: E402
 
 SRC = '.local/src/fleet/src'
@@ -65,6 +79,49 @@ def imports(code):
             yield line, m.group(1)
 
 
+SPAWN_AT = re.compile(r'(?:Command\s*::\s*new\s*\(|\[|\.join\s*\()$')
+SOURCES = re.compile(r'(?:^|[;&|{(]\s*)(?:\.|source)\s+\\?"?\$')
+CMD_KEY = re.compile(r'"[A-Z][A-Z0-9_]*_CMD"\s*,\s*$')  # the default after an env name: ("X_CMD", "<cmd>")
+TIMEOUT = re.compile(r'^timeout\s+\S+\s+')
+TEST_MOD = re.compile(r'#\[cfg\(test\)\]\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*([;{])')
+
+
+def test_spans(code):
+    """(start, end) of each `#[cfg(test)] mod x { ... }` block in the blanked code, and the names of the
+    `#[cfg(test)] mod x;` files it declares."""
+    spans, files = [], set()
+    for m in TEST_MOD.finditer(code):
+        if m.group(2) == ';':
+            files.add(m.group(1))
+            continue
+        depth, i = 0, m.end() - 1
+        while i < len(code):
+            depth += {'{': 1, '}': -1}.get(code[i], 0)
+            if depth == 0:
+                break
+            i += 1
+        spans.append((m.start(), i + 1))
+    return spans, files
+
+
+def edges(text, bins):
+    """(kind, line number, target) per spawn of a binary in bins ({name: tool}) and per sourced lib in a tool file's
+    non-test code; kind is 'spawn' or 'sourced', target the spawned tool or ''."""
+    code = rust_code(text)[0]
+    spans, _ = test_spans(code)
+    for at, body in rust_strings(text):
+        if any(a <= at < b for a, b in spans):
+            continue
+        line = text.count('\n', 0, at) + 1
+        first = (TIMEOUT.sub('', body).split() or [''])[0]
+        if body in bins and SPAWN_AT.search(code[:at].rstrip()):
+            yield 'spawn', line, bins[body]
+        elif first in bins and CMD_KEY.search(text[max(0, at - 200):at]):
+            yield 'spawn', line, bins[first]
+        elif SOURCES.search(body):
+            yield 'sourced', line, ''
+
+
 def tool_files(root, mod):
     """The .rs files of the module dir <mod>: `<mod>.rs` and everything under `<mod>/`, sorted."""
     base = os.path.join(root, SRC, mod)
@@ -72,6 +129,20 @@ def tool_files(root, mod):
     for d, _, files in os.walk(base):
         found += [os.path.join(d, f) for f in files if f.endswith('.rs')]
     return sorted(found)
+
+
+def test_files(files):
+    """The files of a module that `#[cfg(test)] mod x;` declares: `x.rs` or `x/mod.rs` beside the declaring file
+    (`mod.rs`) or in its own dir, and everything under such a dir."""
+    tests = set()
+    for path in files:
+        with open(path, encoding='utf-8', errors='replace') as f:
+            _, names = test_spans(rust_code(f.read())[0])
+        here = os.path.dirname(path) if os.path.basename(path) in ('mod.rs', 'lib.rs') else path[:-3]
+        for name in names:
+            tests.update(p for p in files if p in (os.path.join(here, name + '.rs'), os.path.join(here, name, 'mod.rs'))
+                         or p.startswith(os.path.join(here, name) + os.sep))
+    return tests
 
 
 def base_conf(root, base):
@@ -88,13 +159,20 @@ def base_conf(root, base):
 def stricter(head, old):
     """The conf a change is checked against: the base's, which the head may only tighten, so a PR cannot loosen its
     own check. A tool keeps its base layer and module (the head adds tools and modules the base lacks); an upward pair
-    counts only when the base has it, at the smaller max, and at 0 when the head deleted its line."""
+    counts only when the base has it, at the smaller max, and at 0 when the head deleted its line. Spawn and sourced
+    lines do the same once the base's `ratchet` line names their kind; before that (the PR that adds the kind) the
+    head's lines hold."""
+    if old is not None:
+        old = {'spawn': {}, 'sourced': {}, 'ratchet': set(), **old}
     if old is None:
         return head
     layer = {**head['layer'], **old['layer']}
     module = {**head['module'], **old['module']}
-    upward = {pair: (min(cap, head['upward'].get(pair, (0, row))[0]), row) for pair, (cap, row) in old['upward'].items()}
-    return {**head, 'layer': layer, 'module': module, 'upward': upward}
+    def tight(kind):
+        return {key: (min(cap, head[kind].get(key, (0, row))[0]), row) for key, (cap, row) in old[kind].items()}
+    held = {kind: tight(kind) if kind in old['ratchet'] else head[kind] for kind in ('spawn', 'sourced')}
+    return {**head, 'layer': layer, 'module': module, 'upward': tight('upward'), **held,
+            'ratchet': head['ratchet'] | old['ratchet']}
 
 
 def upward_imports(root, base=None):
@@ -105,7 +183,7 @@ def upward_imports(root, base=None):
     except (OSError, ValueError) as e:
         return [f'{COUPLING_CONF}: {e}']
     conf = stricter(conf, base_conf(root, base) if base else None)
-    layer, module, caps = conf['layer'], conf['module'], conf['upward']
+    layer, module = conf['layer'], conf['module']
     if not module:
         return [f'{COUPLING_CONF}: no module line, so no Rust is checked']
     tool_of = {mod: tool for tool, mod in module.items()}
@@ -114,21 +192,31 @@ def upward_imports(root, base=None):
         files = tool_files(root, mod)
         if not files:
             problems.append(f'{COUPLING_CONF}: module {src} {mod}: no {SRC}/{mod}/ or {mod}.rs, so nothing of it is checked')
+        bins = {t: t for t in module if t != src}
+        skip = test_files(files)
         for path in files:
             with open(path, encoding='utf-8', errors='replace') as f:
                 text = f.read()
             lines = text.split('\n')
+            where = lambda n: f'{os.path.relpath(path, root)}:{n}: {lines[n - 1].strip()}'
             for n, name in imports(rust_code(text)[0]):
                 dst = tool_of.get(name)
                 if dst and dst != src and layer[dst] > layer[src]:
-                    sites.setdefault((src, dst), []).append(f'{os.path.relpath(path, root)}:{n}: {lines[n - 1].strip()}')
-    for (src, dst), found in sorted(sites.items()):
-        cap, row = caps.get((src, dst), (0, None))
+                    sites.setdefault(('upward', src, dst), []).append(where(n))
+            if path in skip:
+                continue
+            for kind, n, dst in edges(text, bins):
+                sites.setdefault((kind, src, dst), []).append(where(n))
+    for (kind, src, dst), found in sorted(sites.items()):
+        cap, row = conf[kind].get(src if kind == 'sourced' else (src, dst), (0, None))
         if len(found) <= cap:
             continue
-        why = (f'{len(found)} paths against the {cap} its upward line allows (row {row})' if row
-               else 'no upward line covers the pair')
-        problems.append(f'{src} (layer {layer[src]}) imports {dst} (layer {layer[dst]}): {why}')
+        what = (f'{src} (layer {layer[src]}) imports {dst} (layer {layer[dst]})' if kind == 'upward' else
+                f'{src} runs {dst}, a tool in the crate, as a program' if kind == 'spawn' else
+                f'{src} sources a bash lib from its Rust')
+        why = (f'{len(found)} sites against the {cap} its {kind} line allows (row {row})' if row
+               else f'no {kind} line covers it')
+        problems.append(f'{what}: {why}')
         problems += [f'  {s}' for s in found]
     return problems
 
@@ -142,38 +230,62 @@ def write_tree(root, files):
 
 
 def planted_controls():
-    """The planted controls: an upward import, one inside a multi-line group, and a cap overrun each fail; the same
-    tree with them blanked into comments and strings, a sideways and a downward import passes. Against a base, a head
-    conf that drops the importer's module line, moves the imported tool down a layer or raises the max still fails its planted import."""
+    """The planted controls. Imports: an upward one, one inside a multi-line group, and a cap overrun each fail.
+    Spawns: a `Command::new`, an argv array's first word and a bin-dir `.join` of another tool's binary each fail, so
+    does a `("X_CMD", "timeout <n> <tool> ...")` command default, and
+    so does a cap overrun. Sourced libs: a raw and an escaped `. "$1"` each fail. The same tree passes with them
+    blanked into comments and strings, a sideways and a downward import, a tool's own name, a tool name as data, in
+    a later argv slot or after an env name that is no `_CMD`, a non-tool command default, a `jq . "$1"`, and edges in a `#[cfg(test)] mod` block or file. Against a base, a head conf
+    that drops the importer's module line, moves the imported tool down a layer, raises a max or drops the ratchet line
+    still fails its planted edge, and a head adding the spawn kind with its debt passes over a base without it."""
     conf = ('layer 1 agent-queue fleet-store\nlayer 2 agent-ask claude-acct\nlayer 3 fleet-bench\n'
             'module agent-queue queue\nmodule fleet-store store\nmodule agent-ask ask\nmodule claude-acct acct\nmodule fleet-bench bench\n'
-            'upward agent-queue agent-ask 1 ar-0\n')
+            'upward agent-queue agent-ask 1 ar-0\nspawn claude-acct agent-queue 1 ar-0\nsourced fleet-bench 1 ar-0\n'
+            'ratchet spawn sourced\n')
     clean = {'queue/a.rs': 'use crate::ask::set;\n// use crate::bench::x;\nconst S: &str = "crate::acct";\n'
              'const R: &str = r#"crate::bench"#;\nconst C: char = \'"\';\n/* crate::bench /* nested */ crate::acct */\n',
+             'queue/own.rs': 'fn s() { Command::new("agent-queue"); if t == "agent-ask" {} let w = ["--by", "fleet-bench"];\n'
+             '    // Command::new("claude-acct")\n    let j = "jq -r . \\"$1\\""; let d = cmd_or("Q_CMD", "notes board");\n'
+             '    let n = ("Q_NAME", "agent-ask list"); }\n',
              'ask/b.rs': 'use crate::{clock, acct::x};\nuse crate::queue::y;\n',
+             'ask/mod.rs': '#[cfg(test)]\nmod tests;\n', 'ask/tests.rs': 'fn t() { Command::new("agent-queue"); }\n',
              'store/mod.rs': 'use crate::queue::item;\n',
-             'acct/c.rs': 'use crate::queue::item;\n', 'bench.rs': 'fn f() { crate::queue::z(); crate::ask::w(); }\n'}
-    planted = {'up': {'queue/c.rs': 'fn g() { crate::bench::x(); }\n'},
-               'group': {'queue/d.rs': 'use crate::{\n    clock,\n    acct::{p, q},\n};\n'},
-               'cap': {'queue/e/f.rs': 'use crate::ask::other;\n'},
-               'store-up': {'store/write.rs': 'use crate::ask::answer;\n'}}
-    loosened = {'no-module': conf.replace('module agent-queue queue\n', ''),
-                'layer-down': conf.replace('layer 3 fleet-bench', 'layer 1 fleet-bench'),
-                'max-up': conf.replace('agent-ask 1 ar-0', 'agent-ask 9 ar-0')}
-    cases = [('clean', {}, None), ('clean-base', {}, conf)] + [(k, v, None) for k, v in planted.items()]
-    cases += [(k, planted['cap' if k == 'max-up' else 'up'], v) for k, v in loosened.items()]
+             'acct/c.rs': 'use crate::queue::item;\nfn q() { Command::new("agent-queue"); }\n',
+             'bench.rs': 'fn f() { crate::queue::z(); crate::ask::w(); }\nconst L: &str = r#". "$1" && f"#;\n'
+             '#[cfg(test)]\nmod tests {\n    fn t() { Command::new("agent-queue"); let s = r#". "$1" && g"#; }\n}\n'}
+    planted = {'up': ({'queue/c.rs': 'fn g() { crate::bench::x(); }\n'}, 'agent-queue (layer 1) imports'),
+               'group': ({'queue/d.rs': 'use crate::{\n    clock,\n    acct::{p, q},\n};\n'}, 'agent-queue (layer 1) imports'),
+               'cap': ({'queue/e/f.rs': 'use crate::ask::other;\n'}, 'agent-queue (layer 1) imports'),
+               'store-up': ({'store/write.rs': 'use crate::ask::answer;\n'}, 'fleet-store (layer 1) imports'),
+               'spawn': ({'store/s.rs': 'fn s() { let c = Command::new("claude-acct"); }\n'}, 'fleet-store runs claude-acct'),
+               'spawn-argv': ({'bench/s.rs': 'fn s() { run(&[\n    "agent-ask",\n    "x",\n]); }\n'}, 'fleet-bench runs agent-ask'),
+               'spawn-join': ({'queue/j.rs': 'fn s() { dir.join("agent-ask"); }\n'}, 'agent-queue runs agent-ask'),
+               'spawn-default': ({'store/d.rs': 'const D: &[(&str, &str)] = &[\n    (\n        "STORE_X_CMD",\n        "timeout 9 agent-ask list",\n    ),\n];\n'}, 'fleet-store runs agent-ask'),
+               'spawn-cap': ({'acct/s.rs': 'fn s() { Command::new("agent-queue"); }\n'}, 'claude-acct runs agent-queue'),
+               'sourced': ({'ask/so.rs': 'const S: &str = r#"set -u; . "$1" && f"#;\n'}, 'agent-ask sources'),
+               'sourced-escaped': ({'acct/so.rs': 'fn s() { format!(". \\"$1\\" && {f}"); }\n'}, 'claude-acct sources')}
+    loosened = {'no-module': ('up', conf.replace('module agent-queue queue\n', '')),
+                'layer-down': ('up', conf.replace('layer 3 fleet-bench', 'layer 1 fleet-bench')),
+                'max-up': ('cap', conf.replace('agent-ask 1 ar-0', 'agent-ask 9 ar-0')),
+                'spawn-max-up': ('spawn-cap', conf.replace('agent-queue 1 ar-0', 'agent-queue 9 ar-0')),
+                'no-ratchet': ('spawn-cap', conf.replace('agent-queue 1 ar-0', 'agent-queue 9 ar-0').replace('ratchet spawn sourced\n', ''))}
+    before = conf.replace('spawn claude-acct agent-queue 1 ar-0\nsourced fleet-bench 1 ar-0\nratchet spawn sourced\n', '')
+    cases = [('clean', {}, None, None, None), ('clean-base', {}, conf, conf, None),
+             ('bootstrap', planted['spawn-cap'][0], before, conf.replace('agent-queue 1 ar-0', 'agent-queue 2 ar-0'), None)]
+    cases += [(k, v, None, None, want) for k, (v, want) in planted.items()]
+    cases += [(k, planted[p][0], conf, head, planted[p][1]) for k, (p, head) in loosened.items()]
     ok = True
-    for name, extra, head in cases:
+    for name, extra, base, head, want in cases:
         with tempfile.TemporaryDirectory() as root:
-            write_tree(root, {COUPLING_CONF: conf, **{f'{SRC}/{k}': v for k, v in clean.items()}})
-            if head is not None:
+            write_tree(root, {COUPLING_CONF: base or conf, **{f'{SRC}/{k}': v for k, v in clean.items()}})
+            if base is not None:
                 git = ['git', '-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t']
                 for cmd in (['init', '-q'], ['add', '-A'], ['commit', '-qm', 'base']):
                     subprocess.run(git + cmd, check=True, capture_output=True)
                 write_tree(root, {COUPLING_CONF: head})
             write_tree(root, {f'{SRC}/{k}': v for k, v in extra.items()})
-            got = upward_imports(root, 'HEAD' if head is not None else None)
-        if (got != []) if name.startswith('clean') else not (got and got[0].startswith(('fleet-store' if name == 'store-up' else 'agent-queue') + ' (layer 1) imports')):
+            got = upward_imports(root, 'HEAD' if base is not None else None)
+        if (got != []) if want is None else not (got and got[0].startswith(want)):
             print(f'lint-layers self-test: the {name} tree {"failed" if got else "passed"}: {got}', file=sys.stderr)
             ok = False
     return 0 if ok else 1
