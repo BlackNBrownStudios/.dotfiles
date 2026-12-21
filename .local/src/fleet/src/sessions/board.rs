@@ -4,6 +4,7 @@
 //! tab-separated records (tail/mod.rs, 78 columns), read by position: a cell is `$n` here and
 //! `.[n-1]` in the JSON, as the awk and jq programs they replace read them.
 
+use super::gitfacts::dash;
 use super::tick::cell;
 use crate::json::{self, Value};
 use agent_core::digits;
@@ -188,14 +189,6 @@ fn split_labels(labels: &str) -> (String, String) {
     (q, l)
 }
 
-fn dash(s: &str) -> String {
-    if s.is_empty() {
-        "-".to_string()
-    } else {
-        s.to_string()
-    }
-}
-
 /// What the session is doing: its tool call while WORKING, else its pane's last line.
 fn now_cell<'a>(c: &[&'a str]) -> &'a str {
     let f = |i| cell(c, i);
@@ -230,19 +223,19 @@ fn board_line(c: &[&str], eta: &HashMap<&str, &str>) -> (String, String) {
         pr,
         ci,
         plan,
-        dash(&q),
+        dash(&q).to_string(),
         f(1).to_string(),
-        dash(&l),
+        dash(&l).to_string(),
         format!("{}m", f(7)),
         dur(f(28)),
         f(11).to_string(),
         eta.get(f(3)).map_or("-", |e| *e).to_string(),
-        dash(f(33)),
+        dash(f(33)).to_string(),
         hrs(f(34)),
         wait,
-        dash(f(39)),
+        dash(f(39)).to_string(),
         now_cell(c).to_string(),
-        dash(f(51)),
+        dash(f(51)).to_string(),
     ]
     .join("\t");
     (target.to_string(), line)
