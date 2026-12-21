@@ -795,6 +795,15 @@ git_spy() {
   rm "$SANDBOX/cargo.env"
   DOTFILES_AUTOPULL_BUILD_MEM_MB=1000 run "$PULL" --now "$PUB"
   assert_equal "$(head -n 1 "$SANDBOX/cargo.env")" jobs=1
+  # On a host with agent_cpus (ctl-hel1: 2-3) the scope is held to them, at half their count (ar-10762).
+  rm "$SANDBOX/cargo.env" "$SANDBOX/scope.log"
+  mkdir -p "$FLEET_CAP_DROPIN_DIR/app-agentctl.slice.d"
+  printf '[Slice]\nAllowedCPUs=2-3\n' >"$FLEET_CAP_DROPIN_DIR/app-agentctl.slice.d/50-agent-cpus.conf"
+  DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run "$PULL" --now "$PUB"
+  assert_success
+  run grep -c -- '-p MemorySwapMax=0 -p AllowedCPUs=2-3 ' "$SANDBOX/scope.log"
+  assert_output 1
+  assert_equal "$(head -n 1 "$SANDBOX/cargo.env")" jobs=1
 }
 
 # waiter_held -> the waiting place of the public checkout taken on fd 7, as a detached pass waiting for the
