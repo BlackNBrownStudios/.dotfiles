@@ -42,7 +42,6 @@ pub fn conf_lines(text: &str) -> Vec<(String, String)> {
 impl Conf {
     /// The conf of this checkout: `$DISPATCH_CONF`, else `~/.config/agentctl/agents/fleet-dispatch.conf`,
     /// under the live `dispatch.*` overrides; Err names a malformed override or an unreadable setting layer.
-    #[cfg(feature = "front")]
     pub fn load() -> Result<Conf, String> {
         let settings = crate::front::settings()?;
         let live = settings

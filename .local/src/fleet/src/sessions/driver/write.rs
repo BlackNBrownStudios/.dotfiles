@@ -8,10 +8,14 @@ use super::super::tick::{self, Doc};
 use super::{json_rows, print_lines, publish, unreadable, Cfg, Eta};
 use crate::acct::cli;
 use crate::ask::list;
-use crate::ask::sys::{self, Opt};
+use crate::ask::sys;
+use crate::clock;
+use crate::dispatch_conf::Conf;
 use crate::json::{self, Value};
 use crate::live_sessions;
+use crate::proof;
 use crate::signals;
+use crate::stopped_line;
 use agent_core::asks::{self, Scope};
 use agent_core::files;
 use std::fs::{self, File};
@@ -125,11 +129,11 @@ fn document(
 }
 
 /// The dispatch hold that has stopped every pass for DISPATCH_STARVED_MIN (hub Home's Stopped row):
-/// its JSON, or empty with none. None when it cannot be read: `fleet-dispatch stopped` answers 1 with
-/// a line and 0 without one, so any other exit (a stale build's skew refusal, 3) is no answer.
+/// its JSON, empty with none, None when its limit cannot be read.
 fn stopped() -> Option<String> {
-    let ran = sys::run(&["fleet-dispatch", "stopped", "--json"], &Opt::quiet());
-    matches!(ran.code, 0 | 1).then(|| ran.out.trim_end_matches('\n').to_string())
+    let min = Conf::load().ok()?.whole("DISPATCH_STARVED_MIN").ok()?;
+    let held = proof::held(&proof::Env::from_env(), "fleet-dispatch");
+    Some(stopped_line::stopped(held.as_deref(), clock::now(), min, true).unwrap_or_default())
 }
 
 /// Take `<dir>/.lock`, waiting at most `LOCK_WAIT_S`; the lock goes with the file returned.

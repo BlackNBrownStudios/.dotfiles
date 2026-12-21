@@ -6,9 +6,9 @@
 //! and covered are P256's (stats.rs, covered.rs); the ladder verbs are P220's (ladder.rs,
 //! canary.rs, runend.rs, rollup_pass.rs, direct.rs).
 
-use super::conf::{Conf, EX_CONFIG};
 use super::reads;
 use crate::call::say;
+use crate::dispatch_conf::{Conf, EX_CONFIG};
 use crate::front::Verb;
 use crate::json;
 use std::path::{Path, PathBuf};
@@ -245,7 +245,9 @@ fn stopped(args: &[String]) -> i32 {
     };
     let held = crate::proof::held(&crate::proof::Env::from_env(), "fleet-dispatch");
     let mut rc = 0;
-    if let Some(line) = reads::stopped(held.as_deref(), crate::clock::now(), min, json) {
+    if let Some(line) =
+        crate::stopped_line::stopped(held.as_deref(), crate::clock::now(), min, json)
+    {
         println!("{line}");
         rc = 1;
     }
