@@ -502,13 +502,13 @@ dispatch_land() {
   "${run[@]}" agent-land "$@"
 }
 
-# adopt_due -- a watch of ADOPT_WATCHES reads TRIP and has probed since the last adoption ($DIR/adopt-prs).
+# adopt_due -- a watch of ADOPT_WATCHES (agent-queue store adopt-watches, fleet src/queue/redclose.rs) reads TRIP and has probed since the last adoption ($DIR/adopt-prs).
 # A session that ends without landing its PR emits nothing, so the watch's probe is the one signal, and
 # one adoption a probe keeps this to the watch's cadence with no timer of its own. agent-land's recheck after it lands an
-# adopted PR (watch_gate_adopt) counts as a probe: a pass then adopts only PRs no item names yet.
+# adopted PR (its watch-gate store op) counts as a probe: a pass then adopts only PRs no item names yet.
 adopt_due() {
   local w
-  for w in $ADOPT_WATCHES; do [ "$(cat "$ADOPT_WATCH_DIR/$w.state" 2>/dev/null)" = TRIP ] && [ "$ADOPT_WATCH_DIR/$w.lastrun" -nt "$DIR/adopt-prs" ] && return 0; done; return 1
+  for w in $(agent-queue store adopt-watches); do [ "$(cat "$ADOPT_WATCH_DIR/$w.state" 2>/dev/null)" = TRIP ] && [ "$ADOPT_WATCH_DIR/$w.lastrun" -nt "$DIR/adopt-prs" ] && return 0; done; return 1
 }
 
 # pr_event <ledger> -> what the PR of a why=pr ledger (its pr=<owner>/<repo>#<N>) did, read from the PR store

@@ -749,8 +749,8 @@ main() {
       # After the pass, under its lock: a canary its source holds goes back to its lane (held_return). What stays queued behind another red or the core-only policy says so (outside_mark), and what runnable holds is named on the chain log (held_mark).
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || { held_return; outside_mark; held_mark; }; pass_mark holds
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || exits_pass; pass_mark route   # after the starts (exits_pass)
-      # A stranded PR no item names gets one, once for each probe of the watch that lists them (adopt_due); the verb rechecks the ADOPT_WATCHES this env hands it (lib/watch-item.sh).
-      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || ! adopt_due || ADOPT_WATCHES=$ADOPT_WATCHES "$SPLIT_BIN/fleet-dispatch" adopt-prs >/dev/null || true
+      # A stranded PR no item names gets one, once for each probe of the watch that lists them (adopt_due).
+      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || ! adopt_due || "$SPLIT_BIN/fleet-dispatch" adopt-prs >/dev/null || true
       pass_mark adopt
       # Past its starts: a kick may start beside the rest of this pass (beside_open).
       local past=''

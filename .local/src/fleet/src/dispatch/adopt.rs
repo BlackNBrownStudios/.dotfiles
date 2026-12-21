@@ -82,9 +82,7 @@ fn context(args: &[String]) -> Result<Ctx, (String, i32)> {
         .and_then(|c| c.need("DISPATCH_FIX_TRIES"))
         .map_err(conf)?;
     let off = crate::dispatch::switches::off_list().map_err(|e| conf(format!("adopt-prs: {e}")))?;
-    // The pass sets it from lib/watch-item.sh, its one home; a hand run with none rechecks nothing,
-    // and the watch's next probe drops the PRs it owned.
-    let watches = std::env::var("ADOPT_WATCHES").unwrap_or_default();
+    let watches = crate::queue::redclose::adopt_watches().join(" ");
     let lease = run(
         &["fleet-lease", "held"],
         &Opt {

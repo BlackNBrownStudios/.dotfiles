@@ -22,7 +22,7 @@
 #                   notes could not answer. sentinel-manifest --strict asks it; fleet-bench's watch-row
 #                   (.local/src/fleet/src/bench/routes.rs) runs the same check.
 #   key_watch <text>  the watch a row key or title names, by WATCH_KEY_ERE; status 1 for any other.
-#                   The one parser: fleet-bench, lib/watch-item.sh, fleet-dispatch and fleet-shepherd
+#                   The one parser: fleet-bench, agent-land, fleet-dispatch and fleet-shepherd
 #                   read a red's watch through it;
 #                   fleet-bench's routes.rs reads WATCH_KEY_ERE from here, group 2 else 3, as it does.
 #
