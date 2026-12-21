@@ -7,7 +7,7 @@
 use super::gitfacts::dash;
 use super::tick::cell;
 use crate::json::{self, Value};
-use agent_core::digits;
+use agent_core::{fmt, whole};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -72,36 +72,15 @@ fn against_zero(s: &str) -> std::cmp::Ordering {
     }
 }
 
-/// Minutes as 45m, 3h12m, 2d4h; `-` when they are not a whole number (the session start is unknown).
-fn dur(m: &str) -> String {
-    if !digits(m) {
-        return "-".into();
-    }
-    let n = awk_num(m);
-    if n < 60.0 {
-        format!("{m}m")
-    } else if n < 1440.0 {
-        format!("{}h{}m", (n / 60.0).floor(), n % 60.0)
-    } else {
-        format!(
-            "{}d{}h",
-            (n / 1440.0).floor(),
-            ((n % 1440.0) / 60.0).floor()
-        )
-    }
+/// Minutes as 45m, 3h12m, 2d4h (`agent_core::fmt`'s one reading); `-` when they are not a whole
+/// number (the session start is unknown).
+fn dur_cell(m: &str) -> String {
+    fmt::dur_min(whole(m).map(|n| n as i64))
 }
 
 /// Minutes as 45m or 3h, rounded: a share of an age, not a clock. `-` for none or unknown.
-fn hrs(m: &str) -> String {
-    if !digits(m) || awk_num(m) == 0.0 {
-        return "-".into();
-    }
-    let n = awk_num(m);
-    if n < 60.0 {
-        format!("{m}m")
-    } else {
-        format!("{}h", (n / 60.0 + 0.5).floor())
-    }
+fn hrs_cell(m: &str) -> String {
+    whole(m).map_or_else(|| "-".into(), |n| fmt::hours_min(n as i64))
 }
 
 /// awk prints a whole number as an integer and any other as `%.6g`, which `hrs` reads as no number.
@@ -122,7 +101,7 @@ fn wait_cell(waits: [f64; 5]) -> String {
         }
     }
     match name {
-        Some(i) => format!("{} {}", WAIT_NAMES[i], hrs(&awk_text(top))),
+        Some(i) => format!("{} {}", WAIT_NAMES[i], hrs_cell(&awk_text(top))),
         None => "-".into(),
     }
 }
@@ -227,11 +206,11 @@ fn board_line(c: &[&str], eta: &HashMap<&str, &str>) -> (String, String) {
         f(1).to_string(),
         dash(&l).to_string(),
         format!("{}m", f(7)),
-        dur(f(28)),
+        dur_cell(f(28)),
         f(11).to_string(),
         eta.get(f(3)).map_or("-", |e| *e).to_string(),
         dash(f(33)).to_string(),
-        hrs(f(34)),
+        hrs_cell(f(34)),
         wait,
         dash(f(39)).to_string(),
         now_cell(c).to_string(),
@@ -848,7 +827,8 @@ mod tests {
         let d = |m: &str| cells(&[row(&[(28, m)])], "")[0][12].clone();
         assert_eq!(d("0"), "0m");
         assert_eq!(d("59"), "59m");
-        assert_eq!(d("60"), "1h0m");
+        // the one duration writer (agent_core::fmt) pads the minutes after an hour
+        assert_eq!(d("60"), "1h00m");
         assert_eq!(d("1439"), "23h59m");
         assert_eq!(d("1440"), "1d0h");
         assert_eq!(d("3000"), "2d2h");
