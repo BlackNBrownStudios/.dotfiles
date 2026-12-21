@@ -77,6 +77,20 @@ pub fn site_tabs(id: &str) -> impl Iterator<Item = &'static Tab> + '_ {
     TABS.iter().filter(move |t| t.site == id)
 }
 
+// Flow's sections, each listed once: the first `FLOW_WORK` are its Work inner tab's, the rest its
+// Stats'.
+const FLOW_SECTIONS: &[&str] = &[
+    "flow",
+    "state",
+    "inbox",
+    "candidates",
+    "gates",
+    "intake",
+    "controls",
+    "stats",
+];
+const FLOW_WORK: usize = 7; // mechanism: where Work's sections end in FLOW_SECTIONS, layout and no operator choice
+
 pub const TABS: [Tab; 15] = [
     // The Overview, the front page: is everything OK? Work's, the agents' and ops' headline cards
     // (`cards::overview`), each opening its tab on its own site's host, each section under a
@@ -213,17 +227,22 @@ pub const TABS: [Tab; 15] = [
         // cap, the admission window, each board's intake and inbox, and the hours) and every
         // line's trace through them (`intake`), or, for the
         // dispatch link, its controls (`controls`: the dispatch, class mix and row kind settings,
-        // and each project's dispatch, share and focus).
-        sections: &[
-            "flow",
-            "state",
-            "inbox",
-            "candidates",
-            "gates",
-            "intake",
-            "controls",
+        // and each project's dispatch, share and focus). Those are Work; Stats (`stats`) holds the
+        // head line, the verdict lines and the picked entry's snapshot figures, and the lanes.
+        // Both draw the rail, since picking a node is how either moves between stages.
+        sections: FLOW_SECTIONS,
+        inner: &[
+            Inner {
+                id: "work",
+                title: "Work",
+                sections: FLOW_SECTIONS.split_at(FLOW_WORK).0,
+            },
+            Inner {
+                id: "stats",
+                title: "Stats",
+                sections: FLOW_SECTIONS.split_at(FLOW_WORK).1,
+            },
         ],
-        inner: &[],
     },
     // Every agent at work: the sessions (one row each, an opened one's page), the runners that
     // work on their own (agentctl's lanes and budgets, each with its page), and the shepherd's

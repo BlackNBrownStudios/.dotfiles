@@ -1,6 +1,6 @@
 # Run-type inventory
 
-Every place the dispatch code and its readers branch on a run type or a harness, one row per function. It is the checklist for the later phases of the run-type profile epic (ar-3937): ar-3981 moves the branches marked `ar-3981` (`done` once moved) onto the profiles in `.config/fleet-dispatch/run-types.json` and deletes them, ar-3937 did the same for the reap witness and the worker ready probe, ar-3982 for the models table (fleet-bench reads a record's run type through `run_type_jq` in `.local/lib/run-types.sh`), the rows marked `open` are its follow-up, and a row marked `keep` stays as it is. The profile schema is `.local/src/agent-run/docs/run-types.md`.
+Every place the dispatch code and its readers branch on a run type or a harness, one row per function. It is the checklist for the later phases of the run-type profile epic (ar-3937): ar-3981 moves the branches marked `ar-3981` (`done` once moved) onto the profiles in `.config/fleet-dispatch/run-types.json` and deletes them, ar-3937 did the same for the reap witness and the worker ready probe, ar-3982 for the models table (fleet-bench reads a record's run type through fleet `src/bench/models.rs`), the rows marked `open` are its follow-up, and a row marked `keep` stays as it is. The profile schema is `.local/src/agent-run/docs/run-types.md`.
 
 ## Reading a row
 
@@ -134,7 +134,7 @@ These files read a run type too. Their rows are checked for existence only, so a
 | `.local/bin/agentctl-session-outcomes` | `queue_join` | branch | opencode, codex and agy rows take the PR of their queue item | harnesses | ar-3981 |
 | `.local/src/fleet-bench/fleet-bench` | `(top)` | name | canary paths, the harness-projects lib and the canary config repos | item_match | open |
 | `.local/src/fleet/src/bench/canary_cmd/mod.rs` | `(top)` | owner | the canary run type: its tasks, lanes, scoring, matrix and retirement, all for replays of a merged PR (the queue is fleet-triage's canary-queue.sh) | item_match | open |
-| `.local/src/fleet-bench/lib/chain.sh` | `links_rules` | branch | a failed run with no end counts unless it is a canary (`run_mode_is`) | item_match | done |
+| `.local/src/fleet-bench/lib/chain.sh` | `links_rules` | branch | a failed run with no end counts unless it is a canary (the shared mode reader) | item_match | done |
 | `.local/src/fleet/src/bench/canary_cmd/mod.rs` | `verb` | owner | the canary verbs: start, score, verdict, release and the lanes | judged_by | keep |
 | `.local/src/fleet-bench/lib/kpi.sh` | `cmd_effect` | name | passes the canary file to the effect jq | item_match | open |
 | `.local/src/fleet-bench/lib/scorecard.sh` | `cmd_scorecard` | name | prints the trainee section | judged_by | open |
@@ -144,7 +144,7 @@ These files read a run type too. Their rows are checked for existence only, so a
 | `.local/src/fleet-bench/lib/kpi.sh` | `kpi_trend` | name | passes the canary file to the trend jq | item_match | open |
 | `.local/src/fleet-bench/lib/ledger.sh` | `ledger_points` | branch | points count the claude sources only | default | open |
 | `.local/src/fleet-bench/lib/core.sh` | `main` | name | the canary verb | judged_by | keep |
-| `.local/src/fleet/src/bench/models.rs` | `models_json` | branch | keys items and model-lane runs by model and `run_type`, and a canary item by `run_mode_is` | harnesses | done |
+| `.local/src/fleet/src/bench/models.rs` | `models_json` | branch | keys items and model-lane runs by model and `run_type`, and a canary item by the shared mode reader | harnesses | done |
 | `.local/src/fleet/src/bench/models.rs` | `table` | name | the models table's Run type column and the unrated ends of a canary | harnesses | done |
 | `.local/src/fleet-bench/lib/core.sh` | `par_wait` | branch | the canary base: a claude run with no effort | default | open |
 | `.local/src/fleet/src/bench/models.rs` | `parity` | branch | parity compares the default run type's models with the rest, one KPI per run type and model | default | done |

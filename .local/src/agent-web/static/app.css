@@ -27,8 +27,9 @@ main { display: grid; grid-template-columns: 1fr; height: calc(100% - var(--head
 .pills { display: flex; flex-wrap: wrap; gap: var(--sp-1); margin-top: var(--sp-1); }
 .pill { font: var(--fs-xs) var(--mono); padding: 0 var(--sp-2); border-radius: var(--radius-pill); background: var(--fill); color: var(--muted); white-space: nowrap; }
 .pill.here { background: var(--accent-bg); color: var(--accent); }
-/* Inner tabs (app.js innerStrip): a count pill on a tab whose sections need a look. */
+/* Inner tabs (app.js innerStrip): a count pill on a tab whose sections need a look, red when one is bad. */
 .istrip .pill.warn { background: var(--warn-bg); color: var(--b-stalled); }
+.istrip .pill.bad { background: var(--bad-bg); color: var(--b-needs); }
 [data-in][hidden] { display: none; }
 .pill.parked { background: var(--warn-bg); color: var(--busy); }
 .pill.ask { background: var(--bad-bg); color: var(--wait); }

@@ -70,24 +70,12 @@ plan_open() { _pp_test plan-open "$1"; }
 # replays a landed phase's task word for word and owns no phase, so its task never names the plan
 # (a canary is filed with no `plan:` field, so that branch needs no guard).
 # names_plan has a Rust copy in .local/src/fleet/src/queue/owners.rs (Item::names_plan, which fleet-bench's epics
-# join and fleet-sessions read) until row_owned below, fill.sh and plans_orphaned move to a store op: change both
+# join and fleet-sessions read) until fill.sh and plans_orphaned move to a store op: change both
 # together. Whether an item holds a plan's phases (fleet-sessions' read) lives only there (Item::holds_plan, holds_any_plan).
 # shellcheck disable=SC2016,SC2034  # literal jq; read by the scripts that source this file
 PLAN_ITEMS_JQ='def replay: (.from // "") == "canary";
   def names_plan($p): ($p | split("/") | last) as $b | ((.plan // "") | split("/") | last) == $b
     or (if replay then "" else (.task // "") end | contains("/" + $b));'
-# A jq def, the one rule for who owns a started board row, read by fleet-dispatch's orphan pass and fleet-bench's
-# board_orphan_started so the two agree (ar-6517): an item of $items (active items plus plan_gated_rows) of its owner
-# names it as its `row` or the board:<project>:<id> it came from, or in its `takes` (either owner); or it is a plan
-# row (row_plan, the jq form of plan_row_plan; fleet-sessions' copy is row_plan in src/sessions/plan_items.rs) whose plan an item names, closed by agent-land with the last phase.
-# shellcheck disable=SC2016,SC2034  # literal jq; read by the scripts that source this file
-ROW_OWNED_JQ="$PLAN_ITEMS_JQ"'def row_plan: (.details // []) | if type == "array" then join(" ") else tostring end
-  | capture("Run the open phases of the approved plan (?<p>/.+?[.]md) in order") | .p;
-  def row_owned($items): "\(.project):\(.id // (.text // "" | ascii_downcase))" as $k | .owner as $l | (first(row_plan) // null) as $p
-  | any($items[]; ((.owner // "agent") == $l and ((.row // ((.from // "") | select(startswith("board:")) | ltrimstr("board:"))) // "") == $k)
-      or any(.takes // "" | if type == "array" then .[] else tostring | split(" ")[] end; . == $k)
-      or ($p != null and names_plan($p)));'
-
 # A jq def, the one test of a board row that waits on a gate (a `notes board --json` row with an after/, at/, ask/, pr/,
 # hold/, rbw/, nightly/ or outbox/ tag), read by plan_gated_rows and fleet-sessions' gated_row_owner.
 # BOARD_GATED_RE is the tag ERE itself, which fleet-sessions' Rust core (src/sessions/handed.rs) is handed.

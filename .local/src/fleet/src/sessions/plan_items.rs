@@ -23,6 +23,7 @@ use super::own_prs::inflight_done;
 use super::pass::Pass;
 use crate::ere::Ere;
 use crate::json::{self, Value};
+use crate::links_rules::row_plan;
 use crate::queue::owners::{strip_icase, token, Item};
 
 /// The open rows of a `notes board --json` feed.
@@ -54,18 +55,6 @@ pub fn gated_rows(board: &Value, gated_re: &str) -> Vec<Value> {
             ])
         })
         .collect()
-}
-
-/// plan-phases.sh row_plan: the first `/<path>.md` of "Run the open phases of the approved plan
-/// <path>.md in order" in `details` (plan_row_task's sentence), the shortest path on one line.
-fn row_plan(details: &str) -> Option<&str> {
-    const LEAD: &str = "Run the open phases of the approved plan ";
-    details.match_indices(LEAD).find_map(|(k, _)| {
-        let rest = details[k + LEAD.len()..].strip_prefix('/')?;
-        let (at, _) = rest.match_indices(".md in order").find(|(i, _)| *i > 0)?;
-        let p = &details[k + LEAD.len()..k + LEAD.len() + 1 + at + 3];
-        (!p.contains('\n')).then_some(p)
-    })
 }
 
 /// plan-phases.sh plan_whole_rows: each open board row agent-queue add --plan filed for a whole plan,
