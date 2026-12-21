@@ -239,10 +239,8 @@ other_session() {
 stamp_item() {
   local new out named
   [ -n "$body" ] || body=$(pr_view body .body 2>&1) || fail item-line "$api pr view: $(lastline "$body")"
-  if grep -qxF "Item: $item" <<<"${body//$'\r'/}"; then
-    echo "item-line: present"
-    return 0
-  fi
+  # no answer: the body has the line already
+  new=$(land_store body-stamp -- "$item" <<<"$body") || { echo "item-line: present"; return 0; }
   if [ "$state" = MERGED ]; then
     named=$(tr -d '\r' <<<"$body" | sed -n '/^Item: */{s/^Item: *\([^[:space:]]*\).*/\1/p;q;}')
     if [ -n "$named" ] && aq_retry show "$named" >/dev/null 2>&1; then
@@ -250,7 +248,6 @@ stamp_item() {
       return 0
     fi
   fi
-  new=$(land_store body-stamp -- "$item" <<<"$body")
   out=$(printf '%s\n' "$new" | pr_edit_body 2>&1) || fail item-line "$api pr edit: $(lastline "$out")"
   body=$new
   echo "item-line: added \"Item: $item\" to the body"

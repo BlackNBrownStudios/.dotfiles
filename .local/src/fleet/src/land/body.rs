@@ -31,7 +31,7 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use agent_core::sheet_rows;
+use agent_core::{session, sheet_rows};
 
 use super::cli::{words, NO_ANSWER};
 use super::plumb::lastline;
@@ -237,13 +237,12 @@ pub fn escapes(body: &str, notes: &Path) -> Result<(), String> {
             matches!(head.as_bytes().get(3), Some(b' ' | b'/'))
                 && sheet_rows::row_id(head).as_deref() == Some(id)
         };
-        let Some(row) =
-            sheet_rows::find_open_row(notes, &|head, _| open(head).then(|| head.to_string()))
-        else {
-            return Err(format!(
-                "{kind}: {id} is not an open or started row on any sheet under ~/.notes/lab"
-            ));
-        };
+        let row = sheet_rows::find_open_row(notes, &|head, _| open(head).then(|| head.to_string()))
+            .ok_or_else(|| {
+                format!(
+                    "{kind}: {id} is not an open or started row on any sheet under ~/.notes/lab"
+                )
+            })?;
         let names: Vec<&str> = names.split([' ', ',']).filter(|n| !n.is_empty()).collect();
         if names.is_empty() {
             return Err(format!(
@@ -362,17 +361,21 @@ fn bare_words(s: &str) -> String {
 }
 
 /// BODY with its work item on one `Item: ITEM` line: each `Item: ` line rewritten, else the line appended.
-pub fn stamp(body: &str, item: &str) -> String {
+/// None when BODY has that line already (CRs aside), so it is left as it is.
+pub fn stamp(body: &str, item: &str) -> Option<String> {
     let body = body.trim_end_matches('\n');
     let line = format!("Item: {item}");
+    if body.lines().any(|l| l.trim_end_matches('\r') == line) {
+        return None;
+    }
     if !body.lines().any(|l| l.starts_with("Item: ")) {
-        return format!("{body}\n\n{line}");
+        return Some(format!("{body}\n\n{line}"));
     }
     let lines: Vec<&str> = body
         .split('\n')
         .map(|l| if l.starts_with("Item: ") { &line } else { l })
         .collect();
-    lines.join("\n")
+    Some(lines.join("\n"))
 }
 
 /// A merged body shorter than this is no scratch copy to look for: a short file could match it by chance.
@@ -404,15 +407,17 @@ pub fn drop_scratch(body: &str, dir: &Path) -> Vec<String> {
         small && named && fs::read(p).is_ok_and(|t| body_norm(&String::from_utf8_lossy(&t)) == want)
     };
     let long = want.chars().count() >= SCRATCH_BODY_MIN;
-    let paths = entries.flatten().map(|e| e.path()).filter(|_| long);
-    let gone = paths.filter(|p| copy(p) && fs::remove_file(p).is_ok());
-    gone.map(|p| {
-        format!(
-            "scratch: deleted {}, a copy of the merged body",
-            p.display()
-        )
-    })
-    .collect()
+    entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| long && copy(p) && fs::remove_file(p).is_ok())
+        .map(|p| {
+            format!(
+                "scratch: deleted {}, a copy of the merged body",
+                p.display()
+            )
+        })
+        .collect()
 }
 
 pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
@@ -423,32 +428,19 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
         "body-removed" => removed(&body, &c.words[0]),
         "body-escapes" => escapes(&body, &sheet_rows::notes_dir()).map(|()| String::new()),
         "body-steps" => Ok(steps(&body).join("\n")),
-        "body-stamp" => Ok(stamp(&body, &c.words[0])),
-        "body-scratch" => {
-            let home = std::env::var("HOME").map_err(|_| "body-scratch: no HOME".to_string())?;
-            Ok(drop_scratch(&body, &Path::new(&home).join(".cache")).join("\n"))
-        }
-        "step-is-cmd" => {
-            return Ok(if is_cmd(body.strip_suffix('\n').unwrap_or(&body)) {
-                0
-            } else {
-                NO_ANSWER
-            })
-        }
+        "body-stamp" => stamp(&body, &c.words[0]).ok_or_else(String::new),
+        "body-scratch" => Ok(drop_scratch(&body, &session::home().join(".cache")).join("\n")),
+        "step-is-cmd" => is_cmd(body.strip_suffix('\n').unwrap_or(&body))
+            .then(String::new)
+            .ok_or_else(String::new),
         op => return Err(format!("no op {op}")),
     };
-    match got {
-        Ok(line) => {
-            if !line.is_empty() {
-                emit(line);
-            }
-            Ok(0)
-        }
-        Err(why) => {
-            emit(why);
-            Ok(NO_ANSWER)
-        }
+    // Err is the no-answer, its line (if any) the reason, as the bash it replaced printed it.
+    let (line, rc) = got.map_or_else(|why| (why, NO_ANSWER), |line| (line, 0));
+    if !line.is_empty() {
+        emit(line);
     }
+    Ok(rc)
 }
 
 #[cfg(test)]
@@ -578,11 +570,15 @@ mod tests {
 
     #[test]
     fn stamp_rewrites_each_item_line_or_appends_one() {
-        assert_eq!(stamp("Body.\n", "ship"), "Body.\n\nItem: ship");
         assert_eq!(
-            stamp("Body.\nItem: old\nTask: t\nItem: <slug>\n", "ship"),
-            "Body.\nItem: ship\nTask: t\nItem: ship"
+            stamp("Body.\n", "ship").as_deref(),
+            Some("Body.\n\nItem: ship")
         );
+        assert_eq!(
+            stamp("Body.\nItem: old\nTask: t\nItem: <slug>\n", "ship").as_deref(),
+            Some("Body.\nItem: ship\nTask: t\nItem: ship")
+        );
+        assert_eq!(stamp("Body.\r\nItem: ship\r\n", "ship"), None);
     }
 
     #[test]
