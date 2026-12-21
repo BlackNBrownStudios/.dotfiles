@@ -750,8 +750,7 @@ reconcile_plans() {
   while IFS= read -r c; do
     plan=$(jq -r .plan <<<"$c"); project=$(jq -r .project <<<"$c")
     grep -qxF -- "$plan" <<<"$loose_filed" && continue
-    rc=0; plan_carried "$plan" "$rows" || rc=$?
-    [ "$rc" -eq 1 ] || continue   # carried, or no answer: never filed on a guess
+    plan_carried "$plan" "$rows" || [ $? -ne 1 ] && continue   # carried, or no answer: never filed on a guess
     open=$(plan_phase_list "$plan" | jq -r '[.[] | select(.state == "open") | .n | tostring] | join(",")')
     out=$(AGENT_QUEUE_START=0 agent-queue add --plan "$plan" --project "$project" --from auto:plans 2>&1); rc=$?
     if [ "$rc" -eq 0 ] || { [ "$rc" -eq "$AQ_EX_HELD" ] && grep -q '^held ' <<<"$out"; }; then
