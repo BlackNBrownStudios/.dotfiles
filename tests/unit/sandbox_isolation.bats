@@ -124,3 +124,17 @@ setup() {
   assert_success
   assert_called 'agent-notify -p high -t probe fixture page'
 }
+
+# P94 (#6584) made agent-queue Rust whole, but its folder still holds docs, so the old "no folder" test copied its
+# front into every sandbox: a shard of about 190 fleet-dispatch tests ran a hosted runner's /tmp out (PR 6610).
+@test "sandbox_split_tool lays agent-queue's front out as the run's one copy, hard linked, never a copy a test" {
+  [ -x "$REPO_ROOT/.local/src/fleet/target/release/agent-queue" ] || skip "agent-queue's front is not built"
+  sandbox_split_tool agent-queue
+  [ "$SANDBOX/src/fleet/target/release/agent-queue" -ef "$BATS_RUN_TMPDIR/front-agent-queue" ] ||
+    fail "agent-queue's front in the sandbox is its own copy, not the run's one copy"
+  # NEGATIVE CONTROL: a tool whose folder holds its bash entry still gets its own copy beside that entry
+  [ -x "$REPO_ROOT/.local/src/fleet/target/release/fleet-dispatch" ] || skip "fleet-dispatch's front is not built"
+  sandbox_split_tool fleet-dispatch
+  [ ! "$SANDBOX/src/fleet/target/release/fleet-dispatch" -ef "$BATS_RUN_TMPDIR/front-fleet-dispatch" ]
+  [ -f "$SANDBOX/src/fleet-dispatch/fleet-dispatch" ]
+}
