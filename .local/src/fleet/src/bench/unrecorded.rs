@@ -1,5 +1,4 @@
-//! unrecorded_model_share, a KPI read off the models report (`store parity-kpi` carries it
-//! beside each pair's parity gap): how much of the window ran on a model nothing recorded.
+//! unrecorded_model_share, a KPI read off the models report (`store unrecorded-kpi`): how much of the window ran on a model nothing recorded.
 
 use super::kpi::round_to;
 use crate::json::Value;

@@ -4,7 +4,6 @@
 //! skips and what it prints in its place.
 
 use crate::json::{self, Value};
-use std::cmp::Ordering;
 
 pub struct Notes<'a> {
     /// board_orphan_started's rows, one a line; None when the board or the queue cannot be read
@@ -13,7 +12,7 @@ pub struct Notes<'a> {
     pub behind: &'a str,
     /// oldest_requested's `{project, id, since, h}`
     pub oldest: Option<Value>,
-    /// board_links' `{orphans, blocked, urgent, urgent_boards}`
+    /// board_links' `{orphans, blocked}`
     pub links: Option<Value>,
     /// the line naming the old plans that wait on the human, passed through; "" for none
     pub plans_old: &'a str,
@@ -22,11 +21,7 @@ pub struct Notes<'a> {
     pub prio: Option<Value>,
     /// release_kpis' `{overdue, drift}`
     pub release: Option<Value>,
-    /// lead_untrusted's KPIs, joined as `a, b`
-    pub held: &'a str,
     pub lead: Option<Value>,
-    pub stats: Option<Value>,
-    pub ingest: &'a str,
     /// CHAIN_DAYS and BENCH_LEAD_DAYS, as written
     pub days: &'a str,
     pub lead_days: &'a str,
@@ -83,7 +78,6 @@ pub fn lines(n: &Notes) -> String {
         release(r, &mut put);
     }
     put(lead(n));
-    put(stats(n));
     o
 }
 
@@ -174,21 +168,6 @@ fn links(l: &Value, put: &mut impl FnMut(String)) {
             few(&xs)
         ));
     }
-    let u = l.or("urgent", &Value::Null);
-    if u.truthy() {
-        put(format!(
-            "stale_urgent_d: oldest is {}:{}, filed {} ({}d)",
-            field(u, "project"),
-            field(u, "id"),
-            field(u, "since"),
-            field(u, "days")
-        ));
-    }
-    if let Some(s) = rows("urgent_boards", &|r| {
-        format!("{} {}", field(r, "project"), field(r, "n"))
-    }) {
-        put(format!("urgent_per_board: {s}"));
-    }
 }
 
 fn release(r: &Value, put: &mut impl FnMut(String)) {
@@ -231,14 +210,9 @@ fn lead(n: &Notes) -> String {
     let Some(l) = &n.lead else {
         return "request_to_live_h: the done items or the release graph (hub releases --json) unreadable".into();
     };
-    let held = if n.held.is_empty() {
-        String::new()
-    } else {
-        format!("; reads ? until {}", n.held)
-    };
     let p50 = l.or("p50", &Value::Str("-".into())).text();
     format!(
-        "request_to_live_h: p50 {p50}h over {} live in {}d ({} on merge, {} in a tag); of those merged in {}d, {} in no tag yet, {} unknown{held}",
+        "request_to_live_h: p50 {p50}h over {} live in {}d ({} on merge, {} in a tag); of those merged in {}d, {} in no tag yet, {} unknown",
         json::num(l.at("hours").len()),
         n.days,
         field(l, "at_merge"),
@@ -246,33 +220,6 @@ fn lead(n: &Notes) -> String {
         n.lead_days,
         field(l, "unreleased"),
         field(l, "unknown"),
-    )
-}
-
-fn stats(n: &Notes) -> String {
-    let Some(s) = &n.stats else {
-        return format!("wants_unstamped: {} unreadable", n.ingest);
-    };
-    let by = match s.at("by_project") {
-        Value::Obj(kv) if s.at("total").as_f64() != Some(0.0) => {
-            let mut es: Vec<&(String, Value)> = kv.iter().collect();
-            es.sort_by(|a, b| {
-                let neg = |e: &(String, Value)| -e.1.at("unstamped").as_f64().unwrap_or(0.0);
-                neg(a).partial_cmp(&neg(b)).unwrap_or(Ordering::Equal)
-            });
-            let xs: Vec<String> = es
-                .iter()
-                .map(|(k, v)| format!("{k} {}/{}", field(v, "unstamped"), field(v, "total")))
-                .collect();
-            format!(" ({})", xs.join(", "))
-        }
-        _ => String::new(),
-    };
-    format!(
-        "wants_unstamped: {} of {} human-channel agent rows added in {}d carry no #requested, by project{by}",
-        field(s, "unstamped"),
-        field(s, "total"),
-        n.days
     )
 }
 
@@ -294,10 +241,7 @@ mod tests {
             loose: Vec::new(),
             prio: None,
             release: None,
-            held: "",
             lead: None,
-            stats: None,
-            ingest: "/x/ingest.jsonl",
             days: "7",
             lead_days: "30",
         }
@@ -310,8 +254,7 @@ mod tests {
         assert_eq!(
             lines(&n),
             "board_orphan_started: the board or the queue unreadable, so its rows are not named\n\
-             request_to_live_h: the done items or the release graph (hub releases --json) unreadable\n\
-             wants_unstamped: /x/ingest.jsonl unreadable\n"
+             request_to_live_h: the done items or the release graph (hub releases --json) unreadable\n"
         );
         n.orphans = Some("");
         assert!(!lines(&n).contains("board_orphan_started"));
@@ -335,7 +278,7 @@ mod tests {
             .map(|i| format!(r#"{{"project":"p","id":"r{i}","why":"w"}}"#))
             .collect();
         n.links = j(&format!(
-            r#"{{"orphans":[{}],"blocked":[{{"project":"p","id":"b2","rule":"r","at":"2026-12-02T10:00:00Z"}},{{"project":"p","id":"b1","rule":"r","at":"2026-12-01T10:00:00Z"}}],"urgent":{{"project":"u","id":"u-1","since":"2026-11-01","days":9}},"urgent_boards":[{{"project":"u","n":6}}]}}"#,
+            r#"{{"orphans":[{}],"blocked":[{{"project":"p","id":"b2","rule":"r","at":"2026-12-02T10:00:00Z"}},{{"project":"p","id":"b1","rule":"r","at":"2026-12-01T10:00:00Z"}}]}}"#,
             many.join(",")
         ));
         let out = lines(&n);
@@ -348,11 +291,6 @@ mod tests {
             out.contains("oldest first: p:b1 (r 2026-12-01), p:b2 (r 2026-12-02)\n"),
             "{out}"
         );
-        assert!(
-            out.contains("stale_urgent_d: oldest is u:u-1, filed 2026-11-01 (9d)\n"),
-            "{out}"
-        );
-        assert!(out.contains("urgent_per_board: u 6\n"), "{out}");
     }
 
     #[test]
@@ -365,12 +303,8 @@ mod tests {
         n.release = j(
             r#"{"overdue":[{"project":"a/b","version":"v1","due_on":"2026-12-01","by":"tag"},{"project":"c","version":"v2","due_on":"2026-12-02","by":"cadence"}],"drift":[{"project":"a/b","sheet":"v3","tag":"v1.0.0"}]}"#,
         );
-        n.held = "ledger_coverage 0.5 (min 0.95)";
         n.lead = j(
             r#"{"hours":[1,2],"p50":null,"at_merge":1,"in_release":1,"unreleased":0,"unknown":2}"#,
-        );
-        n.stats = j(
-            r#"{"total":5,"unstamped":3,"by_project":{"a":{"total":3,"unstamped":1},"b":{"total":2,"unstamped":2}}}"#,
         );
         assert_eq!(
             lines(&n),
@@ -380,18 +314,14 @@ mod tests {
              prio_default: 3 open rows with no priority or no #why that the last priority pass missed, by filer: human 2, dream 1\n\
              release_overdue: a/b v1 untagged, due since 2026-12-01, c v2 due since 2026-12-02\n\
              version_tag_drift: a/b sheet v3, tag v1.0.0\n\
-             request_to_live_h: p50 -h over 2 live in 7d (1 on merge, 1 in a tag); of those merged in 30d, 0 in no tag yet, 2 unknown; reads ? until ledger_coverage 0.5 (min 0.95)\n\
-             wants_unstamped: 3 of 5 human-channel agent rows added in 7d carry no #requested, by project (b 2/2, a 1/3)\n"
+             request_to_live_h: p50 -h over 2 live in 7d (1 on merge, 1 in a tag); of those merged in 30d, 0 in no tag yet, 2 unknown\n"
         );
     }
 
     #[test]
-    fn an_empty_window_lists_no_projects_and_a_zero_prio_total_no_line() {
+    fn a_zero_prio_total_prints_no_line() {
         let mut n = base();
-        n.stats = j(r#"{"total":0,"unstamped":0,"by_project":{}}"#);
         n.prio = j(r#"{"total":0,"origins":[]}"#);
-        let out = lines(&n);
-        assert!(out.ends_with("wants_unstamped: 0 of 0 human-channel agent rows added in 7d carry no #requested, by project\n"));
-        assert!(!out.contains("prio_default"));
+        assert!(!lines(&n).contains("prio_default"));
     }
 }

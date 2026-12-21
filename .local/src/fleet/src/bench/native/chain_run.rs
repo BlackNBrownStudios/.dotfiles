@@ -5,17 +5,17 @@
 //!   read here, as do the plan counts (plan_links.rs); the release and route sections are still bash's
 //!   and come in as files (`--release`, `--routes`, read on threads of their own while bash writes them).
 //! - `chain-fix-counts --now T ...`: only the lines that read the fix watermark (`--fix-since`): the
-//!   links, wants_unstamped and reds_unfixed (chain_snapshot).
+//!   links and reds_unfixed (chain_snapshot).
 //! - `board-links --now T`: the rows behind the board chain KPIs ([`super::board_links`]).
 //! - `lead-read --now T`: request to live over the done items (lead.rs computes it).
 //! - `pipeline-read --now T ...`: the pipeline snapshot (pipeline/ computes it).
 //!
 //! Each takes `--read-cache DIR` and `--share DAY` (with_reads and chain_share), else opens a cache of
-//! its own. What bash works out before the call comes as flags: `--dir` (the bench store), `--gap` (CHAIN_ORPHAN_GAP_S), `--lock-wait` (CHAIN_LOCK_WAIT_S), `--run-types` (the
-//! checked DISPATCH_RUN_TYPES, empty when run_types_ok failed), `--gated-re` (BOARD_GATED_RE),
-//! `--map` (BENCH_PROJECT_MAP), `--fix-since` (FIX_SINCE), `--trust` (BENCH_LEAD_TRUST), the local
-//! files (`--doctor`, `--stock`, `--stock-max-s`, `--headroom`, `--passes`, `--room`,
-//! `--record-tail`, `--intake-dir`, `--dispatch-state`). The rest are settings (conf.rs).
+//! its own. What bash works out before the call comes as flags: `--dir` (the bench store), `--gap`
+//! (CHAIN_ORPHAN_GAP_S), `--lock-wait` (CHAIN_LOCK_WAIT_S), `--gated-re` (BOARD_GATED_RE), `--map`
+//! (BENCH_PROJECT_MAP), `--fix-since` (FIX_SINCE), the local files (`--doctor`, `--stock`,
+//! `--stock-max-s`, `--headroom`, `--passes`, `--room`, `--record-tail`, `--intake-dir`,
+//! `--dispatch-state`). The rest are settings (conf.rs).
 
 use super::conf;
 use super::io::{self, Cache, Temp};
@@ -36,27 +36,7 @@ const OPS: [&str; 5] = [
     "pipeline-read",
 ];
 
-/// The link keys chain_links prints `?` for while the run types do not check.
-const LINK_KEYS: [&str; 10] = [
-    "ledger_coverage",
-    "untracked_merged_prs",
-    "board_orphan_started",
-    "merged_open_rows",
-    "ownerless_running",
-    "epic_linked_share",
-    "landed_unverified",
-    "uncaused_close_share",
-    "requested_unstarted_h",
-    "cost_per_merged_item",
-];
-
-const BOARD_KEYS: [&str; 5] = [
-    "orphan_request_rows",
-    "next_up_blocked",
-    "stale_urgent_d",
-    "urgent_per_board",
-    "done_inline_old",
-];
+const BOARD_KEYS: [&str; 3] = ["orphan_request_rows", "next_up_blocked", "done_inline_old"];
 
 pub(super) fn op(c: &Call) -> Option<i32> {
     if !OPS.contains(&c.op.as_str()) {
@@ -161,27 +141,25 @@ fn run_all(sections: Vec<Section>) -> Vec<(&'static str, String)> {
     })
 }
 
-/// The count's sections in the order the bash printed them; `request` is computed from links and
-/// lead once both ran.
-const ORDER: [&str; 14] = [
-    "links", "epics", "rel", "request", "board", "prio", "local", "plans", "routes", "queue",
-    "reds", "spent", "pipeline", "ready",
+/// The count's sections in the order the bash printed them.
+const ORDER: [&str; 13] = [
+    "links", "epics", "rel", "request", "board", "prio", "local", "plans", "routes", "reds",
+    "spent", "pipeline", "ready",
 ];
 
 /// The sections `chain-fix-counts` runs.
-const FIX: [&str; 3] = ["links", "queue", "reds"];
+const FIX: [&str; 2] = ["links", "reds"];
 
 fn counts(r: &Run, fix_only: bool) -> String {
     let mut sections: Vec<Section> = vec![
-        sec("links", || links(r)),
-        sec("queue", || queue(r)),
+        sec("links", || links(r).unwrap_or_default()),
         sec("reds", || reds(r)),
     ];
     if !fix_only {
         sections.extend([
             sec("epics", || epics(r)),
             sec("rel", || bash_file(r, "--release")),
-            sec("lead", || lead(r).1),
+            sec("request", || request_line(&lead(r).1)),
             sec("board", || board(r)),
             sec("local", || local(r)),
             sec("prio", || prio(r)),
@@ -201,10 +179,7 @@ fn counts(r: &Run, fix_only: bool) -> String {
     ORDER
         .iter()
         .filter(|n| !fix_only || FIX.contains(n))
-        .map(|name| match *name {
-            "request" => request_line(r, text("links"), text("lead")),
-            n => text(n).to_string(),
-        })
+        .map(|name| text(name).to_string())
         .collect()
 }
 
@@ -215,41 +190,10 @@ fn bash_file(r: &Run, flag: &str) -> String {
         .unwrap_or_default()
 }
 
-/// request_to_live_h: the lead time's p50, `?` until every BENCH_LEAD_TRUST KPI holds its bound
-/// (`store lead-untrusted`) or with no lead time read.
-fn request_line(r: &Run, links: &str, lead: &str) -> String {
-    let unknown = "request_to_live_h=?\n".to_string();
-    let kv = format!("{}\n", links.trim_end_matches('\n'));
-    let bars = io::command_any(&[
-        "agent-core",
-        "settings",
-        "kpi-lines",
-        &conf::get("KPI_THRESHOLDS"),
-    ]);
-    let untrusted = match (Temp::new(kv.as_bytes()), Temp::new(bars.as_bytes())) {
-        (Ok(k), Ok(b)) => {
-            let (rc, out) = io::store(
-                &strs(&[
-                    "lead-untrusted",
-                    "--kv",
-                    &k.arg(),
-                    "--bars",
-                    &b.arg(),
-                    "--trust",
-                    &r.flag("--trust"),
-                ]),
-                b"",
-            );
-            if rc == 0 {
-                out
-            } else {
-                "lead-trust unread".into()
-            }
-        }
-        _ => "lead-trust unread".into(),
-    };
-    if !untrusted.trim_end_matches('\n').is_empty() || lead.is_empty() {
-        return unknown;
+/// request_to_live_h: the lead time's p50, `?` with no lead time read.
+fn request_line(lead: &str) -> String {
+    if lead.is_empty() {
+        return "request_to_live_h=?\n".into();
     }
     json::values(lead)
         .iter()
@@ -259,18 +203,6 @@ fn request_line(r: &Run, links: &str, lead: &str) -> String {
             format!("request_to_live_h={p50}\n")
         })
         .collect()
-}
-
-/// The link KPIs read from the queue, the board, the projects and the CI rows, each source into a
-/// file, counted by `store chain-links`; board_orphan_started's rows become the count of those seen
-/// orphaned for reap_grace or longer (`store orphan-held`). Nothing when a source read cannot be
-/// answered, every key `?` while the run types do not check.
-fn links(r: &Run) -> String {
-    let run_types = r.flag("--run-types");
-    if run_types.is_empty() {
-        return LINK_KEYS.iter().map(|k| format!("{k}=?\n")).collect();
-    }
-    links_counted(r, &run_types).unwrap_or_default()
 }
 
 /// A source chain-links reads, kept only when it answered with something.
@@ -358,10 +290,14 @@ fn ci_claimed(ci: &Path) -> Option<String> {
     Some(Value::Arr(claimed.collect()).to_json() + "\n")
 }
 
-fn links_counted(r: &Run, run_types: &str) -> Option<String> {
+/// The link KPIs read from the queue, the board, the projects and the CI rows, each source into a
+/// file, counted by `store chain-links`; board_orphan_started's rows become the count of those seen
+/// orphaned for reap_grace or longer (`store orphan-held`). Nothing when a source read cannot be
+/// answered.
+fn links(r: &Run) -> Option<String> {
     let (t, days) = (r.t, r.days());
     let (src, reopens) = links_sources(r);
-    let rules = link_rules(r, &src, run_types)?;
+    let rules = link_rules(r, &src)?;
     let mut args = strs(&[
         "chain-links",
         "--now",
@@ -385,7 +321,7 @@ fn links_counted(r: &Run, run_types: &str) -> Option<String> {
     Some(held(r, &links))
 }
 
-/// links_src's files (items, done, feed, projects, the claimed CI rows) and row-last's reopens.
+/// links_src's files (items, done, feed, the claimed CI rows) and row-last's reopens.
 fn links_sources(r: &Run) -> (Sources, Option<Temp>) {
     let since = clock::local_day(r.t - (r.days() + 1) * 86400);
     let mut src = Sources { files: Vec::new() };
@@ -393,7 +329,6 @@ fn links_sources(r: &Run) -> (Sources, Option<Temp>) {
     let (rc, done) = r.read("BENCH_DONE_ITEMS_CMD", &["--since".into(), since]);
     src.add("--done", (rc == 0).then(|| array(&done)).flatten());
     src.add("--feed", feed_text(r));
-    src.add("--projects", projects(r));
     let (rc, reopens) = io::store(
         &strs(&["row-last", "--ingest", &r.ingest(), "--actions", "reopened"]),
         b"",
@@ -408,33 +343,19 @@ fn links_sources(r: &Run) -> (Sources, Option<Temp>) {
     (src, reopens)
 }
 
-/// links_rules: the orphan ids, landed epic ids and canary indices chain-links reads, each only
-/// when its sources were read; None when a rule that ran failed.
-fn link_rules(r: &Run, src: &Sources, run_types: &str) -> Option<Vec<(String, Temp)>> {
+/// links_rules: the orphan ids and landed epic ids chain-links reads, each only when its sources
+/// were read; None when a rule that ran failed.
+fn link_rules(r: &Run, src: &Sources) -> Option<Vec<(String, Temp)>> {
     let mut rules: Vec<(String, Temp)> = Vec::new();
-    let (items, feed) = (src.text("--items"), src.text("--feed"));
-    if let (Some(items), Some(feed)) = (&items, &feed) {
-        rules.push(("--orphans".into(), orphan_ids(r, items, feed)?));
+    let Some(feed) = src.text("--feed") else {
+        return Some(rules);
+    };
+    if let Some(items) = src.text("--items") {
+        rules.push(("--orphans".into(), orphan_ids(r, &items, &feed)?));
     }
-    if let (Some(projects), Some(_)) = (src.text("--projects"), &feed) {
+    if let Some(projects) = projects(r) {
         let (_, board) = src.files.iter().find(|(k, _)| k == "--feed")?;
         rules.push(("--epics".into(), landed_epics(r, board, &projects)?));
-    }
-    if let Some(done) = src.text("--done") {
-        let (rc, out) = io::store(
-            &strs(&[
-                "canary-indices",
-                "--run-types",
-                run_types,
-                "--now",
-                &r.t.to_string(),
-                "--days",
-                &r.days().to_string(),
-            ]),
-            done.as_bytes(),
-        );
-        (rc == 0).then_some(())?;
-        rules.push(("--canary".into(), Temp::new(out.as_bytes()).ok()?));
     }
     Some(rules)
 }
@@ -548,10 +469,8 @@ fn spent() -> String {
     .1
 }
 
-/// doctor_fail, estimated_token_share, copy_stock_over, fn_over_cap and dup_pairs (`store
-/// local-figures`): a fleet-cost share older than four tries is an estimator that stopped.
+/// doctor_fail, copy_stock_over, fn_over_cap and dup_pairs (`store local-figures`).
 fn local(r: &Run) -> String {
-    let every = conf::whole("BENCH_FLEET_COST_EVERY_MIN").unwrap_or(30);
     io::store(
         &strs(&[
             "local-figures",
@@ -559,10 +478,6 @@ fn local(r: &Run) -> String {
             &r.t.to_string(),
             "--doctor",
             &r.flag("--doctor"),
-            "--cost",
-            &conf::get("BENCH_FLEET_COST_FILE"),
-            "--cost-oldest",
-            &(r.t - every * 240).to_string(),
             "--stock",
             &r.flag("--stock"),
             "--stock-max-s",
@@ -604,25 +519,6 @@ fn prio(r: &Run) -> String {
         board.as_bytes(),
     )
     .1
-}
-
-/// wants_unstamped: the wants record (`store wants-stats`) counted by `store chain-queue`.
-fn queue(r: &Run) -> String {
-    let (_, stats) = io::store_quiet(
-        &strs(&[
-            "wants-stats",
-            "--ingest",
-            &r.ingest(),
-            "--now",
-            &r.t.to_string(),
-            "--days",
-            &r.days().to_string(),
-            "--fix-since",
-            &r.flag("--fix-since"),
-        ]),
-        b"",
-    );
-    io::store(&strs(&["chain-queue"]), stats.as_bytes()).1
 }
 
 /// ready_unstarted_h (`store ready-unstarted --count`), over the last dispatch pass's row state.

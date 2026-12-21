@@ -12,6 +12,7 @@ mod prs;
 mod reads;
 mod reds;
 mod review;
+mod throughput_run;
 mod verbs;
 
 pub use ops::answer;

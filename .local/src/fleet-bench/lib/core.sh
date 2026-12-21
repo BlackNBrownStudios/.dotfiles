@@ -195,68 +195,6 @@ kpi_limits() { bench_store kpi-limits; }
 
 effect_lines() { cat "$EFFECT" 2>/dev/null || true; }
 
-# prom_match_rows -> cc:pool_match_{slots,busy,runners} per pool and cc:pool_match_labels "<pool>/<label sets>":
-# the slots that can take the jobs the pool has long waited on. A job runs only on a runner holding all
-# its labels (GitHub compares them without case), so a pool's total busy/slots says nothing about a
-# job that fits two of its ten runners (2026-11-05: razer-laptop-unity-pool-1/2 were the only ones that
-# matched while mac-studio slots sat idle). The join is hub_core::ci, the one copy the hub and agent-web
-# draw too; this only asks it. Empty when nothing waits long or it is unread: the rule then falls back
-# to the pool's own totals. It reads Prometheus now, which is the newest sample the one reader of this asks for.
-# A failed ask is the row cc:pool_match_unread, so the finding says its match is unread instead of
-# reading as one that matched nothing (2026-11-25: hub ci failed while Prometheus restarted, ar-4653).
-prom_match_rows() {
-  local out
-  out=$($BENCH_CI_MATCH_CMD "$(bench_store finding-limits --kpi "$KPI_THRESHOLDS" | jq -r .finding_pool_wait_s)" 2>/dev/null) || { printf 'cc:pool_match_unread\t-\t1\n'; return 0; }
-  [ -z "$out" ] || printf '%s\n' "$out"
-}
-
-# prom_rows <epoch> [match] -> metric, label, value (tab-separated) at that moment; rc 1 when unreadable.
-# "match" adds the cc:pool_match_* rows, which only the newest sample of a finding reads.
-# BENCH_PROM_TSV is a recorded series (metric, label, epoch, value), so a replay needs no server.
-prom_rows() {
-  local t="$1" out
-  if [ -n "${BENCH_PROM_TSV:-}" ]; then
-    out=$(bench_store prom-window --now "$t" --old "$FINDING_SAMPLE_S" --file "$BENCH_PROM_TSV")
-  else
-    out=$(prom_q "{__name__=~\"$FINDING_METRICS\"}" "$t" | bench_store prom-rows) || return 1
-    # Which repos' jobs wait in each pool, as "<pool>/<repo>": a starved pool holds only the work
-    # that feeds it. Unread, a starved pool names no repos, and whoever reads it must assume all.
-    out+=$'\n'$(prom_q "count by (pool, repo) ($W (github_actions_job_waiting{stuck!=\"true\"}))" "$t" |
-      bench_store prom-rows --waiting 2>/dev/null)
-    [ -n "${2:-}" ] && out+=$'\n'$(prom_match_rows)
-    out=$(grep . <<<"$out")
-  fi
-  [ -n "$out" ] && printf '%s\n' "$out"
-}
-
-# prom_snapshot <epoch> [match] -> {metric: {label: value}}; rc 1 when unreadable
-prom_snapshot() {
-  local rows
-  rows=$(prom_rows "$@") || return 1
-  bench_store prom-snapshot <<<"$rows"
-}
-
-# merge_rows <until> [since] -> project, merge epoch (tab-separated) for each project sampled in that
-# time, default 24h. A project whose merges cannot be read prints "!project": no repo in the map, or a
-# failed fetch, whose old refs would otherwise read as no merges. A name the map lacks is an app inside
-# a repo (project-name.sh resolves a bnb-platform worktree to its app) or a progress line written before
-# rows carried their project, a worktree's `<repo>-<slug>`: the longest spelling in the name index
-# (project_index_json) it starts with names it, and its merges count under that name.
-merge_rows() {
-  local until="$1" since="${2:-$(($1 - 86400))}" p path ref
-  if [ -n "${BENCH_MERGES_TSV:-}" ]; then cat "$BENCH_MERGES_TSV"; return; fi
-  has_progress || return 0
-  [ -r "$BENCH_PROJECT_MAP" ] || { echo '!project-map'; return 0; }
-  while read -r p path; do
-    [ -n "$path" ] || { printf '!%s\n' "$p"; continue; }
-    ref=$(merge_proof_ref "$path") || ref=origin/main
-    if ! timeout 30 git -C "$path" fetch -q "${ref%%/*}" "${ref#*/}" 2>/dev/null; then printf '!%s\n' "$p"; continue; fi
-    git -C "$path" log "$ref" --first-parent --since="$since" --until="$until" --format=%ct | sed "s/^/$p\t/"
-  # bounded: a number, flag or timestamp; one entry per canonical project
-  done < <(progress_cat | bench_store merge-paths --since "$since" --map "$BENCH_PROJECT_MAP" \
-      --idx "$(PROJECT_MAP_FILE="$BENCH_PROJECT_MAP" project_index_json)")
-}
-
 # throughput_epoch <text> -> an epoch, from an epoch or anything `date -d` reads
 throughput_epoch() { [[ "$1" =~ ^[0-9]+$ ]] && printf '%s' "$1" || date -d "$1" +%s; }
 
@@ -338,7 +276,6 @@ main() {
     bottleneck) shift; cmd_bottleneck "$@" ;;
     effect) shift; cmd_effect "$@" ;;
     room) intake_room ;;
-    throughput) shift; if [ "${1:-}" = --check ]; then shift; throughput_check "$@"; else cmd_throughput "$@"; fi ;;
     models) shift; cmd_models "$@" ;;
     -h | --help) usage ;;
     *) usage >&2; return 2 ;;

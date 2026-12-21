@@ -31,7 +31,7 @@ setup() {
   export BENCH_NEEDS_CMD='echo {"needs":[],"errors":[]}'   # nor the real hub: no needs unless a test serves them
   export KPI_THRESHOLDS="$SANDBOX/kpi-thresholds"
   # nor the real boards, epics or doctor: the chain KPIs read ? unless a test serves them
-  export BENCH_VERDICTS_CMD=false BENCH_GATE_STATE_CMD=true   # nor the real dispatch judge or gate evaluator: no gate holds a row unless a test serves one
+  export BENCH_VERDICTS_CMD=false   # nor the real dispatch judge
   export BENCH_PROFILE=personal BENCH_LESSONS_CMD=false BENCH_DONE_ITEMS_CMD=false BENCH_BOARD_CMD=false BENCH_BOARD_IDS_CMD=false BENCH_PROJECTS_CMD=false BENCH_HUB_PROJECTS_CMD=false BENCH_DOCTOR_LAST="$SANDBOX/doctor.last" BENCH_STOCK_LAST="$SANDBOX/stock.last" BENCH_INGEST="$SANDBOX/ingest.jsonl"
   export BENCH_STEPS_CMD=false BENCH_MIX_CMD=false   # nor the real chain event log or class mix
   export BENCH_CHURN_MERGES_CMD=false   # nor the real merge log: the churn KPIs read no merges unless a test serves them
@@ -348,14 +348,14 @@ agent_feed() {
 # item (the owner's case differs on one); every started agent row has an active item; the one done
 # item's row is closed; the running item has a session; the one agent row in a project with an
 # open epic is filed under it, and that epic still has an open leaf; the doctor passed; no row
-# waits on a split or an urgent start, and the only closed rows past the Done window are
+# waits on a split, and the only closed rows past the Done window are
 # in a project with automation off.
 chain_fixture() {
   kpi_setup
   mkdir -p "$FLEET_BENCH_DIR"
-  printf '%s\n' ledger_coverage_min=0.95 untracked_merged_prs_max=0 board_orphan_started_max=0 merged_open_rows_max=0 \
-    ownerless_running_max=0 epic_linked_share_min=0.5 landed_unverified_max=0 release_overdue_max=0 version_tag_drift_max=0 doctor_fail_max=0 \
-    orphan_request_rows_max=0 next_up_blocked_max=0 stale_urgent_d_max=3 urgent_per_board_max=5 done_inline_old_max=0 >> "$KPI_THRESHOLDS"
+  printf '%s\n' untracked_merged_prs_max=0 board_orphan_started_max=0 merged_open_rows_max=0 \
+    ownerless_running_max=0 landed_unverified_max=0 release_overdue_max=0 version_tag_drift_max=0 doctor_fail_max=0 \
+    orphan_request_rows_max=0 next_up_blocked_max=0 done_inline_old_max=0 >> "$KPI_THRESHOLDS"
   ci_row '{repo: "O/R", number: 7, session_id: "h1", merged_epoch: ($t - 86400), ci_red: 0}'
   ci_row '{repo: "o/other", number: 9, session_id: "h2", merged_epoch: ($t - 172800), ci_red: 0}'
   ci_row '{repo: "o/r", number: 1, session_id: "h3", merged_epoch: ($t - 864000), ci_red: 0}'
@@ -435,6 +435,7 @@ stub_vm() { export CC_VM_URL=http://vm.test; printf '%s\n' "$1" > "$SANDBOX/vm-b
 # no body is down (exit 7)
 stub_curl() {
   unset BENCH_PROM_TSV
+  export CC_PROM_URL=http://prom.test   # the native reader has no placeholder endpoint: unset, it asks nothing
   cat > "$SANDBOX/bin/curl" <<EOF
 #!/usr/bin/env bash
 case "\$*" in
@@ -522,6 +523,11 @@ caused() {
     [[ $t =~ $BOARD_KEY_ERE ]] && c=$(key_cause "${BASH_REMATCH[1]% }") && c=" cause:$c origin:fleet-bench"
     printf 'id:%s%s\n' "$2" "$c"
   )
+}
+
+# orphan_row: the board of $BJSON.ok plus one row marked doing that no item works, written to $BJSON
+orphan_row() {
+  jq -c '.rows += [{project: "game", owner: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
 }
 
 # board_row <state> <text>: an open row on the agent board, as `notes ptask --owner agent list` prints it, with

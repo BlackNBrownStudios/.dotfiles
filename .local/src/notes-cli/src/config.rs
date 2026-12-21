@@ -14,7 +14,7 @@
 
 use agent_core::paths::expand_home;
 use agent_core::session::home;
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, Context, Result};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -147,44 +147,6 @@ pub fn intake_gated() -> Vec<String> {
 /// Whether `project` is in the gated list `gated` ([`intake_gated`]): named, or [`GATED_ALL`].
 pub fn gated_in(gated: &[String], project: &str) -> bool {
     gated.iter().any(|g| g == project || g == GATED_ALL)
-}
-
-/// `settings get KEY`, trimmed; a value that cannot be read is an error, never a default.
-#[cfg_attr(test, allow(dead_code))]
-fn settings_cli_get(key: &str) -> Result<String> {
-    let out = std::process::Command::new("settings")
-        .args(["get", key])
-        .output()
-        .with_context(|| {
-            format!("cannot run `settings get {key}` (is ~/.local/bin/settings on PATH?)")
-        })?;
-    if !out.status.success() {
-        bail!(
-            "`settings get {key}` failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
-}
-
-/// The two bars `notes doctor` holds a board's urgent rows to: `kpi.urgent_per_board_max` (more
-/// than this and urgent says nothing about what starts first) and `kpi.stale_urgent_d_max` (an urgent
-/// row open longer is not being treated as urgent), each the `kpi-thresholds` line under any live
-/// override, through the `settings` CLI. A value that cannot be read is an error, never a default.
-pub fn urgent_bars() -> Result<(usize, i64)> {
-    #[cfg(test)]
-    return Ok((5, 3)); // no `settings` CLI on PATH in a unit test
-    #[cfg(not(test))]
-    {
-        let max = settings_cli_get("kpi.urgent_per_board_max")?;
-        let days = settings_cli_get("kpi.stale_urgent_d_max")?;
-        Ok((
-            max.parse()
-                .with_context(|| format!("kpi.urgent_per_board_max printed {max:?}"))?,
-            days.parse()
-                .with_context(|| format!("kpi.stale_urgent_d_max printed {days:?}"))?,
-        ))
-    }
 }
 
 /// `[release]`: a project's release cadence by stage (`stages.md`, "Versions"). The defaults

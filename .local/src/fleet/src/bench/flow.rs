@@ -1,4 +1,4 @@
-//! fleet-bench flow, vs and the forecast scores (lib/forecast.sh): phases in against phases out
+//! fleet-bench flow, vs and the forecast scores: phases in against phases out
 //! over the session samples (progress rows), a frozen forecast against what the fleet did since,
 //! and the score of a frozen forecast once it resolves. Each prints what the jq it replaced
 //! printed, byte for byte, except a computed -0, which json::num prints as 0.

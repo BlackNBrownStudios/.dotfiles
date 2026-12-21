@@ -34,11 +34,11 @@ cmd_board() {
 }
 
 # board_reads -> the sources board counts, as files in the read cache: the board feed, the live queue items,
-# the feed indices of the doing rows an item owns, the doctor findings per board, the room reading and line,
-# and the two chain KPIs; 1 when the feed cannot be read. Every other source that fails reads null, never a
+# the feed indices of the doing rows an item owns, the doctor findings per board, and the room reading and
+# line; 1 when the feed cannot be read. Every other source that fails reads null, never a
 # clean zero, and says so on stderr. The binary counts them (bench_store board-json, src/bench/board.rs).
 board_reads() {
-  local c=$BENCH_READ_CACHE k chain='{}' n d doc
+  local c=$BENCH_READ_CACHE n d doc
   bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce 'select(.rows | arrays)' > "$c/board.feed" && [ -s "$c/board.feed" ] \
     || { say "board: the board feed cannot be read"; return 1; }
   bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -cs . > "$c/board.items" 2>/dev/null || echo null > "$c/board.items"
@@ -55,11 +55,6 @@ board_reads() {
   read -r n d < <(board_reading)
   jq -cn --arg n "$n" --arg d "$d" --arg line "$(intake_room)" \
     '{board_open: ($n | tonumber? // null), board_days: ($d | tonumber? // null), line: $line}' > "$c/board.room"
-  for k in urgent_per_board stale_urgent_d; do
-    chain=$(cmd_chain --kpi "$k" --json 2>/dev/null | jq -c --slurpfile a <(printf '%s\n' "$chain") --arg k "$k" '$a[0] + {($k): {value: .[$k]["7d"], max: .[$k].threshold}}' 2>/dev/null) \
-      || { warn "board: fleet-bench chain --kpi $k failed, so it reads ?"; chain=$(jq -cn --slurpfile a <(printf '%s\n' "${chain:-{\}}") --arg k "$k" '$a[0] + {($k): {value: null, max: null}}'); }
-  done
-  printf '%s\n' "$chain" > "$c/board.chain"
 }
 
 # board_tree -> every open or started row of both lanes (the focus lane, the daily note, is not a board) as
