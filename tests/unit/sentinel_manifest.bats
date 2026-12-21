@@ -444,6 +444,56 @@ EOF
   assert_output --partial 'confirm'
 }
 
+# -- confirm: one bad pass never pages by default (ar-10734) --------------------
+
+@test "a watch with no confirm, or an empty one, needs 2 agreeing probes" {
+  base
+  run "$SM" env "$M"
+  assert_success
+  assert_line 'W_confirm=2'
+  echo 'confirm:' >> "$M"
+  run "$SM" env "$M"
+  assert_success
+  assert_line 'W_confirm=2'
+  refute_line "W_confirm=''"
+}
+
+@test "a declared confirm is passed on as written, not replaced by the default" {
+  for n in 1 5; do
+    base; echo "confirm: $n" >> "$M"
+    run "$SM" env "$M"
+    assert_success
+    assert_line "W_confirm=$n"
+    refute_line 'W_confirm=2'
+  done
+}
+
+@test "--strict refuses confirm: 1 with no confirm_why, and takes it with one" {
+  legible; echo 'confirm: 1' >> "$M"
+  run "$SM" validate --strict "$M"
+  assert_failure
+  assert_output --partial "confirm_why"
+  # The daemon runs plain validate every pass, where a failure pages: the reason is a write-time lint.
+  run "$SM" validate "$M"
+  assert_success
+  echo 'confirm_why: "  "' >> "$M"
+  run "$SM" validate --strict "$M"
+  assert_failure
+  without confirm_why
+  echo 'confirm_why: The probe compares a counter with the last pass, so a second pass reads clean.' >> "$M"
+  run "$SM" validate --strict "$M"
+  assert_success
+}
+
+@test "--strict takes a watch with no confirm, and one above 1, with no confirm_why" {
+  legible
+  run "$SM" validate --strict "$M"
+  assert_success
+  echo 'confirm: 3' >> "$M"
+  run "$SM" validate --strict "$M"
+  assert_success
+}
+
 @test "severity and notify_priority accept each of the four words" {
   for w in low normal high urgent; do
     base; sed -i "s/^severity: .*/severity: $w/" "$M"; echo "notify_priority: $w" >> "$M"
