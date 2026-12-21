@@ -33,7 +33,7 @@ pub fn pr_repos(prs: &[Value]) -> Result<Vec<String>, String> {
 }
 
 /// What prs_json reads: the open PRs, the live queue items, the pushed branches no PR owns, the
-/// KPI limits (`pr_idle_h_max`, `pr_blocked_h_max`, `pr_window_d`), the repos of projects off or
+/// KPI limits (`pr_idle_h_max`, `pr_blocked_h_max`, `pr_window_d`, `pr_queued_h_max`), the repos of projects off or
 /// hidden on this machine (a client's), the Forgejo repos as `host/owner/repo`, and `ref verdict`
 /// lines: each unread PR's own REST read of `mergeable` (true, false or null), which the search never
 /// starts GitHub computing (ar-9893).
@@ -174,7 +174,10 @@ fn ran_h(p: &Value, t: i64) -> Value {
     }
 }
 
-/// One open PR with its idle hours, owner and class: mirror, off, aged, stranded, blocked or none.
+/// One open PR with its idle hours, owner and class: mirror, off, queued, aged, stranded, blocked or
+/// none. A PR in GitHub's merge queue is worked, never stranded or blocked, so the hours since it
+/// was enqueued (`queued_h`) are what can stall it: past queued_h it is queued, as #6074 sat behind
+/// a lint-red merge group for hours with no watch naming it (ar-10559).
 /// A mirror PR is a GitHub PR of a repo whose canonical forge is Forgejo: no item can name it (a
 /// bare ref names the Forgejo PR), and the fleet never lands one, so it is never stranded or
 /// blocked, and adopt-prs never takes it.
@@ -193,8 +196,15 @@ fn class_pr(
         own.get(&r_ref.to_ascii_lowercase())
             .map_or(Value::Null, |(_, w)| w.clone()),
     );
-    let state = p.at("owner").at("state").as_str().unwrap_or("");
     let enqueued = p.at("merge_queue").truthy();
+    // enqueued can read null for a moment after the enqueue, as isInMergeQueue leads it: no age, so
+    // not queued until a later probe reads it
+    if let (true, at @ Value::Str(_)) = (enqueued, pr.at("enqueued")) {
+        p.put("queued_h", idle_h(t, at)?);
+    }
+    let state = p.at("owner").at("state").as_str().unwrap_or("");
+    let stalled_in_queue = *p.at("queued_h") != Value::Null
+        && json::cmp(p.at("queued_h"), b.at("queued_h")) != Ordering::Less;
     let orphan = !enqueued && (*p.at("owner") == Value::Null || state == "review");
     let worked = worked(&p);
     let checks = p.at("checks").as_str();
@@ -220,6 +230,8 @@ fn class_pr(
         "mirror"
     } else if repo_name(pr)?.is_some_and(|n| r.off.iter().any(|o| o == n)) {
         "off"
+    } else if stalled_in_queue {
+        "queued"
     } else if old {
         if worked {
             "none"
@@ -262,12 +274,15 @@ fn unread_conflict(p: &Value, b: &Value) -> bool {
 }
 
 /// prs_json: `{as_of, bounds, prs, branches, unread}`, each open PR classed and each pushed branch idle
-/// past `pr_idle_h_max` (the KPI limits, else 24h, 4h and 30 days).
+/// past `pr_idle_h_max` (the KPI limits, else 24h, 4h, 30 days and 4h). The 4h queued bound: the
+/// last 100 dotfiles PRs the merge queue landed took p50 11 min, p90 2.0h, p99 3.0h and at most
+/// 3.07h from enqueue to merge (measured: 2026-12-21).
 pub fn prs(t: i64, r: &PrsIn) -> Result<Value, String> {
     let b = Value::obj(vec![
         ("idle_h", r.lim.or("pr_idle_h_max", &n(24.0)).clone()),
         ("blocked_h", r.lim.or("pr_blocked_h_max", &n(4.0)).clone()),
         ("window_d", r.lim.or("pr_window_d", &n(30.0)).clone()),
+        ("queued_h", r.lim.or("pr_queued_h_max", &n(4.0)).clone()),
     ]);
     let own = owners(&r.items, &r.forgejo)?;
     let prs = r
@@ -527,6 +542,49 @@ mod tests {
     }
 
     #[test]
+    fn a_pr_in_the_merge_queue_past_queued_h_since_its_enqueue_is_queued_ar10559() {
+        // (class, queued_h) at 2026-12-08T00:00Z of an ownerless PR whose last commit is 5h old
+        let read = |queue: bool, enqueued: &str, lim: &str| {
+            let pr = format!(
+                r#"{{"ref":"o/a#1","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"UNKNOWN","merge_queue":{queue},"enqueued":{enqueued},"checks":"PENDING"}}"#
+            );
+            let r = PrsIn {
+                prs: vals(&pr),
+                items: Vec::new(),
+                branches: Vec::new(),
+                lim: one(lim),
+                off: Vec::new(),
+                forgejo: Vec::new(),
+                mergeable: Vec::new(),
+            };
+            let out = prs(1_796_688_000, &r).unwrap();
+            let p = &out.at("prs").items()[0];
+            (p.at("class").text(), p.at("queued_h").clone())
+        };
+        // #6074: in the queue 5h behind a red merge group, past the 4h default
+        assert_eq!(
+            read(true, r#""2026-12-07T19:00:00Z""#, "{}"),
+            ("queued".into(), n(5.0))
+        );
+        // the bound comes from pr_queued_h_max
+        assert_eq!(
+            read(true, r#""2026-12-07T19:00:00Z""#, r#"{"pr_queued_h_max":6}"#),
+            ("none".into(), n(5.0))
+        );
+        // NEGATIVE CONTROLS: 3h in the queue; in the queue with its entry not yet read (isInMergeQueue
+        // leads it); a stale entry on a PR out of the queue, which is classed as any other
+        assert_eq!(
+            read(true, r#""2026-12-07T21:00:00Z""#, "{}"),
+            ("none".into(), n(3.0))
+        );
+        assert_eq!(read(true, "null", "{}"), ("none".into(), Value::Null));
+        assert_eq!(
+            read(false, r#""2026-12-07T19:00:00Z""#, "{}"),
+            ("blocked".into(), Value::Null)
+        );
+    }
+
+    #[test]
     fn an_unread_prs_own_read_replaces_the_searchs_unknown_ar9893() {
         // (mergeable, class, unread) of an ownerless PR the search read UNKNOWN, idle 5h, after `read`
         let class = |read: &str| {
@@ -580,7 +638,7 @@ mod tests {
         };
         assert_eq!(
             prs(1_796_688_000, &r).unwrap().to_json(),
-            r#"{"as_of":1796688000,"bounds":{"idle_h":24,"blocked_h":4,"window_d":30},"prs":[{"ref":"o/off#1","branch":"x","draft":false,"created":"2026-12-07T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":null,"mergeable":"MERGEABLE","checks":"PENDING","idle_h":24,"owner":null,"class":"off"},{"ref":"o/a#2","branch":"x","draft":true,"created":"2026-12-07T00:00:00Z","updated":"2026-12-07T00:00:00.123Z","commit":"2026-12-07T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS","idle_h":24,"owner":null,"class":"aged"},{"ref":"o/a#3","branch":"x","draft":false,"created":"2026-10-01T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS","idle_h":24,"owner":{"slug":"i2","state":"queued"},"class":"none"},{"ref":"o/a#4","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-06T23:00:00.5Z","mergeable":"MERGEABLE","checks":"SUCCESS","idle_h":25,"owner":{"slug":"i2","state":"queued"},"class":"none"},{"ref":"o/a#5","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"CONFLICTING","checks":"SUCCESS","idle_h":5,"owner":{"slug":"i3","state":"running"},"class":"blocked"},{"ref":"o/a#6","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"CONFLICTING","checks":"FAILURE","idle_h":5,"owner":{"slug":"i5","state":"queued"},"class":"none"},{"ref":"o/a#7","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T23:00:00Z","mergeable":"MERGEABLE","checks":"PENDING","idle_h":1,"owner":{"slug":"i5","state":"queued"},"class":"none"},{"ref":"o/a#8","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-06T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS","idle_h":48,"owner":null,"class":"stranded"},{"ref":"o/a#9","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"MERGEABLE","checks":"FAILURE","idle_h":5,"owner":{"slug":"i8","state":"review"},"class":"blocked"},{"ref":"o/a#10","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"MERGEABLE","checks":"EXPECTED","idle_h":5,"owner":{"slug":"i9","state":"running"},"class":"blocked"}],"branches":[{"repo":"o/a","branch":"old","sha":"s","commit":"2026-12-06T00:00:00Z","kind":"pushed","idle_h":48}],"unread":[]}"#
+            r#"{"as_of":1796688000,"bounds":{"idle_h":24,"blocked_h":4,"window_d":30,"queued_h":4},"prs":[{"ref":"o/off#1","branch":"x","draft":false,"created":"2026-12-07T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":null,"mergeable":"MERGEABLE","checks":"PENDING","idle_h":24,"owner":null,"class":"off"},{"ref":"o/a#2","branch":"x","draft":true,"created":"2026-12-07T00:00:00Z","updated":"2026-12-07T00:00:00.123Z","commit":"2026-12-07T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS","idle_h":24,"owner":null,"class":"aged"},{"ref":"o/a#3","branch":"x","draft":false,"created":"2026-10-01T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS","idle_h":24,"owner":{"slug":"i2","state":"queued"},"class":"none"},{"ref":"o/a#4","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-06T23:00:00.5Z","mergeable":"MERGEABLE","checks":"SUCCESS","idle_h":25,"owner":{"slug":"i2","state":"queued"},"class":"none"},{"ref":"o/a#5","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"CONFLICTING","checks":"SUCCESS","idle_h":5,"owner":{"slug":"i3","state":"running"},"class":"blocked"},{"ref":"o/a#6","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"CONFLICTING","checks":"FAILURE","idle_h":5,"owner":{"slug":"i5","state":"queued"},"class":"none"},{"ref":"o/a#7","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T23:00:00Z","mergeable":"MERGEABLE","checks":"PENDING","idle_h":1,"owner":{"slug":"i5","state":"queued"},"class":"none"},{"ref":"o/a#8","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-06T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS","idle_h":48,"owner":null,"class":"stranded"},{"ref":"o/a#9","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"MERGEABLE","checks":"FAILURE","idle_h":5,"owner":{"slug":"i8","state":"review"},"class":"blocked"},{"ref":"o/a#10","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"MERGEABLE","checks":"EXPECTED","idle_h":5,"owner":{"slug":"i9","state":"running"},"class":"blocked"}],"branches":[{"repo":"o/a","branch":"old","sha":"s","commit":"2026-12-06T00:00:00Z","kind":"pushed","idle_h":48}],"unread":[]}"#
         );
         assert_eq!(pr_repos(&r.prs).unwrap(), ["a", "off"]);
         assert_eq!(pr_repos(&vals(r##"{"ref":"#1"}"##)).unwrap(), ["null"]);
@@ -612,7 +670,7 @@ mod tests {
         let j = prs(1_796_688_000, &r).unwrap();
         assert_eq!(
             j.at("bounds").to_json(),
-            r#"{"idle_h":72,"blocked_h":4,"window_d":30}"#
+            r#"{"idle_h":72,"blocked_h":4,"window_d":30,"queued_h":4}"#
         );
         assert_eq!(j.at("branches").to_json(), "[]");
     }
