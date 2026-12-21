@@ -477,7 +477,7 @@ headless_land() {
 }
 
 # dispatch_land <unit|-> <agent-land args...> -- dispatch's one call into agent-land, a ratcheted edge between two
-# actors (.config/shape-grow/coupling.conf). `-` runs it here and returns its exit (cmd_direct_land). A unit name
+# actors (.config/shape-grow/coupling.conf). `-` runs it here and returns its exit (the direct-land verb, which calls agent-land the same way). A unit name
 # starts it as that transient user service and returns once it started (headless_land): its own unit, so it outlives
 # the pass's oneshot unit, which kills its cgroup at exit. It runs from /, so agent-land works in its own clone, with
 # this PATH and none of the caller's session variables, so a pass run by hand from a session claims nothing for it.

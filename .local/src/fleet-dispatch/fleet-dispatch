@@ -59,7 +59,6 @@
 #   fleet-dispatch trainee-patch SLUG   the base, one line, then the patch a trainee run left here (a dispatcher fetches it from the worker)
 #   fleet-dispatch run-result SLUG      one line on what a headless run left (patch files and lines, else PR, note or state), for its replay's agent-panel row
 #   fleet-dispatch item-end H SID...   why the H run that claimed those ids ended, from this machine's record (a dispatcher asks the worker it ran on)
-#   fleet-dispatch backfill-end [DAYS]   give every item that closed failed in the last DAYS (30) with no end_reason, or the default stopped, the one its harness's record says
 #   fleet-dispatch record-end SLUG H SID...   item-end, written to the item's end_reason: the canary tail's one classification, which canary score reads
 #   fleet-dispatch canary-close SLUG [--no-start OUT]  the canary tail's close: the item done by the oracle verdict (failed on a fail, else ok), queued again once when its run ended outside the model (timeout, provider), or cancelled with OUT when its canary start failed
 #   fleet-dispatch run-log H SID...   the lines of this machine's H opencode log that the run claiming those ids wrote (canary score keeps them beside its log)
@@ -103,8 +102,6 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 . "$SPLIT_DIR/lib/asks.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/pace.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/ladder.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/queue.sh"
 # shellcheck source=/dev/null
@@ -169,7 +166,7 @@ DISPATCH_CONF_KEYS=(
 # mechanism, and a worker carries no private overlay, so they load no conf. One that read a tuning key
 # would still stop loud: an unbound variable under set -u.
 case "$([ "${BASH_SOURCE[0]}" = "$0" ] && echo "${1:-} ${2:-}")" in
-  "mem "* | "harness-ready "* | "lane-sandbox "* | "harness-prep "* | "trainee-patch "* | "item-end "* | "record-end "* | "canary-close "* | "run-log "* | "record --here" | "restore --here") DISPATCH_WORKER_VERB=1 ;;
+  "mem "* | "harness-ready "* | "lane-sandbox "* | "harness-prep "* | "trainee-patch "* | "record --here" | "restore --here") DISPATCH_WORKER_VERB=1 ;;
   *) DISPATCH_WORKER_VERB=''; dispatch_conf_load ;;
 esac
 
@@ -253,8 +250,6 @@ PARKED_DIR="${PARKED_DIR:-${CLAUDE_ACCT_PARKED_DIR:-$(store_dir parked)}}" || ex
 . "$HERE/../lib/machine-mode.sh"
 # shellcheck source=../lib/end-reasons.sh
 . "$HERE/../lib/end-reasons.sh"
-# shellcheck source=../lib/claude-end.sh
-. "$HERE/../lib/claude-end.sh"
 # The priority table reads with jq and stops the caller when it cannot; a worker verb ranks no row, and the
 # fleet-agent image's ssh session has no jq on PATH (the smoke's `kit` read empty), so only a dispatching pass loads it.
 # shellcheck source=../lib/priority.sh
@@ -639,19 +634,6 @@ IN_FORCE_JQ="$JQ_EPOCH"'
 GATEWAY_LAUNCHERS='["opencode","claude-lazer"]'
 SPENDS_GATEWAY_JQ='(.agent // "claude") as $a | ($map[0].harnesses[$a].launcher // $a) as $l | $gl | index($l) != null'
 
-
-# The rollup reads three inputs, each a TSV line per cause: the cause (its stamp key), the row title, the
-# count of its new events, the per-pair counts, the harnesses, one reason as written, and its kind
-# (trainee, runs or lane, which picks the row's title family and wording). <since> is UTC,
-# YYYY-MM-DDTHH:MM:SS, and <stamps json> maps a cause to the last night it was filed or found open: an
-# event no newer than its cause's stamp is not counted again, and a cause whose row closed starts from
-# nothing. One cause on one pair names that pair; on two or more it names no model, since a cause every
-# model hits is the harness's or the source's.
-
-# DIRECT_GUARDED: paths a direct run's diff may not touch, as an ERE on the repo-relative path. Its
-# commit runs the repo's hooks outside the sandbox and lands on its CI, so a diff that edits either
-# would run or grade itself; core.hooksPath is added to these.
-DIRECT_GUARDED='^(\.github|\.forgejo|\.githooks|\.husky)/'
 
 # worker_store_pull <host> <item>... -- push the start of each <item> (store_push) and have <host>'s store pull them,
 # then check that store reads each running (worker_pull): a hand start's. A pass's round runs the two halves itself

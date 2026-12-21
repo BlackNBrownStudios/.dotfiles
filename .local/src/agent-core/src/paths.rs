@@ -87,6 +87,11 @@ pub fn expand_home(s: &str) -> PathBuf {
     }
 }
 
+/// `p` exists and opens for reading (bash `[ -r p ]`).
+pub fn readable(p: &Path) -> bool {
+    std::fs::File::open(p).is_ok()
+}
+
 /// Whether `p` has the store suffix `ext` (`MD`, `JSON`, `JSONL`).
 pub fn has_suffix(p: &Path, ext: &str) -> bool {
     p.extension().is_some_and(|e| e == ext)

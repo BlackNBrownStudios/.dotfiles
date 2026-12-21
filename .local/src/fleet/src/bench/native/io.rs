@@ -4,7 +4,7 @@
 
 use crate::bench::sources_read;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -206,11 +206,6 @@ pub fn words(s: &str) -> Vec<String> {
 /// A flag's text for a store op.
 pub fn s(x: impl ToString) -> String {
     x.to_string()
-}
-
-/// `p` exists and is readable (bash `[ -r p ]`).
-pub fn readable(p: &Path) -> bool {
-    fs::File::open(p).is_ok()
 }
 
 /// The stdout a verb prints, written whole: a closed pipe is no error.
