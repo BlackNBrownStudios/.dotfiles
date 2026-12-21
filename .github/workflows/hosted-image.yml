@@ -37,7 +37,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: key
-        run: echo "key=test-image-$(tests/docker.sh --image)-$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+        run: |
+          week=$(date -u +%G-W%V)
+          echo "week=$week" >> "$GITHUB_OUTPUT"
+          echo "key=test-image-$(tests/docker.sh --image)-$week" >> "$GITHUB_OUTPUT"
       # A hit means main already holds this tag's copy: done, without downloading it.
       - id: look
         uses: actions/cache/restore@v4
@@ -48,3 +51,5 @@ jobs:
       # The same action a hosted shard runs: a miss builds the image and saves it, here under main.
       - if: steps.look.outputs.cache-hit != 'true'
         uses: ./.github/actions/test-image
+        with:
+          week: ${{ steps.key.outputs.week }}
