@@ -216,54 +216,6 @@ pub fn stopped(held: Option<&str>, now: i64, min: i64, json: bool) -> Option<Str
     })
 }
 
-/// row-tags.sh `tag_of`: the value of a row's first `#<ns>/<value>` tag (after whitespace, before
-/// any `<!--` comment), whose last character is not a dot.
-pub fn tag_of(text: &str, ns: &str) -> Option<String> {
-    let body = format!(" {}", text.split("<!--").next().unwrap_or(""));
-    let needle = format!("#{ns}/");
-    let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
-    for (i, _) in body.match_indices(&needle) {
-        if !body[..i].ends_with(char::is_whitespace) {
-            continue;
-        }
-        let rest = &body[i + needle.len()..];
-        let run = rest
-            .find(|c: char| !(word(c) || c == '.'))
-            .unwrap_or(rest.len());
-        let tag = rest[..run].trim_end_matches('.');
-        if !tag.is_empty() {
-            return Some(tag.to_string());
-        }
-    }
-    None
-}
-
-/// row-facts.sh `row_tier_set`: 3 for a row typed or scoped `ci` or `infra` (`ci:`, `ci(area):`,
-/// `fix(ci):`), else its `#tier/` tag when that is 1, 2 or 3; None for no tier.
-pub fn row_tier(text: &str) -> Option<u8> {
-    let body = match text.strip_prefix("- [") {
-        Some(r) if r.chars().nth(1) == Some(']') && r.chars().nth(2) == Some(' ') => {
-            &r[r.chars().next()?.len_utf8() + 2..]
-        }
-        _ => text,
-    };
-    let b = body.to_lowercase();
-    if ["ci:", "ci(", "infra:", "infra("]
-        .iter()
-        .any(|p| b.starts_with(p))
-        || b.contains("(ci):")
-        || b.contains("(infra):")
-    {
-        return Some(3);
-    }
-    match tag_of(text, "tier")?.as_str() {
-        "1" => Some(1),
-        "2" => Some(2),
-        "3" => Some(3),
-        _ => None,
-    }
-}
-
 /// core.sh `item_tier`: what the item's title or task says, else its `tier<N>` tag, else 3 for a
 /// project on `cleanup` (the harness projects, space-separated), else 1.
 pub fn item_tier(it: &Value, cleanup: &str) -> u8 {
@@ -276,8 +228,8 @@ pub fn item_tier(it: &Value, cleanup: &str) -> u8 {
         .flatten()
         .collect::<Vec<_>>()
         .join("\n");
-    if let Some(t) = row_tier(&text) {
-        return t;
+    if let Some(t) = super::walk::tier(&text) {
+        return t as u8;
     }
     let tags = format!(
         " {} ",
@@ -486,16 +438,6 @@ mod tests {
             ),
             1
         );
-    }
-
-    #[test]
-    fn a_row_checkbox_is_no_part_of_its_type() {
-        assert_eq!(row_tier("- [ ] ci: x"), Some(3));
-        assert_eq!(row_tier("- [x] Infra(a): x"), Some(3));
-        assert_eq!(row_tier("- [ ] feat: x #tier/2 <!-- id:ar-1 -->"), Some(2));
-        assert_eq!(row_tier("feat: x <!-- #tier/2 -->"), None);
-        assert_eq!(tag_of("a#tier/2", "tier"), None);
-        assert_eq!(tag_of("a #size/m. b", "size").as_deref(), Some("m"));
     }
 
     #[test]

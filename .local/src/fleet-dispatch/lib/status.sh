@@ -7,7 +7,8 @@
 held_state() { dispatch_store held-state 2>/dev/null; }
 
 # stopped_line [--json] -> rc 1 and the Stopped line (or its JSON) when a hold has stood DISPATCH_STARVED_MIN or longer (the stopped-line store op, reads.rs).
-stopped_line() { dispatch_store stopped-line --min "$DISPATCH_STARVED_MIN" ${1:+json}; }
+# Any other rc (a stale binary exits 2 with no output) is unreadable: it warns, so a standing hold is never read as none.
+stopped_line() { local rc=0; dispatch_store stopped-line --min "$DISPATCH_STARVED_MIN" ${1:+json} || rc=$?; [ "$rc" -le 1 ] || warn "stopped: store stopped-line failed (rc $rc), so a standing hold is unknown"; return "$rc"; }
 
 # starved -- rc 1 when urgent or high queue items have been runnable (no hold) for over
 # DISPATCH_STARVED_MIN minutes and no run pass has started a queue item in that time: it names them
