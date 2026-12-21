@@ -99,6 +99,7 @@ start_items() {
   # unrouted: 1 once this call itself left an item with no source with room (claude_only_skip, start_item_prep), as
   # NO_ROUTE is the pass's and holds an earlier start_items' (the trainee floor's) too.
   local -a r_it r_host r_slug r_harness r_floor r_verdict r_acct r_model
+  local pick_marks pick_t pick_attempt
   [ -z "${START_FAILED:-}" ] || items=$(jq -c --arg s "$START_FAILED" 'select(.slug as $x | ($s | split(" ") | index($x)) == null)' <<<"$items")
   claude_only_skip
   while [ -n "$items" ] && { [ "$n" -lt "$room" ] || pass_wake_room "$n"; }; do
@@ -211,10 +212,20 @@ start_units() {
 # the queue's ladder rows and each route's own room; the started events are the command's one record read (record_read).
 start_round_pick() {
   local PICK_SHARE rc
+  pick_marks='' pick_attempt=0 pick_t=${EPOCHREALTIME//[^0-9]/}
   PICK_SHARE=$(scratch_mktemp -d) || PICK_SHARE=''   # none made, each read runs live
   round_picks; rc=$?
   [ -z "$PICK_SHARE" ] || { room_reads+=$(cat "$PICK_SHARE/acct-base.reads" 2>/dev/null)$'\n'; rm -rf "$PICK_SHARE"; }
+  round_pick_mark overhead
   return "$rc"
+}
+
+# round_pick_mark <part> -- microseconds spent since the preceding mark, kept per attempt (including holds).
+round_pick_mark() {
+  local t=${EPOCHREALTIME//[^0-9]/} elapsed
+  elapsed=$(( t > pick_t ? t - pick_t : 0 ))
+  pick_marks+="${pick_marks:+,}{\"attempt\":$pick_attempt,\"part\":\"$1\",\"us\":$elapsed}"
+  pick_t=$t
 }
 
 # round_picks -- start_round_pick's picks, in the round it opened.
@@ -226,12 +237,17 @@ round_picks() {
   r_it=() r_host=() r_slug=() r_harness=() r_floor=() r_verdict=() r_acct=() r_model=()
   while [ -n "$items" ] && [ $(( n + START_PENDING )) -lt "$room" ]; do
     ! kick_yields || { yielded=1; room_flush 1; return 0; }   # the pass it yields to starts what fit (room_flush)
+    pick_attempt=$(( pick_attempt + 1 )); round_pick_mark overhead
     PICK_ACCT_ROWS=$(ACCT_ROWS='' PICK_ACCT_ROWS='' acct_rows)   # a fresh read: neither an earlier pick's nor the caller's
+    round_pick_mark acct
     if [ $(( n + START_PENDING + ${LAUNCHING_N:-0} )) -gt 0 ]; then   # mechanism: no serve is none launching
       why=$(gate)
+      round_pick_mark gate
       [ -z "$why" ] || { gated=$why; return 0; }
     fi
-    if ! pick_item "$items"; then
+    rc=0; pick_item "$items" || rc=$?
+    round_pick_mark pick_item
+    if [ "$rc" -ne 0 ]; then
       # A pick that fails with launches pending launches them first: the next round picks against what they
       # freed or took (a serve's, beside its round's launches: cmd_kick's next round, as start_items ends a serve). A park (preempt_pick) reads the live units, which a pending launch is not in yet, nor a
       # round's launch still running beside a kick's serve (LAUNCHING_N).
@@ -244,7 +260,9 @@ round_picks() {
     fi
     items=$(jq -c --arg s "$(jq -r .slug <<<"$PICKED")" 'select(.slug != $s)' <<<"$items")
     i=${#r_it[@]}
+    round_pick_mark overhead
     start_item_prep "$PICKED" "$i"; rc=$?
+    round_pick_mark start_item_prep
     [ "$rc" -ne 3 ] || { usage=1; room_flush 1; return 0; }   # a fault, not a hold: what fit stays owed (room_flush)
     [ "$rc" -eq 0 ] || continue
     r_it[i]=$PICKED   # r_host: start_item_prep's, the pick's place or the worker place_verdict moved it to
@@ -437,16 +455,16 @@ round_steps_say() {
 # round_steps_record <total s> <launch json> <pull json> <slowest item> <its host> <its s> -- the round's line in
 # ROUND_STEPS_LOG for round_steps_say (start_round_run's rd_pick, rs and r_it): {ts, starts, secs, phases, launch (host
 # -> its slowest launch's seconds), pull (host -> seconds), slowest, nested (a kick's serve, inside the outer round's launches)}. Appended, and cut to ROUND_STEPS_KEEP lines once
-# it is 100 over; a failed write is no failure of the round.
+# it is 100 over; a failed write is no failure of the round. pick_marks holds each attempt's substep microseconds.
 round_steps_record() {
   local line nested=false
   [ -z "${KICK_SERVING:-}" ] || nested=true
   # bounded: second counts and a start count
   line=$(jq -cn --arg ts "$(date -Is)" --argjson n "${#r_it[@]}" --argjson t "$1" --argjson l "$2" --argjson p "$3" \
-    --arg si "$4" --arg sh "$5" --argjson ss "${6:-0}" --argjson pick "$rd_pick" --argjson nested "$nested" \
+    --arg si "$4" --arg sh "$5" --argjson ss "${6:-0}" --argjson pick "$rd_pick" --argjson nested "$nested" --argjson pm "[${pick_marks:-}]" \
     --argjson pb "${rs[push_before]}" --argjson la "${rs[launches]}" --argjson fin "${rs[finish]}" --argjson pa "${rs[push_after]}" --argjson pu "${rs[pull]}" \
     '{ts: $ts, starts: $n, secs: $t, phases: {pick: $pick, push_before: $pb, launches: $la, finish: $fin, push_after: $pa, pull: $pu},
-      nested: $nested, launch: $l, pull: $p, slowest: {item: $si, host: $sh, secs: $ss}}') || return 0
+      pick_marks: $pm, nested: $nested, launch: $l, pull: $p, slowest: {item: $si, host: $sh, secs: $ss}}') || return 0
   { mkdir -p "${ROUND_STEPS_LOG%/*}" && printf '%s\n' "$line" >> "$ROUND_STEPS_LOG"; } 2>/dev/null || { say "round steps: cannot append to $ROUND_STEPS_LOG, so stats --kick will not see this round"; return 0; }
   [ "$(wc -l < "$ROUND_STEPS_LOG")" -le $(( ROUND_STEPS_KEEP + 100 )) ] ||
     { tail -n "$ROUND_STEPS_KEEP" "$ROUND_STEPS_LOG" > "$ROUND_STEPS_LOG.$$" && mv -f "$ROUND_STEPS_LOG.$$" "$ROUND_STEPS_LOG"; } 2>/dev/null || rm -f "$ROUND_STEPS_LOG.$$"
