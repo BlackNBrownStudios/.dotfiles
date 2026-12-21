@@ -116,14 +116,14 @@ load 'run'
   assert_failure 137
   [ -s "$snap" ] || fail "a pass killed in its judge left no candidates snapshot: $output"
   jq -r .key "$snap" | grep -qx "game row" || fail "the snapshot lacks the row: $(cat "$snap")"
-  # The write follows the probe and goes ahead of the asks, the starts and the judge: the pass steps say so.
+  # The write follows the probe and goes ahead of the promote, the starts and the judge: the pass steps say so.
   rm -f "$snap"
   stub judge-stub 'cat "$NOTES_FIXTURE/judge.out" 2>/dev/null'
   verdict game agent 'game row' skip
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   local steps; steps=$(grep -o 'pass steps: .*' <<<"$output") || fail "no pass steps line: $output"
-  [[ $steps == *", room "*"s, hosts "*"s, candidates "*"s, asks "*", rest ("*", judge "* ]] || fail "the candidates snapshot was not written after the probe: $steps"
+  [[ $steps == *", room "*"s, hosts "*"s, candidates "*"s, promote "*", rest ("*", judge "* ]] || fail "the candidates snapshot was not written after the probe: $steps"
   # Negative control: no candidates step ahead of the probe.
   [[ $steps != *", candidates "*"s, room "* ]] || fail "the candidates snapshot was written before the probe: $steps"
   [ -s "$snap" ] || fail "a real pass wrote no candidates snapshot"
