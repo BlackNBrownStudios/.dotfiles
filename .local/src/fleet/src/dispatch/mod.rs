@@ -26,6 +26,7 @@ pub mod starve;
 pub mod status;
 pub mod trainee;
 pub mod verdicts;
+pub mod worker;
 
 use crate::json::Value;
 

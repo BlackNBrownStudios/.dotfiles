@@ -872,12 +872,12 @@ lease_why() {
 }
 
 # workflow_scope_why <item json> <host, empty for here> -> why that machine cannot start this item, or nothing
-# when it can (it has no needs:workflow-scope tag, or its gh token holds the scope: here workflow_scope_held, a worker
+# when it can (it has no needs:workflow-scope tag, or its gh token holds the scope: here the store op workflow-scope-held (dispatch/worker.rs), a worker
 # `ghwf` in its kit).
 workflow_scope_why() {
   local kit
   dispatch_store item-tag needs:workflow-scope <<<"$1" || return 0
-  if [ -z "${2:-}" ]; then workflow_scope_held && return 0
+  if [ -z "${2:-}" ]; then dispatch_store workflow-scope-held && return 0
   else
     if [ -n "${HOST_KIT[$2]+set}" ]; then kit=${HOST_KIT[$2]}; else kit=$(fleet_host_run "$2" fleet-dispatch kit 2>/dev/null) || kit=''; fi
     host_has "$kit" ghwf && return 0
