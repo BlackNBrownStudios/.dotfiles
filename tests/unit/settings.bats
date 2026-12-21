@@ -618,8 +618,8 @@ ROWS
   assert_success
   assert_equal "$(jq -c '[.on, .window_days, .starve_days]' <<<"$output")" "[false,14,$(jq .starve_days "$cl")]"
   assert_equal "$(agent-core settings get workers.fleet.max_tier)" 3
-  assert_equal "$(agent-core settings source classes.on)" override
-  assert_equal "$(agent-core settings default classes.on)" true
+  assert_equal "$(agent-core settings source classes.window_days)" override
+  assert_equal "$(agent-core settings default classes.window_days)" "$(jq .window_days "$cl")"
   # a malformed row of the group stops both, naming the row; another group's reads on
   printf 'classes.on|maybe|0||t\n' >> "$SETTINGS_OVERRIDES"
   run --separate-stderr agent-core settings json-overlay classes "$cl"
@@ -723,14 +723,15 @@ ROWS
   # one line changed, and the JSON is the old one with only that value set
   assert_equal "$(git -C "$wt" diff --numstat origin/main HEAD | cut -f1,2)" "$(printf '1\t1')"
   cmp <(jq -S '.window_days = 14' "$DISPATCH_CLASSES") <(jq -S . "$wt/.config/fleet-dispatch/classes.json")
-  # negative control: the same file on one line has no line of its own for the value, so nothing is cut
-  git -C "$PR" worktree remove --force "$wt" && git -C "$PR" branch -qD settings-promote-classes-window-days
+  # negative control: the same file on one line holds every class's share on that line, so nothing is cut
   jq -c . "$DISPATCH_CLASSES" > "$SANDBOX/k" && mv "$SANDBOX/k" "$DISPATCH_CLASSES"
   git -C "$PR" commit -qam compact && git -C "$PR" push -q origin main
-  run "$ST" promote classes.window_days
+  run "$ST" set classes.bug.share 44
+  assert_success
+  run "$ST" promote classes.bug.share
   assert_failure 1
-  assert_output --partial "cannot promote classes.window_days in .config/fleet-dispatch/classes.json: its line 1 has"
-  [ ! -e "$wt" ]
+  assert_output --partial "cannot promote classes.bug.share in .config/fleet-dispatch/classes.json: its line 1 has"
+  [ ! -e "$SANDBOX/wts/repo-promote-classes-bug-share" ]
 }
 
 @test "settings promote of a json row's path changes its class's line, and a field below its worker's key" {
