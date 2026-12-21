@@ -172,7 +172,7 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   stub model-lane 'echo "{\"dispatch_model\":\"opus\"}"'
   stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
   stub judge-stub 'echo "judge called" >> "$NOTES_FIXTURE/calls.log"; cat "$NOTES_FIXTURE/judge.out" 2>/dev/null'
-  # The real agent-queue, copied (never linked: a test that restubs it must not write through).
+  # The real agent-queue front, a launcher of a hard link (sandbox_split_tool): a test that restubs it rewrites the launcher.
   sandbox_split_tool agent-queue
   export WORKFLOW_SCOPE_FILE="$SANDBOX/gh-workflow-scope"; echo "$(date +%s) no" > "$WORKFLOW_SCOPE_FILE"   # kit never reads the real gh token (workflow_scope_held)
   # The ladder `notes projects --stages` prints; the stub answers projects lists only.
@@ -208,7 +208,7 @@ class_floors() {
     {name: "rest", share: 30, default: true}]}' > "$AGENT_QUEUE_CLASSES"
 }
 
-# The rm first: $SANDBOX/bin/agent-queue is a link into its split folder (sandbox_split_tool), and a write through it
+# The rm first: $SANDBOX/bin/<tool> of a bash-only split tool is a link into its copied folder (sandbox_split_tool), and a write through it
 # made the real entry the stub, so a stub that execs the real tool looped on itself (ar-6698).
 # The first line of every systemd-run stub: a `--unit fleet-land-*` start (headless_land) logs and exits land-unit.rc, else 1.
 LAND_UNIT_STUB='case " $* " in *" --unit fleet-land-"*) echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; exit "$(cat "$NOTES_FIXTURE/land-unit.rc" 2>/dev/null || echo 1)" ;; esac

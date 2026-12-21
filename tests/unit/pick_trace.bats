@@ -169,8 +169,9 @@ fix_map() {
   fix_init
   mkdir -p "$FIX/.local/src/agent-queue"
   printf 'aq() {\n  :\n}\n' >"$FIX/.local/src/agent-queue/core.sh"
-  # As a traced test's setup runs it (fleet_dispatch/common.bash copies agent-queue so), in a subshell so this
-  # file's own run, when traced, keeps its environment. Two tools, so the hook walks past a line that is not its copy.
+  printf '#!/usr/bin/env bash\n' >"$FIX/.local/src/agent-queue/agent-queue"   # a bash entry: only a folder with one is copied
+  # As a traced test's setup runs it, in a subshell so this file's own run, when traced, keeps its environment.
+  # Two tools, so the hook walks past a line that is not its copy.
   (
     . "$BATS_TEST_DIRNAME/../helpers/sandbox.bash"
     REPO_ROOT=$FIX SANDBOX="$BATS_TEST_TMPDIR/sb space"
