@@ -82,25 +82,14 @@ setup() {
   [ "${#missing[@]}" -eq 0 ] || { printf 'unlinted: %s\n' "${missing[@]}" >&2; return 1; }
 }
 
-# The state-dir resolvers (agentctl_state_dir.bats tests their behaviour) must stay byte-identical in precedence. They are in separate
-# files that no single change touches together, which is exactly how they came
-# apart the first time. Written as a scan so a NEW reader that honours only one
-# name is caught the day it lands, rather than the day someone sets a variable.
-@test "every state-dir resolver honours BOTH names" {
-  local offenders=()
-  local f
-  for f in .local/bin/agentctl .local/lib/agent-proof.sh \
-           .local/src/tmux/fleet.sh .local/bin/agent-mqtt-publish .local/src/fleet-bench/fleet-bench; do
-    # the line that establishes the state dir must mention both names
-    grep -qE 'AGENTCTL_STATE_DIR:-\$\{?AGENTCTL_STATE' "$REPO_ROOT/$f" || offenders+=("$f")
-  done
-  assert [ "${#offenders[@]}" -eq 0 ]
-  # A NEW resolver anywhere under .local must join the list in this test rather than
-  # quietly honouring one name. The count is also the empty-input guard: if the
-  # grep matched nothing at all, this fails rather than reading as "all fine".
-  # -I: a built binary that embeds agent-proof.sh (agent_core::verdicts, include_str!) is no resolver.
-  run bash -c "grep -rlIE 'AGENTCTL_STATE_DIR:-\\\$\\{?AGENTCTL_STATE' '$REPO_ROOT'/.local | wc -l"
-  assert_output '5'
+# A split tool's libs block sets SPLIT_BIN unconditionally, so a `${SPLIT_BIN:-<own dir>}` fallback
+# (left from the monolith layout) never runs and only hides a missing block. The count of entries that
+# set it is the empty-input guard: a scan that found no libs block at all would read as clean.
+@test "no split tool falls back from SPLIT_BIN" {
+  run bash -c "grep -rlI '^SPLIT_BIN=' '$REPO_ROOT'/.local/src | wc -l"
+  [ "$output" -ge 4 ]
+  run grep -rnIF 'SPLIT_BIN:-' "$REPO_ROOT/.local"
+  assert_output ''
 }
 
 # The store registry: every ~/.agent store name the code spells has a line in
@@ -114,22 +103,32 @@ setup() {
   assert_success
 }
 
-# docs/architecture.md "Rust or bash" gives every .local/src/<tool>/lib/*.sh a verdict and an owner
-# (ar-8548). A lib added with no row, or a row left naming a lib a port deleted, fails here, so the
-# PR that changes the libs edits the map. A lib in two rows is a second verdict, and fails too.
-@test "Rust or bash: every .local/src/*/lib/*.sh has one row in docs/architecture.md, and every row names a file" {
-  local map tree missing stale twice
+# docs/architecture.md "Rust or bash" gives every agent-system bash file a verdict and an owner
+# (ar-8548, widened by ar-10973): each .local/src/<tool>/lib/*.sh, and each bash file (a .sh name
+# or a sh or bash shebang) in .local/src, .local/src/<dir>, .local/bin, .local/lib, .claude/hooks
+# and .config/shared-hooks; a file outside the agent system has a row saying so. A row's first
+# cell is a tool (it names files in that tool's lib/) or a repo dir starting with a dot (files
+# under it). A file added with no row, or a row left naming a file a port deleted, fails here,
+# so the PR that changes the files edits the map. A file in two rows is a second verdict, and fails too.
+@test "Rust or bash: every agent-system bash file has one row in docs/architecture.md, and every row names a file" {
+  local map tree missing stale twice f
   map=$(awk '/^### Rust or bash$/ { on = 1; next } on && /^#/ { exit } on && /^\| `/' "$REPO_ROOT/docs/architecture.md" |
-    awk -F'|' '{ tool = $2; gsub(/[` ]/, "", tool); n = split($3, a, "`")
-      for (i = 2; i <= n; i += 2) if (a[i] ~ /\.sh$/) print ".local/src/" tool "/lib/" a[i] }' | sort)
-  tree=$(git -C "$REPO_ROOT" ls-files ':(glob).local/src/*/lib/*.sh' | sort)
+    awk -F'|' '{ where = $2; gsub(/[` ]/, "", where); n = split($3, a, "`")
+      for (i = 2; i <= n; i += 2) print (where ~ /^\./ ? where "/" a[i] : ".local/src/" where "/lib/" a[i]) }' | sort)
+  # Symlinks (mode 120000) point at a file listed under its own path; a submodule (160000, gungan)
+  # has its own repo.
+  tree=$(git -C "$REPO_ROOT" ls-files -s -- ':(glob).local/src/*/lib/*.sh' ':(glob).local/src/*' ':(glob).local/src/*/*' \
+    .local/bin .local/lib .claude/hooks .config/shared-hooks | awk '$1 != 120000 && $1 != 160000 { print $4 }' |
+    while read -r f; do
+      [[ "$f" == *.sh ]] || head -n 1 "$REPO_ROOT/$f" | grep -qE '^#!.*[/ ](ba)?sh( |$)' && echo "$f"
+    done | sort -u)
   # An empty read on either side is a broken parse, not a clean map.
-  [ "$(grep -c . <<<"$map")" -gt 50 ] || fail "read $(grep -c . <<<"$map") libs from the Rust or bash table; its heading or row shape changed"
-  [ "$(grep -c . <<<"$tree")" -gt 50 ] || fail "git ls-files found $(grep -c . <<<"$tree") libs under .local/src/*/lib"
+  [ "$(grep -c . <<<"$map")" -gt 300 ] || fail "read $(grep -c . <<<"$map") files from the Rust or bash table; its heading or row shape changed"
+  [ "$(grep -c . <<<"$tree")" -gt 300 ] || fail "git ls-files found $(grep -c . <<<"$tree") bash files in the scanned dirs"
   missing=$(comm -13 <(sort -u <<<"$map") - <<<"$tree")
   stale=$(comm -23 <(sort -u <<<"$map") - <<<"$tree")
   twice=$(uniq -d <<<"$map")
-  [ -z "$missing$stale$twice" ] || fail "docs/architecture.md \"Rust or bash\" is out of date: give each lib one row (verdict, carried by, system)
+  [ -z "$missing$stale$twice" ] || fail "docs/architecture.md \"Rust or bash\" is out of date: give each file one row (verdict, carried by, system)
 no row: ${missing:-none}
 no file: ${stale:-none}
 in two rows: ${twice:-none}"

@@ -4,7 +4,7 @@
 #
 # It had not. From 2026-07-26 to 08-09 this suite wrote fixtures into LIVE agentctl state
 # on every headless Stop, because rewriting $HOME is not enough: agentctl@.service exports
-# an absolute AGENTCTL_STATE (systemd expands %h at unit-load time) and AGENTCTL_NAME, and
+# an absolute state dir (systemd expands %h at unit-load time) and AGENTCTL_NAME, and
 # `agentctl` prefers those over the $HOME fallback the sandbox relies on. The assertions
 # read the sandbox while the forked real binary wrote production, so the suite passed from
 # a terminal and corrupted state from inside a runner -- which is why it was never
@@ -36,7 +36,7 @@ setup() {
   # sandbox_init so the test observes what init does about it.
   export LEAK_DIR="${BATS_TEST_TMPDIR}/inherited-state"
   mkdir -p "$LEAK_DIR"
-  export AGENTCTL_STATE="$LEAK_DIR"
+  export AGENTCTL_STATE_DIR="$LEAK_DIR"
   export AGENTCTL_NAME=inherited-runner
   # A Claude session exports this to every tool subprocess, the Stop-hook suite included.
   export NTFY_URL=http://127.0.0.1:9/inherited-topic
@@ -53,7 +53,7 @@ setup() {
 }
 
 @test "sandbox_init detaches from an inherited agentctl identity" {
-  [ -z "${AGENTCTL_STATE:-}" ]
+  [ "${AGENTCTL_STATE_DIR:-}" != "$LEAK_DIR" ]
   [ -z "${AGENTCTL_NAME:-}" ]
 }
 
@@ -89,7 +89,7 @@ setup() {
 # The one that matters. The env assertions above would pass against a sandbox that merely
 # re-exported the variables somewhere harmless; this drives the REAL binary down the same
 # path the leak took and proves where the bytes land.
-@test "agentctl report writes inside the sandbox, never an inherited AGENTCTL_STATE" {
+@test "agentctl report writes inside the sandbox, never an inherited AGENTCTL_STATE_DIR" {
   run "$AGENTCTL_BIN" report --name probe state=ok project=fixture item='fixture row'
   assert_success
 

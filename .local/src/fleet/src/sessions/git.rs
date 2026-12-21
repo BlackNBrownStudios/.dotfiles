@@ -43,10 +43,14 @@ pub(super) fn nonempty(p: &Path) -> bool {
 }
 
 /// `body` lands at `file` whole or not at all: written beside it, then renamed. A failed write
-/// leaves no file, so the next call asks again.
+/// leaves no file, so the next call asks again. The temp name is the call's own (pid and a
+/// count): the row shards are threads of one process, and two that miss one file at once must
+/// not write into one temp file.
 pub(super) fn land(file: &Path, body: &str) {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = file.with_file_name(format!(
-        "{}.{}",
+        ".{}.{}.{n}",
         file.file_name().unwrap_or_default().to_string_lossy(),
         std::process::id()
     ));

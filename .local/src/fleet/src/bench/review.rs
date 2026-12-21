@@ -1,5 +1,5 @@
-//! fleet-bench review (lib/review.sh): the CI history of merged PRs, over what review.sh's reads
-//! gather (gh, Forgejo, the PR store, the run ledger, git); the open PRs are classed in prs.rs.
+//! fleet-bench review: the CI history of merged PRs, over what native/review.rs's reads gather
+//! (gh, Forgejo, the PR store, the run ledger, git); the open PRs are classed in prs.rs.
 //! `merged` picks the PRs a review counts, `keep_newest` keeps one pr-ci.jsonl row per PR, `row`
 //! builds a PR's row, `sections` and `sections_table` cost the sections. Each prints what the jq it replaced printed, byte for byte, except that
 //! `keep_newest` keeps each line as written where `jq -c` re-wrote it: the same bytes for a line
@@ -528,7 +528,7 @@ pub fn sections_table(j: &Value, top: i64) -> String {
     out.iter().map(|l| format!("{l}\n")).collect()
 }
 
-/// review.sh's section_cfg: `[.trackers[] | objects | .sections // empty] | INDEX(.repo)`.
+/// The project map's sections config (native/review.rs section_cfg): `[.trackers[] | objects | .sections // empty] | INDEX(.repo)`.
 pub fn section_cfg(map: &Value) -> Result<Value, String> {
     let trackers = each(map.at("trackers")).map_err(|e| format!("project map: {e}"))?;
     let mut out = Value::Obj(Vec::new());
@@ -541,7 +541,7 @@ pub fn section_cfg(map: &Value) -> Result<Value, String> {
     Ok(out)
 }
 
-/// review.sh's review_start: `win` hours back from `t`, or the epoch on the pass file's first line
+/// The review window's start (native/review.rs window): `win` hours back from `t`, or the epoch on the pass file's first line
 /// when that is earlier, but never more than `days` back.
 pub fn review_start(t: i64, win: i64, days: i64, pass: &str) -> i64 {
     let (s, floor) = (t - win * 3600, t - days * 86400);
@@ -572,7 +572,7 @@ mod tests {
         assert_eq!(cell(&one("12.0"), json::num), "12");
     }
 
-    // Each expected output below is what lib/review.sh's jq printed for the same input.
+    // Each expected output below is what the deleted lib/review.sh's jq printed for the same input.
     const OUTCOMES: &str = r#"{"session_id":"s\t2","cost_usd":null,"tokens_total":1000000,"prs":[{"repo":"o/x","number":8,"state":"MERGED","merged_at":"2026-12-05T00:00:00Z"},{"repo":"o/s","number":4,"state":"MERGED","merged_at":"2026-12-02T00:00:00Z"}]}
 {"session_id":"s1","cost_usd":3,"tokens_total":3000000,"time_use":{"work_min":9},"prs":[{"repo":"o/s","number":4,"state":"MERGED","merged_at":"2026-12-02T00:00:00Z"},{"repo":"o/x","number":9,"state":"OPEN","merged_at":null},{"repo":"o/x","number":7,"state":"MERGED","merged_at":"2026-12-04T00:00:00Z"},{"repo":"o/s","number":6,"state":"MERGED","merged_at":"2026-12-04T12:00:00Z"}]}"#;
     const CI: &str = r#"{"repo":"o/s","number":1,"session_id":"old","merged_epoch":1764547200}

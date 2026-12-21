@@ -40,7 +40,7 @@ const WHY_MAX: usize = 3; // mechanism: the width of one outcome line, a display
 /// What a report reads from the runner's environment, each empty value read as unset.
 #[derive(Default, Clone)]
 pub struct Env {
-    /// `AGENTCTL_STATE_DIR`, else `AGENTCTL_STATE`, else `~/.local/state/agentctl`.
+    /// `AGENTCTL_STATE_DIR`, else `~/.local/state/agentctl`.
     pub state_dir: PathBuf,
     /// `AGENTCTL_NAME`: whose asks make a run BLOCKED.
     pub name: String,
@@ -55,9 +55,8 @@ pub struct Env {
 impl Env {
     pub fn from_env() -> Env {
         let var = |k: &str| std::env::var(k).unwrap_or_default();
-        let state = [var("AGENTCTL_STATE_DIR"), var("AGENTCTL_STATE")]
-            .into_iter()
-            .find(|s| !s.is_empty())
+        let state = Some(var("AGENTCTL_STATE_DIR"))
+            .filter(|s| !s.is_empty())
             .map(PathBuf::from)
             .unwrap_or_else(|| agent_core::session::home().join(".local/state/agentctl"));
         Env {

@@ -61,8 +61,7 @@ _proof_core() {
     echo "agent-proof: agent-core is not on PATH; build it: cargo build --release --features front --manifest-path ~/.dotfiles/.local/src/fleet/Cargo.toml" >&2
     return 127
   }
-  AGENTCTL_STATE_DIR="${AGENTCTL_STATE_DIR-}" AGENTCTL_STATE="${AGENTCTL_STATE-}" \
-    AGENTCTL_NAME="${AGENTCTL_NAME-}" PROOF_BAD_STREAK="${PROOF_BAD_STREAK-}" \
+  AGENTCTL_STATE_DIR="${AGENTCTL_STATE_DIR-}" AGENTCTL_NAME="${AGENTCTL_NAME-}" PROOF_BAD_STREAK="${PROOF_BAD_STREAK-}" \
     PROOF_HELD_KEEP="${PROOF_HELD_KEEP-}" AGENT_ASK_ROOT="${AGENT_ASK_ROOT-}" \
     agent-core proof "$@"
 }
@@ -99,10 +98,10 @@ proof_changed() { _proof_core changed "$_AGENT_PROOF_T0" "$_AGENT_PROOF_PRE"; }
 # The order (FAILED, plan-mode STALLED, BLOCKED, WORKED, NOOP, STALLED) and why: Watch::verdict.
 proof_verdict() { _proof_core verdict "${1:-}" "${2:-0}" "$_AGENT_PROOF_T0" "$_AGENT_PROOF_PRE"; }
 
-# proof_state_dir - the one state dir, in the precedence agentctl uses; keep this expression
-# identical to .local/bin/agentctl's (they once disagreed, and verdicts went where no reader looked).
+# proof_state_dir - the one state dir, $AGENTCTL_STATE_DIR (agentctl@.service exports it); keep this
+# expression identical to .local/bin/agentctl's (they once disagreed, and verdicts went where no reader looked).
 proof_state_dir() {
-  printf '%s' "${AGENTCTL_STATE_DIR:-${AGENTCTL_STATE:-$HOME/.local/state/agentctl}}"
+  printf '%s' "${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}"
 }
 
 # proof_report NAME VERDICT [DETAIL] - publish the verdict where readers look: last-outcome,

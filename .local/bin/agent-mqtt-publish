@@ -28,7 +28,7 @@ CONF="${AGENT_MQTT_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/agent-mqtt.env}"
 
 # Same env names as fleet.sh, the other reader of these roots.
 CONFIG_DIR="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}"
-STATE_DIR="${AGENTCTL_STATE_DIR:-${AGENTCTL_STATE:-$HOME/.local/state/agentctl}}"
+STATE_DIR="${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}"
 # shellcheck source=../lib/agent-store.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
 WATCHES="${WATCH_DIR:-${SENTINEL_WATCHES:-$(store_dir watches)}}" || exit 2

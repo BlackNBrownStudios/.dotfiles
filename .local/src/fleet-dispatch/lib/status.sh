@@ -779,15 +779,11 @@ def chain:
    rows: sort_by(.live, .state, .project, .key)}'
 
 # owned_started <items> <board json> -> "<project>\t<id>\t<by>\t<gated row ids>" per started agent row that row_owned
-# (plan-phases.sh, the orphan pass's rule, ar-6517) counts owned: by `item` when an item of <items> (`agent-queue list
+# (fleet src/links_rules.rs, the orphan pass's rule, ar-6517) counts owned: by `item` when an item of <items> (`agent-queue list
 # --json` lines) owns it, else `gated` with the space-separated ids of the gated phase rows (plan_gated_rows) that do.
 # A row the two rules disagreed on read settle in row-state, which unstart_orphans never acts on (ar-9104).
 owned_started() {
-  jq -r --slurpfile i <(printf '%s\n' "$1") --slurpfile g <(plan_gated_rows "$2") "$ROW_OWNED_JQ"'
-    .rows[]? | select(.state == "doing" and .owner == "agent" and .id != null)
-    | (if row_owned($i) then "item" elif row_owned($g) then "gated" else empty end) as $by
-    | [if $by == "gated" then $g[] as $o | select(row_owned([$o])) | $o.slug else empty end] as $gids
-    | "\(.project)\t\(.id)\t\($by)\t\($gids | join(" "))"' <<<"$2"
+  dispatch_store row-owners --items <(printf '%s\n' "$1") --gated <(plan_gated_rows "$2") --form owned-started <<<"$2"
 }
 
 # tsv_object -- `<key>\t<value>` lines on stdin -> one JSON object {key: value}

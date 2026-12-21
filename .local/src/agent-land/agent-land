@@ -68,8 +68,8 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 . "$SPLIT_DIR/lib/redmain.sh"
 # <<< tool libs
 
-# .local/bin: where the sibling tools and ../lib are. A tool folder gets it from SPLIT_BIN (the tool libs block).
-LAND_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "$0")")}
+# .local/bin: where the sibling tools and ../lib are (SPLIT_BIN, set by the tool libs block).
+LAND_BIN=$SPLIT_BIN
 
 # land_store OP ...: the logic ported to Rust (fleet src/land/), run by this tool's own front. Exit 1 is the op's own
 # "no". Any other exit (127 no build, 64 an op the build lacks, as a build older than the bash may) stops the whole

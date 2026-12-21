@@ -342,12 +342,7 @@ fn stuck_fill(p: &Pass, dir: &str, repo: &str, r: &Rules) {
     if lines.is_empty() {
         return;
     }
-    let tmp = p.file(&format!(".prstuck_{slug}.{}", std::process::id()));
-    if std::fs::write(&tmp, lines).is_ok()
-        && std::fs::rename(&tmp, p.file(&format!("prstuck_{slug}"))).is_err()
-    {
-        let _ = std::fs::remove_file(&tmp);
-    }
+    super::git::land(&p.file(&format!("prstuck_{slug}")), &lines);
 }
 
 /// The red workflows of `dir`'s main whose suspects name `pr`, comma-joined; None for none. Only

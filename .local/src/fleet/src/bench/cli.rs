@@ -28,19 +28,6 @@
 //! - The textfile lines: `bench-prom --window-h H --vitals SPEC --pipeline F --kpis F --windows F
 //!   --requested F --prio F`, `projects-prom` (hub's projects JSON on stdin) and `after-merge-prom
 //!   --since EPOCH` (queue items on stdin); `vitals --spec SPEC` prints BENCH_VITALS as JSON.
-//! - `review-merged --since EPOCH --cfg JSON --ci FILE [--moved JSON] --dir DIR [REPO FILE]...`: the
-//!   merged PRs a review counts (TSV), from the outcomes in DIR and each sections REPO's PR store
-//!   in its FILE. `--moved` (ci_moved: old slug -> the slug it moved to) makes a PR one PR under
-//!   either slug of a moved repo.
-//! - `review-keep-newest --ci FILE [--moved JSON]`: one line per PR left in FILE, the newest.
-//! - `review-row --repo R --number N --session S --cfg JSON --pr FILE --runs FILE --paths FILE`: a
-//!   merged PR's pr-ci.jsonl row from its gh view, its run ledger rows and its changed paths.
-//! - `review-sections --dir DIR --ci FILE --now EPOCH --days N`: the sections report; on stdin,
-//!   `review-sections-table --top N` renders it.
-//! - `review-pr-repos`: the repo names of the PRs on stdin; `review-prs --now EPOCH --prs FILE
-//!   --items FILE --branches FILE --lim JSON --off FILE --forgejo FILE [--mergeable FILE]` classes
-//!   them and the idle branches (`--forgejo`: the Forgejo repos as host/owner/repo, one a line;
-//!   `--mergeable`: `ref verdict` lines, each unread PR's own REST read of mergeable).
 //! - The scorecard's sections and the verbs that print one (`scorecard::OPS`): each op's flags are
 //!   in `scorecard::show_op`, its inputs the files scorecard.sh gathers.
 //!
@@ -108,9 +95,10 @@ mod band2;
 mod band4;
 mod bash_fns;
 mod eta;
+mod modes;
 use super::{
-    board, churn, flow, forecast, kpi, live, outcomes, pipeline, prom, prs, queue, requests,
-    review, routes, sample, startup,
+    board, churn, flow, forecast, kpi, live, outcomes, pipeline, prom, queue, requests, routes,
+    sample, startup,
 };
 use crate::call::Call;
 use crate::json;
@@ -204,14 +192,6 @@ fn moved(c: &Call) -> Result<json::Value, Fail> {
     }
 }
 
-/// The rows of `--ci`; a missing file holds none, as pr-ci.jsonl before its first row.
-fn ci_rows(c: &Call) -> Result<Vec<json::Value>, Fail> {
-    if !Path::new(need(c, "--ci")?).exists() {
-        return Ok(Vec::new());
-    }
-    values_of(c, "--ci")
-}
-
 /// The newest outcome line of each session under `--dir` (only those in `only`), by session id.
 fn newest_rows(
     c: &Call,
@@ -219,16 +199,6 @@ fn newest_rows(
 ) -> Result<std::collections::BTreeMap<String, String>, Fail> {
     let files = outcomes::files(Path::new(need(c, "--dir")?)).map_err(Fail::Read)?;
     outcomes::newest(&files, only).map_err(Fail::Read)
-}
-
-/// The newest outcome row of each session under `--dir`, by session id.
-fn newest_outcomes(c: &Call) -> Result<Vec<json::Value>, Fail> {
-    newest_rows(c, None)?
-        .values()
-        .map(|t| {
-            json::parse(t).ok_or_else(|| Fail::Read(format!("an outcome row is no JSON: {t}")))
-        })
-        .collect()
 }
 
 /// The settings every routes op but watch-key reads.
@@ -334,7 +304,6 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         _ if findings_cmd::op(c)? || forecast_verbs_cmd::op(c)? => {}
         _ if sample_op(c)? || eta::op(c)? || prom_op(c)? || bash_fns::op(c)? || band4::ops(c)? => {}
         _ if super::reds_ops::op(c)? || report::op(c)? || super::rules_ops::op(c)? => {}
-        op if op.starts_with("review-") => review_op(c)?,
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
         "canary-dream" | "canary-shepherd" | "canary-ablate" => return bash_fns::canary(c),
@@ -342,7 +311,11 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         "worktrees" => return worktrees_cmd::op(c),
         "churn" | "inflow" => return events_cmd::op(c),
         "source-attr" | "sources-brief" | "sources-table" | "sizes" => return sources_cmd::op(c),
-        _ if queue_requests_op(c)? || flow_op(c)? || chain::op(c)? || super::scorecard::op(c)? => {}
+        _ if modes::op(c)?
+            || queue_requests_op(c)?
+            || flow_op(c)?
+            || chain::op(c)?
+            || super::scorecard::op(c)? => {}
         _ => return routes_op(c).map(|()| 0),
     }
     Ok(0)
@@ -521,127 +494,6 @@ fn prom_op(c: &Call) -> Result<bool, Fail> {
         _ => return Ok(false),
     }
     Ok(true)
-}
-
-/// review-merged's words: REPO FILE pairs, each repo's PR store read whole.
-fn stores(c: &Call) -> Result<Vec<(String, json::Value)>, Fail> {
-    if c.words.len() % 2 == 1 {
-        return Err(Fail::Usage(format!("{}: a REPO with no FILE", c.op)));
-    }
-    known_flags(c, &["--since", "--cfg", "--ci", "--moved", "--dir"])?;
-    c.words
-        .chunks(2)
-        .map(|p| {
-            Ok((
-                p[0].clone(),
-                board::first(Path::new(&p[1])).map_err(Fail::Read)?,
-            ))
-        })
-        .collect()
-}
-
-fn review_row(c: &Call) -> Result<String, Fail> {
-    flags_only(
-        c,
-        &[
-            "--repo",
-            "--number",
-            "--session",
-            "--cfg",
-            "--pr",
-            "--runs",
-            "--paths",
-        ],
-    )?;
-    let (cfg, paths) = (json_flag(c, "--cfg")?, text_of(Some(need(c, "--paths")?))?);
-    let id = review::RowIn {
-        repo: need(c, "--repo")?,
-        number: json_flag(c, "--number")?,
-        session: need(c, "--session")?,
-        cfg: &cfg,
-        paths: &paths,
-    };
-    let pr = first_at(c, "--pr")?;
-    let runs = first_at(c, "--runs")?;
-    Ok(review::row(&pr, &runs, &id).map_err(Fail::Read)?.to_json() + "\n")
-}
-
-fn review_prs(c: &Call) -> Result<String, Fail> {
-    flags_only(
-        c,
-        &[
-            "--now",
-            "--prs",
-            "--items",
-            "--branches",
-            "--lim",
-            "--off",
-            "--forgejo",
-            "--mergeable",
-        ],
-    )?;
-    let t = whole::<i64>(c, "--now")?;
-    let off = text_of(Some(need(c, "--off")?))?;
-    let lines = |t: &str| -> Vec<String> {
-        t.lines()
-            .filter(|l| !l.is_empty())
-            .map(str::to_owned)
-            .collect()
-    };
-    let forgejo = text_of(Some(need(c, "--forgejo")?))?;
-    let r = prs::PrsIn {
-        prs: values_of(c, "--prs")?,
-        items: values_of(c, "--items")?,
-        branches: values_of(c, "--branches")?,
-        lim: json_flag(c, "--lim")?,
-        off: lines(&off),
-        forgejo: lines(&forgejo),
-        mergeable: match c.flag("--mergeable") {
-            Some(f) => lines(&text_of(Some(f))?),
-            None => Vec::new(),
-        },
-    };
-    Ok(prs::prs(t, &r).map_err(Fail::Read)?.to_json() + "\n")
-}
-
-/// The review ops: lib/review.sh's jq, its gh, Forgejo and ledger reads left to it.
-fn review_op(c: &Call) -> Result<(), Fail> {
-    let text = match c.op.as_str() {
-        "review-merged" => {
-            let s = stores(c)?;
-            let (since, cfg) = (whole::<i64>(c, "--since")?, json_flag(c, "--cfg")?);
-            let (outs, ci) = (newest_outcomes(c)?, ci_rows(c)?);
-            review::merged(since, &cfg, &s, &outs, &ci, &moved(c)?).map_err(Fail::Read)?
-        }
-        "review-keep-newest" => {
-            flags_only(c, &["--ci", "--moved"])?;
-            review::keep_newest(Path::new(need(c, "--ci")?), &moved(c)?).map_err(Fail::Read)?;
-            String::new()
-        }
-        "review-row" => review_row(c)?,
-        "review-sections" => {
-            flags_only(c, &["--dir", "--ci", "--now", "--days"])?;
-            let (t, days) = (whole::<i64>(c, "--now")?, whole::<i64>(c, "--days")?);
-            let (outs, ci) = (newest_outcomes(c)?, ci_rows(c)?);
-            review::sections(&outs, &ci, t, days)
-                .map_err(Fail::Read)?
-                .to_json()
-                + "\n"
-        }
-        "review-sections-table" => {
-            flags_only(c, &["--top"])?;
-            let top = whole::<i64>(c, "--top")?;
-            review::sections_table(&stdin_value()?, top)
-        }
-        "review-pr-repos" => {
-            flags_only(c, &[])?;
-            let names = prs::pr_repos(&stdin_values()?).map_err(Fail::Read)?;
-            names.iter().map(|n| format!("{n}\n")).collect()
-        }
-        "review-prs" => review_prs(c)?,
-        op => return Err(Fail::Usage(format!("no op {op}"))),
-    };
-    print(&text)
 }
 
 const ROWS: [&str; 4] = ["--outcomes", "--ci", "--canary", "--tokens"];
@@ -1174,35 +1026,6 @@ mod tests {
             "/no/such",
         ];
         assert_eq!(run_args(&[&["bench-prom"][..], &f, &rows].concat()), 1);
-    }
-
-    #[test]
-    fn a_review_op_without_its_flags_is_a_usage_error() {
-        assert_eq!(run_args(&["review-nope"]), EX_USAGE);
-        assert_eq!(
-            run_args(&["review-merged", "--since", "1", "o/s"]),
-            EX_USAGE,
-            "a REPO with no FILE"
-        );
-        assert_eq!(run_args(&["review-merged", "--keep", "1"]), EX_USAGE);
-        assert_eq!(
-            run_args(&["review-merged", "--since", "x", "--cfg", "{}"]),
-            EX_USAGE
-        );
-        assert_eq!(run_args(&["review-row", "--repo", "o/s"]), EX_USAGE);
-        assert_eq!(
-            run_args(&["review-sections-table"]),
-            EX_USAGE,
-            "needs --top"
-        );
-        assert_eq!(
-            run_args(&["review-keep-newest", "x", "--ci", "/f"]),
-            EX_USAGE
-        );
-        assert_eq!(
-            run_args(&["review-prs", "--now", "1", "--lim", "{"]),
-            EX_USAGE
-        );
     }
 
     /// A scratch dir with an empty file and a file that is not JSON, and their paths.

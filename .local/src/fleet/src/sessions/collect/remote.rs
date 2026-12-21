@@ -1,22 +1,22 @@
-//! `remote-panel -- CACHE TTL PANEL_SECS`: every fleet worker's panel rows, one line each, read
-//! in one walk of the roster (FLEET_HOSTS_JSON when the caller holds it, else `hosts::list`), less
-//! this machine (FLEET_HOST). Each peer's `fleet-host-panel <name>` starts at once and each is read
-//! in roster order; the ssh glue stays in fleet-hosts.sh, as `hosts.rs` says. A peer's exit code
-//! decides its rows: 0 prints them; 3 prints them too and marks the pass blind
-//! (`agent-panel@<host>` in CACHE/unreadable, `+` in CACHE/blind); any other drops them and writes
-//! `{host, why}` to CACHE/silent. TTL is FLEET_PANEL_TTL and PANEL_SECS fleet-hosts.sh's
-//! `_FH_PANEL_SECS`, named in a why. Every row read is published (`hosts::panel_publish`), each peer
-//! not at 0 silent in it; a publish that fails says so on stderr and the op still exits 0. With
-//! FLEET_SESSIONS_PROFILE set, each peer appends `remote@<host>\t<wall ms>\t<cpu ms>` there, as the
-//! bash `prof` does.
+//! The worker rows of a pass: every fleet worker's panel rows, read in one walk of the roster
+//! (FLEET_HOSTS_JSON when the caller holds it, else `hosts::list`), less this machine
+//! (FLEET_HOST). Each peer's `fleet-host-panel <name>` starts at once and each is read in roster
+//! order; the ssh glue stays in fleet-hosts.sh, as `hosts.rs` says. A peer's exit code decides its
+//! rows: 0 hands them on; 3 hands them on too and marks the pass blind (`agent-panel@<host>` in
+//! CACHE/unreadable, `+` in CACHE/blind); any other drops them and writes `{host, why}` to
+//! CACHE/silent. TTL is FLEET_PANEL_TTL and PANEL_SECS fleet-hosts.sh's `_FH_PANEL_SECS`, named in
+//! a why. Every row read is published (`hosts::panel_publish`), each peer not at 0 silent in it; a
+//! publish that fails says so on stderr and the walk goes on. With FLEET_SESSIONS_PROFILE set,
+//! each peer appends `remote@<host>\t<wall ms>\t<cpu ms>` there, as `super::Prof` does, its CPU
+//! the peer's own (wait4's rusage), since the row shards reap children of this process too.
 
-use super::{only, words};
-use crate::call::{emit, Call};
+use super::append;
 use crate::hosts;
 use crate::json::Value;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
+use std::process::ExitStatus;
 use std::process::{Child, Command, Stdio};
 use std::thread::{Scope, ScopedJoinHandle};
 use std::time::{Duration, Instant};
@@ -24,10 +24,15 @@ use std::time::{Duration, Instant};
 /// The exit code agent-panel's read gives for a read with a gap: its rows still print.
 const GAP: i32 = 3; // mechanism: agent-panel's exit code, its README's contract
 
-pub(super) fn op(c: &Call) -> Result<i32, String> {
-    only(c, &[])?;
-    let [cache, ttl, panel_secs] = words::<3>(c)?;
-    let dir = Path::new(cache);
+/// Every worker's rows, each peer's handed to `sink` as its read ends, in roster order. Why every
+/// read starts at once: a slow or hung worker costs its own read, never the sum (two at the 45 s
+/// guard were 90 s of a 120 s tick, ar-8456). Its answer is the CPU ms the peers spent.
+pub(super) fn walk(
+    dir: &Path,
+    ttl: &str,
+    panel_secs: &str,
+    sink: &mut dyn FnMut(&str),
+) -> Result<u64, String> {
     let bin = crate::front::local()?.join("bin").join("fleet-host-panel");
     let roster = roster();
     let roster_json = roster
@@ -42,16 +47,15 @@ pub(super) fn op(c: &Call) -> Result<i32, String> {
         .filter(|n| !n.is_empty() && *n != me)
         .collect();
     let prof = std::env::var_os("FLEET_SESSIONS_PROFILE").filter(|p| !p.is_empty());
-    let (mut all, mut quiet) = (String::new(), Vec::new());
+    let (mut all, mut quiet, mut cpu) = (String::new(), Vec::new(), 0);
     std::thread::scope(|s| {
         let started: Vec<_> = peers
             .iter()
             .map(|name| start(s, &bin, name, &roster_json))
             .collect();
-        let mut cpu0 = children_cpu_ms();
         for (name, peer) in peers.iter().zip(started) {
             let read = match peer {
-                Ok(peer) => Ok(reap(peer, name, &mut cpu0, prof.as_deref().map(Path::new))),
+                Ok(peer) => Ok(reap(peer, name, &mut cpu, prof.as_deref().map(Path::new))),
                 Err(e) => Err(format!("could not start {}: {e}", bin.display())),
             };
             if !matches!(read, Ok((0, _))) {
@@ -60,7 +64,7 @@ pub(super) fn op(c: &Call) -> Result<i32, String> {
             if let Some(rows) = settle(dir, name, read, panel_secs)? {
                 let rows = rows.trim_end_matches('\n');
                 if !rows.is_empty() {
-                    emit(rows);
+                    sink(rows);
                     all.push_str(rows);
                     all.push('\n');
                 }
@@ -74,7 +78,7 @@ pub(super) fn op(c: &Call) -> Result<i32, String> {
             hosts::panel_file().display()
         );
     }
-    Ok(0)
+    Ok(cpu)
 }
 
 /// A started peer: its read, and the thread draining its rows to (rows, wall time).
@@ -108,21 +112,62 @@ fn start<'s>(
     Ok((ch, reader))
 }
 
-/// One peer's exit code and rows, once it ends. The waits run in roster order on one thread, so
-/// each reaps one peer and the children's CPU this process gained since `cpu0` is that peer's: its
-/// `prof` line, with `prof` set.
-fn reap(peer: Peer<'_>, name: &str, cpu0: &mut u64, prof: Option<&Path>) -> (i32, String) {
-    let (mut ch, reader) = peer;
+/// One peer's exit code and rows, once it ends, its CPU added to `cpu` and, with `prof` set, its
+/// `prof` line written.
+fn reap(peer: Peer<'_>, name: &str, cpu: &mut u64, prof: Option<&Path>) -> (i32, String) {
+    let (ch, reader) = peer;
     let (buf, wall) = reader.join().unwrap_or_default();
-    let rc = ch.wait().map_or(127, |st| {
-        st.code().unwrap_or_else(|| 128 + st.signal().unwrap_or(0))
+    let (rc, used) = wait_cpu(&ch).map_or((127, 0), |(st, used)| {
+        (
+            st.code().unwrap_or_else(|| 128 + st.signal().unwrap_or(0)),
+            used,
+        )
     });
-    let cpu1 = children_cpu_ms();
     if let Some(p) = prof {
-        profile(p, name, wall.as_millis(), cpu1.saturating_sub(*cpu0));
+        profile(p, name, wall.as_millis(), used);
     }
-    *cpu0 = cpu1;
+    *cpu += used;
     (rc, String::from_utf8_lossy(&buf).into_owned())
+}
+
+#[repr(C)]
+struct Timeval {
+    sec: std::os::raw::c_long,
+    usec: std::os::raw::c_long,
+}
+
+/// struct rusage: the two times, then the 14 longs no reader here needs.
+#[repr(C)]
+struct Rusage {
+    utime: Timeval,
+    stime: Timeval,
+    rest: [std::os::raw::c_long; 14],
+}
+
+extern "C" {
+    fn wait4(pid: i32, status: *mut i32, options: i32, usage: *mut Rusage) -> i32;
+}
+
+/// Reap `ch` with wait4, so its user plus sys time (its own and its reaped children's) is its
+/// own: the cutime of this process also counts what the row shards reap meanwhile.
+fn wait_cpu(ch: &Child) -> Option<(ExitStatus, u64)> {
+    let ms = |t: &Timeval| (t.sec as u64) * 1000 + (t.usec as u64) / 1000;
+    loop {
+        let mut status = 0;
+        let mut ru = Rusage {
+            utime: Timeval { sec: 0, usec: 0 },
+            stime: Timeval { sec: 0, usec: 0 },
+            rest: [0; 14],
+        };
+        // SAFETY: both pointers are to live locals of the types wait4 writes.
+        let pid = unsafe { wait4(ch.id() as i32, &mut status, 0, &mut ru) };
+        if pid > 0 {
+            return Some((ExitStatus::from_raw(status), ms(&ru.utime) + ms(&ru.stime)));
+        }
+        if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            return None;
+        }
+    }
 }
 
 /// One peer's read into the pass files: its rows when they count (exit 0, or GAP, which also marks
@@ -136,8 +181,8 @@ fn settle(
     let why = match read {
         Ok((0, rows)) => return Ok(Some(rows)),
         Ok((GAP, rows)) => {
-            append(dir, "unreadable", &format!("agent-panel@{name}"))?;
-            append(dir, "blind", "+")?;
+            append(&dir.join("unreadable"), &format!("agent-panel@{name}"))?;
+            append(&dir.join("blind"), "+")?;
             return Ok(Some(rows));
         }
         Ok((rc, _)) => why(rc, panel_secs),
@@ -147,7 +192,7 @@ fn settle(
         ("host", Value::Str(name.to_string())),
         ("why", Value::Str(why)),
     ]);
-    append(dir, "silent", &line.to_json())?;
+    append(&dir.join("silent"), &line.to_json())?;
     Ok(None)
 }
 
@@ -173,41 +218,9 @@ fn why(rc: i32, panel_secs: &str) -> String {
     }
 }
 
-/// One line appended to the pass file `name` in `dir`.
-fn append(dir: &Path, name: &str, line: &str) -> Result<(), String> {
-    let f = dir.join(name);
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&f)
-        .and_then(|mut o| writeln!(o, "{line}"))
-        .map_err(|e| format!("remote-panel: {}: {e}", f.display()))
-}
-
-/// This process's reaped children's user plus sys time in ms: cutime and cstime of /proc/self/stat,
-/// in clock ticks of 10 ms (USER_HZ, 100 on Linux), as core.sh's `prof_cpu` reads them. 0 with no
-/// /proc (the mac-mini).
-fn children_cpu_ms() -> u64 {
-    let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
-    // Fields 3 on follow the comm's ") ", which may itself hold a space; cutime and cstime are 16 and 17.
-    let f: Vec<&str> = stat
-        .rsplit_once(") ")
-        .map_or("", |(_, r)| r)
-        .split(' ')
-        .collect();
-    let tick = |i: usize| f.get(i).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
-    (tick(13) + tick(14)) * 10
-}
-
 /// The `prof` line for one peer, appended to the profile file; a write that fails drops it.
 fn profile(p: &Path, host: &str, wall_ms: u128, cpu_ms: u64) {
-    if let Ok(mut o) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(p)
-    {
-        let _ = writeln!(o, "remote@{host}\t{wall_ms}\t{cpu_ms}");
-    }
+    let _ = append(p, &format!("remote@{host}\t{wall_ms}\t{cpu_ms}"));
 }
 
 #[cfg(test)]

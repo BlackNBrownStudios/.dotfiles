@@ -13,7 +13,9 @@ setup() {
   HOME="$BATS_TEST_TMPDIR/home"
   BIN="$BATS_TEST_TMPDIR/bin"
   XDG_RUNTIME_DIR="$BATS_TEST_TMPDIR/run"
-  mkdir -p "$HOME" "$BIN" "$XDG_RUNTIME_DIR"
+  # The agent_cpus drop-ins build_cpus reads: a fixture dir, never the runner's /etc/systemd/user.
+  FLEET_CAP_DROPIN_DIR="$BATS_TEST_TMPDIR/systemd-user"
+  mkdir -p "$HOME" "$BIN" "$XDG_RUNTIME_DIR" "$FLEET_CAP_DROPIN_DIR"
   ln -s "$REPO_ROOT" "$HOME/.dotfiles"
   LOG="$BATS_TEST_TMPDIR/calls"
   stub cargo 'printf "cargo %s jobs=%s nice=%s\n" "$*" "$CARGO_BUILD_JOBS" "$(nice)" >>"'"$LOG"'"'
@@ -22,7 +24,7 @@ setup() {
   stub systemd-run 'printf "systemd-run %s\n" "$*" >>"'"$LOG"'"; case " $* " in *" true "*) exit 0 ;; esac
 while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; exec "$@"'
   python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$XDG_RUNTIME_DIR/bus"
-  unset BUILD_SCOPE_OK
+  unset BUILD_SCOPE_OK BUILD_PIN_OK
 }
 
 stub() {
@@ -39,6 +41,56 @@ stub() {
   run grep '^cargo ' "$LOG"
   assert_output 'cargo build --release jobs=2 nice=19'
   [ -L "$HOME/.local/bin/timebox" ] || fail 'the built tool was not linked'
+}
+
+# dropin <unit> <cpus>: the agent-host-budget role's 50-agent-cpus.conf drop-in for <unit>, holding <cpus>
+dropin() {
+  mkdir -p "$FLEET_CAP_DROPIN_DIR/$1.d"
+  printf '[Slice]\nAllowedCPUs=%s\n' "$2" >"$FLEET_CAP_DROPIN_DIR/$1.d/50-agent-cpus.conf"
+}
+
+@test "a build's scope is held to the host's agent_cpus, its jobs half of that set (ar-10762)" {
+  dropin app-agentctl.slice 2-3
+  dropin agent-web.service 2-3
+  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run build_local_rust_tools timebox
+  assert_success
+  run grep -c '^systemd-run --user --scope --quiet --collect -p MemoryMax=6000M -p MemorySwapMax=0 -p AllowedCPUs=2-3 choom ' "$LOG"
+  assert_output 1
+  # 8 CPUs and 6000 MiB would give 2 jobs; the 2 CPUs of agent_cpus give 1.
+  run grep -c '^cargo build --release jobs=1 nice=19$' "$LOG"
+  assert_output 1
+  # DOTFILES_AUTOPULL_BUILD_CPUS wins over the drop-ins, a list with a space included.
+  : >"$LOG"
+  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 DOTFILES_AUTOPULL_BUILD_CPUS='2-11 18-27' run build_local_rust_tools timebox
+  run grep -c -- '-p AllowedCPUs=2-11 18-27 choom ' "$LOG"
+  assert_output 1
+}
+
+@test "a user manager that refuses the CPU pin still builds in its scope, unpinned (ar-10762)" {
+  dropin app-agentctl.slice 2-3
+  stub systemd-run 'printf "systemd-run %s\n" "$*" >>"'"$LOG"'"; case " $* " in *" AllowedCPUs="*" true "*) exit 1 ;; *" true "*) exit 0 ;; esac
+while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; exec "$@"'
+  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run build_local_rust_tools timebox
+  assert_success
+  run grep -c '^systemd-run --user --scope --quiet --collect -p MemoryMax=6000M -p MemorySwapMax=0 choom ' "$LOG"
+  assert_output 1
+  run grep -c '^cargo build --release jobs=1 nice=19$' "$LOG"
+  assert_output 1
+}
+
+@test "negative control: drop-ins that disagree, or none, leave the build on every CPU (ar-10762)" {
+  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run build_local_rust_tools timebox
+  assert_success
+  run grep -c 'AllowedCPUs' "$LOG"
+  assert_output 0
+  dropin app-agentctl.slice 2-3
+  dropin agent-web.service 0-3
+  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run build_local_rust_tools timebox
+  assert_success
+  run grep -c 'AllowedCPUs' "$LOG"
+  assert_output 0
+  run grep -c '^cargo build --release jobs=2 nice=19$' "$LOG"
+  assert_output 2
 }
 
 @test "a host whose user manager refuses the scope still builds, unscoped (ar-10035)" {

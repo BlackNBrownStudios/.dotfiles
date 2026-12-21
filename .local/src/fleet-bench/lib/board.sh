@@ -42,12 +42,9 @@ board_reads() {
   bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce 'select(.rows | arrays)' > "$c/board.feed" && [ -s "$c/board.feed" ] \
     || { say "board: the board feed cannot be read"; return 1; }
   bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -cs . > "$c/board.items" 2>/dev/null || echo null > "$c/board.items"
-  # gated rows own their started rows too (row_owned, the orphan pass's rule); row_owned stays in its one home
-  # (plan-phases.sh), so the binary gets the owned rows' indices, null when the queue was unread
+  # The shared native rule counts gated rows as owners too; an unread queue stays null.
   plan_gated_rows "$(cat "$c/board.feed")" | jq -cs . > "$c/board.gated"
-  jq -cn --slurpfile f "$c/board.feed" --slurpfile i "$c/board.items" --slurpfile g "$c/board.gated" "$ROW_OWNED_JQ"'
-    $i[0] as $items | if $items == null then null
-    else ($items + $g[0]) as $all | [$f[0].rows | to_entries[] | select(.value.state == "doing" and (.value | row_owned($all))) | .key] end' \
+  bench_store row-owners --items "$c/board.items" --gated "$c/board.gated" --form owned-indices < "$c/board.feed" \
     > "$c/board.owned" || { echo null > "$c/board.owned"; warn "board: the owned rows cannot be read, so stale doing reads ?"; }
   # one `<profile>/<project>: <finding>` line each; a clean run is {} and a failed one null
   if doc=$(bench_read $BENCH_DOCTOR_PROJECTS_CMD 2>/dev/null); then

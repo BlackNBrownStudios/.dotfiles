@@ -10,7 +10,7 @@ load 'common'
   row game agent gm-1 '- [/] tidy the loader <!-- id:gm-1 -->'
   printf '/one-shot tidy the loader\n' > "$SANDBOX/brief.md"
   agent-queue add --project game --slug gm-1 --from board:game:gm-1 'tidy the loader' >/dev/null
-  agent-queue cancel gm-1 --why 'superseded' >/dev/null 2>&1
+  agent-queue drop gm-1 --why 'superseded' >/dev/null 2>&1
   agent-queue add --project game --slug other --from board:game:gm-1 'tidy the loader again' >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game --agent --row gm-1 --brief "$SANDBOX/brief.md"
   assert_failure
@@ -455,9 +455,51 @@ load 'common'
   assert_not_called 'model-lane'
   f=$(qitem running fix-menu)
   assert_equal "$(qfield "$f" model) $(qfield "$f" lane_run)" 'haiku '
-  # A model a start recorded (the item has sessions) is no pin, so a requeued item is picked afresh.
+  # A model a start recorded (the item has sessions) is no pin unless that start ran it as one (pin:),
+  # so a requeued item the lane picked for is picked afresh.
   assert_equal "$(dispatch_store claude-pin <<<'{"model": "haiku", "sessions": "s1"}')" ''
+  assert_equal "$(dispatch_store claude-pin <<<'{"model": "haiku", "sessions": "s1", "pin": "1"}')" 'haiku'
   assert_equal "$(dispatch_store claude-pin <<<'{"agent": "codex", "model": "sol"}')" ''
+}
+
+
+@test "an item pinned to sonnet and requeued after an oom kill or a validate fail restarts on sonnet, as its first start did (ar-10913)" {
+  game_ready
+  agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
+  agent-queue set fix-menu model=sonnet >/dev/null
+  # the lane would pick opus: what P240 and P222 restarted on
+  stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"
+    case "$1" in classify) echo "{\"lane\":\"opus\",\"by\":\"rule\",\"model\":\"opus\",\"dispatch_model\":\"opus\"}" ;; log) echo run-8 ;; esac'
+  stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu
+  assert_success
+  assert_called 'claude --model sonnet'
+  f=$(qitem running fix-menu)
+  assert_equal "$(qfield "$f" model) $(qfield "$f" pin)" 'sonnet 1'
+  [ -n "$(qfield "$f" sessions)" ] || fail "the start claimed no session"
+  for cause in lost reject; do
+    # lost with oom: is reap's oom requeue (settle.sh); reject is a validate fail verdict's
+    agent-queue move fix-menu queued --cause "$cause" >/dev/null
+    [ "$cause" != lost ] || agent-queue set fix-menu oom=razer >/dev/null
+    : > "$NOTES_FIXTURE/calls.log"
+    run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu
+    assert_success
+    assert_called 'claude --model sonnet'
+    run grep -c 'claude --model opus' "$NOTES_FIXTURE/calls.log"
+    assert_output 0
+    assert_not_called 'model-lane classify'
+    f=$(qitem running fix-menu)
+    assert_equal "$(qfield "$f" model) $(qfield "$f" pin)" 'sonnet 1'
+  done
+  # NEGATIVE CONTROL: a model the lane picked is no pin, so its requeue is picked afresh and records none
+  agent-queue add --project game --slug fix-side --priority high "Fix the side menu" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-side
+  assert_success
+  assert_called 'model-lane classify Fix the side menu'
+  f=$(qitem running fix-side)
+  assert_equal "$(qfield "$f" model) $(qfield "$f" pin)" 'opus '
+  agent-queue move fix-side queued --cause lost >/dev/null
+  assert_equal "$(dispatch_store claude-pin <<<"$(agent-queue show fix-side --json)")" ''
 }
 
 

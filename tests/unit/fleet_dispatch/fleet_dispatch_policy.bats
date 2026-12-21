@@ -121,7 +121,7 @@ load 'main'
   [ "$(state_of 'fix it')" = '- [/]' ] || fail "row not started"
   # Every tier-3 item names its profile now; drop the line to prove the default-profile hand-back still holds.
   sed -i "/^profile: /d" "$(qitem queued gm-1)"
-  agent-queue cancel gm-1
+  agent-queue drop gm-1
   run cmd_reap
   assert_output --partial 'un-started agent-runtime: gm-1 (queue item gm-1 ended cancelled)'
   [ "$(state_of 'fix it')" = '- [ ]' ] || fail "row left started"

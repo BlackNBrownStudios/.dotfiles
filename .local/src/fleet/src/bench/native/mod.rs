@@ -4,8 +4,10 @@
 pub mod conf;
 mod io;
 mod ops;
+mod prs;
 mod reads;
 mod reds;
+mod review;
 mod verbs;
 
 pub use ops::answer;

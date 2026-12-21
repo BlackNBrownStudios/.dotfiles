@@ -1,7 +1,7 @@
-//! A row's first reads, one op each, in place of collect.sh's collect_waits, collect_asks and
-//! collect_item: the plan approval and open job it waits on (row_waits), its queue item and the
-//! asks it holds (row_asks), and that item's board row, carriers, canary and landed PRs
-//! (row_item). row_asks reads the pass inputs collect writes once into its cache (AskPass).
+//! A row's first reads, which collect/row.rs calls in turn: the plan approval and open job it
+//! waits on (row_waits), its queue item and the asks it holds (row_asks), and that item's board
+//! row, carriers, canary and landed PRs (row_item). row_asks reads the pass inputs collect writes
+//! once into its cache (AskPass).
 
 use super::bucket::{self, Rule};
 use super::facts::{self, lines, values};
@@ -10,7 +10,7 @@ use super::{handoffs, items, own_prs};
 use crate::json::{self, tsv_cell, Value};
 use std::path::Path;
 
-/// One row's wait facts, as collect_fields read them.
+/// One row's wait facts, as its panel fields read them (collect/row.rs).
 pub struct WaitRow<'a> {
     /// agent-panel's plan_mode.
     pub plan: bool,
@@ -100,7 +100,7 @@ pub fn row_waits(
     }
 }
 
-/// The pass inputs collect_sources writes once into its cache for every row's row_asks; a file
+/// The pass inputs collect's sources step writes once into its cache for every row's row_asks; a file
 /// that is missing reads empty.
 pub struct AskPass {
     /// pending_asks' lines.

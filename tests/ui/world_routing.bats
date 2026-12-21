@@ -96,7 +96,7 @@ in_pane() {
   in_pane hub dotfiles "cd $(printf '%q' "$HOME/.dotfiles") && $(printf '%q' "$AQ") add --running --project dotfiles --slug hand 'by hand'"
   f="$(ls "$AGENT_QUEUE_DIR"/running/*-hand.md)"
   assert_equal "$(field "$f" session)" ''
-  "$AQ" cancel hand
+  "$AQ" drop hand
   "$REAL_TMUX" -L hub has-session -t =dotfiles || fail "cancel killed hub dotfiles"
 }
 

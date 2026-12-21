@@ -268,7 +268,7 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
     else
       assert_line 'from: item:remote-owner'
     fi
-    run "$REPO_ROOT/.local/bin/agent-queue" cancel "$slug" --why "Probe complete"
+    run "$REPO_ROOT/.local/bin/agent-queue" drop "$slug" --why "Probe complete"
     assert_success
     unset "$identity"
   done
@@ -321,7 +321,7 @@ EOF
   "$q" add --project game --slug fix-menu "Fix the menu" >/dev/null
   "$q" set fix-menu session=lab:agent-1 origin=run host=hp-victus >/dev/null
   "$q" move fix-menu running >/dev/null
-  run "$q" cancel fix-menu
+  run "$q" drop fix-menu
   assert_success
   assert_called '-p 2222 kb@192.0.2.30 PATH="$HOME/.local/bin:$PATH" LANG="${LANG:-C.UTF-8}" exec env '\''tmux-close'\'' '\''-L'\'' '\''lab'\'' '\''session'\'' '\''agent-1'\'''
   assert_not_called 'here -L'
@@ -329,7 +329,7 @@ EOF
   "$q" add --project game --slug fix-hud "Fix the hud" >/dev/null
   "$q" set fix-hud session=lab:agent-2 origin=run >/dev/null
   "$q" move fix-hud running >/dev/null
-  run "$q" cancel fix-hud
+  run "$q" drop fix-hud
   assert_called 'here -L lab session agent-2'
   "$q" add --project game --slug fix-map "Fix the map" >/dev/null
   "$q" set fix-map session=lab:agent-3 origin=run host=hp-victus >/dev/null
@@ -641,7 +641,7 @@ case "$*" in *192.0.2.30*) [ -f "$NOTES_FIXTURE/hp.down" ] && exit 255; echo "{\
 }
 
 # publish <ttl> [<silent worker>...] -- stdin: rows. The panel document the minute record writes
-# (fleet-sessions' remote-panel store op, hosts.rs panel_doc), where fleet_panel_row reads it.
+# (fleet-sessions' pass, collect/remote.rs, hosts.rs panel_doc), where fleet_panel_row reads it.
 publish() {
   local f="$XDG_STATE_HOME/fleet/worker-panel.json"
   mkdir -p "${f%/*}"

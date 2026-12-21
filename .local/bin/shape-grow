@@ -53,7 +53,9 @@ map and the counts at its base are that plan, "Concern map at 24381e1e9").
 Escape: only a copy and grown fleet bash have one. --body names a file, or - for stdin (the PR body; pre-push passes the pushed
 commit messages), whose lines "Dup: <row id> <name or path>..." cover the copies they list (a copy's name is
 the function, the constant, or for a block the path it copies), and "Bash: <row id> <tool>..." the tools
-whose bash it grows (the row is the one that carries the tool to Rust, which then owes the lines). A grown function, file or call site has no
+whose bash it grows (the row is the one that carries the tool to Rust, which then owes the lines). A `Bash:` line
+that names a tool whose `.local/bin` entry at <base> is a Rust front (a link into a cargo target dir) fails, grown
+or not: that tool's logic already runs in Rust, so the fix goes there. A grown function, file or call site has no
 escape: the epic's allowance for one ("Split:") ended with its last phase (ar-6688 P11), so the fix is the
 split. A covered line is printed with its escape and does not fail. That the row is open on a board and
 names each one is checked by agent-land, the only reader of the boards.
@@ -111,6 +113,7 @@ from difflib import SequenceMatcher
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'lib'))
 from rust_tests import heads_test_module, is_rust_test_file  # noqa: E402
+from shape_conf import COUPLING_CONF, conf_lines, parse_coupling_conf  # noqa: E402
 
 # Every git call below reads the local object store only: in a blob:none partial clone git would otherwise fetch
 # each missing blob on its own, which hung agent-land for 2h+ (ar-8985). A blob it lacks reads as missing or errors.
@@ -317,14 +320,6 @@ def changed(status):
         else:
             yield parts[i + 1], parts[i + 1]
             i += 2
-
-
-def conf_lines(text):
-    """(line number, raw line, words) per line of a conf that has words; `#` starts a comment."""
-    for n, raw in enumerate(text.split('\n'), 1):
-        line = raw.split('#', 1)[0].split()
-        if line:
-            yield n, raw, line
 
 
 def parse_size_conf(text):
@@ -765,7 +760,6 @@ def copy_hits(files, base, head, cwd, conf_text=None):
 
 # --- coupling: the calls between the fleet tools, their global writes, and where new code goes ------
 
-COUPLING_CONF = '.config/shape-grow/coupling.conf'
 MASK = '\x01'  # a masked character: no word character and no space, so it neither makes nor ends a word
 HEREDOC = re.compile(r'<<-?[ \t]*\\?([\'"]?)([A-Za-z_]\w*)\1')
 DQ_PATH = re.compile(r'"\$(?:\{\w+\}|\w+|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))(?:/[\w.-]+)*/([\w.-]+)"')
@@ -773,28 +767,6 @@ COMMENT_AFTER = ' \t\n;&|()'  # a # starts a comment only at the start of a word
 DQ_DEFAULT = re.compile(r'\$\{\w+:?[-=]([^${}"]+)\}')
 UPPER = r'[A-Z][A-Z0-9_]*'
 SEP = ' \t\n;&|(){}'
-
-
-def parse_coupling_conf(text):
-    """COUPLING_CONF -> {'layer': {tool: n}, 'allow': {(from, to)}, 'conf_load': {function}}. A line is
-    `layer <n> <tool>...`, `allow <from> <to>` or `conf-load <function>...`; `#` starts a comment. An
-    allow line names two layered tools, the caller in the higher layer: the table only points down."""
-    conf = {'layer': {}, 'allow': set(), 'conf_load': set()}
-    for n, raw, line in conf_lines(text):
-        if line[0] == 'layer' and len(line) >= 3 and line[1].isdigit():
-            conf['layer'].update((t, int(line[1])) for t in line[2:])
-        elif line[0] == 'allow' and len(line) == 3:
-            conf['allow'].add((line[1], line[2]))
-        elif line[0] == 'conf-load' and len(line) >= 2:
-            conf['conf_load'].update(line[1:])
-        else:
-            raise ValueError(f'{COUPLING_CONF}:{n}: not "layer <n> <tool>...", "allow <from> <to>" or '
-                             f'"conf-load <function>...": {raw.strip()}')
-    for src, dst in sorted(conf['allow']):
-        lay = conf['layer']
-        if src not in lay or dst not in lay or lay[src] <= lay[dst]:
-            raise ValueError(f'{COUPLING_CONF}: allow {src} {dst}: both must have a layer, the caller\'s above the callee\'s')
-    return conf
 
 
 def mask_heredocs(text, out, i, pending):
@@ -1015,13 +987,34 @@ def stem(name):
     return re.sub(r'\.[a-z]+$', '', name)
 
 
+def bin_links(ref, cwd):
+    """entry name -> link target, for each `.local/bin` entry at <ref> that is a link."""
+    r = git(['ls-tree', '-r', '-z', '--full-tree', ref, '--', '.local/bin'], cwd)
+    links = {}
+    for rec in r.stdout.split('\0'):
+        if rec.startswith('120000 '):
+            meta, path = rec.split('\t', 1)
+            links[path] = meta.split()[2]
+    texts = blobs(cwd, sorted(set(links.values())))
+    return {os.path.basename(path): texts[sha].strip() for path, sha in links.items()}
+
+
+# A Rust front: a `.local/bin` link into a cargo target dir (`../src/fleet/target/release/agent-land`).
+RUST_FRONT = re.compile(r'\.\./src/[^/]+/target/[^/]+/[^/]+')
+
+
+def rust_fronts(ref, cwd):
+    """The tools whose `.local/bin` entry at <ref> is a Rust front: a `Bash:` line covers none of them, since
+    their logic already runs in Rust and the fix goes there (reactive-castle P4: agent-land grew 2894 -> 3147
+    bash lines behind `Bash:` lines after its Rust front landed)."""
+    return {name for name, target in bin_links(ref, cwd).items() if RUST_FRONT.fullmatch(target)}
+
+
 def folder_tools(ref, cwd):
     """name -> folder: the tools whose `.local/bin` entry is a link into a `.local/src/<folder>/`, by
     folder name, and by entry name when the folder has one entry."""
-    r = git(['ls-tree', '-r', '-z', '--full-tree', ref, '--', '.local/bin'], cwd)
-    shas = [rec.split()[2] for rec in r.stdout.split('\0') if rec.startswith('120000 ')]
     entries = {}
-    for target in blobs(cwd, shas).values():
+    for target in bin_links(ref, cwd).values():
         m = re.fullmatch(r'\.\./src/([\w.-]+)/([\w.-]+)', target.strip())
         if m:
             entries.setdefault(m.group(1), []).append(stem(m.group(2)))
@@ -1404,12 +1397,16 @@ def main(argv):
         return 2
     files = list(changed(r.stdout))
     esc = escapes(body)
+    fronts = rust_fronts(base, cwd) & set(esc['Bash']) if esc['Bash'] else set()
     failed = 0
     for kind_, key, line in (grow_hits(files, base, head, cwd) + copy_hits(files, base, head, cwd, conf)
                              + coupling_hits(files, base, head, cwd)):
-        row = esc.get(kind_, {}).get(key)
+        row = None if kind_ == 'Bash' and key in fronts else esc.get(kind_, {}).get(key)
         print(f'{line} [{kind_}: {row}]' if row else line)
         failed += not row
+    for tool in sorted(fronts):  # agent-land's body-escapes refuses the same line
+        print(f'Bash: {esc["Bash"][tool]} names {tool}, whose .local/bin entry is a Rust front: no Bash: line covers it')
+        failed += 1
     if failed:
         sys.stdout.flush()  # the list, then the hint, in a log that merges the two
         print('shape-grow: fix each line above in this change. A grown function: extract the new logic as a pure '
@@ -1417,8 +1414,8 @@ def main(argv):
               '.local/lib when two tools share it). A copy: use or extend the one it names instead of adding a second; a namesake that does another job: rename it. Only a copy that '
               'cannot be avoided here has an escape: the PR body names an open board row that names it, "Dup: <row id> <name or path>...". '
               'Grown fleet bash: write the logic in the fleet crate, or delete as many lines of the tool; a fix that cannot shrink it names '
-              'the open row that carries the tool to Rust and names it, "Bash: <row id> <tool>..."; '
-              'CI reads the body when its lint job runs, so push or re-run that job after adding the line', file=sys.stderr)
+              'the open row that carries the tool to Rust and names it, "Bash: <row id> <tool>..." (a tool whose .local/bin entry is a Rust front has no escape: '
+              'its fix goes in the fleet crate); CI reads the body when its lint job runs, so push or re-run that job after adding the line', file=sys.stderr)
     return 1 if failed else 0
 
 

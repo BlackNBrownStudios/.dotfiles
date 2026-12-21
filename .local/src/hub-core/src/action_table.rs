@@ -291,7 +291,7 @@ fn session_def(a: Action) -> Def {
             Action::Park => &["claude-acct park"],
             Action::Unpark => &["claude-acct unpark"],
             Action::Move => &["claude-acct move"],
-            Action::Cancel => &["agent-queue cancel"],
+            Action::Cancel => &["agent-queue drop"],
             Action::Interrupt | Action::Stop | Action::ApprovePlan => &[],
         },
         build: Build::Do(build_session),

@@ -15,7 +15,7 @@ use crate::display::{Notes, Shown};
 use crate::host_history::{self, Hours, BUCKET, DAYS, STEP};
 use crate::infra::Infra;
 use crate::links::Link;
-use crate::machines::{Machine, Pool, LOCAL_POOL, LOCAL_POOL_OLD};
+use crate::machines::{Machine, Pool};
 use crate::prom::{self, Series};
 use crate::session_page::Part;
 use agent_core::fmt::{age, dur_secs};
@@ -71,18 +71,12 @@ pub struct PoolPage {
     pub errors: Vec<crate::display::Shown>,
 }
 
-/// The job kind `name` names, as the Job kinds table has it; the local gates' old name
-/// (`unity-local`) still finds them.
+/// The job kind `name` names, as the Job kinds table has it.
 pub fn find<'a>(infra: &'a Infra, name: &str) -> Result<&'a Pool, String> {
-    let want = if name == LOCAL_POOL_OLD {
-        LOCAL_POOL
-    } else {
-        name
-    };
     infra
         .pools
         .iter()
-        .find(|p| p.pool == want)
+        .find(|p| p.pool == name)
         .ok_or_else(|| format!("{NO_POOL} {name}"))
 }
 
@@ -262,6 +256,7 @@ mod tests {
     use super::*;
     use crate::machines::build as machines;
     use crate::machines::tests::fleet;
+    use crate::machines::LOCAL_POOL;
     use crate::table::{Row, View};
     use std::collections::BTreeMap;
 

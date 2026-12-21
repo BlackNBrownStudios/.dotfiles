@@ -1,95 +1,33 @@
-//! A row's tail (`super::super::tail`): `tail-cells` prints the cell names a call gives, and
-//! `row-tail` prints the row's record from them.
-//!
-//! `row-tail` takes every `PASS_FLAGS` flag, the health rule's (`RULE_FLAGS`) and the bucket's
-//! (`BUCKET_FLAGS`), plus `--conf F` (FLEET_TIME_USE_CONF), `--api-idle-min N`
-//! (FLEET_API_ERROR_IDLE_MIN), `--finished W` (BUCKET_FINISHED), `--dirty-names N`
-//! (FLEET_DIRTY_NAMES), `--tops T` (STORE_TOPS) and
-//! the ledger's `--ledger --closed --nudges --labels --state`; its words are the row's cells as
-//! `name=value`, each of `tail-cells` once, and stdin is the row's queue lines (q_row). It reads
-//! the pass's restored panes from `$CACHE/restored` and its queue from `$CACHE/qall`; the project
-//! names are the registry's at `project_map::map_path()`.
+//! The reads a row's tail makes of a live pass (`super::super::tail::Reads`): each over the
+//! pass's caches, its ledger and the registry. The pass's restored panes are `$CACHE/restored`
+//! and its queue `$CACHE/qall`; the project names are the registry's at `project_map::map_path()`.
 
 use super::super::bucket::Rule;
 use super::super::health::Rules;
 use super::super::ledger::Ledger;
 use super::super::pass::Pass;
 use super::super::stops::{self, Edits};
-use super::super::tail::{self, Cells, Reads, Tail, CELLS};
+use super::super::tail::{Cells, Reads};
 use super::super::{facts, fills, landing, probes, prs, runs, wakes};
-use super::health_cmd::{bucket_rule, rules, BUCKET_FLAGS, RULE_FLAGS};
-use super::{ledger_of, names_of, need, only, pass_with, whole};
-use crate::call::{emit, Call};
 use crate::queue::redclose;
 use project_map::Registry;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-const OWN_FLAGS: &[&str] = &[
-    "--conf",
-    "--api-idle-min",
-    "--finished",
-    "--dirty-names",
-    "--tops",
-    "--ledger",
-    "--closed",
-    "--nudges",
-    "--labels",
-    "--state",
-];
-
-pub(super) fn op(c: &Call) -> Result<i32, String> {
-    if c.op == "tail-cells" {
-        only(c, &[])?;
-        emit(CELLS.join(" "));
-        return Ok(0);
-    }
-    let flags: Vec<&str> = RULE_FLAGS
-        .iter()
-        .chain(BUCKET_FLAGS)
-        .chain(OWN_FLAGS)
-        .copied()
-        .collect();
-    let p = pass_with(c, &flags)?;
-    let cells = Cells::parse(&c.words).map_err(|e| format!("{}: {e}", c.op))?;
-    let rule = bucket_rule(c)?;
-    let health = rules(c)?;
-    let ledger = ledger_of(c)?;
-    let real = Real {
-        p: &p,
-        rules: &health,
-        rule: &rule,
-        ledger: &ledger,
-        conf: need(c, "--conf")?,
-        tops: need(c, "--tops")?,
-        names: names_of(c, need(c, "--dirty-names")?)?,
-        reg: project_map::cached(),
-        sentinel: redclose::sentinel_state(),
-    };
-    let t = Tail {
-        rule: &rule,
-        api_idle_min: whole(c, "--api-idle-min")?,
-        close_self: need(c, "--close-self")?,
-        finished: need(c, "--finished")?,
-    };
-    emit(tail::row_tail(&cells, &c.stdin_text()?, &t, &real));
-    Ok(0)
+/// The reads of a live pass, over one row shard's pass.
+pub(super) struct Real<'a> {
+    pub(super) p: &'a Pass<'a>,
+    pub(super) rules: &'a Rules<'a>,
+    pub(super) rule: &'a Rule,
+    pub(super) ledger: &'a Ledger<'a>,
+    pub(super) conf: &'a str,
+    pub(super) tops: &'a str,
+    pub(super) names: usize,
+    pub(super) reg: Option<Arc<Registry>>,
+    pub(super) sentinel: PathBuf,
 }
 
-/// The reads of a live pass: each the store op the bash wrapper called.
-struct Real<'a> {
-    p: &'a Pass<'a>,
-    rules: &'a Rules<'a>,
-    rule: &'a Rule,
-    ledger: &'a Ledger<'a>,
-    conf: &'a str,
-    tops: &'a str,
-    names: usize,
-    reg: Option<Arc<Registry>>,
-    sentinel: PathBuf,
-}
-
-fn text_of(path: &std::path::Path) -> String {
+pub(super) fn text_of(path: &std::path::Path) -> String {
     std::fs::read(path)
         .map(|b| String::from_utf8_lossy(&b).into_owned())
         .unwrap_or_default()

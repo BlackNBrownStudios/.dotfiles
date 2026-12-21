@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench, CI history of PRs (lib/review.sh): review's reds per merged PR, Forgejo PRs, sections, and the prs reader of open PRs and branches.
+# fleet-bench, CI history of PRs (src/bench/native/review.rs and prs.rs): review's reds per merged PR, Forgejo PRs, sections, and the prs reader of open PRs and branches.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 # shard-seconds: 27 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
@@ -37,7 +37,7 @@ GH
   cat >> "$SANDBOX/bin/agentctl-run" <<'AR'
 echo "agentctl-run $*" >> "$D/reviewer.log"
 AR
-  export SS_FIXTURE="$GHD" BENCH_SO_LIB="$REPO_ROOT/.local/lib/session-outcomes.sh"   # pr_ci reads a PR through so_pr_view
+  export SS_FIXTURE="$GHD" BENCH_SO_LIB="$REPO_ROOT/.local/lib/session-outcomes.sh"   # review reads a PR through forge-pr view
   ss_script <<'SS'
 D=$_dir
 if [ "$1" = sync-prs ]; then
@@ -315,17 +315,6 @@ forgejo_outcome() {
   assert_success
   run jq -c '[.repo, .number]' "$FLEET_BENCH_DIR/pr-ci.jsonl"
   assert_output '["o/r",7]'
-}
-
-@test "review: repo_moved failing with a code it does not name (127 unbuilt fleet-forge) holds the PR, never drops it" {
-  run bash -c '
-    . "$1"
-    so_pr_dir() { :; }
-    so_pr_view() { echo "{\"headRefName\":\"b7\",\"mergedAt\":\"2026-12-01T00:00:00Z\"}"; }
-    ss() { echo "o/r: not in the run ledger" >&2; return 3; }; SCHEDULES_SYNC=ss
-    repo_moved() { return 127; }
-    pr_ci o/r 7 s1 "{}" "$2"' _ "$REPO_ROOT/.local/src/fleet-bench/lib/review.sh" "$SANDBOX"
-  assert_failure 1
 }
 
 # sections_map: o/r has sections, its gate is the workflow file test.yml
@@ -686,7 +675,8 @@ lane_fixture() {
   printf '#!/usr/bin/env bash\nwhile [ $# -gt 0 ]; do [ "$1" = --jq ] && q=$2; shift; done\njq -c "$q" "%s"\n' "$SANDBOX/search.json" > "$SANDBOX/bin/gh"
   chmod +x "$SANDBOX/bin/gh"
   items_stub '{"slug":"z","state":"done"}'
-  export BENCH_PRS_CMD=prs_search BENCH_ITEMS_CMD=items-stub BENCH_NOW=$T0 BENCH_MERGEABLE_CMD=true
+  ss_answer repos.out '[]'   # the native search reads the Forgejo repos too: none here
+  export BENCH_PRS_CMD= BENCH_ITEMS_CMD=items-stub BENCH_NOW=$T0 BENCH_MERGEABLE_CMD=true
 }
 
 @test "prs: a PR pending only on the Landing lane another open PR holds is not blocked as CI that never started; a stuck holder, or a holder no longer open, still is (ar-10620)" {
@@ -789,7 +779,7 @@ lane_fixture() {
 
 @test "prs: a Forgejo PR and its GitHub mirror's PR of one owner/repo#N are two refs; the item's bare ref owns only the Forgejo one, and the mirror's is class mirror (ar-9023)" {
   items_stub '{"slug":"w","state":"running","pr":"o/fj#44"}'
-  export BENCH_PRS_CMD=prs_all BENCH_FORGEJO_CMD=forgejo_repos BENCH_ITEMS_CMD=items-stub BENCH_NOW=$T0
+  export BENCH_PRS_CMD= BENCH_FORGEJO_CMD= BENCH_ITEMS_CMD=items-stub BENCH_NOW=$T0
   local c k
   c=$(date -u -d "@$((T0 - 100 * 3600))" +%FT%TZ) k=$(date -u -d "@$((T0 - 30 * 3600))" +%FT%TZ)
   # GitHub's search answers the mirror's own open #44 of the same owner/repo
@@ -881,7 +871,8 @@ lane_fixture() {
 
 @test "prs reads the open PRs of the Forgejo repos in the PR store, with checks mapped and mergeable unknown (ar-4470)" {
   items_stub
-  export BENCH_PRS_CMD=prs_forgejo BENCH_NOW=$T0
+  export BENCH_PRS_CMD= BENCH_NOW=$T0
+  gh_script 'true'   # GitHub's search finds no open PR: only the Forgejo ones count here
   # #7 is the owner's; #8 is a bot's, which is not the fleet's to land and so never listed
   ss_answer repos.out '[{"forge":"github","repo":"o/gh"},{"forge":"forgejo","host":"git.example","repo":"o/fj"}]'
   ss_answer prs.rc 2
@@ -927,7 +918,7 @@ lane_fixture() {
   mkbranch fresh "$new"
   git -C "$clone" update-ref refs/remotes/origin/merged main
   printf '{"paths":{"%s":"r"}}\n' "$clone" > "$SANDBOX/map.json"
-  export BENCH_PROJECT_MAP="$SANDBOX/map.json" BENCH_BRANCHES_CMD=prs_branches
+  export BENCH_PROJECT_MAP="$SANDBOX/map.json" BENCH_BRANCHES_CMD=
   # o/r is a Forgejo repo here: the store names it host/owner/repo, so asking for o/r would read as unsynced
   ss_answer repos.out '[{"forge":"forgejo","host":"git.example","repo":"o/r"}]'
   ss_answer prs.rc 3

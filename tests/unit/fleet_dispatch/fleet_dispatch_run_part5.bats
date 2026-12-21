@@ -118,7 +118,7 @@ load 'run'
 
 @test "a pass whose only item another start took publishes NOOP" {
   two_items
-  agent-queue cancel fix-app >/dev/null
+  agent-queue drop fix-app >/dev/null
   stub model-lane '[ "$1" = trainee ] || agent-queue move fix-game running >/dev/null; echo "{}"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success

@@ -253,11 +253,6 @@ so_dir_repo() {
   return "$rc"
 }
 
-# so_ledger_repo HOST/OWNER/REPO - the run ledger's name for a Forgejo repo, forgejo:OWNER/REPO
-# (`schedules-sync runs` keys a Forgejo repo without its host); rc 1 for any other shape. fleet-sessions
-# ledger_repo and fleet-bench pr_ci read the ledger through it.
-so_ledger_repo() { [[ "$1" == */*/* ]] || return 1; printf 'forgejo:%s\n' "${1#*/}"; }
-
 # so_forgejo_repo CHECKOUT - HOST/OWNER/REPO of the Forgejo remote CHECKOUT lands on, by so_forge_remote,
 # the rule agent-land opens and lands PRs by: the mirror marker, or an origin on a listed host (home-config's
 # remote is `forgejo`, its origin the GitHub mirror). The PR readers use it, so a PR is read on the forge it

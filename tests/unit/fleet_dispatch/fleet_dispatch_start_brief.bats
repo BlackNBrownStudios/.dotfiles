@@ -57,7 +57,7 @@ load 'common'
   game_ready
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
   grep -qF -- '- [/] fix crash on load' "$NOTES_FIXTURE/rows.game.agent" || fail "row not started"
-  agent-queue cancel gm-1
+  agent-queue drop gm-1
   run cmd_reap
   assert_success
   assert_output --partial 'un-started game: gm-1 (queue item gm-1 ended cancelled)'
@@ -74,8 +74,8 @@ load 'common'
   game_ready
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
   grep -qF -- '- [/] fix crash on load' "$NOTES_FIXTURE/rows.game.agent" || fail "row not started"
-  # The record agent-queue's cancel_why (fleet close.rs) writes for cancel --quote (an answered ask reads "(ask <id>)").
-  agent-queue cancel gm-1 --why "no fable (the human: 'CANCLE IT NOW')"
+  # The record agent-queue's cancel_why (fleet close.rs) writes for drop --quote (an answered ask reads "(ask <id>)").
+  agent-queue drop gm-1 --why "no fable (the human: 'CANCLE IT NOW')"
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_reap
   assert_success
@@ -92,18 +92,18 @@ load 'common'
 # ar-7884: ar-3360 and ar-3430 were cancelled by their sessions as a duplicate and as done, and reap
 # un-started their rows, back to Next up. ar-8161: so were moot, stale and owned-by cancels, and agent-land's
 # cancel of a validate item whose PR head moved; each row was promoted and run again.
-# The negative control, a plain cancel at a terminal handing the row back, is "a board item that ends failed or cancelled" above.
-@test "a board item a session cancelled as moot drops its row and is not started again; a plain cancel from a session is refused" {
+# The negative control, a plain drop at a terminal handing the row back, is "a board item that ends failed or cancelled" above.
+@test "a board item a session cancelled as moot drops its row and is not started again; a plain drop from a session is refused" {
   game_ready
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
   grep -qF -- '- [/] fix crash on load' "$NOTES_FIXTURE/rows.game.agent" || fail "row not started"
-  # A session's plain cancel would read as a run's end and hand the row back, so agent-queue refuses it.
-  CLAUDE_CODE_SESSION_ID=sess-9 run agent-queue cancel gm-1 --why "moot: the crash went with the loader rewrite"
-  assert_failure; assert_output --partial "a plain cancel hands that row back to run again"
+  # A session's plain drop would read as a run's end and hand the row back, so agent-queue refuses it.
+  CLAUDE_CODE_SESSION_ID=sess-9 run agent-queue drop gm-1 --why "moot: the crash went with the loader rewrite"
+  assert_failure; assert_output --partial "a plain drop hands that row back to run again"
   CLAUDE_CODE_SESSION_ID=sess-9 run agent-queue move gm-1 done --status cancelled --why "moot"
   assert_failure; assert_output --partial "return gm-1"
   [ "$(agent-queue show gm-1 --json | jq -r .state)" = queued ]
-  CLAUDE_CODE_SESSION_ID=sess-9 agent-queue cancel gm-1 --as moot --why "moot: the crash went with the loader rewrite"
+  CLAUDE_CODE_SESSION_ID=sess-9 agent-queue drop gm-1 --as moot --why "moot: the crash went with the loader rewrite"
   : > "$NOTES_FIXTURE/calls.log"; : > "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   run cmd_reap
   assert_success
@@ -125,7 +125,7 @@ load 'common'
   game_ready
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
   # A return carrying an ask (end_reason returned) whose row stayed started only handed the row back.
-  agent-queue cancel gm-1 --why "parked (ask a1)"
+  agent-queue drop gm-1 --why "parked (ask a1)"
   f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-gm-1.md)
   sed -i '/^status: /a end_reason: returned' "$f"
   run cmd_reap
@@ -504,7 +504,7 @@ load 'common'
   stub tmux-close 'exit 0'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game --agent --row gm-1 --brief "$SANDBOX/brief.md"
   assert_success
-  agent-queue cancel gm-1 --why 'superseded' >/dev/null 2>&1
+  agent-queue drop gm-1 --why 'superseded' >/dev/null 2>&1
   grep -qF -- '- [/] tidy the loader' "$NOTES_FIXTURE/rows.game.agent" || fail "the row is not left started"
   rm -f "$NOTES_FIXTURE/cmd"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game --agent --row gm-1 --brief "$SANDBOX/brief.md"

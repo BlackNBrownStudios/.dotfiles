@@ -159,9 +159,9 @@ DISPATCH_CONF_KEYS=(
 )
 # EX_CONFIG and EX_TEMPFAIL: dispatch_conf_load below exits with the first, so this loads before it.
 # shellcheck source=../lib/exit-codes.sh
-. "${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}/../lib/exit-codes.sh"
+. "$SPLIT_BIN/../lib/exit-codes.sh"
 # shellcheck source=../lib/scratch.sh
-. "${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}/../lib/scratch.sh"   # SCRATCH: the command's temp files, gone however it ends
+. "$SPLIT_BIN/../lib/scratch.sh"   # SCRATCH: the command's temp files, gone however it ends
 # The verbs a worker runs for the dispatching machine (probe_hosts, start --host, on_workers) are
 # mechanism, and a worker carries no private overlay, so they load no conf. One that read a tuning key
 # would still stop loud: an unbound variable under set -u.
@@ -178,7 +178,7 @@ esac
 : "${DISPATCH_GRANT_CACHE:=$HOME/.cache/fleet-dispatch/bot-grants}"   # the forge bot's grant on each checkout, as the last probe read them (bot_grants_keep), this machine's
 : "${DISPATCH_FEED_TTL:=20}"   # mechanism: how long a loop of promotes reuses one board read, a cache bound; 0 reads every time (the tests)
 : "${DISPATCH_CANARY_IDLE_MIN:=60}"   # mechanism: how long a canary top-up that queued nothing holds in its week (canary_idle), a cache bound; 0 asks every pass (the tests)
-. "${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}/../lib/dotfiles-repos.sh"
+. "$SPLIT_BIN/../lib/dotfiles-repos.sh"
 : "${DISPATCH_TRAINEE_REPOS:=$PUB}"   # the checkouts a trainee may work in, space-separated: its provider is a free one that sees the row and the repo, so public repos only (trainee_public_why)
 : "${PLANNED_REBOOT_WINDOW_S:=1800}"   # a lost server this soon after a planned reboot's boot does not page (planned_reboot)
 # The first message restore types into a reopened conversation whose queue item is running (each %s: the
@@ -205,8 +205,8 @@ esac
 : "${DISPATCH_POLICY:=$(. "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/dispatch-judge.conf" 2>/dev/null; printf '%s' "${PROMPT:-}")}"
 # Its reply shape is the conf's SCHEMA; each call holds it to exactly the rows it sends (judge).
 : "${DISPATCH_SCHEMA:=$(. "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/dispatch-judge.conf" 2>/dev/null; printf '%s' "${SCHEMA:-}")}"
-# .local/bin: where the sibling tools and ../lib are. A tool folder gets it from SPLIT_BIN (the tool libs block).
-HERE=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
+# .local/bin: where the sibling tools and ../lib are (SPLIT_BIN, set by the tool libs block).
+HERE=$SPLIT_BIN
 # shellcheck source=../lib/row-tags.sh
 . "$HERE/../lib/row-tags.sh"   # tag_of, row_size_set: a row's #<namespace>/ tags and its size
 # shellcheck source=../lib/fmt.sh

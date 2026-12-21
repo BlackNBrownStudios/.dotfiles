@@ -460,7 +460,7 @@ fi
 # tests/rust.sh's clippy -D warnings); tests/lint-dead-code.py finds the rest: a .local/lib shell function, a library
 # pub fn, a top-level Python def with no caller outside tests, and a .local/bin tool or .local/src dir nothing names.
 # tests/dead-code.baseline names the ones that stay, each with why, and only shrinks. The planted repo is the control:
-# each kind's dead item must fail and its live one pass.
+# each kind's dead item must fail and its live one pass, a bin and a dir an inventory names (tests/doc_inventory.py) still dead.
 if command -v python3 >/dev/null 2>&1; then
   df_plant=$(mktemp -d)
   mkdir -p "$df_plant/.local/lib" "$df_plant/.local/bin" "$df_plant/.local/src/k/src" "$df_plant/.local/src/gone" "$df_plant/tests"
@@ -471,7 +471,7 @@ if command -v python3 >/dev/null 2>&1; then
   printf '%s\n' x >"$df_plant/.local/src/gone/x"
   printf '%s\n' '# dead_one is named in a comment only' 'live_one' 'live_py' 'cargo run --manifest-path .local/src/k/Cargo.toml' >"$df_plant/.local/bin/y"
   printf '%s\n' x >"$df_plant/.local/bin/dead-tool"
-  printf '%s\n' 'Run y.' >"$df_plant/README.md"
+  printf '%s\n' 'Run y.' '<!-- inventory -->' '| `dead-tool` | `gone` |' >"$df_plant/README.md"
   printf '%s\n' 'dead_one dead_py dead-tool gone' >"$df_plant/tests/t.bats"
   : >"$df_plant/none.baseline"
   git -C "$df_plant" init -q && git -C "$df_plant" add -A
@@ -530,6 +530,28 @@ if command -v python3 >/dev/null 2>&1; then
 else
   echo "old-names: python3 NOT INSTALLED (skipped)"
   skipped+=("old-names")
+fi
+
+# RULE 18: a fleet tool's Rust module imports no tool in a higher layer of .config/shape-grow/coupling.conf, past the
+# `upward` debt lines there; the max on such a line is read at rule 5's base too, so a PR cannot raise its own. Once each
+# tool is its own crate an upward import is a cycle Cargo cannot build (epic ar-10964). tests/lint-layers.py holds the
+# rule; its --self-test is the negative control.
+if command -v python3 >/dev/null 2>&1; then
+  if ! tests/lint-layers.py --self-test; then
+    echo "house-rules: FAILED - the layer lint's controls (tests/lint-layers.py is broken)" >&2
+    rc=1
+  elif ! ly_hits=$(tests/lint-layers.py ${pd_base:+--base "$pd_base"}); then
+    echo "house-rules: FAILED - a fleet tool's Rust imports a tool in a higher layer:" >&2
+    printf '%s\n' "$ly_hits" | sed 's/^/  /' >&2
+    echo "  Import down a layer, or move the shared piece down to the importer's layer. See tests/lint.sh rule 18." >&2
+    rc=1
+  else
+    echo "house-rules: no fleet tool's Rust imports up a layer"
+  fi
+  ran+=("layers")
+else
+  echo "layers: python3 NOT INSTALLED (skipped)"
+  skipped+=("layers")
 fi
 
 # lint_stopped <files done>: the shellcheck pass ran into LINT_DEADLINE. It says how far it got and what CPU this

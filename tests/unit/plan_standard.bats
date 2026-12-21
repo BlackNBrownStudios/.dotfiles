@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # plan-standard.sh: the gate reads planning.md, so these run against the real doc. It checks the
-# Epic, Phases and Chain rules only; a plan with thin or missing sections passes.
+# Epic, Phases, Chain, Owners and Removes rules only; a plan with thin or missing sections passes.
 
 load '../vendor/bats-support/load'
 load '../vendor/bats-assert/load'
@@ -33,7 +33,7 @@ base() {
 ## Changes
 
 Adds: one doc row.
-Removes: nothing.
+Removes: none: a doc row replaces nothing.
 Files: no rows.
 Net: +1 row.
 
@@ -66,8 +66,8 @@ EOF
 # without <section> reads a plan on stdin and drops that section.
 without() { awk -v h="## $1" '/^## /{skip = ($0 == h)} !skip'; }
 
-@test "the sections table is not checked: a plan with none of them passes" {
-  run gate aninfra "$(printf '# A plan\n\nDo the thing.\n')"
+@test "the sections table is not checked: a plan with none of them but a Removes: line passes" {
+  run gate aninfra "$(printf '# A plan\n\n## Changes\n\nRemoves: none: one new doc row, nothing replaced.\n')"
   assert_output ''
   run gate agame "$(base | without Verification | without Risks)"
   assert_output ''
@@ -149,6 +149,77 @@ phases() { printf '\n## Phases\n\n- [x] P1 done (#1)\n'; for i in $(seq "$1"); d
   assert_output ''
   run gate untyped "$(base; phases 5)"
   assert_output ''
+}
+
+# removes <line> -> a base plan whose ## Changes carries <line> in place of its Removes: line (empty: none).
+removes() { base | L="$1" awk '/^Removes: / { if (ENVIRON["L"] != "") print ENVIRON["L"]; next } 1'; }
+
+@test "a plan with no Removes: line under ## Changes is denied, one naming items or none: <why> passes (Subtract First)" {
+  # POSITIVE CONTROLS: items, a bullet, a label after a sentence, bold, and none with a reason.
+  run gate untyped "$(removes 'Removes: the old reader in foo.sh (40 lines).')"
+  assert_output ''
+  run gate untyped "$(removes '- Removes: `bar.sh`, folded into baz.')"
+  assert_output ''
+  run gate untyped "$(removes 'Adds: about 80 lines. Removes: the duplicate loop in gates.sh.')"
+  assert_output ''
+  run gate untyped "$(removes '**Removes:** the shim.')"
+  assert_output ''
+  run gate untyped "$(removes 'Removes: `docs/old.md`')"
+  assert_output ''
+  run gate untyped "$(removes "$(printf 'Removes:\n\n- the old reader in foo.sh\n- its test')")"
+  assert_output ''
+  run gate untyped "$(removes 'Removes: None: one new doc row, nothing replaced.')"
+  assert_output ''
+  run gate untyped "$(removes 'Removes: nothing, the row is new and replaces no reader.')"
+  assert_output ''
+  # NEGATIVE CONTROLS: no line, a none with no reason, and a label only in backticks, a fence or another section.
+  run gate untyped "$(removes '')"
+  assert_output --partial 'plan-standard: 1 gap'
+  assert_output --partial '## Changes has no Removes: line'
+  for l in 'Removes: nothing.' 'Removes: none' 'Removes: none: n/a' 'Removes: NONE: n/a' 'Removes: n/a'; do
+    run gate untyped "$(removes "$l")"
+    assert_output --partial 'plan-standard: 1 gap'
+    assert_output --partial 'Removes: line says'
+  done
+  run gate untyped "$(removes 'Removes:')"
+  assert_output --partial 'plan-standard: 1 gap'
+  assert_output --partial 'Removes: line is empty'
+  run gate untyped "$(removes 'It reads the `Removes:` line.')"
+  assert_output --partial '## Changes has no Removes: line'
+  run gate untyped "$(removes "$(printf '```\nRemoves: an example.\n```')")"
+  assert_output --partial '## Changes has no Removes: line'
+  run gate untyped "$(removes ''; printf '\n## Notes\n\nRemoves: the old reader.\n')"
+  assert_output --partial '## Changes has no Removes: line'
+}
+
+@test "an open phase that keeps an old path alive is denied unless it names its caller and the phase that deletes it" {
+  ph() { base; printf '\n## Phases\n\n'; printf -- '- [ ] %s\n' "$@"; }
+  for l in 'P1 port the verb, leave a one-line wrapper' 'P1 move the reader, keep the old one behind a shim' \
+    'P1 add a compat layer for v1 callers' 'P1 fall back to bash when the binary is absent' \
+    'P1 keep the old path for now' 'P1 port depth 2 helpers' 'P1 keep the wrapper, delete the shim' \
+    'P1 keep a wrapper, deleted in P2'; do
+    run gate untyped "$(ph "$l" 'P2 the rest')"
+    assert_output --partial 'plan-standard: 1 gap'
+    assert_output --partial 'keeps an old path alive'
+    assert_output --partial '(wrapper for <caller>, deleted in P<n>)'
+  done
+  # POSITIVE CONTROLS: the named form, a removal, a negation, a word that only starts like one, and quoted text.
+  for l in 'P1 port the verb (wrapper for fleet-bench, deleted in P2)' 'P1 drop the shim' \
+    'P1 the bash fallback is deleted' 'P1 port it with no wrapper' 'P1 make the parser compatible with v2' \
+    'P1 rename `fallback_path`' 'P1 the line "keep the old" goes in the doc'; do
+    run gate untyped "$(ph "$l" 'P2 the rest')"
+    assert_output ''
+  done
+  # A landed or deferred phase is not read.
+  run gate untyped "$(base; printf '\n## Phases\n\n- [x] P1 leave a wrapper (#1)\n- [-] P2 keep a shim: deferred, ar-1\n- [ ] P3 the rest\n')"
+  assert_output ''
+  # The deleting phase must be another open phase of this plan.
+  run gate untyped "$(ph 'P1 port it (wrapper for fleet-bench, deleted in P7)' 'P2 the rest')"
+  assert_output --partial 'deleted in P7, which is no open phase of this plan'
+  run gate untyped "$(ph 'P1 port it (wrapper for fleet-bench, deleted in P1)' 'P2 the rest')"
+  assert_output --partial 'deleted in P1, which is this phase'
+  run gate untyped "$(base; printf '\n## Phases\n\n- [x] P2 done (#1)\n- [ ] P1 port it (wrapper for fleet-bench, deleted in P2)\n')"
+  assert_output --partial 'deleted in P2, which is no open phase of this plan'
 }
 
 edit() { # edit <file> <old> <new>: an Edit payload, as the tool sends it
@@ -277,6 +348,7 @@ write() {
   assert_output --partial 'Chain: a plan with more than one'
   assert_output --partial 'Phases: a plan with more than one'
   assert_output --partial 'Owners: a plan whose'
+  assert_output --partial 'Removes: a plan'
   refute_output --partial 'three rules'
   refute_output --partial 'Epic:'
   refute_output --partial '## Target'

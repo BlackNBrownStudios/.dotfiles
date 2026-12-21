@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # Tier 3: no agent closer kills the human's hub dotfiles session, on a REAL tmux server,
-# container only. 2026-11-04 `agent-queue cancel` of an item hand-started in a hub:dotfiles
+# container only. 2026-11-04 `agent-queue drop` of an item hand-started in a hub:dotfiles
 # window killed the session and every window in it. Each closer here runs the way it runs for
 # real (wind-down arm then fire, agent-queue add --running then cancel) from a window of
 # dotfiles, and must leave the session and its other windows alive. The integ tier pins the
@@ -72,14 +72,14 @@ wind_down() {
   assert_equal "$(windows)" 'chat shepherd'
 }
 
-@test "agent-queue cancel of an item recorded as hub:dotfiles closes its window only" {
+@test "agent-queue drop of an item recorded as hub:dotfiles closes its window only" {
   export AGENT_QUEUE_DIR="$HOME/.agent/queue" AGENT_QUEUE_PROJECT_MAP="$SANDBOX/map.json"
   jq -n --arg r "$HOME/.dotfiles" '{paths: {($r): "dotfiles"}}' > "$AGENT_QUEUE_PROJECT_MAP"
   # A hand start from hub records none of this now; items written before that still do.
   "$AQ" add --project dotfiles --running --session hub:dotfiles --slug by-hand "hand-started in hub dotfiles"
   "$AQ" set by-hand "window=$(window_of agent)"
   # The canceller is another session, as it was on 2026-11-04.
-  run "$AQ" cancel by-hand
+  run "$AQ" drop by-hand
   assert_success
   closed
   assert_equal "$(sessions)" 'dotfiles hub'

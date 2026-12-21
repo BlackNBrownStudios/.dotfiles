@@ -52,6 +52,7 @@ const SETTABLE: &[&str] = &[
     "window",
     "account",
     "model",
+    "pin",
     "effort",
     "context",
     "size",
@@ -562,7 +563,7 @@ fn after_check(s: &Setting, c: &SetCall, v: &str) -> Result<(), i32> {
     };
     if tags.split_whitespace().any(|t| t == "validate") {
         let slug = &c.slug;
-        return Err(die(format!("{slug} is a validate item: after= leaves it no author to review, so no start would take it; cancel it instead (agent-queue cancel {slug} --why \"<its author closed, or its PR landed>\")")));
+        return Err(die(format!("{slug} is a validate item: after= leaves it no author to review, so no start would take it; drop it instead (agent-queue drop {slug} --why \"<its author closed, or its PR landed>\")")));
     }
     Ok(())
 }

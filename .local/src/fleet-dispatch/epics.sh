@@ -2,9 +2,8 @@
 # epics.sh - reconcile_epics, the verify item for each landed epic. Sourced by fleet-dispatch, whose
 # epic_verify_task, logline and DISPATCH_* settings it uses; split out because fleet-dispatch is at
 # its file cap (shape-grow).
-EPIC_LANDED_JQ="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../lib/epic-landed.jq"
 
-# reconcile_epics -- queue one verify item for each open epic whose every leaf has landed (epic-landed.jq,
+# reconcile_epics -- queue one verify item for each open epic whose every leaf has landed (fleet src/links_rules.rs,
 # the reading fleet-bench's landed_unverified counts): its session gathers proof of the outcome and closes the epic
 # on it (epic_verify_task), asking the human only when the proof is their word. Nothing else closes a
 # landed epic (lifecycle.md, "Merged is not done"). Its slug carries the epic's done count, so a check
@@ -21,17 +20,14 @@ EPIC_LANDED_JQ="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../lib/epic-l
 # reads the fleet lease holder's live state, so lease_host starts it only there (verify-ar-8419-4 on a worker, ar-9407).
 reconcile_epics() {
   [ "$DISPATCH_EPIC_VERIFY" = 1 ] || return 0
-  local board lib landed prof project id done_ title slug again out rc why r ev
+  local board landed prof project id done_ title slug again out rc why r ev
   local -A held=() nheld=() seen=()
   # the open board: an open row in another project can hold an epic open (epic_landed); its projects
   # count each Inbox (epic_gaps_live)
   board=$(notes board --json 2>/dev/null) && jq -e '.rows | arrays' <<<"$board" >/dev/null 2>&1 || return 0
-  lib=$(grep -v '^#' "$EPIC_LANDED_JQ") || return 1
-  # one line per epic, on its home project, however many rollups list it (landed_epics, ar-8037)
-  landed=$(notes projects --stats --json 2>/dev/null | jq -r --slurpfile b <(printf '%s' "$board") \
-    --slurpfile map <(jq -c . "$DISPATCH_PROJECT_MAP" 2>/dev/null || echo '{}') "$lib"'
-    ($b[0].rows | kidsof) as $kidsof
-    | landed_epics($kidsof; $map[0] | epic_homes) | select(.automation != false)
+  # The shared rule picks one record per epic, with its home project's metadata.
+  landed=$(notes projects --stats --json 2>/dev/null | dispatch_store landed-epics \
+    --board <(printf '%s' "$board") --map "$DISPATCH_PROJECT_MAP" | jq -r '.[] | select(.automation != false)
     | [.profile, .project, .id, .done, (.title | gsub("[\t\n]"; " "))] | join("\u001f")') || return 0
   [ -n "$landed" ] || return 0
   # the evidence store each brief names, made here so a session can save into it (epic_verify_task, ar-9787)

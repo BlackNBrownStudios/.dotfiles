@@ -1,4 +1,4 @@
-//! The writes the hub offers over agent-queue: add (with its `--after` hold), cancel and bump.
+//! The writes the hub offers over agent-queue: add (with its `--after` hold), drop and bump.
 //! A board row reaches the queue through promote alone (the Start list), never an add (ar-7240).
 
 use super::*;

@@ -23,16 +23,19 @@ pub mod json;
 pub mod judge;
 pub mod land;
 pub mod lane_runs;
+pub mod links_rules;
 pub mod moved;
 pub mod plans;
 pub mod proof;
 pub mod queue;
 pub mod row_tags;
+pub mod runtypes;
 pub mod sessions;
 pub mod sha1;
 pub mod sha256;
 pub mod shepherd;
 pub mod streaks;
+pub mod switches;
 pub mod test_pick;
 
 /// The usage error (sysexits EX_USAGE), every front's: here at the root, which each front reaches,
@@ -76,6 +79,18 @@ pub(crate) fn busy_retry<T>(
 #[allow(clippy::disallowed_methods)]
 pub(crate) fn output(cmd: &mut std::process::Command) -> std::io::Result<std::process::Output> {
     busy_retry(BUSY_BUDGET, || cmd.output())
+}
+
+/// A command's exit code and stdout: 1 for one a signal ended, 127 and no output for one that
+/// could not start.
+pub(crate) fn code_and_out(cmd: &mut std::process::Command) -> (i32, String) {
+    match output(cmd) {
+        Ok(o) => (
+            o.status.code().unwrap_or(1),
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+        ),
+        Err(_) => (127, String::new()),
+    }
 }
 
 /// `cmd.spawn()` through `busy_retry`: the one raw call clippy.toml allows.

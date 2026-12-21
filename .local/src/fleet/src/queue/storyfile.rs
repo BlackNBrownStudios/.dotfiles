@@ -584,6 +584,23 @@ pub fn link_row(
     Ok(triple(&project, &lab, id))
 }
 
+/// is_epic_row: whether the open or started row `id` of the board project `project` is an epic. An epic is a bundle of rows,
+/// never one item's row: an add whose title names one files a row of its own, so a `return --drop` of
+/// that item cannot drop the epic (ar-10697). A board that cannot be read says no: link_row then fails
+/// on its own `start` as before.
+pub fn is_epic_row(n: &dyn Notes, project: &str, id: &str) -> bool {
+    board_feed(n, id)
+        .and_then(|f| crate::json::parse(&f))
+        .is_some_and(|v| {
+            v.at("rows").items().iter().any(|r| {
+                r.at("project").as_str() == Some(project)
+                    && r.at("id").as_str() == Some(id)
+                    && r.at("type").as_str() == Some("epic")
+                    && matches!(r.at("state").as_str(), Some("open" | "doing"))
+            })
+        })
+}
+
 /// prior_story: the row this slug's last item recorded, when that row is still open on this project's board
 /// (started now if it was not): `<board>\t<profile>\t<id>`. A re-queue keeps its row by its id, not its words.
 pub fn prior_story(
@@ -1171,6 +1188,25 @@ mod tests {
             ["agent-queue: no story row filed: could not check which of the taken rows a live item works"]
         );
         assert!(!n.saw("propose") && !n.saw("start") && n.gated.borrow().is_empty());
+    }
+
+    #[test]
+    fn an_epic_row_is_told_from_an_ordinary_one_by_its_board_type() {
+        let feed = r#"{"rows":[{"project":"ar","id":"ar-1","type":"epic","state":"open"},{"project":"ar","id":"ar-2","type":"fix","state":"open"},{"project":"ar","id":"ar-3","type":"epic","state":"done"},{"project":"ar","id":"ar-5","type":"epic","state":"doing"},{"project":"other","id":"x-5","type":"epic","state":"open"},{"project":"ar","id":"x-5","type":"fix","state":"open"}]}"#;
+        let n = Fake::new(&[("board --json --id", 0, feed)]);
+        assert!(is_epic_row(&n, "ar", "ar-1"));
+        assert!(is_epic_row(&n, "ar", "ar-5"), "a started epic is one");
+        assert!(!is_epic_row(&n, "ar", "ar-2"), "a fix row is a row");
+        assert!(!is_epic_row(&n, "ar", "ar-3"), "a closed epic is not open");
+        assert!(!is_epic_row(&n, "ar", "ar-4"), "no such row");
+        assert!(
+            !is_epic_row(&n, "ar", "x-5"),
+            "the epic of another board is not this board's row"
+        );
+        assert!(
+            !is_epic_row(&Fake::new(&[("board", 1, "")]), "ar", "ar-1"),
+            "an unread board"
+        );
     }
 
     #[test]

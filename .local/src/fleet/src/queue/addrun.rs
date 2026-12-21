@@ -546,7 +546,18 @@ impl Add<'_> {
                 return Ok((prior, false));
             }
         }
-        if !self.r.named.is_empty() {
+        let named_epic = !self.r.named.is_empty()
+            && self.reg.as_ref().is_some_and(|reg| {
+                let (board, _, _) = story::project_board(reg, &self.r.named_project);
+                storyfile::is_epic_row(self.n, &board, &self.r.named)
+            });
+        if named_epic {
+            // An epic is never an item's row: return --drop would drop it (ar-10697).
+            eprintln!(
+                "agent-queue: {} names epic {}, which is no item's row; it files a row of its own",
+                self.r.slug, self.r.named
+            );
+        } else if !self.r.named.is_empty() {
             if let Ok(t) = self.link(&self.r.named, &self.r.named_project)? {
                 self.r.project = self.r.named_project.clone();
                 eprintln!(

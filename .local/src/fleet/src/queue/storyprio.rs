@@ -193,7 +193,7 @@ pub struct Names<'a> {
     pub takes: &'a str,
 }
 
-/// takes_warn: an add that names an open board row in its title or task, and links it neither as its row nor in
+/// takes_warn: an add that names an open board row (never an epic: its landing must not close one, ar-10697) in its title or task, and links it neither as its row nor in
 /// `takes:`, says so: its landing would not close that row (ar-6921). Only an add by a human or a session.
 pub fn takes_warn(n: &dyn Notes, a: &Names) -> Vec<String> {
     if !a.plan.is_empty() || !n.present() {
@@ -223,10 +223,11 @@ pub fn takes_warn(n: &dyn Notes, a: &Names) -> Vec<String> {
             ![a.story_row, a.row, a.epic].contains(&id.as_str()) && !taken.contains(&id.as_str())
         })
         .filter(|id| {
-            feed.at("rows")
-                .items()
-                .iter()
-                .any(|r| r.at("id").as_str() == Some(id) && r.at("state").as_str() == Some("open"))
+            feed.at("rows").items().iter().any(|r| {
+                r.at("id").as_str() == Some(id)
+                    && r.at("state").as_str() == Some("open")
+                    && r.at("type").as_str() != Some("epic")
+            })
         })
         .map(|id| {
             format!(
