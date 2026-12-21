@@ -9,6 +9,7 @@
 //! - `holder-remote`: chain.sh `holder_remote`: the lease holder's name, exit 1 when this machine holds it or none is known.
 //! - `ingest-path --read-cache DIR`: chain.sh `ingest_path`: a file holding the chain record as the holder holds it.
 //! - `live-now`: the newest progress samples as `store live` shapes them (sample.sh `live_now`).
+//! - `epics-read` and `epics-sample`: epics_run.rs.
 //! - `sections-section --now T`: the scorecard's sections line (review.rs `op`).
 
 use super::io::{self, Cache};
@@ -30,6 +31,7 @@ pub fn answer(c: &Call) -> Option<i32> {
     OPS.contains(&c.op.as_str())
         .then(|| run(c))
         .or_else(|| super::review::op(c))
+        .or_else(|| super::epics_run::op(c))
         .or_else(|| super::reds::answer(c))
 }
 

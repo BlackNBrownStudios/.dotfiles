@@ -2,6 +2,7 @@
 //! bash entry stays the home of every verb not listed in `VERBS`.
 
 pub mod conf;
+mod epics_run;
 mod io;
 mod ops;
 mod prs;

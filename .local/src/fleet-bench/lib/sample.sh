@@ -179,7 +179,7 @@ fleet_cost_step() {
 # epics_step <now>: freeze the epic baselines and write the scores this sample owes. A failure is
 # said and the sample goes on: the session ETAs do not wait on the roadmaps.
 epics_step() {
-  epics_sample "$1" || say "epics: the step failed; nothing frozen or scored"
+  bench_store epics-sample --now "$1" --read-cache "${BENCH_READ_CACHE:-}" || say "epics: the step failed; nothing frozen or scored"
 }
 
 # latest_live -> the newest sample's rows joined with each session's newest estimate, and

@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench, epic idle (lib/epic-idle.sh): last_moved, idle_h, head and blocked_by on `epics`, and the epic_idle_h chain KPI over them.
+# fleet-bench, epic idle (bench/epic_idle.rs, gathered by native/epics_run.rs): last_moved, idle_h, head and blocked_by on `epics`, and the epic_idle_h chain KPI over them.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 # shard-seconds: 10 (estimated at 0.9 s a test plus the chain counts)
 

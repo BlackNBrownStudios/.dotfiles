@@ -71,10 +71,23 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("TRIAGE_WATCH_HIGH_AFTER", "900"),
     ("BENCH_GUARD_RECUR", "2"),
     ("LANDED_DAYS", "14"),
+    ("BENCH_DEFAULT_PHASE_MIN", "60"),
+    ("BENCH_CAL_MIN_N", "5"),
+    ("BENCH_BASIS_MIN_N", "3"),
+    ("BENCH_CAL_MIN", "0.25"),
+    ("BENCH_CAL_MAX", "4"),
+    ("BENCH_ASKS_ALL_CMD", "agent-ask list --all"),
+    ("BENCH_QUEUE_CMD", "fleet-dispatch fill --dry-run --json"),
+    ("BENCH_PROJECTS_CMD", "notes projects --stats --json"),
+    (
+        "BENCH_DISPATCH_STATS_CMD",
+        "timeout 60 fleet-dispatch stats --room",
+    ),
+    ("BENCH_ALL_ITEMS_CMD", "queue_view --state all"),
 ];
 
 /// The settings the reds read whose `: "${KEY:=default}"` line is a shared lib's under `.local/lib`
-/// (board-keys, triage-routes, main-state): `KEY` and its default as written there.
+/// (board-keys, triage-routes, main-state, plan-phases): `KEY` and its default as written there.
 pub const LIB_DEFAULTS: &[(&str, &str)] = &[
     ("KPI_BOARD", "agent-runtime"),
     (
@@ -84,6 +97,10 @@ pub const LIB_DEFAULTS: &[(&str, &str)] = &[
     ("TRIAGE_SPENT_STALE_MIN", "60"),
     ("MAIN_STALE_HOURS", "72"),
     ("MAIN_CACHE", "${XDG_CACHE_HOME:-$HOME/.cache}/fleet"),
+    (
+        "PLAN_DIRS",
+        "$HOME/.claude/plans:$HOME/.claude-personal/plans${PLAN_STORE:+:$PLAN_STORE}",
+    ),
 ];
 
 /// The entry's `BOARD_SHIP_DAYS=7` (a plain assignment, so no env override).
@@ -113,6 +130,14 @@ fn xdg(name: &str, fallback: &str) -> String {
         .unwrap_or_else(|| format!("{}/{fallback}", home()))
 }
 
+/// `$PLAN_STORE`, which plan-phases.sh resolves at load: else the registry's `plans` store.
+fn plan_store() -> String {
+    std::env::var("PLAN_STORE")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| agent_core::store::path("plans").display().to_string())
+}
+
 /// The environment's `key` when it is set and not empty, else its default; "" for a key with none.
 pub fn get(key: &str) -> String {
     if let Some(v) = std::env::var(key).ok().filter(|v| !v.is_empty()) {
@@ -132,6 +157,7 @@ pub fn get(key: &str) -> String {
                 "${XDG_CACHE_HOME:-$HOME/.cache}",
                 &xdg("XDG_CACHE_HOME", ".cache"),
             )
+            .replace("${PLAN_STORE:+:$PLAN_STORE}", &format!(":{}", plan_store()))
             .replace("$HOME", &home())
             .replace("$PUB", &pub_repo())
             .replace("$BOARD_SHIP_DAYS", BOARD_SHIP_DAYS)
@@ -236,6 +262,7 @@ mod tests {
             "../../lib/board-keys.sh",
             "../../lib/triage-routes.sh",
             "../../lib/main-state.sh",
+            "../../lib/plan-phases.sh",
         ]
         .iter()
         .map(|f| std::fs::read_to_string(crate_dir.join(f)).unwrap())

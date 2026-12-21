@@ -200,7 +200,7 @@ forecast_section() {
   echo
   echo "Every open phase scheduled from its session's newest estimate, in plan order; the slow end is the last ${BENCH_WINDOW_H}h scored ratio. Inflow and the drain come from \`fleet-bench flow\`. Formulas: the fleet-bench skill."
   echo
-  if f=$(BENCH_NOW=$t cmd_forecast 2>/dev/null); then
+  if f=$(BENCH_READ_CACHE="${BENCH_READ_CACHE:-}" BENCH_NOW=$t "$SPLIT_BIN/fleet-bench" forecast 2>/dev/null); then
     sed 's/^    /  - /; t; s/^  /- /' <<<"$f"
   else
     echo "- ? the forecast could not be made (fleet-bench forecast)"
@@ -241,7 +241,7 @@ epics_section() {
   echo
   echo "An open epic's ETA is when its last leaf row should land, frozen when the epic is first seen and again on each scope change, then scored once every leaf has landed. Ratio is actual over predicted duration. Formulas: the fleet-bench skill."
   echo
-  if ! ej=$(epics_json "$t" 2>/dev/null); then
+  if ! ej=$(epics_read "$t" 2>/dev/null); then
     echo "- ? the epics could not be read (fleet-bench epics)"
     return 0
   fi
