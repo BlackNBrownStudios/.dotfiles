@@ -50,7 +50,7 @@ case ${1:-} in
     done < <(grep -v '^#' tests/rust-inputs.txt)
     # every .local/bin link into a crate build: where a binary lands is part of what the stage makes
     while IFS= read -r l; do paths+=("$l"); done < <(git ls-files -s -- .local/bin | awk '{print $4}' | while read -r f; do
-      case $(readlink "$f" 2>/dev/null) in ../src/*/target/release/*) echo "$f" ;; esac
+      case $(readlink "$f" 2>/dev/null) in ../src/target/release/*) echo "$f" ;; esac
     done)
     ;;
   *) echo "usage: stage-key.sh base|tools" >&2; exit 2 ;;

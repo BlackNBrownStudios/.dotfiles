@@ -450,7 +450,7 @@ gate_row() {
 # left on that link, or on a deleted file, would drop the tool's refusals from the scan without a word.
 @test "rules --gates: a GATE_TOOLS entry that is gone or a link to a binary fails, naming the entry" {
   gate_repo
-  ln -s ../src/fleet/target/release/agent-y "$G/.local/bin/agent-y"
+  ln -s ../src/target/release/agent-y "$G/.local/bin/agent-y"
   export GATE_TOOLS=".local/bin/agent-x .local/bin/agent-y .local/src/agent-x/lib/gone.sh"
   run "$SUBJECT" rules --gates main
   assert_failure 1
@@ -458,7 +458,7 @@ gate_row() {
   assert_line --partial 'missing gate tool: .local/src/agent-x/lib/gone.sh:'
   refute_output --partial '.local/bin/agent-x:'
   # the link resolving (a built crate) is still no script: the scan would grep a binary
-  mkdir -p "$G/.local/src/fleet/target/release" && printf '\177ELF' > "$G/.local/src/fleet/target/release/agent-y"
+  mkdir -p "$G/.local/src/target/release" && printf '\177ELF' > "$G/.local/src/target/release/agent-y"
   run "$SUBJECT" rules --gates main
   assert_line --partial 'missing gate tool: .local/bin/agent-y:'
 }

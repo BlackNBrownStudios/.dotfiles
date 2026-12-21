@@ -351,7 +351,7 @@ fn drop_phase_env() {
 }
 
 /// The queue's settings, from the environment and defaults. `exe` is this binary, at
-/// `<checkout>/.local/src/fleet/target/release/agent-queue`: the tools and shared libs of its
+/// `<checkout>/.local/src/target/release/agent-queue`: the tools and shared libs of its
 /// checkout are found from it, never from a path baked in at build time.
 pub(super) fn settings(exe: &Path) -> Result<Setting, String> {
     let dir = match env("AGENT_QUEUE_DIR") {
@@ -938,7 +938,7 @@ mod tests {
     fn the_add_run_call_holds_every_flag_the_steps_read() {
         let s = Setting {
             dir: "/q".into(),
-            entry: "/src/fleet/target/release/agent-queue".into(),
+            entry: "/src/target/release/agent-queue".into(),
             bin: "/bin".into(),
             map: "/map.json".into(),
             stale_pr: false,

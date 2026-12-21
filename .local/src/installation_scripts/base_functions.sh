@@ -478,11 +478,13 @@ install_rust() {
     fi
 }
 
-# The local Rust tools, one name:relative-source-dir a line: the one list build_local_rust_tools
-# builds, and what readers outside the installer (home-config's fleet-worker install key) read.
+# The local Rust tools, one name:relative-build-root a line: the one list build_local_rust_tools
+# builds, and what readers outside the installer (home-config's fleet-worker install key) read. The
+# build root is the Cargo workspace (.local/src), whose binaries land in .local/src/target/release, or
+# timebox, a workspace of its own.
 local_rust_tools() {
-    printf '%s\n' agent-panel:.local/src/agent-panel agent-web:.local/src/agent-web hub:.local/src/hub-tui \
-        hub-cases:.local/src/hub-core kblab:.local/src/kblab timebox:.local/src/timebox
+    printf '%s\n' agent-panel:.local/src agent-web:.local/src hub:.local/src hub-cases:.local/src \
+        kblab:.local/src timebox:.local/src/timebox
 }
 
 # Build local Rust tools that live in the dotfiles and symlink them onto PATH.
@@ -508,7 +510,7 @@ build_local_rust_tools() {
     # in the host's one build slot, so it never runs beside another install's or autopull's (ar-10550).
     # shellcheck source=../../lib/build-scope.sh
     . "$HOME/.dotfiles/.local/lib/build-scope.sh"
-    build_argv '' cargo build --release
+    build_argv '' cargo build --release --bin
 
     local entry name src
     while IFS= read -r entry; do
@@ -520,8 +522,8 @@ build_local_rust_tools() {
             log_info "$name prebuilt -> ~/.local/bin/$name"
             continue
         fi
-        log_info "Building $name (cargo build --release)..."
-        if ( cd "$src" && build_slot && "${BUILD_ARGV[@]}" 7>&- ); then
+        log_info "Building $name (cargo build --release --bin $name)..."
+        if ( cd "$src" && build_slot && "${BUILD_ARGV[@]}" "$name" 7>&- ); then
             ln -sf "$src/target/release/$name" "$HOME/.local/bin/$name"
             log_info "✓ Installed $name -> ~/.local/bin/$name"
         else
@@ -541,8 +543,8 @@ build_local_rust_tools() {
             log_info "$name prebuilt, linked by stow as ~/.local/bin/$name"
             continue
         fi
-        log_info "Building $name (cargo build --release)..."
-        if ( cd "$src" && build_slot && "${BUILD_ARGV[@]}" 7>&- ); then
+        log_info "Building $name (cargo build --release --bin $name)..."
+        if ( cd "$src" && build_slot && "${BUILD_ARGV[@]}" "$name" 7>&- ); then
             log_info "Built $name, linked by stow as ~/.local/bin/$name"
         else
             log_warn "$name build failed; existing binary (if any) left in place."

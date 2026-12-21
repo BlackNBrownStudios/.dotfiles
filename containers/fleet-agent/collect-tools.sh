@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # collect-tools.sh <dotfiles> <out> -- the Rust tools the installer built, copied out of a build stage
-# into the tools image (Containerfile, stage `tools`): each binary at <out>/<crate dir>/target/release/<name>,
+# into the tools image (Containerfile, stage `tools`): each binary at <out>/<build root>/target/release/<name>,
 # the path it has under <dotfiles>/.local/src, so the image stage copies them back with one cp. The list is
 # the installer's own (local_rust_tools and crate_links), so a tool added there is carried with no edit here.
 # A tool with no binary fails the stage: a tools image missing one would be pulled by every later build and

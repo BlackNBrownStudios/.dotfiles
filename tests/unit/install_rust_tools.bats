@@ -36,10 +36,10 @@ stub() {
   # 8 CPUs would give 4 jobs; 6000 MiB of budget holds 2 jobs of BUILD_JOB_MB (2800).
   PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run build_local_rust_tools timebox
   assert_success
-  run grep -c '^systemd-run --user --scope --quiet --collect -p MemoryMax=6000M -p MemorySwapMax=0 .*choom -n 1000 -- cargo build --release$' "$LOG"
+  run grep -c '^systemd-run --user --scope --quiet --collect -p MemoryMax=6000M -p MemorySwapMax=0 .*choom -n 1000 -- cargo build --release --bin timebox$' "$LOG"
   assert_output 1
   run grep '^cargo ' "$LOG"
-  assert_output 'cargo build --release jobs=2 nice=19'
+  assert_output 'cargo build --release --bin timebox jobs=2 nice=19'
   [ -L "$HOME/.local/bin/timebox" ] || fail 'the built tool was not linked'
 }
 
@@ -57,7 +57,7 @@ dropin() {
   run grep -c '^systemd-run --user --scope --quiet --collect -p MemoryMax=6000M -p MemorySwapMax=0 -p AllowedCPUs=2-3 choom ' "$LOG"
   assert_output 1
   # 8 CPUs and 6000 MiB would give 2 jobs; the 2 CPUs of agent_cpus give 1.
-  run grep -c '^cargo build --release jobs=1 nice=19$' "$LOG"
+  run grep -c '^cargo build --release --bin timebox jobs=1 nice=19$' "$LOG"
   assert_output 1
   # DOTFILES_AUTOPULL_BUILD_CPUS wins over the drop-ins, a list with a space included.
   : >"$LOG"
@@ -74,7 +74,7 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   assert_success
   run grep -c '^systemd-run --user --scope --quiet --collect -p MemoryMax=6000M -p MemorySwapMax=0 choom ' "$LOG"
   assert_output 1
-  run grep -c '^cargo build --release jobs=1 nice=19$' "$LOG"
+  run grep -c '^cargo build --release --bin timebox jobs=1 nice=19$' "$LOG"
   assert_output 1
 }
 
@@ -89,7 +89,7 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   assert_success
   run grep -c 'AllowedCPUs' "$LOG"
   assert_output 0
-  run grep -c '^cargo build --release jobs=2 nice=19$' "$LOG"
+  run grep -c '^cargo build --release --bin timebox jobs=2 nice=19$' "$LOG"
   assert_output 2
 }
 
@@ -99,7 +99,7 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   assert_success
   run grep -c 'MemoryMax=' "$LOG"
   assert_output 0
-  run grep -c '^cargo build --release jobs=2 nice=19$' "$LOG"
+  run grep -c '^cargo build --release --bin timebox jobs=2 nice=19$' "$LOG"
   assert_output 1
 }
 

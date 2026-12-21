@@ -25,7 +25,7 @@
 # line when it changed a link or failed). A merged Rust change is live only once its binary is rebuilt,
 # so every pass also builds each Rust tool linked into ~/.local/bin or by a link the checkout tracks
 # (agent-queue), and each the installer lists that has no link here yet, which it then links (link_unlinked), in a build tree under the cache, never in the checkout, and copies each changed
-# binary into the checkout's target/release (build_at, install_built). The crates bash is pinned to
+# binary into the checkout's .local/src/target/release, the Cargo workspace's (build_at, install_built). The crates bash is pinned to
 # (a tracked link's, the fleet fronts, and notes) are staged: a pass that moves the public checkout
 # builds them at the incoming head first, under the pass lock, and installs them right after the
 # fast-forward, so the checkout's bash and those binaries move together; a build there the budget cuts
@@ -101,10 +101,12 @@ PASS_MOVED=''
 CHECK_SECS="${DOTFILES_AUTOPULL_CHECK_SECS:-600}" # mechanism: a guard on a hung deploy check
 BIN_DIR="${DOTFILES_AUTOPULL_BIN:-$HOME/.local/bin}"
 # Where every Rust tool is built (build_at): the public checkout's sources at the head being built and
-# each crate's target dir, kept between passes so a build is incremental. Several GB, so in the cache.
+# each build root's target dir (the workspace's, timebox's), kept between passes so a build is incremental.
+# Several GB, so in the cache.
 BUILD_DIR="${DOTFILES_AUTOPULL_BUILD_DIR:-$CACHE_DIR/build}"
-# The tree build_at syncs its sources into: the pass's, or the after round's own ($BUILD_DIR/after), so a
-# pass that syncs the next head never rewrites a source an after build is reading.
+# The tree build_at syncs its sources into and builds in: the pass's, or the after round's own ($BUILD_DIR/after,
+# with its own target dirs), so a pass that syncs the next head never rewrites a source an after build is
+# reading, and the staged and after builds of the one workspace never share a target from two source paths.
 BUILD_TREE=$BUILD_DIR
 : "${AGENTCTL_CONF_DIR:=$HOME/.config/agentctl/agents}"   # the runner confs; the env names a test's
 # shellcheck source=../lib/unit-stop-reason.sh
@@ -408,9 +410,10 @@ deploy_check() {
 
 # rust_targets <rev> [staged|after] -> the built binary path of each Rust tool at <rev>, once: each
 # crate link <rev> tracks (agent-queue) first, since it dangles until its crate is built and the build
-# budget is shared, then a link in ~/.local/bin into <public checkout>/.local/src/<crate>/target/release/<bin>
-# (build_local_rust_tools writes them), then notes when notes_live finds its published copy. With a
-# class, only the tools of its crates. Staged: a crate bash is pinned to, so it is built before the
+# budget is shared, then a link in ~/.local/bin into <public checkout>/.local/src/target/release/<bin>, or
+# timebox's own target (build_local_rust_tools writes them; one still into a workspace member's old
+# target lists the workspace path, moved_target), then notes when notes_live finds its published copy.
+# With a class, only its tools. Staged: a tool bash is pinned to, so it is built before the
 # fast-forward and installed right after it, under the pass lock and its BUILD_SECS budget: one a link
 # <rev> tracks points into (the fleet fronts, whose --version refuses a bash they were not built
 # against, ar-9873) and notes (ar-10323). After: every other crate, built once the pass lets the lock go
@@ -424,15 +427,71 @@ rust_targets() {
     for link in "$BIN_DIR"/*; do
       [ -L "$link" ] || continue
       target=$(readlink "$link")
-      case $target in "${REPOS[0]}"/.local/src/*/target/release/*) printf '%s\n' "$target" ;; esac
+      case $target in
+        "${REPOS[0]}"/.local/src/target/release/*) printf '%s\n' "$target" ;;
+        "${REPOS[0]}"/.local/src/*/target/release/*) moved_target "$target" ;;
+      esac
     done
     ! notes_live >/dev/null || printf '%s\n' "$NOTES_TARGET"
     unlinked_tools | cut -f2
   } | STAGED="$tracked"$'\n'"$NOTES_TARGET" awk -v want="${2:-}" '
-    function crate(t) { sub(/\/target\/release\/[^\/]*$/, "", t); return t }
-    BEGIN { n = split(ENVIRON["STAGED"], s, "\n"); for (i = 1; i <= n; i++) st[crate(s[i])] = 1 }
+    BEGIN { n = split(ENVIRON["STAGED"], s, "\n"); for (i = 1; i <= n; i++) st[s[i]] = 1 }
     seen[$0]++ { next }
-    want == "" || (crate($0) in st) == (want == "staged")'
+    want == "" || ($0 in st) == (want == "staged")'
+}
+
+# moved_target <home link target> -> the path the tool builds at now: a binary in a workspace member's own
+# target (<checkout>/.local/src/hub-tui/target/release/hub, the layout before the one workspace, ar-10965)
+# builds at <checkout>/.local/src/target/release/<bin>; any other (timebox's own workspace) stays.
+# relink_moved moves the home link once that build is in place.
+moved_target() {
+  local bin=${1##*/}
+  if bin_crate "${REPOS[0]}" "$bin" >/dev/null; then
+    printf '%s\n' "${REPOS[0]}/.local/src/target/release/$bin"
+  else
+    printf '%s\n' "$1"
+  fi
+}
+
+# relink_moved -> one line per link in ~/.local/bin it moved from a workspace member's old target to the
+# workspace's built binary (moved_target), once that binary is in place; then prune_member_targets.
+relink_moved() {
+  local link target new
+  for link in "$BIN_DIR"/*; do
+    [ -L "$link" ] || continue
+    target=$(readlink "$link")
+    case $target in "${REPOS[0]}"/.local/src/target/*) continue ;; "${REPOS[0]}"/.local/src/*/target/release/*) ;; *) continue ;; esac
+    new=$(moved_target "$target")
+    [ "$new" != "$target" ] && [ -x "$new" ] || continue
+    if ln -sfn "$new" "$link"; then
+      announce "~: ${link##*/} now runs the workspace build (.local/src/target/release)"
+    else
+      announce "~: ${link##*/} could not be moved to the workspace build, it stays on ${target/#"$HOME"/\~}"
+    fi
+  done
+  prune_member_targets
+}
+
+# prune_member_targets -> one line per workspace member's own target/ it deleted from the public checkout
+# and from both build trees' caches (staged and after): build output from before the one workspace (ar-10965), 52 GB across 8 crates
+# on the workstation. A checkout's is deleted only once every tracked link's workspace build is in place
+# and no link in ~/.local/bin points into it, so no command loses its binary.
+prune_member_targets() {
+  local name t m dir link
+  while IFS=$'\t' read -r name t; do
+    [ -x "$t" ] || return 0
+  done < <(crate_links "${REPOS[0]}")
+  for m in "${REPOS[0]}"/.local/src/*/Cargo.toml; do
+    dir=${m%/Cargo.toml}
+    [ -d "$dir/target" ] || [ -d "$BUILD_DIR/target/.local/src/${dir##*/}" ] || [ -d "$BUILD_DIR/after/target/.local/src/${dir##*/}" ] || continue
+    grep -qE "^[[:space:]]*\"${dir##*/}\",?$" "${REPOS[0]}/.local/src/Cargo.toml" 2>/dev/null || continue
+    for link in "$BIN_DIR"/*; do
+      [ -L "$link" ] || continue
+      case $(readlink "$link") in "$dir"/target/*) continue 2 ;; esac
+    done
+    rm -rf "${dir:?}/target" "$BUILD_DIR/target/.local/src/${dir##*/}" "$BUILD_DIR/after/target/.local/src/${dir##*/}" &&
+      announce "~: deleted ${dir##*/}'s own target/, built output from before the one Cargo workspace"
+  done
 }
 
 # unlinked_tools -> "<name><TAB><its built binary path in the public checkout>" per tool the installer builds
@@ -473,18 +532,19 @@ link_unlinked() {
 # fast-forward. Built in the checkout after it, #6158's flag rename (`ptask --agent` to `--owner agent`)
 # reached agent-land's bash minutes before the notes it calls, and its board and prs steps died on a
 # clap error (ar-10323).
-NOTES_TARGET="${REPOS[0]}/.local/src/notes-cli/target/release/notes"
+NOTES_TARGET="${REPOS[0]}/.local/src/target/release/notes"
 notes_live() {
   local live
   [ -L "$BIN_DIR/notes" ] && live=$(readlink -f "$BIN_DIR/notes") && [ -n "$live" ] || return 1
   # readlink -f is physical: an older install links into the checkout's target/release, a link
   # rust_targets already lists, so it is no published copy
-  case $live in "$(phys "${REPOS[0]}")"/.local/src/*/target/release/*) return 1 ;; esac
+  case $live in "$(phys "${REPOS[0]}")"/.local/src/target/release/* | "$(phys "${REPOS[0]}")"/.local/src/*/target/release/*) return 1 ;; esac
   printf '%s\n' "$live"
 }
 
-# rust_crates <rev> <class> -> "<crate dir in the checkout><TAB><its binaries, space-separated>" per crate of
-# rust_targets <rev> <class>, in its order: one build makes every binary of a crate (the fleet crate's fronts).
+# rust_crates <rev> <class> -> "<build root in the checkout><TAB><its binaries, space-separated>" per build root
+# of rust_targets <rev> <class>, in its order: .local/src (the workspace) or timebox, one build of the named
+# binaries each (build_crate).
 rust_crates() {
   rust_targets "$1" "$2" | awk '{ c = $0; sub(/\/target\/release\/[^\/]*$/, "", c); b = $0; sub(/.*\//, "", b)
     if (!(c in bins)) { order[++n] = c; bins[c] = b } else bins[c] = bins[c] " " b }
@@ -503,11 +563,11 @@ sync_tree() {
   return 1
 }
 
-# build_at <rev> <class> -> one line per crate of <class> (rust_targets) it could not build, setting BUILT
-# to the crates (checkout paths, one a line) that built at <rev>, and CUT (pull's pre-merge build reads
+# build_at <rev> <class> -> one line per build of <class> (rust_crates) it could not build, setting BUILT
+# to the binaries (rust_targets paths, one a line) that built at <rev>, and CUT (pull's pre-merge build reads
 # it) when the budget cut a staged one short: spent, spent waiting on the build slot, or out mid-build
 # (exit 124). Every Rust tool builds in a build tree, never in the checkout: the sources at <rev> under
-# $BUILD_TREE/src and each crate's own target dir under $BUILD_DIR/target/<crate path>, so a build for a head the checkout has not reached yet
+# $BUILD_TREE/src and each build root's target dir under $BUILD_TREE/target/<root path>, so a build for a head the checkout has not reached yet
 # (pull) never writes a binary the old head's bash refuses ("built against bash X", ar-9873);
 # install_built puts the result in place. cargo follows path dependencies (hub-core), so it rebuilds a
 # tool whatever crate the move touched, and is a no-op of about 0.1s per crate when nothing changed.
@@ -515,7 +575,7 @@ sync_tree() {
 # after build gets AFTER_SECS of its own. A crate that failed at <rev> earlier in this pass (pull's
 # build, then attach_rust's) is not built or said again ($BUILD_TREE/failed).
 build_at() {
-  local rev crate bins rel out rc left deadline how
+  local rev crate bins b rel out rc left deadline how
   BUILT=''
   rev=$(git -C "${REPOS[0]}" rev-parse -q --verify "$1^{commit}" 2>/dev/null) || return 0
   deadline=${BUILD_DEADLINE:-$(($(date +%s) + BUILD_SECS))}
@@ -541,10 +601,10 @@ build_at() {
     }
     # A crate <rev> does not track (a hand-built tool in an untracked dir) has no source to build.
     [ -f "$BUILD_TREE/src/$rel/Cargo.toml" ] || { log "$rel is not tracked at ${rev:0:8}, $bins not rebuilt"; continue; }
-    out=$(build_crate "$BUILD_TREE/src/$rel" "$BUILD_DIR/target/$rel" "$2" "$deadline")
+    out=$(build_crate "$BUILD_TREE/src/$rel" "$BUILD_TREE/target/$rel" "$2" "$deadline" "$bins")
     rc=$?
     if [ "$rc" -eq 0 ]; then
-      BUILT+="$crate"$'\n'
+      for b in $bins; do BUILT+="$crate/target/release/$b"$'\n'; done
     elif [ "$2" = staged ] && { [ "$rc" -eq 75 ] || [ "$rc" -eq 124 ]; }; then
       how='ran out mid-build'
       [ "$rc" -eq 124 ] || how='spent waiting on another build'
@@ -560,7 +620,8 @@ build_at() {
   done < <(rust_crates "$rev" "$2")
 }
 
-# build_crate <dir> <target dir> staged|after <deadline> -> cargo build --release in <dir>, its output on
+# build_crate <dir> <target dir> staged|after <deadline> <bins> -> cargo build --release of each named binary
+# (`--bin`, space-separated) in <dir>, a build root, so a staged build compiles no after tool; its output on
 # stdout, once it holds the host's one build slot (build_slot), so a staged build, an after build and an
 # install's build never run at once: each scope may hold half of MemTotal (build_mem_mb), and two fill
 # a small host's slice (hc-2246, ar-10550). A staged build's wait comes out of its budget; returns 75
@@ -572,11 +633,13 @@ build_crate() {
   build_slot "$left" || return
   [ "$3" != staged ] || left=$(($4 - $(date +%s)))
   [ "$left" -gt 0 ] || return 75
-  building "$left" env CARGO_TARGET_DIR="$2" cargo build --release --quiet 2>&1 7>&-
+  local bin args=()
+  for bin in $5; do args+=(--bin "$bin"); done
+  building "$left" env CARGO_TARGET_DIR="$2" cargo build --release --quiet "${args[@]}" 2>&1 7>&-
 }
 
-# install_built <rev> -> one line per tool whose binary it replaced, setting REBUILT. For each crate
-# build_at just built, each binary that differs from the checkout's copy (cmp: a build that wrote the
+# install_built <rev> -> one line per tool whose binary it replaced, setting REBUILT. For each binary
+# build_at just built, each one that differs from the checkout's copy (cmp: a build that wrote the
 # same bytes changes nothing) is copied in beside it and renamed over it, so a running process keeps
 # its old file and a reader never sees half a binary. A copy, never a link: a fleet front finds its
 # bash from its own canonical path, the checkout's. notes goes over its published copy instead
@@ -587,8 +650,8 @@ install_built() {
   while IFS= read -r target; do
     crate=${target%/target/release/*}
     bin=${target##*/}
-    grep -qxF "$crate" <<<"$BUILT" || continue
-    built="$BUILD_DIR/target/${crate#"${REPOS[0]}"/}/release/$bin"
+    grep -qxF "$target" <<<"$BUILT" || continue
+    built="$BUILD_TREE/target/${crate#"${REPOS[0]}"/}/release/$bin"
     [ -f "$built" ] && [ -d "$crate" ] || continue
     into=$target
     [ "$target" != "$NOTES_TARGET" ] || into=$(notes_live) || into=$target
@@ -629,18 +692,20 @@ attach_rust() {
 # either way (restart_stale), and a restarted unit's crate deploy-check runs at once, so its cold pass
 # is cold (deploy_check). Then each pane running a replaced binary is respawned (restart_panes).
 restart_built() {
-  local target crate bin targets=()
+  local target crate bin m targets=()
   while IFS= read -r target; do
     targets+=("$target")
     crate=${target%/target/release/*}
     bin=${target##*/}
     [ -f "$crate/Cargo.toml" ] || continue
+    # The deploy-check sits in the binary's own crate, a workspace member (agent-web), not the build root.
+    m=$(bin_crate "${REPOS[0]}" "$bin") && crate=${REPOS[0]}/$m
     ! restart_stale "$bin.service" "$target" "$bin" || deploy_check "$crate"
   done
   restart_panes ${targets[@]+"${targets[@]}"}
 }
 
-# after_round -> what build_at, install_built and restart_built say for the after crates (rust_targets) at the
+# after_round -> what build_at, install_built, link_unlinked, relink_moved and restart_built say for the after tools (rust_targets) at the
 # public checkout's HEAD, in a build tree of their own ($BUILD_DIR/after): after_build runs it once a
 # pass let the pass lock go. Each build gets AFTER_SECS, a guard on a hung one, so a slow host finishes
 # the build a fleet change needs instead of cutting it at the pass's budget and starting it over.
@@ -651,6 +716,7 @@ after_round() {
   build_at "$rev" after
   install_built "$rev"
   link_unlinked
+  relink_moved
   restart_built < <(rust_targets "$rev" after)
 }
 

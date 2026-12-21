@@ -1,6 +1,6 @@
 # shellcheck shell=bash
-# crate-links.sh: the links a checkout tracks in .local/bin into a crate's build
-# (.local/bin/agent-queue -> ../src/fleet/target/release/agent-queue, the fleet crate's front). Stow
+# crate-links.sh: the links a checkout tracks in .local/bin into the Cargo workspace's build
+# (.local/bin/agent-queue -> ../src/target/release/agent-queue, the fleet crate's front). Stow
 # serves each like any tracked file, and each dangles until its crate is built, so dotfiles-autopull
 # and the installer build them, dotfiles-deploy keeps the home link into an unbuilt one, fleet-node
 # ready checks them. `wt new` (from the main checkout) and tests/fail-before.sh (from the base's own
@@ -14,7 +14,7 @@
 is_crate_link() {
   case $2 in .local/bin/*/*) return 1 ;; .local/bin/*) ;; *) return 1 ;; esac
   [ -L "$1/$2" ] || return 1
-  case $(readlink "$1/$2") in ../src/*/target/release/*) return 0 ;; esac
+  case $(readlink "$1/$2") in ../src/target/release/*) return 0 ;; esac
   return 1
 }
 
@@ -66,6 +66,20 @@ crate_links_at() {
   git -C "$1" ls-tree "$2" -- .local/bin/ 2>/dev/null | while IFS=$'\t' read -r meta path; do
     [ "${meta%% *}" = 120000 ] || continue
     t=$(git -C "$1" cat-file blob "${meta##* }" 2>/dev/null) || continue
-    case $t in ../src/*/target/release/*) printf '%s\t%s\n' "${path##*/}" "$1/.local/${t#../}" ;; esac
+    case $t in ../src/target/release/*) printf '%s\t%s\n' "${path##*/}" "$1/.local/${t#../}" ;; esac
   done
+}
+
+# bin_crate <checkout> <bin> -> the workspace member dir (relative to <checkout>) whose Cargo.toml
+# declares [[bin]] <bin>, the crate a tool's code and deploy-check live in now that every member builds
+# into the one .local/src/target; fails when no member does
+bin_crate() {
+  local m
+  for m in "$1"/.local/src/*/Cargo.toml; do
+    awk -v b="$2" '/^\[/ { s = ($0 == "[[bin]]") } s && $1 == "name" && $3 == "\"" b "\"" { f = 1; exit } END { exit !f }' "$m" 2>/dev/null || continue
+    m=${m#"$1/"}
+    printf '%s\n' "${m%/Cargo.toml}"
+    return 0
+  done
+  return 1
 }
