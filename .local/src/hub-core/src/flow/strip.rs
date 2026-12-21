@@ -62,8 +62,9 @@ pub struct StageRow {
 }
 
 impl Row for StageRow {
-    const COLUMNS: &'static [&'static str] =
-        &["stage", "in", "out", "p50", "p90", "work", "share", "reason"];
+    const COLUMNS: &'static [&'static str] = &[
+        "stage", "in", "out", "p50", "p90", "work", "share", "reason",
+    ];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &[];
     const LEAD: &'static str = "stage";

@@ -165,7 +165,10 @@ mod tests {
         assert_eq!(v["error"], Value::Null);
         // NEGATIVE CONTROL: no snapshot, or one that cannot be read, is an error, not zero rows.
         let v = stats_shown(Ok(None), &HashMap::new());
-        assert_eq!((v["rows"].as_array().unwrap().len(), &v["error"]), (0, &json!("no snapshot yet")));
+        assert_eq!(
+            (v["rows"].as_array().unwrap().len(), &v["error"]),
+            (0, &json!("no snapshot yet"))
+        );
         let v = stats_shown(Err("snapshot cannot be read".into()), &HashMap::new());
         assert_eq!(v["error"], "snapshot cannot be read");
     }
