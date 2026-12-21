@@ -105,6 +105,7 @@ pub mod run_detail;
 pub mod run_page;
 pub mod schedules;
 pub mod sections;
+pub mod service_cpu;
 pub mod session_actions;
 pub mod session_page;
 pub mod session_table;

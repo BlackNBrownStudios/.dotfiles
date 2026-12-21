@@ -2,7 +2,7 @@
 //! window, query, sort) is in the request, so a URL such as `#costs?by=model&w=7d&q=harness:codex`
 //! is the whole state. Each section table keeps its own view keys under its prefix (table.js `pre`):
 //! `s` Sections, `c` Consumers, `b` the bills, `gr` the spend groups, `h` the period rows, `a` Burn,
-//! `t` the tool table and `l` the slowest tools.
+//! `t` the tool table, `l` the slowest tools and `u` the CPU block.
 //!
 //! One read shells out twice and parses calls.jsonl and a month of snapshots (about 1s), and
 //! every figure in it moves nightly or per call, so every open tab and view shares one read for
@@ -125,6 +125,7 @@ fn board(c: &Costs, q: &CostsQuery, all: &HashMap<String, String>) -> Board {
     b.history
         .view(Keys::of(all, "h"), page_rows("spend-periods"));
     b.burn.view(Keys::of(all, "a"), page_rows("burn"));
+    b.cpu.view(Keys::of(all, "u"), page_rows("cpu"));
     if let Some(t) = b.tokens.as_mut() {
         t.view(Keys::of(all, "t"), Keys::of(all, "l"), page_rows("tokens"));
     }
