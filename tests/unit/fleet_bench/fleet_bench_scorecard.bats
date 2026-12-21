@@ -789,6 +789,33 @@ scorecard_with_data() {
   assert_output --partial "- Last 7 days: ? (the queue's done items unreadable)"
 }
 
+@test "scorecard: the nearest pair to promotion skips a class whose kind no trainee is offered" {
+  kpi_setup; kpi_fixture
+  export BENCH_SCORECARD_DIR="$HOME/lab/bench"
+  # dispatch's own rule (fleet-dispatch store trainee-kind-ok) reads this registry: check is human_only, fix is open
+  echo '{"fix":{"enabled":true},"check":{"human_only":true,"enabled":true}}' > "$SANDBOX/kinds.json"
+  export BENCH_KINDS="$SANDBOX/kinds.json" BENCH_PROMOTE_CMD=promote-stub
+  # a barred class at 2 held bars does not beat the open class at 3
+  printf '#!/usr/bin/env bash\necho "trainee check/- agy:neon: stays: landed 1 < 5; rated 0 < 10"\necho "trainee fix/s agy:neon: stays: landed 3 < 5; rated 4 < 10; CI runs on its PRs 2 < 10"\n' > "$SANDBOX/bin/promote-stub"
+  chmod +x "$SANDBOX/bin/promote-stub"
+  rowj 'phases_done: 1' > "$SNAP"; sample_at 0
+  BENCH_NOW=$T0 "$SUBJECT" scorecard
+  run sed -n '/^## Trainee/,/^## Sources/p' "$BENCH_SCORECARD_DIR/latest.md"
+  assert_output --partial '- Nearest to promotion: agy:neon fix/s, held by: landed 3 < 5; rated 4 < 10; CI runs on its PRs 2 < 10'
+  # negative control: with the kind open again, the 2-bar check class is the nearest
+  echo '{"fix":{"enabled":true},"check":{"enabled":true}}' > "$SANDBOX/kinds.json"
+  BENCH_NOW=$T0 "$SUBJECT" scorecard
+  run sed -n '/^## Trainee/,/^## Sources/p' "$BENCH_SCORECARD_DIR/latest.md"
+  assert_output --partial '- Nearest to promotion: agy:neon check/-, held by: landed 1 < 5; rated 0 < 10'
+  # only a barred class: no feedable pair waits, and the line is no "?"
+  echo '{"fix":{"enabled":true},"check":{"human_only":true,"enabled":true}}' > "$SANDBOX/kinds.json"
+  printf '#!/usr/bin/env bash\necho "trainee check/- agy:neon: stays: landed 1 < 5; rated 0 < 10"\n' > "$SANDBOX/bin/promote-stub"
+  BENCH_NOW=$T0 "$SUBJECT" scorecard
+  run sed -n '/^## Trainee/,/^## Sources/p' "$BENCH_SCORECARD_DIR/latest.md"
+  assert_output --partial '- Nearest to promotion: no feedable pair waits'
+  refute_output --partial 'agy:neon check/-, held by'
+}
+
 @test "scorecard: the Trainee section names the bars that hold the pair nearest to promotion" {
   kpi_setup; kpi_fixture
   export BENCH_SCORECARD_DIR="$HOME/lab/bench"

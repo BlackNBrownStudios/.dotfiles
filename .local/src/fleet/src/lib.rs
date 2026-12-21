@@ -21,6 +21,7 @@ pub mod hash;
 pub mod hosts;
 pub mod json;
 pub mod judge;
+pub mod kinds;
 pub mod land;
 pub mod lane_runs;
 pub mod links_rules;

@@ -10,6 +10,8 @@
 //! - `models-table --by LIST`: the rows of models_section's table, from that object on stdin.
 //! - `trainee-pool`: the pool and floor lines of `fleet-dispatch trainee-pool`, read on stdin; exits 1
 //!   with nothing printed when it has no floor.
+//! - `nearest-promotion --kinds FILE`: the scorecard's nearest-promotion line, from `model-lane score
+//!   --dry`'s output on stdin; a class whose kind FILE (kinds.json) bars to trainees is skipped.
 //! - `trainee-pairs`: the rows of trainee_section's table, from models `--by lane` on stdin; exits 1
 //!   with nothing printed when no pair ran in lane trainee.
 //! - `parity-kpi --min N --run-types FILE --wide FILE`: parity_kpi's object, from the 7d models
@@ -26,10 +28,11 @@ use std::io::{BufRead, BufReader};
 use std::path::Path;
 
 /// The ops this file answers.
-const OPS: [&str; 5] = [
+const OPS: [&str; 6] = [
     "models-json",
     "models-table",
     "trainee-pool",
+    "nearest-promotion",
     "trainee-pairs",
     "parity-kpi",
 ];
@@ -53,6 +56,14 @@ fn run(c: &Call) -> Result<i32, Fail> {
         "trainee-pool" => {
             flags_only(c, &[])?;
             return text_exit(models::trainee_pool(&stdin_value()?));
+        }
+        "nearest-promotion" => {
+            flags_only(c, &["--kinds"])?;
+            let kinds = crate::kinds::read_kinds(need(c, "--kinds")?);
+            print(&crate::bench::promotion::nearest_promotion(
+                &text_of(None)?,
+                kinds.as_deref(),
+            ))?;
         }
         "trainee-pairs" => {
             flags_only(c, &[])?;

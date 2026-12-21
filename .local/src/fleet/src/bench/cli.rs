@@ -55,8 +55,8 @@
 //!   VictoriaMetrics answer (nothing with no pool knob).
 //! - `startup --now EPOCH --limits FILE --starts FILE [--json|--check]`: startup's line, or its
 //!   JSON; `--check` exits 1 past the threshold, 2 stale or blind. `finished`, `worktrees`: cli/*_cmd.rs.
-//! - The models report's ops (`models-json`, `models-table`, `trainee-pool`, `trainee-pairs`,
-//!   `parity-kpi`): their flags and inputs are in `cli/models_cmd.rs`.
+//! - The models report's ops (`models-json`, `models-table`, `trainee-pool`, `nearest-promotion`,
+//!   `trainee-pairs`, `parity-kpi`): their flags and inputs are in `cli/models_cmd.rs`.
 //! - `churn <churn> --now EPOCH --days N --run-days K [--json|--check]`: churn's table, or its rows;
 //!   `--check` prints the days and exits 1 when filed exceeded closed K complete days running.
 //! - `inflow --ingest FILE --board FILE --project P --days N --now EPOCH [--json]`: inflow's table,
