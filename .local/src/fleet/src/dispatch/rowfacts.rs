@@ -720,7 +720,7 @@ mod tests {
         let h = holds("res2\to/web\t-\t\n", "o/game");
         let input =
             "ar-1\x1ffix\x1f- [ ] tidy\tit\nmore #needs/human-merge\x1ear-2\x1f-\x1fbump o/web\x1e";
-        let kinds = Kinds::parse(r#"{"fix":{"cleanup":true}}"#);
+        let kinds = Kinds::parse(r#"{"fix":{"cleanup":true}}"#).unwrap();
         assert_eq!(
             row_holds(&hold_rows(input, true), Some(&kinds), &h),
             "fix\x1f#needs/human-merge\x1f#needs/human-merge\x1f0\x1f\x1e\
