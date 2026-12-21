@@ -2,7 +2,8 @@
 //! The read verbs (P222: `verdicts`, `report`, `row-tries`, `item-tier` and `stopped`) live here:
 //! each loads the dispatch conf (conf.rs), reads the files its bash did, and prints what reads.rs
 //! computes. adopt-prs and validate (adopt.rs, validate.rs) load what their bash did from the same
-//! conf; kit and hosts are P221's (worker.rs, hosts.rs); the ladder verbs are P220's (ladder.rs,
+//! conf; kit and hosts are P221's (worker.rs, hosts.rs); stats
+//! and covered are P256's (stats.rs, covered.rs); the ladder verbs are P220's (ladder.rs,
 //! canary.rs, runend.rs, rollup_pass.rs, direct.rs).
 
 use super::conf::{Conf, EX_CONFIG};
@@ -29,6 +30,8 @@ pub const VERBS: &[(&str, Verb)] = &[
     // read of the last probe's snapshot is native and whose live read is the bash entry's.
     ("kit", crate::dispatch::worker::kit),
     ("hosts", crate::dispatch::hosts::verb),
+    ("stats", crate::dispatch::stats::verb),
+    ("covered", crate::dispatch::covered::verb),
     (
         "provider-holds",
         crate::dispatch::ladder::provider_holds_verb,

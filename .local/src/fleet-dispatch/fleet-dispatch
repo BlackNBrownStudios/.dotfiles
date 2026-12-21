@@ -37,7 +37,7 @@
 #                                    (nothing when it is missing or stale): fleet-sessions wakes a kick when the count drops
 #   fleet-dispatch stats             one JSON object: runnable work, starts and reaps in the last hour, flapping items, and each open sprint's size, rows in and out, days left; off the fleet lease holder, stats (but --room), starved, headroom, hosts and row-state run on the holder (holder_hop), and a hop ssh cannot make exits 2 (unreadable:)
 #   fleet-dispatch stats --room      only room_max_live, the pace target the last pass published ({} when stale): the slots fleet-bench places queue items on;
-#                                    off the holder it reads the copy the holder's pass pushed (room_snapshot), with no hop
+#                                    off the holder it reads the copy the holder's pass pushed, with no hop
 #   fleet-dispatch item-tier SLUG    the queue item's tier (item_tier): agent-land gates a tier-3 one
 #   fleet-dispatch trainee-pool [--json]  the board rows a trainee takes, how many each refusal turns away, and the floor open or shut
 #   fleet-dispatch trainee-review SLUG  a trainee run's tail, in its worktree: its diff to a patch that waits for a batch review
@@ -209,7 +209,7 @@ HERE=$SPLIT_BIN
 # shellcheck source=../lib/row-tags.sh
 . "$HERE/../lib/row-tags.sh"   # tag_of, row_size_set: a row's #<namespace>/ tags and its size
 # shellcheck source=../lib/fmt.sh
-. "$HERE/../lib/fmt.sh"   # JQ_EPOCH: IN_FORCE_JQ and kick_lag read a stamp with its offset
+. "$HERE/../lib/fmt.sh"   # JQ_EPOCH: IN_FORCE_JQ reads a stamp with its offset
 # shellcheck source=../lib/judge.sh
 . "$HERE/../lib/judge.sh"
 # shellcheck source=../lib/capabilities.sh
@@ -298,8 +298,8 @@ PASS_STEPS_LOG="$DIR/pass-steps.jsonl"   # each real pass's step times, a stoppe
 PASS_STEPS_KEEP=200   # mechanism: about two days of passes at the 15-minute timer, a file of some 60 KB
 TRAINEE_FLOOR_LOG="$DIR/trainee-floor.jsonl"   # {ts, host, why}: why the trainee floor started no trainee run, a line when a host's cause changes or a new UTC day starts (trainee_floor_record), in the synced store so the scorecard reads each day's causes after a lease move or a journal roll
 TRAINEE_FLOOR_KEEP_DAYS=14   # mechanism: twice the scorecard's 7-day Trainee readout, so a store merge a day late still finds its days
-PASS_STALE_MIN=45   # a pass's headroom older than this is no answer for stats (headroom_last) # mechanism: three passes of the dispatch timer, so one missed pass is no gap
-: "${DISPATCH_KEPT_MIN:=$PASS_STALE_MIN}"   # mechanism: headroom answers from the last pass's snapshot while it is younger than this (kept_read), as stats does, and the fleet-dispatch binary's hosts does with its own KEPT_MIN (hosts.rs); 0 reads now (the tests)
+PASS_STALE_MIN=45   # a pass's headroom older than this is no answer for a hosts row (headroom_last) # mechanism: three passes of the dispatch timer, so one missed pass is no gap
+: "${DISPATCH_KEPT_MIN:=$PASS_STALE_MIN}"   # mechanism: headroom answers from the last pass's snapshot while it is younger than this (kept_read), as the fleet-dispatch binary's hosts and stats do with its own KEPT_MIN (hosts.rs); 0 reads now (the tests)
 ROUND_STEPS_LOG="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/round-steps.jsonl"   # one line a start round (round_steps_say): its phase seconds and each host's launch and pull, which `stats --kick` reads; local, not in the synced store, since a kick writes one every round
 ROUND_STEPS_KEEP=2000   # mechanism: rounds of 2 or more starts only, a day or more of them, a file of some 600 KB; trimmed once it is 100 lines over
 LAUNCH_LAST="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/launch-last"   # prefix of `launch-last.<host>`, `<ok|fail> <epoch>`: each host's last launch wave from this machine (launch_note), which the next kick's first wave reads (launch_trusted); local, as a kick starts here
