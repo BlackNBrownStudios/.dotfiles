@@ -1,27 +1,27 @@
-//! `agent-land store handoff-prune -- NOTES`: the handoff notes' retention (ar-10961). A note is read by
-//! the session its item starts next and by nothing after, and 451 sat in the store on 2026-12-21. Each
-//! checks-wait handoff (`wait_handoff`, the store's writer, which passes its dir) removes the notes in NOTES older than land.HANDOFF_KEEP_D days
-//! (`AGENT_LAND_HANDOFF_KEEP_D` wins) that no queued, running or review item names; an item records its
-//! note's path in `handoff:`. The prune never stops a landing: an unreadable keep or queue store prunes
-//! nothing and says why on stderr.
+//! The handoff notes' retention (ar-10961). A note is read by the session its item starts next and by
+//! nothing after, and 451 sat in the handoffs store on 2026-12-21. Each handoff whose note is in that
+//! store (agent-land's checks-wait handoff writes it there) then removes the store's notes older than
+//! queue.HANDOFF_KEEP_D days (`AGENT_HANDOFF_KEEP_D` wins) that no queued, running or review item names;
+//! an item records its note's path in `handoff:`. A note anywhere else (a plan file) is never judged, and
+//! the prune never fails the handoff: an unreadable keep prunes nothing and says why on stderr.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-const KEY: &str = "land.HANDOFF_KEEP_D";
+const KEY: &str = "queue.HANDOFF_KEEP_D";
 
 /// The queue states whose items may still read their note.
 const OPEN: [&str; 3] = ["queued", "running", "review"];
 
 /// The keep in days, from the env or the setting; Err says why.
 fn keep_days() -> Result<u64, String> {
-    let v = match std::env::var("AGENT_LAND_HANDOFF_KEEP_D") {
+    let v = match std::env::var("AGENT_HANDOFF_KEEP_D") {
         Ok(v) if !v.is_empty() => v,
         _ => crate::front::settings()?.get(KEY)?,
     };
     v.trim().parse().ok().filter(|n| *n > 0).ok_or(format!(
-        "{KEY} {v:?} is not a whole number above 0 (AGENT_LAND_HANDOFF_KEEP_D wins)"
+        "{KEY} {v:?} is not a whole number above 0 (AGENT_HANDOFF_KEEP_D wins)"
     ))
 }
 
@@ -43,7 +43,7 @@ fn open_items(queue: &Path) -> Vec<String> {
 }
 
 /// The notes in NOTES last modified before CUT that no item in TEXTS names, by file name.
-pub(super) fn stale(notes: &Path, cut: SystemTime, texts: &[String]) -> Vec<PathBuf> {
+fn stale(notes: &Path, cut: SystemTime, texts: &[String]) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for e in fs::read_dir(notes).into_iter().flatten().flatten() {
         let p = e.path();
@@ -63,31 +63,26 @@ pub(super) fn stale(notes: &Path, cut: SystemTime, texts: &[String]) -> Vec<Path
     out
 }
 
-/// The op: remove the stale notes in NOTES. Always exit 0.
-pub(super) fn prune(notes: &Path) -> i32 {
+/// After a handoff with NOTE (its real path) in the queue at QUEUE: when NOTE is in the handoffs store,
+/// remove that store's stale notes.
+pub fn prune(note: &str, queue: &Path) {
+    let Ok(notes) = fs::canonicalize(agent_core::store::path("handoffs")) else {
+        return;
+    };
+    if Path::new(note).parent() != Some(notes.as_path()) {
+        return;
+    }
     let keep = match keep_days() {
         Ok(k) => k,
         Err(why) => {
-            crate::call::say("agent-land", &format!("{why}; no handoff note pruned"));
-            return 0;
+            crate::call::say("agent-queue", &format!("{why}; no handoff note pruned"));
+            return;
         }
     };
-    let queue = agent_core::store::env_dir("AGENT_QUEUE_DIR", "queue");
-    if !queue.is_dir() {
-        crate::call::say(
-            "agent-land",
-            &format!(
-                "no queue store at {}; no handoff note pruned",
-                queue.display()
-            ),
-        );
-        return 0;
-    }
     let cut = SystemTime::now() - Duration::from_secs(keep * 86_400);
-    for p in stale(notes, cut, &open_items(&queue)) {
+    for p in stale(&notes, cut, &open_items(queue)) {
         let _ = fs::remove_file(p);
     }
-    0
 }
 
 #[cfg(test)]

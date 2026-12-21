@@ -736,6 +736,31 @@ notes --profile bnb ptask game --owner agent run gm-9"
   [ "$(field "$(item queued m)" handoffs)" = 1 ]
 }
 
+@test "a handoff whose note is in the handoffs store removes the notes there older than AGENT_HANDOFF_KEEP_D that no open item names, never a named or fresh one, nor a plan file (ar-10961)" {
+  handoff_repo
+  git -C "$WT" push -q origin feat 2>/dev/null
+  H="$HOME/.agent/handoffs"; mkdir -p "$H"
+  for n in gone open fresh; do echo x > "$H/$n.md"; done
+  touch -d '20 days ago' "$H/gone.md" "$H/open.md"
+  touch -d '20 days ago' "$NOTE"
+  cp "$NOTE" "$H/now.md"
+  # NEGATIVE CONTROL: a keep longer than the oldest note keeps every one. Queued o now names open.md.
+  "$AQ" add --project game --running --slug o "o" >/dev/null
+  AGENT_HANDOFF_KEEP_D=30 run "$AQ" handoff o --note "$H/open.md" --dir "$WT"
+  assert_success
+  [ -f "$H/gone.md" ] || fail "a 30-day keep removed a 20-day note"
+  "$AQ" add --project game --running --slug a "a" >/dev/null
+  # A note outside the store judges nothing.
+  "$AQ" add --project game --running --slug b "b" >/dev/null
+  run "$AQ" handoff b --note "$NOTE" --dir "$WT"
+  assert_success
+  [ -f "$H/gone.md" ] || fail "a plan-file handoff pruned the store"
+  run "$AQ" handoff a --note "$H/now.md" --dir "$WT"
+  assert_success
+  [ ! -e "$H/gone.md" ] || fail "the 20-day note no open item names was kept"
+  [ -f "$H/open.md" ] && [ -f "$H/fresh.md" ] && [ -f "$H/now.md" ] && [ -f "$NOTE" ]
+}
+
 # 2026-12-17: a home-config worktree has only its `forgejo` remote, and agent-land's handoff past the cache
 # lifetime was refused there for want of an origin default branch (ar-10310).
 @test "handoff from a checkout whose only remote is its Forgejo one reads the trunk and the pushed branch there; refused naming forgejo while the branch is not pushed (ar-10310)" {

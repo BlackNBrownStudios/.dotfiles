@@ -7,8 +7,6 @@
 //! - `iso-epoch -- TIME`: TIME's epoch seconds, exit 1 for a time that does not parse.
 //! - `origin-owner [--forge gh|fj] -- DIR`: the owner of DIR's origin (on that forge only),
 //!   nothing for none.
-//! - `handoff-prune -- NOTES`: remove the handoff notes no open item names past their keep
-//!   (`handoff`, whose doc says the rule); always exit 0.
 //! - `branch-worktree -- BRANCH`: the worktree of the current repo that has BRANCH checked out,
 //!   nothing for none.
 //! - `open-prs-naming [--owner O] -- ITEM` and `open-prs-listed`: the open PRs a landing's gates
@@ -145,10 +143,6 @@ fn dispatch(c: &Call) -> Result<i32, String> {
                 emit(o);
             }
             Ok(0)
-        }
-        "handoff-prune" => {
-            words(c, 1)?;
-            Ok(super::handoff::prune(std::path::Path::new(&c.words[0])))
         }
         "branch-worktree" => {
             words(c, 1)?;
