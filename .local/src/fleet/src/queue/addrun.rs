@@ -23,7 +23,7 @@ use super::storyfile::{self, Filing};
 use super::storyops::{file_with, row_owner, Unread};
 use super::storyprio::{self, Names};
 use super::takes::{self, Refusal};
-use super::{admission, admit, hold, owners, store, story, tags, writers};
+use super::{admission, admit, brief, hold, owners, store, story, tags, writers};
 use crate::call::Call;
 use crate::clock;
 use agent_core::admission::Table;
@@ -479,15 +479,10 @@ impl Add<'_> {
             || matches!(self.from.as_str(), "auto:validate" | "auto:adopt")
     }
 
-    /// add_story: the board row the add works, linked or filed. None for work with its own record: a
-    /// canary, a trainee review (the trainee's row), an ask's resume (ask-resume sets its row), a job
-    /// item (its command is its record: a row would let a failed job un-start it).
+    /// add_story: the board row the add works, linked or filed. None for work with its own record
+    /// (`brief::own_record`).
     fn story(&mut self) -> Step<()> {
-        let own_record = self.f("--mode") == "job"
-            || self.from.starts_with("board:")
-            || self.from.starts_with("ask:")
-            || matches!(self.from.as_str(), "canary" | "trainee");
-        let (story, linked_row) = if own_record {
+        let (story, linked_row) = if brief::own_record(self.f("--mode"), &self.from) {
             (String::new(), false)
         } else if !self.f("--row").is_empty() {
             (self.story_given()?, true)
