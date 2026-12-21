@@ -210,14 +210,28 @@ check_ascii() {
   return 0
 }
 
+# body_lines FILE - each line after the frontmatter as "<line number>: <text>".
+body_lines() { awk 'NR==1 && /^---$/ {fm=1; next} fm && /^---$/ {fm=0; next} !fm {print NR": "$0}' "$1"; }
+
 # Claude Code (2.1.325) runs /\$(\d+)(?!\w)/ over the body after the frontmatter and
 # swaps in argument N when it exists; `${1}` and `$(1)` do not match, so code keeps
 # working and the finding names the lines.
 check_argsub() {
   local lines
-  lines=$(awk 'NR==1 && /^---$/ {fm=1; next} fm && /^---$/ {fm=0; next} !fm {print NR": "$0}' "$2" \
-    | grep -P '\$\d+(?!\w)' | cut -d: -f1 | paste -sd, -)
+  lines=$(body_lines "$2" | grep -P '\$\d+(?!\w)' | cut -d: -f1 | paste -sd, -)
   [ -n "$lines" ] && add ARGSUB "$1" "SKILL.md:$lines" "\$N in the body becomes argument N when the skill is called with arguments"
+  return 0
+}
+
+# gh-workflows' metadata.replaces denies `gh run watch` and `gh pr checks --watch`, so a skill that
+# hands a session one sends it into the hook. A bare `gh run watch` names the form; one with a run
+# to watch is an instruction. Only a "Never" right before the quoted command clears it: one
+# elsewhere on the line may be about something else.
+check_gh_watch() {
+  local lines
+  lines=$(body_lines "$2" | sed -E 's/[Nn]ever `gh [^`]*`//g' | grep -v 'skill-drift: ignore' \
+    | grep -E 'gh( (-R|--repo)[ =][^ ]+)* (run watch +["$<0-9]|pr checks[^`|;]* --watch)' | cut -d: -f1 | paste -sd, -)
+  [ -n "$lines" ] && add GHWATCH "$1" "SKILL.md:$lines" "teaches a gh watch the hook denies (gh-workflows metadata.replaces)"
   return 0
 }
 

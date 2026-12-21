@@ -203,14 +203,17 @@ peer_merge() {
 # lanes the run scores: the review rows (git and PR store reads, up to 30s) are read only when one of
 # them is review-fixed.
 eval_collect() {
-  local d="$1" want="$2" f h l lanes where why here="" every
+  local d="$1" want="$2" f h l lanes where why here="" every calls_pid shas_pid
   declare -A held=()
+  # Read before anything runs beside them: unread, a held lane would be scored from this machine's own log and
+  # the peers skipped, quietly wrong. The same holds for each je_store read below, so each one's status is checked.
+  # shellcheck disable=SC2086 # the lanes, one word each
+  where="$(je_store calls-where $want)" && every="$(je_store every-node $want)" ||
+    { say "could not read which machines make the calls of $want"; return 1; }
   : > "$d/peers.list"
   judge_ask_docs "$ASKS_ROOT" | jq -sc 'map(select((.judge // "") != ""))' > "$d/asks" &
   # The lanes another machine makes the calls of are read there, one hop per lease; the rest here.
   # Each hop's answer is calls.held.<lease>, its stderr and exit code in .err and .rc beside it.
-  # shellcheck disable=SC2086 # the lanes, one word each
-  where="$(je_store calls-where $want)"
   while IFS=$'\t' read -r h l lanes; do
     [ -n "$h" ] || continue
     for f in $lanes; do held[$f]=1; done
@@ -220,10 +223,8 @@ eval_collect() {
   done <<<"$where"
   for f in $AGENTS; do [ -n "${held[$f]:-}" ] || here+=" $f"; done
   # shellcheck disable=SC2086 # the lanes, one word each
-  je_store calls $here > "$d/calls" &
+  je_store calls $here > "$d/calls" & calls_pid=$!
   # The lanes every machine makes have calls on each: a verdict judged on a peer names a call only the peer has.
-  # shellcheck disable=SC2086 # the lanes, one word each
-  every="$(je_store every-node $want)"
   [ -z "$every" ] || peer_calls "$d" "$every" &
   jq -sc '[.[] | objects]' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$d/verdicts" 2>/dev/null &
   $JUDGE_EVAL_QUEUE_CMD 2>/dev/null | jq -sc '[.[] | objects | select(((.from // "") | startswith("board:")) or .row != null)]' > "$d/queue" 2>/dev/null &
@@ -238,10 +239,11 @@ eval_collect() {
   fi
   # {lane: [each sha its PROMPT files have now]}, as agentctl-run records it on a call (prompt-render.sh).
   # shellcheck disable=SC2086 # the lanes, one word each
-  je_store shas $AGENTS > "$d/shas" &
+  je_store shas $AGENTS > "$d/shas" & shas_pid=$!
+  # These two by pid, since a plain wait says nothing of how they ended.
+  wait "$calls_pid" || { wait; say "could not read this machine's calls of$here"; return 1; }
+  wait "$shas_pid" || { wait; say "could not read the lane prompts"; return 1; }
   wait
-  # An unread prompt set would score every lane as running none, quietly wrong: fail instead.
-  [ -s "$d/shas" ] || { say "could not read the lane prompts"; return 1; }
   # A holder whose calls did not come back is a refusal naming it, never 0 calls: the lanes' verdicts
   # would read as out of scope (dispatch-judge off the holder, ar-10405).
   while IFS=$'\t' read -r h l lanes; do
@@ -254,9 +256,8 @@ eval_collect() {
     say "the calls of $lanes are read on $h, which holds the $l lease"
     jq -sc 'add' "$d/calls" "$d/calls.held.$l" > "$d/calls.all" && mv -f -- "$d/calls.all" "$d/calls"
   done <<<"$where"
-  [ -s "$d/calls" ] || echo '[]' > "$d/calls"
   peer_merge "$d" "$every"
-  for f in asks calls verdicts queue ingest reviews; do [ -s "$d/$f" ] || echo '[]' > "$d/$f"; done
+  for f in asks verdicts queue ingest reviews; do [ -s "$d/$f" ] || echo '[]' > "$d/$f"; done
   answer_picks "$(jq -c '.[]' "$d/asks")" > "$d/picks"
 }
 

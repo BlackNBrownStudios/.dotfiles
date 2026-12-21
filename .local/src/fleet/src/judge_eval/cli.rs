@@ -7,6 +7,8 @@
 //! - `every-node LANE...`: those of the lanes no lease holds, space-separated.
 //! - `shas LANE...`: `{lane: [the sha of each file its PROMPT names now]}`.
 //!
+//! A conf value only a shell can evaluate fails the op, naming it.
+//!
 //! The verbs: `prompts [lane|--all]` (prompts.rs) and `calls <lane>...`, what a run off a lease
 //! holder or a peer reads of this machine's calls over ssh.
 
@@ -24,12 +26,12 @@ fn dispatch(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
         "calls" => emit(calls_json(lanes)),
         "calls-where" => {
-            for (h, l, ls) in calls_where_here(&Confs::from_env(), lanes) {
+            for (h, l, ls) in calls_where_here(&Confs::from_env(), lanes)? {
                 emit(format!("{h}\t{l}\t{}", ls.join(" ")));
             }
         }
-        "every-node" => emit(every_node(&Confs::from_env(), lanes).join(" ")),
-        "shas" => emit(lane_shas(&Confs::from_env(), lanes).to_json()),
+        "every-node" => emit(every_node(&Confs::from_env(), lanes)?.join(" ")),
+        "shas" => emit(lane_shas(&Confs::from_env(), lanes)?.to_json()),
         op => return Err(format!("no op {op}")),
     }
     Ok(0)

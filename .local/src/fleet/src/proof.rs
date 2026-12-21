@@ -313,7 +313,7 @@ fn hold_write(env: &Env, name: &str, dir: &Path, verdict: &str, why: &str) {
 }
 
 /// NAME's standing hold as `hold_write` keeps it: `<held_since> <held_why>`, None while none stands,
-/// which a held_since that is not all digits also reads as (status.sh's held_state).
+/// which a held_since that is not all digits also reads as (stats' held_s).
 pub fn held(env: &Env, name: &str) -> Option<String> {
     let dir = env.dir(name);
     let since = cat(dir.join("held_since"))?;

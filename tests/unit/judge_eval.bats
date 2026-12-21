@@ -558,6 +558,46 @@ EOF
   assert_equal "$(jq -c '.agents[0] | [.total.verdicts, .calls.n]' <<<"$output")" '[1,1]'
 }
 
+@test "a store read that fails refuses the run by name, never a score from fewer calls (ar-11011)" {
+  # the entry in a checkout of its own, whose front fails the one store op JE_FAIL names
+  local l="$HOME/co/.local" op; mkdir -p "$l/src/judge-eval" "$l/bin"
+  cp "$REPO_ROOT/.local/src/judge-eval/judge-eval" "$l/src/judge-eval/judge-eval"
+  ln -s "$REPO_ROOT/.local/lib" "$l/lib"; ln -s "$REPO_ROOT/.local/bin/"* "$l/bin/"
+  rm "$l/bin/judge-eval"
+  printf '#!/usr/bin/env bash\n[ "$1 $2" != "store $JE_FAIL" ] || exit 101\nexec "%s" "$@"\n' "$JUDGE_EVAL" > "$l/bin/judge-eval"
+  chmod +x "$l/bin/judge-eval"
+  for op in calls-where every-node; do
+    JE_FAIL="$op" run "$l/src/judge-eval/judge-eval" dispatch-judge --json
+    assert_failure 1
+    assert_output --partial 'could not read which machines make the calls of dispatch-judge'
+  done
+  JE_FAIL=calls run "$l/src/judge-eval/judge-eval" dispatch-judge --json
+  assert_failure 1
+  assert_output --partial "could not read this machine's calls of ask-judge"
+  JE_FAIL=shas run "$l/src/judge-eval/judge-eval" dispatch-judge --json
+  assert_failure 1
+  assert_output --partial 'could not read the lane prompts'
+  # negative control: with every op answering, the same checkout scores the lane's one call
+  JE_FAIL=none run --separate-stderr "$l/src/judge-eval/judge-eval" dispatch-judge --json
+  assert_success
+  assert_equal "$(jq -c '.agents[0].calls.n' <<<"$output")" 1
+}
+
+@test "a conf value reads as sourced, a trailing comment dropped, and one only a shell can evaluate is refused by name (ar-11011)" {
+  printf 'PROMPT="%s" # the policy\nSCOPE=every-node # each machine\nSCORE=dispatch-queue\n' "$HOME/dispatch-policy.md" > "$AGENTCTL_CONF_DIR/dispatch-judge.conf"
+  FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=gone-box JUDGE_EVAL_PEERS=true run --separate-stderr "$JUDGE_EVAL" dispatch-judge --json
+  assert_success
+  # its one call, under the prompt the commented line names
+  assert_equal "$(jq -c '.agents[0].calls.n' <<<"$output")" 1
+  run --separate-stderr "$JUDGE_EVAL" prompts dispatch-judge
+  assert_success
+  assert_output --partial 'dispatch policy v1'
+  echo 'SCOPE="$(echo every-node)"' >> "$AGENTCTL_CONF_DIR/dispatch-judge.conf"
+  run "$JUDGE_EVAL" dispatch-judge --json
+  assert_failure 1
+  assert_output --partial 'SCOPE in dispatch-judge.conf cannot be read'
+}
+
 # --- the registry and the runner lanes ------------------------------------------------------
 
 @test "the lanes are the confs that name a SCORE: one without it is not a lane" {

@@ -136,11 +136,9 @@ Every interactive session registers itself, and a headless call that did work, s
 sessions list [project] [--all] [-n N]  # registered sessions, newest first (default: current project, 25 rows)
 sessions live                       # only the sessions running right now (~/.claude/sessions/<pid>.json)
 sessions resume <id|--pick>         # exec claude-acct run -r <id>, on the account cl would pick
-sessions compact <id|--pick>        # headless claude -p writes ~/.agent/sessions/{project}/<id>-digest.md
 ```
 
 - `sessions resume` replaces the current process, so run it only when the user wants to switch into that session; for its content, read `.transcript` from the registry line (or `kblab recall show <id>`), selectively.
-- `sessions compact` spends tokens; run it when asked.
 - An empty `sessions list` means no session that did work was captured in that project yet, or its transcripts were pruned.
 
 ## Notes

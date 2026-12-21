@@ -41,6 +41,7 @@ pub mod streaks;
 pub mod switches;
 pub mod test_pick;
 pub mod text;
+pub mod usage;
 
 /// The usage error (sysexits EX_USAGE), every front's: here at the root, which each front reaches,
 /// so naming it pulls no module into a front's build closure (tests/pick.sh crate_bins).
@@ -136,6 +137,7 @@ pub mod front {
     pub fn bash_hash(tool: &str) -> Option<&'static str> {
         match tool {
             "agent-land" => Some(env!("FLEET_BASH_HASH_AGENT_LAND")),
+            "agent-usage" => Some(env!("FLEET_BASH_HASH_AGENT_USAGE")),
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
             "fleet-dispatch" => Some(env!("FLEET_BASH_HASH_FLEET_DISPATCH")),
             "fleet-sessions" => Some(env!("FLEET_BASH_HASH_FLEET_SESSIONS")),

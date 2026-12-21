@@ -10,7 +10,6 @@ mod prompts;
 use crate::hosts::{lease_holder, Holder};
 use crate::json::Value;
 use crate::text::find;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 pub const TOOL: &str = "judge-eval";
@@ -20,7 +19,7 @@ pub const TOOL: &str = "judge-eval";
 const INCLUDE_DEPTH: usize = 8; // mechanism: prompt-render.sh's limit, so both read one file alike
 
 /// The runner confs: AGENTCTL_CONF_DIR, else ~/.config/agentctl/agents. A conf is read as it is
-/// sourced (agent_core::conf): quotes dropped, `$HOME` filled, a later line winning.
+/// sourced (agent_core::conf), a later line winning.
 pub(crate) struct Confs {
     dir: PathBuf,
     home: String,
@@ -54,19 +53,28 @@ impl Confs {
         self.path(lane).is_file()
     }
 
-    /// Every variable the conf sets; none when it cannot be read.
-    pub fn vars(&self, lane: &str) -> HashMap<String, String> {
+    /// One variable of a lane's conf as sourcing it sets it, a `$NAME` the conf does not set filled
+    /// from the environment; empty when unset or the conf cannot be read. Err names a value only a
+    /// shell can evaluate, so no lane is read by a value it does not have.
+    pub fn var(&self, lane: &str, key: &str) -> Result<String, String> {
         let text = std::fs::read(self.path(lane))
             .map(|b| String::from_utf8_lossy(&b).into_owned())
             .unwrap_or_default();
-        agent_core::conf::assignments(&text, &self.home)
+        let known = |n: &str| match n {
+            "HOME" => Some(self.home.clone()),
+            _ => std::env::var(n).ok(),
+        };
+        let set = agent_core::conf::read(&text, &known)
             .into_iter()
-            .collect()
-    }
-
-    /// One variable of a lane's conf, empty when unset.
-    pub fn var(&self, lane: &str, key: &str) -> String {
-        self.vars(lane).remove(key).unwrap_or_default()
+            .rev()
+            .find(|a| a.key == key);
+        match set {
+            Some(a) => match a.unread {
+                Some(why) => Err(format!("{key} in {lane}.conf cannot be read: {why}")),
+                None => Ok(a.value),
+            },
+            None => Ok(String::new()),
+        }
     }
 
     /// The confs' lane names in the shell's glob order.
@@ -90,8 +98,8 @@ impl Confs {
     }
 
     /// The PROMPT files of a lane's conf, colon-separated, as `IFS=: read -a` splits them.
-    pub fn prompt_files(&self, lane: &str) -> Vec<String> {
-        colon_list(&self.var(lane, "PROMPT"))
+    pub fn prompt_files(&self, lane: &str) -> Result<Vec<String>, String> {
+        Ok(colon_list(&self.var(lane, "PROMPT")?))
     }
 }
 
@@ -109,24 +117,31 @@ pub(crate) fn colon_list(s: &str) -> Vec<String> {
 /// lane runs inline wherever its CALLER runs (QUEUE.md, "Scope is content"), so the caller's conf
 /// decides, and a caller with no conf (agent-ask, a script on every machine) makes it every-node;
 /// any other lane is its own SCOPE, singleton when unset as agentctl reads it, under LEASE (fleet).
-pub(crate) fn lane_lease(confs: &Confs, lane: &str) -> Option<String> {
+pub(crate) fn lane_lease(confs: &Confs, lane: &str) -> Result<Option<String>, String> {
     if !confs.has(lane) {
-        return None;
+        return Ok(None);
     }
-    let mut vars = confs.vars(lane);
-    if vars.get("KIND").map(String::as_str) == Some("call") {
-        let caller = vars.remove("CALLER").unwrap_or_default();
-        if caller.is_empty() || !confs.has(&caller) {
-            return None;
+    let mut from = lane.to_string();
+    if confs.var(lane, "KIND")? == "call" {
+        from = confs.var(lane, "CALLER")?;
+        if from.is_empty() || !confs.has(&from) {
+            return Ok(None);
         }
-        vars = confs.vars(&caller);
     }
-    let got = |k: &str| vars.get(k).filter(|v| !v.is_empty()).cloned();
-    (got("SCOPE").as_deref().unwrap_or("singleton") == "singleton")
-        .then(|| got("LEASE").unwrap_or_else(|| "fleet".into()))
+    let or = |k: &str, unset: &str| {
+        let v = confs.var(&from, k)?;
+        Ok::<_, String>(if v.is_empty() { unset.into() } else { v })
+    };
+    if or("SCOPE", "singleton")? != "singleton" {
+        return Ok(None);
+    }
+    or("LEASE", "fleet").map(Some)
 }
 
-/// For each lease of `lanes` another machine holds: (holder, lease, its lanes). Those lanes' calls
+/// A lease another machine holds: (holder, lease, its lanes).
+pub(crate) type Held = (String, String, Vec<String>);
+
+/// Each lease of `lanes` another machine holds. Those lanes' calls
 /// are in the holder's calls.jsonl, and this machine's copy is its own last tenure's, or none. A
 /// lease no machine is known to hold reads here, and `say` is told so.
 pub(crate) fn calls_where(
@@ -134,10 +149,10 @@ pub(crate) fn calls_where(
     lanes: &[String],
     holder: impl Fn(&str) -> Holder,
     say: &mut dyn FnMut(String),
-) -> Vec<(String, String, Vec<String>)> {
+) -> Result<Vec<Held>, String> {
     let mut by: Vec<(String, Vec<String>)> = Vec::new();
     for a in lanes {
-        let Some(l) = lane_lease(confs, a) else {
+        let Some(l) = lane_lease(confs, a)? else {
             continue;
         };
         match by.iter_mut().find(|(k, _)| *k == l) {
@@ -156,26 +171,25 @@ pub(crate) fn calls_where(
             Holder::Here => {}
         }
     }
-    out
+    Ok(out)
 }
 
 /// `calls_where` against the lease record this machine holds.
-pub(crate) fn calls_where_here(
-    confs: &Confs,
-    lanes: &[String],
-) -> Vec<(String, String, Vec<String>)> {
+pub(crate) fn calls_where_here(confs: &Confs, lanes: &[String]) -> Result<Vec<Held>, String> {
     calls_where(confs, lanes, lease_holder, &mut |m| {
         crate::call::say(TOOL, &m)
     })
 }
 
 /// Those of `lanes` no lease holds: every machine makes their calls.
-pub(crate) fn every_node(confs: &Confs, lanes: &[String]) -> Vec<String> {
-    lanes
-        .iter()
-        .filter(|a| lane_lease(confs, a).is_none())
-        .cloned()
-        .collect()
+pub(crate) fn every_node(confs: &Confs, lanes: &[String]) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for a in lanes {
+        if lane_lease(confs, a)?.is_none() {
+            out.push(a.clone());
+        }
+    }
+    Ok(out)
 }
 
 /// The calls of `lanes` in `text` (the call log's lines), each with only the fields the scoring
@@ -284,21 +298,18 @@ pub(crate) fn blob_sha(bytes: &[u8]) -> String {
 /// `{lane: [the sha of each file its PROMPT names now]}`, one key per lane in `lanes`: what
 /// agentctl-run records on a call. A lane that runs several passes has one prompt per pass, and a
 /// file that does not expand has no sha.
-pub(crate) fn lane_shas(confs: &Confs, lanes: &[String]) -> Value {
-    Value::Obj(
-        lanes
+pub(crate) fn lane_shas(confs: &Confs, lanes: &[String]) -> Result<Value, String> {
+    let mut out = Vec::new();
+    for a in lanes {
+        let shas = confs
+            .prompt_files(a)?
             .iter()
-            .map(|a| {
-                let shas = confs
-                    .prompt_files(a)
-                    .iter()
-                    .filter_map(|p| expand(Path::new(p), 0).ok())
-                    .map(|b| Value::Str(blob_sha(&b)))
-                    .collect();
-                (a.clone(), Value::Arr(shas))
-            })
-            .collect(),
-    )
+            .filter_map(|p| expand(Path::new(p), 0).ok())
+            .map(|b| Value::Str(blob_sha(&b)))
+            .collect();
+        out.push((a.clone(), Value::Arr(shas)));
+    }
+    Ok(Value::Obj(out))
 }
 
 #[cfg(test)]
@@ -327,19 +338,19 @@ mod tests {
         write(&t.0.join("j1.conf"), "KIND=call\nCALLER=solo\n");
         write(&t.0.join("j2.conf"), "KIND=call\nCALLER=agent-ask\n");
         write(&t.0.join("j3.conf"), "KIND=call\nCALLER=everywhere\n");
-        assert_eq!(lane_lease(&c, "solo").as_deref(), Some("fleet"));
-        assert_eq!(lane_lease(&c, "tooly").as_deref(), Some("tools"));
-        assert_eq!(lane_lease(&c, "everywhere"), None);
-        assert_eq!(lane_lease(&c, "j1").as_deref(), Some("fleet"));
+        assert_eq!(lane_lease(&c, "solo").unwrap().as_deref(), Some("fleet"));
+        assert_eq!(lane_lease(&c, "tooly").unwrap().as_deref(), Some("tools"));
+        assert_eq!(lane_lease(&c, "everywhere").unwrap(), None);
+        assert_eq!(lane_lease(&c, "j1").unwrap().as_deref(), Some("fleet"));
         assert_eq!(
-            lane_lease(&c, "j2"),
+            lane_lease(&c, "j2").unwrap(),
             None,
             "a caller with no conf is every-node"
         );
-        assert_eq!(lane_lease(&c, "j3"), None);
-        assert_eq!(lane_lease(&c, "no-conf"), None);
+        assert_eq!(lane_lease(&c, "j3").unwrap(), None);
+        assert_eq!(lane_lease(&c, "no-conf").unwrap(), None);
         assert_eq!(
-            every_node(&c, &s(&["solo", "j2", "everywhere", "no-conf"])),
+            every_node(&c, &s(&["solo", "j2", "everywhere", "no-conf"])).unwrap(),
             s(&["j2", "everywhere", "no-conf"])
         );
     }
@@ -363,7 +374,10 @@ mod tests {
             },
             &mut |m| said.push(m),
         );
-        assert_eq!(got, vec![("box".into(), "fleet".into(), s(&["a", "b"]))]);
+        assert_eq!(
+            got.unwrap(),
+            vec![("box".into(), "fleet".into(), s(&["a", "b"]))]
+        );
         assert_eq!(said.len(), 1);
         assert!(
             said[0].contains("the tools lease") && said[0].contains("calls of t are"),
@@ -371,7 +385,11 @@ mod tests {
         );
         // negative control: a lease this machine holds reads here, unsaid
         let mut said = Vec::new();
-        assert!(calls_where(&c, &lanes, |_| Holder::Here, &mut |m| said.push(m)).is_empty());
+        assert!(
+            calls_where(&c, &lanes, |_| Holder::Here, &mut |m| said.push(m))
+                .unwrap()
+                .is_empty()
+        );
         assert!(said.is_empty());
     }
 
@@ -431,9 +449,42 @@ mod tests {
         write(&t.0.join("two.conf"), &format!("PROMPT=\"{p}:{p}.gone\"\n"));
         write(&t.0.join("none.conf"), "SCORE=x\n");
         assert_eq!(
-            lane_shas(&c, &s(&["two", "none"])).to_json(),
+            lane_shas(&c, &s(&["two", "none"])).unwrap().to_json(),
             r#"{"two":["ce013625030ba8dba906f756967f9e9ca394464a"],"none":[]}"#
         );
+    }
+
+    #[test]
+    fn a_conf_reads_as_sourced_and_a_value_only_a_shell_can_evaluate_is_refused() {
+        let t = Scratch::new("je-conf");
+        let c = confs(&t.0);
+        let p = t.0.join("p.md").display().to_string();
+        write(&t.0.join("p.md"), "hello\n");
+        write(
+            &t.0.join("noted.conf"),
+            &format!(
+                "SCOPE=singleton # one\nLEASE=\"tools\" # t\nD=\"{p}\"\nPROMPT=\"$D\" # note\n"
+            ),
+        );
+        assert_eq!(lane_lease(&c, "noted").unwrap().as_deref(), Some("tools"));
+        assert!(every_node(&c, &s(&["noted"])).unwrap().is_empty());
+        assert_eq!(
+            lane_shas(&c, &s(&["noted"])).unwrap().to_json(),
+            r#"{"noted":["ce013625030ba8dba906f756967f9e9ca394464a"]}"#
+        );
+        write(
+            &t.0.join("sub.conf"),
+            "SCOPE=$(echo every-node)\nPROMPT=\"$(ls)\"\n",
+        );
+        let bad = s(&["noted", "sub"]);
+        let e = every_node(&c, &bad).unwrap_err();
+        assert!(e.contains("SCOPE in sub.conf cannot be read"), "{e}");
+        assert!(calls_where(&c, &bad, |_| Holder::Here, &mut |_| ()).is_err());
+        let e = lane_shas(&c, &bad).unwrap_err();
+        assert!(e.contains("PROMPT in sub.conf cannot be read"), "{e}");
+        // negative control: a key no read asks for costs nothing
+        write(&t.0.join("sub.conf"), "NOTE=$(ls)\nSCOPE=every-node\n");
+        assert_eq!(every_node(&c, &bad).unwrap(), s(&["sub"]));
     }
 
     #[test]

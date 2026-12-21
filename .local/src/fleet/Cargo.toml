@@ -65,6 +65,11 @@ path = "src/bin/fleet-shepherd.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "agent-usage"
+path = "src/bin/agent-usage.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "agent-land"
 path = "src/bin/agent-land.rs"
 required-features = ["front"]

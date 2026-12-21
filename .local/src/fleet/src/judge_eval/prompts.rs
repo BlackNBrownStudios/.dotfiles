@@ -70,7 +70,12 @@ pub fn run(args: &[String]) -> i32 {
     let lanes: Vec<String> = confs
         .lanes()
         .into_iter()
-        .filter(|a| !(confs.var(a, "SCORE").is_empty() && confs.var(a, "PROMPT").is_empty()))
+        // a value that does not read still names the lane, whose page then says so
+        .filter(|a| {
+            ["SCORE", "PROMPT"]
+                .iter()
+                .any(|k| confs.var(a, k) != Ok(String::new()))
+        })
         .collect();
     if lanes.is_empty() {
         say(
@@ -149,7 +154,7 @@ impl Ctx {
         let key = format!("runner.{id}.{name}");
         match &self.settings {
             Some(s) if s.has(&key) => s.require(&key),
-            _ => Ok(confs.var(id, name)),
+            _ => confs.var(id, name),
         }
     }
 }
@@ -194,10 +199,10 @@ fn gate_files(caller: &str) -> Vec<String> {
 /// One lane's page, and whether it read without a problem; each problem is said on stderr.
 fn lane(confs: &Confs, ctx: &Ctx, a: &str) -> (String, bool) {
     let mut errs = Vec::new();
-    let mut o = head(confs, a);
+    let mut o = head(confs, a, &mut errs);
     o += &bodies(confs, a, &mut errs);
     o += &gates(confs, ctx, a, &mut errs);
-    let caller = confs.var(a, "CALLER");
+    let caller = or_say(confs.var(a, "CALLER"), &mut errs);
     if !caller.is_empty() {
         o += &caller_gates(confs, &caller, &mut errs);
     }
@@ -213,9 +218,19 @@ fn lane(confs: &Confs, ctx: &Ctx, a: &str) -> (String, bool) {
     (o, errs.is_empty())
 }
 
+/// A conf value, or empty with why it does not read added to `errs`, once per value.
+fn or_say(v: Result<String, String>, errs: &mut Vec<String>) -> String {
+    v.unwrap_or_else(|e| {
+        if !errs.contains(&e) {
+            errs.push(e);
+        }
+        String::new()
+    })
+}
+
 /// The page's top: the conf's own header (its leading comment block), then its model, score and role.
-fn head(confs: &Confs, a: &str) -> String {
-    let var = |k: &str| confs.var(a, k);
+fn head(confs: &Confs, a: &str, errs: &mut Vec<String>) -> String {
+    let mut var = |k: &str| or_say(confs.var(a, k), errs);
     let mut o = format!("=== {a} ===\n");
     for l in cat(confs.path(a)).unwrap_or_default().lines() {
         let Some(c) = l.strip_prefix('#') else { break };
@@ -239,10 +254,11 @@ fn head(confs: &Confs, a: &str) -> String {
 /// Each PROMPT file with its includes in place and its sha, then the SCHEMA when the conf names one.
 fn bodies(confs: &Confs, a: &str, errs: &mut Vec<String>) -> String {
     let mut o = String::new();
-    let prompt = confs.var(a, "PROMPT");
-    if prompt.is_empty() {
+    let set = confs.var(a, "PROMPT");
+    if set == Ok(String::new()) {
         errs.push("its conf names no PROMPT".into());
     }
+    let prompt = or_say(set, errs);
     for p in colon_list(&prompt) {
         match expand(Path::new(&p), 0) {
             Ok(body) => {
@@ -253,7 +269,7 @@ fn bodies(confs: &Confs, a: &str, errs: &mut Vec<String>) -> String {
             Err(_) => errs.push(format!("PROMPT={p} is not a readable file")),
         }
     }
-    let schema = confs.var(a, "SCHEMA");
+    let schema = or_say(confs.var(a, "SCHEMA"), errs);
     if !schema.is_empty() {
         match cat(&schema) {
             Some(t) => o += &format!("\n--- SCHEMA {schema} ---\n{t}\n"),
@@ -270,10 +286,12 @@ fn gates(confs: &Confs, ctx: &Ctx, a: &str, errs: &mut Vec<String>) -> String {
         match ctx.lane_var(confs, a, k) {
             Ok(v) if !v.is_empty() => gates.push(format!("{k}=\"{v}\"")),
             Ok(_) => {}
-            Err(e) => errs.push(e),
+            Err(e) => {
+                or_say(Err(e), errs);
+            }
         }
     }
-    if !confs.var(a, "DELAY_RULES").is_empty() {
+    if !or_say(confs.var(a, "DELAY_RULES"), errs).is_empty() {
         gates.push(format!("JUDGE_HARD_STOPS=\"{}\"", ctx.hard_stops));
     }
     format!(

@@ -1,7 +1,7 @@
-//! `fleet-bench throughput`'s report (forecast.sh's `cmd_throughput`): the window, the local runs,
+//! `fleet-bench throughput`'s report: the window, the local runs,
 //! merges per hour by repo, each CI pool's waiting and running jobs with the exporter's 24h wait
 //! quantiles, and the hosts' load per core. The reads (the snapshot, the merge rows, the run
-//! ledger, the queue-wait answer) stay bash; this keeps the jq that joined them.
+//! ledger, the queue-wait answer) are native/throughput_run.rs; this joins them.
 
 use super::flow::hm;
 use super::prom::nest;

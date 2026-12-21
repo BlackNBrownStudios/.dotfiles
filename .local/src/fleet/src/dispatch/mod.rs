@@ -14,13 +14,18 @@ pub mod canary;
 pub mod cli;
 #[cfg(feature = "front")]
 pub mod conf;
+#[cfg(feature = "front")]
+pub mod covered;
 pub mod direct;
 pub mod held;
+pub mod hop;
 pub mod hosts;
+#[cfg(feature = "front")]
 pub mod kick;
 pub mod ladder;
 pub mod launch;
 pub mod ledgers;
+pub mod locks;
 pub mod lost;
 pub(crate) mod op;
 pub mod pace;
@@ -38,6 +43,8 @@ pub mod scope;
 pub mod start;
 pub mod startrows;
 pub mod starve;
+#[cfg(feature = "front")]
+pub mod stats;
 pub mod status;
 pub mod sys;
 pub mod trainee;
