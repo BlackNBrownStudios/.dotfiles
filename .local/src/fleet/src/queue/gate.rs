@@ -31,6 +31,24 @@ impl State {
     }
 }
 
+/// Why a row may not start yet for one gate tag in state `state` (a `State::word`), the clause
+/// fleet-dispatch's gate_wait joins (row-facts.sh, through its `store gate-lines`): none for a clear
+/// gate or a tag that is no gate, a dead one "never clears", any other "waits on" its why (the tag
+/// when it has none). The one copy of that wording.
+pub fn wait_clause(tag: &str, state: &str, why: &str) -> Option<String> {
+    let is = |s: State| state == s.word();
+    if is(State::Clear) || is(State::None) {
+        None
+    } else if is(State::Dead) {
+        Some(format!("gate #{tag} never clears: {why}"))
+    } else {
+        Some(format!(
+            "waits on {}",
+            if why.is_empty() { tag } else { why }
+        ))
+    }
+}
+
 /// One line of the gate verb's answer.
 #[derive(Debug, Clone)]
 pub struct Line {
@@ -703,6 +721,31 @@ pub fn verb(w: &World, all: bool, tags: &[String]) -> Result<(Vec<Line>, i32), S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wait_clause_reads_as_gate_wait_said_it() {
+        // row-facts.sh gate_wait's words before they moved here: dead "gate #T never clears: WHY",
+        // any other state "waits on WHY", the tag for a gate with no why.
+        assert_eq!(
+            wait_clause("after/ar-5", "dead", "after ar-5: that row was dropped").as_deref(),
+            Some("gate #after/ar-5 never clears: after ar-5: that row was dropped")
+        );
+        assert_eq!(
+            wait_clause("after/ar-5", "dead", "").as_deref(),
+            Some("gate #after/ar-5 never clears: ")
+        );
+        assert_eq!(
+            wait_clause("ask/a1", "pending", "ask a1 (pending)").as_deref(),
+            Some("waits on ask a1 (pending)")
+        );
+        assert_eq!(
+            wait_clause("hold/gpu", "pending", "").as_deref(),
+            Some("waits on hold/gpu")
+        );
+        // NEGATIVE CONTROL: a clear gate and a tag that is no gate say nothing
+        assert_eq!(wait_clause("after/ar-5", "clear", "x"), None);
+        assert_eq!(wait_clause("prio/high", "none", ""), None);
+    }
 
     #[test]
     fn a_line_prints_as_the_bash_verb_did() {
