@@ -110,8 +110,6 @@ pub(super) struct Run<'a> {
     pub filed: Vec<String>,
     pub added: Vec<String>,
     pub pend: Vec<String>,
-    /// Each row's slug by its first phase number: `<prefix>-p<N>`, or the name unclash gave it.
-    pub slugs: HashMap<String, String>,
 }
 
 /// plan_groups: the plan's open phases as one list and the groups the items are cut from.
@@ -171,7 +169,6 @@ impl<'a> Run<'a> {
             filed: Vec::new(),
             added: Vec::new(),
             pend: Vec::new(),
-            slugs: HashMap::new(),
         }
     }
 
@@ -261,10 +258,10 @@ impl<'a> Run<'a> {
 
     /// The item a phase starting at `first` is filed under: its row's slug, else `<prefix>-p<first>`.
     pub(super) fn chain_slug(&self, first: &str) -> String {
-        self.slugs
-            .get(first)
-            .cloned()
-            .unwrap_or_else(|| format!("{}-p{first}", self.prefix))
+        self.rows
+            .iter()
+            .find(|r| r.phases.split_whitespace().next() == Some(first))
+            .map_or_else(|| format!("{}-p{first}", self.prefix), |r| r.slug.clone())
     }
 
     /// A chain slug `<prefix>-p<N>` names the line that sat at N when it was filed. A line inserted
@@ -272,26 +269,21 @@ impl<'a> Run<'a> {
     /// as finished and be skipped: it takes the first `<prefix>-p<N>-<k>` whose done item, if any,
     /// holds this line (ar-10705).
     fn unclash(&mut self) {
-        let mut rows = std::mem::take(&mut self.rows);
-        for r in &mut rows {
-            let stem = r.slug.clone();
-            let mut k = 1;
-            while self.done_holds_other(&r.slug, &r.phases) {
+        for i in 0..self.rows.len() {
+            let (stem, ph) = (self.rows[i].slug.clone(), self.rows[i].phases.clone());
+            let (mut slug, mut k) = (stem.clone(), 1);
+            while self.done_holds_other(&slug, &ph) {
                 k += 1;
-                r.slug = format!("{stem}-{k}");
+                slug = format!("{stem}-{k}");
             }
             if k > 1 {
                 eprintln!(
-                    "agent-queue: phase {} of {} is filed as {}: {stem} is a done item of another line of it",
-                    r.phases,
-                    base(&self.planf),
-                    r.slug
+                    "agent-queue: phase {ph} of {} is filed as {slug}: {stem} is a done item of another line of it",
+                    base(&self.planf)
                 );
+                self.rows[i].slug = slug;
             }
-            let first = r.phases.split_whitespace().next().unwrap_or("");
-            self.slugs.insert(first.to_string(), r.slug.clone());
         }
-        self.rows = rows;
     }
 
     /// Whether the newest done item of `slug` was filed from this plan for other lines than `phases`:
@@ -312,13 +304,7 @@ impl<'a> Run<'a> {
             .as_deref()
             .and_then(|r| r.split_once('\t'))
         {
-            Some((now, _)) => {
-                let mut a: Vec<&str> = now.split_whitespace().collect();
-                let mut b: Vec<&str> = phases.split_whitespace().collect();
-                a.sort_unstable();
-                b.sort_unstable();
-                !a.is_empty() && a != b
-            }
+            Some((now, _)) => !now.is_empty() && now != phases,
             None => false,
         }
     }
@@ -666,8 +652,7 @@ impl<'a> Run<'a> {
         let (pprio, ptags) = self.phase_tags(r);
         let tk = plantakes::ids(&self.ranked, s).to_string();
         let (wait, pend) = Waits {
-            prefix: &self.prefix,
-            slugs: &self.slugs,
+            chain: &|d: &str| self.chain_slug(d),
             after: &self.a.after,
             key: &self.key,
             item_key: &self.item_key,
