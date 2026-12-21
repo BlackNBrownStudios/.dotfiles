@@ -312,7 +312,7 @@ fn pr_tag(tag: &str) -> Option<&str> {
 }
 
 /// `^[^/]+/([^/#]+)#[0-9]+$`: a whole PR ref.
-pub(super) fn whole_ref(r: &str) -> bool {
+pub(crate) fn whole_ref(r: &str) -> bool {
     let Some((owner, rest)) = r.split_once('/') else {
         return false;
     };

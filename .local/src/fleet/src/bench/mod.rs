@@ -3,6 +3,7 @@
 
 pub mod board;
 pub mod canary;
+pub mod canary_cmd;
 pub mod chain;
 pub mod chain_local;
 pub mod chain_view;
@@ -18,6 +19,7 @@ pub mod findings_text;
 pub mod finished;
 pub mod flow;
 pub mod forecast;
+pub mod forecast_verbs;
 pub mod harvest;
 pub mod holds;
 pub mod inflow;
@@ -36,6 +38,7 @@ pub mod orphans;
 pub mod outcomes;
 pub mod pipeline;
 pub mod prio;
+pub mod progress;
 pub mod prom;
 pub mod prs;
 pub mod prs_view;

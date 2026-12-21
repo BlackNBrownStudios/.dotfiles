@@ -10,7 +10,7 @@ load 'fleet_dispatch_run_holds'
 @test "the fill promotes every #requested row, and promote stamps the asker by notes' chain event log" {
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
-  export DISPATCH_NOTES_INGEST="$SANDBOX/ingest.jsonl" DISPATCH_LOW_WATER=4
+  export DISPATCH_NOTES_INGEST="$SANDBOX/ingest.jsonl"
   # A session's `--want human` (wind-down) is the agent's; a voice note is the human's. Each row carries
   # its id, which the pick's key and promote's stamp both are, as on the agent board.
   jq -cn '{id: "ga-1", action: "added", want: "human", by: "agent", session_id: "s-1"}' > "$DISPATCH_NOTES_INGEST"

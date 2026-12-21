@@ -22,7 +22,7 @@ Each module's first `//!` line says what it reads and for which part; this map o
 |---|---|
 | Overview | `vitals`, `money`, `sites` |
 | Home | `home`, `cards`, `signals`, `pager`, `widget_doc`, `phone`, `bar`, `chain`, `briefing`, `parked_asks` |
-| Daily and Reports | `focus`, `outbox`, `intake`, `intake_review`, `reports`, `proposals` |
+| Daily and Reports | `focus`, `outbox`, `intake`, `intake_review`, `intake_dropped`, `reports`, `proposals` |
 | Log | `actions`, `worklog`, `log_bench`, `intake_trace`, `outcomes`, `audit` |
 | Queue | `queue`, `item_history`, `queue_verdict`, `jobs`, `holds`, `flow`, `pipeline`, `dispatch_now`, `pass_health` |
 | Sessions | `session_table`, `session_page`, `session_actions`, `action_table`, `capacity`, `shepherd`, `transcript`, `fleet` |
@@ -32,6 +32,6 @@ Each module's first `//!` line says what it reads and for which part; this map o
 | Infra: machines and pools | `infra`, `machines`, `machine_page`, `host_now`, `host_history`, `unit_exits`, `pool_page`, `workload`, `jobpods`, `kube_proxy`, `prom` |
 | Infra: providers | `providers` |
 | Infra: CI | `ci`, `builds`, `run_detail`, `run_page`, `pipelines`, `junit`, `cases`, `class_history`, `flake`, `flake_read`, `flake_watch`, `quarantine`, `red_main` |
-| Costs | `costs`, `burn`, `budget`, `fleet_cost`, `gateway`, `sections`, `spend_history`, `spend_work`, `tokens`, `money`, `outbound` |
+| Costs | `costs`, `burn`, `budget`, `fleet_cost`, `gateway`, `sections`, `service_cpu`, `spend_history`, `spend_work`, `tokens`, `money`, `outbound` |
 | Schedules, Settings | `schedules`, `settings`, `settings_page`, `settings_live`, `settings_rows`, `stage_switch`, `app_flags` |
 | Shared by every part | `layout`, `display`, `links`, `reading`, `table`, `count_line`, `text`, `vocab`, `plans`, `areas`, `jsonl` |

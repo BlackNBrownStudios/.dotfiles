@@ -860,8 +860,8 @@ $("flow").addEventListener("keydown", (e) => {
 // rail's answer opens reads as it lands, still beside the table's read.
 const flowQ = queryTab("flow", {
   reads: () => [qPath(), "/api/flow", !qst.projects.length && "/api/queue/projects",
-    lnt.path(), qCandShown() && qcd.path(), qInboxShown() && tri.path(), qIntakeShown() && "/api/log/intake/hours", qIntakeShown() && intakeTab.path(), (qIntakeShown() || qDispatchShown()) && settingsPath(), (qIntakeShown() || qDispatchShown()) && settingsProjectsPath(), qDispatchShown() && DNOW_PATH],
-  keys: [...Q_KEYS, "/api/flow", "/api/queue/projects", LANES_API, Q_CANDS, TRI_API, "/api/log/intake/hours", INTAKE_TRACE_API, "/api/settings", "/api/settings/projects", "/api/dispatch/now"],
+    lnt.path(), qCandShown() && qcd.path(), qInboxShown() && triTable().path(), qIntakeShown() && "/api/log/intake/hours", qIntakeShown() && intakeTab.path(), (qIntakeShown() || qDispatchShown()) && settingsPath(), (qIntakeShown() || qDispatchShown()) && settingsProjectsPath(), qDispatchShown() && DNOW_PATH],
+  keys: [...Q_KEYS, "/api/flow", "/api/queue/projects", LANES_API, Q_CANDS, TRI_API, TRI_DROPPED_API, "/api/log/intake/hours", INTAKE_TRACE_API, "/api/settings", "/api/settings/projects", "/api/dispatch/now"],
   got(p, path) {
     if (Q_KEYS.includes(p.key)) return qTake(p, path);
     if (p.key === "/api/flow") { if (p.data !== undefined) qfl.data = p.data; qfl.err = p.err; if (st.tab === "flow" && p.data) qSync(); return; }
@@ -869,6 +869,7 @@ const flowQ = queryTab("flow", {
     if (p.key === LANES_API) return lnt.take(p);
     if (p.key === Q_CANDS) return qcd.take(p);
     if (p.key === TRI_API) return tri.take(p);
+    if (p.key === TRI_DROPPED_API) return triDropped.take(p);
     if (p.key === "/api/log/intake/hours") { if (p.data !== undefined) fin.hours = p.data; fin.err = p.err; return; }
     if (p.key === INTAKE_TRACE_API) { if (p.path === intakeTab.path() || p.errPath === intakeTab.path()) intakeTab.take(p); return; }
     if (p.key === "/api/settings") { if (p.data !== undefined) sset.data = p.data; sset.err = p.err; }

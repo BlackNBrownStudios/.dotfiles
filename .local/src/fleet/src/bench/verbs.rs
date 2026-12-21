@@ -1,9 +1,11 @@
-//! fleet-bench's findings verbs, native (P243): `findings`, `health`, `loop` and `respond`, registered
-//! in the front (`src/bin/fleet-bench.rs`) and run over findings.rs, findings_text.rs, records.rs and
-//! watch.rs. The bash entry never sees them. Each reads the settings the bash entry's globals held:
-//! `FLEET_BENCH_DIR` (else the bench store), `KPI_THRESHOLDS`, `TRIAGE_WATCHES`, `TRIAGE_WATCH_STATE`,
-//! `SENTINEL_QUARANTINE`, `HEALTH_MANIFEST_CMD` and `BENCH_NOW`.
+//! fleet-bench's native verbs, registered in the front (`src/bin/fleet-bench.rs`): `canary` (P248),
+//! run by bench/canary_cmd, and the findings verbs (P243) `findings`, `health`, `loop` and `respond`,
+//! run over findings.rs, findings_text.rs, records.rs and watch.rs. The bash entry never sees them.
+//! The findings verbs read the settings the bash entry's globals held: `FLEET_BENCH_DIR` (else the
+//! bench store), `KPI_THRESHOLDS`, `TRIAGE_WATCHES`, `TRIAGE_WATCH_STATE`, `SENTINEL_QUARANTINE`,
+//! `HEALTH_MANIFEST_CMD` and `BENCH_NOW`.
 
+use super::forecast_verbs::{flow_verb, vs_verb, waits_verb};
 use super::{findings, findings_text, flow, records, routes, watch};
 use crate::front::Verb;
 use crate::json::Value;
@@ -11,11 +13,15 @@ use crate::queue::add::env;
 use std::path::{Path, PathBuf};
 
 /// The verbs the front runs natively.
-pub const VERBS: [(&str, Verb); 4] = [
+pub const VERBS: [(&str, Verb); 8] = [
+    ("canary", super::canary_cmd::verb),
     ("findings", findings_verb),
+    ("flow", flow_verb),
     ("health", health_verb),
     ("loop", loop_verb),
     ("respond", respond_verb),
+    ("vs", vs_verb),
+    ("waits", waits_verb),
 ];
 
 /// The KPI table's 7d, the window `loop` reads. ledger.sh keeps its own LOOP_WINDOW_S until P251.

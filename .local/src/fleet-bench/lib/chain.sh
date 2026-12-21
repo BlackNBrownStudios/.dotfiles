@@ -412,8 +412,8 @@ ingest_path() {
 # then ended_24h. It is [] when nothing was skipped and null when the chain event log cannot be read.
 # The promote stage gets `promote_24h`, from its own events over the last 24h: {promoted (events), held, refused
 # (distinct rows: a held row is written again on every pass while the hold is on), last_min, by_board: [{project, n}]
-# (top 4), why_top: [{action, why, n}] (the top 3 held and refused reasons, n in distinct rows), low_water
-# (dispatch.LOW_WATER, null when unread), queued (the queued step's wip), holder (the fleet lease holder now, which
+# (top 4), why_top: [{action, why, n}] (the top 3 held and refused reasons, n in distinct rows),
+# queued (the queued step's wip), holder (the fleet lease holder now, which
 # runs promote; null when unread)}; null when the chain event log cannot be read. Why: the promote box on the Flow rail had only a move count (plan why-doesnt-promotehave-any-gentle-graham).
 #
 # The reads are gathered here and computed by `fleet-bench store pipeline-json` (src/bench/pipeline/, which also
@@ -421,7 +421,7 @@ ingest_path() {
 # goes in as a file only when its command answered, so one that did not leaves its numbers null.
 pipeline_json() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads pipeline_json "$@"; return; }
-  local t=$1 d prof='' lw holder ingest args=()
+  local t=$1 d prof='' holder ingest args=()
   d=$(mktemp -d "$BENCH_READ_CACHE/pipeline.XXXXXX") || return 1
   # the stopped object is read whatever the command's status
   { $BENCH_STOPPED_CMD 2>/dev/null || :; } > "$d/stopped"; args+=(--stopped "$d/stopped")
@@ -434,7 +434,6 @@ pipeline_json() {
   ingest=$(ingest_path); [ -r "$ingest" ] && args+=(--ingest "$ingest")
   # A headroom.json older than a pass's 45 minutes is no answer (hub_core::capacity::headroom).
   [ -n "$(find "$BENCH_HEADROOM" -mmin -45 2>/dev/null)" ] && args+=(--headroom "$BENCH_HEADROOM")
-  lw=$($BENCH_SETTINGS_CMD get dispatch.LOW_WATER 2>/dev/null | grep -m1 -xE '0|[1-9][0-9]*') && args+=(--low-water "$lw")
   holder=$("${FLEET_LEASE:-fleet-lease}" holder 2>/dev/null) || holder=''
   kpi_limits > "$d/limits"
   bench_profile && prof=$BENCH_PROFILE

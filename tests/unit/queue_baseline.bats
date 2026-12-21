@@ -97,6 +97,32 @@ J
   jq -e '.stopped["long.service"] | .cpu_s == 691200 and .wall_s == 5259600' <<<"$output"
 }
 
+@test "cpu --record appends the run to the perf store, the running instance added to its unit" {
+  export AGENT_STORE_DIR="$SANDBOX/store"
+  echo '{"agent-web.service":{"uptime_s":3600,"cpu_s":100,"cpu_pct":2.8},"only-up.service":{"uptime_s":60,"cpu_s":6,"cpu_pct":10}}' > "$SANDBOX/running.json"
+  QB_JOURNAL="$SANDBOX/journal.txt" QB_RUNNING="$SANDBOX/running.json" run "$QB" cpu --record P91
+  assert_success
+  f="$SANDBOX/store/perf/cpu.jsonl"
+  [ "$(wc -l < "$f")" -eq 1 ]
+  # agent-web: the stopped run (3720.5 s over 2h) plus the running one (100 s over 1h).
+  jq -e '.label == "P91" and .at == "2026-12-07T12:00:00" and .hours == 24' "$f"
+  jq -e '.units["agent-web.service"] | .runs == 2 and .cpu_s == 3820.5 and .wall_s == 10800 and .running' "$f"
+  jq -e '.units["only-up.service"] | .runs == 1 and .cpu_s == 6 and .running' "$f"
+  # Negative control: a unit with no running instance stays as the journal counted it.
+  jq -e '.units["fleet-state.service"] | .runs == 2 and .cpu_s == 70 and (.running | not)' "$f"
+}
+
+@test "cpu --from-json records a saved run, and refuses one with no label" {
+  export AGENT_STORE_DIR="$SANDBOX/store"
+  echo '{"hours":24,"total_cpu_s":583950,"note":"from the doc","stopped":{"agent-web.service":{"runs":54,"cpu_s":80564.5}}}' > "$SANDBOX/p2.json"
+  QB_NOW="2026-12-07T11:47:00" QB_JOURNAL="$SANDBOX/empty-unread.txt" run "$QB" cpu --from-json "$SANDBOX/p2.json" --record P2
+  assert_success
+  jq -e '.label == "P2" and .note == "from the doc" and .units["agent-web.service"].wall_s == 0' "$SANDBOX/store/perf/cpu.jsonl"
+  run "$QB" cpu --from-json "$SANDBOX/p2.json"
+  assert_failure
+  assert_output --partial 'needs --record'
+}
+
 # runtime and load (stages.md evidence, ar-6544): fakes log their HOME and argv, so a test sees which
 # home each write went to.
 qb_fakes() {

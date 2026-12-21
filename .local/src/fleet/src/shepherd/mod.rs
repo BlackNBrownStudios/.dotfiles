@@ -21,7 +21,7 @@ mod ledger;
 mod pass;
 mod receipts;
 mod routes;
-mod rows;
+pub(crate) mod rows;
 mod say;
 mod score;
 mod screen;

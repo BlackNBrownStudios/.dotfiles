@@ -13,11 +13,11 @@ pub(super) const CAUSE: &str = ":local-auth-state-gh-workflow";
 /// The words that name the gh token's scope itself. human-actions.conf's row also matches a loose
 /// "add ... workflow scope", which a design question can carry, so a derived blocker routes only on these.
 pub(super) const WORDS: &str = "gh auth (refresh|login)[^.;]*(-s|--scopes?)[ =]*workflow|token[^.;?]*workflow scope|workflow scope[^.;?]*token";
-const TAG: &str = "needs:workflow-scope";
+pub(crate) const TAG: &str = "needs:workflow-scope";
 
 /// Tags `tags` plus the workflow-scope tag, or None when they carry it already: an item already kept
 /// on a scoped host that still lacks the scope is the human's to fix, and a requeue would loop.
-fn with_tag(tags: &str) -> Option<String> {
+pub(crate) fn with_tag(tags: &str) -> Option<String> {
     let mut t: Vec<&str> = tags.split_whitespace().collect();
     if t.contains(&TAG) {
         return None;

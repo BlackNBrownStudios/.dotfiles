@@ -1,11 +1,11 @@
 //! The test picker's reads of shell text (plan plesa-wlak-me-through-expressive-hamster P199,
-//! P211, P212, P213): `tests/pick.sh`, `.local/lib/test-pick.sh` and `tests/pick-trace.sh` call them as
-//! `agent-core pick <verb>`. [`uncomment`] is the comment strip test-pick.sh and release-state read
+//! P211, P212, P213): the judge (fleet::test_pick, P214) reads them in process, and `tests/pick.sh`,
+//! `.local/lib/test-pick.sh` and `tests/pick-trace.sh` call them as `agent-core pick <verb>`. [`uncomment`] is the comment strip test-pick.sh and release-state read
 //! every script through; [`span`] reads a file's function spans, [`code`] a line as code, [`reads`]
 //! answers which functions a diff touches or names a word and whether a text calls one, [`graph`]
 //! reads which files source which, [`close`] closes touched names over the calls of a set of files,
 //! [`trace`] sums the function trace's scope and [`trace_read`] reads a change against its map, and
-//! [`state`] builds what test-pick.sh matches a test against for one change list (P213).
+//! [`state`] builds what the judge matches a test against for one change list (P213).
 
 pub mod close;
 pub mod code;
@@ -72,7 +72,7 @@ pub(crate) fn sep_before(s: &[u8], p: usize, set: &[u8]) -> bool {
 }
 
 /// The records awk reads from `text`: its lines split at `\n`, a final newline ending the last one.
-pub(crate) fn records(text: &[u8]) -> Vec<&[u8]> {
+pub fn records(text: &[u8]) -> Vec<&[u8]> {
     let mut v: Vec<&[u8]> = text.split(|b| *b == b'\n').collect();
     if text.is_empty() || text.ends_with(b"\n") {
         v.pop();

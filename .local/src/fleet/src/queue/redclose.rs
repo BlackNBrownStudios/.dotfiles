@@ -175,8 +175,8 @@ fn red_causes_file(p: &dyn Progs, causes: &Causes, f: &Path) -> Result<bool, Str
     Ok(out.is_some())
 }
 
-/// ADOPT_WATCHES, its env var of that name else the default.
-fn adopt_watches() -> Vec<String> {
+/// ADOPT_WATCHES, its env var of that name else the default (also fleet-dispatch adopt-prs's recheck).
+pub(crate) fn adopt_watches() -> Vec<String> {
     let env = std::env::var("ADOPT_WATCHES").unwrap_or_default();
     let list = if env.trim().is_empty() {
         ADOPT_WATCHES.to_string()

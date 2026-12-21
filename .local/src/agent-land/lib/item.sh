@@ -347,6 +347,53 @@ record_closed_row() {
   echo "item-row: recorded $proj:$1 from the body's Task: line, a row already closed"
 }
 
+# landed_row: an item with no row (none recorded, none linked from a Task: line, none taken) gets one for the PR
+# it landed, so the version roll and `hub releases check` name the PR: unity-core-playground #3792, #3795 and #3804
+# were named by no row (ar-10649). The row is added on its project's agent board from the item's title (else its
+# task's first line), typed by `ptask propose`, under the vouched --origin agent-land that admission row
+# notes-admit-landed lets past the outbox, evidence gate, pause and cause door; it is recorded as the item's row, and
+# the board step closes it with the PR as proof. Left out: an item whose row waits in the outbox (intake:, which
+# inbox-triage files and links), and the work with a record of its own that agent-queue's add_story files no row for
+# (fleet src/queue/addrun.rs story): a job, a board: or ask: item, a canary or a trainee. A twin (add exits 3) is not
+# adopted: it is a word match, and closing it with this PR would close an open row for other work. The PR is merged,
+# so a step that fails is a line with the command, never a failed landing.
+landed_row() {
+  local proj board prof w text tags out rc=0 id
+  [ -z "$row" ] || return 0
+  [ "$(jq -r '[(.mode // "") == "job", ((.from // "") | test("^(board|ask):") or . == "canary" or . == "trainee"),
+    (.takes // "") != "", (.intake // "") != ""] | any' <<<"$it")" = false ] || return 0
+  proj=$(jq -r '.project // ""' <<<"$it")
+  board=$(project_board "$proj")
+  [ -n "$board" ] || return 0 # a project with no board has no row for a release to read
+  prof=$(project_field "$board" lab)
+  w=(); [ -z "$prof" ] || w=(--profile "$prof")
+  w+=(ptask "$board" --owner agent)
+  text=$(jq -r 'if (.title // "") != "" then .title else [(.task // "") | splits("\n") | select(test("\\S"))][0] // "" end' <<<"$it")
+  [ -n "$text" ] || { echo "item-row: $item has no title or task to name a row by, so #$pr gets no row"; return 0; }
+  text=$(notes "${w[@]}" propose -- "$text" 2>&1) || { echo "item-row: no row proposed for $item ($(lastline "$text")), so #$pr gets no row"; return 0; }
+  [ -n "$text" ] || { echo "item-row: notes proposed an empty title for $item, so #$pr gets no row"; return 0; }
+  tags=$(jq -r '"#" + (.priority // "" | select(test("^(urgent|high|normal|low)$")) // "normal")
+    + " " + ([(.tags // "") | scan("#size/[a-z]+")][0] // "#size/s")' <<<"$it")
+  out=$(notes "${w[@]}" add --origin agent-land --detail "item: $item" -- "$text $tags" 2>&1) || rc=$?
+  # The id token of the row's trailing marker, as credit-backfill reads it; a twin (3) prints the row it matched.
+  id=$(sed -nE '/.*<!--(.*[[:space:]])?id:([^[:space:]]+).*/{s//\2/p;q;}' <<<"$out")
+  if [ "$rc" = 4 ]; then
+    echo "item-row: the row for #$pr went to the outbox (--origin agent-land not vouched), so inbox-triage files it open: close it then with --proof pr:$pr_ref"
+    return 0
+  fi
+  if [ "$rc" = 3 ]; then
+    echo "item-row: the row for #$pr twins open row $board:${id:-?}, so nothing was added: if that row is this work, agent-queue set $item row=$board:${id:-<id>}, then re-run agent-land $pr --item $item"
+    return 0
+  fi
+  [ "$rc" = 0 ] && [ -n "$id" ] ||
+    { echo "item-row: no row added for #$pr ($(lastline "$out")); by hand: notes ${w[*]} add -- \"$text $tags\", then agent-queue set $item row=$board:<id>"; return 0; }
+  out=$(aq_retry set "$item" "row=$board:$id" owner=agent ${prof:+"profile=$prof"} 2>&1) ||
+    { echo "item-row: $board:$id added for #$pr, not recorded ($(lastline "$out")): agent-queue set $item row=$board:$id; notes ${w[*]} done $id --proof pr:$pr_ref"; return 0; }
+  it=$(land_item_json) || exit 1
+  set_row
+  echo "item-row: added $board:$id for #$pr, an item with no row"
+}
+
 # DEPLOY_SSH_QUOTE: a step `ssh [opts] <host> <cmd> ... '<arg>'`, a quote in its remote command after the first word,
 # before any | & ; < or > (from there it is local). ssh joins its args into one string that the remote shell parses
 # again, so the quotes are lost and a ? * [ or {} globs: zsh exits 1 "no matches found" on a healthy host
@@ -642,32 +689,15 @@ row_closed() {
 }
 
 # close_rows <id>...: each row still open on a board closes with this PR as proof, as the item's own row
-# does, unless another open item works it. A row notes refuses for open children is un-started, as the
-# item's own row is (`agent-queue store row-parent-unstart`). The PR is merged by now, so a row it cannot close is a line
-# with the command, never a failed landing.
+# does, unless another open item works it; a row notes refuses for open children is un-started, as the item's own
+# row is. `agent-queue close-merged` is the one close on a merge (fleet src/queue/closerows.rs): it says a line a row,
+# and the PR is merged by now, so a row it cannot close is a line with the command, never a failed landing.
 close_rows() {
-  local ids feed id hit prof proj lane out flag other
-  ids=$(printf '%s\n' "$@")
-  feed=$(notes board --json 2>/dev/null) || { echo "rows: notes board --json failed; close by hand: $(paste -sd' ' <<<"$ids")"; return 0; }
-  while IFS= read -r id; do
-    hit=$(jq -r --arg id "$id" '[.rows[]? | select(.id == $id)] | if length == 1 then .[0] | [.profile // "", .project // "", .owner // ""] | join("\u001f") else empty end' <<<"$feed" 2>/dev/null) ||
-      { echo "rows: notes board --json was not JSON; close by hand: $(paste -sd' ' <<<"$ids")"; return 0; }
-    if [ -z "$hit" ]; then echo "rows: $id is not one open row on any board, left as is"; continue; fi
-    IFS=$'\x1f' read -r prof proj lane <<<"$hit"
-    flag=(); [ "$lane" = agent ] && flag=(--owner agent)
-    other=$(row_worker "$proj:$id") || { echo "rows: agent-queue owner-check failed, so $id is not known free of another open item; close by hand: notes --profile $prof ptask $proj ${flag[*]:+${flag[*]} }done $id --proof pr:${pr_ref:-$pr}"; continue; }
-    if [ -n "$other" ]; then
-      echo "rows: $id left open, $other still works it (if it is dropped: notes --profile $prof ptask $proj ${flag[*]:+${flag[*]} }done $id --proof pr:${pr_ref:-$pr})"
-      continue
-    fi
-    if out=$(notes --profile "$prof" ptask "$proj" "${flag[@]}" done "$id" --proof "pr:${pr_ref:-$pr}${merged:+ commit:${merged:0:12}}" 2>&1); then
-      echo "rows: closed $id on $proj"
-    elif agent-queue store row-parent-unstart --slug "${item:-rows}" --key "$id" --error "$out" -- --profile "$prof" ptask "$proj" "${flag[@]}"; then
-      :   # refused for open children: un-started, it closes with the last of them (ar-8343, as the board step since ar-7955)
-    else
-      echo "rows: $id not closed ($(lastline "$out")): notes --profile $prof ptask $proj ${flag[*]:+${flag[*]} }done $id --proof pr:${pr_ref:-$pr}"
-    fi
-  done <<<"$ids"
+  local out rc=0
+  out=$(aq_retry close-merged ${item:+--slug "$item"} --pr "${pr_ref:-$pr}" ${merged:+--commit "$merged"} "$@") || rc=$?
+  [ -z "$out" ] || printf '%s\n' "$out"
+  # Exits 1 to 5 are a row's own, said in its line; any other is the verb failing (a busy lock, a bad call), which says nothing.
+  [ "$rc" -le 5 ] || echo "rows: agent-queue close-merged failed (exit $rc); close by hand: $*"
 }
 
 # close_plan_rows: once --plan has no open phase left, each row on its `rows:` line closes (plan_rows_due).
