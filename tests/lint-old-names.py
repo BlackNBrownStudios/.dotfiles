@@ -21,7 +21,8 @@ an inventory (tests/doc_inventory.py), which names files and teaches no command.
 
 A refused form (ar-11073) is a `kblab <noun> <verb>` at command position that is not a leaf in
 tests/fixtures/kblab-verbs.tsv (the same test writes it), or one whose leaf is a row, which takes
-key=value, given a flag other than the grammar's own (`kblab item bump --priority high`). The base is
+key=value, given a flag other than the grammar's own (`kblab item bump --priority high`), or one whose
+leaf is a tool in a row's place given that row's key=value (`kblab item add project=lab`). The base is
 read with its own list, so a leaf that stops taking what the docs teach fails too, not only a doc that
 teaches it wrong; every doc naming kblab is then counted, not only the changed ones.
 
@@ -203,7 +204,7 @@ def uses(routes, text):
 
 
 def load_verbs(text):
-    """`<noun> <verb>` -> row or tool, of a kblab-verbs.tsv text; empty when there is none."""
+    """`<noun> <verb>` -> row, or tool and the row keys it refuses, of a kblab-verbs.tsv text; empty when there is none."""
     return dict(ln.split("\t", 1) for ln in (text or "").splitlines() if "\t" in ln)
 
 
@@ -227,6 +228,12 @@ def refused(verbs, text):
             for flag in (w.strip("[]").split("=")[0] for w in ws[3:]):
                 if flag.startswith("-") and flag not in ROW_FLAGS:
                     out.append((n, f"kblab {leaf} {flag}", [f"it takes key=value: kblab {leaf} --help"]))
+                    break
+        else:
+            keys = verbs[leaf].split()[1:]
+            for key in (w.strip("[]").split("=")[0] for w in ws[3:ws.index("--") if "--" in ws else None] if "=" in w):
+                if key in keys:
+                    out.append((n, f"kblab {leaf} {key}=", [f"it takes flags: kblab {leaf} --help"]))
                     break
     return out
 
@@ -411,7 +418,7 @@ def controls():
     expect("`fleet-sessions [^ ]*`\n", [], "a pattern with a negated class")
     expect("<!-- inventory -->\n| `agent-land` |\n# Next\n`agent-land`\n", ["agent-land"], "an inventory, up to its next heading")
 
-    leaves = load_verbs("item add\ttool\nitem bump\trow\n")
+    leaves = load_verbs("item add\ttool project task\nitem bump\trow\n")
 
     def refuses(text, want, why):
         got = [use for _, use, _ in refused(leaves, text)]
@@ -424,6 +431,8 @@ def controls():
     refuses("`kblab nosuch list`\n", ["kblab nosuch list"], "a noun the tree lacks")
     refuses("`kblab item bump x priority=high --yes --dry-run`\n", [], "a row's key=value and the grammar's flags")
     refuses("`kblab item add --running \"x\"`\n", [], "a tool's own flag")
+    refuses("`kblab item add project=lab task=\"x\"`\n", ["kblab item add project="], "a row's key=value on the tool in its place")
+    refuses("`kblab item add --project lab -- \"task=x\"`\n", [], "task text after --")
     refuses("`kblab <noun> <verb>`, `kblab completion zsh`, `kblab item`\n", [], "the grammar, a built-in and a noun")
 
     d = tempfile.mkdtemp(prefix="old-names.")

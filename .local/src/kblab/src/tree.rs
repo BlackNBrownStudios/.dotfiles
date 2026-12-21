@@ -79,6 +79,17 @@ impl Backend {
         matches!(leaf, Leaf::Row(d) if d.cli.contains(&self.runs().as_str()))
     }
 
+    /// The `key=value` keys of the row this leaf takes the place of: the row's form, refused here,
+    /// since the tool would read each as plain text (`task=` words as an item's title).
+    pub fn row_keys(&self) -> Vec<&'static str> {
+        action_table::table()
+            .into_iter()
+            .filter(|d| d.noun == self.noun && d.verb == self.verb)
+            .filter(|d| self.stands_in_for(&Leaf::Row(*d)))
+            .flat_map(|d| d.params.iter().map(|p| p.name))
+            .collect()
+    }
+
     /// This leaf asking for `confirm` before it runs.
     pub const fn asks(self, confirm: Confirm) -> Backend {
         Backend { confirm, ..self }
@@ -351,7 +362,8 @@ impl Tree {
     }
 
     /// Every leaf and whose words it takes, `<noun> <verb> TAB row|tool` a line, sorted: a row takes
-    /// `key=value`, a tool its own flags. The docs lint reads it as `tests/fixtures/kblab-verbs.tsv`
+    /// `key=value`, a tool its own flags, and a tool in a row's place then names the row's keys it
+    /// refuses (`tool project task`). The docs lint reads it as `tests/fixtures/kblab-verbs.tsv`
     /// and fails a doc that teaches a form the grammar refuses.
     #[cfg(test)]
     pub fn verbs(&self) -> String {
@@ -359,8 +371,8 @@ impl Tree {
         for n in &self.nouns {
             for v in &n.verbs {
                 let takes = match v.leaf {
-                    Leaf::Row(_) => "row",
-                    Leaf::Backend(_) => "tool",
+                    Leaf::Row(_) => "row".to_string(),
+                    Leaf::Backend(b) => [vec!["tool"], b.row_keys()].concat().join(" "),
                 };
                 lines.push(format!("{} {}\t{takes}\n", n.word, v.word));
             }
@@ -755,7 +767,8 @@ mod tests {
         let flush = action_table::find("flush").unwrap();
         let own = Tree::from(vec![flush], &[OWN]);
         assert!(own.duplicates().is_empty());
-        assert_eq!(own.verbs(), "pager flush\ttool\n");
+        let verbs = own.verbs();
+        assert!(verbs.starts_with("pager flush\ttool"), "{verbs}");
         let other = Tree::from(vec![flush], &[OTHER]);
         assert_eq!(other.duplicates(), ["pager flush"]);
     }
@@ -873,7 +886,7 @@ mod tests {
             (&routes, "agent-queue list\tkblab item list\n"),
             (&routes, "notes ptask {target} list\tkblab board list\n"),
             (&routes, "agentctl stop\tkblab runner stop\n"),
-            (&verbs, "item add\ttool\n"),
+            (&verbs, "item add\ttool project "),
             (&verbs, "item bump\trow\n"),
         ] {
             assert!(list.contains(line), "no {line:?} in {list}");

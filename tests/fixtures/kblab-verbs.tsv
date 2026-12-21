@@ -78,7 +78,7 @@ intake outbox-restore	row
 intake propose	row
 intake review	row
 intake view	row
-item add	tool
+item add	tool project mode priority tags run task after
 item bump	row
 item cancel	row
 item comment	row
