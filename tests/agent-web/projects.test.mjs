@@ -676,7 +676,7 @@ test("the board draws the page the server sends with its pager, a write names th
   ctx.sent = [];
   click("b-root", { start: "4" });
   await settle();
-  assert.ok(ctx.sent.some((s) => s.u === "/api/board" && JSON.parse(s.body).raw === "- [ ] r34"), "the action index is into the page sent");
+  assert.ok(ctx.sent.some((s) => s.u === "/api/action/board-write" && JSON.parse(s.body).raw === "- [ ] r34"), "the action index is into the page sent");
   vm.runInContext(`bst.feed = { ...bst.feed, rows: [], table: { ...bst.feed.table, shown: 0 } }; bst.render();`, ctx);
   assert.match(read().rows, /<div class="kb-card muted">No row on all\.<\/div>/, "on all with no search there is nothing to clear (table.test covers Show all)");
 });

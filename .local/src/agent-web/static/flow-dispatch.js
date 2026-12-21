@@ -32,8 +32,8 @@ function controlsBody(g) {
   return tblPanel(tblHead(t.table, CONTROLS_COLS), rows, "setrows");
 }
 
-// A project's focus: normal, or focus for a length; a pick posts the Projects tab's own route
-// (/api/projects/prio), which `notes projects --prio` writes. A focus in force reads as its end.
+// A project's focus: normal, or focus for a length, through the project-focus action row.
+// A focus in force reads as its end.
 function controlsFocus(r, hours) {
   const on = r.prio === "focus";
   return [["normal", "normal"], [on ? "keep" : "focus", on ? `focus until ${r.focus_until || "?"}` : "focus"], ...hours.map((h) => [`focus:${h}`, `focus ${h}h`])];

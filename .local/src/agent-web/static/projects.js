@@ -75,14 +75,14 @@ async function pFocusGo() {
   if (mutating(P_FOCUS_DLG)) return;
   dialogSay(P_FOCUS_DLG, "");
   try {
-    await mutate({ route: "/api/projects/prio", pending: P_FOCUS_DLG, params: { profile, name, prio: "focus", ...(hours ? { hours: Number(hours) } : {}) }, invalidates: P_WRITES, throws: true });
+    await mutate({ action: "project-focus", pending: P_FOCUS_DLG, params: { profile, target: name, prio: "focus", ...(hours ? { hours: String(hours) } : {}) }, invalidates: P_WRITES, throws: true });
   } catch (e) { dialogSay(P_FOCUS_DLG, e.message); return; }
   pst.pfmsg = "";
   dialogClose(P_FOCUS_DLG);
 }
 async function pFocusClear(key) {
   const [profile, name] = key.split("/");
-  try { await mutate({ route: "/api/projects/prio", params: { profile, name, prio: "normal" }, invalidates: P_WRITES, throws: true }); pst.pfmsg = ""; } catch (e) { pst.pfmsg = e.message; }
+  try { await mutate({ action: "project-focus", params: { profile, target: name, prio: "normal" }, invalidates: P_WRITES, throws: true }); pst.pfmsg = ""; } catch (e) { pst.pfmsg = e.message; }
   renderProjects();
 }
 
