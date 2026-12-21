@@ -328,6 +328,39 @@ test("Flow is said once: the rail's head is Stats' first line in its tone, and a
   } finally { run("qfl.data = null; qfl.node = null"); }
 });
 
+test("the Stats button counts Stats' red and amber lines, red when one is red, so a held stage shows on Work", () => {
+  try {
+    const strip = (o) => drawStrip(rail(o)).match(/<button role="tab" data-itab="stats"[^]*?<\/button>/)?.[0];
+    assert.match(drawStrip(rail()), /<div class="seg fseg istrip kb-scroll" role="tablist"><button role="tab" data-itab="work" class="on" aria-selected="true"/, "Work is the inner tab a bare #flow opens");
+    assert.match(strip(), /title="1 needs a look">Stats <span class="pill bad">1<\/span><\/button>$/, "the red head");
+    const said = [{ line: sh("note", "22 more could start."), tone: "warn", to: "", run: "" }];
+    assert.match(strip({ head: { text: sh("note", "Bottleneck: up next."), tone: "warn", key: "queued" }, links: { dispatch: { said } } }), /Stats <span class="pill warn">2<\/span>/, "amber when none is red");
+    assert.match(strip({ head: null, stages_error: sh("note", "holds: denied") }), /Stats <span class="pill bad">1<\/span>/, "a read that failed counts red");
+    // NEGATIVE CONTROL: nothing wrong, no count.
+    assert.match(strip({ head: null }), /^<button role="tab" data-itab="stats" class="" aria-selected="false" tabindex="-1">Stats<\/button>$/);
+  } finally { run("qfl.data = null; qfl.node = null"); }
+});
+
+test("Stats reads the lanes and none of Work's panels; Work reads its picked panel and no lanes", async () => {
+  load();
+  reply = (url) => (url.startsWith("/api/tasks/inbox") ? noRows() : data);
+  try {
+    const reads = async (inner) => {
+      run(`st.arg = ${JSON.stringify(inner)}; qfl.node = "inbox"; queryStale(() => true)`);
+      asked = [];
+      await run("flowQ.show()");
+      await settle();
+      return asked;
+    };
+    const stats = await reads("stats");
+    assert.ok(stats.some((u) => u.startsWith("/api/flow/lanes")), "the lanes: " + stats.join(" "));
+    assert.ok(!stats.some((u) => u.startsWith("/api/tasks/inbox")), "no inbox lines on Stats: " + stats.join(" "));
+    const work = await reads("");
+    assert.ok(work.some((u) => u.startsWith("/api/tasks/inbox")), "the picked inbox's lines: " + work.join(" "));
+    assert.ok(!work.some((u) => u.startsWith("/api/flow/lanes")), "no lanes on Work: " + work.join(" "));
+  } finally { reply = {}; run("st.arg = ''; qfl.node = null"); }
+});
+
 // hub_core::tasks::Row's COLUMNS, in its order. The server sends them all; the page draws the
 // ones its state labels (queue.js Q_COLS, CAND_COLS; triage.js TRI_COLS), in this order.
 const QCOLS = ["section", "type", "area", "title", "epic", "priority", "state", "when", "project", "owner", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows", "stage", "source", "worker", "account", "order", "in", "run", "hold", "pr", "ci", "stuck", "status", "start", "why", "blocked", "closed", "answer", "plan", "cost", "finished"];
