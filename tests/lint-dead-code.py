@@ -38,6 +38,9 @@ import subprocess
 import sys
 from collections import Counter
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", ".local", "lib"))
+from rust_text import rust_code  # noqa: E402
+
 # A body brace or paren after the () marks a definition: a bare `cleanup()` call line in Python or awk is a caller.
 SH_DEF = re.compile(r'^\s*(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(\)\s*[{(]')
 PY_DEF = re.compile(r'^def\s+([A-Za-z][A-Za-z0-9_]*)\s*\(')
@@ -49,7 +52,6 @@ COMMENT = re.compile(r'^\s*(?:#|//)')
 # A backslash escape ends a word: $'\nwp_main' calls wp_main, not nwp_main.
 ESCAPE = re.compile(r'\\.')
 CFG = re.compile(r'#\s*\[\s*cfg\s*\(([^\]]*)\)\s*\]')
-RAW = re.compile(r'b?r(#*)"')
 # A file whose inner attribute gates it on test is test code from its first line.
 FILE_TEST = re.compile(r'^\s*#!\[\s*cfg\s*\((?:any\s*\()?\s*test\b', re.M)
 USE = re.compile(r'\buse\s[^;]*;')
@@ -89,52 +91,6 @@ def in_tests(rel):
 def blank(text, a, b):
     """text with [a, b) turned to spaces, its newlines kept, so every offset and line stays where it was."""
     return text[:a] + re.sub(r'[^\n]', ' ', text[a:b]) + text[b:]
-
-
-def rust_code(text):
-    """(code, words): text with every comment and string or char literal blanked, which brace matching
-    reads, and text with only its comments blanked, which callers are counted from. A name in a string is
-    a caller: serde's `serialize_with = "crate::display::as_text_opt"` calls that fn."""
-    out, kept = [], []
-    i, n = 0, len(text)
-    while i < n:
-        c = text[i]
-        two = text[i:i + 2]
-        start = i
-        if two == "//":
-            i = text.find("\n", i)
-            i = n if i < 0 else i
-        elif two == "/*":
-            depth, i = 1, i + 2
-            while i < n and depth:
-                if text.startswith("/*", i):
-                    depth, i = depth + 1, i + 2
-                elif text.startswith("*/", i):
-                    depth, i = depth - 1, i + 2
-                else:
-                    i += 1
-        elif (m := RAW.match(text, i)) and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
-            end = text.find('"' + m.group(1), m.end())
-            i = n if end < 0 else end + 1 + len(m.group(1))
-        elif c == '"':
-            i += 1
-            while i < n and text[i] != '"':
-                i += 2 if text[i] == "\\" else 1
-            i += 1
-        elif c == "'" and i + 1 < n and text[i + 1] == "\\":
-            end = text.find("'", i + 3)
-            i = n if end < 0 else end + 1
-        elif c == "'" and i + 2 < n and text[i + 2] == "'":
-            i += 3
-        else:
-            out.append(c)
-            kept.append(c)
-            i += 1
-            continue
-        gone = re.sub(r'[^\n]', ' ', text[start:i])
-        out.append(gone)
-        kept.append(gone if c == "/" else text[start:i])
-    return "".join(out), "".join(kept)
 
 
 def strip_test_items(code, words):

@@ -10,7 +10,7 @@ the pair has at most <max> such paths. With --base <ref>, a max the base's conf 
 two, so a PR cannot raise its own cap. Why: once each tool is its own crate (epic ar-10964), an import up a layer is a
 dependency cycle Cargo cannot build, and the queue (layer 1) importing ask and acct (layer 2) is what P3 removes.
 
-Comments, string and char literals are blanked first, so a doc comment naming `crate::ask` imports nothing. A
+Comments, string and char literals are blanked first (.local/lib/rust_text.py), so a doc comment naming `crate::ask` imports nothing. A
 `super::` path that climbs out of its tool is not read: every cross-tool import in the crate today goes by `crate::`.
 
 Usage: lint-layers.py [-C <dir>] [--base <ref>]   (prints file:line: text per upward import, and each conf error;
@@ -24,50 +24,11 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', '.local', 'lib'))
+from rust_text import rust_code  # noqa: E402
 from shape_conf import COUPLING_CONF, parse_coupling_conf  # noqa: E402
 
 SRC = '.local/src/fleet/src'
 PATH = re.compile(r'\bcrate\s*::\s*(\w+|\{)')
-RAW_STR = re.compile(r'b?r(#*)"')
-CHAR = re.compile(r"b?'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}|.)|[^\\'\n])'")
-
-
-def blank(text):
-    """The text with comments and string and char literals turned to spaces, newlines kept, so a line number
-    still points at the source line. Block comments nest, as Rust's do."""
-    out, i, n = [], 0, len(text)
-    while i < n:
-        c, two = text[i], text[i:i + 2]
-        if two == '//':
-            j = text.find('\n', i)
-            j = n if j < 0 else j
-        elif two == '/*':
-            depth, j = 1, i + 2
-            while j < n and depth:
-                if text.startswith('/*', j):
-                    depth, j = depth + 1, j + 2
-                elif text.startswith('*/', j):
-                    depth, j = depth - 1, j + 2
-                else:
-                    j += 1
-        elif (m := RAW_STR.match(text, i)) and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == '_')):
-            end = '"' + m.group(1)
-            j = text.find(end, m.end())
-            j = n if j < 0 else j + len(end)
-        elif c == '"':
-            j = i + 1
-            while j < n and text[j] != '"':
-                j += 2 if text[j] == '\\' else 1
-            j += 1
-        elif c == "'" and (m := CHAR.match(text, i)):
-            j = m.end()
-        else:
-            out.append(c)
-            i += 1
-            continue
-        out.append(''.join(ch if ch == '\n' else ' ' for ch in text[i:j]))
-        i = j
-    return ''.join(out)
 
 
 def group_names(code, start):
@@ -121,7 +82,7 @@ def base_caps(root, base):
         return {}
 
 
-def check(root, base=None):
+def upward_imports(root, base=None):
     """The problems as lines to print: each upward import over its cap, and each conf error."""
     try:
         with open(os.path.join(root, COUPLING_CONF)) as f:
@@ -143,7 +104,7 @@ def check(root, base=None):
             with open(path, encoding='utf-8', errors='replace') as f:
                 text = f.read()
             lines = text.split('\n')
-            for n, name in imports(blank(text)):
+            for n, name in imports(rust_code(text)[0]):
                 dst = tool_of.get(name)
                 if dst and dst != src and layer[dst] > layer[src]:
                     sites.setdefault((src, dst), []).append(f'{os.path.relpath(path, root)}:{n}: {lines[n - 1].strip()}')
@@ -158,7 +119,7 @@ def check(root, base=None):
     return problems
 
 
-def self_test():
+def controls():
     """The planted controls: an upward import, one inside a multi-line group, and a cap overrun each fail; the same
     tree with them blanked into comments and strings, a sideways and a downward import passes."""
     conf = ('layer 1 agent-queue\nlayer 2 agent-ask claude-acct\nlayer 3 fleet-bench\n'
@@ -178,7 +139,7 @@ def self_test():
                 os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
                 with open(os.path.join(root, rel), 'w') as f:
                     f.write(body)
-            got = check(root)
+            got = upward_imports(root)
         if (got != []) if name == 'clean' else not (got and got[0].startswith('agent-queue (layer 1) imports')):
             print(f'lint-layers self-test: the {name} tree {"failed" if got else "passed"}: {got}', file=sys.stderr)
             ok = False
@@ -188,7 +149,7 @@ def self_test():
 def main(argv):
     root, base = '.', None
     if argv == ['--self-test']:
-        return self_test()
+        return controls()
     while argv:
         if argv[0] == '-C' and len(argv) > 1:
             root, argv = argv[1], argv[2:]
@@ -197,7 +158,7 @@ def main(argv):
         else:
             print(__doc__.split('\n\n')[-1], file=sys.stderr)
             return 2
-    problems = check(root, base)
+    problems = upward_imports(root, base)
     for p in problems:
         print(p)
     return 1 if problems else 0
