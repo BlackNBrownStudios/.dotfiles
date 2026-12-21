@@ -240,8 +240,6 @@ WATCH_KEY_JQ=$(jq -rn --arg e "$WATCH_KEY_ERE" '$e | tojson')   # a watch red's 
 . "$HERE/../lib/fan-out.sh"   # fan_out, here too: a test's stub FLEET_HOSTS_LIB carries none
 # shellcheck source=../lib/agent-store.sh
 . "$HERE/../lib/agent-store.sh"   # store_dir: the stores below, each by its registry name
-# shellcheck source=../lib/pr-slug.sh
-. "$HERE/../lib/pr-slug.sh"   # pr_item_slug, validate_item_slug: the slugs adopt-prs and validate file items under
 export DISPATCH_WORKERS="${DISPATCH_WORKERS:-$HOME/.config/fleet-dispatch/workers.json}"
 export DISPATCH_KINDS="${DISPATCH_KINDS:-$HOME/.config/fleet-dispatch/kinds.json}"   # per row type: rank, entry, rung, exit, enabled (load_kinds)
 export DISPATCH_CLASSES="${DISPATCH_CLASSES:-$HOME/.config/fleet-dispatch/classes.json}"   # its `idle_pool` knob: the pools whose idle slots rank rows (load_pool_idle)
@@ -642,8 +640,6 @@ IN_FORCE_JQ="$JQ_EPOCH"'
 GATEWAY_LAUNCHERS='["opencode","claude-lazer"]'
 SPENDS_GATEWAY_JQ='(.agent // "claude") as $a | ($map[0].harnesses[$a].launcher // $a) as $l | $gl | index($l) != null'
 
-# shellcheck source=../src/fleet-dispatch/validate.sh
-. "$HERE/../src/fleet-dispatch/validate.sh"   # validate_task: a validate item's brief
 
 # The rollup reads three inputs, each a TSV line per cause: the cause (its stamp key), the row title, the
 # count of its new events, the per-pair counts, the harnesses, one reason as written, and its kind
@@ -721,7 +717,7 @@ PR_STATE_JSON=state,mergeCommit,headRefOid,statusCheckRollup,mergeable
 PR_STATE_JQ="$CI_JQ"' [.state, (.mergeCommit.oid // "-"), (.headRefOid // "-"),
   (if infra then "INFRA" else ci end), (.mergeable // "-"), red_runs, red] | join(" ")'
 
-# Where Sentinel keeps the state of ADOPT_WATCHES (agent-queue store adopt-watches): cmd_adopt_prs runs once for each probe
+# Where Sentinel keeps the state of ADOPT_WATCHES (agent-queue store adopt-watches): the pass runs adopt-prs once for each probe
 # of one while it reads TRIP (adopt_due).
 : "${ADOPT_WATCH_DIR:=$HOME/.local/state/watch-companion}"
 

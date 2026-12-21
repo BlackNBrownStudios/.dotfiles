@@ -163,6 +163,23 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_equal "$(jq -r '"\(.slug) \(.held.by) \(.held.lock)"' <<<"$output" | sort)" "$(printf 'dup early agent-runtime:.local/bin/agent-land\nsame early agent-runtime:lib/a.sh')"
 }
 
+# 2026-12-19 (ar-10654): the gate tag #at/2026-12-19/0600 read as a path of two directories, so two rows gated on one hour held
+# the same lock and one waited on the other.
+@test "runnable: gate tags and their untagged forms name no file, so two items on one #at hour both start (ar-10654)" {
+  task_item one '' queued agent-runtime 'fix a #at/2026-12-19/0600'
+  task_item two '' queued agent-runtime 'fix b #at/2026-12-19/0600 #ask/ar-1/go #pr/o/x/31 and (#at/1), pr/o/x/3 and at/2026-12-19/0600'
+  # NEGATIVE CONTROL: a real path beside the tags is still a lock, and a tag glued to a path leaves the path.
+  task_item real1 '' queued agent-runtime 'edit lib/a.sh #at/2026-12-19/0600'
+  task_item real2 '' queued agent-runtime 'edit lib/a.sh#L10 #ask/ar-1/go'
+  task_item dir1 '' queued agent-runtime 'edit ask/x/due.rs and after/plugin/y.lua'
+  task_item dir2 '' queued agent-runtime 'fix after/plugin/y.lua'
+  run runnable
+  assert_success
+  assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'dir1,one,real1,two'
+  run runnable_held
+  assert_equal "$(jq -r '"\(.slug) \(.held.by) \(.held.lock)"' <<<"$output" | sort)" "$(printf 'dir2 dir1 agent-runtime:after/plugin/y.lua\nreal2 real1 agent-runtime:lib/a.sh')"
+}
+
 @test "lock_holders: an item with a PR open holds the PR's files, read once for the cache lifetime; an unreadable list holds nothing (ar-10415)" {
   so_gh_pr_files() { printf '%s\n' "$1 $2" >> "$SANDBOX/prfiles.calls"; case $2 in 4) printf 'lib/a.sh\nlib/Z.sh\n' ;; *) return 1 ;; esac; }
   started_item prlive '' '' '' '' running agent-runtime
