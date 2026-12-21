@@ -126,7 +126,6 @@ if picked=$(PICK_CHANGED=$changed tests/pick.sh rust HEAD 2>"$why"); then
     # worktrees: cargo keys a crate's units by its path inside the checkout and calls them fresh by
     # mtime, so a worktree whose build.rs is older than another's build ran the other's build script
     # (ar-10674). An agent slot is reused across tasks, so its cache stays warm.
-    export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles-prepush/target}
     mapfile -t crates <<<"$picked"
     step "rust fmt+clippy" env CLIPPY=1 RUST_TESTS=0 tests/rust.sh "${crates[@]}"
   fi
