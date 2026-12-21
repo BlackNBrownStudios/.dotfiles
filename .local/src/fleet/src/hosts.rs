@@ -18,6 +18,23 @@ use std::process::{Command, Stdio};
 use std::time::UNIX_EPOCH;
 use yaml_rust2::{Yaml, YamlLoader};
 
+/// This machine's fleet name: FLEET_HOST, else `uname -n` up to its first dot (fleet-hosts.sh). uname, not
+/// /proc, so the mac-mini (no /proc) names itself too.
+pub fn this_host() -> String {
+    if let Some(h) = std::env::var("FLEET_HOST").ok().filter(|h| !h.is_empty()) {
+        return h;
+    }
+    let out = crate::output(Command::new("uname").arg("-n").stderr(Stdio::null()))
+        .map(|o| o.stdout)
+        .unwrap_or_default();
+    String::from_utf8_lossy(&out)
+        .trim()
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_string()
+}
+
 /// The roster's times: a fetch's deadline, how stale the roster may get, and how soon a failed fetch
 /// is tried again.
 #[derive(Clone, Copy)]
@@ -723,6 +740,19 @@ pub fn panel_snapshot() -> Vec<String> {
 mod tests {
     use super::*;
     use crate::test_util::Scratch;
+
+    /// With FLEET_HOST unset the name comes from `uname -n`, which the mac-mini has and /proc it lacks.
+    #[test]
+    fn this_host_is_uname_up_to_its_first_dot() {
+        if std::env::var("FLEET_HOST").is_ok_and(|h| !h.is_empty()) {
+            return;
+        }
+        let out = crate::output(Command::new("uname").arg("-n")).unwrap();
+        let name = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let short = name.split('.').next().unwrap();
+        assert!(!short.is_empty());
+        assert_eq!(this_host(), short);
+    }
 
     const INV: &str = r#"
 all:
