@@ -152,11 +152,11 @@ impl GhFail {
     }
 }
 
-/// gh, its stdout on success (a warning on stderr is dropped, as bash's gh wrapper did), else what
-/// it printed. From a reaped cwd it runs from /, with the PR's repo in GH_REPO unless one is set.
-pub(super) fn gh(args: &[String], input: Option<&[u8]>, pr: &Pr) -> Result<Vec<u8>, GhFail> {
-    let mut cmd = Command::new("gh");
-    cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+/// CMD, a gh call, from / when this cwd was reaped under the landing: every sh or bash started in a
+/// deleted cwd prints a "shell-init: ... getcwd" warning, which a failed call's last line named in place
+/// of the error (ar-9819). The PR's repo is in GH_REPO for it, as the checkout named it before, unless
+/// one is set (`-R`, when the caller passes it, still wins).
+pub(super) fn reaped(cmd: &mut Command, pr: &Pr) {
     if std::env::current_dir().is_err() {
         cmd.current_dir("/");
         let held = std::env::var("GH_REPO").is_ok_and(|v| !v.is_empty());
@@ -164,6 +164,14 @@ pub(super) fn gh(args: &[String], input: Option<&[u8]>, pr: &Pr) -> Result<Vec<u
             cmd.env("GH_REPO", pr.owner_repo());
         }
     }
+}
+
+/// gh, its stdout on success (a warning on stderr is dropped, as bash's gh wrapper did), else what
+/// it printed. From a reaped cwd it runs from /, with the PR's repo in GH_REPO unless one is set.
+pub(super) fn gh(args: &[String], input: Option<&[u8]>, pr: &Pr) -> Result<Vec<u8>, GhFail> {
+    let mut cmd = Command::new("gh");
+    cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+    reaped(&mut cmd, pr);
     let out = match input {
         None => crate::output(cmd.stdin(Stdio::null())),
         Some(b) => crate::spawn(cmd.stdin(Stdio::piped())).and_then(|mut child| {
@@ -188,7 +196,7 @@ pub(super) fn gh(args: &[String], input: Option<&[u8]>, pr: &Pr) -> Result<Vec<u
 
 /// A gh call whose answer is its exit: stdout as is (dropped unless `show`), a failure's output on
 /// its own streams and exit 1.
-fn gh_out(args: &[String], input: Option<&[u8]>, pr: &Pr, show: bool) -> i32 {
+pub(super) fn gh_out(args: &[String], input: Option<&[u8]>, pr: &Pr, show: bool) -> i32 {
     match gh(args, input, pr) {
         Ok(out) => {
             if show {
