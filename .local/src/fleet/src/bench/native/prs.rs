@@ -18,7 +18,8 @@ use crate::bench::{board, prs, prs_view};
 use crate::json::{self, Value};
 use std::time::Instant;
 
-const USAGE: &str = "usage: fleet-bench prs [--json | --check stranded|blocked|queued|aged|branches]";
+const USAGE: &str =
+    "usage: fleet-bench prs [--json | --check stranded|blocked|queued|aged|branches]";
 
 /// The open PRs the fleet authored, 100 a page: the last commit's check rollup and GitHub's
 /// mergeable verdict ride along, so a check costs one request, not one per PR. The search never
@@ -385,7 +386,10 @@ pub fn prs(args: &[String]) -> i32 {
     let a = |i: usize| args.get(i).map_or("", String::as_str);
     let check = matches!(
         (a(0), a(1)),
-        ("--check", "stranded" | "blocked" | "queued" | "aged" | "branches")
+        (
+            "--check",
+            "stranded" | "blocked" | "queued" | "aged" | "branches"
+        )
     );
     if !matches!(a(0), "" | "--json") && !check {
         io::say(USAGE);

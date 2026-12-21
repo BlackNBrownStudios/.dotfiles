@@ -174,10 +174,19 @@ fn ran_h(p: &Value, t: i64) -> Value {
     }
 }
 
-/// One open PR with its idle hours, owner and class: mirror, off, queued, aged, stranded, blocked or
-/// none. A PR in GitHub's merge queue is worked, never stranded or blocked, so the hours since it
-/// was enqueued (`queued_h`) are what can stall it: past queued_h it is queued, as #6074 sat behind
-/// a lint-red merge group for hours with no watch naming it (ar-10559).
+/// The hours since a PR in GitHub's merge queue was enqueued, or None out of the queue. A PR in the
+/// queue is worked, never stranded or blocked, so this is what can stall it: #6074 sat behind a
+/// lint-red merge group for hours with no watch naming it (ar-10559). The entry can read null for a
+/// moment after the enqueue, as isInMergeQueue leads it: no age then, until a later probe reads it.
+fn queued_h(pr: &Value, t: i64) -> Result<Option<Value>, String> {
+    match (pr.at("merge_queue").truthy(), pr.at("enqueued")) {
+        (true, at @ Value::Str(_)) => idle_h(t, at).map(Some),
+        _ => Ok(None),
+    }
+}
+
+/// One open PR with its idle hours, owner and class: mirror, off, queued (in the merge queue past
+/// queued_h, `queued_h`), aged, stranded, blocked or none.
 /// A mirror PR is a GitHub PR of a repo whose canonical forge is Forgejo: no item can name it (a
 /// bare ref names the Forgejo PR), and the fleet never lands one, so it is never stranded or
 /// blocked, and adopt-prs never takes it.
@@ -196,15 +205,15 @@ fn class_pr(
         own.get(&r_ref.to_ascii_lowercase())
             .map_or(Value::Null, |(_, w)| w.clone()),
     );
-    let enqueued = p.at("merge_queue").truthy();
-    // enqueued can read null for a moment after the enqueue, as isInMergeQueue leads it: no age, so
-    // not queued until a later probe reads it
-    if let (true, at @ Value::Str(_)) = (enqueued, pr.at("enqueued")) {
-        p.put("queued_h", idle_h(t, at)?);
+    let in_queue = queued_h(pr, t)?;
+    let stalled_in_queue = in_queue
+        .as_ref()
+        .is_some_and(|q| json::cmp(q, b.at("queued_h")) != Ordering::Less);
+    if let Some(q) = in_queue {
+        p.put("queued_h", q);
     }
     let state = p.at("owner").at("state").as_str().unwrap_or("");
-    let stalled_in_queue = *p.at("queued_h") != Value::Null
-        && json::cmp(p.at("queued_h"), b.at("queued_h")) != Ordering::Less;
+    let enqueued = p.at("merge_queue").truthy();
     let orphan = !enqueued && (*p.at("owner") == Value::Null || state == "review");
     let worked = worked(&p);
     let checks = p.at("checks").as_str();
@@ -568,7 +577,11 @@ mod tests {
         );
         // the bound comes from pr_queued_h_max
         assert_eq!(
-            read(true, r#""2026-12-07T19:00:00Z""#, r#"{"pr_queued_h_max":6}"#),
+            read(
+                true,
+                r#""2026-12-07T19:00:00Z""#,
+                r#"{"pr_queued_h_max":6}"#
+            ),
             ("none".into(), n(5.0))
         );
         // NEGATIVE CONTROLS: 3h in the queue; in the queue with its entry not yet read (isInMergeQueue
