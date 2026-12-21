@@ -65,6 +65,15 @@ live_merges() {
   assert_line 'merges unread: the project map is unreadable'
 }
 
+@test "throughput: a progress log that cannot be read is !progress, never no merges" {
+  mkdir -p "$FLEET_BENCH_DIR"
+  printf '{"epoch":%s,"project":"a"}\n{"epoch":\n' "$T0" > "$FLEET_BENCH_DIR/progress.jsonl"
+  printf '{"paths":{}}\n' > "$SANDBOX/map.json"
+  BENCH_PROJECT_MAP="$SANDBOX/map.json" run "$SUBJECT" store merge-rows --until "$T0"
+  assert_success
+  assert_line '!progress'
+}
+
 @test "throughput: a wait with no slot row of its own gets its own line, the gate subset beside the unity pool (ar-3437)" {
   live_merges
   jq -n '{status: "success", data: {result: [{metric: {__name__: "cc:pool_slots", pool: "unity"}, value: [1, "20"]}]}}' > "$SANDBOX/slots.json"

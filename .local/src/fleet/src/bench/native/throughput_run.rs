@@ -18,6 +18,7 @@ use crate::clock;
 use crate::json::{self, Value};
 use agent_core::forge::remote;
 use agent_core::merge_proof;
+use agent_core::prom::HOSTED;
 use std::fs;
 use std::path::Path;
 
@@ -26,10 +27,10 @@ use std::path::Path;
 /// included, which has no slot row, so it keeps its line (ar-5963).
 const METRICS: &str = "cc:host_load1|cc:host_cores|cc:host_cpu_busy_ratio|cc:pool_waiting|cc:pool_busy|cc:pool_slots|cc:pool_oldest_wait_seconds|cc:pool_done_24h";
 
-/// The exporter's own wait quantiles over the jobs finished in 24h, GitHub's runners' as pool github-hosted
-/// (scorecard.sh POOL_HOSTED, hub_core::ci::HOSTED).
-const QUEUE_WAITS: &str =
-    r#"label_replace(github_job_queue_seconds, "pool", "github-hosted", "hosted", "true")"#;
+/// The exporter's own wait quantiles over the jobs finished in 24h, GitHub's runners' as their own pool.
+fn queue_waits() -> String {
+    format!(r#"label_replace(github_job_queue_seconds, "pool", "{HOSTED}", "hosted", "true")"#)
+}
 
 /// `fleet-bench throughput [--from T] [--to T]`, or with `--check [--to T]` the probe of the Sentinel
 /// watch fleet-throughput: exit 1 under finished_items_day_min, 2 when unreadable (ar-10067).
@@ -68,7 +69,7 @@ fn report(args: &[String]) -> i32 {
     // a replayed series has no exporter answer
     let queue = conf::get("BENCH_PROM_TSV")
         .is_empty()
-        .then(|| agent_core::prom::q(QUEUE_WAITS, Some(&to.to_string())).ok())
+        .then(|| agent_core::prom::q(&queue_waits(), Some(&to.to_string())).ok())
         .flatten();
     let queue = queue.and_then(|b| json::parse(&b)).unwrap_or(Value::Null);
     let runs = runs_between(from, to);
@@ -201,7 +202,8 @@ fn merges_of(path: &str, since: i64, until: i64) -> Option<String> {
 /// merges cannot be read is `!<project>`: no repo in the map, or a failed fetch. A name the map lacks is an
 /// app inside a repo (a bnb-platform worktree resolves to its app) or a progress line written before rows
 /// carried their project, a worktree's `<repo>-<slug>`: the longest spelling in the name index it starts
-/// with names it, and its merges count under that name (merges.rs).
+/// with names it, and its merges count under that name (merges.rs). A progress log or map that cannot
+/// be read is `!progress` or `!project-map`, never no merges.
 fn merge_rows(until: i64, since: i64) -> String {
     let file = conf::get("BENCH_MERGES_TSV");
     if !file.is_empty() {
@@ -226,10 +228,13 @@ fn merge_rows(until: i64, since: i64) -> String {
     };
     let checkouts = board::values_in(&log.cat(since), "progress")
         .and_then(|rows| merges::merge_paths(since, &map, &index, &rows));
-    let checkouts = checkouts.unwrap_or_else(|e| {
-        io::say(&e);
-        Vec::new()
-    });
+    let checkouts = match checkouts {
+        Ok(checkouts) => checkouts,
+        Err(e) => {
+            io::say(&e);
+            return "!progress\n".into();
+        }
+    };
     let mut out = String::new();
     for (project, path) in checkouts {
         match (!path.is_empty())
@@ -303,4 +308,16 @@ pub fn op(c: &Call) -> Option<i32> {
         io::say(&format!("store: {e}"));
         2
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_scorecards_bash_names_the_hosted_pool_the_same() {
+        let bash = include_str!("../../../../fleet-bench/lib/scorecard.sh");
+        let line = format!(r#"POOL_HOSTED='"pool", "{HOSTED}", "hosted", "true"'"#);
+        assert!(bash.contains(&line), "scorecard.sh lacks {line}");
+    }
 }
