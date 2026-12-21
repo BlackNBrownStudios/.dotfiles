@@ -9,7 +9,7 @@ use crate::clock;
 use crate::json::{self, Value};
 
 /// One series: its labels in order and its value.
-type Series = (Vec<(&'static str, Value)>, Value);
+pub(crate) type Series = (Vec<(&'static str, Value)>, Value);
 
 /// prom-textfile.sh `lbl`: a label value as the exposition format escapes it.
 fn lbl(v: &Value) -> String {
@@ -20,7 +20,7 @@ fn lbl(v: &Value) -> String {
 }
 
 /// prom-textfile.sh `gauge($name; $help; series)`.
-fn gauge(out: &mut String, name: &str, help: &str, series: Vec<Series>) {
+pub(crate) fn gauge(out: &mut String, name: &str, help: &str, series: Vec<Series>) {
     out.push_str(&format!("# HELP {name} {help}\n# TYPE {name} gauge\n"));
     for (labels, v) in series {
         let v = match v {

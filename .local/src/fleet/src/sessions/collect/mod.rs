@@ -1,4 +1,4 @@
-//! A pass's rows (`fleet-sessions store collect`, the bash `collect`): one per session the local
+//! A pass's rows (`fleet-sessions store collect`): one per session the local
 //! agent-panel, the park ledgers and every worker's panel name, then the pass's NIGHTLY, CHECKOUT
 //! and SHARED rows. The sources are read once into the pass cache (`sources`): the queue (`qall`,
 //! indexed for each row's slice, `QueueIndex::row`), its live items, held asks, handed doc+ask items and
@@ -31,7 +31,7 @@ use std::process::{Command, Stdio};
 use std::sync::{mpsc, Mutex};
 use std::time::Instant;
 
-/// What a pass reads beside its `Pass`: the shell settings the bash `collect` holds.
+/// What a pass reads beside its `Pass`: the entry's shell settings.
 pub struct Cfg<'a> {
     pub pass: Pass<'a>,
     pub rules: Rules<'a>,
@@ -640,7 +640,7 @@ pub(super) fn cpu_ms(who: Cpu) -> u64 {
 pub(super) struct Prof(Option<PathBuf>);
 
 impl Prof {
-    fn from_env() -> Prof {
+    pub(super) fn from_env() -> Prof {
         Prof(
             std::env::var_os("FLEET_SESSIONS_PROFILE")
                 .filter(|p| !p.is_empty())

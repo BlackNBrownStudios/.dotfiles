@@ -198,6 +198,21 @@ pub fn bash(libs: &[&str], script: &str, args: &[&str], o: &Opt) -> Ran {
     run(&words, o)
 }
 
+/// `script` in a bash that has sourced fleet-hosts.sh: the one crossing to the shared ssh path.
+pub fn fleet_hosts(script: &str, args: &[&str], o: &Opt) -> Ran {
+    bash(&["fleet-hosts.sh"], script, args, o)
+}
+
+/// Wake a fleet-dispatch kick (dispatch-wake.sh `dispatch_wake`), `why` its reason.
+pub fn dispatch_wake(why: &str) {
+    bash(
+        &["dispatch-wake.sh"],
+        "dispatch_wake \"$1\"",
+        &[why],
+        &Opt::silent(),
+    );
+}
+
 /// The sessions waiting on `ask`, the asker first.
 pub fn sessions(ask: &Ask) -> Vec<String> {
     ask.all("claude_session")

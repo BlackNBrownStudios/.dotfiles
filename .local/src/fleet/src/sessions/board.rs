@@ -534,7 +534,7 @@ fn repo_fields(c: &Cells) -> Result<Fields, String> {
     ])
 }
 
-/// The one count of the work time of a session (overdue_of, the fleet-bench samples): the closed
+/// The one count of the work time of a session (the overdue rule, the fleet-bench samples): the closed
 /// minutes of its transcript but those waiting on the human or parked, plus the open gap while a job runs.
 fn active_min(c: &Cells) -> Result<f64, String> {
     let mut sum = 0.0;

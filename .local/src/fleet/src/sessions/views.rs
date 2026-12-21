@@ -1,8 +1,8 @@
-//! The views over the state document `tick` writes (lib/state.sh write_state): `explain`, the
+//! The views over the state document `tick` writes (driver/write.rs): `explain`, the
 //! close view, the bare list, the lease holder's row a worker's `close --self` reads, and the
 //! document a worker is pushed. Each reads the document once through crate::json, whose key
 //! order and number text are the jq outputs these replaced, and returns what it prints with its
-//! exit code; cli prints it. tick, write_state and the close verdict (CLOSE_JQ) stay bash.
+//! exit code; cli prints it. The close verdict (CLOSE_JQ) stays in the entry.
 
 use super::ledger::{names, past_server};
 use crate::clock;
@@ -400,7 +400,7 @@ pub fn holder_row(f: &Path, sid: &str, stale: i64, now: i64) -> Shown {
     }
 }
 
-/// The document as `worker` reads it (worker_state_push): `written_by` names the holder, `host`
+/// The document as `worker` reads it (driver/publish.rs): `written_by` names the holder, `host`
 /// the worker; the worker's own rows lose their host, the holder's gain `me`.
 pub fn worker_view(f: &Path, worker: &str, me: &str) -> Shown {
     let doc = match read_doc(f) {
