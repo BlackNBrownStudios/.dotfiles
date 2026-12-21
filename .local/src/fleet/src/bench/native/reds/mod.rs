@@ -18,7 +18,7 @@
 //!   count's BENCH_QUEUE_SINCE: the queue read is cut from its one listing (io.rs Cache::read).
 //! - `ci-moved`: the moved-repo map of the PR ledger.
 
-mod gather;
+pub(super) mod gather;
 mod hold;
 mod live;
 

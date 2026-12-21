@@ -25,6 +25,7 @@ pub mod lost;
 pub(crate) mod op;
 pub mod pace;
 pub mod pass_log;
+pub mod rank;
 pub mod reads;
 pub mod records;
 pub mod restore;

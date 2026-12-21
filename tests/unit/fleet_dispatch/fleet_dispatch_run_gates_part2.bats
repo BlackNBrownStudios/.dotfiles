@@ -3,7 +3,6 @@
 # shard-seconds: 198 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
-load 'fleet_dispatch_run_gates'
 
 
 @test "committed rows: a pass promotes an agent row whose gates cleared, with no verdict; a pending gate does not" {

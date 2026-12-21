@@ -97,7 +97,7 @@ pub(crate) fn words(cmd: &str) -> Vec<String> {
 /// The command's exit status (127 when it cannot start, as bash's) and stdout, stdin and stderr
 /// closed as par_go and no_stderr ran it; a leading `queue_view` runs that function's own listing
 /// (items::queue_view_argv).
-fn run(words: &[String]) -> (i32, String) {
+pub(crate) fn run(words: &[String]) -> (i32, String) {
     let argv = items::queue_view_argv(words).unwrap_or_else(|| words.to_vec());
     let Some((prog, args)) = argv.split_first() else {
         return (127, String::new());

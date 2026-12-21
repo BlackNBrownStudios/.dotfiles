@@ -209,7 +209,7 @@ pub fn gmtoff(t: i64) -> i64 {
 }
 
 /// The local zone's offset at `t`, `+HHMM`, its hours and minutes split by `sep`.
-fn offset(t: i64, sep: &str) -> String {
+pub fn offset(t: i64, sep: &str) -> String {
     let off = gmtoff(t);
     let (sign, a) = if off < 0 { ('-', -off) } else { ('+', off) };
     format!("{sign}{:02}{sep}{:02}", a / 3600, a % 3600 / 60)

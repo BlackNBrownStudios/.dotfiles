@@ -159,18 +159,15 @@ held_mark() {
 }
 
 # outside_mark -- records on each queued item what holds it from outside dispatch's own wait, as agent-queue's
-# `outside_hold`: another open red ("cluster <fleet-shepherd infra>" for cluster work), or the human's core-only
-# policy for its row (core_gate's reason, the words core_pull returns it with). It clears the mark with an
+# `outside_hold`: another open red ("cluster <fleet-shepherd infra>" for cluster work). It clears the mark with an
 # `outside_cleared` stamp once nothing holds it, so `ready` and the queued age count only the wait dispatch itself
 # owns (ask eUUTE6, ar-4554). The item keeps no hold, so the pass weighs it as before and starts it once it may.
 # A board that cannot be read leaves an item's mark as it was.
 # Why: each fix since 2026-11-24 let one held class out of the age, and the next trip came from a class still
 # counted: on 2026-12-01 hc-1103 (k3s NotReady) and db-429, db-461 (the unity pool finding) made the p90 436m against
-# its 420m bound while each outage had its own watch; on 2026-12-11 four unity-core-playground items core-only held
-# made it 790m with ten items ready.
+# its 420m bound while each outage had its own watch.
 outside_mark() {
-  local it slug why was now cwords='' cread=0 row feed
-  local CORE_ROW=$CORE_ROW
+  local it slug why was now cwords='' cread=0
   now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   while IFS= read -r it; do
     [ -n "$it" ] || continue
@@ -178,12 +175,6 @@ outside_mark() {
     if dispatch_store cluster-item --projects "$DISPATCH_CLUSTER_PROJECTS" <<<"$it"; then
       [ "$cread" = 1 ] || { cwords=$(cluster_words); cread=1; }
       [ -z "$cwords" ] || why="cluster $cwords"
-    fi
-    row=$(jq -r '.row // ""' <<<"$it")
-    if [ -z "$why" ] && [ -n "$row" ]; then
-      # The board's core verdicts, read once for the whole loop (core_gate runs in a subshell and keeps none).
-      [ -n "$CORE_ROW" ] || ! dispatch_off_project "${DISPATCH_CORE_PROJECTS:-}" "${row%%:*}" || ! feed=$(promote_feed </dev/null) || CORE_ROW=$(core_row_ids "$feed")
-      why=$(core_gate "${row%%:*}" "${row#*:}" "$(jq -r '.task // "" | split("\n")[0]' <<<"$it")" </dev/null) || continue
     fi
     was=$(jq -r '.outside_hold // ""' <<<"$it")
     [ "$why" != "$was" ] || continue

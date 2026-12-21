@@ -41,6 +41,7 @@ pub mod pipeline;
 pub mod prio;
 pub mod progress;
 pub mod prom;
+pub mod promotion;
 pub mod prs;
 pub mod prs_view;
 pub mod queue;

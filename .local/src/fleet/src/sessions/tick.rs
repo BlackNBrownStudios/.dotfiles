@@ -11,7 +11,7 @@ use crate::plans::records;
 use std::collections::{HashMap, HashSet};
 
 /// awk's `$i` on a tab-split line: 1-based, empty past the last cell.
-fn cell<'a>(cells: &[&'a str], i: usize) -> &'a str {
+pub(super) fn cell<'a>(cells: &[&'a str], i: usize) -> &'a str {
     cells.get(i - 1).copied().unwrap_or("")
 }
 

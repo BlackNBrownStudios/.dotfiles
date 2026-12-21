@@ -461,7 +461,7 @@ beside_reopen() {
 # early_promote -- the one promote: every row the board offers is judged and queued, requested rows first (RANK_JQ), so the
 # preempt and the queue pass see an ask or a sprint row this pass whatever the pace target or a gate holds (ar-3471, ar-3816).
 # A failing judge keeps its JUDGE_RC and JUDGE_WHY for the settle after the queue pass: the starts go on, and the judge is
-# called once. EARLY_RC is fill_day's, EARLY_FILLED its count (a backfill fill later has rows this pass has not seen).
+# called once. EARLY_RC is fill_day's, EARLY_FILLED its count.
 early_promote() {
   [ "$DRY" = 1 ] || sync_sprint_tags
   fill_day; EARLY_RC=$? EARLY_FILLED=$FILLED
@@ -781,10 +781,10 @@ cmd_run() {
     [ "$DRY" = 1 ] || return 0
   fi
   room=$(( room > STARTED ? room - STARTED : 0 ))
-  { [ "$EARLY_RC" = 0 ] && backfill_fill "" "$why"; } || { settle FAILED "$(judge_failed)"; return 1; }; pass_mark fill
+  [ "$EARLY_RC" = 0 ] || { settle FAILED "$(judge_failed)"; return 1; }; pass_mark fill
   if [ "$DRY" = 1 ]; then [ "$FILLED" -gt 0 ] || settle_board NOOP "no row qualifies this pass${FLOOR_SHORT:+; $FLOOR_SHORT}"; return 0; fi
   [ "$room" -gt 0 ] || return 0
-  # Rows the early promote queued were in the queue pass above; only a backfill fill (after an empty early one) or a held queue pass has rows it did not start.
+  # Rows the early promote queued were in the queue pass above; a pass whose early promote queued none, or a held queue pass, goes on to settle or start what is left.
   [ "$EARLY_FILLED" = 0 ] || [ -n "$QUEUE_HELD$CHECKOUT_HELD" ] || return 0
   # Past the gates already: what fill promoted starts now, through the same start as any item.
   pass_queue && items=$NEXT_QUEUED || { settle FAILED "the queue's runnable items could not be read"; return 1; }

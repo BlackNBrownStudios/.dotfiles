@@ -3,7 +3,6 @@
 # shard-seconds: 149 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
-load 'fleet_dispatch_run_gates'
 
 
 # 2026-12-04: every pass asked for canaries no lane could queue (no source, a spent quota, the week queued), about 20s a pass for nothing (ar-7459).
@@ -41,55 +40,4 @@ load 'fleet_dispatch_run_gates'
   [ ! -e "$FLEET_DISPATCH_DIR/canary-idle" ] || fail "a failed top-up wrote the idle stamp: $(cat "$FLEET_DISPATCH_DIR/canary-idle")"
   n=$(grep -c 'canary-idle' "$SANDBOX/dispatch.err" || true)
   [ "$n" = 0 ] || fail "a pass with no idle stamp logged $n stderr line(s) about reading it"
-}
-
-
-@test "backfill: a #dispatch/backfill project's rows wait while another board has a row that qualifies, and go once none has" {
-  backfill_ready
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-  assert_success
-  assert_output --partial 'would queue: app (beta) human'
-  refute_output --partial 'would queue: game'
-  assert_output --partial 'backfill: game wait, since other boards have rows that qualify'
-  # app's board done: the pass opens the backfill projects and takes game's row
-  : > "$NOTES_FIXTURE/rows.app.human"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-  assert_success
-  assert_output --partial 'backfill: no other board has a row that qualifies, so the backfill projects (game) are read'
-  assert_output --partial 'would queue: game (beta) human, fleet, fix crash on load'
-  # negative control: with game on, its row goes beside app's (room for both) with no backfill step
-  row app human 'fix app crash' "- [ ] fix app crash #high $T"
-  DISPATCH_BACKFILL_PROJECTS='' run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-  assert_output --partial 'would queue: game'
-  refute_output --partial 'backfill:'
-}
-
-
-@test "backfill: a pass a gate stops never opens the backfill projects, nor does the promote after it (promote_ready)" {
-  backfill_ready
-  : > "$NOTES_FIXTURE/rows.app.human"
-  echo '30.00 30.00 30.00 1/1 1' > "$DISPATCH_LOADAVG"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_equal "$(outcome)" NOOP
-  refute_output --partial 'backfill: no other board'
-  [ -z "$(ls "$AGENT_QUEUE_DIR/queued" "$AGENT_QUEUE_DIR/running" 2>/dev/null)" ] || fail "a gated pass queued a backfill row"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-  refute_output --partial 'backfill: no other board'
-  refute_output --partial 'would queue: game'
-}
-
-
-@test "backfill: a judge stopped on its budget, with another board's row unjudged, never opens the backfill projects" {
-  game_ready
-  project app beta "$SANDBOX/repos/app"
-  row app human 'fix app crash' "- [ ] fix app crash #high $T"
-  export DISPATCH_BACKFILL_PROJECTS=game
-  stub judge-stub 'exit 75'
-  # A real run: a dry run calls no judge.
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'judge stopped at its budget'
-  assert_output --partial 'backfill: game wait, since the judge stopped on its budget'
-  [ -z "$(ls "$AGENT_QUEUE_DIR/queued" "$AGENT_QUEUE_DIR/running" 2>/dev/null)" ] || fail "a budget stop queued a backfill row"
 }

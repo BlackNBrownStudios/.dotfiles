@@ -515,8 +515,7 @@ unlisted_row_why() {
 # row_owned counts owned, $owned from owned_started, reads its owner instead, since the orphan pass never settles it, and
 # one only gated phase rows own carries `after_any` on them, so chain reads it unowned with no move, the streak's, once
 # no one of them is live (an id outside these rows counts as live, as row_owned would): ar-9104), parent,
-# project off (a backfill project's row is live), a row its project's sheet line decides (on_line: an off project's, a core
-# project's that is not core work, or one of a project dispatch does not list), waits with move ungate (an #after/ on a row dropped or never filed, as
+# project off, a row its project's sheet line decides (on_line: an off project's, or one of a project dispatch does not list), waits with move ungate (an #after/ on a row dropped or never filed, as
 # agent-queue gate reads it, with no fix its why names: route takes the gate off and the judge reads the row again;
 # plan mighty-dawn P13, ar-7842; or a dead #outbox/, whose why says to take it off, route gating it on any open row filed
 # #from/ that item instead, as agent-queue outbox-filed would: ar-8441; or a #pr/ on a PR closed unmerged, which agent-queue
@@ -630,8 +629,7 @@ def row_state:
       end)
       + {after: [$open[] | .t | select(startswith("after/")) | .[6:]]};
   # on_line($s; $why; $then): a row the one line of its project on the decision sheet decides (move project): a project
-  # dispatch lists none or only part of (unlisted_projects, state human), one on DISPATCH_OFF_PROJECTS (project off) or a
-  # row of a core project that is not core work (core-only). The line asks the human to start the project or send its
+  # dispatch lists none or only part of (unlisted_projects, state human) or one on DISPATCH_OFF_PROJECTS (project off). The line asks the human to start the project or send its
   # rows to its Inbox, recommending leave for a row with a brief and inbox otherwise (rec; never start, which only the
   # human can carry out), so recs settles it. Gated on that line, or any other gate, it reads that gate; a leave
   # (#ask/<sheet>/left) or a start (#ask/<sheet>, cleared, on a sheet the human answered: $sh) is the answer of the human
@@ -656,9 +654,7 @@ def row_state:
     elif .state == "doing" and $ow[$k].by == "item" then st("started"; "the queue item that holds it or its plan"; true; "")
     elif .state == "doing" and $ow[$k].by == "gated" then st("started"; "the gated phase row of its plan"; true; "") + {after_any: $ow[$k].after}
     elif .state == "doing" then st("started"; "reap, by route"; false; "started with no live queue item") + {move: "settle"}
-    elif ($offp[.project] // "" | startswith("backfill: ")) then st("project off"; "none while the project is off"; true; $offp[.project])
     elif $offp[.project] != null then on_line("project off"; $offp[.project]; "dispatch takes it once the project is back on")
-    elif ($off | startswith("core-only")) then on_line("core-only"; $off; "dispatch takes it once the project leaves core-only")
     elif $r == null and $unl[.project] != null then on_line("human"; "dispatch does not list project \(.project): \($unl[.project])"; "dispatch lists it once the project starts")
     elif $r == null then st("none"; "none"; false; "dispatch does not list it, though it lists its project")
     elif ($ungate | length) > 0 then
@@ -770,11 +766,11 @@ row_state_report() {
     { echo "unreadable: notes projects failed, so which projects dispatch lists is unknown"; return 2; }
   tsv_object < "$facts/unl.tsv" > "$facts/unl.json"
   # The decision sheets the human answered among the bare #ask/<id> gates of the rows a project line decides (an unlisted,
-  # off or core project's; human_decision prints only the human's answer, its question first): a cleared one is the
+  # off project's; human_decision prints only the human's answer, its question first): a cleared one is the
   # human's start (ROW_STATE_JQ on_line).
-  jq -r --slurpfile unl "$facts/unl.json" --slurpfile offp "$facts/offp.json" --arg core " ${DISPATCH_CORE_PROJECTS:-} " '[.rows[]
+  jq -r --slurpfile unl "$facts/unl.json" --slurpfile offp "$facts/offp.json" '[.rows[]
     | select(.owner == "agent" and .state == "open")
-    | .project as $p | select($unl[0][$p] != null or ($offp[0][$p] // "backfill: " | startswith("backfill: ") | not) or ($core | contains(" \($p) ")))
+    | .project as $p | select($unl[0][$p] != null or $offp[0][$p] != null)
     | (.tags_cased // .tags // [])[] | select(test("^ask/[A-Za-z0-9_-]+$")) | .[4:]] | unique[]' <<<"$board" |
     while read -r a; do
       if grep -q "^$SHEET_Q" <<<"$(human_decision "$a")"; then printf '%s\n' "$a"; fi
@@ -861,7 +857,7 @@ row_state_failing() {
 # ROW_GATE_JQ: skip_gate, the gate id (DISPATCH_GATES) a row-state row waits on, null for a row that waits on none
 # (ready, started, a story row). A row the judge skipped is judge, whatever state its rule moved it to.
 ROW_GATE_JQ='def skip_gate: if (.judge_rule // null) != null then "judge"
-  else {"waits": "waits", "human": "human", "shaping": "shaping", "parent": "parent", "project off": "project-off", "core-only": "core-only",
+  else {"waits": "waits", "human": "human", "shaping": "shaping", "parent": "parent", "project off": "project-off",
         "none": "unlisted", "skipped": "judge"}[.state] end;'
 
 # row_skips <record before> <record now> -- a skipped event for each row of the record now with a gate whose gate or

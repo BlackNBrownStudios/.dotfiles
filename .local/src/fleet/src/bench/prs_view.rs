@@ -54,6 +54,9 @@ fn why(p: &Value) -> String {
     let conflict = p.at("mergeable").as_str() == Some("CONFLICTING");
     let owner = p.at("owner");
     let mut w: Vec<String> = Vec::new();
+    if p.at("class").as_str() == Some("queued") {
+        w.push(format!("in the merge queue {}h", p.at("queued_h").text()));
+    }
     match checks {
         "FAILURE" | "ERROR" => w.push("checks red".into()),
         "LANE" => w.push(format!(
@@ -164,13 +167,14 @@ pub fn check_text(j: &Value, c: &str) -> R<String> {
 pub fn summary_text(j: &Value) -> R<String> {
     let b = key(j, "bounds")?;
     let mut out = format!(
-        "open PRs: {}, stranded after {}h with no live item, blocked after {}h idle, aged past {}d or a draft, off when its project is off (#dispatch/off) or a client project hidden here, mirror when it is a GitHub mirror PR of a Forgejo repo; idle counts from the last commit\n",
+        "open PRs: {}, stranded after {}h with no live item, blocked after {}h idle, queued after {}h in the merge queue, aged past {}d or a draft, off when its project is off (#dispatch/off) or a client project hidden here, mirror when it is a GitHub mirror PR of a Forgejo repo; idle counts from the last commit\n",
         json::num(key(j, "prs")?.len()),
         b.at("idle_h").text(),
         b.at("blocked_h").text(),
+        b.at("queued_h").text(),
         b.at("window_d").text()
     );
-    for c in ["stranded", "blocked", "aged", "off", "mirror"] {
+    for c in ["stranded", "blocked", "queued", "aged", "off", "mirror"] {
         let ps = of_class(j, c)?;
         out += &format!("\n{c}: {}\n", ps.len());
         ps.iter().for_each(|p| out += &format!("  {}\n", line(p)));
@@ -198,10 +202,11 @@ mod tests {
 
     fn doc() -> Value {
         json::parse(
-            r#"{"bounds":{"idle_h":24,"blocked_h":12,"window_d":14},
+            r#"{"bounds":{"idle_h":24,"blocked_h":12,"window_d":14,"queued_h":4},
 "prs":[{"ref":"o/r#1","idle_h":2,"class":"blocked","checks":"FAILURE","mergeable":"CONFLICTING","title":"one"},
 {"ref":"o/r#2","idle_h":30,"class":"stranded","checks":"SUCCESS","mergeable":"MERGEABLE","owner":{"slug":"ar-1","state":"running"},"title":"two"},
-{"ref":"o/r#3","idle_h":5,"class":"blocked","checks":"PENDING","title":null}],
+{"ref":"o/r#3","idle_h":5,"class":"blocked","checks":"PENDING","title":null},
+{"ref":"o/r#4","idle_h":7,"class":"queued","queued_h":6,"checks":"PENDING","merge_queue":true,"title":"four"}],
 "branches":[{"repo":"o/r","branch":"b1","kind":"agent","idle_h":3},{"repo":"o/r","branch":"b2","kind":"agent","idle_h":9}],
 "unread":["o/r#3"]}"#,
         )
@@ -222,6 +227,10 @@ mod tests {
             check_text(&doc(), "branches").unwrap(),
             "2 unowned branches\nRED o/r b2 (agent) idle 9h\nRED o/r b1 (agent) idle 3h\n"
         );
+        assert_eq!(
+            check_text(&doc(), "queued").unwrap(),
+            "1 queued PR\nRED o/r#4 idle 7h, no item, in the merge queue 6h, checks pending: four\n"
+        );
         assert_eq!(check_text(&doc(), "aged").unwrap(), "");
     }
 
@@ -234,7 +243,8 @@ mod tests {
     #[test]
     fn summary_text_lists_every_class() {
         let out = summary_text(&doc()).unwrap();
-        assert!(out.starts_with("open PRs: 3, stranded after 24h with no live item, blocked after 12h idle, aged past 14d"));
+        assert!(out.starts_with("open PRs: 4, stranded after 24h with no live item, blocked after 12h idle, queued after 4h in the merge queue, aged past 14d"));
+        assert!(out.contains("\n\nqueued: 1\n  o/r#4 idle 7h, no item, in the merge queue 6h"));
         assert!(out.contains("\n\nstranded: 1\n  o/r#2 idle 30h"));
         assert!(out.contains("\n\nmirror: 0\n\nunowned branches (land, open a PR or delete): 2\n  o/r b2 (agent) idle 9h\n  o/r b1 (agent) idle 3h\n"));
     }

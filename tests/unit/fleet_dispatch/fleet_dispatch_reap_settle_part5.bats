@@ -5,10 +5,10 @@
 load 'common'
 
 
-# ar-10197: on 2026-12-17, 11 queued items were held by the core-only policy and 20 more on an at: days out.
+# ar-10197: on 2026-12-17, 20 queued items were held on an at: days out.
 # NEGATIVE CONTROLS: an at: within a day, an item with no row, one with its own PR, a red item, an
 # after-deploy step another item filed, and one whose row another live item shares stay queued.
-@test "reap: a queued item held core-only or on an at: over a day out goes back to its board row; a near at:, no row, a PR, red or a filed step keeps it (ar-10197)" {
+@test "reap: a queued item held on an at: over a day out goes back to its board row; a near at:, no row, a PR, red or a filed step keeps it (ar-10197)" {
   project game beta "$SANDBOX/repos/game"
   # q <slug> <row id or -> [tags]
   q() {
@@ -17,8 +17,6 @@ load 'common'
     [ -z "${3:-}" ] || agent-queue set "$1" "tags=$3" >/dev/null
   }
   far=$(date -d '+3 days' +%Y-%m-%dT%H:00) near=$(date -d '+2 hours' +%Y-%m-%dT%H:00)
-  q core gm-1
-  agent-queue set core 'outside_hold=core-only: game starts core work only, and the row is not core' >/dev/null
   q later gm-2 "at:$far"
   q soon gm-3 "at:$near"
   q norow - "at:$far"
@@ -26,7 +24,7 @@ load 'common'
   agent-queue set owned open_pr=o/game#4 >/dev/null
   q redi gm-5 "red at:$far"
   q step gm-6 "at:$far"
-  agent-queue set step from=item:core >/dev/null
+  agent-queue set step from=item:later >/dev/null
   # return un-starts the row with no owner check, so a row another live item works stays (an ask-resume item on its asker's row).
   q shared gm-7 "at:$far"
   q sharer -
@@ -34,10 +32,9 @@ load 'common'
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_reap
   assert_success
-  grep -q 'reap: held item core returned to its board row (core-only: game starts core work only)' "$FLEET_DISPATCH_JOURNAL" || fail "no journal line for the core-only return"
   grep -q "reap: held item later returned to its board row (held until $far)" "$FLEET_DISPATCH_JOURNAL" || fail "no journal line for the at: return"
   grep -q "tag --add at/.* gm-2" "$NOTES_FIXTURE/calls.log" || fail "the at: row was not gated #at/"
-  for s in core later; do assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-"$s".md)" end_reason)" returned; done
+  for s in later; do assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-"$s".md)" end_reason)" returned; done
   for s in soon norow owned redi step shared; do [ -n "$(qitem queued "$s")" ] || fail "$s left the queue"; done
 }
 
@@ -108,14 +105,14 @@ load 'common'
 }
 
 
-# ucp-4534: requeued to land unity-core-playground#3821 (open_pr: and pr:), then held queued by core-only, it sat 6 days
+# ucp-4534: requeued to land unity-core-playground#3821 (open_pr: and pr:), then held queued by a start gate, it sat 6 days
 # after the PR merged, since the reap read the PR of no queued item (ar-10522). NEGATIVE CONTROLS: an open PR, a split
 # whose second PR is still open, a partial item and a job stay queued with no merged: recorded.
 @test "reap: a queued item held by a start gate whose PR merged closes done ok with merged: and its row; an open PR, a split, a partial or a job waits (ucp-4534, ar-10522)" {
   pr_item MERGED
   q="$AGENT_QUEUE_DIR/queued"; mkdir -p "$q"
   mv "$AGENT_QUEUE_DIR"/running/*-fix-crash.md "$q/"
-  sed -i '/^session: /d; /^started: /d; /^queued: /a open_pr: o/game#12\npr_owner: land\noutside_hold: core-only: game starts core work only, and the row is not core' "$q"/*-fix-crash.md
+  sed -i '/^session: /d; /^started: /d; /^queued: /a open_pr: o/game#12\npr_owner: land\noutside_hold: cluster fleet-shepherd infra' "$q"/*-fix-crash.md
   # w <slug> <header line>... -- a queued item with those header lines.
   w() { local s=$1; shift; queued_item "$s" high 2026-12-11T14:59:05Z; for h in "$@"; do sed -i "/^queued: /a $h" "$q"/*-"$s".md; done; }
   w opn 'open_pr: o/game#7'

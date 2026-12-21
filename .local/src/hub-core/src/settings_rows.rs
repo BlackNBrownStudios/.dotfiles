@@ -240,15 +240,11 @@ pub struct DispatchSwitches(pub ProjectRow);
 
 impl Row for DispatchSwitches {
     const COLUMNS: &'static [&'static str] = &["project", "stage", "dispatch", "focus"];
-    const STATES: &'static [&'static str] = &["all", "off", "core", "backfill", "focus"];
+    const STATES: &'static [&'static str] = &["all", "off", "focus"];
     const FACETS: &'static [&'static str] = &["stage", "dispatch", "focus"];
     const LEAD: &'static str = "project";
     const GLANCE: &'static [&'static str] = &["stage"];
-    const TONES: &'static [(&'static str, Level)] = &[
-        ("off", Level::Warn),
-        ("core", Level::Warn),
-        ("backfill", Level::Warn),
-    ];
+    const TONES: &'static [(&'static str, Level)] = &[("off", Level::Warn)];
 
     fn val(&self, col: &str) -> Val {
         let r = &self.0;
@@ -261,7 +257,7 @@ impl Row for DispatchSwitches {
 
     fn in_state(&self, state: &str) -> bool {
         match state {
-            "off" | "core" | "backfill" => self.0.dispatch == state,
+            "off" => self.0.dispatch == state,
             "focus" => self.0.prio == "focus",
             _ => false,
         }
