@@ -154,18 +154,19 @@ EOF2
   assert_output 0
 }
 
-@test "a queue that cannot be read past the merge leaves the item's row open with the command, and the plan still ticks (ar-1793)" {
+@test "a queue that cannot be read past the merge leaves the rows open with the command, and the plan still ticks (ar-1793)" {
   printf '%s\n' '# plan' 'rows: ar-9' '' '## Phases' '' '- [ ] 1. only' >"$PLAN"
   jq -n '{rows: [{profile: "personal", project: "agent-runtime", owner: "agent", id: "ar-9", state: "doing"}]}' >"$NOTES_FIXTURE/board.json"
   mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
-  printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != owner-check ] || exit 1' 'exec "${0%/*}/agent-queue.real" "$@"' >"$SANDBOX/bin/agent-queue"
+  printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != owner-check ] || exit 1' '[ "$1" != close-merged ] || exit 75' 'exec "${0%/*}/agent-queue.real" "$@"' >"$SANDBOX/bin/agent-queue"
   chmod +x "$SANDBOX/bin/agent-queue"
   run "$LAND" 42 --item ship --plan "$PLAN" --phase "1. only"
   assert_success
   assert_line 'board: agent-queue owner-check failed, so "ship it" is not known free of another open item; close by hand: notes ptask dotfiles --owner agent done ship it --proof pr:o/r#42 commit:fedcba987654'
   assert_line 'plan: ticked "1. only"'
+  assert_line 'rows: agent-queue close-merged failed (exit 75); close by hand: ar-9'
   assert_line --index -1 'landed #42'
-  run grep -c 'done ship it' <(board_calls)
+  run grep -c ' done ' <(board_calls)
   assert_output 0
 }
 

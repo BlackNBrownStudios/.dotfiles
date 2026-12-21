@@ -21,8 +21,8 @@
 //!
 //! `close-done-rows --slug <s> --file <item>`: both, as cmd_move's done ok runs them.
 //!
-//! `close-merged [--slug <s>] [--self-file <path>] --pr <ref> [--commit <sha>] <id>...` (the verb
-//! `agent-queue close-merged`): each row `<id>` the board holds open closes on a merged PR, with
+//! `close-merged [--slug <s>] [--self-file <path>] [--board <project>] --pr <ref> [--commit <sha>] <id>...` (the verb
+//! `agent-queue close-merged`): each row `<id>` the board holds open (on `--board`, else on any board) closes on a merged PR, with
 //! `pr_proof` as its proof. It is the one close on a merge: agent-land's taken and plan rows and
 //! fleet-dispatch's close_row call it. A row another active item works (not the item `--self-file`
 //! names, else not `--slug`: a --repeat rerun keeps its slug) stays open, a parent notes refuses for open children is un-started, and every row
@@ -50,7 +50,14 @@ use std::os::unix::fs::MetadataExt;
 pub(crate) const OPS: [(&str, &[&str]); 4] = [
     (
         "close-merged",
-        &["--slug", "--self-file", "--pr", "--commit", "--held"],
+        &[
+            "--slug",
+            "--self-file",
+            "--board",
+            "--pr",
+            "--commit",
+            "--held",
+        ],
     ),
     ("close-row", &["--slug", "--file", "--linked", "--held"]),
     ("close-plan-rows", &["--slug", "--file", "--held"]),
@@ -74,7 +81,10 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
 /// ` commit:<12 of the merge commit>` once there is one. A bare `#N` or `N` is `N`, a ref that names
 /// its repo (`o/r#N`) stays whole.
 pub(super) fn pr_proof(pr: &str, commit: &str) -> String {
-    let pr = if pr.contains('/') && pr.contains('#') {
+    let pr = if pr
+        .split_once('#')
+        .is_some_and(|(repo, _)| repo.contains('/'))
+    {
         pr
     } else {
         pr.rsplit('#').next().unwrap_or(pr)
@@ -102,7 +112,16 @@ fn merged_rows(c: &Call, n: &dyn Notes) -> Result<i32, String> {
     );
     let read = OnceCell::new();
     let active = || read.get_or_init(|| items(c).ok().flatten()).as_deref();
-    let said = close_merged(n, slug, me_file, &pr_proof(pr, commit), &ids, &active);
+    let board = c.flag("--board").unwrap_or("");
+    let said = close_merged(
+        n,
+        slug,
+        me_file,
+        board,
+        &pr_proof(pr, commit),
+        &ids,
+        &active,
+    );
     said.iter().for_each(|(_, l)| emit(l));
     Ok(said
         .iter()
@@ -111,11 +130,14 @@ fn merged_rows(c: &Call, n: &dyn Notes) -> Result<i32, String> {
         .unwrap_or(0))
 }
 
-/// The one open row with this `id` in a `notes board --json` feed: `(profile, project, owner)`.
-/// None when no row or two carry it.
-fn one_row(feed: &Value, id: &str) -> Option<(String, String, String)> {
+/// The one open row with this `id` (on `board`, when given) in a `notes board --json` feed:
+/// `(profile, project, owner)`. None when no row or two carry it.
+fn one_row(feed: &Value, id: &str, board: &str) -> Option<(String, String, String)> {
     let rows = feed.at("rows").items();
-    let mut hits = rows.iter().filter(|r| r.at("id").as_str() == Some(id));
+    let mut hits = rows.iter().filter(|r| {
+        r.at("id").as_str() == Some(id)
+            && (board.is_empty() || r.at("project").as_str() == Some(board))
+    });
     let (Some(hit), None) = (hits.next(), hits.next()) else {
         return None;
     };
@@ -130,6 +152,7 @@ pub(super) fn close_merged(
     n: &dyn Notes,
     slug: &str,
     me_file: &str,
+    board: &str,
     proof: &str,
     ids: &[&str],
     active: &Active,
@@ -153,7 +176,7 @@ pub(super) fn close_merged(
     };
     let mut said = Vec::new();
     for id in ids {
-        let Some((prof, proj, owner)) = one_row(&feed, id) else {
+        let Some((prof, proj, owner)) = one_row(&feed, id, board) else {
             said.push((
                 NO_ROW,
                 format!("rows: {id} is not one open row on any board, left as is"),
@@ -383,7 +406,7 @@ fn close_plan_rows(
     let finished = std::fs::metadata(&plan).map_or(String::new(), |m| clock::local_is(m.mtime()));
     let mut said = Vec::new();
     for id in &ids {
-        let Some((prof, proj, owner)) = one_row(&feed, id) else {
+        let Some((prof, proj, owner)) = one_row(&feed, id, "") else {
             continue;
         };
         let row = format!("{proj}:{id}");
@@ -510,7 +533,7 @@ mod tests {
     #[test]
     fn close_merged_closes_each_row_on_its_board_and_lane_with_the_proof() {
         let n = Fake::new(&[("board --json", 0, FEED)]);
-        let said = close_merged(&n, "s", "", "pr:o/r#5", &["ar-7", "g-1", "zz-9"], &none);
+        let said = close_merged(&n, "s", "", "", "pr:o/r#5", &["ar-7", "g-1", "zz-9"], &none);
         assert_eq!(
             said,
             vec![
@@ -530,13 +553,18 @@ mod tests {
     fn close_merged_leaves_a_row_another_item_works_or_takes_but_not_its_own() {
         let n = Fake::new(&[("board --json", 0, FEED)]);
         let busy = [item("t", "", "ar:ar-7"), item("s", "ar:ar-7", "")];
-        let said = close_merged(&n, "s", "", "pr:5", &["ar-7"], &|| Some(&busy[..]));
+        let said = close_merged(&n, "s", "", "", "pr:5", &["ar-7"], &|| Some(&busy[..]));
         assert_eq!(said, vec![(3, "rows: ar-7 left open, t still works it (if it is dropped: notes --profile p ptask ar --owner agent done ar-7 --proof pr:5)".to_string())]);
         assert!(!n.saw(" done "));
         let only_me = [item("s", "ar:ar-7", "")];
-        let said = close_merged(&n, "s", "", "pr:5", &["ar-7"], &|| Some(&only_me[..]));
+        let said = close_merged(&n, "s", "", "", "pr:5", &["ar-7"], &|| Some(&only_me[..]));
         assert_eq!(said[0].0, 0);
-        let said = close_merged(&n, "s", "", "pr:5", &["ar-7"], &|| None);
+        let said = close_merged(&n, "s", "", "", "pr:5", &["ar-7"], &|| None);
+        let said_other = close_merged(&n, "s", "", "game", "pr:5", &["ar-7"], &|| None);
+        assert_eq!(
+            said_other[0].0, 2,
+            "a row of another board is not the one asked for"
+        );
         assert!(
             said[0].0 == 5
                 && said[0]
@@ -552,11 +580,11 @@ mod tests {
             (" done ", 1, "1 open child row(s) (ar-8)"),
             (" unstart ", 0, ""),
         ]);
-        let said = close_merged(&n, "", "", "pr:5", &["ar-7"], &none);
+        let said = close_merged(&n, "", "", "", "pr:5", &["ar-7"], &none);
         assert_eq!(said[0].0, 4);
         assert!(said[0].1.starts_with("rows: board row ar-7 un-started"));
         let n = Fake::new(&[("board --json", 0, FEED), (" done ", 1, "no\nrefused")]);
-        let said = close_merged(&n, "s", "", "pr:5", &["g-1"], &none);
+        let said = close_merged(&n, "s", "", "", "pr:5", &["g-1"], &none);
         assert_eq!(
             said,
             vec![(
@@ -566,7 +594,7 @@ mod tests {
             )]
         );
         let n = Fake::new(&[("board --json", 1, "")]);
-        let said = close_merged(&n, "s", "", "pr:5", &["ar-7", "g-1"], &none);
+        let said = close_merged(&n, "s", "", "", "pr:5", &["ar-7", "g-1"], &none);
         assert_eq!(
             said,
             vec![(

@@ -456,14 +456,16 @@ close_row() {
   fi
   # The close is agent-queue's (close-merged, fleet src/queue/closerows.rs), which writes the proof agent-land writes: a parent
   # notes refuses for open children is un-started (rc 4, a started row only: on an open one notes' unstart is a no-op), any other refusal is reap_stuck's.
-  rc=0; err=$(agent-queue close-merged --slug "$1" ${mine:+--self-file "$mine"} --pr "$pr" --commit "$oid" "$key" </dev/null) || rc=$?
+  rc=0; err=$(agent-queue close-merged --slug "$1" ${mine:+--self-file "$mine"} --board "$project" --pr "$pr" --commit "$oid" "$key" </dev/null) || rc=$?
   if [ "$rc" = 4 ] && [[ $line == '- [/]'* ]]; then
     reap_unstuck "$1"; logline "$err"; echo "$err"
     settle_event "$project" "row un-started on merge proof: it closes with its open children" --item "$1" --id "$key" --pr "$pr" --sha "$oid"
     return 0
   elif [ "$rc" = 3 ]; then reap_unstuck "$1"; return 0
+  elif [ "$rc" = 75 ]; then return 0   # the queue lock was busy: the next pass closes it
   elif [ "$rc" != 0 ]; then
     err=${err##*$'\n'}; err=${err#rows: }; [ "$rc" != 4 ] || err="it has open child rows (${err##*\(}"
+    : "${err:=agent-queue close-merged exit $rc}"; err=$_
     reap_stuck "$1" "$it" "$DISPATCH_ORPHAN_HOURS" "queue item $1: closing $project row $key failed: $err" \
       "chore(board): dispatch cannot close $project row $key on merged PR $pr; run notes ptask $project done $key to see why, then fix the row or close it"
     return 0
