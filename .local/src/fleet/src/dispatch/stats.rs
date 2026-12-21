@@ -268,9 +268,11 @@ fn tuning() -> Result<Tuning, String> {
 
 /// The items of each active state, as `agent-queue stats` counts them.
 fn counts(active: &[Value]) -> Vec<(&'static str, Value)> {
-    let of = |s: &str| active.iter().filter(|i| i.at("state").as_str() == Some(s));
     ["queued", "running", "review"]
-        .map(|s| (s, count(of(s).count())))
+        .map(|s| {
+            let at = active.iter().filter(|i| i.at("state").as_str() == Some(s));
+            (s, count(at.count()))
+        })
         .to_vec()
 }
 
