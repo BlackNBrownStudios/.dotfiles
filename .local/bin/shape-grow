@@ -113,6 +113,7 @@ from difflib import SequenceMatcher
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'lib'))
 from rust_tests import heads_test_module, is_rust_test_file  # noqa: E402
+from shape_conf import COUPLING_CONF, conf_lines, parse_coupling_conf  # noqa: E402
 
 # Every git call below reads the local object store only: in a blob:none partial clone git would otherwise fetch
 # each missing blob on its own, which hung agent-land for 2h+ (ar-8985). A blob it lacks reads as missing or errors.
@@ -319,14 +320,6 @@ def changed(status):
         else:
             yield parts[i + 1], parts[i + 1]
             i += 2
-
-
-def conf_lines(text):
-    """(line number, raw line, words) per line of a conf that has words; `#` starts a comment."""
-    for n, raw in enumerate(text.split('\n'), 1):
-        line = raw.split('#', 1)[0].split()
-        if line:
-            yield n, raw, line
 
 
 def parse_size_conf(text):
@@ -767,7 +760,6 @@ def copy_hits(files, base, head, cwd, conf_text=None):
 
 # --- coupling: the calls between the fleet tools, their global writes, and where new code goes ------
 
-COUPLING_CONF = '.config/shape-grow/coupling.conf'
 MASK = '\x01'  # a masked character: no word character and no space, so it neither makes nor ends a word
 HEREDOC = re.compile(r'<<-?[ \t]*\\?([\'"]?)([A-Za-z_]\w*)\1')
 DQ_PATH = re.compile(r'"\$(?:\{\w+\}|\w+|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))(?:/[\w.-]+)*/([\w.-]+)"')
@@ -775,28 +767,6 @@ COMMENT_AFTER = ' \t\n;&|()'  # a # starts a comment only at the start of a word
 DQ_DEFAULT = re.compile(r'\$\{\w+:?[-=]([^${}"]+)\}')
 UPPER = r'[A-Z][A-Z0-9_]*'
 SEP = ' \t\n;&|(){}'
-
-
-def parse_coupling_conf(text):
-    """COUPLING_CONF -> {'layer': {tool: n}, 'allow': {(from, to)}, 'conf_load': {function}}. A line is
-    `layer <n> <tool>...`, `allow <from> <to>` or `conf-load <function>...`; `#` starts a comment. An
-    allow line names two layered tools, the caller in the higher layer: the table only points down."""
-    conf = {'layer': {}, 'allow': set(), 'conf_load': set()}
-    for n, raw, line in conf_lines(text):
-        if line[0] == 'layer' and len(line) >= 3 and line[1].isdigit():
-            conf['layer'].update((t, int(line[1])) for t in line[2:])
-        elif line[0] == 'allow' and len(line) == 3:
-            conf['allow'].add((line[1], line[2]))
-        elif line[0] == 'conf-load' and len(line) >= 2:
-            conf['conf_load'].update(line[1:])
-        else:
-            raise ValueError(f'{COUPLING_CONF}:{n}: not "layer <n> <tool>...", "allow <from> <to>" or '
-                             f'"conf-load <function>...": {raw.strip()}')
-    for src, dst in sorted(conf['allow']):
-        lay = conf['layer']
-        if src not in lay or dst not in lay or lay[src] <= lay[dst]:
-            raise ValueError(f'{COUPLING_CONF}: allow {src} {dst}: both must have a layer, the caller\'s above the callee\'s')
-    return conf
 
 
 def mask_heredocs(text, out, i, pending):
