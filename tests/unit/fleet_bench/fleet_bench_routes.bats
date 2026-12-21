@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench, fleet-triage routes (lib/routes.sh): the lane a route names, unrouted watches, and the --coverage and --route readers.
+# fleet-bench, fleet-triage routes (the routes ops, src/fleet/src/bench/routes.rs, through lib/core.sh routes_store): the lane a route names, unrouted watches, and the --coverage and --route readers.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 # shard-seconds: 20 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 

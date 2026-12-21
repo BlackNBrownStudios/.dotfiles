@@ -244,8 +244,6 @@ item_skips_put() {
   ) 9>"$ITEM_SKIPS.lock"
 }
 
-row_tier() { row_tier_set "$1" || return 1; echo "$TIER"; }
-
 load_kinds() {
   local k r e on x c doc
   [ "$KINDS_LOADED" = 1 ] && return 0
@@ -311,16 +309,10 @@ row_kind() { row_kind_set "$1"; [ -z "$KIND" ] || printf '%s\n' "$KIND"; }
 # outcome row's system; nothing for a line with no well-formed prefix. lane_log logs it as the run's role.
 row_area() { [ -z "$1" ] || printf '%s\n' "${1//$'\n'/ }" | notes row parse 2>/dev/null | awk -F'\t' '$2 != "" && $2 != "-" { print $2 }'; }
 
-# workers -> one line per worker in registry order: rank, name, max tier capped at the ceiling,
-# only_tag, lane, untagged. "-" stands for empty, because read collapses empty tab fields. The file with each
-# live workers.<name>.max_tier setting laid over it (agent-core settings json-overlay), as load_kinds reads kinds.json; a
-# malformed override row prints nothing, so every caller's "no workers" stop names it.
-workers() {
-  # bounded: a numeric setting
-  agent-core settings json-overlay workers "$DISPATCH_WORKERS" | jq -r --argjson c "$UNATTENDED_TIER_CEILING" 'to_entries | to_entries[] | .key as $rank | .value
-    | [$rank, .key, ([.value.max_tier // 0, $c] | min | floor),
-       (.value.only_tag // "-"), (.value.lane // "-"), (.value.untagged // false)] | @tsv' 2>/dev/null
-}
+# workers -> one line per worker in registry order: rank, name, max tier capped at the ceiling, only_tag,
+# lane, untagged, "-" for empty (walk.rs, with the live workers.<name>.max_tier settings laid over the file);
+# `workers --reads <lane>` is 0 when an untagged worker reads that lane.
+workers() { dispatch_store workers --file "$DISPATCH_WORKERS" --ceiling "$UNATTENDED_TIER_CEILING" "$@"; }
 
 # held <project> <lane> <key> <line> <dsig> -- a judged_keys line (HELD) still covers the row
 held() {

@@ -1,6 +1,7 @@
 # shellcheck shell=bash
 # test-pick.sh - which fast-tier test files a change can affect: tests/pick.sh (the PR gate)
-# picks by it, and fleet-bench's hold check reads a merge's "area tests" by it.
+# picks by it, and fleet-bench's hold check (src/fleet/src/bench/native/reds/hold.rs) reads a merge's
+# "area tests" by the same judge with these settings (the fleet crate's build.rs reads them here).
 
 # The judge is agent-core's `pick files` (fleet::test_pick, plan plesa-wlak-me-through-expressive-hamster
 # P214): which test a change picks, and why each reading drops what it drops, is that module's doc. It
@@ -30,7 +31,3 @@ _test_pick_files() {
   pick_core files "$_TEST_PICK_REPO" "${TEST_PICK_BASE-}" "$_TEST_PICK_HOT" "$_TEST_PICK_HOP_MAX" \
     "$TEST_PICK_HARNESS_RE" "$_TEST_PICK_ENTRY_RE" "$@"
 }
-
-# test_picked <changed> <test path>: status 0 when the change picks the test, whose text is stdin
-# (fleet-bench's hold check). A call that does not run picks: an over-read.
-test_picked() { _test_pick_files "$1" "$2" || [ "$?" -ne 1 ]; }

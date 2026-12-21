@@ -445,7 +445,7 @@ cause_tries() {
 # row. 2026-11-20 (ar-4064): tries were counted over the whole window, so a watch that cleared and
 # tripped again found its tries spent by an earlier trip, and 12 of 22 tripped watches had no owner.
 # A watch that flaps gets TRIAGE_FIX_TRIES items and one escalation a trip by design (every trip has an owner, ar-1531);
-# only a trip that outlasts its patience (reds.sh reds_watch) is a red, which bounds how often that can be. On an alert route the
+# only a trip that outlasts its patience (the native watch reds, fleet src/bench/native/reds) is a red, which bounds how often that can be. On an alert route the
 # owner of a later trip can be the ask an earlier trip's item recorded (triage_ask_stands), not a new item.
 watch_trip() {
   local n
@@ -804,9 +804,9 @@ triage_snap() {
   TRIAGE_T=$(now)
   TRIAGE_ITEMS=$(reds_items "$TRIAGE_T") || TRIAGE_ITEMS_READ=0
   [ "$TRIAGE_ITEMS_READ" = 0 ] || TRIAGE_HOLDS=$(hold_reds "$TRIAGE_T" "$TRIAGE_ITEMS") || TRIAGE_HOLDS_READ=0
-  # shellcheck disable=SC2034  # log_lines (fleet-bench lib/reds.sh) answers from it
+  # shellcheck disable=SC2034  # log_lines (fleet-bench lib/core.sh) hands it to the native op
   TRIAGE_LOG_LINES=$(TRIAGE_LOG_READ='' log_lines) || TRIAGE_LOG_READ=0
-  # shellcheck disable=SC2034  # triage_red_rows (fleet-bench lib/reds.sh) answers from it
+  # shellcheck disable=SC2034  # triage_red_rows (fleet-bench lib/core.sh) hands it to the native op
   TRIAGE_RED_ITEMS=$($TRIAGE_RED_CMD "$TRIAGE_T") || TRIAGE_RED_READ=0
   triage_act "$1" "$2"
 }

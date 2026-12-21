@@ -64,7 +64,7 @@ bench_read() {
 # superset no done reader reads (ar-9435). A cut view keeps the listing's order, not agent-queue's order for those states (done
 # items share its class-mix interleave): no chain counter reads an item's place, only sets and counts. A --keys read (a month of headers), --date or an older day lists on its own:
 # one 28-day full listing is 14.6 CPU-s, more than the seven listings it would replace, 17 CPU-s (ar-9440). A Rust reader
-# runs the listing alone (src/bench/items.rs queue_view_argv).
+# runs the listing alone (src/bench/items.rs queue_view_argv), but one handed BENCH_QUEUE_SINCE as --share cuts it the same way (items::shared_cut).
 queue_view() {
   local share=${BENCH_QUEUE_SINCE:-} state=active since="" states out args=("$@")
   [ -n "$share" ] && [ -n "${BENCH_READ_CACHE:-}" ] || { agent-queue list --json --cached "$@"; return; }
@@ -277,6 +277,49 @@ canary_source_why() { bench_store canary-source-why --harnesses "$BENCH_HARNESSE
 canary_retire() { bench_store canary-retire --queue "$BENCH_CANARY_QUEUE_CMD" --week "$(canary_week)"; }
 canary_week() { date -d "@$(now)" +%Gw%V; }
 
+# What is red now, the cleanup holds and the reds, skills and landed verbs are native (src/fleet/src/bench/native/reds, P247); these are what fleet-triage, chain and review call, one-line wrappers until they are ported (P23).
+# routes_store <op> ... -> that routes op, given the settings it reads (the key EREs' one home is lib/board-keys.sh)
+routes_store() { local op=$1; shift; bench_store "$op" --routes "$TRIAGE_ROUTES" --watches "$TRIAGE_WATCHES" --state "$TRIAGE_WATCH_STATE" --skills "$BENCH_SKILLS_DIR" --system-skills "$TRIAGE_SYSTEM_SKILLS" --alert-watch "$TRIAGE_ALERT_WATCH" --notes "$BENCH_NOTES_CMD" --key-ere "$WATCH_KEY_ERE" --reserved-ere "$WATCH_ROW_RESERVED_ERE" "$@"; }
+# watch_fault <watch> -> the fault its evidence names, by its manifest's `fault:` ERE, no newline
+watch_fault() { routes_store watch-fault "$1"; }
+# triage_route <rows> -> key, text, priority, route, cause, item tags, a row each
+triage_route() { routes_store triage-route <<<"$1"; }
+# triage_coverage [--count] -> each unresolved watch, runner or owned:<row> route, one a line (--count: routes_unresolved=N); a failed read is a line too, so it cannot read as clean
+triage_coverage() { routes_store triage-coverage --agents "$LEDGER_CONF_DIR" --skill-cmd "$BENCH_SKILL_CMD" "$@" || { [ "${1:-}" = --count ] && echo "routes_unresolved=?" || echo "routes: the coverage read failed"; }; }
+# watch_paused <name> -> 0 when the watch is paused (`<name>.yaml.paused`): no live red, its state kept
+watch_paused() { bench_store watch-paused "$1" --watches "$TRIAGE_WATCHES"; }
+# watch_since <watch> -> the epoch its .since holds; nothing when missing or no number, rc 1 when unreadable
+watch_since() { bench_store triage-watch-since --watch-state "$TRIAGE_WATCH_STATE" --watch "$1"; }
+# reds_spent -> the reds_spent KPI line: the count of TRIAGE_SPENT_FILE, ? when no triage pass wrote it in TRIAGE_SPENT_STALE_MIN
+reds_spent() { bench_store reds-spent --file "$TRIAGE_SPENT_FILE" --stale-min "$TRIAGE_SPENT_STALE_MIN"; }
+# failed_units -> "<unit> TAB <Result> TAB <LoadState> TAB <Transient>" for each failed user unit; rc 1 when systemctl cannot list them
+failed_units() { bench_store failed-units; }
+# triage_rows -> the runner, failed-unit (less TRIAGE_GONE's) and watch rows: key, text and priority
+triage_rows() { TRIAGE_GONE=${TRIAGE_GONE:-} bench_store triage-rows; }
+# log_lines and triage_log_rows -> the error lines of the runs of the last TRIAGE_LOG_HOURS and their rows; in a triage pass (TRIAGE_LOG_READ set) from its one read, TRIAGE_LOG_LINES
+log_lines() { bench_store log-lines ${TRIAGE_LOG_READ:+--read "$TRIAGE_LOG_READ"} <<<"${TRIAGE_LOG_LINES:-}"; }
+triage_log_rows() { bench_store log-rows ${TRIAGE_LOG_READ:+--read "$TRIAGE_LOG_READ"} <<<"${TRIAGE_LOG_LINES:-}"; }
+# bench_red_items <epoch> -> the cc:red_now items red now and TRIAGE_WATCH_AFTER ago; rc 1 when unread
+bench_red_items() { bench_store red-items --now "$1"; }
+# triage_red_rows [keep] -> a row for each red item with no state on this machine; keep rewrites TRIAGE_RED_SINCE_FILE; in a triage pass (TRIAGE_RED_READ set) from TRIAGE_RED_ITEMS
+triage_red_rows() { bench_store red-rows ${1:+--keep} ${TRIAGE_RED_READ:+--read "$TRIAGE_RED_READ"} <<<"${TRIAGE_RED_ITEMS:-}"; }
+# reds_items <now> -> the queue items of the last REDS_DAYS as one array; rc 1 when unreadable
+reds_items() { bench_store reds-queue --now "$1" --read-cache "${BENCH_READ_CACHE:-}" --share "${BENCH_QUEUE_SINCE:-}"; }
+# hold_reds <now> <items array> -> a hold record a line for each red now that counts against a cleanup merge; rc 1 on a partial read
+hold_reds() { bench_store hold-reds --now "$1" <<<"$2"; }
+# watch_keys <state> -> the row key of every watch in that Sentinel state, one a line
+watch_keys() { bench_store watch-keys -- "$1"; }
+# triage_alerts -> "<name> TAB <id> TAB <firing epoch>" for each alert the aggregate watch lists at TRIP
+triage_alerts() { bench_store triage-alerts; }
+# alert_trip <row key> -> the epoch a check(alert) row's alert first fired; nothing for any other row
+alert_trip() { bench_store alert-trip -- "$1"; }
+# runner_verdicts <state dir> -> "<name> TAB <verdict>" for each scheduled runner whose verdict is current
+runner_verdicts() { bench_store runner-verdicts -- "$1"; }
+# reds_counts <now> -> the reds_unfixed and red_fix_min_p50 KPI lines
+reds_counts() { bench_store reds-counts --now "$1" --read-cache "${BENCH_READ_CACHE:-}" --share "${BENCH_QUEUE_SINCE:-}"; }
+# ci_moved -> {old slug: new slug} for each moved repo of the pr-ci store and the newest outcomes' PRs
+ci_moved() { bench_store ci-moved; }
+
 # usage: the verb list at the top of this file, through the line before its State note
 usage() { awk 'NR > 1 { if (/^# State is/) exit; print }' "$0"; }
 
@@ -306,13 +349,10 @@ main() {
     prs) shift; cmd_prs "$@" ;;
     effect) shift; cmd_effect "$@" ;;
     room) intake_room ;;
-    reds) shift; cmd_reds "$@" ;;
     throughput) shift; if [ "${1:-}" = --check ]; then shift; throughput_check "$@"; else cmd_throughput "$@"; fi ;;
     forecast) shift; cmd_forecast "$@" ;;
     epics) shift; cmd_epics "$@" ;;
     models) shift; cmd_models "$@" ;;
-    skills) shift; cmd_skills "$@" ;;
-    landed) shift; cmd_landed "$@" ;;
     -h | --help) usage ;;
     *) usage >&2; return 2 ;;
   esac
