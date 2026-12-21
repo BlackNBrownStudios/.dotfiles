@@ -229,7 +229,12 @@ fn settings() -> Vec<SettingRow> {
     let mut win = setting("hook.locate-read-nudge.ON", "Hooks", json!(true), "window");
     win.item.since = "Sun 22:00".into();
     win.item.since_at = Some(200);
-    let mut human = setting("runner.inbox-triage.ENABLED", "Runners", json!(false), "default");
+    let mut human = setting(
+        "runner.inbox-triage.ENABLED",
+        "Runners",
+        json!(false),
+        "default",
+    );
     human.item.who = "human".into();
     let mut locked = setting("locked.DESTRUCTIVE", "Locked", json!(null), "locked");
     locked.item.kind = "locked".into();
