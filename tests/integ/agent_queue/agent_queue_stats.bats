@@ -215,6 +215,42 @@ load 'common'
   assert_failure
 }
 
+# ar-9852: chain-lag tripped on validate items that waited out the weekly pace, a cap the human keeps (plan
+# floors-obey-load); the passes where Claude had no room are the pace's minutes, not the chain's (ask Wq57O8).
+@test "pipeline --check chain-lag: the minutes dispatch passes had no Claude room are taken out of a handoff (ar-9852)" {
+  now=$(date +%s)
+  at() { date -u -d "@$((now - $1 * 60))" +%FT%TZ; }
+  "$AQ" add --project game --slug p1 --priority urgent p1
+  legacy f1 "after: p1" --project game --priority urgent f1
+  "$AQ" move p1 running; "$AQ" move p1 done --status ok; "$AQ" set p1 finished="$(at 120)"
+  sed -i "s/^queued: .*/queued: $(at 180)/" "$(item queued f1)"
+  "$AQ" move f1 running; "$AQ" set f1 started="$(at 30)"
+  printf '#!/usr/bin/env bash\nexec "%s" stats --json "$@"\n' "$AQ" > "$SANDBOX/bin/aq-stats"
+  chmod +x "$SANDBOX/bin/aq-stats"
+  export BENCH_QUEUE_STATS_CMD=aq-stats KPI_THRESHOLDS="$SANDBOX/kpi-thresholds"
+  echo chain_handoff_p90_max=60 > "$KPI_THRESHOLDS"
+  FB="$REPO_ROOT/.local/bin/fleet-bench"
+  run "$FB" pipeline --check chain-lag
+  assert_failure 1
+  assert_output 'chain handoff over 24h is past its bound of 60m: urgent p90 90m over 1 handoffs'
+  # passes (date -Is form), 15 min apart: held 110 min ago, two starts routed off Claude while none had room, a start with room
+  local d="$HOME/.local/state/agentctl/fleet-dispatch" ts
+  ts() { date -d "@$((now - $1 * 60))" -Is; }
+  mkdir -p "$d"
+  pass() { printf '{"ts":"%s","outcome":"%s","gate":"%s","started":%s,"floor":false,"paced":%s}\n' "$(ts "$1")" "$2" "$3" "$4" "$5"; }
+  { pass 110 BLOCKED "no account has room" 0 false; pass 95 WORKED "" 1 true; pass 80 WORKED "" 1 true; pass 65 WORKED "" 1 false; } > "$d/passes.jsonl"
+  run "$FB" pipeline --check chain-lag
+  assert_success
+  assert_output ''
+  run "$AQ" stats --json --since 2000-01-01
+  assert_equal "$(jq -c '.chain.h24' <<<"$output")" '{"urgent":{"n":1,"p50":45,"p90":45,"paced":45}}'
+  # NEGATIVE CONTROL: the same starts with room, so only the held pass's 15 min are the pace's and 75 trips
+  { pass 110 BLOCKED "no account has room" 0 false; pass 95 WORKED "" 1 false; pass 80 WORKED "" 1 false; pass 65 WORKED "" 1 false; } > "$d/passes.jsonl"
+  run "$FB" pipeline --check chain-lag
+  assert_failure 1
+  assert_output 'chain handoff over 24h is past its bound of 60m: urgent p90 75m over 1 handoffs'
+}
+
 # ar-4436: a return to the queue clears `started`, so the restart read as the wait since the predecessor
 # finished (a week, for an item that blocked on a login). It is ready again from its return, and the
 # restart is no handoff: its first start is. Read as one, a land retry's 78m wait tripped chain-lag

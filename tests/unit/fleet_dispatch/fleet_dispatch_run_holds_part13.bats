@@ -37,21 +37,21 @@ load 'fleet_dispatch_run_holds'
   assert_equal "$(head -n 1 "$f" | jq -c '[.runnable, .room]')" '[2,1]'
 }
 
-@test "pass record: a start on the human floor writes started 1 and floor true (ar-5022)" {
+@test "pass record: a start on the human floor writes started 1, floor true and paced true (ar-5022, ar-9852)" {
   project game beta "$SANDBOX/repos/game"
   room_on_floor
   stub wt 'echo "game-agent-1"'
   agent-queue add --project game --slug hu --priority urgent "human urgent" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_equal "$(last_pass)" '{"outcome":"WORKED","gate":"","started":1,"floor":true}'
+  assert_equal "$(last_pass)" '{"outcome":"WORKED","gate":"","started":1,"floor":true,"paced":true}'
 }
 
 @test "pass record: a start with room under the pace writes floor false, the negative control of the floor start (ar-5022)" {
   game_ready
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_equal "$(last_pass)" '{"outcome":"WORKED","gate":"","started":1,"floor":false}'
+  assert_equal "$(last_pass)" '{"outcome":"WORKED","gate":"","started":1,"floor":false,"paced":false}'
 }
 
 @test "pass record: a start that failed writes FAILED with the gate 'a start failed' (ar-5022)" {
@@ -59,7 +59,7 @@ load 'fleet_dispatch_run_holds'
   stub wt 'exit 1'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_failure
-  assert_equal "$(last_pass)" '{"outcome":"FAILED","gate":"a start failed","started":0,"floor":false}'
+  assert_equal "$(last_pass)" '{"outcome":"FAILED","gate":"a start failed","started":0,"floor":false,"paced":false}'
 }
 
 # ar-9861: room_fits counts free units, not the holds a pick then applies, so a read whose every runnable item was held
