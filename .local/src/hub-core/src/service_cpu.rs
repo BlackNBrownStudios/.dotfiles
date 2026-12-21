@@ -32,14 +32,16 @@ pub struct Unit {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Run {
-    pub label: String,
+    /// The run's name (P2, P91) and its note are read only here: they reach a surface as the
+    /// block's rows and Shown notes, never as raw text.
+    label: String,
     /// Local ISO time, as queue-baseline writes it, so runs sort by it.
     pub at: String,
     pub host: String,
     pub hours: Option<f64>,
     pub total_cpu_s: Option<f64>,
     pub units: BTreeMap<String, Unit>,
-    pub note: Option<String>,
+    note: Option<String>,
 }
 
 /// Every run in the file, oldest first. No file is no runs; a line that does not parse is
