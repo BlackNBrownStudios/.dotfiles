@@ -34,10 +34,14 @@ week_unpassed() {
   assert_success
   assert_output ''
   run week_unpassed "$HI"
+  assert_success
   assert_output ''
-  # The image job publishes the week its consumers pass.
-  run grep -cF 'week: ${{ steps.week.outputs.week }}' "$WF"
-  assert_output --regexp '^[1-9][0-9]*$'
+  [ "$(grep -c 'uses: \./\.github/actions/test-image' "$HI")" -eq 1 ] || fail "want the hosted seed's one step counted"
+  # The image job publishes the week its consumers pass, and every step is seen: one week line a step.
+  run grep -c '^      week: \${{ steps.week.outputs.week }}$' "$WF"
+  assert_output 1
+  [ "$(grep -c 'uses: \./\.github/actions/test-image' "$WF")" -eq "$(grep -c '^          week: ' "$WF")" ] || fail "a test-image step has no week line"
+  [ "$(grep -c 'uses: \./\.github/actions/test-image' "$WF")" -ge 17 ] || fail "want every tests.yml step counted"
   # The action takes the week as a required input and has no "now" date left (the -d one reads an image's creation time).
   run grep -cE 'date -u \+%G-W%V' "$ACT"
   assert_output 0

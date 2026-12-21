@@ -762,7 +762,8 @@ jobs:
       # The run's one image week, read once and first: every seed step below and every consumer job
       # (needs.image.outputs.week) passes it to the test-image action, which never reads the clock. A
       # consumer that read its own pulled last week's tag when the run crossed Monday 00:00 UTC, after
-      # this job had checked that tag (#6569 run 50697376671, ar-10929).
+      # this job had checked that tag (#6569 run 50697376671, ar-10929). A --failed rerun reuses this
+      # output, as it does job-image, so its consumers load the tag this run's seed checked.
       - id: week
         run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
       # Text only and capped, as in weights: the tag hashes the Dockerfile and the patch directory's
