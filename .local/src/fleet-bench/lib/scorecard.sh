@@ -20,8 +20,6 @@ cmd_headline() {
     --ci <(ci_window "$t")
 }
 
-# runs_between <from> <to> -> the run ledger's rows that ended in that time
-runs_between() { awk -F'\t' -v a="$1" -v b="$2" '$1 > a && $1 <= b' "$BENCH_RUNS_TSV" 2>/dev/null; }
 
 # prom_map <label> <promql> <epoch> -> {label value: number}; rc 1 when unreadable. A recorded
 # series can only answer instant lookups, so a replay has no answer to these.
@@ -272,7 +270,7 @@ bottleneck_data() {
   bench_store bottleneck-json --scope "$scope" --pool <(printf '%s\n' "$pool") --jobs <(printf '%s\n' "$jobs") \
     --top <(printf '%s\n' "$top") \
     --stats <(if [ "$scope" = all ]; then window_stats "$t"; else echo "{}"; fi) \
-    --runs <([ "$scope" != all ] || runs_between $((t - BENCH_WINDOW_H * 3600)) "$t")
+    --runs <([ "$scope" != all ] || bench_store runs-between --from $((t - BENCH_WINDOW_H * 3600)) --to "$t")
 }
 
 # bottleneck_section <now>: the hours lost in the window, biggest first, and the branches behind the
@@ -375,7 +373,7 @@ time_section() {
   echo "## Where the time went"
   echo
   bench_store time-table --since "$since" --now "$t" --spend <(printf '%s\n' "$spend") --fig <(printf '%s\n' "$fig") \
-    --merges <(merge_rows "$t" "$since") --stats <(window_stats "$t") --runs <(runs_between "$since" "$t")
+    --merges <(bench_store merge-rows --until "$t" --since "$since") --stats <(window_stats "$t") --runs <(bench_store runs-between --from "$since" --to "$t")
 }
 
 # depth_section <now>: how each session spent itself, top spenders of tokens first. Whole sessions as
