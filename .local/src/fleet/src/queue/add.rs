@@ -163,7 +163,7 @@ impl Setting {
     }
 }
 
-pub(super) fn env(k: &str) -> Option<String> {
+pub(crate) fn env(k: &str) -> Option<String> {
     std::env::var(k).ok().filter(|v| !v.is_empty())
 }
 
