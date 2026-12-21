@@ -4,6 +4,7 @@
 # shard-seconds: 23 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
+load '../../helpers/pin_zone'
 bats_require_minimum_version 1.5.0
 
 @test "skills: each skill's items are scored on landed, held, CI, fix-ci and reds held, with the counts behind each ratio" {
@@ -842,11 +843,9 @@ esac'
     } > "$AGENT_QUEUE_DIR/running/20261103-100000-$1.md"
     if [ "$3" = cancelled ]; then "$aq" drop "$1" >/dev/null; else "$aq" move "$1" done --status "$3" ${6:+--end "$6"} >/dev/null; fi
   }
-  # shipped_today counts what finished since local midnight, so a midnight between the closes and the
-  # stats read splits the fixture (2026-12-19T00:00Z: dotfiles#6393 read short of 2). Pin a zone whose
-  # local clock reads about noon now, so no midnight falls within 11 hours of the run, whenever it starts.
-  local k=$(( (12 - 10#$(date -u +%H) + 36) % 24 - 12 ))
-  export TZ="LCL$(( -k ))"
+  # shipped_today counts what finished since local midnight: a midnight between the closes and the
+  # stats read split the fixture (2026-12-19T00:00Z: dotfiles#6393 read short of 2)
+  pin_west_zone
   close fixed fix ok o/r#1               # landed
   close checked check ok o/r#2           # landed: a check that opened a PR
   close clean check ok -                 # unrated: a check's exit is a report

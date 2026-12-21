@@ -8,7 +8,6 @@
 //! row-state-fail --file F --min M --why W  one more failed row-state write counted in F ({since, n, why}, a count older than M minutes starts over) (status.sh)
 //! row-state-failing --file F --min M     the two page lines while F, under M minutes old, counts 2 or more failed passes (status.sh)
 //! stalled-full --target T < counts       the jam line when live_counts' object is at the target with most dispatch sessions STALLED (status.sh)
-//! stage-stopped < "<stage>\t<held line>" rows   one Stopped line per held stage (status.sh)
 
 use super::op::{int, lines, Ops};
 use crate::call::{emit, need, Call};
@@ -36,9 +35,6 @@ pub(super) const OPS: &Ops = &[
     ("stalled-full", &["--target"], 0, |c| {
         let target = int(c, "--target")?;
         lines(stalled_full(&c.stdin_text()?, target).into_iter().collect())
-    }),
-    ("stage-stopped", &[], 0, |c| {
-        lines(c.stdin_text()?.lines().filter_map(stage_line).collect())
     }),
 ];
 
