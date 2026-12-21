@@ -577,6 +577,15 @@ EOF
   JE_FAIL=shas run "$l/src/judge-eval/judge-eval" dispatch-judge --json
   assert_failure 1
   assert_output --partial 'could not read the lane prompts'
+  # an answer that could not be written, and a call log cut off inside a rotation, each fail their op
+  run bash -c '"$1" store shas dispatch-judge > /dev/full' _ "$JUDGE_EVAL"
+  assert_failure
+  assert_output --partial 'the answer was not written'
+  printf '\037\213\010' > "$AGENTCTL_CALLS.9.gz"
+  run "$JUDGE_EVAL" calls dispatch-judge
+  assert_failure 1
+  assert_output --partial 'the call log does not read whole'
+  rm "$AGENTCTL_CALLS.9.gz"
   # negative control: with every op answering, the same checkout scores the lane's one call
   JE_FAIL=none run --separate-stderr "$l/src/judge-eval/judge-eval" dispatch-judge --json
   assert_success

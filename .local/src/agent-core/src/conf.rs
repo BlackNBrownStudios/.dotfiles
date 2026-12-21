@@ -63,59 +63,90 @@ pub struct Assigned {
     pub unread: Option<String>,
 }
 
+/// A conf as `read` has it.
+#[derive(Debug, Default)]
+pub struct Conf {
+    pub set: Vec<Assigned>,
+    /// The first line that is more than assignments (`if ...`, `[ x ] && A=1`, `. other.conf`, a
+    /// quote no line closes). It may set or skip any key, so a reader that acts on a value refuses
+    /// the conf.
+    pub command: Option<String>,
+}
+
+/// What a name holds, and why that is not what the shell has.
+type Held = (String, Option<String>);
+
 /// A conf's (or a role's) assignments as the shell sources them, in file order, with no shell: quotes
 /// and backslashes undone, a trailing comment dropped, a quoted value read on to the line that
 /// closes it, `~`, `$NAME` and `${NAME}` filled from the lines above, else from `var`. What only a
-/// shell can evaluate is marked `unread`, never guessed. A quote no later line closes costs only its
-/// own line. A comment or any other line that is not an assignment is skipped.
-pub fn read(text: &str, var: &dyn Fn(&str) -> Option<String>) -> Vec<Assigned> {
+/// shell can evaluate is marked `unread`, and so is a value built from one, never guessed. A quote no
+/// later line closes costs only its own line. A line that is not an assignment is skipped, and the
+/// first one that is a command is kept as `command`.
+pub fn read(text: &str, var: &dyn Fn(&str) -> Option<String>) -> Conf {
     let mut out: Vec<Assigned> = vec![];
+    let mut command: Option<String> = None;
     let mut rest = text;
     // the first assignment of the simple command being read: a command word after it unsets them all
     let mut cmd = 0;
     while !rest.is_empty() {
         let l = rest.trim_start();
+        let (line, below) = l.split_once('\n').unwrap_or((l, ""));
         let l = l.strip_prefix("export ").map_or(l, str::trim_start);
         let Some((key, append, at)) = assigned_name(l) else {
-            rest = l.split_once('\n').map_or("", |(_, r)| r);
+            if !line.is_empty() && !line.starts_with('#') {
+                command.get_or_insert_with(|| line.trim_end().to_string());
+            }
+            rest = below;
             cmd = out.len();
             continue;
         };
         let known = |n: &str| {
             let above = out.iter().rev().find(|a| a.key == n);
-            above.map(|a| a.value.clone()).or_else(|| var(n))
+            above
+                .map(|a| (a.value.clone(), a.unread.clone()))
+                .or_else(|| var(n).map(|v| (v, None)))
         };
         let mut w = word(at, &known);
-        if append {
-            w.value = known(key).unwrap_or_default() + &w.value;
+        if let Some((v, why)) = known(key).filter(|_| append) {
+            w.value = v + &w.value;
+            w.unread = why.or(w.unread);
         }
+        if w.open {
+            command.get_or_insert_with(|| line.trim_end().to_string());
+        }
+        let after = w.rest.trim_start_matches([' ', '\t', '\r']);
+        rest = after;
         out.push(Assigned {
             key: key.to_string(),
             value: w.value,
             unread: w.unread,
         });
-        let after = w.rest.trim_start_matches([' ', '\t', '\r']);
-        rest = after;
         if after.is_empty() || after.starts_with(['\n', '#']) {
             cmd = out.len();
         } else if let Some(next) = after.strip_prefix(';') {
             rest = next;
             cmd = out.len();
         } else if assigned_name(after).is_none() {
-            // `A=x word`: the shell runs `word` with A set for it alone, so A keeps its whole line
-            let (line, next) = at.split_once('\n').unwrap_or((at, ""));
-            if let Some(last) = out.last_mut() {
-                last.value = line.trim().to_string();
-            }
-            for a in &mut out[cmd..] {
-                a.unread
-                    .get_or_insert("the shell reads more than an assignment on its line".into());
-            }
-            rest = next;
+            command.get_or_insert_with(|| line.trim_end().to_string());
+            rest = run_with(&mut out[cmd..], at);
             cmd = out.len();
         }
     }
-    out
+    Conf { set: out, command }
+}
+
+/// `A=x word`: the shell runs `word` with `set` for it alone, so each is unread and the last keeps
+/// its whole line, `at` being the text after its `=`. The text after that line.
+fn run_with<'a>(set: &mut [Assigned], at: &'a str) -> &'a str {
+    let (line, next) = at.split_once('\n').unwrap_or((at, ""));
+    if let Some(last) = set.last_mut() {
+        last.value = line.trim().to_string();
+    }
+    for a in set {
+        a.unread
+            .get_or_insert("the shell reads more than an assignment on its line".into());
+    }
+    next
 }
 
 /// `NAME=` or `NAME+=` at the start of `l`: the name, whether it appends, and the text after the `=`.
@@ -131,14 +162,17 @@ struct Word<'a> {
     value: String,
     unread: Option<String>,
     rest: &'a str,
+    /// It opens a quote no line closes, so it is only the rest of its line.
+    open: bool,
 }
 
 /// The shell word `s` starts with, its variables filled from `var`.
-fn word<'a>(s: &'a str, var: &dyn Fn(&str) -> Option<String>) -> Word<'a> {
+fn word<'a>(s: &'a str, var: &dyn Fn(&str) -> Option<Held>) -> Word<'a> {
     let mut w = Word {
         value: String::new(),
         unread: None,
         rest: s,
+        open: false,
     };
     let mut quote: Option<char> = None;
     let mut tilde = true; // an unquoted `~` here names a home: the value's start, or after a `:`
@@ -167,6 +201,7 @@ fn word<'a>(s: &'a str, var: &dyn Fn(&str) -> Option<String>) -> Word<'a> {
             value: line.trim().to_string(),
             unread: Some("it opens a quote no line closes".into()),
             rest: next,
+            open: true,
         };
     }
     w
@@ -178,6 +213,15 @@ impl Word<'_> {
     fn keep(&mut self, c: char, why: &str) {
         self.value.push(c);
         self.unread.get_or_insert_with(|| why.into());
+    }
+
+    /// What `name` holds, and that it is not what the shell has when `name` itself is not.
+    fn fill(&mut self, name: &str, (value, why): Held) {
+        self.value.push_str(&value);
+        if let Some(why) = why {
+            self.unread
+                .get_or_insert_with(|| format!("${name} cannot be read: {why}"));
+        }
     }
 
     /// A backslash: the next character bare, or both where double quotes leave them.
@@ -196,7 +240,7 @@ impl Word<'_> {
     }
 
     /// A `$`: the variable it names, else the `$` itself, marked when a shell would evaluate it.
-    fn dollar(&mut self, quoted: bool, var: &dyn Fn(&str) -> Option<String>) {
+    fn dollar(&mut self, quoted: bool, var: &dyn Fn(&str) -> Option<Held>) {
         let (name, after) = var_name(self.rest);
         let Some(name) = name else {
             let special = |n: char| "({@*#?$!-0123456789".contains(n);
@@ -208,8 +252,8 @@ impl Word<'_> {
             }
             return;
         };
-        if let Some(v) = var(name) {
-            self.value.push_str(&v);
+        if let Some(held) = var(name) {
+            self.fill(name, held);
         } else {
             self.keep('$', &format!("${name} is not set"));
             let named = self.rest.len() - after.len();
@@ -219,11 +263,11 @@ impl Word<'_> {
     }
 
     /// A `~` where a home may stand: the home when it is the whole name, as in `~/x`.
-    fn home(&mut self, var: &dyn Fn(&str) -> Option<String>) {
+    fn home(&mut self, var: &dyn Fn(&str) -> Option<Held>) {
         let next = self.rest.chars().next();
         let whole = next.is_none_or(|n| n == '/' || n == ':' || ends_word(n));
         match var("HOME").filter(|_| whole) {
-            Some(h) => self.value.push_str(&h),
+            Some(h) => self.fill("HOME", h),
             None => self.keep('~', "its `~` names no home known here"),
         }
     }
@@ -258,6 +302,7 @@ fn var_name(s: &str) -> (Option<&str>, &str) {
 /// `$HOME` the one variable known from outside the file.
 pub fn assignments(text: &str, home: &str) -> Vec<(String, String)> {
     read(text, &|n| (n == "HOME").then(|| home.to_string()))
+        .set
         .into_iter()
         .map(|a| (a.key, a.value))
         .collect()
@@ -334,7 +379,7 @@ mod tests {
             _ => None,
         };
         let one = |a: Assigned| (a.key, a.unread.map_or(Ok(a.value), Err));
-        read(t, &var).into_iter().map(one).collect()
+        read(t, &var).set.into_iter().map(one).collect()
     }
 
     #[test]
@@ -382,13 +427,37 @@ mod tests {
             ("A=some words", "more than an assignment", "some words"),
             ("A=(x y)", "more than an assignment", "(x y)"),
             ("A=\"open", "no line closes", "\"open"),
+            // built from one above it, by name or by an append
+            ("A=$(ls)\nA=\"$A/p\"", "$A cannot be read", "$(ls)/p"),
+            ("A=$(ls)\nA+=/p", "its `$`", "$(ls)/p"),
         ] {
-            let got = &vals(&format!("{t}\nB=1\n"));
-            assert!(got[0].1.as_ref().is_err_and(|e| e.contains(why)), "{got:?}");
-            assert_eq!(assignments(t, "/h")[0].1, text, "{t}");
+            let mut got = vals(&format!("{t}\nB=1\n"));
             // negative control: the line after it still reads
-            assert_eq!(got[1], ("B".into(), Ok("1".into())), "{t}");
+            assert_eq!(got.pop(), Some(("B".into(), Ok("1".into()))), "{t}");
+            let a = got.pop().unwrap().1;
+            assert!(a.as_ref().is_err_and(|e| e.contains(why)), "{t}: {a:?}");
+            assert_eq!(assignments(t, "/h").pop().unwrap().1, text, "{t}");
         }
+    }
+
+    #[test]
+    fn a_conf_that_is_more_than_assignments_names_its_first_command() {
+        let command = |t: &str| read(t, &|_| None).command;
+        for (t, want) in [
+            ("A=1\nif false; then\n  A=2\nfi\n", "if false; then"),
+            ("[ -n \"$E\" ] && A=1", "[ -n \"$E\" ] && A=1"),
+            (": \"${A:=1}\"", ": \"${A:=1}\""),
+            ("A=1\nunset A\n", "unset A"),
+            (". other.conf\nA=1", ". other.conf"),
+            ("A=1 && B=2", "A=1 && B=2"),
+            ("A=1; ls", "ls"),
+            ("A=\"open\nB=1", "A=\"open"),
+        ] {
+            assert_eq!(command(t).as_deref(), Some(want), "{t}");
+        }
+        // negative control: comments, blank lines and any form of assignment are no command
+        let plain = "# c\n\nA=1 # one\nexport B=\"a\n  b\"\n  C=$(ls); D=2 E=3\n";
+        assert_eq!(command(plain), None);
     }
 
     #[test]

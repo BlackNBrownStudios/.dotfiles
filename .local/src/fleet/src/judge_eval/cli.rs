@@ -7,13 +7,14 @@
 //! - `every-node LANE...`: those of the lanes no lease holds, space-separated.
 //! - `shas LANE...`: `{lane: [the sha of each file its PROMPT names now]}`.
 //!
-//! A conf value only a shell can evaluate fails the op, naming it.
+//! What an op cannot answer whole fails it, by name: a conf only a shell can evaluate, a call log
+//! that does not read, an answer that could not be written.
 //!
 //! The verbs: `prompts [lane|--all]` (prompts.rs) and `calls <lane>...`, what a run off a lease
 //! holder or a peer reads of this machine's calls over ssh.
 
 use super::{calls_json, calls_where_here, every_node, lane_shas, Confs, TOOL};
-use crate::call::{emit, front, Call};
+use crate::call::{answer, front, Call};
 
 /// `judge-eval store <op> ...`.
 pub fn run(args: &[String]) -> i32 {
@@ -24,14 +25,14 @@ fn dispatch(c: &Call) -> Result<i32, String> {
     c.refuse_unless(|_| false)?;
     let lanes = &c.words;
     match c.op.as_str() {
-        "calls" => emit(calls_json(lanes)),
+        "calls" => answer(calls_json(lanes)?)?,
         "calls-where" => {
             for (h, l, ls) in calls_where_here(&Confs::from_env(), lanes)? {
-                emit(format!("{h}\t{l}\t{}", ls.join(" ")));
+                answer(format!("{h}\t{l}\t{}", ls.join(" ")))?;
             }
         }
-        "every-node" => emit(every_node(&Confs::from_env(), lanes)?.join(" ")),
-        "shas" => emit(lane_shas(&Confs::from_env(), lanes)?.to_json()),
+        "every-node" => answer(every_node(&Confs::from_env(), lanes)?.join(" "))?,
+        "shas" => answer(lane_shas(&Confs::from_env(), lanes)?.to_json())?,
         op => return Err(format!("no op {op}")),
     }
     Ok(0)
@@ -48,6 +49,11 @@ pub fn calls(args: &[String]) -> i32 {
         eprintln!("{TOOL}: usage: judge-eval calls <lane>...");
         return 2; // the bash verb's usage exit, which peers' callers already read
     }
-    emit(calls_json(args));
-    0
+    match calls_json(args).and_then(answer) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("{TOOL}: {e}");
+            1
+        }
+    }
 }

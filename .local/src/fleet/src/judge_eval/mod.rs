@@ -10,6 +10,7 @@ mod prompts;
 use crate::hosts::{lease_holder, Holder};
 use crate::json::Value;
 use crate::text::find;
+use agent_core::conf::Assigned;
 use std::path::{Path, PathBuf};
 
 pub const TOOL: &str = "judge-eval";
@@ -54,26 +55,29 @@ impl Confs {
     }
 
     /// One variable of a lane's conf as sourcing it sets it, a `$NAME` the conf does not set filled
-    /// from the environment; empty when unset or the conf cannot be read. Err names a value only a
-    /// shell can evaluate, so no lane is read by a value it does not have.
+    /// from the environment; empty when unset or there is no conf. Err names a conf that does not
+    /// read, or that only a shell can evaluate (the value, or a command that may set any key), so no
+    /// lane is read by a value it does not have.
     pub fn var(&self, lane: &str, key: &str) -> Result<String, String> {
-        let text = std::fs::read(self.path(lane))
-            .map(|b| String::from_utf8_lossy(&b).into_owned())
-            .unwrap_or_default();
+        let refuse = |why: String| Err(format!("{key} in {lane}.conf cannot be read: {why}"));
+        let text = match std::fs::read(self.path(lane)) {
+            Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return refuse(e.to_string()),
+        };
         let known = |n: &str| match n {
             "HOME" => Some(self.home.clone()),
             _ => std::env::var(n).ok(),
         };
-        let set = agent_core::conf::read(&text, &known)
-            .into_iter()
-            .rev()
-            .find(|a| a.key == key);
-        match set {
-            Some(a) => match a.unread {
-                Some(why) => Err(format!("{key} in {lane}.conf cannot be read: {why}")),
-                None => Ok(a.value),
-            },
-            None => Ok(String::new()),
+        let conf = agent_core::conf::read(&text, &known);
+        if let Some(line) = conf.command {
+            return refuse(format!("`{line}` is a command, which only a shell can run"));
+        }
+        match conf.set.into_iter().rev().find(|a| a.key == key) {
+            Some(Assigned {
+                unread: Some(why), ..
+            }) => refuse(why),
+            set => Ok(set.map(|a| a.value).unwrap_or_default()),
         }
     }
 
@@ -228,10 +232,15 @@ pub(crate) fn calls_of(text: &str, lanes: &[String]) -> (Value, usize) {
 }
 
 /// This machine's calls of `lanes` as one compact JSON array, from the call log and its rotations;
-/// lines that are not JSON are said on stderr, never dropped unsaid.
-pub(crate) fn calls_json(lanes: &[String]) -> String {
+/// lines that are not JSON are said on stderr, never dropped unsaid. Err when a file of the log does
+/// not read: fewer calls would score as if they were all.
+pub(crate) fn calls_json(lanes: &[String]) -> Result<String, String> {
     let log = crate::calls::path();
-    let (v, bad) = calls_of(&crate::calls::text(&log), lanes);
+    let (text, unread) = crate::calls::text(&log);
+    if let Some(why) = unread {
+        return Err(format!("the call log does not read whole: {why}"));
+    }
+    let (v, bad) = calls_of(&text, lanes);
     if bad > 0 {
         crate::call::say(
             TOOL,
@@ -241,7 +250,7 @@ pub(crate) fn calls_json(lanes: &[String]) -> String {
             ),
         );
     }
-    v.to_json()
+    Ok(v.to_json())
 }
 
 /// A prompt file's bytes with each `{{> path}}` replaced by that file's text, relative to the file
@@ -482,6 +491,13 @@ mod tests {
         assert!(calls_where(&c, &bad, |_| Holder::Here, &mut |_| ()).is_err());
         let e = lane_shas(&c, &bad).unwrap_err();
         assert!(e.contains("PROMPT in sub.conf cannot be read"), "{e}");
+        // a command may set any key, so the conf is refused whole
+        write(
+            &t.0.join("sub.conf"),
+            "if false; then\n  SCOPE=every-node\nfi\n",
+        );
+        let e = every_node(&c, &bad).unwrap_err();
+        assert!(e.contains("`if false; then` is a command"), "{e}");
         // negative control: a key no read asks for costs nothing
         write(&t.0.join("sub.conf"), "NOTE=$(ls)\nSCOPE=every-node\n");
         assert_eq!(every_node(&c, &bad).unwrap(), s(&["sub"]));
