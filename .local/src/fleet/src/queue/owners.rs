@@ -8,11 +8,9 @@
 
 use super::admit::land_step_refs;
 use super::store;
-use crate::clock;
 use crate::json::Value;
 use agent_core::caller::base;
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// The fields of an active item an owner check reads.
@@ -414,7 +412,7 @@ fn plan_phase(line: &str, n: &str, b: &str) -> bool {
 
 /// The active items in `dir`, in listing order: by state (queued, running, review), then
 /// by file name. A file gone or unreadable by the time it is read is no item; one with no `slug:`
-/// is none either, and is reported (skip_headerless).
+/// is none either, and is reported (skip_unslugged).
 pub fn active_items(dir: &Path) -> Vec<Item> {
     store::ACTIVE
         .iter()
@@ -424,7 +422,7 @@ pub fn active_items(dir: &Path) -> Vec<Item> {
                 .filter_map(move |f| {
                     let it = Item::parse(st, &String::from_utf8_lossy(&fs::read(&f).ok()?));
                     if it.is_none() {
-                        skip_headerless(dir, &f);
+                        skip_unslugged(&f);
                     }
                     it.map(|mut it| {
                         it.file = f.to_string_lossy().into_owned();
@@ -435,31 +433,13 @@ pub fn active_items(dir: &Path) -> Vec<Item> {
         .collect()
 }
 
-/// The one answer for an active file with no `slug:` header (here and items.rs): say so on stderr at every read, and
-/// log `<time>\t<file>\tno slug header` to `<dir>/headerless.log` once per file (dispatch drops
-/// stderr, so the log is the record a human finds). An unwritable log is silent.
-pub(crate) fn skip_headerless(dir: &Path, f: &Path) {
-    let log = dir.join("headerless.log");
-    let file = f.display().to_string();
+/// The one answer for an active file with no `slug:` header (here and items.rs): say so on
+/// stderr at every read.
+pub(crate) fn skip_unslugged(f: &Path) {
     eprintln!(
-        "agent-queue: skipping {file}: no slug header (not listed; see {})",
-        log.display()
+        "agent-queue: skipping {}: no slug header (not listed)",
+        f.display()
     );
-    let seen = fs::read(&log).is_ok_and(|b| {
-        String::from_utf8_lossy(&b)
-            .lines()
-            .any(|l| l.split('\t').nth(1) == Some(file.as_str()))
-    });
-    if !seen {
-        let _ = fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&log)
-            .and_then(|mut w| {
-                let now = clock::utc_z(clock::now());
-                writeln!(w, "{now}\t{file}\tno slug header")
-            });
-    }
 }
 
 /// What one owner check asks: the kind, the value it owns, the item not counted (by slug, and by
@@ -1084,7 +1064,7 @@ mod tests {
     }
 
     #[test]
-    fn active_items_list_by_state_then_name_and_skip_a_headerless_file() {
+    fn active_items_list_by_state_then_name_and_skip_a_file_with_no_slug() {
         let s = Scratch::new("owners-active");
         let d = &s.0;
         write(&d.join("running/1-r.md"), "slug: r\n---\nt\n");
@@ -1098,19 +1078,6 @@ mod tests {
             .map(|i| format!("{}:{}", i.state, i.slug))
             .collect();
         assert_eq!(got, ["queued:q1", "queued:q2", "running:r", "review:v"]);
-        active_items(d);
-        let log = fs::read_to_string(d.join("headerless.log")).unwrap();
-        let stray = d.join("queued/3-x.md").display().to_string();
-        assert_eq!(
-            log.lines().count(),
-            1,
-            "logged once however often it is read: {log}"
-        );
-        assert_eq!(log.split('\t').nth(1), Some(stray.as_str()));
-        assert!(
-            !log.contains("1-d.md"),
-            "a done file is never an active item's skip"
-        );
     }
 
     fn items_of(list: &str) -> Vec<Item> {

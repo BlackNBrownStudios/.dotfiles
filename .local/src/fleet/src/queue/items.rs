@@ -63,7 +63,7 @@ use super::addops::map;
 use super::addsteps::weight_of;
 use super::cli::{hold_world, EX_NO};
 use super::hold::{self, Eval};
-use super::owners::skip_headerless;
+use super::owners::skip_unslugged;
 use super::store::{self, ACTIVE};
 use crate::call::Call;
 use crate::clock;
@@ -584,16 +584,16 @@ fn after_fin(after: &str, fin: impl Fn(&str) -> String) -> String {
     after.split_whitespace().map(fin).max().unwrap_or_default()
 }
 
-/// The records of the listed files that are items, skipping (and logging) an active one with no
+/// The records of the listed files that are items, skipping (and naming on stderr) an active one with no
 /// slug header: a listing never shows it as a queued item with slug null at priority high for
 /// dispatch to start (ar-5848). A done file with no slug keeps listing, as stats and outcomes read it.
-fn items_of(dir: &str, reads: Vec<Read1>) -> Vec<Read1> {
+fn items_of(reads: Vec<Read1>) -> Vec<Read1> {
     reads
         .into_iter()
         .filter(|r| {
             let keep = r.slugged || r.state == "done";
             if !keep {
-                skip_headerless(Path::new(dir), Path::new(&r.file));
+                skip_unslugged(Path::new(&r.file));
             }
             keep
         })
@@ -740,7 +740,7 @@ pub(super) fn list_value(
             want.extend(r.first("after").split_whitespace().map(String::from));
         }
     }
-    let act = items_of(dir, act);
+    let act = items_of(act);
     let old: Vec<Read1> = old.iter().filter_map(read).collect();
     let out: Vec<Value>;
     if let Some(keys) = keys {
@@ -765,7 +765,7 @@ pub(super) fn heads_of(dir: &str, files: &[String], keys: &[String]) -> Vec<Valu
     let (old, act): (Vec<&String>, Vec<&String>) =
         files.iter().partition(|f| f.starts_with(&done_pre));
     let read = |f: &&String| read_item(dir, f, Some(&keep), false);
-    let act = items_of(dir, act.iter().filter_map(read).collect());
+    let act = items_of(act.iter().filter_map(read).collect());
     let old: Vec<Read1> = old.iter().filter_map(read).collect();
     heads_rows(&act, &old, keys, &need)
 }
@@ -799,7 +799,7 @@ pub(super) fn one_value(
     let dir = c.need("--dir")?;
     let r = read_item(dir, f, None, false);
     release()?;
-    let Some(r) = items_of(dir, r.into_iter().collect()).pop() else {
+    let Some(r) = items_of(r.into_iter().collect()).pop() else {
         return Ok(None);
     };
     let after = r.first("after");

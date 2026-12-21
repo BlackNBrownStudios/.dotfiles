@@ -23,8 +23,6 @@ use crate::vocab::{pass_level, Level};
 
 /// The job kind a machine's local Unity gates count under.
 pub const LOCAL_POOL: &str = "gates";
-/// Its name before 2026-11-18, still accepted by the pool page.
-pub const LOCAL_POOL_OLD: &str = "unity-local";
 
 /// Where a reading turns amber (red for the disk's last tenth): the one judgement both surfaces
 /// draw, so a cell is the same hue in `hub` and in agent-web. A disk under `DISK_LOW` free is the

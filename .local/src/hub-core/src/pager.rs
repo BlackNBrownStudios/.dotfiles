@@ -256,8 +256,7 @@ pub struct Paths {
 const PAGED: &str = "needs-paged";
 
 impl Paths {
-    /// The live paths. Err when this file is not the `pager` store's registered writer, or
-    /// the one-time move of the old file fails.
+    /// The live paths. Err when this file is not the `pager` store's registered writer.
     pub fn from_env() -> Result<Paths, String> {
         let var = |k: &str| {
             std::env::var_os(k)
@@ -268,10 +267,6 @@ impl Paths {
         let paged = agent_core::store_write_dir!("pager")
             .map_err(|e| e.to_string())?
             .join(PAGED);
-        adopt_state_home(
-            &agent_core::paths::state_home().join("hub/needs-paged"),
-            &paged,
-        )?;
         Ok(Paths {
             config: var("COMMS_CHANNELS")
                 .unwrap_or_else(|| home.join(".config/comms-lint/channels.toml")),
@@ -279,24 +274,6 @@ impl Paths {
             paged,
         })
     }
-}
-
-/// Move the paged file from where it lived before the `pager` store (`old`, this machine's
-/// state home) to `new`, once: only while `new` is missing, so the first holder to page after the
-/// change carries its own record over and every later pass reads the store. Remove this once each
-/// holder has paged since (a chore row filed from ar-7982).
-fn adopt_state_home(old: &Path, new: &Path) -> Result<(), String> {
-    if new.exists() || !old.exists() {
-        return Ok(());
-    }
-    let body = std::fs::read_to_string(old).map_err(|e| format!("{}: {e}", old.display()))?;
-    let ids: Vec<String> = body
-        .lines()
-        .filter(|l| !l.is_empty())
-        .map(String::from)
-        .collect();
-    write(new, &ids).map_err(|e| format!("{}: {e}", new.display()))?;
-    std::fs::remove_file(old).map_err(|e| format!("{}: {e}", old.display()))
 }
 
 /// Decide and send. A missing paged file or ledger is empty; one that cannot be read is an
@@ -675,27 +652,6 @@ mod tests {
             ledger: dir.join("log"),
             paged: dir.join("state/needs-paged"),
         }
-    }
-
-    #[test]
-    fn the_old_paged_file_moves_to_the_store_once_and_never_over_the_store_copy() {
-        let dir = std::env::temp_dir().join(format!("pager-adopt-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let (old, new) = (
-            dir.join("state/hub/needs-paged"),
-            dir.join("agent/pager/needs-paged"),
-        );
-        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
-        std::fs::write(&old, "a1\nrepage:a1\n").unwrap();
-        adopt_state_home(&old, &new).unwrap();
-        assert_eq!(std::fs::read_to_string(&new).unwrap(), "a1\nrepage:a1\n");
-        assert!(!old.exists());
-        // The negative control: with the store copy there, an old file stays where it is.
-        std::fs::write(&old, "stale\n").unwrap();
-        adopt_state_home(&old, &new).unwrap();
-        assert_eq!(std::fs::read_to_string(&new).unwrap(), "a1\nrepage:a1\n");
-        assert!(old.exists());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
