@@ -209,7 +209,7 @@ forecast_section() {
   label=$(bench_store forecast-label --file "$FORECASTS" --now "$t")
   [ -n "$label" ] || return 0
   echo
-  if b=$(BENCH_NOW=$t cmd_vs "$label" 2>/dev/null); then
+  if b=$(BENCH_NOW=$t "$SPLIT_BIN/fleet-bench" vs "$label" 2>/dev/null); then
     sed 's/^    /  - /; t; s/^  /- /' <<<"$b"
   else
     echo "- ? baseline $label could not be compared (fleet-bench vs $label)"
