@@ -239,8 +239,7 @@ fn quiet(pr: &Pr, remote: &str, head_ref: &str, open_runs: &str) -> Result<(), S
     let window = env_secs("AGENT_LAND_OUTAGE_QUIET", QUIET_S);
     let head = git(&["rev-parse", "HEAD"])?;
     let tracking = format!("refs/remotes/{remote}/{head_ref}");
-    let log = remote::git("", &["reflog", "--date=unix", "--format=%H %gd", &tracking])
-        .unwrap_or_default();
+    let log = git(&["reflog", "--date=unix", "--format=%H %gd", &tracking]).unwrap_or_default();
     let Some(at) = reached(&log, &head) else {
         return Err(format!(
             "this checkout has no record of when {short} reached {remote}/{head_ref} (git reflog), so its quiet time cannot be counted: git fetch {remote}, then agent-land {n} --outage again in {}m",
