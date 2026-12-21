@@ -38,7 +38,7 @@ const PACE_GATE: &str = "no account has room";
 /// The longest a pass's record speaks for: past it no pass ran, so the gap is a quiet dispatcher's,
 /// not the pace's, and stays the chain's for chain-lag to see. measured: p99 1397 s of the 3312 gaps
 /// between passes in passes.jsonl, 2026-12-02 to 12-21 (p50 144 s, p90 932 s).
-const PACE_SPAN_MAX_S: i64 = 1400;
+const PACE_SPAN_MAX_S: i64 = 1400; // mechanism: the dispatch cadence measured, never a tuning
 
 /// The options of `agent-queue stats`: --json, --flow, the day --since names, the --fix-since epoch.
 struct Opts {
@@ -1046,6 +1046,10 @@ mod tests {
             raw.at("chain").at("h24").to_json(),
             r#"{"high":{"n":1,"p50":90,"p90":90}}"#
         );
+    }
+
+    #[test]
+    fn a_pace_span_runs_to_the_next_pass_or_now_at_most_the_pass_gap_bound() {
         // a held last pass runs to now
         assert_eq!(
             pace_spans(
