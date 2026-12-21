@@ -183,13 +183,10 @@ collect_git() {
   # and the commits it holds with it. An open one stays unless a validate fail hands it back. One a
   # validate item here reviews keeps all but its conflict: merging the base in would move the head
   # it reviews, and resolving it is the author's code (agent-land fail_holds).
-  local nothere=''
-  [ "$g" = 1 ] && nothere="$(pr_not_here "$host" "$state" "$qrow" "$islugs" "$cwd" "$pr" "$branch" "$prs" "$transcript" "$planf" \
+  [ "$g" = 1 ] && case "$(pr_not_here "$host" "$state" "$qrow" "$islugs" "$cwd" "$pr" "$branch" "$prs" "$transcript" "$planf" \
             "$(jq -r --arg c "$cwd" --arg s "$sid" 'select(.cwd == $c and .session_id != $s and (.host // "-") == "-")
-                | .plan_file // empty' <<<"$panel" 2>/dev/null)")"
-  case "$nothere" in
-  pr) [ "$inpr" = 1 ] && ahead=0
-    pr=- state=- ci=- oid=- ;;
+                | .plan_file // empty' <<<"$panel" 2>/dev/null)")" in
+  pr) [ "$inpr" = 1 ] && ahead=0; pr=- state=- ci=- oid=- ;;
   conflict) conflicts=- ;;
   esac
   # No PR for this branch here: an open PR of its own in another repo is the row's PR. Its

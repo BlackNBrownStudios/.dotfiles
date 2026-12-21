@@ -580,18 +580,24 @@ fn landing_op(c: &Call) -> Result<i32, String> {
             }
         }
         "pr-wait" => return pr_wait_op(c),
-        "pr-not-here" => {
-            only(c, &[])?;
-            let claim = claim_of(c, 3)?;
-            let Some(part) = landing::pr_not_here(&c.stdin_text()?, w(0), w(1), w(2), &claim)
-            else {
-                return Ok(NO_ANSWER);
-            };
-            emit(part);
-        }
+        "pr-not-here" => return pr_not_here_op(c),
         op => return Err(format!("no op {op}")),
     }
     Ok(0)
+}
+
+/// `pr-not-here`: the part of the row's PR that is not this session's (`pr` or `conflict`), exit 1 for none.
+fn pr_not_here_op(c: &Call) -> Result<i32, String> {
+    only(c, &[])?;
+    let claim = claim_of(c, 3)?;
+    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
+    match landing::pr_not_here(&c.stdin_text()?, w(0), w(1), w(2), &claim) {
+        Some(part) => {
+            emit(part);
+            Ok(0)
+        }
+        None => Ok(NO_ANSWER),
+    }
 }
 
 fn pr_wait_op(c: &Call) -> Result<i32, String> {

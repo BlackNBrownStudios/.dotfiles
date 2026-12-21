@@ -617,6 +617,19 @@ mod tests {
         );
         assert!(pr_not_here("", "-", "OPEN", "-", &claim).is_none());
         assert!(pr_not_here("", "-", "DRAFT", "a", &claim).is_none());
+    }
+
+    #[test]
+    fn an_open_pr_a_validate_item_reviews_is_this_sessions_but_its_conflict_is_not() {
+        let claim = Claim {
+            dir: "/none",
+            n: "9",
+            branch: "-",
+            prs: "[]",
+            transcript: "/none/t.jsonl",
+            plan: "-",
+            others: "",
+        };
         let review = r#"{"slug":"v","tags":"validate","review_pr":"o/r#9"}"#;
         assert_eq!(
             pr_not_here(review, "-", "OPEN", "v", &claim),
