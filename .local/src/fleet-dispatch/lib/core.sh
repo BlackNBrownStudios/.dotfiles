@@ -152,10 +152,11 @@ pr_fj_unread() { printf '%s' "which forge it is on could not be read here (pr_fj
 
 # The brief wording for a Forgejo PR, <fj> host/owner/repo and <N> its number; the token always reaches curl on
 # its stdin, never its argv, where ps shows it.
-# fj_pr_read <fj> <N> -> the command that prints its title, body, state, head and base.
-fj_pr_read() {
-  printf '%s' "\`printf 'header = \"Authorization: token %s\"\\n' \"\$(forgejo-token)\" | curl -s -K - https://${1%%/*}/api/v1/repos/${1#*/}/pulls/$2 | jq '{title, body, state, head: .head.ref, sha: .head.sha, base: .base.ref}'\`; the token goes in on curl's stdin, never its argv"
-}
+# fj_pr_read <fj> <N> -> the command that prints its title, body, state, head and base (fleet src/dispatch/validate.rs).
+fj_pr_read() { dispatch_store fj-pr-read -- "$1" "$2"; }
+# plan_land_args <item json> -> ` --plan <file> --phase '<line>'` for an item holding one open phase of a plan (agent-land
+# ticks that box when it lands), else nothing: land_brief and reap's landing name it (fleet src/dispatch/validate.rs).
+plan_land_args() { dispatch_store plan-land-args <<<"${1:-null}"; }
 # fj_pr_checkout <fj> <N> -> how to check out its head branch to push to.
 fj_pr_checkout() {
   printf '%s' "git fetch <remote> <head> && git worktree add ~/.worktrees/<repo>-<head> -b <head> <remote>/<head>, where <remote> is this checkout's remote on ${1%%/*} (git remote -v) and <head> is .head.ref from $(fj_pr_read "$1" "$2")"
@@ -518,7 +519,7 @@ reap_item() {
   if [ -n "${REAP_ITEM[$1]-}" ]; then printf '%s\n' "${REAP_ITEM[$1]}"; else agent-queue show "$1" --json 2>/dev/null; fi
 }
 
-# LIVE_STATES: the queue states an item is live in (live_validate, adopt.sh pr_twin_owner). VALIDATE_AFTER_JQ: the
+# LIVE_STATES: the queue states an item is live in (live_validate). VALIDATE_AFTER_JQ: the
 # first validate item queued after author $a, from a slurped queue list.
 LIVE_STATES='^(queued|running|review)$'
 VALIDATE_AFTER_JQ='map(select(((.tags // "") | split(" ") | index("validate")) and .after == $a)) | (first // {}).slug // empty'
@@ -737,7 +738,7 @@ main() {
   case "${1:-}" in
     run) run_args "${@:2}" || return $(($? == 2 ? 2 : 0)); lease_guard "$1" || return $(($? == 2)); forge_ready || return 1 ;;   # flags first (--help answers on any machine); another holder is no fault, a lease no remote can say is
     kick) lease_guard "$1" || return $(($? == 2)); forge_ready || return 1 ;;   # the kick unit and the pass share the lease, and its rcs
-    reap | start | fill | promote | pull-after | route | adopt-prs) lease_guard "$1" && forge_ready || return 1 ;; stats | starved | headroom | hosts | row-state) [ "$1 ${2:-}" = "stats --room" ] || reads_here || { holder_hop "$@"; return; } ;;   # --room reads the copy the holder pushed and asks reads_here itself (room_snapshot), once: a second `fleet-lease held` here was 0.15 s of the 0.67 s a page read waited on (ar-9980)
+    reap | start | fill | promote | pull-after | route) lease_guard "$1" && forge_ready || return 1 ;; stats | starved | headroom | hosts | row-state) [ "$1 ${2:-}" = "stats --room" ] || reads_here || { holder_hop "$@"; return; } ;;   # --room reads the copy the holder pushed and asks reads_here itself (room_snapshot), once: a second `fleet-lease held` here was 0.15 s of the 0.67 s a page read waited on (ar-9980)
   esac
   case "${1:-}" in
     run)
@@ -749,15 +750,15 @@ main() {
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || { held_return; outside_mark; held_mark; }; pass_mark holds
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || exits_pass; pass_mark route   # after the starts (exits_pass)
       # A stranded PR no item names gets one, once for each probe of the watch that lists them (adopt_due).
-      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || ! adopt_due || cmd_adopt_prs >/dev/null || true
+      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || ! adopt_due || "$SPLIT_BIN/fleet-dispatch" adopt-prs >/dev/null || true
       pass_mark adopt
       # Past its starts: a kick may start beside the rest of this pass (beside_open).
       local past=''
       if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then beside_reopen && past=1; fi
       # The judge after the pass, so no start waits on a model call: inside the fill alone it ran only on
       # passes that reached the board, and on 2026-11-23 a flapping k3s red and the load gate left 1,855
-      # rows unjudged. A pass whose fill judged already does not judge again (judge_once). Whatever held its starts, the queue is topped up to the low water first (top_up_fill).
-      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || { load_pool_idle; top_up_fill; judge_once; } || true
+      # rows unjudged. A pass whose fill judged already does not judge again (judge_once). Whatever held its starts, every row the board offers is promoted first (promote_ready).
+      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || { load_pool_idle; promote_ready; judge_once; } || true
       pass_mark judge
       # After the pass, so it counts what the pass left: stats reads this, never the gates itself.
       local held=''; [ "$DRY" = 1 ] || ! headroom_write || held=$(jq -c '.held_by // null' "$HEADROOM" 2>/dev/null)   # the pass steps line's held
@@ -794,13 +795,11 @@ main() {
     provider-holds) cmd_provider_holds ;;
     trainee-review) shift; cmd_trainee_review "$@" ;;
     trainee-reject) shift; cmd_trainee_reject "$@" ;;
-    validate) shift; cmd_validate "$@" ;;
-    adopt-prs) shift; cmd_adopt_prs "$@" ;;
     rollup) shift; cmd_rollup "$@" ;;
     direct-land) shift; cmd_direct_land "$@" ;;
     hosts) shift; cmd_hosts "$@" ;;
     harness-ready) shift; cmd_harness_ready "$@" ;;
-    kit) cmd_kit ;; mem) cmd_mem ;;   # one line: main() is at its shape-grow limit
+    mem) cmd_mem ;;
     profiles) shift; cmd_profiles "$@" ;;
     lane-sandbox) shift; cmd_lane_sandbox "$@" ;;
     harness-prep) shift; harness_prep "$@" ;;

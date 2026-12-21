@@ -59,13 +59,13 @@ load 'fleet_dispatch_run_gates'
   assert_output --partial 'would queue: game (beta) human, fleet, fix crash on load'
   # negative control: with game on, its row goes beside app's (room for both) with no backfill step
   row app human 'fix app crash' "- [ ] fix app crash #high $T"
-  DISPATCH_BACKFILL_PROJECTS='' DISPATCH_LOW_WATER=5 run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  DISPATCH_BACKFILL_PROJECTS='' run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
   assert_output --partial 'would queue: game'
   refute_output --partial 'backfill:'
 }
 
 
-@test "backfill: a pass a gate stops never opens the backfill projects, nor does the low-water top-up after it" {
+@test "backfill: a pass a gate stops never opens the backfill projects, nor does the promote after it (promote_ready)" {
   backfill_ready
   : > "$NOTES_FIXTURE/rows.app.human"
   echo '30.00 30.00 30.00 1/1 1' > "$DISPATCH_LOADAVG"

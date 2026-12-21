@@ -301,6 +301,16 @@
       "reason": "add --plan gates each later phase's row on the id of the row before it, which an outbox line does not have, so with this row off a session's chain is queued as items held on items (ar-10518, ask c2zLZo); the plan is the phases' record and they never went through triage",
       "owner": "human",
       "active": true
+    },
+    {
+      "id": "notes-admit-landed",
+      "layer": "notes-cli",
+      "who": "agent-land (a vouched --origin agent-land), landing a PR for a queue item with no board row",
+      "trigger": "the record row of a merged PR whose item has no row: added and closed with the PR as proof in the same landing",
+      "skips": "outbox, evidence gate, pause, cause",
+      "reason": "a closed row for a PR already merged is a record, not new work, so triage has nothing to decide; without it a session or hand-queued item's PR is named by no row and hub releases check reds on it (ar-10649).",
+      "owner": "human",
+      "active": true
     }
   ]
 }

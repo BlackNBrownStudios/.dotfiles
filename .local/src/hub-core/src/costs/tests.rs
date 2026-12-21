@@ -15,6 +15,7 @@ fn the_file_read_sums_the_snapshots_into_tokens_and_names_one_that_does_not_pars
         fleet_cost: d.join("fleet-cost.json"),
         budget: d.join("budget.json"),
         gateway: d.join("gateway.json"),
+        cpu: d.join("cpu.jsonl"),
     };
     std::fs::write(&paths.calls, "").unwrap();
     // Negative control: no snapshot, no tokens and no error.
@@ -66,6 +67,7 @@ fn the_card_read_runs_no_fleet_bench_and_names_only_the_cards_errors() {
         fleet_cost: d.join("fleet-cost.json"),
         budget: d.join("budget.json"),
         gateway: d.join("gateway.json"),
+        cpu: d.join("cpu.jsonl"),
     };
     let spy = Spy(RefCell::default());
     let c = read_card(&spy, &paths, NOW);
@@ -888,6 +890,7 @@ fn the_fleet_block_reads_its_file_and_history_reads_the_snapshots() {
         fleet_cost: d.join("fleet-cost.json"),
         budget: d.join("budget.json"),
         gateway: d.join("gateway.json"),
+        cpu: d.join("cpu.jsonl"),
     };
     std::fs::write(&paths.calls, "").unwrap();
     // Negative control: no file says so, and shows no figure.

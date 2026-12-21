@@ -158,9 +158,9 @@ cmd_scorecard() {
     echo
     sources_section "$t"
     echo
-    canary_lanes_section
+    "$SPLIT_BIN/fleet-bench" canary section lanes
     echo
-    canary_matrix_section
+    "$SPLIT_BIN/fleet-bench" canary section matrix
     echo
     sizes_section "$t"
     echo
@@ -209,7 +209,7 @@ forecast_section() {
   label=$(bench_store forecast-label --file "$FORECASTS" --now "$t")
   [ -n "$label" ] || return 0
   echo
-  if b=$(BENCH_NOW=$t cmd_vs "$label" 2>/dev/null); then
+  if b=$(BENCH_NOW=$t "$SPLIT_BIN/fleet-bench" vs "$label" 2>/dev/null); then
     sed 's/^    /  - /; t; s/^  /- /' <<<"$b"
   else
     echo "- ? baseline $label could not be compared (fleet-bench vs $label)"
@@ -258,25 +258,19 @@ epics_section() {
 # cc:pool_waiting gauge's job-hours: on 2026-12-12 the gauge read 6,979 personal job-hours (within 3% of
 # GitHub's job records) and the archive 4,298, short an overnight backlog created before its window
 # (ar-9454, ar-9470). Waits on GitHub's runners are pool github-hosted (POOL_HOSTED). Its detail counts those jobs and names the workflow whose jobs waited
-# the most of those hours. Low-water hours come from fleet-dispatch stats' under_low_water gauge, sampled every 10 minutes.
+# the most of those hours.
 # `pools` reads only the pool rows. A pool answer with no series ({}) is zero waited hours, not an unreadable
 # source: the exporter lists only the jobs of completed runs created in the last 24h, so a restart or a pool idle that long
 # leaves it empty (ar-9658). Only a failed query (Prometheus down or an error reply) leaves the rows null.
-# A low-water answer with no series is unreadable, though: every dispatch stats run publishes the gauge,
-# 0 or 1, so an empty read means the publisher or Prometheus is gone, not a full queue (ar-9453).
 bottleneck_data() {
-  local t="$1" scope="${2:-all}" win="${BENCH_WINDOW_H}h" pool=null jobs=null top=null low=null
+  local t="$1" scope="${2:-all}" pool=null jobs=null top=null
   if [ "$scope" = all ] || [ "$scope" = pools ]; then
     pool=$(prom_map pool "sum by (pool) (label_replace($W (github_job_queue_seconds_sum), $POOL_HOSTED)) / 3600" "$t") || pool=null
     jobs=$(prom_map pool "sum by (pool) (label_replace($W (github_job_queue_seconds_count), $POOL_HOSTED))" "$t") || jobs=null
     top=$(pool_top "$t") || top=null
   fi
-  if [ "$scope" = all ]; then
-    low=$(prom_map topic "sum_over_time(max by (topic) (mqtt_under_low_water{topic=~\"agents_.+_summary_dispatch\"})[$win:10m]) / 6" "$t") || low=null
-    [ "$low" != '{}' ] || low=null
-  fi
   bench_store bottleneck-json --scope "$scope" --pool <(printf '%s\n' "$pool") --jobs <(printf '%s\n' "$jobs") \
-    --top <(printf '%s\n' "$top") --low <(printf '%s\n' "$low") \
+    --top <(printf '%s\n' "$top") \
     --stats <(if [ "$scope" = all ]; then window_stats "$t"; else echo "{}"; fi) \
     --runs <([ "$scope" != all ] || runs_between $((t - BENCH_WINDOW_H * 3600)) "$t")
 }

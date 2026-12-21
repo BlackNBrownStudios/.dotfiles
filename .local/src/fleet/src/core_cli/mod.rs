@@ -10,7 +10,7 @@ mod capabilities;
 mod hosts;
 mod judge;
 mod machine_mode;
-mod pick;
+pub(crate) mod pick;
 mod project;
 mod prom;
 mod proof;

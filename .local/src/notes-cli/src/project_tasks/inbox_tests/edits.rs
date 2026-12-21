@@ -592,6 +592,25 @@ fn the_pause_holds_every_writer_of_new_work_and_passes_work_already_on_the_board
         !plan.held_by_pause(),
         "a plan's phase is work already on the board"
     );
+    // agent-land's record row of a PR it merged is no new work: the pause, the evidence gate and
+    // the outbox pass it (ar-10649). NEGATIVE CONTROL: the same origin from another script is
+    // unvouched, so it is any session's row.
+    let land = |script: &str| {
+        let parent = ["bash".to_string(), format!("/x/{script}")];
+        Writer::of(
+            None,
+            Some("c1".into()),
+            None,
+            Some(ORIGIN_LANDED),
+            &parent,
+            false,
+        )
+    };
+    let landed = land("agent-land");
+    assert!(landed.landed_row() && !landed.held_by_pause() && !landed.inboxes_row("x", &[]));
+    assert!(!landed.triage(Triage::Off).gated());
+    let forged = land("other");
+    assert!(!forged.landed_row() && forged.held_by_pause() && forged.inboxes_row("x", &[]));
 }
 
 #[test]

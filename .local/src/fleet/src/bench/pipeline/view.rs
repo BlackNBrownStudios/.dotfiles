@@ -109,11 +109,7 @@ fn promote(p: &Value) -> String {
     if p.at("holder").truthy() {
         s += &format!(", lease holder {}", p.at("holder").text());
     }
-    s += &format!(
-        "; queued {} against a low water of {}",
-        dash(p.at("queued")),
-        dash(p.at("low_water"))
-    );
+    s += &format!("; queued {}", dash(p.at("queued")));
     if p.at("why_top").len() > 0.0 {
         let most = p.at("why_top").items().iter().map(|w| {
             let t = |k| w.at(k).text();
@@ -396,7 +392,7 @@ mod tests {
     fn table_pads_without_cutting() {
         let pl = v(
             r#"{"steps":[{"step":"queued","wip":3,"age_p90_min":90,"bound":60,"in_24h":5,"out_24h":2,"verdict":"slow","score":0.456,"problems_n":2,"blocked":"held"}],
-            "stages":[{"stage":"promote","in_24h":1,"out_24h":1,"verdict":"-","promote_24h":{"promoted":1,"held":0,"refused":0,"last_min":null,"holder":null,"queued":4,"low_water":2,"why_top":[{"action":"hold","n":2,"why":"gate"}]}},
+            "stages":[{"stage":"promote","in_24h":1,"out_24h":1,"verdict":"-","promote_24h":{"promoted":1,"held":0,"refused":0,"last_min":null,"holder":null,"queued":4,"why_top":[{"action":"hold","n":2,"why":"gate"}]}},
               {"stage":"dispatch","gates":[{"gate":"load","held":2,"oldest_min":30,"ended_24h":0}]}],
             "bottleneck":null,"headline":{"text":"queued stopped"},"drift":0,"doors_24h":[],"out_24h":null,"loops":{},"exits":{"done":2},"mix":null}"#,
         );
@@ -415,7 +411,7 @@ drift: 0 queue items the record and the queue folders place apart (it sees queue
 doors 24h: nothing filed
 exits 24h: done 2
 dispatch gates: load 2 held oldest 30m
-promote 24h: 1 promoted, 0 held, 0 refused; queued 4 against a low water of 2; most: hold 2: gate
+promote 24h: 1 promoted, 0 held, 0 refused; queued 4; most: hold 2: gate
 mix: unreadable
 ";
         assert_eq!(text(&pl), want);

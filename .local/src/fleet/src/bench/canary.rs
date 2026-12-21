@@ -1,5 +1,5 @@
-//! The canary verbs that score a log (canary.sh's canary_dream, canary_shepherd and canary_ablate,
-//! bash-callgraph band 1, plan P145): the dream sweeps and the shepherd's passes compared by
+//! The canary verbs that score a log (canary dream, shepherd and ablate,
+//! bash-callgraph band 1, plan P145; the verb itself is `canary_cmd`, P248): the dream sweeps and the shepherd's passes compared by
 //! model, and the context ablation's verdict over the graded scores. The cli arm reads the files
 //! and the words; this module is the jq each verb ran.
 
@@ -462,6 +462,45 @@ pub fn task_list(tasks: &[Value], scores: Vec<Value>) -> Vec<Value> {
         ])
     };
     tasks.iter().map(row).collect()
+}
+
+/// `canary verdict <run> --json`: the run's task, lane, verdict and why it got it. A run that did
+/// not pass says why from its oracle log (`<run>.log`, None when there is none; oracle_reason),
+/// unless the week's positive control failed or the session ended outside the model, which the
+/// score row says on its own.
+pub(super) fn run_row(word: &str, g: &Canary, log: Option<&str>) -> Value {
+    let r = &g.row;
+    let rc = r.at("rc");
+    let batch = g.fault && rc != &Value::Num(127.0) && rc != &Value::Num(98.0);
+    let why = match (word, r.at("end_reason").as_str()) {
+        ("pass", _) => String::new(),
+        _ if batch => "the week's positive control failed, so no run that week is graded".into(),
+        ("not-run", Some(end)) => format!("the session ended outside the model ({end})"),
+        _ => log.map_or_else(|| "no oracle log".to_string(), oracle_reason),
+    };
+    let keys = ["run", "id", "harness", "model", "effort", "end_reason"];
+    let mut row: Vec<_> = keys.map(|k| (k, r.at(k).clone())).into();
+    row.extend([("verdict", s(word)), ("reason", s(&why))]);
+    Value::obj(row)
+}
+
+/// The line of an oracle log that says why a run failed: the oracle's own `oracle:` line, else the
+/// first failed test (TAP `not ok`, pytest `FAILED`), else the first error line, else its last
+/// line; empty for an empty log.
+pub fn oracle_reason(log: &str) -> String {
+    let lines: Vec<&str> = log
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let first = |says: &dyn Fn(&str) -> bool| lines.iter().copied().find(|l| says(l));
+    first(&|l| l.starts_with("oracle: "))
+        .map(|l| l.trim_start_matches("oracle: "))
+        .or_else(|| first(&|l| l.starts_with("not ok ") || l.starts_with("FAILED ")))
+        .or_else(|| first(&|l| l.to_ascii_lowercase().starts_with("error")))
+        .or_else(|| lines.last().copied())
+        .unwrap_or("")
+        .to_string()
 }
 
 /// canary_list's text line of one task row.
@@ -956,6 +995,72 @@ mod tests {
 {"session_id":"s7","duration_s":60,"cost_usd":1.26,"tokens_total":7}"#,
         );
         (tasks, scores, outcomes)
+    }
+
+    #[test]
+    fn run_row_says_each_verdict_and_why_a_run_that_did_not_pass_got_it() {
+        let (_, scores, _) = canary_fixture();
+        let row = |run: &str, log: Option<&str>| {
+            let (word, g) = kpi::canary_verdict(scores.clone(), run).unwrap();
+            run_row(word, &g, log).to_json()
+        };
+        assert_eq!(
+            row(
+                "r2",
+                Some("1..2\nok 1 a\nnot ok 2 the greeting says hello\n# (in test file t.bats)\n")
+            ),
+            r#"{"run":"r2","id":"fix","harness":"claude","model":"opus","effort":null,"end_reason":null,"verdict":"fail","reason":"not ok 2 the greeting says hello"}"#
+        );
+        assert_eq!(
+            row("r1", Some("1..1\nok 1 a\n")),
+            r#"{"run":"r1","id":"greet","harness":"claude","model":"opus","effort":null,"end_reason":null,"verdict":"pass","reason":""}"#
+        );
+        assert!(row("r5", None).contains(
+            r#""verdict":"not-run","reason":"the session ended outside the model (limit)"}"#
+        ));
+        assert!(row(
+            "r6",
+            Some("oracle: bats is missing, so the oracle could not run\n")
+        )
+        .contains(
+            r#""verdict":"instrument","reason":"bats is missing, so the oracle could not run"}"#
+        ));
+        assert!(row("r7", None).contains(r#""reason":"no oracle log"}"#));
+        // A run in a week whose positive control failed is instrument for that, whatever its log says.
+        let week = r#"{"epoch":100,"run":"c1","id":"greet","control":true,"pass":false,"rc":1}
+{"epoch":110,"run":"x1","id":"fix","harness":"codex","model":"sol","pass":true,"rc":0}"#;
+        let (word, g) = kpi::canary_verdict(week.lines().map(v).collect(), "x1").unwrap();
+        assert_eq!(
+            run_row(word, &g, Some("ok 1 a\n")).at("reason").text(),
+            "the week's positive control failed, so no run that week is graded"
+        );
+    }
+
+    #[test]
+    fn oracle_reason_picks_the_oracles_line_then_a_failed_test_then_an_error_then_the_last() {
+        let cases = [
+            (
+                "oracle: changed files are not only a.md: a.md b\n",
+                "changed files are not only a.md: a.md b",
+            ),
+            (
+                "1..2\nok 1 x\nnot ok 2 y fails\n# detail\n",
+                "not ok 2 y fails",
+            ),
+            (
+                "=== ERRORS ===\nImportError: no\nFAILED t.py::f - AssertionError\n",
+                "FAILED t.py::f - AssertionError",
+            ),
+            (
+                "   Compiling x\nerror: no matching package named `anyhow` found\nhelp: retry\n",
+                "error: no matching package named `anyhow` found",
+            ),
+            ("something\n\nthe last line\n\n", "the last line"),
+            ("", ""),
+        ];
+        for (log, want) in cases {
+            assert_eq!(oracle_reason(log), want, "{log:?}");
+        }
     }
 
     #[test]

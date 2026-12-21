@@ -20,7 +20,7 @@ pace.WAKE_BUDGET|4|0||test
 pace.WAKE_BUDGET|5|1799996400|1800003600|hand
 pace.RESERVE_PCT|9|1799992800|1799996400|hand
 pace.PACE_SLACK_PCT|7|1800003600|1800007200|hand
-dispatch.LOW_WATER|junk|0||test
+dispatch.ORPHAN_HOURS|junk|0||test
 gone.KEY|1|1790000000||test
 gone.OLD|2|0|1799990000|test
 kpi.intake_stopped_max|9|0||test

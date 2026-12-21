@@ -238,8 +238,7 @@ waiting_fixture() {
 }
 
 # stub_pools <name hours jobs>...: Prometheus answers the finished-job wait queries with those pools'
-# job-hours and job counts, and the top-workflow query with o/r's ci at 7200s (2h) on the first pool;
-# the low-water query gets the result rows in \$low_rows (none by default: an unreadable low-water row)
+# job-hours and job counts, and the top-workflow query with o/r's ci at 7200s (2h) on the first pool
 stub_pools() {
   local h="" n="" w="" a p x y
   for a in "$@"; do
@@ -252,7 +251,6 @@ stub_pools() {
   *topk*) echo '{\"status\":\"success\",\"data\":{\"result\":[$w]}}' ;;
   *queue_seconds_sum*) echo '{\"status\":\"success\",\"data\":{\"result\":[${h%,}]}}' ;;
   *queue_seconds_count*) echo '{\"status\":\"success\",\"data\":{\"result\":[${n%,}]}}' ;;
-  *under_low_water*) echo '{\"status\":\"success\",\"data\":{\"result\":[${low_rows:-}]}}' ;;
   *) exit 7 ;;
 esac"
 }
@@ -321,7 +319,7 @@ esac"
   assert_output '[]'
 }
 
-@test "bottleneck --check with no name runs the stall, wait and pool checks, each its line, the worst exit code; low-water is retired (ar-5153, ar-9452, ask 3gMlrn)" {
+@test "bottleneck --check with no name runs the stall, wait and pool checks, each its line, the worst exit code (ar-5153, ar-9452)" {
   standing_fixture
   stub_pools "unity 30.5 61"
   printf '%s\n' stalled_session_hours_max=0.5 waiting_session_hours_max=0.5 pool_wait_mean_minutes_max=2 > "$KPI_THRESHOLDS"
@@ -329,15 +327,10 @@ esac"
   assert_failure 1
   assert_line '1 session stalled now, unmoved past 0.5h: t/a 1h'
   assert_line 'pool mean waits past 2m a job over the last 24h: unity 30.5h (61 jobs in 24h waited a mean 30m; most: o/r ci 2h)'
-  refute_line --partial 'low water'
   # one check unreadable beats the other tripping
   printf '%s\n' stalled_session_hours_max=0.5 > "$KPI_THRESHOLDS"
   BENCH_NOW=$((T0 + 3600 + 60)) run "$SUBJECT" bottleneck --check
   assert_failure 2
-  # the queue-low-water watch was retired (ask 3gMlrn): its check name is a usage error, never a quiet pass
-  run "$SUBJECT" bottleneck --check low-water
-  assert_failure 2
-  assert_output --partial 'usage: fleet-bench bottleneck --check [stalled|waiting|pools]'
 }
 
 @test "bottleneck: --json and the scorecard section read one set of rows (ar-5152)" {
@@ -535,13 +528,12 @@ esac"
 
 # --- the scorecard's breakdown
 
-# stub_breakdown: prometheus answers the pool and low-water questions the scorecard asks
+# stub_breakdown: prometheus answers the pool questions the scorecard asks
 stub_breakdown() {
   stub_prom 'case "$*" in
   *topk*) echo "{\"status\":\"success\",\"data\":{\"result\":[]}}" ;;
   *queue_seconds_sum*) echo "{\"status\":\"success\",\"data\":{\"result\":[{\"metric\":{\"pool\":\"unity\"},\"value\":[1,\"300\"]},{\"metric\":{\"pool\":\"macos\"},\"value\":[1,\"0\"]}]}}" ;;
   *queue_seconds_count*) echo "{\"status\":\"success\",\"data\":{\"result\":[{\"metric\":{\"pool\":\"unity\"},\"value\":[1,\"600\"]}]}}" ;;
-  *under_low_water*) echo "{\"status\":\"success\",\"data\":{\"result\":[{\"metric\":{\"topic\":\"agents_w_summary_dispatch\"},\"value\":[1,\"4.5\"]}]}}" ;;
   *) exit 7 ;;
 esac'
   stub_fleet_cost
@@ -578,8 +570,7 @@ scorecard_with_data() {
   scorecard_with_data
   run sed -n '/^## Bottlenecks/,/^## Where/p' "$BENCH_SCORECARD_DIR/latest.md"
   assert_line --index 4 '| Pool queue: unity | 300 | job-hours | 600 jobs in 24h waited a mean 30m |'
-  assert_line --index 5 '| Queue under low water | 4.5 | hours | runnable under DISPATCH_LOW_WATER, sampled every 10 minutes |'
-  assert_line --index 6 '| Local runs not passed | 2.5 | editor-hours | of 3.5h on all local runs |'
+  assert_line --index 5 '| Local runs not passed | 2.5 | editor-hours | of 3.5h on all local runs |'
   assert_output --partial '| Sessions stalled | 0.2 | session-hours | lab/game-agent-1:1 0.2h |'
   refute_output --partial 'macos'
   assert_output --partial '| feat/a | 1 | 2 |'

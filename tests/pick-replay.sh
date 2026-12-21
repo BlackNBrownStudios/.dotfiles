@@ -23,7 +23,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$HERE/.." && pwd -P)
 # The files that make up the picker: pick.sh sources test-pick.sh, which sources uncomment.sh, and
 # with a map tests/pick-trace.sh, which a picker rev older than the trace pick lacks. uncomment.sh runs
-# agent-core's `pick uncomment`, the binary run_one lays in beside them (-k).
+# agent-core's `pick` verbs (the judge too, `pick files`), the binary run_one lays in beside them (-k).
 PICKER_FILES='tests/pick.sh .local/lib/test-pick.sh .local/lib/uncomment.sh tests/pick-trace.sh'
 # The commits report's second set: a change to a fast fleet tool.
 FLEET_RE='^\.local/src/(agent-queue|fleet-dispatch)/'

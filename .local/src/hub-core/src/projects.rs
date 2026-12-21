@@ -294,14 +294,13 @@ pub fn note_line(c: &Card, w: usize) -> String {
 }
 
 /// `notes projects --prio <name> --profile <profile> --set <value> [--hours H]`: the one
-/// writer. `hours` is how long a focus lasts; `None` takes notes' default.
-pub fn set_prio(
-    runner: &dyn Runner,
+/// argv builder. `hours` is how long a focus lasts; `None` takes notes' default.
+pub(crate) fn prio_argv(
     profile: &str,
     name: &str,
     value: &str,
     hours: Option<u32>,
-) -> Result<String, String> {
+) -> Result<Vec<String>, String> {
     if !safe_name(profile)
         || !safe_name(name)
         || !["focus", "normal"].contains(&value)
@@ -313,7 +312,7 @@ pub fn set_prio(
     if let Some(h) = hours {
         argv.extend(["--hours".into(), h.to_string()]);
     }
-    runner.run(&argv)
+    Ok(argv)
 }
 
 /// `notes projects --<field> <name> --profile <profile> --set <value>`: the one writer of a
@@ -321,17 +320,6 @@ pub fn set_prio(
 /// but the person's own words; `inbox off` leaves its inbox lines waiting; `dispatch off` starts
 /// none of its rows, `dispatch core` only its core rows, `dispatch backfill` only once no other
 /// board has a row that qualifies.
-pub fn set_switch(
-    runner: &dyn Runner,
-    profile: &str,
-    name: &str,
-    field: &str,
-    value: &str,
-) -> Result<String, String> {
-    runner.run(&switch_argv(profile, name, field, value)?)
-}
-
-/// The argv for [`set_switch`], or why the profile, name, field or value is refused.
 pub(crate) fn switch_argv(
     profile: &str,
     name: &str,

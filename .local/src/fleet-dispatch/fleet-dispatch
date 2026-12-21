@@ -18,7 +18,6 @@
 #   fleet-dispatch starved           rc 1 naming an urgent or high queue item no pass has started in DISPATCH_STARVED_MIN,
 #                                    an urgent one from the human even under a dispatch hold or load,
 #                                    or board rows no pass has judged in that time (the human here or away; not at a full fleet),
-#                                    or a queue under the low water (DISPATCH_LOW_WATER) with rows to pick and no start in twice that,
 #                                    or any slug in two active queue files (store op queue-twins), which nothing else clears,
 #                                    or a fill held on a board behind origin on every pass for that long with rows to pick, starts or not,
 #                                    or a queue item with a board row held that long on what the row could carry (held_queued), starts or not,
@@ -75,7 +74,7 @@
 # (dispatchable) less DISPATCH_OFF_PROJECTS (off_project), never a list per worker. A worker marked `untagged`
 # takes rows with no `#worker` tag instead, and with no `#tier` tag the judge's reading decides.
 # The human assigns `fleet` rows; agents may assign `requested` rows, which must carry `#requested`.
-# The queue comes first, and the board tops it up while fewer than DISPATCH_LOW_WATER items are runnable.
+# The queue comes first, then the board: each pass promotes every row the board offers, however deep the queue is.
 # A board item starts under the same gates as any queue item, the human here or away.
 # Facts are code; the judgment (is this row clear, agent-only, in one area and really that tier?)
 # is one model call per pass against policy.md, cached per row in verdicts.jsonl until the
@@ -146,7 +145,7 @@ set -uo pipefail
 # matching vocabulary the judge policy names, and switches whose empty value is off.
 export DISPATCH_CONF="${DISPATCH_CONF:-$HOME/.config/agentctl/agents/fleet-dispatch.conf}"   # exported, as DISPATCH_WORKERS/KINDS/CLASSES are: `agent-core settings` reads each as a conf path
 DISPATCH_CONF_KEYS=(
-  DISPATCH_PROFILES DISPATCH_LOW_WATER DISPATCH_ORPHAN_HOURS DISPATCH_ORPHAN_ROW_HOURS
+  DISPATCH_PROFILES DISPATCH_ORPHAN_HOURS DISPATCH_ORPHAN_ROW_HOURS
   DISPATCH_MAX_LOAD
   DISPATCH_HOST_MEM_MIN_PCT DISPATCH_START_LOAD
   DISPATCH_FIX_TRIES DISPATCH_SKIP_TTL_HOURS DISPATCH_TRAINEE_REVIEW_HOURS
@@ -171,7 +170,7 @@ DISPATCH_CONF_KEYS=(
 # mechanism, and a worker carries no private overlay, so they load no conf. One that read a tuning key
 # would still stop loud: an unbound variable under set -u.
 case "$([ "${BASH_SOURCE[0]}" = "$0" ] && echo "${1:-} ${2:-}")" in
-  "kit "* | "mem "* | "harness-ready "* | "lane-sandbox "* | "harness-prep "* | "trainee-patch "* | "item-end "* | "record-end "* | "canary-close "* | "run-log "* | "record --here" | "restore --here") DISPATCH_WORKER_VERB=1 ;;
+  "mem "* | "harness-ready "* | "lane-sandbox "* | "harness-prep "* | "trainee-patch "* | "item-end "* | "record-end "* | "canary-close "* | "run-log "* | "record --here" | "restore --here") DISPATCH_WORKER_VERB=1 ;;
   *) DISPATCH_WORKER_VERB=''; dispatch_conf_load ;;
 esac
 
@@ -195,12 +194,10 @@ esac
 # unreadable (`fleet-shepherd infra`: its nodes and components, not its watches; `store cluster-item`, pick_item). On 2026-11-23 a failing cluster-janitor watch turned the k3s domain red
 # twice for 15 minutes and the machine-wide gate held every start, Unity included.
 : "${DISPATCH_CLUSTER_PROJECTS:=home-config}"
-: "${DISPATCH_WORKFLOW_SCOPE_TTL_S:=21600}"   # mechanism: how long a host's read of its gh token's workflow scope holds (workflow_scope_held): one gh call each, on the human's REST budget
-: "${DISPATCH_WORKFLOW_SCOPE_RETRY_S:=600}"   # mechanism: how soon after a failed gh call workflow_scope_held asks again
-: "${DISPATCH_WORKFLOW_SCOPE_GH_S:=20}"   # mechanism: how long workflow_scope_held waits on its gh call before it counts as failed (a kit probe and a pass wait on it)
 : "${DISPATCH_GRANT_READ_S:=10}"   # mechanism: how long one read of the forge bot's grant on a repo may take (bot_grants, one try); a forge that misses it skips the rest of the probe's reads
 : "${DISPATCH_FORGE_BOT:=fleet-worker}"   # the Forgejo user whose token fleet workers push and merge with: a repo granting it less than write starts only on the tools lease holder (lease_item)
 : "${DISPATCH_CLUSTER_WORDS:=kubectl|home-k3s|port-forward|trader-db|rbw (get|add|list|unlock)}"   # ERE, case-blind: an item whose title or task names one needs the cluster login (rbw lives only where the login is) with no needs:cluster tag (cluster_login_item)
+: "${DISPATCH_FLEET_SSH_WORDS:=mac[- ]?mini|agent-machine}"   # ERE, case-blind: an item whose title or task names one ssh-es to a host that trusts only fleet_clients, so it starts on the tools lease holder with no needs:fleet-ssh tag (fleet_ssh_item)
 : "${DISPATCH_PLAN_RULES:=unclear bundle too-big multi-area stage-limit question tier-above unknown duplicate}"   # policy rules whose skip reads shaping: route gives the row a shaping item (ROW_STATE_JQ skip_move)
 : "${DISPATCH_HUMAN_RULES:=needs-person money prod-write compliance personal design}"   # policy rules whose skip puts an agent row on the decision sheet when the judge names a capabilities.md key, else reads shaping (skip_move)
 : "${DISPATCH_CLOSE_DECISION:=superseded by #[0-9]+|on its base at [0-9a-f]{7,40\}}"   # ERE, case-blind (the \} keeps the brace in the default; bare, it closed the expansion and the sha alternative never matched): the land brief's close reasons that cite a decision; an adopt item's close comment that matches one closes the item cancelled as done and drops its row (adopt_close_decision)
@@ -216,8 +213,6 @@ esac
 HERE=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 # shellcheck source=../lib/row-tags.sh
 . "$HERE/../lib/row-tags.sh"   # tag_of, row_size_set: a row's #<namespace>/ tags and its size
-# LAND_STEP_JQ: lands_pr, a queued land step that owns an open PR's landing (.local/lib/land-step.jq), for pr_twin_owner.
-LAND_STEP_JQ="$(grep -v '^#' "$HERE/../lib/land-step.jq")" || exit 1
 # shellcheck source=../lib/fmt.sh
 . "$HERE/../lib/fmt.sh"   # JQ_EPOCH: IN_FORCE_JQ and kick_lag read a stamp with its offset
 # shellcheck source=../lib/judge.sh
@@ -229,8 +224,6 @@ LAND_STEP_JQ="$(grep -v '^#' "$HERE/../lib/land-step.jq")" || exit 1
 . "$HERE/../lib/human-ask.sh"   # HUMAN_ASK_JQ: human_ask, fresh_ask, human_urgent_item, human_plan_item
 # shellcheck source=../lib/board-keys.sh
 . "$HERE/../lib/board-keys.sh"   # BOARD_KEY_ERE: the rows fleet-triage triage files by key, whose lane route leaves to it
-# shellcheck source=../lib/watch-item.sh
-. "$HERE/../lib/watch-item.sh"   # json_watch, watch_close_held: reap_close_ok's red item whose watch still trips
 # shellcheck source=../lib/triage-routes.sh
 . "$HERE/../lib/triage-routes.sh"   # triage_queued_rows: the keyed rows triage_promote queues, for triage_queued_json
 BOARD_KEY_JQ=$(jq -rn --arg e "$BOARD_KEY_ERE" '$e | tojson')   # that ERE as a jq string literal, for ROW_JQ's bench_keyed
@@ -247,8 +240,6 @@ WATCH_KEY_JQ=$(jq -rn --arg e "$WATCH_KEY_ERE" '$e | tojson')   # a watch red's 
 . "$HERE/../lib/fan-out.sh"   # fan_out, here too: a test's stub FLEET_HOSTS_LIB carries none
 # shellcheck source=../lib/agent-store.sh
 . "$HERE/../lib/agent-store.sh"   # store_dir: the stores below, each by its registry name
-# shellcheck source=../lib/pr-slug.sh
-. "$HERE/../lib/pr-slug.sh"   # pr_item_slug, validate_item_slug: the slugs adopt-prs and validate file items under
 export DISPATCH_WORKERS="${DISPATCH_WORKERS:-$HOME/.config/fleet-dispatch/workers.json}"
 export DISPATCH_KINDS="${DISPATCH_KINDS:-$HOME/.config/fleet-dispatch/kinds.json}"   # per row type: rank, entry, rung, exit, enabled (load_kinds)
 export DISPATCH_CLASSES="${DISPATCH_CLASSES:-$HOME/.config/fleet-dispatch/classes.json}"   # its `idle_pool` knob: the pools whose idle slots rank rows (load_pool_idle)
@@ -315,7 +306,7 @@ PASS_STEPS_KEEP=200   # mechanism: about two days of passes at the 15-minute tim
 TRAINEE_FLOOR_LOG="$DIR/trainee-floor.jsonl"   # {ts, host, why}: why the trainee floor started no trainee run, a line when a host's cause changes or a new UTC day starts (trainee_floor_record), in the synced store so the scorecard reads each day's causes after a lease move or a journal roll
 TRAINEE_FLOOR_KEEP_DAYS=14   # mechanism: twice the scorecard's 7-day Trainee readout, so a store merge a day late still finds its days
 PASS_STALE_MIN=45   # a pass's headroom older than this is no answer for stats (headroom_last) # mechanism: three passes of the dispatch timer, so one missed pass is no gap
-: "${DISPATCH_KEPT_MIN:=$PASS_STALE_MIN}"   # mechanism: headroom and hosts answer from the last pass's snapshot while it is younger than this (kept_read), as stats does; 0 reads now (the tests)
+: "${DISPATCH_KEPT_MIN:=$PASS_STALE_MIN}"   # mechanism: headroom answers from the last pass's snapshot while it is younger than this (kept_read), as stats does, and the fleet-dispatch binary's hosts does with its own KEPT_MIN (hosts.rs); 0 reads now (the tests)
 ROUND_STEPS_LOG="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/round-steps.jsonl"   # one line a start round (round_steps_say): its phase seconds and each host's launch and pull, which `stats --kick` reads; local, not in the synced store, since a kick writes one every round
 ROUND_STEPS_KEEP=2000   # mechanism: rounds of 2 or more starts only, a day or more of them, a file of some 600 KB; trimmed once it is 100 lines over
 LAUNCH_LAST="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/launch-last"   # prefix of `launch-last.<host>`, `<ok|fail> <epoch>`: each host's last launch wave from this machine (launch_note), which the next kick's first wave reads (launch_trusted); local, as a kick starts here
@@ -324,7 +315,7 @@ CANDIDATES="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/candid
 ROW_STATE="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/row-state.json"   # the last real pass's `row-state --dry-run --json` (row_state_write), which starved reads and route moves rows from
 ROW_STATE_PREV="${ROW_STATE%.json}.prev.json"   # the pass before's, so starved names a row unowned on two passes in a row
 ROW_STATE_FAIL="${ROW_STATE%.json}.fail.json"   # {since, n, why}: the passes in a row whose row_state_write failed (row_state_failed), which starved pages on (row_state_failing); a written record removes it
-STARVED_REC="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/starved.json"   # the last `starved` run's branches, {ts, starve_hold, starve_item, starve_twin, starve_rowstate, starve_rows, starve_unjudged, starve_low, starve_fill, starve_failing, starve_stalled, starve_held}, each 0 unless that run tripped on it (starve_rows: how many rows) (store op starve-record), which stats publishes for the hub's starve line
+STARVED_REC="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/starved.json"   # the last `starved` run's branches, {ts, starve_hold, starve_item, starve_twin, starve_rowstate, starve_rows, starve_unjudged, starve_fill, starve_failing, starve_stalled, starve_held}, each 0 unless that run tripped on it (starve_rows: how many rows) (store op starve-record), which stats publishes for the hub's starve line
 FILL_HELD_REC="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/fill-held"   # `<passes> <first epoch> <last epoch>`: how many real passes in a row held their fill on a board behind origin, since when, and when the last pass wrote it (fill_held_record), which starved reads (fill_held_streak); this machine's, as the passes are the lease holder's
 ITEM_SKIPS="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/item-skips.tsv"   # <slug> TAB <gate id> TAB <epoch>: the gate each held queue item last had a skipped event for (item_skip); derived, so out of the autocommitted agent store
 PASS_HELD="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/pass-held.tsv"   # <slug> TAB <gate id> TAB <cause>: each item the last real pass (and the kicks since) held, every pass (item_skip, pass_held); headroom counts it as held_by, and the pass steps line carries that; derived
@@ -649,8 +640,6 @@ IN_FORCE_JQ="$JQ_EPOCH"'
 GATEWAY_LAUNCHERS='["opencode","claude-lazer"]'
 SPENDS_GATEWAY_JQ='(.agent // "claude") as $a | ($map[0].harnesses[$a].launcher // $a) as $l | $gl | index($l) != null'
 
-# shellcheck source=../src/fleet-dispatch/validate.sh
-. "$HERE/../src/fleet-dispatch/validate.sh"   # validate_task: a validate item's brief
 
 # The rollup reads three inputs, each a TSV line per cause: the cause (its stamp key), the row title, the
 # count of its new events, the per-pair counts, the harnesses, one reason as written, and its kind
@@ -728,7 +717,7 @@ PR_STATE_JSON=state,mergeCommit,headRefOid,statusCheckRollup,mergeable
 PR_STATE_JQ="$CI_JQ"' [.state, (.mergeCommit.oid // "-"), (.headRefOid // "-"),
   (if infra then "INFRA" else ci end), (.mergeable // "-"), red_runs, red] | join(" ")'
 
-# Where Sentinel keeps the state of ADOPT_WATCHES (lib/watch-item.sh): cmd_adopt_prs runs once for each probe
+# Where Sentinel keeps the state of ADOPT_WATCHES (agent-queue store adopt-watches): the pass runs adopt-prs once for each probe
 # of one while it reads TRIP (adopt_due).
 : "${ADOPT_WATCH_DIR:=$HOME/.local/state/watch-companion}"
 

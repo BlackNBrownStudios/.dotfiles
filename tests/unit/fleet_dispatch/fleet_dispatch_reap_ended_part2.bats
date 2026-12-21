@@ -105,7 +105,7 @@ load 'fleet_dispatch_reap_ended'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
   echo 'MERGED 2026-06-01T00:00:00Z' > "$NOTES_FIXTURE/pr.state"
   run cmd_reap
-  assert_output --partial 'requeued queue item fix-crash (game-agent-1 ended: its final landing, after o/game#12 o/game#13 merged as a partial, now that o/game#13 merged)'
+  assert_output --partial 'requeued queue item fix-crash (game-agent-1 ended: its final landing, after o/game#12 merged as a partial, now that o/game#13 merged)'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial] | join(" ")')" 'queued yes'
   assert_equal "$(agent-queue show validate-fix-crash-11111111 --json | jq -r .state)" done
   grep -q 'cancelled validate item validate-fix-crash-11111111: o/game#13 merged without its verdict' "$FLEET_DISPATCH_JOURNAL"
