@@ -5,6 +5,7 @@ pub mod conf;
 mod io;
 mod ops;
 mod reads;
+mod reds;
 mod verbs;
 
 pub use ops::answer;

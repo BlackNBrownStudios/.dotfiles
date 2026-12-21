@@ -3,8 +3,8 @@
 //! reads the flags and stdin and prints.
 //!
 //! - `prom-snapshot`: prom_rows' tab rows on stdin as `{metric: {label: value}}`, pretty.
-//! - `hold-keys`, `chain-queue`, `chain-pipeline`: a text line or lines of each value on stdin (a
-//!   hold record, a wants answer, a pipeline answer);
+//! - `chain-queue`, `chain-pipeline`: a text line or lines of each value on stdin (a wants answer,
+//!   a pipeline answer);
 //!   `chain-queue` prints `wants_unstamped=?` for none, a wants read that failed.
 //! - `ownerless [--check]`: the items_owned items on stdin, chain_notes' note or pipeline's check.
 //! - `chain-held --chain FILE --bars FILE --trust WORDS`: the lead-trust KPIs the chain JSON
@@ -31,8 +31,7 @@ use crate::call::need;
 use crate::json::{self, Value};
 use std::io::Write;
 
-/// Band 2 then band 4, as one dispatch arm. It runs ahead of reds_ops,
-/// whose hold- prefix would otherwise take hold-keys.
+/// Band 2 then band 4, as one dispatch arm.
 pub(super) fn ops(c: &Call) -> Result<bool, Fail> {
     Ok(super::band2::op(c)? || op(c)?)
 }
@@ -45,7 +44,6 @@ fn op(c: &Call) -> Result<bool, Fail> {
             let snap = prom::snapshot(&text_of(None)?).map_err(Fail::Read)?;
             print(&(snap.to_pretty() + "\n"))?;
         }
-        "hold-keys" => each_text(c, &[], |v| Ok(chain_view::hold_key(v)? + "\n"))?,
         "chain-queue" => {
             flags_only(c, &[])?;
             let wants = stdin_values()?;

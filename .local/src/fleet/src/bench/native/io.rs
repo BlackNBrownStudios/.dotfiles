@@ -141,6 +141,22 @@ pub fn store_quiet(args: &[String], input: &[u8]) -> (i32, String) {
     run_store(args, input, Stdio::null())
 }
 
+/// What `argv` printed given `input` on stdin (a temp file, so no pipe can deadlock), None when it
+/// could not run or failed.
+pub fn pipe(argv: &[&str], input: &[u8]) -> Option<String> {
+    let t = Temp::new(input).ok()?;
+    let file = fs::File::open(&t.0).ok()?;
+    let out = crate::output(
+        Command::new(argv.first()?)
+            .args(&argv[1..])
+            .stdin(Stdio::from(file)),
+    )
+    .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
 fn run_store(args: &[String], input: &[u8], err: Stdio) -> (i32, String) {
     let Ok(exe) = crate::front::own_exe() else {
         return (127, String::new());

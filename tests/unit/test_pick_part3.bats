@@ -13,16 +13,16 @@ setup() {
   local ch=tests/fixtures/comms/lab-status/fail/new.txt t
   for t in 'for f in "$REPO_ROOT"/tests/fixtures/comms/*/*/*; do' 'ls "$REPO_ROOT/tests/fixtures/comms"' \
     'cp "$BATS_TEST_DIRNAME/../fixtures/comms/x" .' '  sandbox_init comms'; do
-    run test_picked "$ch" tests/x.bats <<<"$t"
+    run _test_pick_files "$ch" tests/x.bats <<<"$t"
     assert_success
   done
   # Negative controls: a longer entry name and a test that names no fixture.
   for t in 'ls "$REPO_ROOT/tests/fixtures/comms-old"' '  sandbox_init basic; run comms-lint'; do
-    run test_picked "$ch" tests/x.bats <<<"$t"
-    assert_failure
+    run _test_pick_files "$ch" tests/x.bats <<<"$t"
+    assert_failure 1
   done
   # sandbox_init seeds every sandbox from basic by default, so it still picks every file.
-  run test_picked tests/fixtures/basic/notes.md tests/x.bats <<<'run true'
+  run _test_pick_files tests/fixtures/basic/notes.md tests/x.bats <<<'run true'
   assert_success
   # The real files, through tests/pick.sh: comms_lint.bats in, fleet_dispatch_candidates.bats out, and no full run.
   run env PICK_CHANGED="$ch" "$REPO_ROOT/tests/pick.sh" unit HEAD

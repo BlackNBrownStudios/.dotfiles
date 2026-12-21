@@ -1,4 +1,4 @@
-//! chain.sh's and reds.sh's depth-4 to depth-6 key lines that were jq over reads the bash already
+//! chain.sh's and the old reds.sh's depth-4 to depth-6 key lines that were jq over reads the bash already
 //! made (plan P150): the ownerless items' note and check, wants_unstamped, the pipeline's chain
 //! keys, the lead-trust KPIs holding the lead time, the KPI table cut to some keys, and each hold's
 //! row key. The bash keeps the reads: the queue, the pipeline record, the KPI bars.

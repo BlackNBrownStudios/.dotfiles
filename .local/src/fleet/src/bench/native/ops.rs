@@ -26,10 +26,12 @@ const OPS: [&str; 7] = [
 
 /// The op's exit code, or None for an op that is not one of these.
 pub fn answer(c: &Call) -> Option<i32> {
-    OPS.contains(&c.op.as_str()).then(|| run(c))
+    OPS.contains(&c.op.as_str())
+        .then(|| run(c))
+        .or_else(|| super::reds::answer(c))
 }
 
-fn cache(c: &Call) -> Result<Cache, String> {
+pub(super) fn cache(c: &Call) -> Result<Cache, String> {
     match c.flag("--read-cache").filter(|d| !d.is_empty()) {
         Some(d) => Ok(Cache::at(d)),
         None => Cache::open(),

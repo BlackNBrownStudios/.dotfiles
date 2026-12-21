@@ -19,6 +19,7 @@ pub mod hosts;
 pub mod json;
 pub mod land;
 pub mod lane_runs;
+pub mod moved;
 pub mod plans;
 pub mod proof;
 pub mod queue;

@@ -25,17 +25,6 @@ merged_new() {
   bench_store review-merged --since "$1" --cfg "$2" --ci "$CI" --moved "$3" --dir "$BENCH_OUTCOMES_DIR" "${stores[@]}"
 }
 
-# ci_moved -> moved_map (reds.sh) over the slugs of the pr-ci store and of the newest outcomes' PRs:
-# every join on a PR's pr-ci row keys it under the slug its repo moved to, so a PR claimed under two
-# slugs of a moved repo is one PR (BlackNBrownStudios/.dotfiles#4974 under Kblack0610/.dotfiles too,
-# ar-9451). The outcomes are read too because once ci_keep_newest leaves one row, an outcome may be
-# the only record of the old slug. Rows keep the slug they were written with.
-ci_moved() {
-  { [ ! -s "$CI" ] || jq -r 'select(.repo and .number) | .repo' "$CI" 2>/dev/null
-    bench_store outcomes-newest --dir "$BENCH_OUTCOMES_DIR" 2>/dev/null | jq -r '.prs[]?.repo | strings' 2>/dev/null
-  } | moved_map
-}
-
 # ci_keep_newest <moved> -> the newest line per PR (under its canonical slug by the ci_moved map
 # <moved>) stays, so a recount replaces its row
 ci_keep_newest() { bench_store review-keep-newest --ci "$CI" --moved "$1"; }

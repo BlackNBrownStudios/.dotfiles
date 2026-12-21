@@ -283,10 +283,6 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/board.sh"
 # shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/reds.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/routes.sh"
-# shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/forecast.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/epic-idle.sh"
@@ -320,7 +316,7 @@ BENCH_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-$BENCH_BIN/../../.config/shared-hooks/project-name.sh}"
 # shellcheck source=../lib/dispatch-conf.sh
-. "$BENCH_BIN/../lib/dispatch-conf.sh"   # dispatch_off_list, dispatch_off_project: the off projects (reds_watch, prs_json)
+. "$BENCH_BIN/../lib/dispatch-conf.sh"   # dispatch_off_list, dispatch_off_project: the off projects (prs_json)
 # The forecast names each open phase from its plan with the one checklist parser.
 : "${PLAN_QUEUE_CMD:=bench_read queue_view}"   # plans_loose and plans_orphaned list the queue through queue_view (set before the source, which sets its own default)
 # shellcheck source=/dev/null
@@ -333,8 +329,6 @@ BENCH_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 . "$BENCH_BIN/../lib/origin-repo.sh"   # forge_canonical, for the matrix
 # shellcheck source=../lib/agent-merge-proof.sh
 . "$BENCH_BIN/../lib/agent-merge-proof.sh"   # merge_proof_ref, the branch merge_rows reads
-# shellcheck source=../lib/priority.sh
-. "$BENCH_BIN/../lib/priority.sh"   # prio_rank, PRIO_WORDS: the words a red row's watch level ranks on (reds.sh reds_watch)
 # shellcheck source=../lib/board-keys.sh
 . "$BENCH_BIN/../lib/board-keys.sh"   # BOARD_KEY_ERE: the row keys triage_retire closes by; board_key_rows
 # shellcheck source=../lib/triage-routes.sh
@@ -623,7 +617,7 @@ def wilson($k; $n): if ($n // 0) == 0 or $k == null or $k > $n then null else 3.
 def ci_cell($r; $ci; $n): if $r == null then "-" else "\($r)" + (if $ci then " (\($ci.lo)-\($ci.hi), n \($n))" else "" end) end;
 # vs_ci($a; $b): where interval $a sits against $b: above, below, or overlap (no rank between them); null without both.
 def vs_ci($a; $b): if $a == null or $b == null then null elif $a.lo > $b.hi then "above" elif $a.hi < $b.lo then "below" else "overlap" end;
-def hold_key: "fix(hold): \(.name) went red";   # the hold rows of fleet-triage (lib/triage.sh); fleet-bench reads its own through the store op hold-keys
+def hold_key: "fix(hold): \(.name) went red";   # the hold rows of fleet-triage (lib/triage.sh); the native reds (src/bench/native/reds) build the same key
 def ratio($a; $b): if $b == 0 then null else ($a / $b * 1000 | round) / 1000 end;   # 3 places, null over none
 # landed, rated: the stamped outcome of a done item (agent-queue, fleet src/queue/outcome.rs); rated is what a landed rate is over
 # landed, rated, sids, prkeys, itemkey and ep have a copy in src/bench/items.rs, which skills and landed read until models is ported.
@@ -746,7 +740,7 @@ JQ_LIB+=$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/epic-landed.jq")   #
 # A runner's own row is not a channel: `notes` names its writer (AGENTCTL_NAME) since #1688.
 # routes_unresolved: standing watches, runners and the hold row no triage-routes line resolves, owned:<row> routes whose row is not open, and runners whose SKILL= names nothing (triage_coverage).
 # reds_spent: causes red now whose TRIAGE_FIX_TRIES and escalation are spent (triage_spent_write), each carried by one ask, so a red no try is left for shows on the scorecard.
-# reds_unfixed: red fixes merged in the last REDS_DAYS whose red is still or again red (reds_json) and nothing owns:
+# reds_unfixed: red fixes merged in the last REDS_DAYS whose red is still or again red (the native reds-counts, src/bench/native/reds) and nothing owns:
 # it leaves out a red TRIAGE_ROUTES sends to alert or owned:<row> or a live quarantine covers, and a miss a later item
 # re-queued or an open agent-board row keys (owner, ar-9159); ? when a cleanup hold or that board cannot be read.
 # cost_per_merged_item rides the same read but is not a link: the work ledger's spend per landed
@@ -762,14 +756,10 @@ KPI_CHAIN="ledger_coverage untracked_merged_prs board_orphan_started merged_open
 . "$BENCH_BIN/../src/fleet-bench/gates.sh"   # rules_new, cmd_gates
 # shellcheck source=../src/fleet-bench/board-links.sh
 . "$BENCH_BIN/../src/fleet-bench/board-links.sh"   # board_links: the rows behind five chain KPIs
-# shellcheck source=../src/fleet-bench/alert-rows.sh
-. "$BENCH_BIN/../src/fleet-bench/alert-rows.sh"   # triage_alerts, alert_trip: the alert watch's rows and each one's firing start
 # shellcheck source=../src/fleet-bench/upsert-rows.sh
 . "$BENCH_BIN/../src/fleet-bench/upsert-rows.sh"   # upsert_closed, upsert_unreasoned, upsert_reason: board_upsert's reads
 # shellcheck source=../src/fleet-bench/prio-defaults.sh
 . "$BENCH_BIN/../src/fleet-bench/prio-defaults.sh"   # prio_defaults: the rows behind prio_default
-# shellcheck source=../src/fleet-bench/runner-rows.sh
-. "$BENCH_BIN/../src/fleet-bench/runner-rows.sh"   # triage_runner_rows: a FAILED or STALLED runner's row, on the lease holder
 # shellcheck source=../src/fleet-bench/chain-check.sh
 . "$BENCH_BIN/../src/fleet-bench/chain-check.sh"   # chain_check: a chain watch probe's verdict and evidence
 # shellcheck source=../src/fleet-bench/kept.sh

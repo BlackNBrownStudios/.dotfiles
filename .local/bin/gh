@@ -461,7 +461,7 @@ trap 'rm -f -- "$err" "$out"; rm -rf -- "$rtmp" "$lcache"' EXIT # a caller's tim
 # A run log read gets a gh cache of its own, removed at exit (ar-3133, ar-3387). `gh run view --log`
 # and `--log-failed` cache the whole run's log zip under XDG_CACHE_HOME/gh, write it non-atomically
 # and trust any entry that exists, so one interrupted write failed that run for every later reader
-# ("zip: not a valid zip file"). fleet-bench hold_failed, hub-core's job log and ci-failures each keep
+# ("zip: not a valid zip file"). fleet-bench's hold read (src/fleet/src/bench/native/reds/hold.rs failed), hub-core's job log and ci-failures each keep
 # their own copy of what they read, so gh's copy was never reused.
 if [ "${1:-} ${2:-}" = "run view" ]; then
   for a in "$@"; do

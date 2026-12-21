@@ -11,7 +11,7 @@
 # pick-trace.sh's sums and trace map read, P211, P212). One that is not built exits 127 with the build
 # command, and an older one 64 on a verb it lacks. So a missing or older build never reads every file as
 # empty, every caller takes a failed read as an over-read: tests/pick.sh and _test_pick_helpers run the
-# whole tier, test_picked and test_pick_files take it as a pick, `pick touched` as the whole file, and
+# whole tier, `pick touched` takes it as the whole file, and
 # release-state's workflow_code keeps the raw file.
 _UNCOMMENT_CORE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/agent-core"
 pick_core() {
