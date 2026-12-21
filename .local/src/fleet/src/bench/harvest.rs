@@ -1,6 +1,6 @@
-//! The canary harvest's joins (canary-harvest.sh): the pass's plan from its config and log, a
-//! task built from its git half and its PR's text, and the line a dry run says for it. The git
-//! reads, the stack regexes (Oniguruma, which `crate::ere` is not) and canary verify stay bash.
+//! The canary harvest's joins: the pass's plan from its config and log, a task built from its git
+//! half and its PR's text, and the line a dry run says for it. The pass that reads git and the PRs
+//! is `canary_cmd::harvest_run`.
 
 use crate::json::{self, cmp, num, tsv_cell, Value};
 use std::cmp::Ordering;

@@ -199,7 +199,7 @@ kpi_now() {
 kpi_lines() { agent-core settings kpi-lines "$KPI_THRESHOLDS"; }
 
 # kpi_limits -> the bars as one object (kpi_lines | store kv-json), {} when KPI_THRESHOLDS is unreadable: what each store op's --limits reads
-kpi_limits() { if [ -r "$KPI_THRESHOLDS" ]; then kpi_lines | bench_store kv-json; else echo '{}'; fi; }
+kpi_limits() { bench_store kpi-limits; }
 
 effect_lines() { cat "$EFFECT" 2>/dev/null || true; }
 
@@ -268,32 +268,13 @@ merge_rows() {
 # throughput_epoch <text> -> an epoch, from an epoch or anything `date -d` reads
 throughput_epoch() { [[ "$1" =~ ^[0-9]+$ ]] && printf '%s' "$1" || date -d "$1" +%s; }
 
-# canary_task_file <id> -> the file of task <id>: the hand-made one in BENCH_CANARY_DIR first, else the harvested one
-canary_task_file() {
-  local d
-  for d in "$BENCH_CANARY_DIR" ${BENCH_CANARY_HARVEST_DIR:+"$BENCH_CANARY_HARVEST_DIR"}; do
-    [ -f "$d/$1.json" ] && { printf '%s\n' "$d/$1.json"; return 0; }
-  done
-  return 1
-}
-
-# canary_tasks [id...] -> one compact task a line, by id; every listed id must exist. The set is the hand-made
-# tasks in BENCH_CANARY_DIR and the harvested ones in BENCH_CANARY_HARVEST_DIR (canary harvest); an id names the hand-made one first.
-canary_tasks() {
-  local f id d
-  local -a dirs=("$BENCH_CANARY_DIR") files=()
-  [ ! -d "${BENCH_CANARY_HARVEST_DIR:-}" ] || dirs+=("$BENCH_CANARY_HARVEST_DIR")
-  if [ $# -eq 0 ]; then
-    for d in "${dirs[@]}"; do compgen -G "$d/*.json" >/dev/null && files+=("$d"/*.json); done
-  else
-    for id in "$@"; do
-      f=$(canary_task_file "$id") || { say "canary: no task $id in ${dirs[*]}"; return 2; }
-      files+=("$f")
-    done
-  fi
-  [ ${#files[@]} -eq 0 ] || bench_store canary-tasks -- "${files[@]}" || return 2
-}
-
+# The canary verb is native (src/fleet/src/bench/canary_cmd, P248); these four are what fleet-triage's canary queue calls, one-line wrappers until it is ported (P23).
+# canary_tasks [id...] -> one compact task a line, by id (every listed id must exist); none: every hand-made and harvested task, a hand-made id first
+canary_tasks() { bench_store canary-tasks --dir "$BENCH_CANARY_DIR" --harvest-dir "${BENCH_CANARY_HARVEST_DIR:-}" -- "$@" || return 2; }
+# canary_source_why <harness> <model> -> why the harness's source takes no canary of the model now (a provider hold in CANARY_HOLDS, no room); rc 1 when it does
+canary_source_why() { bench_store canary-source-why --harnesses "$BENCH_HARNESSES" --room "$BENCH_ROOM_CMD" --holds "${CANARY_HOLDS:-null}" -- "$@"; }
+# canary_retire -> cancels the queued canary items of an earlier week than canary_week (a context: ablation cell is kept); rc 1 when one could not be cancelled
+canary_retire() { bench_store canary-retire --queue "$BENCH_CANARY_QUEUE_CMD" --week "$(canary_week)"; }
 canary_week() { date -d "@$(now)" +%Gw%V; }
 
 # usage: the verb list at the top of this file, through the line before its State note
@@ -319,27 +300,19 @@ main() {
     kpi) shift; kept kpi "$@" ;;
     chain) shift; cmd_chain "$@" ;;
     prio-defaults) shift; cmd_prio_defaults "$@" ;;
-    inflow) shift; cmd_inflow "$@" ;;
     board) shift; cmd_board "$@" ;;
-    churn) shift; cmd_churn "$@" ;;
-    startup) shift; cmd_startup "$@" ;;
     pipeline) shift; cmd_pipeline "$@" ;;
     bottleneck) shift; cmd_bottleneck "$@" ;;
     prs) shift; cmd_prs "$@" ;;
     effect) shift; cmd_effect "$@" ;;
-    canary) shift; cmd_canary "$@" ;;
     room) intake_room ;;
     reds) shift; cmd_reds "$@" ;;
     throughput) shift; if [ "${1:-}" = --check ]; then shift; throughput_check "$@"; else cmd_throughput "$@"; fi ;;
     forecast) shift; cmd_forecast "$@" ;;
     epics) shift; cmd_epics "$@" ;;
-    queue) shift; cmd_queue "$@" ;;
-    requests) shift; cmd_requests "$@" ;;
     models) shift; cmd_models "$@" ;;
     skills) shift; cmd_skills "$@" ;;
     landed) shift; cmd_landed "$@" ;;
-    sources) shift; cmd_sources "$@" ;;
-    sizes) shift; cmd_sizes "$@" ;;
     -h | --help) usage ;;
     *) usage >&2; return 2 ;;
   esac

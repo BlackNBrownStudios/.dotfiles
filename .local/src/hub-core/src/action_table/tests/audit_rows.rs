@@ -224,3 +224,30 @@ fn board_and_focus_rows_preserve_audit_names_once_on_each_surface() {
         );
     }
 }
+
+#[test]
+fn ask_and_proposal_rows_keep_their_audit_names_once_per_surface() {
+    for via in ["web", "cli", "hub"] {
+        for (row, verb) in [
+            ("ask-answer", "ask.answered"),
+            ("ask-park", "ask.parked"),
+            ("ask-unpark", "ask.unparked"),
+            ("proposal-accept", "proposal.accepted"),
+            ("proposal-reject", "proposal.rejected"),
+        ] {
+            taken();
+            let fake = Fake(RefCell::new(vec![]));
+            let mut sent = args(&[("target", "a1")]);
+            if row == "ask-answer" {
+                sent.insert("answer".into(), "yes".into());
+            }
+            run_named(row, &sent, false, &ctx_for(&fake, Some(who("ken", via)))).unwrap();
+            let lines = taken();
+            assert_eq!(lines.len(), 1);
+            assert_eq!(lines[0].verb, verb);
+            assert_eq!(lines[0].target, "a1");
+            assert_eq!(lines[0].via, via);
+            assert!(lines[0].ok());
+        }
+    }
+}

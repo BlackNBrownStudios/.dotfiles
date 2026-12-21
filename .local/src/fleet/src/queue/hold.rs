@@ -311,21 +311,6 @@ fn pr_tag(tag: &str) -> Option<&str> {
     ok.then_some(r)
 }
 
-/// `^[^/]+/([^/#]+)#[0-9]+$`: a whole PR ref.
-pub(super) fn whole_ref(r: &str) -> bool {
-    let Some((owner, rest)) = r.split_once('/') else {
-        return false;
-    };
-    let Some((repo, n)) = rest.split_once('#') else {
-        return false;
-    };
-    !owner.is_empty()
-        && !repo.is_empty()
-        && !repo.contains('/')
-        && !n.is_empty()
-        && n.bytes().all(|b| b.is_ascii_digit())
-}
-
 /// `^rbw:[^/[:space:]]*/[^[:space:]]+$`: an rbw tag in the queue form.
 fn rbw_form(tag: &str) -> bool {
     tag.strip_prefix("rbw:")

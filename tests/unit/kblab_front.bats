@@ -88,7 +88,10 @@ uses() {
       || { echo "stub routes $noun $verb to $bin $sub; the tree has no such leaf" >&2; return 1; }
   done < <(sed -n -E 's/^  "([a-z]+) ([a-z]+)"\) exec ([a-z-]+) ([a-z-]+) .*$/\1 \2 \3 \4/p' "$stub")
   [ "$n" -ge 10 ]
-  # The runner verbs are action rows; the machine mode and the notify verbs are backend leaves.
+  # Ask answer/release and runner verbs are action rows.
+  local asks="$REPO_ROOT/.local/src/hub-core/src/action_table/ask_rows.rs"
+  for row in ask-answer ask-unpark; do grep -qF "\"$row\"" "$asks"; done
+  for cli in "agent-ask answer" "agent-ask unpark"; do grep -qF "$cli" "$asks"; done
   for verb in start stop restart; do grep -qF "verb: \"$verb\"" "$REPO_ROOT/.local/src/hub-core/src/action_table.rs"; done
   grep -qF 'b("setting", "mode", "machine-mode", &[]' "$TREE/fleet.rs"
   for verb in open pick triage; do grep -qF "b(\"notify\", \"$verb\", \"agent-notify\", &[\"$verb\"]" "$TREE/fleet.rs"; done

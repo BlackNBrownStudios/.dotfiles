@@ -1,4 +1,4 @@
-//! fleet-bench startup (lib/kpi.sh cmd_startup): Claude Code start times over the last
+//! fleet-bench startup (native/verbs.rs startup): Claude Code start times over the last
 //! startup_rolling_n (20) starts, the medians of ready, process and hook ms, each hook phase and
 //! each MCP server's spawn, and a status the claude-startup watch exits on. Prints what the jq it
 //! replaced printed, byte for byte.
@@ -73,7 +73,7 @@ fn last_from(len: usize, n: f64) -> usize {
     i.clamp(0.0, len as f64) as usize
 }
 
-/// cmd_startup's JSON over every SessionStart row; `None` where its jq failed.
+/// `startup`'s JSON over every SessionStart row; `None` where its jq failed.
 pub fn report(rows: &[Value], lim: &Value, t: i64) -> Option<Value> {
     let n = lim.or("startup_rolling_n", &Value::Num(20.0)).clone();
     let stale = lim.or("startup_stale_h", &Value::Num(48.0)).clone();

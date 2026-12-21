@@ -41,7 +41,12 @@ impl<'a> Ctx<'a> {
 
 /// The audit action of a run (`session.parked`).
 pub(super) fn action(def: &Def) -> String {
-    format!("{}.{}", def.noun, audit::past(def.verb))
+    match def.name {
+        "ask-unpark" => "ask.unparked".into(),
+        "proposal-accept" => "proposal.accepted".into(),
+        "proposal-reject" => "proposal.rejected".into(),
+        _ => format!("{}.{}", def.noun, audit::past(def.verb)),
+    }
 }
 
 /// The params a row is aimed at, recorded as its target in this order.

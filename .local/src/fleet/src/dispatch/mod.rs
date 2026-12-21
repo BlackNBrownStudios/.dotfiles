@@ -1,12 +1,19 @@
 //! fleet-dispatch's Rust side. The bash entry stays the tool until its phases land (P124 to P143 of
 //! the port plan); each phase ports the functions of one call-depth band into this module and the
 //! bash reaches them through `fleet-dispatch store <op>` (cli); a verb whose bash is gone runs
-//! native from src/bin/fleet-dispatch.rs.
+//! native, listed in verbs. Two PR verbs: adopt-prs, the owner item of a stranded or blocked PR
+//! (adopt), and validate, a second agent's review of a PR head (validate), with the workflow-scope
+//! tag a requeue stamps (scope); the ladder's verbs (ladder, canary, runend, rollup_pass, direct).
+//! What the verbs reach outside the crate is sys.
 
 pub mod active;
+#[cfg(feature = "front")]
+pub mod adopt;
 pub mod board;
 pub mod canary;
 pub mod cli;
+#[cfg(feature = "front")]
+pub mod conf;
 pub mod direct;
 pub mod held;
 pub mod hosts;
@@ -26,12 +33,17 @@ pub mod rowfacts;
 pub mod runend;
 pub mod runnow;
 pub mod runtypes;
+pub mod scope;
 pub mod start;
 pub mod startrows;
 pub mod starve;
 pub mod status;
+pub mod switches;
 pub mod sys;
 pub mod trainee;
+pub mod validate;
+#[cfg(feature = "front")]
+pub mod verbs;
 pub mod verdicts;
 pub mod worker;
 

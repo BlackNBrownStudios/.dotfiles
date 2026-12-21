@@ -1,7 +1,7 @@
 //! What the skills and landed reports (and the models report after them) read of a done queue
 //! item: its session ids, the PRs it names, and what the outcome rows of its sessions say of
-//! those PRs. fleet-bench's JQ_LIB `sids`, `prkeys`, `itemkey`, `landed`, `rated` and `ep`, and
-//! core.sh's outcomes_by_session, as one home.
+//! those PRs. fleet-bench's JQ_LIB `sids`, `landed`, `rated` and `ep`, and core.sh's
+//! outcomes_by_session, as one home.
 
 use super::outcomes;
 use crate::clock;

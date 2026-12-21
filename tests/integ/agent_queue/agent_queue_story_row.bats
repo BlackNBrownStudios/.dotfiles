@@ -451,7 +451,7 @@ p2: board row gm-20 closed'
   run grep ' ptask ' "$NOTES_FIXTURE/calls.log"
   assert_output 'notes ptask game --owner agent done gm-19 --proof item:p2
 notes ptask game --owner agent done gm-20 --proof item:p2'
-  # An item closing ok on the finished plan closes its rows itself, its PR as proof (settle_landed records one).
+  # An item closing ok on the finished plan closes its rows itself, its PR and merged: commit as proof (settle_landed records them).
   "$AQ" add --project game --running --slug p3 "feat(x): landed by other work" >/dev/null
   "$AQ" set p3 plan="$plan" pr=o/r#7 merged=abc123 >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
@@ -459,7 +459,7 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
   assert_success
   assert_line 'p3: board row gm-20 closed'
   run grep ' done gm-20 ' "$NOTES_FIXTURE/calls.log"
-  assert_output 'notes ptask game --owner agent done gm-20 --proof pr:o/r#7'
+  assert_output 'notes ptask game --owner agent done gm-20 --proof pr:o/r#7 commit:abc123'
   # A plan row another active item works closes with that item.
   "$AQ" add --project game --from board:game:gm-20 --running --slug worker "feat(x): works the plan row" >/dev/null
   "$AQ" add --project game --running --slug p4 "feat(x): one more" >/dev/null

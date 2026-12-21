@@ -1,5 +1,5 @@
-//! The canary verbs that score a log (canary.sh's canary_dream, canary_shepherd and canary_ablate,
-//! bash-callgraph band 1, plan P145): the dream sweeps and the shepherd's passes compared by
+//! The canary verbs that score a log (canary dream, shepherd and ablate,
+//! bash-callgraph band 1, plan P145; the verb itself is `canary_cmd`, P248): the dream sweeps and the shepherd's passes compared by
 //! model, and the context ablation's verdict over the graded scores. The cli arm reads the files
 //! and the words; this module is the jq each verb ran.
 
@@ -551,7 +551,7 @@ fn per_task(rs: &[&Canary], i: &Value) -> f64 {
     passed(&of) as f64 / of.len() as f64
 }
 
-/// The entry's `vs_ci($a; $b)`: where interval `a` sits against `b`, null without both.
+/// Where interval `a` sits against `b`, null without both.
 fn vs_ci(a: &Value, b: &Value) -> Value {
     if a == &Value::Null || b == &Value::Null {
         return Value::Null;

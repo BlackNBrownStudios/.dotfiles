@@ -77,7 +77,7 @@ const run = (code) => vm.runInContext(code, ctx);
 run("st.tab = 'flow'");
 
 async function shown() {
-  run("tri.approved.clear(); tri.said = null;");
+  run('triSelect("waiting"); tri.approved.clear(); tri.said = null;');
   await run("TRIAGE.show(), triRead()");
   posts = []; prompts = []; asks = []; reads = [];
   return panel.innerHTML;
@@ -235,4 +235,35 @@ test("Propose runs the dry run, and a part the review could not read says so abo
   assert.deepEqual(posts, [["/api/action/intake-propose", { confirm: true }]]);
   run(`tri.data = Object.assign({}, tri.data, { errors: [{ role: "note", text: "agentctl-inbox-triage --report --json: no such command" }] }); tri.render();`);
   assert.match(panel.innerHTML, /<div class="kb-card err">not read: agentctl-inbox-triage --report --json: no such command<\/div>/);
+});
+
+
+test("Edit writes exact words on outbox and project lines, including a switched-off inbox", async () => {
+  await shown();
+  ctx.answer = "fixed words #high";
+  await click("edit", 0);
+  await click("edit", 3);
+  ctx.answer = null;
+  await click("edit", 2);
+  ctx.answer = "   ";
+  await click("edit", 2);
+  assert.deepEqual(posts, [
+    ["/api/action/outbox-edit", { target: "- fix waybar chip", to: "fixed words #high", confirm: true }],
+    ["/api/action/inbox-edit", { target: "- jump", project: "game", owner: "human", to: "fixed words #high", confirm: true }],
+  ]);
+  assert.match(panel.innerHTML, /data-t="edit"/);
+});
+
+test("Dropped offers Restore with the exact stamped line and profile", async () => {
+  await shown();
+  const gone = { from: "game", profile: "work", owner: "agent", raw: "- [x] jump <!-- dropped: stale 2026-12-20 by human -->", text: note("jump"), why: note("stale"), day: "2026-12-20", by: "human" };
+  run(`triSelect("dropped"); triDropped.data = ${JSON.stringify({ rows: [gone], errors: [], table: { ...TABLE, columns: ["text", "from", "owner", "day", "why", "by"].map(col) } })}; triRender();`);
+  assert.match(panel.innerHTML, /data-t="restore"/);
+  assert.match(run("st.views.flow"), /iview=dropped/);
+  assert.match(panel.innerHTML, /stale/);
+  assert.doesNotMatch(panel.innerHTML, /data-t="apply"/);
+  const result = JSON.parse(run(`JSON.stringify(TRI_ACTS.restore(triDropped.data.rows[0]))`));
+  assert.deepEqual(result.slice(0, 2), ["inbox-restore", { target: gone.raw, project: "game", owner: "agent", profile: "work" }]);
+  assert.match(result[2], /Restore "jump"/);
+  run('triSelect("waiting")');
 });

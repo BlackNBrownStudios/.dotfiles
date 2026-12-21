@@ -137,7 +137,7 @@ EOF2
   item fixer 'board:game:UCP-134' human bnb
   run "$LAND" 42 --item ship --plan "$PLAN" --phase "1. only"
   assert_success
-  assert_line 'rows: ucp-134 left open, fixer still works it (if it is dropped: notes --profile bnb ptask game done ucp-134 --proof pr:o/r#42)'
+  assert_line 'rows: ucp-134 left open, fixer still works it (if it is dropped: notes --profile bnb ptask game done ucp-134 --proof pr:o/r#42 commit:fedcba987654)'
   assert_line 'rows: closed ar-9 on agent-runtime'
   run grep -E 'done (ucp-134|ar-9)' "$LOG"
   assert_output 'notes --profile personal ptask agent-runtime --owner agent done ar-9 --proof pr:o/r#42 commit:fedcba987654'
@@ -149,7 +149,7 @@ EOF2
   item taker human '' '' 'agent-runtime:AR-9'
   run "$LAND" 42 --item ship --plan "$PLAN" --phase "1. only"
   assert_success
-  assert_line 'rows: ar-9 left open, taker still works it (if it is dropped: notes --profile personal ptask agent-runtime --owner agent done ar-9 --proof pr:o/r#42)'
+  assert_line 'rows: ar-9 left open, taker still works it (if it is dropped: notes --profile personal ptask agent-runtime --owner agent done ar-9 --proof pr:o/r#42 commit:fedcba987654)'
   run grep -c ' done ar-9' "$LOG"
   assert_output 0
 }
@@ -158,13 +158,13 @@ EOF2
   printf '%s\n' '# plan' 'rows: ar-9' '' '## Phases' '' '- [ ] 1. only' >"$PLAN"
   jq -n '{rows: [{profile: "personal", project: "agent-runtime", owner: "agent", id: "ar-9", state: "doing"}]}' >"$NOTES_FIXTURE/board.json"
   mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
-  printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != owner-check ] || exit 1' 'exec "${0%/*}/agent-queue.real" "$@"' >"$SANDBOX/bin/agent-queue"
+  printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != owner-check ] || exit 1' '[ "$1" != close-merged ] || exit 75' 'exec "${0%/*}/agent-queue.real" "$@"' >"$SANDBOX/bin/agent-queue"
   chmod +x "$SANDBOX/bin/agent-queue"
   run "$LAND" 42 --item ship --plan "$PLAN" --phase "1. only"
   assert_success
   assert_line 'board: agent-queue owner-check failed, so "ship it" is not known free of another open item; close by hand: notes ptask dotfiles --owner agent done ship it --proof pr:o/r#42 commit:fedcba987654'
   assert_line 'plan: ticked "1. only"'
-  assert_line 'rows: agent-queue owner-check failed, so ar-9 is not known free of another open item; close by hand: notes --profile personal ptask agent-runtime --owner agent done ar-9 --proof pr:o/r#42'
+  assert_line 'rows: agent-queue close-merged failed (exit 75); close by hand: ar-9'
   assert_line --index -1 'landed #42'
   run grep -c ' done ' <(board_calls)
   assert_output 0
@@ -207,7 +207,7 @@ EOF2
   chmod +x "$SANDBOX/bin/notes"
   run "$LAND" 42 --item ship --plan "$PLAN" --phase "6. agent-land"
   assert_success
-  assert_line 'rows: ucp-134 not closed (no open row ucp-134): notes --profile bnb ptask game done ucp-134 --proof pr:o/r#42'
+  assert_line 'rows: ucp-134 not closed (no open row ucp-134): notes --profile bnb ptask game done ucp-134 --proof pr:o/r#42 commit:fedcba987654'
   assert_line --index -1 'landed #42'
 }
 
@@ -264,8 +264,8 @@ EOF2
   item tidy-loader
   CLAUDE_CODE_SESSION_ID=sid-l run "$LAND" 42 --item tidy-loader
   assert_success
-  assert_line --index 8 'item: tidy-loader done with pr:o/r#42'
-  assert_line --index 9 'landed #42'
+  assert_line --index 9 'item: tidy-loader done with pr:o/r#42'
+  assert_line --index 10 'landed #42'
   run board_calls
   assert_output ''
   run agent-queue show tidy-loader --json
@@ -274,7 +274,7 @@ EOF2
 
 @test "an item with no row links the row its PR body's Task: line names and closes it on landing" {
   item tidy-loader
-  printf 'The change.\nTask: ar-1\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\nTask: ar-1\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   jq -n '{rows: [{profile: "personal", project: "dotfiles", owner: "agent", id: "ar-1", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
   run "$LAND" 42 --item tidy-loader
   assert_success
@@ -308,7 +308,7 @@ EOF
 
 @test "an item with no row links the row on another project named by Task: in its PR body" {
   item foamy-nyg-p16
-  printf 'The change.\nTask: ar-4306\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\nTask: ar-4306\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   jq -n '{rows: [{profile: "personal", project: "agent-runtime", owner: "agent", id: "ar-4306", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
   run "$LAND" 42 --item foamy-nyg-p16
   assert_success
@@ -322,7 +322,7 @@ EOF
 
 @test "an item with no row whose Task: names no row on any board lands with nothing linked (ar-4231)" {
   item tidy-loader
-  printf 'The change.\nTask: ar-77\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\nTask: ar-77\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   jq -n '{rows: [{profile: "personal", project: "dotfiles", owner: "agent", id: "ar-1", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
   run "$LAND" 42 --item tidy-loader
   assert_success
@@ -336,7 +336,7 @@ EOF
 
 @test "an item with no row whose Task: names a row closed before it landed records that row and leaves it closed (ar-5591)" {
   item pr-o-r-42
-  printf 'The change.\nTask: ucp-1925\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\nTask: ucp-1925\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   jq -n '{rows: [], done: [{profile: "bnb", project: "unity-core-playground", owner: "agent", id: "ucp-1925", state: "done"}]}' >"$NOTES_FIXTURE/board.json"
   run "$LAND" 42 --item pr-o-r-42
   assert_success
@@ -354,7 +354,7 @@ EOF
   item tidy-loader
   run "$LAND" 42 --item tidy-loader
   assert_success
-  printf 'The change.\nTask: ar-1\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\nTask: ar-1\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   jq -n '{rows: [{profile: "personal", project: "dotfiles", owner: "agent", id: "ar-1", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
   : >"$LOG"
   echo https://github.com/o/p/pull/552 >"$NOTES_FIXTURE/url"
@@ -368,7 +368,7 @@ EOF
 }
 
 @test "an item that already has a row does not link a different row from Task: in the body" {
-  printf 'The change.\nTask: ar-1\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\nTask: ar-1\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   jq -n '{rows: [{profile: "personal", project: "dotfiles", owner: "agent", id: "ar-1", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
   run "$LAND" 42 --item ship
   assert_success
@@ -393,7 +393,7 @@ EOF
   agent-queue set menus row=db:db-12
   run "$LAND" 42 --item menus
   assert_success
-  assert_line --index 9 'board: closed "db-12" with pr:o/r#42 commit:fedcba987654'
+  assert_line --index 10 'board: closed "db-12" with pr:o/r#42 commit:fedcba987654'
   run board_calls
   assert_output 'notes --profile bnb ptask db --owner agent done db-12 --proof pr:o/r#42 commit:fedcba987654'
 }
@@ -465,10 +465,10 @@ EOF
   export TMUX="$SANDBOX/tmp/tmux-1000/default,123,0"
   item by-hand
   agent-queue set by-hand session=default:dotfiles-agent-9
-  printf 'The change.\n\nItem: by-hand\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\n\nItem: by-hand\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42
   assert_success
-  assert_line --index 8 'item: by-hand done with pr:o/r#42'
+  assert_line --index 9 'item: by-hand done with pr:o/r#42'
   run agent-queue show by-hand --json
   assert_equal "$(jq -r '"\(.state) \(.pr)"' <<<"$output")" 'done o/r#42'
 }
@@ -954,7 +954,7 @@ EOF2
   run "$LAND" 42 --item ship --plan "$PLAN" --phase "1. only"
   mv "$SANDBOX/notes.ok" "$SANDBOX/bin/notes"
   assert_success
-  assert_line 'rows: ar-9 not closed (board locked): notes --profile personal ptask agent-runtime --owner agent done ar-9 --proof pr:o/r#42'
+  assert_line 'rows: ar-9 not closed (board locked): notes --profile personal ptask agent-runtime --owner agent done ar-9 --proof pr:o/r#42 commit:fedcba987654'
   run grep -c ' unstart ' "$LOG"
   assert_output 0
 }

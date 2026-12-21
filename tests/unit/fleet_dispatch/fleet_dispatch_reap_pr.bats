@@ -142,7 +142,7 @@ OUT
   assert_success
   refute_output --partial 'closed game'
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)" status)" ok
-  grep -qF 'closing game row fix crash failed: fix crash: the agent sheet is locked by another writer' "$FLEET_DISPATCH_JOURNAL" || fail "no reason logged: $(cat "$FLEET_DISPATCH_JOURNAL")"
+  grep -qF 'closing game row fix crash failed: fix crash not closed (error: fix crash: the agent sheet is locked by another writer)' "$FLEET_DISPATCH_JOURNAL" || fail "no reason logged: $(cat "$FLEET_DISPATCH_JOURNAL")"
   run close_row fix-crash
   run close_row fix-crash
   assert_equal "$(grep -c 'closing game row fix crash failed' "$FLEET_DISPATCH_JOURNAL")" 1
@@ -193,7 +193,7 @@ OUT
   run close_row fix-crash open "$(agent-queue show fix-crash --json)"
   assert_success
   refute_output --partial 'un-started'
-  grep -qF 'closing game row fix crash failed: fix crash has 2 open child row(s)' "$FLEET_DISPATCH_JOURNAL" || fail "open parent's refusal not logged"
+  grep -qF 'closing game row fix crash failed: it has open child rows (gm-7, gm-8)' "$FLEET_DISPATCH_JOURNAL" || fail "open parent's refusal not logged"
   run close_row fix-crash open "$(agent-queue show fix-crash --json)"
   assert_equal "$(grep -c 'closing game row fix crash failed' "$FLEET_DISPATCH_JOURNAL")" 1
 }

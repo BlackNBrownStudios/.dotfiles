@@ -232,53 +232,47 @@ policy_rules() { judge_rules "$DISPATCH_POLICY" | jq -Rsc 'split("\n") | map(sel
 detail_sig_set() { if [ "$1" = '""' ]; then DSIG=none; else sig_set "$1"; DSIG=$SIG; fi; }
 
 # load_gates -- SCOPE_HOLDS, `agent-hold scopes` (resource, repo, path, granted per --scope entry of a hold in
-# force, which scope_off_set reads), and GATE_ST, GATE_WHY and GATE_Q by board gate tag: its state (clear, pending or dead),
-# hold_for's words and its queue form, for every gate an open row carries, from one
+# force, which scope_off_set reads), and GATE_ST, GATE_WHY, GATE_Q and GATE_SAY by board gate tag: its state (clear, pending or dead),
+# hold_for's words, its queue form and gate_wait's clause, for every gate an open row carries, from one
 # `agent-queue gate --json --all` (the one evaluator; it reads rbw and the board once). Once a pass:
 # each entry point calls it before its subshells, as fleet_hosts, and load_extras when none did. A
 # read that failed leaves GATES_FAILED, and then no board row starts (cmd_candidates, t3_rows): any
 # row could carry a gate that is not clear.
 load_gates() {
   [ -z "${GATES_LOADED:-}" ] || return 0
-  declare -gA GATE_ST=() GATE_WHY=() GATE_Q=()
-  GATES_LOADED=1 GATES_FAILED='' SCOPE_HOLDS=''
-  local out rc=0
-  SCOPE_HOLDS=$("${DISPATCH_AGENT_HOLD:-$HERE/agent-hold}" scopes 2>/dev/null) || {
-    GATES_FAILED="agent-hold scopes failed"
-    say "$GATES_FAILED, so no board row starts this pass"
-    return 0
-  }
-  out=$(agent-queue gate --json --all 2>/dev/null) || rc=$?
-  if [ "$rc" != 0 ] && [ "$rc" != 3 ]; then
-    GATES_FAILED="agent-queue gate --all failed (exit $rc)"
-    say "$GATES_FAILED, so no board row starts this pass"
-    return 0
+  declare -gA GATE_ST=() GATE_WHY=() GATE_Q=() GATE_SAY=()
+  GATES_LOADED=1
+  local out rc=0 fail=''
+  if ! SCOPE_HOLDS=$("${DISPATCH_AGENT_HOLD:-$HERE/agent-hold}" scopes 2>/dev/null); then
+    fail="agent-hold scopes failed"
+  else
+    out=$(agent-queue gate --json --all 2>/dev/null) || rc=$?
+    [ "$rc" = 0 ] || [ "$rc" = 3 ] || fail="agent-queue gate --all failed (exit $rc)"
   fi
+  GATES_FAILED=$fail
+  [ -z "$fail" ] || { say "$fail, so no board row starts this pass"; return 0; }
   gates_record "$out"
 }
 
-# gates_record <agent-queue gate --json lines> -- GATE_ST, GATE_WHY and GATE_Q from each line (`store gate-lines`);
+# gates_record <agent-queue gate --json lines> -- GATE_ST, GATE_WHY, GATE_Q and GATE_SAY (gate_wait's clause) from each line (`store gate-lines`);
 # a tag that is no gate (state none) is left out. A line naming a row (a held #hold/ the hold grants that row by its
 # row, epic or plan id) is keyed <tag>@<row id>, which gate_wait reads for that row before the tag's own state.
 gates_record() {
-  local t s w q
-  while IFS=$'\x1f' read -r t s w q; do
-    GATE_ST[$t]=$s GATE_WHY[$t]=$w GATE_Q[$t]=$q
+  local t s w q say
+  while IFS=$'\x1f' read -r t s w q say; do
+    GATE_ST[$t]=$s GATE_WHY[$t]=$w GATE_Q[$t]=$q GATE_SAY[$t]=$say
   done < <(dispatch_store gate-lines <<<"$1")
 }
 
-# gate_wait <gate tags> [<row id>] -> why the row may not start yet, one clause a gate that is not clear;
-# nothing when all are. A gate with a line for <row id> (load_gates: a grant) is read by that line.
+# gate_wait <gate tags> [<row id>] -> why the row may not start yet, one clause a gate that is not clear
+# (GATE_SAY, worded by fleet queue/gate.rs wait_clause; a tag no line read waits on itself); nothing when
+# all are. A gate with a line for <row id> (load_gates: a grant) is read by that line.
 gate_wait() {
   local g k out=''
   for g in $1; do
     k=$g
     [ -z "${2-}" ] || [ -z "${GATE_ST[$g@$2]+x}" ] || k="$g@$2"
-    case "${GATE_ST[$k]:-}" in
-      clear) ;;
-      dead) out+="${out:+; }gate #$g never clears: ${GATE_WHY[$k]}" ;;
-      *) out+="${out:+; }waits on ${GATE_WHY[$k]:-$g}" ;;
-    esac
+    [ "${GATE_ST[$k]:-}" = clear ] || out+="${out:+; }${GATE_SAY[$k]:-waits on $g}"
   done
   printf '%s' "$out"
 }
@@ -558,7 +552,9 @@ land_wait() { [[ "$(sed -n 2p "$DIR/stuck/$1" 2>/dev/null)" == "$PARTIAL_LAND_TI
 # flight. named_paths are the repo paths the item's task, title and plan phase name (dir/name.ext, or an extensionless one under
 # two directories or more, such as .local/bin/agent-land), which is all the files a queued item can be known by before it has
 # changed any; an item that names none locks nothing and starts, and git resolves what two edits of one file make at rebase.
-# A path leading with "/" or "~" is outside the repo and is none. A validate item reads a PR and writes none: it names none, so
+# A path leading with "/" or "~" is outside the repo and is none, and so is a #tag at a word's start (the gates #at/YYYY-MM-DD/HHMM, #ask/<id>/<verb>,
+# #pr/<owner>/<repo>/<N> read as a path of two directories) and its untagged form, at/<date> and pr/<owner>/<repo>/<N>,
+# so two items waiting on one hour never wait on each other (ar-10654). A real ask/ or after/ directory is still a path. A validate item reads a PR and writes none: it names none, so
 # it never waits behind the author's files while the author waits on its verdict (the /code-review high of ar-10415, ar-9852).
 # The items a merge leaves are the one lock that is not a file (agent-land deploy_steps and after_merge_steps, slugs
 # after-deploy-<N>-... and after-merge-<sha7>-<N>-...): they are ordering, not a collision. merge_keys gives each its merge's
@@ -575,8 +571,8 @@ LOCK_JQ='def words: [(. // "" | tostring) | splits("\\s+") | select(. != "")];
         else ["\(.project)/after-merge", "\(.project)/deploy-pr-\($n)"] end
       | map(ascii_downcase);
     def validating: (.tags | words | index("validate")) != null;
-    def named_paths: if validating then [] else [((.task // ""), (.title // ""), (.phase_keys // "" | tostring))
-      | scan("(?<![\\w/.~:-])(?:(?:[\\w.-]+/)+[\\w-]+\\.[A-Za-z][A-Za-z0-9]*|(?:[\\w.-]+/){2,}[\\w-]+)")] | unique end;
+    def named_paths: if validating then [] else [((.task // ""), (.title // ""), (.phase_keys // "" | tostring)) | gsub("(?<![\\w/.~:-])#[^\\s]*"; " ")
+      | scan("(?<![\\w/.~:-])(?:(?:[\\w.-]+/)+[\\w-]+\\.[A-Za-z][A-Za-z0-9]*|(?:[\\w.-]+/){2,}[\\w-]+)") | select(test("^(at/[0-9]{4}-[0-9]{2}-[0-9]{2}|pr/[^/]+/[^/]+/[0-9]+$)") | not)] | unique end;
     def lock_keys: if merge_pr != null then merge_keys else (.project as $p | named_paths | map("\($p):\(.)" | ascii_downcase)) end;'
 
 # item_files <session> <open PR refs> -> the repo paths an active item changes, one a line: its worktree's diff from the

@@ -1015,8 +1015,10 @@ pub fn run(args: &[String]) -> i32 {
         &[&SWITCHES[..], &sources_cmd::SOURCE_SWITCHES].concat(),
     )
     .map_err(Fail::Usage)
-    .and_then(|c| models_cmd::op(&c).unwrap_or_else(|| dispatch(&c)))
-    {
+    .and_then(|c| match super::native::answer(&c) {
+        Some(code) => Ok(code),
+        None => models_cmd::op(&c).unwrap_or_else(|| dispatch(&c)),
+    }) {
         Ok(code) => code,
         Err(Fail::Usage(e)) => {
             eprintln!("fleet-bench: store: {e}");
@@ -1037,6 +1039,31 @@ mod tests {
 
     fn run_args(a: &[&str]) -> i32 {
         run(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn the_canary_ops_fleet_triage_calls_take_their_words() {
+        let none = "/nonexistent/canary";
+        assert_eq!(
+            run_args(&["canary-tasks", "--dir", none, "--", "x"]),
+            1,
+            "no task x"
+        );
+        let why = [
+            "canary-source-why",
+            "--harnesses",
+            none,
+            "--room",
+            "false",
+            "--holds",
+            "null",
+        ];
+        assert_eq!(
+            run_args(&[&why[..], &["--", "h", "m"]].concat()),
+            0,
+            "h has no source"
+        );
+        assert_eq!(run_args(&[&why[..], &["--", "h"]].concat()), EX_USAGE);
     }
 
     #[test]

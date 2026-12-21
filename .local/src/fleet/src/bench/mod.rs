@@ -3,6 +3,7 @@
 
 pub mod board;
 pub mod canary;
+pub mod canary_cmd;
 pub mod chain;
 pub mod chain_local;
 pub mod chain_view;
@@ -32,6 +33,7 @@ pub mod ledger;
 pub mod live;
 pub mod merges;
 pub mod models;
+pub mod native;
 pub mod notes;
 pub mod orphans;
 pub mod outcomes;

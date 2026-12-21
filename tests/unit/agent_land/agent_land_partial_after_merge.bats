@@ -197,12 +197,12 @@ step_cmds() {
   aq_add_stub; step_cmds notes systemctl
   # NEGATIVE CONTROL: a step said in a sentence (#3249's form), a fenced or quoted line, and a placeholder add nothing
   printf '%s\n' 'The change.' '' 'After the new binary is deployed, run notes projects --migrate game.' '```' 'After deploy: <command>' '```' \
-    '> After deploy: quoted' 'After deploy: <command>' 'After deploy: none' '' 'Item: ship' >"$NOTES_FIXTURE/body"
+    '> After deploy: quoted' 'After deploy: <command>' 'After deploy: none' 'Removed: none, a test body' '' 'Item: ship' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_success
   refute_output --partial 'deploy:'
   [ ! -e "$SANDBOX/aq.add" ]
-  printf 'The change.\n\nAfter deploy: notes projects --migrate game\r\nAfter deploy:   systemctl --user restart notes-web  \n\nItem: ship\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\n\nAfter deploy: notes projects --migrate game\r\nAfter deploy:   systemctl --user restart notes-web  \n\nItem: ship\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   AGENT_QUEUE_ITEM=ship run "$LAND" 42
   assert_success
   assert_line "deploy: added $s1 as a job (deploy-step $s1): notes projects --migrate game"
@@ -217,7 +217,7 @@ step_cmds() {
   run grep -cx land "$SANDBOX/aq.pull"
   assert_output 2
   # a re-run of the landing adds neither again, though a step was put above them meanwhile
-  printf 'The change.\n\nAfter deploy: systemctl --user restart notes-web\nAfter deploy: notes projects --migrate game\n\nItem: ship\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\n\nAfter deploy: systemctl --user restart notes-web\nAfter deploy: notes projects --migrate game\n\nItem: ship\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_success
   assert_line "deploy: $s1 already queued: notes projects --migrate game"
@@ -242,7 +242,7 @@ step_cmds() {
   local s1
   s1=after-deploy-42-$(printf '%s' 'notes projects --migrate game' | sha1sum | cut -c1-7)-dotfiles
   aq_add_stub; step_cmds notes; touch "$SANDBOX/aq.norunner"
-  printf 'The change.\n\nAfter deploy: notes projects --migrate game\n\nItem: ship\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\n\nAfter deploy: notes projects --migrate game\n\nItem: ship\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_success
   assert_line "deploy: warning: $s1 goes in as a session, not a job: agent-queue: --run names no agentctl runner: deploy-step has no /h/.config/agentctl/agents/deploy-step.conf"
@@ -265,7 +265,7 @@ step_cmds() {
   local s1
   s1=after-deploy-42-$(printf '%s' 'agent-usage burn --since 2026-12-09' | sha1sum | cut -c1-7)-dotfiles
   aq_add_stub; step_cmds agent-usage notes
-  printf 'The change.\n\nAfter deploy: at:2026-12-10T09:00 agent-usage burn --since 2026-12-09\nAfter deploy: at:  notes doctor\nAfter deploy: at:2026-12-10 notes check\nAfter deploy: at:2026-13-01T09:00 notes verify\nAfter deploy: at:18:30 notes sync\n\nItem: ship\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\n\nAfter deploy: at:2026-12-10T09:00 agent-usage burn --since 2026-12-09\nAfter deploy: at:  notes doctor\nAfter deploy: at:2026-12-10 notes check\nAfter deploy: at:2026-13-01T09:00 notes verify\nAfter deploy: at:18:30 notes sync\n\nItem: ship\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_success
   assert_line "deploy: added $s1 as a job (deploy-step $s1): agent-usage burn --since 2026-12-09"
@@ -286,7 +286,7 @@ step_cmds() {
   aq_add_stub; step_cmds notes
   printf '%s\n' 'The change.' '' 'After deploy: true' 'After deploy: Check the hub shows the new panel.' \
     'After deploy: run `notes doctor` and confirm it is clean' 'After deploy: no-such-tool-10195 --sync' \
-    'After deploy: notes doctor, then confirm the count' 'After deploy: FOO=1 notes sync | grep -c ok' '' 'Item: ship' >"$NOTES_FIXTURE/body"
+    'After deploy: notes doctor, then confirm the count' 'After deploy: FOO=1 notes sync | grep -c ok' 'Removed: none, a test body' '' 'Item: ship' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_success
   assert_line "deploy: added $sj as a job (deploy-step $sj): true"
@@ -307,7 +307,7 @@ step_cmds() {
   # ar-10657: the same command step of a repo that is not stowed (home-config, platform) is a job too, and its
   # words stay a session
   rm -f "$SANDBOX/aq.add" "$NOTES_FIXTURE/url" "$NOTES_FIXTURE/origin.url"
-  printf '%s\n' 'After deploy: true' 'After deploy: Check the hub shows the new panel.' '' 'Item: ship' >"$NOTES_FIXTURE/body"
+  printf '%s\n' 'After deploy: true' 'After deploy: Check the hub shows the new panel.' '' 'Item: ship' 'Removed: none, a test body' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_success
   run cat "$SANDBOX/aq.add"
@@ -321,7 +321,7 @@ step_cmds() {
   aq_add_stub; step_cmds ssh
   printf '%s\n' 'The change.' '' "After deploy: ssh hp-victus systemctl --user is-active 'agent-*'" \
     "After deploy: ssh hp-victus \"systemctl --user is-active 'agent-*'\"" "After deploy: ssh -p 22 hp-victus 'ls \"/x?\"'" \
-    'After deploy: ssh hp-victus ls | grep -c "x?"' 'After deploy: notes doctor --tag "a b"' '' 'Item: ship' >"$NOTES_FIXTURE/body"
+    'After deploy: ssh hp-victus ls | grep -c "x?"' 'After deploy: notes doctor --tag "a b"' 'Removed: none, a test body' '' 'Item: ship' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_success
   assert_line "deploy: warning: ssh hp-victus systemctl --user is-active 'agent-*': It passes a quoted arg after ssh <host>: ssh joins its args into one string the remote shell parses again, so the quotes are lost and a ? * [ or {} in it globs (no matches found on a healthy host, home-config#2514). Safe form: the whole remote command as one quoted word, ssh <host> \"<cmd with inner 'quotes'>\"."

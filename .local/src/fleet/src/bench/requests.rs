@@ -1,4 +1,4 @@
-//! fleet-bench requests (lib/kpi.sh cmd_requests): the human's urgent requests from the queue, a plan
+//! fleet-bench requests (native/verbs.rs requests): the human's urgent requests from the queue, a plan
 //! chain as one row with its place, session, PR, ETA and report, then what finished since T.
 //! An item finds its live session row by the Claude session ids its `sessions:` lists (the ledger
 //! join), never by window name: the newest such row when it has several. A request is an urgent

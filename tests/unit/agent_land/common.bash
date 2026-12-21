@@ -255,7 +255,7 @@ grep) if [ -f "$NOTES_FIXTURE/ci.shape.dir" ]; then [[ " $* " == *" $(cat "$NOTE
 esac
 EOF
   # comms-lint: keeps what it was given in linted.txt, prints lint.out and exits lint.rc (0 by default)
-  printf 'The change and why.\n' >"$NOTES_FIXTURE/body"
+  printf 'The change and why.\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   cat >"$SANDBOX/bin/comms-lint" <<'EOF'
 #!/usr/bin/env bash
 printf 'comms-lint %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"

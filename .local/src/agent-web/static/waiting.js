@@ -243,7 +243,7 @@ async function answerCard(card, e) {
   if (!answer || !answer.trim()) return;
   const id = card.dataset.id;
   markSending(key, quoted(answer.trim()));
-  try { await mutate({ route: "/api/asks/answer", params: { id, answer }, throws: true }); }
+  try { await mutate({ action: "ask-answer", params: { target: id, answer }, throws: true }); }
   catch (x) { markSending(key, "", x.message); return; }
   // Answered: the server has closed it, so the badge reads again (Home's click handler refreshes the list).
   delete askst.sending[key];
@@ -263,7 +263,7 @@ async function parkAsk(id, unpark) {
     d.rows = d.rows.filter((a) => a.id !== id); d.table.total--; d.table.shown--;
     return d;
   };
-  try { await mutate({ route: "/api/asks/park", params: { id, unpark }, into: { [PARKED_API]: gone }, throws: true }); }
+  try { await mutate({ action: unpark ? "ask-unpark" : "ask-park", params: { target: id }, into: { [PARKED_API]: gone }, throws: true }); }
   catch (x) { markSending(key, "", x.message); if (unpark) { askst.parkErr = x.message; drawAsks(); } return; }
   delete askst.sending[key];
   drawAsks();

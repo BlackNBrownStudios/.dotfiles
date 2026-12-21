@@ -1,42 +1,6 @@
 # shellcheck shell=bash
-# fleet-dispatch lib/adopt.sh: Owns parked and stranded PRs: CI reruns, regate waits, PR waits, owner items for stranded PRs and second-agent reviews (adopt-prs, validate).
+# fleet-dispatch lib/adopt.sh: Owns parked and stranded PRs: CI reruns, regate waits, PR waits and the probe that runs adopt-prs (adopt_due); adopt-prs and validate are native (fleet src/dispatch/adopt.rs, validate.rs).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
-
-# cmd_validate <slug> --pr <owner>/<repo>#<N> --head <sha> --why <text> [--forgejo <host/owner/repo>] [--partial]: agent-land's hand-off of a
-# landing that needs a second agent (validate_gate: critical, gate-change or a tier-3 sample). It files
-# validate_item_slug's name (pr-slug.sh), a second agent's review of that head, whose session posts its verdict as
-# the `review` commit status by agent-land --verdict, which lands the PR on a pass. It is `after:` the author
-# item and records that PR (--pr, its review_pr:), so while the PR is open its worktree is cut from the PR's head
-# in the PR's repo (hold_for, stack_base), even once the author closed on another PR. From
-# auto:validate, so admission never holds it. One already filed for the head is left as it is. --partial is a PR of a
-# split item (another open PR names the item): the brief's agent-land lands it with --partial (validate_task).
-cmd_validate() {
-  local slug="${1:?validate: needs a slug}" ref='' head='' why='' fj='' part='' vslug it out rc=0
-  shift
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --pr) ref=${2:-} ;;
-      --head) head=${2:-} ;;
-      --why) why=${2:-} ;;
-      --forgejo) fj=${2:-} ;;
-      --partial) part=partial; shift; continue ;;
-      *) say "validate: unknown argument: $1"; return 2 ;;
-    esac
-    shift 2 || { say "validate: $1 needs a value"; return 2; }
-  done
-  [[ "$ref" =~ ^[^/]+/[^/#]+#[0-9]+$ && "$head" =~ ^[0-9a-f]{8,40}$ ]] && [ -n "$why" ] ||
-    { say "validate: needs --pr <owner>/<repo>#<N>, --head <sha> and --why <text>"; return 2; }
-  it=$(agent-queue show "$slug" --json 2>/dev/null) && [ -n "$it" ] || { say "validate: no queue item $slug"; return 1; }
-  vslug=$(validate_item_slug "$slug" "$head")
-  # A live one is filed already; one closed with no verdict (its session died) is filed again.
-  [[ ! "$(item_state "$vslug")" =~ ^(queued|running|review)$ ]] || { say "validate: $vslug is filed already"; return 0; }
-  out=$(validate_task "$vslug" "$slug" "$ref" "$head" "$why" "$fj" "$part" | AGENT_QUEUE_START=0 agent-queue add \
-    --project "$(jq -r .project <<<"$it")" --slug "$vslug" --after "$slug" --pr "$ref" --priority high --tags validate --from auto:validate \
-    --title "check(validate): $slug, ${ref##*/}" 2>&1) || rc=$?
-  [ "$rc" -eq 0 ] || { say "validate: could not queue $vslug: ${out##*$'\n'}"; return 1; }
-  logline "queued $vslug: $ref needs a second agent ($why)"
-  say "validate: queued $vslug"
-}
 
 # infra_rerun <slug> <item json> <head> <red runs> -- own_parked_pr's one rerun of a head whose red the
 # runners caused (INFRA): `gh run rerun --failed` on each red run, stamped `rerun_tries: 1 <head>` first, so
@@ -278,25 +242,13 @@ base_red_only() {
   echo "$base"
 }
 
-# stamp_workflow_scope <item json> <pr> <array name> -- appends tags=<the item's tags and needs:workflow-scope> to that array, when its GitHub PR changes
-# .github/workflows and the tag is not there yet (a needs:workflow-scope tag places it on a host whose gh token holds
-# the scope); nothing otherwise. <pr> is "<owner>/<repo>#<n>" or a number of the item's own project repo. The list is
-# so_gh_pr_files (the files API, a too-big diff read from the project's checkout), one gh call a requeue, never a
-# pass; a list it cannot read, or an item it could not read, stamps nothing and says why in the log (so_gh_pr_files names its reason).
+# stamp_workflow_scope <item json> <pr> <array name> -- appends tags=<the item's tags and needs:workflow-scope> to that array,
+# when its GitHub PR changes .github/workflows and the tag is not there yet: the workflow-scope store op (fleet src/dispatch/scope.rs).
 stamp_workflow_scope() {
-  local pr=$2 n=${2##*#} repo dir files
   local -n into=$3
-  dispatch_store item-tag needs:workflow-scope <<<"$1" && return 0
-  [ -z "$(pr_fj "$1" "$pr")" ] || return 0
-  jq -e '.slug // empty' >/dev/null 2>&1 <<<"$1" || { logline "stamp_workflow_scope: no item read for PR $pr, so needs:workflow-scope is not stamped"; return 0; }
-  dir=$(so_pr_dir "$pr" "$(jq -r '.project // ""' <<<"$1")" 2>/dev/null) || dir=''
-  if [[ "$pr" == */*#* ]]; then repo=${pr%#*}
-  else repo=$(url_repo "$(git -C "${dir:-/nonexistent}" remote get-url origin 2>/dev/null)"); fi
-  [[ "$repo" == */* ]] || { logline "stamp_workflow_scope: PR $pr names no repo here, so needs:workflow-scope is not stamped"; return 0; }
-  files=$(so_gh_pr_files "$repo" "$n" "$dir" "$(so_repo_remote "$dir" "$repo")") ||
-    { logline "stamp_workflow_scope: the files of PR $pr could not be read (${files##*$'\n'}), so needs:workflow-scope is not stamped"; return 0; }
-  grep -q '^\.github/workflows/' <<<"$files" || return 0
-  into+=("tags=$(jq -r '[(.tags // "" | select(. != "")), "needs:workflow-scope"] | join(" ")' <<<"$1")")
+  local t
+  t=$(dispatch_store workflow-scope --pr "$2" <<<"$1") && [ -n "$t" ] && into+=("tags=$t")
+  return 0
 }
 
 # pr_open_at_filing <slug> <item json> <head> -- rc 0 when gh, asked live now, still reads the item's PR open at <head>. A PR can
@@ -543,115 +495,6 @@ dispatch_land() {
 adopt_due() {
   local w
   for w in $(agent-queue store adopt-watches); do [ "$(cat "$ADOPT_WATCH_DIR/$w.state" 2>/dev/null)" = TRIP ] && [ "$ADOPT_WATCH_DIR/$w.lastrun" -nt "$DIR/adopt-prs" ] && return 0; done; return 1
-}
-
-# adopt_task <ref> <title> -> the task of an item cmd_adopt_prs files: what land_brief and fix_ci_brief
-# say, in one line, for the row it files and for a start that reads it before its stamps are set.
-adopt_task() {
-  printf 'chore(review): land or close stranded PR %s\n\n' "$1"
-  printf 'PR %s (%s) sat idle with no queue item, and its session has ended. Land it (fix-ci on a red or a conflict, then agent-land), or close it with a one-line comment naming what superseded it. Never close one whose branch holds work not on its base.\n' "$1" "$2"
-}
-
-# adopt_ref <fleet-bench ref> <url> -> the ref an adopt item records: a GitHub PR's as it is, a Forgejo PR's bare
-# owner/repo#N, as every Forgejo item records it (fleet-bench keeps the host, host/owner/repo#N, so the GitHub mirror's
-# same number is a different PR); rc 1 for a PR on neither forge or no ref.
-adopt_ref() {
-  if [[ "$1" == */*/*#* ]]; then printf '%s\n' "${1#*/}"
-  elif [[ "$2" == https://github.com/* ]]; then printf '%s\n' "$1"
-  else return 1; fi
-}
-
-# adopt_head <fleet-bench ref> <bare ref> <project> -> the PR's head sha, read by so_pr_view where so_ref_forgejo says,
-# as the briefs and agent-land read the bare ref; rc 1 with why on stdout when it is not read. A Forgejo PR whose bare
-# ref no remote of the checkout or the project map resolves to its repo is not read: its owner would work the GitHub
-# mirror's same-numbered PR, so it waits for the remote or the map to name it.
-adopt_head() {
-  local dir head
-  dir=$(so_pr_dir "$2" "$3")
-  [ "$1" = "$2" ] || [ "$(so_ref_forgejo "$2" "$dir" 2>/dev/null)" = "${1%#*}" ] ||
-    { echo "neither a remote of ${dir:-no checkout} nor the project map names ${1%#*}, so its bare ref would read another forge"; return 1; }
-  head=$(so_pr_view "$2" "$dir" headRefOid .headRefOid 2>/dev/null) && [ -n "$head" ] || { echo "its forge did not give its head"; return 1; }
-  printf '%s\n' "$head"
-}
-
-# cmd_adopt_prs [--dry-run] -- give each stranded or blocked PR that no queue item names the owner own_parked_pr
-# gives a parked one: a queued oneshot item stamped pr:, pr_owner and `<owner>_tries: 1 <head>[ conflict]`,
-# so item_brief hands its session land_brief (green, or in conflict with its base) or fix_ci_brief (red),
-# and once that session parks it in review/, own_parked_pr's tries and escalation carry it. On 2026-11-28
-# 34 of the 43 stranded PRs had no item, and only a red session working the whole pile by hand ever
-# owned one, so the pile grew back after each (ar-4011). A blocked PR (idle past pr_blocked_h_max on a conflict or a
-# red) is the same PR sooner, and pr-blocked tripped on it with nobody to own it (ar-9893). A GitHub PR, or a Forgejo
-# one, which fleet-bench names host/owner/repo#N: its item records the bare owner/repo#N, as every Forgejo item does
-# (ar-9902). A PR on neither forge is left alone. A PR whose item (pr-<owner>-<repo>-<N>) exists in any state has had
-# its owner: it stays on the watch for a red session, never adopted twice. Once it queues any owner it rechecks
-# each of ADOPT_WATCHES (adopt_recheck), as agent-land does on an adopted PR's merge (its watch-gate store op).
-cmd_adopt_prs() {
-  local dry='' prs full ref url checks mergeable title class repo project slug owner why head it out rc as=() adopted=''
-  case "$*" in
-  '') ;;
-  --dry-run) dry=1 ;;
-  *) say "usage: fleet-dispatch adopt-prs [--dry-run]"; return 2 ;;
-  esac
-  # Before the read, so a read that fails waits for the next probe too, never every pass.
-  [ -n "$dry" ] || { mkdir -p "$DIR" && touch "$DIR/adopt-prs"; }
-  prs=$(fleet-bench prs --json 2>/dev/null | jq -r '.prs[] | select((.class == "stranded" or .class == "blocked") and .owner == null)
-      | [.ref, .url // "", .checks // "", .mergeable // "", (.title // "" | gsub("[\r\n\u001f]+"; " ")), .class] | join("\u001f")') ||
-    { say "adopt-prs: fleet-bench prs could not be read, so no PR was adopted"; return 1; }
-  while IFS=$'\x1f' read -r full url checks mergeable title class; do
-    ref=$(adopt_ref "$full" "$url") || continue
-    # The same choice as own_parked_pr: a conflict needs its base merged in first, whatever its checks read.
-    why=''
-    case "$mergeable:$checks" in
-    CONFLICTING:*) owner=land why=' conflict' ;;
-    *:FAILURE | *:ERROR) owner=fix ;;
-    *:SUCCESS) owner=land ;;
-    *) continue ;;   # checks still running or none: nothing to own yet
-    esac
-    repo=${ref%#*}
-    project=$(project_of_repos_json "${repo#*/}" 2>/dev/null | jq -r '.[]' 2>/dev/null)
-    # The resolver hands back the bare name when no project claims it: a project with no checkout here has no session to own it.
-    [ -n "$project" ] && [ -n "$(project_repo_path "$project")" ] || { logline "adopt-prs: PR $ref is $class, but no project here maps its repo"; continue; }
-    # An off project gets no session from a probe either: its PR waits for the human or the project's return. A
-    # backfill project's PR is adopted (BACKFILL_OPEN): its work already started, and only new rows wait.
-    [ -z "$(BACKFILL_OPEN=1 off_project "$project")" ] || { logline "adopt-prs: PR $ref is $class, but $(off_project "$project")"; continue; }
-    slug=$(pr_item_slug "$repo" "${ref##*#}"); [ -z "$(item_state "$slug")" ] || continue
-    if [ -n "$dry" ]; then
-      echo "would adopt $ref as $slug (${owner/fix/fix-ci}$why)"; continue
-    fi
-    head=$(adopt_head "$full" "$ref" "$project") ||
-      { logline "adopt-prs: PR $full is $class, but $head; the next probe tries again"; continue; }
-    rc=0
-    out=$(adopt_task "$ref" "$title" | AGENT_QUEUE_START=0 agent-queue add \
-      --project "$project" --slug "$slug" --tags adopt --from auto:adopt 2>&1) || rc=$?
-    # A refusal (5 a board-only add, 6 a board refusal) is this PR's alone: the next PR is still tried.
-    [ "$rc" -eq 0 ] || { say "adopt-prs: could not queue $slug for $ref: ${out##*$'\n'}"; continue; }
-    it=$(agent-queue show "$slug" --json 2>/dev/null) || it='{}'
-    # A tier-3 lander runs on claude, as own_parked_pr's does: agent-land asks it for /code-review high.
-    as=()
-    [ "$owner" != land ] || [ "$(item_tier "$it")" != 3 ] || as=(agent=claude)
-    stamp_workflow_scope "$it" "$ref" as
-    AQ_PR_PROVEN=1 agent-queue set "$slug" "pr=$ref" "pr_owner=$owner" "${owner}_tries=1 $head$why" mode=oneshot "${as[@]}" \
-      "note=PR $ref $class with no item; ${owner/fix/fix-ci} try 1 of $DISPATCH_FIX_TRIES" >/dev/null ||
-      { say "adopt-prs: queued $slug but could not stamp its PR $ref, so it is cancelled"
-        agent-queue move "$slug" done --status cancelled --why "adopt-prs could not stamp its PR $ref" >/dev/null; continue; }
-    logline "adopt-prs: queued $slug to ${owner/fix/fix-ci} $class PR $ref"
-    dispatch_event requeued "$project" "$class PR with no item: ${owner/fix/fix-ci} try 1" --item "$slug" --id "$(chain_row_key "$it")" --pr "$ref" --sha "$head"
-    echo "adopted $ref as $slug (${owner/fix/fix-ci})"; adopted=1
-  done <<<"$prs"
-  [ -z "$adopted" ] || adopt_recheck
-}
-
-# adopt_recheck -- recheck each of ADOPT_WATCHES now that adopt-prs queued owners, so the TRIP of the probe that made it
-# due drops the PRs they own within the recheck, not at the next probe. Why: adopt-prs owned platform#1809 and
-# .dotfiles#6074 at 19:52Z, pr-stranded kept the TRIP of its 19:43Z probe, and triage at 20:18Z reopened ar-10386 for
-# PRs already owned. It runs as its own transient unit, so the pass never holds its lock through the rechecks (one took
-# 13 s with the Sentinel lock free, 2026-12-18, and a held Sentinel lock waits longer), and the unit outlives the
-# pass's oneshot cgroup, as dispatch_land's does. The unit touches the adopt stamp after the rechecks, so they are no
-# new probe for adopt_due. A unit still running from an earlier pass makes the start fail: that recheck covers this one.
-adopt_recheck() {
-  systemd-run --user --unit=fleet-dispatch-adopt-recheck --collect --quiet --property=WorkingDirectory=/ "--setenv=PATH=$PATH" -- bash -c \
-    'for w in $1; do watch-companion-loop recheck "$w" >/dev/null 2>&1; done; touch "$2"' _ "$(agent-queue store adopt-watches)" "$DIR/adopt-prs" >/dev/null 2>&1 ||
-    logline "adopt-prs: the recheck of the adopt watches did not start (its unit still running, or no user systemd), so the next probe reads them"
 }
 
 # pr_event <ledger> -> what the PR of a why=pr ledger (its pr=<owner>/<repo>#<N>) did, read from the PR store
