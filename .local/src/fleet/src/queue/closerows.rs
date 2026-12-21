@@ -95,11 +95,11 @@ pub(super) fn pr_proof(pr: &str, commit: &str) -> String {
     }
 }
 
-const REFUSED: i32 = 1;
-const NO_ROW: i32 = 2;
-const WORKED: i32 = 3;
-const UNSTARTED: i32 = 4;
-const UNREAD: i32 = 5;
+const REFUSED: i32 = 1; // mechanism: exit code, notes refused the close
+const NO_ROW: i32 = 2; // mechanism: exit code, no one open row
+const WORKED: i32 = 3; // mechanism: exit code, another item works it
+const UNSTARTED: i32 = 4; // mechanism: exit code, a parent un-started for open children
+const UNREAD: i32 = 5; // mechanism: exit code, board or queue unread
 
 /// The `close-merged` op: its ids are `c.words`.
 fn merged_rows(c: &Call, n: &dyn Notes) -> Result<i32, String> {
@@ -145,6 +145,59 @@ fn one_row(feed: &Value, id: &str, board: &str) -> Option<(String, String, Strin
     Some((text("profile"), text("project"), text("owner")))
 }
 
+/// One row of `close_merged`: `who` is `(slug, me_file, board)`.
+fn close_one(
+    n: &dyn Notes,
+    (slug, me_file, board): (&str, &str, &str),
+    proof: &str,
+    id: &str,
+    feed: &Value,
+    active: &Active,
+) -> (i32, String) {
+    let Some((prof, proj, owner)) = one_row(feed, id, board) else {
+        return (
+            NO_ROW,
+            format!("rows: {id} is not one open row on any board, left as is"),
+        );
+    };
+    let words = ptask_words(&prof, &proj, agent_lane(&owner));
+    let hint = format!("notes {} done {id} --proof {proof}", words.join(" "));
+    let Some(items) = active() else {
+        return (UNREAD, format!("rows: agent-queue owner-check failed, so {id} is not known free of another open item; close by hand: {hint}"));
+    };
+    let row = format!("{proj}:{id}");
+    let other = items.iter().find(|i| {
+        (if me_file.is_empty() {
+            i.slug != slug
+        } else {
+            i.file != me_file
+        }) && i.works_row(&row)
+    });
+    if let Some(other) = other {
+        return (
+            WORKED,
+            format!(
+                "rows: {id} left open, {} still works it (if it is dropped: {hint})",
+                other.slug
+            ),
+        );
+    }
+    let mut args = words.clone();
+    args.extend(["done", id, "--proof", proof]);
+    let (rc, out) = story::merged(n, "", &args);
+    let label = if slug.is_empty() { "rows" } else { slug };
+    if rc == 0 {
+        (0, format!("rows: closed {id} on {proj}"))
+    } else if let Some(line) = rowparent::unstart(n, label, id, &out, &words) {
+        (UNSTARTED, line)
+    } else {
+        (
+            REFUSED,
+            format!("rows: {id} not closed ({}): {hint}", last_line(&out)),
+        )
+    }
+}
+
 /// Close each row `ids` names on a merge with `proof`: `(exit, line)` for each, as the module says.
 /// `slug` and `me_file` are the item landing, whose own claim on a row is no other worker's: by file when
 /// there is one, since a --repeat rerun is another item under the same slug.
@@ -174,55 +227,9 @@ pub(super) fn close_merged(
             )]
         }
     };
-    let mut said = Vec::new();
-    for id in ids {
-        let Some((prof, proj, owner)) = one_row(&feed, id, board) else {
-            said.push((
-                NO_ROW,
-                format!("rows: {id} is not one open row on any board, left as is"),
-            ));
-            continue;
-        };
-        let words = ptask_words(&prof, &proj, agent_lane(&owner));
-        let hint = format!("notes {} done {id} --proof {proof}", words.join(" "));
-        let Some(items) = active() else {
-            said.push((UNREAD, format!("rows: agent-queue owner-check failed, so {id} is not known free of another open item; close by hand: {hint}")));
-            continue;
-        };
-        let row = format!("{proj}:{id}");
-        let other = items.iter().find(|i| {
-            (if me_file.is_empty() {
-                i.slug != slug
-            } else {
-                i.file != me_file
-            }) && i.works_row(&row)
-        });
-        if let Some(other) = other {
-            said.push((
-                WORKED,
-                format!(
-                    "rows: {id} left open, {} still works it (if it is dropped: {hint})",
-                    other.slug
-                ),
-            ));
-            continue;
-        }
-        let mut args = words.clone();
-        args.extend(["done", id, "--proof", proof]);
-        let (rc, out) = story::merged(n, "", &args);
-        let label = if slug.is_empty() { "rows" } else { slug };
-        said.push(if rc == 0 {
-            (0, format!("rows: closed {id} on {proj}"))
-        } else if let Some(line) = rowparent::unstart(n, label, id, &out, &words) {
-            (UNSTARTED, line)
-        } else {
-            (
-                REFUSED,
-                format!("rows: {id} not closed ({}): {hint}", last_line(&out)),
-            )
-        });
-    }
-    said
+    ids.iter()
+        .map(|id| close_one(n, (slug, me_file, board), proof, id, &feed, active))
+        .collect()
 }
 
 /// What the op `c` names says, a line each, once its rows are closed: reclose reads it.
