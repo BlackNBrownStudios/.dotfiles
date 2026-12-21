@@ -576,8 +576,12 @@ jobs:
           # jobs on ~80 pods (ar-9053). The runner pod carries it (home-config repo-scale-sets.yaml, held equal to
           # the arc-repo-room quota by check-scale-set-sizes.py): a repo variable copied by hand read 64 after the
           # room fell to 19, and shards queued for pods that did not exist, p90 597 s (ar-10938). A hosted runner
-          # has none: no live cap, N alone is the ceiling.
+          # has none: no live cap, N alone is the ceiling. A pool pod without it fails here, since a silent empty
+          # would plan every shard to N on the pool.
           POOL_CAP=${CI_POOL_ROOM-}
+          if [ "$RUNNER_ENVIRONMENT" = self-hosted ] && [ -z "$POOL_CAP" ]; then
+            echo "::error::this pool runner carries no CI_POOL_ROOM (home-config repo-scale-sets.yaml), so the pool room is unknown"; exit 1
+          fi
           if { [ -n "$HOSTED_CAP" ] || [ -n "$POOL_CAP" ]; } && [ -z "$SHARD_FORK" ]; then
             for v in HOSTED_CAP POOL_CAP; do
               [[ -z ${!v} || ${!v} =~ ^[0-9]+$ ]] || { echo "::error::$v '${!v}' is not a whole number of jobs"; exit 1; }
