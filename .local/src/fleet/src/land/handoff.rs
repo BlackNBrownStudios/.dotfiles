@@ -1,6 +1,6 @@
 //! `agent-land store handoff-prune -- NOTES`: the handoff notes' retention (ar-10961). A note is read by
 //! the session its item starts next and by nothing after, and 451 sat in the store on 2026-12-21. Each
-//! checks-wait handoff (`wait_handoff`) removes the notes in NOTES older than land.HANDOFF_KEEP_D days
+//! checks-wait handoff (`wait_handoff`, the store's writer, which passes its dir) removes the notes in NOTES older than land.HANDOFF_KEEP_D days
 //! (`AGENT_LAND_HANDOFF_KEEP_D` wins) that no queued, running or review item names; an item records its
 //! note's path in `handoff:`. The prune never stops a landing: an unreadable keep or queue store prunes
 //! nothing and says why on stderr.

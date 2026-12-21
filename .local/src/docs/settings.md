@@ -115,7 +115,7 @@ The caps and switches dispatch and intake read are rows too, so the Settings tab
 | `workers.<name>.max_tier` | `.config/fleet-dispatch/workers.json` | fleet-dispatch's `workers` reads the file through `agent-core settings json-overlay workers`; the unattended tier ceiling still caps it |
 | `propose.max` | its row | `agent-propose add`; `AGENT_PROPOSE_MAX` wins |
 | `land.REVIEW_SHARE` | its row | `agent-land` reads it once at start; `AGENT_LAND_REVIEW_SHARE` wins |
-| `land.HANDOFF_KEEP_D` | its row | `kblab land merge`'s `handoff_prune`, at each checks-wait handoff: a note older than this that no open item names is removed; `AGENT_LAND_HANDOFF_KEEP_D` wins; an unreadable value prunes nothing and says so on stderr |
+| `land.HANDOFF_KEEP_D` | its row | the landing's handoff prune (`store handoff-prune`, fleet `src/land/handoff.rs`), at each checks-wait handoff: a note older than this that no open item names is removed; `AGENT_LAND_HANDOFF_KEEP_D` wins; an unreadable value prunes nothing and says so on stderr |
 | `run.AGY_TMP_KEEP_H` | its row | the agy harness's `agy_tmp_prune` (`.local/src/agent-run/harnesses/agy.sh`), at each agy run: a jail TMPDIR entry with nothing modified this long is removed; `AGY_TMP_KEEP_H` wins; an unreadable value prunes nothing and says so on stderr |
 | `queue.AQ_HELD_DAYS` | its row | `agent-queue`'s add and `admission` (`src/queue/add.rs` held_days, checked by `src/queue/admit.rs` held_days) (the admission log's window and `admission`'s `_7d` counts); `AGENT_QUEUE_HELD_DAYS` wins |
 | `gh.BUDGET_RESERVE` | its row | the `gh` wrapper, only when a read could wait (the budget is under its reading, no human at a terminal); `GH_BUDGET_RESERVE` wins; an unreadable value defers nothing and says so on stderr |
