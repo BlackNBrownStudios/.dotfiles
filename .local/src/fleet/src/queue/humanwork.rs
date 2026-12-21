@@ -141,10 +141,18 @@ fn takes_of(line: &str, inner: bool) -> Vec<Take> {
         if !matches!(verb, "drop" | "return" | "move") {
             continue;
         }
-        let (mut slug, mut flag) = ("", "");
+        let (mut slug, mut flag, mut skip, mut evidence) = ("", "", 0, false);
         for (j, wj) in w.iter().enumerate().skip(i + 2) {
+            if skip > 0 {
+                skip -= 1;
+                continue;
+            }
             match wj.as_str() {
                 "&&" | "||" | "|" | ";" => break,
+                "--dup-of" | "--done-by" => {
+                    evidence = true;
+                    skip = 1;
+                }
                 "--drop" => flag = "drop",
                 "--status=cancelled" => flag = "cancelled",
                 "--status" => {
@@ -160,7 +168,7 @@ fn takes_of(line: &str, inner: bool) -> Vec<Take> {
                 }
             }
         }
-        if !slug.is_empty() {
+        if !slug.is_empty() && !(verb == "drop" && evidence) {
             out.push(Take {
                 verb: verb.into(),
                 slug: slug.into(),
@@ -341,6 +349,8 @@ mod tests {
     fn a_resume_line_is_its_agent_queue_commands() {
         let t = resume_takes;
         assert_eq!(t("agent-queue drop fix-ci"), [take("drop", "fix-ci", "")]);
+        assert!(t("agent-queue drop fix-ci --dup-of other --why x").is_empty());
+        assert!(t("agent-queue drop --done-by o/r#9 fix-ci --why x").is_empty());
         assert_eq!(
             t("~/.local/bin/agent-queue return --drop fix-ci --why 'x y'"),
             [take("return", "fix-ci", "drop")]
