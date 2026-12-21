@@ -692,5 +692,4 @@ pub fn row_tail(c: &Cells, qrow: &str, t: &Tail, r: &dyn Reads) -> String {
 }
 
 #[cfg(test)]
-#[path = "tail_tests.rs"]
 mod tests;

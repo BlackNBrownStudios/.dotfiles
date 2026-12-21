@@ -246,7 +246,7 @@ collect_wait() {
   wait_on="$(train_lapse "$wait_on" "$land_wait" "$host" "$qwait" "$ojob" "$gd")"
 }
 
-# collect_tail: the row's bucket, fact and record (row-tail, the fleet crate's src/sessions/tail.rs, where each rule and
+# collect_tail: the row's bucket, fact and record (row-tail, the fleet crate's src/sessions/tail/, where each rule and
 # its why live), from the row locals tail_cells names and its queue lines. The project names are this shell's registry's.
 collect_tail() {
   local v w=()

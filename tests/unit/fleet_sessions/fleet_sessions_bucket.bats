@@ -1462,7 +1462,7 @@ exec %q "$@"
 @test "a failed own item: the close verdict keeps it as work left here, never closed done (ar-8417)" {
   # 2026-12-08: dotfiles-agent-49's land item ask-ktwlyo-2026-12-08-answered-take-all read STALLED "every phase done
   # or queued" with its PR #5233 closed unmerged, and close_items_sample could move it done ok. The failed text itself
-  # is tail.rs item_failed_text (its Rust tests); here the verdicts read it.
+  # is tail/mod.rs item_failed_text (its Rust tests); here the verdicts read it.
   local s=ask-ktwlyo-2026-12-08-answered-take-all
   # The close verdict keeps it as work left here: no items, so close_items_sample never moves it done.
   run verdict "{bucket: \"STALLED\", finished: false, blockers: [\"its item $s failed: its PR o/r#5233 closed without merging\"]}"
