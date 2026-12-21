@@ -23,8 +23,8 @@ setup() {
   # No estimates unless a test writes one: the host's fleet-bench reads the host's sessions, and a
   # failed read there is named unreadable (fleet-bench eta), so a test must never reach it.
   printf '#!/usr/bin/env bash\n' > "$SANDBOX/bin/fleet-bench"; chmod +x "$SANDBOX/bin/fleet-bench"
-  # The age at which a dispatch hold rides along as the Stopped line; unset, --write names it unreadable.
-  export DISPATCH_STARVED_MIN=60
+  # Nothing stopped unless a test says so: a missing or skewed fleet-dispatch is named unreadable (dispatch stopped).
+  printf '#!/usr/bin/env bash\n' > "$SANDBOX/bin/fleet-dispatch"; chmod +x "$SANDBOX/bin/fleet-dispatch"
   ss_script <<'SS'
 echo "$*" >> "$LEDGER_DIR/calls"
 case "$1" in
@@ -78,9 +78,6 @@ teardown() {
   # shellcheck disable=SC2086
   [ -z "${LIVE_PIDS:-}" ] || kill -- $LIVE_PIDS 2>/dev/null || true
 }
-
-# live_count <state document> -- its live sessions, as fleet-dispatch's pace target counts them.
-live_count() { "$REPO_ROOT/.local/bin/fleet-dispatch" store live-counts --file "$1" | jq .live; }
 
 # b <status> <plan> <asks> <heavy> <idle> <git> <dirty> <ahead> <pr> <state> <ci> <in_pr> \
 #   [<red> <phases> <next> <conflicts>]

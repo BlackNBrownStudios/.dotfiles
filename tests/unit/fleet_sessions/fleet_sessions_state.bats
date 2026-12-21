@@ -6,6 +6,9 @@
 
 load 'common'
 
+# live_count <state document> -- its live sessions, as fleet-dispatch's pace target counts them.
+live_count() { "$REPO_ROOT/.local/bin/fleet-dispatch" store live-counts --file "$1" | jq .live; }
+
 @test "the ledger nudges once per fact, and a new fact is nudgeable again" {
   run nudged sid-1 'STALLED PR #9 CI red @feat/x'
   assert_failure
@@ -910,23 +913,20 @@ seed_live() {
 @test "--write: a dispatch hold past its limit rides along as the Stopped line; none is an empty list" {
   landed_fixture
   local doc="$XDG_STATE_HOME/fleet/state.json"
-  local hold="$HOME/.local/state/agentctl/fleet-dispatch"
+  printf '#!/usr/bin/env bash\n[ "$*" = "stopped --json" ] && cat "$HOME/stopped.json" 2>/dev/null && exit 1; exit 0\n' > "$SANDBOX/bin/fleet-dispatch"
+  chmod +x "$SANDBOX/bin/fleet-dispatch"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --write
   assert_success
   [ "$(jq -c .stopped "$doc")" = '[]' ]
-  mkdir -p "$hold"; echo 1000 > "$hold/held_since"; echo 'load 40' > "$hold/held_why"
+  echo '{"runner":"fleet-dispatch","since":1000,"why":"load 40","line":"Dispatch stopped 2h: load 40. Clears when the machine'"'"'s load falls."}' > "$HOME/stopped.json"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --write
   assert_success
+  [ "$(jq -r '.stopped[0].line' "$doc")" = "Dispatch stopped 2h: load 40. Clears when the machine's load falls." ]
   [ "$(jq -r '.stopped[0].since' "$doc")" = 1000 ]
-  [[ "$(jq -r '.stopped[0].line' "$doc")" == 'Dispatch stopped '*': load 40. '* ]]
   jq -e '(.unreadable // []) | index("dispatch stopped") | not' "$doc" >/dev/null
-  # NEGATIVE CONTROL: a hold younger than the limit is no line
-  date +%s > "$hold/held_since"
+  # A stale build's skew refusal (exit 3) is no answer: no Stopped line from it, and "dispatch stopped" is named unreadable
+  printf '#!/usr/bin/env bash\n[ "$*" = "stopped --json" ] && cat "$HOME/stopped.json" && exit 3; exit 0\n' > "$SANDBOX/bin/fleet-dispatch"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --write
-  assert_success
-  [ "$(jq -c .stopped "$doc")" = '[]' ]
-  # a limit that reads as no number is no answer: no line, and "dispatch stopped" is named unreadable
-  DISPATCH_STARVED_MIN=x run "$REPO_ROOT/.local/bin/fleet-sessions" --write
   assert_success
   [ "$(jq -c .stopped "$doc")" = '[]' ]
   jq -e '.unreadable | index("dispatch stopped")' "$doc" >/dev/null

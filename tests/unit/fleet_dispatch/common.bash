@@ -704,8 +704,8 @@ held_game_app_row() {
   cluster_red game
 }
 
-# live_counts <jq filter> -- that filter over the fleet state document's counts, as pace_target reads them.
-live_counts() { "$REPO_ROOT/.local/bin/fleet-dispatch" store live-counts --file "$FLEET_STATE_FILE" | jq -c "$1"; }
+# state_counts <jq filter> -- that filter over the fleet state document's counts, as pace_target reads them.
+state_counts() { "$REPO_ROOT/.local/bin/fleet-dispatch" store live-counts --file "$FLEET_STATE_FILE" | jq -c "$1"; }
 
 # fleet_state <live sessions> [<age in minutes>] -- the fleet state document fleet-sessions writes,
 # holding that many live sessions, written that long ago. On top sit a parked, a finished, the

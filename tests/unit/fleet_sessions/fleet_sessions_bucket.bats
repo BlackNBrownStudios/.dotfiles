@@ -258,13 +258,12 @@ SH
   run "$S" --json
   [ "$(jq -r .takeover_paged <<<"$output")" = true ]
   [ "$(jq -r .fact <<<"$output")" = "$fact" ]
-  # the state document carries the mark, so its live count leaves the session out
+  # the state document carries the mark, which takes the session out of the live count (fleet_dispatch_run_part2.bats)
   FLEET_STATE_FILE="$SANDBOX/state.json" run "$S" --write
   assert_success
   [ "$(jq -r '.sessions[] | select(.session_id == "sid-9") | .takeover_paged' "$SANDBOX/state.json")" = true ]
-  [ "$(live_count "$SANDBOX/state.json")" = 0 ]
   # a later fact (a file the session edited left dirty; outside ~/.worktrees only edited files count) is not the one
-  # paged: the mark drops, and the session counts live again
+  # paged: the mark drops
   echo draft > "$SANDBOX/wt/f"
   panel "$SANDBOX/wt" "" "[\"$SANDBOX/wt/f\"]"
   run "$S" --json
@@ -272,7 +271,7 @@ SH
   [ "$(jq -r .takeover_paged <<<"$output")" = false ]
   FLEET_STATE_FILE="$SANDBOX/state.json" run "$S" --write
   assert_success
-  [ "$(live_count "$SANDBOX/state.json")" = 1 ]
+  [ "$(jq -r '.sessions[] | select(.session_id == "sid-9") | .takeover_paged' "$SANDBOX/state.json")" = false ]
 }
 
 @test "end to end: a row whose session was typed its close reads close_sent and nudged, whatever the ledger fact says (ar-1863)" {
