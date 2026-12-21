@@ -68,10 +68,10 @@ load 'main'
   ! held p human k3 M E
 }
 
-@test "candidates: a failed walk-facts call fails the walk loud, and item_tier reads one as tier 3, never a quiet tier 1" {
+@test "candidates: a failed walk-facts call fails the walk loud, and a failed item-tier call reads as tier 3, never a quiet tier 1" {
   project game beta "$SANDBOX/repos/game"
   row game human 'fix crash' "- [ ] fix crash $T"
-  dispatch_store() { [ "$1" != walk-facts ] || return 1; "$SPLIT_BIN/fleet-dispatch" store "$@"; }
+  dispatch_store() { [ "$1" != walk-facts ] && [ "$1" != item-tier ] || return 1; "$SPLIT_BIN/fleet-dispatch" store "$@"; }
   run cmd_candidates
   assert_failure
   assert_output --partial "store walk-facts failed or answered short, so game's human rows wait a pass"
