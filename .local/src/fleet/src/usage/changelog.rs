@@ -1,7 +1,6 @@
 //! `agent-usage changelog`: a version's agent sessions as markdown, for its note.
 
 use agent_core::fmt::{counted, noun, tokens, usd};
-use agent_core::store;
 
 use super::registry::{self, Row, COST, EDITS, ID, LABEL, MODELS, TOKENS, UPDATED};
 
@@ -14,7 +13,11 @@ pub fn run(argv: &[String]) -> i32 {
     if a.what.is_empty() {
         return super::usage("changelog <project> --since E");
     }
-    let mut rows = registry::rows(&store::path("sessions"), &a.what, a.value("--since", "0"));
+    let mut rows = registry::rows(
+        &agent_core::store::path("sessions"),
+        &a.what,
+        a.value("--since", "0"),
+    );
     if let Some(until) = a.value("--until", "0").parse().ok().filter(|u| *u > 0.0) {
         rows.retain(|r| r.n(UPDATED) <= until);
     }

@@ -5,7 +5,6 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use agent_core::fmt::{dur_secs, tokens, usd};
-use agent_core::store;
 
 use super::transcript::{self, Tokens, Transcript};
 use crate::json::{self, Value};
@@ -240,7 +239,7 @@ pub fn run(argv: &[String]) -> i32 {
         return super::usage("session <id> [--json]");
     }
     bound_queries();
-    let file = transcript::path_of(&store::path("sessions"), &a.what);
+    let file = transcript::path_of(&agent_core::store::path("sessions"), &a.what);
     let u = Usage::of(&a.what, file);
     super::put(&match a.has("--json") {
         true => u.json().to_json() + "\n",

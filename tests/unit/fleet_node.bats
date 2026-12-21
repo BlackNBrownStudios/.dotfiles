@@ -83,8 +83,8 @@ owners_all() {
     printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/$name"
     chmod +x "$HOME/.local/bin/$name"
   done
-  # The tracked links into the fleet crate's build: fronts whose --version passes.
-  for name in agent-queue agent-land agent-usage claude-acct agent-ask fleet-bench fleet-dispatch fleet-sessions fleet-forge fleet-shepherd agent-core; do
+  # The tracked links into the fleet crate's build: fronts whose --version passes (agent-usage: lease_keys_all).
+  for name in agent-queue agent-land claude-acct agent-ask fleet-bench fleet-dispatch fleet-sessions fleet-forge fleet-shepherd agent-core; do
     printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/$name"
     chmod +x "$HOME/.local/bin/$name"
   done
@@ -110,9 +110,9 @@ lease_keys_all() {
 [ "$1" = key-file ] && echo "$HOME/.local/state/model-lane/litellm.key"
 ' >"$SANDBOX/bin/model-lane"
   chmod +x "$SANDBOX/bin/model-lane"
-  ln -sf "$REPO_ROOT/.local/bin/agent-usage" "$SANDBOX/bin/agent-usage"
+  mkdir -p "$HOME/.local/bin" "$HOME/.local/state/model-lane" "$HOME/.local/state/agentctl" "$HOME/.config/agentctl"
+  ln -sf "$REPO_ROOT/.local/bin/agent-usage" "$HOME/.local/bin/agent-usage"
   export SO_LF_KEY_FILE="$HOME/.local/state/agentctl/langfuse-api.key"
-  mkdir -p "$HOME/.local/state/model-lane" "$HOME/.local/state/agentctl" "$HOME/.config/agentctl"
   echo pk-lf:sk-lf >"$SO_LF_KEY_FILE"
   echo '{"gateway": {"reader_key_file": "~/.local/state/agentctl/eval-reader.key"}}' >"$HOME/.config/agentctl/harnesses.json"
   echo sk-ml >"$HOME/.local/state/model-lane/litellm.key"

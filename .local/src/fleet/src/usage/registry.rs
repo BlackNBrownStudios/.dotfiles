@@ -5,8 +5,6 @@
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
-use agent_core::store;
-
 use crate::ere::collate;
 use crate::json::{self, Value};
 
@@ -153,7 +151,11 @@ pub fn rows_verb(argv: &[String]) -> i32 {
         Ok(n) if n > 0 => n as usize,
         _ => usize::MAX,
     };
-    let mut rows = rows(&store::path("sessions"), &a.what, a.value("--since", "0"));
+    let mut rows = rows(
+        &agent_core::store::path("sessions"),
+        &a.what,
+        a.value("--since", "0"),
+    );
     rows.truncate(limit);
     super::put(&tsv(&rows))
 }
@@ -222,7 +224,7 @@ pub fn rollup_verb(argv: &[String]) -> i32 {
     let project = a.value("--project", &a.what);
     let (since, until) = (a.value("--since", "0"), a.value("--until", UNTIL_MAX));
     super::put(&tsv(&rollup(
-        &store::path("sessions"),
+        &agent_core::store::path("sessions"),
         project,
         since,
         until,
