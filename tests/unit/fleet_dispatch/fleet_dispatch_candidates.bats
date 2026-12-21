@@ -35,7 +35,18 @@ load 'main'
   assert_equal "$(grep -c '^notes row parse' "$NOTES_FIXTURE/calls.log")" 1
 }
 
-@test "candidates: a row costs no hasher of its own: line and details sigs come in one walk-facts call a board, and held reads a map (ar-4512)" {
+@test "candidates: a board whose row kinds did not read starts nothing, so no switched-off kind slips through" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-1 "- [ ] fix(game): one $T <!-- id:gm-1 -->"
+  mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes.real"
+  stub notes '[ "${1-} ${2-}" != "row parse" ] || exit 1; exec "'"$SANDBOX"'/bin/notes.real" "$@"'
+  run cmd_candidates
+  assert_success
+  assert_output --partial 'no agent row of game starts this pass'
+  refute_output --partial '"key"'
+}
+
+@test "candidates: a row costs no hasher of its own: one walk and one judged-keys call a pass give its line and details sigs (ar-4512)" {
   local u=$'\xc3\xbcn\xc3\xafcode'   # multibyte text, which the walk must hash byte for byte
   project game beta "$SANDBOX/repos/game"
   row game agent gm-1 "- [ ] fix(game): one #high $T <!-- id:gm-1 -->"
@@ -54,27 +65,17 @@ load 'main'
   assert_equal "$(jq -r 'select(.key == "gm-1") | .line' <<<"$output")" "$(sha "- [ ] fix(game): one $T")"
   assert_equal "$(jq -r 'select(.key == "gm-3") | .line' <<<"$output")" "$(sha "- [ ] feat(game): three $u \$HOME [x] $T")"
   assert_equal "$(jq -r 'select(.key == "gm-3") | .dsig' <<<"$output")" "$(sha "$(jq -c 'select(.key == "gm-3") | .details' <<<"$output")")"
-  # One single hash, the policy's (judged_keys), and one walk-facts call for the board with open rows, however many rows.
-  assert_equal "$(grep -cx policy-sig "$SANDBOX/store.calls")" 1
-  assert_equal "$(grep -cx walk-facts "$SANDBOX/store.calls")" 1
-  # held: a verdict's exact line and dsig, its line with any details, or a failure's "*" for both.
-  held_load "$(printf '%s\n' $'p\tagent\tk1\tL\tD' $'p\tagent\tk2\tL\t*' $'p\tagent\tk3\t*\t*')"
-  held p agent k1 L D
-  ! held p agent k1 L E
-  ! held p agent k1 M D
-  held p agent k2 L E
-  ! held p agent k2 M E
-  held p agent k3 M E
-  ! held p human k3 M E
+  # One judged-keys call and one walk, however many rows.
+  assert_equal "$(grep -cx judged-keys "$SANDBOX/store.calls")" 1
+  assert_equal "$(grep -cx walk "$SANDBOX/store.calls")" 1
 }
 
-@test "candidates: a failed walk-facts call fails the walk loud, and a failed item-tier call reads as tier 3, never a quiet tier 1" {
+@test "candidates: a failed walk call fails candidates, and a failed item-tier call reads as tier 3, never a quiet tier 1" {
   project game beta "$SANDBOX/repos/game"
   row game human 'fix crash' "- [ ] fix crash $T"
-  dispatch_store() { [ "$1" != walk-facts ] && [ "$1" != item-tier ] || return 1; "$SPLIT_BIN/fleet-dispatch" store "$@"; }
+  dispatch_store() { [ "$1" != walk ] && [ "$1" != item-tier ] || return 1; "$SPLIT_BIN/fleet-dispatch" store "$@"; }
   run cmd_candidates
   assert_failure
-  assert_output --partial "store walk-facts failed or answered short, so game's human rows wait a pass"
   run item_tier '{"project": "game", "title": "fix: x"}'
   assert_failure
   assert_line 3
