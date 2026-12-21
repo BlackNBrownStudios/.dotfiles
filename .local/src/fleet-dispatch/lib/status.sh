@@ -353,7 +353,7 @@ cmd_sprint_stalled() {
   # The walk reads every row, so with no open sprint row nobody has started it is skipped: no row holds a sprint then.
   load_sprints "$board"; cands=''
   [ "${#SPRINT_PROJECT[@]}" = 0 ] || cands=$(VERDICTS=/dev/null SUGGEST=1 cmd_candidates | jq -c 'select(.sprint == 0 and .owner == "agent"
-    and (.gate_wait // "") == "" and (.off // "") == "")')
+    and (.gate_wait // "") == "" and (.off // "") == "")') || { echo "unreadable: the candidates walk failed"; return 2; }
   now=$(date +%s)
   while IFS=$'\t' read -r project key; do
     [ -n "$key" ] || continue

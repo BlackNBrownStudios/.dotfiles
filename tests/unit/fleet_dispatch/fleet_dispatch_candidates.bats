@@ -35,6 +35,17 @@ load 'main'
   assert_equal "$(grep -c '^notes row parse' "$NOTES_FIXTURE/calls.log")" 1
 }
 
+@test "candidates: a board whose row kinds did not read starts nothing, so no switched-off kind slips through" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-1 "- [ ] fix(game): one $T <!-- id:gm-1 -->"
+  mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes.real"
+  stub notes '[ "${1-} ${2-}" != "row parse" ] || exit 1; exec "'"$SANDBOX"'/bin/notes.real" "$@"'
+  run cmd_candidates
+  assert_success
+  assert_output --partial 'no agent row of game starts this pass'
+  refute_output --partial '"key"'
+}
+
 @test "candidates: a row costs no hasher of its own: one walk and one judged-keys call a pass give its line and details sigs (ar-4512)" {
   local u=$'\xc3\xbcn\xc3\xafcode'   # multibyte text, which the walk must hash byte for byte
   project game beta "$SANDBOX/repos/game"

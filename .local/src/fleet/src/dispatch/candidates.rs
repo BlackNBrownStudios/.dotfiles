@@ -145,8 +145,9 @@ impl Gates {
 }
 
 /// A cleared gate is the human's sign-off (policy.md compliance): an answered
-/// `#ask/<id>/<option>` (never /left, /line or /project), or a bare `#ask/<sheet>` whose answer a
-/// decision sheet did not leave as its start (settle_sheet_line).
+/// `#ask/<id>/<option>` (never /left, /line or /project), or a bare `#ask/<sheet>` a decision sheet
+/// the human answered left as its start (settle_sheet_line); any other bare `#ask/<id>` clears on any
+/// answer, so it signs nothing (ar-10537).
 fn signed(gates: &str, root: &Path) -> bool {
     gates.split_whitespace().any(|g| {
         let Some(rest) = g.strip_prefix("ask/") else {
@@ -157,7 +158,7 @@ fn signed(gates: &str, root: &Path) -> bool {
             [.., "left" | "line" | "project"] if parts.len() > 1 => false,
             [id] => {
                 !id.is_empty()
-                    && !crate::ask::cli::human_decision(root, id)
+                    && crate::ask::cli::human_decision(root, id)
                         .starts_with(crate::ask::due::SHEET_Q)
             }
             [_, _] => true,
@@ -627,7 +628,12 @@ impl Pass<'_> {
         let text = lane_rows(p, lane);
         let rows = open_rows(&text, p.draft);
         let texts: Vec<&str> = rows.iter().map(|r| r.2).collect();
-        let kinds = row_kinds(&texts).unwrap_or_default();
+        // A board whose kinds did not read starts nothing: a switched-off kind would start otherwise.
+        let Some(kinds) = row_kinds(&texts) else {
+            let why = format!("no {lane} row of {} starts this pass", p.b.project);
+            say(sys::TOOL, &why);
+            return;
+        };
         let cleanup = var("DISPATCH_CLEANUP_PROJECTS")
             .split_whitespace()
             .any(|c| c == p.b.project);
@@ -1174,11 +1180,17 @@ mod tests {
 
     #[test]
     fn only_a_named_option_or_a_human_sheet_answer_signs() {
-        let root = Path::new("/nonexistent");
+        let scratch = crate::test_util::Scratch::new("signed");
+        let root = scratch.0.as_path();
+        for (id, question) in [("bare", "q?"), ("sheet", "Decision sheet: rows")] {
+            let body = format!("id: {id}\nstatus: answered\nanswered_by: human\nkind: question\nanswer: a\nquestion: {question}\noptions: a|b\n");
+            crate::test_util::write(&root.join(format!("game/{id}.md")), &body);
+        }
         assert!(signed("ask/a1/yes", root));
-        // an ask with no readable answer is no sheet's: the gate already cleared on it
-        assert!(signed("at/2026 ask/a1", root));
+        assert!(signed("at/2026 ask/sheet", root));
         for g in [
+            "ask/bare",
+            "ask/unfiled",
             "ask/a1/left",
             "ask/a1/line",
             "ask/a1/project",
