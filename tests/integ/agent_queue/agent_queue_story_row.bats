@@ -989,11 +989,11 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
 @test "an add whose title names an epic files a row of its own, and return --drop never drops the epic (ar-10697)" {
   story_notes
   echo '{"rows":[{"project":"level","id":"lv-5","type":"epic","state":"open"},{"project":"level","id":"lv-2","type":"fix","state":"open"}]}' > "$NOTES_FIXTURE/board.json"
-  run "$AQ" add --running --project game --from shepherd --slug epicnamed "fix(menu): close it for good (lv-5)"
+  run "$AQ" add --project level --from shepherd --slug epicnamed "fix(menu): close it for good (lv-5)"
   assert_success
   assert_output --partial "names epic lv-5, which is no item's row"
   refute_output --partial "works row lv-5"
-  [ "$(field "$(item running epicnamed)" row)" = level:lv-9 ]
+  [ "$(field "$(item queued epicnamed)" row)" = level:lv-9 ]
   run grep -cE ' (start|run) lv-5' "$NOTES_FIXTURE/calls.log"
   assert_output 0
   : > "$NOTES_FIXTURE/calls.log"
@@ -1003,10 +1003,10 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
   run grep -cE ' (drop|done|unstart) lv-5' "$NOTES_FIXTURE/calls.log"
   assert_output 0
   # A by-hand add that names the epic is not told to --takes it either: landing would close the epic.
-  run "$AQ" add --running --project game --from session --slug epicwarn "fix(menu): close it for good (lv-5)"
+  run "$AQ" add --project level --from session --slug epicwarn "fix(menu): redo the layout again (lv-5)"
   assert_success
   refute_output --partial "pass --takes lv-5"
-  [ "$(field "$(item running epicwarn)" row)" != level:lv-5 ]
+  [ "$(field "$(item queued epicwarn)" row)" != level:lv-5 ]
   # NEGATIVE CONTROL: a fix row in the same feed is still the row a title names.
   run "$AQ" add --running --project game --slug rownamed "fix(menu): close it for good (lv-2)"
   assert_success
