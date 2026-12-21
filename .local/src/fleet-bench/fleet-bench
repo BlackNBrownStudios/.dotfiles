@@ -273,8 +273,6 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/scorecard.sh"
 # shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/review.sh"
-# shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/ledger.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/chain.sh"
@@ -316,7 +314,7 @@ BENCH_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-$BENCH_BIN/../../.config/shared-hooks/project-name.sh}"
 # shellcheck source=../lib/dispatch-conf.sh
-. "$BENCH_BIN/../lib/dispatch-conf.sh"   # dispatch_off_list, dispatch_off_project: the off projects (prs_json)
+. "$BENCH_BIN/../lib/dispatch-conf.sh"   # dispatch_conf_value: the reap grace (lib/chain.sh)
 # The forecast names each open phase from its plan with the one checklist parser.
 : "${PLAN_QUEUE_CMD:=bench_read queue_view}"   # plans_loose and plans_orphaned list the queue through queue_view (set before the source, which sets its own default)
 # shellcheck source=/dev/null
@@ -568,7 +566,6 @@ RESPONSES="$DIR/responses.jsonl"   # fleet-bench respond: what answered each fin
 FORECASTS="$DIR/forecasts.jsonl"
 FORECAST_SCORES="$DIR/forecast-scores.jsonl"
 EPIC_BASELINES="$DIR/epic-baselines.jsonl"   # an open epic's ETA, frozen when first seen and on each scope change
-REVIEW_PASS="$DIR/review.last"   # review: the epoch before which every merge is counted or left out for good; the next window starts there
 SHEPHERD_STORE="${FLEET_SHEPHERD_DIR:-$(store_dir shepherd)}" || exit 2
 RUNDOWNS="$SHEPHERD_STORE/rundowns"   # the newest one is the last summary
 SHEPHERD_PASSES="$SHEPHERD_STORE/passes.tsv"   # one scored pass a row, fleet-shepherd the writer
@@ -743,25 +740,11 @@ KPI_CHAIN="ledger_coverage untracked_merged_prs board_orphan_started merged_open
 # shellcheck source=../src/fleet-bench/chain-plans.sh
 . "$BENCH_BIN/../src/fleet-bench/chain-plans.sh"   # chain_plans, plans_old_note: the plan KPIs and the old plans they count
 
-# The open PRs the fleet authored, one GraphQL search (paginated, 100 a page) per call: the last
-# commit's check rollup and GitHub's mergeable verdict ride along, so a check costs one request,
-# not one per PR. The search never makes GitHub compute mergeable, so it reads UNKNOWN for hours;
-# prs_json reads each UNKNOWN PR that would be blocked on a conflict on its own (prs_mergeable).
-# Scope: GitHub PRs authored by the login gh runs as (every fleet session's), plus every open PR of
-# the Forgejo repos `schedules-sync repos` lists (gh sees none of them: home-config's 20 open PRs, 11 of
-# them Renovate's, sat unread, ar-4470).
+# fleet-bench prs (src/bench/native/prs.rs) reads the open PRs, the Forgejo repos, the pushed branches and
+# each unread PR's mergeable natively; a test serves each through BENCH_PRS_CMD, BENCH_FORGEJO_CMD,
+# BENCH_BRANCHES_CMD and BENCH_MERGEABLE_CMD (unset or empty reads the real thing).
 : "${BENCH_PRS_QUERY:=is:pr is:open author:@me archived:false}"
-: "${BENCH_PRS_CMD:=prs_all}"   # prints one JSON object per open PR (prs_search's shape)
-: "${BENCH_BRANCHES_CMD:=prs_branches}"   # prints one JSON object per pushed branch (prs_branches' shape)
-: "${BENCH_FORGEJO_CMD:=forgejo_repos}"   # prints host/owner/repo, one a line, per repo whose canonical forge is Forgejo
-: "${BENCH_MERGEABLE_CMD:=prs_mergeable}" "${BENCH_MERGEABLE_BUDGET_S:=30}"   # mechanism: the CMD prints true, false or null (GitHub's mergeable for one owner/repo#N); prs_json starts none past the budget, seconds that bound the probe (one read's p99 0.7s)
-PRS_GRAPHQL='query($q: String!, $endCursor: String) {
-  search(query: $q, type: ISSUE, first: 100, after: $endCursor) {
-    pageInfo { hasNextPage endCursor }
-    nodes { ... on PullRequest { number title isDraft createdAt updatedAt mergeable isInMergeQueue url headRefName
-      repository { nameWithOwner } commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state contexts(first: 100) { totalCount nodes { ... on StatusContext { context state description } ... on CheckRun { name status } } } } } } } } }
-  }
-}'
+: "${BENCH_MERGEABLE_BUDGET_S:=30}"   # mechanism: prs starts no mergeable read past this many seconds (measured: one read's p99 0.7s)
 
 # ---------------------------------------------------------------- rules
 
