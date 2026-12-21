@@ -1,9 +1,9 @@
 //! The tag reads release-state's native verbs make: git-release.sh's read rules (`git_tags`,
 //! `git_prev_tag`, `git_tag_at`, `git_tag_for_version`, `_gr_subjects`) run as the same git, as a
 //! program. git-release.sh stays the shell's home for the rules its other sourcers read; a change to
-//! one rule there changes it here in the same PR (the bats parity in tests/unit/git_release.bats and
-//! tests/unit/release_state*.bats reads both). [`first_tags`] has no shell twin: `released` was its
-//! one caller.
+//! one rule there changes it here in the same PR: tests/unit/git_release.bats pins the shell's rules
+//! and tests/unit/release_state*.bats the verbs', each against fixtures of the same shape.
+//! [`first_tags`] has no shell twin: `released` was its one caller.
 
 use crate::ere::{glob, Ere};
 use std::path::Path;
@@ -24,13 +24,8 @@ pub fn has_git(repo: &str) -> bool {
 
 /// `git -C repo <args>`'s stdout and whether it succeeded; stderr dropped, stdin closed.
 pub fn git(repo: &str, args: &[&str]) -> (bool, String) {
-    git_env(repo, args, &[])
-}
-
-fn git_env(repo: &str, args: &[&str], env: &[(&str, &str)]) -> (bool, String) {
     match crate::output(
         Command::new("git")
-            .envs(env.iter().copied())
             .arg("-C")
             .arg(repo)
             .args(args)
@@ -184,16 +179,16 @@ fn verrevcmp(a: &[u8], b: &[u8]) -> i32 {
 }
 
 /// `_gr_pats`: a glob string split on blanks, `!<glob>` words the tags to leave out.
-struct Pats {
-    pos: Vec<String>,
-    not: Vec<String>,
+struct Pats<'a> {
+    pos: Vec<&'a str>,
+    not: Vec<&'a str>,
 }
 
-fn pats(g: &str) -> Pats {
+fn pats(g: &str) -> Pats<'_> {
     let (not, pos): (Vec<&str>, Vec<&str>) = g.split_whitespace().partition(|w| w.starts_with('!'));
     Pats {
-        pos: pos.into_iter().map(String::from).collect(),
-        not: not.into_iter().map(|w| w[1..].to_string()).collect(),
+        pos,
+        not: not.into_iter().map(|w| &w[1..]).collect(),
     }
 }
 
@@ -204,7 +199,7 @@ fn tag_lines(repo: &str, p: &Pats, opts: &[&str]) -> Option<Vec<String>> {
         return Some(Vec::new());
     }
     let mut args = vec!["-c", "versionsort.suffix=-", "tag", "--list"];
-    args.extend(p.pos.iter().map(String::as_str));
+    args.extend(&p.pos);
     args.extend_from_slice(opts);
     let (ok, out) = git(repo, &args);
     ok.then(|| {
@@ -246,9 +241,6 @@ pub fn tags(repo: &str, name: &str, scoped: bool, given: &str) -> Vec<String> {
         return Vec::new();
     }
     let g = tag_glob(repo, name, scoped, given);
-    if g.is_empty() {
-        return Vec::new();
-    }
     tag_lines(repo, &pats(&g), &["--sort=-v:refname"]).unwrap_or_default()
 }
 
@@ -259,9 +251,6 @@ pub fn prev_tag(repo: &str, name: &str, scoped: bool, given: &str, tag: &str) ->
         return String::new();
     }
     let g = tag_glob(repo, name, scoped, given);
-    if g.is_empty() {
-        return String::new();
-    }
     let parent = format!("{tag}^");
     let all =
         tag_lines(repo, &pats(&g), &["--merged", &parent, "--sort=-v:refname"]).unwrap_or_default();
@@ -295,10 +284,15 @@ pub fn tagger(at: &str) -> &str {
     at.splitn(3, ' ').nth(2).unwrap_or_default()
 }
 
+/// Field `n` of a [`tag_at`] line (0 the commit, 1 the epoch), empty when it has none.
+pub fn at_field(at: &str, n: usize) -> &str {
+    at.split(' ').nth(n).unwrap_or_default()
+}
+
 /// `git_tag_for_version` with a glob: the first of the glob's tags (git's order) whose version is
 /// `version`'s, its `v` aside; empty when none is.
 pub fn tag_for_version(repo: &str, product: &str, version: &str, given: &str) -> String {
-    if repo.is_empty() || product.is_empty() || version.is_empty() || !has_git(repo) {
+    if product.is_empty() || version.is_empty() || !has_git(repo) {
         return String::new();
     }
     let want = version.strip_prefix('v').unwrap_or(version);
@@ -311,12 +305,16 @@ pub fn tag_for_version(repo: &str, product: &str, version: &str, given: &str) ->
 
 /// `_gr_subjects`: the squash subjects (`... (#N)`) of `git log <range> -- <pf or .>`, merges and
 /// release or deploy branches left out, at most `limit`, newest first.
-pub fn subjects(repo: &str, range: &str, pf: &str, limit: usize, since: &str) -> Vec<String> {
-    let since = format!("--since={since}");
+pub fn subjects(
+    repo: &str,
+    range: &str,
+    pf: &str,
+    limit: usize,
+    since: Option<&str>,
+) -> Vec<String> {
+    let since = since.map(|d| format!("--since={d}"));
     let mut args = vec!["log"];
-    if since.len() > "--since=".len() {
-        args.push(&since);
-    }
+    args.extend(since.as_deref());
     args.extend([
         range,
         "--pretty=%s",
@@ -339,24 +337,27 @@ pub fn tag_changes(repo: &str, prev: &str, tag: &str, pf: &str, limit: usize) ->
     if !has_git(repo) || tag.is_empty() {
         return Vec::new();
     }
-    let range = if prev.is_empty() {
+    subjects(repo, &range(prev, tag), pf, limit, None)
+}
+
+/// The range a tag shipped: `<prev>..<tag>`, all of `tag`'s history with no prev.
+pub fn range(prev: &str, tag: &str) -> String {
+    if prev.is_empty() {
         tag.to_string()
     } else {
         format!("{prev}..{tag}")
-    };
-    subjects(repo, &range, pf, limit, "")
+    }
 }
 
-/// Per full commit id, the oldest tag of the project's line (by creatordate)
-/// that holds it and that tag's epoch, as `<tag> <epoch>`; None for an id that is not a full one or
-/// a walk git fails.
+/// Per full commit id, the oldest tag of the project's line (by creatordate) that holds it and that
+/// tag's epoch; None for an id that is not a full one or a walk git fails.
 pub fn first_tags(
     repo: &str,
     name: &str,
     scoped: bool,
     given: &str,
     commits: &[String],
-) -> Option<std::collections::HashMap<String, String>> {
+) -> Option<std::collections::HashMap<String, (String, String)>> {
     let full = Ere::new("^[0-9a-f]{40,64}$");
     if !has_git(repo) || !commits.iter().all(|c| full.is_match(c)) {
         return None;
@@ -364,18 +365,14 @@ pub fn first_tags(
     let mut left: std::collections::HashSet<&str> = commits.iter().map(String::as_str).collect();
     let mut first = std::collections::HashMap::new();
     let g = tag_glob(repo, name, scoped, given);
-    let list = if g.is_empty() {
-        Vec::new()
-    } else {
-        tag_lines(
-            repo,
-            &pats(&g),
-            &[
-                "--sort=creatordate",
-                "--format=%(refname:short) %(refname) %(if)%(*objecttype)%(then)%(*objecttype)%(else)%(objecttype)%(end) %(creatordate:unix)",
-            ],
-        )?
-    };
+    let list = tag_lines(
+        repo,
+        &pats(&g),
+        &[
+            "--sort=creatordate",
+            "--format=%(refname:short) %(refname) %(if)%(*objecttype)%(then)%(*objecttype)%(else)%(objecttype)%(end) %(creatordate:unix)",
+        ],
+    )?;
     let mut not: Vec<String> = Vec::new();
     for line in list {
         if left.is_empty() {
@@ -387,7 +384,7 @@ pub fn first_tags(
             w.next().unwrap_or_default(),
             w.next().unwrap_or_default(),
         );
-        let at = w.collect::<Vec<_>>().join(" ");
+        let at = w.next().unwrap_or_default();
         if short.is_empty() || kind == "tree" || kind == "blob" {
             continue;
         }
@@ -400,7 +397,7 @@ pub fn first_tags(
         }
         for c in out.split('\n') {
             if left.remove(c) {
-                first.insert(c.to_string(), format!("{short} {at}"));
+                first.insert(c.to_string(), (short.to_string(), at.to_string()));
             }
         }
         not.push(head);
@@ -556,24 +553,21 @@ mod tests {
         let (base, sha, side, late) = tag_line(r);
         let repo = r.to_str().unwrap();
         let ids = |v: &[&String]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let hit = |m: &std::collections::HashMap<String, (String, String)>, c: &String| {
+            m.get(c).map(|(t, at)| format!("{t} {at}"))
+        };
 
         let got = first_tags(repo, "app", true, "", &ids(&[&sha, &late, &base, &side])).unwrap();
-        assert_eq!(
-            got.get(&sha).map(String::as_str),
-            Some("app-v1.1.0-rc1 3000")
-        );
-        assert_eq!(got.get(&base).map(String::as_str), Some("app-v1.0.0 1000"));
-        assert_eq!(
-            got.get(&side).map(String::as_str),
-            Some("app-v1.0.1-hotfix 2500")
-        );
+        assert_eq!(hit(&got, &sha).as_deref(), Some("app-v1.1.0-rc1 3000"));
+        assert_eq!(hit(&got, &base).as_deref(), Some("app-v1.0.0 1000"));
+        assert_eq!(hit(&got, &side).as_deref(), Some("app-v1.0.1-hotfix 2500"));
         // no tag holds the newest commit yet
-        assert_eq!(got.get(&late), None);
+        assert_eq!(hit(&got, &late), None);
         // NEGATIVE CONTROL: a sibling product's tag that holds it first is not this line's release
-        assert!(got.values().all(|v| !v.starts_with("other-")));
+        assert!(got.values().all(|(t, _)| !t.starts_with("other-")));
         // a subtracted tag is not the line's, so the next one holds the commit
         let sub = first_tags(repo, "app", true, "app-v* !app-v1.1.0-rc1", &ids(&[&sha])).unwrap();
-        assert_eq!(sub.get(&sha).map(String::as_str), Some("app-v1.1.0 4000"));
+        assert_eq!(hit(&sub, &sha).as_deref(), Some("app-v1.1.0 4000"));
         // a project with no tag line yet holds nothing
         assert!(first_tags(repo, "nosuch", true, "", &ids(&[&sha]))
             .unwrap()

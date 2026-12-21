@@ -126,9 +126,9 @@ FLOW_CREATOR=github-actions
 
 # Provenance (docs/operations/release-state.md, Provenance): whether a tag, a Deployment or what a
 # channel serves came through the release flow. The rule is the front's (`release-state
-# provenance`, fleet crate release_state::prov); prov runs it, one JSON line a value. A failed call
-# says why on stderr and prints nothing, so the reader's provenance field reads empty, never a
-# wrong word.
+# provenance`, fleet crate release_state::prov); prov runs it, one JSON line a value. refresh checks
+# the front's `--version` before it probes anything, so a stale or missing front (built against
+# other bash, exit 3) stops it with the snapshot untouched, never a run that reads every value legacy.
 prov() { "$SPLIT_BIN/release-state" provenance "$@"; }
 
 # targets_json -> one JSON object per line: {project, target}, implicit release rows included.
@@ -1074,7 +1074,9 @@ cmd_check() {
 }
 
 case "${1:-}" in
-  refresh) shift; scratch_open release-state || die "no scratch dir under ${TMPDIR:-/tmp}"; cmd_refresh "$@" ;;
+  refresh) shift
+    "$SPLIT_BIN/release-state" --version >/dev/null || die "the front cannot answer provenance, so nothing was refreshed"
+    scratch_open release-state || die "no scratch dir under ${TMPDIR:-/tmp}"; cmd_refresh "$@" ;;
   show) shift; cmd_show "$@" ;;
   check) shift; cmd_check "$@" ;;
   -h|--help|help) usage 0 ;;

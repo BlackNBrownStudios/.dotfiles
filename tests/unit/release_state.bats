@@ -110,6 +110,23 @@ load 'release_state/common'
   assert_equal "$(jq -c '[.links.workflows.infra.files[] | [.path, .deploy]]' "$RELEASE_STATE_DIR/state.json")" '[[".github/workflows/roll.yml",true]]'
 }
 
+@test "refresh: a front that cannot answer (stale or missing) stops it before any write, never a snapshot read all legacy" {
+  local fix="$SANDBOX/rs" b before
+  mkdir -p "$fix/.local/bin" "$fix/.local/src/release-state"
+  cp -r "$REPO_ROOT/.local/lib" "$fix/.local/"
+  cp "$REPO_ROOT/.local/src/release-state/release-state" "$fix/.local/src/release-state/"
+  for b in "$REPO_ROOT"/.local/bin/*; do [ -e "$fix/.local/bin/${b##*/}" ] || ln -s "$b" "$fix/.local/bin/${b##*/}"; done
+  # NEGATIVE CONTROL: the copy with the real front refreshes
+  run "$fix/.local/src/release-state/release-state" refresh
+  assert_success
+  before="$(cat "$RELEASE_STATE_DIR/state.json")"
+  ln -sfn /bin/false "$fix/.local/bin/release-state"
+  run "$fix/.local/src/release-state/release-state" refresh
+  assert_failure
+  assert_output --partial "the front cannot answer provenance"
+  assert_equal "$(cat "$RELEASE_STATE_DIR/state.json")" "$before"
+}
+
 @test "link facts: a long deploy workflow writes no broken pipe when SIGPIPE is ignored, as some launchers leave it" {
   mkdir -p "$CLONE/.github/workflows"
   { printf 'name: Ship\njobs:\n  t:\n    steps:\n      - run: kubectl apply -f k8s\n'

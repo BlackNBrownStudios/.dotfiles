@@ -188,8 +188,8 @@ fn fetch_tags(reg: &project_map::Registry, proj: &str) -> bool {
                 "-q",
                 "--no-tags",
                 &remote,
+                "refs/tags/*:refs/tags/*",
             ])
-            .arg("refs/tags/*:refs/tags/*")
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null()),
@@ -270,11 +270,7 @@ fn show_changelog(
     (source, text): (&str, String),
     all: Vec<String>,
 ) {
-    let range = if prev.is_empty() {
-        tag.to_string()
-    } else {
-        format!("{prev}..{tag}")
-    };
+    let range = tags::range(prev, tag);
     if json {
         // at: when the tag was made (epoch; a lightweight tag's commit date), so a caller can tell
         // a new one
@@ -283,7 +279,7 @@ fn show_changelog(
             ("project", Value::Str(proj.into())),
             ("tag", Value::Str(tag.into())),
             ("prev", str_or_null(prev)),
-            ("at", epoch_value(at.split(' ').nth(1).unwrap_or_default())),
+            ("at", epoch_value(tags::at_field(&at, 1))),
             ("source", Value::Str(source.into())),
             ("range", Value::Str(range)),
             ("text", Value::Str(text)),
@@ -306,9 +302,11 @@ fn show_changelog(
 /// The project's release tags newest first and the glob that read them: a game with no release
 /// family yet reads its per-build tags, as history does. Err says there are none.
 fn release_tags(proj: &str, s: &scope::Scope) -> Result<(Vec<String>, String), String> {
-    let all = tags::tags(&s.repo, proj, s.scoped, &s.glob);
+    // Resolved here, so prev_tag reads the glob these tags came by without probing the ladder again.
+    let glob = tags::tag_glob(&s.repo, proj, s.scoped, &s.glob);
+    let all = tags::tags(&s.repo, proj, s.scoped, &glob);
     if !all.is_empty() {
-        return Ok((all, s.glob.clone()));
+        return Ok((all, glob));
     }
     let builds = if s.builds.is_empty() {
         Vec::new()
@@ -372,9 +370,10 @@ fn merged_text(repo: &str, prev: &str, tag: &str, path: &str, scoped: bool) -> S
     let own = tags::tag_changes(repo, prev, tag, path, ALL_SUBJECTS);
     let mut text = cl_list(&own);
     if scoped && !path.is_empty() {
+        let mine: std::collections::HashSet<&str> = own.iter().map(String::as_str).collect();
         let elsewhere: Vec<String> = tags::tag_changes(repo, prev, tag, "", ALL_SUBJECTS)
             .into_iter()
-            .filter(|s| !own.contains(s))
+            .filter(|s| !mine.contains(s.as_str()))
             .collect();
         if !elsewhere.is_empty() {
             let n = elsewhere.len();
@@ -429,7 +428,7 @@ fn merged(args: &[String]) -> i32 {
         &range,
         &path,
         ALL_SUBJECTS,
-        &format!("{days} days ago"),
+        Some(&format!("{days} days ago")),
     ) {
         println!("{}", pr_first(&subj));
     }
@@ -475,27 +474,20 @@ fn released(args: &[String]) -> i32 {
     let (full, hits) = place(proj, &s, shas, &short);
     for sha in shas {
         let (hit, err) = if !short.is_match(sha) {
-            ("", "not a commit sha")
+            (None, "not a commit sha")
         } else if let Some(id) = full.get(sha.as_str()) {
             match &hits {
-                Some(h) => (h.get(id).map_or("", String::as_str), ""),
-                None => ("", "tag lookup failed"),
+                Some(h) => (h.get(id), ""),
+                None => (None, "tag lookup failed"),
             }
         } else {
-            ("", "commit not in the checkout")
+            (None, "commit not in the checkout")
         };
-        let f: Vec<&str> = if hit.is_empty() {
-            Vec::new()
-        } else {
-            hit.split(' ').collect()
-        };
+        let (tag, at) = hit.map_or(("", ""), |(t, a)| (t.as_str(), a.as_str()));
         let mut v = Value::obj(vec![
             ("sha", Value::Str(sha.clone())),
-            (
-                "tag",
-                f.first().map_or(Value::Null, |t| Value::Str(t.to_string())),
-            ),
-            ("at", epoch_value(f.get(1).copied().unwrap_or_default())),
+            ("tag", str_or_null(tag)),
+            ("at", epoch_value(at)),
         ]);
         if !err.is_empty() {
             v.put("error", Value::Str(err.into()));
@@ -506,6 +498,8 @@ fn released(args: &[String]) -> i32 {
 }
 
 type Resolved<'a> = std::collections::HashMap<&'a str, String>;
+/// A full commit id's first tag and its epoch, from [`tags::first_tags`].
+type Placed = std::collections::HashMap<String, (String, String)>;
 
 /// Each sha `short` accepts resolved to its full id in one cat-file (one the checkout lacks left
 /// out), and the full ids placed on the project's tag line in one walk: None when that walk fails.
@@ -514,10 +508,7 @@ fn place<'a>(
     s: &scope::Scope,
     shas: &'a [String],
     short: &crate::ere::Ere,
-) -> (
-    Resolved<'a>,
-    Option<std::collections::HashMap<String, String>>,
-) {
+) -> (Resolved<'a>, Option<Placed>) {
     let ok: Vec<&str> = shas
         .iter()
         .map(String::as_str)

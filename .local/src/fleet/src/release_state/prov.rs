@@ -12,8 +12,8 @@ use project_map::Registry;
 use std::cell::OnceCell;
 
 /// When the line starts in time: the date of its oldest flow tag, `Never` while it has none.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Start {
+#[derive(Clone, Copy)]
+enum Start {
     /// No line (no releaseFrom), or no tag to date it by.
     Unknown,
     Never,
@@ -29,6 +29,8 @@ pub struct Line {
     /// Why every tag past the start but its own reads outside: no cut workflow to hold them to.
     pub note: String,
     scope: Option<Scope>,
+    /// Every glob the project owns, resolved once per call: its release family and its build tags.
+    owned: OnceCell<String>,
     start: OnceCell<Start>,
 }
 
@@ -88,6 +90,7 @@ impl Line {
             cutter,
             note,
             scope: scope::tag_scope(reg, proj),
+            owned: OnceCell::new(),
             start: OnceCell::new(),
         }
     }
@@ -129,58 +132,43 @@ impl Line {
         }
         let mut who = String::new();
         if let (false, Some(s)) = (core(value).is_empty(), &self.scope) {
-            let mut tag = tags::tag_for_version(&s.repo, &self.proj, value, &self.owned_glob(s));
-            if tag.is_empty() {
-                tag = value.to_string();
-                let build = crate::ere::Ere::new(r"^[0-9]+\.[0-9]+\.[0-9]+-[A-Za-z0-9.]+$");
-                if tags::tag_at(&s.repo, &tag).is_empty() && build.is_match(&tag) {
-                    tag = format!("v{tag}");
-                }
+            let tag = tags::tag_for_version(&s.repo, &self.proj, value, self.owned_glob(s));
+            let mut at = tags::tag_at(&s.repo, if tag.is_empty() { value } else { &tag });
+            let build = crate::ere::Ere::new(r"^[0-9]+\.[0-9]+\.[0-9]+-[A-Za-z0-9.]+$");
+            if at.is_empty() && tag.is_empty() && build.is_match(value) {
+                at = tags::tag_at(&s.repo, &format!("v{value}"));
             }
-            who = tags::tagger(&tags::tag_at(&s.repo, &tag)).to_string();
+            who = tags::tagger(&at).to_string();
         }
         self.of(value, &who, epoch)
     }
 
     /// Every glob the project owns: its release family and its build tags.
-    fn owned_glob(&self, s: &Scope) -> String {
-        format!(
-            "{} {}",
-            tags::tag_glob(&s.repo, &self.proj, s.scoped, &s.glob),
-            s.builds
-        )
+    fn owned_glob(&self, s: &Scope) -> &str {
+        self.owned.get_or_init(|| {
+            format!(
+                "{} {}",
+                tags::tag_glob(&s.repo, &self.proj, s.scoped, &s.glob),
+                s.builds
+            )
+        })
     }
 
     /// `tag_provenance <p>`: every tag the project owns, newest first, one {tag, version, sha, at,
     /// tagger, provenance} each; None with no checkout.
     pub fn tags(&self) -> Option<Vec<Value>> {
         let s = self.scope.as_ref()?;
-        let rows = tags::tags(&s.repo, &self.proj, s.scoped, &self.owned_glob(s))
+        let rows = tags::tags(&s.repo, &self.proj, s.scoped, self.owned_glob(s))
             .into_iter()
             .map(|t| {
                 let sa = tags::tag_at(&s.repo, &t);
                 let who = tags::tagger(&sa);
-                let f: Vec<&str> = if sa.is_empty() {
-                    Vec::new()
-                } else {
-                    sa.split(' ').collect()
-                };
                 Value::obj(vec![
                     ("tag", Value::Str(t.clone())),
                     ("version", Value::Str(tags::tag_version(&t).to_string())),
-                    (
-                        "sha",
-                        f.first().map_or(Value::Null, |x| Value::Str(x.to_string())),
-                    ),
-                    ("at", epoch_value(f.get(1).copied().unwrap_or_default())),
-                    (
-                        "tagger",
-                        if who.is_empty() {
-                            Value::Null
-                        } else {
-                            Value::Str(who.to_string())
-                        },
-                    ),
+                    ("sha", str_or_null(tags::at_field(&sa, 0))),
+                    ("at", epoch_value(tags::at_field(&sa, 1))),
+                    ("tagger", str_or_null(who)),
                     ("provenance", Value::Str(self.of(&t, who, "").into())),
                 ])
             })
@@ -188,12 +176,10 @@ impl Line {
         Some(rows)
     }
 
-    /// `line_start`: when the line starts in time, read from the tags once per call.
-    pub fn start(&self) -> Start {
+    /// `line_start`: when the line starts in time, read from the tags once per call (only [`of`]
+    /// asks, past its no-releaseFrom return).
+    fn start(&self) -> Start {
         *self.start.get_or_init(|| {
-            if self.from.is_empty() {
-                return Start::Unknown;
-            }
             let rows = self.tags().unwrap_or_default();
             if rows.is_empty() {
                 return Start::Unknown;
