@@ -871,12 +871,12 @@ start_item_prep() {
   if [ "$ACCT_RC" = 2 ] && { [ "${TRAINEE_PASS:-0}" = 0 ] || [ -z "$ACCT_ROWS" ]; }; then
     settle BLOCKED "queue item $slug waits: account usage unreadable ($ACCT_WHY)"; item_skip "$it" usage; return 3
   fi
-  # Today's verdict for an item no source could take skips it without asking model-lane again: route weighs cost
-  # alone, so the skip says no source has room, never that this machine lacks a login (route_place places the
-  # fresh verdict below). A start always classifies afresh, and cmd_start logs that verdict, so model-lane is asked
-  # once. route's rc 2, claude its one candidate, is kept on the cached verdict as claude_only (claude_only_skip).
+  # Today's verdict for an item no source could take, or no machine could place, skips it without asking model-lane
+  # again; route_place moves it first when a worker now runs its harness, so a login this machine lacks never drops it
+  # (ar-11070). A start always classifies afresh, and cmd_start logs that verdict, so model-lane is asked once.
+  # route's rc 2, claude its one candidate, is kept on the cached verdict as claude_only (claude_only_skip).
   cached=$(lane_cached "$slug")
-  [ -z "$cached" ] || route "$it" "$cached" || rrc=$?
+  [ -z "$cached" ] || PLACE_HOST=${r_host[i]} route_place "$it" "$cached" || rrc=$?
   if [ "$rrc" != 0 ]; then
     # The trainee floor's route reads only the floor's harness (store claude-only), so it leaves the flag as it is.
     [ "${TRAINEE_PASS:-0}" = 1 ] || [ "$(jq -r '.claude_only // false' <<<"$cached")" = "$([ "$rrc" = 2 ] && echo true || echo false)" ] || lane_cache "$slug" "$cached" "$(( rrc == 2 ))"   # mechanism: the trainee floor's own mark

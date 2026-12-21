@@ -646,7 +646,8 @@ place_ahead() {
 # the harnesses by cost alone (ROUTE_CANDS, its order), and this takes the first a machine runs. Where the pick placed it
 # (PLACE_HOST, '' for here) keeps it when that place runs the harness (host_runs; here, its source's login, here_source_why);
 # else the roomiest worker that runs it (place_host, the workstation last), unless the item stays here by design (host_agent
-# names none), resumes a thread here, is a trainee floor start or no worker was probed. Sets ROUTE_HARNESS, ROUTE_MODEL
+# names none: a cloud-ok item, a red), resumes a thread here, is a trainee floor start or no worker was probed. A pinned item
+# moves too, to a worker that runs its pinned harness: placement is one rule for every start. Sets ROUTE_HARNESS, ROUTE_MODEL
 # and ROUTE_HOST (its place, '' for here); rc is route's, or 1 when no candidate has a place, ROUTE_WHY naming each.
 # Before it, a cached verdict was routed against here and dropped before its fresh one could move it, so with razer-laptop
 # holding the lease (no codex login) no codex item left it (ar-11070); placement by a fresh verdict was ar-10376.
