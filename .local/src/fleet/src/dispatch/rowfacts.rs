@@ -10,14 +10,15 @@
 //! sig                                    the 12-hex sha256 of all of stdin (row-facts.sh)
 //! game-areas < candidates                `{project: [game...]}` for each candidate repo with an Assets/Games (row-facts.sh)
 //! sprint-rows < board                    `row TAB p TAB id TAB 1|2` per sprint row, then `project TAB p` per sprint project (row-facts.sh)
-//! gate-lines < gate --json lines         `key US state US why US queue US clause` per gate tag (clause: queue gate.rs wait_clause), a row hold keyed tag@row (row-facts.sh)
 //! idle-pool-cfg CLASSES                  the idle_pool pools (JSON) and busy_below, a line each; exit 1 for no knob (row-facts.sh)
 //! pool-idle --idle JSON < workflows      `repo TAB pool` per repo whose CI runs on an idle pool (row-facts.sh)
 //! focus-projects < prios                 the projects on #prio/focus, space-separated (row-facts.sh)
-//! row-holds --skip S --skip-words W --cleanup-not N [--scopes H --repo R] < rows
-//!                                        `tags US full US cleanup US scope` per `key US kind US cleanup US text` row, RS-ended (row-facts.sh, P215)
+//! row-holds --skip S --skip-words W --cleanup-not N [--scopes H --repo R] [--kinds F] [--parse 1] < rows
+//!                                        `kind US tags US full US cleanup US scope` per `key US kind US text` row, RS-ended; a kind "?" is
+//!                                        unread, parsed (walkload row_kinds) when --parse, --kinds or a kind/ skip reads it (row-facts.sh, P215, P257)
 
 use super::op::{json_of, lines, text_out, Ops};
+use super::walkload::{row_kinds, Kinds};
 use crate::call::{emit, Call};
 use crate::ere::Ere;
 use crate::json::{self, Value};
@@ -131,7 +132,7 @@ pub fn sprint_rows(board: &str) -> Vec<String> {
     out
 }
 
-/// `gates_record`: from `agent-queue gate --json` lines, `key US state US why US queue US clause` for
+/// load_gates' lines (walkload gates): from `agent-queue gate --json` lines, `key US state US why US queue US clause` for
 /// each tag that is a gate (state not none), keyed `<tag>@<row>` when the line names a row; the
 /// clause is what gate_wait says of it (gate.rs `wait_clause`, empty for a clear one). A unit
 /// separator, not a tab: a tab is IFS whitespace, and read folds an empty why into the next field.
@@ -336,33 +337,60 @@ pub fn scope_off(key: &str, text: &str, h: &Holds) -> String {
     String::new()
 }
 
-/// `row-holds`: for each `key US kind US cleanup US text` record on stdin, each ended by RS (kind and
-/// cleanup, the kind's `cleanup` value, empty where the caller needs none), one `tags US full US
-/// cleanup US scope` record ended by RS: its t3_skips, its cleanup_of, and its scope_off when scopes
-/// are given. A row's text may hold a newline or a tab, never US or RS.
-pub fn row_holds(input: &str, h: &Holds) -> String {
+/// One row `row-holds` reads: its key, its kind (None when the caller has none read, which the op
+/// parses only when a skip, cleanup or `--parse` needs it) and its text.
+pub struct HoldRow<'a> {
+    pub key: &'a str,
+    pub kind: Option<String>,
+    pub text: &'a str,
+}
+
+/// `row-holds`: one `kind US tags US full US cleanup US scope` record ended by RS a row: its kind ("?"
+/// when none was read), its t3_skips, its cleanup_of by the kind's `cleanup` value (`kinds`, given only
+/// for a DISPATCH_CLEANUP_PROJECTS board), and its scope_off when scopes are given.
+pub fn row_holds(rows: &[HoldRow], kinds: Option<&Kinds>, h: &Holds) -> String {
     let mut out = String::new();
-    for rec in input.split('\x1e') {
-        if rec.is_empty() {
-            continue;
-        }
-        let mut f = rec.splitn(4, '\x1f');
-        let (key, kind, cleanup, text) = (
-            f.next().unwrap_or(""),
-            f.next().unwrap_or(""),
-            f.next().unwrap_or(""),
-            f.next().unwrap_or(""),
-        );
-        let (tag, full) = t3_skips(text, kind, h);
+    for r in rows {
+        let kind = r.kind.as_deref().unwrap_or("");
+        let (tag, full) = t3_skips(r.text, kind, h);
         let scope = if h.scopes.is_empty() {
             String::new()
         } else {
-            scope_off(key, text, h)
+            scope_off(r.key, r.text, h)
         };
-        let c = cleanup_of(text, cleanup, h);
-        out.push_str(&format!("{tag}\x1f{full}\x1f{c}\x1f{scope}\x1e"));
+        let cleanup = kinds.map(|k| k.cleanup(kind)).unwrap_or_default();
+        let c = cleanup_of(r.text, &cleanup, h);
+        let k = r.kind.as_deref().unwrap_or("?");
+        out.push_str(&format!("{k}\x1f{tag}\x1f{full}\x1f{c}\x1f{scope}\x1e"));
     }
     out
+}
+
+/// The `key US kind US text` records on stdin, each ended by RS (a row's text may hold a newline or
+/// a tab, never US or RS), with every kind of "?" parsed in one `notes row parse` when `need` says a
+/// kind is read; a parse that fails leaves them unread.
+fn hold_rows(input: &str, need: bool) -> Vec<HoldRow<'_>> {
+    let mut rows: Vec<HoldRow> = input
+        .split('\x1e')
+        .filter(|r| !r.is_empty())
+        .map(|rec| {
+            let mut f = rec.splitn(3, '\x1f');
+            let (key, kind) = (f.next().unwrap_or(""), f.next().unwrap_or("?"));
+            let kind = (kind != "?").then(|| if kind == "-" { "" } else { kind }.to_string());
+            let text = f.next().unwrap_or("");
+            HoldRow { key, kind, text }
+        })
+        .collect();
+    let unread: Vec<usize> = (0..rows.len())
+        .filter(|&i| rows[i].kind.is_none())
+        .collect();
+    if need && !unread.is_empty() {
+        let texts: Vec<&str> = unread.iter().map(|&i| rows[i].text).collect();
+        for (i, k) in unread.iter().zip(row_kinds(&texts).unwrap_or_default()) {
+            rows[*i].kind = Some(k);
+        }
+    }
+    rows
 }
 
 pub(crate) const OPS: &Ops = &[
@@ -376,9 +404,6 @@ pub(crate) const OPS: &Ops = &[
     }),
     ("sprint-rows", &[], 0, |c| {
         lines(sprint_rows(&c.stdin_text()?))
-    }),
-    ("gate-lines", &[], 0, |c| {
-        lines(gate_lines(&c.stdin_text()?))
     }),
     ("idle-pool-cfg", &[], 1, idle_pool_cfg_op),
     ("pool-idle", &["--idle"], 0, |c| {
@@ -400,6 +425,8 @@ pub(crate) const OPS: &Ops = &[
             "--cleanup-not",
             "--scopes",
             "--repo",
+            "--kinds",
+            "--parse",
         ],
         0,
         |c| {
@@ -411,7 +438,17 @@ pub(crate) const OPS: &Ops = &[
                 scopes: f("--scopes"),
                 repo: f("--repo"),
             };
-            Ok(text_out(&row_holds(&c.stdin_text()?, &h)))
+            let kinds = match c.flag("--kinds") {
+                Some(file) => Some(Kinds::load(Path::new(file))?),
+                None => None,
+            };
+            let need = kinds.is_some() || c.flag("--parse").is_some() || h.skip.contains("kind/");
+            let input = c.stdin_text()?;
+            Ok(text_out(&row_holds(
+                &hold_rows(&input, need),
+                kinds.as_ref(),
+                &h,
+            )))
         },
     ),
 ];
@@ -685,13 +722,20 @@ mod tests {
     #[test]
     fn row_holds_answers_each_record_ended_by_rs() {
         let h = holds("res2\to/web\t-\t\n", "o/game");
-        let input = "ar-1\x1ffix\x1ftrue\x1f- [ ] tidy\tit\nmore #needs/human-merge\x1ear-2\x1f\x1f\x1fbump o/web\x1e";
+        let input =
+            "ar-1\x1ffix\x1f- [ ] tidy\tit\nmore #needs/human-merge\x1ear-2\x1f-\x1fbump o/web\x1e";
+        let kinds = Kinds::parse(r#"{"fix":{"cleanup":true}}"#);
         assert_eq!(
-            row_holds(input, &h),
-            "#needs/human-merge\x1f#needs/human-merge\x1f0\x1f\x1e\
-             \x1f\x1f1\x1fheld by the res2 hold, whose scope o/web its work lands in (agent-hold show res2)\x1e"
+            row_holds(&hold_rows(input, true), Some(&kinds), &h),
+            "fix\x1f#needs/human-merge\x1f#needs/human-merge\x1f0\x1f\x1e\
+             \x1f\x1f\x1f1\x1fheld by the res2 hold, whose scope o/web its work lands in (agent-hold show res2)\x1e"
         );
-        // NEGATIVE CONTROL: no records is no output
-        assert_eq!(row_holds("", &h), "");
+        // NEGATIVE CONTROLS: no kinds given is no cleanup verdict, an unread kind not needed stays "?"
+        // and is no kind to the skips, and no records is no output
+        assert_eq!(
+            row_holds(&hold_rows("k\x1f?\x1f- [ ] tidy\x1e", false), None, &h),
+            "?\x1f\x1f\x1f1\x1f\x1e"
+        );
+        assert_eq!(row_holds(&hold_rows("", true), Some(&kinds), &h), "");
     }
 }

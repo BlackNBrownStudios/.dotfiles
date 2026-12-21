@@ -44,6 +44,7 @@ pub mod validate;
 pub mod verbs;
 pub mod verdicts;
 pub mod walk;
+pub mod walkload;
 pub mod worker;
 
 use crate::json::Value;
