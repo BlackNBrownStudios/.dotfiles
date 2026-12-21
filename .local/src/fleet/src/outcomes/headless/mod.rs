@@ -10,7 +10,7 @@ mod opencode;
 mod tests;
 mod workers;
 
-use super::{print, warn};
+use super::{harness_map, print, reads::time_use_row, warn};
 use crate::call::Call;
 use crate::dispatch::{ladder, sys};
 use crate::json::{self, count, Value};
@@ -31,24 +31,22 @@ struct Sources {
 }
 
 impl Sources {
-    fn load() -> Result<Sources, String> {
+    fn load() -> Sources {
         let home = agent_core::session::home();
         let at =
             |name: &str, rel: &str| sys::var(name).map_or_else(|| home.join(rel), PathBuf::from);
         let db = at("SO_OPENCODE_DB", ".local/share/opencode/opencode.db");
-        Ok(Sources {
-            map: ladder::harness_map(&sys::var("SO_HARNESSES").unwrap_or_else(sys::harnesses)),
+        Sources {
+            map: harness_map(),
             opencode: db.display().to_string(),
             codex: at("SO_CODEX_SESSIONS", ".codex/sessions"),
             // the logs agent-agy keeps of fleet-dispatch's agy runs
             agy: match sys::var("SO_AGY_RUNS") {
                 Some(d) => d.into(),
-                None => agent_core::store::dir("agy")
-                    .map_err(|e| e.to_string())?
-                    .join("runs"),
+                None => agent_core::store::path("agy").join("runs"),
             },
             commands: super::reads::commands(),
-        })
+        }
     }
 
     /// Every source's rows, and what could not be read added to `notes`.
@@ -77,23 +75,15 @@ impl Sources {
 
 /// `headless-rows`: this machine's rows alone, the read a lease holder's `run` makes of a worker.
 pub fn verb(_: &[String]) -> i32 {
-    match Sources::load() {
-        Ok(s) => {
-            print(&s.rows(&mut Vec::new()));
-            0
-        }
-        Err(e) => {
-            warn(&e);
-            1
-        }
-    }
+    print(&Sources::load().rows(&mut Vec::new()));
+    0
 }
 
 /// `store headless-rows NOTES`: this machine's rows and every fleet worker's.
 pub fn op(c: &Call) -> Result<i32, String> {
     let file = c.word(0, "NOTES")?;
     let mut notes = Vec::new();
-    let mut rows = Sources::load()?.rows(&mut notes);
+    let mut rows = Sources::load().rows(&mut notes);
     rows.extend(workers::rows(&mut notes));
     print(&rows);
     let text: String = notes.iter().map(|n| format!("{n}\n")).collect();
@@ -154,8 +144,6 @@ fn of_class<'a>(cmds: &'a [Command], class: &'a str) -> impl Iterator<Item = &'a
 
 /// One shell command a run ran. `exit` is None when the log has no exit code for it.
 struct Command {
-    text: String,
-    out: String,
     exit: Option<f64>,
     class: &'static str,
 }
@@ -201,22 +189,11 @@ impl Did {
             ("prs", Value::Arr(vec![])),
             ("hard_errors", Value::obj(hard_errors)),
             ("activity", Value::obj(activity)),
-            ("time_use", time_use(self.work_min)),
+            // the log says only how long it worked
+            (
+                "time_use",
+                time_use_row(self.work_min, [const { Value::Null }; 5]),
+            ),
         ])
     }
-}
-
-/// `time_use` as the outcome row keeps it, for a run whose log says only how long it worked.
-fn time_use(work_min: Value) -> Value {
-    let mut v = Value::obj(vec![("work_min", work_min)]);
-    for k in [
-        "gate_min",
-        "test_min",
-        "jobs_min",
-        "human_min",
-        "parked_min",
-    ] {
-        v.put(k, Value::Null);
-    }
-    v
 }

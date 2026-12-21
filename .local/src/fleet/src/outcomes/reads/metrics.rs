@@ -21,6 +21,7 @@
 
 use super::claims_value;
 use crate::ask::sys::{run, Opt};
+use crate::claude_end::is_api_error;
 use crate::ere::Ere;
 use crate::json::{self, count, head, Value};
 use agent_core::transcript::{is_edit_tool, prs::session_prs, Commands};
@@ -207,9 +208,7 @@ impl<'a> Fold<'a> {
     }
 
     fn assistant(&mut self, r: &Value, content: &Value) {
-        if matches!(r.at("isApiErrorMessage"), Value::Bool(true)) {
-            self.api_error += 1;
-        }
+        self.api_error += usize::from(is_api_error(r));
         if let Some(id) = r.at("message").at("id").as_str() {
             let usage = r.at("message").at("usage");
             let spent = [

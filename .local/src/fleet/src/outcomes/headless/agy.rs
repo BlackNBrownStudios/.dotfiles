@@ -119,8 +119,6 @@ fn command(info: &Value, commands: &Commands, exit: &Ere) -> Command {
     let out = info.at("output").as_str().unwrap_or_default();
     Command {
         class: commands.class(text.unwrap_or_default(), None),
-        text: String::new(),
-        out: String::new(),
         exit: tonumber(&exit.group(out, 1)).and_then(|n| n.as_f64()),
     }
 }

@@ -7,7 +7,7 @@
 # is a provider fault (the CLI retried first, so the turn is over); a line with no code that says the weekly or usage limit
 # (fleet-shepherd's LIMIT_RE wording) is the plan's usage limit, and a context or output limit is neither. Structure and the CLI's own wording only, never a model's prose.
 
-# CLAUDE_END_JQ: jq defs. is_api_error: that record is the CLI's error line (agent-core's transcript usage counts the same records).
+# CLAUDE_END_JQ: jq defs. is_api_error: that record is the CLI's error line (the fleet crate's outcomes/reads/metrics.rs counts the same records).
 # api_error_end: {reason: provider|limit, code} for such a record, else null. transcript_end: the same for the
 # LAST user or assistant record of an array of records, with at (its timestamp to the minute), else null: a later
 # message, a nudge or the human's, means the error is not how the session ended.

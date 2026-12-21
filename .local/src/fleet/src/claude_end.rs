@@ -16,6 +16,13 @@ pub struct End {
     pub at: String,
 }
 
+/// Whether a transcript record is the CLI's own error line. The session outcomes' `api_error` counts
+/// the same records.
+pub fn is_api_error(r: &Value) -> bool {
+    r.at("type").as_str() == Some("assistant")
+        && matches!(r.at("isApiErrorMessage"), Value::Bool(true))
+}
+
 /// claude_end: the end of transcript text `tx` when its last user or assistant record, among its
 /// last 100 lines, is the CLI's own error line (an assistant record with isApiErrorMessage), else
 /// None: a later message, a nudge or the human's, means the error is not how the session ended.
@@ -31,9 +38,7 @@ pub fn claude_end(tx: &str) -> Option<End> {
             matches!(v, Value::Obj(_))
                 && matches!(v.at("type").as_str(), Some("assistant" | "user"))
         })?;
-    if last.at("type").as_str() != Some("assistant")
-        || !matches!(last.at("isApiErrorMessage"), Value::Bool(true))
-    {
+    if !is_api_error(&last) {
         return None;
     }
     let text = last

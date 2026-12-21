@@ -18,6 +18,7 @@ pub mod join;
 pub mod reads;
 
 use crate::call::{self, Call};
+use crate::dispatch::{ladder, sys};
 use crate::front::Verb;
 use crate::json::{self, Value};
 
@@ -75,9 +76,13 @@ fn lines(rows: &[Value]) -> String {
 
 /// The first JSON value of a file the bash wrote; text that is not one is refused.
 fn doc(c: &Call, i: usize, what: &str) -> Result<Value, String> {
-    let text = c.read_file(what, c.word(i, what)?)?;
-    let first = json::slurp(&text, what)?.into_iter().next();
+    let first = file_rows(c, i, what)?.into_iter().next();
     Ok(first.unwrap_or(Value::Null))
+}
+
+/// The JSON rows of a file the bash wrote.
+fn file_rows(c: &Call, i: usize, what: &str) -> Result<Vec<Value>, String> {
+    json::slurp(&c.read_file(what, c.word(i, what)?)?, what)
 }
 
 /// The JSON rows on stdin.
@@ -85,19 +90,19 @@ fn stdin_rows(c: &Call) -> Result<Vec<Value>, String> {
     json::slurp(&c.stdin_text()?, "stdin")
 }
 
-/// jq's `unique`.
-fn unique(items: Vec<Value>) -> Vec<Value> {
-    let mut v = json::sort_by(items, Value::clone);
-    v.dedup();
-    v
+/// The harness map; `SO_HARNESSES` names another file.
+fn harness_map() -> Value {
+    ladder::harness_map(&sys::var("SO_HARNESSES").unwrap_or_else(sys::harnesses))
 }
 
 /// `owner/repo#N`, a host before the owner or not: the repo and the number.
 fn pr_ref(r: &str) -> Option<(&str, f64)> {
     let (repo, n) = r.split_once('#')?;
     let (owner, name) = repo.split_once('/')?;
-    let digits = !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
-    (digits && !owner.is_empty() && !name.is_empty()).then(|| Some((repo, n.parse().ok()?)))?
+    if owner.is_empty() || name.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some((repo, n.parse().ok()?))
 }
 
 fn pr(repo: &str, number: f64) -> Value {

@@ -3,7 +3,6 @@
 //! the samples, and the git fetch and log over each line printed here.
 
 use super::reds::key;
-use super::review::unique_vals;
 use super::vals::{each, entry_key};
 use crate::json::{self, Value};
 
@@ -74,7 +73,7 @@ pub fn merge_paths(
         }
     }
     let mut lines = Vec::new();
-    for n in unique_vals(names) {
+    for n in json::unique(names) {
         let low = downcase(&n)?;
         let alias = key(index, &low)?;
         let k = if alias.truthy() { alias } else { &n };
@@ -96,7 +95,10 @@ pub fn merge_paths(
         };
         lines.push(Value::Str(line));
     }
-    Ok(unique_vals(lines).iter().map(|l| l.text() + "\n").collect())
+    Ok(json::unique(lines)
+        .iter()
+        .map(|l| l.text() + "\n")
+        .collect())
 }
 
 #[cfg(test)]

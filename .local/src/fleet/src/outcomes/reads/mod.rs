@@ -79,15 +79,32 @@ fn transcript(reader: &mut metrics::Reader, sid: &str, path: &Path) -> Value {
 
 fn time_use(path: &Path) -> Value {
     let t = time_use_at(path);
+    let rest = [
+        t.gate_min,
+        t.test_min,
+        t.jobs_min,
+        t.human_min,
+        t.parked_min,
+    ];
     let min = |n: u64| Value::Num(n as f64);
-    Value::obj(vec![
-        ("work_min", min(t.work_min)),
-        ("gate_min", min(t.gate_min)),
-        ("test_min", min(t.test_min)),
-        ("jobs_min", min(t.jobs_min)),
-        ("human_min", min(t.human_min)),
-        ("parked_min", min(t.parked_min)),
-    ])
+    time_use_row(min(t.work_min), rest.map(min))
+}
+
+/// `time_use` as the outcome row keeps it: how long the session worked, and the rest in key order.
+pub fn time_use_row(work_min: Value, rest: [Value; 5]) -> Value {
+    let keys = [
+        "gate_min",
+        "test_min",
+        "jobs_min",
+        "human_min",
+        "parked_min",
+    ];
+    let rest = keys.into_iter().zip(rest);
+    Value::obj(
+        std::iter::once(("work_min", work_min))
+            .chain(rest)
+            .collect(),
+    )
 }
 
 /// PR claims as the rows hold them.

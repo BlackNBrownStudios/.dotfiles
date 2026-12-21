@@ -1,6 +1,6 @@
 //! What the queue and the roadmap know of each session: the join every other row field hangs on.
 
-use super::{doc, pr_ref, unique, warn, words};
+use super::{doc, file_rows, pr_ref, warn, words};
 use crate::ask::sys::{run, with, Opt};
 use crate::call::{emit, whole, Call};
 use crate::clock::utc_iso;
@@ -20,7 +20,7 @@ const BACK_SECS: f64 = 7.0 * 86_400.0; // mechanism: a week's slack on the read,
 /// `queue-since DUE --now N`: the day `queue-index` reads from for those rows.
 pub fn since_op(c: &Call) -> Result<i32, String> {
     let now: i64 = whole(c, "--now")?;
-    let due = json::slurp(&c.read_file("DUE", c.word(0, "DUE")?)?, "DUE")?;
+    let due = file_rows(c, 0, "DUE")?;
     emit(queue_since(&due, now));
     Ok(0)
 }
@@ -65,18 +65,15 @@ fn read_queue(since: &str) -> Result<Value, String> {
         return Err(format!("{queue} list exited {}", got.code));
     }
     let items = json::slurp(&got.out, &format!("{queue} list"))?;
-    let maybe: Vec<Value> = items
-        .iter()
-        .filter(|i| second_to_last(i).is_some())
-        .cloned()
-        .collect();
-    let trainee: HashSet<String> = if maybe.is_empty() {
+    let maybe = items.iter().filter(|i| second_to_last(i).is_some());
+    let maybe = Value::Arr(maybe.cloned().collect());
+    let trainee: HashSet<String> = if maybe.items().is_empty() {
         HashSet::new()
     } else {
-        let at = types.mode_indices(mode, &Value::Arr(maybe.clone()))?;
+        let at = types.mode_indices(mode, &maybe)?;
         at.items()
             .iter()
-            .filter_map(|n| maybe.get(n.f() as usize))
+            .filter_map(|n| maybe.items().get(n.f() as usize))
             .map(|i| i.at("slug").text())
             .collect()
     };
@@ -153,7 +150,7 @@ fn work(row: &mut Value, item: &Value) {
     append(row, "items", [item.at("slug").clone()]);
     let project = Some(item.at("project").clone()).filter(|p| p.truthy() && !p.text().is_empty());
     append(row, "iprojects", project);
-    let all = unique(row.at("iprojects").items().to_vec());
+    let all = json::unique(row.at("iprojects").items().to_vec());
     row.put("iprojects", Value::Arr(all));
     let r = Value::obj(vec![("row", or_empty("row")), ("type", or_empty("type"))]);
     append(row, "refs", [r]);
@@ -170,7 +167,7 @@ fn append(row: &mut Value, key: &str, more: impl IntoIterator<Item = Value>) {
 /// row's last class, else the item's type, then stands in): a class is a label, not a gate.
 pub fn roadmap_op(c: &Call) -> Result<i32, String> {
     let queue = doc(c, 0, "QUEUE")?;
-    let due = json::slurp(&c.read_file("DUE", c.word(1, "DUE")?)?, "DUE")?;
+    let due = file_rows(c, 1, "DUE")?;
     let command = crate::dispatch::sys::var("SO_ROADMAP")
         .unwrap_or_else(|| "notes projects --roadmap".into());
     let mut rows: Vec<(String, Value)> = Vec::new();

@@ -1,6 +1,6 @@
 //! Which sessions `run` observes tonight.
 
-use super::{doc, pr_ref, print};
+use super::{doc, file_rows, pr_ref, print};
 use crate::call::{whole, Call};
 use crate::json::{self, Value};
 use std::cmp::Ordering;
@@ -21,7 +21,7 @@ struct When {
 /// `due-rows SEEN ALL LANDED --now N --days N --vdays N`: SEEN is the newest outcome row of each
 /// session, ALL `true` for every row, LANDED a `queue-index` file.
 pub fn op(c: &Call) -> Result<i32, String> {
-    let seen = json::slurp(&c.read_file("SEEN", c.word(0, "SEEN")?)?, "SEEN")?;
+    let seen = file_rows(c, 0, "SEEN")?;
     let all = c.word(1, "ALL")? == "true";
     let landed = doc(c, 2, "LANDED")?;
     let when = When {

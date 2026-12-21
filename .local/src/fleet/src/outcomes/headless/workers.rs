@@ -72,22 +72,10 @@ fn roster(notes: &mut Vec<String>) -> Vec<String> {
             }
             got.out.lines().map(str::to_string).collect()
         }
-        None => {
-            let cfg = hosts::Cfg::from_env();
-            let me = hosts::this_host();
-            let all = match hosts::text(&cfg) {
-                Some(t) => hosts::parse(&t, &cfg.group),
-                // no roster to read on a machine with no home-config
-                None if cfg.inventory.is_none() && hosts::inventory_repo().is_none() => Ok(vec![]),
-                None => Err("the fleet roster does not read".to_string()),
-            };
-            let all = all.unwrap_or_else(|e| {
-                note(notes, format!("fleet workers unread: {}", brief(&e)));
-                vec![]
-            });
-            let names = all.iter().map(|h| h.at("name").text());
-            names.filter(|n| *n != me).collect()
-        }
+        None => hosts::peers(&hosts::Cfg::from_env()).unwrap_or_else(|e| {
+            note(notes, format!("fleet workers unread: {}", brief(&e)));
+            vec![]
+        }),
     };
     let plain = |c: char| c.is_ascii_alphanumeric() || "._-".contains(c);
     names.retain(|n| !n.is_empty() && n.chars().all(plain));

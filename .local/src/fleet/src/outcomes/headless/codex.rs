@@ -11,7 +11,6 @@ use super::{claims, files, of_class, project, total, Command, Did};
 use crate::clock::jq_epoch;
 use crate::ere::Ere;
 use crate::json::{self, count, head, Value};
-use crate::outcomes::unique;
 use agent_core::transcript::{prs::pr_cmd, Commands};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -46,6 +45,12 @@ struct Rollout {
     unpriced: bool,
 }
 
+/// A command's text and what it printed.
+struct Said {
+    text: String,
+    out: String,
+}
+
 struct Reader<'a> {
     prices: &'a Value,
     commands: &'a Commands,
@@ -78,18 +83,18 @@ impl<'a> Reader<'a> {
         let times = log.times()?;
         let first = times.iter().copied().reduce(f64::min)?;
         let last = times.iter().copied().reduce(f64::max)?;
-        let cmds = self.commands_of(&log);
+        let (said, cmds): (Vec<Said>, Vec<Command>) = self.commands_of(&log).into_iter().unzip();
         let used = log.tokens().map(|i| i.at("total_token_usage"));
         let used = used.filter(|u| u.truthy()).last();
         let models = log.payloads("turn_context").map(|t| t.at("model"));
-        let models = unique(models.filter(|m| m.truthy()).cloned().collect());
+        let models = json::unique(models.filter(|m| m.truthy()).cloned().collect());
         let cost = used.and_then(|u| self.cost(u, &models));
         let by_model = cost.map(|c| Value::Obj(vec![(models[0].text(), Value::Num(c))]));
         let account = Some(self.account.group(file, 1)).filter(|a| !a.is_empty());
         let parent = meta.at("source").at("subagent").at("thread_spawn");
         let metrics = did(&log, &cmds, used, last)?.metrics(&cmds);
-        let edits = self.edits(&log, &cmds);
-        let printed = cmds.into_iter().filter(|c| pr_cmd(&c.text)).map(|c| c.out);
+        let edits = self.edits(&log, &said);
+        let printed = said.into_iter().filter(|c| pr_cmd(&c.text)).map(|c| c.out);
         let row = Value::obj(vec![
             ("session_id", id.clone()),
             ("harness", Value::Str("codex".into())),
@@ -118,8 +123,8 @@ impl<'a> Reader<'a> {
 
     /// git's own count of the files each commit printed; a run that never committed falls back to its
     /// patched files, and one with neither is null, not 0, since Codex also edits through shell.
-    fn edits(&self, log: &Log, cmds: &[Command]) -> Value {
-        let committed: Vec<f64> = cmds
+    fn edits(&self, log: &Log, said: &[Said]) -> Value {
+        let committed: Vec<f64> = said
             .iter()
             .filter(|c| c.text.contains("commit") && self.commit.is_match(&c.text))
             .filter_map(|c| self.committed.group(&c.out, 1).parse().ok())
@@ -150,15 +155,13 @@ impl<'a> Reader<'a> {
         Some((usd / MILLION * MILLION).round() / MILLION)
     }
 
-    fn commands_of(&self, log: &Log) -> Vec<Command> {
-        let command = |text: String, out: String, exit: Option<f64>| Command {
-            class: self.commands.class(&text, None),
-            text,
-            out,
-            exit,
+    fn commands_of(&self, log: &Log) -> Vec<(Said, Command)> {
+        let command = |text: String, out: String, exit: Option<f64>| {
+            let class = self.commands.class(&text, None);
+            (Said { text, out }, Command { exit, class })
         };
         let or_empty = |v: &Value| v.as_str().unwrap_or_default().to_string();
-        let ran: Vec<Command> = log
+        let ran: Vec<_> = log
             .items("CommandExecution")
             .map(|i| {
                 command(
@@ -427,7 +430,7 @@ fn add(root: &mut Rollout, child: &Rollout) {
     }
     for k in ["models", "prs"] {
         let both = [row.at(k).items(), c.at(k).items()].concat();
-        row.put(k, Value::Arr(unique(both)));
+        row.put(k, Value::Arr(json::unique(both)));
     }
     let mut metrics = row.at("metrics").clone();
     for (part, keys) in [

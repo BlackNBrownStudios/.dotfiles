@@ -1,10 +1,10 @@
 //! The due rows joined to the queue: items, class, system, harness and the PRs each is credited with.
 
-use super::{doc, pr, pr_ref, print, stdin_rows, unique, words};
+use super::{doc, harness_map, pr, pr_ref, print, stdin_rows, words};
 use crate::call::{need, Call};
-use crate::dispatch::{ladder, sys};
+use crate::dispatch::ladder;
 use crate::ere::Ere;
-use crate::json::Value;
+use crate::json::{self, Value};
 use agent_core::forge::remote::store_host_read;
 use std::path::Path;
 
@@ -69,7 +69,7 @@ impl StoreKeys {
             });
         }
         let text = std::fs::read_to_string(map).map_err(|e| format!("{}: {e}", map.display()))?;
-        let doc = crate::json::parse(&text).ok_or_else(unread)?;
+        let doc = json::parse(&text).ok_or_else(unread)?;
         Ok(StoreKeys::of(host, &doc))
     }
 
@@ -105,8 +105,7 @@ struct Harnesses {
 
 impl Harnesses {
     fn load() -> Harnesses {
-        let file = sys::var("SO_HARNESSES").unwrap_or_else(sys::harnesses);
-        Harnesses::new(ladder::harness_map(&file))
+        Harnesses::new(harness_map())
     }
 
     fn new(map: Value) -> Harnesses {
@@ -117,10 +116,7 @@ impl Harnesses {
     }
 
     fn launcher(&self, h: &str) -> String {
-        match self.map.at("harnesses").at(h).at("launcher") {
-            l if l.truthy() => l.text(),
-            _ => h.to_string(),
-        }
+        ladder::launcher_of(&self.map, h)
     }
 
     fn claude_run(&self, h: &str) -> bool {
@@ -203,6 +199,6 @@ fn join(r: &mut Value, i: &Value, roadmap: &Value, keys: &StoreKeys, names: &Har
     r.put("class", class);
     r.put("system", system);
     r.put("harness", Value::Str(harness));
-    r.put("landed", Value::Arr(unique(landed)));
-    r.put("prs", Value::Arr(unique(prs)));
+    r.put("landed", Value::Arr(json::unique(landed)));
+    r.put("prs", Value::Arr(json::unique(prs)));
 }
