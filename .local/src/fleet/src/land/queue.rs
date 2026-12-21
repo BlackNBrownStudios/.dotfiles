@@ -1,4 +1,4 @@
-//! A GitHub base's merge queue, as agent-land's lib/forge.sh did it in bash: the merge that enqueues
+//! A GitHub base's merge queue, as agent-land's bash used to do it: the merge that enqueues
 //! a PR and waits for the queue to merge or remove it, the dequeue before a push to a queued head,
 //! and the stamp a timed-out wait leaves on the item. Each op keeps the bash function's exit (0, 1,
 //! and 3 for a conflict) and its words. Progress lines go to stdout (bash's fd 3, which the caller

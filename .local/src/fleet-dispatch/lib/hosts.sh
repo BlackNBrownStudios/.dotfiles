@@ -449,7 +449,7 @@ remote_open() {
   return 1
 }
 
-# host_agent <item json> -> the harness a start of the item runs (route_unplaced), which a worker must run, or nothing
+# host_agent <item json> -> the harness a start of the item runs (route, on its cached verdict), which a worker must run, or nothing
 # when the item stays on this machine by design: a red (see below), a cloud-ok or trainee-batch tag, a lease_item (needs:lease, needs:cluster,
 # needs:fleet-ssh or bot-read) when this machine holds the lease it needs or no machine is known to (lease_host; host_takers names
 # only that holder for one), a thread it resumes here, or
@@ -460,7 +460,7 @@ remote_open() {
 # item several times (pick_item, unplaced) sets HOST_AGENT_IT to the item and HOST_AGENT_IS to its answer, read once.
 host_agent() {
   [ "${HOST_AGENT_IT-}" != "$1" ] || { [ -z "${HOST_AGENT_IS:-}" ] || echo "$HOST_AGENT_IS"; return 0; }
-  local agent login=''
+  local agent login='' ACCT_RC=${ACCT_RC-}
   if lease_item "$1"; then login=$(lease_host "$1") && [ -n "$login" ] || return 0; fi
   # A red stays here, unless it needs the cluster login another machine holds: its session found it cannot
   # fix the red here, and nowhere else may start it (lease_why). Red ar-7312, needs:cluster after its
@@ -468,21 +468,13 @@ host_agent() {
   [ -n "$login" ] || ! is_red "$1" || return 0
   jq -e '(.stacked_on // "") == "" and ((" " + (.tags // "") + " ") | (contains(" cloud-ok ") or contains(" trainee-batch ")) | not)' <<<"$1" >/dev/null || return 0
   # A trainee floor start runs on the harness the floor chose for it, so the worker must run that one.
-  if [ "${TRAINEE_PASS:-0}" = 1 ] && [ -n "${TRAINEE_HARNESS:-}" ]; then agent=$TRAINEE_HARNESS; else agent=$(route_unplaced "$1"); fi
+  if [ "${TRAINEE_PASS:-0}" = 1 ] && [ -n "${TRAINEE_HARNESS:-}" ]; then agent=$TRAINEE_HARNESS; else
+    # route's pick from the cached verdict (lane_cached) and the caller's account room, read now when it read none; the item's own agent when it picks none.
+    agent=$([ -n "${ACCT_RC-}" ] || { ACCT_RC=0; acct_room || ACCT_RC=$?; }
+      if route "$1" "$(lane_cached "$(jq -r .slug <<<"$1")")"; then echo "${ROUTE_CANDS%% *}"; else jq -r '.agent // "claude"' <<<"$1"; fi)
+  fi
   [ -z "$(resume_thread "$1" "$agent")" ] || return 0
   echo "$agent"
-}
-
-# route_unplaced <item json> [verdict json] -> the harness route picks with no host placed, from <verdict> (place_verdict's
-# fresh one), else the item's cached verdict (lane_cached), and the caller's account room (ACCT_RC, ACCT_ROWS), read now
-# when it read none; the item's own agent when route picks none.
-# ROUTE_UNPLACED: it asks which harness the item runs on anywhere, so route skips the login-here check of a start here.
-route_unplaced() {
-  local PLACE_HOST='' ROUTE_HARNESS='' ROUTE_MODEL='' ROUTE_WHY='' ROUTE_UNPLACED=1 v=${2:-}
-  local ACCT_RC=${ACCT_RC-} ACCT_ROWS=${ACCT_ROWS-} ACCT_DIR=${ACCT_DIR-} ACCT_WHY=${ACCT_WHY-} ACCT_PAST_PACE=${ACCT_PAST_PACE-}
-  [ -n "$ACCT_RC" ] || { ACCT_RC=0; acct_room || ACCT_RC=$?; }
-  [ -n "$v" ] || v=$(lane_cached "$(jq -r .slug <<<"$1")")
-  if route "$1" "$v"; then echo "$ROUTE_HARNESS"; else jq -r '.agent // "claude"' <<<"$1"; fi
 }
 
 # host_lacks_clone <name> <dir> -- the worker's probe found no checkout at <dir> though the roster lists it
@@ -539,27 +531,10 @@ here_source_why() {
 
 # here_src_read <source> -- fill here_src_home[<source>] with `claude-acct source-host` once a shell: route
 # calls it in the pass's shell for each source it asks of a start here, as pick_item walks every queued item each start.
-# No source (claude, claude-cloud) is no login to look up, as in here_source_why: place_verdict passed '' for them and
+# No source (claude, claude-cloud) is no login to look up, as in here_source_why: route_place passed '' for them and
 # bash refused the empty subscript in every kick log (ar-10741).
 declare -gA here_src_home=()
 here_src_read() { [ -z "$1" ] || [ -n "${here_src_home[$1]+set}" ] || here_src_home[$1]=$(claude-acct source-host "$1" 2>/dev/null); }
-
-# place_harness_why <harness> <source> -- rc 0, the reason in route's pwhy (bash scope is dynamic), when route's start cannot run <harness> where it
-# lands: placed on a worker (PLACE_HOST) that does not run it, or here, which lacks its source's login (here_source_why:
-# razer-laptop held the lease and started codex items, which exit 'Not logged in', ar-9433). route_unplaced's ask
-# (ROUTE_UNPLACED) wants the harness anywhere, so it skips the login. Called in route's own shell, so here_src_read's fill holds.
-place_harness_why() {
-  pwhy=''
-  if [ -n "${PLACE_HOST:-}" ]; then
-    ! host_runs "$PLACE_HOST" "$1" || return 1
-    pwhy="placed on $PLACE_HOST, which does not run it (its kit and fleet_harnesses, fleet-dispatch hosts)"; return 0
-  fi
-  [ "${ROUTE_UNPLACED:-0}" = 0 ] || return 1   # mechanism: route_unplaced's own mark
-  here_src_read "$2"
-  pwhy=$(here_source_why "$1")
-  [ -n "$pwhy" ] || return 1
-  pwhy="${pwhy#"$1 "}, and this start is here"
-}
 
 # here_clone_why <item json> -> why this machine cannot cut the item's worktree (no checkout at the repo its
 # project maps, or, for an item stacked on one open PR, none of that PR's repo: stack_dir), or nothing; a project that
@@ -667,27 +642,46 @@ place_ahead() {
   place_host "$1" first || place_host "$1" || { ! here_runs "$1" && place_host "$1" last; }
 }
 
-# place_verdict <item json> <verdict json> -> the worker the pick (PLACE_HOST, '' for here) moves to, none when it stays: one that runs the harness its
-# fresh verdict routes it to (route_unplaced), when where it was placed does not (place_harness_why). pick_item places by
-# host_agent, which reads only lane_cached, and lane_cache keeps only the verdicts no source took, so a routable item was
-# placed for claude and route then refused its trial: from 2026-12-18T13:32Z to 12-19T15:35Z every sonnet feat/m pick
-# that ran claude was placed on hp-victus (no codex) or here (no codex login), and codex:sol ran only on picks the
-# workstation took (ar-10376). Roomiest taker first, then the workstation (place_host last); with none it stays, and route
-# goes down the verdict's candidates. start_item_prep calls it between lane_pick and route and keeps the move in r_host, which round_picks books units on.
-place_verdict() {
-  [ -n "$2" ] && [ ${#HOST_PROBE[@]} -gt 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ] || return 0   # mechanism: the trainee floor's own mark
-  [ -n "${PLACE_HOST:-}" ] || [ -n "$(host_agent "$1")" ] || return 0   # it stays here by design (host_agent)
-  local h pwhy host slug HOST_AGENT_IT='' HOST_AGENT_IS='' from=${PLACE_HOST:-${FLEET_HOST:-this machine}}
-  h=$(route_unplaced "$1" "$2")
-  [ -z "$(resume_thread "$1" "$h")" ] || return 0
-  place_harness_why "$h" "$(harness_source "$h")" || return 0
-  slug=$(jq -r .slug <<<"$1")
-  if host=$(HOST_AGENT_IT=$1 HOST_AGENT_IS=$h; place_host "$1" || place_host "$1" last); then
-    say "queue item $slug moves from $from to $host: its lane verdict runs it on $h, and $pwhy"
-    echo "$host"
-  else
-    say "queue item $slug stays on $from: its lane verdict runs it on $h, $pwhy, and no fleet worker that runs $h has room"
-  fi
+# route_place <item json> <verdict json, or empty> -- the one step that puts a start on a machine: route (launch.sh) picks
+# the harnesses by cost alone (ROUTE_CANDS, its order), and this takes the first a machine runs. Where the pick placed it
+# (PLACE_HOST, '' for here) keeps it when that place runs the harness (host_runs; here, its source's login, here_source_why);
+# else the roomiest worker that runs it (place_host, the workstation last), unless the item stays here by design (host_agent
+# names none: a cloud-ok item, a red), resumes a thread here, is a trainee floor start or no worker was probed. A pinned item
+# moves too, to a worker that runs its pinned harness: placement is one rule for every start. Sets ROUTE_HARNESS, ROUTE_MODEL
+# and ROUTE_HOST (its place, '' for here); rc is route's, or 1 when no candidate has a place, ROUTE_WHY naming each.
+# Before it, a cached verdict was routed against here and dropped before its fresh one could move it, so with razer-laptop
+# holding the lease (no codex login) no codex item left it (ar-11070); placement by a fresh verdict was ar-10376.
+route_place() {
+  local it=$1 h m pwhy host at='' ok=0 w slug cands movable=0 why=() from=${PLACE_HOST:-${FLEET_HOST:-this machine}}
+  route "$it" "$2" || return
+  cands=$ROUTE_CANDS
+  [ ${#HOST_PROBE[@]} -gt 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ] && { [ -n "${PLACE_HOST:-}" ] || [ -n "$(host_agent "$it")" ]; } && movable=1   # mechanism: the trainee floor's own mark
+  # From here host_agent answers the candidate being placed (place_host's takers), not the item's cached verdict.
+  local HOST_AGENT_IS HOST_AGENT_IT=$it
+  slug=$(jq -r .slug <<<"$it")
+  while read -r h m; do
+    if [ -n "${PLACE_HOST:-}" ]; then
+      host_runs "$PLACE_HOST" "$h" && { ok=1 at=$PLACE_HOST; break; }
+      pwhy="placed on $PLACE_HOST, which does not run it (its kit and fleet_harnesses, fleet-dispatch hosts)"
+    else
+      here_src_read "$(harness_source "$h")"
+      pwhy=$(here_source_why "$h")
+      [ -n "$pwhy" ] || { ok=1; break; }
+      pwhy="${pwhy#"$h "}, and this start is here"
+    fi
+    HOST_AGENT_IS=$h
+    if [ "$movable" = 1 ] && [ -z "$(resume_thread "$it" "$h")" ]; then
+      if host=$(place_host "$it" || place_host "$it" last); then
+        say "queue item $slug moves from $from to $host: its lane verdict runs it on $h, and $pwhy"
+        ok=1 at=$host; break
+      fi
+      say "queue item $slug stays on $from: its lane verdict runs it on $h, $pwhy, and no fleet worker that runs $h has room"
+    fi
+    why+=("$h: $pwhy")
+  done < <(printf "%s" "$cands")
+  [ "$ok" = 1 ] || { h='' m=''; w=$(printf '%s; ' ${ROUTE_WHY:+"$ROUTE_WHY"} "${why[@]}"); ROUTE_WHY=${w%; }; }
+  ROUTE_HARNESS=$h ROUTE_MODEL=$m ROUTE_HOST=$at
+  [ "$ok" = 1 ]
 }
 
 # oom_here <item json> -- an earlier run of the item was OOM-killed on this machine (`oom:` lists $FLEET_HOST): place_host

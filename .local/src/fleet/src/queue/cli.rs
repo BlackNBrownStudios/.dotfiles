@@ -547,7 +547,7 @@ fn queue_op(c: &Call) -> Result<i32, String> {
         "accounts" if c.words.is_empty() => {
             print!(
                 "{}",
-                crate::acct::accounts::accounts_lines(&agent_core::account::load())
+                crate::store::accounts::accounts_lines(&agent_core::account::load())
             );
             Ok(0)
         }

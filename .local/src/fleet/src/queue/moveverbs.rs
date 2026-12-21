@@ -20,10 +20,10 @@ use super::setverbs::{env, exclusive, find, transition, who};
 use super::{
     cli, closerows, gate, hold, outcome, phaseresolve, redclose, store, story, takes, writers,
 };
-use crate::ask::set::{pair, write_header, Pair};
 use crate::call::{Call, EX_TEMPFAIL};
 use crate::clock;
 use crate::ere::Ere;
+use crate::store::set::{pair, write_header, Pair};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 

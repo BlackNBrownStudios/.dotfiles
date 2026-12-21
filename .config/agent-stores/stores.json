@@ -10,7 +10,7 @@
     "anchors": {"writer": ".claude/skills/memory/project-index/regen-anchor.sh", "holds": "each project's front-door anchor page"},
     "archive": {"writers": [".local/src/tmux/lib/worktree-archive.sh", "private:.local/bin/agentctl-worktree-gc"], "holds": "git bundles of reaped worktrees"},
     "ask-sweep": {"writer": ".local/bin/ask-sweep", "holds": "the ask sweep's per-board since cursors"},
-    "asks": {"writers": [".local/src/fleet/src/ask/post.rs", ".local/src/fleet/src/ask/set.rs"], "holds": "agent asks, one markdown file each, per project"},
+    "asks": {"writers": [".local/src/fleet/src/ask/post.rs", ".local/src/fleet/src/store/set.rs"], "holds": "agent asks, one markdown file each, per project"},
     "audit": {"writer": ".local/src/agent-core/src/audit.rs", "holds": "the operator action audit log"},
     "backfill": {"writer": ".local/bin/credit-backfill", "holds": "per-project credit backfill TSVs"},
     "bench": {"writers": [".local/src/fleet-bench/fleet-bench", ".local/src/fleet-bench/lib/sample.sh", ".local/src/fleet/src/bench/canary_cmd/mod.rs", ".local/src/fleet/src/bench/verbs.rs", ".local/src/fleet-bench/lib/forecast.sh", ".local/src/fleet-bench/lib/chain.sh", ".local/src/fleet-bench/progress.sh", "private:.local/bin/agentctl-project-index", ".local/bin/agentctl-docs-cleanup"], "holds": "fleet-bench samples, scores, canary rows and doctor record, and the docs-cleanup nightly counts and copy-stock scan (stock.last)"},

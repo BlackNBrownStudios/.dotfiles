@@ -137,7 +137,7 @@ contract_board() {
   row game agent ga-2 "- [ ] fix(game): the jump polish $T <!-- id:ga-2 -->"
   row game agent ga-3 "- [ ] fix(game): the combat fix $T <!-- id:ga-3 -->"
   row game agent ga-4 "- [ ] fix(game): the jump sound $T <!-- id:ga-4 -->"
-  # ga-5 is #requested, which the requested floor's fill reads alone, so it can start before ga-1 and stays ready.
+  # ga-5 is #requested, which RANK_JQ ranks first, so it heads the jump area and the three rows behind it wait.
   row game agent ga-5 "- [ ] fix(game): the jump height $T #requested <!-- id:ga-5 -->"
   # ga-6 and ga-7 are gated with no verdict to name an area: each is its own (area_key), never ahead of the other.
   row game agent ga-6 "- [ ] fix(game): a gated one $T #ask/a6 <!-- id:ga-6 -->"
@@ -151,22 +151,22 @@ contract_board() {
   verdict game agent ga-5 dispatch S 1 jump
   run cmd_row_state --dry-run
   assert_success
-  assert_line '  ga-2 (game): waits, owner the row ahead in its area: ga-1 ranks ahead of it in area game/jump, and fill starts one row an area'
-  assert_line '  ga-4 (game): waits, owner the row ahead in its area: ga-1 ranks ahead of it in area game/jump, and fill starts one row an area'
-  # NEGATIVE CONTROL: the first row of the area, a row alone in another, a floor row behind a head no floor takes,
-  # and two rows with no area are ready.
-  assert_line '  ga-1 (game): ready, owner dispatch'
+  assert_line '  ga-1 (game): waits, owner the row ahead in its area: ga-5 ranks ahead of it in area game/jump, and fill starts one row an area'
+  assert_line '  ga-2 (game): waits, owner the row ahead in its area: ga-5 ranks ahead of it in area game/jump, and fill starts one row an area'
+  assert_line '  ga-4 (game): waits, owner the row ahead in its area: ga-5 ranks ahead of it in area game/jump, and fill starts one row an area'
+  # NEGATIVE CONTROL: the first row of the area (the #requested one), a row alone in another, and two rows with no area are ready.
   assert_line '  ga-3 (game): ready, owner dispatch'
   assert_line '  ga-5 (game): ready, owner dispatch'
   assert_line '  ga-6 (game): ready, owner dispatch'
   assert_line '  ga-7 (game): ready, owner dispatch'
   assert_line --index -1 'board_unowned_rows=0'
   run cmd_row_state --json --dry-run
-  assert_equal "$(jq -c '[.rows[] | select(.ahead != null) | [.key, .ahead]]' <<<"$output")" '[["ga-2","ga-1"],["ga-4","ga-1"]]'
+  assert_equal "$(jq -c '[.rows[] | select(.ahead != null) | [.key, .ahead]]' <<<"$output")" '[["ga-1","ga-5"],["ga-2","ga-5"],["ga-4","ga-5"]]'
   run cmd_fill --dry-run
   assert_success
-  assert_line --regexp '^ready +game \(beta\) agent, .*, jump, .*: ga-1 '
+  assert_line --regexp '^ready +game \(beta\) agent, .*, jump, .*: ga-5 '
   assert_line --regexp '^ready +game \(beta\) agent, .*, combat, .*: ga-3 '
+  refute_output --partial 'ga-1 '
   refute_output --partial 'ga-2 '
   refute_output --partial 'ga-4 '
 }

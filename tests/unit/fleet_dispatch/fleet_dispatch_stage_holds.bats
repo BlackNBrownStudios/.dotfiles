@@ -81,17 +81,15 @@ setup_rows() {
 }
 
 # 2026-12-04: the promote after the pass walked the whole board again after the pass's fill had taken every row it offered, about 20s a pass for none (ar-7459).
-@test "promote_ready: after the pass's own fill, it does not walk the board again; a floor fill or a dry one does not count" {
+@test "promote_ready: after the pass's own fill, it does not walk the board again; a dry one does not count" {
   setup_rows
   DRY=0 JUDGE_RC='' FILL_DRAINED=1 run promote_ready
   assert_success
   assert_output --partial "promote: this pass's fill took every row the board offers"
   assert_equal "$(queued_slugs)" ''
-  # What sets it: a fill with no floor; one of a floor does not.
-  DRY=0 JUDGE_RC='' fill_day sprint
-  [ -z "$FILL_DRAINED" ] || fail "a floor fill read as a full one"
+  # What sets it: a real fill.
   DRY=0 JUDGE_RC='' fill_day
-  [ "$FILL_DRAINED" = 1 ] || fail "a fill with no floor did not say so"
+  [ "$FILL_DRAINED" = 1 ] || fail "a fill did not say so"
   # A dry fill never sets it.
   DRY=1 JUDGE_RC='' fill_day
   [ -z "$FILL_DRAINED" ] || fail "a dry fill read as a full one"

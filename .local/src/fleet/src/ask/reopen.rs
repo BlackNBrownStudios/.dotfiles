@@ -6,9 +6,9 @@
 
 use super::deliver::{answer_row, answer_said, live_row};
 use super::route::{add_reopen, reopen_sessions};
-use super::set;
 use super::sys::{self, Env, Opt};
 use super::{session, EX_BAD_CALL, EX_MISSING};
+use crate::store::set;
 use agent_core::asks::Ask;
 use agent_core::tmux;
 use std::path::Path;

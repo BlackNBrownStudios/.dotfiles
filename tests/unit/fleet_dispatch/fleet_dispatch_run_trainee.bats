@@ -45,12 +45,12 @@ load 'fleet_dispatch_run_trainee'
   verdict game agent tr-ok dispatch
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'trainee floor: promoted row tr-ok to queue item tr-ok for gotrain'
+  assert_output --partial 'started queue item tr-ok on gotrain'
   assert_output --regexp 'started queue item tr-ok on gotrain \((glm|kimi)\), a trainee run .*, on the trainee floor'
   assert_equal "$(qfield "$(qitem running tr-ok)" from)" 'board:game:tr-ok'
   # The pass's own fill may queue the refused rows for a Claude session; the trainee floor takes none.
   for k in rs crate gone word; do
-    refute_output --partial "trainee floor: promoted row tr-$k to"
+    refute_output --partial "started queue item tr-$k on gotrain"
   done
   # Each refusal is the public check's own.
   pub() { run trainee_public_why "{\"project\":\"game\",\"title\":\"fix $1\",\"task\":\"fix $1\"}"; }
@@ -117,8 +117,8 @@ load 'fleet_dispatch_run_trainee'
   verdict game agent tr-ok dispatch S 1 menu
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'trainee floor: promoted row tr-ok to queue item tr-ok for gotrain'
-  refute_output --partial 'trainee floor: promoted row tr-top to'
+  assert_output --partial 'started queue item tr-ok on gotrain'
+  refute_output --partial 'started queue item tr-top on gotrain'
 }
 
 @test "trainee-pool: counts the board rows a trainee takes and each refusal of the rest, by the floor's own checks" {
@@ -228,7 +228,7 @@ load 'fleet_dispatch_run_trainee'
   # offered <class> <model>: a new pass (each reads the log once) routes the row of <class> to gotrain on <model>.
   offered() {
     TRAINEE_CONF=''
-    route "$it" "{\"class\":\"$1\",\"candidates\":[{\"harness\":\"claude\",\"model\":\"sonnet\",\"fit\":0}],\"direct\":[],\"held\":[]}" || fail "refused: $ROUTE_WHY"
+    route_place "$it" "{\"class\":\"$1\",\"candidates\":[{\"harness\":\"claude\",\"model\":\"sonnet\",\"fit\":0}],\"direct\":[],\"held\":[]}" || fail "refused: $ROUTE_WHY"
     assert_equal "$ROUTE_HARNESS $ROUTE_MODEL" "gotrain $2"
   }
   : > "$LANE_RUNS"; runs "$lead" 4 3; runs "$cks" 1 0

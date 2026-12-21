@@ -17,9 +17,10 @@
 //!
 //! A call the op does not know exits EX_USAGE; a verb's usage error exits 2 (EX_BAD_CALL).
 
-use super::{drop, list, state, EX_BAD_CALL, EX_MISSING};
+use super::{list, state, EX_BAD_CALL, EX_MISSING};
 use crate::call::{Call, EX_USAGE};
 use crate::clock;
+use crate::store::drop;
 use agent_core::asks::{self, find, named_options, Ask, Scope};
 use agent_core::now_secs;
 use std::io::{Read, Write};
@@ -527,30 +528,9 @@ pub fn main(args: &[String]) -> i32 {
         }
     };
     if !READ_VERBS.contains(&verb.as_str()) {
-        sync_after(&asks::root());
+        crate::store::sync_after(&asks::root());
     }
     code
-}
-
-/// A write reaches the other machines at once: store-sync pushes the queue and asks (it does
-/// nothing when they are clean). Only when `dir` is in the store, and never under the hook's
-/// own sync (AGENT_STORE_HOOK, as in agent-queue). A read verb starts none: the hub reads `list`
-/// twice per board read, and each read's sync committed and merged the store it watches, whose
-/// merge started the next read (razer, 2026-12-07: about 1800 lists and 187 store-sync commits an
-/// hour). A read sees the store as of the last sync, the trade agent-queue made in ar-7705.
-pub(crate) fn sync_after(dir: &std::path::Path) {
-    if std::env::var_os("AGENT_STORE_HOOK").is_some_and(|v| !v.is_empty())
-        || !dir.starts_with(agent_core::store::root())
-    {
-        return;
-    }
-    let _ = crate::status(
-        std::process::Command::new("store-sync")
-            .args(["--now", "--bg"])
-            .env("AGENT_STORE_HOOK", "1")
-            .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null()),
-    );
 }
 
 /// The keys of capabilities.md's human-only table, one a line (fleet-bench triage reads them).

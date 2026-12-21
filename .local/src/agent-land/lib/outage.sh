@@ -38,11 +38,11 @@ outage_gate() {
 # worker run. Adding the bypass actor is the human's `github-lock` action (capabilities.md).
 outage_bypass() {
   local repo=${pr_ref%#*} rules ids id can
-  rules=$(gh api "repos/$repo/rules/branches/$base" 2>&1) || fail outage "reading $repo/$base's rules: $(lastline "$rules")"
+  rules=$(land_store gh --pr-ref "${pr_ref-}" -- api "repos/$repo/rules/branches/$base" 2>&1) || fail outage "reading $repo/$base's rules: $(lastline "$rules")"
   ids=$(jq -r 'if type == "array" then [.[] | select(.type == "required_status_checks") | .ruleset_id] | unique[] else error("") end' <<<"$rules" 2>/dev/null) ||
     fail outage "reading $repo/$base's rules: not a rule list: $(lastline "$rules")"
   for id in $ids; do
-    can=$(gh api "repos/$repo/rulesets/$id" --jq .current_user_can_bypass 2>&1) || fail outage "reading ruleset $id of $repo: $(lastline "$can")"
+    can=$(land_store gh --pr-ref "${pr_ref-}" -- api "repos/$repo/rulesets/$id" --jq .current_user_can_bypass 2>&1) || fail outage "reading ruleset $id of $repo: $(lastline "$can")"
     case "$can" in
       always | pull_requests_only) ;;
       *) fail outage "ruleset $id of $repo requires checks on $base and reads current_user_can_bypass: ${can:-none} for this caller, so gh pr merge --admin would be refused: adding the repository admin role as a pull-request bypass actor is the human's github-lock action (capabilities.md); until then agent-land $pr waits for the checks" ;;
@@ -57,7 +57,7 @@ outage_bypass() {
 outage_quiet() {
   local rollup n since short
   short=$(git rev-parse --short HEAD)
-  pr_rollup_read rollup || fail outage "reading #$pr's checks: $(lastline "$gh_err")"
+  gh_read rollup pr view "$pr" "${R[@]}" --json statusCheckRollup || fail outage "reading #$pr's checks: $(lastline "$gh_err")"
   n=$(jq '.statusCheckRollup | length' <<<"$rollup" 2>/dev/null) || fail outage "reading #$pr's checks: not JSON: $(lastline "$rollup")"
   [ "$n" -eq 0 ] || fail outage "the head $short lists $n checks, so the gate judges it: agent-land $pr without --outage"
   head_open_runs n || fail outage "reading the head's runs: $(lastline "$gh_err")"
@@ -146,7 +146,7 @@ outage_script() {
 outage_note() {
   local body out
   outage_line="Outage-land: GitHub: $outage_inc, $outage_worker, ${outage_tests:-?} tests"
-  body=$(pr_view body .body 2>&1) || fail outage-run "$api pr view: $(lastline "$body")"
+  body=$(pr_op pr-view body .body 2>&1) || fail outage-run "$api pr view: $(lastline "$body")"
   out=$(printf '%s\n\n%s\n' "$(grep -v '^Outage-land: ' <<<"$body")" "$outage_line" | pr_edit_body 2>&1) ||
     fail outage-run "the Outage-land line goes in the body before the merge, and the edit failed: $(lastline "$out")"
   echo "outage: $outage_line"
@@ -156,7 +156,7 @@ outage_note() {
 # so outage_record still queues the tests.yml run a failed record step left out.
 outage_recall() {
   local body
-  body=$(pr_view body .body 2>&1) ||
+  body=$(pr_op pr-view body .body 2>&1) ||
     { echo "outage: no Outage-land line read ($api pr view: $(lastline "$body")): if #$pr merged with --outage, re-run agent-land $pr to queue its tests.yml run" >&2; return 0; }
   outage_line=$(grep -m1 '^Outage-land: ' <<<"$body") || true
 }

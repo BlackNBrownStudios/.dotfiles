@@ -2,8 +2,9 @@
 //! functions that stay bash in `.local/lib`), and agent-ask's settings: each default's one home is
 //! `Ctx::defaults` here, and a lib's own values are read from that lib.
 
-use super::{drop, set, state};
+use super::state;
 use crate::clock;
+use crate::store::{drop, set};
 use agent_core::asks::{find, Ask};
 use std::cell::OnceCell;
 use std::collections::HashMap;

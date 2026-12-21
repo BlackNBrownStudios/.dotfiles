@@ -2,9 +2,9 @@
 //! it was dropped with its work handed to no other row, and the asks open rows are still gated on.
 
 use super::due::{queue_item, row_named, rows_named};
-use super::reply::oneline;
 use super::sys::{self, Env, Opt};
 use crate::json;
+use crate::store::text::oneline;
 use std::collections::HashSet;
 
 /// The board row an ask's task works: the task itself when it is a row id, else its queue item's

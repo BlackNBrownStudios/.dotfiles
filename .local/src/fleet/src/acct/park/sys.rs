@@ -4,10 +4,11 @@
 //! tmux-servers, claude-telemetry) are called through `bridge`, so each stays the one home of its
 //! own logic; the wake budget is agent_core::wake.
 
-use super::text::{cut, dialog_choice, Dest, Shell};
+use super::text::{dialog_choice, Dest, Shell};
 use crate::acct::accounts::{env_set, stdout_of, Ctx};
 use crate::acct::{core, launch};
 use crate::json::{self, Value};
+use crate::store::text::cut;
 use agent_core::account::env_of;
 use agent_core::files::{flock_within, Mode};
 use std::fs::{self, File, OpenOptions};

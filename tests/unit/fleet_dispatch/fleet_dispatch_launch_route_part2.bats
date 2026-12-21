@@ -6,23 +6,28 @@ load 'main'
 bats_require_minimum_version 1.5.0
 
 
-@test "route keeps a fleet worker's item and a sandboxed one on claude" {
+@test "route_place keeps a fleet worker's item on a harness the worker runs, and a sandboxed one on claude" {
   route_ready
   HARNESSES=$DISPATCH_HARNESSES   # the sourced script read it before route_ready set it
   local it='{"slug":"x","project":"game","mode":"oneshot","title":"fix the menu"}' v ACCT_RC=1 ACCT_DIR='' DISPATCH_SANDBOX_PROFILE='' PLACE_HOST=''
   v='{"candidates":[{"harness":"claude","model":"sonnet","fit":0},{"harness":"codex","model":"sol","fit":0}]}'
   ACCT_ROWS='{"accounts":[],"sources":[{"name":"codex","rank":1,"room":{"ok":true,"why":"it has room"}}]}'
-  route "$it" "$v" || fail "nothing set: codex with room did not take it ($ROUTE_WHY)"
+  route_place "$it" "$v" || fail "nothing set: codex with room did not take it ($ROUTE_WHY)"
   assert_equal "$ROUTE_HARNESS $ROUTE_MODEL" 'codex sol'
+  # route weighs cost alone and places nothing: the worker it was placed on is route_place's to check.
   PLACE_HOST=razer-laptop HOST_KIT[razer-laptop]=claude   # the worker has claude, and lists no codex
-  ! route "$it" "$v" || fail "a worker's item routed to $ROUTE_HARNESS"
-  assert_equal "$ROUTE_WHY" 'codex: placed on razer-laptop, which does not run it (its kit and fleet_harnesses, fleet-dispatch hosts); claude: no account has room'
-  # Negative control: a worker whose kit has no claude does not take the claude pick either.
+  route "$it" "$v" || fail "route checked the machine ($ROUTE_WHY)"
+  ! route_place "$it" "$v" || fail "a worker's item routed to $ROUTE_HARNESS"
+  assert_equal "$ROUTE_WHY" 'claude: no account has room; codex: placed on razer-laptop, which does not run it (its kit and fleet_harnesses, fleet-dispatch hosts)'
+  # With an account's room the worker takes the claude pick; a worker whose kit has no claude takes neither.
+  ACCT_RC=0
+  route_place "$it" "$v" || fail "the worker runs claude, and the item did not route to it ($ROUTE_WHY)"
+  assert_equal "$ROUTE_HARNESS $ROUTE_HOST" 'claude razer-laptop'
   HOST_KIT[razer-laptop]=''
-  ! route "$it" "$v" || fail "a kit-less worker's item routed to $ROUTE_HARNESS"
-  assert_equal "$ROUTE_WHY" 'codex: placed on razer-laptop, which does not run it (its kit and fleet_harnesses, fleet-dispatch hosts); claude: placed on razer-laptop, which does not run it (fleet-dispatch hosts)'
-  PLACE_HOST='' DISPATCH_SANDBOX_PROFILE=lane
-  ! route "$it" "$v" || fail "a sandboxed item routed to $ROUTE_HARNESS"
+  ! route_place "$it" "$v" || fail "a kit-less worker's item routed to $ROUTE_HARNESS"
+  assert_equal "$ROUTE_WHY" 'codex: placed on razer-laptop, which does not run it (its kit and fleet_harnesses, fleet-dispatch hosts); claude: placed on razer-laptop, which does not run it (its kit and fleet_harnesses, fleet-dispatch hosts)'
+  ACCT_RC=1 PLACE_HOST='' DISPATCH_SANDBOX_PROFILE=lane
+  ! route_place "$it" "$v" || fail "a sandboxed item routed to $ROUTE_HARNESS"
   assert_equal "$ROUTE_WHY" "codex: it lacks the lane_sandbox capability (capabilities in $HARNESSES): no launcher applies a lane profile; claude: no account has room"
 }
 
@@ -36,13 +41,13 @@ bats_require_minimum_version 1.5.0
   local it='{"slug":"x","project":"arena","mode":"oneshot","title":"fix the arena menu"}' v ACCT_RC=1 ACCT_DIR='' DISPATCH_SANDBOX_PROFILE='' PLACE_HOST=''
   v='{"candidates":[{"harness":"codex","model":"sol","fit":0},{"harness":"lazer-reserve","model":"sonnet","fit":1}]}'
   ACCT_ROWS='{"accounts":[],"sources":[{"name":"codex","rank":1,"room":{"ok":true,"why":"it has room"}},{"name":"reserve","rank":2,"room":{"ok":true,"why":"it has room"}}]}'
-  route "$it" "$v" || fail "lazer-reserve lists unity_gate and was refused ($ROUTE_WHY)"
+  route_place "$it" "$v" || fail "lazer-reserve lists unity_gate and was refused ($ROUTE_WHY)"
   assert_equal "$ROUTE_HARNESS" lazer-reserve
   # codex lists none: it is refused with the map's why, and lazer-reserve takes it.
   assert_equal "$(harness_needs_why codex "$it" 1 0 || true)" "it lacks the unity_gate capability (capabilities in $HARNESSES): a unity PR needs the CI gate line"
   # A harness map entry is all it takes: listing it there lets codex take the item.
   harness_set '.harnesses.codex.capabilities = ["unity_gate"]'
-  route "$it" "$v" || fail "codex lists unity_gate and was refused ($ROUTE_WHY)"
+  route_place "$it" "$v" || fail "codex lists unity_gate and was refused ($ROUTE_WHY)"
   assert_equal "$ROUTE_HARNESS" codex
   # A project outside the stack needs nothing.
   harness_set '.harnesses.codex.capabilities = []'
@@ -72,16 +77,16 @@ bats_require_minimum_version 1.5.0
   v='{"lane":"sonnet","by":"llm","trial":"codex:sol","candidates":[{"harness":"codex","model":"sol","fit":0},{"harness":"claude","model":"sonnet","fit":1}]}'
   # Codex behind its week's pace (model-lane's fill target made it the trial pick) and a Claude account with room: codex still takes it.
   ACCT_ROWS='{"accounts":[{"dir":"/home/u/.claude-personal","rank":1}],"sources":[{"name":"codex","rank":1,"room":{"ok":true,"why":"it has room"}}]}'
-  route "$it" "$v" || fail "the codex trial pick was refused with Claude open ($ROUTE_WHY)"
+  route_place "$it" "$v" || fail "the codex trial pick was refused with Claude open ($ROUTE_WHY)"
   assert_equal "$ROUTE_HARNESS $ROUTE_MODEL" 'codex sol'
   # Every Claude account full: the same.
   ACCT_RC=1
-  route "$it" "$v" || fail "the codex trial pick was refused with Claude full ($ROUTE_WHY)"
+  route_place "$it" "$v" || fail "the codex trial pick was refused with Claude full ($ROUTE_WHY)"
   assert_equal "$ROUTE_HARNESS $ROUTE_MODEL" 'codex sol'
   # Negative control: the Codex source out of room (its reserve, rpm cap or pace) sends the item to claude, never past the source's own cap.
   ACCT_RC=0
   ACCT_ROWS='{"accounts":[{"dir":"/home/u/.claude-personal","rank":1}],"sources":[{"name":"codex","rank":1,"room":{"ok":false,"reasons":["reserve"],"why":"inside its reserve"}}]}'
-  route "$it" "$v" || fail "claude with room did not take it when codex was full ($ROUTE_WHY)"
+  route_place "$it" "$v" || fail "claude with room did not take it when codex was full ($ROUTE_WHY)"
   assert_equal "$ROUTE_HARNESS" claude
 }
 
@@ -101,28 +106,28 @@ bats_require_minimum_version 1.5.0
   ACCT_ROWS='{"accounts":[{"dir":"/home/u/.claude-personal","rank":1}],"sources":[{"name":"paid","rank":0.5,"room":{"ok":true,"why":"it has room"}}]}'
   # A plain fallback fit: paid has room and ranks first, but no score put it there.
   v='{"candidates":[{"harness":"claude","model":"opus","fit":0},{"harness":"paid","model":"glm","fit":1}]}'
-  ! route "$it" "$v" || fail "an unscored paid fallback took the item"
+  ! route_place "$it" "$v" || fail "an unscored paid fallback took the item"
   assert_equal "$ROUTE_WHY" 'claude: no account has room; paid: pay-per-use, so it takes only a class it was promoted for or its trial pick'
   # Promoted for the class, with no account room: the overflow takes it.
   v='{"promoted":["paid:glm"],"candidates":[{"harness":"paid","model":"glm","fit":0},{"harness":"claude","model":"opus","fit":0}]}'
-  route "$it" "$v" || fail "a promoted paid with room did not take the item ($ROUTE_WHY)"
+  route_place "$it" "$v" || fail "a promoted paid with room did not take the item ($ROUTE_WHY)"
   assert_equal "$ROUTE_HARNESS $ROUTE_MODEL" 'paid glm'
   # The trial pick counts the same.
   v='{"trial":"paid:glm","candidates":[{"harness":"paid","model":"glm","fit":0},{"harness":"claude","model":"opus","fit":1}]}'
-  route "$it" "$v" || fail "the paid trial pick did not take the item ($ROUTE_WHY)"
+  route_place "$it" "$v" || fail "the paid trial pick did not take the item ($ROUTE_WHY)"
   assert_equal "$ROUTE_HARNESS" paid
   # Negative control: an account with room takes it, though paid ranks first at the same fit.
   ACCT_RC=0
   v='{"promoted":["paid:glm"],"candidates":[{"harness":"paid","model":"glm","fit":0},{"harness":"claude","model":"opus","fit":0}]}'
-  route "$it" "$v" || fail "nothing set: claude with room did not take it ($ROUTE_WHY)"
+  route_place "$it" "$v" || fail "nothing set: claude with room did not take it ($ROUTE_WHY)"
   assert_equal "$ROUTE_HARNESS" claude
   # Past tier 1 it waits rather than spend.
   ACCT_RC=1 it='{"slug":"x","project":"game","mode":"oneshot","title":"fix the menu","tags":"tier2"}'
-  ! route "$it" "$v" || fail "a tier-2 item went to paid"
+  ! route_place "$it" "$v" || fail "a tier-2 item went to paid"
   assert_equal "$ROUTE_WHY" 'paid: pay-per-use takes tier-1 work only, and this is tier 2; claude: no account has room'
   # A pinned item (a canary) is the human's pairing: none of this applies.
   it='{"slug":"x","project":"game","mode":"oneshot","title":"canary","agent":"paid","model":"glm","tags":"tier2"}'
-  route "$it" '' || fail "a pinned paid item was refused ($ROUTE_WHY)"
+  route_place "$it" '' || fail "a pinned paid item was refused ($ROUTE_WHY)"
   assert_equal "$ROUTE_HARNESS" paid
 }
 

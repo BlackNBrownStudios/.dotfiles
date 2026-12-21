@@ -11,7 +11,7 @@
 # cancels fails its aggregate check, so it predates that red (train #3108, 2026-11-21 22:25 local, 06:25Z, ar-2940).
 newer_runs() {
   local runs
-  runs=$(pr_runs) || { printf '%s' "$runs"; return 1; }
+  runs=$(land_store gh --pr-ref "${pr_ref-}" -- run list "${R[@]}" --commit "$(git rev-parse HEAD)" --json databaseId,status,conclusion,workflowName,event,createdAt,startedAt 2>&1) || { printf '%s' "$runs"; return 1; }
   jq -r --slurpfile c <(printf '%s\n' "$1") 'def run_id: ((.link // "") | capture("/actions/runs/(?<id>[0-9]+)") | .id | tonumber) // 0;
     [.[] | select(.status != "completed" and (.conclusion // "") == "") | . as $r
     | select($c[0] | any(.workflow == $r.workflowName and (.bucket != "fail" or
@@ -45,7 +45,7 @@ rerun_pending() {
 # head_runs_read <var>: the runs on HEAD into <var>, with the fields rerun_pending, rerun_stuck and stale_workflow_run read.
 # Status 1 after a read that lost its connection and its retry wait; any other failed read stops at checks.
 head_runs_read() {
-  pr_runs_read "$1" --commit "$(git rev-parse HEAD)" --limit 100 --json databaseId,status,conclusion,workflowName,attempt,startedAt,createdAt && return 0
+  gh_read "$1" run list "${R[@]}" --commit "$(git rev-parse HEAD)" --limit 100 --json databaseId,status,conclusion,workflowName,attempt,startedAt,createdAt && return 0
   net_error "$gh_err" || fail checks "reading the runs on the head: $(lastline "$gh_err")"
   net_retry "$gh_err"
   return 1
@@ -110,7 +110,7 @@ stale_workflow_run() {
     echo "checks: $wf run $id on the head has had its job $job queued $(since "$age"), past the $cap CI budget, and $remote/$base changed $path${called[*]:+ or what it calls} after the run was created (${sha:0:10} $subj): merging $remote/$base up for a run on the fixed workflow"
     # The cancel waits for the push: a merge that conflicts or a push refused exits here, and the run stands.
     catch_up workflow || true
-    out=$(gh run cancel "$id" "${R[@]}" 2>&1) && out='cancelled it' || out="its cancel failed ($(lastline "$out"))"
+    out=$(land_store gh --pr-ref "${pr_ref-}" -- run cancel "$id" "${R[@]}" 2>&1) && out='cancelled it' || out="its cancel failed ($(lastline "$out"))"
     echo "checks: pushed the merge $(git rev-parse --short HEAD) of $remote/$base for $wf run $id, and $out"
     return 0
   done < <(jq -c --arg cut "$(($(date +%s) - RERUN_START_BUDGET))" '($cut | tonumber) as $cut | .[] | select(.status != "completed" and (.conclusion // "") == "" and (.attempt // 1) == 1
@@ -140,7 +140,7 @@ green_held() { { rerun_pending "$1" && unlisted=0; } || required_unlisted "$1"; 
 # never reaches this. Rulesets are GitHub only, so gh is the forge here, and this reads check names, not a PR state.
 dead_required() {
   if [ -z "$dead_seen" ]; then
-    dead_seen=$(gh pr list "${R[@]}" --base "$base" --search is:merged --limit "$CHECKS_DEAD_PRS" --json statusCheckRollup 2>&1) || {
+    dead_seen=$(land_store gh --pr-ref "${pr_ref-}" -- pr list "${R[@]}" --base "$base" --search is:merged --limit "$CHECKS_DEAD_PRS" --json statusCheckRollup 2>&1) || {
       echo "checks: reading $remote/$base's last merged PRs for a dead check failed: $(lastline "$dead_seen")"
       dead_seen=''
       return 1
@@ -174,14 +174,14 @@ required_unlisted() {
 lost_runner_note() {
   local rollup=${1-} ids repo="${pr_ref%#*}"
   [ -z "$fj" ] || return 0
-  [ -n "$rollup" ] || pr_rollup_read rollup || return 0
+  [ -n "$rollup" ] || gh_read rollup pr view "$pr" "${R[@]}" --json statusCheckRollup || return 0
   ids=$(jq -r "$CI_JQ"' red' <<<"$rollup" 2>/dev/null) || return 0
   [ -n "$ids" ] && [ "$ids" != - ] || return 0
   [ "$repo" != "$pr_ref" ] || repo='{owner}/{repo}'
   "${LOST_RUNNER_BIN:-$LAND_BIN/ci-lost-runner}" "$repo" "$ids" 2>/dev/null | sed 's/^/; /' | tr -d '\n'
 }
 
-# checks_by_conclusion: after pr_checks_watch times out (rc 124), e.g. on a check run left
+# checks_by_conclusion: after the pr-checks-watch op times out (rc 124), e.g. on a check run left
 # IN_PROGRESS with a conclusion set (unity-core-playground#3115), judge the PR's statusCheckRollup by
 # each check's conclusion through pr-ci.sh's ci. Returns 0 when green (sets had_checks=yes), 1 to
 # watch again (still pending, a pass held by a re-run not started yet or an unlisted required check,
@@ -189,7 +189,7 @@ lost_runner_note() {
 # 2 when none is reported (sets out). Any other red, or a verdict it cannot read, stops at checks.
 checks_by_conclusion() {
   local rollup red queued runs
-  until pr_rollup_read rollup; do
+  until gh_read rollup pr view "$pr" "${R[@]}" --json statusCheckRollup; do
     net_error "$gh_err" || fail checks "reading the checks after the watch timed out: $(lastline "$gh_err")"
     net_retry "$gh_err"
   done
@@ -308,14 +308,14 @@ wait_checks() {
     wait_handoff; left=$((deadline - SECONDS))
     [ "$left" -gt 0 ] || fail checks "timed out waiting for checks after ${CHECKS_WAIT_TIMEOUT}s"
     rc=0
-    out=$(pr_checks_watch "$((left < CHECKS_WATCH_TIMEOUT ? left : CHECKS_WATCH_TIMEOUT))") || rc=$?
+    out=$(pr_op pr-checks-watch "$((left < CHECKS_WATCH_TIMEOUT ? left : CHECKS_WATCH_TIMEOUT))" "$CHECKS_PENDING_POLL") || rc=$?
     if [ "$rc" -eq 0 ]; then
       # gh counts a cancelled check as neither failed nor pending, so a watch whose only Checks is
       # a cancelled run exits 0 while the newer run on the head has no check yet, and GitHub then
       # refuses the merge (unity-core-playground#2166). An open run of its workflow on HEAD is that
       # newer run: wait on it at the queued cadence. With none, GitHub may not have registered the
       # replacement yet, so it is read CHECKS_TRIES times before the cancelled check is the verdict.
-      pr_checks_read listed --json name,bucket,workflow || jq -e 'type == "array"' <<<"$listed" >/dev/null 2>&1 || {
+      gh_read listed pr checks "$pr" "${R[@]}" --json name,bucket,workflow || jq -e 'type == "array"' <<<"$listed" >/dev/null 2>&1 || {
         net_error "$gh_err" || fail checks "reading the checks after the watch: $(lastline "$gh_err")"
         net_retry "$gh_err"
         continue
@@ -351,7 +351,7 @@ wait_checks() {
       # its template name, stays listed after the newer run went green; pr-ci.sh's reading of the rollup
       # drops it (dotfiles#2437, ar-3095). Green only when the rollup lists every cancelled name; a lost
       # connection reads again, and any other failed read leaves the cancelled check as the verdict.
-      if pr_rollup_read rollup; then
+      if gh_read rollup pr view "$pr" "${R[@]}" --json statusCheckRollup; then
         if [ "$(jq -r --slurpfile c <(printf '%s\n' "$cancelled") "$CI_JQ"' if ([.statusCheckRollup[]?.name] as $n | $c[0] | all(.name as $k | $n | index([$k])))
             then ci else "MISSING" end' <<<"$rollup" 2>/dev/null)" = PASS ]; then
           ! green_held "$listed" || { try=0; continue; }
@@ -382,14 +382,14 @@ wait_checks() {
       # read error, not a red check, so nobody goes to fix CI that is green. A names read that
       # exits non-zero but printed names still has its answer.
       read_err=''
-      pr_checks_read failed --json name,bucket -q '[.[] | select(.bucket == "fail" or .bucket == "cancel") | .name] | join(", ")' || [ -n "$failed" ] || read_err=$gh_err
+      gh_read failed pr checks "$pr" "${R[@]}" --json name,bucket -q '[.[] | select(.bucket == "fail" or .bucket == "cancel") | .name] | join(", ")' || [ -n "$failed" ] || read_err=$gh_err
       if [ -z "$failed" ]; then
         if ! net_error "$out" && ! net_error "$read_err"; then
           [ -z "$read_err" ] || fail checks "reading the failed checks: $(lastline "$read_err")"
           # Only skipping checks is no verdict: the run that reports the real check may not have a
           # check yet (playground #2682, 2026-11-15). Read as none reported, so the queued-runs count
           # below waits on it. A read that exits non-zero but printed its answer still has it.
-          pr_checks_read skipping --json bucket -q 'length > 0 and all(.bucket == "skipping")' || [ -n "$skipping" ] || {
+          gh_read skipping pr checks "$pr" "${R[@]}" --json bucket -q 'length > 0 and all(.bucket == "skipping")' || [ -n "$skipping" ] || {
             net_error "$gh_err" || fail checks "reading the checks: $(lastline "$gh_err")"
             net_retry "$gh_err"
             try=0
@@ -408,7 +408,7 @@ wait_checks() {
         # red (unity-core-playground#2492 lost the landing slot that way, 2026-11-21). Wait on the
         # newer run; a failed or unreadable look leaves the red as the verdict.
         # gh exits non-zero while a check fails, so a read that printed JSON still has its answer.
-        pr_checks_read stale --json name,bucket,workflow,event,completedAt,link -q 'map(select(.bucket == "fail"))' || true
+        gh_read stale pr checks "$pr" "${R[@]}" --json name,bucket,workflow,event,completedAt,link -q 'map(select(.bucket == "fail"))' || true
         if [ -n "$stale" ] && [ "$stale" != '[]' ]; then
           queued=$(newer_runs "$stale") || {
             net_error "$queued" || fail checks "$failed (reading the runs on the head: $(lastline "$queued"))"
@@ -491,18 +491,19 @@ outage_wait() {
 # new one: the merge-up push catch_up makes when the base moved on in a way its rules merge up for (a
 # synchronize event), else a close and reopen of the PR (a reopened event; tests.yml runs on it).
 outage_retrigger() {
+  local out
   if ! catch_up before; then
     echo "outage: the merge-up push starts the head's run"
     return 0
   fi
-  pr_reopen
+  out=$(pr_op pr-reopen) || fail checks "$out"
   echo "outage: closed and reopened #$pr, which starts the head's run"
 }
 
-# head_open_runs VAR: how many runs on HEAD have not completed, into VAR (pr_runs_read's status): what
+# head_open_runs VAR: how many runs on HEAD have not completed, into VAR (gh_read's status): what
 # wait_checks waits on while no check is listed, and what head_run_replaces keeps before the gate.
 head_open_runs() {
-  pr_runs_read "$1" --commit "$(git rev-parse HEAD)" --json status,conclusion -q '[.[] | select(.status != "completed" and (.conclusion // "") == "")] | length'
+  gh_read "$1" run list "${R[@]}" --commit "$(git rev-parse HEAD)" --json status,conclusion -q '[.[] | select(.status != "completed" and (.conclusion // "") == "")] | length'
 }
 
 # no_checks: none reported after CHECKS_TRIES polls and any first-run wait, on either forge. Lands
@@ -553,14 +554,14 @@ head_has_workflows() {
 
 # fj_wait_checks: Forgejo has no watch, and no event a script can await, so the head's statuses are
 # read once per CHECKS_PENDING_POLL while a status is pending, and CHECKS_POLL apart while none is
-# reported yet, through pr_head_checks and pr-ci.sh's ci (warning passes, each context by its newest run).
+# reported yet, through the pr-head-checks op and pr-ci.sh's ci (warning passes, each context by its newest run).
 fj_wait_checks() {
   local try st head deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT))
   head=$(git rev-parse HEAD)
   for ((try = 1; ; try++)); do
     wait_handoff
     [ "$SECONDS" -lt "$deadline" ] || fail checks "timed out waiting for checks after ${CHECKS_WAIT_TIMEOUT}s"
-    st=$(pr_head_checks "$head") || {
+    st=$(pr_op pr-head-checks "$head" 2>&1) || {
       net_error "$st" || fail checks "Forgejo status read: $(lastline "$st")"
       net_retry "$st"
       try=0
@@ -606,7 +607,7 @@ own_head() {
   tip=$(git ls-remote "$remote" "refs/heads/$head_ref" 2>/dev/null | awk -v r="refs/heads/$head_ref" '$2 == r { print $1 }') || tip=''
   if [ -n "$tip" ] && [ "$tip" = "$here" ]; then
     for ((try = 1; ; try++)); do
-      if out=$(pr_view headRefOid .headRefOid 2>&1); then
+      if out=$(pr_op pr-view headRefOid .headRefOid 2>&1); then
         if [ "$out" = "$here" ]; then
           head_oid=$here
           echo "head: the PR read the pushed head ${here:0:8} after $try polls"
@@ -636,7 +637,10 @@ checks_policy() {
   local repo="${pr_ref%#*}"
   strict=yes required=no queue=no
   [ "$repo" != "$pr_ref" ] || return 0
-  pr_branch_policy "$repo" "$base"
+  local k v
+  while read -r k v; do
+    case $k in strict | required | required_names | queue) printf -v "$k" '%s' "$v" ;; esac
+  done < <(pr_op branch-policy "$repo" "$base")
 }
 
 strict_checks() { checks_policy && [ "$strict" = yes ]; }
@@ -731,7 +735,7 @@ landing_blocker() {
     [ "$1" = merge-up ] || ! landing_marked HEAD || return 1
     own=$(own_files HEAD) && [ -n "$own" ] || return 1
   fi
-  list=$(pr_open_pending) && [ -n "$list" ] || return 1
+  list=$(pr_op pr-open-pending "$base" "$remote" "$QUEUE_STATUSES_FILE") && [ -n "$list" ] || return 1
   while read -r n oid; do
     git cat-file -e "$oid^{commit}" 2>/dev/null || repo_fetch . 0 "$remote" "$oid" >/dev/null 2>&1 || continue
     if [ "$2" = yes ]; then
@@ -782,7 +786,7 @@ pr_await_mergeable() {
   local head try
   head=$(git rev-parse HEAD)
   for ((try = 1; try <= CHECKS_TRIES; try++)); do
-    case "$(pr_view headRefOid,mergeable '.headRefOid + " " + .mergeable' 2>/dev/null)" in
+    case "$(pr_op pr-view headRefOid,mergeable '.headRefOid + " " + .mergeable' 2>/dev/null)" in
     "$head UNKNOWN" | "") ;;
     "$head "*) break ;;
     esac
@@ -803,7 +807,7 @@ head_checks_live() {
   repo_fetch . 0 "$remote" >/dev/null 2>&1 || return 1
   ! git merge-base --is-ancestor "$remote/$base" HEAD 2>/dev/null || return 1
   git merge-tree --write-tree --quiet HEAD "$remote/$base" >/dev/null 2>&1 || return 1
-  pr_checks_read live --json bucket -q 'if length == 0 then "none" elif all(.[]; .bucket == "pass" or .bucket == "pending" or .bucket == "skipping") then "live" else "stale" end' || true  # gh exits 8 while a check is pending
+  gh_read live pr checks "$pr" "${R[@]}" --json bucket -q 'if length == 0 then "none" elif all(.[]; .bucket == "pass" or .bucket == "pending" or .bucket == "skipping") then "live" else "stale" end' || true  # gh exits 8 while a check is pending
   if [ "$live" != live ] && ! { [ -z "$live" ] && net_error "$gh_err"; }; then
     why=$(head_run_replaces "$live") || return 1
   fi
@@ -833,7 +837,7 @@ head_run_replaces() {
     [[ $n =~ ^[1-9][0-9]*$ ]] || return 1
     echo "no check listed yet, but a run is open on the head" ;;
   stale)
-    pr_checks_read bad --json name,bucket,workflow,event,completedAt,link -q 'map(select(.bucket == "cancel")) + map(select(.bucket == "fail"))' || true  # gh exits 1 while a check fails
+    gh_read bad pr checks "$pr" "${R[@]}" --json name,bucket,workflow,event,completedAt,link -q 'map(select(.bucket == "cancel")) + map(select(.bucket == "fail"))' || true  # gh exits 1 while a check fails
     jq -e 'type == "array" and length > 0' <<<"$bad" >/dev/null 2>&1 || return 1
     while IFS= read -r c; do
       n=$(newer_runs "[$c]") && [[ $n =~ ^[1-9][0-9]*$ ]] || return 1

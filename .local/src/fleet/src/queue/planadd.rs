@@ -13,9 +13,9 @@ use super::planrun::Run;
 use super::planscan::realpath_m;
 use super::store;
 use super::story;
-use crate::ask::relay::Caller;
 use crate::json::Value;
 use crate::plans;
+use crate::store::caller::Caller;
 use std::path::Path;
 
 /// The flags `add --plan` refuses, each one naming a single item's work or a human's channel.

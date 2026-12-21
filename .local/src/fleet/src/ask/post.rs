@@ -5,10 +5,11 @@
 //! the delivery: the id on stdout, the card in an attended pane, or the answer with `--wait`.
 
 use super::due::Out;
-use super::reply::oneline;
 use super::sys::{self, run, Env, Opt};
 use super::view::{render_ask, Facts, Look};
-use super::{check, delay, floor, judge, options, route, scope, set, EX_BAD_CALL, EX_MISSING};
+use super::{check, delay, floor, judge, options, route, scope, EX_BAD_CALL, EX_MISSING};
+use crate::store::set;
+use crate::store::text::oneline;
 use crate::var;
 use agent_core::asks::{self, Ask, Scope};
 use std::fs;
