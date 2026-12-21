@@ -487,11 +487,12 @@ quarantine_gate() {
 # the merge-base, so what <base> changed since never reads as this PR's. Both accept a body line
 # "Dup: <row id> <name>..." as covering the copies it lists and "Bash: <row id> <tool>..." as covering the fleet
 # tools whose bash it grows (a grown function, file or call has no escape since ar-6688 P11), and only this script reads the boards:
-# the store's body-escapes op (src/land/body.rs escapes) holds the row rules.
+# the store's body-escapes op (src/land/body.rs escapes) holds the row rules, and refuses a "Bash:" line naming
+# a tool whose .local/bin entry is a Rust front (shape-grow refuses it too).
 # gate: al-shape-gate
 shape_gate() {
   local out rc=0 mb list
-  out=$(land_store body-escapes <<<"$body") || fail shape "$out"
+  out=$(land_store body-escapes -- "$remote/$base" <<<"$body") || fail shape "$out"
   if [ "$outage" -eq 0 ] && git grep -qF shape-grow HEAD -- .github/workflows .forgejo/workflows 2>/dev/null; then
     echo "shape: CI runs shape-grow, so the checks carry its verdict"
     return 0

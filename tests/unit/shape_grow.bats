@@ -877,6 +877,26 @@ sg() {
   assert_output "fleet-bench fleet_bash_lines grew 3->4 code lines: put the new logic in the fleet crate, or delete as many lines of this tool's bash"
 }
 
+@test "coupling: a Bash: line naming a tool whose .local/bin entry at the base is a Rust front fails, grown or not" {
+  real; fn .local/src/agent-land/lib/gates.sh gate 'true'; mkdir -p "$R/.local/bin"
+  ln -s ../src/fleet/target/release/agent-land "$R/.local/bin/agent-land"; a=$(commit)
+  fn .local/src/agent-land/lib/gates.sh gate 'true' 'echo more'; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" --body - "$a" "$b" <<<'Bash: ar-8090 agent-land'
+  assert_failure 1
+  assert_output - <<'EOF'
+agent-land fleet_bash_lines grew 3->4 code lines: put the new logic in the fleet crate, or delete as many lines of this tool's bash
+Bash: ar-8090 names agent-land, whose .local/bin entry is a Rust front: no Bash: line covers it
+EOF
+  run --separate-stderr "$SG" -C "$R" --body - "$a" "$a" <<<'Bash: ar-8090 agent-land'
+  assert_failure 1
+  assert_output 'Bash: ar-8090 names agent-land, whose .local/bin entry is a Rust front: no Bash: line covers it'
+  rm "$R/.local/bin/agent-land"; fn .local/bin/agent-land main 'true'; fn .local/src/agent-land/lib/gates.sh gate 'true'; c=$(commit)
+  fn .local/src/agent-land/lib/gates.sh gate 'true' 'echo more'; d=$(commit)
+  run --separate-stderr "$SG" -C "$R" --body - "$c" "$d" <<<'Bash: ar-8090 agent-land'
+  assert_success
+  assert_output --partial '[Bash: ar-8090]'
+}
+
 # The epic's closing proof (ar-6688 P11), on the real tree and the real conf. The ratchet stops growth; these
 # two stop the caps from being loosened and the tree's files from sitting over the file cap unseen (the kinds
 # of file shape-grow measures: shell, Python, Rust, bats, and the extensionless scripts of .local/bin). The
