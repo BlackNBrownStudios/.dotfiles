@@ -331,6 +331,30 @@ mod tests {
     }
 
     #[test]
+    fn item_add_passes_agent_queues_flags_and_adds_no_from() {
+        let t = Tree::build();
+        let Leaf::Backend(add) = &t.noun("item").unwrap().verb("add").unwrap().leaf else {
+            panic!("item add is the item-add row, which takes no flag")
+        };
+        let words = v(&[
+            "--running",
+            "--project",
+            "agent-runtime",
+            "--slug",
+            "t",
+            "--weight",
+            "light",
+            "--after",
+            "outbox/x",
+            "a task",
+        ]);
+        assert_eq!(
+            backend_argv(add, &words, "item add").unwrap(),
+            [v(&["add"]), words].concat()
+        );
+    }
+
+    #[test]
     fn a_backend_fills_its_target_and_keeps_its_confirm_word() {
         let t = Tree::build();
         let leaf = |n: &str, w: &str| match &t.noun(n).unwrap().verb(w).unwrap().leaf {

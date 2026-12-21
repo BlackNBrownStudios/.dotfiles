@@ -78,3 +78,4 @@
 .local/src/notes-cli   .config/priority/priorities.json
 .local/src/kblab       .local/bin/agentctl
 .local/src/kblab       tests/fixtures/kblab-routes.tsv
+.local/src/kblab       tests/fixtures/kblab-verbs.tsv

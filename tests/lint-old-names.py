@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Docs teach kblab (plan i-want-a-kblab-refactored-alpaca P7): a markdown file may not add a use of an old command a kblab leaf stands for.
+"""Docs teach kblab (plan i-want-a-kblab-refactored-alpaca P7): a markdown file may not add a use of an old command a kblab leaf stands for, nor of a kblab form the grammar refuses.
 
     lint-old-names.py --base REV [--root DIR]
     lint-old-names.py --list [--root DIR]
@@ -8,7 +8,7 @@
     lint-old-names.py --self-test
 
 The old names are tests/fixtures/kblab-routes.tsv (`<old> TAB kblab <noun> <verb>`), which the kblab
-crate's test `the_routes_fixture_is_the_trees` writes from its tree, so a leaf added or moved changes
+crate's test `the_docs_lint_fixtures_are_the_trees` writes from its tree, so a leaf added or moved changes
 what counts. A use is an old command at command position in a tracked markdown file (not under tests/,
 not the kblab crate, not a CHANGELOG): inside an inline code span, or a line of a shell fence (bash, sh,
 zsh, console, shell or no language), each `&&`, `||`, `|`, `;` or `$(` segment on its own, after any
@@ -19,10 +19,16 @@ or it has no other route; never for a common word (BARE_SKIP). A line that also 
 (a mapping) is not a use, nor is a span holding `\\|` or `[^` (a pattern a lint greps for), nor a line of
 an inventory (tests/doc_inventory.py), which names files and teaches no command.
 
+A refused form (ar-11073) is a `kblab <noun> <verb>` at command position that is not a leaf in
+tests/fixtures/kblab-verbs.tsv (the same test writes it), or one whose leaf is a row, which takes
+key=value, given a flag other than the grammar's own (`kblab item bump --priority high`). The base is
+read with its own list, so a leaf that stops taking what the docs teach fails too, not only a doc that
+teaches it wrong; every doc naming kblab is then counted, not only the changed ones.
+
 The rule: with --base, each changed file's count may not rise over its count at REV (a rename counts
 against its old path), so no PR edits a shared baseline; a rise fails and names each use with its kblab
-form. --list prints every use at head, `path:line: <old> -> <kblab form>` (the cleanup item's list);
---count prints the total (the plan's kblab_old_name_uses). --fix rewrites in place each use whose
+form. --list prints every old-name use at head, `path:line: <old> -> <kblab form>`, then every refused form
+(the cleanup item's list); --count prints the old-name total (the plan's kblab_old_name_uses). --fix rewrites in place each use whose
 kblab form's --dry-run runs the same program with the same words (a backend leaf), and leaves the rest
 (a row leaf, a --json swap, a bare name) to a person. Its output is a draft: a line that names the
 program for what it is (a reader, a writer, what a unit or script calls) keeps the old name, so review
@@ -43,6 +49,7 @@ from ratchet_git import ratchet_git, read_at, scratch_commit, scratch_put, scrat
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 ROUTES = os.path.join(HERE, "fixtures", "kblab-routes.tsv")
+VERBS = "tests/fixtures/kblab-verbs.tsv"
 SKIP_DIRS = ("tests/", ".local/src/kblab/")
 BARE_SKIP = {"notes", "sessions", "settings", "lessons", "ticket"}
 SHELL_FENCES = {"", "bash", "sh", "zsh", "console", "shell"}
@@ -53,6 +60,8 @@ SEGMENT = re.compile(r"&&|\|\||\||;|\$\(|\)")
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 WORD = re.compile(r"^[a-z][a-z0-9-]*$")
 PREFIX = {"sudo", "exec", "command", "!"}
+BUILTINS = {"help", "completion", "gaps"}
+ROW_FLAGS = {"--yes", "-y", "--json", "--dry-run", "--help", "-h"}
 
 
 def load_routes(path=ROUTES):
@@ -193,6 +202,35 @@ def uses(routes, text):
     return [(n, hit[0], hit[1]) for n, _, _, _, _, hit in old_hits(routes, text)]
 
 
+def load_verbs(text):
+    """`<noun> <verb>` -> row or tool, of a kblab-verbs.tsv text; empty when there is none."""
+    return dict(ln.split("\t", 1) for ln in (text or "").splitlines() if "\t" in ln)
+
+
+def refused(verbs, text):
+    """[(line number, the form, why)] of each kblab use the grammar refuses in a markdown text."""
+    out = []
+    nouns = {leaf.split()[0] for leaf in verbs}
+    for n, _, _, seg in command_pieces(blank_inventory(text)):
+        ws = [w[2] for w in words(seg)]
+        while ws and (ASSIGN.match(ws[0]) or ws[0] in PREFIX):
+            ws.pop(0)
+        if len(ws) < 3 or os.path.basename(ws[0]) != "kblab" or not WORD.match(ws[1]) or not WORD.match(ws[2]):
+            continue
+        leaf = f"{ws[1]} {ws[2]}"
+        if ws[1] not in nouns:
+            if ws[1] not in BUILTINS:
+                out.append((n, f"kblab {leaf}", ["no such noun: kblab help"]))
+        elif leaf not in verbs:
+            out.append((n, f"kblab {leaf}", [f"no such verb: kblab {ws[1]}"]))
+        elif verbs[leaf] == "row":
+            for flag in (w.strip("[]").split("=")[0] for w in ws[3:]):
+                if flag.startswith("-") and flag not in ROW_FLAGS:
+                    out.append((n, f"kblab {leaf} {flag}", [f"it takes key=value: kblab {leaf} --help"]))
+                    break
+    return out
+
+
 def positionals(argv):
     """argv's words that are not a flag or a `--flag`'s value, in order."""
     out, skip = [], False
@@ -304,26 +342,38 @@ def form(news):
     return " or ".join(news)
 
 
-def docs_ratchet(root, base, routes):
+def rise(root, base, files, now_uses, was_uses, what):
+    """1 when a file's count of uses rose over its count at base, each new one named; else 0."""
     rc = 0
-    for path, was in sorted(changed_docs(root, base)):
-        text = read_at(root, path)
-        if text is None:
-            continue
-        now = uses(routes, text)
-        before = uses(routes, read_at(root, was, base) or "") if was else []
+    for path, was in sorted(files):
+        now = now_uses(read_at(root, path) or "")
+        before = was_uses(read_at(root, was, base) or "") if now and was else []
         if len(now) <= len(before):
             continue
         rc = 1
-        left = collections.Counter(old for _, old, _ in before)
-        print(f"old-names: {path} has {len(now)} old command uses, {len(before)} at {base[:12]}; teach the kblab form:", file=sys.stderr)
-        for n, old, news in now:
-            if left[old]:
-                left[old] -= 1
+        left = collections.Counter(use for _, use, _ in before)
+        print(f"old-names: {path} has {len(now)} {what[0]}, {len(before)} at {base[:12]}; {what[1]}:", file=sys.stderr)
+        for n, use, news in now:
+            if left[use]:
+                left[use] -= 1
                 continue
-            print(f"  {path}:{n}: {old} -> {form(news)}", file=sys.stderr)
+            print(f"  {path}:{n}: {use} -> {form(news)}", file=sys.stderr)
+    return rc
+
+
+def docs_ratchet(root, base, routes):
+    docs = changed_docs(root, base)
+    old = functools.partial(uses, routes)
+    rc = rise(root, base, docs, old, old, ("old command uses", "teach the kblab form"))
+    head = load_verbs(read_at(root, VERBS))
+    was = load_verbs(read_at(root, VERBS, base)) or head
+    if was != head:
+        moved = {p for p, _ in docs}
+        docs = docs + [(p, p) for p in head_files(root) if p not in moved]
+    rc |= rise(root, base, docs, functools.partial(refused, head), functools.partial(refused, was),
+               ("kblab forms the grammar refuses", "write one it takes, or give the leaf what they pass"))
     if rc == 0:
-        print(f"old-names: no changed doc adds an old command use since {base[:12]}")
+        print(f"old-names: no doc adds an old command use or a refused kblab form since {base[:12]}")
     return rc
 
 
@@ -360,6 +410,21 @@ def controls():
     expect("`agent-notify (list\\|held)`\n", [], "a pattern a lint greps for")
     expect("`fleet-sessions [^ ]*`\n", [], "a pattern with a negated class")
     expect("<!-- inventory -->\n| `agent-land` |\n# Next\n`agent-land`\n", ["agent-land"], "an inventory, up to its next heading")
+
+    leaves = load_verbs("item add\ttool\nitem bump\trow\n")
+
+    def refuses(text, want, why):
+        got = [use for _, use, _ in refused(leaves, text)]
+        if got != want:
+            fails.append(f"{why}: refused {got}, want {want}")
+
+    refuses("`kblab item bump x --priority high`\n", ["kblab item bump --priority"], "a flag on a row")
+    refuses("`kblab item bump x [--priority=high]`\n", ["kblab item bump --priority"], "an optional flag on a row")
+    refuses("```bash\nA=1 kblab item nosuch x\n```\n", ["kblab item nosuch"], "a verb the noun lacks")
+    refuses("`kblab nosuch list`\n", ["kblab nosuch list"], "a noun the tree lacks")
+    refuses("`kblab item bump x priority=high --yes --dry-run`\n", [], "a row's key=value and the grammar's flags")
+    refuses("`kblab item add --running \"x\"`\n", [], "a tool's own flag")
+    refuses("`kblab <noun> <verb>`, `kblab completion zsh`, `kblab item`\n", [], "the grammar, a built-in and a noun")
 
     d = tempfile.mkdtemp(prefix="old-names.")
     me = os.path.abspath(__file__)
@@ -400,6 +465,19 @@ def controls():
         rc, out = run("--count")
         if rc != 0 or out.strip() != "3":
             fails.append(f"--count counts head: rc {rc}: {out}")
+        put("docs/new.md", "")
+        put(VERBS, "item add\ttool\nitem bump\trow\n")
+        put("docs/k.md", "`kblab item add --running`\n")
+        commit()
+        put("docs/new.md", "`kblab item bump --priority high`\n")
+        rc, out = run("--base", "HEAD")
+        if rc != 1 or "kblab item bump --priority -> it takes key=value" not in out:
+            fails.append(f"a new refused form fails: rc {rc}: {out}")
+        put("docs/new.md", "")
+        put(VERBS, "item add\trow\nitem bump\trow\n")
+        rc, out = run("--base", "HEAD")
+        if rc != 1 or "docs/k.md:1: kblab item add --running" not in out:
+            fails.append(f"a leaf that stops taking what an unchanged doc teaches fails: rc {rc}: {out}")
         rc, _ = run()
         if rc != 2:
             fails.append(f"no mode refuses: rc {rc}")
@@ -455,12 +533,15 @@ def main():
             ratchet_git(a.root, "rev-parse", "--verify", "-q", a.base + "^{commit}")
             return docs_ratchet(a.root, a.base, routes)
         if a.list or a.count:
-            total = 0
+            total, verbs = 0, load_verbs(read_at(a.root, VERBS))
             for path in sorted(head_files(a.root)):
                 for n, old, news in uses(routes, read_at(a.root, path) or ""):
                     total += 1
                     if a.list:
                         print(f"{path}:{n}: {old} -> {form(news)}")
+                if a.list:
+                    for n, use, news in refused(verbs, read_at(a.root, path) or ""):
+                        print(f"{path}:{n}: {use} -> {form(news)}")
             if a.count:
                 print(total)
             return 0
