@@ -155,12 +155,23 @@ impl Writer {
     /// `item:` detail starts [`WALK_ITEM`]), while `notes-admit-walk` is on. The walk tags that row
     /// and drops it before it ends, which it cannot do to an outbox line (ask HyR3Vo, ar-9999).
     /// The `epic: new` of a plan the human approved in this session files at once too
-    /// ([`Writer::approved_plan_epic`]), and so does a plan's phase row ([`Writer::plan_phase_row`]).
+    /// ([`Writer::approved_plan_epic`]), and so does a plan's phase row ([`Writer::plan_phase_row`])
+    /// and agent-land's record row of a merged PR ([`Writer::landed_row`]).
     pub(super) fn inboxes_row(&self, text: &str, details: &[String]) -> bool {
         self.inboxes()
             && !self.walk_story(details)
             && !self.approved_plan_epic(text)
             && !self.plan_phase_row()
+            && !self.landed_row()
+    }
+
+    /// agent-land's record row (the vouched `--origin agent-land`) of a PR it merged for an item
+    /// with no board row, while `notes-admit-landed` is on: agent-land closes it in the same
+    /// landing with the merge as proof, so the version roll and `hub releases check` name the PR
+    /// (ar-10649). It records work already done, so triage, the evidence gate and the pause have
+    /// nothing to decide, and an outbox line would have no id to close.
+    pub(super) fn landed_row(&self) -> bool {
+        self.name.as_deref() == Some(ORIGIN_LANDED) && admission::exempt(admission::ADMIT_LANDED)
     }
 
     /// A phase row of `agent-queue add --plan` (the vouched `--origin plan`), while

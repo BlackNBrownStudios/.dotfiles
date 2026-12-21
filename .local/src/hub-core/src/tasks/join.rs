@@ -202,7 +202,8 @@ fn line_row(l: &Line) -> Row {
         .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
         .map(|t| t.format("%Y-%m-%d").to_string());
     Row {
-        project: Some(l.from.clone()).filter(|p| p != "outbox"),
+        profile: l.profile.clone(),
+        project: l.owner.as_ref().map(|_| l.from.clone()),
         owner: l.owner.clone(),
         state: "open".into(),
         row_text: l.text.full().to_string(),
@@ -384,6 +385,7 @@ mod tests {
 
     fn line(raw: &str) -> Line {
         Line {
+            profile: "home".into(),
             from: "outbox".into(),
             owner: None,
             raw_line: raw.into(),
@@ -677,6 +679,7 @@ mod tests {
         let rows = run(&f, &[], &[l, line("- from the outbox")], &[]);
         let a = stage(&rows, "dotfiles:- fix the thing");
         assert_eq!(a.stage, "inbox");
+        assert_eq!(a.profile, "home");
         assert_eq!(a.project.as_deref(), Some("dotfiles"));
         assert_eq!(a.who(), "human");
         assert_eq!(a.source.as_deref(), Some("capture"));
@@ -689,8 +692,10 @@ mod tests {
         let f = feed(vec![], vec![]);
         let mut a = line("- check CI");
         a.from = "dotfiles".into();
+        a.owner = Some("human".into());
         let mut b = line("- check CI");
         b.from = "game".into();
+        b.owner = Some("human".into());
         let rows = run(&f, &[], &[a, b], &[]);
         let keys: std::collections::BTreeSet<String> = rows.iter().map(Row::key).collect();
         assert_eq!(keys.len(), 2);

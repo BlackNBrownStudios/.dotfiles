@@ -77,44 +77,69 @@ impl App {
         }
     }
 
-    /// Run what the Flow tab's action menu took, through the write its agent-web button makes:
-    /// an action-table row (a session row on the live session holding the item, found now), a
-    /// board write, or a project switch. Each is audited as the web audits it.
+    pub(super) fn project_menu_key(&mut self, k: KeyEvent) -> bool {
+        if let Some(menu) = self.pv.menu.as_mut() {
+            match menu.key(k.code) {
+                crate::actmenu::Took::Close => self.pv.menu = None,
+                crate::actmenu::Took::Run(label, crate::actmenu::Run::Table { name, args }) => {
+                    self.pv.menu = None;
+                    self.project_act(label, name, args);
+                }
+                _ => {}
+            }
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn project_write_key(
+        &mut self,
+        k: KeyEvent,
+        cards: &[hub_core::projects::Card],
+    ) -> bool {
+        if let (KeyCode::Char(key @ ('P' | 'I')), true) = (k.code, self.list_keys_free()) {
+            if let Some(c) = self.pv.selected(cards) {
+                let (profile, name) = (c.profile.clone(), c.project.clone());
+                if key == 'P' {
+                    self.prio_act(profile, name, hub_core::projects::next_prio(&c.prio));
+                } else {
+                    self.intake_act(profile, name, hub_core::projects::next_intake(&c.intake));
+                }
+            }
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn queue_bump(&mut self, slug: String, prio: &'static str) {
+        self.run_menu(
+            format!("bump {slug} to {prio}"),
+            crate::actmenu::Run::Table {
+                name: "item-bump",
+                args: action_table::Args::from([
+                    ("target".into(), slug),
+                    ("priority".into(), prio.into()),
+                ]),
+            },
+        );
+    }
+
+    /// Run the menu's row with the shared audit writer. Session actions resolve the live
+    /// session holding the item when the worker runs.
     pub(super) fn run_menu(&mut self, label: String, run: crate::actmenu::Run) {
         use crate::actmenu::Run;
         let gather = self.seams.gather;
-        match run {
-            Run::Table { name, args } => {
+        let (name, mut args) = match run {
+            Run::Table { name, args } => (name, args),
+            Run::Board(w) => ("board-write", w.action_args()),
+        };
+        self.queue_act(label, move |r| {
+            if action_table::find(name).is_some_and(|d| d.on == action_table::Record::Session) {
                 let target = args.get("target").cloned().unwrap_or_default();
-                self.queue_act(label, None, move |r| {
-                    let mut args = args;
-                    if action_table::find(name)
-                        .is_some_and(|d| d.on == action_table::Record::Session)
-                    {
-                        let at = crate::queuetab::acts::session_of(&gather(r), &target)?;
-                        args.insert("target".into(), at);
-                    }
-                    let actor = hub_core::audit::local_actor();
-                    let ctx = super::table_ctx(r, gather, &actor);
-                    action_table::run_named(name, &args, true, &ctx).map_err(String::from)
-                });
+                let at = crate::queuetab::acts::session_of(&gather(r), &target)?;
+                args.insert("target".into(), at);
             }
-            Run::Board(w) => {
-                let e = w.audit_entry(&hub_core::audit::local_actor(), "hub");
-                self.queue_act(label, Some(e), move |r| hub_core::tasks::apply(r, &w));
-            }
-            Run::Switch {
-                profile,
-                project,
-                field,
-                value,
-            } => {
-                let e = entry("project.switched", &project)
-                    .to(serde_json::json!({ "profile": profile, "field": field, "value": value }));
-                self.queue_act(label, Some(e), move |r| {
-                    hub_core::projects::set_switch(r, &profile, &project, field, value)
-                });
-            }
-        }
+            run_table(r, gather, name, &args)
+        });
     }
 }

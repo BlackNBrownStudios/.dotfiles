@@ -103,7 +103,7 @@ setup() {
   export DISPATCH_PROFILES=bnb
   # The tuning these cases are written against: the code defaults of the keys the agentctl conf sets
   # hold every start ("a key the conf sets gets a neutral default"), and the sandbox has no conf.
-  export ACCT_FLEET_CAP=25 DISPATCH_MAX_LOAD=0.7 DISPATCH_LOW_WATER=3
+  export ACCT_FLEET_CAP=25 DISPATCH_MAX_LOAD=0.7
   export DISPATCH_PROJECT_MAP="$SANDBOX/map.json"
   export DISPATCH_POLICY="$SANDBOX/policy.md"
   export DISPATCH_WORKERS="$SANDBOX/workers.json"
@@ -196,8 +196,8 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
 }
 
 # class_floors <requested min_live> <cleanup min_live> [game min_live] -> a classes.json mix with those
-# minimums: the board top-up above the low water reads them (class_gap, and project_gaps for the third, a
-# `game` project class). A case that never calls it has no mix, so no floor.
+# minimums: the queue's mix ranks by them, and project_gaps (floor_shortfall) reads the third, a `game`
+# project class. A case that never calls it has no mix.
 class_floors() {
   export AGENT_QUEUE_CLASSES="$SANDBOX/classes.json"
   # bounded: a test fixture value

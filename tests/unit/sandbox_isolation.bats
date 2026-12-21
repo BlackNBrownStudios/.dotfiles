@@ -125,28 +125,25 @@ setup() {
   assert_called 'agent-notify -p high -t probe fixture page'
 }
 
-# A tool whose bash entry is gone but whose folder stays (agent-queue after P94: docs and migrate) once took the
-# per-test copy, about 6 MB a sandbox in a 1g /tmp tmpfs, and two hosted fast-tier shards ran out of it (ar-10895).
-@test "sandbox_split_tool hard links a Rust-whole front into each sandbox and copies no folder, even when one remains" {
-  local root="$BATS_TEST_TMPDIR/repo" runs="$BATS_TEST_TMPDIR/run" t
-  mkdir -p "$root/.local/bin" "$root/.local/src/fleet/target/release" "$root/.local/src/whole/docs" "$root/.local/src/split" "$runs"
-  for t in whole split; do
-    printf '#!/bin/sh\necho %s front\n' "$t" > "$root/.local/src/fleet/target/release/$t"
-    chmod +x "$root/.local/src/fleet/target/release/$t"
-    ln -s "../src/fleet/target/release/$t" "$root/.local/bin/$t"
-  done
-  echo contract > "$root/.local/src/whole/docs/contract.md"
-  printf '#!/bin/sh\necho split entry\n' > "$root/.local/src/split/split"
-  local a="$BATS_TEST_TMPDIR/a" b="$BATS_TEST_TMPDIR/b"
-  for SANDBOX in "$a" "$b"; do
-    REPO_ROOT="$root" BATS_RUN_TMPDIR="$runs" sandbox_split_tool whole
-    REPO_ROOT="$root" BATS_RUN_TMPDIR="$runs" sandbox_split_tool split
-  done
-  [ "$(stat -c %h "$b/src/fleet/target/release/whole")" = 3 ] || fail "the whole front is not one inode a run: $(stat -c %h "$b/src/fleet/target/release/whole") links"
-  [ ! -e "$b/src/whole" ] || fail "the Rust-whole tool's folder was copied into the sandbox"
-  run "$b/bin/whole"
-  assert_output 'whole front'
-  # A tool that still has its bash entry keeps the per-test copy its front finds the entry beside.
-  [ -f "$b/src/split/split" ] || fail "the split tool's entry was not copied"
-  [ "$(stat -c %h "$b/src/fleet/target/release/split")" = 1 ] || fail "the split front is shared, but its entry is per test"
+# A Rust-whole tool keeps a folder of docs (agent-queue: docs/, migrate/), and a per-test copy of its front
+# filled a 163-test shard's 1 GB tmpfs /tmp (#6631): its front is the run's one copy, hard linked.
+@test "sandbox_split_tool lays a Rust-whole tool's front as the run's one copy, even with a docs folder" {
+  [ -x "$REPO_ROOT/.local/src/fleet/target/release/agent-queue" ] || skip "the Rust fronts are not built"
+  [ -d "$REPO_ROOT/.local/src/agent-queue" ] && [ ! -e "$REPO_ROOT/.local/src/agent-queue/agent-queue" ]
+  sandbox_split_tool agent-queue
+  [ "$(stat -c %h "$SANDBOX/src/fleet/target/release/agent-queue")" -gt 1 ]
+}
+
+# sandbox_split_tool copied a crate's git-ignored cargo target/ (agent-core's, about 240 MB) into every
+# test's sandbox, and one bats run filled the 8 GB /tmp tmpfs (2026-12-20, ar-10898).
+@test "sandbox_split_tool copies a tool's folder without its cargo target/" {
+  local root="$BATS_TEST_TMPDIR/repo"
+  mkdir -p "$root/.local/src/faketool/src" "$root/.local/src/faketool/target/release" "$root/.local/bin"
+  printf '#!/bin/sh\n' > "$root/.local/src/faketool/faketool"
+  : > "$root/.local/src/faketool/src/lib.rs"
+  : > "$root/.local/src/faketool/target/release/faketool"
+  REPO_ROOT="$root" sandbox_split_tool faketool
+  [ -f "$SANDBOX/src/faketool/faketool" ]
+  [ -f "$SANDBOX/src/faketool/src/lib.rs" ]
+  [ ! -e "$SANDBOX/src/faketool/target" ]
 }

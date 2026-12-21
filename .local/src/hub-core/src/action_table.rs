@@ -57,6 +57,8 @@ pub enum Record {
     Dispatch,
     /// One queue item, by its slug.
     Item,
+    /// One task on a project board.
+    Board,
     /// One line the shepherd says is due.
     Due,
     /// One Sentinel watch.
@@ -123,6 +125,8 @@ pub enum Kind {
     /// One line of free text up to `TEXT_MAX` (a capture, a title, a note's line as the page
     /// read it): no control character but a tab.
     Line,
+    /// Board text without a length cap; the board writer checks which fields accept lines.
+    BoardText,
     /// Free text over several lines up to `BODY_MAX` (a queue item's task as the human typed
     /// it): no control character but a newline, a carriage return or a tab.
     Body,
@@ -786,9 +790,11 @@ fn project_and_setting_rows() -> Vec<Def> {
     ]
 }
 
+mod board_rows;
 mod hold_rows;
 mod item_rows;
 mod write_rows;
+pub use board_rows::board_write;
 
 /// Every action, in the order a page lists them.
 pub fn table() -> Vec<Def> {
@@ -804,6 +810,7 @@ pub fn table() -> Vec<Def> {
     t.extend(intake::rows());
     t.extend(notes::rows());
     t.extend(write_rows::rows());
+    t.extend(board_rows::rows());
     t
 }
 
@@ -831,6 +838,9 @@ fn valid(kind: Kind, v: &str) -> bool {
         Kind::Line => {
             v.chars().count() <= TEXT_MAX && !v.chars().any(|c| c.is_control() && c != '\t')
         }
+        Kind::BoardText => !v
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\t' | '\n' | '\r')),
         Kind::Body => {
             v.chars().count() <= BODY_MAX
                 && !v
@@ -939,6 +949,7 @@ fn run_row(def: &Def, args: &Args, confirmed: bool, ctx: &Ctx) -> Result<String,
 #[cfg(test)]
 mod tests {
     mod audit_rows;
+    mod board_rows;
     mod hints;
     mod hold_rows;
     mod item_rows;

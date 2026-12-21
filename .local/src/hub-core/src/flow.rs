@@ -816,7 +816,7 @@ fn held_words(held: &[Held], top: usize) -> String {
 
 /// The promote stage over 24h, from the snapshot's `promote_24h`: what it promoted, the rows it held
 /// and refused, when it last promoted, the lease holder that runs it, the boards it took from, the
-/// queue against the low water that drives the top-up, and the top reasons it held or refused rows.
+/// queued count, and the top reasons it held or refused rows.
 /// A missing block says so, never a blank box.
 fn promote_lines(s: &Step) -> Vec<Fact> {
     let Some(p) = s.promote_24h.as_ref() else {
@@ -856,14 +856,6 @@ fn promote_lines(s: &Step) -> Vec<Fact> {
     if let Some(q) = p.queued {
         facts.push(fact("Queued", q.to_string()));
     }
-    facts.push(fact(
-        "Low water",
-        match p.low_water {
-            None => format!("{NOT_READ} (settings dispatch.LOW_WATER)"),
-            Some(0) => "0: a pass fills only an empty queue".into(),
-            Some(lw) => format!("{lw}: each pass tops the runnable queue up to it"),
-        },
-    ));
     facts.extend(p.why_top.iter().map(|w| {
         let mut a = w.state.clone();
         if let Some(c) = a.get_mut(0..1) {

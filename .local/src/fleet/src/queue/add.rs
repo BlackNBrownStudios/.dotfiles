@@ -118,6 +118,8 @@ pub(super) struct Setting {
     entry: PathBuf,
     bin: PathBuf,
     pub(super) map: PathBuf,
+    /// A page read (`list --cached`): the glue answers a PR from the open list it has, however stale.
+    stale_pr: bool,
 }
 
 impl Setting {
@@ -125,6 +127,19 @@ impl Setting {
     /// runs for a read it leaves to the shared libs.
     pub(super) fn entry(&self) -> &Path {
         &self.entry
+    }
+
+    /// This setting with `entry` as the glue program, for a caller whose own exe is not agent-queue.
+    pub(super) fn with_entry(self, entry: PathBuf) -> Setting {
+        Setting { entry, ..self }
+    }
+
+    /// This setting for a page read: the PR holds it evaluates take the open-PR list as it is (ar-9980).
+    pub(super) fn with_stale_pr(self) -> Setting {
+        Setting {
+            stale_pr: true,
+            ..self
+        }
     }
 
     /// The lib an item event sources for its dispatch wake (item_event's --wake-lib).
@@ -149,7 +164,7 @@ impl Setting {
     }
 }
 
-pub(super) fn env(k: &str) -> Option<String> {
+pub(crate) fn env(k: &str) -> Option<String> {
     std::env::var(k).ok().filter(|v| !v.is_empty())
 }
 
@@ -350,6 +365,7 @@ pub(super) fn settings(exe: &Path) -> Result<Setting, String> {
         entry: exe.to_path_buf(),
         bin: local.join("bin"),
         map,
+        stale_pr: false,
     })
 }
 
@@ -428,6 +444,9 @@ pub(super) fn hold_world(s: &Setting) -> Vec<String> {
     ];
     if let Some(now) = env("AGENT_QUEUE_NOW") {
         v.push(("--now", now));
+    }
+    if s.stale_pr {
+        v.push(("--pr-stale", "1".into()));
     }
     v.into_iter()
         .flat_map(|(k, x)| [k.to_string(), x])
@@ -922,6 +941,7 @@ mod tests {
             entry: "/src/fleet/target/release/agent-queue".into(),
             bin: "/bin".into(),
             map: "/map.json".into(),
+            stale_pr: false,
         };
         let a = Args {
             mode: "oneshot".into(),

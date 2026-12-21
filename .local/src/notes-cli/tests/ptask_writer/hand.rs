@@ -348,3 +348,77 @@ fn a_focus_ends_on_its_hours_and_then_reads_as_none() {
         .status
         .success());
 }
+
+/// The fixture admission table with `id` turned off, written into this HOME; its path.
+fn admission_off(h: &Home, id: &str) -> String {
+    let mut table: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(super::caller::ADMISSION_FILE).unwrap()).unwrap();
+    for r in table["exemptions"].as_array_mut().expect("admission rows") {
+        if r["id"] == id {
+            r["active"] = serde_json::Value::Bool(false);
+        }
+    }
+    let off = h.0.join("admission-off.json");
+    fs::write(&off, serde_json::to_string(&table).unwrap()).unwrap();
+    off.to_string_lossy().into_owned()
+}
+
+#[test]
+fn agent_lands_record_row_of_a_merged_pr_files_at_once_or_not_at_all() {
+    let h = Home::new("hand-landed");
+    let land = |script: &str, env: &[(&str, &str)], text: &str| {
+        add_from(
+            &h,
+            script,
+            env,
+            &["--owner", "agent"],
+            &["--origin", "agent-land", "--detail", "item: s1"],
+            text,
+        )
+    };
+    // While notes-admit-landed is on, agent-land's row of a PR it merged for a rowless item is
+    // filed at once, whether triage reads the outbox or not (ar-10649): no outbox, no cause.
+    for (env, text) in [
+        (&[HAND][..], "test(ui): session fix #high #size/s"),
+        (
+            &[("AGENT_QUEUE_ITEM", "s1")][..],
+            "test(ui): item fix #high #size/s",
+        ),
+        (
+            &[HAND, TRIAGE_OFF][..],
+            "test(ui): triage off #high #size/s",
+        ),
+    ] {
+        ok(&land("agent-land", env, text));
+    }
+    assert_eq!(ids(&h.sheet()).len(), 3, "{}", h.sheet());
+    assert!(outbox(&h).is_empty(), "{}", outbox(&h));
+    // NEGATIVE CONTROL: a script not named agent-land does not vouch for the origin, so its row
+    // waits in the outbox as any session's does.
+    let o = land(
+        "other",
+        &[HAND],
+        "test(ui): forged landed row #high #size/s",
+    );
+    assert_eq!(o.status.code(), Some(4), "{}", stderr(&o));
+    // With the row off the add is refused and nothing is written: an outbox line would be filed
+    // later as an open row agent-land never closes.
+    let off = admission_off(&h, "notes-admit-landed");
+    let o = land(
+        "agent-land",
+        &[HAND, ("AGENT_ADMISSION_FILE", off.as_str())],
+        "test(ui): landed while the row is off #high #size/s",
+    );
+    assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
+    assert!(
+        stderr(&o).contains("notes-admit-landed is off"),
+        "{}",
+        stderr(&o)
+    );
+    assert_eq!(ids(&h.sheet()).len(), 3, "{}", h.sheet());
+    assert!(
+        !outbox(&h).contains("while the row is off"),
+        "{}",
+        outbox(&h)
+    );
+}
