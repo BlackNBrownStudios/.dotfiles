@@ -155,7 +155,7 @@ room_fits() {
   [ -z "$rows" ] || acct_room || ACCT_RC=$?   # once for every item's route (host_agent), as unplaced reads it: unread, each item read it, 1 s each
   [ -z "$kept" ] || [ -z "$ACCT_ROWS" ] || [ -s "$kept" ] || printf '%s' "$ACCT_ROWS" >"$kept"
   budget[.]=$(( UNITS_FREE > 0 ? UNITS_FREE : 0 )); left=${budget[.]}
-  for place in "${!HOST_ROOM[@]}"; do budget[$place]=$(host_free "$place"); left=$(( left + ${budget[$place]} )); done
+  for place in $(probed_workers); do budget[$place]=$(host_free "$place"); left=$(( left + ${budget[$place]} )); done
   while read -r slug w p; do
     [ -n "$slug" ] && [ "$n" -lt "$2" ] && [ "$left" -gt 0 ] || break
     it=$(jq -cn --arg s "$slug" 'first(inputs | select(.slug == $s))' <<<"$1")
@@ -749,7 +749,8 @@ cmd_run() {
   fi
   pass_mark floors
   if [ "$room" -le 0 ]; then
-    local full="$live of $TARGET run units (this machine's memory room ${HOLDER_FREE:-unread})${HOST_ROOM[*]:+, every fleet worker full}"
+    local workers; workers=$(probed_workers)
+    local full="$live of $TARGET run units (this machine's memory room ${HOLDER_FREE:-unread})${workers:+, every fleet worker full}"
     [ "$gap" -gt 0 ] || full="$TOTAL_LIVE live sessions, the pace target is $TARGET$NEEDS_NOTE"
     # No red, chain or sprint floor goes past a full fleet: their items start first once room frees (pass_order),
     # through the same load, memory and weekly pace gates as any start (plan floors-obey-load P1).
