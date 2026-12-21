@@ -27,6 +27,10 @@ while [ $# -gt 0 ]; do
 done
 tree="${m%/.local/src/fleet/Cargo.toml}" bin="${REAL_BIN:-}"
 [ -x "$tree/verdict" ] && bin="$tree/verdict"
+# TICK_ON: a fleet pass rewrites the live document while that tree builds
+if [ "$tree" = "${TICK_ON:-}" ]; then
+  jq -c '.sessions[].idle_min = 1' "$FLEET_STATE_FILE" >"$FLEET_STATE_FILE.new" && mv "$FLEET_STATE_FILE.new" "$FLEET_STATE_FILE"
+fi
 [ -n "$bin" ] && mkdir -p "$t/debug" && cp -L "$bin" "$t/debug/fleet-sessions"
 EOF
   chmod +x "$CARGO"
@@ -115,6 +119,15 @@ EOF
   assert_success
 }
 
+@test "fleet-close-diff: both versions read one copy of the state document, however long the second build takes" {
+  version "$BATS_TEST_TMPDIR/a" "$KEEP"
+  version "$BATS_TEST_TMPDIR/b" "$KEEP"
+  TICK_ON="$BATS_TEST_TMPDIR/b" run --separate-stderr "$DIFF" "$BATS_TEST_TMPDIR/a" "$BATS_TEST_TMPDIR/b"
+  assert_success
+  # the document did change under the run
+  [ "$(jq '.sessions[1].idle_min' "$FLEET_STATE_FILE")" = 1 ]
+}
+
 @test "fleet-close-diff: rows with no session id are keyed by target" {
   jq -n '{sessions: [
     {session_id: null, target: "lab/a:1", bucket: "DONE", idle_min: 5, age_min: 500},
@@ -130,7 +143,16 @@ EOF
   # Against a stub that closes everything as s2 reads, HEAD's real flow shows: s1, quiet 5m, waits out the
   # timer, and s2, quiet 90m, already closes.
   version "$BATS_TEST_TMPDIR/all" '.close = {verdict: "now", why: "quiet 90m, nothing to land"}'
-  REAL_BIN="$REPO_ROOT/.local/bin/fleet-sessions" run --separate-stderr "$DIFF" HEAD "$BATS_TEST_TMPDIR/all"
+  # HEAD of a repo holding just HEAD's flow: CI's checkout is a partial clone with no network in the
+  # test container, so `git archive` of this repo cannot fetch the blobs it skipped.
+  local rev="$BATS_TEST_TMPDIR/rev" f
+  for f in fleet-sessions lib/state.sh; do
+    install -D "$REPO_ROOT/.local/src/fleet-sessions/$f" "$rev/.local/src/fleet-sessions/$f"
+  done
+  git init -q "$rev"
+  git -C "$rev" add -A
+  git -C "$rev" -c user.name=t -c user.email=t@example.invalid commit -qm flow
+  GIT_DIR="$rev/.git" REAL_BIN="$REPO_ROOT/.local/bin/fleet-sessions" run --separate-stderr "$DIFF" HEAD "$BATS_TEST_TMPDIR/all"
   assert_failure 1
   assert_output $'lab/a:1\tDONE\tafter -> now\tquiet 5m of 60m -> quiet 90m, nothing to land'
   refute_output --partial 'lab/b:1'

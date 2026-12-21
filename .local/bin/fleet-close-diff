@@ -25,6 +25,10 @@ self=0
 mkdir -p "${XDG_CACHE_HOME:-$HOME/.cache}/fleet-close-diff"
 tmp="$(mktemp -d "${XDG_CACHE_HOME:-$HOME/.cache}/fleet-close-diff/XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
+# One copy for both sides: a pass rewrites the document while a side builds, and two reads would
+# report its new facts as verdict changes.
+cp "$state" "$tmp/state.json"
+state="$tmp/state.json"
 # shellcheck source=../lib/build-scope.sh
 . "$(dirname "$(readlink -f "$0")")/../lib/build-scope.sh"
 
