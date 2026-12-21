@@ -16,7 +16,7 @@ setup() {
   mkdir -p "$HOME" "$BIN" "$XDG_RUNTIME_DIR"
   ln -s "$REPO_ROOT" "$HOME/.dotfiles"
   LOG="$BATS_TEST_TMPDIR/calls"
-  stub cargo 'printf "cargo %s jobs=%s nice=%s incremental=%s\n" "$*" "$CARGO_BUILD_JOBS" "$(nice)" "$CARGO_INCREMENTAL" >>"'"$LOG"'"'
+  stub cargo 'printf "cargo %s jobs=%s nice=%s\n" "$*" "$CARGO_BUILD_JOBS" "$(nice)" >>"'"$LOG"'"'
   stub nproc 'echo 8'
   stub choom 'printf "choom %s\n" "$*" >>"'"$LOG"'"; shift 3; exec "$@"'
   stub systemd-run 'printf "systemd-run %s\n" "$*" >>"'"$LOG"'"; case " $* " in *" true "*) exit 0 ;; esac
@@ -37,7 +37,7 @@ stub() {
   run grep -c '^systemd-run --user --scope --quiet --collect -p MemoryMax=6000M -p MemorySwapMax=0 .*choom -n 1000 -- cargo build --release$' "$LOG"
   assert_output 1
   run grep '^cargo ' "$LOG"
-  assert_output 'cargo build --release jobs=2 nice=19 incremental=1'
+  assert_output 'cargo build --release jobs=2 nice=19'
   [ -L "$HOME/.local/bin/timebox" ] || fail 'the built tool was not linked'
 }
 
@@ -47,7 +47,7 @@ stub() {
   assert_success
   run grep -c 'MemoryMax=' "$LOG"
   assert_output 0
-  run grep -c '^cargo build --release jobs=2 nice=19 incremental=1$' "$LOG"
+  run grep -c '^cargo build --release jobs=2 nice=19$' "$LOG"
   assert_output 1
 }
 

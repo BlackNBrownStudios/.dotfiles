@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # build-scope.sh - how a cargo build of a local Rust tool runs on a host it shares with sessions and lanes:
-# in its own transient scope with a MemoryMax, at most as many jobs as that budget holds, incremental, as the OOM
+# in its own transient scope with a MemoryMax, at most as many jobs as that budget holds, as the OOM
 # killer's first pick, at nice 19 and in the idle IO class. The one home for it: dotfiles-autopull's
 # building() and the installer's build_local_rust_tools() (fleet-node install, home-config's fleet-worker
 # play) both build here, so neither can fill the user slice and get a bystander killed.
@@ -63,10 +63,7 @@ build_scope_ok() {
 # where the class cannot be set; macOS has no ionice, nproc, choom, systemd-run or /proc/meminfo.
 # Run it as "${BUILD_ARGV[@]}", under the caller's own time cap if it has one. Why half: at cargo's
 # default (every CPU) a cold build held ctl-hel1 at load 8.78 on 4 CPUs (hc-2223); nice does not lower the
-# load average, the job count does. CARGO_INCREMENTAL=1 (it also overrides an inherited 0): cargo's release
-# profile is not incremental, so each edit to the fleet lib (one crate of about 157k lines) recompiled all of
-# it, past autopull's 900s budget at ctl-hel1's 1 job (ar-10684). measured: fleet at 1 job, 7932ad6b to
-# 3f71e418, hp-victus 2026-12-20: 495s plain, 104s incremental (peak 1.6G vs 1.4G); a cold build 521s vs 683s.
+# load average, the job count does.
 build_argv() {
   local jobs=$1 n mem cap
   shift
@@ -86,7 +83,7 @@ build_argv() {
     set -- systemd-run --user --scope --quiet --collect -p "MemoryMax=${mem}M" -p MemorySwapMax=0 "$@"
   fi
   idle_argv "$@"
-  BUILD_ARGV=(env CARGO_BUILD_JOBS="$jobs" CARGO_INCREMENTAL=1 "${IDLE_ARGV[@]}")
+  BUILD_ARGV=(env CARGO_BUILD_JOBS="$jobs" "${IDLE_ARGV[@]}")
 }
 
 # idle_argv <cmd...>: sets IDLE_ARGV to <cmd> at nice 19 and in the idle IO class, the priority every
