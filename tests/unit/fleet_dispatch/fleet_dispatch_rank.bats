@@ -181,7 +181,7 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
 }
 
 @test "lock_holders: an item with a PR open holds the PR's files, read once for the cache lifetime; an unreadable list holds nothing (ar-10415)" {
-  so_gh_pr_files() { printf '%s\n' "$1 $2" >> "$SANDBOX/prfiles.calls"; case $2 in 4) printf 'lib/a.sh\nlib/Z.sh\n' ;; *) return 1 ;; esac; }
+  stub_pr_files "echo \"\$1 \$2\" >> '$SANDBOX/prfiles.calls'; case \$2 in 4) printf 'lib/a.sh\nlib/Z.sh\n' ;; *) exit 1 ;; esac"
   started_item prlive '' '' '' '' running agent-runtime
   sed -i '/^---$/i open_pr: o/x#4' "$AGENT_QUEUE_DIR"/running/*-prlive.md
   started_item prbad '' '' '' '' running agent-runtime
@@ -194,7 +194,8 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
 }
 
 @test "runnable: a PR whose file list is past the 128 KB argv cap still lists the queue, and a failed read fails next_items (2026-12-18)" {
-  so_gh_pr_files() { local i; for i in $(seq 1 2000); do printf 'Assets/Game/Some/Deep/Unity/Folder/Path/file_%05d_long_enough_name_to_pass_the_cap.cs\n' "$i"; done; }
+  # shellcheck disable=SC2016 # the stub's own $i
+  stub_pr_files 'for i in $(seq 1 2000); do printf "Assets/Game/Some/Deep/Unity/Folder/Path/file_%05d_long_enough_name_to_pass_the_cap.cs\n" "$i"; done'
   started_item big '' '' '' '' running agent-runtime
   sed -i '/^---$/i open_pr: o/x#4' "$AGENT_QUEUE_DIR"/running/*-big.md
   task_item free '' queued agent-runtime 'edit lib/free.sh'
@@ -206,7 +207,7 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_equal "$(jq -r .slug <<<"$output")" 'free'
   run runnable_held
   assert_equal "$(jq -r '"\(.slug) \(.held.by)"' <<<"$output")" 'clash big'
-  lock_holders() { return 1; }
+  active_items() { return 1; }
   run next_items
   assert_failure
   assert_output --partial 'lock_holders could not read'
@@ -268,7 +269,8 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
 }
 
 # pr_files_stub -- every PR lists one file of its own, src/<repo>_<N>.c, so the item holding it is the one a test names.
-pr_files_stub() { so_gh_pr_files() { printf 'src/%s_%s.c\n' "${1#*/}" "$2"; }; }
+# shellcheck disable=SC2016 # the stub's own arguments
+pr_files_stub() { stub_pr_files 'printf "src/%s_%s.c\n" "${1#*/}" "$2"'; }
 holders() { lock_holders | cut -f1 | sort -u | paste -sd' '; }
 
 @test "lock_holders: a red item reap holds in review for its watch, every PR merged, holds nothing; any other still does (ar-8064)" {
