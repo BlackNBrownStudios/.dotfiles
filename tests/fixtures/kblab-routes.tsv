@@ -65,6 +65,7 @@ agentctl stop	kblab runner stop
 agentctl-inbox-triage --change	kblab intake change
 agentctl-inbox-triage --dry-run	kblab intake propose
 agentctl-inbox-triage apply	kblab intake apply
+app-flags set	kblab flag set
 claude-acct move	kblab session move
 claude-acct park	kblab session park
 claude-acct park	kblab session park-cancel-ci
