@@ -167,14 +167,20 @@ open_phases=''
 multi=''
 # The checklist is read by the queue's own parser (plan_phase_list, plan_phases), which takes a file: the plan goes
 # to a scratch file for the two reads. Without the parser (the lib or its binary missing) the stricter old rule stands.
-if declare -F plan_phase_list >/dev/null && [ -x "${_PP_AQ:-}" ]; then
+counts='' parsed=''
+if declare -F plan_phase_list >/dev/null && declare -F _pp_store >/dev/null && [ -x "${_PP_AQ:-}" ]; then
   pf=$(mktemp) && printf '%s\n' "$unfenced" >"$pf"
-  open_phases=$(plan_phase_list "$pf" | jq -r '.[] | select(.state == "open") | .name')
-  [ "$(plan_phases "$pf" | cut -f2)" -gt 1 ] 2>/dev/null && multi=1
+  # plan_phases hides a failed call as "no checklist", so the hook asks the store itself: parsed only on a count line.
+  counts=$(_pp_store plan-phases -- "$pf" 2>/dev/null) || counts=''
+  if [[ "$counts" == *$'\t'*$'\t'* ]]; then
+    open_phases=$(plan_phase_list "$pf" | jq -r '.[] | select(.state == "open") | .name')
+    [ "$(cut -f2 <<<"$counts")" -gt 1 ] 2>/dev/null && multi=1
+    parsed=1
+  fi
   rm -f "$pf"
-  parsed=1
-else
-  parsed='' multi=$phased   # no parser: the stricter old rule, never a silent pass
+fi
+if [ -z "${parsed-}" ]; then
+  parsed='' multi=$phased   # no parser, or a stale binary: the stricter old rule, never a silent pass
 fi
 gaps=()
 

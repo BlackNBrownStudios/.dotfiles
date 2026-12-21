@@ -670,7 +670,7 @@ pub fn rows_due(file: &str) -> Result<Vec<String>, i32> {
     Ok(ids)
 }
 
-/// plan_canon: the canonical plan a pointer stub names (pointer), else `file` itself.
+/// The canonical plan a pointer stub names (pointer), else `file` itself: `open` and the closerows reads judge a stub as the plan it names.
 pub fn canon(file: &str, home: &str) -> String {
     pointer(file, home).map_or_else(|| file.to_string(), |(c, _)| c)
 }

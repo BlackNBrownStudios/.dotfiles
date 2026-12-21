@@ -322,6 +322,17 @@ labbed() {
   assert_output ''
 }
 
+@test "a stale agent-queue (no count line) falls back to the stricter rule, never a silent pass" {
+  labbed
+  printf '#!/bin/sh\nexit 0\n' > "$BATS_TEST_TMPDIR/stale-aq"
+  chmod +x "$BATS_TEST_TMPDIR/stale-aq"
+  plan="$(printf 'epic: lb-1\n\n'; base; printf '\n## Phases\n\n- [ ] one\n')"
+  run gate labbed "$plan"
+  assert_output ''
+  _PP_AQ="$BATS_TEST_TMPDIR/stale-aq" run gate labbed "$plan"
+  assert_output --partial 'standing "to standard" epic'
+}
+
 @test "a plan with Phases needs a feature epic, not a standing to-standard one" {
   labbed
   printf -- '- [ ] epic(ci): move jobs to standard runners #high <!-- id:lb-3 -->\n' >> "$HOME/.notes/lab/projects/current/labbed/README.md"

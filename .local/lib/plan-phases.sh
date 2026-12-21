@@ -16,15 +16,22 @@ plan_store_ready() {
 plan_store_ready 2>/dev/null || true
 # _pp_store <op> [args]: agent-queue's store door for the plan-file reads ported to Rust (crate::plans, its ops
 # in queue/planfile.rs), by the binary beside this lib's checkout, so a worktree's lib runs that worktree's build.
-_PP_AQ="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/agent-queue"
+_PP_AQ="${_PP_AQ:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/agent-queue}"   # a preset one is a test double
 _pp_store() { "$_PP_AQ" store "$@"; }
 
 # plan_phases <plan file> -> "done \t total \t first unchecked", the one parse of the `## Phases` checklist
 # (crate::plans counts, the store op plan-phases): `- [x]` landed and `- [-]` deferred count as done, `- [ ]` does not,
 # and only unindented items are phases. A missing file, no such section, or a section with no checklist lines prints
 # "- \t - \t -". A superseded plan reports every phase done: every reader of the checklist inherits that, none
-# checks for it itself.
-plan_phases() { _pp_store plan-phases -- "$1"; }
+# checks for it itself. A store call that fails or prints no count line (the binary missing or stale) reads as
+# "no checklist", the same "- \t - \t -": the old awk had no failure to report, and an empty answer would read
+# as "0 left", every phase done.
+plan_phases() {
+  local o
+  o=$(_pp_store plan-phases -- "$1") || o=
+  [[ "$o" == *$'\t'*$'\t'* ]] || o=$'-\t-\t-'
+  printf '%s\n' "$o"
+}
 
 # plan_has_open_phase <plan file> -> succeeds when a phase of the plan is unchecked; a plan with no `## Phases`
 # checklist (or no file) has none. plans_orphaned asks it; whether a plan is live work at all is plan_open.
@@ -553,7 +560,11 @@ _epic_line() {
 # Lowercase only: `P2P sync` is a phase with a place.
 # The phases below it keep their numbers, so adding a 1b to a plan whose phases are
 # queued shifts no item (lesson 2026-11-09, `phases: 6` read as the ticked "5").
-plan_phase_list() { _pp_store plan-phase-list -- "$1"; }
+plan_phase_list() {
+  local o
+  o=$(_pp_store plan-phase-list -- "$1") || o=
+  printf '%s\n' "${o:-[]}"   # a failed store call reads as no phases, never as an empty answer
+}
 
 # The approved-plan ledger: one JSON line per approval, written only by the ExitPlanMode hook
 # (plan-approved.sh). A session that lasts past PLAN_LEDGER_DAYS is not looked at again.

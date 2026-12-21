@@ -167,6 +167,16 @@ MD
   assert_output 'STALLED PR #2337 merged, tree clean, its item fuzzy-napping-music-p3 is still open with every phase done or queued'
 }
 
+@test "plan_phases and plan_phase_list read a failed store call as no checklist, never as all done" {
+  printf '# A plan\n\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two\n' > "$SANDBOX/plan.md"
+  for aq in /nonexistent "$SANDBOX/stale-aq"; do
+    printf '#!/bin/sh\nexit 0\n' > "$SANDBOX/stale-aq"; chmod +x "$SANDBOX/stale-aq"
+    [ "$(_PP_AQ=$aq plan_phases "$SANDBOX/plan.md" 2>/dev/null)" = "$(printf -- '-\t-\t-')" ]
+    [ "$(_PP_AQ=$aq plan_left "$SANDBOX/plan.md" 2>/dev/null)" = - ]
+    [ "$(_PP_AQ=$aq plan_phase_list "$SANDBOX/plan.md" 2>/dev/null)" = '[]' ]
+  done
+}
+
 @test "plan_phases counts the ## Phases checklist: [x] and [-] done, the first [ ] is next" {
   cat > "$SANDBOX/plan.md" <<'MD'
 # A plan
