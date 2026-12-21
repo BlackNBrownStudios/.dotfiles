@@ -35,6 +35,14 @@ pub fn this_host() -> String {
         .to_string()
 }
 
+/// The fleet lease tool: FLEET_LEASE, else `fleet-lease`.
+pub fn lease_tool() -> String {
+    std::env::var("FLEET_LEASE")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "fleet-lease".into())
+}
+
 /// The roster's times: a fetch's deadline, how stale the roster may get, and how soon a failed fetch
 /// is tried again.
 #[derive(Clone, Copy)]

@@ -6,6 +6,7 @@ use super::conf;
 use super::io::{self, Cache, Temp};
 use crate::bench::{sources, sources_read};
 use crate::clock;
+use crate::hosts::lease_tool;
 use crate::json;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -203,17 +204,11 @@ fn this_host() -> String {
         .to_string()
 }
 
-/// The fleet lease tool: FLEET_LEASE, else `fleet-lease`.
-pub fn lease() -> String {
-    std::env::var("FLEET_LEASE")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| "fleet-lease".into())
-}
-
 /// chain.sh `holder_remote`: the lease holder's name when another machine holds it.
 pub fn holder_remote() -> Option<String> {
-    let h = io::command_ok(&[&lease(), "holder"])?.trim().to_string();
+    let h = io::command_ok(&[&lease_tool(), "holder"])?
+        .trim()
+        .to_string();
     (!h.is_empty() && h != this_host()).then_some(h)
 }
 

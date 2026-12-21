@@ -290,7 +290,7 @@ starts_failing() {
 
 # stalled_full -> one line when the fleet is at its pace target (pace_target, already run: TOTAL_LIVE, TARGET,
 # TARGET_BY) and more than half its live dispatch sessions read STALLED, live, dispatch and stalled all from one
-# live_counts read (dispatch/live.rs over the fleet-sessions state); else nothing, and nothing outside a pace_target. A count of the state, no time constant: the jam lasts as long as the slots stay
+# live_counts read (live_sessions.rs over the fleet-sessions state); else nothing, and nothing outside a pace_target. A count of the state, no time constant: the jam lasts as long as the slots stay
 # held, and any pass at the target starts nothing, so the run-start and full-fleet returns would read it as healthy.
 # Why: on 2026-12-15 idle landers left by the forgejo outage held about 30 of 39 slots, dispatch sat at its target
 # starting nothing, and no red fired (plan plsea-look-at-all-composed-chipmunk P5).

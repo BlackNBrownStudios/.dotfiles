@@ -14,8 +14,8 @@ use super::collect::{append, cpu_ms, text_of, Cpu, Prof};
 use super::ledger::Ledger;
 use super::{browsers, health, tick};
 use crate::ask::sys::{self, Opt};
-use crate::bench::native::lease;
 use crate::clock::now;
+use crate::hosts::lease_tool;
 use crate::json::Value;
 use crate::signals;
 use child::Scratch;
@@ -87,7 +87,7 @@ pub struct Cfg<'a> {
 
 /// This machine holds the fleet lease, as it last read it (no network): `fleet-lease held` exits 0.
 pub fn lease_held() -> bool {
-    sys::run(&[&lease(), "held"], &Opt::silent()).ok()
+    sys::run(&[&lease_tool(), "held"], &Opt::silent()).ok()
 }
 
 /// A source the pass could not read, named in the state document; a note that cannot be written (the

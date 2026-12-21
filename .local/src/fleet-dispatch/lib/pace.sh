@@ -6,7 +6,7 @@
 state_since() { echo "$(($(date +%s) - $("$HERE/agent-core" state stale-secs)))"; }
 
 # freed_item <slug> -- exit 0 when the fleet state document shows the queue item's session as freed (fleet
-# src/dispatch/live.rs: which sessions free their units). A document older than state_since, missing or unreadable
+# src/live_sessions.rs: which sessions free their units). A document older than state_since, missing or unreadable
 # names none, as pace_target reads it. One read a process.
 freed_item() {
   [ -n "${FREED_ITEMS+set}" ] || FREED_ITEMS=$(dispatch_store freed-items --file "$FLEET_STATE_FILE" --since "$(state_since)" 2>/dev/null)
@@ -75,7 +75,7 @@ holder_takes() {
 }
 
 # live_counts -> the counts of the fleet state document ({live, needs, working, dispatch, stalled}; fleet
-# src/dispatch/live.rs), or nothing when it is missing, unreadable or older than state_since: pace_target's read, and
+# src/live_sessions.rs), or nothing when it is missing, unreadable or older than state_since: pace_target's read, and
 # stalled_full's.
 live_counts() {
   dispatch_store live-counts --file "$FLEET_STATE_FILE" --since "$(state_since)" 2>/dev/null

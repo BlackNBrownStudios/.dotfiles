@@ -7,11 +7,11 @@ use super::super::collect::text_of;
 use super::super::tick::{self, Doc};
 use super::{json_rows, print_lines, publish, unreadable, Cfg, Eta};
 use crate::acct::cli;
-use crate::ask::{list, sys};
-use crate::dispatch::{self, live, reads};
+use crate::ask::list;
+use crate::ask::sys::{self, Opt};
 use crate::json::{self, Value};
+use crate::live_sessions;
 use crate::signals;
-use crate::{clock, proof};
 use agent_core::asks::{self, Scope};
 use agent_core::files;
 use std::fs::{self, File};
@@ -125,12 +125,11 @@ fn document(
 }
 
 /// The dispatch hold that has stopped every pass for DISPATCH_STARVED_MIN (hub Home's Stopped row):
-/// its JSON, empty with none, None when that age cannot be read.
+/// its JSON, or empty with none. None when it cannot be read: `fleet-dispatch stopped` answers 1 with
+/// a line and 0 without one, so any other exit (a stale build's skew refusal, 3) is no answer.
 fn stopped() -> Option<String> {
-    let conf = dispatch::sys::conf(&["DISPATCH_STARVED_MIN"]).ok()?;
-    let min = conf.first()?.parse().ok()?;
-    let held = proof::held(&proof::Env::from_env(), "fleet-dispatch");
-    Some(reads::stopped(held.as_deref(), clock::now(), min, true).unwrap_or_default())
+    let ran = sys::run(&["fleet-dispatch", "stopped", "--json"], &Opt::quiet());
+    matches!(ran.code, 0 | 1).then(|| ran.out.trim_end_matches('\n').to_string())
 }
 
 /// Take `<dir>/.lock`, waiting at most `LOCK_WAIT_S`; the lock goes with the file returned.
@@ -152,7 +151,7 @@ fn lock(dir: &Path) -> Result<File, String> {
 /// it, and wake a dispatch kick when the live count fell.
 fn swap(dir: &Path, file: &Path, text: &str, started: i64) -> Result<Option<File>, String> {
     let held = lock(dir)?;
-    let old = live::document(file, None);
+    let old = live_sessions::document(file, None);
     let generated = old.as_ref().and_then(|d| d.at("generated_epoch").as_f64());
     if generated.unwrap_or(0.0) > started as f64 {
         return Ok(None);
@@ -176,10 +175,9 @@ fn swap(dir: &Path, file: &Path, text: &str, started: i64) -> Result<Option<File
     Ok(Some(held))
 }
 
-/// The live sessions of a document, by the rule fleet-dispatch's pace target counts by (its
-/// live.rs); None when it lists no sessions.
+/// The live sessions of a document (live_sessions.rs); None when it lists no sessions.
 fn live_count(doc: &Value) -> Option<usize> {
-    live::live(doc).map(|l| l.len())
+    live_sessions::live(doc).map(|l| l.len())
 }
 
 fn wake(was: usize, now: usize) {

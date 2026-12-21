@@ -15,5 +15,4 @@ mod throughput_run;
 mod verbs;
 
 pub use ops::answer;
-pub use reads::lease;
 pub use verbs::VERBS;
