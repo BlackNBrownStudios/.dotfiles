@@ -128,7 +128,7 @@ fn age_days(row: &Value, today: i64) -> Result<Option<i64>, String> {
 }
 
 /// The report's facts besides the feed: the queue items, the indices of the feed rows an item
-/// owns (row_owned, plan-phases.sh), doctor findings per board, and the room and chain readings.
+/// owns (row_owned, links_rules.rs), doctor findings per board, and the room and chain readings.
 /// `items` and `owned` are null when the queue could not be read, `doctor` when doctor failed.
 pub struct Reads {
     pub feed: Value,

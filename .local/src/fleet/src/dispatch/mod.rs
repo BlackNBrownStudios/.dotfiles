@@ -32,7 +32,6 @@ pub mod rollup_pass;
 pub mod rowfacts;
 pub mod runend;
 pub mod runnow;
-pub mod runtypes;
 pub mod scope;
 pub mod start;
 pub mod startrows;

@@ -120,7 +120,7 @@ orphan_item_ended() {
   [[ "$(row_line "$1" "$2" agent "$3")" != '- [/]'* ]]
 }
 
-# unstart_orphans -- a row started that no active queue item or gated row owns (row_owned in plan-phases.sh) is an
+# unstart_orphans -- a row started that no active queue item or gated row owns (row_owned in fleet src/links_rules.rs) is an
 # orphan: its session never filed an item, or died before reap could see one. If an item landed
 # (outcome landed) in the last DISPATCH_ORPHAN_HOURS plus a day names it, its PR decides first (land_orphan); a PR open
 # longer than that falls to the timer. An agent row whose newest item closed ok with no PR, not reopened since, is closed
@@ -174,10 +174,9 @@ unstart_orphans() {
     logline "un-started orphan $name $lane row (started ${DISPATCH_ORPHAN_ROW_HOURS}h with no queue item): $key"
     settle_event "$name" "orphan row un-started: ${DISPATCH_ORPHAN_ROW_HOURS}h with no queue item" --id "$key"
     echo "un-started $name: $key (started with no queue item)"
-  done < <(jq -r --slurpfile own <(printf '%s' "$owners") "$ROW_OWNED_JQ"'$own[0] as $own | .[] | select(.state == "doing" and (.owner == "agent" or (.owner == "human" and .automation != false)))
-    | select(row_owned($own) | not)
+  done < <(dispatch_store row-owners --items <(printf '%s' "$owners") --form unowned <<<"$feed" | jq -r '.[] | select(.state == "doing" and (.owner == "agent" or (.owner == "human" and .automation != false)))
     | [(if (.profile // "") == "" then "-" else .profile end), .owner, .project, (.id // (.text | ascii_downcase)),
-       (((.raw // "") | capture("<!--(?<m>[^>]*)-->") | .m) // "")] | map(tostring | gsub("[\u001f\n]"; " ")) | join("\u001f")' <<<"$board")
+       (((.raw // "") | capture("<!--(?<m>[^>]*)-->") | .m) // "")] | map(tostring | gsub("[\u001f\n]"; " ")) | join("\u001f")')
   printf '%s' "$seen" > "$DIR/orphans.tsv.new" && mv "$DIR/orphans.tsv.new" "$DIR/orphans.tsv"
 }
 

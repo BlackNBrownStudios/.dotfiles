@@ -113,13 +113,8 @@ run_type_of_harness() {
 # run_type_item_mode <item json> -> the mode run type (kind mode) whose item_match the item satisfies, first in file
 # order, or nothing for an item that is no mode's. A harness is no mode: the item's harness is run_type_of_harness's.
 run_type_item_mode() {
-  local k m
   run_types_ok || return 1
-  while IFS=$'\t' read -r k m; do
-    # The filter runs in parentheses, the position run_types_check compiled it in.
-    if jq -e "($m)" <<<"$1" >/dev/null 2>&1; then echo "$k"; return 0; fi
-  done < <(jq -r '.run_types | to_entries[] | select(.value.kind == "mode") | [.key, .value.item_match] | @tsv' "$DISPATCH_RUN_TYPES")
-  return 0
+  "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/agent-core" run-types item-mode "$DISPATCH_RUN_TYPES" <<<"$1"
 }
 
 # run_type_by_judge <judged_by> -> the first run type that value names, for a reader that knows who judges, not
@@ -170,22 +165,4 @@ run_type_ready_probe() {
   local t
   t=$(run_type_of_harness "$1" 2>/dev/null) && [ -n "$t" ] || return 0
   run_type_get "$t" ready_probe | jq -c 'select(. != null)'
-}
-
-# run_type_jq -> the profiles as jq defs, for a reader that keys records inside jq (fleet-bench): run_type_default, the
-# default profile's name; run_type_of($h), the run type of harness $h (the default for none, `unprofiled` for a harness no
-# profile takes, so a record keys to exactly one name); run_type, a record's own key, from .harness (a model-lane run) or
-# .agent (a queue item); run_type_harnesses, each harness type's harness list by name, so a reader keyed by harness (hub-core
-# Costs) matches a run type without parsing the profiles; and run_mode_is($k), whether the item satisfies mode $k's
-# item_match, each mode on its own so the file's order cannot change an answer (an unknown mode is a jq error).
-run_type_jq() {
-  run_types_ok || return 1
-  jq -r '.run_types | to_entries as $t
-    | ([$t[] | select(.value.kind == "harness") | .key as $k | .value.harnesses[] | {key: ., value: $k}] | from_entries) as $m
-    | ([$t[] | select(.value.kind == "mode") | "if $k == \(.key | tojson) then (\(.value.item_match))"]) as $modes
-    | "def run_type_default: \([$t[] | select(.value.default) | .key][0] | tojson);",
-      "def run_type_of($h): ($h // \"\") as $h | if $h == \"\" then run_type_default else (\($m | tojson)[$h] // \"unprofiled\") end;",
-      "def run_type: run_type_of(.harness // .agent);",
-      "def run_type_harnesses: \([$t[] | select(.value.kind == "harness") | {key, value: .value.harnesses}] | from_entries | tojson);",
-      "def run_mode_is($k): \(($modes + ["error(\"run-types: no mode \\($k)\")"]) | join(" else ") + ($modes | map(" end") | join("")));"' "$DISPATCH_RUN_TYPES"
 }
