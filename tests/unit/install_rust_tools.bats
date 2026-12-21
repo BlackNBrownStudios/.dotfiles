@@ -24,7 +24,7 @@ setup() {
   stub systemd-run 'printf "systemd-run %s\n" "$*" >>"'"$LOG"'"; case " $* " in *" true "*) exit 0 ;; esac
 while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; exec "$@"'
   python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$XDG_RUNTIME_DIR/bus"
-  unset BUILD_SCOPE_OK
+  unset BUILD_SCOPE_OK BUILD_PIN_OK
 }
 
 stub() {
@@ -63,6 +63,18 @@ dropin() {
   : >"$LOG"
   PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 DOTFILES_AUTOPULL_BUILD_CPUS='2-11 18-27' run build_local_rust_tools timebox
   run grep -c -- '-p AllowedCPUs=2-11 18-27 choom ' "$LOG"
+  assert_output 1
+}
+
+@test "a user manager that refuses the CPU pin still builds in its scope, unpinned (ar-10762)" {
+  dropin app-agentctl.slice 2-3
+  stub systemd-run 'printf "systemd-run %s\n" "$*" >>"'"$LOG"'"; case " $* " in *" AllowedCPUs="*" true "*) exit 1 ;; *" true "*) exit 0 ;; esac
+while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; exec "$@"'
+  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run build_local_rust_tools timebox
+  assert_success
+  run grep -c '^systemd-run --user --scope --quiet --collect -p MemoryMax=6000M -p MemorySwapMax=0 choom ' "$LOG"
+  assert_output 1
+  run grep -c '^cargo build --release jobs=1 nice=19$' "$LOG"
   assert_output 1
 }
 

@@ -56,19 +56,25 @@ build_slot() {
   if [ -n "${1:-}" ]; then flock -w "$1" 7 || return 75; else flock 7; fi
 }
 
+# build_scope_try <prop...>: a scope with these properties can start here, probed under a guard on a hung user bus.
+build_scope_try() {
+  local guard=()
+  command -v timeout >/dev/null 2>&1 && guard=(timeout 10) # mechanism: a guard on a hung user bus
+  "${guard[@]}" systemd-run --user --scope --quiet --collect "$@" true >/dev/null 2>&1
+}
+
 # build_scope_ok: a scope with these properties can start here (a user manager without memory delegation
 # refuses it); probed once per process, so a refusing host builds unbounded instead of never building.
 build_scope_ok() {
-  [ -n "${BUILD_SCOPE_OK:-}" ] || {
-    local guard=()
-    command -v timeout >/dev/null 2>&1 && guard=(timeout 10) # mechanism: a guard on a hung user bus
-    if "${guard[@]}" systemd-run --user --scope --quiet --collect -p MemorySwapMax=0 true >/dev/null 2>&1; then
-      BUILD_SCOPE_OK=yes
-    else
-      BUILD_SCOPE_OK=no
-    fi
-  }
+  [ -n "${BUILD_SCOPE_OK:-}" ] || { if build_scope_try -p MemorySwapMax=0; then BUILD_SCOPE_OK=yes; else BUILD_SCOPE_OK=no; fi; }
   [ "$BUILD_SCOPE_OK" = yes ]
+}
+
+# build_pin_ok <cpus>: a scope may also carry AllowedCPUs=<cpus> here; probed once per process and set, so a
+# user manager that refuses the pin (a systemd without AllowedCPUs) builds in its scope unpinned, never not at all.
+build_pin_ok() {
+  [ "${BUILD_PIN_OK:-}" != "" ] && [ "${BUILD_PIN_OK%:*}" = "$1" ] || { if build_scope_try -p "AllowedCPUs=$1"; then BUILD_PIN_OK="$1:yes"; else BUILD_PIN_OK="$1:no"; fi; }
+  [ "${BUILD_PIN_OK#*:}" = yes ]
 }
 
 # build_argv <jobs> <cmd...>: sets BUILD_ARGV to <cmd> wrapped as above, its scope held to build_cpus when
@@ -101,6 +107,7 @@ build_argv() {
   esac
   if command -v choom >/dev/null 2>&1; then set -- choom -n 1000 -- "$@"; fi
   if [ -n "$mem" ] && [ -S "${XDG_RUNTIME_DIR:-/nonexistent}/bus" ] && command -v systemd-run >/dev/null 2>&1 && build_scope_ok; then
+    [ -z "$cpus" ] || build_pin_ok "$cpus" || pin=()
     set -- systemd-run --user --scope --quiet --collect -p "MemoryMax=${mem}M" -p MemorySwapMax=0 "${pin[@]}" "$@"
   fi
   idle_argv "$@"
