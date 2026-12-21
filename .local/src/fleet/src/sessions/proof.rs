@@ -194,6 +194,18 @@ fn validate_tagged(rec: &Value) -> Result<bool, ()> {
 /// verdict, in the queue lines `q`. Its verdict_head is not compared: a push after the fail is a
 /// new head, reviewed by a new validate item.
 pub fn validate_failed_here(q: &str, slugs: &str) -> bool {
+    validate_item_here(q, slugs, |rec| rec.at("verdict").as_str() == Some("fail"))
+}
+
+/// One of the items `slugs` is a validate item, whatever its verdict: this session reviews another
+/// item's PR, whose head it must not move (ar-10712).
+pub fn validate_here(q: &str, slugs: &str) -> bool {
+    validate_item_here(q, slugs, |_| true)
+}
+
+/// One of the items `slugs` (`-` for none) is a validate item that `pick` accepts, in the queue lines `q`;
+/// an unreadable line reads no.
+fn validate_item_here(q: &str, slugs: &str, pick: impl Fn(&Value) -> bool) -> bool {
     if slugs == "-" {
         return false;
     }
@@ -202,9 +214,8 @@ pub fn validate_failed_here(q: &str, slugs: &str) -> bool {
         let Ok((rec, _)) = r else {
             return false;
         };
-        let hit = in_set(&rec, &set).and_then(|yes| {
-            Ok(yes && validate_tagged(&rec)? && rec.at("verdict").as_str() == Some("fail"))
-        });
+        let hit =
+            in_set(&rec, &set).and_then(|yes| Ok(yes && validate_tagged(&rec)? && pick(&rec)));
         match hit {
             Ok(true) => return true,
             Ok(false) => {}
@@ -463,6 +474,11 @@ mod tests {
         );
         let tagged = r#"{"slug":"v","tags":["validate",1],"verdict":"fail"}"#;
         assert!(validate_failed_here(tagged, "v"));
+        // any verdict or none: the session reviews ar-1's PR (ar-10712)
+        let pending = r#"{"slug":"v","tags":"validate"}"#;
+        assert!(validate_here(pending, "v") && !validate_failed_here(pending, "v"));
+        assert!(validate_here(q, "b,validate-ar-1-abc123"));
+        assert!(!validate_here(q, "ar-1") && !validate_here(q, "-"));
         assert!(!validate_failed_here(
             r#"{"slug":"v","tags":[[1]],"verdict":"fail"}"#,
             "v"

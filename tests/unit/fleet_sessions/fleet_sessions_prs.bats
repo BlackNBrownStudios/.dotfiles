@@ -580,6 +580,28 @@ reviewer_item() {
   [ "$(jq -r .nudged <<<"$output")" = true ]
 }
 
+@test "end to end: a validate item's session reads no conflict on the PR it reviews; the author's item does (ar-10712)" {
+  # 2026-12-19 the shepherd told validate-after-teh-kblab-6365f0-1434aa54 (dotfiles-agent-9) to merge main into
+  # #6369, a head the reviewer must not move: resolving the conflict is the author's code.
+  conflict_fixture
+  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache"
+  ledger feat/x '[]'; open_pr PASS
+  reviewer_item running validate
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ "$(jq -r .pr <<<"$output")" = 9 ]
+  [ "$(jq -r .conflicts <<<"$output")" != true ]
+  [[ "$(jq -r .reason <<<"$output")" != *conflicts* ]]
+  [[ "$(jq -r .fact <<<"$output")" != *conflicts* ]]
+
+  # negative control: the same row as the author's item (no validate tag) still reads the conflict nudge
+  reviewer_item running ""
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .conflicts <<<"$output")" = true ]
+  [ "$(jq -r .reason <<<"$output")" = 'PR #9 conflicts with the default branch' ]
+  [[ "$(jq -r .fact <<<"$output")" == "STALLED PR #9 conflicts with the default branch @feat/x base "* ]]
+}
+
 @test "end to end: the same conflict at a new head is the same fact; conflicting again after a resolve is new" {
   conflict_fixture
   open_pr PASS

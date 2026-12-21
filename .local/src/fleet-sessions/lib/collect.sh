@@ -180,13 +180,18 @@ collect_git() {
   if [ "$g" = 1 ] && [ "$irel" = moved ] && [ "$dirty" = 0 ] && [ "$ahead" -gt 0 ] && [ "$pr" = - ] \
      && handed_on "$host" "$qrow" "$islug" "$cwd" "$gd" "$line"; then ahead=0; fi
   # A branch PR this session did not make is another session's (pr_not_here): drop it,
-  # and the commits it holds with it. An open one stays unless a validate fail hands it back.
-  if [ "$g" = 1 ] && pr_not_here "$host" "$state" "$qrow" "$islugs" "$cwd" "$pr" "$branch" "$prs" "$transcript" "$planf" \
+  # and the commits it holds with it. An open one stays unless a validate fail hands it back. One a
+  # validate item here reviews keeps all but its conflict: merging the base in would move the head
+  # it reviews, and resolving it is the author's code (agent-land fail_holds).
+  local nothere=''
+  [ "$g" = 1 ] && nothere="$(pr_not_here "$host" "$state" "$qrow" "$islugs" "$cwd" "$pr" "$branch" "$prs" "$transcript" "$planf" \
             "$(jq -r --arg c "$cwd" --arg s "$sid" 'select(.cwd == $c and .session_id != $s and (.host // "-") == "-")
-                | .plan_file // empty' <<<"$panel" 2>/dev/null)"; then
-    [ "$inpr" = 1 ] && ahead=0
-    pr=- state=- ci=- oid=-
-  fi
+                | .plan_file // empty' <<<"$panel" 2>/dev/null)")"
+  case "$nothere" in
+  pr) [ "$inpr" = 1 ] && ahead=0
+    pr=- state=- ci=- oid=- ;;
+  conflict) conflicts=- ;;
+  esac
   # No PR for this branch here: an open PR of its own in another repo is the row's PR. Its
   # conflict is not this clone's to measure, so it is unknown (-).
   if [ "$host" = - ] && [ "$g" = 1 ] && [ "$pr" = - ]; then

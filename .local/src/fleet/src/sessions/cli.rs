@@ -23,7 +23,7 @@
 //!   `pr-owner --fields F -- CLONE XR PR OWN SID ME`, `pr-wait --key K --queue-label L --cache C
 //!   --main-cache M --ttl S -- G STATE XR DIR CI PR OID CHAIN SLUGS HEALTH` (two lines:
 //!   the landing wait, then the wait) and `pr-not-here -- HOST STATE SLUGS DIR N BRANCH PRS
-//!   TRANSCRIPT PLAN [OTHERS]` (exit 1 for no). K is `prs_key`, empty for none.
+//!   TRANSCRIPT PLAN [OTHERS]` (`pr` or `conflict`, the part not this session's; exit 1 for none). K is `prs_key`, empty for none.
 //! - The shepherd ledger and the labels (ledger), each taking `--ledger L --closed C --nudges N
 //!   --labels B --state S` (the entry's LEDGER, CLOSED, NUDGES, LABELS, STATE_FILE) and reading the
 //!   ones it needs: `nudged SID FACT` and `escalated SID FACT` (exit 1 for no), `mark SID FACT`,
@@ -583,8 +583,11 @@ fn landing_op(c: &Call) -> Result<i32, String> {
         "pr-not-here" => {
             only(c, &[])?;
             let claim = claim_of(c, 3)?;
-            let no = !landing::pr_not_here(&c.stdin_text()?, w(0), w(1), w(2), &claim);
-            return Ok(if no { NO_ANSWER } else { 0 });
+            let Some(part) = landing::pr_not_here(&c.stdin_text()?, w(0), w(1), w(2), &claim)
+            else {
+                return Ok(NO_ANSWER);
+            };
+            emit(part);
         }
         op => return Err(format!("no op {op}")),
     }

@@ -323,18 +323,27 @@ pub fn pr_wait(q: &str, p: &OpenPr, key: &str, queue_label: &str, base: &Base) -
     [land, w]
 }
 
-/// The row's branch PR is not this session's work: a finished one (MERGED or CLOSED) on this
-/// machine (`host` `-`) with a transcript that another session made (`pr_made_here` says no), or
-/// an open one whose validate item here recorded a fail verdict (ar-5260): it is the author's to fix.
-pub fn pr_not_here(q: &str, host: &str, state: &str, islugs: &str, c: &Claim) -> bool {
+/// What of the row's branch PR is not this session's work, None when all of it is. `pr`, the whole
+/// PR: a finished one (MERGED or CLOSED) on this machine (`host` `-`) with a transcript that another
+/// session made (`pr_made_here` says no), or an open one whose validate item here recorded a fail
+/// verdict (ar-5260): it is the author's to fix. `conflict`, its conflict with the base alone: an
+/// open one a validate item here reviews, whose head it must not move (ar-10712).
+pub fn pr_not_here(
+    q: &str,
+    host: &str,
+    state: &str,
+    islugs: &str,
+    c: &Claim,
+) -> Option<&'static str> {
     match state {
-        "MERGED" | "CLOSED" => {
-            host == "-"
-                && std::fs::metadata(c.transcript).is_ok_and(|m| m.len() > 0)
-                && !proof::pr_made_here(c)
-        }
-        "OPEN" => islugs != "-" && proof::validate_failed_here(q, islugs),
-        _ => false,
+        "MERGED" | "CLOSED" => (host == "-"
+            && std::fs::metadata(c.transcript).is_ok_and(|m| m.len() > 0)
+            && !proof::pr_made_here(c))
+        .then_some("pr"),
+        "OPEN" if islugs == "-" => None,
+        "OPEN" if proof::validate_failed_here(q, islugs) => Some("pr"),
+        "OPEN" => proof::validate_here(q, islugs).then_some("conflict"),
+        _ => None,
     }
 }
 
@@ -603,10 +612,18 @@ mod tests {
             others: "",
         };
         assert!(
-            !pr_not_here("", "-", "MERGED", "-", &claim),
+            pr_not_here("", "-", "MERGED", "-", &claim).is_none(),
             "no transcript, no claim"
         );
-        assert!(!pr_not_here("", "-", "OPEN", "-", &claim));
-        assert!(!pr_not_here("", "-", "DRAFT", "a", &claim));
+        assert!(pr_not_here("", "-", "OPEN", "-", &claim).is_none());
+        assert!(pr_not_here("", "-", "DRAFT", "a", &claim).is_none());
+        let review = r#"{"slug":"v","tags":"validate"}"#;
+        assert_eq!(
+            pr_not_here(review, "-", "OPEN", "v", &claim),
+            Some("conflict")
+        );
+        let failed = r#"{"slug":"v","tags":"validate","verdict":"fail"}"#;
+        assert_eq!(pr_not_here(failed, "-", "OPEN", "v", &claim), Some("pr"));
+        assert!(pr_not_here(r#"{"slug":"a"}"#, "-", "OPEN", "a", &claim).is_none());
     }
 }
