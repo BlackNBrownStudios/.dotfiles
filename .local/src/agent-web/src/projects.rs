@@ -6,10 +6,8 @@
 //! `/api/projects/{name}/page` is one project's page (`hub_core::page`: its flow, what needs the
 //! human, epics by system, next stage and shipped versions), for a card to read when it is
 //! opened, never for every card. Its chain is the Deliverables' kept read (`crate::epics`).
-//! A project's intake pause is set on Flow's intake panel (`settings::set_project`), not here.
-//! `POST /api/projects/prio {profile, name, prio, hours}` sets or clears a project's focus
-//! (`focus` or `normal`) through `projects::set_prio`, the one writer: a focus lasts `hours`
-//! (notes' default when absent).
+//! A project's intake pause uses the `project-switch` action row on Flow's intake panel.
+//! The `project-focus` action row sets or clears focus with an optional duration in hours.
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -23,7 +21,6 @@ use axum::Json;
 use hub_core::projects::{Card, Projects};
 use hub_core::table::View;
 use hub_core::{page, projects};
-use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::cache::{self, off, within, ReadCache};
@@ -79,29 +76,6 @@ pub async fn get(Query(q): Query<TableQuery>) -> ApiResult<Json<Value>> {
         .await
         .map(|p| Json(shown(&p, &q)))
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PrioBody {
-    profile: String,
-    name: String,
-    prio: String,
-    #[serde(default)]
-    hours: Option<u32>,
-}
-
-/// Set or clear one project's focus. The cards read it, so their read is dropped and the
-/// page's next read shows the write, and so does the Settings page's projects group.
-pub async fn set_prio(Json(b): Json<PrioBody>) -> ApiResult<StatusCode> {
-    let r =
-        crate::queue::act(move |r| projects::set_prio(r, &b.profile, &b.name, &b.prio, b.hours))
-            .await;
-    if r.is_ok() {
-        GATHERED.clear();
-        crate::settings::written();
-    }
-    r
 }
 
 /// How long a project's kept page answers without a read behind it: a minute, the cards' keep.

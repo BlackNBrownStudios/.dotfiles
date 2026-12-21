@@ -124,3 +124,17 @@ setup() {
   assert_success
   assert_called 'agent-notify -p high -t probe fixture page'
 }
+
+# sandbox_split_tool copied a crate's git-ignored cargo target/ (agent-core's, about 240 MB) into every
+# test's sandbox, and one bats run filled the 8 GB /tmp tmpfs (2026-12-20, ar-10898).
+@test "sandbox_split_tool copies a tool's folder without its cargo target/" {
+  local root="$BATS_TEST_TMPDIR/repo"
+  mkdir -p "$root/.local/src/faketool/src" "$root/.local/src/faketool/target/release" "$root/.local/bin"
+  printf '#!/bin/sh\n' > "$root/.local/src/faketool/faketool"
+  : > "$root/.local/src/faketool/src/lib.rs"
+  : > "$root/.local/src/faketool/target/release/faketool"
+  REPO_ROOT="$root" sandbox_split_tool faketool
+  [ -f "$SANDBOX/src/faketool/faketool" ]
+  [ -f "$SANDBOX/src/faketool/src/lib.rs" ]
+  [ ! -e "$SANDBOX/src/faketool/target" ]
+}

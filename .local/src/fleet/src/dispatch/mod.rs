@@ -39,6 +39,7 @@ pub mod validate;
 #[cfg(feature = "front")]
 pub mod verbs;
 pub mod verdicts;
+pub mod worker;
 
 use crate::json::Value;
 

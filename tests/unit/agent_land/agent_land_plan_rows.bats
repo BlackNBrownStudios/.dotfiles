@@ -143,17 +143,28 @@ EOF2
   assert_output 'notes --profile personal ptask agent-runtime --owner agent done ar-9 --proof pr:o/r#42 commit:fedcba987654'
 }
 
+@test "a plan row another open item holds only through its takes: stays open, matched without case (ar-10893)" {
+  printf '%s\n' '# plan' 'rows: ar-9' '' '## Phases' '' '- [ ] 1. only' >"$PLAN"
+  jq -n '{rows: [{profile: "personal", project: "agent-runtime", owner: "agent", id: "ar-9", state: "doing"}]}' >"$NOTES_FIXTURE/board.json"
+  item taker human '' '' 'agent-runtime:AR-9'
+  run "$LAND" 42 --item ship --plan "$PLAN" --phase "1. only"
+  assert_success
+  assert_line 'rows: ar-9 left open, taker still works it (if it is dropped: notes --profile personal ptask agent-runtime --owner agent done ar-9 --proof pr:o/r#42)'
+  run grep -c ' done ar-9' "$LOG"
+  assert_output 0
+}
+
 @test "a queue that cannot be read past the merge leaves the rows open with the command, and the plan still ticks (ar-1793)" {
   printf '%s\n' '# plan' 'rows: ar-9' '' '## Phases' '' '- [ ] 1. only' >"$PLAN"
   jq -n '{rows: [{profile: "personal", project: "agent-runtime", owner: "agent", id: "ar-9", state: "doing"}]}' >"$NOTES_FIXTURE/board.json"
   mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
-  printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != list ] || exit 1' 'exec "${0%/*}/agent-queue.real" "$@"' >"$SANDBOX/bin/agent-queue"
+  printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != owner-check ] || exit 1' 'exec "${0%/*}/agent-queue.real" "$@"' >"$SANDBOX/bin/agent-queue"
   chmod +x "$SANDBOX/bin/agent-queue"
   run "$LAND" 42 --item ship --plan "$PLAN" --phase "1. only"
   assert_success
-  assert_line 'board: agent-queue list failed, so "ship it" is not known free of another open item; close by hand: notes ptask dotfiles --owner agent done ship it --proof pr:o/r#42 commit:fedcba987654'
+  assert_line 'board: agent-queue owner-check failed, so "ship it" is not known free of another open item; close by hand: notes ptask dotfiles --owner agent done ship it --proof pr:o/r#42 commit:fedcba987654'
   assert_line 'plan: ticked "1. only"'
-  assert_line 'rows: agent-queue list failed, so no row is known free of another open item; close by hand: ar-9'
+  assert_line 'rows: agent-queue owner-check failed, so ar-9 is not known free of another open item; close by hand: notes --profile personal ptask agent-runtime --owner agent done ar-9 --proof pr:o/r#42'
   assert_line --index -1 'landed #42'
   run grep -c ' done ' <(board_calls)
   assert_output 0

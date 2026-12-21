@@ -22,6 +22,20 @@ sample_rows() {
   bench_store sample-rows --t "$t" --holds "$holds" <<<"$doc" || return 1
 }
 
+# findings_run <now>: gather what the rules read (Prometheus now and a sample and two back, the merges, a day of progress) and
+# hand it to one `store findings-run`, which evaluates, stamps and appends to findings.jsonl (src/fleet/src/bench/cli/findings_cmd.rs;
+# the rules and their whys: src/bench/findings.rs). A source that cannot be read is null there, so the rule says it is blind.
+# Never fails the sample that calls it, and a failed evaluation leaves a row, because no rows is what a healthy pass looks like.
+# prom_rows, merge_rows and progress_cat stay bash until forecast, scorecard and sample port the readers they share.
+findings_run() {
+  local t="$1" s0 s1 s2
+  s0=$(prom_snapshot "$t" match) && s1=$(prom_snapshot $((t - FINDING_SAMPLE_S))) && s2=$(prom_snapshot $((t - 2 * FINDING_SAMPLE_S))) \
+    || s0='null' s1='null' s2='null'
+  mkdir -p "$DIR"
+  bench_store findings-run --now "$t" --dir "$DIR" --kpi "$KPI_THRESHOLDS" --every "$FINDING_SAMPLE_S" --required "$FINDING_REQUIRED" \
+    --prom <(printf '%s\n' "$s0" "$s1" "$s2") --merges <(merge_rows "$t") --progress <(progress_cat $((t - 86400))) || :
+}
+
 # carry_runs <now> <rows> -> the rows, each stamped by `store run-carry` with the seconds its stall or wait
 # had sat by then (stalled_run_s, waiting_run_s), carried from its session's newest row in the window, so
 # window_stats reads a run that began before its window whole, not as about BENCH_WINDOW_H (ar-9480). A session

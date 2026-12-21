@@ -569,6 +569,9 @@ impl App {
 
     /// Projects with no project open: every project's card.
     fn projects_page(&self, w: usize) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
+        if let Some(menu) = &self.pv.menu {
+            return (menu.lines(self.p, w), vec![]);
+        }
         match &self.projects {
             None => self.reading("notes projects"),
             Some(_) => {

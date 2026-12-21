@@ -1196,8 +1196,8 @@ fn the_link_checks_skip_what_came_before_the_line_starts() {
         version: version.into(),
         state: "shipped".into(),
         rolled: Some(since + 5),
-        prs: vec![],
         provenance: provenance.into(),
+        ..Default::default()
     };
     let links = |list: Vec<LabVersion>| Links {
         since,

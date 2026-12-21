@@ -331,9 +331,9 @@ reopen_part_row() {
   IFS=$'\x1f' read -r prof proj lane id back noted <<<"$part_row"
   w=(); [ -z "$prof" ] || w=(--profile "$prof")
   w+=(ptask "$proj"); [ "$lane" != agent ] || w+=(--owner agent)
-  if ! read_open; then
-    echo "board: agent-queue list failed, so \"$id\" is not known free of another open item; reopen by hand: notes ${w[*]} unstart $id"
-  elif other=$(row_worker "$proj:$id") && [ -n "$other" ]; then
+  if ! other=$(row_worker "$proj:$id"); then
+    echo "board: agent-queue owner-check failed, so \"$id\" is not known free of another open item; reopen by hand: notes ${w[*]} unstart $id"
+  elif [ -n "$other" ]; then
     echo "board: \"$id\" left as is, $other works it now"
   elif out=$(notes "${w[@]}" unstart "$id" 2>&1); then
     echo "board: \"$id\" back to open, its item $back was returned unfinished"
@@ -389,9 +389,11 @@ DEPLOY_SSH_QUOTE="^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*ssh([[:spa
 # A step that is a command (deploy_step_is_cmd) goes in as a job item, `--run "deploy-step <slug>"`: the
 # deploy-step runner runs it on the tools host with no Claude session, and reap_jobs files one session with
 # its output only when it fails (QUEUE.md "Job items"). A step in prose stays one session: run as shell it
-# would do something nobody wrote. Only the two stowed repos: there the checkout moving is the deploy, so the
-# runner can see it is live; a service's step waits on a rollout no checkout shows, so it stays a session.
-# Why: each step was a full session, about half of them one command (ar-10195).
+# would do something nobody wrote. Any repo's: the runner waits for the repo's checkout to hold the merge, and a
+# step that also needs a service's rollout waits on it in its own command (kubectl rollout status, helm --wait),
+# or it fails and opens the session it would have been anyway.
+# Why: each step was a full session, about half of them one command (ar-10195); home-config's and platform's
+# command steps stayed sessions after that, 4 of 11 cluster checks holding a slot at once (ar-10657).
 deploy_steps() {
   local text step slug project tags at run warn steps=() repo=${pr_ref%#*}
   text=$(pr_view body .body 2>&1) || { echo "deploy: no After deploy: step read ($api pr view: $(lastline "$text")); re-run agent-land $pr to add them" >&2; return 0; }
@@ -410,10 +412,10 @@ deploy_steps() {
       at=${BASH_REMATCH[1]} step=${BASH_REMATCH[6]} tags+=" $at"
     fi
     slug=$(deploy_item_slug "$pr" "$step" "$repo")
-    case "${repo##*/}" in .dotfiles | .dotfiles-private) ! deploy_step_is_cmd "$step" || run="deploy-step $slug" ;; esac
+    ! deploy_step_is_cmd "$step" || run="deploy-step $slug"
     [[ ! "$step" =~ $DEPLOY_SSH_QUOTE ]] || { warn="It passes a quoted arg after ssh <host>: ssh joins its args into one string the remote shell parses again, so the quotes are lost and a ? * [ or {} in it globs (no matches found on a healthy host, home-config#2514). Safe form: the whole remote command as one quoted word, ssh <host> \"<cmd with inner 'quotes'>\"."; echo "deploy: warning: $step: $warn" >&2; }
     merge_step_add deploy "$slug" "$tags" "$step" '' \
-      "$pr_ref (merge ${merged:0:12}) left this step for once its change is live: $step"$'\n'"Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed.${warn:+$'\n'$warn}" "$run"
+      "$pr_ref (merge ${merged:0:12}) left this step for once its change is live: $step"$'\n'"${run:+"deploy-step runs it as soon as the checkout of the repo on the tools host holds the merge, before any rollout: a step that needs one waits on it in its own command. "}Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed.${warn:+$'\n'$warn}" "$run"
   done
 }
 
@@ -520,15 +522,19 @@ after_merge_steps() {
 # a "Roles:" line when it names roles, and a "Command:" line when role_targets gave the role one.
 # An item with a command is a deploy-step job item, as a command After deploy: step is (deploy_steps): the runner
 # fast-forwards the checkout on the tools host to the base's tip, runs the command with --check --diff and, only
-# when that exits 0, without, and a failed run files one session with its output. One with no command (a role
-# role-targets gave none, or roles "all") stays a session, which works out what to apply. Why: the check-first
-# judgment ar-10195 left to a session is the check run's exit code (ar-10524).
+# when that exits 0, without, and a failed run files one session with its output. With no command and no roles, a step
+# that is itself one command line (deploy_step_is_cmd) is a job too, which runs the step once as written, so it carries
+# its own check (home-config's mon-hel1 apply: its --check --diff run && the apply). Any other (a role
+# role-targets gave none, roles "all", a step in prose) stays a session, which works out what to apply. Why: the
+# check-first judgment ar-10195 left to a session is the check run's exit code (ar-10524); home-config's helm and
+# mon-hel1 steps had no Command: and each merge to apps/monitoring/ held a session slot (ar-10657).
 after_merge_add() {
   local slug=$1 step=$2 task="$3 $2" run=''
   [ -z "$4" ] || task+=$'\n'"Roles: $4"
   [ -z "$5" ] || task+=$'\n'"Command: $5"$'\n'"($ROLE_TARGETS_FILE at ${merged:0:12} printed it; run it with --check --diff first, and again at the base's tip if site.yml or the inventory moved since)"
   # the job evals it on the tools host, so only one command line for one role word runs unread, as for After deploy:
-  [[ "$4" =~ ^[A-Za-z0-9_.-]+$ ]] && deploy_step_is_cmd "$5" && run="deploy-step $slug"
+  # a step with roles is the repo's {role} template, which role-targets scopes: with no command it stays a session
+  if [ -n "$5" ]; then [[ "$4" =~ ^[A-Za-z0-9_.-]+$ ]] && deploy_step_is_cmd "$5"; else [ -z "$4" ] && deploy_step_is_cmd "$step"; fi && run="deploy-step $slug"
   merge_step_add after-merge "$slug" needs:cluster "$step" '' \
     "$task"$'\n'"Run it at the base's tip when you start, so it carries every merge since, and prove what it changed."$'\n'"If it carries a cause: tag (a red handed to it), close it ok only after \`agent-queue set $1 proves_at=<UTC the red's probe next reads the hosts>\`, or triage queues a retry first (ar-8336)." "$run"
 }
@@ -540,8 +546,8 @@ after_merge_add() {
 # exit is report, so a clean run reads unrated, not no-pr (fleet src/queue/outcome.rs; a chore title counted 159 clean runs as
 # misses in a week, ar-8836). Its area is deploy, not after-merge: `notes ptask` links a row to its area system's
 # standing epic, and after-merge is no system (hc-1842). A <run> makes it a job item (`--mode job --run <run>`) that
-# dispatch runs with no Claude session, as a command After deploy: step or an after-merge step with a Command: is
-# (ar-10195, ar-10524). A job add the queue refuses for its runner (`--run names no agentctl runner`: this host's
+# dispatch runs with no Claude session, as a command After deploy: step or after-merge step, or an after-merge step
+# with a Command:, is (ar-10195, ar-10524, ar-10657). A job add the queue refuses for its runner (`--run names no agentctl runner`: this host's
 # stowed confs lag a runner conf that just merged) goes in again as a session, which runs any step, and says why:
 # #6480 landed on hp-victus 13 minutes after deploy-step.conf merged, before its stow link, and its step was lost (ar-10744).
 merge_step_add() {
@@ -654,13 +660,13 @@ locate_row() {
   row=$(printf '%s\n' "${w[@]}" done "$row_key" --proof)
 }
 
-read_open() { [ -n "$queue_read" ] || { queue_items=$(aq_retry list --json 2>/dev/null) && queue_read=1; }; }
-
-# row_worker <board>:<id> -> the slug of another open item (read_open) that works or takes that row, else nothing.
-# A row two items name closes with the last of them to land, never under the other: agent-queue's
-# link_row and repoint_row (fleet src/queue/setrows.rs) keep the same rule (ar-1793).
+# row_worker <board>:<id> -> the slug of another open item that works or takes that row, else nothing; rc 1
+# when the queue cannot be read. A row two items name closes with the last of them to land, never under the
+# other. The rule is agent-queue's one owner rule (owner-check, fleet src/queue/owners.rs `works_row`) (ar-1793).
 row_worker() {
-  jq -rs --arg r "${1,,}" --arg s "$item" 'first(.[] | select(.slug != $s and ((.row // "" | ascii_downcase) == $r or ((.takes // "" | ascii_downcase | split(" ")) | index($r)) != null)) | .slug) // empty' <<<"$queue_items"
+  local out rc=0
+  out=$(aq_retry owner-check ${item:+--self "$item"} --row "$1" 2>/dev/null) || rc=$?
+  case $rc in 0) ;; 3) cut -f2 <<<"$out" ;; *) return 1 ;; esac
 }
 
 # item_taken_rows -> the id of each row the item takes (its `takes:`, one `<board>:<id>` each), one a line, its
@@ -687,14 +693,13 @@ close_rows() {
   local ids feed id hit prof proj lane out flag other
   ids=$(printf '%s\n' "$@")
   feed=$(notes board --json 2>/dev/null) || { echo "rows: notes board --json failed; close by hand: $(paste -sd' ' <<<"$ids")"; return 0; }
-  read_open || { echo "rows: agent-queue list failed, so no row is known free of another open item; close by hand: $(paste -sd' ' <<<"$ids")"; return 0; }
   while IFS= read -r id; do
     hit=$(jq -r --arg id "$id" '[.rows[]? | select(.id == $id)] | if length == 1 then .[0] | [.profile // "", .project // "", .owner // ""] | join("\u001f") else empty end' <<<"$feed" 2>/dev/null) ||
       { echo "rows: notes board --json was not JSON; close by hand: $(paste -sd' ' <<<"$ids")"; return 0; }
     if [ -z "$hit" ]; then echo "rows: $id is not one open row on any board, left as is"; continue; fi
     IFS=$'\x1f' read -r prof proj lane <<<"$hit"
     flag=(); [ "$lane" = agent ] && flag=(--owner agent)
-    other=$(row_worker "$proj:$id")
+    other=$(row_worker "$proj:$id") || { echo "rows: agent-queue owner-check failed, so $id is not known free of another open item; close by hand: notes --profile $prof ptask $proj ${flag[*]:+${flag[*]} }done $id --proof pr:${pr_ref:-$pr}"; continue; }
     if [ -n "$other" ]; then
       echo "rows: $id left open, $other still works it (if it is dropped: notes --profile $prof ptask $proj ${flag[*]:+${flag[*]} }done $id --proof pr:${pr_ref:-$pr})"
       continue

@@ -1239,14 +1239,26 @@ fn a_stale_row_comes_back_as_the_error_and_nothing_else_runs() {
         out: Err("no open task matches"),
         calls: RefCell::default(),
     };
-    let e = apply(&f, &w("human", drop(Some("stale"), None))).unwrap_err();
-    assert_eq!(e, "no open task matches");
+    let e = crate::action_table::run_named(
+        "board-write",
+        &w("human", drop(Some("stale"), None)).action_args(),
+        false,
+        &crate::action_table::Ctx::new(&f),
+    )
+    .unwrap_err();
+    assert_eq!(e.to_string(), "no open task matches");
     assert_eq!(f.calls.borrow().len(), 1);
     let none = Fake {
         out: Ok(""),
         calls: RefCell::default(),
     };
-    assert!(apply(&none, &w("focus", drop(Some("stale"), None))).is_err());
+    assert!(crate::action_table::run_named(
+        "board-write",
+        &w("focus", drop(Some("stale"), None)).action_args(),
+        false,
+        &crate::action_table::Ctx::new(&none)
+    )
+    .is_err());
     assert!(
         none.calls.borrow().is_empty(),
         "a refused write runs nothing"

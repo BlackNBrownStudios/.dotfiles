@@ -327,7 +327,7 @@ review_verdict() {
 # merge_failed <err>: the merge step failed (`agent-land store pr-merge`, or the PR does not read MERGED after it). On a validate
 # pass (--verdict pass) whose author item waits on an unrelated ask (queued/ with an `ask:` hold), dispatch starts nothing on it until the answer, so nobody would re-land it (#5930 / ar-9054 idled 24h, ar-10109):
 # first queue a high-priority land-step item (land-<item>-<head8>, admitted by caller_land and land-step,
-# recognized by land-step.jq and fleet-bench prs) to re-land it, without touching the author's wait. A closed
+# recognized by agent-queue owner-check --land-steps and fleet-bench prs) to re-land it, without touching the author's wait. A closed
 # PR or an author not waiting on an ask (review/ gets own_parked_pr once the validate item closes) queues nothing.
 merge_failed() {
   validate_merge_handoff "$1"
@@ -450,7 +450,6 @@ quarantine_files() {
 # queue that cannot be read leaves every row in, so the check is never skipped for it.
 quarantine_rows() {
   local r
-  read_open || :
   jq -r '[.row // ""] + ((.takes // "") | split(" ")) | .[] | select(test(":"))' <<<"$it" | sort -u |
     while IFS= read -r r; do [ -n "$(row_worker "$r")" ] || echo "${r#*:}"; done | tr '[:upper:]' '[:lower:]' | sort -u
 }
