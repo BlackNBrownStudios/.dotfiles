@@ -329,7 +329,7 @@ impl Lists {
     /// empty one: the item holds nothing by it, and git resolves the overlap at rebase.
     fn get(&self, key: &str, ttl: Duration, read: impl FnOnce() -> Option<String>) -> Vec<String> {
         let f = self.0.join(key);
-        if age(&f).is_none_or(|a| a >= ttl) {
+        if since_write(&f).is_none_or(|a| a >= ttl) {
             self.refresh(&f, read());
         }
         let text = std::fs::read(&f).unwrap_or_default();
@@ -343,7 +343,7 @@ impl Lists {
     fn refresh(&self, f: &Path, list: Option<String>) {
         let _ = std::fs::create_dir_all(&self.0);
         for e in std::fs::read_dir(&self.0).into_iter().flatten().flatten() {
-            if e.path() != f && age(&e.path()).is_some_and(|a| a >= LIST_KEEP) {
+            if e.path() != f && since_write(&e.path()).is_some_and(|a| a >= LIST_KEEP) {
                 let _ = std::fs::remove_file(e.path());
             }
         }
@@ -359,7 +359,8 @@ impl Lists {
     }
 }
 
-fn age(f: &Path) -> Option<Duration> {
+/// How long ago `f` was last written.
+fn since_write(f: &Path) -> Option<Duration> {
     let m = std::fs::metadata(f).ok()?.modified().ok()?;
     Some(m.elapsed().unwrap_or_default())
 }
