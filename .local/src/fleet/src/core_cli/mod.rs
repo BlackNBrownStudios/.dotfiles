@@ -7,7 +7,7 @@ mod audit;
 mod capabilities;
 mod hosts;
 mod machine_mode;
-mod pick;
+pub(crate) mod pick;
 mod project;
 mod prom;
 mod proof;
