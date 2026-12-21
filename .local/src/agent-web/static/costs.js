@@ -534,7 +534,7 @@ function cpuRows(b) {
 function costsCpu(d) {
   const b = d.cpu;
   if (!b || !b.table) return "";
-  return fold("csec", secHead("", "CPU", tblCount(b.table)),
+  return fold("csec", secHead("", "Service CPU", tblCount(b.table)),
     `<div class="panel">${esc(shownFull(b.head))}</div>` +
     tblBlock("u", "costs-cpu", b.table, "search, or unit:agent-web", () => cpuRows(b)) +
     `<div class="muted fold">${b.notes.map((n) => esc(shownFull(n))).join(" ")}</div>`,
