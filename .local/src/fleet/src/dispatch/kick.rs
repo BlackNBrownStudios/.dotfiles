@@ -61,6 +61,27 @@ fn host_log(peer: Option<&str>) -> Result<String, ()> {
     }
 }
 
+/// This machine's log and every peer's, read at once: each line led by its host, and the hosts that did
+/// not read whole.
+fn logs(me: &str, peers: &[String]) -> (String, Vec<String>) {
+    let read: Vec<(&str, Result<String, ()>)> = std::thread::scope(|s| {
+        let one = |h| s.spawn(move || host_log(h));
+        let jobs: Vec<_> = std::iter::once((me, one(None)))
+            .chain(peers.iter().map(|p| (&**p, one(Some(p)))))
+            .collect();
+        let end = |(h, j): (_, std::thread::ScopedJoinHandle<_>)| (h, j.join().unwrap_or(Err(())));
+        jobs.into_iter().map(end).collect()
+    });
+    let (mut log, mut unread) = (String::new(), Vec::new());
+    for (h, text) in &read {
+        match text {
+            Ok(t) => t.lines().for_each(|l| log.push_str(&format!("{h} {l}\n"))),
+            Err(()) => unread.push(h.to_string()),
+        }
+    }
+    (log, unread)
+}
+
 /// `stats --kick [days]`.
 pub(super) fn verb(args: &[String]) -> i32 {
     let days = match args {
@@ -80,21 +101,7 @@ pub(super) fn verb(args: &[String]) -> i32 {
         .map(|h| h.at("name").text())
         .filter(|n| *n != me)
         .collect();
-    let read: Vec<(&str, Result<String, ()>)> = std::thread::scope(|s| {
-        let one = |h| s.spawn(move || host_log(h));
-        let jobs: Vec<_> = std::iter::once((&*me, one(None)))
-            .chain(peers.iter().map(|p| (&**p, one(Some(p)))))
-            .collect();
-        let end = |(h, j): (_, std::thread::ScopedJoinHandle<_>)| (h, j.join().unwrap_or(Err(())));
-        jobs.into_iter().map(end).collect()
-    });
-    let (mut log, mut unread) = (String::new(), Vec::new());
-    for (h, text) in &read {
-        match text {
-            Ok(t) => t.lines().for_each(|l| log.push_str(&format!("{h} {l}\n"))),
-            Err(()) => unread.push(h.to_string()),
-        }
-    }
+    let (log, unread) = logs(&me, &peers);
     if log.is_empty() {
         let more = if peers.is_empty() {
             ""

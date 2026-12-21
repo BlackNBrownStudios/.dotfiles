@@ -14,6 +14,7 @@ use crate::call::{emit, say, strs};
 use crate::clock;
 use crate::json::{self, count, Value};
 use crate::queue::hub;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 /// Who writes a reap move in the chain record (REAP_BY of the bash `reap_move`).
@@ -265,6 +266,15 @@ fn tuning() -> Result<Tuning, String> {
     })
 }
 
+/// The items of each active state, as `agent-queue stats` counts them.
+fn counts(active: &[Value]) -> Vec<(&'static str, Value)> {
+    let of = |s: &str| active.iter().filter(|i| i.at("state").as_str() == Some(s));
+    ["queued", "running", "review"]
+        .map(|s| (s, count(of(s).count())))
+        .to_vec()
+}
+
+/// The whole document, in the order the bash verb printed it.
 fn stats(t: &Tuning) -> Result<Value, String> {
     let now = clock::now();
     let (queued, active) = (items("queued")?, items("active")?);
@@ -273,13 +283,7 @@ fn stats(t: &Tuning) -> Result<Value, String> {
     let hr = headroom(&sys::dir()).unwrap_or(Value::Null);
     let held = crate::proof::held(&env, sys::TOOL);
     let held = held.and_then(|h| h.split(' ').next()?.parse::<i64>().ok());
-    let pass = std::fs::metadata(env.state_dir.join("fleet-dispatch/last-outcome")).ok();
-    let pass = pass.and_then(|m| {
-        m.modified()
-            .ok()?
-            .duration_since(std::time::UNIX_EPOCH)
-            .ok()
-    });
+    let pass = std::fs::metadata(env.state_dir.join("fleet-dispatch/last-outcome"));
     // One read of the two days' chain record answers both the last run start and the hour's moves.
     let r = sys::read(&["notes", "log", "--days", "2", "--json"], None);
     let (log, cut_short) = records::slurp_lenient(&r.out);
@@ -292,7 +296,7 @@ fn stats(t: &Tuning) -> Result<Value, String> {
     let mut out = Value::obj(runnable(&q, now, t.fresh_h)?);
     let mut add = |kv: Vec<(&str, Value)>| kv.into_iter().for_each(|(k, v)| out.put(k, v));
     add(vec![
-        ("last_pass_epoch", maybe(pass.map(|d| d.as_secs() as i64))),
+        ("last_pass_epoch", maybe(pass.ok().map(|m| m.mtime()))),
         (
             "last_run_start_epoch",
             maybe(pace::last_run_start(&log).filter(|_| r.ok())),
@@ -309,29 +313,21 @@ fn stats(t: &Tuning) -> Result<Value, String> {
     let days = ["notes", "board", "--json", "--done-days", "7"];
     add(read_json(&days).map(|b| board(&b)).unwrap_or_default());
     let starved = text(Path::new(&worker::state_dir()).join("starved.json"));
-    let state = |s: &str| {
-        count(
-            active
-                .iter()
-                .filter(|i| i.at("state").as_str() == Some(s))
-                .count(),
-        )
-    };
-    let whole_queue = ["queued", "running", "review"].map(|s| (s.to_string(), state(s)));
-    let mut rest = Vec::new();
-    if let Some(Value::Obj(kv)) = starve::starve_fresh(&starved, clock::now_f64(), t.starved_min) {
-        rest.extend(kv);
-    }
-    rest.extend(whole_queue);
-    if let Some(Value::Obj(kv)) =
-        read_json(&["notes", "log", "--steps", "--json"]).map(|l| flow(&l))
-    {
-        rest.extend(kv);
+    let docs = [
+        starve::starve_fresh(&starved, clock::now_f64(), t.starved_min),
+        Some(Value::obj(counts(&active))),
+        read_json(&["notes", "log", "--steps", "--json"]).map(|l| flow(&l)),
+    ];
+    for doc in docs.into_iter().flatten() {
+        if let Value::Obj(kv) = doc {
+            kv.into_iter().for_each(|(k, v)| out.put(&k, v));
+        }
     }
     if hr != Value::Null {
-        rest.extend(room_fields(&hr));
+        room_fields(&hr)
+            .into_iter()
+            .for_each(|(k, v)| out.put(&k, v));
     }
-    rest.into_iter().for_each(|(k, v)| out.put(&k, v));
     Ok(out)
 }
 

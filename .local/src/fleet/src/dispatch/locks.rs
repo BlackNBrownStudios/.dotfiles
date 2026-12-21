@@ -13,8 +13,10 @@ use super::op::{lines, Ops};
 use super::sys;
 use crate::call::{need, say, Call};
 use crate::clock;
+use crate::ere::word_char;
 use crate::json::{self, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -79,10 +81,6 @@ fn merge_keys(it: &Value) -> Option<Vec<String>> {
         format!("{project}/after-merge"),
         format!("{project}/deploy-pr-{n}"),
     ])
-}
-
-fn word_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
 }
 
 /// A character a path token is made of, `/` included.
@@ -246,7 +244,7 @@ impl Marks {
                         return None;
                     };
                     let slug = e.file_name().to_string_lossy().into_owned();
-                    Some((slug, (mark, mtime(&e.path())?)))
+                    Some((slug, (mark, std::fs::metadata(e.path()).ok()?.mtime())))
                 })
                 .collect(),
         )
@@ -304,12 +302,6 @@ impl Marks {
         let landed = prs > 0 && words(it, "merged").len() >= prs;
         !(state == Some("review") && !Self::partial(it) && landed && self.on(it, Mark::Watch))
     }
-}
-
-fn mtime(f: &Path) -> Option<i64> {
-    let t = std::fs::metadata(f).ok()?.modified().ok()?;
-    let d = t.duration_since(std::time::UNIX_EPOCH).ok()?;
-    i64::try_from(d.as_secs()).ok()
 }
 
 /// The PRs the PR store reads closed unmerged, `owner/repo#n` lowercased. Exit 1 is a repo synced
