@@ -492,6 +492,8 @@ write_state() {
   local t="$1" rows="$2" json dir tmp asks prev stopped
   [ -f "$CACHE/eta" ] || eta_cells "$CACHE/eta.json" > "$CACHE/eta"
   json="$( [ -n "$rows" ] && json_rows <<<"$rows")"
+  # Rows in and none out is a failed read, not an empty fleet (a front older than this bash has no close-verdict).
+  [ -z "$rows" ] || [ -n "$json" ] || { echo "fleet-sessions: no row came through json_rows, $STATE_FILE kept" >&2; return 1; }
   [ -n "$json" ] && printf '%s\n' "$json"
   dir="$(dirname "$STATE_FILE")"
   mkdir -p "$dir" || return 1
