@@ -119,6 +119,9 @@ pub const LIB_DEFAULTS: &[(&str, &str)] = &[
         "PLAN_DIRS",
         "$HOME/.claude/plans:$HOME/.claude-personal/plans${PLAN_STORE:+:$PLAN_STORE}",
     ),
+    ("PLAN_LEDGER_DAYS", "30"),
+    ("PLAN_QUIET_MIN", "60"),
+    ("PLAN_CUTOVER_EPOCH", "1796781600"),
 ];
 
 /// The entry's `BOARD_SHIP_DAYS=7` (a plain assignment, so no env override).
@@ -149,7 +152,7 @@ fn xdg(name: &str, fallback: &str) -> String {
 }
 
 /// `$PLAN_STORE`, which plan-phases.sh resolves at load: else the registry's `plans` store.
-fn plan_store() -> String {
+pub(super) fn plan_store() -> String {
     std::env::var("PLAN_STORE")
         .ok()
         .filter(|v| !v.is_empty())

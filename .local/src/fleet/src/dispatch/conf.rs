@@ -44,6 +44,17 @@ impl Conf {
     /// under the live `dispatch.*` overrides; Err names a malformed override or an unreadable setting layer.
     #[cfg(feature = "front")]
     pub fn load() -> Result<Conf, String> {
+        let file = std::env::var_os("DISPATCH_CONF")
+            .filter(|v| !v.is_empty())
+            .map_or_else(
+                || agent_core::session::home().join(".config/agentctl/agents/fleet-dispatch.conf"),
+                PathBuf::from,
+            );
+        Conf::load_at(&file)
+    }
+
+    /// [`Conf::load`] over the conf at `file`.
+    pub fn load_at(file: &Path) -> Result<Conf, String> {
         let settings = crate::front::settings()?;
         let live = settings
             .overrides("dispatch")?
@@ -51,13 +62,7 @@ impl Conf {
             .map(|(k, v)| (settings.conf_name(&k), v))
             .filter(|(k, _)| !k.is_empty())
             .collect();
-        let file = std::env::var_os("DISPATCH_CONF")
-            .filter(|v| !v.is_empty())
-            .map_or_else(
-                || agent_core::session::home().join(".config/agentctl/agents/fleet-dispatch.conf"),
-                PathBuf::from,
-            );
-        Ok(Conf::from(&file, live))
+        Ok(Conf::from(file, live))
     }
 
     pub fn from(file: &Path, live: Vec<(String, String)>) -> Conf {
@@ -70,18 +75,23 @@ impl Conf {
         }
     }
 
-    /// The key's value: the environment's when it is set (even empty), else the first pair.
     pub fn file(&self) -> &Path {
         &self.file
     }
 
+    /// The key's value as written: the first pair, the environment not read.
+    pub fn written(&self, key: &str) -> Option<&str> {
+        self.pairs
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.as_str())
+    }
+
+    /// The key's value: the environment's when it is set (even empty), else [`Conf::written`].
     pub fn get(&self, key: &str) -> Option<String> {
-        std::env::var(key).ok().or_else(|| {
-            self.pairs
-                .iter()
-                .find(|(k, _)| k == key)
-                .map(|(_, v)| v.clone())
-        })
+        std::env::var(key)
+            .ok()
+            .or_else(|| self.written(key).map(String::from))
     }
 
     /// `get`, or the refusal the entry gives for a key no home sets.

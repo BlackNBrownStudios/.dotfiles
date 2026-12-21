@@ -26,6 +26,7 @@ pub mod land;
 pub mod lane_runs;
 pub mod links_rules;
 pub mod moved;
+pub mod planlinks;
 pub mod plans;
 pub mod proof;
 pub mod queue;

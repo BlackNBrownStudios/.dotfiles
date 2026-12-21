@@ -15,9 +15,9 @@ pub struct Notes<'a> {
     pub oldest: Option<Value>,
     /// board_links' `{orphans, blocked, urgent, urgent_boards}`
     pub links: Option<Value>,
-    /// plans_old_note's lines, passed through
+    /// the line naming the old plans that wait on the human, passed through; "" for none
     pub plans_old: &'a str,
-    /// plans_loose's rows
+    /// planlinks::loose's rows
     pub loose: Option<Vec<Value>>,
     pub prio: Option<Value>,
     /// release_kpis' `{overdue, drift}`

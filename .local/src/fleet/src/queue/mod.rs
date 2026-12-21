@@ -52,6 +52,7 @@ pub mod plandrift;
 pub mod planepic;
 pub mod planfile;
 pub mod planhold;
+pub mod planlinkops;
 pub mod planrun;
 pub mod planscan;
 pub mod plantakes;

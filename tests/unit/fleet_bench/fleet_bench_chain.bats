@@ -729,7 +729,7 @@ counts_one() {
 
 @test "chain: one count lists the queue once, but for lead-read's month of headers (ar-9440)" {
   chain_fixture
-  unset BENCH_ITEMS_CMD BENCH_DONE_ITEMS_CMD BENCH_ALL_ITEMS_CMD TRIAGE_ITEMS_CMD PLAN_QUEUE_CMD
+  unset BENCH_ITEMS_CMD BENCH_DONE_ITEMS_CMD BENCH_ALL_ITEMS_CMD TRIAGE_ITEMS_CMD
   printf '#!/usr/bin/env bash\n[ "$1" != list ] || echo "$*" >> %q\nexit 0\n' "$SANDBOX/lists" > "$SANDBOX/bin/agent-queue"
   chmod +x "$SANDBOX/bin/agent-queue"
   BENCH_NOW=$T0 run "$SUBJECT" chain --json
