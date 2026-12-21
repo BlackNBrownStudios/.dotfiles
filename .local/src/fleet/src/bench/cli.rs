@@ -108,6 +108,7 @@ mod band2;
 mod band4;
 mod bash_fns;
 mod eta;
+mod modes;
 use super::{
     board, churn, flow, forecast, kpi, live, outcomes, pipeline, prom, prs, queue, requests,
     review, routes, sample, startup,
@@ -342,7 +343,11 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         "worktrees" => return worktrees_cmd::op(c),
         "churn" | "inflow" => return events_cmd::op(c),
         "source-attr" | "sources-brief" | "sources-table" | "sizes" => return sources_cmd::op(c),
-        _ if queue_requests_op(c)? || flow_op(c)? || chain::op(c)? || super::scorecard::op(c)? => {}
+        _ if modes::op(c)?
+            || queue_requests_op(c)?
+            || flow_op(c)?
+            || chain::op(c)?
+            || super::scorecard::op(c)? => {}
         _ => return routes_op(c).map(|()| 0),
     }
     Ok(0)

@@ -294,7 +294,7 @@ BENCH_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 # shellcheck source=../lib/end-reasons.sh
 . "$BENCH_BIN/../lib/end-reasons.sh"
 # shellcheck source=../lib/run-types.sh
-. "$BENCH_BIN/../lib/run-types.sh"   # run_type_jq: chain and kpi read each item's run type
+. "$BENCH_BIN/../lib/run-types.sh"   # schema validation for chain and kpi run-type reads
 # shellcheck source=../lib/scratch.sh
 . "$BENCH_BIN/../lib/scratch.sh"   # SCRATCH: the command's temp files, gone however it ends
 . "$BENCH_BIN/../lib/dotfiles-repos.sh"
@@ -484,7 +484,7 @@ BENCH_TOKENS_DIR="${BENCH_TOKENS_DIR:-$(store_dir token-usage)}" || exit 2  # th
 # The done items the 28-30 day readers read are cut to the keys each reads (`agent-queue list --keys`, given after the command):
 # a month of done items is 14k records of 50 keys, 126M of jq with the body cut and 52M with these. A key a reader
 # comes to read goes in its list, or it reads the item without it: close_start_kpi's, sizes_run's and lead_time_json's
-# (one list, so the two share one read) and models_json's, with the helpers it takes from JQ_LIB, epic-landed.jq and a run-type's item_match (canary matrix keeps its own, canary_cmd/matrix.rs KEYS).
+# (one list, so the two share one read) and models_json's, with the helpers it takes from JQ_LIB and a run-type's item_match (canary matrix keeps its own, canary_cmd/matrix.rs KEYS).
 DONE_KEYS_CLOSE=slug,mode,started,first_started,finished
 DONE_KEYS_SIZES=finished,queued,row,size,started,status,type,work_min,outcome,from,merged,project
 DONE_KEYS_MODELS=agent,ask,branch,by,canary,cost_usd,effort,end_reason,finished,from,gateway_cost_usd,harness,lane,lane_run,mode,model,outcome,pr,prs,profile,project,queued,review,review_fix,row,session,sessions,size,slug,status,tags,trainee,type
@@ -642,7 +642,6 @@ def kind: sub("\\(.*"; "");
 # the ETA helpers (shown_eta, phase_s, basis_label, accuracy, pace_pick, phase_minutes) are
 # fleet/src/bench/sample.rs, the forecast schedule (schedule, fleet_finish, qplace) forecast.rs: store ops
 '
-JQ_LIB+=$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/epic-landed.jq")   # leaves_landed, kidsof, epic_landed
 
 # ---------------------------------------------------------------- ledger
 #

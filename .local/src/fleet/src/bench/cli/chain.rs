@@ -4,7 +4,7 @@
 //!   [--feed FILE] [--projects FILE] [--ci FILE] [--reopens FILE] [--orphans FILE] [--epics FILE]
 //!   [--canary FILE]`: chain_links' ten `key=value` lines over the reads it gathered; a source with
 //!   no flag is one it could not read, so its KPIs print `?`. `--orphans`, `--epics` and `--canary`
-//!   are what the jq home of row_owned, epic_landed and run_mode_is answered (chain.sh asks it).
+//!   are the answers of the shared links_rules and runtypes readers.
 //! - `chain-release`: release_kpis' `{overdue, drift}` on stdin as chain_release's two lines.
 //! - `row-last --ingest FILE --actions A|B`: `{"<from>:<id>": <epoch of its newest event>}`, compact,
 //!   over the record's events of those actions (literal words); `{}` when the record cannot be read.
@@ -47,6 +47,10 @@ use std::path::Path;
 
 /// The chain ops (orphans.rs, notes.rs, pipeline/holds.rs); false for an op that is none of them.
 pub(super) fn op(c: &Call) -> Result<bool, Fail> {
+    if let Some(answer) = crate::links_rules::op(c) {
+        answer.map_err(Fail::Read)?;
+        return Ok(true);
+    }
     match c.op.as_str() {
         "chain-links" => links_cmd(c)?,
         "chain-release" => {
