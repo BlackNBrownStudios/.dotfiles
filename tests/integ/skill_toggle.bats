@@ -1,18 +1,15 @@
 #!/usr/bin/env bats
-# The skill-usage toggle: claude-recall stats counts the four use kinds beyond Skill calls and
+# The skill-usage bar: claude-recall stats counts the four use kinds beyond Skill calls and
 # typed commands (body, read, script, mention), skill-drift --overrides turns the six into the
-# skillOverrides to hide and restore, and agentctl-skill-toggle stops before making anything
-# when there is no change or on --dry-run, and otherwise stops at the open PR. Fixture transcripts, skills and settings only.
+# skillOverrides to hide and restore. Fixture transcripts, skills and settings only.
 
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
-  ss_stub   # the PR store, never gh pr list: no answer file means no open PR
   RECALL="$REPO_ROOT/.local/bin/claude-recall"
   DRIFT="$REPO_ROOT/.local/bin/skill-drift"
-  TOGGLE="$REPO_ROOT/.local/bin/agentctl-skill-toggle"
   export CLAUDE_SKILLS="$SANDBOX/skills" CLAUDE_MD="$SANDBOX/CLAUDE.md" TZ=UTC
   export DOTFILES="$SANDBOX/pub" DOTFILES_PRIVATE="$SANDBOX/priv"
   mkdir -p "$DOTFILES" "$DOTFILES_PRIVATE"
@@ -203,148 +200,4 @@ overrides() {
   FIXTURE_COVERED= FIXTURE_USED="alpha" run overrides
   assert_failure 3
   assert_output --partial 'covered from nothing'
-}
-
-# agentctl-skill-toggle reads origin/main of a fixture repo; the stub recall stands in for use.
-# The settings file is written in jq's format unless $2 is raw.
-toggle_repo() {
-  git init -q -b main "$SANDBOX/origin.git" --bare
-  git init -q -b main "$DOTFILES"
-  mkdir -p "$DOTFILES/.claude"
-  if [ "${2:-}" = raw ]; then echo "$1"; else jq . <<<"$1"; fi > "$DOTFILES/.claude/settings.json"
-  git -C "$DOTFILES" add .claude/settings.json
-  git -C "$DOTFILES" -c user.email=t@t -c user.name=t commit -qm init
-  git -C "$DOTFILES" remote add origin "$SANDBOX/origin.git"
-  git -C "$DOTFILES" push -q origin main
-  printf '#!/usr/bin/env bash\njq -n --arg o "${FIXTURE_COVERED:-2026-09-01T00:00:00}" %s\n' "'{since: \"2026-10-01T00:00:00\", covered_from: \$o, rows: [], skill_sessions: ([\"alpha\",\"beta\",\"gamma\",\"delta\",\"eps\"] | map({(.): 11}) | add)}'" > "$SANDBOX/recall"
-  chmod +x "$SANDBOX/recall"
-  export CLAUDE_RECALL="$SANDBOX/recall"
-}
-
-@test "the toggle reports NOOP and lands nothing when origin/main already matches use" {
-  toggle_repo '{"skillOverrides":{"zeta":"name-only"}}'
-  run "$TOGGLE"
-  assert_success
-  assert_output --partial 'no change over 30d'
-  run git -C "$DOTFILES" worktree list
-  assert_equal "$(wc -l <<<"$output")" 1
-}
-
-@test "the toggle dry run names the change and lands nothing" {
-  toggle_repo '{"skillOverrides":{"beta":"name-only"}}'
-  run "$TOGGLE" --dry-run
-  assert_success
-  assert_output --partial 'would open a PR'
-  assert_output --partial 'hide 1 (zeta), restore 1 (beta)'
-  run git -C "$DOTFILES" worktree list
-  assert_equal "$(wc -l <<<"$output")" 1
-}
-
-@test "a restore-only change keeps the hide list empty" {
-  toggle_repo '{"skillOverrides":{"beta":"name-only","zeta":"name-only"}}'
-  run "$TOGGLE" --dry-run
-  assert_success
-  assert_output --partial 'hide 0, restore 1 (beta)'
-}
-
-@test "a toggle PR from an earlier night still open is BLOCKED, not FAILED" {
-  toggle_repo '{"skillOverrides":{"beta":"name-only"}}'
-  ss_answer prs.out '[{"number": 12, "branch": "feat/other"}, {"number": 77, "branch": "chore/skill-toggle-2026-11-20"}]'
-  gh_script 'exit 1'   # an open-PR check through gh would find none and make a second PR
-  # rm first: the sandbox links this file to the repo copy, and a write would go through it.
-  rm -f "$HOME/.local/lib/agent-proof.sh"
-  printf 'proof_outcome() { echo "verdict $2"; }\n' > "$HOME/.local/lib/agent-proof.sh"
-  run "$TOGGLE"
-  assert_success
-  assert_output --partial 'verdict BLOCKED'
-  assert_output --partial 'PR #77 is still open'
-  grep -q '^schedules-sync prs .* --state open$' "$SS_FIXTURE/calls.log"
-}
-
-@test "a PR store that cannot answer is FAILED, never read as no open PR" {
-  toggle_repo '{"skillOverrides":{"beta":"name-only"}}'
-  ss_answer prs.rc 1
-  rm -f "$HOME/.local/lib/agent-proof.sh"
-  printf 'proof_outcome() { echo "verdict $2 $3"; }\n' > "$HOME/.local/lib/agent-proof.sh"
-  run "$TOGGLE"
-  assert_failure
-  assert_output --partial 'verdict FAILED the PR store cannot answer'
-}
-
-# NEGATIVE CONTROL: before ar-3025 the fail line said only "agent-queue add <slug> failed", and the
-# runner's red named no cause.
-@test "a refused agent-queue add is FAILED with agent-queue's own reason" {
-  toggle_repo '{"skillOverrides":{"beta":"name-only"}}'
-  gh_script ':'
-  printf '#!/usr/bin/env bash\necho "agent-queue: the queue is locked by another writer" >&2\nexit 75\n' > "$SANDBOX/bin/agent-queue"
-  chmod +x "$SANDBOX/bin/agent-queue"
-  rm -f "$HOME/.local/lib/agent-proof.sh"
-  printf 'proof_outcome() { echo "verdict $2 $3"; }\n' > "$HOME/.local/lib/agent-proof.sh"
-  run "$TOGGLE"
-  assert_failure
-  assert_output --partial "verdict FAILED agent-queue add skill-toggle-$(date +%F) failed: agent-queue: the queue is locked by another writer"
-}
-
-@test "a new change stops at its open PR: BLOCKED, the worktree gone, the item queued for a session, agent-land never called" {
-  toggle_repo '{"skillOverrides":{"beta":"name-only"}}'
-  gh_script 'case "$*" in "pr create"*) echo https://github.com/o/r/pull/88 ;; esac'
-  printf '#!/usr/bin/env bash\necho "agent-queue $*" >> %q\n' "$SANDBOX/aq.log" > "$SANDBOX/bin/agent-queue"
-  printf '#!/usr/bin/env bash\ntouch %q\n' "$SANDBOX/landed" > "$SANDBOX/bin/agent-land"
-  chmod +x "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-land"
-  rm -f "$HOME/.local/lib/agent-proof.sh"
-  printf 'proof_outcome() { echo "verdict $2"; }\n' > "$HOME/.local/lib/agent-proof.sh"
-  GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t run "$TOGGLE"
-  assert_success
-  assert_output --partial 'verdict BLOCKED'
-  assert_output --partial 'opened #88 for review'
-  [ ! -e "$SANDBOX/landed" ]
-  # the item goes back to queued so dispatch gives it a session to review and land it
-  # with the PR recorded first, so that session's brief names it
-  run tail -2 "$SANDBOX/aq.log"
-  assert_line --index 0 --regexp "^agent-queue set skill-toggle-$(date +%F) pr=.*/origin#88$"
-  assert_line --index 1 "agent-queue move skill-toggle-$(date +%F) queued"
-  run git -C "$DOTFILES" worktree list
-  assert_equal "$(wc -l <<<"$output")" 1
-}
-
-@test "a settings file jq would reformat stops the toggle before it makes anything" {
-  toggle_repo '{"skillOverrides": {"beta": "name-only"}}' raw
-  run "$TOGGLE" --dry-run
-  assert_failure
-  assert_output --partial "not in jq's format"
-}
-
-@test "a window the transcripts do not cover is BLOCKED and makes nothing" {
-  toggle_repo '{"skillOverrides":{"beta":"name-only"}}'
-  rm -f "$HOME/.local/lib/agent-proof.sh"
-  printf 'proof_outcome() { echo "verdict $2"; }\n' > "$HOME/.local/lib/agent-proof.sh"
-  FIXTURE_COVERED=2026-10-15T00:00:00 run "$TOGGLE"
-  assert_success
-  assert_output --partial 'verdict BLOCKED'
-  assert_output --partial 'covered from 2026-10-15'
-  run git -C "$DOTFILES" worktree list
-  assert_equal "$(wc -l <<<"$output")" 1
-}
-
-@test "a hide past the cap opens its PR for the human: the item goes to review, never queued for a session" {
-  toggle_repo '{"skillOverrides":{}}'
-  # zeta is the one unused skill; a cap of 0 makes hiding it a large change
-  SKILL_TOGGLE_HIDE_CAP=0 run "$TOGGLE" --dry-run
-  assert_success
-  assert_output --partial 'would open a PR for the human (hide 1 is past the cap of 0)'
-  gh_script "$(printf 'case "$*" in "pr create"*) printf "%%s\\n" "$*" > %q; echo https://github.com/o/r/pull/89 ;; esac' "$SANDBOX/pr.txt")"
-  printf '#!/usr/bin/env bash\necho "agent-queue $*" >> %q\n' "$SANDBOX/aq.log" > "$SANDBOX/bin/agent-queue"
-  chmod +x "$SANDBOX/bin/agent-queue"
-  rm -f "$HOME/.local/lib/agent-proof.sh"
-  printf 'proof_outcome() { echo "verdict $2"; }\n' > "$HOME/.local/lib/agent-proof.sh"
-  SKILL_TOGGLE_HIDE_CAP=0 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t run "$TOGGLE"
-  assert_success
-  assert_output --partial 'verdict BLOCKED'
-  assert_output --partial 'opened #89 for the human (hide 1, cap 0)'
-  run tail -1 "$SANDBOX/aq.log"
-  assert_output "agent-queue move skill-toggle-$(date +%F) review"
-  run grep -c 'queued' "$SANDBOX/aq.log"
-  assert_output 0
-  run grep -c 'waits for the human' "$SANDBOX/pr.txt"
-  assert_output 1
 }

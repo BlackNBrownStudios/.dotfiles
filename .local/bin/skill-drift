@@ -149,8 +149,8 @@
 #                                and never restored for that alone; one used past the bar is restored. A
 #                                `paths:` or disable-model-invocation skill is never toggled,
 #                                nor is an override value other than "name-only".
-#                                Prints the hide and restore lists; --json adds the object. The
-#                                nightly skill-toggle runner opens the PR (agentctl-skill-toggle).
+#                                Prints the hide and restore lists; --json adds the object, which a
+#                                context-trim pass puts in .claude/settings.json by PR.
 #                                Exit 2 when no use is counted at all: no transcripts is not
 #                                "nothing used". Exit 3 when a transcript root does not reach
 #                                back the whole window (claude-recall stats "covered_from" after
@@ -440,7 +440,7 @@ if [ "$MODE" = overrides ]; then
       ($h | split(" ") - [""]) as $h | ($r | split(" ") - [""]) as $r
       | {days: $d, max: $m, hide: $h, restore: $r, skillOverrides: (reduce $h[] as $s (del(.[$r[]]); .[$s] = "name-only"))}' <<<"$cur"
   else
-    echo "skill-toggle over ${TOGGLE_DAYS}d, name-only at $TOGGLE_MAX sessions or fewer, listed past $((TOGGLE_MAX * 2)): hide ${#hide[@]} [${hide[*]}], restore ${#restore[@]} [${restore[*]}]"
+    echo "skill overrides over ${TOGGLE_DAYS}d, name-only at $TOGGLE_MAX sessions or fewer, listed past $((TOGGLE_MAX * 2)): hide ${#hide[@]} [${hide[*]}], restore ${#restore[@]} [${restore[*]}]"
   fi
   exit 0
 fi

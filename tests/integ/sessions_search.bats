@@ -78,7 +78,7 @@ setup() {
   mkdir -p "$SANDBOX/bin"
   printf '#!/usr/bin/env bash\necho "$*" > "$HOME/fzf.args"\ncat >/dev/null\n' > "$SANDBOX/bin/fzf"
   chmod +x "$SANDBOX/bin/fzf"
-  run "$SUBJECT" compact --pick
+  run "$SUBJECT" resume --pick
   run cat "$HOME/fzf.args"
   assert_success
   refute_output --partial 'preview'

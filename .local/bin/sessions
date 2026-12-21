@@ -1,5 +1,5 @@
 #!/bin/bash
-# sessions - list / resume / compact important Claude sessions from the
+# sessions - list / resume important Claude sessions from the
 # agent-facing registry written by stop-post.d/80-session-register.sh.
 #
 #   sessions list [project] [--all] [-n N]   show registered sessions (newest first)
@@ -8,7 +8,6 @@
 #   sessions live                            only the sessions running right now
 #   sessions resume <id|prefix|--pick>       reopen a session (claude-acct run -r), cd'ing to its repo
 #   sessions prompts <id|prefix>             every prompt you typed in it; enter jumps to it in the live pane
-#   sessions compact <id|prefix|--pick>      distill a transcript into a digest .md
 #   sessions plans <topic>                   the plans on a topic, found by title (Phases, Results, epic)
 #
 # Registry: ~/.agent/sessions/{project}/sessions.jsonl (one JSON line/session).
@@ -591,7 +590,7 @@ cmd_plans() {
 
 cmd_show() {
   # Everything here is read straight out of the transcript and the registry -
-  # no model call. `sessions compact` remains the explicit, on-demand LLM escalation.
+  # no model call.
   local want="${1:-}"; [ -n "$want" ] || return 0
   local id; id="$(resolve_id "$want" 2>/dev/null)" || { echo "no such session: $want"; return 0; }
 
@@ -648,12 +647,6 @@ cmd_show() {
   fi
 
   printf 'EDITS %s\n' "${edits:-0}"
-  local digest="$SESS_ROOT/${proj:-x}/${id}-digest.md"
-  if [ -f "$digest" ]; then
-    printf '\nDIGEST\n'; sed 's/^/  /;30q' "$digest"
-  else
-    printf 'For a written summary: sessions compact %s\n' "${id:0:8}"
-  fi
   return 0
 }
 
@@ -966,48 +959,11 @@ cmd_resume() {
   exec claude-acct run -r "$id"
 }
 
-# ---------------------------------------------------------------- compact ---
-
-cmd_compact() {
-  local id=""
-  for a in "$@"; do
-    case "$a" in
-      --pick) id="$(pick_id)" || return 1 ;;
-      *)      id="$(resolve_id "$a")" || return 1 ;;
-    esac
-  done
-  [ -n "$id" ] || { echo "usage: sessions compact <id|prefix|--pick>" >&2; return 1; }
-  local t proj; t="$(lookup_field "$id" transcript)"; proj="$(lookup_field "$id" project)"
-  [ -n "$t" ] && [ -f "$t" ] || { echo "sessions: no transcript for $id" >&2; return 1; }
-  [ -n "$proj" ] || proj="$(resolve_project)"
-  command -v agentctl-run >/dev/null 2>&1 || { echo "sessions: agentctl-run not found" >&2; return 1; }
-
-  local out_dir="$SESS_ROOT/$proj"
-  local out="$out_dir/${id}-digest.md"
-  mkdir -p "$out_dir" 2>/dev/null || true
-
-  echo "Compacting session $id -> $out" >&2
-  local prompt
-  prompt="Read the Claude Code session transcript at $t (JSONL, one message per line). \
-Write a concise digest to $out with these markdown sections: \
-'# Session digest ${id}', '## What happened', '## Files touched', '## Key decisions', '## Next step'. \
-Plain ASCII only, no em dashes, no emoji. Keep it under ~40 lines. Overwrite the file if it exists."
-  # stdout is the model's reply (the digest is the file). stderr is shown only when the run did not
-  # write it: agentctl-run names a refusal there, such as runner.session-compact.ENABLED being no.
-  local rc=0 err
-  err="$(agentctl-run --agent session-compact -p "$prompt" 2>&1 >/dev/null)" || rc=$?
-  case "$rc" in
-    0) echo "Digest written: $out" >&2 ;;
-    *) [ -z "$err" ] || printf '%s\n' "$err" >&2
-       echo "sessions: compact not run (exit $rc)" >&2; return "$rc" ;;
-  esac
-}
-
 # ------------------------------------------------------------------ usage ---
 
 usage() {
   cat >&2 <<'EOF'
-sessions - list / resume / compact important Claude sessions
+sessions - list / resume important Claude sessions
 
   sessions search [-i] [-w] [-a] [term]    live fzf window over sessions you started (-a: all)
   sessions list [project] [--all] [-n N]   registered sessions, newest first
@@ -1017,7 +973,6 @@ sessions - list / resume / compact important Claude sessions
   sessions index [--rebuild]               refresh the search index
   sessions resume [-w] <id|prefix|--pick>  reopen a session, cd'ing to its repo
   sessions prompts <id|prefix>             every prompt you typed in it, oldest first
-  sessions compact <id|prefix|--pick>      distill a transcript into a digest .md
 
 Ids are matched by prefix, so the 8-char ID column is enough:
   sessions resume d950ba9f
@@ -1046,8 +1001,7 @@ LIVE column: '* busy' = mid-turn, 'o wait'/'o idle' = open, blank = closed.
 WHAT column: the session's own name or AI title, else its first prompt. Titles
 are read from the transcript, so closed sessions have them too.
 
-`show` is read straight from the transcript - no model call. For a written
-summary, `sessions compact <id>` is the explicit LLM escalation.
+`show` is read straight from the transcript - no model call.
 
 Registry:    {project}/sessions.jsonl in the sessions store (agent-store-check list)
 Live state:  ~/.claude*/sessions/<pid>.json (every account, running pids only)
@@ -1072,7 +1026,6 @@ case "$sub" in
   _jump)         cmd_jump "$@" ;;
   _read)         cmd_read "$@" ;;
   resume)        cmd_resume "$@" ;;
-  compact)       cmd_compact "$@" ;;
   -h|--help|help) usage ;;
   *) echo "sessions: unknown command '$sub'" >&2; usage; exit 1 ;;
 esac
