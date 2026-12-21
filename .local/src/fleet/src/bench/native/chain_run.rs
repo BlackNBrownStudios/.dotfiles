@@ -120,6 +120,19 @@ impl Run<'_> {
         ]
     }
 
+    /// `<op> --dir D --now T --gap G`: the argv head of the ops that age orphaned rows.
+    fn gap_args(&self, op: &str) -> Vec<String> {
+        strs(&[
+            op,
+            "--dir",
+            &self.flag("--dir"),
+            "--now",
+            &self.t.to_string(),
+            "--gap",
+            &self.flag("--gap"),
+        ])
+    }
+
     fn ingest(&self) -> String {
         reads::ingest_path(self.cache).display().to_string()
     }
@@ -467,21 +480,15 @@ fn landed_epics(r: &Run, board: &Temp, projects: &str) -> Option<Temp> {
 
 /// orphan_held over the links: the started-orphan lines a session still holds dropped.
 fn held(r: &Run, links: &str) -> String {
-    let mut held = strs(&[
-        "orphan-held",
-        "--dir",
-        &r.flag("--dir"),
-        "--now",
-        &r.t.to_string(),
-        "--gap",
-        &r.flag("--gap"),
+    let mut held = r.gap_args("orphan-held");
+    held.extend(strs(&[
         "--grace",
         &r.flag("--grace"),
         "--wait",
         &r.flag("--lock-wait"),
         "--sync-probe",
         &conf::get("BENCH_SYNC_CMD"),
-    ]);
+    ]));
     held.extend(r.cache_flags().into_iter().take(2));
     let input = format!("{}\n", links.trim_end_matches('\n'));
     io::store(&held, input.as_bytes()).1
@@ -619,28 +626,19 @@ fn queue(r: &Run) -> String {
 /// ready_unstarted_h (`store ready-unstarted --count`), over the last dispatch pass's row state.
 fn ready(r: &Run) -> String {
     let d = PathBuf::from(r.flag("--dispatch-state"));
-    io::store(
-        &strs(&[
-            "ready-unstarted",
-            "--dir",
-            &r.flag("--dir"),
-            "--now",
-            &r.t.to_string(),
-            "--gap",
-            &r.flag("--gap"),
-            "--state",
-            &d.join("row-state.json").display().to_string(),
-            "--room",
-            &r.flag("--room"),
-            "--candidates",
-            &d.join("candidates.jsonl").display().to_string(),
-            "--wait",
-            &r.flag("--lock-wait"),
-            "--count",
-        ]),
-        b"",
-    )
-    .1
+    let mut args = r.gap_args("ready-unstarted");
+    args.extend(strs(&[
+        "--state",
+        &d.join("row-state.json").display().to_string(),
+        "--room",
+        &r.flag("--room"),
+        "--candidates",
+        &d.join("candidates.jsonl").display().to_string(),
+        "--wait",
+        &r.flag("--lock-wait"),
+        "--count",
+    ]));
+    io::store(&args, b"").1
 }
 
 /// A scratch directory under the read cache, removed when it drops.
