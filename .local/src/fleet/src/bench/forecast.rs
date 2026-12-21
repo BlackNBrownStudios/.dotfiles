@@ -41,7 +41,7 @@ pub struct Input<'a> {
     pub scores: &'a [Value],
 }
 
-/// jq's `pct($q)`: the value at `floor((n - 1) * q)` of the sorted list.
+/// The value at `floor((n - 1) * q)` of the sorted list.
 fn pct(mut v: Vec<f64>, q: f64) -> Value {
     v.sort_by(|a, b| a.total_cmp(b));
     match v.len() {

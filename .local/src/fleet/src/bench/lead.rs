@@ -3,9 +3,8 @@
 //! `lead_time_json` gathers (the done items, the release graph `hub releases --json` prints and
 //! each project's `release-state released` lines), and the gate that holds the KPI at `?` while
 //! a ledger KPI it rests on is under its bound. The field rules are documented at
-//! `lead_time_json` in chain.sh. Each reads the way the jq it replaced did: a value jq's `.key`
-//! refuses (a string, a number) fails the op, `//` takes null and false alike, and a number
-//! prints as `json::num` writes it (a -0 as 0).
+//! `lead_time_json` in chain.sh. A value with no fields (a string, a number) fails the op, a
+//! fallback takes null and false alike, and a number prints as `json::num` writes it (a -0 as 0).
 
 use super::vals::{each, ep, round1};
 use crate::json::{cmp, index, Value};

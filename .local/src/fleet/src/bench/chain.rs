@@ -81,7 +81,7 @@ fn rowkey(item: &Value) -> Option<String> {
         .map(String::from)
 }
 
-/// jq's `itemkey` of a CI row: the lowercase `owner/repo#N` it names.
+/// The lowercase `owner/repo#N` it names.
 fn itemkey(row: &Value) -> Result<String, String> {
     let repo = match row.at("repo") {
         v if !v.truthy() => "",
