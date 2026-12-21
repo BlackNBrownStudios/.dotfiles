@@ -659,7 +659,7 @@ mod tests {
     fn a_t3_record_ranks_requested_first_then_observer_rows_then_the_rest() {
         let (req, obs) = (
             Ere::new("(^| )#requested( |$)"),
-            Ere::icase("#kpi/|^[a-z]+\\(watch\\):"),
+            Ere::icase("#kpi/|^(fix)\\(watch\\):"),
         );
         let row = |body: &str, tier: &str, gates: &str| {
             let f = rec(&[

@@ -550,7 +550,7 @@ man   unjudged  app app row  [#high, alpha]  blocked: no worker covers app: it i
   assert_output 'suggest: no open agent row'
   run cmd_suggest --json
   assert_success
-  assert_output --partial 'board row k3 left out'
+  assert_output ''
 }
 
 @test "rank: the feed rank (due, priority, age) orders every project's rows, each named in why; a focus project ranks nothing" {
@@ -610,7 +610,7 @@ not json'
   assert_failure
   run dispatch_store candidate-rows --mode t3 --profile bnb --project game --stage beta --repo /r/game --observer 'x' <<<"$(rec k3 a)"
   assert_success
-  assert_output ''
+  assert_output --partial 'board row k3 left out'
 }
 
 @test "kinds: kinds.json names every notes-cli row type and no other, each with rank, entry, rung, exit and enabled, and none with stages or off" {
