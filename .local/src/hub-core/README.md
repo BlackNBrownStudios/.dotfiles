@@ -27,3 +27,11 @@ Each module's first `//!` line says what it reads and for which part; this map o
 | Costs | `costs`, `burn`, `budget`, `fleet_cost`, `gateway`, `sections`, `spend_history`, `spend_work`, `tokens`, `money`, `outbound` |
 | Schedules, Settings | `schedules`, `settings`, `settings_page`, `settings_live`, `settings_rows`, `stage_switch`, `app_flags` |
 | Shared by every part | `layout`, `display`, `links`, `reading`, `table`, `count_line`, `text`, `vocab`, `plans`, `areas`, `jsonl` |
+
+## Writes
+
+Board edits, project focus and switches, and queue add and priority changes run through `action_table::run` in the web and TUI. The `board-write` row uses `tasks::Write` validation and exact row matching; `project-focus` uses `projects::prio_argv`. Each execution writes one audit entry through the action table. The CLI exposes the same rows as `kblab board write` and `kblab project focus`.
+
+| Symptom | Check |
+|---|---|
+| A board edit fails or appears twice in Log | Check the `board-write` result and the row's current raw text. Callers must use `action_table::run` with an audited context, without adding a second audit entry. |

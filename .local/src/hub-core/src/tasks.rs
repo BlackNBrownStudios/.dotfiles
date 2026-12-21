@@ -1346,11 +1346,7 @@ impl Write {
     }
 }
 
-/// Run one write: its output, or its stderr (a stale row says nothing matched).
-pub fn apply(runner: &dyn Runner, w: &Write) -> Result<String, String> {
-    runner.run(&argv(w)?)
-}
-
+mod action;
 pub mod count;
 mod join;
 #[cfg(test)]

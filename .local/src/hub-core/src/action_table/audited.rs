@@ -87,6 +87,17 @@ fn fields(args: &Args, keys: &[&str], kept: impl Fn(&str) -> bool) -> (String, V
 
 /// The entry for `def` run on `args`: only the params the row declares are recorded.
 pub(super) fn entry(def: &Def, args: &Args, a: &Audit) -> Entry {
+    if def.name == "project-focus" {
+        let (target, to) = fields(args, &["target"], |k| {
+            def.params.iter().any(|p| p.name == k)
+        });
+        return Entry::new(a.actor, "project.prio-set", &target, a.via).to(to);
+    }
+    if def.name == "board-write" {
+        if let Ok(w) = super::board_write(args) {
+            return w.audit_entry(a.actor, a.via);
+        }
+    }
     let (target, to) = fields(args, &target_keys(def), |k| {
         def.params.iter().any(|p| p.name == k)
     });

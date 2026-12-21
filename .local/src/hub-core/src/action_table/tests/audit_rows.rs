@@ -178,3 +178,49 @@ fn a_row_with_no_target_param_names_its_first_required_one() {
         ("fix-x", &json!({"priority": "high"}))
     );
 }
+
+#[test]
+fn board_and_focus_rows_preserve_audit_names_once_on_each_surface() {
+    taken();
+    for via in ["cli", "hub", "web"] {
+        let fake = Fake(RefCell::new(vec![]));
+        let ctx = ctx_for(&fake, Some(who("ken", via)));
+        let board = args(&[
+            ("verb", "done"),
+            ("profile", "home"),
+            ("project", "demo"),
+            ("owner", "human"),
+            ("raw", "- [ ] work"),
+            ("proof", "pr:3"),
+        ]);
+        run_named("board-write", &board, false, &ctx).unwrap();
+        let lines = taken();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(
+            (
+                lines[0].verb.as_str(),
+                lines[0].target.as_str(),
+                lines[0].via.as_str()
+            ),
+            ("board.done", "demo - [ ] work", via)
+        );
+        assert_eq!(lines[0].to, json!({"proof":"pr:3","unverified":null}));
+        let focus = args(&[
+            ("profile", "home"),
+            ("target", "demo"),
+            ("prio", "focus"),
+            ("hours", "2"),
+        ]);
+        run_named("project-focus", &focus, false, &ctx).unwrap();
+        let lines = taken();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(
+            (lines[0].verb.as_str(), lines[0].target.as_str()),
+            ("project.prio-set", "demo")
+        );
+        assert_eq!(
+            lines[0].to,
+            json!({"profile":"home","prio":"focus","hours":"2"})
+        );
+    }
+}

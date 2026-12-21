@@ -130,10 +130,12 @@ notes outbox list	kblab inbox outbox
 notes outbox move	kblab intake outbox-move
 notes outbox tags	kblab inbox tags
 notes projects --commit	kblab project sprint-lock
+notes projects --prio	kblab project focus
 notes projects --release	kblab project version-release
 notes projects --set	kblab project switch
 notes projects --stage	kblab project stage
 notes projects --target	kblab project target
+notes ptask	kblab board write
 notes ptask inbox drop	kblab intake inbox-drop
 notes ptask {target} add	kblab board add
 notes ptask {target} done	kblab board done

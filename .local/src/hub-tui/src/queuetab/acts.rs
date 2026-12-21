@@ -233,16 +233,19 @@ pub fn inbox(r: &Review, l: Option<&Line>, approved: &BTreeSet<String>) -> Menu 
         } else {
             ("off", "no sweep reads its lines until it is on")
         };
-        out.push(plain(
-            &format!("{} inbox {to}", b.project),
-            &format!("switch {}'s inbox {to}: {does}", b.project),
-            Run::Switch {
-                profile: b.profile.clone(),
-                project: b.project.clone(),
-                field: "inbox",
-                value: to,
-            },
-        ));
+        if let Some(mut e) = row(
+            "project-switch",
+            &[
+                ("profile", &b.profile),
+                ("target", &b.project),
+                ("field", "inbox"),
+                ("value", to),
+            ],
+        ) {
+            e.label = format!("{} inbox {to}", b.project);
+            e.describe = format!("switch {}'s inbox {to}: {does}", b.project);
+            out.push(e);
+        }
     }
     let title = l.map_or("inbox".into(), |l| format!("inbox {}: {}", l.from, l.text));
     Menu::new(title, out)
@@ -518,6 +521,11 @@ mod tests {
                 "lab inbox on"
             ]
         );
+        assert_eq!(m.entries[8].confirm, Confirm::Once);
+        assert!(matches!(
+            &m.entries[8].run,
+            Run::Table { name: "project-switch", args } if args["value"] == "on"
+        ));
         assert_eq!(
             m.entries[0].fields[0].value, "a want",
             "File as starts from the line"
