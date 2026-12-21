@@ -1002,6 +1002,11 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
   assert_called "ptask level --owner agent drop lv-9"
   run grep -cE ' (drop|done|unstart) lv-5' "$NOTES_FIXTURE/calls.log"
   assert_output 0
+  # A by-hand add that names the epic is not told to --takes it either: landing would close the epic.
+  run "$AQ" add --running --project game --from session --slug epicwarn "fix(menu): close it for good (lv-5)"
+  assert_success
+  refute_output --partial "pass --takes lv-5"
+  [ "$(field "$(item running epicwarn)" row)" != level:lv-5 ]
   # NEGATIVE CONTROL: a fix row in the same feed is still the row a title names.
   run "$AQ" add --running --project game --slug rownamed "fix(menu): close it for good (lv-2)"
   assert_success
