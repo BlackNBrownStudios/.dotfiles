@@ -148,7 +148,6 @@ impl Env {
 
     /// The config files and stores the verbs read, each from its variable else its default.
     fn files(h: &dyn Fn(&str) -> String) -> Env {
-        let store = |var: &str, name: &'static str| agent_core::store::env_dir(var, name);
         let state = or("XDG_STATE_HOME", || h(".local/state"));
         let pubr = or("DOTFILES", || h(".dotfiles"));
         let privr = or("DOTFILES_PRIVATE", || h(".dotfiles-private"));
@@ -173,13 +172,13 @@ impl Env {
                 project_map::map_path().to_string_lossy().into_owned()
             })
             .into(),
-            outcomes_dir: store("BENCH_OUTCOMES_DIR", "outcomes"),
-            tokens_dir: store("BENCH_TOKENS_DIR", "token-usage"),
+            outcomes_dir: agent_core::store::env_dir("BENCH_OUTCOMES_DIR", "outcomes"),
+            tokens_dir: agent_core::store::env_dir("BENCH_TOKENS_DIR", "token-usage"),
             cost_file: or("BENCH_FLEET_COST_FILE", || {
                 format!("{state}/fleet/fleet-cost.json")
             })
             .into(),
-            passes: store("FLEET_SHEPHERD_DIR", "shepherd").join("passes.tsv"),
+            passes: agent_core::store::env_dir("FLEET_SHEPHERD_DIR", "shepherd").join("passes.tsv"),
             dream_trial: match var("DREAM_TRIAL_FILE") {
                 f if !f.is_empty() => f.into(),
                 _ => agent_core::store::path("dreams").join("trial.tsv"),
