@@ -116,10 +116,10 @@ load 'common'
   plan_fixture
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --keep 3
   assert_failure
-  assert_output --partial "--keep 3: it is not the first open phase"
+  assert_output --partial "--keep 3: it is not the first phase the chain of $SANDBOX/my-plan.md starts (phase 2 is)"
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --keep 4
   assert_failure
-  assert_output --partial "--keep 4: it is not the first open phase"
+  assert_output --partial "--keep 4: it is not the first phase the chain of $SANDBOX/my-plan.md starts (phase 2 is)"
   [ "$(ls "$AGENT_QUEUE_DIR/queued" "$AGENT_QUEUE_DIR/running" 2>/dev/null | grep -c md)" -eq 0 ]
   run "$AQ" add --project level --keep 2 "one task"
   assert_failure
