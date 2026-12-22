@@ -306,6 +306,16 @@ route_faults() {
 # fa_paths <wf> <trigger>: that trigger's path lines, one a line
 fa_paths() { awk -v t="  $2:" '$0 == t {p=1; next} /^  [a-z_]+:/ {p=0} p && /^      - / {sub(/^      - /, ""); print}' "$1"; }
 
+# crate_paths <wf> <trigger>: that trigger's paths under .local/src that are in a directory with a Cargo.toml
+crate_paths() {
+  local p d
+  while IFS= read -r p; do
+    case $p in .local/src/*) ;; *) continue ;; esac
+    d=${p#.local/src/}
+    [ ! -e "$BATS_TEST_DIRNAME/../../.local/src/${d%%/*}/Cargo.toml" ] || printf '%s\n' "$p"
+  done < <(fa_paths "$1" "$2")
+}
+
 @test "fleet-agent.yml's PR trigger is the image, its build and the smoke's inputs, a subset of the push list (ar-7176)" {
   local fa="$BATS_TEST_DIRNAME/../../.github/workflows/fleet-agent.yml" p
   run fa_paths "$fa" pull_request
@@ -317,15 +327,21 @@ fa_paths() { awk -v t="  $2:" '$0 == t {p=1; next} /^  [a-z_]+:/ {p=0} p && /^  
   for p in .local/src/fleet-dispatch/** .local/src/agent-web/** .local/src/agent-panel/** .local/bin/skill-deploy .local/bin/wt; do
     refute_line -- "$p"
   done
+  # No crate source at all, whatever the crate: it moves the tools key, so each such run compiles every tool (ar-10938).
+  run crate_paths "$fa" pull_request
+  assert_output ""
   # Every PR path is also a push path, so a merge that changes one still runs the smoke.
   run bash -c 'comm -23 <(sort <<<"$1") <(sort <<<"$2")' _ "$(fa_paths "$fa" pull_request)" "$(fa_paths "$fa" push)"
   assert_output ""
   run fa_paths "$fa" push
   assert_line -- ".local/src/fleet-dispatch/**"
+  assert_line -- ".local/src/fleet/src/acct/**"
   # Negative control: a PR list that regrew a hot path is caught by the same read.
   awk '{print} $0 == "      - .local/bin/fleet-node" && !d {print "      - .local/src/agent-web/**"; d=1}' "$fa" >"$BATS_TEST_TMPDIR/grown.yml"
   run fa_paths "$BATS_TEST_TMPDIR/grown.yml" pull_request
   assert_line -- ".local/src/agent-web/**"
+  run crate_paths "$BATS_TEST_TMPDIR/grown.yml" pull_request
+  assert_output ".local/src/agent-web/**"
 }
 
 # job_pod_faults <wf>: "<job>: <fault>" for a job on the job-pod anchor with no job container from

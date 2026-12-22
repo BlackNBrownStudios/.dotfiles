@@ -111,6 +111,23 @@ STUB
   refute_output --partial "'\\''"
 }
 
+@test "the smoke holds the image to every front .local/bin links and every tool the installer builds, from their own lists (ar-10938)" {
+  local want t
+  want=$(git -C "$REPO_ROOT" ls-files -s -- .local/bin | awk '$1 == 120000 {print $4}' | while IFS= read -r f; do
+    case $(readlink "$REPO_ROOT/$f") in ../src/*/target/release/*) echo "${f##*/}" ;; esac
+  done)
+  [ -n "$want" ] || fail "no front read from .local/bin"
+  run "$REPO_ROOT/tests/fleet-agent-smoke.sh" --tools
+  assert_success
+  assert_line hub
+  for t in $want; do assert_line "$t"; done
+  # A front named in the smoke's own tool check is a copy: adding one would run the image job on its PR again.
+  sed -n '/^on_node sh -c .for t in claude/,$p' "$REPO_ROOT/tests/fleet-agent-smoke.sh" >"$SANDBOX/check"
+  [ -s "$SANDBOX/check" ] || fail "no tool check read from the smoke"
+  run grep -nwE "$(paste -sd'|' <<<"$want")" "$SANDBOX/check"
+  assert_failure 1
+}
+
 # push_plan <outcome>... -- a docker stub whose Nth push answers the Nth outcome: ok, 503 (ghcr's
 # blob upload answer in run 48602282987), closed (the dropped upload in run 49039819659), pipe or denied.
 push_plan() {
