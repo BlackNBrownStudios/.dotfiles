@@ -33,7 +33,7 @@ setup() {
     [[ "$got" == "$line" ]] || bad+="want $line"$'\n'"got  $got"$'\n'
   done < "$FIXTURE"
   [ "$n" -gt 150 ]
-  assert_equal "$bad" ""
+  [[ -z "$bad" ]] || fail "${bad}each got line above differs from its recorded answer: when the change meant it, re-record with SETTINGS_ANSWERS_RECORD=1 (four PRs sat red on one stale count, #6732)"
 }
 
 # tests/pick.sh reads a test's code, not its fixture, so the repo files the answers hold are named here: a
