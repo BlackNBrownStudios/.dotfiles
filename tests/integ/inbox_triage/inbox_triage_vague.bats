@@ -130,7 +130,7 @@ vague_setup() {
   chmod +x "$SANDBOX/bin/agent-ask"
   INBOX_NOW=$later run "$TRIAGE"
   assert_failure
-  assert_output --partial 'not closed, so its lines wait: agent-ask: the store refused'
+  assert_output --partial 'not closed: agent-ask: the store refused'
   notes outbox list | grep -q 'do the stuff' || fail "a line left while its ask stayed open"
   [ -z "$(record dropped)" ] || fail "$(record dropped)"
   grep -q '^status: pending' "$(the_ask)" || fail "$(cat "$(the_ask)")"
@@ -153,6 +153,7 @@ vague_setup() {
   printf '#!/usr/bin/env bash\n[[ "$*" != "outbox drop "* ]] || exit 1\nexec %q "$@"\n' "$NOTES_BIN" >"$SANDBOX/bin/notes"
   chmod +x "$SANDBOX/bin/notes"
   INBOX_NOW=$later run "$TRIAGE"
+  assert_failure
   grep -q '^status: cancelled' "$(the_ask)" || fail "the ask stayed open: $(cat "$(the_ask)")"
   notes outbox list | grep -q 'do the stuff' || fail "the stub did not hold the line: $output"
   ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
@@ -184,10 +185,43 @@ vague_setup() {
   [ "$(record dropped)" = "$records" ] || fail "settled lines were tried again: $(record dropped)"
   outbox '- [ ] do the stuff\n'
   sheet '' ''
-  INBOX_NOW=$later run "$TRIAGE"
+  answer '{"n": 1, "action": "skip", "class": "vague", "why": "no verb or object"}'
+  run "$TRIAGE"
   assert_success
-  grep -q 'do the stuff' "$NOTES_FIXTURE/prompt.txt" || fail "the retyped line was not routed: $(cat "$NOTES_FIXTURE/prompt.txt")"
+  [ "$(the_ask | wc -l)" = 2 ] || fail "the retyped line was not put to the person anew: $(record dropped)"
+  # the line is the new ask's: the expired one must not drop it
+  run "$TRIAGE"
+  assert_success
   notes outbox list | grep -q 'do the stuff' || fail "the retyped line was dropped: $(record dropped)"
+}
+
+@test "vague: an expired line the person ticked, or typed twice, is dropped by its whole line" {
+  vague_setup
+  run "$TRIAGE"
+  assert_success
+  id="$(the_ask_id)"
+  outbox '- [x] do the stuff\n- [ ] fix it\n- [ ] fix it\n'
+  answer '{"n": 1, "action": "skip", "class": "note", "why": "stub"}'
+  INBOX_NOW=$(($(date +%s) + 4 * 86400)) run "$TRIAGE"
+  assert_success
+  [ "$(record dropped | grep -c "vague (ask $id unanswered 3d)")" = 3 ] || fail "$(record dropped)"
+  [ -z "$(record refused)" ] || fail "$(record refused)"
+  run notes outbox list
+  refute_output --partial 'do the stuff'
+  [ "$(grep -c 'fix it' <<<"$output")" = 1 ] || fail "$output"
+}
+
+@test "vague: a pending ask whose every line was dropped on its own is closed" {
+  vague_setup
+  run "$TRIAGE"
+  assert_success
+  notes outbox drop --exact --why "not needed" -- 'do the stuff'
+  notes outbox drop --exact --why "not needed" -- 'fix it'
+  notes ptask scratch --exact inbox drop --why "not needed" -- 'the thing with the other thing'
+  run "$TRIAGE"
+  assert_success
+  grep -q '^status: cancelled' "$(the_ask)" || fail "the ask stayed open: $(cat "$(the_ask)")"
+  grep -q '^closed_reason: vague: its lines are settled' "$(the_ask)" || fail "$(cat "$(the_ask)")"
 }
 
 @test "vague: an answer for a line removed by hand settles it with no refused record" {

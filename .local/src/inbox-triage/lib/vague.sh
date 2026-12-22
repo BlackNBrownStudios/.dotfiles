@@ -10,8 +10,8 @@
 # finds the ask still unanswered after INBOX_VAGUE_ASK_DAYS closes it and drops its lines (vague_expire);
 # the watcher is woken at that time (vague_wake), so no sweep polls for it.
 
-# A line's ask is open until a later `dropped` or `left` record of the same words: a drop and an
-# outbox edit write the first themselves, a project inbox edit has vague_edit write it, and
+# A line's ask is open until a later `dropped`, `left` or `asked` record of the same words (a new ask
+# takes the line over): a drop and an outbox edit write the first themselves, a project inbox edit has vague_edit write it, and
 # vague_answer leaves the line with the second.
 
 # vague_now: the epoch now. INBOX_NOW stubs the clock in tests.
@@ -79,7 +79,7 @@ vague_note() {
 
 # vague_records [id]: the lines put to the person, one per vague `asked` record, as
 # `id US index US from US text US open US asked-epoch`; index is the line's entry number in its ask,
-# open is true until a `dropped` or `left` record of the same words follows.
+# open is true until a `dropped`, `left` or newer `asked` record of the same words follows.
 vague_records() {
   [ -s "$RECORD" ] || return 0
   # shellcheck disable=SC2016 # jq source, not shell
@@ -90,23 +90,23 @@ vague_records() {
     | ($a | map(.why) | unique[]) as $w
     | [$a[] | select(.why == $w)] | to_entries[]
     | .key as $i | .value as $v
-    | ($r | map(select(.from == $v.from and .text == $v.text)) | last | .action == "asked") as $open
+    | ($r | map(select(.from == $v.from and .text == $v.text)) | last | .action == "asked" and .why == $w) as $open
     | [$w, ($i + 1 | tostring), ($v.from // ""), $v.text, ($open | tostring), ((($v.ts | epoch) // 0) | tostring)] | join("\u001f")' "$RECORD"
 }
 
 # vague_ask_known <id>: whether the ask is a vague ask (answer_ask routes it here).
 vague_ask_known() { [ -n "$(vague_records "$1" | awk 'NR<=1')" ]; }
 
-# vague_edit <from> <text> <reply>: the line's words become what the person meant, in place; the
-# next sweep routes it as a new line.
+# vague_edit <from> <raw> <text> <reply>: the line's words become what the person meant, in place;
+# the next sweep routes it as a new line.
 vague_edit() {
-  local from="$1" text="$2" reply="$3"
+  local from="$1" raw="$2" text="$3" reply="$4"
   if [ "$DRY" = 1 ]; then printf 'would edit [%s] %s -> %s\n' "$from" "$text" "$reply"; return 0; fi
   if [ "$from" = outbox ]; then
-    notes outbox edit --exact --to "$reply" -- "$text" >/dev/null
+    notes outbox edit --exact --to "$reply" -- "$raw" >/dev/null
   else
     # an outbox edit records the old words as dropped itself; a sheet's inbox edit does not
-    notes ptask "$from" --exact inbox edit --to "$reply" -- "$text" >/dev/null && note dropped "$from" "edited by the vague ask's answer" "$text"
+    notes ptask "$from" --exact inbox edit --to "$reply" -- "$raw" >/dev/null && note dropped "$from" "edited by the vague ask's answer" "$text"
   fi || {
     say "$from: not edited, left: $text"
     note refused "$from" "the vague ask's answer could not be applied" "$text"
@@ -114,17 +114,46 @@ vague_edit() {
   }
 }
 
-# vague_gone <id> <from> <text>: true when no open line holds these words any more (removed, reworded
-# or ticked by hand), and records that `dropped`: no later sweep retries an edit that cannot be made,
-# and the same words typed again are new. notes exits 1 for this as for any failure, so only its
-# `no ... line matches` counts.
-vague_gone() {
-  local id="$1" from="$2" text="$3" err
-  if [ "$from" = outbox ]; then err="$(notes outbox show --exact -- "$text" 2>&1 >/dev/null)"
-  else err="$(notes ptask "$from" --exact inbox show -- "$text" 2>&1 >/dev/null)"; fi
-  grep -qE '^no (outbox|inbox) line matches ' <<<"$err" || return 1
+# vague_find <id> <from> <text>: VAGUE_RAW is the whole line holding these words, an open one before a
+# ticked or started one, which `--exact` finds only by its whole line. 1 when there is none (removed
+# or reworded by hand), recorded `dropped`: no later sweep retries it, and the same words typed again
+# are new. A list that cannot be read is a failure, with nothing recorded.
+vague_find() {
+  local id="$1" from="$2" text="$3"
+  local -a list=(notes outbox list --json)
+  [ "$from" = outbox ] || list=(notes ptask "$from" inbox --json)
+  VAGUE_RAW="$("${list[@]}" 2>/dev/null | jq -r --arg t "$text" '[.[] | select(.text == $t) | .raw]
+      | (map(select(test("^- \\[[xX/]\\]") | not)) + .)[0] // ""')" || {
+    say "$from: cannot read its lines, so ask $id's line waits: $text"
+    proof_why "$from: cannot read its lines"; FAILED=$((FAILED + 1)); return 1
+  }
+  [ -z "$VAGUE_RAW" ] || return 0
   say "$from: ask $id's line is no longer there: $text"
   note dropped "$from" "vague (ask $id): the line was already gone" "$text"
+  return 1
+}
+
+# vague_close <id> <reason>: the ask closes; a close that fails is said and counted.
+vague_close() {
+  local err
+  [ "$DRY" != 1 ] || { printf 'would close ask %s (%s)\n' "$1" "$2"; return 0; }
+  err="$(agent-ask drop "$1" "$2" 2>&1 >/dev/null)" && return 0
+  say "ask $1: not closed: $(tail -n 1 <<<"$err")"
+  proof_why "ask $1 did not close"; FAILED=$((FAILED + 1)); return 1
+}
+
+# vague_settled: a pending ask with no open line left (each dropped or reworded on its own) asks
+# nothing, so it is closed. One list of the pending asks, never a show per ask ever posted.
+vague_settled() {
+  local settled pending id
+  settled="$(vague_records | awk -F'\037' '{ all[$1] } $5 == "true" { open[$1] } END { for (i in all) if (!(i in open)) print i }')"
+  [ -n "$settled" ] || return 0
+  pending="$(agent-ask list --all --pending)" || {
+    say "vague: cannot list the pending asks"; proof_why "cannot list the pending asks"; FAILED=$((FAILED + 1)); return 1
+  }
+  while IFS= read -r id; do
+    vague_close "$id" "vague: its lines are settled"
+  done < <(cut -f1 <<<"$pending" | grep -Fx -f <(printf '%s\n' "$settled"))
 }
 
 # vague_replies <answer>: the per-line replies in a free-text answer, `<n> US <words>` each. An entry
@@ -154,12 +183,12 @@ vague_answer() {
   fi
   while IFS=$'\x1f' read -r _ i from text open _; do
     [ "$open" = true ] || continue
-    ! vague_gone "$id" "$from" "$text" || continue
+    vague_find "$id" "$from" "$text" || continue
     reply="${rep[$i]:-}"; reply="$(tr -d '[:cntrl:]' <<<"$reply")"
     if [ "$whole" = drop ] || [ "$(awk '{print tolower($1)}' <<<"$reply" | tr -cd 'a-z0-9_-')" = drop ]; then
-      drop_session "$from" "$text" "$text" "vague (ask $id answered drop)" || true
+      drop_session "$from" "$VAGUE_RAW" "$text" "vague (ask $id answered drop)" || true
     elif [ -n "$reply" ]; then
-      if vague_edit "$from" "$text" "$reply"; then ANSWERED=$((ANSWERED + 1)); fi
+      if vague_edit "$from" "$VAGUE_RAW" "$text" "$reply"; then ANSWERED=$((ANSWERED + 1)); fi
     else
       left "$from" "$text" "ask $id named no entry $i for this line"
     fi
@@ -170,10 +199,11 @@ vague_answer() {
 # did not finish is finished here; a pending one older than INBOX_VAGUE_ASK_DAYS is closed (`agent-ask drop`,
 # status cancelled) and then its lines are dropped as `vague (ask <id> unanswered <n>d)`; a cancelled one
 # leaves its lines, with why, unless this expiry closed it and a line did not drop: that drop is tried
-# again, unless the line is gone (vague_gone). An ask that would not close keeps its lines for a later
-# sweep, and returns 1. Sets VAGUE_SWEPT.
+# again, unless the line is gone (vague_find). An ask that would not close keeps its lines for a later
+# sweep. A pending ask with no open line is closed (vague_settled). Returns 1 on any failure, so the
+# watcher retries. Sets VAGUE_SWEPT.
 vague_expire() {
-  local now id i from text open at show status why k err failed=0
+  local now id i from text open at show status why k before="$FAILED"
   local -A seen_ask=()
   now="$(vague_now)"; VAGUE_SWEPT="$now"
   while IFS=$'\x1f' read -r id i from text open at; do
@@ -188,15 +218,12 @@ vague_expire() {
         why="vague (ask $id unanswered ${INBOX_VAGUE_ASK_DAYS}d)"
         if [ "$status" = pending ]; then
           [ $((now - at)) -ge $((INBOX_VAGUE_ASK_DAYS * 86400)) ] || continue
-          if [ "$DRY" != 1 ] && ! err="$(agent-ask drop "$id" "vague: unanswered ${INBOX_VAGUE_ASK_DAYS}d, its lines dropped" 2>&1 >/dev/null)"; then
-            say "ask $id: not closed, so its lines wait: $(tail -n 1 <<<"$err")"
-            proof_why "ask $id did not close"; FAILED=$((FAILED + 1)); failed=1; continue
-          fi
+          vague_close "$id" "vague: unanswered ${INBOX_VAGUE_ASK_DAYS}d, its lines dropped" || continue
         fi
         while IFS=$'\x1f' read -r _ _ from text open _; do
           [ "$open" = true ] || continue
-          ! vague_gone "$id" "$from" "$text" || continue
-          drop_session "$from" "$text" "$text" "$why" || true
+          vague_find "$id" "$from" "$text" || continue
+          drop_session "$from" "$VAGUE_RAW" "$text" "$why" || true
         done < <(vague_records "$id") ;;
       "") say "ask $id: cannot read it; its vague lines wait" ;;
       *)
@@ -206,7 +233,8 @@ vague_expire() {
         done < <(vague_records "$id") ;;
     esac
   done < <(vague_records)
-  return "$failed"
+  vague_settled
+  [ "$FAILED" = "$before" ]
 }
 
 # vague_wake: the epoch the earliest open vague ask runs out, empty with none. The watcher sleeps
