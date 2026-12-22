@@ -50,7 +50,7 @@ pub fn head_row(rows: &[String], dir: &str, head: &str, own: &[String]) -> Optio
                 && !o.is_empty()
                 && (o == head || is_ancestor(dir, head, o))
             {
-                return Some(l.clone());
+                return Some((*l).clone());
             }
         }
     }
