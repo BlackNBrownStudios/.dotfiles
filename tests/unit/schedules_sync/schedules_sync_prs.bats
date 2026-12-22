@@ -377,6 +377,17 @@ label = "ubuntu-*"'
   assert_equal "$(jq -c 'map([.number, .ci, .red])' <<<"$output")" '[[9,"PENDING","-"],[8,"FAIL","55"],[7,"PASS","-"],[6,"NONE","-"]]'
 }
 
+@test "prs --checks: a pending run beside a passed gate guard reads PENDING, not PASS (ar-11306)" {
+  prs_page o/game "$(gh_pr 9 open null a)"
+  "$SUBJECT"
+  row() { jq -nc --argjson id "$1" --arg s "$2" --arg c "$3" --arg p "$4" '{forge: "github", repo: "o/game", id: $id, attempt: 1,
+    sha: "h9", status: $s, conclusion: (if $c == "" then null else $c end), path: $p, event: "pull_request", created_at: "2025-11-06T11:0\($id):00Z"}'; }
+  { row 1 completed success gate-guard.yml; row 2 pending '' tests.yml; } >> "$LEDGER"
+  run "$SUBJECT" prs o/game --checks
+  assert_success
+  assert_equal "$(jq -c 'map([.number, .ci])' <<<"$output")" '[[9,"PENDING"]]'
+}
+
 @test "prs --checks --by-repo: an object of the repo's PRs under its store name, with the same checks as the array (ar-7952)" {
   prs_page o/game "$(gh_pr 9 open null a)" "$(gh_pr 8 open null b)"
   "$SUBJECT"
