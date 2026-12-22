@@ -45,10 +45,7 @@ const WINDOW_DAYS: f64 = 7.0; // mechanism: classes.json's documented default
 /// `agent-queue glue <probe> <args>`: what a store op or a native verb runs.
 pub fn glue(args: &[String]) -> i32 {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
-    let s = match front::own_exe()
-        .map_err(|e| format!("cannot resolve its own path: {e}"))
-        .and_then(|exe| add::settings(&exe))
-    {
+    let s = match add::settings() {
         Ok(s) => s,
         Err(e) => return die(e),
     };

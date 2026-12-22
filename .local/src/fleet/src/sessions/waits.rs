@@ -131,7 +131,7 @@ fn is_claude(cmd: &str) -> bool {
 }
 
 /// What may stand before a command word in an argv: assignments, wrappers with their options,
-/// `timeout N`, `flock FILE` and the shell keywords (session-outcomes.sh SO_TU_WRAP, in ERE).
+/// `timeout N`, `flock FILE` and the shell keywords (agent-core time_use.rs's wrappers, in ERE).
 const WRAP: &str = "(([[:alnum:]_]+=[^[:space:]]*|(env|nice|xargs|sudo|nohup|exec|command|time|stdbuf|setsid|ionice|sh|bash|zsh)([[:space:]]+-n[[:space:]]+[0-9]+|[[:space:]]+-[^[:space:]]+)*|timeout([[:space:]]+-[^[:space:]]+)*[[:space:]]+[0-9][^[:space:]]*|flock([[:space:]]+-[^[:space:]]+)*[[:space:]]+[^[:space:]]+|if|while|until|do|then|else|!)[[:space:]]+)*";
 /// The start of one process's argv: the line start only, since an argv holds no shell operator,
 /// then any interpreter a script runs under, by path or not (`/bin/bash run.sh`,
