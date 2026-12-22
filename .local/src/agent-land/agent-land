@@ -479,7 +479,7 @@ case $HUNK_NEAR in '' | *[!0-9]*) HUNK_NEAR=5 ;; esac
 # - After the gate (catch_up after <waits so far>), a green head on a base with no strict checks (strict_checks: GitHub's ruleset or branch protection, Forgejo's block_on_outdated_branch) lands behind a base that moved on, unless merging the base would conflict (then the merge runs and exits 3). A head that is itself a merge-up (CATCHUP_WAITS) says so in its line.
 # - No head lands behind a base whose new commits change a file the head changes near its own hunks (base_touches_head): that base is merged up and re-checked like a strict one. A clean merge is no proof, so the test is by file; a hunk more than HUNK_NEAR lines from every hunk of the head's is code the head's run saw as it will be.
 # - That loop is bounded: past CATCHUP_OVERLAP_WAITS checks runs, a base that still changes the head's files exits 3. A strict base has no bound, since it refuses a head that is behind. A conflict is aborted and exits 3.
-# - A PR an earlier run put in a merge queue leaves it (`agent-land store pr-dequeue`) before any merge-up, on that bounded exit 3 and on queue_conflict's, since GitHub refuses a push to a queued PR's head (GH006), the lander's push of a resolved conflict included; the exit trap then disarms its auto-merge.
+# - A PR an earlier run put in a merge queue leaves it (`agent-land store pr-dequeue`) before any merge-up, on that bounded exit 3 and on queue_conflict's, since GitHub refuses a push to a queued PR's head (GH006), the lander's push of a resolved conflict included.
 # - A Forgejo head takes the same test: its pull_request run checks out the head alone, but the head already holds the base catch_up before merged in, so what its run did not see is HEAD...<base>, the move base_touches_head reads. Merging up on every move instead looped home-config#2590 through four green runs on a busy master (ar-10593); ar-6115's #1534 behind #1533 shared a file and is still merged up.
 # - On GitHub, landers on one base take turns (landing_turn): on a strict base no merge-up is pushed while another PR up to date with it has checks pending; on any other, a merge-up after green checks for a base that changed lines near the head's own carries LANDING_TRAILER, and no other lander lands or merges up while such a head that shares a file with it is in its checks. Auto-merge cannot stand in: GitHub never updates a branch a strict base outran, and the strict base allows none.
 CATCHUP_WAITS=1 CATCHUP_OVERLAP_WAITS=3 before_waits=0
@@ -771,10 +771,9 @@ it_pr=$(jq -r '.pr // ""' <<<"$it")
 own_repo
 [ -z "$sup" ] || supersedes_mine
 own_item
-# From here #pr is this item's. A run that ends with it unmerged (a refusal, a red, a conflict, a hand-off, a signal)
-# takes off the auto-merge a run armed, or GitHub merges the next push once its checks pass with no agent-land gate
-# run on it (#6708, ar-11115). A PR already in the queue stays: its head passed the gates and takes no push (GH006).
-# The store signal is a no-op there, so a store that cannot answer does not cut the cleanup short.
+# From here #pr is this item's, so a run that ends with it unmerged disarms its auto-merge (why: `disarm` in the
+# fleet crate's land/queue.rs, ar-11115). The store signal is a no-op there, so a store that cannot answer does not
+# cut the cleanup short.
 # shellcheck disable=SC2016 # expanded when the trap runs
 exit_trap_add '[ -n "$pr_landed" ] || { trap : "$LAND_STORE_SIG"; ! queue_on || queue_op pr-disarm || true; }'
 # A verdict posts once the PR is proven the item's and HEAD its head, before the landing-only gates (one-PR-per-repo, settle_prior, split_gate), which refuse a full landing while another PR of the item is open. A pass goes on to them; a fail stops in review_verdict.

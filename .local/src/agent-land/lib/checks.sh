@@ -718,7 +718,7 @@ queue_conflict() {
 
 # base_exit <conflict|behind> <cause> [<said>]: exit 3 for a base the lander has to merge in: the cause goes on the
 # record, <said> ("<cause>: resolve the merge and re-run" when absent) to the lander. The lander pushes that merge, so
-# a queued PR leaves the queue first (queue_op pr-dequeue); the exit trap disarms its auto-merge.
+# a queued PR leaves the queue first (queue_op pr-dequeue).
 base_exit() {
   ! queue_on || queue_op pr-dequeue || true
   printf 'agent-land: %s\n' "${3:-$2: resolve the merge and re-run}" >&2

@@ -44,6 +44,7 @@ IN_QUEUE='{"state":"OPEN","isInMergeQueue":true,"autoMergeRequest":{"enabledAt":
 GATE_RULE='[{"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":false,"required_status_checks":[{"context":"gate"}]}}]'
 GATE_LISTED='[{"name":"gate","bucket":"pass","workflow":"shell tests"}]'
 REMOVED='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelineItems":{"nodes":[{"reason":"failed status checks"}]}}'
+CONFLICTING_READ='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":{"enabledAt":"2026-12-08T00:00:00Z"},"mergeable":"CONFLICTING","timelineItems":{"nodes":[]}}'
 
 @test "a base with a merge queue: the PR is enqueued pinned to HEAD with --auto, and the land waits for MERGED, one read a QUEUE_POLL" {
   queue_base
@@ -146,8 +147,7 @@ REMOVED='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelin
 @test "a CONFLICTING PR with auto-merge requested was never enqueued: agent-land exits 3 at once and says merge main in (ar-10351, ar-10224)" {
   queue_base
   printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
-  conflicting='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":{"enabledAt":"2026-12-08T00:00:00Z"},"mergeable":"CONFLICTING","timelineItems":{"nodes":[]}}'
-  printf '%s\n' "$conflicting" "$conflicting" >"$NOTES_FIXTURE/queue.seq"
+  printf '%s\n' "$CONFLICTING_READ" "$CONFLICTING_READ" >"$NOTES_FIXTURE/queue.seq"
   fake_sleep
   run "$LAND" 42 --item ship
   assert_failure 3
@@ -368,8 +368,7 @@ DISARMED="merge: disarmed #42's auto-merge into main, so nothing merges it befor
 @test "a run whose own enqueue ends in a conflict (exit 3) disarms the auto-merge it set (ar-11115)" {
   queue_base
   printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
-  conflicting='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":{"enabledAt":"2026-12-21T23:20:05Z"},"mergeable":"CONFLICTING","timelineItems":{"nodes":[]}}'
-  printf '%s\n' "$conflicting" "$conflicting" "$ARMED_READ" >"$NOTES_FIXTURE/queue.seq"
+  printf '%s\n' "$CONFLICTING_READ" "$CONFLICTING_READ" "$ARMED_READ" >"$NOTES_FIXTURE/queue.seq"
   fake_sleep
   run "$LAND" 42 --item ship
   assert_failure 3
@@ -386,7 +385,7 @@ DISARMED="merge: disarmed #42's auto-merge into main, so nothing merges it befor
   assert_line "$DISARMED"
   run grep -c "$DISARM" "$LOG"
   assert_output 1
-  run grep -c '^gh pr merge' "$LOG"
+  run merges
   assert_output 0
 }
 
@@ -418,7 +417,7 @@ DISARMED="merge: disarmed #42's auto-merge into main, so nothing merges it befor
 
 @test "negative control: a failed run leaves a PR that is in the merge queue there, a landed one disarms nothing (ar-11115)" {
   queue_base
-  printf '%s\n' "$QUEUED_READ" >"$NOTES_FIXTURE/queue.seq"
+  printf '%s\n' '{"id":"PR_kw42","state":"OPEN","isInMergeQueue":true,"autoMergeRequest":{"enabledAt":"2026-12-21T23:20:05Z"}}' >"$NOTES_FIXTURE/queue.seq"
   run "$LAND" 42 --item ship --merge-commit
   assert_failure 1
   refute_output --partial 'disarm'

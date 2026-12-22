@@ -128,14 +128,8 @@ fn entry_verdict(out: &str) -> Option<Entry> {
         return None;
     };
     let armed = p.at("autoMergeRequest").truthy();
-    match p.at("id") {
-        Value::Str(id) => Some(Entry {
-            id: id.clone(),
-            queued,
-            armed,
-        }),
-        _ => (!queued && !armed).then(Entry::default),
-    }
+    let id = p.at("id").as_str().unwrap_or_default().to_string();
+    (!id.is_empty() || !(queued || armed)).then_some(Entry { id, queued, armed })
 }
 
 /// The PR's entry now; a failed read is Err with gh's error or the answer.
@@ -167,7 +161,7 @@ fn disarm(pr: &Pr, base: &str) -> i32 {
     let n = &pr.n;
     let (state, out) = match entry(pr) {
         Err(out) => ("may be armed and could not be read", out),
-        Ok(e) if !e.armed => return 0,
+        Ok(e) if e.queued || !e.armed => return 0,
         Ok(e) => match mutate(
             pr,
             &e.id,
@@ -178,7 +172,7 @@ fn disarm(pr: &Pr, base: &str) -> i32 {
                 return 0;
             }
             // GitHub may have merged or queued it, or cleared the auto-merge, since the read.
-            Err(_) if entry(pr).is_ok_and(|e| !e.armed) => return 0,
+            Err(_) if entry(pr).is_ok_and(|e| e.queued || !e.armed) => return 0,
             Err(out) => ("is armed and the disarm failed", out),
         },
     };
