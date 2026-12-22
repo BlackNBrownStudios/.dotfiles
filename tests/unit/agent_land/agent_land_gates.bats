@@ -741,8 +741,8 @@ EOF
   run agent-queue show crit --json
   assert_regex "$(jq -r .note <<<"$output")" '\(the PR body alone: edit it and re-run agent-land, no new head needed\)$'
   # the reviewer's session closes, and HEAD 01234567 is aaaaaaaa plus git's own merge of main
-  mkdir -p "$AGENT_QUEUE_DIR/done"
-  mv "$AGENT_QUEUE_DIR"/running/*-validate-crit-aaaaaaaa.md "$AGENT_QUEUE_DIR/done/"
+  run agent-queue move validate-crit-aaaaaaaa done --status ok --why 'review verdict posted'
+  assert_success
   mv "$AGENT_QUEUE_DIR"/queued/*-crit.md "$AGENT_QUEUE_DIR/running/"
   printf 'm1 aaaaaaaa b1\n' >"$NOTES_FIXTURE/merges.parents"
   # the body still reads as judged, so the fail holds across the merge
