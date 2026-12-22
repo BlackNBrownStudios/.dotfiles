@@ -258,7 +258,9 @@ wait_handoff() {
   note="$(store_dir handoffs --write)" || { handoff_off=1; echo "wait: not handed off (no handoffs store, store_dir says why above), waiting on" >&2; return 0; }
   note="$note/$item-land-${pr_ref//[\/#]/-}.md"
   { mkdir -p "${note%/*}" && handoff_note >"$note"; } 2>/dev/null || { handoff_off=1; return 0; }
-  out=$(agent-queue handoff "$item" --note "$note" --await "$pr_ref" --dir "$PWD" 2>&1) || {
+  # --dir is only handoff's clean-and-pushed check, which refuses a detached head: a cut tree (land_head_wt) has one,
+  # so the clone it was cut from answers, the PR head being pushed already (own_head).
+  out=$(agent-queue handoff "$item" --note "$note" --await "$pr_ref" --dir "${cut_from:-$PWD}" 2>&1) || {
     handoff_off=1
     echo "wait: not handed off ($(lastline "$out")), waiting on" >&2
     return 0
@@ -293,7 +295,7 @@ handoff_note() {
 # $item: landing #$pr (${pr_ref}) handed off while its checks ran
 
 The session that opened ${pr_ref} waited ${HANDOFF_AFTER}s on its checks, which is the prompt cache's lifetime, and handed the item off (agent-land exit 6) instead of waking after the cache lapsed.
-The work is done and pushed. Re-run, from the checkout of the PR's branch ($PWD, when it still exists), $how:
+The work is done and pushed. Re-run, from the checkout of the PR's branch (${cut_from:+none was on this host, so add one from }${cut_from:-$PWD, when it still exists}), $how:
 
     $cmd
 
@@ -661,7 +663,7 @@ own_head() {
     done
     fail head "HEAD ${here:0:8} is $remote's $head_ref, but the PR still reads $seen after $try polls: re-run once $forge catches up"
   fi
-  wt=$(branch_worktree "$head_ref")
+  wt=$(land_store branch-worktree -- "$head_ref")
   top=$(git rev-parse --show-toplevel 2>/dev/null || true)
   if [ -n "$wt" ] && [ "$wt" = "$top" ]; then
     fail head "HEAD ${here:0:8} is not the PR's head ${head_oid:0:8} though this checkout has $head_ref: push your commits, or pull the branch, then re-run"
