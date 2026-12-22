@@ -240,37 +240,35 @@ land_waited() {
   echo "$t"
 }
 
-# wait_handoff: a dispatched session's wait on checks must not outlast the prompt cache TTL (1h), or its
+# handoff_armed: this landing may hand its item off: a dispatched session's own item, HANDOFF_AFTER on, not asked yet, no outage wait.
+handoff_armed() { [ "$HANDOFF_AFTER" -gt 0 ] && [ "${handoff_off:-0}" -eq 0 ] && [ -z "$outage_open" ] && own_run; }
+
+# wait_handoff [WHAT]: a dispatched session's wait on WHAT (its checks, or its merge queue entry) must not outlast the prompt cache TTL (1h), or its
 # next call rewrites the whole context (telemetry lever 1, ar-6496). After HANDOFF_AFTER s of this
 # landing, the item is handed off to review awaiting the PR (agent-queue handoff --await) with a note
 # holding this command, and agent-land exits 6; dispatch's own_parked_pr starts a lander or a fix-ci
 # session once the checks finish. A hand session, a dry run, an item that is not this session's launch
 # item and one agent-queue refuses (not running, AGENT_HANDOFF_MAX spent, a dirty tree) keep waiting;
-# a refusal sets handoff_off, so it is asked once. An outage wait keeps waiting too: own_parked_pr starts a
+# any try sets handoff_off, so it is asked once. An outage wait keeps waiting too: own_parked_pr starts a
 # lander only once checks finish, and a PR with no run coming would sit in review (outage_wait).
 wait_handoff() {
-  [ "$HANDOFF_AFTER" -gt 0 ] && [ "${handoff_off:-0}" -eq 0 ] && own_run || return 0
-  [ -z "$outage_open" ] || return 0
-  local waited
+  handoff_armed || return 0
+  local waited note out what=${1:-checks}
   waited="$(land_waited)" || exit 2
   [ "$waited" -ge "$HANDOFF_AFTER" ] || return 0
-  local note out
-  note="$(store_dir handoffs --write)" || { handoff_off=1; echo "wait: not handed off (no handoffs store, store_dir says why above), waiting on" >&2; return 0; }
+  handoff_off=1
+  note="$(store_dir handoffs --write)" || { echo "wait: not handed off (no handoffs store, store_dir says why above), waiting on" >&2; return 0; }
   note="$note/$item-land-${pr_ref//[\/#]/-}.md"
-  { mkdir -p "${note%/*}" && handoff_note >"$note"; } 2>/dev/null || { handoff_off=1; return 0; }
+  { mkdir -p "${note%/*}" && handoff_note "$what" >"$note"; } 2>/dev/null || return 0
   # --dir is only handoff's clean-and-pushed check, which refuses a detached head: a cut tree (land_head_wt) has one,
   # so the clone it was cut from answers, the PR head being pushed already (own_head).
-  out=$(agent-queue handoff "$item" --note "$note" --await "$pr_ref" --dir "${cut_from:-$PWD}" 2>&1) || {
-    handoff_off=1
-    echo "wait: not handed off ($(lastline "$out")), waiting on" >&2
-    return 0
-  }
+  out=$(agent-queue handoff "$item" --note "$note" --await "$pr_ref" --dir "${cut_from:-$PWD}" 2>&1) || { echo "wait: not handed off ($(lastline "$out")), waiting on" >&2; return 0; }
   echo "$out"
-  echo "agent-land: waited ${waited}s on #$pr's checks, past the cache TTL: $item is handed off, end this session now (/wind-down, not auto)" >&2
+  echo "agent-land: waited ${waited}s on #$pr's $what, past the cache TTL: $item is handed off, end this session now (/wind-down, not auto)" >&2
   exit 6
 }
 
-# handoff_note: what the next session reads: the landing to re-run, as this one was started. A repo with its own
+# handoff_note WHAT: what the next session reads: the landing to re-run, as this one was started. A repo with its own
 # landing wrapper (REPO_LAND_WRAPPER) is re-run through it: a bare agent-land never takes that repo's landing-queue
 # seat, so the resumed run starved on the Landing lane (ar-8795). The wrapper lands this checkout's own PR and takes
 # a title, --item, --plan, --phase and --partial only, so a landing it cannot express (a verdict, another repo, a
@@ -292,9 +290,9 @@ handoff_note() {
     how="the landing through this repo's own wrapper (a bare agent-land never takes its landing-queue seat, so it would starve on the Landing lane); it reads the PR body from Logs/pr-body.md"
   fi
   cat <<EOT
-# $item: landing #$pr (${pr_ref}) handed off while its checks ran
+# $item: landing #$pr (${pr_ref}) handed off while waiting on its $1
 
-The session that opened ${pr_ref} waited ${HANDOFF_AFTER}s on its checks, which is the prompt cache's lifetime, and handed the item off (agent-land exit 6) instead of waking after the cache lapsed.
+The session that opened ${pr_ref} waited ${HANDOFF_AFTER}s on its $1, which is the prompt cache's lifetime, and handed the item off (agent-land exit 6) instead of waking after the cache lapsed.
 The work is done and pushed. Re-run, from the checkout of the PR's branch (${cut_from:+none was on this host, so add one from }${cut_from:-$PWD, when it still exists}), $how:
 
     $cmd

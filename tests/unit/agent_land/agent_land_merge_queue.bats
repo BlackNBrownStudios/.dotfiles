@@ -293,7 +293,7 @@ MANUAL='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timeline
 
 @test "a date with neither -d nor -r (BSD or worse) still enqueues: the store computes SINCE, so an old removal event is not this entry's (ar-9118)" {
   queue_base
-  # A date that understands neither -d nor -r: the enqueue time no longer comes from date.
+  # A date that understands neither -d nor -r: it gives only the epoch, and the store makes SINCE from it.
   cat >"$SANDBOX/bin/date" <<'EOF'
 #!/bin/sh
 # Rejects -d and -r; anything else passes to the real date.
@@ -485,6 +485,98 @@ QUEUED_READ='{"id":"PR_kw42","isInMergeQueue":true}'
   touch "$NOTES_FIXTURE/remote.fail"
   land_store queue-stall-stamp --item ship --base main --busy 75 --tries 1 -- 0123456789abcdef
   assert_equal "$(agent-queue show ship --json | jq -r '.queue_stall // ""')" ''
+}
+
+# late_queue: a queue base whose land reads 5 s on its clock (AGENT_LAND_CLOCK) from the red-main read on, the last
+# step before the merge, and 0 s before it, so a HANDOFF_AFTER of 4 passes in the queue wait and never in the checks wait.
+late_queue() {
+  queue_base
+  echo 0 >"$NOTES_FIXTURE/clock"
+  printf '#!/usr/bin/env bash\ncat >/dev/null\necho 5 >"$NOTES_FIXTURE/clock"\n' >"$SANDBOX/bin/hub-cases"
+  chmod +x "$SANDBOX/bin/hub-cases"
+  export AGENT_LAND_CLOCK="$NOTES_FIXTURE/clock"
+  printf 'abcabcabcabcabca\n' >"$NOTES_FIXTURE/remote.tip"
+  fake_sleep
+}
+
+# ar-11411: the queue wait ran inside one store call to its 3600s cap and exited 1, so #6891's session re-ran it for 2h.
+@test "a dispatched session whose merge queue wait passes HANDOFF_AFTER hands its item off awaiting the PR and exits 6, its queue_stall stamped (ar-11411)" {
+  item ship
+  handoff_stub 0
+  late_queue
+  printf '%s\n' "$IN_QUEUE" "$IN_QUEUE" >"$NOTES_FIXTURE/queue.seq"
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=4 run "$LAND" 42 --item ship
+  assert_failure 6
+  assert_output --partial 'ship: handed off (1 of 2) to wait on o/r#42 in review'
+  assert_output --partial "agent-land: waited 5s on #42's merge queue entry, past the cache TTL: ship is handed off"
+  run grep -c -- '--await o/r#42' "$SANDBOX/handoff.log"
+  assert_output 1
+  # enqueued once and left in the queue, which merges it with no session waiting
+  run grep '^gh pr merge' "$LOG"
+  assert_output 'gh pr merge 42 --squash --auto --match-head-commit 0123456789abcdef'
+  run jq -r .queue_stall < <(agent-queue show ship --json)
+  assert_output --regexp '^0123456789abcdef main abcabcabcabcabca [0-9]{10}$'
+  run cat "$HOME/.agent/handoffs/ship-land-o-r-42.md"
+  assert_output --partial 'handed off while waiting on its merge queue entry'
+  assert_output --partial '    agent-land 42 --item ship'
+}
+
+@test "a merge queue handoff agent-queue refuses is asked once, and the wait goes on to the merge (ar-11411)" {
+  item ship
+  handoff_stub 2
+  late_queue
+  printf '%s\n' "$IN_QUEUE" "$IN_QUEUE" "$IN_QUEUE" >"$NOTES_FIXTURE/queue.seq"
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=4 run "$LAND" 42 --item ship
+  assert_success
+  assert_output --partial 'wait: not handed off (agent-queue: ship has handed off 2 times'
+  assert_line 'landed #42'
+  run grep -c . "$SANDBOX/handoff.log"
+  assert_output 1
+}
+
+# The second run took a new enqueue time, so the first entry's run and removal read as an earlier landing's.
+@test "after a refused merge queue handoff the wait still reads the first enqueue's removal and red run (ar-11411)" {
+  item ship
+  handoff_stub 2
+  late_queue
+  # The epoch the landing first reads is the enqueue's; every later read is an hour on.
+  cat >"$SANDBOX/bin/date" <<'STUB'
+#!/usr/bin/env bash
+if [ "$*" = +%s ] && [ -e "$SANDBOX/handoff.log" ]; then echo $(($(/bin/date +%s) + 3600)); exit 0; fi
+exec /bin/date "$@"
+STUB
+  chmod +x "$SANDBOX/bin/date"
+  export SANDBOX
+  local at gone
+  at=$(/bin/date -u +%FT%TZ)
+  gone='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelineItems":{"nodes":[{"reason":"failed status checks","createdAt":"'$at'"}]}}'
+  printf '%s\n' "$IN_QUEUE" "$gone" "$gone" >"$NOTES_FIXTURE/queue.seq"
+  echo '[{"databaseId":9,"headBranch":"gh-readonly-queue/main/pr-42-abc","status":"completed","conclusion":"failure","createdAt":"'$at'"}]' >"$NOTES_FIXTURE/queue.runs"
+  echo 'bats (3)' >"$NOTES_FIXTURE/queue.jobs"
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=4 run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 left main's merge queue unmerged (failed status checks; run 9, failed: bats (3))"
+}
+
+@test "a --partial landing's merge queue wait past HANDOFF_AFTER waits on, so its merge records partial: yes (ar-11411)" {
+  item ship
+  handoff_stub 0
+  late_queue
+  printf '%s\n' "$IN_QUEUE" "$IN_QUEUE" >"$NOTES_FIXTURE/queue.seq"
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=4 run "$LAND" 42 --item ship --partial
+  assert_success
+  [ ! -e "$SANDBOX/handoff.log" ]
+  assert_equal "$(agent-queue show ship --json | jq -r .partial)" yes
+}
+
+@test "NEGATIVE CONTROL: a hand session's merge queue wait past HANDOFF_AFTER is never handed off (ar-11411)" {
+  item ship
+  handoff_stub 0
+  late_queue
+  printf '%s\n' "$IN_QUEUE" "$IN_QUEUE" >"$NOTES_FIXTURE/queue.seq"
+  AGENT_LAND_HANDOFF_AFTER=4 run "$LAND" 42 --item ship
+  assert_success
+  [ ! -e "$SANDBOX/handoff.log" ]
 }
 
 # ar-9819: a checkout reaped under a running landing. A bash started in a deleted cwd prints its "shell-init: ...
