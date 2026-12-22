@@ -238,17 +238,14 @@ pub fn queue_read(args: &[&str]) -> Ran {
 
 /// `agent-queue <args> >/dev/null`: its exit, its stderr shown.
 pub fn queue_quiet(call: Call) -> i32 {
-    let r = queue_ran(call);
-    eprint!("{}", r.err);
-    r.code
+    call.run_shown().rc
 }
 
 /// `agent-queue <args>`: its exit, what it prints shown.
 pub fn queue_shown(args: &[&str]) -> i32 {
-    let r = queue_ran(queue(args));
+    let r = queue(args).run_shown();
     print!("{}", r.out);
-    eprint!("{}", r.err);
-    r.code
+    r.rc
 }
 
 /// `agent-queue move <slug> done --status cancelled --why <why>`, its stdout dropped: the exit.
