@@ -101,9 +101,8 @@ restore_world() {
   done < <(jq -r '.panes[] | [.session, .window, .cwd, .claude] | join("\u001f")' "$f")
   [ "$dry" = 1 ] && return 0
   echo "$srv: reopened $opened, failed $failed"
-  [ "$owed" = 0 ] || echo "$srv: $owed wait for a wake batch"
+  [ "$owed" = 0 ] || { echo "$srv: $owed wait for a wake batch"; return $((failed > 0)); }
   [ "$failed" = 0 ] || return 1
-  [ "$owed" = 0 ] || return 0
   (
     flock 7 || exit 1
     [ "$(sha256sum < "$f")" = "$walked" ] || { echo "$srv: its record grew during the restore; rerun fleet-dispatch restore"; exit 1; }
