@@ -5,9 +5,9 @@
 # state_since -> the oldest generated_epoch a state document a pass reads may carry (`agent-core state stale-secs`).
 state_since() { echo "$(($(date +%s) - $("$HERE/agent-core" state stale-secs)))"; }
 
-# live_rows <dispatch|other> -> "<project>/<area> <weight>[ <host>]" for each running queue item whose session is
+# live_held <dispatch|other> -> "<project>/<area> <weight>[ <host>]" for each running queue item whose session is
 # alive and that holds units or load (fleet src/dispatch/live.rs, which says which).
-live_rows() {
+live_held() {
   local sess server host line
   while IFS=$'\x1f' read -r sess server host line; do
     session_live "$sess" "$server" "$host" && printf '%s\n' "$line"
@@ -17,7 +17,7 @@ live_rows() {
 }
 
 # live_runs -> the runs this runner started itself: what its run units are held by.
-live_runs() { live_rows dispatch; }
+live_runs() { live_held dispatch; }
 
 # weight_units <weight> -> the run units an item of that weight holds.
 weight_units() { [ "$1" = heavy ] && echo 2 || echo 1; }
@@ -220,7 +220,7 @@ acct_room() {
 
 # live_hand -> as live_runs, the live items a run slot does not hold: any `by` but dispatch (a hand start, a resume, a
 # --running record with no origin). They add load, which the gate reads, but no run slot.
-live_hand() { live_rows other; }
+live_hand() { live_held other; }
 
 # other_source_start <item json lines> <why> -- past a full Claude pace target, start the items that route
 # to a non-Claude source with room: the target is Claude's budget (pace_target), so codex, go, ocfree and

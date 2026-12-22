@@ -58,10 +58,6 @@ fn queued_items() -> Vec<Value> {
     json::values(&sys::queue_read(&["list", "--json", "--state", "queued"]).out)
 }
 
-fn field<'a>(it: &'a Value, k: &str) -> &'a str {
-    it.at(k).as_str().unwrap_or("")
-}
-
 /// `agent-queue set <slug> <pairs>`, silent: whether it took.
 fn set(slug: &str, pairs: &[&str]) -> bool {
     let mut args = vec!["set", slug];
@@ -86,11 +82,11 @@ fn outside_mark(c: &Call) -> Result<i32, String> {
         if !words.is_empty() && cluster_item(&it, projects) {
             why = format!("cluster {words}");
         }
-        let was = field(&it, "outside_hold");
+        let was = it.str_at("outside_hold");
         if why == was {
             continue;
         }
-        let slug = field(&it, "slug");
+        let slug = it.str_at("slug");
         if why.is_empty() {
             let cleared = format!("outside_cleared={now}");
             if !set(slug, &["outside_hold=", &cleared]) {
@@ -144,7 +140,7 @@ fn sprint_tags(c: &Call) -> Result<i32, String> {
         .collect();
     let mut said = vec![];
     for it in queued_items() {
-        let (slug, row) = (field(&it, "slug"), field(&it, "row"));
+        let (slug, row) = (it.str_at("slug"), it.str_at("row"));
         let Some((project, key)) = row.split_once(':') else {
             continue;
         };
@@ -152,7 +148,7 @@ fn sprint_tags(c: &Call) -> Result<i32, String> {
             continue;
         }
         let in_sprint = open.iter().any(|(p, k)| p == project && k == key);
-        let Some(tags) = retag(field(&it, "tags"), in_sprint) else {
+        let Some(tags) = retag(it.str_at("tags"), in_sprint) else {
             continue;
         };
         let why = if in_sprint {
@@ -183,7 +179,7 @@ fn human_urgent<'a>(
     let mut plans: Vec<&str> = vec![];
     let mut out = vec![];
     for it in items {
-        let (plan, mine) = (field(it, "plan"), human_from(it));
+        let (plan, mine) = (it.str_at("plan"), human_from(it));
         let mut first = false;
         if mine && !plan.is_empty() && !plans.contains(&plan) {
             plans.push(plan);
@@ -287,7 +283,7 @@ mod tests {
         ))
         .unwrap();
         let got = human_urgent(&items, 0, 0.0, "/done.md", |p| p == "/old.md").unwrap();
-        let slugs: Vec<&str> = got.iter().map(|i| field(i, "slug")).collect();
+        let slugs: Vec<&str> = got.iter().map(|i| i.str_at("slug")).collect();
         assert_eq!(slugs, ["u", "p1"]);
     }
 }
