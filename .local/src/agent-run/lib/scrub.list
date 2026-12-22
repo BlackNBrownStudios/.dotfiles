@@ -78,6 +78,8 @@ GEMINI_API_KEY                    # agy and gemini-cli: a Gemini API key, billed
 GOOGLE_API_KEY                    # the same, under Google's other name for it
 GOOGLE_GENAI_USE_VERTEXAI         # moves a Google client onto Vertex AI, billed to a GCP project
 GOOGLE_GENAI_USE_GCA              # picks a Google client's Code Assist login over the one the route names
+# --- request body --------------------------------------------------------
+CLAUDE_CODE_EXTRA_BODY            # arbitrary JSON merged into every request; no settings env sets it, so a value here is left over (ar-10996)
 
 [not-transport]
 # Kept deliberately. Each line says why, because an unexplained exclusion is how
@@ -95,7 +97,6 @@ CLAUDE_CODE_ENABLE_TELEMETRY      # observability only
 CLAUDE_CODE_ENHANCED_TELEMETRY_BETA
 CLAUDE_CODE_ARTIFACT              # Artifact tool on/off (claude-telemetry.sh defaults it to 0); a tool toggle, no routing effect
 CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY
-CLAUDE_CODE_EXTRA_BODY            # JSON merged into each request body; settings.json env sets context_management clear_thinking keep 3 (ar-9035), no endpoint, credential or model
 CLAUDE_CODE_DISABLE_CLAUDE_MDS    # 1 skips loading CLAUDE.md files; a CALL_CONTEXT=lean agent call sets it (harnesses/claude.sh), no routing effect
 CLAUDE_CODE_TMPDIR                # where claude writes temp files; fleet-dispatch points it at a run's tmp inside the srt sandbox (ocfree), no routing effect
 CLAUDE_CODE_AUTO_COMPACT_WINDOW   # tokens at which claude auto-compacts; no fleet code sets it, so every session runs on the autoCompactWindow setting
