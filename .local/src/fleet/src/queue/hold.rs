@@ -1355,6 +1355,12 @@ esac"#,
         let granted = item(&w, "queued", "g", "row: ar:ar-9\n");
         let held = item(&w, "queued", "h", "");
         let mut e = Eval::new(&w);
+        // The granted item's row, read and ungated: its gates are not under test.
+        e.taken = Some(Box::new(gate::Taken::with_rows(
+            &w,
+            &[("ar-9", Some(&[]))],
+            &[],
+        )));
         assert_eq!(
             e.hold("", "hold:busy", &held, "", false).why,
             "hold:busy (by s1: why)"

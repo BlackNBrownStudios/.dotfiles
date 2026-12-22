@@ -170,6 +170,8 @@ pub(super) struct Move {
     pub(super) why: String,
     pub(super) ask: String,
     pub(super) as_: String,
+    /// Why a start by hand is refused (start_refusal), judged before the lock.
+    pub(super) refused: Option<String>,
 }
 
 /// move's words, each checked as the bash parsed them. Err is the refusal.
@@ -465,23 +467,11 @@ pub(super) fn move_locked(s: &Setting, m: &Move, ends: &Ends) -> Result<Option<M
 /// a close ok's partial landing and close-check. Ok is the why the move records (a cancel's names its ask).
 fn move_gates(s: &Setting, m: &Move, f: &Path, from: &str, ends: &Ends) -> Result<String, i32> {
     let (slug, fs) = (&m.slug, f.to_string_lossy().into_owned());
-    // A start waits on what holds it, as the queue does: a queued item whose after: is live or dead, or whose
-    // tag gate is not clear, is not started by hand ahead of it (ar-3260). A review item already started, so
-    // its move back to running is a resume and reads no gate. Nor does a queued item that records a session:
-    // fleet-dispatch start set it after the launch, and judged the hold before it, so a gh or rbw blip read
-    // here would leave that live session on an item still queued.
-    if m.to == "running" && from == "queued" && store::field(f, "session").is_empty() {
-        let fix = format!("dispatch starts it once that clears, or clear it first (agent-queue set {slug} after= or tags= without it; a `takes <row>` gate comes off that row's tags)");
-        writers::start_gate(
-            &world(s)?,
-            slug,
-            &store::field(f, "after"),
-            &store::field(f, "tags"),
-            "start",
-            &fix,
-            &fs,
-        )
-        .map_err(die)?;
+    // start_refusal's verdict, for an item still the queued, sessionless one it judged.
+    if from == "queued" && store::field(f, "session").is_empty() {
+        if let Some(e) = &m.refused {
+            return Err(die(e.clone()));
+        }
     }
     let mut why = m.why.clone();
     if m.status == "cancelled" {
@@ -739,7 +729,7 @@ pub fn move_(args: &[String]) -> i32 {
             Ok(e) => e,
             Err(rc) => return rc,
         };
-        let m = match move_args(args, &ends) {
+        let mut m = match move_args(args, &ends) {
             Ok(m) => m,
             Err(e) => return die(e),
         };
@@ -750,6 +740,12 @@ pub fn move_(args: &[String]) -> i32 {
             if let Err(rc) = close_ok_unlocked(s, &m) {
                 return rc;
             }
+        }
+        if m.to == "running" {
+            m.refused = match start_refusal(s, &m.slug) {
+                Ok(r) => r,
+                Err(rc) => return rc,
+            };
         }
         let mv = {
             let _lock = match exclusive(s) {
@@ -788,14 +784,46 @@ pub fn move_(args: &[String]) -> i32 {
     })
 }
 
+/// The slug's item file, found under a shared lock that is gone on return.
+fn read_item(s: &Setting, slug: &str) -> Result<Option<PathBuf>, i32> {
+    match super::reads::locked(s, || gate::find_item(&s.dir, slug)) {
+        Ok(Ok(f)) => Ok(f),
+        Ok(Err(e)) => Err(die(e)),
+        Err(rc) => Err(rc),
+    }
+}
+
+/// A start by hand waits on what holds it, as the queue does: a queued item whose after: is live or dead, or
+/// whose tag or row gate is not clear, is not started ahead of it (ar-3260). Some is the refusal. A review
+/// item already started, so its move back to running is a resume and reads no gate. Nor does a queued item
+/// that records a session: fleet-dispatch start set it after the launch, and judged the hold before it, so a
+/// gh or rbw blip read here would leave that live session on an item still queued. Judged before the queue
+/// lock: the row gates come from notes, which is never run under it (ar-3025).
+pub(super) fn start_refusal(s: &Setting, slug: &str) -> Result<Option<String>, i32> {
+    let Some(f) = read_item(s, slug)? else {
+        return Ok(None);
+    };
+    let fs = f.to_string_lossy();
+    if store::state_of(&s.dir, &fs) != "queued" || !store::field(&f, "session").is_empty() {
+        return Ok(None);
+    }
+    let fix = format!("dispatch starts it once that clears, or clear it first (agent-queue set {slug} after= or tags= without it; a `takes <row>` gate comes off that row's tags)");
+    Ok(writers::start_gate(
+        &world(s)?,
+        slug,
+        &store::field(&f, "after"),
+        &store::field(&f, "tags"),
+        "start",
+        &fix,
+        &fs,
+    )
+    .err())
+}
+
 /// A close ok's reads before the lock: the --if compare, the landed_by_other PR's merge (the forge), and
 /// red-close-check (a probe can take a while). Err is the verb's exit.
 fn close_ok_unlocked(s: &Setting, m: &Move) -> Result<(), i32> {
-    let f = match super::reads::locked(s, || gate::find_item(&s.dir, &m.slug)) {
-        Ok(Ok(f)) => f,
-        Ok(Err(e)) => return Err(die(e)),
-        Err(rc) => return Err(rc),
-    };
+    let f = read_item(s, &m.slug)?;
     if let Some(f) = f.filter(|_| !m.expect.is_empty()) {
         let st = store::state_of(&s.dir, &f.to_string_lossy());
         if st != m.expect {

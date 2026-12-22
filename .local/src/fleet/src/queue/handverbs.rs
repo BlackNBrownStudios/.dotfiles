@@ -8,7 +8,7 @@ use super::add::Setting;
 use super::addcheck::{self, Checks};
 use super::addops::die;
 use super::moveverbs::{
-    event, fatal, flag_values, move_locked, report, world, write, Ends, Move, Moved,
+    event, fatal, flag_values, move_locked, report, start_refusal, world, write, Ends, Move, Moved,
 };
 use super::setverbs::{env, exclusive, find, item_set, transition};
 use super::{gate, hold, owners, ownstamps, store};
@@ -98,7 +98,12 @@ pub fn claim(args: &[String]) -> i32 {
             Ok(e) => e,
             Err(rc) => return rc,
         };
-        match claim_locked(s, slug, &sid, own, &ends) {
+        // Only an own claim starts an item; its gate reads notes, so it is judged before the lock.
+        let refused = match own.then(|| start_refusal(s, slug)).transpose() {
+            Ok(r) => r.flatten(),
+            Err(rc) => return rc,
+        };
+        match claim_locked(s, slug, &sid, own, refused, &ends) {
             Ok(Some((m, mv))) => {
                 report(s, &m, &mv, &ends);
                 0
@@ -116,6 +121,7 @@ fn claim_locked(
     slug: &str,
     sid: &str,
     own: bool,
+    refused: Option<String>,
     ends: &Ends,
 ) -> Result<Option<(Move, Moved)>, i32> {
     let _lock = exclusive(s)?;
@@ -151,12 +157,18 @@ fn claim_locked(
     if !own {
         return Ok(None);
     }
-    own_start(s, &f, slug, ends)
+    own_start(s, &f, slug, refused, ends)
 }
 
 /// An own claim's start, under the lock: a queued item starts (running, with the caller's tmux session,
 /// window and host); a running one with no tmux session re-points its host. Some is the start's move.
-fn own_start(s: &Setting, f: &Path, slug: &str, ends: &Ends) -> Result<Option<(Move, Moved)>, i32> {
+fn own_start(
+    s: &Setting,
+    f: &Path,
+    slug: &str,
+    refused: Option<String>,
+    ends: &Ends,
+) -> Result<Option<(Move, Moved)>, i32> {
     match store::state_of(&s.dir, &f.to_string_lossy()).as_str() {
         "queued" => {}
         "running" if store::field(f, "session").is_empty() => {
@@ -170,6 +182,7 @@ fn own_start(s: &Setting, f: &Path, slug: &str, ends: &Ends) -> Result<Option<(M
     let m = Move {
         slug: slug.to_string(),
         to: "running".into(),
+        refused,
         ..Move::default()
     };
     let Some(mv) = move_locked(s, &m, ends)? else {
