@@ -23,6 +23,8 @@
 //! - agent-land `--outage`, its gate, worker run and record (outage-*): `outage`, whose doc lists each.
 //! - The PR body lines the gates hold a landing to (body-review, body-removed): `body`, whose doc
 //!   lists each.
+//! - What a second agent's verdict covers and whether its fail still holds (covers, body-mark,
+//!   fail-holds): `verdict`, whose doc lists each.
 
 use super::body;
 use super::checks;
@@ -31,6 +33,7 @@ use super::outage;
 use super::plumb::{self, Forge};
 use super::pr;
 use super::queue;
+use super::verdict;
 use crate::call::{emit, front, Call};
 
 /// The op's answer is "no": the bash function it replaced returned 1.
@@ -68,6 +71,7 @@ fn takes(op: &str, k: &str) -> bool {
         "open-prs-naming" => OPEN_FLAGS.contains(&k) || k == "--owner" || k == "--store-ok",
         "open-prs-listed" => OPEN_FLAGS.contains(&k),
         _ if arity(&outage::OPS, op).is_some() => outage::takes(op, k),
+        _ if arity(&verdict::OPS, op).is_some() => verdict::takes(op, k),
         _ => pr::takes(op, k) || queue::takes(op, k) || checks::takes(op, k),
     }
 }
@@ -123,6 +127,9 @@ fn dispatch(c: &Call) -> Result<i32, String> {
     }
     if arity(&outage::OPS, &c.op).is_some() {
         return outage::dispatch(c);
+    }
+    if arity(&verdict::OPS, &c.op).is_some() {
+        return verdict::dispatch(c);
     }
     match c.op.as_str() {
         "open-prs-naming" | "open-prs-listed" => open_prs(c),

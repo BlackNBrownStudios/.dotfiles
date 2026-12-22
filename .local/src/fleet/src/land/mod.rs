@@ -19,3 +19,4 @@ pub mod outage;
 pub mod plumb;
 pub mod pr;
 pub mod queue;
+mod verdict;

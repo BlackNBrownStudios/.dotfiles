@@ -224,7 +224,7 @@ pub fn brief(a: &Ask, vslug: &str, land: &str) -> String {
         "This is agent-queue item {vslug}: a review by a second agent of PR {pr}, the work of queue item {slug}, before it lands. It needs one ({why}), so agent-land merges it only on your pass, posted as the `review` commit status on its head. You did not write it: review it as a stranger, and do not fix it yourself; the author makes any fix.\n\n\
          {}\n\
          3. Pass only when the diff does what its item asks, correctly, with no finding left unanswered; else fail.\n\
-         4. From this worktree, run `agent-land {n} --repo {repo} --item {slug}{land}{part} --verdict <pass|fail> --note \"<what you checked, or the findings, on one line>\"`. It posts your verdict as the `review` status on the head (the only way to post it); on a pass it then merges the PR and closes {slug}, on a fail it leaves the PR open and sends {slug} back to the queue with your note.\n\
+         4. From this worktree, run `agent-land {n} --repo {repo} --item {slug}{land}{part} --verdict <pass|fail> --note \"<what you checked, or the findings, on one line>\"`. It posts your verdict as the `review` status on the head (the only way to post it); on a pass it then merges the PR and closes {slug}, on a fail it leaves the PR open and sends {slug} back to the queue with your note. Add `--body-only` to a fail when every finding is in the PR body's text and none is in the diff: the author then clears it by editing the body, with no new head.\n\
          5. Run `agent-queue move {vslug} done --status ok --why \"review verdict posted on PR {pr}, no PR of its own\"`, then wind down.\n",
         read_steps(a)
     )
@@ -369,5 +369,6 @@ mod tests {
             b.contains("--item ar-1 --plan p --phase 'x' --verdict"),
             "{b}"
         );
+        assert!(b.contains("Add `--body-only` to a fail"), "{b}");
     }
 }

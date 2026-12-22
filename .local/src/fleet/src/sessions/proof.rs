@@ -274,7 +274,7 @@ pub fn validate_hold(q: &str, slugs: &str, h: &Head) -> Option<String> {
     let vd = json::tsv_cell(rec.or("verdict", &dash)).ok()?;
     let vh = json::tsv_cell(rec.or("verdict_head", &dash)).ok()?;
     let st = json::tsv_cell(rec.at("state")).ok()?;
-    if vd == "fail" && head_covers(h, &vh) && merges_clean(h, &vh) {
+    if vd == "fail" && head_covers(h, &vh) && head_merges_clean(h, &vh) {
         return Some(format!("failed {v}"));
     }
     let live = crate::queue::store::ACTIVE.contains(&st.as_str());
@@ -287,14 +287,7 @@ fn clone_of<'a>(h: &Head<'a>) -> Option<&'a str> {
     Some(h.clone).filter(|c| !c.is_empty() && *c != "-")
 }
 
-/// The `rev-list` exclusions of what the head adds to `sha` outside the base: `^sha`, `^<base>`.
-fn outside(clone: &str, h: &Head, sha: &str) -> [String; 2] {
-    let base = git::default_base(clone, h.base);
-    [format!("^{sha}"), format!("^{base}")]
-}
-
-/// The head is `sha`, or adds to it nothing but merges of the base (agent-land's covers: its
-/// catch_up merges the base in before validate_gate reads the verdict). A clone that lacks either
+/// `adds_only_merges` of the head in its clone, over that clone's base. A clone that lacks either
 /// commit, or no clone, covers only the head itself.
 fn head_covers(h: &Head, sha: &str) -> bool {
     if sha.is_empty() || sha == "-" {
@@ -303,26 +296,51 @@ fn head_covers(h: &Head, sha: &str) -> bool {
     if h.oid.starts_with(sha) {
         return true;
     }
-    let Some(clone) = clone_of(h).filter(|c| is_ancestor(c, sha, h.oid)) else {
+    clone_of(h).is_some_and(|c| adds_only_merges(c, h.oid, sha, || git::default_base(c, h.base)))
+}
+
+/// `head` descends from `sha` and adds to it outside the base nothing but merges, so a verdict on
+/// `sha` still reads its diff (agent-land's catch_up merges the base in before validate_gate reads
+/// it, through `agent-land store covers`). `base` is read only for a descendant.
+pub fn adds_only_merges(clone: &str, head: &str, sha: &str, base: impl FnOnce() -> String) -> bool {
+    if !is_ancestor(clone, sha, head) {
         return false;
-    };
-    let [not_sha, base] = outside(clone, h, sha);
-    let args = ["rev-list", "--count", "--no-merges", h.oid, &not_sha, &base];
+    }
+    let (not_sha, not_base) = (format!("^{sha}"), format!("^{}", base()));
+    let args = [
+        "rev-list",
+        "--count",
+        "--no-merges",
+        head,
+        &not_sha,
+        &not_base,
+    ];
     remote::git(clone, &args).as_deref() == Some("0")
 }
 
-/// Every merge the head adds to `sha` outside the base is git's own merge of its two parents (the
-/// tree `git merge-tree --write-tree` makes): agent-land's clean_merges, across which a fail
-/// verdict holds; a merge that resolved a conflict gets a new validate item.
-fn merges_clean(h: &Head, sha: &str) -> bool {
+/// `merges_clean` of the head in its clone, over that clone's base. A clone that lacks either
+/// commit, or no clone, is clean only at `sha` itself.
+fn head_merges_clean(h: &Head, sha: &str) -> bool {
     if h.oid.starts_with(sha) {
         return true;
     }
-    let Some(clone) = clone_of(h) else {
-        return false;
-    };
-    let [not_sha, base] = outside(clone, h, sha);
-    let args = ["rev-list", "--merges", "--parents", h.oid, &not_sha, &base];
+    clone_of(h).is_some_and(|c| merges_clean(c, h.oid, sha, &git::default_base(c, h.base)))
+}
+
+/// Every merge `head` adds to `sha` outside `base` is git's own merge of its two parents (the tree
+/// `git merge-tree --write-tree` makes): a fail verdict holds across such merges, and a merge that
+/// resolved a conflict gets a new validate item. agent-land's validate_gate asks through `agent-land
+/// store fail-holds`.
+pub fn merges_clean(clone: &str, head: &str, sha: &str, base: &str) -> bool {
+    let (not_sha, not_base) = (format!("^{sha}"), format!("^{base}"));
+    let args = [
+        "rev-list",
+        "--merges",
+        "--parents",
+        head,
+        &not_sha,
+        &not_base,
+    ];
     let Some(out) = remote::git(clone, &args) else {
         return false;
     };

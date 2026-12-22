@@ -142,7 +142,7 @@ impl GhFail {
     }
 
     /// Each on its own stream, as bash's gh wrapper left them; exit 1.
-    fn show(self) -> i32 {
+    pub(super) fn show(self) -> i32 {
         let _ = std::io::stdout().write_all(&self.out);
         eprint!("{}", self.err);
         NO_ANSWER
@@ -206,7 +206,7 @@ pub(super) fn gh_out(args: &[String], input: Option<&[u8]>, pr: &Pr, show: bool)
 }
 
 /// A client for the PR's Forgejo repo with the token on stdin.
-fn client(fj: &str) -> Result<Client<api::Curl>, Fail> {
+pub(super) fn client(fj: &str) -> Result<Client<api::Curl>, Fail> {
     crate::forge::client_for(fj, &crate::forge::held_token())
 }
 
@@ -275,7 +275,7 @@ pub(super) fn fj_send(fj: &str, method: &str, path: &str, data: &str) -> i32 {
 
 /// The Forgejo PR as gh's `pr view` prints it (agent-core `forge::api::Pr`, headRefName the branch
 /// agent-land checks out), one JSON line. A PR the forge lost is Client::pr's rc 3, its line said.
-fn fj_pr<N: Net>(cl: &mut Client<N>, fj: &str, n: &str) -> Result<String, Fail> {
+pub(super) fn fj_pr<N: Net>(cl: &mut Client<N>, fj: &str, n: &str) -> Result<String, Fail> {
     let (pr, err) = cl.pr(fj, n).map_err(|mut f| {
         if f.rc == 3 {
             f.err = format!("Forgejo: {fj} has no PR #{n} (a 404 while its pull list reads)\n");
