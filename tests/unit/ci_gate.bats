@@ -188,6 +188,7 @@ hosted_faults() {
   # The fork rule: the weights job asks the same fork question as the &pool anchor, and a fork
   # sends every shard hosted whatever the hosted-free count says.
   grep -qE "^      SHARD_FORK: .*head\.repo\.full_name != github\.repository" "$1" || echo "weights: no fork test on SHARD_FORK"
+  grep -qxF '      HOME_LABELS: ${{ vars.LINUX_RUNNER_JOB_POD || vars.LINUX_RUNNER_LIGHT }}' "$1" || echo "weights: HOME_LABELS is not the set the pool shards take"
   grep -qxF '      HOSTED_CAP: ${{ vars.CI_HOSTED_CAP }}' "$1" || echo "weights: HOSTED_CAP is not the CI_HOSTED_CAP variable"
   grep -qF 'counts=$(tests/hosted-busy.sh "$GITHUB_RUN_ID")' "$1" || echo "weights: the hosted-free count does not read the live hosted load"
   # Other runs read this run's "hosted shards" notice only once its job ends, so the count follows

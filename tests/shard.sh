@@ -254,7 +254,8 @@ lpt() {
 # pool_seats <run> -> how many of the pick's <run> shards go to the pool; a fork's run has none. Hosted's
 # free slots ($SHARD_HOSTED_FREE) fill first. Each shard past them goes to the side with the shorter
 # line, the jobs waiting there (this pick's own included) over the jobs that side runs at once
-# ($SHARD_LINES), hosted on a tie; a pool with nothing waiting has room, so its line is zero. Without
+# ($SHARD_LINES), hosted on a tie; a pool with nothing waiting has room, so its line is zero, and one
+# with jobs waiting and none running is not moving, so it gets none. Without
 # $SHARD_LINES they all go to the pool. A shard takes about as long on either side (median 106 s hosted,
 # 99 s pool, 2026-12-22), so the lines need no speed factor.
 pool_seats() {

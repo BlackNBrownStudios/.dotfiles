@@ -440,6 +440,30 @@ fixture_notices() {
   assert_output "2 2 2"
 }
 
+@test "home jobs that only wait for their pod to start are no line, and another runner set's backlog is none either" {
+  local list="$API/actions_runs_1_jobs_filter_latest_per_page_100"
+  fixture_runs 1
+  # home <seconds queued>: one shard running, one queued that long, and a rust job queued for an hour
+  home() {
+    jq -cn --arg age "$1" '(now - ($age | tonumber) | todate) as $q | (now - 3600 | todate) as $h | {jobs: [
+      {status: "in_progress", created_at: $h, labels: ["self-hosted", "job-pod"]},
+      {status: "queued", created_at: $q, labels: ["self-hosted", "job-pod"]},
+      {status: "queued", created_at: $h, labels: ["self-hosted", "rust-4core"]}]}' >"$list"
+  }
+  export HOME_LABELS='["self-hosted","job-pod"]'
+  home 30
+  run --separate-stderr "$SUBJECT"
+  assert_success
+  assert_output "0 0 1"
+  home 600
+  run --separate-stderr "$SUBJECT"
+  assert_output "0 1 1"
+  # Negative control: with no set named, the rust job is in the line and its hour makes one.
+  home 30
+  HOME_LABELS= run --separate-stderr "$SUBJECT"
+  assert_output "0 2 1"
+}
+
 @test "a run is read from one list, so one that moves between queued and in_progress is never missed" {
   # Run 48630138495 (2026-12-10 19:38Z) read 31 of 68 and missed 48630299067's 37 planned shards:
   # its queue-bin job started 8 s before, so the run left the queued list between the two status

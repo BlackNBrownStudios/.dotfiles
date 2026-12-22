@@ -9,8 +9,11 @@
 #                                   windows-*, macos-*; a queued one counts: it waits for the same slots),
 #                                   plus the hosted shards a run's weights job planned whose fast jobs do
 #                                   not exist yet and whose queue-bin job is not waiting for a runner (its
-#                                   "hosted shards" notice). home running: the jobs in progress on any
-#                                   other runner. home waiting: the jobs on one not started, plus the
+#                                   "hosted shards" notice). home running: the jobs in progress on the
+#                                   runner set $HOME_LABELS names (a JSON list, the set the fast shards
+#                                   take; unset, any runner but hosted), so a backlog on the rust set
+#                                   is no line for a shard. home waiting: the jobs on it not started,
+#                                   0 when none has waited past STUCK_S (pods starting), plus the
 #                                   shards planned for home whose fast jobs do not exist yet (its "pool
 #                                   shards" notice, read also while queue-bin waits: they queue at home).
 #                                   Reads the API at $GITHUB_API_URL with
@@ -172,15 +175,22 @@ run_jobs() {
   jq -s '{total_count: (map(.total_count) | max), jobs: map(.jobs) | add}' "$tmp/p$r."*
 }
 
-# count_run <run id> <attempt>: one run's share of the three numbers: its listed jobs plus, when it
+# A home job queued this long waits for a runner, not for its pod to start. measured: home waits before
+# the 2026-12-22 jam had a median of 20 to 71 s; in it the median age of a waiting job was 625 s.
+STUCK_S=120
+
+# count_run <run id> <attempt>: one run's share of the three numbers, and its home jobs waiting past STUCK_S: its listed jobs plus, when it
 # planned shards it has not created yet, its weights job's notices. A job's id is its check run's,
 # whose annotations hold the notices.
 count_run() {
-  local r=$1 n waiting running ids k j a
+  local r=$1 n waiting running stuck ids k j a
   run_jobs "$r" "$2" >"$tmp/$r"
   n=$(jq -e '[.jobs[] | select(.status != "completed" and any(.labels[]; test("^(ubuntu|windows|macos)-")))] | length' "$tmp/$r")
-  read -r waiting running < <(jq -r '[.jobs[] | select(.status != "completed" and (.labels | length > 0) and (any(.labels[]; test("^(ubuntu|windows|macos)-")) | not)) | .status == "in_progress"]
-    | "\(map(select(not)) | length) \(map(select(.)) | length)"' "$tmp/$r")
+  read -r waiting running stuck < <(jq -r --arg stuck "$STUCK_S" '
+    ([env.HOME_LABELS // "" | select(. != "") | fromjson] | flatten) as $set
+    | [.jobs[] | select(.status != "completed" and (.labels | length > 0) and (any(.labels[]; test("^(ubuntu|windows|macos)-")) | not) and ($set - .labels == []))]
+    | map(select(.status != "in_progress")) as $w
+    | "\($w | length) \(length - ($w | length)) \($w | map(select(.created_at == null or now - (.created_at | fromdate) > ($stuck | tonumber))) | length)"' "$tmp/$r")
   # Planned, not created: weights done or still finishing (none yet reads 0: run 48355239007 read
   # none 6 s after the step that wrote it ended, 4 s before its job did) and no fast job listed, not even fast's skipped one. A list cut at 100
   # jobs holds fast's, unseen: nothing but fast takes a run that far. A run whose queue-bin job is
@@ -207,7 +217,7 @@ count_run() {
     a=$(jq -e '[.[] | select(.title == "pool shards") | .message | tonumber] | last // 0' "$tmp/a$j")
     waiting=$((waiting + a))
   done
-  echo "$n $waiting $running"
+  echo "$n $waiting $running $stuck"
 }
 
 # Each run's calls in one background job, all runs at once, so this stays a second or two. A run that
@@ -218,7 +228,7 @@ while read -r r attempt; do
   count_run "$r" "$attempt" >"$tmp/n$r" &
   pids[$r]=$!
 done <<<"$runs"
-busy=0 waiting=0 running=0 unread=0
+busy=0 waiting=0 running=0 stuck=0 unread=0
 for r in "${!pids[@]}"; do
   rc=0
   wait "${pids[$r]}" || rc=$?
@@ -228,11 +238,13 @@ for r in "${!pids[@]}"; do
     continue
   fi
   [ "$rc" = 0 ] || exit 1
-  read -r n w g <"$tmp/n$r"
-  busy=$((busy + n)) waiting=$((waiting + w)) running=$((running + g))
+  read -r n w g o <"$tmp/n$r"
+  busy=$((busy + n)) waiting=$((waiting + w)) running=$((running + g)) stuck=$((stuck + o))
 done
 if ((unread * 2 > ${#pids[@]})); then
   echo "hosted-busy.sh: $unread of the ${#pids[@]} live runs could not be read" >&2
   exit 1
 fi
+# Nothing stuck: the pool starts what it is given, so what it lists as waiting is pods starting, no line.
+if ((stuck == 0)); then waiting=0; fi
 echo "$busy $waiting $running"

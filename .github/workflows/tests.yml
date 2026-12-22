@@ -344,6 +344,8 @@ jobs:
       # tests/hosted-busy.sh): empty = every shard runs where &job-pod says. The pool has no cap: a
       # shard goes there when it starts sooner there, and the scheduler places it by size (ci.md, Runners).
       HOSTED_CAP: ${{ vars.CI_HOSTED_CAP }}
+      # The runner set the pool shards take (&job-pod), whose line tests/hosted-busy.sh reads.
+      HOME_LABELS: ${{ vars.LINUX_RUNNER_JOB_POD || vars.LINUX_RUNNER_LIGHT }}
       SHARD_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '1' || '' }}
       SHARD_SECONDS: 170
       # timeout-minutes, so the hosted count gives up by what the guard leaves (the plan step).
