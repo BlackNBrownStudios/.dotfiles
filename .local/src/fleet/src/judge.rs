@@ -124,14 +124,6 @@ fn field(text: &str, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// The `paths` (one a line) a name in `list`'s "Protected files" matches. None when the list cannot be
-/// read or names nothing: a failed read must not open the door.
-pub fn protected<'a>(list: &str, paths: &'a str) -> Option<Vec<&'a str>> {
-    let names = floor(list, "Protected files");
-    let hit = |p: &&str| names.iter().any(|n| p.contains(n.as_str()));
-    (!names.is_empty()).then(|| paths.lines().filter(hit).collect())
-}
-
 /// A queue item's work, its PR's changed `paths`, rated on the ask levels: `(level, evidence)`.
 /// critical is what no judge ever decides: a path a "Judge authority" name matches, or an item
 /// carrying out an ask the judge flagged human-only. fleet is a "Fleet floor" match, else repo.
@@ -535,24 +527,6 @@ mod tests {
             Some("Policy.md")
         );
         assert_eq!(floor_hit(ps, "nothing", &["Judge authority"]), None);
-        let _ = std::fs::remove_dir_all(d);
-    }
-
-    #[test]
-    fn a_protected_path_is_one_the_list_names_and_an_unread_list_is_none() {
-        let d = tmp("protected");
-        let list = d.join("protected-files.md");
-        std::fs::write(&list, "### Protected files\n- `ci/pool/`\n- `list.md`\n").unwrap();
-        let at = |paths| protected(list.to_str().unwrap(), paths);
-        assert_eq!(
-            at("x/ci/pool/a.yaml\na.sh\nlist.md\n"),
-            Some(vec!["x/ci/pool/a.yaml", "list.md"])
-        );
-        assert_eq!(at("a.sh\n"), Some(vec![]));
-        std::fs::write(&list, "### Protected files\n").unwrap();
-        assert_eq!(at("list.md"), None);
-        std::fs::remove_file(&list).unwrap();
-        assert_eq!(at("list.md"), None);
         let _ = std::fs::remove_dir_all(d);
     }
 

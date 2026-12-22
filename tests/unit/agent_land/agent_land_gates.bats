@@ -405,7 +405,7 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   ask_answer "$ask" hold human
   run "$LAND" 42 --item cap
   assert_failure 1
-  assert_output --partial 'with "hold", so it does not merge'
+  assert_output --partial "with \"hold\", so it does not merge unless they change that answer: agent-ask answer $(basename "$ask" .md) approve"
   # Dispatch starts no lander on it again (fleet-dispatch human_merges_pr).
   assert_equal "$(agent-queue show cap --json | jq -r .pr_owner)" human
   assert_equal "$(merges)" 0
@@ -426,6 +426,21 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   run "$LAND" 42 --item cap
   assert_success
   assert_equal "$(merges)" 1
+}
+
+@test "protected: an edited change drops the PR's old open ask and posts the new one, in one session" {
+  protected_change 46 19
+  echo apps/actions-runner-controller/priorityclass.yaml >"$NOTES_FIXTURE/files"
+  export CLAUDE_CODE_SESSION_ID=sid-p
+  run "$LAND" 42 --item cap
+  assert_failure 1
+  assert_output --partial 'posted ask '
+  protected_change 46 5
+  run "$LAND" 42 --item cap
+  assert_failure 1
+  assert_output --partial 'posted ask '
+  assert_equal "$(ask_count)" 2
+  assert_equal "$(asks | xargs -d '\n' grep -h '^status:' | sort | paste -sd' ')" 'status: cancelled status: pending'
 }
 
 @test "protected: the human's yes does not stand in for a second agent on the PR's other files" {

@@ -20,7 +20,7 @@ pub(super) fn takes(k: &str) -> bool {
 
 fn gate(c: &Call) -> Result<String, String> {
     let flag = |k: &str| c.flag(k).unwrap_or("");
-    let hits = crate::judge::protected(flag("--list"), &c.words[0])
+    let hits = consent::protected(flag("--list"), &c.words[0])
         .ok_or_else(|| format!("{} cannot be read or names no file", flag("--list")))?;
     let Some(first) = hits.first() else {
         return Ok("protected: no protected file changed".to_string());
@@ -37,17 +37,16 @@ fn gate(c: &Call) -> Result<String, String> {
     let name = first.rsplit('/').next().unwrap_or(first);
     let pr = flag("--pr-ref");
     // gate: al-protected-gate
-    let id = consent::approved(&Change {
+    consent::approved(&Change {
         what: &what,
+        of: pr,
         question: &format!("Merge {pr}, which changes the protected file {name}?"),
         lead: "A protected file is one an agent may change only with your yes, because a wrong edit stops shared work.",
         item: flag("--item"),
         project: flag("--project"),
         diff: &String::from_utf8_lossy(&diff.stdout),
-    })?;
-    Ok(format!(
-        "protected: {what}, and the human approved it (ask {id})"
-    ))
+    })
+    .map(|id| format!("protected: {what}, and the human approved it (ask {id})"))
 }
 
 pub(super) fn dispatch(c: &Call) -> Result<i32, String> {

@@ -1,6 +1,6 @@
 //! The human's yes to one change: the ask for it, and what their answer to that ask means. An ask
-//! carries a token of the files' content before and after, so a yes covers exactly what was shown and
-//! an edited change is asked again. agent-land's protected files (land/protected.rs) ask through it.
+//! ends in a token of the files' content before and after, so a yes covers that content alone and an
+//! edited change is asked again, its old ask dropped. agent-land's protected files (land/protected.rs) ask through it.
 
 use agent_core::asks::{self, Ask, Scope};
 
@@ -14,6 +14,8 @@ const SHOWN_CHARS: usize = 120; // mechanism: as SHOWN_LINES
 /// words before the changed lines, and the queue item and project the ask is for.
 pub struct Change<'a> {
     pub what: &'a str,
+    /// The PR it is of, `owner/repo#7`.
+    pub of: &'a str,
     pub question: &'a str,
     pub lead: &'a str,
     pub item: &'a str,
@@ -33,6 +35,14 @@ enum Stand {
     Unasked,
 }
 
+/// The `paths` (one a line) a name in `list`'s "Protected files" matches. None when the list cannot be
+/// read or names nothing: a failed read must not open the door.
+pub fn protected<'a>(list: &str, paths: &'a str) -> Option<Vec<&'a str>> {
+    let names = crate::judge::floor(list, "Protected files");
+    let hit = |p: &&str| names.iter().any(|n| p.contains(n.as_str()));
+    (!names.is_empty()).then(|| paths.lines().filter(hit).collect())
+}
+
 /// The git words that print a change for a `Change`: a `:` line per file with its blob before and
 /// after, then its lines. No attribute, textconv or rename read can hide a line.
 pub const DIFF: [&str; 9] = [
@@ -47,11 +57,28 @@ pub const DIFF: [&str; 9] = [
     "--no-ext-diff",
 ];
 
-/// The token of a change: each file's path and its content before and after.
-fn token(diff: &str) -> String {
+/// The end of every token of the PR `of`.
+fn mark(of: &str) -> String {
+    format!(" of {of})")
+}
+
+/// The token of a change to the PR `of`: each file's path and its content before and after.
+fn token(diff: &str, of: &str) -> String {
     let files: Vec<&str> = diff.lines().filter(|l| l.starts_with(':')).collect();
     let hex = crate::sha256::hex(files.join("\n").as_bytes());
-    format!("(change {})", &hex[..12])
+    format!("(change {}{}", &hex[..12], mark(of))
+}
+
+/// A changed line as the ask shows it: cut, it says how much is missing.
+fn line(l: &str) -> String {
+    match l.char_indices().nth(SHOWN_CHARS) {
+        Some((at, _)) => format!(
+            "{} [CUT, {} more characters, read them in the PR]",
+            &l[..at],
+            l[at..].chars().count()
+        ),
+        None => l.to_string(),
+    }
 }
 
 /// The first changed lines of a change under their files, and how many more there are.
@@ -66,7 +93,7 @@ fn shown(diff: &str) -> String {
         } else if hunk && l.starts_with(['+', '-']) {
             lines += 1;
             if lines <= SHOWN_LINES {
-                out.push(l.chars().take(SHOWN_CHARS).collect());
+                out.push(line(l));
             }
         }
     }
@@ -119,20 +146,34 @@ pub fn approved(c: &Change) -> Result<String, String> {
         .collect();
     const THEN: &str = "Nothing merged; re-run once they answer";
     let needs = format!("{}, which only the human may approve", c.what);
-    match stand_in(&held, c.question, &token(c.diff)) {
+    match stand_in(&held, c.question, &token(c.diff, c.of)) {
         Stand::Yes(id) => Ok(id),
         Stand::No(id, said) => {
             // The human's to merge now, so dispatch starts no lander on it (human_merges_pr).
             let _ = crate::queue::TOOL
                 .call(&["set", c.item, "pr_owner=human"])
                 .run();
-            Err(format!("{needs}: they answered ask {id} with \"{said}\", so it does not merge; agent-ask reopen {id} asks them again"))
+            Err(format!("{needs}: they answered ask {id} with \"{said}\", so it does not merge unless they change that answer: agent-ask answer {id} approve"))
         }
         Stand::Waiting(id) => Err(format!("{needs}: ask {id} is waiting on them. {THEN}")),
-        Stand::Unasked => Err(match post(c) {
-            Ok(id) => format!("{needs}: posted ask {id}. {THEN}"),
-            Err(why) => format!("{needs}, and the ask could not be posted: {why}"),
-        }),
+        Stand::Unasked => {
+            drop_older(&held, c.of);
+            Err(match post(c) {
+                Ok(id) => format!("{needs}: posted ask {id}. {THEN}"),
+                Err(why) => format!("{needs}, and the ask could not be posted: {why}"),
+            })
+        }
+    }
+}
+
+/// Drop the PR's open asks for content it no longer has: a yes to one would approve nothing, and a
+/// session holds one open ask, so it would refuse the new one.
+fn drop_older(held: &[Ask], of: &str) {
+    for a in held {
+        if a.get("status") == "pending" && a.get("context").ends_with(&mark(of)) {
+            let why = "superseded: the PR changed, a new ask shows it";
+            let _ = super::TOOL.call(&["drop", a.get("id"), why]).run();
+        }
     }
 }
 
@@ -142,7 +183,7 @@ fn post(c: &Change) -> Result<String, String> {
         "{} Its lines (- old, + new): {}. {}",
         c.lead,
         shown(c.diff),
-        token(c.diff)
+        token(c.diff, c.of)
     );
     let options = "approve=this change merges|hold=nothing merges and the PR stays open";
     let mut args = vec!["post", "--kind", "approval", "--options", options];
@@ -163,15 +204,37 @@ mod tests {
     const SLOTS: &str = ":100644 100644 aaa bbb M\ts\n\ndiff --git a/s b/s\nindex aaa..bbb 100644\n--- a/s\n+++ b/s\n@@ -1 +1 @@\n-slots: 46\n+slots: 19\n";
 
     #[test]
+    fn a_protected_path_is_one_the_list_names_and_an_unread_list_is_none() {
+        let d = crate::test_util::Scratch::new("protected");
+        let list = d.0.join("protected-files.md");
+        std::fs::write(&list, "### Protected files\n- `ci/pool/`\n- `list.md`\n").unwrap();
+        let at = |paths| protected(list.to_str().unwrap(), paths);
+        assert_eq!(
+            at("x/ci/pool/a.yaml\na.sh\nlist.md\n"),
+            Some(vec!["x/ci/pool/a.yaml", "list.md"])
+        );
+        assert_eq!(at("a.sh\n"), Some(vec![]));
+        std::fs::write(&list, "### Protected files\n").unwrap();
+        assert_eq!(at("list.md"), None);
+        std::fs::remove_file(&list).unwrap();
+        assert_eq!(at("list.md"), None);
+    }
+
+    #[test]
     fn a_token_is_the_content_and_the_ask_says_what_it_leaves_out() {
-        assert_eq!(token(SLOTS), token(&SLOTS.replace("@@ -1 +1", "@@ -9 +9")));
-        assert_ne!(token(SLOTS), token(&SLOTS.replace("bbb", "ccc")));
+        let at = |diff: &str| token(diff, "o/r#7");
+        assert_eq!(at(SLOTS), at(&SLOTS.replace("@@ -1 +1", "@@ -9 +9")));
+        assert_ne!(at(SLOTS), at(&SLOTS.replace("bbb", "ccc")));
+        assert_ne!(at(SLOTS), token(SLOTS, "o/r#70"));
+        assert!(at(SLOTS).ends_with(" of o/r#7)"));
         assert_eq!(shown(SLOTS), "[s] ; -slots: 46 ; +slots: 19");
         // A changed line that reads like a header is still a line.
         let odd = SLOTS.replace("-slots: 46", "--- slots: 46");
         assert_eq!(shown(&odd), "[s] ; --- slots: 46 ; +slots: 19");
         let long = format!("{SLOTS}{}", "+x\n".repeat(SHOWN_LINES));
         assert!(shown(&long).ends_with("and 2 MORE LINES, read them in the PR"));
+        let wide = SLOTS.replace("+slots: 19", &format!("+{}", "x".repeat(SHOWN_CHARS + 4)));
+        assert!(shown(&wide).ends_with("x [CUT, 5 more characters, read them in the PR]"));
         let mode = "diff --git a/s b/s\nold mode 1\nnew mode 2\n";
         assert_eq!(shown(mode), "[s] ; no line, only the file's name or mode");
     }
