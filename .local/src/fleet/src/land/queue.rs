@@ -17,8 +17,8 @@
 //! - `queue-stall-stamp -- HEAD`: the item's `queue_stall` after a wait that timed out (`stall_stamp`).
 //!
 //! Each takes the landing's PR as `--pr --repo --fj --pr-ref` and its base as `--base`; the wait
-//! takes `--wait` (CHECKS_WAIT_TIMEOUT), `--poll` (QUEUE_POLL) and, from a session that can hand its item
-//! off, `--handoff` (what is left of HANDOFF_AFTER), and the stamp `--item`, `--busy`
+//! takes `--wait` (CHECKS_WAIT_TIMEOUT, or what is left of HANDOFF_AFTER with the `--handoff` switch, from a
+//! session that can hand its item off) and `--poll` (QUEUE_POLL), and the stamp `--item`, `--busy`
 //! (QUEUE_BUSY) and `--tries` (QUEUE_TRIES), the agent-queue retry the bash's aq_retry did.
 
 use std::process::{Command, Stdio};
@@ -32,7 +32,7 @@ use crate::json::{self, Value};
 
 /// A conflict with the base: agent-land exits 3 on it as queue_conflict's exit (merge_conflicted).
 const CONFLICT: i32 = 3; // mechanism: agent-land's exit for a conflict with the base
-/// Still queued past `--handoff`: agent-land hands the item off and exits 6 (wait_handoff).
+/// A `--handoff` wait that ended with the PR unmerged: agent-land hands the item off and exits 6 (wait_handoff).
 const HANDOFF: i32 = 6; // mechanism: agent-land's exit for an item handed off
 
 /// The ops this module answers, each with the words it takes.
@@ -346,8 +346,8 @@ struct Q<'a> {
     wait: u64,
     /// QUEUE_POLL, seconds.
     poll: u64,
-    /// The seconds of this wait after which a PR still queued is handed off; None waits to the cap.
-    handoff: Option<u64>,
+    /// The wait's end hands the item off.
+    handoff: bool,
 }
 
 /// What the wait reads and does, so the tests script it.
@@ -387,10 +387,8 @@ trait World {
 /// says so and stamps no queue stall, since the PR's state is unread. One that ends with the PR still
 /// queued stamps the item's queue stall (`stall_stamp`).
 ///
-/// With `--handoff`, a read that finds the PR still queued past those seconds exits 6 (`still_queued`),
-/// so the session does not hold the item for the rest of the cap (ar-11357, twice on #6812). It stamps
-/// no stall, which would park the item until the base moves: the landing that follows waits next. Only a
-/// QUEUED read hands off: one lost to the network or a rate limit leaves the PR's state unread.
+/// With `--handoff`, the end of the wait is the session's, not the queue's (ar-11357, twice on #6812): it exits 6
+/// and stamps no stall, which would park the item until the base moves, as the landing that follows waits next.
 ///
 /// Returns the exit and its verdict line ("" on a merge).
 fn wait(w: &mut impl World, q: &Q, head: &str, since: &str) -> (i32, String) {
@@ -403,11 +401,11 @@ fn wait(w: &mut impl World, q: &Q, head: &str, since: &str) -> (i32, String) {
     // GitHub sends no event a landing can wait on when a merge queue entry merges or leaves, so the
     // entry is read again every QUEUE_POLL: one bounded loop, capped by the wait.
     loop {
-        let waited = match w.elapsed() {
-            Ok(t) if t < q.wait => t,
+        match w.elapsed() {
+            Ok(t) if t < q.wait => {}
             Ok(_) => return timed_out(w, q, head, rated),
             Err(why) => return (NO_ANSWER, why),
-        };
+        }
         let (st, out) = match w.read() {
             Ok(out) => (state(&out), out),
             Err(out) => (String::new(), out),
@@ -419,8 +417,11 @@ fn wait(w: &mut impl World, q: &Q, head: &str, since: &str) -> (i32, String) {
                 gone = 0;
                 rated.clear();
                 reads += 1;
-                if let Some(v) = still_queued(w, q, reads, waited) {
-                    return v;
+                if reads.is_multiple_of(10) {
+                    w.say(&format!(
+                        "merge: #{n} still in {base}'s merge queue after {}s",
+                        reads * q.poll
+                    ));
                 }
             }
             "REMOVED" => {
@@ -448,31 +449,16 @@ fn wait(w: &mut impl World, q: &Q, head: &str, since: &str) -> (i32, String) {
     }
 }
 
-/// A read that found the PR queued, WAITED seconds in: a progress line every tenth one, and the handoff's
-/// verdict once `--handoff` is spent.
-fn still_queued(w: &mut impl World, q: &Q, reads: u64, waited: u64) -> Option<(i32, String)> {
-    let (n, base) = (q.n, q.base);
-    if reads % 10 == 0 {
-        w.say(&format!(
-            "merge: #{n} still in {base}'s merge queue after {}s",
-            reads * q.poll
-        ));
-    }
-    q.handoff.filter(|h| waited >= *h).map(|_| {
-        let line =
-            format!("#{n} is still in {base}'s merge queue after {waited}s, past the handoff");
-        (HANDOFF, line)
-    })
-}
-
-/// The verdict of a wait that reached its cap: RATED, its last read's rate limit, or the queue's stall.
+/// The verdict of a wait that reached its cap: a handoff, RATED (its last read's rate limit), or the queue's stall.
 fn timed_out(w: &mut impl World, q: &Q, head: &str, mut rated: String) -> (i32, String) {
+    let (n, base, wait) = (q.n, q.base, q.wait);
+    if q.handoff {
+        let line = format!("#{n} is not merged by {base}'s queue after {wait}s, past the handoff");
+        return (HANDOFF, line);
+    }
     if rated.is_empty() {
         w.stamp(head);
-        rated = format!(
-            "#{} is still in {}'s merge queue after {}s",
-            q.n, q.base, q.wait
-        );
+        rated = format!("#{n} is still in {base}'s merge queue after {wait}s");
     }
     (
         NO_ANSWER,
@@ -655,10 +641,7 @@ fn wait_live(c: &Call, pr: &Pr, head: &str, since: &str) -> Result<i32, String> 
         base: stamp.base,
         wait: whole(c, "--wait")?,
         poll: whole(c, "--poll")?,
-        handoff: c
-            .flag("--handoff")
-            .map(|_| whole(c, "--handoff"))
-            .transpose()?,
+        handoff: c.flag("--handoff").is_some(),
     };
     let clock = Clock::start();
     let from = match clock.secs() {
@@ -767,7 +750,7 @@ mod tests {
         base: "main",
         wait: 60,
         poll: 5,
-        handoff: None,
+        handoff: false,
     };
 
     fn answer(pr: &str) -> String {
@@ -1025,31 +1008,19 @@ mod tests {
     }
 
     #[test]
-    fn a_wait_still_queued_past_the_handoff_exits_6_and_stamps_nothing() {
+    fn a_wait_past_the_handoff_exits_6_and_stamps_nothing() {
         let q = Q {
-            handoff: Some(3),
+            wait: 3,
+            handoff: true,
             ..Q42
         };
         let mut f = fake(vec![]);
+        let line = "#42 is not merged by main's queue after 3s, past the handoff";
         assert_eq!(
             wait(&mut f, &q, "0123456789abcdef", SINCE),
-            (
-                6,
-                "#42 is still in main's merge queue after 3s, past the handoff".into()
-            )
+            (6, line.into())
         );
         assert!(f.stamps.is_empty());
-        // Only a QUEUED read hands off: a rate-limited one past the limit is read again, and a merge wins.
-        let limited = err("GraphQL: API rate limit already exceeded for user ID 4242.\n");
-        let mut reads = vec![limited; 5];
-        reads.push(ok(&answer(r#"{"state":"MERGED"}"#)));
-        let mut f = fake(reads);
-        assert_eq!(wait(&mut f, &q, "0123456789abcdef", SINCE).0, 0);
-        // A handoff already due still reads the queue once.
-        let q = Q {
-            handoff: Some(0),
-            ..Q42
-        };
         let mut f = fake(vec![ok(&answer(r#"{"state":"MERGED"}"#))]);
         assert_eq!(wait(&mut f, &q, "0123456789abcdef", SINCE).0, 0);
     }

@@ -253,18 +253,13 @@ handoff_able() { [ "$HANDOFF_AFTER" -gt 0 ] && [ "${handoff_off:-0}" -eq 0 ] && 
 # lander only once checks finish, and a PR with no run coming would sit in review (outage_wait).
 wait_handoff() {
   handoff_able || return 0
-  local waited
+  local waited note out
   waited="$(land_waited)" || exit 2
   [ "$waited" -ge "$HANDOFF_AFTER" ] || return 0
-  local note out
-  note="$(store_dir handoffs --write)" || { handoff_off=1; echo "wait: not handed off (no handoffs store, store_dir says why above), waiting on" >&2; return 0; }
-  note="$note/$item-land-${pr_ref//[\/#]/-}.md"
-  { mkdir -p "${note%/*}" && handoff_note >"$note"; } 2>/dev/null || { handoff_off=1; return 0; }
-  out=$(agent-queue handoff "$item" --note "$note" --await "$pr_ref" --dir "$PWD" 2>&1) || {
-    handoff_off=1
-    echo "wait: not handed off ($(lastline "$out")), waiting on" >&2
-    return 0
-  }
+  handoff_off=1
+  note="$(store_dir handoffs --write)/$item-land-${pr_ref//[\/#]/-}.md" || { echo "wait: not handed off (no handoffs store, store_dir says why above), waiting on" >&2; return 0; }
+  { mkdir -p "${note%/*}" && handoff_note >"$note"; } 2>/dev/null || return 0
+  out=$(agent-queue handoff "$item" --note "$note" --await "$pr_ref" --dir "$PWD" 2>&1) || { echo "wait: not handed off ($(lastline "$out")), waiting on" >&2; return 0; }
   echo "$out"
   echo "agent-land: waited ${waited}s on #$pr's checks and merge, past the cache TTL: $item is handed off, end this session now (/wind-down, not auto)" >&2
   exit 6
@@ -281,31 +276,44 @@ merge_op() { rc=0; out=$(queue_op "$@" 3>&2 2>&1 1>&3 3>&-) || rc=$?; }
 # landing waits to the cap: its marker follows the merge (mark_partial), so reap would close the item in full. So does
 # any landing of a `partial: yes` item: reap starts a session for its final landing (settle_partial), never a headless one.
 queue_merge() {
-  local head=$1 t0 left since hand=() wait=(--poll "$QUEUE_POLL" --item "${item-}" --busy "$QUEUE_BUSY" --tries "$QUEUE_TRIES")
+  local head=$1 left since wait=(--poll "$QUEUE_POLL" --item "${item-}" --busy "$QUEUE_BUSY" --tries "$QUEUE_TRIES")
   # The enqueue time less 2 min of clock skew: a removal event older than it is an earlier entry's.
   since=$(TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T' "$((EPOCHSECONDS - 120))")
   merge_op pr-merge "${@:2}" -- "$head"
   [ "$rc" -eq 0 ] && queue_base || return 0
-  t0=$(land_waited) || exit 2
-  [ "$partial" -ne 0 ] || ! handoff_able || [ "$(jq -r '.partial // ""' <<<"$it")" = yes ] || hand=(--handoff "$((t0 < HANDOFF_AFTER ? HANDOFF_AFTER - t0 : 0))")
-  merge_op pr-queue-wait "${wait[@]}" --wait "$CHECKS_WAIT_TIMEOUT" "${hand[@]}" -- "$head" "$since"
-  [ "$rc" -eq 6 ] || return 0
-  wait_handoff
   left=$(land_waited) || exit 2
-  left=$((CHECKS_WAIT_TIMEOUT - (left - t0)))
-  merge_op pr-queue-wait "${wait[@]}" --wait "$((left > 0 ? left : 0))" -- "$head" "$since"
+  left=$((left < HANDOFF_AFTER ? HANDOFF_AFTER - left : 0))
+  if [ "$left" -lt "$CHECKS_WAIT_TIMEOUT" ] && [ "$partial" -eq 0 ] && handoff_able && [ "$(jq -r '.partial // ""' <<<"$it")" != yes ]; then
+    merge_op pr-queue-wait "${wait[@]}" --wait "$left" --handoff -- "$head" "$since"
+    [ "$rc" -eq 6 ] && wait_handoff || return 0
+  else left=0; fi
+  merge_op pr-queue-wait "${wait[@]}" --wait "$((CHECKS_WAIT_TIMEOUT - left))" -- "$head" "$since"
 }
 
-# handoff_note: the note the next session reads, the landing to re-run (fleet src/land/handoff.rs). A repo's own
-# landing wrapper is named only when it can express this landing: not a verdict, another repo, a superseded PR, a
-# merge commit, or an admin or outage merge.
+# handoff_note: what the next session reads: the landing to re-run, as this one was started. A repo with its own
+# landing wrapper (REPO_LAND_WRAPPER) is re-run through it: a bare agent-land never takes that repo's landing-queue
+# seat, so the resumed run starved on the Landing lane (ar-8795). The wrapper lands this checkout's own PR and takes
+# a title, --item, --plan, --phase and --partial only, so a landing it cannot express (a verdict, another repo, a
+# superseded PR, a merge commit, an admin or outage merge) keeps the bare agent-land argv. The flags come from the
+# values the main parser already read, so no flag's value is mistaken for one.
 REPO_LAND_WRAPPER=scripts/test/gate-and-land.sh
 handoff_note() {
-  local top wrapper=''
+  local top cmd
+  cmd="agent-land$(printf ' %q' "${LAND_ARGV[@]}")"
   top=$(git rev-parse --show-toplevel 2>/dev/null) || top=$PWD
-  [ ! -f "$top/$REPO_LAND_WRAPPER" ] || [ -n "$verdict$sup$repo_from${admin[*]:-}" ] || [ "$method" != --squash ] || wrapper=$top/$REPO_LAND_WRAPPER
-  land_store handoff-note --item "$item" --pr "$pr" --pr-ref "$pr_ref" --after "$HANDOFF_AFTER" \
-    --wrapper "$wrapper" --plan "$plan" --phase "$phase" --partial "$partial" -- "${LAND_ARGV[@]}"
+  if [ -f "$top/$REPO_LAND_WRAPPER" ] && [ -z "$verdict$sup$repo_from${admin[*]:-}" ] && [ "$method" = --squash ]; then
+    cmd="$top/$REPO_LAND_WRAPPER --title <the PR title, used only if no PR is open>$(printf ' %q' --item "$item" ${plan:+--plan "$plan"} ${phase:+--phase "$phase"})$([ "$partial" -eq 0 ] || echo " --partial")"
+    cmd+=$'\n\nThat is this repo\'s own landing wrapper (a bare agent-land never takes its landing-queue seat, so it would starve on the Landing lane); it reads the PR body from Logs/pr-body.md.'
+  fi
+  cat <<EOT
+# $item: landing #$pr (${pr_ref}) handed off while it waited to merge
+
+The session that opened ${pr_ref} waited ${HANDOFF_AFTER}s on its checks and the merge queue, close to the prompt cache's lifetime, and handed the item off (agent-land exit 6) instead of waking after the cache lapsed. The work is done and pushed. Re-run the landing, from the checkout of the PR's branch ($PWD, when it still exists):
+
+    $cmd
+
+It merges a green PR, or finds it merged by the queue, and records it on the item. When a check is red, fix the PR at its cause first (fix-ci), push, and run it again.
+EOT
 }
 
 wait_checks() {

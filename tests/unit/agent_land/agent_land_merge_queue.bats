@@ -505,7 +505,7 @@ reaped_run() (
 )
 
 # queue_wait HEAD SINCE: the store's queue wait with the landing's PR, as the merge runs it, given --handoff HANDOFF_S when set; its progress (stdout) dropped.
-queue_wait() { land_store pr-queue-wait --pr "$pr" --pr-ref "$pr_ref" --repo '' --base "$base" --wait "$CHECKS_WAIT_TIMEOUT" --poll "$QUEUE_POLL" --busy 75 --tries 1 ${HANDOFF_S:+--handoff "$HANDOFF_S"} -- "$@" >/dev/null; }
+queue_wait() { land_store pr-queue-wait --pr "$pr" --pr-ref "$pr_ref" --repo '' --base "$base" --wait "$CHECKS_WAIT_TIMEOUT" --poll "$QUEUE_POLL" --busy 75 --tries 1 ${HANDOFF:+--handoff} -- "$@" >/dev/null; }
 
 @test "a queue read from a reaped worktree reads gh's own error: a network error is read again, a good read and the checks wait parse, any other error names gh's own, never the getcwd warning" {
   gh_script <<'STUB'
@@ -632,9 +632,9 @@ queued_reads() { local i; for ((i = 0; i < $1; i++)); do echo "$IN_QUEUE"; done 
   queue_base
   clock_sleep
   queued_reads 9
-  HANDOFF_S=60 WAIT_S=3600 POLL_S=30 run reaped_run queue_wait 0123456789abcdef 2026-12-15T00:00:00Z
+  HANDOFF=1 WAIT_S=60 POLL_S=30 run reaped_run queue_wait 0123456789abcdef 2026-12-15T00:00:00Z
   assert_failure 6
-  assert_output "#42 is still in main's merge queue after 60s, past the handoff"
+  assert_output "#42 is not merged by main's queue after 60s, past the handoff"
   # NEGATIVE CONTROL: the same wait with no --handoff runs to its cap and fails there.
   echo 0 >"$NOTES_FIXTURE/clock"
   WAIT_S=120 POLL_S=30 run reaped_run queue_wait 0123456789abcdef 2026-12-15T00:00:00Z

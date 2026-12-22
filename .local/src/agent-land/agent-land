@@ -840,10 +840,9 @@ else
   [ "$outage" -eq 0 ] || outage_note
   red_main_gate
   foreign_merge
-  mf=(--method "$method")
+  mf=(--method "$method" "${admin[@]}")
   ! queue_base || mf+=(--queue)
   [ "$cross" != true ] || mf+=(--cross)
-  [ "${#admin[@]}" -eq 0 ] || mf+=(--admin)
   queue_merge "$head" "${mf[@]}"
   [ "$rc" -ne 3 ] || merge_conflicted "$(lastline "$out")"
   [ "$rc" -eq 0 ] || merge_failed "$(lastline "$out")"
