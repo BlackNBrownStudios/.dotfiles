@@ -18,7 +18,7 @@ use std::process::{Command, Stdio};
 mod prcache;
 
 /// after_status of a board row that was dropped or is gone; no item closes with this status.
-const ROW_DROPPED: &str = "dropped"; // mechanism: a word of the after_status contract
+pub(super) const ROW_DROPPED: &str = "dropped"; // mechanism: a word of the after_status contract
 
 /// What a hold reads beyond the queue: each program and setting the front passes (`cli::HOLD_WORLD`).
 pub struct World {
@@ -63,6 +63,8 @@ pub struct Eval<'a> {
     rbw_cached: bool,
     /// The gates of the rows queued items take, read on the first item that takes one (taken_wait).
     taken: Option<Box<gate::Taken<'a>>>,
+    /// The board rows queued items wait on, read on the first one asked (row_status).
+    rows: HashMap<String, gate::State>,
 }
 
 /// A program's stdout with its trailing newlines cut, as `$(...)` reads it, and its exit: 127 when
@@ -386,6 +388,7 @@ impl<'a> Eval<'a> {
             now: clock::now(),
             rbw_cached: false,
             taken: None,
+            rows: HashMap::new(),
         }
     }
 
@@ -494,12 +497,33 @@ impl<'a> Eval<'a> {
         if !st.is_empty() || !writers::row_shaped(slug) {
             return st;
         }
-        match gate::Engine::row_state(self.w, slug).0 {
+        match self.row_status(slug) {
             gate::State::Clear => "ok",
             gate::State::Dead => ROW_DROPPED,
             gate::State::Pending | gate::State::None => "",
         }
         .into()
+    }
+
+    /// The state of the board row `id`. The first one asked reads every row a queued item can wait on in the
+    /// same board read, so a listing of the queue reads the board once.
+    fn row_status(&mut self, id: &str) -> gate::State {
+        if !self.rows.contains_key(id) {
+            let mut ids = vec![id.to_string()];
+            if self.rows.is_empty() {
+                for f in store::items_in(&self.w.dir.join("queued")) {
+                    let after = store::field(&f, "after");
+                    ids.extend(
+                        after
+                            .split_whitespace()
+                            .filter(|s| writers::row_shaped(s))
+                            .map(String::from),
+                    );
+                }
+            }
+            self.rows.extend(gate::Engine::row_states(self.w, ids));
+        }
+        self.rows.get(id).copied().unwrap_or(gate::State::Pending)
     }
 
     fn pr_open(&mut self, r: &str) -> bool {
@@ -776,11 +800,20 @@ impl<'a> Eval<'a> {
                 "" => live.push(s),
                 st => {
                     h.dead = true;
-                    h.why = if st == ROW_DROPPED {
-                        format!("after {s} closed {st}, dead: it never releases (set after= without it); its board row was dropped or is gone: agent-queue gate after/{s}")
+                    let (fix, see) = if st == ROW_DROPPED {
+                        (
+                            String::new(),
+                            format!(
+                                "its board row was dropped or is gone: agent-queue gate after/{s}"
+                            ),
+                        )
                     } else {
-                        format!("after {s} closed {st}, dead: it never releases (queue {s} again, or set after= without it); who closed it and why: agent-queue show {s}")
+                        (
+                            format!("queue {s} again, or "),
+                            format!("who closed it and why: agent-queue show {s}"),
+                        )
                     };
+                    h.why = format!("after {s} closed {st}, dead: it never releases ({fix}set after= without it); {see}");
                     // The human's own work is theirs to drop: say so before a cleanup loop tries.
                     if !file.is_empty() && human_work(&head(file, "from"), tags) {
                         h.why.push_str("; a drop by hand takes --why and --ask <an ask naming it, answered cancel or drop>");

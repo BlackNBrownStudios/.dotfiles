@@ -203,18 +203,25 @@ load 'common'
   run "$AQ" set w after=lv-99
   assert_failure
   assert_output --partial "--after lv-99: after lv-99: no board row has that id"
-  jq '.rows += [{id: "lv-3", state: "doing", tags: []}, {id: "lv-60", state: "doing", tags: []}]' "$NOTES_FIXTURE/board.json" > "$SANDBOX/b.json"
+  jq '.rows += [{id: "lv-3", state: "doing", tags: []}, {id: "lv-60", state: "doing", tags: []}, {id: "lv-61", state: "open", tags: ["after/lv-60"]}]' "$NOTES_FIXTURE/board.json" > "$SANDBOX/b.json"
   mv "$SANDBOX/b.json" "$NOTES_FIXTURE/board.json"
   run "$AQ" set w after=lv-3
   assert_failure
   assert_output --partial "--after lv-3: an item cannot wait on itself"
   run "$AQ" set w after=lv-51
   assert_failure
-  assert_output --partial "--after lv-51: w would wait in a cycle (lv-3 -> lv-51 -> lv-3)"
+  assert_output --partial "--after lv-51: w would wait in a cycle (w -> lv-51 -> lv-3)"
   "$AQ" set other row=level:lv-60 after=w >/dev/null
   run "$AQ" set w after=lv-60
   assert_failure
   assert_output --partial "--after lv-60: w would wait in a cycle (w -> lv-60 -> w)"
+  # The path back runs through a board gate and then an item's wait, for a set and for a return's gate.
+  run "$AQ" set w after=lv-61
+  assert_failure
+  assert_output --partial "--after lv-61: w would wait in a cycle (w -> lv-61 -> lv-60 -> w)"
+  run "$AQ" return w --why "back" --gate after/lv-61
+  assert_failure
+  assert_output --partial "cannot return w behind after/lv-61: it closes a cycle (lv-3 -> lv-61 -> lv-60 -> w)"
   [ "$(field "$(item queued w)" after)" = lv-50 ]
   # Back on the board, its row waits on the same row.
   "$AQ" set other after= >/dev/null

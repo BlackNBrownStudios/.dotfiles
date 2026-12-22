@@ -593,7 +593,7 @@ restart_human_item() {
 
 # after_cleared_since <item json> <time> -> the item's after: item that closed last, when every one closed ok (a cancelled one holds it, hold_for)
 # and that one finished after <time> (both UTC ISO stamps, so they compare as text); fails otherwise,
-# and on an after: item the queue no longer finds.
+# and on an after: word that is no item, a board row's id too: a row's close carries a date and no time to compare.
 after_cleared_since() {
   local a j st fin last='' lastfin=''
   for a in $(jq -r '.after // ""' <<<"$1"); do
@@ -920,13 +920,14 @@ settle_item() {
     [ "$why" != limit ] || { requeue_blocked "$1" "$2" "the plan's usage limit"; return 0; }
     if [ "$why" = provider ] && settle_provider "$1" "$2"; then return 0; fi
     for after in $(jq -r '.after // ""' <<<"$it"); do
-      case "$(item_state "$after")" in queued | running | review)
+      ! after_open "$after" || {
         if agent-queue return "$1" --why "session $2 ended before $after, which it waits after, closed: its row waits on it" >/dev/null 2>&1; then
           logline "reaped $2: session gone, queue item $1 returned to its board row: it waits after $after"
           echo "returned queue item $1 ($2 ended; it waits after $after)"
           return 0
         fi
-        break ;; esac
+        break
+      }
     done
     takeover_branch "$1" "$2" "$it" "$st" ${end[@]+"${end[@]}"} && return 0
     why=$(failed_end "$why"); reap_move "$1" "done" --status failed --end "$why" --if "$st" >/dev/null || return 0

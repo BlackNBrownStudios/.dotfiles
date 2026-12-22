@@ -406,6 +406,22 @@ impl<'a> Engine<'a> {
         g.after_line(id)
     }
 
+    /// row_state of each of these rows, in one board read.
+    pub(crate) fn row_states(w: &'a World, mut ids: Vec<String>) -> Vec<(String, State)> {
+        let mut g = Engine::new(w);
+        g.prepare(
+            &ids.iter()
+                .map(|id| format!("after/{id}"))
+                .collect::<Vec<_>>(),
+        );
+        ids.drain(..)
+            .map(|id| {
+                let st = g.after_line(&id).0;
+                (id, st)
+            })
+            .collect()
+    }
+
     /// An `outbox/<slug>` gate: pending while a follow-up from that item waits in the outbox or an inbox.
     fn outbox_line(&mut self, t: &str) -> Option<(State, String)> {
         let slug = t.strip_prefix("outbox/").filter(|s| !s.is_empty())?;
