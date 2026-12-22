@@ -4,9 +4,9 @@
 //!   --run-types FILE --items FILE --outcomes FILE --calls FILE --lane-log FILE --voids FILE --ci FILE
 //!   --sessions FILE [--moved JSON]`: models_json's object, compact. items are models_items' cut,
 //!   one JSON value a line, each tagged `canary` by the caller (a mode's `item_match` is jq), then
-//!   `{"ok":true}`, whose absence fails the op (the cut died); calls is models_calls' cut of the
-//!   runner call ledger, ended the same way; outcomes outcomes_latest's rows, one
-//!   per session; sessions source_attr's `.sessions`; `--moved` ci_moved's map; a lane log, voids
+//!   `{"ok":true}`, whose absence fails the op (the cut died); calls is the runner call ledger's
+//!   path, read with its rotations under `--by role`; outcomes outcomes_latest's rows, one per
+//!   session; sessions source_attr's `.sessions`; `--moved` ci_moved's map; a lane log, voids
 //!   or CI file that cannot be read has no rows.
 //! - `models-table --by LIST`: the rows of models_section's table, from that object on stdin.
 //! - `trainee-pool`: the pool and floor lines of `fleet-dispatch trainee-pool`, read on stdin; exits 1
@@ -24,6 +24,7 @@
 use super::{flags_only, moved, need, print, stdin_value, text_of, whole, Fail};
 use crate::bench::{board, live, models, unrecorded};
 use crate::call::Call;
+use crate::calls;
 use crate::clock::epoch;
 use crate::json::{self, Value};
 use crate::runtypes::RunTypes;
@@ -99,12 +100,12 @@ fn first_or_empty(c: &Call, flag: &str) -> Result<Value, Fail> {
     Ok(if v.truthy() { v } else { Value::Obj(vec![]) })
 }
 
-/// A bash cut's rows, once its `{"ok":true}` last line says the cut exited 0.
-fn cut_rows(c: &Call, flag: &str, what: &str) -> Result<Vec<Value>, Fail> {
-    let mut items = board::values(Path::new(need(c, flag)?)).map_err(Fail::Read)?;
+/// models_items' cut: its items, once its `{"ok":true}` last line says the cut exited 0.
+fn cut_items(c: &Call) -> Result<Vec<Value>, Fail> {
+    let mut items = board::values(Path::new(need(c, "--items")?)).map_err(Fail::Read)?;
     let ok = Value::Obj(vec![("ok".into(), Value::Bool(true))]);
     if items.last() != Some(&ok) {
-        return Err(Fail::Read(format!("models: the {what} cut failed")));
+        return Err(Fail::Read("models: the queue item cut failed".into()));
     }
     items.pop();
     Ok(items)
@@ -144,6 +145,17 @@ fn named_outcomes(c: &Call, items: &[Value], runners: Option<i64>) -> Result<Val
     Ok(Value::Obj(kept))
 }
 
+/// What the role split reads of the runners: since when, and the ledger's calls. Neither without it.
+fn runners(c: &Call, by: &str, now: i64, days: &Value) -> Result<(Option<i64>, Vec<Value>), Fail> {
+    if !by.split(',').any(|b| b == "role") {
+        return Ok((None, Vec::new()));
+    }
+    let since = now - (days.as_f64().unwrap_or(0.0) as i64) * 86400;
+    let calls = c.flag("--calls").map(calls::made).transpose();
+    let calls = calls.map_err(|e| Fail::Read(format!("models: the call ledger: {e}")))?;
+    Ok((Some(since), calls.unwrap_or_default()))
+}
+
 /// `store models-json`: the models report's JSON from the files `models_json` gathers.
 fn json_op(c: &Call) -> Result<(), Fail> {
     flags_only(
@@ -173,13 +185,11 @@ fn json_op(c: &Call) -> Result<(), Fail> {
             .ok_or_else(|| format!("{}: {flag} is a number", c.op))
     };
     let (days, escape_days) = (num("--days")?, num("--escape-days")?);
-    let items = cut_rows(c, "--items", "queue item")?;
-    let calls = cut_rows(c, "--calls", "call ledger")?;
+    let items = cut_items(c)?;
     let by = c.flag("--by").unwrap_or("");
     let now: i64 = whole(c, "--now")?;
-    let since = now - (days.as_f64().unwrap_or(0.0) as i64) * 86400;
-    let roles = by.split(',').any(|b| b == "role");
-    let outcomes = named_outcomes(c, &items, roles.then_some(since))?;
+    let (since, calls) = runners(c, by, now, &days)?;
+    let outcomes = named_outcomes(c, &items, since)?;
     let sessions = first_or_empty(c, "--sessions")?;
     let (lane_log, voids) = (
         text_or_empty(c, "--lane-log")?,

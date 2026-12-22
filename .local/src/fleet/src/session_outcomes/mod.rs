@@ -12,7 +12,7 @@
 //! - `headless-rows NOTES`: this machine's headless rows and every worker's; what went unread, a line
 //!   each, to the NOTES file.
 //! - `run-inputs WORK ALL --map --now --days --vdays`: the due rows' transcripts, PRs and links, left in
-//!   `run`'s WORK dir; stdout the count and the notes.
+//!   `run`'s WORK dir; stdout the count and the notes. `--calls LEDGER` names each due session's runner.
 
 pub mod due;
 pub mod headless;
@@ -51,7 +51,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "queue-index" => &["--since"],
         "queue-since" => &["--now"],
         "queue-join" => &["--map"],
-        "run-inputs" => &["--map", "--now", "--days", "--vdays"],
+        "run-inputs" => &["--map", "--calls", "--now", "--days", "--vdays"],
         _ => &[],
     };
     c.refuse_unless(|f| takes.contains(&f))?;

@@ -543,6 +543,9 @@ struct Runner {
 /// (a call made on another machine).
 fn runner_calls(ctx: &Ctx, i: &Inputs, since: i64) -> BTreeMap<Pair, Runner> {
     let mut out: BTreeMap<Pair, Runner> = BTreeMap::new();
+    if !ctx.rl || ctx.cl {
+        return out;
+    }
     let mut add = |v: &Value, at: &str, model: Option<String>| {
         let Some(agent) = v.at("agent").as_str().filter(|s| !s.is_empty()) else {
             return;
@@ -610,7 +613,12 @@ fn first_rated<'b, 'a>(rs: &'b [Run<'a>]) -> Vec<&'b Run<'a>> {
 }
 
 /// Every pair that has an item, and with no class split every pair that has a run.
-fn pair_set(ctx: &Ctx, items: &[&It], rs: &[Run]) -> BTreeSet<Pair> {
+fn pair_set(
+    ctx: &Ctx,
+    items: &[&It],
+    rs: &[Run],
+    runners: &BTreeMap<Pair, Runner>,
+) -> BTreeSet<Pair> {
     let mut pairs: BTreeSet<Pair> = items.iter().map(|x| x.key.clone()).collect();
     if !ctx.cl {
         pairs.extend(rs.iter().map(|x| {
@@ -623,6 +631,7 @@ fn pair_set(ctx: &Ctx, items: &[&It], rs: &[Run]) -> BTreeSet<Pair> {
             )
         }));
     }
+    pairs.extend(runners.keys().cloned());
     pairs
 }
 
@@ -676,13 +685,7 @@ pub fn models_json(i: &Inputs) -> Result<Value, String> {
     let rs = run_rows(i, &runs, &voided(i.voids), &irole, since);
     let firsts = first_rated(&rs);
     let both: Vec<&It> = done.iter().chain(&ret).copied().collect();
-    let runners = if ctx.rl && !ctx.cl {
-        runner_calls(&ctx, i, since)
-    } else {
-        BTreeMap::new()
-    };
-    let mut pairs = pair_set(&ctx, &both, &rs);
-    pairs.extend(runners.keys().cloned());
+    let runners = runner_calls(&ctx, i, since);
     let cells = Cells {
         runners: &runners,
         done: &done,
@@ -692,7 +695,7 @@ pub fn models_json(i: &Inputs) -> Result<Value, String> {
         firsts: &firsts,
     };
     let mut models = Vec::new();
-    for p in &pairs {
+    for p in &pair_set(&ctx, &both, &rs, &runners) {
         models.push(row(&ctx, p, &cells)?);
     }
     Ok(Value::Obj(vec![

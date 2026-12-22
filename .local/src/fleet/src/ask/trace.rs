@@ -7,7 +7,7 @@ use super::view::{judge_line, wrap};
 use super::{err, Say, EX_BAD_CALL, EX_MISSING};
 use crate::json::{self, Value};
 use agent_core::asks::Ask;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const USAGE: &str = "usage: agent-ask trace <id> [--json]";
 /// The width of the raw call's wrapped text.
@@ -138,32 +138,9 @@ fn events(a: &Ask, judge: &str) -> Vec<Value> {
     .collect()
 }
 
-/// The call log and its rotations (`calls.jsonl.N`, the older ones gzipped), in name order.
-fn call_files(calls: &str) -> Vec<PathBuf> {
-    let p = Path::new(calls);
-    let (Some(dir), Some(base)) = (p.parent(), p.file_name().and_then(|b| b.to_str())) else {
-        return Vec::new();
-    };
-    let dir = if dir.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        dir
-    };
-    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map(|d| {
-            d.flatten()
-                .filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with(base)))
-                .map(|e| e.path())
-                .collect()
-        })
-        .unwrap_or_default();
-    files.sort();
-    files
-}
-
 /// The judge's call `cid` from the call log, the first line that is it.
 fn call_of(calls: &str, cid: &str) -> Option<Value> {
-    let files = call_files(calls);
+    let files = crate::calls::files(calls);
     if cid.is_empty() || files.is_empty() {
         return None;
     }

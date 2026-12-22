@@ -36,6 +36,8 @@ fn inputs(due: &str, prs: &str) -> Inputs {
         landed: Value::Null,
         sigs: vec![],
         due: v(due).items().to_vec(),
+        ledger: None,
+        agents: Value::Null,
         metrics: BTreeMap::new(),
         time_use: BTreeMap::new(),
         links: BTreeMap::new(),

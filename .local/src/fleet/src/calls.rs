@@ -8,7 +8,8 @@
 use crate::json::{self, Value};
 use crate::var;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// `AGENTCTL_CALLS`, else `${XDG_STATE_HOME:-~/.local/state}/agentctl/calls.jsonl`.
 pub fn path() -> PathBuf {
@@ -272,6 +273,57 @@ pub fn session(name: &str, at: i64, ms: i64, usage: &Value) {
     if let Some(line) = session_line(name, at, ms, usage) {
         append(&line);
     }
+}
+
+/// The ledger at `ledger` and its rotations, sorted by name.
+pub fn files(ledger: &str) -> Vec<PathBuf> {
+    let p = Path::new(ledger);
+    let (Some(dir), Some(base)) = (p.parent(), p.file_name().and_then(|b| b.to_str())) else {
+        return Vec::new();
+    };
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    };
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|d| {
+            d.flatten()
+                .filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with(base)))
+                .map(|e| e.path())
+                .collect()
+        })
+        .unwrap_or_default();
+    files.sort();
+    files
+}
+
+/// Who made each call of the ledger and its rotations, and for what: `agent`, `harness`, `at`,
+/// `session_id`, `cost_usd` and `model`. A torn line is skipped; a machine with no ledger has none.
+pub fn made(ledger: &str) -> Result<Vec<Value>, String> {
+    let files = files(ledger);
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+    let out = crate::output(Command::new("zcat").args(["-f", "--"]).args(&files))
+        .map_err(|e| format!("zcat: {e}"))?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    Ok(text.lines().filter_map(json::parse).map(cut).collect())
+}
+
+fn cut(call: Value) -> Value {
+    let mut model = call.at("gen_ai.response.model");
+    if !model.truthy() {
+        model = call.at("gen_ai.request.model");
+    }
+    let mut kv: Vec<(&str, Value)> = ["agent", "harness", "at", "session_id", "cost_usd"]
+        .map(|k| (k, call.at(k).clone()))
+        .to_vec();
+    kv.push(("model", model.clone()));
+    Value::obj(kv)
 }
 
 #[cfg(test)]

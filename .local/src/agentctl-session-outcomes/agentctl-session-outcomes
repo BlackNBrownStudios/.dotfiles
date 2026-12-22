@@ -165,7 +165,7 @@ cmd_run_join() {
 cmd_run_inputs() {
   local work="$1" said
   so_lesson_sigs > "$work/sigs.json" || echo '[]' > "$work/sigs.json"
-  said=$(so_store run-inputs "$work" "$2" --map "$PROJECT_MAP" --now "$NOW" --days "$FINAL_DAYS" --vdays "$SO_REWORK_VERIFY_DAYS") ||
+  said=$(so_store run-inputs "$work" "$2" --map "$PROJECT_MAP" --calls "$AGENTCTL_CALLS" --now "$NOW" --days "$FINAL_DAYS" --vdays "$SO_REWORK_VERIFY_DAYS") ||
     die_stalled "${said:-could not read the inputs of the due sessions}"
   { IFS= read -r n; IFS= read -r host_note; IFS= read -r forge_note; IFS= read -r list_note; IFS= read -r cloud_note; } <<<"$said"
 }
@@ -217,7 +217,7 @@ cmd_run_attr() {
     die_stalled "could not read the PRs' projects"
 }
 
-# cmd_run_bench WORK - delivery from the bench and the runner each headless session was. Sets the caller's bench_note (declared in cmd_run).
+# cmd_run_bench WORK - delivery from the bench. Sets the caller's bench_note (declared in cmd_run).
 # Delivery from the bench, keyed by session and kept to the due ones, since each row's jq
 # reads the whole map. An unreadable bench leaves delivery null and says so in the
 # report: the rest of the row does not depend on it.
@@ -231,27 +231,6 @@ cmd_run_bench() {
       | [inputs | .session_id as $s | select($d | has($s)) | {key: .session_id, value: del(.session_id, .project)}]
       | from_entries' "$work/bench.jsonl" > "$work/bench.json" 2>/dev/null \
     || { printf '{}' > "$work/bench.json"; bench_note="; fleet-bench stats unreadable"; }
-
-  cmd_run_calls "$work"
-}
-
-# cmd_run_calls WORK - which runner a headless session was and what its calls cost, per due session id, into WORK/agents.json.
-# calls.jsonl names the agent of every call that went through agentctl-run. The ledger rotates, so its rotations are read
-# too, and a row written before keeps the name and price it had: a session observed again can outlive its lines (or run
-# on a machine whose ledger never held it). A session with neither (a runner still outside the contract) keeps agent null.
-cmd_run_calls() {
-  local work="$1" f
-  local ledger=()
-  for f in "$AGENTCTL_CALLS"*; do [ -e "$f" ] && ledger+=("$f"); done
-  jq -cn --slurpfile due "$work/due.jsonl" '($due | map({key: .session_id, value: true}) | from_entries) as $d
-      | [inputs | .session_id as $s | select(.agent and ($d | has($s))) | {key: $s, value: {agent, cost_usd}}]
-      | from_entries' "$work/seen.jsonl" > "$work/kept.json" || die_stalled "could not read the rows already written"
-  { [ "${#ledger[@]}" -eq 0 ] || zcat -f -- "${ledger[@]}"; } \
-    | jq -cnR --slurpfile kept "$work/kept.json" '
-        $kept[0] + (reduce (inputs | fromjson? | objects | select(.session_id and .agent)) as $c ({};
-          .[$c.session_id] |= {agent: $c.agent, cost_usd: (if $c.cost_usd then (.cost_usd // 0) + $c.cost_usd else .cost_usd end)})
-          | with_entries(.value.cost_usd //= $kept[0][.key].cost_usd))' > "$work/agents.json" \
-    || { cp "$work/kept.json" "$work/agents.json"; bench_note="$bench_note; call ledger unreadable"; }
 }
 
 # cmd_run_line_prs_jq - the first half of a line's jq program: its PRs (state, rework, project) and its project.

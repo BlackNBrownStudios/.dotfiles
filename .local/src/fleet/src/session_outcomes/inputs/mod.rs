@@ -2,6 +2,7 @@
 //! the PRs their repos hold, the sessions that ran elsewhere, and the PRs all of them name. One process
 //! reads it all in memory and leaves the files the bash stages after it read.
 
+mod agents;
 mod links;
 mod metrics;
 mod prs;
@@ -67,6 +68,10 @@ struct Inputs {
     landed: Value,
     sigs: Vec<Value>,
     due: Vec<Value>,
+    /// The call ledger's path; without one no session is read as a runner's.
+    ledger: Option<String>,
+    /// Each due session's runner and what its calls cost.
+    agents: Value,
     /// Each due session's metrics and time use, null when there is no transcript to read.
     metrics: BTreeMap<String, Value>,
     time_use: BTreeMap<String, Value>,
@@ -90,7 +95,7 @@ struct Notes {
     cloud: Vec<String>,
 }
 
-/// `run-inputs WORK ALL --map FILE --now N --days N --vdays N`: `run`'s inputs, read from and left in
+/// `run-inputs WORK ALL --map FILE [--calls LEDGER] --now N --days N --vdays N`: `run`'s inputs, read from and left in
 /// its WORK dir. Prints five lines: how many sessions are due, then the host, forge, list and cloud
 /// notes. An input a run cannot go on without is the reason on stdout and exit 1.
 pub fn op(c: &Call) -> Result<i32, String> {
@@ -113,6 +118,8 @@ pub fn op(c: &Call) -> Result<i32, String> {
         landed: doc(&files, 2, WANTS[2])?,
         sigs: metrics::sigs(&doc(&files, 3, WANTS[3])?),
         repos: Repos::load(Path::new(need(c, "--map")?))?,
+        ledger: c.flag("--calls").map(str::to_string),
+        agents: Value::Null,
         metrics: BTreeMap::new(),
         time_use: BTreeMap::new(),
         links: BTreeMap::new(),
@@ -139,6 +146,7 @@ impl Inputs {
         self.read_prs()?;
         self.hold_unstored();
         self.read_links();
+        self.read_agents();
         Ok(())
     }
 
@@ -177,6 +185,7 @@ impl Inputs {
             ("repos", ended(&self.prs.repos)),
             ("repos.gone", ended(&self.prs.gone)),
             ("repos.unstored", ended(&self.prs.unstored)),
+            ("agents.json", ended(&[self.agents.to_json()])),
         ] {
             put(name.to_string(), text)?;
         }
