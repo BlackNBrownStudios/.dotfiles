@@ -1060,8 +1060,9 @@ cancels_by() {
 }
 
 # queue_safe <file>...: tests.yml never cancels a merge queue run, and every cache save there and
-# in the bats-vendor action that skips a pull request skips a merge queue run too, but queue-bin's
+# in the bats-vendor action that skips a pull request names merge_group too, but queue-bin's
 # fleet-bin save (FLEET_BIN_SAVE): the registry keys it by tree content, so other runs read it (ar-9054).
+# When the rust job's cargo save, the other one a queue run may make, runs: unit/ci_cargo_cache.bats.
 FLEET_BIN_SAVE="        if: steps.bin.outputs.cache-hit != 'true' && github.event_name != 'pull_request'"
 queue_safe() {
   grep -qF "cancel-in-progress: \${{ github.ref != 'refs/heads/main' && github.event_name != 'merge_group' }}" "$1" || return 1
@@ -1259,7 +1260,7 @@ print(s["name"], s.get("continue-on-error"), s.get("if"), s.get("timeout-minutes
   assert_output 'Cancel the runs of dropped groups True ${{ !cancelled() }} 1 write'
 }
 
-@test "the merge queue gate: tests.yml triggers on merge_group, never cancels a queue run, splits its fast shards by CI_HOSTED_CAP, and saves no cache from one but the fleet fronts (toasty-spindle P4, ar-9054)" {
+@test "the merge queue gate: tests.yml triggers on merge_group, never cancels a queue run, splits its fast shards by CI_HOSTED_CAP, and saves only the fleet fronts and the cargo cache from one (toasty-spindle P4, ar-9054)" {
   local wf="$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml" act="$BATS_TEST_DIRNAME/../../.github/actions/bats-vendor/action.yml"
   run own_triggers "$wf"
   assert_line merge_group
@@ -1267,7 +1268,7 @@ print(s["name"], s.get("continue-on-error"), s.get("if"), s.get("timeout-minutes
   assert_output --partial 'types: [checks_requested]'
   run queue_safe "$wf" "$act"
   assert_success
-  # The one queue save it allows is queue-bin's fleet-bin save.
+  # The one save with no merge_group condition is queue-bin's fleet-bin save.
   run python3 -I -c 'import sys, yaml
 steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["queue-bin"]["steps"]
 print([(s["name"], s["with"]["name"]) for s in steps if s.get("if") == sys.argv[2].split("if: ", 1)[1]])' "$wf" "$FLEET_BIN_SAVE"

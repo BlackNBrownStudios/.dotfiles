@@ -52,16 +52,17 @@ on:
   # runner-hours (138 of 1,154 in the 24 hours to 2026-12-01 05:30 UTC; plan ar-7175, P2). A red
   # on main shows first in the schedule run, which also saves the caches and the shard weights artifact
   # table (a fix pull request's fail-before job sees it sooner, for its own tests only). A change
-  # to a cache key runs cold until that run: dispatch this workflow on main to warm it.
+  # to a cache key runs cold until that run (dispatch this workflow on main to warm it), except the
+  # cargo cache's, which the merge queue run that lands the change saves (the rust job's Save cargo).
   pull_request:
     types: [opened, synchronize, reopened]
   # The merge queue (ruleset on main, plan toasty-spindle P4): a queued PR's run tests main plus the
   # PRs ahead of it plus this one, and `gate` is its verdict. Its jobs take &pool, except the fast
   # shards, which still go hosted first up to CI_HOSTED_CAP as a same-repo PR's do (SHARD_FORK is
   # empty here). agent-land's enqueue (gh pr merge --auto) needs the repo's allow_auto_merge on. It
-  # picks against the group's base (the pick base step; fail-before and the shape and secret checks are a pull request's alone), queue-guard first refuses a fork head, and it saves no cache: its ref is a
-  # gh-readonly-queue branch no other run reads. The one save it makes is the fleet fronts, which the
-  # registry keys by tree content, not ref, so the private repo's jobs read it (queue-bin).
+  # picks against the group's base (the pick base step; fail-before and the shape and secret checks are a pull request's alone), queue-guard first refuses a fork head, and it saves nothing to the Actions cache: its ref is a
+  # gh-readonly-queue branch no other run reads. Its two saves go to the LAN registry, keyed by content,
+  # not ref: the fleet fronts (queue-bin) and, after a run of every crate, the cargo cache (rust).
   merge_group:
     types: [checks_requested]
   schedule:
@@ -1468,10 +1469,16 @@ jobs:
       # the Summary page); with none this job skips. The schedule still runs every crate: this job
       # is on its own 4-core set, not the job-pod pool the fast shards wait on, and its restored build
       # output keeps a full run short.
+      # `all` says it is every crate, the one pick whose build a merge queue run may save (Save cargo).
       - name: The picked crates
+        id: crates
         env:
           CRATES: ${{ needs.picks.outputs.crates }}
-        run: printf '%s\n' "$CRATES" >"$RUNNER_TEMP/crates"
+        run: |
+          printf '%s\n' "$CRATES" >"$RUNNER_TEMP/crates"
+          every=$(tests/rust-crates.sh)
+          if [ "$(sort <<<"$CRATES")" = "$(sort <<<"$every")" ]; then all=true; else all=false; fi
+          echo "all=$all" >>"$GITHUB_OUTPUT"
       # The toolchain is the image's (tests/rust-toolchain), so a runner image bump cannot change
       # which clippy lints a run checks.
       - uses: ./.github/actions/test-image
@@ -1485,8 +1492,9 @@ jobs:
       # scratch: 248 s of a 292 s job (43014231625). Keyed on the toolchain, the lockfiles
       # (rust.sh passes --locked) and tests/cargo-prune.sh (what a save keeps), and a fresh
       # checkout's mtimes make cargo rebuild this repo's own crates, so a cache never serves stale
-      # code. Only main saves it; a pull request restores main's. The notes-bin action restores the
-      # same key and restore-keys (tests/unit/ci_cargo_cache.bats). A change to the prune means one cold main run, about 5 min.
+      # code. Save cargo below says which runs save it. The notes-bin action restores the same key and
+      # restore-keys (tests/unit/ci_cargo_cache.bats). A change to the toolchain, the prune or the cargo
+      # settings compiles cold in its own pull request and queue run, about 5 to 8 min, and warm after.
       # A pool pod keeps it in the LAN registry, a hosted runner in the Actions cache (the action).
       - name: Restore cargo
         id: cargo
@@ -1528,16 +1536,29 @@ jobs:
           path: tests/artifacts/phone
           if-no-files-found: ignore
           retention-days: 7
-      # Right after the gate and on a red too: a red main must not leave every later run cold.
-      # Only the schedule and a manual run on main save; a pull request never queues its own
-      # copy of a GB-sized cache. Before the save, our own crates' artifacts (every run rebuilds them)
-      # and the unpacked registry sources leave it, so a pull request restores less (ar-4235).
+      # On main (the schedule or a manual run) right after the gate and on a red too: a red main must not
+      # leave every later run cold. A pull request never queues its own copy of a GB-sized cache.
+      # A merge queue run saves too, to the LAN registry alone, so the merge that changes the key also
+      # warms it: with only main saving, every rust job from that merge to the next schedule compiled
+      # cold, its gate 297 s at p50 against 206 s warm (#6505 on 12-20, #6751 on 12-22, ar-11138). It
+      # saves only a green run of every crate: main saves on an exact miss alone, so a partial build
+      # under the exact key would stay. tests/pick.sh picks every crate for each file in the key's prefix.
+      # A Cargo.lock change that picks fewer waits for main, and restores by the prefix until then.
+      # Before the save, our own crates' artifacts (every run rebuilds them) and the unpacked registry
+      # sources leave it, so a pull request restores less (ar-4235).
       - name: Prune cargo
-        if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'merge_group' && steps.cargo.outcome == 'success' && steps.cargo.outputs.cache-hit != 'true' }}
-        shell: bash -eo pipefail {0}  # a failed prune fails the step, so no unpruned cache is saved
+        id: prune
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.cargo.outcome == 'success' && steps.cargo.outputs.cache-hit != 'true' && (github.event_name != 'merge_group' || (success() && steps.crates.outputs.all == 'true' && runner.environment == 'self-hosted' && vars.CI_REGISTRY != '')) }}
+        continue-on-error: ${{ github.event_name == 'merge_group' }}
+        shell: bash -eo pipefail {0}
         run: tests/cargo-prune.sh | tee -a "$GITHUB_STEP_SUMMARY"
+      # Runs only when the prune did and succeeded, so no unpruned cache is saved.
+      # In the merge queue a failed or slow save costs the next runs a cold build, never the merge.
+      # measured: the 9 saves since 12-08 took 23 to 222 s, p50 38 s.
       - name: Save cargo
-        if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'merge_group' && steps.cargo.outcome == 'success' && steps.cargo.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && steps.prune.outcome == 'success' }}
+        continue-on-error: ${{ github.event_name == 'merge_group' }}
+        timeout-minutes: ${{ github.event_name == 'merge_group' && 4 || 20 }}
         uses: ./.github/actions/cargo-cache
         with:
           mode: save

@@ -79,3 +79,80 @@ unhashed() { grep -hE '^ +(key|restore-keys): cargo-target-' "$@" | grep -vF "'t
   run unhashed "$BATS_TEST_TMPDIR/nohash.yml"
   [ "$(wc -l <<<"$output")" -eq 2 ]
 }
+
+# saves <wf> <event> <green> <cache-hit> <every crate> <runner> <registry> [prune outcome]: whether the
+# rust job's Prune cargo and Save cargo steps run there, read from their own `if:` ("True True" when both do).
+saves() {
+  python3 -I -c 'import re, sys, yaml
+wf, event, green, hit, every, runner, registry, pruned = (sys.argv[1:] + ["success"])[:8]
+v = {"github.event_name": event, "steps.cargo.outcome": "success", "steps.cargo.outputs.cache-hit": hit,
+     "steps.crates.outputs.all": every, "runner.environment": runner, "vars.CI_REGISTRY": registry}
+steps = {s.get("name"): s for s in yaml.safe_load(open(wf))["jobs"]["rust"]["steps"]}
+def runs(cond):
+    e = cond.strip().removeprefix("${{").removesuffix("}}").strip()
+    e = re.sub(r"[a-z]+(?:\.[\w-]+)+", lambda m: repr(v[m[0]]), e)
+    e = e.replace("!cancelled()", "True").replace("success()", str(green == "green")).replace("&&", " and ").replace("||", " or ")
+    return bool(eval(e))
+prune = runs(steps["Prune cargo"]["if"])
+v["steps.prune.outcome"] = pruned if prune else "skipped"
+print(prune, runs(steps["Save cargo"]["if"]))' "$@"
+}
+
+@test "the merge queue run that changes the cargo cache key saves the new cache, so the runs after it are warm (ar-11138)" {
+  # Only main's three-hourly run saved it, so each key change left every pull request's rust job
+  # compiling cold until then, and the gate past its budget (watch dotfiles-gate-budget).
+  run saves "$WF" merge_group green false true self-hosted 10.0.0.1:5000
+  assert_output 'True True'
+  # Not a red run, a part of the crates (main would never replace it), a key already saved, a hosted
+  # runner or no registry (its Actions cache is read by no other run).
+  run saves "$WF" merge_group red false true self-hosted 10.0.0.1:5000
+  assert_output 'False False'
+  run saves "$WF" merge_group green false false self-hosted 10.0.0.1:5000
+  assert_output 'False False'
+  run saves "$WF" merge_group green true true self-hosted 10.0.0.1:5000
+  assert_output 'False False'
+  run saves "$WF" merge_group green false true github-hosted 10.0.0.1:5000
+  assert_output 'False False'
+  run saves "$WF" merge_group green false true self-hosted ''
+  assert_output 'False False'
+  # A failed prune leaves the cache whole: continue-on-error hides it in the queue, so the save reads its outcome.
+  run saves "$WF" merge_group green false true self-hosted 10.0.0.1:5000 failure
+  assert_output 'True False'
+  run saves "$WF" schedule green false true self-hosted 10.0.0.1:5000 failure
+  assert_output 'True False'
+  # Main saves on a red too, whatever it picked; a pull request never does.
+  run saves "$WF" schedule red false false github-hosted ''
+  assert_output 'True True'
+  run saves "$WF" pull_request green false true self-hosted 10.0.0.1:5000
+  assert_output 'False False'
+  # Neither step can fail or hold up the merge.
+  run python3 -I -c 'import sys, yaml
+for s in yaml.safe_load(open(sys.argv[1]))["jobs"]["rust"]["steps"]:
+    if s.get("name") in ("Prune cargo", "Save cargo"): print(s.get("continue-on-error"), s.get("timeout-minutes"))' "$WF"
+  assert_line --index 0 --partial "\${{ github.event_name == 'merge_group' }}"
+  assert_line --index 1 "\${{ github.event_name == 'merge_group' }} \${{ github.event_name == 'merge_group' && 4 || 20 }}"
+}
+
+@test "a change to any file in the cargo cache key's prefix runs every crate, so its queue run can save the cache (ar-11138)" {
+  local root="$BATS_TEST_DIRNAME/../.." all f n=0
+  all=$(cd "$root" && tests/rust-crates.sh)
+  while read -r f; do
+    n=$((n + 1))
+    PICK_CHANGED=$f run --separate-stderr "$root/tests/pick.sh" rust HEAD
+    assert_success
+    [ "$output" = "$all" ] || fail "$f is in the key's prefix, and a change to it picks: ${output:-no crate}"
+  done < <(cargo_restore_keys "$WF" | grep -oE "'tests/[^']+'" | tr -d "'")
+  [ "$n" -ge 3 ] || fail "read $n files from the restore-keys line"
+}
+
+@test "the rust job's crates step says whether the pick is every crate (ar-11138)" {
+  local root="$BATS_TEST_DIRNAME/../.." all step="$BATS_TEST_TMPDIR/step.sh"
+  all=$(cd "$root" && tests/rust-crates.sh)
+  python3 -I -c 'import sys, yaml
+print(next(s["run"] for s in yaml.safe_load(open(sys.argv[1]))["jobs"]["rust"]["steps"] if s.get("id") == "crates"))' "$WF" >"$step"
+  picked() { : >"$BATS_TEST_TMPDIR/out" && (cd "$root" && CRATES=$1 RUNNER_TEMP=$BATS_TEST_TMPDIR GITHUB_OUTPUT=$BATS_TEST_TMPDIR/out bash -e "$step") && cat "$BATS_TEST_TMPDIR/out"; }
+  run picked "$(sort -r <<<"$all")"
+  assert_output 'all=true'
+  run picked "$(sed 1d <<<"$all")"
+  assert_output 'all=false'
+}
