@@ -109,16 +109,16 @@ A caption on a page is one row at most, at 1400px and on a phone (`tests/agent-w
 Alerts:
 
 - "N need a look" counts watches that are tripped, failing or new, as the tab's badge does.
-- Recheck, Resolve and Run a pass are `watch-companion-loop recheck`, `resolve NAME --pr OWNER/REPO#N` and `run`. Only the machine holding the fleet lease runs Sentinel.
-- A paused watch (`watch-companion-loop pause NAME`) stays in its file and is skipped until it is resumed. It keeps the state it stopped at, so a tripped one shows red again on resume if it still trips.
-- A quarantine (`quarantine`, `unquarantine`) parks a red its owner has taken on: it counts as a warning until it ends or the watch reads OK, and covers only the reds it was taken on.
+- Recheck and Resolve are `kblab watch recheck` and `kblab watch resolve`; Run a pass probes every watch that is due. Only the machine holding the fleet lease runs Sentinel.
+- A paused watch (`kblab watch hold`) stays in its file and is skipped until it is resumed. It keeps the state it stopped at, so a tripped one shows red again on resume if it still trips.
+- A quarantine parks a red its owner has taken on: it counts as a warning until it ends or the watch reads OK, and covers only the reds it was taken on.
 
 Settings:
 
 - Precedence: a window in force, then the standing override, then the registry's default. An override lasts a span or a window; a standing one lasts until it is ended. The `settings` command is the same store.
 - A hold set here ends on its own and is the same file `agent-hold` writes. A claim belongs to one session and only that session releases it.
-- Machine mode is the same switch as `machine-mode`: it paces how fast work starts, and auto returns to the clock.
-- The machine holding the fleet lease runs the singleton lanes (agent-web, Sentinel, inbox-triage). Renew keeps the lease when held, takes it when free, and starts or stops the singletons to match, as `fleet-lease renew` does.
+- Machine mode is the same switch as `kblab setting mode-set`: it paces how fast work starts, and auto returns to the clock.
+- The machine holding the fleet lease runs the singleton lanes (agent-web, Sentinel, inbox-triage). Renew keeps the lease when held, takes it when free, and starts or stops the singletons to match, as `kblab lease renew` does.
 
 Sessions, Shepherd: a project's lease is set when fleet-shepherd starts a pass on it.
 
