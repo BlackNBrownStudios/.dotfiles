@@ -17,7 +17,7 @@
     "comms": {"writer": ".local/bin/comms-lint", "holds": "comms-lint KPI snapshots"},
     "compact": {"writer": ".config/shared-hooks/compact-prep.sh", "holds": "this machine's pending-compaction markers"},
     "daylog": {"writers": [".local/src/day-log/day-log", ".local/lib/day-log-snapshots.py"], "holds": "day-log JSON records, daily and weekly"},
-    "dispatch": {"writers": [".local/src/fleet-dispatch/lib/core.sh", ".local/src/fleet-dispatch/lib/verdicts.sh", ".local/src/fleet-dispatch/lib/reconcile.sh", ".local/src/fleet-dispatch/lib/restore.sh", ".local/lib/dispatch-wake.sh"], "holds": "verdicts, headroom and pane records"},
+    "dispatch": {"writers": [".local/src/fleet-dispatch/lib/core.sh", ".local/src/fleet-dispatch/lib/verdicts.sh", ".local/src/fleet-dispatch/lib/reconcile.sh", ".local/src/fleet-dispatch/lib/restore.sh", ".local/src/fleet/src/dispatch/record.rs", ".local/lib/dispatch-wake.sh"], "holds": "verdicts, headroom and pane records"},
     "dreams": {"writer": "private:.local/bin/agentctl-dream", "holds": "the nightly dream sweep's state per project"},
     "evals": {"writers": ["skill:stack-review", "skill:ui-audit", "skill:manual-test"], "holds": "review reports and screenshots per project"},
     "evidence": {"writer": ".local/src/fleet-dispatch/epics.sh", "holds": "files a verify session keeps as an epic's proof (screenshots, a saved feed), named <epic>-<what>-<date>-<time>; reconcile_epics makes it and its brief names it, so the session saves there by hand", "lazy": true},

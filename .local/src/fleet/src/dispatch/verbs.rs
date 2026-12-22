@@ -22,6 +22,7 @@ pub const VERBS: &[(&str, Verb)] = &[
         lines(latest(None).and_then(|r| Ok(reads::report_lines(&r, &sig()?))))
     }),
     ("item-tier", item_tier),
+    ("record", crate::dispatch::record::verb),
     ("stopped", stopped),
     ("adopt-prs", crate::dispatch::adopt::verb),
     ("validate", crate::dispatch::validate::verb),

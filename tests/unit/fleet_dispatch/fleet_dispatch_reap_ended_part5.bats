@@ -5,6 +5,9 @@
 load 'common'
 load 'fleet_dispatch_reap_ended'
 
+# pull_read <dir> -> the lease holder's record with its worker cursors in <dir>: the read that pulls the dotfiles
+pull_read() { WORKER_RECORD_DIR="$1" run "$REPO_ROOT/.local/bin/fleet-dispatch" record; }
+
 
 @test "reap: a host that answers between misses clears its mark, and a gap longer than DISPATCH_HOST_DEAD starts the count again" {
   lost_host_item
@@ -123,13 +126,16 @@ load 'fleet_dispatch_reap_ended'
   sandbox_fleet --self hp
   stub autopull 'echo "autopull $*" >> "$NOTES_FIXTURE/calls.log"; [ ! -e "$NOTES_FIXTURE/down" ]'
   stub dotfiles-autopull 'echo "dotfiles-autopull $*" >> "$NOTES_FIXTURE/calls.log"'
-  # fleet-dispatch resolved PUB and PRIV from the lib when the harness sourced it, before this test ran.
-  PUB=$pub PRIV=$priv NOTES_INGEST="$SANDBOX/ingest.jsonl"
+  # The record's pane half has no world to read here, and a peer's own `record --here` is not under test.
+  stub agent-panel 'exit 0'
+  stub fleet-dispatch 'exit 0'
+  export DOTFILES=$pub DOTFILES_PRIVATE=$priv DISPATCH_NOTES_INGEST="$SANDBOX/ingest.jsonl"
+  NOTES_INGEST=$DISPATCH_NOTES_INGEST
   export DOTFILES_AUTOPULL="$SANDBOX/bin/autopull"
   unset INVOCATION_ID
   echo '{"ts":"2026-11-23T20:00:00-08:00","action":"done","pr":"Me/.dotfiles#3"}' > "$NOTES_INGEST"
   # The first read starts at the end of the record: what landed before it pulls nothing.
-  run pull_live "$dir"
+  pull_read "$dir"
   assert_success
   assert_not_called "autopull --now $SANDBOX/dot"
   # A landing this machine merged (razer-laptop holding the lease) or one imported from a worker: the
@@ -137,7 +143,7 @@ load 'fleet_dispatch_reap_ended'
   printf '%s\n' '{"ts":"2026-11-23T21:03:17-08:00","action":"done","pr":"me/.dotfiles-private#1312"}' \
     '{"ts":"2026-11-23T21:04:00-08:00","action":"item-set","pr":"Me/.dotfiles#4"}' \
     '{"ts":"2026-11-23T21:05:00-08:00","action":"done","pr":"Me/home-config#9 1080"}' >> "$NOTES_INGEST"
-  run pull_live "$dir"
+  pull_read "$dir"
   assert_success
   refute_output --partial 'failed to start'
   assert_called "autopull --now $priv --bg"
@@ -148,7 +154,7 @@ load 'fleet_dispatch_reap_ended'
   assert_equal "$(cat "$dir/pull.pending")" 'idle-worker priv'
   # The next read with nothing new pulls nothing that started, and asks idle-worker again.
   : > "$NOTES_FIXTURE/calls.log"; : > "$SANDBOX/hp/calls.log"
-  run pull_live "$dir"
+  pull_read "$dir"
   assert_not_called "autopull --now $SANDBOX/dot"
   assert_called 'idle-worker'
   NOTES_FIXTURE="$SANDBOX/hp" assert_not_called 'dotfiles-autopull'
@@ -157,30 +163,30 @@ load 'fleet_dispatch_reap_ended'
   sed -i '/idle-worker/,/fleet_place/d' "$FLEET_INVENTORY"
   touch "$NOTES_FIXTURE/down"
   echo '{"ts":"2026-11-23T22:00:00-08:00","action":"done","pr":"Me/.dotfiles#5"}' >> "$NOTES_INGEST"
-  run pull_live "$dir"
+  pull_read "$dir"
   assert_output --partial "record: dotfiles-autopull of pub on state failed to start (rc 1); the next read tries again"
   NOTES_FIXTURE="$SANDBOX/hp" assert_called_soon "dotfiles-autopull --now $HOME/.dotfiles --bg"
   assert_equal "$(cat "$dir/pull.pending")" 'state pub 1'
   # A new landing for a pair already pending keeps its count; one that keeps failing is said and dropped.
   echo '{"ts":"2026-11-23T22:01:00-08:00","action":"done","pr":"Me/.dotfiles#55"}' >> "$NOTES_INGEST"
-  run pull_live "$dir"
+  pull_read "$dir"
   assert_equal "$(cat "$dir/pull.pending")" 'state pub 2'
-  run pull_live "$dir"
+  pull_read "$dir"
   assert_output --partial "record: dotfiles-autopull of pub on state failed to start 3 times (rc 1); dropped; run there: dotfiles-autopull --now ~/.dotfiles"
   [ ! -s "$dir/pull.pending" ] || fail "a pair past its tries stayed pending: $(cat "$dir/pull.pending")"
   echo 'state pub 1' > "$dir/pull.pending"
   rm "$NOTES_FIXTURE/down"; : > "$NOTES_FIXTURE/calls.log"
-  run pull_live "$dir"
+  pull_read "$dir"
   assert_called "autopull --now $pub --bg"
   [ ! -s "$dir/pull.pending" ] || fail "a started pull stayed pending: $(cat "$dir/pull.pending")"
   # A line still being appended is read once it is whole.
   : > "$NOTES_FIXTURE/calls.log"
   printf '%s' '{"ts":"2026-11-23T22:20:00-08:00","action":"done","pr":"Me/.dot' >> "$NOTES_INGEST"
-  run pull_live "$dir"
+  pull_read "$dir"
   assert_not_called "autopull --now $SANDBOX/dot"
   # A line jq cannot read drops no done line after it.
   printf '%s\n' 'files-private#7"}' 'not json {' '{"ts":"2026-11-23T22:21:00-08:00","action":"done","pr":"Me/.dotfiles#8"}' >> "$NOTES_INGEST"
-  run pull_live "$dir"
+  pull_read "$dir"
   assert_called "autopull --now $priv --bg"
   assert_called "autopull --now $pub --bg"
   # Under a unit the pull here starts in a scope that unloads if a stop kills systemd-run before the
@@ -195,7 +201,7 @@ load 'fleet_dispatch_reap_ended'
   export RUNTIME_DIRECTORY="$SANDBOX/run/other:$SANDBOX/run/fleet-state" TMPDIR="$SANDBOX/run/fleet-state"
   : > "$NOTES_FIXTURE/calls.log"
   echo '{"ts":"2026-11-23T22:30:00-08:00","action":"done","pr":"Me/.dotfiles#6"}' >> "$NOTES_INGEST"
-  INVOCATION_ID=abc run pull_live "$dir"
+  INVOCATION_ID=abc pull_read "$dir"
   assert_success
   assert_called "systemd-run --user --scope --quiet --collect $SANDBOX/bin/autopull --now $pub --bg"
   assert_called "scope TMPDIR=unset RUNTIME_DIRECTORY=unset"
@@ -203,7 +209,7 @@ load 'fleet_dispatch_reap_ended'
   export RUNTIME_DIRECTORY="$SANDBOX/run/fleet-state" TMPDIR="$SANDBOX/tmp/own"
   : > "$NOTES_FIXTURE/calls.log"
   echo '{"ts":"2026-11-23T22:31:00-08:00","action":"done","pr":"Me/.dotfiles#9"}' >> "$NOTES_INGEST"
-  INVOCATION_ID=abc run pull_live "$dir"
+  INVOCATION_ID=abc pull_read "$dir"
   assert_success
   assert_called "scope TMPDIR=$SANDBOX/tmp/own RUNTIME_DIRECTORY=unset"
   unset RUNTIME_DIRECTORY
@@ -376,7 +382,10 @@ load 'fleet_dispatch_reap_ended'
   sandbox_fleet --self hp
   stub autopull 'echo "autopull $*" >> "$NOTES_FIXTURE/calls.log"'
   stub dotfiles-autopull 'echo "dotfiles-autopull $*" >> "$NOTES_FIXTURE/calls.log"'
-  PUB=$pub PRIV=$priv NOTES_INGEST="$SANDBOX/ingest.jsonl"
+  stub agent-panel 'exit 0'
+  stub fleet-dispatch 'exit 0'
+  export DOTFILES=$pub DOTFILES_PRIVATE=$priv DISPATCH_NOTES_INGEST="$SANDBOX/ingest.jsonl"
+  NOTES_INGEST=$DISPATCH_NOTES_INGEST
   export DOTFILES_AUTOPULL="$SANDBOX/bin/autopull"
   unset INVOCATION_ID
   a='{"ts":"2026-12-16T18:00:00-08:00","action":"item-set","pr":"Me/.dotfiles#2"}'
@@ -385,7 +394,7 @@ load 'fleet_dispatch_reap_ended'
   printf '%s\n' "$z" "$a" "$b" > "$NOTES_INGEST"
   # The first read starts at the end even with a mark: a whole worker record imported before it is not news.
   echo 0 > "$SANDBOX/ingest.rewound"
-  run pull_live "$dir"
+  pull_read "$dir"
   assert_not_called "autopull --now $priv"
   [ ! -e "$SANDBOX/ingest.rewound" ] && [ ! -e "$dir/pull.rewound" ] || fail "the first read kept the mark"
   assert_equal "$(cat "$dir/pull.offset")" "$(stat -c %s "$NOTES_INGEST")"
@@ -394,20 +403,20 @@ load 'fleet_dispatch_reap_ended'
   w='{"ts":"2026-12-16T19:00:00-08:00","action":"done","pr":"Me/.dotfiles-private#7"}'
   printf '%s\n' "$z" "$a" "$w" "$b" > "$NOTES_INGEST"
   echo "$(( ${#z} + ${#a} + 2 ))" > "$SANDBOX/ingest.rewound"
-  run pull_live "$dir"
+  pull_read "$dir"
   assert_success
   assert_called "autopull --now $priv --bg"
   [ ! -e "$SANDBOX/ingest.rewound" ] && [ ! -e "$dir/pull.rewound" ] || fail "the rewind mark outlived the read that took it"
   assert_equal "$(cat "$dir/pull.offset")" "$(stat -c %s "$NOTES_INGEST")"
   # The next read with nothing new goes on from its offset and pulls nothing.
   : > "$NOTES_FIXTURE/calls.log"
-  run pull_live "$dir"
+  pull_read "$dir"
   assert_not_called "autopull --now $priv"
   # A mark a killed read took but did not finish is read by the next one.
   : > "$NOTES_FIXTURE/calls.log"
   printf '%s\n' "$z" "$a" "$w" '{"ts":"2026-12-16T20:00:00-08:00","action":"done","pr":"Me/.dotfiles#4"}' "$b" > "$NOTES_INGEST"
   echo "$(( ${#z} + ${#a} + ${#w} + 3 ))" > "$dir/pull.rewound"
-  run pull_live "$dir"
+  pull_read "$dir"
   assert_called "autopull --now $pub --bg"
   [ ! -e "$dir/pull.rewound" ] || fail "a finished read kept the taken mark"
 }

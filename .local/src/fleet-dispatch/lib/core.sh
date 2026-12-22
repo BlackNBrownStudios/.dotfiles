@@ -703,7 +703,6 @@ main() {
     sprint-stalled) cmd_sprint_stalled ;;
     requested-stalled) cmd_requested_stalled ;; row-state) shift; cmd_row_state "$@" ;;   # one line: main() is at its shape-grow limit
     start) shift; cmd_start "$@" ;;
-    record) shift; cmd_record "$@" ;;
     restore) shift; cmd_restore "$@" ;;
     headroom) shift; cmd_headroom "$@" ;;
     trainee-pool) shift; cmd_trainee_pool "$@" ;;

@@ -33,6 +33,7 @@ pub mod pace;
 pub mod pass_log;
 pub mod rank;
 pub mod reads;
+pub mod record;
 pub mod records;
 pub mod restore;
 pub mod resume;
