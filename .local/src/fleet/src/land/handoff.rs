@@ -9,6 +9,7 @@
 //!   An empty flag reads as not given.
 
 use crate::call::{emit, need, Call};
+use agent_core::conf::shell_quote;
 
 /// The op this module answers; its words are the landing's argv, any number of them.
 pub(super) const OP: &str = "handoff-note";
@@ -27,22 +28,6 @@ pub(super) fn takes(k: &str) -> bool {
     .contains(&k)
 }
 
-/// WORD as one shell word: a character the shell may read is escaped by a backslash, as bash's
-/// `printf %q` does it, and a word that is empty or holds a control character goes in single quotes.
-fn quoted(word: &str) -> String {
-    if word.is_empty() || word.contains(|c: char| c.is_control()) {
-        return format!("'{}'", word.replace('\'', r"'\''"));
-    }
-    let bare = |c: char| c.is_alphanumeric() || !c.is_ascii() || "_-./:=@%+".contains(c);
-    word.chars().fold(String::new(), |mut s, c| {
-        if !bare(c) {
-            s.push('\\');
-        }
-        s.push(c);
-        s
-    })
-}
-
 /// FLAG's value, when it is given and not empty.
 fn given<'a>(c: &'a Call, flag: &str) -> Option<&'a str> {
     c.flag(flag).filter(|v| !v.is_empty())
@@ -51,16 +36,20 @@ fn given<'a>(c: &'a Call, flag: &str) -> Option<&'a str> {
 /// The command that runs the landing again, and what the note calls it.
 fn command(c: &Call) -> Result<(String, &'static str), String> {
     let Some(wrapper) = given(c, "--wrapper") else {
-        let argv: String = c.words.iter().map(|w| format!(" {}", quoted(w))).collect();
+        let argv: String = c
+            .words
+            .iter()
+            .map(|w| format!(" {}", shell_quote(w)))
+            .collect();
         return Ok((format!("agent-land{argv}"), "the landing it was running"));
     };
     let mut cmd = format!(
         "{wrapper} --title <the PR title, used only if no PR is open> --item {}",
-        quoted(need(c, "--item")?)
+        shell_quote(need(c, "--item")?)
     );
     for k in ["--plan", "--phase"] {
         if let Some(v) = given(c, k) {
-            cmd += &format!(" {k} {}", quoted(v));
+            cmd += &format!(" {k} {}", shell_quote(v));
         }
     }
     if c.flag("--partial") == Some("1") {
@@ -87,8 +76,8 @@ It merges a green PR, or finds it merged by the queue, and records it on the ite
 }
 
 pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
-    let cwd = std::env::current_dir().unwrap_or_default();
-    emit(note(c, &cwd.to_string_lossy())?);
+    // The caller's $PWD, which still names a checkout reaped under the landing.
+    emit(note(c, &crate::var("PWD"))?);
     Ok(0)
 }
 
@@ -103,15 +92,6 @@ mod tests {
         ];
         let args = strs(&[&base[..], extra].concat());
         Call::parse(&args, &[]).unwrap()
-    }
-
-    #[test]
-    fn a_word_is_quoted_as_printf_q_does_it() {
-        assert_eq!(quoted("/tmp/a-b.md"), "/tmp/a-b.md");
-        assert_eq!(quoted("the phase"), r"the\ phase");
-        assert_eq!(quoted("fix(x): $a's"), r"fix\(x\):\ \$a\'s");
-        assert_eq!(quoted(""), "''");
-        assert_eq!(quoted("it's\ntwo"), "'it'\\''s\ntwo'");
     }
 
     #[test]

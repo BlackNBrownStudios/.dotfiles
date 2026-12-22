@@ -270,28 +270,29 @@ wait_handoff() {
   exit 6
 }
 
-# queue_merge HEAD FLAG...: the merge step's pr-merge, its exit in rc and its verdict (stderr) in out; its progress
-# (stdout) goes to the terminal. A PR still in the merge queue once HANDOFF_AFTER is spent hands the item off as a
-# checks wait does (wait_handoff, exit 6) and stays queued, so the queue merges it with no session (ar-11357: the
-# wait of #6812 failed twice at 3600 s with its session holding the item). A refused handoff waits out the rest of
-# the cap once, by pr-queue-wait: a second pr-merge would enqueue again a PR the queue removed meanwhile. A --partial
+# merge_op OP ARG...: a merge step's queue_op, its exit in rc and its verdict (stderr) in out; its progress (stdout)
+# goes to the terminal.
+merge_op() { rc=0; out=$(queue_op "$@" 3>&2 2>&1 1>&3 3>&-) || rc=$?; }
+
+# queue_merge HEAD FLAG...: the merge step (merge_op): pr-merge, then, on a queue base, the wait for the queue to merge
+# the PR it enqueued. A PR still queued once HANDOFF_AFTER is spent hands the item off as a checks wait does
+# (wait_handoff, exit 6) and stays queued, so the queue merges it with no session (ar-11357: the wait of #6812 failed
+# twice at 3600 s with its session holding the item). A refused handoff waits out the rest of the cap. A --partial
 # landing waits to the cap: its marker follows the merge (mark_partial), so reap would close the item in full.
 queue_merge() {
-  local head=$1 t0 t1 since hand=() wait=(--poll "$QUEUE_POLL" --item "${item-}" --busy "$QUEUE_BUSY" --tries "$QUEUE_TRIES")
-  shift
-  t0=$(land_waited) || exit 2
-  if queue_base && [ "$partial" -eq 0 ] && handoff_able; then
-    hand=(--handoff "$((t0 < HANDOFF_AFTER ? HANDOFF_AFTER - t0 : 0))")
-  fi
-  # The enqueue time less 2 min of clock skew, as pr-merge takes it for its own wait.
+  local head=$1 t0 left since hand=() wait=(--poll "$QUEUE_POLL" --item "${item-}" --busy "$QUEUE_BUSY" --tries "$QUEUE_TRIES")
+  # The enqueue time less 2 min of clock skew: a removal event older than it is an earlier entry's.
   since=$(TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T' "$((EPOCHSECONDS - 120))")
-  rc=0
-  out=$(queue_op pr-merge "$@" "${wait[@]}" --wait "$CHECKS_WAIT_TIMEOUT" "${hand[@]}" -- "$head" 3>&2 2>&1 1>&3 3>&-) || rc=$?
+  merge_op pr-merge "${@:2}" -- "$head"
+  [ "$rc" -eq 0 ] && queue_base || return 0
+  t0=$(land_waited) || exit 2
+  [ "$partial" -ne 0 ] || ! handoff_able || hand=(--handoff "$((t0 < HANDOFF_AFTER ? HANDOFF_AFTER - t0 : 0))")
+  merge_op pr-queue-wait "${wait[@]}" --wait "$CHECKS_WAIT_TIMEOUT" "${hand[@]}" -- "$head" "$since"
   [ "$rc" -eq 6 ] || return 0
   wait_handoff
-  t1=$(land_waited) || exit 2
-  t1=$((CHECKS_WAIT_TIMEOUT - t1 + t0)) rc=0
-  out=$(queue_op pr-queue-wait "${wait[@]}" --wait "$((t1 > 0 ? t1 : 0))" -- "$head" "$since" 3>&2 2>&1 1>&3 3>&-) || rc=$?
+  left=$(land_waited) || exit 2
+  left=$((CHECKS_WAIT_TIMEOUT - (left - t0)))
+  merge_op pr-queue-wait "${wait[@]}" --wait "$((left > 0 ? left : 0))" -- "$head" "$since"
 }
 
 # handoff_note: the note the next session reads, the landing to re-run (fleet src/land/handoff.rs). A repo's own

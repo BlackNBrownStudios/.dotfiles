@@ -293,12 +293,8 @@ load 'fleet_dispatch_reap_pr'
   stub systemctl '[ -e "$NOTES_FIXTURE/land-unit.active" ]'
   stub journalctl 'echo "agent-land: record failed"'
   echo 0 > "$NOTES_FIXTURE/land-unit.rc"
-  # Under this machine's load it waits, the item left as it is.
+  # This machine's load does not hold it, as it holds a green PR's landing: a merged PR runs no gate.
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  run cmd_reap
-  refute_output --partial 'fix-crash'
-  assert_not_called '--unit fleet-land-fix-crash'
-  echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
   run cmd_reap
   assert_success
   assert_output --partial "landing queue item fix-crash headless (PR o/game#12 merged at ${OID:0:12}, unit fleet-land-fix-crash)"

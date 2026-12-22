@@ -7,11 +7,10 @@
 //! - `pr-merge [--queue] [--cross] [--admin] --method M -- HEAD`: merge pinned to HEAD, the full sha
 //!   (Forgejo answers 409 to a short one). With `--queue` (a GitHub base with a merge queue, which the
 //!   bash's queue_base decides) it enqueues the PR (`gh pr merge --auto`, pinned the same way) and
-//!   returns once the queue merged it (pr-queue-wait); a human's `--admin` landing bypasses the queue,
+//!   returns, so the caller waits with pr-queue-wait; a human's `--admin` landing bypasses the queue,
 //!   as GitHub lets it, so the bash never passes `--queue` with it. A fork head is never enqueued, nor
 //!   a `--merge` (foreign_merge's, or a train's): the queue squashes by its rule and would flatten the
-//!   parent that `--merge` keeps. A failed enqueue is 1 whatever gh exits; only the wait's
-//!   conflict is 3 and its handoff 6.
+//!   parent that `--merge` keeps. A failed merge or enqueue is 1 whatever gh exits.
 //! - `pr-queue-wait -- HEAD SINCE`: the enqueued PR's wait (`wait`, whose doc keeps the verdicts).
 //! - `pr-dequeue`: a PR in its base's merge queue taken out of it (`dequeue`).
 //! - `pr-queued-id`: the PR's node id when it is OPEN and queued, nothing when not (`queued_id`).
@@ -50,13 +49,13 @@ const STAMP_FLAGS: [&str; 4] = ["--item", "--base", "--busy", "--tries"];
 
 /// The flags OP takes.
 pub(super) fn takes(op: &str, k: &str) -> bool {
-    let wait = PR_FLAGS.contains(&k)
-        || STAMP_FLAGS.contains(&k)
-        || ["--wait", "--poll", "--handoff"].contains(&k);
+    let pr = PR_FLAGS.contains(&k) || k == "--base";
     match op {
-        "pr-merge" => wait || ["--method", "--queue", "--cross", "--admin"].contains(&k),
-        "pr-queue-wait" => wait,
-        "pr-dequeue" | "pr-queued-id" => PR_FLAGS.contains(&k) || k == "--base",
+        "pr-merge" => pr || ["--method", "--queue", "--cross", "--admin"].contains(&k),
+        "pr-queue-wait" => {
+            pr || STAMP_FLAGS.contains(&k) || ["--wait", "--poll", "--handoff"].contains(&k)
+        }
+        "pr-dequeue" | "pr-queued-id" => pr,
         "queue-stall-stamp" => STAMP_FLAGS.contains(&k),
         _ => false,
     }
@@ -656,10 +655,10 @@ fn wait_live(c: &Call, pr: &Pr, head: &str, since: &str) -> Result<i32, String> 
         base: stamp.base,
         wait: whole(c, "--wait")?,
         poll: whole(c, "--poll")?,
-        handoff: match c.flag("--handoff") {
-            Some(_) => Some(whole(c, "--handoff")?),
-            None => None,
-        },
+        handoff: c
+            .flag("--handoff")
+            .map(|_| whole(c, "--handoff"))
+            .transpose()?,
     };
     let clock = Clock::start();
     let from = match clock.secs() {
@@ -703,15 +702,8 @@ fn merge(c: &Call, pr: &Pr, head: &str) -> Result<i32, String> {
             eprintln!("#{n} must land as a merge commit, and {base}'s merge queue squashes every PR: a merge-commit landing goes by the human's --admin");
             return Ok(NO_ANSWER);
         }
-        // The enqueue time, less 2 min of clock skew: a removal event older than it is an earlier
-        // entry's. A re-run on a PR already queued goes straight to the wait: gh pr merge says it is
-        // queued, exit 0.
-        let since = crate::clock::utc_z(crate::clock::now_f64() as i64 - 120);
-        a.extend(strs(&["--auto", "--match-head-commit", head]));
-        if let Err(out) = gh_text(&a, pr) {
-            return Ok(failed(out));
-        }
-        return wait_live(c, pr, head, &since);
+        // On a PR already queued, as a re-run finds it, gh pr merge says so and exits 0.
+        a.push("--auto".into());
     }
     if !pr.fj.is_empty() {
         let method = method.strip_prefix("--").unwrap_or(method);
@@ -1111,7 +1103,7 @@ mod tests {
     fn each_op_takes_its_own_flags_and_words() {
         assert!(takes("pr-merge", "--queue") && takes("pr-merge", "--pr-ref"));
         assert!(!takes("pr-queue-wait", "--queue"));
-        assert!(takes("pr-merge", "--handoff") && takes("pr-queue-wait", "--handoff"));
+        assert!(!takes("pr-merge", "--handoff") && takes("pr-queue-wait", "--handoff"));
         assert!(!takes("pr-dequeue", "--wait"));
         assert!(!takes("queue-stall-stamp", "--pr"));
         let c = Call::parse(&strs(&["pr-dequeue", "--", "x"]), &[]).unwrap();

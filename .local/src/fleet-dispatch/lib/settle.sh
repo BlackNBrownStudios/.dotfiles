@@ -861,7 +861,7 @@ settle_item() {
   # cleared here each pass, that wait never reached DISPATCH_ORPHAN_HOURS and never filed its row (ar-7876 review).
   case "$state" in
   OPEN) reap_unstuck "$1" ;;
-  MERGED) ! merged_headless "$1" "$it" "$oid" || return 0; [ -z "$oid" ] || watch_wait "$1" || reap_unstuck "$1" ;;
+  MERGED) watch_wait "$1" || ! merged_headless "$1" "$it" "$oid" || return 0; [ -z "$oid" ] || watch_wait "$1" || reap_unstuck "$1" ;;
   esac
   # Already parked on its open PR, this pass reaps nothing: no event for every pass of the wait,
   # unless its checks finished with nobody on it (own_parked_pr).
