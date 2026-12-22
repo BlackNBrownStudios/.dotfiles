@@ -125,9 +125,9 @@ env:
 # LINUX_RUNNER_LIGHT is the switch (set: the home pool; deleted: GitHub-hosted, free on this public
 # repo; the shell-test-harness skill, section 5). A fork's pull request always runs hosted, so a stranger's code
 # never runs on the home LAN, and its shards all go hosted (SHARD_FORK). No label routes a run:
-# every other job of a same-repo PR takes &pool (ci.md, Runners), but rust, which takes the &pool
-# choice with LINUX_RUNNER_RUST, its 4-core set, and ui, which takes it with LINUX_RUNNER_UI when that
-# is set (its fast-disk set). fleet-agent.yml's image job copies the &pool
+# every other job of a same-repo PR takes &pool (ci.md, Runners), or &job-pod when it runs in the
+# test image, but rust, which takes the &pool choice with LINUX_RUNNER_RUST, its 4-core set.
+# fleet-agent.yml's image job copies the &pool
 # choice (ci_gate.bats pins it, ci_rust_runner.bats the rust job).
 # tests/unit/ci_gate.bats fails on a job with any other runs-on. The other exception is the fast
 # shards: the weights job counts the GitHub-hosted slots free right now (the repo variable
@@ -747,7 +747,9 @@ jobs:
   # they are empty together and job-image alone gates the loads.
   # job-pod is that variable when job-image is set, else empty, so &job-pod reads its pool and its
   # image from this one job and a --failed rerun, which reuses these outputs, cannot put the image on
-  # a &pool runner.
+  # a &pool runner. full-image is the full stage's ref for the rust job's container, empty unless that
+  # job runs on its own home set; ui-images maps the ui matrix's tmux to that build's full-stage ref
+  # (only 3.8 is set outside the sweep).
   image:
     name: test image in the registry
     needs: queue-guard
@@ -759,6 +761,8 @@ jobs:
       editors-image: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.editors.outputs.ref || '' }}
       rust-image: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.rust.outputs.ref || '' }}
       job-pod: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref != '' && vars.LINUX_RUNNER_JOB_POD || '' }}
+      full-image: ${{ vars.LINUX_RUNNER_LIGHT != '' && vars.LINUX_RUNNER_RUST != '' && steps.full.outputs.ref || '' }}
+      ui-images: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.full.outputs.ref != '' && format('{{"3.8":"{0}","3.4":"{1}","3.5a":"{2}","3.6a":"{3}","3.7b":"{4}"}}', steps.full.outputs.ref, steps.full34.outputs.ref, steps.full35.outputs.ref, steps.full36.outputs.ref, steps.full37.outputs.ref) || '' }}
       sweep: ${{ env.SWEEP }}
       week: ${{ steps.week.outputs.week }}
     # The one place that decides a drift sweep: the 04:17 schedule run and a manual run. The seed
@@ -827,6 +831,7 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - name: Seed the full stage
+        id: full
         uses: ./.github/actions/test-image
         env:
           TEST_IMAGE_KIND: full
@@ -838,6 +843,7 @@ jobs:
 
       # The drift sweep's other tmux versions (the ui matrix below; unit/ci_gate.bats keeps the lists equal).
       - name: Seed the full stage, tmux 3.4
+        id: full34
         if: ${{ env.SWEEP == 'true' }}
         uses: ./.github/actions/test-image
         env:
@@ -849,6 +855,7 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - name: Seed the full stage, tmux 3.5a
+        id: full35
         if: ${{ env.SWEEP == 'true' }}
         uses: ./.github/actions/test-image
         env:
@@ -860,6 +867,7 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - name: Seed the full stage, tmux 3.6a
+        id: full36
         if: ${{ env.SWEEP == 'true' }}
         uses: ./.github/actions/test-image
         env:
@@ -871,6 +879,7 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - name: Seed the full stage, tmux 3.7b
+        id: full37
         if: ${{ env.SWEEP == 'true' }}
         uses: ./.github/actions/test-image
         env:
@@ -887,8 +896,10 @@ jobs:
   # image the node's containerd pulls once, where a dind pod docker-loaded its own 1 GB copy and ~60
   # at once held deskslim-1/2 at 31-54% iowait. tests/docker.sh then runs in place. With no job-image
   # (the variable unset, a fork, a registry miss) they run on the pool as before. The notes job runs
-  # in the rust stage the same way (rust-image). ui stays on the pool and rust on its 4-core set: both
-  # run a docker container (tests/Makefile test-ui-inner, tests/docker.sh test-rust).
+  # in the rust stage the same way (rust-image), as do ui (ui-images) and fail-before. No job loads
+  # the image inside its own pod: a dind pod unpacks its own 1 GB copy, and on a slow disk the pull
+  # ran out its 300 s budget with no test run (ar-11381; ci_gate.bats). rust takes the full stage as
+  # its job container on its own 4-core set.
   fast:
     name: fast tier (${{ matrix.tier }} ${{ matrix.shard }})
     needs: [weights, image, queue-bin]
@@ -1137,10 +1148,12 @@ jobs:
     name: ui tier (tmux ${{ matrix.tmux }}, container)
     needs: [image, picks, queue-bin]
     if: ${{ !cancelled() && needs.image.result == 'success' && needs.queue-bin.result == 'success' && needs.picks.outputs.ui == 'true' }}
-    # The &pool choice with the repo variable LINUX_RUNNER_UI in place of the pool when it is set: the
-    # home set held to the hosts that pull the full test image fast (home-config arc-repo-dotfiles-ui,
-    # label ui, hc-2269). Unset, it is the pool; the pool off or a fork, GitHub-hosted. ci_gate.bats pins it.
-    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT && (vars.LINUX_RUNNER_UI || vars.LINUX_RUNNER_LIGHT) || '"ubuntu-24.04"') }}
+    runs-on: *job-pod
+    # One ref per matrix tmux (the image job's ui-images); '' runs the job on the runner itself,
+    # where tests/docker.sh runs the tier in a container (a fork, no registry).
+    container:
+      image: ${{ fromJSON(needs.image.outputs.ui-images || '{}')[matrix.tmux] || '' }}
+      credentials: *registry-login
     timeout-minutes: 25
     env:
       TEST_IMAGE_KIND: full   # tmux, fzf and the agent-panel build
@@ -1161,14 +1174,15 @@ jobs:
       # no submodule, and the container has no network to fetch it.
       - name: Check out the muxpoon submodule for the ui tier
         run: git submodule update --init --depth 1 .local/src/muxpoon
-      # The test-image step pulls the image from the registry (a pull that fails fails the job; a
-      # runner with no registry restores or builds it); bats-vendor puts
-      # bats on the host, where docker.sh finds it, then the tier runs inside the container. Runners have no tty; that is fine -- new-session -d, send-keys
+      # With no job container, the test-image step loads the image (a runner with no registry restores
+      # or builds it); bats-vendor puts bats in the checkout, where docker.sh finds it, then the tier
+      # runs in the image. Runners have no tty; that is fine -- new-session -d, send-keys
       # and capture-pane all work headless. Only display-popup needs an attached client, and
       # nothing here exercises one (the popup is a single .tmux.conf binding; the script is
       # the testable surface). If a future test ever needs a client, the idiom is bats-core's
       # own workflow: shell: 'script -q -e -c "bash {0}"' with TERM=linux.
-      - uses: ./.github/actions/test-image
+      - if: needs.image.outputs.ui-images == ''
+        uses: ./.github/actions/test-image
         with:
           week: ${{ needs.image.outputs.week }}
           registry: ${{ vars.CI_REGISTRY }}
@@ -1177,7 +1191,7 @@ jobs:
       - uses: ./.github/actions/bats-vendor
       - uses: ./.github/actions/queue-bin
       # tests/ui/session_send.bats drives the real agent-panel binary, built in the same image it
-      # runs in and read via the mount. Cold, with the network for its crates: about a minute.
+      # runs in and read from the checkout. Cold, with the network for its crates: about a minute.
       - name: Build agent-panel for the ui tier
         env:
           TMUX_REF: ${{ matrix.tmux }}
@@ -1420,8 +1434,17 @@ jobs:
     # The &pool choice with the repo variable LINUX_RUNNER_RUST in place of the pool: the home set
     # whose pods book 4 cores (home-config arc-repo-dotfiles-rust, label rust-4core, ar-9047). Cargo
     # sizes its jobs from the pod's booking (tests/cpus.sh), and a light-pool pod books 1 core. With
-    # the variable unset, the pool off or a fork, it runs GitHub-hosted (4 cores). ci_rust_runner.bats pins it.
-    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT && vars.LINUX_RUNNER_RUST || '"ubuntu-24.04"') }}
+    # the variable unset, the pool off or a fork, it runs GitHub-hosted (4 cores). The set starts a
+    # job only in a job container, so with no image in the registry the job takes the pool, which
+    # loads it. ci_rust_runner.bats pins it.
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT && vars.LINUX_RUNNER_RUST && (needs.image.outputs.full-image != '' && vars.LINUX_RUNNER_RUST || vars.LINUX_RUNNER_LIGHT) || '"ubuntu-24.04"') }}
+    container:
+      image: ${{ needs.image.outputs.full-image }}
+      credentials: *registry-login
+      # For a docker runner, whose defaults are root, a 64 MB /dev/shm (chromium runs out of it) and
+      # no CPU count; a job pod takes none of them (the k8s hook reads no options), its set's pod
+      # template gives all three.
+      options: --user 1001:1001 --shm-size 1g -e CI_CPU_MILLI
     timeout-minutes: 20
     env:
       TEST_IMAGE_KIND: full  # the toolchain plus the phone harness's chromium
@@ -1474,7 +1497,8 @@ jobs:
         run: printf '%s\n' "$CRATES" >"$RUNNER_TEMP/crates"
       # The toolchain is the image's (tests/rust-toolchain), so a runner image bump cannot change
       # which clippy lints a run checks.
-      - uses: ./.github/actions/test-image
+      - if: needs.image.outputs.full-image == ''
+        uses: ./.github/actions/test-image
         with:
           week: ${{ needs.image.outputs.week }}
           registry: ${{ vars.CI_REGISTRY }}
@@ -1509,8 +1533,7 @@ jobs:
       - name: Phone render harness
         run: |
           grep -qx '.local/src/agent-web' "$RUNNER_TEMP/crates" || { echo "phone render harness: skipped, agent-web not picked" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; }
-          tests/docker.sh --run env CARGO_TARGET_DIR=/work/.local/src/agent-web/target \
-            node tests/agent-web/phone/render.mjs --out tests/artifacts/phone
+          tests/docker.sh --run node tests/agent-web/phone/render.mjs --out tests/artifacts/phone
       # /widget.json's document (hub_core::widget_doc) checked against the Tilecast format's schema
       # at the commit the script pins, with that repo's own checker. Runs when hub-core is picked
       # (the script picks it, tests/rust-inputs.txt). About 10 s.
@@ -2017,7 +2040,10 @@ jobs:
     name: fix tests fail on the base
     needs: [image, picks, queue-bin, queue-bin-base]
     if: ${{ !cancelled() && needs.image.result == 'success' && (needs.queue-bin.result == 'success' || needs.picks.outputs.fail-before-base == 'true') && needs.picks.outputs.fail-before == 'true' }}
-    runs-on: *pool
+    runs-on: *job-pod
+    container:
+      image: ${{ (needs.picks.outputs.fail-before-notes == 'true' || needs.picks.outputs.fail-before-toolchain == 'true') && needs.image.outputs.rust-image || needs.image.outputs.editors-image }}
+      credentials: *registry-login
     timeout-minutes: 10
     env:
       # editors: bats and git, as the fast tier, plus bun and nvim, since it reruns any changed fast file, editors.txt's too, on the base; rust when a changed file reads NOTES_BIN or needs the pinned toolchain
@@ -2027,7 +2053,8 @@ jobs:
         with:
           # The merge commit and its first parent, the base tip; the script makes a worktree of that.
           fetch-depth: 2
-      - uses: ./.github/actions/test-image
+      - if: needs.image.outputs.editors-image == ''
+        uses: ./.github/actions/test-image
         with:
           week: ${{ needs.image.outputs.week }}
           registry: ${{ vars.CI_REGISTRY }}
@@ -2050,9 +2077,10 @@ jobs:
         env:
           FIX_NOTES: ${{ needs.picks.outputs.fail-before-notes }}
         run: |
-          rc=0 with=(env FAIL_BEFORE_BASE_BUILD=/work/.fleet-bin-base)
-          [ "$FIX_NOTES" != true ] || with+=(NOTES_BIN=/work/.local/src/notes-cli/target/debug/notes)
-          tests/docker.sh --run "${with[@]}" tests/fail-before.sh HEAD^1 >"$RUNNER_TEMP/verdict" || rc=$?
+          rc=0 notes=
+          [ "$FIX_NOTES" != true ] || notes=.local/src/notes-cli/target/debug/notes
+          # Both paths are made absolute where the command runs: /work in a docker run, the workspace in a job pod.
+          tests/docker.sh --run bash -c 'export FAIL_BEFORE_BASE_BUILD="$PWD/.fleet-bin-base"; [ -z "$1" ] || export NOTES_BIN="$PWD/$1"; exec tests/fail-before.sh HEAD^1' bash "$notes" >"$RUNNER_TEMP/verdict" || rc=$?
           cat "$RUNNER_TEMP/verdict"
           grep '^fail-before: ' "$RUNNER_TEMP/verdict" >>"$GITHUB_STEP_SUMMARY" || true
           exit $rc
