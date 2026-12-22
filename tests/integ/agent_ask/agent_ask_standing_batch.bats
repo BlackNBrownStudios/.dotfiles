@@ -237,6 +237,22 @@ batch_ask() {
   assert_equal "$("$AGENT_ASK" show "$b" | sed -n 's/^status: //p')" pending
 }
 
+@test "batch --take leaves an ask judged takes-away after the batch was cut" {
+  export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch"
+  local cut other
+  cut="$(batch_ask demo fleet 'cut the slots?' yes)"
+  other="$(batch_ask demo fleet 'rerun it?' yes)"
+  run "$AGENT_ASK" batch
+  assert_output --partial "$cut"
+  printf 'judge_rule: takes-away\n' >> "$(ask_file "$cut")"
+  run "$AGENT_ASK" batch --take
+  assert_success
+  assert_output --partial "$cut left the batch"
+  assert_equal "$("$AGENT_ASK" show "$cut" | sed -n 's/^status: //p')" pending
+  # negative control: the ask beside it is taken
+  assert_equal "$("$AGENT_ASK" show "$other" | sed -n 's/^status: //p')" answered
+}
+
 @test "batch refuses an unknown argument" {
   run "$AGENT_ASK" batch --bogus
   assert_failure 2
