@@ -247,3 +247,42 @@ load 'fleet_dispatch_reap_ended'
   [ -z "$(qitem queued fix-crash)" ] || fail "a run with no OOM kill was re-queued as lost"
   [ -n "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md 2>/dev/null)" ] || fail "the gone run did not settle: $output"
 }
+
+# trainee_tail_on_worker -- fix-crash is a trainee's run: run it, killed, with the tail sandbox_wrap puts after it,
+# as its pane on razer-laptop does, in a linked worktree (w) that holds the half diff it left.
+trainee_tail_on_worker() {
+  local m="$SANDBOX/main" cmd tail
+  agent-queue set fix-crash trainee=paid:glm >/dev/null
+  git init -q "$m" && git -C "$m" -c user.name=t -c user.email=t@t commit -qm base --allow-empty
+  w="$SANDBOX/wt" && git -C "$m" worktree add -q "$w" 2>/dev/null
+  printf 'half\n' > "$w/menu.md"
+  echo '{"harnesses":{"paid":{"timeout_min":1}}}' > "$SANDBOX/tail-harnesses.json"
+  cmd="sh -c 'exit 137'"
+  HARNESSES="$SANDBOX/tail-harnesses.json" sandbox_wrap paid "$(agent-queue show fix-crash --json)" ses_tail '' '' glm
+  run bash -c "cd $(printf %q "$w") && FLEET_HOST=razer-laptop bash -c $(printf %q "$cmd; $tail; }")"
+}
+
+# ar-11292: the tail is outside the run's agent scope, so it outlived the OOM kill and judged the half run before reap.
+@test "a trainee run an OOM kill ended is not judged by its tail: no patch, redo or review, and reap requeues it with oom:" {
+  gone_remote_item
+  printf '%s\n' 'agent-game-fix\x2dcrash-4242.scope: systemd-oomd killed 3 process(es) in this unit.' > "$NOTES_FIXTURE/ssh.journal"
+  trainee_tail_on_worker
+  assert_success
+  assert_output --partial "run-oomed: an OOM kill ended fix-crash's run"
+  refute_output --partial 'trainee-re'
+  [ ! -e "$TRAINEE_DIR/fix-crash.patch" ] || fail "the half diff was saved for review"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" running
+  assert_equal "$(cat "$w/menu.md")" half   # left for reap's wt archive
+  run cmd_reap
+  assert_success
+  assert_output --partial 'requeued queue item fix-crash (oom-killed on razer-laptop)'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .oom] | join("|")')" 'queued|razer-laptop'
+  [ -z "$(agent-queue show review-fix-crash --json 2>/dev/null)" ] || fail "a review item for an OOM-killed run"
+}
+
+@test "negative control: a trainee run that ended with no OOM kill is judged by its tail as before" {
+  gone_remote_item
+  trainee_tail_on_worker
+  [ -e "$TRAINEE_DIR/fix-crash.patch" ] || fail "the tail did not reach trainee-review: $output"
+  [ "$(agent-queue show fix-crash --json | jq -r .state)" != running ] || fail "trainee-review left it running: $output"
+}

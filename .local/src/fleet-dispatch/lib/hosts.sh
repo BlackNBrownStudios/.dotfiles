@@ -980,6 +980,16 @@ oom_killed() {
 # rebooted since the run started (booted_since), or its scope OOM-killed (oom_killed). An item with no host has no worker to lose.
 host_down() { [ -n "$1" ] && { host_lost "$1" || booted_since "$1" "$2" "$3" || oom_killed "$1" "$2" "$3"; }; }
 
+# cmd_run_oomed <slug> -- asked first by a sandboxed run's tail (sandbox_wrap), on the machine that ran it: exit 0
+# when an OOM kill ended the run (oom_killed, reap's own verdict). The tail then judges nothing, so no redo and no
+# half diff is filed, and the item stays running for reap to requeue with this host on `oom:`.
+cmd_run_oomed() {
+  local slug="${1:?run-oomed: needs a slug}" started
+  started=$(agent-queue show "$slug" --json 2>/dev/null | jq -r '.started // ""') || return 1
+  oom_killed "${FLEET_HOST:-}" "$slug" "$started" || return 1
+  say "run-oomed: an OOM kill ended $slug's run, so nothing judges it here: reap requeues it"
+}
+
 # lost_why <host> <slug> <started> -> how settle_item says a run host_down took went, tab-separated: the reap event's
 # cause, the console's words and the note's. In host_down's order, so the last case needs no second journal read.
 lost_why() {

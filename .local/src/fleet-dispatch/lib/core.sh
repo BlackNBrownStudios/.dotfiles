@@ -711,7 +711,7 @@ main() {
     restore) shift; cmd_restore "$@" ;;
     headroom) shift; cmd_headroom "$@" ;;
     trainee-pool) shift; cmd_trainee_pool "$@" ;;
-    trainee-review) shift; cmd_trainee_review "$@" ;;
+    trainee-review) shift; cmd_trainee_review "$@" ;; run-oomed) shift; cmd_run_oomed "$@" ;;
     trainee-reject) shift; cmd_trainee_reject "$@" ;;
     hosts) shift; cmd_hosts "$@" ;;
     harness-ready) shift; cmd_harness_ready "$@" ;;

@@ -259,8 +259,10 @@ sandbox_wrap() {
   else
     cmd="{ $tmo $cmd"
     tail="fleet-dispatch trainee-review $(printf '%q' "$slug")"
-    [ -z "${5:-}" ] || tail="fleet-dispatch direct-land $(printf '%q' "$slug") --rc \$?"
+    [ -z "${5:-}" ] || tail="fleet-dispatch direct-land $(printf '%q' "$slug") --rc \$rc"
   fi
+  # The tail is outside the run's agent scope, so it outlives an OOM kill: it judges only a run that was not one.
+  tail="rc=\$?; fleet-dispatch run-oomed $(printf '%q' "$slug") || { $tail; }"
 }
 
 # gateway_jail <run dir> <sid> -> two lines for a sandboxed run: the jail, the cleared env plus the run's
