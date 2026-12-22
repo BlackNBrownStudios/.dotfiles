@@ -475,6 +475,63 @@ mod tests {
         );
     }
 
+    /// Every figure home-config reads by name: `figure('<name>')` in its `phone_widget.jinja` and
+    /// in the dashboards and packages that import that macro.
+    const HOME_CONFIG_READS: [&str; 7] = [
+        "needs_headline",
+        "sessions_headline",
+        "sessions_working",
+        "alerts_red_now",
+        "health_domains_down",
+        "health_domains_warn",
+        "health_domains_up",
+    ];
+
+    #[test]
+    fn the_figures_home_config_reads_keep_their_names() {
+        let infra = crate::infra::Infra {
+            ok: true,
+            ..Default::default()
+        };
+        let mut cards = [
+            crate::cards::needs(&Default::default()),
+            crate::cards::sessions(&[], Ok(&Default::default())),
+            crate::cards::alerts(&Default::default()),
+            crate::cards::health(&infra),
+        ];
+        let gone = |cards: &[Card]| {
+            let f = figures(cards);
+            HOME_CONFIG_READS
+                .into_iter()
+                .filter(|n| !f.contains_key(*n))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            gone(&cards),
+            Vec::<&str>::new(),
+            "no card publishes these figures, so the phone shows no data for them: a card or label \
+             rename also changes home-config's \
+             apps/home-assistant/config/custom_templates/phone_widget.jinja and its importers"
+        );
+        // Negative controls: renaming the Domains down label, then the Health card, is caught.
+        let down = cards[3]
+            .parts
+            .iter_mut()
+            .find(|p| p.label.full() == "Domains down")
+            .unwrap();
+        down.label = Shown::name("Domains red");
+        assert_eq!(gone(&cards), ["health_domains_down"]);
+        cards[3].tab = "system";
+        assert_eq!(
+            gone(&cards),
+            [
+                "health_domains_down",
+                "health_domains_warn",
+                "health_domains_up"
+            ]
+        );
+    }
+
     #[test]
     fn the_costs_figures_survive_an_error_of_a_source_only_the_tab_draws() {
         let mut k = crate::costs::Costs::default();
