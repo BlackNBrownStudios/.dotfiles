@@ -8,31 +8,30 @@
 use super::key_text;
 use super::op::{item, Ops};
 use super::sys;
-use crate::call::{emit, need};
+use crate::call::{emit, need, Call};
 use crate::json::{self, Value};
 
 /// fleet-hosts.sh's `_FH_PANEL_SECS`, the bound of every read of a worker's own state.
 const PANEL_SECS: &str = "45";
 
-pub(crate) const OPS: &Ops = &[(
-    "settle-hold",
-    &["--pr-state", "--hours", "--me", "--stuck"],
-    0,
-    |c| {
-        let it = item(c)?;
-        let stuck = std::fs::read_to_string(need(c, "--stuck")?).unwrap_or_default();
-        let (state, hours, me) = (
-            need(c, "--pr-state")?,
-            need(c, "--hours")?,
-            need(c, "--me")?,
-        );
-        let Some((log, title)) = hold(&it, state, hours, me, &stuck, worker_copy) else {
-            return Ok(1);
-        };
-        emit(format!("{log}\n{title}"));
-        Ok(0)
-    },
-)];
+const FLAGS: &[&str] = &["--pr-state", "--hours", "--me", "--stuck"];
+
+pub(crate) const OPS: &Ops = &[("settle-hold", FLAGS, 0, settle_hold_op)];
+
+fn settle_hold_op(c: &Call) -> Result<i32, String> {
+    let it = item(c)?;
+    let stuck = std::fs::read_to_string(need(c, "--stuck")?).unwrap_or_default();
+    let (state, hours, me) = (
+        need(c, "--pr-state")?,
+        need(c, "--hours")?,
+        need(c, "--me")?,
+    );
+    let Some((log, title)) = hold(&it, state, hours, me, &stuck, worker_copy) else {
+        return Ok(1);
+    };
+    emit(format!("{log}\n{title}"));
+    Ok(0)
+}
 
 /// What a worker's own clone says of an item.
 #[derive(Clone, Debug, PartialEq)]
@@ -44,15 +43,22 @@ enum Copy {
     Silent,
 }
 
-/// `agent-queue show` on the worker. Exit 1 is agent-queue's own (no such item); any other failure
-/// (255 ssh, 124 past the bound, 127 or 3 a worker with no build) is no answer.
+/// `agent-queue show` on the worker, whose clone only a program there can read. Exit 1 is
+/// agent-queue's own (no such item); any other failure (255 ssh, 124 past the bound, 127 or 3 a
+/// worker with no build) is no answer.
 fn worker_copy(host: &str, slug: &str) -> Copy {
     let bin = crate::hosts::host_run();
-    let show = ["agent-queue", "show", slug, "--json"];
-    let r = sys::read(
-        &[&[bin.as_str(), host, "timeout", PANEL_SECS], &show[..]].concat(),
-        None,
-    );
+    let words = [
+        &*bin,
+        host,
+        "timeout",
+        PANEL_SECS,
+        "agent-queue",
+        "show",
+        slug,
+        "--json",
+    ];
+    let r = sys::read(&words, None);
     match r.code {
         0 => json::parse(&r.out).map_or(Copy::Silent, Copy::Item),
         1 => Copy::Missing,
