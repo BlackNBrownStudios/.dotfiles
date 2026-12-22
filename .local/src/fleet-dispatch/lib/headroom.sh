@@ -8,7 +8,6 @@
 # the load cap. The human reads it before raising a pace target; nothing
 # here raises a limit. The last pass's (HEADROOM) while it is younger than DISPATCH_KEPT_MIN: a read now asks
 # every session's tmux and every worker, 80 s on the lease holder at load 30 (2026-12-08, ar-7988); --live reads now.
-# A read now judges the room now: the last pass's per-item holds are that pass's, and room it lacked may be free since (ar-11150).
 cmd_headroom() {
   local a json='' now='' hr
   for a in "$@"; do case $a in --json) json=1 ;; --live) now=1 ;; esac; done
@@ -18,9 +17,8 @@ cmd_headroom() {
   [ -n "$now" ] || kept_said "$HEADROOM"
 }
 
-# headroom_now [held file] -> the headroom read now, one JSON line: the pass writes it to HEADROOM after its starts, in its own
-# process, so the probe it made stands (probe_hosts runs only when none has). The items [held file] records as held (the
-# pass's own PASS_HELD) count out of could_start and into held_by; with none, those room_held finds held now do.
+# headroom_now [held file] -> the headroom read now, one JSON line. The pass writes it to HEADROOM after its starts, in its own process, so
+# its probe stands (probe_hosts runs only when none has), and gives its PASS_HELD as the items held; a read with none asks room_held (ar-11150).
 headroom_now() {
   local runs live hand units_max slots remote load load1 busy cores runnable why could=0 starts pend UNITS_FREE HOLDER_FREE room
   # One room read for the pace target and the gate, and one queue read for the live runs, the hand starts and
@@ -79,8 +77,7 @@ headroom_now() {
     | .load_at_hold = (if .held_kind == "machine" and (.held | startswith("load ")) and .load != null and .load_pending != null then (.load + .load_pending) * 100 | round / 100 else null end)' | held_by_join "$held_rec"
 }
 
-# room_held <items> -> as the pass-held op's answer, the items claude alone may run while no account has room now: the one
-# per-item hold a read now judges, as another source's room leaves the gate open past it.
+# room_held <items> -> as pass-held answers, those claude alone may run while no account has room now: another source's room leaves the gate open.
 room_held() {
   local rc=0 ACCT_DIR ACCT_WHY ACCT_PAST_PACE
   acct_room || rc=$?

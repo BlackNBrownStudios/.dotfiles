@@ -151,11 +151,11 @@ start_items() {
 # room (acct_room rc 1): claude_only_skip and headroom's room_held each ask that.
 claude_only_of() { dispatch_store claude-only-items --cache "$LANE_CACHE" --ttl "$LANE_FALLBACK_TTL" --short-pass "${SHORT_PASS:-0}" <<<"$1"; }   # mechanism: the class floor's own mark
 
-# claude_only_skip -- start_items' items less those claude alone may run (claude_only_of) while no Claude account has room
-# (acct_room rc 1), each held as "room" (item_skip) with one say line and one NO_ROUTE entry for them all. Routed, each was refused the same way, one at a time: about 3 s an item through
-# pick_item and start_item_prep, so a kick round over about 100 of them ran 47 min (ar-8640). Read once a call: an account a close frees mid-call
-# takes them at the next pass or kick round. Not in a dry run, which routes nothing, nor on the trainee floor. The cache
-# is the day's, so the first round of a day routes each item once more, as it asks model-lane again.
+# claude_only_skip -- start_items' items less those claude alone may run (claude_only_of) while no Claude account has room (acct_room rc 1), each held
+# as "room" (item_skip) with one say line and one NO_ROUTE entry for them all. Routed, each was refused the same way, about 3 s an item through
+# pick_item and start_item_prep, so a kick round over about 100 ran 47 min (ar-8640). Read once a call: an account a close frees mid-call takes them at
+# the next pass or kick round. Not in a dry run, which routes nothing, nor on the trainee floor. The cache is the day's, so the first round of a day
+# routes each item once more, as it asks model-lane again.
 claude_only_skip() {
   [ "$DRY" = 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ] && [ -n "$items" ] || return 0   # mechanism: a dry run's and the trainee floor's own marks
   local drop k it pl e rc=0 ACCT_ROWS='' ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0
