@@ -135,8 +135,8 @@ fn jq_end(words: &[&str], stdin: Option<&str>) -> Option<String> {
 
 /// item_oc_end: the end of the newest opencode session the item claimed that an opencode.db holds:
 /// the shared one, then each lane-sandboxed harness's own (ocfree's runs never reach the shared
-/// one). The id goes into SQL, so only `ses_<alnum>` passes. A DB that cannot be read is logged, never
-/// taken for one without the session.
+/// one). The id goes into SQL, so only `ses_<alnum>` passes. A DB that cannot be read is logged
+/// and passed over.
 fn oc_end(ids: &[String], t: &str, p: &EndPaths, map: &Value) -> Option<String> {
     let dbs: Vec<String> = std::iter::once(p.oc_db.clone())
         .chain(harness_run_dbs(map))
