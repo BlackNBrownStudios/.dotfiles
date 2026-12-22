@@ -692,7 +692,7 @@ handoff_ended() {
   # handed off (ar-9667), and another item may have taken the session name since (ar-11265: ar-11195's run, 67 s old,
   # was killed as ar-11136's leftover). An active queue that does not read closes nothing.
   awaits_checks "$(agent-queue show "$1" --json 2>/dev/null)" || return 1
-  local REAP_SNAP; REAP_SNAP=$(agent-queue list --json --state active 2>/dev/null) || return 1
+  local REAP_SNAP; REAP_SNAP=$(agent-queue list --json --state active 2>/dev/null) && [ -n "$REAP_SNAP" ] || return 1
   ! session_reused "$2" "$3" "$4" "$5" "$7" "$8" || return 0
   tmux-close -L "$3" session "$4" >/dev/null 2>&1 || return 1
   logline "closed $4: queue item $1 was handed off to review awaiting its PR's checks, and its session never wound down"
@@ -1371,11 +1371,13 @@ reap_items() { [ -z "${REAP_SNAP+x}" ] || local ACTIVE_SNAP=$REAP_SNAP; item_ses
 # is another item's and the item has ended. Read as live, its PR got no owner: has-our-agent-dr-iridescent-spin-p3
 # and giggly-beaming-pixel-p12 parked .dotfiles#6148 and #6169 on hp-victus, a canary took lab:dotfiles-agent-17
 # there, and both PRs sat in conflict 6h (ar-9893). A later item that names one of its Claude sessions (add records
-# the caller's) is one the same live session filed itself, and still owns the PR. Only a review item.
+# the caller's) is one the same live session filed itself, and still owns the PR. A queued item that records the session
+# holds it too: a requeue drops session:, so it is a start between its two writes (start_record), with no started yet.
+# Only a review item.
 session_reused() {
   [ "$1" = review ] && [ -n "$5" ] && [ -n "${REAP_SNAP:-}" ] && jq -n -e --arg s "$2:$3" --arg h "$4" --arg t "$5" --arg me "${FLEET_HOST:-}" \
     --arg ids "${6:-}" '($ids | [splits(" +")] - [""]) as $mine | any(inputs; .session == $s and (.host // "" | if . == $me then "" else . end) == $h
-      and (.started // "") > $t and ([(.sessions // "") | splits(" +")] | any(IN($mine[])) | not))' <<<"$REAP_SNAP" >/dev/null 2>&1
+      and (.state == "queued" or (.started // "") > $t) and ([(.sessions // "") | splits(" +")] | any(IN($mine[])) | not))' <<<"$REAP_SNAP" >/dev/null 2>&1
 }
 
 # reap_once reads the active queue once for its loop, as pass_room reads one for its counts (ar-7539): the items

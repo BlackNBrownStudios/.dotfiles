@@ -978,8 +978,8 @@ reap_archive() {
     [ ! -e "$mark" ] || return 0 ;;
   esac
   out=$(active_items |
-    jq -rs --arg me "$slug" --arg s "$2:$sess" --arg h "$host" \
-      'first(.[] | select(.slug != $me and .state != "queued" and .session == $s and (.host // "") == $h) | .slug) // ""') ||
+    jq -rs --arg me "$slug" --arg s "$2:$sess" --arg h "$host" --arg fh "${FLEET_HOST:-}" \
+      'first(.[] | select(.slug != $me and .state != "queued" and .session == $s and (.host // "" | if . == $fh then "" else . end) == $h) | .slug) // ""') ||
     { logline "reaped $sess: queue item $slug's tree not archived: the queue did not read"; return 0; }
   [ -z "$out" ] || { archive_mark "$mark"; logline "reaped $sess: queue item $slug's tree not archived: queue item $out holds that slot now"; return 0; }
   out=$(on_host "$host" wt archive "$sess" 2>&1); rc=$?
