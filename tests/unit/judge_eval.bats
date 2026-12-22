@@ -1033,13 +1033,18 @@ review_fixture() {
   printf '#!/usr/bin/env bash\n"%s" "$1" | if [ "$1" = label ]; then jq -c '"'"'map(select(.outcome != "fn") | .outcome = "unscorable" | .unscorable = "PR store unreadable")'"'"'; else cat; fi\n' "$real" > "$stub"
   chmod +x "$stub"
   JUDGE_EVAL_REVIEW_CMD="$stub" run -0 --separate-stderr "$JUDGE_EVAL" kpi --json
-  assert_equal "$(why review_precision)" "no scored findings, 5 unread in git or the PR store"
+  assert_equal "$(why review_precision)" "unread: 5 findings in git or the PR store; no scored findings"
   assert_equal "$(why runner_score_ask_sweep)" "no scored runs"
-  # The labeller and the queue both fail: their names are beside every null.
+  # The labeller and the queue both fail: each leads the reason of the KPIs that read it, and of no other.
   printf '#!/usr/bin/env bash\n[ "$1" = lanes ] && exec "%s" lanes\nexit 1\n' "$real" > "$stub"
   JUDGE_EVAL_REVIEW_CMD="$stub" JUDGE_EVAL_QUEUE_CMD=false run -0 --separate-stderr "$JUDGE_EVAL" kpi --json
-  assert_equal "$(why review_precision)" "no scored findings; unread: queue, review labels"
-  assert_equal "$(why runner_score_ask_sweep)" "no scored runs; unread: queue, review labels"
+  assert_equal "$(why review_precision)" "unread: review labels; no scored findings"
+  assert_equal "$(why runner_score_ask_sweep)" "unread: queue; no scored runs"
+  # A call log that does not parse, and a fleet peer that does not answer: the ask KPIs read both.
+  echo '{torn' > "$AGENTCTL_CALLS"
+  JUDGE_EVAL_PEERS='echo box-b' JUDGE_EVAL_PEER_RUN=false run -0 --separate-stderr "$JUDGE_EVAL" kpi --json
+  assert_equal "$(why ask_answered_pct)" "unread: calls, peer calls (box-b); no judged ask"
+  assert_equal "$(why runner_score_ask_sweep)" "unread: calls; no scored runs"
 }
 
 @test "review-fixed: a run scoring no review lane never reads the review rows (inbox-triage --json took 32s of label, ar-10248)" {

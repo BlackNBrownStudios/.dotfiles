@@ -257,7 +257,7 @@ peer_merge() {
     mv -f -- "$d/calls.all" "$d/calls"
 }
 
-# src_unread <dir> <source>: a source eval_collect could not read, scored as empty: kpi names it beside a null.
+# src_unread <dir> <source>: a source eval_collect could not read, scored as empty: kpi leads a null's reason with it.
 src_unread() { echo "$2" >> "$1/unread"; }
 
 # eval_collect <dir> <agents>: every source the scoring reads, one file each in <dir>, read once per run
@@ -280,7 +280,7 @@ eval_collect() {
       echo "$?" > "$d/calls.held.$l.rc"; } &
   done <<<"$where"
   for f in $AGENTS; do [ -n "${held[$f]:-}" ] || here+=" $f"; done
-  calls_json "${here# }" > "$d/calls" 2>/dev/null &
+  { calls_json "${here# }" > "$d/calls" 2>/dev/null || [ ! -e "$AGENTCTL_CALLS" ] || src_unread "$d" calls; } &
   # The lanes every machine makes have calls on each: a verdict judged on a peer names a call only the peer has.
   every="$(every_node "$want")"
   [ -z "$every" ] || peer_calls "$d" "$every" &
@@ -723,18 +723,22 @@ JQ_KPI='
          + ([.agents[] | select(.score == "review-fixed") | .total] as $rv
             | ([$rv[].unscorable_by // {} | to_entries[] | select(.key | test("unread|ran out of time|failed")) | .value] | add // 0) as $ur
             # A finding whose git or PR store read failed is not scored, so a slow run can look like a short record.
-            | (if $ur > 0 then ", \($ur) unread in git or the PR store" else "" end) as $cut
+            | (if $ur > 0 then "unread: \($ur) findings in git or the PR store; " else "" end) as $cut
             | ($rv | map(.tp) | add // 0) as $tp | ($rv | map(.fp) | add // 0) as $fp | ($rv | map(.fn) | add // 0) as $fn
-            | {review_precision: (if $tp + $fp >= $min then pct($tp; $tp + $fp) else few($tp + $fp; "scored findings"; $min) + $cut end),
-               review_recall: (if $tp + $fn >= $min then pct($tp; $tp + $fn) else few($tp + $fn; "scored fixes"; $min) + $cut end)})
+            | {review_precision: (if $tp + $fp >= $min then pct($tp; $tp + $fp) else $cut + few($tp + $fp; "scored findings"; $min) end),
+               review_recall: (if $tp + $fn >= $min then pct($tp; $tp + $fn) else $cut + few($tp + $fn; "scored fixes"; $min) end)})
          # A runner lane scores from AGENT_ASK_LIVE_BAR rows: below it a single miss swings the number.
          + ([.agents[] | select(.score | IN("triage-untouched", "plan-dispatched", "sweep-untouched"))
              | {("runner_score_" + (.agent | gsub("-"; "_"))): (.total | if .tp + .fp >= $need then .precision
                  else few(.tp + .fp; "scored runs"; $need) + (if .pending > 0 then ", \(.pending) pending" else "" end) end)}]
             | add // {});
-  ($unread | rtrimstr("\n") | split("\n") | sort | if . == [] then "" else "; unread: " + join(", ") end) as $un
-  | (report("7") | k) as $x | (report("28") | k) as $y | $x | keys_unsorted | map({(.): ({"7d": $x[.], "28d": $y[.]}
-    | (with_entries(select(.value | type == "string") | .value += $un)) as $why | map_values(numbers // null)
+  # What a KPI reads that did not read leads its reason: the review labels are the review KPIs alone, the fleet
+  # peers have calls of the ask judge alone, and every other source may be behind any other judge.
+  def unread_of($k): [($unread | split("\n")[] | select(. != "") | select((. == "review labels") == ($k | startswith("review_")))),
+      ($N[0].unread | keys[] | select($k | test("^(ask|judge)_")) | "peer calls (\(.))")]
+    | if . == [] then "" else "unread: " + (sort | join(", ")) + "; " end;
+  (report("7") | k) as $x | (report("28") | k) as $y | $x | keys_unsorted | map(unread_of(.) as $un | {(.): ({"7d": $x[.], "28d": $y[.]}
+    | (with_entries(select(.value | type == "string") | .value |= $un + .)) as $why | map_values(numbers // null)
       + (if $why == {} then {} else {why: $why} end))}) | add'
 
 # log [filter] [--level L] [--human-only] [--days N] [--limit N] [--json]: see the header.
