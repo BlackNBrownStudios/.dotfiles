@@ -614,13 +614,12 @@ struct ProjectsArgs {
     /// (its lines wait, none is dropped), --set on takes it back
     #[arg(long, value_name = "NAME")]
     inbox: Option<String>,
-    /// Print `on`, `core`, `backfill` or `off`; with --set off, dispatch starts none of the project's rows
-    /// (they stay with the human), --set core only its core rows (the rest wait parked), --set backfill takes them only once no other board has a row
-    /// that qualifies, --set on puts it back
+    /// Print `on` or `off`; with --set off, dispatch starts none of the project's rows
+    /// (they stay with the human), --set on puts it back
     #[arg(long, value_name = "NAME")]
     dispatch: Option<String>,
     /// Every project with a switch off its default, as `name<TAB>field<TAB>value` (`intake paused`,
-    /// `inbox off`, `dispatch off`, `core` or `backfill`): the one read dispatch and inbox-triage take
+    /// `inbox off`, `dispatch off`): the one read dispatch and inbox-triage take
     #[arg(long)]
     switches: bool,
     /// Every profile's projects on a live focus, as `name<TAB>focus`
@@ -827,7 +826,7 @@ enum PtaskCmd {
         /// with the same cause is its twin (exit 3), and `retire` closes it once the cause clears.
         /// Only a named writer (a runner, a vouched --origin) may key a row by cause, and a machine
         /// writer's vouched --origin must, but for an origin whose rows another record owns (a
-        /// plan, a queue item, an ask, project-stage-check, credit-backfill, comms)
+        /// plan, a queue item, an ask, project-stage-check, comms)
         #[arg(long, value_name = "ID")]
         cause: Option<String>,
         /// The PR the row is about (`<owner>/<repo>#<N>`): with it or --cause, a machine filing
@@ -865,8 +864,8 @@ enum PtaskCmd {
         /// No checkable artifact exists, and this is why
         #[arg(long, value_name = "WHY")]
         unverified: Option<String>,
-        /// The day it closed, YYYY-MM-DD, when that is not today (a backfill closes a row on the
-        /// day its PR merged). Never a future day
+        /// The day it closed, YYYY-MM-DD, when that is not today (a row closed after
+        /// the day its PR merged). Never a future day
         #[arg(long, value_name = "DAY")]
         on: Option<String>,
         /// What happens to its open children: `drop` closes each with this row's stamp, an id
@@ -881,18 +880,6 @@ enum PtaskCmd {
     /// with --proof. Only that writer may run it; a started row stays. Call it only after a
     /// complete read of the source: an unreadable source keeps everything, so do not call it then
     Retire(project_tasks::RetireArgs),
-    /// Re-date a closed row's `done:` day (a backfill that stamped the apply day). The row is
-    /// picked by its id and must already be closed with a `done:` day
-    Redate {
-        /// The day it closed, YYYY-MM-DD; never a future day
-        #[arg(long, value_name = "DAY")]
-        on: String,
-        /// Print `id<TAB>old<TAB>new` and write nothing
-        #[arg(long)]
-        dry_run: bool,
-        /// The row's id, as `ar-142`
-        id: String,
-    },
     /// Set who does the open row with this id as its `#owner/` tag, replacing the one it had; the
     /// row stays where it is and keeps its id. To `agent` it must pass the board's ready door, and
     /// an active queue item working it is re-pointed (`agent-queue rehome`). Not intake, so the

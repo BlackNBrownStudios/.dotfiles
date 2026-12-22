@@ -264,7 +264,7 @@ load 'main'
   local it v ACCT_RC=1 ACCT_DIR='' DISPATCH_SANDBOX_PROFILE='' PLACE_HOST=''
   v='{"candidates":[{"harness":"claude","model":"sonnet","fit":0},{"harness":"codex","model":"sol","fit":0}]}'
   ACCT_ROWS='{"accounts":[],"sources":[{"name":"codex","rank":1,"room":{"ok":true,"why":"it has room"}}]}'
-  refused() { ! route "$1" "$v" || fail "routed to $ROUTE_HARNESS: $1"; assert_equal "$ROUTE_WHY" "$2"; }
+  refused() { ! route_place "$1" "$v" || fail "routed to $ROUTE_HARNESS: $1"; assert_equal "$ROUTE_WHY" "$2"; }
   refused '{"slug":"x","project":"game","mode":"oneshot","title":"deploy the new ingress"}' \
     "codex: runs headless, and this is deploy work (excluded in $MATRIX); claude: no account has room"
   refused '{"slug":"x","project":"game","mode":"oneshot","title":"rotate the SOPS key"}' \
@@ -296,12 +296,12 @@ load 'main'
     '{"slug":"x","project":"game","mode":"oneshot","title":"a null kind prints as null in the menu"}' \
     '{"slug":"x","project":"game","mode":"oneshot","title":"open the editor pane","tags":"requested"}' \
     '{"slug":"x","project":"arena","mode":"oneshot","title":"fix the menu sides"}'; do
-    route "$it" "$v" || fail "refused ($ROUTE_WHY): $it"
+    route_place "$it" "$v" || fail "refused ($ROUTE_WHY): $it"
     assert_equal "$ROUTE_HARNESS $ROUTE_MODEL" 'codex sol'
   done
   # Claude takes excluded work as before.
   ACCT_RC=0
-  route '{"slug":"x","project":"game","mode":"oneshot","title":"deploy the new ingress"}' "$v" || fail "claude refused: $ROUTE_WHY"
+  route_place '{"slug":"x","project":"game","mode":"oneshot","title":"deploy the new ingress"}' "$v" || fail "claude refused: $ROUTE_WHY"
   assert_equal "$ROUTE_HARNESS" claude
   # An unreadable list keeps every headless harness off, never open.
   ACCT_RC=1 MATRIX="$SANDBOX/no-matrix.json"

@@ -52,11 +52,11 @@ load 'fleet_dispatch_run_holds'
 
 
 # 2026-12-03: no fleet-bench finding holds a start (the human: zero holds like the landing max, ar-7493).
-@test "no finding holds an item, an urgent one too: a starved host, a blind reader, a throughput drop, a host overload" {
+@test "no finding holds an item, an urgent one too: a starved host, a throughput drop, a host overload" {
   project game beta "$SANDBOX/repos/game"
   agent-queue add --project game --slug fix-game --priority high "fix the game" >/dev/null
   agent-queue add --project game --slug urgent-1 --priority urgent "first urgent" >/dev/null
-  findings "$(finding starved host)" "$(finding blind merges:unity-core-playground-agent-40-b)" "$(finding throughput-drop game)" '{"rule":"host-overload","scope":"mac-studio"}'
+  findings "$(finding starved host)" "$(finding throughput-drop game)" '{"rule":"host-overload","scope":"mac-studio"}'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
   assert_output --partial 'would start queue item urgent-1'
   refute_output --partial 'waits: starved host'

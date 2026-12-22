@@ -195,6 +195,12 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   source_untraced "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch"
 }
 
+# The verbs and reads that are native (fleet src/dispatch: stats.rs, covered.rs, locks.rs), by the name a case calls: each
+# runs the binary, so a stub it should meet is one on PATH and a setting it should read is exported.
+dispatch_stats() { "$REPO_ROOT/.local/bin/fleet-dispatch" stats "$@"; }
+cmd_covered() { "$REPO_ROOT/.local/bin/fleet-dispatch" covered; }
+lock_holders() { dispatch_store runnable --want holders --active <(active_items) </dev/null; }
+
 # class_floors <requested min_live> <cleanup min_live> [game min_live] -> a classes.json mix with those
 # minimums: the queue's mix ranks by them, and project_gaps (floor_shortfall) reads the third, a `game`
 # project class. A case that never calls it has no mix.
@@ -213,7 +219,15 @@ class_floors() {
 # The first line of every systemd-run stub: a `--unit fleet-land-*` start (headless_land) logs and exits land-unit.rc, else 1.
 LAND_UNIT_STUB='case " $* " in *" --unit fleet-land-"*) echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; exit "$(cat "$NOTES_FIXTURE/land-unit.rc" 2>/dev/null || echo 1)" ;; esac
 '
-stub() { rm -f "$SANDBOX/bin/$1"; printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "$SANDBOX/bin/$1"; }
+# fleet-dispatch runs agent-queue's verbs in its own process, past PATH: FLEET_TOOL_STUBS (kept.rs) sends those calls to the stub too. Only a
+# test that stubs the queue sets it, so every other one tests the in-process call.
+stub() {
+  rm -f "$SANDBOX/bin/$1"; printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "$SANDBOX/bin/$1"
+  [ "$1" != agent-queue ] || export FLEET_TOOL_STUBS="$SANDBOX/bin"
+}
+# stub_pr_files '<body>' -- forge-pr's `files <owner/repo> <N>` runs <body> ($1 the repo, $2 the number); every other verb is the repo's own.
+stub_pr_files() { stub forge-pr "[ \"\$1\" = files ] || exec '$REPO_ROOT/.local/bin/forge-pr' \"\$@\"; shift
+$1"; }
 # mask_sid <log>... -> each launch's random `--session-id <uuid>` becomes `--session-id SID` (and its
 # AGENT_QUEUE_SID=<uuid> export AGENT_QUEUE_SID=SID), so a test can assert the whole command line.
 mask_sid() { sed -i -E 's/--session-id [0-9a-f-]{36}/--session-id SID/g; s/AGENT_QUEUE_SID=[0-9a-f-]{36}/AGENT_QUEUE_SID=SID/g' "$@"; }
@@ -548,11 +562,12 @@ line_of() {
   [ -z "$text" ] || row_sig "$text"
 }
 
-# walk_of <row text> -> "worker|nobody|authpr" for one agent-lane row, as walk_facts_load reads it for a walk.
+# walk_of <row text> -> "worker|nobody|authpr" for one agent-lane row, as a walk reads it (walk.rs facts).
 walk_of() {
-  local -A DET=(); local -a f
-  board_facts_load '' agent $'k\t'"$1"
-  IFS=$ROW_US read -r -a f <<<"${WF[k]:-}"
+  local -A T3_OF=() CLEANUP_OF=(); local -a f
+  row_holds_load '' "$1"
+  IFS=$ROW_US read -r -a f <<<"$(printf '%s' "k$ROW_US$1$ROW_US${T3_OF[${1#- \[ \] }]}${ROW_US}1$ROW_US\"\"$ROW_RS" |
+    dispatch_store walk-facts --lane agent --file "$DISPATCH_WORKERS" --ceiling "$UNATTENDED_TIER_CEILING")"
   echo "${f[4]}|${f[6]}|${f[7]}"
 }
 

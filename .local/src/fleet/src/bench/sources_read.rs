@@ -5,7 +5,7 @@
 //! the object, never empty. The done items go through the run's read cache (core.sh bench_read's
 //! files, `read_cached`), so a bash section that asks the same command line after gets this answer.
 
-use super::{board, items, outcomes, sources};
+use super::{board, items, sources};
 use crate::clock;
 use crate::json::{self, Value};
 use agent_core::files::with_suffix;
@@ -65,8 +65,8 @@ pub fn attr(r: &Reads) -> Result<Value, String> {
     });
     let rows = rows.and_then(|t| sources::arrays(&t));
     // the outcome store the jq read through outcomes_newest: a store it could not read left none
-    let outcomes = outcomes::files(r.outcomes_dir)
-        .and_then(|f| outcomes::newest(&f, None))
+    let outcomes = crate::outcomes::files(r.outcomes_dir)
+        .and_then(|f| crate::outcomes::newest(&f, None))
         .unwrap_or_default();
     let i = sources::Inputs {
         now: t,
@@ -97,7 +97,7 @@ pub(crate) fn words(cmd: &str) -> Vec<String> {
 /// The command's exit status (127 when it cannot start, as bash's) and stdout, stdin and stderr
 /// closed as par_go and no_stderr ran it; a leading `queue_view` runs that function's own listing
 /// (items::queue_view_argv).
-fn run(words: &[String]) -> (i32, String) {
+pub(crate) fn run(words: &[String]) -> (i32, String) {
     let argv = items::queue_view_argv(words).unwrap_or_else(|| words.to_vec());
     let Some((prog, args)) = argv.split_first() else {
         return (127, String::new());

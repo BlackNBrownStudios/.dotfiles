@@ -87,15 +87,10 @@ pub(super) fn split(s: &str) -> impl Iterator<Item = &str> {
     s.split(' ').filter(move |_| !s.is_empty())
 }
 
-/// `.a.b` on a row.
-fn dig<'a>(v: &'a Value, path: &[&str]) -> &'a Value {
-    path.iter().fold(v, |v, k| v.at(k))
-}
-
 /// The sum of the value at `path` over the rows, a missing value 0.
 pub(super) fn tot(rows: &[&Value], path: &[&str]) -> f64 {
     rows.iter()
-        .map(|r| dig(r, path).as_f64().unwrap_or(0.0))
+        .map(|r| r.dig(path).as_f64().unwrap_or(0.0))
         .fold(0.0, |a, b| a + b)
 }
 
@@ -463,7 +458,7 @@ impl Rows {
         let ks: Vec<&Value> = kw.iter().filter_map(|r| self.outcome(&r.row)).collect();
         let passed = kw.iter().filter(|r| r.pass == Value::Bool(true)).count();
         let turns: Vec<f64> = (ks.iter())
-            .filter_map(|r| dig(r, &["activity", "api_messages"]).as_f64())
+            .filter_map(|r| r.dig(&["activity", "api_messages"]).as_f64())
             .collect();
         let per_task = |a: f64| ratio(a, ks.len() as f64);
         vec![
@@ -500,7 +495,7 @@ impl Rows {
         let numeric = |p: &'static [&'static str]| -> Vec<&Value> {
             tw.iter()
                 .copied()
-                .filter(|r| dig(r, p).as_f64().is_some())
+                .filter(|r| r.dig(p).as_f64().is_some())
                 .collect()
         };
         let (tp, ts) = (
@@ -512,7 +507,7 @@ impl Rows {
         let hand = |k: &str| {
             median(
                 (tw.iter())
-                    .flat_map(|r| dig(r, &["hand_to_compact", k]).items())
+                    .flat_map(|r| r.dig(&["hand_to_compact", k]).items())
                     .collect(),
             )
         };
@@ -597,7 +592,7 @@ fn row(d7: Value, d28: Value, now: bool) -> Obj {
 
 impl Grade {
     /// The live keys in table order: the named lists, then every runner_score_ KPI the live object
-    /// or a threshold names, then every parity_bad_gap_ pair the live object has.
+    /// or a threshold names.
     fn live_list(&self) -> Vec<String> {
         let mut runner: Vec<&str> = (keys(&self.live).into_iter())
             .chain(keys(&self.limits))
@@ -606,12 +601,8 @@ impl Grade {
             .collect();
         runner.sort_unstable();
         runner.dedup();
-        let parity = keys(&self.live)
-            .into_iter()
-            .filter(|k| k.starts_with("parity_bad_gap_"));
         split(&self.live_keys)
             .chain(runner)
-            .chain(parity)
             .map(String::from)
             .collect()
     }
@@ -620,7 +611,7 @@ impl Grade {
         let empty = Value::Obj(Vec::new());
         let c = self.live.or(k, &empty);
         let mut v = row(number(c.at("7d")), number(c.at("28d")), false);
-        for x in ["n", "unserved", "bad_rate", "claude_rate"] {
+        for x in ["n", "unserved"] {
             if c.at(x) != &Value::Null {
                 v.push((x.into(), c.at(x).clone()));
             }
@@ -639,13 +630,8 @@ impl Grade {
 
     /// Its threshold, bound and status: past when the 7d value is beyond the bound.
     fn graded(&self, k: &str, mut v: Obj) -> Value {
-        let lk = if k.starts_with("parity_bad_gap_") {
-            "parity_bad_gap"
-        } else {
-            k
-        };
-        let max = number(self.limits.at(&format!("{lk}_max")));
-        let min = number(self.limits.at(&format!("{lk}_min")));
+        let max = number(self.limits.at(&format!("{k}_max")));
+        let min = number(self.limits.at(&format!("{k}_min")));
         let (threshold, bound) = match (&max, &min) {
             (Value::Null, Value::Null) => (Value::Null, Value::Null),
             (Value::Null, m) => (m.clone(), Value::Str("min".into())),
@@ -1191,9 +1177,7 @@ mod tests {
 
     fn grade(limits: &str, counts: &str) -> Grade {
         Grade {
-            live: v(
-                r#"{"buzzes":{"7d":3,"28d":"x","n":4,"unserved":1},"owner_debt":2,"parity_bad_gap_a":{"7d":0.2}}"#,
-            ),
+            live: v(r#"{"buzzes":{"7d":3,"28d":"x","n":4,"unserved":1},"owner_debt":2}"#),
             limits: v(limits),
             counts: v(counts),
             live_keys: "buzzes".into(),
@@ -1206,7 +1190,7 @@ mod tests {
     fn a_report_grades_each_kpi_and_keeps_a_threshold_as_written() {
         let rows = Rows::new(Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let g = grade(
-            r#"{"buzzes_max":2.0,"board_open_min":10,"parity_bad_gap_max":0.10,"runner_score_x_min":0.5}"#,
+            r#"{"buzzes_max":2.0,"board_open_min":10,"runner_score_x_min":0.5}"#,
             r#"{"board_open":4,"board_open_short_days":3,"sessions":9}"#,
         );
         let r = report(&rows, T, &g);
@@ -1214,12 +1198,11 @@ mod tests {
         let names: Vec<&str> = kv.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(names[0], "sessions", "a repeated key keeps its first place");
         assert_eq!(
-            names[names.len() - 6..],
+            names[names.len() - 5..],
             [
                 "rework_verified_30d",
                 "buzzes",
                 "runner_score_x",
-                "parity_bad_gap_a",
                 "owner_debt",
                 "board_open"
             ]
@@ -1227,10 +1210,6 @@ mod tests {
         assert_eq!(
             r.at("buzzes").to_json(),
             r#"{"7d":3,"28d":null,"now":false,"n":4,"unserved":1,"threshold":2.0,"bound":"max","status":"past"}"#
-        );
-        assert_eq!(
-            r.at("parity_bad_gap_a").to_json(),
-            r#"{"7d":0.2,"28d":null,"now":false,"threshold":0.10,"bound":"max","status":"past"}"#
         );
         assert_eq!(
             r.at("board_open").to_json(),

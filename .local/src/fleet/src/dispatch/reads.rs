@@ -50,11 +50,6 @@ pub(super) const OPS: &Ops = &[
     }),
 ];
 
-/// The dispatch skip rules whose skip reads as shaping, when neither the environment nor the conf
-/// names any (the bash entry's `DISPATCH_PLAN_RULES` default; a test holds the two equal).
-pub const PLAN_RULES_DEFAULT: &str =
-    "unclear bundle too-big multi-area stage-limit question tier-above unknown duplicate";
-
 /// verdicts.sh `cmd_verdicts`: each record as a compact JSON line with `plan: true` for a skip by one
 /// of the space-separated `rules`.
 pub fn verdict_lines(rows: &[String], rules: &str) -> Vec<String> {
@@ -437,24 +432,6 @@ mod tests {
                 "agent-runtime"
             ),
             1
-        );
-    }
-
-    #[test]
-    fn the_plan_rules_default_is_the_bash_entrys() {
-        // Read when the test runs, not embedded: a build input here would have to join the notes
-        // and fleet binary keys (tests/unit/ci_bin_keys.bats).
-        let entry = std::fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../fleet-dispatch/fleet-dispatch"),
-        )
-        .expect("the fleet-dispatch entry");
-        let line = entry
-            .lines()
-            .find(|l| l.starts_with(": \"${DISPATCH_PLAN_RULES:="))
-            .expect("the entry sets a default");
-        assert!(
-            line.contains(&format!(":={PLAN_RULES_DEFAULT}}}")),
-            "{line}"
         );
     }
 }

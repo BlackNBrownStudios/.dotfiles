@@ -12,7 +12,7 @@ use super::moveverbs::{
 };
 use super::setverbs::{env, exclusive, find, item_set, transition};
 use super::{gate, hold, owners, ownstamps, store};
-use crate::ask::set::{pair, Pair};
+use crate::store::set::{pair, Pair};
 use std::path::Path;
 
 const CLAIM_USAGE: &str = "usage: agent-queue claim <slug> [--sid id]";

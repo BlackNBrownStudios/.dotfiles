@@ -1,11 +1,9 @@
-//! fleet-bench's live KPIs (lib/kpi.sh kpi_live): the ask, startup, sandbox, pool and churn
-//! windows, merged in kpi_live's order with the objects the comms, judge, owners and parity
+//! fleet-bench's live KPIs (lib/kpi.sh kpi_live): the ask, sandbox, pool and churn
+//! windows, merged in kpi_live's order with the objects the comms, judge, owners and unrecorded
 //! readers print. Each prints what the jq it replaced printed, byte for byte.
 
 use super::churn::{self, Churn};
-use super::kpi::{in_win, median, put, round_to, Obj};
-use super::outcomes;
-use super::startup::starts;
+use super::kpi::{put, round_to, Obj};
 use crate::clock::epoch;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
@@ -14,7 +12,7 @@ use std::path::Path;
 /// The JSON values of `f` before its first text that is not one (`jq -c 'objects' f || true`
 /// keeps the objects among them); none when it cannot be read.
 pub(super) fn prefix(f: &Path) -> Vec<Value> {
-    let Ok(text) = outcomes::read(f) else {
+    let Ok(text) = crate::outcomes::read(f) else {
         return Vec::new();
     };
     json::values(&text)
@@ -97,19 +95,6 @@ fn asks(text: &str, t: i64) -> Obj {
     })
 }
 
-/// startup_kpi: the median ms from a process start to the turn-1 context over the starts in the
-/// window, all sessions (a headless start is as slow as a human one).
-fn startup(rows: &[Value], t: i64) -> Obj {
-    let st = starts(rows);
-    windows(|d| {
-        let w = (st.iter())
-            .filter(|r| in_win(r.at("epoch"), t - d * 86400, t))
-            .map(|r| r.at("ready_ms"))
-            .collect();
-        vec![("startup_ready_ms_p50".into(), median(w))]
-    })
-}
-
 /// sandbox_kpi: of the named lanes that ran claude or codex in the window (calls.jsonl), the
 /// percent whose newest call ran under a lane sandbox profile; none when the calls cannot be read.
 fn sandbox(calls: &[Value], t: i64) -> Obj {
@@ -175,13 +160,12 @@ pub struct Inputs {
     pub comms: Vec<Value>,
     pub judge: Vec<Value>,
     pub asks: Option<String>,
-    pub starts: Vec<Value>,
     pub calls: Option<Vec<Value>>,
     pub pool: Option<Vec<Value>>,
     pub close: Vec<Value>,
     pub churn: Option<Churn>,
     pub owners: Vec<Value>,
-    pub parity: Vec<Value>,
+    pub unrecorded: Vec<Value>,
 }
 
 /// `jq -sc add` over a reader's objects: each key at its first place with its last value.
@@ -196,7 +180,7 @@ fn merge(o: &mut Obj, vals: &[Value], numbers_only: bool) {
     }
 }
 
-/// kpi_live: the comms, judge, ask, startup, sandbox, pool, churn, owners and parity KPIs as one
+/// kpi_live: the comms, judge, ask, sandbox, pool, churn, owners and unrecorded KPIs as one
 /// object. owners keeps its number values (owner_debt, unowned), counted now.
 pub fn report(i: &Inputs, t: i64) -> Value {
     let mut o = Obj::new();
@@ -204,7 +188,6 @@ pub fn report(i: &Inputs, t: i64) -> Value {
     merge(&mut o, &i.judge, false);
     let parts = [
         i.asks.as_deref().map(|a| asks(a, t)).unwrap_or_default(),
-        startup(&i.starts, t),
         i.calls
             .as_deref()
             .map(|c| sandbox(c, t))
@@ -219,7 +202,7 @@ pub fn report(i: &Inputs, t: i64) -> Value {
         put(&mut o, &k, v);
     }
     merge(&mut o, &i.owners, true);
-    merge(&mut o, &i.parity, false);
+    merge(&mut o, &i.unrecorded, false);
     Value::Obj(o)
 }
 
@@ -313,17 +296,16 @@ mod tests {
             comms: vec![obj(r#"{"comms_x":1}"#), obj("5")],
             judge: vec![],
             asks: None,
-            starts: vec![],
             calls: None,
             pool: Some(vec![obj(r#"{"-":0.12345}"#), obj("{}")]),
             close: Vec::new(),
             churn: None,
             owners: vec![obj(r#"{"owner_debt":2,"note":"x"}"#)],
-            parity: vec![obj(r#"{"comms_x":3}"#)],
+            unrecorded: vec![obj(r#"{"comms_x":3}"#)],
         };
         assert_eq!(
             report(&i, 0).to_json(),
-            r#"{"comms_x":3,"startup_ready_ms_p50":{"7d":null,"28d":null},"pool_busy_share":{"7d":0.123,"28d":null},"owner_debt":2}"#
+            r#"{"comms_x":3,"pool_busy_share":{"7d":0.123,"28d":null},"owner_debt":2}"#
         );
     }
 }

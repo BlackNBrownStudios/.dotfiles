@@ -113,20 +113,20 @@ load 'fleet_dispatch_run_floors'
 
 
 
-@test "sprint top-up: an urgent sprint row still on the board is queued ahead of the queue pass, and a full pace target holds its start" {
+@test "sprint rows: an urgent sprint row still on the board is promoted ahead of the queue pass with the rest, and a full pace target holds its start" {
   full_fleet
   row game human sp-1 "- [ ] fix(game): boss soft-locks #urgent $T <!-- id:sp-1 -->"
   verdict game human sp-1 dispatch S 1 boss
-  # Negative control: a row off the sprint, which the sprint top-up leaves to the pass's own promote.
+  # A row off the sprint is promoted in the same pass, without the sprint tag.
   row game human sp-2 "- [ ] fix(game): menu flicker #urgent $T <!-- id:sp-2 -->"
   verdict game human sp-2 dispatch S 1 menu
   jq -nc '[{project: "game", queued: false, tasks: [{id: "sp-1", state: "open"}]}]' > "$NOTES_FIXTURE/board.sprints"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'queued 1 dispatchable row(s) of the open sprint ahead of the queue pass'
+  assert_output --partial 'promoted 2 row(s) ahead of the queue pass'
   [ -n "$(qitem queued sp-1)" ] || fail "the open sprint's row was not queued"
   grep -q '^tags:.*sprint' "$(qitem queued sp-1)" || fail "the sprint row's item has no sprint tag"
-  [ -n "$(qitem queued sp-2)" ] || fail "the pass's promote did not queue the off-sprint row"
+  [ -n "$(qitem queued sp-2)" ] || fail "the promote did not queue the off-sprint row"
   ! grep -q '^tags:.*sprint' "$(qitem queued sp-2)" || fail "the off-sprint row was queued as a sprint row"
   refute_output --partial 'started queue item sp-1'
 }

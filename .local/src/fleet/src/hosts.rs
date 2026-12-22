@@ -559,6 +559,41 @@ pub fn list(cfg: &Cfg, group: &str) -> Vec<Value> {
     text(cfg).map_or_else(Vec::new, |t| hosts_of(&t, group))
 }
 
+/// The fleet roster: the caller's FLEET_HOSTS_JSON (fleet-hosts.sh's once-per-shell copy, or a test's)
+/// when it holds one, else read now.
+pub fn roster() -> Vec<Value> {
+    match std::env::var("FLEET_HOSTS_JSON") {
+        Ok(text) => crate::json::values(&text),
+        Err(_) => {
+            let cfg = Cfg::from_env();
+            list(&cfg, &cfg.group)
+        }
+    }
+}
+
+/// `fleet-host-run`, the one ssh path to a worker: the checkout's own, else the one on PATH.
+pub fn host_run() -> String {
+    crate::front::local()
+        .map(|l| l.join("bin/fleet-host-run").display().to_string())
+        .unwrap_or_else(|_| "fleet-host-run".to_string())
+}
+
+/// The names on the roster but this machine's (fleet-hosts.sh fleet_peers). A machine with no
+/// home-config has no peers; a roster that does not read is an error, so it is not taken for that.
+pub fn peers(cfg: &Cfg) -> Result<Vec<String>, String> {
+    let Some(t) = text(cfg) else {
+        if cfg.inventory.is_none() && inventory_repo().is_none() {
+            return Ok(Vec::new());
+        }
+        return Err("the fleet roster does not read".to_string());
+    };
+    let me = this_host();
+    let names = parse(&t, &cfg.group)?
+        .into_iter()
+        .map(|h| h.at("name").text());
+    Ok(names.filter(|n| *n != me).collect())
+}
+
 /// Every inventory host, in any group, that sets agent_cpus: the cpuset its agent units run on.
 pub fn cap(cfg: &Cfg) -> Vec<Value> {
     list(cfg, "all")

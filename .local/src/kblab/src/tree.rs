@@ -69,6 +69,27 @@ pub const fn backend(
 }
 
 impl Backend {
+    /// The command this leaf runs: its bin and argv.
+    pub fn runs(&self) -> String {
+        [&[self.bin][..], self.argv].concat().join(" ")
+    }
+
+    /// Whether `leaf` is the row of this noun and verb and its `cli` names the command this one runs.
+    fn stands_in_for(&self, leaf: &Leaf) -> bool {
+        matches!(leaf, Leaf::Row(d) if (d.noun, d.verb) == (self.noun, self.verb)
+            && d.cli.contains(&self.runs().as_str()))
+    }
+
+    /// The `key=value` keys of the row this leaf takes the place of: the row's form, refused here,
+    /// since the tool would read each as plain text (`task=` words as an item's title).
+    pub fn row_keys(&self) -> Vec<&'static str> {
+        action_table::table()
+            .into_iter()
+            .filter(|d| self.stands_in_for(&Leaf::Row(*d)))
+            .flat_map(|d| d.params.iter().map(|p| p.name))
+            .collect()
+    }
+
     /// This leaf asking for `confirm` before it runs.
     pub const fn asks(self, confirm: Confirm) -> Backend {
         Backend { confirm, ..self }
@@ -249,8 +270,9 @@ impl Tree {
     /// The rows under their audit noun, each at its verb less any `<noun>-` (`intake-apply` on
     /// `intake` is `apply`). Two rows on one noun and verb (`hold set` for any resource and for an
     /// item's repo) each take the row name less `<noun>-`, a row named for its noun keeping its
-    /// verb. Then the backends. A word placed twice is left for the tree test to name, never
-    /// dropped.
+    /// verb. Then the backends: one at a row's place that runs the command the row's `cli` names
+    /// takes that place, so the terminal has the tool's own flags and the row stays the hub's and
+    /// agent-web's. Any other word placed twice is left for the tree test to name, never dropped.
     pub fn from(rows: Vec<Def>, backends: &[&'static [Backend]]) -> Tree {
         let less = |noun: &str, w: &'static str| -> &'static str {
             w.strip_prefix(noun)
@@ -274,7 +296,9 @@ impl Tree {
             });
         }
         for b in backends.iter().flat_map(|bs| bs.iter()) {
-            nouns.entry(b.noun.to_string()).or_default().push(Verb {
+            let verbs = nouns.entry(b.noun.to_string()).or_default();
+            verbs.retain(|v| v.word != b.verb || !b.stands_in_for(&v.leaf));
+            verbs.push(Verb {
                 word: b.verb.to_string(),
                 leaf: Leaf::Backend(b),
             });
@@ -324,10 +348,7 @@ impl Tree {
             for v in &n.verbs {
                 let olds: Vec<String> = match &v.leaf {
                     Leaf::Backend(b) if b.bin.contains(':') => Vec::new(),
-                    Leaf::Backend(b) => vec![std::iter::once(b.bin)
-                        .chain(b.argv.iter().copied())
-                        .collect::<Vec<_>>()
-                        .join(" ")],
+                    Leaf::Backend(b) => vec![b.runs()],
                     Leaf::Row(d) => d.cli.iter().map(|c| c.to_string()).collect(),
                 };
                 for old in olds {
@@ -337,6 +358,26 @@ impl Tree {
         }
         lines.sort();
         lines.dedup();
+        lines.concat()
+    }
+
+    /// Every leaf and whose words it takes, `<noun> <verb> TAB row|tool` a line, sorted: a row takes
+    /// `key=value`, a tool its own flags, and a tool in a row's place then names the row's keys it
+    /// refuses (`tool project task`). The docs lint reads it as `tests/fixtures/kblab-verbs.tsv`
+    /// and fails a doc that teaches a form the grammar refuses.
+    #[cfg(test)]
+    pub fn verbs(&self) -> String {
+        let mut lines: Vec<String> = Vec::new();
+        for n in &self.nouns {
+            for v in &n.verbs {
+                let takes = match v.leaf {
+                    Leaf::Row(_) => "row".to_string(),
+                    Leaf::Backend(b) => [vec!["tool"], b.row_keys()].concat().join(" "),
+                };
+                lines.push(format!("{} {}\t{takes}\n", n.word, v.word));
+            }
+        }
+        lines.sort();
         lines.concat()
     }
 
@@ -413,10 +454,7 @@ pub fn verb_help(n: &Noun, v: &Verb) -> String {
             }
         }
         Leaf::Backend(b) => {
-            out.push(format!(
-                "runs: {}",
-                [&[b.bin][..], b.argv].concat().join(" ")
-            ));
+            out.push(format!("runs: {}", b.runs()));
             out.push(match b.json {
                 Json::Pass => "--json: the tool's own".to_string(),
                 Json::Always => "--json: the tool prints only JSON".to_string(),
@@ -452,12 +490,7 @@ pub fn gaps(t: &Tree, json: bool) -> String {
         return serde_json::Value::from(rows).to_string();
     }
     g.iter()
-        .map(|(n, v, b)| {
-            format!(
-                "kblab {n} {v}\t{}",
-                [&[b.bin][..], b.argv].concat().join(" ")
-            )
-        })
+        .map(|(n, v, b)| format!("kblab {n} {v}\t{}", b.runs()))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -547,7 +580,7 @@ mod tests {
         ("fleet-shepherd", &["../fleet/src/shepherd/usage.txt"]),
         ("fleet-triage", &["../fleet-triage/fleet-triage"]),
         ("fleet-bench", &["../fleet-bench/fleet-bench"]),
-        ("agent-usage", &["../../bin/agent-usage"]),
+        ("agent-usage", &["../agent-usage/agent-usage"]),
         ("claude-acct", &["../fleet/src/acct/usage.txt"]),
         ("agent-land", &["../agent-land/agent-land"]),
         ("fleet-lease", &["../../bin/fleet-lease"]),
@@ -558,7 +591,7 @@ mod tests {
         ("machine-mode", &["../../bin/machine-mode"]),
         ("lessons", &["../../bin/lessons"]),
         ("claude-recall", &["../claude-recall/claude-recall"]),
-        ("day-log", &["../../bin/day-log"]),
+        ("day-log", &["../day-log/day-log"]),
         (
             "notes",
             &["../notes-cli/src/main.rs", "../notes-cli/src/outbox_cmd.rs"],
@@ -694,22 +727,50 @@ mod tests {
     }
 
     #[test]
-    fn every_row_is_in_the_tree_once() {
+    fn every_row_is_in_the_tree_once_or_its_command_is() {
         let t = Tree::build();
-        let placed: Vec<&str> = t
-            .nouns
-            .iter()
-            .flat_map(|n| n.verbs.iter())
-            .filter_map(|v| match &v.leaf {
-                Leaf::Row(d) => Some(d.name),
-                Leaf::Backend(_) => None,
-            })
-            .collect();
-        let rows = action_table::table();
-        assert_eq!(placed.len(), rows.len());
-        for d in rows {
-            assert!(placed.contains(&d.name), "row {} has no leaf", d.name);
+        for d in action_table::table() {
+            let at: Vec<&str> = t
+                .nouns
+                .iter()
+                .flat_map(|n| n.verbs.iter())
+                .filter(|v| match &v.leaf {
+                    Leaf::Row(r) => r.name == d.name,
+                    Leaf::Backend(b) => b.stands_in_for(&Leaf::Row(d)),
+                })
+                .map(|v| v.word.as_str())
+                .collect();
+            assert_eq!(at.len(), 1, "row {} is at {at:?}", d.name);
         }
+    }
+
+    #[test]
+    fn a_backend_takes_the_place_of_the_row_it_runs_and_of_no_other() {
+        const OWN: &[Backend] = &[backend(
+            "pager",
+            "flush",
+            "agent-notify",
+            &["flush"],
+            "",
+            "",
+            Json::No,
+        )];
+        const OTHER: &[Backend] = &[backend(
+            "pager",
+            "flush",
+            "agent-notify",
+            &["open"],
+            "",
+            "",
+            Json::No,
+        )];
+        let flush = action_table::find("flush").unwrap();
+        let own = Tree::from(vec![flush], &[OWN]);
+        assert!(own.duplicates().is_empty());
+        let verbs = own.verbs();
+        assert!(verbs.starts_with("pager flush\ttool"), "{verbs}");
+        let other = Tree::from(vec![flush], &[OTHER]);
+        assert_eq!(other.duplicates(), ["pager flush"]);
     }
 
     #[test]
@@ -815,33 +876,34 @@ mod tests {
         assert!(t.gaps().iter().all(|(_, _, b)| b.json == Json::Gap));
     }
 
-    /// The docs lint's route list is the tree's: a leaf added, moved or dropped without it fails
-    /// here. `KBLAB_ROUTES_WRITE=1 cargo test routes` writes it.
+    /// The docs lint's two lists are the tree's: a leaf added, moved or dropped without them fails
+    /// here. `KBLAB_ROUTES_WRITE=1 cargo test fixtures` writes them.
     #[test]
-    fn the_routes_fixture_is_the_trees() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../tests/fixtures/kblab-routes.tsv");
-        let want = Tree::build().routes();
-        assert!(
-            want.contains("agent-queue list\tkblab item list\n"),
-            "{want}"
-        );
-        assert!(
-            want.contains("notes ptask {target} list\tkblab board list\n"),
-            "{want}"
-        );
-        assert!(
-            want.contains("agentctl stop\tkblab runner stop\n"),
-            "{want}"
-        );
-        if std::env::var_os("KBLAB_ROUTES_WRITE").is_some() {
-            std::fs::write(&path, &want).unwrap();
+    fn the_docs_lint_fixtures_are_the_trees() {
+        let t = Tree::build();
+        let (routes, verbs) = (t.routes(), t.verbs());
+        for (list, line) in [
+            (&routes, "agent-queue list\tkblab item list\n"),
+            (&routes, "notes ptask {target} list\tkblab board list\n"),
+            (&routes, "agentctl stop\tkblab runner stop\n"),
+            (&verbs, "item add\ttool project "),
+            (&verbs, "item bump\trow\n"),
+        ] {
+            assert!(list.contains(line), "no {line:?} in {list}");
         }
-        let got = std::fs::read_to_string(&path).unwrap_or_default();
-        assert!(
-            got == want,
-            "tests/fixtures/kblab-routes.tsv is not the tree's routes; run KBLAB_ROUTES_WRITE=1 cargo test routes in .local/src/kblab"
-        );
+        for (name, want) in [("kblab-routes.tsv", routes), ("kblab-verbs.tsv", verbs)] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../tests/fixtures")
+                .join(name);
+            if std::env::var_os("KBLAB_ROUTES_WRITE").is_some() {
+                std::fs::write(&path, &want).unwrap();
+            }
+            let got = std::fs::read_to_string(&path).unwrap_or_default();
+            assert!(
+                got == want,
+                "tests/fixtures/{name} is not the tree's; run KBLAB_ROUTES_WRITE=1 cargo test fixtures in .local/src/kblab"
+            );
+        }
     }
 
     #[test]

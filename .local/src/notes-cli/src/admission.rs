@@ -46,8 +46,6 @@ pub const CAUSE_STORY: &str = "notes-cause-story";
 pub const CAUSE_ASK: &str = "notes-cause-ask";
 /// The cause door: project-stage-check's rows, which its PASS closer closes.
 pub const CAUSE_STAGE: &str = "notes-cause-stage";
-/// The cause door: credit-backfill's reviewed epic and story rows.
-pub const CAUSE_CREDIT: &str = "notes-cause-credit";
 /// The cause door: comms's critical mail rows on the human sheet, which the human closes.
 pub const CAUSE_MAIL: &str = "notes-cause-mail";
 /// The outbox: agent-queue's story row of an `agent-web-shot --walk` item, filed at once so the walk
@@ -116,7 +114,6 @@ mod tests {
             CAUSE_STORY,
             CAUSE_ASK,
             CAUSE_STAGE,
-            CAUSE_CREDIT,
             CAUSE_MAIL,
             ADMIT_WALK,
             PLAN_APPROVED_EPIC,

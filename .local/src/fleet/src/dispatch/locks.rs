@@ -1,0 +1,703 @@
+//! What a queue item locks, who holds each lock, and which queued items a pass may start.
+//!
+//! A lock key is `<project>:<path>` (a file the item's work changes) or one merge's
+//! `<project>/deploy-pr-<N>` and `<project>/after-merge`, lowercased. An item holds from its start
+//! until reap closes it, so a session that ended unreaped still holds. Work waits only on work that
+//! changes the same files, since that is all two changes need kept apart: held by area, one parked
+//! item once held 11 queued items and about 72 rows (ar-10103).
+//!
+//! The one `fleet-dispatch store` op (cli.rs routes each call to this table):
+//! runnable --want kept|held|holders --active F < queued   kept: the queued items a pass may start; held: those a gate holds back, each with `held: {gate, by}`; holders: `<slug> TAB <key>` of each lock held (core.sh runnable_read)
+
+use super::op::{lines, Ops};
+use super::sys;
+use crate::call::{need, say, Call};
+use crate::clock;
+use crate::ere::word_char;
+use crate::json::{self, Value};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// How long a worktree's file list serves. Nothing announces a file edited in a worktree, so the
+/// list is read again on this cadence.
+const WT_TTL: Duration = Duration::from_secs(120); // mechanism: a cache age, not a limit on work
+/// How long a PR's file list serves: it moves only with a push, and each read is a forge call.
+const PR_TTL: Duration = Duration::from_secs(600); // mechanism: a cache age, not a limit on work
+/// A list this old is of an item long gone, so a miss removes it.
+const LIST_KEEP: Duration = Duration::from_secs(86_400); // mechanism: a cache age, not a limit on work
+
+/// The title line of the marker reap writes for a red item it holds for its watch (settle.sh
+/// watch_wait), and for a partial parked for its final landing (settle.sh PARTIAL_LAND_TITLE).
+const WATCH_TITLE: &str = "fix(red): ";
+const LAND_TITLE: &str = "chore(land): ";
+
+/// The words of a key: `(. // "" | tostring)` split on whitespace.
+fn words(it: &Value, key: &str) -> Vec<String> {
+    let v = it.at(key);
+    if !v.truthy() {
+        return vec![];
+    }
+    v.text().split_whitespace().map(String::from).collect()
+}
+
+/// Work of its own in flight: a branch or a PR.
+fn in_flight(it: &Value) -> bool {
+    ["branch", "pr", "open_pr"]
+        .iter()
+        .any(|k| !words(it, k).is_empty())
+}
+
+fn tagged(it: &Value, tag: &str) -> bool {
+    words(it, "tags").iter().any(|t| t == tag)
+}
+
+/// The number that leads `s`, when a `-` ends it.
+fn lead_number(s: &str) -> Option<&str> {
+    let (n, _) = s.split_once('-')?;
+    crate::ere::digits(n).then_some(n)
+}
+
+/// The keys of an item one merge left (agent-land's `after-deploy-<N>-...` and
+/// `after-merge-<sha7>-<N>-...`), None for any other item. They are ordering, not a collision: one
+/// merge's steps run one at a time and only once its apply is done, and a project's applies run one
+/// at a time, while steps of different merges run at once. One merge's steps can be a migrate then
+/// a restart, and a step checks what its apply made live (#6099). Two repos of one project can
+/// share a PR number: those merges then wait on each other too.
+fn merge_keys(it: &Value) -> Option<Vec<String>> {
+    let slug = it.at("slug").as_str()?;
+    let project = it.at("project").text().to_ascii_lowercase();
+    if let Some(n) = slug.strip_prefix("after-deploy-").and_then(lead_number) {
+        return Some(vec![format!("{project}/deploy-pr-{n}")]);
+    }
+    let (sha, rest) = slug.strip_prefix("after-merge-")?.split_once('-')?;
+    let sha7 = sha.len() == 7
+        && sha
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    let n = lead_number(rest).filter(|_| sha7)?;
+    Some(vec![
+        format!("{project}/after-merge"),
+        format!("{project}/deploy-pr-{n}"),
+    ])
+}
+
+/// A character a path token is made of, `/` included.
+fn path_char(c: char) -> bool {
+    word_char(c) || matches!(c, '.' | '-' | '/')
+}
+
+/// Whether a token may start after `prev`: not inside a word, a path or a `~`, `:` prefix.
+fn opens(prev: Option<char>) -> bool {
+    !prev.is_some_and(|c| path_char(c) || matches!(c, '~' | ':'))
+}
+
+/// `text` with each `#tag` at a word's start blanked: the gates `#at/YYYY-MM-DD/HHMM`,
+/// `#ask/<id>/<verb>` and `#pr/<owner>/<repo>/<N>` would read as a path of two directories, and two
+/// items waiting on one hour would wait on each other (ar-10654).
+fn without_tags(text: &str) -> String {
+    let (mut out, mut prev, mut in_tag) = (String::new(), None, false);
+    for c in text.chars() {
+        let tag = !in_tag && c == '#' && opens(prev);
+        in_tag = tag || (in_tag && !c.is_whitespace());
+        if tag {
+            out.push(' ');
+        } else if !in_tag {
+            out.push(c);
+        }
+        prev = Some(c);
+    }
+    out
+}
+
+/// The path a run of path characters opens with: `dir/name.ext`, or an extensionless name under two
+/// directories or more (`.local/bin/agent-land`). The longest directory part that leaves a name.
+fn path_in(run: &str) -> Option<&str> {
+    let mut starts = vec![]; // where the name after 1, 2, ... directories starts
+    let mut at = 0;
+    for seg in run.split_inclusive('/') {
+        if !seg.ends_with('/') || seg.len() == 1 {
+            break;
+        }
+        at += seg.len();
+        starts.push(at);
+    }
+    let name_end = |s: usize| {
+        let tail = &run[s..];
+        let n = tail
+            .find(|c: char| !(word_char(c) || c == '-'))
+            .unwrap_or(tail.len());
+        (n > 0).then_some(s + n)
+    };
+    let with_ext = starts.iter().rev().find_map(|&s| {
+        let end = name_end(s)?;
+        let ext = run[end..].strip_prefix('.')?;
+        ext.starts_with(|c: char| c.is_ascii_alphabetic()).then(|| {
+            let n = ext
+                .find(|c: char| !c.is_ascii_alphanumeric())
+                .unwrap_or(ext.len());
+            end + 1 + n
+        })
+    });
+    let end = with_ext.or_else(|| starts.iter().skip(1).rev().find_map(|&s| name_end(s)))?;
+    Some(&run[..end])
+}
+
+/// The untagged form of a gate, `at/<date>` or `pr/<owner>/<repo>/<N>`: no path.
+fn gate_form(p: &str) -> bool {
+    if let Some(day) = p.strip_prefix("at/") {
+        return day.get(..10).is_some_and(clock::day_shape);
+    }
+    let parts: Vec<&str> = p.split('/').collect();
+    matches!(parts[..], ["pr", _, _, n] if crate::ere::digits(n))
+}
+
+/// The repo paths the item's task, title and plan phase name, sorted: all the files a queued item
+/// can be known by before it has changed any. One that names none locks nothing and starts, and git
+/// resolves what two edits of one file make at rebase. A path leading with `/` or `~` is outside
+/// the repo. A validate item reads a PR and writes none, so it names none: else it waits behind the
+/// author's files while the author waits on its verdict (ar-10415, ar-9852).
+fn named_paths(it: &Value) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    if tagged(it, "validate") {
+        return out;
+    }
+    for key in ["task", "title", "phase_keys"] {
+        let v = it.at(key);
+        if !v.truthy() {
+            continue;
+        }
+        let text = without_tags(&v.text());
+        let (mut rest, mut prev) = (text.as_str(), None);
+        while let Some(c) = rest.chars().next() {
+            let len = rest.find(|c| !path_char(c)).unwrap_or(rest.len());
+            if len == 0 {
+                rest = &rest[c.len_utf8()..];
+                prev = Some(c);
+                continue;
+            }
+            let (run, after) = rest.split_at(len);
+            let path = path_in(run).filter(|p| opens(prev) && !gate_form(p));
+            out.extend(path.map(String::from));
+            (rest, prev) = (after, run.chars().next_back());
+        }
+    }
+    out
+}
+
+/// What the item locks when it starts.
+fn lock_keys(it: &Value) -> Vec<String> {
+    merge_keys(it).unwrap_or_else(|| {
+        let project = it.at("project").text();
+        named_paths(it)
+            .iter()
+            .map(|p| format!("{project}:{p}").to_ascii_lowercase())
+            .collect()
+    })
+}
+
+/// The PRs a partial's `pr:` and `open_pr:` name that `landed_by` does not (agent-land records each
+/// landing there), as adopt.sh's PARTIAL_REST_JQ lists them for its own readers.
+fn partial_rest(it: &Value) -> Vec<String> {
+    let landed: HashSet<String> = words(it, "landed_by")
+        .iter()
+        .map(|w| {
+            w.split_once('=')
+                .map_or(w.as_str(), |(_, r)| r)
+                .to_ascii_lowercase()
+        })
+        .collect();
+    let mut rest: Vec<String> = vec![];
+    for r in words(it, "pr").into_iter().chain(words(it, "open_pr")) {
+        if !landed.contains(&r.to_ascii_lowercase()) && !rest.contains(&r) {
+            rest.push(r);
+        }
+    }
+    rest
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mark {
+    Watch,
+    Land,
+}
+
+/// The stuck markers reap wrote, by slug: which wait each names and when it was written.
+struct Marks(HashMap<String, (Mark, i64)>);
+
+impl Marks {
+    fn load(dir: &Path) -> Marks {
+        let files = std::fs::read_dir(dir.join("stuck")).into_iter().flatten();
+        Marks(
+            files
+                .flatten()
+                .filter_map(|e| {
+                    let text = std::fs::read(e.path()).ok()?;
+                    let text = String::from_utf8_lossy(&text);
+                    let title = text.lines().nth(1)?;
+                    let mark = if title.starts_with(WATCH_TITLE) {
+                        Mark::Watch
+                    } else if title.starts_with(LAND_TITLE) {
+                        Mark::Land
+                    } else {
+                        return None;
+                    };
+                    let slug = e.file_name().to_string_lossy().into_owned();
+                    Some((slug, (mark, std::fs::metadata(e.path()).ok()?.mtime())))
+                })
+                .collect(),
+        )
+    }
+
+    /// A marker of this kind written since the item's `started:`, so a `--repeat` rerun's live
+    /// session is not read by an old run's marker.
+    fn on(&self, it: &Value, mark: Mark) -> bool {
+        let slug = it.at("slug").as_str().unwrap_or_default();
+        let started = it
+            .at("started")
+            .as_str()
+            .and_then(|s| clock::from_utc_iso(s).ok())
+            .unwrap_or(0);
+        self.0
+            .get(slug)
+            .is_some_and(|(m, at)| *m == mark && *at >= started)
+    }
+
+    fn partial(it: &Value) -> bool {
+        it.at("partial").text() == "yes"
+    }
+
+    /// A partial parked for its final landing: in review under its marker, or past
+    /// DISPATCH_ORPHAN_HOURS queued on the ask reap posted, its marker gone (ar-9811).
+    fn parked_partial(&self, it: &Value) -> bool {
+        Self::partial(it)
+            && match it.at("state").as_str() {
+                Some("review") => self.on(it, Mark::Land),
+                Some("queued") => words(it, "tags").iter().any(|t| t.starts_with("ask:")),
+                _ => false,
+            }
+    }
+
+    /// Whether an active item holds its locks. A queued one holds only with work in flight (with
+    /// none, hc-1865 kept hc-1864 off for 11h, ar-8361) and no hold: one parked on an ask, a time or
+    /// another item holds nothing, and its landing rebases onto what merged meanwhile (ar-10103).
+    /// Nor does a red item in review only for its watch to read OK, every PR of it merged (ar-3447
+    /// and ar-4665 held agent-runtime/watch for days, ar-8064), nor a parked partial whose every PR
+    /// landed (ucp-4319, ar-9022) or was `closed` unmerged: nothing of it is in flight, and its ask
+    /// decides retry or close (ar-9835).
+    fn holds(&self, it: &Value, closed: &HashSet<String>) -> bool {
+        let state = it.at("state").as_str();
+        if state == Some("queued") && !(in_flight(it) && *it.at("hold") == Value::Null) {
+            return false;
+        }
+        if self.parked_partial(it) {
+            let named = !words(it, "pr").is_empty() || !words(it, "open_pr").is_empty();
+            let settled = partial_rest(it)
+                .iter()
+                .all(|r| closed.contains(&r.to_ascii_lowercase()));
+            return !(named && settled);
+        }
+        let prs = words(it, "pr").len();
+        let landed = prs > 0 && words(it, "merged").len() >= prs;
+        !(state == Some("review") && !Self::partial(it) && landed && self.on(it, Mark::Watch))
+    }
+}
+
+/// The PRs the PR store reads closed unmerged, `owner/repo#n` lowercased. Exit 1 is a repo synced
+/// over 30 minutes ago, the rest still printed: a PR it reads closed stays closed. Any other failure
+/// reads none closed, so every rest keeps its hold (ar-9835).
+fn closed_prs() -> HashSet<String> {
+    let r = sys::read(&["schedules-sync", "prs", "all", "--state", "closed"], None);
+    let rows = if matches!(r.code, 0 | 1) {
+        json::parse(r.out.trim())
+    } else {
+        None
+    };
+    rows.iter()
+        .flat_map(|v| v.items())
+        .map(|p| format!("{}#{}", p.at("repo").text(), p.at("number").text()).to_ascii_lowercase())
+        .collect()
+}
+
+/// The file lists a pass keeps, so 20 items are no git or forge call each.
+///
+/// Machine-local, never under `sys::dir()`: that store is synced, and worktree names repeat across
+/// machines, so two hosts rewriting one list stopped hp-victus's sync on a conflict (ar-11100).
+struct Lists(PathBuf);
+
+impl Lists {
+    /// The list of `key`, from its file while that is under `ttl` old, else from `read`. A failed
+    /// read keeps the last list (touched, so it is not asked again at once), and with none keeps an
+    /// empty one: the item holds nothing by it, and git resolves the overlap at rebase.
+    fn get(&self, key: &str, ttl: Duration, read: impl FnOnce() -> Option<String>) -> Vec<String> {
+        let f = self.0.join(key);
+        if since_write(&f).is_none_or(|a| a >= ttl) {
+            self.refresh(&f, read());
+        }
+        let text = std::fs::read(&f).unwrap_or_default();
+        String::from_utf8_lossy(&text)
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(String::from)
+            .collect()
+    }
+
+    fn refresh(&self, f: &Path, list: Option<String>) {
+        let _ = std::fs::create_dir_all(&self.0);
+        for e in std::fs::read_dir(&self.0).into_iter().flatten().flatten() {
+            if e.path() != f && since_write(&e.path()).is_some_and(|a| a >= LIST_KEEP) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+        if let Some(text) = list {
+            let mut part = f.as_os_str().to_owned();
+            part.push(format!(".{}", std::process::id()));
+            if std::fs::write(&part, text).is_ok() {
+                let _ = std::fs::rename(&part, f);
+            }
+        } else if let Ok(kept) = std::fs::File::options().create(true).append(true).open(f) {
+            let _ = kept.set_modified(std::time::SystemTime::now());
+        }
+    }
+}
+
+/// How long ago `f` was last written.
+fn since_write(f: &Path) -> Option<Duration> {
+    let m = std::fs::metadata(f).ok()?.modified().ok()?;
+    Some(m.elapsed().unwrap_or_default())
+}
+
+/// The paths a worktree differs from its base in (committed, staged, unstaged and new files), where
+/// the base is the merge base with origin/HEAD, or origin/main when there is none: what its PR will
+/// list.
+fn worktree_files(wt: &Path) -> Option<String> {
+    let wt = wt.to_string_lossy();
+    let git = |args: &[&str]| {
+        let mut w = vec!["git", "-C", wt.as_ref()];
+        w.extend_from_slice(args);
+        let r = sys::read(&w, None);
+        r.ok().then_some(r.out)
+    };
+    let base = git(&["merge-base", "HEAD", "origin/HEAD"])
+        .or_else(|| git(&["merge-base", "HEAD", "origin/main"]))?;
+    let changed = git(&["diff", "--name-only", "--no-renames", &base])?;
+    let new = git(&["ls-files", "--others", "--exclude-standard"])?;
+    Some(format!("{changed}\n{new}\n"))
+}
+
+fn plain(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// `owner/repo#n` as its repo and number; None for a Forgejo ref, whose host leads it.
+fn github_ref(r: &str) -> Option<(&str, &str)> {
+    let (repo, n) = r.split_once('#')?;
+    let (owner, name) = repo.split_once('/')?;
+    (plain(owner) && plain(name) && crate::ere::digits(n)).then_some((repo, n))
+}
+
+/// The repo paths an active item changes: its worktree's diff while that worktree is here, else the
+/// file list of each GitHub PR it has open.
+fn item_files(it: &Value, lists: &Lists) -> Vec<String> {
+    let session = super::key_text(it, "session");
+    let name = session.split_once(':').map_or(&*session, |(_, n)| n);
+    if plain(name) {
+        let wt = agent_core::session::home().join(".worktrees").join(name);
+        if wt.join(".git").exists() {
+            return lists.get(&format!("wt-{name}"), WT_TTL, || worktree_files(&wt));
+        }
+    }
+    let mut refs = words(it, "open_pr");
+    if words(it, "merged").is_empty() {
+        refs.extend(words(it, "pr"));
+    }
+    refs.iter()
+        .filter_map(|r| github_ref(r))
+        .flat_map(|(repo, n)| {
+            let key = format!("pr-{}_{n}", repo.replace('/', "_"));
+            lists.get(&key, PR_TTL, || {
+                let got = sys::forge_pr(&["files", repo, n], false);
+                got.ok().then_some(got.out)
+            })
+        })
+        .collect()
+}
+
+/// Each lock an active item holds, as (slug, key).
+pub(super) fn holders(active: &[Value]) -> Vec<(String, String)> {
+    let dir = sys::dir();
+    let marks = Marks::load(&dir);
+    let lists = Lists(Path::new(&super::worker::state_dir()).join("lock-files"));
+    // The PR store is read only while a parked partial still waits on a PR: about 0.2 s beside
+    // agent-queue list's 0.5 s (2026-12-16).
+    let waits = active
+        .iter()
+        .any(|it| marks.parked_partial(it) && !partial_rest(it).is_empty());
+    let closed = if waits { closed_prs() } else { HashSet::new() };
+    let mut out = vec![];
+    for it in active.iter().filter(|it| marks.holds(it, &closed)) {
+        let keys = merge_keys(it).unwrap_or_else(|| {
+            let mut files = named_paths(it);
+            files.extend(item_files(it, &lists));
+            let project = it.at("project").text();
+            files
+                .iter()
+                .map(|f| format!("{project}:{f}").to_ascii_lowercase())
+                .collect()
+        });
+        let slug = it.at("slug").text();
+        out.extend(keys.into_iter().map(|k| (slug.clone(), k)));
+    }
+    out
+}
+
+/// The queued items a pass may start, and those it holds back with why.
+#[derive(Default)]
+pub(super) struct Runnable {
+    pub kept: Vec<Value>,
+    pub held: Vec<Value>,
+}
+
+/// Split the `queued` items nothing in the queue holds, each with `t`, the epoch it became runnable.
+///
+/// Held on gate `live`: a requeue keeps its `sessions:`, and a pass started a second session on an
+/// item whose first sat idle (ar-8533). Held on gate `files`: an item that names a path another
+/// holds, and of several queued ones naming one path all but the first in queue order (the start
+/// order), since 9 dispatch fixes ran at once on 2026-12-14. One with work in flight is never held,
+/// nor a red, so work that waits on its fix is never stuck behind it. A job is no session: it takes
+/// no run unit, start_jobs starts it, and neither list has it.
+pub(super) fn split(
+    queued: &[Value],
+    holders: &[(String, String)],
+    live: &HashSet<String>,
+) -> Runnable {
+    let mut taken: HashMap<String, String> = holders
+        .iter()
+        .map(|(slug, key)| (key.clone(), slug.clone()))
+        .collect();
+    let mut out = Runnable::default();
+    for it in queued {
+        if *it.at("hold") != Value::Null || it.at("mode").as_str() == Some("job") {
+            continue;
+        }
+        let slug = it.at("slug").text();
+        let mut row = it.clone();
+        let text = |s: &str| Value::Str(s.to_string());
+        let mut held = None;
+        if let Some(sid) = words(it, "sessions").into_iter().find(|s| live.contains(s)) {
+            held = Some(vec![("gate", text("live")), ("by", Value::Str(sid))]);
+        } else if !in_flight(it) && !tagged(it, "red") {
+            let keys = lock_keys(it);
+            let other = |k: &&String| taken.get(*k).is_some_and(|by| *by != slug);
+            if let Some(k) = keys.iter().find(other) {
+                held = Some(vec![
+                    ("gate", text("files")),
+                    ("by", text(&taken[k])),
+                    ("lock", text(k)),
+                ]);
+            } else {
+                taken.extend(keys.into_iter().map(|k| (k, slug.clone())));
+            }
+        }
+        let list = match held {
+            Some(why) => {
+                row.put("held", Value::obj(why));
+                &mut out.held
+            }
+            None => &mut out.kept,
+        };
+        let t = it
+            .at("queued")
+            .as_str()
+            .and_then(|s| clock::from_utc_iso(s).ok());
+        row.put("t", t.map_or(Value::Null, |t| Value::Num(t as f64)));
+        list.push(row);
+    }
+    out
+}
+
+/// `split` over what this machine reads now: the active items' locks and its live Claude sessions.
+/// A failed read of those is refused, never taken for none live.
+pub(super) fn read(queued: &[Value], active: &[Value]) -> Result<Runnable, String> {
+    let live = agent_core::live::rows()
+        .map_err(|e| format!("live_ids: this machine's live sessions do not read ({e})"))?;
+    let live = agent_core::live::ids(&live).into_iter().collect();
+    Ok(split(queued, &holders(active), &live))
+}
+
+fn runnable_op(c: &Call) -> Result<i32, String> {
+    let want = need(c, "--want")?;
+    let active = json::slurp(
+        &c.read_file("active items", need(c, "--active")?)?,
+        "--active",
+    )?;
+    if want == "holders" {
+        let held = holders(&active);
+        return lines(held.iter().map(|(s, k)| format!("{s}\t{k}")).collect());
+    }
+    let queued = json::slurp(&c.stdin_text()?, "stdin")?;
+    let r = match read(&queued, &active) {
+        Ok(r) => r,
+        Err(why) => {
+            say(sys::TOOL, &why);
+            return Ok(1);
+        }
+    };
+    let rows = match want {
+        "kept" => r.kept,
+        "held" => r.held,
+        w => return Err(format!("runnable: --want {w} is not kept, held or holders")),
+    };
+    lines(rows.iter().map(Value::to_json).collect())
+}
+
+pub(crate) const OPS: &Ops = &[("runnable", &["--want", "--active"], 0, runnable_op)];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(text: &str) -> Value {
+        json::parse(text).unwrap()
+    }
+
+    fn named(task: &str) -> Vec<String> {
+        let it = Value::obj(vec![("task", Value::Str(task.into()))]);
+        named_paths(&it).into_iter().collect()
+    }
+
+    #[test]
+    fn a_path_is_named_by_its_extension_or_by_two_directories() {
+        assert_eq!(
+            named("fix lib/a.sh, and .local/bin/agent-land."),
+            [".local/bin/agent-land", "lib/a.sh"]
+        );
+        assert_eq!(named("a/b/c.d/e/f"), ["a/b/c.d"]);
+        assert_eq!(named("x/y.tar.gz (z/w.rs)"), ["x/y.tar", "z/w.rs"]);
+        assert_eq!(named("a/b.c/ next"), ["a/b.c"]);
+        assert_eq!(named("a/b/c/ next"), ["a/b/c"]);
+        // NEGATIVE CONTROLS: one directory with no extension, a path outside the repo, a url
+        assert!(named("read/write and /etc/a/b.conf ~/x/y.sh https://h.io/a/b.html").is_empty());
+    }
+
+    #[test]
+    fn a_gate_is_no_path_tagged_or_not() {
+        assert!(named("#at/2026-12-19/0900 #ask/abc/yes/x #pr/o/r/12").is_empty());
+        assert!(named("at/2026-12-19/0900 pr/o/r/12").is_empty());
+        // NEGATIVE CONTROL: a real directory of a gate's name is still a path
+        assert_eq!(
+            named("ask/after/x.md #at/2026-12-19/0900 b/c.md"),
+            ["ask/after/x.md", "b/c.md"]
+        );
+    }
+
+    #[test]
+    fn a_merge_step_locks_its_merge_and_an_apply_the_project_too() {
+        let keys = |s: &str| {
+            lock_keys(&item(&format!(
+                r#"{{"slug":"{s}","project":"P","task":"a/b.c"}}"#
+            )))
+        };
+        assert_eq!(keys("after-deploy-12-restart"), ["p/deploy-pr-12"]);
+        assert_eq!(
+            keys("after-merge-0a1b2c3-12-x"),
+            ["p/after-merge", "p/deploy-pr-12"]
+        );
+        assert_eq!(keys("after-merge-0a1b2-12-x"), ["p:a/b.c"]);
+        assert!(lock_keys(&item(
+            r#"{"slug":"v","project":"p","task":"a/b.c","tags":"x validate"}"#
+        ))
+        .is_empty());
+    }
+
+    #[test]
+    fn a_partial_waits_on_the_prs_no_landing_records() {
+        let it = item(r#"{"pr":"O/r#1 o/r#2","open_pr":"o/r#2 o/r#3","landed_by":"s=o/r#1"}"#);
+        assert_eq!(partial_rest(&it), ["o/r#2", "o/r#3"]);
+    }
+
+    #[test]
+    fn a_marker_frees_only_the_run_it_was_written_for() {
+        let at = clock::from_utc_iso("2026-12-01T00:00:00Z").unwrap();
+        let marks = Marks(HashMap::from([
+            ("w".to_string(), (Mark::Watch, at)),
+            ("l".to_string(), (Mark::Land, at)),
+        ]));
+        let none = HashSet::new();
+        let holds = |t: &str| marks.holds(&item(t), &none);
+        assert!(!holds(
+            r#"{"slug":"w","state":"review","pr":"o/r#1","merged":"abc","started":"2026-11-30T00:00:00Z"}"#
+        ));
+        assert!(holds(
+            r#"{"slug":"w","state":"review","pr":"o/r#1","merged":"abc","started":"2026-12-02T00:00:00Z"}"#
+        ));
+        assert!(holds(
+            r#"{"slug":"w","state":"review","pr":"o/r#1 o/r#2","merged":"abc"}"#
+        ));
+        assert!(!holds(
+            r#"{"slug":"l","state":"review","partial":"yes","pr":"o/r#1","landed_by":"x=o/r#1"}"#
+        ));
+        let open = r#"{"slug":"l","state":"review","partial":"yes","pr":"o/r#1"}"#;
+        assert!(holds(open));
+        assert!(!marks.holds(&item(open), &HashSet::from(["o/r#1".to_string()])));
+        // a queued item holds only with work in flight and no gate of its own
+        assert!(holds(
+            r#"{"slug":"q","state":"queued","pr":"o/r#1","hold":null}"#
+        ));
+        assert!(!holds(
+            r#"{"slug":"q","state":"queued","pr":"o/r#1","hold":"after:x"}"#
+        ));
+        assert!(!holds(r#"{"slug":"q","state":"queued","hold":null}"#));
+    }
+
+    #[test]
+    fn of_two_items_on_one_path_the_first_starts_and_a_red_never_waits() {
+        let q: Vec<Value> = [
+            r#"{"slug":"a","project":"p","task":"fix x/a.sh","queued":"2026-12-01T00:00:00Z"}"#,
+            r#"{"slug":"b","project":"p","task":"fix x/a.sh"}"#,
+            r#"{"slug":"c","project":"p","task":"fix x/held.sh"}"#,
+            r#"{"slug":"d","project":"p","task":"fix x/held.sh","tags":"red"}"#,
+            r#"{"slug":"e","project":"p","task":"fix x/held.sh","open_pr":"o/r#1"}"#,
+            r#"{"slug":"f","project":"p","sessions":"s0 s1"}"#,
+            r#"{"slug":"g","project":"p","hold":"at:x"}"#,
+            r#"{"slug":"h","project":"p","mode":"job"}"#,
+        ]
+        .map(item)
+        .into();
+        let r = split(
+            &q,
+            &[("z".into(), "p:x/held.sh".into())],
+            &HashSet::from(["s1".to_string()]),
+        );
+        let slugs = |v: &[Value]| v.iter().map(|i| i.at("slug").text()).collect::<String>();
+        assert_eq!(slugs(&r.kept), "ade");
+        assert_eq!(r.kept[0].at("t"), &Value::Num(1_796_083_200.0));
+        let why: Vec<String> = r.held.iter().map(|i| i.at("held").to_json()).collect();
+        assert_eq!(
+            why,
+            [
+                r#"{"gate":"files","by":"a","lock":"p:x/a.sh"}"#,
+                r#"{"gate":"files","by":"z","lock":"p:x/held.sh"}"#,
+                r#"{"gate":"live","by":"s1"}"#,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_list_is_read_once_for_its_ttl_and_a_failed_read_keeps_the_last() {
+        let dir = std::env::temp_dir().join(format!("locks-{}", std::process::id()));
+        let l = Lists(dir.clone());
+        let hour = Duration::from_secs(3600);
+        assert_eq!(l.get("k", hour, || Some("a\n\nb\n".into())), ["a", "b"]);
+        assert_eq!(l.get("k", hour, || panic!("served")), ["a", "b"]);
+        assert_eq!(l.get("k", Duration::ZERO, || None), ["a", "b"]);
+        assert!(l.get("none", hour, || None).is_empty());
+        assert!(l
+            .get("none", hour, || panic!("the miss is kept"))
+            .is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

@@ -5,12 +5,13 @@
 
 use super::due;
 use super::floor;
-use super::reply::{oneline, picked_option};
+use super::reply::picked_option;
 use super::route;
-use super::set::{pair, Pair};
 use super::state::{self, Said};
 use super::sys::{self, Env};
 use super::{err, Say, EX_BAD_CALL, EX_MISSING, EX_REFUSED};
+use crate::store::set::{pair, Pair};
+use crate::store::text::oneline;
 use agent_core::asks::{named_options, pipe_fields, Ask};
 use std::path::Path;
 

@@ -30,6 +30,8 @@ load 'fleet_dispatch_run_holds'
 @test "a worker start whose store sync fails on the worker says the worker store may not hold it" {
   game_ready
   worker '2.0 16 1 50'
+  # The fixture board row is not under test: the early promote would queue it and start it with the item, so the board starts empty.
+  : > "$NOTES_FIXTURE/rows.game.human"
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   echo 1 > "$NOTES_FIXTURE/systemd-run.rc"
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null

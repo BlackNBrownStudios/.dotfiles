@@ -130,9 +130,3 @@ sheet_row() {
 # close_row <project>: the human ticks every row of the project's sheet.
 close_row() { sed -i 's/^- \[ \]/- [x]/' "$HOME/.notes/lab/projects/current/$1/README.md"; }
 
-# in_loop_stub on|off: AGENT_ASK_SETTINGS_CMD as a settings command whose `get human.in_loop` prints the value.
-in_loop_stub() {
-  printf '#!/usr/bin/env bash\n[ "$1 $2" = "get human.in_loop" ] && { echo %s; exit 0; }\nexit 1\n' "$1" > "$BATS_TEST_TMPDIR/settings-stub"
-  chmod +x "$BATS_TEST_TMPDIR/settings-stub"
-  export AGENT_ASK_SETTINGS_CMD="$BATS_TEST_TMPDIR/settings-stub"
-}

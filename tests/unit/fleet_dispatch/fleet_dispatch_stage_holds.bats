@@ -81,17 +81,15 @@ setup_rows() {
 }
 
 # 2026-12-04: the promote after the pass walked the whole board again after the pass's fill had taken every row it offered, about 20s a pass for none (ar-7459).
-@test "promote_ready: after the pass's own fill, it does not walk the board again; a floor fill or a dry one does not count" {
+@test "promote_ready: after the pass's own fill, it does not walk the board again; a dry one does not count" {
   setup_rows
   DRY=0 JUDGE_RC='' FILL_DRAINED=1 run promote_ready
   assert_success
   assert_output --partial "promote: this pass's fill took every row the board offers"
   assert_equal "$(queued_slugs)" ''
-  # What sets it: a fill with no floor; one of a floor does not.
-  DRY=0 JUDGE_RC='' fill_day sprint
-  [ -z "$FILL_DRAINED" ] || fail "a floor fill read as a full one"
+  # What sets it: a real fill.
   DRY=0 JUDGE_RC='' fill_day
-  [ "$FILL_DRAINED" = 1 ] || fail "a fill with no floor did not say so"
+  [ "$FILL_DRAINED" = 1 ] || fail "a fill did not say so"
   # A dry fill never sets it.
   DRY=1 JUDGE_RC='' fill_day
   [ -z "$FILL_DRAINED" ] || fail "a dry fill read as a full one"
@@ -116,59 +114,6 @@ setup_rows() {
   run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_success
   assert_output ''
-}
-
-# human.in_loop on stops every stage with a hold, with the reason "human in loop", and writes no hold file (ar-8564).
-# set_in_loop <on|off> -- the value in force, as an override row the real `settings get` reads (the fixture registry).
-set_in_loop() { export SETTINGS_OVERRIDES="$SANDBOX/overrides"; printf 'human.in_loop|%s|1700000000||human\n' "$1" > "$SETTINGS_OVERRIDES"; }
-
-@test "human in loop on: stopped lists promote, dispatch and land as human in loop and never intake; off lists none; a real hold keeps its own words (ar-8564)" {
-  stub agent-hold 'exit 0'
-  set_in_loop on
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
-  assert_success
-  assert_line 'Promote held: human in loop. Clears when the human sets human.in_loop off.'
-  assert_line 'Dispatch held: human in loop. Clears when the human sets human.in_loop off.'
-  assert_line 'Land held: human in loop. Clears when the human sets human.in_loop off.'
-  refute_line --partial 'Intake'
-  # A hold that stands keeps its own who and why: the in-loop stop does not cover it.
-  hold_stages land
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
-  assert_line 'Land held since 2026-12-01T09:00:00Z by human: board audit. Clears with agent-hold release land.'
-  assert_line 'Promote held: human in loop. Clears when the human sets human.in_loop off.'
-  # NEGATIVE CONTROL: off, nothing is listed for this cause.
-  stub agent-hold 'exit 0'
-  set_in_loop off
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
-  assert_success
-  assert_output ''
-}
-
-@test "human in loop on: a fill moves no row, the human's own promote still passes, and an unreadable setting reads as off with a line on stderr (ar-8564)" {
-  setup_rows
-  stub agent-hold 'exit 0'
-  set_in_loop on
-  DRY=0 JUDGE_RC='' fill_day
-  assert_equal "$FILL_HELD" 'promote is held, so no row is promoted (promote since - by human.in_loop: human in loop)'
-  assert_equal "$(queued_slugs)" ''
-  export AGENT_CALLER_FAKE='{"kind":"human","tool":"fleet-dispatch"}'
-  _CALLER_LOADED=''
-  run cmd_promote --project game --agent --raw "- [ ] fix(game): wire the keys ga-1 $T #rbw/infra/x <!-- id:ga-1 -->"
-  assert_success
-  ls "$AGENT_QUEUE_DIR"/*/*-ga-1.md >/dev/null || fail "the human's promote queued nothing"
-  # Unreadable: the setting reads as off, and stage_held says why on stderr.
-  stub settings 'echo "settings: cannot read the settings registry" >&2; exit 1'
-  export STAGE_SETTINGS_BIN="$SANDBOX/bin/settings"
-  run --separate-stderr stage_held promote
-  assert_failure 1
-  assert_equal "$output" ''
-  [[ "$stderr" == *'human.in_loop cannot be read'*'so it reads as off'* ]] || fail "no stderr line: $stderr"
-  # With no STAGE_SETTINGS_BIN, `agent-core settings get` is the read, so a value it cannot give is off too.
-  unset STAGE_SETTINGS_BIN
-  stub agent-core 'echo "agent-core: human.in_loop is not set to on or off" >&2'
-  run --separate-stderr stage_held promote
-  assert_failure 1
-  [[ "$stderr" == *'human.in_loop cannot be read (agent-core: human.in_loop is not set'*'so it reads as off'* ]] || fail "no stderr line: $stderr"
 }
 
 @test "land held: reap closes the merged item but settles no row, and once released the same close takes it" {

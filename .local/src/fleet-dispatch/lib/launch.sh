@@ -551,7 +551,7 @@ resume_thread() {
 # claude. Candidates go in fit order and, within a fit, by their source's rank, lowest first (use it or
 # lose it): claude's is the rank of the account acct_room picked (its rc in the caller's ACCT_RC), every
 # other's the rank of its source in ACCT_ROWS. Claude needs an account with room. Another harness needs
-# its source's room, this machine (a fleet worker and a sandbox profile run claude only), an item it can
+# its source's room, an item it can
 # hold (takes_plan: a headless one that cannot resume takes no plan item), on a headless one never an
 # excluded kind of work (excluded_kind: deploy, prod, secrets and the rest, pinned or not, and none at
 # all while that list is unreadable), an item of a project its `projects` allowlist names when it has
@@ -564,11 +564,12 @@ resume_thread() {
 # unity_gate), pinned or not except the red-fix gate. A `metered`
 # harness (pay-per-use, GLM) is overflow: routed, it takes only a class it was promoted for or its trial
 # pick, only while no account has room, and only tier-1 work, so an unscored lane never spends on spare work.
-# Where the start lands must run the harness (place_harness_why): a placed worker's kit, or here the source's login.
+# It checks no machine: which machine runs the harness is route_place's, the one placement step (ar-11070).
+# ROUTE_CANDS lists every harness it allows, "<harness> <model>" a line in its order, set when it returns 0; ROUTE_HARNESS and ROUTE_MODEL are route_place's.
 # Refused, it returns 2 rather than 1 when claude was its one candidate (store claude-only), never on the trainee floor, whose candidates are its harness alone.
 route() {
-  local it="$1" verdict="$2" cands h m src tier pinned=0 overflow excl='' erc='' hl pwhy project trn why=()
-  ROUTE_HARNESS='' ROUTE_MODEL='' ROUTE_WHY=''
+  local it="$1" verdict="$2" cands h m src tier pinned=0 overflow excl='' erc='' hl pwhy project trn why=() ok=''
+  ROUTE_WHY=''
   project=$(jq -r '.project // ""' <<<"$it")
   item_pinned "$it" && pinned=1
   if [ "$pinned" = 1 ]; then cands=$(jq -c '[{harness: .agent, model: (.model // ""), fit: 0}]' <<<"$it")
@@ -594,8 +595,7 @@ route() {
   while read -r h m; do
     if [ "$h" = claude ]; then
       [ "${CLAUDE_FULL:-0}" = 0 ] || { why+=("claude: the Claude pace target is full"); continue; }
-      [ -z "${PLACE_HOST:-}" ] || host_runs "$PLACE_HOST" claude || { why+=("claude: placed on $PLACE_HOST, which does not run it (fleet-dispatch hosts)"); continue; }
-      [ "${ACCT_RC:-1}" = 0 ] && { ROUTE_HARNESS=claude; return 0; }
+      [ "${ACCT_RC:-1}" = 0 ] && { ok+="claude "$'\n'; continue; }
       why+=("claude: no account has room"); continue
     fi
     src=$(harness_source "$h") hl=0
@@ -608,7 +608,6 @@ route() {
     elif ! pwhy=$(harness_tier_why "$h" "$it"); then why+=("$h: $pwhy")
     elif [ -n "$(harness_sandbox "$h")" ] && ! pwhy=$(sandbox_item_why "$it" "$h" "$m" "$verdict"); then why+=("$h: $pwhy")
     elif [ -z "$m" ]; then why+=("$h: the item names no model: for it")
-    elif place_harness_why "$h" "$src"; then why+=("$h: $pwhy")
     elif ! takes_plan "$h" && [ "$(jq -r .mode <<<"$it")" = plan ]; then why+=("$h: runs headless and cannot resume, and this is a plan item")
     elif [ "$hl" = 1 ] && [ "$erc" = 0 ]; then why+=("$h: runs headless, and this is $excl work (excluded in $MATRIX)")
     elif [ "$hl" = 1 ] && [ "$erc" = 2 ]; then why+=("$h: runs headless, and the exclusion list $MATRIX is unreadable or has a bad match")
@@ -621,7 +620,7 @@ route() {
       ! { [ -n "$(harness_sandbox "$h")" ] && trainee_why "$it" "$h" >/dev/null; }; then
       why+=("$h: tier $tier is past the unattended ceiling")
     elif pwhy=$(source_held_why "$h" "$m" "$src"); then why+=("$h: $pwhy")
-    else ROUTE_HARNESS=$h ROUTE_MODEL=$m; return 0
+    else ok+="$h $m"$'\n'
     fi
   done < <(jq -r --slurpfile c <(printf '%s\n' "$cands") --arg d "${ACCT_DIR:-}" --slurpfile map "$HARNESSES" '. as $r | ($map[0].harnesses // {}) as $hs
       | $c[0] | map(.rank = (if .harness == "claude" then ([$r.accounts[]? | select(.dir == $d) | .rank] | first)
@@ -630,5 +629,6 @@ route() {
     # No readable map: claude is the one harness a start could launch.
     jq -r '.[] | select(.harness == "claude") | "claude "' <<<"$cands")
   ROUTE_WHY=$(printf '%s; ' "${why[@]}"); ROUTE_WHY=${ROUTE_WHY%; }
+  [ -z "$ok" ] || { ROUTE_CANDS=$ok; return 0; }
   [ "${TRAINEE_PASS:-0}" = 0 ] && dispatch_store claude-only <<<"$cands" && return 2; return 1   # mechanism: the trainee floor's own mark
 }

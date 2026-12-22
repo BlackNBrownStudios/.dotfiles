@@ -3,7 +3,7 @@
 
 /// The caches `warm::rest` and `warm::sidebar` fill, directly or through a read they make (Home's cards
 /// fill projects, costs, schedules, alerts, the session table and the board).
-const WARMED: [&str; 35] = [
+const WARMED: [&str; 36] = [
     "actions",
     "agents",
     "alerts",
@@ -22,6 +22,7 @@ const WARMED: [&str; 35] = [
     "infra",
     "intake",
     "judge-eval",
+    "lanes",
     "outbox-steps",
     "projects",
     "providers",

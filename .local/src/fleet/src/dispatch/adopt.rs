@@ -16,13 +16,14 @@
 
 use super::scope::workflow_scope;
 use super::sys::{
-    forge_pr, item_state, last_line, logline, map_path, pr_dir, ref_forge, show, split_ref, TOOL,
+    self, forge_pr, item_state, last_line, logline, map_path, pr_dir, ref_forge, show, split_ref,
+    TOOL,
 };
 use super::validate::hash6;
 use crate::ask::sys::{run, Opt};
 use crate::call::say;
-use crate::dispatch::conf::{Conf, EX_CONFIG};
 use crate::dispatch::key_text;
+use crate::dispatch_conf::{Conf, EX_CONFIG};
 use crate::json::{self, Value};
 
 /// What the verb reads before it adopts anything: the try cap its note names, the off projects
@@ -130,7 +131,7 @@ fn context(args: &[String]) -> Result<Ctx, (String, i32)> {
 /// every pass (adopt_due reads its time). A dir it cannot make or a stamp it cannot write is the
 /// next pass's adoption again, as the bash's `mkdir -p && touch` under `|| :` was.
 fn stamp_probe() {
-    let dir = super::sys::dir();
+    let dir = sys::dir();
     let _ = std::fs::create_dir_all(&dir);
     let f = std::fs::File::options()
         .create(true)
@@ -290,7 +291,8 @@ fn covered(cx: &Ctx, rf: &str, class: &str) -> Option<String> {
         return None;
     };
     if format!(" {} ", cx.off).contains(&format!(" {project} ")) {
-        logline(&format!("adopt-prs: PR {rf} is {class}, but no worker covers {project}: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human"));
+        let why = crate::switches::off_why(&project);
+        logline(&format!("adopt-prs: PR {rf} is {class}, but {why}"));
         return None;
     }
     Some(project)
@@ -325,7 +327,6 @@ fn queue(rf: &str, title: &str, project: &str, slug: &str) -> Option<Value> {
         "chore(review): land or close stranded PR {rf}\n\nPR {rf} ({title}) sat idle with no queue item, and its session has ended. Land it (fix-ci on a red or a conflict, then agent-land), or close it with a one-line comment naming what superseded it. Never close one whose branch holds work not on its base.\n"
     );
     let words = [
-        "agent-queue",
         "add",
         "--project",
         project,
@@ -336,13 +337,8 @@ fn queue(rf: &str, title: &str, project: &str, slug: &str) -> Option<Value> {
         "--from",
         "auto:adopt",
     ];
-    let o = Opt {
-        stdin: Some(&task),
-        capture_err: true,
-        env: &[("AGENT_QUEUE_START", "0")],
-        ..Opt::default()
-    };
-    let r = run(&words, &o);
+    let add = sys::queue(&words).stdin(&task);
+    let r = sys::queue_ran(add.env("AGENT_QUEUE_START", "0"));
     if !r.ok() {
         say(
             TOOL,
@@ -359,10 +355,7 @@ fn queue(rf: &str, title: &str, project: &str, slug: &str) -> Option<Value> {
 /// Stamp the owner on the filed item; one the queue will not stamp is cancelled, false.
 fn stamp(cx: &Ctx, it: &Value, slug: &str, rf: &str, owner: &str, try1: &str, class: &str) -> bool {
     let label = if owner == "fix" { "fix-ci" } else { owner };
-    let mut words: Vec<String> = ["agent-queue", "set", slug]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+    let mut words: Vec<String> = vec!["set".into(), slug.into()];
     words.push(format!("pr={rf}"));
     words.push(format!("pr_owner={owner}"));
     words.push(format!("{owner}_tries=1 {try1}"));
@@ -379,12 +372,7 @@ fn stamp(cx: &Ctx, it: &Value, slug: &str, rf: &str, owner: &str, try1: &str, cl
         cx.tries
     ));
     let w: Vec<&str> = words.iter().map(String::as_str).collect();
-    let o = Opt {
-        mute: true,
-        env: &[("AQ_PR_PROVEN", "1")],
-        ..Opt::default()
-    };
-    if run(&w, &o).ok() {
+    if sys::queue_quiet(sys::queue(&w).env("AQ_PR_PROVEN", "1")) == 0 {
         return true;
     }
     say(
@@ -392,7 +380,7 @@ fn stamp(cx: &Ctx, it: &Value, slug: &str, rf: &str, owner: &str, try1: &str, cl
         &format!("adopt-prs: queued {slug} but could not stamp its PR {rf}, so it is cancelled"),
     );
     let why = format!("adopt-prs could not stamp its PR {rf}");
-    super::sys::cancel_item(slug, &why);
+    sys::cancel_item(slug, &why);
     false
 }
 
@@ -439,10 +427,7 @@ pub fn row_key(it: &Value) -> String {
 /// after the rechecks, so they are no new probe for adopt_due. A unit still running from an
 /// earlier pass makes the start fail: that recheck covers this one.
 fn recheck(watches: &str) {
-    let stamp = super::sys::dir()
-        .join("adopt-prs")
-        .to_string_lossy()
-        .into_owned();
+    let stamp = sys::dir().join("adopt-prs").to_string_lossy().into_owned();
     let path = format!(
         "--setenv=PATH={}",
         std::env::var("PATH").unwrap_or_default()

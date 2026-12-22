@@ -1,20 +1,21 @@
-//! The fleet's workers as `fleet-dispatch hosts` shows them and the hosts snapshot carries them:
-//! each `host_rows` line as the line a human reads, and each worker's session failure rate.
+//! The fleet's machines as `fleet-dispatch hosts` shows them and the hosts snapshot carries them:
+//! each `host_rows` line as the line a human reads, and each machine's session failure rate.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! hosts-text                             host_rows' JSON lines -> one line a worker (hosts.sh)
+//! hosts-text                             host_rows' JSON lines -> one line a machine (hosts.sh)
 //! host-fails --days N [--me H --ten E]   `agent-queue list --json --state done` -> each worker's failure rate; `{}` for a list that does not read (hosts.sh)
+//! holder-row --name N --machine W --open 1|'' --read E --boot E --alerts A --fails F < headroom   the lease holder's snapshot figures (hosts.sh)
 //! mem-figure --settle S [--default KB] < mem   the kB one settled session is charged: the mean of the `s <kB> <age>` lines of a cmd_mem section at least S seconds old, else KB, else nothing (hosts.sh)
 //! cpuset-count LIST                      how many CPUs a cpuset list ("1-7,9-15") names; nothing for an empty or malformed one (hosts.sh)
 
-use super::op::{int, Ops};
+use super::op::{int, item, Ops};
 use crate::call::{emit, need, Call};
 use crate::clock;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
 
-/// `hosts-text`: one tab-separated line a worker from host_rows' JSON lines (`hosts --json`): its
-/// name, ssh dest, placement, free over size, then why it takes none (or `open`), and its stuck
+/// `hosts-text`: one tab-separated line a machine from host_rows' JSON lines (`hosts --json`): its
+/// name, ssh dest, placement (or that it holds the lease), free over size, then why it takes none (or `open`), and its stuck
 /// starts, kit, harnesses, missing checkouts and k3s bookings when it has any.
 pub fn hosts_text(rows: &[Value]) -> String {
     rows.iter().map(|r| host_line(r) + "\n").collect()
@@ -30,8 +31,10 @@ fn host_line(r: &Value) -> String {
     let mut s = format!(
         "{}\t{}\t{}\t{}/{} free\t",
         r.at("name").text(),
-        r.at("dest").text(),
-        if r.at("place").truthy() {
+        json::or_dash(r.at("dest")),
+        if r.at("holder").truthy() {
+            "holds the lease"
+        } else if r.at("place").truthy() {
             "placed"
         } else {
             "not placed"
@@ -59,7 +62,7 @@ fn host_line(r: &Value) -> String {
     if let Some(h) = list("harness_ready") {
         s += &format!("; runs {h}");
     }
-    if *r.at("harness_why") != empty {
+    if *r.or("harness_why", &empty) != empty {
         s += &format!("; cannot run {}", r.at("harness_why").text());
     }
     if let Some(m) = list("missing") {
@@ -156,6 +159,62 @@ pub fn host_fails(items: &[Value], since: &str, me: &str, ten: Option<&Value>) -
     Value::Obj(out)
 }
 
+/// `holder-row`: the snapshot's figures for the lease holder, from the pass's headroom `hr`. Its size
+/// and free slots are units_max (its live units plus the ones its memory and the pace target leave)
+/// and slots_free, room_why the headroom's, which goes with that size; each null when unread. `why`
+/// is the gate that held the pass (`held`); when that held nothing, the hold this machine's own pace
+/// puts on local starts (`machine`); and when that is empty too, `full_why` (ar-8387). `probed` is
+/// when that why was read, left out when unknown so the probe's own stands: `read`, the headroom's mtime, for its held, which a kick does not
+/// rewrite, and `now` for `machine`. `open`: a worker is open, so workers take what is held here.
+fn holder_row(hr: &Value, machine: &str, open: bool, read: Value, now: i64) -> Value {
+    let takes = if open { "; workers take them" } else { "" };
+    let held = hr.at("held").as_str().unwrap_or("");
+    let (why, probed) = if !held.is_empty() {
+        (held.into(), read)
+    } else if !machine.is_empty() {
+        let why = format!("starts here held: {machine}{takes}");
+        (why, Value::Num(now as f64))
+    } else {
+        (full_why(hr).map_or_else(String::new, |w| w + takes), read)
+    };
+    let num = |v: &Value| v.as_f64().map_or(Value::Null, Value::Num);
+    let free = hr.at("slots_free").as_f64();
+    let mut row = Value::obj(vec![
+        ("holder", Value::Bool(true)),
+        ("max_live", num(hr.or("units_max", hr.at("max_live")))),
+        ("free", free.map_or(Value::Null, |n| Value::Num(n.max(0.0)))),
+        ("why", Value::Str(why)),
+        ("room_why", hr.at("room_why").clone()),
+    ]);
+    if probed != Value::Null {
+        row.put("probed", probed);
+    }
+    row
+}
+
+/// Why the holder takes no start of its own with nothing held: no run unit is free, for its memory
+/// when that sets the size below the pace target. None while one is free or the figures are unread.
+fn full_why(hr: &Value) -> Option<String> {
+    let max = hr.at("units_max").as_f64()?;
+    hr.at("slots_free").as_f64().filter(|n| *n <= 0.0)?;
+    let mem = hr.at("max_live").as_f64().is_some_and(|m| max < m);
+    let lead = if mem {
+        "memory room full"
+    } else {
+        "run units full"
+    };
+    let used = match hr.at("live_runs").as_f64() {
+        None => format!("the {max} run units are used"),
+        Some(n) if n >= max => format!("{n} run units of {max}"),
+        Some(n) => format!("{n} run units and the sessions waiting on the human of {max}"),
+    };
+    let room = match hr.at("room_why").as_str() {
+        Some(r) if mem && !r.is_empty() => format!(" (this machine's memory: {r})"),
+        _ => String::new(),
+    };
+    Some(format!("{lead}: {used}{room}"))
+}
+
 /// The memory, kB, one settled session is charged: the mean of the `s <kB> <age>` lines of a
 /// `cmd_mem` section whose age is at least `settle` seconds, whole kB, when that is a kB or more
 /// (`mem_figure`).
@@ -198,6 +257,39 @@ pub(crate) const OPS: &Ops = &[
         Ok(0)
     }),
     ("host-fails", &["--days", "--me", "--ten"], 0, host_fails_op),
+    (
+        "holder-row",
+        &[
+            "--name",
+            "--machine",
+            "--open",
+            "--read",
+            "--boot",
+            "--alerts",
+            "--fails",
+        ],
+        0,
+        |c| {
+            let flag = |k: &str| c.flag(k).unwrap_or("");
+            let num = |k: &str| json::tonumber(flag(k)).unwrap_or(Value::Null);
+            let (hr, now) = (item(c)?, clock::now());
+            let mut row = holder_row(
+                &hr,
+                flag("--machine"),
+                !flag("--open").is_empty(),
+                num("--read"),
+                now,
+            );
+            let alerts = flag("--alerts").lines().map(|l| Value::Str(l.into()));
+            let fails = json::parse(flag("--fails")).ok_or("holder-row: --fails is no JSON")?;
+            row.put("name", Value::Str(need(c, "--name")?.into()));
+            row.put("boot", num("--boot"));
+            row.put("alerts", Value::Arr(alerts.collect()));
+            row.put("fails", fails.at(flag("--name")).clone());
+            emit(row.to_json());
+            Ok(0)
+        },
+    ),
     ("mem-figure", &["--settle", "--default"], 0, |c| {
         let settle = need(c, "--settle")?
             .parse()
@@ -234,14 +326,14 @@ fn host_fails_op(c: &Call) -> Result<i32, String> {
 // ---- the `hosts` verb ----
 
 /// How long the last pass's hosts snapshot answers `hosts`: DISPATCH_KEPT_MIN minutes. The same 45
-/// as PASS_STALE_MIN in the bash entry, which headroom and stats still read through kept_read until
-/// they are native (a test fails if the two drift).
-const KEPT_MIN: i64 = 45; // mechanism: three passes of the dispatch timer, so one missed pass is no gap
+/// as PASS_STALE_MIN in the bash entry, which headroom still reads through kept_read until it is
+/// native (a test fails if the two drift).
+pub(super) const KEPT_MIN: i64 = 45; // mechanism: three passes of the dispatch timer, so one missed pass is no gap
 
 /// `fleet-dispatch hosts [--json] [--live]`, native for the read of the last probe's snapshot
 /// (HOSTS_SNAP, a pass's or a kick's) while it is under DISPATCH_KEPT_MIN old: a read now probes
 /// every worker, 66 s on the lease holder at load 30 (2026-12-08, ar-7988). That kept read has no
-/// lease status, holder room, stuck count (the pass runs no ssh for it) or unplaceable items;
+/// lease status, stuck count (the pass runs no ssh for it) or unplaceable items;
 /// `--live` reads now. A call the snapshot cannot answer (live, stale, missing, or this machine
 /// not the lease holder, whose snapshot is the one to read) is the bash entry's, which hops to the
 /// holder or probes every worker.
@@ -259,7 +351,7 @@ pub fn verb(args: &[String]) -> i32 {
         kept_rows(&snap, min, clock::now())
     };
     match kept {
-        Some((rows, at)) if reads_here() => {
+        Some((rows, at)) if super::hop::reads_here() => {
             print_kept(&rows, at, json);
             0
         }
@@ -267,9 +359,8 @@ pub fn verb(args: &[String]) -> i32 {
     }
 }
 
-/// The workers of a snapshot a pass wrote at most `min` minutes ago (find -mmin -N: its age
-/// rounded up to a whole minute is under N), the holder's own row left out, and when it was
-/// written. None for a missing, empty, stale or unreadable one, or no minutes.
+/// The machines of a snapshot a pass wrote at most `min` minutes ago (find -mmin -N: its age
+/// rounded up to a whole minute is under N), and when it was written. None for a missing, empty, stale or unreadable one, or no minutes.
 fn kept_rows(snap: &str, min: i64, now: i64) -> Option<(Vec<Value>, i64)> {
     let meta = std::fs::metadata(snap).ok().filter(|m| m.len() > 0)?;
     let at = meta
@@ -287,21 +378,7 @@ fn kept_rows(snap: &str, min: i64, now: i64) -> Option<(Vec<Value>, i64)> {
         Value::Obj(kv) => kv.into_iter().map(|(_, v)| v).collect(),
         _ => return None,
     };
-    let rows = rows
-        .into_iter()
-        .filter(|r| *r.at("holder") != Value::Bool(true))
-        .collect();
     Some((rows, at))
-}
-
-/// reads_here: this machine is where the read is answered: a hop's own call, or the fleet lease is
-/// not held by another (`fleet-lease held` says 1 only then).
-fn reads_here() -> bool {
-    if std::env::var("FLEET_DISPATCH_HOP").is_ok_and(|v| !v.is_empty()) {
-        return true;
-    }
-    let lease = super::worker::setting("FLEET_LEASE", || "fleet-lease".into());
-    crate::ask::sys::run(&[&lease, "held"], &crate::ask::sys::Opt::silent()).code != 1
 }
 
 fn print_kept(rows: &[Value], at: i64, json: bool) {
@@ -376,6 +453,63 @@ mod tests {
             hosts_text(&rows(held)),
             "w3\tw3\tplaced\t1/2 free\tdown; kubectl failed, so its room is the whole-machine check\n"
         );
+        // The lease holder's row says so in place of its placement; one the roster does not list has no dest.
+        let own = r#"{"name":"me","holder":true,"max_live":28,"free":23,"why":"","kit":["claude"],"harness_ready":["nim"],"harness_why":""}"#;
+        assert!(hosts_text(&rows(own))
+            .starts_with("me\t-\tholds the lease\t23/28 free\topen; has claude; runs nim"));
+        // A row of figures alone, as the snapshot holds for an unlisted holder.
+        let bare = r#"{"name":"me","holder":true,"max_live":28,"free":23,"why":""}"#;
+        assert_eq!(
+            hosts_text(&rows(bare)),
+            "me\t-\tholds the lease\t23/28 free\topen\n"
+        );
+    }
+
+    #[test]
+    fn the_holder_s_figures_name_the_hold_then_this_machine_s_pace_then_its_full_units() {
+        let row = |hr: &str, machine: &str, open: bool| {
+            holder_row(&json::parse(hr).unwrap(), machine, open, Value::Num(5.0), 9).to_json()
+        };
+        // The gate that held the pass wins over the machine's hold, read when the headroom was.
+        assert_eq!(
+            row(
+                r#"{"max_live":50,"units_max":6,"slots_free":-1,"held":"slots full","room_why":"2 GiB"}"#,
+                "load",
+                true
+            ),
+            r#"{"holder":true,"max_live":6,"free":0,"why":"slots full","room_why":"2 GiB","probed":5}"#
+        );
+        assert_eq!(
+            row(r#"{"max_live":50,"slots_free":34,"held":""}"#, "load", true),
+            r#"{"holder":true,"max_live":50,"free":34,"why":"starts here held: load; workers take them","room_why":null,"probed":9}"#
+        );
+        // NEGATIVE CONTROL: an unread headroom is nulls, which clear the probe's figures, never a 0; its
+        // read time is left out, so the probe's stands.
+        assert_eq!(
+            holder_row(&Value::Null, "", true, Value::Null, 9).to_json(),
+            r#"{"holder":true,"max_live":null,"free":null,"why":"","room_why":null}"#
+        );
+    }
+
+    #[test]
+    fn a_holder_with_no_free_unit_says_whether_its_memory_or_the_target_is_full() {
+        let why = |hr: &str| full_why(&json::parse(hr).unwrap());
+        assert_eq!(
+            why(r#"{"max_live":50,"units_max":6,"live_runs":8,"slots_free":0,"room_why":"6 GiB"}"#)
+                .unwrap(),
+            "memory room full: 8 run units of 6 (this machine's memory: 6 GiB)"
+        );
+        assert_eq!(
+            why(r#"{"max_live":50,"units_max":6,"live_runs":4,"slots_free":0}"#).unwrap(),
+            "memory room full: 4 run units and the sessions waiting on the human of 6"
+        );
+        assert_eq!(
+            why(r#"{"max_live":6,"units_max":6,"slots_free":0,"room_why":"6 GiB"}"#).unwrap(),
+            "run units full: the 6 run units are used"
+        );
+        // NEGATIVE CONTROL: a free unit, or a size that is unread, names nothing.
+        assert_eq!(why(r#"{"units_max":6,"slots_free":2}"#), None);
+        assert_eq!(why(r#"{"slots_free":0}"#), None);
     }
 
     fn items() -> Vec<Value> {
@@ -460,7 +594,7 @@ mod tests {
     }
 
     #[test]
-    fn a_snapshot_answers_while_it_is_younger_than_the_minutes_and_leaves_the_holder_out() {
+    fn a_snapshot_answers_while_it_is_younger_than_the_minutes_the_holder_s_row_with_it() {
         let s = crate::test_util::Scratch::new("kept");
         let snap = s.0.join("hosts.json");
         std::fs::write(
@@ -472,8 +606,8 @@ mod tests {
         let at = std::fs::metadata(&snap).unwrap().modified().unwrap();
         let at = at.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
         let (rows, t) = kept_rows(p, 45, at + 60).unwrap();
-        assert_eq!((rows.len(), t), (1, at));
-        assert_eq!(rows[0].at("name").text(), "a");
+        assert_eq!((rows.len(), t), (2, at));
+        assert_eq!(rows[1].at("name").text(), "me");
         // NEGATIVE CONTROL: a snapshot 45 minutes old, or minutes of 0 (read now), is no answer
         assert!(kept_rows(p, 45, at + 45 * 60).is_none());
         assert!(kept_rows(p, 0, at).is_none());

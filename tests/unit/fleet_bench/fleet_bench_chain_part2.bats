@@ -113,24 +113,23 @@ LIB
   restore() { cp "$SANDBOX/items.ok" "$SANDBOX/items.jsonl"; cp "$DONE.ok" "$DONE"; cp "$BJSON.ok" "$BJSON"; cp "$PJSON.ok" "$PJSON"
               printf 'PASS  map is valid JSON\n' > "$BENCH_DOCTOR_LAST"; }
   check() { run "$SUBJECT" chain --check; assert_failure 1; assert_output "$1"; restore; }
-  # a merged PR no item names: coverage drops and it counts as untracked
+  # a merged PR no item names
   ci_row '{repo: "o/r", number: 8, session_id: "h1", merged_epoch: ($t - 3600), ci_red: 0}'
-  check "$(printf '%s\n' 'ledger_coverage 0.667 (min 0.95)' 'untracked_merged_prs 1 (max 0)')"
+  check 'untracked_merged_prs 1 (max 0)'
   sed -i '$d' "$FLEET_BENCH_DIR/pr-ci.jsonl"
   # a bare number names no repo, so it credits nothing
   sed -i 's|o/other#9|9|' "$DONE"
-  check "$(printf '%s\n' 'ledger_coverage 0.5 (min 0.95)' 'untracked_merged_prs 1 (max 0)')"
+  check 'untracked_merged_prs 1 (max 0)'
   # a started row no active item names
-  jq -c '.rows += [{project: "game", owner: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+  orphan_row
   check 'board_orphan_started 1 (max 0)'
   # under the orphan pass's DISPATCH_REAP_GRACE a row counts only once seen orphaned on every count for the grace, the
   # pass's own first-sighting rule: one read of the queue and the board can catch a row between two writes (an item done
   # before agent-land closes its row, a start before its add, a gated owner missing from one board read; ar-6517, 8 fixes
   # that each carved out one window). With no grace in the conf it is the strict count, as above.
-  g5() { jq -c '.rows += [{project: "game", owner: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"; }
   seen="$FLEET_BENCH_DIR/chain.orphans.tsv"
   printf 'DISPATCH_REAP_GRACE=600\n' > "$BENCH_DISPATCH_CONF"
-  rm -f "$seen"; g5
+  rm -f "$seen"; orphan_row
   run "$SUBJECT" chain --check
   assert_success
   assert_equal "$(cat "$seen")" "$(printf '%s\ngame:g-5\t%s' "$T0" "$T0")"
@@ -147,7 +146,7 @@ LIB
   BENCH_NOW=$((T0 + 700)) run "$SUBJECT" chain --check
   assert_success
   assert_equal "$(cat "$seen")" $((T0 + 700))
-  g5
+  orphan_row
   BENCH_NOW=$((T0 + 900)) run "$SUBJECT" chain --check
   assert_success
   # a sighting from a count CHAIN_ORPHAN_GAP_S (2h) or more ago restarts: the counts between say nothing of the row;
@@ -157,12 +156,12 @@ LIB
   assert_success
   printf '%s\ngame:g-5\t%s\n' $((T0 - 3600)) $((T0 - 7200)) > "$seen"
   check 'board_orphan_started 1 (max 0)'
-  rm -f "$BENCH_DISPATCH_CONF"; g5
+  rm -f "$BENCH_DISPATCH_CONF"; orphan_row
   check 'board_orphan_started 1 (max 0)'
   rm -f "$BENCH_INGEST"
   # while a store sync is behind (store-sync-fresh's probe fails), a row closed on another host reads as an orphan here,
   # so the KPI is unreadable, never a trip, and says which sync (ar-6517: razer-laptop's notes stalled 11:08 to 16:54)
-  jq -c '.rows += [{project: "game", owner: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+  orphan_row
   printf '#!/usr/bin/env bash\necho "this machine: store sync current: last COMPLETE 0 min ago (limit 30)"\necho "notes store sync stuck: a merge conflict"\nexit 1\n' > "$SANDBOX/bin/sync-stub"
   chmod +x "$SANDBOX/bin/sync-stub"
   BENCH_SYNC_CMD=sync-stub run "$SUBJECT" chain --check
@@ -288,13 +287,6 @@ LIB
   run "$SUBJECT" chain
   assert_line 'ownerless_running: parked'
   check 'ownerless_running 1 (max 0)'
-  # agent rows filed under no epic, in a project with an open epic or in one with none yet;
-  # a project automation does not manage is left out
-  jq -c '.rows += [{project: "game", owner: "agent", state: "open", id: "g-6", type: "fix", tags: []},
-                   {project: "new", owner: "agent", state: "open", id: "n-1", type: "fix", tags: []},
-                   {project: "new", owner: "agent", state: "open", id: "n-2", type: "fix", tags: []},
-                   {project: "off", owner: "agent", state: "open", id: "o-1", type: "fix", tags: [], automation: false}]' "$BJSON.ok" > "$BJSON"
-  check 'epic_linked_share 0.4 (min 0.5)'
   # an open epic whose every leaf is done, waiting on proof of its outcome
   jq -c '.[0].epics[0].open = 0' "$PJSON.ok" > "$PJSON"
   check 'landed_unverified 1 (max 0)'
@@ -398,48 +390,6 @@ LIB
   BENCH_VERDICTS_CMD=false run "$SUBJECT" chain --json
   run jq -c '.next_up_blocked["7d"]' <<<"$output"
   assert_output 'null'
-  # a triaged #urgent agent row filed five days ago and not yet started
-  jq -c --arg d "$(date -u -d "@$((T0 - 5 * 86400))" +%F)" '.rows += [{project: "tools", owner: "agent", state: "open", id: "t-2", priority: "urgent", since: $d, tags: []},
-     {project: "tools", owner: "agent", state: "open", id: "t-3", priority: "urgent", untriaged: true, since: "2026-01-01", tags: []}]' "$BJSON.ok" > "$BJSON"
-  run "$SUBJECT" chain
-  assert_line --partial 'stale_urgent_d: oldest is tools:t-2, filed '
-  check 'stale_urgent_d 5 (max 3)'
-  # an urgent row an #after/ or #at/ gate still holds cannot start, so its age is no fault (db-972, ar-10528)
-  GATES="$SANDBOX/gates.jsonl"
-  printf '#!/usr/bin/env bash\ncat %q\nexit 3\n' "$GATES" > "$SANDBOX/bin/gates-stub"; chmod +x "$SANDBOX/bin/gates-stub"
-  jq -cn '{tag: "after/t-9", state: "pending", why: "after t-9 (open)"}, {tag: "at/2026-12-19/0900", state: "pending", why: "at 2026-12-19 09:00"}' > "$GATES"
-  jq -c --arg d "$(date -u -d "@$((T0 - 5 * 86400))" +%F)" '.rows += [{project: "tools", owner: "agent", state: "open", id: "t-2", priority: "urgent", since: $d, tags: ["after/t-9"]},
-     {project: "tools", owner: "agent", state: "open", id: "t-4", priority: "urgent", since: $d, tags: ["at/2026-12-19/0900"]}]' "$BJSON.ok" > "$BJSON.gated"
-  cp "$BJSON.gated" "$BJSON"
-  BENCH_GATE_STATE_CMD=gates-stub run "$SUBJECT" chain --json
-  run jq -c '[.stale_urgent_d["7d"], .urgent_per_board["7d"]]' <<<"$output"
-  assert_output '[0,0]'
-  # negative control: once the gate clears the row counts, and a gate other than #after/ or #at/ (or a grant line) holds none out
-  jq -cn '{tag: "after/t-9", state: "clear", why: ""}, {tag: "at/2026-12-19/0900", state: "pending", why: "at 2026-12-19 09:00"},
-    {tag: "hold/x", state: "pending", why: "held"}, {tag: "after/t-8", state: "pending", why: "", row: "t-5"}' > "$GATES"
-  jq -c --arg d "$(date -u -d "@$((T0 - 5 * 86400))" +%F)" '.rows += [{project: "tools", owner: "agent", state: "open", id: "t-5", priority: "urgent", since: $d, tags: ["after/t-8", "hold/x"]}]' "$BJSON.gated" > "$BJSON"
-  BENCH_GATE_STATE_CMD=gates-stub run "$SUBJECT" chain --json
-  run jq -c '[.stale_urgent_d["7d"], .urgent_per_board["7d"]]' <<<"$output"
-  assert_output '[5,2]'
-  # and gates that cannot be read are ?, never 0
-  cp "$BJSON.gated" "$BJSON"
-  BENCH_GATE_STATE_CMD=false run "$SUBJECT" chain --json
-  run jq -c '[.stale_urgent_d["7d"], .urgent_per_board["7d"]]' <<<"$output"
-  assert_output '[null,null]'
-  restore
-  # six triaged #urgent rows live on one board, past the cap of five (ar-2943)
-  jq -c '.rows += [range(1; 7) | {project: "tools", owner: "agent", state: "open", id: "u-\(.)", priority: "urgent", tags: ["of/t-0"]}]
-     + [{project: "game", owner: "agent", state: "open", id: "gu-1", priority: "urgent", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
-  run "$SUBJECT" chain
-  assert_line 'urgent_per_board: tools 6, game 1'
-  check 'urgent_per_board 6 (max 5)'
-  # negative control: five on a board is the cap, and an untriaged or a closed row is not counted
-  jq -c '.rows += [range(1; 6) | {project: "tools", owner: "agent", state: "open", id: "u-\(.)", priority: "urgent", tags: ["of/t-0"]}]
-     + [{project: "tools", owner: "agent", state: "open", id: "u-6", priority: "urgent", untriaged: true, tags: ["of/t-0"]},
-        {project: "tools", owner: "agent", state: "done", id: "u-7", priority: "urgent", tags: []}]' "$BJSON.ok" > "$BJSON"
-  run "$SUBJECT" chain --check
-  assert_success
-  restore
   # closed rows past the Done window in a project the sweep manages
   jq -c '.projects[0].done_old = 2' "$BJSON.ok" > "$BJSON"
   check 'done_inline_old 2 (max 0)'
@@ -455,13 +405,13 @@ LIB
   rm -f "$FLEET_BENCH_DIR"/chain.*.counts
   local w k
   for w in 60 120 180; do
-    for k in ledger_coverage untracked_merged_prs merged_open_rows wants_unstamped reds_unfixed; do
+    for k in untracked_merged_prs merged_open_rows reds_unfixed; do
       SENTINEL_SINCE=$((T0 - w)) run "$SUBJECT" chain --check --kpi "$k"
       [ "$status" -le 2 ] || fail "$k: exit $status: $output"
     done
     # the watermark's file holds the sections that read it and nothing else: no lead-time, pipeline or local section ran
     assert_equal "$(head -1 "$FLEET_BENCH_DIR/chain.$((T0 - w)).counts")" "$T0"
-    grep -q '^ledger_coverage=' "$FLEET_BENCH_DIR/chain.$((T0 - w)).counts" || fail "no ledger_coverage in the count for $w"
+    grep -q '^untracked_merged_prs=' "$FLEET_BENCH_DIR/chain.$((T0 - w)).counts" || fail "no untracked_merged_prs in the count for $w"
     grep -q '^reds_unfixed=' "$FLEET_BENCH_DIR/chain.$((T0 - w)).counts" || fail "no reds_unfixed in the count for $w"
     ! grep -qE '^(request_to_live_h|doctor_fail|chain_drift)=' "$FLEET_BENCH_DIR/chain.$((T0 - w)).counts" || fail "a full count ran for the watermark $w"
   done
@@ -471,14 +421,13 @@ LIB
   [ "$status" -le 2 ] || fail "doctor_fail: exit $status: $output"
   assert_equal "$(head -1 "$FLEET_BENCH_DIR/chain.0.counts")" "$T0"
   # a probe naming a fix key and another key under a watermark grades both: the other from the full count, the fix key from its own
-  printf '%s\n' uncaused_close_share_max=0.02 >> "$KPI_THRESHOLDS"
-  item f2 done high board:game:g-4 "{\"status\":\"failed\",\"finished\":\"$(date -u -d "@$((T0 - 3600))" +%FT%TZ)\"}" > "$DONE"
+  cp "$BJSON" "$BJSON.ok" && orphan_row
   rm -f "$FLEET_BENCH_DIR"/chain.*.counts
-  SENTINEL_SINCE=$((T0 - 60)) run "$SUBJECT" kpi --check '^(uncaused_close_share|merged_open_rows)$'
+  SENTINEL_SINCE=$((T0 - 60)) run "$SUBJECT" kpi --check '^(board_orphan_started|merged_open_rows)$'
   assert_failure 1
-  assert_output --partial 'uncaused_close_share 1 '
+  assert_output --partial 'board_orphan_started 1 '
   refute_output --partial 'unreadable'
-  grep -q '^uncaused_close_share=1$' "$FLEET_BENCH_DIR/chain.0.counts" || fail "the full count lacks the other key"
+  grep -q '^board_orphan_started=1$' "$FLEET_BENCH_DIR/chain.0.counts" || fail "the full count lacks the other key"
 }
 
 @test "chain: every function that reads FIX_SINCE is a known reader, so CHAIN_FIX_KEYS names each chain KPI a watermark changes (ar-7458)" {
@@ -487,10 +436,11 @@ LIB
   readers=$(awk 'FNR == 1 { fn = "" } /^[a-z_]+\(\) *\{/ { fn = $1; sub(/\(\).*/, "", fn) } !/^ *#/ && /FIX_SINCE/ && fn != "" { print fn }' "$lib"/lib/*.sh | sort -u | tr '\n' ' ')
   # pipeline_check reads it for chain-lag, a pipeline watch, not a chain KPI: it hands it to agent-queue stats --fix-since (ar-9864)
   # reds_counts is a store op now (P247): its native read, native/conf.rs fix_since, keeps reds_unfixed in CHAIN_FIX_KEYS
-  assert_equal "$readers" "chain_links chain_snapshot pipeline_check wants_stats "
+  # chain_counts hands it to the native count (--fix-since), whose chain-links and reds-counts read it
+  assert_equal "$readers" "chain_counts chain_snapshot pipeline_check "
   grep -q 'FIX_SINCE' "$REPO_ROOT/.local/src/fleet/src/bench/native/conf.rs" || fail "the native reds_counts no longer reads FIX_SINCE: drop reds_unfixed below"
   # the list the test above walks is the one chain_snapshot reads
-  assert_equal "$(sed -n 's/^CHAIN_FIX_KEYS="\(.*\)".*/\1/p' "$lib/fleet-bench")" "ledger_coverage untracked_merged_prs merged_open_rows wants_unstamped reds_unfixed"
+  assert_equal "$(sed -n 's/^CHAIN_FIX_KEYS="\(.*\)".*/\1/p' "$lib/fleet-bench")" "untracked_merged_prs merged_open_rows reds_unfixed"
 }
 
 @test "chain: SENTINEL_SINCE starts the merged-PR links at a watch's fix, and a PR merged after the fix still trips (negative control)" {
@@ -499,7 +449,7 @@ LIB
   ci_row '{repo: "o/r", number: 8, session_id: "h1", merged_epoch: ($t - 150000), ci_red: 0}'
   run "$SUBJECT" chain --check
   assert_failure 1
-  assert_output "$(printf '%s\n' 'ledger_coverage 0.667 (min 0.95)' 'untracked_merged_prs 1 (max 0)')"
+  assert_output 'untracked_merged_prs 1 (max 0)'
   # its fix merged 36h back: the PR before it no longer counts
   export SENTINEL_SINCE=$((T0 - 129600))
   run "$SUBJECT" chain --check
@@ -508,5 +458,5 @@ LIB
   ci_row '{repo: "o/r", number: 10, session_id: "h1", merged_epoch: ($t - 3600), ci_red: 0}'
   run "$SUBJECT" chain --check
   assert_failure 1
-  assert_output "$(printf '%s\n' 'ledger_coverage 0.5 (min 0.95)' 'untracked_merged_prs 1 (max 0)')"
+  assert_output 'untracked_merged_prs 1 (max 0)'
 }

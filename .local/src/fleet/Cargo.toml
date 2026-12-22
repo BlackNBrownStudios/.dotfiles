@@ -25,6 +25,11 @@ project-map = { path = "../project-map" }
 yaml-rust2 = { version = "0.13", default-features = false }
 
 [[bin]]
+name = "agentctl-session-outcomes"
+path = "src/bin/agentctl-session-outcomes.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "agent-queue"
 path = "src/bin/agent-queue.rs"
 required-features = ["front"]
@@ -57,6 +62,16 @@ required-features = ["front"]
 [[bin]]
 name = "fleet-shepherd"
 path = "src/bin/fleet-shepherd.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agent-usage"
+path = "src/bin/agent-usage.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "day-log"
+path = "src/bin/day-log.rs"
 required-features = ["front"]
 
 [[bin]]

@@ -181,7 +181,7 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
 }
 
 @test "lock_holders: an item with a PR open holds the PR's files, read once for the cache lifetime; an unreadable list holds nothing (ar-10415)" {
-  so_gh_pr_files() { printf '%s\n' "$1 $2" >> "$SANDBOX/prfiles.calls"; case $2 in 4) printf 'lib/a.sh\nlib/Z.sh\n' ;; *) return 1 ;; esac; }
+  stub_pr_files "echo \"\$1 \$2\" >> '$SANDBOX/prfiles.calls'; case \$2 in 4) printf 'lib/a.sh\nlib/Z.sh\n' ;; *) exit 1 ;; esac"
   started_item prlive '' '' '' '' running agent-runtime
   sed -i '/^---$/i open_pr: o/x#4' "$AGENT_QUEUE_DIR"/running/*-prlive.md
   started_item prbad '' '' '' '' running agent-runtime
@@ -193,8 +193,25 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_equal "$(wc -l < "$SANDBOX/prfiles.calls")" 2
 }
 
+# 2026-12-21 (ar-11100): the lists sat in the synced store, two hosts rewrote one wt-<name>, and the merge conflict
+# stopped hp-victus's sync for over four hours.
+@test "lock_holders: the file lists it keeps are this machine's, so a read writes nothing in the synced store (ar-11100)" {
+  stub_pr_files "printf 'lib/pr.sh\n'"
+  worktree_changing live-wt lib/a.sh
+  task_item live lab:live-wt running agent-runtime 'tidy'
+  started_item prlive '' '' '' '' running agent-runtime
+  sed -i '/^---$/i open_pr: o/x#4' "$AGENT_QUEUE_DIR"/running/*-prlive.md
+  run lock_holders
+  assert_success
+  assert_equal "$(sort <<<"$output" | paste -sd' ')" "$(printf 'live\tagent-runtime:lib/a.sh prlive\tagent-runtime:lib/pr.sh')"
+  assert_equal "$(find "$FLEET_DISPATCH_DIR" -type f 2>/dev/null)" ''
+  # NEGATIVE CONTROL: both lists were kept, in the machine's own state.
+  assert_equal "$(find "$HOME/.local/state/agentctl/dispatch/lock-files" -type f -printf '%f\n' | sort | paste -sd' ')" 'pr-o_x_4 wt-live-wt'
+}
+
 @test "runnable: a PR whose file list is past the 128 KB argv cap still lists the queue, and a failed read fails next_items (2026-12-18)" {
-  so_gh_pr_files() { local i; for i in $(seq 1 2000); do printf 'Assets/Game/Some/Deep/Unity/Folder/Path/file_%05d_long_enough_name_to_pass_the_cap.cs\n' "$i"; done; }
+  # shellcheck disable=SC2016 # the stub's own $i
+  stub_pr_files 'for i in $(seq 1 2000); do printf "Assets/Game/Some/Deep/Unity/Folder/Path/file_%05d_long_enough_name_to_pass_the_cap.cs\n" "$i"; done'
   started_item big '' '' '' '' running agent-runtime
   sed -i '/^---$/i open_pr: o/x#4' "$AGENT_QUEUE_DIR"/running/*-big.md
   task_item free '' queued agent-runtime 'edit lib/free.sh'
@@ -206,7 +223,7 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_equal "$(jq -r .slug <<<"$output")" 'free'
   run runnable_held
   assert_equal "$(jq -r '"\(.slug) \(.held.by)"' <<<"$output")" 'clash big'
-  lock_holders() { return 1; }
+  active_items() { return 1; }
   run next_items
   assert_failure
   assert_output --partial 'lock_holders could not read'
@@ -268,7 +285,8 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
 }
 
 # pr_files_stub -- every PR lists one file of its own, src/<repo>_<N>.c, so the item holding it is the one a test names.
-pr_files_stub() { so_gh_pr_files() { printf 'src/%s_%s.c\n' "${1#*/}" "$2"; }; }
+# shellcheck disable=SC2016 # the stub's own arguments
+pr_files_stub() { stub_pr_files 'printf "src/%s_%s.c\n" "${1#*/}" "$2"'; }
 holders() { lock_holders | cut -f1 | sort -u | paste -sd' '; }
 
 @test "lock_holders: a red item reap holds in review for its watch, every PR merged, holds nothing; any other still does (ar-8064)" {
@@ -513,13 +531,13 @@ man   unjudged  app app row  [#high, alpha]  blocked: no worker covers app: it i
   assert_equal "$(row_priority '- [ ] chore(app): prune the cache #low')" low
 }
 
-@test "rank: cleanup goes first, then the feed rank; why names due and #requested, and a lookalike tag is not #requested" {
+@test "rank: a #requested row goes first, then cleanup, then the feed rank; why names due and #requested, and a lookalike tag is not #requested" {
   c() { jq -cn --arg k "$1" --argjson fr "$2" --argjson cl "$3" --arg t "$4" --argjson pr "$5" \
-    "$RANK_JQ"'{key: $k, wrank: 0, prio: $pr, frank: $fr, cleanup: $cl, stage: "beta", text: "- [ ] \($k) \($t)"} | rank_fields("2026-11-05")'; }
+    '{key: $k, wrank: 0, prio: $pr, frank: $fr, cleanup: $cl, stage: "beta", text: "- [ ] \($k) \($t)"}' | dispatch_store rank-fields --today 2026-11-05; }
   cands=$(c urgent "$(fk 3 0 1)" 1 '#urgent' 0; c cleanup "$(fk 3 2 1)" 0 '#low' 3; c asked "$(fk 3 2 0)" 1 '#low #requested' 3
     c due "$(fk 1 1 1)" 1 '#high #due1105' 1; c lookalike "$(fk 3 1 1)" 1 '#requested-ish' 1)
   run jq -sr "$RANK_JQ"'rank | map(.key) | join(" ")' <<<"$cands"
-  assert_output 'cleanup due urgent lookalike asked'
+  assert_output 'asked cleanup due urgent lookalike'
   run jq -sr "$RANK_JQ"'rank[] | select(.key == "asked") | .why' <<<"$cands"
   assert_output 'requested, #low, beta'
   run jq -sr "$RANK_JQ"'rank[] | select(.key == "due") | .why' <<<"$cands"
@@ -580,10 +598,20 @@ game low: fleet, #low, beta, 4d old"
 
 @test "rank: at one feed rank, the order is worker, then stage; the row's own tags decide nothing" {
   c() { jq -cn --arg k "$1" --argjson w "$2" --argjson pr "$3" --arg st "$4" \
-    "$RANK_JQ"'{key: $k, wrank: $w, prio: $pr, frank: 21000000, stage: $st, text: "- [ ] \($k)"} | rank_fields("2026-11-05")'; }
+    '{key: $k, wrank: $w, prio: $pr, frank: 21000000, stage: $st, text: "- [ ] \($k)"}' | dispatch_store rank-fields --today 2026-11-05; }
   cands=$(c alpha-urgent 1 0 alpha; c prod-high 1 1 prod; c beta-high 1 1 beta; c asked 0 2 alpha)
   run jq -sr "$RANK_JQ"'rank | map(.key) | join(" ")' <<<"$cands"
   assert_output 'asked prod-high beta-high alpha-urgent'
+}
+
+@test "rank-fields --missing 1 ranks a row with no why and leaves one that has a why; a line that is no JSON fails the op" {
+  run dispatch_store rank-fields --today 2026-11-05 --missing 1 <<<'{"text":"- [ ] a #due1105","stage":"beta","prio":1}
+{"text":"x","why":"kept","stage":"beta"}'
+  assert_success
+  assert_equal "$(jq -r .why <<<"$output" | paste -sd'|')" 'due today, #high, beta|kept'
+  run dispatch_store rank-fields --today 2026-11-05 <<<'{"text":"a"}
+not json'
+  assert_failure
 }
 
 @test "kinds: kinds.json names every notes-cli row type and no other, each with rank, entry, rung, exit and enabled, and none with stages or off" {
@@ -659,7 +687,8 @@ game low: fleet, #low, beta, 4d old"
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'game aimed,game plain'
   assert_equal "$(jq -r 'select(.key == "game aimed") | .why' <<<"$output")" 'release due in 1d, fleet, #normal, beta, 34d old'
   # Its own #due today is sooner than the target: the why names the row's own date.
-  run jq -nr "$RANK_JQ"'{text: "- [ ] x #due1105", release_due: "2026-11-06", prio: 1, stage: "beta"} | rank_fields("2026-11-05") | .why'
+  why() { jq -cn '{text: "- [ ] x #due1105", release_due: "2026-11-06", prio: 1, stage: "beta"}' | dispatch_store rank-fields --today 2026-11-05 | jq -r .why; }
+  run why
   assert_output 'due today, #high, beta'
 }
 

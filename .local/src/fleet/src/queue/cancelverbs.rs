@@ -21,11 +21,11 @@ use super::moveverbs::{fatal, op_call, owned, stamp_outcome, world, Ends};
 use super::owners::{self, Ask};
 use super::setverbs::{env, exclusive, find, set_header, transition, who};
 use super::{reads, store};
-use crate::ask::reply::oneline;
 use crate::clock;
 use crate::ere::{self, Ere};
 use crate::hosts::this_host;
 use crate::json::{self, Value};
+use crate::store::text::oneline;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -154,7 +154,7 @@ fn word_in(s: &Setting, slug: &str, a: &DropArgs) -> Result<(), i32> {
     let w = world(s)?;
     // Before the lock: said scans the session transcript, which must not hold every other writer.
     if !a.quote.is_empty() {
-        quote_check(&w, slug, &a.quote)?;
+        quote_check(slug, &a.quote)?;
     }
     let _lock = exclusive(s)?;
     let Some(f) = find(s, slug, false)? else {
@@ -672,10 +672,8 @@ fn ask_guard(w: &World, slug: &str, ask: &str) -> Result<(), i32> {
     let ans = answer_word(&ask_head(&text, "answer"));
     if !cancel_answer(&ans) {
         // A worded answer counts when agent-ask reads exactly one option in it, and that one cancels.
-        let named = super::asks::answer_names(&w.ask_bin, &w.asks, ask)
-            .unwrap_or_default()
-            .to_lowercase();
-        if !(cancel_answer(&named) && named.lines().filter(|l| !l.is_empty()).count() == 1) {
+        let named = super::asks::answer_names(&w.asks, ask);
+        if !matches!(&named[..], [one] if cancel_answer(one)) {
             let ans = if ans.is_empty() { "nothing" } else { &ans };
             return Err(die(format!("{slug}: ask {ask} is answered {ans}, not cancel or drop: --ask names an ask answered cancel or drop")));
         }
@@ -726,7 +724,7 @@ pub(super) fn guard(w: &World, f: &Path, ask: &str, quote: &str) -> Result<(), i
 /// this attended session in the last hour. Its proof is the words, not their meaning: which item they are about
 /// is the session's reading, as it is for agent-ask answer --quote. 2026-12-05: the human said "cancel it now"
 /// three times and each needed an ask posted first that named the full slug (ar-7651).
-fn quote_check(w: &World, slug: &str, quote: &str) -> Result<(), i32> {
+fn quote_check(slug: &str, quote: &str) -> Result<(), i32> {
     if quote.split_whitespace().count() < 2 {
         return Err(die(format!("{slug}: --quote '{quote}' is one word: quote the human's sentence that asks for the cancel")));
     }
@@ -738,31 +736,11 @@ fn quote_check(w: &World, slug: &str, quote: &str) -> Result<(), i32> {
             "{slug}: --quote '{quote}' says not, don't, never or keep: that is no ask to cancel"
         )));
     }
-    let since = format!("@{}", clock::now() - QUOTE_SECS);
-    let out = crate::output(
-        Command::new(&w.ask_bin)
-            .args(["said", "--since", &since, quote])
-            .stdin(Stdio::null()),
-    );
-    let (ok, said) = match out {
-        Ok(o) => {
-            let mut t = String::from_utf8_lossy(&o.stdout).into_owned();
-            t.push_str(&String::from_utf8_lossy(&o.stderr));
-            (o.status.success(), t.trim_end_matches('\n').to_string())
-        }
-        Err(_) => (false, String::new()),
-    };
-    if ok {
-        return Ok(());
-    }
-    let said = if said.is_empty() {
-        "agent-ask said failed"
-    } else {
-        &said
-    };
-    Err(die(format!(
-        "{slug}: --quote is not the human's words in this session in the last hour: {said}"
-    )))
+    super::asktool::said(clock::now() - QUOTE_SECS, quote).map_err(|said| {
+        die(format!(
+            "{slug}: --quote is not the human's words in this session in the last hour: {said}"
+        ))
+    })
 }
 
 /// Refuse when this session's quote already cancelled another item; else record it in

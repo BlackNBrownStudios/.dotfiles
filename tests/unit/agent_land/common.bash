@@ -139,7 +139,7 @@ EOF
 
   # The real agent-queue, on a sandbox store: the item steps are its verbs.
   sandbox_split_tool agent-queue
-  # An ok close pulls the rows after it (pull_after), even under START=0: a silent stub, never the PATH one.
+  # review_gate's item-tier read (lib/gates.sh): a silent stub is no tier, where a missing one reads as tier 3.
   printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/fleet-dispatch"; chmod +x "$SANDBOX/bin/fleet-dispatch"
   export AGENT_QUEUE_DIR="$SANDBOX/queue" AGENT_QUEUE_START=0
   export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
@@ -309,7 +309,7 @@ EOF
 # board_calls -> the notes calls that write a board, leaving out board reads (whole or by --id), the chain's `notes ingest record` lines
 # and the prs step's retire of agent-land's own fix(ledger) row (listed_repo), which every landing runs
 board_calls() { grep '^notes' "$LOG" | grep -v -e '^notes ingest record ' -e '^notes board --json\( \|$\)' -e '^notes ptask [^ ]* --owner agent retire --origin agent-land --within ledger:' || true; }
-# ran -> the call log without the read that picks the forge (fj_detect), which runs before any step
+# ran -> the call log without the read that picks the forge (the fj-detect op), which runs before any step
 ran() { grep -v -x -E 'git( -C [^ ]+)? rev-parse --show-toplevel' "$LOG" || true; }
 # not_recorded -> the call log without the chain's record lines, which a stopped landing writes too
 not_recorded() { grep -v '^notes ingest record ' "$LOG" || true; }

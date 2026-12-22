@@ -63,7 +63,7 @@ _glyph_for() {
 #
 # agentctl-run is the only headless claude entry: it applies the role, the route and
 # the transport scrub. A `claude -p` anywhere else skips all three, which is how
-# ask-resume and `sessions compact` ran for months on no role at all.
+# ask-resume ran for months on no role at all.
 #
 # The scan is fleet-bench's, so the ledger and this test cannot disagree.
 headless_launches() { "$REPO_ROOT/.local/bin/fleet-bench" ledger --launches "$@"; }

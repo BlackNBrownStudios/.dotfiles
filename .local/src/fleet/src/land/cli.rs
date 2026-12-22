@@ -18,11 +18,16 @@
 //!   `pr`, whose doc lists each.
 //! - The merge queue ops (pr-merge, pr-queue-wait, pr-dequeue, pr-queued-id, queue-stall-stamp):
 //!   `queue`, whose doc lists each.
+//! - The gh calls and check reads (gh, gh-read, pr-checks-watch, pr-reopen, pr-open-pending):
+//!   `checks`, whose doc lists each.
+//! - agent-land `--outage`, its gate, worker run and record (outage-*): `outage`, whose doc lists each.
 //! - The PR body lines the gates hold a landing to (body-review, body-removed): `body`, whose doc
 //!   lists each.
 
 use super::body;
+use super::checks;
 use super::open_prs::{self, Ctx, Live};
+use super::outage;
 use super::plumb::{self, Forge};
 use super::pr;
 use super::queue;
@@ -62,7 +67,8 @@ fn takes(op: &str, k: &str) -> bool {
         "origin-owner" => k == "--forge",
         "open-prs-naming" => OPEN_FLAGS.contains(&k) || k == "--owner" || k == "--store-ok",
         "open-prs-listed" => OPEN_FLAGS.contains(&k),
-        _ => pr::takes(op, k) || queue::takes(op, k),
+        _ if arity(&outage::OPS, op).is_some() => outage::takes(op, k),
+        _ => pr::takes(op, k) || queue::takes(op, k) || checks::takes(op, k),
     }
 }
 
@@ -109,8 +115,14 @@ fn dispatch(c: &Call) -> Result<i32, String> {
     if arity(&queue::OPS, &c.op).is_some() {
         return queue::dispatch(c);
     }
+    if arity(&checks::OPS, &c.op).is_some() {
+        return checks::dispatch(c);
+    }
     if arity(&body::OPS, &c.op).is_some() {
         return body::dispatch(c);
+    }
+    if arity(&outage::OPS, &c.op).is_some() {
+        return outage::dispatch(c);
     }
     match c.op.as_str() {
         "open-prs-naming" | "open-prs-listed" => open_prs(c),

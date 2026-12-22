@@ -3,12 +3,13 @@
 //! (the human's, from agent-web). Each op
 //! returns what it printed on stdout and its exit; what the bash printed on stderr goes to stderr.
 
-use super::reply::oneline;
 use super::sys::{self, fm_drop, fm_set, Env, Opt};
 use super::{
     answer, board, check, delay, err, floor, judge, learn, list, options, relay, route, session,
-    set, Say,
+    Say,
 };
+use crate::store::set;
+use crate::store::text::oneline;
 use crate::{clock, json};
 use agent_core::asks::{files, Ask, Scope};
 use std::collections::{HashMap, HashSet};
@@ -1279,7 +1280,7 @@ fn batch_take(env: &Env, file: &str) {
             eprintln!("agent-ask batch: {id} has no recommendation; left for its card");
             continue;
         }
-        let c = caller.get_or_insert_with(relay::Caller::load);
+        let c = caller.get_or_insert_with(crate::store::caller::Caller::load);
         relay::cli_as(env, c, &[id.clone(), rec.to_string()]);
     }
     eprintln!("agent-ask batch: took the recommendation on each pending pick");

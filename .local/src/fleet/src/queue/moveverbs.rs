@@ -15,19 +15,21 @@
 use super::add::{self, Setting};
 use super::addops::die;
 use super::close::{cancel_refusal, cancel_why, lane_note, row_refusal};
+use super::events::{self, Ask};
 use super::itemevent::{self, Event};
 use super::setverbs::{env, exclusive, find, transition, who};
 use super::{
-    cli, closerows, gate, hold, outcome, phaseresolve, redclose, store, story, takes, writers,
+    cli, closerows, gate, hold, outcome, phaseresolve, plantick, redclose, store, story, takes,
+    writers,
 };
-use crate::ask::set::{pair, write_header, Pair};
 use crate::call::{Call, EX_TEMPFAIL};
 use crate::clock;
 use crate::ere::Ere;
+use crate::store::set::{pair, write_header, Pair};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const MOVE_USAGE: &str = "usage: agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--why text] [--as done|duplicate|moot] [--ask id] [--if state]";
+const MOVE_USAGE: &str = "usage: agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--why text] [--as done|duplicate|moot] [--ask id] [--if state] [--tick]";
 /// The exit of a move whose `--if` state no longer holds: the caller read the item a moment ago, and it
 /// moved on since.
 const EX_MOVED_ON: i32 = 3; // mechanism: the exit contract move --if's callers read
@@ -168,6 +170,8 @@ pub(super) struct Move {
     pub(super) why: String,
     pub(super) ask: String,
     pub(super) as_: String,
+    /// `--tick`: the close ticks each plan box it landed (plantick), for a closer no agent-land follows.
+    pub(super) tick: bool,
 }
 
 /// move's words, each checked as the bash parsed them. Err is the refusal.
@@ -189,7 +193,13 @@ fn move_args(args: &[String], ends: &Ends) -> Result<Move, String> {
         ("--ask", "--ask needs an ask id"),
         ("--as", "--as needs done, duplicate or moot"),
     ];
-    for (flag, v) in flag_values(&args[2..], &need, MOVE_USAGE)? {
+    // --tick takes no value, so it leaves before the pairs are read.
+    let mut pairs = args[2..].to_vec();
+    if let Some(i) = pairs.iter().position(|a| a == "--tick") {
+        pairs.remove(i);
+        m.tick = true;
+    }
+    for (flag, v) in flag_values(&pairs, &need, MOVE_USAGE)? {
         match flag {
             "--status" => m.status = v,
             "--end" => {
@@ -256,6 +266,12 @@ fn move_valid(m: &Move) -> Result<(), String> {
     }
     if m.to == "done" && !matches!(m.status.as_str(), "ok" | "failed" | "cancelled") {
         return Err("move to done needs --status ok, failed or cancelled".into());
+    }
+    if m.tick && (m.to != "done" || m.status != "ok") {
+        return Err(
+            "--tick ticks the plan boxes a close landed: use it with move <slug> done --status ok"
+                .into(),
+        );
     }
     Ok(())
 }
@@ -761,11 +777,15 @@ pub fn move_(args: &[String]) -> i32 {
         };
         let dest = report(s, &m, &mv, &ends);
         if m.to == "done" && m.status == "failed" {
-            settle_after(&m.slug);
+            settle_after(s, &m.slug);
             return 0;
         }
         if m.to != "done" || m.status != "ok" {
             return 0;
+        }
+        if m.tick {
+            // Before the rows: close-plan-rows closes a plan's rows once no box is open.
+            plantick::tick(&dest);
         }
         let more = owned(&["--slug", &m.slug, "--file", &dest.to_string_lossy()]);
         let rows = op_call(s, "close-done-rows", more)
@@ -775,7 +795,7 @@ pub fn move_(args: &[String]) -> i32 {
             Ok(rc) => return fatal(rc),
             Err(rc) => return rc,
         }
-        pull_after(&dest);
+        pull_after(s, &dest);
         0
     })
 }
@@ -814,38 +834,36 @@ fn close_ok_unlocked(s: &Setting, m: &Move) -> Result<(), i32> {
     }
 }
 
-/// settle-after <slug> through this binary, the lock gone: a failed close settles the items after it.
-fn settle_after(slug: &str) {
-    let ok = crate::front::own_exe()
-        .and_then(|exe| crate::status(Command::new(exe).args(["settle-after", slug])))
+/// settle-after <slug> in a process of its own, the lock gone: a failed close settles the items after it.
+fn settle_after(s: &Setting, slug: &str) {
+    let ok = crate::status(Command::new(s.entry()).args(["settle-after", slug]))
         .is_ok_and(|st| st.success());
     if !ok {
         eprintln!("agent-queue: the items after {slug} were not settled; fleet-dispatch reap runs agent-queue settle-after --all again");
     }
 }
 
-/// pull_after: an item that closed ok pulls the board rows gated #after/<its row> now (fleet-dispatch
-/// pull-after: promoted behind the same gates and room a pass checks, the urgent and high ones started), so a
-/// row that waits on this one (an add --after its row id, a phase kept on its row) takes the slot the closing
-/// session frees and waits for no dispatch pass; a phase queued as an item is released by its own after:
-/// instead. An item with no row has nothing waiting on it there. A failed pull leaves the rows for the next
-/// pass, which reads the row closed. AGENT_QUEUE_START=0 (the shepherd's idle close) still pulls:
-/// --queue-only queues the rows and starts none (2026-11-21: ar-4357 sat 10h behind ar-4356, which the
-/// shepherd closed with the pull skipped and a fleet cap kept a pass from filling it). Runs with the lock
-/// gone: fleet-dispatch adds through agent-queue.
-fn pull_after(dest: &Path) {
+/// An item that closed ok asks dispatch to pull the board rows gated #after/<its row> now (an event,
+/// events.rs; cmd_pull_after promotes them behind the same gates and room a pass checks and starts the urgent
+/// and high ones), so a row that waits on this one (an add --after its row id, a phase kept on its row) takes
+/// the slot the closing session frees and waits for no timed pass; a phase queued as an item is released by its
+/// own after: instead. An item with no row has nothing waiting on it there. AGENT_QUEUE_START=0 (the shepherd's
+/// idle close) still pulls, queueing the rows and starting none (2026-11-21: ar-4357 sat 10h behind ar-4356,
+/// which the shepherd closed with the pull skipped and a fleet cap kept a pass from filling it). Runs with the
+/// lock gone.
+fn pull_after(s: &Setting, dest: &Path) {
     let row = hold::item_row(&dest.to_string_lossy());
     if row.is_empty() {
         return;
     }
     let id = row.split_once(':').map_or(row.as_str(), |(_, id)| id);
-    let mut cmd = Command::new("fleet-dispatch");
-    cmd.arg("pull-after");
-    if !matches!(env("AGENT_QUEUE_START").as_str(), "" | "1") {
-        cmd.arg("--queue-only");
-    }
-    if !crate::status(cmd.arg(id)).is_ok_and(|st| st.success()) {
-        eprintln!("agent-queue: the rows after {id} were not pulled now, so the next dispatch pass promotes them");
+    let queue_only = !matches!(env("AGENT_QUEUE_START").as_str(), "" | "1");
+    let pull = Ask::Pull {
+        id: id.into(),
+        queue_only,
+    };
+    if events::ask(s, &pull).is_err() {
+        eprintln!("agent-queue: the rows after {id} were not asked for now, so the next dispatch pass promotes them");
     }
 }
 
@@ -924,6 +942,13 @@ mod tests {
             "move to done needs --status ok, failed or cancelled"
         );
         assert_eq!(err(&["a", "done", "--bogus", "x"]), MOVE_USAGE);
+        assert!(err(&["a", "queued", "--tick"]).starts_with("--tick ticks"));
+        let m = move_args(
+            &argv(&["a", "done", "--status", "ok", "--tick", "--if", "queued"]),
+            &e,
+        )
+        .unwrap();
+        assert!(m.tick && m.expect == "queued");
     }
 
     #[test]

@@ -23,7 +23,6 @@ use crate::settings::{at, source_text, text, Row, Setting, Settings};
 /// giant list"). A group listed nowhere is its own section, its id with a capital, after these;
 /// the locked rows are one section whatever their group's.
 pub const SECTIONS: &[(&str, &str, &[&str])] = &[
-    ("human", "Human in loop", &["human"]),
     ("capacity", "Capacity", &["pace", "source", "gh"]),
     ("runners", "Runners", &["runner"]),
     ("hooks", "Hooks", &["hook"]),
@@ -34,12 +33,11 @@ pub const SECTIONS: &[(&str, &str, &[&str])] = &[
             "session", "land", "workers", "propose", "notify", "settings",
         ],
     ),
-    ("models", "Models and CI", &["model", "ci"]),
+    ("models", "Models", &["model"]),
     ("kpi", "KPI bars", &["kpi"]),
     ("queue", "Queue", &["queue"]),
     ("dispatch", "Dispatch", &["dispatch"]),
     ("classes", "Class mix", &["classes"]),
-    ("kinds", "Row kinds", &["kinds"]),
     // `locked` is no registry group: every locked row comes here, whatever its key's
     ("locked", "Locked", &["locked"]),
 ];
@@ -51,7 +49,7 @@ pub const INTAKE_GROUPS: &[&str] = &["queue"];
 /// The registry groups Flow's dispatch link draws: what fleet-dispatch reads to pick and start a row
 /// (2026-12-07, the human: dispatch's controls go where intake's went). Every other group is
 /// Settings' Fleet.
-pub const DISPATCH_GROUPS: &[&str] = &["dispatch", "classes", "kinds"];
+pub const DISPATCH_GROUPS: &[&str] = &["dispatch", "classes"];
 
 /// The sections Settings' Bars inner tab draws: the scorecard's bars, targets the work is held to
 /// rather than controls the fleet runs on, so they no longer fill half of Fleet.
@@ -186,9 +184,7 @@ pub struct ProjectRow {
     pub intake: Cow<'static, str>,
     /// `on` or `off`: inbox-triage leaves an off project's inbox lines waiting.
     pub inbox: Cow<'static, str>,
-    /// One of `projects::dispatch_words`: dispatch starts none of an off project's rows, only the
-    /// core rows of a core project, and a backfill project's only once no other board has a row
-    /// that qualifies.
+    /// One of `projects::dispatch_words`: dispatch starts none of an off project's rows.
     pub dispatch: Cow<'static, str>,
     /// `focus` while the page carries a live `#prio/focus`, else `normal`.
     pub prio: Cow<'static, str>,
@@ -725,9 +721,8 @@ mod tests {
               {"key":"queue.AQ_HELD_DAYS","group":"queue","type":"int","value":7,"default":7,"source":"default"},
               {"key":"dispatch.ORPHAN_HOURS","group":"dispatch","type":"int","value":72,"default":72,"source":"default"},
               {"key":"classes.on","group":"classes","type":"bool","value":true,"default":true,"source":"default"},
-              {"key":"kinds.fix.enabled","group":"kinds","type":"bool","value":true,"default":true,"source":"default"},
               {"key":"kpi.judge_precision_min","group":"kpi","type":"int","value":90,"default":90,"source":"default"},
-              {"key":"ci.gate.on","group":"ci","type":"bool","value":true,"default":true,"source":"default"}],
+              {"key":"model.gate.on","group":"model","type":"bool","value":true,"default":true,"source":"default"}],
               "schedule":[]}"#,
         )
         .unwrap();
@@ -746,7 +741,6 @@ mod tests {
                 ("queue", "intake"),
                 ("dispatch", "dispatch"),
                 ("classes", "dispatch"),
-                ("kinds", "dispatch"),
             ]
         );
     }
@@ -1074,9 +1068,7 @@ mod tests {
         assert_eq!(g.focus_hours, crate::projects::FOCUS_HOURS);
         // Each dispatch word notes sends is shown as it is, and a word it does not know reads `on`.
         let stats: Vec<Stats> = serde_json::from_str(
-            r#"[{"profile":"bnb","name":"a","dispatch":"core"},
-                {"profile":"bnb","name":"b","dispatch":"backfill"},
-                {"profile":"bnb","name":"c","dispatch":"off"},
+            r#"[{"profile":"bnb","name":"c","dispatch":"off"},
                 {"profile":"bnb","name":"d","dispatch":"paused"}]"#,
         )
         .unwrap();
@@ -1085,7 +1077,7 @@ mod tests {
             .iter()
             .map(|r| r.dispatch.to_string())
             .collect();
-        assert_eq!(words, ["core", "backfill", "off", "on"]);
+        assert_eq!(words, ["off", "on"]);
         let bad = projects_group(Err("notes: boom".into()));
         assert!(bad.rows.is_empty() && bad.error.as_ref().map(Shown::text) == Some("notes: boom"));
     }

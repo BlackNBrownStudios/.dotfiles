@@ -427,9 +427,9 @@ pace.SESSION_RATE|0.09|$SETTINGS_NOW||hand"
   run "$ST" why pace.RESERVE_PCT
   assert_success
   assert_output "pace.RESERVE_PCT: no reason recorded in $CLAUDE_ACCT_PACE_CONF"
-  run "$ST" why kinds.fix.enabled
+  run "$ST" why classes.window_days
   assert_success
-  assert_output --regexp '^kinds\.fix\.enabled: no reason recorded in .*kinds\.json$'
+  assert_output --regexp '^classes\.window_days: no reason recorded in .*classes\.json$'
   run "$ST" why pace.NO_SUCH_KEY
   assert_failure 1
   assert_output --partial "'pace.NO_SUCH_KEY' is not a setting"
@@ -605,27 +605,29 @@ ROWS
 }
 
 @test "agent-core settings overrides lists a group's live overrides in registry order, and agent-core settings json-overlay lays them on a json conf as their types" {
-  run agent-core settings overrides kinds
-  assert_success
-  assert_output ''
-  printf 'kinds.feat.enabled|false|0||t\nclasses.on|false|0||t\nkinds.fix.enabled|false|%s|%s|t\n' "$((SETTINGS_NOW - H))" "$((SETTINGS_NOW + H))" > "$SETTINGS_OVERRIDES"
-  run agent-core settings overrides kinds
-  assert_success
-  assert_output "$(printf 'kinds.fix.enabled\tfalse\nkinds.feat.enabled\tfalse')"
-  run agent-core settings json-overlay kinds "$REPO_ROOT/.config/fleet-dispatch/kinds.json"
-  assert_success
-  assert_equal "$(jq -c '[.feat.enabled, .fix.enabled, .perf.enabled, .feat.rank]' <<<"$output")" '[false,false,true,1]'
-  assert_equal "$(agent-core settings get classes.on)" false
-  assert_equal "$(agent-core settings source kinds.feat.enabled)" override
-  assert_equal "$(agent-core settings default kinds.feat.enabled)" true
-  # a malformed row of the group stops both, naming the row; another group's reads on
-  printf 'kinds.feat.enabled|maybe|0||t\n' >> "$SETTINGS_OVERRIDES"
-  run --separate-stderr agent-core settings json-overlay kinds "$REPO_ROOT/.config/fleet-dispatch/kinds.json"
-  assert_failure 1
-  [[ "$stderr" == *"a kinds.feat.enabled row in $SETTINGS_OVERRIDES"* ]] || fail "$stderr"
+  local cl="$REPO_ROOT/.config/fleet-dispatch/classes.json"
+  export DISPATCH_CLASSES="$cl"
   run agent-core settings overrides classes
   assert_success
-  assert_output "$(printf 'classes.on\tfalse')"
+  assert_output ''
+  printf 'classes.window_days|14|0||t\nworkers.fleet.max_tier|3|0||t\nclasses.on|false|%s|%s|t\n' "$((SETTINGS_NOW - H))" "$((SETTINGS_NOW + H))" > "$SETTINGS_OVERRIDES"
+  run agent-core settings overrides classes
+  assert_success
+  assert_output "$(printf 'classes.on\tfalse\nclasses.window_days\t14')"
+  run agent-core settings json-overlay classes "$cl"
+  assert_success
+  assert_equal "$(jq -c '[.on, .window_days, .starve_days]' <<<"$output")" "[false,14,$(jq .starve_days "$cl")]"
+  assert_equal "$(agent-core settings get workers.fleet.max_tier)" 3
+  assert_equal "$(agent-core settings source classes.window_days)" override
+  assert_equal "$(agent-core settings default classes.window_days)" "$(jq .window_days "$cl")"
+  # a malformed row of the group stops both, naming the row; another group's reads on
+  printf 'classes.on|maybe|0||t\n' >> "$SETTINGS_OVERRIDES"
+  run --separate-stderr agent-core settings json-overlay classes "$cl"
+  assert_failure 1
+  [[ "$stderr" == *"a classes.on row in $SETTINGS_OVERRIDES"* ]] || fail "$stderr"
+  run agent-core settings overrides workers
+  assert_success
+  assert_output "$(printf 'workers.fleet.max_tier\t3')"
 }
 
 @test "a json row's path names an array element by its name: classes.<class>.share reads and overlays that class, workers.<name>.max_tier that worker" {
@@ -700,7 +702,6 @@ ROWS
 
 @test "a prefixed conf outside the repo names its line by prefix" {
   assert_equal "$(agent-core settings conf-name dispatch.FIX_TRIES)" DISPATCH_FIX_TRIES
-  assert_equal "$(agent-core settings conf-name kinds.feat.enabled)" feat.enabled
   assert_equal "$(agent-core settings default dispatch.FIX_TRIES)" "$(sed -n 's/^DISPATCH_FIX_TRIES=//p' "$DISPATCH_CONF")"
   assert_equal "$(env -u DISPATCH_CONF agent-core settings conf-file dispatch.FIX_TRIES)" "$HOME/.config/agentctl/agents/fleet-dispatch.conf"
 }
@@ -708,28 +709,29 @@ ROWS
 @test "settings promote of a json conf changes its one line, and refuses a layout with no one line to change" {
   promote_repo
   mkdir -p "$PR/.config/fleet-dispatch"
-  cp "$REPO_ROOT/.config/fleet-dispatch/kinds.json" "$PR/.config/fleet-dispatch/kinds.json"
-  git -C "$PR" add -A && git -C "$PR" commit -qm kinds && git -C "$PR" push -q origin main
-  export DISPATCH_KINDS="$PR/.config/fleet-dispatch/kinds.json"
-  run "$ST" set kinds.feat.enabled false
+  cp "$REPO_ROOT/.config/fleet-dispatch/classes.json" "$PR/.config/fleet-dispatch/classes.json"
+  git -C "$PR" add -A && git -C "$PR" commit -qm classes && git -C "$PR" push -q origin main
+  export DISPATCH_CLASSES="$PR/.config/fleet-dispatch/classes.json"
+  run "$ST" set classes.window_days 14
   assert_success
-  run "$ST" promote kinds.feat.enabled --dry-run
+  run "$ST" promote classes.window_days --dry-run
   assert_success
-  assert_line ".config/fleet-dispatch/kinds.json: .feat.enabled true -> false"
-  run "$ST" promote kinds.feat.enabled
+  assert_line ".config/fleet-dispatch/classes.json: .window_days 7 -> 14"
+  run "$ST" promote classes.window_days
   assert_success
-  wt="$SANDBOX/wts/repo-promote-kinds-feat-enabled"
+  wt="$SANDBOX/wts/repo-promote-classes-window-days"
   # one line changed, and the JSON is the old one with only that value set
   assert_equal "$(git -C "$wt" diff --numstat origin/main HEAD | cut -f1,2)" "$(printf '1\t1')"
-  cmp <(jq -S '.feat.enabled = false' "$DISPATCH_KINDS") <(jq -S . "$wt/.config/fleet-dispatch/kinds.json")
-  # negative control: the same file on one line has no line of its own for the value, so nothing is cut
-  git -C "$PR" worktree remove --force "$wt" && git -C "$PR" branch -qD settings-promote-kinds-feat-enabled
-  jq -c . "$DISPATCH_KINDS" > "$SANDBOX/k" && mv "$SANDBOX/k" "$DISPATCH_KINDS"
+  cmp <(jq -S '.window_days = 14' "$DISPATCH_CLASSES") <(jq -S . "$wt/.config/fleet-dispatch/classes.json")
+  # negative control: the same file on one line holds every class's share on that line, so nothing is cut
+  jq -c . "$DISPATCH_CLASSES" > "$SANDBOX/k" && mv "$SANDBOX/k" "$DISPATCH_CLASSES"
   git -C "$PR" commit -qam compact && git -C "$PR" push -q origin main
-  run "$ST" promote kinds.feat.enabled
+  run "$ST" set classes.bug.share 44
+  assert_success
+  run "$ST" promote classes.bug.share
   assert_failure 1
-  assert_output --partial "cannot promote kinds.feat.enabled in .config/fleet-dispatch/kinds.json: its line 1 has"
-  [ ! -e "$wt" ]
+  assert_output --partial "cannot promote classes.bug.share in .config/fleet-dispatch/classes.json: its line 1 has"
+  [ ! -e "$SANDBOX/wts/repo-promote-classes-bug-share" ]
 }
 
 @test "settings promote of a json row's path changes its class's line, and a field below its worker's key" {
@@ -827,6 +829,20 @@ ROWS
   assert_output no
 }
 
+@test "a runner with a conf and no row: settings env exports its switch, and promote adds the conf line and touches no registry" {
+  runner_registry
+  printf 'NAME=gamma\n' > "$AGENTCTL_CONF_DIR/gamma.conf"
+  promote_split
+  run "$ST" set runner.gamma.ENABLED no
+  assert_success
+  run "$ST" env runner.gamma
+  assert_output 'export ENABLED=no'
+  run "$ST" promote runner.gamma.ENABLED --dry-run
+  assert_success
+  assert_line ".config/agentctl/agents/gamma.conf: adds ENABLED=no (the line its readers fell back from, yes)"
+  refute_output --partial settings.json
+}
+
 @test "settings promote of a Forgejo repo's conf keeps the line's quotes and opens the PR through the Forgejo API" {
   promote_repo
   # the private repo's shape: its origin is on a listed Forgejo host, reached here through an ssh stub
@@ -895,9 +911,9 @@ ROWS
   CLAUDECODE=1 "$ST" end $K
   [ ! -s "$SETTINGS_OVERRIDES" ]
   # negative control: a who: any key sets from the agent session
-  CLAUDECODE=1 run "$ST" set runner.ask-sweep.ENABLED no
+  CLAUDECODE=1 run "$ST" set runner.ask-judge.ENABLED no
   assert_success
-  assert_equal "$(agent-core settings get runner.ask-sweep.ENABLED)" no
+  assert_equal "$(agent-core settings get runner.ask-judge.ENABLED)" no
 }
 
 @test "a locked key is shown with its reason and file, and no one sets, ends or reads it" {

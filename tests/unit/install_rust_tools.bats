@@ -49,6 +49,17 @@ dropin() {
   printf '[Slice]\nAllowedCPUs=%s\n' "$2" >"$FLEET_CAP_DROPIN_DIR/$1.d/50-agent-cpus.conf"
 }
 
+@test "build_jobs is half the CPUs, capped by the memory budget and never 0 (ar-11107)" {
+  source "$REPO_ROOT/.local/lib/build-scope.sh"
+  PATH="$BIN:$PATH"
+  DOTFILES_AUTOPULL_BUILD_MEM_MB=64000 run build_jobs
+  assert_output 4
+  DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run build_jobs
+  assert_output 2
+  DOTFILES_AUTOPULL_BUILD_MEM_MB=1000 run build_jobs
+  assert_output 1
+}
+
 @test "a build's scope is held to the host's agent_cpus, its jobs half of that set (ar-10762)" {
   dropin app-agentctl.slice 2-3
   dropin agent-web.service 2-3

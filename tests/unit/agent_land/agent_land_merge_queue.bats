@@ -491,7 +491,7 @@ QUEUED_READ='{"id":"PR_kw42","isInMergeQueue":true}'
 # getcwd" warning. The gh stub is bash, as the fleet's gh wrapper is, and its `bash -c :` after the error is the
 # wrapper's helpers, whose warnings came after gh's own error, so lastline named the warning (#5627's landing);
 # the rm on PATH is a script, as Claude's rm-guard is, whose warning after a good read reached jq.
-# reaped_run CMD...: CMD (a forge.sh function, or queue_wait) run from a cwd deleted under it, with no -R (a landing with no
+# reaped_run CMD...: CMD (pr_op, or queue_wait) run from a cwd deleted under it, with no -R (a landing with no
 # --repo and no pr: on its item), in a subshell: the libs stay out of the test shell, whose bats-support fail
 # the entry's would replace.
 reaped_run() (
@@ -528,7 +528,7 @@ STUB
   assert_output $'o/r api graphql\no/r api graphql'
   # the checks wait runs gh through timeout, past gh(): it too reads from /
   echo 1 >"$NOTES_FIXTURE/reads"
-  run reaped_run pr_checks_watch 60
+  run reaped_run pr_op pr-checks-watch 60 60
   assert_success
   assert_output $'gate\tpass\t1m\thttps://x'
   # NEGATIVE CONTROL: an error that is not the network's still fails the wait, and names gh's own error.

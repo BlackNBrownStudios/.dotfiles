@@ -28,17 +28,12 @@ dispatch_conf_load() {
       "$DISPATCH_CONF" "${missing[*]}" >&2
     exit "$EX_CONFIG"
   fi
-  # DISPATCH_OFF_PROJECTS, DISPATCH_BACKFILL_PROJECTS and DISPATCH_CORE_PROJECTS are the project pages' tags, unless
-  # the environment or the conf sets them: the same settings as the conf's keys, from another home, so they are set the same way.
-  if [ -z "${DISPATCH_OFF_PROJECTS+x}" ] || [ -z "${DISPATCH_BACKFILL_PROJECTS+x}" ] || [ -z "${DISPATCH_CORE_PROJECTS+x}" ]; then
+  # DISPATCH_OFF_PROJECTS is the project pages' tags (#dispatch/off), unless the environment or the conf sets it: the same
+  # setting as the conf's keys, from another home, so it is set the same way.
+  if [ -z "${DISPATCH_OFF_PROJECTS+x}" ]; then
     local sw
     sw=$(dispatch_switches) || exit "$EX_CONFIG"
-    [ -n "${DISPATCH_OFF_PROJECTS+x}" ] ||
-      printf -v DISPATCH_OFF_PROJECTS '%s' "$(dispatch_switches_off <<<"$sw")"
-    [ -n "${DISPATCH_BACKFILL_PROJECTS+x}" ] ||
-      printf -v DISPATCH_BACKFILL_PROJECTS '%s' "$(dispatch_switches_backfill <<<"$sw")"
-    [ -n "${DISPATCH_CORE_PROJECTS+x}" ] ||
-      printf -v DISPATCH_CORE_PROJECTS '%s' "$(dispatch_switches_core <<<"$sw")"
+    printf -v DISPATCH_OFF_PROJECTS '%s' "$(dispatch_switches_off <<<"$sw")"
   fi
 }
 
@@ -105,29 +100,22 @@ stage_of() {
 }
 
 # dispatchable <stage>: agents build from dev on; a draft is still a concept (only its stage rollup row and the rows under it
-# dispatch, draft-scope), and no stage is a question for the human, so it gets no session.
+# dispatch), and no stage is a question for the human, so it gets no session.
 dispatchable() { lab_stage_at_least "$1" dev; }
 
 # stage_scope <stage> -> rc 0 when the project dispatches, printing 1 for a stage below dev (a draft), which takes only its stage
-# rollup row and the rows under it (the draft-scope op, fleet/src/dispatch/board.rs) and nothing for the rest. The stage gate refuses a move up while that row's gaps
+# rollup row and the rows under it (draft_scope, fleet/src/dispatch/board.rs) and nothing for the rest. The stage gate refuses a move up while that row's gaps
 # stand, so a draft that dispatched nothing could never reach dev (ar-7190). No stage is not on the ladder: still the human's.
 stage_scope() {
   dispatchable "$1" && return 0
   lab_stage_at_least "$1" "${LAB_STAGES%% *}" && echo 1
 }
 
-# in_draft_scope <scope: the draft-scope op's ids> <id> -> rc 0 when the id is one of them.
-in_draft_scope() { [[ $'\n'"$1"$'\n' == *$'\n'"$2"$'\n'* ]]; }
-
 # off_project <project> -> why the project dispatches nothing whatever its stage, nothing when it may:
-# it is on DISPATCH_OFF_PROJECTS, or on DISPATCH_BACKFILL_PROJECTS while BACKFILL_OPEN is unset (a pass sets it
-# only when no other board had a row that qualifies, backfill_fill). candidates, t3_rows, take_epic and covered
-# read it; the one off list.
+# it is on DISPATCH_OFF_PROJECTS. candidates, t3_rows and take_epic read it, as covered reads the same list (covered.rs).
 off_project() {
   if dispatch_off_project "$DISPATCH_OFF_PROJECTS" "$1"; then
     echo "no worker covers $1: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human"
-  elif [ -z "${BACKFILL_OPEN:-}" ] && dispatch_off_project "${DISPATCH_BACKFILL_PROJECTS:-}" "$1"; then
-    echo "backfill: $1 waits until other boards have no row (#dispatch/backfill)"
   fi
 }
 
@@ -249,12 +237,12 @@ load_kinds() {
   [ "$KINDS_LOADED" = 1 ] && return 0
   KINDS_LOADED=1
   [ -r "$DISPATCH_KINDS" ] || { say "no kind registry at $DISPATCH_KINDS: every kind ranks alike and dispatches"; return 0; }
-  # The file with each live kinds.<kind>.enabled setting laid over it (store kinds); fill and row-state read KIND_ON,
-  # so a kind turned off by hand moves its rows in the same pass. "-" stands for empty: read collapses empty tab fields.
+  # The file, the one home of each kind's switch (store kinds); fill and row-state read KIND_ON.
+  # "-" stands for empty: read collapses empty tab fields.
   doc=$(dispatch_store kinds --file "$DISPATCH_KINDS") || exit "$EX_CONFIG"
   # the cleanup column is store row-holds' own read (--kinds), so it goes unread here
-  while IFS=$'\t' read -r k r e on x _; do
-    KIND_RANK[$k]=$r KIND_ENTRY[$k]=${e#-} KIND_ON[$k]=$on KIND_EXIT[$k]=${x#-}
+  while IFS=$'\t' read -r k _ e on x _; do
+    KIND_ENTRY[$k]=${e#-} KIND_ON[$k]=$on KIND_EXIT[$k]=${x#-}
   done <<<"$doc"
 }
 
@@ -270,7 +258,7 @@ load_kinds() {
 #    work, plan show-me-all-347-keen-karp P5), kept until the human answers ask RZ6TvB.
 #  - authpr: the auth words of skip_words, matched (case-insensitive ERE) against each skip_words match. A row whose
 #    every match is one is an auth row, which policy.md's auth-pr rule may still start as a PR the human merges
-#    (authpr_row); a skip tag or kind holds it all the same.
+#    (candidates.rs authpr); a skip tag or kind holds it all the same.
 #  - observer: an improvement row (`#kpi/<k>`, filed by `fleet-bench improve`) or a typed finding retro and
 #    triage file. jq (Oniguruma) regex, matched case-insensitively against the row body.
 #  - cleanup_not: a row that touches what policy.md's tier 3 calls shared infrastructure is never cleanup,
@@ -307,12 +295,6 @@ row_area() { [ -z "$1" ] || printf '%s\n' "${1//$'\n'/ }" | notes row parse 2>/d
 # lane, untagged, "-" for empty (walk.rs, with the live workers.<name>.max_tier settings laid over the file);
 # `workers --reads <lane>` is 0 when an untagged worker reads that lane.
 workers() { dispatch_store workers --file "$DISPATCH_WORKERS" --ceiling "$UNATTENDED_TIER_CEILING" "$@"; }
-
-# held <project> <lane> <key> <line> <dsig> -- a judged_keys line (HELD) still covers the row
-held() {
-  local k="$1"$'\t'"$2"$'\t'"$3"
-  [ -n "${HELD["$k"$'\t'"$4"$'\t'"$5"]+x}" ] || [ -n "${HELD["$k"$'\t'"$4"$'\t*']+x}" ] || [ -n "${HELD["$k"$'\t*\t*']+x}" ]
-}
 
 # np <profile> <args...> -> notes, under that profile, or notes' own default when it is empty
 # (a hand `start` may leave the profile to the CLI).
@@ -570,11 +552,11 @@ lease_guard() {
   return "$rc"
 }
 
-# reads_here -- rc 0 when this machine answers stats, starved, headroom, hosts and row-state: unless another machine holds the fleet lease
+# reads_here -- rc 0 when this machine answers starved, headroom, hosts and row-state: unless another machine holds the fleet lease
 # (held rc 1), or this call is the hop from another machine (FLEET_DISPATCH_HOP). They count what the holder's
 # passes wrote; this machine's copy is its last tenure's, so off the holder they read days-old numbers as
 # current (the workstation, 2026-12-07, ar-7982). No holder known (rc 2) answers here, as fleet-bench's
-# pipeline_record does: no machine has fresher numbers to read. row-state hops for another reason: which projects dispatch lists
+# pipeline-read does (chain_run.rs steps_record): no machine has fresher numbers to read. row-state hops for another reason: which projects dispatch lists
 # rests on this machine's checkouts (unlisted_projects), so hp-victus read 73 unowned rows of projects it never cloned
 # against the holder's 1 (2026-12-11, ar-9000). It reads the holder's board copy, so a notes edit here shows once notes sync
 # carries it there.
@@ -609,16 +591,6 @@ holder_hop() {
   echo "unreadable: $1 answers on the fleet lease holder, and $(fleet_ssh_why "$holder" "$err") (rc 255)"
   [ "$1" != row-state ] || unowned_last
   return 2
-}
-
-# item_repo <project> -> the repo name its code is pushed to, the runner exporter's `repo` label
-# (origin's last path segment), else its checkout's basename; nothing for a notes-only project.
-item_repo() {
-  local dir url
-  dir=$(project_repo_path "$1"); [ -n "$dir" ] || return 0
-  url=$(git -C "$dir" remote get-url origin 2>/dev/null) || url=$dir
-  url=$(url_repo "$url"); url=${url##*/}   # owner/repo -> repo
-  printf '%s' "${url##*:}"                 # an scp-form origin with no owner: host:repo
 }
 
 # item_headline <item json> -> its title, else the first non-blank line of its task: the one name a
@@ -658,17 +630,10 @@ item_pinned() {
 # An item a Claude conversation of its own still runs is left out: a requeue keeps its `sessions:`, and a pass started
 # a second session on one whose first sat idle (ar-8533). cmd_start refuses one too (item_live_why), which a hand start meets.
 # Each carries t, the epoch it became runnable: its queued epoch. Fails when the queue is unreadable.
-# Work waits only on work that changes the same files: an item with no work in flight (no branch:, pr: or open_pr:) that names a
-# repo path (LOCK_JQ named_paths) is left out while another item holds one of them (lock_holders), and of several such items naming
-# one path only the first in agent-queue's order (the start order next_items keeps) is listed: one a start refuses holds its
-# siblings until it starts or leaves the queue, as a day row's head does (row-state `ahead`). An item that names no path starts. A
-# red (the red tag) is never held, so work that waits on its fix is never stuck behind it. Each item it leaves out is named with
-# its gate once a pass (runnable_held, held_mark; ar-9880).
-# Why: items that enter the queue directly (plan phases, reds, triage) skipped the fill-time rule, and 9 dispatch fixes ran at
-# once on 2026-12-14 (plan plsea-look-at-all-composed-chipmunk P4). It was one change an area at a time from #5857, and one
-# parked item then held its area against 11 queued items and about 72 rows (ar-10103); what two changes need apart is the files.
+# Work waits only on work that changes the same files (lock_holders, the rule and its why: fleet/src/dispatch/locks.rs), and each
+# item left out for it is named with its gate once a pass (runnable_held, held_mark; ar-9880).
 # A job item is no session: it takes no run unit and no pace, so start_jobs starts it and no pick or count sees it.
-# RUNNABLE_JQ is that rule once, for a queued item: runnable and room_record read it.
+# RUNNABLE_JQ is that rule once for the jq that reads a queued item (room_record).
 RUNNABLE_JQ='def runnable: .hold == null and (.mode // "") != "job";'
 runnable() { runnable_read kept "$@"; }
 # runnable_held -> the queued items runnable leaves out, one JSON object a line, each with held: {gate, by}: gate live
@@ -676,26 +641,10 @@ runnable() { runnable_read kept "$@"; }
 runnable_held() { runnable_read held; }
 # runnable_read kept|held [--points] -- runnable's rule, once: kept lists what runnable lists, held the rest with why.
 runnable_read() {
-  local q live holders
+  local q active
   q=$(agent-queue list --json ${2:+"$2"} --state queued 2>/dev/null) || { echo "runnable: agent-queue list failed" >&2; return 1; }
-  holders=$(lock_holders) || { echo "runnable: lock_holders could not read the active items" >&2; return 1; }
-  live=$(live_ids) || return 1
-  # The holders go by --rawfile: an open PR's every file is a lock (ar-10415), so one 530-file PR put the list past the
-  # kernel's 128 KB cap on one argv entry and every read failed with "Argument list too long" (2026-12-18).
-  jq -sc --arg want "$1" --arg live " $(paste -sd' ' <<<"$live") " --rawfile holders <(printf '%s' "$holders") "$RUNNABLE_JQ$LOCK_JQ"'
-    ($holders | split("\n") | map(select(length > 0) | split("\t") | {slug: .[0], key: .[1]})) as $held |
-    def lock_bound: (lock_keys | length > 0) and (in_flight | not) and (.tags | words | index("red")) == null;
-    def live_run: first((.sessions // "") | split(" ")[] | select(. != "") | . as $s | select($live | contains(" " + $s + " "))) // null;
-    map(select(runnable))
-    | reduce .[] as $i ({taken: ($held | map({key: .key, value: .slug}) | from_entries), out: [], hold: []};
-        ($i | live_run) as $s
-        | if $s != null then .hold += [$i + {held: {gate: "live", by: $s}}]
-        elif ($i | lock_bound) then ($i | lock_keys) as $ks
-          | ([$ks[] as $k | select((.taken[$k] // $i.slug) != $i.slug) | $k][0]) as $a
-          | if $a != null then .hold += [$i + {held: {gate: "files", by: .taken[$a], lock: $a}}]
-            else .taken += ($ks | map({key: ., value: $i.slug}) | from_entries) | .out += [$i] end
-        else .out += [$i] end)
-    | (if $want == "held" then .hold else .out end)[] | . + {t: (.queued | try fromdateiso8601 catch null)}' <<<"$q"
+  active=$(active_items) || { echo "runnable: lock_holders could not read the active items" >&2; return 1; }
+  dispatch_store runnable --want "$1" --active <(printf '%s' "$active") <<<"$q"
 }
 
 # usage [lines] -- the header of the fleet-dispatch script up to its second bare # line (its verbs, one a line), cut to
@@ -711,7 +660,7 @@ main() {
   case "${1:-}" in
     run) run_args "${@:2}" || return $(($? == 2 ? 2 : 0)); lease_guard "$1" || return $(($? == 2)); forge_ready || return 1 ;;   # flags first (--help answers on any machine); another holder is no fault, a lease no remote can say is
     kick) lease_guard "$1" || return $(($? == 2)); forge_ready || return 1 ;;   # the kick unit and the pass share the lease, and its rcs
-    reap | start | fill | promote | pull-after | route) lease_guard "$1" && forge_ready || return 1 ;; stats | starved | headroom | hosts | row-state) [ "$1 ${2:-}" = "stats --room" ] || reads_here || { holder_hop "$@"; return; } ;;   # --room reads the copy the holder pushed and asks reads_here itself (room_snapshot), once: a second `fleet-lease held` here was 0.15 s of the 0.67 s a page read waited on (ar-9980)
+    reap | start | fill | promote | pull-after | route) lease_guard "$1" && forge_ready || return 1 ;; starved | headroom | hosts | row-state) reads_here || { holder_hop "$@"; return; } ;;
   esac
   case "${1:-}" in
     run)
@@ -719,7 +668,7 @@ main() {
       shift; local room_line='' room_picks=0 room_reads=''; cmd_run "$@"; start_failed_end $?; local rc=$?; room_flush "$rc"   # the pass's last room read (room_record), once its picks are known; a failed pass held none
       local ran=$PASS_TIMES   # empty when the pass lost the lock (a NOOP) or left before the gates
       pass_mark "rest (${STARTED:-0} started)"
-      # After the pass, under its lock: a canary its source holds goes back to its lane (held_return). What stays queued behind another red or the core-only policy says so (outside_mark), and what runnable holds is named on the chain log (held_mark).
+      # After the pass, under its lock: a canary its source holds goes back to its lane (held_return). What stays queued behind another red says so (outside_mark), and what runnable holds is named on the chain log (held_mark).
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || { held_return; outside_mark; held_mark; }; pass_mark holds
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || exits_pass; pass_mark route   # after the starts (exits_pass)
       # A stranded PR no item names gets one, once for each probe of the watch that lists them (adopt_due).
@@ -733,7 +682,7 @@ main() {
       # rows unjudged. A pass whose fill judged already does not judge again (judge_once). Whatever held its starts, every row the board offers is promoted first (promote_ready).
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || { load_pool_idle; promote_ready; judge_once; } || true
       pass_mark judge
-      # After the pass, so it counts what the pass left: stats reads this, never the gates itself.
+      # After the pass, so it counts what the pass left: stats (stats.rs) reads this, never the gates itself.
       local held=''; [ "$DRY" = 1 ] || ! headroom_write || held=$(jq -c '.held_by // null' "$HEADROOM" 2>/dev/null)   # the pass steps line's held
       # The candidates (when its early write did not land or the judge wrote verdicts since) and hosts snapshots too, and whether its fill held (fill_held_record), only from the pass that holds
       # the lock: a skipped pass would read every board a second time beside the one running, and filled nothing.
@@ -744,7 +693,6 @@ main() {
       return "$rc" ;;
     kick) local room_line='' room_picks=0 room_reads='' krc; trap 'room_flush 143; exit 143' TERM; cmd_kick; krc=$?; signal_exit TERM; room_flush "$krc"; return "$krc" ;;   # as run: the round's last room read; a stopped kick (its unit's stop) writes it too, owing what fit
     candidates) load_pool_idle; OFF_SAY=1 cmd_candidates ;;
-    covered) cmd_covered ;;
     suggest) shift; if [ "${1:-}" = --write ]; then candidates_write; else cmd_suggest "$@"; fi ;;
     fill) shift; cmd_fill "$@" ;;
     promote) shift; cmd_promote "$@" ;;
@@ -754,7 +702,6 @@ main() {
     starved) starved_run ;;
     sprint-stalled) cmd_sprint_stalled ;;
     requested-stalled) cmd_requested_stalled ;; row-state) shift; cmd_row_state "$@" ;;   # one line: main() is at its shape-grow limit
-    stats) shift; dispatch_stats "$@" ;;
     start) shift; cmd_start "$@" ;;
     record) shift; cmd_record "$@" ;;
     restore) shift; cmd_restore "$@" ;;

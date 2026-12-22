@@ -6,10 +6,11 @@ use super::answer::{
     agent_refused, first, named_option, pending_set, record, review, session_sets,
 };
 use super::due::Out;
-use super::reply::{agrees, not_an_answer, oneline, picked_option};
-use super::set::{self, locked, pair};
+use super::reply::{agrees, not_an_answer, picked_option};
 use super::sys::Env;
 use super::{judge, state, unroute, EX_BAD_CALL, EX_MISSING};
+use crate::store::set::{self, locked, pair};
+use crate::store::text::oneline;
 use agent_core::asks::{files, named_options, Ask, Scope};
 use std::collections::HashSet;
 use std::io;

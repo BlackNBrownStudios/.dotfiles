@@ -70,7 +70,7 @@ AGENTCTL_HOLDER_READ_S=20
 # days old after a handover (the workstation, 2026-12-07, ar-7982). A holder that gives no rows reads `unread`,
 # never this machine's copy; each read waits up to AGENTCTL_HOLDER_READ_S, so two silent holders hold a list
 # twice that. No holder known shows this machine's rows under a line saying so, as fleet-bench's
-# pipeline_record reads its record here; no fleet-lease (a Mac) reads every row here.
+# fleet-bench pipeline-read (chain_run.rs steps_record) reads its record here; no fleet-lease (a Mac) reads every row here.
 _list_holder_rows() {
     local n l rc holder got line
     declare -A members=() rows=() answered=()

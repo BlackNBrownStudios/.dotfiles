@@ -9,7 +9,7 @@
 # later change brings it back. A name still used on purpose (history a reader needs, a kept shim) is
 # not added until that use goes; a line that must quote a listed name carries `skill-drift: ignore`.
 #
-# One name a line: `name | say instead (- for none) | when and why`. The match is whole: no letter,
+# One name a line (words separated by one space, so a command with its flags counts): `name | say instead (- for none) | when and why`. The match is whole: no letter,
 # digit, _ or - on either side, so a path ending in the name counts and a longer name does not.
 # `exempt: <glob>` names a file that quotes old names as history (a git glob pathspec from the
 # checkout root, where `**/` is any directory).
@@ -41,3 +41,4 @@ migrate_rows | - | 2026-12-05, P2 (ar-7712): every profile's sheets on the new f
 retire_ai_tag | - | 2026-12-05, P2 (ar-7712)
 ingest_bypass | - | 2026-12-08, ar-8168: the ingest exemption went; a watch red goes to the outbox like any row
 notes-inbox-bypass | - | 2026-12-08, ar-8168: its admission.json row went with the exemption
+kblab item add --plan | kblab item plan | 2026-12-21, item plan is the one form for a plan's phases (ar-10880)

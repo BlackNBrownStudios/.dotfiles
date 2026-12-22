@@ -297,7 +297,7 @@ esac'
   sources_fixture
   sed -i 's/^ {"name":"reserve"/ {"name":"agy","kind":"agy","dir":"gemini","email":"","week_used":7,"usd_max":null,"parent":null},\n&/' "$SANDBOX/bin/status-stub"
   echo '{"harnesses":{"agy":{"source":"agy"}}}' > "$BENCH_HARNESSES"
-  # so_agy_rows leaves cost_usd null today: agy reports no cost and harnesses.json has no agy prices
+  # an agy row leaves cost_usd null today: agy reports no cost and harnesses.json has no agy prices
   out_row game '{session_id: "a1", harness: "agy", updated_epoch: ($t - 3600), tokens_total: 40, cost_usd: null}'
   echo '{"slug":"m","agent":"agy","status":"ok","pr":"o/r#11","outcome":"landed"}' > "$ITEMS"
   run "$SUBJECT" sources --json
@@ -554,36 +554,6 @@ esac'
   run env BENCH_NOW=$T0 "$SUBJECT" models --by class --json
   assert_success
   assert_equal "$(jq -c '[.models[] | [.class, .run_type, .done]] | sort' <<<"$output")" '[["fix/s","codex",1],["unclassed","codex",1]]'
-}
-
-@test "kpi: one parity_bad_gap line per non-claude pair, its non-landing share less claude's in 7d and 28d, null below parity_min_n, and --check trips over the bound (ar-5362)" {
-  kpi_setup
-  export BENCH_LANE_LOG="$SANDBOX/runs.jsonl" ITEMS="$SANDBOX/done.jsonl" BENCH_DONE_ITEMS_CMD=done-stub
-  printf '#!/usr/bin/env bash\ncat "%s"\n' "$ITEMS" > "$SANDBOX/bin/done-stub"
-  chmod +x "$SANDBOX/bin/done-stub"
-  : > "$BENCH_LANE_LOG"
-  printf '%s\n' parity_bad_gap_max=0.2 parity_min_n=4 >> "$KPI_THRESHOLDS"
-  {
-    for i in 1 2 3 4; do echo "{\"slug\":\"c$i\",\"model\":\"sonnet\",\"status\":\"ok\",\"pr\":\"o/r#$i\",\"outcome\":\"landed\"}"; done
-    # codex:sol lands 1 of 4, the claude baseline lands 4 of 4: gap 0.75
-    echo '{"slug":"x1","model":"sol","agent":"codex","status":"ok","pr":"o/r#11","outcome":"landed"}'
-    for i in 2 3 4; do echo "{\"slug\":\"x$i\",\"model\":\"sol\",\"agent\":\"codex\",\"status\":\"failed\",\"outcome\":\"failed\"}"; done
-    # agy:gemini has 2 done items, under the minimum n: no gap
-    echo '{"slug":"y1","model":"gemini","agent":"agy","status":"failed","outcome":"failed"}'
-    echo '{"slug":"y2","model":"gemini","agent":"agy","status":"failed","outcome":"failed"}'
-  } > "$ITEMS"
-  run "$SUBJECT" kpi --json
-  assert_success
-  assert_equal "$(jq -c 'to_entries | map(select(.key | startswith("parity_bad_gap_")) | {kpi: .key, v: .value["7d"], w: .value["28d"], n: .value.n, bad_rate: .value.bad_rate, claude_rate: .value.claude_rate, max: .value.threshold}) | sort_by(.kpi)' <<<"$output")" \
-    '[{"kpi":"parity_bad_gap_agy_gemini","v":null,"w":null,"n":2,"bad_rate":1,"claude_rate":0,"max":0.2},{"kpi":"parity_bad_gap_codex_sol","v":0.75,"w":0.75,"n":4,"bad_rate":0.75,"claude_rate":0,"max":0.2}]'
-  run "$SUBJECT" kpi --check '^parity_bad_gap_'
-  assert_failure 1
-  assert_line 'parity_bad_gap_codex_sol 0.75 (max 0.2)'
-  refute_line --partial parity_bad_gap_agy_gemini
-  # negative control: the pair lands as often as claude and the same scope is quiet
-  sed -i 's/"slug":"x\([234]\)".*/"slug":"x\1","model":"sol","agent":"codex","status":"ok","pr":"o\/r#2\1","outcome":"landed"}/' "$ITEMS"
-  run "$SUBJECT" kpi --check '^parity_bad_gap_'
-  assert_success
 }
 
 @test "kpi: unrecorded_model_share is the unrecorded row's share of the models window, an item no model ran is in no row, and --check trips over the bound (ar-10437)" {

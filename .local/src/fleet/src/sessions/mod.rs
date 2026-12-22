@@ -14,15 +14,17 @@
 //! on (handed), which open phases of its plan the queue's items hold (plan_items), a row's first
 //! reads of its wait, item and asks (row), the pass's NIGHTLY rows (rows), the git facts a row reads (gitfacts), how its turn stopped and the
 //! unlanded work it left in other repos it edited (stops), its CI health,
-//! activity and plan words (health), and the tick's reads over a pass's rows: what moved, the rows
+//! activity and plan words (health), and the tick's reads over a pass's rows: the board's cells and the `--json` rows (board), what moved, the rows
 //! a blind source keeps, the eta cells, the overdue verdicts and the state document (tick), and
 //! the pass that builds every row from those reads and hands each to its tail (collect).
 //! The bash reaches them through `fleet-sessions store <op>` (cli), one-line wrappers in its libs,
 //! until the passes that call them are ported.
 
+pub mod board;
 pub mod browsers;
 pub mod bucket;
 pub mod cli;
+pub mod close;
 pub mod collect;
 pub mod facts;
 pub mod fills;

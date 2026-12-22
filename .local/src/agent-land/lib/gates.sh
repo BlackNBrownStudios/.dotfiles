@@ -18,7 +18,7 @@ admin_origin_ok() { case "$1" in '' | hand | resume) return 0 ;; *) return 1 ;; 
 # is gone); a hold on every workflow PR had parked three green PRs in a day (ar-7206).
 workflow_review=''
 workflow_gate() {
-  pr_runs_workflows || return 0
+  [ -z "$fj" ] || return 0
   local files
   files=$(pr_files 2>&1) || fail workflow "could not read #$pr's changed files ($(lastline "$files")); re-run"
   grep -q '^\.github/workflows/' <<<"$files" || return 0
@@ -41,7 +41,7 @@ hold_gate() {
   # shellcheck disable=SC2086 # a word list: one --for name each
   if out=$(STAGE_HOLD_BIN=$HOLD_BIN stage_held land ${names:+--for $names}); then
     hold_park "$out" "$names"
-    case $out in *'by human.in_loop:'*) out+=". Nothing merged: human.in_loop is on, so nothing lands until the human sets it off" ;; *) out+=". Nothing merged: $(hold_way_out land)" ;; esac
+    out+=". Nothing merged: $(hold_way_out land)"
     fail hold "land is held: ${out#held: }"
   fi
   scopes=$("$HOLD_BIN" scopes 2>&1) || fail hold "agent-hold scopes: $(lastline "$scopes"), so whether a hold locks #$pr's files is unknown; re-run"
@@ -69,14 +69,13 @@ hold_way_out() { echo "put ${item:-<item>} behind it (agent-queue requeue ${item
 # P2), so the item's own session parks the item behind the first hold OUT names that stands for it (hold_requeue: exit
 # 6). A scoped hold parks it until release, even if a later push drops the covered files. Otherwise it returns 0 and
 # hold_gate fails as before: a session not started on the item (AGENT_QUEUE_ITEM) or a dry run, a PR not named
-# owner/repo#N (open_pr: could not name it), human.in_loop (no hold file, so no release would restart it), or a hold
-# that is free for the item or cannot be read.
+# owner/repo#N (open_pr: could not name it), or a hold that is free for the item or cannot be read.
 hold_park() {
   local line res
   own_run || return 0
   [[ "$pr_ref" == */*'#'* ]] || return 0 # open_pr: needs owner/repo#N
   while IFS= read -r line; do
-    [[ "$line" == 'held: '* && "$line" != *'by human.in_loop:'* ]] || continue
+    [[ "$line" == 'held: '* ]] || continue
     res=${line#held: }
     res=${res%% *}
     held_for_item "$res" "$2" || continue
@@ -223,7 +222,7 @@ validate_wait() {
 review_why() {
   local labels label n
   [ -z "$workflow_review" ] || { echo "$workflow_review"; return 0; }
-  labels=$(pr_view labels '[.labels[].name] | join(" ")' 2>&1) || { echo "could not read #$pr's labels ($(lastline "$labels"))"; return 1; }
+  labels=$(pr_op pr-view labels '[.labels[].name] | join(" ")' 2>&1) || { echo "could not read #$pr's labels ($(lastline "$labels"))"; return 1; }
   if [ -n "$labels" ]; then
     label=$("$LAND_BIN/gate-guard" label 2>&1) && [ -n "$label" ] || { echo "gate-guard label: $(lastline "$label")"; return 1; }
     if [[ " ${labels,,} " == *" ${label,,} "* ]]; then echo "the human applied $label, so it loosens a gate"; return 0; fi
@@ -235,10 +234,10 @@ review_why() {
 }
 
 # review_status <sha> -> "<state>\t<description>" of the newest REVIEW_CONTEXT commit status on <sha>
-# (Forgejo's own list, not pr_head_checks, which reads a warning as a pass), nothing when none.
+# (Forgejo's own list, not the pr-head-checks op, which reads a warning as a pass), nothing when none.
 review_status() {
   local raw
-  raw=$(pr_statuses "$1") || return 1
+  raw=$(pr_op pr-statuses "$1") || return 1
   # newest by id; a stable sort keeps the forge's newest-first order among entries without one
   jq -r --arg c "$REVIEW_CONTEXT" '[.[] | select(.context == $c)] | sort_by(-(.id // 0)) | first // empty
     | [.state // .status, .description // ""] | @tsv' <<<"$raw"
@@ -309,7 +308,7 @@ review_verdict() {
   # GitHub keeps 140 characters of a description, and validate_gate matches its "<vslug>: " prefix.
   [ $((${#vslug} + 3)) -le 140 ] || die "$vslug is too long for the $REVIEW_CONTEXT status's 140-character description"
   desc="$vslug: $vnote"; desc=${desc:0:140}
-  out=$(pr_post_status "$sha" "$state" "$REVIEW_CONTEXT" "$desc" 2>&1) || fail validate "could not post the $REVIEW_CONTEXT status on ${sha:0:8}: $(lastline "$out")"
+  out=$(pr_op pr-post-status "$sha" "$state" "$REVIEW_CONTEXT" "$desc" 2>&1) || fail validate "could not post the $REVIEW_CONTEXT status on ${sha:0:8}: $(lastline "$out")"
   # The item keeps the verdict too, the record fleet-sessions' pr_wait reads (src/sessions/proof.rs validate_hold); the gate reads only the status.
   aq_retry set "$vslug" "verdict=$verdict" "verdict_head=$sha" "note=$vnote" >/dev/null 2>&1 || echo "validate: could not record the verdict on $vslug" >&2
   echo "validate: posted $REVIEW_CONTEXT $verdict on ${sha:0:8} for $vslug"
@@ -483,7 +482,7 @@ quarantine_gate() {
 
 # shape_gate: shape-grow (its header holds the rules: no function or file over its cap grows, no copy is added). A
 # repo whose CI runs it (a GitHub or Forgejo workflow at HEAD names it; dotfiles: lint, under gate; home-config:
-# copies) gets its verdict from the checks pr_wait_checks reads, so it does not run here; elsewhere, and under --outage, it runs here, from
+# copies) gets its verdict from the checks wait_checks reads, so it does not run here; elsewhere, and under --outage, it runs here, from
 # the merge-base, so what <base> changed since never reads as this PR's. Both accept a body line
 # "Dup: <row id> <name>..." as covering the copies it lists and "Bash: <row id> <tool>..." as covering the fleet
 # tools whose bash it grows (a grown function, file or call has no escape since ar-6688 P11), and only this script reads the boards:
@@ -846,3 +845,34 @@ on_base() {
   [ "$rc" -le 1 ] || fail merge "reading whether $1 is on $remote/$base: $(lastline "$err")"
   return "$rc"
 }
+
+# pr_files: the PR's changed paths, one a line, a rename's old path too. GitHub: so_gh_pr_files, which reads a diff
+# too big for GitHub from this checkout; its gh calls go through the gh op (stderr held back unless gh fails, run from /
+# in a checkout reaped under the landing), as the callers' 2>&1 needs: gh 2.105 hints on stderr even after a good api call.
+pr_files() (
+  gh() { land_store gh --pr-ref "${pr_ref-}" -- "$@"; }
+  [ -n "$fj" ] || { so_gh_pr_files "${pr_ref%#*}" "$pr" . "$remote"; return; }
+  pr_op pr-files
+)
+
+# pr_open_store OP ARGS...: the open-PR search a full landing's gates run, as `agent-land store` ops (fleet
+# src/land/open_prs.rs, which keeps each step's why): GitHub's search of the PR's owner and a dotfiles landing's pair,
+# every open Forgejo PR of the owner through agent-core's client, each PR once in gh's JSON shape plus forge (gh or
+# fj); exit 1 with the line saying why not.
+pr_open_store() { forge_env "$1" --pr-ref "$pr_ref" --fj "${fj-}" --pub "$PUB" --priv "${OVERLAY_PRIVATE:-$PRIV}" "${@:2}"; }
+
+# pr_open_naming ITEM [OWNER]: the open PRs whose body may name ITEM (op open-prs-naming; OWNER searches that Forgejo
+# owner alone, ar-8123). A failed read re-runs with --store-ok only while the forgejo hold stands for this item
+# (held_for_item), so the PR store's snapshot stands in for a Forgejo that is down (ar-9975); that re-run repeats
+# the GitHub searches, a cost paid only in an outage. The held token goes on stdin, a pipe, never an argument.
+pr_open_naming() {
+  local out
+  out=$(pr_open_store open-prs-naming ${2:+--owner "$2"} -- "$1" < <(printf '%s\n' "${SO_FORGEJO_TOKEN-}")) &&
+    { printf '%s' "$out"; return 0; }
+  held_for_item "$PAIR_HOLD" || { printf '%s' "$out"; return 1; }
+  pr_open_store open-prs-naming --store-ok ${2:+--owner "$2"} -- "$1" < <(printf '%s\n' "${SO_FORGEJO_TOKEN-}")
+}
+
+# pr_open_listed HITS: every open GitHub PR of the owner and a dotfiles landing's pair, beside the Forgejo rows of HITS
+# (pr_open_naming's list), for plan_pr_gate (op open-prs-listed; HITS on stdin, past the per-argument limit).
+pr_open_listed() { pr_open_store open-prs-listed <<<"$1"; }

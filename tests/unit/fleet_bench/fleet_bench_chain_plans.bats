@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench, the chain's intake and plan links (lib/chain.sh, chain-plans.sh): requested_unstarted_h, wants_unstamped, plans_unqueued, plan_rows_loose.
+# fleet-bench, the chain's intake and plan links (lib/chain.sh, src/bench/native/plan_links.rs): requested_unstarted_h, plans_unqueued, plan_rows_loose.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 # shard-seconds: 14 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
@@ -19,52 +19,6 @@ bats_require_minimum_version 1.5.0
   assert_success
   local h; h=$(jq -r '.requested_unstarted_h["7d"]' <<<"$output")
   [ "$h" -ge 72 ] && [ "$h" -lt 96 ] || fail "oldest open requested row reads $h hours"
-}
-
-@test "chain: wants_unstamped is the share of human-channel adds in the window with no #requested (an event naming its channel was stamped by the writer); session, sheet-lane and old events do not count" {
-  chain_fixture
-  local day old; day=$(date -d "@$((T0 - 86400))" +%F) old=$(date -d "@$((T0 - 20 * 86400))" +%F)
-  jq -cn --arg d "$day" --arg o "$old" '
-    {ts: "\($d)T10:00:00.1-08:00", lane: "agent", action: "added", from: "game", by: "human", text: "fix(a): one #requested"},
-    {ts: "\($d)T10:01:00.1-08:00", lane: "agent", action: "added", from: "game", by: "human", text: "fix(a): two"},
-    {ts: "\($d)T10:02:00.1-08:00", lane: "agent", action: "filed", from: "tools", text: "fix(a): three"},
-    {ts: "\($d)T10:02:30.1-08:00", lane: "agent", action: "filed", from: "tools", want: "outbox", text: "the raw words, stamped by the writer"},
-    {ts: "\($d)T10:03:30.1-08:00", lane: "human", action: "filed", from: "tools", text: "a sheet row can never be stamped"},
-    {ts: "\($d)T10:03:00.1-08:00", action: "moved", from: "outbox", by: "human", text: "fix(a): moved is not an add"},
-    {ts: "\($d)T10:04:00.1-08:00", lane: "agent", action: "added", from: "game", by: "abc123", text: "fix(a): a session follow-up"},
-    {ts: "\($o)T10:00:00.1-08:00", lane: "agent", action: "added", from: "game", by: "human", text: "fix(a): outside the window"}' > "$BENCH_INGEST"
-  run "$SUBJECT" chain --json
-  assert_success
-  assert_equal "$(jq -r '.wants_unstamped["7d"]' <<<"$output")" 0.5
-  run "$SUBJECT" chain
-  assert_success
-  assert_line 'wants_unstamped: 2 of 4 human-channel agent rows added in 7d carry no #requested, by project (game 1/2, tools 1/2)'
-  # SENTINEL_SINCE (a watch's fix) starts the window at the fix: only the stamped add after it counts
-  SENTINEL_SINCE=$(date -d "${day}T10:02:15-08:00" +%s) run "$SUBJECT" chain --json
-  assert_success
-  assert_equal "$(jq -r '.wants_unstamped["7d"]' <<<"$output")" 0
-  # NEGATIVE CONTROL: a fix before the 10:02 unstamped add leaves it counted
-  SENTINEL_SINCE=$(date -d "${day}T10:01:30-08:00" +%s) run "$SUBJECT" chain --json
-  assert_equal "$(jq -r '.wants_unstamped["7d"]' <<<"$output")" 0.5
-  # a row whose time cannot be read is never hidden by a watermark: it counts
-  jq -cn --arg d "$day" '{ts: "\($d) late", lane: "agent", action: "added", from: "game", by: "human", text: "fix(a): no readable time"}' >> "$BENCH_INGEST"
-  SENTINEL_SINCE=$(date -d "${day}T10:02:15-08:00" +%s) run "$SUBJECT" chain --json
-  assert_equal "$(jq -r '.wants_unstamped["7d"]' <<<"$output")" 0.5
-}
-
-@test "chain: wants_unstamped counts a named runner's want-stamped filing as a human channel; a runner's own row is no channel" {
-  chain_fixture
-  local day; day=$(date -d "@$((T0 - 86400))" +%F)
-  jq -cn --arg d "$day" '
-    {ts: "\($d)T10:00:00.1-08:00", lane: "agent", action: "added", from: "game", by: "human", text: "fix(a): typed by hand"},
-    {ts: "\($d)T10:01:00.1-08:00", lane: "agent", action: "filed", from: "game", by: "inbox-triage", want: "outbox", text: "an outbox line"},
-    {ts: "\($d)T10:02:00.1-08:00", lane: "agent", action: "added", from: "game", by: "ask-sweep", want: "ask", text: "an answered ask"},
-    {ts: "\($d)T10:03:00.1-08:00", lane: "agent", action: "added", from: "game", by: "fleet-bench", text: "check(watch): a runner row"},
-    {ts: "\($d)T10:04:00.1-08:00", lane: "agent", action: "added", from: "game", by: "fleet-bench", want: "", text: "an empty want is no channel"},
-    {ts: "\($d)T10:05:00.1-08:00", lane: "human", action: "filed", from: "game", by: "inbox-triage", want: "outbox", text: "a sheet row is never counted"}' > "$BENCH_INGEST"
-  run "$SUBJECT" chain
-  assert_success
-  assert_line 'wants_unstamped: 1 of 3 human-channel agent rows added in 7d carry no #requested, by project (game 1/3)'
 }
 
 @test "chain: the table names the oldest open #requested row behind requested_unstarted_h" {
@@ -102,14 +56,14 @@ bats_require_minimum_version 1.5.0
   printf '## Phases\n\n- [x] one\n- [-] two\n' > "$SANDBOX/closed.md"
   jq -nc --arg p "$SANDBOX/open.md" --argjson e "$(date +%s)" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
   jq -nc --arg p "$SANDBOX/closed.md" --argjson e "$(date +%s)" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
-  printf '#!/usr/bin/env bash\necho some-other-session\n' > "$SANDBOX/bin/agent-ask"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/agent-queue"
-  chmod +x "$SANDBOX/bin/agent-ask" "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-queue"
   run "$SUBJECT" chain --json
   assert_success
   assert_equal "$(jq -r '.plans_unqueued["7d"]' <<<"$output")" 1
-  printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/agent-ask"
+  mkdir -p "$HOME/.claude/sessions"; chmod 000 "$HOME/.claude/sessions"   # a registry that cannot be listed
   run "$SUBJECT" chain --json
+  chmod 755 "$HOME/.claude/sessions"
   assert_success
   assert_equal "$(jq -r '.plans_unqueued["7d"]' <<<"$output")" null
 }
@@ -126,9 +80,8 @@ bats_require_minimum_version 1.5.0
     mkdir -p "$HOME/.claude/plans" "$HOME/.claude-x/plans"
     ln -sf "$SANDBOX/$p.md" "$HOME/.claude/plans/$p.md"; ln -sf "$SANDBOX/$p.md" "$HOME/.claude-x/plans/$p.md"
   done
-  printf '#!/usr/bin/env bash\necho some-other-session\n' > "$SANDBOX/bin/agent-ask"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/agent-queue"
-  chmod +x "$SANDBOX/bin/agent-ask" "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-queue"
   jq -cn '{rows: [{type: "chore", state: "open", raw: "- [ ] chore(x): two", details: ["Phase 2 of the plan /p/rowed.md: two"]}]}' > "$SANDBOX/plan-board.json"
   printf '#!/usr/bin/env bash\ncat %q\n' "$SANDBOX/plan-board.json" > "$SANDBOX/bin/plan-board"
   chmod +x "$SANDBOX/bin/plan-board"
@@ -153,9 +106,8 @@ bats_require_minimum_version 1.5.0
   printf '## Phases\n\n- [ ] one\n- [ ] two\n' > "$SANDBOX/new.md"
   jq -nc --arg p "$SANDBOX/old.md" --argjson e "$(( PLAN_CUTOVER_EPOCH - 60 ))" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
   jq -nc --arg p "$SANDBOX/new.md" --argjson e "$(date +%s)" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
-  printf '#!/usr/bin/env bash\necho some-other-session\n' > "$SANDBOX/bin/agent-ask"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/agent-queue"
-  chmod +x "$SANDBOX/bin/agent-ask" "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-queue"
   # what the retired switch and day cap left on disk holds nothing now: an off conf line and today's plans-held record
   printf 'DISPATCH_PLAN_RECONCILE=0\n' > "$BENCH_DISPATCH_CONF"
   mkdir -p "$FLEET_DISPATCH_DIR"
@@ -180,9 +132,8 @@ bats_require_minimum_version 1.5.0
   printf '## Phases\n\n- [ ] one\n' > "$SANDBOX/other.md"
   jq -nc --arg p "$SANDBOX/open.md" --argjson e "$(date +%s)" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
   jq -nc --arg p "$SANDBOX/other.md" --argjson e "$(date +%s)" '{epoch: $e, plan: $p, project: "site", session: "gone"}' >> "$PLAN_LEDGER"
-  printf '#!/usr/bin/env bash\necho some-other-session\n' > "$SANDBOX/bin/agent-ask"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/agent-queue"
-  chmod +x "$SANDBOX/bin/agent-ask" "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-queue"
   # the plans-capped record the old next-day hold wrote, still on disk with today's date for both boards:
   # it holds nothing now, so both plans count and no board is named
   mkdir -p "$FLEET_DISPATCH_DIR"
@@ -290,8 +241,6 @@ loose_from_item_fixture() {
 
 @test "chain: plans_unqueued leaves out a finished plan with loose rows; plan_rows_loose counts those (ar-6523)" {
   loose_from_item_fixture
-  printf '#!/usr/bin/env bash\necho some-other-session\n' > "$SANDBOX/bin/agent-ask"
-  chmod +x "$SANDBOX/bin/agent-ask"
   run "$SUBJECT" chain --json
   assert_success
   assert_equal "$(jq -r '.plan_rows_loose["7d"]' <<<"$output")" 1
@@ -306,8 +255,6 @@ loose_from_item_fixture() {
 
 @test "chain: a ledger plan whose file is gone counts nothing and writes no error to the probe evidence (ar-6523)" {
   loose_from_item_fixture
-  printf '#!/usr/bin/env bash\necho some-other-session\n' > "$SANDBOX/bin/agent-ask"
-  chmod +x "$SANDBOX/bin/agent-ask"
   jq -nc --arg p "$SANDBOX/gone.md" --argjson e "$(date +%s)" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
   run --separate-stderr "$SUBJECT" chain --json
   assert_success

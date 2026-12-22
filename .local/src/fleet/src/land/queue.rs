@@ -1,4 +1,4 @@
-//! A GitHub base's merge queue, as agent-land's lib/forge.sh did it in bash: the merge that enqueues
+//! A GitHub base's merge queue, as agent-land's bash used to do it: the merge that enqueues
 //! a PR and waits for the queue to merge or remove it, the dequeue before a push to a queued head,
 //! and the stamp a timed-out wait leaves on the item. Each op keeps the bash function's exit (0, 1,
 //! and 3 for a conflict) and its words. Progress lines go to stdout (bash's fd 3, which the caller
@@ -25,7 +25,8 @@ use std::time::Instant;
 
 use super::cli::{words, NO_ANSWER};
 use super::plumb::{lastline, net_error};
-use super::pr::{fj_send, gh, strs, Pr, PR_FLAGS};
+use super::pr::{fj_send, gh, Pr, PR_FLAGS};
+use crate::call::strs;
 use crate::call::{emit, need, whole, Call};
 use crate::json::{self, Value};
 
@@ -542,17 +543,9 @@ fn stall_stamp(s: &Stamp, head: &str) {
     let now = crate::clock::now_f64() as i64;
     let field = format!("queue_stall={head} {} {tip} {now}", s.base);
     for _ in 0..s.tries.max(1) {
-        let mut cmd = Command::new("agent-queue");
-        // AQ_PR_PROVEN: own_item proved the PR is the item's (agent-queue set's PR claim); this
-        // write sets no pr=, as aq_retry's callers do.
-        cmd.env("AQ_PR_PROVEN", "1")
-            .args(["set", s.item, &field])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        match crate::status(&mut cmd) {
-            Ok(st) if st.code() == Some(s.busy) => continue,
-            _ => return,
+        let set = crate::queue::TOOL.call(&["set", s.item, &field]);
+        if set.run().rc != s.busy {
+            return;
         }
     }
 }

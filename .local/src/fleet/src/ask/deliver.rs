@@ -6,11 +6,11 @@
 
 use super::answer::first;
 use super::named;
-use super::reply::oneline;
 use super::route::board_of;
 pub(crate) use super::session::{live_row, Live};
 use super::state;
 use super::sys::{self, Env, Opt};
+use crate::store::text::oneline;
 use agent_core::asks::{files, Ask, Scope};
 use agent_core::send::BUSY_EXIT;
 use std::collections::HashSet;

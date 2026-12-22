@@ -56,7 +56,7 @@ load 'fleet_dispatch_run_trainee'
   row game agent tr-ok "- [ ] fix(menu): fix scripts/setup #pts/1 #low $T <!-- id:tr-ok -->"
   verdict game agent tr-ok dispatch
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'trainee floor: promoted row tr-ok to queue item tr-ok for gotrain'
+  assert_output --partial 'started queue item tr-ok on gotrain'
   [ ! -e "$TRAINEE_DRY" ] || fail "a start left the dry mark: $(cat "$TRAINEE_DRY")"
   # A shut floor is no dry pool: its gate is what starved names.
   printf 'gotrain\t1\n' > "$TRAINEE_DRY"

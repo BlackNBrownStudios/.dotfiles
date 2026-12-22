@@ -3,7 +3,6 @@
 # shard-seconds: 198 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
-load 'fleet_dispatch_run_gates'
 
 
 @test "committed rows: a pass promotes an agent row whose gates cleared, with no verdict; a pending gate does not" {
@@ -19,8 +18,9 @@ load 'fleet_dispatch_run_gates'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_not_called 'judge called'
-  [ -n "$(qitem queued ga-1)" ] || fail "the committed row was not promoted"
-  [ -z "$(qitem queued ga-2)" ] || fail "a row whose gate is still pending was promoted"
+  # The promote runs before the queue pass, so the cleared row may already be started: it is an item, queued or running.
+  agent-queue show ga-1 >/dev/null 2>&1 || fail "the committed row was not promoted"
+  ! agent-queue show ga-2 >/dev/null 2>&1 || fail "a row whose gate is still pending was promoted"
 }
 
 

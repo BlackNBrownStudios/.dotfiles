@@ -6,6 +6,8 @@ load 'fleet_dispatch_run_holds'
 @test "run places a light queue item on a fleet worker when this machine is over its load pace" {
   game_ready
   worker '2.0 16 1 50'
+  # The fixture board row is not under test: the early promote would queue it and start it with the item, so the board starts empty.
+  : > "$NOTES_FIXTURE/rows.game.human"
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run

@@ -6,10 +6,10 @@
 //! watches, and `.deliver`, which agent-ask-deliver.path watches (`.config/agent-ask/README.md`,
 //! Delivery).
 
-use super::reply::oneline;
-use super::set::{self, locked, pair, Pair};
 use super::{exit_of, EX_BAD_CALL, EX_MISSING};
 use crate::clock::{iso_epoch, local_iso};
+use crate::store::set::{self, locked, pair, Pair};
+use crate::store::text::oneline;
 use agent_core::asks::{find, Ask};
 use std::fs;
 use std::io;

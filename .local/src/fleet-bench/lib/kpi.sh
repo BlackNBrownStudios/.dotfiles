@@ -1,8 +1,8 @@
 # shellcheck shell=bash
-# fleet-bench lib/kpi.sh: KPI values and their breakdowns: the kpi, effect and models subcommands; queue, requests, inflow, churn, startup, sources, sizes, skills and landed are native (src/fleet/src/bench/native).
+# fleet-bench lib/kpi.sh: KPI values and their breakdowns: the kpi, effect and models subcommands; queue, requests, inflow, churn, sources, sizes, skills and landed are native (src/fleet/src/bench/native).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# kpi_live <now> -> the comms, judge, ask, startup, sandbox, pool, close-to-start, churn, owners and parity KPIs as one
+# kpi_live <now> -> the comms, judge, ask, sandbox, pool, close-to-start, churn and owners KPIs and unrecorded_model_share as one
 # object (store kpi-live, src/bench/live.rs, says what each is). comms and judge are their snapshot's KPI
 # object, none when there is none or it is stale, so both KPIs show - rather than an old number. owners is
 # `fact-owners count --json`'s {owner_debt, unowned}, counted there and never here, read as now rows. An
@@ -15,15 +15,15 @@ kpi_live() {
   par_go comms no_stderr $BENCH_COMMS_CMD kpi --json
   par_go judge no_stderr $BENCH_JUDGE_CMD kpi --json
   par_go owners no_stderr timeout 60 $BENCH_OWNERS_CMD count --json
-  par_go parity parity_kpi "$1"
+  par_go unrecorded unrecorded_kpi "$1"
   par_go pool pool_reads "$1"
   par_go close close_start_kpi "$1"
   churn_go
   par_wait
   mapfile -t no < <(par_failed asks merges)
   bench_store kpi-live --at "$1" "${no[@]}" --ingest "$(ingest_path)" --merges "$PAR/merges" \
-    --asks "$PAR/asks" --comms "$PAR/comms" --judge "$PAR/judge" --owners "$PAR/owners" --parity "$PAR/parity" \
-    --starts "$CLAUDE_STARTUP_LOG" --calls "$BENCH_CALLS" --pool "$PAR/pool" --close "$PAR/close"
+    --asks "$PAR/asks" --comms "$PAR/comms" --judge "$PAR/judge" --owners "$PAR/owners" --unrecorded "$PAR/unrecorded" \
+    --calls "$BENCH_CALLS" --pool "$PAR/pool" --close "$PAR/close"
 }
 
 # no_stderr <cmd>... -> cmd with its stderr dropped: a reader whose failure the store op reports itself.
@@ -128,21 +128,13 @@ kpi_tokens() {
            totals: (.totals // {} | {responses, context, cache_write, tool_chars, tool_calls})}' "${f[@]}" 2>/dev/null || true
 }
 
-# parity_kpi <now> -> one {parity_bad_gap_<run type>_<model>: {7d, 28d, n, bad_rate, claude_rate}} per pair of a run type
-# other than the default profile (claude) with a done item in either window, 7d the models window (models_json's done non-canary
-# items) and 28d the same report over 28 days: its non-landing share, the done items that did not land (no PR, failed, a limit
-# or other unrated end) over all of them, less claude's own share over that window, so a check or doc item that opens no PR
-# weighs the same on both sides. A window with under parity_min_n (kpi-thresholds, 10) done items of the pair has a null gap,
-# never a rate on a handful. n, bad_rate and claude_rate are the 7d window's. `parity_bad_gap_max` bounds every one (ar-5362).
-# The same object carries unrecorded_model_share {7d, 28d, n}: the `unrecorded` pairing's done and returned items over
-# every pairing's in each window, held by `unrecorded_model_share_max` (ar-10437).
-parity_kpi() {
-  local min=10
+# unrecorded_kpi <now> -> {unrecorded_model_share: {7d, 28d, n}}: the `unrecorded` pairing's done and returned items over
+# every pairing's in each window, 7d the models window and 28d the same report over 28 days, held by
+# `unrecorded_model_share_max` (ar-10437).
+unrecorded_kpi() {
   run_types_ok || { echo '{}'; return 0; }
-  [ -r "$KPI_THRESHOLDS" ] && min=$(kpi_lines | sed -n 's/^parity_min_n=\([0-9][0-9]*\)$/\1/p' | tail -1)
-  models_json "$1" "" 2>/dev/null | bench_store parity-kpi --min "${min:-10}" --run-types "$DISPATCH_RUN_TYPES" --wide <(BENCH_QUEUE_DAYS=28 models_json "$1" "" 2>/dev/null) || echo '{}'
+  models_json "$1" "" 2>/dev/null | bench_store unrecorded-kpi --wide <(BENCH_QUEUE_DAYS=28 models_json "$1" "" 2>/dev/null) || echo '{}'
 }
-
 
 # kpi_store <op> <flag>... -> the store kpi op over the outcome, CI, canary and token rows it reads.
 kpi_store() { bench_store "$@" --outcomes <(outcomes_newest) --ci <(ci_claimed) --canary "$(kpi_canary)" --tokens <(kpi_tokens); }
@@ -156,7 +148,7 @@ kpi_json() {
   [ -n "$cm" ] || cm=$(kpi_live "$1")
   kpi_store kpi-json --at "$1" \
     --counts <(bench_store kv-json <<<"$2") --limits <(kpi_limits) --live <(printf '%s\n' "$cm") --counted-keys "$KPI_NOW" \
-    --live-keys "$KPI_COMMS $KPI_JUDGE $KPI_ASKS $KPI_STARTUP $KPI_SANDBOX $KPI_POOL $KPI_CLOSE unrecorded_model_share $KPI_CHURN" --owner-keys "$KPI_OWNERS"
+    --live-keys "$KPI_COMMS $KPI_JUDGE $KPI_ASKS $KPI_SANDBOX $KPI_POOL $KPI_CLOSE unrecorded_model_share $KPI_CHURN" --owner-keys "$KPI_OWNERS"
 }
 
 # kpi_trend <now> <days> -> one object a day, oldest first: {date, <kpi>: its 7d value as of that
@@ -304,24 +296,12 @@ models_section() {
 # <bar>; <bar>` or `: would promote`) and keeps no figure of its own. A pair with no classed work, a promoted
 # class and a retire have no such line. A harness refusal (`stays: <why>`, every one names harnesses.json) is
 # no bar and no distance: it ranks after every pair failing bars. Lines that name a verdict and match none of
-# this read `?`, never "no pair".
+# this read `?`, never "no pair". A class whose kind (the word before the `/`) kinds.json bars to trainees
+# is no pair the floor can feed, so it is dropped (store nearest-promotion, by dispatch's own kind rule).
 nearest_promotion_line() {
   local out
   out=$($BENCH_PROMOTE_CMD 2>/dev/null) || { echo "- Nearest to promotion: ? (model-lane score --dry unreadable)"; return 0; }
-  jq -Rrs '[split("\n")[] | select(startswith("trainee "))] as $lines
-    | [$lines[] | capture("^trainee (?<cls>[a-z]+/[^ ]+) (?<pair>[^ ]+): (?<v>.*)$")?
-      | select(.v | test("^(stays|would promote)"))
-      | . + {why: (.v | sub("^stays( sent back)?: "; "")), clear: (.v | startswith("would promote"))}
-      | . + {refused: ((.clear | not) and (.why | contains("harnesses.json")))}
-      | . + {holds: (if .clear then 0 else (.why | split("; ") | length) end)}] as $rows
-    | ($lines | map(select(test(": (stays|would promote)") and (test(": stays: no classed trainee work yet$") | not))) | length) as $verdicts
-    | ($rows | sort_by([.refused, .holds, .cls, .pair]) | .[0]) as $n
-    | if $n != null then
-        (if $n.clear then "- Nearest to promotion: \($n.pair) \($n.cls) clears every bar, so the next `model-lane score` promotes it"
-         elif $n.refused then "- Nearest to promotion: none; every pair with classed work is refused (\($n.pair): \($n.why))"
-         else "- Nearest to promotion: \($n.pair) \($n.cls), held by: \($n.why)" end)
-      elif $verdicts > 0 then "- Nearest to promotion: ? (model-lane score --dry trainee lines unreadable)"
-      else "- Nearest to promotion: no trainee pair waits on a promotion bar" end' <<<"$out"
+  bench_store nearest-promotion --kinds "$BENCH_KINDS" <<<"$out" || echo "- Nearest to promotion: ? (store nearest-promotion unreadable)"
 }
 
 # trainee_days <now>: one line for each of the last 7 UTC days, newest first: the trainee items landed that day (done

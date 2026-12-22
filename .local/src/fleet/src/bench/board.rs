@@ -4,9 +4,9 @@
 //! the jq it replaced printed, byte for byte.
 
 use super::vals::{cnt, str_or_empty};
-use crate::acct::park::text::cut;
 use crate::clock;
 use crate::json::{self, Value};
+use crate::store::text::cut;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -20,7 +20,7 @@ pub fn values(f: &Path) -> Result<Vec<Value>, String> {
 /// `values` with `each` applied to each value as it is read, so a reader that keeps a few fields
 /// never holds the whole of every row.
 pub fn values_with(f: &Path, each: impl FnMut(Value) -> Value) -> Result<Vec<Value>, String> {
-    values_in_with(&super::outcomes::read(f)?, &f.display().to_string(), each)
+    values_in_with(&crate::outcomes::read(f)?, &f.display().to_string(), each)
 }
 
 /// Every JSON value in `text`, read from `name`; one that is not JSON fails it.
@@ -128,7 +128,7 @@ fn age_days(row: &Value, today: i64) -> Result<Option<i64>, String> {
 }
 
 /// The report's facts besides the feed: the queue items, the indices of the feed rows an item
-/// owns (row_owned, links_rules.rs), doctor findings per board, and the room and chain readings.
+/// owns (row_owned, links_rules.rs), doctor findings per board, and the room reading.
 /// `items` and `owned` are null when the queue could not be read, `doctor` when doctor failed.
 pub struct Reads {
     pub feed: Value,
@@ -136,11 +136,10 @@ pub struct Reads {
     pub owned: Value,
     pub doctor: Value,
     pub room: Value,
-    pub chain: Value,
 }
 
 impl Reads {
-    /// The files board_reads writes: board.{feed,items,owned,doctor,room,chain} in `dir`.
+    /// The files board_reads writes: board.{feed,items,owned,doctor,room} in `dir`.
     pub fn load(dir: &Path) -> Result<Reads, String> {
         let f = |n: &str| first(&dir.join(format!("board.{n}")));
         Ok(Reads {
@@ -149,7 +148,6 @@ impl Reads {
             owned: f("owned")?,
             doctor: f("doctor")?,
             room: f("room")?,
-            chain: f("chain")?,
         })
     }
 }
@@ -212,7 +210,7 @@ fn counts(
     ])
 }
 
-/// board_json: `{date, room, chain, queue_active, doctor, total, boards}`, each board its counts,
+/// board_json: `{date, room, queue_active, doctor, total, boards}`, each board its counts,
 /// doctor findings and `oldest` oldest rows, biggest board first. A row's age is whole calendar
 /// days from its since to `t`'s local date, so it reads the same in every TZ.
 pub fn report(r: &Reads, t: i64, oldest: usize) -> Result<Value, String> {
@@ -264,7 +262,6 @@ pub fn report(r: &Reads, t: i64, oldest: usize) -> Result<Value, String> {
     Ok(Value::Obj(vec![
         ("date".into(), Value::Str(date)),
         ("room".into(), r.room.clone()),
-        ("chain".into(), r.chain.clone()),
         ("queue_active".into(), queue_active),
         ("doctor".into(), doctor_total(&r.doctor)),
         (
@@ -373,7 +370,6 @@ fn cells(c: &Value) -> String {
 /// the `oldest` oldest rows per board.
 pub fn table(r: &Value, oldest: usize) -> String {
     let mut o = String::new();
-    let chain = |k: &str, f: &str| d(r.at("chain").at(k).at(f));
     let _ = writeln!(
         o,
         "board {}: {} open agent rows on {} boards",
@@ -382,14 +378,6 @@ pub fn table(r: &Value, oldest: usize) -> String {
         json::num(r.at("boards").len())
     );
     let _ = writeln!(o, "{}", show(r.at("room").at("line")));
-    let _ = writeln!(
-        o,
-        "chain: urgent_per_board {} (max {}), stale_urgent_d {} (max {})",
-        chain("urgent_per_board", "value"),
-        chain("urgent_per_board", "max"),
-        chain("stale_urgent_d", "value"),
-        chain("stale_urgent_d", "max")
-    );
     let _ = writeln!(
         o,
         "queue: {} active items; doctor: {} finding lines (notes doctor --projects; one line can cover many rows)",
@@ -443,13 +431,7 @@ pub fn vs(before: &Value, after: &Value) -> String {
         show(after.at("date"))
     );
     o.push_str("| metric | before | after |\n|---|---|---|\n");
-    let fleet = [
-        "board_open",
-        "board_days",
-        "urgent_per_board",
-        "stale_urgent_d",
-        "doctor",
-    ];
+    let fleet = ["board_open", "board_days", "doctor"];
     for k in fleet.iter().chain(&COUNT_KEYS) {
         let _ = writeln!(
             o,
@@ -480,11 +462,10 @@ pub fn vs(before: &Value, after: &Value) -> String {
     o
 }
 
-/// One `--vs` metric of a report: a room or chain fleet line, the doctor, else a total count.
+/// One `--vs` metric of a report: a room fleet line, the doctor, else a total count.
 fn metric(r: &Value, k: &str) -> Value {
     match k {
         "board_open" | "board_days" => r.at("room").at(k).clone(),
-        "urgent_per_board" | "stale_urgent_d" => r.at("chain").at(k).at("value").clone(),
         "doctor" => r.at("doctor").clone(),
         _ => r.at("total").at(k).clone(),
     }
@@ -859,9 +840,6 @@ mod tests {
             owned: v(owned),
             doctor: v(r#"{"p/a":2,"p/z":1}"#),
             room: v(r#"{"board_open":3,"board_days":null,"line":"room: x"}"#),
-            chain: v(
-                r#"{"urgent_per_board":{"value":1,"max":2},"stale_urgent_d":{"value":null,"max":null}}"#,
-            ),
         }
     }
 
@@ -910,10 +888,10 @@ mod tests {
     #[test]
     fn vs_reads_a_board_gone_as_0() {
         let b = v(
-            r#"{"date":"d1","room":{},"chain":{},"doctor":null,"total":{"rows":5},"boards":[{"board":"x/o","rows":1},{"board":"x/g","rows":4}]}"#,
+            r#"{"date":"d1","room":{},"doctor":null,"total":{"rows":5},"boards":[{"board":"x/o","rows":1},{"board":"x/g","rows":4}]}"#,
         );
         let a = v(
-            r#"{"date":"d2","room":{},"chain":{},"doctor":2,"total":{"rows":4},"boards":[{"board":"x/g","rows":4}]}"#,
+            r#"{"date":"d2","room":{},"doctor":2,"total":{"rows":4},"boards":[{"board":"x/g","rows":4}]}"#,
         );
         let out = vs(&b, &a);
         assert!(out.starts_with("board: d1 against d2\n"), "{out}");

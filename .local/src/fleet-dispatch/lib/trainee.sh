@@ -641,60 +641,35 @@ trainee_reason_key() {
 }
 
 # trainee_rows -> the board rows the trainee floor weighs, in RANK_JQ order: every open agent-lane row a
-# worker takes (all_open) and the tier-3 rows (t3_rows), judged or not, since trainee_row_why is the trainee's rule and the promoted item still meets
+# worker takes and the tier-3 rows (walk_store t3,open), judged or not, since trainee_row_why is the trainee's rule and the promoted item still meets
 # item_tier and trainee_public_why. The judged rows alone (day_picks) were about 9 a day of 653 open
 # #pts/1-3 rows (2026-11-19). A verdict still holds a row as picks and t3_ready read it: `failed` (its
 # session died), a `skip` the policy still defines for the row's current text on an ungated row, and on a
 # gated row only a compliance_held skip (ar-10537).
 # A triage_queued red is triage_promote's, as in picks.
 trainee_rows() {
-  local d prof w projects=() walks=() order
+  local d
   d=$(scratch_mktemp -d) || return 1
-  # One board read: the projects' order, and each row's full brief (row_item), which a row's own
-  # .details carries only up to DISPATCH_DETAIL_CHARS. Without it no row can be judged as promote
-  # would queue it, so a failed read fails the walk.
+  # One board read for each row's full brief (row_item), which a row's own .details carries only up to
+  # DISPATCH_DETAIL_CHARS. Without it no row can be judged as promote would queue it, so a failed read fails the walk.
   notes board --json >"$d/board" 2>/dev/null || { echo "fleet-dispatch: trainee_rows: notes board --json failed" >&2; rm -rf "$d"; return 1; }
-  # Both walks go one row at a time, so each runs once per project (ONLY_PROJECT), up to 8 at once,
-  # the biggest board first. Whole-board, the two took 157 of trainee-pool's 172 s, past fleet-bench's
-  # BENCH_TRAINEE_CMD timeout, agent-runtime's 1,409 agent rows the long pole (2026-11-23, ar-3988).
-  # The gates are read once, before the walks fork: each walk read them itself, about 18 s each.
-  # Each walk writes its own file: a row line can pass PIPE_BUF, so one pipe could tear it.
-  # The board extras too (load_extras, and with them the gates): each walk read the whole board again
-  # for them, 36 reads a pass (ar-4512). The forked walks see these locals, and so load none.
-  local -A DET=() PLN=() PAR=() RNK=() FLT=() GAT=() RLD=()
-  load_extras
-  mapfile -t projects < <(for prof in $DISPATCH_PROFILES; do notes --profile "$prof" projects 2>/dev/null | cut -f1; done | awk 'NF && !seen[$0]++')
-  order=$(jq -r '[.rows[]? | select(.state == "open") | .project] as $r
-    | $ARGS.positional | to_entries | sort_by(.value as $p | [-($r | map(select(. == $p)) | length), .key]) | .[].value' "$d/board" --args "${projects[@]}" 2>/dev/null) &&
-    [ -n "$order" ] || order=$(printf '%s\n' "${projects[@]}")
-  mapfile -t projects <<<"$order"
-  w=$(nproc 2>/dev/null || echo 1); [ "$w" -le 8 ] || w=8
-  # Each project's t3 walk, then its open walk, in board order, as fan_out prints them: t3 first, since
-  # unique_by keeps a row's first copy within its project, and a tier-3 row's copy carries its worker.
-  for prof in "${projects[@]}"; do [ -z "$prof" ] || walks+=("t3"$'\t'"$prof" "open"$'\t'"$prof"); done
-  fan_out "$w" trainee_walk -- "${walks[@]}" >"$d/rows" || { echo "fleet-dispatch: trainee_rows: a board walk failed" >&2; rm -rf "$d"; return 1; }
+  load_gates >&2 # a failed gate read is said, not written into the rows
+  # One walk, a project's tier-3 rows first: unique_by keeps a row's first copy, and a tier-3 row's copy carries its worker.
+  walk_store t3,open '' | jq -c 'if has("row_tier") then . + {worker: "tier3", t3rank: [.rank, .prio, (0 - .order)]} else . end' >"$d/rows" ||
+    { echo "fleet-dispatch: trainee_rows: the board walk failed" >&2; rm -rf "$d"; return 1; }
+  # a tier-3 row carries no why yet: the store ranks it, as it does t3_picks' rows
+  dispatch_store rank-fields --today "${DISPATCH_TODAY:-$(date +%F)}" --missing 1 <"$d/rows" >"$d/ranked" || { echo "fleet-dispatch: trainee_rows: rank-fields failed" >&2; rm -rf "$d"; return 1; }
   # bounded: one line per dispatch policy rule; project area names, one per project
-  jq -sc --slurpfile triage_queued <(triage_queued_json "$(cat "$d/rows")") --arg today "${DISPATCH_TODAY:-$(date +%F)}" --argjson prules "$(policy_rules)" --argjson games "$(dispatch_store game-areas <"$d/rows")" \
+  jq -sc --slurpfile triage_queued <(triage_queued_json "$(cat "$d/rows")") --argjson prules "$(policy_rules)" --argjson games "$(dispatch_store game-areas <"$d/rows")" \
     --slurpfile v <(latest_verdicts) --slurpfile b "$d/board" "$RANK_JQ$ROW_JQ"'
     ($v | map({key: ([.project, .owner, .key] | tostring), value: .}) | from_entries) as $by
     | ($b[0].rows // [] | map(select(.id != null) | {key: ([.project, .owner, .id] | tostring), value: ((.details // []) | join("\n"))}) | from_entries) as $briefs
     | map(select(.owner == "agent" and (triage_queued | not)) | . as $c | $by[[.project, .owner, .key] | tostring] as $d
       | select($d == null or ($d.verdict != "failed" and (if $c.gated == true then ($d | compliance_held($c) | not)
           else $d.verdict != "skip" or (($d | usable($prules)) and ($d | holds($c))) == false end)))
-      | . + {area: row_area($d; $games), brief: ($briefs[[.project, .owner, .key] | tostring] // "")}
-      | if .why == null then rank_fields($today) else . end)
-    | unique_by([.project, .key]) | rank | .[]' "$d/rows"
+      | . + {area: row_area($d; $games), brief: ($briefs[[.project, .owner, .key] | tostring] // "")})
+    | unique_by([.project, .key]) | rank | .[]' "$d/ranked"
   rm -rf "$d"
-}
-
-# trainee_walk "<t3|open>\t<project>" -> one trainee_rows walk of one project's rows (t3_rows or all_open).
-# Fails when the walk does.
-trainee_walk() {
-  if [ "${1%%$'\t'*}" = t3 ]; then
-    ONLY_PROJECT=${1#*$'\t'} t3_rows '' | jq -c '. + {worker: "tier3", t3rank: [.rank, .prio, (0 - .order)]}'
-  else
-    ONLY_PROJECT=${1#*$'\t'} all_open
-  fi
 }
 
 # trainee_pass_why <harness> -> rc 1 with why the floor passes over the harness (no lane sandbox, or

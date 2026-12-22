@@ -27,7 +27,7 @@
 # fresh code: when this tool's own code changed on disk while the PR waited (dotfiles-autopull pulled), a fresh run of the merged path does the steps below, so the record never runs old libs against a rebuilt notes (rerun_if_moved).
 # proof: the merge commit is on origin/<base> (agent-merge-proof.sh).
 # live: dotfiles-autopull --now --bg fast-forwards the stowed checkout (~/.dotfiles or ~/.dotfiles-private), links what was added, rebuilds the Rust tools, and restarts agent-web and a persistent agentctl runner on a new binary or script; its result goes to autopull.log, never a landing failure.
-# mirror: a GitHub repo whose project map tracker names a forgejo_mirror gets a mirror-sync POST on that Forgejo pull mirror, then a bounded wait until the mirror has the merge commit (mirror_sync), so a job that reads the mirror sees the merge at once; a refusal or a slow pull is a line, never a landing failure.
+# mirror: a GitHub repo whose project map tracker names a forgejo_mirror gets a mirror-sync POST on that Forgejo pull mirror, then a bounded wait until the mirror has the merge commit (the mirror-sync op), so a job that reads the mirror sees the merge at once; a refusal or a slow pull is a line, never a landing failure.
 # item: the queue item gets pr:, merged:, this session (only when it is the item's worker, not a coordinator landing by hand) and landed_by, the project credited by the changed files, and moves to done (ok unless --partial); a red watch item resolves its watch first (watch_gate, its reads agent-queue store ops in fleet src/queue/redclose.rs), any item resolves the watch of each cause it took over, and an item adopt-prs filed rechecks each of ADOPT_WATCHES, never refusing on one. A done ok item with no PR in this PR's repo adds it to its lists; an open item's earlier PR with no merge recorded takes it from its forge, and one not merged refuses before the merge (settle_prior).
 # board: the item's row closes with proof "pr:<owner>/<repo>#<pr> commit:<sha>" on the final landing; an item with no row, from no board:, ask:, canary or trainee, no takes: and no job, first gets one on its project's agent board from its title (landed_row, admission row notes-admit-landed); a row with open children is un-started instead. A row another open item names stays open (row_worker). An adopt-prs item never links a PR body's Task: row whose last item was returned unfinished: once merged it is un-started (unless another open item works it) and noted "PR <ref> landed part of this; check the goal" (link_task_row, reopen_part_row).
 # plan: each phase the item runs is ticked "(#<pr>)" with no flag (landed_phases: its plan: and phases:, its task's "Phase N of the plan <file>" brief, and that brief on its row or a row it takes), as is an explicit --plan. An item and call that name no plan tick the one approved plan its board row has when it has one open phase (hand_plan). --plan ticks "- [ ] <phase>" to "- [x] <phase> (#<pr>)" (a P<N> phase by its label, so a reworded line ticks; no open match is a line to tick by hand); with no open phase left, each row on the plan's `rows:` line closes with the same proof.
@@ -35,8 +35,8 @@
 #
 # --partial records a merged PR with partial: yes and leaves the item and row open for a final landing without it; open_pr: moves off the merged PR to the one it named before, or a pr: ref still open, else clears; on an item another session owns it records the PR without claiming the item, as does a final landing by a session that is not the item's worker. One PR per repo per item unless --partial; the next run after a session ends makes the final landing (fleet-dispatch settle_partial).
 # A full landing is refused, before anything is touched, while another open PR (GitHub or Forgejo) names the item on its first "Item:" line (split_gate; a dotfiles PR also searches its pair's owner, the public repo's org on GitHub and the private repo's user on Forgejo), or the item's plan names one as <owner>/<repo>#N, <repo>#N or a URL (plan_pr_gate), in the pair's owner too (pr_open_listed). On a dotfiles PR it is also refused while the other repo's checkout has a branch pushed named <item> or <item>-* with no PR in any state (pair_branch_gate). While Forgejo cannot be read and the forgejo hold stands for the item, both gates read the last snapshot instead (ar-9975): the PR store's open PRs (schedules-sync prs --stale-ok) and the pair checkout's cached origin heads; with no snapshot they refuse as before, and --partial is the way out.
-# A Forgejo PR (a checkout with the mirror marker, forge_canonical, or an origin host in SO_FORGEJO_HOSTS) runs the same steps through that API (lib/forge.sh: pr_view, pr_edit_body, pr_wait_checks, `agent-land store pr-merge` pinned by head_commit_id, pr_files, pr_statuses, pr_post_status, pr_branch_policy; the reads and writes are `agent-land store` ops, fleet src/land/pr.rs), so this is its one writer.
-# --outage: break-glass for a GitHub Actions outage, from a session the human opened only. It merges with --admin once outage_gate holds (an open incident, a bypassable ruleset, no check and no run on a head on the remote OUTAGE_QUIET s, unit and integ picks only); outage_run runs lint, the secret scan and the picks on a fleet worker over ssh instead of the checks step; outage_note adds "Outage-land: <incident>, <worker>, <n> tests" to the body; outage_record queues tests.yml on <base> for when Actions is back (lib/outage.sh).
+# A Forgejo PR (a checkout with the mirror marker, forge_canonical, or an origin host in SO_FORGEJO_HOSTS) runs the same steps through that API (the pr-view, pr-edit-body, pr-merge pinned by head_commit_id, pr-files, pr-statuses, pr-post-status and branch-policy `agent-land store` ops, fleet src/land/pr.rs, with fj_wait_checks for the checks), so this is its one writer.
+# --outage: break-glass for a GitHub Actions outage, from a session the human opened only. It merges with --admin once outage_gate holds (an open incident, a bypassable ruleset, no check and no run on a head on the remote AGENT_LAND_OUTAGE_QUIET s, unit and integ picks only); outage_run runs lint, the secret scan and the picks on a fleet worker over ssh instead of the checks step; outage_note adds "Outage-land: <incident>, <worker>, <n> tests" to the body; outage_record queues tests.yml on <base> for when Actions is back (fleet src/land/outage.rs).
 #
 # An already MERGED PR skips checks, fetch and merge, so a re-run finishes a failed record step.
 # Exit 0 landed; 1 a step failed; 2 usage; 3 a merge of origin/<base> conflicts (on a queue base also while the PR waits in the queue: mergeable CONFLICTING or a merge_conflict removal), or a base still changing lines near the head's own after CATCHUP_OVERLAP_WAITS runs (overlap_exit): resolve or merge, and re-run; 5 waits on a second agent's review (validate_gate), the author's item parked in review (validate_wait): end with /wind-down, not auto; 6 a dispatched session waited past HANDOFF_AFTER and handed the item off to review (wait_handoff), or a dotfiles landing could not read the private forge while its hold (AGENT_LAND_PAIR_HOLD, forgejo) is in force and requeued the item behind it with the PR in open_pr: (pair_held_requeue), or the hold gate refused in the item's own session and requeued it the same way behind that hold (hold_park): end with /wind-down, not auto; 75 (EX_TEMPFAIL) main stayed red past RED_MAIN_WAIT on a test this PR does not fix (red_main_gate): nothing merged, re-run once the fix lands.
@@ -53,15 +53,11 @@
 SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/forge.sh"
-# shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/checks.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/gates.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/item.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/outage.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/overlay.sh"
 # shellcheck source=/dev/null
@@ -75,13 +71,15 @@ LAND_BIN=$SPLIT_BIN
 # "no". Any other exit (127 no build, 64 an op the build lacks, as a build older than the bash may) stops the whole
 # landing, from inside a $(...) or a pipe too (LAND_STORE_SIG, as agent-queue's store_rc), so no caller reads a store
 # that cannot answer as "not a network error" or "no worktree". The store never checks skew, so only those exits show.
-# pr-merge and pr-queue-wait also return 3, the merge queue's conflict (fleet src/land/queue.rs), which their caller reads.
+# pr-merge and pr-queue-wait also return 3, the merge queue's conflict (fleet src/land/queue.rs), and pr-checks-watch 124, its
+# limit (fleet src/land/checks.rs), which their callers read.
 LAND_STORE_SIG=USR1
 land_store() {
   local rc=0 why
   "$LAND_BIN/agent-land" store "$@" || rc=$?
   [ "$rc" -gt 1 ] || return "$rc"
   [ "$rc" -ne 3 ] || [[ $1 != pr-merge && $1 != pr-queue-wait ]] || return 3
+  [ "$rc" -ne 124 ] || [ "$1" != pr-checks-watch ] || return 124
   why="store $1 at $LAND_BIN/agent-land exited $rc; build the fleet crate (cargo build --release --features front in .local/src/fleet)"
   [ "$BASHPID" = "$$" ] || { printf 'agent-land: %s\n' "$why" >&2; kill -s "$LAND_STORE_SIG" "$$"; exit 2; }
   land_store_stop "$why"
@@ -98,6 +96,34 @@ land_store_stop() {
 trap land_store_stop "$LAND_STORE_SIG"
 
 lastline() { printf '%s' "$1" | tail -n 1; }
+
+# The ops of the forge adapter (fleet src/land/pr.rs, queue.rs, checks.rs, which keep each one's why), called as the
+# steps need them. forge_env OP ARGS...: the op with the forge settings it reads exported, as fleet_forge does.
+# forge_store: the same with the held token on stdin, a pipe, never an argument (bash before 5.1 writes a here-string to a
+# temp file). pr_op OP WORDS...: forge_store with the landing's PR. queue_op OP ARGS...: an op with the landing's PR and
+# base (the merge queue's and --outage's).
+forge_env() (
+  export SO_FORGEJO_HOSTS AGENTCTL_CONF_DIR FORGE_STATE_DIR SO_CURL SO_RBW SO_FORGEJO_ENTRY SO_FORGEJO_GATE_WAIT SO_FORGEJO_GATE_TRIES SCHEDULES_SYNC SO_PROJECT_MAP
+  land_store "$@"
+)
+forge_store() { forge_env "$@" < <(printf '%s\n' "${SO_FORGEJO_TOKEN-}"); }
+pr_op() { forge_store "$1" --pr "${pr-}" --repo "${R[1]-}" --fj "${fj-}" --pr-ref "${pr_ref-}" -- "${@:2}"; }
+queue_op() { forge_store "$1" --pr "${pr-}" --repo "${R[1]-}" --fj "${fj-}" --pr-ref "${pr_ref-}" --base "${base-}" "${@:2}"; }
+
+# gh_read VAR GH-ARGS...: gh's stdout in VAR and, after a failed gh, its stderr in gh_err (empty after a good one), so a
+# warning gh prints beside an answer is never part of it; returns 0 or 1 (op gh-read). The gh calls whose answer is their
+# status or stdout go through `land_store gh -- ...`, which holds gh's stderr back unless it fails and runs from / in a
+# checkout reaped under the landing (ar-9819).
+gh_read() {
+  local var=$1 errf rc=0 got
+  shift
+  errf=$(scratch_mktemp) || fail checks "mktemp: no scratch for a gh read"
+  got=$(land_store gh-read --pr-ref "${pr_ref-}" --err "$errf" -- "$@") || rc=$?
+  gh_err=$(<"$errf")
+  rm -f "$errf"
+  printf -v "$var" '%s' "$got"
+  return "$rc"
+}
 
 # iso_epoch TIME: the epoch seconds of an ISO TIME (GitHub's Z, Forgejo's +hh:mm, fractional seconds or not), or a
 # failure on anything else. Never date -d, which BSD date (the mac-mini) lacks (ar-9207).
@@ -221,7 +247,7 @@ land_clone() {
   # shellcheck disable=SC2086  # one dir a word
   out=$(git -C "$clone_dir" sparse-checkout set $cone 2>&1) || die "$why; and sparse-checkout in the clone failed: $(lastline "$out")"
   cd "$clone_dir" || die "$why; and $clone_dir cannot be entered"
-  ref=$(gh pr view "$pr" -R "$repo" --json baseRefName,headRefName,isCrossRepository -q 'select(.isCrossRepository | not) | .headRefName' 2>/dev/null) || ref=''
+  ref=$(land_store gh --pr-ref "${pr_ref-}" -- pr view "$pr" -R "$repo" --json baseRefName,headRefName,isCrossRepository -q 'select(.isCrossRepository | not) | .headRefName' 2>/dev/null) || ref=''
   if [ -z "$ref" ]; then
     echo "clone: no checkout of $repo here; working from $clone_dir on its default branch (the PR has no same-repo branch to enter)"
     return 0
@@ -366,7 +392,7 @@ pr_landed=''
 
 # The repo file naming the steps a merge that changes its paths leaves (after_merge_steps).
 AFTER_MERGE_FILE=.agent-land/after-merge
-# The repo file naming the commit statuses that wait in a landing queue rather than run checks (pr_open_pending).
+# The repo file naming the commit statuses that wait in a landing queue rather than run checks (the pr-open-pending op).
 QUEUE_STATUSES_FILE=.agent-land/queue-statuses
 # The repo file naming the command that maps a merge's changed roles to the hosts to apply them on (role_targets).
 ROLE_TARGETS_FILE=.agent-land/role-targets
@@ -383,12 +409,12 @@ QUEUE_TRIES="${AGENT_LAND_QUEUE_TRIES:-3}" # mechanism: retries of a lock wait t
 # Until a CI job starts, a PR reports no checks, and GitHub has no event for the first one: that one state is polled CHECKS_POLL seconds apart. While an Actions run for HEAD is still queued it waits on, CHECKS_QUEUED_POLL apart (a busy pool queues for tens of minutes; a faster poll spends the REST budget every account shares).
 # With none, it gives up after CHECKS_TRIES polls and lands on the local gate (a repo with no PR
 # checks), unless no_checks would refuse it (tier 3, --ran-checks, a required check): that waits
-# for a first run (CHECKS_FIRST_RUN_TRIES), then stops at checks. pr_checks_watch waits out the
+# for a first run (CHECKS_FIRST_RUN_TRIES), then stops at checks. the pr-checks-watch op waits out the
 # rest, one routed `gh pr checks` per CHECKS_PENDING_POLL.
 CHECKS_POLL="${AGENT_LAND_CHECKS_POLL:-10}" # mechanism: the poll interval GitHub's missing event forces
 CHECKS_QUEUED_POLL="${AGENT_LAND_CHECKS_QUEUED_POLL:-60}" # mechanism: a poll interval paced to the REST budget
 CHECKS_PENDING_POLL=60 # mechanism: the one cadence while a check runs (a check takes minutes), paced to the App's budget
-CHECKS_WATCH_TIMEOUT="${AGENT_LAND_CHECKS_WATCH_TIMEOUT:-600}" # mechanism: bound one pr_checks_watch (a check left IN_PROGRESS with conclusion SUCCESS never exits)
+CHECKS_WATCH_TIMEOUT="${AGENT_LAND_CHECKS_WATCH_TIMEOUT:-600}" # mechanism: bound one pr-checks-watch (a check left IN_PROGRESS with conclusion SUCCESS never exits)
 CHECKS_WAIT_TIMEOUT="${AGENT_LAND_CHECKS_WAIT_TIMEOUT:-3600}"  # the cap on one whole checks wait, either forge (the slowest PR run seen: 42m, playground 2026-11-22)
 # A merge queue entry is read once per QUEUE_POLL: GitHub has no event a CLI can wait on for its merge
 # or its removal. The wait is capped by CHECKS_WAIT_TIMEOUT, as a checks wait is (`agent-land store pr-queue-wait`, fleet src/land/queue.rs).
@@ -410,16 +436,8 @@ CHECKS_FIRST_RUN_TRIES="${AGENT_LAND_CHECKS_FIRST_RUN_TRIES:-20}" # mechanism: a
 # recovery event, up to OUTAGE_WAIT.
 OUTAGE_WAIT="${AGENT_LAND_OUTAGE_WAIT:-21600}" # mechanism: a cap on a land's outage waits; GitHub's long Actions incidents run hours
 case $OUTAGE_WAIT in '' | *[!0-9]*) OUTAGE_WAIT=21600 ;; esac
-# GitHub status components whose incident means no run is coming; narrower than the roster's GitHub row,
-# which also trips on Git Operations, API Requests and Pull Requests.
-OUTAGE_COMPONENTS='["Actions","Webhooks"]'
-# --outage: how long a head with no checks must have been on the remote, the cap on the worker's run, and
-# how long the item that runs tests.yml after it is held before its first look at GitHub's status.
-OUTAGE_QUIET="${AGENT_LAND_OUTAGE_QUIET:-1800}"            # mechanism: past GitHub's slow-run delays, inside an incident
-OUTAGE_RUN_TIMEOUT="${AGENT_LAND_OUTAGE_RUN_TIMEOUT:-1800}" # mechanism: a picked run takes minutes; a whole tier is refused
-OUTAGE_RECHECK=3600                                         # mechanism: GitHub's Actions incidents run hours
 # outage_inc, outage_files, outage_worker, outage_tests: what --outage's gate read and its run did;
-# outage_line: the Outage-land line of the body, which a merge past the gate leaves (lib/outage.sh).
+# outage_line: the Outage-land line of the body, which a merge past the gate leaves.
 outage_inc='' outage_files='' outage_worker='' outage_tests='' outage_line=''
 # outage_t0: SECONDS when the land's first outage wait began (empty: none); outage_open: the incident it waits on now.
 outage_t0='' outage_open=''
@@ -428,14 +446,14 @@ CHECKS_DEAD_PRS="${AGENT_LAND_CHECKS_DEAD_PRS:-10}"
 dead_seen=''
 # A read that loses its connection to the API (a reset, a timeout, a 5xx) has seen no check fail: it reads again, up to CHECKS_NET_TRIES times in one wait. Only the last line is classified, and on GitHub only when no check reads as failed, since a check's name may hold any of these words. A rate limit is not here: the gh wrapper waits it out under agent-land (a GH_RESERVE_CALLERS program). A status read the Forgejo proxy still refuses after the forge client's own tries has seen no check fail either.
 CHECKS_NET_TRIES="${AGENT_LAND_CHECKS_NET_TRIES:-5}" # mechanism: retries of a lost connection
-# A mirror-sync POST only queues the mirror's pull, and Forgejo sends no event when it ends, so mirror_sync reads the mirror for the merge commit up to MIRROR_TRIES times, MIRROR_POLL seconds apart (a pull takes seconds).
+# A mirror-sync POST only queues the mirror's pull, and Forgejo sends no event when it ends, so the mirror-sync op reads the mirror for the merge commit up to MIRROR_TRIES times, MIRROR_POLL seconds apart (a pull takes seconds).
 MIRROR_TRIES=7 # mechanism: bounds the wait for a queued pull to 30 s
 MIRROR_POLL=5  # mechanism: the one cadence of that wait
 # net_retry <output>: count one lost connection, or stop at checks once CHECKS_NET_TRIES are spent.
 net=0
 # required_unlisted <checks json>: whether a green watch waits, on a check <base> requires that the head lists none of yet (a push opens its workflows' runs one by one, and a run not yet created is no open run for rerun_pending to see). Read after rerun_pending, so an open run is waited on without limit; with none, it waits CHECKS_QUEUED_POLL apart, up to CHECKS_FIRST_RUN_TRIES times per pr_wait_checks call and per open run seen, then stops at checks naming it. Status 1 when each is listed, or the policy names none (unread, Forgejo).
 unlisted=0
-# gh_err: gh_read's stderr (lib/forge.sh).
+# gh_err: gh_read's stderr.
 gh_err=''
 had_checks=''
 # no_checks_refusal: sets refusal to why a head with no checks reported cannot land, or returns 1
@@ -607,7 +625,8 @@ fi
 # shellcheck source=../lib/pr-ci.sh
 . "$LAND_BIN/../lib/pr-ci.sh"
 fj='' remote=origin api=gh forge=GitHub
-fj_detect
+r=$(forge_env fj-detect) || die "$r"
+[ -z "$r" ] || { remote=${r%% *} fj=${r#* } api=Forgejo forge=Forgejo; }
 fj_repo=${fj#*/}
 [ -z "$fj" ] || [ -z "$repo" ] || [ "${repo,,}" = "${fj_repo,,}" ] ||
   die "#$pr is in $repo ($repo_from), but this checkout's Forgejo repo is $fj_repo: run from a checkout of $repo"
@@ -671,7 +690,7 @@ if [ "$dry" -eq 1 ]; then
   # The real run's one-PR-per-repo gate, on the repo --repo, the Forgejo remote or origin names,
   # since a dry run reads no PR URL; with none of them it cannot tell the PR's repo and skips it.
   # An item with no PR yet has nothing to gate, so its dry run reads no remote. A subshell, so
-  # pr_ref stays empty for the steps below, as the real run's is before pr_view. canon_item_refs
+  # pr_ref stays empty for the steps below, as the real run's is before its first pr-view. canon_item_refs
   # first, as the real run does: a ref under a moved repo's old name is this repo, so a ref naming
   # another repo costs one gh repo view (30 s at most), and its notice line prints as it would (ar-8457).
   # --supersedes drops the closed PR first, as supersedes_mine does, so an item still carrying it is
@@ -698,7 +717,7 @@ if [ "$dry" -eq 1 ]; then
   echo "shape: shape-grow --body - \$(git merge-base HEAD origin/<base>) HEAD, unless a workflow at HEAD runs it  (no function or file over its cap grows, no copy is added and no fleet tool's bash grows; each \"Dup: <row id> <name>...\" or \"Bash: <row id> <tool>...\" line names an open or started row that names each one)"
   echo "dups: skill-drift --dups --json --file <each doc the PR adds a line to>, on a $DUPS_REPOS PR  (a pair whose line on this side the PR added stops here, before the checks)"
   echo "checks: gh pr checks $pr${repo:+ -R $repo}, every ${CHECKS_PENDING_POLL}s while one is pending  (must pass, or report none on a tier 1 or 2 item; a land that would refuse none, on a head with workflow files, first waits up to $CHECKS_FIRST_RUN_TRIES x ${CHECKS_QUEUED_POLL}s for its first run, and as long for a check the base requires to register once the others are green, AGENT_LAND_CHECKS_FIRST_RUN_TRIES; still none on such a land while provider-status --json GitHub names an incident on Actions or Webhooks: waits up to ${OUTAGE_WAIT}s, a read per ${CHECKS_QUEUED_POLL}s, then on recovery merges up and pushes or runs gh pr close $pr and gh pr reopen $pr, AGENT_LAND_OUTAGE_WAIT)"
-  [ "$outage" -eq 0 ] || echo "outage: instead of checks: provider-status --json GitHub (an open incident on $(jq -r 'join(" or ")' <<<"$OUTAGE_COMPONENTS")), gh api repos/<owner>/<repo>/rulesets/<id> --jq .current_user_can_bypass (always or pull_requests_only), no check or run on a head on the remote ${OUTAGE_QUIET}s or more (git reflog), tests/pick.sh unit|integ|rust|notes|ui (no whole tier, nothing past integ); then on the first of ${AGENT_LAND_OUTAGE_WORKERS:-the roster peers but the workstation} whose docker answers and that has a checkout (outage-run --probe): fleet_host_run <worker> timeout $OUTAGE_RUN_TIMEOUT bash -c \"\$(outage_script)\" outage-run <owner>/<repo> $pr <head> <base sha> \"<picked files>\" <its checkouts>  (the merge commit, tests/docker.sh lint and secret-scan, test-files), then git fetch: a moved base refuses; before the merge the body gets \"Outage-land: GitHub: <incident>, <worker>, <n> tests\", and after it agent-queue add --slug outage-ci-$pr-<repo> --tags at:<+${OUTAGE_RECHECK}s> runs tests.yml on <base> once Actions is back"
+  [ "$outage" -eq 0 ] || land_store outage-plan --pr "$pr"
   echo "fetch: git fetch origin && git rev-list --count HEAD..origin/<base of #$pr>  (a GitHub base with a merge_queue rule and no --admin: no merge-up, only git merge-tree, and a conflict exits 3, before the checks or after them; else 0 before the checks; after them a base without strict checks (GitHub or Forgejo) lands the green head behind it unless the move changes lines near the head's own or conflicts, else git merge origin/<base> && git push, then the checks again on that head; first, while another PR's landing is in flight on that base (gh pr list --base <base> --json number,isDraft,headRefOid,statusCheckRollup), it waits for that one: on a strict base before a merge-up, on any other before landing or merging up beside a merged-up head carrying $LANDING_TRAILER that shares a file)"
   echo "overlay: on a $OVERLAY_REPO PR, the suites $OVERLAY_WORKFLOW names, run with the head against private main ($OVERLAY_PRIVATE, fetched within ${OVERLAY_FETCH_TIMEOUT}s, else its cached origin/main); a case red there and green with <base> refuses, naming the open .dotfiles-private PR for $item, which lands first (both ways checked: back to back)"
   echo "validate: gh api repos/<owner>/<repo>/pulls/$pr/files | judge_work_level, gh pr view $pr --json labels, the tier-3 sample  (critical, gate-change or one tier-3 item in $REVIEW_SHARE: merges only on a success $REVIEW_CONTEXT status from the item's validate item on this head, else fleet-dispatch validate $item and exit $VALIDATE_WAIT)"
@@ -711,7 +730,7 @@ if [ "$dry" -eq 1 ]; then
   # The repo is known only from --repo or the item's PR (a dry run reads no remote for it): unknown, the line says when the step runs.
   dry_mirror="<the forgejo_mirror the project map names for <owner>/<repo>; none, no step>"
   dry_slug=${repo:-${dry_repo:-}}
-  [ -z "$dry_slug" ] || dry_mirror=$(mirror_of "$dry_slug") || dry_mirror=''
+  [ -z "$dry_slug" ] || dry_mirror=$(forge_env mirror-of -- "$dry_slug") || dry_mirror=''
   [ -n "$fj" ] || [ -z "$dry_mirror" ] ||
     echo "mirror: POST $dry_mirror/mirror-sync on Forgejo, then read it for the merge commit, up to $MIRROR_TRIES times ${MIRROR_POLL}s apart  (a job that reads the mirror sees the merge now, not at its next pull; a refusal or a slow pull is said, never fails the landing)"
   if [ "$partial" -eq 1 ]; then
@@ -736,7 +755,7 @@ if [ "$dry" -eq 1 ]; then
   exit 0
 fi
 
-info=$(pr_view state,baseRefName,url,headRefOid,isCrossRepository,headRefName '.state + " " + .baseRefName + " " + .url + " " + .headRefOid + " " + (.isCrossRepository | tostring) + " " + .headRefName' 2>&1) ||
+info=$(pr_op pr-view state,baseRefName,url,headRefOid,isCrossRepository,headRefName '.state + " " + .baseRefName + " " + .url + " " + .headRefOid + " " + (.isCrossRepository | tostring) + " " + .headRefName' 2>&1) ||
   fail fetch "$api pr view $pr: $(lastline "$info")"
 read -r state base url head_oid cross head_ref <<<"$info"
 land_head_wt
@@ -771,7 +790,7 @@ link_task_row
 
 if [ "$state" = MERGED ]; then
   mark_partial
-  outage_recall
+  outage_line=$(queue_op outage-recall)
   echo "merge: #$pr already MERGED, recording it"
 else
   # Before the checks too: a PR that conflicts with its base gets no pull_request run at all
@@ -798,14 +817,14 @@ else
     outage_run
   else
     # The PR's own checks still pass first: GitHub enqueues only a head whose required checks passed,
-    # and a red one is the session's to fix (pr_wait_checks reports it), not an hour in auto-merge.
-    pr_wait_checks
+    # and a red one is the session's to fix (wait_checks reports it), not an hour in auto-merge.
+    if [ -n "$fj" ]; then fj_wait_checks; else wait_checks; fi
     if queue_base; then
       queue_conflict
     else
       waits=$before_waits
       while ! catch_up after "$waits"; do
-        pr_wait_checks
+        if [ -n "$fj" ]; then fj_wait_checks; else wait_checks; fi
         waits=$((waits + 1))
       done
     fi
@@ -830,7 +849,7 @@ else
   [ "$rc" -ne 3 ] || merge_conflicted "$(lastline "$out")"
   [ "$rc" -eq 0 ] || merge_failed "$(lastline "$out")"
   mark_partial
-  state=$(pr_view state .state 2>&1) || merge_failed "$api pr view: $(lastline "$state")"
+  state=$(pr_op pr-view state .state 2>&1) || merge_failed "$api pr view: $(lastline "$state")"
   [ "$state" = MERGED ] || merge_failed "#$pr reads $state, not MERGED"
   pr_landed=1
   echo "merge: #$pr MERGED at ${head:0:8}"
@@ -841,7 +860,7 @@ score_body
 
 # The record steps carry the merge commit, proven on origin/<base> from the git graph: a PR object
 # reading MERGED is not proof its content is on the branch (ticket contract, "done is a gate").
-merged=$(pr_view mergeCommit .mergeCommit.oid 2>&1) || fail proof "$api pr view: $(lastline "$merged")"
+merged=$(pr_op pr-view mergeCommit .mergeCommit.oid 2>&1) || fail proof "$api pr view: $(lastline "$merged")"
 # shellcheck source=../lib/agent-merge-proof.sh
 . "$LAND_BIN/../lib/agent-merge-proof.sh"
 out=$(MERGE_PROOF_REMOTE=$remote merge_proof . "$pr" "$base" "$merged" 2>&1) || fail proof "$(lastline "$out")"
@@ -861,7 +880,7 @@ if [[ "$pr_ref" == */*#* ]]; then
     *) echo "prs: $store not refreshed ($(lastline "$out")); its next poll reads the merge" >&2 ;;
   esac
 fi
-mirror_sync
+[ -n "$fj" ] || forge_store mirror-sync --tries "$MIRROR_TRIES" --poll "$MIRROR_POLL" -- "${pr_ref%#*}" "$merged" "$base"
 chain_event land merged "$(jq -r .project <<<"$it")" "$(jq -r '.title // ((.task // "") | split("\n")[0])' <<<"$it")" \
   --item "$item" --id "$(chain_row_key "$it")" --pr "$pr_ref" --sha "$merged"
 deploy_steps

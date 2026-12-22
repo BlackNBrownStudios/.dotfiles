@@ -33,9 +33,30 @@ load 'main'
   assert_failure
   assert_equal "$(held_short 'budget: out (until 09:00)' 2>/dev/null)" 'budget: out (until 09:00)'
   assert_equal "$(held_short '' 2>&1)" ''
+  # a store that answers with nothing (a reason that is all notes) keeps the reason, with no warning
+  dispatch_store() { :; }
+  assert_equal "$(held_short 'budget: out (until 09:00)' 2>&1)" 'budget: out (until 09:00)'
+  dispatch_store() { echo "fleet-dispatch store: unknown op $1" >&2; return 2; }
   run stopped_line
   assert_equal "$status" 2
   assert_output --partial 'a standing hold is unknown'
+}
+
+@test "report: a policy path only the conf sets is the one its sig hashes, as the judge's bash stamps it" {
+  local other="$SANDBOX/other-policy.md"
+  printf '%s\n' 'policy' '- (fits) another file' > "$other"
+  unset DISPATCH_POLICY
+  dispatch_conf "DISPATCH_POLICY=$other"
+  row game agent 'conf policy' "- [ ] conf policy $T"
+  DISPATCH_POLICY="$other" verdict game agent 'conf policy' dispatch
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" report
+  assert_success
+  assert_output --partial 'conf policy'
+  refute_output --partial 'stale: policy changed'
+  # NEGATIVE CONTROL: the same verdict under an edited policy file reads stale
+  echo 'policy v2' >> "$other"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" report
+  assert_output --partial 'stale: policy changed'
 }
 
 @test "tier3 gate: only rows tier 3 alone holds back; a requested row goes, decisions, devices, the human's machine and lower tiers stay out" {
@@ -413,19 +434,16 @@ J
   run t3_rows '' judging
   assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'auth fits,auth judged,auth unjudged'
   # NEGATIVE CONTROL: the row with no auth-pr verdict still reads as the human's to merge
-  # (the walk names the auth-pr line for a row a word holds; candidates takes it when authpr_row passes)
+  # (the walk names the auth-pr line for a row a word holds; t3_rows above takes it only under the verdict)
   assert_equal "$(walk_of '- [ ] feat(web): a read-only login page in src/auth.rs #tier/3')" '|tier3 skip: auth|tier3 only: the tier-3 gate takes it under auth-pr, as a PR the human merges'
-  run authpr_row agent-runtime 'auth judged' '- [ ] feat(web): a read-only login page in src/auth.rs #tier/3'
-  assert_success
   assert_equal "$(walk_of '- [ ] feat(web): show the user name after auth #tier/3')" '|tier3 skip: auth|tier3 only: the tier-3 gate takes it under auth-pr, as a PR the human merges'
-  run authpr_row agent-runtime 'auth unjudged' '- [ ] feat(web): show the user name after auth #tier/3'
-  assert_failure
   # auth-pr lets through words alone: the same auth-pr row tagged #needs/human-merge stays the human's (P5, ar-10077)
   assert_equal "$(walk_of '- [ ] feat(web): a read-only login page in src/auth.rs #tier/3 #needs/human-merge')" '|tier3 skip: #needs/human-merge|'
-  run t3_held agent-runtime 'auth judged' 'feat(web): a read-only login page in src/auth.rs #tier/3 #needs/human-merge'
+  sed -i 's|src/auth.rs #tier/3$|& #needs/human-merge|' "$NOTES_FIXTURE/rows.agent-runtime.agent"
+  run t3_rows ''
   assert_success
-  run t3_held agent-runtime 'auth judged' 'feat(web): a read-only login page in src/auth.rs #tier/3'
-  assert_failure
+  assert_output ''
+  sed -i 's| #needs/human-merge$||' "$NOTES_FIXTURE/rows.agent-runtime.agent"
 
   # The unjudged auth row reaches the judge, which here skips it, so it stays off the queue.
   stub judge-stub 'printf "%s" "$2" > "$NOTES_FIXTURE/prompt"; cat "$NOTES_FIXTURE/judge.out"'
@@ -439,16 +457,20 @@ J
 }
 
 @test "auth-pr: every auth word is a skip_words word, and a key or secret word beside one keeps the row off auth-pr" {
-  local w
+  pr_lane_ready
+  local w i=0
   for w in auth oauth oauth2 authn authz authentication authorization; do
     grep -qiE "$DISPATCH_T3_SKIP_WORDS" <<<"fix the $w check" || fail "$w is no skip word"
-    auth_words_only "fix the $w check" || fail "$w is no auth-only row"
+    row agent-runtime agent "auth $((i += 1))" "- [ ] feat(web): fix the $w check #tier/3"
   done
   # NEGATIVE CONTROL: other words of the list are never auth-pr's
   for w in 'the auth token secret' 'auth for prod' 'auth api key' 'the auth billing page' 'the sudo prompt'; do
-    run auth_words_only "fix $w"
-    assert_failure
+    row agent-runtime agent "no $((i += 1))" "- [ ] feat(web): fix $w #tier/3"
   done
+  # The judge's walk passes any row that names auth words alone, so it lists those and no other.
+  run t3_rows '' judging
+  assert_success
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'auth 1,auth 2,auth 3,auth 4,auth 5,auth 6,auth 7'
 }
 
 @test "auth-pr: the brief runs --pr-only with a security-engineer review and parks the PR with pr_owner human" {

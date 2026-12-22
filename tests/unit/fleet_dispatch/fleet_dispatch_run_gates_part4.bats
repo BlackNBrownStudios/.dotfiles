@@ -3,7 +3,6 @@
 # shard-seconds: 182 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
-load 'fleet_dispatch_run_gates'
 
 
 @test "a pass's own earlier start counts against the load room too" {
@@ -21,8 +20,8 @@ load 'fleet_dispatch_run_gates'
   game_ready
   echo '30.00 30.00 30.00 1/1 1' > "$DISPATCH_LOADAVG"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_equal "$(outcome)" NOOP
-  # A gate stops starts, never the promote: the row is queued, and the case drops it to read an empty board.
+  assert_equal "$(outcome)" BLOCKED
+  # A gate stops starts, never the promote: the row is queued and waits, and the case drops it to read an empty board.
   [ -n "$(qitem queued gm-1)" ] || fail "the gated pass did not promote the row"
   rm "$(qitem queued gm-1)"
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"

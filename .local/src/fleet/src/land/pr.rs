@@ -1,5 +1,5 @@
-//! The forge adapter's PR reads and writes, as `agent-land store` ops: each one a function lib/forge.sh
-//! had in bash, which now calls it through a one-line wrapper of the same name. GitHub is read through
+//! The forge adapter's PR reads and writes, as `agent-land store` ops: the entry and its libs
+//! call each through `pr_op`. GitHub is read through
 //! gh, Forgejo through agent-core's client (`forge::client_for`, the token the bash holds on stdin).
 //! Every op takes the landing as `--pr N --repo OWNER/REPO --fj HOST/OWNER/REPO --pr-ref OWNER/REPO#N`
 //! (`--repo` is gh's `-R`, empty for the checkout's own; `--fj` empty on a GitHub landing), and every
@@ -56,7 +56,7 @@ use agent_core::forge::remote::{self, Hosts, NotForgejo};
 
 use super::cli::NO_ANSWER;
 use super::plumb::lastline;
-use crate::call::{emit, whole, Call};
+use crate::call::{emit, strs, whole, Call};
 use crate::json::{self, Value};
 
 /// The landing flags every PR op takes.
@@ -106,7 +106,7 @@ impl Pr {
     }
 
     /// `OWNER/REPO` of `--pr-ref` (bash's `${pr_ref%#*}`).
-    fn owner_repo(&self) -> &str {
+    pub(super) fn owner_repo(&self) -> &str {
         self.pr_ref
             .rsplit_once('#')
             .map_or(&self.pr_ref, |(r, _)| r)
@@ -120,10 +120,6 @@ impl Pr {
             vec!["-R".into(), self.repo.clone()]
         }
     }
-}
-
-pub(super) fn strs(a: &[&str]) -> Vec<String> {
-    a.iter().map(|s| s.to_string()).collect()
 }
 
 /// A failed forge check: its why on stderr, exit 1.
@@ -152,11 +148,11 @@ impl GhFail {
     }
 }
 
-/// gh, its stdout on success (a warning on stderr is dropped, as bash's gh wrapper did), else what
-/// it printed. From a reaped cwd it runs from /, with the PR's repo in GH_REPO unless one is set.
-pub(super) fn gh(args: &[String], input: Option<&[u8]>, pr: &Pr) -> Result<Vec<u8>, GhFail> {
-    let mut cmd = Command::new("gh");
-    cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+/// CMD, a gh call, from / when this cwd was reaped under the landing: every sh or bash started in a
+/// deleted cwd prints a "shell-init: ... getcwd" warning, which a failed call's last line named in place
+/// of the error (ar-9819). The PR's repo is in GH_REPO for it, as the checkout named it before, unless
+/// one is set (`-R`, when the caller passes it, still wins).
+pub(super) fn reaped(cmd: &mut Command, pr: &Pr) {
     if std::env::current_dir().is_err() {
         cmd.current_dir("/");
         let held = std::env::var("GH_REPO").is_ok_and(|v| !v.is_empty());
@@ -164,6 +160,14 @@ pub(super) fn gh(args: &[String], input: Option<&[u8]>, pr: &Pr) -> Result<Vec<u
             cmd.env("GH_REPO", pr.owner_repo());
         }
     }
+}
+
+/// gh, its stdout on success (a warning on stderr is dropped, as bash's gh wrapper did), else what
+/// it printed. From a reaped cwd it runs from /, with the PR's repo in GH_REPO unless one is set.
+pub(super) fn gh(args: &[String], input: Option<&[u8]>, pr: &Pr) -> Result<Vec<u8>, GhFail> {
+    let mut cmd = Command::new("gh");
+    cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+    reaped(&mut cmd, pr);
     let out = match input {
         None => crate::output(cmd.stdin(Stdio::null())),
         Some(b) => crate::spawn(cmd.stdin(Stdio::piped())).and_then(|mut child| {
@@ -188,7 +192,7 @@ pub(super) fn gh(args: &[String], input: Option<&[u8]>, pr: &Pr) -> Result<Vec<u
 
 /// A gh call whose answer is its exit: stdout as is (dropped unless `show`), a failure's output on
 /// its own streams and exit 1.
-fn gh_out(args: &[String], input: Option<&[u8]>, pr: &Pr, show: bool) -> i32 {
+pub(super) fn gh_out(args: &[String], input: Option<&[u8]>, pr: &Pr, show: bool) -> i32 {
     match gh(args, input, pr) {
         Ok(out) => {
             if show {
@@ -627,14 +631,46 @@ fn detect() -> i32 {
     }
 }
 
+/// The PR's body on either forge (Forgejo reads the held token on stdin), else the last line of why not.
+pub(super) fn body_of(pr: &Pr) -> Result<String, String> {
+    let why = |text: &str| lastline(text.trim_end_matches('\n')).to_string();
+    if !pr.fj.is_empty() {
+        let raw = client(&pr.fj)
+            .and_then(|mut cl| fj_pr(&mut cl, &pr.fj, &pr.n))
+            .map_err(|f| why(&f.err))?;
+        return match json::parse(&raw).as_ref().map(|v| v.at("body")) {
+            Some(Value::Str(body)) => Ok(body.clone()),
+            Some(_) => Ok(String::new()),
+            None => Err(why(&raw)),
+        };
+    }
+    gh_text(&pr_args(pr, "view", &["--json", "body", "-q", ".body"]), pr)
+}
+
+/// `gh pr VERB <n>` on the landing's repo, then TAIL.
+pub(super) fn pr_args(pr: &Pr, verb: &str, tail: &[&str]) -> Vec<String> {
+    let mut a = strs(&["pr", verb, &pr.n]);
+    a.extend(pr.r());
+    a.extend(strs(tail));
+    a
+}
+
+/// gh's stdout without the trailing newlines, else the last line it printed.
+pub(super) fn gh_text(a: &[String], pr: &Pr) -> Result<String, String> {
+    match gh(a, None, pr) {
+        Ok(out) => Ok(String::from_utf8_lossy(&out)
+            .trim_end_matches('\n')
+            .to_string()),
+        Err(f) => Err(lastline(f.text().trim_end_matches('\n')).to_string()),
+    }
+}
+
 /// pr-view FIELDS QUERY.
 fn view(pr: &Pr, fields: &str, query: &str) -> i32 {
     if !pr.fj.is_empty() {
         return fj_view(pr, query);
     }
-    let mut a = strs(&["pr", "view", &pr.n]);
-    a.extend(pr.r());
-    a.extend(strs(&["--json", fields, "-q", query]));
+    let a = pr_args(pr, "view", &["--json", fields, "-q", query]);
     gh_out(&a, None, pr, true)
 }
 
@@ -644,9 +680,7 @@ fn edit_body(c: &Call, pr: &Pr) -> Result<i32, String> {
     let token = crate::forge::held_token();
     let body = c.stdin_bytes()?;
     if pr.fj.is_empty() {
-        let mut a = strs(&["pr", "edit", &pr.n]);
-        a.extend(pr.r());
-        a.extend(strs(&["--body-file", "-"]));
+        let a = pr_args(pr, "edit", &["--body-file", "-"]);
         return Ok(gh_out(&a, Some(&body), pr, true));
     }
     let mut cl = match crate::forge::client_for(&pr.fj, &token) {

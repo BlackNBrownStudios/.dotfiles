@@ -1,27 +1,20 @@
-//! status.sh's depth 1 reads over the runner state (plan P217): the standing dispatch hold, the
-//! count of passes whose row-state record failed to write and the page it makes, the full-fleet jam
+//! status.sh's depth 1 reads over the runner state (plan P217): the count of passes whose
+//! row-state record failed to write and the page it makes, the full-fleet jam
 //! line, and the Stopped line of each held stage. What they read through stays bash glue: the stage
 //! registry and agent-hold (stage-hold.sh) and the fleet state document (live_counts).
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! held-state                             `<held_since> <held_why>` of the hold standing on fleet-dispatch's runner state (proof::held), nothing with none (status.sh)
 //! row-state-fail --file F --min M --why W  one more failed row-state write counted in F ({since, n, why}, a count older than M minutes starts over) (status.sh)
 //! row-state-failing --file F --min M     the two page lines while F, under M minutes old, counts 2 or more failed passes (status.sh)
 //! stalled-full --target T < counts       the jam line when live_counts' object is at the target with most dispatch sessions STALLED (status.sh)
 
 use super::op::{int, lines, Ops};
-use crate::call::{emit, need, Call};
+use crate::call::{need, Call};
 use crate::clock;
 use crate::json::{self, Value};
 use std::path::Path;
 
 pub(super) const OPS: &Ops = &[
-    ("held-state", &[], 0, |_| {
-        if let Some(l) = crate::proof::held(&crate::proof::Env::from_env(), "fleet-dispatch") {
-            emit(l);
-        }
-        Ok(0)
-    }),
     (
         "row-state-fail",
         &["--file", "--min", "--why"],
@@ -148,8 +141,7 @@ pub fn stalled_full(counts: &str, target: i64) -> Option<String> {
 
 /// stage_stopped's line for one `<stage>\t<stage_held output>` row (`held: <res> since <since>
 /// <why>`, read as bash's `read -r _ res _ since why`): "Promote held since <since> <why>. Clears
-/// with agent-hold release <res>.", the human.in_loop setting's own words, or None for a row with
-/// no tab.
+/// with agent-hold release <res>.", or None for a row with no tab.
 pub fn stage_line(row: &str) -> Option<String> {
     let (s, out) = row.split_once('\t')?;
     let mut first = s.chars();
@@ -167,11 +159,6 @@ pub fn stage_line(row: &str) -> Option<String> {
     };
     let (_, res, _, since) = (word(), word(), word(), word());
     let why = rest;
-    if why == "by human.in_loop: human in loop" {
-        return Some(format!(
-            "{stage} held: human in loop. Clears when the human sets human.in_loop off."
-        ));
-    }
     let clears = if since == "-" {
         "Clears once its switch can be read.".to_string()
     } else {
@@ -285,11 +272,6 @@ mod tests {
         assert_eq!(
             stage_line("promote\theld: promote since 2026-12-20T10:00 by agent-9: a red").as_deref(),
             Some("Promote held since 2026-12-20T10:00 by agent-9: a red. Clears with agent-hold release promote.")
-        );
-        assert_eq!(
-            stage_line("dispatch\theld: dispatch since - by human.in_loop: human in loop")
-                .as_deref(),
-            Some("Dispatch held: human in loop. Clears when the human sets human.in_loop off.")
         );
         assert_eq!(
             stage_line("registry\theld: registry since - by stage-registry: names no hold").as_deref(),

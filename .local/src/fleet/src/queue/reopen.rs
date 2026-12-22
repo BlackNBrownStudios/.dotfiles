@@ -30,8 +30,8 @@ use super::reads::locked;
 use super::setrows::{agent_lane, split};
 use super::setverbs::{env, exclusive, find, transition};
 use super::{gate, hold, store, takes, writers};
-use crate::ask::set::{pair, Pair};
 use crate::clock;
+use crate::store::set::{pair, Pair};
 use std::path::{Path, PathBuf};
 
 const REOPEN_USAGE: &str =
@@ -483,6 +483,7 @@ pub fn start(args: &[String]) -> i32 {
         match world(s) {
             Ok(w) => {
                 writers::start_at_add(
+                    s,
                     &w,
                     &f.to_string_lossy(),
                     slug,

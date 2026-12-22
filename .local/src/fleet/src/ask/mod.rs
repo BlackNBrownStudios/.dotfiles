@@ -11,9 +11,9 @@ pub mod check;
 pub mod cli;
 pub mod delay;
 pub mod deliver;
-pub mod drop;
 pub mod due;
 pub mod floor;
+pub mod forqueue;
 pub mod hub;
 pub mod judge;
 pub mod learn;
@@ -28,7 +28,6 @@ pub mod reply;
 pub mod route;
 pub mod scope;
 pub mod session;
-pub mod set;
 pub mod settle;
 pub mod state;
 pub mod sys;
@@ -37,6 +36,9 @@ pub mod unroute;
 pub mod view;
 
 use std::io;
+
+/// agent-ask, for a tool of this crate to call in its own process.
+pub const TOOL: crate::kept::Tool = crate::kept::Tool::new("agent-ask", cli::main);
 
 /// Where a verb's stderr lines go: stderr for the command, dropped for a quiet pass, kept for
 /// hub-core, which shows them on a board.

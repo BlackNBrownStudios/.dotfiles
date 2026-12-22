@@ -3,7 +3,6 @@
 # shard-seconds: 185 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
-load 'fleet_dispatch_run_gates'
 
 
 @test "a real pass leaves its headroom for stats; a dry pass, or one older than three passes, gives none" {
@@ -57,6 +56,21 @@ load 'fleet_dispatch_run_gates'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" stats --room
   assert_success
   assert_output '{"room_max_live":9}'
+}
+
+
+@test "a pass killed in its headroom read leaves no temp in the synced store; one that ends writes headroom.json alone (ar-10960)" {
+  mkdir -p "$SANDBOX/store" "$SANDBOX/scratch"
+  write() { run bash -c '. "$1/.local/lib/scratch.sh"; . "$1/.local/src/fleet-dispatch/lib/headroom.sh"
+    HEADROOM=$2/store/headroom.json SCRATCH=$2/scratch; headroom_push() { :; }
+    headroom_now() { eval "$READ"; }; headroom_write' _ "$REPO_ROOT" "$SANDBOX"; }
+  READ='kill -KILL $$' write
+  assert_failure 137
+  assert_equal "$(ls -A "$SANDBOX/store")" ''
+  READ='echo "{\"max_live\":4}"' write
+  assert_success
+  assert_equal "$(ls -A "$SANDBOX/store")" headroom.json
+  assert_equal "$(cat "$SANDBOX/store/headroom.json")" '{"max_live":4}'
 }
 
 

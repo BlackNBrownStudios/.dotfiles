@@ -236,41 +236,6 @@ fn inbox_and_dispatch_are_head_tags_with_one_read_for_every_consumer() {
     );
 }
 
-#[test]
-fn dispatch_takes_on_backfill_and_off_and_each_set_replaces_the_last() {
-    let h = Home::new();
-    let read = || {
-        let o = h.run(&["projects", "--dispatch", "demo"], &[]);
-        String::from_utf8_lossy(&o.stdout).trim().to_string()
-    };
-    let switches = || {
-        let o = h.run(&["projects", "--switches"], &[]);
-        String::from_utf8_lossy(&o.stdout).to_string()
-    };
-    ok(&h.run(
-        &["projects", "--dispatch", "demo", "--set", "backfill"],
-        &[],
-    ));
-    assert_eq!(read(), "backfill");
-    assert!(h.sheet().contains("#dispatch/backfill"), "{}", h.sheet());
-    assert_eq!(switches(), "demo\tdispatch\tbackfill\n");
-    // off replaces backfill, never stacks beside it
-    ok(&h.run(&["projects", "--dispatch", "demo", "--set", "off"], &[]));
-    assert_eq!(read(), "off");
-    assert!(!h.sheet().contains("#dispatch/backfill"), "{}", h.sheet());
-    assert_eq!(switches(), "demo\tdispatch\toff\n");
-    ok(&h.run(
-        &["projects", "--dispatch", "demo", "--set", "backfill"],
-        &[],
-    ));
-    assert!(!h.sheet().contains("#dispatch/off"), "{}", h.sheet());
-    // on drops it
-    ok(&h.run(&["projects", "--dispatch", "demo", "--set", "on"], &[]));
-    assert_eq!(read(), "on");
-    assert_eq!(switches(), "");
-    assert!(!h.sheet().contains("#dispatch"), "{}", h.sheet());
-}
-
 /// A page still carrying the retired `#dispatch/share/N` tag reads as at its defaults, and the
 /// flag is gone.
 #[test]
@@ -627,20 +592,4 @@ fn a_split_with_its_admission_row_off_waits_on_the_pause_like_any_new_row() {
         "{}",
         h.tasks()
     );
-}
-
-#[test]
-fn dispatch_core_replaces_off_and_reads_back_through_both_reads() {
-    let h = Home::new();
-    ok(&h.run(&["projects", "--dispatch", "demo", "--set", "off"], &[]));
-    ok(&h.run(&["projects", "--dispatch", "demo", "--set", "core"], &[]));
-    let sheet = h.sheet();
-    assert!(
-        sheet.contains("#dispatch/core") && !sheet.contains("#dispatch/off"),
-        "{sheet}"
-    );
-    let o = h.run(&["projects", "--dispatch", "demo"], &[]);
-    assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "core");
-    let o = h.run(&["projects", "--switches"], &[]);
-    assert_eq!(String::from_utf8_lossy(&o.stdout), "demo\tdispatch\tcore\n");
 }

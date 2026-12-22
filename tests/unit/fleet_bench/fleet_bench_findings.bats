@@ -128,7 +128,6 @@ live_samples() {
   live_samples 1
   run fired 14:20
   refute_output --partial 'throughput-drop'
-  refute_output --partial 'blind'
 }
 
 @test "findings: one session live for the whole window, less a missed sampler tick, still raises throughput-drop" {
@@ -189,10 +188,10 @@ live_samples() {
   run jq -r 'select(.scope == "pool:unity") | "\(.bind) \(.conclusion)"' "$FLEET_BENCH_DIR/findings.jsonl"
   assert_output "capacity oldest job waited 1h06m with 6/6 slots busy in the fleet (the pool has no slots row): demand is over the pool's capacity"
   rm "$FLEET_BENCH_DIR/findings.jsonl"
-  # No pool slots series: the rule is blind and says so, never a guess from the kind's jobs.
+  # No pool slots series: the evaluation says so, never a guess from the kind's jobs.
   grep -v '^cc:pool_slots	' "$FX/prom.tsv" > "$SANDBOX/noslots.tsv"
   BENCH_PROM_TSV="$SANDBOX/noslots.tsv" run fired 09:30
-  assert_output --partial 'blind prom:cc:pool_slots'
+  assert_output --partial 'cc:pool_slots is missing'
 }
 
 @test "findings: the local gates pool (busy row, no slots) adds no taken slots to a starved pool" {
@@ -337,22 +336,20 @@ printf 'cc:pool_match_labels\tunity/linux,self-hosted,unity-full\t1\n'
 SH
   chmod +x "$SANDBOX/bin/ci-match-stub"
   export SANDBOX BENCH_CI_MATCH_CMD=ci-match-stub   # on PATH: the sandbox path has a space
-  source "$SUBJECT_SRC"
-  run prom_match_rows
+  stub_prom "echo '{\"status\":\"success\",\"data\":{\"result\":[]}}'"
+  run "$SUBJECT" store prom-snapshot --now "$T0" --match
   assert_success
-  assert_line "cc:pool_match_slots	unity	2"
-  assert_line "cc:pool_match_busy	unity	1"
-  assert_line "cc:pool_match_runners	unity	4"
-  assert_line "cc:pool_match_labels	unity/linux,self-hosted,unity-full	1"
-  refute_line --partial cc:pool_match_unread
+  run jq -c '[.["cc:pool_match_slots"].unity, .["cc:pool_match_busy"].unity, .["cc:pool_match_runners"].unity, .["cc:pool_match_labels"]["unity/linux,self-hosted,unity-full"], has("cc:pool_match_unread")]' <<<"$output"
+  assert_output '[2,1,4,1,false]'
   run cat "$SANDBOX/ci-match.args"
   assert_output "wait=3600"
   # ar-4653: a hub that cannot read Prometheus is one unread row, never an empty answer that reads
   # as a match of nothing; the read above printed no such row.
   printf '#!/bin/bash\necho "hub ci: did not answer" >&2\nexit 1\n' > "$SANDBOX/bin/ci-match-stub"
-  run prom_match_rows
+  run "$SUBJECT" store prom-snapshot --now "$T0" --match
   assert_success
-  assert_output "cc:pool_match_unread	-	1"
+  run jq -c . <<<"$output"
+  assert_output '{"cc:pool_match_unread":{"-":1}}'
 }
 
 @test "findings: a pool whose own slots are 0 is off, never demand over the fleet's capacity, and never reaches the human" {
@@ -417,44 +414,51 @@ report"
   assert_output --partial 'host-overload hp-victus'
 }
 
-@test "findings: prometheus unreadable is one blind finding and no healthy read" {
+@test "findings: prometheus unreadable says so, is no evaluation, and never reads as healthy" {
   use_fixture
   export BENCH_PROM_TSV=/dev/null
-  eval_at 17:00
+  run eval_at 17:00
+  assert_success
+  assert_output --partial 'prometheus unreadable, so starved and host-overload are off'
   BENCH_NOW=$(clock 17:00) run "$SUBJECT" findings
-  assert_output --partial 'blind'
+  assert_output --partial 'no evaluation since ever'
   refute_output --partial 'none open'
   run open_at 17:00
-  assert_line 'blind prom'
   refute_output --partial starved
   refute_output --partial host-overload
 }
 
-@test "findings: a missing series is blind by name and the other rules still run" {
+@test "findings: a missing series is said by name and the other rules still run" {
   use_fixture
   grep -v '^cc:pool_slots' "$FX/prom.tsv" > "$SANDBOX/prom.tsv"
   export BENCH_PROM_TSV="$SANDBOX/prom.tsv"
   run fired 17:00
-  assert_line 'blind prom:cc:pool_slots'
+  assert_line --partial 'cc:pool_slots is missing, so the rules that read it are off'
   assert_line 'host-overload mac-studio'
 }
 
-@test "findings: unreadable merges are blind and turn throughput-drop off for that project only" {
+@test "findings: unreadable merges turn throughput-drop off for that project only" {
   use_fixture
+  # NEGATIVE CONTROL: with its merges read, the same window raises it
+  run fired 15:00
+  assert_line 'throughput-drop unity-core-playground'
+  rm "$FLEET_BENCH_DIR/findings.jsonl"
   { cat "$FX/merges.tsv"; echo '!unity-core-playground'; } > "$SANDBOX/merges.tsv"
   export BENCH_MERGES_TSV="$SANDBOX/merges.tsv"
   run fired 15:00
-  assert_line 'blind merges:unity-core-playground'
-  refute_output --partial throughput-drop
+  assert_output --partial 'merges unread for unity-core-playground, so throughput-drop is off there'
+  refute_line --regexp '^throughput-drop'
   assert_line 'starved pool:unity'
 }
 
-@test "findings: an evaluation that fails leaves a row, because no rows is what healthy looks like" {
+@test "findings: an evaluation that fails is said and leaves the store not current, because no rows is what healthy looks like" {
   use_fixture
   printf 'not json\n' > "$FLEET_BENCH_DIR/progress.jsonl"
   run fired 15:00
-  assert_line 'blind findings'
   refute_line --partial starved
+  BENCH_NOW=$(clock 15:00) run "$SUBJECT" findings
+  assert_output --partial 'no evaluation since ever'
+  refute_output --partial 'none open'
 }
 
 @test "findings: a store nobody has evaluated lately is not an all clear" {
@@ -468,19 +472,17 @@ report"
   assert_output --partial 'no evaluation since'
 }
 
-@test "findings: sample evaluates on both paths and a blind one still publishes WORKED" {
+@test "findings: sample evaluates on both paths, and one with no prometheus still publishes WORKED" {
   row a lab/game-agent-1:1 0 4 > "$SNAP"
   run sample_at 0
   assert_success
-  run jq -r .scope "$FLEET_BENCH_DIR/findings.jsonl"
-  assert_output prom
+  assert_output --partial 'prometheus unreadable'
   run outcome
   assert_output --partial WORKED
   : > "$SNAP"
   run sample_at 600
   assert_success
-  run jq -r .epoch "$FLEET_BENCH_DIR/findings.jsonl"
-  assert_line "$((T0 + 600))"
+  assert_output --partial 'prometheus unreadable'
 }
 
 @test "findings: a bad flag is a usage error" {
@@ -503,9 +505,9 @@ report"
   refute_output --partial '"scope":"prom"'
 }
 
-@test "findings: a dead prometheus through the live reader is blind" {
+@test "findings: a dead prometheus through the live reader is said, and files no finding" {
   stub_prom 'exit 7'
-  BENCH_NOW=$T0 run_findings
-  run jq -r .scope "$FLEET_BENCH_DIR/findings.jsonl"
-  assert_output prom
+  BENCH_NOW=$T0 run run_findings
+  assert_output --partial 'prometheus unreadable'
+  [ ! -s "$FLEET_BENCH_DIR/findings.jsonl" ]
 }

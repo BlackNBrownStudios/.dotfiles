@@ -33,6 +33,10 @@ Notable changes to the dotfiles and the agent runtime built on them, newest firs
 - `agent-queue`: `desk_head` reads queued headers in one pass, halving every hub read over agent-queue (ar-2359, #2254).
 - `release-state`: a branch is read from the remote it tracks, so a lagging origin mirror no longer skews it (ar-2575, #2248).
 
+### Removed
+
+- `ci-node`, its `ci-node-apply` timer and the `ci.<node>.ENABLED` settings: never used since they shipped; a CI node leaves the pool by `ci_hosts` in home-config, or `kubectl cordon` for a few hours, and the hub drops the `off for CI` state (ar-11036).
+
 ### Fixed
 
 - `claude-recall stats`: the first default-kinds read after a deploy that changed its code or prefix confs no longer rebuilds the 30-day event cache (9.2s on the lease holder); `dotfiles-autopull` builds it at deploy with the new `stats --warm`, which prints nothing and returns at once when the cache exists (ar-10316).

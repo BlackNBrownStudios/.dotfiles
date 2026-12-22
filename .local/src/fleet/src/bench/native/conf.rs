@@ -41,6 +41,11 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ),
     ("BENCH_ROADMAP_CMD", "notes projects --roadmap"),
     ("BENCH_REVIEW_MAX_DAYS", "7"),
+    ("BENCH_CI_MATCH_CMD", "hub ci --pool-match"),
+    (
+        "BENCH_RUNS_TSV",
+        "${XDG_STATE_HOME:-$HOME/.local/state}/unity-test-runs/runs.tsv",
+    ),
     ("BENCH_SECTIONS_DAYS", "7"),
     ("BENCH_SECTIONS_TOP", "15"),
     ("BENCH_PRS_QUERY", "is:pr is:open author:@me archived:false"),
@@ -84,6 +89,18 @@ pub const DEFAULTS: &[(&str, &str)] = &[
         "timeout 60 fleet-dispatch stats --room",
     ),
     ("BENCH_ALL_ITEMS_CMD", "queue_view --state all"),
+    ("CHAIN_DAYS", "7"),
+    ("BENCH_LEAD_DAYS", "28"),
+    ("BENCH_RELEASES_CMD", "hub releases --json"),
+    ("BENCH_RELEASED_CMD", "release-state released"),
+    ("BENCH_VERDICTS_CMD", "fleet-dispatch verdicts"),
+    ("BENCH_BOARD_IDS_CMD", "notes board --json"),
+    ("BENCH_SYNC_CMD", "timeout 30 store-sync-age --peers --notes"),
+    ("BENCH_DUPS_CMD", "timeout 60 skill-drift --dups --json"),
+    ("BENCH_STEPS_CMD", "notes log --steps --json"),
+    ("BENCH_STOPPED_CMD", "fleet-dispatch stopped --json"),
+    ("BENCH_INTAKE_TAIL", "1000"),
+    ("PRIO_SAMPLE", "3"),
 ];
 
 /// The settings the reds read whose `: "${KEY:=default}"` line is a shared lib's under `.local/lib`
@@ -101,16 +118,21 @@ pub const LIB_DEFAULTS: &[(&str, &str)] = &[
         "PLAN_DIRS",
         "$HOME/.claude/plans:$HOME/.claude-personal/plans${PLAN_STORE:+:$PLAN_STORE}",
     ),
+    ("PLAN_CUTOVER_EPOCH", "1796781600"),
 ];
 
 /// The entry's `BOARD_SHIP_DAYS=7` (a plain assignment, so no env override).
 pub const BOARD_SHIP_DAYS: &str = "7";
 
+/// plan-phases.sh's `PLAN_LEDGER_DAYS` and `PLAN_QUIET_MIN` (plain assignments, so no env override).
+pub const PLAN_LEDGER_DAYS: i64 = 30; // mechanism: the bash lib's number, pinned by the tests below
+pub const PLAN_QUIET_MIN: i64 = 60; // mechanism: the bash lib's number, pinned by the tests below
+
 /// The entry's `DONE_KEYS_SIZES=...`: the fields the sizes read of the done items keeps.
 pub const DONE_KEYS_SIZES: &str =
     "finished,queued,row,size,started,status,type,work_min,outcome,from,merged,project";
 
-fn home() -> String {
+pub(super) fn home() -> String {
     agent_core::session::home().display().to_string()
 }
 
@@ -131,7 +153,7 @@ fn xdg(name: &str, fallback: &str) -> String {
 }
 
 /// `$PLAN_STORE`, which plan-phases.sh resolves at load: else the registry's `plans` store.
-fn plan_store() -> String {
+pub(super) fn plan_store() -> String {
     std::env::var("PLAN_STORE")
         .ok()
         .filter(|v| !v.is_empty())
@@ -211,16 +233,6 @@ pub fn shepherd_dir() -> Result<PathBuf, String> {
     }
 }
 
-/// `CLAUDE_STARTUP_LOG`: one row a SessionStart.
-pub fn startup_log() -> Result<PathBuf, String> {
-    match std::env::var_os("CLAUDE_STARTUP_LOG").filter(|v| !v.is_empty()) {
-        Some(f) => Ok(PathBuf::from(f)),
-        None => Ok(agent_core::store::dir("telemetry")
-            .map_err(|e| e.to_string())?
-            .join("claude-startup.jsonl")),
-    }
-}
-
 /// `BENCH_OUTCOMES_DIR`: the session-outcomes store.
 pub fn outcomes_dir() -> Result<PathBuf, String> {
     match std::env::var_os("BENCH_OUTCOMES_DIR").filter(|v| !v.is_empty()) {
@@ -275,6 +287,9 @@ mod tests {
                 "{key}: one lib line, with this default"
             );
         }
+        let plans = &libs[3];
+        assert!(plans.contains(&format!("\nPLAN_LEDGER_DAYS={PLAN_LEDGER_DAYS}\n")));
+        assert!(plans.contains(&format!("\nPLAN_QUIET_MIN={PLAN_QUIET_MIN} ")));
         assert!(text.contains(&format!("\nDONE_KEYS_SIZES={DONE_KEYS_SIZES}\n")));
     }
 

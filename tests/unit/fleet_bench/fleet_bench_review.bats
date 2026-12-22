@@ -695,6 +695,27 @@ lane_fixture() {
   [ "$(jq -c '[.prs[] | [.ref, .class]]' <<<"$output")" = '[["o/ucp#4017","blocked"],["o/ucp#4020","blocked"]]' ]
 }
 
+@test "prs --check queued: a PR in GitHub's merge queue past pr_queued_h_max since its enqueue is RED, read from the search's mergeQueueEntry (ar-10559)" {
+  lane_fixture
+  # #6074's shape: green, its last commit 5h old and enqueued then, behind a red merge group; #6080 was
+  # enqueued 2h ago, #6081 reads in the queue before its entry does
+  jq -c --arg q5 "$(date -u -d "@$((T0 - 5 * 3600))" +%FT%TZ)" --arg q2 "$(date -u -d "@$((T0 - 2 * 3600))" +%FT%TZ)" '
+    def queued($n; $at): .data.search.nodes[0] + {number: $n, isInMergeQueue: true, mergeQueueEntry: (if $at then {enqueuedAt: $at} else null end),
+      commits: {nodes: [{commit: {committedDate: $q5, statusCheckRollup: {state: "SUCCESS", contexts: {totalCount: 0, nodes: []}}}}]}};
+    .data.search.nodes = [queued(6074; $q5), queued(6080; $q2), queued(6081; null)]' "$SANDBOX/search.json" > "$SANDBOX/s2"
+  mv "$SANDBOX/s2" "$SANDBOX/search.json"
+  run "$SUBJECT" prs --check queued
+  assert_failure 1
+  assert_output $'1 queued PR\nRED o/ucp#6074 idle 5h, no item, in the merge queue 5h: t'
+  # NEGATIVE CONTROLS: none of the three is blocked or stranded, and a bound past its age clears it
+  run "$SUBJECT" prs --check blocked
+  assert_success
+  printf 'pr_queued_h_max=6\n' >> "$KPI_THRESHOLDS"
+  run "$SUBJECT" prs --check queued
+  assert_success
+  assert_output ''
+}
+
 @test "prs --check: a PR no live item owns is stranded after a day idle, one that cannot land and nobody works, or green that its running item never lands, is blocked after 4h" {
   prs_fixture
   run "$SUBJECT" prs --json

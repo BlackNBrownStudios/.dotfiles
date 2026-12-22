@@ -269,15 +269,27 @@ cpu_slots() {
     if (s + 0 <= 0) exit; k = (m * c - l - b - y * s) / s; printf "%d\n", (k > 0 ? k : 0) }'
 }
 
-# host_row <name> -> that worker's inventory row (fleet_peer_rows), or nothing.
-host_row() { fleet_peer_rows | jq -c --arg n "$1" 'select(.name == $n)'; }
-
 # agent_cores <name> -> how many CPUs its inventory agent_cpus names, the set home-config's agent-host-budget pins its
 # sessions to; nothing with none.
-agent_cores() { dispatch_store cpuset-count "$(host_row "$1" | jq -r '.agent_cpus // "" | tostring')"; }
+agent_cores() { dispatch_store cpuset-count "$(fleet_host "$1" | jq -r '.agent_cpus // "" | tostring')"; }
 
-# probe_hosts [worker] -- one ssh to each placed worker, all at once; with <worker>, only that one, placed or
-# not (hand_host_why: a hand start asks the one worker it names). In turn, a kick's first probe waited out each
+# table_rows -> the inventory row of each machine in the table probe_hosts fills and host_rows prints: every worker, then
+# this machine, tagged `holder: true`, while it holds the fleet lease and the roster lists it. Off the lease this machine is another holder's worker.
+table_rows() {
+  fleet_peer_rows
+  if fleet-lease held >/dev/null 2>&1; then fleet_host "$FLEET_HOST" | jq -c '.holder = true'; fi
+  return 0
+}
+
+# probed_workers -> the workers the last probe_hosts read, one a line: HOST_PROBE without the lease holder's own row, which
+# placement does not read yet (plan why-are-the-147-memoized-noodle, P3). Every count or pick over the workers reads this one.
+probed_workers() {
+  local h
+  for h in "${!HOST_PROBE[@]}"; do [ "$h" = "${FLEET_HOST:-}" ] || printf '%s\n' "$h"; done
+}
+
+# probe_hosts [worker] -- one ssh to each placed worker and, on the lease holder, the same probe run here (table_rows), all
+# at once; with <worker>, only that one, placed or not (hand_host_why: a hand start asks the one worker it names). In turn, a kick's first probe waited out each
 # worker's in a row (13 s with two workers, 2026-12-07, ar-8066).
 probe_hosts() {
   local name place listed bad repos out h ready why answers mode d fig gpid='' i=0
@@ -304,8 +316,9 @@ probe_hosts() {
       p_pid[i]=$!
     fi
     i=$((i + 1))
+  # fleet_place is about taking a holder's items, so the holder's own row is probed whatever it says.
   # '|', not a tab: IFS collapses a run of tabs, so an empty listed would shift bad into it.
-  done < <(fleet_peer_rows | jq -r '(.harnesses // [] | map(tostring)) as $h | [.name, .place, ($h | map(select(test("^[a-z0-9][a-z0-9-]*$"))) | join(" ")), ($h | map(select(test("^[a-z0-9][a-z0-9-]*$") | not) | gsub("[|\n]"; "?")) | join(", ")), (.repos // [] | map(tostring | select(test("^/[^ |]+$"))) | join(" "))] | map(tostring) | join("|")')
+  done < <(if [ -n "${1:-}" ]; then fleet_peer_rows; else table_rows; fi | jq -r '(.harnesses // [] | map(tostring)) as $h | [.name, (.place == true or .holder == true), ($h | map(select(test("^[a-z0-9][a-z0-9-]*$"))) | join(" ")), ($h | map(select(test("^[a-z0-9][a-z0-9-]*$") | not) | gsub("[|\n]"; "?")) | join(", ")), (.repos // [] | map(tostring | select(test("^/[^ |]+$"))) | join(" "))] | map(tostring) | join("|")')
   # The trainee lane every item's route reads (host_agent), in this shell while the ssh runs: the per-item loops after
   # a probe (pick_item, room_fits, unplaced) call host_agent in a subshell, so unread here each ran `model-lane trainee`,
   # 2 s an item, and held passes at the 30m RuntimeMaxSec from 2026-12-09 (ar-8959). A one-worker probe (hand_host_why) routes nothing.
@@ -332,7 +345,8 @@ probe_hosts() {
     fi
   done
   [ -z "$d" ] || { bot_grants_keep "$gpid" "$d/grants"; rm -rf "$d"; }
-  fig=$( (( ${#mem[@]} )) && printf '%s\n' "${mem[@]}" | dispatch_store mem-figure --settle "$(( WAKE_SETTLE_MIN * 60 ))")
+  # The fleet's figure is the workers' alone: the holder's sessions are the ones no worker may run, so not a worker's size.
+  fig=$(for name in $(probed_workers); do printf '%s\n' "${mem[$name]:-}"; done | dispatch_store mem-figure --settle "$(( WAKE_SETTLE_MIN * 60 ))")
   for name in "${!HOST_PROBE[@]}"; do HOST_ROOM[$name]=$(host_room "$name" "${mem[$name]:-}" "$fig"); done
 }
 
@@ -365,7 +379,7 @@ host_free() { local k=${HOST_ROOM[$1]:-0}; echo $(( ${k%% *} - ${HOST_TAKEN[$1]:
 # headroom the rail shows judges the room the pass starts into.
 workers_free() {
   local h n=0
-  for h in "${!HOST_ROOM[@]}"; do [ -n "$(host_why "$h")" ] || n=$(( n + $(host_free "$h") )); done
+  for h in $(probed_workers); do [ -n "$(host_why "$h")" ] || n=$(( n + $(host_free "$h") )); done
   echo "$n"
 }
 
@@ -395,8 +409,9 @@ host_why() {
     echo "$1 did not answer over ssh earlier in this run"
     return
   fi
-  # Read on each call, not once a pass with the probe: a store-sync-age call is about 10 ms.
-  split=$(store_split_why); [ -z "$split" ] || { echo "$1: $split"; return; }
+  # Read on each call, not once a pass with the probe: a store-sync-age call is about 10 ms. It holds the workers
+  # alone: a session here reads this machine's store, not a clone of it.
+  split=$([ "$1" = "$FLEET_HOST" ] || store_split_why); [ -z "$split" ] || { echo "$1: $split"; return; }
   read -r load cores ready _ conflict notes tctl _ <<<"$p"
   read -r bcpu _ <<<"$(host_booking "$1")"
   [ "$ready" = 1 ] || { echo "$1 has no wt, or a store that is not a peer clone (store-sync join), or no agent-store.sh to find it"; return; }
@@ -445,11 +460,11 @@ host_cores() { local a; a=$(agent_cores "$1"); echo "${a:-${2:-1}}"; }
 # remote_open -- some fleet worker takes a session now.
 remote_open() {
   local n
-  for n in "${!HOST_PROBE[@]}"; do [ -n "$(host_why "$n")" ] || return 0; done
+  for n in $(probed_workers); do [ -n "$(host_why "$n")" ] || return 0; done
   return 1
 }
 
-# host_agent <item json> -> the harness a start of the item runs (route_unplaced), which a worker must run, or nothing
+# host_agent <item json> -> the harness a start of the item runs (route, on its cached verdict), which a worker must run, or nothing
 # when the item stays on this machine by design: a red (see below), a cloud-ok or trainee-batch tag, a lease_item (needs:lease, needs:cluster,
 # needs:fleet-ssh or bot-read) when this machine holds the lease it needs or no machine is known to (lease_host; host_takers names
 # only that holder for one), a thread it resumes here, or
@@ -460,7 +475,7 @@ remote_open() {
 # item several times (pick_item, unplaced) sets HOST_AGENT_IT to the item and HOST_AGENT_IS to its answer, read once.
 host_agent() {
   [ "${HOST_AGENT_IT-}" != "$1" ] || { [ -z "${HOST_AGENT_IS:-}" ] || echo "$HOST_AGENT_IS"; return 0; }
-  local agent login=''
+  local agent login='' ACCT_RC=${ACCT_RC-}
   if lease_item "$1"; then login=$(lease_host "$1") && [ -n "$login" ] || return 0; fi
   # A red stays here, unless it needs the cluster login another machine holds: its session found it cannot
   # fix the red here, and nowhere else may start it (lease_why). Red ar-7312, needs:cluster after its
@@ -468,21 +483,13 @@ host_agent() {
   [ -n "$login" ] || ! is_red "$1" || return 0
   jq -e '(.stacked_on // "") == "" and ((" " + (.tags // "") + " ") | (contains(" cloud-ok ") or contains(" trainee-batch ")) | not)' <<<"$1" >/dev/null || return 0
   # A trainee floor start runs on the harness the floor chose for it, so the worker must run that one.
-  if [ "${TRAINEE_PASS:-0}" = 1 ] && [ -n "${TRAINEE_HARNESS:-}" ]; then agent=$TRAINEE_HARNESS; else agent=$(route_unplaced "$1"); fi
+  if [ "${TRAINEE_PASS:-0}" = 1 ] && [ -n "${TRAINEE_HARNESS:-}" ]; then agent=$TRAINEE_HARNESS; else
+    # route's pick from the cached verdict (lane_cached) and the caller's account room, read now when it read none; the item's own agent when it picks none.
+    agent=$([ -n "${ACCT_RC-}" ] || { ACCT_RC=0; acct_room || ACCT_RC=$?; }
+      if route "$1" "$(lane_cached "$(jq -r .slug <<<"$1")")"; then echo "${ROUTE_CANDS%% *}"; else jq -r '.agent // "claude"' <<<"$1"; fi)
+  fi
   [ -z "$(resume_thread "$1" "$agent")" ] || return 0
   echo "$agent"
-}
-
-# route_unplaced <item json> [verdict json] -> the harness route picks with no host placed, from <verdict> (place_verdict's
-# fresh one), else the item's cached verdict (lane_cached), and the caller's account room (ACCT_RC, ACCT_ROWS), read now
-# when it read none; the item's own agent when route picks none.
-# ROUTE_UNPLACED: it asks which harness the item runs on anywhere, so route skips the login-here check of a start here.
-route_unplaced() {
-  local PLACE_HOST='' ROUTE_HARNESS='' ROUTE_MODEL='' ROUTE_WHY='' ROUTE_UNPLACED=1 v=${2:-}
-  local ACCT_RC=${ACCT_RC-} ACCT_ROWS=${ACCT_ROWS-} ACCT_DIR=${ACCT_DIR-} ACCT_WHY=${ACCT_WHY-} ACCT_PAST_PACE=${ACCT_PAST_PACE-}
-  [ -n "$ACCT_RC" ] || { ACCT_RC=0; acct_room || ACCT_RC=$?; }
-  [ -n "$v" ] || v=$(lane_cached "$(jq -r .slug <<<"$1")")
-  if route "$1" "$v"; then echo "$ROUTE_HARNESS"; else jq -r '.agent // "claude"' <<<"$1"; fi
 }
 
 # host_lacks_clone <name> <dir> -- the worker's probe found no checkout at <dir> though the roster lists it
@@ -539,27 +546,10 @@ here_source_why() {
 
 # here_src_read <source> -- fill here_src_home[<source>] with `claude-acct source-host` once a shell: route
 # calls it in the pass's shell for each source it asks of a start here, as pick_item walks every queued item each start.
-# No source (claude, claude-cloud) is no login to look up, as in here_source_why: place_verdict passed '' for them and
+# No source (claude, claude-cloud) is no login to look up, as in here_source_why: route_place passed '' for them and
 # bash refused the empty subscript in every kick log (ar-10741).
 declare -gA here_src_home=()
 here_src_read() { [ -z "$1" ] || [ -n "${here_src_home[$1]+set}" ] || here_src_home[$1]=$(claude-acct source-host "$1" 2>/dev/null); }
-
-# place_harness_why <harness> <source> -- rc 0, the reason in route's pwhy (bash scope is dynamic), when route's start cannot run <harness> where it
-# lands: placed on a worker (PLACE_HOST) that does not run it, or here, which lacks its source's login (here_source_why:
-# razer-laptop held the lease and started codex items, which exit 'Not logged in', ar-9433). route_unplaced's ask
-# (ROUTE_UNPLACED) wants the harness anywhere, so it skips the login. Called in route's own shell, so here_src_read's fill holds.
-place_harness_why() {
-  pwhy=''
-  if [ -n "${PLACE_HOST:-}" ]; then
-    ! host_runs "$PLACE_HOST" "$1" || return 1
-    pwhy="placed on $PLACE_HOST, which does not run it (its kit and fleet_harnesses, fleet-dispatch hosts)"; return 0
-  fi
-  [ "${ROUTE_UNPLACED:-0}" = 0 ] || return 1   # mechanism: route_unplaced's own mark
-  here_src_read "$2"
-  pwhy=$(here_source_why "$1")
-  [ -n "$pwhy" ] || return 1
-  pwhy="${pwhy#"$1 "}, and this start is here"
-}
 
 # here_clone_why <item json> -> why this machine cannot cut the item's worktree (no checkout at the repo its
 # project maps, or, for an item stacked on one open PR, none of that PR's repo: stack_dir), or nothing; a project that
@@ -643,7 +633,7 @@ host_share() {
 # was OOM-killed twice on hp-victus and needed a hand start elsewhere (ar-9741). A reboot or an unanswered host is no mark on it.
 place_host() {
   local name need share best='' top=-1 ws dir='' oom
-  [ ${#HOST_PROBE[@]} -gt 0 ] || return 1
+  [ -n "$(probed_workers)" ] || return 1
   need=$(dispatch_store item-units <<<"$1")
   ! slot_full || dir=$(project_repo_path "$(jq -r .project <<<"$1")")
   oom=" $(jq -r '.oom // empty' <<<"$1") "
@@ -667,27 +657,46 @@ place_ahead() {
   place_host "$1" first || place_host "$1" || { ! here_runs "$1" && place_host "$1" last; }
 }
 
-# place_verdict <item json> <verdict json> -> the worker the pick (PLACE_HOST, '' for here) moves to, none when it stays: one that runs the harness its
-# fresh verdict routes it to (route_unplaced), when where it was placed does not (place_harness_why). pick_item places by
-# host_agent, which reads only lane_cached, and lane_cache keeps only the verdicts no source took, so a routable item was
-# placed for claude and route then refused its trial: from 2026-12-18T13:32Z to 12-19T15:35Z every sonnet feat/m pick
-# that ran claude was placed on hp-victus (no codex) or here (no codex login), and codex:sol ran only on picks the
-# workstation took (ar-10376). Roomiest taker first, then the workstation (place_host last); with none it stays, and route
-# goes down the verdict's candidates. start_item_prep calls it between lane_pick and route and keeps the move in r_host, which round_picks books units on.
-place_verdict() {
-  [ -n "$2" ] && [ ${#HOST_PROBE[@]} -gt 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ] || return 0   # mechanism: the trainee floor's own mark
-  [ -n "${PLACE_HOST:-}" ] || [ -n "$(host_agent "$1")" ] || return 0   # it stays here by design (host_agent)
-  local h pwhy host slug HOST_AGENT_IT='' HOST_AGENT_IS='' from=${PLACE_HOST:-${FLEET_HOST:-this machine}}
-  h=$(route_unplaced "$1" "$2")
-  [ -z "$(resume_thread "$1" "$h")" ] || return 0
-  place_harness_why "$h" "$(harness_source "$h")" || return 0
-  slug=$(jq -r .slug <<<"$1")
-  if host=$(HOST_AGENT_IT=$1 HOST_AGENT_IS=$h; place_host "$1" || place_host "$1" last); then
-    say "queue item $slug moves from $from to $host: its lane verdict runs it on $h, and $pwhy"
-    echo "$host"
-  else
-    say "queue item $slug stays on $from: its lane verdict runs it on $h, $pwhy, and no fleet worker that runs $h has room"
-  fi
+# route_place <item json> <verdict json, or empty> -- the one step that puts a start on a machine: route (launch.sh) picks
+# the harnesses by cost alone (ROUTE_CANDS, its order), and this takes the first a machine runs. Where the pick placed it
+# (PLACE_HOST, '' for here) keeps it when that place runs the harness (host_runs; here, its source's login, here_source_why);
+# else the roomiest worker that runs it (place_host, the workstation last), unless the item stays here by design (host_agent
+# names none: a cloud-ok item, a red), resumes a thread here, is a trainee floor start or no worker was probed. A pinned item
+# moves too, to a worker that runs its pinned harness: placement is one rule for every start. Sets ROUTE_HARNESS, ROUTE_MODEL
+# and ROUTE_HOST (its place, '' for here); rc is route's, or 1 when no candidate has a place, ROUTE_WHY naming each.
+# Before it, a cached verdict was routed against here and dropped before its fresh one could move it, so with razer-laptop
+# holding the lease (no codex login) no codex item left it (ar-11070); placement by a fresh verdict was ar-10376.
+route_place() {
+  local it=$1 h m pwhy host at='' ok=0 w slug cands movable=0 why=() from=${PLACE_HOST:-${FLEET_HOST:-this machine}}
+  route "$it" "$2" || return
+  cands=$ROUTE_CANDS
+  [ -n "$(probed_workers)" ] && [ "${TRAINEE_PASS:-0}" = 0 ] && { [ -n "${PLACE_HOST:-}" ] || [ -n "$(host_agent "$it")" ]; } && movable=1   # mechanism: the trainee floor's own mark
+  # From here host_agent answers the candidate being placed (place_host's takers), not the item's cached verdict.
+  local HOST_AGENT_IS HOST_AGENT_IT=$it
+  slug=$(jq -r .slug <<<"$it")
+  while read -r h m; do
+    if [ -n "${PLACE_HOST:-}" ]; then
+      host_runs "$PLACE_HOST" "$h" && { ok=1 at=$PLACE_HOST; break; }
+      pwhy="placed on $PLACE_HOST, which does not run it (its kit and fleet_harnesses, fleet-dispatch hosts)"
+    else
+      here_src_read "$(harness_source "$h")"
+      pwhy=$(here_source_why "$h")
+      [ -n "$pwhy" ] || { ok=1; break; }
+      pwhy="${pwhy#"$h "}, and this start is here"
+    fi
+    HOST_AGENT_IS=$h
+    if [ "$movable" = 1 ] && [ -z "$(resume_thread "$it" "$h")" ]; then
+      if host=$(place_host "$it" || place_host "$it" last); then
+        say "queue item $slug moves from $from to $host: its lane verdict runs it on $h, and $pwhy"
+        ok=1 at=$host; break
+      fi
+      say "queue item $slug stays on $from: its lane verdict runs it on $h, $pwhy, and no fleet worker that runs $h has room"
+    fi
+    why+=("$h: $pwhy")
+  done < <(printf "%s" "$cands")
+  [ "$ok" = 1 ] || { h='' m=''; w=$(printf '%s; ' ${ROUTE_WHY:+"$ROUTE_WHY"} "${why[@]}"); ROUTE_WHY=${w%; }; }
+  ROUTE_HARNESS=$h ROUTE_MODEL=$m ROUTE_HOST=$at
+  [ "$ok" = 1 ]
 }
 
 # oom_here <item json> -- an earlier run of the item was OOM-killed on this machine (`oom:` lists $FLEET_HOST): place_host
@@ -735,25 +744,29 @@ host_size() { local k n; read -r k _ _ n _ <<<"${HOST_ROOM[$1]:-0 0 0 -}"; [ "$n
 # worker's fleet-assess publishes its own (run_units, fleet_run_units_max) from the store's copy.
 host_sizes() {
   local h
-  for h in "${!HOST_PROBE[@]}"; do printf '%s\t%s\n' "$h" "$(host_size "$h")"; done |
+  for h in $(probed_workers); do printf '%s\t%s\n' "$h" "$(host_size "$h")"; done |
     jq -Rn '[inputs | split("\t") | select(.[1] != "") | {key: .[0], value: (.[1] | tonumber)}] | from_entries'
 }
 
-# host_rows [active queue JSON] -- one `hosts --json` line per worker in the roster but this machine, from the probe this
+# host_rows [active queue JSON] -- one `hosts --json` line per machine in the table (table_rows): each worker, then this
+# machine with `holder: true` while it holds the lease and the roster lists it, from the probe this
 # process holds (probe_hosts, and each start's HOST_TAKEN since): cmd_hosts prints them, hosts_write stores them. Its
-# max_live is its measured size, the sessions it holds plus the ones its room takes (free), and room_why what bounds that.
+# max_live is its measured size, the sessions it holds plus the ones its room takes (free), and room_why what bounds that;
+# the holder's row takes holder_row's figures over the probe's, or is the probe's alone when they do not build, which is said.
 # With no queue (none given, or agent-queue did not answer), stuck is null, never a guessed 0: stuck_on is one
-# ssh per worker, and no reader of the snapshot wants it. [fails] is host_fails' object when the caller read it already.
+# ssh per worker, and no reader of the snapshot wants it; the holder's is null too, for its items name no host. [fails] is host_fails' object when the caller read it already.
 # A row that does not build stops it, status 1.
 host_rows() {
-  local h name fails=${2:-}
+  local h name stuck own fails=${2:-}
   [ -n "$fails" ] || fails=$(host_fails)
   jq -e 'type == "object"' <<<"$fails" >/dev/null 2>&1 || fails='{}'
   while IFS= read -r h; do
     [ -n "$h" ] || continue
-    name=$(jq -r .name <<<"$h")
-    # bounded: one fail count per fleet host, a handful
-    jq -c --arg p "${HOST_PROBE[$name]:-}" --arg f "$([ -z "${HOST_ROOM[$name]+x}" ] || host_free "$name")" --arg w "$(host_why "$name")" --arg s "$([ -z "${1:-}" ] || stuck_on "$name" <<<"$1")" \
+    name=$(jq -r .name <<<"$h") stuck='' own=''
+    if [ "$name" = "$FLEET_HOST" ]; then own=$(holder_row "$fails") || { own=''; say "hosts: this machine's headroom row did not build, so its row is the probe's alone"; }
+    elif [ -n "${1:-}" ]; then stuck=$(stuck_on "$name" <<<"$1"); fi
+    # bounded: one fail count per fleet host, a handful, and own is one row
+    jq -c --arg p "${HOST_PROBE[$name]:-}" --arg f "$([ -z "${HOST_ROOM[$name]+x}" ] || host_free "$name")" --arg w "$(host_why "$name")" --arg s "$stuck" --argjson own "${own:-null}" \
       --arg hr "${HOST_HARN[$name]:-}" --arg hw "${HOST_HARN_WHY[$name]:-}" --arg k "${HOST_KIT[$name]:-}" --arg ms "${HOST_MISSING[$name]:-}" \
       --arg al "$(host_alerts "$name")" --argjson fl "$fails" \
       --arg bk "$(host_booking "$name")" --arg bw "$(booked_why)" --arg cp "$(agent_cores "$name")" \
@@ -761,8 +774,9 @@ host_rows() {
       '{name, dest, place, max_live: ($z | tonumber? // null), free: ($f | tonumber? // null), room_why: $rw, stuck: ($s | tonumber? // null), probe: $p, kit: ($k | split(" ") | map(select(. != ""))), why: $w, repos,
         agent_cores: ($cp | tonumber? // null), booked: ($bk | split(" ") | if length == 2 then {cpu: (.[0] | tonumber? // 0), mem_kb: (.[1] | tonumber? // 0)} else null end), booked_why: $bw,
         harnesses: (.harnesses // []), harness_ready: ($hr | split(" ") | map(select(. != ""))), harness_why: $hw, missing: ($ms | split("\n") | map(select(. != ""))),
-        boot: (($p | split(" ")[7]? // "") | tonumber? // null), probed: (($p | split(" ")[8]? // "") | tonumber? // null), alerts: ($al | split("\n") | map(select(. != ""))), fails: ($fl[.name] // null)}' <<<"$h" || return 1
-  done < <(fleet_peer_rows)
+        boot: (($p | split(" ")[7]? // "") | tonumber? // null), probed: (($p | split(" ")[8]? // "") | tonumber? // null), alerts: ($al | split("\n") | map(select(. != ""))), fails: ($fl[.name] // null)}
+        + (if .holder then {holder: true} else {} end) + $own' <<<"$h" || return 1
+  done < <(table_rows)
 }
 
 # host_alerts <name> -> the alerts firing with <name> as their label, one a line: the alertmanager-fleet watch's
@@ -775,12 +789,12 @@ host_alerts() {
   awk -v h="$1" '$2 == h && $1 ~ /^[A-Za-z][A-Za-z0-9_]*$/ { print $1 }' "$d/$ALERTS_WATCH.out" 2>/dev/null | sort -u
 }
 
-# host_fails [<holder> <tenure epoch>] -> one JSON object, {"<worker>": {"failed": n, "total": n}}, over the last
+# host_fails -> one JSON object, {"<worker>": {"failed": n, "total": n}}, over the last
 # HOST_FAIL_DAYS days of done items: the rule is fleet-dispatch's host-fails op (fleet/src/dispatch/hosts.rs).
 # {} when agent-queue does not answer, never a failure: the snapshot is then written without it.
 host_fails() {
   local q; q=$(agent-queue list --json --state done --since "${HOST_FAIL_DAYS}d" 2>/dev/null) || { echo '{}'; return 0; }
-  dispatch_store host-fails --days "$HOST_FAIL_DAYS" --me "${1:-}" --ten "${2:-}" <<<"$q" 2>/dev/null || echo '{}'
+  dispatch_store host-fails --days "$HOST_FAIL_DAYS" --me "$FLEET_HOST" --ten "$(lease_tenure)" <<<"$q" 2>/dev/null || echo '{}'
 }
 
 # lease_tenure -> the epoch this machine's tenure of the fleet lease began (fleet-lease tenure), when it
@@ -791,65 +805,37 @@ lease_tenure() {
   return 0
 }
 
-# holder_row <fails> -> the one `hosts --json`-shaped row for this machine while it holds the fleet lease: it is
-# in the roster but no worker (fleet_peer_rows leaves it out), so without this row its bar line had no cap, free
-# slots or note (ar-7611). Its size and free slots are the pass's headroom (units_max, its live units plus the ones its
-# memory and the pace target leave, and slots_free, as fleet-assess run_units reads the holder's size), why is the gate that held the pass
-# (headroom `held`), and when that held nothing, the hold this machine's own pace puts on local starts ('starts here
-# held: <machine_why>', with '; workers take them' while a worker is open, remote_open; and when that is empty too and
-# no run unit is free, 'memory room full: <live> run units of <units_max> (this machine's memory: <room_why>)', ar-8387), boot this machine's btime,
-# probed when that why was read (headroom's mtime for its held, which a kick does not rewrite; now for machine_why);
-# each null or empty when unread. Nothing on a machine that does not hold the lease. machine_why is read once per
-# hosts_write, only when headroom held is empty, so an empty machine_why leaves why as it was: headroom held, or empty.
+# holder_row <fails> -> the figures for this machine while it holds the fleet lease, which host_rows lays over its probed row
+# and hosts_write stores alone when the roster does not list it: the holder's cap, free slots and note are what a pass
+# starts here, not a worker's room (ar-7611), so they are null, never the probe's, when headroom is unread. Nothing on a machine that does not hold the lease.
+# The figures and the why are fleet-dispatch's holder-row op (fleet/src/dispatch/hosts.rs), from the pass's headroom and,
+# only when that held nothing, machine_why.
 holder_row() {
-  local hr boot why mw at=''
+  local hr at='' mw='' open=''
   fleet-lease held >/dev/null 2>&1 || return 0
   hr=$(headroom_last)
   [ "$hr" = null ] || at=$(stat -c %Y "$HEADROOM" 2>/dev/null)
-  boot=$(awk '/^btime/ {print $2}' /proc/stat 2>/dev/null)
-  why=$(jq -r '.held // ""' <<<"$hr")
-  if [ -z "$why" ]; then
-    mw=$(machine_why)
-    [ -z "$mw" ] || { why="starts here held: $mw$(remote_open && echo '; workers take them')"; at=$EPOCHSECONDS; }
-  fi
-  # Full with nothing held: a worker is open, so the pass's gate named no hold, yet this machine takes no start of its own.
-  if [ -z "$why" ]; then
-    why=$(jq -r 'def n: .live_runs? | if type == "number" then . else null end;
-      if (.slots_free? | type) == "number" and .slots_free <= 0 and (.units_max? | type) == "number" then
-        ((.max_live? | type) == "number" and .units_max < .max_live) as $mem
-        | (if $mem then "memory room full" else "run units full" end) as $lead
-        | (if n == null then "\($lead): the \(.units_max) run units are used"
-           elif n >= .units_max then "\($lead): \(n) run units of \(.units_max)"
-           else "\($lead): \(n) run units and the sessions waiting on the human of \(.units_max)" end)
-          + (if $mem and (.room_why // "") != "" then " (this machine'"'"'s memory: \(.room_why))" else "" end)
-      else "" end' <<<"$hr")
-    [ -z "$why" ] || ! remote_open || why+='; workers take them'
-  fi
-  # bounded: hr is one headroom record, fl one fails count per fleet machine
-  jq -cn --arg name "$FLEET_HOST" --argjson hr "$hr" --arg b "$boot" --arg w "$why" --arg at "$at" --arg al "$(host_alerts "$FLEET_HOST")" --argjson fl "$1" '
-    def num: if type == "number" then . else null end;
-    {name: $name, holder: true, max_live: ($hr.units_max? // $hr.max_live? | num), free: ($hr.slots_free? | num | if . == null then null elif . < 0 then 0 else . end),
-     why: $w, boot: ($b | tonumber? // null), probed: ($at | tonumber? // null), alerts: ($al | split("\n") | map(select(. != ""))), fails: ($fl[$name] // null)}'
+  jq -e '.held // "" | . != ""' <<<"$hr" >/dev/null || { mw=$(machine_why); ! remote_open || open=1; }
+  dispatch_store holder-row --name "$FLEET_HOST" --machine "$mw" --open "$open" --read "$at" --boot "$(awk '/^btime/ {print $2}' /proc/stat 2>/dev/null)" \
+    --alerts "$(host_alerts "$FLEET_HOST")" --fails "$1" <<<"$hr"
 }
 
-# hosts_write -- the workers as `hosts --json` reads them, then this machine while it holds the lease (holder_row), one
+# hosts_write -- the table as `hosts --json` reads it, this machine's row under its headroom while it holds the lease (holder_row), one
 # JSON array in HOSTS_SNAP, beside the candidates snapshot: hub-core's bar reads each machine's max_live and free
 # slots from it (hub_core::bar, its `hosts`), so no view runs ssh. A pass writes it right after its probe (cmd_run)
 # and again at its end, from the probe and headroom: a worker neither probed has a null free. A kick that probed
 # writes it too, beside a pass as well (cmd_kick), so a worker's reason is as old as the newest probe, each row's
 # `probed`, never the last pass that reached its end (ar-7915, ar-8793). With --kick each row's fails is the last
 # snapshot's, which only a pass's first write re-reads: a fresh one is a week of done items on every kick.
-# Written whole or not at all: worker rows that do not build leave the last one, whose age the bar names. A holder row
-# that does not build is left out and said, so it never holds back the workers' rows.
+# Written whole or not at all: rows that do not build leave the last one, whose age the bar names.
 hosts_write() {
-  local rows fails own
+  local rows fails
   fleet_hosts >/dev/null
   mkdir -p "${HOSTS_SNAP%/*}"
   if [ "${1:-}" = --kick ]; then fails=$(jq -c 'map(select(.name | type == "string") | {key: .name, value: .fails}) | from_entries' "$HOSTS_SNAP" 2>/dev/null)
-  else fails=$(host_fails "$FLEET_HOST" "$(lease_tenure)"); fi
+  else fails=$(host_fails); fi
   jq -e 'type == "object"' <<<"$fails" >/dev/null 2>&1 || fails='{}'
-  own=$(holder_row "$fails") || { own=''; say "hosts snapshot: this machine's own row did not build, so it is left out"; }
-  if rows=$(host_rows '' "$fails") && rows+=${own:+$'\n'$own} && jq -cs . <<<"$rows" > "$HOSTS_SNAP.$$" 2>/dev/null; then mv -f "$HOSTS_SNAP.$$" "$HOSTS_SNAP"; return 0; fi
+  if rows=$(host_rows '' "$fails") && { [[ "$rows" == *'"holder":true'* ]] || rows+=$'\n'$(holder_row "$fails") || say "hosts snapshot: this machine's headroom row did not build, so it is left out"; } && jq -cs . <<<"$rows" > "$HOSTS_SNAP.$$" 2>/dev/null; then mv -f "$HOSTS_SNAP.$$" "$HOSTS_SNAP"; return 0; fi
   rm -f "$HOSTS_SNAP.$$"; say "hosts snapshot: the rows did not build, the last one is left as it was"; return 1
 }
 
@@ -872,17 +858,15 @@ hosts_end_write() {
   hosts_write ${at:+--kick}
 }
 
-# cmd_hosts [--json] [--live] -- who holds the fleet lease (fleet-lease status), then each worker in the roster, as a pass
-# would read it now. The binary's `hosts` answers from the newest probe's snapshot (HOSTS_SNAP) while it is younger than
-# DISPATCH_KEPT_MIN (dispatch/hosts.rs); a call it cannot answer (--live, a stale snapshot) is this, which probes every worker.
+# cmd_hosts [--json] [--live] -- who holds the fleet lease (fleet-lease status), then the table: each worker in the roster
+# and, on the holder, this machine, as a pass would read it now. The binary's `hosts` answers from the newest probe's snapshot (HOSTS_SNAP) while it is younger than
+# DISPATCH_KEPT_MIN (dispatch/hosts.rs); a call it cannot answer (--live, a stale snapshot) is this, which probes every machine.
 cmd_hosts() {
-  local a json='' rows queue room
+  local a json='' rows queue
   for a in "$@"; do case $a in --json) json=1 ;; esac; done
   fleet_roster_fetch
   fleet_hosts >/dev/null
   [ -n "$json" ] || fleet-lease status 2>&1
-  [ -n "$json" ] || ! fleet-lease held >/dev/null 2>&1 || { room=$(holder_room)
-    say "$FLEET_HOST holds the lease; its memory has room for ${room%% *} more session(s) of its own (${room#* }); the rest place on the workers"; }
   probe_hosts
   queue=$(active_items)
   rows=$(host_rows "$queue")

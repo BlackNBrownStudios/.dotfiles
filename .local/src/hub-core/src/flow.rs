@@ -328,9 +328,8 @@ impl LinkState {
 
 /// A link's switch: `hold` while it runs or a gate paused it (the gate lifts on its own, a hold
 /// stops the stage until released), `release` while a hold the human may lift stops it, `locked`
-/// while a session's claim stops it (its holder releases it), `human-in-loop` while `human.in_loop`
-/// stops it with no hold of its own (the human's setting, not a hold anyone could release), and `none`
-/// while its holds cannot be read or it names no hold.
+/// while a session's claim stops it (its holder releases it), and `none` while its holds cannot be
+/// read or it names no hold.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Toggle {
@@ -338,8 +337,6 @@ pub enum Toggle {
     Hold,
     Release,
     Locked,
-    #[serde(rename = "human-in-loop")]
-    HumanInLoop,
     None,
 }
 
@@ -357,7 +354,7 @@ pub struct Said {
 /// then the pile ([`pile_rank`]). A verdict line or a bound is said on its entry, never here.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Head {
-    /// `Bottleneck: up next, 9 held on core-only. Owner: fleet-dispatch run, kick, start.` A held
+    /// `Bottleneck: up next, 9 held on hold. Owner: fleet-dispatch run, kick, start.` A held
     /// or paused link and a stopped state read `Bottleneck: intake held.`: their whole stop
     /// sentence is the open entry's panel line, so the head does not say it again.
     pub text: Shown,
@@ -399,8 +396,6 @@ pub struct Rail {
     /// The registry's actions on a row in each state (`flow.json` `actions`), by state id, which
     /// the Flow table's opened row draws. Every state with any, a part with no node too.
     pub actions: BTreeMap<String, Vec<String>>,
-    /// `human.in_loop` is `on`: every surface that draws the rail says so.
-    pub human_in_loop: bool,
 }
 
 /// One entry of the rail in drawing order.
@@ -767,7 +762,7 @@ fn link_facts(key: &str, s: Option<&Step>, review: Option<&Step>, held: &[Held])
     facts
 }
 
-/// The dispatch gates in words. `Held at gates now` / `core-only 9, memory on razer-laptop 3` is
+/// The dispatch gates in words. `Held at gates now` / `hold 9, memory on razer-laptop 3` is
 /// what the newest pass held by cause (`Verdict::held_by`, the pass's own count), and
 /// `Gate waits, 24h` / `load 30 (p50 12m, p90 1h05m)` is how long the waits that ended took, from
 /// the snapshot's `gates`. Nothing held or ended says nothing; an unread log says so.
@@ -802,7 +797,7 @@ fn gate_lines(s: &Step, held: &[Held]) -> Vec<Fact> {
     out
 }
 
-/// The first `top` causes the pass held, `core-only 9`, in the pass's order (most first).
+/// The first `top` causes the pass held, `hold 9`, in the pass's order (most first).
 fn held_words(held: &[Held], top: usize) -> String {
     let words: Vec<String> = held
         .iter()
@@ -898,7 +893,7 @@ fn first_reason(s: &Step) -> Option<String> {
 }
 
 /// The head's sentence, its cause after a colon and its owner last, each when known:
-/// `Bottleneck: up next, 9 held: core-only. Owner: fleet-dispatch run, kick, start.`
+/// `Bottleneck: up next, 9 held: hold. Owner: fleet-dispatch run, kick, start.`
 fn bottleneck(parts: &str, reason: Option<String>, owner: Option<&str>) -> String {
     let mut out = match reason {
         Some(r) => format!("Bottleneck: {parts}: {r}."),
@@ -934,7 +929,7 @@ fn node_head(n: &Node) -> Option<Head> {
 /// The head: a held link or a stopped state (red), then a paused link, then where work piles up
 /// ([`Ctx::pile_rank`]); within a level the first in flow order. A verdict line is said under its
 /// entry and a bound on its node, never as the head (ar-10157: a fixed exception wording headed
-/// the rail while 9 items sat held core-only and 20 PRs failed to land).
+/// the rail while 9 items sat held on hold and 20 PRs failed to land).
 fn worst(nodes: &[Node], links: &[Link], pile: Option<Head>) -> Option<Head> {
     let link_in = |state| links.iter().find_map(|l| link_head(l, state));
     (link_in(LinkState::Held))
@@ -1047,7 +1042,7 @@ impl Ctx<'_> {
     }
 
     /// A state's sublines: past bound (and the growth while it grows), then its own part; up
-    /// next adds the top 3 causes the newest pass held its work by (`core-only 9`), on a PR its
+    /// next adds the top 3 causes the newest pass held its work by (`hold 9`), on a PR its
     /// top 3 land failures by cause and its oldest PR, linked.
     fn subs(&self, n: &mut Node) {
         if n.hot {
@@ -1118,7 +1113,7 @@ impl Ctx<'_> {
     /// names its gate. Its owner is the `owner` of the arrow that drains the state (flow.json).
     /// Amber, under a hold or a stop. None when no pass held an item and no step past its bound
     /// let out less than came in.
-    /// `Bottleneck: up next, 9 held: core-only. Owner: fleet-dispatch run, kick, start.`
+    /// `Bottleneck: up next, 9 held: hold. Owner: fleet-dispatch run, kick, start.`
     /// `Bottleneck: on a PR, 24h in 20, out 2: land failed, checks: fast tier (19). Owner: agent-land.`
     fn pile_rank(&self, links: &[Link]) -> Option<Head> {
         let owner = |k: &str| {
@@ -1215,7 +1210,6 @@ impl Ctx<'_> {
             (Some(_), _, _) => Toggle::None,
             (None, Some(h), _) if h.can_release => Toggle::Release,
             (None, Some(_), _) => Toggle::Locked,
-            (None, None, _) if self.stages.human_in_loop => Toggle::HumanInLoop,
             _ => Toggle::Hold,
         };
         let (problems_n, problems) = problems(s);
@@ -1375,7 +1369,6 @@ impl Rail {
             absent: matches!(read, Some(Ok(None))),
             stages_error: stages_error(stages, unseated),
             actions: state_actions(stages),
-            human_in_loop: stages.human_in_loop,
             ..Rail::default()
         };
         rail.order = rail.walk().iter().map(|e| e.key().to_string()).collect();

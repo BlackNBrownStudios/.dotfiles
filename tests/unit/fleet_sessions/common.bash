@@ -55,8 +55,8 @@ case "$1" in
   *) exit 2 ;;
 esac
 SS
-  # The repo's agent-queue, run by its path so its libs resolve: every pass reads the queue, a runner
-  # has none on PATH, and a read that fails is unreadable (ar-2839). A test may overwrite this file.
+  # The repo's agent-queue, run by its path so its libs resolve: close --self and the item views run it by
+  # name (a pass reads the queue in process), and a runner has none on PATH. A test may overwrite this file.
   printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$REPO_ROOT/.local/bin/agent-queue" > "$SANDBOX/bin/agent-queue"
   chmod +x "$SANDBOX/bin/agent-queue"
   export AGENT_QUEUE_DIR="$HOME/.agent/queue"
@@ -238,29 +238,29 @@ empty_submodule_fixture() {
 # cells <sid> <target> <ci> <stage> [project]: one board_cells line with everything else fixed
 cells() { printf '%s\t%s\tcurrent\tno\tclean\t#1 open\t%s\t1/2\t-\t%s\t-\t5m\t1h0m\twhy %s\t-\t-\t-\t-\t-\t-\t%s\n' "$1" "$2" "$3" "$4" "$4" "${5:-proj}"; }
 
-# interrupt_pass <signal>: start a pass whose agent-queue read hangs, send <signal> to the
+# interrupt_pass <signal>: start a pass whose agent-panel read hangs, send <signal> to the
 # fleet-sessions pid alone (a caller forwarding it, or `timeout`), and check the pass ends with
 # every process it started and leaves no scratch dir (nc-42).
 interrupt_pass() {
   mkfifo "$SANDBOX/ready"
   mkdir -p "$SANDBOX/tmp"
-  printf '#!/usr/bin/env bash\necho $$ > "$SANDBOX/queue.pid"\necho started > "$SANDBOX/ready"\nexec sleep 300\n' \
-    > "$SANDBOX/bin/agent-queue"
-  chmod +x "$SANDBOX/bin/agent-queue"
+  printf '#!/usr/bin/env bash\necho $$ > "$SANDBOX/panel.pid"\necho started > "$SANDBOX/ready"\nexec sleep 300\n' \
+    > "$SANDBOX/bin/agent-panel"
+  chmod +x "$SANDBOX/bin/agent-panel"
   export SANDBOX
   # A job of a non-interactive shell starts with SIGINT ignored, which bash cannot trap; reset it.
   env --default-signal=INT TMPDIR="$SANDBOX/tmp" "$REPO_ROOT/.local/bin/fleet-sessions" --json \
     > "$SANDBOX/out" 2> "$SANDBOX/err" 3>&- &
-  local main=$! queue group
+  local main=$! panel group
   LIVE_PIDS="$main"
   # the stand-in writing the fifo is the event that the pass is inside collect
-  timeout 20 cat "$SANDBOX/ready" >/dev/null || fail 'the pass never reached agent-queue'
-  queue="$(cat "$SANDBOX/queue.pid")"
-  group="$(ps -o pgid= -p "$queue" | tr -d ' ')"
-  LIVE_PIDS="$main $queue"   # teardown kills these, pass or fail
+  timeout 20 cat "$SANDBOX/ready" >/dev/null || fail 'the pass never reached agent-panel'
+  panel="$(cat "$SANDBOX/panel.pid")"
+  group="$(ps -o pgid= -p "$panel" | tr -d ' ')"
+  LIVE_PIDS="$main $panel"   # teardown kills these, pass or fail
   kill -"$1" "$main"
   timeout 20 tail --pid="$main" -f /dev/null || fail "fleet-sessions ran on after SIG$1"
-  timeout 20 tail --pid="$queue" -f /dev/null || fail "agent-queue outlived the pass after SIG$1"
+  timeout 20 tail --pid="$panel" -f /dev/null || fail "agent-panel outlived the pass after SIG$1"
   # every process of the pass, not only the stand-in: its subshells and process substitutions
   run pgrep -g "$group"
   assert_failure
@@ -389,15 +389,21 @@ main_change() {
   git -C "$SANDBOX/wt" fetch -q origin
 }
 
-# verdict <row json>: the row's close verdict as "<verdict>: <why>" (CLOSE_JQ, the close flow in
-# fleet-states.md). base is a lab session, finished, quiet 90 minutes against a 60 minute timer,
-# nothing open. SELF names the session asking about itself (close --self). KEEP_HAND_OPEN is the
-# session.KEEP_HAND_OPEN switch, true here (the registry default is false) so the stay and chat cases hold until a test turns it off.
+# closed <jq row>: the row jq builds, as `store close-verdict` writes it (src/sessions/close.rs, the
+# close flow in fleet-states.md), at a 60 minute idle timer and a 24 hour chat timer. SELF names the
+# session asking about itself (close --self). KEEP_HAND_OPEN is the session.KEEP_HAND_OPEN switch,
+# true here (the registry default is false) so the stay and chat cases hold until a test turns it off.
+closed() {
+  jq -nc "$1" | FLEET_IDLE_CLOSE_MIN=60 FLEET_CHAT_CLOSE_H=24 FLEET_KEEP_HAND_OPEN="${KEEP_HAND_OPEN:-true}" \
+    CLOSE_SELF="${SELF:-}" close_verdicts
+}
+
+# verdict <row json>: the row's close verdict as "<verdict>: <why>". The base row is a lab session,
+# finished, quiet 90 minutes against the 60 minute timer, nothing open.
 verdict() {
-  jq -nr --argjson idle_close 60 --argjson chat_close_h 24 --arg keep_hand_open "${KEEP_HAND_OPEN:-true}" --arg self "${SELF:-}" \
-    '{bucket: "DONE", target: "lab/x-agent-1:1", idle_min: 90, age_min: 300, finished: true, own_asks: 0,
-      blockers: [], labels: [], dispatch: null, item: null, phases_done: null, phases_total: null} + '"$1"'
-     | '"$CLOSE_JQ"' | "\(.close.verdict): \(.close.why)"'
+  closed '{bucket: "DONE", target: "lab/x-agent-1:1", idle_min: 90, age_min: 300, finished: true, own_asks: 0,
+      blockers: [], labels: [], dispatch: null, item: null, phases_done: null, phases_total: null} + '"$1" |
+    jq -r '"\(.close.verdict): \(.close.why)"'
 }
 
 # list_doc <age seconds>: a state document of that age with a NIGHTLY row, a nudged and labelled session, two buckets.

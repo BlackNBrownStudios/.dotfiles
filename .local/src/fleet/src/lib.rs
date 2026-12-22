@@ -14,29 +14,39 @@ pub mod calls;
 pub mod claude_end;
 pub mod clock;
 pub mod core_cli;
+pub mod day_log;
 pub mod dispatch;
+pub mod dispatch_conf;
 pub mod ere;
 pub mod forge;
 pub mod hash;
 pub mod hosts;
 pub mod json;
 pub mod judge;
+pub mod kept;
+pub mod kinds;
 pub mod land;
 pub mod lane_runs;
 pub mod links_rules;
 pub mod moved;
+pub mod outcomes;
+pub mod planlinks;
 pub mod plans;
 pub mod proof;
 pub mod queue;
 pub mod row_tags;
 pub mod runtypes;
+pub mod session_outcomes;
 pub mod sessions;
 pub mod sha1;
 pub mod sha256;
 pub mod shepherd;
+pub mod signals;
+pub mod store;
 pub mod streaks;
 pub mod switches;
 pub mod test_pick;
+pub mod usage;
 
 /// The usage error (sysexits EX_USAGE), every front's: here at the root, which each front reaches,
 /// so naming it pulls no module into a front's build closure (tests/pick.sh crate_bins).
@@ -132,6 +142,9 @@ pub mod front {
     pub fn bash_hash(tool: &str) -> Option<&'static str> {
         match tool {
             "agent-land" => Some(env!("FLEET_BASH_HASH_AGENT_LAND")),
+            "agent-usage" => Some(env!("FLEET_BASH_HASH_AGENT_USAGE")),
+            "agentctl-session-outcomes" => Some(env!("FLEET_BASH_HASH_AGENTCTL_SESSION_OUTCOMES")),
+            "day-log" => Some(env!("FLEET_BASH_HASH_DAY_LOG")),
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
             "fleet-dispatch" => Some(env!("FLEET_BASH_HASH_FLEET_DISPATCH")),
             "fleet-sessions" => Some(env!("FLEET_BASH_HASH_FLEET_SESSIONS")),

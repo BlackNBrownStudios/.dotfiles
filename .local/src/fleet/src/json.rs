@@ -192,6 +192,16 @@ impl Value {
         Value::Obj(kv.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
     }
 
+    /// The value at `path`, a key per step; null where one is missing, as jq's `.a.b`.
+    pub fn dig(&self, path: &[&str]) -> &Value {
+        path.iter().fold(self, |v, k| v.at(k))
+    }
+
+    /// The fields named, null where one is missing, as jq's `{a, b}`.
+    pub fn fields(&self, keys: &[&str]) -> Value {
+        Value::obj(keys.iter().map(|k| (*k, self.at(k).clone())).collect())
+    }
+
     /// jq's `. + {key: v}` on an object: an existing key keeps its place and takes the value,
     /// a new one goes last. A non-object is left as it is.
     pub fn put(&mut self, key: &str, v: Value) {
@@ -215,6 +225,13 @@ pub fn sort_by<T>(items: Vec<T>, f: impl Fn(&T) -> Value) -> Vec<T> {
     let mut keyed: Vec<(Value, T)> = items.into_iter().map(|x| (f(&x), x)).collect();
     keyed.sort_by(|a, b| cmp(&a.0, &b.0));
     keyed.into_iter().map(|(_, x)| x).collect()
+}
+
+/// jq's `unique`: sorted, one of each run of equal values.
+pub fn unique(mut v: Vec<Value>) -> Vec<Value> {
+    v.sort_by(cmp);
+    v.dedup_by(|a, b| cmp(a, b).is_eq());
+    v
 }
 
 /// jq's `group_by(f)`: `sort_by(f)`, then each run of equal keys as one group, in key order.

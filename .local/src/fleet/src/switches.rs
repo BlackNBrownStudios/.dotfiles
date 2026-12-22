@@ -6,6 +6,11 @@
 
 use crate::ask::sys::{run, Opt};
 
+/// Why no worker covers a project the list names.
+pub fn off_why(project: &str) -> String {
+    format!("no worker covers {project}: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human")
+}
+
 /// The off projects, space-separated, or the line saying why they could not be read.
 pub fn off_list() -> Result<String, String> {
     if let Some(v) = std::env::var_os("DISPATCH_OFF_PROJECTS") {
@@ -49,7 +54,8 @@ mod tests {
 
     #[test]
     fn off_lists_each_dispatch_off_project_once_sorted() {
-        let lines = "game\tdispatch\toff\napp\tdispatch\toff\nlab\tdispatch\tbackfill\ngame\tdispatch\toff\nweb\tprio\toff\n";
+        let lines =
+            "game\tdispatch\toff\napp\tdispatch\toff\ngame\tdispatch\toff\nweb\tprio\toff\n";
         assert_eq!(off_of(lines), "app game");
         assert_eq!(off_of(""), "");
     }

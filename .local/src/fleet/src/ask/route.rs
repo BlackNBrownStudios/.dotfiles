@@ -4,7 +4,8 @@
 
 use super::judge::{ask_text, joinable};
 use super::sys::{self, fm_set, Env, Opt};
-use super::{delay, floor, learn, session, set};
+use super::{delay, floor, learn, session};
+use crate::store::set;
 use agent_core::asks::Ask;
 use std::io::Write;
 use std::path::Path;
@@ -225,7 +226,7 @@ pub fn route_physical(env: &Env, file: &Path, when: &str) -> bool {
     }
     eprintln!(
         "agent-ask {when}: no ask filed: this is an action for the human to do, not a decision. Filed sheet row {rid}. {}",
-        stands_for(env, id)
+        stands_for(id)
     );
     true
 }
@@ -251,24 +252,9 @@ fn routed_key(context: &str, keys: &[&str]) -> Option<String> {
 }
 
 /// What a routed post tells its session: which ask stands for the act. fleet-dispatch's repose_ask
-/// reads the id from "ask <id> stands for it" (pinned in agent_ask_post.bats). With `human.in_loop`
-/// on, work that needs the act waits on the ask; off, nothing waits and the work goes on.
-fn stands_for(env: &Env, id: &str) -> String {
-    let base = format!("Ask {id} stands for it while the row is open; the human closing the row answers it done and runs its resume.");
-    if in_loop(env) {
-        format!("{base} Work that needs it waits on ask {id}: post it with --blocker or gate its row #ask/{id}.")
-    } else {
-        format!("{base} The human is out of the loop (human.in_loop off), so nothing waits on it and the work goes on.")
-    }
-}
-
-/// `settings get human.in_loop` reads `on`. A setting that cannot be read reads as on: the human is
-/// asked, never skipped, on a failure.
-fn in_loop(env: &Env) -> bool {
-    let mut w = sys::words(env.ctx.s("AGENT_ASK_SETTINGS_CMD"));
-    w.extend(["get", "human.in_loop"]);
-    let r = sys::run(&w, &Opt::quiet());
-    !r.ok() || r.out.trim() != "off"
+/// reads the id from "ask <id> stands for it" (pinned in agent_ask_post.bats). Nothing waits on it.
+fn stands_for(id: &str) -> String {
+    format!("Ask {id} stands for it while the row is open; the human closing the row answers it done and runs its resume. Nothing waits on it and the work goes on.")
 }
 
 /// Cancel the pending ask naming the ask `open` whose row of the same action is already on the
@@ -288,7 +274,7 @@ fn join_row(env: &Env, file: &Path, when: &str, board: &str, open: &str) -> bool
     }
     eprintln!(
         "agent-ask {when}: no ask filed: this action is already on the {board} sheet for the human, so no second row was filed. {}",
-        stands_for(env, open)
+        stands_for(open)
     );
     true
 }
