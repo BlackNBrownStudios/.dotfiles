@@ -61,6 +61,13 @@ pub(super) fn same_plan(p: &str, plan: &str) -> bool {
     p == plan || realpath_m(&expand_home(p)) == plan
 }
 
+/// Whether a brief, `rest` its text after `of the plan `, names another plan file that is there: one of the
+/// same name elsewhere. A path that is gone may be this plan before it moved.
+fn other_file(rest: &str, plan: &str) -> bool {
+    let path = expand_home(rest.split(": ").next().unwrap_or_default());
+    path.starts_with('/') && Path::new(&path).is_file() && !same_plan(&path, plan)
+}
+
 /// One phase a done item closed ok landed.
 #[derive(Debug, PartialEq)]
 pub(super) struct Landed {
@@ -531,6 +538,7 @@ pub(super) fn phase_rows(board: &Value, plan: &str, epic: &str) -> Vec<PhaseRow>
         let mut titles = None;
         let phases = if holder.names_plan(plan) {
             match brief_at(&d) {
+                Some((_, rest)) if other_file(rest, plan) => continue,
                 Some((p, rest)) => {
                     titles = plan::brief_titles(rest, plan);
                     p

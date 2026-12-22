@@ -729,13 +729,17 @@ fn titles_of(p: &Phase) -> &[String] {
 }
 
 /// Whether the lines numbered `phases` are still the phases `titles` names: they have those titles, or they
-/// are those lines reworded (no line has the titles, half their words are still on these lines, and no
-/// other line holds more of them). Why the second: most live rows whose titles were gone stood for a line
+/// are those lines reworded, each title against its own line (no line has the title, most of its words are
+/// still on this one, and no other line holds more of them). Why the second: most live rows whose titles were gone stood for a line
 /// someone had only edited, and one dropped for that would be filed again without its gates (ar-11114).
 pub fn stands(list: &[Phase], phases: &str, titles: &str) -> bool {
     let ns: Vec<&str> = phases.split_whitespace().collect();
     if titled(list, &ns, titles) {
         return true;
+    }
+    let each: Vec<&str> = titles.split("; ").collect();
+    if ns.len() > 1 && each.len() == ns.len() {
+        return each.iter().zip(&ns).all(|(t, n)| stands(list, n, t));
     }
     let (here, other): (Vec<&Phase>, Vec<&Phase>) = list
         .iter()
@@ -747,16 +751,22 @@ pub fn stands(list: &[Phase], phases: &str, titles: &str) -> bool {
     };
     let near = held(&here);
     near > 0
-        && near * 2 >= want.len()
+        && near * 2 > want.len()
         && titled_at(list, titles).is_none()
         && other.iter().all(|p| held(&[p]) <= near)
 }
 
-/// The words of `s` that tell one phase from another: three characters or more, lower case.
+/// Words of three characters or more that say nothing of which phase a line is.
+const FILLER: [&str; 12] = [
+    "the", "and", "for", "with", "from", "into", "its", "that", "each", "per", "are", "not",
+];
+
+/// The words of `s` that tell one phase from another: three characters or more, lower case, no [`FILLER`].
 fn words(s: &str) -> HashSet<String> {
     s.split(|c: char| !c.is_alphanumeric())
         .filter(|w| w.chars().count() > 2)
         .map(str::to_lowercase)
+        .filter(|w| !FILLER.contains(&w.as_str()))
         .collect()
 }
 
@@ -776,8 +786,16 @@ fn titled(list: &[Phase], ns: &[&str], titles: &str) -> bool {
         })
 }
 
-/// The number of the one line titled `titles`, none when no line is, or two.
+/// The number of the one line titled `titles`, or of each line of the titles joined in it: none when a title
+/// is on no line, or on two.
 pub fn titled_at(list: &[Phase], titles: &str) -> Option<String> {
+    one_titled(list, titles).or_else(|| {
+        let ns: Option<Vec<String>> = titles.split("; ").map(|t| one_titled(list, t)).collect();
+        ns.map(|ns| ns.join(" "))
+    })
+}
+
+fn one_titled(list: &[Phase], titles: &str) -> Option<String> {
     let mut hit = list
         .iter()
         .filter(|p| titles_of(p).iter().any(|t| t == titles));
@@ -875,14 +893,16 @@ fn lines_of_key<'a>(list: &'a [Phase], key: &str) -> Vec<&'a Phase> {
 }
 
 /// Whether the plan lost one of an item's phases, `phases` as filed: its key finds no line, and the line at
-/// its number is not that one reworded ([`stands`]). A line written twice is not lost ([`resolve`] gives
+/// its number is not that one reworded ([`stands`]), by the whole key or by the title a brief gives it, as
+/// the item's row is read. A line written twice is not lost ([`resolve`] gives
 /// `?` for both).
 pub fn key_gone(list: &[Phase], keys: &Value, phases: &str) -> bool {
     let ns = phases.split_whitespace();
     key_strings(keys).is_some_and(|ks| {
-        ks.iter()
-            .zip(ns)
-            .any(|(k, n)| lines_of_key(list, k).is_empty() && !stands(list, n, k))
+        ks.iter().zip(ns).any(|(k, n)| {
+            let short = one_line(&title(&bare_name(k)));
+            lines_of_key(list, k).is_empty() && !stands(list, n, k) && !stands(list, n, &short)
+        })
     })
 }
 
@@ -1253,6 +1273,14 @@ mod tests {
         assert!(!stands(&l, "2", "draw the hub page"));
         assert_eq!(titled_at(&l, "draw the hub page"), None);
         assert!(!stands(&l, "9", "port the writer"));
+        // One word of two is other work: `the` says nothing.
+        assert!(!stands(&l, "2", "port the reader"));
+        // Joined titles are read each on its own line, not pooled.
+        assert!(!stands(&l, "2 3", "flip the switch; measure the lag"));
+        assert_eq!(
+            titled_at(&l, "flip the switch; measure the lag").as_deref(),
+            Some("3 4")
+        );
     }
 
     #[test]
@@ -1262,6 +1290,11 @@ mod tests {
         assert!(!key_gone(&l, &keys("P1 anything"), "2"));
         assert!(!key_gone(&l, &keys("port the writer"), "2"));
         assert!(key_gone(&l, &keys("draw the hub page"), "2"));
+        // Its description rewritten, its title the same: the item stands as its row does.
+        let l = list(&[("open", "port the writer: in one pass, native")]);
+        let was =
+            "port the writer: read each header, then write every file under the exclusive lock";
+        assert!(!key_gone(&l, &keys(was), "1"));
     }
 
     #[test]

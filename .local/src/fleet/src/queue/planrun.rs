@@ -101,6 +101,8 @@ pub(super) struct Run<'a> {
     pub rowup: HashMap<String, String>,
     /// The queued items and open rows of phases the plan no longer has, which this add drops.
     pub lost: Vec<Lost>,
+    /// The items of such phases that an add with --phase leaves alone.
+    pub left: Vec<String>,
     pub landed: HashMap<String, String>,
     pub holder: HashMap<String, String>,
     pub unpicked: HashMap<String, String>,
@@ -161,6 +163,7 @@ impl<'a> Run<'a> {
             rowph: HashMap::new(),
             rowup: HashMap::new(),
             lost: Vec::new(),
+            left: Vec::new(),
             landed: HashMap::new(),
             holder: HashMap::new(),
             unpicked: HashMap::new(),
@@ -182,7 +185,7 @@ impl<'a> Run<'a> {
     }
 
     /// live_owner: the slugs of the active items that own `value` (the session's own item not counted
-    /// when `me` is its slug). An item this add drops (planlost.rs) holds no phase of the plan.
+    /// when `me` is its slug). An item whose phase the plan lost (planlost.rs) holds no phase of the plan.
     pub(super) fn live_owner(&self, kind: &str, value: &str, me: &str) -> R<Vec<String>> {
         let items = owners::active_items(&self.s.dir);
         let q = Ask {
@@ -196,7 +199,7 @@ impl<'a> Run<'a> {
             .map(|v| {
                 v.iter()
                     .map(|i| i.slug.clone())
-                    .filter(|s| kind != "plan" || !self.drops_item(s))
+                    .filter(|s| kind != "plan" || !self.holds_none(s))
                     .collect()
             })
             .map_err(addops::die)

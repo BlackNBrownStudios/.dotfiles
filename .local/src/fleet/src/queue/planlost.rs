@@ -2,7 +2,8 @@
 //! for a line the checklist no longer has under those words. Matched by number alone it would stand for
 //! whatever line sits at that number now, or for none, while its own phase was filed again under another
 //! number and ran twice (ar-11080 and ar-11089 both ran one phase, ar-11114). So the add drops a queued
-//! item and an open row, with the reason on each, and files the plan's phases as they read now; a started
+//! item with its row, and an open row, with the reason on each, and files the plan's phases as they read
+//! now; an open row whose words only sit on another line takes that line's brief (`place_moved`). A started
 //! one refuses the add, since only a person or its session can say which phase it works.
 //!
 //! Only a brief the add wrote is read so (plan::brief_titles): a row or item worded by hand has no words
@@ -12,6 +13,8 @@
 use super::add;
 use super::addops;
 use super::cancelverbs;
+use super::gate;
+use super::hold;
 use super::owners::{self, Item};
 use super::phaseresolve;
 use super::plan;
@@ -30,12 +33,23 @@ pub(super) struct Lost {
     pub key: String,
     pub item: bool,
     pub why: String,
+    /// The phases it was filed for.
+    was: String,
+    /// The phases its words sit at now.
+    now: Option<String>,
+    /// The row that has those words already.
+    dup: Option<String>,
 }
 
 impl Run<'_> {
     /// Whether this add drops the item `slug`.
     pub(super) fn drops_item(&self, slug: &str) -> bool {
         self.lost.iter().any(|l| l.item && l.key == slug)
+    }
+
+    /// Whether the item `slug` holds none of the plan's phases: this add drops it, or leaves it alone.
+    pub(super) fn holds_none(&self, slug: &str) -> bool {
+        self.drops_item(slug) || self.left.iter().any(|l| l == slug)
     }
 
     /// Whether this add leaves a lost phase alone: --phase names other phases than the ones it held and
@@ -66,24 +80,22 @@ impl Run<'_> {
     }
 
     /// The phases `it` was filed for and the number its words sit at now, when the plan lost them. None for
-    /// an item that holds its phases still, that was worded by hand, or that is newer than this host's copy
-    /// of the plan.
+    /// an item that holds its phases still, that was worded by hand, or that an add filed after this host's
+    /// copy of the plan was written. A promoted row's item says when it was promoted, not when it was filed.
     fn item_loss(&self, it: &Item) -> Option<(String, Option<String>)> {
         let f = Path::new(&it.file);
-        let lost = if it.plan.is_empty() {
+        if it.plan.is_empty() {
             let (phases, titles) = planscan::task_brief(&it.task, &self.planf)?;
-            (!plan::stands(&self.list, &phases, &titles))
-                .then(|| (phases, plan::titled_at(&self.list, &titles)))
-        } else {
-            if !planscan::same_plan(&it.plan, &self.planf) {
-                return None;
-            }
-            let keys = json::parse(&store::field(f, "phase_keys"))?;
-            plan::key_gone(&self.list, &keys, &it.phases).then(|| (it.phases.clone(), None))
-        }?;
-        phaseresolve::behind(f, &self.planf, &self.list, &[])
-            .is_none()
-            .then_some(lost)
+            return (!plan::stands(&self.list, &phases, &titles))
+                .then(|| (phases, plan::titled_at(&self.list, &titles)));
+        }
+        if !planscan::same_plan(&it.plan, &self.planf) {
+            return None;
+        }
+        let keys = json::parse(&store::field(f, "phase_keys"))?;
+        (plan::key_gone(&self.list, &keys, &it.phases)
+            && phaseresolve::behind(f, &self.planf, &self.list, &[]).is_none())
+        .then(|| (it.phases.clone(), None))
     }
 
     /// The live items whose phase the plan lost: a queued one is dropped by this add, a started one
@@ -100,13 +112,17 @@ impl Run<'_> {
                 continue;
             };
             let (slug, at) = (&it.slug, at.as_deref());
-            if (*slug == me && at.is_none()) || self.unpicked_loss(slug, &phases, at)? {
+            if *slug == me && at.is_none() {
+                continue;
+            }
+            if self.unpicked_loss(slug, &phases, at)? {
+                self.left.push(slug.clone());
                 continue;
             }
             let why = self.why(&phases, at);
             if it.state != "queued" || *slug == me {
                 return Err(addops::die(format!(
-                    "{slug} is {} and {why}: agent-queue set {slug} plan={planf} phases={} if it works that phase, else agent-queue drop {slug} --as moot --why \"<why>\", then run the same add again (nothing was added)",
+                    "{slug} is {} and {why}: agent-queue set {slug} plan={planf} phases='{}' if it works that phase, else agent-queue drop {slug} --as moot --why \"<why>\", then run the same add again (nothing was added)",
                     it.state,
                     at.unwrap_or("<N>")
                 )));
@@ -115,28 +131,37 @@ impl Run<'_> {
                 key: slug.clone(),
                 item: true,
                 why,
+                now: at.map(str::to_string),
+                was: phases,
+                dup: None,
             });
         }
         Ok(())
     }
 
-    /// Whether the plan lost the phase of board row `r`, so it stands for none of the plan's phases now. An
-    /// open one is dropped by this add. One a live item works goes the item's way: with the item when this
-    /// add drops it, else as the item's phase. A started one no item here works may run on another host.
+    /// Whether board row `r` stands for none of the plan's phases, since the plan lost its phase or this add
+    /// drops the item that works it. An open one the plan lost is dropped by this add; one a live item works
+    /// is left to the item, which says its own phases; a started one no item here works may run on another
+    /// host, so it refuses.
     pub(super) fn lost_row(&mut self, r: &PhaseRow) -> R<bool> {
-        let Some(titles) = r.titles.as_deref() else {
-            return Ok(false);
-        };
-        if plan::stands(&self.list, &r.phases, titles) {
+        let lost = r
+            .titles
+            .as_deref()
+            .filter(|t| !plan::stands(&self.list, &r.phases, t));
+        if lost.is_none() && self.lost.is_empty() {
             return Ok(false);
         }
         let row = format!("{}:{}", r.project, r.id);
-        if let Some(by) = self.live_owner("row", &row, "")?.first() {
-            return Ok(self.drops_item(by));
+        let by = self.live_owner("row", &row, "")?.into_iter().next();
+        if by.as_deref().is_some_and(|b| self.drops_item(b)) {
+            return Ok(true);
         }
-        let at = plan::titled_at(&self.list, titles);
-        if self.unpicked_loss(&format!("row {}", r.id), &r.phases, at.as_deref())? {
+        let Some(titles) = lost else {
             return Ok(false);
+        };
+        let at = plan::titled_at(&self.list, titles);
+        if by.is_some() || self.unpicked_loss(&format!("row {}", r.id), &r.phases, at.as_deref())? {
+            return Ok(true);
         }
         let why = self.why(&r.phases, at.as_deref());
         if r.state == "open" && self.row_where(&r.id).2 == "human" {
@@ -149,6 +174,9 @@ impl Run<'_> {
                 key: r.id.clone(),
                 item: false,
                 why,
+                was: r.phases.clone(),
+                now: at,
+                dup: None,
             });
         } else if owners::row_last_done(&self.s.dir, &row).is_none() {
             return Err(addops::die(format!(
@@ -160,37 +188,109 @@ impl Run<'_> {
         Ok(true)
     }
 
-    /// Each lost item and row dropped with its reason, the items first, as one may refuse. notes takes the
-    /// `#after/` gate of a dropped row off the rows that waited on it, and reap drops a dropped item's row.
-    pub(super) fn drop_lost(&self) -> R<()> {
-        for Lost { key, item, why } in &self.lost {
-            let what = if *item { "item" } else { "row" };
-            if self.a.dry {
-                println!("would drop {what} {key}: {why}");
-                continue;
-            }
-            if *item {
-                let args = [key, "--as", "moot", "--why", why].map(str::to_string);
-                match cancelverbs::drop(&args) {
-                    0 => {}
-                    crate::call::EX_TEMPFAIL => return Err(crate::call::EX_TEMPFAIL),
-                    _ => {
-                        return Err(addops::die(format!(
-                            "{key} was not dropped (above), and {why} (nothing was added)"
-                        )))
+    /// Each lost open row whose words sit on an open line no row, item or landing has yet takes that line's
+    /// brief (`narrow_rows` writes it), so its holds, its priority and the rows that wait on it stay. One
+    /// whose line has a row already is dropped as that row's duplicate, which its waiters then follow.
+    pub(super) fn place_moved(&mut self) -> R<()> {
+        for mut l in std::mem::take(&mut self.lost) {
+            let line = self
+                .rows
+                .iter()
+                .find(|r| Some(&r.phases) == l.now.as_ref())
+                .cloned();
+            if let Some(r) = line {
+                l.dup = self
+                    .rowof
+                    .get(&r.slug)
+                    .or_else(|| self.rowup.get(&r.slug))
+                    .map(|id| id.rsplit(':').next().unwrap_or(id).to_string());
+                if !l.item && l.dup.is_none() && self.unheld(&r.phases)? {
+                    if let Some(brief) = self.narrowed_brief(&l.key, &r.task()) {
+                        self.rowof.insert(r.slug.clone(), l.key.clone());
+                        self.rowph.insert(l.key, l.was);
+                        self.nbrief.insert(r.slug.clone(), brief);
+                        self.narrow.push((r.slug, r.phases));
+                        continue;
                     }
                 }
-            } else {
-                self.drop_row(key, why)?;
             }
-            eprintln!("agent-queue: dropped {what} {key}: {why}");
+            self.lost.push(l);
         }
         Ok(())
     }
 
-    fn drop_row(&self, id: &str, why: &str) -> R<()> {
+    /// Whether no live item holds any of `phases` and none landed them all.
+    fn unheld(&self, phases: &str) -> R<bool> {
+        for p in phases.split_whitespace() {
+            let held = self.live_owner("plan", &format!("{}#{p}", self.planf), "")?;
+            if !held.is_empty() {
+                return Ok(false);
+            }
+        }
+        Ok(self.phases_landed_by(phases).is_none())
+    }
+
+    /// Each lost item and row dropped with its reason, the items first, as one may refuse. notes takes the
+    /// `#after/` gate of a dropped row off the rows that waited on it.
+    pub(super) fn drop_lost(&self) -> R<()> {
+        let mut gone: Vec<&str> = Vec::new();
+        for l in &self.lost {
+            let what = if l.item { "item" } else { "row" };
+            if self.a.dry {
+                println!("would drop {what} {}: {}", l.key, l.why);
+                continue;
+            }
+            let did = if l.item {
+                self.drop_item(l)
+            } else {
+                self.drop_row(&l.key, l)
+            };
+            if let Err(rc) = did {
+                if !gone.is_empty() {
+                    eprintln!("agent-queue: dropped before this stopped: {}; the same add run again files what the plan has for them", gone.join(" "));
+                }
+                return Err(rc);
+            }
+            gone.push(&l.key);
+            eprintln!("agent-queue: dropped {what} {}: {}", l.key, l.why);
+        }
+        Ok(())
+    }
+
+    /// The item dropped, then its board row: reap would drop the row later, but a new item of the same slug
+    /// filed before that would start the old row again (storyfile's prior_story).
+    fn drop_item(&self, l: &Lost) -> R<()> {
+        let (key, why) = (&l.key, &l.why);
+        let row = gate::find_item(&self.s.dir, key)
+            .ok()
+            .flatten()
+            .map(|f| hold::item_row(&f.to_string_lossy()))
+            .unwrap_or_default();
+        let args = [key, "--as", "moot", "--why", why].map(str::to_string);
+        match cancelverbs::drop(&args) {
+            0 => {}
+            crate::call::EX_TEMPFAIL => return Err(crate::call::EX_TEMPFAIL),
+            _ => {
+                return Err(addops::die(format!(
+                    "{key} was not dropped (above), and {why} (nothing was added)"
+                )))
+            }
+        }
+        let id = row.rsplit(':').next().unwrap_or_default();
+        if self.row_where(id).0.is_empty() {
+            return Ok(());
+        }
+        self.drop_row(id, l)
+    }
+
+    fn drop_row(&self, id: &str, l: &Lost) -> R<()> {
+        let why = &l.why;
         let (proj, prof, lane) = self.row_where(id);
-        let args = setrows::ptask(&proj, lane == "agent", &["drop", "--why", why, id]);
+        let how = match &l.dup {
+            Some(onto) if onto != id => ["drop", "--dup", onto, id],
+            _ => ["drop", "--why", why, id],
+        };
+        let args = setrows::ptask(&proj, lane == "agent", &how);
         let (rc, out) = story::merged(self.n, &prof, &args);
         if rc == 0 {
             return Ok(());

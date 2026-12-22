@@ -290,7 +290,7 @@ impl Run<'_> {
     }
 
     /// The row's details with its joined brief line (the one the scan read) swapped for `brief`.
-    fn narrowed_brief(&self, id: &str, brief: &str) -> Option<String> {
+    pub(super) fn narrowed_brief(&self, id: &str, brief: &str) -> Option<String> {
         let b = self.board.as_ref()?;
         let row = b
             .at("rows")
@@ -316,6 +316,7 @@ impl Run<'_> {
                 self.landed.entry(n.to_string()).or_insert(slug);
             }
         }
+        self.place_moved()?;
         for p in self.picked.clone() {
             if !self.rows.iter().any(|r| word_in(&r.phases, &p)) {
                 return Err(addops::die(format!(
@@ -392,7 +393,8 @@ impl Run<'_> {
         if !by.is_empty() {
             self.holder.insert(s.clone(), by);
         } else if let Some(id) = self.rowof.get(s).cloned() {
-            if self.rowph.get(&id) != Some(ph) {
+            // One place_moved put on this line has its brief already.
+            if self.rowph.get(&id) != Some(ph) && !self.nbrief.contains_key(s) {
                 self.row_split(s, &id, ph, &r.task())?;
             }
         } else if word_in(&self.taken.join(" "), s) {
@@ -523,7 +525,8 @@ impl Run<'_> {
         }
     }
 
-    /// add_plan_narrow: each row row_split found split by the plan gets the brief it built and its P label.
+    /// add_plan_narrow: each row row_split found split by the plan, or place_moved found on another line of
+    /// it, gets the brief they built and its P label.
     pub(super) fn narrow_rows(&mut self) -> R<()> {
         let planf = self.planf.clone();
         for (s, ph) in self.narrow.clone() {
@@ -532,9 +535,14 @@ impl Run<'_> {
             };
             let was = self.rowph.get(&id).cloned().unwrap_or_default();
             let (was_and, ph_and) = (was.replace(' ', " and "), ph.replace(' ', " and "));
+            let (verb, past, why) = if ph.split_whitespace().all(|p| word_in(&was, p)) {
+                ("narrow", "narrowed", "as the plan split them")
+            } else {
+                ("move", "moved", "where its words sit now")
+            };
             if self.a.dry {
                 println!(
-                    "would narrow row {id} ({s}) from phases {was_and} to {ph_and} of {planf}"
+                    "would {verb} row {id} ({s}) from phases {was_and} to {ph_and} of {planf}"
                 );
                 continue;
             }
@@ -556,14 +564,14 @@ impl Run<'_> {
             let (rc, out) = story::merged(self.n, &prof, &args);
             if rc != 0 {
                 return Err(addops::die(format!(
-                    "row {id} holds phases {was} of {planf}, which gives {s} phases {ph} now, and its brief was not narrowed: {} (nothing was added)",
+                    "row {id} holds phases {was} of {planf}, which gives {s} phases {ph} now, and its brief was not {past}: {} (nothing was added)",
                     story::last_line(&out)
                 )));
             }
             self.rowph.insert(id.clone(), ph.clone());
             self.retag_row(&id, &was, &ph, (&proj, &prof, &lane));
             eprintln!(
-                "agent-queue: narrowed row {id} ({s}) from phases {was_and} to {ph_and} of {planf}, as the plan split them"
+                "agent-queue: {past} row {id} ({s}) from phases {was_and} to {ph_and} of {planf}, {why}"
             );
         }
         Ok(())
