@@ -203,7 +203,7 @@ load_focus() {
 }
 
 # asker_map -- ASKER_MAP, read once a process: {<row id>: "human" | "agent"}, whose words a row's #requested is, from
-# notes' ingest record $NOTES_INGEST (`store asker-map`, stalled.rs). Unreadable, the map is empty. Call it in the
+# notes' ingest record $NOTES_INGEST (`store asker-map`, rowfacts.rs). Unreadable, the map is empty. Call it in the
 # pass's own shell, not a $( ): a subshell's read is lost.
 asker_map() {
   [ -z "${ASKER_MAP:-}" ] || return 0
@@ -251,7 +251,7 @@ walk_store() {
   (walk_env; walk_frame "$2" | dispatch_store walk --mode "$1" ${3:+--judging "$3"})
 }
 
-# walk_frame <judged> -> a walk's stdin: the pass's gates, <judged> and the idle pools, RS-free and \x1d-split.
+# walk_frame <judged> -> a walk's stdin: the pass's gates, <judged> and the idle pools, \x1d between them.
 walk_frame() { printf '%s\x1d%s\x1d%s' "${GATES_OUT:-}" "$1" "${POOL_IDLE:-}"; }
 
 # cmd_candidates -> one JSON line per open row a worker takes (with SUGGEST=1, every agent row too)

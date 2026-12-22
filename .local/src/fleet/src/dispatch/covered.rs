@@ -1,6 +1,6 @@
 //! `covered`: the projects whose agent rows an untagged worker takes, one a line. inbox-triage's
-//! lane rule reads it, so a line for one of them is filed where the worker reads. And why the others
-//! are not listed:
+//! lane rule reads it, so a line for one of them is filed where the worker reads. It also says why a
+//! project's rows are not listed.
 //!
 //! Its `fleet-dispatch store` op:
 //! unlisted-projects -- <project>...     `<project> TAB <why>` for each one dispatch leaves out; exit 1 when a read fails
