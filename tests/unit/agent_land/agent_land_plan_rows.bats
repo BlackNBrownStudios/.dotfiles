@@ -579,7 +579,8 @@ EOF
   grep -qE -- '- \[ \] .*id:gm-4\b' "$sheet" || fail "a row the item does not take closed: $(cat "$sheet")"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" pull-after gm-1
   assert_success
-  assert_equal "$(for st in queued running; do agent-queue list --state "$st" --json; done | jq -r .slug)" ''
+  # ship is the item setup runs in every case; pull-after adds none beside it.
+  assert_equal "$(for st in queued running; do agent-queue list --state "$st" --json; done | jq -r .slug)" ship
 }
 
 @test "end to end: a hand item's story is filed started under its epic by add and closed by agent-land" {
