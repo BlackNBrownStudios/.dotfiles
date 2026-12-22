@@ -49,7 +49,7 @@ struct Read<'a> {
 /// The first chip of a table is the view it opens on. Here that keeps every task, not the Board's
 /// human rows (`Row::in_default`, which a row with a stage widens), so it says so; the chip is
 /// told apart by position, never by its name, so the page's reads do not change.
-use tasks::count::EVERY_TASK as FIRST_CHIP;
+const FIRST_CHIP: &str = "every task";
 
 /// A row as both lists send it: the task, its key, its WHEN words, its owner and its stage's
 /// actions.
@@ -84,10 +84,8 @@ fn shown(r: &Read, q: &TasksQuery) -> Value {
             v
         })
         .collect();
-    let count = tasks::count::words(&q.s, &table.states, table.shown);
     json!({
         "today": r.feed.day,
-        "count": count,
         "rows": rows,
         "errors": r.errors,
         "table": table,
@@ -569,6 +567,10 @@ mod tests {
         got.sort();
         assert_eq!(got, ["backlog", "inbox", "running"], "{v}");
         assert_eq!(v["table"]["states"][0]["name"], FIRST_CHIP);
+        assert!(
+            v.get("count").is_none(),
+            "the row count is the lit tile's, no sentence beside it: {v}"
+        );
         assert_eq!(v["table"]["state"], "");
     }
 

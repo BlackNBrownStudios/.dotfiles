@@ -82,10 +82,9 @@ const bOpt = (list, cur, label) => list.map((v) => {
 
 const B_DLG = "b-new";
 
-// The head: Board, over an opened project's rows. Its
-// count is the line under it (hub-core `tasks::count::words`), never a second one here. Refresh
-// sits beside New row: nothing watches the notes vault (dashboards.md rule 9), so a row another
-// session wrote shows only on a read.
+// The head: Board, over an opened project's rows. Its count is the lit state tile's, never a
+// second one here. Refresh sits beside New row: nothing watches the notes vault (dashboards.md
+// rule 9), so a row another session wrote shows only on a read.
 const bHead = () => pageHead("p-rows", "Board", null,
   `<button type="button" class="btn" id="b-refresh">Refresh</button>` + dialogButton(B_DLG, "New row") + bWaveHead());
 
@@ -220,11 +219,10 @@ function bBody() {
   const t = bst.feed.table, rows = bst.feed.rows;
   // Lines still in an inbox are rows the triager has not filed: the Filed today chip is the ones it has.
   const waiting = bst.feed.inbox || 0;
-  // One line, one separator: the chip's count, the tiers (hub-core Tiers::words, `|` already), the
-  // inboxes.
-  const parts = [esc(bst.feed.count || ""), esc(bst.feed.tiers || ""), waiting ? `${waiting} waiting in inboxes` : ""].filter(Boolean);
+  // One line, one separator: the tiers (hub-core Tiers::words, `|` already), the inboxes.
+  const parts = [esc(bst.feed.tiers || ""), waiting ? `${waiting} waiting in inboxes` : ""].filter(Boolean);
   const said = bst.msg ? (bst.bad ? errPanel(bst.msg, { id: "b-msg" }) : `<div class="cline muted" id="b-msg">${esc(bst.msg)}</div>`) : "";
-  return said + `<div class="muted qstats">${parts.join(" | ")}</div>` +
+  return said + (parts.length ? `<div class="muted qstats">${parts.join(" | ")}</div>` : "") +
     errPanels((bst.feed.errors || []).map((e) => `no forecast or queue state: ${errText(e)}`)) +
     (rows.length
       ? bEpics() && bEpicGap(t)

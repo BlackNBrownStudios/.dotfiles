@@ -26,7 +26,6 @@ const tkDash = (v) => esc(v == null || v === "" ? "-" : v);
 
 function tasksHead(d) {
   return pageHead("tasks", "Tasks", null, `<button type="button" class="btn" id="tasks-refresh">Refresh</button>`) +
-    `<div class="muted qstats">${esc(d.count || "")}</div>` +
     errPanels((d.errors || []).map((e) => `unread: ${errText(e)}`));
 }
 
