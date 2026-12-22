@@ -341,6 +341,7 @@ holders() { lock_holders | cut -f1 | sort -u | paste -sd' '; }
   pr_files_stub
   # parked <slug> <pr> <open_pr> <landed_by> [marker title] [state] [marker date] -- the marker is reap's $DIR/stuck/<slug>
   parked() {
+    [ -z "$2" ] || worktree_changing "game-$1" "src/$1.c"   # a landed PR locks nothing, so each holds by its own diff
     started_item "$1" "lab:game-$1" run '' '' "${6:-review}"
     sed -i -e "/^---\$/i pr: $2" -e "/^---\$/i open_pr: $3" -e "/^---\$/i landed_by: $4" -e "/^---\$/i partial: yes" \
       "$AGENT_QUEUE_DIR/${6:-review}"/*-"$1".md

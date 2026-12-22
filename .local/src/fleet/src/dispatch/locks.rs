@@ -399,11 +399,13 @@ fn github_ref(r: &str) -> Option<(&str, &str)> {
     (plain(owner) && plain(name) && crate::ere::digits(n)).then_some((repo, n))
 }
 
-/// The PRs an item has open: each `open_pr:`, and each `pr:` until a merge is recorded.
+/// The PRs an item has open: each `open_pr:`, and each `pr:` until a merge is recorded, but for
+/// those a partial already landed.
 fn open_prs(it: &Value) -> Vec<String> {
-    let mut refs = words(it, "open_pr");
-    if words(it, "merged").is_empty() {
-        refs.extend(words(it, "pr"));
+    let mut refs = partial_rest(it);
+    if !words(it, "merged").is_empty() {
+        let open = words(it, "open_pr");
+        refs.retain(|r| open.contains(r));
     }
     refs
 }
@@ -419,27 +421,29 @@ fn worktree_list(it: &Value, lists: &Lists) -> Vec<String> {
     lists.get(&format!("wt-{name}"), WT_TTL, || worktree_files(&wt))
 }
 
-/// The repo paths an active item locks. In review its work is done, so those its open PRs change,
-/// or with none its worktree's diff. Before that the worktree's diff too, which can hold edits no
-/// push has sent, and the paths its task names only while no PR is open: a task also names files it
-/// never edits, and 8 of 15 false waits were on one of those (ar-11164). The PRs are read beside
-/// the worktree, since a session can open one from another repo's checkout.
+/// The repo paths an active item locks: those its open PRs change and its worktree's diff, read
+/// both, since a session can open a PR from another repo's checkout and a worktree can hold edits no
+/// push has sent. The paths its task names count only while those files are not known: it is not in
+/// review and has no PR open, or a PR's list could not be read (an open PR changes a file, so an
+/// empty list is a failed read). A task also names files it never edits, and 8 of 15 false waits
+/// were on one of those (ar-11164).
 fn item_files(it: &Value, lists: &Lists) -> BTreeSet<String> {
-    let review = it.at("state").as_str() == Some("review");
     let prs = open_prs(it);
-    let mut files = BTreeSet::new();
-    if !review && prs.is_empty() {
-        files = named_paths(it);
+    let mut unknown = prs.is_empty() && it.at("state").as_str() != Some("review");
+    let mut files = BTreeSet::from_iter(worktree_list(it, lists));
+    for r in &prs {
+        let list = github_ref(r).map_or(vec![], |(repo, n)| {
+            let key = format!("pr-{}_{n}", repo.replace('/', "_"));
+            lists.get(&key, PR_TTL, || {
+                let got = sys::forge_pr(&["files", repo, n], false);
+                got.ok().then_some(got.out)
+            })
+        });
+        unknown |= list.is_empty();
+        files.extend(list);
     }
-    if !review || prs.is_empty() {
-        files.extend(worktree_list(it, lists));
-    }
-    for (repo, n) in prs.iter().filter_map(|r| github_ref(r)) {
-        let key = format!("pr-{}_{n}", repo.replace('/', "_"));
-        files.extend(lists.get(&key, PR_TTL, || {
-            let got = sys::forge_pr(&["files", repo, n], false);
-            got.ok().then_some(got.out)
-        }));
+    if unknown {
+        files.extend(named_paths(it));
     }
     files
 }
@@ -709,6 +713,7 @@ mod tests {
         let hour = Duration::from_secs(3600);
         // the PR's list as a pass kept it, so no forge is asked
         lists.get("pr-o_r_1", hour, || Some("x/a.rs\n".into()));
+        lists.get("pr-o_r_2", hour, || None);
         let files = |head: &str| {
             let it = item(&format!(r#"{{"task":"fix x/b.rs",{head}}}"#));
             Vec::from_iter(item_files(&it, &lists))
@@ -722,6 +727,12 @@ mod tests {
         assert_eq!(
             files(r#""state":"running","pr":"o/r#1","merged":"abc""#),
             ["x/b.rs"]
+        );
+        // a PR whose list cannot be read leaves the task's paths standing, and a landed one is not open
+        assert_eq!(files(r#""state":"review","pr":"o/r#2""#), ["x/b.rs"]);
+        assert_eq!(
+            files(r#""state":"review","pr":"o/r#1 o/r#2","landed_by":"s=o/r#2""#),
+            ["x/a.rs"]
         );
         std::fs::remove_dir_all(dir).unwrap();
     }
