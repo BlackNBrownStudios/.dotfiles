@@ -52,6 +52,12 @@ read_repos() {
 }
 
 # ── Rows ─────────────────────────────────────────────────────────────────────
+# The PRs of <repo> in the JSON list <json>, each with its ci. No reading (a work machine has no
+# agent-core) costs the CI column alone: the list passes as it is, and a PR with no ci reads `?`.
+_with_ci() {
+  pr_ci list <<<"$2" || { panel_warn "could not read CI for $1"; printf '%s\n' "$2"; }
+}
+
 # One `gh` call per repo, live by design (the pr-state row): the store holds no review decision or checks.
 # The heredoc is QUOTED, so nothing from the config or from a PR
 # title is ever interpolated into python source -- the old form used an unquoted <<PYTHON
@@ -62,13 +68,12 @@ read_repos() {
 # python tries to parse the JSON as source. Env also keeps the old /tmp/pr-viewer-$$ scratch
 # directory (and its `rm -rf`) out of the picture entirely.
 _repo_rows() {
-  local repo="$1" json read
+  local repo="$1" json
   json="$(gh pr list -R "$repo" \
     --json number,title,createdAt,isDraft,reviewDecision,statusCheckRollup,url \
     --limit "$PR_LIMIT" --state open 2>/dev/null)" || return 0
   [ -n "$json" ] && [ "$json" != "[]" ] || return 0
-  # No reading (a work machine has no agent-core) costs the CI column alone: a PR with no ci reads `?`.
-  if read="$(pr_ci list <<<"$json")"; then json=$read; else panel_warn "could not read CI for $repo"; fi
+  json="$(_with_ci "$repo" "$json")"
 
   PR_JSON="$json" python3 - "$repo" "$PR_TITLE_WIDTH" \
     "$C_SEL" "$C_DIM" "$C_OFF" "$G_ATTN" "$G_BUSY" "$G_OK" "$G_IDLE" <<'PYTHON'
