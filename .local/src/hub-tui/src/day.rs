@@ -10,7 +10,7 @@ use serde_json::Value;
 use crate::fit::{clip_line, wrap, Cell, Table};
 use crate::fmt::{dash, str_at, Palette};
 
-/// Open PRs touched within this many days are listed; older ones are counted (`DAYLOG_OPEN_DAYS`).
+/// Open PRs touched within this many days are listed; older ones are counted (`day-log show` does too).
 pub const OPEN_DAYS: i64 = 7;
 
 /// A bench session's plan by its heading (`plans::named`), as the web Log's bench says it.

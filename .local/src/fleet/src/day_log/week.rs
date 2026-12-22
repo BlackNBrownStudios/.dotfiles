@@ -6,6 +6,7 @@
 //! are read over the whole window, because a session spans days. A delta needs as many days with the
 //! metric in both weeks: fewer would read as a drop.
 
+use super::credits::COLS;
 use super::{agents, filled, load, local, round, run, settings, words};
 use crate::json::{self, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,16 +30,13 @@ fn float(x: f64) -> Value {
     }
 }
 
-fn number(x: f64, fractional: bool) -> Value {
+/// `x` rounded to 4 places, an int staying one.
+fn rounded(x: f64, fractional: bool) -> Value {
+    let x = round(x, 4);
     match fractional {
         true => float(x),
         false => Value::Num(x),
     }
-}
-
-/// `x` rounded to 4 places, an int staying one.
-fn rounded(x: f64, fractional: bool) -> Value {
-    number(round(x, 4), fractional)
 }
 
 /// The `WINDOW` days ending `offset` days before `end`, oldest first.
@@ -46,12 +44,12 @@ fn days(end: &str, offset: i64) -> Result<Vec<String>, String> {
     let last = crate::clock::day_num(end).ok_or_else(|| format!("'{end}' is not a day"))?;
     Ok((0..WINDOW)
         .rev()
-        .map(|i| crate::clock::utc_z((last - offset - i) * 86_400)[..10].to_string())
+        .map(|i| settings::day_of(last - offset - i))
         .collect())
 }
 
 fn record(dir: &Path, day: &str) -> Value {
-    load(&dir.join(format!("{day}.json")).display().to_string())
+    load(dir.join(format!("{day}.json")))
 }
 
 fn path<'a>(v: &'a Value, dotted: &str) -> &'a Value {
@@ -59,8 +57,6 @@ fn path<'a>(v: &'a Value, dotted: &str) -> &'a Value {
 }
 
 // --- who did what ------------------------------------------------------------
-
-const AGENT_COLS: [&str; 4] = ["merged", "waiting_review", "sent_back", "failed"];
 
 /// The by-agent tally of the 7 days ending `end`: merged, sent back and failed add up, and a row
 /// waiting for review is a gauge (the same row waits on every day), so it is that day's own.
@@ -78,7 +74,7 @@ pub(super) fn agents_tally(dir: &Path, end: &str) -> Value {
         }
         for (who, cols) in tally.entries() {
             let mut cell = match out.at(who) {
-                Value::Null => Value::obj(AGENT_COLS.map(|c| (c, Value::Num(0.0))).to_vec()),
+                Value::Null => Value::obj(COLS.map(|c| (c, Value::Num(0.0))).to_vec()),
                 c => c.clone(),
             };
             for col in ["merged", "sent_back", "failed"] {
@@ -105,7 +101,7 @@ enum How {
     Last,
 }
 
-const SUM: [(&str, &str); 23] = [
+const SUM: [(&str, &str); 24] = [
     ("queue.queued", "work.queue.queued"),
     ("queue.started", "work.queue.started"),
     ("queue.done", "work.queue.done"),
@@ -141,8 +137,8 @@ const SUM: [(&str, &str); 23] = [
         "stages.phases_unticked",
         "work.stages.plans.phases_unticked",
     ),
+    ("stages.ended_no_pr", "work.stages.ended_no_pr"),
 ];
-const SUM_MORE: [(&str, &str); 1] = [("stages.ended_no_pr", "work.stages.ended_no_pr")];
 const MEDIAN: [(&str, &str); 5] = [
     ("queue.lead_p50_min", "work.queue.lead_minutes.p50"),
     ("queue.lead_p90_min", "work.queue.lead_minutes.p90"),
@@ -244,14 +240,16 @@ fn rollup(records: &[Value]) -> Metrics {
         .map(|m| json::count(m.items().len()))
         .collect();
     fold(&mut out, "merged".into(), counts.iter(), How::Sum);
-    let by_agent = |r: &'_ Value| r.dig(&["work", "by_agent"]).clone();
-    let tallies: Vec<Value> = records.iter().map(by_agent).collect();
+    let tallies: Vec<&Value> = records
+        .iter()
+        .map(|r| r.dig(&["work", "by_agent"]))
+        .collect();
     let zero = Value::Num(0.0);
-    for who in keys(tallies.iter()) {
-        for col in AGENT_COLS {
+    for who in keys(tallies.iter().copied()) {
+        for col in COLS {
             let values = tallies
                 .iter()
-                .filter(|t| **t != Value::Null)
+                .filter(|t| ***t != Value::Null)
                 .map(|t| t.at(who).get(col).unwrap_or(&zero));
             let how = match col {
                 "waiting_review" => How::Last,
@@ -262,12 +260,7 @@ fn rollup(records: &[Value]) -> Metrics {
     }
     tables(
         &mut out,
-        &[
-            (&SUM, How::Sum),
-            (&SUM_MORE, How::Sum),
-            (&MEDIAN, How::Median),
-            (&LAST, How::Last),
-        ],
+        &[(&SUM, How::Sum), (&MEDIAN, How::Median), (&LAST, How::Last)],
         &all,
         "",
     );
@@ -308,7 +301,7 @@ fn ci_metrics(out: &mut Metrics, records: &[Value]) {
 
 /// Sessions over the window from the registry: a session counts once however many days it ran.
 fn window_sessions(start: i64, end: i64) -> Option<i64> {
-    let mut argv = words("DAYLOG_USAGE_CMD", "").ok()?;
+    let mut argv = words("DAYLOG_USAGE_CMD").ok()?;
     argv.extend(["rollup", "--since"].map(String::from));
     argv.extend([start.to_string(), "--until".into(), end.to_string()]);
     let got = run(&argv, b"").ok()?;
@@ -598,7 +591,7 @@ pub(super) enum As {
 /// The week to `date`: the stored one when there is one, else computed.
 pub(super) fn show(dir: &Path, date: Option<&str>, form: As) -> Result<String, String> {
     let data = stored(&dir.join("weeks"), date)
-        .map(|p| load(&p.display().to_string()))
+        .map(|p| load(&p))
         .filter(|v| v != &Value::Null);
     let data = match data {
         Some(d) => d,

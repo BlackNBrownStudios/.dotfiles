@@ -1,4 +1,4 @@
-//! `store ci --day D`: a finished day's CI. Runs come from the schedules-sync run ledger, but each
+//! A finished day's CI (`read_day`). Runs come from the schedules-sync run ledger, but each
 //! red run's jobs, annotations and logs come from GitHub, a few hundred calls and minutes for a busy
 //! repo, so only `day-log nightly` runs it, outside the record's lock; enrich keeps what it found.
 //!   ci-failures --json            pass rate per workflow, reds on main, failure buckets
@@ -6,7 +6,7 @@
 //!   hub ci pass                   the one pass rate (hub_core::builds::verdict)
 //!   hub ci hosts                  the same verdict per runner group, from the job archive
 
-use super::{filled, local, run, run_json, seam, words};
+use super::{filled, local, run, run_json, seam, settings, words};
 use crate::call::strs;
 use crate::json::Value;
 use std::path::{Path, PathBuf};
@@ -41,7 +41,7 @@ impl Day<'_> {
 /// red run's jobs and logs from GitHub, and ci-cost reads GitHub; its runs are in the schedules-sync
 /// ledger all the same. A prs-only repo is left out too: only the PR store reads it.
 fn repos() -> Result<Vec<Repo>, String> {
-    let mut argv = words("SCHEDULES_SYNC", "schedules-sync")?;
+    let mut argv = words("SCHEDULES_SYNC")?;
     argv.push("repos".into());
     let got = run_json(&argv, &[0])?;
     let Value::Arr(rows) = got else {
@@ -60,9 +60,7 @@ fn repos() -> Result<Vec<Repo>, String> {
 }
 
 fn failures(repo: &Repo, day: &Day) -> Result<Value, String> {
-    let default = agent_core::session::home().join(".claude/skills/ci-cleanup/ci-failures.py");
-    let default = format!("python3 {}", default.display());
-    let mut argv = words("DAYLOG_CI_FAILURES_CMD", &default)?;
+    let mut argv = words("DAYLOG_CI_FAILURES_CMD")?;
     argv.extend(strs(&["--repo", &repo.name, "--base", &repo.base]));
     argv.extend(day.args());
     let got = run_json(&argv, &[0, 3])?; // 3: a partial read, which it names
@@ -158,11 +156,7 @@ fn cost(clone: &str, base: &str, day: &Day) -> Result<Value, String> {
     if !script.is_file() {
         return Err(format!("no scripts/ci/ci-cost.py on {from}"));
     }
-    let cache = match crate::var("DAYLOG_CI_CACHE") {
-        c if c.is_empty() => agent_core::session::home().join(".cache/day-log/ci-cost"),
-        c => PathBuf::from(c),
-    };
-    let cache = cache.join(day.day);
+    let cache = PathBuf::from(settings::get("DAYLOG_CI_CACHE")).join(day.day);
     let path = |p: &Path| p.display().to_string();
     let mut argv = vec!["python3".into(), path(&script)];
     argv.extend(day.args());

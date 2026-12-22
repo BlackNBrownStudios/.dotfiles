@@ -45,14 +45,14 @@ pub(super) fn get(var: &str) -> String {
             let dir = crate::proof::Env::from_env().state_dir;
             return dir.join("runs.jsonl").display().to_string();
         }
-        "DAYLOG_CALLS" => {
-            return match crate::var("AGENTCTL_CALLS") {
-                s if s.is_empty() => format!("{}/agentctl/calls.jsonl", state()),
-                s => s,
-            }
-        }
+        "DAYLOG_CALLS" => return crate::calls::path().display().to_string(),
         "DAYLOG_AGENTS_DIR" => return format!("{}/.config/agentctl/agents", home()),
         "DAYLOG_JUDGE_CMD" => "judge-eval",
+        "DAYLOG_CI_FAILURES_CMD" => {
+            let script = ".claude/skills/ci-cleanup/ci-failures.py";
+            return format!("python3 {}/{script}", home());
+        }
+        "DAYLOG_CI_CACHE" => return format!("{}/.cache/day-log/ci-cost", home()),
         // `hub ci pass`: the one CI pass rate (hub_core::builds::verdict).
         "DAYLOG_HUB_CMD" => "hub",
         _ => "",
@@ -80,8 +80,12 @@ pub(super) fn today() -> String {
     crate::clock::local_day(now())
 }
 
+/// The date of day number `n`.
+pub(super) fn day_of(n: i64) -> String {
+    crate::clock::utc_z(n * 86_400)[..10].to_string()
+}
+
 /// The day before `today`.
 pub(super) fn yesterday() -> String {
-    let today = crate::clock::day_num(&today()).unwrap_or(0);
-    crate::clock::utc_z((today - 1) * 86_400)[..10].to_string()
+    day_of(crate::clock::day_num(&today()).unwrap_or(0) - 1)
 }

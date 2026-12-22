@@ -39,8 +39,7 @@ fn clip(text: &str, n: usize) -> String {
     if text.chars().count() <= n {
         return text.to_string();
     }
-    let head: String = text.chars().take(n - 3).collect();
-    format!("{head}...")
+    format!("{}...", json::head(text, n - 3))
 }
 
 fn cap(text: &str) -> String {
@@ -214,10 +213,8 @@ fn recent(pr: &Value, now: i64) -> bool {
 
 fn doing(p: &mut Page, open: &Value, now: i64) {
     p.head("## Doing");
-    let all: Vec<&Value> = open.items().iter().collect();
-    let total = all.len();
-    let fresh: Vec<&Value> = all.into_iter().filter(|pr| recent(pr, now)).collect();
-    let old = total - fresh.len();
+    let fresh: Vec<&Value> = open.items().iter().filter(|pr| recent(pr, now)).collect();
+    let old = open.items().len() - fresh.len();
     let area = |pr: &Value| pr.or("area", pr.at("repo")).clone();
     for members in group(fresh, area) {
         p.head(format!("### {}", s(&area(members[0]))));
@@ -315,22 +312,23 @@ fn blocked(p: &mut Page, needs: &[Value]) {
 }
 
 fn questions(p: &mut Page, q: &str, asks: &[Value]) {
-    if q != "0" {
-        let said = match q {
-            "?" => "Questions waiting on you could not be counted".to_string(),
-            "1" => "1 question waits on you".into(),
-            q => format!("{q} questions wait on you"),
-        };
-        p.line(format!("- {said}. List: fleet-bench asks."));
-        for a in asks.iter().take(3) {
-            let question = s(a.at("question")).replace('\n', " ");
-            p.line(format!(
-                "- Question: {} ({}, {})",
-                clip(&question, 140),
-                s(a.at("project")),
-                hm(a.at("created"))
-            ));
-        }
+    if q == "0" {
+        return;
+    }
+    let said = match q {
+        "?" => "Questions waiting on you could not be counted".to_string(),
+        "1" => "1 question waits on you".into(),
+        q => format!("{q} questions wait on you"),
+    };
+    p.line(format!("- {said}. List: fleet-bench asks."));
+    for a in asks.iter().take(3) {
+        let question = s(a.at("question")).replace('\n', " ");
+        p.line(format!(
+            "- Question: {} ({}, {})",
+            clip(&question, 140),
+            s(a.at("project")),
+            hm(a.at("created"))
+        ));
     }
 }
 
@@ -646,9 +644,7 @@ fn ci_lines(p: &mut Page, record: &Value) {
 /// The page's first sentence: what merged, the Done today cards and the spend.
 fn summary(record: &Value) -> String {
     let merged = record.at("merged").items();
-    let mut repos: Vec<String> = merged.iter().map(|m| s(m.at("repo"))).collect();
-    repos.sort();
-    repos.dedup();
+    let repos = json::distinct(merged.iter().map(|m| m.at("repo")));
     let cards = record.at("done");
     let cards = match cards.truthy() {
         true => format!(
@@ -672,11 +668,11 @@ fn summary(record: &Value) -> String {
             )
         }
     };
-    let at: String = field_str(record, "gathered_at").chars().take(16).collect();
+    let at = json::head(field_str(record, "gathered_at"), 16);
     format!(
         "{} PRs merged in {} repos; {cards}{spent}. Gathered {} by `day-log` (deterministic: the PR store, the fleet state document, fleet-bench, agent-usage).",
         merged.len(),
-        repos.len(),
+        repos,
         at.replacen('T', " ", 1)
     )
 }

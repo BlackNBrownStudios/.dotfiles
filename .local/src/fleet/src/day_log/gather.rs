@@ -3,15 +3,14 @@
 //! `enrich` then adds `work`, `agents` and `ci` to. A source that cannot be read keeps the previous
 //! record's value and is named in `.unreadable`. Deterministic, no model.
 
-use super::{epoch, field_str, local, run, settings, words};
+use super::{epoch, field_str, local, run, settings};
 use crate::json::{self, Value};
 use agent_core::caller::base;
+use std::collections::BTreeMap;
 
 /// The command of setting `var` with `args` after it, run to its end; `None` when it could not start.
 fn ask(var: &str, args: &[&str]) -> Option<super::Ran> {
-    let mut argv = words(var, "").ok()?;
-    argv.extend(args.iter().map(|a| a.to_string()));
-    run(&argv, b"").ok()
+    run(&super::seam(var, args).ok()?, b"").ok()
 }
 
 /// Its stdout, whatever its exit code.
@@ -28,6 +27,14 @@ fn answered(var: &str, args: &[&str]) -> Option<String> {
 
 fn text(s: &str) -> Value {
     Value::Str(s.to_string())
+}
+
+/// A command's line without its newline, null for none.
+fn line_or_null(said: &str) -> Value {
+    match said.strip_suffix('\n').unwrap_or(said) {
+        "" => Value::Null,
+        line => text(line),
+    }
 }
 
 /// A session's window name: its target with no tmux session before it and no `:1` after.
@@ -149,8 +156,8 @@ fn ledger(day: &str) -> Option<Value> {
 /// The areas file: `scope,scope Group name` and `@repo Area name` lines.
 #[derive(Default)]
 pub(super) struct Groups {
-    scopes: Vec<(String, String)>,
-    repos: Vec<(String, String)>,
+    scopes: BTreeMap<String, String>,
+    repos: BTreeMap<String, String>,
 }
 
 impl Groups {
@@ -163,24 +170,24 @@ impl Groups {
             };
             let name = words.collect::<Vec<_>>().join(" ");
             match key.strip_prefix('@') {
-                Some(repo) => set(&mut out.repos, repo, &name),
+                Some(repo) => {
+                    out.repos.insert(repo.into(), name);
+                }
                 None => {
-                    for scope in key.split(',') {
-                        set(&mut out.scopes, scope, &name);
-                    }
+                    let scopes = key.split(',').map(|s| (s.to_string(), name.clone()));
+                    out.scopes.extend(scopes);
                 }
             }
         }
-        out.repos.sort();
         out
     }
 
     fn scope<'a>(&'a self, key: &'a str) -> &'a str {
-        find(&self.scopes, key).unwrap_or(key)
+        self.scopes.get(key).map_or(key, String::as_str)
     }
 
     fn repo<'a>(&'a self, key: &'a str) -> &'a str {
-        find(&self.repos, key).unwrap_or(key)
+        self.repos.get(key).map_or(key, String::as_str)
     }
 
     /// The area of a session whose directory is `dir`: the longest repo key that is the directory,
@@ -196,17 +203,6 @@ impl Groups {
             .max_by_key(|(k, _)| k.chars().count())
             .map(|(_, v)| v.as_str())
     }
-}
-
-fn set(map: &mut Vec<(String, String)>, key: &str, value: &str) {
-    match map.iter_mut().find(|(k, _)| k == key) {
-        Some(slot) => slot.1 = value.to_string(),
-        None => map.push((key.to_string(), value.to_string())),
-    }
-}
-
-fn find<'a>(map: &'a [(String, String)], key: &str) -> Option<&'a str> {
-    map.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
 }
 
 /// A title's conventional scope, else its type, else `other`.
@@ -243,6 +239,17 @@ pub(super) struct Live {
     done: Value,
 }
 
+const SESSION_FIGURES: [&str; 7] = [
+    "headline",
+    "working",
+    "need_you",
+    "stalled",
+    "ready_to_close",
+    "chat",
+    "other",
+];
+const DONE_FIGURES: [&str; 2] = ["shipped", "checks"];
+
 /// The figures `<prefix>_<name>` that could be read, as an object: one that cannot be is left out,
 /// never counted from the state document here.
 fn figures(prefix: &str, names: &[&str]) -> Value {
@@ -267,7 +274,7 @@ fn figures(prefix: &str, names: &[&str]) -> Value {
 impl Live {
     fn read(authors: Option<&[String]>, stale: &mut Vec<String>) -> Live {
         let open = store_prs(authors, &["--state", "open"], None, stale);
-        let state = super::load(&settings::get("DAYLOG_STATE"));
+        let state = super::load(settings::get("DAYLOG_STATE"));
         let headline = answered("DAYLOG_BENCH_CMD", &["headline"])
             .map(|t| t.strip_suffix('\n').unwrap_or(&t).to_string());
         let bench = answered("DAYLOG_BENCH_CMD", &["sessions", "--json"])
@@ -294,21 +301,10 @@ impl Live {
             "" => "?".to_string(),
             q => q.to_string(),
         };
-        let sessions = figures(
-            "sessions",
-            &[
-                "headline",
-                "working",
-                "need_you",
-                "stalled",
-                "ready_to_close",
-                "chat",
-                "other",
-            ],
-        );
+        let sessions = figures("sessions", &SESSION_FIGURES);
         // Shipped and Checks are the Done today card's (queue items closed today), never this tool's
         // merged PRs; one that cannot be read is left out and prints "?".
-        let done = figures("done", &["shipped", "checks"]);
+        let done = figures("done", &DONE_FIGURES);
         Live {
             open,
             state,
@@ -426,9 +422,9 @@ pub(super) fn build(mut i: Inputs, project: impl Fn(&str) -> String) -> Value {
 
     Value::obj(vec![
         ("schema", Value::Num(2.0)),
-        ("date", Value::Str(i.day.clone())),
+        ("date", Value::Str(i.day)),
         ("live", Value::Bool(live.is_some())),
-        ("gathered_at", Value::Str(i.gathered_at.clone())),
+        ("gathered_at", Value::Str(i.gathered_at)),
         ("unreadable", unreadable),
         ("merged", merged),
         ("open", open),
@@ -437,7 +433,7 @@ pub(super) fn build(mut i: Inputs, project: impl Fn(&str) -> String) -> Value {
         ("fleet", fleet(live, prev)),
         ("done", done),
         ("bench", bench),
-        ("usage", i.usage.clone()),
+        ("usage", i.usage),
         ("tokens", tokens),
         ("gates", gates),
         ("timeline", timeline),
@@ -461,12 +457,20 @@ fn unreadable(i: &Inputs) -> Value {
     name(live.is_some_and(|l| !l.state.truthy()), "fleet state");
     name(live.is_some_and(|l| l.questions == "?"), "Needs you figure");
     name(
-        live.is_some_and(|l| l.sessions.len() < 7.0),
+        live.is_some_and(|l| l.sessions.len() < SESSION_FIGURES.len() as f64),
         "Sessions figure",
     );
-    name(live.is_some_and(|l| l.done.len() < 2.0), "Done figure");
+    name(
+        live.is_some_and(|l| l.done.len() < DONE_FIGURES.len() as f64),
+        "Done figure",
+    );
     name(i.gates.is_none(), "gate register");
     Value::Arr(out)
+}
+
+/// `<repo>#<number>` of a record's PR row.
+fn row_key(pr: &Value) -> String {
+    format!("{}#{}", pr.at("repo").text(), pr.at("number").text())
 }
 
 /// The day's merged PRs with their items; a repo the store holds stale keeps its last rows.
@@ -480,7 +484,7 @@ fn merged_list(i: &Inputs, project: &impl Fn(&str) -> String) -> Value {
         let mut kept = Value::Obj(Vec::new());
         for pr in prev.at("merged").items() {
             if pr.at("by").truthy() {
-                let key = format!("{}#{}", pr.at("repo").text(), pr.at("number").text());
+                let key = row_key(pr);
                 kept.put(&key, Value::obj(vec![("item", pr.at("by").clone())]));
             }
         }
@@ -498,13 +502,7 @@ fn merged_list(i: &Inputs, project: &impl Fn(&str) -> String) -> Value {
             .filter(|p| stale_repos.contains(&field_str(p, "repo")))
             .cloned(),
     );
-    let key = |r: &Value| {
-        text(&format!(
-            "{}#{}",
-            r.at("repo").text(),
-            r.at("number").text()
-        ))
-    };
+    let key = |r: &Value| text(&row_key(r));
     let one: Vec<Value> = json::group_by(rows, key)
         .into_iter()
         .filter_map(|g| g.into_iter().next())
@@ -701,20 +699,16 @@ pub(super) fn record(day: &str, prev: Value) -> Result<Value, String> {
         &mut stale,
     );
     let live = (day == settings::today()).then(|| Live::read(authors, &mut stale));
-    let tokens = said("DAYLOG_USAGE_CMD", &["tokens", "line", "--date", day]);
-    let tokens = match tokens.strip_suffix('\n').unwrap_or(&tokens) {
-        "" => Value::Null,
-        line => text(line),
-    };
+    let tokens = line_or_null(&said(
+        "DAYLOG_USAGE_CMD",
+        &["tokens", "line", "--date", day],
+    ));
     // The gates agents added that day and whether the human asked (the rule register).
     let gates = answered(
         "DAYLOG_BENCH_CMD",
         &["rules", "--new", "--since", day, "--until", day, "--line"],
     )
-    .map(|t| match t.strip_suffix('\n').unwrap_or(&t) {
-        "" => Value::Null,
-        line => text(line),
-    });
+    .map(|t| line_or_null(&t));
     let now = settings::now();
     let inputs = Inputs {
         day: day.to_string(),

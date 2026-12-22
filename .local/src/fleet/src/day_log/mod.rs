@@ -28,11 +28,12 @@ const CALL_TIMEOUT_S: &str = "3600"; // mechanism: far past the slowest read, a 
 
 // --- the reads every section shares ------------------------------------------
 
-/// A command seam's words: the setting, else `default`, split on blanks.
-fn words(var: &str, default: &str) -> Result<Vec<String>, String> {
-    let set = settings::get(var);
-    let text = if set.is_empty() { default } else { &set };
-    let w: Vec<String> = text.split_whitespace().map(String::from).collect();
+/// A command seam's words: the setting, split on blanks.
+fn words(var: &str) -> Result<Vec<String>, String> {
+    let w: Vec<String> = settings::get(var)
+        .split_whitespace()
+        .map(String::from)
+        .collect();
     if w.is_empty() {
         return Err(format!("{var} is not set"));
     }
@@ -41,7 +42,7 @@ fn words(var: &str, default: &str) -> Result<Vec<String>, String> {
 
 /// `var`'s command with `args` after it.
 fn seam(var: &str, args: &[&str]) -> Result<Vec<String>, String> {
-    let mut w = words(var, "")?;
+    let mut w = words(var)?;
     w.extend(args.iter().map(|a| a.to_string()));
     Ok(w)
 }
@@ -117,7 +118,7 @@ fn run_lines(argv: &[String]) -> Result<Vec<Value>, String> {
 }
 
 /// A file's JSON value, null when it is missing or not JSON.
-fn load(path: &str) -> Value {
+fn load(path: impl AsRef<std::path::Path>) -> Value {
     std::fs::read(path)
         .ok()
         .and_then(|b| json::parse(&String::from_utf8_lossy(&b)))

@@ -6,7 +6,7 @@ use crate::json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The tally's columns, zero until a PR or a row counts.
-const COLS: [&str; 4] = ["merged", "waiting_review", "sent_back", "failed"];
+pub(super) const COLS: [&str; 4] = ["merged", "waiting_review", "sent_back", "failed"];
 /// A PR no queue item carries has no author to credit.
 const NO_ITEM: &str = "no item";
 /// An item that carries a PR but records no agent.

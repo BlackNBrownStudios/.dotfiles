@@ -122,7 +122,7 @@ fn record_of(dir: &Path, day: &str) -> PathBuf {
 }
 
 fn read(file: &Path) -> Result<Value, Exit> {
-    match load(&file.display().to_string()) {
+    match load(file) {
         Value::Null => Err(fail(1, &format!("{} is not a record", file.display()))),
         v => Ok(v),
     }
@@ -133,8 +133,8 @@ fn page(dir: &Path, record: &Value) -> String {
     show::markdown(record, &week, settings::now())
 }
 
-/// Who may write today's record: `Ok(true)` with the lease held, `Ok(false)` with no holder known,
-/// `Err(None)` when another machine holds it.
+/// Who may write today's record: `Some(true)` with the lease held, `Some(false)` with no holder
+/// known, `None` when another machine holds it.
 ///
 /// Today's record has one writer, the fleet-lease holder (ar-9016): every host's day-log.timer wrote
 /// its own gather into the synced store, so Done today's PRs merged read whichever host wrote last
@@ -142,28 +142,28 @@ fn page(dir: &Path, record: &Value) -> String {
 /// known, no peer clone) writes, as merge-lease keeps its own copy then. held is this machine's last
 /// read of the lease, so a handover can leave two writers for up to one renew (a minute), as it does
 /// for every merge=lease file.
-fn lease() -> Result<bool, Option<Exit>> {
+fn lease() -> Result<Option<bool>, Exit> {
     let argv = ["fleet-lease".to_string(), "held".into()];
-    let got = run(&argv, b"").map_err(|e| Some(fail(1, &e)))?;
+    let got = run(&argv, b"").map_err(|e| fail(1, &e))?;
     let why = format!("{}{}", got.text(), got.err);
     let why = why.trim_end_matches('\n');
     match got.code {
-        0 => Ok(true),
-        2 => Ok(false),
+        0 => Ok(Some(true)),
+        2 => Ok(Some(false)),
         1 => {
             let why = why.strip_prefix("fleet-lease: ").unwrap_or(why);
             crate::call::say(TOOL, &format!(
                 "today's record is the lease holder's to write ({why}), so this machine reads its synced copy"
             ));
-            Err(None)
+            Ok(None)
         }
         // A missing or broken fleet-lease must not make every machine a writer again.
         code => {
-            let why: String = why.chars().take(200).collect();
-            Err(Some(fail(
+            let why = crate::json::head(why, 200);
+            Err(fail(
                 1,
                 &format!("could not read the fleet lease (fleet-lease held exit {code}: {why}), so today's record is not written"),
-            )))
+            ))
         }
     }
 }
@@ -174,11 +174,9 @@ fn snapshot(dir: &Path, day: &str, ci: Option<Value>) -> Result<Option<PathBuf>,
     std::fs::create_dir_all(dir).map_err(|e| fail(1, &format!("{}: {e}", dir.display())))?;
     let out = record_of(dir, day);
     let today = day == settings::today();
-    let held = match today.then(lease) {
-        Some(Err(None)) => return Ok(Some(out).filter(|f| nonempty(f))),
-        Some(Err(Some(exit))) => return Err(exit),
-        Some(Ok(held)) => held,
-        None => false,
+    let held = match today.then(lease).transpose()? {
+        Some(None) => return Ok(Some(out).filter(|f| nonempty(f))),
+        held => held == Some(Some(true)),
     };
     let unwritten = |why: String| {
         crate::call::say(TOOL, &why);
@@ -193,7 +191,7 @@ fn snapshot(dir: &Path, day: &str, ci: Option<Value>) -> Result<Option<PathBuf>,
         .map_err(|e| unwritten(format!("{}/.lock: {e}", dir.display())))?;
     let start = super::local(day, 0, "00:00").map_err(unwritten)?;
     let end = super::local(day, 1, "00:00").map_err(unwritten)?;
-    let prev = load(&out.display().to_string());
+    let prev = load(&out);
     let mut record = gather::record(day, prev.clone()).map_err(unwritten)?;
     super::enrich(&mut record, start, end, &prev, ci);
     agent_core::files::replace(&out, &(record.to_json() + "\n"))
@@ -257,7 +255,7 @@ fn metrics(record: &Value) -> String {
 
 /// The age in seconds of the record at `file`.
 fn age(file: &Path) -> Option<i64> {
-    let at = load(&file.display().to_string()).at("gathered_at").text();
+    let at = load(file).at("gathered_at").text();
     Some(settings::now() - super::epoch(&at)? as i64)
 }
 
@@ -277,10 +275,10 @@ fn current(dir: &Path, day: &str) -> Result<PathBuf, Exit> {
             )),
         };
     }
-    let fresh =
-        nonempty(&file) && age(&file).is_some_and(|a| (0..seconds("DAYLOG_FRESH_S")).contains(&a));
-    if !fresh {
+    let mut old = age(&file);
+    if !old.is_some_and(|a| (0..seconds("DAYLOG_FRESH_S")).contains(&a)) {
         snapshot(dir, day, None)?;
+        old = age(&file);
     }
     if !nonempty(&file) {
         return Err(fail(
@@ -289,7 +287,7 @@ fn current(dir: &Path, day: &str) -> Result<PathBuf, Exit> {
         ));
     }
     // A synced copy gathered long ago means the holder's timer or this machine's store-sync stopped.
-    if let Some(a) = age(&file).filter(|a| *a > seconds("DAYLOG_STALE_S")) {
+    if let Some(a) = old.filter(|a| *a > seconds("DAYLOG_STALE_S")) {
         crate::call::say(TOOL, &format!(
             "today's record was gathered {} min ago ({}): check day-log.timer on the fleet-lease holder and store-sync here",
             a / 60,
@@ -315,32 +313,22 @@ fn finalize(dir: &Path, day: &str, ci: Option<Value>) -> Done {
         .and_then(|()| agent_core::files::replace(&out, &body))
         .map_err(|e| fail(1, &format!("could not write {}: {e}", out.display())))?;
     let merged = record.at("merged").items();
-    let mut repos: Vec<String> = merged.iter().map(|m| m.at("repo").text()).collect();
-    repos.sort();
-    repos.dedup();
+    let repos = crate::json::distinct(merged.iter().map(|m| m.at("repo")));
     let prs = if merged.len() == 1 { "PR" } else { "PRs" };
-    println!("{} {prs} merged across {} repos", merged.len(), repos.len());
+    println!("{} {prs} merged across {} repos", merged.len(), repos);
     Ok(())
 }
 
 /// Run a command of setting `var`, its streams passed through; true when it exited 0.
 fn passes(var: &str, args: &[&str], guard: Option<&str>, quiet: bool) -> bool {
-    let Ok(argv) = words(var, "") else {
+    let Ok(mut argv) = words(var) else {
         return false;
     };
-    let mut command = match guard {
-        Some(secs) => {
-            let mut c = Command::new("timeout");
-            c.arg(secs).args(&argv);
-            c
-        }
-        None => {
-            let mut c = Command::new(&argv[0]);
-            c.args(&argv[1..]);
-            c
-        }
-    };
-    command.args(args);
+    if let Some(secs) = guard {
+        argv.splice(0..0, ["timeout".into(), secs.into()]);
+    }
+    let mut command = Command::new(&argv[0]);
+    command.args(&argv[1..]).args(args);
     if quiet {
         command.stdout(Stdio::null());
     }
