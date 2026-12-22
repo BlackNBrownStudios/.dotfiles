@@ -443,7 +443,7 @@ fn rollup(
             .into_iter()
             .flatten()
             .cloned()
-            .map(|s| Value::Str(s.into()))
+            .map(Value::Str)
             .collect();
         let c = usd.get(sid.as_str()).and_then(|v| v.as_f64());
         let (origin, item) = src::origin(sid, acc.at("meta"), items, passes);
