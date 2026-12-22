@@ -5,8 +5,9 @@
 //! A kept read goes stale when its TTL passes or an event outdates it. A stale read is still
 //! answered at once, and one refresh starts behind it (stale-while-revalidate); when the refresh
 //! lands, a `ready` event names the cache, and the open page reads again and gets the fresh
-//! answer from memory. Only the first read of a key waits, and requests that arrive together
-//! wait on that one read instead of starting one each. A write this server just made calls
+//! answer from memory. Only the first read of a key waits (and, in a cache `never_older_than`,
+//! one that finds the kept read too old), and requests that arrive together wait on that one
+//! read instead of starting one each. A write this server just made calls
 //! `clear`, which outdates the kept read like an event: the next read is answered from it at
 //! once and refreshes behind, so no reader waits on a write. The page shows its write when the
 //! `ready` event brings the refreshed read, or from the write route's answer once it reads it.
@@ -136,7 +137,8 @@ tokio::task_local! {
 
 /// Runs `read` answered from the kept reads alone: a settled kept read it asks is answered with
 /// no refresh behind it, stale or not, and a page's own request refreshes it as at any other time.
-/// An unsettled read (none kept, or a write since) is read as usual. Two callers ask every kept
+/// An unsettled read (none kept, or a write since) is read as usual, and so is one past its
+/// cache's `never_older_than`. Two callers ask every kept
 /// read just after a restart, when each one loaded from the stop is past its TTL: the start's warm
 /// (`warm::rest`), which reran all of them (ar-9428), and the deploy check (`KEPT_UA`), whose
 /// passes over every tab reran them too (ar-9704). A read moved into a task of its own stays in it
@@ -237,6 +239,8 @@ pub struct ReadCache<T, const TTL_SECS: u64, K = ()> {
     outdated: AtomicU64,
     /// How young a kept read stays fresh through an event (`at_most_every`); zero by default.
     floor: Duration,
+    /// How old a kept read may be and still answer (`never_older_than`); None answers any age.
+    max_age: Option<Duration>,
     inner: OnceLock<Arc<Inner<T, K>>>,
 }
 
@@ -246,6 +250,7 @@ impl<T, const TTL_SECS: u64, K> ReadCache<T, TTL_SECS, K> {
             name,
             outdated: AtomicU64::new(0),
             floor: Duration::ZERO,
+            max_age: None,
             inner: OnceLock::new(),
         }
     }
@@ -256,6 +261,14 @@ impl<T, const TTL_SECS: u64, K> ReadCache<T, TTL_SECS, K> {
     /// other. A clear is read at once, floor or not (`after_floor`).
     pub const fn at_most_every(mut self, floor: Duration) -> Self {
         self.floor = floor;
+        self
+    }
+
+    /// A kept read `max_age` old, or one loaded stale from disk, is not answered: the request
+    /// waits on a fresh read, as on a cold cache, in `kept_only` too. For a read whose reader
+    /// judges what it holds against the clock, so an old answer reads as a fault.
+    pub const fn never_older_than(mut self, max_age: Duration) -> Self {
+        self.max_age = Some(max_age);
         self
     }
 
@@ -297,6 +310,12 @@ where
     T: Send + Sync + 'static,
     K: PartialEq + Send + Sync + 'static,
 {
+    /// Whether the kept read `k` may answer a request for `key` (`never_older_than`).
+    fn answers(&self, k: &Kept<T, K>, key: &K) -> bool {
+        let young = |max| k.settled && k.at.elapsed() < max;
+        k.key == *key && self.max_age.is_none_or(young)
+    }
+
     /// The read kept for `key`: answered at once, refreshed behind when stale. With nothing kept
     /// for `key`, `read` is awaited and an Ok answer kept. An Err is handed back and not kept.
     pub async fn get<E: Debug + Send + 'static>(
@@ -321,7 +340,7 @@ where
         let now_cleared = inner.cleared.load(Ordering::SeqCst);
         let ttl = Duration::from_secs(TTL_SECS);
         // A write since the kept read (`clear`) makes it stale too, so a reader never waits on one.
-        if let Some(k) = kept.as_ref().filter(|k| k.key == key) {
+        if let Some(k) = kept.as_ref().filter(|k| self.answers(k, &key)) {
             let value = k.value.clone();
             let (age, no_event) = (k.at.elapsed(), k.as_of == now_as_of);
             // An event inside the floor is refreshed once the floor ends, so its `ready` still
@@ -354,7 +373,7 @@ where
             }
             return Ok(value);
         }
-        // Nothing kept for this key: wait for it, holding the lock so others share the read.
+        // Nothing kept that may answer: wait for a read, holding the lock so others share it.
         let at = Instant::now();
         let value = Arc::new(read.await?);
         let settled = keep(&value);
@@ -436,7 +455,8 @@ async fn refresh<T, K: PartialEq, E: Debug>(
     };
     let inner = &guard.0;
     let mut kept = inner.kept.lock().await;
-    if !kept.as_ref().is_some_and(|k| k.key == key) {
+    // A read kept since this one started (a waited read past `max_age`) is the newer one.
+    if !kept.as_ref().is_some_and(|k| k.key == key && k.at <= at) {
         return;
     }
     // Timed from when it landed, so a read slower than its TTL is not stale on arrival.
@@ -541,6 +561,12 @@ where
     /// As [`ReadCache::at_most_every`], in place of `EVENT_FLOOR`.
     pub fn at_most_every(mut self, floor: Duration) -> Self {
         self.last = self.last.at_most_every(floor);
+        self
+    }
+
+    /// As [`ReadCache::never_older_than`].
+    pub fn never_older_than(mut self, max_age: Duration) -> Self {
+        self.last = self.last.never_older_than(max_age);
         self
     }
 }
@@ -743,6 +769,8 @@ pub(crate) mod tests {
     }
     use std::sync::atomic::AtomicUsize;
     use tokio::sync::Notify;
+
+    mod max_age;
 
     /// A `resync` outdates every cache, whatever its kinds; any other kind only its own.
     #[test]
