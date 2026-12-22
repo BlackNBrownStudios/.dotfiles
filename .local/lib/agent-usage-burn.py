@@ -651,7 +651,7 @@ def _query(store, query, at):
     lib = os.environ.get("PROM_LIB") or os.path.join(os.path.dirname(os.path.realpath(__file__)), "prom.sh")
     # a guard on a hung store, not a tuning; measured: 0.7s max over two 7d-window VictoriaMetrics reads (2026-12-15)
     env = {**os.environ, "PROM_TIMEOUT": "40"}
-    r = subprocess.run(["bash", "-c", '. "$0"; ' + store + ' "$1" "$2"', lib, query, str(int(at))],
+    r = subprocess.run(["bash", "-c", '. "$1"; ' + store + ' "$2" "$3"', "burn", lib, query, str(int(at))],
                        capture_output=True, text=True, env=env)
     try:
         if r.returncode:
