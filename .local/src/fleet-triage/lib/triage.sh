@@ -326,8 +326,8 @@ triage_filed() {
   while IFS= read -r line; do
     IFS=$'\t' read -r key _ _ route cause _ <<<"$line"
     case "$route" in - | script) ;; *) triage_queues "$key" "$route" || continue ;; esac
+    [ "$cause" = - ] || [ "$looked" = 1 ] || { looked=1; items=$(triage_items </dev/null); }
     if [[ "$route" == owned:?* ]]; then
-      [ "$looked" = 1 ] || { looked=1; items=$(triage_items </dev/null); }
       trip=$(watch_trip "$key")
       if trip_items "$items" "$trip" </dev/null && cause_op closed "$citems" "$cause" "$trip" 2>/dev/null; then
         say "triage: $cause (${key:0:60}) closed ok this trip, ${route#owned:} owns it: no row" >&2
@@ -336,19 +336,15 @@ triage_filed() {
     fi
     if [ "$route" = alert ]; then
       [[ "$standing" != *" $cause "* ]] || continue
-      [ "$looked" = 1 ] || { looked=1; items=$(triage_items </dev/null); }
       if ask=$(triage_ask_stands "$items" "$cause"); then
         say "triage: $cause (${key:0:60}) stands on ask $ask: no row" >&2
         standing+="$cause "
         continue
       fi
     fi
-    if [[ "$cause" != - ]]; then
-      [ "$looked" = 1 ] || { looked=1; items=$(triage_items </dev/null); }
-      if cause_op proving "$items" "$cause" 2>/dev/null; then
-        say "triage: $cause (${key:0:60}) has a fix its probe cannot read yet: no row" >&2
-        continue
-      fi
+    if [ "$cause" != - ] && cause_op proving "$items" "$cause" 2>/dev/null; then
+      say "triage: $cause (${key:0:60}) has a fix its probe cannot read yet: no row" >&2
+      continue
     fi
     printf '%s\n' "$line"
   done <<<"$1"
@@ -554,18 +550,14 @@ triage_items() {
         and ([.proves_at, .proves_run] | map(ep // 0) | min) >= ($ran | tonumber))'; } | jq -cs .
 }
 
-# trip_items <items> <trip>: sets the caller's citems to the items a red counts its trip's tries or owner in: <items> (the
-# TRIAGE_FIX_DAYS window), or, when the trip is older than that, the queue's cause items read from it; rc 1 when that read
-# fails. A read serves every later trip of the pass that is no older, each cause_op counting from its own trip: 30 days of
-# item bodies was 35 MB and 1.6 s a read, one for each alert firing past the window (ar-10954).
+# trip_items <items> <trip>: sets the caller's citems to the items a red counts its trip's tries or owner in: <items> (the TRIAGE_FIX_DAYS
+# window), or, for an older trip, the queue's cause items read from it; rc 1 when that read fails. One read serves every later trip of the
+# pass that is no older (each cause_op counts from its own trip): 30 days of items was 35 MB and 1.6 s a read, one an alert (ar-10954).
 TRIP_FROM='' TRIP_ITEMS=''
 trip_items() {
-  citems=$1
-  [ -n "$2" ] && [ "$2" -lt "$(( $(now) - TRIAGE_FIX_DAYS * 86400 ))" ] || return 0
-  if [ -z "$TRIP_FROM" ] || [ "$2" -lt "$TRIP_FROM" ]; then
-    TRIP_ITEMS=$(triage_items "$2" | jq -c 'map(select(.tags // "" | contains("cause:")))') || { TRIP_FROM=''; return 1; }
-    TRIP_FROM=$2
-  fi
+  citems=$1; [ -n "$2" ] && [ "$2" -lt "$(( $(now) - TRIAGE_FIX_DAYS * 86400 ))" ] || return 0
+  [ "$2" -ge "${TRIP_FROM:-$(now)}" ] ||
+    { TRIP_FROM='' TRIP_ITEMS=$(triage_items "$2" | jq -c 'map(select(.tags // "" | contains("cause:")))') && TRIP_FROM=$2; } || return 1
   citems=$TRIP_ITEMS
 }
 
