@@ -853,6 +853,53 @@ settling_world() {
   [ ! -L "$HOME/.local/bin/aq" ] || fail 'a file removed on the settled default branch kept its link'
 }
 
+# gcommit <repo> <message> - commit that repo's index.
+gcommit() { git -C "$1" -c user.email=t@example.com -c user.name=tester commit -qm "$2"; }
+
+@test "a dangling link in a directory whose last tracked file was retired is STALE, and pruned (ar-11203)" {
+  world
+  # One directory deleted whole, one moved whole to another path, a level down each.
+  radd "$PUB"  .config/gone/lib/a.sh 'a'
+  radd "$PRIV" .config/old/lib/b.sh  'b'
+  gcommit "$PUB" base
+  gcommit "$PRIV" base
+  link .config/gone/lib/a.sh "$PUB"
+  link .config/old/lib/b.sh  "$PRIV"
+  ln -s /nonexistent/elsewhere "$HOME/.config/gone/lib/foreign"
+  printf 'mine\n' > "$HOME/.config/gone/lib/notes"
+  git -C "$PUB" rm -qr .config/gone
+  git -C "$PRIV" mv .config/old .config/new
+  gcommit "$PUB" 'retire gone'
+  gcommit "$PRIV" 'move old'
+  link .config/new/lib/b.sh "$PRIV"
+  run "$DEPLOY" --check
+  assert_failure
+  assert_output --regexp 'STALE +public +\.config/gone/lib/a\.sh +dangling'
+  assert_output --regexp 'STALE +private +\.config/old/lib/b\.sh +dangling'
+  refute_output --partial 'foreign'
+  run "$DEPLOY" --apply --missing
+  assert_success
+  assert_output --partial 'pruned    ~/.config/gone/lib/a.sh'
+  assert_output --partial 'pruned    ~/.config/old/lib/b.sh'
+  [ ! -L "$HOME/.config/gone/lib/a.sh" ] || fail 'the link in the retired directory survived'
+  [ ! -L "$HOME/.config/old/lib/b.sh" ] || fail 'the link in the moved directory survived'
+  [ -L "$HOME/.config/gone/lib/foreign" ] || fail 'a link into no repo was pruned'
+  assert_equal "$(cat "$HOME/.config/gone/lib/notes")" 'mine'
+}
+
+@test "a history git cannot read is named, and the deploy paths are still checked (ar-11203)" {
+  world
+  radd "$PUB" .config/gone/a.sh 'a'
+  gcommit "$PUB" base
+  git -C "$PUB" rm -qr .config/gone
+  gcommit "$PUB" 'retire gone'
+  local parent; parent="$(git -C "$PUB" rev-parse HEAD~1)"
+  rm -f "$PUB/.git/objects/${parent:0:2}/${parent:2}"
+  run "$DEPLOY" --check
+  assert_success
+  assert_output --partial 'NOT CHECKED - the history of ~/.dotfiles cannot be read'
+}
+
 # -- RUNTIME: a directory link to a checkout directory no repo tracks --
 
 # runtime_dir - a tool's state dir that lives in the public checkout through a directory link:
