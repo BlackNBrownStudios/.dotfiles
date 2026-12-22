@@ -7,6 +7,8 @@ setup() {
   load '../../helpers/sandbox'
   sandbox_init basic
   sandbox_worlds
+  # notes always has a board: an empty one until a test writes its own, so a row item's gates can be read (ar-11125).
+  echo '{"today": "", "rows": [], "done": []}' > "$NOTES_FIXTURE/board.json"
   AQ="$REPO_ROOT/.local/bin/agent-queue"
   export AGENT_QUEUE_DIR="$HOME/.agent/queue"
   export AGENT_QUEUE_PROJECT_MAP="$SANDBOX/map.json"
