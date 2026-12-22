@@ -63,7 +63,7 @@
 #   fleet-dispatch canary-close SLUG [--no-start OUT]  the canary tail's close: the item done by the oracle verdict (failed on a fail, else ok), queued again once when its run ended outside the model (timeout, provider), or cancelled with OUT when its canary start failed
 #   fleet-dispatch run-log H SID...   the lines of this machine's H opencode log that the run claiming those ids wrote (canary score keeps them beside its log)
 #   (run, kick, reap, start, fill, promote, pull-after and route do nothing on a machine that does not hold the fleet lease: lease_guard)
-#   fleet-dispatch record [--here]   keep each world's pane record, then (on the lease holder) each fleet worker's, and take their events into this chain record (worker_records); page when a world's server died
+#   fleet-dispatch record [--here]   keep each world's pane record, then (on the lease holder) each fleet worker's, and take their events into this chain record; page when a world's server died (native: src/fleet/src/dispatch/record.rs)
 #   fleet-dispatch restore [--server S] [--dry-run] [--here] [--defer]  reopen a lost server's conversations as windows, here and (on the lease holder) on each fleet worker; one a queue item prompts wakes in a batch of the wake budget (agent-core wake), the rest under the `restore` hold; --defer hands the walk to fleet-restore.service and returns at once
 #
 # A pass walks the workers in workers.json in file order, and a row goes to the first that may
@@ -166,21 +166,20 @@ DISPATCH_CONF_KEYS=(
 # mechanism, and a worker carries no private overlay, so they load no conf. One that read a tuning key
 # would still stop loud: an unbound variable under set -u.
 case "$([ "${BASH_SOURCE[0]}" = "$0" ] && echo "${1:-} ${2:-}")" in
-  "mem "* | "harness-ready "* | "lane-sandbox "* | "harness-prep "* | "trainee-patch "* | "record --here" | "restore --here") DISPATCH_WORKER_VERB=1 ;;
+  "mem "* | "harness-ready "* | "lane-sandbox "* | "harness-prep "* | "trainee-patch "* | "restore --here") DISPATCH_WORKER_VERB=1 ;;
   *) DISPATCH_WORKER_VERB=''; dispatch_conf_load ;;
 esac
 
 : "${FLEET_STATE_FILE:=${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"
 : "${DISPATCH_PROC_STAT:=/proc/stat}"   # the CPU busy the load pace reads (cpu_busy)
 : "${DISPATCH_CPUS_ALLOWED:=}"   # the CPUs cpu_busy sums ("2-11,18-27"); empty reads this process's Cpus_allowed_list
-: "${DISPATCH_CPU_SAMPLES:=$HOME/.cache/fleet-dispatch/cpu-samples}"   # this machine's, never the agent store, which syncs: the minute record's /proc/stat samples (cpu_sample)
+: "${DISPATCH_CPU_SAMPLES:=$HOME/.cache/fleet-dispatch/cpu-samples}"   # this machine's, never the agent store, which syncs: the minute record's /proc/stat samples (record.rs)
 : "${DISPATCH_FEED_CACHE:=$HOME/.cache/fleet-dispatch/promote-feed.json}"   # promote_feed: the board feed a loop of promotes shares, this machine's
 : "${DISPATCH_GRANT_CACHE:=$HOME/.cache/fleet-dispatch/bot-grants}"   # the forge bot's grant on each checkout, as the last probe read them (bot_grants_keep), this machine's
 : "${DISPATCH_FEED_TTL:=20}"   # mechanism: how long a loop of promotes reuses one board read, a cache bound; 0 reads every time (the tests)
 : "${DISPATCH_CANARY_IDLE_MIN:=60}"   # mechanism: how long a canary top-up that queued nothing holds in its week (canary_idle), a cache bound; 0 asks every pass (the tests)
 . "$SPLIT_BIN/../lib/dotfiles-repos.sh"
 : "${DISPATCH_TRAINEE_REPOS:=$PUB}"   # the checkouts a trainee may work in, space-separated: its provider is a free one that sees the row and the repo, so public repos only (trainee_public_why)
-: "${PLANNED_REBOOT_WINDOW_S:=1800}"   # a lost server this soon after a planned reboot's boot does not page (planned_reboot)
 # The first message restore types into a reopened conversation whose queue item is running (each %s: the
 # item), so it carries on without a nudge: on 2026-11-16 restored sessions sat idle until the human
 # nudged each one.
@@ -257,10 +256,8 @@ PARKED_DIR="${PARKED_DIR:-${CLAUDE_ACCT_PARKED_DIR:-$(store_dir parked)}}" || ex
 # (pending_load): `agent-core settings get` leaves a bad one empty, which would count every start, so it stops here (a worker verb reads no load).
 WAKE_BUDGET=$(agent-core settings get pace.WAKE_BUDGET); WAKE_SETTLE_MIN=$(agent-core settings get pace.WAKE_SETTLE_MIN)
 [ -n "$DISPATCH_WORKER_VERB" ] || [[ "$WAKE_SETTLE_MIN" =~ ^[0-9]+$ ]] || { echo "fleet-dispatch: pace.WAKE_SETTLE_MIN is not a whole number of minutes (settings get pace.WAKE_SETTLE_MIN)" >&2; exit "$EX_CONFIG"; }
-# shellcheck source=../lib/fleet-live.sh
-. "$HERE/../lib/fleet-live.sh"   # WAITS_JQ, LIVE_JQ: what pace_target counts as live
 # shellcheck source=../lib/dispatch-wake.sh
-. "$HERE/../lib/dispatch-wake.sh"   # dispatch_wake, and dispatch_wake_worker: record wakes a kick for a worker's event (worker_wake)
+. "$HERE/../lib/dispatch-wake.sh"   # dispatch_wake
 # skip_cut compares hours ago against each skip's `at`, so an hour count that is not a whole number stops
 # here (a worker verb loads no conf and reads no verdict).
 [ -n "$DISPATCH_WORKER_VERB" ] || [[ "$DISPATCH_SKIP_TTL_HOURS" =~ ^(0|[1-9][0-9]*)$ ]] || { echo "fleet-dispatch: DISPATCH_SKIP_TTL_HOURS is not a whole number of hours ($DISPATCH_CONF)" >&2; exit "$EX_CONFIG"; }
@@ -324,7 +321,9 @@ PROVIDER_ENDS="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/pro
 # worker, whatever workers.json says: the human's decision of 2026-10-27, after a dispatched session
 # spent 50 minutes on a `ci:` row. Raising this is a conversation, not a config edit. Tier 3 runs
 # unattended only through its own gate (policy.md "Tier"): a red item and a tier-3 row of any project
-# (t3_picks, in day_picks) merge behind the red-fix gate, which agent-land enforces.
+# (t3_picks, in day_picks) merge behind the red-fix gate, which agent-land enforces. The ceiling holds
+# board fill (picks, workers, walk facts), not the harness: any harness takes a queued tier-3 item since
+# 2026-12-21 (the human: "raise it"), a headless one --pr-only, so a claude lander still holds its merge (route).
 UNATTENDED_TIER_CEILING=2
 AFTER_PENDING="$DIR/after-pending"   # one row id a line: what an open row's #after/ gate waited on at the last pass (pull_closed_after)
 LANE_CACHE="$DIR/lane-cache"   # <day> TAB <slug> TAB <verdict json>: the verdict of an item no source could take, for the rest of the day
@@ -613,19 +612,8 @@ SSH_DEADLINE=$((WORKER_PULL_SECS + 30))
 
 PANES="$DIR/panes"   # <server>.json the live record, <server>.lost.json a dead server's last one
 
-# worker_records -- take each fleet worker's events into this machine's chain record. A
-# worker keeps its own ingest.jsonl and no worker can reach this machine over ssh, so what its
-# sessions did to an item (the move to done, the merge) never reached the record `notes log --steps`
-# and `fleet-bench pipeline` read: 156 of the 184 items the pipeline's drift counted on 2026-11-23
-# ran on razer-laptop. Each worker's lines newer than its cursor ($WORKER_RECORD_DIR/<worker>, the
-# newest instant the last read carried) come over its ssh, and `notes ingest import` appends the ones
-# this record lacks, row writes too (tr-550, ar-6525), word for word once. A worker that does not answer keeps its
-# lines for the next read. Always rc 0: the record is best effort, as every chain_event is.
-: "${WORKER_RECORD_SECS:=20}"   # one worker's read; ssh answers or the next minute asks again
-: "${WORKER_CALL_SECS:=50}"   # mechanism: the longest local end of each worker call of a record's fan-out (cmd_record); a tighter FLEET_SSH_DEADLINE wins
-
 RESTORE_BY='fleet-dispatch restore'
-RESTORE_OWED_FILE="$PANES/.restore-owed"   # a walk left wakes owed: restore_tick walks again
+RESTORE_OWED_FILE="$PANES/.restore-owed"   # a walk left wakes owed: the minute record walks again
 
 # --- queue items: agent-queue owns the record, this runner only starts and settles them ----
 
@@ -742,7 +730,7 @@ PLANS_FILED="$DIR/plans-filed"
 . "$HERE/../src/fleet-dispatch/epics.sh"   # reconcile_epics: a verify item per landed epic
 
 # cpu_busy <cores> -> "<cores busy now> <span s>", from the /proc/stat delta since the newest sample
-# (cpu_sample) at least CPU_SPAN_MIN seconds old; nothing when no sample is from the last
+# (record.rs) at least CPU_SPAN_MIN seconds old; nothing when no sample is from the last
 # CPU_SPAN_MAX seconds or /proc/stat is unread. Under CPU_SPAN_MIN one frame swings (a 2 s top
 # frame read 17-41% within one busy hour, ar-975); past CPU_SPAN_MAX it is no longer now.
 CPU_SPAN_MIN=30 CPU_SPAN_MAX=300
@@ -778,7 +766,7 @@ DISPATCH_PROMOTE_ROUNDS=${DISPATCH_PROMOTE_ROUNDS:-3}   # mechanism: a bound on 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   # The unattended verbs and the hosts read end every worker call by a deadline (fleet_ssh_bound), so a wedged
   # worker reads as one that did not answer instead of holding the pass (ar-8767).
-  case "${1:-}" in run | kick | hosts | record) fleet_ssh_bound "$SSH_DEADLINE" ;; esac
+  case "${1:-}" in run | kick | hosts) fleet_ssh_bound "$SSH_DEADLINE" ;; esac
   # The command's scratch dir (scratch.sh), which also keeps its one read of the chain record (record_read); none
   # made, each read runs live and each temp it needs fails (scratch_mktemp). Its trap keeps fleet_ssh_bound's.
   scratch_open fleet-dispatch || SCRATCH=''

@@ -136,12 +136,15 @@ label = "ubuntu-*"'
     "$(gh_pr 8 closed 2025-11-06T10:00:00Z revert-y 'Revert "feat: y (#6)"')" \
     "$(gh_pr 7 closed 2025-11-06T09:00:00Z pair fix $'This reverts PR #3 and o/r#4; see #2 for why.')" \
     "$(gh_pr 5 closed 2025-11-06T08:00:00Z colon 'Revert: pr #1 (#5)')" \
-    "$(gh_pr 4 closed 2025-11-06T07:00:00Z squash 'revert: fix x (#4)')"
+    "$(gh_pr 4 closed 2025-11-06T07:00:00Z squash 'revert: fix x (#4)')" \
+    "$(gh_pr 3 closed 2025-11-06T06:00:00Z safe 'docs: revert-safe parsing' $'Follows #1.\nWe may revert this later.')" \
+    "$(gh_pr 2 closed 2025-11-06T05:00:00Z again 'feat: x again' 'Re-applies #1 (reverted in #3).')"
   run "$SUBJECT"
   assert_success
+  # revert-safe is no revert word, a later line's names no ref, and "reverted in #N" names the reverter.
   # A colon and a lower-case pr read as the revert word's; a squash title's own (#N) is not a ref.
   run jq -sc 'map([.number, .revert.prs])' "$PRS/o__game.jsonl"
-  assert_output '[[9,[1509]],[8,[6]],[7,[3,4]],[5,[1]],[4,[]]]'
+  assert_output '[[9,[1509]],[8,[6]],[7,[3,4]],[5,[1]],[4,[]],[3,[]],[2,null]]'
 }
 
 @test "PR store, forgejo: a merged PR keeps the branch the store had once head.ref reads refs/pull/N/head" {
@@ -1044,6 +1047,8 @@ assert c.setup_only(run, rec(job("Run actions/checkout@v4"), job("Every gating j
 assert c.setup_only(run, rec(job("Upload JUnit", "Post Run actions/checkout@v4"), job("Every gating job passed")))
 assert c.setup_only(run, rec(job("Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1")))
 assert c.setup_only({**run, "conclusion": "timed_out"}, rec(job("Initialize containers")))
+# run 50542367195 (ar-10716): both checkouts of a shard stalled, so the retry step is the one that failed
+assert c.setup_only(run, rec(job("Check out again after a stalled checkout"), job("Every gating job passed")))
 # run 48238134664 job 148084186622 (ar-8530): the bats-vendor cache restore died on the container hook; the steps after it skipped
 vendor = job("Run ./.github/actions/bats-vendor"); vendor["steps"] += [{"name": "Fast tier shard", "conclusion": "skipped"}, {"name": "Upload JUnit", "conclusion": "success"}]
 assert c.setup_only(run, rec(vendor))

@@ -1,8 +1,8 @@
 //! The Sessions table on both surfaces: every session in `fleet-sessions`' state document, then
 //! the sessions that ended this week, so done stays visible after a window closes. An ended row
 //! comes from the window's finished queue items that ran a session or landed a PR, or from
-//! `agentctl-session-outcomes ended` for a session with no item, which reads the Stop-hook
-//! registry so a session shows the day it ends; each row names its source.
+//! `agentctl-session-outcomes ended` (answered in this process by the real runner) for a session with
+//! no item, which reads the Stop-hook registry so a session shows the day it ends; each row names its source.
 //! Filtering, sorting and the chips are `crate::table`'s; this module is the join.
 
 mod count;

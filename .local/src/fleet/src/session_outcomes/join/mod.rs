@@ -1,6 +1,6 @@
 //! The due rows joined to the queue: items, class, system, harness and the PRs each is credited with.
 
-use super::{doc, harness_map, pr, pr_ref, print, stdin_rows, words};
+use super::{account_dir, doc, harness_map, pr, pr_ref, print, stdin_rows, words};
 use crate::call::{need, Call};
 use crate::dispatch::ladder;
 use crate::ere::Ere;
@@ -60,7 +60,10 @@ struct StoreKeys {
 impl StoreKeys {
     /// A missing map maps nothing; one that cannot be read is refused.
     fn load(map: &Path) -> Result<StoreKeys, String> {
-        let unread = || format!("{} is no project map", map.display());
+        let unread = || {
+            let map = map.display();
+            format!("could not read the Forgejo host and aliases from {map}")
+        };
         let host = store_host_read(map).ok_or_else(unread)?;
         if host.is_empty() {
             return Ok(StoreKeys {
@@ -74,11 +77,9 @@ impl StoreKeys {
     }
 
     fn of(host: String, map: &Value) -> StoreKeys {
-        let trackers: &[(String, Value)] = match map.at("trackers") {
-            Value::Obj(kv) => kv,
-            _ => &[],
-        };
-        let mapped = trackers
+        let mapped = map
+            .at("trackers")
+            .entries()
             .iter()
             .filter_map(|(_, t)| t.at("forgejo").as_str())
             .map(|slug| format!("{host}/{slug}").to_lowercase())
@@ -111,7 +112,7 @@ impl Harnesses {
     fn new(map: Value) -> Harnesses {
         Harnesses {
             map,
-            account: Ere::new(r"/\.(claude[^/]*)/projects/"),
+            account: account_dir(),
         }
     }
 

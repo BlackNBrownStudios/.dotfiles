@@ -875,7 +875,7 @@ plan_fix_row() {
 # or XL, or #plan (the door check refuses both, notes-cli ready.rs). A line the person typed #plan on with no #go is
 # theirs to review (inbox-plan holds it in a plan-mode session), so it is left.
 # shellcheck disable=SC2016 # jq source, not shell
-INBOX_SHAPE_JQ='.[]? | select(.text | test("(^|\\s)#(size/x?l|plan)(\\s|$)"; "i"))
+INBOX_SHAPE_JQ='.[]? | select(.text | test($shape; "i"))
   | select(((.text | test("(^|\\s)#plan(\\s|$)"; "i")) and (.text | test("(^|\\s)#from/\\S") | not)
       and (.text | test("(^|\\s)#go(\\s|$)"; "i") | not)) | not)
   | {profile: $prof, project: $p, text, details: (.details // []),
@@ -897,7 +897,7 @@ inbox_plan_items() {
   board=$(notes board --json 2>/dev/null) && [ -n "$board" ] || { say "inbox plan: notes board --json failed"; return 0; }
   lines=$(while IFS=$'\x1f' read -r prof p; do
       ! grep -qxF "$p"$'\tinbox\toff' <<<"$sw" && [ -z "$(off_project "$p")" ] || continue
-      np "$prof" ptask "$p" inbox --json </dev/null 2>/dev/null | jq -c --arg prof "$prof" --arg p "$p" "$INBOX_SHAPE_JQ" 2>/dev/null
+      np "$prof" ptask "$p" inbox --json </dev/null 2>/dev/null | jq -c --arg prof "$prof" --arg p "$p" --arg shape "$SHAPE_TAG_ERE" "$INBOX_SHAPE_JQ" 2>/dev/null
     done < <(jq -r '.projects[]? | select((.inbox // 0) > 0) | [(.profile // ""), .project] | join("\u001f")' <<<"$board"))
   while IFS= read -r line; do
     [ -n "$line" ] || continue

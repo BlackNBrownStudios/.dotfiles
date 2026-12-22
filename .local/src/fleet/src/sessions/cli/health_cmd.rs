@@ -8,17 +8,9 @@ use super::{exactly, need, only, pass_with, put, whole, words};
 use crate::call::{emit, Call};
 
 /// The flags of main health's rules (`health::Rules`) collect takes beside the pass's.
-pub(super) const RULE_FLAGS: &[&str] = &[
-    "--partial",
-    "--stale-hours",
-    "--deploy-probes",
-    "--settle-min",
-    "--suspects-max",
-    "--pr-stuck-runs",
-];
+pub(super) const RULE_FLAGS: &[&str] = &["--partial", "--stale-hours", "--deploy-probes"];
 
-/// The bucket rule's flags collect takes beside RULE_FLAGS; `--bucket-idle-min` is
-/// FLEET_IDLE_MIN, since the pass's own `--idle-min` is FLEET_GREEN_IDLE_MIN.
+/// The bucket rule's flags collect takes beside RULE_FLAGS; `--bucket-idle-min` is FLEET_IDLE_MIN.
 pub(super) const BUCKET_FLAGS: &[&str] = &[
     "--bucket-idle-min",
     "--stale-min",
@@ -41,9 +33,6 @@ pub(super) fn rules(c: &Call) -> Result<Rules<'_>, String> {
         partial: need(c, "--partial")?,
         stale_hours: hours(c)?,
         deploy_probes: need(c, "--deploy-probes")?,
-        settle_min: whole(c, "--settle-min")?,
-        suspects_max: whole(c, "--suspects-max")? as usize,
-        stuck_runs: health::stuck_runs(need(c, "--pr-stuck-runs")?),
     })
 }
 
@@ -68,10 +57,9 @@ fn plain_op(c: &Call) -> Result<i32, String> {
             put(&health::main_state(&c.stdin_text()?, partial, h)?);
         }
         "pr-stuck" => {
-            only(c, &["--runs", "--stale-hours"])?;
+            only(c, &["--stale-hours"])?;
             exactly(c, 0)?;
-            let n = health::stuck_runs(need(c, "--runs")?);
-            put(&health::pr_stuck(&c.stdin_text()?, n, hours(c)?)?);
+            put(&health::pr_stuck(&c.stdin_text()?, hours(c)?)?);
         }
         "phases-word" => {
             only(c, &[])?;

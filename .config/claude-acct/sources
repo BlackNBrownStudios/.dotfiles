@@ -50,7 +50,7 @@
 # at their pace line and one run moves a week by up to 20 points, so over pace flips with each run, which pages and asks
 # nothing (the counts: ar-8287); unread still trips. Logged in on the workstation only, so host= names it.
 # The Claude accounts are in `accounts`; each source is in exactly one of the two. harnesses.json
-# ties a harness to its source with `source`. Each cap token (reserve, rpm, rpd, run_usd, priority) is
+# ties a harness to its source with `source`. Each cap token (reserve, rpm, rpd, run_usd) is
 # the setting source.<name>.<opt>: the token here is its default, a `settings set` override wins over it
 # (claude-acct lays it over the line), and a new token needs its registry row (settings_coverage.bats).
 codex      codex         ~/.codex/sessions                        reserve=15 priority=low host=cachyos-x8664-main

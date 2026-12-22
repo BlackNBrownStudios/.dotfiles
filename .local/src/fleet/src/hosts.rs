@@ -49,6 +49,14 @@ pub fn this_host() -> String {
         .unwrap_or_else(short_name)
 }
 
+/// The fleet lease tool: FLEET_LEASE, else `fleet-lease`.
+pub fn lease_tool() -> String {
+    std::env::var("FLEET_LEASE")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "fleet-lease".into())
+}
+
 /// The roster's times: a fetch's deadline, how stale the roster may get, and how soon a failed fetch
 /// is tried again.
 #[derive(Clone, Copy)]
@@ -592,20 +600,28 @@ pub fn host_run() -> String {
         .unwrap_or_else(|_| "fleet-host-run".to_string())
 }
 
-/// The names on the roster but this machine's (fleet-hosts.sh fleet_peers). A machine with no
-/// home-config has no peers; a roster that does not read is an error, so it is not taken for that.
-pub fn peers(cfg: &Cfg) -> Result<Vec<String>, String> {
+/// Every host of the worker group, or why the roster does not read; none on a machine with no
+/// home-config.
+pub fn rows(cfg: &Cfg) -> Result<Vec<Value>, String> {
     let Some(t) = text(cfg) else {
         if cfg.inventory.is_none() && inventory_repo().is_none() {
             return Ok(Vec::new());
         }
         return Err("the fleet roster does not read".to_string());
     };
-    let me = this_host();
-    let names = parse(&t, &cfg.group)?
-        .into_iter()
-        .map(|h| h.at("name").text());
-    Ok(names.filter(|n| *n != me).collect())
+    parse(&t, &cfg.group)
+}
+
+/// The names of `rows` but `me`'s.
+pub fn but(rows: &[Value], me: &str) -> Vec<String> {
+    let names = rows.iter().map(|h| h.at("name").text());
+    names.filter(|n| n != me).collect()
+}
+
+/// The names on the roster but this machine's (fleet-hosts.sh fleet_peers). A machine with no
+/// home-config has no peers; a roster that does not read is an error, so it is not taken for that.
+pub fn peers(cfg: &Cfg) -> Result<Vec<String>, String> {
+    Ok(but(&rows(cfg)?, &this_host()))
 }
 
 /// Every inventory host, in any group, that sets agent_cpus: the cpuset its agent units run on.

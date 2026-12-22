@@ -337,7 +337,7 @@ consume_vs_append() {
 case "$1" in
   list) printf '%s\n' '{"slug":"a-item","row":"agent-runtime:ar-6819","task":"canary ascii install windows readme"}' \
     '{"slug":"b-item","row":"agent-runtime:ar-6819","task":"land orphaned private pull request\nmore"}' \
-    '{"slug":"other","row":"agent-runtime:ar-6818","task":"base row"}' ;;
+    '{"slug":"other","row":"agent-runtime:ar-6818","after":"zero ar-6819","task":"base row"}' ;;
   rehome) echo "$*" >> "$AQ_LOG"; [ ! -f "$AQ_LOG.fail" ] || exit 1; echo "${10}: row $4:$8" ;;
 esac
 STUB
@@ -354,6 +354,8 @@ STUB
   run cat "$SANDBOX/aq.log"
   assert_output "rehome ar-6819 --from agent-runtime --board agent-runtime --to ar-6820 --slug b-item"
   grep -q "renumber: b-item works agent-runtime:ar-6819, now ar-6820, and rehome failed" "$SANDBOX/home-b/.local/state/notes-sync/sync.log"
+  # An item that waits after the old id is named, not moved: nothing on it says which row it meant.
+  grep -q "renumber: agent-runtime:ar-6819 is now ar-6820, and other waits after ar-6819; .* agent-queue set <slug> after=ar-6820" "$SANDBOX/home-b/.local/state/notes-sync/sync.log"
   rm "$AQ_LOG.fail"
   run sync_on b
   assert_success

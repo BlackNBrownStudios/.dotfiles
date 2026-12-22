@@ -105,8 +105,7 @@ fn fill(file: &Path, since: i64, usage: impl Fn(&str, &Value) -> Usage) -> Resul
         }
         out.push(b'\n');
     }
-    let tmp = with_suffix(file, &format!(".backfill.{}", std::process::id()));
-    replace_private(&tmp, file, &out).map_err(failed)?;
+    replace_private(file, &out).map_err(failed)?;
     Ok(n)
 }
 

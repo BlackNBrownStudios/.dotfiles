@@ -333,19 +333,17 @@ STUB
   assert_output "$(printf 'nudge\nnudge')"
 }
 
-@test "the admission window is the queue.AQ_HELD_DAYS setting: AGENT_QUEUE_HELD_DAYS wins, and one that is not a whole number above 0 stops the read" {
+@test "the admission window is 7 days: an add from inside it counts, an older one does not" {
   story_notes
   unset AGENT_CALLER_FAKE
   run "$AQ" add --project level --from shepherd --slug nudge "fix(menu): a follow-up"
   assert_failure 5
-  printf '{"at":"%s","project":"level","slug":"old2","title":"old2","why":"board-only"}\n' "$(date -u -d '2 days ago' +%Y-%m-%dT%H:%M:%SZ)" >> "$AGENT_QUEUE_DIR/admission.jsonl"
+  local d
+  for d in 6 8; do
+    printf '{"at":"%s","project":"level","slug":"old%s","title":"old%s","why":"board-only"}\n' "$(date -u -d "$d days ago" +%Y-%m-%dT%H:%M:%SZ)" "$d" "$d" >> "$AGENT_QUEUE_DIR/admission.jsonl"
+  done
   run "$AQ" admission --json
   assert_equal "$(jq .boarded_7d <<<"$output")" 2
-  AGENT_QUEUE_HELD_DAYS=1 run "$AQ" admission --json
-  assert_equal "$(jq .boarded_7d <<<"$output")" 1
-  AGENT_QUEUE_HELD_DAYS=0 run --separate-stderr "$AQ" admission --json
-  assert_failure
-  [[ "$stderr" == *"not a whole number above 0"* ]] || fail "$stderr"
 }
 
 @test "an add of a slug already queued says so, and logs nothing to admission" {

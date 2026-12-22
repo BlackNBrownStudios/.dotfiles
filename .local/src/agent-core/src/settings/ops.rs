@@ -1,5 +1,5 @@
-//! The rest of the settings layer's readers, and its two writers of a record (the history and the
-//! hook report): the body of each `agent-core settings <verb>`, whose every answer
+//! The rest of the settings layer's readers, and its writer of a record (the history): the body of
+//! each `agent-core settings <verb>`, whose every answer
 //! tests/fixtures/settings-answers.jsonl holds.
 
 use super::ordered::Doc;
@@ -41,12 +41,6 @@ impl Paths {
     pub fn history(&self) -> PathBuf {
         crate::paths::env_path("SETTINGS_HISTORY")
             .unwrap_or_else(|| PathBuf::from(format!("{}/history.jsonl", self.dir())))
-    }
-
-    /// SETTINGS_HOOK_REPORT, else `hook-report.jsonl` beside the overrides.
-    pub fn hook_report(&self) -> PathBuf {
-        crate::paths::env_path("SETTINGS_HOOK_REPORT")
-            .unwrap_or_else(|| PathBuf::from(format!("{}/hook-report.jsonl", self.dir())))
     }
 }
 
@@ -151,21 +145,6 @@ pub fn log(
         js(by)
     );
     append(&paths.history(), &line)
-}
-
-/// One line in the hook report, the denial NAME would have made in report mode (TEXT's first 500
-/// characters); silent, as a hook must never fail on its report.
-pub fn hook_report(paths: &Paths, name: &str, text: &str) {
-    let text: String = text.chars().take(500).collect();
-    let sid = std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default();
-    let line = format!(
-        "{{\"at\":{},\"hook\":{},\"mode\":\"report\",\"session\":{},\"text\":{}}}",
-        paths.now,
-        js(name),
-        js(&sid),
-        js(&text)
-    );
-    let _ = append(&paths.hook_report(), &line);
 }
 
 /// The path array of dot path `p` in the JSON file, compact (`null` when a step before the last is
@@ -395,9 +374,9 @@ impl Settings {
     }
 
     /// FILE, a json conf, with the live overrides of its GROUP.* keys laid on, compact on one line
-    /// in FILE's key order (fleet-dispatch's `workers` ranks by that order): each value as its type
-    /// (a bool or a number as JSON, the rest a string), a later row's path found in the document the
-    /// earlier ones made. Err on a malformed row of one or when FILE is not JSON.
+    /// in FILE's key order: each value as its type (a bool or a number as JSON, the rest a string), a
+    /// later row's path found in the document the earlier ones made. Err on a malformed row of one or
+    /// when FILE is not JSON.
     pub fn json_overlay(&self, group: &str, file: &Path) -> Result<String, String> {
         let rows = self.overrides(group)?;
         let (text, mut doc) = read_json(file)?;
@@ -467,12 +446,11 @@ impl Settings {
         out
     }
 
-    /// deny, report or off, for hook.NAME.MODE: a hook with no row, a locked row or an unreadable
+    /// deny or off, for hook.NAME.MODE: a hook with no row, a locked row or an unreadable
     /// value runs as deny, so a hook never relaxes by accident.
     pub fn hook_mode(&self, name: &str) -> &'static str {
         let key = format!("hook.{name}.MODE");
         match self.get(&key).as_deref() {
-            Ok("report") => "report",
             Ok("off") => "off",
             _ => "deny",
         }

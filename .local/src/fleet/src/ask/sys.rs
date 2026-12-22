@@ -176,6 +176,15 @@ pub fn shared(rel: &str, args: &[&str], o: &Opt) -> Ran {
     run(&words, o)
 }
 
+/// Wake a fleet-dispatch kick (dispatch-wake.sh `wake`), `why` its reason.
+pub fn dispatch_wake(why: &str) {
+    use crate::queue::itemevent::{wake, WAKE_LIB};
+    match crate::front::local() {
+        Ok(l) => wake(&l.join("lib").join(WAKE_LIB).to_string_lossy(), "wake", why),
+        Err(e) => eprintln!("dispatch wake: {e}"),
+    }
+}
+
 /// The sessions waiting on `ask`, the asker first.
 pub fn sessions(ask: &Ask) -> Vec<String> {
     ask.all("claude_session")

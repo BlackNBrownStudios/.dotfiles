@@ -403,11 +403,7 @@ fn print_kept(rows: &[Value], at: i64, json: bool) {
 /// The bash entry's `hosts`, the same arguments: it hops to the lease holder or reads every worker now.
 fn bash_hosts(args: &[String]) -> i32 {
     use std::os::unix::process::CommandExt;
-    let entry = crate::front::own_exe()
-        .map_err(|e| e.to_string())
-        .and_then(|e| crate::front::bash_dir(&e, "fleet-dispatch"))
-        .map(|d| d.join("fleet-dispatch"));
-    match entry {
+    match super::verbs::bash_entry() {
         Ok(entry) => {
             let err = std::process::Command::new(&entry)
                 .arg("hosts")

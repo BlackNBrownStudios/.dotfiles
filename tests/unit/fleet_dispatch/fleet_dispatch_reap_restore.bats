@@ -232,6 +232,21 @@ load 'common'
   assert_called 'tag --add after/gm-1 gm-2'
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-second.md)" end_reason)" returned
   [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-second.md 2>/dev/null)" ]
+  # A board row it waits after holds it the same way while open (ar-10810), and not once done.
+  row game agent gm-9 '- [ ] the ninth part <!-- id:gm-9 -->'
+  row game agent gm-3 '- [/] the third part <!-- id:gm-3 -->'
+  started_item third lab:game-agent-1
+  agent-queue set third after=gm-9 row=game:gm-3 >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run cmd_reap
+  assert_success
+  assert_output --partial 'returned queue item third (game-agent-1 ended; it waits after gm-9)'
+  assert_called 'tag --add after/gm-9 gm-3'
+  started_item fourth lab:game-agent-1
+  agent-queue set fourth after=gm-9 >/dev/null
+  sed -i 's/\[ \] the ninth/[x] the ninth/' "$NOTES_FIXTURE/rows.game.agent"
+  run cmd_reap
+  assert_output --partial 'failed queue item fourth'
   # Negative control: once its after: item is done, the unclosed run is the run's own failure.
   rm "$AGENT_QUEUE_DIR"/done/*/*-second.md
   started_item second lab:game-agent-1
