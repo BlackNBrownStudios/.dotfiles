@@ -39,8 +39,20 @@ kill_session() {
 # end is the run's high-water mark, with nothing polled: the run is started --no-tempdir-cleanup, so
 # the dirs are still there when this looks, and the reap removes them right after. A file a test
 # removed itself before the end is not seen; if that filled /tmp, its own test fails on ENOSPC.
+# The five largest of du's "<KB>\t<name>" lines, and the five largest entries of a dir for it to name,
+# leaving out one that is a mount of its own (the image's /tmp/testhome): it takes none of this room.
+top5() { sort -rn | awk -F'\t' 'NR <= 5 { printf "  %d MB  %s\n", $1 / 1024, $2 }' >&2; }
+top_entries() {
+  local e; local -a look=()
+  for e in "$1"/* "$1"/.[!.]*; do
+    if [ -e "$e" ] && ! mountpoint -q "$e"; then look+=("$e"); fi
+  done
+  [ "${#look[@]}" = 0 ] || du -skx "${look[@]}" 2>/dev/null | top5
+}
+# measured: 62 shard reads of run 50992137521 (2026-12-21), each of a 1024 MB tmpfs: p50 111 MB,
+# p99 and max 354 MB (34%, integ 1/6). The 80% limit is 819 MB.
 tmp_room() {
-  local max=${TMP_ROOM_MAX_PCT:-80} type total used mount pct run link n
+  local max=${TMP_ROOM_MAX_PCT:-80} type total used mount pct run link n dir
   read -r type total used mount < <(df -PkT "$own" | awk 'NR == 2 { print $2, $3, $4, $7 }')
   [ "${total:-0}" -gt 0 ] || { echo "run-bats.sh: df reads no size for $own, so its room is unknown" >&2; return 0; }
   pct=$((used * 100 / total))
@@ -50,26 +62,28 @@ tmp_room() {
   echo "run-bats.sh: FAIL: that is at or past the ${max}% limit. The test files whose dirs hold the most:" >&2
   for run in "$own"/bats-run-*; do
     # test/<n> is the dir of the test on line n of bats' test list, file/<k> the dir of file k, which
-    # its "<k>-<name>.source_file" link names. Masters a run shares between tests sit beside them.
+    # its "<k>-<name>.source_file" link names. The masters a run hard links into those dirs (front-*) go
+    # first, as du counts a file once, under the first name it meets; suite/ is the suite's shared HOME.
     {
       for link in "$run"/file/*.source_file; do
         [ -L "$link" ] || continue
         n=${link##*/}
         printf 'file\t%s\t%s\n' "${n%%-*}" "$(readlink "$link")"
       done
-      du -sk "$run"/test/*/ "$run"/file/*/ "$run"/front-* 2>/dev/null
+      du -sk "$run"/front-* "$run"/test/*/ "$run"/file/*/ "$run"/suite 2>/dev/null
     } | awk -F'\t' -v list="$run/test_list_file.txt" '
       BEGIN { while ((getline line < list) > 0) { split(line, f, "\t"); test[++t] = f[1] } }
       $1 == "file" { src[$2] = $3; next }
       { path = $2; sub(/\/$/, "", path); n = split(path, part, "/")
         who = part[n - 1] == "test" ? test[part[n]] : part[n - 1] == "file" ? src[part[n]] : part[n]
         kb[who == "" ? path : who] += $1 }
-      END { for (w in kb) printf "%d\t%s\n", kb[w], w }' |
-      sort -rn | awk -F'\t' 'NR <= 5 { printf "  %d MB  %s\n", $1 / 1024, $2 }' >&2
+      END { for (w in kb) printf "%d\t%s\n", kb[w], w }' | top5
   done
-  echo "run-bats.sh: and $mount by top-level entry, for a write outside the run dir:" >&2
-  du -skx "$mount"/* "$mount"/.[!.]* 2>/dev/null | sort -rn |
-    awk -F'\t' 'NR <= 5 { printf "  %d MB  %s\n", $1 / 1024, $2 }' >&2
+  # A bare mktemp lands in the run's TMPDIR, and another process's write anywhere on the mount.
+  for dir in "$own" "$mount"; do
+    echo "run-bats.sh: and $dir by top-level entry, for a write outside the test dirs:" >&2
+    top_entries "$dir"
+  done
   return 1
 }
 
