@@ -4,7 +4,7 @@
 
 use agent_core::asks::{self, Ask, Scope};
 
-use super::post::HOLDS_ONE;
+use super::post::{HOLDS_ONE, QUESTION_MAX};
 use crate::json::Value;
 use crate::land::body::git;
 use crate::land::plumb::lastline;
@@ -26,6 +26,16 @@ pub struct Change<'a> {
     pub project: &'a str,
     /// What git prints for it with `DIFF`.
     pub diff: &'a str,
+}
+
+/// What the human reads first. A file name too long for an ask's question stays in its context alone.
+pub fn question(pr: &str, name: &str) -> String {
+    let full = format!("Merge {pr}, which changes the protected file {name}?");
+    if full.chars().count() <= QUESTION_MAX {
+        full
+    } else {
+        format!("Merge {pr}, which changes a protected file?")
+    }
 }
 
 /// Where the human stands on a change.
@@ -491,6 +501,18 @@ mod tests {
         assert_eq!(held("o/r#4", "agent legal-pr"), "held_prs=");
         assert_eq!(at(r#"{"pr_owner":"human"}"#), "");
         assert_eq!(at(r#"{"pr_owner":"fix","held_prs":"o/r#4"}"#), "held_prs=");
+    }
+
+    #[test]
+    fn a_file_name_too_long_for_the_question_is_left_out_of_it() {
+        assert_eq!(
+            question("o/r#7", "a.yaml"),
+            "Merge o/r#7, which changes the protected file a.yaml?"
+        );
+        assert_eq!(
+            question("o/r#7", &"x".repeat(QUESTION_MAX)),
+            "Merge o/r#7, which changes a protected file?"
+        );
     }
 
     #[test]

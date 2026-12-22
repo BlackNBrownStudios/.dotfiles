@@ -10,7 +10,6 @@
 use super::cli::NO_ANSWER;
 use super::pr::PR_FLAGS;
 use crate::ask::consent::{self, Change, Refused};
-use crate::ask::post::QUESTION_MAX;
 use crate::call::{emit, Call};
 
 /// The flags the op takes.
@@ -20,16 +19,6 @@ pub(super) fn takes(k: &str) -> bool {
 
 /// The exit when the human has not answered or said no: no fault, so agent-land records none.
 const HUMANS_TURN: i32 = 3; // mechanism: an exit code apart from NO_ANSWER and a crash's
-
-/// What the human reads first. A file name too long for an ask's question stays in its context alone.
-fn question(pr: &str, name: &str) -> String {
-    let full = format!("Merge {pr}, which changes the protected file {name}?");
-    if full.chars().count() <= QUESTION_MAX {
-        full
-    } else {
-        format!("Merge {pr}, which changes a protected file?")
-    }
-}
 
 fn gate(c: &Call) -> Result<String, Refused> {
     let flag = |k: &str| c.flag(k).unwrap_or("");
@@ -47,7 +36,7 @@ fn gate(c: &Call) -> Result<String, Refused> {
     consent::approved(&Change {
         what: &what,
         of: pr,
-        question: &question(pr, name),
+        question: &consent::question(pr, name),
         item: flag("--item"),
         project: flag("--project"),
         diff: &diff,
@@ -64,21 +53,4 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
     };
     emit(said);
     Ok(rc)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_file_name_too_long_for_the_question_is_left_out_of_it() {
-        assert_eq!(
-            question("o/r#7", "a.yaml"),
-            "Merge o/r#7, which changes the protected file a.yaml?"
-        );
-        assert_eq!(
-            question("o/r#7", &"x".repeat(QUESTION_MAX)),
-            "Merge o/r#7, which changes a protected file?"
-        );
-    }
 }
