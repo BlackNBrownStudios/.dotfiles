@@ -371,11 +371,11 @@ fn prep(h: &str, sid: &str, cwd: &Path) -> Result<String, i32> {
 }
 
 /// `harness-prep <harness> <session id> <cwd>`: "<config>\t<run dir>\t<config_dir>" for a sandboxed
-/// opencode run: makes its config_dir and run dir and writes the srt settings (run
+/// opencode harness, after making its config_dir and run dir and writing the srt settings (run
 /// dir/srt-<id>.json) from the lane sandbox, with the item's repo as the cwd; rc 1, said, when it
-/// cannot. Run where the run will run: here, or on a fleet worker (start --host), so every path and
-/// srt's own package are that machine's. An agy run gets only its run dir (the agy runs dir: the
-/// srt settings, its tmp, and the log agent-agy keeps, masked from the run).
+/// cannot. Run where the harness will run: here, or on a fleet worker (start --host), so every path
+/// and srt's own package are that machine's. An agy harness gets only its run dir (the agy runs dir:
+/// the srt settings, its tmp, and the log agent-agy keeps, masked from the run).
 pub(super) fn harness_prep(args: &[String]) -> i32 {
     let [h, sid, cwd] = args else {
         say(
