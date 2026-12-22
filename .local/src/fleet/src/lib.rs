@@ -177,13 +177,21 @@ pub mod front {
         )
     }
 
-    /// This binary's own path, canonical. `/proc/self/exe` reads `<path> (deleted)` once a rebuild
-    /// replaces the file under a running process, so the suffix goes and the path names the new build.
+    /// This binary's own path, canonical (`exe_path`).
     #[allow(clippy::disallowed_methods)] // the one reader of current_exe, which strips the suffix
     pub fn own_exe() -> std::io::Result<PathBuf> {
-        let exe = std::env::current_exe()?;
-        let text = exe.to_string_lossy();
-        PathBuf::from(text.strip_suffix(" (deleted)").unwrap_or(&text)).canonicalize()
+        exe_path(&std::env::current_exe()?)
+    }
+
+    /// The path in `/proc/self/exe`'s text, which reads `<path> (deleted)` once a deploy replaces or
+    /// removes the file under a running process. That path is canonical already and may name nothing
+    /// now, so it is never resolved again: a long run still finds its checkout by it (ar-11429, a
+    /// merge queue wait whose target folder a deploy removed could no longer write its item).
+    pub(super) fn exe_path(exe: &Path) -> std::io::Result<PathBuf> {
+        match exe.to_string_lossy().strip_suffix(" (deleted)") {
+            Some(gone) => Ok(PathBuf::from(gone)),
+            None => exe.canonicalize(),
+        }
     }
 
     /// `<checkout>/.local`, from this binary at `<checkout>/.local/src/target/release/<bin>`:
@@ -462,6 +470,20 @@ mod tests {
         let exe = root.join(".local/src/target/release/fleet-bench");
         write(&exe, "");
         (dir, exe)
+    }
+
+    #[test]
+    fn a_binary_deleted_under_its_run_still_names_its_path_and_checkout() {
+        let s = Scratch::new("deleted");
+        let (_, exe) = checkout(&s.0);
+        fs::create_dir_all(s.0.join(".local/lib")).unwrap();
+        assert_eq!(front::exe_path(&exe).unwrap(), exe);
+        fs::remove_dir_all(s.0.join(".local/src/target")).unwrap();
+        let gone = PathBuf::from(format!("{} (deleted)", exe.display()));
+        assert_eq!(front::exe_path(&gone).unwrap(), exe);
+        assert_eq!(front::local_of(&exe).unwrap(), s.0.join(".local"));
+        // NEGATIVE CONTROL: a path the kernel does not call deleted must exist
+        assert!(front::exe_path(&exe).is_err());
     }
 
     fn hash_of(dir: &Path) -> String {
