@@ -12,6 +12,30 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+/// The ledger sweep's keep in days: `FLEET_LEDGER_KEEP_D`, else the setting session.FLEET_LEDGER_KEEP_D (ar-10961).
+pub fn keep_d() -> Result<i64, String> {
+    const KEY: &str = "session.FLEET_LEDGER_KEEP_D";
+    let v = match std::env::var("FLEET_LEDGER_KEEP_D") {
+        Ok(v) if !v.is_empty() => v,
+        _ => crate::front::settings()?.get(KEY)?,
+    };
+    v.trim().parse().ok().filter(|n| *n > 0).ok_or(format!(
+        "prune-ledger: {KEY} {v:?} is not a whole number above 0 (FLEET_LEDGER_KEEP_D wins)"
+    ))
+}
+
+/// `keep_d` for a prune: a setting that cannot be read is said and None, which sweeps the labels alone.
+pub(super) fn keep_d_or_say() -> Option<i64> {
+    keep_d()
+        .map_err(|why| {
+            crate::call::say(
+                "fleet-sessions",
+                &format!("{why}; no nudge entry or claim pruned"),
+            )
+        })
+        .ok()
+}
+
 /// A refused call: the exit code the bash function returned, and its line for stderr.
 #[derive(Debug, PartialEq)]
 pub struct Refused(pub i32, pub String);
@@ -871,6 +895,26 @@ mod tests {
                 .unwrap();
             l.release_green(&["sid-9".into()]);
             assert!(l.escalated("sid-9", "STALLED PR #9 CI red @feat/x"));
+        });
+    }
+
+    #[test]
+    fn a_needs_nudge_keeps_its_escalation_and_a_done_claim_outlives_done() {
+        let f = Fix::new("ledger-left");
+        with(&f, |l| {
+            // a NEEDS nudge keeps the escalation, and leaving NEEDS drops only the escalation (bd-35)
+            l.escalate("sid-3", "NEEDS 1 pending ask(s)", "true", T)
+                .unwrap();
+            l.mark("sid-3", "NEEDS 1 pending ask(s) @feat/y", T)
+                .unwrap();
+            assert!(l.escalated("sid-3", "NEEDS 1 pending ask(s)"));
+            l.release_left("WORKING\t\tt1\tsid-3\n");
+            assert!(l.nudged("sid-3", "NEEDS 1 pending ask(s)"));
+            assert!(!l.escalated("sid-3", "NEEDS 1 pending ask(s)"));
+            // a nudge entry stays when its session leaves DONE (ar-1863)
+            l.mark("sid-4", "DONE no plan open @main", T).unwrap();
+            l.release_left("WORKING\t\tt1\tsid-4\n");
+            assert!(l.nudged("sid-4", "DONE no plan open @main"));
         });
     }
 

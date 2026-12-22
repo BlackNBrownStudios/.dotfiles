@@ -630,6 +630,37 @@ tags: validate" --project game --from shepherd "validate a"
   [ -z "$(asks)" ]
 }
 
+# ar-10810: set after= takes a board row's id, so a row dropped later is a hold that never releases.
+@test "an item waiting on a dropped board row goes back to its row with that gate, and one with no row is asked about once" {
+  row_is() { jq -n --arg s "$1" '{rows: [], done: [{id: "gm-70", state: $s, marker: "id:gm-70 \($s):2026-12-20"}]}' > "$NOTES_FIXTURE/board.json"; }
+  legacy wr "after: gm-70" --project game --from shepherd "waits on a row"
+  "$AQ" set wr row=game:gm-1
+  legacy wn "after: gm-70" --project game --from shepherd "has no row"
+  # NEGATIVE CONTROL: a row that closed done releases both, and the guard leaves them.
+  row_is "done"
+  run "$AQ" settle-after --all
+  assert_success
+  [ -n "$(item queued wr)" ]
+  row_is dropped
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" settle-after --all
+  assert_success
+  [ "$(field "$(done_item wr)" end_reason)" = returned ]
+  assert_called "ptask game --owner agent tag --add after/gm-70 gm-1"
+  a="$(grep -rl "wn waits on a closed board row" "$HOME/.agent/asks")"
+  [ "$(grep -c . <<<"$a")" = 1 ]
+  id="$(basename "$a" .md)"
+  [ "$(field "$(item queued wn)" hold_ask)" = "$id" ]
+  # A hold that dies after the ask was posted is not what its answer releases.
+  legacy_hold wn "tags: ask:gone1"
+  env -u AGENT_CALLER_FAKE "$SANDBOX/bin/agent-ask" answer "$id" release >/dev/null
+  run "$AQ" settle-after wn "$id"
+  assert_success
+  assert_output --partial "released wn off dead after/gm-70"
+  [ -z "$(field "$(item queued wn)" after)" ]
+  [ "$(field "$(item queued wn)" tags)" = ask:gone1 ]
+}
+
 # 2026-12-02: f984-once-harm-p3 and bnb-99 sat queued behind cancelled asks, which held them for good and nothing
 # settled (ar-7308). A closed ask is a dead hold, and the reap guard sends its item back to the board row, which
 # owns a wait on the human and settles the dead #ask/ gate itself (fleet-dispatch settle_answered_gates).

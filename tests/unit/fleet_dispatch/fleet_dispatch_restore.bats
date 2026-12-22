@@ -678,17 +678,23 @@ case "${@: -1}" in *awk*) eval "${@: -1}" ;; *dotfiles-autopull*) echo "pulled o
   assert_output --partial 'by: someone'
 }
 
+# minute_tick -> this machine's minute record, which is what wakes a paced restore's next batch
+minute_tick() {
+  stub agent-panel 'exit 0'
+  TMUX_SERVERS_DIR="$SANDBOX/no-servers" run "$REPO_ROOT/.local/bin/fleet-dispatch" record --here
+}
+
 @test "the minute record starts the next batch only while wakes are owed and the budget has room" {
   paced_restore 0
   stub fleet-assess '[ -e "$NOTES_FIXTURE/hot" ] && exit 1; exit 0'
-  run restore_tick
+  minute_tick
   assert_not_called 'fleet-restore'
   echo 2 > "$FLEET_DISPATCH_DIR/panes/.restore-owed"
   touch "$NOTES_FIXTURE/hot"
-  run restore_tick
+  minute_tick
   assert_not_called 'fleet-restore'
   rm "$NOTES_FIXTURE/hot"
-  run restore_tick
+  minute_tick
   assert_called 'systemctl --user start --no-block fleet-restore.service'
 }
 
@@ -696,7 +702,7 @@ case "${@: -1}" in *awk*) eval "${@: -1}" ;; *dotfiles-autopull*) echo "pulled o
   paced_restore 0
   echo 2 > "$FLEET_DISPATCH_DIR/panes/.restore-owed"
   stub agent-core 'echo "agent-core: wake: pace.WAKE_BUDGET is not set" >&2; exit 2'
-  run restore_tick
+  minute_tick
   assert_success
   assert_output --partial 'restore: the wake budget is unreadable (agent-core wake room exit 2), so 2 still wait'
   refute_output --partial 'integer expression'

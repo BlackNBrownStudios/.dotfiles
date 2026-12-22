@@ -28,18 +28,20 @@ base_key() { (cd "$REPO" && "$SUBJECT" base-key "$@"); }
   run "$SUBJECT" inputs
   assert_success
   assert_line tests/rust-toolchain
+  # The opt level is in it: without it a changed setting restores the old profile's fronts (ar-10772).
+  assert_line tests/cargo-ci.env
   assert_line .local/src/fleet
   run "$SUBJECT" fronts
   assert_success
   assert_equal "${#lines[@]}" 13
-  assert_line .local/src/fleet/target/release/agent-core
-  assert_line .local/src/fleet/target/release/agent-land
-  assert_line .local/src/fleet/target/release/agent-usage
-  assert_line .local/src/fleet/target/release/agentctl-session-outcomes
-  assert_line .local/src/fleet/target/release/day-log
-  assert_line .local/src/fleet/target/release/fleet-bench
-  assert_line .local/src/fleet/target/release/fleet-dispatch
-  assert_line .local/src/fleet/target/release/fleet-forge
+  assert_line .local/src/target/release/agent-core
+  assert_line .local/src/target/release/agent-land
+  assert_line .local/src/target/release/agent-usage
+  assert_line .local/src/target/release/agentctl-session-outcomes
+  assert_line .local/src/target/release/day-log
+  assert_line .local/src/target/release/fleet-bench
+  assert_line .local/src/target/release/fleet-dispatch
+  assert_line .local/src/target/release/fleet-forge
 }
 
 @test "the key holds across a commit outside the inputs and moves on an input's change or arrival" {

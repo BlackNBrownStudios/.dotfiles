@@ -46,7 +46,7 @@ fn headroom(dir: &Path) -> Option<Value> {
 
 /// `stats --room`. Off the holder it reads the copy the holder's pass pushed (headroom_push), so it
 /// makes no hop; `{}` when the record is stale.
-fn room() -> i32 {
+pub fn room() -> String {
     let hr = if hop::reads_here() {
         headroom(&sys::dir())
     } else {
@@ -57,8 +57,7 @@ fn room() -> i32 {
         headroom(&Path::new(&state).join("agentctl/dispatch"))
     };
     let target = |h: Value| ("room_max_live", h.at("max_live").clone());
-    emit(Value::obj(hr.map(target).into_iter().collect()).to_json());
-    0
+    Value::obj(hr.map(target).into_iter().collect()).to_json()
 }
 
 /// The queue's flow by the hour, from `notes log --steps`: arrivals at queued, running and done over
@@ -337,7 +336,10 @@ pub fn verb(args: &[String]) -> i32 {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words[..] {
         [] | [""] | ["--kick", ..] => {}
-        ["--room", ..] => return room(),
+        ["--room", ..] => {
+            emit(room());
+            return 0;
+        }
         _ => {
             eprintln!("usage: fleet-dispatch stats [--room | --kick [days]]");
             return 2;

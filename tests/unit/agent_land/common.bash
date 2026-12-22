@@ -205,8 +205,8 @@ ls-remote) [ ! -f "$NOTES_FIXTURE/remote.fail" ] && [ ! -f "$NOTES_FIXTURE/remot
 # cached.of.<key>: the heads that checkout's last fetch cached, as `for-each-ref refs/remotes/origin/` prints them for
 # pair_cached_heads ("<oid>\trefs/heads/<b>"; nothing when absent: never fetched)
 for-each-ref) cat "$NOTES_FIXTURE/cached.of.$key" 2>/dev/null || true ;;
-# worktree.list: what `git worktree list --porcelain` prints (nothing when absent)
-worktree) cat "$NOTES_FIXTURE/worktree.list" 2>/dev/null || true ;;
+# worktree.list: what `git worktree list --porcelain` prints (nothing when absent); add makes the tree, remove takes it
+worktree) case "$2" in add) mkdir -p "${*: -2:1}" ;; remove) rmdir "${*: -1}" ;; *) cat "$NOTES_FIXTURE/worktree.list" 2>/dev/null || true ;; esac ;;
 # not.ancestor: the merge commit is not on the base branch (merge_proof refuses)
 # head.foreign: the PR's head commit is not in this checkout's HEAD
 # merge-base A B: prints a fixed base; --is-ancestor X HEAD fails on head.foreign (origin/main HEAD on base.ahead), X <base> on not.ancestor
@@ -377,17 +377,19 @@ EOS
   chmod +x "$SANDBOX/bin/agent-queue"
 }
 
+# fake_sleep: agent-land's sleeps, its bash's and its Rust's (AGENT_LAND_SLEEP), are logged as `sleep N`, not slept
 fake_sleep() {
   printf '#!/bin/sh\necho "sleep $1" >>"$NOTES_FIXTURE/calls.log"\n' >"$SANDBOX/bin/sleep"
   chmod +x "$SANDBOX/bin/sleep"
+  export AGENT_LAND_SLEEP="$SANDBOX/bin/sleep"
 }
 
 # clock_sleep: as fake_sleep, and each sleep moves the land's clock (AGENT_LAND_CLOCK, from 0) on by its seconds
 clock_sleep() {
+  fake_sleep
   echo 0 >"$NOTES_FIXTURE/clock"
   export AGENT_LAND_CLOCK="$NOTES_FIXTURE/clock"
   printf '#!/bin/sh\necho "sleep $1" >>"$NOTES_FIXTURE/calls.log"\necho $(($(cat "$AGENT_LAND_CLOCK") + $1)) >"$AGENT_LAND_CLOCK"\n' >"$SANDBOX/bin/sleep"
-  chmod +x "$SANDBOX/bin/sleep"
 }
 
 # A PR opened and pushed to in the same second got two pull_request runs on one head; concurrency

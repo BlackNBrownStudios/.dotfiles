@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-sessions lib/core.sh: Shared forge and git helpers (repo_slug, canonical_remote, forge_of, unreadable), the lease checks holds and lease_held, main (the subcommand dispatch), and the wrappers over the Rust per-session fact reads (panes, git, CI health, items, buckets, waits and the PR facts through pass_store).
+# fleet-sessions lib/core.sh: Shared forge and git helpers (repo_slug, canonical_remote, forge_of), the lease check holds, main (the subcommand dispatch), and the wrappers over the Rust per-session fact reads (panes, git, CI health, items, buckets, waits and the PR facts through pass_store).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # repo_slug <dir> -> the origin URL as a file-name-safe key (cache files, NIGHTLY ledger ids); `store repo-slug` is the Rust
@@ -10,9 +10,6 @@ repo_slug() {
   if [ -n "$f" ] && [ -s "$f" ]; then IFS= read -r url < "$f"; printf '%s' "$url"; return; fi
   sess_store repo-slug --cache "${CACHE:-}" "$1"
 }
-
-# unreadable <name>: this pass could not read <name>, so the state document names it.
-unreadable() { echo "$1" >> "$CACHE/unreadable"; }
 
 # canonical_remote <dir> -> the git remote a checkout's default branch lives on: the Forgejo remote of a
 # Forgejo-canonical repo (home-config: `forgejo`; its `origin` is the GitHub mirror, which trails a merge until
@@ -32,54 +29,8 @@ forge_of() {
   sess_store forge-of --cache "${CACHE:-}" "$1"
 }
 
-# prof <step> <command...>: run the command; with FLEET_SESSIONS_PROFILE=<file>, append "<step>\t<wall ms>\t<cpu ms>"
-# to that file, cpu being this shell's and its reaped children's user plus sys (prof_cpu, so no fork
-# measures it). Off, it costs one test. fleet-state.service turns it on, and tick prints the sums (prof_summary).
-# Why: the pass cost 66.7 s of CPU a minute (ar-6797) and nothing said which step spent it (ar-7540).
-prof() {
-  local __pstep=$1 __pw0 __pc0 __pc1 __prc=0
-  shift
-  [ -n "${FLEET_SESSIONS_PROFILE:-}" ] || { "$@"; return; }
-  __pw0=${EPOCHREALTIME//[!0-9]/}
-  prof_cpu __pc0
-  "$@" || __prc=$?
-  prof_cpu __pc1
-  printf '%s\t%s\t%s\n' "$__pstep" $(( (${EPOCHREALTIME//[!0-9]/} - __pw0) / 1000 )) $(( __pc1 - __pc0 )) >> "$FLEET_SESSIONS_PROFILE"
-  return "$__prc"
-}
-
-# prof_cpu <var>: set <var> to this shell's user and sys plus its reaped children's, in ms: utime, stime, cutime
-# and cstime of /proc/$BASHPID/stat, read by a builtin, in clock ticks of 10 ms (USER_HZ, 100 on Linux). Never a
-# $(...): a forked shell reads that fork's own, near zero. No file and no fork, since every tick profiles each step
-# of each row (ar-8456).
-prof_cpu() {
-  local -n __pms=$1
-  local __st
-  local -a __f
-  __pms=0
-  read -r __st < "/proc/$BASHPID/stat" || return 0
-  read -ra __f <<<"${__st##*) }"   # fields 3 on; the comm before ") " may hold a space
-  __pms=$(( (__f[11] + __f[12] + __f[13] + __f[14]) * 10 ))
-}
-
-# prof_summary <profile file> <byte offset> <wall ms> <cpu ms> <verb> -> one line: the tick's wall and CPU time, then each
-# step the profile recorded past <offset>, in the order it first ended, as <step> <wall>/<cpu> seconds summed over its
-# runs, with xN for a step that ran N times (a per-row step, once per row). tick prints it to the journal.
-prof_summary() {
-  tail -c +"$(( $2 + 1 ))" "$1" 2>/dev/null | awk -F'\t' -v w="$3" -v c="$4" -v verb="$5" '
-    NF == 3 { if (!($1 in n)) o[++k] = $1; n[$1]++; sw[$1] += $2; sc[$1] += $3 }
-    END {
-      printf "fleet-sessions: tick %s %.1fs wall %.1fs cpu; per step, wall/cpu s:", verb, w / 1000, c / 1000
-      for (i = 1; i <= k; i++) { s = o[i]; printf " %s%s %.1f/%.1f", s, (n[s] > 1 ? "x" n[s] : ""), sw[s] / 1000, sc[s] / 1000 }
-      print ""
-    }'
-}
-
 # holds: the sibling fleet-shepherd's lease check, by path, so a test runs this checkout's.
 holds() { "$SESSIONS_BIN/fleet-shepherd" holds; }
-
-# lease_held: this machine holds the fleet lease, as it last read it (no network).
-lease_held() { "${FLEET_LEASE:-fleet-lease}" held >/dev/null 2>&1; }
 
 # usage: the header comment of the entry script, down to the Buckets paragraph.
 usage() { sed -n '2,/^# Buckets:/{/^# Buckets:/!p}' "$0"; }
@@ -96,14 +47,7 @@ main() {
     escalate) holds || return; shift; escalate "$@"; return ;;
     nudged) shift; nudged "${1:?sid}" "${2:?fact}"; return ;;
     label) shift; label "$@"; return ;;
-    # The unit's ExecCondition gates the scheduled tick; this gates a hand run. The ledger is the
-    # fleet's one copy (shepherd/ in the ~/.agent store) and fleet_sessions.prom a singleton: a hand
-    # tick on razer-laptop wrote its rows over the holder's watch.state, logged every fleet-home
-    # session gone, and the store merge stuck on it (2026-11-21, ar-3439).
-    tick)
-      lease_held ||
-        { echo "fleet-sessions: tick skipped: this machine does not hold the fleet lease (fleet-lease status)" >&2; return 0; }
-      tick; return ;;
+    tick) pass_run tick; return ;;
     explain) shift; explain "$@"; return ;;
     stages) shift; python3 "$SESSIONS_BIN/../lib/fleet-stages.py" --log "$LEDGER/watch.log" --state "$STATE_FILE" "$@"; return ;;
     close)
@@ -115,15 +59,14 @@ main() {
     "") list_view; return ;;
     -h|--help) usage; return ;;
   esac
-  local rows t0
   [ "${1:-}" != --fresh ] || shift
-  t0="$(date +%s)"
-  pass; rows="$PASS_ROWS"
   case "${1:-}" in
-    --json) [ -n "$rows" ] && json_rows <<<"$rows"; return 0 ;;
-    --write) write_state "$t0" "$rows"; return ;;
-    close) close_self "$rows"; return ;;
+    --json) pass_run json; return ;;
+    --write) pass_run write; return ;;
+    close) close_self; return ;;
   esac
+  local rows
+  rows="$(pass_run rows)" || return
   local b
   for b in NIGHTLY CHECKOUT SHARED $BUCKET_ORDER; do
     awk -F'\t' -v b="$b" '$1 == b' <<<"$rows" | sort -t$'\t' -k2 | {
@@ -147,18 +90,17 @@ main() {
 main_state() { sess_store main-state --partial "$FLEET_PARTIAL_RUNS" --stale-hours "$MAIN_STALE_HOURS"; }
 
 # pr_stuck: every branch's main_runs JSON on stdin -> "workflow \t newest run id \t branches" per PR-only workflow no PR
-# can start, read on its FLEET_PR_STUCK_RUNS most recent branches (health.rs pr_stuck, ar-9630).
-pr_stuck() { sess_store pr-stuck --runs "$FLEET_PR_STUCK_RUNS" --stale-hours "$MAIN_STALE_HOURS"; }
+# can start, read on its 3 most recent branches (health.rs STUCK_RUNS, ar-9630).
+pr_stuck() { sess_store pr-stuck --stale-hours "$MAIN_STALE_HOURS"; }
 
 # health_store <op> <args...>: a pass read with main health's rules as its own flags.
 health_store() {
   local op="$1"; shift
-  pass_store "$op" --partial "$FLEET_PARTIAL_RUNS" --stale-hours "$MAIN_STALE_HOURS" --deploy-probes "$FLEET_DEPLOY_PROBES" \
-    --settle-min "$FLEET_NIGHTLY_SETTLE_MIN" --suspects-max "$FLEET_SUSPECTS_MAX" --pr-stuck-runs "$FLEET_PR_STUCK_RUNS" "$@"
+  pass_store "$op" --partial "$FLEET_PARTIAL_RUNS" --stale-hours "$MAIN_STALE_HOURS" --deploy-probes "$FLEET_DEPLOY_PROBES" "$@"
 }
 
-# dirty_names <paths, one per line>: the first FLEET_DIRTY_NAMES for a reason, "+N more" past that, - for none (gitfacts.rs dirty_names).
-dirty_names() { sess_store dirty-names -- "$FLEET_DIRTY_NAMES" "$1"; }
+# dirty_names <paths, one per line>: the first few for a reason, "+N more" past that, - for none (gitfacts.rs DIRTY_NAMES).
+dirty_names() { sess_store dirty-names -- "$1"; }
 
 # pr_of_head <dir> <branch> [<head> <upstream branch> <own PR numbers>] -> prs_for's row for the PR that holds this clone's HEAD, or nothing (gitfacts.rs pr_of_head: the order and its why; <own>: `store own-prs`, space-separated).
 pr_of_head() { pass_store pr-of-head "$1" "$2" "${3:-}" "${4:-}" "${5:-}"; }
@@ -269,15 +211,10 @@ pass_store() {
   sess_store "$op" "${own[@]}" --cache "${CACHE:-}" --main-cache "${MAIN_CACHE:-}" --shard "${ROW_SHARD:-}" --sync "$SCHEDULES_SYNC" \
     --close-self "${CLOSE_SELF:-}" --gate-workflows "$FLEET_GATE_WORKFLOWS" --gate-steps "$FLEET_GATE_LINE_STEPS" \
     --train-branch "$FLEET_TRAIN_BRANCH" --slot-label "$FLEET_SLOT_LABEL" --queue-label "$FLEET_QUEUE_LABEL" \
-    --urgent-label "$FLEET_URGENT_LABEL" --ci-lib "$SESSIONS_BIN/../lib/pr-ci.sh" \
+    --ci-lib "$SESSIONS_BIN/../lib/pr-ci.sh" \
     --map "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" --panel-lib "$SESSIONS_BIN/../lib/fleet-worker-panel.sh" \
-    --ttl "$FLEET_MAIN_TTL" --base-ttl "$FLEET_BASE_TTL" --idle-min "$FLEET_GREEN_IDLE_MIN" \
-    --gated-re "${BOARD_GATED_RE:?plan-phases.sh is not sourced}" -- "$@"
+    --ttl "$FLEET_MAIN_TTL" --gated-re "${BOARD_GATED_RE:?plan-phases.sh is not sourced}" -- "$@"
 }
-
-# FLEET_GREEN_IDLE_MIN: minutes a green PR out of the merge queue may sit untouched and still carry its item (item_open_prs).
-: "${FLEET_GREEN_IDLE_MIN:=240}"   # mechanism: a landing touches its PR inside the hour (agent-land edits the body, a train merges it); 4h is past any live one
-[[ "$FLEET_GREEN_IDLE_MIN" =~ ^[0-9]+$ ]] || FLEET_GREEN_IDLE_MIN=240
 
 # prs_key <dir> -> the pass cache file of <dir>'s PRs (prs_for, train_of, queued_in, queue_place). It names the
 # forge remote as well as origin: clones of one origin URL may not land on one forge.
