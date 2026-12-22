@@ -354,33 +354,31 @@ fn before_semicolon(s: &str) -> &str {
 }
 
 /// Whether the body of an `(after ...)` that opens with no phase number is still written as a wait: it
-/// names a `; needs <result>`, a PR (`#12`), a `Phase 1`, or opens with a row or item id (`ar-7`,
-/// `<plan>-p2`). Any other is prose of the line, `(after the session line)`.
+/// names a `; needs <result>`, or before its `;` a PR (`#12`, `PR 12`), a phase (`P2`, `phase 2`), or a
+/// row or item id (`ar-7`, `<plan>-p2`). Any other is prose of the line, `(after the session line)`.
 fn names_wait(body: &str) -> bool {
     let head = before_semicolon(body);
     let pr = head
         .as_bytes()
         .windows(2)
         .any(|w| w[0] == b'#' && w[1].is_ascii_digit());
-    let mut words = head
-        .split(|c: char| c.is_whitespace() || matches!(c, ',' | ':'))
-        .filter(|w| !w.is_empty());
-    let one = words.next().unwrap_or_default().trim_matches('`');
-    let phase = ["phase", "phases"]
-        .iter()
-        .any(|p| one.eq_ignore_ascii_case(p))
-        && words
-            .next()
-            .is_some_and(|w| w.starts_with(|c: char| c.is_ascii_digit()));
-    let number = |p: &str| {
-        let d = p.strip_prefix('p').unwrap_or(p);
-        !d.is_empty() && d.bytes().all(|c| c.is_ascii_digit())
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
+    let lower_p = |s: &str| number(s.strip_prefix('p').unwrap_or(s));
+    let words: Vec<&str> = head
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+        .filter(|w| !w.is_empty())
+        .collect();
+    let named = words.windows(2).any(|w| {
+        ["phase", "phases", "pr", "prs"].contains(&w[0].to_ascii_lowercase().as_str())
+            && lower_p(&w[1].to_ascii_lowercase())
+    });
+    let one = |w: &&str| {
+        w.strip_prefix('P').is_some_and(number)
+            || (w.starts_with(|c: char| c.is_ascii_lowercase())
+                && !w.bytes().any(|c| c.is_ascii_uppercase())
+                && w.split('-').skip(1).any(lower_p))
     };
-    let id = one
-        .bytes()
-        .all(|c| c == b'-' || c.is_ascii_lowercase() || c.is_ascii_digit())
-        && one.split('-').skip(1).any(number);
-    pr || phase || id || before_needs(body).len() < body.len()
+    pr || named || words.iter().any(one) || before_needs(body).len() < body.len()
 }
 
 /// The body of the line's first `(after ...)` that is written as a wait and names no phase number
@@ -1133,7 +1131,14 @@ mod tests {
             "ucp-4319-p2",
             "`some-plan-p7`",
             "tpo-p3, #2532",
+            "row ar-7",
+            "ar-7's merge",
+            "PR 5191 lands",
             "Phase 1",
+            "phase P2",
+            "phases P1, P2",
+            "outreach Phase 2",
+            "mighty-dawn P9",
             "the gate; needs its table",
         ] {
             let e = one(&format!("P1 a (after {body})")).unwrap_err();
@@ -1157,6 +1162,8 @@ mod tests {
             "GO",
             "in-flight work",
             "UTF-8 output",
+            "p99 drops",
+            "the 2-1 vote",
         ] {
             assert_eq!(
                 one(&format!("P1 a (after {prose})")),
