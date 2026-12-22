@@ -864,8 +864,13 @@ settle_item() {
   MERGED) [ -z "$oid" ] || watch_wait "$1" || reap_unstuck "$1" ;;
   esac
   # Already parked on its open PR, this pass reaps nothing: no event for every pass of the wait,
-  # unless its checks finished with nobody on it (own_parked_pr).
-  [ "$state:$st" != OPEN:review ] || { own_parked_pr "$1" "$2" "$it" "$head" "$ci" "$mergeable" "$reruns" "$redjobs"; return 0; }
+  # unless its checks finished with nobody on it (own_parked_pr). An item on several PRs, or that was, is owned on its
+  # first open one (own_first_open), so its brief and its lander name one PR, and own_pr never a past one.
+  if [ "$state:$st" = OPEN:review ]; then
+    if [[ "$pr" == *" "* ]] || [ -n "$(jq -r '.own_pr // ""' <<<"$it")" ]; then own_first_open "$1" "$2" "$it" "$pr" || :
+    else own_parked_pr "$1" "$2" "$it" "$head" "$ci" "$mergeable" "$reruns" "$redjobs"; fi
+    return 0
+  fi
   case "$st:$pr$report" in review:)
     [ -z "$(jq -r '.note // ""' <<<"$it")" ] || return 0
     note_add "$1" "$it" "session $2 ended; $st without a PR"

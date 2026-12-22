@@ -554,14 +554,21 @@ unpark_pr_waits() {
 # its one ask (ask_stuck). The open PR is the first of partial_waits_on's list that reads OPEN (agent-land
 # --partial keeps the unmerged ones in pr:, and a landing that ended unmerged leaves its PR in open_pr:).
 # own_parked_pr rewrites the note, so partial_parked (that list, partial_owned) is what holds the item parked.
-# own_parked_pr reads pr: from the item it is given, so it gets a view with pr: set to the open ref; the
-# stored item records that ref as own_pr, which fix_ci_brief and land_brief read. A pending PR waits for its
-# checks, as any parked PR does. An unreadable ref is skipped. Fails (1) when no PR of the list reads OPEN,
-# for settle_partial's park note and row.
+# Fails (1) when no PR of the list reads OPEN, for settle_partial's park note and row.
 partial_own_open_pr() {
-  local refs ref view info state='' oid head ci mergeable reruns redjobs
+  local refs
   refs=$(partial_waits_on "$3") || return 1
-  for ref in $refs; do
+  if partial_owned "$3"; then own_first_open "$1" "$2" "$3" "$refs"
+  else own_first_open "$1" "$2" "$3" "$refs" "partial_parked=$refs"; fi
+}
+
+# own_first_open <slug> <session> <item json> <refs> [<field=value>] -- own_parked_pr on the first of <refs> that reads
+# OPEN, <field=value> written first. own_parked_pr and what it calls read one PR from pr:, so it gets a view with pr:
+# set to that ref; the stored item records the ref as own_pr, which fix_ci_brief and land_brief read. A pending PR
+# waits for its checks, as any parked PR does. An unreadable ref is skipped. Fails (1) when none reads OPEN.
+own_first_open() {
+  local ref view info state='' oid head ci mergeable reruns redjobs
+  for ref in $4; do
     view=$(jq -c --arg r "$ref" '.pr = $r' <<<"$3")
     info=$(item_pr_state "$1" "$view") || continue
     read -r state oid head ci mergeable reruns redjobs <<<"$info"
@@ -569,7 +576,7 @@ partial_own_open_pr() {
   done
   [ "$state" = OPEN ] || return 1
   reap_unstuck "$1"
-  partial_owned "$3" || agent-queue set "$1" "partial_parked=$refs" >/dev/null || return 0
+  [ -z "${5:-}" ] || agent-queue set "$1" "$5" >/dev/null || return 0
   [ "$(jq -r '.own_pr // ""' <<<"$3")" = "$ref" ] || agent-queue set "$1" "own_pr=$ref" >/dev/null || return 0
   own_parked_pr "$1" "$2" "$view" "${head#-}" "$ci" "$mergeable" "$reruns" "$redjobs" || :
 }

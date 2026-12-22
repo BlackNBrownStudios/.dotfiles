@@ -114,15 +114,37 @@ loose_gate() {
   fail loose "$item filed open row(s) $(paste -sd' ' <<<"$loose") that no phase of $p takes. Two ways out: take each into the plan, a phase line \"- [ ] P<N> <what> takes <row id> (after N; needs ...)\" then agent-queue add --plan $p (or \"takes <row id>\" on this phase's own line when this PR does that work); or ask the human to drop it (agent-ask post). Then re-run agent-land; nothing was merged"
 }
 
-# record_open: set the item's own `open_pr:` to this PR before the gates run, so a landing that ends
-# unmerged leaves its item parked on it (fleet-dispatch settle, ar-4551); the one it replaces stays in prior_open, for a --partial
-# landing to hand open_pr: back to (agent-land, ar-9167).
-record_open() {
-  [ -z "$done_as" ] || return 0
-  # Read now, not from $it: another landing may have moved open_pr: since the run began.
-  prior_open=$(aq_retry show "$item" --json 2>/dev/null | jq -r '.open_pr // ""') || prior_open=''
-  aq_retry set "$item" "open_pr=$pr_ref" >/dev/null 2>&1 || echo "item: could not record open_pr:$pr_ref on $item" >&2
+# open_others: sets $others to the refs of $it's open_pr: besides this PR, less each its forge reads merged, closed or
+# missing (so_pr_view's 3). One the forge cannot say stays: nothing else names an unmerged PR. Call it in this shell,
+# since canon_item_refs prints and keeps what it asked.
+open_others() {
+  local ref st rc
+  others=''
+  canon_item_refs
+  for ref in $(jq -r '.open_pr // ""' <<<"$it"); do
+    [ "$ref" != "$pr_ref" ] && [ "$ref" != "$pr" ] || continue
+    rc=0
+    st=$(so_pr_view "$ref" "$(so_pr_dir "$ref" "$(jq -r '.project // ""' <<<"$it")")" state,mergeCommit .state 2>/dev/null) || rc=$?
+    [ "$rc" -ne 3 ] && [ "$st" != MERGED ] && [ "$st" != CLOSED ] || continue
+    others+="${others:+ }$ref"
+  done
 }
+
+# set_open_pr: put this PR first in the item's open_pr: (a reader of one ref takes the first) and keep its others, so a
+# re-run on the first of an item's two PRs never drops the second (ar-11430). An item it cannot read is left as it is.
+set_open_pr() {
+  # Read now, not the run's $it: another landing may have moved open_pr: since the run began.
+  local it others out='the item could not be read'
+  if it=$(aq_retry show "$item" --json 2>/dev/null); then
+    open_others
+    ! out=$(aq_retry set "$item" "open_pr=$pr_ref${others:+ $others}" 2>&1) || return 0
+  fi
+  echo "item: could not record open_pr:$pr_ref on $item: $(lastline "$out")" >&2
+}
+
+# record_open: name this PR in the item's own `open_pr:` before the gates run, so a landing that ends
+# unmerged leaves its item parked on it (fleet-dispatch settle, ar-4551).
+record_open() { [ -n "$done_as" ] || set_open_pr; }
 
 # own_validate <the item's validate: slug>: the validate item that reviews THIS PR. The item's one
 # validate: field names the latest filed, and a split item (public plus private, two PRs) files one per
@@ -753,7 +775,7 @@ hold_requeue() {
   local out
   # Requeue first, so a failed requeue leaves the item as it was; open_pr: then names the PR for the next run's brief.
   if out=$(aq_retry requeue "$item" --hold "$1" 2>&1); then
-    out=$(aq_retry set "$item" "open_pr=$pr_ref" 2>&1) || echo "agent-land: could not record open_pr:$pr_ref on $item: $(lastline "$out")" >&2
+    set_open_pr
     echo "agent-land: $2 while ${held_line#held: }, so no re-run can pass: $item is requeued behind hold $1 with $pr_ref in open_pr:, and dispatch restarts it on release; end this session now (/wind-down, not auto)" >&2
     exit 6
   fi
