@@ -429,7 +429,8 @@ def short(code, detail):
 
 def held_pages(src, since, days, unread):
     """The pages agent-notify's buzz budget held, each written to <ledger>.held at its asked priority. It
-    writes the first one it holds, so no file is none held; null when the file is there and did not read."""
+    writes the first one it holds, so no file is none held; null when the file is there and did not read. That
+    goes in `unread`, the row's `held_unread`: the channel's own messages, so its pass rate, are whole without it."""
     log = {**src, "path": src["path"] + ".held", "optional": True}
     k = sum(1 for _, _, m in read_page_log(log, since, unread) if not m.get("reject"))
     return {"held": None, "held_per_day": None} if unread else {"held": k, "held_per_day": round(k / days, 1)}
@@ -480,7 +481,6 @@ def build_report(window, only, channels, ids, rcfg):
         held = held_pages(src, since, days, held_unread) if src.get("kind") == "ledger" else {}
         for what in unread + held_unread:
             print(f"comms-lint: source unreadable: {what}", file=sys.stderr)
-        # apart from `unread`: the channel's own messages, and so its pass rate, are whole without the held log
         lost = {k: v for k, v in (("unread", unread), ("held_unread", held_unread)) if v}
         if not n:
             out["channels"][name] = {"messages": 0, "group": group, **held, **lost}

@@ -243,29 +243,24 @@ cmd_improve() {
 # ", " in the claim is written "; " to keep the claim and its count in the title.
 # rc 3 when a lesson file did not read: the rows are those of the lessons that did.
 retro_guard_rows() {
-  local sigs seen sig claim since file n h key title last rc=0
+  local sigs seen id claim n min words key rc=0
   # shellcheck source=/dev/null
   . "$BENCH_SO_LIB" || return 1
   sigs=$(so_lesson_sigs) || { [ $? -eq 1 ] && rc=3; } || return 1
   seen=$(so_lesson_seen) || return 1
-  # bounded: a numeric setting
-  jq -r --argjson min "$BENCH_GUARD_SEEN" --slurpfile sigs <(printf '%s\n' "$sigs") '.[] | select(.seen >= $min)
-    | select(.claim as $c | all($sigs[0][]; .claim != $c)) | [.title, .claim, .file, .last, .seen] | @tsv' <<<"$seen" |
-  while IFS=$'\t' read -r title claim file last n; do
-    h=$(printf '%s %s' "$file" "$title" | sha1sum | cut -c1-8)
-    key="check(lesson): guard $h:"
-    printf '%s\t%s lesson "%s" was found again in %s dream sweeps, from %s, last %s; make it a hook, test or lint, then delete the lesson\t%s\n' \
-      "$key" "$key" "${claim//, /; }" "$n" "$file" "$last" "$( [ "$n" -ge $((BENCH_GUARD_SEEN * 2)) ] && echo '#high' || echo '#low')"
-  done
-  # bounded: a numeric setting
-  jq -r --argjson min "$BENCH_GUARD_RECUR" --slurpfile o <(outcomes_newest) '
-    .[] as $s | ([$o[] | select(((.lesson_hits // {})[$s.sig] // 0) > 0)] | length) as $n
-    | select($n >= $min) | [$s.sig, $s.claim, $s.since, $s.file, $n] | @tsv' <<<"$sigs" |
-  while IFS=$'\t' read -r sig claim since file n; do
-    h=$(printf '%s' "$sig" | sha1sum | cut -c1-8)
-    key="check(lesson): guard $h:"
-    printf '%s\t%s lesson "%s" recurred in %s sessions, from %s, written %s; make it a hook, test or lint, then delete the lesson\t%s\n' \
-      "$key" "$key" "${claim//, /; }" "$n" "$file" "$since" "$( [ "$n" -ge $((BENCH_GUARD_RECUR * 2)) ] && echo '#high' || echo '#low')"
+  # both kinds as one row: what the hash is of, the claim, the count, its bar, and the words for it
+  { # bounded: a numeric setting
+    jq -r --argjson min "$BENCH_GUARD_SEEN" --slurpfile sigs <(printf '%s\n' "$sigs") '.[] | select(.seen >= $min)
+      | select(.claim as $c | all($sigs[0][]; .claim != $c))
+      | ["\(.file) \(.title)", .claim, .seen, $min, "was found again in \(.seen) dream sweeps, from \(.file), last \(.last)"] | @tsv' <<<"$seen" &&
+    # bounded: a numeric setting
+    jq -r --argjson min "$BENCH_GUARD_RECUR" --slurpfile o <(outcomes_newest) '
+      .[] as $s | ([$o[] | select(((.lesson_hits // {})[$s.sig] // 0) > 0)] | length) as $n | select($n >= $min)
+      | [$s.sig, $s.claim, $n, $min, "recurred in \($n) sessions, from \($s.file), written \($s.since)"] | @tsv' <<<"$sigs"
+  } | while IFS=$'\t' read -r id claim n min words; do
+    key="check(lesson): guard $(printf '%s' "$id" | sha1sum | cut -c1-8):"
+    printf '%s\t%s lesson "%s" %s; make it a hook, test or lint, then delete the lesson\t%s\n' \
+      "$key" "$key" "${claim//, /; }" "$words" "$( [ "$n" -ge $((min * 2)) ] && echo '#high' || echo '#low')"
   done || return 1
   return "$rc"
 }
@@ -303,11 +298,8 @@ cmd_retro() {
   improve_check || { report_outcome FAILED "$IMPROVE_FAIL"; return 1; }
   if [ -n "$IMPROVE_LINE" ]; then say "$IMPROVE_LINE"; else why+=("$IMPROVE_WHY"); fi
   grows=$(retro_guard_rows) || rc=$?
-  case "$rc" in
-    0) ;;
-    3) part="a lesson file did not read, so no lesson row retires"; say "retro: $part" ;;
-    *) report_outcome FAILED "lesson sigs or seen markers unreadable"; return 1 ;;
-  esac
+  [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ] || { report_outcome FAILED "lesson sigs or seen markers unreadable"; return 1; }
+  [ "$rc" -eq 0 ] || part="a lesson file did not read, so no lesson row retires"
   if [ -z "$grows" ]; then
     why+=("no lesson recurred" ${part:+"$part"})
     retro_retire "" "$part"

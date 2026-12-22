@@ -788,10 +788,13 @@ rows() { cat "$SO_OUT"/*/*.jsonl | jq -s --arg s "sess-$1" 'map(select(.session_
   run bash -c '"$1" lessons --cached --days 3 --json 2>/dev/null' _ "$SUBJECT"
   assert_failure 1
   assert_output ''
-  # negative control: every file reads, so nothing is named
+  # negative control: every file reads, so nothing is named. The file holds a sig proj.md has too, so
+  # that lesson is now project a's: the windows kept for proj while a.md did not read are not its
   rm "$SO_LESSONS_DIR/a.md"
+  grep 'Never killall' "$SO_LESSONS_DIR/proj.md" > "$SO_LESSONS_DIR/a.md"
   run "$SUBJECT" lessons --days 3
   refute_output --partial 'did not read'
+  assert_line --partial '| no-baseline | a | 2026-10-10 | 0/0 - | 0/0 - | Never killall node'
 }
 
 @test "lessons: a cached window is not scanned again; --cached reads only the cache; a bad arg is usage" {

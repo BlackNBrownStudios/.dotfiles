@@ -546,13 +546,12 @@ lessons_refresh() (
       else from=$((day0 + 86400)) to=$((day0 + 86400 + days * 86400)); fi
       [ "$NOW" -ge $((to + LESSON_LAG_DAYS * 86400)) ] || continue
       # bounded: a number, flag or timestamp
-      jq -e --arg s "$sig" --arg d "$since" --argjson n "$days" --arg w "$w" \
-        'select(.sig == $s and .since == $d and .days == $n and .window == $w)' "$cache" >/dev/null 2>&1 && continue
+      jq -e --arg s "$sig" --arg d "$since" --arg p "$proj" --argjson n "$days" --arg w "$w" \
+        'select(.sig == $s and .since == $d and .project == $p and .days == $n and .window == $w)' "$cache" >/dev/null 2>&1 && continue
       r=$(lesson_window "$rows" "$sig" "$proj" "$from" "$to") &&
         # bounded: a number, flag or timestamp; a numeric setting
         jq -c --arg s "$sig" --arg d "$since" --argjson n "$days" --arg w "$w" --arg p "$proj" --argjson at "$NOW" \
-          '{sig: $s, since: $d, project: $p, days: $n, window: $w} + . + {at: $at}' <<<"$r" >> "$cache" ||
-        return 1
+          '{sig: $s, since: $d, project: $p, days: $n, window: $w} + . + {at: $at}' <<<"$r" >> "$cache" || return 1
       added=$((added + 1))
     done
   done <<<"$sigs"
@@ -562,8 +561,7 @@ lessons_refresh() (
 # lessons_note - the nightly refresh, as a clause for run's report. A failed scan is said, not fatal:
 # the rows are written, and the next run scans the windows again.
 lessons_note() {
-  local n
-  n=$(lessons_refresh 14) && printf 'lessons: %s' "$n" || printf 'lessons: scan failed'
+  printf 'lessons: %s' "$(lessons_refresh 14 || echo 'scan failed')"
 }
 
 cmd_lessons() {
@@ -590,10 +588,10 @@ cmd_lessons() {
     def share: if . == null or .sessions == 0 then null else .hits / .sessions end;
     def pct: if . == null then "-" else "\(. * 1000 | round / 10)%" end;
     [inputs | select(.days == $days)] as $c
-    | [$sigs[0][] | . as $l
-       | ($c | map(select(.sig == $l.sig and .since == $l.since and .window == "before")) | last) as $b
-       | ($c | map(select(.sig == $l.sig and .since == $l.since and .window == "after")) | last) as $a
-       | {sig, since, claim, project: (.file | sub("\\.md$"; "")),
+    | [$sigs[0][] | . + {project: (.file | sub("\\.md$"; ""))} | . as $l
+       | ($c | map(select(.sig == $l.sig and .since == $l.since and .project == $l.project and .window == "before")) | last) as $b
+       | ($c | map(select(.sig == $l.sig and .since == $l.since and .project == $l.project and .window == "after")) | last) as $a
+       | {sig, since, claim, project,
           before: ($b | if . then {sessions, hits} else null end), after: ($a | if . then {sessions, hits} else null end)}
        | .verdict = (if .before == null then "early"
                      elif .before.hits == 0 then "no-baseline"
