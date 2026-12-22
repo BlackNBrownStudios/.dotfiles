@@ -174,7 +174,7 @@ The two Forgejo calls (token exchange, `GET /api/v1/user`) run through `curl` wi
 
 ## Tab opens
 
-Each tab or inner tab the page shows appends one JSON line to `~/.local/state/agent-web/tab-hits.jsonl`: `at` in epoch seconds, `tab`, and `inner` (empty for a tab with no inner tabs). The page sends `GET /api/tab-hit` on each open (`tabHit` in `static/app.js`), and `src/tab_hits.rs` keeps only ids hub-core's `layout::TABS` names, from a request the browser marks `Sec-Fetch-Site: same-origin` (another page's link or image counts nothing). A view change inside the open tab is not counted again; a reload is. The file is per host, on whichever machine served the page. To count opens, most first:
+Each tab or inner tab the page shows appends one JSON line to `~/.local/state/agent-web/tab-hits.jsonl`: `at` in epoch seconds, `tab`, and `inner` (empty for a tab with no inner tabs). The page sends `GET /api/tab-hit` on each open (`tabHit` in `static/app.js`), and `src/tab_hits.rs` keeps only ids hub-core's `layout::TABS` names, from a request the browser marks `Sec-Fetch-Site: same-origin` (another page's link or image counts nothing). A view change inside the open tab is not counted again; a reload is. An automated browser (`navigator.webdriver`: agent-web-shot, the deploy check, Playwright) sends nothing, so the file counts what a person opens. Lines from before 2026-12-23 UTC also hold scripted visits (most of them): leave them out with `select(.at >= 1797984000)`. The file is per host, on whichever machine served the page. To count opens, most first:
 
 ```sh
 jq -r '[.tab, .inner] | map(select(. != "")) | join("/")' ~/.local/state/agent-web/tab-hits.jsonl | sort | uniq -c | sort -rn

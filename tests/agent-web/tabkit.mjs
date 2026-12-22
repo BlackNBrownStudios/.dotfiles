@@ -30,7 +30,8 @@ function element(id) {
 }
 
 // page(o): o.kept maps a path's key to the answer this browser kept for it ({ path, v }, or just v
-// for the key itself), o.st patches app.js's `st` before anything shows.
+// for the key itself), o.st patches app.js's `st` before anything shows, o.webdriver is what
+// navigator.webdriver reads (true in an automated browser).
 export function page(o = {}) {
   const els = new Map(), held = [], sent = [], hits = [], frames = [], store = new Map();
   const build = "";
@@ -49,7 +50,7 @@ export function page(o = {}) {
     performance: { now: () => 0 },
     document: doc,
     window: { addEventListener() {}, removeEventListener() {} },
-    navigator: { clipboard: {} },
+    navigator: { clipboard: {}, webdriver: !!o.webdriver },
     location: { pathname: "/", hash: "", search: "", reload() {} },
     history: { replaceState() {}, pushState() {} },
     localStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k), get length() { return store.size; } },
