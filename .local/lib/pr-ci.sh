@@ -36,7 +36,8 @@
 # run 48233639630 spent fix-ci tries on it, ar-8724), or the fast shard's test step cut at its own
 # timeout-minutes, its tests' guard since the job's stopped counting the pod's start and stop (ar-10263), or
 # the same cut on an ARC pod, which ends with PR_CI_HOOK_CUT's line alone and no runner "timed out" line, and only
-# when the job ran PR_CI_HOOK_CUT_S or longer (ar-10623: #6377 run 50461303789, shards 16/64 and 20/64 at 600 s).
+# when the job ran PR_CI_HOOK_CUT_S or longer (ar-10623: #6377 run 50461303789, shards 16/64 and 20/64 at 600 s),
+# or a step whose exec into the job pod the kubelet never answered (PR_CI_EXEC_CUT).
 # pull_cut is that reading.
 # red_runs -> the Actions run ids of the red checks, comma-separated, - for none (what a rerun reruns).
 # PR_CI_NO_VERDICT: an ERE over workflow names whose checks say nothing about the PR's own branch, left
@@ -67,6 +68,11 @@ export PR_CI_PULL_CUT="${PR_CI_PULL_CUT-^(registry did not serve .* [(]cap [0-9]
 # (tests.yml SHARD_GUARD, 600), which a script failing on its own does not reach with that line alone. Empty: off.
 export PR_CI_HOOK_CUT="${PR_CI_HOOK_CUT-^Executing the custom container implementation failed[.]( Please contact your self hosted runner administrator[.])?\$}"
 export PR_CI_HOOK_CUT_S="${PR_CI_HOOK_CUT_S-600}"
+# PR_CI_EXEC_CUT: an ERE over a red job's failure annotations, the container hook's line when its exec POST to the node's
+# kubelet got no answer, so the step's script never started. With nothing but PR_CI_HOOK_CUT's line beside it the job is
+# a cut (pullCut true) at any length: a script that ran and failed says "command terminated with non-zero exit code".
+# tests.yml's stalled job reads the same line on a merge queue run (ar-11446). Empty: off.
+export PR_CI_EXEC_CUT="${PR_CI_EXEC_CUT-^Error: failed to run script step: Internal error occurred: error sending request: Post \"https?://[^ \"/]+:10250/exec/}"
 # pr_ci_regate <owner/repo> <red job ids> -> true when every red check is an Actions job whose failure
 # annotations, less the runner's own "Process completed with exit code" line, are all PR_CI_REGATE's: a
 # re-gate red and nothing else. A check that is not a job (-), a job with no such annotation, any other
@@ -91,9 +97,9 @@ pr_ci_failures() {
 }
 # pr_ci_steps <owner/repo> -> the PR JSON on stdin, each FAILURE check that is a GitHub Actions job given
 # stepCount, the steps the jobs API lists for it, and pullCut: true when it ran steps and every failure
-# annotation is one line of PR_CI_PULL_CUT's (pr_ci_failures), so CI_JQ infra can read one that ran none, or
-# stopped at the image pull, as a cut. A Forgejo status (its URL is no github.com job) and every other check
-# pass unchanged. rc 1, printing nothing, when stdin is not a PR's JSON or gh cannot read a job, or cannot
+# annotation is one line of PR_CI_PULL_CUT's (pr_ci_failures), or PR_CI_EXEC_CUT's with the hook's own, so
+# CI_JQ infra can read one that ran none, or stopped at the image pull or a pod exec, as a cut. A Forgejo
+# status (its URL is no github.com job) and every other check pass unchanged. rc 1, printing nothing, when stdin is not a PR's JSON or gh cannot read a job, or cannot
 # read the annotations of a job whose pull verdict decides infra; one that decides nothing reads as no cut.
 # <owner/repo> may be gh's {owner}/{repo}.
 pr_ci_steps() {
@@ -107,7 +113,9 @@ pr_ci_steps() {
     if [ "$n" -gt 0 ] && [ -n "$PR_CI_PULL_CUT" ]; then
       p=$(set -o pipefail; pr_ci_failures "$1" "$id" |
         jq -r 'def one(re): length > 0 and all((contains("\n") | not) and test(re));
+          def is(re): (re // "") != "" and test(re);
           if one($ENV.PR_CI_PULL_CUT) then "true"
+          elif any(is($ENV.PR_CI_EXEC_CUT)) and all((contains("\n") | not) and (is($ENV.PR_CI_EXEC_CUT) or is($ENV.PR_CI_HOOK_CUT))) then "true"
           elif ($ENV.PR_CI_HOOK_CUT // "") != "" and one($ENV.PR_CI_PULL_CUT + "|" + $ENV.PR_CI_HOOK_CUT) then "hook"
           else "false" end') || { p=unread unread=1; }
     fi

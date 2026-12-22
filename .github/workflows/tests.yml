@@ -1070,24 +1070,30 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # A merge queue shard whose two checkouts both failed runs once more on a fresh runner, since the gate's
-  # red drops the PR from the queue with no test run. This job names those shards and fast-again runs them;
+  # A merge queue shard cut before any test ran runs once more on a fresh runner, since the gate's red drops
+  # the PR from the queue with no test run. Two cuts count: both checkouts failed, or the container hook's exec
+  # into the job pod got no answer from the node's kubelet. This job names those shards and fast-again runs them;
   # both are skipped unless a queue run's fast tier went red. One red shard that is anything else leaves
   # the list empty, so the red stands (ci.md, Red handling, rule 4).
   # Why a fresh runner and not a shorter cap: of 547 merge_group runs from 2026-12-19 06:35Z (the
   # low-speed pair) to 12-21, one lost both checkouts (run 50542367195 job 155954473755), and that hosted
   # runner failed three connections to github.com over 4.5 minutes. Two hosted runs before the pair
   # were the same (50350905799, 50438710156); ten more were the home WAN (ar-10713). ar-10716.
+  # The exec cut hit 5 fast shards from 2026-12-12 to 12-22, in three different steps (queue-bin, bats-vendor
+  # and the clock), so it is read from the job's annotation and not a step's name. The step's script never
+  # started, so no retry inside the step can catch it (run 51177669957 job 158072889502, ar-11446).
   stalled:
-    name: shards whose checkout stalled twice
+    name: shards cut before any test ran
     needs: [weights, fast]
     if: ${{ !cancelled() && github.event_name == 'merge_group' && needs.weights.result == 'success' && needs.fast.result == 'failure' }}
     runs-on: *pool
-    # Above the step's own worst case, three 15 s reads and 15 s of waits. measured: 5 to 6 s on all 3
-    # runs that ran it (50930719044, 50935089372, 50939391307); one jobs read took 2 s.
+    # A read's worst case is 60 s, three 15 s tries and 15 s of waits, so this holds the jobs read and one
+    # shard's annotations at their worst; past it the job is cancelled and the red stands. measured: 5 to 6 s
+    # on all 3 runs that ran it (50930719044, 50935089372, 50939391307); one jobs read took 2 s.
     timeout-minutes: 2
     permissions:
       actions: read
+      checks: read   # the annotations
     outputs:
       matrix: ${{ steps.find.outputs.matrix }}
     steps:
@@ -1099,21 +1105,43 @@ jobs:
         run: |
           # Three tries, 5 then 10 s apart, as queue-guard reads, each cut at 15 s so a hung read leaves
           # room for the next: no answer leaves the shard's red standing.
-          for try in 1 2 3; do
-            jobs=$(timeout 15 gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" --jq '.jobs[] | select(.name | startswith("fast tier ("))') && break
-            [ "$try" -lt 3 ] || { echo "::error::the run's jobs could not be read in 3 tries, so no shard runs again"; exit 1; }
-            sleep $((try * 5))
+          read_api() {
+            local try out
+            for try in 1 2 3; do
+              out=$(timeout 15 gh api --paginate "$@") && { printf '%s\n' "$out"; return 0; }
+              [ "$try" -lt 3 ] || return 1
+              sleep $((try * 5))
+            done
+          }
+          jobs=$(read_api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" --jq '.jobs[] | select(.name | startswith("fast tier ("))') ||
+            { echo "::error::the run's jobs could not be read in 3 tries, so no shard runs again"; exit 1; }
+          stalled='def stalled: any(.steps[]?; .name == "Check out again after a stalled checkout" and .conclusion == "failure");
+            def untested: .conclusion == "failure" and any(.steps[]?; .name == "Fast tier shard" and .conclusion == "skipped");'
+          # The red shards to read annotations for: none when any red shard is neither cut, whose red stands anyway.
+          ids=$(jq -rs "$stalled"' map(select(.conclusion != "success"))
+            | if all(.[]; stalled or untested) then .[] | select(stalled | not) | .id else empty end' <<<"$jobs")
+          # The hook's line for an exec POST the kubelet did not answer, PR_CI_EXEC_CUT in .local/lib/pr-ci.sh (this
+          # job has no checkout; tests/unit/ci_stalled_shard.bats keeps them equal). A script that ran and failed
+          # says "command terminated with non-zero exit code" instead, and any line but the hook's own is a real red.
+          EXEC_CUT='^Error: failed to run script step: Internal error occurred: error sending request: Post "https?://[^ "/]+:10250/exec/'
+          cut='[]'
+          for id in $ids; do
+            notes=$(read_api "repos/$GITHUB_REPOSITORY/check-runs/$id/annotations?per_page=100" --jq '.[] | select(.annotation_level == "failure") | .message | @json') ||
+              { echo "::error::job $id's annotations could not be read in 3 tries, so no shard runs again"; exit 1; }
+            jq -se --arg cut "$EXEC_CUT" 'any(test($cut))
+              and all(test($cut) or test("^Process completed with exit code [0-9]+[.]?$|^Executing the custom container implementation failed[.]"))' <<<"$notes" >/dev/null || break
+            cut=$(jq -c --argjson id "$id" '. + [$id]' <<<"$cut")
           done
           # A list that is not one job a shard could hide a real red, so it runs nothing again.
-          again=$(jq -sc --argjson shards "$SHARDS" '
+          again=$(jq -sc --argjson shards "$SHARDS" --argjson cut "$cut" "$stalled"'
             length as $listed | map(select(.conclusion != "success")) as $red
             | ($shards | map(select("fast tier (\(.tier) \(.shard))" as $n | any($red[]; .name == $n)))) as $again
             | if $listed == ($shards | length) and ($again | length) == ($red | length)
-                and all($red[]; any(.steps[]?; .name == "Check out again after a stalled checkout" and .conclusion == "failure"))
+                and all($red[]; stalled or (.id as $id | any($cut[]; . == $id)))
               then $again else [] end' <<<"$jobs")
           echo "matrix=$again" >>"$GITHUB_OUTPUT"
           if [ "$again" = '[]' ]; then echo "a fast shard is red for another reason, or the job list is not one a shard, so none runs again"; exit 0; fi
-          echo "::warning::both checkouts failed, so these shards run again on a fresh runner: $(jq -r 'map("\(.tier) \(.shard)") | join(", ")' <<<"$again")"
+          echo "::warning::both checkouts failed, or the kubelet did not answer the exec into the job pod, before any test ran, so these shards run again on a fresh runner: $(jq -r 'map("\(.tier) \(.shard)") | join(", ")' <<<"$again")"
 
   fast-again:
     name: fast tier again (${{ matrix.tier }} ${{ matrix.shard }})
@@ -1213,7 +1241,7 @@ jobs:
   # or a job a bad `if:` skipped cannot merge. The one skip it passes is a job picks named idle,
   # whose pick found nothing (rust, notes-bin, notes, ui, fail-before), so picks is in needs and must succeed
   # for that list to count. stalled and fast-again must be skipped, or, when fast-again is green, fast's
-  # failure is the stalled checkouts it ran again, and that passes. tests/unit/ci_gate.bats keeps `needs` complete: a new job
+  # failure is the cut shards it ran again, and that passes. tests/unit/ci_gate.bats keeps `needs` complete: a new job
   # either joins it or is named there as not a gate. always(), not !cancelled(): a skipped
   # required check counts as passed, so a cancelled run must read red.
   # It also draws the tiers' JUnit, in this job so a run's end waits on one pod, not two (a
