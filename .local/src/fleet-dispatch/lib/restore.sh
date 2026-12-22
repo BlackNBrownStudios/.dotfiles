@@ -150,7 +150,7 @@ cmd_restore() {
 # record (record.rs restore_tick), and the walk's restore_pace clears it once nothing is owed. session-snapshot
 # up runs it at boot: a walk inside up's unit reopened 12 of 23 conversations in its 600s start, was
 # killed and left dispatch held and agentctl paused (2026-11-19, ar-3601). While the walk runs, gate
-# reads closed (restore_walking), so no pass starts new work beside what it reopens.
+# reads closed (store hold-why), so no pass starts new work beside what it reopens.
 restore_defer() {
   local f n=0 c records=0
   for f in "$PANES"/*.lost.json; do
@@ -164,14 +164,6 @@ restore_defer() {
   systemctl --user start --no-block fleet-restore.service ||
     { echo "restore: could not start fleet-restore.service; $n conversation(s) still wait (fleet-dispatch restore)"; return 1; }
   echo "restore: handed $n conversation(s) on $records lost record(s) to fleet-restore.service"
-}
-
-# restore_walking -> rc 0 while a restore walk (fleet-restore.service, a oneshot: activating until it
-# exits) runs on this machine, or a start of it is queued (restore_defer's --no-block start returns
-# before the unit leaves inactive). Read from systemd, so a walk that dies holds nothing.
-restore_walking() {
-  [ "$(systemctl --user show fleet-restore.service -p ActiveState --value 2>/dev/null)" = activating ] ||
-    [ -n "$(systemctl --user show fleet-restore.service -p Job --value 2>/dev/null)" ]
 }
 
 # restore_here <dry run 0|1> [<server>] -- walk this machine's lost records (that server's alone when

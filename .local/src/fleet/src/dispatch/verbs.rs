@@ -250,6 +250,16 @@ fn stage_rows() -> Vec<String> {
         .collect()
 }
 
+/// `stage_held <stage>` against the registry: the stage's hold line while it is held, None while free.
+pub(crate) fn held_line(stage: &str) -> Option<String> {
+    let all = arrows().unwrap_or_default();
+    let res = all
+        .iter()
+        .find(|(id, _)| id == stage)
+        .map(|(_, r)| r.as_str());
+    stage_held(stage, res)
+}
+
 /// stage-hold.sh `stage_held`: the stage's hold line while it is held (a registry that names no hold for
 /// it, or an agent-hold that cannot answer, reads as held), None while it is free.
 fn stage_held(stage: &str, res: Option<&str>) -> Option<String> {

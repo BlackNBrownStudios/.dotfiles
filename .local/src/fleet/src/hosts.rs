@@ -49,6 +49,27 @@ pub fn this_host() -> String {
         .unwrap_or_else(short_name)
 }
 
+/// The machine that holds `lease` (fleet or tools), as fleet-hosts.sh's fleet_lease_host reads it: empty
+/// for this one, the other machine's name, none when no holder is known (a holder named for this machine
+/// is its own lapsed record). Both reads are local, no network.
+pub fn lease_holder(lease: &str) -> Option<String> {
+    let ask = |verb: &str| {
+        crate::output(
+            Command::new(lease_tool())
+                .args([verb, "--lease", lease])
+                .stdin(Stdio::null())
+                .stderr(Stdio::null()),
+        )
+        .ok()
+    };
+    if ask("held").is_some_and(|o| o.status.success()) {
+        return Some(String::new());
+    }
+    let o = ask("holder").filter(|o| o.status.success())?;
+    let host = String::from_utf8_lossy(&o.stdout).trim_end().to_string();
+    (!host.is_empty() && host != this_host()).then_some(host)
+}
+
 /// The fleet lease tool: FLEET_LEASE, else `fleet-lease`.
 pub fn lease_tool() -> String {
     std::env::var("FLEET_LEASE")

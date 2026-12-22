@@ -40,9 +40,8 @@ impl RunTypes {
             .filter(move |(_, t)| t.at("kind").as_str() == Some(k))
     }
 
-    /// run_type_end_classifier: the `end_classifier` of the harness type that lists `h` (the
-    /// default type for none), as text; None for `none` or a harness no profile takes.
-    pub fn end_classifier(&self, h: &str) -> Option<String> {
+    /// run_type_of_harness: the harness type that lists `h`, the default type for none.
+    fn harness_type(&self, h: &str) -> Option<&Value> {
         let (_, t) = self.kind("harness").find(|(_, t)| {
             if h.is_empty() {
                 t.at("default").truthy()
@@ -53,6 +52,19 @@ impl RunTypes {
                     .any(|x| x.as_str() == Some(h))
             }
         })?;
+        Some(t)
+    }
+
+    /// run_type_liveness: that type's `liveness` (panel, process, none); None for a harness no
+    /// profile takes.
+    pub fn liveness(&self, h: &str) -> Option<&str> {
+        self.harness_type(h)?.at("liveness").as_str()
+    }
+
+    /// run_type_end_classifier: the `end_classifier` of that type, as text; None for `none` or a
+    /// harness no profile takes.
+    pub fn end_classifier(&self, h: &str) -> Option<String> {
+        let t = self.harness_type(h)?;
         let c = match t.at("end_classifier") {
             Value::Str(s) => s.clone(),
             Value::Null => "null".to_string(),

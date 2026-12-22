@@ -25,7 +25,7 @@ use super::add::{self, env, Setting};
 use super::addops::die;
 use super::reads::own_session;
 use crate::front;
-use crate::hosts::this_host;
+use crate::hosts::{lease_holder, this_host};
 use crate::json::{self, Value};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -134,22 +134,6 @@ fn on_roster(name: &str) -> bool {
     crate::hosts::roster()
         .iter()
         .any(|h| h.get("name").and_then(Value::as_str) == Some(name))
-}
-
-/// fleet_tools_host: Some("") when this machine holds the tools lease, Some(host) for another holder,
-/// None when no holder is known (a holder named for this machine is its own lapsed record).
-fn tools_host() -> Option<String> {
-    let lease = |verb: &str| {
-        ran(Command::new("fleet-lease")
-            .args([verb, "--lease", "tools"])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null()))
-    };
-    if lease("held").code == 0 {
-        return Some(String::new());
-    }
-    let h = lease("holder");
-    (h.code == 0 && !h.out.is_empty() && h.out != this_host()).then_some(h.out)
 }
 
 fn print_line(text: &str) {
@@ -303,7 +287,7 @@ fn refresh_bg(s: &Setting, repo: &str, list: &Path) {
 /// no rbw at all: razer-laptop read every rbw gate as locked, so none could clear (ar-7769).
 fn rbw_listing(s: &Setting) -> i32 {
     let script = "timeout \"$2\" \"$1\" unlocked </dev/null >/dev/null 2>&1 || exit 3\ntimeout \"$2\" \"$1\" list --fields folder,name </dev/null 2>/dev/null || exit 4";
-    let Some(host) = tools_host() else {
+    let Some(host) = lease_holder("tools") else {
         println!("rbw not read: no machine is known to hold the tools lease, where rbw is (fleet-lease status --lease tools)");
         return 0;
     };

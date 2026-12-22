@@ -3,7 +3,7 @@ Description=The next wake batch of a paced fleet-dispatch restore
 # Started without waiting by `fleet-dispatch restore --defer` (session-snapshot up at boot), then by
 # `fleet-dispatch record` (restore_tick) while a restore still owes wakes and the wake budget has room;
 # a walk this unit's timeout cuts short is still owed, so the tick walks again. Dispatch starts nothing
-# while it runs (fleet-dispatch restore_walking). Its own unit, because fleet-state.service, where the record runs,
+# while it runs (fleet-dispatch store hold-why). Its own unit, because fleet-state.service, where the record runs,
 # times out at 120s and kills its whole cgroup. A start while one runs folds into it.
 
 [Service]
