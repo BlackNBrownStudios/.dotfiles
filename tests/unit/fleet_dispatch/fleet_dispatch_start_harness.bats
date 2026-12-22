@@ -172,7 +172,7 @@ trainee_start_ready() {
   # The score is told the harness and model the start launched (a run ending in seconds scores before the item records them).
   # Why the session ended is written once to the item, read once the run is over where it ran; the score reads it from the item,
   # and keeps the run's own lines of the harness's log beside its canary log (run-log, ar-4133).
-  [[ "$line" == *"; rc=\$?; fleet-dispatch run-oomed fix-menu || { fleet-dispatch record-end fix-menu paid ses_eval"*"; BENCH_CANARY_WRAP="*" BENCH_CANARY_HARNESS=paid BENCH_CANARY_MODEL=glm AGENT_QUEUE_ITEM=fix-menu BENCH_CANARY_RUN_LOG=fleet-dispatch\\ run-log\\ paid\\ ses_eval"*" fleet-bench canary score c-7 && fleet-dispatch canary-close fix-menu; }; tmux set-option -t \"\$TMUX_PANE\" @headless fix-menu 2>/dev/null; env -i "* ]] || fail "no canary score, then the replay, after: $line"
+  [[ "$line" == *"; rc=\$?; fleet-dispatch run-oomed fix-menu @"*" || { fleet-dispatch record-end fix-menu paid ses_eval"*"; BENCH_CANARY_WRAP="*" BENCH_CANARY_HARNESS=paid BENCH_CANARY_MODEL=glm AGENT_QUEUE_ITEM=fix-menu BENCH_CANARY_RUN_LOG=fleet-dispatch\\ run-log\\ paid\\ ses_eval"*" fleet-bench canary score c-7 && fleet-dispatch canary-close fix-menu; }; tmux set-option -t \"\$TMUX_PANE\" @headless fix-menu 2>/dev/null; env -i "* ]] || fail "no canary score, then the replay, after: $line"
   [[ "$line" == *"TMPDIR=$qr/tmp CLAUDE_CODE_TMPDIR=$qr/tmp AGENT_QUEUE_ITEM=fix-menu "*"XDG_DATA_HOME=$qr/data "*" srt --settings $qr/srt-ses_eval"*".json -- opencode run --standalone"* ]] || fail "opencode is not inside srt: $line"
   # The config is named by its target, which the sandbox re-allows; a link inside a masked dir would not resolve.
   [[ "$line" == *"OPENCODE_CONFIG=$(printf %q "$SANDBOX/eval-paid.json") "* ]] || fail "config not by its target: $line"
@@ -305,7 +305,7 @@ trainee_start_ready() {
   qr=$(printf %q "$SANDBOX/oc-public/run")
   line=$(grep -m1 'opencode run' "$NOTES_FIXTURE/calls.log")
   [[ "$line" == *"{ trap - INT QUIT; { AGENT_QUEUE_ITEM=t-one claude-acct scope timeout 180m env -i "*" srt --settings $qr/srt-ses_eval"*".json -- opencode run --standalone"* ]] || fail "the run is not inside srt: $line"
-  [[ "$line" == *" </dev/null; rc=\$?; fleet-dispatch run-oomed t-one || { fleet-dispatch trainee-review t-one; }; tmux set-option -t \"\$TMUX_PANE\" @headless t-one 2>/dev/null; "* ]] || fail "no review hand-off after the run: $line"
+  [[ "$line" == *" </dev/null; rc=\$?; fleet-dispatch run-oomed t-one @"*" || { fleet-dispatch trainee-review t-one; }; tmux set-option -t \"\$TMUX_PANE\" @headless t-one 2>/dev/null; "* ]] || fail "no review hand-off after the run: $line"
   [[ "$line" != *"fleet-bench canary"* ]] || fail "a trainee run carries canary steps: $line"
   # The brief: the task, and that the run leaves its edits uncommitted.
   [[ "$line" == *"Fix the menu title"* && "$line" == *"Do not commit, push or open a pull request"* ]] || fail "no trainee brief: $line"
@@ -734,7 +734,7 @@ echo pass'
   assert_equal "$(qfield "$f" direct)" paid:glm
   assert_equal "$(qfield "$f" trainee)" ''
   line=$(grep -m1 'opencode run' "$NOTES_FIXTURE/calls.log")
-  [[ "$line" == *" srt --settings "*" </dev/null; rc=\$?; fleet-dispatch run-oomed d-one || { fleet-dispatch direct-land d-one --rc \$rc; }; tmux set-option -t \"\$TMUX_PANE\" @headless d-one 2>/dev/null; "* ]] || fail "no direct landing after the sandboxed run: $line"
+  [[ "$line" == *" srt --settings "*" </dev/null; rc=\$?; fleet-dispatch run-oomed d-one @"*" || { fleet-dispatch direct-land d-one --rc \$rc; }; tmux set-option -t \"\$TMUX_PANE\" @headless d-one 2>/dev/null; "* ]] || fail "no direct landing after the sandboxed run: $line"
   [[ "$line" != *"trainee-review"* ]] || fail "a direct run hands off to review: $line"
   assert_called 'model-lane log --item d-one --task Fix the menu border #pts/3 --lane trainee --by rule --picked glm --ran glm --harness paid --class fix/s'
 }

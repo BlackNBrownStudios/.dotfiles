@@ -383,8 +383,8 @@ kernel_oom() {
   [ -n "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md 2>/dev/null)" ] || fail "the gone run did not settle: $output"
 }
 
-# trainee_tail -- fix-crash is a trainee's run: run it, killed, with the tail sandbox_wrap puts after it, as its
-# pane on this machine does, in a linked worktree (w) that holds the half diff it left.
+# trainee_tail -- fix-crash is a trainee's run: run it, killed, on the pane line a sandboxed start composes for it
+# (sandbox_wrap, gateway_replay), on this machine, in a linked worktree (w) that holds the half diff it left.
 trainee_tail() {
   local m="$SANDBOX/main" cmd tail
   agent-queue set fix-crash trainee=paid:glm >/dev/null
@@ -394,7 +394,7 @@ trainee_tail() {
   echo '{"harnesses":{"paid":{"timeout_min":1}}}' > "$SANDBOX/tail-harnesses.json"
   cmd="sh -c 'exit 137'"
   HARNESSES="$SANDBOX/tail-harnesses.json" sandbox_wrap paid "$(agent-queue show fix-crash --json)" ses_tail '' '' glm
-  run bash -c "cd $(printf %q "$w") && bash -c $(printf %q "$cmd; $tail; }")"
+  run bash -c "cd $(printf %q "$w") && bash -c $(printf %q "$(gateway_replay "$cmd" "$tail" '' '' fix-crash true "$SANDBOX/srt.json")")"
 }
 
 # ar-11292: the tail is outside the run's agent scope, so it outlived the OOM kill and judged the half run before reap.

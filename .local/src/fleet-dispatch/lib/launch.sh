@@ -218,12 +218,14 @@ gateway_runenv() {
 # (a non-interactive shell's job ignores INT and QUIT) and zsh's niceness (bg_nice). The shell ignores
 # Ctrl-C only once the job is forked (bash's job could not undo an ignore it was started with), so a
 # Ctrl-C ends the job and the shell outlives it to run its EXIT trap.
+# The tail is outside the run's agent scope, so it outlives an OOM kill: it runs only when run-oomed finds
+# none since this line was composed; a killed run stays running for reap, which requeues it with oom:.
 gateway_replay() {
   local replay hup='trap "" HUP TERM; pkill -HUP -s $$; exit 129'
   replay="tmux set-option -t \"\$TMUX_PANE\" @headless $(printf '%q' "$5") 2>/dev/null; $3"
   replay="$replay AGENT_RUN_RESULT=\"\$(fleet-dispatch run-result $(printf '%q' "$5") 2>/dev/null)\" $4 $6"
   printf '%s' "trap $(printf '%q' "rm -f $(printf '%q' "$7")") EXIT; trap '$hup' HUP TERM;" \
-    ' [ -z "${ZSH_VERSION:-}" ] || setopt no_bg_nice; exec 3<&0;' " { trap - INT QUIT; $1; $2; $replay; }; } <&3 3<&- & trap '' INT QUIT; wait \$!"
+    ' [ -z "${ZSH_VERSION:-}" ] || setopt no_bg_nice; exec 3<&0;' " { trap - INT QUIT; $1; rc=\$?; fleet-dispatch run-oomed $(printf '%q' "$5") @$(date +%s) || { $2; }; $replay; }; } <&3 3<&- & trap '' INT QUIT; wait \$!"
 }
 
 # replay_record <harness> <item> <server> <session> [host] -- for a sandboxed harness, record the session
@@ -263,8 +265,6 @@ sandbox_wrap() {
     tail="fleet-dispatch trainee-review $(printf '%q' "$slug")"
     [ -z "${5:-}" ] || tail="fleet-dispatch direct-land $(printf '%q' "$slug") --rc \$rc"
   fi
-  # The tail is outside the run's agent scope, so it outlives an OOM kill: it judges only a run that was not one.
-  tail="rc=\$?; fleet-dispatch run-oomed $(printf '%q' "$slug") || { $tail; }"
 }
 
 # gateway_jail <run dir> <sid> -> two lines for a sandboxed run: the jail, the cleared env plus the run's
