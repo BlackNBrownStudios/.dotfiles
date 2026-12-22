@@ -253,6 +253,21 @@ close_self() {
   close_report "$(json_rows <<<"$row")"
 }
 
+# sess_store <op> [flag value | word]... -> `fleet-sessions store <op>`, the Rust core (the fleet crate's src/sessions/):
+# the git and forge helpers (repo_slug, forge_of, canonical_remote), the PR-queue reads (train_of, queued_in,
+# queue_place, merge_queued, refused_wait), the PR store and its fills, the PRs a session or its items hold and the handed-on reads (lib/core.sh pass_store: prs_fill, pr_states and the rest), PR proof (pr_made_here), the landing read of an open PR (lib/core.sh pr_owner), the run ledger reads (lib/core.sh pass_store: runs_all, branch_runs, gate_ci, open_pr_ci), the agent browsers' reap, the shepherd ledger and labels (lib/state.sh ledger_store), the fact reads that call nothing back (lib/core.sh:
+# activity_line, phases_word, store_tops), the pass's rows, each built in process from its sources to its bucket, fact and record (lib/state.sh pass, `store collect`), the bucket classifier (lib/core.sh session_bucket), the gate, wait, wake and handoff reads (lib/core.sh live_wait and the wrappers below it) and the views over the state document (lib/state.sh explain, close_view, list_view, worker_view, close_self_held), the close verdict over the rows (lib/state.sh close_verdicts). The front serves it natively and never checks
+# skew; its failure is the caller's (the unbuilt front: cargo build --release --locked --manifest-path
+# .local/src/fleet/Cargo.toml). The pass cache dirs and the settings are shell variables, so each call carries them as flags.
+sess_store() { "$SESSIONS_BIN/fleet-sessions" store "$@"; }
+
+# close_verdicts: rows (JSON) on stdin, each out with its `pct` and `close` (src/sessions/close.rs, the
+# close flow in fleet-states.md), under this pass's thresholds and, with CLOSE_SELF, that session asking.
+close_verdicts() {
+  sess_store close-verdict --idle-close "$FLEET_IDLE_CLOSE_MIN" --chat-close-h "$FLEET_CHAT_CLOSE_H" \
+    --keep-hand-open "$FLEET_KEEP_HAND_OPEN" ${CLOSE_SELF:+--self "$CLOSE_SELF"}
+}
+
 # close_report <row with its close verdict>: `<verdict>: <why>`, then its blockers, one a line; exit 0 only on now.
 close_report() {
   jq -r '"\(.close.verdict): \(.close.why)", ((.blockers // [])[] | "blocker: \(.)")' <<<"$1"
@@ -299,9 +314,7 @@ close_self_held() {
     | .blockers = (.blockers // [])
     | .blockers += (if $d > 0 and (.blockers | any(test("dirty file")) | not) then ["\($d) dirty file(s) here since the lease holder last read"] else [] end)
     | .blockers += (if $a > 0 and (.blockers | any(test("not on the default branch")) | not) then ["\($a) file(s) not on the default branch here since the lease holder last read"] else [] end)' <<<"$row")"
-  # bounded: a numeric setting
-  close_report "$(jq -c --argjson idle_close "$FLEET_IDLE_CLOSE_MIN" --argjson chat_close_h "$FLEET_CHAT_CLOSE_H" \
-    --arg self "$CLOSE_SELF" --arg keep_hand_open "$FLEET_KEEP_HAND_OPEN" "$CLOSE_JQ" <<<"$row")"
+  close_report "$(close_verdicts <<<"$row")"
 }
 
 # close_self_ticked: close --self on the lease holder, answered from this machine's own tick (state.json,
@@ -435,7 +448,7 @@ worker_state_push() {
 worker_view() { sess_store worker-view --me "${FLEET_HOST:-}" -- "$1" "$2"; }
 
 # json_rows: collect's rows on stdin -> one JSON object per row (the --json contract), each with
-# its close verdict (CLOSE_JQ). `by` is who started the session, the one field every live reader
+# its close verdict (close_verdicts). `by` is who started the session, the one field every live reader
 # takes: its item's `by` (agent-queue's items engine, fleet src/queue/items.rs derive_by), hand for a session with no item or an item that
 # names no origin (a --running record), null for the shepherd's own. `takeover_paged`: the shepherd paged the
 # human about this session's current fact after a failed takeover (a `page` line in $TAKEOVERS, keyed on sid and
@@ -444,11 +457,9 @@ worker_view() { sess_store worker-view --me "${FLEET_HOST:-}" -- "$1" "$2"; }
 # fleet-bench never counts it as a stall (ar-5878).
 json_rows() {
   # The rows' fields and what each joins to (the closes sent, the rows a source failed, the failed takeovers paged) are
-  # the Rust half (src/sessions/board.rs); the close verdict is CLOSE_JQ over each.
+  # src/sessions/board.rs; the close verdict over each is src/sessions/close.rs.
   sess_store json-rows --closed "$CLOSED" --takeovers "$TAKEOVERS" ${CACHE:+--blind "$CACHE/blind" --unreadable "$CACHE/unreadable"} |
-    # bounded: a numeric setting
-    jq -c --argjson idle_close "$FLEET_IDLE_CLOSE_MIN" --argjson chat_close_h "$FLEET_CHAT_CLOSE_H" \
-      --arg keep_hand_open "$FLEET_KEEP_HAND_OPEN" ${CLOSE_SELF:+--arg self "$CLOSE_SELF"} "$CLOSE_JQ"
+    close_verdicts
 }
 
 # overdue_of <now epoch> <rows file> <eta file> -> {session_id: verdict}: the one overdue rule, which
@@ -480,6 +491,8 @@ write_state() {
   local t="$1" rows="$2" json dir tmp asks prev stopped
   [ -f "$CACHE/eta" ] || eta_cells "$CACHE/eta.json" > "$CACHE/eta"
   json="$( [ -n "$rows" ] && json_rows <<<"$rows")"
+  # Rows in and none out is a failed read, not an empty fleet (a front older than this bash has no close-verdict).
+  [ -z "$rows" ] || [ -n "$json" ] || { echo "fleet-sessions: no row came through json_rows, $STATE_FILE kept" >&2; return 1; }
   [ -n "$json" ] && printf '%s\n' "$json"
   dir="$(dirname "$STATE_FILE")"
   mkdir -p "$dir" || return 1

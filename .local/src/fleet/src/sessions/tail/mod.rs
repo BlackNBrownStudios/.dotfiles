@@ -239,7 +239,7 @@ fn facts(c: &Cells, p22: &str, p23: &str, p24: &str, p25: &str) -> Facts {
     Facts::new(&a)
 }
 
-const HELD: &str = "is still open with every phase done or queued";
+pub(super) const HELD: &str = "is still open with every phase done or queued";
 
 /// The wake facts (an idle local session, or the one asking about itself), the
 /// bucket, a parked ask's note, its finished flag, a turn stopped on its own line, the blockers,
@@ -417,7 +417,7 @@ pub fn item_closed_pr(qrow: &str, slug: &str, r: &dyn Reads) -> Option<String> {
 
 /// item_failed_text: `text` with each own item held open with every phase done or queued whose
 /// recorded PR closed unmerged (item_closed_pr) named as failed: its land never happened, so the
-/// close verdict (CLOSE_JQ only-item) must not hand it to close_items_sample to move done ok, and
+/// close verdict (close.rs only-item) must not hand it to close_items_sample to move done ok, and
 /// the row reads STALLED on the fail (ar-8417: dotfiles-agent-49's PR #5233).
 pub fn item_failed_text(item_of: &str, qrow: &str, text: &str, r: &dyn Reads) -> String {
     let own = item_of.strip_prefix("own:").unwrap_or("");

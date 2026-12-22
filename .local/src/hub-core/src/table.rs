@@ -513,6 +513,7 @@ fn row_tables() -> Vec<PhoneTable> {
         phone_table::<crate::stages::Requirement>(),
         phone_table::<crate::departments::Product>(),
         phone_table::<crate::session_table::SessionRow>(),
+        phone_table::<crate::agent_lanes::Lane>(),
         phone_table::<crate::jobs::Job>(),
         phone_table::<crate::actions::Action>(),
         phone_table::<crate::alerts::Alert>(),

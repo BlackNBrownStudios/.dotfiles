@@ -24,6 +24,7 @@ pub(crate) fn kept(s: &AppState) -> Vec<&dyn Keep> {
         &queue::CANDIDATES,
         s.inbox.keep(),
         &costs::LAST,
+        &agent_lanes::LANES,
         &settings::LAST,
         &settings::PROJECTS,
         &settings::APPS,
@@ -133,6 +134,7 @@ pub(crate) async fn rest(s: Shared) {
         suites::keep_newest(s.queue.items().await).await
     });
     step!(s, "providers", infra::providers());
+    step!(s, "lanes", agent_lanes::current());
     step!(s, "board", board::joined(s.queue.reads().await));
     // After the slow reads it would hold up: a cold Coverage probes each URL up to 5 s.
     step!(s, "departments", departments::current());
@@ -170,6 +172,7 @@ mod tests {
                 "inbox",
                 "jobs",
                 "judge-eval",
+                "lanes",
                 "projects",
                 "queue",
                 "queue-candidates",

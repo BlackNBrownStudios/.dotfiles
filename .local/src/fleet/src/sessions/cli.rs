@@ -66,7 +66,7 @@
 //!   --stale-hours H` and `pr-stuck --stale-hours H`; with every `PASS_FLAGS` flag plus
 //!   `--edit-re RE`, `activity -- STATUS JOB DOING DIR BRANCH HEAD NOW`; and `phases-word -- PLAN
 //!   INPLAN DONE TOTAL`.
-//! - The tick reads (tick, board): `board-cells`, `json-rows`, `tick-log` (the ledger's flags, and the
+//! - The tick reads (tick, board): `board-cells`, `json-rows`, `close-verdict`, `tick-log` (the ledger's flags, and the
 //!   fleet lease it checks), `transitions`, `keep-blind`, `eta-cells`, `overdue` and `state-doc`,
 //!   whose words `cli/tick_cmd.rs` lists.
 //!
@@ -167,8 +167,8 @@ fn dispatch(c: &Call) -> Result<i32, String> {
             gitfacts_op(c)
         }
         "main-state" | "pr-stuck" | "activity" | "phases-word" => health_cmd::op(c),
-        "board-cells" | "json-rows" | "tick-log" | "transitions" | "keep-blind" | "eta-cells"
-        | "overdue" | "state-doc" => tick_cmd::op(c),
+        "board-cells" | "json-rows" | "close-verdict" | "tick-log" | "transitions"
+        | "keep-blind" | "eta-cells" | "overdue" | "state-doc" => tick_cmd::op(c),
         op => Err(format!("no op {op}")),
     }
 }
