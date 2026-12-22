@@ -102,7 +102,9 @@ JSON
 }
 
 @test "no CI reading keeps the PRs listed, their CI as ? and never as green or none" {
-  stub agent-core 'exit 64'
+  rm -f "$SANDBOX/bin/agent-core"
+  printf '#!/bin/sh\nexit 64\n' > "$SANDBOX/bin/agent-core"
+  chmod +x "$SANDBOX/bin/agent-core"
   run --separate-stderr "$PR_VIEWER" --list
   assert_success
   assert_output --partial 'failing one'

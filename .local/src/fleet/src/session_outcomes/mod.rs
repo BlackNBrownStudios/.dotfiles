@@ -1,6 +1,8 @@
 //! Session outcomes: agentctl-session-outcomes' reads of what happened. `headless-rows` and
-//! `transcript-reads` are native verbs (one fleet host runs them on another); the reads `run` and
-//! `backfill-harness` still make from bash come through `agentctl-session-outcomes store <op>`:
+//! `transcript-reads` are native verbs (one fleet host runs them on another), as are the readers of
+//! the outcomes store, `worst`, `ran`, `ended` and `card` ([`outcome_rows`], a module of its own so a
+//! caller of one read does not reach dispatch). The reads `run` and `backfill-harness` still make from
+//! bash come through `agentctl-session-outcomes store <op>`:
 //! - `due-rows SEEN ALL LANDED --now --days --vdays`: the registry lines on stdin due an observation.
 //! - `queue-index [--since DAY]`: what the queue knows of each session.
 //! - `queue-since DUE --now`: the day `queue-index` reads from for those rows.
@@ -9,27 +11,33 @@
 //! - `harness-of QUEUE`: stdin's rows, each with no harness given one by the same rule.
 //! - `headless-rows NOTES`: this machine's headless rows and every worker's; what went unread, a line
 //!   each, to the NOTES file.
-//! - `session-links PATH...`: the claude.ai/code session ids the transcripts there recorded.
+//! - `run-inputs WORK ALL --map --now --days --vdays`: the due rows' transcripts, PRs and links, left in
+//!   `run`'s WORK dir; stdout the count and the notes.
 
 pub mod due;
 pub mod headless;
 pub mod index;
+pub mod inputs;
 pub mod join;
 pub mod reads;
+mod workers;
 
 use crate::call::{self, Call};
 use crate::dispatch::{ladder, sys};
 use crate::front::Verb;
 use crate::json::{self, Value};
+use crate::outcome_rows::{self, account_dir, NAME};
 
 pub const TOOL: &str = "agentctl-session-outcomes";
-/// The name its notes go by, on stderr and in the run's line.
-pub const NAME: &str = "session-outcomes";
 
 /// The verbs that run natively; the rest are the bash entry's.
 pub const VERBS: &[(&str, Verb)] = &[
     ("headless-rows", headless::verb),
     ("transcript-reads", reads::verb),
+    ("worst", |a| outcome_rows::verb("worst", a)),
+    ("ran", |a| outcome_rows::verb("ran", a)),
+    ("ended", |a| outcome_rows::verb("ended", a)),
+    ("card", |a| outcome_rows::verb("card", a)),
 ];
 
 /// `agentctl-session-outcomes store <op>`.
@@ -43,6 +51,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "queue-index" => &["--since"],
         "queue-since" => &["--now"],
         "queue-join" => &["--map"],
+        "run-inputs" => &["--map", "--now", "--days", "--vdays"],
         _ => &[],
     };
     c.refuse_unless(|f| takes.contains(&f))?;
@@ -54,7 +63,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "queue-join" => join::queue_op(c),
         "harness-of" => join::harness_op(c),
         "headless-rows" => headless::op(c),
-        "session-links" => reads::links_op(c),
+        "run-inputs" => inputs::op(c),
         op => Err(format!("no op {op}")),
     }
 }
@@ -65,13 +74,8 @@ fn warn(msg: &str) {
 
 fn print(rows: &[Value]) {
     if !rows.is_empty() {
-        call::emit(lines(rows));
+        call::emit(crate::jsonl::text(rows));
     }
-}
-
-fn lines(rows: &[Value]) -> String {
-    let l: Vec<String> = rows.iter().map(Value::to_json).collect();
-    l.join("\n")
 }
 
 /// The first JSON value of a file the bash wrote; text that is not one is refused.

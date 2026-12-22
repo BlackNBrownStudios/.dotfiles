@@ -318,6 +318,6 @@ print(next(s for s in job["steps"] if s.get("name") == "Fast tier shard")["timeo
   done
   run --separate-stderr pr_ci verdict <<<'{}'
   assert_equal "$status:$output" '64:'
-  run --separate-stderr bare infra <<<'{"statusCheckRollup": []}'
+  run -127 --separate-stderr bare infra <<<'{"statusCheckRollup": []}'
   assert_equal "$status:$output" '127:'
 }

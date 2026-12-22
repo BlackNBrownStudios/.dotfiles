@@ -9,6 +9,7 @@ import functools
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -94,31 +95,73 @@ def runs(argv, t):
     return 0, json.dumps(rows, separators=(",", ":"))
 
 
-def chain_s(jobs):
+# measured: created_at less the last need's end was 0 s at p50 and 2 s at p99.9 of 80,092 jobs of
+# dotfiles' tests.yml, 2026-12-16 to 12-22.
+NEED_GAP = timedelta(seconds=2)
+
+
+def job_graphs(name):
+    """{workflow path: its jobs, each an (id, name, needs) tuple} of a GitHub repo's scheduled workflows
+    on the base branch, as the sync keeps them in STATE; {} when STATE is unreadable or lacks the repo."""
+    try:
+        with open(STATE) as f:
+            repos = json.load(f).get("repos", [])
+    except (OSError, ValueError, AttributeError):
+        return {}
+    entry = next((r for r in repos if r.get("repo", "").lower() == name.lower()), {})
+    return {w["path"]: tuple((j["id"], str(j["name"] or j["id"]), tuple(j["needs"])) for j in w["jobs"])
+            for w in entry.get("workflows", [])}
+
+
+@functools.cache  # a repo's runs list the same few names thousands of times
+def job_id(name, graph):
+    """The id of the graph's job that a run lists as `name`, None when none matches or two match as well.
+    A run fills in a name's ${{ }} parts, maybe with nothing, and leaves them raw on a skipped matrix; it
+    adds ` (<values>)` to a matrix job whose name has none, and ` / <job>` for a reusable workflow's. The
+    name with the most literal text wins, an exact one first; one that is all expression matches nothing,
+    as it would match everything."""
+    found = []
+    for jid, tmpl, _ in graph:
+        lit = re.split(r"\$\{\{.*?\}\}", tmpl)
+        if any(lit) and re.fullmatch(".*".join(map(re.escape, lit)) + r"( \(.*\))?( / .+)?", name):
+            found.append((tmpl == name, sum(map(len, lit)), jid))
+    top = max((f[:2] for f in found), default=None)
+    ids = [f[2] for f in found if f[:2] == top]
+    return ids[0] if len(ids) == 1 else None
+
+
+def chain_s(jobs, graph=()):
     """Seconds of one run attempt's critical chain with every queue taken out, or None when no job
-    both started and finished. GitHub creates a job when its needs finish, so a job's needs are among
-    the jobs that finished by its created_at: each job starts once the latest of those ends in this
-    queue-free replay, and runs for its own started_at to completed_at. A job none precedes starts at
-    its created_at, counted from the attempt's first job. Reading the needs from the times needs no
-    workflow file, so a run of an older job graph replays by its own. A re-run's attempt lists the jobs
-    it kept from the attempt before with the re-run's created_at and their old times, so a job that
-    ended before it was created ran earlier: here it is done at its created_at, with no work. Any job
-    that ended by a job's creation counts as a need, so a job outside its needs that ended later in the
-    replay can start it late: the chain is an upper bound on the queue-free one, never past the wall.
-    A need may be stamped a second after its dependent's creation (second-resolution times), hence
-    the one second of slack."""
-    spans = []
+    both started and finished: each job starts once the latest of its needs ends in this queue-free
+    replay, and runs for its own started_at to completed_at. GitHub creates a job as its last need
+    finishes, so its needs are among the jobs that finished by its created_at: of those, the ones
+    `graph` (job_graphs) names as its needs, and any the graph does not know. When the last of them
+    ended more than NEED_GAP before the job was created, or there are none, the graph is not this run's
+    (an older or edited one, a job inside a reusable workflow, none recorded), and every job that
+    finished by then counts. That is an upper bound, never past the wall, as a job outside its needs
+    that ends later in the replay can start it late. Why not that for every job: a slow rust job
+    counted ahead of the fast, ui and notes jobs, which never wait on it (ar-10772). A job none
+    precedes starts at its created_at, counted from the attempt's first job. A re-run's attempt lists
+    the jobs it kept from the attempt before with the re-run's created_at and their old times, so a job
+    that ended before it was created ran earlier: here it is done at its created_at, with no work. A
+    need may be stamped a second after its dependent's creation (second-resolution times), hence the
+    one second of slack."""
+    needs, spans = {jid: of for jid, _, of in graph}, []
     for j in jobs:
         c, s, e = when(j.get("created_at")), when(j.get("started_at")), when(j.get("completed_at"))
         if c and s and e:
-            spans.append((c, c, 0) if e < c else (c, e, max((e - s).total_seconds(), 0)))
+            took = 0 if e < c else max((e - s).total_seconds(), 0)
+            spans.append((c, max(c, e), took, job_id(j.get("name") or "", graph)))
     if not spans:
         return None
-    t0, done = min(c for c, _, _ in spans), []  # done: (real end, replayed end)
-    for c, e, took in sorted(spans, key=lambda x: (x[0], x[1])):
-        ready = max((end for real, end in done if real <= c + timedelta(seconds=1)), default=(c - t0).total_seconds())
-        done.append((e, ready + took))
-    return round(max(end for _, end in done))
+    t0, done = min(c for c, *_ in spans), []  # done: (real end, replayed end, job id)
+    for c, e, took, jid in sorted(spans, key=lambda x: x[:2]):
+        before = [d for d in done if d[0] <= c + timedelta(seconds=1)]
+        named = [d for d in before if d[2] is None or d[2] in needs[jid]] if jid else []
+        if not named or c - max(d[0] for d in named) > NEED_GAP:
+            named = before
+        done.append((e, max((d[1] for d in named), default=(c - t0).total_seconds()) + took, jid))
+    return round(max(end for _, end, _ in done))
 
 
 def work(argv, t):
@@ -138,10 +181,11 @@ def work(argv, t):
     jl, _, _ = read_ledger(f'"repo":"{name.lower()}"', JOBS_LEDGER, job_key,
                            pick=run_id_pick(ids)) if rows else ({}, 0, False)
     jl = jl or {}
+    graphs = job_graphs(name) if (forge or "github") == "github" else {}
     for r in rows:
         rec = jl.get((forge or "github", name.lower(), r["id"], r["attempt"])) or {}
         jobs = rec.get("jobs") if rec.get("complete") else None
-        r["work_s"] = chain_s(jobs) if jobs else None
+        r["work_s"] = chain_s(jobs, graphs.get(r.get("path"), ())) if jobs else None
         r["pool_queue_s"] = None if not jobs else [
             w for j in jobs if "self-hosted" in (j.get("labels") or []) and j.get("conclusion") != "skipped"
             for w in [wait_s(j.get("created_at"), j.get("started_at"))] if w is not None and w >= 0]

@@ -13,7 +13,7 @@ setup() {
   load '../helpers/settings_answers'
   sandbox_init basic
   export SETTINGS_OVERRIDES="$SANDBOX/overrides" SETTINGS_HISTORY="$SANDBOX/history.jsonl" \
-    SETTINGS_HOOK_REPORT="$SANDBOX/hook-report.jsonl" SETTINGS_NOW=1800000000 TZ=UTC
+    SETTINGS_NOW=1800000000 TZ=UTC
   unset CLAUDE_CODE_SESSION_ID CLAUDECODE CODEX_THREAD_ID GEMINI_CLI OPENCODE AGENT_QUEUE_ITEM
   seed_runner_confs
   settings_answers_seed
@@ -45,7 +45,6 @@ setup() {
     .config/claude-acct/sources
     .config/fleet-dispatch/classes.json
     .config/fleet-dispatch/kinds.json
-    .config/fleet-dispatch/workers.json
     tests/fixtures/settings/settings.json
   )
   run bash -c 'grep -o "<repo>/[A-Za-z0-9._][A-Za-z0-9._/-]*" "$1" | sed "s,^<repo>/,," | LC_ALL=C sort -u' _ "$FIXTURE"

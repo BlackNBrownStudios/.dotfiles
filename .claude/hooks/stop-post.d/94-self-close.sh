@@ -37,9 +37,6 @@ command -v jq >/dev/null 2>&1 || exit 0
 hook_payload || exit 0
 hook_context "$PAYLOAD"
 case "$SID" in ''|*/*|.|..) exit 0 ;; esac
-# hook.self-close.MODE report: the block is still printed (pre-stop-checks logs it and lets the Stop through),
-# but the item is not claimed and the once-per-session marker is not written.
-MODE=$(agent-core settings hook-mode self-close 2>/dev/null || echo deny)
 
 SPIN_DIR="${AGENT_SPIN_DOWN_DIR:-$(store_dir spin-down)}" || exit 0
 [ -f "$SPIN_DIR/$SID.request" ] && exit 0
@@ -82,11 +79,9 @@ esac
 
 verdict=$("${FLEET_SESSIONS_BIN:-fleet-sessions}" close --self "$SID" 2>/dev/null) ||
   { why "close --self: $(head -n1 <<<"${verdict:-no verdict}")"; exit 0; }
-if [ "$MODE" != report ]; then
-  [ "$by" != session ] || "${AGENT_QUEUE_BIN:-agent-queue}" claim "$item" --sid "$SID" >/dev/null 2>&1 || true
-  mkdir -p "$MARKS" 2>/dev/null && : > "$MARKS/$SID"
-  find "$MARKS" -type f -mtime +7 -delete 2>/dev/null || true
-fi
+[ "$by" != session ] || "${AGENT_QUEUE_BIN:-agent-queue}" claim "$item" --sid "$SID" >/dev/null 2>&1 || true
+mkdir -p "$MARKS" 2>/dev/null && : > "$MARKS/$SID"
+find "$MARKS" -type f -mtime +7 -delete 2>/dev/null || true
 
 # gate: hook-stop-self-close
 jq -n --arg i "$item" --arg v "$(head -n1 <<<"$verdict")" '{decision: "block", reason: (

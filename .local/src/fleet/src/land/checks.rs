@@ -39,7 +39,7 @@ use std::time::Instant;
 
 use super::cli::NO_ANSWER;
 use super::plumb::lastline;
-use super::pr::{gh, gh_out, reaped, Pr, PR_FLAGS};
+use super::pr::{gh, gh_out, pause, reaped, Pr, PR_FLAGS};
 use crate::call::{emit, need, strs, Call};
 use crate::json::{self, Value};
 
@@ -99,7 +99,7 @@ fn watch(w: &mut impl Watch, secs: u64, poll: u64) -> (i32, Option<String>) {
     }
 }
 
-/// The watch on the live forge: gh through the `timeout` and `sleep` programs, the landing's clock.
+/// The watch on the live forge: gh through the `timeout` program, the landing's clock.
 struct Live<'a> {
     pr: &'a Pr,
     clock: String,
@@ -141,8 +141,7 @@ impl Watch for Live<'_> {
     }
 
     fn sleep(&mut self, s: u64) {
-        // The sleep binary, so the suite's fake sleep sees it.
-        let _ = crate::status(Command::new("sleep").arg(s.to_string()));
+        pause(s);
     }
 }
 

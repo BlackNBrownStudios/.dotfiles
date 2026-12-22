@@ -8,6 +8,14 @@ use super::prs_store::Labels;
 use std::io::Write;
 use std::path::Path;
 
+/// The label of a waiter seated ahead of claim order (gate-line.py URGENT), read for a held PR's
+/// place in the queue (prs_store queue_place).
+const URGENT_LABEL: &str = "landing-urgent"; // mechanism: gate-line.py's label name
+/// Seconds a repo's default branch is reused across passes. It was one `gh repo view` per repo per
+/// pass (287 of the 4,651 calls in the hour the budget ran out, 2026-11-13 05:35Z) for a name that
+/// changes about never; the canonical remote's HEAD symref is the offline fallback either way.
+const BASE_TTL_SECS: u64 = 3600; // mechanism: a cache age, not a policy
+
 #[derive(Clone, Copy)]
 pub struct Pass<'a> {
     pub cache: &'a str,
@@ -22,17 +30,12 @@ pub struct Pass<'a> {
     pub train_branch: &'a str,
     pub slot_label: &'a str,
     pub queue_label: &'a str,
-    pub urgent_label: &'a str,
     /// The project map remote::checkout_store_key reads for the store's Forgejo host (SO_PROJECT_MAP).
     pub map: &'a str,
     /// fleet-worker-panel.sh, the one home of a branch's ahead paths (ahead_paths).
     pub panel_lib: &'a str,
     /// Seconds a gh answer is reused across passes (FLEET_MAIN_TTL).
     pub ttl: u64,
-    /// Seconds a default branch is reused across passes (FLEET_BASE_TTL).
-    pub base_ttl: u64,
-    /// Minutes a green PR may sit untouched and still be carried (FLEET_GREEN_IDLE_MIN).
-    pub idle_min: i64,
     /// The tag ERE of a board row that waits on a gate (plan-phases.sh BOARD_GATED_RE).
     pub gated_re: &'a str,
 }
@@ -59,7 +62,7 @@ impl Pass<'_> {
         Labels {
             train: self.train_branch,
             queue: self.queue_label,
-            urgent: self.urgent_label,
+            urgent: URGENT_LABEL,
             slot: self.slot_label,
         }
     }
@@ -68,7 +71,7 @@ impl Pass<'_> {
         Base {
             cache: self.cache,
             main_cache: self.main_cache,
-            ttl: self.base_ttl,
+            ttl: BASE_TTL_SECS,
         }
     }
 

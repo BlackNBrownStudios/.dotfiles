@@ -1,5 +1,5 @@
 //! The context a verb runs on, read once at its start: the environment defaults (defaults.conf,
-//! each with its why), the pass timing and session budgets (settings runner.shepherd.*), the
+//! each with its why), the pass debounce (a setting, runner.shepherd.*), the
 //! stores, and the pass's tmux place. The env wins over a default whenever it is set and not
 //! empty, as the bash entry's `: "${KEY:=default}"` had it, so a test or a hand run sets any of them.
 
@@ -9,19 +9,6 @@ use crate::acct::accounts::env_set;
 use std::path::PathBuf;
 
 const ENV_DEFAULTS: &str = include_str!("defaults.conf");
-
-/// The settings every verb reads (runner.shepherd.FLEET_SHEPHERD_<key>), in the order the loader
-/// prints them; STUCK_MIN is read by `stuck` itself, but a broken one stops every verb, as it did.
-const SETTINGS: [&str; 8] = [
-    "DEBOUNCE_MIN",
-    "UNHANDLED_MIN",
-    "NUDGE_GAP_MIN",
-    "STUCK_MIN",
-    "BUDGET_S",
-    "BUDGET_M",
-    "BUDGET_L",
-    "BUDGET_USD",
-];
 
 /// defaults.conf's value of `key` with `{state}` filled in; None for a key it does not carry.
 fn default_of(key: &str) -> Option<String> {
@@ -49,20 +36,18 @@ pub fn whole(key: &str) -> Result<i64, String> {
         .ok_or(format!("{key} is not a whole number: {v:?}"))
 }
 
-/// The eight settings and the idle close minutes, read in process (agent_core::settings): the env's
-/// FLEET_IDLE_CLOSE_MIN wins over the setting session.FLEET_IDLE_CLOSE_MIN, for a test. Err is the
-/// exit code once the settings layer has said why on stderr.
-fn settings(local: &std::path::Path) -> Result<(Vec<String>, String), i32> {
+/// The debounce setting and the idle close minutes, read in process (agent_core::settings): the
+/// env's FLEET_IDLE_CLOSE_MIN wins over the setting session.FLEET_IDLE_CLOSE_MIN, for a test. Err is
+/// the exit code once the settings layer has said why on stderr.
+fn settings(local: &std::path::Path) -> Result<(String, String), i32> {
     use agent_core::settings::{say, Settings};
     let fail = |e: String| {
         say("fleet-shepherd", &e);
         1
     };
     let s = Settings::from_env(&agent_core::settings::checkout(local)).map_err(fail)?;
-    let v = SETTINGS
-        .iter()
-        .map(|k| s.require(&format!("runner.shepherd.FLEET_SHEPHERD_{k}")))
-        .collect::<Result<Vec<_>, _>>()
+    let debounce = s
+        .require("runner.shepherd.FLEET_SHEPHERD_DEBOUNCE_MIN")
         .map_err(fail)?;
     let idle = env_set("FLEET_IDLE_CLOSE_MIN").unwrap_or_else(|| {
         s.get("session.FLEET_IDLE_CLOSE_MIN").unwrap_or_else(|e| {
@@ -70,7 +55,7 @@ fn settings(local: &std::path::Path) -> Result<(Vec<String>, String), i32> {
             String::new()
         })
     });
-    Ok((v, idle))
+    Ok((debounce, idle))
 }
 
 /// The tmux server the pass session lives on: FLEET_SHEPHERD_SERVER, else the one tmux-world
@@ -105,17 +90,13 @@ impl Ctx {
     pub fn load() -> Result<Ctx, i32> {
         let local = crate::front::local().map_err(|e| ledger::die(&e))?;
         let bin = local.join("bin");
-        let (s, idle) = settings(&local)?;
+        let (debounce, idle) = settings(&local)?;
         let idle_close_min = idle_min(&idle)?;
-        let set = |k: &str| s[SETTINGS.iter().position(|x| *x == k).unwrap_or(0)].clone();
-        let mins = |k: &str| -> Result<i64, i32> {
-            let v = set(k);
-            v.parse().map_err(|_| {
-                ledger::die(&format!(
-                    "runner.shepherd.FLEET_SHEPHERD_{k} is {v:?}, not whole minutes"
-                ))
-            })
-        };
+        let debounce_min = debounce.parse().map_err(|_| {
+            ledger::die(&format!(
+                "runner.shepherd.FLEET_SHEPHERD_DEBOUNCE_MIN is {debounce:?}, not whole minutes"
+            ))
+        })?;
         let w = |k: &str| whole(k).map_err(|e| ledger::die(&e));
         let session = value("FLEET_SHEPHERD_SESSION");
         Ok(Ctx {
@@ -126,24 +107,18 @@ impl Ctx {
             idle_close_min,
             takeover_min: w("FLEET_SHEPHERD_TAKEOVER_MIN")?,
             takeover_tries: w("FLEET_SHEPHERD_TAKEOVER_TRIES")?,
-            budget_s: set("BUDGET_S"),
-            budget_m: set("BUDGET_M"),
-            budget_l: set("BUDGET_L"),
-            budget_usd: set("BUDGET_USD"),
             budget_extend: w("FLEET_SHEPHERD_BUDGET_EXTEND")?,
             quarantine: PathBuf::from(value("FLEET_SHEPHERD_QUARANTINE")),
             shared_project: value("FLEET_SHARED_RED_PROJECT"),
             server: server(&session),
             window: value("FLEET_SHEPHERD_WINDOW"),
             needs_nudge_min: w("FLEET_SHEPHERD_NEEDS_NUDGE_MIN")?,
-            nudge_gap_min: mins("NUDGE_GAP_MIN")?,
             limit_idle: w("FLEET_SHEPHERD_LIMIT_IDLE")?,
             landing_wait_min: w("FLEET_SHEPHERD_LANDING_WAIT_MIN")?,
             critical_min: w("FLEET_SHEPHERD_CRITICAL_MIN")?,
             ghost_age_h: w("FLEET_SHEPHERD_GHOST_AGE_H")?,
             parked_dir: agent_core::store::env_dir("CLAUDE_ACCT_PARKED_DIR", "parked"),
-            unhandled_min: mins("UNHANDLED_MIN")?,
-            debounce_min: mins("DEBOUNCE_MIN")?,
+            debounce_min,
             tick_slack_min: w("FLEET_SHEPHERD_TICK_SLACK_MIN")?,
             skip_max_min: w("FLEET_SHEPHERD_SKIP_MAX_MIN")?,
             functions: env_set("FLEET_LEAD_FUNCTIONS")

@@ -6,6 +6,7 @@ use super::conf;
 use super::io::{self, Cache, Temp};
 use crate::bench::{sources, sources_read};
 use crate::clock;
+use crate::hosts::lease_tool;
 use crate::json;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -187,34 +188,12 @@ pub fn state_file() -> Result<PathBuf, String> {
         .ok_or_else(|| "agent-core state file failed".to_string())
 }
 
-/// The short name of this machine: `$FLEET_HOST`, else its hostname up to the first dot.
-fn this_host() -> String {
-    if let Some(h) = std::env::var("FLEET_HOST").ok().filter(|v| !v.is_empty()) {
-        return h;
-    }
-    let name = fs::read_to_string("/proc/sys/kernel/hostname")
-        .ok()
-        .or_else(|| io::command_ok(&["hostname"]))
-        .unwrap_or_default();
-    name.trim()
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .to_string()
-}
-
-/// The fleet lease tool: FLEET_LEASE, else `fleet-lease`.
-pub fn lease() -> String {
-    std::env::var("FLEET_LEASE")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| "fleet-lease".into())
-}
-
 /// chain.sh `holder_remote`: the lease holder's name when another machine holds it.
 pub fn holder_remote() -> Option<String> {
-    let h = io::command_ok(&[&lease(), "holder"])?.trim().to_string();
-    (!h.is_empty() && h != this_host()).then_some(h)
+    let h = io::command_ok(&[&lease_tool(), "holder"])?
+        .trim()
+        .to_string();
+    (!h.is_empty() && h != crate::hosts::this_host()).then_some(h)
 }
 
 /// The holder's shell for `holder_ingest`: the record as a path under its own home, whole or only the

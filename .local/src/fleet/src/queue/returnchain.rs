@@ -20,7 +20,7 @@ use super::story::Real;
 use super::storyfile::Filing;
 use super::storyops::file_with;
 use super::writers::{self, Pending};
-use super::{board, plan, store, takes};
+use super::{plan, store, takes, waitpath};
 use crate::ere::digits;
 use crate::json;
 use project_map::Registry;
@@ -259,7 +259,7 @@ fn back(s: &Setting, r: &Ret, links: &[Link], why: &str) -> Result<i32, i32> {
             if !ok {
                 rc = 1;
             }
-        } else if !l.row.is_empty() && !row_back(r, l, &acyclic(l, &gates), why, did) {
+        } else if !l.row.is_empty() && !row_back(r, l, &acyclic(&s.dir, l, &gates), why, did) {
             rc = 1;
         }
     }
@@ -293,20 +293,21 @@ fn filed_afters(filed: &HashMap<String, String>, after: &str, gates: &str) -> (S
     (out, ok)
 }
 
-/// `gates` without each after/<id> whose row already waits on the item's own row through the board's open rows
-/// (board::after_cycle): that gate closes a cycle none of its rows could start from, so it is refused, said.
-fn acyclic(l: &Link, gates: &str) -> String {
+/// `gates` without each after/<id> whose row already waits on the item or its row, through the queue's items and
+/// the board's open rows (waitpath::cycle): that gate closes a cycle none of its rows could start from, so it is refused, said.
+fn acyclic(dir: &Path, l: &Link, gates: &str) -> String {
     let (sheet, own) = setrows::split(&l.row);
+    let names = [own.to_string(), l.slug.clone()];
     let kept: Vec<&str> = gates
         .split_whitespace()
         .filter(|g| {
             let Some(id) = g.strip_prefix("after/") else {
                 return true;
             };
-            let Some(path) = board::after_cycle(board::NOTES, &l.prof, id, own) else {
+            let Some(path) = waitpath::cycle(dir, &l.prof, id, &names) else {
                 return true;
             };
-            eprintln!("agent-queue: {}: refused {g} on its row {own} on {sheet}: it closes a cycle ({path}), so none of those rows would ever start", l.slug);
+            eprintln!("agent-queue: {}: refused {g} on its row {own} on {sheet}: it closes a cycle ({path}), so none of them would ever start", l.slug);
             false
         })
         .collect();

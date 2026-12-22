@@ -15,13 +15,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 pub const VERBS: &[(&str, Verb)] = &[
-    ("verdicts", |_| {
-        lines(latest(None).and_then(|r| Ok(reads::verdict_lines(&r, &plan_rules()?))))
-    }),
+    ("verdicts", |_| lines(verdicts())),
     ("report", |_| {
         lines(latest(None).and_then(|r| Ok(reads::report_lines(&r, &sig()?))))
     }),
     ("item-tier", item_tier),
+    ("record", crate::dispatch::record::verb),
     ("stopped", stopped),
     ("adopt-prs", crate::dispatch::adopt::verb),
     ("validate", crate::dispatch::validate::verb),
@@ -58,6 +57,18 @@ fn plan_rules() -> Result<String, i32> {
         say("fleet-dispatch", &e);
         EX_CONFIG
     })
+}
+
+/// `verdicts`: each row's latest verdict as a compact JSON line (reads::verdict_lines).
+pub fn verdicts() -> Result<Vec<String>, i32> {
+    Ok(reads::verdict_lines(&latest(None)?, &plan_rules()?))
+}
+
+/// The bash entry of the checkout this binary runs from, for the verbs still bash: a tool of this
+/// crate runs one through it, never through whatever `fleet-dispatch` its PATH names.
+pub fn bash_entry() -> Result<PathBuf, String> {
+    let exe = crate::front::own_exe().map_err(|e| e.to_string())?;
+    Ok(crate::front::bash_dir(&exe, "fleet-dispatch")?.join("fleet-dispatch"))
 }
 
 /// `latest_verdicts`: each row's latest verdict of `file` (none: the store's) as a JSON line;
@@ -170,22 +181,30 @@ fn item_tier(args: &[String]) -> i32 {
     0
 }
 
+/// What holds the whole dispatch, as `stopped` says it (`json`: its object); none while it runs.
+pub fn stopped_line(json: bool) -> Result<Option<String>, i32> {
+    let min = conf()?.whole("DISPATCH_STARVED_MIN").map_err(|e| {
+        say("fleet-dispatch", &e);
+        EX_CONFIG
+    })?;
+    let held = crate::proof::held(&crate::proof::Env::from_env(), "fleet-dispatch");
+    Ok(crate::stopped_line::stopped(
+        held.as_deref(),
+        crate::clock::now(),
+        min,
+        json,
+    ))
+}
+
 fn stopped(args: &[String]) -> i32 {
     let json = args.first().is_some_and(|a| a == "--json");
-    let min = match conf().and_then(|c| {
-        c.whole("DISPATCH_STARVED_MIN").map_err(|e| {
-            say("fleet-dispatch", &e);
-            EX_CONFIG
-        })
-    }) {
-        Ok(m) => m,
+    let line = match stopped_line(json) {
+        Ok(l) => l,
         Err(rc) => return rc,
     };
-    let held = crate::proof::held(&crate::proof::Env::from_env(), "fleet-dispatch");
-    let mut rc = 0;
-    if let Some(line) = reads::stopped(held.as_deref(), crate::clock::now(), min, json) {
+    let rc = i32::from(line.is_some());
+    if let Some(line) = line {
         println!("{line}");
-        rc = 1;
     }
     if !json {
         let out: Vec<String> = stage_rows()

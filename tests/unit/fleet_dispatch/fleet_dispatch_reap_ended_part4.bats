@@ -213,7 +213,7 @@ case "$*" in *statusCheckRollup,mergeable*) l=$(head -n 1 "$NOTES_FIXTURE/pr.seq
   run cmd_reap
   refute_output --partial 'land queue item fix-crash'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
-  grep -q "queue item fix-crash: PR o/game#12 read OPEN - $h2 NONE live" "$FLEET_DISPATCH_JOURNAL" || fail 'no log line for the moved reading'
+  grep -q "queue item fix-crash: PR o/game#12 read OPEN - $h2 NONE - - - live" "$FLEET_DISPATCH_JOURNAL" || fail 'no log line for the moved reading'
   # Cut on runner timeouts at the reap's start, at a new head by the time it is acted on: no rerun of the old head's
   # jobs. Where both reads agree, the rerun runs (fleet_dispatch_reap_pr_part4.bats, runner timeouts).
   printf 'OPEN - %s INFRA MERGEABLE 101 -\nOPEN - %s INFRA MERGEABLE 102 -\n' "$h1" "$h2" > "$NOTES_FIXTURE/pr.seq"
