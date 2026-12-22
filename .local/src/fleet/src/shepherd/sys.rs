@@ -105,7 +105,7 @@ pub fn tool_both(c: Call) -> Out {
 fn kept(r: Ran) -> Out {
     Out {
         rc: r.rc,
-        out: text(r.out.as_bytes()),
+        out: r.out.trim_end_matches('\n').to_string(),
     }
 }
 
