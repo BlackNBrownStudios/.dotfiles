@@ -103,10 +103,10 @@ vague_edit() {
   local from="$1" raw="$2" text="$3" reply="$4"
   if [ "$DRY" = 1 ]; then printf 'would edit [%s] %s -> %s\n' "$from" "$text" "$reply"; return 0; fi
   if [ "$from" = outbox ]; then
-    notes outbox edit --exact --to "$reply" -- "$raw" >/dev/null
+    notes outbox edit --exact --to="$reply" -- "$raw" >/dev/null
   else
     # an outbox edit records the old words as dropped itself; a sheet's inbox edit does not
-    notes ptask "$from" --exact inbox edit --to "$reply" -- "$raw" >/dev/null && note dropped "$from" "edited by the vague ask's answer" "$text"
+    notes ptask "$from" --exact inbox edit --to="$reply" -- "$raw" >/dev/null && note dropped "$from" "edited by the vague ask's answer" "$text"
   fi || {
     say "$from: not edited, left: $text"
     note refused "$from" "the vague ask's answer could not be applied" "$text"
@@ -169,10 +169,12 @@ vague_replies() {
 
 # vague_answer <id>: the person's answer to a vague ask (ask-resume runs this through --answer, no
 # model). `drop` alone drops every line; otherwise each line's entry says its new words or `drop`.
-# A line the answer names no entry for stays as it was, left with why. Returns 1 when a line could
+# A line the answer names no entry for, or repeats the words of, stays as it was, left with why: an
+# edit to the same words would be applied again each sweep. Returns 1 when a line could
 # not be settled. ask-resume does not read that: the next sweep's vague_expire tries the line again.
 vague_answer() {
   local id="$1" show ans first n i from text open reply whole="" rec before="$FAILED"
+  local -a words=()
   local -A rep=()
   show="$(agent-ask show "$id" 2>/dev/null)" || { say "ask $id: cannot read it"; return 1; }
   ans="$(sed -n 's/^answer: //p' <<<"$show" | awk 'NR==1')"
@@ -189,9 +191,12 @@ vague_answer() {
   while IFS=$'\x1f' read -r _ i from text open _; do
     [ "$open" = true ] || continue
     vague_find "$id" "$from" "$text" || continue
-    reply="${rep[$i]:-}"; reply="$(tr -d '[:cntrl:]' <<<"$reply")"
+    # spaced as `notes` writes a line's words, so blank and repeated words are seen here
+    read -ra words <<<"$(tr -d '[:cntrl:]' <<<"${rep[$i]:-}")"; reply="${words[*]}"
     if [ "$whole" = drop ] || [ "$(awk '{print tolower($1)}' <<<"$reply" | tr -cd 'a-z0-9_-')" = drop ]; then
       drop_session "$from" "$VAGUE_RAW" "$text" "vague (ask $id answered drop)" || true
+    elif [ "$reply" = "$text" ]; then
+      left "$from" "$text" "ask $id's answer repeats the line"
     elif [ -n "$reply" ]; then
       if vague_edit "$from" "$VAGUE_RAW" "$text" "$reply"; then ANSWERED=$((ANSWERED + 1)); fi
     else

@@ -82,6 +82,23 @@ vague_setup() {
   grep -q 'rename the boss to Gus' "$NOTES_FIXTURE/prompt.txt" || fail "the edited line was not routed: $(cat "$NOTES_FIXTURE/prompt.txt")"
 }
 
+@test "vague: an answer starting with a dash is applied, and one repeating a line's words leaves it" {
+  vague_setup
+  run "$TRIAGE"
+  assert_success
+  id="$(the_ask_id)"
+  agent-ask answer "$id" "1: - rename the menu; 2: fix  it; 3: - the menu flickers"
+  run "$TRIAGE" --answer "$id"
+  assert_success
+  run notes outbox list
+  assert_output --partial '- rename the menu'
+  assert_output --partial 'fix it'
+  run inbox
+  assert_output --partial '- the menu flickers'
+  [ -z "$(record refused)" ] || fail "$(record refused)"
+  record left | grep -q "ask $id's answer repeats the line | fix it" || fail "$(record left)"
+}
+
 @test "vague: an answer of drop alone drops every line of the ask" {
   vague_setup
   run "$TRIAGE"
