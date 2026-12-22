@@ -167,7 +167,7 @@ row() { jq -c --arg k "$1" --arg key "$2" '.rows[] | select(.kind==$k and .key==
 @test "bypass: a match written over several lines is dated by its commit too" {
   export CLAUDE_SKILLS="$SANDBOX/skills" XDG_CACHE_HOME="$SANDBOX/cache"
   mkdir -p "$CLAUDE_SKILLS/one-shot"
-  printf '%s\n' '---' 'name: one-shot' 'description: x' 'metadata:' '  replaces:' '    - match: |-' '        (?x)' '        gh\s+run' '        \s+(?:watch|[w]atch)$?' '      use: gh-run-wait' '---' > "$CLAUDE_SKILLS/one-shot/SKILL.md"
+  printf '%s\n' '---' 'name: one-shot' 'description: x' 'metadata:' '  replaces:' '    - match: |-' '        (?x)' '        gh\s+run' '        \s+(?:watch|[w]atch)(?=\s|$)' '      use: gh-run-wait' '---' > "$CLAUDE_SKILLS/one-shot/SKILL.md"
   git -C "$CLAUDE_SKILLS" init -q
   git -C "$CLAUDE_SKILLS" add one-shot/SKILL.md
   GIT_COMMITTER_DATE='2026-10-20T12:00:00Z' git -C "$CLAUDE_SKILLS" -c user.name=t -c user.email=t@t commit -qm row
