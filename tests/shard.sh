@@ -272,6 +272,7 @@ pool_seats() {
   done
   echo "$k"
 }
+
 # pool_ceiling <full> -> how many pool shards the pool budget's growth may split one run into: a full
 # pick's with a live hosted count (load past that gets added hosted shards, which queue there when no
 # slot is free), or -1, no limit, with no count. It bounds one run's split, never what other runs
