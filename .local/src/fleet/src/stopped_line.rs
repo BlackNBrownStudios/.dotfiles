@@ -43,8 +43,6 @@ pub fn held_clears(why: &str) -> &'static str {
         "Clears when fleet-shepherd infra reads the k3s cluster green"
     } else if at("fleet-assess says HOLD") || at("load ") || at("machine pace") {
         "Clears when the machine's load falls"
-    } else if at("github budget") {
-        "Clears when the GitHub API budget refills"
     } else if at("budget: could not judge") {
         "Clears when dispatch-judge's daily budget resets"
     } else {

@@ -448,9 +448,9 @@ cmd_trainee_reject() {
 }
 
 # trainee_floor_why -> FLOOR_WHY, why the trainee floor is shut now (no trainee: lane, else floor_gate's
-# answer on the trainee's own resources, TRAINEE_GATE=1: the agent-hold, the gateway and the
-# GitHub budget; no Claude account, no load here), empty when it may start; trainee-pool reads it too,
-# so the readout and the pass say one thing.
+# answer on the trainee's own resources, TRAINEE_GATE=1: the agent-hold and the gateway; no
+# Claude account, no load here), empty when it may start; trainee-pool reads it too, so the readout and
+# the pass say one thing.
 trainee_floor_why() {
   trainee_load
   jq -e '[.candidates[]?.harness] | length > 0' <<<"$TRAINEE_CONF" >/dev/null 2>&1 ||
@@ -497,7 +497,7 @@ trainee_floor_start() {
   trainee_floor_why; why=$FLOOR_WHY
   # No trainee lane (candidates: []) is the floor's off switch: nothing of it starts, claude's part included.
   [ "${#hs[@]}" -gt 0 ] || { rm -f "$TRAINEE_DRY"; trainee_floor_log "shut, $why"; return "$FLOOR_SHUT"; }
-  # The batch review and a trainee PR's owner run on claude under claude's own gates (hold, restore walk, github budget,
+  # The batch review and a trainee PR's owner run on claude under claude's own gates (hold, restore walk,
   # this machine's pace, readable account usage), never FLOOR_WHY's gateway or cluster gate (ar-10580). With no account
   # room the owner waits in route and the batch review goes to reviewer_fallback (trainee_reviewer_pin).
   [ -z "$why" ] || { slots="the trainee floor is shut"; cwhy=$(TRAINEE_GATE=1 gate); [ -z "$cwhy" ] || cwait=$cwhy; }; cwhy=${cwhy:-$(machine_here_why)}

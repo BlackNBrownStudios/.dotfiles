@@ -12,7 +12,6 @@ restore	item	a restore walk is reopening sessions
 room	item	no account has room and no other source has room either
 usage	item	account usage is unreadable
 machine	item	this machine's load or pace holds starts here, and no fleet worker takes the item
-github	item	the GitHub API budget is low or unreadable
 units	item	the item needs more run units than are free
 login	item	the item needs a cluster login where it would be placed
 scope	item	the item's PR changes .github/workflows and no host whose gh token holds the workflow scope takes it

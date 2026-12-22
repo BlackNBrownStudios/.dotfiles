@@ -886,13 +886,12 @@ INBOX_SHAPE_JQ='.[]? | select(.text | test($shape; "i"))
 # inbox-shape-<key>.md in the project's directory of the plans store (store_dir plans), whose session plans the line in S or M phases, queues that plan and
 # takes the line off the Inbox. <key> hashes the project and the line's words without its tags, so a tag triage or a
 # person adds keeps the key, and the item is the plan's phase 1 (inbox-shape-<key>-p1): a line with one, open or
-# closed, gets none. At most DISPATCH_EXIT_MAX adds a pass (0 is no cap), as route_rows' moves; the rest wait for the
-# next. An add agent-queue refuses is logged, its plan removed so no other filer reads it, and tried again next pass.
+# closed, gets none. An add agent-queue refuses is logged, its plan removed so no other filer reads it, and tried again next pass.
 # A project switched `inbox off` (no sweep reads its Inbox) or off dispatch (DISPATCH_OFF_PROJECTS) is left; a
 # switch read that fails reads no Inbox, never every one. Whoever files the line first (inbox-plan, once intake
 # runs, or this item's session) takes it off the Inbox; the other finds it gone and files nothing.
 inbox_plan_items() {
-  local board sw lines line prof p text words slug plan out rc n=0 tries=0
+  local board sw lines line prof p text words slug plan out rc n=0
   sw=$(dispatch_switches 2>/dev/null) || { say "inbox plan: the project switches could not be read, so no Inbox is read"; return 0; }
   board=$(notes board --json 2>/dev/null) && [ -n "$board" ] || { say "inbox plan: notes board --json failed"; return 0; }
   lines=$(while IFS=$'\x1f' read -r prof p; do
@@ -901,11 +900,9 @@ inbox_plan_items() {
     done < <(jq -r '.projects[]? | select((.inbox // 0) > 0) | [(.profile // ""), .project] | join("\u001f")' <<<"$board"))
   while IFS= read -r line; do
     [ -n "$line" ] || continue
-    [ "$DISPATCH_EXIT_MAX" = 0 ] || [ "$tries" -lt "$DISPATCH_EXIT_MAX" ] || break
     IFS=$'\x1f' read -r p text words < <(jq -r '[.project, .text, .words] | join("\u001f")' <<<"$line")
     slug="inbox-shape-$(printf '%s\t%s' "$p" "$words" | sha1sum | cut -c1-10)"
     ! agent-queue show "$slug-p1" --json </dev/null >/dev/null 2>&1 || continue
-    tries=$((tries + 1))
     plan="$(store_dir plans --write)/$p/$slug.md" || { say "inbox plan: the plans store did not resolve"; return 0; }
     mkdir -p "${plan%/*}" && inbox_shape_plan "$line" > "$plan" || { say "inbox plan: could not write $plan"; continue; }
     out=$(AGENT_QUEUE_START=0 agent-queue add --plan "$plan" --project "$p" --slug "$slug" --from auto:inbox-shape </dev/null 2>&1); rc=$?

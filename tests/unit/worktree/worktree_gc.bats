@@ -781,9 +781,9 @@ held_slot() {
   assert_output 'queue item here-too (running) names its session'
 }
 
-@test "with all 99 slots held, the ones only another host's items name are freed for new and gc (ar-9173)" {
-  # 2026-12-11: hp-victus and razer-laptop items held 54 of the 99 dotfiles slots on the
-  # workstation, so every start there failed with 'no free slot'. Here every slot has a tree
+@test "with 99 slots held, the ones only another host's items name are freed for new and gc (ar-9173)" {
+  # 2026-12-11: hp-victus and razer-laptop items held 54 dotfiles slots on the
+  # workstation, and none was recycled. Here every slot has a tree
   # and an item naming its session, and two of those items run on another host.
   make_repo
   local n on

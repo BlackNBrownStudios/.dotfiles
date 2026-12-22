@@ -84,7 +84,7 @@ cmd_new() {
   # old tip is landed on the new one.
   def=$(wt_default_branch "$main") || panel_die "cannot resolve the default branch of $main"
   wt_base_ref "$main" "$def" >/dev/null || panel_die "no $def in $main to branch from"
-  slot=$(wt_next_slot "$repo" "$main") || return   # EX_TEMPFAIL (no free slot) reaches the caller as wt's exit
+  slot=$(wt_next_slot "$repo" "$main") || return
   n="${slot%%$PANEL_TAB*}"
   kind="${slot#*$PANEL_TAB}"
   path="$WT_ROOT/$repo-agent-$n"
@@ -132,12 +132,8 @@ wt_new_remote() {
   # shellcheck source=../../lib/fleet-hosts.sh
   . "${FLEET_HOSTS_LIB:-${SELF%/*}/../../lib/fleet-hosts.sh}" || exit 1
   [ -z "${WT_SERVER:-}" ] || args+=(--server "$WT_SERVER")
-  # ssh exits with the worker's `wt` exit, so a full slot pool there is EX_TEMPFAIL here too.
-  out=$(fleet_host_run "$host" WT_NEW_CMD="${WT_NEW_CMD:-}" wt "${args[@]}") || {
-    local rc=$?
-    [ "$rc" -ne "$EX_TEMPFAIL" ] || { panel_warn "no free slot on $host"; exit "$rc"; }
+  out=$(fleet_host_run "$host" WT_NEW_CMD="${WT_NEW_CMD:-}" wt "${args[@]}") ||
     panel_die "could not open a session on $host"
-  }
   printf '%s\n' "${out##*$'\n'}"
 }
 
