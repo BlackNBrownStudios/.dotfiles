@@ -45,7 +45,7 @@ say_outbox() {
 # said, since a silent skip left playground-nightly with no row, no item and no log line (ar-8684).
 # One in UPSERT_OWNED is held, which board_upsert said.
 say_rowless() {
-  [ -z "$1" ] || [ -n "$2" ] || grep -qxF -- "$3" <<<"${UPSERT_OWNED:-}" || say "triage: ${3:0:60} has no open board row, so no red item yet"
+  [ -z "$1" ] || [ -n "$2" ] || grep -qxF -- "$3" < <(printf '%s\n' "${UPSERT_OWNED[@]}") || say "triage: ${3:0:60} has no open board row, so no red item yet"
 }
 
 # board_upsert <rows: key TAB text TAB priority[ TAB route TAB members], one a line> keeps exactly one open agent-board row
@@ -80,7 +80,7 @@ say_rowless() {
 # with its cause. A twin a race left open on the cause (ar-5690) is dropped as a dup of that row, its
 # children moving under it; a twin being done is left and said.
 # Leaves the counts in UPSERT_ADDED, UPSERT_EDITED, UPSERT_REOPENED, UPSERT_DROPPED and UPSERT_CAPPED, the
-# keys held by a live item or an open row in UPSERT_OWNED, one a line, and the failed keys in UPSERT_FAILED,
+# keys held by a live item or an open row in the array UPSERT_OWNED, and the failed keys in UPSERT_FAILED,
 # which upsert_report reports FAILED, so every caller ends with upsert_report;
 # status 1 only when the board cannot be read, 2 when the upsert lock stays held (nothing is written).
 # The read of the board and the writes after it are one section under BENCH_UPSERT_LOCK: the timed
@@ -149,7 +149,7 @@ board_upsert() {
     fi
   done <<<"$1"
   rm -f "$err"; upsert_lock_drop
-  UPSERT_ADDED=$added; UPSERT_EDITED=$edited; UPSERT_REOPENED=$reopened; UPSERT_DROPPED=$dropped; UPSERT_CAPPED=$capped; UPSERT_OWNED=$(printf '%s\n' "${owned[@]}")
+  UPSERT_ADDED=$added; UPSERT_EDITED=$edited; UPSERT_REOPENED=$reopened; UPSERT_DROPPED=$dropped; UPSERT_CAPPED=$capped; UPSERT_OWNED=("${owned[@]}")
   UPSERT_FAILED=$(IFS=';'; echo "${failed[*]}")
 }
 
@@ -257,7 +257,7 @@ upsert_owned() {
 }
 
 # upsert_zero: the counts board_upsert leaves, all zero: a pass that writes nothing reports them.
-upsert_zero() { UPSERT_ADDED=0; UPSERT_EDITED=0; UPSERT_REOPENED=0; UPSERT_DROPPED=0; UPSERT_CAPPED=0; UPSERT_OWNED=; UPSERT_FAILED=; }
+upsert_zero() { UPSERT_ADDED=0; UPSERT_EDITED=0; UPSERT_REOPENED=0; UPSERT_DROPPED=0; UPSERT_CAPPED=0; UPSERT_OWNED=(); UPSERT_FAILED=; }
 
 # upsert_report <rows> [more]: the one line and the outcome after board_upsert; NOOP when it wrote
 # nothing, FAILED and status 1 when a row's write failed (UPSERT_FAILED). A failure is the last line,
@@ -267,7 +267,7 @@ upsert_report() {
   [ "${UPSERT_REOPENED:-0}" -eq 0 ] || did+=", $UPSERT_REOPENED reopened"
   [ "${UPSERT_DROPPED:-0}" -eq 0 ] || did+=", $UPSERT_DROPPED twins dropped"
   [ "${UPSERT_CAPPED:-0}" -eq 0 ] || did+=", $UPSERT_CAPPED held by the board's daily cap"
-  [ -z "$UPSERT_OWNED" ] || did+=", $(grep -c . <<<"$UPSERT_OWNED") owned already"
+  [ ${#UPSERT_OWNED[@]} -eq 0 ] || did+=", ${#UPSERT_OWNED[@]} owned already"
   did+="${2:+, $2}"
   say "$(grep -c . <<<"$1") rows due: $did"
   if [ -n "${UPSERT_FAILED:-}" ]; then
@@ -275,7 +275,7 @@ upsert_report() {
     report_outcome FAILED "board write failed for $UPSERT_FAILED; $did"
     return 1
   elif [ $((UPSERT_ADDED + UPSERT_EDITED + ${UPSERT_REOPENED:-0} + ${UPSERT_DROPPED:-0})) -eq 0 ] && [ -z "${2:-}" ]; then
-    if [ "${UPSERT_CAPPED:-0}$UPSERT_OWNED" = 0 ]; then report_outcome NOOP "every row already current"; else report_outcome NOOP "$did"; fi
+    if [ $((${UPSERT_CAPPED:-0} + ${#UPSERT_OWNED[@]})) -eq 0 ]; then report_outcome NOOP "every row already current"; else report_outcome NOOP "$did"; fi
   else
     report_outcome WORKED "$did"
   fi
