@@ -426,11 +426,11 @@ fleet_cost() {
   fleet_cost 4 12 game:5:1000000 game:5:500000 game:2.5:500000 tools:2.5:1000000
   run "$SUBJECT" show
   assert_success
-  assert_output --partial '4 sessions spent about $16.'
-  assert_output --partial '- The fleet cost, about $16: $4 API cash, $12 subscription burn (agent-usage fleet-cost).'
-  assert_output --partial '| game | 3 | 2M | $12.5 |'
-  assert_output --partial '| (no session) | 0 | 0 | $1 |'
-  assert_output --partial '| TOTAL | 4 | 3M | $16 |'
+  assert_output --partial '4 sessions spent about $16.00.'
+  assert_output --partial '- The fleet cost, about $16.00: $4.00 API cash, $12.00 subscription burn (agent-usage fleet-cost).'
+  assert_output --partial '| game | 3 | 2.0M | $12.50 |'
+  assert_output --partial '| (no session) | 0 | 0 | $1.00 |'
+  assert_output --partial '| TOTAL | 4 | 3.0M | $16.00 |'
   # the live day is read from its midnight up to now, never to a midnight still to come
   run cat "$SANDBOX/fleet-cost-args"
   assert_output --partial "--since $(date -d '2026-10-28 00:00' -Iseconds) --json"

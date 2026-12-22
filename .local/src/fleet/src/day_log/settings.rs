@@ -14,14 +14,18 @@ pub(super) fn get(var: &str) -> String {
         s if s.is_empty() => format!("{}/.local/state", home()),
         s => s,
     };
-    let store = |name: &'static str| agent_core::store::path(name).display().to_string();
     let word = match var {
         "SCHEDULES_SYNC" => "schedules-sync",
         "DAYLOG_STATE" => return format!("{}/fleet/state.json", state()),
         "DAYLOG_GROUPS" => return format!("{}/.config/areas/groups", home()),
         // Logins besides the gh one whose merged PRs count (fleet-worker).
         "DAYLOG_AUTHORS" => return format!("{}/.config/day-log/authors", home()),
-        "DAYLOG_WATCH_LOG" => return format!("{}/watch.log", store("shepherd")),
+        "DAYLOG_WATCH_LOG" => {
+            return format!(
+                "{}/watch.log",
+                agent_core::store::path("shepherd").display()
+            )
+        }
         "DAYLOG_BENCH_CMD" => "fleet-bench",
         // Seconds the Sunday gate-changes report may run: it reads every repo's week over the network
         // (ar-6838), and an unbounded read held the nightly past 590 s.
@@ -31,7 +35,7 @@ pub(super) fn get(var: &str) -> String {
         "DAYLOG_UNITY_CMD" => "pgrep -cx Unity",
         // hub-core card figures: Needs you, Sessions and Done today.
         "DAYLOG_NEEDS_CMD" => "hub-figure",
-        "DAYLOG_OUTCOMES_DIR" => return store("outcomes"),
+        "DAYLOG_OUTCOMES_DIR" => return agent_core::store::path("outcomes").display().to_string(),
         "DAYLOG_REFS_DIR" => return format!("{}/.notes/journal/refs", home()),
         // A synced copy of today older than this says so.
         "DAYLOG_STALE_S" => "900", // mechanism: three of the holder's 5-minute day-log.timer passes

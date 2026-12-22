@@ -11,13 +11,14 @@
 //! superproject's base, which `unlanded_files` reads for a submodule, is computed here (`pass_base`:
 //! this pass's fetch, then the default base) and handed over, so the lib's own reader is not needed.
 
-use super::git::{self, git_ok, nonempty, NO_LAZY_FETCH};
+use super::git::{self, git_ok, NO_LAZY_FETCH};
 use super::pass::Pass;
 use super::prs;
 use super::runs::{self, OpenCi};
 use crate::field;
 use crate::json::{self, Value};
 use agent_core::cmd::stdout_of;
+use agent_core::files::nonempty;
 use agent_core::forge::remote::url_repo;
 use std::io::{Read, Write};
 use std::path::Path;

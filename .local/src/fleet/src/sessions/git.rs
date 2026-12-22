@@ -4,6 +4,7 @@
 //! main cache (`$MAIN_CACHE`) for a TTL. The file names are the bash libs' own (`slug_`, `canon_`,
 //! `base_`, `fetched_` and the `.lock` of a fill), so a pass cache a bash step started is read here.
 
+use agent_core::files::nonempty;
 use agent_core::forge::remote::{self, forge_remote, state_dir, Hosts};
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -36,10 +37,6 @@ pub(super) fn git_ok_env(dir: &str, args: &[&str], env: &[(&str, &str)]) -> bool
 /// A pass cache file of `dir`: `<cache>/<prefix><dir with / as %>`; None with no cache dir.
 fn keyed(cache: &str, prefix: &str, dir: &str) -> Option<PathBuf> {
     (!cache.is_empty()).then(|| Path::new(cache).join(format!("{prefix}{}", dir.replace('/', "%"))))
-}
-
-pub(crate) fn nonempty(p: &Path) -> bool {
-    std::fs::metadata(p).is_ok_and(|m| m.len() > 0)
 }
 
 /// `body` lands at `file` whole or not at all: written beside it, then renamed. A failed write

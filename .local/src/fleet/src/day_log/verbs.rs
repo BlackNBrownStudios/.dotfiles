@@ -3,7 +3,7 @@
 
 use super::{ci, gather, load, run, settings, show, week, words};
 use crate::json::Value;
-use crate::sessions::git::nonempty;
+use agent_core::files::nonempty;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -210,11 +210,11 @@ fn snapshot(dir: &Path, day: &str, ci: Option<Value>) -> Result<Option<PathBuf>,
 /// Today's numbers for Prometheus, in node_exporter's collector directory; nothing on a machine with
 /// none.
 fn publish(record: &Value) -> std::io::Result<()> {
-    let Some(dir) = crate::acct::cli::textfile_dir() else {
+    let Some(dir) = crate::promtext::textfile_dir() else {
         return Ok(());
     };
     let file = Path::new(&dir).join("day_log.prom");
-    crate::acct::cli::replace(&file, metrics(record).as_bytes(), 0o644)
+    agent_core::files::replace_mode(&file, metrics(record).as_bytes(), 0o644)
 }
 
 fn metrics(record: &Value) -> String {
@@ -254,7 +254,7 @@ fn metrics(record: &Value) -> String {
 }
 
 /// The age in seconds of the record at `file`.
-fn age(file: &Path) -> Option<i64> {
+fn seconds_old(file: &Path) -> Option<i64> {
     let at = load(file).at("gathered_at").text();
     Some(settings::now() - super::epoch(&at)? as i64)
 }
@@ -275,10 +275,10 @@ fn current(dir: &Path, day: &str) -> Result<PathBuf, Exit> {
             )),
         };
     }
-    let mut old = age(&file);
+    let mut old = seconds_old(&file);
     if !old.is_some_and(|a| (0..seconds("DAYLOG_FRESH_S")).contains(&a)) {
         snapshot(dir, day, None)?;
-        old = age(&file);
+        old = seconds_old(&file);
     }
     if !nonempty(&file) {
         return Err(fail(

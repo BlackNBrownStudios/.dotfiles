@@ -431,7 +431,7 @@ fn line_of(end: &str, present: usize, metrics: &Value) -> String {
     let value = |name: &str| metrics.at(name).at("value").as_f64();
     let delta = |name: &str| metrics.at(name).at("delta").as_f64();
     let plain = |v: f64| general(v, 6);
-    let usd = |v: f64| format!("${}", commas(&format!("{v:.0}")));
+    let usd = agent_core::fmt::usd_est;
     let mut parts = vec![format!(
         "{} merged{}",
         plain(value("merged").unwrap_or(0.0)),

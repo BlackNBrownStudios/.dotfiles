@@ -34,12 +34,12 @@ pub fn all(state: &Path) {
 /// Write fleet_sessions.prom where this machine has a collector; a document that cannot be read
 /// leaves the last good file.
 fn metrics(doc: Option<&Value>) {
-    let Some(dir) = crate::acct::cli::textfile_dir() else {
+    let Some(dir) = crate::promtext::textfile_dir() else {
         return;
     };
     let wrote = doc.is_some_and(|d| {
         let file = Path::new(&dir).join("fleet_sessions.prom");
-        crate::acct::cli::replace(&file, prom(d).as_bytes(), 0o644).is_ok()
+        agent_core::files::replace_mode(&file, prom(d).as_bytes(), 0o644).is_ok()
     });
     if !wrote {
         eprintln!("fleet-sessions: could not write fleet_sessions.prom");

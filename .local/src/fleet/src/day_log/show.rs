@@ -3,6 +3,7 @@
 
 use super::{epoch, field_str};
 use crate::json::{self, Value};
+use agent_core::fmt;
 
 /// An open PR untouched longer than this is counted, not listed (the hub
 /// Log tab keeps its own OPEN_DAYS = 7).
@@ -70,21 +71,6 @@ fn subject(title: &str) -> &str {
 fn item(title: &Value, tail: &str) -> String {
     let room = 198usize.saturating_sub(tail.chars().count()).max(60);
     format!("- {}{tail}", clip(&cap(subject(&s(title))), room))
-}
-
-fn money(v: &Value) -> String {
-    match v.as_f64() {
-        Some(x) => format!("${}", json::num((x * 100.0).round() / 100.0)),
-        None => "-".into(),
-    }
-}
-
-fn tok(v: &Value) -> String {
-    match v.as_f64() {
-        Some(x) if x >= 1e9 => format!("{}B", json::num((x / 1e8).floor() / 10.0)),
-        Some(x) if x >= 1e6 => format!("{}M", json::num((x / 1e5).floor() / 10.0)),
-        _ => s(v),
-    }
 }
 
 /// A plan phase as one sentence: no bold, no `Phase N:` or `N.` before it, cut at its first stop.
@@ -349,7 +335,7 @@ fn sessions(p: &mut Page, bench: &Value) {
             s(r.at("waiting_h")),
             or(r.at("prs_merged"), "-"),
             or(r.at("ci_reds"), "-"),
-            money(r.at("cost_usd"))
+            fmt::usd_opt(r.at("cost_usd").as_f64())
         ));
     }
     p.line("");
@@ -442,8 +428,8 @@ fn spending(p: &mut Page, record: &Value) {
             "| {} | {} | {} | {} |",
             s(r.at("project")),
             s(r.at("sessions")),
-            tok(r.at("tokens")),
-            money(r.at("cost_usd"))
+            fmt::tokens(r.at("tokens").as_f64()),
+            fmt::usd_opt(r.at("cost_usd").as_f64())
         ));
     }
     if rows.is_empty() {
@@ -453,9 +439,9 @@ fn spending(p: &mut Page, record: &Value) {
     if let Some(u) = spend(record).filter(|u| u.at("burn_usd").truthy()) {
         p.head(format!(
             "- The fleet cost, about {}: {} API cash, {} subscription burn (agent-usage fleet-cost).",
-            money(u.at("cost_usd")),
-            money(u.at("cash_usd")),
-            money(u.at("burn_usd"))
+            fmt::usd_opt(u.at("cost_usd").as_f64()),
+            fmt::usd_opt(u.at("cash_usd").as_f64()),
+            fmt::usd_opt(u.at("burn_usd").as_f64())
         ));
     }
 }
@@ -488,7 +474,7 @@ fn night(p: &mut Page, runners: &Value) {
             .iter()
             .filter_map(|r| r.at("cost_usd").as_f64())
             .collect();
-        (!priced.is_empty()).then(|| money(&Value::Num(priced.iter().sum())))
+        (!priced.is_empty()).then(|| fmt::usd(priced.iter().sum()))
     };
     let flagged = headline(&passes);
     let priced = match cost(&passes) {
@@ -664,7 +650,7 @@ fn summary(record: &Value) -> String {
             format!(
                 "{} sessions spent {about}{}",
                 s(u.at("sessions")),
-                money(u.at("cost_usd"))
+                fmt::usd_opt(u.at("cost_usd").as_f64())
             )
         }
     };
