@@ -1014,7 +1014,7 @@ fn covered(held: &HashSet<String>, row: [&str; 3], line: &str, dsig: &str) -> bo
         .any(|(l, d)| held.contains(&format!("{k}\t{l}\t{d}")))
 }
 
-/// latest_verdicts over the caller's VERDICTS file (all_open and suggest read /dev/null), else the
+/// latest_verdicts over the caller's VERDICTS file (all_open reads /dev/null), else the
 /// store's.
 pub(super) fn latest() -> Result<Vec<Value>, i32> {
     let file = sys::var("VERDICTS").map(PathBuf::from);
@@ -1024,16 +1024,16 @@ pub(super) fn latest() -> Result<Vec<Value>, i32> {
         .collect())
 }
 
-/// judged_keys: the verdict in force on each row (latest_verdicts, the one picks reads): made under
-/// the current policy, or a dispatch or skip whose rule the policy still has, checked against the row
-/// by held. A row its failures hold is held whatever changed ("*"). A verdict with no dsig holds
-/// whatever the details. An `error` holds nothing. Every in-force verdict held before: a row edited
-/// A -> B -> A read judged on A's old verdict while picks read B's, so it was neither judged again
 /// ROW_JQ's usable: a dispatch or skip whose rule the policy still has.
 pub(super) fn usable(verdict: &str, rule: &str, rules: &[String]) -> bool {
     matches!(verdict, "dispatch" | "skip") && rules.iter().any(|r| r == rule)
 }
 
+/// judged_keys: the verdict in force on each row (latest_verdicts, the one picks reads): made under
+/// the current policy, or a dispatch or skip whose rule the policy still has, checked against the row
+/// by held. A row its failures hold is held whatever changed ("*"). A verdict with no dsig holds
+/// whatever the details. An `error` holds nothing. Every in-force verdict held before: a row edited
+/// A -> B -> A read judged on A's old verdict while picks read B's, so it was neither judged again
 /// nor picked (ucp-4659, ar-10761).
 fn judged_keys() -> Result<Vec<String>, i32> {
     let verdicts = latest()?;
