@@ -62,8 +62,8 @@ impl Cause {
 
     /// Whether a fix is still inside its patience: `after` (what a low red gets before it is filed, given to a merge to
     /// deploy and age out of the probe's window) past its close or, when later, its proves_at: the time the probe can
-    /// first read it, its fixer's or for a CronJob's alert the start of the job's next run, which agent-queue stamps at
-    /// the close (ar-10954). A proves_at counts at most `most` after the close (ar-4215).
+    /// first read it, its fixer's or for a CronJob's alert the job's next run, which agent-queue stamps at the close
+    /// (ar-10954). A proves_at counts at most `most` after the close (ar-4215).
     fn settling(&self, i: &Value) -> bool {
         let closed = at(i, "finished");
         closed.max(at(i, "proves_at").min(closed + self.most)) + self.after >= self.now
@@ -103,9 +103,11 @@ impl Cause {
         items.iter().filter(|i| self.is_try(i)).count() as i64
     }
 
+    /// Whether a fix closed ok waits on its proves_at: one closed failed or cancelled claims no fix, merged or not.
     fn proving(&self, items: &[&Value]) -> bool {
-        let waits =
-            |i: &Value| Self::is_fix(i) && !text(i, "proves_at").is_empty() && self.settling(i);
+        let waits = |i: &Value| {
+            closed_ok(i) && Self::is_fix(i) && !text(i, "proves_at").is_empty() && self.settling(i)
+        };
         items.iter().any(|i| waits(i))
     }
 }
@@ -238,9 +240,11 @@ mod tests {
             assert_eq!(cause().tries(&[&item]), tries, "{why}");
             assert_eq!(cause().proving(&[&item]), proving, "{why}");
         }
-        let mut failed = closed(7200, "", Some(3600));
-        failed.put("status", Value::Str("failed".into()));
-        assert!(!cause().proving(&[&failed]));
+        for merged in ["", "abc"] {
+            let mut failed = closed(7200, merged, Some(3600));
+            failed.put("status", Value::Str("failed".into()));
+            assert!(!cause().proving(&[&failed]), "failed, merged={merged:?}");
+        }
         let mut open = closed(7200, "", Some(3600));
         open.put("state", Value::Str("running".into()));
         assert_eq!(
