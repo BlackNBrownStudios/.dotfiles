@@ -179,22 +179,20 @@ restore_walking() {
 # restore_here <dry run 0|1> [<server>] -- walk this machine's lost records (that server's alone when
 # named), then pace what they still owe (restore_pace). The caller holds the restore lock.
 restore_here() {
-  local dry=$1 server=${2:-} f rc=0 found=0 left
+  local dry=$1 server=${2:-} f rc=0 left
   RESTORE_OWED=() RESTORE_WALKED=()
+  compgen -G "$PANES/${server:-*}.lost.json" >/dev/null || echo "restore: no lost server on record"
   for f in "$PANES"/${server:-*}.lost.json; do
     [ -r "$f" ] || continue
-    found=1
     restore_world "$f" "$dry" || rc=1
   done
-  [ "$found" = 1 ] || echo "restore: no lost server on record"
   [ "$dry" = 1 ] || restore_pace "$server"
   # A walk in fleet-restore.service (the boot hand-over or a batch) has nobody reading its output, so a
   # failed reopen pages once. A failed start is not retried each minute: it would fail again. A walk that
   # could not read the running sessions is, so the page is keyed by the lost records it is about.
   if [ "$dry" = 0 ] && [ "$rc" = 1 ] && [ -n "${FLEET_RESTORE_PAGE:-}" ]; then
     left=$(jq -s '[.[].panes[]? | select(.claude != "")] | length' "$PANES"/*.lost.json 2>/dev/null) || left='?'
-    agent-notify -p normal -t "restore: a reopen failed on $(hostname -s)" \
-      -d "restore:$(hostname -s):$(cat "$PANES"/*.lost.json 2>/dev/null | sha256sum | cut -c1-12)" \
+    agent-notify -p normal -t "restore: a reopen failed on $(hostname -s)" -d "restore:$(hostname -s):$(cat "$PANES"/*.lost.json 2>/dev/null | sha256sum | cut -c1-12)" \
       "${left:-?} conversation(s) are still on lost pane records. Reopen them: fleet-dispatch restore (journalctl --user -u fleet-restore says why)" ||
       say "restore: could not page the failed reopen"
   fi
