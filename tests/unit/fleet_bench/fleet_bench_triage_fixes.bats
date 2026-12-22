@@ -340,8 +340,6 @@ final_item() {
   [ ! -s "$BOARD.agent-runtime" ]
   [ ! -s "$NOTIFY" ]
   [ ! -s "$ASKLOG" ]
-  run "$SUBJECT" ledger
-  assert_line 'reds_spent=0'
   # the escalation did not hold either: one final item on Opus naming every try, and no ask
   : > "$PLOG"; fix_item ar-3 done failed
   run "$SUBJECT_TRIAGE" triage
@@ -363,8 +361,6 @@ final_item() {
   assert_output "$(cause_of)"$'\t'
   # a cause of one key lists that key as its only member
   assert_equal "$(cut -f4 "$XDG_STATE_HOME/agentctl/triage-spent")" "$(cut -f2 "$XDG_STATE_HOME/agentctl/triage-spent")"
-  run "$SUBJECT" ledger
-  assert_line 'reds_spent=1'
   # it named a step only the human can take: one ask, for its family, with options and that key
   sed -i '$d' "$ITEMS"; final_item ar-4 'capability: sudo-workstation run the lock-cleanup play as root'
   run "$SUBJECT_TRIAGE" triage
@@ -383,8 +379,6 @@ final_item() {
   assert_output 1
   run cut -f1,3 "$XDG_STATE_HOME/agentctl/triage-spent"
   assert_output "$(cause_of)"$'\t'Ask123
-  run "$SUBJECT" ledger
-  assert_line 'reds_spent=1'
   # the next pass keeps the ask it has and posts no second one
   run "$SUBJECT_TRIAGE" triage
   assert_success
@@ -424,16 +418,10 @@ final_item() {
   assert_output --regexp ' escalate retry:ar-1,ar-2,ar-3,ar-4 --raw '
   run cat "$ASKLOG"
   assert_line --index 1 --regexp '^drop Ask123 the red cleared or agents are trying it again'
-  run "$SUBJECT" ledger
-  assert_line 'reds_spent=0'
   # the next pass has no ask left to drop
   : > "$ASKLOG"
   TRIAGE_FIX_TRIES=4 run "$SUBJECT_TRIAGE" triage
   [ ! -s "$ASKLOG" ]
-  # and a count no triage pass refreshed reads ?, never an old 0
-  touch -d '-2 hours' "$XDG_STATE_HOME/agentctl/triage-spent"
-  run "$SUBJECT" ledger
-  assert_line 'reds_spent=?'
 }
 
 # 2026-11-25 (ar-6233): RrN599 was cancelled as not a human call (owned by hc-1133, mHHGUX, aRMp2v),
@@ -884,7 +872,7 @@ final_item() {
 
 # 2026-11-27 (ar-6018): tries count per trip, so a watch whose fixes kept merging and not holding got a fresh fix
 # item every trip: fleet-liveness had 12 came-back fixes in 7 days and dotfiles-gate-budget 11.
-# 2026-12-07: a cause item a day while the last held 24h gave fleet-bottleneck 9 merged fixes in 7 days, still red.
+# 2026-12-07: a cause item a day while the last held 24h gave one watch 9 merged fixes in 7 days, still red.
 # free-routes keyed every route on its name, so four different NIM routes failing in a week read as
 # one fix that kept coming back (ar-9891); its FAIL lines now key one cause a failing route (ar-10551).
 @test "triage: a watch keyed on its FAIL subjects: another route failing after two closes is a new cause, not a loop" {

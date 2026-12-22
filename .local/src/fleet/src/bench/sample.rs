@@ -621,10 +621,10 @@ fn now_kind(r: &Value, bucket: &str) -> Option<bool> {
     }
 }
 
-/// The stall run the fleet-bottleneck watch reads (stalled_now_min, ar-8560): its bucket, and the field each
+/// The stall run the Bottlenecks rows read (stalled_now_min, ar-8560): its bucket, and the field each
 /// sample carries the run's seconds in across windows (`carry`).
 const STALL_RUN: (&str, &str) = ("STALLED", "stalled_run_s");
-/// The wait run the fleet-waiting watch reads (waiting_now_min, ar-9452), as `STALL_RUN`.
+/// The wait run they read (waiting_now_min, ar-9452), as `STALL_RUN`.
 const WAIT_RUN: (&str, &str) = ("NEEDS", "waiting_run_s");
 
 /// The minutes a session has sat in one unbroken plain run of `bucket` up to its newest sample, each plain

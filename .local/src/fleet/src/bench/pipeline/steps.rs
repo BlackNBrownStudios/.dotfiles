@@ -11,7 +11,6 @@ pub(super) struct Reads {
     pub(super) runners: HashSet<String>,
     pub(super) ingest: Option<Ingest>,
     pub(super) intake: Value,
-    pub(super) limits: Value,
     pub(super) stop: Value,
     pub(super) items: Option<Vec<Value>>,
     pub(super) done: Option<Vec<Value>>,

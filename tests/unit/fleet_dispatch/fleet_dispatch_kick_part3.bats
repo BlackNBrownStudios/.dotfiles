@@ -57,7 +57,7 @@ echo \"game-agent-\$k\""
 
 
 # ar-9918: a serve read whose room the round's launches took whole is no read of the room: its line says room null, so
-# close_to_start_p90_s does not end at it the closes the round's own read owed (63 of 270 ended there, a start a median
+# no reader ends at it the closes the round's own read owed (63 of 270 ended there, a start a median
 # 109 s later). Launches 1 to 3 hold until the wake has been read; one live session and a target of 4 leave the round
 # room 3, so the serve's room is 3 less the 3 launching: 0 with two items still queued.
 @test "a serve read whose room the round's launches took whole records room null, not 0 (ar-9918)" {

@@ -514,7 +514,7 @@ shape_gate() {
 subtract_gate() { local out; out=$(land_store body-removed -- "$remote/$base" <<<"$body") || fail subtract "$out"; echo "subtract: $out"; }
 
 # dups_gate: a dotfiles PR (a repo named in DUPS_REPOS) adds no line that restates another home's instruction,
-# the pairs fleet-bench's dup_pairs KPI counts against dup_pairs_max=0. Why: every chain-dup_pairs red since
+# the pairs fleet-bench's dup_pairs KPI counts against a bar of 0. Why: every chain-dup_pairs red since
 # ar-6519 was a restated line an agent PR merged (#5594 wrote one line into five skills, private #429 one into
 # release-coordinator), and the edit-time warning (context-budget-guard) is advisory and saw one file at a time
 # (ar-9115). skill-drift --dups reads each changed doc of this checkout in place of its stowed twin; a pair
@@ -720,8 +720,7 @@ PAIR_HOLD="${AGENT_LAND_PAIR_HOLD:-forgejo}"
 # force for the item, that is the outage the hold names and a re-run cannot pass, so the item's own session parks
 # it behind the hold (hold_requeue, exit 6). A hand session or a dry run is refused with the requeue command. No
 # hold in force (or a requeue that fails) returns, and the caller refuses as before. Why: on 2026-12-13 sessions
-# died here on the private forge's 403 under the forgejo hold with "re-run", held green PRs for hours and tripped
-# fleet-bottleneck each day (ar-9614).
+# died here on the private forge's 403 under the forgejo hold with "re-run", held green PRs for hours each day (ar-9614).
 pair_held_requeue() {
   case "${pr_ref%#*}" in */.dotfiles | */.dotfiles-private) ;; *) return 0 ;; esac
   held_for_item "$PAIR_HOLD" || return 0

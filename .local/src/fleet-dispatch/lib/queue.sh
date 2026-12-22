@@ -92,8 +92,8 @@ run_queue() {
 # none started between end the pass after their wave (start_round_run), rc 1, so a fault every start hits stops at
 # one wave, not the queue. rc 3 (usage unreadable) alone ends the pass: no item behind it could be routed either. Why: from
 # 00:46 to 03:28 on 2026-11-29 every pass and kick ended on one red item tmux would not take ("command too
-# long") and started nothing, with 21 of 26 runnable, which held the queued age p90 at 667m (watch queue-age,
-# ar-4554); a second failed start still ended the pass (ar-6687).
+# long") and started nothing, with 21 of 26 runnable, which held the queued age p90 at 667m
+# (ar-4554); a second failed start still ended the pass (ar-6687).
 start_items() {
   local items="$1" room="$2" n=0 taken=0 late_held=0 slot_held=0 why fails=0 gated usage yielded fail_run=${DISPATCH_LAUNCH_FAIL_RUN:-3} rd_t rd_pick=0 unrouted=0
   # unrouted: 1 once this call itself left an item with no source with room (claude_only_skip, start_item_prep), as

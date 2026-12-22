@@ -479,7 +479,7 @@ host_agent() {
   if lease_item "$1"; then login=$(lease_host "$1") && [ -n "$login" ] || return 0; fi
   # A red stays here, unless it needs the cluster login another machine holds: its session found it cannot
   # fix the red here, and nowhere else may start it (lease_why). Red ar-7312, needs:cluster after its
-  # first run found no rbw on razer-laptop, sat 10h unstartable and held queue-age red (ar-4554).
+  # first run found no rbw on razer-laptop, sat 10h unstartable (ar-4554).
   [ -n "$login" ] || ! is_red "$1" || return 0
   jq -e '(.stacked_on // "") == "" and ((" " + (.tags // "") + " ") | (contains(" cloud-ok ") or contains(" trainee-batch ")) | not)' <<<"$1" >/dev/null || return 0
   # A trainee floor start runs on the harness the floor chose for it, so the worker must run that one.

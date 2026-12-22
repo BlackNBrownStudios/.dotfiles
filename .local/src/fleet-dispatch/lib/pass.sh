@@ -95,8 +95,7 @@ pass_clear() { PASS_GATE='' PASS_STARTED=0 PASS_FLOOR=0 PASS_PACED=0; }
 # did not hold (room_flush), live and target are the pace's (TOTAL_LIVE, TARGET), wake the epoch of the wake a kick
 # round serves (KICK_WAKE), else null. Room is null when it is 0 only because the launches of the round a kick serves
 # beside took a room that fit items (the third argument, set only with launches): such a read is no read of the room,
-# and its launching items still count as runnable. fleet-bench close_to_start_p90_s reads it: was a start owed after a close
-# (ar-8065). The line is built at the read, its ts the read's, and written once the read's picks are known
+# and its launching items still count as runnable. fleet-bench ready_unstarted_h reads it. The line is built at the read, its ts the read's, and written once the read's picks are known
 # (room_line, room_flush). A dry run or an unread queue writes nothing. Sets the caller's locals room_line and
 # room_picks (main declares them per verb).
 room_record() {
@@ -118,7 +117,7 @@ room_record() {
 # free, not pick_item's and start_item_prep's holds (a red cluster, no checkout here, the run-units
 # reserve, the gate, no account room), so a read whose every runnable item was held owed no start: from
 # 2026-12-11 to 12-15 the kick log named such a hold on 470 reads, and their room lines read room 2 to 79 while
-# nothing could start, about half of close_to_start_p90_s's 1556 s (ar-9861). A read stopped by a fault or a yield
+# nothing could start (ar-9861). A read stopped by a fault or a yield
 # (a nonzero rc: usage unreadable, a run of failed launches, a kick yielding to a pass, a stopped pass) owed what fit.
 # Called by the next room read, the end of a run or kick (main) and a stopped pass (pass_stopped). Past twice
 # DISPATCH_ROOM_KEEP lines a timed pass keeps the newest DISPATCH_ROOM_KEEP.
@@ -140,7 +139,7 @@ room_flush() {
 # names whose host_why is clear (its host_free), else this machine's UNITS_FREE for an item it runs (here_runs).
 # A worker's free unit is no start for an item that stays here by design (host_agent: stacked, red, cloud-ok) or on
 # a harness it does not run. On 2026-12-08 room.jsonl read room 22 to 33 while razer-laptop's units were full and
-# every runnable item was stacked, so close_to_start_p90_s counted starts no pass could make (ar-4935). The places
+# every runnable item was stacked, so the log owed starts no pass could make (ar-4935). The places
 # are asked once per project, run units, cluster login and harness (host_agent, which says what stays here); it stops
 # at room or when no place has a unit left. A queue jq cannot read leaves room as it was.
 room_fits() {
@@ -299,8 +298,8 @@ pass_room() {
   [ "$room" -le "$gap" ] || room=$gap
   # A kick's serve beside its round's launches (kick_serve): a launch still running is in no read yet, or in some of
   # them, so it comes off the room whole (fresh_starts leaves a started one out of the live count). A read whose room
-  # they took whole is no read of the room: room_record writes it room null, so close_to_start_p90_s skips it where a
-  # room 0 would end the closes the earlier read owed, their starts still to land (ar-9918: 63 of 270 closes).
+  # they took whole is no read of the room: room_record writes it room null, where a room 0
+  # would say the starts the earlier read owed had no room, while they are still to land (ar-9918).
   took=$room; room=$(( room - ${LAUNCHING_N:-0} )); [ "$room" -ge 0 ] || room=0   # mechanism: no serve is none launching
   if [ "$DRY" != 1 ] && [ -n "${ACTIVE_SNAP:-}" ] && [ -n "${TOTAL_LIVE:-}" ] && [ -n "${TARGET:-}" ]; then
     fits=$(room_fits "$ACTIVE_SNAP" "$room"); room_part room_fits

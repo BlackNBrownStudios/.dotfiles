@@ -192,45 +192,6 @@ fn set_path(doc: &mut Value, q: &[Value], v: Value) {
     }
 }
 
-/// Days since 1970-01-01 of a civil date (the civil-from-days inverse), truncating toward zero as
-/// awk's int() does.
-fn days(y: i64, m: i64, d: i64) -> i64 {
-    let y = y - i64::from(m <= 2);
-    (y / 400) * 146097 + (y % 400) * 365 + (y % 400) / 4 - (y % 400) / 100
-        + (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5
-        + d
-        - 1
-        - 719468
-}
-
-/// A burn-down bar, `<base> -<n>/week from <YYYY-MM-DD>`, stepped to `today` (days since 1970):
-/// <base> less <n> for each whole week since the date, never below 0; any other value as it is.
-fn bar(v: &str, today: i64) -> String {
-    let w: Vec<&str> = v.split(' ').collect();
-    let date: Vec<&str> = w.get(3).map_or_else(Vec::new, |d| d.split('-').collect());
-    let step = w
-        .get(1)
-        .and_then(|s| s.strip_prefix('-'))
-        .and_then(|s| s.strip_suffix("/week"));
-    let shaped = w.len() == 4
-        && crate::digits(w[0])
-        && step.is_some_and(crate::digits)
-        && w[2] == "from"
-        && date.len() == 3
-        && [4, 2, 2]
-            .iter()
-            .zip(&date)
-            .all(|(n, p)| p.len() == *n && crate::digits(p));
-    if !shaped {
-        return v.to_string();
-    }
-    let n = |s: &str| s.parse::<i64>().unwrap_or(0);
-    let weeks = (today - days(n(date[0]), n(date[1]), n(date[2]))) / 7;
-    (n(w[0]) - weeks.max(0) * n(step.unwrap_or("0")))
-        .max(0)
-        .to_string()
-}
-
 impl Settings {
     pub fn paths(&self) -> &Paths {
         &self.paths
@@ -404,10 +365,9 @@ impl Settings {
     }
 
     /// FILE's bare `name=value` lines (the KPI bars), each value replaced by the live override of
-    /// its kpi.<name> row, a burn-down bar stepped to today; nothing for an unreadable FILE.
+    /// its kpi.<name> row; nothing for an unreadable FILE.
     pub fn kpi_lines(&self, file: &Path) -> Result<String, String> {
         let ov = self.overrides("kpi")?;
-        let today = self.paths.now / 86400;
         let Ok(text) = std::fs::read_to_string(file) else {
             return Ok(String::new());
         };
@@ -426,7 +386,7 @@ impl Settings {
             let o = ov
                 .iter()
                 .find(|(key, _)| key.strip_prefix("kpi.") == Some(k));
-            let v = o.map_or_else(|| bar(v, today), |(_, val)| val.clone());
+            let v = o.map_or(v, |(_, val)| val.as_str());
             out.push_str(&format!("{k}={v}\n"));
         }
         Ok(out)
@@ -584,20 +544,6 @@ mod tests {
         assert!(glob("a*b*c", "a-b-c"));
         assert!(!glob("a*b*c", "a-c"));
         assert!(glob("exact", "exact") && !glob("exact", "exactly"));
-    }
-
-    #[test]
-    fn a_burn_down_bar_steps_by_whole_weeks_and_stops_at_zero() {
-        let today = days(2026, 12, 15);
-        assert_eq!(bar("10 -2/week from 2026-12-01", today), "6");
-        assert_eq!(bar("10 -2/week from 2027-01-01", today), "10");
-        assert_eq!(bar("40 -50/week from 2020-01-01", today), "0");
-        assert_eq!(
-            bar("10 -2/week from 2026-12", today),
-            "10 -2/week from 2026-12"
-        );
-        assert_eq!(days(1970, 1, 1), 0);
-        assert_eq!(days(2000, 3, 1), 11017);
     }
 
     #[test]

@@ -36,34 +36,22 @@ pub fn ownerless_check(items: &[Value]) -> String {
     )
 }
 
-/// chain_pipeline's lines of a pipeline_json answer: the drifts, each step's age p90 measure and
-/// the queued step's 24h net, `?` for each one unread.
+/// chain_pipeline's lines of a pipeline_json answer: the record's drift and the queued
+/// step's 24h net, `?` for each one unread.
 pub fn pipeline_kv(pl: &Value) -> String {
-    let n = |v: &Value| match v {
+    let drift = match pl.at("drift") {
         Value::Null => "?".to_string(),
         v => v.text(),
     };
-    let step = |s: &str| {
-        pl.at("steps")
-            .items()
-            .iter()
-            .find(|x| x.at("step").as_str() == Some(s))
-            .unwrap_or(&Value::Null)
-    };
-    let mut out = vec![
-        format!("chain_drift={}", n(pl.at("drift"))),
-        format!("chain_inbox_drift={}", n(pl.at("inbox_drift"))),
-    ];
-    for s in ["queued", "running", "review"] {
-        out.push(format!("step_age_p90_{s}={}", n(step(s).at("measure"))));
-    }
-    let q = step("queued");
+    let queued = Value::Str("queued".into());
+    let q = (pl.at("steps").items().iter())
+        .find(|x| x.at("step") == &queued)
+        .unwrap_or(&Value::Null);
     let net = match (q.at("in_24h"), q.at("out_24h")) {
         (Value::Null, _) | (_, Value::Null) => "?".to_string(),
         (i, o) => num(i.f() - o.f()),
     };
-    out.push(format!("queue_net_24h={net}"));
-    out.join("\n") + "\n"
+    format!("chain_drift={drift}\nqueue_net_24h={net}\n")
 }
 
 /// chain_json's cut: the KPI table's entries whose key is one of `keys` (space-separated).
@@ -123,13 +111,10 @@ mod tests {
     #[test]
     fn pipeline_keys() {
         let pl = v(
-            r#"{"drift":3,"inbox_drift":null,"steps":[{"step":"queued","measure":12.5,"in_24h":9,"out_24h":4},{"step":"running","measure":0}]}"#,
+            r#"{"drift":3,"steps":[{"step":"running"},{"step":"queued","in_24h":9,"out_24h":4}]}"#,
         );
-        assert_eq!(
-            pipeline_kv(&pl),
-            "chain_drift=3\nchain_inbox_drift=?\nstep_age_p90_queued=12.5\nstep_age_p90_running=0\nstep_age_p90_review=?\nqueue_net_24h=5\n"
-        );
-        assert!(pipeline_kv(&v("{}")).ends_with("step_age_p90_review=?\nqueue_net_24h=?\n"));
+        assert_eq!(pipeline_kv(&pl), "chain_drift=3\nqueue_net_24h=5\n");
+        assert_eq!(pipeline_kv(&v("{}")), "chain_drift=?\nqueue_net_24h=?\n");
     }
 
     #[test]

@@ -678,7 +678,7 @@ stock_repo() {
   run --separate-stderr "$SG" --stock --name demo "$R"
   assert_success
   assert_line 'demo_fn_over_cap=2'
-  # no baseline line for it is no `over`: its bar is fn_over_cap_max in kpi-thresholds
+  # no baseline line for it is no `over`: its bar is fn_over_cap in kpi.rs FIXED_MAX
   printf 'demo_functions=0\ndemo_constants=0\ndemo_blocks=0\ndemo_sites=0\n' >"$BATS_TEST_TMPDIR/base"
   run --separate-stderr "$SG" --stock --name demo --check --baseline "$BATS_TEST_TMPDIR/base" "$R"
   assert_success

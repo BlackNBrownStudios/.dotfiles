@@ -39,7 +39,7 @@ load 'fleet_dispatch_run_holds'
   assert_output '["",true]'
 }
 
-# ar-4554 (ask eUUTE6): hc-1103 waited 435m behind NotReady k3s nodes and tripped queue-age, which the
+# ar-4554 (ask eUUTE6): hc-1103 waited 435m behind NotReady k3s nodes past the queued bound, which the
 # node watch had already reported.
 @test "an item another red holds records it as its outside hold, so it has no ready; once that red clears it is ready from then, with no hold either way" {
   project home-config beta "$SANDBOX/repos/home-config"

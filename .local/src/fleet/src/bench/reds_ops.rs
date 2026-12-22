@@ -1,4 +1,4 @@
-//! The reds-spent, triage, watch and asks store ops (`fleet-bench store reds-spent`, `triage-*`,
+//! The triage, watch and asks store ops (`fleet-bench store triage-*`,
 //! `watch-*`, `asks-*`): the flags of fleet-triage's, sentinel-watch.sh's and ledger.sh's calls read
 //! into triage.rs, watch.rs and ledger.rs, and their text printed. Each reads its flags before
 //! stdin, so a wrong call fails at once. What is red now and the cleanup holds are native
@@ -13,7 +13,6 @@
 //!   run of log_lines' lines on stdin that logged its signature; nothing for any other row or unread.
 //! - `triage-unit-gone`: of failed_units' lines on stdin, `<unit> TAB <Result> TAB <why>` for each
 //!   unit with nothing left to fix but its failed state.
-//! - `reds-spent --file FILE --stale-min M`: the reds_spent KPI line.
 //! - `triage-watch-since --watch-state DIR --watch W`: the epoch W's `.since` holds when its first
 //!   line is all digits, else nothing (a missing file too); exits 1 when the file cannot be read.
 //! - `triage-routed [--routes FILE] [--unrouted R]`: `<route> TAB <text>` for each text on stdin, one
@@ -161,11 +160,6 @@ pub fn red_rows(
 
 fn triage_op(c: &Call) -> Result<(), Fail> {
     let text = match c.op.as_str() {
-        "reds-spent" => {
-            flags_only(c, &["--file", "--stale-min"])?;
-            let (file, m) = (need(c, "--file")?, whole::<u64>(c, "--stale-min")?);
-            triage::reds_spent(Path::new(file), m, std::time::SystemTime::now())
-        }
         "triage-log-recent" => {
             flags_only(c, &["--recur"])?;
             let recur = whole::<usize>(c, "--recur")?;

@@ -36,7 +36,7 @@
 //! unasked one; an ask of any priority outranks an aged or chain item that is not one. `--age-now`
 //! (AGENT_QUEUE_NOW as epoch seconds) is the clock it ages by, else the wall clock. Why: strict tiers
 //! let highs that arrive all day hold a low item without bound (2026-11-25: 8 low items queued 13-15h,
-//! queued age p90 765m against step_age_p90_queued_max 420m, while the queue moved 594 items in 24h
+//! queued age p90 765m, while the queue moved 594 items in 24h
 //! with a dwell p50 of 7m).
 //!
 //! The class mix (`--classes <cfg>`, class_cfg's JSON; only a listing with queued items mixes, so a

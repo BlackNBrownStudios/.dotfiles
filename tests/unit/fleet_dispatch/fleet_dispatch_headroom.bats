@@ -32,7 +32,7 @@ load 'main'
   row game agent gm-9 "- [ ] feat(game): waits on the human $T #ask/live1 <!-- id:gm-9 -->"
   # A machine held by load still names the dead gate, as the pass's row-state record reads it, and fails.
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  kpi_bar 99; run row_state_write; assert_success
+  run row_state_write; assert_success
   run cmd_starved
   assert_failure
   assert_output --partial 'board rows gated on what can never clear, or that route did not move on two passes in a row:'
@@ -48,7 +48,7 @@ load 'main'
   row game agent gm-5 "- [x] feat(game): a row that was dropped $T <!-- id:gm-5 dropped: stale -->"
   row game agent gm-4 "- [ ] feat(game): waits on a dropped row $T #after/gm-5 <!-- id:gm-4 -->"
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  kpi_bar 99; run row_state_write; assert_success
+  run row_state_write; assert_success
   run cmd_route --dry-run
   assert_line --regexp $'^ungate\tgame\tgm-3\t#after/gm-404 waits on a row dropped or never filed: '
   assert_line --regexp $'^ungate\tgame\tgm-4\t#after/gm-5 waits on a row dropped or never filed: '
@@ -70,7 +70,7 @@ load 'main'
   # Held by load, the pass prints its held line too; triage files a red under the evidence's last
   # line (fleet-bench's watch red lines), so that line is the dead row, not the held or the dry line.
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  kpi_bar 99; run row_state_write; assert_success
+  run row_state_write; assert_success
   run cmd_starved
   assert_failure
   assert_output --partial 'trainee pool dry since '

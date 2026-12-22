@@ -55,7 +55,6 @@ skipped() { grep -- '--action skipped' "$NOTES_FIXTURE/calls.log" 2>/dev/null ||
 }
 
 @test "a gated row writes one skipped event across passes; a judge skip names its judge_call and never its reason" {
-  kpi_bar 99
   export DISPATCH_OFF_PROJECTS=arc
   project game beta "$SANDBOX/repos/game"
   project arc beta "$SANDBOX/repos/arc"

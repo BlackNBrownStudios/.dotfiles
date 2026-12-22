@@ -96,7 +96,7 @@ load 'fleet_dispatch_run_holds'
 }
 
 # ar-8065: each real room read leaves one room.jsonl line beside passes.jsonl, {ts, runnable, room, live, target, wake},
-# which fleet-bench close_to_start_p90_s joins to the queue's closes and starts.
+# which fleet-bench ready_unstarted_h reads.
 @test "room record: a pass writes the runnable items it saw, its room, live and the target; a held item is not runnable and a dry run writes none (ar-8065)" {
   local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
   six_of_six_units

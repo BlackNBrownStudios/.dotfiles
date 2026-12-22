@@ -25,7 +25,6 @@ load 'fleet_dispatch_run_trainee'
 @test "trainee floor: a harness with a slot and no row it takes marks the pool dry, starved names it past DISPATCH_STARVED_MIN without tripping, and a start clears it (ar-4739, ar-5747)" {
   trainee_ready
   export ACCT_FLEET_CAP=6
-  kpi_bar 99   # each pass writes its row-state record, so two passes with no bar page as a failing write (ar-9357)
   fleet_state 8
   r="$SANDBOX/repos/game"
   mkdir -p "$r/scripts"

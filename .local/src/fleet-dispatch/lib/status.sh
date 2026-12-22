@@ -219,7 +219,7 @@ unowned_both() {
 unowned_last() { dispatch_store unowned-last --file "$UNOWNED_LOG" --stale "$DISPATCH_STARVED_MIN"; }
 
 # unowned_streak -> two lines when the last two pass records of UNOWNED_LOG (unowned_record) both read
-# board_unowned_rows above its bar, route ran after the first (promote not held), the latest is under
+# board_unowned_rows above 0, route ran after the first (promote not held), the latest is under
 # DISPATCH_STARVED_MIN old, and some row is unowned with no move on both: those rows, then the KPI line. Else nothing.
 # The Board contract's KPI must read 0 (QUEUE.md). A row with a move is route's, and stuck_rows trips on one route had
 # room to move and did not; a row no move takes and still unowned a pass later is the miss nothing else names (plan
@@ -235,7 +235,7 @@ unowned_streak() {
   # bounded: an epoch
   tail -n 2 "$UNOWNED_LOG" | jq -rs --argjson cut "$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 ))" "$UNOWNED_BOTH_JQ"'
     | "rows unowned with no move on two passes in a row: \($both | .[:20] | join(", "))\(if ($both | length) > 20 then ", ..." else "" end)",
-      "board_unowned_rows read \(.[0].board_unowned_rows) then \(.[1].board_unowned_rows), above its kpi-thresholds bar board_unowned_rows_max, with rows no route moves unowned on both passes (fleet-dispatch row-state --dry-run says why)"' 2>/dev/null
+      "board_unowned_rows read \(.[0].board_unowned_rows) then \(.[1].board_unowned_rows), above 0, with rows no route moves unowned on both passes (fleet-dispatch row-state --dry-run says why)"' 2>/dev/null
   return 0
 }
 
@@ -717,32 +717,20 @@ owned_started() {
 # tsv_object -- `<key>\t<value>` lines on stdin -> one JSON object {key: value}
 tsv_object() { jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {key: .[0], value: .[1]}) | from_entries'; }
 
-# unowned_bar -> the kpi-thresholds bar board_unowned_rows_max (KPI_THRESHOLDS, a settings store override on top), or
-# rc 2 and an `unreadable:` line when it is missing, malformed or not a whole number.
-unowned_bar() {
-  local bar
-  bar=$(agent-core settings kpi-lines "$KPI_THRESHOLDS") || { echo "unreadable: a kpi override in the settings store is malformed"; return 2; }
-  bar=$(sed -n 's/^board_unowned_rows_max=//p' <<<"$bar")
-  [ -n "$bar" ] || { echo "unreadable: no board_unowned_rows_max in $KPI_THRESHOLDS or the settings store"; return 2; }
-  [[ "$bar" =~ ^[0-9]+$ ]] || { echo "unreadable: board_unowned_rows_max in $KPI_THRESHOLDS is not a whole number ($bar)"; return 2; }
-  echo "$bar"
-}
-
 # row-state --dry-run [--json] -- each open agent-lane row of DISPATCH_PROFILES with its Board contract state and the owner
 # that moves it (ROW_STATE_JQ), one `  <key> (<project>): <state>, owner <owner>[: <why>]` line each, `[unowned]` on a row
 # whose owner is not live (those first), then the count per state and owner and `board_unowned_rows=N`; --json prints
-# {board_unowned_rows, counts, rows} alone, which the KPI reads and dispatch and the hub will. rc 1 above the
-# kpi-thresholds bar board_unowned_rows_max, 0 at or under it, 2 with an `unreadable:` line when a read fails. A report:
+# {board_unowned_rows, counts, rows} alone, which the KPI reads and dispatch and the hub will. rc 1 above
+# 0, the Board contract's bar, 0 at it, 2 with an `unreadable:` line when a read fails. A report:
 # `route` moves the rows (cmd_route), so the verb takes --dry-run alone.
 cmd_row_state() {
-  local linked board story items facts out bar a p r capkeys dry='' json=''
+  local linked board story items facts out a p r capkeys dry='' json=''
   for a in "$@"; do
     case "$a" in --dry-run) dry=1 ;; --json) json=1 ;; *) dry=''; break ;; esac
   done
   [ -n "$dry" ] || { echo "usage: fleet-dispatch row-state --dry-run [--json] (a report: fleet-dispatch route moves the rows)"; return 2; }
   stall_reads linked board story items || return 2
   jq -e 'has("open_of")' >/dev/null <<<"$board" || { echo "unreadable: notes board --json has no open_of, so no parent row is known"; return 2; }
-  bar=$(unowned_bar) || { echo "$bar"; return 2; }
   facts=$(scratch_mktemp -d) || { echo "unreadable: no scratch dir"; return 2; }
   scratch_run "$facts" row_state_report
 }
@@ -788,7 +776,7 @@ row_state_report() {
       "by state and owner:", (.counts[] | "  \(.state), \(.owner): \(.rows)\(if .unowned > 0 then " (\(.unowned) unowned)" else "" end)"),
       "board_unowned_rows=\(.board_unowned_rows)"' <<<"$out"
   fi
-  [ "$(jq -r .board_unowned_rows <<<"$out")" -le "$bar" ] || return 1
+  [ "$(jq -r .board_unowned_rows <<<"$out")" = 0 ] || return 1
 }
 
 # row_state_write [--no-record] -- the pass's row-state record: `row-state --dry-run --json` to $ROW_STATE, the record before kept as
@@ -816,18 +804,17 @@ row_state_write() {
 # the record route moved from has an unowned row with a move, since each row it moved (and each row gated #after/ on
 # one) now reads its owner; else that record as it stands. Read before route, every row a pass moved counted against
 # it, and board_unowned_rows read 0 on none of 27 passes (2026-12-10 to 11, ar-8999). A fresh read that fails records
-# the record route moved from, said, over the bar as unowned_bar reads it now.
+# the record route moved from, said.
 routed_record() {
-  local out='' rc=0 bar n
+  local out='' rc=0 n
   if jq -e 'any(.rows[]?; (.live | not) and .move != null)' "$ROW_STATE" >/dev/null 2>&1; then
     out=$(cmd_row_state --dry-run --json) || rc=$?
     [ "$rc" != 2 ] || { say "row-state after route: ${out##*$'\n'}, so the pass records the row-state route moved from"; out=''; }
   fi
   if [ -z "$out" ]; then
     out=$(cat "$ROW_STATE" 2>/dev/null) && [ -n "$out" ] || { say "row-state: $ROW_STATE is unreadable, so this pass has no KPI record"; return 0; }
-    bar=$(unowned_bar) || { say "row-state: $bar, so this pass has no KPI record"; return 0; }
     n=$(jq -er '.board_unowned_rows | numbers' <<<"$out" 2>/dev/null) || { say "row-state: $ROW_STATE has no board_unowned_rows, so this pass has no KPI record"; return 0; }
-    rc=0; [ "$n" -le "$bar" ] || rc=1
+    rc=0; [ "$n" = 0 ] || rc=1
   fi
   unowned_record "$out" "$rc"
 }
@@ -869,7 +856,7 @@ row_skips() {
 }
 
 # unowned_record <row-state json> <its rc> -- append the pass's KPI line to UNOWNED_LOG: {ts (UTC), board_unowned_rows,
-# over (rc 1: above the kpi-thresholds bar board_unowned_rows_max when the pass read it), routed (promote not held, so
+# over (rc 1: above 0), routed (promote not held, so
 # route_rows ran and the line was read after it: exits_pass, routed_record), unowned: the unowned rows' keys, nomove: those of them with no move}, so the
 # count has a history and starved can page on rows it leaves unowned (unowned_streak; plan mighty-dawn P16: P7 found
 # "0 on every pass" unprovable with only the last two snapshots). Past twice DISPATCH_UNOWNED_KEEP lines it keeps the

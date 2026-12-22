@@ -270,7 +270,7 @@ fn a_watch_red_from_fleet_benchs_own_shell_waits_in_the_outbox_and_is_paused_lik
     let s = |v: &str| Some(v.to_string());
     for key in [
         "check(watch): intake-stuck tripped since",
-        "check(watch): chain-chain_inbox_drift",
+        "check(watch): chain-chain_drift",
         "check(watch): fleet-liveness tripped since",
     ] {
         let red = Writer::of(None, None, s("fleet-bench"), None, &[], false).keyed(s(key));

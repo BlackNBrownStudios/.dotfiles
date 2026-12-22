@@ -60,7 +60,7 @@ case "$1" in log) echo run-9 ;; classify)
 }
 
 # 2026-11-29 (ar-4554): three agy-claude canaries sat queued 14-19.5h while agy-3p ran over its weekly pace, and
-# the queued age p90 read 850-1130m against its 420m bound (watch queue-age): held_return sent back board items only.
+# the queued age p90 read 850-1130m against its 420m bound: held_return sent back board items only.
 @test "held_return: a canary its pinned source has held DISPATCH_STARVED_MIN goes back to its lane; a fresh one, a Claude canary and a board item stay" {
   route_ready; ocfree_ready
   harness_set '.harnesses.ocfree.projects = ["game"]'

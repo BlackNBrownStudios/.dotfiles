@@ -590,6 +590,21 @@ fn row(d7: Value, d28: Value, now: bool) -> Obj {
     ]
 }
 
+/// The bars that are not an operator's choice, each a count that only shrinks. A PR that brings one
+/// down lowers it here; kpi-thresholds holds the bars the human tunes.
+const FIXED_MAX: [(&str, f64); 4] = [
+    ("dup_pairs", 0.0),
+    ("fn_over_cap", 393.0),
+    ("worktrees_held", 40.0),
+    ("worktrees_held_over_7d", 20.0),
+];
+
+/// `k`'s bar in FIXED_MAX, None for a KPI that has none there.
+fn fixed_max(k: &str) -> Option<Value> {
+    let (_, n) = FIXED_MAX.iter().find(|(name, _)| *name == k)?;
+    Some(Value::Num(*n))
+}
+
 impl Grade {
     /// The live keys in table order: the named lists, then every runner_score_ KPI the live object
     /// or a threshold names.
@@ -611,10 +626,8 @@ impl Grade {
         let empty = Value::Obj(Vec::new());
         let c = self.live.or(k, &empty);
         let mut v = row(number(c.at("7d")), number(c.at("28d")), false);
-        for x in ["n", "unserved"] {
-            if c.at(x) != &Value::Null {
-                v.push((x.into(), c.at(x).clone()));
-            }
+        if c.at("n") != &Value::Null {
+            v.push(("n".into(), c.at("n").clone()));
         }
         v
     }
@@ -630,7 +643,7 @@ impl Grade {
 
     /// Its threshold, bound and status: past when the 7d value is beyond the bound.
     fn graded(&self, k: &str, mut v: Obj) -> Value {
-        let max = number(self.limits.at(&format!("{k}_max")));
+        let max = fixed_max(k).unwrap_or_else(|| number(self.limits.at(&format!("{k}_max"))));
         let min = number(self.limits.at(&format!("{k}_min")));
         let (threshold, bound) = match (&max, &min) {
             (Value::Null, Value::Null) => (Value::Null, Value::Null),
@@ -1177,7 +1190,7 @@ mod tests {
 
     fn grade(limits: &str, counts: &str) -> Grade {
         Grade {
-            live: v(r#"{"buzzes":{"7d":3,"28d":"x","n":4,"unserved":1},"owner_debt":2}"#),
+            live: v(r#"{"buzzes":{"7d":3,"28d":"x","n":4},"owner_debt":2}"#),
             limits: v(limits),
             counts: v(counts),
             live_keys: "buzzes".into(),
@@ -1209,7 +1222,7 @@ mod tests {
         );
         assert_eq!(
             r.at("buzzes").to_json(),
-            r#"{"7d":3,"28d":null,"now":false,"n":4,"unserved":1,"threshold":2.0,"bound":"max","status":"past"}"#
+            r#"{"7d":3,"28d":null,"now":false,"n":4,"threshold":2.0,"bound":"max","status":"past"}"#
         );
         assert_eq!(
             r.at("board_open").to_json(),
@@ -1225,6 +1238,25 @@ mod tests {
         assert!(t.starts_with("| KPI | 7d | 28d | threshold | status |\n|---|---|---|---|---|\n"));
         assert!(t.contains("| board_open (now) | 4 (3d of 14) | - | min 10 | past |\n"));
         assert!(t.contains("| buzzes | 3 | - | max 2.0 | past |\n"));
+    }
+
+    #[test]
+    fn a_fixed_bar_needs_no_threshold_line_and_ignores_one() {
+        let g = Grade {
+            counted_keys: "dup_pairs worktrees_held".into(),
+            ..grade(
+                r#"{"worktrees_held_max":99}"#,
+                r#"{"dup_pairs":1,"worktrees_held":40}"#,
+            )
+        };
+        let r = report(
+            &Rows::new(Vec::new(), Vec::new(), Vec::new(), Vec::new()),
+            T,
+            &g,
+        );
+        assert_eq!(r.at("dup_pairs").at("status"), &v(r#""past""#));
+        assert_eq!(r.at("worktrees_held").at("threshold").to_json(), "40");
+        assert_eq!(r.at("worktrees_held").at("status"), &v(r#""ok""#));
     }
 
     #[test]
