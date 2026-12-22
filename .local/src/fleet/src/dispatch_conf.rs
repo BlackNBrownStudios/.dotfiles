@@ -2,8 +2,8 @@
 //! `DISPATCH_*` value from the environment, else its live `dispatch.*` setting, else the first bare
 //! `KEY=value` line of fleet-dispatch.conf (.local/lib/dispatch-conf.sh holds the bash side). A key
 //! the code needs and none of them sets is a refusal that names the conf, exit 78, never a default:
-//! the conf is the one home of the tuning. A top module, with [`dir`], because fleet-bench reads both
-//! too and tests/pick.sh reaches by top module: under `dispatch` every dispatch change picked bench's tests.
+//! the conf is the one home of the tuning. A top module, with [`dir`], because fleet-bench and
+//! agent-queue's settle-after read both too and tests/pick.sh reaches by top module: under `dispatch` every dispatch change picked bench's tests.
 
 use std::path::{Path, PathBuf};
 
@@ -119,6 +119,11 @@ impl Conf {
             .parse()
             .map_err(|_| format!("{key} is {v:?}, not a whole number"))
     }
+}
+
+/// The dispatch store's verdicts file.
+pub fn verdicts_file() -> PathBuf {
+    dir().join("verdicts.jsonl")
 }
 
 #[cfg(test)]

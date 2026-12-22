@@ -288,7 +288,7 @@ prs_stub() {
   mkdir -p "$SANDBOX/wrap"
   printf '#!/usr/bin/env bash\nif [ "$1" = add ] && [[ " $* " == *" pr-o-game-13 "* ]]; then echo "agent-queue: game'"'"'s board refused pr-o-game-13 (the reason is above): nothing was filed or kept" >&2; exit 6; fi\nexec %q "$@"\n' "$real" > "$SANDBOX/wrap/agent-queue"
   chmod +x "$SANDBOX/wrap/agent-queue"
-  PATH="$SANDBOX/wrap:$PATH" run adopt_prs
+  FLEET_TOOL_STUBS="$SANDBOX/wrap" PATH="$SANDBOX/wrap:$PATH" run adopt_prs
   assert_success
   assert_output --partial 'could not queue pr-o-game-13'
   assert_output --partial 'adopted o/game#14 as pr-o-game-14 (land)'

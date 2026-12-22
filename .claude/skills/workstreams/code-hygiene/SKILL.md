@@ -168,7 +168,7 @@ Verified: pnpm lint, pnpm typecheck, pnpm test - all pass. Comment-only commit i
 
 ## Anti-goals
 
-- Not a bug hunt - that is `/code-review`, `pr-review`, or `bug-bash`.
+- Not a bug hunt - that is `/code-review` or `bug-bash`.
 - Not a refactor or simplification pass - that is `/simplify` for a diff or `stack-review` for a whole repo. This skill does not restructure logic; the one exception is a rename that makes a comment unnecessary.
 - Not a duplication check - a helper that already exists, or a copy inside the diff, is `final-pass` step 4, Duplication.
 - Not a formatting run.

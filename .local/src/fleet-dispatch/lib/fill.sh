@@ -695,18 +695,15 @@ cmd_promote() {
     '{profile: $profile, project: $project, owner: $lane, key: $key}')" "$tags" "$(sed 's/^- \[.\] //' <<<"$raw")" repeat
 }
 
-# cmd_pull_after <row id> -- the open board rows gated #after/<row id>, pulled the moment that row's item
-# closed ok (agent-queue pull_after), so a plan's next phase takes the slot the closing session frees and
-# waits for no pass. Each is promoted as a pass would (its other gates still hold it: promote); a row it
-# could not queue gets a log line. An urgent or high one started at once (start --item); a low one waits for a
-# pass in its turn (agent-queue waits_turn). The row it waited on may still read open (an item with a PR
-# closes its row at the merge, after this move), so its after/ counts clear here: the ok close is the
-# proof. Under the promote hold (stage_held) nothing is pulled; under the dispatch hold the rows are queued
-# and none started, as --queue-only does.
-# --queue-only (agent-queue under AGENT_QUEUE_START=0, the shepherd's idle close) queues the rows and
-# starts none.
+# cmd_pull_after [--queue-only] <row id> -- the open board rows gated #after/<row id>, pulled the moment that
+# row's item closed ok (an agent-queue event, serve_events), so a plan's next phase waits for no pass. Each is
+# promoted as a pass would (its other gates still hold it: promote); a row it could not queue gets a log line.
+# An urgent or high one is started at once (start --item); a low one waits its turn (agent-queue waits_turn).
+# The row it waited on may still read open (an item with a PR closes its row at the merge, after this move), so
+# its after/ counts clear here: the ok close is the proof. Under the promote hold (stage_held) nothing is pulled;
+# the dispatch hold and --queue-only (an item closed under AGENT_QUEUE_START=0) queue the rows and start none.
 cmd_pull_after() {
-  local id='' board c pri err rc queue_only='' a
+  local id='' board c pri err rc queue_only='' a held
   for a in "$@"; do
     case "$a" in
       --queue-only) queue_only=1 ;;
@@ -715,7 +712,6 @@ cmd_pull_after() {
     esac
   done
   [ -n "$id" ] || { say "usage: fleet-dispatch pull-after [--queue-only] <row id>"; return 2; }
-  local held
   if held=$(stage_held promote); then say "pull-after $id: promote is held, so the rows after it stay on the board (${held#held: })"; return 0; fi
   # The dispatch hold stops starts only: the rows are queued and the pass after its release starts them.
   ! stage_held dispatch >/dev/null || queue_only=1
@@ -725,12 +721,12 @@ cmd_pull_after() {
   err=$(scratch_mktemp) || return 1
   # The rows come on fd 3, so nothing the body runs can read them: on stdin, the first start ate every
   # row after it (2026-11-20: ar-4071 behind ar-4069, chain-after-stuck). The start also gets
-  # </dev/null, as in restore_world, so it never reads the closing session's stdin, and 3<&-, so the
+  # </dev/null, as in restore_world, so it never reads this run's stdin, and 3<&-, so the
   # session it launches does not keep the row pipe.
   while IFS= read -r -u 3 c; do
     [ -n "$c" ] || continue
     PROMOTED=''
-    # Its reason goes to the log too: the closing session's stderr is gone once it ends.
+    # Its reason goes to the log too: a kick's stderr is only in its unit's journal.
     rc=0; promote "$c" "" "$(jq -r .raw <<<"$c" | sed 's/^- \[.\] //')" 2>"$err" || rc=$?
     cat "$err" >&2
     [ "$rc" = 0 ] || { logline "pull-after $id: row $(jq -r .key <<<"$c") was not queued: $(tail -n 1 "$err" | sed 's/^fleet-dispatch: //')"; continue; }
@@ -749,7 +745,7 @@ cmd_pull_after() {
 
 # pull_closed_after -- pull-after --queue-only each row id an #after/ gate waited on at the last pass that
 # reads clear now. A row closed with no queue item (the human's answer, a session's notes ptask done) runs
-# no agent-queue pull_after, so its rows waited for a pass to rank them, a low one for good (2026-11-20:
+# no pull event, so its rows waited for a pass to rank them, a low one for good (2026-11-20:
 # ar-2099 behind ar-1969 until a hand pull-after, ar-4129). A row an item closed ok had its rows pulled
 # then, and they are no longer open, so none is pulled twice. The pass's own start takes what this queues.
 # Reads load_gates (a gate keyed @<row> is a grant, not an order); a failed read leaves the file as it was.
