@@ -900,6 +900,48 @@ gcommit() { git -C "$1" -c user.email=t@example.com -c user.name=tester commit -
   assert_output --partial 'NOT CHECKED - the history of ~/.dotfiles cannot be read'
 }
 
+@test "--apply keeps the retired directories, and a later run reads only the commits since (ar-11203)" {
+  world
+  radd "$PUB" .config/one/a.sh 'a'
+  radd "$PUB" .config/two/b.sh 'b'
+  gcommit "$PUB" base
+  git -C "$PUB" rm -qr .config/one
+  gcommit "$PUB" 'retire one'
+  local memo="$HOME/.local/state/dotfiles-deploy/retired/public"
+  run "$DEPLOY" --check --missing
+  [ ! -e "$memo" ] || fail '--check wrote the list'
+  link .config/two/b.sh "$PUB"
+  run "$DEPLOY" --apply --missing
+  assert_success
+  [ -s "$memo" ] || fail '--apply kept no list'
+  git -C "$PUB" rm -qr .config/two
+  gcommit "$PUB" 'retire two'
+  # With the first commit gone a walk of the whole history fails: only the kept list can name one.
+  local first; first="$(git -C "$PUB" rev-parse HEAD~2)"
+  rm -f "$PUB/.git/objects/${first:0:2}/${first:2}"
+  mkdir -p "$HOME/.config/one"
+  ln -s ../../.dotfiles/.config/one/a.sh "$HOME/.config/one/a.sh"
+  run "$DEPLOY" --apply --missing
+  assert_success
+  refute_output --partial 'NOT CHECKED'
+  assert_output --partial 'pruned    ~/.config/one/a.sh'
+  assert_output --partial 'pruned    ~/.config/two/b.sh'
+}
+
+@test "a kept list whose commit the repo no longer has is read again in full (ar-11203)" {
+  world
+  radd "$PUB" .config/gone/a.sh 'a'
+  gcommit "$PUB" base
+  link .config/gone/a.sh "$PUB"
+  git -C "$PUB" rm -qr .config/gone
+  gcommit "$PUB" 'retire gone'
+  mkdir -p "$HOME/.local/state/dotfiles-deploy/retired"
+  printf '%s\0' 0123456789012345678901234567890123456789 > "$HOME/.local/state/dotfiles-deploy/retired/public"
+  run "$DEPLOY" --apply --missing
+  assert_success
+  assert_output --partial 'pruned    ~/.config/gone/a.sh'
+}
+
 # -- RUNTIME: a directory link to a checkout directory no repo tracks --
 
 # runtime_dir - a tool's state dir that lives in the public checkout through a directory link:

@@ -555,24 +555,44 @@ unsettled() {
 # load_retired - fill RETIRED, keyed "/<dir>": each directory a repo's history deleted a file from,
 # and its parents. No deploy path names a directory whose last tracked file is gone, and the history
 # is the one record of it short of a walk of all of $HOME. Read once a run: a repair changes no commit.
+# A walk of the whole history costs seconds, so --apply keeps each repo's list with the commit it was
+# read at (RETIRED_ROOT), and a later run reads only the commits since. A list from another branch
+# only adds directories to look in. --check writes nothing.
 declare -A RETIRED=()
 RETIRED_READ=0
+RETIRED_ROOT="$HOME/.local/state/dotfiles-deploy/retired"
 load_retired() {
-  local r d
+  local r d head since memo
   [ "$RETIRED_READ" = 0 ] || return 0
   RETIRED_READ=1
   for r in "${!REPO_NAME[@]}"; do
-    git -C "$r" rev-parse -q --verify HEAD >/dev/null 2>&1 || continue   # no commit yet, no history
-    while IFS= read -r -d '' d; do
-      while [ "$d" != "${d%/*}" ]; do
-        d="${d%/*}"
-        [ -z "${RETIRED[/$d]:-}" ] || break
-        RETIRED["/$d"]=1
-      done
-    # --no-renames: a file moved to another directory is a deletion in the one it left.
-    done < <(git -C "$r" log --no-renames --diff-filter=D --name-only --format= -z HEAD 2>/dev/null)
-    wait "$!" || printf 'dotfiles-deploy: NOT CHECKED - the history of %s cannot be read, so links in its retired directories are not looked for\n' \
-      "${r/#"$HOME"/\~}" >&2
+    head="$(git -C "$r" rev-parse -q --verify HEAD 2>/dev/null)" || continue   # no commit yet, no history
+    local -A mine=()
+    since=""; memo="$RETIRED_ROOT/${REPO_NAME[$r]}"
+    if [ -r "$memo" ]; then
+      { IFS= read -r -d '' since; while IFS= read -r -d '' d; do mine["$d"]=1; done; } < "$memo"
+      # A commit this repo no longer has: read the whole history again.
+      git -C "$r" rev-parse -q --verify "$since^{commit}" >/dev/null 2>&1 || { since=""; mine=(); }
+    fi
+    if [ "$since" != "$head" ]; then
+      while IFS= read -r -d '' d; do
+        while [ "$d" != "${d%/*}" ]; do
+          d="${d%/*}"
+          [ -z "${mine[/$d]:-}" ] || break
+          mine["/$d"]=1
+        done
+      # --no-renames: a file moved to another directory is a deletion in the one it left.
+      done < <(git -C "$r" log --no-renames --diff-filter=D --name-only --format= -z "${since:+$since..}$head" 2>/dev/null)
+      if ! wait "$!"; then
+        printf 'dotfiles-deploy: NOT CHECKED - the history of %s cannot be read, so links in its retired directories may be missed\n' \
+          "${r/#"$HOME"/\~}" >&2
+      elif [ "$MODE" = apply ]; then
+        mkdir -p -- "$RETIRED_ROOT" &&
+          printf '%s\0' "$head" ${mine[@]+"${!mine[@]}"} > "$memo.$$" && mv -f -- "$memo.$$" "$memo" ||
+          rm -f -- "$memo.$$"
+      fi
+    fi
+    for d in "${!mine[@]}"; do RETIRED["$d"]=1; done
   done
   return 0
 }
