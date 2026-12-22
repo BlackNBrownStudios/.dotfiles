@@ -18,6 +18,7 @@
 #   fleet-sessions nudged <sid> <fact>  exit 0 when <fact> is already marked for <sid> (the check
 #                                     mark makes), for fleet-shepherd say, which marks after it sends
 #   fleet-sessions escalate <sid> <fact>  record that <fact> went to the human, so it pages once
+#                                     (a NEEDS fact the row no longer reads is refused, exit 1)
 #                                     (both refuse, exit 3, outside the pass holding the
 #                                     shepherd lease: fleet-shepherd holds)
 #   fleet-sessions label <who> [+name|-name|^name ...]  set, clear, flip or (no ops) print a
