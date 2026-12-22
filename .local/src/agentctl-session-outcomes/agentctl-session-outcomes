@@ -162,14 +162,12 @@ cmd_run_join() {
 # src/session_outcomes/inputs) and left in WORK for the stages below. Sets the caller's n and its host,
 # forge, list and cloud notes (declared in cmd_run).
 cmd_run_inputs() {
-  local work="$1" said sigs_note=""
-  # One lesson that does not read costs its own hits, never the other lessons'.
-  so_lesson_sigs > "$work/sigs.json" || sigs_note="; a lesson file did not read, its hits are not counted"
-  [ -s "$work/sigs.json" ] || echo '[]' > "$work/sigs.json"
+  local work="$1" said
+  # the sigs that read are kept; sigs.part has the run's line say that not all did
+  so_lesson_sigs > "$work/sigs.json" || : > "$work/sigs.part"
   said=$(so_store run-inputs "$work" "$2" --map "$PROJECT_MAP" --now "$NOW" --days "$FINAL_DAYS" --vdays "$SO_REWORK_VERIFY_DAYS") ||
     die_stalled "${said:-could not read the inputs of the due sessions}"
   { IFS= read -r n; IFS= read -r host_note; IFS= read -r forge_note; IFS= read -r list_note; IFS= read -r cloud_note; } <<<"$said"
-  host_note="$sigs_note$host_note"
 }
 
 # cmd_run_rework WORK - the rework of each merged PR, one blame pass per repo. Sets the caller's rework_note (declared in cmd_run).

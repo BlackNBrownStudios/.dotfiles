@@ -20,6 +20,9 @@ use std::path::Path;
 /// The files `run` left in its work dir for this op, read by `run_op`.
 const WANTS: [&str; 4] = ["due.jsonl", "seen.jsonl", "landed.json", "sigs.json"];
 
+/// Beside sigs.json when a lesson file did not read: one costs its own hits, never the other lessons'.
+const SIGS_PART: &str = "sigs.part";
+
 /// What the project map says of repos.
 struct Repos {
     map: Value,
@@ -90,6 +93,18 @@ struct Notes {
     cloud: Vec<String>,
 }
 
+impl Notes {
+    /// The notes `run` starts with: what it could not read before this op.
+    fn of(work: &Path) -> Notes {
+        let mut notes = Notes::default();
+        if work.join(SIGS_PART).exists() {
+            let why = "a lesson file did not read, its hits are not counted";
+            notes.host.push(why.to_string());
+        }
+        notes
+    }
+}
+
 /// `run-inputs WORK ALL --map FILE --now N --days N --vdays N`: `run`'s inputs, read from and left in
 /// its WORK dir. Prints five lines: how many sessions are due, then the host, forge, list and cloud
 /// notes. An input a run cannot go on without is the reason on stdout and exit 1.
@@ -120,7 +135,7 @@ pub fn op(c: &Call) -> Result<i32, String> {
         held_repos: vec![],
         unread: BTreeSet::new(),
         prs: prs::Prs::default(),
-        notes: Notes::default(),
+        notes: Notes::of(work),
     };
     let done = inputs.read().and_then(|()| inputs.leave(work));
     call::emit(match &done {
