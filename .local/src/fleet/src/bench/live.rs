@@ -4,7 +4,6 @@
 
 use super::churn::{self, Churn};
 use super::kpi::{put, round_to, Obj};
-use super::outcomes;
 use crate::clock::epoch;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
@@ -13,7 +12,7 @@ use std::path::Path;
 /// The JSON values of `f` before its first text that is not one (`jq -c 'objects' f || true`
 /// keeps the objects among them); none when it cannot be read.
 pub(super) fn prefix(f: &Path) -> Vec<Value> {
-    let Ok(text) = outcomes::read(f) else {
+    let Ok(text) = crate::outcomes::read(f) else {
         return Vec::new();
     };
     json::values(&text)

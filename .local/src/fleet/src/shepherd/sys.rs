@@ -3,6 +3,7 @@
 
 use super::Ctx;
 use crate::acct::accounts::env_set;
+use crate::kept::{Call, Ran};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
@@ -88,6 +89,23 @@ pub fn run_both(mut c: Command) -> Out {
             out: text(&buf),
         },
         Err(_) => fail(),
+    }
+}
+
+/// A tool of this crate, run in this process: its stdout, as `run` reads a command's.
+pub fn tool(c: Call) -> Out {
+    kept(c.run())
+}
+
+/// The same, its stdout and stderr as one text.
+pub fn tool_both(c: Call) -> Out {
+    kept(c.run_both())
+}
+
+fn kept(r: Ran) -> Out {
+    Out {
+        rc: r.rc,
+        out: r.out.trim_end_matches('\n').to_string(),
     }
 }
 

@@ -1,25 +1,22 @@
 //! row-facts.sh's depth-0 bodies (P184 of the port plan): the row and verdict sigs, the games a
 //! repo holds, the sprint rows, the gate states, the idle-pool join and the focus projects. Each
 //! that reads rows takes a whole pass's on stdin, so the bash caller makes one store call per pass,
-//! never one per row. P215 adds the tier-3 skips, cleanup verdict and scope hold the per-row setters
-//! read (t3_skip_into, cleanup_row_set, scope_off_set), one call a board (row_holds_load); a row read
-//! outside such a walk (tier3_pick, row_priority's lowest rank) costs one call. The pure row facts a
-//! walk reads (tier, worker, sigs, priority) are walk.rs's, one call a board (P240).
+//! never one per row. P215 adds the tier-3 skips, cleanup verdict and scope hold: `row-holds` answers
+//! the first two to the shell (row_holds_load), and the walk (candidates.rs, P265) reads all three in
+//! process, as it does the pure row facts (walk.rs).
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! sig                                    the 12-hex sha256 of all of stdin (row-facts.sh)
 //! game-areas < candidates                `{project: [game...]}` for each candidate repo with an Assets/Games (row-facts.sh)
 //! sprint-rows < board                    `row TAB p TAB id TAB 1|2` per sprint row, then `project TAB p` per sprint project (row-facts.sh)
-//! idle-pool-cfg CLASSES                  the idle_pool pools (JSON) and busy_below, a line each; exit 1 for no knob (row-facts.sh)
-//! pool-idle --idle JSON < workflows      `repo TAB pool` per repo whose CI runs on an idle pool (row-facts.sh)
 //! focus-projects < prios                 the projects on #prio/focus, space-separated (row-facts.sh)
-//! row-holds --skip S --skip-words W --cleanup-not N [--scopes H --repo R] [--kinds F] [--parse 1] < rows
-//!                                        `kind US tags US full US cleanup US scope` per `key US kind US text` row, RS-ended; a kind "?" is
-//!                                        unread, parsed (walkload row_kinds) when --parse, --kinds or a kind/ skip reads it (row-facts.sh, P215, P257)
+//! row-holds --skip S --skip-words W --cleanup-not N [--kinds F] < rows
+//!                                        `kind US tags US full US cleanup` per `kind US text` row, RS-ended; a kind "?" is
+//!                                        unread, parsed (walkload row_kinds) when --kinds or a kind/ skip reads it (row-facts.sh, P215, P257)
 
-use super::op::{json_of, lines, text_out, Ops};
+use super::op::{lines, text_out, Ops};
 use super::walkload::{row_kinds, Kinds};
-use crate::call::{emit, Call};
+use crate::call::emit;
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::row_tags::said;
@@ -159,7 +156,7 @@ pub fn gate_lines(text: &str) -> Vec<String> {
     out
 }
 
-/// `load_pool_idle`'s knob: the classes file's `idle_pool` pools (compact JSON) and its
+/// idle-repos' knob: the classes file's `idle_pool` pools (compact JSON) and its
 /// `busy_below`, or none when the knob is unset or malformed.
 pub fn idle_pool_cfg(classes: &str) -> Option<(String, String)> {
     let first = json::values(classes).into_iter().next()?;
@@ -171,7 +168,7 @@ pub fn idle_pool_cfg(classes: &str) -> Option<(String, String)> {
     (pools_ok && below_ok).then(|| (pools.to_json(), below.to_json()))
 }
 
-/// `load_pool_idle`'s join: `repo TAB pool` for each repo whose workflows (`wf`, Prometheus's
+/// idle-repos' join: `repo TAB pool` for each repo whose workflows (`wf`, Prometheus's
 /// `count by (pool, repo)` answer) run on a pool the `idle` answer lists, the first pool a repo
 /// has, by repo.
 pub fn pool_idle(idle: &Value, wf: &Value) -> Vec<String> {
@@ -218,7 +215,7 @@ pub fn focus_projects(prios: &str) -> String {
 
 /// The tier-3 policy and scope holds `row-holds` reads each row against (load_tier3_policy,
 /// load_gates): the skip list, the skip words (empty is off), cleanup_not, the `agent-hold scopes`
-/// lines and the repo of the rows' project (item_repo).
+/// lines and the repo of the rows' project (candidates.rs pushed_as).
 pub struct Holds<'a> {
     pub skip: &'a str,
     pub words: &'a str,
@@ -282,11 +279,14 @@ pub fn cleanup_of(text: &str, cleanup: &str, h: &Holds) -> u8 {
     u8::from(!(takes && !Ere::icase(h.cleanup_not).is_match(body)))
 }
 
-/// `scope_off_set`: the hold whose scope the row's work lands in, or nothing. A hold that grants the
+/// The hold whose scope the row's work lands in, or nothing. A hold that grants the
 /// row by its key or an `#of/` epic in its text passes it. A full path the text names holds a row of
 /// any project; a whole repo, or a path's last segment alone, holds only a row of that repo's
 /// project or one whose text names the repo. Text and words compare in lower case, as whole words
-/// (no letter, digit, `_` or `-` beside them).
+/// (no letter, digit, `_` or `-` beside them). It reads only the row's text, all a row says before the
+/// work, so agent-land's hold_gate, on the PR's changed files, refuses the rest. Why: home-config #1333,
+/// a unity-core-playground row's work, changed apps/ci-runner-governor 40 minutes after the human locked
+/// home-config by #hold/ tags on its own rows (2026-11-20, ar-4187).
 pub fn scope_off(key: &str, text: &str, h: &Holds) -> String {
     let t = said(text).to_lowercase();
     let named = |w: &str| {
@@ -337,36 +337,30 @@ pub fn scope_off(key: &str, text: &str, h: &Holds) -> String {
     String::new()
 }
 
-/// One row `row-holds` reads: its key, its kind (None when the caller has none read, which the op
-/// parses only when a skip, cleanup or `--parse` needs it) and its text.
+/// One row `row-holds` reads: its kind (None when the caller has none read, which the op parses only
+/// when a skip or the cleanup verdict needs it) and its text.
 pub struct HoldRow<'a> {
-    pub key: &'a str,
     pub kind: Option<String>,
     pub text: &'a str,
 }
 
-/// `row-holds`: one `kind US tags US full US cleanup US scope` record ended by RS a row: its kind ("?"
-/// when none was read), its t3_skips, its cleanup_of by the kind's `cleanup` value (`kinds`, given only
-/// for a DISPATCH_CLEANUP_PROJECTS board), and its scope_off when scopes are given.
+/// `row-holds`: one `kind US tags US full US cleanup` record ended by RS a row: its kind ("?" when
+/// none was read), its t3_skips and its cleanup_of by the kind's `cleanup` value (`kinds`, given only
+/// for a DISPATCH_CLEANUP_PROJECTS board).
 pub fn row_holds(rows: &[HoldRow], kinds: Option<&Kinds>, h: &Holds) -> String {
     let mut out = String::new();
     for r in rows {
         let kind = r.kind.as_deref().unwrap_or("");
         let (tag, full) = t3_skips(r.text, kind, h);
-        let scope = if h.scopes.is_empty() {
-            String::new()
-        } else {
-            scope_off(r.key, r.text, h)
-        };
         let cleanup = kinds.map(|k| k.cleanup(kind)).unwrap_or_default();
         let c = cleanup_of(r.text, &cleanup, h);
         let k = r.kind.as_deref().unwrap_or("?");
-        out.push_str(&format!("{k}\x1f{tag}\x1f{full}\x1f{c}\x1f{scope}\x1e"));
+        out.push_str(&format!("{k}\x1f{tag}\x1f{full}\x1f{c}\x1e"));
     }
     out
 }
 
-/// The `key US kind US text` records on stdin, each ended by RS (a row's text may hold a newline or
+/// The `kind US text` records on stdin, each ended by RS (a row's text may hold a newline or
 /// a tab, never US or RS), with every kind of "?" parsed in one `notes row parse` when `need` says a
 /// kind is read; a parse that fails leaves them unread.
 fn hold_rows(input: &str, need: bool) -> Vec<HoldRow<'_>> {
@@ -374,11 +368,9 @@ fn hold_rows(input: &str, need: bool) -> Vec<HoldRow<'_>> {
         .split('\x1e')
         .filter(|r| !r.is_empty())
         .map(|rec| {
-            let mut f = rec.splitn(3, '\x1f');
-            let (key, kind) = (f.next().unwrap_or(""), f.next().unwrap_or("?"));
+            let (kind, text) = rec.split_once('\x1f').unwrap_or((rec, ""));
             let kind = (kind != "?").then(|| if kind == "-" { "" } else { kind }.to_string());
-            let text = f.next().unwrap_or("");
-            HoldRow { key, kind, text }
+            HoldRow { kind, text }
         })
         .collect();
     let unread: Vec<usize> = (0..rows.len())
@@ -401,29 +393,12 @@ pub(crate) const OPS: &Ops = &[
     ("sprint-rows", &[], 0, |c| {
         lines(sprint_rows(&c.stdin_text()?))
     }),
-    ("idle-pool-cfg", &[], 1, idle_pool_cfg_op),
-    ("pool-idle", &["--idle"], 0, |c| {
-        // lenient, as `jq 2>/dev/null` read it: a bad workflows answer joins as no runs, not an error
-        let wf = json::values(&c.stdin_text()?).into_iter().next();
-        lines(pool_idle(
-            &json_of(c, "--idle")?,
-            &wf.unwrap_or(Value::Null),
-        ))
-    }),
     ("focus-projects", &[], 0, |c| {
         Ok(text_out(&focus_projects(&c.stdin_text()?)))
     }),
     (
         "row-holds",
-        &[
-            "--skip",
-            "--skip-words",
-            "--cleanup-not",
-            "--scopes",
-            "--repo",
-            "--kinds",
-            "--parse",
-        ],
+        &["--skip", "--skip-words", "--cleanup-not", "--kinds"],
         0,
         |c| {
             let f = |k| c.flag(k).unwrap_or("");
@@ -431,14 +406,14 @@ pub(crate) const OPS: &Ops = &[
                 skip: f("--skip"),
                 words: f("--skip-words"),
                 cleanup_not: f("--cleanup-not"),
-                scopes: f("--scopes"),
-                repo: f("--repo"),
+                scopes: "",
+                repo: "",
             };
             let kinds = match c.flag("--kinds") {
                 Some(file) => Some(Kinds::load(Path::new(file))?),
                 None => None,
             };
-            let need = kinds.is_some() || c.flag("--parse").is_some() || h.skip.contains("kind/");
+            let need = kinds.is_some() || h.skip.contains("kind/");
             let input = c.stdin_text()?;
             Ok(text_out(&row_holds(
                 &hold_rows(&input, need),
@@ -448,25 +423,6 @@ pub(crate) const OPS: &Ops = &[
         },
     ),
 ];
-
-/// The knob's two lines, or exit 1 when the classes file is missing or sets no knob, as `jq -e` failed.
-fn idle_pool_cfg_op(c: &Call) -> Result<i32, String> {
-    let f = c.word(0, "a classes file")?;
-    Ok(
-        match c
-            .read_file("classes", f)
-            .ok()
-            .as_deref()
-            .and_then(idle_pool_cfg)
-        {
-            Some((pools, below)) => {
-                emit(format!("{pools}\n{below}"));
-                0
-            }
-            None => 1,
-        },
-    )
-}
 
 #[cfg(test)]
 mod tests {
@@ -717,20 +673,18 @@ mod tests {
 
     #[test]
     fn row_holds_answers_each_record_ended_by_rs() {
-        let h = holds("res2\to/web\t-\t\n", "o/game");
-        let input =
-            "ar-1\x1ffix\x1f- [ ] tidy\tit\nmore #needs/human-merge\x1ear-2\x1f-\x1fbump o/web\x1e";
-        let kinds = Kinds::parse(r#"{"fix":{"cleanup":true}}"#);
+        let h = holds("", "");
+        let input = "fix\x1f- [ ] tidy\tit\nmore #needs/human-merge\x1e-\x1fbump o/web\x1e";
+        let kinds = Kinds::parse(r#"{"fix":{"cleanup":true}}"#).unwrap();
         assert_eq!(
             row_holds(&hold_rows(input, true), Some(&kinds), &h),
-            "fix\x1f#needs/human-merge\x1f#needs/human-merge\x1f0\x1f\x1e\
-             \x1f\x1f\x1f1\x1fheld by the res2 hold, whose scope o/web its work lands in (agent-hold show res2)\x1e"
+            "fix\x1f#needs/human-merge\x1f#needs/human-merge\x1f0\x1e\x1f\x1f\x1f1\x1e"
         );
         // NEGATIVE CONTROLS: no kinds given is no cleanup verdict, an unread kind not needed stays "?"
         // and is no kind to the skips, and no records is no output
         assert_eq!(
-            row_holds(&hold_rows("k\x1f?\x1f- [ ] tidy\x1e", false), None, &h),
-            "?\x1f\x1f\x1f1\x1f\x1e"
+            row_holds(&hold_rows("?\x1f- [ ] tidy\x1e", false), None, &h),
+            "?\x1f\x1f\x1f1\x1e"
         );
         assert_eq!(row_holds(&hold_rows("", true), Some(&kinds), &h), "");
     }

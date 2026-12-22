@@ -219,7 +219,12 @@ class_floors() {
 # The first line of every systemd-run stub: a `--unit fleet-land-*` start (headless_land) logs and exits land-unit.rc, else 1.
 LAND_UNIT_STUB='case " $* " in *" --unit fleet-land-"*) echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; exit "$(cat "$NOTES_FIXTURE/land-unit.rc" 2>/dev/null || echo 1)" ;; esac
 '
-stub() { rm -f "$SANDBOX/bin/$1"; printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "$SANDBOX/bin/$1"; }
+# fleet-dispatch runs agent-queue's verbs in its own process, past PATH: FLEET_TOOL_STUBS (kept.rs) sends those calls to the stub too. Only a
+# test that stubs the queue sets it, so every other one tests the in-process call.
+stub() {
+  rm -f "$SANDBOX/bin/$1"; printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "$SANDBOX/bin/$1"
+  [ "$1" != agent-queue ] || export FLEET_TOOL_STUBS="$SANDBOX/bin"
+}
 # stub_pr_files '<body>' -- forge-pr's `files <owner/repo> <N>` runs <body> ($1 the repo, $2 the number); every other verb is the repo's own.
 stub_pr_files() { stub forge-pr "[ \"\$1\" = files ] || exec '$REPO_ROOT/.local/bin/forge-pr' \"\$@\"; shift
 $1"; }
@@ -557,11 +562,12 @@ line_of() {
   [ -z "$text" ] || row_sig "$text"
 }
 
-# walk_of <row text> -> "worker|nobody|authpr" for one agent-lane row, as walk_facts_load reads it for a walk.
+# walk_of <row text> -> "worker|nobody|authpr" for one agent-lane row, as a walk reads it (walk.rs facts).
 walk_of() {
-  local -A DET=(); local -a f
-  board_facts_load '' agent $'k\t'"$1"
-  IFS=$ROW_US read -r -a f <<<"${WF[k]:-}"
+  local -A T3_OF=() CLEANUP_OF=(); local -a f
+  row_holds_load '' "$1"
+  IFS=$ROW_US read -r -a f <<<"$(printf '%s' "k$ROW_US$1$ROW_US${T3_OF[${1#- \[ \] }]}${ROW_US}1$ROW_US\"\"$ROW_RS" |
+    dispatch_store walk-facts --lane agent --file "$DISPATCH_WORKERS" --ceiling "$UNATTENDED_TIER_CEILING")"
   echo "${f[4]}|${f[6]}|${f[7]}"
 }
 

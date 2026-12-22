@@ -940,25 +940,6 @@ EOF
   assert_output --partial 'landed #42'
 }
 
-# human.in_loop on stops land like a hold, and no grant lifts it: the human sets it off (ar-8564).
-@test "human in loop on: agent-land refuses before the checks and names the setting; off lands (ar-8564)" {
-  export AGENT_HOLD_DIR="$HOME/.agent/holds"
-  export SETTINGS_OVERRIDES="$SANDBOX/overrides"
-  item ship
-  printf 'human.in_loop|on|1700000000||human\n' > "$SETTINGS_OVERRIDES"
-  run "$LAND" 42 --item ship
-  assert_failure 1
-  assert_output --partial 'agent-land: hold failed: land is held: land since - by human.in_loop: human in loop'
-  assert_output --partial 'human.in_loop is on, so nothing lands until the human sets it off'
-  run grep -c 'pr checks\|pr merge' "$LOG"
-  assert_output 0
-  # NEGATIVE CONTROL: off, the same PR lands.
-  printf 'human.in_loop|off|1700000000||human\n' > "$SETTINGS_OVERRIDES"
-  run "$LAND" 42 --item ship
-  assert_success
-  assert_output --partial 'landed #42'
-}
-
 @test "a hold scoped to another repo or path costs no file read and does not stop a landing (ar-4187)" {
   export AGENT_HOLD_DIR="$HOME/.agent/holds"
   item ship
@@ -1015,19 +996,10 @@ EOF
   assert_line 'tags: hold:lock'
 }
 
-@test "the item's own session is refused, not parked, under human.in_loop or a hold granted to it (ar-9776)" {
-  # NEGATIVE CONTROL: human.in_loop has no hold file, so a requeue behind it would never be released.
+@test "a scoped hold granted to the item lets it land in its own session (ar-9776)" {
   export AGENT_HOLD_DIR="$HOME/.agent/holds"
-  export SETTINGS_OVERRIDES="$SANDBOX/overrides"
   HOLD="$REPO_ROOT/.local/bin/agent-hold"
   item ship
-  printf 'human.in_loop|on|1700000000||human\n' > "$SETTINGS_OVERRIDES"
-  AGENT_QUEUE_ITEM=ship run "$LAND" 42 --item ship
-  assert_failure 1
-  assert_output --partial 'human.in_loop is on, so nothing lands until the human sets it off'
-  [ -n "$(find "$AGENT_QUEUE_DIR/running" -name '*-ship.md')" ] || fail 'human.in_loop parked the item'
-  # a scoped hold granted to the item lets it land in its own session
-  printf 'human.in_loop|off|1700000000||human\n' > "$SETTINGS_OVERRIDES"
   printf '%s\n' README.md apps/gov/main.go >"$NOTES_FIXTURE/files"
   "$HOLD" set lock --kind resource --by coordinator --scope 'R:apps/gov,other' "locked"
   "$HOLD" grant lock "$(agent-queue grant-names ship | cut -d' ' -f1)"

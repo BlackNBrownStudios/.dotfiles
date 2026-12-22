@@ -77,34 +77,40 @@ build_pin_ok() {
   [ "${BUILD_PIN_OK#*:}" = yes ]
 }
 
+# build_jobs -> how many jobs a cargo build on this host runs: half of nproc (which counts only the CPUs of
+# this process's cpuset) or of build_cpus when that holds fewer, at least 1, and no more than the memory
+# budget holds at BUILD_JOB_MB each. build_argv gives it to a build of our own tools, session-preflight.sh to
+# a Claude session's own cargo runs. Why half: at cargo's default (every CPU) a cold build held ctl-hel1 at
+# load 8.78 on 4 CPUs (hc-2223); nice does not lower the load average, the job count does.
+build_jobs() {
+  local n c mem cap cpus jobs
+  mem=$(build_mem_mb)
+  cpus=$(build_cpus)
+  n=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null)
+  case $n in '' | *[!0-9]*) n=2 ;; esac
+  if [ -n "$cpus" ]; then
+    c=$(tr ', ' '\n\n' <<<"$cpus" | awk -F- 'NF == 1 && $1 != "" { n++ } NF == 2 { n += $2 - $1 + 1 } END { print n + 0 }')
+    [ "$c" -lt 1 ] || [ "$c" -ge "$n" ] || n=$c
+  fi
+  jobs=$((n / 2 < 1 ? 1 : n / 2))
+  if [ -n "$mem" ]; then
+    cap=$((mem / BUILD_JOB_MB < 1 ? 1 : mem / BUILD_JOB_MB))
+    [ "$jobs" -le "$cap" ] || jobs=$cap
+  fi
+  echo "$jobs"
+}
+
 # build_argv <jobs> <cmd...>: sets BUILD_ARGV to <cmd> wrapped as above, its scope held to build_cpus when
-# that names any, with CARGO_BUILD_JOBS <jobs> when it is a positive number, else half of nproc (which
-# counts only the CPUs of this process's cpuset) or of build_cpus when that holds fewer, at least 1, and
-# no more than the memory budget holds at BUILD_JOB_MB each. ionice -t runs the build even where the class
-# cannot be set; macOS has no ionice, nproc, choom, systemd-run or /proc/meminfo.
-# Run it as "${BUILD_ARGV[@]}", under the caller's own time cap if it has one. Why half: at cargo's
-# default (every CPU) a cold build held ctl-hel1 at load 8.78 on 4 CPUs (hc-2223); nice does not lower the
-# load average, the job count does.
+# that names any, with CARGO_BUILD_JOBS <jobs> when it is a positive number, else build_jobs. ionice -t runs
+# the build even where the class cannot be set; macOS has no ionice, nproc, choom, systemd-run or /proc/meminfo.
+# Run it as "${BUILD_ARGV[@]}", under the caller's own time cap if it has one.
 build_argv() {
-  local jobs=$1 n c mem cap cpus pin=()
+  local jobs=$1 mem cpus pin=()
   shift
   mem=$(build_mem_mb)
   cpus=$(build_cpus)
   [ -z "$cpus" ] || pin=(-p "AllowedCPUs=$cpus")
-  case $jobs in
-    '' | *[!0-9]* | 0)
-      n=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null)
-      case $n in '' | *[!0-9]*) n=2 ;; esac
-      if [ -n "$cpus" ]; then
-        c=$(tr ', ' '\n\n' <<<"$cpus" | awk -F- 'NF == 1 && $1 != "" { n++ } NF == 2 { n += $2 - $1 + 1 } END { print n + 0 }')
-        [ "$c" -lt 1 ] || [ "$c" -ge "$n" ] || n=$c
-      fi
-      jobs=$((n / 2 < 1 ? 1 : n / 2))
-      if [ -n "$mem" ]; then
-        cap=$((mem / BUILD_JOB_MB < 1 ? 1 : mem / BUILD_JOB_MB))
-        [ "$jobs" -le "$cap" ] || jobs=$cap
-      fi ;;
-  esac
+  case $jobs in '' | *[!0-9]* | 0) jobs=$(build_jobs) ;; esac
   if command -v choom >/dev/null 2>&1; then set -- choom -n 1000 -- "$@"; fi
   if [ -n "$mem" ] && [ -S "${XDG_RUNTIME_DIR:-/nonexistent}/bus" ] && command -v systemd-run >/dev/null 2>&1 && build_scope_ok; then
     [ -z "$cpus" ] || build_pin_ok "$cpus" || pin=()

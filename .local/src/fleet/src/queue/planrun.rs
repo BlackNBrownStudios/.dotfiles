@@ -368,7 +368,10 @@ impl<'a> Run<'a> {
         if !keep.is_empty() {
             let first = &self.rows[0];
             if !format!(" {} ", first.phases).contains(&format!(" {keep} ")) {
-                return Err(addops::die(format!("--keep {keep}: it is not the first open phase of {planf}, so it waits on an earlier one (nothing was added)")));
+                // rows run in wait order (plan::groups), so rows[0] is the first open line that waits on no
+                // other open phase; a line above it that waits on one lower down is not keepable (ar-10699).
+                let at = first.phases.split_whitespace().next().unwrap_or_default();
+                return Err(addops::die(format!("--keep {keep}: it is not the first phase the chain of {planf} starts (phase {at} is), so it waits on another one (nothing was added)")));
             }
             if !first.at.is_empty() {
                 return Err(addops::die(format!(
@@ -810,6 +813,7 @@ impl<'a> Run<'a> {
         for s in &self.added {
             if let Ok(Some(f)) = gate::find_item(&self.s.dir, s) {
                 writers::start_at_add(
+                    self.s,
                     &w,
                     &f.to_string_lossy(),
                     s,

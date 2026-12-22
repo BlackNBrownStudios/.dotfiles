@@ -120,9 +120,9 @@ PY
   sed 's/idle+=(notes notes-bin)/:/' "$WF" >"$BATS_TEST_TMPDIR/noidle.yml"
   run notes_faults "$BATS_TEST_TMPDIR/noidle.yml" "$ACT"
   assert_output 'picks does not name notes and notes-bin idle when it picks nothing'
-  sed "/^      - name: Credit propose, on the real notes\$/{n;s/if: .*/if: steps.pick.outputs.run == 'true'/}" "$WF" >"$BATS_TEST_TMPDIR/oldgate.yml"
+  sed "/^      - name: Brief backfill, on the real notes\$/{n;s/if: .*/if: steps.pick.outputs.run == 'true'/}" "$WF" >"$BATS_TEST_TMPDIR/oldgate.yml"
   run notes_faults "$BATS_TEST_TMPDIR/oldgate.yml" "$ACT"
-  assert_output "$(printf '%s\n' 'Credit propose, on the real notes: gated on a pick step the job no longer has' 'Credit propose, on the real notes: runs on no matrix part (want if: matrix.part == '"'"'<part>'"'"' alone)')"
+  assert_output "$(printf '%s\n' 'Brief backfill, on the real notes: gated on a pick step the job no longer has' 'Brief backfill, on the real notes: runs on no matrix part (want if: matrix.part == '"'"'<part>'"'"' alone)')"
   sed "s/if: matrix.part == 'plan'\$/if: matrix.part == 'triage'/" "$WF" >"$BATS_TEST_TMPDIR/nopart.yml"
   run notes_faults "$BATS_TEST_TMPDIR/nopart.yml" "$ACT"
   assert_output 'part plan: runs no test step'

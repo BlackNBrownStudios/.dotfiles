@@ -28,18 +28,6 @@ pub const NOTE: &str =
 /// The CLI the page runs.
 const CLI: &str = "settings";
 
-/// The one switch for "a person approves before work moves" (`who: human`, `off` by default). Every
-/// view that shows the flow says when it is `on`; the stop itself is another reader's.
-pub const HUMAN_IN_LOOP_KEY: &str = "human.in_loop";
-
-/// Whether `human.in_loop` is `on` (`settings get`, the value in force). A value that cannot be read
-/// is not drawn as on: the switch stays unstated, as it is when off.
-pub fn human_in_loop(runner: &dyn Runner) -> bool {
-    runner
-        .run(&argv_of(&[CLI, "get", HUMAN_IN_LOOP_KEY]))
-        .is_ok_and(|v| v.trim() == "on")
-}
-
 /// One setting as `settings --json` lists it: its registry row plus the value in force.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
@@ -199,11 +187,21 @@ fn is_time(s: &str) -> bool {
     }
 }
 
-fn known<'a>(s: &'a Settings, key: &str) -> Result<&'a Setting, String> {
-    s.settings
-        .iter()
-        .find(|k| k.key == key)
-        .ok_or_else(|| format!("{key} is not a setting in the registry"))
+/// The setting `key` names: its registry row, or a runner's switch, which has no row
+/// (`agent_core::settings::is_switch`). The CLI refuses the switch of a runner with no conf.
+fn known<'a>(s: &'a Settings, key: &str) -> Result<Cow<'a, Setting>, String> {
+    if let Some(k) = s.key(key) {
+        return Ok(Cow::Borrowed(k));
+    }
+    if !agent_core::settings::is_switch(key) {
+        return Err(format!("{key} is not a setting in the registry"));
+    }
+    Ok(Cow::Owned(Setting {
+        key: key.into(),
+        kind: "enum".into(),
+        values: Some(agent_core::settings::SWITCH_VALUES.map(String::from).into()),
+        ..Setting::default()
+    }))
 }
 
 /// A decimal as `settings` takes it: digits, at most one inner point, an optional leading minus.
@@ -267,11 +265,11 @@ fn check(k: &Setting, value: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The argv of `settings set`, after the key is one the registry has, the value of its type and
+/// The argv of `settings set`, after the key is a setting ([`known`]), the value of its type and
 /// inside its bounds, and the times epochs or minutes. The CLI checks the rest (the end in the
 /// future, the span, an overlap) and its words come back as the answer.
 pub fn set_argv(s: &Settings, req: &Set) -> Result<Vec<String>, String> {
-    check(known(s, &req.key)?, &req.to)?;
+    check(&*known(s, &req.key)?, &req.to)?;
     for (what, t) in [("from", &req.from), ("until", &req.until)] {
         if !t.is_empty() && !is_time(t) {
             return Err(format!(
@@ -292,7 +290,7 @@ pub fn set_argv(s: &Settings, req: &Set) -> Result<Vec<String>, String> {
     Ok(a)
 }
 
-/// The argv of `settings end`: the key must be in the registry, and a window to end must be one the
+/// The argv of `settings end`: the key must be a setting ([`known`]), and a window to end must be one the
 /// schedule lists by that start.
 pub(crate) fn end_argv(s: &Settings, e: &End) -> Result<Vec<String>, String> {
     known(s, &e.key)?;
@@ -413,20 +411,6 @@ pub fn view(s: Result<Settings, String>, burn: &Burn) -> View {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn human_in_loop_reads_the_value_in_force_and_only_on_is_on() {
-        struct Says(Result<String, String>);
-        impl Runner for Says {
-            fn run(&self, argv: &[String]) -> Result<String, String> {
-                assert_eq!(argv, ["settings", "get", "human.in_loop"]);
-                self.0.clone()
-            }
-        }
-        assert!(human_in_loop(&Says(Ok("on\n".into()))));
-        assert!(!human_in_loop(&Says(Ok("off\n".into()))));
-        assert!(!human_in_loop(&Says(Err("settings exited 1".into()))));
-    }
 
     const JSON: &str = r#"{"now":1795516600,"window_max_days":7,"overrides":"/x",
         "settings":[
@@ -553,6 +537,29 @@ mod tests {
             ("dispatch.MODE", "hold"),
         ] {
             assert!(set_argv(&c, &set_of(k, v, "", "")).is_ok(), "{k} {v}");
+        }
+    }
+
+    #[test]
+    fn a_runners_switch_with_no_row_is_set_and_ended_and_takes_only_yes_or_no() {
+        let c = conf();
+        let k = "runner.dream.ENABLED";
+        assert_eq!(
+            set_argv(&c, &set_of(k, "no", "", "")).unwrap(),
+            ["settings", "set", k, "no"]
+        );
+        let end = End {
+            key: k.into(),
+            from: None,
+        };
+        assert_eq!(end_argv(&c, &end).unwrap(), ["settings", "end", k]);
+        assert!(set_argv(&c, &set_of(k, "off", "", ""))
+            .unwrap_err()
+            .contains("takes one of yes, no"));
+        for bad in ["runner..ENABLED", "runner.a/b.ENABLED", "runner.dream.NOPE"] {
+            assert!(set_argv(&c, &set_of(bad, "no", "", ""))
+                .unwrap_err()
+                .contains("not a setting"));
         }
     }
 

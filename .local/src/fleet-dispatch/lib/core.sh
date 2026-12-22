@@ -100,19 +100,16 @@ stage_of() {
 }
 
 # dispatchable <stage>: agents build from dev on; a draft is still a concept (only its stage rollup row and the rows under it
-# dispatch, draft-scope), and no stage is a question for the human, so it gets no session.
+# dispatch), and no stage is a question for the human, so it gets no session.
 dispatchable() { lab_stage_at_least "$1" dev; }
 
 # stage_scope <stage> -> rc 0 when the project dispatches, printing 1 for a stage below dev (a draft), which takes only its stage
-# rollup row and the rows under it (the draft-scope op, fleet/src/dispatch/board.rs) and nothing for the rest. The stage gate refuses a move up while that row's gaps
+# rollup row and the rows under it (draft_scope, fleet/src/dispatch/board.rs) and nothing for the rest. The stage gate refuses a move up while that row's gaps
 # stand, so a draft that dispatched nothing could never reach dev (ar-7190). No stage is not on the ladder: still the human's.
 stage_scope() {
   dispatchable "$1" && return 0
   lab_stage_at_least "$1" "${LAB_STAGES%% *}" && echo 1
 }
-
-# in_draft_scope <scope: the draft-scope op's ids> <id> -> rc 0 when the id is one of them.
-in_draft_scope() { [[ $'\n'"$1"$'\n' == *$'\n'"$2"$'\n'* ]]; }
 
 # off_project <project> -> why the project dispatches nothing whatever its stage, nothing when it may:
 # it is on DISPATCH_OFF_PROJECTS. candidates, t3_rows and take_epic read it, as covered reads the same list (covered.rs).
@@ -240,12 +237,12 @@ load_kinds() {
   [ "$KINDS_LOADED" = 1 ] && return 0
   KINDS_LOADED=1
   [ -r "$DISPATCH_KINDS" ] || { say "no kind registry at $DISPATCH_KINDS: every kind ranks alike and dispatches"; return 0; }
-  # The file with each live kinds.<kind>.enabled setting laid over it (store kinds); fill and row-state read KIND_ON,
-  # so a kind turned off by hand moves its rows in the same pass. "-" stands for empty: read collapses empty tab fields.
+  # The file, the one home of each kind's switch (store kinds); fill and row-state read KIND_ON.
+  # "-" stands for empty: read collapses empty tab fields.
   doc=$(dispatch_store kinds --file "$DISPATCH_KINDS") || exit "$EX_CONFIG"
   # the cleanup column is store row-holds' own read (--kinds), so it goes unread here
-  while IFS=$'\t' read -r k r e on x _; do
-    KIND_RANK[$k]=$r KIND_ENTRY[$k]=${e#-} KIND_ON[$k]=$on KIND_EXIT[$k]=${x#-}
+  while IFS=$'\t' read -r k _ e on x _; do
+    KIND_ENTRY[$k]=${e#-} KIND_ON[$k]=$on KIND_EXIT[$k]=${x#-}
   done <<<"$doc"
 }
 
@@ -261,7 +258,7 @@ load_kinds() {
 #    work, plan show-me-all-347-keen-karp P5), kept until the human answers ask RZ6TvB.
 #  - authpr: the auth words of skip_words, matched (case-insensitive ERE) against each skip_words match. A row whose
 #    every match is one is an auth row, which policy.md's auth-pr rule may still start as a PR the human merges
-#    (authpr_row); a skip tag or kind holds it all the same.
+#    (candidates.rs authpr); a skip tag or kind holds it all the same.
 #  - observer: an improvement row (`#kpi/<k>`, filed by `fleet-bench improve`) or a typed finding retro and
 #    triage file. jq (Oniguruma) regex, matched case-insensitively against the row body.
 #  - cleanup_not: a row that touches what policy.md's tier 3 calls shared infrastructure is never cleanup,
@@ -298,12 +295,6 @@ row_area() { [ -z "$1" ] || printf '%s\n' "${1//$'\n'/ }" | notes row parse 2>/d
 # lane, untagged, "-" for empty (walk.rs, with the live workers.<name>.max_tier settings laid over the file);
 # `workers --reads <lane>` is 0 when an untagged worker reads that lane.
 workers() { dispatch_store workers --file "$DISPATCH_WORKERS" --ceiling "$UNATTENDED_TIER_CEILING" "$@"; }
-
-# held <project> <lane> <key> <line> <dsig> -- a judged_keys line (HELD) still covers the row
-held() {
-  local k="$1"$'\t'"$2"$'\t'"$3"
-  [ -n "${HELD["$k"$'\t'"$4"$'\t'"$5"]+x}" ] || [ -n "${HELD["$k"$'\t'"$4"$'\t*']+x}" ] || [ -n "${HELD["$k"$'\t*\t*']+x}" ]
-}
 
 # np <profile> <args...> -> notes, under that profile, or notes' own default when it is empty
 # (a hand `start` may leave the profile to the CLI).
@@ -600,16 +591,6 @@ holder_hop() {
   echo "unreadable: $1 answers on the fleet lease holder, and $(fleet_ssh_why "$holder" "$err") (rc 255)"
   [ "$1" != row-state ] || unowned_last
   return 2
-}
-
-# item_repo <project> -> the repo name its code is pushed to, the runner exporter's `repo` label
-# (origin's last path segment), else its checkout's basename; nothing for a notes-only project.
-item_repo() {
-  local dir url
-  dir=$(project_repo_path "$1"); [ -n "$dir" ] || return 0
-  url=$(git -C "$dir" remote get-url origin 2>/dev/null) || url=$dir
-  url=$(url_repo "$url"); url=${url##*/}   # owner/repo -> repo
-  printf '%s' "${url##*:}"                 # an scp-form origin with no owner: host:repo
 }
 
 # item_headline <item json> -> its title, else the first non-blank line of its task: the one name a

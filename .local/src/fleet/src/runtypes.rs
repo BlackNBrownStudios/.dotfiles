@@ -1,8 +1,9 @@
 //! The shared run-mode reader (`DISPATCH_RUN_TYPES`, run-types.json): a
-//! harness's end classifier, the mode an item is, and whether a mode lists an end as outside the
-//! model. The readers are lib/run-types.sh's run_type_of_harness, run_type_item_mode and
-//! run_type_item_outside_end; its run_types_check stays the schema's one check (CI holds the
-//! checked-in file to it), and a file these readers cannot use is refused here as it is there.
+//! harness's end classifier, the mode an item is, the type a judge owns, and whether a mode lists an
+//! end as outside the model. The readers are lib/run-types.sh's run_type_of_harness,
+//! run_type_item_mode, run_type_by_judge and run_type_item_outside_end; its run_types_check stays the
+//! schema's one check (CI holds the checked-in file to it), and a file these readers cannot use is
+//! refused here as it is there.
 
 use crate::ask::sys::{run, Opt};
 use crate::json::Value;
@@ -92,6 +93,14 @@ impl RunTypes {
         })
     }
 
+    /// run_type_by_judge: the first run type whose `judged_by` is `judge`.
+    pub fn by_judge(&self, judge: &str) -> Option<&str> {
+        let mut types = self.types.iter();
+        types
+            .find(|(_, t)| t.at("judged_by").as_str() == Some(judge))
+            .map(|(k, _)| k.as_str())
+    }
+
     /// Evaluate a named mode independently of profile ordering. The expression is profile data,
     /// so jq remains its interpreter; Rust owns lookup and every caller uses this reader.
     /// A missing mode fails when evaluated, preserving empty streams and empty selections.
@@ -111,6 +120,29 @@ impl RunTypes {
         crate::status(std::process::Command::new("jq").args(["-c", &filter]))
             .map(|s| s.code().unwrap_or(1))
             .map_err(|e| format!("run-types: jq: {e}"))
+    }
+
+    /// Matching indices of one array, evaluated in one process. A bad filter fails the read.
+    pub fn mode_indices(&self, mode: &str, items: &Value) -> Result<Value, String> {
+        let filter = format!(
+            "[to_entries[] | select(.value | {}) | .key]",
+            self.mode_filter(mode)
+        );
+        let input = items.to_json();
+        let answer = run(
+            &["jq", "-c", &filter],
+            &Opt {
+                stdin: Some(&input),
+                ..Opt::default()
+            },
+        );
+        if !answer.ok() {
+            return Err(format!(
+                "run-types: {mode} match failed (exit {})",
+                answer.code
+            ));
+        }
+        crate::json::parse(answer.out.trim()).ok_or_else(|| "run-types: jq returned no JSON".into())
     }
 
     pub fn file(&self) -> &str {
@@ -141,18 +173,56 @@ mod tests {
     }
 
     #[test]
+    fn a_judge_names_its_run_type_and_one_no_profile_names_has_none() {
+        let judged = RT.replace(
+            r#""trainee":{"#,
+            r#""trainee":{"judged_by":"trainee-review","#,
+        );
+        let rt = RunTypes::parse("rt", &judged).unwrap();
+        assert_eq!(rt.by_judge("trainee-review"), Some("trainee"));
+        assert_eq!(rt.by_judge("other"), None);
+    }
+
+    #[test]
     fn modes_use_profile_expressions_independently_of_file_order() {
         let rt = RunTypes::parse("rt", RT).unwrap();
+        let items =
+            crate::json::parse(r#"[{"from":"canary","trainee":"yes"},{"trainee":"yes"},{}]"#)
+                .unwrap();
+        assert_eq!(rt.mode_indices("canary", &items).unwrap().to_json(), "[0]");
+        assert_eq!(
+            rt.mode_indices("trainee", &items).unwrap().to_json(),
+            "[0,1]"
+        );
         assert_eq!(
             rt.item_mode(r#"{"from":"canary","trainee":"yes"}"#),
             Some("canary")
         );
+        assert!(rt.mode_indices("unknown", &items).is_err());
+        assert_eq!(
+            rt.mode_indices("unknown", &Value::Arr(vec![]))
+                .unwrap()
+                .to_json(),
+            "[]"
+        );
         let changed = RT.replace(r#"(.from // \"\") == \"canary\""#, "false");
         let changed = RunTypes::parse("changed", &changed).unwrap();
         assert_eq!(
-            changed.item_mode(r#"{"from":"canary","trainee":"yes"}"#),
-            Some("trainee")
+            changed.mode_indices("canary", &items).unwrap().to_json(),
+            "[]"
         );
+    }
+
+    #[test]
+    fn invalid_mode_expressions_fail_instead_of_counting_zero() {
+        let rt = RunTypes::parse(
+            "rt",
+            r#"{"run_types":{"bad":{"kind":"mode","item_match":"error(\"broken\")"}}}"#,
+        )
+        .unwrap();
+        assert!(rt
+            .mode_indices("bad", &Value::Arr(vec![Value::Null]))
+            .is_err());
     }
 
     #[test]

@@ -7,6 +7,7 @@ pub mod conf;
 mod epics_run;
 mod io;
 mod ops;
+mod plan_links;
 mod prs;
 mod reads;
 mod reds;
@@ -15,4 +16,5 @@ mod throughput_run;
 mod verbs;
 
 pub use ops::answer;
+pub use plan_links::plan_notes;
 pub use verbs::VERBS;

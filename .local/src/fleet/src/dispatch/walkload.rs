@@ -1,11 +1,11 @@
 //! The board walk's loads that read outside the crate (P257 of the port plan): the gate states and
-//! scope holds (load_gates), the kind registry under its live settings (load_kinds), and each row's
+//! scope holds (load_gates), the kind registry (load_kinds), and each row's
 //! kind from the grammar's one home, `notes row parse`, which row-holds reads (row_holds_load). The
-//! bash walks call them through the ops below; P241's native walk calls them in process.
+//! walk (candidates.rs) calls them in process, and what stays bash calls them through the ops below.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! gates --hold BIN                       SCOPE_HOLDS (`BIN scopes`), RS, then a `key US state US why US queue US clause` line per gate tag of `agent-queue gate --json --all` (rowfacts gate_lines); exit 1 with why on stdout when a read failed (row-facts.sh)
-//! kinds --file F                         `kind TAB rank TAB entry TAB enabled TAB exit TAB cleanup` per kind of F under its live `kinds.*` settings, "-" for empty; exit 78 when the overlay fails (core.sh)
+//! kinds --file F                         `kind TAB rank TAB entry TAB enabled TAB exit TAB cleanup` per kind of F, "-" for empty; exit 78 when F cannot be read or is no JSON object (core.sh)
 
 use super::op::{lines, text_out, Ops};
 use super::rowfacts::gate_lines;
@@ -49,7 +49,7 @@ pub fn gates(hold: &str) -> Result<Gates, String> {
     if !s.ok() {
         return Err("agent-hold scopes failed".into());
     }
-    let g = sys::read(&["agent-queue", "gate", "--json", "--all"], None);
+    let g = sys::queue_read(&["gate", "--json", "--all"]);
     if g.code != 0 && g.code != 3 {
         return Err(format!("agent-queue gate --all failed (exit {})", g.code));
     }
@@ -93,22 +93,21 @@ fn flat(s: &str) -> String {
 pub struct Kinds(pub Vec<(String, Kind)>);
 
 impl Kinds {
-    /// The registry with each live `kinds.<kind>.*` setting laid over it (agent-core's json-overlay),
-    /// so a kind turned off by hand moves its rows in the same pass. No file is no registry: every
-    /// kind ranks alike, dispatches and is no cleanup. Err is an overlay that failed.
+    /// The registry, kinds.json, its one home. No file is no registry: every kind ranks alike,
+    /// dispatches and is no cleanup. Err is a file that cannot be read or is no JSON object, which
+    /// stops the pass: read as no kinds, it would dispatch the rows of every kind it turns off.
     pub fn load(file: &Path) -> Result<Kinds, String> {
         if !file.exists() {
             return Ok(Kinds(Vec::new()));
         }
-        let text = crate::front::settings()?.json_overlay("kinds", file)?;
-        Ok(Kinds::parse(&text))
+        let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        Kinds::parse(&text).ok_or_else(|| format!("{} is no JSON object", file.display()))
     }
 
-    /// load_kinds' jq over the overlaid text; a text that is no object holds no kind, as the jq's
-    /// to_entries failed and printed none.
-    pub fn parse(text: &str) -> Kinds {
+    /// The registry's text; None is a text that is no JSON object.
+    pub fn parse(text: &str) -> Option<Kinds> {
         let Some(Value::Obj(pairs)) = json::parse(text.trim()) else {
-            return Kinds(Vec::new());
+            return None;
         };
         let or = |v: Option<&Value>, d: &str| match v {
             None | Some(Value::Null | Value::Bool(false)) => d.to_string(),
@@ -132,7 +131,13 @@ impl Kinds {
                 (name, k)
             })
             .collect();
-        Kinds(kinds)
+        Some(Kinds(kinds))
+    }
+
+    /// The kind's place in the order; 1 for a kind the registry does not know.
+    pub fn rank_of(&self, kind: &str) -> &str {
+        let k = self.0.iter().find(|(n, _)| n == kind);
+        k.map_or("1", |(_, k)| k.rank.as_str())
     }
 
     /// The kind's cleanup value: "true", a pattern, or "" for a kind with none or none known.
@@ -178,7 +183,8 @@ mod tests {
         let k = Kinds::parse(
             r#"{"fix":{"rank":0,"entry":"/one-shot","enabled":true,"exit":"pr","cleanup":true},
                 "docs":{"cleanup":"^(tidy|drop)\\b","entry":""},"odd":{"rank":2.5,"enabled":null,"exit":"a\tb"}}"#,
-        );
+        )
+        .unwrap();
         let got: Vec<String> = k.0.iter().map(|(n, k)| k.line(n)).collect();
         assert_eq!(
             got,
@@ -190,15 +196,24 @@ mod tests {
         );
         assert_eq!(k.cleanup("fix"), "true");
         assert_eq!(k.cleanup("docs"), "^(tidy|drop)\\b");
-        // NEGATIVE CONTROLS: a kind with no cleanup, one the registry lacks, and a registry that is no object
+        // NEGATIVE CONTROLS: a kind with no cleanup, and one the registry lacks
         assert_eq!(k.cleanup("odd"), "");
         assert_eq!(k.cleanup("feat"), "");
-        assert!(Kinds::parse("[1]").0.is_empty());
-        assert!(Kinds::parse("{broken").0.is_empty());
     }
 
     #[test]
-    fn no_registry_file_is_no_kind_and_no_overlay_read() {
+    fn a_registry_that_is_no_object_is_an_error_not_every_kind_on() {
+        let f = std::env::temp_dir().join(format!("kinds-broken-{}.json", std::process::id()));
+        for text in ["[1]", "{broken", ""] {
+            std::fs::write(&f, text).unwrap();
+            let got = Kinds::load(&f).map(|k| k.0.len());
+            assert!(got.is_err(), "{text:?} loaded as {got:?}");
+        }
+        std::fs::remove_file(&f).unwrap();
+    }
+
+    #[test]
+    fn no_registry_file_is_no_kind() {
         let k = Kinds::load(Path::new("/nonexistent/kinds.json")).unwrap();
         assert!(k.0.is_empty());
     }

@@ -257,7 +257,7 @@ agent_sheet() {
   run cat "$SHEET"
   assert_output --regexp 'fix\(audio\): the gun sound .*#of/sc-9 '
   grep -q 'sc-9	scratch	epic(audio): the sound pass' "$NOTES_FIXTURE/args.txt" || fail "the epics never reached the model"
-  grep -q 'research design market legal' "$NOTES_FIXTURE/args.txt" || fail "the split types are stale"
+  grep -q 'research design legal' "$NOTES_FIXTURE/args.txt" || fail "the split types are stale"
 
   sheet '' '- the gun sound is late\n'
   leave 'gun sound'

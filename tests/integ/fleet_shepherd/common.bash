@@ -14,6 +14,8 @@ setup() {
   # every run may start a pass; the debounce has its own test
   agent_conf_set shepherd FLEET_SHEPHERD_DEBOUNCE_MIN 0
   mkdir -p "$FLEET_SHEPHERD_DIR" "$HOME/.config/agentctl"
+  # The shepherd runs agent-queue, claude-acct and agent-ask in its own process (src/kept.rs): this puts a stub of one in its place there too.
+  export FLEET_TOOL_STUBS="$SANDBOX/bin"
   # the pass pane waits on the text claude's `ready` states in the harness map (launch_ready)
   echo '{"harnesses": {"claude": {"ready": {"signal": "pane-text", "text": {"bypassPermissions": "bypass permissions on"}}}}}' > "$HOME/.config/agentctl/harnesses.json"
   # `nudged` (fleet-shepherd say's ledger check) answers STUB_NUDGED: unset is a fact not yet nudged

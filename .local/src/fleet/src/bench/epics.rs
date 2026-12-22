@@ -154,13 +154,6 @@ fn unique_by_id<'v>(rows: impl IntoIterator<Item = &'v Value>) -> Vec<&'v Value>
     g.into_iter().filter_map(|g| g.first().copied()).collect()
 }
 
-/// jq's `unique`: sorted in jq's order, repeats dropped.
-fn unique(mut v: Vec<Value>) -> Vec<Value> {
-    v.sort_by(json::cmp);
-    v.dedup_by(|a, b| json::cmp(a, b).is_eq());
-    v
-}
-
 /// jq's `max` over these values, null over none.
 fn max_of(v: impl IntoIterator<Item = Value>) -> Value {
     v.into_iter()
@@ -174,11 +167,6 @@ fn num(n: f64) -> Value {
 
 fn sv(s: &str) -> Value {
     Value::Str(s.into())
-}
-
-/// The fields of `v` named, each as `{a, b}` picks it.
-fn pick(v: &Value, keys: &[&str]) -> Value {
-    Value::obj(keys.iter().map(|k| (*k, v.at(k).clone())).collect())
 }
 
 /// A baseline's or a score's `<project>/<epic>`.
@@ -310,7 +298,7 @@ impl<'a> Shared<'a> {
                         .all(|pl| !n.names_plan(&pl.at("file").text()))
             })
             .map(|(it, _)| it.at("plan").clone());
-        Value::Arr(unique(v.collect()))
+        Value::Arr(json::unique(v.collect()))
     }
 
     /// The forecast's pace for a repo: its own, else the fleet's; null with no forecast.
@@ -651,7 +639,7 @@ fn epic_prs(er: &[&Value], ei: &[Value]) -> Value {
             prs.extend(t.split(' ').map(sv));
         }
     }
-    Value::Arr(unique(prs))
+    Value::Arr(json::unique(prs))
 }
 
 /// The file of the brief a project has for an epic; null with none.
@@ -687,12 +675,12 @@ fn epic(
     };
     let b = s.base.get(&k);
     let track = track(s.t, b, &eta);
-    let baseline = b.map_or(Value::Null, |b| pick(b, &BASELINE_KEYS));
+    let baseline = b.map_or(Value::Null, |b| b.fields(&BASELINE_KEYS));
     let score = s.score.get(&k).map_or(Value::Null, |x| (*x).clone());
     let (ow, dw) = (e.at("open_weight").f(), e.at("done_weight").f());
     let rows = er
         .iter()
-        .map(|r| pick(r, &["id", "kind", "title", "size", "state", "prs"]));
+        .map(|r| r.fields(&["id", "kind", "title", "size", "state", "prs"]));
     Value::obj(vec![
         ("id", e.at("id").clone()),
         ("title", e.at("title").clone()),

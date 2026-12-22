@@ -50,7 +50,7 @@ pub fn snapshots(dir: &str, since: &str) -> (Vec<Value>, Vec<String>) {
     let (mut rows, mut bad) = (Vec::new(), Vec::new());
     for n in names {
         let f = format!("{dir}/{n}");
-        match super::outcomes::read(std::path::Path::new(&f))
+        match crate::outcomes::read(std::path::Path::new(&f))
             .ok()
             .and_then(|t| json::parse(&t))
         {
@@ -429,13 +429,6 @@ fn instrument(g: &Canary) -> Value {
     }
 }
 
-/// jq's `unique` on values: sorted in jq's order, each once.
-fn unique(mut v: Vec<Value>) -> Vec<Value> {
-    v.sort_by(json::cmp);
-    v.dedup_by(|a, b| json::cmp(a, b) == std::cmp::Ordering::Equal);
-    v
-}
-
 /// canary_list's row per task: its newest graded score (the last of the newest) and its runs.
 pub fn task_list(tasks: &[Value], scores: Vec<Value>) -> Vec<Value> {
     let k = graded(scores);
@@ -584,7 +577,7 @@ pub fn lanes(scores: Vec<Value>, outcomes: &[Value], pts: Option<&[Value]>) -> V
                 .filter_map(|t| Some((t.at("id").as_str()?, t.at("pts"))))
                 .collect()
         }),
-        bt: unique(base.iter().map(|g| g.row.at("id").clone()).collect()),
+        bt: json::unique(base.iter().map(|g| g.row.at("id").clone()).collect()),
         base,
     };
     let mut keyed: Vec<(Value, &Canary)> = k.iter().map(|g| (l.key(&g.row), g)).collect();
@@ -657,7 +650,7 @@ impl Lanes<'_> {
             .filter(|c| c.pass != Value::Null)
             .collect();
         let (n, got) = (ran.len() as f64, passed(&ran) as f64);
-        let ids = unique(ran.iter().map(|c| c.row.at("id").clone()).collect());
+        let ids = json::unique(ran.iter().map(|c| c.row.at("id").clone()).collect());
         put(&mut o, "runs", Value::Num(n));
         put(
             &mut o,

@@ -57,7 +57,7 @@ bench_read() {
 }
 
 # queue_view <agent-queue list args...> -> `agent-queue list --json <args>`, the queue reads of BENCH_ITEMS_CMD,
-# BENCH_DONE_ITEMS_CMD, BENCH_ALL_ITEMS_CMD, TRIAGE_ITEMS_CMD and PLAN_QUEUE_CMD. Inside a chain count (BENCH_QUEUE_SINCE, a
+# BENCH_DONE_ITEMS_CMD, BENCH_ALL_ITEMS_CMD, TRIAGE_ITEMS_CMD, and the plan counts' own (bench/native/plan_links.rs). Inside a chain count (BENCH_QUEUE_SINCE, a
 # day, set by chain_share under with_reads) a view of `--state S [--since D] [--brief]` with D at or after that day is cut
 # from one `--state all --since BENCH_QUEUE_SINCE` listing read through bench_read, by list_files' rule: a live item by its
 # state, a done one by the day directory it finished in, today's with no --since. A --brief view keeps the whole task, a

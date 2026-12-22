@@ -268,7 +268,7 @@ pub fn restored_panes(panel: &str) -> String {
 
 /// quiet_before_min: the minutes a restored pane's conversation had been quiet when its server was
 /// last seen alive (its last entry, `since`, to its `@fleet_restored` epoch), or `-` for a remote
-/// row (`host` other than `-`) or a pane restore did not reopen. CLOSE_JQ adds it to the age: the
+/// row (`host` other than `-`) or a pane restore did not reopen. close.rs adds it to the age: the
 /// pane's claude is new, its conversation is not (ar-4141).
 pub fn quiet_before(restored: &str, host: &str, pane: &str, since: &str) -> String {
     let since: f64 = since.parse().unwrap_or(0.0);

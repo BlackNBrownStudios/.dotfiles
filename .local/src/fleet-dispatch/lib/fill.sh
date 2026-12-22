@@ -320,7 +320,7 @@ take_epic() {
 # parent_gate <project> <key> -- refuse (return 1, the why said) a row the board feed's open_of names as a
 # parent: one closes when its children do, so its own session runs empty (ar-1836, started three times under
 # its open child ar-5600). `start --now` (START_NOW) takes one and logs it. A feed it cannot read, or one
-# with no open_of (an old notes), is said and passes: load_extras already holds a pass on it, and a failed
+# with no open_of (an old notes), is said and passes: the walk already holds a pass on it, and a failed
 # read must not stop every hand start and triage restart over a check that matters to few rows.
 parent_gate() {
   local feed kids=''
@@ -695,18 +695,15 @@ cmd_promote() {
     '{profile: $profile, project: $project, owner: $lane, key: $key}')" "$tags" "$(sed 's/^- \[.\] //' <<<"$raw")" repeat
 }
 
-# cmd_pull_after <row id> -- the open board rows gated #after/<row id>, pulled the moment that row's item
-# closed ok (agent-queue pull_after), so a plan's next phase takes the slot the closing session frees and
-# waits for no pass. Each is promoted as a pass would (its other gates still hold it: promote); a row it
-# could not queue gets a log line. An urgent or high one started at once (start --item); a low one waits for a
-# pass in its turn (agent-queue waits_turn). The row it waited on may still read open (an item with a PR
-# closes its row at the merge, after this move), so its after/ counts clear here: the ok close is the
-# proof. Under the promote hold (stage_held) nothing is pulled; under the dispatch hold the rows are queued
-# and none started, as --queue-only does.
-# --queue-only (agent-queue under AGENT_QUEUE_START=0, the shepherd's idle close) queues the rows and
-# starts none.
+# cmd_pull_after [--queue-only] <row id> -- the open board rows gated #after/<row id>, pulled the moment that
+# row's item closed ok (an agent-queue event, serve_events), so a plan's next phase waits for no pass. Each is
+# promoted as a pass would (its other gates still hold it: promote); a row it could not queue gets a log line.
+# An urgent or high one is started at once (start --item); a low one waits its turn (agent-queue waits_turn).
+# The row it waited on may still read open (an item with a PR closes its row at the merge, after this move), so
+# its after/ counts clear here: the ok close is the proof. Under the promote hold (stage_held) nothing is pulled;
+# the dispatch hold and --queue-only (an item closed under AGENT_QUEUE_START=0) queue the rows and start none.
 cmd_pull_after() {
-  local id='' board c pri err rc queue_only='' a
+  local id='' board c pri err rc queue_only='' a held
   for a in "$@"; do
     case "$a" in
       --queue-only) queue_only=1 ;;
@@ -715,7 +712,6 @@ cmd_pull_after() {
     esac
   done
   [ -n "$id" ] || { say "usage: fleet-dispatch pull-after [--queue-only] <row id>"; return 2; }
-  local held
   if held=$(stage_held promote); then say "pull-after $id: promote is held, so the rows after it stay on the board (${held#held: })"; return 0; fi
   # The dispatch hold stops starts only: the rows are queued and the pass after its release starts them.
   ! stage_held dispatch >/dev/null || queue_only=1
@@ -725,12 +721,12 @@ cmd_pull_after() {
   err=$(scratch_mktemp) || return 1
   # The rows come on fd 3, so nothing the body runs can read them: on stdin, the first start ate every
   # row after it (2026-11-20: ar-4071 behind ar-4069, chain-after-stuck). The start also gets
-  # </dev/null, as in restore_world, so it never reads the closing session's stdin, and 3<&-, so the
+  # </dev/null, as in restore_world, so it never reads this run's stdin, and 3<&-, so the
   # session it launches does not keep the row pipe.
   while IFS= read -r -u 3 c; do
     [ -n "$c" ] || continue
     PROMOTED=''
-    # Its reason goes to the log too: the closing session's stderr is gone once it ends.
+    # Its reason goes to the log too: a kick's stderr is only in its unit's journal.
     rc=0; promote "$c" "" "$(jq -r .raw <<<"$c" | sed 's/^- \[.\] //')" 2>"$err" || rc=$?
     cat "$err" >&2
     [ "$rc" = 0 ] || { logline "pull-after $id: row $(jq -r .key <<<"$c") was not queued: $(tail -n 1 "$err" | sed 's/^fleet-dispatch: //')"; continue; }
@@ -749,7 +745,7 @@ cmd_pull_after() {
 
 # pull_closed_after -- pull-after --queue-only each row id an #after/ gate waited on at the last pass that
 # reads clear now. A row closed with no queue item (the human's answer, a session's notes ptask done) runs
-# no agent-queue pull_after, so its rows waited for a pass to rank them, a low one for good (2026-11-20:
+# no pull event, so its rows waited for a pass to rank them, a low one for good (2026-11-20:
 # ar-2099 behind ar-1969 until a hand pull-after, ar-4129). A row an item closed ok had its rows pulled
 # then, and they are no longer open, so none is pulled twice. The pass's own start takes what this queues.
 # Reads load_gates (a gate keyed @<row> is a grant, not an order); a failed read leaves the file as it was.
@@ -789,7 +785,7 @@ take_approved_rows() {
     | ((.tags_cased // .tags // []) | map(select(startswith("ask/")))) as $a | select($a | length > 0)
     | "\(.id)\t\((.tags_cased // .tags // []) | join(" "))\t\({profile: (.profile // ""), project, owner, raw: (.raw // .text // "")} | tojson)"' <<<"$board")
   [ -n "$rows" ] || return 0
-  row_holds_load '' < <(cut -f1,3 <<<"$rows" | jq -Rr 'split("\t") | "\(.[0])\t\(.[1] | fromjson | .raw)"')   # one store call, not one a row
+  row_holds_load '' < <(cut -f3 <<<"$rows" | jq -r .raw)   # one store call, not one a row
   v=$(latest_verdicts)
   keys=$(capability_keys "$DISPATCH_CAPABILITIES_DOC" | jq -Rsc 'split("\n") | map(select(length > 0))')
   while IFS=$'\t' read -r -u 3 id tags c; do
@@ -880,77 +876,14 @@ cmd_fill() {
   [ -z "$unj" ] || jq -r '"unjudged  \(.project) (\(.stage)) \(.owner): \(.key)"' <<<"$unj"
 }
 
-# t3_held <project> <key> <row body> [judging] -> rc 0 when the tier-3 gate leaves the row with the human: a tag or
-# kind on the human-merge list (t3_skip_into), a skip_words match the auth-pr rule does not take (authpr_row), or the
-# human owns it.
-t3_held() {
-  local skip
-  t3_skip_into skip "$3" tags; [ -z "$skip" ] || return 0
-  { t3_skip_into skip "$3"; [ -n "$skip" ] && ! authpr_row "$1" "$2" "${3%%<!--*}" "${4:-}"; } || row_human_owned "$3"
-}
-
-# t3_rows <judged> [judging] -> the open agent-owned rows on the agent board of every DISPATCH_PROFILES project at stage dev or later (a draft: its stage rollup row and the rows under it, draft-scope)
-# that a worker may not take because of tier alone: no tier tag below 3 and not on the human-merge list
-# (t3_held), save an auth row authpr_row lets through (judging: unjudged_rows, so the judge sees it). `order` is the
-# row's place on its board, newest first; `rank` puts what the human asked for, then observer rows,
-# first (cleanup rows rank by kinds.json like any other, in t3_picks).
-# A row with a gate not yet clear is left out, as a #plan row is, and one whose gates all cleared is
-# `gated` (cmd_candidates); none when the gates could not be read (GATES_FAILED). ONLY_PROJECT: that project alone.
-t3_rows() {
-  local judged="$1" judging="${2:-}" prof name sheet _v stage draft scope repo key text body t line n x planned dj dsig board gates pidle recs
-  local prio priority cleanup sprint uncommitted rsize signed t3tier _w wrc=0
-  held_load "$judged"
-  if ! declare -p DET >/dev/null 2>&1; then
-    local -A DET=() PLN=() PAR=() RNK=() FLT=() GAT=() RLD=()
-    load_extras
-  fi
-  [ -z "${GATES_FAILED:-}" ] || return 0
-  load_kinds
-  for prof in $DISPATCH_PROFILES; do
-    while IFS=$'\t' read -r name sheet _v _; do
-      [ -n "$name" ] || continue
-      [ -z "${ONLY_PROJECT:-}" ] || [ "$name" = "$ONLY_PROJECT" ] || continue
-      [ -z "$(off_project "$name")" ] || continue
-      stage=$(stage_of "$sheet"); draft=$(stage_scope "$stage") || continue
-      repo=$(project_repo_path "$name")
-      [ -n "$repo" ] && [ -d "$repo" ] || continue
-      pidle=$(pool_idle_of "$name")
-      n=0
-      board=$(rows "$prof" "$name" agent); scope=${draft:+$(dispatch_store draft-scope <<<"$board")}
-      board_facts_load "$name" agent "$board" || wrc=1
-      recs=''   # one record a row, one `store candidate-rows` a board, as cmd_candidates
-      while IFS=$'\t' read -r key text; do
-        [ -n "$key" ] || continue
-        n=$(( n + 1 ))
-        case "$text" in '- [ ]'*) ;; *) continue ;; esac
-        [ -z "$draft" ] || in_draft_scope "$scope" "$key" || continue
-        [ -n "${WF[$key]+x}" ] || continue
-        # t3tier: an untagged row on a lane no untagged worker reads is tier 3, as the walk's nobody says
-        IFS=$ROW_US read -r _w t t3tier _w _w _w _w _w line dsig prio priority rsize <<<"${WF[$key]}"
-        [ -z "$t" ] || [ "$t" = 3 ] || continue
-        body=${text#- \[ \] }
-        t3_held "$name" "$key" "$body" "$judging" && continue   # human-merge (save an auth-pr row), or the human's
-        [ -z "${PLN["$name"$'\t'agent$'\t'"$key"]:-}" ] || continue
-        row_off_set "$name" "$key" "$text"; [ -z "$OFF" ] || continue
-        gates=${GAT["$name"$'\t'agent$'\t'"$key"]:-}
-        [ -z "$gates" ] || [ -z "$(gate_wait "$gates" "$key")" ] || continue
-        # A gated row starts with no verdict (t3_ready), so only a #tier/3 tag makes one tier 3 here;
-        # an untagged one stays with the worker path, where the board worker takes it.
-        [ -z "$gates" ] || [ "$t" = 3 ] || continue
-        x=${DET["$name"$'\t'agent$'\t'"$key"]:-$'0\t""'}
-        planned=${x%%$'\t'*} dj=${x#*$'\t'}
-        held "$name" agent "$key" "$line" "$dsig" && continue
-        cleanup=${CLEANUP_OF[$name$'\t'$text]:-1}
-        row_sprint_set "$name" "$key"; sprint=$SPRINT uncommitted=$UNCOMMITTED signed=''; ! signed_ok "$gates" || signed=1
-        recs+="$key$ROW_US$text$ROW_US$dj$ROW_US$dsig$ROW_US$planned$ROW_US$body$ROW_US$line$ROW_US$prio$ROW_US$priority$ROW_US"
-        recs+="$n$ROW_US$rsize$ROW_US$cleanup$ROW_US${RNK["$name"$'\t'agent$'\t'"$key"]:-null}$ROW_US$sprint$ROW_US$uncommitted$ROW_US$gates$ROW_US$t3tier$ROW_US$signed$ROW_RS"
-      done <<<"$board"
-      [ -z "$recs" ] || dispatch_store candidate-rows --mode t3 --profile "$prof" --project "$name" --stage "$stage" \
-        --repo "$repo" --observer "$DISPATCH_T3_OBSERVER" --pidle "$pidle" <<<"$recs" || wrc=1
-    done < <(notes --profile "$prof" projects 2>/dev/null)
-  done
-  return "$wrc"
-}
+# t3_rows <judged> [judging] -> the open agent-owned rows on the agent board of every DISPATCH_PROFILES project at
+# stage dev or later (a draft: its stage rollup row and the rows under it) that a worker may not take because of tier
+# alone: no tier tag below 3 and not on the human-merge list, save an auth row the auth-pr rule lets through (judging:
+# unjudged_rows, so the judge sees it). `order` is the row's place on its board, newest first; `rank` puts what the
+# human asked for, then observer rows, first (cleanup rows rank by kinds.json like any other, in t3_picks). A row with
+# a gate not yet clear is left out, as a #plan row is, and one whose gates all cleared is `gated` (cmd_candidates);
+# none when the gates could not be read (GATES_FAILED). The walk is candidates.rs.
+t3_rows() { walk_store t3 "$1" "${2:-}"; }
 
 # t3_ready <rows> -> the t3_rows whose verdict, under a policy that still defines its rule and for the row's current
 # text, is a `dispatch` the judge read as tier 3, S or M, clear, agent-only and in one area, with that

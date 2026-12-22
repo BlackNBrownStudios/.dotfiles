@@ -483,6 +483,7 @@ pub fn start(args: &[String]) -> i32 {
         match world(s) {
             Ok(w) => {
                 writers::start_at_add(
+                    s,
                     &w,
                     &f.to_string_lossy(),
                     slug,
