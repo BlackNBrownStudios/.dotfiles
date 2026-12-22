@@ -298,7 +298,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         _ if sample_op(c)? || eta::op(c)? || prom_op(c)? || bash_fns::op(c)? || band4::ops(c)? => {}
         _ if super::reds_ops::op(c)? || report::op(c)? || super::rules_ops::op(c)? => {}
         op if op.starts_with("kpi-") => kpi_op(c)?,
-        "canary-dream" | "canary-shepherd" | "canary-ablate" => return bash_fns::canary(c),
+        "canary-ablate" => return bash_fns::canary(c),
         "worktrees" => return worktrees_cmd::op(c),
         "churn" | "inflow" => return events_cmd::op(c),
         "source-attr" | "sources-brief" | "sources-table" | "sizes" => return sources_cmd::op(c),

@@ -26,7 +26,6 @@
 #   agentctl-run --agent dispatch-judge --schema <file> -p "<rows>"   # this call's reply shape over the conf's SCHEMA
 #   agentctl-run --agent inbox-triage --role observe --context full -p "<line>"   # this call's context (lean|full) over the conf's CALL_CONTEXT
 #   agentctl-run --agent inbox-plan --rendered-prompt <file> -p "<filled template>"   # one of the conf's PROMPT files, filled by the caller: recorded, not prepended
-#   agentctl-run --agent dream --call-model <id> -p "<input>" # this call's model over the conf's MODEL (dream's trial arm)
 #   agentctl-run --explain build            # print the resolved invocation, run nothing
 #
 # Roles:    ~/.config/agentctl/roles/<role>.role   (override: $AGENTCTL_ROLES)
@@ -52,7 +51,7 @@ role="${ROLE:-${AGENTCTL_ROLE:-}}"
 AGENTCTL_MODEL="${AGENTCTL_MODEL:-${MODEL:-}}"
 harness="${HARNESS:-${AGENTCTL_HARNESS:-claude}}"
 args=()
-agent="" cli_role="" cli_route="" cli_class="" cli_harness="" cli_schema="" cli_context="" cli_rendered="" cli_model=""
+agent="" cli_role="" cli_route="" cli_class="" cli_harness="" cli_schema="" cli_context="" cli_rendered=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -63,7 +62,6 @@ while [ $# -gt 0 ]; do
     --harness) cli_harness="${2:?--harness needs a value}"; harness="$cli_harness"; shift 2 ;;
     --schema)  cli_schema="${2:?--schema needs a value}"; shift 2 ;;
     --rendered-prompt) cli_rendered="${2:?--rendered-prompt needs a file}"; shift 2 ;;
-    --call-model) cli_model="${2:?--call-model needs a value}"; shift 2 ;;
     --context) cli_context="${2:?--context needs a value}"; shift 2
                case "$cli_context" in lean|full) ;; *) role_die "--context '$cli_context' is not lean or full" ;; esac ;;
     --explain) AGENTCTL_EXPLAIN=1; [ -n "${2:-}" ] && [ "${2:0:1}" != "-" ] && { cli_role="$2"; shift; }; shift ;;
@@ -112,7 +110,6 @@ if [ -n "$agent" ]; then
   fi
 fi
 [ -z "$cli_rendered" ] || [ -n "$agent" ] || role_die "--rendered-prompt needs --agent: the file must be one of its conf's PROMPT files"
-[ -n "$cli_model" ] && AGENTCTL_MODEL="$cli_model"
 [ -n "$cli_role" ]  && role="$cli_role"
 [ -n "$cli_route" ] && AGENTCTL_ROUTE="$cli_route"
 [ -n "$cli_class" ] && AGENTCTL_DATA_CLASS="$cli_class"
