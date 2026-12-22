@@ -52,3 +52,16 @@ fn an_ask_that_is_no_ask_record_says_so_and_is_never_blank() {
         assert!(t.full().starts_with("This ask could not be read"), "{t}");
     }
 }
+
+#[test]
+fn with_no_fleet_state_the_asks_are_unread_and_never_none_pending() {
+    // `boards::state` reads the asks into the state document, so with none it read no ask.
+    let doc = needs_doc(&build(Some(&Value::Null), None, None, None, 7200));
+    let e = ledger::page(&doc, "never").unwrap_err();
+    assert!(e.contains("agent-ask was not read"), "{e}");
+    assert!(ledger::counts(&doc, 14.0).is_err());
+    // negative control: a state with no ask pending is a true none
+    let none = json!({"sessions": [], "asks": [], "parked": []});
+    let doc = needs_doc(&build(Some(&none), None, None, None, 7200));
+    assert!(ledger::page(&doc, "never").unwrap().contains("0 pending"));
+}

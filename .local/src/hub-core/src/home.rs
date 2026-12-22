@@ -1167,6 +1167,11 @@ pub fn build(
             r.words("fleet state")
         )),
     }
+    // `boards::state` joins the live asks to the state document, so with no document it read none.
+    if state.is_some_and(|s| !s.is_object()) {
+        h.errors
+            .note("agent-ask was not read, so no asks are shown");
+    }
     let state = state.unwrap_or(&Value::Null);
     for u in state["unreadable"]
         .as_array()
