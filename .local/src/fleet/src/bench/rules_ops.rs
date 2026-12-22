@@ -33,13 +33,6 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
             let out = rules::ledger_check(&text_of(None)?, &base, keys).map_err(Fail::Read)?;
             print(&lines(&out))?;
         }
-        "rules-anchored" => {
-            flags_only(c, &["--register"])?;
-            let register = values_of(c, "--register")?;
-            let home = std::env::var("HOME").unwrap_or_default();
-            let rows = rules_source::anchored(&register, &home).map_err(Fail::Read)?;
-            print(&rows.iter().map(|a| format!("{a}\n")).collect::<String>())?;
-        }
         "rules-states" => {
             flags_only(c, &["--register", "--globals"])?;
             let globals = need(c, "--globals")?;
@@ -82,7 +75,7 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
                 &line.map_err(Fail::Read)?.into_iter().collect::<Vec<_>>(),
             ))?;
         }
-        _ => return Ok(false),
+        _ => return rules_source::op(c),
     }
     Ok(true)
 }

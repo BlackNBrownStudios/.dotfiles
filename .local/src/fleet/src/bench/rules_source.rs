@@ -9,7 +9,9 @@
 //! a checkout, is itself, and so is any file of a repo with no tip, as project-stage-check reads one
 //! (stages.md).
 
+use super::cli::{flags_only, print, values_of, Fail};
 use super::rules::{home_sub, text_or_empty};
+use crate::call::Call;
 use crate::json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -140,7 +142,7 @@ fn text(
 
 /// Each register row's `true`, `false` or `null`, its anchor matched as `grep -F` would, a line at a
 /// time. A `~` source is under `home`.
-pub fn anchored(register: &[Value], home: &str) -> Result<Vec<&'static str>, String> {
+fn anchored(register: &[Value], home: &str) -> Result<Vec<&'static str>, String> {
     let mut tips = HashMap::new();
     let mut texts: HashMap<String, Option<String>> = HashMap::new();
     let mut out = Vec::new();
@@ -159,4 +161,17 @@ pub fn anchored(register: &[Value], home: &str) -> Result<Vec<&'static str>, Str
         });
     }
     Ok(out)
+}
+
+/// Runs `rules-anchored`; false when c names another op.
+pub(super) fn op(c: &Call) -> Result<bool, Fail> {
+    if c.op != "rules-anchored" {
+        return Ok(false);
+    }
+    flags_only(c, &["--register"])?;
+    let register = values_of(c, "--register")?;
+    let home = std::env::var("HOME").unwrap_or_default();
+    let rows = anchored(&register, &home).map_err(Fail::Read)?;
+    print(&rows.iter().map(|a| format!("{a}\n")).collect::<String>())?;
+    Ok(true)
 }
