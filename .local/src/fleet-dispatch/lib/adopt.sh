@@ -457,10 +457,7 @@ headless_land() {
     return 1
   fi
   [ -n "$why" ] || [ -z "${headless_started:-}" ] || why="this pass started its one headless land"
-  if [ -n "$why" ]; then
-    logline "queue item $slug: PR $pr $as at ${head:0:12} waits for its headless agent-land, no lander: ${why#held: }"
-    return 0
-  fi
+  [ -z "$why" ] || { logline "queue item $slug: PR $pr $as at ${head:0:12} waits for its headless agent-land, no lander: ${why#held: }"; return 0; }
   eval "plan=($(plan_land_args "$it"))"
   if ! agent-queue set "$slug" "headless_land=$head $host" "note=PR $pr $as at ${head:0:12}; landing headless (unit $unit on $host)" >/dev/null; then
     why='not started: its headless_land stamp did not write'

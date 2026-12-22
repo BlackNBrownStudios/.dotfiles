@@ -27,13 +27,13 @@ pub(super) fn takes(k: &str) -> bool {
     .contains(&k)
 }
 
-/// WORD as one shell word, quoted as bash's `printf %q` does it but for a control character, which is
-/// left as it is inside single quotes.
+/// WORD as one shell word: a character the shell may read is escaped by a backslash, as bash's
+/// `printf %q` does it, and a word that is empty or holds a control character goes in single quotes.
 fn quoted(word: &str) -> String {
     if word.is_empty() || word.contains(|c: char| c.is_control()) {
         return format!("'{}'", word.replace('\'', r"'\''"));
     }
-    let bare = |c: char| c.is_alphanumeric() || !c.is_ascii() || "_-./:=@%+,".contains(c);
+    let bare = |c: char| c.is_alphanumeric() || !c.is_ascii() || "_-./:=@%+".contains(c);
     word.chars().fold(String::new(), |mut s, c| {
         if !bare(c) {
             s.push('\\');
