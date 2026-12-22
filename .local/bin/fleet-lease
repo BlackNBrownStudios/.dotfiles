@@ -69,11 +69,10 @@ TTL_S="${FLEET_LEASE_TTL_S:-300}"
 # A holder this far from expiry passes the gate with no network call.
 MARGIN_S=60
 LOCK_WAIT_S="${FLEET_LEASE_LOCK_WAIT_S:-30}" # mechanism: lock wait shared by renew, status and gate; the env form lets a test shorten it
-# Per-call wall-clock cap on a lease remote call (ls-remote, fetch, push): a lease commit is ~30 bytes,
-# so a call past this is hung (a stalled remote hook, DNS, TLS or credential helper). Past CONNECT_TIMEOUT_S
-# (10 s) and under half of LOCK_WAIT_S (30 s), so even both remotes hanging finishes inside LOCK_WAIT_S and
-# well under fleet-lease.service's TimeoutStartSec=120.
-NET_TIMEOUT_S="${FLEET_LEASE_NET_TIMEOUT_S:-12}" # mechanism: per-call hang guard derived from CONNECT_TIMEOUT_S (10 s) and LOCK_WAIT_S (30 s)
+# The cap on one lease remote call (ls-remote, fetch, push). Past CONNECT_TIMEOUT_S (10 s), so a dead host fails
+# by its own timeout first, and under half of LOCK_WAIT_S, so both remotes hanging still frees the lock in time.
+# measured: p99 1.2 s, max 1.3 s over 120 ls-remote and fetch calls on both remotes (razer-laptop, 2026-12-22)
+NET_TIMEOUT_S="${FLEET_LEASE_NET_TIMEOUT_S:-12}"
 # Lines in lease.git/shallow before tidy_repo prunes unreachable shallow commits and loose objects.
 SHALLOW_MAX="${FLEET_LEASE_SHALLOW_MAX:-32}" # mechanism: ~1.5 h of tools fetches before a synchronous prune keeps wire shallow lists tiny
 # The persistent singleton units the renewer starts on the holder and stops elsewhere, besides each
@@ -185,7 +184,7 @@ lnet() {
 }
 
 # clear_stale_locks: remove git lock files a killed fetch or gc left in lease.git (TimeoutStartSec,
-# timeout -k, OOM, ar-10933). Runs under lease.lock, so no other fleet-lease is in git here; an old
+# timeout -k, OOM). Runs under lease.lock, so no other fleet-lease is in git here; an old
 # detached gc (from before gc.auto=0) is spared while its PID or maintenance.lock is live.
 clear_stale_locks() {
   [ -d "$LDIR" ] || return 0
@@ -210,11 +209,9 @@ clear_stale_locks() {
   done
 }
 
-# tidy_repo: prune lease.git's unreachable shallow commits and loose objects synchronously under
-# lease.lock after leases are renewed. Every fetch --depth=1 of another machine's lease appends a line
-# to lease.git/shallow (~480/day on the fleet holder observing tools), and every fetch and push sends
-# every shallow line on the wire; default detached gc --auto is killed by systemd when
-# fleet-lease.service exits and leaves maintenance.lock.
+# tidy_repo: prune lease.git's unreachable shallow commits and loose objects, under lease.lock after the leases
+# are renewed. Each fetch --depth=1 of another machine's lease adds a line to lease.git/shallow, and every fetch
+# and push sends every line: razer-laptop's had 13,748 (560 KB a call) when its renewals overran on 2026-12-21.
 tidy_repo() {
   [ -d "$LDIR" ] || return 0
   local n=0 loose=0
