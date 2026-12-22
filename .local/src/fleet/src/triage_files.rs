@@ -79,17 +79,19 @@ pub fn read_table(path: &str) -> Result<Vec<Line>, String> {
         .collect())
 }
 
+/// triage_line: the route of the table's first line matching `text`.
+pub fn route_of<'a>(table: &'a [Line], text: &str) -> Option<&'a str> {
+    let line = table.iter().find(|l| l.ere.is_match(text));
+    line.map(|l| l.route.as_str())
+}
+
 /// triage_line over many texts: `<route> TAB <text>` for each non-empty line of `texts` the
 /// table's first matching line routes, else `<unrouted> TAB <text>` when one is given (routed_titles
 /// leaves an unrouted title out, triage_queued_rows reads it as route `-`).
 pub fn routed(table: &[Line], texts: &str, unrouted: Option<&str>) -> String {
     let mut out = String::new();
     for t in texts.split('\n').filter(|t| !t.is_empty()) {
-        let route = table
-            .iter()
-            .find(|l| l.ere.is_match(t))
-            .map(|l| l.route.as_str());
-        if let Some(r) = route.or(unrouted) {
+        if let Some(r) = route_of(table, t).or(unrouted) {
             out.push_str(&format!("{r}\t{t}\n"));
         }
     }

@@ -1029,6 +1029,11 @@ pub(super) fn latest() -> Result<Vec<Value>, i32> {
 /// by held. A row its failures hold is held whatever changed ("*"). A verdict with no dsig holds
 /// whatever the details. An `error` holds nothing. Every in-force verdict held before: a row edited
 /// A -> B -> A read judged on A's old verdict while picks read B's, so it was neither judged again
+/// ROW_JQ's usable: a dispatch or skip whose rule the policy still has.
+pub(super) fn usable(verdict: &str, rule: &str, rules: &[String]) -> bool {
+    matches!(verdict, "dispatch" | "skip") && rules.iter().any(|r| r == rule)
+}
+
 /// nor picked (ucp-4659, ar-10761).
 fn judged_keys() -> Result<Vec<String>, i32> {
     let verdicts = latest()?;
@@ -1054,7 +1059,7 @@ fn judged_lines(verdicts: &[Value], sig: &str, rules: &[String]) -> Vec<String> 
         .filter_map(|v| {
             let verdict = v.at("verdict").as_str().unwrap_or("");
             let rule = v.at("rule").as_str().unwrap_or("");
-            let usable = matches!(verdict, "dispatch" | "skip") && rules.iter().any(|r| r == rule);
+            let usable = usable(verdict, rule, rules);
             let (line, dsig) = match verdict {
                 "failed" => ("*".to_string(), "*".to_string()),
                 "error" => return None,

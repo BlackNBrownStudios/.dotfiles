@@ -6,7 +6,7 @@
 //! Its `fleet-dispatch store` op (candidates.rs OPS):
 //! suggest [-- --json | -- --write F]   stdin `gates GS GS idle`; a line a row, JSON lines under --json, or those lines written whole to F (the candidates snapshot)
 
-use super::{candidates, rowfacts, sys, verbs};
+use super::{board, candidates, rowfacts, sys, verbs};
 use crate::board_keys::{BOARD_KEY_ERE, BOARD_TAGS_ERE, WATCH_KEY_ERE};
 use crate::call::{emit, say, Call};
 use crate::ere::{has_word, Ere};
@@ -25,16 +25,15 @@ pub(super) fn op(c: &Call) -> Result<i32, String> {
         ["--write", file] => return write(c, Path::new(file)),
         _ => return Err("suggest: takes nothing, --json or --write FILE".into()),
     };
-    let rows = match listing(c)? {
-        Ok(rows) => rows,
-        Err(rc) => return Ok(rc),
-    };
-    if json && !rows.is_empty() {
-        emit(json_lines(&rows));
-    } else if !json && rows.is_empty() {
-        emit("suggest: no open agent row");
-    } else if !json {
-        emit(rows.iter().map(text_line).collect::<Vec<_>>().join("\n"));
+    let (rc, rows) = listing(c)?;
+    if rc != 0 {
+        return Ok(rc);
+    }
+    match (json, rows.is_empty()) {
+        (true, true) => {}
+        (true, false) => emit(json_lines(&rows)),
+        (false, true) => emit("suggest: no open agent row"),
+        (false, false) => emit(rows.iter().map(text_line).collect::<Vec<_>>().join("\n")),
     }
     Ok(0)
 }
@@ -44,14 +43,13 @@ pub(super) fn op(c: &Call) -> Result<i32, String> {
 fn write(c: &Call, file: &Path) -> Result<i32, String> {
     let why = match listing(c) {
         Err(e) => Some(format!("suggest failed ({e})")),
-        Ok(Err(_)) => Some("suggest failed".to_string()),
-        Ok(Ok(rows))
+        Ok((0, rows))
             if rows.is_empty()
                 && !sys::read(&["notes", "projects", "--stats", "--json"], None).ok() =>
         {
             Some("notes did not answer".to_string())
         }
-        Ok(Ok(rows)) => {
+        Ok((0, rows)) => {
             let mut text = json_lines(&rows);
             if !rows.is_empty() {
                 text.push('\n');
@@ -63,6 +61,7 @@ fn write(c: &Call, file: &Path) -> Result<i32, String> {
                 .err()
                 .map(|e| e.to_string())
         }
+        Ok(_) => Some("suggest failed".to_string()),
     };
     let Some(why) = why else { return Ok(0) };
     say(
@@ -77,23 +76,22 @@ fn json_lines(rows: &[Value]) -> String {
     lines.join("\n")
 }
 
-/// The listing's rows, ranked; the inner Err is the exit of a walk or a read that could not list.
-fn listing(c: &Call) -> Result<Result<Vec<Value>, i32>, String> {
+/// The listing's exit (not 0 for a walk or a read that could not list) and its rows, ranked.
+fn listing(c: &Call) -> Result<(i32, Vec<Value>), String> {
     let (rc, rows) = candidates::listing(c)?;
-    if rc != 0 {
-        return Ok(Err(rc));
+    if rc != 0 || rows.is_empty() {
+        return Ok((rc, rows));
     }
-    if rows.is_empty() {
-        return Ok(Ok(rows));
-    }
-    Ok(Facts::load(&rows).map(|(facts, verdicts)| {
-        let by: HashMap<[String; 3], &Value> = verdicts.iter().map(|v| (row_id(v), v)).collect();
-        let judged = rows.into_iter().map(|r| {
-            let d = by.get(&row_id(&r)).copied();
-            facts.judged(r, d)
-        });
-        rank(judged.collect())
-    }))
+    let (facts, verdicts) = match Facts::load(&rows) {
+        Ok(read) => read,
+        Err(rc) => return Ok((rc, Vec::new())),
+    };
+    let by: HashMap<[String; 3], &Value> = verdicts.iter().map(|v| (row_id(v), v)).collect();
+    let judged = rows.into_iter().map(|r| {
+        let d = by.get(&row_id(&r)).copied();
+        facts.judged(r, d)
+    });
+    Ok((0, rank(judged.collect())))
 }
 
 fn row_id(v: &Value) -> [String; 3] {
@@ -123,12 +121,7 @@ impl Keys {
 
     /// ROW_JQ's row_key: the row's text with its checkbox and its leading #tags cut.
     fn title<'a>(&self, text: &'a str) -> &'a str {
-        let boxed = text.strip_prefix("- [").and_then(|r| {
-            let mut c = r.chars();
-            c.next()?;
-            c.as_str().strip_prefix("] ")
-        });
-        let text = boxed.unwrap_or(text);
+        let text = board::strip_box(text);
         let tags = self.tags.captures(text).and_then(|g| g.first().copied()?);
         tags.and_then(|(_, end)| text.get(end..)).unwrap_or(text)
     }
@@ -162,19 +155,18 @@ impl Facts {
         let board = var("KPI_BOARD");
         // None of these is a watch red, so of triage_queues (lib/triage-routes.sh) only its agent
         // route can hold. An unreadable table routes none.
-        let titles: Vec<&str> = rows
+        let titles = rows
             .iter()
             .filter(|r| word(r, "project") == board)
             .map(|r| keys.title(word(r, "text")))
-            .filter(|t| keys.key.is_match(t) && !keys.red(t))
-            .collect();
+            .filter(|t| keys.key.is_match(t) && !keys.red(t));
         let table = triage_files::table_at(None).map_err(|e| {
             say(sys::TOOL, &e);
             1
         })?;
-        let routed = triage_files::routed(&table, &titles.join("\n"), None)
-            .lines()
-            .filter_map(|l| l.strip_prefix("agent\t").map(str::to_string))
+        let routed = titles
+            .filter(|t| triage_files::route_of(&table, t) == Some("agent"))
+            .map(str::to_string)
             .collect();
         let stale = var("TRIAGE_SPENT_STALE_MIN").parse().unwrap_or(0);
         let spent = var("TRIAGE_SPENT_FILE");
@@ -183,7 +175,7 @@ impl Facts {
         let facts = Facts {
             sig: verbs::sig()?,
             rules: crate::judge::rules(Path::new(&var("DISPATCH_POLICY"))),
-            games: rowfacts::game_areas(&json_lines(rows)),
+            games: rowfacts::game_areas(rows),
             board,
             routed,
             spent: String::from_utf8_lossy(&spent).into_owned(),
@@ -200,7 +192,7 @@ impl Facts {
             return "failed";
         }
         let rule = word(d, "rule");
-        let usable = matches!(said, "dispatch" | "skip") && self.rules.iter().any(|r| r == rule);
+        let usable = candidates::usable(said, rule, &self.rules);
         let holds = d.at("line") == c.at("line")
             && (d.at("dsig") == &Value::Null || d.at("dsig") == c.at("dsig"));
         if !usable || !holds {
@@ -270,10 +262,9 @@ impl Facts {
             add("waits on a plan");
         }
         add(word(row, "gate_wait"));
-        let title = self.keys.title(word(row, "text"));
-        let queued = word(row, "project") == self.board
-            && (self.keys.red(title) || self.routed.contains(title));
-        if queued {
+        let title =
+            (word(row, "project") == self.board).then(|| self.keys.title(word(row, "text")));
+        if let Some(title) = title.filter(|t| self.keys.red(t) || self.routed.contains(*t)) {
             add(&match spent_on(&self.spent, title) {
                 None => "fleet-bench triage queues it".to_string(),
                 Some("") => "fleet-bench triage spent its cause: no ask holds it yet".to_string(),
