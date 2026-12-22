@@ -128,17 +128,23 @@ def read_class_rules(path):
             read_steps(doc, path, "pending", PENDING_KEYS))
 
 
+def never_ran(job, forge):
+    """-> whether a job was skipped or cancelled before a runner took it. GitHub stamps `started_at` on a
+    job still queued, so a skipped or cancelled job with no runner and no step never ran: its span is
+    queue wait, which was 403 of 626 "cancelled" shell-test hours on 2026-12-09 (ar-8357). A Forgejo
+    record names no runner, so there it is never known."""
+    return (forge == "github" and job.get("conclusion") in ("skipped", "cancelled")
+            and not job.get("runner_name") and job.get("steps") == [])
+
+
 def seconds(job, forge=None):
     """-> the job's run time in seconds; 0 for a job skipped or cancelled before a runner took it; None
     when unknown: no start on a job not skipped, no end, or a time that does not parse (a bad row prices
-    as unknown, it never stops the pass). GitHub stamps `started_at` on a job still queued, so there a
-    skipped or cancelled job with no runner and no step never ran: its span is queue wait, which was
-    403 of 626 "cancelled" shell-test hours on 2026-12-09 (ar-8357). A Forgejo record names no runner."""
-    stop = job.get("conclusion") in ("skipped", "cancelled")
-    if stop and forge == "github" and not job.get("runner_name") and job.get("steps") == []:
+    as unknown, it never stops the pass)."""
+    if never_ran(job, forge):
         return 0
     if not job.get("started_at"):
-        return 0 if stop else None
+        return 0 if job.get("conclusion") in ("skipped", "cancelled") else None
     if not job.get("completed_at"):
         return None
     try:
@@ -149,6 +155,8 @@ def seconds(job, forge=None):
 
 
 class RunClasses:
+    never_ran = staticmethod(never_ran)  # for a caller that holds only the loaded rules
+
     def __init__(self, path):
         (self.rules, self.kinds, self.rates, self.setup, self.pending), self.memo, self.kmemo = read_class_rules(path), {}, {}
 

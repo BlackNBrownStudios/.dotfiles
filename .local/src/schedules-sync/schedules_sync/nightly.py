@@ -48,7 +48,7 @@ from .config import (
 )
 from .forge import blob_bytes, gh_bytes, gh_page
 from .ledger import budget_reset, job_key, ledger_down, newest_attempts, read_ledger, run_id_pick, stale_why
-from .workflows import read_map, run_record, scheduled_workflows
+from .workflows import read_map, run_classes, run_record, scheduled_workflows
 
 
 def runs(argv, t):
@@ -169,7 +169,9 @@ def work(argv, t):
     finished runs, each with work_s (chain_s of its attempt's jobs) and pool_queue_s (each job on a
     self-hosted runner, started_at less created_at), both null while the job archive holds no complete
     record of that attempt. A skipped job took no runner, and one a re-run kept started before it was
-    created (chain_s), so neither has a queue. Exit codes are `runs`'."""
+    created (chain_s), so neither has a queue. A job cancelled while still queued (never_ran) starts at
+    its completed_at here: its whole span is queue, none of it work. GitHub stamps its started_at with
+    its created_at, which read a stalled pool as a 0 s wait (ar-11260). Exit codes are `runs`'."""
     rc, out = runs(argv, t)
     if rc:
         return rc, out.replace("runs", "work", 1) if rc == 2 else out
@@ -184,7 +186,8 @@ def work(argv, t):
     graphs = job_graphs(name) if (forge or "github") == "github" else {}
     for r in rows:
         rec = jl.get((forge or "github", name.lower(), r["id"], r["attempt"])) or {}
-        jobs = rec.get("jobs") if rec.get("complete") else None
+        jobs = [{**j, "started_at": j.get("completed_at")} if run_classes().never_ran(j, forge or "github") else j
+                for j in rec.get("jobs") or []] if rec.get("complete") else None
         r["work_s"] = chain_s(jobs, graphs.get(r.get("path"), ())) if jobs else None
         r["pool_queue_s"] = None if not jobs else [
             w for j in jobs if "self-hosted" in (j.get("labels") or []) and j.get("conclusion") != "skipped"
