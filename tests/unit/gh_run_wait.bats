@@ -139,6 +139,65 @@ fj_json() { printf '{"workflow_runs":[{"id":900,"index_in_repo":42,"status":"%s"
   assert_output --partial 'run 5 still queued after 12h'
 }
 
+# try_json <attempt> <status> [conclusion]: run_json of that attempt.
+try_json() { run_json "$2" "${3:-}" | sed "s/^{/{\"attempt\":$1,/"; }
+
+@test "--attempt waits past the old attempt's failure for the new attempt's result (ar-11432, run 51139315297)" {
+  replies "$(try_json 1 completed failure)" "$(try_json 2 queued)" "$(try_json 2 completed success)"
+  run "$WAIT" --attempt 2 42 checks
+  assert_success
+  assert_output --partial 'waiting on run 42 attempt 2,'
+  assert_output --partial 'checks: run 42 success https://x/runs/42'
+  refute_output --partial failure
+  assert_equal "$(cat "$BATS_TEST_TMPDIR/sleep.log")" $'60\n60'
+  # The new attempt's own failure is the result.
+  replies "$(try_json 1 completed success)" "$(try_json 2 completed failure)"
+  run "$WAIT" --attempt 2 42
+  assert_failure 1
+  # A later attempt answers too: someone reran it again.
+  replies "$(try_json 3 completed success)"
+  run "$WAIT" --attempt 2 42
+  assert_success
+  # NEGATIVE CONTROL: with no --attempt the attempt read first is the result.
+  replies "$(try_json 1 completed failure)" "$(try_json 2 completed success)"
+  run "$WAIT" 42
+  assert_failure 1
+}
+
+@test "--attempt keeps polling while only the old attempt is there, and prints no conclusion (ar-11432)" {
+  replies "$(try_json 1 completed failure)" "$(try_json 1 completed failure)" "$(try_json 1 completed failure)" "$(try_json 2 completed success)"
+  run "$WAIT" --attempt 2 42
+  assert_success
+  refute_output --partial failure
+  assert_equal "$(grep -c . "$BATS_TEST_TMPDIR/sleep.log")" 3
+  # An attempt that never comes ends at the guard, naming it.
+  replies "$(try_json 1 completed failure)"
+  SECONDS=$((12 * 3600)) run "$WAIT" --attempt 2 42
+  assert_failure 4
+  assert_output --partial 'run 42 attempt 2 still requested after 12h'
+  refute_output --partial failure
+  # --started, in either order: the old attempt is not the new one's start.
+  replies "$(try_json 1 completed failure)" "$(try_json 2 in_progress)"
+  run "$WAIT" --attempt 2 --started 42
+  assert_success
+  assert_output --partial 'run 42 started (in_progress)'
+  assert_equal "$(grep -c . "$BATS_TEST_TMPDIR/sleep.log")" 1
+}
+
+@test "--attempt with no number, or on a Forgejo repo, is a usage error before any read (ar-11432)" {
+  local bad
+  for bad in '' 0 x; do
+    run "$WAIT" --attempt "$bad" 42
+    assert_failure 2
+    assert_output --partial "--attempt takes the attempt's number"
+  done
+  GH_REPO=git.example/o/r run "$WAIT" --attempt 2 42
+  assert_failure 2
+  assert_output --partial 'is on Forgejo'
+  assert [ ! -e "$BATS_TEST_TMPDIR/gh.log" ]
+  assert [ ! -e "$BATS_TEST_TMPDIR/curl.log" ]
+}
+
 @test "no id or a non-numeric id is a usage error, and gh is never called" {
   run "$WAIT"
   assert_failure 2
