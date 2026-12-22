@@ -481,7 +481,10 @@ impl Pass<'_> {
                 return Ok(Err(i32::from(modes.contains(&Mode::T3))));
             }
         };
-        let Some(feed) = read_feed(super::constants::DISPATCH_DETAIL_CHARS, &self.gates) else {
+        let Some(feed) = read_feed(
+            crate::dispatch_constants::DISPATCH_DETAIL_CHARS,
+            &self.gates,
+        ) else {
             return Ok(Err(1));
         };
         let kinds = match load_kinds() {
@@ -922,7 +925,7 @@ fn load_kinds() -> Result<Kinds, i32> {
     }
     Kinds::load(&file).map_err(|why| {
         say(sys::TOOL, &why);
-        super::conf::EX_CONFIG
+        crate::dispatch_conf::EX_CONFIG
     })
 }
 

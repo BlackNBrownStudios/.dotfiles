@@ -123,7 +123,7 @@ The caps and switches dispatch and intake read are rows too, so the Settings tab
 
 Three dispatch lines stay conf-only: `DISPATCH_CLEANUP_PROJECTS`, `DISPATCH_PLAN_RULES` and `DISPATCH_PROFILES` are space-separated word lists, which the registry's comma-separated `list` cannot hold. `settings_registry.bats` checks every other `DISPATCH_` line has a row and every kinds.json kind has its `enabled` row. `settings promote` writes a dispatch key on its line in the private conf and a kinds or classes key on its own line of the JSON file.
 
-Dispatch's fixed values live in `.local/src/fleet/src/dispatch/constants.rs`; shell readers load them through `fleet-dispatch store constants`. They have no settings rows or environment overrides. Preemption and epic verification always run. The orphan timers remain distinct: stuck items use 72 hours and unowned rows use 24 hours. Pace keeps `PACE_SLACK_PCT`, `RESERVE_PCT`, `BURN_OVER_PCT` and `WAKE_SETTLE_MIN`; session rate estimates, model weights, inactivity, underuse, token warning and wake batch size are constants at their readers.
+Dispatch's fixed values live in `.local/src/fleet/src/dispatch_constants.rs`; shell readers load them through `fleet-dispatch store constants`. They have no settings rows or environment overrides. Preemption and epic verification always run. The orphan timers remain distinct: stuck items use 72 hours and unowned rows use 24 hours. Pace keeps `PACE_SLACK_PCT`, `RESERVE_PCT`, `BURN_OVER_PCT` and `WAKE_SETTLE_MIN`; session rate estimates, model weights, inactivity, underuse, token warning and wake batch size are constants at their readers.
 
 ## Models
 

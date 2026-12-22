@@ -123,15 +123,10 @@ pub(super) struct Setting {
 }
 
 impl Setting {
-    /// This binary's own path: the glue program (`agent-queue glue <probe>`, glue.rs) a store op
-    /// runs for a read it leaves to the shared libs.
+    /// The agent-queue program ([`own_entry`]): the glue (`agent-queue glue <probe>`, glue.rs) a store
+    /// op runs for a read it leaves to the shared libs.
     pub(super) fn entry(&self) -> &Path {
         &self.entry
-    }
-
-    /// This setting with `entry` as the glue program, for a caller whose own exe is not agent-queue.
-    pub(super) fn with_entry(self, entry: PathBuf) -> Setting {
-        Setting { entry, ..self }
     }
 
     /// This setting for a page read: the PR holds it evaluates take the open-PR list as it is (ar-9980).
@@ -350,20 +345,31 @@ fn drop_phase_env() {
     }
 }
 
-/// The queue's settings, from the environment and defaults. `exe` is this binary, at
-/// `<checkout>/.local/src/fleet/target/release/agent-queue`: the tools and shared libs of its
-/// checkout are found from it, never from a path baked in at build time.
-pub(super) fn settings(exe: &Path) -> Result<Setting, String> {
+/// The agent-queue program of this binary's checkout, and the checkout's `.local/bin`: this binary
+/// when it is agent-queue, else the one in that bin, for a verb run inside another tool (crate::kept,
+/// hub.rs). Both are found from the binary, never from a path baked in at build time.
+pub(super) fn own_entry() -> Result<(PathBuf, PathBuf), String> {
+    let exe = front::own_exe().map_err(|e| format!("cannot resolve its own path: {e}"))?;
+    let bin = front::local_of(&exe)?.join("bin");
+    let name = super::TOOL.name;
+    if exe.file_name().is_some_and(|f| f == name) {
+        return Ok((exe, bin));
+    }
+    Ok((bin.join(name), bin))
+}
+
+/// The queue's settings, from the environment, its defaults and [`own_entry`].
+pub(super) fn settings() -> Result<Setting, String> {
     let dir = match env("AGENT_QUEUE_DIR") {
         Some(d) => PathBuf::from(d),
         None => agent_core::store_write_dir!("queue").map_err(|e| e.to_string())?,
     };
-    let local = front::local_of(exe)?;
+    let (entry, bin) = own_entry()?;
     let map = env("AGENT_QUEUE_PROJECT_MAP").map_or_else(project_map::map_path, PathBuf::from);
     Ok(Setting {
         dir,
-        entry: exe.to_path_buf(),
-        bin: local.join("bin"),
+        entry,
+        bin,
         map,
         stale_pr: false,
     })
@@ -463,11 +469,7 @@ pub(super) fn call(op: &str, world: &[String], more: Vec<String>) -> Result<Call
 
 /// `agent-queue add <args>`.
 pub fn verb(args: &[String]) -> i32 {
-    let exe = match front::own_exe() {
-        Ok(e) => e,
-        Err(e) => return die(format!("cannot resolve its own path: {e}")),
-    };
-    let s = match settings(&exe) {
+    let s = match settings() {
         Ok(s) => s,
         Err(e) => return die(e),
     };
@@ -870,17 +872,13 @@ fn overlap_settle(rec: &Record, a: &Args, s: &Setting) {
         if store::header(&f, "overlaps").is_some_and(|v| !v.is_empty()) {
             return;
         }
-        // set is native in the front this add runs inside.
-        let set = front::own_exe()
-            .and_then(|exe| {
-                crate::status(
-                    Command::new(exe)
-                        .args(["set", o, &format!("overlaps={slug}")])
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null()),
-                )
-            })
-            .is_ok_and(|st| st.success());
+        let set = crate::status(
+            Command::new(&s.entry)
+                .args(["set", o, &format!("overlaps={slug}")])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null()),
+        )
+        .is_ok_and(|st| st.success());
         if !set {
             eprintln!("agent-queue: {o} did not take overlaps: {slug}; mark it with agent-queue set {o} overlaps={slug}");
         }

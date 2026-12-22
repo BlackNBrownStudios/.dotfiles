@@ -1,9 +1,6 @@
 //! Fixed dispatch policy shared by native readers and the remaining shell readers.
 //! constants [--name NAME]    all constants as NAME TAB VALUE, or one value; unknown names refuse
 
-use super::op::Ops;
-use crate::call::emit;
-
 // mechanism: fixed canary inventory replenished by each pass.
 pub const DISPATCH_CANARY_KEEP: i64 = 5;
 // mechanism: fixed grace before escalating stuck items or expiring budget parks.
@@ -102,7 +99,7 @@ fn values() -> Vec<(&'static str, String)> {
         .collect()
 }
 
-fn output(name: Option<&str>) -> Result<String, String> {
+pub fn output(name: Option<&str>) -> Result<String, String> {
     let values = values();
     match name {
         Some(name) => values
@@ -117,11 +114,6 @@ fn output(name: Option<&str>) -> Result<String, String> {
             .join("\n")),
     }
 }
-
-pub(super) const OPS: &Ops = &[("constants", &["--name"], 0, |c| {
-    emit(output(c.flag("--name"))?);
-    Ok(0)
-})];
 
 #[cfg(test)]
 mod tests {

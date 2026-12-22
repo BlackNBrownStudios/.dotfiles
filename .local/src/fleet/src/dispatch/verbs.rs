@@ -1,15 +1,15 @@
 //! fleet-dispatch's native verbs. The front (bin/fleet-dispatch.rs) runs one after its skew check.
 //! The read verbs (P222: `verdicts`, `report`, `row-tries`, `item-tier` and `stopped`) live here:
-//! each loads the dispatch conf (conf.rs), reads the files its bash did, and prints what reads.rs
+//! each loads the dispatch conf (dispatch_conf.rs), reads the files its bash did, and prints what reads.rs
 //! computes. adopt-prs and validate (adopt.rs, validate.rs) load what their bash did from the same
 //! conf; kit and hosts are P221's (worker.rs, hosts.rs); stats
 //! and covered are P256's (stats.rs, covered.rs); the ladder verbs are P220's (ladder.rs,
 //! canary.rs, runend.rs, rollup_pass.rs, direct.rs).
 
-use super::conf::{Conf, EX_CONFIG};
-use super::constants::{DISPATCH_SKIP_TTL_HOURS, DISPATCH_STARVED_MIN};
 use super::reads;
 use crate::call::say;
+use crate::dispatch_conf::{Conf, EX_CONFIG};
+use crate::dispatch_constants::{DISPATCH_SKIP_TTL_HOURS, DISPATCH_STARVED_MIN};
 use crate::front::Verb;
 use crate::json;
 use std::path::{Path, PathBuf};

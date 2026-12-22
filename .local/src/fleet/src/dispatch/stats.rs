@@ -7,11 +7,11 @@
 //! `--kick` is kick.rs. The starved verdict is not here: the queue-starved watch publishes it, and
 //! computing it again made stats take 18 s of the publisher's lock (ar-2310). Its record is read.
 
-use super::constants::{DISPATCH_ASK_FRESH_H, DISPATCH_FLAP_MOVES, DISPATCH_STARVED_MIN};
 use super::{hop, hosts, kick, locks, pace, pass_log, records, rowfacts, runnow, starve, status};
 use super::{sys, worker};
 use crate::call::{emit, say, strs};
 use crate::clock;
+use crate::dispatch_constants::{DISPATCH_ASK_FRESH_H, DISPATCH_FLAP_MOVES, DISPATCH_STARVED_MIN};
 use crate::json::{self, count, Value};
 use crate::queue::hub;
 use std::os::unix::fs::MetadataExt;

@@ -11,14 +11,14 @@
 //! outcome: WORKED when it filed or joined a row, NOOP when no cause cleared the bar or the board's
 //! daily cap held every row (notes exit 6: not stamped, so filed again next night), FAILED.
 
-use super::constants::{
-    DISPATCH_ROLLUP_BOARD, DISPATCH_ROLLUP_DAYS, DISPATCH_ROLLUP_MIN, DISPATCH_ROLLUP_TAGS,
-};
 use super::rollup;
 use super::sys::{self, TOOL};
 use crate::ask::sys::{run, Opt};
 use crate::call::{emit, say};
 use crate::clock;
+use crate::dispatch_constants::{
+    DISPATCH_ROLLUP_BOARD, DISPATCH_ROLLUP_DAYS, DISPATCH_ROLLUP_MIN, DISPATCH_ROLLUP_TAGS,
+};
 use crate::json::{self, Value};
 use std::io::ErrorKind;
 

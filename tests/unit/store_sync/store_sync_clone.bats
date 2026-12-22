@@ -1239,6 +1239,46 @@ SH
   assert_equal "$(show "$ORIGIN" queue/item.md)" "state: done"
 }
 
+@test "a maintenance.lock a killed gc left is removed, so auto gc can run again; a held one stays (ar-10933)" {
+  command -v fuser >/dev/null || skip "no fuser"
+  peer a
+  local lk="$SANDBOX/a/.git/objects/maintenance.lock" fd
+  exec {fd}>"$lk"
+  touch -d '20 minutes ago' "$lk"
+  run on a
+  exec {fd}>&-
+  refute_output --partial "removed $lk"
+  [ -e "$lk" ]
+  touch -d '20 minutes ago' "$lk"
+  run on a
+  assert_success
+  assert_output --partial "WARN: removed $lk"
+  [ ! -e "$lk" ]
+}
+
+@test "no git that can start a detached gc inherits the sync lock, so a long gc never blocks the next sync (ar-10933)" {
+  peer a
+  local real; real=$(command -v git)
+  mkdir -p "$SANDBOX/shim"
+  cat > "$SANDBOX/shim/git" <<EOF
+#!/usr/bin/env bash
+for w in "\$@"; do case "\$w" in fetch|commit|push) verb=\$w; break ;; esac; done
+if [ -n "\${verb-}" ]; then
+  echo "\$verb" >> "$SANDBOX/verbs"
+  for fd in /proc/\$\$/fd/*; do
+    case "\$(readlink "\$fd")" in */.sync/lock|*/.sync/now-wait) echo "\$verb \$fd" >> "$SANDBOX/leaks" ;; esac
+  done
+fi
+exec "$real" "\$@"
+EOF
+  chmod +x "$SANDBOX/shim/git"
+  echo 'state: done' > "$SANDBOX/a/queue/item.md"
+  PATH="$SANDBOX/shim:$PATH" run on a
+  assert_success
+  assert_equal "$(sort -u "$SANDBOX/verbs" | paste -sd' ')" "commit fetch push"
+  [ ! -e "$SANDBOX/leaks" ] || fail "holds a sync lock fd: $(sort -u "$SANDBOX/leaks")"
+}
+
 @test "a young branch ref lock stays, as a git may still be renaming it (ar-2940)" {
   peer a
   local lk="$SANDBOX/a/.git/refs/heads/master.lock"

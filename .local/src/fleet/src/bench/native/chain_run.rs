@@ -2,8 +2,8 @@
 //!
 //! - `chain-counts --now T ...`: one `key=value` line per KPI_CHAIN entry, `?` when its source cannot
 //!   be read, in the order chain.sh printed them. The link, board, lead time and pipeline sections
-//!   read here; the release, plan and route sections are still bash's and come in as files
-//!   (`--release`, `--plans`, `--routes`, read on threads of their own while bash writes them).
+//!   read here, as do the plan counts (plan_links.rs); the release and route sections are still bash's
+//!   and come in as files (`--release`, `--routes`, read on threads of their own while bash writes them).
 //! - `chain-fix-counts --now T ...`: only the lines that read the fix watermark (`--fix-since`): the
 //!   links and reds_unfixed (chain_snapshot).
 //! - `board-links --now T`: the rows behind the board chain KPIs ([`super::board_links`]).
@@ -11,10 +11,11 @@
 //! - `pipeline-read --now T ...`: the pipeline snapshot (pipeline/ computes it).
 //!
 //! Each takes `--read-cache DIR` and `--share DAY` (with_reads and chain_share), else opens a cache of
-//! its own. What bash works out before the call comes as flags: `--dir` (the bench store), `--gap` (CHAIN_ORPHAN_GAP_S), `--lock-wait` (CHAIN_LOCK_WAIT_S), `--gated-re`
-//! (BOARD_GATED_RE), `--map` (BENCH_PROJECT_MAP), `--fix-since` (FIX_SINCE), the local files
-//! (`--doctor`, `--stock`, `--stock-max-s`, `--headroom`, `--passes`, `--room`, `--record-tail`,
-//! `--intake-dir`, `--dispatch-state`). The rest are settings (conf.rs).
+//! its own. What bash works out before the call comes as flags: `--dir` (the bench store), `--gap`
+//! (CHAIN_ORPHAN_GAP_S), `--lock-wait` (CHAIN_LOCK_WAIT_S), `--gated-re` (BOARD_GATED_RE), `--map`
+//! (BENCH_PROJECT_MAP), `--fix-since` (FIX_SINCE), the local files (`--doctor`, `--stock`,
+//! `--stock-max-s`, `--headroom`, `--passes`, `--room`, `--record-tail`, `--intake-dir`,
+//! `--dispatch-state`). The rest are settings (conf.rs).
 
 use super::conf;
 use super::io::{self, Cache, Temp};
@@ -159,7 +160,7 @@ fn counts(r: &Run, fix_only: bool) -> String {
             sec("board", || board(r)),
             sec("local", || local(r)),
             sec("prio", || prio(r)),
-            sec("plans", || bash_file(r, "--plans")),
+            sec("plans", || super::plan_links::count_lines(r.cache)),
             sec("routes", || bash_file(r, "--routes")),
             sec("spent", spent),
             sec("pipeline", || chain_pipeline(r)),

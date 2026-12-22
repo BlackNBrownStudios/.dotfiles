@@ -300,7 +300,6 @@ BENCH_BIN=$SPLIT_BIN
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-$BENCH_BIN/../../.config/shared-hooks/project-name.sh}"
 # The forecast names each open phase from its plan with the one checklist parser.
-: "${PLAN_QUEUE_CMD:=bench_read queue_view}"   # plans_loose and plans_orphaned list the queue through queue_view (set before the source, which sets its own default)
 # shellcheck source=/dev/null
 . "$BENCH_BIN/../lib/plan-phases.sh"
 # shellcheck source=/dev/null
@@ -662,9 +661,9 @@ def kind: sub("\\(.*"; "");
 # `<repo>_fn_over_cap=N` lines; ? for a night with none. fn_over_cap_max steps down each week, so a count that
 # stops shrinking trips it and improve files the next split.
 # chain_drift, chain_inbox_drift and step_age_p90_<step>: pipeline_json's drift and inbox_drift and each step's age p90 in minutes, 0 for an empty step (its measure; pipeline --json keeps age_p90_min null there).
-# plans_unqueued: approved plans with open phases and no session, item, open row or filing record (plans_orphaned, plan_carried); one approved before PLAN_CUTOVER_EPOCH, which only a hand add files, counts too and is named under the chain table (plans_old_note).
+# plans_unqueued: approved plans with open phases and no session, item, open row or filing record (crate::planlinks); one approved before PLAN_CUTOVER_EPOCH, which only a hand add files, counts too and is named under the chain table (bench/native/plan_links.rs).
 # plan_rows_loose: open agent rows an approved plan owns no phase for, an open #of/<its epic> row (only while the plan has an open phase) or one its items filed that no
-# phase takes (plans_loose); the lines under the chain table name each as project:row. Each reconcile_plans pass files a `takes` phase for
+# phase takes (planlinks::loose); the lines under the chain table name each as project:row. Each reconcile_plans pass files a `takes` phase for
 # every one of a plan no live session holds, approved since PLAN_CUTOVER_EPOCH (reconcile_loose): those of a plan its session still holds stay
 # here for that session, and an older plan is left out here, its rows plain board rows (ar-9112); ? when the board, the chain event log or the queue cannot be read.
 # requested_unstarted_h: hours the oldest #requested agent row has sat open and unstarted.
@@ -702,8 +701,6 @@ KPI_CHAIN="untracked_merged_prs board_orphan_started merged_open_rows ownerless_
 . "$BENCH_BIN/../src/fleet-bench/chain-check.sh"   # chain_check: a chain watch probe's verdict and evidence
 # shellcheck source=../src/fleet-bench/kept.sh
 . "$BENCH_BIN/../src/fleet-bench/kept.sh"   # kept: kpi, rules and ledger answered from their last run
-# shellcheck source=../src/fleet-bench/chain-plans.sh
-. "$BENCH_BIN/../src/fleet-bench/chain-plans.sh"   # chain_plans, plans_old_note: the plan KPIs and the old plans they count
 
 # fleet-bench prs (src/bench/native/prs.rs) reads the open PRs, the Forgejo repos, the pushed branches and
 # each unread PR's mergeable natively; a test serves each through BENCH_PRS_CMD, BENCH_FORGEJO_CMD,

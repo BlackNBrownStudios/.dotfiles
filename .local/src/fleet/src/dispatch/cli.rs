@@ -18,9 +18,14 @@ use super::candidates::OPS as WALK_OPS;
 #[cfg(not(feature = "front"))]
 const WALK_OPS: &super::op::Ops = &[];
 
+const CONSTANT_OPS: &super::op::Ops = &[("constants", &["--name"], 0, |c| {
+    crate::call::emit(crate::dispatch_constants::output(c.flag("--name"))?);
+    Ok(0)
+})];
+
 fn dispatch(c: &Call) -> Result<i32, String> {
     crate::links_rules::op(c)
-        .or_else(|| route(c, super::constants::OPS))
+        .or_else(|| route(c, CONSTANT_OPS))
         .or_else(|| route(c, super::launch::OPS))
         .or_else(|| route(c, super::restore::OPS))
         .or_else(|| route(c, super::start::OPS))

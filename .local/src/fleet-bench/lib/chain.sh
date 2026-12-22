@@ -18,14 +18,12 @@ chain_notes() {
   fi
   oldest_requested "$t" >"$d/oldest" 2>/dev/null; args+=(--oldest "$d/oldest")
   bench_store board-links --now "$t" "${reads[@]}" >"$d/links" 2>/dev/null; args+=(--links "$d/links")
-  plans_old_note >"$d/plans-old"; args+=(--plans-old "$d/plans-old")
-  plans_loose >"$d/loose" 2>/dev/null; args+=(--loose "$d/loose")
   prio_defaults >"$d/prio" 2>/dev/null; args+=(--prio "$d/prio")
   if projects=$(bench_read $BENCH_PROJECTS_CMD 2>/dev/null | bench_store keep --type array); then
     release_kpis "$t" "$projects" >"$d/release" 2>/dev/null; args+=(--release "$d/release")
   fi
   bench_store lead-read --now "$t" "${reads[@]}" >"$d/lead" 2>/dev/null && args+=(--lead "$d/lead")
-  bench_store chain-notes --days "$CHAIN_DAYS" --lead-days "$BENCH_LEAD_DAYS" "${args[@]}"
+  bench_store chain-notes --days "$CHAIN_DAYS" --lead-days "$BENCH_LEAD_DAYS" "${reads[@]}" "${args[@]}"
   rc=$?
   rm -rf -- "$d"
   return $rc
@@ -71,7 +69,7 @@ release_kpis() {
 # (`store chain-counts`, src/bench/native/chain_run.rs, each section on its own thread); with chain-fix-counts only the
 # lines that read FIX_SINCE: the links and reds_unfixed (chain_snapshot), a few reads and a filter, so a
 # watch with its own fix watermark counts only these. One read cache serves the queue and board reads the sections
-# share, and every queue view is cut from one listing (chain_share). The release, plan and route sections are still
+# share, and every queue view is cut from one listing (chain_share). The release and route sections are still
 # bash's: each is a file the op reads while bash writes it.
 chain_counts() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads chain_counts "$@"; return; }
@@ -84,7 +82,7 @@ chain_counts() {
   bench_store chain-counts "${args[@]}" --doctor "$BENCH_DOCTOR_LAST" --stock "$BENCH_STOCK_LAST" \
     --stock-max-s "$((BENCH_STOCK_MAX_AGE_H * 3600))" --headroom "$BENCH_HEADROOM" --record-tail "$BENCH_RECORD_TAIL" \
     --passes "$BENCH_PASSES" --room "$BENCH_ROOM_LOG" --intake-dir "$BENCH_INTAKE_DIR" \
-    --release <(chain_release "$t") --plans <(chain_plans) --routes <(triage_coverage --count)
+    --release <(chain_release "$t") --routes <(triage_coverage --count)
 }
 
 # chain_ready <now> <flags> -> `store ready-unstarted` over the last dispatch pass's row-state, its room line and its

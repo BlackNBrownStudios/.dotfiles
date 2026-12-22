@@ -362,6 +362,27 @@ esac; exit 0'
   assert_equal "$(grep -c 'takes ar-91' "$SANDBOX/orphan.md")" 1
 }
 
+@test "reconcile_plans files nothing on a plan_carried with no answer or a ledger that does not parse, and says each (P264 review)" {
+  plan_reconcile_fixture
+  # the carried op killed: exit 137 is no answer, never "nothing carries it"
+  printf '#!/usr/bin/env bash\n[ "$2" != plan-carried ] || exit 137\nexec %q "$@"\n' "$_PP_AQ" > "$SANDBOX/aq-dies"
+  chmod +x "$SANDBOX/aq-dies"
+  _PP_AQ="$SANDBOX/aq-dies" run reconcile_plans
+  assert_success
+  assert_output --partial 'the plan op plan-carried failed (exit 137)'
+  assert_equal "$(adds)" 0
+  cp "$PLAN_LEDGER" "$PLAN_LEDGER.whole"
+  printf '{"epoch": \n' >> "$PLAN_LEDGER"   # a torn append
+  run reconcile_plans
+  assert_success
+  assert_output --partial 'the plan ledger: not JSON'
+  assert_equal "$(adds)" 0
+  # NEGATIVE CONTROL: the ledger whole and the op answering, the same pass files it
+  mv "$PLAN_LEDGER.whole" "$PLAN_LEDGER"
+  run reconcile_plans
+  assert_equal "$(adds)" 1
+}
+
 @test "reconcile_plans leaves the loose rows of a plan its session holds: the file unchanged, nothing filed (ar-9122)" {
   in_flight_loose_plan
   stub agent-ask 'echo gone-session'

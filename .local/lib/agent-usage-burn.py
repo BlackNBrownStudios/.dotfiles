@@ -84,9 +84,9 @@ WRITE_RE = re.compile(r"\bgit\s+(commit|push|merge)\b|\bgh\s+pr\s+(create|merge|
 # on `unquoted` text: heredoc bodies dropped, each `sh -c '...'` text on lines of its own, every other
 # quoted string emptied; then where a command starts, past assignments, wrappers with their options,
 # `timeout N`, `flock FILE` and if/while/until/do/then/else/!, any path before the text, and a boundary after
-# it. session-outcomes.sh matches the same way, and tests/fixtures/time-use-commands.tsv holds
-# the three readers to it. A command that names no line but runs a session-written script is read by
-# the script's text (`wrapper_class`, as time_use.rs `wrapper_wait` and session-outcomes.sh do).
+# it. agent-core's time_use.rs matches the same way, and tests/fixtures/time-use-commands.tsv holds
+# both readers to it. A command that names no line but runs a session-written script is read by
+# the script's text (`wrapper_class`, as time_use.rs `wrapper_wait` does).
 TIME_USE_CONF = os.environ.get("TIME_USE_CONF") or os.path.join(
     os.path.dirname(os.path.realpath(__file__)), "..", "..", ".config", "agent-panel", "time-use.conf")
 # A quoted string: '...', or "..." with backslash escapes (a command in "$(...)" is missed).

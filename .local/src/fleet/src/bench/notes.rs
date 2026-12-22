@@ -14,10 +14,10 @@ pub struct Notes<'a> {
     pub oldest: Option<Value>,
     /// board_links' `{orphans, blocked}`
     pub links: Option<Value>,
-    /// plans_old_note's lines, passed through
+    /// the line naming the old plans that wait on the human, passed through; "" for none
     pub plans_old: &'a str,
-    /// plans_loose's rows
-    pub loose: Option<Vec<Value>>,
+    /// planlinks::loose's rows
+    pub loose: Vec<Value>,
     pub prio: Option<Value>,
     /// release_kpis' `{overdue, drift}`
     pub release: Option<Value>,
@@ -68,8 +68,8 @@ pub fn lines(n: &Notes) -> String {
     if !n.plans_old.is_empty() {
         put(n.plans_old.trim_end_matches('\n').to_string());
     }
-    if let Some(l) = n.loose.as_ref().filter(|l| !l.is_empty()) {
-        put(loose(l));
+    if !n.loose.is_empty() {
+        put(loose(&n.loose));
     }
     if let Some(p) = n.prio.as_ref().and_then(prio) {
         put(p);
@@ -238,7 +238,7 @@ mod tests {
             oldest: None,
             links: None,
             plans_old: "",
-            loose: None,
+            loose: Vec::new(),
             prio: None,
             release: None,
             lead: None,
@@ -298,10 +298,7 @@ mod tests {
         let mut n = base();
         n.oldest = j(r#"{"project":"game","id":"ga-3","since":"2026-12-01","h":50.5}"#);
         n.plans_old = "plans_old: one\n";
-        n.loose = Some(vec![j(
-            r#"{"project":"p","row":"r-1","plan":"/a/b/plan.md"}"#,
-        )
-        .unwrap()]);
+        n.loose = vec![j(r#"{"project":"p","row":"r-1","plan":"/a/b/plan.md"}"#).unwrap()];
         n.prio = j(r#"{"total":3,"origins":[{"origin":"human","n":2},{"origin":"dream","n":1}]}"#);
         n.release = j(
             r#"{"overdue":[{"project":"a/b","version":"v1","due_on":"2026-12-01","by":"tag"},{"project":"c","version":"v2","due_on":"2026-12-02","by":"cadence"}],"drift":[{"project":"a/b","sheet":"v3","tag":"v1.0.0"}]}"#,
