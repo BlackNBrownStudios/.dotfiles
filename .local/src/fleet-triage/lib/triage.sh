@@ -322,7 +322,7 @@ log_recent() { log_lines | bench_store triage-log-recent --recur "$BENCH_GUARD_R
 # it again, until mkt-27 (ar-6326, 2026-12-05).
 # A cause whose closed fix still waits on its proves_at (ar-10954) takes none on any route.
 triage_filed() {
-  local line key route cause items='' looked=0 ask standing=' ' trip citems
+  local line key route cause items='' looked=0 ask standing=' ' trip citems trip_from='' trip_read=''
   while IFS= read -r line; do
     IFS=$'\t' read -r key _ _ route cause _ <<<"$line"
     case "$route" in - | script) ;; *) triage_queues "$key" "$route" || continue ;; esac
@@ -551,14 +551,13 @@ triage_items() {
 }
 
 # trip_items <items> <trip>: sets the caller's citems to the items a red counts its trip's tries or owner in: <items> (the TRIAGE_FIX_DAYS
-# window), or, for an older trip, the queue's cause items read from it; rc 1 when that read fails. One read serves every later trip of the
-# pass that is no older (each cause_op counts from its own trip): 30 days of items was 35 MB and 1.6 s a read, one an alert (ar-10954).
-TRIP_FROM='' TRIP_ITEMS=''
+# window), or, for an older trip, the queue's cause items read from it; rc 1 when that read fails. One read, kept in the caller's trip_from and
+# trip_read, serves every later trip no older (each cause_op counts from its own trip): 30 days of items was 35 MB and 1.6 s a read, one an alert (ar-10954).
 trip_items() {
   citems=$1; [ -n "$2" ] && [ "$2" -lt "$(( $(now) - TRIAGE_FIX_DAYS * 86400 ))" ] || return 0
-  [ "$2" -ge "${TRIP_FROM:-$(now)}" ] ||
-    { TRIP_FROM='' TRIP_ITEMS=$(triage_items "$2" | jq -c 'map(select(.tags // "" | contains("cause:")))') && TRIP_FROM=$2; } || return 1
-  citems=$TRIP_ITEMS
+  [ "$2" -ge "${trip_from:-$(now)}" ] ||
+    { trip_from='' trip_read=$(triage_items "$2" | jq -c 'map(select(.tags // "" | contains("cause:")))') && trip_from=$2; } || return 1
+  citems=$trip_read
 }
 
 # triage_kind <key> -> " watch" for a tripped watch's own red, which triage tags `watch` (below), and " alert"
@@ -601,7 +600,7 @@ triage_promote() {
   used=$(jq --arg d "$(date -u -d "@$(now)" +%F)" \
     "$JQ_LIB"'[.[] | select(tagged("red") and (tagged("watch") | not) and (tagged("alert") | not) and (.queued // "" | startswith($d)))] | length' <<<"$items")
   board=$(board_key_rows "$KPI_BOARD") || { echo 0; return 0; }
-  local spent='' owners=$'\n'
+  local spent='' owners=$'\n' trip_from='' trip_read=''
   while IFS=$'\t' read -r key _ _ route cause tags; do
     triage_queues "$key" "$route" || continue
     kind=$(triage_kind "$key")
