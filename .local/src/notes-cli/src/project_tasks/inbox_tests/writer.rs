@@ -761,6 +761,29 @@ fn a_line_with_a_reason_and_no_priority_is_filed_and_leaves_the_inbox() {
     }
 }
 
+/// A session's row waits in the outbox as words, so the reason's priority goes on that line too.
+#[test]
+fn an_outbox_line_with_a_reason_and_no_priority_takes_the_reasons() {
+    let v = vault("why-outbox", "", "");
+    let parent = ["bash".to_string(), "/x/agent-queue".to_string()];
+    let w = Writer::of(None, Some("c1".into()), None, None, &parent, false);
+    let rc = intake::file(
+        &v.p,
+        &v.log,
+        "scratch",
+        "fix(telemetry): the approved items are logged #why/fault",
+        &brief(),
+        None,
+        None,
+        Lane::Agent,
+        &w,
+        None,
+    );
+    assert_eq!(rc.unwrap(), EXIT_INBOXED);
+    let lines = crate::outbox::lines(&v.p).unwrap().join("\n");
+    assert!(lines.contains("#why/fault #normal"), "{lines}");
+}
+
 /// A plans store holding `plan` (named `<slug>.md`, with `epic: new <title>`) and an approved-plan
 /// ledger line for it in `session`. Returns the ledger path.
 fn approved_plan(tag: &str, slug: &str, title: &str, session: &str) -> (PathBuf, PathBuf) {
