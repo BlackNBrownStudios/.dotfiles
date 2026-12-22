@@ -42,7 +42,9 @@ GH
 }
 
 # plan_add <name>: $SANDBOX/<name>.md filed as plan-approved.sh files it, from inside the human's session.
+# The caller is named: notes would else read it off the process tree, which holds a claude only on a
+# machine an agent runs the suite on, and a locked sprint's guard lets a caller with no session through.
 plan_add() {
-  AGENT_CALLER_FAKE= CLAUDE_CODE_SESSION_ID=sid-a AGENT_QUEUE_START=0 \
+  AGENT_CALLER_FAKE='{"kind":"human","claude":true,"session":"sid-a"}' CLAUDE_CODE_SESSION_ID=sid-a AGENT_QUEUE_START=0 \
     run "$AQ" add --plan "$SANDBOX/$1.md" --project game --from auto:plans
 }
