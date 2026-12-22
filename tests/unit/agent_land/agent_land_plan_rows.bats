@@ -567,8 +567,9 @@ EOF
   assert_output --partial 'queued game: gm-1'
   # The rows its phase also takes, as add --plan leaves them, and one it does not take.
   sed -i 's/^## Tasks$/## Waiting\n- [ ] feat(menu): the doors #high #after\/gm-1 <!-- id:gm-2 -->\n- [ ] feat(menu): the paint #high #after\/gm-1 <!-- id:gm-3 -->\n- [ ] feat(menu): the roof #high #at\/2099-01-01T00:00 <!-- id:gm-4 -->\n\n&/' "$sheet"
-  sed -i 's/^slug: gm-1$/&\ntakes: game:gm-2 game:gm-3/' "$AGENT_QUEUE_DIR"/queued/*gm-1.md
   agent-queue move gm-1 running
+  # Set once it runs: the start gate holds an item on a taken row's #after/ its own row until #6780 (ar-11151).
+  sed -i 's/^slug: gm-1$/&\ntakes: game:gm-2 game:gm-3/' "$AGENT_QUEUE_DIR"/running/*gm-1.md
   run "$LAND" 42 --item gm-1
   assert_success
   assert_output --partial 'board: closed "gm-1" with pr:o/r#42'
