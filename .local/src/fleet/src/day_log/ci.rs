@@ -276,7 +276,7 @@ pub(super) fn read_day(day: &str) -> Result<(Value, bool), String> {
     ]);
     for why in &bad {
         let why: Vec<&str> = why.split_whitespace().collect();
-        eprintln!("day-log-snapshots: ci: {}", why.join(" "));
+        eprintln!("day-log: ci: {}", why.join(" "));
     }
     Ok((out, bad.is_empty()))
 }

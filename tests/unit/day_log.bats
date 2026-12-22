@@ -1016,7 +1016,7 @@ EOF
   run "$SUBJECT" nightly
   assert_failure 1
   assert_output --partial 'day-log: nightly 2026-10-27 failed: ci'
-  assert_output --partial 'day-log-snapshots: ci: O/game ci-failures'   # the runner's stderr log says why
+  assert_output --partial 'day-log: ci: O/game ci-failures'   # the runner's stderr log says why
   run rec -r '.unreadable[]' 2026-10-27
   assert_output --partial 'ci O/game ci-failures'
   [ -s "$DAYLOG_DIR/weeks/2026-10-27.json" ]
@@ -1027,7 +1027,7 @@ EOF
   jq '.partial = true | .partial_why = "gh run view -R: HTTP 502: Bad Gateway"' "$SANDBOX/cif" > "$SANDBOX/cif2"; mv "$SANDBOX/cif2" "$SANDBOX/cif"
   run "$SUBJECT" nightly
   assert_failure 1
-  assert_output --partial 'day-log-snapshots: ci: O/game ci-failures: partial: gh run view -R: HTTP 502: Bad Gateway'
+  assert_output --partial 'day-log: ci: O/game ci-failures: partial: gh run view -R: HTTP 502: Bad Gateway'
   run rec -c '.ci.repos["O/game"].runs' 2026-10-27
   assert_output '10'
   run rec -r '.unreadable[]' 2026-10-27
@@ -1039,7 +1039,7 @@ EOF
   jq '.partial = true' "$SANDBOX/cif" > "$SANDBOX/cif2"; mv "$SANDBOX/cif2" "$SANDBOX/cif"
   run "$SUBJECT" nightly
   assert_failure 1
-  assert_output --partial 'day-log-snapshots: ci: O/game ci-failures: partial'
+  assert_output --partial 'day-log: ci: O/game ci-failures: partial'
   refute_output --partial 'partial: '
 }
 
