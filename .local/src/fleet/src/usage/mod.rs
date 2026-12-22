@@ -22,6 +22,7 @@
 pub mod backfill;
 pub mod changelog;
 mod check;
+mod command_words;
 pub mod export;
 pub mod langfuse;
 pub mod registry;

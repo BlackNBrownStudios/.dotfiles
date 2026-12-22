@@ -8,7 +8,8 @@ pub(super) fn run_json(
     timeout: u64,
 ) -> Result<Value, String> {
     let raw = std::env::var(env_key).unwrap_or_else(|_| default_cmd.to_owned());
-    let mut argv = split_command(&raw).map_err(|why| format!("{env_key}: {why}"))?;
+    let mut argv =
+        super::super::command_words::split(&raw).map_err(|why| format!("{env_key}: {why}"))?;
     if argv.is_empty() {
         return Err(format!("{env_key}: empty command"));
     }
@@ -51,80 +52,9 @@ fn decode_output(
     ))
 }
 
-/// Python shlex.split's quoting rules, without variable, glob or command expansion.
-fn split_command(text: &str) -> Result<Vec<String>, String> {
-    let (mut out, mut word, mut quote, mut started) = (Vec::new(), String::new(), None, false);
-    let mut chars = text.chars();
-    while let Some(c) = chars.next() {
-        match (quote, c) {
-            (Some('\''), '\'') | (Some('"'), '"') => quote = None,
-            (Some('\''), _) => word.push(c),
-            (_, '\\') => {
-                let next = chars.next().ok_or("No escaped character")?;
-                if quote == Some('"') && !matches!(next, '\\' | '"') {
-                    word.push('\\');
-                }
-                word.push(next);
-                started = true;
-            }
-            (None, '\'' | '"') => {
-                quote = Some(c);
-                started = true;
-            }
-            (None, ' ' | '\t' | '\r' | '\n') => {
-                if started {
-                    out.push(std::mem::take(&mut word));
-                    started = false;
-                }
-            }
-            _ => {
-                word.push(c);
-                started = true;
-            }
-        }
-    }
-    if quote.is_some() {
-        return Err("No closing quotation".into());
-    }
-    if started {
-        out.push(word);
-    }
-    Ok(out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn command_quotes_are_split_without_expansion() {
-        for (text, expected) in [
-            (
-                "sh -c 'echo null' langfuse",
-                vec!["sh", "-c", "echo null", "langfuse"],
-            ),
-            (r#"a\ b "c d" 'e f'"#, vec!["a b", "c d", "e f"]),
-            (
-                r#"echo "$HOME" $(date) *.json #literal"#,
-                vec!["echo", "$HOME", "$(date)", "*.json", "#literal"],
-            ),
-            (
-                r#"'' "" a''b 'x\y' "a\qb" "a\"b""#,
-                vec!["", "", "ab", r"x\y", r"a\qb", "a\"b"],
-            ),
-            (r#""a\$b" "a\\b""#, vec![r"a\$b", r"a\b"]),
-        ] {
-            assert_eq!(split_command(text).unwrap(), expected, "{text}");
-        }
-        assert!(split_command("  \t\r\n").unwrap().is_empty());
-    }
-
-    #[test]
-    fn malformed_command_quotes_are_errors() {
-        for text in ["'unfinished", "\"unfinished", "trailing\\", "\"trailing\\"] {
-            assert!(split_command(text).is_err(), "{text}");
-        }
-    }
 
     #[test]
     fn valid_json_survives_nonzero_exit_and_errors_use_stderr_tail() {
