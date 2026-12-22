@@ -314,7 +314,7 @@ mod tests {
 
     #[test]
     fn this_crate_names_no_json_model_but_fleet_bases() {
-        fleet_base::json::assert_only_model(Path::new(env!("CARGO_MANIFEST_DIR")));
+        fleet_base::json::assert_only_model(Path::new(env!("CARGO_MANIFEST_DIR")), 20);
     }
 
     /// ar-10684: fleet's release profile stays incremental, or a fleet edit rebuilds the whole lib past

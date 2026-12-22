@@ -16,8 +16,7 @@ pub mod sha1;
 pub mod sha256;
 pub mod signals;
 
-/// The usage error (sysexits EX_USAGE), every front's: here at the root, which each front reaches,
-/// so naming it pulls no module into a front's build closure (tests/pick.sh crate_bins).
+/// The usage error (sysexits EX_USAGE), every front's.
 pub const EX_USAGE: i32 = 64; // mechanism: the sysexits code, an exit contract
 pub const EX_TEMPFAIL: i32 = 75; // mechanism: sysexits, a lock or a turn that stayed busy
 

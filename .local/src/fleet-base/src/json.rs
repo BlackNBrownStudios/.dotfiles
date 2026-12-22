@@ -824,9 +824,10 @@ impl Parser<'_> {
 }
 
 /// Panics when a source or the manifest of the crate at `dir` names serde_json: this `Value` is the
-/// one JSON model of the fleet crates, and each runs this over itself in a test.
+/// one JSON model of the fleet crates, and each runs this over itself in a test. `floor` is the count
+/// of sources the walk must pass, so a walk that finds too few files fails instead of proving nothing.
 #[cfg(any(test, feature = "fixtures"))]
-pub fn assert_only_model(dir: &std::path::Path) {
+pub fn assert_only_model(dir: &std::path::Path, floor: usize) {
     fn rs(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
         for e in std::fs::read_dir(dir).unwrap().flatten() {
             let p = e.path();
@@ -839,7 +840,7 @@ pub fn assert_only_model(dir: &std::path::Path) {
     }
     let mut files = Vec::new();
     rs(&dir.join("src"), &mut files);
-    assert!(files.len() > 10, "the walk found {} files", files.len());
+    assert!(files.len() > floor, "the walk found {} files", files.len());
     files.push(dir.join("Cargo.toml"));
     for f in files.iter().filter(|f| !f.ends_with(file!())) {
         let text = std::fs::read_to_string(f).unwrap();
@@ -857,7 +858,7 @@ mod tests {
 
     #[test]
     fn this_crate_names_no_other_json_model() {
-        assert_only_model(std::path::Path::new(env!("CARGO_MANIFEST_DIR")));
+        assert_only_model(std::path::Path::new(env!("CARGO_MANIFEST_DIR")), 10);
     }
 
     #[test]

@@ -49,7 +49,7 @@ impl Paths {
     }
 }
 
-/// The checkout `local` (`<checkout>/.local`, as `fleet::front::local` finds it) belongs to: the
+/// The checkout `local` (`<checkout>/.local`, as `fleet_base::checkout::local` finds it) belongs to: the
 /// `SETTINGS_REPO` default a registry conf `path` is relative to. The real path of its `lib` less two
 /// parts, so a `local` whose `lib` links into a checkout (a test sandbox's copy of the binary) still
 /// names that checkout; else `local`'s parent.
