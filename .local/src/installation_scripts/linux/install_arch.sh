@@ -604,6 +604,8 @@ setup_slippi() {
     local pkg
     for pkg in fuse2 jq; do
         install_pacman_package "$pkg"
+        # The helper only warns, and without fuse2 the launcher installs but cannot start.
+        pacman -Q "$pkg" &>/dev/null || { log_warn "Slippi not set up, missing: $pkg"; return 1; }
     done
 
     # The repo copy, so a run before stow (a fresh clone) still finds it.
@@ -627,7 +629,8 @@ setup_slippi() {
 }
 
 # Download the newest release to $1, checked against the digest GitHub publishes, then make
-# the menu entry and icon from the ones inside it.
+# the menu entry and icon from the ones inside it. The entry drops --no-sandbox: AppRun adds
+# that flag itself on a host that needs it.
 install_slippi_appimage() (
     app=$1
     tmp=$(mktemp -d) || exit 1
@@ -646,7 +649,7 @@ install_slippi_appimage() (
     ./slippi.AppImage --appimage-extract >/dev/null || exit 1
     icon=usr/share/icons/hicolor/256x256/apps/slippi-launcher.png
     install -Dm644 "squashfs-root/$icon" "$HOME/.local/share/icons/hicolor/256x256/apps/slippi-launcher.png" &&
-        sed -i "s|^Exec=AppRun|Exec=$app|" squashfs-root/slippi-launcher.desktop &&
+        sed -i "s|^Exec=AppRun --no-sandbox|Exec=$app|" squashfs-root/slippi-launcher.desktop &&
         install -Dm644 squashfs-root/slippi-launcher.desktop "$HOME/.local/share/applications/slippi-launcher.desktop" &&
         install -Dm755 slippi.AppImage "$app"
 )
@@ -963,7 +966,6 @@ workstation_steps() {
     step fingerprint setup_fingerprint
     step vm          setup_windows_vm
     step battlenet   setup_battlenet
-    step slippi      setup_slippi
 }
 
 # Before update_system: its -Syu may upgrade the running kernel
@@ -1023,6 +1025,9 @@ install_all() {
 
     # Mail credentials (aerc refuses to start on a lax accounts.conf)
     step mail        setup_aerc
+
+    # Last: it downloads from GitHub, and a failed step ends the run
+    step slippi      setup_slippi
 }
 
 # Run if executed directly

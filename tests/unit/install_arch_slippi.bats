@@ -24,7 +24,8 @@ printf '[Desktop Entry]\nExec=AppRun --no-sandbox %%U\n' >squashfs-root/slippi-l
 APP
   release "$(sha256sum "$FAKE/app" | cut -d' ' -f1)"
 
-  printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/pacman"
+  # Every package is installed, except the one a test names in $FAKE/missing.
+  printf '#!/bin/sh\n[ ! -e "$FAKE/missing" ] || [ "$2" != "$(cat "$FAKE/missing")" ]\n' >"$SANDBOX/bin/pacman"
   printf '#!/bin/sh\necho "sudo $*" >>"$CALLS"\n' >"$SANDBOX/bin/sudo"
   cat >"$SANDBOX/bin/curl" <<'CURL'
 #!/bin/sh
@@ -51,7 +52,7 @@ release() {
   assert_line "sudo udevadm control --reload-rules"
   [ -x "$APP" ]
   run cat "$ENTRY"
-  assert_line "Exec=$APP --no-sandbox %U"
+  assert_line "Exec=$APP %U"
   [ -f "$HOME/.local/share/icons/hicolor/256x256/apps/slippi-launcher.png" ]
 }
 
@@ -77,4 +78,18 @@ release() {
 @test "the rule file the installer copies names the adapter and the uaccess tag" {
   run cat "$REPO_ROOT/etc/udev/rules.d/51-gcadapter.rules"
   assert_line --regexp '^SUBSYSTEM=="usb".*idVendor\}=="057e".*idProduct\}=="0337".*TAG\+="uaccess"$'
+}
+
+@test "a package that did not install stops the setup and is named" {
+  echo fuse2 >"$FAKE/missing"
+  run setup_slippi
+  assert_failure
+  assert_output --partial "missing: fuse2"
+  [ ! -e "$APP" ]
+}
+
+@test "slippi is the last step, so its failed download ends no other step" {
+  INSTALL_WITH=slippi INSTALL_MODE=dry-run run install_all
+  assert_success
+  assert_line --index -1 --regexp '^ +slippi +setup_slippi$'
 }
