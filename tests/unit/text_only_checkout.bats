@@ -111,6 +111,16 @@ checkouts() {
   ! git -C "$BATS_TEST_DIRNAME/../.." ls-files .local/src/tmux/patched | grep -qE '\.(ttf|jpe?g|png|woff2|webp|wav|pb)$' || fail "a binary type sits in the image's build context, which the text-only checkout drops"
 }
 
+@test "queue-bin-save's checkout is a capped, retried text-only pair (ar-11145)" {
+  # The merge queue waits for this pool job, so one slow full checkout there would drop a good PR.
+  local save
+  save=$(sed -n '/^  queue-bin-save:$/,/^  [a-z][a-z-]*:$/p' "$WF/tests.yml")
+  [ -n "$save" ] || fail "tests.yml has no queue-bin-save job"
+  run checkouts <(printf '%s\n' "$save")
+  assert_output $'first\nretry'
+  [ "$(grep -c 'uses: actions/checkout@' <<<"$save")" -eq 2 ] || fail "queue-bin-save has a checkout outside its capped pair"
+}
+
 @test "anchor_lines reads one anchored step and not the next" {
   printf '      - id: a\n        with: &one\n          x: |\n            !*.png\n      - id: b\n        with: &two\n            !*.wav\n' > "$BATS_TEST_TMPDIR/wf.yml"
   run excludes <(anchor_lines "$BATS_TEST_TMPDIR/wf.yml" one)

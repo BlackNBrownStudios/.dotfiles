@@ -1571,8 +1571,9 @@ jobs:
     steps:
       # A stalled checkout fails at this step in 2 minutes instead of holding the runner until the job's
       # 10-minute cap cancels it with no output (run 49605918967, job 152763339601, ar-10235). No retry:
-      # a red is never retried (ci.md). measured: 212 checkouts of the job-pod jobs outside fast (this,
-      # the merge base's fronts, notes binary, notes bats, lint) in 50 runs, 2026-12-18: p99 17 s, max 32 s.
+      # a red is never retried (ci.md). measured: 4, 6 and 7 s hosted (runs 51005500843, 50994397115,
+      # 50990222800); 212 checkouts of the job-pod jobs outside fast (this one then, the merge base's
+      # fronts, notes binary, notes bats, lint) in 50 runs, 2026-12-18: p99 17 s, max 32 s.
       - uses: actions/checkout@v4
         timeout-minutes: 2
       # The rust stage from the Actions cache, which hosted-image.yml keeps on main, else a build: cold it
@@ -1628,7 +1629,7 @@ jobs:
   # queue-guard cancels what is left of a run whose group has merged. In that run a failed or stalled
   # restore, download or save shows as an error on its step but does not fail the merge: the run's own
   # jobs read the artifact, and a private job that finds no copy fails with the remedy (fleet-bin.sh).
-  # The schedule's stays red. Each of those steps has its own limit, and with the checkout's they end
+  # The schedule's stays red. Each of those steps has its own limit, and with both checkouts' they end
   # inside the job's cap, which no continue-on-error covers (unit/ci_tier_uploads.bats). measured in
   # 2026-12-22's runs: 70 restores max 7 s, 222 pool downloads p99 33 s, max 46 s, 19 saves max 8 s.
   queue-bin-save:
@@ -1638,9 +1639,22 @@ jobs:
     runs-on: *pool
     timeout-minutes: 10
     steps:
-      # A stalled checkout fails here, as in queue-bin. measured: p99 17 s, max 32 s (queue-bin's note).
-      - uses: actions/checkout@v4
+      # Text only, capped and run once more, as in weights: the merge queue waits for this job, and a
+      # full checkout on this pool has taken 325 to 1496 s when the home WAN was slow (ar-10597,
+      # ar-10713). The key reads git ids, which blob:none keeps, so the files left out do not move it.
+      - id: checkout
+        uses: actions/checkout@v4
         timeout-minutes: 2
+        continue-on-error: true
+        with: *text-only
+      - name: Say the first checkout failed
+        if: steps.checkout.outcome != 'success'
+        run: echo "::warning::the first checkout ended ${{ steps.checkout.outcome }} (a silent transfer is cut at 20 s, any stall at 2 minutes); checking out once more"
+      - name: Check out again after a stalled checkout
+        if: steps.checkout.outcome != 'success'
+        uses: actions/checkout@v4
+        timeout-minutes: 2
+        with: *text-only
       # Keyed by fleet-bin.sh on the git ids of the crates, the toolchain and each file outside them
       # that an include_str! or build.rs reads (unit/ci_bin_keys.bats checks the list), so the
       # private repo's jobs find the same fronts from a sparse checkout (.github/actions/fleet-bin).
@@ -1653,7 +1667,7 @@ jobs:
       # is saved again.
       - name: Restore the front binaries
         id: bin
-        timeout-minutes: 2
+        timeout-minutes: 1
         continue-on-error: ${{ github.event_name == 'merge_group' }}
         uses: ./.github/actions/cargo-cache
         with:
@@ -1670,7 +1684,7 @@ jobs:
         uses: ./.github/actions/queue-bin
       - name: Save the front binaries
         if: steps.fronts.outcome == 'success'
-        timeout-minutes: 2
+        timeout-minutes: 1
         continue-on-error: ${{ github.event_name == 'merge_group' }}
         uses: ./.github/actions/cargo-cache
         with:

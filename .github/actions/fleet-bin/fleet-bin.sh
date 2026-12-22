@@ -13,7 +13,7 @@
 #                                    the registry and check each named front's --version against it
 #
 # The key hashes the git ids of the inputs, not their bytes, so a blob:none sparse checkout (the
-# private jobs' view of this repo) computes the same key as queue-bin-save's full one. That job saves
+# private jobs' view of this repo) computes the same key as queue-bin-save's text-only one. That job saves
 # under it on every run that is not a pull request, merge_group included, so the tree that lands on
 # main is in the registry before the Forgejo mirror shows it. A fetch takes the exact key or fails:
 # a nearby build would carry other bash than the checkout's, and the front's --version refuses that.
