@@ -256,6 +256,21 @@ mod tests {
             assert_eq!(cause().tries(&[&weekly]), tries, "proves_run {run}");
             assert_eq!(cause().proving(&[&weekly]), tries < 0, "proves_run {run}");
         }
+        for merged in ["", "abc"] {
+            let mut failed = closed(7200, merged, Some(3600));
+            failed.put("status", Value::Str("failed".into()));
+            assert!(!cause().proving(&[&failed]), "failed, merged={merged:?}");
+        }
+        let mut open = closed(7200, "", Some(3600));
+        open.put("state", Value::Str("running".into()));
+        assert_eq!(
+            (cause().tries(&[&open]), cause().proving(&[&open])),
+            (-1, false)
+        );
+    }
+
+    #[test]
+    fn a_trip_after_the_close_ends_the_hold_to_the_jobs_run() {
         // A trip that began before the close leaves the run's hold; one after it holds a day at most.
         for (age, trip, proving) in [
             (90000, 95000, true),
@@ -275,17 +290,6 @@ mod tests {
                 "closed {age}, trip {trip}"
             );
         }
-        for merged in ["", "abc"] {
-            let mut failed = closed(7200, merged, Some(3600));
-            failed.put("status", Value::Str("failed".into()));
-            assert!(!cause().proving(&[&failed]), "failed, merged={merged:?}");
-        }
-        let mut open = closed(7200, "", Some(3600));
-        open.put("state", Value::Str("running".into()));
-        assert_eq!(
-            (cause().tries(&[&open]), cause().proving(&[&open])),
-            (-1, false)
-        );
     }
 
     #[test]
