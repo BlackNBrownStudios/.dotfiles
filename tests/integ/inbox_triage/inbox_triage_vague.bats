@@ -99,6 +99,21 @@ vague_setup() {
   record left | grep -q "ask $id's answer repeats the line | fix it" || fail "$(record left)"
 }
 
+@test "vague: the reply option picked with no words keeps a one-line ask's line" {
+  ask_setup
+  sheet '' ''
+  outbox '- [ ] do the stuff\n'
+  answer '{"n": 1, "action": "skip", "class": "vague", "why": "no object"}'
+  run "$TRIAGE"
+  assert_success
+  id="$(the_ask_id)"
+  agent-ask answer "$id" reply
+  run "$TRIAGE" --answer "$id"
+  assert_success
+  notes outbox list | grep -q 'do the stuff' || fail "the line was reworded: $(notes outbox list)"
+  record left | grep -q "ask $id named no entry 1" || fail "$(record left)"
+}
+
 @test "vague: an answer of drop alone drops every line of the ask" {
   vague_setup
   run "$TRIAGE"

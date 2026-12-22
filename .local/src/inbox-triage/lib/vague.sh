@@ -193,6 +193,7 @@ vague_answer() {
     vague_find "$id" "$from" "$text" || continue
     # spaced as `notes` writes a line's words, so blank and repeated words are seen here
     read -ra words <<<"$(tr -d '[:cntrl:]' <<<"${rep[$i]:-}")"; reply="${words[*]}"
+    [ "$reply" != reply ] || reply=""   # the option's own name, picked with no words
     if [ "$whole" = drop ] || [ "$(awk '{print tolower($1)}' <<<"$reply" | tr -cd 'a-z0-9_-')" = drop ]; then
       drop_session "$from" "$VAGUE_RAW" "$text" "vague (ask $id answered drop)" || true
     elif [ "$reply" = "$text" ]; then
