@@ -294,7 +294,6 @@ outbox_direct() {
 # One sweep's pass: lists split, the outbox, then every inbox.
 pass() {
   local ob board all seen near rc=0 p lines joined from raw text size r off feed
-  local VALIDATE_QUEUE_CACHE=1 VALIDATE_QUEUE_LIST="" VALIDATE_QUEUE_READ=""
   split_waiting || rc=1
   ob="$(notes outbox list --json 2>/dev/null)" || { say "notes outbox list failed"; proof_why "notes outbox list failed"; return 1; }
   # What the record says was left or refused, and the neighbours of a left outbox line (seen.sh).
@@ -344,10 +343,7 @@ pass() {
     joined="$(json_join "$all" "$lines")" && all=$joined || { say "$p: cannot add its inbox to the sweep"; proof_why "$p: cannot add its inbox to the sweep"; rc=1; }
   done < <(sort -u <<<"$inboxes")
   all="$(jq -c --slurpfile seen <(printf '%s' "$seen") --arg re "$SESSION_RE" --arg key "$BOARD_KEY_ERE" "\$seen[0] as \$seen | [.[] | $fresh | .session = ((.text | test(\$re)) and (.text | $KEYED_JQ | not)) | .plan = (.text | test(\"(^|\\\\s)#plan(\\\\s|$)\"; \"i\"))]" <<<"$all")" || { say "cannot mark the sweep's lines"; proof_why "cannot mark the sweep's lines"; return 1; }
-  leave_row_refs "$all" || return 1; all="$ROWREF_REST"   # a line naming a row on a board (lib/rowref.sh)
-  local vrc=0; drop_validate_lines "$all" || vrc=$?   # a check(validate) line whose item is live or done by review_pr (lib/rowref.sh)
-  case $vrc in 0) ;; 1) rc=1 ;; *) return 1 ;; esac
-  all="$VALIDATE_REST"
+  orc=0; known_lines "$all" || orc=$?; [ "$orc" -lt 2 ] || return 1; [ "$orc" = 0 ] || rc=1; all="$ROWREF_REST"   # a line naming a row on a board or a validate item (lib/rowref.sh)
   # Typed already (the CLI reads the row grammar, so this script holds no copy of it): `file` with no
   # --as files it as written. The model takes a session's follow-up instead (the typed path skips the
   # twin check) and a line the person typed #plan on (it waits in the Inbox for the planner).

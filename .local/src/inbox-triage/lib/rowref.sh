@@ -63,16 +63,14 @@ leave_row_refs() {
     { say "cannot leave the returned rows"; proof_why "cannot leave the returned rows"; return 1; }
 }
 
-# validate_item_why <text> <details json>: prints the drop reason (rc 0) when a `check(validate):`
-# line names a validate item that is already live or done in agent-queue, decided from the item's
-# `review_pr` (`agent-queue show <slug> --json` for the item the line names, else `review_pr` across
-# `agent-queue list --json --state all --since 2000-01-01`). Returns 1 when no matching validate item
-# exists, or 2 (having said why) when agent-queue could not be read so the caller holds the line
-# instead of filing a second row.
-validate_item_why() {
-  local text="$1" details="${2:-[]}" refs slug pr_ref pr_lc out why rc
+# validate_unread <what>: agent-queue or a line did not read, so its line waits for the next sweep. Rc 2.
+validate_unread() { say "validate: $1; leaving the line for the next sweep"; proof_why "validate: $1"; return 2; }
+
+# validate_refs <text> <details json> -> "<slug>\x1f<owner/repo#N or repo#N>", each empty when the line names none:
+# the item from the details' `item:` line, their brief's first sentence or a validate-* word, and its PR.
+validate_refs() {
   # shellcheck disable=SC2016 # jq source, not shell
-  refs="$(jq -r --arg text "$text" '
+  jq -r --arg text "$1" '
     ([.[]? | strings | select(test("^item:\\s+[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?\\s*$"))
       | capture("^item:\\s+(?<s>[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)\\s*$").s] | last)
     // ([.[]? | strings | select(test("This is agent-queue item [a-z0-9](?:[a-z0-9._-]*[a-z0-9])?:"))
@@ -84,62 +82,38 @@ validate_item_why() {
     // ([$text | scan("(?:^|[^A-Za-z0-9._/#-])([A-Za-z0-9._-]+#[0-9]+)(?![0-9])") | .[0]] | first)
     // ""
     as $pr
-    | [$slug, $pr] | join("\u001f")' <<<"$details")" || {
-    say "validate: could not read the validate line's refs"
-    proof_why "validate: could not read the validate line's refs"
-    return 2
-  }
-  IFS=$'\x1f' read -r slug pr_ref <<<"$refs"
-  pr_lc="${pr_ref,,}"
+    | [$slug, ($pr | ascii_downcase)] | join("\u001f")' <<<"${2:-[]}"
+}
+
+# validate_item_why <text> <details json>: prints the drop reason (rc 0) when a `check(validate):`
+# line names a validate item that is already live or done in agent-queue, decided from the item's
+# `review_pr`: the item the line names, else any item reviewing its PR. Rc 1 when there is none, 2
+# (having said why) when agent-queue could not be read, so the caller holds the line instead of
+# filing a second row.
+validate_item_why() {
+  local refs slug pr out why rc=0
+  refs="$(validate_refs "$1" "${2:-[]}")" || { validate_unread "could not read the validate line's refs"; return 2; }
+  IFS=$'\x1f' read -r slug pr <<<"$refs"
   if [ -n "$slug" ]; then
-    rc=0; out="$(agent-queue show "$slug" --json 2>/dev/null </dev/null)" || rc=$?
+    out="$(agent-queue show "$slug" --json 2>/dev/null </dev/null)" || rc=$?
+    # Exit 1 is no such item; any other failure, or nothing printed, is a queue that did not read.
+    [ "$rc" -le 1 ] || { validate_unread "agent-queue show $slug failed (exit $rc)"; return 2; }
     if [ "$rc" = 0 ]; then
-      if [ -z "$out" ]; then
-        say "validate: agent-queue show $slug printed nothing; leaving the line for the next sweep"
-        proof_why "validate: agent-queue show $slug printed nothing"
-        return 2
-      fi
       # shellcheck disable=SC2016 # jq source, not shell
-      why="$(jq -r --arg pr "$pr_lc" "$VALIDATE_MATCH_JQ"' select(type == "object" and pr_ok($pr)) | why_line' <<<"$out")" || {
-        say "validate: agent-queue show $slug did not parse; leaving the line for the next sweep"
-        proof_why "validate: agent-queue show $slug did not parse"
-        return 2
-      }
-      if [ -n "$why" ]; then printf '%s\n' "$why"; return 0; fi
-    elif [ "$rc" != 1 ]; then
-      say "validate: agent-queue show $slug failed (exit $rc); leaving the line for the next sweep"
-      proof_why "validate: agent-queue show $slug failed (exit $rc)"
-      return 2
+      why="$(jq -er --arg pr "$pr" "$VALIDATE_MATCH_JQ"' if type == "object" and pr_ok($pr) then why_line else "" end' <<<"$out")" \
+        || { validate_unread "agent-queue show $slug did not parse"; return 2; }
+      [ -z "$why" ] || { printf '%s\n' "$why"; return 0; }
     fi
   fi
-  [ -n "$pr_lc" ] || return 1
-  local list_out=""
-  if [ "${VALIDATE_QUEUE_CACHE:-}" = 1 ] && [ -n "${VALIDATE_QUEUE_READ:-}" ]; then
-    [ "$VALIDATE_QUEUE_READ" = ok ] || return 2
-    list_out="$VALIDATE_QUEUE_LIST"
-  else
-    rc=0; list_out="$(agent-queue list --json --state all --since 2000-01-01 --keys slug,status,review_pr 2>/dev/null </dev/null)" || rc=$?
-    if [ "$rc" = 0 ]; then
-      [ "${VALIDATE_QUEUE_CACHE:-}" != 1 ] || { VALIDATE_QUEUE_LIST="$list_out"; VALIDATE_QUEUE_READ=ok; }
-    else
-      say "validate: agent-queue list failed (exit $rc); leaving the line for the next sweep"
-      proof_why "validate: agent-queue list failed (exit $rc)"
-      [ "${VALIDATE_QUEUE_CACHE:-}" != 1 ] || VALIDATE_QUEUE_READ=err
-      return 2
-    fi
-  fi
+  [ -n "$pr" ] || return 1
+  rc=0; out="$(agent-queue list --json --state all --since 2000-01-01 --keys slug,status,review_pr 2>/dev/null </dev/null)" || rc=$?
+  [ "$rc" = 0 ] || { validate_unread "agent-queue list failed (exit $rc)"; return 2; }
   # shellcheck disable=SC2016 # jq source, not shell
-  why="$(jq -rs --arg pr "$pr_lc" "$VALIDATE_MATCH_JQ"'
+  why="$(jq -rs --arg pr "$pr" "$VALIDATE_MATCH_JQ"'
     [.[] | if type == "array" then .[] else . end | select(type == "object" and pr_ok($pr))]
     | sort_by(if .state == "done" then 1 else 0 end)
-    | first // empty | why_line' <<<"$list_out")" || {
-    say "validate: agent-queue list did not parse; leaving the line for the next sweep"
-    proof_why "validate: agent-queue list did not parse"
-    return 2
-  }
-  [ -n "$why" ] || return 1
-  printf '%s\n' "$why"
-  return 0
+    | first // empty | why_line' <<<"$out")" || { validate_unread "agent-queue list did not parse"; return 2; }
+  [ -n "$why" ] && printf '%s\n' "$why"
 }
 
 # drop_validate_lines <lines json> [outbox <seen json>]: drop each `check(validate): ...` line
@@ -192,5 +166,15 @@ drop_validate_lines() {
         '$d[0] as $d | [to_entries[] | select(.key as $k | $d | index($k) | not) | .value]' <<<"$lines")" \
       || { feed_failed "the lines left after validate drops"; return 2; }
   fi
+  return "$rc"
+}
+
+# known_lines <sweep json>: the sweep without the lines naming work already on a board (leave_row_refs) or in
+# agent-queue (drop_validate_lines), in ROWREF_REST. Rc 1 when a validate line failed (the pass goes on), 2 to stop.
+known_lines() {
+  local rc=0
+  leave_row_refs "$1" || return 2
+  drop_validate_lines "$ROWREF_REST" || rc=$?
+  ROWREF_REST="$VALIDATE_REST"
   return "$rc"
 }
