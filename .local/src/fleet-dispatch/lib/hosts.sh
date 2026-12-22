@@ -996,14 +996,18 @@ lost_why() {
 
 # peer_ahead <slug> <host> <state> <item json> -- exit 0 when that fleet worker's own store may hold a newer state of the
 # item than <state>, so reap leaves it for a later pass (dispatch/ahead.rs); a lost worker (host_lost) is not asked, and
-# its items go on as before. The wait is reap_stuck's; once over, its own mark goes and no other wait's.
+# its items go on as before. The wait is reap_stuck's; once over, its mark and its ask go, or settle_item would hold the item on it.
 PEER_AHEAD_TITLE='chore(review): the worker store holding this item'
 peer_ahead() {
-  local why
-  [ -n "$2" ] && [ "$2" != "${FLEET_HOST:-}" ] && ! host_lost "$2" || return 1
-  why=$(dispatch_store peer-ahead --host "$2" --state "$3" --secs "$_FH_PANEL_SECS" "$1") || why="$2 could not be asked what its store holds"
+  local why=''
+  [ -z "$2" ] || [ "$2" = "${FLEET_HOST:-}" ] || host_lost "$2" ||
+    why=$(dispatch_store peer-ahead --host "$2" --state "$3" --secs "$_FH_PANEL_SECS" "$1") || why="$2 could not be asked what its store holds"
   if [ -z "$why" ]; then
-    ! grep -qsF "$PEER_AHEAD_TITLE" "$DIR/stuck/$1" || reap_unstuck "$1"; return 1
+    case "$(cat "$DIR/stuck/$1" 2>/dev/null)" in   # its first line ends in 1 once reap_stuck asked: only then is the item's ask: this wait's
+    *' 1'$'\n'"$PEER_AHEAD_TITLE"*) ask_drop "$(jq -r '.ask // ""' <<<"$4")" "the wait on $2's store is over"; reap_unstuck "$1" ;;
+    *$'\n'"$PEER_AHEAD_TITLE"*) reap_unstuck "$1" ;;
+    esac
+    return 1
   fi
   reap_stuck "$1" "$4" "$DISPATCH_ORPHAN_HOURS" "reap: queue item $1 left for a later pass: $why" \
     "$PEER_AHEAD_TITLE, $2, has been ahead of origin or silent for ${DISPATCH_ORPHAN_HOURS}h; fix its sync (store-sync-age there) or close the item" stay

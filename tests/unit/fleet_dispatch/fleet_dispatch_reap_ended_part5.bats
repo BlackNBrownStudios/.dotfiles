@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_reap_ended.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 223 (main run 48349454627's per-test JUnit times for these tests, plus about 15 for the ar-8628 test, 5 for the ar-10097 one, 15 for the three ar-10186 ones and 20 for the four ar-11170 ones; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 228 (main run 48349454627's per-test JUnit times for these tests, plus about 15 for the ar-8628 test, 5 for the ar-10097 one, 15 for the three ar-10186 ones and 25 for the five ar-11170 ones; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 load 'fleet_dispatch_reap_ended'
@@ -290,6 +290,9 @@ pull_read() { WORKER_RECORD_DIR="$1" run "$REPO_ROOT/.local/bin/fleet-dispatch" 
   f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)
   assert_equal "$(qfield "$f" status)" ok
   assert_equal "$(qfield "$f" merged)" abc123
+  # The pass listed it running, so its worker reads ahead of that list, not of this store's fresh read (ar-11170 review).
+  ! grep -q 'left for a later pass' "$FLEET_DISPATCH_JOURNAL" || fail "a close this pass pulled read as a worker ahead of this store"
+  grep -qF 'wt archive game-agent-1' "$NOTES_FIXTURE/calls.log" || fail "reap left the closed run's tree on its worker"
 }
 
 
@@ -365,6 +368,23 @@ pull_read() { WORKER_RECORD_DIR="$1" run "$REPO_ROOT/.local/bin/fleet-dispatch" 
   assert_success
   [ -n "$(qitem running fix-crash)" ] || fail "settled an item its worker said nothing about"
   grep -q 'razer-laptop did not say what its store holds' "$FLEET_DISPATCH_JOURNAL" || fail 'no log line says why'
+}
+
+
+@test "reap: a worker wait that stood DISPATCH_ORPHAN_HOURS asks once, and its end drops that ask and settles the item (ar-11170)" {
+  blocked_worker running
+  run cmd_reap
+  sed -i "1s/^[0-9]*/$(( $(date +%s) - DISPATCH_ORPHAN_HOURS * 3600 ))/" "$FLEET_DISPATCH_DIR/stuck/fix-crash"
+  run cmd_reap
+  local id; id=$(agent-queue show fix-crash --json | jq -r '.ask // ""')
+  [ -n "$id" ] || fail "no ask after DISPATCH_ORPHAN_HOURS: $output"
+  assert_equal "$(sed -n 's/^status: //p' "$HOME"/.agent/asks/*/"$id".md)" pending
+  [ -n "$(qitem running fix-crash)" ] || fail "the wait's ask moved the item"
+  rm "$NOTES_FIXTURE/worker-stuck"
+  run cmd_reap
+  assert_output --partial 'failed queue item fix-crash'
+  refute_output --partial "on ask $id"
+  ! grep -qx 'status: pending' "$HOME"/.agent/asks/*/"$id".md || fail "ask $id outlived the wait it was filed for"
 }
 
 

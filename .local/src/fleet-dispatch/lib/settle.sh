@@ -24,12 +24,14 @@ item_sessions() {
 # narrows the window to the moment between this read and settle_item's move, whose --if checks only the state.
 # The item is read twice, before the settle (store op item-restarted, settle_item) and after (settle_row, the closed check), not 5 times (ar-9667).
 reap_settle() {
-  local it why; it=$(reap_item "$1")
-  # Its worker is asked first, on the listed item: the ssh would widen the window between the read below and the move.
-  # A review item is asked in settle_closed alone, before its close: its open PR is read every pass, with no ssh.
-  if [ "$(item_state "$1" "$it")" = running ] && peer_ahead "$1" "${7:-}" running "$it"; then return 0; fi
-  why=$(lost_why "${6:-}" "$1" "$4")
+  local it why; why=$(lost_why "${6:-}" "$1" "$4")
   it=$(agent-queue show "$1" --json 2>/dev/null)
+  # Its worker is asked about this read, not the pass's list: stores_fresh may have pulled the close since. The ssh takes
+  # time, so the item is read again. A review item is asked in settle_closed alone: its PR is read every pass, with no ssh.
+  if [ -n "${7:-}" ] && [ "$(item_state "$1" "$it")" = running ]; then
+    ! peer_ahead "$1" "$7" running "$it" || return 0
+    it=$(agent-queue show "$1" --json 2>/dev/null)
+  fi
   if dispatch_store item-restarted --session "$2:$3" --started "$4" <<<"$it" 2>/dev/null; then
     reap_seen "$1"; logline "reaped $5: queue item $1 left: it was started again during this pass"; return 0
   fi
