@@ -972,9 +972,7 @@ reap_archive() {
     mark="$DIR/archived/${slug//\//_}@${host:+$host:}$sess@$(jq -r '.started // "" | gsub("[^0-9A-Za-z]"; "")' <<<"$5" 2>/dev/null)"
     [ ! -e "$mark" ] || return 0 ;;
   esac
-  out=$(active_items |
-    jq -rs --arg me "$slug" --arg s "$2:$sess" --arg h "$host" \
-      'first(.[] | select(.slug != $me and .state != "queued" and .session == $s and (.host // "") == $h) | .slug) // ""') ||
+  out=$(active_items | dispatch_store slot-holder --me "${FLEET_HOST:-}" --slug "$slug" --session "$2:$sess" --host "$host") ||
     { logline "reaped $sess: queue item $slug's tree not archived: the queue did not read"; return 0; }
   [ -z "$out" ] || { archive_mark "$mark"; logline "reaped $sess: queue item $slug's tree not archived: queue item $out holds that slot now"; return 0; }
   out=$(on_host "$host" wt archive "$sess" 2>&1); rc=$?

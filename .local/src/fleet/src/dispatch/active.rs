@@ -4,14 +4,37 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table), the items on stdin:
 //! item-sessions --me HOST                a \x1f-joined line for each started item (settle.sh item_sessions)
 //! project-gaps --mix JSON                `<gap> <projects>` for each class under its min_live (fill.sh project_gaps)
+//! session-reused --me HOST --session S --host H --started T --sessions IDS --starting yes|no
+//!                                        exit 0 when another run holds that session (settle.sh session_reused)
+//! slot-holder --me HOST --slug X --session S --host H
+//!                                        the other item past queued on that session (reconcile.sh reap_archive)
 
-use super::op::{lines, Ops};
+use super::op::{lines, text_out, verdict, Ops};
 use crate::call::{need, Call};
 use crate::json::{self, Value};
 
 pub(crate) const OPS: &Ops = &[
     ("item-sessions", &["--me"], 0, item_sessions_op),
     ("project-gaps", &["--mix"], 0, project_gaps_op),
+    (
+        "session-reused",
+        &[
+            "--me",
+            "--session",
+            "--host",
+            "--started",
+            "--sessions",
+            "--starting",
+        ],
+        0,
+        session_reused_op,
+    ),
+    (
+        "slot-holder",
+        &["--me", "--slug", "--session", "--host"],
+        0,
+        slot_holder_op,
+    ),
 ];
 
 /// A cell as jq's `join` takes it: null as nothing, a string raw, a number or boolean as JSON; an
@@ -76,6 +99,65 @@ pub fn item_sessions(items: &[Value], me: &str) -> Vec<String> {
         .collect()
 }
 
+/// An item's text field, empty when it has none.
+fn text<'a>(it: &'a Value, key: &str) -> &'a str {
+    it.at(key).as_str().unwrap_or("")
+}
+
+/// Whether an item records `session` (server:name) on `host`, which is empty for `me`, as the item's
+/// own `host:` of that name reads.
+fn on_session(it: &Value, me: &str, session: &str, host: &str) -> bool {
+    let h = text(it, "host");
+    text(it, "session") == session && (if h == me { "" } else { h }) == host
+}
+
+/// session_reused: whether an item holds the session for a run other than the one that started at
+/// `started` as the Claude `sessions`: one started later or, with `starting`, a queued item that
+/// records it (a requeue drops session:, so that is a start between its two writes, or one whose move
+/// to running failed). An item naming one of those Claude sessions is one the same live session filed
+/// itself, and still owns the PR. `starting` is for the read before a close, where a stale record only
+/// leaves a session open; read as a holder elsewhere, it would end a live run.
+///
+/// A session name is a worktree slot's (dotfiles-agent-17), and a later item reuses it once the slot
+/// is free, so its live pane is another item's and the reviewed item has ended. Read as live, its PR
+/// got no owner: has-our-agent-dr-iridescent-spin-p3 and giggly-beaming-pixel-p12 parked
+/// .dotfiles#6148 and #6169 on hp-victus, a canary took lab:dotfiles-agent-17 there, and both PRs sat
+/// in conflict 6h (ar-9893). Only a review item is asked (settle.sh session_reused).
+pub fn session_reused(
+    items: &[Value],
+    me: &str,
+    session: &str,
+    host: &str,
+    started: &str,
+    sessions: &str,
+    starting: bool,
+) -> bool {
+    let mine: Vec<&str> = sessions.split(' ').filter(|s| !s.is_empty()).collect();
+    items.iter().any(|it| {
+        on_session(it, me, session, host)
+            && (text(it, "started") > started || (starting && text(it, "state") == "queued"))
+            && !text(it, "sessions").split(' ').any(|s| mine.contains(&s))
+    })
+}
+
+/// slot_holder: the first item but `slug`, past queued, that records the session.
+pub fn slot_holder<'a>(
+    items: &'a [Value],
+    me: &str,
+    slug: &str,
+    session: &str,
+    host: &str,
+) -> Option<&'a str> {
+    items
+        .iter()
+        .find(|it| {
+            text(it, "slug") != slug
+                && text(it, "state") != "queued"
+                && on_session(it, me, session, host)
+        })
+        .map(|it| text(it, "slug"))
+}
+
 /// project_gaps: `<gap> <projects>` for each class of the mix whose min_live its projects' live
 /// items do not reach; nothing while the mix is off. A live item is one not a job, not in review,
 /// and not queued on a hold.
@@ -126,6 +208,33 @@ fn project_gaps_op(c: &Call) -> Result<i32, String> {
     lines(project_gaps(mix, &json::values(&c.stdin_text()?)))
 }
 
+/// session-reused, the active items on stdin: exit 0 when the session is another run's.
+fn session_reused_op(c: &Call) -> Result<i32, String> {
+    let yes = session_reused(
+        &json::values(&c.stdin_text()?),
+        need(c, "--me")?,
+        need(c, "--session")?,
+        need(c, "--host")?,
+        need(c, "--started")?,
+        need(c, "--sessions")?,
+        need(c, "--starting")? == "yes",
+    );
+    Ok(verdict(yes))
+}
+
+/// slot-holder, the active items on stdin.
+fn slot_holder_op(c: &Call) -> Result<i32, String> {
+    let items = json::values(&c.stdin_text()?);
+    let holder = slot_holder(
+        &items,
+        need(c, "--me")?,
+        need(c, "--slug")?,
+        need(c, "--session")?,
+        need(c, "--host")?,
+    );
+    Ok(text_out(holder.unwrap_or("")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -163,6 +272,42 @@ mod tests {
         );
         let its = items(r#"{"slug":["x"],"state":"running"} {"slug":"c","state":"running"}"#);
         assert!(item_sessions(&its, "").is_empty());
+    }
+
+    #[test]
+    fn a_session_is_another_runs_when_a_later_or_starting_item_records_it() {
+        let read = |line: &str, starting| {
+            session_reused(&items(line), "me", "lab:a-1", "", "T2", "c1 c2", starting)
+        };
+        let held = |line: &str| read(line, true);
+        assert!(held(
+            r#"{"session":"lab:a-1","state":"running","started":"T3","host":"me"}"#
+        ));
+        let queued = r#"{"session":"lab:a-1","state":"queued"}"#;
+        assert!(held(queued));
+        // NEGATIVE CONTROL: outside the read before a close, a queued record holds nothing
+        assert!(!read(queued, false));
+        // NEGATIVE CONTROL: an earlier run, another session or host, and the same Claude's own item
+        for line in [
+            r#"{"session":"lab:a-1","state":"review","started":"T1"}"#,
+            r#"{"session":"lab:a-2","state":"running","started":"T3"}"#,
+            r#"{"session":"lab:a-1","state":"running","started":"T3","host":"razer"}"#,
+            r#"{"session":"lab:a-1","state":"running","started":"T3","sessions":"c9 c2"}"#,
+        ] {
+            assert!(!held(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn slot_holder_names_another_item_past_queued_on_the_session() {
+        let its = items(
+            r#"{"slug":"me1","session":"lab:a-1","state":"review"}
+{"slug":"q","session":"lab:a-1","state":"queued"}
+{"slug":"next","session":"lab:a-1","state":"running","host":"me"}"#,
+        );
+        assert_eq!(slot_holder(&its, "me", "me1", "lab:a-1", ""), Some("next"));
+        // NEGATIVE CONTROL: on another host nothing holds it
+        assert_eq!(slot_holder(&its, "me", "me1", "lab:a-1", "razer"), None);
     }
 
     #[test]
