@@ -187,12 +187,12 @@ EOS
 # cut_push -- a pre-push that is cut by the check limit while a child of its own, in its own process group as
 # under `timeout` or `setsid`, still holds the push's output open. The limit's TERM goes to the check's whole
 # group; the pre-push sends that same signal itself, at the moment the push is under way, so no clock is waited
-# for. The child waits on a fifo nobody writes, until teardown ends it.
+# for. It is cut mid-line. The child waits on a fifo nobody writes, until teardown ends it.
 cut_push() {
   mkfifo "$SANDBOX/never"
   pre_push <<EOS
 #!/bin/sh
-echo "pre-push: lint ok (200s)" >&2
+printf 'pre-push: lint ok (200s)\\nrunning tests... ' >&2
 setsid sh -c 'echo \$\$ > "$SANDBOX/pid.part"; mv "$SANDBOX/pid.part" "$SANDBOX/child.pid"; echo up > "$SANDBOX/up"; read -r _ < "$SANDBOX/never"' 3>&- &
 read -r _ < "$SANDBOX/up"
 kill -TERM 0

@@ -87,6 +87,8 @@ push_item() {
   # After a cut the trap stays: `timeout` signals the check and then its group, so a second TERM can follow.
   [ -n "$cut" ] || trap - TERM
   if [ "$rc" -ne 0 ]; then
+    # A cut can fall mid-line, and the coordinator reads FAILED only at the start of one.
+    [ -z "$cut" ] || echo >&2
     unpushed "$3, and pushing it to $1/$2 failed (git push exit $rc${cut:+, cut by the Stop check time limit after ${SECONDS}s: push it by hand})"
     return
   fi
