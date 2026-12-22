@@ -645,7 +645,7 @@ fn briefing(args: Vec<String>) -> i32 {
 }
 
 /// `hub cards --json`: the document agent-web serves at `/widget.json` (`hub_core::widget_doc`),
-/// over the reads `--once` makes for Home, so a card is the same on every surface. Taps carry
+/// over the reads `--once` makes for the Overview, so a card is the same on every surface. Taps carry
 /// `AGENT_WEB_BASE_URL` as they do there; a card whose read failed says NO DATA in the document.
 /// Every read here runs cold, 28s to 58s at load 45, so a reader of the cards' whole numbers takes
 /// agent-web's `/widget.json?figures=true`, the same document over its kept reads, with `figures`

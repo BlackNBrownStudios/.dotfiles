@@ -237,7 +237,7 @@ fn once_schedules(a: &App, w: usize, out: &mut impl Write) -> i32 {
     i32::from(!s.errors.is_empty())
 }
 
-/// Prints Home, Alerts and Infra (or the one tab named) after reading their sources; 1 when one failed.
+/// Prints the Overview, Home, Alerts and Infra (or the one tab named) after reading their sources; 1 when one failed.
 pub(crate) fn print_default_tabs(a: &mut App, o: Once, out: &mut impl Write) -> i32 {
     let Once { tab, section, w } = o;
     let mut failed = read_infra_once(a, tab);

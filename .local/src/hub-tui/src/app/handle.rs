@@ -489,8 +489,11 @@ impl App {
                     .and_then(|old| self.qv.selected(old, now))
                     .map(|i| i.slug.clone());
                 self.qv.reselect(was, &q, cands_of(&self.candidates), now);
-                self.queue = Some(*q);
+                let first = self.queue.replace(*q).is_none();
                 self.read_history();
+                if first {
+                    self.read_queue_joins();
+                }
                 if self.queue_read.done() {
                     self.read_queue();
                 }

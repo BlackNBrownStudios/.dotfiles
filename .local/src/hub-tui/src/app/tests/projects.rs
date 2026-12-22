@@ -1196,6 +1196,48 @@ fn a_hub_opened_on_the_overview_reads_every_card_at_once() {
 }
 
 #[test]
+fn a_hub_opened_on_a_tab_reads_it_before_the_first_tick() {
+    // Each read is in flight already, so asking for it marks it to run again and starts no thread.
+    let asked = |tab: Tab, read: fn(&mut App) -> &mut Read| {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut a = with_tx(tab, tx);
+        read(&mut a).busy = true;
+        a.read_first_tab();
+        read(&mut a).again
+    };
+    assert!(asked(Tab::Reports, |a| &mut a.reports_read), "Reports");
+    assert!(asked(Tab::Costs, |a| &mut a.costs_read), "Costs");
+    assert!(asked(Tab::Releases, |a| &mut a.builds_read), "Releases");
+    assert!(asked(Tab::Infra, |a| &mut a.builds_read), "Infra");
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let mut a = with_tx(Tab::Log, tx);
+    (a.work_read.busy, a.actions_read.busy) = (true, true);
+    a.read_first_tab();
+    assert!(a.work_read.again || a.actions_read.again, "Log");
+}
+
+#[test]
+fn the_first_queue_rereads_the_releases_and_runs_that_join_it() {
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let mut a = with_tx(Tab::Releases, tx);
+    (a.releases_read.busy, a.builds_read.busy) = (true, true);
+    a.handle(Msg::Queue(Box::new(long_queue(1))));
+    let again = |a: &mut App| {
+        [
+            std::mem::take(&mut a.releases_read.again),
+            std::mem::take(&mut a.builds_read.again),
+        ]
+    };
+    assert_eq!(again(&mut a), [true; 2], "launched before the queue landed");
+    a.handle(Msg::Queue(Box::new(long_queue(2))));
+    assert_eq!(
+        again(&mut a),
+        [false; 2],
+        "a later queue write reads neither"
+    );
+}
+
+#[test]
 fn a_new_snapshot_rereads_the_releases_tab_only_while_it_is_shown() {
     let (tx, _rx) = std::sync::mpsc::channel();
     let mut a = with_tx(Tab::Releases, tx);

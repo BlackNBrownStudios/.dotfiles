@@ -14,48 +14,15 @@ impl App {
         self.run_want = None;
         self.session_want = None;
         self.boards_catch_up();
-        if t == Tab::Log {
-            self.read_log_tab();
-        }
-        if t == Tab::Sessions {
-            self.read_sessions_shown();
-        }
-        if t == Tab::Alerts {
-            self.read_reds();
-            self.read_alerts();
-        }
-        if t == Tab::Schedules {
-            self.read_schedules();
-        }
-        self.read_polled(t, false);
-        if t == Tab::Releases {
-            self.read_releases();
-        }
-        if reads_runs(t) {
-            self.read_builds();
-        }
-        if t == Tab::Costs {
-            self.read_costs();
-        }
         if t == Tab::Daily {
             self.daily_outbox = false;
-            self.read_focus();
         }
-        if t == Tab::Reports {
-            self.read_reports();
-        }
+        // Start reads the queue whatever the tab, so only a later visit to Flow asks again.
         if t == Tab::Flow {
             self.read_queue();
-            self.read_folds();
-            self.read_rail();
         }
         self.rows_for(t);
-        if t == Tab::Projects {
-            self.read_deliverables_due();
-        }
-        self.read_ladder_due();
-        self.read_coverage_due();
-        self.read_home_and_cards(t);
+        self.read_entered(t);
     }
 
     /// Whether no search, filter or ladder box on the Projects list is taking typed keys, so a
@@ -69,16 +36,14 @@ impl App {
     }
 
     /// Every project's rows are Tasks', so entering Tasks opens them and entering Projects
-    /// goes back to the page or list it left; either reads the projects.
+    /// goes back to the page or list it left.
     fn rows_for(&mut self, t: Tab) {
         let every = self.pv.open && self.tv.project.is_none();
         match t {
             Tab::Projects if every => self.pv.back(&mut self.tv),
             Tab::Tasks if !every => self.pv.every(&mut self.tv),
-            Tab::Projects | Tab::Tasks => {}
-            _ => return,
+            _ => {}
         }
-        self.read_projects();
     }
 
     /// The Projects tab's keys: the list's (projtab.rs), or with the rows open theirs
