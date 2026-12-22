@@ -525,6 +525,20 @@ EOS
   assert_output ''
 }
 
+@test "a lapsed lease last read on another machine is off the holder to tenure, and unknown to held (ar-11049)" {
+  on a fleet-dispatch 2>/dev/null
+  on b fleet-dispatch 2>/dev/null || :
+  export FLEET_LEASE_NOW=$((T0 + 301))
+  # b's own verdicts predate a's tenure, lapsed or not: fleet-bench must not count them.
+  run -1 on b tenure --lane fleet-dispatch
+  assert_output --partial "b last read the fleet lease on a, so it is off the holder"
+  run -2 on b held
+  # Negative controls: a's own lapsed record, and a machine that never read one, stay unknown.
+  run -2 on a tenure --lane fleet-dispatch
+  peer c
+  run -2 on c tenure --lane fleet-dispatch
+}
+
 @test "holder prints the live holder's name alone from the local record, on every machine, and 2 with none" {
   run -2 on a holder
   assert_output ''
