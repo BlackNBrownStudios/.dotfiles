@@ -32,7 +32,8 @@ if [s.get("with", {}).get("mode", "restore") for s in cache] != ["restore", "sav
     print("queue-bin does not restore then save fleet-bin through cargo-cache")
 for s in cache:
     w = s["with"]
-    if w.get("key") != "${{ steps.key.outputs.key }}" or w.get("paths") != "${{ steps.key.outputs.paths }}":
+    want = "save" if w.get("mode") == "save" else "key"
+    if w.get("key") != "${{ steps.key.outputs.%s }}" % want or w.get("paths") != "${{ steps.key.outputs.paths }}":
         print(f"queue-bin's {w.get('mode', 'restore')} is not keyed by the key step: {w}")
 PY
 }
@@ -45,7 +46,7 @@ PY
   sed 's#\$(\.github/actions/fleet-bin/fleet-bin\.sh inputs)#".local/src/fleet"#' "$WF" >"$BATS_TEST_TMPDIR/pick.yml"
   run wiring "$BATS_TEST_TMPDIR/pick.yml"
   assert_output --partial 'picks does not read fleet-bin.sh inputs'
-  awk '/name: Save the front binaries/ { s = 1 } s && /key: \$\{\{ steps.key.outputs.key \}\}/ { sub(/steps.key.outputs.key/, "github.sha"); s = 0 } 1' "$WF" >"$BATS_TEST_TMPDIR/save.yml"
+  awk '/name: Save the front binaries/ { s = 1 } s && /key: \$\{\{ steps.key.outputs.save \}\}/ { sub(/steps.key.outputs.save/, "github.sha"); s = 0 } 1' "$WF" >"$BATS_TEST_TMPDIR/save.yml"
   run wiring "$BATS_TEST_TMPDIR/save.yml"
   assert_output --partial "queue-bin's save is not keyed by the key step"
 }
@@ -211,6 +212,41 @@ PY
   sed "s/ && runner.environment == 'self-hosted'//" "$act" >"$t/action.yml"
   run front_routes "$WF" "$t/action.yml"
   assert_line 'pool with the registry, 3 hosted shards, pull_request: a hosted runner reads the LAN registry'
+}
+
+# saved_as <event> <ref>: the save key queue-bin's key step writes there, over a fleet-bin.sh whose key is K
+saved_as() {
+  local d="$BATS_TEST_TMPDIR/keys"
+  mkdir -p "$d/.github/actions/fleet-bin"
+  printf '#!/bin/sh\necho K\n' >"$d/.github/actions/fleet-bin/fleet-bin.sh"
+  chmod +x "$d/.github/actions/fleet-bin/fleet-bin.sh"
+  python3 -I -c 'import sys, yaml
+print(next(s for s in yaml.safe_load(open(sys.argv[1]))["jobs"]["queue-bin"]["steps"] if s.get("id") == "key")["run"])' "$WF" >"$d/step.sh"
+  : >"$d/out"
+  (cd "$d" && GITHUB_EVENT_NAME=$1 GITHUB_REF=$2 GITHUB_RUN_ID=7 GITHUB_OUTPUT="$d/out" bash -e step.sh) || return 1
+  sed -n 's/^save=//p' "$d/out"
+}
+
+@test "only merge_group and main save the fronts under the key other runs read, and the run's pool jobs fetch the key it saved (ar-11352)" {
+  local c
+  for c in 'pull_request refs/pull/9/merge K-run-7' 'workflow_dispatch refs/heads/x K-run-7' \
+    'merge_group refs/heads/gh-readonly-queue/main/pr-9-a K' 'schedule refs/heads/main K' 'workflow_dispatch refs/heads/main K'; do
+    read -r event ref want <<<"$c"
+    run saved_as "$event" "$ref"
+    assert_success
+    assert_output "$want"
+  done
+  # Every caller of the action passes the key queue-bin says its fronts are under.
+  run python3 -I -c 'import sys, yaml
+jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
+print(jobs["queue-bin"]["outputs"]["fronts"])
+for j, v in jobs.items():
+    for s in v.get("steps", []):
+        if s.get("uses") == "./.github/actions/queue-bin":
+            print(j, s.get("with", {}).get("key"), "queue-bin" in v["needs"])' "$WF"
+  assert_line --index 0 "\${{ steps.bin.outputs.cache-hit == 'true' && steps.key.outputs.key || steps.key.outputs.save }}"
+  [ "${#lines[@]}" -ge 6 ] || fail "want five callers: $output"
+  [ "$(grep -c ' ${{ needs.queue-bin.outputs.fronts }} True$' <<<"$output")" -eq $((${#lines[@]} - 1)) ] || fail "a caller passes no key: $output"
 }
 
 # base_step <wf> <id|warn>: the run of queue-bin-base's step with that id, or of the step that warns

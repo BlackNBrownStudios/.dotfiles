@@ -17,6 +17,9 @@ inputs:
   path:
     description: where the binaries go, relative to the checkout
     default: .local/src/fleet/target/release
+  key:
+    description: the registry key this run's fronts are under (tests.yml passes needs.queue-bin.outputs.fronts)
+    default: ''
   registry:
     description: host:port of the LAN registry (tests.yml passes vars.CI_REGISTRY); empty takes the artifact
     default: ''
@@ -32,6 +35,7 @@ runs:
       shell: bash
       env:
         DIR: ${{ inputs.path }}
+        FRONTS_KEY: ${{ inputs.key }}
         REGISTRY: ${{ inputs.registry }}
         PASSWORD: ${{ inputs.registry-password }}
       run: |

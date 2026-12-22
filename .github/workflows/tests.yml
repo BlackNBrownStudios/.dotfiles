@@ -960,6 +960,7 @@ jobs:
       - uses: ./.github/actions/bats-vendor
       - uses: ./.github/actions/queue-bin
         with:
+          key: ${{ needs.queue-bin.outputs.fronts }}
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       # The list is taken in its own step so a failed split stops the job (bash -e) before any
@@ -1184,6 +1185,7 @@ jobs:
       - uses: ./.github/actions/bats-vendor
       - uses: ./.github/actions/queue-bin
         with:
+          key: ${{ needs.queue-bin.outputs.fronts }}
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       # tests/ui/session_send.bats drives the real agent-panel binary, built in the same image it
@@ -1579,6 +1581,9 @@ jobs:
     timeout-minutes: 10
     env:
       TEST_IMAGE_KIND: rust   # cargo, nothing else
+    outputs:
+      # The key this run's fronts are under, which the queue-bin action fetches.
+      fronts: ${{ steps.bin.outputs.cache-hit == 'true' && steps.key.outputs.key || steps.key.outputs.save }}
     steps: &front-steps
       # A stalled checkout fails at this step in 2 minutes instead of holding the pod until the job's
       # 10-minute cap cancels it with no output (run 49605918967, job 152763339601, ar-10235). No retry:
@@ -1589,10 +1594,18 @@ jobs:
       # Keyed by fleet-bin.sh on the git ids of the crates, the toolchain and each file outside them
       # that an include_str! or build.rs reads (unit/ci_bin_keys.bats checks the list), so the
       # private repo's jobs find the same fronts from a sparse checkout (.github/actions/fleet-bin).
+      # save: the key a build goes under. The content's key is read by every later run, main's and the private
+      # repo's jobs, and does not hash the build's own steps, so only merge_group and main write it; any
+      # other run's build is for that run alone (ar-11352).
       - name: The fronts' key
         id: key
         run: |
-          echo "key=$(.github/actions/fleet-bin/fleet-bin.sh key)" >>"$GITHUB_OUTPUT"
+          key=$(.github/actions/fleet-bin/fleet-bin.sh key)
+          case $GITHUB_EVENT_NAME:$GITHUB_REF in
+            merge_group:* | *:refs/heads/main) save=$key ;;
+            *) save=$key-run-$GITHUB_RUN_ID ;;
+          esac
+          { echo "key=$key"; echo "save=$save"; } >>"$GITHUB_OUTPUT"
           { echo 'paths<<EOF'; .github/actions/fleet-bin/fleet-bin.sh fronts; echo EOF; } >>"$GITHUB_OUTPUT"
       - name: Restore the front binaries
         id: bin
@@ -1643,9 +1656,8 @@ jobs:
           # a rerun past it needs a fresh push.
           retention-days: 14
       # Every run on the pool saves to the registry, a pull request's too: its own bats jobs read this copy,
-      # so a failed save fails the job. The key is the content's, so any run with these inputs reads it, and a
-      # merge_group run leaves the tree that lands on main there before the Forgejo mirror shows it to the
-      # private repo's jobs. A --failed rerun reads the same copy, which the registry keeps for 7 days past its
+      # so a failed save fails the job. A merge_group run saves under the content's key, so the tree that lands
+      # on main is there before the Forgejo mirror shows it to the private repo's jobs. A --failed rerun reads the same copy, which the registry keeps for 7 days past its
       # last pull; later, rerun the whole run. A hosted run saves to the Actions cache on main alone, the one
       # ref whose entries every pull request can restore.
       - name: Save the front binaries
@@ -1655,7 +1667,7 @@ jobs:
           mode: save
           name: fleet-bin
           paths: ${{ steps.key.outputs.paths }}
-          key: ${{ steps.key.outputs.key }}
+          key: ${{ steps.key.outputs.save }}
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
 
@@ -1895,6 +1907,7 @@ jobs:
       - uses: ./.github/actions/bats-vendor
       - uses: ./.github/actions/queue-bin
         with:
+          key: ${{ needs.queue-bin.outputs.fronts }}
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       # The notes-bin job's build, retried once as queue-bin's is; an artifact drops the mode bits.
@@ -2074,6 +2087,7 @@ jobs:
           name: ${{ needs.picks.outputs.fail-before-base == 'true' && 'fleet-bin-base' || 'fleet-bin' }}
           # Laid out as a checkout, which crate_borrow reads (FAIL_BEFORE_BASE_BUILD below).
           path: .fleet-bin-base/.local/src/fleet/target/release
+          key: ${{ needs.queue-bin.outputs.fronts }}
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - name: Build notes for the changed files that read NOTES_BIN

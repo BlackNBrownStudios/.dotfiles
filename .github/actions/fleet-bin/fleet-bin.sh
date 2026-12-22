@@ -10,12 +10,14 @@
 #                                    rev's fronts under even when this checkout edits the inputs
 #   fleet-bin.sh fetch <checkout> <front>...
 #                                    env REGISTRY, PASSWORD: restore the checkout HEAD's fronts from
-#                                    the registry and check each named front's --version against it
+#                                    the registry and check each named front's --version against it;
+#                                    FRONTS_KEY names the key queue-bin saved this run's copy under
 #
 # The key hashes the git ids of the inputs, not their bytes, so a blob:none sparse checkout (the
 # private jobs' view of this repo) computes the same key as queue-bin's full one. queue-bin saves
-# under it on every run on the pool: a run's own pool jobs fetch them there (ar-11352), and merge_group
-# puts the tree that lands on main in the registry before the Forgejo mirror shows it. A fetch takes
+# under it on merge_group, which puts the tree that lands on main in the registry before the Forgejo
+# mirror shows it, and on main. Any other run on the pool saves under <key>-run-<run id>, which its own pool jobs
+# alone read (ar-11352): the key does not hash the build's own steps, so no unmerged build may answer it. A fetch takes
 # the exact key or fails: a nearby build would carry other bash than the checkout's, and the front's --version refuses that.
 # Callers: the queue-bin action (a pool job's fetch), tests.yml (queue-bin's key and save, picks' fail-before-base, queue-bin-base's and the pick jobs' base-key) and action.yml beside this.
 set -euo pipefail
@@ -69,7 +71,7 @@ fetch_fronts() {
   shift
   [ $# -gt 0 ] || { echo "usage: fleet-bin.sh fetch <checkout> <front>..." >&2; exit 2; }
   : "${REGISTRY:?}" "${PASSWORD:?}"
-  k=$(cd "$dir" && fronts_key HEAD)
+  k=${FRONTS_KEY:-$(cd "$dir" && fronts_key HEAD)}
   out=$(mktemp "${RUNNER_TEMP:-/tmp}/fleet-bin.XXXXXX")
   CACHE_NAME=fleet-bin CACHE_DIR=$dir KEY=$k RESTORE_KEYS='' GITHUB_OUTPUT=$out "$here/../cargo-cache/cargo-cache.sh" restore
   if ! grep -qx cache-hit=true "$out"; then
@@ -79,7 +81,7 @@ fetch_fronts() {
       echo "::error::fleet-bin: runner ${RUNNER_NAME:-?} could not read the fronts for $(git -C "$dir" rev-parse --short HEAD) from the LAN registry $REGISTRY: $why. A runner that cannot reach the registry cannot run this job (ar-10617)."
       exit 1
     fi
-    echo "::error::fleet-bin: the registry holds no fronts for $(git -C "$dir" rev-parse --short HEAD) ($k). queue-bin saves them on every tests.yml run on the pool, and the registry drops a copy 7 days after its last pull. In a tests.yml run, rerun the whole run (gh run rerun <id>, not --failed); for main's tree, a workflow_dispatch run on main puts them back."
+    echo "::error::fleet-bin: the registry holds no fronts for $(git -C "$dir" rev-parse --short HEAD) ($k). queue-bin saves them on every tests.yml run on the pool, a pull request's for that run alone, and the registry drops a copy 7 days after its last pull. In a tests.yml run, rerun the whole run (gh run rerun <id>, not --failed); for main's tree, a workflow_dispatch run on main puts them back."
     exit 1
   fi
   rm -f "$out"
