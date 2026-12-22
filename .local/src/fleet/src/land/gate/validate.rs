@@ -1,0 +1,242 @@
+//! Whether the PR waits on a second agent, and on whose verdict: critical work, a workflow change, a human-only label or
+//! a sampled tier-3 item merges only on a pass from a validate item's session (`review` posts it).
+
+use super::ctx::{cut, git, last, text, Ctx};
+use super::review::{self, covers, head_of, live, own_validate, reread, worked_item};
+use super::{fail, Gate, Stop};
+use crate::dispatch::validate::{validate_slug, verb};
+use crate::json::Value;
+use crate::judge;
+use crate::kept::Tool;
+
+/// `fleet-dispatch validate`, which files the validate item and starts its session.
+const FILE: Tool = Tool::new("fleet-dispatch validate", verb);
+
+/// The landing waits on a second agent's review.
+const VALIDATE_WAIT: i32 = 5; // mechanism: agent-land's own exit, read by one-shot and the validate item's session
+
+pub fn gate(c: &mut Ctx) -> Gate {
+    let Some(why) = why(c)? else {
+        return Ok(());
+    };
+    claim(c)?;
+    let pr = c.pr.clone();
+    let Some(vslug) = own_validate(c) else {
+        return fail("validate", format!("could not read {}'s validate items, so whether #{pr} has one live is unknown; re-run", c.item));
+    };
+    let vit = Some(&vslug)
+        .filter(|v| !v.is_empty())
+        .and_then(|v| c.show(v));
+    if let Some(vit) = &vit {
+        let covered = covers(c, &c.head, head_of(&vslug));
+        let got = if covered {
+            posted(c, &vslug)?
+        } else {
+            Posted::None
+        };
+        if let Posted::Verdict(sha, state, desc) = got {
+            return judged(c, &vslug, vit, (&sha, &state, &desc), &why);
+        }
+        if live(vit) {
+            if covered && !matches!(got, Posted::Stale) {
+                return wait(c, &format!("#{pr} needs a second agent's review ({why}), so it waits on {vslug}; that session lands it on a pass"));
+            }
+            let moved = format!(
+                "#{pr} moved on to {}, which a new validate item reviews",
+                cut(&c.head)
+            );
+            if c.aq(&["drop", &vslug, "--as", "duplicate", "--why", &moved])
+                .rc
+                != 0
+            {
+                eprintln!("validate: could not drop {vslug}, which reviews an older head of #{pr}");
+            }
+        }
+    }
+    let vslug = validate_slug(&c.item, &c.head);
+    if let Err(e) = file(c, &vslug, &why) {
+        return fail("validate", format!("#{pr} needs a second agent's review ({why}), and its validate item could not be filed: {e}"));
+    }
+    wait(c, &format!("#{pr} needs a second agent's review ({why}), so it merges only on a pass: queued {vslug}, whose session reviews it and lands it on a pass"))
+}
+
+/// Why this PR waits on a second agent; None, said, when it does not.
+fn why(c: &Ctx) -> Gate<Option<String>> {
+    let pr = &c.pr;
+    let files = c.files().or_else(|e| {
+        fail("validate", format!("could not read #{pr}'s changed files ({e}), so whether its work is critical is unknown; re-run"))
+    })?;
+    let policy = judge::conf(
+        "PROMPT",
+        &format!("{}/../../.config/agent-ask/policy.md", c.land_bin),
+    );
+    let asks = agent_core::asks::root();
+    let Some((level, evidence)) = judge::work_level(&policy, &asks, &c.it.to_json(), &files) else {
+        return fail("validate", format!("could not read the ask policy (ask-judge.conf PROMPT), so whether #{pr} is critical is unknown"));
+    };
+    if level == "critical" {
+        return Ok(Some(format!("critical: {evidence}")));
+    }
+    let why = review::why(c, &files).or_else(|e| {
+        fail(
+            "validate",
+            format!("{e}, so whether #{pr} waits on a second agent is unknown; re-run"),
+        )
+    })?;
+    if why.is_none() {
+        println!("validate: {level} work, no second agent needed");
+    }
+    Ok(why)
+}
+
+/// This session is the validate item's.
+fn reviewing(c: &Ctx) -> bool {
+    crate::var("AGENT_QUEUE_ITEM").starts_with(&validate_slug(&c.item, ""))
+}
+
+/// This session is the author's unless it is the validate item's: on the item now, so a later verdict from it reads as
+/// the author's (a hand start may not have claimed it yet). A lander that is not the item's worker is not the author
+/// (ar-8585).
+fn claim(c: &mut Ctx) -> Gate {
+    if crate::var("CLAUDE_CODE_SESSION_ID").is_empty() || reviewing(c) || c.other_session() {
+        return Ok(());
+    }
+    if c.aq(&["claim", &c.item]).rc != 0 {
+        eprintln!("validate: could not record this session on {}", c.item);
+    }
+    if reread(c) {
+        return Ok(());
+    }
+    fail("validate", format!("could not re-read {}", c.item))
+}
+
+/// What the review status on a validate item's head says for the head that would merge.
+enum Posted {
+    None,
+    /// A fail that does not hold on this head: a new validate item reviews it.
+    Stale,
+    /// The commit, the state (success or failure) and the description.
+    Verdict(String, String, String),
+}
+
+fn posted(c: &Ctx, vslug: &str) -> Gate<Posted> {
+    let vhead = head_of(vslug);
+    let Ok(sha) = git(&[
+        "rev-parse",
+        "--verify",
+        "-q",
+        &format!("{vhead}^{{commit}}"),
+    ]) else {
+        return fail(
+            "validate",
+            format!("{vslug} names {vhead}, a commit this checkout cannot read"),
+        );
+    };
+    let got = review::status(c, &sha).or_else(|e| {
+        fail(
+            "validate",
+            format!(
+                "could not read the {} status on {} ({e}); re-run",
+                c.review,
+                cut(&sha)
+            ),
+        )
+    })?;
+    Ok(match got {
+        Some((state, _)) if state == "failure" && !fail_holds(c, vslug, vhead) => Posted::Stale,
+        Some((state, desc)) if matches!(state.as_str(), "success" | "failure") => {
+            Posted::Verdict(sha, state, desc)
+        }
+        _ => Posted::None,
+    })
+}
+
+/// A verdict on the reviewed head, read: a pass from a session that did not work the author item goes on.
+fn judged(c: &Ctx, vslug: &str, vit: &Value, verdict: (&str, &str, &str), why: &str) -> Gate {
+    let (sha, state, desc) = verdict;
+    let (at, review, item) = (cut(sha), &c.review, &c.item);
+    let Some(note) = desc.strip_prefix(&format!("{vslug}: ")) else {
+        return fail("validate", format!("the {review} status on {at} names no {vslug} (\"{desc}\"): a verdict comes from {vslug}'s session, by agent-land --verdict"));
+    };
+    let sessions = text(vit, "sessions");
+    if sessions.is_empty() {
+        return fail("validate", format!("{vslug} posted a {state} status, but no session worked it: a verdict comes from a second agent's session"));
+    }
+    if let Some(s) = worked_item(c, &sessions) {
+        return fail("validate", format!("{vslug} was worked by session {s}, which also worked {item}: the verdict must come from another agent"));
+    }
+    if state != "success" {
+        return fail("validate", format!("{vslug} failed #{} on {at} ({note}): a fix is a new head, which a new validate item reviews", c.pr));
+    }
+    println!("validate: pass from {vslug} on {at} ({why})");
+    Ok(())
+}
+
+/// Files the validate item for this head and points the author item's validate: at it.
+fn file(c: &Ctx, vslug: &str, why: &str) -> Result<(), String> {
+    let mut args = vec!["validate", &c.item, "--pr", &c.pr_ref, "--head", &c.head];
+    args.extend(["--why", why]);
+    if !c.fj.is_empty() {
+        args.extend(["--forgejo", &c.fj]);
+    }
+    // While this run is partial another open PR names the item (split refuses a full landing then), so its validate
+    // session lands its PR partial too.
+    if c.partial {
+        args.push("--partial");
+    }
+    let r = FILE.call(&args[1..]).run();
+    if r.rc != 0 {
+        return Err(last(&r));
+    }
+    c.aq_do(&["set", &c.item, &format!("validate={vslug}")])
+}
+
+/// Exit 5 with the author's running item parked in review/, where it waits on the validate item's verdict, as
+/// wait_handoff parks exit 6's. Left running, it read as worked while its session wound down or sat stopped (ar-9051);
+/// in review, reap reads its open_pr: and own_parked_pr leaves the green PR to the validate item's session
+/// (live_validate), whose landing takes it from review. A landing that is not the author's (the validate item's session,
+/// or a lander or coordinator: other_session) leaves the item as it is, as does an item another writer moved during the
+/// checks (`--if running`) or a done item taking another PR.
+fn wait(c: &Ctx, why: &str) -> Gate {
+    if !reviewing(c) && !c.other_session() {
+        review::park(c);
+    }
+    eprintln!("agent-land: {why}");
+    Err(Stop::Exit(VALIDATE_WAIT))
+}
+
+/// A fail VSLUG posted on SHA holds on HEAD only across git's own merges of the base: a merge that resolved a conflict
+/// (often the very fix the verdict asked for) is the author's own code, which a new validate item reviews.
+fn fail_holds(c: &Ctx, vslug: &str, sha: &str) -> bool {
+    if clean_merges(c, sha) {
+        return true;
+    }
+    println!("validate: {vslug} failed {}; HEAD {} merged {} with changes of its own, so a new validate item reviews it", cut(sha), cut(&c.head), c.base);
+    false
+}
+
+/// Every merge HEAD adds to SHA outside the base is git's own merge of its two parents (the tree `git merge-tree
+/// --write-tree` makes), so it carries no line of its own: no conflict resolution, no edit. A history it cannot read, or
+/// an octopus merge, is not clean.
+fn clean_merges(c: &Ctx, sha: &str) -> bool {
+    let (not_sha, not_base) = (format!("^{sha}"), format!("^{}", c.onto()));
+    let list = [
+        "rev-list",
+        "--merges",
+        "--parents",
+        "HEAD",
+        &not_sha,
+        &not_base,
+    ];
+    let own = |line: &str| {
+        let ids: Vec<&str> = line.split_whitespace().collect();
+        let [m, p1, p2] = ids[..] else {
+            return false;
+        };
+        let made = git(&["merge-tree", "--write-tree", p1, p2]).ok();
+        let made = made.as_deref().and_then(|t| t.lines().next());
+        let tree = git(&["rev-parse", &format!("{m}^{{tree}}")]).ok();
+        made.is_some() && made == tree.as_deref()
+    };
+    git(&list).is_ok_and(|out| out.lines().all(own))
+}

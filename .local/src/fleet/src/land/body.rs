@@ -195,7 +195,7 @@ fn git(args: &[&str]) -> Result<String, String> {
 const DIFF: &str = "diff -U0 --no-color --no-ext-diff --no-renames --src-prefix=a/ --dst-prefix=b/";
 
 /// The line subtract_gate prints for BODY landing on REF, or the one it fails on.
-fn removed(body: &str, base_ref: &str) -> Result<String, String> {
+pub(super) fn removed(body: &str, base_ref: &str) -> Result<String, String> {
     let names = match claim(body)? {
         Claim::None(why) => return Ok(format!("none, {why}")),
         Claim::Names(n) => n,
@@ -275,7 +275,7 @@ pub fn escapes(
 
 /// Whether TOOL's `.local/bin` entry at the merge base of HEAD and BASE_REF is a Rust front: a link into a
 /// cargo target dir (`../src/fleet/target/release/agent-land`), the shape shape-grow's RUST_FRONT reads.
-fn rust_front(base_ref: &str, tool: &str) -> Result<bool, String> {
+pub(super) fn rust_front(base_ref: &str, tool: &str) -> Result<bool, String> {
     let mb = git(&["merge-base", "HEAD", base_ref])?;
     let path = format!(".local/bin/{tool}");
     let entry = git(&["ls-tree", "--full-tree", mb.trim(), "--", &path])?;

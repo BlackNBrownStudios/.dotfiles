@@ -26,7 +26,7 @@
 
 use super::body;
 use super::checks;
-use super::open_prs::{self, Ctx, Live};
+use super::gate;
 use super::outage;
 use super::plumb::{self, Forge};
 use super::pr;
@@ -58,52 +58,12 @@ fn forge(c: &Call) -> Result<Forge, String> {
     }
 }
 
-/// The landing flags both open-PR ops take.
-const OPEN_FLAGS: [&str; 4] = ["--pr-ref", "--fj", "--pub", "--priv"];
-
 /// The flags OP takes.
 fn takes(op: &str, k: &str) -> bool {
     match op {
         "origin-owner" => k == "--forge",
-        "open-prs-naming" => OPEN_FLAGS.contains(&k) || k == "--owner" || k == "--store-ok",
-        "open-prs-listed" => OPEN_FLAGS.contains(&k),
         _ if arity(&outage::OPS, op).is_some() => outage::takes(op, k),
         _ => pr::takes(op, k) || queue::takes(op, k) || checks::takes(op, k),
-    }
-}
-
-/// The open-PR search OP: its rows on stdout, or the line saying why not with exit 1.
-fn open_prs(c: &Call) -> Result<i32, String> {
-    let flag = |k: &str| c.flag(k).unwrap_or("").to_string();
-    let ctx = Ctx {
-        pr_ref: flag("--pr-ref"),
-        fj: flag("--fj"),
-        pub_dir: flag("--pub"),
-        priv_dir: flag("--priv"),
-        store_ok: c.flag("--store-ok").is_some(),
-    };
-    let got = if c.op == "open-prs-naming" {
-        words(c, 1)?;
-        let mut live = Live::new(&ctx.fj, crate::forge::held_token());
-        let owner = c.flag("--owner").filter(|o| !o.is_empty());
-        open_prs::naming(&mut live, &ctx, &c.words[0], owner)
-    } else {
-        words(c, 0)?;
-        open_prs::listed(
-            &mut Live::new(&ctx.fj, String::new()),
-            &ctx,
-            &c.stdin_text()?,
-        )
-    };
-    match got {
-        Ok(rows) => {
-            emit(crate::json::Value::Arr(rows).to_json());
-            Ok(0)
-        }
-        Err(why) => {
-            emit(why);
-            Ok(NO_ANSWER)
-        }
     }
 }
 
@@ -124,8 +84,10 @@ fn dispatch(c: &Call) -> Result<i32, String> {
     if arity(&outage::OPS, &c.op).is_some() {
         return outage::dispatch(c);
     }
+    if arity(&gate::OPS, &c.op).is_some() {
+        return gate::dispatch(c);
+    }
     match c.op.as_str() {
-        "open-prs-naming" | "open-prs-listed" => open_prs(c),
         "net-error" => {
             words(c, 0)?;
             Ok(if plumb::net_error(&c.stdin_text()?) {
