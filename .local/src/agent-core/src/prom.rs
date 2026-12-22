@@ -60,7 +60,7 @@ pub enum Unread {
 
 /// Seconds a query may take: `PROM_TIMEOUT`, else the caller's `default`, so a bar module whose tick
 /// is shorter cannot be stalled by a dead endpoint.
-pub fn timeout(default: &str) -> String {
+fn timeout(default: &str) -> String {
     std::env::var("PROM_TIMEOUT")
         .ok()
         .filter(|t| !t.is_empty())
@@ -77,11 +77,11 @@ fn curl(url: &str, params: &[(&str, &str)], timeout: &str) -> Command {
     cmd
 }
 
-/// The body curl reads within `timeout` seconds, Err with why when it failed (`did not answer (curl
-/// exit status: N)`, for the caller to put its endpoint before) or could not start. Prometheus and
-/// Alertmanager share it.
-pub fn curl_get(url: &str, params: &[(&str, &str)], timeout: &str) -> Result<String, String> {
-    let out = curl(url, params, timeout)
+/// The body curl reads in `default` seconds unless `PROM_TIMEOUT` says, Err with why when it failed
+/// (`did not answer (curl exit status: N)`, for the caller to put its endpoint before) or could not
+/// start. Prometheus and Alertmanager share it.
+pub fn curl_get(url: &str, params: &[(&str, &str)], default: &str) -> Result<String, String> {
+    let out = curl(url, params, &timeout(default))
         .output()
         .map_err(|e| format!("curl: {e}"))?;
     if !out.status.success() {
@@ -108,7 +108,7 @@ fn api_within(
         return Err(Unread::NoEndpoint);
     }
     let url = format!("{base}/api/v1/{api}");
-    let body = curl_get(&url, params, &timeout(default)).map_err(|_| Unread::Failed)?;
+    let body = curl_get(&url, params, default).map_err(|_| Unread::Failed)?;
     let ok = serde_json::from_str::<Value>(&body).is_ok_and(|v| v["status"] == "success");
     if !ok {
         return Err(Unread::Failed);
