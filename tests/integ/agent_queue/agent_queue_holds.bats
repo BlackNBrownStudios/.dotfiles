@@ -196,9 +196,9 @@ load 'common'
   cp "$NOTES_FIXTURE/board.json" "$SANDBOX/good.json"; echo 'not json' > "$NOTES_FIXTURE/board.json"
   assert_equal "$(hold)" "after lv-50"
   # A row dropped after the set is a dead hold that says so.
-  board '{rows: [], done: [{id: "lv-50", state: "dropped", marker: "id:lv-50 dropped:2026-12-20"}]}'
+  board '{rows: [{id: "lv-50", state: "dropped", marker: "id:lv-50 dropped:2026-12-20"}]}'
   assert_equal "$(hold)" "after lv-50 closed dropped, dead: it never releases (set after= without it); its board row was dropped or is gone: agent-queue gate after/lv-50; a drop by hand takes --why and --ask <an ask naming it, answered cancel or drop>"
-  board '{rows: [], done: [{id: "lv-50", state: "done", marker: "id:lv-50 done:2026-12-20"}]}'
+  board '{rows: [{id: "lv-50", state: "done", marker: "id:lv-50 done:2026-12-20"}]}'
   assert_equal "$(hold)" ""
   assert_equal "$("$AQ" next --json | jq -r .slug)" w
   run "$AQ" after-open w
