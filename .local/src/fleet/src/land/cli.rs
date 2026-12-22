@@ -20,12 +20,14 @@
 //!   `queue`, whose doc lists each.
 //! - The gh calls and check reads (gh, gh-read, pr-checks-watch, pr-reopen, pr-open-pending):
 //!   `checks`, whose doc lists each.
+//! - `handoff-note`: the note a handed-off landing leaves for the next session: `handoff`.
 //! - agent-land `--outage`, its gate, worker run and record (outage-*): `outage`, whose doc lists each.
 //! - The PR body lines the gates hold a landing to (body-review, body-removed): `body`, whose doc
 //!   lists each.
 
 use super::body;
 use super::checks;
+use super::handoff;
 use super::open_prs::{self, Ctx, Live};
 use super::outage;
 use super::plumb::{self, Forge};
@@ -67,6 +69,7 @@ fn takes(op: &str, k: &str) -> bool {
         "origin-owner" => k == "--forge",
         "open-prs-naming" => OPEN_FLAGS.contains(&k) || k == "--owner" || k == "--store-ok",
         "open-prs-listed" => OPEN_FLAGS.contains(&k),
+        handoff::OP => handoff::takes(k),
         _ if arity(&outage::OPS, op).is_some() => outage::takes(op, k),
         _ => pr::takes(op, k) || queue::takes(op, k) || checks::takes(op, k),
     }
@@ -125,6 +128,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         return outage::dispatch(c);
     }
     match c.op.as_str() {
+        handoff::OP => handoff::dispatch(c),
         "open-prs-naming" | "open-prs-listed" => open_prs(c),
         "net-error" => {
             words(c, 0)?;
@@ -168,7 +172,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
 }
 
 /// The flags that take no value.
-const SWITCHES: &[&str] = &["--store-ok", "--queue", "--cross", "--admin"];
+const SWITCHES: &[&str] = &["--store-ok", "--queue", "--cross", "--admin", "--partial"];
 
 pub fn run(args: &[String]) -> i32 {
     front("agent-land", args, SWITCHES, dispatch)

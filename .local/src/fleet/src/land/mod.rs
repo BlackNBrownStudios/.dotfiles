@@ -13,6 +13,7 @@ pub mod checks;
 pub mod cli;
 #[cfg(test)]
 mod fake;
+pub mod handoff;
 pub mod landing;
 pub mod open_prs;
 pub mod outage;

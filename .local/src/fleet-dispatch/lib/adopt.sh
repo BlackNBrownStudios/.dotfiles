@@ -434,11 +434,10 @@ own_parked_pr() {
 # never all at once. Held, it returns 0 and says why: the PR stays parked with no lander, and the next pass asks
 # again. Under this machine's load with a fleet worker open (remote_open), it returns 1 with no stamp instead, so
 # a lander placed on that worker lands it now, as machine_here_why lets any session start there.
-# [as] is what the PR reads, green when not given. `merged` (merged_headless) records a merge and needs no lander, so
+# [as] is what the PR reads, green when not given, and [next] who takes the item after a 1. `merged` (merged_headless) records a merge and needs no lander, so
 # it waits for this machine's load with a worker open too, and a 1 leaves the close to reap.
 headless_land() {
-  local slug=$1 it=$2 pr=$3 head=$4 as=${5:-green} unit="fleet-land-$1" next='a lander session takes it' stamp host why fj plan=()
-  [ "$as" = green ] || next='reap closes the item itself'
+  local slug=$1 it=$2 pr=$3 head=$4 as=${5:-green} next=${6:-a lander session takes it} unit="fleet-land-$1" stamp host why fj plan=()
   [[ "$pr" == */*#* ]] && [ -z "$(jq -r '.partial // ""' <<<"$it")" ] || return 1
   # A forge pr_fj cannot read (its rc past 2) is never read as GitHub (pr_fj_unread): the lander's brief says so.
   fj=$(pr_fj "$it" "$pr") && [ -z "$fj" ] || return 1
@@ -462,15 +461,13 @@ headless_land() {
     logline "queue item $slug: PR $pr $as at ${head:0:12} waits for its headless agent-land, no lander: ${why#held: }"
     return 0
   fi
-  agent-queue set "$slug" "headless_land=$head $host" "note=PR $pr $as at ${head:0:12}; landing headless (unit $unit on $host)" >/dev/null || {
-    logline "queue item $slug: headless agent-land of PR $pr at ${head:0:12} not started: its headless_land stamp did not write, so $next"
-    return 1
-  }
   eval "plan=($(plan_land_args "$it"))"
-  dispatch_land "$unit" "${pr##*#}" --repo "${pr%#*}" --item "$slug" "${plan[@]}" || {
-    logline "queue item $slug: headless agent-land of PR $pr at ${head:0:12} did not start (systemd-run --user --unit $unit), so $next"
-    return 1
-  }
+  if ! agent-queue set "$slug" "headless_land=$head $host" "note=PR $pr $as at ${head:0:12}; landing headless (unit $unit on $host)" >/dev/null; then
+    why='not started: its headless_land stamp did not write'
+  elif ! dispatch_land "$unit" "${pr##*#}" --repo "${pr%#*}" --item "$slug" "${plan[@]}"; then
+    why="did not start (systemd-run --user --unit $unit)"
+  fi
+  [ -z "$why" ] || { logline "queue item $slug: headless agent-land of PR $pr at ${head:0:12} $why, so $next"; return 1; }
   headless_started=1
   logline "queue item $slug: PR $pr $as at ${head:0:12}, landing headless by agent-land in unit $unit, no lander session"
   echo "landing queue item $slug headless (PR $pr $as at ${head:0:12}, unit $unit)"
@@ -482,7 +479,7 @@ headless_land() {
 # plan's phase; reap's own close, which follows a 1, does none of them. One try, stamped with the merge commit.
 merged_headless() {
   [ -n "$3" ] && awaits_checks "$2" || return 1
-  headless_land "$1" "$2" "$(jq -r .awaiting <<<"$2")" "${3##* }" merged
+  headless_land "$1" "$2" "$(jq -r .awaiting <<<"$2")" "${3##* }" merged 'reap closes the item itself'
 }
 
 # dispatch_land <unit|-> <agent-land args...> -- dispatch's one call into agent-land, a ratcheted edge between two
