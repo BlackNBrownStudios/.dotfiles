@@ -396,3 +396,42 @@ for j in ("fail-before", "notes", "notes-bin", "rust"):
   assert_success
   assert_output --partial 'fail-before: tests/unit/sum.bats: "sum adds through a helper": fails on base for the bug'"'"'s reason'
 }
+
+@test "a fix to a bats helper fails with the base's own helper, though it passes with the head's (ar-10906)" {
+  # The helper holds the bug: it subtracts. The fix is to the helper, so the head's copy of it hides the bug.
+  mkdir -p "$FIX/tests/helpers"
+  printf 'add_up() { echo $(($1 - $2)); }\n' >"$FIX/tests/helpers/summing.bash"
+  commit helper
+  git -C "$FIX" branch -f base
+  printf 'add_up() { echo $(($1 + $2)); }\n' >"$FIX/tests/helpers/summing.bash"
+  printf "load '../helpers/summing'\n\n@test \"the helper adds\" {\n  run add_up 1 2\n  [ \"\$output\" = 3 ]\n}\n" >"$FIX/tests/unit/sum.bats"
+  commit fix
+  run fail_before
+  assert_success
+  assert_output --partial 'fail-before: tests/unit/sum.bats: "the helper adds": fails on base for the bug'"'"'s reason with the base'"'"'s own helpers'
+  assert_output --partial 'fail-before: ok, 1 of 1 new or changed tests fail on base'
+  # The case passes at the head, helper and all.
+  run env -u BATS_TEST_FILENAME -u BATS_TEST_DIRNAME -u BATS_TEST_NAME -u BATS_TMPDIR -u BATS_RUN_TMPDIR "$FIX/tests/vendor/bats-core/bin/bats" --tap "$FIX/tests/unit/sum.bats"
+  assert_success
+  assert_line 'ok 1 the helper adds'
+}
+
+@test "a function the head adds to a helper is a missing piece with the base's own, and the run with the head's decides (ar-10906)" {
+  mkdir -p "$FIX/tests/helpers"
+  printf 'old() { :; }\n' >"$FIX/tests/helpers/summing.bash"
+  commit helper
+  git -C "$FIX" branch -f base
+  printf 'old() { :; }\nadd_up() { "$BATS_TEST_DIRNAME/../../bin/sum.sh" "$@"; }\n' >"$FIX/tests/helpers/summing.bash"
+  printf "load '../helpers/summing'\n\n@test \"sum adds through a helper\" {\n  run add_up 1 2\n  [ \"\$output\" = 3 ]\n}\n" >"$FIX/tests/unit/sum.bats"
+  # The script is the fix: the base's still subtracts, which the head's helper shows.
+  printf '#!/bin/sh\necho $(($1 + $2))\n' >"$FIX/bin/sum.sh"
+  # This file runs first and settles nothing; the next one must meet the base's own helper again, not the head's.
+  printf "load '../helpers/summing'\n\n@test \"a first\" {\n  old\n}\n" >"$FIX/tests/unit/a_first.bats"
+  commit fix
+  run fail_before
+  assert_success
+  assert_output --partial '"a first": passed on base with the base'"'"'s own helpers'
+  assert_output --partial '"sum adds through a helper": fails on base from a missing piece with the base'"'"'s own helpers, which does not count:'
+  assert_line 'fail-before: tests/unit/sum.bats: "sum adds through a helper": fails on base for the bug'"'"'s reason'
+  assert_output --partial 'fail-before: ok, 1 of 2 new or changed tests fail on base'
+}

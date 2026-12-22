@@ -7,12 +7,15 @@
 # The files are tests/unit/*.bats and tests/integ/*.bats that HEAD adds or changes against the merge
 # base. The cases are the @test blocks whose lines the diff touches; a file whose diff touches no case
 # but adds or changes a line other than a comment outside them (a setup or helper change) counts every case in it. Each file, as HEAD has it and until one settles the check, runs in a worktree of
-# the merge base, with the bats helpers (tests/**/*.bash) HEAD adds or changes, so the test meets the code before the fix. At least one case must fail there, and
+# the merge base, so the test meets the code before the fix. A file runs there with the bats helpers (tests/**/*.bash) HEAD adds or
+# changes, and before that, when HEAD changes one the base has, with the base's own: a case whose subject is a helper
+# meets the fixed one otherwise and passes (PR #6609, ar-10906). At least one case must fail there, and
 # not from a structural cause: a failure whose output matches a line of fail-before.patterns (a
 # missing command, file or helper, a syntax error) shows that the base lacks what the test calls,
 # not that it has the bug. A case that passes, skips, or never runs on the base does not count. The
 # limit: a bug whose own symptom is one of those shell errors reads as structural; drive it through a
-# check of the output the fix changes. The check stops after the first file with a case that fails there for the
+# check of the output the fix changes. Another: a case that fails with the base's own helpers only for want of
+# a fixture HEAD's helper sets up counts too, so the verdict names the run it came from. The check stops after the first file with a case that fails there for the
 # bug's reason, since that settles it: a fix that
 # changed 13 fleet-dispatch test files ran every case past the job's 10-minute guard (PR #5273).
 # It reads commits only (HEAD against the base), never the working
@@ -112,32 +115,52 @@ fi
 
 # A bats helper (tests/**/*.bash) is part of the tests that load it: one HEAD adds or changes runs with
 # them, or a case that loads a helper the fix split out never runs on the base (PR #6419, ar-10550).
-git -C "$ROOT" diff --no-renames --name-only --diff-filter=AM "$mb" HEAD -- 'tests/*.bash' |
-  while read -r h; do mkdir -p "$tree/base/${h%/*}" && git -C "$ROOT" show "HEAD:$h" >"$tree/base/$h"; done
+helpers=$(git -C "$ROOT" diff --no-renames --name-only --diff-filter=AM "$mb" HEAD -- 'tests/*.bash')
+# A helper HEAD only adds has no version on the base, so just a changed one needs the run with the base's own.
+runs=head
+[ -z "$(git -C "$ROOT" diff --no-renames --name-only --diff-filter=M "$mb" HEAD -- 'tests/*.bash')" ] || runs="own head"
+
+# lay_helpers <rev>: the base tree holds each of $helpers as <rev> has it, and none that <rev> lacks
+lay_helpers() {
+  local h
+  while read -r h; do
+    [ -n "$h" ] || continue
+    if git -C "$ROOT" cat-file -e "$1:$h" 2>/dev/null; then
+      mkdir -p "$tree/base/${h%/*}"
+      git -C "$ROOT" show "$1:$h" >"$tree/base/$h"
+    else
+      rm -f "$tree/base/$h"
+    fi
+  done <<<"$helpers"
+}
 
 total=0 real=0 ran=0
 while read -r f; do
   ran=$((ran + 1))
   cases "$f" >"$tree/names"
   [ -s "$tree/names" ] || { echo "fail-before: $f: no new or changed case"; continue; }
+  total=$((total + $(wc -l <"$tree/names")))
   mkdir -p "$tree/base/${f%/*}"
   git -C "$ROOT" show "HEAD:$f" >"$tree/base/$f"
-  # One bats run per file over its cases, matched by exact name.
+  # One bats run per file and helper set over its cases, matched by exact name.
   re=$(cut -f1 "$tree/names" | sed 's/[][\.*^$+?(){}|]/\\&/g' | paste -sd'|')
-  (cd "$tree/base/tests" && "$BATS" --tap --print-output-on-failure --filter "^($re)\$" "${f#tests/}") >"$tree/tap" 2>&1 || true
-  echo "--- $f on $short" >&2
-  cat "$tree/tap" >&2
-  while IFS=$'\t' read -r verdict name why; do
-    total=$((total + 1))
-    case $verdict in
-      real) real=$((real + 1)); say="fails on base for the bug's reason" ;;
-      structural) say="fails on base from a missing piece, which does not count: $why" ;;
-      passed) say="passed on base" ;;
-      skipped) say="skipped on base" ;;
-      *) say="did not run on base" ;;
-    esac
-    echo "fail-before: $f: \"$name\": $say"
-  done < <(case_verdicts "$tree/names" "$tree/tap")
+  for run in $runs; do
+    if [ "$run" = own ]; then lay_helpers "$mb"; with=" with the base's own helpers"; else lay_helpers HEAD; with=; fi
+    (cd "$tree/base/tests" && "$BATS" --tap --print-output-on-failure --filter "^($re)\$" "${f#tests/}") >"$tree/tap" 2>&1 || true
+    echo "--- $f on $short$with" >&2
+    cat "$tree/tap" >&2
+    while IFS=$'\t' read -r verdict name why; do
+      case $verdict in
+        real) real=$((real + 1)); say="fails on base for the bug's reason$with" ;;
+        structural) say="fails on base from a missing piece$with, which does not count: $why" ;;
+        passed) say="passed on base$with" ;;
+        skipped) say="skipped on base$with" ;;
+        *) say="did not run on base$with" ;;
+      esac
+      echo "fail-before: $f: \"$name\": $say"
+    done < <(case_verdicts "$tree/names" "$tree/tap")
+    [ "$real" -eq 0 ] || break
+  done
   [ "$real" -eq 0 ] || { echo "fail-before: $f settles the check, so the files after it are not run"; break; }
 done <<<"$files"
 
