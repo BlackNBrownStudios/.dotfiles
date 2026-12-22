@@ -42,7 +42,7 @@ case ${1:-} in
   tools)
     text=$(stage_text base-in tools-build tools; "$self" base)
     paths=(containers/fleet-agent/collect-tools.sh "$src/installation_scripts/base_functions.sh"
-      .local/lib/build-scope.sh .local/lib/crate-links.sh .local/lib/say.sh)
+      .local/lib/build-scope.sh .local/lib/crate-links.sh .local/lib/say.sh "$src/Cargo.toml" "$src/Cargo.lock")
     for toml in "$src"/*/Cargo.toml; do paths+=("${toml%/Cargo.toml}"); done
     # what a crate embeds from outside its directory (a test fixture is read by its tests only)
     while read -r _ p _; do

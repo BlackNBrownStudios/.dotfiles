@@ -285,7 +285,7 @@ key_repo() {
   t=$(key tools)
   mkdir -p "$KEYREPO/tests/fixtures"; echo fixture >"$KEYREPO/tests/fixtures/flow.json"; git -C "$KEYREPO" add -A
   [ "$(key tools)" = "$t" ]
-  for f in .local/src/agent-panel/src/main.rs .local/src/fleet/Cargo.toml .config/agent-stores/stores.json .local/src/installation_scripts/base_functions.sh \
+  for f in .local/src/agent-panel/src/main.rs .local/src/fleet/Cargo.toml .local/src/Cargo.lock .config/agent-stores/stores.json .local/src/installation_scripts/base_functions.sh \
     .local/lib/crate-links.sh .local/src/installation_scripts/packages.conf; do
     echo changed >>"$KEYREPO/$f"; git -C "$KEYREPO" add -A
     [ "$(key tools)" != "$t" ] || fail "$f did not move the tools key"
@@ -301,6 +301,7 @@ collect_tree() {
   mkdir -p "$DOT/.local/src" "$DOT/.local/bin"
   cp -r "$REPO_ROOT/.local/src/installation_scripts" "$DOT/.local/src/"
   cp -r "$REPO_ROOT/.local/lib" "$DOT/.local/"
+  cp "$REPO_ROOT/.local/src/Cargo.toml" "$DOT/.local/src/"
   ln -s ../src/target/release/agent-queue "$DOT/.local/bin/agent-queue"
   local b
   for b in "$@"; do mkdir -p "$DOT/.local/src/${b%/*}" && echo bin >"$DOT/.local/src/$b" && chmod +x "$DOT/.local/src/$b"; done

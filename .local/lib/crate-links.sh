@@ -96,6 +96,16 @@ bin_build_dir() {
   if m=$(bin_crate "$1" "$3"); then printf '%s\n' "$1/$m"; else printf '%s\n' "$2"; fi
 }
 
+# bin_path <checkout> <source dir, relative> <bin> -> the binary a build of <bin> in <source dir> leaves: in
+# the workspace's one target for a member, in the crate's own for one outside it (timebox)
+bin_path() {
+  if ws_member "$1" "${2##*/}"; then
+    printf '%s\n' "$1/.local/src/target/release/$3"
+  else
+    printf '%s\n' "$1/$2/target/release/$3"
+  fi
+}
+
 # ws_member <checkout> <dir name> -> succeeds when .local/src/<dir name> is a member the workspace's
 # Cargo.toml lists; a crate checked out beside them (a submodule, a hand-built one) builds on its own
 ws_member() { grep -qE "^[[:space:]]*\"$2\",?\$" "$1/.local/src/Cargo.toml" 2>/dev/null; }

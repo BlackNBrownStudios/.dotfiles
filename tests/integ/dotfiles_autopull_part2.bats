@@ -74,7 +74,7 @@ load 'dotfiles_autopull'
   mkdir -p "$up/.local/src/newt" "$up/.local/src/installation_scripts"
   printf '[package]\nname = "newt"\n\n[[bin]]\nname = "newt"\n' >"$up/.local/src/newt/Cargo.toml"
   printf '[workspace]\nmembers = [\n    "agent-web",\n    "newt",\n]\n' >"$up/.local/src/Cargo.toml"
-  printf 'local_rust_tools() { printf "%%s\\n" agent-web:.local/src newt:.local/src; }\n' \
+  printf 'local_rust_tools() { printf "%%s\\n" agent-web:.local/src/agent-web newt:.local/src/newt; }\n' \
     >"$up/.local/src/installation_scripts/base_functions.sh"
   git -C "$up" add .local && git -C "$up" commit -qm 'newt' && git -C "$up" push -q origin HEAD:main
   git -C "$PUB" pull -q --ff-only
@@ -153,4 +153,58 @@ load 'dotfiles_autopull'
   assert_line --partial '~: cargo build of kblab failed (exit 101)'
   run cat "$PUB/.local/src/target/release/agent-queue"
   assert_output --partial 'built from f=v2 '
+}
+
+@test "a front whose binary is missing is built by the after round when the pass staged none, so the pull that moves the fronts leaves none dangling (ar-10965)" {
+  rust_tool fleet agent-queue 500 front
+  touch "$SANDBOX/cargo.builds"
+  local bin="$PUB/.local/src/target/release/agent-queue"
+  # The script from before the one workspace stages no front, so its pass leaves each new link dangling and
+  # only its --after-round child is the new script; --after-round alone is that child.
+  rm "$bin"
+  run "$PULL" --after-round
+  assert_success
+  assert_line '~: rebuilt agent-queue (cargo build --release)'
+  assert_called "--bin agent-queue in $(build_dir)/after/src/.local/src/fleet"
+  run cat "$bin"
+  assert_output --partial 'built from f=v1 '
+  # Negative control: a front that has a binary is the staged build's alone.
+  : >"$NOTES_FIXTURE/calls.log"
+  run "$PULL" --after-round
+  assert_success
+  assert_not_called '--bin agent-queue'
+  # A build the pass's staged round failed at this head is not tried again by its after round.
+  rm "$bin"
+  touch "$SANDBOX/cargo.fail"
+  run "$PULL" --now "$PUB"
+  assert_success
+  run grep -c -- '--bin agent-queue' "$NOTES_FIXTURE/calls.log"
+  assert_output 1
+}
+
+@test "a pane on a binary of a member's deleted old target is respawned on the workspace build (ar-10965)" {
+  rust_tool hub-tui hub 500
+  export DOTFILES_AUTOPULL_PROC="$SANDBOX/proc"
+  local d="$SANDBOX/proc/101" src
+  src=$(readlink -f "$PUB/.local/src")
+  mkdir -p "$SANDBOX/hc" "$TMUX_TMPDIR/tmux-$(id -u)" "$d" "$SANDBOX/proc/102"
+  unix_sock "$TMUX_TMPDIR/tmux-$(id -u)/hub"
+  ln -s "$src/hub-tui/target/release/hub (deleted)" "$d/exe"
+  # Negative control: a deleted bin no member declares any more has nothing to move to.
+  ln -s "$src/hub-tui/target/release/agent-action (deleted)" "$SANDBOX/proc/102/exe"
+  ln -s "$SANDBOX/hc" "$d/cwd"
+  ln -s "$SANDBOX/hc" "$SANDBOX/proc/102/cwd"
+  printf '%s\0' "$HOME/.local/bin/hub" >"$d/cmdline"
+  printf 'agent-action\0' >"$SANDBOX/proc/102/cmdline"
+  tmux_script <<'BODY'
+#!/usr/bin/env bash
+printf 'tmux %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
+case " $* " in *' list-panes '*) printf '%s\n' '%1 101 hub:board' '%2 102 hub:old' ;; esac
+exit 0
+BODY
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line '~: restarted tmux pane hub/hub:board on the new hub'
+  assert_called 'respawn-pane -k -t %1 '
+  assert_not_called 'respawn-pane -k -t %2 '
 }

@@ -15,7 +15,7 @@ dot=$1 out=$2
 
 want=()
 while IFS= read -r entry; do
-  want+=("$dot/${entry#*:}/target/release/${entry%%:*}")
+  want+=("$(bin_path "$dot" "${entry#*:}" "${entry%%:*}")")
 done < <(local_rust_tools)
 while IFS=$'\t' read -r _ bin; do
   want+=("$bin")

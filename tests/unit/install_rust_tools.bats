@@ -157,3 +157,16 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
     "cargo build --release --bin timebox in $HOME/.dotfiles/.local/src/timebox" \
     "cargo build --release --bin agent-queue in $HOME/.dotfiles/.local/src/fleet")"
 }
+
+@test "local_rust_tools names each tool's own crate dir, never the workspace root the fleet-worker install key would hash whole (ar-10965)" {
+  source "$REPO_ROOT/.local/lib/crate-links.sh"
+  local entry name dir n=0
+  while IFS= read -r entry; do
+    name=${entry%%:*} dir=${entry#*:}
+    [ -f "$REPO_ROOT/$dir/Cargo.toml" ] && [ "$dir" != .local/src ] || fail "$name lists $dir, not its crate"
+    # The dir a build runs in is the listed one, whichever crate declares the bin.
+    [ "$(bin_build_dir "$REPO_ROOT" "$REPO_ROOT/$dir" "$name")" = "$REPO_ROOT/$dir" ] || fail "$dir does not declare $name"
+    n=$((n + 1))
+  done < <(local_rust_tools)
+  [ "$n" -gt 0 ]
+}

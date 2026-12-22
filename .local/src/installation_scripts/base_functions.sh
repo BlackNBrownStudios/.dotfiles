@@ -478,13 +478,13 @@ install_rust() {
     fi
 }
 
-# The local Rust tools, one name:relative-build-root a line: the one list build_local_rust_tools
-# builds, and what readers outside the installer (home-config's fleet-worker install key) read. The
-# build root is the Cargo workspace (.local/src), whose binaries land in .local/src/target/release, or
-# timebox, a workspace of its own.
+# The local Rust tools, one name:relative-source-dir a line: the one list build_local_rust_tools
+# builds, and what readers outside the installer read. The dir is the crate's own, never the workspace
+# root its binary lands under (bin_path): home-config's fleet-worker role hashes each dir as its install
+# key, and .local/src changes with nearly every merge.
 local_rust_tools() {
-    printf '%s\n' agent-panel:.local/src agent-web:.local/src hub:.local/src hub-cases:.local/src \
-        kblab:.local/src timebox:.local/src/timebox
+    printf '%s\n' agent-panel:.local/src/agent-panel agent-web:.local/src/agent-web hub:.local/src/hub-tui \
+        hub-cases:.local/src/hub-core kblab:.local/src/kblab timebox:.local/src/timebox
 }
 
 # Build local Rust tools that live in the dotfiles and symlink them onto PATH.
@@ -514,19 +514,20 @@ build_local_rust_tools() {
     # shellcheck source=../../lib/crate-links.sh
     . "$HOME/.dotfiles/.local/lib/crate-links.sh"
 
-    local entry name src
+    local entry name src bin
     while IFS= read -r entry; do
         name="${entry%%:*}"
         [[ $# -eq 0 ]] || [[ " $* " == *" $name "* ]] || continue
         src="$HOME/.dotfiles/${entry#*:}"
-        if [[ -n "${FLEET_PREBUILT_TOOLS:-}" && -x "$src/target/release/$name" ]]; then
-            ln -sf "$src/target/release/$name" "$HOME/.local/bin/$name"
+        bin=$(bin_path "$HOME/.dotfiles" "${entry#*:}" "$name")
+        if [[ -n "${FLEET_PREBUILT_TOOLS:-}" && -x "$bin" ]]; then
+            ln -sf "$bin" "$HOME/.local/bin/$name"
             log_info "$name prebuilt -> ~/.local/bin/$name"
             continue
         fi
         log_info "Building $name (cargo build --release --bin $name)..."
-        if ( cd "$(bin_build_dir "$HOME/.dotfiles" "$src" "$name")" && build_slot && "${BUILD_ARGV[@]}" "$name" 7>&- ); then
-            ln -sf "$src/target/release/$name" "$HOME/.local/bin/$name"
+        if ( cd "$src" && build_slot && "${BUILD_ARGV[@]}" "$name" 7>&- ); then
+            ln -sf "$bin" "$HOME/.local/bin/$name"
             log_info "✓ Installed $name -> ~/.local/bin/$name"
         else
             log_warn "$name build failed; existing binary (if any) left in place."
@@ -535,7 +536,6 @@ build_local_rust_tools() {
 
     # A link the checkout tracks into a crate's build (crate_links: agent-queue) is stow's to place, so
     # it gets no ln here, only the build it dangles without.
-    local bin
     while IFS=$'\t' read -r name bin; do
         [[ $# -eq 0 ]] || [[ " $* " == *" $name "* ]] || continue
         src="${bin%/target/release/*}"
