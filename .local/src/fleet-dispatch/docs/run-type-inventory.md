@@ -52,6 +52,7 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet/src/dispatch/ladder.rs` | `item_rollout` | branch | finds a Codex rollout, only for a codex launcher | end_classifier | ar-3981 |
 | `.local/src/fleet/src/dispatch/ladder.rs` | `run_log_verb` | branch | reads the opencode log of a gateway run | harnesses | keep |
 | `.local/src/fleet/src/dispatch/ladder.rs` | `run_result_verb` | branch | a run's result is the trainee patch when one was left | judged_by | keep |
+| `.local/src/fleet/src/dispatch/record.rs` | `world` | branch | records only the claude panel rows | liveness | keep |
 | `.local/src/fleet/src/dispatch/rollup_pass.rs` | `part` | branch | the rollup reads the trainee lane's redo and failed outcomes, the ends keyed by harness:model, and the lane events (src/dispatch/rollup.rs holds the keys) | judged_by | open |
 | `.local/src/fleet/src/dispatch/rollup_pass.rs` | `rollup_verb` | branch | the trainee section of the rollup | judged_by | open |
 | `.local/src/fleet/src/dispatch/runend.rs` | `agy_end` | owner | reads an agy run's log for why it ended | end_classifier | ar-3981 |
@@ -87,9 +88,7 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/queue.sh` | `start_item_launch` | branch | a claude start runs on its account, another harness with its model | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/queue.sh` | `start_item_prep` | branch | starts on claude by default and on a gateway harness when routed; a trainee pass reads an account refusal as its rows | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/queue.sh` | `start_items` | branch | a pass with no route retries through the SPRINT, TRAINEE, BATCH and OTHER floor flags | item_match | keep |
-| `.local/src/fleet-dispatch/lib/restore.sh` | `record_world` | branch | records only the claude panel rows | liveness | keep |
 | `.local/src/fleet-dispatch/lib/restore.sh` | `restore_world` | branch | restores only a running claude item | liveness | keep |
-| `.local/src/fleet-dispatch/lib/restore.sh` | `world_lost` | name | merges the saved panes by their claude session id; no run type is chosen | liveness | keep |
 | `.local/src/fleet-dispatch/lib/settle.sh` | `claude_rows` | branch | reap reads the panel rows whose harness is claude | liveness | ar-3981 |
 | `.local/src/fleet-dispatch/lib/settle.sh` | `process_gone` | branch | the reap witness for a run type whose liveness is `process`: past the grace, no process_match process holds the item | liveness | done |
 | `.local/src/fleet-dispatch/lib/settle.sh` | `process_run_live` | owner | reads /proc for the run type's process_match process of one item | liveness | done |

@@ -63,6 +63,16 @@ pub fn replace_private(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
     r
 }
 
+/// Replace the file's text through `<file>.tmp`, so a reader never sees half of it.
+pub fn replace(p: &Path, body: &str) -> std::io::Result<()> {
+    let tmp = with_suffix(p, ".tmp");
+    let r = fs::write(&tmp, body).and_then(|()| fs::rename(&tmp, p));
+    if r.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    r
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Mode {
     Shared,
