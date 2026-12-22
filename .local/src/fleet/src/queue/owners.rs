@@ -7,7 +7,7 @@
 //! derives it), under the shared lock the store op takes unless the caller passes `--held`.
 
 use super::admit::land_step_refs;
-use super::store;
+use super::{board, store};
 use crate::json::Value;
 use agent_core::caller::base;
 use std::fs;
@@ -523,6 +523,52 @@ pub fn owners<'a>(items: &'a [Item], q: &Ask) -> Result<Vec<&'a Item>, String> {
     Ok(out)
 }
 
+/// The first board row of `mine`, its own or one it `takes:`, that `o` works too and may not share, so a
+/// row never has two items at work (ar-11242: a failed item put back after its row was promoted again ran
+/// beside the new item). Not another phase of its plan: phases may share a row, run side by side or in
+/// after: order, and the phase owner check keeps two items off one phase. None for an ask's resume item,
+/// which shares its asking item's row by design.
+pub fn shared_row(mine: &Item, o: &Item) -> Option<String> {
+    if mine.from.starts_with("ask:") || o.slug == mine.slug {
+        return None;
+    }
+    let row = std::iter::once(mine.row.clone())
+        .chain(words(&mine.takes))
+        .find(|r| !r.is_empty() && o.works_row(r))?;
+    let (phases, theirs) = (words(&mine.phases), words(&o.phases));
+    let sibling = !mine.plan.is_empty()
+        && o.plan == mine.plan
+        && !phases.is_empty()
+        && !theirs.is_empty()
+        && !theirs.iter().any(|p| phases.contains(p));
+    (!sibling).then_some(row)
+}
+
+/// The item a queued `mine` waits behind, and the row they share: a running or review one, and of two
+/// queued ones the newer. Never one that waits on `mine` down its after: chain, which would hold both
+/// for ever.
+pub fn row_ahead<'a>(items: &'a [Item], mine: &Item) -> Option<(&'a Item, String)> {
+    items.iter().find_map(|o| {
+        let row = shared_row(mine, o)?;
+        let ahead = o.state != "queued" || (&o.queued, &o.slug) > (&mine.queued, &mine.slug);
+        (ahead && !waits_on(items, o, &mine.slug)).then_some((o, row))
+    })
+}
+
+/// `o` waits on `slug`, directly or down the after: chain of the active items.
+fn waits_on(items: &[Item], o: &Item, slug: &str) -> bool {
+    board::walk(&o.slug, &[slug.to_string()], |level| {
+        let afters =
+            |it: &Item| -> Vec<String> { it.after.split_whitespace().map(String::from).collect() };
+        items
+            .iter()
+            .filter(|it| level.contains(&it.slug))
+            .map(|it| (it.slug.clone(), afters(it)))
+            .collect()
+    })
+    .is_some()
+}
+
 /// overlaps: `<id><TAB><slug><TAB><state><TAB><sessions>` for each row id an item works or
 /// takes, none of `me` (the item filing) and none of their plans or `own_plan` (one plan's phases
 /// share words by design).
@@ -665,6 +711,49 @@ mod tests {
             .into_iter()
             .map(|it| it.slug.clone())
             .collect()
+    }
+
+    #[test]
+    fn a_queued_item_waits_behind_the_one_ahead_on_its_row() {
+        let head = |slug: &str, at: &str, more: &str| {
+            item(
+                &format!("slug: {slug}\nrow: a:ar-1\nqueued: {at}\n{more}"),
+                "t",
+            )
+        };
+        let ahead = |mine: &Item, other: Item| {
+            row_ahead(&[mine.clone(), other], mine).map(|(o, _)| o.slug.clone())
+        };
+        let (old, new) = (head("old", "1", ""), head("new", "2", ""));
+        assert_eq!(ahead(&old, new.clone()).as_deref(), Some("new"));
+        assert_eq!(
+            ahead(&new, old.clone()),
+            None,
+            "the older one does not hold"
+        );
+        let mut review = old.clone();
+        review.state = "review".into();
+        assert_eq!(ahead(&new, review).as_deref(), Some("old"), "at work holds");
+        let takes = head("t", "1", "row: a:ar-2\ntakes: a:ar-1");
+        assert_eq!(ahead(&takes, new.clone()).as_deref(), Some("new"));
+        let chain = [
+            old.clone(),
+            head("new", "2", "after: mid"),
+            head("mid", "0", "after: x old"),
+        ];
+        assert!(row_ahead(&chain, &old).is_none(), "it would never start");
+        let phase =
+            |slug: &str, at: &str, n: &str| head(slug, at, &format!("plan: p.md\nphases: {n}"));
+        let (p1, p2) = (phase("p1", "1", "1"), phase("p2", "2", "2"));
+        assert_eq!(ahead(&p1, p2), None, "phases of a plan share its row");
+        let again = phase("p1-2", "2", "1");
+        assert_eq!(
+            ahead(&p1, again).as_deref(),
+            Some("p1-2"),
+            "one phase twice"
+        );
+        let resume = head("res", "1", "from: ask:x1");
+        assert_eq!(ahead(&resume, new), None, "it shares the asker's row");
     }
 
     #[test]
