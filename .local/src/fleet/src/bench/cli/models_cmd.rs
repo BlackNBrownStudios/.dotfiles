@@ -5,7 +5,7 @@
 //!   --sessions FILE [--moved JSON]`: models_json's object, compact. items are models_items' cut,
 //!   one JSON value a line, each tagged `canary` by the caller (a mode's `item_match` is jq), then
 //!   `{"ok":true}`, whose absence fails the op (the cut died); calls is the runner call ledger's
-//!   path, read with its rotations under `--by role`; outcomes outcomes_latest's rows, one per
+//!   path, read with its rotations when `--by` has role and not class; outcomes outcomes_latest's rows, one per
 //!   session; sessions source_attr's `.sessions`; `--moved` ci_moved's map; a lane log, voids
 //!   or CI file that cannot be read has no rows.
 //! - `models-table --by LIST`: the rows of models_section's table, from that object on stdin.

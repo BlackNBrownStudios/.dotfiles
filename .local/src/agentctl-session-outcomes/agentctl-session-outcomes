@@ -282,7 +282,6 @@ cmd_run_line_row_jq() {
           final: $row.final,
           transcript: ($m != null),
           edits: $row.edits,
-          # a runner session the usage store has no price for takes its calls' from the ledger
           cost_usd: ($row.cost_usd // $call.cost_usd),
           cost_by_model: ($row.cost_by_model // null),
           cost_src: ($row.cost_src // (if $row.cost_usd == null and $call.cost_usd then "harness" else null end)),
