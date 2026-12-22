@@ -34,7 +34,7 @@ getfacl "$(lsusb -d 057e:0337 | awk '{sub(":", "", $4); print "/dev/bus/usb/" $2
 
 | Symptom | Fix |
 | --- | --- |
-| Slippi Launcher is not in the app menu | The entry is hidden while `~/Applications/Slippi-Launcher.AppImage` is missing: run the module. If the file is there, link the entry with `dotfiles-deploy --missing` |
+| Slippi Launcher is not in the app menu | The entry is hidden while `~/Applications/Slippi-Launcher.AppImage` is missing: run the module. If the file is there, link the entry with `dotfiles-deploy --apply --missing` |
 | The module stops on a checksum mismatch | The download was damaged or changed. Run it again; if it repeats, compare `SLIPPI_SHA256` in `install_arch.sh` with the digest on the release page |
 | The launcher does not start | Run `~/Applications/Slippi-Launcher.AppImage` in a terminal and read the error |
 | `lsusb` does not list the adapter | It is in PC mode, or the black USB plug is out |
