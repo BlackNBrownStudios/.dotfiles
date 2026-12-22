@@ -983,7 +983,8 @@ fn print_once(req: Option<tabreq::Req>) -> i32 {
     let (tx, _rx) = mpsc::channel();
     let mut a = App::new(tab.unwrap_or(Tab::Home), tx);
     a.p.no_color = true;
-    let mut out = std::io::stdout().lock();
+    // Never `.lock()`: the reads run on threads this one joins, and one that prints would deadlock.
+    let mut out = std::io::stdout();
     if let Some(code) = printonce::print_front_tab(&mut a, o, &mut out) {
         return code;
     }
