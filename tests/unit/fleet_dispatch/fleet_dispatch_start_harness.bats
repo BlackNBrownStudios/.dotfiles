@@ -240,7 +240,7 @@ trainee_start_ready() {
   printf '#!/usr/bin/env bash\necho "%s $*" >> %q\n' agent-queue "$pane/log" > "$pane/agent-queue"
   printf '#!/usr/bin/env bash\n[ "$1" != record-end ] || exec %q "$@"\n[ "$1" != canary-close ] || echo "fleet-dispatch $*" >> %q\necho "no queue item"\n' "$REPO_ROOT/.local/bin/fleet-dispatch" "$pane/log" > "$pane/fleet-dispatch"
   chmod +x "$pane"/*
-  PATH="$pane:$PATH" bash -c "${line#* :: }" >/dev/null
+  FLEET_TOOL_STUBS="$pane" PATH="$pane:$PATH" bash -c "${line#* :: }" >/dev/null
   run cat "$pane/log"
   assert_line --index 0 'fleet-bench canary start c-7'
   assert_line --index 1 'srt key=none'
