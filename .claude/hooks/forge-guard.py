@@ -104,10 +104,9 @@ def git(top, *args):
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
-def segments(cmd, redirects=False):
+def segments(cmd):
     """The command in order: each simple command as a word list (redirections dropped), and each
-    separator as its token, so the caller can scope a subshell's cd. Backticks split like `;`.
-    With redirects, each output redirection is also a `[">", target]` word list of its own."""
+    separator as its token, so the caller can scope a subshell's cd. Backticks split like `;`."""
     text = cmd.replace("\\\n", " ").replace("\n", " %s " % NL).replace("`", " ; ")
     lex = shlex.shlex(text, posix=True, punctuation_chars=True)
     lex.whitespace_split = True
@@ -123,15 +122,13 @@ def segments(cmd, redirects=False):
         elif comment:
             continue
         elif skip:
-            if redirects and ">" in skip:
-                yield [">", tok]
             skip = False
         elif tok.startswith("#"):
             comment = True
         elif tok and set(tok) <= set("<>&|") and ("<" in tok or ">" in tok):
             if seg and seg[-1].isdigit():
                 seg.pop()  # the 2 of 2>&1
-            skip = tok  # the next token is the redirection target
+            skip = True  # the redirection target
         else:
             seg.append(tok)
     if seg:
@@ -433,11 +430,11 @@ def check(head, argv, env, cwd):
     return None
 
 
-def reason(cmd, cwd, check=check, redirects=False):
+def reason(cmd, cwd, check=check):
     """The first refusal check(head, argv, env, cwd) gives a simple command of cmd, walked in
     order with its directory tracked. checkout-guard.py walks with its own check."""
     subshells, dirs = [], []
-    for seg in segments(_strip_heredocs()(cmd), redirects):
+    for seg in segments(_strip_heredocs()(cmd)):
         if isinstance(seg, str):
             for ch in seg:
                 if ch == "(":
@@ -462,11 +459,11 @@ def reason(cmd, cwd, check=check, redirects=False):
         elif head in SHELLS:
             c = next((j for j, a in enumerate(argv[1:], 1) if re.fullmatch(r"-[a-z]*c[a-z]*", a)), None)
             if c is not None and c + 1 < len(argv):
-                r = reason(argv[c + 1], cwd, check, redirects)
+                r = reason(argv[c + 1], cwd, check)
             else:
                 r = check(head, argv, env, cwd)  # `bash <script>`: release-guard reads the script
         elif head == "eval":
-            r = reason(" ".join(argv[1:]), cwd, check, redirects)
+            r = reason(" ".join(argv[1:]), cwd, check)
         else:
             r = check(head, argv, env, cwd)
         if r:

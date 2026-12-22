@@ -411,3 +411,26 @@ EOS
   run run_guard 'let x=1; -executeMethod ' /tmp
   allowed
 }
+
+@test "a .md put at the top of the plan store by redirect or tee is denied (ar-9974)" {
+  ln -s "$REPO/.claude/skills/workstreams/one-shot" "$CLAUDE_SKILLS/one-shot"
+  for c in $'cat > ~/.agent/plans/ar-1-pr.md <<\'E\'\nbody\nE' 'echo x >>$HOME/.agent/plans/note.md' \
+    'echo x >| /home/u/.agent/plans/note.md' 'echo x | tee -a ~/.agent/plans/note.md' \
+    'cat > ~/.agent/plans/pr-$(date +%s).md' 'cat > ~/.agent/plans/pr-`date +%F`.md'; do
+    run run_guard "$c"
+    denied
+    assert_output --partial 'one-shot'
+    assert_output --partial '~/.claude/plans/<slug>.md'
+  done
+}
+
+@test "a plan write below the top, a non-md, a read and a move out of the top all pass" {
+  ln -s "$REPO/.claude/skills/workstreams/one-shot" "$CLAUDE_SKILLS/one-shot"
+  for c in 'cat > ~/.agent/plans/dotfiles/ar-1.md' 'echo x >> ~/.agent/plans/_live/ar-1.md' \
+    'echo x > ~/.agent/plans/$(basename "$PWD")/ar-1.md' 'echo x > ~/.agent/plans/list.txt' \
+    'grep ">" ~/.agent/plans/note.md' 'cat ~/.agent/plans/note.md > /tmp/note.md' \
+    'mv -n ~/.agent/plans/note.md ~/.agent/plans/_archive/_root/note.md' 'git commit -m "no > ~/.agent/plans/x.md"'; do
+    run run_guard "$c"
+    allowed
+  done
+}

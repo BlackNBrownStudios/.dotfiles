@@ -104,7 +104,20 @@ if [ -d "$LIVE_DIR" ]; then
   done 3< <(find "$LIVE_DIR" -maxdepth 1 -type f -name '*.md' -mtime +"$LIVE_DAYS" -print0 | sort -z)
 fi
 
-# 3. Special case: .dotfiles -> dotfiles
+# 3. Loose .md files at the root
+shopt -s nullglob
+loose=("$PLANS_DIR"/*.md)
+shopt -u nullglob
+if [ "${#loose[@]}" -gt 0 ]; then
+  echo "=== loose .md files at root ==="
+  printf '  %s\n' "${loose[@]}"
+  if confirm "  move all -> _archive/_root/ ?"; then
+    mkdir -p "$ARCHIVE_DIR/_root"
+    mv "${loose[@]}" "$ARCHIVE_DIR/_root/"
+  fi
+fi
+
+# 4. Special case: .dotfiles -> dotfiles
 if [ -d "$PLANS_DIR/.dotfiles" ]; then
   echo "=== merge .dotfiles/ into dotfiles/ ==="
   if confirm "  move .dotfiles/* into dotfiles/ ?"; then
@@ -117,7 +130,7 @@ if [ -d "$PLANS_DIR/.dotfiles" ]; then
   fi
 fi
 
-# 4. Idle plans: a phase still open and untouched more than $LIVE_DAYS days, anywhere but _archive.
+# 5. Idle plans: a phase still open and untouched more than $LIVE_DAYS days, anywhere but _archive.
 # Listed, never moved: ticking a landed phase and marking the rest `[-]` with its row (planning.md,
 # Phases) is a judgment, and once every phase is done step 2 archives a _live plan.
 echo "=== open plans untouched more than ${LIVE_DAYS}d (tick, mark [-] with a row, or supersede) ==="

@@ -69,34 +69,3 @@ allowed() { assert_success; assert_output ''; }
   run bash -c "jq -nc '{tool_name:\"Read\", tool_input:{file_path:\"/x\"}}' | python3 '$WALKER'"
   allowed
 }
-
-@test "a .md put at the top of the plan store by redirect, tee or Write is denied" {
-  # The guard resolves ~ against HOME, so the store is this test's own.
-  export HOME="$BATS_TEST_TMPDIR/home"
-  mkdir -p "$HOME/.agent/plans/_live" "$HOME/.agent/plans/dotfiles"
-  local c
-  for c in $'cat > ~/.agent/plans/ar-1-pr.md <<\'E\'\nbody\nE' 'echo x >> "$HOME/.agent/plans/note.md"' \
-    'echo x | tee -a ~/.agent/plans/note.md' 'cd ~/.agent/plans && printf x > note.md' \
-    "bash -c 'echo x > ~/.agent/plans/note.md'" 'echo x > ~/.agent/plans/$slug-pr.md'; do
-    run at "$c"
-    denied
-  done
-  assert_output --partial 'write it under /tmp'
-  run bash -c 'jq -nc --arg p "$HOME/.agent/plans/note.md" "{tool_name:\"Write\", tool_input:{file_path:\$p, content:\"x\"}}" | python3 "$1"' _ "${WALKER%/*}/shared-state-guard.py"
-  denied
-}
-
-@test "a plan store write below the top, a non-md, a read and a move out all pass" {
-  export HOME="$BATS_TEST_TMPDIR/home"
-  mkdir -p "$HOME/.agent/plans/_live" "$HOME/.agent/plans/dotfiles"
-  local c
-  for c in 'echo x > ~/.agent/plans/_live/ar-1.md' 'echo x > ~/.agent/plans/dotfiles/ar-1.md' \
-    'echo x >> ~/.agent/plans/approved.jsonl' 'cat ~/.agent/plans/note.md > /tmp/note.md' \
-    'mv ~/.agent/plans/note.md ~/.agent/plans/_archive/' 'git commit -m "cat > ~/.agent/plans/x.md"' \
-    'cd ~/.agent/plans && ls > /tmp/list.md'; do
-    run at "$c"
-    allowed
-  done
-  run bash -c 'jq -nc --arg p "$HOME/.agent/plans/_live/ar-1.md" "{tool_name:\"Write\", tool_input:{file_path:\$p, content:\"x\"}}" | python3 "$1"' _ "${WALKER%/*}/shared-state-guard.py"
-  allowed
-}
