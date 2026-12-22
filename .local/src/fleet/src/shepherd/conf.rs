@@ -5,7 +5,7 @@
 
 use super::ledger;
 use super::Ctx;
-use crate::acct::accounts::env_set;
+use crate::env_set;
 use std::path::PathBuf;
 
 const ENV_DEFAULTS: &str = include_str!("defaults.conf");

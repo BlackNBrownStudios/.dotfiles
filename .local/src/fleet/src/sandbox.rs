@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use agent_core::paths::state_dir;
 
-use crate::acct::accounts::env_set;
+use crate::env_set;
 use crate::json::{self, Value};
 use crate::var;
 
@@ -591,7 +591,7 @@ fn which(name: &str, cwd: &Path) -> Option<PathBuf> {
         let p = cwd.join(name);
         return p.is_file().then_some(p);
     }
-    crate::acct::accounts::which(name)
+    crate::which(name)
 }
 
 pub fn on_path(name: &str) -> bool {

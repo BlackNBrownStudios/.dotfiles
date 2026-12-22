@@ -4,10 +4,11 @@
 //! The probe: claude -p "Reply with the word ok" --model haiku, on the new token, so a token that
 //! cannot run a call is never stored (PIPELINES.md lists it under this file).
 
-use super::accounts::{which, write_new, Ctx};
+use super::accounts::{write_new, Ctx};
 use super::token::{acct_token, rbw_get, rbw_unlocked, TOKEN_ENTRY, TOKEN_HEAD};
 use crate::clock;
 use crate::signals;
+use crate::which;
 use agent_core::conf::shell_quote;
 use std::fs;
 use std::io::Write;
@@ -324,7 +325,7 @@ fn setup_one(c: &Ctx, name: &str, dir: &str, renew: bool) -> bool {
 fn keep(tmp: &Tmp, name: &str, email: &str, tok: &str) -> Result<String, String> {
     if ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]
         .iter()
-        .any(|v| super::accounts::env_set(v).is_some())
+        .any(|v| crate::env_set(v).is_some())
     {
         return Err("ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN is set, so the call would not bill the subscription; unset it and re-run".into());
     }
