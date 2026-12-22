@@ -5,6 +5,7 @@
 //! worst first are that tool's `worst`, which the hub does not draw.
 
 use fleet_tools::outcome_rows;
+use fleet_tools::session_outcomes::headless::plain_id;
 
 use crate::session_actions::{argv, Runner};
 use crate::text::cap;
@@ -26,12 +27,7 @@ pub(crate) fn in_process(argv: &[String]) -> Option<Result<String, String>> {
 /// One session's card as `agentctl-session-outcomes card` words it. The id is checked first, so
 /// nothing but a session id reaches the command line.
 pub fn card(runner: &dyn Runner, session_id: &str) -> Result<String, String> {
-    let ok = session_id.len() >= 8
-        && session_id.len() <= 64
-        && session_id
-            .chars()
-            .all(|c| c.is_ascii_hexdigit() || c == '-');
-    if !ok {
+    if !(8..=64).contains(&session_id.len()) || !plain_id(session_id) {
         return Err(format!("not a session id: {}", cap(session_id, 40)));
     }
     runner.run(&argv(&[CLI, "card", session_id]))
@@ -66,10 +62,13 @@ mod tests {
             fake.calls.borrow()[0],
             "agentctl-session-outcomes card 6f296b73"
         );
+        for id in ["ses_eval1797559834949160756", "agy_1797803435238799570"] {
+            assert_eq!(card(&fake, id).unwrap(), "card text", "{id}");
+        }
         for bad in ["6f29", "--json", "6f296b73; rm -rf /", "../../etc/passwd"] {
             assert!(card(&fake, bad).is_err(), "{bad}");
         }
-        assert_eq!(fake.calls.borrow().len(), 1, "a refused id runs nothing");
+        assert_eq!(fake.calls.borrow().len(), 3, "a refused id runs nothing");
     }
 
     #[test]

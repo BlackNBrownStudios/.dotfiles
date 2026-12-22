@@ -35,6 +35,7 @@ pub mod cases;
 pub mod chain;
 pub mod ci;
 pub mod class_history;
+pub mod conversation;
 pub mod costs;
 pub mod count_line;
 pub mod deliverables;
