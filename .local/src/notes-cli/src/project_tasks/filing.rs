@@ -1015,7 +1015,7 @@ pub(super) fn file_via(
     };
     commit_filing(log, name, &src, &rest, &dest, &filed)?;
     report_filing(p, name, how, &line, &dest, &filed);
-    warn_long(open_rows(&filed.written));
+    warn_filed(&filed);
     Ok(0)
 }
 
@@ -1261,6 +1261,18 @@ fn commit_filing(
         ),
     );
     Ok(())
+}
+
+/// [`warn_long`] on what the filing leaves: the rows it wrote, or the row it joined, whose brief
+/// took the line's details.
+fn warn_filed(filed: &Filed) {
+    match filed.dup_id.as_deref() {
+        Some(id) => {
+            let joined = |l: &str| md::row_id(l).as_deref() == Some(id);
+            warn_long(edited_agent_row(&filed.new_dest, joined))
+        }
+        None => warn_long(open_rows(&filed.written)),
+    }
 }
 
 /// The `filed` or `dup` ingest event, and what a caller reads on stdout: the line, the twin it

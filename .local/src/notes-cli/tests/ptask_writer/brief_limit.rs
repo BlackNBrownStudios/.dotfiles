@@ -181,6 +181,30 @@ fn a_row_held_in_the_inbox_is_warned_about_and_so_is_its_filing() {
     quiet(&o);
 }
 
+/// A line filed onto an open row adds its details to that row's brief, which is the one judged.
+#[test]
+fn a_filing_that_joins_a_row_is_warned_about_when_the_joined_brief_is_over() {
+    let h = Home::new("limit-join");
+    let row = "fix(ui): the menu is slow #size/s";
+    ok(&agent(&h, &["add", row, "--detail", &brief(700)]));
+    let join = |line: &str, ctx: &str| {
+        let o = agent(&h, &["add", line, "--detail", ctx]);
+        assert_eq!(o.status.code(), Some(4), "{}", err(&o));
+        quiet(&o);
+        let words = line.split(" #").next().unwrap();
+        agent(&h, &["file", words, "--dup", "dm-1"])
+    };
+    // NEGATIVE CONTROL: the joined brief still fits.
+    let o = join("fix(db): vacuum locks the table #size/l", "src: a");
+    ok(&o);
+    quiet(&o);
+    let src = format!("src: {}", "b".repeat(200));
+    let o = join("fix(net): the proxy drops idle sockets #size/l", &src);
+    ok(&o);
+    assert!(err(&o).contains(KEY), "{}", err(&o));
+    assert!(err(&o).contains("the menu is slow"), "{}", err(&o));
+}
+
 /// The human's row is never judged, and neither is a queue item's own story row.
 #[test]
 fn a_row_the_judge_never_reads_is_not_warned_about() {
