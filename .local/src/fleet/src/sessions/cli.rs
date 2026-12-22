@@ -131,7 +131,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "overdue" => overdue_op(c),
         "nudged" | "escalated" | "mark" | "mark-close" | "mark-release" | "escalate" | "label" => {
             only(c, &[])?;
-            with_conf(c, |c, conf| verbs::ledger(conf, &c.op, &c.words))
+            with_conf(c, |c, conf| Ok(verbs::ledger(conf, &c.op, &c.words)))
         }
         "bucket" | "finished" | "blockers" => with_conf(c, bucket_op),
         "live-wait" | "watched-gate" | "resume-killed-gate" => with_conf(c, waits_op),

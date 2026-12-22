@@ -663,7 +663,7 @@ seed_live() {
   cp "$doc" "$SANDBOX/before.json"
   FLEET_CHAT_CLOSE_H=x run "$REPO_ROOT/.local/bin/fleet-sessions" --write
   assert_failure 1
-  assert_output --partial '--chat-close-h "x" is not a number'
+  assert_output --partial 'FLEET_CHAT_CLOSE_H "x" is not a number'
   cmp "$doc" "$SANDBOX/before.json"
 }
 

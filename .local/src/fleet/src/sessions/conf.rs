@@ -423,10 +423,13 @@ mod tests {
     /// The line a bash lib sets `key` by, under .local/lib, with this default in it.
     #[test]
     fn a_default_a_shared_lib_sets_too_is_that_libs() {
-        const MAIN: &str = include_str!("../../../../lib/main-state.sh");
-        const HOSTS: &str = include_str!("../../../../lib/fleet-hosts.sh");
-        const PHASES: &str = include_str!("../../../../lib/plan-phases.sh");
-        const PANEL: &str = include_str!("../../../../lib/fleet-worker-panel.sh");
+        const MAIN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/main-state.sh");
+        const HOSTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/fleet-hosts.sh");
+        const PHASES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/plan-phases.sh");
+        const PANEL: &str = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../lib/fleet-worker-panel.sh"
+        );
         let cache = agent_core::paths::cache_home();
         for (lib, key, line) in [
             (MAIN, "MAIN_CACHE", ": \"${MAIN_CACHE:={}}\""),
@@ -435,9 +438,10 @@ mod tests {
             (PHASES, "BOARD_GATED_RE", "BOARD_GATED_RE='{}'"),
             (PANEL, "FLEET_GATE_LOGS", ": \"${FLEET_GATE_LOGS:={}}\""),
         ] {
+            let text = std::fs::read_to_string(lib).unwrap();
             let want = line.replace("{}", &ENV.of(key).unwrap());
             let want = want.replace(&*cache.to_string_lossy(), "${XDG_CACHE_HOME:-$HOME/.cache}");
-            assert!(lib.lines().any(|l| l == want), "no bash lib line {want}");
+            assert!(text.lines().any(|l| l == want), "{lib} has no line {want}");
         }
     }
 

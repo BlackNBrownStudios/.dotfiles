@@ -47,8 +47,8 @@ pub fn main(args: &[String]) -> i32 {
         "stages" => stages,
         "mark" => mark,
         "escalate" => |c, w| as_holder(c, "escalate", w),
-        "nudged" => |c, w| said(ledger(c, "nudged", w)),
-        "label" => |c, w| said(ledger(c, "label", w)),
+        "nudged" => |c, w| ledger(c, "nudged", w),
+        "label" => |c, w| ledger(c, "label", w),
         v => {
             eprintln!("fleet-sessions: unknown verb: {v} ({VERBS})");
             return EX_USAGE;
@@ -177,7 +177,7 @@ fn mark(conf: &Conf, words: &[String]) -> i32 {
 /// A ledger write is the shepherd acting: only the pass holding its lease may (fleet-shepherd holds).
 fn as_holder(conf: &Conf, op: &str, words: &[String]) -> i32 {
     match crate::status(Command::new(conf.local.join("bin/fleet-shepherd")).arg("holds")) {
-        Ok(s) if s.success() => said(ledger(conf, op, words)),
+        Ok(s) if s.success() => ledger(conf, op, words),
         Ok(s) => s.code().unwrap_or(1),
         Err(e) => {
             eprintln!("fleet-sessions: fleet-shepherd holds: {e}");
@@ -186,21 +186,20 @@ fn as_holder(conf: &Conf, op: &str, words: &[String]) -> i32 {
     }
 }
 
-/// The ledger verb `op` (ledger.rs, where each rule and its why live); Err is its usage.
-pub(super) fn ledger(conf: &Conf, op: &str, words: &[String]) -> Result<i32, String> {
+/// The ledger verb `op` (ledger.rs, where each rule and its why live); a call missing its words says its
+/// usage and exits 2.
+pub(super) fn ledger(conf: &Conf, op: &str, words: &[String]) -> i32 {
     let l = conf.ledger();
     let word = |i: usize| words.get(i).map_or("", String::as_str);
     if op == "label" {
         let live = Live::read(&conf.panel);
-        return Ok(
-            match l.label(word(0), words.get(1..).unwrap_or(&[]), &live) {
-                Ok(labels) => {
-                    crate::call::emit(labels);
-                    0
-                }
-                Err(why) => refused(why),
-            },
-        );
+        return match l.label(word(0), words.get(1..).unwrap_or(&[]), &live) {
+            Ok(labels) => {
+                crate::call::emit(labels);
+                0
+            }
+            Err(why) => refused(why),
+        };
     }
     let usage = match op {
         "mark-close" => "mark --close <sid>",
@@ -212,17 +211,18 @@ pub(super) fn ledger(conf: &Conf, op: &str, words: &[String]) -> Result<i32, Str
     };
     let (sid, fact) = (word(0), word(1));
     if sid.is_empty() || (fact.is_empty() && !matches!(op, "mark-close" | "mark-release")) {
-        return Err(format!("usage: fleet-sessions {usage}"));
+        eprintln!("usage: fleet-sessions {usage}");
+        return EX_USAGE;
     }
     let done = match op {
-        "nudged" => return Ok(i32::from(!l.nudged(sid, fact))),
-        "escalated" => return Ok(i32::from(!l.escalated(sid, fact))),
+        "nudged" => return i32::from(!l.nudged(sid, fact)),
+        "escalated" => return i32::from(!l.escalated(sid, fact)),
         "mark-close" => l.mark_close(sid, now()),
         "mark-release" => l.mark_release(sid, now()),
         "mark" => l.mark(sid, fact, now()),
         _ => l.escalate(sid, fact, &conf.bench, now()),
     };
-    Ok(done.map_or_else(refused, |()| 0))
+    done.map_or_else(refused, |()| 0)
 }
 
 fn refused(Refused(code, why): Refused) -> i32 {

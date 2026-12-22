@@ -52,8 +52,14 @@ pub fn this_host() -> String {
 /// Another machine holds the fleet lease: `fleet-lease held` says 1 only then, 2 with no holder known.
 pub fn lease_elsewhere() -> bool {
     const HELD_ELSEWHERE: i32 = 1; // mechanism: fleet-lease held's exit code
-    use crate::ask::sys::{run, Opt};
-    run(&[&lease_tool(), "held"], &Opt::silent()).code == HELD_ELSEWHERE
+    let held = crate::status(
+        Command::new(lease_tool())
+            .arg("held")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    );
+    held.is_ok_and(|s| s.code() == Some(HELD_ELSEWHERE))
 }
 
 /// The fleet lease tool: FLEET_LEASE, else `fleet-lease`.
