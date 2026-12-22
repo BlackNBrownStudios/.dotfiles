@@ -21,9 +21,13 @@
 
 pub mod backfill;
 pub mod changelog;
+mod check;
+pub mod export;
+pub mod langfuse;
 pub mod registry;
 pub mod requests;
 pub mod session;
+pub mod spend;
 pub mod tokens;
 pub mod transcript;
 
@@ -37,6 +41,9 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("changelog", changelog::run),
     ("backfill", backfill::run),
     ("tokens", tokens::run),
+    ("langfuse", langfuse::run),
+    ("spend", spend::run),
+    ("export", export::run),
 ];
 
 /// agent-usage has no store ops: `store` is a usage error, as any other unknown verb is.

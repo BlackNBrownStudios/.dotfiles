@@ -678,7 +678,7 @@ mod tests {
     }
 
     /// One item in each queue state (r1 running two hours with no session: stuck), an old done
-    /// item a link may name, an agent and a human backlog row and an inbox line, served as `asked`.
+    /// item a link may name, an agent and a human board row and an inbox line, served as `asked`.
     fn staged_answer(asked: &str, query: &[(&str, &str)]) -> Value {
         staged_over(STAGED_QUEUE, asked, query)
     }

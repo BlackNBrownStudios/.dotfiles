@@ -11,8 +11,8 @@
 #   fleet-dispatch route [--dry-run] move each unowned row by its row_state: a shaping item, the human sheet, a gate tag or a story link; it posts no ask (cmd_route; each run pass does)
 #   fleet-dispatch fill [--dry-run] [--json] [--wake]  promote picked board rows into agent-queue; --dry-run lists them; --wake is fleet-promote.path's promote on a board save
 #   fleet-dispatch promote --project P [--profile X] [--agent] [--restart] [--tags T] (--raw LINE | --row ID)  queue one board row as it stands: the Board tab's Start (--raw), or by its id (--row); an off project's row is refused (only start --now takes one); --tags rides on the item; --restart takes a started row no live item holds (row_restart)
-#   fleet-dispatch pull-after [--queue-only] ID  promote, and start unless normal, low or --queue-only, the open rows gated #after/ID: agent-queue runs it when ID's item closes ok, and a pass runs it --queue-only for a row closed with no item (pull_closed_after)
-#   fleet-dispatch row-tries P LANE KEY [ITEM]  the failed runs row KEY has left before its failures hold it (in_force), ITEM's own records left out
+#   fleet-dispatch pull-after [--queue-only] ID  promote, and start unless normal, low or --queue-only, the open rows gated #after/ID: a kick or a pass runs it on the event agent-queue leaves when ID's item closes ok (serve_events), and a pass runs it --queue-only for a row closed with no item (pull_closed_after)
+#   fleet-dispatch serve-events      run what agent-queue asked for since the last read: start --item an item, or pull-after a row; a kick and each run pass call it (src/dispatch/events.rs)
 #   fleet-dispatch reap              settle items whose session is gone; a row whose #ask/ gate was answered another way is held or dropped, one on a cancelled ask closes on its done item's merged PR, follows the ask it joined, or is asked again
 #   fleet-dispatch headroom [--json] [--live]  how many more queue items could start now, and the margin under each limit; the last pass's while it is under DISPATCH_KEPT_MIN old, --live reads now; off the fleet lease holder it runs on the holder
 #   fleet-dispatch starved           rc 1 naming an urgent or high queue item no pass has started in DISPATCH_STARVED_MIN,
@@ -50,9 +50,9 @@
 #       (--item SLUG | --brief FILE --row KEY [--mode plan] [--now] [--cwd REPO]
 #        | --resume ID --session NAME --cwd DIR [--server S] [--window NAME] [--item SLUG] [--prompt TEXT])
 #       [--host W]                   start ONE session the way every agent must: see cmd_start
-#   fleet-dispatch hosts [--json] [--live]  each fleet worker from the newest probe's snapshot (HOSTS_SNAP, a pass's or a kick's) while it is under DISPATCH_KEPT_MIN old: placed or not, run units, load, and why it takes no session; --live reads now, with who holds the fleet lease, stuck starts, and (text only) each project with queued items no worker can take, and why; off the fleet lease holder it runs on the holder
+#   fleet-dispatch hosts [--json] [--live]  each fleet worker, then this machine while it holds the fleet lease, from the newest probe's snapshot (HOSTS_SNAP, a pass's or a kick's) while it is under DISPATCH_KEPT_MIN old: placed or not, run units, load, and why it takes no session; --live reads now, with who holds the fleet lease, stuck starts, and (text only) each project with queued items no worker can take, and why; off the fleet lease holder it runs on the holder
 #   fleet-dispatch harness-ready H...  each headless harness this machine runs as a fleet worker, else "H: why" (probe_hosts asks it on each worker)
-#   fleet-dispatch mem                 this machine's memory as a start reads it: MemTotal, MemAvailable, its k3s pods', its user slice's limit and use, the lease singletons' reserve, the slice's tmpfs, then each dispatched session's memory and age (probe_hosts asks it on each worker, holder_room here)
+#   fleet-dispatch mem                 this machine's memory as a start reads it: MemTotal, MemAvailable, its k3s pods', its user slice's limit and use, the lease singletons' reserve, the slice's tmpfs, then each dispatched session's memory and age (probe_hosts asks it on each worker, and on the holder; holder_room here)
 #   fleet-dispatch kit                 the launchers this machine runs a fleet session on (claude, codex, opencode, agy) and srt when it can hold a run (probe_hosts and start --host ask it on each worker)
 #   fleet-dispatch lane-sandbox CWD    a claude session's lane sandbox env, then its --settings flags, built here under DISPATCH_SANDBOX_PROFILE (start --host asks it on the worker)
 #   fleet-dispatch harness-prep H SID CWD  make a sandboxed run's config_dir, run dir and srt settings here; prints "config<TAB>run dir<TAB>config_dir" (start --host asks it on the worker)
@@ -657,10 +657,10 @@ FLOOR_SHUT=10
 # --- fleet workers (fleet-hosts.sh): where a pass may place a session besides this machine --------
 
 # The roster is fleet_hosts (home-config's inventory, or FLEET_INVENTORY), and a pass places on every
-# host in it but this machine (fleet_peer_rows), which it already counts as its own room. With none,
+# host in it but this machine (fleet_peer_rows), whose own room it already counts and whose row in the maps below is read by `hosts` alone (probed_workers). With none,
 # every pass runs as it does with no workers.
 
-# probe_hosts <live_runs> -- one ssh to each placed worker (fleet_place) for its load, its cores,
+# probe_hosts [worker] -- one ssh to each placed worker (fleet_place), and the same probe run here for the lease holder's own row, for its load, its cores,
 # whether wt is on its PATH and its agent-queue forwards (an older one would write the queue on the
 # worker), its MemAvailable as a whole percent of MemTotal (-1 when it cannot say, so no later field shifts
 # into its place), whether its store is in a merge conflict with origin (.sync/conflict: a session
