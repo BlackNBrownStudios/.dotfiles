@@ -531,6 +531,11 @@ EOF
 EOF
   run bash -c ". '$SO_LIB_DIR/session-outcomes.sh'; so_lesson_sigs '$BATS_TEST_TMPDIR/none' | jq -c ."
   assert_output '[]'
+  # a lesson file that does not read is a failure, never fewer sigs
+  mkdir "$L/c.md"
+  run bash -c ". '$SO_LIB_DIR/session-outcomes.sh'; so_lesson_sigs '$L' 2>/dev/null"
+  assert_failure 1
+  assert_output ''
 }
 
 @test "so_lesson_seen: the highest seen marker in each lesson (the later on a tie), keyed by the lesson the lessons parser puts it in, title without markers; a file with no lesson, or none, is []; a failed parse fails" {

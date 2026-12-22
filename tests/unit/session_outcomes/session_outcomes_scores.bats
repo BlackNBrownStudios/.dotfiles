@@ -790,6 +790,11 @@ rows() { cat "$SO_OUT"/*/*.jsonl | jq -s --arg s "sess-$1" 'map(select(.session_
   assert_equal "$(wc -l < "$SO_OUT/lesson-effect.jsonl")" 9
   run "$SUBJECT" lessons --days 0
   assert_failure 2
+  # a cache that does not read fails with no counts, never five early lessons
+  rm "$SO_OUT/lesson-effect.jsonl"; mkdir "$SO_OUT/lesson-effect.jsonl"
+  run bash -c '"$1" lessons --cached --days 3 --json 2>/dev/null' _ "$SUBJECT"
+  assert_failure 1
+  assert_output ''
 }
 
 @test "links: a PR whose body names the session's link, or its subagent's, is its PR, attributed by changed path" {

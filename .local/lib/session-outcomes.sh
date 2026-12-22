@@ -62,13 +62,16 @@ so_mapped_repos() {
 # when the lesson was written. A transcript's read (fleet src/session_outcomes/reads) counts a hit only on a later day, so the
 # session that wrote it is not its first recurrence. The same sig in several files is one lesson,
 # dated by its first writing; a lesson's claim is its first bold span, without `#` (a tag on a row).
+# No lesson file is `[]`; one that does not read fails.
 so_lesson_sigs() {
-  local dir
+  local dir f lines
   dir="${1:-${SO_LESSONS_DIR:-$(store_dir lessons)}}" || return 2
-  { grep -H -- '<!-- sig:' "$dir"/*.md 2>/dev/null || true; } | jq -nR "$SO_CLAIM_JQ"'
+  f=("$dir"/*.md); [ -e "${f[0]}" ] || f=(/dev/null)
+  lines=$(grep -H -- '<!-- sig:' "${f[@]}") || [ $? -eq 1 ] || return 1
+  jq -nR "$SO_CLAIM_JQ"'
     [inputs | capture("^(?<file>[^:]+):(?<line>.*)<!-- sig:(?<since>[0-9]{4}-[0-9]{2}-[0-9]{2}) (?<sig>.+?) -->")
      | {sig, since, file: (.file | split("/")[-1]), claim: (.line | claim)}]
-    | group_by(.sig) | map(min_by(.since))'
+    | group_by(.sig) | map(min_by(.since))' <<<"$lines"
 }
 
 # SO_CLAIM_JQ - jq `claim`: a lesson's line to its first bold span, after the bullet and a leading

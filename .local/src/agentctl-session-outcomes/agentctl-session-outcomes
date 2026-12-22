@@ -1078,12 +1078,12 @@ cmd_lessons() {
     esac
   done
   $cached || lessons_refresh "$days" >/dev/null || { echo "$NAME lessons: scan failed" >&2; return 1; }
-  local dir dream sigd sigs
+  local dir dream sigd sigs seen=
   dir="${SO_LESSONS_DIR:-$(store_dir lessons)}" || return 2
   dream=$(cat "$dir"/*.md 2>/dev/null | grep -c 'dream sweep')
   sigd=$(cat "$dir"/*.md 2>/dev/null | grep 'dream sweep' | grep -c '<!-- sig:')
   sigs=$(so_lesson_sigs) || return 1
-  { [ -f "$OUT/lesson-effect.jsonl" ] && cat "$OUT/lesson-effect.jsonl"; true; } |
+  [ ! -e "$OUT/lesson-effect.jsonl" ] || seen=$(cat "$OUT/lesson-effect.jsonl") || return 1
   # bounded: a number, flag or timestamp; a numeric setting
   jq -rn --slurpfile sigs <(printf '%s\n' "$sigs") --argjson days "$days" --argjson ratio "$LESSON_HELD_RATIO" --argjson min "$LESSON_MIN_SESSIONS" --slurpfile json <(printf '%s\n' "$json") \
      --slurpfile dream <(printf '%s\n' "$dream") --slurpfile sigd <(printf '%s\n' "$sigd") '
@@ -1112,7 +1112,7 @@ cmd_lessons() {
                             + (.after | if . then "\(.hits)/\(.sessions) \(share | pct)" else "-" end) + " | "
                             + (.claim | gsub("[|\n]"; " ") | .[0:70]) + " |"))) | join("\n") end),
         "\($t.held) held, \($t.recurring) recurring, \($t.no_baseline) no-baseline, \($t.thin) thin, \($t.early) early (\($days)d windows); \($sigd[0]) of \($dream[0]) dream-sweep lessons carry a sig"
-      end'
+      end' <<<"$seen"
 }
 
 # rework DIR [--days N] [--until T] [--sample N] - the rework count over a repo's own commits:
