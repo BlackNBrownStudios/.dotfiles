@@ -313,6 +313,17 @@ lane_to_end() { SANDBOX_PROFILE=lane "$RUN" --role build --data-class public "$@
   assert_output --partial 'GH_TOKEN_FILE'
 }
 
+# A role file and an agent conf are sourced, so what they set is a shell variable, not env.
+@test "SANDBOX_PROFILE and GH_TOKEN_FILE set without export still sandbox the lane and hand it its token" {
+  printf 'scoped-token\n' > "$SANDBOX/token"
+  cp "$HOME/.config/agentctl/roles/build.role" "$HOME/.config/agentctl/roles/held.role"
+  printf 'SANDBOX_PROFILE=lane\nGH_TOKEN_FILE=%q\n' "$SANDBOX/token" >> "$HOME/.config/agentctl/roles/held.role"
+  GH_TOKEN=broad run "$RUN" --role held --data-class public -p x
+  assert_success
+  grep -qx -- '--settings' "$SANDBOX/claude-argv.txt" || fail "the lane started unsandboxed"
+  assert_equal "$(head -1 "$SANDBOX/claude-token.txt")" scoped-token
+}
+
 # codex_fs -> the filesystem entries of the permission profile codex got, one "<path>"="<mode>" per line
 codex_fs() { grep -m1 '^permissions=' "$SANDBOX/codex-argv.txt" | grep -oE '"[^"]+"="(read|write)"'; }
 
