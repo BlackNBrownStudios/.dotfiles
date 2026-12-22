@@ -86,11 +86,3 @@ required-features = ["front"]
 name = "agent-core"
 path = "src/bin/agent-core.rs"
 required-features = ["front"]
-
-# Incremental even in release: the lib is one crate of about 157k lines, and a full release rebuild of it at
-# ctl-hel1's 1 job ran past autopull's 900s budget on most fleet edits (ar-10684). measured: 7932ad6b to
-# 3f71e418 at 1 job on hp-victus 2026-12-20, 495s plain, 104s incremental; a cold build 521s vs 683s.
-# CI sets CARGO_INCREMENTAL=0 (tests/cargo-ci.env), which overrides this. The test release_profile_is_incremental
-# in src/lib.rs keeps it.
-[profile.release]
-incremental = true

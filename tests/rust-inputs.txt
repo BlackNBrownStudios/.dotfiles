@@ -83,3 +83,22 @@
 .local/src/kblab       .local/bin/agentctl
 .local/src/kblab       tests/fixtures/kblab-routes.tsv
 .local/src/kblab       tests/fixtures/kblab-verbs.tsv
+# The workspace's manifest and lock (ar-10965): every member builds from them.
+.local/src/agent-core  .local/src/Cargo.toml
+.local/src/agent-core  .local/src/Cargo.lock
+.local/src/agent-panel .local/src/Cargo.toml
+.local/src/agent-panel .local/src/Cargo.lock
+.local/src/agent-web   .local/src/Cargo.toml
+.local/src/agent-web   .local/src/Cargo.lock
+.local/src/fleet       .local/src/Cargo.toml
+.local/src/fleet       .local/src/Cargo.lock
+.local/src/hub-core    .local/src/Cargo.toml
+.local/src/hub-core    .local/src/Cargo.lock
+.local/src/hub-tui     .local/src/Cargo.toml
+.local/src/hub-tui     .local/src/Cargo.lock
+.local/src/kblab       .local/src/Cargo.toml
+.local/src/kblab       .local/src/Cargo.lock
+.local/src/notes-cli   .local/src/Cargo.toml
+.local/src/notes-cli   .local/src/Cargo.lock
+.local/src/project-map .local/src/Cargo.toml
+.local/src/project-map .local/src/Cargo.lock

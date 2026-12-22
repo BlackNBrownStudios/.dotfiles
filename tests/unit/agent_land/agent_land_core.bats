@@ -220,7 +220,7 @@ land_hold_repo() {
   printf '#!/bin/sh\necho "agent-land: store: no op" >&2\nexit 64\n' >"$BATS_TEST_TMPDIR/stale/agent-land"
   chmod +x "$BATS_TEST_TMPDIR/stale/agent-land"
   local stale="LAND_BIN=$BATS_TEST_TMPDIR/stale;"
-  run --separate-stderr land "$stale"' wt=$(branch_worktree main); echo "after: $wt"'
+  run --separate-stderr land "$stale"' wt=$(land_store branch-worktree -- main); echo "after: $wt"'
   assert_failure 2
   assert_output ''
   [[ "$stderr" == *"agent-land: store branch-worktree at $BATS_TEST_TMPDIR/stale/agent-land exited 64; build the fleet crate"* ]]
@@ -230,7 +230,7 @@ land_hold_repo() {
   [ ! -e "$BATS_TEST_TMPDIR/chain.log" ]
   # Once merged, from a $(...) and in the run's own shell: fail's record and re-run hint, never a bare exit 2.
   local merged="project=game pr=42 item=ship pr_landed=1 merged=1 repo=o/r pr_ref=o/r#42;"
-  run --separate-stderr land "$stale $merged"' wt=$(branch_worktree main); echo "after: $wt"'
+  run --separate-stderr land "$stale $merged"' wt=$(land_store branch-worktree -- main); echo "after: $wt"'
   assert_failure 1
   assert_output ''
   [[ "$stderr" == *"agent-land: store failed: the store could not answer (the line above); #42 is merged and only its record is left: re-run agent-land 42 --repo o/r --item ship to finish it"* ]]
