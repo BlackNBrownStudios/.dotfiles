@@ -4,7 +4,7 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table), the items on stdin:
 //! item-sessions --me HOST                a \x1f-joined line for each started item (settle.sh item_sessions)
 //! project-gaps --mix JSON                `<gap> <projects>` for each class under its min_live (fill.sh project_gaps)
-//! session-reused --me HOST --session S --host H --started T --sessions IDS
+//! session-reused --me HOST --session S --host H --started T --sessions IDS --starting yes|no
 //!                                        exit 0 when another run holds that session (settle.sh session_reused)
 //! slot-holder --me HOST --slug X --session S --host H
 //!                                        the other item past queued on that session (reconcile.sh reap_archive)
@@ -18,7 +18,14 @@ pub(crate) const OPS: &Ops = &[
     ("project-gaps", &["--mix"], 0, project_gaps_op),
     (
         "session-reused",
-        &["--me", "--session", "--host", "--started", "--sessions"],
+        &[
+            "--me",
+            "--session",
+            "--host",
+            "--started",
+            "--sessions",
+            "--starting",
+        ],
         0,
         session_reused_op,
     ),
@@ -105,9 +112,11 @@ fn on_session(it: &Value, me: &str, session: &str, host: &str) -> bool {
 }
 
 /// session_reused: whether an item holds the session for a run other than the one that started at
-/// `started` as the Claude `sessions`: one started later, or a queued item that records it (a requeue
-/// drops session:, so that is a start between its two writes). An item naming one of those Claude
-/// sessions is one the same live session filed itself, and still owns the PR.
+/// `started` as the Claude `sessions`: one started later or, with `starting`, a queued item that
+/// records it (a requeue drops session:, so that is a start between its two writes, or one whose move
+/// to running failed). An item naming one of those Claude sessions is one the same live session filed
+/// itself, and still owns the PR. `starting` is for the read before a close, where a stale record only
+/// leaves a session open; read as a holder elsewhere, it would end a live run.
 ///
 /// A session name is a worktree slot's (dotfiles-agent-17), and a later item reuses it once the slot
 /// is free, so its live pane is another item's and the reviewed item has ended. Read as live, its PR
@@ -121,11 +130,12 @@ pub fn session_reused(
     host: &str,
     started: &str,
     sessions: &str,
+    starting: bool,
 ) -> bool {
     let mine: Vec<&str> = sessions.split(' ').filter(|s| !s.is_empty()).collect();
     items.iter().any(|it| {
         on_session(it, me, session, host)
-            && (text(it, "state") == "queued" || text(it, "started") > started)
+            && (text(it, "started") > started || (starting && text(it, "state") == "queued"))
             && !text(it, "sessions").split(' ').any(|s| mine.contains(&s))
     })
 }
@@ -207,6 +217,7 @@ fn session_reused_op(c: &Call) -> Result<i32, String> {
         need(c, "--host")?,
         need(c, "--started")?,
         need(c, "--sessions")?,
+        need(c, "--starting")? == "yes",
     );
     Ok(verdict(yes))
 }
@@ -265,11 +276,17 @@ mod tests {
 
     #[test]
     fn a_session_is_another_runs_when_a_later_or_starting_item_records_it() {
-        let held = |line: &str| session_reused(&items(line), "me", "lab:a-1", "", "T2", "c1 c2");
+        let read = |line: &str, starting| {
+            session_reused(&items(line), "me", "lab:a-1", "", "T2", "c1 c2", starting)
+        };
+        let held = |line: &str| read(line, true);
         assert!(held(
             r#"{"session":"lab:a-1","state":"running","started":"T3","host":"me"}"#
         ));
-        assert!(held(r#"{"session":"lab:a-1","state":"queued"}"#));
+        let queued = r#"{"session":"lab:a-1","state":"queued"}"#;
+        assert!(held(queued));
+        // NEGATIVE CONTROL: outside the read before a close, a queued record holds nothing
+        assert!(!read(queued, false));
         // NEGATIVE CONTROL: an earlier run, another session or host, and the same Claude's own item
         for line in [
             r#"{"session":"lab:a-1","state":"review","started":"T1"}"#,

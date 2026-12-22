@@ -251,6 +251,33 @@ taken_over() {
   assert_not_called "tmux-close -L lab session game-agent-1"
 }
 
+# NEGATIVE CONTROL: with any failure of the check read as "no other holder", a fleet binary older than this bash (its
+# store refuses the op with 64) closed the later run's session.
+@test "reap: a handed-off review item whose holder check fails leaves the session open and says so (ar-11265)" {
+  taken_over 's/^started: .*/started: 2030-01-01T00:00:00Z/'
+  eval "real_$(declare -f dispatch_store)"
+  dispatch_store() { [ "$1" != session-reused ] || return 64; real_dispatch_store "$@"; }
+  logline() { printf '%s\n' "$*"; }
+  run cmd_reap
+  assert_success
+  assert_not_called "tmux-close -L lab session game-agent-1"
+  assert_output --partial 'left game-agent-1 open: whether another item holds it did not read (rc 64, queue item fix-crash)'
+}
+
+# A start whose move to running failed leaves its item queued with session: set (start_record). NEGATIVE CONTROL: with
+# that record read as a holder at the start of the pass, the live run was settled and a second agent put on its red PR.
+@test "reap: a live review item is not ended by a queued item's leftover record of its session name (ar-11265)" {
+  pr_item OPEN
+  stub agent-panel 'exit 0'
+  fix_ended 1111111111111111111111111111111111111111 FAIL
+  echo game-agent-1 > "$NOTES_FIXTURE/tmux.sessions.lab"
+  started_item later lab:game-agent-1 '' '' '' queued
+  run cmd_reap
+  assert_success
+  refute_output --partial 'fix-ci queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+}
+
 @test "reap: a Forgejo branch PR is looked for only among the PRs updated since its head was committed, a PR opened seconds ago or left by a restarted run is still found (ar-9665)" {
   fj_branch_item
   SO_FORGEJO_PAGE=2

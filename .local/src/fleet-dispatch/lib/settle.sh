@@ -688,12 +688,12 @@ awaits_checks() { jq -e '.end_reason == "handoff" and (.awaiting // "") != ""' <
 handoff_ended() {
   [ "$2" = review ] && [ -z "$5" ] && awaits_checks "$(reap_item "$1")" || return 1
   [ "$6" = 0 ] && [ -n "$4" ] || return 0
-  # Closing a live session is read again first: the snapshot is minutes old. A run of this item started since is not
-  # handed off (ar-9667), and another item may have taken the session name since (ar-11265: ar-11195's run, 67 s old,
-  # was killed as ar-11136's leftover). An active queue that does not read closes nothing.
+  # Read again before closing, since the snapshot is minutes old: this item may have started again (ar-9667), or another
+  # taken the session name (ar-11265: ar-11195's 67 s old run was killed as ar-11136's leftover). A failed read closes nothing.
   awaits_checks "$(agent-queue show "$1" --json 2>/dev/null)" || return 1
-  local REAP_SNAP; REAP_SNAP=$(agent-queue list --json --state active 2>/dev/null) && [ -n "$REAP_SNAP" ] || return 1
-  ! session_reused "$2" "$3" "$4" "$5" "$7" "$8" || return 0
+  local rc=0 REAP_SNAP; REAP_SNAP=$(agent-queue list --json --state active 2>/dev/null) && [ -n "$REAP_SNAP" ] || return 1
+  session_reused "$2" "$3" "$4" "$5" "$7" "$8" yes || rc=$?
+  case $rc in 0) return 0 ;; 1) ;; *) logline "left $4 open: whether another item holds it did not read (rc $rc, queue item $1)"; return 1 ;; esac
   tmux-close -L "$3" session "$4" >/dev/null 2>&1 || return 1
   logline "closed $4: queue item $1 was handed off to review awaiting its PR's checks, and its session never wound down"
 }
@@ -1364,11 +1364,11 @@ reap_sweep() {
 # never as a prefix: a prefix exports it, and 600 KB in jq's environment fails its exec (E2BIG).
 reap_items() { [ -z "${REAP_SNAP+x}" ] || local ACTIVE_SNAP=$REAP_SNAP; item_sessions; }
 
-# session_reused <state> <server> <tmux session> <host> <started> <claude sessions> -- exit 0 for a review item whose
-# tmux session another run now holds, per REAP_SNAP (fleet src/dispatch/active.rs session_reused has the rule).
+# session_reused <state> <server> <tmux session> <host> <started> <claude sessions> [<starting>] -- exit 0 for a review item
+# whose tmux session another run holds, per REAP_SNAP, 1 for none, else the check failed (the rule: fleet dispatch/active.rs).
 session_reused() {
   [ "$1" = review ] && [ -n "$5" ] && [ -n "${REAP_SNAP:-}" ] && dispatch_store session-reused --me "${FLEET_HOST:-}" \
-    --session "$2:$3" --host "$4" --started "$5" --sessions "${6:-}" <<<"$REAP_SNAP" 2>/dev/null
+    --session "$2:$3" --host "$4" --started "$5" --sessions "${6:-}" --starting "${7:-no}" <<<"$REAP_SNAP"
 }
 
 # reap_once reads the active queue once for its loop, as pass_room reads one for its counts (ar-7539): the items
