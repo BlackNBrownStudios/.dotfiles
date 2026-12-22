@@ -499,13 +499,13 @@ reaped_run() (
   chmod +x "$BATS_TEST_TMPDIR/guard/rm" && PATH="$BATS_TEST_TMPDIR/guard:$PATH"
   source_untraced "$REPO_ROOT/.local/src/agent-land/agent-land"
   . "$REPO_ROOT/.local/lib/scratch.sh"
-  pr=42 pr_ref=o/r#42 repo='' base=main R=() CHECKS_WAIT_TIMEOUT=${WAIT_S:-60} QUEUE_POLL=0 LAND_T0=$SECONDS SCRATCH=$BATS_TEST_TMPDIR
+  pr=42 pr_ref=o/r#42 repo='' base=main R=() CHECKS_WAIT_TIMEOUT=${WAIT_S:-60} QUEUE_POLL=${POLL_S:-0} LAND_T0=$SECONDS SCRATCH=$BATS_TEST_TMPDIR
   mkdir "$BATS_TEST_TMPDIR/wt" && cd "$BATS_TEST_TMPDIR/wt" && rmdir "$BATS_TEST_TMPDIR/wt" || exit 9
   "$@" 3>/dev/null
 )
 
-# queue_wait HEAD SINCE: the store's queue wait with the landing's PR, as the merge runs it; its progress (stdout) dropped.
-queue_wait() { land_store pr-queue-wait --pr "$pr" --pr-ref "$pr_ref" --repo '' --base "$base" --wait "$CHECKS_WAIT_TIMEOUT" --poll "$QUEUE_POLL" --busy 75 --tries 1 -- "$@" >/dev/null; }
+# queue_wait HEAD SINCE: the store's queue wait with the landing's PR, as the merge runs it, given --handoff HANDOFF_S when set; its progress (stdout) dropped.
+queue_wait() { land_store pr-queue-wait --pr "$pr" --pr-ref "$pr_ref" --repo '' --base "$base" --wait "$CHECKS_WAIT_TIMEOUT" --poll "$QUEUE_POLL" --busy 75 --tries 1 ${HANDOFF_S:+--handoff "$HANDOFF_S"} -- "$@" >/dev/null; }
 
 @test "a queue read from a reaped worktree reads gh's own error: a network error is read again, a good read and the checks wait parse, any other error names gh's own, never the getcwd warning" {
   gh_script <<'STUB'
@@ -621,4 +621,101 @@ STUB
   assert_failure 1
   assert_output --partial '#42 was closed while in main'"'"'s merge queue'
   refute_output --partial 'queued land-crit-01234567'
+}
+
+# --- the queue wait's handoff (ar-11357): #6812's landing failed twice at the 3600 s cap, its session holding the item ---
+
+# queued_reads N: the next N reads of the merge queue find the PR queued, and the one after them MERGED.
+queued_reads() { local i; for ((i = 0; i < $1; i++)); do echo "$IN_QUEUE"; done >"$NOTES_FIXTURE/queue.seq"; }
+
+@test "pr-queue-wait exits 6 on a PR still queued past its --handoff, as the checks wait hands off, and 1 at its cap with no --handoff (ar-11357)" {
+  queue_base
+  clock_sleep
+  queued_reads 9
+  HANDOFF_S=60 WAIT_S=3600 POLL_S=30 run reaped_run queue_wait 0123456789abcdef 2026-12-15T00:00:00Z
+  assert_failure 6
+  assert_output "#42 is still in main's merge queue after 60s, past the handoff"
+  # NEGATIVE CONTROL: the same wait with no --handoff runs to its cap and fails there.
+  echo 0 >"$NOTES_FIXTURE/clock"
+  WAIT_S=120 POLL_S=30 run reaped_run queue_wait 0123456789abcdef 2026-12-15T00:00:00Z
+  assert_failure 1
+  assert_output --partial "still in main's merge queue"
+}
+
+@test "a dispatched landing whose merge queue wait passes HANDOFF_AFTER hands its item off awaiting the PR, leaves the PR queued and exits 6 (ar-11357)" {
+  queue_base
+  item ship
+  handoff_stub 0
+  clock_sleep
+  queued_reads 9
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=60 run "$LAND" 42 --item ship
+  assert_failure 6
+  assert_output --partial 'ship: handed off (1 of 2) to wait on o/r#42 in review'
+  assert_output --partial 'is handed off, end this session now (/wind-down, not auto)'
+  refute_line 'landed #42'
+  run grep -c -- '--await o/r#42' "$SANDBOX/handoff.log"
+  assert_output 1
+  run cat "$HOME/.agent/handoffs/ship-land-o-r-42.md"
+  assert_output --partial 'agent-land 42 --item ship'
+  run grep '^gh pr merge' "$LOG"
+  assert_output 'gh pr merge 42 --squash --auto --match-head-commit 0123456789abcdef'
+  run grep -c dequeuePullRequest "$LOG"
+  assert_output 0
+  # No stall stamp: it would keep the item parked until the base moves (queue_stall_held).
+  assert_equal "$(agent-queue show ship --json | jq -r '.queue_stall // ""')" ''
+}
+
+@test "a queue wait whose handoff is refused is asked once and waits on to the same cap, never enqueuing the PR again (ar-11357)" {
+  queue_base
+  item ship
+  handoff_stub 2
+  clock_sleep
+  queued_reads 4
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=60 run "$LAND" 42 --item ship
+  assert_success
+  assert_output --partial 'wait: not handed off (agent-queue: ship has handed off 2 times'
+  assert_line 'landed #42'
+  run grep -c . "$SANDBOX/handoff.log"
+  assert_output 1
+  run grep -c '^gh pr merge' "$LOG"
+  assert_output 1
+}
+
+@test "a refused handoff's queue wait still fails at CHECKS_WAIT_TIMEOUT counted from the enqueue (ar-11357)" {
+  queue_base
+  item ship
+  handoff_stub 2
+  clock_sleep
+  queued_reads 20
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=60 AGENT_LAND_CHECKS_WAIT_TIMEOUT=120 run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "still in main's merge queue"
+  assert_equal "$(cat "$NOTES_FIXTURE/clock")" 120
+  run grep -c '^gh pr merge' "$LOG"
+  assert_output 1
+}
+
+@test "a hand session's queue wait runs past HANDOFF_AFTER with no handoff (ar-11357)" {
+  queue_base
+  item ship
+  handoff_stub 0
+  clock_sleep
+  queued_reads 4
+  AGENT_LAND_HANDOFF_AFTER=60 run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'landed #42'
+  [ ! -e "$SANDBOX/handoff.log" ]
+}
+
+# partial: is stamped only after the merge, so reap would close an item handed off here as landed in full.
+@test "a dispatched --partial landing's queue wait runs past HANDOFF_AFTER with no handoff (ar-11357)" {
+  queue_base
+  item ship
+  handoff_stub 0
+  clock_sleep
+  queued_reads 4
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=60 run "$LAND" 42 --item ship --partial
+  assert_success
+  assert_equal "$(agent-queue show ship --json | jq -r '.partial // ""')" yes
+  [ ! -e "$SANDBOX/handoff.log" ]
 }

@@ -50,7 +50,7 @@
 
 use std::io::Write;
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use agent_core::forge::api::{self, Client, Fail, Net};
 use agent_core::forge::remote::{self, Hosts, NotForgejo};
@@ -806,6 +806,35 @@ pub(super) fn pause(secs: u64) {
         stand_in => {
             let _ = crate::status(Command::new(stand_in).arg(secs.to_string()));
         }
+    }
+}
+
+/// The clock of a landing's waits: the seconds in AGENT_LAND_CLOCK's file when it is set, so a test moves the
+/// clock without sleeping, else those since `start`.
+pub(super) struct Clock {
+    file: String,
+    t0: Instant,
+}
+
+impl Clock {
+    pub(super) fn start() -> Clock {
+        Clock {
+            file: crate::var("AGENT_LAND_CLOCK"),
+            t0: Instant::now(),
+        }
+    }
+
+    pub(super) fn secs(&self) -> Result<u64, String> {
+        if self.file.is_empty() {
+            return Ok(self.t0.elapsed().as_secs());
+        }
+        std::fs::read_to_string(&self.file)
+            .ok()
+            .and_then(|t| t.trim().parse().ok())
+            .ok_or(format!(
+                "agent-land: AGENT_LAND_CLOCK {} holds no seconds",
+                self.file
+            ))
     }
 }
 

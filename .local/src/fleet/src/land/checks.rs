@@ -27,7 +27,7 @@
 //! - The watch is the one sampling loop: GitHub sends no event the CLI can await, so a plain `gh pr checks`
 //!   (exit 8 while one is pending) runs every POLL seconds, which the gh wrapper routes to the App. The
 //!   wrapper never routes a `--watch`, so each watcher spent 4 GraphQL calls per 30 s of the human's own
-//!   budget. The clock is AGENT_LAND_CLOCK's file when set, so a test moves it without sleeping, else wall time.
+//!   budget. Its clock is `pr::Clock`.
 //! - A PR queued for a turn in the repo's own landing queue (a pending status the base's QUEUE-FILE names, one
 //!   context a line) lands nothing until it gets it, maybe behind this one, so it is not in flight
 //!   (unity-core-playground's "Landing lane" held a train's merge-up 3600 s, ar-9892). A required status
@@ -35,11 +35,10 @@
 
 use std::io::Write;
 use std::process::{Command, Stdio};
-use std::time::Instant;
 
 use super::cli::NO_ANSWER;
 use super::plumb::lastline;
-use super::pr::{gh, gh_out, pause, reaped, Pr, PR_FLAGS};
+use super::pr::{gh, gh_out, pause, reaped, Clock, Pr, PR_FLAGS};
 use crate::call::{emit, need, strs, Call};
 use crate::json::{self, Value};
 
@@ -102,8 +101,7 @@ fn watch(w: &mut impl Watch, secs: u64, poll: u64) -> (i32, Option<String>) {
 /// The watch on the live forge: gh through the `timeout` program, the landing's clock.
 struct Live<'a> {
     pr: &'a Pr,
-    clock: String,
-    t0: Instant,
+    clock: Clock,
 }
 
 impl Watch for Live<'_> {
@@ -128,16 +126,7 @@ impl Watch for Live<'_> {
     }
 
     fn waited(&mut self) -> Result<u64, String> {
-        if self.clock.is_empty() {
-            return Ok(self.t0.elapsed().as_secs());
-        }
-        std::fs::read_to_string(&self.clock)
-            .ok()
-            .and_then(|t| t.trim().parse().ok())
-            .ok_or(format!(
-                "agent-land: AGENT_LAND_CLOCK {} holds no seconds",
-                self.clock
-            ))
+        self.clock.secs()
     }
 
     fn sleep(&mut self, s: u64) {
@@ -155,8 +144,7 @@ fn watch_live(c: &Call, pr: &Pr) -> Result<i32, String> {
         .map_err(|_| format!("{}: POLL is a whole number", c.op))?;
     let mut live = Live {
         pr,
-        clock: crate::var("AGENT_LAND_CLOCK"),
-        t0: Instant::now(),
+        clock: Clock::start(),
     };
     let (rc, out) = watch(&mut live, secs, poll);
     if let Some(out) = out {

@@ -669,7 +669,7 @@ settle_partial() {
     "$PARTIAL_LAND_TITLE$(partial_said "$it") and two runs ended without the final landing; land $(partial_left "$it" | grep . || echo the rest) or close it"
 }
 
-# awaits_checks <item json> -- the run that ended handed the item off waiting on its open PR's checks (agent-land
+# awaits_checks <item json> -- the run that ended handed the item off waiting on its open PR's checks or merge (agent-land
 # wait_handoff: end_reason handoff, awaiting: that PR). reap reads its session as ended whatever its pane does
 # (reap_once), and a partial is parked on that PR as partial_own_open_pr parks one: a requeue would start a session
 # only to wait on the same checks. agent-queue refused that handoff for a partial, and bar-231's session waited 14h on
@@ -861,7 +861,7 @@ settle_item() {
   # cleared here each pass, that wait never reached DISPATCH_ORPHAN_HOURS and never filed its row (ar-7876 review).
   case "$state" in
   OPEN) reap_unstuck "$1" ;;
-  MERGED) [ -z "$oid" ] || watch_wait "$1" || reap_unstuck "$1" ;;
+  MERGED) ! merged_headless "$1" "$it" "$oid" || return 0; [ -z "$oid" ] || watch_wait "$1" || reap_unstuck "$1" ;;
   esac
   # Already parked on its open PR, this pass reaps nothing: no event for every pass of the wait,
   # unless its checks finished with nobody on it (own_parked_pr).

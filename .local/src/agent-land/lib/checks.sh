@@ -240,8 +240,11 @@ land_waited() {
   echo "$t"
 }
 
-# wait_handoff: a dispatched session's wait on checks must not outlast the prompt cache TTL (1h), or its
-# next call rewrites the whole context (telemetry lever 1, ar-6496). After HANDOFF_AFTER s of this
+# handoff_able: wait_handoff could hand this landing off, its time aside.
+handoff_able() { [ "$HANDOFF_AFTER" -gt 0 ] && [ "${handoff_off:-0}" -eq 0 ] && own_run && [ -z "$outage_open" ]; }
+
+# wait_handoff: a dispatched session's wait on checks or the merge queue must not outlast the prompt cache
+# TTL (1h), or its next call rewrites the whole context (telemetry lever 1, ar-6496). After HANDOFF_AFTER s of this
 # landing, the item is handed off to review awaiting the PR (agent-queue handoff --await) with a note
 # holding this command, and agent-land exits 6; dispatch's own_parked_pr starts a lander or a fix-ci
 # session once the checks finish. A hand session, a dry run, an item that is not this session's launch
@@ -249,8 +252,7 @@ land_waited() {
 # a refusal sets handoff_off, so it is asked once. An outage wait keeps waiting too: own_parked_pr starts a
 # lander only once checks finish, and a PR with no run coming would sit in review (outage_wait).
 wait_handoff() {
-  [ "$HANDOFF_AFTER" -gt 0 ] && [ "${handoff_off:-0}" -eq 0 ] && own_run || return 0
-  [ -z "$outage_open" ] || return 0
+  handoff_able || return 0
   local waited
   waited="$(land_waited)" || exit 2
   [ "$waited" -ge "$HANDOFF_AFTER" ] || return 0
@@ -264,8 +266,32 @@ wait_handoff() {
     return 0
   }
   echo "$out"
-  echo "agent-land: waited ${waited}s on #$pr's checks, past the cache TTL: $item is handed off, end this session now (/wind-down, not auto)" >&2
+  echo "agent-land: waited ${waited}s on #$pr's checks and merge, past the cache TTL: $item is handed off, end this session now (/wind-down, not auto)" >&2
   exit 6
+}
+
+# queue_merge HEAD FLAG...: the merge step's pr-merge, its exit in rc and its verdict (stderr) in out; its progress
+# (stdout) goes to the terminal. A PR still in the merge queue once HANDOFF_AFTER is spent hands the item off as a
+# checks wait does (wait_handoff, exit 6) and stays queued, so the queue merges it with no session (ar-11357: the
+# wait of #6812 failed twice at 3600 s with its session holding the item). A refused handoff waits out the rest of
+# the cap once, by pr-queue-wait: a second pr-merge would enqueue again a PR the queue removed meanwhile. A --partial
+# landing waits to the cap: its marker follows the merge (mark_partial), so reap would close the item in full.
+queue_merge() {
+  local head=$1 t0 t1 since hand=() wait=(--poll "$QUEUE_POLL" --item "${item-}" --busy "$QUEUE_BUSY" --tries "$QUEUE_TRIES")
+  shift
+  t0=$(land_waited) || exit 2
+  if queue_base && [ "$partial" -eq 0 ] && handoff_able; then
+    hand=(--handoff "$((t0 < HANDOFF_AFTER ? HANDOFF_AFTER - t0 : 0))")
+  fi
+  # The enqueue time less 2 min of clock skew, as pr-merge takes it for its own wait.
+  since=$(TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T' "$((EPOCHSECONDS - 120))")
+  rc=0
+  out=$(queue_op pr-merge "$@" "${wait[@]}" --wait "$CHECKS_WAIT_TIMEOUT" "${hand[@]}" -- "$head" 3>&2 2>&1 1>&3 3>&-) || rc=$?
+  [ "$rc" -eq 6 ] || return 0
+  wait_handoff
+  t1=$(land_waited) || exit 2
+  t1=$((CHECKS_WAIT_TIMEOUT - t1 + t0)) rc=0
+  out=$(queue_op pr-queue-wait "${wait[@]}" --wait "$((t1 > 0 ? t1 : 0))" -- "$head" "$since" 3>&2 2>&1 1>&3 3>&-) || rc=$?
 }
 
 # handoff_note: what the next session reads: the landing to re-run, as this one was started. A repo with its own
@@ -290,14 +316,14 @@ handoff_note() {
     how="the landing through this repo's own wrapper (a bare agent-land never takes its landing-queue seat, so it would starve on the Landing lane); it reads the PR body from Logs/pr-body.md"
   fi
   cat <<EOT
-# $item: landing #$pr (${pr_ref}) handed off while its checks ran
+# $item: landing #$pr (${pr_ref}) handed off while it waited to merge
 
-The session that opened ${pr_ref} waited ${HANDOFF_AFTER}s on its checks, which is the prompt cache's lifetime, and handed the item off (agent-land exit 6) instead of waking after the cache lapsed.
+The session that opened ${pr_ref} waited ${HANDOFF_AFTER}s on its checks and the merge queue, close to the prompt cache's lifetime, and handed the item off (agent-land exit 6) instead of waking after the cache lapsed.
 The work is done and pushed. Re-run, from the checkout of the PR's branch ($PWD, when it still exists), $how:
 
     $cmd
 
-It merges a green PR and records it on the item. When a check is red, fix the PR at its cause first (fix-ci), push, and run it again.
+It merges a green PR, or finds it merged by the queue, and records it on the item. When a check is red, fix the PR at its cause first (fix-ci), push, and run it again.
 EOT
 }
 
