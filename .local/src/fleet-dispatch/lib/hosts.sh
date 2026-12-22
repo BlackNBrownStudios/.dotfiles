@@ -890,7 +890,7 @@ unplaced() {
   while IFS= read -r it; do
     HOST_AGENT_IT='' HOST_AGENT_IS=$(host_agent "$it"); HOST_AGENT_IT=$it
     agent=$HOST_AGENT_IS; [ -n "$agent" ] || continue
-    [ -z "$(host_takers "$it")" ] || continue
+    [ -z "$(host_takers "$it" | grep -vxF "$FLEET_HOST")" ] || continue   # a gap in the workers, so not this machine's row
     dir=$(project_repo_path "$(jq -r .project <<<"$it")"); [ -n "$dir" ] || continue
     if ! jq -e --arg d "$dir" 'any(.[]; .repos | index($d))' <<<"$roster" >/dev/null; then
       why="no worker clones $dir"
