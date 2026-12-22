@@ -1,5 +1,5 @@
 //! agent-queue `set` and `link`, native (the bash set they replace is gone). `set` writes an item's
-//! fields: each key=value is checked before the queue lock (its shape, a hold tag, a job, a priority, an
+//! fields (an `open_pr="+<ref> -<ref>"` edits the item's list in place): each key=value is checked before the queue lock (its shape, a hold tag, a job, a priority, an
 //! after:, an end, a PR's claim on the item, a project), then under the lock the owner checks run (a red, a
 //! plan phase, a taken row: one live item each) and every field goes on in one rename. The lock is let go
 //! before notes writes a row (the priority, a moved row, taken rows), as move does (ar-3025). `link` gives an
@@ -380,25 +380,18 @@ fn drops_merged(new_pr: &str, old_pr: &str, old_merged: &str, done_ok: bool) -> 
 /// (ar-10646). A ref counts as kept by its repo name and number, so agent-land's write of refs under a renamed
 /// repo (canon_item_refs) still matches the old name landed_by keeps.
 fn drops_landed(old_pr: &str, new_pr: &str, landed_by: &str) -> Vec<String> {
-    let id = |r: &str| {
-        let (repo, n) = r.rsplit_once('#').unwrap_or((r, ""));
-        format!(
-            "{}#{n}",
-            repo.rsplit('/').next().unwrap_or(repo).to_lowercase()
-        )
-    };
-    let kept: Vec<String> = new_pr.split_whitespace().map(id).collect();
-    let held: Vec<String> = old_pr.split_whitespace().map(id).collect();
+    let kept: Vec<String> = new_pr.split_whitespace().map(ref_id).collect();
+    let held: Vec<String> = old_pr.split_whitespace().map(ref_id).collect();
     let mut gone: Vec<String> = Vec::new();
     for r in landed_by
         .split_whitespace()
         .map(|w| w.split_once('=').map_or(w, |(_, r)| r))
     {
-        let i = id(r);
+        let i = ref_id(r);
         if !r.is_empty()
             && held.contains(&i)
             && !kept.contains(&i)
-            && !gone.iter().any(|g| id(g) == i)
+            && !gone.iter().any(|g| ref_id(g) == i)
         {
             gone.push(r.to_string());
         }
@@ -436,8 +429,57 @@ fn landed_refusal(c: &SetCall, item_landed_by: &str, old_pr: &str, new_pr: &str)
     ))
 }
 
+/// A PR ref by its repo name and number alone, so one kept under a renamed owner still matches.
+fn ref_id(r: &str) -> String {
+    let (repo, n) = r.rsplit_once('#').unwrap_or((r, ""));
+    let repo = repo.rsplit('/').next().unwrap_or(repo);
+    format!("{}#{n}", repo.to_lowercase())
+}
+
+/// An open_pr= of `+<ref>` and `-<ref>` words edits the item's list where any other replaces it: the refs it
+/// adds and those it drops. None for a plain list; a mix of the two is refused.
+type PrEdit = (Vec<String>, Vec<String>);
+fn pr_edit(v: &str) -> Result<Option<PrEdit>, String> {
+    let (mut adds, mut drops, mut plain) = (Vec::new(), Vec::new(), false);
+    for w in v.split_whitespace() {
+        match (w.strip_prefix('+'), w.strip_prefix('-')) {
+            (Some(r), _) => adds.extend(admit::pr_list(r)),
+            (_, Some(r)) => drops.extend(admit::pr_list(r)),
+            _ => plain = true,
+        }
+    }
+    match (adds.is_empty() && drops.is_empty(), plain) {
+        (true, _) => Ok(None),
+        (_, true) => Err(format!("open_pr={v}: mixes +<ref> or -<ref>, which edit the list, with a plain ref, which replaces it")),
+        _ => Ok(Some((adds, drops))),
+    }
+}
+
+/// The refs an open_pr= names as the item's: those an edit adds, or the whole list.
+fn open_pr_named(v: &str) -> Result<Vec<String>, String> {
+    Ok(pr_edit(v)?.map_or_else(|| admit::pr_list(v), |(adds, _)| adds))
+}
+
+/// The item's open_pr: after an open_pr= (`v`): an edit puts the refs it adds first, since a reader of one ref takes
+/// the first, and keeps `old`'s others less those it drops. Applied under the lock, so two landings on one item's two
+/// PRs never drop each other's (ar-11430).
+fn open_pr_list(v: &str, old: &str) -> Vec<String> {
+    let Ok(Some((adds, drops))) = pr_edit(v) else {
+        return admit::pr_list(v);
+    };
+    let mut out: Vec<String> = Vec::new();
+    for r in adds.into_iter().chain(admit::pr_list(old)) {
+        let i = ref_id(&r);
+        if !drops.iter().chain(&out).any(|o| ref_id(o) == i) {
+            out.push(r);
+        }
+    }
+    out
+}
+
 /// The written form of each key=value: takes the resolved rows, session its qualified name, after a word
-/// list, pr and open_pr a PR list (a space list, as agent-land and reap split it, ar-1228), phases a word
+/// list, pr and open_pr a PR list (a space list, as agent-land and reap split it, ar-1228; an open_pr= edit
+/// applied to `open_pr`, the item's list now), phases a word
 /// list, title one line. `has_keys`: the item has phase_keys: (add --plan wrote them), so a hand after= is
 /// marked after_by_hand and a hand phases= drops the keys, as a number set by hand wins. The pairs to write and
 /// the header keys to drop.
@@ -445,6 +487,7 @@ fn writes(
     kvs: &[String],
     takes_set: &str,
     sessions: &[String],
+    open_pr: &str,
     mut has_keys: bool,
 ) -> (Vec<(String, String)>, Vec<&'static str>) {
     let (mut pairs, mut drop) = (Vec::new(), Vec::new());
@@ -460,7 +503,8 @@ fn writes(
                 }
                 takes::word_list(v).join(" ")
             }
-            "pr" | "open_pr" => admit::pr_list(v).join(" "),
+            "pr" => admit::pr_list(v).join(" "),
+            "open_pr" => open_pr_list(v, open_pr).join(" "),
             "phases" => {
                 drop.push("phase_keys");
                 has_keys = false;
@@ -488,15 +532,15 @@ fn pre(s: &Setting, c: &SetCall, ends: &Ends) -> Result<Pre, i32> {
         sessions: Vec::new(),
     };
     let me = env("AGENT_QUEUE_ITEM");
-    let own_set = admit::pr_list(
-        &c.kvs
-            .iter()
-            .filter(|kv| matches!(key(kv), "pr" | "open_pr"))
-            .map(|kv| val(kv))
-            .collect::<Vec<_>>()
-            .join(" "),
-    )
-    .join(" ");
+    let mut own_set = Vec::new();
+    for kv in &c.kvs {
+        match key(kv) {
+            "pr" => own_set.extend(admit::pr_list(val(kv))),
+            "open_pr" => own_set.extend(open_pr_named(val(kv)).map_err(die)?),
+            _ => {}
+        }
+    }
+    let own_set = own_set.join(" ");
     for kv in &c.kvs {
         let (k, v) = (key(kv), val(kv));
         match k {
@@ -531,7 +575,8 @@ fn pre(s: &Setting, c: &SetCall, ends: &Ends) -> Result<Pre, i32> {
                     return Err(die(why));
                 }
             }
-            "pr" | "open_pr" => pr_checks(s, &c.slug, &me, v)?,
+            "pr" => pr_checks(s, &c.slug, &me, &admit::pr_list(v))?,
+            "open_pr" => pr_checks(s, &c.slug, &me, &open_pr_named(v).map_err(die)?)?,
             "project" => project_check(s, v)?,
             "session" => p.sessions.push(qualified(s, v)?),
             _ => {}
@@ -570,16 +615,15 @@ fn after_check(s: &Setting, c: &SetCall, v: &str) -> Result<(), i32> {
 
 /// A pr= or open_pr= a queue item's session adds must name the item (pr_claim); one written outside a
 /// session must name a PR its forge knows (pr_known). Both read the forge, so both run before the lock.
-fn pr_checks(s: &Setting, slug: &str, me: &str, v: &str) -> Result<(), i32> {
-    let refs = admit::pr_list(v);
+fn pr_checks(s: &Setting, slug: &str, me: &str, refs: &[String]) -> Result<(), i32> {
     let forge = Forge(s.entry());
     let item = find(s, slug, true)?.map(|f| PrItem::of(&f));
     if env("AQ_PR_PROVEN").is_empty() {
-        pr_claim(me, slug, item.as_ref(), &refs, &|r, p| forge.body(r, p)).map_err(die)?;
+        pr_claim(me, slug, item.as_ref(), refs, &|r, p| forge.body(r, p)).map_err(die)?;
     }
     if me.is_empty() {
         let old = item.map(|i| i.old).unwrap_or_default();
-        forge.known(&refs, &old).map_err(die)?;
+        forge.known(refs, &old).map_err(die)?;
     }
     Ok(())
 }
@@ -742,6 +786,7 @@ fn set_locked(s: &Setting, c: &SetCall, p: &Pre, ends: &Ends) -> Result<(PathBuf
         &c.kvs,
         &p.takes_set,
         &p.sessions,
+        &hold::head(&fs, "open_pr"),
         !hold::head(&fs, "phase_keys").is_empty(),
     );
     let set_merged = c.kvs.iter().any(|kv| key(kv) == "merged");
@@ -1264,16 +1309,37 @@ mod tests {
     }
 
     #[test]
+    fn an_open_pr_edit_keeps_the_items_other_prs_and_a_plain_list_replaces_them() {
+        let list = |v: &str, old: &str| open_pr_list(v, old).join(" ");
+        assert_eq!(list("+o/r#42", "o/r#42 o/p#9"), "o/r#42 o/p#9");
+        assert_eq!(list("+o/r#42", "o/p#9"), "o/r#42 o/p#9");
+        assert_eq!(list("+o/r#42 -o/p#9", "o/p#9 o/q#1"), "o/r#42 o/q#1");
+        assert_eq!(list("-o/r#42", "o/r#42"), "");
+        // One repo under the owner it had before a rename.
+        assert_eq!(list("+new/r#42", "old/R#42 o/p#9"), "new/r#42 o/p#9");
+        assert_eq!(list("o/r#42", "o/p#9"), "o/r#42");
+        assert_eq!(list("", "o/p#9"), "");
+        assert_eq!(open_pr_named("+o/r#42 -o/p#9").unwrap(), ["o/r#42"]);
+        assert!(pr_edit("+o/r#42 o/p#9").is_err());
+    }
+
+    #[test]
     fn writes_shape_each_value_and_drop_phase_keys_on_a_hand_phases() {
         let kvs = words("after=a,b,a pr=https://github.com/o/r/pull/7,o/r#8 session=x title=t");
-        let (pairs, drop) = writes(&kvs, "", &["w:x".into()], true);
+        let (pairs, drop) = writes(&kvs, "", &["w:x".into()], "", true);
         let get = |k: &str| pairs.iter().find(|(p, _)| p == k).map(|(_, v)| v.as_str());
         assert_eq!(get("after"), Some("a b"));
         assert_eq!(get("after_by_hand"), Some("yes"));
         assert_eq!(get("pr"), Some("o/r#7 o/r#8"));
         assert_eq!(get("session"), Some("w:x"));
         assert!(drop.is_empty());
-        let (pairs, drop) = writes(&words("phases=3,4 after=a takes=x"), "ar:ar-1", &[], true);
+        let (pairs, drop) = writes(
+            &words("phases=3,4 after=a takes=x"),
+            "ar:ar-1",
+            &[],
+            "",
+            true,
+        );
         assert_eq!(drop, ["phase_keys"]);
         assert!(
             !pairs.iter().any(|(k, _)| k == "after_by_hand"),
