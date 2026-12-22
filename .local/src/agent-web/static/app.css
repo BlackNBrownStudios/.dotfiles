@@ -396,7 +396,7 @@ h3.sub { font-size: var(--fs-md); margin: var(--sp-3) 0 var(--sp-2); }
 .tqf { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .tqf:empty { display: none; }
 .kb-tiles.roomy { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
-.kb-tiles.stats { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); margin-bottom: var(--sp-2); }
+.kb-tiles.stats { margin-bottom: var(--sp-2); }
 .kb-tiles.stats .tv { font-size: var(--fs-xl); overflow-wrap: anywhere; }
 .daynav b { margin: 0 var(--sp-2); font-family: var(--mono); }
 .daynav .btn:disabled { opacity: .4; cursor: default; }
@@ -611,7 +611,7 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
   .stiles .kb-tile .tl { flex: none; }
   .stiles .tv { font-size: var(--fs-lg); }
   .stiles .ts1 { display: none; }
-  /* The Sessions header and the Space head: two tiles a row, a smaller figure, so the table is not pushed off the first screen. */
+  /* Infra Machines: two tiles a row, a smaller figure, so the table is not pushed off the first screen. */
   .kb-tiles.stats { grid-template-columns: repeat(2, 1fr); gap: var(--sp-2); }
   .kb-tiles.stats .kb-tile { padding: var(--sp-2) var(--sp-3); }
   .kb-tiles.stats .tv { font-size: var(--fs-lg); }
