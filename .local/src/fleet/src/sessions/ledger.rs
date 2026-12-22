@@ -198,6 +198,9 @@ impl Ledger<'_> {
     /// release_left drops it when the session leaves NEEDS.
     fn write(&self, sid: &str, key: &str, fact: &str, now: i64) -> Result<(), Refused> {
         valid_sid(sid)?;
+        if key == "escalated" {
+            self.still_needs(sid, fact)?;
+        }
         let keep = match key {
             "escalated" => "fact: ",
             _ => "escalated: NEEDS ",
@@ -220,6 +223,39 @@ impl Ledger<'_> {
                     ),
                 )
             })
+    }
+
+    /// A NEEDS fact goes on the human's list only while the state document's row still reads it. A
+    /// pass acts on a due line minutes after `check` printed it: on 2026-12-21 a permission dialog
+    /// timed out in between, the pass escalated the old line, saw the session waiting on its own
+    /// subagent and reported a false NEEDS (ar-11109). A session with no row has ended: refused too.
+    /// No readable document refuses nothing.
+    fn still_needs(&self, sid: &str, fact: &str) -> Result<(), Refused> {
+        if !fact.starts_with("NEEDS ") {
+            return Ok(());
+        }
+        let Some(doc) = read(self.state).and_then(|t| json::parse(&t)) else {
+            return Ok(());
+        };
+        let rows = doc.at("sessions").items();
+        let now_reads = match rows
+            .iter()
+            .find(|r| r.at("session_id").as_str() == Some(sid))
+        {
+            Some(row) if same_fact(row.at("fact").as_str().unwrap_or_default(), fact) => {
+                return Ok(())
+            }
+            Some(row) => ["bucket", "reason"]
+                .map(|k| row.at(k).as_str().unwrap_or("-"))
+                .join(" "),
+            None => "no row".into(),
+        };
+        Err(refused(
+            1,
+            format!(
+                "fleet-sessions: {sid} no longer reads that NEEDS, it reads {now_reads}: nothing to escalate"
+            ),
+        ))
     }
 
     /// Append one claim to the log, with the row's target, project and bucket from the latest state
