@@ -177,10 +177,9 @@ fn quiet(verb: &str, rest: &[String], paths: &Paths) -> Option<Answer> {
             let s = s();
             let envs: Vec<&str> = s.conf_envs().into_iter().filter(|e| env_name(e)).collect();
             Answer::text(format!(
-                "SETTINGS_OVERRIDES={}\nSETTINGS_HISTORY={}\nSETTINGS_HOOK_REPORT={}\n_SETTINGS_ENVS={}\nSETTINGS_AGENT_ENV={}\nSETTINGS_STALE_DAYS={}\n",
+                "SETTINGS_OVERRIDES={}\nSETTINGS_HISTORY={}\n_SETTINGS_ENVS={}\nSETTINGS_AGENT_ENV={}\nSETTINGS_STALE_DAYS={}\n",
                 quoted(&paths.overrides.display().to_string()),
                 quoted(&paths.history().display().to_string()),
-                quoted(&paths.hook_report().display().to_string()),
                 quoted(&envs.join(" ")),
                 quoted(&settings::AGENT_ENV.join(" ")),
                 stale_days().unwrap_or(STALE_DAYS)
@@ -225,10 +224,9 @@ fn plain(verb: &str, rest: &[String], paths: &Paths) -> Answer {
     match verb {
         "now" => Answer::text(paths.now.to_string()),
         "paths" => Answer::text(format!(
-            "{}\n{}\n{}\n",
+            "{}\n{}\n",
             paths.overrides.display(),
-            paths.history().display(),
-            paths.hook_report().display()
+            paths.history().display()
         )),
         "agent-session" => Answer::some(settings::agent_session()),
         "stale" => {
@@ -247,10 +245,6 @@ fn plain(verb: &str, rest: &[String], paths: &Paths) -> Answer {
         "log" => Answer::printed(
             settings::log(paths, a(0), a(1), a(2), a(3), a(4), a(5)).map(|()| String::new()),
         ),
-        "hook-report" => {
-            settings::hook_report(paths, a(0), a(1));
-            Answer::text("")
-        }
         "path-of" => Answer::printed(settings::path_of_file(Path::new(a(0)), a(1)).map(line)),
         v => Answer::usage(&format!("settings: unknown verb '{v}'")),
     }

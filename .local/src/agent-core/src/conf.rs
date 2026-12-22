@@ -103,13 +103,20 @@ fn read_filling(text: &str, var: &dyn Fn(&str) -> Option<String>, fills: fn(&str
     let mut rest = text;
     // the first assignment of the simple command being read: a command word after it unsets them all
     let mut cmd = 0;
+    let mut exporting = false; // that command is `export`, whose bare names are no command word
     while !rest.is_empty() {
         let l = rest.trim_start();
         let (line, below) = l.split_once('\n').unwrap_or((l, ""));
         let line_no = 1 + text[..text.len() - l.len()].matches('\n').count();
-        let l = l.strip_prefix("export ").map_or(l, blanks);
+        let exported = l.strip_prefix("export ").filter(|_| cmd == out.len());
+        exporting = exported.is_some() || (exporting && cmd < out.len());
+        let l = exported.map_or(l, |names| past_names(blanks(names)));
+        if exported.is_some() && (l.is_empty() || l.starts_with(['\n', '#', ';'])) {
+            rest = l.strip_prefix(';').unwrap_or(l);
+            continue;
+        }
         let Some((key, append, at)) = assigned_name(l) else {
-            if !line.is_empty() && !line.starts_with('#') && !exports_names(line) {
+            if !line.is_empty() && !line.starts_with('#') {
                 command.get_or_insert(line_no);
             }
             rest = below;
@@ -133,7 +140,10 @@ fn read_filling(text: &str, var: &dyn Fn(&str) -> Option<String>, fills: fn(&str
         if w.open {
             command.get_or_insert(line_no);
         }
-        let after = blanks(w.rest);
+        let mut after = blanks(w.rest);
+        if exporting {
+            after = past_names(after);
+        }
         rest = after;
         out.push(Assigned {
             key: key.to_string(),
@@ -166,15 +176,20 @@ fn blanks(s: &str) -> &str {
     }
 }
 
-/// Whether `line` is `export NAME...` alone, which hands names on and sets none.
-fn exports_names(line: &str) -> bool {
-    let words = line
-        .strip_prefix("export ")
-        .unwrap_or("")
-        .split_whitespace();
-    let mut names = words.take_while(|w| !w.starts_with('#')).peekable();
-    let is_name = |w: &str| w.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-    names.peek().is_some() && names.all(is_name)
+/// `s` past the bare names it starts with (`B C` in `export A=1 B C`), which `export` hands on and
+/// sets nothing for.
+fn past_names(s: &str) -> &str {
+    let mut s = s;
+    loop {
+        let next = s.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_');
+        let ends = next.is_empty()
+            || next.starts_with(|c: char| c == ';' || c.is_ascii_whitespace())
+            || next.starts_with("\\\n");
+        if next.len() == s.len() || !ends {
+            return s;
+        }
+        s = blanks(next);
+    }
 }
 
 /// `A=x word`: the shell runs `word` with `set` for it alone, so each is unread and the last keeps
@@ -230,7 +245,7 @@ fn word<'a>(s: &'a str, var: &dyn Fn(&str) -> Option<Held>) -> Word<'a> {
             (_, '$') => w.dollar(quote.is_some(), var),
             (_, '`') => {
                 w.keep(c, "only a shell can run its backticks");
-                w.take(w.rest.find('`').map_or(0, |i| i + 1));
+                w.take(closed(w.rest, 0, b'`').unwrap_or(0));
             }
             (None, '~') if home => w.home(var),
             (None, _) if ends_word(c) => {
@@ -325,26 +340,36 @@ impl Word<'_> {
     }
 }
 
-/// The length of the `(...)` or `{...}` that `s` opens with, one nested in it counted; 0 when it
-/// opens none or never closes it. A shell reads it as one part of the word, spaces and all.
+/// The length of the `(...)` or `{...}` that `s` opens with; 0 when it opens none or never closes it. A shell reads it as one part of the word, spaces and all.
 fn group(s: &str) -> usize {
-    let (open, close) = match s.chars().next() {
-        Some('(') => ('(', ')'),
-        Some('{') => ('{', '}'),
-        _ => return 0,
+    let end = match s.as_bytes().first() {
+        Some(b'(') => closed(s, 1, b')'),
+        Some(b'{') => closed(s, 1, b'}'),
+        _ => None,
     };
-    let mut depth = 0;
-    for (i, c) in s.char_indices() {
-        if c == open {
-            depth += 1;
-        } else if c == close {
-            depth -= 1;
-        }
-        if depth == 0 {
-            return i + c.len_utf8();
+    end.unwrap_or(0)
+}
+
+/// Just past the `close` that ends the part of `s` read from `i`; None when nothing does. One that is
+/// escaped, quoted or in a part nested in this one ends nothing. A `'` quotes in a `${...}` that
+/// stands in double quotes too, and is a plain character only straight in them.
+fn closed(s: &str, mut i: usize, close: u8) -> Option<usize> {
+    let b = s.as_bytes();
+    while let Some(&c) = b.get(i) {
+        i += 1;
+        match c {
+            _ if c == close => return Some(i),
+            b'\\' => i += 1,
+            // backticks end at the next bare backtick, whatever is between
+            _ if close == b'`' => {}
+            b'\'' if close != b'"' => i += s[i..].find('\'')? + 1,
+            b'"' | b'`' => i = closed(s, i, c)?,
+            b'$' if matches!(b.get(i), Some(b'(' | b'{')) => i += group(&s[i..]).max(1),
+            b'(' if close == b')' => i = closed(s, i, close)?,
+            _ => {}
         }
     }
-    0
+    None
 }
 
 /// Whether an unquoted `c` ends a shell word.
@@ -487,6 +512,10 @@ mod tests {
             ("A=x \\\nB=y", "x"),
             ("B=y \\\n  A=x", "x"),
             ("A=x\nexport A", "x"),
+            ("export A=x B", "x"),
+            ("export B A=x C # c", "x"),
+            ("export A=x B; B=y", "x"),
+            ("export B \\\n A=x", "x"),
         ] {
             let got = vals(t).into_iter().rev().find(|(k, _)| k == "A");
             assert_eq!(got.unwrap().1.as_deref(), Ok(want), "{t}");
@@ -503,6 +532,21 @@ mod tests {
             ("A=$(a $(b c)) # d", "its `$`", "$(a $(b c))"),
             ("A=\"$(a \"b c\")/d\"", "its `$`", "$(a \"b c\")/d"),
             ("A=${E:-a b}/x", "its `$`", "${E:-a b}/x"),
+            // a bracket that is quoted, escaped or in a nested part closes nothing
+            ("A=$(echo \")\")", "its `$`", "$(echo \")\")"),
+            ("A=$(echo ')' \\) x)/d", "its `$`", "$(echo ')' \\) x)/d"),
+            (
+                "A=\"$(a \"$(b \")\")\")/d\"",
+                "its `$`",
+                "$(a \"$(b \")\")\")/d",
+            ),
+            ("A=$(a `b ')'`)/d", "its `$`", "$(a `b ')'`)/d"),
+            ("A=$((1 + (2)))", "its `$`", "$((1 + (2)))"),
+            ("A=${E:-\"}\"}", "its `$`", "${E:-\"}\"}"),
+            ("A=${E:-'} x'}/d", "its `$`", "${E:-'} x'}/d"),
+            ("A=\"${E:-'}'} b\"", "its `$`", "${E:-'}'} b"),
+            ("A=\"${E:-$(a '}')} b\"", "its `$`", "${E:-$(a '}')} b"),
+            ("A=`a \\`b\\` c`/d", "backticks", "`a \\`b\\` c`/d"),
             ("A=\"$NOPE/x\"", "$NOPE is not set", "$NOPE/x"),
             ("A=$'a'", "its `$`", "$a"),
             ("A=~bob/x", "names no home", "~bob/x"),
@@ -536,13 +580,17 @@ mod tests {
             ("A=1 \\\n ls", 1),
             ("export A; ls", 1),
             ("export -f f", 1),
+            ("export A=1 B && C=2", 1),
+            ("export A=1 B; ls", 1),
+            ("export A=1\nB C=2", 2),
+            ("A=1 B", 1),
             ("B=\"a\nb\"\nA=\"open\nC=1", 3),
         ] {
             assert_eq!(command(t), Some(want), "{t}");
         }
         // negative control: comments, blank lines and any form of assignment are no command
         let plain = "# c\n\nA=1 # one\nexport B=\"a\n  b\"\n  C=$(ls -l)/`date +%s`; D=2 E=3\n\
-                     export A B # both\nF=1 \\\n  G=2\n";
+                     export A B # both\nexport A=1 B C=2 D\nexport A; B=$(echo \")\")\nF=1 \\\n  G=2\n";
         assert_eq!(command(plain), None);
     }
 

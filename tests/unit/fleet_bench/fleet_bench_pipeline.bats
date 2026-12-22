@@ -695,7 +695,7 @@ $(r asked 'ask:k2=a+b (pending)')"
   export BENCH_STOPPED_CMD=skew-stub
   run --separate-stderr "$SUBJECT" pipeline --json
   assert_success
-  [[ "$stderr" == *"skew-stub exited 3, no stopped read"* ]]
+  [[ "$stderr" == *"skew-stub) answered 3, no stopped read"* ]]
   run jq -c '.stages[] | select(.stage == "dispatch") | [.measure, .verdict]' <<<"$output"
   assert_output '[0,"ok"]'
 }

@@ -701,6 +701,24 @@ EOF
   assert_equal "$(show "$ORIGIN" bench/progress.jsonl)" '{"x":1}'
 }
 
+@test "a close and its plan tick reach the other machines in one --now push (ar-10505)" {
+  # plans/ waited for the 15-minute pass, so a peer read a phase closed minutes before with its box still open.
+  peer a
+  mkdir -p "$SANDBOX/a/plans/_live"
+  printf '## Phases\n- [ ] P1 one\n' > "$SANDBOX/a/plans/_live/p.md"
+  run on a
+  assert_success
+  close_item a ok
+  sed -i 's/^- \[ \] P1 one/- [x] P1 one (o\/r#1)/' "$SANDBOX/a/plans/_live/p.md"
+  run on a --now
+  assert_success
+  assert_equal "$(show "$ORIGIN" plans/_live/p.md)" $'## Phases\n- [x] P1 one (o/r#1)'
+  run git -C "$ORIGIN" log --format=%H -1 master -- plans/_live/p.md
+  tick=$output
+  run git -C "$ORIGIN" log --format=%H -1 master -- queue/done
+  assert_output "$tick"
+}
+
 @test "a hold set and released on one machine reaches the other with each --now push, with no bulk pass (ar-8390)" {
   peer a; peer b
   mkdir -p "$SANDBOX/a/holds"

@@ -397,9 +397,15 @@ pub fn run_log_verb(args: &[String]) -> i32 {
     0
 }
 
-/// `fleet-dispatch provider-holds`: the JSON object source -> why for each source the harness map
-/// names (sorted, once each) that the provider-ends ledger holds; `{}` when none is held.
+/// `fleet-dispatch provider-holds`.
 pub fn provider_holds_verb(_: &[String]) -> i32 {
+    emit(provider_holds());
+    0
+}
+
+/// The JSON object source -> why for each source the harness map names (sorted, once each) that the
+/// provider-ends ledger holds; `{}` when none is held.
+pub fn provider_holds() -> String {
     let map = harness_map(&sys::harnesses());
     let mut sources: Vec<String> = match map.at("harnesses") {
         Value::Obj(kv) => kv
@@ -415,8 +421,7 @@ pub fn provider_holds_verb(_: &[String]) -> i32 {
     let ledger = readable(&sys::provider_ends())
         .map(|b| String::from_utf8_lossy(&b).into_owned())
         .unwrap_or_default();
-    emit(holds(&ledger, &sources.join("\n"), clock::now()));
-    0
+    holds(&ledger, &sources.join("\n"), clock::now())
 }
 
 /// The harness map at `path`, Null when it cannot be read or is no JSON.

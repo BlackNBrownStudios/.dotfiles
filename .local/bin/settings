@@ -56,12 +56,12 @@ set -euo pipefail
 core() { agent-core settings --as settings "$@"; }
 # The paths every verb and this script read, exported so each agent-core call reads the same files: the
 # registry, a conf path's root (this checkout, which also holds the registry's fixture that promote changes),
-# and what `agent-core settings shell` gives (the overrides, history and hook report, the stale age).
+# and what `agent-core settings shell` gives (the overrides, history, the stale age).
 SETTINGS_REGISTRY="${SETTINGS_REGISTRY:-$HOME/.config/agentctl/settings.json}"
 SETTINGS_REPO="${SETTINGS_REPO:-$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.." && pwd)}"
 _shell=$(core shell) || exit 2
 eval "$_shell"
-export SETTINGS_REGISTRY SETTINGS_REPO SETTINGS_OVERRIDES SETTINGS_HISTORY SETTINGS_HOOK_REPORT SETTINGS_STALE_DAYS
+export SETTINGS_REGISTRY SETTINGS_REPO SETTINGS_OVERRIDES SETTINGS_HISTORY SETTINGS_STALE_DAYS
 # shellcheck source=../lib/agent-merge-proof.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-merge-proof.sh"   # merge_proof_ref, the one reader of a default branch
 

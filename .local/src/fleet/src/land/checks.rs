@@ -1,5 +1,5 @@
 //! agent-land's gh calls and check reads, as `agent-land store` ops: the gh wrappers and
-//! check reads the bash once held, which its callers (the entry, checks.sh, gates.sh, outage.sh) call
+//! check reads the bash once held, which its callers (the entry, checks.sh, gates.sh, outage.rs) call
 //! through `land_store` and `gh_read`. GitHub only: Forgejo has no run list or check watch a script reads
 //! here (its checks are `pr-head-checks`, op of `pr`).
 //!
@@ -39,7 +39,7 @@ use std::time::Instant;
 
 use super::cli::NO_ANSWER;
 use super::plumb::lastline;
-use super::pr::{gh, gh_out, reaped, Pr, PR_FLAGS};
+use super::pr::{gh, gh_out, pause, reaped, Pr, PR_FLAGS};
 use crate::call::{emit, need, strs, Call};
 use crate::json::{self, Value};
 
@@ -64,7 +64,7 @@ pub(super) fn takes(op: &str, k: &str) -> bool {
 /// The exit `gh pr checks` gives while a check is pending.
 const PENDING: i32 = 8; // mechanism: gh's own exit for a pending check
 /// The exit `timeout` gives at its limit, which the caller reads as "still pending".
-const TIMED_OUT: i32 = 124; // mechanism: coreutils timeout's exit
+pub(super) const TIMED_OUT: i32 = 124; // mechanism: coreutils timeout's exit
 
 /// What the watch reads and does, so the tests script it.
 trait Watch {
@@ -99,7 +99,7 @@ fn watch(w: &mut impl Watch, secs: u64, poll: u64) -> (i32, Option<String>) {
     }
 }
 
-/// The watch on the live forge: gh through the `timeout` and `sleep` programs, the landing's clock.
+/// The watch on the live forge: gh through the `timeout` program, the landing's clock.
 struct Live<'a> {
     pr: &'a Pr,
     clock: String,
@@ -141,8 +141,7 @@ impl Watch for Live<'_> {
     }
 
     fn sleep(&mut self, s: u64) {
-        // The sleep binary, so the suite's fake sleep sees it.
-        let _ = crate::status(Command::new("sleep").arg(s.to_string()));
+        pause(s);
     }
 }
 

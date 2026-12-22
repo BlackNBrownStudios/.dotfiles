@@ -23,8 +23,8 @@ setup() {
   # No estimates unless a test writes one: the host's fleet-bench reads the host's sessions, and a
   # failed read there is named unreadable (fleet-bench eta), so a test must never reach it.
   printf '#!/usr/bin/env bash\n' > "$SANDBOX/bin/fleet-bench"; chmod +x "$SANDBOX/bin/fleet-bench"
-  # Nothing stopped unless a test says so: a missing or skewed fleet-dispatch is named unreadable (dispatch stopped).
-  printf '#!/usr/bin/env bash\n' > "$SANDBOX/bin/fleet-dispatch"; chmod +x "$SANDBOX/bin/fleet-dispatch"
+  # The age at which a dispatch hold rides along as the Stopped line; unset, --write names it unreadable.
+  export DISPATCH_STARVED_MIN=60
   ss_script <<'SS'
 echo "$*" >> "$LEDGER_DIR/calls"
 case "$1" in
@@ -55,8 +55,8 @@ case "$1" in
   *) exit 2 ;;
 esac
 SS
-  # The repo's agent-queue, run by its path so its libs resolve: every pass reads the queue, a runner
-  # has none on PATH, and a read that fails is unreadable (ar-2839). A test may overwrite this file.
+  # The repo's agent-queue, run by its path so its libs resolve: close --self and the item views run it by
+  # name (a pass reads the queue in process), and a runner has none on PATH. A test may overwrite this file.
   printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$REPO_ROOT/.local/bin/agent-queue" > "$SANDBOX/bin/agent-queue"
   chmod +x "$SANDBOX/bin/agent-queue"
   export AGENT_QUEUE_DIR="$HOME/.agent/queue"
@@ -235,32 +235,29 @@ empty_submodule_fixture() {
   panel "$EMPTY_WT" "$SANDBOX/plan.md"
 }
 
-# cells <sid> <target> <ci> <stage> [project]: one board_cells line with everything else fixed
-cells() { printf '%s\t%s\tcurrent\tno\tclean\t#1 open\t%s\t1/2\t-\t%s\t-\t5m\t1h0m\twhy %s\t-\t-\t-\t-\t-\t-\t%s\n' "$1" "$2" "$3" "$4" "$4" "${5:-proj}"; }
-
-# interrupt_pass <signal>: start a pass whose agent-queue read hangs, send <signal> to the
+# interrupt_pass <signal>: start a pass whose agent-panel read hangs, send <signal> to the
 # fleet-sessions pid alone (a caller forwarding it, or `timeout`), and check the pass ends with
 # every process it started and leaves no scratch dir (nc-42).
 interrupt_pass() {
   mkfifo "$SANDBOX/ready"
   mkdir -p "$SANDBOX/tmp"
-  printf '#!/usr/bin/env bash\necho $$ > "$SANDBOX/queue.pid"\necho started > "$SANDBOX/ready"\nexec sleep 300\n' \
-    > "$SANDBOX/bin/agent-queue"
-  chmod +x "$SANDBOX/bin/agent-queue"
+  printf '#!/usr/bin/env bash\necho $$ > "$SANDBOX/panel.pid"\necho started > "$SANDBOX/ready"\nexec sleep 300\n' \
+    > "$SANDBOX/bin/agent-panel"
+  chmod +x "$SANDBOX/bin/agent-panel"
   export SANDBOX
   # A job of a non-interactive shell starts with SIGINT ignored, which bash cannot trap; reset it.
   env --default-signal=INT TMPDIR="$SANDBOX/tmp" "$REPO_ROOT/.local/bin/fleet-sessions" --json \
     > "$SANDBOX/out" 2> "$SANDBOX/err" 3>&- &
-  local main=$! queue group
+  local main=$! panel group
   LIVE_PIDS="$main"
   # the stand-in writing the fifo is the event that the pass is inside collect
-  timeout 20 cat "$SANDBOX/ready" >/dev/null || fail 'the pass never reached agent-queue'
-  queue="$(cat "$SANDBOX/queue.pid")"
-  group="$(ps -o pgid= -p "$queue" | tr -d ' ')"
-  LIVE_PIDS="$main $queue"   # teardown kills these, pass or fail
+  timeout 20 cat "$SANDBOX/ready" >/dev/null || fail 'the pass never reached agent-panel'
+  panel="$(cat "$SANDBOX/panel.pid")"
+  group="$(ps -o pgid= -p "$panel" | tr -d ' ')"
+  LIVE_PIDS="$main $panel"   # teardown kills these, pass or fail
   kill -"$1" "$main"
   timeout 20 tail --pid="$main" -f /dev/null || fail "fleet-sessions ran on after SIG$1"
-  timeout 20 tail --pid="$queue" -f /dev/null || fail "agent-queue outlived the pass after SIG$1"
+  timeout 20 tail --pid="$panel" -f /dev/null || fail "agent-panel outlived the pass after SIG$1"
   # every process of the pass, not only the stand-in: its subshells and process substitutions
   run pgrep -g "$group"
   assert_failure
@@ -274,16 +271,6 @@ bench_eta() {
   { printf '#!/usr/bin/env bash\n[ "$*" = "eta --json" ] || exit 1\ncat <<"J"\n'; printf '%s\n' "$@"; printf 'J\n'; } \
     > "$SANDBOX/bin/fleet-bench"
   chmod +x "$SANDBOX/bin/fleet-bench"
-}
-
-# age_row <age minutes|->: one collect row, every field fixed but the session's age (field 28).
-age_row() {
-  printf 'WORKING\tlab/s1:1\tsid-%s\t/x\tmain\t-\t5\t0\t-\t0\tbusy\t%%7\t0\t-\t-\t-\t-\t-\t0\t-\t-\t-\t-\t-\t-\t-\tbusy\t%s\n' "$1" "$1"
-}
-
-# time_row <stage> <work> <jobs> <human> <parked> [doing] [gate] [test]: a collect row with the newer fields set.
-time_row() {
-  printf '%s\tlab/s1:1\tsid-1\t/x\tmain\t-\t5\t0\t-\t0\tbusy\t%%7\t0\t-\t-\t-\t-\t-\t0\t-\t-\t-\t-\t-\t-\t-\tbusy\t60\t0\tfact\t-\t[]\t2/3\t%s\t%s\t%s\t%s\t4\tthe-topic\t%s\tsaid it\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" "${6:--}" "${7:-0}" "${8:-0}"
 }
 
 # pr_transcript <file>: a transcript whose session created one PR in each of two repos and
@@ -328,19 +315,6 @@ explain_state() {
     prs: [{repo: "o/one", number: 7, state: "OPEN", merged_at: null},
           {repo: "o/two", number: 9, state: "MERGED", merged_at: "2026-10-30T12:00:00Z"},
           {repo: "o/two", number: 8, state: null, merged_at: null}]}]}' > "$FLEET_STATE_FILE"
-}
-
-# A state document with one session that has every fact and one that has almost none.
-state_doc() {
-  cat > "$SANDBOX/state.json" <<'JSON'
-{"schema":1,"unreadable":[],"asks":[{"id":"a1"},{"id":"a2"}],"main":[],
- "vocab":{"buckets":["NEEDS","DONE","WORKING"],"finished":["DONE"],"in_progress":["WORKING","NEEDS"]},
- "counts":{"CHAT":0,"DONE":0,"LANDED":0,"NEEDS":1,"PARKED":0,"STALLED":0,"WORKING":1},"sessions":[
- {"bucket":"WORKING","target":"lab/game-agent-2:1","project":"game-agent-2","cwd":"/nowhere/game-agent-2","idle_min":3,"context_tokens":120000,
-  "age_min":95,"phases_done":1,"phases_total":4,"behind":2,"dirty":5,"conflicts":true,"session_id":"s-123","item":{"slug":"fix-x","is":"own"}},
- {"bucket":"NEEDS","target":"hub/dot\"files:1","project":"dotfiles","cwd":"/nowhere/.dotfiles","idle_min":40,"context_tokens":9,
-  "age_min":null,"phases_done":null,"phases_total":null,"behind":null,"dirty":0,"conflicts":null,"reason":"1 pending ask(s), carrying on"}]}
-JSON
 }
 
 # open_pr <ci> [<red job ids>]: the PR store holds one OPEN PR, #9, for feat/x at the worktree's HEAD,

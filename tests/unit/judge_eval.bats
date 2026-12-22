@@ -993,6 +993,21 @@ prompts_fixture() {
   [[ "$stderr" == *"bare: its conf names no PROMPT"* ]]
 }
 
+@test "prompts: a runner conf that runs a command but sets no SCORE or PROMPT is no lane, and one that may set one is refused by name" {
+  prompts_fixture
+  printf '[ -d /opt/x ] && WORKDIR=/opt/x\nNOTE=$(echo ")")\n' > "$AGENTCTL_CONF_DIR/plain.conf"
+  printf 'export SCORE=s OTHER\nNOTE=$(echo ")")\nPROMPT="%s"\n' "$HOME/tpl/ask.md" > "$AGENTCTL_CONF_DIR/exported.conf"
+  run "$JUDGE_EVAL" prompts --all
+  assert_success
+  assert_line 'scored by: s'
+  refute_output --partial '=== plain ==='
+  # negative control: a command that may set the PROMPT fails the lane, never skips it
+  printf '[ -d /opt/x ] && PROMPT=/opt/x\n' > "$AGENTCTL_CONF_DIR/plain.conf"
+  run --separate-stderr "$JUDGE_EVAL" prompts --all
+  assert_failure 1
+  [[ "$stderr" == *"PROMPT in plain.conf cannot be read: line 1 is a command"* ]] || fail "stderr: $stderr"
+}
+
 @test "prompts: a lane lists the lines that call it, and the lines that run its command variable" {
   prompts_fixture
   run "$JUDGE_EVAL" prompts the-judge

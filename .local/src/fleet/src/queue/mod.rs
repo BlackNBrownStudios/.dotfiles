@@ -89,4 +89,5 @@ pub mod takes;
 pub mod takesops;
 pub mod tallies;
 pub mod waiting;
+pub(crate) mod waitpath;
 pub mod writers;

@@ -102,6 +102,17 @@ pub fn git(dir: &str, args: &[&str]) -> Option<String> {
     stdout_of(Command::new("git").arg("-C").arg(dir).args(args))
 }
 
+/// `owner/repo` of `dir`'s origin, empty for no dir or no origin (origin-repo.sh's origin_repo).
+pub fn origin_repo(dir: &str) -> String {
+    if dir.is_empty() {
+        return String::new();
+    }
+    match git(dir, &["remote", "get-url", "origin"]) {
+        Some(url) if !url.is_empty() => url_repo(&url),
+        _ => String::new(),
+    }
+}
+
 fn remotes(dir: &str) -> Vec<String> {
     git(dir, &["remote"])
         .map(|s| s.split_whitespace().map(str::to_string).collect())
@@ -308,8 +319,8 @@ pub fn store_host_read(map: &Path) -> Option<String> {
 /// One PR-store key with a Forgejo alias host mapped to the store's (session-outcomes.sh
 /// so_store_key): a transcript prints the host that serves html_url, so every host `hosts` lists is
 /// an alias of `store`, and a `host/owner/repo` key on one gets `store` for its host. Any other key,
-/// or no store host, comes back as given. fleet-sessions' session_prs and fleet-forge canon-claims
-/// (agentctl-session-outcomes) map a transcript's claims by it.
+/// or no store host, comes back as given. fleet-sessions' session_prs and
+/// agentctl-session-outcomes' run map a transcript's claims by it.
 pub fn store_key(key: &str, store: &str, hosts: &Hosts) -> String {
     let parts: Vec<&str> = key.split('/').collect();
     let aliased = parts.len() == 3

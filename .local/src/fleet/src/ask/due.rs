@@ -294,7 +294,7 @@ pub fn assume_due(env: &Env) -> Out {
         if armed.is_empty() {
             continue;
         }
-        let due = sys::epoch_of(armed);
+        let due = clock::epoch_of(armed);
         if due.is_none_or(|d| d > now) {
             continue;
         }
@@ -512,17 +512,12 @@ fn ask_priority(env: &Env, ask: &Ask) -> String {
         .unwrap_or_else(|| "normal".into())
 }
 
-fn date_local(spec: &str, fmt: &str) -> String {
-    let r = sys::run(&["date", "-d", spec, fmt], &Opt::quiet());
-    r.out.trim_end_matches('\n').to_string()
-}
-
 /// When a park ends: PARK_DAYS for the ask's priority.
 fn park_end(env: &Env, ask: &Ask) -> Result<String, (String, i32)> {
     let table = park_conf(env, &[("PARK_DAYS", "")]).remove(0);
     let days = park_days(&table, &ask_priority(env, ask));
-    match days.parse::<u64>() {
-        Ok(n) if n > 0 && days.bytes().all(|b| b.is_ascii_digit()) => {}
+    let days = match days.parse::<u32>() {
+        Ok(n) if n > 0 && days.bytes().all(|b| b.is_ascii_digit()) => i64::from(n),
         _ => {
             return Err((
                 format!(
@@ -532,8 +527,8 @@ fn park_end(env: &Env, ask: &Ask) -> Result<String, (String, i32)> {
                 2,
             ))
         }
-    }
-    Ok(sys::utc_of(&format!("+{days} days")).unwrap_or_else(|| sys::utc_z(env.now())))
+    };
+    Ok(clock::utc_z(env.now() + days * 86_400))
 }
 
 /// Park the pending ask `id` for its PARK_DAYS: the human's park from agent-web (`hub::park`), no
@@ -565,7 +560,7 @@ pub(crate) fn park_with(env: &Env, id: &str, say: Say) -> i32 {
     env.changed();
     say(format!(
         "parked {id} until {}",
-        date_local(&at, "+%a %b %-d %H:%M")
+        clock::epoch_of(&at).map_or(String::new(), clock::local_day_hm)
     ));
     0
 }
@@ -668,7 +663,7 @@ fn row_answers(env: &Env, codes: &[String]) -> HashMap<String, (i64, String, Str
         let Some(row) = row_named(codes, first(&a, "question")) else {
             continue;
         };
-        let Some(epoch) = sys::epoch_of(at) else {
+        let Some(epoch) = clock::epoch_of(at) else {
             return HashMap::new();
         };
         found.push((
@@ -716,16 +711,7 @@ fn landing(env: &Env, row: &str) -> Option<(i64, String)> {
 /// the day it was posted on, or `hours` after it was posted when that is later.
 fn dated_due(question: &str, born: i64, hours: i64) -> Option<(String, i64)> {
     let word = dated_word(question)?;
-    let next = sys::run(
-        &[
-            "date",
-            "-d",
-            &format!("{} +1 day", clock::local_day(born)),
-            "+%s",
-        ],
-        &Opt::quiet(),
-    );
-    let due: i64 = next.out.trim().parse().ok().filter(|_| next.ok())?;
+    let due = clock::next_midnight(born)?;
     Some((word, due.max(born + hours * 3600)))
 }
 
@@ -786,7 +772,7 @@ pub fn expire(env: &Env, dry: bool) -> Out {
             continue;
         }
         let parked = ask.parked(now as u64);
-        let Some(born) = sys::epoch_of(ask.get("created")) else {
+        let Some(born) = clock::epoch_of(ask.get("created")) else {
             continue;
         };
         let id = ask.get("id").to_string();
@@ -1445,7 +1431,8 @@ mod tests {
         assert!(parked.parked(env.now() as u64));
         assert_eq!(parked.get("status"), "pending");
         assert!(parked.get("assume_answer").is_empty() && parked.get("assume_at").is_empty());
-        let days = (sys::epoch_of(parked.get("parked_until")).unwrap() - env.now() + DAY / 2) / DAY;
+        let days =
+            (clock::epoch_of(parked.get("parked_until")).unwrap() - env.now() + DAY / 2) / DAY;
         assert_eq!(days, 3);
         let (rc, said_out) = said("D1", &env);
         assert_eq!(rc, 1);

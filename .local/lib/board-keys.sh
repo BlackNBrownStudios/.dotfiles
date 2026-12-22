@@ -56,6 +56,11 @@
 
 : "${KPI_BOARD:=agent-runtime}"
 export KPI_BOARD
+# SHAPE_TAG_ERE: an Inbox line too big for one row (size L or XL, or #plan): dispatch queues its shaping
+# session, so no refusal drops it. Lowercase; shaped() lowercases, a jq reader passes "i".
+SHAPE_TAG_ERE='(^|[[:space:]])#(size/x?l|plan)([[:space:]]|$)'
+shaped() { [[ "${1,,}" =~ $SHAPE_TAG_ERE ]]; }
+
 WATCH_ROW_ERE='[^ :()]+\([^ :()]+\)'
 # shellcheck disable=SC2034 # read by the scripts that source this file
 WATCH_ROW_RESERVED_ERE='^(check\([a-z0-9-]+\)|fix\((hold|logs|unit|runner)\))$'

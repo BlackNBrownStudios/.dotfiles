@@ -4,6 +4,7 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -33,9 +34,21 @@ pub fn with_suffix(p: &Path, s: &str) -> PathBuf {
     PathBuf::from(o)
 }
 
-/// `bytes` written whole to `tmp` (mode 0600), then renamed over `file`, so a reader never sees
-/// half of it and only its owner reads it. `tmp` sits beside `file`; it is removed on any failure.
-pub fn replace_private(tmp: &Path, file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+/// A name for a temp file beside `file`, to fill and rename over it: `.<name>.<pid>.<n>`, a new `n`
+/// each call, so two threads replacing one file at once never share it.
+pub fn temp_beside(file: &Path) -> PathBuf {
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let mut name = std::ffi::OsString::from(".");
+    name.push(file.file_name().unwrap_or_default());
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    name.push(format!(".{}.{n}", std::process::id()));
+    file.with_file_name(name)
+}
+
+/// `bytes` written whole to a temp file beside `file` (mode 0600), then renamed over it, so a
+/// reader never sees half of it and only its owner reads it. The temp is removed on any failure.
+pub fn replace_private(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = &temp_beside(file);
     let r = fs::OpenOptions::new()
         .write(true)
         .create(true)
@@ -46,6 +59,16 @@ pub fn replace_private(tmp: &Path, file: &Path, bytes: &[u8]) -> std::io::Result
         .and_then(|()| fs::rename(tmp, file));
     if r.is_err() {
         let _ = fs::remove_file(tmp);
+    }
+    r
+}
+
+/// Replace the file's text through `<file>.tmp`, so a reader never sees half of it.
+pub fn replace(p: &Path, body: &str) -> std::io::Result<()> {
+    let tmp = with_suffix(p, ".tmp");
+    let r = fs::write(&tmp, body).and_then(|()| fs::rename(&tmp, p));
+    if r.is_err() {
+        let _ = fs::remove_file(&tmp);
     }
     r
 }
@@ -71,5 +94,22 @@ pub fn flock_within(f: File, mode: Mode, secs: u64) -> std::io::Result<Option<Fi
     match rx.recv_timeout(Duration::from_secs(secs)) {
         Ok(r) => r.map(Some),
         Err(_) => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_temps_beside_one_file_are_two_files() {
+        let f = Path::new("/a/b/_rbw_listing");
+        let (one, two) = (temp_beside(f), temp_beside(f));
+        assert_ne!(one, two);
+        for t in [one, two] {
+            assert_eq!(t.parent(), f.parent());
+            let name = t.file_name().unwrap().to_string_lossy().into_owned();
+            assert!(name.starts_with("._rbw_listing."), "{name}");
+        }
     }
 }

@@ -124,7 +124,6 @@ fn words(over: &[(&str, &str)]) -> Vec<String> {
 fn tail(r: &Rule) -> Tail<'_> {
     Tail {
         rule: r,
-        api_idle_min: 2,
         close_self: "",
         finished: "DONE LANDED",
     }

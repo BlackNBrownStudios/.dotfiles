@@ -4,7 +4,7 @@
 //! order; the ssh glue stays in fleet-hosts.sh, as `hosts.rs` says. A peer's exit code decides its
 //! rows: 0 hands them on; 3 hands them on too and marks the pass blind (`agent-panel@<host>` in
 //! CACHE/unreadable, `+` in CACHE/blind); any other drops them and writes `{host, why}` to
-//! CACHE/silent. TTL is FLEET_PANEL_TTL and PANEL_SECS fleet-hosts.sh's `_FH_PANEL_SECS`, named in
+//! CACHE/silent. PANEL_SECS is fleet-hosts.sh's `_FH_PANEL_SECS`, named in
 //! a why. Every row read is published (`hosts::panel_publish`), each peer not at 0 silent in it; a
 //! publish that fails says so on stderr and the walk goes on. With FLEET_SESSIONS_PROFILE set,
 //! each peer appends `remote@<host>\t<wall ms>\t<cpu ms>` there, as `super::Prof` does, its CPU
@@ -24,17 +24,22 @@ use std::time::{Duration, Instant};
 /// The exit code agent-panel's read gives for a read with a gap: its rows still print.
 const GAP: i32 = 3; // mechanism: agent-panel's exit code, its README's contract
 
+/// Seconds the published rows (hosts.rs panel_publish, worker-panel.json) answer for: the one read
+/// of the workers' sessions each minute, which agent-ask and agent-web read instead of each asking
+/// every worker over ssh. It covers a pass's own timeout (fleet-state.service, 120s) and the next
+/// minute's start.
+const PANEL_TTL_SECS: &str = "180"; // mechanism: a pass's timeout plus the timer's minute
+
 /// Every worker's rows, each peer's handed to `sink` as its read ends, in roster order. Why every
 /// read starts at once: a slow or hung worker costs its own read, never the sum (two at the 45 s
 /// guard were 90 s of a 120 s tick, ar-8456). Its answer is the CPU ms the peers spent.
 pub(super) fn walk(
     dir: &Path,
-    ttl: &str,
     panel_secs: &str,
     sink: &mut dyn FnMut(&str),
 ) -> Result<u64, String> {
     let bin = crate::front::local()?.join("bin").join("fleet-host-panel");
-    let roster = roster();
+    let roster = hosts::roster();
     let roster_json = roster
         .iter()
         .map(Value::to_json)
@@ -72,7 +77,7 @@ pub(super) fn walk(
         }
         Ok::<(), String>(())
     })?;
-    if hosts::panel_publish(ttl, &all, &quiet).is_err() {
+    if hosts::panel_publish(PANEL_TTL_SECS, &all, &quiet).is_err() {
         eprintln!(
             "fleet-sessions: could not publish {}; readers ask the workers instead",
             hosts::panel_file().display()
@@ -194,18 +199,6 @@ fn settle(
     ]);
     append(&dir.join("silent"), &line.to_json())?;
     Ok(None)
-}
-
-/// The fleet roster: the caller's FLEET_HOSTS_JSON (fleet-hosts.sh's once-per-shell copy) when it
-/// holds one, else read now.
-fn roster() -> Vec<Value> {
-    match std::env::var("FLEET_HOSTS_JSON") {
-        Ok(text) => crate::json::values(&text),
-        Err(_) => {
-            let cfg = hosts::Cfg::from_env();
-            hosts::list(&cfg, &cfg.group)
-        }
-    }
 }
 
 /// Why a peer that exited `rc` (not 0 or 3) shows no rows: ssh exits 255 when the host does not

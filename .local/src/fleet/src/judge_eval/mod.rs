@@ -7,10 +7,11 @@
 pub mod cli;
 mod prompts;
 
+use crate::ere::Ere;
 use crate::hosts::{lease_holder, Holder};
 use crate::json::Value;
 use crate::text::find;
-use agent_core::conf::Assigned;
+use agent_core::conf::{Assigned, Conf};
 use std::path::{Path, PathBuf};
 
 pub const TOOL: &str = "judge-eval";
@@ -60,16 +61,10 @@ impl Confs {
     /// lane is read by a value it does not have.
     pub fn var(&self, lane: &str, key: &str) -> Result<String, String> {
         let refuse = |why: String| Err(format!("{key} in {lane}.conf cannot be read: {why}"));
-        let text = match std::fs::read(self.path(lane)) {
-            Ok(b) => String::from_utf8_lossy(&b).into_owned(),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        let conf = match self.text(lane) {
+            Ok(text) => self.read(&text),
             Err(e) => return refuse(e.to_string()),
         };
-        let known = |n: &str| match n {
-            "HOME" => Some(self.home.clone()),
-            _ => std::env::var(n).ok(),
-        };
-        let conf = agent_core::conf::read(&text, &known);
         if let Some(line) = conf.command {
             return refuse(format!(
                 "line {line} is a command, which only a shell can run"
@@ -81,6 +76,40 @@ impl Confs {
             }) => refuse(why),
             set => Ok(set.map(|a| a.value).unwrap_or_default()),
         }
+    }
+
+    /// Whether a lane's conf sets `key` to more than nothing, a value that does not read included. In a
+    /// conf that holds a command any line may be the one that sets it, so one that names it counts:
+    /// `var` then refuses it. A conf that never names `key` does not set it, whatever else it runs.
+    pub fn sets(&self, lane: &str, key: &str) -> bool {
+        let Ok(text) = self.text(lane) else {
+            return true;
+        };
+        let conf = self.read(&text);
+        if conf.command.is_some() {
+            let value = r#"([^[:space:];"']|"([^"]|$)|'([^']|$))"#; // more than an empty quote
+            let sets = Ere::new(&format!("^([^#]*[^A-Za-z0-9_#])?{key}[+]?={value}"));
+            return text.lines().any(|l| sets.is_match(l));
+        }
+        let last = conf.set.iter().rev().find(|a| a.key == key);
+        last.is_some_and(|a| a.unread.is_some() || !a.value.is_empty())
+    }
+
+    /// A lane's conf as it stands; empty when there is none.
+    fn text(&self, lane: &str) -> std::io::Result<String> {
+        match std::fs::read(self.path(lane)) {
+            Ok(b) => Ok(String::from_utf8_lossy(&b).into_owned()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn read(&self, text: &str) -> Conf {
+        let known = |n: &str| match n {
+            "HOME" => Some(self.home.clone()),
+            _ => std::env::var(n).ok(),
+        };
+        agent_core::conf::read(text, &known)
     }
 
     /// The confs' lane names in the shell's glob order.
@@ -503,6 +532,31 @@ mod tests {
         // negative control: a key no read asks for costs nothing
         write(&t.0.join("sub.conf"), "NOTE=$(ls)\nSCOPE=every-node\n");
         assert_eq!(every_node(&c, &bad).unwrap(), s(&["sub"]));
+    }
+
+    #[test]
+    fn a_conf_sets_a_key_only_when_it_names_it() {
+        let t = Scratch::new("je-sets");
+        let c = confs(&t.0);
+        for (text, want) in [
+            ("[ -d /opt/x ] && WORKDIR=/opt/x\n", false),
+            ("NAME=x\n. other.conf\n", false),
+            ("ls\n# PROMPT=x\nMY_PROMPT=x\nPROMPT=\n", false),
+            ("NAME=x\nPROMPT=\"\"\n", false),
+            ("ls\nPROMPT=\"\"\n", false),
+            ("ls\nPROMPT=\"\nx\"\n", true),
+            ("PROMPT=x\nPROMPT=\n", false),
+            ("PROMPT=x\n", true),
+            ("export PROMPT=x NAME\n", true),
+            ("PROMPT=$(ls)\n", true),
+            // a command may skip the line, so the lane is named and its read refused
+            ("[ -d /opt/x ] && PROMPT=x\n", true),
+            ("if true; then\n  PROMPT+=x\nfi\n", true),
+        ] {
+            write(&t.0.join("a.conf"), text);
+            assert_eq!(c.sets("a", "PROMPT"), want, "{text}");
+        }
+        assert!(!c.sets("no-conf", "PROMPT"));
     }
 
     #[test]

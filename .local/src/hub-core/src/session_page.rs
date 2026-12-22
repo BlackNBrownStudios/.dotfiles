@@ -1,7 +1,7 @@
 //! One session's page on both surfaces: everything joined to it, each part read from the store
 //! that owns it, as label and text so a surface only draws. The session comes from a
 //! `session_table` row; on top of that the queue item (`agent-queue show`), its board row (`notes
-//! board`), its budget (the shepherd's, `shepherd::Reader::budget`, in process), the asks its session filed (agent-ask's store,
+//! board`), its budget (the shepherd's, `shepherd::size_of`, in process), the asks its session filed (agent-ask's store,
 //! by `claude_session`), the shepherd's ledger file for it and, once it has ended, its outcome
 //! card, and for a canary run its grade (`fleet-bench canary verdict <run> --json`, so the scoring
 //! stays in fleet-bench). The transcript is not part of the read (dashboards rule 10): it loads when it is opened,
@@ -169,8 +169,7 @@ fn old_row(id: &str, card: &str) -> SessionRow {
     }
 }
 
-/// The page for `id`, or None when nothing names it. `shepherd` reads the shepherd's ledger and
-/// the item's budget. A source that fails leaves its part saying so and its reason in `errors`.
+/// The page for `id`, or None when nothing names it. `shepherd` reads the shepherd's ledger. A source that fails leaves its part saying so and its reason in `errors`.
 pub fn read(
     runner: &dyn Runner,
     shepherd: &Reader,
@@ -196,7 +195,7 @@ pub fn read(
     let mut fail = |source: &str, why: String| errors.push(format!("{source}: {why}"));
     let item = item_of(runner, &row.slug, &mut fail);
     let words = item.as_ref().map(|i| i.item_text.as_str());
-    let budget = words.and_then(|t| budget(shepherd, t).map_err(|e| fail("budget", e)).ok());
+    let budget = words.map(budget);
     let board = item
         .as_ref()
         .and_then(|i| i.board_row())
@@ -495,12 +494,9 @@ fn canary_part(runner: &dyn Runner, i: &Item, fail: &mut dyn FnMut(&str, String)
 }
 
 /// The item's size and its dollars, from the shepherd, which owns the sizes and their numbers.
-fn budget(shepherd: &Reader, task: &str) -> Result<(String, f64), String> {
-    let (size, usd) = shepherd.budget(task)?;
-    match usd.trim().parse() {
-        Ok(n) => Ok((size.to_string(), n)),
-        Err(_) => Err(format!("not dollars: {}", cap(&usd, 40))),
-    }
+fn budget(task: &str) -> (String, f64) {
+    let (size, usd) = crate::shepherd::size_of(task);
+    (size.to_string(), f64::from(usd))
 }
 
 fn spend_part(r: &SessionRow, budget: Option<&(String, f64)>) -> Part {
@@ -692,7 +688,6 @@ fn shepherd_part(l: &Ledger, live: Option<&Value>) -> Part {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_core::settings::Paths;
     use serde_json::json;
     use std::path::PathBuf;
 
@@ -789,35 +784,9 @@ mod tests {
         found.map_or("", |x| x.text.full())
     }
 
-    /// The checkout's `.local` and a settings registry the shepherd reads its budgets from: every
-    /// size costs $25. Written once, as tests run in parallel and one could read it mid-write.
-    fn libs() -> (PathBuf, Paths) {
-        static LOCAL: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-        let d = LOCAL
-            .get_or_init(|| {
-                let d = std::env::temp_dir().join(format!("hub-page-local-{}", std::process::id()));
-                std::fs::create_dir_all(d.join("lib")).unwrap();
-                let rows: Vec<String> = ["BUDGET_S", "BUDGET_M", "BUDGET_L", "BUDGET_USD", "STUCK_MIN"]
-                    .iter()
-                    .map(|k| format!(r#"{{"key": "runner.shepherd.FLEET_SHEPHERD_{k}", "type": "int", "default": 25}}"#))
-                    .collect();
-                let body = format!(r#"{{"confs": {{}}, "settings": [{}]}}"#, rows.join(", "));
-                std::fs::write(d.join("settings.json"), body).unwrap();
-                d
-            })
-            .clone();
-        let paths = Paths {
-            registry: d.join("settings.json"),
-            overrides: d.join("overrides"),
-            repo: d.clone(),
-            now: 0,
-        };
-        (d, paths)
-    }
-
+    /// The shepherd over `ledger`; the page asks it for no setting.
     fn reader(ledger: PathBuf) -> Reader {
-        let (local, paths) = libs();
-        Reader::new(local, ledger).with_settings(paths)
+        Reader::new(std::env::temp_dir(), ledger)
     }
 
     /// A ledger directory of its own for each test, which run in parallel.

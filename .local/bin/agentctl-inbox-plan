@@ -15,8 +15,9 @@
 # the person's, on a held line (below). A
 # refusal is in the chain event log, so later passes skip the line until its words change; the model's
 # own "needs info" refusal and the board door's refusal of the planned row leave the pass BLOCKED, not
-# FAILED (ar-7443), a malformed plan fails it. A
-# line the board's intake does not take now (not the gate's refusal) waits in the Inbox for a later pass.
+# FAILED (ar-7443), a malformed plan fails it. A session's line refused by the door, the gate or "needs
+# info" is also dropped from the Inbox, unless a shaping session takes it or an open row waits on it
+# (line_refused). A line the board's intake does not take now (not the gate's refusal) waits in the Inbox for a later pass.
 # `--kick` starts this runner's unit, without waiting, when a line waits and its budget has room for
 # the call; the inbox sweep calls it after each sweep. How it all fits: notes-cli README, "Intake".
 #
@@ -57,6 +58,8 @@ INBOX_PLAN_REVIEW_MAX="$(agent-core settings require runner.inbox-plan.INBOX_PLA
 . "$HERE/../lib/inbox-epics.sh"
 # shellcheck source=../lib/board-keys.sh
 . "$HERE/../lib/board-keys.sh"   # BOARD_KEY_ERE, BOARD_TAGS_ERE: keyed_title
+# shellcheck source=../src/inbox-triage/lib/route.sh
+. "$HERE/../src/inbox-triage/lib/route.sh"   # blocker_of: the lines an open row waits on
 # shellcheck source=/dev/null
 . "$HERE/../lib/prompt-render.sh"
 # The planner's instructions, a template its conf names as PROMPT (judges.md): found beside this
@@ -148,15 +151,45 @@ refused() {
     || say "$1: not recorded as refused: $3"
 }
 
-# brief_refused <project> <text> <details sig>: record plan_brief's BRIEF_FAULT as a refusal. 3 for
-# one that is not a failed pass: any backfill refusal (a row to drop or ask about), or the model's own
-# "needs info" in a plan pass, which goes to the drop review and leaves the pass BLOCKED (ar-7443).
-# 1 for a malformed plan (no goal, no check): that pass failed.
+# line_refused <row json> <why> [<planned size>]: record a waiting Inbox line's refusal, which no pass
+# asks about again, and drop a session's line (`requested` false: it names a #from/), since nothing
+# else would ever take it off the Inbox (ar-10738); `inbox restore` puts it back. A line too big for
+# one row stays for its shaping session (board-keys.sh shaped), and one the plan sized l is tagged
+# #size/l first, so it has one (ar-10947). A person's line stays, and so does one an open row waits on
+# (route.sh blocker_of): dropped, its gated row would start again with the blocker unowned. Counts
+# DECLINED and returns 3; returns 1, nothing recorded, when the drop fails, so the next pass tries again.
+line_refused() {
+  local why="$2" from raw text requested to
+  from="$(jq -r .from <<<"$1")"; raw="$(jq -r .raw <<<"$1")"; text="$(jq -r .text <<<"$1")"
+  requested="$(jq -r .requested <<<"$1")"
+  if [ "$requested" != true ] && [ "${3:-}" = l ] && ! shaped "$text"; then
+    to="$(sed -E 's/(^|[[:space:]])#size\/[^[:space:]]+//g; s/^[[:space:]]+//' <<<"$text") #size/l"
+    if [ "$DRY" != 1 ] && ! notes ptask "$from" --exact inbox edit --to "$to" -- "$raw" >/dev/null; then
+      say "$from: not tagged #size/l, so it stays in the Inbox: $text"; requested=true
+    else
+      text="$to"
+    fi
+  fi
+  if [ "$requested" != true ] && [ "$DRY" != 1 ] && ! shaped "$text" && ! blocker_of "$text" "$BOARD" >/dev/null \
+    && ! notes ptask "$from" --exact inbox drop --why "refused: $why" -- "$raw" >/dev/null; then
+    say "$from: refused, but not dropped from the Inbox; the next pass tries again: $text"
+    FAILED=$((FAILED + 1)); return 1
+  fi
+  refused "$from" "$why" "$text"
+  DECLINED=$((DECLINED + 1)); return 3
+}
+
+# brief_refused <project> <text> <details sig> <row json>: record plan_brief's BRIEF_FAULT as a
+# refusal. 3 for one that is not a failed pass: any backfill refusal (a row to drop or ask about), or
+# the model's own "needs info" in a plan pass (line_refused), which leaves the pass BLOCKED (ar-7443).
+# 1 for a malformed plan (no goal, no check): that pass failed, and the line stays.
 brief_refused() {
+  if [ "$BACKFILL" != 1 ] && [ -n "$BRIEF_DECLINED" ]; then
+    line_refused "$4" "$BRIEF_FAULT"; return
+  fi
   refused "$1" "$BRIEF_FAULT" "$2" "$3"
   [ "$BACKFILL" = 1 ] && return 3
-  [ -n "$BRIEF_DECLINED" ] || return 1
-  DECLINED=$((DECLINED + 1)); return 3
+  return 1
 }
 
 # add_splits <project> <id> <lane> <line> <split row>...: add each split row (a SPLIT_JQ line, its brief
@@ -220,6 +253,15 @@ split_fault() {
     fi
   done
   return 1
+}
+
+# split_refused <row json> <planned size>: refuse a line for split_fault's SPLIT_FAULT. A session's line
+# the plan sizes l goes to its shaping session (line_refused, 3); any other fault is the plan's (1).
+split_refused() {
+  if [ "$2" = l ] && [ "$(jq -r .requested <<<"$1")" != true ]; then
+    line_refused "$1" "$SPLIT_FAULT" l; return
+  fi
+  refused "$(jq -r .from <<<"$1")" "$SPLIT_FAULT" "$(jq -r .text <<<"$1")"; return 1
 }
 
 # plan_brief <row json> <answer json>: the brief's detail lines into the caller's dets (README "The
@@ -323,7 +365,7 @@ plan_row() {
   [ -n "$ans" ] || { refused "$who" "the model returned no plan" "$text" "$sig"; return 1; }
 
   local -a dets=()
-  plan_brief "$row" "$ans" || { brief_refused "$who" "$text" "$sig"; return; }
+  plan_brief "$row" "$ans" || { brief_refused "$who" "$text" "$sig" "$row"; return; }
   [ "$BACKFILL" = 1 ] && { brief_row "$p" "$id" "$lane" "$raw" "$text"; return; }
   file_planned "$row" "$ans" "$board" "$epics"
 }
@@ -390,7 +432,7 @@ file_planned() {
   why="$(( ${#dets[@]} / 2 )) plan lines"
   size="$(jq -r '.size // "" | tostring | ascii_downcase | select(test("^[sml]$"))' <<<"$ans")"
   # A held row is split by the session that plans it with the person.
-  [ "$hold" = true ] || ! split_fault "$size" "${rows[@]}" || { refused "$from" "$SPLIT_FAULT" "$text"; return 1; }
+  [ "$hold" = true ] || ! split_fault "$size" "${rows[@]}" || { split_refused "$row" "$size"; return; }
   as="$as${size:+ #size/$size}"
   # The person's own #plan stays on a held row, so dispatch starts it in plan mode (the board's
   # mode) even when the hold below fails or waits on a gate: their review is never skipped.
@@ -409,8 +451,8 @@ file_planned() {
   errf="$(scratch_mktemp)" || { say "$from: no scratch dir for notes ptask file, so $text is not filed"; FAILED=$((FAILED + 1)); return 1; }
   out="$(notes ptask "$from" --exact file "${args[@]}" -- "$raw" 2>"$errf")"; rc=$?
   err="$(<"$errf")"; rm -f -- "$errf"
-  [ "$rc" != "$INBOXED_RC" ] || { door_refused "$from" "$text" "$err"; return; }
-  [ "$rc" != "$GATE_RC" ] || { gate_kept "$from" "$text" "$err" "$raw" "$p"; return; }
+  [ "$rc" != "$INBOXED_RC" ] || { door_refused "$row" "$err" "$size"; return; }
+  [ "$rc" != "$GATE_RC" ] || { gate_kept "$row" "$err" "$size"; return; }
   [ "$rc" = 0 ] || { refused "$from" "$(tail -n 1 <<<"${err:-not filed}" | clean 160)" "$text"; return 1; }
   # A written row's marker, or the open row a twin joined: then the work is already on the board.
   id="$(sed -n '/^  - \[ \] .*<!-- id:\([a-z][a-z0-9]*-[0-9][0-9]*\).*/{s//\1/p;q;}' <<<"$out")"
@@ -433,45 +475,45 @@ file_planned() {
     '{project: $p, id: $id, text: $t, details: $ARGS.positional, profile: (first(.projects[]? | select(.project == $p) | .profile) // "")}' --args "${dv[@]}" <<<"$board")"
 }
 
-# door_refused <from> <text> <stderr>: a filing that left the line in the Inbox (exit INBOXED_RC).
+# door_refused <row json> <stderr> <planned size>: a filing that left the line in the Inbox (exit INBOXED_RC).
 # When the board's door said why (notes filing.rs "not ready for the agent board", ready.rs: the
 # planned row's own #size/l, #plan, no type or brief), a pass that asks the model again is refused
 # again (on 2026-12-08 three #size/l lines were planned on each of 299 passes on one worker, about
 # $250, none filed), so it is a refusal on the record like the model's own "needs info": no pass
-# plans the line again until its words change, and the pass is BLOCKED. A line tagged size L or
-# #plan gets a plan session from fleet-dispatch (reconcile.sh inbox_plan_items, mighty-dawn P17).
-# Any other exit 4 keeps the line for a later pass. Returns 3.
+# plans the line again until its words change, and the pass is BLOCKED; line_refused says whether the
+# line leaves the Inbox. Any other exit 4 keeps the line for a later pass. Returns 3.
 door_refused() {
-  if [[ "$3" != *"not ready for the agent board"* ]]; then
-    say "$1: row not ready for the board, waiting in the Inbox${3:+ ($3)}: $2"; KEPT=$((KEPT + 1)); return 3
+  if [[ "$2" != *"not ready for the agent board"* ]]; then
+    say "$(jq -r .from <<<"$1"): row not ready for the board, waiting in the Inbox${2:+ ($2)}: $(jq -r .text <<<"$1")"
+    KEPT=$((KEPT + 1)); return 3
   fi
-  refused "$1" "the board's door: $(tail -n 1 <<<"$3" | clean 160)" "$2"
-  DECLINED=$((DECLINED + 1)); return 3
+  line_refused "$1" "the board's door: $(tail -n 1 <<<"$2" | clean 160)" "$3"
 }
 
-# gate_kept <from> <text> <stderr> <raw> <project>: a filing the board held (exit GATE_RC). The
+# gate_kept <row json> <stderr> <planned size>: a filing the board held (exit GATE_RC). The
 # gate's own rule (a session's row with no evidence, notes gate.rs `refusal`) holds these words for
 # good, so the line is kept as an improvement of <project> and leaves the Inbox, as triage keeps a
 # gate refusal (route.sh file_routed; the human, 2026-12-08: a non-critical line never waits in the
-# inbox). A line `notes improve` refuses too (board work, exit 3) is refused, and no later pass plans
-# it again. Any other failure, of the write or of the drop after it, records nothing, so the next pass
+# inbox). A line `notes improve` refuses too (board work, exit 3) is refused (line_refused). Any other failure, of the write or of the drop after it, records nothing, so the next pass
 # tries again (the write first, as triage's improve_line: a kept line is found kept). A paused board
 # clears, so the line waits in the Inbox. Returns 3, or 1 on a failure.
 gate_kept() {
-  if [[ "$3" == *"takes a session's row only as"* ]]; then
+  local from p text raw
+  from="$(jq -r .from <<<"$1")"; p="$(jq -r .project <<<"$1")"
+  text="$(jq -r .text <<<"$1")"; raw="$(jq -r .raw <<<"$1")"
+  if [[ "$2" == *"takes a session's row only as"* ]]; then
     local rc=0
-    notes improve "$5" --why "intake gate: no evidenced fault, plan phase or ask" -- "$2" >/dev/null 2>&1 || rc=$?
-    if [ "$rc" = 0 ] && notes ptask "$1" --exact inbox drop --why "improvement: kept in $5 improvements.md" -- "$4" >/dev/null; then
-      say "$1: kept as an improvement of $5, the intake gate refused its row: $2"
+    notes improve "$p" --why "intake gate: no evidenced fault, plan phase or ask" -- "$text" >/dev/null 2>&1 || rc=$?
+    if [ "$rc" = 0 ] && notes ptask "$from" --exact inbox drop --why "improvement: kept in $p improvements.md" -- "$raw" >/dev/null; then
+      say "$from: kept as an improvement of $p, the intake gate refused its row: $text"
       IMPROVED=$((IMPROVED + 1)); return 3
     elif [ "$rc" != 3 ]; then
-      say "$1: not kept as an improvement of $5 (notes improve exit $rc, or the drop failed); the next pass tries again: $2"
+      say "$from: not kept as an improvement of $p (notes improve exit $rc, or the drop failed); the next pass tries again: $text"
       FAILED=$((FAILED + 1)); return 1
     fi
-    refused "$1" "intake gate: $(tail -n 1 <<<"$3" | clean 160)" "$2"
-    DECLINED=$((DECLINED + 1)); return 3
+    line_refused "$1" "intake gate: $(tail -n 1 <<<"$2" | clean 160)" "$3"; return
   fi
-  say "$1: not filed now, the board's intake holds it ($(tail -n 1 <<<"${3:-exit 6}" | clean 120)); it waits in the Inbox: $2"
+  say "$from: not filed now, the board's intake holds it ($(tail -n 1 <<<"${2:-exit 6}" | clean 120)); it waits in the Inbox: $text"
   KEPT=$((KEPT + 1)); return 3
 }
 

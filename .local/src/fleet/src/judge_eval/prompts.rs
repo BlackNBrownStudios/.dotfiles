@@ -71,11 +71,7 @@ pub fn run(args: &[String]) -> i32 {
         .lanes()
         .into_iter()
         // a value that does not read still names the lane, whose page then says so
-        .filter(|a| {
-            ["SCORE", "PROMPT"]
-                .iter()
-                .any(|k| confs.var(a, k) != Ok(String::new()))
-        })
+        .filter(|a| ["SCORE", "PROMPT"].iter().any(|k| confs.sets(a, k)))
         .collect();
     if lanes.is_empty() {
         say(

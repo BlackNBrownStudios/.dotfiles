@@ -342,41 +342,40 @@ fn open_afters(b: &Board) -> HashMap<String, Vec<String>> {
         .collect()
 }
 
-/// The path `own -> from -> ... -> own` when the row `from` waits on the row `own` through the open rows'
-/// `after/` gates, so a gate after/`from` on `own` closes a cycle no row of it could ever start from (ar-10491:
-/// a return put #after/ar-10140 on ar-10164, whose own chain led back to it). Read one hop at a time from the
-/// board of `profile`; none when there is no such path or a read failed: only a proven cycle refuses.
-pub fn after_cycle(notes: &str, profile: &str, from: &str, own: &str) -> Option<String> {
-    walk(from, own, |ids| {
-        read(notes, profile, ids).map(|b| open_afters(&b))
-    })
+/// open_afters of the rows `ids` on the board of `profile`; none when it could not be read.
+pub fn open_waits(notes: &str, profile: &str, ids: &[String]) -> HashMap<String, Vec<String>> {
+    read(notes, profile, ids).map_or_else(HashMap::new, |b| open_afters(&b))
 }
 
-/// after_cycle over `read`, which gives each asked open row's `after/` targets (a row it lacks waits on nothing).
-fn walk(
+/// The path `own -> from -> ... -> own` when `from` waits on `own`, a list of names for one thing whose first is
+/// the one shown, so a wait of `own` on `from` closes a cycle none of it could ever start from (ar-10491: a
+/// return put #after/ar-10140 on ar-10164, whose own chain led back to it). `read` gives what each of the names
+/// it is asked for waits on, one hop at a time; one it lacks waits on nothing.
+pub(crate) fn walk(
     from: &str,
-    own: &str,
-    mut read: impl FnMut(&[String]) -> Option<HashMap<String, Vec<String>>>,
+    own: &[String],
+    mut read: impl FnMut(&[String]) -> HashMap<String, Vec<String>>,
 ) -> Option<String> {
-    if from == own || from.is_empty() || own.is_empty() {
+    let shown = own.first()?;
+    if from.is_empty() || own.iter().any(|o| o == from) {
         return None;
     }
     let mut back: HashMap<String, String> = HashMap::from([(from.to_string(), String::new())]);
     let mut level = vec![from.to_string()];
     while !level.is_empty() {
-        let on = read(&level)?;
+        let on = read(&level);
         let mut next = Vec::new();
         for id in &level {
             for t in on.get(id).into_iter().flatten() {
-                if t == own {
-                    // Back from the row that waits on own to `from` (whose parent is ""), then own at both ends.
-                    let mut rev = vec![own.to_string()];
+                if own.contains(t) {
+                    // Back from the one that waits on own to `from` (whose parent is ""), then own at both ends.
+                    let mut rev = vec![t.clone()];
                     let mut at = id.clone();
                     while !at.is_empty() {
                         rev.push(at.clone());
                         at = back.get(&at).cloned().unwrap_or_default();
                     }
-                    rev.push(own.to_string());
+                    rev.push(shown.clone());
                     rev.reverse();
                     return Some(rev.join(" -> "));
                 }
@@ -517,7 +516,7 @@ mod tests {
     }
 
     #[test]
-    fn after_cycle_finds_the_path_back_to_the_row_and_only_through_open_rows() {
+    fn walk_finds_the_path_back_to_the_row_and_only_through_open_rows() {
         // ar-10491: ar-10164 -> ar-10140 -> ar-10139 -> ar-10165 -> ar-10164.
         let b = parse(
             r#"{"rows":[{"id":"ar-10140","state":"open","tags":["after/ar-10139","of/ar-8003"]},
@@ -530,21 +529,22 @@ mod tests {
         let mut reads = 0;
         let mut read = |_: &[String]| {
             reads += 1;
-            Some(on.clone())
+            on.clone()
         };
+        let own = ["ar-10164".to_string()];
         assert_eq!(
-            walk("ar-10140", "ar-10164", &mut read).as_deref(),
+            walk("ar-10140", &own, &mut read).as_deref(),
             Some("ar-10164 -> ar-10140 -> ar-10139 -> ar-10165 -> ar-10164")
         );
         assert_eq!(reads, 3, "one read a hop");
         // NEGATIVE CONTROL: a closed row's gate holds nothing, so no cycle runs through it.
-        assert_eq!(walk("ar-9", "ar-10164", |_| Some(on.clone())), None);
+        assert_eq!(walk("ar-9", &own, |_| on.clone()), None);
         // A row that waits on others but never back on own is no cycle, and a loop among them ends.
         let mut on2 = on.clone();
         on2.insert("ar-10165".into(), vec!["ar-10140".into()]);
-        assert_eq!(walk("ar-10140", "ar-10164", |_| Some(on2.clone())), None);
-        // A failed read proves nothing.
-        assert_eq!(walk("ar-10140", "ar-10164", |_| None), None);
-        assert_eq!(walk("ar-10164", "ar-10164", |_| Some(on.clone())), None);
+        assert_eq!(walk("ar-10140", &own, |_| on2.clone()), None);
+        // A failed read gives nothing, and proves nothing.
+        assert_eq!(walk("ar-10140", &own, |_| HashMap::new()), None);
+        assert_eq!(walk("ar-10164", &own, |_| on.clone()), None);
     }
 }

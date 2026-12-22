@@ -1,17 +1,19 @@
 //! The gateway and route probes `claude-acct room` and the source readers ask, and the
 //! `source-host` verb (cli.rs). The pure parts (which host reads a row, what a refusal says, how long it
 //! holds, how many runs a window took) are functions of text; `Probe` does the IO: the gateway by
-//! curl with the key on stdin, Prometheus through prom.sh's `prom_q`, another host through
+//! curl with the key on stdin, Prometheus through `agent_core::prom`, another host through
 //! fleet-hosts.sh's `fleet_host_run`, and the verdict caches under `--cache`.
 
-use super::accounts::{env_set, stdout_of};
-use super::park::sys::{bridge_out, bridge_rc_out};
+use super::accounts::env_set;
+use super::park::sys::bridge_rc_out;
 use super::token::run_with_stdin;
 use crate::clock;
 use crate::ere::Ere;
 use crate::json::{self, Value};
+use crate::queue;
 use agent_core::files::with_suffix;
 use agent_core::names::basename;
+use agent_core::prom::Unread;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -305,14 +307,19 @@ fn digits(s: &str) -> Option<i64> {
         .flatten()
 }
 
+/// An instant Prometheus query, at an epoch when given, in this many seconds unless PROM_TIMEOUT
+/// says: `agent_core::prom::q_within`, or a test's own answer.
+pub type PromQuery = Box<dyn Fn(&str, Option<&str>, &str) -> Result<String, Unread>>;
+
 /// Where the probes read and write: the verdict caches, their lifetime, harnesses.json (the
-/// gateway's url, the harness map), the bash libs (prom.sh, fleet-hosts.sh) and the clock
-/// (`--now`) the pacing and rpd windows end at.
+/// gateway's url, the harness map), the bash libs (fleet-hosts.sh), the Prometheus reader and the
+/// clock (`--now`) the pacing and rpd windows end at.
 pub struct Probe {
     pub cache: PathBuf,
     pub ttl: i64,
     pub harnesses: PathBuf,
     pub lib: PathBuf,
+    pub prom: PromQuery,
     pub now: i64,
 }
 
@@ -439,11 +446,7 @@ impl Probe {
     }
 
     pub(crate) fn prom_q(&self, query: &str, time: Option<&str>) -> Option<String> {
-        let mut args = vec![query];
-        args.extend(time);
-        let timeout = env_set("PROM_TIMEOUT").unwrap_or_else(|| PROM_TIMEOUT.into());
-        let envs = [("PROM_TIMEOUT", timeout.as_str())];
-        bridge_out(&self.lib.join("prom.sh"), "prom_q", &args, &envs)
+        (self.prom)(query, time, PROM_TIMEOUT).ok()
     }
 
     /// Whether the gateway sheds the route now: Prometheus reads its deployment (the entry's id)
@@ -561,11 +564,13 @@ impl Probe {
         let cap = ((max.parse::<f64>().ok()? / run) as i64).max(1);
         let cut = self.now.checked_sub(secs)?;
         let harnesses = self.harnesses()?;
-        let mut q = Command::new("agent-queue");
-        q.args(["list", "--json", "--state", "all", "--since"])
-            .arg(clock::local_day(cut))
-            .stderr(Stdio::null());
-        let runs = paced_count(&stdout_of(&mut q)?, &harnesses, source, model, cut)?;
+        let since = clock::local_day(cut);
+        let list = ["list", "--json", "--state", "all", "--since", &since];
+        let items = queue::TOOL.call(&list).run();
+        if items.rc != 0 {
+            return None;
+        }
+        let runs = paced_count(&items.out, &harnesses, source, model, cut)?;
         (runs as i64 >= cap).then(|| {
             format!(
                 "{runs} runs started on {model} in the last {dur}, all its ${max} a window carries at ${run_usd} a run"
@@ -837,6 +842,7 @@ mod tests {
             ttl: 300,
             harnesses: s.0.join("no-harnesses.json"),
             lib: s.0.join("no-lib"),
+            prom: Box::new(|_, _, _| Err(Unread::NoEndpoint)),
             now: 0,
         }
     }
