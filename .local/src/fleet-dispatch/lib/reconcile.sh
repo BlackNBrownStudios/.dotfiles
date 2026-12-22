@@ -809,7 +809,7 @@ plan_file_loose() {
   while IFS= read -r row; do
     n=$(plan_next_label "$plan") && [ -n "$n" ] || { say "could not number a phase of $plan for loose row $(jq -r .row <<<"$row")"; return 0; }
     text=$(plan_loose_phase_text "$row" "$n")
-    plan_phase_append "$plan" "$text" || { say "could not add the phase for loose row $(jq -r .row <<<"$row") to $plan: it has no ## Phases checklist"; return 0; }
+    plan_phase_append "$plan" "$text" || { say "could not add the phase for loose row $(jq -r .row <<<"$row") to $plan"; return 0; }
     rows+=("$(jq -r .row <<<"$row")")
   done <<<"$3"
   open=$(plan_phase_list "$plan" | jq -r '[.[] | select(.state == "open") | .n | tostring] | join(",")')
