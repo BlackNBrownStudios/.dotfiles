@@ -10,6 +10,7 @@ use super::routes::{is_space, lines_of, listed, tab_read, watch_key, Ctx};
 use super::watch::{self, Sed};
 use crate::clock::c_space;
 use crate::ere::Ere;
+use crate::triage_files::fresh;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::SystemTime;
@@ -417,10 +418,7 @@ pub fn red_since(prior: &str, items: &str, now: i64, gap: i64) -> (String, BTree
 /// reds_spent: `reds_spent=<lines>` of the spent-causes file a triage pass rewrites, `?` when
 /// none wrote it in the last `stale_min` minutes or it cannot be read.
 pub fn reds_spent(file: &Path, stale_min: u64, now: SystemTime) -> String {
-    let fresh = std::fs::metadata(file)
-        .and_then(|m| m.modified())
-        .is_ok_and(|t| now.duration_since(t).map_or(0, |d| d.as_secs()) < stale_min * 60);
-    let Some(b) = fresh.then(|| std::fs::read(file).ok()).flatten() else {
+    let Some(b) = fresh(file, stale_min, now) else {
         return "reds_spent=?\n".into();
     };
     let n = b.split(|&c| c == b'\n').filter(|l| !l.is_empty()).count();
