@@ -937,7 +937,7 @@ fn a_confirmed_move_runs_claude_acct_through_hub_core() {
 }
 
 #[test]
-fn hub_cards_is_the_widget_document_over_every_card_in_homes_order() {
+fn hub_cards_is_the_widget_document_over_every_card_in_order() {
     let mut a = app(Tab::Home);
     a.handle(Msg::Queue(Box::new(queuetab::tests::fixture())));
     let doc = hub_core::widget_doc::document(&a.widget_cards(), &[], 0, None);

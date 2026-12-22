@@ -1108,29 +1108,7 @@ fn run((tab, query): tabreq::Req, popup: bool) -> std::io::Result<()> {
     app.read_jobs();
     app.read_boards();
     app.read_queue();
-    if app.tab == Tab::Home {
-        app.read_home();
-    }
-    if app.tab == Tab::Flow {
-        app.read_folds();
-    }
-    if app.tab == Tab::Sessions {
-        app.read_sessions_shown();
-    }
-    if app.tab == Tab::Alerts {
-        app.read_reds();
-    }
-    if app.tab == Tab::Schedules {
-        app.read_schedules();
-    }
-    app.read_polled(app.tab, false);
-    if app.tab == Tab::Releases {
-        app.read_releases();
-    }
-    // `--tab outbox` read the outbox in open_query above.
-    if app.tab == Tab::Daily && !app.daily_outbox {
-        app.read_focus();
-    }
+    app.read_first_tab();
     let mut term = ratatui::init();
     let res = (|| {
         loop {

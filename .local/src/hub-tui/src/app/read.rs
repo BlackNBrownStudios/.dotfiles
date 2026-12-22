@@ -15,6 +15,22 @@ impl App {
         }
     }
 
+    /// The reads of the tab hub opened on, as `go` makes them for one it enters.
+    pub fn read_first_tab(&mut self) {
+        self.read_home_and_cards(self.tab);
+        match self.tab {
+            Tab::Flow => self.read_folds(),
+            Tab::Sessions => self.read_sessions_shown(),
+            Tab::Alerts => self.read_reds(),
+            Tab::Schedules => self.read_schedules(),
+            Tab::Releases => self.read_releases(),
+            // `--tab outbox` read the outbox in `open_query`.
+            Tab::Daily if !self.daily_outbox => self.read_focus(),
+            _ => {}
+        }
+        self.read_polled(self.tab, false);
+    }
+
     /// A board file changed: read it now when the page shown draws it, else once one does.
     pub(super) fn boards_changed(&mut self) {
         if self.boards_shown() {

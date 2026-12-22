@@ -778,7 +778,7 @@ fn projects_list_who_has_work_in_flight_and_count_nobody_waiting_or_hot() {
     });
     let growing = read.parts.iter().find(|p| p.label == "Growing").unwrap();
     assert_eq!((growing.value.full(), growing.level), ("2", Level::Warn));
-    // Nothing grew: the part reads 0 and is green (Home's grid then leaves it out).
+    // Nothing grew: the part reads 0 and is green (`Card::drawn` then leaves it out).
     let calm = projects(&crate::projects::Projects {
         cards: vec![grew(-5), grew(0)],
         ..Default::default()

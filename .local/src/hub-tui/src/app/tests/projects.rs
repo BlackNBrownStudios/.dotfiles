@@ -1177,6 +1177,25 @@ fn only_the_overview_reads_what_the_cards_draw() {
 }
 
 #[test]
+fn a_hub_opened_on_the_overview_reads_every_card_at_once() {
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let mut a = with_tx(Tab::Overview, tx);
+    // In flight already, so neither is started: these three read this machine, not the fake runner.
+    a.costs_read.busy = true;
+    a.schedules_read.busy = true;
+    a.polls.trader.read.busy = true;
+    a.read_first_tab();
+    assert!(a.tasks_read.busy, "the Needs you card is Home's count");
+    let cards = [
+        a.releases_read.busy,
+        a.reds_read.busy,
+        a.sessions_read.busy,
+        a.projects_read.busy,
+    ];
+    assert_eq!(cards, [true; 4], "no card waits for the first tick");
+}
+
+#[test]
 fn a_new_snapshot_rereads_the_releases_tab_only_while_it_is_shown() {
     let (tx, _rx) = std::sync::mpsc::channel();
     let mut a = with_tx(Tab::Releases, tx);
