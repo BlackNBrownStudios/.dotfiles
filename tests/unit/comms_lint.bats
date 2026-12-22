@@ -314,7 +314,7 @@ EOF
   echo buzzes_per_day_max=15 > "$KPI_THRESHOLDS"
   run "$SUBJECT" snapshot --date 2026-11-05
   assert_success
-  assert_output --partial "comms 2026-11-05: 7d 50% of 2 messages meet the standard, phone buzzed 0.3 times a day (most 15); lowest: page 50%."
+  assert_output --partial "comms 2026-11-05: 7d 50% of 2 messages meet the standard, phone buzzed 0.3 times a day (most 15); lowest: page 50%; not read, or not all of it: briefing, "
   run "$SUBJECT" kpi --json
   assert_success
   assert_output '{"buzzes_per_day": {"7d": 0.3, "28d": 0.1}, "comms_pass_pct": {"7d": 50, "28d": 50}, "rows_pass_pct": {"7d": null, "28d": null, "why": {"7d": "no queue row to score", "28d": "no queue row to score"}}, "pages_held_per_day": {"7d": 0.0, "28d": 0.0}, "date": "2026-11-05"}'
@@ -394,6 +394,23 @@ EOF
   assert_output 2
 }
 
+@test "a files source whose folder is missing or does not list is unread; an empty folder is a quiet window (ar-10952)" {
+  export COMMS_CHANNELS="$SANDBOX/files.toml" COMMS_SNAPSHOT_DIR="$SANDBOX/comms"
+  printf '[channel.status]\nsource = { kind = "files", glob = "~/s/*/x-*.md" }\n' > "$COMMS_CHANNELS"
+  mkdir "$HOME/s"
+  run "$SUBJECT" report --since 1d
+  assert_line "No messages in the window: status"
+  refute_output --partial "Not read"
+  rmdir "$HOME/s"
+  run "$SUBJECT" report --since 1d
+  assert_line "comms-lint: source unreadable: $HOME/s"
+  assert_line "Not read, or not all of it: status"
+  # a folder that does not list: a file here, since root lists any folder
+  : > "$HOME/s"
+  run "$SUBJECT" snapshot
+  assert_line --partial "; not read, or not all of it: status."
+}
+
 @test "the shipped channels.toml loads and every channel is listed" {
   run "$SUBJECT" channels
   assert_success
@@ -448,6 +465,12 @@ EOF
   assert_line --partial "1 messages, 100% meet the standard. 3 rows, 33% meet their notation."
   # A reader line that is not JSON, or has no time, is counted on stderr, never dropped in silence.
   assert_line --partial "source unreadable: 2 record(s) (not JSON, or no time) from reader --days 2"
+  # A reader that fails part way keeps the records it printed, and is named: they are not all of them.
+  sed -i 's/^printf .not json.*/exit 1/' "$SANDBOX/bin/reader"
+  run "$SUBJECT" report --since 1d --channel rows
+  assert_line --partial "source unreadable: reader --days 2"
+  assert_line --partial "3 rows, 33% meet their notation."
+  assert_line "Not read, or not all of it: rows"
   # A reader that cannot run says so on stderr, never a silent pass.
   rm "$SANDBOX/bin/reader"
   run "$SUBJECT" report --since 1d --channel rows

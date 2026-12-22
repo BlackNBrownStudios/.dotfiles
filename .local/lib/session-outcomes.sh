@@ -62,16 +62,18 @@ so_mapped_repos() {
 # when the lesson was written. A transcript's read (fleet src/session_outcomes/reads) counts a hit only on a later day, so the
 # session that wrote it is not its first recurrence. The same sig in several files is one lesson,
 # dated by its first writing; a lesson's claim is its first bold span, without `#` (a tag on a row).
-# No lesson file is `[]`; one that does not read fails.
+# No lesson file is `[]`; a file or folder that does not read fails, after the lessons that did read.
 so_lesson_sigs() {
-  local dir f lines
+  local dir f lines rc=0
   dir="${1:-${SO_LESSONS_DIR:-$(store_dir lessons)}}" || return 2
-  f=("$dir"/*.md); [ -e "${f[0]}" ] || f=(/dev/null)
-  lines=$(grep -H -- '<!-- sig:' "${f[@]}") || [ $? -eq 1 ] || return 1
+  # A dangling link is a lesson that does not read; only a glob that matched nothing is no lesson.
+  f=("$dir"/*.md); [ -e "${f[0]}" ] || [ -L "${f[0]}" ] || f=(/dev/null)
+  [ ! -d "$dir" ] || [ -r "$dir" ] || rc=1
+  lines=$(grep -H -- '<!-- sig:' "${f[@]}") || [ $? -eq 1 ] || rc=1
   jq -nR "$SO_CLAIM_JQ"'
     [inputs | capture("^(?<file>[^:]+):(?<line>.*)<!-- sig:(?<since>[0-9]{4}-[0-9]{2}-[0-9]{2}) (?<sig>.+?) -->")
      | {sig, since, file: (.file | split("/")[-1]), claim: (.line | claim)}]
-    | group_by(.sig) | map(min_by(.since))' <<<"$lines"
+    | group_by(.sig) | map(min_by(.since))' <<<"$lines" && return "$rc"
 }
 
 # SO_CLAIM_JQ - jq `claim`: a lesson's line to its first bold span, after the bullet and a leading

@@ -1033,14 +1033,14 @@ review_fixture() {
   printf '#!/usr/bin/env bash\n"%s" "$1" | if [ "$1" = label ]; then jq -c '"'"'map(select(.outcome != "fn") | .outcome = "unscorable" | .unscorable = "unread: PR store")'"'"'; else cat; fi\n' "$real" > "$stub"
   chmod +x "$stub"
   JUDGE_EVAL_REVIEW_CMD="$stub" run -0 --separate-stderr "$JUDGE_EVAL" kpi --json
-  assert_equal "$(why review_precision)" "unread: 5 findings in git or the PR store; no scored findings"
+  assert_equal "$(why review_precision)" "unread: 5 findings or clean reviews in git or the PR store; no scored findings"
   assert_equal "$(why runner_score_ask_sweep)" "no scored runs"
   # The clone is gone, or lacks the merge commits: git gave no answer, so those findings are unread too.
   local kept="$REVIEW_FINDINGS"
   export REVIEW_FINDINGS="$HOME/noclone.jsonl"
   jq -c '.root = "/no/such/clone"' "$kept" > "$REVIEW_FINDINGS"
   run -0 --separate-stderr "$JUDGE_EVAL" kpi --json
-  assert_equal "$(why review_precision)" "unread: 5 findings in git or the PR store; no scored findings"
+  assert_equal "$(why review_precision)" "unread: 5 findings or clean reviews in git or the PR store; no scored findings"
   export REVIEW_FINDINGS="$kept"
   # The labeller and the queue both fail: each leads the reason of the KPIs that read it, and of no other.
   printf '#!/usr/bin/env bash\n[ "$1" = lanes ] && exec "%s" lanes\nexit 1\n' "$real" > "$stub"
@@ -1198,6 +1198,31 @@ PY
   run -0 "$REPO_ROOT/.local/bin/review-findings" label --now "$(date +%s)"
   run -0 jq -c '[.[] | select(.id | startswith("o/r#3")) | [.outcome, .unscorable]]' <<<"$output"
   assert_output '[["unscorable","unread: misses: review head not in the clone"]]'
+}
+
+@test "review-fixed: a review with no findings whose misses did not read is unread, never a reviewer with nothing to score (ar-10952)" {
+  review_fixture
+  export REVIEW_FINDINGS="$HOME/clean.jsonl"
+  local got='map([(.id | sub(" .*"; "")), .agent, .outcome, .unscorable])' z
+  git -C "$R" checkout -q p3
+  (cd "$R" && echo '[]' | "$REPO_ROOT/.local/bin/review-findings" record --reviewer kb-reviewer --pr 3)
+  cp "$REVIEW_FINDINGS" "$HOME/kept.jsonl"
+  # negative control: every read good, its misses alone are rows
+  run -0 "$REPO_ROOT/.local/bin/review-findings" label
+  assert_equal "$(jq -c 'map(.outcome) | unique' <<<"$output")" '["fn"]'
+  z="$(printf '%040d' 0)"
+  jq -c --arg z "$z" '.head = $z' "$HOME/kept.jsonl" > "$REVIEW_FINDINGS"
+  rm "$HOME/.cache/review-findings/label.json"   # the good read above kept its verdict
+  run -0 "$REPO_ROOT/.local/bin/review-findings" label
+  assert_equal "$(jq -c "$got" <<<"$output")" '[["o/r#3","kb-reviewer","unscorable","unread: misses: review head not in the clone"]]'
+  run -0 --separate-stderr "$JUDGE_EVAL" kpi --json
+  assert_equal "$(jq -r '.review_recall.why["28d"]' <<<"$output")" "unread: 1 findings or clean reviews in git or the PR store; no scored fixes"
+  jq -c '.root = "/no/such/clone"' "$HOME/kept.jsonl" > "$REVIEW_FINDINGS"
+  run -0 "$REPO_ROOT/.local/bin/review-findings" label
+  assert_equal "$(jq -c "$got" <<<"$output")" '[["o/r#3","kb-reviewer","unscorable","unread: no clone of the repo"]]'
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/schedules-sync"
+  run -0 "$REPO_ROOT/.local/bin/review-findings" label
+  assert_equal "$(jq -c "$got" <<<"$output")" '[["o/r#3","kb-reviewer","unscorable","unread: PR store"]]'
 }
 
 @test "review-fixed: a fix of a merged brace is no miss, and a working-tree review's flagged lines are found by their hash" {

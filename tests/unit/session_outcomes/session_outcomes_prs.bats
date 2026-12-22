@@ -531,11 +531,27 @@ EOF
 EOF
   run bash -c ". '$SO_LIB_DIR/session-outcomes.sh'; so_lesson_sigs '$BATS_TEST_TMPDIR/none' | jq -c ."
   assert_output '[]'
-  # a lesson file that does not read is a failure, never fewer sigs
-  mkdir "$L/c.md"
-  run bash -c ". '$SO_LIB_DIR/session-outcomes.sh'; so_lesson_sigs '$L' 2>/dev/null"
-  assert_failure 1
-  assert_output ''
+  # a dangling link, first in the glob or not, is a lesson that does not read: a failure, after the sigs that did
+  local n
+  for n in 0 c; do
+    ln -s "$BATS_TEST_TMPDIR/gone" "$L/$n.md"
+    run bash -c ". '$SO_LIB_DIR/session-outcomes.sh'; so_lesson_sigs '$L' 2>/dev/null | jq -c 'map(.file)'; exit \"\${PIPESTATUS[0]}\""
+    assert_failure 1
+    assert_output '["a.md","b.md"]'
+    rm "$L/$n.md"
+  done
+}
+
+@test "run: a lesson file that does not read costs its own hits and is named; every other lesson is counted (ar-10952)" {
+  export SO_LESSONS_DIR="$SANDBOX/lessons"; mkdir -p "$SO_LESSONS_DIR"
+  echo '- **View first.** x <!-- sig:2026-10-01 ^gh pr view -->' > "$SO_LESSONS_DIR/proj.md"
+  # the read counts a hit only on a day after the lesson, so the call needs a time
+  sed -i '/"id":"u3"/s/^{/{"timestamp":"2026-10-19T00:00:00Z",/' "$TR/a.jsonl"
+  ln -s "$SANDBOX/gone" "$SO_LESSONS_DIR/a.md"
+  run "$SUBJECT" run
+  assert_success
+  assert_output --partial 'a lesson file did not read, its hits are not counted'
+  assert_equal "$(field a '.lesson_hits["^gh pr view"]')" 1
 }
 
 @test "so_lesson_seen: the highest seen marker in each lesson (the later on a tie), keyed by the lesson the lessons parser puts it in, title without markers; a file with no lesson, or none, is []; a failed parse fails" {

@@ -276,7 +276,15 @@ def read_source(src, since, unread):
     if kind == "command":
         yield from read_command(src, since, unread)
         return
-    for path in sorted(glob.glob(os.path.expanduser(src["glob"]), recursive=True)):
+    pattern = os.path.expanduser(src["glob"])
+    # glob takes a folder that is missing or does not list for one with no match.
+    root = os.path.dirname(re.split(r"[*?\[]", pattern, maxsplit=1)[0])
+    try:
+        os.scandir(root).close()
+    except OSError:
+        unread.append(root)
+        return
+    for path in sorted(glob.glob(pattern, recursive=True)):
         when = dt.datetime.fromtimestamp(os.path.getmtime(path)).astimezone()
         if when < since:
             continue
@@ -353,9 +361,10 @@ def read_command(src, since, unread):
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=src.get("timeout", 120))
     except (OSError, subprocess.TimeoutExpired):
         res = None
-    # Each reader exits 0 when it has no record: a failure that printed nothing is no quiet window.
-    if res is None or (res.returncode and not res.stdout):
+    # Each reader exits 0 when it has no record: a failure is no quiet window, and what it printed is not all of it.
+    if res is None or res.returncode:
         unread.append(" ".join(cmd))
+    if res is None:
         return
     k_ts, k_text, k_path = src.get("ts", "ts"), src.get("text", "text"), src.get("path", "path")
     want, skip = src.get("select", {}), src.get("skip", {})
@@ -598,6 +607,9 @@ def snapshot_line(snap):
     low = sorted(((v["pass_pct"], k) for k, v in w["channels"].items() if v.get("messages")))[:3]
     if low:
         line += "; lowest: " + ", ".join(f"{k} {p}%" for p, k in low)
+    lost = [k for k, v in w["channels"].items() if v.get("unread")]
+    if lost:
+        line += f"; not read, or not all of it: {', '.join(lost)}"
     return line + "."
 
 

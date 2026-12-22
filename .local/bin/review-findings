@@ -798,11 +798,27 @@ def label(now, cache=True):
         if by:
             unit(root, p)["fixed"].setdefault(f["reviewer"], set()).add(by)
     # Misses only for a review that left its review line, so a reviewer that never saw the PR has
-    # none; a review with no findings has them too.
+    # none; a review with no findings has them too, and with no finding to carry a failed read it
+    # gets a row of its own.
+    def lost(r, why):
+        if not of_rid.get(r.get("rid")):
+            pr = pr_of.get(r.get("rid"))
+            n = pr.get("number") if pr else r.get("pr")
+            row = finding_row({**r, "summary": "a review with no findings"}, "unscorable", unscorable=UNREAD + why)
+            labelled.append({**row, "id": f"{r['repo']}#{n or '-'} review {r['rid']}"})
+
     for r in reviews:
         p, root, k = pr_of.get(r.get("rid")), r.get("root") or "", unit_key(r, pr_of)
-        repo = repo_of(root) if k not in reuse else None
-        if not merged(p) or repo is None:
+        if k in reuse:
+            continue
+        if r.get("repo") in stores and stores[r["repo"]] is None:
+            lost(r, "PR store")
+            continue
+        if not merged(p):
+            continue
+        repo = repo_of(root)
+        if repo is None:
+            lost(r, "no clone of the repo")
             continue
         key = (r["reviewer"], root, p["merge_sha"])
         try:
@@ -813,6 +829,7 @@ def label(now, cache=True):
             labelled += misses
         except Unknown as e:
             transient.add(k)
+            lost(r, f"misses: {e}")
             # Its misses unknown, the review's findings are not scored either: a recall over the
             # findings alone would be too high.
             for i in of_rid.get(r.get("rid"), []):

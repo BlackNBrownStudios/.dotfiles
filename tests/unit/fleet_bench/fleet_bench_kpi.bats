@@ -348,8 +348,12 @@ tok_fixture() {
   : > "$HOME/.agent/token-usage/$(date -d "@$((T0 - 5 * 86400))" +%F).json"
   run "$SUBJECT" kpi --json
   assert_equal "$(jq -r .responses_per_merged_pr.why <<<"$output")" '7d, 28d: unread: 2 token-usage snapshot(s); no token-usage snapshot'
+  # a folder that does not list (a file here, since root lists any folder) is unread too
+  rm -r "$HOME/.agent/token-usage"; : > "$HOME/.agent/token-usage"
+  run "$SUBJECT" kpi --json
+  assert_equal "$(jq -r .responses_per_merged_pr.why <<<"$output")" '7d, 28d: unread: the token-usage folder; no token-usage snapshot'
   # negative control: no file at all is no snapshot, not a failed read
-  rm -r "$HOME/.agent/token-usage"
+  rm "$HOME/.agent/token-usage"
   run "$SUBJECT" kpi --json
   assert_equal "$(jq -r .responses_per_merged_pr.why <<<"$output")" '7d, 28d: no token-usage snapshot'
 }

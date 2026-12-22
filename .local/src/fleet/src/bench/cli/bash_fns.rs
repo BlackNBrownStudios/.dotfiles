@@ -448,7 +448,7 @@ fn dream(
         .and_then(|t| json::parse(&t))
         .map_or(Vec::new(), |d| can::cost_rows(&d));
     for f in warn {
-        say(&format!("unreadable snapshot {f}, its day has no cost"), 0)?;
+        say(&format!("unreadable snapshot {f}"), 0)?;
     }
     let rows = can::dream(&text, &since, &snap, &live);
     out(&rows, json, can::dream_line).map(|()| 0)

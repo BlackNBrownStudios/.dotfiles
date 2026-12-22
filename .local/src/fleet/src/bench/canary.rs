@@ -28,13 +28,17 @@ pub fn cost_rows(doc: &Value) -> Vec<Value> {
 }
 
 /// The token snapshots (`YYYY-MM-DD.json`) from `since` on, in name order: their fleet_cost rows,
-/// and the files that would not parse to a value, each costing its own day only.
+/// and what did not read: a file that would not parse to a value costs its own day only, a folder
+/// that does not list costs them all.
 pub fn snapshots(dir: &str, since: &str) -> (Vec<Value>, Vec<String>) {
     let (mut rows, mut bad) = (Vec::new(), Vec::new());
-    for (n, doc) in tokens::days(std::path::Path::new(dir), since) {
+    let Ok(days) = tokens::days(std::path::Path::new(dir), since) else {
+        return (rows, vec![format!("{dir}, no day has a cost")]);
+    };
+    for (n, doc) in days {
         match doc {
             Some(d) => rows.extend(cost_rows(d.at("fleet_cost"))),
-            None => bad.push(format!("{dir}/{n}")),
+            None => bad.push(format!("{dir}/{n}, its day has no cost")),
         }
     }
     (rows, bad)

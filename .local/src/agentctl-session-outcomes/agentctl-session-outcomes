@@ -197,8 +197,10 @@ canon_metrics() {
 # fleet-triage retro turns a lesson recurring in two sessions into a guard row.
 cmd_run_metrics() {
   local work="$1" row sid tr host n=0 sigs
-  sigs=$(so_lesson_sigs | jq -c 'map({sig, since})') || sigs='[]'
   : > "$work/local.in"; : > "$work/links.jsonl"; : > "$work/sid.held"; : > "$work/host.notes"; : > "$work/hosts.unread"
+  # One lesson that does not read costs its own hits, never the other lessons'.
+  sigs=$(so_lesson_sigs | jq -c 'map({sig, since})') || echo "a lesson file did not read, its hits are not counted" >> "$work/host.notes"
+  sigs="${sigs:-[]}"
   mkdir -p "$work/hosts"
   while IFS= read -r row; do
     sid="$(jq -r .session_id <<<"$row")"

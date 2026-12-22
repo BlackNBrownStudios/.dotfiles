@@ -722,8 +722,8 @@ JQ_KPI='
          # Every reviewer pooled: of their scored findings how many were fixed, and of the fixes how many they flagged.
          + ([.agents[] | select(.score == "review-fixed") | .total] as $rv
             | ([$rv[].unscorable_by // {} | to_entries[] | select(.key | startswith("unread: ")) | .value] | add // 0) as $ur
-            # A finding whose git or PR store read failed is not scored, so a slow run can look like a short record.
-            | (if $ur > 0 then "unread: \($ur) findings in git or the PR store; " else "" end) as $cut
+            # A finding, or a review with none, whose git or PR store read failed is not scored, so a slow run can look like a short record.
+            | (if $ur > 0 then "unread: \($ur) findings or clean reviews in git or the PR store; " else "" end) as $cut
             | ($rv | map(.tp) | add // 0) as $tp | ($rv | map(.fp) | add // 0) as $fp | ($rv | map(.fn) | add // 0) as $fn
             | {review_precision: (if $tp + $fp >= $min then pct($tp; $tp + $fp) else $cut + few($tp + $fp; "scored findings"; $min) end),
                review_recall: (if $tp + $fn >= $min then pct($tp; $tp + $fn) else $cut + few($tp + $fn; "scored fixes"; $min) end)})

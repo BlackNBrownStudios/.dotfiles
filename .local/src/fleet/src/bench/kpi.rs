@@ -518,11 +518,15 @@ impl Rows {
         ]
     }
 
-    /// The token snapshots dated inside [since, t), by local day.
+    /// The token snapshots dated inside [since, t), by local day, and the undated row of a folder
+    /// that did not list, which is in every window.
     fn token_days(&self, since: i64, t: i64) -> Vec<&Value> {
         let (d0, d1) = (clock::local_day(since), clock::local_day(t));
         (self.tk.iter())
-            .filter(|r| r.at("date").as_str().is_some_and(|x| *x >= *d0 && *x < *d1))
+            .filter(|r| match r.at("date").as_str() {
+                Some(x) => *x >= *d0 && *x < *d1,
+                None => r.at("unread").truthy(),
+            })
             .collect()
     }
 
@@ -532,6 +536,9 @@ impl Rows {
             days.into_iter().partition(|r| r.at("unread").truthy());
         let cut = match lost.len() {
             0 => String::new(),
+            _ if lost.iter().any(|r| r.at("date").as_str().is_none()) => {
+                "unread: the token-usage folder; ".into()
+            }
             n => format!("unread: {n} token-usage snapshot(s); "),
         };
         let rows = token_ratios(&tw).into_iter().chain(token_sessions(&tw));
