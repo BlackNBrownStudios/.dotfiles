@@ -7,7 +7,7 @@ use crate::clock::from_utc_iso;
 use crate::json::{self, tsv_escape, Value};
 use crate::moved::repo_moved;
 use crate::schedules;
-use agent_core::forge::remote::{git, store_key, url_host, url_repo};
+use agent_core::forge::remote::{name_url, store_key, url_host, url_repo};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// schedules-sync's exit for a repo its store does not list.
@@ -217,7 +217,7 @@ pub fn clones(repos: &Repos) -> Vec<(String, String)> {
     };
     let dirs: BTreeSet<&String> = paths.iter().map(|(dir, _)| dir).collect();
     let keyed = |dir: &String| {
-        let url = git(dir, &["remote", "get-url", "origin"]).filter(|u| !u.is_empty())?;
+        let url = name_url(dir)?;
         let host = url_host(&url);
         if host == "github.com" {
             return Some((url_repo(&url), dir.clone()));

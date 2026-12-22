@@ -318,14 +318,11 @@ rules_enforcer() {
 # committed here and not yet merged reads stale (ar-6241). A remote with no HEAD, or several remotes and
 # no origin, says so on stderr and gives the working tree.
 rules_src_tip() {
-  local top=$1 remotes remote=origin
+  local top=$1 remotes remote
   remotes=$(git -C "$top" remote) || return 0
   [ -n "$remotes" ] || return 0
-  if ! grep -qx origin <<<"$remotes"; then
-    # No wc -l: BSD wc pads its count, so the mac-mini would read one remote as several.
-    [[ $remotes != *$'\n'* ]] || { echo "fleet-bench rules: $top has the remotes ${remotes//$'\n'/, } and none is origin, so its working tree is read" >&2; return 0; }
-    remote=$remotes
-  fi
+  remote=$(name_remote "$top")
+  grep -qx "$remote" <<<"$remotes" || { echo "fleet-bench rules: $top has the remotes ${remotes//$'\n'/, } and none is origin, so its working tree is read" >&2; return 0; }
   if git -C "$top" rev-parse -q --verify "refs/remotes/$remote/HEAD" >/dev/null; then echo "$remote/HEAD"
   else echo "fleet-bench rules: $top has $remote but no $remote/HEAD, so its working tree is read; git -C $top remote set-head $remote -a fixes it" >&2
   fi
