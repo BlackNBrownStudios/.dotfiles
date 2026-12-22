@@ -41,6 +41,7 @@ pub mod sessions;
 pub mod sha1;
 pub mod sha256;
 pub mod shepherd;
+pub mod signals;
 pub mod store;
 pub mod streaks;
 pub mod switches;
