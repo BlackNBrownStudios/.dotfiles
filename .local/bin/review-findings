@@ -728,6 +728,20 @@ def final_units(kept, reuse, rows_of, rids_of, p_of, transient, labelled, now, r
     return keep
 
 
+def unread_misses(r, p, own, why):
+    """What a failed read of review `r`'s misses leaves: its findings' rows `own` not scored either, as
+    a recall over the findings alone would be too high. A review with no findings has no row to say so
+    and gets one, unless it was recorded with no head or checkout: then nothing was read, so none failed."""
+    for row in own:
+        if row["outcome"] in ("tp", "fp"):
+            row.update(outcome="unscorable", human="", answered_at=None, unscorable=UNREAD + why)
+    if own or not (r.get("head") and r.get("root")):
+        return []
+    n = p.get("number") if p else r.get("pr")
+    row = finding_row({**r, "summary": "a review with no findings"}, "unscorable", unscorable=UNREAD + why)
+    return [{**row, "id": f"{r['repo']}#{n or '-'} review {r['rid']}"}]
+
+
 def label(now, cache=True):
     """Every finding's verdict and every miss in the record, as judge-eval's verdict rows. The run
     has LABEL_S of its own, from its start; a read past it is unscorable. With `cache`, a merged PR
@@ -798,27 +812,16 @@ def label(now, cache=True):
         if by:
             unit(root, p)["fixed"].setdefault(f["reviewer"], set()).add(by)
     # Misses only for a review that left its review line, so a reviewer that never saw the PR has
-    # none; a review with no findings has them too, and with no finding to carry a failed read it
-    # gets a row of its own. One recorded with no head or checkout has nothing to read, so none failed.
-    def lost(r, why):
-        if r.get("head") and r.get("root") and not of_rid.get(r.get("rid")):
-            pr = pr_of.get(r.get("rid"))
-            n = pr.get("number") if pr else r.get("pr")
-            row = finding_row({**r, "summary": "a review with no findings"}, "unscorable", unscorable=UNREAD + why)
-            labelled.append({**row, "id": f"{r['repo']}#{n or '-'} review {r['rid']}"})
-
+    # none; a review with no findings has them too.
     for r in reviews:
         p, root, k = pr_of.get(r.get("rid")), r.get("root") or "", unit_key(r, pr_of)
         if k in reuse:
             continue
-        if r.get("repo") in stores and stores[r["repo"]] is None:
-            lost(r, "PR store")
-            continue
-        if not merged(p):
-            continue
-        repo = repo_of(root)
-        if repo is None:
-            lost(r, "no clone of the repo")
+        repo, own = repo_of(root), [labelled[i] for i in of_rid.get(r.get("rid"), [])]
+        store_lost = r.get("repo") in stores and stores[r["repo"]] is None
+        if store_lost or not merged(p) or repo is None:
+            if store_lost or merged(p):
+                labelled += unread_misses(r, p, own, "PR store" if store_lost else "no clone of the repo")
             continue
         key = (r["reviewer"], root, p["merge_sha"])
         try:
@@ -829,12 +832,7 @@ def label(now, cache=True):
             labelled += misses
         except Unknown as e:
             transient.add(k)
-            lost(r, f"misses: {e}")
-            # Its misses unknown, the review's findings are not scored either: a recall over the
-            # findings alone would be too high.
-            for i in of_rid.get(r.get("rid"), []):
-                if labelled[i]["outcome"] in ("tp", "fp"):
-                    labelled[i].update(outcome="unscorable", human="", answered_at=None, unscorable=f"{UNREAD}misses: {e}")
+            labelled += unread_misses(r, p, own, f"misses: {e}")
     if cache:
         keep = final_units(kept, reuse, rows_of, rids_of, p_of, transient, labelled, now, repos,
                            {str(r.get("rid")) for r in reviews})
