@@ -25,7 +25,7 @@ list -> DEFINE every PR (mandatory table) -> tier + blocker per PR -> verdict ->
 
 ## Scope and triggers
 
-Triage and land the open pull-request queue on the forge. Its FIRST and mandatory output is a definition table naming every open PR - number, title, author, age, head -> base, what it does, why it exists, where it lands, size, review tier, CI, conflict state, and a per-PR verdict (LAND / FIX-THEN-LAND / DRAFT / CLOSE / KEEP) - because you cannot decide what to close until every PR is defined. Only after that table is on screen may it propose merging, drafting, or closing anything. Use when the user says "what are all these open PRs", "define every open PR", "should I close all of these", "drain the PR queue", "land the open PRs", "why is this still open", "what's blocking these", or points at a list/screenshot of PRs. Also answers "what should be on my env branch" by checking which PR heads are already contained in it. Differs from pr-review (ONE PR, deep review + bot comments), agent-land (lands ONE gated PR), release-ingest (batch-lands WITH version/CHANGELOG/tag discipline for a release cut), and, as the last section, a LOCAL dirty working tree ("Dirty working tree", was ingest-worktree). Do NOT merge a conflicted or failing-CI PR, do NOT self-merge or --admin anything in the repo's human-approval tier, and NEVER `gh pr close --delete-branch` an unmerged PR.
+Triage and land the open pull-request queue on the forge. Its FIRST and mandatory output is a definition table naming every open PR - number, title, author, age, head -> base, what it does, why it exists, where it lands, size, review tier, CI, conflict state, and a per-PR verdict (LAND / FIX-THEN-LAND / DRAFT / CLOSE / KEEP) - because you cannot decide what to close until every PR is defined. Only after that table is on screen may it propose merging, drafting, or closing anything. Use when the user says "what are all these open PRs", "define every open PR", "should I close all of these", "drain the PR queue", "land the open PRs", "why is this still open", "what's blocking these", or points at a list/screenshot of PRs. Also answers "what should be on my env branch" by checking which PR heads are already contained in it. Differs from code-review (ONE PR, deep review), agent-land (lands ONE gated PR), release (fixes and re-sends a release the system cut), and, as the last section, a LOCAL dirty working tree ("Dirty working tree"). Do NOT merge a conflicted or failing-CI PR, do NOT self-merge or --admin anything in the repo's human-approval tier, and NEVER `gh pr close --delete-branch` an unmerged PR.
 
 ## 1. Collect, in as few calls as possible
 
@@ -124,7 +124,7 @@ Land in dependency order: disjoint file sets merge in any order, overlapping one
 
 Per PR: landed (link + state), drafted, closed (with the disposition), or held (with the one blocker). Then: the new base SHA, branches pruned, and - the part that matters most - **what is still blocked on a human**, named explicitly. A queue that is blocked on review does not get better by closing PRs, and saying so is the useful output.
 
-## Dirty working tree (was ingest-worktree)
+## Dirty working tree
 
 Pointed at your own dirty tree ("get my hanging changes in", "land the worktree", "clean up my git status into PRs") instead of the forge: land it as one PR per concern, nothing mixed, nothing unsafe. The definition table, confirm step and Boundaries below belong to the PR-queue flow and do not apply here. Invoking this IS the authorization to push and merge; asking again is the failure mode it exists to fix. Stop and ask only for an untracked file whose secret scan is not clearly clean, and a HELD item you think should ship anyway.
 
@@ -141,7 +141,7 @@ Never `git add -A` or `git commit -am` a mixed tree; never commit churn or unsca
 ## Triggers
 
 - Manual: `/ingest-prs`, or the phrases in the description. Typically when the queue has outgrown the user's head, before a release cut, or when a user is angry that a known fix has not shipped.
-- Pairs with `pr-review` (go deep on one row of the table), `gh-workflows` (PR mechanics), `release-ingest` (when the batch is a release and needs version/CHANGELOG/tag discipline), and `wind-down` (land before teardown).
+- Pairs with `code-review` (go deep on one row of the table), `gh-workflows` (PR mechanics), `release` (when a release the system cut failed and needs a fix and a re-send), and `wind-down` (land before teardown).
 
 ## Boundaries
 
