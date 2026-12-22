@@ -106,7 +106,10 @@ impl Cache {
         let Some((listing, states, since)) = cut else {
             return sources_read::read_cached(Some(&self.dir), argv);
         };
-        let (rc, text) = sources_read::read_cached(Some(&self.dir), &listing);
+        let (rc, text) = {
+            let line = items::listing_line(&listing);
+            sources_read::read_keyed(&self.dir, &line, &listing)
+        };
         if rc != 0 {
             return (rc, text);
         }

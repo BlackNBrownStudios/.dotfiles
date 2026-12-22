@@ -1,13 +1,14 @@
 //! The settings the native verbs read, as the bash entry's `: "${KEY:=default}"` lines set them: the
 //! environment's value when it is set and not empty, else the default here. The defaults are the entry's
 //! own text; `the_defaults_are_the_bash_entrys` pins each, so a changed default fails in one place.
+//! A default that is one bare name of bench/own_reads.rs is a read made in this process, no program.
 
 use std::path::PathBuf;
 
 /// `KEY`, its default as the entry writes it (`$HOME`, `$PUB` and `$BOARD_SHIP_DAYS` expand in [`get`]).
 pub const DEFAULTS: &[(&str, &str)] = &[
     ("BENCH_WINDOW_H", "24"),
-    ("BENCH_QUEUE_STATS_CMD", "agent-queue stats --json"),
+    ("BENCH_QUEUE_STATS_CMD", "queue_stats"),
     ("BENCH_QUEUE_DAYS", "7"),
     ("BENCH_POINTS_STEP_MIN", "15"),
     ("BENCH_SIZES_DAYS", "28"),
@@ -18,11 +19,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
         "BENCH_HARNESSES",
         "$HOME/.config/agentctl/harnesses.json",
     ),
-    ("BENCH_SOURCES_CMD", "claude-acct status --json"),
-    (
-        "BENCH_HOLDS_CMD",
-        "timeout 30 fleet-dispatch provider-holds",
-    ),
+    ("BENCH_SOURCES_CMD", "acct_status"),
+    ("BENCH_HOLDS_CMD", "dispatch_holds"),
     ("BENCH_ITEMS_CMD", "queue_view --state active"),
     (
         "BENCH_DONE_ITEMS_CMD",
@@ -81,24 +79,21 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("BENCH_BASIS_MIN_N", "3"),
     ("BENCH_CAL_MIN", "0.25"),
     ("BENCH_CAL_MAX", "4"),
-    ("BENCH_ASKS_ALL_CMD", "agent-ask list --all"),
-    ("BENCH_QUEUE_CMD", "fleet-dispatch fill --dry-run --json"),
+    ("BENCH_ASKS_ALL_CMD", "ask_list"),
+    ("BENCH_QUEUE_CMD", "dispatch_fill"),
     ("BENCH_PROJECTS_CMD", "notes projects --stats --json"),
-    (
-        "BENCH_DISPATCH_STATS_CMD",
-        "timeout 60 fleet-dispatch stats --room",
-    ),
+    ("BENCH_DISPATCH_STATS_CMD", "dispatch_room"),
     ("BENCH_ALL_ITEMS_CMD", "queue_view --state all"),
     ("CHAIN_DAYS", "7"),
     ("BENCH_LEAD_DAYS", "28"),
     ("BENCH_RELEASES_CMD", "hub releases --json"),
     ("BENCH_RELEASED_CMD", "release-state released"),
-    ("BENCH_VERDICTS_CMD", "fleet-dispatch verdicts"),
+    ("BENCH_VERDICTS_CMD", "dispatch_verdicts"),
     ("BENCH_BOARD_IDS_CMD", "notes board --json"),
     ("BENCH_SYNC_CMD", "timeout 30 store-sync-age --peers --notes"),
     ("BENCH_DUPS_CMD", "timeout 60 skill-drift --dups --json"),
     ("BENCH_STEPS_CMD", "notes log --steps --json"),
-    ("BENCH_STOPPED_CMD", "fleet-dispatch stopped --json"),
+    ("BENCH_STOPPED_CMD", "dispatch_stopped"),
     ("BENCH_INTAKE_TAIL", "1000"),
     ("PRIO_SAMPLE", "3"),
 ];
@@ -244,6 +239,7 @@ pub fn outcomes_dir() -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bench::own_reads;
 
     fn entry() -> String {
         let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fleet-bench/fleet-bench");
@@ -262,6 +258,11 @@ mod tests {
     fn the_defaults_are_the_bash_entrys() {
         let text = entry();
         for (key, default) in DEFAULTS {
+            // A read made in this process, which bash cannot make: its line, where bash still reads
+            // the setting, names the tool's own command.
+            if own_reads::known(default) {
+                continue;
+            }
             assert_eq!(
                 entry_default(&text, key).as_deref(),
                 Some(*default),

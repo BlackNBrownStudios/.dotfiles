@@ -94,6 +94,11 @@ fn list_rows(
     Ok(rows.iter().map(|r| format!("{r}\n")).collect())
 }
 
+/// What `list --all` prints: every ask of every project.
+pub fn list_all() -> Result<String, String> {
+    list_rows(&asks::root(), &["--all".into()], here, clock::now())
+}
+
 fn list_verb(args: &[String]) -> i32 {
     match list_rows(&asks::root(), args, here, clock::now()) {
         Ok(out) => {

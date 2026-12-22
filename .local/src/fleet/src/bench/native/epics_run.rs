@@ -15,6 +15,7 @@ use super::{conf, reads, review};
 use crate::bench::epic_idle::Ask;
 use crate::bench::{
     board, epic_idle, epic_projects, epics, epics_view, flow, forecast, progress, sample,
+    sources_read,
 };
 use crate::call::Call;
 use crate::json::Value;
@@ -453,15 +454,13 @@ fn forecast_run(json: bool, with_queue: bool, label: &str) -> Result<i32, String
         cache: &cache,
     };
     let queue = if with_queue {
-        io::command_ok(
-            &conf::get("BENCH_QUEUE_CMD")
-                .split_whitespace()
-                .collect::<Vec<_>>(),
-        )
-        .unwrap_or_else(|| {
+        let (rc, text) = sources_read::run(&words("BENCH_QUEUE_CMD"));
+        if rc == 0 {
+            text
+        } else {
             io::say("the dispatch queue could not be read; forecast without it");
             String::new()
-        })
+        }
     } else {
         String::new()
     };

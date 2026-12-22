@@ -167,16 +167,15 @@ pub fn source_counts(harnesses: Option<&Value>, running: &[String], pending: &[S
 }
 
 /// The harness of each running queue item (the queue's `list --state running`), claude
-/// when an item names none; none when the queue cannot be read.
+/// when an item names none; none when the queue cannot be read. Kept per thread, as fleet-bench
+/// reads the accounts beside its other reads.
 pub fn running_agents() -> Vec<String> {
-    let read = queue::TOOL
-        .call(&["list", "--json", "--state", "running"])
-        .run();
-    if read.rc != 0 {
+    let args = ["list", "--json", "--state", "running"].map(String::from);
+    let Some(Ok(text)) = queue::hub::run(&args) else {
         return Vec::new();
-    }
+    };
     let mut items = Vec::new();
-    for doc in json::stream(&read.out) {
+    for doc in json::stream(&text) {
         let Ok((v, _)) = doc else { return Vec::new() };
         match v {
             Value::Arr(a) => items.extend(a),
