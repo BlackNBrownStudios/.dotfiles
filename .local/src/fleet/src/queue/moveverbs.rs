@@ -170,6 +170,8 @@ pub(super) struct Move {
     pub(super) why: String,
     pub(super) ask: String,
     pub(super) as_: String,
+    /// No flag: the next run of the CronJob a merged alert item closes on (close_ok_unlocked), for its proves_at:.
+    pub(super) proves_at: String,
 }
 
 /// move's words, each checked as the bash parsed them. Err is the refusal.
@@ -540,6 +542,10 @@ fn state_write(s: &Setting, m: &Move, f: &Path, why: &str) -> Result<String, i32
         // close-stamp (close.rs) writes the close, end_reason and why in one header write; the run's outcome
         // reads the caller's --end.
         _ => {
+            // Read again under the lock: a proves_at: set since is its fixer's own.
+            if !m.proves_at.is_empty() && store::field(f, "proves_at").is_empty() {
+                write(f, &[pair("proves_at", &m.proves_at)], &[])?;
+            }
             let more = owned(&[
                 &fs, "--status", &m.status, "--why", why, "--as", &m.as_, "--end", &m.end, "--held",
             ]);
@@ -739,7 +745,7 @@ pub fn move_(args: &[String]) -> i32 {
             Ok(e) => e,
             Err(rc) => return rc,
         };
-        let m = match move_args(args, &ends) {
+        let mut m = match move_args(args, &ends) {
             Ok(m) => m,
             Err(e) => return die(e),
         };
@@ -747,8 +753,9 @@ pub fn move_(args: &[String]) -> i32 {
             return die(e);
         }
         if m.to == "done" && m.status == "ok" {
-            if let Err(rc) = close_ok_unlocked(s, &m) {
-                return rc;
+            match close_ok_unlocked(s, &m) {
+                Ok(at) => m.proves_at = at,
+                Err(rc) => return rc,
             }
         }
         let mv = {
@@ -789,14 +796,15 @@ pub fn move_(args: &[String]) -> i32 {
 }
 
 /// A close ok's reads before the lock: the --if compare, the landed_by_other PR's merge (the forge), and
-/// red-close-check (a probe can take a while). Err is the verb's exit.
-fn close_ok_unlocked(s: &Setting, m: &Move) -> Result<(), i32> {
+/// red-close-check (a probe can take a while), then the CronJob run a merged alert's fix proves at (Prometheus; empty
+/// for any other item). Err is the verb's exit.
+fn close_ok_unlocked(s: &Setting, m: &Move) -> Result<String, i32> {
     let f = match super::reads::locked(s, || gate::find_item(&s.dir, &m.slug)) {
         Ok(Ok(f)) => f,
         Ok(Err(e)) => return Err(die(e)),
         Err(rc) => return Err(rc),
     };
-    if let Some(f) = f.filter(|_| !m.expect.is_empty()) {
+    if let Some(f) = f.as_ref().filter(|_| !m.expect.is_empty()) {
         let st = store::state_of(&s.dir, &f.to_string_lossy());
         if st != m.expect {
             eprintln!(
@@ -816,7 +824,7 @@ fn close_ok_unlocked(s: &Setting, m: &Move) -> Result<(), i32> {
         }
     }
     match redclose::run(&op_call(s, "red-close-check", owned(&["--slug", &m.slug]))?) {
-        Ok(0) => Ok(()),
+        Ok(0) => Ok(f.map_or(String::new(), |f| redclose::cron_proves_at(&m.slug, &f))),
         Ok(rc) => Err(rc),
         Err(e) => Err(die(e)),
     }

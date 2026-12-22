@@ -798,8 +798,9 @@ def gap: (.threshold | fabs | if . == 0 then 1 else . end) as $d
 #   a fix(logs) red's verdict is the finish of the newest run that logged its error, since the row clears
 #   only once the runner's newest BENCH_GUARD_RECUR runs are clean. 2026-12-20 (ar-10743): #6444 fixed tmp-gc
 #   at 05:53Z, and triage escalated it at 06:33Z with one clean run of the two the row needs;
-# - merged and before its proves_at, the time its fixer said the probe can first read it (a CronJob
-#   alert clears only on its next run), at most TRIAGE_PROVES_MAX after it closed (ar-4215);
+# - merged and under TRIAGE_WATCH_AFTER past its proves_at, the time the probe can first read it, its fixer's or for a
+#   CronJob's alert the start of the job's next run, which agent-queue stamps at the close (ar-10954); a proves_at counts
+#   at most TRIAGE_PROVES_MAX after the item closed (ar-4215);
 # - closed ok with no merge but a proves_at (a fix with no PR, such as an after-merge ansible apply), held
 #   as a merged one is: the proves_at is its fixer's claim that the fix is in place. 2026-12-02 (ar-8336):
 #   after-merge-928dc4d-1973 applied at 13:43Z, ConvergenceDrift cleared 13:59Z, and a retry was queued 14:01Z;
@@ -815,10 +816,14 @@ def gap: (.threshold | fabs | if . == 0 then 1 else . end) as $d
 # and its next trip went 17h with no item while 44 PRs waited in landing-queue, ar-5294).
 # CAUSE_JQ: the cause's items ($c, its " cause:<id> " tag) and of those its tries ($trip, or "" for
 # the whole window), shared so cause_slugs names exactly what cause_tries counts; closed_ok, of tries, is one
-# that closed ok, an alert or owned route's owner for the trip (cause_tries) and why its row stays closed (triage_filed).
+# that closed ok, an alert or owned route's owner for the trip (cause_tries) and why its row stays closed (triage_filed);
+# holds, of an item, is a closed fix that can own its cause, and settles the epoch it owns it until, shared so the row
+# of a fix waiting on its proves_at is not reopened (triage_filed) while its cause is held (cause_tries).
 CAUSE_JQ='def cause_items: [.[] | select((" " + (.tags // "") + " ") | contains($c))];
 def trip_tries: [.[] | select($trip == "" or ((.queued | ep) // 0) >= ($trip | tonumber))];
-def closed_ok: any(.[]; .state == "done" and .status == "ok");'
+def closed_ok: any(.[]; .state == "done" and .status == "ok");
+def holds: .state == "done" and ((.merged // "") != "" or (.status == "ok" and (.outcome // "") != "landed" and (.proves_at // "") != ""));
+def settles($after; $most): ((.finished | ep) // 0) as $f | ([$f, ([(.proves_at | ep) // 0, $f + $most] | min)] | max) + $after;'
 
 # A cleanup item merges itself at any hour behind the red-fix gate (policy.md), so nobody is there
 # when it breaks something: these are its post-merge guard. Each red reads as one record naming

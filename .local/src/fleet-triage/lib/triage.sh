@@ -320,6 +320,8 @@ log_recent() { log_lines | bench_store triage-log-recent --recur "$BENCH_GUARD_R
 # that close is the trip's owner (cause_tries) and the owner row does the work; a row still open is that item's,
 # closed with it. Why: mkt-costs-stale's row was reopened 16 minutes after each ok close and dispatch started
 # it again, until mkt-27 (ar-6326, 2026-12-05).
+# A cause whose closed fix still waits on its proves_at (cause_proving) takes none on any route: a reopened row reads as
+# work, and dispatch started ar-10925's again 16 hours before its CronJob could run the fix (ar-10954, 2026-12-21).
 triage_filed() {
   local line key route cause items='' looked=0 ask standing=' ' trip citems
   while IFS= read -r line; do
@@ -343,8 +345,23 @@ triage_filed() {
         continue
       fi
     fi
+    if [[ "$cause" != - ]]; then
+      [ "$looked" = 1 ] || { looked=1; items=$(triage_items </dev/null); }
+      if cause_proving "$items" "$cause"; then
+        say "triage: $cause (${key:0:60}) has a fix its probe cannot read yet: no row" >&2
+        continue
+      fi
+    fi
     printf '%s\n' "$line"
   done <<<"$1"
+}
+
+# cause_proving <items> <cause> -> rc 0 while a closed fix of the cause waits on its proves_at, as cause_tries holds it;
+# rc 1 when none does or the items cannot be read, so the row is filed.
+cause_proving() {
+  # bounded: a number and two numeric settings
+  jq -e --arg c " cause:$2 " --argjson now "$(now)" --argjson after "$TRIAGE_WATCH_AFTER" --argjson most "$TRIAGE_PROVES_MAX" \
+    "$JQ_LIB$CAUSE_JQ"'cause_items | any(.[]; holds and (.proves_at // "") != "" and settles($after; $most) >= $now)' <<<"$1" >/dev/null 2>&1
 }
 
 # triage_group <routed rows> -> one board_upsert line a cause: key TAB text TAB priority TAB route TAB members. Rows that
@@ -431,12 +448,9 @@ cause_tries() {
   # bounded: a number, flag or timestamp; a numeric setting; a number or flag with a null or zero default
   jq --arg c " cause:$2 " --arg trip "${3:-}" --slurpfile owned <(printf '%s\n' "$owned") --argjson now "$(now)" \
     --argjson after "$TRIAGE_WATCH_AFTER" --argjson most "$TRIAGE_PROVES_MAX" --argjson verdict "${5:-0}" \
-    "$JQ_LIB$CAUSE_JQ"'def settles: ((.finished | ep) // 0) as $f | [$f + $after, ([(.proves_at | ep) // 0, $f + $most] | min)] | max;
-    def after_verdict: ((.finished | ep) // 0) as $f | $verdict > 0 and $f > $verdict and $f + $most >= $now;
+    "$JQ_LIB$CAUSE_JQ"'def after_verdict: ((.finished | ep) // 0) as $f | $verdict > 0 and $f > $verdict and $f + $most >= $now;
     cause_items | trip_tries as $tries
-    | if any(.[]; .state != "done"
-                or (((.merged // "") != "" or (.status == "ok" and (.outcome // "") != "landed" and (.proves_at // "") != ""))
-                    and (settles >= $now or after_verdict)))
+    | if any(.[]; .state != "done" or (holds and (settles($after; $most) >= $now or after_verdict)))
          or ($owned[0] and ($tries | closed_ok))
       then -1 else ($tries | length) end' <<<"$1"
 }

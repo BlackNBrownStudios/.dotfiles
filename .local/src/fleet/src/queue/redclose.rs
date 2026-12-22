@@ -15,6 +15,10 @@
 //! triage reads it as a try too and it needs proves_at the same way. The list takes seconds, hence before the
 //! lock; one that cannot be read is said on stderr and lets the close through, as a watch not known here does.
 //!
+//! A CronJob's alert clears only on the job's next run (ar-10954), so a merged close of one with no proves_at: takes
+//! that run's time from Prometheus (`cron_proves_at`, stamped under the lock by moveverbs.rs state_write), and the
+//! refusal of an unmerged one names it.
+//!
 //! The helpers are the one home of the red item's watch reads: agent-land's watch gates and fleet-dispatch's reap call
 //! them as store ops (below), and fleet-sessions' watch_wait_text reads json_watch and watch_close_held
 //! (sessions/stops.rs).
@@ -39,6 +43,7 @@ use super::story::{self, last_line, Extra};
 use super::writers;
 use crate::board_keys::{key_watch, WATCH_KEY_ERE};
 use crate::call::Call;
+use crate::clock;
 use crate::ere::Ere;
 use crate::json::Value;
 use std::path::{Path, PathBuf};
@@ -67,6 +72,10 @@ const EX_WATCH_OPEN: i32 = 6;
 pub(crate) trait Progs {
     fn on_path(&self, prog: &str) -> bool;
     fn run(&self, prog: &str, args: &[&str], merged: bool) -> (i32, String);
+    /// An instant Prometheus query's JSON; None when it cannot be read.
+    fn prom(&self, _query: &str) -> Option<String> {
+        None
+    }
 }
 
 pub(crate) struct Real;
@@ -86,6 +95,10 @@ impl Progs for Real {
                 ..Extra::default()
             },
         )
+    }
+
+    fn prom(&self, query: &str) -> Option<String> {
+        agent_core::prom::q(query, None).ok()
     }
 }
 
@@ -305,19 +318,7 @@ fn close_check(c: &Call) -> Result<i32, String> {
         Ok(None) => return Ok(0),
         Ok(Some(f)) => f,
     };
-    let fs = f.to_string_lossy();
-    let mut title = head(&fs, "title");
-    if title.is_empty() {
-        title = body(&f).split('\n').next().unwrap_or("").to_string();
-    }
-    let item = Red {
-        slug,
-        tags: head(&fs, "tags"),
-        title,
-        merged: head(&fs, "merged"),
-        proves_at: head(&fs, "proves_at"),
-    };
-    let (rc, said) = check(&item, &Real, &Causes::from_env());
+    let (rc, said) = check(&Red::read(slug, &f), &Real, &Causes::from_env());
     for l in said {
         eprintln!("{l}");
     }
@@ -331,6 +332,84 @@ struct Red<'a> {
     title: String,
     merged: String,
     proves_at: String,
+}
+
+impl<'a> Red<'a> {
+    fn read(slug: &'a str, f: &Path) -> Self {
+        let fs = f.to_string_lossy();
+        let mut title = head(&fs, "title");
+        if title.is_empty() {
+            title = body(f).split('\n').next().unwrap_or("").to_string();
+        }
+        Red {
+            slug,
+            tags: head(&fs, "tags"),
+            title,
+            merged: head(&fs, "merged"),
+            proves_at: head(&fs, "proves_at"),
+        }
+    }
+}
+
+/// The proves_at: a merged close of the item in `f` takes from its CronJob's next run, else empty: the item is no
+/// red alert's, has no merge or its own proves_at:, or its alert's subject is no CronJob. A Prometheus that cannot
+/// be read is said on stderr and leaves the close as it is.
+pub(super) fn cron_proves_at(slug: &str, f: &Path) -> String {
+    let (at, said) = merged_proves_at(&Red::read(slug, f), &Real);
+    if let Some(l) = said {
+        eprintln!("{l}");
+    }
+    at
+}
+
+fn merged_proves_at(i: &Red, p: &dyn Progs) -> (String, Option<String>) {
+    if i.merged.is_empty() || !i.proves_at.is_empty() {
+        return (String::new(), None);
+    }
+    match next_run(i, p) {
+        Ok(at) => (at.unwrap_or_default(), None),
+        Err(job) => (String::new(), Some(format!("agent-queue: {}: proves_at not set, since Prometheus could not be asked whether {job} is a CronJob: if it is, triage may queue its red again before its next run", i.slug))),
+    }
+}
+
+/// When the CronJob a red alert item is about next runs, as proves_at: takes it; Ok(None) when its subject is no
+/// CronJob, Err the subject when Prometheus could not be read.
+fn next_run(i: &Red, p: &dyn Progs) -> Result<Option<String>, String> {
+    if !has_word(&i.tags, "red") || !has_word(&i.tags, "alert") {
+        return Ok(None);
+    }
+    let Some(job) = alert_subject(&i.title) else {
+        return Ok(None);
+    };
+    let next = |name: &str| format!("max(kube_cronjob_next_schedule_time{{cronjob=\"{name}\"}})");
+    // An alert on one Job names the Job, its CronJob's name with the run's digits after it.
+    let query = match job.rsplit_once('-') {
+        Some((cron, run)) if !cron.is_empty() && run.bytes().all(|b| b.is_ascii_digit()) => {
+            format!("{} or {}", next(job), next(cron))
+        }
+        _ => next(job),
+    };
+    let doc = p
+        .prom(&query)
+        .and_then(|out| crate::json::parse(&out))
+        .ok_or(job)?;
+    let Value::Arr(series) = doc.at("data").at("result") else {
+        return Err(job.into());
+    };
+    let Some(Value::Arr(sample)) = series.first().map(|s| s.at("value")) else {
+        return Ok(None);
+    };
+    let at = sample.get(1).and_then(Value::as_str).unwrap_or("");
+    Ok(at.parse::<f64>().ok().map(|t| clock::utc_z(t as i64)))
+}
+
+/// The subject of an alert item's title, `<type>(<area>): <AlertName> <subject> firing ...`, without the kind triage
+/// puts after a slash; None for one that is no Kubernetes name.
+fn alert_subject(title: &str) -> Option<&str> {
+    let subject = title.split_once(": ")?.1.split_whitespace().nth(1)?;
+    let name = subject.split('/').next()?;
+    let ok = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.';
+    (name.starts_with(|c: char| c.is_ascii_alphanumeric()) && name.bytes().all(ok)).then_some(name)
 }
 
 /// Both checks: the exit and the stderr lines.
@@ -383,7 +462,11 @@ fn cause_check(i: &Red, p: &dyn Progs, causes: &Causes, said: &mut Vec<String>) 
     let Some(c) = listed(&out, &cs) else {
         return 0;
     };
-    said.push(format!("agent-queue: {slug} is a red item whose cause {c} triage still lists, and done ok with no merge would say that red is gone. Set when its probe can first read the fix (agent-queue set {slug} proves_at=<UTC, e.g. 2026-11-22T12:00:00Z>) and close it again, or leave it in review (agent-queue move {slug} review) until the red clears"));
+    let at = match next_run(i, p) {
+        Ok(Some(at)) => format!("{at}, its CronJob's next run"),
+        _ => "<UTC, e.g. 2026-11-22T12:00:00Z>".into(),
+    };
+    said.push(format!("agent-queue: {slug} is a red item whose cause {c} triage still lists, and done ok with no merge would say that red is gone. Set when its probe can first read the fix (agent-queue set {slug} proves_at={at}) and close it again, or leave it in review (agent-queue move {slug} review) until the red clears"));
     // gate: aq-red-close
     EX_WATCH_OPEN
 }
@@ -621,6 +704,10 @@ mod tests {
                 .find(|(s, _, _)| line.contains(s))
                 .map_or((127, String::new()), |(_, rc, out)| (*rc, out.to_string()))
         }
+        fn prom(&self, query: &str) -> Option<String> {
+            let (rc, out) = self.run("prom", &[query], false);
+            (rc == 0).then_some(out)
+        }
     }
 
     fn fake(path: &[&'static str], rules: &[(&'static str, i32, &'static str)]) -> Fake {
@@ -748,6 +835,93 @@ mod tests {
         assert_eq!(
             check(&red("cause:runner-y", "t"), &p, &no_file()),
             (0, vec![])
+        );
+    }
+
+    const NEXT: &str =
+        r#"{"status":"success","data":{"result":[{"metric":{},"value":[1,"1797996000"]}]}}"#;
+    const NO_SERIES: &str = r#"{"status":"success","data":{"result":[]}}"#;
+
+    fn alert(title: &str, merged: &str) -> Red<'static> {
+        Red {
+            merged: merged.into(),
+            ..red("red alert cause:c1", title)
+        }
+    }
+
+    #[test]
+    fn a_merged_cronjob_alert_proves_at_the_jobs_next_run() {
+        let p = fake(
+            &[],
+            &[("cronjob=\"pg-backup\"", 0, NEXT), ("prom", 0, NO_SERIES)],
+        );
+        let at = |i: &Red| merged_proves_at(i, &p);
+        let set = || ("2026-12-23T03:20:00Z".to_string(), None);
+        let none = || (String::new(), None);
+        for title in [
+            "check(alert): WorkloadCpuOverRequest pg-backup firing since 2026-12-19",
+            "check(telemetry): HomelabCronJobFailed pg-backup/walk firing",
+            "check(alert): KubeJobFailed pg-backup-29966600 firing",
+        ] {
+            assert_eq!(at(&alert(title, "abc")), set(), "{title}");
+        }
+        assert_eq!(
+            p.calls.borrow()[2],
+            "prom max(kube_cronjob_next_schedule_time{cronjob=\"pg-backup-29966600\"}) or max(kube_cronjob_next_schedule_time{cronjob=\"pg-backup\"})"
+        );
+        // A subject that is no CronJob has no series.
+        assert_eq!(
+            at(&alert("check(alert): NodeDown pg-backup2 firing", "abc")),
+            none()
+        );
+        // Never asked: no merge, its own proves_at:, no alert, or a subject that is no Kubernetes name.
+        p.calls.borrow_mut().clear();
+        let title = "check(alert): X pg-backup firing";
+        assert_eq!(at(&alert(title, "")), none());
+        let own = Red {
+            proves_at: "2026-12-22T04:00:00Z".into(),
+            ..alert(title, "abc")
+        };
+        assert_eq!(at(&own), none());
+        let runner = Red {
+            merged: "abc".into(),
+            ..red("red cause:c1", title)
+        };
+        assert_eq!(at(&runner), none());
+        assert_eq!(at(&alert("check(alert): X - firing", "abc")), none());
+        assert_eq!(at(&alert("check(alert): X a\"} firing", "abc")), none());
+        assert!(p.calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn an_unread_prometheus_is_said_and_sets_nothing() {
+        for out in [vec![], vec![("prom", 0, "{}")]] {
+            let (at, said) = merged_proves_at(
+                &alert("check(alert): X pg-backup firing", "abc"),
+                &fake(&[], &out),
+            );
+            assert_eq!(at, "");
+            assert!(said.unwrap().starts_with("agent-queue: fix-w: proves_at not set, since Prometheus could not be asked whether pg-backup is a CronJob"));
+        }
+    }
+
+    #[test]
+    fn an_unmerged_cronjob_alerts_refusal_names_the_jobs_next_run() {
+        let p = fake(
+            &["fleet-triage"],
+            &[("--causes", 0, "red alert cause:c1\tk"), ("prom", 0, NEXT)],
+        );
+        let (rc, said) = check(
+            &alert("check(alert): X pg-backup firing", ""),
+            &p,
+            &no_file(),
+        );
+        assert_eq!(rc, EX_WATCH_OPEN);
+        assert!(
+            said[0].contains(
+                "agent-queue set fix-w proves_at=2026-12-23T03:20:00Z, its CronJob's next run)"
+            ),
+            "{said:?}"
         );
     }
 

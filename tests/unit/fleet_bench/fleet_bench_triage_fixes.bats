@@ -199,24 +199,34 @@ final_item() {
 }
 
 # 2026-11-22 (ar-4215): a CronJob alert clears only on its next run, 3 h away; the fix merged at 09:07Z
-# and triage escalated it at 09:48Z as one that did not hold.
-@test "triage: a merged fix stands for its cause until its proves_at, at most TRIAGE_PROVES_MAX past the merge" {
+# and triage escalated it at 09:48Z as one that did not hold. 2026-12-21 (ar-10925): the row of a fix with a proves_at was
+# reopened 8 minutes after its close, and dispatch started it again.
+@test "triage: a merged fix stands for its cause until its proves_at is TRIAGE_WATCH_AFTER past, at most TRIAGE_PROVES_MAX past the merge, and takes no row meanwhile" {
   log_triage_setup
   lock_route
   fix_item ar-1 done ok o/r#5 abc
   local f; f=$(tail -1 "$ITEMS"); : > "$ITEMS"
   at() { date -u -d "@$((T0 + $1))" +%FT%TZ; }
-  jq -c --arg f "$(at -3600)" --arg p "$(at 3600)" '.finished = $f | .proves_at = $p' <<<"$f" >> "$ITEMS"
-  run "$SUBJECT_TRIAGE" triage
-  assert_success
-  [ ! -s "$PLOG" ]
-  # NEGATIVE CONTROL: its proves_at passed with the red still here, so it did not hold
+  # an hour before its proves_at, and a minute into the run that starts then
+  for p in 3600 -60; do
+    : > "$ITEMS"
+    jq -c --arg f "$(at -7200)" --arg p "$(at $p)" '.finished = $f | .proves_at = $p' <<<"$f" >> "$ITEMS"
+    run "$SUBJECT_TRIAGE" triage
+    assert_success
+    assert_output --partial 'has a fix its probe cannot read yet: no row'
+    [ ! -s "$PLOG" ]
+    run grep -c 'fix(logs): alpha error' "$BOARD"
+    assert_output 0
+  done
+  # NEGATIVE CONTROL: its proves_at is past the patience with the red still here, so it did not hold
   : > "$ITEMS"
-  jq -c --arg f "$(at -3600)" --arg p "$(at -60)" '.finished = $f | .proves_at = $p' <<<"$f" >> "$ITEMS"
+  jq -c --arg f "$(at -7200)" --arg p "$(at -1860)" '.finished = $f | .proves_at = $p' <<<"$f" >> "$ITEMS"
   run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
   assert_output --regexp "^--agent --project agent-runtime --tags red cause:$(cause_of) retry:ar-1 --raw "
+  run grep -c 'fix(logs): alpha error' "$BOARD"
+  assert_output 1
   # a proves_at past TRIAGE_PROVES_MAX holds only that long after the merge
   : > "$ITEMS"; : > "$PLOG"; : > "$BOARD"
   jq -c --arg f "$(at -7200)" --arg p "$(at 86400)" '.finished = $f | .proves_at = $p' <<<"$f" >> "$ITEMS"
@@ -243,7 +253,7 @@ final_item() {
   # for (outcome landed, ar-5294) and one past its proves_at with the red still here are each a try that did not hold
   # (the runner logged the red after the close, so no fix holds on a reading older than it, ar-10743)
   errlog alpha -300 'error: lock /run/d.lock held by pid 5'
-  for edit in 'del(.proves_at)' '.status = "failed"' '.pr = "o/r#5" | .outcome = "landed"' ".proves_at = \"$(at -60)\""; do
+  for edit in 'del(.proves_at)' '.status = "failed"' '.pr = "o/r#5" | .outcome = "landed"' ".proves_at = \"$(at -1860)\""; do
     : > "$ITEMS"; : > "$PLOG"; : > "$BOARD"
     jq -c --arg f "$(at -2400)" --arg p "$(at 1200)" ".finished = \$f | .proves_at = \$p | $edit" <<<"$f" >> "$ITEMS"
     run "$SUBJECT_TRIAGE" triage

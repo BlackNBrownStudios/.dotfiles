@@ -1340,6 +1340,58 @@ EOS
   [[ "$stderr" == *"red-unread's cause c0ffee01 not checked (fleet-triage triage --causes could not be read)"* ]]
 }
 
+# ar-10925's fix merged and closed with no proves_at at 05:05Z on 2026-12-21; its CronJob next ran a day later, and triage
+# queued the red again at 05:47Z.
+@test "move done ok on a merged red alert item stamps proves_at from its CronJob's next run; its own proves_at, another subject or an unread Prometheus stamps none (ar-10954)" {
+  bats_require_minimum_version 1.5.0
+  export CC_PROM_URL=http://prom.test
+  cat > "$SANDBOX/bin/curl" <<'EOS'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$NOTES_FIXTURE/curl.log"
+[ ! -e "$NOTES_FIXTURE/prom.down" ] || exit 7
+r=
+case "$*" in *'kube_cronjob_next_schedule_time{cronjob="pg-backup"}'*) r='{"metric":{},"value":[1,"1797996000"]}' ;; esac
+printf '{"status":"success","data":{"resultType":"vector","result":[%s]}}\n' "$r"
+EOS
+  chmod +x "$SANDBOX/bin/curl"
+  # alert_item <slug> <subject> <extra header lines>: red_fixture's item as a firing alert's
+  alert_item() {
+    red_fixture "$1" "$3"
+    sed -i "s/^tags: red /tags: red alert /; s/^fix(runner): .*/check(alert): WorkloadCpuOverRequest $2 firing since 2026-12-20/" "$(item running "$1")"
+  }
+  local merged=$'pr: o/game#12\nmerged: abc123\n'
+  alert_item cron pg-backup "$merged"
+  run "$AQ" move cron done --status ok
+  assert_success
+  assert_equal "$(field "$(done_item cron)" proves_at)" "$(date -u -d @1797996000 +%FT%TZ)"
+  assert_equal "$(field "$(done_item cron)" status)" ok
+  # NEGATIVE CONTROLS: the fixer's own time stands, unasked, and an alert on no CronJob gets none.
+  : > "$NOTES_FIXTURE/curl.log"
+  alert_item own pg-backup "${merged}"$'proves_at: 2026-12-22T04:00:00Z\n'
+  run "$AQ" move own done --status ok
+  assert_success
+  assert_equal "$(field "$(done_item own)" proves_at)" 2026-12-22T04:00:00Z
+  [ ! -s "$NOTES_FIXTURE/curl.log" ]
+  alert_item node deskslim-1 "$merged"
+  run --separate-stderr "$AQ" move node done --status ok
+  assert_success
+  assert_equal "$(field "$(done_item node)" proves_at)" ''
+  [[ "$stderr" != *proves_at* ]]
+  # A close with no merge claims no fix: it is refused as any red's, naming the time to set.
+  printf 'red alert cause:c0ffee01\tcheck(alert): WorkloadCpuOverRequest pg-backup firing\n' > "$NOTES_FIXTURE/causes"
+  alert_item bare pg-backup ''
+  run "$AQ" move bare done --status ok
+  assert_failure 6
+  assert_output --partial "agent-queue set bare proves_at=2026-12-23T03:20:00Z, its CronJob's next run"
+  # A Prometheus that does not answer is said, and the close goes through.
+  : > "$NOTES_FIXTURE/prom.down"
+  alert_item down pg-backup "$merged"
+  run --separate-stderr "$AQ" move down done --status ok
+  assert_success
+  assert_equal "$(field "$(done_item down)" proves_at)" ''
+  [[ "$stderr" == *'down: proves_at not set, since Prometheus could not be asked whether pg-backup is a CronJob'* ]]
+}
+
 # ar-7347, hc-1589, ucp-4259 and ar-7851 closed ok with no PR and each kept its reason elsewhere (a body, a plan,
 # a transcript), so an audit of the no-pr closes read none from the item (ar-9097).
 @test "done ok that stamps no-pr from a session or script needs --why, kept as close_why and in the item-moved event; a pr, a report-exit kind and a terminal need none (ar-9097)" {
