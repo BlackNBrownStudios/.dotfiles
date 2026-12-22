@@ -475,7 +475,7 @@ EOF
   assert_success
   assert_output --partial 'a lesson file did not read, its hits are not counted'
   assert_equal "$(field a '.lesson_hits["^gh pr view"]')" 1
-  run outcome
+  run tail -1 "$AGENTCTL_STATE_DIR/session-outcomes/activity.log"
   assert_output --regexp 'lessons: [0-9]+ window\(s\) scanned, a lesson file did not read'
 }
 
