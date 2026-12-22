@@ -7,9 +7,9 @@ use super::{conf_line, num, path_of, Conf, Form, Paths, Settings};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-/// Set by `kblab` to the session it runs in (`agent_session`'s answer). It runs a row as the hub does,
-/// marked audited and without the session's ids, which `settings` reads as the human on agent-web;
-/// this says an agent asked (ar-11144).
+/// Set by `kblab` to `agent_session`'s answer. Its rows run on the hub's runner, which marks them
+/// audited and drops the session's ids; without this, `settings` takes an agent's run for the human
+/// on agent-web (ar-11144).
 pub const KBLAB_SESSION_ENV: &str = "KBLAB_AGENT_SESSION";
 
 /// The env a session's harness sets in its shell, one place for every CLI: Claude Code, Codex,
