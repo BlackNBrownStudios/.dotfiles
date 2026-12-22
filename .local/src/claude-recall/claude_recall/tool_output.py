@@ -174,14 +174,14 @@ def tool_output_file(path, since, until, emit, skills=False):
                     seg["in_win"] += 1
                     seg["last"] = ts
                     in_win += 1
-                    emit("turn", {"ts": ts, "project": project or "?", **n, "cw_cause": cause,
-                                  "split": (start, tool, ctx - start - tool),
-                                  "session": session, "skill": cur})
+                    emit("turn", {"ts": ts, "project": project or "?", "path": path,
+                                  "model": msg.get("model") or "?", **n, "cw_cause": cause,
+                                  "split": (start, tool, ctx - start - tool), "session": session, "skill": cur})
             for b in msg.get("content") or []:
                 if isinstance(b, dict) and b.get("type") == "tool_use":
                     name, inp = b.get("name") or "?", b.get("input") or {}
                     cmd = bash_head(inp.get("command") or "") if name == "Bash" else None
-                    uses[b.get("id")] = (name, cmd, read_target(name, inp), ts_epoch(ts))
+                    uses[b.get("id")] = (name, cmd, read_target(name, inp), ts_epoch(ts), msg.get("model") or "?")
                     if skills and name in ("Agent", "Task"):
                         calls[b.get("id")] = cur
                     elif skills and name == "Skill" and inp.get("skill"):
@@ -219,10 +219,10 @@ def tool_output_file(path, since, until, emit, skills=False):
                 continue
             if b.get("is_error") and text.startswith("PreToolUse:") and "hook error" in text[:200]:
                 emit("hook", {"project": project or "?", "what": "tool_denied"})
-            name, cmd, ftype, began = uses.get(tid, ("?", None, None, 0.0))
+            name, cmd, ftype, began, model = uses.get(tid, ("?", None, None, 0.0, "?"))
             ended = ts_epoch(ts)
             pending.append({"ts": ts, "project": project or "?", "tool": name, "command": cmd,
-                            "filetype": ftype, "kind": kind, "session": session,
+                            "filetype": ftype, "kind": kind, "session": session, "path": path, "model": model,
                             "chars": len(text), "at": turns,
                             "ms": round((ended - began) * 1000) if began and ended >= began else None})
     settle(False)
@@ -244,9 +244,9 @@ def add_kind_json(parser):
 
 
 @functools.cache
-def _main_kind(path):
-    """A main transcript's session kind, from its first typed (non-meta, not a tool result) user record;
-    a transcript with none reads as hand; None when the file cannot be read."""
+def _transcript_kind(path):
+    """A transcript's session kind, from its first typed (non-meta, not a tool result) user record: subagent
+    for a subagent thread, hand for a transcript with none; None when the file cannot be read."""
     entry = prompt = None
     try:
         with path.open(errors="replace") as fh:
@@ -268,11 +268,11 @@ def keeps_kind(path, want):
     "subagent", which keeps only those threads. A subagent whose parent transcript is gone matches
     no session kind."""
     if "subagents" not in path.parts:
-        return want != "subagent" and _main_kind(path) == want
+        return want != "subagent" and _transcript_kind(path) == want
     if want == "subagent":
         return True
     parent = path.parent.parent.with_suffix(".jsonl")
-    return parent.is_file() and _main_kind(parent) == want
+    return parent.is_file() and _transcript_kind(parent) == want
 
 
 def response_tokens(r):
@@ -287,7 +287,9 @@ RESULT_BY = {"tool": lambda r: r["tool"], "command": lambda r: r.get("command") 
 
 TURN_BY = {"day": lambda r: r["ts"][:10],
            "week": lambda r: datetime.strptime(r["ts"][:10], "%Y-%m-%d").strftime("%G-W%V"),
-           "project": lambda r: r["project"]}  # cuts of responses too
+           "project": lambda r: r["project"],
+           # A subagent thread is its own kind here, not its parent's; a result's model is its call's.
+           "model-kind": lambda r: f"{r['model']} {_transcript_kind(r['path']) or '?'}"}  # cuts of responses too
 
 
 SKILL_BY = ("skill", "session,skill")  # cuts of responses by the skill span they are in

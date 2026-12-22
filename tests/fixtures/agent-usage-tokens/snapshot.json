@@ -111,6 +111,17 @@
       "cost_usd": 9.0
     }
   },
+  "context_by_model_kind": {
+    "claude-opus-5-5 dispatched": {
+      "responses": 6,
+      "context": 1200,
+      "output": 50,
+      "tool_chars": 48,
+      "carried_tokens": 120,
+      "context_per_response": 200,
+      "carried_share": 0.1
+    }
+  },
   "by_tool": [
     {
       "tool": "Bash",

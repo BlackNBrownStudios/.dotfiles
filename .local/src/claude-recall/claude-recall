@@ -23,7 +23,7 @@ Usage:
   claude-recall roots     # the dirs read, one per account, with session counts
   claude-recall answer-lag [--days N | --since DATE|ISO] [--over N] [--project P] [--json]
   claude-recall tool-output [--days N | --since DATE|ISO]
-                            [--by tool|command|filetype|kind|day|week|project]...
+                            [--by tool|command|filetype|kind|day|week|project|model-kind]...
                             [--kind hand|dispatched|runner|subagent]
                             [--top K] [--json]
 
@@ -138,13 +138,13 @@ def main():
     to.add_argument("--long-turns", type=int, default=LONG_TURNS,
                     help=f"responses without a compaction that make a long run (default {LONG_TURNS})")
     to.add_argument("--by", type=tool_output_by, action="append",
-                    help="tool, command, filetype, kind, session, day, week or project; command = Bash "
+                    help="tool, command, filetype, kind, session, day, week, project or model-kind; command = Bash "
                          "calls by command head; filetype = Read and sed/cat/head/tail by the file's "
                          "class and extension; kind = main session or subagent; session = the session "
                          "that pays (a subagent's parent). Two of the first five, comma-joined "
-                         "(session,tool), give a row per pair. skill (or session,skill) = responses by "
-                         "the skill span they ran in, a subagent's in the span that started it. "
-                         "Repeat --by for several cuts from one "
+                         "(session,tool), give a row per pair. model-kind = the model and hand, dispatched, runner or subagent. "
+                         "skill (or session,skill) = responses by the skill span they ran in, a subagent's in "
+                         "the span that started it. Repeat --by for several cuts from one "
                          "scan (default tool); --json then maps each cut to its rows")
     to.add_argument("--top", type=int, default=25, help="rows for tool/command/project (0 = all)")
     to.add_argument("--project", "-p", help="substring match on repo")

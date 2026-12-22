@@ -13,7 +13,7 @@ A check can select `--drift`, `--langfuse`, `--gateway-errors`, or several flags
 
 The snapshot keeps source errors and unavailable figures as null. Tool and skill costs allocate each session's reported spend by carried output or weighted tokens. Unallocated spend stays separate so the totals reconcile. These figures retain the source readers' coverage limits.
 
-`TOKENS_RECALL_CMD`, `TOKENS_CALLS_CMD`, `TOKENS_BURN_CMD` and `TOKENS_LANGFUSE_CMD` select source commands. `TOKENS_TODAY` fixes the date for tests. Drift compares the newest ratios to the preceding `TOKENS_BASELINE_DAYS` (default 7), requiring three baseline days. `TOKENS_DRIFT_PCT` (25) and `TOKENS_SUSPECT_PCT` (50) set the worse and suspicious-improvement bands. Start context is compared per origin with at least `TOKENS_ORIGIN_MIN` (20) sessions.
+`TOKENS_RECALL_CMD`, `TOKENS_CALLS_CMD`, `TOKENS_BURN_CMD` and `TOKENS_LANGFUSE_CMD` select source commands. `TOKENS_TODAY` fixes the date for tests. Drift's rule is in `.claude/hooks/README.md`, "Token usage tracking"; its settings are `TOKENS_BASELINE_DAYS` (7), `TOKENS_DRIFT_PCT` (25), `TOKENS_SUSPECT_PCT` (50), `TOKENS_MODEL_KIND_MIN` (2000 responses) and `TOKENS_ORIGIN_MIN` (20 sessions).
 
 Gateway checks count caller errors in `TOKENS_GATEWAY_TRIP` (default `BadRequestError`) at `TOKENS_GATEWAY_MIN` (minimum 1), excluding probe calls. When `SENTINEL_SINCE` falls after the snapshot day began, the check reads Langfuse from that fix watermark to now.
 

@@ -4,8 +4,9 @@ use super::allocation::{self, rounded, usage};
 use crate::{clock, json::Value};
 use std::path::Path;
 
-const CUTS: [&str; 5] = [
+const CUTS: [&str; 6] = [
     "project",
+    "model-kind",
     "command",
     "session,tool",
     "session,skill",
@@ -135,6 +136,39 @@ fn projects(recall: &Value, burn: &Value) -> Value {
     out
 }
 
+/// Context per response and carried share for each model in each session kind: what the drift check compares.
+fn model_kinds(recall: &Value) -> Value {
+    Value::Obj(
+        recall
+            .at("rows")
+            .at("model-kind")
+            .items()
+            .iter()
+            .map(|r| {
+                let mut row = usage(r);
+                for (key, val) in context_ratios(&row) {
+                    row.put(key, val);
+                }
+                (r.at("key").text(), row)
+            })
+            .collect(),
+    )
+}
+
+fn context_ratios(row: &Value) -> [(&'static str, Value); 2] {
+    let ctx = row.at("context").f();
+    [
+        (
+            "context_per_response",
+            ratio(ctx, row.at("responses").f(), None),
+        ),
+        (
+            "carried_share",
+            ratio(row.at("carried_tokens").f(), ctx, Some(4)),
+        ),
+    ]
+}
+
 fn ratio(a: f64, b: f64, digits: Option<usize>) -> Value {
     if b == 0.0 {
         Value::Null
@@ -160,12 +194,10 @@ fn add_totals(out: &mut Value, recall: &Value, burn: &Value) {
     }
     total.put("cost_usd", cost.at("usd").clone());
     total.put("sessions", cost.at("sessions").clone());
+    for (key, val) in context_ratios(&total) {
+        out.put(key, val);
+    }
     for (key, val) in [
-        ("context_per_response", ratio(ctx, turns, None)),
-        (
-            "carried_share",
-            ratio(total.at("carried_tokens").f(), ctx, Some(4)),
-        ),
         (
             "carried_x",
             ratio(t.at("carried").f(), t.at("chars").f(), None),
@@ -309,6 +341,7 @@ fn assemble(day: &str, start: &str, end: &str, got: &[Read]) -> Value {
     add_source_fields(&mut out, recall, burn);
     out.put("langfuse", source(got, "langfuse").clone());
     out.put("by_project", projects(recall, burn));
+    out.put("context_by_model_kind", model_kinds(recall));
     let rows = recall.at("rows");
     let (tools, rest) = allocation::tools(rows.at("session,tool").items(), burn.at("fleet_cost"));
     out.put("by_tool", tools);

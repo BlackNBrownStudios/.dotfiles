@@ -23,7 +23,8 @@ setup() {
 
 snap() { jq -c "$1" "$TOKENS_DIR/2026-01-01.json"; }
 
-# Golden output recorded from the Python implementation at f453338042; only generated_at varies.
+# Golden output recorded from the Python implementation at f453338042, plus the model-kind cut the Rust
+# snapshot added (ar-11319); only generated_at varies.
 parity_sources() {
   export TOKEN_PARITY_FIXTURES="$BATS_TEST_TMPDIR/token-sources"
   cp -r "$REPO_ROOT/tests/fixtures/agent-usage-tokens" "$TOKEN_PARITY_FIXTURES"
@@ -269,11 +270,13 @@ EOS
 }
 
 # day <date> <context/response> <carried share> <run start median> [<runner start median> <fleet median>]:
-# a hand-written snapshot; runner sessions default to 17,000 at first turn, the fleet median to 30,000
+# a hand-written snapshot, the ratios both fleet-wide and as the one model and session kind it ran;
+# runner sessions default to 17,000 at first turn, the fleet median to 30,000
 day() {
   mkdir -p "$TOKENS_DIR"
   jq -n --arg d "$1" --argjson c "$2" --argjson s "$3" --argjson m "$4" --argjson r "${5:-17000}" --argjson f "${6:-30000}" \
     '{date: $d, context_per_response: $c, carried_share: $s, start_context_median: $f, line: "tokens \($d)",
+      context_by_model_kind: {"claude-opus-5-5 dispatched": {responses: 6000, context_per_response: $c, carried_share: $s}},
       start_context_by_origin: {run: {sessions: 100, median: $m}, runner: {sessions: 100, median: $r}, ask: {sessions: 2, median: 90000}}}' > "$TOKENS_DIR/$1.json"
 }
 week() { for d in 25 26 27 28 29 30 31; do day "2025-12-$d" 100000 0.15 40000; done; }
@@ -282,29 +285,29 @@ week() { for d in 25 26 27 28 29 30 31; do day "2025-12-$d" 100000 0.15 40000; d
   week; day 2026-01-01 120000 0.17 44000
   run "$AU" tokens check --drift
   assert_success
-  assert_output --partial 'carried share 0.17 vs 7-day median 0.15 (+13%)'
+  assert_output --partial 'carried share (claude-opus-5-5 dispatched) 0.17 vs 7-day median 0.15 (+13%)'
 }
 
 @test "check: a rise past the band against the 7-day median trips, naming the number" {
   week; day 2026-01-01 100000 0.3 40000
   run "$AU" tokens check --drift
   assert_failure 1
-  assert_output '2026-01-01: worse past 25%: carried share 0.3 vs 7-day median 0.15 (+100%)'
+  assert_output '2026-01-01: worse past 25%: carried share (claude-opus-5-5 dispatched) 0.3 vs 7-day median 0.15 (+100%)'
   day 2026-01-01 127000 0.15 40000
   run "$AU" tokens check --drift
   assert_failure 1
-  assert_output --partial 'worse past 25%: context per response 127,000 vs 7-day median 100,000 (+27%)'
+  assert_output --partial 'worse past 25%: context per response (claude-opus-5-5 dispatched) 127,000 vs 7-day median 100,000 (+27%)'
 }
 
 @test "check: a drop is an improvement and stays quiet, unless it is past 50% and reads as a broken counter" {
   week; day 2026-01-01 73000 0.15 40000
   run "$AU" tokens check --drift
   assert_success
-  assert_output --partial 'context per response 73,000 vs 7-day median 100,000 (-27%)'
+  assert_output --partial 'context per response (claude-opus-5-5 dispatched) 73,000 vs 7-day median 100,000 (-27%)'
   day 2026-01-01 40000 0.15 40000
   run "$AU" tokens check --drift
   assert_failure 1
-  assert_output --partial 'better past 50%, measurement suspect: context per response 40,000 vs 7-day median 100,000 (-60%)'
+  assert_output --partial 'better past 50%, measurement suspect: context per response (claude-opus-5-5 dispatched) 40,000 vs 7-day median 100,000 (-60%)'
 }
 
 @test "check: start context drifts per origin, never on a fleet median the mix of origins moved (ar-10126)" {
@@ -322,13 +325,28 @@ week() { for d in 25 26 27 28 29 30 31; do day "2025-12-$d" 100000 0.15 40000; d
   assert_output '2026-01-01: worse past 25%: start-context median (run) 52,000 vs 7-day median 40,000 (+30%)'
 }
 
+@test "check: a new model that reads more moves the fleet's ratios, not a model's own, and is no drift (ar-11319)" {
+  # 2026-12-21: the 5.6 models arrived, Opus 5.5 stayed flat, and the fleet-wide ratios rose 26% and 35%
+  week; day 2026-01-01 102000 0.16 40000
+  jq -c '.context_per_response = 126000 | .carried_share = 0.2 | .context_by_model_kind += {
+      "claude-opus-5-6 dispatched": {responses: 3402, context_per_response: 150000, carried_share: 0.25},
+      "claude-opus-5-5 hand": {responses: 1999, context_per_response: 300000, carried_share: 0.9}}' \
+    "$TOKENS_DIR/2026-01-01.json" > "$BATS_TEST_TMPDIR/s"
+  mv "$BATS_TEST_TMPDIR/s" "$TOKENS_DIR/2026-01-01.json"
+  run "$AU" tokens check --drift
+  assert_success
+  assert_output --partial 'context per response (claude-opus-5-5 dispatched) 102,000 vs 7-day median 100,000 (+2%)'
+  assert_output --partial 'context per response (claude-opus-5-6 dispatched) 150,000 (baseline 0 days)'
+  refute_output --partial '(claude-opus-5-5 hand)'
+}
+
 @test "check: a snapshot with no start context by origin says so and is not a drift" {
   week; day 2026-01-01 100000 0.15 40000
   jq -c 'del(.start_context_by_origin)' "$TOKENS_DIR/2026-01-01.json" > "$BATS_TEST_TMPDIR/s"
   mv "$BATS_TEST_TMPDIR/s" "$TOKENS_DIR/2026-01-01.json"
   run "$AU" tokens check --drift
   assert_success
-  assert_output --partial 'start-context median: no origin with 20 sessions'
+  assert_output --partial 'start-context median: no row with 20 sessions'
 }
 
 @test "check: fewer than 3 earlier days is a baseline still building, not a drift" {
@@ -364,7 +382,7 @@ week() { for d in 25 26 27 28 29 30 31; do day "2025-12-$d" 100000 0.15 40000; d
   week; day 2026-01-01 100000 0.15 40000
   run "$AU" tokens check
   assert_success
-  assert_output --partial 'carried share 0.15 vs 7-day median 0.15'
+  assert_output --partial 'carried share (claude-opus-5-5 dispatched) 0.15 vs 7-day median 0.15'
   assert_output --partial 'langfuse read ok'
   assert_output --partial 'no gateway figures'
   refute_output --partial 'reason: '
@@ -373,15 +391,15 @@ week() { for d in 25 26 27 28 29 30 31; do day "2025-12-$d" 100000 0.15 40000; d
   run "$AU" tokens check
   assert_failure 1
   assert_output --partial 'gateway BadRequestError x2'
-  assert_output --partial 'carried share 0.15 vs 7-day median 0.15'
+  assert_output --partial 'carried share (claude-opus-5-5 dispatched) 0.15 vs 7-day median 0.15'
   assert_equal "${lines[-1]}" 'reason: 2026-01-01: gateway BadRequestError x2 (0 other errors, not listed) (exit 1)'
   run "$AU" tokens check --drift
   assert_success
   day 2026-01-01 100000 0.3 40000
   run "$AU" tokens check
   assert_failure 1
-  assert_output --partial 'worse past 25%: carried share 0.3'
-  assert_equal "${lines[-1]}" 'reason: 2026-01-01: worse past 25%: carried share 0.3 vs 7-day median 0.15 (+100%) (exit 1)'
+  assert_output --partial 'worse past 25%: carried share (claude-opus-5-5 dispatched) 0.3'
+  assert_equal "${lines[-1]}" 'reason: 2026-01-01: worse past 25%: carried share (claude-opus-5-5 dispatched) 0.3 vs 7-day median 0.15 (+100%) (exit 1)'
 }
 
 # check --langfuse: the read-health watch trips on two nights of a null section in a row.

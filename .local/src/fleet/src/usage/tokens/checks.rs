@@ -1,6 +1,6 @@
 //! Snapshot health, drift bands and caller gateway errors.
 use super::{day_window, load, nonempty, snapshots, today, valid_day};
-use crate::{clock, json::Value};
+use crate::{bench::sample::median, clock, json::Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -66,6 +66,7 @@ struct Settings {
     suspect: f64,
     baseline: usize,
     origin_min: f64,
+    model_kind_min: f64,
     trip: Vec<String>,
     gateway_min: f64,
 }
@@ -82,6 +83,8 @@ impl Settings {
             suspect: env_num("TOKENS_SUSPECT_PCT", 50.0)?,
             baseline: env_int("TOKENS_BASELINE_DAYS", 7)?.max(0) as usize,
             origin_min: env_int("TOKENS_ORIGIN_MIN", 20)? as f64,
+            // Quiet on 2026-12-05..21 at every minimum from 1500 to 3000; at 500, 7 false trips.
+            model_kind_min: env_int("TOKENS_MODEL_KIND_MIN", 2000)? as f64,
             trip: classes
                 .split(',')
                 .map(str::trim)
@@ -249,21 +252,44 @@ fn gateway_verdict(label: &str, gw: &Value, settings: &Settings) -> Verdict {
         ),
     )
 }
-fn origins(snap: &Value, min: f64) -> BTreeMap<String, f64> {
-    match snap.at("start_context_by_origin") {
-        Value::Obj(rows) => rows
+/// One figure the drift check compares: a snapshot table's rows, each with its own earlier days. The
+/// fleet-wide figure is not compared, since a change of mix alone moves it (ar-10126, ar-11319).
+struct Figure {
+    label: &'static str,
+    table: &'static str,
+    value: &'static str,
+    count: &'static str,
+    min: f64,
+}
+impl Figure {
+    fn rows(&self, snap: &Value) -> BTreeMap<String, f64> {
+        snap.at(self.table)
+            .entries()
             .iter()
-            .filter(|(_, v)| v.at("sessions").as_f64().unwrap_or(0.0) >= min)
-            .filter_map(|(k, v)| Some((k.clone(), v.at("median").as_f64()?)))
-            .collect(),
-        _ => BTreeMap::new(),
+            .filter(|(_, v)| v.at(self.count).f() >= self.min)
+            .filter_map(|(k, v)| Some((k.clone(), v.at(self.value).as_f64()?)))
+            .collect()
     }
 }
-struct Series {
-    label: String,
-    now: Option<f64>,
-    raw: String,
-    baseline: Vec<f64>,
+fn figures(settings: &Settings) -> [Figure; 3] {
+    let model_kind = |label, value| Figure {
+        label,
+        table: "context_by_model_kind",
+        value,
+        count: "responses",
+        min: settings.model_kind_min,
+    };
+    [
+        model_kind("context per response", "context_per_response"),
+        model_kind("carried share", "carried_share"),
+        Figure {
+            label: "start-context median",
+            table: "start_context_by_origin",
+            value: "median",
+            count: "sessions",
+            min: settings.origin_min,
+        },
+    ]
 }
 fn drift(files: &[PathBuf], newest: &Value, settings: &Settings) -> Verdict {
     let end = files.len().saturating_sub(1);
@@ -274,59 +300,32 @@ fn drift(files: &[PathBuf], newest: &Value, settings: &Settings) -> Verdict {
         .collect();
     drift_values(&base, newest, settings)
 }
-fn drift_series(base: &[Value], newest: &Value, settings: &Settings) -> (Vec<Series>, bool) {
-    let mut series: Vec<_> = [
-        ("context_per_response", "context per response"),
-        ("carried_share", "carried share"),
-    ]
-    .into_iter()
-    .map(|(key, label)| Series {
-        label: label.into(),
-        now: newest.at(key).as_f64(),
-        raw: newest
-            .get(key)
-            .filter(|v| !matches!(v, Value::Null))
-            .map(Value::text)
-            .unwrap_or_else(|| "?".into()),
-        baseline: base.iter().filter_map(|v| v.at(key).as_f64()).collect(),
-    })
-    .collect();
-    let current = origins(newest, settings.origin_min);
-    let baseline: Vec<_> = base
-        .iter()
-        .map(|v| origins(v, settings.origin_min))
-        .collect();
-    for (origin, now) in &current {
-        series.push(Series {
-            label: format!("start-context median ({origin})"),
-            now: Some(*now),
-            raw: crate::json::num(*now),
-            baseline: baseline
-                .iter()
-                .filter_map(|v| v.get(origin).copied())
-                .collect(),
-        });
-    }
-    (series, current.is_empty())
-}
-
 fn drift_values(base: &[Value], newest: &Value, settings: &Settings) -> Verdict {
-    let (series, no_origins) = drift_series(base, newest, settings);
     let (mut worse, mut suspect, mut said) = (Vec::new(), Vec::new(), Vec::new());
-    for row in series {
-        let (text, pct) = comparison(row);
-        if pct > settings.drift {
-            worse.push(text.clone());
-        } else if -pct > settings.suspect {
-            suspect.push(text.clone());
+    for figure in figures(settings) {
+        let current = figure.rows(newest);
+        let earlier: Vec<_> = base.iter().map(|v| figure.rows(v)).collect();
+        if current.is_empty() {
+            said.push(format!(
+                "{}: no row with {} {}",
+                figure.label,
+                num(figure.min),
+                figure.count
+            ));
         }
-        said.push(text);
-    }
-    if no_origins {
-        said.push(format!(
-            "start-context median: no origin with {} sessions",
-            crate::json::num(settings.origin_min)
-        ));
+        for (key, now) in current {
+            let baseline = earlier
+                .iter()
+                .filter_map(|v| v.get(&key).copied())
+                .collect();
+            let (text, pct) = comparison(&format!("{} ({key})", figure.label), now, baseline);
+            if pct > settings.drift {
+                worse.push(text.clone());
+            } else if -pct > settings.suspect {
+                suspect.push(text.clone());
+            }
+            said.push(text);
+        }
     }
     let mut out = Vec::new();
     if !worse.is_empty() {
@@ -357,24 +356,10 @@ fn drift_values(base: &[Value], newest: &Value, settings: &Settings) -> Verdict 
         ),
     )
 }
-fn comparison(mut row: Series) -> (String, f64) {
-    let Some(now) = row.now.filter(|_| row.baseline.len() >= 3) else {
-        return (
-            format!(
-                "{} {} (baseline {} days)",
-                row.label,
-                row.raw,
-                row.baseline.len()
-            ),
-            0.0,
-        );
-    };
-    row.baseline.sort_by(f64::total_cmp);
-    let mid = row.baseline.len() / 2;
-    let med = if row.baseline.len() % 2 == 1 {
-        row.baseline[mid]
-    } else {
-        (row.baseline[mid - 1] + row.baseline[mid]) / 2.0
+fn comparison(label: &str, now: f64, baseline: Vec<f64>) -> (String, f64) {
+    let days = baseline.len();
+    let Some(med) = median(baseline).filter(|_| days >= 3) else {
+        return (format!("{label} {} (baseline {days} days)", num(now)), 0.0);
     };
     let pct = if med == 0.0 {
         0.0
@@ -383,8 +368,7 @@ fn comparison(mut row: Series) -> (String, f64) {
     };
     (
         format!(
-            "{} {} vs 7-day median {} ({pct:+.0}%)",
-            row.label,
+            "{label} {} vs 7-day median {} ({pct:+.0}%)",
             num(now),
             num(med)
         ),
@@ -443,6 +427,7 @@ mod tests {
             suspect: 50.0,
             baseline: 7,
             origin_min: 20.0,
+            model_kind_min: 2000.0,
             trip: vec!["BadRequestError".into()],
             gateway_min: 1.0,
         }
@@ -478,16 +463,19 @@ mod tests {
         assert_eq!(gateway_verdict("day", &gw, &settings()).0, 0);
     }
     #[test]
-    fn drift_uses_each_origin_and_a_median_not_the_fleet_mix() {
-        let baseline = value(
-            r#"{"context_per_response":100000,"carried_share":0.15,"start_context_by_origin":{"run":{"sessions":20,"median":40000}}}"#,
-        );
-        let base = vec![baseline; 7];
-        let now = value(
-            r#"{"date":"2026-01-01","context_per_response":100000,"carried_share":0.15,"start_context_median":999999,"start_context_by_origin":{"run":{"sessions":20,"median":52000}}}"#,
-        );
+    fn drift_uses_each_row_and_a_median_not_the_fleet_mix() {
+        let day = |ctx: f64, start: f64| {
+            value(&format!(
+                r#"{{"date":"2026-01-01","context_per_response":{0},"start_context_median":999999,"context_by_model_kind":{{"opus dispatched":{{"responses":2000,"context_per_response":{ctx},"carried_share":0.15}}}},"start_context_by_origin":{{"run":{{"sessions":20,"median":{start}}}}}}}"#,
+                ctx * 2.0
+            ))
+        };
+        let base = vec![day(100000.0, 40000.0); 7];
+        let now = day(100000.0, 52000.0);
         assert_eq!(drift_values(&base, &now, &settings()), (1, "2026-01-01: worse past 25%: start-context median (run) 52,000 vs 7-day median 40,000 (+30%)".into()));
         assert_eq!(drift_values(&base[..2], &now, &settings()).0, 0);
+        let leak = day(130000.0, 40000.0);
+        assert_eq!(drift_values(&base, &leak, &settings()), (1, "2026-01-01: worse past 25%: context per response (opus dispatched) 130,000 vs 7-day median 100,000 (+30%)".into()));
     }
     #[test]
     fn ratio_format_matches_python_significant_digits() {

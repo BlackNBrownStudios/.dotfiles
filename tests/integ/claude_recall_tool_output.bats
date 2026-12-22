@@ -303,6 +303,17 @@ kind_fixture() {
   assert_output '[718,5,null]'
 }
 
+@test "--by model-kind: responses and results by the model and its thread's kind, summing to the totals" {
+  kind_fixture
+  sed -i 's/"id":"m-/"model":"opus-a","id":"m-/' "$D/projects/p/shot.jsonl" "$D/projects/p/run.jsonl"
+  sed -i 's/"id":"m-/"model":"opus-b","id":"m-/' "$D/projects/p/shot/subagents/agent-a2.jsonl"
+  o="$(out --by model-kind)"
+  run jq -c '[.rows[] | [.key, .turns, .cache_read_input_tokens, .chars]] | sort' <<<"$o"
+  assert_output '[["? hand",1,10,100],["? subagent",1,10,7],["opus-a dispatched",1,10,200],["opus-a runner",1,10,400],["opus-b subagent",1,10,11]]'
+  run jq -c '(.rows | map(.turns) | add) == .totals.turns and (.rows | map(.chars) | add) == .totals.chars' <<<"$o"
+  assert_output true
+}
+
 @test "--kind: the by-kind cut keeps its meaning (main or subagent) inside a session kind" {
   kind_fixture
   run jq -c '[.rows[] | [.key, .chars]]' <<<"$(out --kind hand --by kind)"

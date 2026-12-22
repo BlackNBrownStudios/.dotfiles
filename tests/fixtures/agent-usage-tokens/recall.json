@@ -88,6 +88,18 @@
         "chars": 16,
         "carried": 160
       }
+    ],
+    "model-kind": [
+      {
+        "key": "claude-opus-5-5 dispatched",
+        "turns": 6,
+        "input_tokens": 100,
+        "cache_creation_input_tokens": 200,
+        "cache_read_input_tokens": 900,
+        "output_tokens": 50,
+        "chars": 48,
+        "carried": 480
+      }
     ]
   },
   "long_runs": {
