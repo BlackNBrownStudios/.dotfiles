@@ -196,7 +196,7 @@ fn the_grid_is_a_card_per_tab_reading_until_answered_and_no_data_on_error() {
     assert_eq!((at("done").tab, at("done").big.full()), ("done", "0"));
     assert_eq!(at("done").level, Level::Warn);
     assert_eq!(
-        at("done").parts.last().map(|p| p.value.full()),
+        at("done").parts.first().map(|p| p.value.full()),
         Some(crate::reading::NOT_READ)
     );
     assert_eq!((g[0].big.full(), g[0].unit.as_str()), ("-", "reading"));
@@ -1185,13 +1185,17 @@ fn the_done_card_is_the_items_shipped_with_prs_and_deploys_as_detail() {
         .collect();
     assert_eq!(
         parts,
-        [
-            ("Shipped", "0"),
-            ("Checks", "0"),
-            ("PRs merged", "9"),
-            ("Deploys", "3")
-        ]
+        [("PRs merged", "9"), ("Checks", "0"), ("Deploys", "3")]
     );
+    // A 4x4 widget has room for one pill: it is the PRs merged, never the headline again (ar-11128).
+    let doc = crate::widget_doc::document(std::slice::from_ref(&c), &[], 0, None);
+    let first = doc.sections[0].items.iter().find_map(|i| match i {
+        crate::widget_doc::Item::Pill { label, value, .. } => {
+            Some((label.as_str(), value.as_str()))
+        }
+        _ => None,
+    });
+    assert_eq!(first, Some(("PRs merged", "9")));
     let rows: Vec<_> = c.lists[1]
         .rows
         .iter()

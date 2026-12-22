@@ -686,7 +686,7 @@ pub fn alerts(a: &crate::alerts::Alerts) -> Card {
 }
 
 /// Done today: the queue items shipped since local midnight, the one done (`queue::done_today`),
-/// with the checks closed, the PRs merged and the deploys made as its detail, by project, from the
+/// with the PRs merged, the checks closed and the deploys made as its detail, by project, from the
 /// one count the phone's Done section shows (`phone::Done`). `deploys` is each app's deploys today
 /// (`Releases::deploys_today`), None while the releases are unread. A source that could not be read
 /// is a dash and its reason, never a zero.
@@ -695,8 +695,8 @@ pub fn done(
     deploys: Option<Result<Vec<(String, usize)>, &str>>,
 ) -> Card {
     const COUNTED: &str = "agent-queue items shipped since local midnight (closed ok with a \
-         merge, one per slug); the detail is the checks closed with none, the PRs merged (the \
-         day-log record) and the deploys made (release-state)";
+         merge, one per slug); the detail is the PRs merged (the day-log record), the checks \
+         closed with no merge and the deploys made (release-state)";
     let Some(d) = d else {
         return Card::failed(
             "done",
@@ -708,19 +708,31 @@ pub fn done(
     let mut c = Card::new("done", "Done today", COUNTED);
     c.unit = "shipped".into();
     let mut unread = vec![];
-    c = done_items(c, d.items, &mut unread);
-    c = match d.prs {
-        Some(n) => c.part("PRs merged", n, Level::Ok),
+    let dash = || crate::reading::NOT_READ.to_string();
+    let (big, checks, level) = match d.items {
+        Some(t) => (t.shipped.to_string(), t.checks.to_string(), Level::Ok),
         None => {
-            unread.push("no day-log record for today yet");
-            if c.level == Level::Ok {
-                c.level = Level::Warn;
-            }
-            c.part("PRs merged", crate::reading::NOT_READ, Level::Nodata)
+            unread.push("agent-queue list could not be read");
+            ("-".to_string(), dash(), Level::Nodata)
         }
     };
-    let (c, deployed) = done_deploys(c, deploys);
-    let mut c = c;
+    let (prs, prs_level) = match d.prs {
+        Some(n) => (n.to_string(), Level::Ok),
+        None => {
+            unread.push("no day-log record for today yet");
+            (dash(), Level::Nodata)
+        }
+    };
+    c.big = Shown::note(&big);
+    c.level = match (level, prs_level) {
+        (Level::Ok, Level::Nodata) => Level::Warn,
+        (l, _) => l,
+    };
+    // PRs merged leads: a small widget has room for one part, and the headline is already shipped.
+    c = c
+        .part("PRs merged", prs, prs_level)
+        .part("Checks", checks, level);
+    let (mut c, deployed) = done_deploys(c, deploys);
     if !unread.is_empty() {
         c.error = Some(Shown::note(&unread.join("; ")));
     }
@@ -734,38 +746,6 @@ pub fn done(
     });
     c.list("By project", by.collect::<Vec<_>>())
         .list("Deploys today", deployed)
-}
-
-/// The Done card's big number and its Shipped and Checks parts: the queue's `done_today`, or a
-/// dash and a Nodata level when the list was unread.
-fn done_items(
-    mut c: Card,
-    items: Option<crate::queue::DoneToday>,
-    unread: &mut Vec<&'static str>,
-) -> Card {
-    c.level = Level::Ok;
-    let (big, shipped, checks, level) = match items {
-        Some(t) => (
-            t.shipped.to_string(),
-            t.shipped.to_string(),
-            t.checks.to_string(),
-            Level::Ok,
-        ),
-        None => {
-            unread.push("agent-queue list could not be read");
-            c.level = Level::Nodata;
-            let dash = crate::reading::NOT_READ;
-            (
-                "-".to_string(),
-                dash.to_string(),
-                dash.to_string(),
-                Level::Nodata,
-            )
-        }
-    };
-    c.big = Shown::note(&big);
-    c.part("Shipped", shipped, level)
-        .part("Checks", checks, level)
 }
 
 /// The Deploys part and the "Deploys today" rows. A failed releases read is a dash on its own
