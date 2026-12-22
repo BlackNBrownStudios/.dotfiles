@@ -18,6 +18,7 @@
 
 use super::board::{values, values_with};
 use super::kpi_why::{self, read, Read, Reads};
+use super::tokens;
 use super::vals::{add, cnt, kv_text};
 use crate::clock;
 use crate::json::{self, Value};
@@ -244,7 +245,7 @@ pub(super) fn canary_verdict(k: Vec<Value>, run: &str) -> Option<(&'static str, 
 }
 
 /// The rows a window reads, each as jq's `--slurpfile` read its file: `$o` the newest outcome row
-/// of each session, `$c` the claimed CI rows, `$k` the canary scores, `$tk` the token snapshots.
+/// of each session, `$c` the claimed CI rows, `$k` the canary scores; `tk` is the token snapshots, read from their dir.
 pub struct Rows {
     o: Vec<Value>,
     c: Vec<Value>,
@@ -319,7 +320,12 @@ fn slim(v: Value, k: &Keep) -> Value {
 impl Rows {
     pub fn load(o: &Path, c: &Path, k: &Path, tk: &Path) -> Result<Rows, String> {
         let o = values_with(o, |v| slim(v, &OUTCOME))?;
-        Ok(Rows::of_slim(o, values(c)?, values(k)?, values(tk)?))
+        Ok(Rows::of_slim(
+            o,
+            values(c)?,
+            values(k)?,
+            tokens::kpi_rows(tk),
+        ))
     }
 
     /// The tests' rows, slimmed as `load` slims them, so a KPI that reads a field `OUTCOME` drops

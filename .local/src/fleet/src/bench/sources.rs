@@ -648,6 +648,22 @@ mod tests {
         .to_vec()
     }
 
+    fn done_items() -> Vec<Value> {
+        json::stream(
+            r#"{"slug":"a","account":"main","outcome":"landed"}
+{"slug":"b","account":".claude-bnb","outcome":"landed"}
+{"slug":"c","sessions":"s1","outcome":"landed"}
+{"slug":"d","agent":"lazer-reserve","outcome":"landed"}
+{"slug":"e","sessions":"s6","outcome":"landed"}
+{"slug":"f","sessions":"gone","outcome":"landed"}
+{"slug":"g","outcome":"landed"}
+{"slug":"h","account":"nobody","outcome":"landed"}
+{"slug":"i","account":"main","outcome":"failed"}"#,
+        )
+        .map(|r| r.unwrap().0)
+        .collect()
+    }
+
     fn inputs() -> Inputs {
         let t = 1_800_000_000;
         let row = |id: &str, extra: &str| {
@@ -693,21 +709,7 @@ mod tests {
                 row("s6", r#""tokens_total":10"#),
             ]
             .into(),
-            items: Some(
-                json::stream(
-                    r#"{"slug":"a","account":"main","outcome":"landed"}
-{"slug":"b","account":".claude-bnb","outcome":"landed"}
-{"slug":"c","sessions":"s1","outcome":"landed"}
-{"slug":"d","agent":"lazer-reserve","outcome":"landed"}
-{"slug":"e","sessions":"s6","outcome":"landed"}
-{"slug":"f","sessions":"gone","outcome":"landed"}
-{"slug":"g","outcome":"landed"}
-{"slug":"h","account":"nobody","outcome":"landed"}
-{"slug":"i","account":"main","outcome":"failed"}"#,
-                )
-                .map(|r| r.unwrap().0)
-                .collect(),
-            ),
+            items: Some(done_items()),
         }
     }
 

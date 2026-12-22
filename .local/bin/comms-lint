@@ -252,34 +252,7 @@ def read_source(src, since, unread):
     read is added to `unread`, so no caller takes a failed read for a quiet window."""
     kind = src.get("kind")
     if kind == "ledger":
-        path = os.path.expanduser(src["path"])
-        try:
-            fh = open(path, encoding="utf-8", errors="replace")
-        except OSError as e:
-            if not (src.get("optional") and isinstance(e, FileNotFoundError)):
-                unread.append(path)
-            return
-        last = None
-        with fh:
-            for line in fh:
-                parts = line.rstrip("\n").split("\t")
-                if len(parts) < 4:
-                    # A message written with a raw newline: its tail has no fields of its own.
-                    if last is not None and last >= since and line.strip():
-                        yield last, line.strip(), {"reject": "a line with no ledger fields (a message written with a raw newline)"}
-                    continue
-                try:
-                    when = dt.datetime.fromisoformat(parts[0])
-                except ValueError:
-                    continue
-                if when.tzinfo is None:
-                    when = when.astimezone()
-                last = when
-                if when < since:
-                    continue
-                title = parts[2]
-                yield when, parts[3].replace("\\n", "\n"), {
-                    "priority": parts[1], "title": title, "sender": title.split(":")[0].strip() or "?"}
+        yield from read_ledger(src, since, unread)
         return
     if kind == "gh":
         # Merged PRs whose bodies GitHub keeps: `gh search prs <query> --merged-at >=<day>`.
@@ -328,6 +301,38 @@ def read_source(src, since, unread):
             if not text:
                 continue
         yield when, text, meta
+
+
+def read_ledger(src, since, unread):
+    """Yield each message of agent-notify's TSV ledger. A missing file is unread, unless the source is `optional`."""
+    path = os.path.expanduser(src["path"])
+    try:
+        fh = open(path, encoding="utf-8", errors="replace")
+    except OSError as e:
+        if not (src.get("optional") and isinstance(e, FileNotFoundError)):
+            unread.append(path)
+        return
+    last = None
+    with fh:
+        for line in fh:
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) < 4:
+                # A message written with a raw newline: its tail has no fields of its own.
+                if last is not None and last >= since and line.strip():
+                    yield last, line.strip(), {"reject": "a line with no ledger fields (a message written with a raw newline)"}
+                continue
+            try:
+                when = dt.datetime.fromisoformat(parts[0])
+            except ValueError:
+                continue
+            if when.tzinfo is None:
+                when = when.astimezone()
+            last = when
+            if when < since:
+                continue
+            title = parts[2]
+            yield when, parts[3].replace("\\n", "\n"), {
+                "priority": parts[1], "title": title, "sender": title.split(":")[0].strip() or "?"}
 
 
 def key_values(text):
@@ -411,6 +416,14 @@ def short(code, detail):
     return code
 
 
+def held_pages(src, since, days, unread):
+    """The pages agent-notify's buzz budget held, each written to <ledger>.held at its asked priority. It
+    writes the first one it holds, so no file is none held; null when the file is there and did not read."""
+    log = {**src, "path": src["path"] + ".held", "optional": True}
+    k = sum(1 for _, _, m in read_ledger(log, since, unread) if not m.get("reject"))
+    return {"held": None, "held_per_day": None} if unread else {"held": k, "held_per_day": round(k / days, 1)}
+
+
 def build_report(window, only, channels, ids, rcfg):
     since = dt.datetime.now().astimezone() - parse_since(window)
     days = max(parse_since(window).total_seconds() / 86400, 1 / 24)
@@ -453,13 +466,7 @@ def build_report(window, only, channels, ids, rcfg):
                     if any(c == "quiet-buzzed" for c, _ in f):
                         quiet_buzz += 1
         group = ch.get("group", "messages")
-        held = {}
-        if src.get("kind") == "ledger":
-            # agent-notify's buzz budget writes each page it held to <ledger>.held, at its asked priority.
-            # It writes the first one it holds, so no file is none held.
-            log = {**src, "path": src["path"] + ".held", "optional": True}
-            k = sum(1 for _, _, m in read_source(log, since, held_unread) if not m.get("reject"))
-            held = ({"held": None, "held_per_day": None} if held_unread else {"held": k, "held_per_day": round(k / days, 1)})
+        held = held_pages(src, since, days, held_unread) if src.get("kind") == "ledger" else {}
         for what in unread + held_unread:
             print(f"comms-lint: source unreadable: {what}", file=sys.stderr)
         lost = {"unread": unread} if unread else {}

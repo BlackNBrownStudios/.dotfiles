@@ -31,7 +31,8 @@
 //! - The scorecard's sections and the verbs that print one (`scorecard::OPS`): each op's flags are
 //!   in `scorecard::show_op`, its inputs the files scorecard.sh gathers.
 //!
-//! The kpi ops read kpi_json's rows, files of JSON values: `--outcomes`, `--ci`, `--canary`, `--tokens`.
+//! The kpi ops read kpi_json's rows, files of JSON values: `--outcomes`, `--ci`, `--canary`; and
+//! `--tokens-dir`, the nightly token-usage snapshots.
 //!
 //! - `kpi-json <rows> --at EPOCH --counts FILE --limits FILE --live FILE --live-keys LIST
 //!   --owner-keys LIST --counted-keys LIST [--past]`: kpi_json's object, as `jq` prints it, from the ledger's
@@ -484,7 +485,7 @@ fn prom_op(c: &Call) -> Result<bool, Fail> {
     Ok(true)
 }
 
-const ROWS: [&str; 4] = ["--outcomes", "--ci", "--canary", "--tokens"];
+const ROWS: [&str; 4] = ["--outcomes", "--ci", "--canary", "--tokens-dir"];
 
 /// The kpi ops' rows, after refusing any flag but those and `known`.
 fn kpi_rows(c: &Call, known: &[&str]) -> Result<kpi::Rows, Fail> {
@@ -1014,7 +1015,7 @@ mod tests {
 
     /// A kpi op over `outcomes` and empty CI, canary and token rows, plus `more`.
     fn kpi_call(op: &str, outcomes: &str, empty: &str, more: &[&str]) -> i32 {
-        let rows = ["--ci", empty, "--canary", empty, "--tokens", empty];
+        let rows = ["--ci", empty, "--canary", empty, "--tokens-dir", "/no/such"];
         let mut a = vec![op, "--outcomes", outcomes];
         a.extend_from_slice(&rows);
         a.extend_from_slice(more);

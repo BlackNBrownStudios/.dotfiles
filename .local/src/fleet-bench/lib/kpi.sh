@@ -120,27 +120,6 @@ worktrees_unreadable() { ! jq -e 'has("worktrees_held") or has("worktrees_held_o
 # kpi_canary -> the canary score rows file, or /dev/null when there are none
 kpi_canary() { [ -s "$CANARY" ] && printf '%s' "$CANARY" || printf /dev/null; }
 
-# kpi_tokens -> each nightly token-usage snapshot (agent-usage tokens snapshot is its one writer), cut
-# to the token KPIs' inputs, one a line, or {date, unread: true} for one that does not parse; nothing when there are none
-kpi_tokens() {
-  local f=("$BENCH_TOKENS_DIR"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].json)
-  [ -e "${f[0]}" ] || return 0
-  local s all out
-  # jq stops at the first file that does not parse and skips an empty one, so either would drop days in silence:
-  # short of a line a file, each is cut alone and one that gives none is marked
-  all=$(tokens_cut "${f[@]}" 2>/dev/null) && [ "$(grep -c '' <<<"$all")" = "${#f[@]}" ] && { printf '%s\n' "$all"; return; }
-  for s in "${f[@]}"; do
-    if out=$(tokens_cut "$s" 2>/dev/null) && [ -n "$out" ]; then printf '%s\n' "$out"
-    else s=${s##*/}; printf '{"date":"%s","unread":true}\n' "${s%.json}"; fi
-  done
-}
-
-# tokens_cut <snapshot>... -> the token KPIs' inputs of each, one a line; rc from jq
-tokens_cut() {
-  jq -c '{date, merged_prs, compactions, hand_to_compact, context_split, reads, start_context_median, sessions: ([.by_kind[]?.sessions | numbers] | add),
-           totals: (.totals // {} | {responses, context, cache_write, tool_chars, tool_calls})}' "$@"
-}
-
 # unrecorded_kpi <now> -> {unrecorded_model_share: {7d, 28d, n}}: the `unrecorded` pairing's done and returned items over
 # every pairing's in each window, 7d the models window and 28d the same report over 28 days, held by
 # `unrecorded_model_share_max` (ar-10437).
@@ -149,8 +128,8 @@ unrecorded_kpi() {
   models_json "$1" "" 2>/dev/null | bench_store unrecorded-kpi --wide <(BENCH_QUEUE_DAYS=28 models_json "$1" "" 2>/dev/null) || echo '{}'
 }
 
-# kpi_store <op> <flag>... -> the store kpi op over the outcome, CI, canary and token rows it reads.
-kpi_store() { bench_store "$@" --outcomes <(outcomes_newest) --ci <(ci_claimed) --canary "$(kpi_canary)" --tokens <(kpi_tokens); }
+# kpi_store <op> <flag>... -> the store kpi op over the outcome, CI and canary rows and the token snapshots it reads.
+kpi_store() { bench_store "$@" --outcomes <(outcomes_newest) --ci <(ci_claimed) --canary "$(kpi_canary)" --tokens-dir "$BENCH_TOKENS_DIR"; }
 
 # kpi_json <now> <ledger counts> [live] [past] -> one object keyed by KPI, in table order. live is
 # kpi_live's object, read now when not given. kpi --at gives {}, no counts and past, so the comms and the

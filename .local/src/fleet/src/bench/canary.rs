@@ -7,6 +7,7 @@ use super::forecast::max_of;
 use super::kpi::{self, graded, put, ratio, Canary, Obj};
 use super::models;
 use super::reds::key;
+use super::tokens;
 use super::vals::{add, cnt, entry_key, items, round1, round2, s};
 use crate::json::{self, or_dash, Value};
 use std::collections::HashMap;
@@ -29,33 +30,11 @@ pub fn cost_rows(doc: &Value) -> Vec<Value> {
 /// The token snapshots (`YYYY-MM-DD.json`) from `since` on, in name order: their fleet_cost rows,
 /// and the files that would not parse to a value, each costing its own day only.
 pub fn snapshots(dir: &str, since: &str) -> (Vec<Value>, Vec<String>) {
-    let mut names: Vec<String> = std::fs::read_dir(dir)
-        .map(|d| {
-            d.filter_map(|e| e.ok()?.file_name().into_string().ok())
-                .collect()
-        })
-        .unwrap_or_default();
-    names.retain(|n| {
-        let b = n.as_bytes();
-        n.len() == 15
-            && n.ends_with(".json")
-            && [0, 1, 2, 3, 5, 6, 8, 9]
-                .iter()
-                .all(|&i| b[i].is_ascii_digit())
-            && b[4] == b'-'
-            && b[7] == b'-'
-            && n[..10] >= *since
-    });
-    names.sort();
     let (mut rows, mut bad) = (Vec::new(), Vec::new());
-    for n in names {
-        let f = format!("{dir}/{n}");
-        match crate::outcomes::read(std::path::Path::new(&f))
-            .ok()
-            .and_then(|t| json::parse(&t))
-        {
-            Some(d) if d.truthy() => rows.extend(cost_rows(d.at("fleet_cost"))),
-            _ => bad.push(f),
+    for (n, doc) in tokens::days(std::path::Path::new(dir), since) {
+        match doc {
+            Some(d) => rows.extend(cost_rows(d.at("fleet_cost"))),
+            None => bad.push(format!("{dir}/{n}")),
         }
     }
     (rows, bad)
