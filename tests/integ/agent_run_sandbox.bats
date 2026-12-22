@@ -313,7 +313,7 @@ lane_to_end() { SANDBOX_PROFILE=lane "$RUN" --role build --data-class public "$@
   assert_output --partial 'GH_TOKEN_FILE'
 }
 
-# A role file and an agent conf are sourced, so what they set is a shell variable, not env.
+# A role file is sourced, so what it sets is a shell variable, not env.
 @test "SANDBOX_PROFILE and GH_TOKEN_FILE set without export still sandbox the lane and hand it its token" {
   printf 'scoped-token\n' > "$SANDBOX/token"
   cp "$HOME/.config/agentctl/roles/build.role" "$HOME/.config/agentctl/roles/held.role"
@@ -322,6 +322,13 @@ lane_to_end() { SANDBOX_PROFILE=lane "$RUN" --role build --data-class public "$@
   assert_success
   grep -qx -- '--settings' "$SANDBOX/claude-argv.txt" || fail "the lane started unsandboxed"
   assert_equal "$(head -1 "$SANDBOX/claude-token.txt")" scoped-token
+  # The shell reads the token itself, so only the refusal shows the loader was handed the file.
+  rm "$SANDBOX/claude-argv.txt"
+  : > "$SANDBOX/token"
+  run "$RUN" --role held --data-class public -p x
+  assert_failure 78
+  assert_output --partial 'GH_TOKEN_FILE'
+  [ ! -e "$SANDBOX/claude-argv.txt" ] || fail "claude ran on an empty token file"
 }
 
 # codex_fs -> the filesystem entries of the permission profile codex got, one "<path>"="<mode>" per line

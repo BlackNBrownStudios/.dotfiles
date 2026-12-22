@@ -165,8 +165,8 @@ role_load "$role"
 # The lane sandbox fails closed the same way: a named profile that cannot be read refuses here,
 # before any harness is sourced.
 # _sandbox load|refuse <why> - `agent-core sandbox` for this lane; a refusal exits 78.
-# A conf or role file sets these two unexported, so they are passed by name (as lib/calls.sh does);
-# without that the child reads no profile and the lane starts unsandboxed.
+# A role file is sourced, so it sets these two unexported: they are passed by name (as lib/calls.sh
+# does). Without that the child reads no profile and the lane starts unsandboxed.
 _sandbox() {
   SANDBOX_PROFILE="${SANDBOX_PROFILE-}" GH_TOKEN_FILE="${GH_TOKEN_FILE-}" \
     agent-core sandbox "$@" --name "$(calls_name)" --role "${ROLE_NAME:-}" --harness "$harness"
