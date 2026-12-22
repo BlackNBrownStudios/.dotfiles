@@ -1495,6 +1495,7 @@ only_copy() { git -C "$1" ls-tree -r --name-only master -- queue | grep "/$2\.md
   run only_copy "$ORIGIN" fresh
   assert_output 'queue/queued/fresh.md'
   [ -e "$SANDBOX/a/queue/queued/fresh.md" ]
-  on b --now >/dev/null
+  on b >/dev/null   # a --now with nothing to write pulls nothing
   [ ! -e "$SANDBOX/b/queue/running/fresh.md" ]
+  [ -e "$SANDBOX/b/queue/queued/fresh.md" ]
 }
