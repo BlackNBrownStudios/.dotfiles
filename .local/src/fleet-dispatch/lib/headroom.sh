@@ -77,11 +77,11 @@ headroom_now() {
     | .load_at_hold = (if .held_kind == "machine" and (.held | startswith("load ")) and .load != null and .load_pending != null then (.load + .load_pending) * 100 | round / 100 else null end)' | held_by_join "$held_rec"
 }
 
-# room_held <items> -> as pass-held answers, those claude alone may run while no account has room now: another source's room leaves the gate open.
+# room_held <items> -> as pass-held answers, those claude alone may run while no account has room now (a short one: nor on the class floor, which lifts a pace alone); another source's room leaves the gate open.
 room_held() {
-  local rc=0 ACCT_DIR ACCT_WHY ACCT_PAST_PACE
+  local rc=0 ACCT_DIR ACCT_WHY ACCT_PAST_PACE SHORT_PASS=0
   acct_room || rc=$?
-  { [ "$rc" != 1 ] || claude_only_of "$1"; } | jq -sc 'if . == [] then . else [{kind: "room", cause: "room", n: length}] end'
+  { [ "$rc" != 1 ] || { SHORT_PASS=1; ! acct_room || SHORT_PASS=0; claude_only_of "$1"; }; } | jq -sc 'if . == [] then . else [{kind: "room", cause: "room", n: length}] end'
 }
 
 # held_by_join <held> -- the headroom JSON on stdin with held_by: the runnable items held, by gate id and cause, most

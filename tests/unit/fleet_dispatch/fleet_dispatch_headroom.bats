@@ -139,6 +139,13 @@ load 'main'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json --live
   assert_success
   assert_equal "$(jq -c '[.could_start, .runnable, .held, .held_by]' <<<"$output")" '[0,1,null,[{"kind":"room","cause":"room","n":1}]]'
+  # A class under its min_live starts past a weekly pace, so its item is free on a pace refusal and held on a reserve one.
+  class_floors 0 0 1
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json --live
+  assert_equal "$(jq -c '[.could_start, .runnable, .held_by]' <<<"$output")" '[1,1,[]]'
+  acct alt:reserve,pace:/home/u/.claude-personal
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json --live
+  assert_equal "$(jq -c '[.could_start, .runnable, .held_by]' <<<"$output")" '[0,1,[{"kind":"room","cause":"room","n":1}]]'
   # NEGATIVE CONTROL: an account has room again.
   acct alt:ok:/home/u/.claude-personal
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json --live
