@@ -543,7 +543,8 @@ fn stall_stamp(s: &Stamp, head: &str) {
     let now = crate::clock::now_f64() as i64;
     let field = format!("queue_stall={head} {} {tip} {now}", s.base);
     for _ in 0..s.tries.max(1) {
-        if crate::queue::hub::set(s.item, &[&field]) != s.busy {
+        let set = crate::queue::TOOL.call(&["set", s.item, &field]);
+        if set.run().rc != s.busy {
             return;
         }
     }

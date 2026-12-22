@@ -24,6 +24,7 @@ pub mod board;
 pub mod browsers;
 pub mod bucket;
 pub mod cli;
+pub mod close;
 pub mod collect;
 pub mod facts;
 pub mod fills;

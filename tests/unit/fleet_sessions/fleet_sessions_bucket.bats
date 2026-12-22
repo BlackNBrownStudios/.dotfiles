@@ -668,9 +668,8 @@ SH
 
 @test "close verdict: the work-left steps name the blocker that holds the session as close.left, no other step does" {
   left() {
-    jq -nr --argjson idle_close 60 --argjson chat_close_h 24 --arg self "" \
-      '{bucket: "DONE", target: "lab/x-agent-1:1", idle_min: 90, age_min: 300, finished: true, own_asks: 0,
-        blockers: [], labels: [], item: null} + '"$1"' | '"$CLOSE_JQ"' | .close.left // "-"'
+    closed '{bucket: "DONE", target: "lab/x-agent-1:1", idle_min: 90, age_min: 300, finished: true, own_asks: 0,
+        blockers: [], labels: [], item: null} + '"$1" | jq -r '.close.left // "-"'
   }
   [ "$(left '{blockers: ["2 dirty file(s) (a, b), no PR"]}')" = "2 dirty file(s) (a, b), no PR" ]
   [ "$(left '{bucket: "LANDED", finished: false, blockers: ["next phase: 3", "its item x-1 is running here"]}')" = "its item x-1 is running here" ]
@@ -681,8 +680,8 @@ SH
   [ "$(left '{labels: ["manual"], blockers: ["its item x-1 is running here"]}')" = "-" ]
   # The only-item step also names the slugs the shepherd closes (close.items); no other step does.
   items() {
-    jq -nr --argjson idle_close 60 --argjson chat_close_h 24 --arg self "" \
-      '{bucket: "STALLED", target: "lab/x-agent-1:1", idle_min: 90, age_min: 300, own_asks: 0, labels: [], item: null} + '"$1"' | '"$CLOSE_JQ"' | .close.items // [] | join(",")'
+    closed '{bucket: "STALLED", target: "lab/x-agent-1:1", idle_min: 90, age_min: 300, own_asks: 0, labels: [], item: null} + '"$1" |
+      jq -r '.close.items // [] | join(",")'
   }
   [ "$(items '{blockers: ["its item a is still open with every phase done or queued", "its item b is still open with every phase done or queued"]}')" = "a,b" ]
   [ "$(items '{blockers: ["its item a is still open with every phase done or queued", "2 dirty file(s) (a, b), no PR"]}')" = "" ]
@@ -737,9 +736,9 @@ SH
     [ "$(KEEP_HAND_OPEN=false verdict "{labels: [\"$lab\"], blockers: [\"PR #9 open\"]}")" = "keep: land it: PR #9 open" ]
     [ "$(KEEP_HAND_OPEN=false verdict "{labels: [\"$lab\", \"manual\"]}")" = "keep: manual: the human keeps it" ]
   done
-  # Without the argument (an older caller, fleet-close-diff on an old tree) the switch reads as its default, off: a DONE label closes (ar-8545).
-  [[ "$(jq -nr --argjson idle_close 60 --argjson chat_close_h 24 --arg self "" \
-    '{bucket: "DONE", idle_min: 90, age_min: 300, own_asks: 0, blockers: [], labels: ["stay"]} | '"$CLOSE_JQ"' | .close.verdict' )" == now ]]
+  # Without the flag (the setting unreadable) the switch reads as its default, off: a DONE label closes (ar-8545).
+  [[ "$(jq -nc '{bucket: "DONE", idle_min: 90, age_min: 300, own_asks: 0, blockers: [], labels: ["stay"]}' |
+    sess_store close-verdict --idle-close 60 --chat-close-h 24 | jq -r .close.verdict)" == now ]]
 }
 
 @test "close verdict: one chain whoever started the session" {
@@ -1121,12 +1120,9 @@ SH
 }
 
 @test "close verdict: pct from the checklist, null without one, and no verdict on a repo row" {
-  [ "$(jq -c --argjson idle_close 60 --argjson chat_close_h 24 \
-       '{bucket: "DONE", phases_done: 2, phases_total: 3} | '"$CLOSE_JQ"' | .pct' <<<null)" = 66 ]
-  [ "$(jq -c --argjson idle_close 60 --argjson chat_close_h 24 \
-       '{bucket: "DONE"} | '"$CLOSE_JQ"' | .pct' <<<null)" = null ]
-  [ "$(jq -c --argjson idle_close 60 --argjson chat_close_h 24 \
-       '{bucket: "NIGHTLY"} | '"$CLOSE_JQ"' | .close' <<<null)" = null ]
+  [ "$(closed '{bucket: "DONE", phases_done: 2, phases_total: 3}' | jq -c .pct)" = 66 ]
+  [ "$(closed '{bucket: "DONE"}' | jq -c .pct)" = null ]
+  [ "$(closed '{bucket: "NIGHTLY"}' | jq -c .close)" = null ]
   run json_rows < <(age_row 45)
   assert_success
   [ "$(jq -r '.close.verdict' <<<"$output")" != null ]
@@ -1372,11 +1368,11 @@ SH
   # The close verdict keeps it as work left here: no items, so close_items_sample never moves it done.
   run verdict "{bucket: \"STALLED\", finished: false, blockers: [\"its item $s failed: its PR o/r#5233 closed without merging\"]}"
   assert_output "keep: work left here: its item $s failed: its PR o/r#5233 closed without merging"
-  run jq -nc --argjson idle_close 60 --argjson chat_close_h 24 '{bucket: "STALLED", idle_min: 90, age_min: 300, finished: false,
-    blockers: ["its item s failed: its PR o/r#5233 closed without merging"]} | '"$CLOSE_JQ"' | .close.items // []'
+  run jq -c '.close.items // []' <<<"$(closed '{bucket: "STALLED", idle_min: 90, age_min: 300, finished: false,
+    blockers: ["its item s failed: its PR o/r#5233 closed without merging"]}')"
   assert_output '[]'
   # Negative control: the held reason alone is the only-item step, whose items close_items_sample moves done.
-  run jq -nc --argjson idle_close 60 --argjson chat_close_h 24 '{bucket: "STALLED", idle_min: 90, age_min: 300, finished: false,
-    blockers: ["its item s is still open with every phase done or queued"]} | '"$CLOSE_JQ"' | .close.items // []'
+  run jq -c '.close.items // []' <<<"$(closed '{bucket: "STALLED", idle_min: 90, age_min: 300, finished: false,
+    blockers: ["its item s is still open with every phase done or queued"]}')"
   assert_output '["s"]'
 }

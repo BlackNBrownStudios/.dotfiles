@@ -7,7 +7,7 @@ use super::accounts::env_set;
 use super::core;
 use crate::ere::Ere;
 use crate::json::{self, Value};
-use crate::queue::hub;
+use crate::queue;
 use std::path::Path;
 
 /// A claude's state: working, or idle (waiting on its human, or silent past the active window).
@@ -169,11 +169,14 @@ pub fn source_counts(harnesses: Option<&Value>, running: &[String], pending: &[S
 /// The harness of each running queue item (the queue's `list --state running`), claude
 /// when an item names none; none when the queue cannot be read.
 pub fn running_agents() -> Vec<String> {
-    let Ok(text) = hub::list(&["--state", "running"]) else {
+    let read = queue::TOOL
+        .call(&["list", "--json", "--state", "running"])
+        .run();
+    if read.rc != 0 {
         return Vec::new();
-    };
+    }
     let mut items = Vec::new();
-    for doc in json::stream(&text) {
+    for doc in json::stream(&read.out) {
         let Ok((v, _)) = doc else { return Vec::new() };
         match v {
             Value::Arr(a) => items.extend(a),

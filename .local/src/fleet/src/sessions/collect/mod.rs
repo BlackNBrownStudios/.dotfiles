@@ -23,7 +23,7 @@ use super::row::AskPass;
 use super::{facts, fills, git, gitfacts, rows};
 use crate::clock;
 use crate::json::{self, Value};
-use crate::queue::hub;
+use crate::queue;
 use row::truthy_text;
 use std::collections::HashMap;
 use std::io::Write;
@@ -207,8 +207,11 @@ fn sources(cfg: &Cfg, now: i64) -> Result<Sources, String> {
 
 /// The queue's `list --state all --since <day>` into `to`, left empty when the read fails; false then.
 fn queue_read(to: &Path, since: &str) -> bool {
-    let items = hub::list(&["--state", "all", "--since", since]);
-    std::fs::write(to, items.as_deref().unwrap_or("")).is_ok() && items.is_ok()
+    let items = queue::TOOL
+        .call(&["list", "--json", "--state", "all", "--since", since])
+        .run();
+    let read = items.rc == 0;
+    std::fs::write(to, if read { &items.out } else { "" }).is_ok() && read
 }
 
 /// The local agent-panel's rows. Every harness (claude, codex, opencode, agy) is a row, its session

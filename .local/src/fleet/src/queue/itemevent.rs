@@ -81,7 +81,7 @@ pub fn chain_event(stage: &str, action: &str, from: &str, text: &str, flags: &[(
     } else {
         &err
     };
-    super::hub::said(format!("chain_event: {stage} {action} not recorded: {err}"));
+    eprintln!("chain_event: {stage} {action} not recorded: {err}");
 }
 
 /// The event's record, with the wake an add to the queue or a close sends: the fleet-dispatch kick's

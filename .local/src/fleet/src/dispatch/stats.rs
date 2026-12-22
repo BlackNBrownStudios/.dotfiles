@@ -9,7 +9,7 @@
 
 use super::{hop, hosts, kick, locks, pace, pass_log, records, rowfacts, runnow, starve, status};
 use super::{sys, worker};
-use crate::call::{emit, say};
+use crate::call::{emit, say, strs};
 use crate::clock;
 use crate::dispatch_conf::Conf;
 use crate::json::{self, count, Value};
@@ -239,8 +239,9 @@ fn room_fields(hr: &Value) -> Vec<(String, Value)> {
 
 /// agent-queue's listing of `state`, read in this process.
 fn items(state: &str) -> Result<Vec<Value>, String> {
-    let text = hub::list(&["--state", state])
-        .map_err(|e| format!("runnable: agent-queue list failed: {}", e.trim()))?;
+    let args = strs(&["list", "--json", "--state", state]);
+    let text = hub::run(&args).unwrap_or_else(|| Err("list is no read verb".into()));
+    let text = text.map_err(|e| format!("runnable: agent-queue list failed: {}", e.trim()))?;
     json::slurp(&text, "agent-queue list")
 }
 
@@ -371,7 +372,6 @@ pub fn verb(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::call::strs;
 
     fn js(t: &str) -> Value {
         json::parse(t).unwrap()

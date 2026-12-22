@@ -794,13 +794,13 @@ fn set_run(s: &Setting, c: &SetCall) -> Result<(), i32> {
             f = cur;
         }
     }
-    super::reads::print(&[format!("{}: {}", c.slug, c.kvs.join(" "))]);
+    println!("{}: {}", c.slug, c.kvs.join(" "));
     let fs = f.to_string_lossy().into_owned();
     let done = !c.file.is_empty() || store::state_of(&s.dir, &fs) == "done";
     // priority= goes on the row too, as bump writes it: the order reads the row (item-list --order).
     for kv in c.kvs.iter().filter(|kv| key(kv) == "priority" && !done) {
         if let Some(w) = storyprio::row_prio_write(&story::Real, &fs, val(kv)) {
-            super::hub::said(w);
+            eprintln!("{w}");
         }
     }
     if !before.row.is_empty() && before.row != hold::item_row(&fs) {
@@ -839,7 +839,7 @@ fn mark_new_takes(s: &Setting, f: &str, old: &[String]) {
     };
     if !add.is_empty() {
         for w in takes::takes_do(&story::Real, verb, &add) {
-            super::hub::said(w);
+            eprintln!("{w}");
         }
     }
     if !gone.is_empty() {
@@ -966,7 +966,7 @@ fn link_run(s: &Setting, l: &LinkCall) -> Result<(), i32> {
     let fs = f.to_string_lossy().into_owned();
     let mark = |verb: &str| {
         for w in takes::mark_row(&story::Real, &fs, verb) {
-            super::hub::said(w);
+            eprintln!("{w}");
         }
     };
     match store::state_of(&s.dir, &fs).as_str() {

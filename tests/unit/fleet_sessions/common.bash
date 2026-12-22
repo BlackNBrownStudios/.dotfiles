@@ -389,15 +389,21 @@ main_change() {
   git -C "$SANDBOX/wt" fetch -q origin
 }
 
-# verdict <row json>: the row's close verdict as "<verdict>: <why>" (CLOSE_JQ, the close flow in
-# fleet-states.md). base is a lab session, finished, quiet 90 minutes against a 60 minute timer,
-# nothing open. SELF names the session asking about itself (close --self). KEEP_HAND_OPEN is the
-# session.KEEP_HAND_OPEN switch, true here (the registry default is false) so the stay and chat cases hold until a test turns it off.
+# closed <jq row>: the row jq builds, as `store close-verdict` writes it (src/sessions/close.rs, the
+# close flow in fleet-states.md), at a 60 minute idle timer and a 24 hour chat timer. SELF names the
+# session asking about itself (close --self). KEEP_HAND_OPEN is the session.KEEP_HAND_OPEN switch,
+# true here (the registry default is false) so the stay and chat cases hold until a test turns it off.
+closed() {
+  jq -nc "$1" | FLEET_IDLE_CLOSE_MIN=60 FLEET_CHAT_CLOSE_H=24 FLEET_KEEP_HAND_OPEN="${KEEP_HAND_OPEN:-true}" \
+    CLOSE_SELF="${SELF:-}" close_verdicts
+}
+
+# verdict <row json>: the row's close verdict as "<verdict>: <why>". The base row is a lab session,
+# finished, quiet 90 minutes against the 60 minute timer, nothing open.
 verdict() {
-  jq -nr --argjson idle_close 60 --argjson chat_close_h 24 --arg keep_hand_open "${KEEP_HAND_OPEN:-true}" --arg self "${SELF:-}" \
-    '{bucket: "DONE", target: "lab/x-agent-1:1", idle_min: 90, age_min: 300, finished: true, own_asks: 0,
-      blockers: [], labels: [], dispatch: null, item: null, phases_done: null, phases_total: null} + '"$1"'
-     | '"$CLOSE_JQ"' | "\(.close.verdict): \(.close.why)"'
+  closed '{bucket: "DONE", target: "lab/x-agent-1:1", idle_min: 90, age_min: 300, finished: true, own_asks: 0,
+      blockers: [], labels: [], dispatch: null, item: null, phases_done: null, phases_total: null} + '"$1" |
+    jq -r '"\(.close.verdict): \(.close.why)"'
 }
 
 # list_doc <age seconds>: a state document of that age with a NIGHTLY row, a nudged and labelled session, two buckets.

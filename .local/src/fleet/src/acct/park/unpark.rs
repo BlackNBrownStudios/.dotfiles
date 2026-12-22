@@ -7,8 +7,8 @@ use super::sys::{self, Env, Lock};
 use super::text::{resume_cmd, resume_prompt, split_target, Dest, Resume, GATEWAY_FROM};
 use crate::acct::accounts::Ctx;
 use crate::acct::{link, token};
-use crate::json::Value;
-use crate::queue::hub;
+use crate::json::{self, Value};
+use crate::queue;
 use agent_core::parked::{self, Parked};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -96,7 +96,7 @@ fn session_gone(l: &Ledger, lock: &mut Lock) -> i32 {
     let state = if p.item.is_empty() {
         String::new()
     } else {
-        hub::item(&p.item)
+        json::parse(&queue::TOOL.call(&["show", &p.item, "--json"]).run().out)
             .and_then(|v| v.get("state").and_then(Value::as_str).map(str::to_string))
             .unwrap_or_default()
     };
@@ -187,10 +187,12 @@ fn type_resume(
 /// The item of a session that was on the gateway bills this account now; left as the gateway
 /// harness it would keep a max_live slot.
 fn rebill(sid: &str, name: &str) {
-    let Some(item) = hub::mine_of(sid) else {
+    let Some(item) = sys::live_item(sid) else {
         return;
     };
-    if hub::set(&item, &["agent=claude", &format!("account={name}")]) != 0 {
+    let account = format!("account={name}");
+    let set = queue::TOOL.call(&["set", &item, "agent=claude", &account]);
+    if set.run().rc != 0 {
         eprintln!("claude-acct: {item} still reads as on the gateway: agent-queue set failed");
     }
 }
