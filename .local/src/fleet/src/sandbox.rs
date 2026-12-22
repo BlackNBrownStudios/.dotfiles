@@ -114,9 +114,8 @@ pub fn load(name: &str, cwd: &Path) -> Result<(String, Value), String> {
 
 /// Why the lane's own GitHub token file cannot be used from `cwd`, where the lane reads it.
 fn token_refusal(path: &str, cwd: &Path) -> Option<String> {
-    let usable = std::fs::File::open(cwd.join(path))
-        .and_then(|f| f.metadata())
-        .is_ok_and(|m| m.len() > 0 && !m.is_dir());
+    // Its readers strip all whitespace, and gh reads an empty GH_TOKEN as none: its own login.
+    let usable = std::fs::read(cwd.join(path)).is_ok_and(|b| !b.trim_ascii().is_empty());
     (!usable).then(|| format!("GH_TOKEN_FILE={path} is not a readable, non-empty file"))
 }
 
@@ -819,6 +818,8 @@ mod tests {
         let dir = temp_dir().unwrap();
         std::fs::write(dir.join("lane.token"), "t\n").unwrap();
         assert_eq!(token_refusal("lane.token", &dir), None);
+        std::fs::write(dir.join("blank.token"), " \n").unwrap();
+        assert!(token_refusal("blank.token", &dir).is_some());
         // CONTROL: the caller's own dir (the crate root here) is not where a lane reads it
         assert!(Path::new("Cargo.toml").is_file());
         assert!(token_refusal("Cargo.toml", &dir).is_some());
