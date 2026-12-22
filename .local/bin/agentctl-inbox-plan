@@ -250,6 +250,15 @@ split_fault() {
   return 1
 }
 
+# split_refused <row json> <planned size>: refuse a line for split_fault's SPLIT_FAULT. A session's line
+# the plan sizes l goes to its shaping session (line_refused, 3); any other fault is the plan's (1).
+split_refused() {
+  if [ "$2" = l ] && [ "$(jq -r .requested <<<"$1")" != true ]; then
+    line_refused "$1" "$SPLIT_FAULT" l; return
+  fi
+  refused "$(jq -r .from <<<"$1")" "$SPLIT_FAULT" "$(jq -r .text <<<"$1")"; return 1
+}
+
 # plan_brief <row json> <answer json>: the brief's detail lines into the caller's dets (README "The
 # brief"), or return 1 with BRIEF_FAULT set: the model's own refusal ("needs info", which goes to
 # the drop review, never an invented check), no goal, or no check. A backfill writes only the keys
@@ -418,13 +427,7 @@ file_planned() {
   why="$(( ${#dets[@]} / 2 )) plan lines"
   size="$(jq -r '.size // "" | tostring | ascii_downcase | select(test("^[sml]$"))' <<<"$ans")"
   # A held row is split by the session that plans it with the person.
-  if [ "$hold" != true ] && split_fault "$size" "${rows[@]}"; then
-    # A session's line the plan sizes l goes to its shaping session; any other fault is the plan's.
-    if [ "$size" = l ] && [ "$(jq -r .requested <<<"$row")" != true ]; then
-      line_refused "$row" "$SPLIT_FAULT" l; return
-    fi
-    refused "$from" "$SPLIT_FAULT" "$text"; return 1
-  fi
+  [ "$hold" = true ] || ! split_fault "$size" "${rows[@]}" || { split_refused "$row" "$size"; return; }
   as="$as${size:+ #size/$size}"
   # The person's own #plan stays on a held row, so dispatch starts it in plan mode (the board's
   # mode) even when the hold below fails or waits on a gate: their review is never skipped.
