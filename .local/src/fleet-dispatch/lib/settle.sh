@@ -21,11 +21,7 @@ item_sessions() {
 # item_sessions listed: its `session:` or `started:` changed (requeued and started again). Moving to queued/ drops
 # `started:` and moving to running sets it again, so a new start never matches the old one. An item that could not
 # be read (empty json) returns false, and settle_item handles it as before.
-item_restarted() {
-  jq -e --arg sv "$2" --arg ss "$3" --arg t "$4" '
-    ((.session // "") | index(":")) as $i
-    | [(if $i then .session[:$i] else "" end), (if $i then .session[$i + 1:] else "" end), (.started // "")] != [$sv, $ss, $t]' <<<"$1" >/dev/null 2>&1
-}
+item_restarted() { dispatch_store item-restarted --session "$2:$3" --started "$4" <<<"$1" 2>/dev/null; }
 
 # reap_settle <slug> <server> <tmux session> <started> <session label> [lost host] [host] -- reap_once's settle of an item
 # whose listed session is gone: settle_item, then settle_row. The list was read at the start of the pass, which can
@@ -34,14 +30,15 @@ item_restarted() {
 # narrows the window to the moment between this read and settle_item's move, whose --if checks only the state.
 # The item is read twice, before the settle (item_restarted, settle_item) and after (settle_row, the closed check), not 5 times (ar-9667).
 reap_settle() {
-  local it why
+  local it why; it=$(reap_item "$1")
+  # Its worker is asked first, on the listed item: the ssh would widen the window between the read below and the move.
+  # A review item is asked in settle_closed alone, before its close: its open PR is read every pass, with no ssh.
+  if [ "$(item_state "$1" "$it")" = running ] && peer_ahead "$1" "${7:-}" running "$it"; then return 0; fi
   why=$(lost_why "${6:-}" "$1" "$4")
   it=$(agent-queue show "$1" --json 2>/dev/null)
   if item_restarted "$it" "$2" "$3" "$4"; then
     reap_seen "$1"; logline "reaped $5: queue item $1 left: it was started again during this pass"; return 0
   fi
-  # A review item is asked in settle_closed alone, its one failed close: its open PR is read every pass, with no ssh.
-  if [ "$(item_state "$1" "$it")" = running ] && peer_ahead "$1" "${7:-}" running; then return 0; fi
   settle_item "$1" "$5" "${6:-}" "$why" "$it"
   it=$(agent-queue show "$1" --json 2>/dev/null)
   settle_row "$1" "$it"
@@ -596,17 +593,7 @@ restart_human_item() {
 # after_cleared_since <item json> <time> -> the item's after: item that closed last, when every one closed ok (a cancelled one holds it, hold_for)
 # and that one finished after <time> (both UTC ISO stamps, so they compare as text); fails otherwise,
 # and on an after: word that is no item, a board row's id too: a row's close carries a date and no time to compare.
-after_cleared_since() {
-  local a j st fin last='' lastfin=''
-  for a in $(jq -r '.after // ""' <<<"$1"); do
-    j=$(agent-queue show "$a" --json 2>/dev/null) || return 1
-    IFS=$'\x1f' read -r st fin < <(jq -r '[(.state // "") + "/" + (.status // ""), .finished // ""] | join("\u001f")' <<<"$j")
-    [ "$st" = done/ok ] || return 1
-    [[ ! "$fin" > "$lastfin" ]] || last=$a lastfin=$fin
-  done
-  [ -n "$last" ] && [ -n "$2" ] && [[ "$lastfin" > "$2" ]] || return 1
-  echo "$last"
-}
+after_cleared_since() { dispatch_store after-cleared --since "$2" <<<"$1"; }
 
 # settle_partial <slug> <session> -- settle_item for an item merged as a partial. A partial merge proves only
 # one repo landed, and with its session gone nobody makes the final landing (ucp-162 sat in review from
@@ -947,6 +934,8 @@ failed_end() { echo "${1:-stopped}"; }
 # closed on ask ywriLY).
 settle_closed() {
   local end=() decision
+  # Before reap_unstuck below, which would start its wait over each pass. A running item was asked in reap_settle.
+  [ "$5" = running ] || ! peer_ahead "$1" "$(jq -r '.host // ""' <<<"$3")" "$5" "$3" || return 0
   [ -z "${6:-}" ] || end=(--end "$6")
   merge_ask_drop "$3" "PR $4 closed"
   local rc=0
@@ -965,7 +954,6 @@ settle_closed() {
     echo "cancelled queue item $1 as done (PR $4 closed unmerged by decision)"
     return 0
   fi
-  [ "$5" = running ] || ! peer_ahead "$1" "$(jq -r '.host // ""' <<<"$3")" "$5" || return 0   # a running one was asked in reap_settle
   local why; why=$(failed_end "${6:-}")
   reap_move "$1" "done" --status failed --end "$why" --if "$5" >/dev/null || return 0
   note_add "$1" "$3" "PR $4 closed unmerged; session $2 ended (end_reason: $why)"
@@ -1429,7 +1417,7 @@ reap_once() {
   done < <(reap_items)
   # A mark whose item is no longer active (closed by its session, cancelled) would count for a later
   # item under the slug. No active item at all may be a queue that could not be read: keep them then.
-  [ ${#active[@]} -eq 0 ] || for s in "$DIR"/reap-miss/* "$DIR"/host-live/* "$DIR"/host-ahead/*; do
+  [ ${#active[@]} -eq 0 ] || for s in "$DIR"/reap-miss/* "$DIR"/host-live/*; do
     [ -e "$s" ] || continue
     [[ " ${active[*]} " == *" ${s##*/} "* ]] || rm -f "$s"
   done

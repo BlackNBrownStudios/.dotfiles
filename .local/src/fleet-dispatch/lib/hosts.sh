@@ -994,31 +994,21 @@ lost_why() {
   fi
 }
 
-# peer_ahead <slug> <host> <state> -- exit 0 when that fleet worker's own store may hold a newer state of the item than the
-# <state> this one reads, so reap leaves the item for a later pass. stores_fresh proves only that this store holds
-# origin: a close the worker could not push is in neither. One ssh asks the worker's copy (closed there, or parked in
-# review with its PR while it reads running here) and its last sync (store-sync-age: a store that cannot reach origin
-# holds writes nobody else sees, and that watch pages it). A worker that does not say is cannot-tell, so the item stays
-# until it answers or reads lost (host_lost), whose items go on as before. The reason is logged when it changes, not
-# every pass ($DIR/host-ahead/<slug>). hp-victus's store sat in a merge conflict from 14:00 to 17:37 on 2026-12-21: the
-# item its session closed ok at 14:09 was failed by razer-laptop's reap at 14:17 (ar-11170).
+# peer_ahead <slug> <host> <state> <item json> -- exit 0 when that fleet worker's own store may hold a newer state of the
+# item than the <state> this one reads, so reap leaves it for a later pass (store op peer-ahead, dispatch/ahead.rs: one
+# ssh reads the worker's copy, its PR and its last sync). A worker that does not say is cannot-tell; one that reads lost
+# (host_lost) is not asked, and its items go on as before. The wait is reap_stuck's: logged once, one ask after
+# DISPATCH_ORPHAN_HOURS, the item left in its state. Over, its mark goes, and no other wait's.
+PEER_AHEAD_TITLE='chore(review): the worker store holding this item'
 peer_ahead() {
-  local there pr sync why='' f="$DIR/host-ahead/$1"
+  local why
   [ -n "$2" ] && [ "$2" != "${FLEET_HOST:-}" ] && ! host_lost "$2" || return 1
-  # Two lines, the sync first: empty, or why the store does not reach origin; then the item's state and PR.
-  # shellcheck disable=SC2016 # $1 and $sync are the worker's shell's
-  { read -r sync; IFS=$'\t' read -r there pr; } < <(fleet_host_run "$2" timeout "$_FH_PANEL_SECS" bash -c '
-    sync=$(store-sync-age --if-peer --origin 2>&1) && sync=
-    printf "%s\n" "$sync" | tail -n 1
-    agent-queue show "$1" --json 2>/dev/null | jq -r "[.state, .pr // \"\"] | @tsv"
-  ' peer-ahead "$1" 2>/dev/null)
-  case "$there:$3" in
-    :*) why="$2 did not say what its store holds" ;;
-    done:* | review:running) why="$2's store reads it $there${pr:+ with PR $pr}, which has not reached this one" ;;
-    *) [ -z "$sync" ] || why="$2's store has not reached origin, so a close there would not show here" ;;
-  esac
-  [ -n "$why" ] || { rm -f "$f"; return 1; }
-  [ "$(cat "$f" 2>/dev/null)" = "$why" ] || { mkdir -p "${f%/*}" && printf '%s\n' "$why" > "$f"; logline "reap: queue item $1 left for a later pass: $why${sync:+ ($sync)}"; }
+  why=$(dispatch_store peer-ahead --host "$2" --state "$3" --secs "$_FH_PANEL_SECS" "$1") || why="$2 could not be asked what its store holds"
+  if [ -z "$why" ]; then
+    ! grep -qsF "$PEER_AHEAD_TITLE" "$DIR/stuck/$1" || reap_unstuck "$1"; return 1
+  fi
+  reap_stuck "$1" "$4" "$DISPATCH_ORPHAN_HOURS" "reap: queue item $1 left for a later pass: $why" \
+    "$PEER_AHEAD_TITLE, $2, has been ahead of origin or silent for ${DISPATCH_ORPHAN_HOURS}h; fix its sync (store-sync-age there) or close the item" stay
 }
 
 # peer_lost <host> -- exit 0 when a second lease home (fleet-lease homes, this machine and <host> skipped) answers

@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_reap_ended.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 203 (main run 48349454627's per-test JUnit times for these tests, plus about 15 for the ar-8628 test, 5 for the ar-10097 one and 15 for the three ar-10186 ones; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 223 (main run 48349454627's per-test JUnit times for these tests, plus about 15 for the ar-8628 test, 5 for the ar-10097 one, 15 for the three ar-10186 ones and 20 for the four ar-11170 ones; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 load 'fleet_dispatch_reap_ended'
@@ -353,7 +353,7 @@ pull_read() { WORKER_RECORD_DIR="$1" run "$REPO_ROOT/.local/bin/fleet-dispatch" 
   rm "$NOTES_FIXTURE/worker-stuck"
   run cmd_reap
   assert_output --partial 'failed queue item fix-crash'
-  [ ! -e "$FLEET_DISPATCH_DIR/host-ahead/fix-crash" ] || fail "the mark outlived the wait"
+  [ ! -e "$FLEET_DISPATCH_DIR/stuck/fix-crash" ] || fail "the mark outlived the wait"
 }
 
 

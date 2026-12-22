@@ -404,7 +404,7 @@ SH
 
 # ar-10158: fleet-dispatch's reap marks (lib/settle.sh) had no merge rule, so two hosts' copies of one mark met in a
 # text merge, or a holder's reap_seen delete met a worker's write, and each stopped ctl-hel1's sync and dispatch.
-@test "dispatch host-miss and reap-miss marks merge by the lease rule (ar-10158)" {
+@test "dispatch host-miss, reap-miss and stuck marks merge by the lease rule (ar-10158)" {
   printf '#!/bin/sh\nexit "${LEASE_RC:-0}"\n' > "$SANDBOX/bin/fleet-lease"; chmod +x "$SANDBOX/bin/fleet-lease"
   peer a; peer b
   local m
@@ -420,6 +420,7 @@ SH
   [ ! -e "$SANDBOX/b/.sync/conflict" ]
   assert_equal "$(git -C "$SANDBOX/b" check-attr merge -- dispatch/host-miss/razer-laptop)" "dispatch/host-miss/razer-laptop: merge: lease"
   assert_equal "$(git -C "$SANDBOX/b" check-attr merge -- dispatch/reap-miss/ar-1)" "dispatch/reap-miss/ar-1: merge: lease"
+  assert_equal "$(git -C "$SANDBOX/b" check-attr merge -- dispatch/stuck/ar-1)" "dispatch/stuck/ar-1: merge: lease"
   assert_equal "$(show "$ORIGIN" dispatch/host-miss/razer-laptop)" 1a
   assert_equal "$(show "$ORIGIN" dispatch/reap-miss/ar-1)" 2a
   # The holder's reap saw the item (reap_seen) and the host answered, removing both marks, while the worker rewrote them.

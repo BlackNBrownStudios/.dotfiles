@@ -197,14 +197,14 @@ apply_remotes() {
 # two holders in a row, and both copies met in a text merge (razer-laptop, 2026-11-19 10:15). bench/chain.* are caches
 # any host writes, so the holder's copy serves (ar-7590, ar-7663); chain.<name>.tsv are the first-sighting files (orphans, ready). pager/ is the NEEDS YOU pager's paged ids, which only the holder writes (ar-7982). A Sentinel quarantine (ar-7628): the holder's pass ends
 # it by emptying it. dispatch/host-miss/ and reap-miss/ are the holder's reap marks (fleet-dispatch lib/settle.sh), which a
-# handover left on two hosts (ar-10158). A delete against an edit on any of these settles the same way (settle_lease). prs/sync.json (ar-5591): the holder's pass rewrites every
+# handover left on two hosts (ar-10158), and dispatch/stuck/ its waits (reap_stuck). A delete against an edit on any of these settles the same way (settle_lease). prs/sync.json (ar-5591): the holder's pass rewrites every
 # entry, a worker's `sync-prs` one, which that pass redoes; its rows, prs/*.jsonl, stay union. This file outranks the
 # tracked one and the last match wins, so the shepherd logs go back to union after `shepherd/*`, its orders to a text merge.
 lease_attrs() {
   printf '%s\n' 'shepherd/* merge=lease' 'shepherd/.* merge=lease' \
     'dispatch/headroom.json merge=lease' 'dispatch/idle merge=lease' 'bench/*.last merge=lease' 'quarantine/* merge=lease' \
     'bench/chain.*.counts merge=lease' 'bench/chain.*.tsv merge=lease' 'releases/state.json merge=lease' 'prs/sync.json merge=lease' 'pager/* merge=lease' \
-    'dispatch/host-miss/* merge=lease' 'dispatch/reap-miss/* merge=lease' \
+    'dispatch/host-miss/* merge=lease' 'dispatch/reap-miss/* merge=lease' 'dispatch/stuck/* merge=lease' \
     'shepherd/*.jsonl merge=union' 'shepherd/*.log merge=union' 'shepherd/log.md merge=union' 'shepherd/orders.md !merge'
 }
 
