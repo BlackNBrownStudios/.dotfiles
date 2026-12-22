@@ -5,6 +5,14 @@
 load 'common'
 load 'fleet_dispatch_reap_ended'
 
+# pull_fixture <pub> <priv> -> the record reads these two checkouts and $NOTES_INGEST. Its pane half has no
+# world to read here, and a peer's own `record --here` is not under test.
+pull_fixture() {
+  stub agent-panel 'exit 0'
+  stub fleet-dispatch 'exit 0'
+  export DOTFILES=$1 DOTFILES_PRIVATE=$2 DISPATCH_NOTES_INGEST="$SANDBOX/ingest.jsonl"
+  NOTES_INGEST=$DISPATCH_NOTES_INGEST
+}
 # pull_read <dir> -> the lease holder's record with its worker cursors in <dir>: the read that pulls the dotfiles
 pull_read() { WORKER_RECORD_DIR="$1" run "$REPO_ROOT/.local/bin/fleet-dispatch" record; }
 
@@ -126,11 +134,7 @@ pull_read() { WORKER_RECORD_DIR="$1" run "$REPO_ROOT/.local/bin/fleet-dispatch" 
   sandbox_fleet --self hp
   stub autopull 'echo "autopull $*" >> "$NOTES_FIXTURE/calls.log"; [ ! -e "$NOTES_FIXTURE/down" ]'
   stub dotfiles-autopull 'echo "dotfiles-autopull $*" >> "$NOTES_FIXTURE/calls.log"'
-  # The record's pane half has no world to read here, and a peer's own `record --here` is not under test.
-  stub agent-panel 'exit 0'
-  stub fleet-dispatch 'exit 0'
-  export DOTFILES=$pub DOTFILES_PRIVATE=$priv DISPATCH_NOTES_INGEST="$SANDBOX/ingest.jsonl"
-  NOTES_INGEST=$DISPATCH_NOTES_INGEST
+  pull_fixture "$pub" "$priv"
   export DOTFILES_AUTOPULL="$SANDBOX/bin/autopull"
   unset INVOCATION_ID
   echo '{"ts":"2026-11-23T20:00:00-08:00","action":"done","pr":"Me/.dotfiles#3"}' > "$NOTES_INGEST"
@@ -382,10 +386,7 @@ pull_read() { WORKER_RECORD_DIR="$1" run "$REPO_ROOT/.local/bin/fleet-dispatch" 
   sandbox_fleet --self hp
   stub autopull 'echo "autopull $*" >> "$NOTES_FIXTURE/calls.log"'
   stub dotfiles-autopull 'echo "dotfiles-autopull $*" >> "$NOTES_FIXTURE/calls.log"'
-  stub agent-panel 'exit 0'
-  stub fleet-dispatch 'exit 0'
-  export DOTFILES=$pub DOTFILES_PRIVATE=$priv DISPATCH_NOTES_INGEST="$SANDBOX/ingest.jsonl"
-  NOTES_INGEST=$DISPATCH_NOTES_INGEST
+  pull_fixture "$pub" "$priv"
   export DOTFILES_AUTOPULL="$SANDBOX/bin/autopull"
   unset INVOCATION_ID
   a='{"ts":"2026-12-16T18:00:00-08:00","action":"item-set","pr":"Me/.dotfiles#2"}'

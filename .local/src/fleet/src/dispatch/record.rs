@@ -16,6 +16,8 @@ use crate::call::{say, Call};
 use crate::clock;
 use crate::hosts;
 use crate::json::{self, Value};
+use crate::shepherd::sys::{replace, run_both, Out};
+use agent_core::paths;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
@@ -47,8 +49,10 @@ fn record_here_op(_: &Call) -> Result<i32, String> {
 }
 
 fn on_workers_op(c: &Call) -> Result<i32, String> {
-    c.word(0, "a verb")?;
-    Ok(on_workers(false, &c.words, &[]))
+    let verb = c.word(0, "a verb")?;
+    let fleet = Fleet::read();
+    let env = [("FLEET_HOSTS_JSON", fleet.json.as_str())];
+    Ok(on_workers(false, &fleet.names, verb, &c.words[1..], &env))
 }
 
 pub fn verb(args: &[String]) -> i32 {
@@ -69,18 +73,20 @@ pub fn verb(args: &[String]) -> i32 {
     // ran past it on the first read is skipped on the second.
     let call = number("WORKER_CALL_SECS", WORKER_CALL_SECS);
     let deadline = number("FLEET_SSH_DEADLINE", call).min(call).to_string();
-    let own = var("FLEET_SSH_WEDGED_DIR").is_none();
-    let wedged = var("FLEET_SSH_WEDGED_DIR").unwrap_or_else(|| {
+    let given = var("FLEET_SSH_WEDGED_DIR");
+    let own = given.is_none();
+    let wedged = given.unwrap_or_else(|| {
         let name = format!("fleet-ssh-wedged.{}.{}", std::process::id(), clock::now());
         std::env::temp_dir().join(name).display().to_string()
     });
+    let fleet = Fleet::read();
     let env = [
+        ("FLEET_HOSTS_JSON", fleet.json.as_str()),
         ("FLEET_SSH_DEADLINE", deadline.as_str()),
         ("FLEET_SSH_WEDGED_DIR", wedged.as_str()),
     ];
-    worker_records(&env);
-    let words = ["record".to_string()];
-    let rc = on_workers(true, &words, &env);
+    worker_records(&fleet.names, &env);
+    let rc = on_workers(true, &fleet.names, "record", &[], &env);
     if own {
         let _ = fs::remove_dir_all(&wedged);
     }
@@ -91,12 +97,8 @@ fn number(name: &str, default: i64) -> i64 {
     var(name).and_then(|v| v.parse().ok()).unwrap_or(default)
 }
 
-fn home(rel: &str) -> PathBuf {
-    agent_core::session::home().join(rel)
-}
-
 fn path_or_home(name: &str, rel: &str) -> PathBuf {
-    var(name).map_or_else(|| home(rel), PathBuf::from)
+    paths::env_path(name).unwrap_or_else(|| agent_core::session::home().join(rel))
 }
 
 /// A file's text, empty when it does not read.
@@ -106,19 +108,25 @@ fn text(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// Write `body` beside `path` and rename it over, so a reader never sees half a file.
-fn replace(path: &Path, body: &str) -> std::io::Result<()> {
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tmp");
-    fs::write(&tmp, body)?;
-    fs::rename(&tmp, path)
+/// One read of the roster for a whole fan-out: the workers, and the roster every `fleet-host-run`
+/// is handed so none reads it again (fleet-hosts.sh fleet_hosts).
+struct Fleet {
+    names: Vec<String>,
+    json: String,
 }
 
-fn peers() -> Vec<String> {
-    hosts::peers(&hosts::Cfg::from_env()).unwrap_or_else(|e| {
-        say(TOOL, &format!("record: {e}"));
-        Vec::new()
-    })
+impl Fleet {
+    fn read() -> Fleet {
+        let names = hosts::peers(&hosts::Cfg::from_env()).unwrap_or_else(|e| {
+            say(TOOL, &format!("record: {e}"));
+            Vec::new()
+        });
+        let rows: Vec<String> = hosts::roster().iter().map(Value::to_json).collect();
+        Fleet {
+            names,
+            json: rows.join("\n"),
+        }
+    }
 }
 
 // --- this machine ------------------------------------------------------------------------------
@@ -292,20 +300,21 @@ fn restore_tick() {
         say(TOOL, &format!("restore: the wake budget is unreadable (agent-core wake room exit {code}), so {} still wait", waiting()));
         return;
     }
-    if room.out.trim().parse::<i64>().is_ok_and(|n| n > 0) {
-        let start = run(
-            &[
-                "systemctl",
-                "--user",
-                "start",
-                "--no-block",
-                "fleet-restore.service",
-            ],
-            &Opt::default(),
-        );
-        if start.code != 0 {
-            say(TOOL, &format!("restore: could not start fleet-restore.service; {} still wait (fleet-dispatch restore)", waiting()));
-        }
+    if !room.out.trim().parse::<i64>().is_ok_and(|n| n > 0) {
+        return;
+    }
+    let start = run(
+        &[
+            "systemctl",
+            "--user",
+            "start",
+            "--no-block",
+            "fleet-restore.service",
+        ],
+        &Opt::default(),
+    );
+    if start.code != 0 {
+        say(TOOL, &format!("restore: could not start fleet-restore.service; {} still wait (fleet-dispatch restore)", waiting()));
     }
 }
 
@@ -348,35 +357,31 @@ fn samples(old: &str, now: i64, jiffies: &str) -> String {
 /// its own sessions; --here keeps it from fanning out again. 1, said, when a worker's own verb
 /// failed. One that does not answer (ssh 255) is no failure: its record stays there for its own next
 /// run. restore says it; the minute record (`quiet`) does not, or it would every minute.
-fn on_workers(quiet: bool, words: &[String], env: &Env) -> i32 {
-    let Some((verb, rest)) = words.split_first() else {
-        return 0;
-    };
-    let names = peers();
+fn on_workers(quiet: bool, names: &[String], verb: &str, rest: &[String], env: &Env) -> i32 {
     let host_run = hosts::host_run();
-    let outs: Vec<Ran> = std::thread::scope(|s| {
+    let outs: Vec<Out> = std::thread::scope(|s| {
         let calls: Vec<_> = names
             .iter()
             .map(|name| {
                 let host_run = host_run.as_str();
                 s.spawn(move || {
-                    // The shell only joins the two streams, so a worker's lines keep their order.
-                    let mut argv = vec!["sh", "-c", r#"exec "$@" 2>&1"#, "sh", host_run, name];
-                    argv.extend([TOOL, verb, "--here"]);
-                    argv.extend(rest.iter().map(String::as_str));
-                    run(
-                        &argv,
-                        &Opt {
-                            env,
-                            ..Opt::default()
-                        },
-                    )
+                    let mut cmd = Command::new(host_run);
+                    cmd.args([name, TOOL, verb, "--here"])
+                        .args(rest)
+                        .envs(env.iter().copied());
+                    // One pipe for both streams, so a worker's lines keep their order.
+                    run_both(cmd)
                 })
             })
             .collect();
         calls
             .into_iter()
-            .map(|c| c.join().unwrap_or_else(|_| Ran::none(1)))
+            .map(|c| {
+                c.join().unwrap_or_else(|_| Out {
+                    rc: 1,
+                    out: String::new(),
+                })
+            })
             .collect()
     });
     let mut rc = 0;
@@ -384,7 +389,7 @@ fn on_workers(quiet: bool, words: &[String], env: &Env) -> i32 {
         for line in ran.out.lines() {
             crate::call::emit(format!("{name}: {line}"));
         }
-        match ran.code {
+        match ran.rc {
             0 => {}
             255 if quiet => {}
             255 => say(
@@ -404,12 +409,9 @@ fn on_workers(quiet: bool, words: &[String], env: &Env) -> i32 {
 /// and no worker can reach this machine over ssh, so what its sessions did to an item never reached
 /// the record `notes log --steps` and `fleet-bench pipeline` read: 156 of the 184 items the
 /// pipeline's drift counted on 2026-11-23 ran on razer-laptop. Best effort, as every chain event is.
-fn worker_records(env: &Env) {
+fn worker_records(names: &[String], env: &Env) {
     // The wake lib's dispatch_worker_dir: the cursors here, the woke marks there.
-    let dir = var("WORKER_RECORD_DIR").map_or_else(
-        || path_or_home("XDG_STATE_HOME", ".local/state").join("fleet/worker-record"),
-        PathBuf::from,
-    );
+    let dir = paths::state_dir("WORKER_RECORD_DIR", "fleet/worker-record");
     // One read at a time per cursor: a hand-run record beside the minute tick would import twice.
     let lock = fs::create_dir_all(&dir).and_then(|()| File::create(dir.join(".lock")));
     let Ok(lock) = lock else {
@@ -418,15 +420,14 @@ fn worker_records(env: &Env) {
     if lock.try_lock().is_err() {
         return;
     }
-    let names = peers();
     // All workers at once, so a sleeping laptop's ssh timeout is not added up.
     std::thread::scope(|s| {
-        for name in &names {
+        for name in names {
             let dir = &dir;
             s.spawn(move || worker_record_one(name, dir, env));
         }
     });
-    pull_live(&dir, &names, env);
+    pull_live(&dir, names, env);
     drop(lock);
 }
 
@@ -659,7 +660,7 @@ fn appended(path: &str, off: u64) -> Option<(String, u64)> {
 /// start: one whose host did not answer until it does, so a laptop asleep pulls once it is back,
 /// any other for PULL_TRIES reads, each said. A host gone from the roster is dropped.
 fn pull_live(dir: &Path, peers: &[String], env: &Env) {
-    let ingest = path_or_home("DISPATCH_NOTES_INGEST", ".local/state/notes/ingest.jsonl")
+    let ingest = paths::home_state_dir("DISPATCH_NOTES_INGEST", "notes/ingest.jsonl")
         .display()
         .to_string();
     let (ofile, pfile) = (dir.join("pull.offset"), dir.join("pull.pending"));
@@ -671,8 +672,8 @@ fn pull_live(dir: &Path, peers: &[String], env: &Env) {
     // First read: start at the end; what landed before it is the shell-start pass's to bring.
     // Otherwise the bytes before the mark are as they were, so stepping back to it reads the lines
     // a catch-up import put in behind the offset.
-    let number = |p: &Path| text(p).trim().parse::<u64>().ok();
-    let off = number(&ofile).map_or(size, |o| number(&rewound).map_or(o, |b| b.min(o)));
+    let offset = |p: &Path| text(p).trim().parse::<u64>().ok();
+    let off = offset(&ofile).map_or(size, |o| offset(&rewound).map_or(o, |b| b.min(o)));
     let Some((lines, next)) = appended(&ingest, off) else {
         return;
     };
@@ -682,9 +683,15 @@ fn pull_live(dir: &Path, peers: &[String], env: &Env) {
     hosts.retain(|h| !h.is_empty());
     let mut queue = text(&pfile);
     let repos = done_repos(&lines);
-    for key in ["pub", "priv"] {
+    // Each checkout's origin costs a git spawn: none on the ticks where nothing landed.
+    let keys: &[&str] = if repos.is_empty() {
+        &[]
+    } else {
+        &["pub", "priv"]
+    };
+    for key in keys {
         let repo = agent_core::forge::remote::origin_repo(&checkout(key)).to_lowercase();
-        if !repo.is_empty() && repos.contains(&repo) {
+        if repos.contains(&repo) {
             queue.extend(hosts.iter().map(|h| format!("{h} {key}\n")));
         }
     }
