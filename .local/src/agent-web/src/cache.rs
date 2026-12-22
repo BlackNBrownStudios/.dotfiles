@@ -237,6 +237,8 @@ pub struct ReadCache<T, const TTL_SECS: u64, K = ()> {
     outdated: AtomicU64,
     /// How young a kept read stays fresh through an event (`at_most_every`); zero by default.
     floor: Duration,
+    /// How old a kept read may be and still answer (`never_older_than`); None answers any age.
+    max_age: Option<Duration>,
     inner: OnceLock<Arc<Inner<T, K>>>,
 }
 
@@ -246,6 +248,7 @@ impl<T, const TTL_SECS: u64, K> ReadCache<T, TTL_SECS, K> {
             name,
             outdated: AtomicU64::new(0),
             floor: Duration::ZERO,
+            max_age: None,
             inner: OnceLock::new(),
         }
     }
@@ -256,6 +259,14 @@ impl<T, const TTL_SECS: u64, K> ReadCache<T, TTL_SECS, K> {
     /// other. A clear is read at once, floor or not (`after_floor`).
     pub const fn at_most_every(mut self, floor: Duration) -> Self {
         self.floor = floor;
+        self
+    }
+
+    /// A kept read `max_age` old, or one loaded stale from disk, is not answered: the request
+    /// waits on a fresh read, as on a cold cache, in `kept_only` too. For a read whose reader
+    /// judges what it holds against the clock, so an old answer reads as a fault.
+    pub const fn never_older_than(mut self, max_age: Duration) -> Self {
+        self.max_age = Some(max_age);
         self
     }
 
@@ -321,7 +332,11 @@ where
         let now_cleared = inner.cleared.load(Ordering::SeqCst);
         let ttl = Duration::from_secs(TTL_SECS);
         // A write since the kept read (`clear`) makes it stale too, so a reader never waits on one.
-        if let Some(k) = kept.as_ref().filter(|k| k.key == key) {
+        let usable = |k: &&Kept<T, K>| {
+            let young = |max| k.settled && k.at.elapsed() < max;
+            k.key == key && self.max_age.is_none_or(young)
+        };
+        if let Some(k) = kept.as_ref().filter(usable) {
             let value = k.value.clone();
             let (age, no_event) = (k.at.elapsed(), k.as_of == now_as_of);
             // An event inside the floor is refreshed once the floor ends, so its `ready` still
@@ -354,7 +369,7 @@ where
             }
             return Ok(value);
         }
-        // Nothing kept for this key: wait for it, holding the lock so others share the read.
+        // Nothing kept that may answer this key: wait for it, holding the lock so others share the read.
         let at = Instant::now();
         let value = Arc::new(read.await?);
         let settled = keep(&value);
@@ -541,6 +556,12 @@ where
     /// As [`ReadCache::at_most_every`], in place of `EVENT_FLOOR`.
     pub fn at_most_every(mut self, floor: Duration) -> Self {
         self.last = self.last.at_most_every(floor);
+        self
+    }
+
+    /// As [`ReadCache::never_older_than`].
+    pub fn never_older_than(mut self, max_age: Duration) -> Self {
+        self.last = self.last.never_older_than(max_age);
         self
     }
 }
@@ -775,6 +796,25 @@ pub(crate) mod tests {
         for _ in 0..10 {
             tokio::task::yield_now().await;
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_read_past_its_max_age_is_waited_on_and_a_younger_one_answers() {
+        const MAX: Duration = Duration::from_secs(100);
+        let c: ReadCache<u32, 30> = ReadCache::new("test").never_older_than(MAX);
+        let reads = counter();
+        assert_eq!(*c.get((), count(&reads, 1)).await.unwrap(), 1);
+        // Stale by its TTL and younger than the bound: answered at once, refreshed behind.
+        tokio::time::advance(MAX - Duration::from_secs(1)).await;
+        assert_eq!(*c.get((), count(&reads, 2)).await.unwrap(), 1);
+        settle().await;
+        // At the bound the kept read answers nothing, in `kept_only` too.
+        tokio::time::advance(MAX).await;
+        assert_eq!(*kept_only(c.get((), count(&reads, 3))).await.unwrap(), 3);
+        assert_eq!(reads.load(Ordering::SeqCst), 3);
+        // A failed fresh read is the caller's error, not the old answer.
+        tokio::time::advance(MAX).await;
+        assert!(c.get((), count(&reads, 0)).await.is_err());
     }
 
     #[tokio::test]
