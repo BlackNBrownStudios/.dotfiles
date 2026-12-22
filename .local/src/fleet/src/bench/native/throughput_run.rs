@@ -141,12 +141,12 @@ fn snapshot(t: i64, matched: bool) -> Result<Value, String> {
     prom::snapshot(&rows.join("\n"))
 }
 
-/// The repo's PRs merged since `since`, from the PR store. `null` for a repo the store does not list
-/// (its merges are its commits); None for a store that cannot be read, never no PRs.
-fn merged_prs(path: &str, since: i64) -> Option<Value> {
+/// The repo's PRs merged since `since`, from the PR store: none for a repo the store does not
+/// list, whose merges are its commits, and None for a store that cannot be read.
+fn merged_prs(path: &str, since: i64) -> Option<Vec<Value>> {
     let (hosts, state) = (Hosts::from_env(), remote::state_dir());
     let Some(key) = remote::checkout_store_key(path, &hosts, &state, &review::map_file()) else {
-        return Some(Value::Null);
+        return Some(Vec::new());
     };
     let (ss, iso) = (schedules::program(), clock::utc_z(since));
     let got = run(
@@ -154,8 +154,11 @@ fn merged_prs(path: &str, since: i64) -> Option<Value> {
         &Opt::quiet(),
     );
     match got.code {
-        0 => json::parse(&got.out).filter(|v| matches!(v, Value::Arr(_))),
-        schedules::EX_UNLISTED => Some(Value::Null),
+        0 => match json::parse(&got.out)? {
+            Value::Arr(prs) => Some(prs),
+            _ => None,
+        },
+        schedules::EX_UNLISTED => Some(Vec::new()),
         _ => None,
     }
 }
@@ -170,10 +173,10 @@ fn merges_of(path: &str, since: i64, until: i64) -> Option<Vec<i64>> {
     io::command_ok(&[
         "timeout", "30", "git", "-C", path, "fetch", "-q", remote, branch,
     ])?;
-    let (from, to) = (format!("--since={since}"), format!("--until={until}"));
+    let from = format!("--since={since}");
     let commits = remote::git(
         path,
-        &["log", &at, "--first-parent", &from, &to, "--format=%H %ct"],
+        &["log", &at, "--first-parent", &from, "--format=%H %ct"],
     )?;
     let prs = merged_prs(path, since)?;
     Some(merges::landed(&prs, branch, &commits, since, until))

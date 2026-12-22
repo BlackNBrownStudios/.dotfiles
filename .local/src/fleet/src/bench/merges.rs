@@ -103,8 +103,7 @@ pub fn merge_paths(
 /// rows), and the commit date only of a commit no PR merged (`commits`, `<sha> <epoch>` a line). A PR's
 /// own commit can be hours older than its merge: a merge queue pushes the one it built and tested, so by
 /// commit date a landing after a long wait read as 0/h (#6702: built 11:14Z, merged 22:14Z).
-pub fn landed(prs: &Value, branch: &str, commits: &str, since: i64, until: i64) -> Vec<i64> {
-    let prs = prs.items();
+pub fn landed(prs: &[Value], branch: &str, commits: &str, since: i64, until: i64) -> Vec<i64> {
     let by_pr: BTreeSet<&str> = prs
         .iter()
         .filter_map(|p| p.at("merge_sha").as_str())
@@ -139,22 +138,20 @@ mod tests {
                 {"base":"main","merged_at":"2026-12-22T23:30:00Z","merge_sha":"cc"}]"#,
         )
         .unwrap();
+        let prs = prs.items();
         // The queue's old commit is outside the window; cc's is inside, but its PR merged after it.
         let pushed = until - 60;
         let commits = format!("cc {}\ndd {pushed}\naa {built}\n", until - 30);
         assert_eq!(
-            landed(&prs, "main", &commits, since, until),
+            landed(prs, "main", &commits, since, until),
             [merged, pushed]
         );
         // NEGATIVE CONTROL: at its commit's own hour the PR had not merged
-        let early = landed(&prs, "main", &commits, built - 60, built + 3600);
+        let early = landed(prs, "main", &commits, built - 60, built + 3600);
         assert!(early.is_empty(), "{early:?}");
         // a repo the store does not list counts its commits
         let commits = format!("aa {built}");
-        assert_eq!(
-            landed(&Value::Null, "main", &commits, built - 60, until),
-            [built]
-        );
+        assert_eq!(landed(&[], "main", &commits, built - 60, until), [built]);
     }
 
     #[test]

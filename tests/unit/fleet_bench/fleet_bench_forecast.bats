@@ -54,9 +54,6 @@ live_merges() {
   run "$SUBJECT" store merge-rows --until "$now" --since $((now - 3600))
   assert_success
   assert_output "platform	$merged"
-  # and the hour it was built in no longer counts it
-  run "$SUBJECT" store merge-rows --until $((built + 600)) --since $((built - 600))
-  refute_output --partial platform
 }
 
 @test "throughput: a PR store that cannot be read leaves the merges unread, never counted by commit date" {
