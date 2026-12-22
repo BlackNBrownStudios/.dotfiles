@@ -246,8 +246,13 @@ fn a_lanes_model_opens_its_harness_and_model_and_no_other_cell_links() {
     );
     assert_eq!(
         q("claude/claude-opus-5-5").as_deref(),
-        Some("harness:=claude model:=opus"),
-        "the key a session row carries, not the full name"
+        Some("harness:=claude harness:=claude-lazer model:=opus"),
+        "the key a session row carries, and every harness its items count"
+    );
+    assert_eq!(
+        q("opencode-go/glm").as_deref(),
+        Some("harness:=opencode-go model:=glm"),
+        "no real work counted: its own harness only"
     );
     let default = l
         .rows

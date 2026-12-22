@@ -663,7 +663,7 @@ pub fn rows(
                 r.target == a.target || (!a.session_id.is_empty() && r.session_id == a.session_id)
             })
         })
-        .map(|(a, s)| stray_row(a, s, feed))
+        .map(|(a, s)| stray_row(a, s, feed, &items))
         .collect();
     live.extend(strays);
     for r in live.iter_mut().filter(|r| r.account.is_empty()) {
@@ -706,17 +706,22 @@ pub fn rows(
 
 /// A session on this machine the state document has no row for: parked, or newer than its last
 /// write. It stays in the table so it can still be opened.
-fn stray_row(a: &Agent, s: &Session, feed: &Feed) -> SessionRow {
+fn stray_row(a: &Agent, s: &Session, feed: &Feed, items: &HashMap<&str, &Item>) -> SessionRow {
+    let slug = s.item_ids.first().cloned().unwrap_or_default();
+    let item = items.get(slug.as_str());
     SessionRow {
         key: a.target.clone(),
         bucket: "PARKED".into(),
         project: a.project.clone(),
         task: Shown::name(&a.summary),
-        slug: s.item_ids.first().cloned().unwrap_or_default(),
+        slug,
         target: a.target.clone(),
         session_id: a.session_id.clone(),
         cost_usd: feed.cost.get(&a.session_id).copied(),
         account: a.account.clone(),
+        // As in `live_row`: the item's, else the one running in the window.
+        harness: item.map_or(a.harness, |i| i.harness()).to_string(),
+        model: item.map_or_else(String::new, |i| crate::costs::alias(item_model(i))),
         runs_on: runs_on(""),
         ..SessionRow::default()
     }
@@ -1119,6 +1124,41 @@ mod tests {
             at("lab/d:9") < at("ucp-394"),
             "live rows stay above ended ones"
         );
+    }
+
+    #[test]
+    fn a_parked_row_names_its_items_harness_and_model() {
+        let agent = |target: &str, harness: &'static str, items: &[&str]| {
+            let a = Agent {
+                target: target.into(),
+                harness,
+                ..Agent::default()
+            };
+            let mut s = Session::from(&a);
+            s.item_ids = items.iter().map(|i| i.to_string()).collect();
+            (a, s)
+        };
+        let mut f = feed();
+        f.items[0].extra.insert("agent".into(), "codex".into());
+        f.items[0].model = Some("sol".into());
+        let slug = f.items[0].slug.clone();
+        let r = rows(
+            &[],
+            &vocab(),
+            &f,
+            &[
+                agent("lab/d:7", "", &[&slug]),
+                agent("lab/d:8", "agy", &[]),
+                agent("lab/d:9", "", &[]),
+            ],
+        );
+        let of = |k: &str| {
+            let x = r.iter().find(|x| x.key == k).unwrap();
+            (x.harness.as_str(), x.model.as_str())
+        };
+        assert_eq!(of("lab/d:7"), ("codex", "sol"), "its item's");
+        assert_eq!(of("lab/d:8"), ("agy", ""), "no item: what its window runs");
+        assert_eq!(of("lab/d:9"), ("claude", ""), "NEGATIVE CONTROL");
     }
 
     #[test]
