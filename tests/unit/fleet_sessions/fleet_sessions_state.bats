@@ -142,6 +142,10 @@ live_count() { "$REPO_ROOT/.local/bin/fleet-dispatch" store live-counts --file "
   assert_output --partial 'sid-9 no longer reads that NEEDS, it reads WORKING busy'
   run escalated sid-9 "$fact"
   assert_failure
+  # a session the document no longer lists has ended: nothing for the human to answer
+  run escalate sid-gone "$fact"
+  assert_failure 1
+  assert_output --partial 'sid-gone no longer reads that NEEDS, it reads no row'
   # CONTROL: while the row still reads it, at a newer head, it is escalated
   jq -n '{sessions: [{session_id: "sid-9", bucket: "NEEDS", fact: "NEEDS waiting on a prompt or permission @feat/x@ffffffffffff"}]}' > "$STATE_FILE"
   run escalate sid-9 "$fact"
