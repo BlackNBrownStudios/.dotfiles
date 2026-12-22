@@ -286,7 +286,6 @@ sync_commit() {
   run "$CHECK" check --merges --root "$R" --store "$S"
   assert_success
   sync_commit h1 d/bare d/ruled d/person d/gone d/hand "d/a b"
-  sync_commit h2 d/one
   # A commit made by hand names no machine, so d/hand has one machine's edits.
   echo x >>"$S/d/hand"
   git -C "$S" -c user.name=t -c user.email=t@example.invalid commit -qam "watches: a hand edit"

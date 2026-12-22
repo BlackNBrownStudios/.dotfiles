@@ -1,8 +1,12 @@
-# The merge rules of the agent store (~/.agent), which store-sync writes into each clone's info/attributes
-# (apply_merge_drivers). There, not in the store's tracked .gitattributes: each peer sets them itself, so none
-# waits on another's commit. That file outranks the tracked one, and the last match wins, so order matters.
+# The merge rules of the agent store (~/.agent), which store-sync writes whole into each clone's info/attributes
+# (apply_merge_drivers). There, not in the store's tracked .gitattributes: each peer sets them itself, so none waits
+# on another's commit. That file outranks the tracked one, and the last match wins, so order matters.
 # A path two machines modify needs a rule here or there: `agent-store-check --merges` fails on one without.
 # The store's own .gitattributes keeps the union logs and the regenerated files (daylog/*.json, anchors/*.md).
+
+# A queue item (ar-4091, ar-3439): two hosts writing one item's header, or closing it (cmd_merge_item).
+queue/*/*.md merge=item
+queue/done/*/*.md merge=item
 
 # Fleet-home singleton state, merge=lease (ar-3625): only the fleet lease holder's lanes write it, but a handover
 # makes two holders in a row, and both copies met in a text merge (razer-laptop, 2026-11-19 10:15). A delete

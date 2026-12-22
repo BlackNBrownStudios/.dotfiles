@@ -193,33 +193,27 @@ apply_remotes() {
   done
 }
 
-# ~/.agent's .gitattributes marks regenerated files (daylog/*.json, anchors/*.md; prs/sync.json is `lease`, agent.attributes)
+# ~/.agent's .gitattributes marks regenerated files (daylog/*.json, anchors/*.md)
 # `merge=derived`: two peers rewrote them ~43 times a day and every merge conflicted (ar-3364). A
 # merge driver lives in each clone's config, so every sync defines it; a clone without it merges them
 # as text. A new driver config also drops the recorded conflict pair, so the stuck pair is retried.
 apply_merge_drivers() {
-  local me want attrs a
+  local me want attrs
   me=$(printf '%q' "$(realpath "$0")")
-  # Queue items merge=item (ar-4091, ar-3439): two hosts writing one item's header, or closing it. The
-  # attributes go in this clone's info/attributes, not the tracked .gitattributes: each peer sets them
-  # itself, so no peer waits on another's commit, and a clone gets them with the driver. The `close`
-  # driver it replaced is dropped. The conflict pair is retried on a change.
+  # The rules go in this clone's info/attributes, not the tracked .gitattributes: each peer sets them
+  # itself, so no peer waits on another's commit, and a clone gets them with the driver. The file is
+  # this function's: it is written whole, so a rule dropped or moved in the list is dropped or moved in
+  # every clone. The conflict pair is retried on a change. The agent store's rules are a data file.
   attrs=$(g rev-parse --path-format=absolute --git-path info/attributes) && mkdir -p "$(dirname "$attrs")"
-  a='queue/done/*/*.md merge=close'
-  if grep -qxF "$a" "$attrs" 2>/dev/null; then
-    grep -vxF "$a" "$attrs" > "$attrs.new"; mv -f "$attrs.new" "$attrs"
-    g config --unset merge.close.driver
-  fi
-  # The agent store's own rules, each with its why, are the data file.
-  local agent_attrs=() rules="$(dirname "$(realpath "$0")")/../src/store-sync/agent.attributes"
+  local rules=() list="$(dirname "$(realpath "$0")")/../src/store-sync/agent.attributes"
   if [ "$STORE_NAME" = agent ]; then
-    mapfile -t agent_attrs < <(grep '^[^#]' "$rules")
-    [ "${#agent_attrs[@]}" -gt 0 ] || die "no merge rules in $rules"
+    mapfile -t rules < <(grep '^[^#]' "$list")
+    [ "${#rules[@]}" -gt 0 ] || die "no merge rules in $list"
   fi
   # The notes store's board files merge=board and `.ids` merge=ids (ar-6829): two hosts each took ar-6819
   # to ar-6823 inside one sync window (razer-laptop and the fleet home, 2026-11-30), the text merge
   # stopped razer's sync for 72 minutes, and a clean one would have left two rows with one id.
-  [ "$STORE_NAME" = notes ] && agent_attrs+=('lab/projects/*/*/README.md merge=board'
+  [ "$STORE_NAME" = notes ] && rules+=('lab/projects/*/*/README.md merge=board'
     'outbox.md merge=board' 'lab/projects/*/*/.ids merge=ids')
   # The rest of what two hosts write in the notes store (ar-6890): razer-laptop's sync stopped on the same
   # files for 1,143 runs in ten days, and the fleet home's for 02:09-06:48 on 2026-11-30, each time on one
@@ -230,16 +224,16 @@ apply_merge_drivers() {
   # profile (`employment/jobs/<job>/`) keeps its projects, refs and continuous log under its own root.
   local root
   [ "$STORE_NAME" = notes ] && for root in 'lab' 'lab/*' 'employment/jobs/*'; do
-    agent_attrs+=("$root/projects/index.md merge=derived" "$root/projects/*/*/summary.md merge=derived"
+    rules+=("$root/projects/index.md merge=derived" "$root/projects/*/*/summary.md merge=derived"
       "$root/projects/*/*/versions/*.md merge=board" "$root/projects/*/*/agent/versions/*.md merge=board" "$root/projects/*/*/improvements.md merge=lesson")
-    [ "$root" = lab ] || agent_attrs+=("$root/projects/*/*/README.md merge=board" "$root/projects/*/*/.ids merge=ids")
+    [ "$root" = lab ] || rules+=("$root/projects/*/*/README.md merge=board" "$root/projects/*/*/.ids merge=ids")
   done
-  [ "$STORE_NAME" = notes ] && agent_attrs+=('lab/projects/board.md merge=derived' 'lab/projects/agent-board.md merge=derived' 'status/*.md merge=derived'
+  [ "$STORE_NAME" = notes ] && rules+=('lab/projects/board.md merge=derived' 'lab/projects/agent-board.md merge=derived' 'status/*.md merge=derived'
     'journal/refs/*/_index.md merge=derived' 'journal/summaries/continuous/*.md merge=note'
     'employment/jobs/*/refs/*/_index.md merge=derived' 'employment/jobs/*/summaries/continuous/*.md merge=note')
-  for a in 'queue/*/*.md merge=item' 'queue/done/*/*.md merge=item' "${agent_attrs[@]}"; do
-    grep -qxF "$a" "$attrs" 2>/dev/null || { printf '%s\n' "$a" >> "$attrs" && rm -f "$CONFLICT"; }
-  done
+  want=$(printf '%s\n' "${rules[@]}")
+  [ "$(cat "$attrs" 2>/dev/null)" = "$want" ] ||
+    { printf '%s\n' "$want" > "$attrs.new" && mv -f "$attrs.new" "$attrs" && rm -f "$CONFLICT"; }
   # A requeue of the only running item empties running/ into queued/, which git reads as a directory
   # rename, so a peer's new running item merged beside it was moved into queued/ with it (ar-3439,
   # ar-4898). Queue state is the directory a file sits in: no merge here may move one.

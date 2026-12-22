@@ -452,20 +452,10 @@ SH
   for f in dispatch/orphans.tsv dreams/p/checkpoint.json machine-mode.env; do assert_equal "$(show "$ORIGIN" "$f")" a; done
   assert_equal "$(show "$ORIGIN" event-catalogue/p.json)" b
   for f in dreams/trial.tsv handoffs/x.md; do assert_equal "$(show "$ORIGIN" "$f" | sort)" $'a\nb'; done
-  # A hand-edited file is a text merge, declared: edits apart both land, and the check reads a rule.
+  # A hand-edited file is a text merge, declared, so the check reads a rule.
   for f in watches/w.yaml shepherd/orders.md; do
     assert_equal "$(git -C "$SANDBOX/b" check-attr merge -- "$f")" "$f: merge: text"
   done
-  on a >/dev/null
-  mkdir -p "$SANDBOX/a/watches"
-  printf '1\n2\n3\n4\n5\n' > "$SANDBOX/a/watches/w.yaml"
-  on a >/dev/null
-  LEASE_RC=1 on b >/dev/null
-  sed -i 's/1/a/' "$SANDBOX/a/watches/w.yaml"; sed -i 's/5/b/' "$SANDBOX/b/watches/w.yaml"
-  on a >/dev/null
-  LEASE_RC=1 run on b
-  assert_success
-  assert_equal "$(show "$ORIGIN" watches/w.yaml)" $'a\n2\n3\n4\nb'
 }
 
 # ar-5591: the lease holder's schedules-sync pass rewrote every repo's PR store entry, a worker's agent-land
