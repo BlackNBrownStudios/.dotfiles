@@ -1181,7 +1181,7 @@ already"
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop own --dup-of twin --why "same change"
   assert_failure; assert_output --partial "strands it"
   [ -n "$(item running own)" ]
-  # A pr: with no merged: is not landed either; a merged: says it is.
+  # A pr: is not landed either.
   "$AQ" set own open_pr= pr=Org/game#7 >/dev/null
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop own --why "moot"
   assert_failure; assert_output --partial "own lists PR Org/game#7"
@@ -1219,5 +1219,71 @@ already"
   "$AQ" add --project game --running --from shepherd --slug term "term" >/dev/null
   "$AQ" set term open_pr=Org/game#7 >/dev/null
   run "$AQ" drop term
+  assert_success
+}
+
+# ar-11262: a session's set cleared pr= or open_pr=, or wrote merged=, and the cancel after it passed.
+@test "a session's set takes no unowned open PR off its item and writes no merged= over one, and a merged: already there does not pass a cancel" {
+  export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
+  gh_script "cat \"$SANDBOX/pr-\$3\""
+  echo OPEN > "$SANDBOX/pr-7"; echo CLOSED > "$SANDBOX/pr-8"; echo MERGED > "$SANDBOX/pr-9"
+  "$AQ" add --project game --running --from shepherd --slug own "own work" >/dev/null
+  "$AQ" set own pr=Org/game#7 >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" set own pr=
+  assert_failure; assert_output --partial "own: this set takes PR Org/game#7, OPEN here, off the item"
+  # The item's own session is held too, as its own drop is.
+  AGENT_QUEUE_ITEM=own run "$AQ" set own merged=deadbeef
+  assert_failure; assert_output --partial "own: merged= says PR Org/game#7 landed, and it is OPEN here"
+  [ "$(field "$(item running own)" pr)" = "Org/game#7" ]
+  [ -z "$(field "$(item running own)" merged)" ]
+  # A merged: written another way is not trusted by the cancel.
+  "$AQ" set own merged=deadbeef >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop own --why "moot"
+  assert_failure; assert_output --partial "own lists PR Org/game#7, OPEN here, and no other live item owns it"
+  "$AQ" set own pr= open_pr=Org/game#7 >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" set own open_pr=
+  assert_failure; assert_output --partial "takes PR Org/game#7"
+  # With no pr: a merged= has nothing to be read against, and one already there does not vouch for the open_pr: a
+  # move to review records as pr:.
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" set own merged=deadbeef
+  assert_failure; assert_output --partial "own: merged= says a PR landed, and the item has no pr: to read"
+  "$AQ" set own merged=deadbeef >/dev/null
+  "$AQ" move own review >/dev/null
+  [ "$(field "$(item review own)" pr)" = "Org/game#7" ]
+  [ -z "$(field "$(item review own)" merged)" ]
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" move own done --status ok
+  assert_failure
+  "$AQ" move own running >/dev/null
+  "$AQ" set own pr= open_pr=Org/game#7 >/dev/null
+  # Moved between the fields it stays on the item; handed to a live item it may come off.
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" set own open_pr= pr=Org/game#7
+  assert_success
+  "$AQ" add --project game --from shepherd --slug twin "the same work" >/dev/null
+  "$AQ" set twin open_pr=Org/game#7 >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" set own pr=
+  assert_success
+  # A PR its forge reads merged takes merged=, and the cancel after it passes; a closed one comes off.
+  "$AQ" set own pr=Org/game#9 >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" set own merged=abc1234
+  assert_success
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop own --why "moot"
+  assert_success
+  "$AQ" add --project game --running --from shepherd --slug shut "shut" >/dev/null
+  "$AQ" set shut open_pr=Org/game#8 >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" set shut open_pr=
+  assert_success
+  # NEGATIVE CONTROLS: a validate item, a caller that read the forge itself, and the human at a terminal.
+  "$AQ" add --project game --from shepherd --slug rev --tags validate --after shut "review PR 7" >/dev/null
+  "$AQ" set rev pr=Org/game#7 >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" set rev pr=
+  assert_success
+  "$AQ" set twin open_pr= >/dev/null
+  "$AQ" set shut open_pr=Org/game#7 >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 AQ_PR_PROVEN=1 run "$AQ" set shut open_pr=
+  assert_success
+  "$AQ" set shut pr=Org/game#7 >/dev/null
+  run "$AQ" set shut merged=deadbeef
+  assert_success
+  run "$AQ" set shut pr=
   assert_success
 }

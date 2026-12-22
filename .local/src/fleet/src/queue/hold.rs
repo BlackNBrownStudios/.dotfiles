@@ -979,7 +979,7 @@ fn no_author_hold(after: &str, tags: &str, file: &str) -> Option<Hold> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::test_util::{write, Scratch};
     use std::os::unix::fs::PermissionsExt;
@@ -991,7 +991,7 @@ mod tests {
         p.display().to_string()
     }
 
-    pub(super) fn world(s: &Scratch) -> World {
+    pub(in crate::queue) fn world(s: &Scratch) -> World {
         let d = &s.0;
         World {
             dir: d.join("q"),
@@ -1009,7 +1009,15 @@ mod tests {
         }
     }
 
-    fn item(w: &World, state: &str, slug: &str, head: &str) -> String {
+    /// A glue whose forge reads PR #2 CLOSED, #3 MERGED, #4 not at all and any other OPEN.
+    pub(in crate::queue) fn pr_glue(s: &Scratch) -> String {
+        script(
+            &s.0.join("bin/glue-forge"),
+            "case $3 in *'#2') echo CLOSED;; *'#3') echo MERGED;; *'#4') exit 1;; *) echo OPEN;; esac",
+        )
+    }
+
+    pub(in crate::queue) fn item(w: &World, state: &str, slug: &str, head: &str) -> String {
         let f = w.dir.join(state).join(format!("1-{slug}.md"));
         write(&f, &format!("slug: {slug}\n{head}---\nbrief\n"));
         f.display().to_string()
