@@ -23,10 +23,6 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "proces
 tower-http = { version = "0.6", default-features = false, features = ["compression-br", "compression-gzip"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 
-[profile.release]
-strip = true
-opt-level = "z"
-lto = true
 
 [dev-dependencies]
 # The site list fixture (hub_core::sites::TEST_LIST) and the link templates (hub_core::links::web_templates).
