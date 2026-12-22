@@ -23,11 +23,11 @@ export DISPATCH_CPUS_ALLOWED=0-3
   jq -e --argjson b "$busy" '.could_start == 2 and .held == null and .load == $b and .load1 == 99 and .cpu_busy == $b' <<<"$output" >/dev/null ||
     fail "the pace did not read the $busy cores busy: $output"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
-  assert_output --regexp "\(1-min load 99(\.0)?, [0-9.]+ cores busy; the pace reads the lower while the 15-min load is within it\)"
+  assert_output --regexp "\(1-min load 99(\.0)?, 15-min 0\.1, [0-9.]+ cores busy; the pace reads the lower while the 15-min load is within it\)"
   # Every core busy: the CPU is at the pace too, so load holds and the reason names both readings.
   echo 'cpu  900 50 50 0 0 0 0 0 0 0' > "$DISPATCH_PROC_STAT"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.could_start, .held] | @tsv' <<<"$output")" "$(printf '0\tload %s.0 (1-min load 99.0, %s.0 cores busy; the pace reads the lower while the 15-min load is within it) on %s cores is over the 0.7 pace' "$c" "$c" "$c")"
+  assert_equal "$(jq -r '[.could_start, .held] | @tsv' <<<"$output")" "$(printf '0\tload %s.0 (1-min load 99.0, 15-min 0.1, %s.0 cores busy; the pace reads the lower while the 15-min load is within it) on %s cores is over the 0.7 pace' "$c" "$c" "$c")"
   # Waiting on its disks is busy too: a new session's git and installs would fight for them.
   echo 'cpu  60 20 20 100 800 0 0 0 0 0' > "$DISPATCH_PROC_STAT"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
@@ -39,10 +39,10 @@ export DISPATCH_CPUS_ALLOWED=0-3
 @test "a 15-min load over the pace is judged by the 1-min load, whatever the cores busy now read" {
   two_items
   export DISPATCH_START_LOAD=4
-  local c now; c=$(nproc); now=$(date +%s)
+  local c a now; c=$(nproc); a=$(nproc --all); now=$(date +%s)
   echo "$(( now - 100 )) 0 0 0-3" > "$DISPATCH_CPU_SAMPLES"
   echo 'cpu  60 20 20 900 0 0 0 0 0 0' > "$DISPATCH_PROC_STAT"   # a tenth of the cores busy
-  echo "$(( c * 2 )).00 $c.00 $c.00 1/1 1" > "$DISPATCH_LOADAVG"
+  echo "$(( c * 2 )).00 $a.00 $a.00 1/1 1" > "$DISPATCH_LOADAVG"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_success
   jq -e --argjson l "$(( c * 2 ))" '.could_start == 0 and .load == $l and .load1 == $l and .cpu_busy != null' <<<"$output" >/dev/null ||
@@ -53,7 +53,7 @@ export DISPATCH_CPUS_ALLOWED=0-3
   assert_equal "$(jq -r '[.starting, .load_pending] | @tsv' <<<"$output")" $'1\t4.0'
   # The 1-min load back under the pace starts again, though the 15-min load is still over it.
   export DISPATCH_START_LOAD=0
-  echo "0.10 $c.00 $c.00 1/1 1" > "$DISPATCH_LOADAVG"
+  echo "0.10 $a.00 $a.00 1/1 1" > "$DISPATCH_LOADAVG"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_equal "$(jq -r '[.could_start, .load] | @tsv' <<<"$output")" $'2\t0.1'
 }
@@ -94,7 +94,7 @@ export DISPATCH_CPUS_ALLOWED=0-3
 @test "the load pace reads the busy share of the CPUs it may run on, not the whole machine's" {
   two_items
   local c now; c=$(nproc); now=$(date +%s)
-  echo '99.0 99.0 99.0 1/1 1' > "$DISPATCH_LOADAVG"
+  echo '99.0 99.0 0.1 1/1 1' > "$DISPATCH_LOADAVG"
   # cpu2 and cpu3 fully busy, cpu0 and cpu1 idle: the aggregate line reads half busy.
   printf '%s\n' 'cpu  2000 0 0 2000 0 0 0 0 0 0' 'cpu0 0 0 0 1000 0 0 0 0 0 0' 'cpu1 0 0 0 1000 0 0 0 0 0 0' \
     'cpu2 1000 0 0 0 0 0 0 0 0 0' 'cpu3 1000 0 0 0 0 0 0 0 0 0' > "$DISPATCH_PROC_STAT"

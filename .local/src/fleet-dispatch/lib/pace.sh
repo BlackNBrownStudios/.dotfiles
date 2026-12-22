@@ -527,7 +527,7 @@ pending_load() {
   now=$(date +%s)
   eps=$(started_epochs "$now") || { echo "pending_load: $(record_unread), so the starts of the last ${WAKE_SETTLE_MIN} min are unknown" >&2; return 1; }
   read -r busy span < <(cpu_busy "$cores") || true
-  if reads_busy "${busy:-}" "$cores"; then decay=1; fi
+  if reads_busy "${busy:-}"; then decay=1; fi
   local pend=${START_PENDING:-0}   # mechanism: the picks of a start_items round not yet launched, a count
   pend=$(( pend + ${LAUNCHING_N:-0} ))   # mechanism: a kick serve's launches still running (kick_serve), a count
   # The epochs may be the command's shared read (record_read), taken before now: the window is cut again here.
@@ -567,28 +567,31 @@ cpu_busy() {
     END { if (got && n[2] > t) printf "%.1f %d\n", (n[1] - b) / (n[2] - t) * c, now - ts }' "$DISPATCH_CPU_SAMPLES" 2>/dev/null
 }
 
-# reads_busy <busy cores> <cores> -> true when this machine's pace judges the cores busy, not the 1-min load:
-# busy is the lower reading and the 15-min load is within the pace. A 15-min load over it is no spike, and
-# NodeLoadHigh judges that figure: starts admitted on the busy reading's dips between build bursts held
+# reads_busy <busy cores> -> true when this machine's pace judges the cores busy, not the 1-min load: busy is
+# the lower reading and the 15-min load is within the pace of every CPU. Load average is the whole machine's,
+# so it is judged over every CPU, not the cpu_set the pace starts into, as NodeLoadHigh judges it. A 15-min
+# load over that is no spike: starts admitted on the busy reading's dips between build bursts held
 # razer-laptop over the alert line (ar-11107, 2026-12-22: 39 sessions started there in 80 min).
 reads_busy() {
   [ -n "$1" ] || return 1
-  awk -v b="$1" -v c="$2" -v m="$MAX_LOAD" 'b + 0 < $1 + 0 && $3 + 0 <= m * c { ok = 1 } END { exit !ok }' "$DISPATCH_LOADAVG" 2>/dev/null
+  awk -v b="$1" -v c="$(env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc --all)" -v m="$MAX_LOAD" 'b + 0 < $1 + 0 && $3 + 0 <= m * c { ok = 1 } END { exit !ok }' "$DISPATCH_LOADAVG" 2>/dev/null
 }
 
-# pace_load <cores> -> "<load> <load1> <busy>": the load this machine's pace judges, the cores busy now
-# (cpu_busy) or the 1-min load average (reads_busy), then each reading ("-" for one unread). Load
+# pace_load <cores> -> "<load> <load1> <busy> <load15>": the load this machine's pace judges, the cores busy
+# now (cpu_busy) or the 1-min load average (reads_busy), then each reading ("-" for one unread). Load
 # average lags a spike by minutes and counts threads blocked in the kernel, which use no CPU: on
-# 2026-11-17 the 0.9 pace held 150+ runnable items for an hour with the CPU 66% idle (ar-2851). A CPU
-# at the pace, or waiting on its disks, reads busy too, and fleet-assess's HOLD still judges load average alone.
+# 2026-11-17 the 0.9 pace held 150+ runnable items for an hour with the CPU 66% idle (ar-2851). The busy
+# reading covers that only while the 15-min load is within the pace: a longer hold of that kind holds this
+# machine, where NodeLoadHigh reports it too, and the workers take the items. A CPU at the pace, or waiting
+# on its disks, reads busy too, and fleet-assess's HOLD still judges load average alone.
 pace_load() {
-  local load1 busy
-  load1=$(cut -d' ' -f1 "$DISPATCH_LOADAVG" 2>/dev/null)
+  local load1 load15 busy
+  read -r load1 _ load15 _ 2>/dev/null <"$DISPATCH_LOADAVG" || true
   busy=$(cpu_busy "$1"); busy=${busy%% *}
-  if reads_busy "$busy" "$1"; then
-    echo "$busy ${load1:--} $busy"
+  if reads_busy "$busy"; then
+    echo "$busy ${load1:--} $busy ${load15:--}"
   else
-    echo "${load1:-0} ${load1:--} ${busy:--}"
+    echo "${load1:-0} ${load1:--} ${busy:--} ${load15:--}"
   fi
 }
 
@@ -597,13 +600,13 @@ pace_load() {
 # cannot count (pending_load fails) hold too, as "load unknown: ...". Over the pace is `store over-pace`, which this
 # machine's gate (its load from pace_load) and each fleet worker's (its probe's 1-min load, host_why) read the same way.
 load_why() {
-  local load load1 busy cores starts pend
+  local load load1 busy load15 cores starts pend
   cores=$(pace_cores)
-  read -r load load1 busy < <(pace_load "$cores")
+  read -r load load1 busy load15 < <(pace_load "$cores")
   # Unknown starts hold the start (fail closed): read as none, a pass started into a load its starts had not shown yet.
   read -r starts pend < <(pending_load "$cores" 2>/dev/null) || { echo "load unknown: $(record_unread), so the starts of the last ${WAKE_SETTLE_MIN} min cannot be counted against the ${MAX_LOAD} pace"; return 0; }
   dispatch_store over-pace --max "$MAX_LOAD" "$load" "$cores" "$pend" &&
-    echo "load ${load}$([ "$busy" = - ] || echo " (1-min load $load1, $busy cores busy; the pace reads the lower while the 15-min load is within it)")$([ "$starts" = 0 ] || echo " plus $pend for $starts started in the last ${WAKE_SETTLE_MIN} min") on ${cores} cores is over the ${MAX_LOAD} pace"
+    echo "load ${load}$([ "$busy" = - ] || echo " (1-min load $load1, 15-min $load15, $busy cores busy; the pace reads the lower while the 15-min load is within it)")$([ "$starts" = 0 ] || echo " plus $pend for $starts started in the last ${WAKE_SETTLE_MIN} min") on ${cores} cores is over the ${MAX_LOAD} pace"
   return 0
 }
 
