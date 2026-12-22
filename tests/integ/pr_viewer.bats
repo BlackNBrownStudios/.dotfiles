@@ -101,6 +101,16 @@ JSON
   refute_output --partial "$G_ATTN"
 }
 
+@test "no CI reading keeps the PRs listed, their CI as ? and never as green or none" {
+  stub agent-core 'exit 64'
+  run --separate-stderr "$PR_VIEWER" --list
+  assert_success
+  assert_output --partial 'failing one'
+  assert_output --partial 'green one'
+  [ "$(grep -cF '[? CI]' <<<"$output")" = 3 ]
+  [[ "$stderr" == *'could not read CI for acme/widget'* ]]
+}
+
 @test "a failed check reads pending while another check of the PR is still queued (pr-ci.sh)" {
   # The reading calls a PR red only once every check finished, so a rerun whose jobs have not
   # expanded yet never flashes red; the cost is that a check stuck QUEUED hides the red.

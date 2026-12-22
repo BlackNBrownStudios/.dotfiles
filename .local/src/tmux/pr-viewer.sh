@@ -62,12 +62,13 @@ read_repos() {
 # python tries to parse the JSON as source. Env also keeps the old /tmp/pr-viewer-$$ scratch
 # directory (and its `rm -rf`) out of the picture entirely.
 _repo_rows() {
-  local repo="$1" json
+  local repo="$1" json read
   json="$(gh pr list -R "$repo" \
     --json number,title,createdAt,isDraft,reviewDecision,statusCheckRollup,url \
     --limit "$PR_LIMIT" --state open 2>/dev/null)" || return 0
   [ -n "$json" ] && [ "$json" != "[]" ] || return 0
-  json="$(pr_ci list <<<"$json")" || { panel_warn "could not read CI for $repo"; return 0; }
+  # No reading (a work machine has no agent-core) costs the CI column alone: a PR with no ci reads `?`.
+  if read="$(pr_ci list <<<"$json")"; then json=$read; else panel_warn "could not read CI for $repo"; fi
 
   PR_JSON="$json" python3 - "$repo" "$PR_TITLE_WIDTH" \
     "$C_SEL" "$C_DIM" "$C_OFF" "$G_ATTN" "$G_BUSY" "$G_OK" "$G_IDLE" <<'PYTHON'
@@ -108,7 +109,7 @@ def combined(ci, rev):
 
 rows = []
 for pr in prs:
-    ci = ci_glyph(pr.get('ci') or '')
+    ci = ci_glyph(pr['ci']) if 'ci' in pr else '?'
     rev = review_glyph(pr.get('reviewDecision') or '')
     draft = f' {c_dim}[draft]{c_off}' if pr.get('isDraft') else ''
     display = '  %s #%-5s %-*s %5s  [%s CI][%s Rev]%s' % (
