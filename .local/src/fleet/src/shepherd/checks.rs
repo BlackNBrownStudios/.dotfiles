@@ -115,7 +115,7 @@ pub fn improve_due() -> Vec<String> {
         .collect()
 }
 
-/// A row whose `overdue` verdict is set (fleet-sessions overdue_of holds the rule) and that can
+/// A row whose `overdue` verdict is set (sessions/tick.rs overdue holds the rule) and that can
 /// take a nudge now: WORKING, or NEEDS carrying on past its question, not mid-turn, not kept. No
 /// other line looks at a WORKING row (2026-11-03: agent-53 sat 22h at 0/4). The phase is the fact,
 /// so it is nudged once, and once that nudge is the verdict's escalate_min old with the phase
