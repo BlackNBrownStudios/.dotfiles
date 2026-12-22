@@ -1375,9 +1375,8 @@ reap_items() { [ -z "${REAP_SNAP+x}" ] || local ACTIVE_SNAP=$REAP_SNAP; item_ses
 # holds it too: a requeue drops session:, so it is a start between its two writes (start_record), with no started yet.
 # Only a review item.
 session_reused() {
-  [ "$1" = review ] && [ -n "$5" ] && [ -n "${REAP_SNAP:-}" ] && jq -n -e --arg s "$2:$3" --arg h "$4" --arg t "$5" --arg me "${FLEET_HOST:-}" \
-    --arg ids "${6:-}" '($ids | [splits(" +")] - [""]) as $mine | any(inputs; .session == $s and (.host // "" | if . == $me then "" else . end) == $h
-      and (.state == "queued" or (.started // "") > $t) and ([(.sessions // "") | splits(" +")] | any(IN($mine[])) | not))' <<<"$REAP_SNAP" >/dev/null 2>&1
+  [ "$1" = review ] && [ -n "$5" ] && [ -n "${REAP_SNAP:-}" ] && dispatch_store session-reused --me "${FLEET_HOST:-}" \
+    --session "$2:$3" --host "$4" --started "$5" --sessions "${6:-}" <<<"$REAP_SNAP" 2>/dev/null
 }
 
 # reap_once reads the active queue once for its loop, as pass_room reads one for its counts (ar-7539): the items
