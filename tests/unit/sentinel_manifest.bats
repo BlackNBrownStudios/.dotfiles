@@ -466,13 +466,16 @@ EOF
 @test "--strict refuses confirm: 1 on a probe of a synced store, whatever its confirm_why (ar-11187)" {
   # queue-plan-drift said "a line it prints stands until someone ticks the box"; the tick was in transit.
   local cmd
-  for cmd in 'agent-queue plan-drift' '"$HOME/.local/bin/agent-hold" aged' 'kblab ask list' 'ls ~/.agent/plans/x.md'; do
+  for cmd in 'agent-queue plan-drift' '"$HOME/.local/bin/agent-hold" aged' 'kblab ask list' \
+    'fleet-bench chain --check lag' 'fleet-dispatch class-starved' 'ls ~/.agent/plans/x.md' \
+    'grep -c x ~/.notes/lab/projects/agent-board.md' 'ls "$AGENT_STORE_DIR/queue"'; do
     legible; without probe; without target; without expect_status
     printf '%s\n' 'probe: command' "expect_cmd: >-" "  $cmd" 'confirm: 1' \
       'confirm_why: It compares two local stores, so a line stands until someone ticks the box.' >> "$M"
     run "$SM" validate --strict "$M"
     assert_failure
     assert_output --partial "a store synced between machines"
+    assert_output --partial "a window longer than two intervals"
     run "$SM" validate "$M"
     assert_success
     without confirm
