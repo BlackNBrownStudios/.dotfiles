@@ -54,10 +54,9 @@ fn write(c: &Call, file: &Path) -> Result<i32, String> {
             if !rows.is_empty() {
                 text.push('\n');
             }
-            let tmp = agent_core::files::with_suffix(file, &format!(".{}", std::process::id()));
             file.parent()
                 .map_or(Ok(()), std::fs::create_dir_all)
-                .and_then(|()| agent_core::files::replace_private(&tmp, file, text.as_bytes()))
+                .and_then(|()| agent_core::files::replace_private(file, text.as_bytes()))
                 .err()
                 .map(|e| e.to_string())
         }
