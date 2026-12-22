@@ -1025,6 +1025,19 @@ recut_brief() { printf 'Phase %s of the plan %s: %s. Read the plan whole, then d
   done
 }
 
+@test "add --plan moves a row to the line its words sit on when the plan has nothing else to queue (ar-11114)" {
+  story_notes
+  P="$SANDBOX/recut.md"
+  printf '# Recut\n\n## Phases\n\n- [x] one (#1)\n- [x] draw the hub page (#2)\n- [ ] port the writer\n' > "$P"
+  jq -n --arg old "$(recut_brief "$P" 2 "port the writer")" \
+    '{rows: [{project: "level", owner: "agent", id: "lv-5", state: "open", section: "tasks", tags: ["at/2027-01-05"], text: "lv-5", details: [$old]}], done: [], waiting: []}' > "$NOTES_FIXTURE/board.json"
+  run "$AQ" add --plan "$P" --project level --priority normal
+  assert_success
+  assert_output --partial "moved row lv-5 (recut-p3) from phases 2 to 3"
+  run grep -cE ' (add|drop) ' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+}
+
 @test "add --plan drops a queued item of a phase the re-cut plan lost with its row, and refuses while a started one runs (ar-11114)" {
   story_notes
   echo 20 > "$NOTES_FIXTURE/story.seq"

@@ -329,7 +329,7 @@ impl Run<'_> {
             self.settle_row(r)?;
         }
         self.after_gate()?;
-        if self.fresh.is_empty() && self.lost.is_empty() {
+        if self.fresh.is_empty() && self.lost.is_empty() && self.narrow.is_empty() {
             return Err(addops::die(self.nothing_fresh()));
         }
         for s in &self.fresh {
