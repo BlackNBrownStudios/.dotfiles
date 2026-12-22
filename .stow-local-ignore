@@ -6,6 +6,8 @@
 ^/CLAUDE\.md$
 ^/README\.md$
 ^/CHANGELOG\.md$
+# agent-land reads this repo's .agent-land files from git; nothing under $HOME does.
+^/\.agent-land$
 ^/\.local/src/installation_scripts$
 # The work-machine kit: work-deploy reads it from the checkout (docs/operations/work-machine.md).
 ^/work-machine$

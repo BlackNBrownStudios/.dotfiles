@@ -107,7 +107,7 @@ Every bash file of the agent system has one verdict here and an owner (ar-8548, 
 <!-- inventory -->
 | Tool or dir | Files | Verdict | Carried by | System |
 | --- | --- | --- | --- | --- |
-| `agent-land` | `gates.sh`, `outage.sh`, `redmain.sh` | Rust, `fleet` crate, `src/land/`; forge calls through agent-core `forge`; forge.sh is gone (P181) | plesa-wlak-me-through-expressive-hamster P117, P118, P119, P179, P180, P181 | dispatch |
+| `agent-land` | `gates.sh`, `redmain.sh` | Rust, `fleet` crate, `src/land/`; forge calls through agent-core `forge`; forge.sh (P181) and outage.sh (P118) are gone | plesa-wlak-me-through-expressive-hamster P117, P118, P119, P179, P180, P181 | dispatch |
 | `agent-land` | `checks.sh`, `item.sh` | Rust, `src/land/` | ar-8091 (P17) | dispatch |
 | `agent-land` | `overlay.sh` | Bash: git glue for the private overlay (fetch, worktree, push), run as a program once the entry goes | ar-8091 (P17) | dispatch |
 | `fleet-bench` | `board.sh`, `chain.sh`, `core.sh`, `kpi.sh`, `sample.sh`, `scorecard.sh` | Rust, `src/bench/`: the compute is there, and the gathering that stayed bash goes with the entry | ar-8112 (P38) | telemetry |
@@ -132,7 +132,6 @@ Every bash file of the agent system has one verdict here and an owner (ar-8548, 
 | `project-map` | `scaffold.sh` | Bash: git and template copies for the bash `project-map add --scaffold` | stays | notes |
 | `.local/src` | `profile-switch` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
 | `.local/src/agent-land` | `agent-land` | Rust, `src/land/`: the entry goes with its libs | ar-8091 (P17) | dispatch |
-| `.local/src/agent-land` | `outage-run.sh` | Bash: glue, runs outside programs or our tools as programs, with no store logic | stays | dispatch |
 | `.local/src/agent-run` | `agentctl-run`, `sandbox-hold` | Bash: glue, runs outside programs or our tools as programs, with no store logic | stays | dispatch |
 | `.local/src/agent-web` | `seat-check` | Bash: glue, runs outside programs or our tools as programs, with no store logic | stays | telemetry |
 | `.local/src/agent-web` | `deploy-check`, `shot-time.sh` | Bash: glue, runs outside programs or our tools as programs, with no store logic | stays | views |
