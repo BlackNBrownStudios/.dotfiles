@@ -203,18 +203,18 @@ sandbox_real_tools() {
 # sandbox_split_tool <tool> [shared] -> the real tool of a split folder (.local/src/<tool>/) in $SANDBOX: the folder copied to
 # $SANDBOX/src/<tool> and $SANDBOX/bin/<tool> linking to its entry, the layout the repo has, so the entry finds its
 # libs and its sibling tools in $SANDBOX/bin. A copy, never a link into the repo: a test that restubs it must not write through.
-# A tool whose tracked .local/bin link points at a Rust front (.local/src/fleet/target/release/<tool>) gets that layout instead:
-# the built front at $SANDBOX/src/fleet/target/release and $SANDBOX/bin/<tool> a launcher of it, so the front finds the
+# A tool whose tracked .local/bin link points at a Rust front (.local/src/target/release/<tool>, the workspace build) gets that
+# layout instead: the built front at $SANDBOX/src/target/release and $SANDBOX/bin/<tool> a launcher of it, so the front finds the
 # copied entry as it finds the checkout's, and the entry's calls of "$SPLIT_BIN/<tool> store" reach the binary, not the bash.
 # Only a folder with a bash entry is copied: agent-queue's (docs/, migrate/) and agent-core's crate source are read by
 # nothing in a sandbox, and bats keeps every test's directory in the 1g /tmp until the run ends (ar-10898 follow-up).
 sandbox_split_tool() {
-  local front="fleet/target/release/$1"
+  local front="target/release/$1"
   mkdir -p "$SANDBOX/src" "$SANDBOX/bin"
   rm -rf "${SANDBOX:?}/src/$1"
   if [ -f "$REPO_ROOT/.local/src/$1/$1" ]; then
     # Without the crate's cargo build dir: agent-core's target/ (about 240 MB) went into every test's sandbox and
-    # filled the 8 GB /tmp tmpfs in one bats run (2026-12-20, ar-10898). The front is laid out from fleet's own target below.
+    # filled the 8 GB /tmp tmpfs in one bats run (2026-12-20, ar-10898). The front is laid out from the workspace's target below.
     tar -C "$REPO_ROOT/.local/src" --exclude="$1/target" -cf - "$1" | tar -C "$SANDBOX/src" -xf -
     # A traced run (tests/run-bats.sh FN_TRACE) records a frame of the copy as the repo file it copies
     # (PICK_TRACE_COPIES, tests/helpers/fn-trace/hook.bash): without it a test that runs the copy reached no function in the map.
@@ -233,7 +233,7 @@ sandbox_split_tool() {
     if [ "${2:-}" = shared ] && [ ! -x "$REPO_ROOT/.local/src/$front" ]; then
       # No built front (a run that is not CI's: the overlay gate runs registry suites that never call
       # the tool). Setup must not need the build, a call of it must: the launcher fails loud, never falls back to the bash.
-      printf '#!/bin/sh\necho "%s: the Rust front is not built (cargo build --release -p fleet, in .local/src/fleet)" >&2\nexit 127\n' "$1" > "$SANDBOX/bin/$1"
+      printf '#!/bin/sh\necho "%s: the Rust front is not built (cargo build --release -p fleet, in .local/src)" >&2\nexit 127\n' "$1" > "$SANDBOX/bin/$1"
     else
       # A front is about 6 MB, in a /tmp that is memory and keeps each test's directory until the run ends (integ 3/6
       # ran it out at test 542, unit 2/52 at about 128 tests): one copy a run, hard linked into each sandbox. A hard

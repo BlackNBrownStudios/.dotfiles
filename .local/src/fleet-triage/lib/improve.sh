@@ -152,7 +152,7 @@ improve_list() {
 # improve_check: retro's read of each live claim. A row closed with a PR, or an item moved to done
 # with one, BENCH_EFFECT_DAYS or more ago gets a verdict from the KPI's 7d value now against the
 # claim's (move, the bound gives the direction); one closed with no PR, dropped, a dup or cancelled
-# is unproven; one still open stays live. Regressed files one #high find-the-cause row and claims it;
+# is unproven; one still open stays live. Regressed files one #high find-the-cause row and claims it when the add gives an id;
 # flat and unproven end the claim, so the pick names the KPI again. Leaves IMPROVE_LINE (the outcome
 # part), IMPROVE_WHY (when nothing was checked) and IMPROVE_FAIL.
 # A row close's marker holds a bare `pr:N`, so the verdict's pr is the done queue item that landed
@@ -202,8 +202,8 @@ improve_check() {
       # bounded: a numeric setting
       id=$(improve_add "$text" "$(jq -r --argjson d "$BENCH_EFFECT_DAYS" \
         '"check: kpi \(.kpi) from \(.after) (\(.bound) \(.threshold)), read \($d)d after the PR lands; kpi-thresholds is not edited"' <<<"$line")" runtime-fault "kpi:$(jq -r .kpi <<<"$line")") || rc=$?
-      # 4: the row waits in the outbox with no id to claim, so its verdict stays unrecorded and a later pass reads it again.
-      case $rc in 0|3) ;; 4) continue ;; *) IMPROVE_FAIL="the find-the-cause row for $(jq -r .subject <<<"$line") failed"; return 1 ;; esac
+      # 3 (a twin is open) and 4 (the row waits in the outbox) print no id: the verdict still ends this claim, or each pass files the row again (ar-10995).
+      case $rc in 0|3|4) ;; *) IMPROVE_FAIL="the find-the-cause row for $(jq -r .subject <<<"$line") failed"; return 1 ;; esac
     fi
     printf '%s\n' "$line" >> "$EFFECT"
     [ -z "$id" ] || improve_claim_write "$id" "$(jq -c '{kpi, value: .after, threshold, bound}' <<<"$line")"
