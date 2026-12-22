@@ -48,6 +48,8 @@ pub mod starve;
 #[cfg(feature = "front")]
 pub mod stats;
 pub mod status;
+#[cfg(feature = "front")]
+pub mod suggest;
 pub mod sys;
 pub mod trainee;
 pub mod validate;
