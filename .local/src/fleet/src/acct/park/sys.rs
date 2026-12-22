@@ -8,6 +8,7 @@ use super::text::{dialog_choice, Dest, Shell};
 use crate::acct::accounts::{env_set, stdout_of, Ctx};
 use crate::acct::{core, launch};
 use crate::json::{self, Value};
+use crate::queue;
 use crate::store::text::cut;
 use agent_core::account::env_of;
 use agent_core::files::{flock_within, Mode};
@@ -556,6 +557,17 @@ pub fn pwd_base() -> String {
     p.rsplit('/').next().unwrap_or("").to_string()
 }
 
+/// The slug of the newest live queue item session `sid` works; None when it works none or the queue
+/// cannot be read.
+pub fn live_item(sid: &str) -> Option<String> {
+    if sid.is_empty() {
+        return None;
+    }
+    let mine = queue::TOOL.call(&["mine", "--sid", sid, "--newest"]).run();
+    let slug = mine.out.trim_end();
+    (mine.rc == 0 && !slug.is_empty()).then(|| slug.to_string())
+}
+
 /// Park, move and unpark change the fleet the way a hold does, so each pages low with a
 /// `park: <key>` title and writes a line on the audit log, which keeps the history (the ledger is
 /// removed on unpark). With an action (`parked`, `unparked`) it is also a dispatch step on the
@@ -584,16 +596,7 @@ pub fn record(key: &str, msg: &str, action: Option<&str>, sid: &str) {
     let act = action.map_or("park.dropped".to_string(), |a| format!("session.{a}"));
     audit_append(&by, &act, key, msg);
     let Some(action) = action else { return };
-    let item = if sid.is_empty() {
-        String::new()
-    } else {
-        stdout_of(
-            Command::new("agent-queue")
-                .args(["mine", "--sid", sid, "--newest"])
-                .stderr(Stdio::null()),
-        )
-        .unwrap_or_default()
-    };
+    let item = live_item(sid).unwrap_or_default();
     crate::queue::itemevent::chain_event(
         "dispatch",
         action,
