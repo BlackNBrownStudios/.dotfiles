@@ -86,8 +86,9 @@ pub struct Eval {
     pub landed_n: u64,
     pub redo: u64,
     pub reverts: u64,
-    /// None when fleet-bench priced none of the row's items (a run type with no cost source), never $0.
-    pub cost_usd: Option<f64>,
+    /// The real work's dollars, canary spend left out (the row's `cost_usd` holds both). None when
+    /// fleet-bench priced none of the row's work items (a run type with no cost source), never $0.
+    pub work_usd: Option<f64>,
     /// The landed items with a known cost, what cost per PR divides by.
     pub priced: u64,
     /// `list`, `gateway`, `mixed` or `-`.
