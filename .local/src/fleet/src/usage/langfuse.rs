@@ -35,46 +35,12 @@ fn key_file() -> Result<String, String> {
         .strip_prefix("~/")
         .map_or_else(|| path.clone(), |r| format!("{}/{r}", crate::var("HOME"))))
 }
-/// LF_CURL is shlex words: quotes group without expansion.
 fn command_words(text: &str) -> Result<Vec<String>, String> {
-    let (mut words, mut word, mut quote, mut started) = (vec![], String::new(), None, false);
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        match (quote, c) {
-            (None, ' ' | '\t' | '\r' | '\n') => {
-                if started {
-                    words.push(std::mem::take(&mut word));
-                    started = false;
-                }
-            }
-            (None, '\'' | '"') => {
-                quote = Some(c);
-                started = true;
-            }
-            (Some(q), c) if q == c => quote = None,
-            (None, '\\') => {
-                word.push(chars.next().ok_or("LF_CURL: trailing escape")?);
-                started = true;
-            }
-            (Some('"'), '\\') => {
-                if chars.peek().is_some_and(|c| matches!(c, '"' | '\\')) {
-                    word.push(chars.next().unwrap());
-                } else {
-                    word.push(c);
-                }
-            }
-            _ => {
-                word.push(c);
-                started = true;
-            }
-        }
-    }
-    if quote.is_some() {
-        return Err("LF_CURL: unclosed quote".into());
-    }
-    if started {
-        words.push(word);
-    }
+    use super::command_words::{self, SplitError};
+    let words = command_words::split(text).map_err(|why| match why {
+        SplitError::TrailingEscape { quoted: false } => "LF_CURL: trailing escape",
+        _ => "LF_CURL: unclosed quote",
+    })?;
     if words.is_empty() {
         return Err("LF_CURL: empty command".into());
     }
@@ -712,7 +678,13 @@ mod tests {
             command_words("'a b' --opt \"$HOME\" c\\ d").unwrap(),
             vec!["a b", "--opt", "$HOME", "c d"]
         );
-        assert!(command_words("'unclosed").is_err());
-        assert!(command_words("").is_err());
+        for (text, error) in [
+            ("'unclosed", "LF_CURL: unclosed quote"),
+            ("\"trailing\\", "LF_CURL: unclosed quote"),
+            ("trailing\\", "LF_CURL: trailing escape"),
+            ("", "LF_CURL: empty command"),
+        ] {
+            assert_eq!(command_words(text), Err(error.into()), "{text}");
+        }
     }
 }
