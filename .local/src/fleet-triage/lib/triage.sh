@@ -42,9 +42,10 @@ say_outbox() {
 }
 
 # A tripped watch or firing alert (a kind) with no open row (its row waits in the outbox, or was refused) gets no item;
-# said, since a silent skip left playground-nightly with no row, no item and no log line (ar-8684).
+# said, since a silent skip left playground-nightly with no row, no item and no log line (ar-8684). One an open row
+# covers (UPSERT_COVERED) has a row, which board_upsert said.
 say_rowless() {
-  [ -z "$1" ] || [ -n "$2" ] || say "triage: ${3:0:60} has no open board row, so no red item yet"
+  [ -z "$1" ] || [ -n "$2" ] || awk -F'\t' -v k="$3" '$1 == k { f = 1 } END { exit !f }' <<<"${UPSERT_COVERED:-}" || say "triage: ${3:0:60} has no open board row, so no red item yet"
 }
 
 # board_upsert <rows: key TAB text TAB priority[ TAB route TAB members], one a line> keeps exactly one open agent-board row
@@ -62,8 +63,10 @@ say_rowless() {
 # alerts on one label, or one alert on two hosts, were twins, and the second had no row for days); an
 # exit 3 with the owning item's line on stdout is a live queue item that owns the red's cause
 # (`agent-queue owner-check`, ar-9810): said, counted in UPSERT_OWNED and no write. Any other exit 3
-# is a red with no row, and no item, since triage_promote queues its cause's row: a failed write,
-# never filed. A key with no open row but one with its cause closed in the board
+# is a twin of an open row the board's list leaves out, as the key's own row parked in `## Waiting` behind an
+# `#after/`: the row notes names on stderr covers the red, so it is said by id, kept in UPSERT_COVERED and no write
+# (ar-11377: two parked rows failed every pass of 2026-12-22). A refusal that names no row leaves a red with no
+# row, and no item, since triage_promote queues its cause's row: a failed write, never filed. A key with no open row but one with its cause closed in the board
 # feed's window (upsert_closed) has that row reopened and its text refreshed, never a new row: a
 # cause that is red again is the same work (alertmanager-fleet was filed 27 times in 7 days,
 # 2026-11-18); the reopen's own `reopened:` stamp is the trip's history, so it writes no detail line
@@ -77,14 +80,14 @@ say_rowless() {
 # with its cause. A twin a race left open on the cause (ar-5690) is dropped as a dup of that row, its
 # children moving under it; a twin being done is left and said.
 # Leaves the counts in UPSERT_ADDED, UPSERT_EDITED, UPSERT_REOPENED, UPSERT_DROPPED, UPSERT_CAPPED and
-# UPSERT_OWNED and the failed keys in UPSERT_FAILED, which upsert_report reports FAILED, so every
+# UPSERT_OWNED, each covered key and its row's id in UPSERT_COVERED (upsert_twin) and the failed keys in UPSERT_FAILED, which upsert_report reports FAILED, so every
 # caller ends with upsert_report;
 # status 1 only when the board cannot be read, 2 when the upsert lock stays held (nothing is written).
 # The read of the board and the writes after it are one section under BENCH_UPSERT_LOCK: the timed
 # runner and every dispatch pass run triage, and two of them reading before either added filed the
 # same key twice, then dropped one as a dup (2026-11-25: 45 same-day dup drops of check rows, ar-6078).
 board_upsert() {
-  local board closed bare tag human p c text pri more m why have hid twin id rc out added=0 edited=0 reopened=0 dropped=0 capped=0 owned=0 failed=() twins=() detail=() split mem=() sym=()
+  local board closed bare tag human p c text pri more m why have hid twin id rc out added=0 edited=0 reopened=0 dropped=0 capped=0 owned=0 failed=() twins=() detail=() split mem=() sym=() err=$BENCH_UPSERT_LOCK.err   # an add's stderr, one writer at a time under the lock
   upsert_zero
   upsert_lock_take || { say "$UPSERT_LOCK_WHY"; report_outcome FAILED "$UPSERT_LOCK_WHY"; return 2; }
   board=$(board_key_rows "$KPI_BOARD") || { upsert_lock_drop; report_outcome FAILED "$KPI_BOARD agent board unreadable"; return 1; }
@@ -128,10 +131,12 @@ board_upsert() {
     fi
     if [ -z "$have" ]; then
       rc=0 why=$(upsert_why "$p" "$pri")
-      out=$(AGENTCTL_NAME="$TRIAGE_WRITER" $BENCH_NOTES_CMD ptask "$KPI_BOARD" --owner agent add "$text $pri" "${detail[@]}" "${sym[@]}" ${why:+--why "$why"} --origin "$TRIAGE_WRITER" --cause "$c" --key "$p") || rc=$?
+      out=$(AGENTCTL_NAME="$TRIAGE_WRITER" $BENCH_NOTES_CMD ptask "$KPI_BOARD" --owner agent add "$text $pri" "${detail[@]}" "${sym[@]}" ${why:+--why "$why"} --origin "$TRIAGE_WRITER" --cause "$c" --key "$p" 2>"$err") || rc=$?
+      cat "$err" >&2
       case $rc in
         0) added=$((added + 1)) ;;
-        3) if upsert_owned "$p" "$out"; then owned=$((owned + 1)); else failed+=("$p"); fi ;;
+        3) if [ -n "$out" ]; then say "$p: live item $(cut -f2 <<<"$out") owns its cause, so no new row"; owned=$((owned + 1))
+           else upsert_twin "$err" "${mem[@]%%$'\t'*}" || failed+=("$p"); fi ;;
         # Any board refusal (exit 6): the red waits for a later pass, and is no failure.
         6) say "$p: the board's daily cap holds this row; the next pass tries it again"; capped=$((capped + 1)) ;;
         4) say_outbox "$p" "$out" ;;
@@ -145,6 +150,7 @@ board_upsert() {
       upsert_edit "$hid" "$p" "${sym[@]}"; case $? in 0) edited=$((edited + 1)) ;; 1) failed+=("$p") ;; esac
     fi
   done <<<"$1"
+  rm -f "$err"
   upsert_lock_drop
   UPSERT_ADDED=$added; UPSERT_EDITED=$edited; UPSERT_REOPENED=$reopened; UPSERT_DROPPED=$dropped; UPSERT_CAPPED=$capped; UPSERT_OWNED=$owned
   UPSERT_FAILED=$(IFS=';'; echo "${failed[*]}")
@@ -241,19 +247,20 @@ upsert_lock_take() {
 
 upsert_lock_drop() { [ -z "${UPSERT_LOCK_FD:-}" ] || exec {UPSERT_LOCK_FD}>&-; UPSERT_LOCK_FD=; }
 
-# upsert_owned <key> <stdout of a refused add>: says why the add of <key> exited 3 and succeeds when a
-# live queue item owns its cause (the door printed that item's line, ar-9810); a refusal that printed
-# nothing is a near twin of another open row, so the red has no row (ar-4296) and it fails.
-upsert_owned() {
-  if [ -n "$2" ]; then
-    say "$1: live item $(cut -f2 <<<"$2") owns its cause, so no new row"
-  else
-    say "$1: the board took it for a twin of another open row, so it has no row"; return 1
-  fi
+# upsert_twin <stderr of a refused add> <key>...: the add of the first key exited 3 as a twin. Says the id of the open
+# row notes named (the row's line, marker and all, ends the refusal) and adds "key TAB id" to UPSERT_COVERED for each
+# key, the group's other members too. The add passes its cause and key, so that row is this red's, never another
+# alert's (ar-4296). Status 1 when the refusal names no row: nothing then shows the red is held.
+upsert_twin() {
+  local id k
+  id=$(sed -nE '/^(already open|near-duplicate of an open row) on /s/.*<!-- ([^>]* )?id:([^ ]+).*/\2/p' "$1" | awk 'NR == 1')
+  [ -n "$id" ] || { say "$2: the board took it for a twin of another open row and named none, so it has no row"; return 1; }
+  say "triage: open row $id covers $2, so no new row"
+  for k in "${@:2}"; do UPSERT_COVERED+="$k"$'\t'"$id"$'\n'; done
 }
 
 # upsert_zero: the counts board_upsert leaves, all zero: a pass that writes nothing reports them.
-upsert_zero() { UPSERT_ADDED=0; UPSERT_EDITED=0; UPSERT_REOPENED=0; UPSERT_DROPPED=0; UPSERT_CAPPED=0; UPSERT_OWNED=0; UPSERT_FAILED=; }
+upsert_zero() { UPSERT_ADDED=0; UPSERT_EDITED=0; UPSERT_REOPENED=0; UPSERT_DROPPED=0; UPSERT_CAPPED=0; UPSERT_OWNED=0; UPSERT_COVERED=; UPSERT_FAILED=; }
 
 # upsert_report <rows> [more]: the one line and the outcome after board_upsert; NOOP when it wrote
 # nothing, FAILED and status 1 when a row's write failed (UPSERT_FAILED). A failure is the last line,
@@ -264,6 +271,7 @@ upsert_report() {
   [ "${UPSERT_DROPPED:-0}" -eq 0 ] || did+=", $UPSERT_DROPPED twins dropped"
   [ "${UPSERT_CAPPED:-0}" -eq 0 ] || did+=", $UPSERT_CAPPED held by the board's daily cap"
   [ "$UPSERT_OWNED" -eq 0 ] || did+=", $UPSERT_OWNED owned already"
+  [ -z "${UPSERT_COVERED:-}" ] || did+=", covered by open row $(cut -f2 <<<"${UPSERT_COVERED%$'\n'}" | awk '!s[$0]++' | paste -sd' ')"
   did+="${2:+, $2}"
   say "$(grep -c . <<<"$1") rows due: $did"
   if [ -n "${UPSERT_FAILED:-}" ]; then
@@ -271,7 +279,7 @@ upsert_report() {
     report_outcome FAILED "board write failed for $UPSERT_FAILED; $did"
     return 1
   elif [ $((UPSERT_ADDED + UPSERT_EDITED + ${UPSERT_REOPENED:-0} + ${UPSERT_DROPPED:-0})) -eq 0 ] && [ -z "${2:-}" ]; then
-    if [ $((${UPSERT_CAPPED:-0} + UPSERT_OWNED)) -eq 0 ]; then report_outcome NOOP "every row already current"; else report_outcome NOOP "$did"; fi
+    if [ $((${UPSERT_CAPPED:-0} + UPSERT_OWNED)) -eq 0 ] && [ -z "${UPSERT_COVERED:-}" ]; then report_outcome NOOP "every row already current"; else report_outcome NOOP "$did"; fi
   else
     report_outcome WORKED "$did"
   fi

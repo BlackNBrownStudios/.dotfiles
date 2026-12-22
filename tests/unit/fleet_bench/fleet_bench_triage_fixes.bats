@@ -1185,9 +1185,36 @@ final_item() {
   refute_output --partial FAILED
 }
 
-# ar-4296: an add runs only for a key with no open row and passes that key, so a twin refusal (exit 3)
-# leaves this red with no row and no item: a failed write, never counted filed.
-@test "triage: a check row the board takes for another row's near twin is a failed write, not filed" {
+# ar-11377: a red's own row parked in `## Waiting` is not on the board's list, so triage adds it and notes refuses the
+# twin, naming the row on stderr. Two such rows failed every dispatch pass of 2026-12-22.
+@test "triage: a red the board refuses as a twin of an open row it names is covered: the row's id is said and the pass is not FAILED" {
+  log_triage_setup
+  lock_route
+  watch links TRIP -25200 high
+  route 'watch.: (links) tripped' agent fix-red 'fix the links'
+  cat > "$SANDBOX/bin/notes-twin" <<'NT'
+#!/usr/bin/env bash
+[ "$5" = add ] && [[ "$6" == *"check(watch): links"* ]] && {
+  echo 'already open on /x/README.md by cause check.watch:links+tripped+since: - [ ] #from/fleet-bench check(watch): links tripped since 2026-10-01 #after/hc-2328 <!-- id:ar-777 filed:2026-10-01 cause:check.watch:links+tripped+since origin:fleet-bench -->' >&2; exit 3; }
+exec notes "$@"
+NT
+  chmod +x "$SANDBOX/bin/notes-twin"
+  BENCH_NOTES_CMD=notes-twin run "$SUBJECT_TRIAGE" triage
+  assert_success
+  assert_output --partial 'triage: open row ar-777 covers check(watch): links tripped since, so no new row'
+  assert_output --partial 'covered by open row ar-777'
+  refute_output --partial 'board write failed'
+  # it has a row, so it is not said to have none, and its gate keeps it: no red item
+  refute_output --partial 'check(watch): links tripped since has no open board row'
+  run grep -c 'links' "$PLOG"
+  assert_output 0
+  run outcome
+  refute_output --partial FAILED
+}
+
+# ar-4296: an add runs only for a key with no open row and passes that key, so a twin refusal (exit 3) that names
+# no row leaves this red with no row and no item: a failed write, never counted filed.
+@test "triage: a check row the board takes for a twin of a row it does not name is a failed write, not filed" {
   log_triage_setup
   lock_route
   watch links TRIP -25200 high
@@ -1195,7 +1222,7 @@ final_item() {
   printf '#!/usr/bin/env bash\n[ "$5" = add ] && [[ "$6" == *"check(watch): links"* ]] && { echo "near-duplicate of an open row" >&2; exit 3; }\nexec notes "$@"\n' > "$SANDBOX/bin/notes-twin"
   chmod +x "$SANDBOX/bin/notes-twin"
   BENCH_NOTES_CMD=notes-twin run "$SUBJECT_TRIAGE" triage
-  assert_output --partial "check(watch): links tripped since: the board took it for a twin of another open row, so it has no row"
+  assert_output --partial "check(watch): links tripped since: the board took it for a twin of another open row and named none, so it has no row"
   assert_output --partial 'board write failed for check(watch): links tripped since'
   refute_output --partial "held by the board's daily cap"
   run outcome
