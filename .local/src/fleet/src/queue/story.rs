@@ -298,6 +298,15 @@ pub(super) fn board_all(n: &dyn Notes) -> Option<Value> {
     json::parse(&out)
 }
 
+/// [`board_all`] with the rows of each sheet's `## Waiting` after the board's own: a plan's gated
+/// phases wait there, and the plain feed leaves them out (ar-11114).
+pub(super) fn board_waiting(n: &dyn Notes) -> Option<Value> {
+    let (rc, out) = call(n, "", &["board", "--json", "--waiting"]);
+    let v = json::parse(&out).filter(|_| rc == 0)?;
+    let rows = ["rows", "waiting"].map(|k| v.at(k).items().to_vec());
+    Some(Value::obj(vec![("rows", Value::Arr(rows.concat()))]))
+}
+
 /// The slug of the first live item that works `board:id`, as live_owner's first line named it.
 pub fn row_owner(items: &[Item], row: &str, own_plan: &str) -> Result<Option<String>, String> {
     let q = super::owners::Ask {
