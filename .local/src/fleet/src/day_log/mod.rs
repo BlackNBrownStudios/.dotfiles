@@ -125,7 +125,7 @@ fn load(path: &str) -> Value {
 }
 
 /// `.[k]` as an object's text, empty for null.
-fn str_of<'a>(v: &'a Value, key: &str) -> &'a str {
+fn str_at<'a>(v: &'a Value, key: &str) -> &'a str {
     v.at(key).as_str().unwrap_or("")
 }
 

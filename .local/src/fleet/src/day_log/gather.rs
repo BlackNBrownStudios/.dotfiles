@@ -3,7 +3,7 @@
 //! `enrich` then adds `work`, `agents` and `ci` to. A source that cannot be read keeps the previous
 //! record's value and is named in `.unreadable`. Deterministic, no model.
 
-use super::{epoch, local, run, settings, str_of, words};
+use super::{epoch, local, run, settings, str_at, words};
 use crate::json::{self, Value};
 use agent_core::caller::base;
 
@@ -93,15 +93,15 @@ fn store_prs(
     let Value::Arr(rows) = json::parse(&got.text())? else {
         return None;
     };
-    let mine = |pr: &&Value| authors.contains(&str_of(pr, "author").to_lowercase());
+    let mine = |pr: &&Value| authors.contains(&str_at(pr, "author").to_lowercase());
     let inside = |pr: &&Value| {
         bounds.is_none_or(|(from, to)| {
-            let t = epoch(str_of(pr, "merged_at")).unwrap_or(-1.0);
+            let t = epoch(str_at(pr, "merged_at")).unwrap_or(-1.0);
             t >= from as f64 && t < to as f64
         })
     };
     let shape = |pr: &Value| {
-        let repo = Value::obj(vec![("name", text(base(str_of(pr, "repo"))))]);
+        let repo = Value::obj(vec![("name", text(base(str_at(pr, "repo"))))]);
         Value::obj(vec![
             ("number", pr.at("number").clone()),
             ("title", pr.at("title").clone()),
@@ -397,19 +397,7 @@ pub(super) fn build(mut i: Inputs, project: impl Fn(&str) -> String) -> Value {
     let unreadable = unreadable(&i);
     let merged = merged_list(&i, &project);
     let state = live.map(|l| &l.state).filter(|s| s.truthy());
-    let open = match live.and_then(|l| l.open.as_ref()) {
-        Some(found) => {
-            let sessions = state.map_or(&[][..], |s| s.at("sessions").items());
-            let rows: Vec<Value> = found
-                .iter()
-                .map(|pr| open_row(pr, sessions, &i.groups, &project))
-                .collect();
-            let mut rows = json::sort_by(rows, |r| r.at("updated_at").clone());
-            rows.reverse();
-            Value::Arr(rows)
-        }
-        None => prev.at("open").clone(),
-    };
+    let open = open_list(&i, state, &project);
     let next = match state {
         Some(s) => next_rows(s, &i.groups),
         None => prev.at("next").clone(),
@@ -507,7 +495,7 @@ fn merged_list(i: &Inputs, project: &impl Fn(&str) -> String) -> Value {
         prev.at("merged")
             .items()
             .iter()
-            .filter(|p| stale_repos.contains(&str_of(p, "repo")))
+            .filter(|p| stale_repos.contains(&str_at(p, "repo")))
             .cloned(),
     );
     let key = |r: &Value| {
@@ -522,6 +510,21 @@ fn merged_list(i: &Inputs, project: &impl Fn(&str) -> String) -> Value {
         .filter_map(|g| g.into_iter().next())
         .collect();
     Value::Arr(json::sort_by(one, |r| r.at("merged_at").clone()))
+}
+
+/// The open PRs, the latest updated first; the last record's when they are not read.
+fn open_list(i: &Inputs, state: Option<&Value>, project: &impl Fn(&str) -> String) -> Value {
+    let Some(found) = i.live.as_ref().and_then(|l| l.open.as_ref()) else {
+        return i.prev.at("open").clone();
+    };
+    let sessions = state.map_or(&[][..], |s| s.at("sessions").items());
+    let rows: Vec<Value> = found
+        .iter()
+        .map(|pr| open_row(pr, sessions, &i.groups, project))
+        .collect();
+    let mut rows = json::sort_by(rows, |r| r.at("updated_at").clone());
+    rows.reverse();
+    Value::Arr(rows)
 }
 
 fn fleet(live: Option<&Live>, prev: &Value) -> Value {
@@ -551,11 +554,11 @@ fn pr_cells(
 }
 
 fn merged_row(pr: &Value, by: &Value, groups: &Groups, project: &impl Fn(&str) -> String) -> Value {
-    let repo = str_of(pr.at("repository"), "name");
+    let repo = str_at(pr.at("repository"), "name");
     let item = by.at(&format!("{repo}#{}", pr.at("number").text()));
     let sc = match item.at("area") {
         v if v.truthy() => v.text(),
-        _ => scope(str_of(pr, "title")).to_string(),
+        _ => scope(str_at(pr, "title")).to_string(),
     };
     let mut row = pr_cells(pr, repo, project);
     row.extend([
@@ -574,15 +577,15 @@ fn open_row(
     groups: &Groups,
     project: &impl Fn(&str) -> String,
 ) -> Value {
-    let repo = str_of(pr.at("repository"), "name");
+    let repo = str_at(pr.at("repository"), "name");
     let number = pr.at("number").text();
     let worktree = format!("{repo}-");
     let holder = sessions.iter().find(|s| {
-        let dir = base(str_of(s, "cwd"));
+        let dir = base(str_at(s, "cwd"));
         s.at("pr").as_str() == Some(number.as_str()) && (dir == repo || dir.starts_with(&worktree))
     });
     let who = holder.map_or(Value::Null, |s| {
-        let t = window(str_of(s, "target"));
+        let t = window(str_at(s, "target"));
         match t.strip_prefix(&worktree).unwrap_or(t) {
             "" => text(t),
             slug => text(slug),
@@ -614,7 +617,7 @@ fn next_rows(state: &Value, groups: &Groups) -> Value {
             s.at("finished") != &Value::Bool(true) && phase.truthy() && phase.as_str() != Some("-")
         })
         .map(|s| {
-            let dir = base(str_of(s, "cwd"));
+            let dir = base(str_at(s, "cwd"));
             let area = match groups.area_of(dir) {
                 Some(a) => text(a),
                 None => s.or("project", &text(dir)).clone(),
@@ -622,7 +625,7 @@ fn next_rows(state: &Value, groups: &Groups) -> Value {
             Value::obj(vec![
                 ("area", area),
                 ("project", s.at("project").clone()),
-                ("who", text(window(str_of(s, "target")))),
+                ("who", text(window(str_at(s, "target")))),
                 ("phase", s.at("next_phase").clone()),
                 ("done", s.at("phases_done").clone()),
                 ("total", s.at("phases_total").clone()),
@@ -646,7 +649,7 @@ fn waiting(state: &Value, questions: &str) -> Value {
         .filter(|s| s.at("bucket").as_str() == Some("NEEDS"))
         .map(|s| {
             Value::obj(vec![
-                ("who", text(window(str_of(s, "target")))),
+                ("who", text(window(str_at(s, "target")))),
                 ("reason", s.at("reason").clone()),
                 ("idle_min", s.at("idle_min").clone()),
             ])
