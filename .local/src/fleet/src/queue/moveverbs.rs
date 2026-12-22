@@ -19,7 +19,8 @@ use super::events::{self, Ask};
 use super::itemevent::{self, Event};
 use super::setverbs::{env, exclusive, find, transition, who};
 use super::{
-    cli, closerows, gate, hold, outcome, phaseresolve, redclose, store, story, takes, writers,
+    cli, closerows, gate, hold, outcome, phaseresolve, plantick, redclose, store, story, takes,
+    writers,
 };
 use crate::call::{Call, EX_TEMPFAIL};
 use crate::clock;
@@ -28,7 +29,7 @@ use crate::store::set::{pair, write_header, Pair};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const MOVE_USAGE: &str = "usage: agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--why text] [--as done|duplicate|moot] [--ask id] [--if state]";
+const MOVE_USAGE: &str = "usage: agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--why text] [--as done|duplicate|moot] [--ask id] [--if state] [--tick]";
 /// The exit of a move whose `--if` state no longer holds: the caller read the item a moment ago, and it
 /// moved on since.
 const EX_MOVED_ON: i32 = 3; // mechanism: the exit contract move --if's callers read
@@ -169,6 +170,8 @@ pub(super) struct Move {
     pub(super) why: String,
     pub(super) ask: String,
     pub(super) as_: String,
+    /// `--tick`: the close ticks each plan box it landed (plantick), for a closer no agent-land follows.
+    pub(super) tick: bool,
 }
 
 /// move's words, each checked as the bash parsed them. Err is the refusal.
@@ -190,7 +193,13 @@ fn move_args(args: &[String], ends: &Ends) -> Result<Move, String> {
         ("--ask", "--ask needs an ask id"),
         ("--as", "--as needs done, duplicate or moot"),
     ];
-    for (flag, v) in flag_values(&args[2..], &need, MOVE_USAGE)? {
+    // --tick takes no value, so it leaves before the pairs are read.
+    let mut pairs = args[2..].to_vec();
+    if let Some(i) = pairs.iter().position(|a| a == "--tick") {
+        pairs.remove(i);
+        m.tick = true;
+    }
+    for (flag, v) in flag_values(&pairs, &need, MOVE_USAGE)? {
         match flag {
             "--status" => m.status = v,
             "--end" => {
@@ -257,6 +266,12 @@ fn move_valid(m: &Move) -> Result<(), String> {
     }
     if m.to == "done" && !matches!(m.status.as_str(), "ok" | "failed" | "cancelled") {
         return Err("move to done needs --status ok, failed or cancelled".into());
+    }
+    if m.tick && (m.to != "done" || m.status != "ok") {
+        return Err(
+            "--tick ticks the plan boxes a close landed: use it with move <slug> done --status ok"
+                .into(),
+        );
     }
     Ok(())
 }
@@ -762,11 +777,15 @@ pub fn move_(args: &[String]) -> i32 {
         };
         let dest = report(s, &m, &mv, &ends);
         if m.to == "done" && m.status == "failed" {
-            settle_after(&m.slug);
+            settle_after(s, &m.slug);
             return 0;
         }
         if m.to != "done" || m.status != "ok" {
             return 0;
+        }
+        if m.tick {
+            // Before the rows: close-plan-rows closes a plan's rows once no box is open.
+            plantick::tick(&dest);
         }
         let more = owned(&["--slug", &m.slug, "--file", &dest.to_string_lossy()]);
         let rows = op_call(s, "close-done-rows", more)
@@ -815,10 +834,9 @@ fn close_ok_unlocked(s: &Setting, m: &Move) -> Result<(), i32> {
     }
 }
 
-/// settle-after <slug> through this binary, the lock gone: a failed close settles the items after it.
-fn settle_after(slug: &str) {
-    let ok = crate::front::own_exe()
-        .and_then(|exe| crate::status(Command::new(exe).args(["settle-after", slug])))
+/// settle-after <slug> in a process of its own, the lock gone: a failed close settles the items after it.
+fn settle_after(s: &Setting, slug: &str) {
+    let ok = crate::status(Command::new(s.entry()).args(["settle-after", slug]))
         .is_ok_and(|st| st.success());
     if !ok {
         eprintln!("agent-queue: the items after {slug} were not settled; fleet-dispatch reap runs agent-queue settle-after --all again");
@@ -924,6 +942,13 @@ mod tests {
             "move to done needs --status ok, failed or cancelled"
         );
         assert_eq!(err(&["a", "done", "--bogus", "x"]), MOVE_USAGE);
+        assert!(err(&["a", "queued", "--tick"]).starts_with("--tick ticks"));
+        let m = move_args(
+            &argv(&["a", "done", "--status", "ok", "--tick", "--if", "queued"]),
+            &e,
+        )
+        .unwrap();
+        assert!(m.tick && m.expect == "queued");
     }
 
     #[test]

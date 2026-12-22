@@ -1,13 +1,19 @@
-//! The dispatch tuning a native verb reads (fleet-dispatch's, and agent-queue's settle-after), as the bash
-//! entry's `dispatch_conf_load` sets it: a `DISPATCH_*` value from the environment, else its live `dispatch.*` setting, else the first bare
+//! The dispatch tuning a native verb reads, as the bash entry's `dispatch_conf_load` sets it: a
+//! `DISPATCH_*` value from the environment, else its live `dispatch.*` setting, else the first bare
 //! `KEY=value` line of fleet-dispatch.conf (.local/lib/dispatch-conf.sh holds the bash side). A key
 //! the code needs and none of them sets is a refusal that names the conf, exit 78, never a default:
-//! the conf is the one home of the tuning.
+//! the conf is the one home of the tuning. A top module, with [`dir`], because fleet-bench and
+//! agent-queue's settle-after read both too and tests/pick.sh reaches by top module: under `dispatch` every dispatch change picked bench's tests.
 
 use std::path::{Path, PathBuf};
 
 /// The bash entry's `EX_CONFIG`. // mechanism: sysexits.h's code for a conf fault, no operator choice
 pub const EX_CONFIG: i32 = 78;
+
+/// DIR: dispatch's synced store, `$FLEET_DISPATCH_DIR` else the agent store's `dispatch` dir.
+pub fn dir() -> PathBuf {
+    agent_core::store::env_dir("FLEET_DISPATCH_DIR", "dispatch")
+}
 
 pub struct Conf {
     file: PathBuf,
@@ -43,6 +49,21 @@ impl Conf {
     /// The conf of this checkout: `$DISPATCH_CONF`, else `~/.config/agentctl/agents/fleet-dispatch.conf`,
     /// under the live `dispatch.*` overrides; Err names a malformed override or an unreadable setting layer.
     pub fn load() -> Result<Conf, String> {
+        Conf::load_at(&Conf::path())
+    }
+
+    /// `$DISPATCH_CONF`, else `~/.config/agentctl/agents/fleet-dispatch.conf`.
+    pub fn path() -> PathBuf {
+        std::env::var_os("DISPATCH_CONF")
+            .filter(|v| !v.is_empty())
+            .map_or_else(
+                || agent_core::session::home().join(".config/agentctl/agents/fleet-dispatch.conf"),
+                PathBuf::from,
+            )
+    }
+
+    /// [`Conf::load`] over the conf at `file`.
+    pub fn load_at(file: &Path) -> Result<Conf, String> {
         let settings = crate::front::settings()?;
         let live = settings
             .overrides("dispatch")?
@@ -50,13 +71,7 @@ impl Conf {
             .map(|(k, v)| (settings.conf_name(&k), v))
             .filter(|(k, _)| !k.is_empty())
             .collect();
-        let file = std::env::var_os("DISPATCH_CONF")
-            .filter(|v| !v.is_empty())
-            .map_or_else(
-                || agent_core::session::home().join(".config/agentctl/agents/fleet-dispatch.conf"),
-                PathBuf::from,
-            );
-        Ok(Conf::from(&file, live))
+        Ok(Conf::from(file, live))
     }
 
     pub fn from(file: &Path, live: Vec<(String, String)>) -> Conf {
@@ -73,14 +88,19 @@ impl Conf {
         &self.file
     }
 
-    /// The key's value: the environment's when it is set (even empty), else the first pair.
+    /// The key's value as written: the first pair, the environment not read.
+    pub fn written(&self, key: &str) -> Option<&str> {
+        self.pairs
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.as_str())
+    }
+
+    /// The key's value: the environment's when it is set (even empty), else [`Conf::written`].
     pub fn get(&self, key: &str) -> Option<String> {
-        std::env::var(key).ok().or_else(|| {
-            self.pairs
-                .iter()
-                .find(|(k, _)| k == key)
-                .map(|(_, v)| v.clone())
-        })
+        std::env::var(key)
+            .ok()
+            .or_else(|| self.written(key).map(String::from))
     }
 
     /// `get`, or the refusal the entry gives for a key no home sets.
@@ -99,11 +119,6 @@ impl Conf {
             .parse()
             .map_err(|_| format!("{key} is {v:?}, not a whole number"))
     }
-}
-
-/// DIR: dispatch's synced store, `$FLEET_DISPATCH_DIR` else the agent store's `dispatch` dir.
-pub fn dir() -> PathBuf {
-    agent_core::store::env_dir("FLEET_DISPATCH_DIR", "dispatch")
 }
 
 /// The dispatch store's verdicts file.

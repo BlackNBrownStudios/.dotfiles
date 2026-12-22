@@ -13,6 +13,7 @@
 // and on a pub item only tests call (a bin exports nothing, so pub hides no caller).
 #![warn(unused_crate_dependencies, dead_code_pub_in_binary)]
 
+mod agent_lanes;
 mod alerts;
 mod asks;
 mod assets;
@@ -374,7 +375,7 @@ fn router(state: Shared) -> Router {
         .route("/api/infra/pool", get(infra_pool))
         .route("/api/fleet", get(fleet_board))
         .route("/api/fleet/runner", get(fleet_runner))
-        .merge(flow_lanes::routes())
+        .merge(flow_lanes::routes().merge(agent_lanes::routes()))
         .route("/api/jobs", get(jobs_list))
         .route("/api/jobs/log", get(job_log))
         .route("/api/schedules", get(schedules_list))

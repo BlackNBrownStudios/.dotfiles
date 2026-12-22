@@ -54,9 +54,11 @@ pub mod plandrift;
 pub mod planepic;
 pub mod planfile;
 pub mod planhold;
+pub mod planlinkops;
 pub mod planrun;
 pub mod planscan;
 pub mod plantakes;
+pub mod plantick;
 pub mod reads;
 pub mod redclose;
 pub mod reopen;
@@ -79,6 +81,9 @@ pub mod storyops;
 pub mod storyprio;
 #[cfg(test)]
 mod storytest;
+
+/// agent-queue, for a tool of this crate to call in its own process.
+pub const TOOL: crate::kept::Tool = crate::kept::Tool::new("agent-queue", front::main);
 pub mod tags;
 pub mod takes;
 pub mod takesops;

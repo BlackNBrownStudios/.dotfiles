@@ -74,21 +74,25 @@ fn tick(l: &str) -> Option<(u8, &str)> {
     ok.then(|| (b[3], &l[6..]))
 }
 
-/// The awk's list mode over a plan's text: each phase in file order. With `sup`, an open phase
-/// lists as deferred.
-fn phases_text(text: &str, sup: bool) -> Vec<Phase> {
+/// Each checklist line of the `## Phases` sections: its line number from 0, its mark and name.
+fn checklist(text: &str) -> impl Iterator<Item = (usize, u8, &str)> {
     let mut inp = false;
-    let mut out = Vec::new();
-    for l in records(text) {
+    records(text).enumerate().filter_map(move |(i, l)| {
         if let Some(h) = l.strip_prefix("## ") {
             inp = h
                 .strip_prefix("Phases")
                 .is_some_and(|r| r.is_empty() || r.starts_with(space));
-            continue;
+            return None;
         }
-        let Some((mark, name)) = tick(l).filter(|_| inp) else {
-            continue;
-        };
+        tick(l).filter(|_| inp).map(|(mark, name)| (i, mark, name))
+    })
+}
+
+/// The awk's list mode over a plan's text: each phase in file order. With `sup`, an open phase
+/// lists as deferred.
+fn phases_text(text: &str, sup: bool) -> Vec<Phase> {
+    let mut out = Vec::new();
+    for (_, mark, name) in checklist(text) {
         let state = match mark {
             b' ' if sup => "deferred",
             b' ' => "open",
@@ -190,6 +194,25 @@ pub fn phase_list(file: &str) -> Vec<Value> {
 /// ones deferred.
 pub fn phase_list_text(text: &str) -> Vec<Value> {
     numbered(&phases_text(text, superseded_text(text)))
+}
+
+/// `text` with the open phase numbered `n` ticked and `(proof)` after its line; none when no line, or
+/// two, carry that number, or the one that does is not open.
+pub fn ticked(text: &str, n: u64, proof: &str) -> Option<String> {
+    let list = phase_list_text(text);
+    let mut at = list
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.at("n").as_f64() == Some(n as f64));
+    let (i, p) = at.next().filter(|_| at.next().is_none())?;
+    if p.at("state").as_str() != Some("open") {
+        return None;
+    }
+    let row = checklist(text).nth(i)?.0;
+    let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
+    lines[row].replace_range(3..4, "x");
+    lines[row].push_str(&format!(" ({proof})"));
+    Some(lines.join("\n"))
 }
 
 /// `name` without the PR references a landed tick appends: the trailing run of `(...#N...)` groups
@@ -1013,6 +1036,23 @@ mod tests {
         assert_eq!(got, ["ab-3", "row-5"]);
         // NEGATIVE CONTROL: the marker documented in prose names no row
         assert!(phase_takes("a phase `takes <row-id>` closes it").is_empty());
+    }
+
+    #[test]
+    fn ticked_marks_the_one_open_line_with_that_number() {
+        let plan =
+            "# t\n\n## Phases\n- [x] P1 a (#3)\n- [ ] P2 b\n* [ ] c\n\n## Notes\n- [ ] P2 b\n";
+        assert_eq!(
+            ticked(plan, 2, "#12").unwrap(),
+            plan.replacen("- [ ] P2 b\n*", "- [x] P2 b (#12)\n*", 1)
+        );
+        assert!(ticked(plan, 3, "#12").unwrap().contains("* [x] c (#12)\n"));
+        assert_eq!(ticked(plan, 1, "#12"), None, "a ticked box");
+        assert_eq!(ticked(plan, 9, "#12"), None, "no such phase");
+        let twice = "## Phases\n- [ ] P1 a\n- [ ] P1 b\n";
+        assert_eq!(ticked(twice, 1, "#12"), None, "two lines carry P1");
+        let old = "# t\n\nSuperseded by x\n\n## Phases\n- [ ] a\n";
+        assert_eq!(ticked(old, 1, "#12"), None, "a superseded plan");
     }
 
     #[test]

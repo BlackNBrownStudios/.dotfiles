@@ -1,7 +1,8 @@
 //! What the queue asks of the ask tool and cannot answer itself: whether the human typed some words
 //! in this session (`said`), and an ask filed for the human (`post`). The queue is the layer below
 //! agent-ask, so it names no ask tool: `bin/agent-queue.rs` connects agent-ask's (ask/forqueue.rs)
-//! as the process starts. An ask's own fields the queue reads itself (asks.rs).
+//! as the process starts, and so must a tool that
+//! runs `add --plan`, `settle-after` or a quoted drop in its own process (`queue::TOOL`). An ask's own fields the queue reads itself (asks.rs).
 
 use std::path::Path;
 use std::sync::OnceLock;

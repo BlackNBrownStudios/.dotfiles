@@ -8,10 +8,13 @@ use crate::tree::{backend as b, Backend, Json};
 
 #[rustfmt::skip]
 pub const FLEET: &[Backend] = &[
-    // item: agent-queue. Its state changes (start, cancel, return, requeue, reopen), add and bump are rows;
-    // `item cancel` runs `agent-queue drop` with no evidence.
+    // item: agent-queue. Its state changes (start, cancel, return, requeue, reopen) and bump are rows;
+    // `item cancel` runs `agent-queue drop` with no evidence. `item add` takes the item-add row's place
+    // here: that row is the human's Add in the hub and agent-web, always from the human, and a session's
+    // add needs agent-queue's own flags and its own `from` (ar-11073).
     b("item", "list", "agent-queue", &["list"], "[--state s] [--project p] [--json]", "The queue items, by state.", Json::Pass),
     b("item", "show", "agent-queue", &["show"], "<slug> [--json]", "One item: its file, state, PR and board row.", Json::Pass),
+    b("item", "add", "agent-queue", &["add"], "[--running] --project p [--slug s] [--priority urgent|high|normal|low] [--tags \"t1 t2\"] [--weight heavy|light] [--after slug|row-id|outbox/slug[,...]] [--from source] [--row id] \"<task>\"", "Queue a task, or with --running record the one this session works; every agent-queue add flag passes.", Json::No),
     b("item", "plan", "agent-queue", &["add", "--plan"], "<plan.md> [--dry-run] [--project p]", "Queue every open phase of a plan, each its own item.", Json::No),
     b("item", "set", "agent-queue", &["set"], "<slug> <key=value>...", "Set keys on an item's file.", Json::No),
     b("item", "drop", "agent-queue", &["drop"], "<slug> [--why <text>] [--as done|duplicate|moot] [--ask <id> | --quote <words> | --dup-of <slug> | --done-by <owner/repo#N>]", "Close an item that needs no run: its reason, or another item or a merged PR that covers it.", Json::No),
