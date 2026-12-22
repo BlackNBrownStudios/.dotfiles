@@ -59,9 +59,9 @@ export PR_CI_REGATE="${PR_CI_REGATE-^re-gate: }"
 # test-image action's (.github/actions/test-image) line when a pool pod's pull of the image ran out its cap,
 # or the runner's line (actions/runner StepsRunner.cs) for tests.yml's `Fast tier shard` step or a notes
 # part's `Notes bats (<part>)` step (ar-11427), or the build or upload step of queue-bin, queue-bin-base or notes-bin
-# (ar-11447; the base's build never fails its job) cut at its timeout-minutes, those steps alone: a checkout
+# (ar-11447; notes-bin's build is a composite action, whose cut the runner logs with no name) cut at its timeout-minutes (`base.s`: a third quote would break this line), those steps alone: a checkout
 # stall's line stays beside a bats red, which adds no line of its own (unit/pr_ci.bats pins the names). Empty: off.
-export PR_CI_PULL_CUT="${PR_CI_PULL_CUT-^(registry did not serve .* [(]cap [0-9]+ s[)]|The action '(Fast tier shard|Notes bats [(](plan|triage)[)]|Build the fronts|Restore or build the notes binary|Upload the (fronts|base fronts|notes binary))' has timed out after [0-9]+ minutes[.]\$)}"
+export PR_CI_PULL_CUT="${PR_CI_PULL_CUT-^(registry did not serve .* [(]cap [0-9]+ s[)]|The action '(Fast tier shard|Notes bats [(](plan|triage)[)]|Build the (fronts|merge base.s fronts)|Upload the (fronts|base fronts|notes binary))' has timed out after [0-9]+ minutes[.]\$|The action has timed out[.]\$)}"
 # PR_CI_HOOK_CUT: an ERE over a red job's failure annotations, the k8s container hook's line when the exec into the
 # job pod is cut. It names no step and any failed exec of a pod can produce it, so alone it is no verdict: it counts
 # as a cut (pullCut "hook") only for a job that ran PR_CI_HOOK_CUT_S seconds or more, the guard of the fast shard's

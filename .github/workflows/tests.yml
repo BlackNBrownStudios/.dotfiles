@@ -1712,14 +1712,18 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       # No cargo cache for the build, as in queue-bin: a --release build reuses none of its debug artifacts.
+      # A base that does not build is noted in `built` and leaves the job green; no continue-on-error, so a
+      # build cut at its guard fails the job, which pr-ci.sh reads as the runners' and not the code's (ar-11447).
       - name: Build the merge base's fronts
         id: build
         if: steps.bin.outputs.cache-hit != 'true'
         timeout-minutes: 10
-        continue-on-error: true
         env:
           DOCKER_NETWORK: bridge
-        run: tests/docker.sh --run cargo build --release --locked --manifest-path base/.local/src/fleet/Cargo.toml --target-dir .local/src/target --bins
+        run: |
+          built=true
+          tests/docker.sh --run cargo build --release --locked --manifest-path base/.local/src/fleet/Cargo.toml --target-dir .local/src/target --bins || built=false
+          echo "built=$built" >>"$GITHUB_OUTPUT"
       # A front finds its bash from its own path, so each runs from the base's tree, against its bash.
       # A front the PR adds has no [[bin]] on the base, so the base has none to build or check.
       # Each front is copied and checked on its own (ar-10175): one that does not copy is named in a
@@ -1727,7 +1731,7 @@ jobs:
       # a warning of its own and still uploaded, since fail-before's crate_borrow runs its exec'd verbs.
       - name: The base's fronts match its bash
         id: match
-        if: steps.build.outcome == 'success' || steps.bin.outputs.cache-hit == 'true'
+        if: steps.build.outputs.built == 'true' || steps.bin.outputs.cache-hit == 'true'
         continue-on-error: true
         run: |
           fronts=$(.github/actions/fleet-bin/fleet-bin.sh fronts)
@@ -1750,7 +1754,7 @@ jobs:
         if: steps.match.outcome != 'success'
         run: |
           names=$(.github/actions/fleet-bin/fleet-bin.sh fronts | sed 's#.*/##' | xargs)
-          echo "::warning::queue-bin-base did not copy: $names (build ${{ steps.build.outcome }}, match ${{ steps.match.outcome }})"
+          echo "::warning::queue-bin-base did not copy: $names (built: ${{ steps.build.outputs.built || steps.build.outcome }}, match ${{ steps.match.outcome }})"
       - name: Upload the base fronts
         if: steps.match.outcome == 'success' && steps.match.outputs.paths != ''
         timeout-minutes: 10   # as queue-bin's upload

@@ -280,9 +280,10 @@ jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
 for j in ("fast", "notes", "queue-bin", "queue-bin-base", "notes-bin"):
     for s in jobs[j]["steps"]:
         does = s.get("run", "") + s.get("uses", "")
-        if any(w in does for w in ("test-files", "cargo build", "actions/notes-bin", "upload-artifact")) and "timeout-minutes" in s and "continue-on-error" not in s:
-            print("The action \x27%s\x27 has timed out after %d minutes." % (s["name"], s["timeout-minutes"]))' "$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml")
-  assert_equal "$(wc -l <<<"$lines")" 8
+        if any(w in does for w in ("test-files", "cargo build", "actions/notes-bin", "upload-artifact")) and "timeout-minutes" in s:
+            # the runner names no step when the cut lands inside a composite action (CompositeActionHandler.cs)
+            print("The action has timed out." if s.get("uses", "").startswith("./") else "The action \x27%s\x27 has timed out after %d minutes." % (s["name"], s["timeout-minutes"]))' "$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml")
+  assert_equal "$(wc -l <<<"$lines")" 9
   while IFS= read -r line; do
     run jq -rn --arg m "$line" '$m | test($ENV.PR_CI_PULL_CUT)'
     assert_output true
