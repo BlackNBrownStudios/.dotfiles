@@ -452,7 +452,7 @@ EOF2
   printf '## Phases\n\n- [ ] P1 First (independent): takes board row lv-1\n' > "$SANDBOX/takes.md"
   run "$AQ" add --plan "$SANDBOX/takes.md" --project level --priority high --dry-run
   assert_failure
-  assert_output --partial "notes board --json failed"
+  assert_output --partial "notes board --json --waiting failed"
 }
 
 @test "add --plan: an (after) must name the result it consumes; a shared file, no needs or no parse is refused" {

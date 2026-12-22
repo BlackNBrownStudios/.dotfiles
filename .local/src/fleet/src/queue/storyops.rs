@@ -8,6 +8,7 @@
 
 use super::admitops::v;
 use super::cli::read_shared;
+use super::hold;
 use super::owners;
 use super::story::{self, Notes, Said};
 use super::storyfile::{self, Filing};
@@ -154,7 +155,8 @@ fn file_story(c: &Call, n: &dyn Notes) -> Result<i32, String> {
     file_with(c, dir, &reg, n, &filing(c)).map(say)
 }
 
-/// File `f`'s story row (storyfile::file_story), its taken rows' owners read from the queue at `dir`.
+/// File `f`'s story row (storyfile::file_story), its taken rows' owners read from the queue at `dir`. A row
+/// this plan add put another phase on (`--rows-filed`) is owned too, though no item works it yet.
 /// A taken row whose owner cannot be read is not free: nothing is filed, and a failure that is not
 /// a busy lock stops the command (the Err), as live_owner's store_rc did.
 pub(super) fn file_with(
@@ -165,12 +167,18 @@ pub(super) fn file_with(
     f: &Filing,
 ) -> Result<Said, String> {
     let stop = RefCell::new(None);
-    let owned = |row: &str| match row_owner(c, dir, f.plan, row) {
-        Ok(o) => Ok(o.is_some()),
-        Err(Unread::Busy) => Err(()),
-        Err(Unread::Stop(e)) => {
-            *stop.borrow_mut() = Some(e);
-            Err(())
+    let owned = |row: &str| {
+        let id = row.rsplit(':').next().unwrap_or(row);
+        if hold::has_word(v(c, "--rows-filed"), id) {
+            return Ok(true);
+        }
+        match row_owner(c, dir, f.plan, row) {
+            Ok(o) => Ok(o.is_some()),
+            Err(Unread::Busy) => Err(()),
+            Err(Unread::Stop(e)) => {
+                *stop.borrow_mut() = Some(e);
+                Err(())
+            }
         }
     };
     let said = storyfile::file_story(n, reg, &owned, f);

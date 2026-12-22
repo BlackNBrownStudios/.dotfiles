@@ -393,6 +393,12 @@ impl<'a> Run<'a> {
                     "--keep {keep}: that phase is held to a time (nothing was added)"
                 )));
             }
+            let held = plantakes::held(&self.ranked, &first.slug);
+            if !held.is_empty() {
+                return Err(addops::die(format!(
+                    "--keep {keep}: that phase takes a row held in Waiting on {held} (nothing was added)"
+                )));
+            }
         }
         Ok(())
     }
@@ -758,6 +764,7 @@ impl<'a> Run<'a> {
             keys,
             rows: self.rows_filed(),
             takes: tk,
+            held: plantakes::held(&self.ranked, s).to_string(),
         };
         Self::set_phase_env(&phase);
         let _ = addrun::take_held();

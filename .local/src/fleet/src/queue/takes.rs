@@ -84,19 +84,23 @@ pub struct Resolved {
 /// takes_resolve: each word of `ids` as the one open or started row of that id on a board
 /// (`<board>:<id>`, or a bare `<code>-<N>` on whichever board holds it). A word that names no such row,
 /// or two, is a refusal; `lenient` leaves it out instead and counts only an open row, not one already
-/// started: a plan phase's rows that a landing closed or someone works.
+/// started: a plan phase's rows that a landing closed or someone works. It counts a row in Waiting too,
+/// whose gates then hold the item (gate::Taken) and which its landing closes (ar-11151).
 pub fn takes_resolve(n: &dyn Notes, ids: &str, lenient: bool) -> Resolved {
     let mut r = Resolved::default();
     if !n.present() {
         r.err = Some("--takes: no notes on PATH".into());
         return r;
     }
-    let (rc, out) = story::call(n, "", &["board", "--json"]);
-    if rc != 0 || out.is_empty() {
+    let feed = if lenient {
+        story::board_waiting(n)
+    } else {
+        story::board_all(n)
+    };
+    let Some(feed) = feed else {
         r.err = Some("--takes: notes board --json failed, so no row is known".into());
         return r;
-    }
-    let feed = json::parse(&out).unwrap_or(Value::Null);
+    };
     for id in word_list(ids) {
         let id = id.to_lowercase();
         if !row_word(&id) {
@@ -441,6 +445,14 @@ mod tests {
                 err: None
             }
         );
+        // a row held in Waiting is a phase's to take, and no row an explicit --takes can name
+        let held = r#"{"rows":[],"waiting":[{"id":"ar-7","state":"open","project":"ar"}]}"#;
+        let n = Fake::new(&[
+            ("board --json --waiting", 0, held),
+            ("board --json", 0, FEED),
+        ]);
+        assert_eq!(takes_resolve(&n, "ar-7", true).rows, ["ar:ar-7"]);
+        assert!(takes_resolve(&n, "ar-7", false).err.is_some());
         // NEGATIVE CONTROL: a failed board read knows no row
         let n = Fake::new(&[("board --json", 1, "")]);
         assert_eq!(

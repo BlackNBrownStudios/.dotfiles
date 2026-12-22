@@ -1,8 +1,8 @@
 //! file_story, link_row, prior_story and brief_to_row: an add's row filed or linked.
 
 use super::story::{
-    bare_words, board_all, board_feed, call, feed_row, last_line, merged, project_board, row_brief,
-    triple, Extra, Notes, Said,
+    bare_words, board_feed, board_waiting, call, feed_row, last_line, merged, project_board,
+    row_brief, triple, Extra, Notes, Said,
 };
 use super::writers::row_shaped;
 use super::{hold, store};
@@ -88,20 +88,30 @@ fn hashtag(s: &str) -> bool {
         && cs.all(|c| c.is_ascii_alphanumeric() || "_/-".contains(c))
 }
 
-/// The rows a phase takes that are open on the board, each with its project, in the order the phase lists them.
-fn open_takes(n: &dyn Notes, takes: &[&str]) -> Vec<(String, String)> {
-    let Some(feed) = board_all(n) else {
+/// The rows a phase takes that are open on the board or in Waiting, each with its project, in the order the
+/// phase lists them, one gated on another of them after the rest: the first is the one the rest wait on.
+fn open_takes(n: &dyn Notes, takes: &str) -> Vec<(String, String)> {
+    let Some(feed) = board_waiting(n) else {
         return Vec::new();
     };
-    takes
-        .iter()
+    let mut rows: Vec<(&str, &Value)> = takes
+        .split_whitespace()
         .filter(|id| row_shaped(id))
         .filter_map(|id| {
             let r = feed.at("rows").items().iter().find(|r| {
                 r.at("id").as_str() == Some(id) && r.at("state").as_str() == Some("open")
             })?;
-            Some((id.to_string(), r.at("project").text()))
+            Some((id, r))
         })
+        .collect();
+    let ids: Vec<&str> = rows.iter().map(|(id, _)| *id).collect();
+    rows.sort_by_key(|(_, r)| {
+        let tags = r.at("tags").items().iter().filter_map(Value::as_str);
+        tags.filter_map(|t| t.strip_prefix("after/"))
+            .any(|a| ids.contains(&a))
+    });
+    rows.into_iter()
+        .map(|(id, r)| (id.to_string(), r.at("project").text()))
         .collect()
 }
 
@@ -119,7 +129,7 @@ fn take_rows(
     n: &dyn Notes,
     reg: &Registry,
     owned: &dyn Fn(&str) -> Result<bool, ()>,
-    takes: &[&str],
+    takes: &str,
 ) -> Result<Option<Taken>, ()> {
     let mut take = None;
     let mut rest = Vec::new();
@@ -250,9 +260,8 @@ pub fn file_story(
         gates,
         gate_tags,
     };
-    let takes: Vec<&str> = f.takes.split_whitespace().collect();
-    if !takes.is_empty() {
-        match take_rows(n, reg, owned, &takes) {
+    if !f.takes.trim().is_empty() {
+        match take_rows(n, reg, owned, f.takes) {
             Err(()) => said.err.push(
                 "agent-queue: no story row filed: could not check which of the taken rows a live item works"
                     .into(),
@@ -267,6 +276,7 @@ pub fn file_story(
 }
 
 /// The row a phase takes is the item's row: gated and started, and each other taken row made to wait on it.
+/// One left on the board carries the phase's brief, so its promote runs the phase and a later add finds it.
 fn file_taken(t: &Target, taken: &Taken, said: &mut Said) {
     let (tproj, tlab, take) = &taken.take;
     if !t.gate_tags.is_empty() {
@@ -280,13 +290,15 @@ fn file_taken(t: &Target, taken: &Taken, said: &mut Said) {
             return;
         }
     }
-    if !t.keep
-        && call(
-            t.n,
-            tlab,
-            &["ptask", tproj, "--owner", "agent", "start", take],
-        )
-        .0 != 0
+    if t.keep {
+        said.err
+            .extend(brief_to_row(t.n, tproj, tlab, take, t.f.body).err);
+    } else if call(
+        t.n,
+        tlab,
+        &["ptask", tproj, "--owner", "agent", "start", take],
+    )
+    .0 != 0
     {
         said.err.push(format!(
             "agent-queue: taken row {take} on {tproj} could not be started"
@@ -1159,6 +1171,59 @@ mod tests {
                 && s.err[0]
                     .starts_with("agent-queue: taken row ar-4 did not take its gates (hold/x)")
         );
+    }
+
+    #[test]
+    fn a_phase_kept_on_a_row_in_waiting_briefs_it_and_the_next_one_to_take_it_files_its_own() {
+        let board = r#"{"rows":[{"id":"ar-4","state":"open","project":"ar","text":"Fix x","details":["its own"]}],
+            "waiting":[{"id":"ar-3","state":"open","project":"ar","section":"waiting","text":"Fix y","details":["y"],"tags":["after/ar-4"]},
+                       {"id":"ar-5","state":"open","project":"ar","section":"waiting","text":"Fix z","tags":["after/ar-3","after/ar-8"]},
+                       {"id":"ar-6","state":"open","project":"ar","section":"waiting","text":"Fix w","tags":["after/ar-8"]}]}"#;
+        let one = r#"{"rows":[{"id":"ar-3","state":"open","project":"ar","section":"waiting","text":"Fix y","details":["y"]}]}"#;
+        let rules = [
+            ("board --json --id ar-3", 0, one),
+            ("board --json", 0, board),
+            ("--owner agent add", 0, "row ar-9"),
+        ];
+        let kept = |owned: &dyn Fn(&str) -> Result<bool, ()>, takes: &'static str| {
+            let n = Fake::new(&rules);
+            let f = Filing {
+                keep: "keep",
+                gates: "after/ar-8",
+                body: "Phase 2 of the plan /p.md: do y",
+                takes,
+                ..filing()
+            };
+            (file_story(&n, &reg(), owned, &f), n)
+        };
+        let (s, n) = kept(&free, "ar-3");
+        assert_eq!(s.out, ["ar\thome\tar-3"], "{:?}", s.err);
+        assert!(n.saw("edit ar-3 --detail=Phase 2 of the plan /p.md: do y"));
+        assert_eq!(
+            n.gated.borrow().as_slice(),
+            ["ar:ar-3 home agent after/ar-8"]
+        );
+        // The row the others wait on goes first, so no two of them wait on each other: on Tasks or in Waiting.
+        let (s, n) = kept(&free, "ar-5 ar-3 ar-6");
+        assert_eq!(s.out, ["ar\thome\tar-3"], "{:?}", s.err);
+        assert!(!n
+            .gated
+            .borrow()
+            .iter()
+            .any(|g| g.starts_with("ar:ar-3") && !g.ends_with("after/ar-8")));
+        let (s, n) = kept(&free, "ar-3 ar-4");
+        assert_eq!(s.out, ["ar\thome\tar-4"], "{:?}", s.err);
+        assert_eq!(
+            n.gated.borrow().as_slice(),
+            [
+                "ar:ar-4 home agent after/ar-8",
+                "ar:ar-3 home agent after/ar-4"
+            ]
+        );
+        // NEGATIVE CONTROL: a row another phase is on is not taken twice.
+        let (s, n) = kept(&|_| Ok(true), "ar-3");
+        assert_eq!(s.out, ["ar\thome\tar-9"], "{:?}", s.err);
+        assert!(!n.saw("edit ar-3"));
     }
 
     #[test]

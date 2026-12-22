@@ -2,7 +2,7 @@
 //! (the bash `landed_phase_rows`, `plan_landed`), the board rows that stand for a plan's phases
 //! (`plan_phase_rows`), and the `plan-drift` check that an open box has a landed item.
 
-use super::{owners, plan, store};
+use super::{owners, plan, store, story};
 use crate::json::{self, Value};
 use crate::plans;
 use std::collections::HashMap;
@@ -544,9 +544,7 @@ pub(super) fn phase_rows(board: &Value, plan: &str, epic: &str) -> Vec<PhaseRow>
                     p
                 }
                 // A row held in Waiting that only cites the plan is other work, not a phase of it.
-                None if r.at("section").as_str() == Some("waiting") && !holder.holds_plan(plan) => {
-                    continue
-                }
+                None if story::in_waiting(r) && !holder.holds_plan(plan) => continue,
                 None => String::new(),
             }
         } else if !epic.is_empty()

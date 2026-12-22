@@ -307,6 +307,11 @@ pub(super) fn board_waiting(n: &dyn Notes) -> Option<Value> {
     Some(Value::obj(vec![("rows", Value::Arr(rows.concat()))]))
 }
 
+/// Whether a [`board_waiting`] row is held in its sheet's `## Waiting`.
+pub(super) fn in_waiting(row: &Value) -> bool {
+    row.at("section").as_str() == Some("waiting")
+}
+
 /// The slug of the first live item that works `board:id`, as live_owner's first line named it.
 pub fn row_owner(items: &[Item], row: &str, own_plan: &str) -> Result<Option<String>, String> {
     let q = super::owners::Ask {

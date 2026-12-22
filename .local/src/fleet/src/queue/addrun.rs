@@ -55,7 +55,7 @@ pub(super) const EX_FINISHED: i32 = 4; // mechanism: the exit contract agent-que
 
 /// The call's flags: the add's values after the verb's parse, the caller's identity and the queue's
 /// settings; with the hold world and the lock's common flags besides.
-pub(super) const FLAGS: [&str; 41] = [
+pub(super) const FLAGS: [&str; 42] = [
     "--map",
     "--project",
     "--mode",
@@ -91,6 +91,7 @@ pub(super) const FLAGS: [&str; 41] = [
     "--phases",
     "--phase-keys",
     "--item-takes",
+    "--item-held",
     "--why",
     "--rows-filed",
     "--admission-log",
@@ -815,6 +816,7 @@ impl Add<'_> {
                 pull,
                 pulled,
                 rows_filed: self.f("--rows-filed"),
+                held: self.f("--item-held"),
                 queue_holds: on(self.c, "--queue-holds"),
             },
             land_pull,
