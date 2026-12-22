@@ -2,8 +2,8 @@
 //! (bash-callgraph's band 0, plan P144), or the jq of one in band 1 whose reads stay bash (plan
 //! P145: waits, close-start, trainee-days, vitals; plan P146, `band1`: the jq, awk and sed of
 //! chain, core, findings and scorecard; plan P147, `band2`: those of kpi, forecast and sample at
-//! depth 2 and 3). The canary verb is native (plan P248, bench/canary_cmd), which calls verdict,
-//! dream, shepherd and ablate here in-process; canary-tasks, canary-source-why and canary-retire
+//! depth 2 and 3). The canary verb is native (plan P248, bench/canary_cmd), which calls verdict
+//! and ablate here in-process; canary-tasks, canary-source-why and canary-retire
 //! are what fleet-triage asks until it is ported (P23). The logic lives in its domain module; an
 //! arm here reads the flags and stdin and prints.
 
@@ -382,100 +382,21 @@ fn close_start(c: &Call) -> Result<(), Fail> {
     print(&(v.to_json() + "\n"))
 }
 
-/// canary dream, shepherd and ablate: the verb's own words after `--`, refused as the bash refused
-/// them (exit 2), and the verb's exit code. A note goes to stderr as `say` wrote it.
+/// canary ablate: the verb's own words after `--`, refused as the bash refused them (exit 2), and
+/// the verb's exit code. A note goes to stderr as `say` wrote it.
 pub(super) fn canary(c: &Call) -> Result<i32, Fail> {
-    let verb = c.op.trim_start_matches("canary-");
     let say = |m: &str, code: i32| {
-        eprintln!("fleet-bench: canary {verb}: {m}");
+        eprintln!("fleet-bench: canary ablate: {m}");
         Ok(code)
     };
-    let usage = |more: &str| {
-        eprintln!("fleet-bench: usage: fleet-bench canary {verb} {more}[--json]");
-        Ok(2)
-    };
-    if verb == "ablate" {
-        known_flags(c, &["--ablation", "--canary"])?;
-        return match c.words.first().map(String::as_str) {
-            None | Some("") => ablate(c, false, say),
-            Some("--json") => ablate(c, true, say),
-            Some(_) => usage(""),
-        };
-    }
-    let (mut days, mut json) = (if verb == "dream" { 14 } else { 7 }, false);
-    let mut w = c.words.iter().map(String::as_str);
-    while let Some(a) = w.next() {
-        match a {
-            "--days" => {
-                let d = w.next().unwrap_or("");
-                let ok = d.starts_with(|c: char| ('1'..='9').contains(&c))
-                    && d.bytes().all(|b| b.is_ascii_digit());
-                match d.parse::<i64>() {
-                    Ok(n) if ok && n <= 36500 => days = n,
-                    _ => return say("--days takes a whole number", 2),
-                }
-            }
-            "--json" => json = true,
-            _ => return usage("[--days N] "),
+    known_flags(c, &["--ablation", "--canary"])?;
+    match c.words.first().map(String::as_str) {
+        None | Some("") => ablate(c, false, say),
+        Some("--json") => ablate(c, true, say),
+        Some(_) => {
+            eprintln!("fleet-bench: usage: fleet-bench canary ablate [--json]");
+            Ok(2)
         }
-    }
-    let ago = whole::<i64>(c, "--now")? - days * 86400;
-    match verb {
-        "dream" => dream(c, ago, json, say),
-        _ => shepherd(c, ago, days, json, say),
-    }
-}
-
-/// canary dream over the sweeps since `ago`: no trial.tsv yet is a note and exit 0.
-fn dream(
-    c: &Call,
-    ago: i64,
-    json: bool,
-    say: impl Fn(&str, i32) -> Result<i32, Fail>,
-) -> Result<i32, Fail> {
-    known_flags(c, &["--trial", "--tokens-dir", "--live", "--now"])?;
-    let trial = need(c, "--trial")?;
-    let Some(text) = lossy(trial) else {
-        return say(&format!("no sweeps recorded yet ({trial})"), 0);
-    };
-    let since = crate::clock::utc_z(ago)[..10].to_string();
-    let (snap, warn) = can::snapshots(need(c, "--tokens-dir")?, &since);
-    let live = lossy(need(c, "--live")?)
-        .and_then(|t| json::parse(&t))
-        .map_or(Vec::new(), |d| can::cost_rows(&d));
-    for f in warn {
-        say(&format!("unreadable snapshot {f}"), 0)?;
-    }
-    let rows = can::dream(&text, &since, &snap, &live);
-    out(&rows, json, can::dream_line).map(|()| 0)
-}
-
-/// canary shepherd over the passes since `ago`: no passes.tsv is exit 1.
-fn shepherd(
-    c: &Call,
-    ago: i64,
-    days: i64,
-    json: bool,
-    say: impl Fn(&str, i32) -> Result<i32, Fail>,
-) -> Result<i32, Fail> {
-    known_flags(c, &["--passes", "--now"])?;
-    let passes = need(c, "--passes")?;
-    let Some(text) = lossy(passes) else {
-        return say(&format!("no {passes}"), 1);
-    };
-    let since = crate::clock::utc_z(ago)[..16].replacen('T', " ", 1);
-    match can::shepherd(&text, &since, days) {
-        Ok(rows) => out(&rows, json, can::shepherd_line).map(|()| 0),
-        Err(e) => say(&e, 1),
-    }
-}
-
-/// A canary verb's rows: one compact line each, or each row's text line.
-fn out(rows: &[Value], json: bool, line: fn(&Value) -> String) -> Result<(), Fail> {
-    if json {
-        print_lines(rows)
-    } else {
-        print(&rows.iter().map(line).collect::<String>())
     }
 }
 

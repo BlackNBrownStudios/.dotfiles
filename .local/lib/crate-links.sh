@@ -1,6 +1,6 @@
 # shellcheck shell=bash
-# crate-links.sh: the links a checkout tracks in .local/bin into a crate's build
-# (.local/bin/agent-queue -> ../src/fleet/target/release/agent-queue, the fleet crate's front). Stow
+# crate-links.sh: the links a checkout tracks in .local/bin into the Cargo workspace's build
+# (.local/bin/agent-queue -> ../src/target/release/agent-queue, the fleet crate's front). Stow
 # serves each like any tracked file, and each dangles until its crate is built, so dotfiles-autopull
 # and the installer build them, dotfiles-deploy keeps the home link into an unbuilt one, fleet-node
 # ready checks them. `wt new` (from the main checkout) and tests/fail-before.sh (from the base's own
@@ -14,7 +14,7 @@
 is_crate_link() {
   case $2 in .local/bin/*/*) return 1 ;; .local/bin/*) ;; *) return 1 ;; esac
   [ -L "$1/$2" ] || return 1
-  case $(readlink "$1/$2") in ../src/*/target/release/*) return 0 ;; esac
+  case $(readlink "$1/$2") in ../src/target/release/*) return 0 ;; esac
   return 1
 }
 
@@ -66,6 +66,46 @@ crate_links_at() {
   git -C "$1" ls-tree "$2" -- .local/bin/ 2>/dev/null | while IFS=$'\t' read -r meta path; do
     [ "${meta%% *}" = 120000 ] || continue
     t=$(git -C "$1" cat-file blob "${meta##* }" 2>/dev/null) || continue
-    case $t in ../src/*/target/release/*) printf '%s\t%s\n' "${path##*/}" "$1/.local/${t#../}" ;; esac
+    case $t in ../src/target/release/*) printf '%s\t%s\n' "${path##*/}" "$1/.local/${t#../}" ;; esac
   done
 }
+
+# bin_crate <checkout> <bin> [rev] -> the workspace member dir (relative to <checkout>) whose Cargo.toml
+# declares [[bin]] <bin>, the crate a tool's code and deploy-check live in now that every member builds
+# into the one .local/src/target; read at [rev] when given (a pull builds a head whose members the checkout
+# lacks yet); fails when no member does
+bin_crate() {
+  local d
+  for d in $(crate_file "$1" .local/src/Cargo.toml "${3:-}" | sed -n 's/^[[:space:]]*"\([^"]*\)",\{0,1\}$/\1/p'); do
+    crate_file "$1" ".local/src/$d/Cargo.toml" "${3:-}" |
+      awk -v b="$2" '/^\[/ { s = ($0 == "[[bin]]") } s && $1 == "name" && $3 == "\"" b "\"" { f = 1 } END { exit !f }' || continue
+    printf '.local/src/%s\n' "$d"
+    return 0
+  done
+  return 1
+}
+
+# crate_file <checkout> <path> [rev] -> <path>'s content, at [rev] when given, else on disk
+crate_file() { if [ -n "${3:-}" ]; then git -C "$1" show "$3:$2" 2>/dev/null; else cat "$1/$2" 2>/dev/null; fi; }
+
+# bin_build_dir <checkout> <root> <bin> -> the dir a build of <bin> runs in: its workspace member's, so cargo
+# selects that package alone and no other member's features unify into it (fleet's default `front` on hub-core's
+# fleet-tools fails hub-core's build, ar-10965); <root> for a crate outside the workspace
+bin_build_dir() {
+  local m
+  if m=$(bin_crate "$1" "$3"); then printf '%s\n' "$1/$m"; else printf '%s\n' "$2"; fi
+}
+
+# bin_path <checkout> <source dir, relative> <bin> -> the binary a build of <bin> in <source dir> leaves: in
+# the workspace's one target for a member, in the crate's own for one outside it (timebox)
+bin_path() {
+  if ws_member "$1" "${2##*/}"; then
+    printf '%s\n' "$1/.local/src/target/release/$3"
+  else
+    printf '%s\n' "$1/$2/target/release/$3"
+  fi
+}
+
+# ws_member <checkout> <dir name> -> succeeds when .local/src/<dir name> is a member the workspace's
+# Cargo.toml lists; a crate checked out beside them (a submodule, a hand-built one) builds on its own
+ws_member() { grep -qE "^[[:space:]]*\"$2\",?\$" "$1/.local/src/Cargo.toml" 2>/dev/null; }
