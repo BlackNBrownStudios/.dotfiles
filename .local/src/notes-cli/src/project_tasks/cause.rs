@@ -15,12 +15,11 @@ pub(crate) const ORIGIN: &str = "origin:";
 /// The origins whose rows another record owns, so they carry no cause: each passes the cause door
 /// only while its admission row is active. The ask's name is agent-ask's own `--origin`; a landed
 /// PR's record row is its item's, and agent-land closes it in the same landing.
-const OWNED_ORIGINS: [(&str, &str); 7] = [
+const OWNED_ORIGINS: [(&str, &str); 6] = [
     (ORIGIN_PLAN, admission::CAUSE_PLAN),
     (crate::ingest::ORIGIN_STORY, admission::CAUSE_STORY),
     ("agent-ask", admission::CAUSE_ASK),
     ("project-stage-check", admission::CAUSE_STAGE),
-    ("credit-backfill", admission::CAUSE_CREDIT),
     ("comms", admission::CAUSE_MAIL),
     (ORIGIN_LANDED, admission::ADMIT_LANDED),
 ];
