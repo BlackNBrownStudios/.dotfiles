@@ -126,6 +126,11 @@ track_symlink() {
   git -C "$1" add -- "$2"
 }
 
+# aq_crate - the public checkout's workspace has one member, fleet, whose [[bin]] is aq.
+aq_crate() {
+  mkdir -p "$PUB/.local/src/fleet" && printf '[[bin]]\nname = "aq"\n' >"$PUB/.local/src/fleet/Cargo.toml" && printf '[workspace]\nmembers = [\n    "fleet",\n]\n' >"$PUB/.local/src/Cargo.toml"
+}
+
 # world_wt_private — the same world, but the PRIVATE repo is a git worktree.
 world_wt_private() {
   mkrepo          "$PUB"  '^/\.git$' '^/\.gitignore$' '^/README\.md$'
@@ -783,7 +788,7 @@ systemd_fold() {
 @test "a home link into a tracked crate link not built yet is kept, neither STALE nor MISSING (ar-8362)" {
   world
   track_symlink "$PUB" .local/bin/aq ../src/target/release/aq
-  mkdir -p "$PUB/.local/src/fleet" && printf '[[bin]]\nname = "aq"\n' >"$PUB/.local/src/fleet/Cargo.toml" && printf '[workspace]\nmembers = [\n    "fleet",\n]\n' >"$PUB/.local/src/Cargo.toml"
+  aq_crate
   ln -s ../../.dotfiles/.local/bin/aq "$HOME/.local/bin/aq"
   # The same name into somewhere else in the checkout is a stale link all the same.
   ln -s ../../.dotfiles/.local/old/aq2 "$HOME/.local/bin/aq2"
@@ -801,7 +806,7 @@ systemd_fold() {
 @test "--check fails on a tracked crate link with no binary, --missing leaves it, --apply cannot repair it, and its build clears it (ar-11431)" {
   world
   track_symlink "$PUB" .local/bin/aq ../src/target/release/aq
-  mkdir -p "$PUB/.local/src/fleet" && printf '[[bin]]\nname = "aq"\n' >"$PUB/.local/src/fleet/Cargo.toml" && printf '[workspace]\nmembers = [\n    "fleet",\n]\n' >"$PUB/.local/src/Cargo.toml"
+  aq_crate
   # A crate with a target/ of its own, and a link no crate in the checkout builds.
   track_symlink "$PUB" .local/bin/own ../src/own/target/release/own
   mkdir -p "$PUB/.local/src/own" && printf '[[bin]]\nname = "own"\n' >"$PUB/.local/src/own/Cargo.toml"

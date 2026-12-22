@@ -171,7 +171,7 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   [ "$n" -gt 0 ]
 }
 
-@test "crate_target takes any crate's release build under .local, and every tracked .local/bin link serves a tracked file, a submodule or one (ar-11431)" {
+@test "crate_target takes any crate's release build under .local, and every tracked .local/bin link serves a tracked file, a submodule or a build some crate declares (ar-11431)" {
   source "$REPO_ROOT/.local/lib/crate-links.sh"
   local t link rel subs n=0
   for t in ../src/target/release/q ../src/fleet/target/release/q ../rust/target/release/q; do
@@ -186,7 +186,10 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
     n=$((n + 1))
     t=$(readlink "$REPO_ROOT/$link")
     case $t in ../../*) continue ;; esac # another repo's file (ticket, the private overlay's)
-    crate_target "$t" && continue
+    if crate_target "$t"; then
+      crate_link_builds "$REPO_ROOT" "$link" || fail "$link links $t, which no crate builds"
+      continue
+    fi
     rel=.local/${t#../}
     grep -qxF -- "$(cut -d/ -f1-3 <<<"$rel")" <<<"$subs" && continue
     [ -n "$(git -C "$REPO_ROOT" ls-files -- "$rel")" ] || fail "$link links $t, which is no tracked file and no crate build"

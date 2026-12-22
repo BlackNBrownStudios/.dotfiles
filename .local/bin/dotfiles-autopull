@@ -496,20 +496,19 @@ relink_moved() {
 # on the workstation. A checkout's is deleted only once every tracked link's build is in place
 # and no link, tracked or in ~/.local/bin, points into it, so no command loses its binary.
 prune_member_targets() {
-  local name t m dir link tracked=$'\n'
+  local name t m dir link used=$'\n'
   while IFS=$'\t' read -r name t; do
     [ -x "$t" ] || return 0
-    tracked+=$t$'\n'
+    used+=$t$'\n'
   done < <(crate_links "${REPOS[0]}")
+  for link in "$BIN_DIR"/*; do
+    [ ! -L "$link" ] || used+=$(readlink "$link")$'\n'
+  done
   for m in "${REPOS[0]}"/.local/src/*/Cargo.toml; do
     dir=${m%/Cargo.toml}
     [ -d "$dir/target" ] || [ -d "$BUILD_DIR/target/.local/src/${dir##*/}" ] || [ -d "$BUILD_DIR/after/target/.local/src/${dir##*/}" ] || continue
     ws_member "${REPOS[0]}" "${dir##*/}" || continue
-    case $tracked in *$'\n'"$dir"/target/*) continue ;; esac
-    for link in "$BIN_DIR"/*; do
-      [ -L "$link" ] || continue
-      case $(readlink "$link") in "$dir"/target/*) continue 2 ;; esac
-    done
+    case $used in *$'\n'"$dir"/target/*) continue ;; esac
     rm -rf "${dir:?}/target" "$BUILD_DIR/target/.local/src/${dir##*/}" "$BUILD_DIR/after/target/.local/src/${dir##*/}" &&
       announce "~: deleted ${dir##*/}'s own target/, built output from before the one Cargo workspace"
   done
@@ -666,7 +665,7 @@ build_crate() {
   building "$left" env CARGO_TARGET_DIR="$2" cargo build --release --quiet "${args[@]}" 2>&1 7>&-
 }
 
-# install_built <rev> [new] -> one line per tool whose binary it put in place, setting REBUILT; with new,
+# install_built [new] -> one line per tool whose binary it put in place, setting REBUILT; with new,
 # only those whose path has no binary yet. For each binary
 # build_at just built, each one that differs from the checkout's copy (cmp: a build that wrote the
 # same bytes changes nothing) is copied in beside it and renamed over it, so a running process keeps
@@ -678,14 +677,14 @@ build_crate() {
 install_built() {
   local target crate bin built into tmp
   while IFS= read -r target; do
+    [ -n "$target" ] || continue
     crate=${target%/target/release/*}
     bin=${target##*/}
-    grep -qxF "$target" <<<"$BUILT" || continue
     built="$BUILD_TREE/target/${crate#"${REPOS[0]}"/}/release/$bin"
     [ -f "$built" ] || continue
     into=$target
     [ "$target" != "$NOTES_TARGET" ] || into=$(notes_live) || into=$target
-    [ "${2:-}" != new ] || [ ! -e "$into" ] || continue
+    [ "${1:-}" != new ] || [ ! -e "$into" ] || continue
     ! cmp -s "$built" "$into" || continue
     tmp="$into.new.$$"
     # The tag keeps a target/ this makes a cache to dotfiles-deploy's unfold (is_cache), as cargo's own is.
@@ -698,7 +697,7 @@ install_built() {
       rm -f "$tmp"
       announce "~: the new $bin could not be put in ${into/#"$HOME"/\~}, the binary on disk stays"
     fi
-  done < <(rust_targets "$1")
+  done <<<"$BUILT"
 }
 
 # attach_rust -> what build_at, install_built and restart_built say for the staged crates at the checkout's
@@ -714,7 +713,7 @@ attach_rust() {
   # back to the old head, and cargo would rebuild what the move touches twice.
   gave_way && return 0
   build_at HEAD staged
-  install_built HEAD
+  install_built
   restart_built < <(rust_targets HEAD staged)
 }
 
@@ -747,7 +746,7 @@ after_round() {
   rm -f "$BUILD_TREE/failed"
   [ ! -f "$BUILD_DIR/failed" ] || { mkdir -p "$BUILD_TREE" && cp "$BUILD_DIR/failed" "$BUILD_TREE/failed"; }
   build_at "$rev" after
-  install_built "$rev"
+  install_built
   link_unlinked
   relink_moved
   restart_built < <(rust_targets "$rev" after)
@@ -941,7 +940,7 @@ gave_way() { [ "$(cat "$GAVE_WAY" 2>/dev/null)" = "$$" ]; }
 # until a later pass built them: ctl-hel1 moved past 14 cut pre-merge builds 2026-12-16..19 (8 with the
 # budget spent before the fleet build began, 6 out of time mid-build), and fleet-homes-ready named the
 # refusals (ar-10550). A compile failure still moves, so a breakage on one host cannot pin its
-# checkout, and so does a host that cannot detach the request (can_detach), whose backstop would run the
+# checkout, unless a tool that runs now would dangle (lost_tools), and so does a host that cannot detach the request (can_detach), whose backstop would run the
 # next pass inside this one. $HELD holds how many passes in a row held the checkout at one head, the pid of the last and
 # that head; past HOLD_PASSES a pass moves without the build, and fleet-node ready names each binary it
 # left behind.
@@ -1105,7 +1104,7 @@ stage_build() {
   in_the_way "$1" "$2" && [ -z "$(lost_tools "$1" "$2")" ] && return 0
   [ -z "$PASS_MOVED" ] || attach_missing
   STAGING=1 build_at "$2" staged
-  install_built "$2" new
+  install_built new
 }
 
 # pull <checkout> -> one line on stdout saying what happened, after build_at's and install_built's
@@ -1155,7 +1154,7 @@ pull() {
   if [ -n "$stage" ] && stays "$name" "$branch" "$head" "$up" "$CUT" "$repo"; then return 0; fi
   if out=$(git -C "$repo" merge --ff-only "$up" 2>&1) ||
     { restore_no_work "$repo" "$name" "$out" && out=$(git -C "$repo" merge --ff-only "$up" 2>&1); }; then
-    [ -z "$stage" ] || install_built "$up"
+    [ -z "$stage" ] || install_built
     announce "$name: fast-forwarded $branch ${head:0:8}..${up:0:8}"
     # A move may have advanced submodule pointers (android-suite): check them out so their links do
     # not dangle. HTTPS avoids SSH:22 hangs on networks that block it; capped and fail-soft.
