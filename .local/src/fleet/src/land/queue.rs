@@ -20,7 +20,6 @@
 //! takes `--wait` (CHECKS_WAIT_TIMEOUT) and `--poll` (QUEUE_POLL), and the stamp `--item`, `--busy`
 //! (QUEUE_BUSY) and `--tries` (QUEUE_TRIES), the agent-queue retry the bash's aq_retry did.
 
-use std::process::{Command, Stdio};
 use std::time::Instant;
 
 use super::cli::{words, NO_ANSWER};
@@ -124,6 +123,22 @@ fn queued_verdict(out: &str) -> Option<String> {
 fn queued_id(pr: &Pr) -> Result<String, String> {
     let out = graphql(pr, QUEUED_ID_QUERY)?;
     queued_verdict(&out).ok_or(out)
+}
+
+/// Whether the GitHub PR `<owner>/<repo>#<n>` waits in its base's merge queue, for dispatch's reap
+/// (`fleet-dispatch store pr-queued`); a failed read is Err with its last line.
+pub(crate) fn in_queue(pr_ref: &str) -> Result<bool, String> {
+    let (repo, n) = pr_ref.rsplit_once('#').ok_or("no <owner>/<repo>#<n>")?;
+    let pr = Pr {
+        n: n.into(),
+        repo: repo.into(),
+        fj: String::new(),
+        pr_ref: pr_ref.into(),
+    };
+    match queued_id(&pr) {
+        Ok(id) => Ok(!id.is_empty()),
+        Err(out) => Err(lastline(&out).to_string()),
+    }
 }
 
 /// pr-dequeue: a PR in its GitHub base's merge queue (an earlier run's enqueue) is taken out of it
@@ -505,43 +520,16 @@ struct Stamp<'a> {
     tries: u32,
 }
 
-/// The base's tip on origin, "" when the read fails or names none.
-fn remote_tip(base: &str) -> String {
-    let r = format!("refs/heads/{base}");
-    let mut cmd = Command::new("timeout");
-    cmd.args(["30", "git", "ls-remote", "origin", &r])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null());
-    let Ok(o) = crate::output(&mut cmd) else {
-        return String::new();
-    };
-    String::from_utf8_lossy(&o.stdout)
-        .lines()
-        .find_map(|l| {
-            let mut f = l.split_whitespace();
-            let sha = f.next()?;
-            (f.next() == Some(r.as_str())).then(|| sha.to_string())
-        })
-        .unwrap_or_default()
-}
-
 /// queue-stall-stamp HEAD: a wait that timed out with the PR still queued is the queue's stall, not
 /// the PR's fault (ar-9179: 12 green PRs each spent 2 land tries at position 59 and got their own
-/// board row). The item gets `queue_stall: <head> <base> <base tip> <epoch>`, which fleet-dispatch
-/// own_parked_pr reads (queue_stall_held): the item stays parked while the base tip has not moved,
-/// and its try is given back once per head when it does. No item, or a tip read that fails, stamps
-/// nothing, and the try counts as before. A busy queue store is tried again, as aq_retry did; the
-/// stamp's own failure is dropped, as the wait's verdict is what the landing reports.
+/// board row). The item gets `queue_stall: <head>`, on which fleet-dispatch own_parked_pr gives the
+/// land try back once per head. No item stamps nothing. A busy queue store is tried again, as
+/// aq_retry did; the stamp's own failure is dropped, as the wait's verdict is what the landing reports.
 fn stall_stamp(s: &Stamp, head: &str) {
     if s.item.is_empty() {
         return;
     }
-    let tip = remote_tip(s.base);
-    if tip.is_empty() {
-        return;
-    }
-    let now = crate::clock::now_f64() as i64;
-    let field = format!("queue_stall={head} {} {tip} {now}", s.base);
+    let field = format!("queue_stall={head}");
     for _ in 0..s.tries.max(1) {
         let set = crate::queue::TOOL.call(&["set", s.item, &field]);
         if set.run().rc != s.busy {

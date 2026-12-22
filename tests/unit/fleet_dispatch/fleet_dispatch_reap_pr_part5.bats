@@ -370,46 +370,72 @@ p=${url##*page=}; [ -f "$NOTES_FIXTURE/fj.page$p" ] && exec cat "$NOTES_FIXTURE/
 }
 
 
-# 2026-12-12: the dotfiles merge queue stalled (ar-9179), and 12 green PRs each spent 2 land tries waiting
-# at position 59, then got their own "land it or close it" board row for that one cause.
-@test "reap: a land try a stalled merge queue spent waits parked with no try and no row, is given back once per head when the base moves; an expired stamp holds nothing" {
-  local h1=1111111111111111111111111111111111111111 tip
+# queue_gh <answer> -- pr_item's gh, plus the merge queue read (api graphql): isInMergeQueue <answer>, or a failed read for `fail`.
+queue_gh() {
+  printf '{"data":{"repository":{"pullRequest":{"id":"PR_q","state":"OPEN","isInMergeQueue":%s}}}}\n' "$1" > "$NOTES_FIXTURE/queue.json"
+  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
+if [ "$1 $2" = "api graphql" ] && [[ "$*" == *isInMergeQueue* ]]; then
+  ! grep -q ":fail}" "$NOTES_FIXTURE/queue.json" || { echo "HTTP 502" >&2; exit 1; }
+  cat "$NOTES_FIXTURE/queue.json"; exit
+fi
+[ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state"'
+}
+# land_state -> "<state>|<land_tries>|<queue_stall_given>|<ask>" of fix-crash.
+land_state() { agent-queue show fix-crash --json | jq -r '[.state, .land_tries // "", .queue_stall_given // "", .ask // ""] | join("|")'; }
+
+# ar-11441: #6735 sat at position 96 of a queue merging 7 an hour, and each merge moved the base. ar-9179: 12 green PRs
+# each spent 2 land tries at position 59, then got their own row for that one cause.
+@test "reap: a green PR waiting in a moving merge queue gets no lander, spends no land try and raises no ask; out of it, it does" {
+  local h1=1111111111111111111111111111111111111111
   pr_item OPEN
   run cmd_reap
-  fix_ended "$h1" PASS
-  run cmd_reap
-  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
-  # the lander's agent-land timed out in the queue and stamped the base tip it saw
-  tip=$(git -C "$SANDBOX/repos/game" rev-parse HEAD)
-  agent-queue set fix-crash "queue_stall=$h1 main $tip $(date +%s)" >/dev/null
+  queue_gh true
+  agent-queue set fix-crash "land_tries=1 $h1" "queue_stall=$h1" "queue_stall_given=$h1" >/dev/null
+  git -C "$SANDBOX/repos/game" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "other (#13)"
+  git -C "$SANDBOX/repos/game" push -q origin HEAD:main
   fix_ended "$h1" PASS
   run cmd_reap
   assert_success
   refute_output --partial 'land queue item fix-crash'
+  assert_equal "$(land_state)" "review|1 $h1|$h1|"
+  # its one headless agent-land was asked for, once per head
+  run cmd_reap
+  run grep -c -- '--unit fleet-land-fix-crash' "$NOTES_FIXTURE/calls.log"
+  assert_output 1
+  # both tries spent before the read: still no ask
+  agent-queue set fix-crash "land_tries=2 $h1" >/dev/null
+  run cmd_reap
   refute_output --partial 'asked about queue item fix-crash'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .land_tries] | join("|")')" "review|1 $h1"
-  # the queue merged something: main moved, so the same try goes out again and the stamp clears
-  git -C "$SANDBOX/repos/game" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "other (#13)"
-  git -C "$SANDBOX/repos/game" push -q origin HEAD:main
-  run cmd_reap
-  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '.queue_stall // ""')" ''
-  # a second stall on the same head is held again, but its try is not given back a second time
-  tip=$(git -C "$SANDBOX/repos/game" rev-parse HEAD)
-  agent-queue set fix-crash "queue_stall=$h1 main $tip $(date +%s)" >/dev/null
-  fix_ended "$h1" PASS
-  run cmd_reap
-  refute_output --partial 'land queue item fix-crash'
-  git -C "$SANDBOX/repos/game" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "other (#14)"
-  git -C "$SANDBOX/repos/game" push -q origin HEAD:main
+  assert_equal "$(land_state)" "review|2 $h1|$h1|"
+  # NEGATIVE CONTROL: out of the queue, the same item takes its last try, then is asked about
+  queue_gh false
+  agent-queue set fix-crash "land_tries=1 $h1" >/dev/null
   run cmd_reap
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 2 of 2)"
-  # NEGATIVE CONTROL: a stamp older than DISPATCH_REGATE_HOURS holds nothing, so the try counts and escalates
-  tip=$(git -C "$SANDBOX/repos/game" rev-parse HEAD)
-  agent-queue set fix-crash "queue_stall=$h1 main $tip 1" >/dev/null
   fix_ended "$h1" PASS
   run cmd_reap
   assert_output --partial 'asked about queue item fix-crash'
+}
+
+@test "reap: a land try spent waiting out the merge queue is given back once per head; a queue read that fails holds nothing" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  queue_gh false
+  # the lander's agent-land timed out in the queue, then the PR left it
+  agent-queue set fix-crash "land_tries=1 $h1" "queue_stall=$h1" >/dev/null
+  fix_ended "$h1" PASS
+  run cmd_reap
+  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
+  assert_equal "$(land_state)" "queued|1 $h1|$h1|"
+  # a second stall on the same head is not given back a second time, and an unread queue parks nothing
+  queue_gh fail
+  agent-queue set fix-crash "queue_stall=$h1" >/dev/null
+  fix_ended "$h1" PASS
+  run cmd_reap
+  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 2 of 2)"
+  run grep -c 'pr-queued: whether o/game#12 is in its merge queue could not be read (HTTP 502)' "$FLEET_DISPATCH_JOURNAL"
+  refute_output 0
 }
 
 
