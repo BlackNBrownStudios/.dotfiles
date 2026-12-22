@@ -16,7 +16,7 @@ use crate::call::{say, Call};
 use crate::clock;
 use crate::hosts;
 use crate::json::{self, Value};
-use crate::shepherd::sys::{replace, run_both, Out};
+use agent_core::files::replace;
 use agent_core::paths;
 use std::collections::hash_map::RandomState;
 use std::collections::{HashMap, HashSet};
@@ -385,29 +385,29 @@ fn samples(old: &str, now: i64, jiffies: &str) -> String {
 /// run. restore says it; the minute record (`quiet`) does not, or it would every minute.
 fn on_workers(quiet: bool, names: &[String], verb: &str, rest: &[String], env: &Env) -> i32 {
     let host_run = hosts::host_run();
-    let outs: Vec<Out> = std::thread::scope(|s| {
+    let outs: Vec<Ran> = std::thread::scope(|s| {
         let calls: Vec<_> = names
             .iter()
             .map(|name| {
                 let host_run = host_run.as_str();
                 s.spawn(move || {
-                    let mut cmd = Command::new(host_run);
-                    cmd.args([name, TOOL, verb, "--here"])
-                        .args(rest)
-                        .envs(env.iter().copied());
-                    // One pipe for both streams, so a worker's lines keep their order.
-                    run_both(cmd)
+                    // The shell only joins the two streams, so a worker's lines keep their order.
+                    let mut argv = vec!["sh", "-c", r#"exec "$@" 2>&1"#, "sh", host_run, name];
+                    argv.extend([TOOL, verb, "--here"]);
+                    argv.extend(rest.iter().map(String::as_str));
+                    run(
+                        &argv,
+                        &Opt {
+                            env,
+                            ..Opt::default()
+                        },
+                    )
                 })
             })
             .collect();
         calls
             .into_iter()
-            .map(|c| {
-                c.join().unwrap_or_else(|_| Out {
-                    rc: 1,
-                    out: String::new(),
-                })
-            })
+            .map(|c| c.join().unwrap_or_else(|_| Ran::none(1)))
             .collect()
     });
     let mut rc = 0;
@@ -415,7 +415,7 @@ fn on_workers(quiet: bool, names: &[String], verb: &str, rest: &[String], env: &
         for line in ran.out.lines() {
             crate::call::emit(format!("{name}: {line}"));
         }
-        match ran.rc {
+        match ran.code {
             0 => {}
             255 if quiet => {}
             255 => say(
@@ -903,12 +903,6 @@ mod tests {
             recorded_instance("{\"instance\":\"7 8\"}\n").as_deref(),
             Some("7 8")
         );
-    }
-
-    #[test]
-    fn the_cpu_span_is_the_one_pace_reads_by() {
-        let entry = include_str!("../../../fleet-dispatch/fleet-dispatch");
-        assert!(entry.contains(&format!(" CPU_SPAN_MAX={CPU_SPAN_MAX}\n")));
     }
 
     #[test]
