@@ -68,3 +68,15 @@ fake_curl() {
   assert_success
   assert_output asked-gh
 }
+
+@test "so_pr_files: a Forgejo repo that is not the ref's own is not read, its same number is another PR (ar-11166)" {
+  so_ref_forgejo() { echo git.example.test/o/game; }
+  so_gh_pr_files() { echo "gh $*"; }
+  fleet_forge() { echo "fj $*"; }
+  run so_pr_files other/game 12 "$BATS_TEST_TMPDIR"
+  assert_success
+  assert_output "gh other/game 12 $BATS_TEST_TMPDIR"
+  # NEGATIVE CONTROL: the ref's own repo is read there
+  run so_pr_files o/game 12 "$BATS_TEST_TMPDIR"
+  assert_output 'fj pr-files git.example.test/o/game 12'
+}

@@ -24,9 +24,12 @@ pub fn workflow_scope(it: &Value, pr: &str) -> Option<String> {
         return None;
     }
     let dir = pr_dir(pr, &key_text(it, "project"));
-    if is_repo_ref(pr) && ref_forge(pr, &dir).0.is_some_and(|fj| !fj.is_empty()) {
-        return None;
-    }
+    let (named, n) = split_ref(pr);
+    let repo = if is_repo_ref(pr) {
+        named.to_string()
+    } else {
+        origin_repo(&dir)
+    };
     let unstamped = |why: String| {
         logline(&format!(
             "stamp_workflow_scope: {why}, so {TAG} is not stamped"
@@ -36,15 +39,13 @@ pub fn workflow_scope(it: &Value, pr: &str) -> Option<String> {
     if !it.at("slug").truthy() {
         return unstamped(format!("no item read for PR {pr}"));
     }
-    let repo = if is_repo_ref(pr) {
-        split_ref(pr).0.to_string()
-    } else {
-        origin_repo(&dir)
-    };
     if !repo.contains('/') {
         return unstamped(format!("PR {pr} names no repo here"));
     }
-    let n = split_ref(pr).1;
+    let (forge, _) = ref_forge(&format!("{repo}#{n}"), &dir);
+    if forge.is_some_and(|fj| !fj.is_empty()) {
+        return None;
+    }
     let remote = forge_pr(&["repo-remote", &dir, &repo], false);
     let remote = remote.out.trim_end_matches('\n');
     let files = forge_pr(&["files", &repo, n, &dir, remote], true);

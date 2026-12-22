@@ -198,14 +198,17 @@ so_repo_remote() {
 so_repo_here() { so_repo_remote "$@" >/dev/null; }
 
 # so_pr_files <owner/repo> <N> [checkout] [remote] -> every path PR <N> changes, a rename's old path too, one a line,
-# read on the PR's own forge (so_ref_forgejo, over the checkout given or so_pr_dir's): Forgejo's API, else
-# so_gh_pr_files. Asked of GitHub alone, a home-config PR was a 404 and its item locked by task text (ar-11166).
+# read on the PR's own forge (so_ref_forgejo, over the checkout given or so_pr_dir's): Forgejo's API when its repo
+# there is exactly <owner/repo>, else so_gh_pr_files. so_ref_forgejo answers a ref no remote names with the repo the
+# checkout lands on, where the same number is another PR, whose files would lock the wrong paths. Asked of GitHub
+# alone, a home-config PR was a 404 and its item locked by task text (ar-11166).
 # A failure's reason is on stderr for Forgejo, on stdout for GitHub (so_gh_pr_files). One try at a proxy refusal:
 # fleet-dispatch reads a list per open PR in one pass and keeps the last one it had (fleet src/dispatch/locks.rs).
 # Callers, through forge-pr files: fleet-dispatch's file locks and workflow-scope (src/dispatch/scope.rs).
 so_pr_files() {
   local repo rc=0 SO_FORGEJO_GATE_TRIES=1
   repo=$(so_ref_forgejo "$1#$2" "${3:-$(so_pr_dir "$1#$2" "")}") || rc=$?
+  [ "$rc" != 0 ] || [ "${repo#*/}" = "$1" ] || rc=1
   case $rc in
     0) fleet_forge pr-files "$repo" "$2" ;;
     1) so_gh_pr_files "$@" ;;
