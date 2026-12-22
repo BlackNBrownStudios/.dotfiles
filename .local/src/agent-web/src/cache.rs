@@ -371,7 +371,7 @@ where
             }
             return Ok(value);
         }
-        // Nothing kept that may answer this key: wait for it, holding the lock so others share the read.
+        // Nothing kept that may answer: wait for a read, holding the lock so others share it.
         let at = Instant::now();
         let value = Arc::new(read.await?);
         let settled = keep(&value);
