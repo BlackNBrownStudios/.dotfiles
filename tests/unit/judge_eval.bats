@@ -1217,6 +1217,13 @@ PY
   assert_equal "$(jq -c "$got" <<<"$output")" '[["o/r#3","kb-reviewer","unscorable","unread: misses: review head not in the clone"]]'
   run -0 --separate-stderr "$JUDGE_EVAL" kpi --json
   assert_equal "$(jq -r '.review_recall.why["28d"]' <<<"$output")" "unread: 1 findings or clean reviews in git or the PR store; no scored fixes"
+  # negative control: a review recorded with no head, or no checkout, has no read that could fail
+  local k
+  for k in head root; do
+    jq -c --arg k "$k" '.[$k] = ""' "$HOME/kept.jsonl" > "$REVIEW_FINDINGS"
+    run -0 "$REPO_ROOT/.local/bin/review-findings" label
+    assert_output '[]'
+  done
   jq -c '.root = "/no/such/clone"' "$HOME/kept.jsonl" > "$REVIEW_FINDINGS"
   run -0 "$REPO_ROOT/.local/bin/review-findings" label
   assert_equal "$(jq -c "$got" <<<"$output")" '[["o/r#3","kb-reviewer","unscorable","unread: no clone of the repo"]]'

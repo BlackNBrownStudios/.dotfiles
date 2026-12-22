@@ -799,9 +799,9 @@ def label(now, cache=True):
             unit(root, p)["fixed"].setdefault(f["reviewer"], set()).add(by)
     # Misses only for a review that left its review line, so a reviewer that never saw the PR has
     # none; a review with no findings has them too, and with no finding to carry a failed read it
-    # gets a row of its own.
+    # gets a row of its own. One recorded with no head or checkout has nothing to read, so none failed.
     def lost(r, why):
-        if not of_rid.get(r.get("rid")):
+        if r.get("head") and r.get("root") and not of_rid.get(r.get("rid")):
             pr = pr_of.get(r.get("rid"))
             n = pr.get("number") if pr else r.get("pr")
             row = finding_row({**r, "summary": "a review with no findings"}, "unscorable", unscorable=UNREAD + why)
