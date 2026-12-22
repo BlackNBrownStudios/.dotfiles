@@ -557,7 +557,8 @@ type HomeSrcs = (
 async fn sources(s: &Shared, wait: Option<Duration>) -> Sources {
     let at = |s: &Shared| s.clone();
     let (s1, s2, s3, s4, s5, s6) = (at(s), at(s), at(s), at(s), at(s), at(s));
-    let four = async {
+    // Both on the heap: held inline, these two branches overflowed a request's stack in a debug build.
+    let four = Box::pin(async {
         let (infra, queue, feed, parts) = tokio::join!(
             source(wait, "infra", async move { s1.infra.answer().await }),
             source(wait, "queue", async move { s2.queue.reads().await }),
@@ -567,8 +568,8 @@ async fn sources(s: &Shared, wait: Option<Duration>) -> Sources {
             }),
         );
         (infra, queue, flat(feed), flat(parts))
-    };
-    let rest = async {
+    });
+    let rest = Box::pin(async {
         let (verdict, sessions, alerts, costs, schedules, projects, flow) = tokio::join!(
             source(wait, "queue-verdict", crate::queue::kept_verdict()),
             source(wait, "session-table", async move {
@@ -598,7 +599,7 @@ async fn sources(s: &Shared, wait: Option<Duration>) -> Sources {
             trader: flow.1,
             ..Sources::default()
         }
-    };
+    });
     gathered(four, rest, |items| releases_of(items, wait), home_landed).await
 }
 
