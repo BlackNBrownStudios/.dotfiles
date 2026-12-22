@@ -16,7 +16,7 @@ shopt -s nullglob
 
 cd "${1:-.}"
 # Best effort: the sizes are only the log line, so a du error never stops the prune.
-size() { { du -sm .cargo-ci .local/src/*/target 2>/dev/null || true; } | awk '{ s += $1 } END { print s + 0 }'; }
+size() { { du -sm .cargo-ci .local/src/target .local/src/*/target 2>/dev/null || true; } | awk '{ s += $1 } END { print s + 0 }'; }
 before=$(size)
 
 # Every name cargo gives an artifact of ours: each package and each [lib], [[bin]], [[test]],
@@ -37,7 +37,7 @@ mapfile -t names < <({
 # A cargo metadata hash is 16 hex digits, so the exact-length glob cannot take a dependency whose
 # name only starts with one of ours (hub-core-foo-<hash> is longer).
 h='????????????????'
-for prof in .local/src/*/target/{debug,release}; do
+for prof in .local/src/{,*/}target/{debug,release}; do
   [ -d "$prof" ] || continue
   find "$prof" -maxdepth 1 -type f -delete
   rm -rf "$prof/examples" "$prof/incremental"

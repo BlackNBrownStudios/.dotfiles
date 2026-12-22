@@ -89,7 +89,7 @@ pub struct Capacity {
 #[derive(Debug, Default)]
 pub struct Sources {
     pub headroom: Option<Value>,
-    /// Next start by the unit a timer starts, as `jobs::timer_starts` gives it.
+    /// The active timers' next starts by the unit each starts, as `jobs::timer_starts` gives them.
     pub timers: Option<HashMap<String, i64>>,
     pub shepherd: Option<Value>,
     pub errors: Vec<Shown>,
@@ -128,7 +128,9 @@ fn live_part(sessions: &[Value], h: Option<&Value>) -> (Part, usize, usize) {
     (Part::live(live.len(), sub), live.len(), unlinked)
 }
 
-/// `<name> on, <last>, next HH:MM`, or amber with a Reload when its timer has no next start.
+/// `<name> on, <last>, next HH:MM`, or amber with a Reload when its timer is stopped (`timers`
+/// does not list it). Both [`TIMERS`] recur (`OnCalendar`), so an active one with no next start is
+/// running its service now: on, with no `next`.
 fn timer_part(
     (name, service): (&'static str, &str),
     timers: Option<&HashMap<String, i64>>,
@@ -138,12 +140,11 @@ fn timer_part(
     let Some(timers) = timers else {
         return Part::timer(name, NOT_READ, last);
     };
-    match timers.get(service).filter(|n| **n > 0) {
-        Some(next) => Part::timer(
-            name,
-            "on",
-            [last, vec![format!("next {}", clock(*next))]].concat(),
-        ),
+    match timers.get(service) {
+        Some(&next) => {
+            let next = (next > 0).then(|| format!("next {}", clock(next)));
+            Part::timer(name, "on", last.into_iter().chain(next).collect())
+        }
         None => Part {
             warn: true,
             action: Some(RELOAD),
@@ -345,7 +346,7 @@ mod tests {
     #[test]
     fn a_stopped_timer_is_amber_and_offers_the_reload_row() {
         let mut timers = on();
-        timers.insert("agentctl@shepherd.service".into(), 0);
+        timers.remove("agentctl@shepherd.service");
         let c = build(
             &sessions(),
             Sources {
@@ -367,16 +368,19 @@ mod tests {
     }
 
     #[test]
-    fn a_timer_systemd_does_not_list_is_stopped_too() {
+    fn a_timer_with_no_next_start_is_on_while_its_service_runs() {
+        let mut timers = on();
+        timers.insert("agentctl@fleet-dispatch.service".into(), 0);
         let c = build(
             &[],
             Sources {
-                timers: Some(HashMap::new()),
+                timers: Some(timers),
                 ..Sources::default()
             },
         );
-        assert_eq!(c.parts[1].action, Some(RELOAD));
-        assert_eq!(c.parts[2].action, Some(RELOAD));
+        assert_eq!(c.parts[1].text, "dispatch on");
+        assert!(c.parts[1].quiet && !c.parts[1].warn);
+        assert_eq!(c.parts[1].action, None);
     }
 
     #[test]

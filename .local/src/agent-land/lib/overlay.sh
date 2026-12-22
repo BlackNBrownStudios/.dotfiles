@@ -154,13 +154,14 @@ overlay_reds() {
 # of one gate share the clone's path, so the second reuses the first's deps. A tree with no fleet crate builds nothing, and
 # the copy an earlier REV left (the ignored target/ outlives `git clean -fd`) is removed first, so it never runs another
 # REV's build; a failed build fails. Why no target kept across landings: the clone's path holds the PID, and fleet's path
-# deps (../agent-core) sit outside its workspace, so cargo hashes their absolute path and no landing reused another's
+# deps (../agent-core) sat outside its workspace before the one workspace (ar-10965; into is where the REV's own agent-core link points), so cargo hashes their absolute path and no landing reused another's
 # build; each left about 1G nothing removed, 80G on hp-victus and 206G on razer-laptop in two days (ar-10933).
 overlay_core() {
-  local crate="$ov_dir/pub/.local/src/fleet" kept="$ov_dir/core.$1" out rc
+  local crate="$ov_dir/pub/.local/src/fleet" kept="$ov_dir/core.$1" out rc into
   out=$(git -C "$ov_dir/pub" checkout -qf --detach "$1" 2>&1 && git -C "$ov_dir/pub" clean -qfd -e tests/vendor 2>&1) ||
     fail overlay "checking out ${1:0:8}: $(lastline "$out")"
-  rm -f "$crate/target/release/agent-core"
+  # Read after the checkout: the link is REV's own, and a REV from before the one workspace points elsewhere.
+  into="$ov_dir/pub/.local/bin/$(readlink "$ov_dir/pub/.local/bin/agent-core" 2>/dev/null || echo ../src/target/release/agent-core)" && rm -f "$into"
   [ -f "$crate/Cargo.toml" ] || return 0
   if [ ! -x "$kept" ]; then
     build_argv '' cargo build --profile dev --locked --quiet --manifest-path "$crate/Cargo.toml" --bin agent-core
@@ -171,7 +172,7 @@ overlay_core() {
       cp "$ov_dir/target/debug/agent-core" "$kept.new" && mv -f "$kept.new" "$kept"; } 4>&2 2>&1) ||
       fail overlay "building agent-core at ${1:0:8}: $(lastline "${out:-exit $?}")"
   fi
-  out=$(mkdir -p "$crate/target/release" 2>&1 && cp "$kept" "$crate/target/release/agent-core" 2>&1) ||
+  out=$(mkdir -p "${into%/*}" 2>&1 && cp "$kept" "$into" 2>&1) ||
     fail overlay "copying agent-core into the clone at ${1:0:8}: $(lastline "$out")"
 }
 
