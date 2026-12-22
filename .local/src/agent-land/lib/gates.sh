@@ -507,9 +507,9 @@ shape_gate() {
 }
 
 # subtract_gate: the body's one "Removed:" line names in backticks what the change deleted, each name on a
-# line or file the diff from the merge-base deletes, or says "Removed: none, <why>" (Subtract First, the
-# global CLAUDE.md; the store's body-removed op holds the rules and their why). Only review held it before,
-# and ports landed the new code beside the old (fleet-dispatch's dispatch PRs, 2026-12-20).
+# line or file the diff from the merge-base deletes, or says "Removed: none, <why>"; with none, a diff that adds
+# a code file needs a "Cleanup:" line (Subtract First, the global CLAUDE.md; the store's body-removed op holds
+# the rules and their why). Only review held it before, and ports landed the new code beside the old (fleet-dispatch's dispatch PRs, 2026-12-20).
 # gate: al-subtract-gate
 subtract_gate() { local out; out=$(land_store body-removed -- "$remote/$base" <<<"$body") || fail subtract "$out"; echo "subtract: $out"; }
 
