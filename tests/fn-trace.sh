@@ -52,19 +52,30 @@ cut -f2 "$tmp/raw" | sort -u >"$tmp/paths"
 paste "$tmp/paths" "$tmp/real" >"$tmp/resolve"
 
 # The test files the run finished green, named as the traces name them. A suite is named by the path
-# bats was given (absolute in CI, /work/tests/unit/x.bats), so the name is cut to its part under tests/.
+# bats was given (absolute in CI, /work/tests/unit/x.bats) less the directory of the report's first file,
+# which bats strips from every name that starts with it: a shard led by a tool folder's file names that
+# whole folder bare, and one led by a file of tests/unit names a folder's as fleet_dispatch/x.bats. So a
+# name is cut to its part under tests/, and one with none is the tracked test it ends, in the tier its
+# artifact names (junit-<tier>-<index>); the ui tier's are not traced. Why: 416 of a sweep's 873 suites
+# were bare, so the map left half the tests to the read (ar-11226).
 # A file any suite names with a failure or an error is out, a cut one too (--unfinished writes it failed).
-find "$junit" -name report.xml -type f -exec cat {} + |
-  sed -nE 's/^<testsuite name="([^"]*)".* failures="([0-9]+)" errors="([0-9]+)".*/\1\t\2\t\3/p' |
-  awk -F'\t' '{
-    n = $1
+_test_pick_trace_tests >"$tmp/tests"
+find "$junit" -name report.xml -type f -print0 | xargs -0 -r awk '
+  FILENAME == ARGV[1] { sub(/\t.*/, ""); t = $0; n = t
+    while (match(n, /\//)) { n = substr(n, RSTART + 1); for (k = 1; k <= 2; k++) { key = (k == 1 ? "" : substr(t, 1, index(t, "/") - 1)) SUBSEP n; ends[key] = key in ends ? "" : t } }
+    next }
+  FNR == 1 { tier = match(FILENAME, /\/junit-(unit|integ|ui)-/) ? substr(FILENAME, RSTART + 7, RLENGTH - 8) : "" }
+  tier == "ui" || !/^<testsuite name="[^"]*".* failures="[0-9]+" errors="[0-9]+"/ { next }
+  { n = $0; sub(/^<testsuite name="/, "", n); sub(/".*/, "", n)
+    red = $0 !~ / failures="0+" errors="0+"/
     if (match(n, /(^|\/)tests\/(unit|integ)\//)) n = substr(n, RSTART + (substr(n, RSTART, 1) == "/") + 6)
-    if (n !~ /^(unit|integ)\//) { odd++; next }
-    if ($2 + $3 > 0) bad[n]; else ok[n]
-  } END {
-    if (odd) print "fn-trace: " odd " JUnit suites name no file under tests/unit or tests/integ, so their traces read as not passed" > "/dev/stderr"
+    if (n !~ /^(unit|integ)\//) { n = ends[tier, n]; if (n == "") { odd++; next } }
+    if (red) bad[n]; else ok[n]
+  }
+  END {
+    if (odd) print "fn-trace: " odd " JUnit suites name no one file under tests/unit or tests/integ, so their traces read as not passed" > "/dev/stderr"
     for (n in ok) if (!(n in bad)) print n
-  }' | sort -u >"$tmp/passed"
+  }' "$tmp/tests" | sort -u >"$tmp/passed"
 # None passed is a lost JUnit upload, not a run: its map would speak for no test, yet as the newest it
 # would replace a map that does.
 [ -s "$tmp/passed" ] || { echo "fn-trace: no test file passed in the JUnit under $junit" >&2; exit 1; }
@@ -84,8 +95,8 @@ if grep -q '^-' "$tmp/funcs"; then
 fi
 
 echo "# fn-trace $(git -C "$ROOT" rev-parse HEAD)"
-_test_pick_trace_tests | awk -F'\t' 'FILENAME == ARGV[1] { ran[$0]; next } FILENAME == ARGV[2] { blind[$0]; next } FILENAME == ARGV[3] { ok[$0]; next }
-  { d = $1; sub(/[^\/]*$/, "", d); print "T\t" $1 "\t" (($1 in ran) && ($1 in ok) && !($1 in blind) && !(d in blind) ? $2 : "-") }' "$tmp/ran" "$tmp/blind" "$tmp/passed" -
+awk -F'\t' 'FILENAME == ARGV[1] { ran[$0]; next } FILENAME == ARGV[2] { blind[$0]; next } FILENAME == ARGV[3] { ok[$0]; next }
+  { d = $1; sub(/[^\/]*$/, "", d); print "T\t" $1 "\t" (($1 in ran) && ($1 in ok) && !($1 in blind) && !(d in blind) ? $2 : "-") }' "$tmp/ran" "$tmp/blind" "$tmp/passed" "$tmp/tests"
 awk -F'\t' '$1 != "-" { print "F\t" $1 "\t" $2 "\t" $3 }' "$tmp/funcs"
 PICK_RE=$_TEST_PICK_TRACE_RE awk -F'\t' 'FILENAME == ARGV[1] { ok[$0]; next } FILENAME == ARGV[2] { real[$1] = $2; next }
   ($1 in ok) { p = real[$2]; if (p ~ ENVIRON["PICK_RE"]) print "C\t" $1 "\t" p "\t" $3 }' "$tmp/passed" "$tmp/resolve" "$tmp/raw" | sort -u

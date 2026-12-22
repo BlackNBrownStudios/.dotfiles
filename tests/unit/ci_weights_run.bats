@@ -67,8 +67,15 @@ print(w["find-trace"]["run"].count("tests/weights-run.sh fn-trace"), w["find-tra
 sweep = "needs.image.outputs.sweep == " + chr(39) + "true" + chr(39)
 print(sweep in fast["env"]["FN_TRACE"], sweep in up["if"], up["with"]["path"])
 print("env.FULL" not in g["traces"]["if"] and "github.event_name" not in g["traces"]["if"] and sweep in g["traces"]["if"] and "steps.junit.outcome == " in g["traces"]["if"],
-  "tests/fn-trace.sh --junit junit fn-trace" in g["trace-map"]["run"], g["trace-map"].get("continue-on-error"))' "$WF"
-  assert_output "$(printf '%s\n' '1 True True True True' 'True True tests/artifacts/fn-trace/' 'True True True')"
+  "tests/fn-trace.sh --junit junit fn-trace" in g["trace-map"]["run"], g["trace-map"].get("continue-on-error"))
+# The map needs agent-core in this job, and a sweep that saved none ends red, after the check of every job (ar-11226).
+ids = [s.get("id") for s in jobs["gate"]["steps"]]
+last = jobs["gate"]["steps"][-1]
+print("queue-bin" in jobs["gate"]["needs"], g["trace-core"]["uses"], ids.index("traces") < ids.index("trace-core") < ids.index("trace-map") < ids.index("trace-save"),
+  "steps.trace-core.outcome == " in g["trace-map"]["if"], g["trace-save"]["with"]["name"])
+print("!cancelled()" in last["if"], sweep in last["if"], "steps.trace-save.outcome != " in last["if"], last.get("continue-on-error"), last["run"].strip().endswith("exit 1"))' "$WF"
+  assert_output "$(printf '%s\n' '1 True True True True' 'True True tests/artifacts/fn-trace/' 'True True True' \
+    'True ./.github/actions/queue-bin True True fn-trace' 'True True True None True')"
   # run-bats.sh writes the traces where that upload reads them.
   run grep -c 'trace_dir=$trace_root/tests/artifacts/fn-trace$' "$BATS_TEST_DIRNAME/../run-bats.sh"
   assert_output 1
