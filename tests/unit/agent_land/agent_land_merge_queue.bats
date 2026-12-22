@@ -719,3 +719,17 @@ queued_reads() { local i; for ((i = 0; i < $1; i++)); do echo "$IN_QUEUE"; done 
   assert_equal "$(agent-queue show ship --json | jq -r '.partial // ""')" yes
   [ ! -e "$SANDBOX/handoff.log" ]
 }
+
+# Reap gives a partial item's final landing to a new session, so a handoff here would cost one just to record the merge.
+@test "the final landing of a partial: yes item waits out its queue wait with no handoff (ar-11357)" {
+  queue_base
+  item ship
+  agent-queue set ship partial=yes
+  handoff_stub 0
+  clock_sleep
+  queued_reads 4
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=60 run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'landed #42'
+  [ ! -e "$SANDBOX/handoff.log" ]
+}

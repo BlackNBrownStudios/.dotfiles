@@ -278,7 +278,8 @@ merge_op() { rc=0; out=$(queue_op "$@" 3>&2 2>&1 1>&3 3>&-) || rc=$?; }
 # the PR it enqueued. A PR still queued once HANDOFF_AFTER is spent hands the item off as a checks wait does
 # (wait_handoff, exit 6) and stays queued, so the queue merges it with no session (ar-11357: the wait of #6812 failed
 # twice at 3600 s with its session holding the item). A refused handoff waits out the rest of the cap. A --partial
-# landing waits to the cap: its marker follows the merge (mark_partial), so reap would close the item in full.
+# landing waits to the cap: its marker follows the merge (mark_partial), so reap would close the item in full. So does
+# any landing of a `partial: yes` item: reap starts a session for its final landing (settle_partial), never a headless one.
 queue_merge() {
   local head=$1 t0 left since hand=() wait=(--poll "$QUEUE_POLL" --item "${item-}" --busy "$QUEUE_BUSY" --tries "$QUEUE_TRIES")
   # The enqueue time less 2 min of clock skew: a removal event older than it is an earlier entry's.
@@ -286,7 +287,7 @@ queue_merge() {
   merge_op pr-merge "${@:2}" -- "$head"
   [ "$rc" -eq 0 ] && queue_base || return 0
   t0=$(land_waited) || exit 2
-  [ "$partial" -ne 0 ] || ! handoff_able || hand=(--handoff "$((t0 < HANDOFF_AFTER ? HANDOFF_AFTER - t0 : 0))")
+  [ "$partial" -ne 0 ] || ! handoff_able || [ "$(jq -r '.partial // ""' <<<"$it")" = yes ] || hand=(--handoff "$((t0 < HANDOFF_AFTER ? HANDOFF_AFTER - t0 : 0))")
   merge_op pr-queue-wait "${wait[@]}" --wait "$CHECKS_WAIT_TIMEOUT" "${hand[@]}" -- "$head" "$since"
   [ "$rc" -eq 6 ] || return 0
   wait_handoff
