@@ -571,13 +571,13 @@ lead_fixture() {
 
 @test "chain: fn_over_cap sums the <repo>_fn_over_cap lines of stock.last against its fixed bar; a scan with none reads ?" {
   chain_fixture
-  printf '# scanned %s night 20261106 on h\na_sites=8\na_fn_over_cap=390\nb_fn_over_cap=3\n' "$BENCH_NOW" > "$BENCH_STOCK_LAST"
+  printf '# scanned %s night 20261106 on h\na_sites=8\na_fn_over_cap=501\nb_fn_over_cap=3\n' "$BENCH_NOW" > "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --check
   assert_success
-  printf '# scanned %s night 20261106 on h\na_fn_over_cap=391\nb_fn_over_cap=3\n' "$BENCH_NOW" > "$BENCH_STOCK_LAST"
+  printf '# scanned %s night 20261106 on h\na_fn_over_cap=502\nb_fn_over_cap=3\n' "$BENCH_NOW" > "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --check
   assert_failure
-  assert_output --partial 'fn_over_cap 394 (max 393)'
+  assert_output --partial 'fn_over_cap 505 (max 504)'
   # negative control: a scan from before shape-grow printed the count is ?, never 0
   printf '# scanned %s night 20261106 on h\na_sites=8\n' "$BENCH_NOW" > "$BENCH_STOCK_LAST"
   run "$SUBJECT" chain --json

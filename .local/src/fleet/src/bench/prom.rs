@@ -164,7 +164,7 @@ fn kpi_gauges(out: &mut String, k: &Value) -> Result<(), String> {
     gauge(
         out,
         "agent_bench_kpi_limit",
-        "Each KPI's threshold, from kpi-thresholds or its constant (kpi.rs FIXED_MAX).",
+        "Each KPI's threshold, from kpi-thresholds or its constant (kpi.rs fixed_max).",
         limit,
     );
     gauge(

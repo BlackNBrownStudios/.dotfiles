@@ -345,7 +345,7 @@ agent_feed() {
   export BENCH_BOARD_CMD=board-stub
 }
 
-# fixed_bars_inside: dup_pairs and fn_over_cap each counted 0. Their bars are constants (kpi.rs FIXED_MAX), so every
+# fixed_bars_inside: dup_pairs and fn_over_cap each counted 0. Their bars are constants (kpi.rs fixed_max), so every
 # `chain --check` grades them, and one left uncounted reads unreadable.
 fixed_bars_inside() {
   export BENCH_DUPS_CMD='echo {"pairs":0}'

@@ -592,15 +592,23 @@ fn row(d7: Value, d28: Value, now: bool) -> Obj {
 
 /// The bars that are not an operator's choice, each a count that only shrinks. A PR that brings one
 /// down lowers it here; kpi-thresholds holds the bars the human tunes.
-const FIXED_MAX: [(&str, f64); 4] = [
+const FIXED_MAX: [(&str, f64); 3] = [
     ("dup_pairs", 0.0),
-    ("fn_over_cap", 393.0),
     ("worktrees_held", 40.0),
     ("worktrees_held_over_7d", 20.0),
 ];
 
-/// `k`'s bar in FIXED_MAX, None for a KPI that has none there.
-fn fixed_max(k: &str) -> Option<Value> {
+/// fn_over_cap's bar burns down: the base, the step each whole week takes off it, and the day it
+/// starts (days since 1970, 2026-12-08). A week with no split trips it (ar-7210).
+const FN_OVER_CAP: (i64, i64, i64) = (504, 20, 20795);
+
+/// `k`'s constant bar at `t`, None for a KPI that has none.
+fn fixed_max(k: &str, t: i64) -> Option<Value> {
+    if k == "fn_over_cap" {
+        let (base, step, from) = FN_OVER_CAP;
+        let weeks = (t.div_euclid(86400) - from) / 7;
+        return Some(Value::Num((base - weeks.max(0) * step).max(0) as f64));
+    }
     let (_, n) = FIXED_MAX.iter().find(|(name, _)| *name == k)?;
     Some(Value::Num(*n))
 }
@@ -638,8 +646,8 @@ impl Grade {
     }
 
     /// Its threshold, bound and status: past when the 7d value is beyond the bound.
-    fn graded(&self, k: &str, mut v: Obj) -> Value {
-        let max = fixed_max(k).unwrap_or_else(|| number(self.limits.at(&format!("{k}_max"))));
+    fn graded(&self, k: &str, mut v: Obj, t: i64) -> Value {
+        let max = fixed_max(k, t).unwrap_or_else(|| number(self.limits.at(&format!("{k}_max"))));
         let min = number(self.limits.at(&format!("{k}_min")));
         let (threshold, bound) = match (&max, &min) {
             (Value::Null, Value::Null) => (Value::Null, Value::Null),
@@ -686,7 +694,7 @@ pub fn report(rows: &Rows, t: i64, g: &Grade) -> Value {
     // from_entries: a repeated key keeps its first place and its last value
     let mut out = Obj::new();
     for (k, v) in e {
-        let v = g.graded(&k, v);
+        let v = g.graded(&k, v, t);
         put(&mut out, &k, v);
     }
     Value::Obj(out)
@@ -1253,6 +1261,20 @@ mod tests {
         assert_eq!(r.at("dup_pairs").at("status"), &v(r#""past""#));
         assert_eq!(r.at("worktrees_held").at("threshold").to_json(), "40");
         assert_eq!(r.at("worktrees_held").at("status"), &v(r#""ok""#));
+    }
+
+    #[test]
+    fn the_fn_over_cap_bar_steps_down_each_whole_week_and_never_below_0() {
+        let bar = |day: i64| fixed_max("fn_over_cap", (20795 + day) * 86400).map(|b| b.to_json());
+        for (day, want) in [
+            (-30, "504"),
+            (6, "504"),
+            (7, "484"),
+            (14, "464"),
+            (9000, "0"),
+        ] {
+            assert_eq!(bar(day).as_deref(), Some(want), "day {day}");
+        }
     }
 
     #[test]

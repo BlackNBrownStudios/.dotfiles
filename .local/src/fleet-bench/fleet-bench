@@ -636,8 +636,8 @@ def kind: sub("\\(.*"; "");
 # copy_stock_over: the repo copy counts (shape-grow --stock) above their line in copy-stock-baseline, the
 # `over` lines of the last night's scan (BENCH_STOCK_LAST); the bound is copy_stock_over_max, the baseline holds the counts.
 # fn_over_cap: functions over their shape-grow cap (size.conf, else 150) summed over the same night's
-# `<repo>_fn_over_cap=N` lines; ? for a night with none. the bound is FIXED_MAX's, which a PR that
-# splits functions lowers.
+# `<repo>_fn_over_cap=N` lines; ? for a night with none. the bound is kpi.rs FN_OVER_CAP, which steps
+# down each week.
 # chain_drift: pipeline_json's drift.
 # plans_unqueued: approved plans with open phases and no session, item, open row or filing record (crate::planlinks); one approved before PLAN_CUTOVER_EPOCH, which only a hand add files, counts too and is named under the chain table (bench/native/plan_links.rs).
 # plan_rows_loose: open agent rows an approved plan owns no phase for, an open #of/<its epic> row (only while the plan has an open phase) or one its items filed that no

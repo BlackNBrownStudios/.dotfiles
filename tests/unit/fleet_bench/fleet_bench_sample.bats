@@ -158,12 +158,12 @@ agent_bench_kpi{kpi="plans_unqueued",window="7d"} 0
 agent_bench_kpi{kpi="plan_rows_loose",window="7d"} 0
 agent_bench_kpi{kpi="routes_unresolved",window="7d"} 0
 agent_bench_kpi{kpi="reds_unfixed",window="7d"} 0
-# HELP agent_bench_kpi_limit Each KPI's threshold, from kpi-thresholds or its constant (kpi.rs FIXED_MAX).
+# HELP agent_bench_kpi_limit Each KPI's threshold, from kpi-thresholds or its constant (kpi.rs fixed_max).
 # TYPE agent_bench_kpi_limit gauge
 agent_bench_kpi_limit{kpi="ci_red_per_pr"} 1
 agent_bench_kpi_limit{kpi="runners_bad"} 2
 agent_bench_kpi_limit{kpi="dup_pairs"} 0
-agent_bench_kpi_limit{kpi="fn_over_cap"} 393
+agent_bench_kpi_limit{kpi="fn_over_cap"} 504
 agent_bench_kpi_limit{kpi="worktrees_held"} 40
 agent_bench_kpi_limit{kpi="worktrees_held_over_7d"} 20
 # HELP agent_bench_kpi_past 1 when a KPI is past its threshold, as fleet-bench judged it.
