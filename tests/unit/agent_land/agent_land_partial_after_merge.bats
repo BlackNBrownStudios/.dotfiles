@@ -424,6 +424,61 @@ step_cmds() {
   assert_output 0
 }
 
+# hc-2345: home-config#2684's `After deploy:` check polled for a value its own helm upgrade sets, started first and held
+# the one-job deploy-step runner until it timed out, with that upgrade queued behind it.
+@test "deploy: a job step waits on the items this merge's after-merge steps are in, a step in words does not (hc-2345)" {
+  local cmd='notes upgrade' words='prove the upgrade by hand' tpl='apply role {role}' a1 a2 a3 a4 d
+  a1=after-merge-$(printf '%s' "$cmd" | sha1sum | cut -c1-7)-42-dotfiles
+  a2=after-merge-$(printf '%s' "$words" | sha1sum | cut -c1-7)-42-dotfiles
+  d=after-deploy-42-$(printf '%s' 'true' | sha1sum | cut -c1-7)-dotfiles
+  # o/.dotfiles: each slug is named as the queue files it, with no "." from the repo name
+  aq_add_stub; step_cmds notes
+  printf '%s\n' "apps/monitoring/ $cmd" "apps/monitoring/ $words" >"$NOTES_FIXTURE/after-merge"
+  printf '%s\n' apps/monitoring/helm-values.yaml >"$NOTES_FIXTURE/files"
+  printf '%s\n' 'After deploy: true' 'After deploy: Check the hub shows the new panel.' '' 'Item: ship' 'Removed: none, a test body' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "deploy: added $d as a job (deploy-step $d), after $a1 $a2: true"
+  run cat "$SANDBOX/aq.add"
+  assert_line --index 0 --partial "--slug $a1 "
+  assert_line --index 1 --partial "--slug $a2 "
+  assert_line --index 2 --partial "--slug $d --tags needs:cluster --mode job --run deploy-step $d --after $a1 $a2 check(deploy): true"
+  assert_line --index 3 --partial "--tags needs:cluster check(deploy): Check the hub shows"
+  # a re-run that finds the applies already queued still names them
+  printf '%s\n' "$a1" "$a2" >"$SANDBOX/aq.slugs"; : >"$SANDBOX/aq.add"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "deploy: added $d as a job (deploy-step $d), after $a1 $a2: true"
+  # NEGATIVE CONTROL: an apply that already ran is nothing to wait on
+  : >"$SANDBOX/aq.slugs"; : >"$SANDBOX/aq.add"; echo 4 >"$SANDBOX/aq.add.rc"
+  run "$LAND" 42 --item ship
+  assert_success
+  run grep -c -- --after "$SANDBOX/aq.add"
+  assert_output 0
+  # NEGATIVE CONTROL: a merge that changes no listed path leaves its check ungated
+  rm "$SANDBOX/aq.add.rc"; : >"$SANDBOX/aq.slugs"; : >"$SANDBOX/aq.add"; echo docs/x.md >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "deploy: added $d as a job (deploy-step $d): true"
+  # a job refused for its runner goes in as a session, with no --after
+  : >"$SANDBOX/aq.slugs"; : >"$SANDBOX/aq.add"; echo apps/monitoring/x.yaml >"$NOTES_FIXTURE/files"; touch "$SANDBOX/aq.norunner"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "deploy: added $d as a session: true"
+  run grep -c -- --after "$SANDBOX/aq.add"
+  assert_output 0
+  # a role an earlier merge's queued item covers is waited on there, beside this merge's own item for the other role
+  rm "$SANDBOX/aq.norunner"; : >"$SANDBOX/aq.slugs"; : >"$SANDBOX/aq.add"
+  a3=after-merge-$(printf '%s' "$tpl" | sha1sum | cut -c1-7)-41-dotfiles
+  a4=after-merge-$(printf '%s' "$tpl" | sha1sum | cut -c1-7)-42-$(printf '%s' web | sha1sum | cut -c1-5)-dotfiles
+  "$SANDBOX/bin/agent-queue.real" add --project dotfiles --slug "$a3" $'check(deploy): earlier\n\nRoles: db' >/dev/null
+  echo "ansible/roles/ $tpl" >"$NOTES_FIXTURE/after-merge"
+  printf '%s\n' ansible/roles/db/tasks/main.yml ansible/roles/web/tasks/main.yml >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "deploy: added $d as a job (deploy-step $d), after $a3 $a4: true"
+}
+
 # ar-5918: the item named no role, and one queued for a role swallowed a later merge of another.
 # hc-1185: one item a role, each naming the hosts and tags its apply runs.
 # ar-10524: a role with a command is a deploy-step job item, which runs the command with --check --diff first.

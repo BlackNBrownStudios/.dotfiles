@@ -884,8 +884,8 @@ fi
 [ -n "$fj" ] || forge_store mirror-sync --tries "$MIRROR_TRIES" --poll "$MIRROR_POLL" -- "${pr_ref%#*}" "$merged" "$base"
 chain_event land merged "$(jq -r .project <<<"$it")" "$(jq -r '.title // ((.task // "") | split("\n")[0])' <<<"$it")" \
   --item "$item" --id "$(chain_row_key "$it")" --pr "$pr_ref" --sha "$merged"
+after_merge_steps   # first: a deploy step waits on the items it files (merge_applies)
 deploy_steps
-after_merge_steps
 [ -z "$outage_line" ] || outage_record
 
 case "$done_as" in

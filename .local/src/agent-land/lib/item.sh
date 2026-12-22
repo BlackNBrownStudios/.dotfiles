@@ -421,6 +421,12 @@ DEPLOY_SSH_QUOTE="^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*ssh([[:spa
 # would do something nobody wrote. Any repo's: the runner waits for the repo's checkout to hold the merge, and a
 # step that also needs a service's rollout waits on it in its own command (kubectl rollout status, helm --wait),
 # or it fails and opens the session it would have been anyway.
+# A job step waits (--after) for the items this merge's after-merge steps are in (merge_applies, so after_merge_steps
+# runs first): deploy-step runs one job at a time, so a check started before its own apply polls for a value that apply
+# alone can set and holds the runner it needs. Filing order alone does not do it: queued: is in seconds, and in a tie
+# after-deploy sorts before after-merge. A step in prose takes no --after (a gated session add goes to a board row, and
+# these items have none); its session does not hold the runner. Why: home-config#2684's shard check held the runner for
+# 40 minutes and failed, and its helm upgrade started 2 minutes later (2026-12-22, hc-2345).
 # Why: each step was a full session, about half of them one command (ar-10195); home-config's and platform's
 # command steps stayed sessions after that, 4 of 11 cluster checks holding a slot at once (ar-10657).
 deploy_steps() {
@@ -439,7 +445,7 @@ deploy_steps() {
     ! land_store step-is-cmd <<<"$step" >/dev/null || run="deploy-step $slug"
     [[ ! "$step" =~ $DEPLOY_SSH_QUOTE ]] || { warn="It passes a quoted arg after ssh <host>: ssh joins its args into one string the remote shell parses again, so the quotes are lost and a ? * [ or {} in it globs (no matches found on a healthy host, home-config#2514). Safe form: the whole remote command as one quoted word, ssh <host> \"<cmd with inner 'quotes'>\"."; echo "deploy: warning: $step: $warn" >&2; }
     merge_step_add deploy "$slug" "$tags" "$step" '' \
-      "$pr_ref (merge ${merged:0:12}) left this step for once its change is live: $step"$'\n'"${run:+"deploy-step runs it as soon as the checkout of the repo on the tools host holds the merge, before any rollout: a step that needs one waits on it in its own command. "}Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed.${warn:+$'\n'$warn}" "$run"
+      "$pr_ref (merge ${merged:0:12}) left this step for once its change is live: $step"$'\n'"${run:+"deploy-step runs it as soon as the checkout of the repo on the tools host holds the merge and the merge's after-merge items closed ok, before any other rollout: a step that needs one waits on it in its own command. "}Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed.${warn:+$'\n'$warn}" "$run" "${merge_applies[*]}"
   done
 }
 
@@ -464,6 +470,7 @@ deploy_steps() {
 # Each role not covered gets its own item, carrying the command role_targets gives it, so each apply
 # names its hosts and tags and closes on its own (hc-1185); "all" stays one item.
 after_merge_steps() {
+  merge_applies=()
   local text files line paths step p f hit project queued repo=${pr_ref%#*} sha ps=() roles left q have r task by words=() ph='{role}' targets='' kind cmd
   text=$(git show "$remote/$base:$AFTER_MERGE_FILE" 2>/dev/null) || return 0
   [ -n "$text" ] || return 0
@@ -499,6 +506,7 @@ after_merge_steps() {
         [ "$roles" = all ] && continue
         for r in $have; do [[ "$left" == *" $r "* ]] && { left=${left/" $r "/ }; [[ " $by " == *" $q "* ]] || by+=" $q"; }; done
       done <<<"$queued"
+      read -ra words <<<"$by"; merge_applies+=("${words[@]}")
       read -ra words <<<"$left"; left=${words[*]}
       [ -n "$left" ] || { echo "after-merge: ${by# } still queued, applying $roles, so it carries #$pr too: ${step//"$ph"/"$roles"}"; continue; }
       roles=$left
@@ -532,17 +540,18 @@ after_merge_steps() {
 # check-first judgment ar-10195 left to a session is the check run's exit code (ar-10524); home-config's helm and
 # mon-hel1 steps had no Command: and each merge to apps/monitoring/ held a session slot (ar-10657).
 after_merge_add() {
-  local slug=$1 step=$2 task="$3 $2" run=''
+  local slug step=$2 task="$3 $2" run=''
+  slug=$(queue_slug "$1")
   [ -z "$4" ] || task+=$'\n'"Roles: $4"
   [ -z "$5" ] || task+=$'\n'"Command: $5"$'\n'"($ROLE_TARGETS_FILE at ${merged:0:12} printed it; run it with --check --diff first, and again at the base's tip if site.yml or the inventory moved since)"
   # the job evals it on the tools host, so only one command line for one role word runs unread, as for After deploy:
   # a step with roles is the repo's {role} template, which role-targets scopes: with no command it stays a session
   if [ -n "$5" ]; then [[ "$4" =~ ^[A-Za-z0-9_.-]+$ ]] && land_store step-is-cmd <<<"$5" >/dev/null; else [ -z "$4" ] && land_store step-is-cmd <<<"$step" >/dev/null; fi && run="deploy-step $slug"
   merge_step_add after-merge "$slug" needs:cluster "$step" '' \
-    "$task"$'\n'"Run it at the base's tip when you start, so it carries every merge since, and prove what it changed."$'\n'"If it carries a cause: tag (a red handed to it), close it ok only after \`agent-queue set $1 proves_at=<UTC the red's probe next reads the hosts>\`, or triage queues a retry first (ar-8336)." "$run"
+    "$task"$'\n'"Run it at the base's tip when you start, so it carries every merge since, and prove what it changed."$'\n'"If it carries a cause: tag (a red handed to it), close it ok only after \`agent-queue set $slug proves_at=<UTC the red's probe next reads the hosts>\`, or triage queues a retry first (ar-8336)." "$run"
 }
 
-# merge_step_add <label> <slug> <tags> <step> <title> <body> [<run>]: one item a merge leaves behind (an After deploy:
+# merge_step_add <label> <slug> <tags> <step> <title> <body> [<run> [<after>]]: one item a merge leaves behind (an After deploy:
 # step, an after-merge step, --outage's tests.yml run), added at high priority from the landed item to its
 # project ($project), and one "<label>:" line saying what became of it; one that is not added names the add to run.
 # An empty <title> is a deploy step's: `check(deploy): <step> (left by <pr>)`. Its kind is check, whose kinds.json
@@ -553,16 +562,18 @@ after_merge_add() {
 # with a Command:, is (ar-10195, ar-10524, ar-10657). A job add the queue refuses for its runner (`--run names no agentctl runner`: this host's
 # stowed confs lag a runner conf that just merged) goes in again as a session, which runs any step, and says why:
 # #6480 landed on hp-victus 13 minutes after deploy-step.conf merged, before its stow link, and its step was lost (ar-10744).
+# <after> is the slugs a job waits on, dropped with its <run>. An after-merge item now in the queue joins merge_applies.
 merge_step_add() {
   local out rc title=${5:-"check(deploy): $4 (left by $pr_ref)"} run=${7:-} why=''
-  while rc=0; out=$(aq_retry add --project "$project" --priority high --from "item:$item" --slug "$2" --tags "$3" ${run:+--mode job --run "$run"} "$title"$'\n\n'"$6" 2>&1) || rc=$?; [ -n "$run" ] && [[ "$(lastline "$out")" == "agent-queue: --run "* ]]; do
+  while rc=0; out=$(aq_retry add --project "$project" --priority high --from "item:$item" --slug "$2" --tags "$3" ${run:+--mode job --run "$run" ${8:+--after "$8"}} "$title"$'\n\n'"$6" 2>&1) || rc=$?; [ -n "$run" ] && [[ "$(lastline "$out")" == "agent-queue: --run "* ]]; do
     why=$(lastline "$out") run=''; echo "$1: warning: $2 goes in as a session, not a job: $why" >&2; done
   case "$rc" in
-    0) echo "$1: added $2${run:+ as a job ($run)}${why:+ as a session}: $4" ;;
+    0) echo "$1: added $2${run:+ as a job ($run)${8:+, after $8}}${why:+ as a session}: $4"
+       [ "$1" != after-merge ] || merge_applies+=("$2") ;;
     5) echo "$1: $2 filed on the $project board, the queue takes it from there: $4" ;;
     4) echo "$1: $2 already ran: $4" ;;
-    *) if [[ "$out" == *"already in the queue"* ]]; then echo "$1: $2 already queued: $4"
-       else echo "$1: not added ($(lastline "$out")): agent-queue add --project $project --priority high --from item:$item --slug $2 --tags '$3'${run:+ --mode job --run '$run'} '$title'" >&2; fi ;;
+    *) if [[ "$out" == *"already in the queue"* ]]; then echo "$1: $2 already queued: $4"; [ "$1" != after-merge ] || merge_applies+=("$2")
+       else echo "$1: not added ($(lastline "$out")): agent-queue add --project $project --priority high --from item:$item --slug $2 --tags '$3'${run:+ --mode job --run '$run'${8:+ --after '$8'}} '$title'" >&2; fi ;;
   esac
 }
 

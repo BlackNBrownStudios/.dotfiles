@@ -14,14 +14,17 @@ validate_item_slug() {
   printf '%s-%s\n' "$pre" "${head:0:8}"
 }
 
+# queue_slug <name> prints it in agent-queue's own form (src/queue/takes.rs slugify): lowercase, each run outside
+# [a-z0-9] one "-", none at either end. A name the filer passes on (--run, --after) goes through it first.
+queue_slug() { tr 'A-Z' 'a-z' <<<"$1" | sed -E 's/[^a-z0-9]+/-/g; s/^-//; s/-$//'; }
+
 # deploy_item_slug <pr> <step> <owner/repo> prints after-deploy-<pr>-<sha1 of step:7>-<repo>, the item one After
-# deploy: step is filed as, in agent-queue's own form (src/queue/takes.rs slugify): lowercase, each run outside
-# [a-z0-9] one "-", cut at 40. The repo goes last, so the cut takes it first; the hash is of the step alone, so
+# deploy: step is filed as, a queue_slug cut at 40. The repo goes last, so the cut takes it first; the hash is of the step alone, so
 # moving its at: adds none twice. Why: the raw `.dotfiles` put "...-.dotfiles" in --run while the item was filed
 # "...-dotfiles", so deploy-step found no item (ar-10195 review).
 deploy_item_slug() {
   local slug
-  slug=$(tr 'A-Z' 'a-z' <<<"after-deploy-$1-$(printf '%s' "$2" | sha1sum | cut -c1-7)-${3##*/}" | sed -E 's/[^a-z0-9]+/-/g; s/^-//; s/-$//')
+  slug=$(queue_slug "after-deploy-$1-$(printf '%s' "$2" | sha1sum | cut -c1-7)-${3##*/}")
   slug=${slug:0:40}
   printf '%s\n' "${slug%-}"
 }
