@@ -45,8 +45,7 @@ runs:
       with:
         name: ${{ inputs.name }}
         path: ${{ inputs.path }}
-    - if: steps.lan.outcome == 'skipped'
-      shell: bash
+    - shell: bash
       env:
         DIR: ${{ inputs.path }}
       run: chmod +x "$DIR/agent-queue" "$DIR/agent-land" "$DIR/agent-usage" "$DIR/claude-acct" "$DIR/agent-ask" "$DIR/day-log" "$DIR/fleet-bench" "$DIR/fleet-dispatch" "$DIR/fleet-sessions" "$DIR/fleet-forge" "$DIR/fleet-shepherd" "$DIR/agent-core" "$DIR/agentctl-session-outcomes"
