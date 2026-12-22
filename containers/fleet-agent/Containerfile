@@ -94,7 +94,7 @@ RUN --mount=type=bind,source=.,target=/src \
     && cp -a --no-preserve=ownership /tools/. ~/.dotfiles/.local/src/ \
     && FLEET_PREBUILT_TOOLS=1 ~/.dotfiles/.local/bin/fleet-node install --only fleet,dotfiles --skip-steps "$BASE_DONE" \
     && rm -rf ~/.cargo/registry ~/.cargo/git ~/.cache ~/.npm \
-    && for t in ~/.dotfiles/.local/src/*/target; do \
+    && for t in ~/.dotfiles/.local/src/target ~/.dotfiles/.local/src/*/target; do \
          rm -rf "$t/debug" "$t/release/deps" "$t/release/build" "$t/release/.fingerprint" "$t/release/incremental"; \
        done \
     && echo "$FLEET_REV $(date -u +%Y%m%dT%H%M%SZ)" >~/.fleet-agent-rev \
