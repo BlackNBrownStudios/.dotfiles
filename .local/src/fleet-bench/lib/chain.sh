@@ -18,14 +18,12 @@ chain_notes() {
   fi
   oldest_requested "$t" >"$d/oldest" 2>/dev/null; args+=(--oldest "$d/oldest")
   bench_store board-links --now "$t" "${reads[@]}" >"$d/links" 2>/dev/null; args+=(--links "$d/links")
-  plans_old_note >"$d/plans-old"; args+=(--plans-old "$d/plans-old")
-  plans_loose >"$d/loose" 2>/dev/null; args+=(--loose "$d/loose")
   prio_defaults >"$d/prio" 2>/dev/null; args+=(--prio "$d/prio")
   if projects=$(bench_read $BENCH_PROJECTS_CMD 2>/dev/null | bench_store keep --type array); then
     release_kpis "$t" "$projects" >"$d/release" 2>/dev/null; args+=(--release "$d/release")
   fi
   bench_store lead-read --now "$t" "${reads[@]}" >"$d/lead" 2>/dev/null && args+=(--lead "$d/lead")
-  bench_store chain-notes --days "$CHAIN_DAYS" --lead-days "$BENCH_LEAD_DAYS" "${args[@]}"
+  bench_store chain-notes --days "$CHAIN_DAYS" --lead-days "$BENCH_LEAD_DAYS" "${reads[@]}" "${args[@]}"
   rc=$?
   rm -rf -- "$d"
   return $rc
@@ -71,20 +69,20 @@ release_kpis() {
 # (`store chain-counts`, src/bench/native/chain_run.rs, each section on its own thread); with chain-fix-counts only the
 # lines that read FIX_SINCE: the links and reds_unfixed (chain_snapshot), a few reads and a filter, so a
 # watch with its own fix watermark counts only these. One read cache serves the queue and board reads the sections
-# share, and every queue view is cut from one listing (chain_share). The release, plan and route sections are still
-# bash's: each is a file the op reads while bash writes it. What bash works out (reap_grace) goes in as a flag.
+# share, and every queue view is cut from one listing (chain_share). The release and route sections are still
+# bash's: each is a file the op reads while bash writes it.
 chain_counts() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads chain_counts "$@"; return; }
   [ -n "${BENCH_QUEUE_SINCE:-}" ] || { chain_share "$1" chain_counts "$@"; return; }
   local t=$1 op=${2:-chain-counts} args
-  args=(--now "$t" --read-cache "$BENCH_READ_CACHE" --share "$BENCH_QUEUE_SINCE" --dir "$DIR" --grace "$(reap_grace)"
+  args=(--now "$t" --read-cache "$BENCH_READ_CACHE" --share "$BENCH_QUEUE_SINCE" --dir "$DIR"
     --gap "$CHAIN_ORPHAN_GAP_S" --lock-wait "$CHAIN_LOCK_WAIT_S" --gated-re "$BOARD_GATED_RE"
     --map "$BENCH_PROJECT_MAP" --fix-since "$FIX_SINCE" --dispatch-state "${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}")
   [ "$op" = chain-fix-counts ] && { bench_store chain-fix-counts "${args[@]}"; return; }
   bench_store chain-counts "${args[@]}" --doctor "$BENCH_DOCTOR_LAST" --stock "$BENCH_STOCK_LAST" \
     --stock-max-s "$((BENCH_STOCK_MAX_AGE_H * 3600))" --headroom "$BENCH_HEADROOM" --record-tail "$BENCH_RECORD_TAIL" \
     --passes "$BENCH_PASSES" --room "$BENCH_ROOM_LOG" --intake-dir "$BENCH_INTAKE_DIR" \
-    --release <(chain_release "$t") --plans <(chain_plans) --routes <(triage_coverage --count)
+    --release <(chain_release "$t") --routes <(triage_coverage --count)
 }
 
 # chain_ready <now> <flags> -> `store ready-unstarted` over the last dispatch pass's row-state, its room line and its
@@ -100,6 +98,7 @@ chain_ready() {
 # ago before merged_open_rows counts its open row, since every landing moves its item to done before it closes the row
 # (agent-land, agent-queue close-row, fleet-dispatch close_row) and a count between the two read a landing still
 # running as a lost close (ar-6521). Unset or unreadable is 0, the strict count: an over-count, never a hidden one (ar-6517).
+# This is orphan_held's reading; the chain count takes its own (src/bench/native/plan_links.rs).
 reap_grace() {
   local g
   g=$(dispatch_conf_value "$BENCH_DISPATCH_CONF" DISPATCH_REAP_GRACE 2>/dev/null) && [[ "$g" =~ ^[0-9]+$ ]] || g=0

@@ -6,9 +6,9 @@
 //! and covered are P256's (stats.rs, covered.rs); the ladder verbs are P220's (ladder.rs,
 //! canary.rs, runend.rs, rollup_pass.rs, direct.rs).
 
-use super::conf::{Conf, EX_CONFIG};
 use super::reads;
 use crate::call::say;
+use crate::dispatch_conf::{Conf, EX_CONFIG};
 use crate::front::Verb;
 use crate::json;
 use std::path::{Path, PathBuf};

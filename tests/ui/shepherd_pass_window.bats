@@ -33,6 +33,7 @@ setup() {
   stub agent-notify 'echo "$*" >> "$HOME/pages"'
   stub watch-companion-loop ':'
   stub fleet-bench ':'
+  export FLEET_TOOL_STUBS="$SANDBOX/bin"   # the shepherd runs claude-acct in its own process: the stub answers there too
   stub claude-acct 'case "$1" in
   room) [ -z "${STUB_NO_ROOM:-}" ] || { echo "claude-acct: no account has room; alt is the closest, 1 point over its weekly pace" >&2; exit 1; }
         printf "%s\n" "${STUB_ROOM:-}" ;;

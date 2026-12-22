@@ -3,7 +3,6 @@
 //! samples, and the git fetch and log over each line printed here.
 
 use super::reds::key;
-use super::review::unique_vals;
 use super::vals::{each, entry_key};
 use crate::json::{self, Value};
 use std::collections::BTreeSet;
@@ -75,7 +74,7 @@ pub fn merge_paths(
         }
     }
     let mut checkouts = BTreeSet::new();
-    for n in unique_vals(names) {
+    for n in json::unique(names) {
         let low = downcase(&n)?;
         let alias = key(index, &low)?;
         let k = if alias.truthy() { alias } else { &n };

@@ -20,6 +20,7 @@ setup() {
 
   SUBJECT="$REPO_ROOT/.local/bin/agentctl-session-outcomes"
   export SO_LIB_DIR="$REPO_ROOT/.local/lib"
+  export TIME_USE_CONF="$REPO_ROOT/.config/agent-panel/time-use.conf"
   export SO_SESSIONS="$HOME/.agent/sessions"
   export SO_OUT="$HOME/.agent/outcomes"
   export AGENTCTL_STATE_DIR="$HOME/.local/state/agentctl"

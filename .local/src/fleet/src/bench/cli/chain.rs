@@ -19,9 +19,9 @@
 //!   else the probe's first red line (orphans.rs `stores_behind`; CMD is BENCH_SYNC_CMD, DIR the
 //!   pass's read cache).
 //! - `chain-notes --days N --lead-days N [--orphans FILE] [--behind TEXT] [--oldest FILE]
-//!   [--links FILE] [--plans-old FILE] [--loose FILE] [--prio FILE] [--release FILE]
-//!   [--lead FILE]`: the lines under the chain table; a source with no flag is one that could not
-//!   be read.
+//!   [--links FILE] [--prio FILE] [--release FILE] [--lead FILE] [--read-cache DIR] [--share DAY]`:
+//!   the lines under the chain table; a source with no flag is one that could not be read. The plan
+//!   lines it reads itself (native/plan_links.rs).
 //! - `pipeline --check ask-hold`'s check over the queue items on stdin (pipeline/holds.rs): `ask-hold
 //!   --asks FILE` (FILE: `agent-ask list --all`), the check's line, or nothing.
 //! - `ready-unstarted --dir DIR --now EPOCH --gap SECS [--state FILE] [--room FILE] [--candidates
@@ -278,8 +278,8 @@ fn notes_cmd(c: &Call) -> Result<(), Fail> {
         "--behind",
         "--oldest",
         "--links",
-        "--plans-old",
-        "--loose",
+        "--read-cache",
+        "--share",
         "--prio",
         "--release",
         "--lead",
@@ -289,19 +289,13 @@ fn notes_cmd(c: &Call) -> Result<(), Fail> {
     let text = |f: &str| text(f).map(|b| String::from_utf8_lossy(&b).into_owned());
     let value = |f: &str| text(f).and_then(|t| json::parse(t.trim()));
     let orphans = text("--orphans");
-    let (held_note, loose) = (text("--plans-old"), text("--loose"));
-    let loose = loose.and_then(|t| {
-        json::stream(&t)
-            .map(|r| r.map(|(v, _)| v))
-            .collect::<Result<Vec<_>, _>>()
-            .ok()
-    });
+    let (held_note, loose) = crate::bench::native::plan_notes(c);
     let n = notes::Notes {
         orphans: orphans.as_deref(),
         behind: c.flag("--behind").unwrap_or(""),
         oldest: value("--oldest"),
         links: value("--links"),
-        plans_old: held_note.as_deref().unwrap_or(""),
+        plans_old: &held_note,
         loose,
         prio: value("--prio"),
         release: value("--release"),
