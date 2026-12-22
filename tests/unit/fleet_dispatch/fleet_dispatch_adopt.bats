@@ -94,6 +94,24 @@ prs_stub() {
   assert_output --partial 'no error body on stdout'
 }
 
+@test "workflow-scope: a Forgejo PR recorded as a bare number is not stamped, the scope is a gh token's (ar-11166)" {
+  git -c init.defaultBranch=main init -q "$SANDBOX/repos/game"
+  git -C "$SANDBOX/repos/game" remote add origin https://git.example.test/o/game.git
+  project game beta "$SANDBOX/repos/game"
+  export SO_CURL=curl-fj SO_FORGEJO_HOSTS=git.example.test
+  printf 'sekret-token' > "$RBW_FIXTURE/forgejo_repo_admin"
+  stub curl-fj 'cat >/dev/null; echo "[{\"filename\":\".github/workflows/ci.yml\"}]"'
+  stub gh 'case "$*" in "api repos/o/game/pulls/12/files "*) echo .github/workflows/ci.yml ;; *) exit 1 ;; esac'
+  run dispatch_store workflow-scope --pr 12 <<<'{"slug":"fj","project":"game","tags":"docs"}'
+  assert_success
+  assert_output ''
+  # NEGATIVE CONTROL: the same number and files on GitHub are stamped
+  git -C "$SANDBOX/repos/game" remote set-url origin https://github.com/o/game.git
+  run dispatch_store workflow-scope --pr 12 <<<'{"slug":"gh","project":"game","tags":"docs"}'
+  assert_success
+  assert_output 'docs needs:workflow-scope'
+}
+
 @test "adopt-prs: a workflow-scope stamp that cannot read a too-big PR's files logs why, not an empty ()  (ar-9057)" {
   project game beta "$SANDBOX/repos/game"
   : > "$SANDBOX/prs.jsonl"
