@@ -1172,6 +1172,7 @@ jobs:
     steps:
       - *group-alive
       - uses: actions/checkout@v4
+        timeout-minutes: 2
       # tests/ui/muxpoon_pins.bats loads the plugin at the commit this repo pins; checkout fetches
       # no submodule, and a `docker run` of the tier (a fork, a local run) has no network to fetch it.
       - name: Check out the muxpoon submodule for the ui tier
@@ -2052,6 +2053,7 @@ jobs:
       TEST_IMAGE_KIND: ${{ (needs.picks.outputs.fail-before-notes == 'true' || needs.picks.outputs.fail-before-toolchain == 'true') && 'rust' || 'editors' }}
     steps:
       - uses: actions/checkout@v4
+        timeout-minutes: 2
         with:
           # The merge commit and its first parent, the base tip; the script makes a worktree of that.
           fetch-depth: 2
