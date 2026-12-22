@@ -107,7 +107,13 @@ fn on_session(it: &Value, me: &str, session: &str, host: &str) -> bool {
 /// session_reused: whether an item holds the session for a run other than the one that started at
 /// `started` as the Claude `sessions`: one started later, or a queued item that records it (a requeue
 /// drops session:, so that is a start between its two writes). An item naming one of those Claude
-/// sessions is one the same live session filed itself.
+/// sessions is one the same live session filed itself, and still owns the PR.
+///
+/// A session name is a worktree slot's (dotfiles-agent-17), and a later item reuses it once the slot
+/// is free, so its live pane is another item's and the reviewed item has ended. Read as live, its PR
+/// got no owner: has-our-agent-dr-iridescent-spin-p3 and giggly-beaming-pixel-p12 parked
+/// .dotfiles#6148 and #6169 on hp-victus, a canary took lab:dotfiles-agent-17 there, and both PRs sat
+/// in conflict 6h (ar-9893). Only a review item is asked (settle.sh session_reused).
 pub fn session_reused(
     items: &[Value],
     me: &str,

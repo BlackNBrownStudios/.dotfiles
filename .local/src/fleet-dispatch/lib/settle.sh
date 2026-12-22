@@ -1365,15 +1365,7 @@ reap_sweep() {
 reap_items() { [ -z "${REAP_SNAP+x}" ] || local ACTIVE_SNAP=$REAP_SNAP; item_sessions; }
 
 # session_reused <state> <server> <tmux session> <host> <started> <claude sessions> -- exit 0 for a review item whose
-# tmux session an active item started after it now holds (REAP_SNAP, which handoff_ended reads again before it closes
-# one), run by none of its Claude sessions: a session
-# name is a worktree slot's (dotfiles-agent-17), and a later item reuses it once the slot is free, so its live pane
-# is another item's and the item has ended. Read as live, its PR got no owner: has-our-agent-dr-iridescent-spin-p3
-# and giggly-beaming-pixel-p12 parked .dotfiles#6148 and #6169 on hp-victus, a canary took lab:dotfiles-agent-17
-# there, and both PRs sat in conflict 6h (ar-9893). A later item that names one of its Claude sessions (add records
-# the caller's) is one the same live session filed itself, and still owns the PR. A queued item that records the session
-# holds it too: a requeue drops session:, so it is a start between its two writes (start_record), with no started yet.
-# Only a review item.
+# tmux session another run now holds, per REAP_SNAP (fleet src/dispatch/active.rs session_reused has the rule).
 session_reused() {
   [ "$1" = review ] && [ -n "$5" ] && [ -n "${REAP_SNAP:-}" ] && dispatch_store session-reused --me "${FLEET_HOST:-}" \
     --session "$2:$3" --host "$4" --started "$5" --sessions "${6:-}" <<<"$REAP_SNAP" 2>/dev/null
