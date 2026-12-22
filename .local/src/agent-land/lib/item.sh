@@ -565,7 +565,7 @@ merge_step_add() {
     5) echo "$1: $2 filed on the $project board, the queue takes it from there: $4" ;;
     4) echo "$1: $2 already ran: $4" ;;
     *) if [[ "$out" == *"already in the queue"* ]]; then echo "$1: $2 already queued: $4"
-       else echo "$1: not added ($(lastline "$out")): agent-queue add --project $project --priority high --why deploy-step --from item:$item --slug $2 --tags '$3'${run:+ --mode job --run '$run'} '$title'" >&2; fi ;;
+       else echo "$1: not added ($(lastline "$out")): agent-queue add --project $project --priority high --why deploy-step --from item:$item --slug $2 --tags '$3'${run:+ --mode job --run '$run'} '$title' (in a session: re-run agent-land $pr, since only a landing or the human gives that reason)" >&2; fi ;;
   esac
 }
 

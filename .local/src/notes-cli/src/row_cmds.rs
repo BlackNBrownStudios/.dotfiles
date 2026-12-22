@@ -240,8 +240,10 @@ fn add_row(add: &PtaskCmd, owner: Option<Lane>) -> Result<Option<AddRow>> {
     else {
         return Ok(None);
     };
+    let text = reasons::add_text(text, why.as_deref())?;
+    reasons::refuse_step(&text)?;
     Ok(Some(AddRow {
-        text: crate::agent_sheet::with_owner(&reasons::add_text(text, why.as_deref())?, owner)?,
+        text: crate::agent_sheet::with_owner(&text, owner)?,
         detail: detail.clone(),
         to: to.clone(),
         want: want.clone(),

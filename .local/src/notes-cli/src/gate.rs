@@ -102,8 +102,19 @@ fn refusal_in(
     };
     Some(format!(
         "{project} {GATE_MARK} at urgent or high (critical work), a plan phase or the person's ask (QUEUE.md \"Admission\"), and {why}: give the reason that names its evidence (--why {}), file a phase with `agent-queue add --plan`, pass the person's ask with --want, or keep it with `notes improve {project} -- \"<text>\"`, so nothing was added",
-        admitting.join("|")
+        offered(&admitting)
     ))
+}
+
+/// The admitting reasons a refusal offers a session: never the one only a landing gives
+/// ([`reasons::refuse_step`]).
+fn offered(admitting: &[&str]) -> String {
+    let own: Vec<&str> = admitting
+        .iter()
+        .copied()
+        .filter(|s| *s != reasons::STEP)
+        .collect();
+    own.join("|")
 }
 
 /// The reasons whose `#why/` tag admits a row, while `notes-gate-why` is on: only critical work, a
@@ -298,7 +309,12 @@ mod tests {
         ] {
             let why = refusal_in(&t, &list(), "scratch", row, None).expect(row);
             assert!(why.contains(GATE_MARK), "{why}");
+            // it offers the evidenced reasons, never the one only a landing gives
+            assert!(why.contains("runtime-fault"), "{why}");
+            assert!(!why.contains(reasons::STEP), "{why}");
         }
+        let step = "- [ ] check(deploy): restart it #high #why/deploy-step";
+        assert!(refusal_in(&t, &list(), "scratch", step, None).is_none());
     }
 
     #[test]

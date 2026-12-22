@@ -290,6 +290,15 @@ after_deploy() {
   assert_output --partial "check: the step's own output"
   [ ! -e "$PROJ/scratch/improvements.md" ] || fail "the step was shelved: $(cat "$PROJ/scratch/improvements.md")"
   [ ! -e "$NOTES_FIXTURE/model.log" ] || fail "the model was asked about a deploy step"
+  # a session cannot give its own follow-up that reason, by either door, so none skips the model
+  local own='check(deploy): Reload the lobby page and look at it'
+  AGENT_CALLER_FAKE='{"kind":"session","item":"ship"}' run notes ptask scratch --owner agent add --why deploy-step -- "$own"
+  assert_failure
+  assert_output --partial 'the reason agent-land gives'
+  AGENT_CALLER_FAKE='{"kind":"session","item":"ship"}' run notes outbox add "#agent #p:scratch $own #high #why/deploy-step"
+  assert_failure
+  run notes outbox list
+  refute_output --partial 'Reload the lobby page'
   # NEGATIVE CONTROL: the same words with no deploy-step reason go to the model, and its verdict stands
   outbox '- [ ] #agent #p:scratch #from/ship check(deploy): Reload the lobby page and look at it #high #at/2099-01-01/0900\n'
   run "$TRIAGE"

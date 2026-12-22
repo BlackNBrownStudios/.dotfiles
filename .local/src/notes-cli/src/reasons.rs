@@ -129,6 +129,28 @@ fn priority_of(line: &str) -> Option<&'static str> {
     md::task_priority(line).map(|t| t.trim_start_matches('#'))
 }
 
+/// The reason agent-land gives a step a merge left (`merge_step_add`). inbox-triage files a line that
+/// carries it as written, past its model, so [`refuse_step`] keeps it from every other writer.
+pub(crate) const STEP: &str = "deploy-step";
+
+/// Refuse a [`STEP`] reason typed by a session or a runner: only agent-land's own add and the
+/// person's may carry it. The kind is the derived caller's, which no flag or variable sets. Both
+/// add doors ask (`ptask add`, `outbox add`), never the filing of a line that already waits. Why: a
+/// session's ordinary follow-up would name it and skip the improvement and twin verdicts (ar-11437).
+pub(crate) fn refuse_step(text: &str) -> Result<()> {
+    refuse_step_in(|| agent_core::caller::current().kind, text)
+}
+
+fn refuse_step_in(kind: impl Fn() -> agent_core::caller::Kind, text: &str) -> Result<()> {
+    use agent_core::caller::Kind;
+    let step = format!("{TAG}{STEP}");
+    let row = text.trim_start().lines().next().unwrap_or("");
+    if tags_of(row).contains(&step) && !matches!(kind(), Kind::Land | Kind::Human) {
+        bail!("#{step} is the reason agent-land gives a step a merge left, never a session's or a runner's, so nothing was added");
+    }
+    Ok(())
+}
+
 /// `text` with `#why/<slug>` added, and the reason's priority when it carries none of its own.
 /// The first line takes the tags, so a pasted block keeps its detail lines. A priority the text
 /// already has stays, and [`refuse_bad`] then says when it is the wrong level for the reason.
@@ -227,6 +249,27 @@ mod tests {
         for level in ["urgent", "high", "normal", "low"] {
             assert!(all.iter().any(|r| r.priority == level), "no {level} reason");
         }
+    }
+
+    #[test]
+    fn only_a_landing_or_the_person_gives_the_deploy_step_reason() {
+        use agent_core::caller::Kind;
+        let row = "check(deploy): restart it #high #why/deploy-step";
+        for kind in [Kind::Session, Kind::Machine, Kind::Dispatch, Kind::Unknown] {
+            assert!(refuse_step_in(|| kind, row).is_err(), "{kind:?}");
+            // a row of another reason, or one that only names this one in its details, is not held
+            for ok in [
+                "fix(x): y #high #why/runtime-fault",
+                "fix(x): y #high #why/fault\nit read #why/deploy-step",
+            ] {
+                assert!(refuse_step_in(|| kind, ok).is_ok(), "{kind:?} {ok}");
+            }
+        }
+        for kind in [Kind::Land, Kind::Human] {
+            assert!(refuse_step_in(|| kind, row).is_ok(), "{kind:?}");
+        }
+        let list = include_str!("../../../../.config/inbox-triage/rules/priority-reasons.tsv");
+        assert!(parse(list).unwrap().iter().any(|r| r.slug == STEP));
     }
 
     #[test]
