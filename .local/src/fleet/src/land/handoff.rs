@@ -1,11 +1,12 @@
 //! The note agent-land leaves when it hands a waiting item off (`wait_handoff` in its lib/checks.sh):
 //! what the next session, or reap's headless landing after it, reads to run the landing again.
-//! - `handoff-note --item I --pr N --pr-ref REF --after SECS [--wrapper FILE [--plan P] [--phase T]
-//!   [--partial]] -- ARG...`: the note on stdout. ARG... is the landing's own argv, re-run as it was
+//! - `handoff-note --item I --pr N --pr-ref REF --after SECS [--wrapper FILE] [--plan P] [--phase T]
+//!   [--partial 1] -- ARG...`: the note on stdout. ARG... is the landing's own argv, re-run as it was
 //!   started. `--wrapper` is the repo's own landing wrapper, given only when it can express this landing:
 //!   a bare agent-land never takes that repo's landing-queue seat, so the resumed run starved on the
 //!   Landing lane (ar-8795). The wrapper lands its checkout's PR and takes a title, `--item`, `--plan`,
 //!   `--phase` and `--partial` only, so those come as flags, from the values agent-land's parser read.
+//!   An empty flag reads as not given.
 
 use crate::call::{emit, need, Call};
 
@@ -42,9 +43,14 @@ fn quoted(word: &str) -> String {
     })
 }
 
+/// FLAG's value, when it is given and not empty.
+fn given<'a>(c: &'a Call, flag: &str) -> Option<&'a str> {
+    c.flag(flag).filter(|v| !v.is_empty())
+}
+
 /// The command that runs the landing again, and what the note calls it.
 fn command(c: &Call) -> Result<(String, &'static str), String> {
-    let Some(wrapper) = c.flag("--wrapper") else {
+    let Some(wrapper) = given(c, "--wrapper") else {
         let argv: String = c.words.iter().map(|w| format!(" {}", quoted(w))).collect();
         return Ok((format!("agent-land{argv}"), "the landing it was running"));
     };
@@ -53,11 +59,11 @@ fn command(c: &Call) -> Result<(String, &'static str), String> {
         quoted(need(c, "--item")?)
     );
     for k in ["--plan", "--phase"] {
-        if let Some(v) = c.flag(k).filter(|v| !v.is_empty()) {
+        if let Some(v) = given(c, k) {
             cmd += &format!(" {k} {}", quoted(v));
         }
     }
-    if c.flag("--partial").is_some() {
+    if c.flag("--partial") == Some("1") {
         cmd += " --partial";
     }
     Ok((cmd, "the landing through this repo's own wrapper (a bare agent-land never takes its landing-queue seat, so it would starve on the Landing lane); it reads the PR body from Logs/pr-body.md"))
@@ -96,7 +102,7 @@ mod tests {
             OP, "--item", "ship", "--pr", "42", "--pr-ref", "o/r#42", "--after", "2400",
         ];
         let args = strs(&[&base[..], extra].concat());
-        Call::parse(&args, &["--partial"]).unwrap()
+        Call::parse(&args, &[]).unwrap()
     }
 
     #[test]
@@ -110,7 +116,18 @@ mod tests {
 
     #[test]
     fn the_note_re_runs_the_argv_the_landing_was_started_with() {
-        let c = call(&["--", "42", "--item", "ship", "--phase", "the phase"]);
+        let c = call(&[
+            "--wrapper",
+            "",
+            "--partial",
+            "0",
+            "--",
+            "42",
+            "--item",
+            "ship",
+            "--phase",
+            "the phase",
+        ]);
         let n = note(&c, "/w").unwrap();
         assert!(n.starts_with("# ship: landing #42 (o/r#42) handed off"));
         assert!(n.contains("\n    agent-land 42 --item ship --phase the\\ phase\n"));
@@ -127,6 +144,7 @@ mod tests {
             "--phase",
             "p q",
             "--partial",
+            "1",
             "--",
             "42",
         ]);

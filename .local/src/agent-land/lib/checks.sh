@@ -299,13 +299,11 @@ queue_merge() {
 # merge commit, or an admin or outage merge.
 REPO_LAND_WRAPPER=scripts/test/gate-and-land.sh
 handoff_note() {
-  local top flags=()
+  local top wrapper=''
   top=$(git rev-parse --show-toplevel 2>/dev/null) || top=$PWD
-  if [ -f "$top/$REPO_LAND_WRAPPER" ] && [ -z "$verdict$sup$repo_from${admin[*]:-}" ] && [ "$method" = --squash ]; then
-    flags=(--wrapper "$top/$REPO_LAND_WRAPPER" --plan "$plan" --phase "$phase")
-    [ "$partial" -eq 0 ] || flags+=(--partial)
-  fi
-  land_store handoff-note --item "$item" --pr "$pr" --pr-ref "$pr_ref" --after "$HANDOFF_AFTER" "${flags[@]}" -- "${LAND_ARGV[@]}"
+  [ ! -f "$top/$REPO_LAND_WRAPPER" ] || [ -n "$verdict$sup$repo_from${admin[*]:-}" ] || [ "$method" != --squash ] || wrapper=$top/$REPO_LAND_WRAPPER
+  land_store handoff-note --item "$item" --pr "$pr" --pr-ref "$pr_ref" --after "$HANDOFF_AFTER" \
+    --wrapper "$wrapper" --plan "$plan" --phase "$phase" --partial "$partial" -- "${LAND_ARGV[@]}"
 }
 
 wait_checks() {

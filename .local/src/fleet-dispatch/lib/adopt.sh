@@ -417,7 +417,7 @@ own_parked_pr() {
   echo "asked about queue item $slug ($said, $where, $park)"
 }
 
-# headless_land <slug> <item json> <pr> <head> -- a green parked PR is landed by agent-land with no lander session: 21
+# headless_land <slug> <item json> <pr> <head> [as] [next] -- a green parked PR is landed by agent-land with no lander session: 21
 # lander sessions on 15 items (47 USD in 7 days to 2026-12-11) only ran agent-land on a PR already green (ar-9032,
 # ar-9102). agent-land starts as the transient user service fleet-land-<slug> (dispatch_land), the item is stamped
 # `headless_land: <head> <host>`, and this returns 0 at once: a merge-queue landing waits p50 973 s, p99 5263 s, past
@@ -434,8 +434,8 @@ own_parked_pr() {
 # never all at once. Held, it returns 0 and says why: the PR stays parked with no lander, and the next pass asks
 # again. Under this machine's load with a fleet worker open (remote_open), it returns 1 with no stamp instead, so
 # a lander placed on that worker lands it now, as machine_here_why lets any session start there.
-# [as] is what the PR reads, green when not given, and [next] who takes the item after a 1. `merged` (merged_headless) records a merge and needs no lander, so
-# it waits for this machine's load with a worker open too, and a 1 leaves the close to reap.
+# [as] is what the PR reads, green when not given, and [next] who takes the item after a 1. `merged`
+# (merged_headless) records a merge and needs no lander, so it waits for this machine's load with a worker open too.
 headless_land() {
   local slug=$1 it=$2 pr=$3 head=$4 as=${5:-green} next=${6:-a lander session takes it} unit="fleet-land-$1" stamp host why fj plan=()
   [[ "$pr" == */*#* ]] && [ -z "$(jq -r '.partial // ""' <<<"$it")" ] || return 1
@@ -478,8 +478,7 @@ headless_land() {
 # session, ar-11357). Only agent-land files the PR's After deploy: lines and the repo's after-merge steps and ticks the
 # plan's phase; reap's own close, which follows a 1, does none of them. One try, stamped with the merge commit.
 merged_headless() {
-  [ -n "$3" ] && awaits_checks "$2" || return 1
-  headless_land "$1" "$2" "$(jq -r .awaiting <<<"$2")" "${3##* }" merged 'reap closes the item itself'
+  [ -n "$3" ] && awaits_checks "$2" && headless_land "$1" "$2" "$(jq -r .awaiting <<<"$2")" "${3##* }" merged 'reap closes the item itself'
 }
 
 # dispatch_land <unit|-> <agent-land args...> -- dispatch's one call into agent-land, a ratcheted edge between two
