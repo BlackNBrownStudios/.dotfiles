@@ -87,13 +87,13 @@ reg() { curl -q -fsS --connect-timeout 10 -K <(auth) "$@"; }
 # handling 4). The warning goes to fd 3, the script's own stdout, since callers capture the rest.
 TRANSIENT='curl: \((18|28|52|55|56)\)|returned error: 5[0-9][0-9]|^HTTP 5[0-9][0-9]'
 exec 3>&1
-why() { tail -n 1 "$tmp/err"; }
+last_err() { tail -n 1 "$tmp/err"; }
 twice() {
   "$@" 2>"$tmp/err" && return 0
   # A file, not a variable: a caller may run this in a subshell.
   if [ -e "$tmp/retried" ] || ! grep -qE "$TRANSIENT" "$tmp/err"; then return 1; fi
   : >"$tmp/retried"
-  echo "::warning::cargo cache: a registry request ($1) failed, trying once more: $(why)" >&3
+  echo "::warning::cargo cache: a registry request ($1) failed, trying once more: $(last_err)" >&3
   "$@" 2>"$tmp/err"
 }
 
@@ -119,7 +119,7 @@ tags() {
 # cache_fetch: lookup or restore the tag pick_tag takes.
 cache_fetch() {
   local list tag how start digest size
-  list=$(twice tags) || miss "listing $base failed: $(why)"
+  list=$(twice tags) || miss "listing $base failed: $(last_err)"
   read -r tag how <<<"$(pick_tag "$KEY" "$RESTORE_KEYS" <<<"$list")" || true
   if [ -z "${tag-}" ]; then
     echo "cargo cache: registry miss, no tag for $KEY or under $RESTORE_KEYS"
@@ -132,15 +132,15 @@ cache_fetch() {
   fi
   start=$SECONDS
   twice reg --max-time 30 -H 'Accept: application/vnd.oci.image.manifest.v1+json' -o "$tmp/manifest.json" "$base/manifests/$tag" ||
-    miss "reading the manifest of $tag failed: $(why)"
+    miss "reading the manifest of $tag failed: $(last_err)"
   digest=$(jq -r '.layers[0].digest // empty' "$tmp/manifest.json" 2>/dev/null) || digest=
   [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || miss "the manifest of $tag is not JSON naming a layer"
   # A stall below 1 MB/s for 30 s ends the transfer; the LAN moves the layer in seconds.
   twice reg -L --max-time 300 --speed-limit 1000000 --speed-time 30 -o "$tmp/layer.tgz" "$base/blobs/$digest" ||
-    miss "fetching $tag failed after $((SECONDS - start)) s: $(why)"
+    miss "fetching $tag failed after $((SECONDS - start)) s: $(last_err)"
   [ "sha256:$(sha256sum "$tmp/layer.tgz" | cut -d' ' -f1)" = "$digest" ] || miss "the layer of $tag does not match its digest $digest"
   size=$(stat -c %s "$tmp/layer.tgz")
-  tar -xzf "$tmp/layer.tgz" -C "$DIR" 2>"$tmp/err" || miss "unpacking $tag failed: $(why)"
+  tar -xzf "$tmp/layer.tgz" -C "$DIR" 2>"$tmp/err" || miss "unpacking $tag failed: $(last_err)"
   [ "$how" != exact ] || hit=true
   echo "cargo cache: registry hit ($how match) $tag, $size B in $((SECONDS - start)) s"
 }
@@ -180,7 +180,7 @@ cache_save() {
     twice reg --max-time 30 -X PUT -H 'Content-Type: application/vnd.oci.image.manifest.v1+json' --data-binary @"$tmp/manifest.json" -o /dev/null "$base/manifests/$tag"; then
     echo "cargo cache: pushed $tag for $KEY, $size B in $((SECONDS - start)) s"
   else
-    echo "::error::cargo cache: pushing $tag to $base failed after $((SECONDS - start)) s: $(why)"
+    echo "::error::cargo cache: pushing $tag to $base failed after $((SECONDS - start)) s: $(last_err)"
     exit 1
   fi
 }
