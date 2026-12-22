@@ -49,11 +49,30 @@ fn session_id(v: &Value) -> Result<Option<&Value>, ()> {
     }
 }
 
-/// Each JSON value in `text` (a file's), with what it names as a string session id.
-fn values<'a>(
-    name: &'a Path,
-    text: &'a str,
-) -> impl Iterator<Item = Result<(Option<String>, std::ops::Range<usize>), String>> + 'a {
+/// When a row was seen, `[.observed, .updated]`: the greater is the newer observation.
+struct Seen(Value, Value);
+
+impl Seen {
+    fn of(row: &Value) -> Seen {
+        Seen(row.at("observed").clone(), row.at("updated").clone())
+    }
+
+    fn before(&self, other: &Seen) -> bool {
+        json::cmp(&self.0, &other.0)
+            .then_with(|| json::cmp(&self.1, &other.1))
+            .is_lt()
+    }
+}
+
+/// One JSON value of a file: the string session id it names, when it was seen, and its text's place.
+struct Row {
+    id: Option<String>,
+    seen: Seen,
+    span: std::ops::Range<usize>,
+}
+
+/// Each JSON value in `text` (a file's).
+fn values<'a>(name: &'a Path, text: &'a str) -> impl Iterator<Item = Result<Row, String>> + 'a {
     let at = move |i: usize| {
         format!(
             "{}: line {}",
@@ -65,7 +84,12 @@ fn values<'a>(
         let (v, span) = r.map_err(|i| format!("{}: not JSON", at(i)))?;
         let id = session_id(&v)
             .map_err(|()| format!("{}: a value that is not an object", at(span.start)))?;
-        Ok((id.and_then(Value::as_str).map(str::to_owned), span))
+        let id = id.and_then(Value::as_str).map(str::to_owned);
+        Ok(Row {
+            id,
+            seen: Seen::of(&v),
+            span,
+        })
     })
 }
 
@@ -80,28 +104,32 @@ pub(crate) fn read(f: &Path) -> Result<String, String> {
 pub fn ids(f: &Path) -> Result<BTreeSet<String>, String> {
     let text = read(f)?;
     values(f, &text)
-        .filter_map(|r| r.map(|(id, _)| id).transpose())
+        .filter_map(|r| r.map(|row| row.id).transpose())
         .collect()
 }
 
-/// The newest value's text for each string session id, by session id: the last value that names
-/// it, files in the order given and values in file order. With `only`, just those sessions. A
+/// The newest value's text for each string session id, by session id: the one seen last, and on a tie
+/// the later one, files in the order given and values in file order (so_newest's rule: a session can
+/// have rows under two projects, and the path that sorts last may hold the older). With `only`, just those sessions. A
 /// value with a null or no session id is skipped; one that is not JSON or not an object fails it.
 pub fn newest(
     files: &[PathBuf],
     only: Option<&BTreeSet<String>>,
 ) -> Result<BTreeMap<String, String>, String> {
-    let mut out = BTreeMap::new();
+    let mut out: BTreeMap<String, (Seen, String)> = BTreeMap::new();
     for f in files {
         let text = read(f)?;
         for r in values(f, &text) {
-            let (id, span) = r?;
-            if let Some(id) = id.filter(|id| only.is_none_or(|o| o.contains(id))) {
-                out.insert(id, text[span].to_owned());
+            let Row { id, seen, span } = r?;
+            let Some(id) = id.filter(|id| only.is_none_or(|o| o.contains(id))) else {
+                continue;
+            };
+            if out.get(&id).is_none_or(|(held, _)| !seen.before(held)) {
+                out.insert(id, (seen, text[span].to_owned()));
             }
         }
     }
-    Ok(out)
+    Ok(out.into_iter().map(|(id, (_, row))| (id, row)).collect())
 }
 
 #[cfg(test)]
@@ -144,7 +172,7 @@ mod tests {
     }
 
     #[test]
-    fn the_last_line_naming_a_string_session_wins_in_session_order() {
+    fn rows_with_no_time_tie_so_the_last_naming_a_session_wins_in_session_order() {
         let s = Scratch::new("outcomes-newest");
         let (a, b) = (s.0.join("a/1.jsonl"), s.0.join("b/1.jsonl"));
         write(
@@ -168,6 +196,27 @@ mod tests {
         let only: BTreeSet<_> = ["s2".to_string(), "gone".to_string()].into();
         let got = newest(&[a, b], Some(&only)).unwrap();
         assert_eq!(got.keys().collect::<Vec<_>>(), ["s2"]);
+    }
+
+    #[test]
+    fn a_row_seen_earlier_never_wins_by_its_path() {
+        let s = Scratch::new("outcomes-seen");
+        let row = |n: u32, observed: &str, updated: &str| {
+            format!(r#"{{"session_id":"s","n":{n},"observed":"{observed}","updated":"{updated}"}}"#)
+        };
+        let (a, b) = (s.0.join("_runner/1.jsonl"), s.0.join("_unscoped/1.jsonl"));
+        let win = |first: &str, last: &str| {
+            write(&a, first);
+            write(&b, last);
+            newest(&[a.clone(), b.clone()], None).unwrap()["s"].clone()
+        };
+        let (old, new) = (row(1, "2026-11-23T01", "9"), row(2, "2026-11-23T02", "1"));
+        assert_eq!(win(&new, &old), new);
+        assert_eq!(win(&old, &new), new);
+        let later = row(3, "2026-11-23T02", "2");
+        assert_eq!(win(&later, &new), later, "updated breaks a tie on observed");
+        let tie = row(4, "2026-11-23T02", "1");
+        assert_eq!(win(&new, &tie), tie, "a full tie goes to the later row");
     }
 
     #[test]
