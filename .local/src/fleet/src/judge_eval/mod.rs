@@ -71,7 +71,9 @@ impl Confs {
         };
         let conf = agent_core::conf::read(&text, &known);
         if let Some(line) = conf.command {
-            return refuse(format!("`{line}` is a command, which only a shell can run"));
+            return refuse(format!(
+                "line {line} is a command, which only a shell can run"
+            ));
         }
         match conf.set.into_iter().rev().find(|a| a.key == key) {
             Some(Assigned {
@@ -497,7 +499,7 @@ mod tests {
             "if false; then\n  SCOPE=every-node\nfi\n",
         );
         let e = every_node(&c, &bad).unwrap_err();
-        assert!(e.contains("`if false; then` is a command"), "{e}");
+        assert!(e.contains("line 1 is a command"), "{e}");
         // negative control: a key no read asks for costs nothing
         write(&t.0.join("sub.conf"), "NOTE=$(ls)\nSCOPE=every-node\n");
         assert_eq!(every_node(&c, &bad).unwrap(), s(&["sub"]));

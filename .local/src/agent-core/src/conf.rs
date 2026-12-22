@@ -67,10 +67,20 @@ pub struct Assigned {
 #[derive(Debug, Default)]
 pub struct Conf {
     pub set: Vec<Assigned>,
-    /// The first line that is more than assignments (`if ...`, `[ x ] && A=1`, `. other.conf`, a
-    /// quote no line closes). It may set or skip any key, so a reader that acts on a value refuses
-    /// the conf.
-    pub command: Option<String>,
+    /// The number of the first line that is more than assignments (`if ...`, `[ x ] && A=1`,
+    /// `. other.conf`, a quote no line closes). It may set or skip any key, so a reader that acts on
+    /// a value refuses the conf. Never its text, which may hold a secret and ends in a page's errors.
+    pub command: Option<usize>,
+}
+
+/// Whether a conf key names a value no page may show.
+pub fn secret(key: &str) -> bool {
+    let k = key.to_ascii_uppercase();
+    k.contains("SECRET")
+        || k.contains("PASSWORD")
+        || k == "TOKEN"
+        || k.ends_with("_TOKEN")
+        || k.ends_with("_KEY")
 }
 
 /// What a name holds, and why that is not what the shell has.
@@ -83,24 +93,33 @@ type Held = (String, Option<String>);
 /// later line closes costs only its own line. A line that is not an assignment is skipped, and the
 /// first one that is a command is kept as `command`.
 pub fn read(text: &str, var: &dyn Fn(&str) -> Option<String>) -> Conf {
+    read_filling(text, var, |_| true)
+}
+
+/// `read`, where a name `fills` refuses is left in the value as its text, as one nothing sets is.
+fn read_filling(text: &str, var: &dyn Fn(&str) -> Option<String>, fills: fn(&str) -> bool) -> Conf {
     let mut out: Vec<Assigned> = vec![];
-    let mut command: Option<String> = None;
+    let mut command: Option<usize> = None;
     let mut rest = text;
     // the first assignment of the simple command being read: a command word after it unsets them all
     let mut cmd = 0;
     while !rest.is_empty() {
         let l = rest.trim_start();
         let (line, below) = l.split_once('\n').unwrap_or((l, ""));
+        let line_no = 1 + text[..text.len() - l.len()].matches('\n').count();
         let l = l.strip_prefix("export ").map_or(l, str::trim_start);
         let Some((key, append, at)) = assigned_name(l) else {
             if !line.is_empty() && !line.starts_with('#') {
-                command.get_or_insert_with(|| line.trim_end().to_string());
+                command.get_or_insert(line_no);
             }
             rest = below;
             cmd = out.len();
             continue;
         };
         let known = |n: &str| {
+            if !fills(n) {
+                return None;
+            }
             let above = out.iter().rev().find(|a| a.key == n);
             above
                 .map(|a| (a.value.clone(), a.unread.clone()))
@@ -112,7 +131,7 @@ pub fn read(text: &str, var: &dyn Fn(&str) -> Option<String>) -> Conf {
             w.unread = why.or(w.unread);
         }
         if w.open {
-            command.get_or_insert_with(|| line.trim_end().to_string());
+            command.get_or_insert(line_no);
         }
         let after = w.rest.trim_start_matches([' ', '\t', '\r']);
         rest = after;
@@ -127,7 +146,7 @@ pub fn read(text: &str, var: &dyn Fn(&str) -> Option<String>) -> Conf {
             rest = next;
             cmd = out.len();
         } else if assigned_name(after).is_none() {
-            command.get_or_insert_with(|| line.trim_end().to_string());
+            command.get_or_insert(line_no);
             rest = run_with(&mut out[cmd..], at);
             cmd = out.len();
         }
@@ -331,9 +350,11 @@ fn var_name(s: &str) -> (Option<&str>, &str) {
 }
 
 /// `read` for a reader that shows the values or takes them as text: each key and value in file order,
-/// `$HOME` the one variable known from outside the file.
+/// `$HOME` the one variable known from outside the file. A page masks a `secret` by its key alone, so
+/// one that another value names stays `$NAME` there.
 pub fn assignments(text: &str, home: &str) -> Vec<(String, String)> {
-    read(text, &|n| (n == "HOME").then(|| home.to_string()))
+    let var = |n: &str| (n == "HOME").then(|| home.to_string());
+    read_filling(text, &var, |n| !secret(n))
         .set
         .into_iter()
         .map(|a| (a.key, a.value))
@@ -476,23 +497,35 @@ mod tests {
     }
 
     #[test]
-    fn a_conf_that_is_more_than_assignments_names_its_first_command() {
+    fn a_conf_that_is_more_than_assignments_names_its_first_commands_line() {
         let command = |t: &str| read(t, &|_| None).command;
         for (t, want) in [
-            ("A=1\nif false; then\n  A=2\nfi\n", "if false; then"),
-            ("[ -n \"$E\" ] && A=1", "[ -n \"$E\" ] && A=1"),
-            (": \"${A:=1}\"", ": \"${A:=1}\""),
-            ("A=1\nunset A\n", "unset A"),
-            (". other.conf\nA=1", ". other.conf"),
-            ("A=1 && B=2", "A=1 && B=2"),
-            ("A=1; ls", "ls"),
-            ("A=\"open\nB=1", "A=\"open"),
+            ("A=1\nif false; then\n  A=2\nfi\n", 2),
+            ("[ -n \"$E\" ] && A=1", 1),
+            ("\n# c\n: \"${A:=1}\"", 3),
+            ("A=1\nunset A\n", 2),
+            (". other.conf\nA=1", 1),
+            ("A=1 && B=2", 1),
+            ("A=1; ls", 1),
+            ("B=\"a\nb\"\nA=\"open\nC=1", 3),
         ] {
-            assert_eq!(command(t).as_deref(), Some(want), "{t}");
+            assert_eq!(command(t), Some(want), "{t}");
         }
         // negative control: comments, blank lines and any form of assignment are no command
         let plain = "# c\n\nA=1 # one\nexport B=\"a\n  b\"\n  C=$(ls -l)/`date +%s`; D=2 E=3\n";
         assert_eq!(command(plain), None);
+    }
+
+    #[test]
+    fn a_value_shown_never_holds_a_secret_named_beside_it() {
+        let t = "API_TOKEN=abc\nH=\"Bearer $API_TOKEN\"\nV=${API_TOKEN}/$H\nH+=\" $API_TOKEN\"\nU=u\nW=$U\n";
+        let shown = kv(t, &["H", "V", "W"], "/h");
+        assert_eq!(shown["H"], "Bearer $API_TOKEN $API_TOKEN");
+        assert_eq!(shown["V"], "${API_TOKEN}/Bearer $API_TOKEN");
+        assert_eq!(shown["W"], "u", "a plain name is filled");
+        // negative control: a reader that acts on the value has it as the shell does
+        let acted = vals(t).into_iter().rev().find(|(k, _)| k == "H");
+        assert_eq!(acted.unwrap().1.as_deref(), Ok("Bearer abc abc"));
     }
 
     #[test]

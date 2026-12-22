@@ -477,16 +477,6 @@ fn is_key(k: &str) -> bool {
             .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
 }
 
-/// A conf key whose value the page must not show.
-fn secret(key: &str) -> bool {
-    let k = key.to_ascii_uppercase();
-    k.contains("SECRET")
-        || k.contains("PASSWORD")
-        || k == "TOKEN"
-        || k.ends_with("_TOKEN")
-        || k.ends_with("_KEY")
-}
-
 type Runs = (Vec<Job>, u32, u32, u32, Vec<Day>, Option<i64>);
 
 /// The runner's ledger runs in the window, a running one from its sidecar first, newest first.
@@ -934,7 +924,7 @@ mod tests {
         let st = &paths.jobs.agentctl;
         write(
             &paths.agents.join("inbox-triage.conf"),
-            "# a comment\nNAME=inbox-triage\nKIND=persistent\nLANE=maintain\nDESCRIPTION='Route the outbox'\nINBOX=\"$HOME/nowhere-used\"\nROLE=distill\nMODEL=claude-opus-5-5\nDETAIL=ingest\nLANGFUSE_SECRET_KEY=sk-123\nAPI_TOKEN=t\n",
+            "# a comment\nNAME=inbox-triage\nKIND=persistent\nLANE=maintain\nDESCRIPTION='Route the outbox'\nINBOX=\"$HOME/nowhere-used\"\nROLE=distill\nMODEL=claude-opus-5-5\nDETAIL=ingest\nLANGFUSE_SECRET_KEY=sk-123\nAPI_TOKEN=t-9\nCURL_HDR=\"Bearer $API_TOKEN\"\nCURL_FOR=\"to $LANE\"\n",
         );
         // INBOX is overridden to the state dir so activity.log sits beside status.
         let text = std::fs::read_to_string(paths.agents.join("inbox-triage.conf")).unwrap();
@@ -1066,6 +1056,10 @@ mod tests {
         assert!(conf.contains(&("LANGFUSE_SECRET_KEY", "(set)")));
         assert!(conf.contains(&("API_TOKEN", "(set)")));
         assert!(conf.contains(&("DESCRIPTION", "Route the outbox")));
+        // A value built from a secret names it and never shows it; one built from a plain key is filled.
+        assert!(conf.contains(&("CURL_HDR", "Bearer $API_TOKEN")));
+        assert!(conf.contains(&("CURL_FOR", "to maintain")));
+        assert!(!conf.iter().any(|(_, v)| v.contains("t-9")));
     }
 
     /// The runs, their log refs, the totals and the day strip.
