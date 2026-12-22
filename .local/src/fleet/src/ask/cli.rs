@@ -162,29 +162,41 @@ fn show_in(root: &Path, args: &[String]) -> Result<String, (i32, String)> {
 }
 
 /// The human's answer on one line, empty for an ask they have not answered: merges and sign-offs rest
-/// on it, so no other answerer's prints. `--any` after the id prints whoever's answer stands
-/// (`standing_answer`) with a tab and who gave it, for the brief of the item it released.
+/// on it, so no other answerer's prints. `--brief` after the id prints whoever's answer stands
+/// (`brief_line`), empty for an ask not answered.
 fn decision_in(root: &Path, args: &[String]) -> Result<String, (i32, String)> {
     let (_, ask) = ask_named(root, args, "decision")?;
-    let any = match args.get(1..).unwrap_or_default() {
+    let brief = match args.get(1..).unwrap_or_default() {
         [] => false,
-        [flag] if flag == "--any" => true,
-        _ => return Err((EX_BAD_CALL, "usage: agent-ask decision <id> [--any]".into())),
+        [flag] if flag == "--brief" => true,
+        _ => {
+            return Err((
+                EX_BAD_CALL,
+                "usage: agent-ask decision <id> [--brief]".into(),
+            ))
+        }
     };
-    if ask.get("status") != "answered" {
-        return Ok(String::new());
-    }
-    if any {
-        let (said, by) = standing_answer(&ask);
-        let line = ask.decision_line(said).replace('\t', " ");
-        return Ok(format!("{line}\t{by}\n"));
-    }
     let human = matches!(ask.get("answered_by"), "" | "human");
-    Ok(if human {
-        format!("{}\n", ask.decision_line(ask.get("answer")))
-    } else {
-        String::new()
+    Ok(match (ask.get("status") == "answered", brief) {
+        (true, true) => format!("{}\n", brief_line(&ask)),
+        (true, false) if human => format!("{}\n", ask.decision_line(ask.get("answer"))),
+        _ => String::new(),
     })
+}
+
+/// The line that tells a queue item what the ask that released it was answered, and by whom. Any
+/// answer releases an item, the judge's too, and no session is left to hear it but the item's next
+/// (ar-10766).
+fn brief_line(ask: &Ask) -> String {
+    let (said, by) = standing_answer(ask);
+    let who = match by {
+        "human" => "The human already decided this".to_string(),
+        "agent" => "Another agent session, not the human, answered this".to_string(),
+        "hold" => "The action it waited on is done, which answered this".to_string(),
+        by => format!("The {by}, not the human, answered this"),
+    };
+    let line = ask.decision_line(said);
+    format!("{who} in ask {}, so follow it: {line}", ask.get("id"))
 }
 
 /// The answer that stands on an answered ask and who gave it: the human's given beside the judge's or
@@ -730,7 +742,7 @@ mod tests {
     }
 
     #[test]
-    fn a_decision_is_only_the_humans_and_any_names_who_answered() {
+    fn a_decision_is_only_the_humans_and_a_brief_names_who_answered() {
         let s = Scratch::new("ask-decision");
         let root = s.0.join("asks");
         let ask = |id: &str, more: &str| {
@@ -748,24 +760,36 @@ mod tests {
         ask("agent", &judge.replace("judge", "agent"));
         ask("human", &judge.replace("judge", "human"));
         ask("legacy", "status: answered\nanswer: a\n");
+        ask(
+            "hold",
+            "status: answered\nanswered_by: hold\nanswer: done\n",
+        );
         ask("open", "status: pending\n");
         let plain = |id: &str| decision_in(&root, &args(&[id])).unwrap();
-        let any = |id: &str| decision_in(&root, &args(&[id, "--any"])).unwrap();
+        let brief = |id: &str| decision_in(&root, &args(&[id, "--brief"])).unwrap();
+        let told = |who: &str, id: &str, said: &str| {
+            format!("{who} in ask {id}, so follow it: q? Answer: {said}\n")
+        };
+        let human = "The human already decided this";
+        let judge = "The judge, not the human, answered this";
         for id in ["J", "kept", "none", "over", "beside", "agent", "open"] {
             assert_eq!(plain(id), "", "{id}: not the human's answer");
         }
         for id in ["human", "legacy"] {
             assert_eq!(plain(id), "q? Answer: a (go)\n");
-            assert_eq!(any(id), "q? Answer: a (go)\thuman\n");
+            assert_eq!(brief(id), told(human, id, "a (go)"));
         }
         for id in ["J", "kept", "none"] {
-            assert_eq!(any(id), "q? Answer: a (go)\tjudge\n", "{id}");
+            assert_eq!(brief(id), told(judge, id, "a (go)"));
         }
         for id in ["over", "beside"] {
-            assert_eq!(any(id), "q? Answer: b (stop)\thuman\n", "{id}");
+            assert_eq!(brief(id), told(human, id, "b (stop)"));
         }
-        assert_eq!(any("agent"), "q? Answer: a (go)\tagent\n");
-        assert_eq!(any("open"), "", "not answered");
+        let agent = "Another agent session, not the human, answered this";
+        assert_eq!(brief("agent"), told(agent, "agent", "a (go)"));
+        let hold = "The action it waited on is done, which answered this";
+        assert_eq!(brief("hold"), told(hold, "hold", "done"));
+        assert_eq!(brief("open"), "", "not answered");
         assert_eq!(
             decision_in(&root, &args(&["J", "--all"])).unwrap_err().0,
             EX_BAD_CALL

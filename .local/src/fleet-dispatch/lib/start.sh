@@ -601,21 +601,11 @@ tag_asks() {
   done
 }
 
-# ask_decisions <tags> -> one line per ask: tag naming what was decided and by whom (agent-ask decision --any): any
-# answer releases an item, the judge's too, and the ask that released it has no session left to hear it, so the brief
-# is where the answer reaches the work (ar-10766).
+# ask_decisions <tags> -> one line per ask: tag naming what was decided and by whom (agent-ask decision --brief). The
+# ask that released an item has no session left to hear its answer, so the brief is where the answer reaches the work.
 ask_decisions() {
-  local id line by who
-  for id in $(tag_asks "$1"); do
-    IFS=$'\t' read -r line by < <(ask_read decision "$id" --any) || continue
-    case "$by" in
-      '' | human) who="The human already decided this" ;;
-      agent) who="Another agent session, not the human, answered this" ;;
-      hold) who="The action it waited on is done, which answered this" ;;
-      *) who="The $by, not the human, answered this" ;;
-    esac
-    [ -z "$line" ] || echo "$who in ask $id, so follow it: $line"
-  done
+  local id
+  for id in $(tag_asks "$1"); do ask_read decision "$id" --brief; done
   return 0
 }
 
