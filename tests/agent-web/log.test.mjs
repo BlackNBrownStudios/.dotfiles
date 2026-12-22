@@ -75,7 +75,7 @@ test("the hour chart stacks each hour by project, top four by colour, the rest a
   const legend = between(html, "Merged by hour");
   assert.deepEqual([...legend.split("</h3>")[0].matchAll(/<\/i>([^<]*)<\/span>/g)].map((m) => m[1]), ["dotfiles", "unity-core-playground", "dotfiles-private", "home-config", "Other"]);
   assert.doesNotMatch(html, /Spend by project|Spend per day/, "spend is on Costs");
-  assert.match(html, /<a class="kb-tile" href="#costs\?by=project&amp;w=24h"/, "and the Log links there");
+  assert.doesNotMatch(html, /on Costs|<a class="kb-tile" href="#costs/, "and no tile only points there");
   const h = hourOf("2026-11-05T11:00:00Z");
   const tip = legend.match(new RegExp(`data-key="h${h}" data-tip="([^"]*)"`))[1];
   assert.equal(tip, `${String(h).padStart(2, "0")}:00 3 merged\ndotfiles-private 1\nhome-config 1\nunity-core 1`);
@@ -209,7 +209,8 @@ test("the tiles draw the server's counts, never the lengths of the arrays beside
   const html = draw(rec({ merged: [], open: [], waiting: {}, counts: { merged: 7, repos: 3, open: 2, nightly: 4, asks: 5 } }));
   assert.match(html, /merged<\/span><span class="tv">7<\/span><span class="ts1">3 repo\(s\)/);
   assert.match(html, /open<\/span><span class="tv">2<\/span>/);
-  assert.match(html, /4 nightly, 5 asks, on Home/);
+  assert.match(html, /4 nightly, 5 asks<\/span>/);
+  assert.doesNotMatch(html, /on Home/, "the tile is its own link, with no words sending the reader there");
 });
 
 // The TUI's Today and History are Log's day view (layout::RETIRED), so a bare `#today` opens Day
