@@ -2,7 +2,7 @@
 # fleet-dispatch, reap: items a worker or a lost host ended, partial lands and watch items, replays, peer hosts and requeues.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 150 (main run 48349454627's per-test JUnit times for these tests, after the ar-8486 split, plus about 15 for the three ar-11266 ones; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 156 (main run 48349454627's per-test JUnit times for these tests, after the ar-8486 split, plus about 21 for the four ar-11266 ones; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 load 'fleet_dispatch_reap_ended'
@@ -155,6 +155,11 @@ load 'fleet_dispatch_reap_ended'
   refute_output --partial 'failed queue item fix-crash'
   [ -n "$(qitem running fix-crash)" ] || fail "reap moved an item its session had moved on its worker: $output"
   grep -qF "queue item fix-crash left for the next pass: its worker's clone says queued, not running" "$FLEET_DISPATCH_JOURNAL" || fail 'no log line saying why it was left'
+  # Its worker stops answering agent-queue: the move already seen still stands.
+  stub timeout 'case " $* " in *" agent-queue show "*) exit 124 ;; esac; exec /usr/bin/timeout "$@"'
+  run cmd_reap
+  assert_success
+  [ -n "$(qitem running fix-crash)" ] || fail "a worker that stopped answering undid the hold: $output"
 }
 
 
@@ -179,4 +184,19 @@ load 'fleet_dispatch_reap_ended'
   assert_output --partial 'failed queue item fix-crash'
   assert_called "'agent-queue' 'show' 'fix-crash'"   # the worker was asked
   [ -z "$(qitem running fix-crash)" ] || fail "kept a gone run its worker also reads as running"
+}
+
+
+@test "negative control: reap fails an item whose worker's queued copy is from before this run, or whose worker never answers (ar-11266)" {
+  gone_remote_item
+  worker_clone queued
+  sed -i '/^requeued:/d' "$(ls "$WORKER_QUEUE"/queued/*-fix-crash.md)"   # as queued before its start, a clone that never pulled the start
+  run cmd_reap
+  assert_success
+  assert_output --partial 'failed queue item fix-crash'
+  remote_item fix-two
+  stub timeout 'case " $* " in *" agent-queue show "*) exit 124 ;; esac; exec /usr/bin/timeout "$@"'
+  run cmd_reap
+  assert_success
+  assert_output --partial 'failed queue item fix-two'
 }

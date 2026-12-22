@@ -318,6 +318,22 @@ host_item_gone() {
   esac
 }
 
+# host_item_moved <item json> -> the item's state in its host's own clone once this run has left running there: a move
+# its session committed and has not pushed is on no origin for stores_fresh to read, and a failed close here then wins
+# the merge over it (hc-1630 on 2026-12-18, hc-2121 on 2026-12-14, both hp-victus, ar-11266). A copy from before this
+# run is no move: `started:` names the run, and a move to queued, which drops it, stamps `requeued:`. rc 1 when the
+# worker's copy shows no move of this run or the item has no worker, 2 when the worker did not answer.
+host_item_moved() {
+  local slug host out rc=0
+  IFS=$'\x1f' read -r slug host < <(jq -r '[.slug, .host // ""] | join("\u001f")' <<<"$1" 2>/dev/null)
+  [ -n "$host" ] && [ "$host" != "${FLEET_HOST:-}" ] || return 1
+  out=$(fleet_host_run "$host" timeout "$_FH_PANEL_SECS" agent-queue show "$slug" --json 2>/dev/null) || rc=$?
+  case $rc in 0) ;; 1) return 1 ;; *) return 2 ;; esac   # 1 is agent-queue's: its clone holds no such item
+  # bounded: one queue item
+  jq -er --argjson me "$1" '($me.started // "") as $t | select(.state != "running" and
+    (if .state == "queued" then (.requeued // "") != "" and .requeued >= $t else (.started // "") == $t end)) | .state' <<<"$out" 2>/dev/null || return 1
+}
+
 host_lost() {
   local h="$1" f="$DIR/host-miss/$1" now first last b rc=0
   if [ -z "${REAP_HOST[$h]+set}" ]; then
@@ -879,6 +895,18 @@ settle_item() {
       "chore(review): reap has not read PR $pr for ${DISPATCH_ORPHAN_HOURS}h; correct the item's pr: or close the item"
     return 0 ;;
   esac
+  # About to fail a running item: no PR and no report, or its PR closed. Its session may have moved it in its worker's
+  # clone first, so that state stands and the next pass reads it from origin. Once seen, a worker that stops answering
+  # does not undo it (rc 2 with this hold on record). reap_stuck bounds the wait on a worker that never pushes.
+  if [ "$st" = running ] && { [ "$state" = CLOSED ] || [ -z "$pr$report" ]; }; then
+    local moved=0 on hold; on=$(jq -r '"\(.host // ""), run started \(.started // "at no recorded time")"' <<<"$it")
+    hold="chore(review): queue item $1 left running in its worker's clone ($on) but that move has not reached origin in ${DISPATCH_ORPHAN_HOURS}h; sync that worker's store, then retry or close the item"
+    info=$(host_item_moved "$it") || moved=$?
+    if [ "$moved" = 0 ] || { [ "$moved" = 2 ] && [ "$(sed -n 2p "$DIR/stuck/$1" 2>/dev/null)" = "$hold" ]; }; then
+      reap_stuck "$1" "$it" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 left for the next pass: its worker's clone says $info, not running, and that move is not on origin yet ($on)" "$hold"
+      return 0
+    fi
+  fi
   # An item reap_stuck holds (a merged PR with no merge commit, or a red item whose watch or cause is still red) logs once, not every pass.
   [ -e "$DIR/stuck/$1" ] || dispatch_event reaped "$(jq -r '.project // empty' <<<"$it")" "session $2 gone" --item "$1" --id "$(chain_row_key "$it")" --why "item was $st"
   if [ -n "$pr" ]; then
