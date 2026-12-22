@@ -87,10 +87,7 @@ pub fn run_types() -> String {
     })
 }
 
-/// DIR: dispatch's synced store, `$FLEET_DISPATCH_DIR` else the agent store's `dispatch` dir.
-pub fn dir() -> PathBuf {
-    agent_core::store::env_dir("FLEET_DISPATCH_DIR", "dispatch")
-}
+pub use crate::dispatch_conf::dir;
 
 /// TRAINEE_DIR: each trainee run's patch and base.
 pub fn trainee_dir() -> String {

@@ -22,8 +22,8 @@ use super::sys::{
 use super::validate::hash6;
 use crate::ask::sys::{run, Opt};
 use crate::call::say;
-use crate::dispatch::conf::{Conf, EX_CONFIG};
 use crate::dispatch::key_text;
+use crate::dispatch_conf::{Conf, EX_CONFIG};
 use crate::json::{self, Value};
 
 /// What the verb reads before it adopts anything: the try cap its note names, the off projects
