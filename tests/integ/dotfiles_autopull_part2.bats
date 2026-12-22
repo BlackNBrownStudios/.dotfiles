@@ -200,7 +200,7 @@ load 'dotfiles_autopull'
   mv "$SANDBOX/bin/cargo" "$SANDBOX/bin/cargo-stub"
   printf '#!/bin/sh\n[ ! -e "%s/cargo.kill" ] || { rm "%s/cargo.kill"; echo "rustc (signal: 9, SIGKILL: kill)"; exit 101; }\nexec "%s/bin/cargo-stub" "$@"\n' \
     "$SANDBOX" "$SANDBOX" "$SANDBOX" >"$SANDBOX/bin/cargo"
-  chmod +x "$SANDBOX/bin/cargo" && touch "$SANDBOX/cargo.kill"
+  chmod +x "$SANDBOX/bin/cargo" && touch "$SANDBOX/cargo.kill" "$SANDBOX/cargo.builds"
   merge pub v2
   run "$PULL" --now "$PUB"
   assert_line --partial '~: the build of agent-queue was killed for memory (exit 101), not rebuilt'
@@ -208,6 +208,43 @@ load 'dotfiles_autopull'
   refute_line --partial 'cargo build of agent-queue failed'
   timeout 60 flock -x "$XDG_CACHE_HOME/dotfiles-autopull/bg.lock" true
   assert_equal "$(cat "$PUB/f")" v2
+  # The held pass built nothing at the old head, which would undo the partial build the next one resumes.
+  run cat "$PUB/.local/src/target/release/agent-queue"
+  assert_output --partial 'built from f=v2 '
+  run grep '^built agent-queue' "$NOTES_FIXTURE/calls.log"
+  assert_line --index 0 'built agent-queue with the checkout at f=v1'
+  assert_equal "${#lines[@]}" 2
+}
+
+@test "a toolchain update asks for a build's room where PATH lacks rustup's dir, as a unit's does (ar-11029)" {
+  rust_tool agent-web agent-web 500
+  mkdir -p "$HOME/.cargo/bin" && mv "$SANDBOX/bin/cargo" "$HOME/.cargo/bin/cargo"
+  # PATH with no cargo or rustc: a dir that holds one is replaced by links to the rest of it.
+  local d keep='' n=0
+  while IFS= read -r d; do
+    if [ -x "$d/cargo" ] || [ -x "$d/rustc" ]; then
+      n=$((n + 1)) && mkdir "$SANDBOX/path$n" && find "$d" -mindepth 1 -maxdepth 1 ! -name cargo ! -name rustc -exec ln -s -t "$SANDBOX/path$n" {} +
+      d="$SANDBOX/path$n"
+    fi
+    keep+="${keep:+:}$d"
+  done < <(tr ':' '\n' <<<"$PATH")
+  PATH=$keep
+  run command -v cargo rustc
+  assert_failure
+  printf '#!/bin/sh\ncat "%s/rustc.version"\n' "$SANDBOX" >"$HOME/.cargo/bin/rustc" && chmod +x "$HOME/.cargo/bin/rustc"
+  printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/sleep" && chmod +x "$SANDBOX/bin/sleep"
+  add_upstream pub tests/rust-inputs.txt '.local/src/agent-web conf/embedded'
+  echo 'rustc 1' >"$SANDBOX/rustc.version"
+  slice_fixture "$SANDBOX/cg" 9216 6000
+  run "$PULL" --now "$PUB"
+  assert_success
+  # Negative control: the same toolchain has nothing to compile.
+  slice_fixture "$SANDBOX/cg" 9216 8156
+  DOTFILES_AUTOPULL_AFTER_SECS=1 run "$PULL" --now "$PUB"
+  refute_output --partial 'waiting for memory'
+  echo 'rustc 2' >"$SANDBOX/rustc.version"
+  DOTFILES_AUTOPULL_AFTER_SECS=1 run "$PULL" --now "$PUB"
+  assert_line --partial 'waiting for memory: a build needs'
 }
 
 @test "a home link into a workspace member's own target moves to the workspace build once that is built, and the member's old target goes with it (ar-10965)" {
