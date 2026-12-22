@@ -49,11 +49,13 @@ ssh_cmd() {
 }
 
 # net <remote> <git args...>: a git call that reaches that remote, bounded: ssh has its connect
-# timeout, and an https remote gives up after 15 s below 1 byte/s.
+# timeout, and an https remote gives up after 15 s below 1 byte/s. It inherits none of store-sync's lock fds
+# (its g says why): a fetch can start a detached auto gc.
 net() {
   local r="$1"; shift
   GIT_TERMINAL_PROMPT=0 git -c core.sshCommand="$(ssh_cmd "$r")" \
-    -c http.lowSpeedLimit=1 -c http.lowSpeedTime=15 "$@"
+    -c http.lowSpeedLimit=1 -c http.lowSpeedTime=15 "$@" \
+    8>&- 9>&- 20>&- 21>&- 22>&- 23>&- 24>&- 25>&- 26>&- 27>&-
 }
 
 # store_peer_file -> the marker `store-sync join` writes in $SYNC_DIR when this clone is a peer of the shared

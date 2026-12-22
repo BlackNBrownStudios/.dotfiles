@@ -2,7 +2,7 @@
 //! close view, the bare list, the lease holder's row a worker's `close --self` reads, and the
 //! document a worker is pushed. Each reads the document once through crate::json, whose key
 //! order and number text are the jq outputs these replaced, and returns what it prints with its
-//! exit code; cli prints it. The close verdict (CLOSE_JQ) stays in the entry.
+//! exit code; cli prints it. The close verdict on each row is close.rs.
 
 use super::ledger::{names, past_server};
 use crate::clock;

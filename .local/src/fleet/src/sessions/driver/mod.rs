@@ -12,7 +12,7 @@ mod write;
 use super::board::{self, Joins};
 use super::collect::{append, cpu_ms, text_of, Cpu, Prof};
 use super::ledger::Ledger;
-use super::{browsers, health, tick};
+use super::{browsers, close, health, tick};
 use crate::ask::sys::{self, Opt};
 use crate::clock::now;
 use crate::hosts::lease_tool;
@@ -50,16 +50,6 @@ impl Mode {
     }
 }
 
-/// The close verdict each `--json` row gets: the entry's CLOSE_JQ and its settings.
-pub struct Verdict<'a> {
-    pub jq: &'a str,
-    pub idle_close: &'a str,
-    pub chat_close_h: &'a str,
-    pub keep_hand_open: &'a str,
-    /// The session asking to close itself, or empty.
-    pub close_self: &'a str,
-}
-
 /// The agent browsers a tick closes.
 pub struct Browsers<'a> {
     pub proc: &'a str,
@@ -81,7 +71,11 @@ pub struct Cfg<'a> {
     pub progress: &'a str,
     pub idle_min: &'a str,
     pub overdue_floor: Result<Value, String>,
-    pub verdict: Verdict<'a>,
+    /// The session asking to close itself, or empty.
+    pub close_self: &'a str,
+    /// The settings of the close verdict each `--json` row gets (close.rs); Err is a mistyped
+    /// threshold, which fails the steps that give rows their verdict.
+    pub verdict: Result<close::Cfg, String>,
     pub browsers: Result<Browsers<'a>, String>,
 }
 
@@ -157,9 +151,10 @@ fn print_lines(text: &str) {
     }
 }
 
-/// The rows as `--json` objects (board.rs), each with its close verdict: the entry's CLOSE_JQ over
-/// it. A takeover ledger that cannot be read is named unreadable and read as none; a row that fails
-/// is said and left out. None, said, when the jq gave nothing at all: that is no empty fleet.
+/// The rows as `--json` objects (board.rs), each with its close verdict (close.rs). A takeover
+/// ledger that cannot be read is named unreadable and read as none; a row that fails is said and
+/// left out. None, said, when rows went in and no row came out, or the verdict's settings are
+/// mistyped: that is a failed read, not an empty fleet.
 fn json_rows(cfg: &Cfg, scratch: &Path, rows: &str) -> Option<String> {
     if rows.is_empty() {
         return Some(String::new());
@@ -174,32 +169,35 @@ fn json_rows(cfg: &Cfg, scratch: &Path, rows: &str) -> Option<String> {
     for why in &failed {
         eprintln!("fleet-sessions: json-rows: {why}");
     }
-    let input: String = objects.into_iter().map(|l| l + "\n").collect();
-    let v = &cfg.verdict;
-    let mut words = vec!["jq", "-c", "--argjson", "idle_close", v.idle_close];
-    words.extend(["--argjson", "chat_close_h", v.chat_close_h]);
-    words.extend(["--arg", "keep_hand_open", v.keep_hand_open]);
-    if !v.close_self.is_empty() {
-        words.extend(["--arg", "self", v.close_self]);
-    }
-    words.push(v.jq);
-    let o = Opt {
-        stdin: Some(&input),
-        ..Opt::default()
+    verdicts(objects, &cfg.verdict)
+}
+
+/// The `--json` objects, each with its close verdict, one a line; None, said, for a verdict whose
+/// settings are mistyped or for objects in and no row out.
+fn verdicts(objects: Vec<String>, verdict: &Result<close::Cfg, String>) -> Option<String> {
+    let verdict = match verdict {
+        Ok(v) => v,
+        Err(why) => {
+            eprintln!("fleet-sessions: json-rows: {why}");
+            return None;
+        }
     };
-    let ran = sys::run(&words, &o);
-    let out = ran.out.trim_end_matches('\n');
-    if !ran.ok() && out.is_empty() {
-        eprintln!("fleet-sessions: json-rows: the close verdict's jq gave no row");
+    let input: String = objects.into_iter().map(|l| l + "\n").collect();
+    let (out, bad) = close::add_all(&input, verdict);
+    if let Some(why) = bad {
+        eprintln!("fleet-sessions: json-rows: {why}");
+    }
+    if out.is_empty() {
+        eprintln!("fleet-sessions: json-rows: no row came through the close verdict");
         return None;
     }
-    Some(out.to_string())
+    Some(out.join("\n"))
 }
 
 /// `close --self`: the asking session's own `--json` row, which the entry's close_report reads. No
 /// such session exits 2; a source it reads failed this pass, which `after:` says, exits 1.
 fn close_row(cfg: &Cfg, scratch: &Path, rows: &str) -> i32 {
-    let me = cfg.verdict.close_self;
+    let me = cfg.close_self;
     let Some(row) = rows.lines().find(|r| r.split('\t').nth(2) == Some(me)) else {
         eprintln!("fleet-sessions: no live session {me}");
         return 2;
@@ -360,6 +358,25 @@ fn summary(steps: &str, wall_ms: u64, cpu_ms: u64, verb: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_row_gets_its_close_verdict_and_no_row_out_is_a_failed_read() {
+        let cfg = || {
+            Ok(close::Cfg {
+                idle_close: Value::Num(60.0),
+                chat_close_h: Value::Num(24.0),
+                keep_hand_open: false,
+                asker: String::new(),
+            })
+        };
+        let row = r#"{"bucket":"DONE","idle_min":90,"age_min":300,"blockers":[],"labels":[]}"#;
+        let out = verdicts(vec![row.into(), row.into()], &cfg()).unwrap();
+        assert_eq!(out.lines().count(), 2);
+        assert!(out.contains(r#""verdict":"now""#), "{out}");
+        // negative controls: a mistyped threshold, and objects in with none out, are no empty fleet
+        assert!(verdicts(vec![row.into()], &Err("x".into())).is_none());
+        assert!(verdicts(vec!["{".into()], &cfg()).is_none());
+    }
 
     #[test]
     fn the_tick_line_sums_each_step_in_the_order_it_first_ended() {

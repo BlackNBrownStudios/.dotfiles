@@ -75,7 +75,7 @@ pass_run() {
     --shared-branches "$FLEET_SHARED_RED_BRANCHES" --shared-own "$FLEET_SHARED_RED_OWN" \
     --test-failures "$TEST_FAILURES" --pool-failures "$POOL_FAILURES" \
     --takeovers "$TAKEOVERS" --order "$BUCKET_ORDER" --progress "$BUCKET_IN_PROGRESS" \
-    --overdue-floor "${FLEET_OVERDUE_MIN:-60}" --close-jq "$CLOSE_JQ" --idle-close "$FLEET_IDLE_CLOSE_MIN" \
+    --overdue-floor "${FLEET_OVERDUE_MIN:-60}" --idle-close "$FLEET_IDLE_CLOSE_MIN" \
     --chat-close-h "$FLEET_CHAT_CLOSE_H" --keep-hand-open "$FLEET_KEEP_HAND_OPEN" --browser-proc "$AGENT_BROWSER_PROC" \
     --browser-root "$AGENT_BROWSER_ROOT" --browser-idle-min "$AGENT_BROWSER_IDLE_MIN" --browser-cap "$AGENT_BROWSER_CAP" \
     --browser-grace-min "$AGENT_BROWSER_CAP_GRACE_MIN" "$1"
@@ -104,6 +104,23 @@ close_self() {
   # No such session (2), or a source its row reads failed this pass (1, which the `after:` line says).
   [ "$rc" = 0 ] || { [ -z "$row" ] || printf '%s\n' "$row"; return "$rc"; }
   close_report "$row"
+}
+
+# sess_store <op> [flag value | word]... -> `fleet-sessions store <op>`, the Rust core (the fleet crate's src/sessions/):
+# the git and forge helpers (repo_slug, forge_of, canonical_remote), the PR-queue reads (train_of, queued_in,
+# queue_place, merge_queued, refused_wait), the PR store and its fills, the PRs a session or its items hold and the handed-on reads (lib/core.sh pass_store: prs_fill, pr_states and the rest), PR proof (pr_made_here), the landing read of an open PR (lib/core.sh pr_owner), the run ledger reads (lib/core.sh pass_store: runs_all, branch_runs, gate_ci, open_pr_ci), the shepherd ledger and labels (lib/state.sh ledger_store), the fact reads that call nothing back (lib/core.sh:
+# activity_line, phases_word, store_tops), the pass's rows, each built in process from its sources to its bucket, fact and record (`store pass`, which runs `store collect` as its child), what `store pass` does with them, the tick included, and the state document's publish (src/sessions/driver/), the bucket classifier (lib/core.sh session_bucket), the gate, wait, wake and handoff reads (lib/core.sh live_wait and the wrappers below it), the views over the state document (lib/state.sh explain, close_view, list_view, close_self_held) and the close verdict over a row (lib/state.sh close_verdicts). The front serves it natively and never checks
+# skew; its failure is the caller's (the unbuilt front: cargo build --release --locked --manifest-path
+# .local/src/fleet/Cargo.toml). With SESS_EXEC set (pass_run) the call execs the program, so a signal sent to that shell reaches the pass. The pass cache dirs and the settings are shell variables, so each call carries them as flags.
+# It is here, not in the entry, because fleet-close-diff evals this file alone to run close_verdicts.
+sess_store() { ${SESS_EXEC:+exec} "$SESSIONS_BIN/fleet-sessions" store "$@"; }
+
+# close_verdicts: rows (JSON) on stdin, each out with its `pct` and `close` (src/sessions/close.rs, the
+# close flow in fleet-states.md), under the entry's thresholds and, with CLOSE_SELF, that session asking. The pass
+# applies the same verdict in process (driver/mod.rs); close_self_held and fleet-close-diff call this.
+close_verdicts() {
+  sess_store close-verdict --idle-close "$FLEET_IDLE_CLOSE_MIN" --chat-close-h "$FLEET_CHAT_CLOSE_H" \
+    --keep-hand-open "$FLEET_KEEP_HAND_OPEN" ${CLOSE_SELF:+--self "$CLOSE_SELF"}
 }
 
 # close_report <row with its close verdict>: `<verdict>: <why>`, then its blockers, one a line; exit 0 only on now.
@@ -152,9 +169,7 @@ close_self_held() {
     | .blockers = (.blockers // [])
     | .blockers += (if $d > 0 and (.blockers | any(test("dirty file")) | not) then ["\($d) dirty file(s) here since the lease holder last read"] else [] end)
     | .blockers += (if $a > 0 and (.blockers | any(test("not on the default branch")) | not) then ["\($a) file(s) not on the default branch here since the lease holder last read"] else [] end)' <<<"$row")"
-  # bounded: a numeric setting
-  close_report "$(jq -c --argjson idle_close "$FLEET_IDLE_CLOSE_MIN" --argjson chat_close_h "$FLEET_CHAT_CLOSE_H" \
-    --arg self "$CLOSE_SELF" --arg keep_hand_open "$FLEET_KEEP_HAND_OPEN" "$CLOSE_JQ" <<<"$row")"
+  close_report "$(close_verdicts <<<"$row")"
 }
 
 # close_self_ticked: close --self on the lease holder, answered from this machine's own tick (state.json,

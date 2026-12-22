@@ -656,17 +656,14 @@ seed_live() {
   [ ! -s "$FLEET_SHEPHERD_DIR/watch.log" ]
 }
 
-@test "--write: a close-verdict jq that gives no row keeps the last document" {
+@test "--write: rows that get no close verdict keep the last document, here a mistyped FLEET_CHAT_CLOSE_H" {
   landed_fixture
   local doc="$XDG_STATE_HOME/fleet/state.json"
   "$REPO_ROOT/.local/bin/fleet-sessions" --write >/dev/null
   cp "$doc" "$SANDBOX/before.json"
-  printf '#!/usr/bin/env bash\ncase "$*" in *idle_close*) exit 3 ;; esac\nexec %q "$@"\n' "$(command -v jq)" > "$SANDBOX/bin/jq"
-  chmod +x "$SANDBOX/bin/jq"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --write
-  rm "$SANDBOX/bin/jq"
+  FLEET_CHAT_CLOSE_H=x run "$REPO_ROOT/.local/bin/fleet-sessions" --write
   assert_failure 1
-  assert_output --partial "the close verdict's jq gave no row"
+  assert_output --partial '--chat-close-h "x" is not a number'
   cmp "$doc" "$SANDBOX/before.json"
 }
 

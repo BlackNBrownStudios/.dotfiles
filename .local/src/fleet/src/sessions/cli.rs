@@ -1,4 +1,4 @@
-//! `fleet-sessions store <op> ...`: the core the bash libs call (the entry's `sess_store`) until
+//! `fleet-sessions store <op> ...`: the core the bash libs call (`sess_store` in lib/state.sh) until
 //! the verbs that call it are ported. Not a user verb. The two exit codes besides success are the
 //! bash functions' own: 1 for an op that has no answer (`repo-slug` of a directory with no origin,
 //! `queued-in` of a PR not queued), and EX_USAGE for a call the op does not know.
@@ -62,8 +62,9 @@
 //!   --stale-hours H` and `pr-stuck --runs N --stale-hours H`; with every `PASS_FLAGS` flag plus
 //!   `--edit-re RE`, `activity -- STATUS JOB DOING DIR BRANCH HEAD NOW`; and `phases-word -- PLAN
 //!   INPLAN DONE TOTAL`.
-//! - `pass MODE`, `publish --state S` and `overdue` (driver, `cli/pass_cmd.rs`, which lists them):
-//!   one pass and what a mode does with it, the publishing of a state document, the overdue rule.
+//! - `pass MODE`, `publish --state S`, `overdue` and `close-verdict` (driver, `cli/pass_cmd.rs`,
+//!   which lists them): one pass and what a mode does with it, the publishing of a state document,
+//!   the overdue rule, and the close verdict (close.rs) over rows on stdin.
 //!
 //! A transcript that is `-`, empty or unreadable reads no task and no wake.
 
@@ -166,7 +167,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
             gitfacts_op(c)
         }
         "main-state" | "pr-stuck" | "activity" | "phases-word" => health_cmd::op(c),
-        "pass" | "publish" | "overdue" => pass_cmd::op(c),
+        "pass" | "publish" | "overdue" | "close-verdict" => pass_cmd::op(c),
         op => Err(format!("no op {op}")),
     }
 }

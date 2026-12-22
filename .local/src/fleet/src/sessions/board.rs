@@ -1,6 +1,6 @@
 //! The two views of a pass's rows that the tick reads: the board's cells (`board_cells`, one line
 //! a session, the columns `tick::transitions` compares) and the `--json` row (`json_rows`, one
-//! compact object a row, before the close verdict `CLOSE_JQ` adds). The rows are `collect`'s
+//! compact object a row, before the close verdict (close.rs) adds). The rows are `collect`'s
 //! tab-separated records (tail/mod.rs, 78 columns), read by position: a cell is `$n` here and
 //! `.[n-1]` in the JSON, as the awk and jq programs they replace read them.
 
