@@ -439,6 +439,18 @@ GATE_LISTED='[{"name":"gate guard","bucket":"pass","workflow":"gate guard"},{"na
   assert_line 'landed #42'
 }
 
+@test "after a watch timeout, #6713's cancelled gate guard with the higher run id beside its passed twin lands (ar-11108)" {
+  twin_rollup '{"name":"gate guard","workflowName":"gate guard","status":"COMPLETED","conclusion":"CANCELLED","startedAt":"2026-12-21T22:38:49Z","completedAt":"2026-12-21T22:38:50Z","detailsUrl":"https://github.com/o/r/actions/runs/50916521236/job/157174239551"}' \
+    '{"name":"gate guard","workflowName":"gate guard","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-21T22:40:00Z","completedAt":"2026-12-21T22:40:10Z","detailsUrl":"https://github.com/o/r/actions/runs/50916519708/job/157174242291"}'
+  printf '#!/usr/bin/env bash\nexit 124\n' >"$SANDBOX/bin/timeout"
+  chmod +x "$SANDBOX/bin/timeout"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'checks: green'
+  assert_line 'landed #42'
+}
+
 @test "after a watch timeout, a failed check of an older run that no newer entry shares a name with stays red (ar-3095)" {
   twin_rollup "$(twin_entry 'only in the old run' 'shell tests' FAILURE 100 7)" "$TWIN_NEW_GATE" "$TWIN_NEW_FAST"
   printf '#!/usr/bin/env bash\nexit 124\n' >"$SANDBOX/bin/timeout"

@@ -305,3 +305,43 @@ print(next(s for s in job["steps"] if s.get("name") == "Fast tier shard")["timeo
     ! jq -e "$CI_JQ"' job_unstarted' <<<"$f" >/dev/null || fail "read as unstarted: $f"
   done
 }
+
+# #6713: a push and a body edit in one second, and concurrency cancelled the run with the HIGHER id (ar-11108)
+CUT_HIGH=(CANCELLED 50916521236 2026-12-21T22:38:49Z 2026-12-21T22:38:50Z)
+PASS_LOW=(SUCCESS 50916519708 2026-12-21T22:40:00Z 2026-12-21T22:40:10Z)
+
+@test "twins: a cancelled job of the higher run id is no verdict once the lower id's run passed after it (ar-11108)" {
+  run verdict "$(job 'gate guard' "${CUT_HIGH[@]}")" "$(job 'gate guard' "${PASS_LOW[@]}")"
+  assert_output 'PASS false -'
+}
+
+@test "twins: the higher id's cancelled run goes whole, its failed aggregate and unexpanded matrix job too (ar-11108)" {
+  run verdict "$(job 'fast (${{ matrix.n }})' "${CUT_HIGH[@]}")" \
+    "$(job gate FAILURE 50916521236 2026-12-21T22:38:52Z 2026-12-21T22:38:55Z)" \
+    "$(job 'fast (1)' "${PASS_LOW[@]}")" "$(job gate "${PASS_LOW[@]}")" \
+    "$(job 'ui (${{ matrix.tmux }})' "${CUT_HIGH[@]}")" \
+    "$(job 'ui (${{ matrix.tmux }})' SKIPPED 50916519708 2026-12-21T22:40:00Z 2026-12-21T22:40:00Z)"
+  assert_output 'PASS false -'
+}
+
+@test "twins: a run cancelled after the older pass started stays the verdict (ar-11108)" {
+  # NEGATIVE CONTROL: a newer run cancelled by hand, so the old pass is no later evidence
+  run verdict "$(job lint SUCCESS 7 2026-12-21T22:00:00Z 2026-12-21T22:01:00Z)" \
+    "$(job lint CANCELLED 8 2026-12-21T23:00:00Z 2026-12-21T23:00:01Z)"
+  assert_output 'FAIL true 8'
+}
+
+@test "twins: a failure with no cancelled job in its run is not outweighed by a lower id's later pass (ar-11108)" {
+  run verdict "$(job lint FAILURE 8 2026-12-21T22:00:00Z 2026-12-21T22:01:00Z)" \
+    "$(job lint SUCCESS 7 2026-12-21T22:05:00Z 2026-12-21T22:06:00Z)"
+  assert_output 'FAIL false 8'
+}
+
+@test "twins: a lower id's run that did not pass whole, or passed without that job, outweighs nothing (ar-11108)" {
+  run verdict "$(job 'gate guard' "${CUT_HIGH[@]}")" "$(job 'gate guard' "${PASS_LOW[@]}")" \
+    "$(job lint FAILURE 50916519708 2026-12-21T22:40:00Z 2026-12-21T22:40:10Z)"
+  assert_output 'FAIL false 50916519708,50916521236'
+  run verdict "$(job 'gate guard' "${CUT_HIGH[@]}")" "$(job lint "${PASS_LOW[@]}")" \
+    "$(job 'gate guard' SKIPPED 50916519708 2026-12-21T22:40:00Z 2026-12-21T22:40:00Z)"
+  assert_output 'FAIL true 50916521236'
+}

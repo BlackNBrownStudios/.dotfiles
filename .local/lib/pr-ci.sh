@@ -16,7 +16,10 @@
 # that never expanded keeps its template name (`fast (${{ matrix.n }})`), which no newer entry shares: it
 # goes once an entry of a newer run of its workflow matches the template. A PR opened and pushed to in the
 # same second gets two pull_request runs on one head and concurrency cancels the older (dotfiles#2437
-# runs 44346646978 and 44346649779, 2026-11-18, ar-3095).
+# runs 44346646978 and 44346649779, 2026-11-18, ar-3095). Concurrency can also cancel the run with the higher
+# id (#6713's gate guard runs 50916519708 success, 50916521236 cancelled, ar-11108), so ids do not order such
+# twins: a red of a run with a cancelled job goes once another run of its workflow passed whole (every job
+# green or skipped) with that job, started no earlier than the red. Without real start times the id order stands.
 # ci -> NONE, PENDING, FAIL or PASS: red only once every check has finished.
 # red -> the red checks' Actions job ids, comma-separated, - for one that is not a job (fleet-sessions'
 # gate_ci reads their steps for a gate-line-only red).
@@ -129,17 +132,28 @@ pr_ci_steps() {
 # shellcheck disable=SC2034  # read by the scripts that source it
 CI_JQ='def red_re: "FAIL|ERROR|CANCEL|TIMED_OUT|ACTION_REQUIRED";
   def run_of: (.detailsUrl // "") | ((capture("/actions/runs/(?<r>[0-9]+)") | .r | tonumber) // null);
+  def same_job($e): .workflowName == $e.workflowName and ((.name // "") as $n | ($e.name // "") as $en
+    | if $en | test("[$][{][{]")
+      then $n | test("^" + ($en | gsub("[$][{][{][^}]*[}][}]"; "\u0001") | gsub("(?<c>[.*+?()\\[\\]{}|^$\\\\])"; "\\\(.c)")
+        | gsub("\u0001"; ".+")) + "$")
+      else $n == $en end);
   def checks: ($ENV.PR_CI_NO_VERDICT // "") as $nv | .statusCheckRollup // []
     | map(select($nv == "" or ((.workflowName // "") | test($nv) | not)) | select(.context == null or .context != $ENV.REVIEW_CONTEXT)
       | . + {_run: run_of})
+    | . as $every
+    | ([$every[] | select((.conclusion // "") | test("CANCEL")) | ._run] | unique) as $cancelled
+    | map(select(. as $e | ($e._run != null and ($e.conclusion // "" | test(red_re)) and ($e.startedAt // "") > "2000"
+        and ($cancelled | index([$e._run])) != null
+        and any([$every[] | select(._run != null and ._run != $e._run and .workflowName == $e.workflowName)] | group_by(._run)[];
+          all(.[]; .conclusion | IN("SUCCESS", "SKIPPED", "NEUTRAL")) and any(.[]; .conclusion == "SUCCESS")
+          and any(.[]; same_job($e) and (.startedAt // "") >= $e.startedAt
+            and (.conclusion == "SUCCESS" or ($e.name // "" | test("[$][{][{]")))))) | not))
     | (map(select(._run != null)) | group_by([.workflowName // "", .name // ""])
        | map(map(._run) as $r | .[] | select(._run == ($r | max))))
       + map(select(._run == null))
     | . as $all
     | map(select(. as $e | if $e._run != null and ($e.conclusion // "" | test("CANCEL")) and ($e.name // "" | test("[$][{][{]"))
-        then ("^" + ($e.name | gsub("[$][{][{][^}]*[}][}]"; "\u0001") | gsub("(?<c>[.*+?()\\[\\]{}|^$\\\\])"; "\\\(.c)")
-          | gsub("\u0001"; ".+")) + "$") as $re
-          | $all | any(.workflowName == $e.workflowName and (._run // 0) > $e._run and (.name // "" | test($re))) | not
+        then $all | any((._run // 0) > $e._run and same_job($e)) | not
         else true end))
     | map(del(._run));
   def ci: checks | map(.conclusion // .state // "") as $c
