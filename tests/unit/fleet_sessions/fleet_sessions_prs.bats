@@ -206,7 +206,10 @@ reviewer_item() {
   bats_require_minimum_version 1.5.0
   clean_fixture
   export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache"
-  local wt=(git -C "$SANDBOX/wt") repo
+  local wt=(git -C "$SANDBOX/wt")
+  # origin_repo reads a local origin's last two parts as <owner>/<repo>; an item's pr: list splits on spaces, which $SANDBOX has
+  mkdir "$SANDBOX/o"; mv "$SANDBOX/origin.git" "$SANDBOX/o/r.git"
+  "${wt[@]}" remote set-url origin "$SANDBOX/o/r.git"
   "${wt[@]}" push -q origin HEAD:develop 2>/dev/null
   "${wt[@]}" remote set-head origin develop
   "${wt[@]}" checkout -q -b agent-6-261222 --track origin/develop
@@ -221,9 +224,7 @@ reviewer_item() {
 
   # negative control: the same checkout, its item recording the release PR, still has it to land
   queue_item running lab:s1
-  # the clone's origin is a local path: origin_repo reads its last two parts as <owner>/<repo>
-  repo="$(sed -E 's#\.git$##; s#.*/([^/]+/[^/]+)$#\1#' <<<"$SANDBOX/origin.git")"
-  sed -i "s|^session: .*|&\npr: $repo#1931|" "$HOME/.agent/queue/running/20261103-100000-fix-wave-save.md"
+  sed -i "s|^session: .*|&\npr: o/r#1931|" "$HOME/.agent/queue/running/20261103-100000-fix-wave-save.md"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   assert_success
   [ "$(jq -r .pr <<<"$output")" = 1931 ]
