@@ -6,8 +6,8 @@ use std::process::{Command, Stdio};
 const EXEC: &str = "claude_code.tool.execution";
 const GATEWAY: &str = "litellm_request";
 const TAGS: &str = "attributes.langfuse.trace.tags";
-const ROW_LIMIT: usize = 1000; // Langfuse's metrics maximum and observations page size.
-const MAX_PAGES: usize = 20; // Existing 20,000-error cap; truncated marks a partial count.
+const ROW_LIMIT: usize = 1000; // mechanism: Langfuse's metrics maximum and observations page size.
+const MAX_PAGES: usize = 20; // mechanism: the existing 20,000-error page bound; truncated marks partial counts.
 
 fn setting(name: &str) -> String {
     let value = crate::var(name);
