@@ -136,12 +136,12 @@ case "$FLEET_KEEP_HAND_OPEN" in
 esac
 # The Playwright browsers the tick closes (browsers-reap): idle for AGENT_BROWSER_IDLE_MIN, then the least recently
 # used beyond AGENT_BROWSER_CAP. Idle is the newest write to the profile's history, cookies or session store.
-: "${AGENT_BROWSER_IDLE_MIN:=$(agent-core settings get session.AGENT_BROWSER_IDLE_MIN)}"   # session.AGENT_BROWSER_IDLE_MIN in the settings registry (the human's ask, 2026-11-30: 1h idle; revisit if a window closes mid-task); the env wins
+AGENT_BROWSER_IDLE_MIN=60   # the human's ask, 2026-11-30: 1h idle; revisit if a window closes mid-task
 : "${AGENT_BROWSER_CAP:=$(agent-core settings get session.AGENT_BROWSER_CAP)}"   # session.AGENT_BROWSER_CAP in the settings registry (the human's ask, 2026-11-30: at most 4 windows); the env wins
-: "${AGENT_BROWSER_CAP_GRACE_MIN:=$(agent-core settings get session.AGENT_BROWSER_CAP_GRACE_MIN)}"   # session.AGENT_BROWSER_CAP_GRACE_MIN in the settings registry: the cap spares a browser used this recently, so a busy fleet loses no live one; the env wins
+AGENT_BROWSER_CAP_GRACE_MIN=10   # the cap spares a browser used this recently, so a busy fleet loses no live one
 : "${AGENT_BROWSER_ROOT:=${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}}"
 : "${AGENT_BROWSER_PROC:=/proc}"
-for _t in FLEET_IDLE_MIN FLEET_IDLE_CLOSE_MIN AGENT_BROWSER_CAP AGENT_BROWSER_IDLE_MIN AGENT_BROWSER_CAP_GRACE_MIN; do
+for _t in FLEET_IDLE_MIN FLEET_IDLE_CLOSE_MIN AGENT_BROWSER_CAP; do
   [[ "${!_t}" =~ ^[0-9]+$ ]] || { echo "fleet-sessions: $_t is not a whole number (the session.$_t setting, else the $_t env)" >&2; exit 1; }
 done
 : "${FLEET_TIME_USE_CONF:=$HOME/.config/agent-panel/time-use.conf}" # agent-panel's gate, test and build texts (a row's waits, resume-killed-gate and live-wait)

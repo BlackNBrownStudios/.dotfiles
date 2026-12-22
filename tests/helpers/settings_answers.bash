@@ -30,7 +30,7 @@ model.PROMOTE_BARS|x|0||test
 classes.window_days|30|0||test
 classes.bug.share|40|0||test
 classes.on|false|0||test
-hook.release-guard.MODE|report|0||test
+hook.release-guard.MODE|off|0||test
 source.codex.reserve|12.5|0||test
 model.TRIAL_SHARE.opus|5|0||test
 EOF
@@ -41,14 +41,13 @@ EOF
 }
 
 # settings_answer_of LINE -> LINE with its answer: its call run as `agent-core settings --as settings-answers`
-# (the prefix of each stderr line), an eval call in a fresh bash, its env set and its stdin fed, with the history and hook
-# report files it wrote; <repo> and <sandbox> in its args are those paths, and paths under HOME, the sandbox and the repo written as <home>, <sandbox> and <repo>.
+# (the prefix of each stderr line), an eval call in a fresh bash, its env set and its stdin fed, with the history file it wrote; <repo> and <sandbox> in its args are those paths, and paths under HOME, the sandbox and the repo written as <home>, <sandbox> and <repo>.
 # A json overlay's document is held as compact JSON in its file's key order, so a reader that
 # sorts the keys fails here.
 settings_answer_of() {
-  local line=$1 dir=$BATS_TEST_TMPDIR/answer rc=0 out err files f
+  local line=$1 dir=$BATS_TEST_TMPDIR/answer rc=0 out err files
   mkdir -p "$dir"
-  rm -f "$SETTINGS_HISTORY" "$SETTINGS_HOOK_REPORT"
+  rm -f "$SETTINGS_HISTORY"
   local -a call envs
   mapfile -t call < <(jq -r '.call[]' <<< "$line")
   mapfile -t envs < <(jq -r '.env // {} | to_entries[] | "\(.key)=\(.value)"' <<< "$line")
@@ -59,7 +58,7 @@ settings_answer_of() {
   out=$(cat "$dir/out"); out=${out%x}
   err=$(cat "$dir/err")
   files=""
-  for f in "$SETTINGS_HISTORY" "$SETTINGS_HOOK_REPORT"; do [[ ! -e "$f" ]] || files+="${f##*/}: $(cat "$f")"$'\n'; done
+  [[ ! -e "$SETTINGS_HISTORY" ]] || files="${SETTINGS_HISTORY##*/}: $(cat "$SETTINGS_HISTORY")"$'\n'
   # bounded: rc is one exit code
   jq -c --argjson rc "$rc" --arg out "$out" --arg err "$err" --arg files "$files" \
     --arg home "$HOME" --arg sb "$SANDBOX" --arg repo "$REPO_ROOT" '

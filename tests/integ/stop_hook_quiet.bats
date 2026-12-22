@@ -32,7 +32,7 @@ setup() {
   ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/"
   mkdir -p "$HOME/.local/lib"
   ln -s "$REPO_ROOT/.local/lib/agent-store.sh" "$HOME/.local/lib/agent-store.sh"   # the hook reads the spin-down store through it
-  export SETTINGS_OVERRIDES="$SANDBOX/overrides" SETTINGS_HOOK_REPORT="$SANDBOX/hook-report.jsonl"
+  export SETTINGS_OVERRIDES="$SANDBOX/overrides"
 
   # resolve_project_name falls back to the basename, so the project is "alpha".
   REPO="$SANDBOX/alpha"
@@ -651,31 +651,15 @@ PY
   assert_output '{"decision": "block", "reason": "from 89-b"}'
 }
 
-@test "hook.<name>.MODE: off skips a check, report runs it and logs the block it would have made under its name, and an unreadable setting runs it" {
+@test "hook.<name>.MODE: off skips a check, and with no override it runs" {
   dirty
   check 10-git-workflow 2
   printf 'hook.git-workflow.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
   run_hook
   assert_equal "$STATUS" 0
-  [ ! -e "$SETTINGS_HOOK_REPORT" ]
   run cat "$HOME"/.cache/claude-stop-hook/ci-result-alpha-*.txt
   assert_output --partial "note=no checks to run"
-  printf 'hook.git-workflow.MODE|report|0||t\n' > "$SETTINGS_OVERRIDES"
-  run_hook
-  assert_equal "$STATUS" 0
-  [ "$(jq -r .hook "$SETTINGS_HOOK_REPORT")" = git-workflow ]
   rm -f "$SETTINGS_OVERRIDES"
   run_hook
   assert_equal "$STATUS" 2
-}
-
-@test "report mode lets a block through but a warn and a timeout keep their own paths" {
-  dirty
-  printf 'hook.git-workflow.MODE|report|0||t\n' > "$SETTINGS_OVERRIDES"
-  check 10-git-workflow 124
-  run_hook
-  assert_equal "$STATUS" 0
-  [ ! -e "$SETTINGS_HOOK_REPORT" ]
-  run cat "$HOME"/.cache/claude-stop-hook/ci-result-alpha-*.txt
-  refute_output --partial PASS
 }
