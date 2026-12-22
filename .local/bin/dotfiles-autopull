@@ -29,7 +29,9 @@
 # (a tracked link's, the fleet fronts, and notes) are staged: a pass that moves the public checkout
 # builds them at the incoming head first, under the pass lock, and installs them right after the
 # fast-forward, so the checkout's bash and those binaries move together; a build there the budget cuts
-# short holds the checkout on its old head for the next pass to finish (hold). Every other crate (hub-core,
+# short holds the checkout on its old head for the next pass to finish (hold). A link the pull moves to a
+# build that is not there yet runs the old head's tool, kept whole in the cache, until a build lands
+# (carry_moved). Every other crate (hub-core,
 # agent-web) builds once the pass lets the lock go, under a lock of its own (after_build). The pass
 # deploys once more when a build changed a binary, which links a crate link the pull added (the deploy
 # keeps a home link into one that dangles until its crate is built, so a failed build loses no
@@ -429,14 +431,14 @@ deploy_check() {
 # against, ar-9873) and notes (ar-10323). After: every other crate, built once the pass lets the lock go
 # (after_build), since under it a fleet change rebuilt hub-core, hub-tui and agent-web past the budget
 # on ctl-hel1 every pass, and the next pass started the cut build over (ar-10369). After also takes a
-# tracked link's tool with no binary here at all: the pass that brings a front, or moves where they all
-# build (ar-10965), may run the script from before it, which stages none, and each link then dangles.
+# tracked link's tool with no build here, nothing or the old head's tool carry_moved linked there: the pass
+# that brings a front, or moves where they all build (ar-10965), may run the script from before it, which stages none.
 rust_targets() {
   local link target tracked staged t
   tracked=$(crate_links_at "${REPOS[0]}" "$1" | cut -f2)
   staged=$NOTES_TARGET
   while IFS= read -r t; do
-    [ "${2:-}" = after ] && [ ! -e "$t" ] || staged+=$'\n'$t
+    [ "${2:-}" = after ] && { [ ! -e "$t" ] || [ -L "$t" ]; } || staged+=$'\n'$t
   done <<<"$tracked"
   {
     [ -z "$tracked" ] || printf '%s\n' "$tracked"
@@ -497,7 +499,7 @@ relink_moved() {
 prune_member_targets() {
   local name t m dir link
   while IFS=$'\t' read -r name t; do
-    [ -x "$t" ] || return 0
+    [ -x "$t" ] && [ ! -L "$t" ] || return 0
   done < <(crate_links "${REPOS[0]}")
   for m in "${REPOS[0]}"/.local/src/*/Cargo.toml; do
     dir=${m%/Cargo.toml}
@@ -669,7 +671,7 @@ build_crate() {
 # its old file and a reader never sees half a binary. A copy, never a link: a fleet front finds its
 # bash from its own canonical path, the checkout's. notes goes over its published copy instead
 # (notes_live). pull runs it right after the fast-forward, so the checkout's bash and its binaries
-# move together.
+# move together. A link there is the old head's tool (carry_moved), which the build always replaces.
 install_built() {
   local target crate bin built into tmp
   while IFS= read -r target; do
@@ -680,11 +682,9 @@ install_built() {
     [ -f "$built" ] && [ -d "$crate" ] || continue
     into=$target
     [ "$target" != "$NOTES_TARGET" ] || into=$(notes_live) || into=$target
-    ! cmp -s "$built" "$into" || continue
+    [ -L "$into" ] || ! cmp -s "$built" "$into" || continue
     tmp="$into.new.$$"
-    # The tag keeps a target/ this makes a cache to dotfiles-deploy's unfold (is_cache), as cargo's own is.
-    [ "$into" != "$target" ] || [ -f "$crate/target/CACHEDIR.TAG" ] || { mkdir -p "$crate/target" &&
-      printf 'Signature: 8a477f597d28d172789f06886806bc55\n# dotfiles-autopull installs its builds here\n' >"$crate/target/CACHEDIR.TAG"; }
+    [ "$into" != "$target" ] || tag_target "$crate"
     if mkdir -p "${into%/*}" && cp "$built" "$tmp" && mv -f "$tmp" "$into"; then
       REBUILT=1
       announce "~: rebuilt $bin (cargo build --release)"
@@ -693,6 +693,60 @@ install_built() {
       announce "~: the new $bin could not be put in ${into/#"$HOME"/\~}, the binary on disk stays"
     fi
   done < <(rust_targets "$1")
+}
+
+# tag_target <build root> -> its target/, made when missing, holds a CACHEDIR.TAG, which keeps it a cache to
+# dotfiles-deploy's unfold (is_cache), as cargo's own is.
+tag_target() {
+  [ -f "$1/target/CACHEDIR.TAG" ] || { mkdir -p "$1/target" &&
+    printf 'Signature: 8a477f597d28d172789f06886806bc55\n# dotfiles-autopull installs its builds here\n' >"$1/target/CACHEDIR.TAG"; }
+}
+
+# carry_moved <checkout> <head> <up> -> one line naming each tool it carried over the move from <head> to <up>.
+# pull runs it right before the fast-forward: a .local/bin tool that runs now, and that <up> links to a
+# cargo build that is not there, would dangle until a build lands: 22 minutes for the 13 fronts #6691
+# moved on hp-victus, and for good when that build fails (ar-11423). The new path gets a link to the tool
+# as <head> has it. The binary alone would not run there: a front finds its bash by its own path and
+# refuses one it was not built against, so <head>'s whole tree is kept in $PRIOR, the binary at its own
+# place in it. Any `target/release` counts, not only the shape crate_links knows: the pass that brings a
+# new layout is the script from before it. A build replaces the link (install_built), fleet-node ready names one
+# still there, and drop_prior deletes the tree.
+PRIOR="$CACHE_DIR/prior"
+carry_moved() {
+  local root name t real rel tree="$PRIOR/$2/src" synced='' carried=''
+  root=$(phys "$1") || return 0
+  while IFS=$'\t' read -r name t; do
+    [ ! -e "$t" ] && [ -f "$1/.local/bin/$name" ] && [ -x "$1/.local/bin/$name" ] || continue
+    real=$(readlink -f "$1/.local/bin/$name")
+    rel=${real#"$root"/}
+    # Outside the checkout it is a tool an earlier move carried, whole already.
+    if [ "$rel" != "$real" ]; then
+      [ -n "$synced" ] || { BUILD_TREE="$PRIOR/$2" sync_tree "$2" && synced=1; } || {
+        announce "~: the tree at ${2:0:8} could not be kept, so $name and any other tool this pull moves dangle until they are built; report in ${LOG/#"$HOME"/\~}"
+        break
+      }
+      [ -e "$tree/$rel" ] || { mkdir -p "$tree/${rel%/*}" && cp -p "$real" "$tree/$rel"; }
+      real="$tree/$rel"
+    fi
+    if [ -x "$real" ] && tag_target "${t%/target/release/*}" && mkdir -p "${t%/*}" && ln -sfn "$real" "$t"; then
+      carried+=" $name"
+    else
+      announce "~: $name could not be kept over this pull, so it dangles until it is built"
+    fi
+  done < <(crate_links_at "$1" "$3" '../*/target/release/*')
+  [ -z "$carried" ] || announce "~:$carried moved in this pull, kept at ${2:0:8} until the new build is in place"
+}
+
+# drop_prior: deletes the trees carry_moved kept once no .local/bin link runs from them, whatever the links'
+# shape. Under the pass lock (attach_rust), so never one a pass is still carrying.
+drop_prior() {
+  local link at
+  at=$(phys "$PRIOR") || return 0
+  for link in "${REPOS[0]}"/.local/bin/*; do
+    [ -L "$link" ] || continue
+    case $(readlink -f "$link") in "$at"/*) return 0 ;; esac
+  done
+  rm -rf "${at:?}"
 }
 
 # attach_rust -> what build_at, install_built and restart_built say for the staged crates at the checkout's
@@ -710,6 +764,7 @@ attach_rust() {
   build_at HEAD staged
   install_built HEAD
   restart_built < <(rust_targets HEAD staged)
+  drop_prior
 }
 
 # restart_built -> one line per unit it restarted and per tmux pane it respawned, for the binary paths on
@@ -1127,6 +1182,7 @@ pull() {
   # The merge waits for this build by design: until then the checkout stays whole on the old head.
   [ -z "$stage" ] || stage_build "$repo" "$up"
   if [ -n "$stage" ] && stays "$name" "$branch" "$head" "$up" "$CUT"; then return 0; fi
+  [ -z "$stage" ] || carry_moved "$repo" "$head" "$up"
   if out=$(git -C "$repo" merge --ff-only "$up" 2>&1) ||
     { restore_no_work "$repo" "$name" "$out" && out=$(git -C "$repo" merge --ff-only "$up" 2>&1); }; then
     [ -z "$stage" ] || install_built "$up"
