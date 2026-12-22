@@ -12,6 +12,7 @@ use crate::call::{emit, Call};
 use crate::json::Value;
 use crate::plans;
 use std::collections::{BTreeSet, HashSet};
+use std::io::ErrorKind;
 use std::path::Path;
 
 /// One of the two rows that had the id, as the merge's parents hold it.
@@ -63,8 +64,9 @@ struct Placed {
 }
 
 /// Places each line of `files` marked `old`. A row stands for the phases of one filing, so once this side's
-/// row has its lines, by its brief or because a line names `new` already (a follow run again), every other line
-/// is the other row's. Else the words choose, and a tie goes to this side's row when the other has its lines.
+/// brief has its lines (one that names `new` already counts, so a follow run again answers alike), every other
+/// line is the other row's. Else the words choose, and a tie goes to this side's row when the other has its
+/// lines. A line left on `old` that its words give this side as well is unsure.
 fn place(old: &str, new: &str, ours: &Row, theirs: &Row, files: &[String]) -> Placed {
     let (mut lines, mut settled) = (Vec::new(), false);
     for (file, f) in files.iter().enumerate() {
@@ -73,10 +75,9 @@ fn place(old: &str, new: &str, ours: &Row, theirs: &Row, files: &[String]) -> Pl
         let list = plan::phases(&Value::Arr(raw.clone()).to_json()).unwrap_or_default();
         let (mine, other) = (ours.phases(&f, &list), theirs.phases(&f, &list));
         for (p, l) in list.iter().zip(&raw) {
-            let row = l.at("row");
-            settled |= row.as_str() == Some(new);
+            let (row, n) = (l.at("row"), p.n.text());
+            settled |= [Some(old), Some(new)].contains(&row.as_str()) && word_in(&mine, &n);
             if row.as_str() == Some(old) {
-                let n = p.n.text();
                 lines.push(Line {
                     file,
                     name: p.name.clone(),
@@ -86,7 +87,6 @@ fn place(old: &str, new: &str, ours: &Row, theirs: &Row, files: &[String]) -> Pl
             }
         }
     }
-    settled |= lines.iter().any(|l| l.ours);
     let other_has = lines.iter().any(|l| l.theirs);
     let mut placed = Placed {
         follow: vec![BTreeSet::new(); files.len()],
@@ -103,7 +103,7 @@ fn place(old: &str, new: &str, ours: &Row, theirs: &Row, files: &[String]) -> Pl
         };
         if follows {
             placed.follow[l.file].insert(l.name);
-        } else if !l.theirs && !settled && a == b {
+        } else if !l.theirs && a >= b {
             placed.unsure[l.file] = true;
         }
     }
@@ -117,9 +117,17 @@ pub(super) struct Rows<'a> {
     pub theirs: &'a str,
 }
 
+/// The errors a second run would meet again: retried, one such plan held every later merge's follow.
+const LASTING: [ErrorKind; 3] = [
+    ErrorKind::InvalidData,
+    ErrorKind::NotFound,
+    ErrorKind::PermissionDenied,
+];
+
 /// Writes `new` for `old` on the lines of `files` that stand for this side's row: `follows\t<plan>` for each
-/// plan written, `unsure\t<plan>` for each with a line that could be either row's. 1 when a plan could not be
-/// written, so the caller runs it again.
+/// plan written, `unsure\t<plan>` for each with a line that could be either row's, `unread\t<plan> <why>` for one
+/// no retry mends (gone, no permission, not UTF-8). 1 when a plan could not be written else, so the caller runs
+/// it again. A plan with nothing to change is not opened.
 pub(super) fn follow(old: &str, new: &str, rows: &Rows, files: &[String]) -> (i32, Vec<String>) {
     let (ours, theirs) = (Row::read(rows.ours), Row::read(rows.theirs));
     let placed = place(old, new, &ours, &theirs, files);
@@ -127,16 +135,22 @@ pub(super) fn follow(old: &str, new: &str, rows: &Rows, files: &[String]) -> (i3
     for ((f, names), unsure) in files.iter().zip(&placed.follow).zip(placed.unsure) {
         let slug = Path::new(f).file_stem().unwrap_or_default();
         let epic = word_in(rows.epics, &slug.to_string_lossy());
+        if unsure {
+            said.push(format!("unsure\t{f}"));
+        }
+        if !epic && names.is_empty() {
+            continue;
+        }
         match planfile::rewrite(f, true, |t| plans::follow_text(t, old, new, epic, names)) {
             Ok(true) => said.push(format!("follows\t{f}")),
             Ok(false) => {}
+            Err(e) if LASTING.contains(&e.kind()) => {
+                said.push(format!("unread\t{f} ({e}) was not read"))
+            }
             Err(e) => {
                 eprintln!("agent-queue: plan-row-follow: {f}: {e}");
                 rc = 1;
             }
-        }
-        if unsure {
-            said.push(format!("unsure\t{f}"));
         }
     }
     (rc, said)
@@ -248,6 +262,30 @@ mod tests {
     }
 
     #[test]
+    fn a_follow_run_again_moves_the_plan_the_first_run_missed_and_a_settled_line_is_said() {
+        let s = Scratch::new("planfollow-again");
+        let (ours, theirs) = ("fix(host): the clock drifts", "chore: sweep logs");
+        // the first run wrote a.md and found b.md's lock busy
+        let f = store(
+            &s,
+            "## Phases\n- [ ] P1 fix the clock <!-- row:ar-13 -->\n",
+            "## Phases\n- [ ] P1 read the clock <!-- row:ar-12 -->\n- [ ] P2 sweep logs <!-- row:ar-12 -->\n",
+        );
+        let (at, _) = ids(&f, ours, theirs);
+        assert_eq!(at[1], ["ar-13", "ar-12"]);
+        // this side's brief has its line, so another that reads like it stays, and is said
+        let f = store(
+            &s,
+            "## Phases\n- [ ] P1 fix the clock <!-- row:ar-12 -->\n",
+            "## Phases\n- [ ] P1 read the clock <!-- row:ar-12 -->\n",
+        );
+        let ours = brief(ours, "1", &f[0], "fix the clock");
+        let (at, said) = ids(&f, &ours, theirs);
+        assert_eq!((at[0][0].as_str(), at[1][0].as_str()), ("ar-13", "ar-12"));
+        assert_eq!(said, ["follows", "unsure"]);
+    }
+
+    #[test]
     fn a_phase_both_hosts_filed_keeps_its_id_and_a_bad_call_or_plan_is_refused() {
         let s = Scratch::new("planfollow-twin");
         let f = store(&s, BOTH, "# b\n");
@@ -262,8 +300,21 @@ mod tests {
             ours: &two,
             theirs: "",
         };
-        let gone = [s.0.join("none.md").to_string_lossy().into_owned()];
-        assert_eq!(follow("ar-12", "ar-13", &rows, &gone).0, 1);
+        // a plan no retry can read is said and done; any other failure asks for the retry
+        let at = s.0.join("none.md");
+        let none = [at.to_string_lossy().into_owned()];
+        let gone = follow("ar-12", "ar-13", &rows, &none);
+        std::fs::write(&at, b"epic: ar-12\n\xe9\n").unwrap();
+        let latin = follow("ar-12", "ar-13", &rows, &none);
+        for (rc, said) in [gone, latin] {
+            assert!(
+                rc == 0 && said.len() == 1 && said[0].starts_with("unread\t"),
+                "{rc} {said:?}"
+            );
+        }
+        std::fs::remove_file(&at).unwrap();
+        std::fs::create_dir(&at).unwrap();
+        assert_eq!(follow("ar-12", "ar-13", &rows, &none).0, 1);
         let args = [
             "plan-row-follow",
             "--ours",

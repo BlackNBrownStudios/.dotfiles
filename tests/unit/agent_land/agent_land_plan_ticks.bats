@@ -36,6 +36,27 @@ phase_item() {
   assert_output 1
 }
 
+# ar-11367: the item's close ticks the line first, with the PR after the row mark, so the phase's own words are not a prefix of it.
+@test "landed_phases: a phase with no P<n> that carries a row mark reads ticked, before and after its PR is on it (ar-11367)" {
+  tick_fixture
+  printf '%s\n' '# port' '' 'rows: ab-9' '' '## Phases' '' '- [ ] port the reader <!-- row:ab-1 -->' >"$TP"
+  source_untraced "$REPO_ROOT/.local/src/agent-land/agent-land"
+  pr=42
+  run plan_ticked "$TP" 'port the reader'
+  assert_failure
+  run plan_tick "$TP" 'port the reader'
+  assert_success
+  run cat "$TP"
+  assert_line -- '- [x] port the reader <!-- row:ab-1 --> (#42)'
+  printf '%s\n' '## Phases' '' '- [x] port the reader <!-- row:ab-1 --> (o/r#42)' >"$TP"
+  run plan_tick "$TP" 'port the reader (o/r#42)'
+  assert_success
+  # NEGATIVE CONTROL: another PR's tick is not this one's
+  pr=43
+  run plan_ticked "$TP" 'port the reader (o/r#42)'
+  assert_failure
+}
+
 @test "landed_phases: an item with no plan: ticks the phase its task brief names, and the dry run says so (ar-10389)" {
   tick_fixture
   phase_item p3 "Phase 3 of the plan $TP: the third one"

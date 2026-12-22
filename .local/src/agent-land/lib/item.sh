@@ -761,14 +761,16 @@ landed_phases() {
 # A phase that opens with a `P<N>` label matches the open line with that label, whatever its words now say; any other
 # matches by prefix. A line ticked already with this PR is a tick too: the item's close ticks the phases it names (fleet
 # plantick.rs). rc 2 when neither matches, nothing changed: a tick that matched nothing answered 0, so the
-# landing said "ticked" over an open box (plesa P99 #6269, ar-10608).
+# landing said "ticked" over an open box (plesa P99 #6269, ar-10608). A line's row mark (add --plan writes it) is no part
+# of the phase, so both sides are compared without it (PLAN_BARE).
+PLAN_BARE='function bare(s) { gsub(/ *<!-- row:[a-z][a-z0-9]*-[0-9]+ -->/, "", s); return s } BEGIN { P = bare(ENVIRON["P"]) }'
 plan_tick() {
   local t rc
   t=$(scratch_mktemp) || return 1
   ( flock -w 10 9 || exit 1
-    P="- [ ] $2" PR="$pr" awk '
+    P="- [ ] $2" PR="$pr" awk "$PLAN_BARE"'
       function lab(s) { if (s !~ /^- \[ \] [Pp][0-9]+([^0-9A-Za-z]|$)/) return ""; s = substr(s, 7); sub(/[^0-9A-Za-z].*$/, "", s); return tolower(s) }
-      (lab(ENVIRON["P"]) == "" ? index($0, ENVIRON["P"]) == 1 : lab($0) == lab(ENVIRON["P"])) { sub(/^- \[ \]/, "- [x]"); $0 = $0 " (#" ENVIRON["PR"] ")"; n++ }
+      (lab(P) == "" ? index(bare($0), P) == 1 : lab($0) == lab(P)) { sub(/^- \[ \]/, "- [x]"); $0 = $0 " (#" ENVIRON["PR"] ")"; n++ }
       { print }
       END { exit n ? 0 : 2 }' "$1" >"$t" && cat "$t" >"$1" ) 9<"$1"
   rc=$?; rm -f "$t"; [ "$rc" -ne 2 ] || ! plan_ticked "$1" "$2" || rc=0; return "$rc"
@@ -776,8 +778,9 @@ plan_tick() {
 
 # plan_ticked <plan> <phase text>: a line of it is ticked with this PR already, by prefix or `P<N>` label as in plan_tick.
 plan_ticked() {
-  P="- [x] $2" PR="${pr##*[!0-9]}" awk 'function lab(s) { s = tolower(substr(s, 7)); sub(/[^0-9a-z].*$/, "", s); return s ~ /^p[0-9]+$/ ? s : "" }
-    /^- \[x\]/ && $0 ~ ("#" ENVIRON["PR"] "([^0-9]|$)") && (index($0, ENVIRON["P"]) == 1 || (lab($0) != "" && lab($0) == lab(ENVIRON["P"]))) { f = 1 } END { exit !f }' "$1"
+  P="- [x] $2" PR="${pr##*[!0-9]}" awk "$PLAN_BARE"'
+    function lab(s) { s = tolower(substr(s, 7)); sub(/[^0-9a-z].*$/, "", s); return s ~ /^p[0-9]+$/ ? s : "" }
+    /^- \[x\]/ && $0 ~ ("#" ENVIRON["PR"] "([^0-9]|$)") && (index(bare($0), P) == 1 || (lab($0) != "" && lab($0) == lab(P))) { f = 1 } END { exit !f }' "$1"
 }
 
 # tick_landed_phases: each phase landed_phases found still open is ticked with this PR, and its plan's rows close when

@@ -956,6 +956,10 @@ EOF
   # No P<n>: the mark pairs a line reworded from its first word on.
   both "- [ ] fix x $m\n- [ ] fix y $n\n" "- [ ] mend x $m\n- [ ] fix y $n\n" "- [ ] fix x $m\n- [x] fix y $n (#5)\n" "- [ ] mend x $m\n- [x] fix y $n (#5)"
   both '- [ ] fix x\n' "- [ ] fix x $m\n" '- [ ] fix x: all of it\n' "- [ ] fix x: all of it $m"
+  # A side that moved the mark to another phase's line drops neither phase; one that renumbered the phase keeps it paired.
+  both "- [ ] P1 a $m\n- [ ] P2 b\n" "- [ ] P1 a\n- [ ] P2 b $m\n" "- [x] P1 a $m (#1)\n- [ ] P2 b\n" "- [x] P1 a $m (#1)\n- [ ] P2 b $m"
+  plan "- [ ] P1 a $m\n- [ ] P2 b $n\n" "- [ ] P1 new\n- [ ] P2 a $m\n- [ ] P3 b $n\n" "- [x] P1 a $m\n- [ ] P2 b $n\n"
+  assert_output "$(printf -- "- [ ] P1 new\n- [x] P2 a $m\n- [ ] P3 b $n")"
   # Two phases of one row share its mark, so their words pair them.
   both "- [ ] P1 a $m\n- [ ] P2 b $m\n" "- [ ] P1 a $m\n- [ ] P2 c $m\n" "- [x] P1 a $m (#1)\n- [ ] P2 b $m\n" "- [x] P1 a $m (#1)\n- [ ] P2 c $m"
   # A phase one side dropped stays gone when the other only marked it.

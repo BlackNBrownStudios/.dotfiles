@@ -17,7 +17,7 @@ renumbered_rows() {
   g diff --no-renames --name-only "$m^1" "$m" -- lab employment |
     grep -E '^(lab|lab/[^/]+|employment/jobs/[^/]+)/projects/[^/]+/[^/]+/README\.md$' |
     while IFS= read -r f; do
-      awk -v proj="$(sed -E 's#/README\.md$##; s#.*/##' <<<"$f")" -v re='<!-- id:[a-z][a-z0-9]*-[0-9]+' '
+      awk -v proj="$(sed -E 's#/README\.md$##; s#.*/##' <<<"$f")" -v head="$m^2:" -v re='<!-- id:[a-z][a-z0-9]*-[0-9]+' '
         function mask(s) { gsub(/[a-z][a-z0-9]*-[0-9]+/, "#", s); return s }
         function words(s) { sub(/^[ \t]*- \[.\] /, "", s); sub(/<!--.*/, "", s); gsub(/#[^ ]+/, "", s); return s }
         function plans(s,  o) {
@@ -30,8 +30,10 @@ renumbered_rows() {
         function field(s) { gsub(/\t/, " ", s); return s ~ /^ *$/ ? "-" : s }
         # A row, then the detail lines under it: cur is the row they belong to.
         FNR == 1 { cur = "" }
-        /^[ \t]*- \[.\] / { cur = match($0, re) ? substr($0, RSTART + 8, RLENGTH - 8) : "" }
-        cur != "" && !((FILENAME, cur) in brief) && match($0, /Phases? [0-9]+( and [0-9]+)* of the plan /) { brief[FILENAME, cur] = substr($0, RSTART) }
+        # `git grep --heading` names each file of the second parent before its lines. A box with no id under a row is a step of it.
+        index($0, head) == 1 { cur = ""; next }
+        /^[ \t]*- \[.\] / { if (match($0, re)) cur = substr($0, RSTART + 8, RLENGTH - 8); else if (/^-/) cur = "" }
+        cur != "" && /^[ \t]/ && !((FILENAME, cur) in brief) && match($0, /Phases? [0-9]+( and [0-9]+)* of the plan /) { brief[FILENAME, cur] = substr($0, RSTART) }
         match($0, re) {
           id = substr($0, RSTART + 8, RLENGTH - 8)
           if (FILENAME == ARGV[1]) { one[id] = $0; k = mask($0); n[k]++; at[k] = id }
@@ -42,7 +44,7 @@ renumbered_rows() {
               field(plans(one[x])), field(brief[ARGV[1], x]), field(brief[ARGV[2], x])
           }
         }' <(g show "$m^1:$f" 2>/dev/null) \
-        <(g grep -h -E -e '<!-- id:|^[[:space:]]*- \[.\] |Phases? [0-9]+( and [0-9]+)* of the plan ' "$m^2" -- "${f%/README.md}" 2>/dev/null) \
+        <(g grep --heading -E -e '<!-- id:|^- \[.\] |^[[:space:]].*Phases? [0-9]+( and [0-9]+)* of the plan ' "$m^2" -- "${f%/README.md}" 2>/dev/null) \
         <(g show "$m:$f" 2>/dev/null)
     done
 }
@@ -107,7 +109,8 @@ follow_plans() {
     case "$said" in
       '') any= ;;
       follows) log "renumber: plan $(basename "$f" .md) follows its row $p:$x to $y (merge $(g rev-parse --short "$m"))" ;;
-      unsure) log "renumber: $p:$x is now $y, and a phase line of $f names $x and reads like neither row; if it means this side's row, write $y there" ;;
+      unsure) log "renumber: $p:$x is now $y, and a phase line of $f names $x and could be either row's; if it means this side's row, write $y there" ;;
+      unread) log "renumber: $p:$x is now $y, and the plan $f, so write $y by hand where it means this side's row" ;;
       *) log "renumber: $said" ;;
     esac
   done <<<"$out"

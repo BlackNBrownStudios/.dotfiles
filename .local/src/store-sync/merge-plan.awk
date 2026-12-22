@@ -11,7 +11,7 @@
 # merge-lesson's do: a line the other side removed goes, a line it added follows this side's with the
 # blank line before it, and a line both sides added alike prints once. A line's row mark, `<!-- row:<id> -->`
 # (agent-queue add --plan writes it), is no part of its text: a side that only gained one changed nothing, a mark
-# one line of each side holds pairs those lines first, and the pair prints with the mark a side changed from the
+# one line of each side holds pairs those lines first (unless a side moved it to another phase's line), and the pair prints with the mark a side changed from the
 # base, else the one either has. Exits 1 on an unclosed hunk; a
 # CRLF file's lines pair and close a hunk with their CR, which the output keeps. `-v board=1`, the `board`
 # driver's (cmd_merge_board): no phase pairing, and a row's indented lines go with a row line one side
@@ -82,6 +82,14 @@ function bymark(l, a, n, at,   m, k, f) {
   for (k = 1; k <= n; k++) if (mark(a[at[k]]) == m) { if (f) return 0; f = at[k] }
   return f
 }
+# strayed <base line> <its place> <side line> <its place> <side> <n> <at> <nbp> <bp>: the side put the base line's mark on
+# another phase: that line's text is another base line's, or the side still has the base line's text on a line of its own.
+function strayed(l, x, r, y, a, n, at, nbp, bp,   k) {
+  if (text(l) == text(r)) return 0
+  for (k = 1; k <= n; k++) if (at[k] != y && text(a[at[k]]) == text(l)) return 1
+  for (k = 1; k <= nbp; k++) if (bp[k] != x && text(b[bp[k]]) == text(r)) return 1
+  return 0
+}
 function settle(   i, j, k, m, bo, bt, uo, ut, nop, nbp, ntp, op, bp, tp, pair, pb, used, cb, co, ct, del, add) {
   nop = nbp = ntp = 0
   for (i = 1; i <= no; i++) if (box(o[i]) != "") op[++nop] = i
@@ -89,8 +97,8 @@ function settle(   i, j, k, m, bo, bt, uo, ut, nop, nbp, ntp, op, bp, tp, pair, 
   for (i = 1; i <= nt; i++) if (box(t[i]) != "") tp[++ntp] = i
   for (k = 1; !board && k <= nbp; k++) {
     if (!bymark(b[bp[k]], b, nbp, bp)) continue
-    if (i = bymark(b[bp[k]], o, nop, op)) { bo[k] = i; uo[i] = 1 }
-    if (j = bymark(b[bp[k]], t, ntp, tp)) { bt[k] = j; ut[j] = 1 }
+    if ((i = bymark(b[bp[k]], o, nop, op)) && !strayed(b[bp[k]], bp[k], o[i], i, o, nop, op, nbp, bp)) { bo[k] = i; uo[i] = 1 }
+    if ((j = bymark(b[bp[k]], t, ntp, tp)) && !strayed(b[bp[k]], bp[k], t[j], j, t, ntp, tp, nbp, bp)) { bt[k] = j; ut[j] = 1 }
   }
   for (k = 1; !board && k <= nbp; k++) {
     i = bo[k]; j = bt[k]

@@ -454,9 +454,10 @@ STUB
   printf '# front\n\n## Phases\n\n- [ ] P2 two <!-- row:ar-6819 -->\n- [ ] P3 three <!-- row:ar-6819 -->\n' > "$plans/_live/front.md"
   printf '# host\n\n## Phases\n\n- [ ] P1 fix the clock (takes ar-6820) <!-- row:ar-6820 -->\n' > "$plans/_live/host.md"
   printf '# vague\n\n## Phases\n\n- [ ] P1 tidy up <!-- row:ar-6821 -->\n' > "$plans/_live/vague.md"
+  # b's row has a step above its brief; no line outside a's own row is its brief
   add_rows a $BOARD '- [ ] feat(views): c (P3) <!-- id:ar-6819 -->' '  - Phase 3 of the plan /x/.agent/plans/_live/front.md: three.' \
     '- [ ] docs(views): a page <!-- id:ar-6820 -->' '- [ ] docs(views): b page <!-- id:ar-6821 -->'
-  add_rows b $BOARD '- [ ] feat(views): b (P2) <!-- id:ar-6819 -->' '  - Phase 2 of the plan /x/.agent/plans/_live/front.md: two.' \
+  add_rows b $BOARD '- [ ] feat(views): b (P2) <!-- id:ar-6819 -->' '  - [ ] a step' '  - Phase 2 of the plan /x/.agent/plans/_live/front.md: two.' \
     '- [ ] fix(host): the clock drifts <!-- id:ar-6820 -->' '- [ ] chore(host): sweep logs <!-- id:ar-6821 -->'
   sync_on a >/dev/null
   run sync_on b
@@ -470,7 +471,7 @@ STUB
   assert_line -- "- [ ] P1 tidy up <!-- row:ar-6821 -->"
   run cat "$log"
   assert_output --partial "renumber: plan host follows its row agent-runtime:ar-6820 to ar-6823"
-  assert_output --partial "agent-runtime:ar-6821 is now ar-6824, and a phase line of $plans/_live/vague.md names ar-6821 and reads like neither row"
+  assert_output --partial "agent-runtime:ar-6821 is now ar-6824, and a phase line of $plans/_live/vague.md names ar-6821 and could be either row's"
 }
 
 # seed <path> <content>: one file both hosts start from, committed on a and pulled on b.

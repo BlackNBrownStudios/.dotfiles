@@ -229,7 +229,7 @@ plan_epic_verdicts() {
 # and the other host's keeps the old one (ar-10171), so each plan of the store that means this side's row names <new id>: on
 # the `epic:` line of a plan <epics> names (slugs, the `#plan/<slug>` tags of an epic row), and on each phase line marked
 # `<!-- row:<old id> -->` that stands for this side's row. A row is its words, then its brief on the next line. Prints
-# `follows\t<plan>` or `unsure\t<plan>`. Status 1 when a rewrite failed, 2 when this host has no plan store to read
+# `follows\t<plan>`, `unsure\t<plan>` or `unread\t<plan> <why>`. Status 1 when a rewrite failed that a retry may mend, 2 when this host has no plan store to read
 # (plan_store_ready) or no agent-queue build to rewrite it, which no retry mends. Rust: queue/planfollow.rs.
 plan_row_follow() {
   local fs slug
