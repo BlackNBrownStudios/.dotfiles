@@ -166,7 +166,8 @@ allowed() { assert_success; assert_output ''; }
   local c
   for c in 'gh variable set CI_POOL_SHARDS --body 2' 'gh variable set CI_POOL_CAP -R o/r --body 19' 'gh variable delete CI_POOL_CAP' \
            'gh variable set X --org o --body 1' 'gh api -X PATCH repos/o/r/actions/variables/CI_POOL_CAP -f value=19' \
-           'gh api repos/o/r/actions/variables -f name=X -f value=1' 'timeout 9 gh variable set X --body 1' \
+           'gh api repos/o/r/actions/variables -f name=X -f value=1' 'gh api -X PATCH /repositories/1/actions/variables/X -f value=1' \
+           'gh api -X DELETE /organizations/1/actions/variables/X' 'timeout 9 gh variable set X --body 1' \
            'curl -X PATCH https://api.github.com/repos/o/r/actions/variables/X -d @v.json'; do
     run at "$T/game" "$c"
     denied

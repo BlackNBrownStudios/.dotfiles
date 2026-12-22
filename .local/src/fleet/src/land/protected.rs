@@ -7,7 +7,6 @@
 //!   3000 files). The line saying who approved, or that none is protected, with exit 0, else why
 //!   nothing merges with exit 1.
 
-use super::body::git;
 use super::cli::NO_ANSWER;
 use super::pr::PR_FLAGS;
 use crate::ask::consent::{self, Change};
@@ -20,22 +19,13 @@ pub(super) fn takes(k: &str) -> bool {
 
 fn gate(c: &Call) -> Result<String, String> {
     let flag = |k: &str| c.flag(k).unwrap_or("");
-    let range = format!("{}/{}...HEAD", flag("--remote"), flag("--base"));
-    let paths = git(&["diff", "--name-only", "--no-renames", &range])?;
-    let hits = consent::protected(flag("--list"), &paths)
-        .ok_or_else(|| format!("{} cannot be read or names no file", flag("--list")))?;
+    let base = format!("{}/{}", flag("--remote"), flag("--base"));
+    let (range, hits) = consent::touched(flag("--list"), &base)?;
     let Some(first) = hits.first() else {
         return Ok("protected: no protected file changed".to_string());
     };
     let what = format!("#{} changes {}", flag("--pr"), hits.join(" "));
-    let files: Vec<String> = hits.iter().map(|p| format!(":(top,literal){p}")).collect();
-    let mut args = consent::DIFF.to_vec();
-    args.extend([range.as_str(), "--"]);
-    args.extend(files.iter().map(String::as_str));
-    let diff = git(&args)
-        .ok()
-        .filter(|d| !d.is_empty())
-        .ok_or_else(|| format!("{what}: git could not read that change; re-run"))?;
+    let diff = consent::change(&range, &hits).map_err(|why| format!("{what}: {why}"))?;
     let name = first.rsplit('/').next().unwrap_or(first);
     let pr = flag("--pr-ref");
     // gate: al-protected-gate

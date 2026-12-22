@@ -204,6 +204,9 @@ fn parse(words: &[String]) -> Res<Post> {
     Ok(p)
 }
 
+/// How the refusal of a second open ask in one session starts (consent.rs reads it).
+pub(super) const ONE_OPEN: &str = "One open question per session.";
+
 // gate: aa-question-form
 /// One line ending in `?`, at most AGENT_ASK_QUESTION_MAX characters.
 fn question_form(q: &str, max: usize) -> Res<()> {
@@ -433,7 +436,7 @@ fn one_per_session(env: &Env, owner: &str, blocker: &str) -> Res<()> {
             "agent-ask post: this session already has pending ask {mine}: \"{}\"",
             a.get("question")
         );
-        return no(&format!("One open question per session. Fold this decision into that one: agent-ask drop {mine} superseded, then post one question that covers both (several decisions -> options like 'take-all=<each recommendation>|one-by-one=go through them here', the per-decision detail in --context). If {mine} is moot, drop it and post this one."), EX_BAD_CALL);
+        return no(&format!("{ONE_OPEN} Fold this decision into that one: agent-ask drop {mine} superseded, then post one question that covers both (several decisions -> options like 'take-all=<each recommendation>|one-by-one=go through them here', the per-decision detail in --context). If {mine} is moot, drop it and post this one."), EX_BAD_CALL);
     }
     Ok(())
 }

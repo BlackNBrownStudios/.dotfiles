@@ -58,7 +58,7 @@ WRAP_OPT_ARG = {"timeout": {"-s", "--signal", "-k", "--kill-after"}, "nice": {"-
                 "setsid": set(), "stdbuf": {"-i", "-o", "-e"},
                 "xargs": {"-I", "-n", "-P", "-L", "-d", "-E", "-s", "-a", "--max-args", "--max-procs",
                           "--delimiter", "--arg-file"}}
-API_PATH = re.compile(r"^(?:https?://api\.github\.com)?/?(?:repos|orgs|user|enterprises)/")
+API_PATH = re.compile(r"^(?:https?://api\.github\.com)?/?(?:repos|repositories|orgs|organizations|user|enterprises)/")
 LOCKS = "change a ruleset, an environment or a key, the locks that keep the cut in cut.yml"
 OVERRIDE_ENV = "RELEASE_UNTESTED"
 OVERRIDE_INPUT = "untested-reason"

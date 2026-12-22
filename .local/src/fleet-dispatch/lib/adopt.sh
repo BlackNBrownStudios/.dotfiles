@@ -167,7 +167,7 @@ fix_human_escalated() {
 human_approves_pr() { jq -e '(" " + (.tags // "") + " ") | contains(" legal-pr ") or contains(" auth-pr ")' <<<"$1" >/dev/null; }
 
 # human_merges_pr <item json> <owner> <color> [head] -- rc 0 when own_parked_pr gives the PR no lander: a green one stamped
-# pr_owner human (agent-land workflow_gate, or a human_approves_pr item's start), or any one of a human_approves_pr item:
+# pr_owner human (a hold on agent-land's protected files, or a human_approves_pr item's start), or any one of a human_approves_pr item:
 # its pr_owner reads fix after a fix-ci run, so the stamp alone would let a lander merge it, green or in conflict. Such
 # an item's green PR gets its lander once the human answered approve on its merge ask at [head] (merge_approved), which
 # own_parked_pr files (merge_ask) instead of leaving it parked with nobody asked (ar-10621: platform#1896 sat 28h green).
@@ -370,7 +370,7 @@ own_parked_pr() {
   *:PASS) owner=land verb=land color=green cause=land ;;
   *) return 0 ;;
   esac
-  # A green PR whose workflow change is a secret, permission or gate-guard edit is the human's to merge (agent-land workflow_gate stamps
+  # A green PR whose workflow change is a secret, permission or gate-guard edit is the human's to merge (a hold on agent-land's protected files stamps
   # pr_owner: human); a red one still gets fix-ci and a conflicting one a lander, whose landing merges the base in and parks it here again, except a
   # legal-pr or auth-pr one, whose conflict fix-ci owns above: it lands nothing, and the human cannot merge a conflict either (ar-9893: platform#1896 sat with no owner); green, it gets a merge ask (merge_ask, ar-10621).
   ! human_merges_pr "$it" "$owner" "$color" "$head" || { merge_ask "$slug" "$it" "$head" "$color" "$2"; return 0; }

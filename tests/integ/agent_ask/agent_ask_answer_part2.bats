@@ -23,6 +23,16 @@ load 'common'
   run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'do it' "$fl" go
   assert_success
   unset AGENT_ASK_PROMPT
+  # An ask for one protected change (consent.rs) needs its id shown too: an "ok" to something else approves no merge.
+  local cl; cl="$("$AGENT_ASK" post --project demo --kind approval --options 'approve=this merges|hold=nothing merges' \
+    --context 'Its lines: +a. (change 0123456789ab of o/r#7)' 'Merge o/r#7?')"
+  relay_fixture typed 'ok' 'Ask zzzzzz: park something else?'
+  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'ok' "$cl" approve
+  assert_failure 1; assert_output --partial 'is in neither what the human was shown nor their words'
+  run "$AGENT_ASK" show "$cl"; assert_line 'status: pending'
+  relay_fixture typed 'ok' "Ask $cl: merge o/r#7?"
+  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'ok' "$cl" approve
+  assert_success
   local pl; pl="$("$AGENT_ASK" post --project demo --options 'park=park them|wait=wait for CI' 'park or wait?')"
   relay_fixture typed 'do it' 'Ask zzzzzz: park something else?'
   run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'do it' "$pl" park

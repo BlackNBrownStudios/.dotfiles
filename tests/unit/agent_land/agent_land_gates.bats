@@ -355,7 +355,7 @@ protected_change() {
 #!/usr/bin/env bash
 case "$*" in
 *' --raw '*' :(top,literal)'*) cat "$NOTES_FIXTURE/protected.diff" ;;
-'diff --name-only --no-renames origin/main...HEAD') cat "$NOTES_FIXTURE/files" ;;
+'diff --name-only -z --no-renames --no-relative --ignore-submodules=none origin/main...HEAD') tr '\n' '\0' <"$NOTES_FIXTURE/files" ;;
 *) exec "$0.land" "$@" ;;
 esac
 EOF
@@ -413,6 +413,26 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   # Dispatch starts no lander on it again (fleet-dispatch human_merges_pr).
   assert_equal "$(agent-queue show cap --json | jq -r .pr_owner)" human
   assert_equal "$(merges)" 0
+  # The hold changed to a yes: the next run merges, and the item is dispatch's again.
+  ask_answer "$ask" approve human
+  run "$LAND" 42 --item cap
+  assert_success
+  assert_equal "$(agent-queue show cap --json | jq -r '.pr_owner // ""')" ''
+  assert_equal "$(merges)" 1
+}
+
+@test "protected: a session with another ask open is told to wait, never to fold the two into one" {
+  protected_change 46 19
+  echo apps/actions-runner-controller/priorityclass.yaml >"$NOTES_FIXTURE/files"
+  export CLAUDE_CODE_SESSION_ID=sid-p
+  run "$LAND" 42 --item cap
+  assert_failure 1
+  sed -i 's/ of o.r#42)$/ of o\/r#41)/' "$(asks)"
+  run "$LAND" 42 --item cap
+  assert_failure 1
+  assert_output --partial 'the ask could not be posted: this session has another ask open; keep it, and re-run once it is answered'
+  refute_output --partial 'Fold this'
+  assert_equal "$(ask_count)" 1
 }
 
 @test "protected: a yes covers the content it showed, never an edited one" {
@@ -476,12 +496,46 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   assert_equal "$(merges)" 1
 }
 
+@test "protected: a change only one of several merge bases shows is refused, and a hidden submodule and a file name that is not UTF-8 are read" {
+  local git r list="$REPO_ROOT/.config/agent-ask/protected-files.md" f=apps/actions-runner-controller/repo-scale-sets.yaml b x y
+  git=$(PATH="${PATH#"$SANDBOX/bin:"}" command -v git)
+  r=$BATS_TEST_TMPDIR/criss
+  g() { "$git" -C "$r" -c user.name=t -c user.email=t@t -c protocol.file.allow=always "$@"; }
+  gate() { (cd "$r" && PATH="${PATH#"$SANDBOX/bin:"}" "$LAND" store protected-gate --pr 7 --repo o/r --pr-ref o/r#7 --remote origin --base main --item cap --project dotfiles --list "$list"); }
+  "$git" init -q -b main "$r"; mkdir -p "$r/${f%/*}"
+  echo 'slots: 46' >"$r/$f"; g add .; g commit -qm base; b=$(g rev-parse HEAD)
+  # x changes the file and y does not; each side merges both, and main's merge keeps the old file.
+  echo 'slots: 19' >"$r/$f"; g commit -qam x; x=$(g rev-parse HEAD)
+  g checkout -q --detach "$b"; echo y >"$r/y"; g add .; g commit -qm y; y=$(g rev-parse HEAD)
+  g merge -q --no-commit "$x"; g checkout -q "$b" -- "$f"; g commit -qm main; g update-ref refs/remotes/origin/main HEAD
+  g checkout -q --detach "$x"; g merge -q --no-edit "$y"
+  run g merge-base --all origin/main HEAD; assert_equal "${#lines[@]}" 2
+  run gate
+  assert_failure
+  assert_output --partial "several merge bases"
+  assert_output --partial "changes the protected file $f"
+  # An ordinary branch of one merge base passes.
+  g checkout -q --detach origin/main; echo z >"$r/z"; g add .; g commit -qm z
+  run gate; assert_success; assert_output 'protected: no protected file changed'
+  # A submodule its own .gitmodules hides is still a changed path, and a name the ask cannot carry is refused.
+  "$git" clone -q "$r" "$BATS_TEST_TMPDIR/sub"
+  g submodule add -q "$BATS_TEST_TMPDIR/sub" apps/actions-runner-controller/repo-scale-sets.yaml.d
+  g config -f .gitmodules submodule.apps/actions-runner-controller/repo-scale-sets.yaml.d.ignore all
+  g add .gitmodules; g commit -qm sub; g update-ref refs/remotes/origin/main HEAD
+  g -C "$r/apps/actions-runner-controller/repo-scale-sets.yaml.d" commit -q --allow-empty -m moved
+  g add -f apps/actions-runner-controller/repo-scale-sets.yaml.d; g commit -qm bump
+  run gate; assert_failure; assert_output --partial 'changes apps/actions-runner-controller/repo-scale-sets.yaml.d, which only the human may approve'
+  g update-ref refs/remotes/origin/main HEAD
+  echo a >"$r/$f"$'.\xff'; g add .; g commit -qm odd
+  run gate; assert_failure; assert_output --partial 'git did not print a change for each of those files'
+}
+
 @test "protected: a change it cannot read, or an ask it cannot post, merges nothing" {
   protected_change
   echo apps/actions-runner-controller/priorityclass.yaml >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item cap
   assert_failure 1
-  assert_output --partial 'git could not read that change'
+  assert_output --partial 'git did not print a change for each of those files'
   protected_change 46 19
   rm -rf "$AGENT_ASK_ROOT"; : >"$AGENT_ASK_ROOT"
   run "$LAND" 42 --item cap

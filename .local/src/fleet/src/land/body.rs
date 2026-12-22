@@ -181,7 +181,7 @@ pub fn not_gone<'a>(names: &'a [String], diff: &str) -> Vec<&'a str> {
         .collect()
 }
 
-pub(super) fn git(args: &[&str]) -> Result<String, String> {
+pub(crate) fn git(args: &[&str]) -> Result<String, String> {
     let fail = |why: &str| format!("git {}: {why}", args.join(" "));
     let out = crate::output(Command::new("git").args(args).stdin(Stdio::null()))
         .map_err(|e| fail(&e.to_string()))?;
