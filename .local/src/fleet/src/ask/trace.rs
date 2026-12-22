@@ -5,8 +5,8 @@ use super::due::Out;
 use super::sys::{run, Env, Opt};
 use super::view::{judge_line, wrap};
 use super::{err, Say, EX_BAD_CALL, EX_MISSING};
-use crate::json::{self, Value};
 use agent_core::asks::Ask;
+use fleet_base::json::{self, Value};
 use std::path::{Path, PathBuf};
 
 const USAGE: &str = "usage: agent-ask trace <id> [--json]";

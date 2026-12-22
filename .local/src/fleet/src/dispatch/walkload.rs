@@ -10,8 +10,8 @@
 use super::op::{lines, text_out, Ops};
 use super::rowfacts::gate_lines;
 use super::sys;
-use crate::call::{need, say};
-use crate::json::{self, Value};
+use fleet_base::call::{need, say};
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 pub(super) const OPS: &Ops = &[

@@ -2,7 +2,7 @@
 //! as `key value` words for fm_set on one line, empty for none.
 
 use super::{addops, store};
-use crate::call::Call;
+use fleet_base::call::Call;
 use std::path::Path;
 
 pub(crate) const OPS: [(&str, &[&str]); 1] = [("own-stamps", &[])];
@@ -40,7 +40,7 @@ pub(super) fn own_stamps(file: &Path, sid: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     #[test]
     fn an_own_claim_stamps_nothing_on_another_harness_or_a_header_that_has_both() {

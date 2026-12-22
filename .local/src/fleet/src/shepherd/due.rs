@@ -15,8 +15,8 @@
 
 use super::rows::{ask_wait, gateway_run, kept, n, or, or_empty, ptag, s, say_tail, tostring, Doc};
 use super::{checks, infra, ledger, sys, Ctx};
-use crate::clock::epoch_of;
-use crate::json::Value;
+use fleet_base::clock::epoch_of;
+use fleet_base::json::Value;
 use std::collections::HashSet;
 
 /// Minutes a session's nudge line waits after it was last nudged.
@@ -240,7 +240,7 @@ fn held_off(ctx: &Ctx, doc: &Doc) -> HashSet<String> {
 fn nudged_at(nudges: &str, sid: &str) -> i64 {
     nudges
         .lines()
-        .filter_map(crate::json::parse)
+        .filter_map(fleet_base::json::parse)
         .filter(|v| s(v.at("kind")) == "nudge" && s(v.at("sid")) == sid)
         .filter_map(|v| epoch_of(&tostring(v.at("at"))))
         .fold(0, i64::max)
@@ -253,7 +253,7 @@ pub fn last_human_epoch(sid: &str, first: usize) -> Option<i64> {
     let body = std::fs::read_to_string(tp).ok()?;
     let mut stamps = Vec::new();
     for l in body.lines().filter(|l| !l.trim().is_empty()) {
-        let Some(v) = crate::json::parse(l) else {
+        let Some(v) = fleet_base::json::parse(l) else {
             break;
         };
         if s(v.at("type")) == "user" && s(v.at("turnOrigin")) == "human" {
@@ -325,8 +325,8 @@ fn pace_lines(ctx: &Ctx, doc: &Doc) -> Vec<String> {
 /// `fleet-assess --fleet`'s failing lines cut to their hosts, so a line stays the same while they
 /// do (a skip matches its text).
 pub fn fleet_pace(text: &str) -> Vec<String> {
-    let over = crate::ere::Ere::new(r"^(fleet: OVER [^(]*[^ (]) \(.*");
-    let cap = crate::ere::Ere::new(r"^(cap: [^ ]+ NOT (live|deployed)).*");
+    let over = fleet_base::ere::Ere::new(r"^(fleet: OVER [^(]*[^ (]) \(.*");
+    let cap = fleet_base::ere::Ere::new(r"^(cap: [^ ]+ NOT (live|deployed)).*");
     text.lines()
         .filter_map(|l| {
             [&over, &cap]

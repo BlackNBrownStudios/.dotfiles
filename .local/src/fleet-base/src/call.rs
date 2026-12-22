@@ -9,12 +9,12 @@ use std::io::Write;
 pub struct Call {
     pub op: String,
     pub words: Vec<String>,
-    pub(crate) flags: Vec<(String, String)>,
+    pub flags: Vec<(String, String)>,
 }
 
-/// The value of `flag`, or the refusal that names the op and the flag.
+/// [`Call::need`] as a function.
 pub fn need<'a>(c: &'a Call, flag: &str) -> Result<&'a str, String> {
-    c.flag(flag).ok_or_else(|| format!("{} needs {flag}", c.op))
+    c.need(flag)
 }
 
 impl Call {
@@ -45,6 +45,12 @@ impl Call {
             .rev()
             .find(|(k, _)| k == name)
             .map(|(_, v)| v.as_str())
+    }
+
+    /// The value of `flag`, or the refusal that names the op and the flag.
+    pub fn need(&self, flag: &str) -> Result<&str, String> {
+        self.flag(flag)
+            .ok_or_else(|| format!("{} needs {flag}", self.op))
     }
 
     /// Refuse the first flag `allowed` does not take.

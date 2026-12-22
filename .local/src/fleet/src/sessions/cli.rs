@@ -75,11 +75,11 @@ use super::runs::{self, OpenCi};
 use super::views::{self, Shown};
 use super::{facts, fills, git, gitfacts, handed, handoffs, items, own_prs, proof, prs};
 use super::{probes, tasks, waits, wakes};
-use crate::call::{emit, front, Call};
+use fleet_base::call::{emit, front, Call};
 use std::io::Write;
 use std::path::Path;
 
-pub use crate::call::EX_USAGE;
+pub use fleet_base::call::EX_USAGE;
 
 mod collect_cmd;
 mod health_cmd;
@@ -808,7 +808,7 @@ fn own_prs_op(c: &Call) -> Result<i32, String> {
             let Some(states) = own_prs::pr_states(&p, repo) else {
                 return Ok(NO_ANSWER);
             };
-            emit(crate::json::Value::Arr(states).to_json());
+            emit(fleet_base::json::Value::Arr(states).to_json());
         }
         "inflight-done" => {
             exactly(c, 0)?;
@@ -895,7 +895,7 @@ mod tests {
 
     #[test]
     fn a_ledger_op_exits_with_the_bash_functions_code() {
-        let s = crate::test_util::Scratch::new("cli-ledger");
+        let s = fleet_base::test_util::Scratch::new("cli-ledger");
         let d = s.0.join("shepherd");
         let d = d.to_str().unwrap();
         let (closed, nudges, labels) = (
@@ -938,9 +938,9 @@ mod tests {
 
     #[test]
     fn a_view_op_refuses_stray_words_flags_and_numbers_and_passes_the_views_code() {
-        let s = crate::test_util::Scratch::new("cli-views");
+        let s = fleet_base::test_util::Scratch::new("cli-views");
         let f = s.0.join("state.json");
-        crate::test_util::write(&f, r#"{"generated_epoch": 1, "sessions": []}"#);
+        fleet_base::test_util::write(&f, r#"{"generated_epoch": 1, "sessions": []}"#);
         let f = f.to_str().unwrap();
         let close = ["close-view", "--state", f, "--stale", "-1"];
         assert_eq!(

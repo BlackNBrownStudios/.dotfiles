@@ -18,9 +18,14 @@ front = []
 [dependencies]
 # The one Ask type (agent-core asks.rs) and the one project lookup every fleet reader shares.
 agent-core = { path = "../agent-core" }
+# JSON, EREs, clock, hashes, running a program: everything here that holds no fleet fact.
+fleet-base = { path = "../fleet-base" }
 project-map = { path = "../project-map" }
 # The fleet roster (home-config ansible/inventory.yml) that hosts.rs reads; no default features, no encoding detection.
 yaml-rust2 = { version = "0.13", default-features = false }
+
+[dev-dependencies]
+fleet-base = { path = "../fleet-base", features = ["fixtures"] }
 
 [[bin]]
 name = "agentctl-session-outcomes"

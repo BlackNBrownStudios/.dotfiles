@@ -7,7 +7,7 @@ use super::bucket::{self, Rule};
 use super::facts::{self, lines, values};
 use super::pass::Pass;
 use super::{handoffs, items, own_prs};
-use crate::json::{self, tsv_cell, Value};
+use fleet_base::json::{self, tsv_cell, Value};
 use std::path::Path;
 
 /// One row's wait facts, as its panel fields read them (collect/row.rs).
@@ -200,7 +200,7 @@ pub fn row_asks(p: &AskPass, r: &AskRow, asks: &Path, host: &str, home: &str) ->
         &p.pending, &p.live, &item, r.sid, &p.panel,
     )));
     own.extend(held.iter().cloned());
-    own.sort_by(|a, b| crate::ere::collate(a, b));
+    own.sort_by(|a, b| fleet_base::ere::collate(a, b));
     own.dedup();
     let handed = ids(&facts::handed_asks(&p.pending, &p.held, r.sid));
     let mut ids: Vec<String> = own
@@ -400,7 +400,7 @@ pub fn row_item(p: &Pass, q: &str, prs: &str, r: &ItemRow, canary: &str, now: i6
 mod tests {
     use super::super::fills::tests::{pass, sync};
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     fn row<'a>(status: &'a str, ojob: &'a str) -> WaitRow<'a> {
         WaitRow {

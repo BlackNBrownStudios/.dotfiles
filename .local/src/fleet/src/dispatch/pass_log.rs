@@ -1,7 +1,7 @@
 //! A pass's step times (pass.sh's pass_steps_cut and pass_slowest, plan P127): how many passes in
 //! a row hit their deadline before any start, and the longest step of this one.
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 /// pass_steps_cut: the newest records of PASS_STEPS_LOG, counted back while each is a pass that
 /// stopped with nothing started. A log that does not parse whole reads 0, as jq's error did.

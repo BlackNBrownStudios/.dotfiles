@@ -6,9 +6,9 @@
 
 use super::accounts::{which, write_new, Ctx};
 use super::token::{acct_token, rbw_get, rbw_unlocked, TOKEN_ENTRY, TOKEN_HEAD};
-use crate::clock;
-use crate::signals;
 use agent_core::conf::shell_quote;
+use fleet_base::clock;
+use fleet_base::signals;
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
@@ -109,7 +109,7 @@ pub fn scrape_token(screen: &[u8]) -> Option<String> {
 fn read_hidden() -> String {
     print!("   token not read from the screen; paste it (hidden): ");
     let _ = std::io::stdout().flush();
-    let t = crate::output(
+    let t = fleet_base::output(
         Command::new("bash")
             .args(["-c", "read -rs t; printf %s \"$t\""])
             .stdin(Stdio::inherit())
@@ -134,11 +134,11 @@ fn mint(tmp: &Tmp) -> String {
             "env CLAUDE_CONFIG_DIR={} claude setup-token",
             shell_quote(&cfg.to_string_lossy())
         );
-        let _ = crate::status(Command::new("script").args(["-qf", "-c", &inner]).arg(&pty));
+        let _ = fleet_base::status(Command::new("script").args(["-qf", "-c", &inner]).arg(&pty));
         tmp.checkpoint();
         tok = scrape_token(&fs::read(&pty).unwrap_or_default());
     } else {
-        let _ = crate::status(
+        let _ = fleet_base::status(
             Command::new("claude")
                 .arg("setup-token")
                 .env("CLAUDE_CONFIG_DIR", &cfg),
@@ -162,7 +162,7 @@ fn probe(tmp: &Tmp, tok: &str) -> bool {
         return false;
     };
     let Ok(f2) = f.try_clone() else { return false };
-    let ran = crate::status(
+    let ran = fleet_base::status(
         Command::new("claude")
             .args([
                 "-p",
@@ -197,7 +197,7 @@ fn has_word_ok(b: &[u8]) -> bool {
 /// The usage endpoint's answer to the token: `accepted` or `rejected (HTTP <code>)`. The header
 /// goes in on stdin (`-K -`): argv is readable by every process on the machine.
 fn usage_note(tok: &str) -> String {
-    let code = crate::spawn(
+    let code = fleet_base::spawn(
         Command::new("curl")
             .args([
                 "-sS",
@@ -252,7 +252,7 @@ fn store(tmp: &Tmp, name: &str, entry: &str) -> Result<(), String> {
     } else {
         "add"
     };
-    let ok = crate::status(
+    let ok = fleet_base::status(
         Command::new("rbw")
             .args([verb, &rbw_name])
             .env("EDITOR", &ed)

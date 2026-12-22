@@ -3,7 +3,7 @@
 //! (ar-5046), so a session the pace target stopped counting is one the write sees leave. A leaf, so
 //! the write does not build the dispatch module into its binary.
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 /// The document at `file`; None when it is missing, unreadable or generated before `since` (one
@@ -143,7 +143,7 @@ pub fn freed_items(doc: &Value) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn doc(sessions: &str) -> Value {
         json::parse(&format!(

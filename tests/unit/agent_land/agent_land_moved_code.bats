@@ -11,8 +11,9 @@ load 'common'
 land_copy() {
   mkdir -p "$SANDBOX/land/src"
   cp -r "$REPO_ROOT/.local/src/agent-land" "$SANDBOX/land/src/"
-  mkdir -p "$SANDBOX/land/src/fleet/src"
+  mkdir -p "$SANDBOX/land/src/fleet/src" "$SANDBOX/land/src/fleet-base"
   cp -r "$REPO_ROOT/.local/src/fleet/src/land" "$SANDBOX/land/src/fleet/src/"
+  cp -r "$REPO_ROOT/.local/src/fleet-base/src" "$SANDBOX/land/src/fleet-base/"
   ln -s "$REPO_ROOT/.local/bin" "$SANDBOX/land/bin"
   ln -s "$REPO_ROOT/.local/lib" "$SANDBOX/land/lib"
   LAND="$SANDBOX/land/src/agent-land/agent-land"
@@ -46,17 +47,28 @@ EOF
   assert_equal "$(jq -r .state <<<"$output")" done
 }
 
-@test "the store's source changed during the merge (src/land/): a fresh run records the merged PR, as for the bash" {
+# store_moved <file under land/src>: that source of the store changes at the merge, and a fresh run records the PR.
+# The file is there first: the sum hides a path that is gone, so a module that moved would go unwatched unseen.
+store_moved() {
   land_copy
+  [ -f "$SANDBOX/land/src/$1" ] || fail "no $1"
   mv "$NOTES_FIXTURE/gh.script" "$NOTES_FIXTURE/gh.main"
   gh_script <<EOF
-[ "\$1 \$2" != 'pr merge' ] || echo '// moved' >>"$SANDBOX/land/src/fleet/src/land/plumb.rs"
+[ "\$1 \$2" != 'pr merge' ] || echo '// moved' >>"$SANDBOX/land/src/$1"
 . "\$NOTES_FIXTURE/gh.main"
 EOF
   run "$LAND" 42 --item ship
   assert_success
   assert_line "merge: agent-land's code changed on disk during this run, so a fresh run records #42"
   assert_line 'landed #42'
+}
+
+@test "the store's source changed during the merge (src/land/): a fresh run records the merged PR, as for the bash" {
+  store_moved fleet/src/land/plumb.rs
+}
+
+@test "a fleet-base module the store calls changed during the merge: a fresh run records the merged PR (ar-10968)" {
+  store_moved fleet-base/src/call.rs
 }
 
 @test "code unchanged: no second run" {

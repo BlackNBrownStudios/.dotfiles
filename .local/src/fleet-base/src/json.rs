@@ -1,4 +1,4 @@
-//! The fleet crate's one JSON value model: `Value`, with the jq behaviour every port copies (jq's
+//! The fleet crates' one JSON value model: `Value`, with the jq behaviour every port copies (jq's
 //! ordering, `//`, `length`, `sort_by`, `group_by`, pretty print and number printing).
 //! `parse` takes one value, as jq's `fromjson` does; `stream` reads every value in a text, as
 //! jq's `inputs` does; `quote` writes a string as `jq -c` would.
@@ -502,7 +502,7 @@ fn scientific(coef: &str, e: i64) -> String {
 
 /// `-?(0|[1-9][0-9]*)(\.[0-9]+)?`: a literal jq prints as written. One with an exponent jq
 /// rewrites in decNumber's form (`1e2` as `1E+2`), which `num` does not copy; it reads as its value.
-pub(crate) fn plain_decimal(t: &str) -> bool {
+pub fn plain_decimal(t: &str) -> bool {
     let t = t.strip_prefix('-').unwrap_or(t);
     let (int, frac) = t.split_once('.').unwrap_or((t, "1"));
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
@@ -823,40 +823,41 @@ impl Parser<'_> {
     }
 }
 
+/// Panics when a source or the manifest of the crate at `dir` names serde_json: this `Value` is the
+/// one JSON model of the fleet crates, and each runs this over itself in a test.
+#[cfg(any(test, feature = "fixtures"))]
+pub fn assert_only_model(dir: &std::path::Path) {
+    fn rs(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                rs(&p, out);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                out.push(p);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    rs(&dir.join("src"), &mut files);
+    assert!(files.len() > 10, "the walk found {} files", files.len());
+    files.push(dir.join("Cargo.toml"));
+    for f in files.iter().filter(|f| !f.ends_with(file!())) {
+        let text = std::fs::read_to_string(f).unwrap();
+        assert!(
+            !text.contains("serde_json"),
+            "{} names serde_json: use fleet_base::json::Value (see json.rs's header)",
+            f.display()
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn fleet_names_no_other_json_model() {
-        fn rs(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-            for e in std::fs::read_dir(dir).unwrap().flatten() {
-                let p = e.path();
-                if p.is_dir() {
-                    rs(&p, out);
-                } else if p.extension().is_some_and(|x| x == "rs") {
-                    out.push(p);
-                }
-            }
-        }
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let mut files = Vec::new();
-        rs(&root.join("src"), &mut files);
-        assert!(files.len() > 20, "the walk found {} files", files.len());
-        let json_rs = root.join("src/json.rs");
-        for f in files.iter().filter(|f| **f != json_rs) {
-            let text = std::fs::read_to_string(f).unwrap();
-            assert!(
-                !text.contains("serde_json"),
-                "{} names serde_json: use json::Value (see json.rs's header)",
-                f.display()
-            );
-        }
-        let manifest = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
-        assert!(
-            !manifest.contains("serde_json"),
-            "Cargo.toml names serde_json"
-        );
+    fn this_crate_names_no_other_json_model() {
+        assert_only_model(std::path::Path::new(env!("CARGO_MANIFEST_DIR")));
     }
 
     #[test]

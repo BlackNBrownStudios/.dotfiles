@@ -11,9 +11,9 @@
 //! queue items and the forecast (plan P197; the rest of epics_json is the plan's later phases).
 
 use super::{kpi, sample};
-use crate::clock;
-use crate::json::{self, Value};
 use crate::queue::owners::Item;
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -722,7 +722,7 @@ pub fn epics(i: &Input) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn v(s: &str) -> Value {
         json::parse(s).unwrap()

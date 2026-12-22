@@ -11,8 +11,8 @@
 
 use super::key_text;
 use super::op::{self, item, text_out, Ops};
-use crate::call::{emit, need, Call};
-use crate::json::{self, Value};
+use fleet_base::call::{emit, need, Call};
+use fleet_base::json::{self, Value};
 
 /// ` --effort <level>` for an item that carries an effort (a canary lane's), or nothing. A level
 /// claude does not take is the refusal's text, so a typo never runs, and scores, at the default
@@ -174,7 +174,7 @@ fn harness_key_file(c: &Call) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     fn v(s: &str) -> Value {
         parse(s).unwrap()

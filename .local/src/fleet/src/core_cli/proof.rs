@@ -87,10 +87,10 @@ mod tests {
 
     #[test]
     fn a_bad_call_is_the_usage_error() {
-        assert_eq!(code(&[]), crate::EX_USAGE);
-        assert_eq!(code(&["bogus"]), crate::EX_USAGE);
-        assert_eq!(code(&["changed", "0"]), crate::EX_USAGE);
-        assert_eq!(code(&["report", "n", "WORKED"]), crate::EX_USAGE);
+        assert_eq!(code(&[]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["bogus"]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["changed", "0"]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["report", "n", "WORKED"]), fleet_base::EX_USAGE);
     }
 
     #[test]

@@ -35,7 +35,7 @@ pub fn run(args: &[String]) -> i32 {
         ("ask-docs", [root]) => super::print_lines(
             judge::ask_docs(Path::new(root))
                 .iter()
-                .map(crate::json::Value::to_json),
+                .map(fleet_base::json::Value::to_json),
         ),
         ("verdicts", [asks, verdicts]) => {
             super::print_lines(judge::verdicts(Path::new(asks), Path::new(verdicts)))

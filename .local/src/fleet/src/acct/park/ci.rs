@@ -3,9 +3,9 @@
 //! behind `Sh`, so a test needs neither a PATH nor a stream.
 
 use super::sys::{self, Env};
-use crate::json::{self, Value};
 use agent_core::cmd::stdout_of;
 use agent_core::parked;
+use fleet_base::json::{self, Value};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -44,7 +44,7 @@ impl Sh for Real<'_> {
         merge_proof_branch(cwd, &env_remote(), &env_branch())
     }
     fn prs(&self, args: &[&str]) -> (i32, String) {
-        let out = crate::output(
+        let out = fleet_base::output(
             Command::new("schedules-sync")
                 .arg("prs")
                 .args(args)
@@ -407,7 +407,7 @@ pub fn ledgers(dir: &Path) -> Vec<std::path::PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
     use std::cell::RefCell;
     use std::collections::HashMap;
 

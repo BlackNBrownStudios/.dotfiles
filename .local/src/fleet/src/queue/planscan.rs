@@ -3,8 +3,8 @@
 //! (`plan_phase_rows`), and the `plan-drift` check that an open box has a landed item.
 
 use super::{owners, plan, store};
-use crate::json::{self, Value};
 use crate::plans;
+use fleet_base::json::{self, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -579,7 +579,7 @@ pub(super) fn phase_rows(board: &Value, plan: &str, epic: &str) -> Vec<PhaseRow>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json;
+    use fleet_base::json;
 
     fn lines(names: &[&str]) -> Vec<plan::Phase> {
         let line = |(i, name): (usize, &&str)| {

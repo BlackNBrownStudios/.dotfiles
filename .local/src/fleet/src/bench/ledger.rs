@@ -4,7 +4,7 @@
 //! number, a question that is not text) fails the call, as it failed the jq.
 
 use super::R;
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::cmp::Ordering;
 
 fn rows(v: &Value) -> R<&[Value]> {

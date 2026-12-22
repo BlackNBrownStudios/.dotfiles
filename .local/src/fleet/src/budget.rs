@@ -5,10 +5,10 @@
 //! agent_core::shlib. The caps a call runs on come from its environment (BUDGET_CALL_USD,
 //! BUDGET_DAY_USD, MAX_CALLS_HOUR), an empty one read as unset, as budget.sh's `${X:-default}`.
 
-use crate::json;
 use crate::proof::{self, Env};
-use crate::var;
 use agent_core::shlib;
+use fleet_base::json;
+use fleet_base::var;
 use std::path::PathBuf;
 
 /// `$X`, else budget.sh's BUDGET_DEFAULT_<key>.
@@ -23,7 +23,7 @@ fn state(env: &Env, name: &str) -> PathBuf {
 }
 
 fn today() -> String {
-    crate::clock::local_day(crate::clock::now())
+    fleet_base::clock::local_day(fleet_base::clock::now())
 }
 
 /// A whole number of 1 or more read from a file's text, as `[[ $n =~ ^[0-9]+$ ]]` takes it.
@@ -133,9 +133,9 @@ pub fn spent(name: &str) -> (String, i64) {
     let Ok(text) = std::fs::read_to_string(crate::calls::path()) else {
         return ("0".into(), 0);
     };
-    let now = crate::clock::now();
-    let day = crate::clock::local_day(now);
-    let since = crate::clock::local_is(now - 3600);
+    let now = fleet_base::clock::now();
+    let day = fleet_base::clock::local_day(now);
+    let since = fleet_base::clock::local_is(now - 3600);
     let (mut usd, mut calls) = (0.0, 0);
     for c in text.lines().filter_map(json::parse) {
         if c.at("agent").as_str() != Some(name) {
@@ -167,7 +167,7 @@ pub fn conf(name: &str) -> [String; 3] {
         .unwrap_or_else(|| home.join(".config/agentctl/agents"));
     let text = std::fs::read_to_string(dir.join(format!("{name}.conf"))).unwrap_or_default();
     let kv = agent_core::conf::kv(&text, &KEYS, &home.to_string_lossy());
-    let repo = crate::front::local()
+    let repo = fleet_base::checkout::local()
         .map(|l| agent_core::settings::checkout(&l))
         .unwrap_or_default();
     let paths = agent_core::settings::Paths::from_env(&repo);
@@ -215,7 +215,7 @@ pub fn page(env: &Env, name: &str, why: &str) {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    let Ok(mut child) = crate::spawn(&mut cmd) else {
+    let Ok(mut child) = fleet_base::spawn(&mut cmd) else {
         return;
     };
     if let Some(d) = seen.parent() {

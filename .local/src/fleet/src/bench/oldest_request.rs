@@ -1,8 +1,8 @@
 //! The oldest open `#requested` agent row on the board feed (`fleet-bench store oldest-requested`).
 
 use super::vals::each;
-use crate::clock;
-use crate::json::{cmp, index, Value};
+use fleet_base::clock;
+use fleet_base::json::{cmp, index, Value};
 
 /// `^[0-9]{4}-[0-9]{2}-[0-9]{2}$`, where `$` also stands before a final newline.
 fn is_day(s: &str) -> bool {
@@ -67,7 +67,7 @@ pub fn oldest(feeds: &[Value], t: i64) -> Result<Vec<Value>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     fn feed(rows: &str) -> Vec<Value> {
         vec![parse(&format!(r#"{{"rows":{rows}}}"#)).unwrap()]

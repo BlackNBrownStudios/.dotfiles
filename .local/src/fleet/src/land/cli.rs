@@ -33,7 +33,7 @@ use super::outage;
 use super::plumb::{self, Forge};
 use super::pr;
 use super::queue;
-use crate::call::{emit, front, Call};
+use fleet_base::call::{emit, front, Call};
 
 /// The op's answer is "no": the bash function it replaced returned 1.
 pub(super) const NO_ANSWER: i32 = 1; // mechanism: the exit code the replaced bash functions returned for "no"
@@ -99,7 +99,7 @@ fn open_prs(c: &Call) -> Result<i32, String> {
     };
     match got {
         Ok(rows) => {
-            emit(crate::json::Value::Arr(rows).to_json());
+            emit(fleet_base::json::Value::Arr(rows).to_json());
             Ok(0)
         }
         Err(why) => {
@@ -157,7 +157,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         }
         "iso-epoch" => {
             words(c, 1)?;
-            match crate::clock::epoch(&c.words[0]) {
+            match fleet_base::clock::epoch(&c.words[0]) {
                 Some(t) => {
                     emit(t.to_string());
                     Ok(0)
@@ -210,7 +210,7 @@ mod tests {
             "2026-11-11T04:30:00.123+01:30",
             "2026-11-10T22:00:00-05:00",
         ] {
-            assert_eq!(crate::clock::epoch(t), Some(1794366000), "{t}");
+            assert_eq!(fleet_base::clock::epoch(t), Some(1794366000), "{t}");
             assert_eq!(dispatch(&call(&["iso-epoch", "--", t])), Ok(0));
         }
         for t in ["junk", "2026-11-11", "2026-11-11T03:00", ""] {

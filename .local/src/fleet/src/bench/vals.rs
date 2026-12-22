@@ -2,8 +2,8 @@
 //! libs spelled inline. A reader imports what it uses from here and defines none of them again.
 //! An object literal and `. + {k: v}` are `Value::obj` and `Value::put` (json.rs).
 
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 
 /// `.[]`: the items of an array or the values of an object; anything else has none.
 pub(crate) fn items(v: &Value) -> Option<Vec<&Value>> {

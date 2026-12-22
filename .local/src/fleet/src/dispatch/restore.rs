@@ -4,8 +4,8 @@
 //! newest-owner ID                        the item back when Claude ID is its newest session, else nothing (restore.sh)
 
 use super::op::Ops;
-use crate::call::{emit, Call};
-use crate::json::{self, Value};
+use fleet_base::call::{emit, Call};
+use fleet_base::json::{self, Value};
 
 /// True when `id` is the item's newest Claude (the last word of `sessions`). An item dispatch
 /// restarted after a server death has a later Claude, so its earlier conversation on the lost record
@@ -37,7 +37,7 @@ fn newest_owner_op(c: &Call) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     #[test]
     fn the_owner_is_the_last_session_word_only() {

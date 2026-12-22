@@ -1,7 +1,7 @@
 //! board-keys.sh's watch-key facts, shared by the red routes (bench) and the shepherd's infra
 //! sample, so neither front's module closure reaches the other's (tests/pick.sh).
 
-use crate::ere::Ere;
+use fleet_base::ere::Ere;
 
 /// board-keys.sh's WATCH_KEY_ERE and WATCH_ROW_RESERVED_ERE, read from it at build time (build.rs).
 pub const WATCH_KEY_ERE: &str = env!("FLEET_WATCH_KEY_ERE");

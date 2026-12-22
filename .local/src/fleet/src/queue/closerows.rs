@@ -41,9 +41,10 @@ use super::planscan;
 use super::rowparent;
 use super::setrows::{agent_lane, hint_head, items, ptask, split, takes_feed};
 use super::story::{self, last_line, Notes};
-use crate::call::{emit, Call};
-use crate::json::{self, Value};
-use crate::{clock, ere, plans};
+use crate::plans;
+use fleet_base::call::{emit, Call};
+use fleet_base::json::{self, Value};
+use fleet_base::{clock, ere};
 use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::os::unix::fs::MetadataExt;
@@ -464,7 +465,7 @@ fn close_plan_rows(
 mod tests {
     use super::*;
     use crate::queue::storytest::Fake;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn head(pairs: &[(&str, &str)]) -> HashMap<String, String> {
         pairs

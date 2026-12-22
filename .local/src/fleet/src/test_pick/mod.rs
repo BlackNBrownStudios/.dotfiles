@@ -15,12 +15,12 @@
 //! Each reading below says what it drops and the incident that made it.
 //!
 //! The judge reads a test's text as bash read it: NUL bytes dropped and trailing newlines cut, as
-//! `$(cat)` does, and every ERE through libc's regcomp ([`crate::ere`]), as grep runs it.
+//! `$(cat)` does, and every ERE through libc's regcomp ([`fleet_base::ere`]), as grep runs it.
 
-use crate::ere::{collate, Ere, Grep, Subject};
 use agent_core::pick::graph::Repo;
 use agent_core::pick::state::{self, Change, Var};
 use agent_core::pick::{reads, records, uncomment};
+use fleet_base::ere::{collate, Ere, Grep, Subject};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::OsStr;

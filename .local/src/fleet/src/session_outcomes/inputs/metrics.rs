@@ -2,9 +2,9 @@
 
 use super::Inputs;
 use crate::hosts;
-use crate::json::{self, Value};
-use crate::jsonl;
 use crate::session_outcomes::{reads, workers};
+use fleet_base::json::{self, Value};
+use fleet_base::jsonl;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 

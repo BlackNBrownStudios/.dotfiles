@@ -9,9 +9,9 @@
 //! cpuset-count LIST                      how many CPUs a cpuset list ("1-7,9-15") names; nothing for an empty or malformed one (hosts.sh)
 
 use super::op::{int, item, Ops};
-use crate::call::{emit, need, Call};
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::call::{emit, need, Call};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::cmp::Ordering;
 
 /// `hosts-text`: one tab-separated line a machine from host_rows' JSON lines (`hosts --json`): its
@@ -389,7 +389,7 @@ fn print_kept(rows: &[Value], at: i64, json: bool) {
         return;
     }
     if rows.is_empty() {
-        crate::call::say("fleet-dispatch", "no fleet workers in the last snapshot");
+        fleet_base::call::say("fleet-dispatch", "no fleet workers in the last snapshot");
     } else {
         print!("{}", hosts_text(rows));
     }
@@ -409,14 +409,14 @@ fn bash_hosts(args: &[String]) -> i32 {
                 .arg("hosts")
                 .args(args)
                 .exec();
-            crate::call::say(
+            fleet_base::call::say(
                 "fleet-dispatch",
                 &format!("exec {}: {err}", entry.display()),
             );
             126
         }
         Err(e) => {
-            crate::call::say("fleet-dispatch", &e);
+            fleet_base::call::say("fleet-dispatch", &e);
             78
         }
     }
@@ -591,7 +591,7 @@ mod tests {
 
     #[test]
     fn a_snapshot_answers_while_it_is_younger_than_the_minutes_the_holder_s_row_with_it() {
-        let s = crate::test_util::Scratch::new("kept");
+        let s = fleet_base::test_util::Scratch::new("kept");
         let snap = s.0.join("hosts.json");
         std::fs::write(
             &snap,

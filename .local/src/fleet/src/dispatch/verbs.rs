@@ -7,10 +7,10 @@
 //! canary.rs, runend.rs, rollup_pass.rs, direct.rs).
 
 use super::reads;
-use crate::call::say;
 use crate::dispatch_conf::{verdicts_file, Conf, EX_CONFIG};
 use crate::front::Verb;
-use crate::json;
+use fleet_base::call::say;
+use fleet_base::json;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -67,7 +67,7 @@ pub fn verdicts() -> Result<Vec<String>, i32> {
 /// The bash entry of the checkout this binary runs from, for the verbs still bash: a tool of this
 /// crate runs one through it, never through whatever `fleet-dispatch` its PATH names.
 pub fn bash_entry() -> Result<PathBuf, String> {
-    let exe = crate::front::own_exe().map_err(|e| e.to_string())?;
+    let exe = fleet_base::checkout::own_exe().map_err(|e| e.to_string())?;
     Ok(crate::front::bash_dir(&exe, "fleet-dispatch")?.join("fleet-dispatch"))
 }
 
@@ -98,7 +98,7 @@ pub(super) fn latest(file: Option<PathBuf>) -> Result<Vec<String>, i32> {
             )))
         }
     };
-    let cut = (hours > 0).then(|| (crate::clock::now() - hours * 3600) as f64);
+    let cut = (hours > 0).then(|| (fleet_base::clock::now() - hours * 3600) as f64);
     super::records::latest_verdicts(&String::from_utf8_lossy(&text), tries, cut).map_err(|e| {
         say("fleet-dispatch", &e);
         1
@@ -109,7 +109,7 @@ fn lines(r: Result<Vec<String>, i32>) -> i32 {
     match r {
         Ok(l) => {
             if !l.is_empty() {
-                crate::call::emit(l.join("\n"));
+                fleet_base::call::emit(l.join("\n"));
             }
             0
         }
@@ -146,7 +146,7 @@ pub(super) fn sig() -> Result<String, i32> {
     });
     let doc = match path_set(&c, "DISPATCH_CAPABILITIES_DOC") {
         Some(d) => PathBuf::from(d),
-        None => crate::front::local()
+        None => fleet_base::checkout::local()
             .map_err(|e| {
                 say("fleet-dispatch", &e);
                 EX_CONFIG
@@ -190,7 +190,7 @@ pub fn stopped_line(json: bool) -> Result<Option<String>, i32> {
     let held = crate::proof::held(&crate::proof::Env::from_env(), "fleet-dispatch");
     Ok(crate::stopped_line::stopped(
         held.as_deref(),
-        crate::clock::now(),
+        fleet_base::clock::now(),
         min,
         json,
     ))
@@ -262,7 +262,7 @@ fn stage_held(stage: &str, res: Option<&str>) -> Option<String> {
     let bin = std::env::var("STAGE_HOLD_BIN")
         .ok()
         .filter(|b| !b.is_empty());
-    let out = crate::output(
+    let out = fleet_base::output(
         Command::new(bin.as_deref().unwrap_or("agent-hold"))
             .args(["check", res])
             .stdin(Stdio::null())

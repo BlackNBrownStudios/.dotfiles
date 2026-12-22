@@ -5,12 +5,12 @@
 //! numbers (days, quiet minutes, cutover) are plan-phases.sh's: its wrappers pass them to the store ops, and
 //! the bench takes its mirrors of them (bench/native/conf.rs, pinned to the lib by a test).
 
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use crate::links_rules::LEAD;
 use crate::plans;
 use crate::queue::owners::Item;
 use agent_core::names::basename;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -41,7 +41,7 @@ fn stdout_of(argv: &[&str]) -> Option<String> {
     cmd.args(&argv[1..])
         .stdin(Stdio::null())
         .stderr(Stdio::null());
-    let out = crate::output(&mut cmd).ok()?;
+    let out = fleet_base::output(&mut cmd).ok()?;
     out.status.success().then(|| {
         String::from_utf8(out.stdout)
             .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
@@ -628,7 +628,7 @@ fn plan_items(listing: &str) -> Option<PlanItems> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     struct Fake {
         queue: &'static str,

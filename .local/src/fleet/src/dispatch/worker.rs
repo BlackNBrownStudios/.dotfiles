@@ -12,8 +12,8 @@
 
 use super::op::{verdict, Ops};
 use crate::ask::sys::{self, Opt};
-use crate::call::say;
-use crate::clock;
+use fleet_base::call::say;
+use fleet_base::clock;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
@@ -114,7 +114,7 @@ fn scopes_hold_workflow(out: &str) -> bool {
 /// token holds the workflow scope. probe_hosts and start --host ask it on each worker, so a worker
 /// takes an item on the harness it has, and a sandboxed start only where srt is.
 pub fn kit(_: &[String]) -> i32 {
-    let local = match crate::front::local() {
+    let local = match fleet_base::checkout::local() {
         Ok(l) => l,
         Err(e) => {
             say(TOOL, &e);
@@ -143,7 +143,7 @@ pub fn kit(_: &[String]) -> i32 {
     if workflow_scope_held() {
         kit.push("ghwf");
     }
-    crate::call::emit(kit.join(" "));
+    fleet_base::call::emit(kit.join(" "));
     0
 }
 

@@ -22,8 +22,8 @@
 //! the record's `by`, the name the line's `#from/` tag carries (notes-cli ingest.rs `writer`).
 
 use super::churn::{session_id, set};
-use crate::json::{self, Value};
 use agent_core::lines::fold_line;
+use fleet_base::json::{self, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 

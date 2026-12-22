@@ -6,7 +6,7 @@
 use super::{flags_only, print, print_lines, stdin_values, values_of, Call, Fail};
 use crate::bench::scorecard::stats;
 use crate::bench::{chain_local, outcomes};
-use crate::json::Value;
+use fleet_base::json::Value;
 
 /// The ops; false for an op that is not one.
 pub(super) fn op(c: &Call) -> Result<bool, Fail> {

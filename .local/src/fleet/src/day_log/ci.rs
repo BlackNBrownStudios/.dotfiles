@@ -7,8 +7,8 @@
 //!   hub ci hosts                  the same verdict per runner group, from the job archive
 
 use super::{filled, local, run, run_json, seam, words};
-use crate::call::strs;
-use crate::json::Value;
+use fleet_base::call::strs;
+use fleet_base::json::Value;
 use std::path::{Path, PathBuf};
 
 /// A runner group's pass is over its last jobs, so a quiet host is judged as a busy one.
@@ -32,7 +32,7 @@ struct Day<'a> {
 impl Day<'_> {
     fn args(&self) -> Vec<String> {
         let days = format!("{:.6}", (self.end - self.start) as f64 / 86_400.0);
-        let until = crate::clock::utc_z(self.end);
+        let until = fleet_base::clock::utc_z(self.end);
         strs(&["--days", &days, "--until", &until, "--json"])
     }
 }
@@ -158,7 +158,7 @@ fn cost(clone: &str, base: &str, day: &Day) -> Result<Value, String> {
     if !script.is_file() {
         return Err(format!("no scripts/ci/ci-cost.py on {from}"));
     }
-    let cache = match crate::var("DAYLOG_CI_CACHE") {
+    let cache = match fleet_base::var("DAYLOG_CI_CACHE") {
         c if c.is_empty() => agent_core::session::home().join(".cache/day-log/ci-cost"),
         c => PathBuf::from(c),
     };
@@ -232,7 +232,7 @@ pub(super) fn row(
 pub(super) fn run_day(day: &str) -> Result<i32, String> {
     let (start, end) = (local(day, 0, "00:00")?, local(day, 1, "00:00")?);
     let at = Day { day, start, end };
-    let gathered_at = crate::clock::local_is(crate::clock::now());
+    let gathered_at = fleet_base::clock::local_is(fleet_base::clock::now());
     let mut bad: Vec<String> = Vec::new();
     let mut named = |what: &str, got: Result<Value, String>| -> Option<Value> {
         got.map_err(|e| bad.push(format!("{what}: {e}"))).ok()
@@ -280,7 +280,7 @@ pub(super) fn run_day(day: &str) -> Result<i32, String> {
         ),
         ("hosts", hosts),
     ]);
-    crate::call::emit(out.to_json());
+    fleet_base::call::emit(out.to_json());
     for why in &bad {
         let why: Vec<&str> = why.split_whitespace().collect();
         eprintln!("day-log-snapshots: ci: {}", why.join(" "));

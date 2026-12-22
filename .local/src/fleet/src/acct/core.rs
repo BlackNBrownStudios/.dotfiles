@@ -51,7 +51,7 @@ pub fn live(proc: &Path, home: &Path) -> Vec<(String, String)> {
 pub fn email_of(claude_json: &Path) -> String {
     std::fs::read_to_string(claude_json)
         .ok()
-        .and_then(|s| crate::json::parse(&s))
+        .and_then(|s| fleet_base::json::parse(&s))
         .and_then(|v| {
             v.get("oauthAccount")?
                 .get("emailAddress")?
@@ -64,7 +64,7 @@ pub fn email_of(claude_json: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn proc_with(root: &Path, pid: &str, comm: &str, environ: &[u8]) {
         write(&root.join(pid).join("comm"), comm);

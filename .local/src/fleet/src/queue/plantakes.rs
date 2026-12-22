@@ -3,9 +3,9 @@
 
 use super::addops::die;
 use super::story::{self, Notes};
-use crate::json::{self, Value};
 use crate::plans;
 use agent_core::priority;
+use fleet_base::json::{self, Value};
 use std::collections::{HashMap, HashSet};
 
 /// One phase item that takes board rows: the ids, the priority it carries and the tags it inherits.

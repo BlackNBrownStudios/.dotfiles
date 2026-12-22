@@ -22,10 +22,10 @@ use super::{
     cli, closerows, gate, hold, outcome, phaseresolve, plantick, redclose, store, story, takes,
     writers,
 };
-use crate::call::{Call, EX_TEMPFAIL};
-use crate::clock;
-use crate::ere::Ere;
 use crate::store::set::{pair, write_header, Pair};
+use fleet_base::call::{Call, EX_TEMPFAIL};
+use fleet_base::clock;
+use fleet_base::ere::Ere;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -698,7 +698,7 @@ pub(super) fn report(s: &Setting, m: &Move, mv: &Moved, ends: &Ends) -> PathBuf 
         cmd.stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        let ok = crate::status(&mut cmd).is_ok_and(|st| st.success());
+        let ok = fleet_base::status(&mut cmd).is_ok_and(|st| st.success());
         if !ok {
             eprintln!(
                 "agent-queue: model-lane outcome {} {o} --cause {c} failed",
@@ -824,7 +824,7 @@ fn close_ok_unlocked(s: &Setting, m: &Move) -> Result<(), i32> {
 
 /// settle-after <slug> in a process of its own, the lock gone: a failed close settles the items after it.
 fn settle_after(s: &Setting, slug: &str) {
-    let ok = crate::status(Command::new(s.entry()).args(["settle-after", slug]))
+    let ok = fleet_base::status(Command::new(s.entry()).args(["settle-after", slug]))
         .is_ok_and(|st| st.success());
     if !ok {
         eprintln!("agent-queue: the items after {slug} were not settled; fleet-dispatch reap runs agent-queue settle-after --all again");

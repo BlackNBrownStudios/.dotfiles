@@ -4,7 +4,7 @@
 //! held it.
 
 use super::sys::{self, run, Env, Opt};
-use crate::json::Value;
+use fleet_base::json::Value;
 use std::fs;
 
 /// The blocker cause of the gh `workflow` scope (human-actions.conf), which a fleet worker's token
@@ -51,7 +51,7 @@ fn scoped_worker(env: &Env) -> bool {
     let Ok(raw) = fs::read_to_string(env.ctx.s("AGENT_ASK_HOSTS_SNAP")) else {
         return false;
     };
-    crate::json::parse(&raw).is_some_and(|rows| {
+    fleet_base::json::parse(&raw).is_some_and(|rows| {
         rows.items().iter().any(|r| {
             r.at("kit")
                 .items()
@@ -73,7 +73,7 @@ pub(super) fn requeue(env: &Env, blocker: &str) -> Result<(), i32> {
     }
     let q = env.ctx.s("AGENT_ASK_QUEUE_CMD");
     let shown = run(&sys::with(q, &["show", &slug, "--json"]), &Opt::quiet());
-    let Some(item) = crate::json::parse(&shown.out) else {
+    let Some(item) = fleet_base::json::parse(&shown.out) else {
         return Ok(());
     };
     let Some(tags) = movable(&item).filter(|_| scoped_worker(env)) else {
@@ -122,7 +122,7 @@ mod tests {
 
     #[test]
     fn only_a_running_item_neither_red_nor_stacked_moves() {
-        let tags = |j: &str| movable(&crate::json::parse(j).unwrap());
+        let tags = |j: &str| movable(&fleet_base::json::parse(j).unwrap());
         assert_eq!(
             tags(r#"{"state":"running","tags":"tier3","after":null}"#).as_deref(),
             Some("tier3 needs:workflow-scope")

@@ -58,7 +58,7 @@ outside_inputs() {
   python3 -I - "$2" <<<"$("$1" inputs)" 3<&0 <<'PY'
 import os, sys
 inputs = os.fdopen(3).read().split()
-crates = (".local/src/agent-core", ".local/src/project-map", ".local/src/fleet")
+crates = (".local/src/agent-core", ".local/src/project-map", ".local/src/fleet-base", ".local/src/fleet")
 out = set()
 for line in open(sys.argv[1]):
     f = line.split()

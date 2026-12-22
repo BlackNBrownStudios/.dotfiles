@@ -12,7 +12,7 @@
 use super::board::NOTES;
 use super::owners::Item;
 use super::writers;
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use project_map::Registry;
 use std::process::{Command, Stdio};
 
@@ -86,7 +86,7 @@ pub(super) fn exec(mut cmd: Command, x: &Extra) -> (i32, String) {
     };
     if !x.merged {
         cmd.stdout(Stdio::piped()).stderr(Stdio::null());
-        let Ok(mut child) = crate::spawn(&mut cmd) else {
+        let Ok(mut child) = fleet_base::spawn(&mut cmd) else {
             return (127, String::new());
         };
         feed(&mut child, x.stdin);
@@ -102,7 +102,7 @@ pub(super) fn exec(mut cmd: Command, x: &Extra) -> (i32, String) {
         return (127, String::new());
     };
     cmd.stdout(wr).stderr(wr2);
-    let spawned = crate::spawn(&mut cmd);
+    let spawned = fleet_base::spawn(&mut cmd);
     // The command holds the write ends: dropped, the read below ends when the child does.
     drop(cmd);
     let Ok(mut child) = spawned else {

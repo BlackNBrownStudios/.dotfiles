@@ -4,8 +4,8 @@
 
 use super::churn::{self, Churn};
 use super::kpi::{put, round_to, Obj};
-use crate::clock::epoch;
-use crate::json::{self, Value};
+use fleet_base::clock::epoch;
+use fleet_base::json::{self, Value};
 use std::cmp::Ordering;
 use std::path::Path;
 

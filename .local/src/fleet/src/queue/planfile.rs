@@ -12,9 +12,9 @@
 use super::addops::stdin_text;
 use super::cli::EX_NO;
 use super::story::{Extra, Notes};
-use crate::call::{emit, Call};
-use crate::json::{self, Value};
 use crate::plans;
+use fleet_base::call::{emit, Call};
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 pub(crate) const OPS: [(&str, &[&str]); 16] = [
@@ -298,7 +298,7 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
 mod tests {
     use super::super::storytest::Fake;
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     const TRACE: &str = r#"{"action":"dup","id":"gm-5","text":"epic(ui): thing a #plan/a"}
 {"action":"added","lane":"agent","id":"gm-6","text":"epic(ui): thing b #plan/b"}

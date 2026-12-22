@@ -1,0 +1,16 @@
+[package]
+name = "fleet-base"
+version = "0.1.0"
+edition = "2021"
+description = "What the fleet's Rust tools share that holds no fleet fact: JSON, EREs, clock strings, hashes, the store call, running a program"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+# The one clock (`now`) and the settings reader `checkout::settings` opens.
+agent-core = { path = "../agent-core" }
+
+[features]
+# `test_util`, for a dependent crate's tests.
+fixtures = []

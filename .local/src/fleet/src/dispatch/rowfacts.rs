@@ -16,11 +16,11 @@
 
 use super::op::{lines, text_out, Ops};
 use super::walkload::{row_kinds, Kinds};
-use crate::call::emit;
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use crate::row_tags::said;
-use crate::sha256;
+use fleet_base::call::emit;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
+use fleet_base::sha256;
 use std::path::Path;
 
 /// `sig`: the first 12 hex digits of the SHA-256 of `data`, as `sha256sum | cut -c1-12` printed.
@@ -428,7 +428,7 @@ pub(crate) const OPS: &Ops = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn sig_is_the_sha256sum_prefix() {

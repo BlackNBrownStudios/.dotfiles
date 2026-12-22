@@ -4,7 +4,7 @@
 
 use super::reds::key;
 use super::vals::{each, entry_key};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::collections::BTreeSet;
 
 /// `$obj[$k]` for a string key; a non-string key fails, as jq's index does.

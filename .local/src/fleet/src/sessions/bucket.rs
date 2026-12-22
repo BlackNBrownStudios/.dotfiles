@@ -7,7 +7,7 @@
 //! function (`lib/core.sh` session_bucket documents each position): `Facts` names them. A position read as a
 //! number that is not one compares false both ways, as `[ x -gt 0 ]` does in bash.
 
-use crate::ere::Ere;
+use fleet_base::ere::Ere;
 use std::ops::ControlFlow::{self, Break, Continue};
 
 /// The settings the classifier reads: the entry's FLEET_IDLE_MIN, FLEET_SHELL_STALE_MIN,

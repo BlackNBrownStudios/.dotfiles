@@ -1,8 +1,8 @@
 //! The gather's rules on hand-written input; tests/unit/day_log.bats runs the ops on stub sources.
 
 use super::{agents, board, ci, credits, epoch, filled, local, round, run_json, run_lines};
-use crate::call::strs;
-use crate::json::{self, Value};
+use fleet_base::call::strs;
+use fleet_base::json::{self, Value};
 
 fn v(text: &str) -> Value {
     json::parse(text).unwrap_or_else(|| panic!("not JSON: {text}"))

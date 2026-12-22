@@ -326,11 +326,10 @@ land_clone_reap() {
 }
 
 # land_src_sum: one checksum over the code this run runs: the entry, its libs, ../lib and the sources of the store ops
-# it calls (fleet src/land/, and the call and clock modules they use), never the binary, which every fleet crate change
+# it calls (fleet src/land/, and fleet-base's call and clock modules they use), never the binary, which every fleet crate change
 # relinks. Never a failure: a file mid-replace by an autopull reads as changed code, not a silent exit under set -e
 # and pipefail.
-LAND_STORE_SRC=$SPLIT_DIR/../fleet/src
-land_src_sum() { { cat -- "$SPLIT_DIR/agent-land" "$SPLIT_DIR"/lib/*.sh "$LAND_BIN"/../lib/*.sh "$LAND_STORE_SRC"/land/*.rs "$LAND_STORE_SRC"/call.rs "$LAND_STORE_SRC"/clock.rs || true; } 2>/dev/null | cksum; }
+land_src_sum() { { cat -- "$SPLIT_DIR/agent-land" "$SPLIT_DIR"/lib/*.sh "$LAND_BIN"/../lib/*.sh "$SPLIT_DIR"/../fleet/src/land/*.rs "$SPLIT_DIR"/../fleet-base/src/{call,clock}.rs || true; } 2>/dev/null | cksum; }
 
 # rerun_if_moved: called once the PR merged. A landing waits minutes in its checks and the merge queue, and
 # dotfiles-autopull may move the checkout this run's code came from meanwhile, rebuilding notes beside it, so

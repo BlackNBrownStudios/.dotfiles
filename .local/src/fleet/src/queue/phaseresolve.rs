@@ -22,10 +22,10 @@
 use super::cli::{take_exclusive, twins, EX_DATAERR, EX_IOERR, EX_NO};
 use super::plan::{self, Phase};
 use super::store;
-use crate::call::Call;
-use crate::ere::digits;
-use crate::json;
 use crate::store::set::write_header;
+use fleet_base::call::Call;
+use fleet_base::ere::digits;
+use fleet_base::json;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -366,7 +366,7 @@ pub(super) fn behind(f: &Path, plan: &str, list: &[Phase], sib: &[&str]) -> Opti
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_secs() as i64);
-    if let (Some(qs), Some(m)) = (crate::clock::iso_epoch(&queued), mtime) {
+    if let (Some(qs), Some(m)) = (fleet_base::clock::iso_epoch(&queued), mtime) {
         if m < qs {
             return Some(
                 "is older than the item, so it is not the copy the item was filed from".into(),
@@ -382,7 +382,7 @@ pub(super) fn behind(f: &Path, plan: &str, list: &[Phase], sib: &[&str]) -> Opti
 #[cfg(test)]
 mod tests {
     use super::super::cli::run;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
@@ -422,7 +422,7 @@ mod tests {
                 .iter()
                 .map(|n| {
                     let num: String = n[1..].chars().take_while(char::is_ascii_digit).collect();
-                    let name = crate::json::quote(n);
+                    let name = fleet_base::json::quote(n);
                     format!(r#"{{"state":"open","name":{name},"n":{num}}}"#)
                 })
                 .collect();
@@ -445,7 +445,7 @@ mod tests {
                 &format!(
                     "slug: {slug}\nproject: game\n{after}plan: {}\nphases: {phases}\nphase_keys: [{}]\nqueued: 2026-12-06T10:00:00Z\n---\nphase\nafter: body\n",
                     self.plan,
-                    crate::json::quote(key)
+                    fleet_base::json::quote(key)
                 ),
             );
             f

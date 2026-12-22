@@ -3,8 +3,8 @@
 
 use super::cli::picks;
 use super::sys::{self, Env};
-use crate::clock;
 use agent_core::asks::{files, Ask, Scope};
+use fleet_base::clock;
 use std::collections::HashMap;
 use std::path::Path;
 

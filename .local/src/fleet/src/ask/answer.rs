@@ -437,7 +437,7 @@ pub(crate) fn setting(env: &Env, id: &str, words: &[String], board: bool) -> Res
     let refused = format!("agent-ask: {id} is still pending: its option {opt} sets {k} to {v}, and settings refused that");
     if board {
         // A server has no terminal: what settings said goes back with the refusal.
-        return match crate::output(run.stdin(std::process::Stdio::null())) {
+        return match fleet_base::output(run.stdin(std::process::Stdio::null())) {
             Ok(o) if o.status.success() => Ok(()),
             Ok(o) => {
                 let said = format!(
@@ -454,7 +454,7 @@ pub(crate) fn setting(env: &Env, id: &str, words: &[String], board: bool) -> Res
     }
     // As the bash ran it: stdin inherited and stdout on stderr live, so a prompt or a slow change
     // shows as it happens.
-    if crate::status(run.stdout(std::io::stderr())).is_ok_and(|s| s.success()) {
+    if fleet_base::status(run.stdout(std::io::stderr())).is_ok_and(|s| s.success()) {
         return Ok(());
     }
     Err(format!("{refused} (above)"))

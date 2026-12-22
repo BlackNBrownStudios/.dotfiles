@@ -21,7 +21,7 @@
 //! `\s` `char::is_whitespace`, and ascii_downcase ASCII only.
 
 use super::story::tag_end;
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::collections::{HashMap, HashSet};
 
 /// The words of `<!--`, `-->` and the dispatch template a body is cut at.

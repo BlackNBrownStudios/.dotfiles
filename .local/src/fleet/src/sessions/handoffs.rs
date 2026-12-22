@@ -2,8 +2,8 @@
 //! them (`carried_by`) and the landers among them (`item_landers`). Both read the pass's queue
 //! lines (q_row), one JSON object each.
 
-use crate::ere;
-use crate::json::{self, Value};
+use fleet_base::ere;
+use fleet_base::json::{self, Value};
 use std::cmp::Ordering;
 
 /// Whether comma list `own` (wrapped in commas) names `slug`.
@@ -36,7 +36,7 @@ fn held_close(v: &Value, own: &str, now: i64) -> bool {
     let ready = v
         .at("ready")
         .as_str()
-        .map_or(0, |r| crate::clock::from_utc_iso(r).unwrap_or(0));
+        .map_or(0, |r| fleet_base::clock::from_utc_iso(r).unwrap_or(0));
     v.at("state").as_str() == Some("queued")
         && slug.strip_suffix("-close").is_some_and(|s| names(own, s))
         && ready > now

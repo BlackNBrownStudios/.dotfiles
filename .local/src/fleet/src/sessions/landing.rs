@@ -8,9 +8,9 @@
 use super::git::{self, Base};
 use super::proof::{self, Claim, Head};
 use super::prs;
-use crate::json::{self, Value};
 use crate::queue::owners::Item;
 use agent_core::forge::remote;
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 /// Something lands open train `n` of `dir`'s repo: its own CI is not finished in the PR store
@@ -34,7 +34,7 @@ fn train_landing(key: &str, drivers: &str, dir: &str, n: &str) -> bool {
     else {
         return false;
     };
-    let sha = crate::sha1::hex(url.as_bytes());
+    let sha = fleet_base::sha1::hex(url.as_bytes());
     let file = Path::new(drivers).join(format!("driver-{}-{n}", &sha[..10]));
     let Ok(pid) = std::fs::read_to_string(file) else {
         return false;
@@ -350,7 +350,7 @@ pub fn pr_not_here(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn ask<'a>(own: &'a str, sid: &'a str, me: &'a str) -> Ask<'a> {
         Ask {

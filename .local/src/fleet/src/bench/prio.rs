@@ -19,8 +19,8 @@
 //! prio_origins and prio_defaults jq (P194).
 
 use super::events::row_source;
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::collections::HashMap;
 
 /// The record lines origins reads; any other line cannot change it.

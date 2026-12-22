@@ -6,8 +6,8 @@
 //! project-gaps --mix JSON                `<gap> <projects>` for each class under its min_live (fill.sh project_gaps)
 
 use super::op::{lines, Ops};
-use crate::call::{need, Call};
-use crate::json::{self, Value};
+use fleet_base::call::{need, Call};
+use fleet_base::json::{self, Value};
 
 pub(crate) const OPS: &Ops = &[
     ("item-sessions", &["--me"], 0, item_sessions_op),
@@ -129,7 +129,7 @@ fn project_gaps_op(c: &Call) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     fn items(text: &str) -> Vec<Value> {
         json::values(text)

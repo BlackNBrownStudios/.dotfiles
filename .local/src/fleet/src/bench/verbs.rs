@@ -8,8 +8,8 @@
 use super::forecast_verbs::{flow_verb, vs_verb, waits_verb};
 use super::{findings, findings_text, flow, records, routes, watch};
 use crate::front::Verb;
-use crate::json::Value;
 use crate::queue::add::env;
+use fleet_base::json::Value;
 use std::path::{Path, PathBuf};
 
 /// The verbs the front runs natively.
@@ -39,7 +39,7 @@ fn fail(e: &str) -> i32 {
 fn now() -> Result<i64, String> {
     match env("BENCH_NOW") {
         Some(v) => v.parse().map_err(|_| format!("BENCH_NOW is no epoch: {v}")),
-        None => Ok(crate::clock::now()),
+        None => Ok(fleet_base::clock::now()),
     }
 }
 
@@ -73,7 +73,7 @@ pub fn kpi_limits_at(file: &Path) -> Value {
     let kpi = if std::fs::File::open(file).is_err() {
         String::new()
     } else {
-        crate::front::settings()
+        fleet_base::checkout::settings()
             .and_then(|s| s.kpi_lines(file))
             .unwrap_or_else(|e| {
                 agent_core::settings::say("fleet-bench", &e);
@@ -154,14 +154,14 @@ fn findings_verb(args: &[String]) -> i32 {
             } else {
                 format!(" ({})", cost.text())
             };
-            let cell = |k: &str| crate::json::tsv_escape(&r.at(k).text());
+            let cell = |k: &str| fleet_base::json::tsv_escape(&r.at(k).text());
             println!(
                 "{:<8} {:<15} {:<24} {:<15} {}",
                 cell("decision_class"),
                 cell("rule"),
                 cell("scope"),
                 format!("since {}", flow::hm(r.at("episode"))),
-                cell("conclusion") + &crate::json::tsv_escape(&cost)
+                cell("conclusion") + &fleet_base::json::tsv_escape(&cost)
             );
         }
     }
@@ -249,7 +249,7 @@ fn health_rows(t: i64) -> Result<String, String> {
     let ask = |what: &str, extra: &[&str]| -> Result<String, String> {
         let mut words = cmd.split_whitespace();
         let mut c = std::process::Command::new(words.next().unwrap_or("sentinel-manifest"));
-        let out = crate::output(c.args(words).args(extra))
+        let out = fleet_base::output(c.args(words).args(extra))
             .map_err(|e| format!("health: cannot read the {what}: {e}"))?;
         if !out.status.success() {
             let err = String::from_utf8_lossy(&out.stderr);

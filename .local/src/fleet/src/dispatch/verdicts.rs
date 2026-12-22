@@ -13,10 +13,10 @@
 //! verdict-errors --reason R --call ID --policy SIG < rows   an error verdict line for each row (verdicts.sh)
 
 use super::op::{json_of, lines, text_out, Ops};
-use crate::call::{emit, need, Call};
-use crate::clock;
-use crate::ere::Ere;
-use crate::json::{self, Value};
+use fleet_base::call::{emit, need, Call};
+use fleet_base::clock;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::path::Path;
 
 /// jq's `a + b` where `b` is an object: null is `b`, an object takes each key of `b`.

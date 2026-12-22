@@ -1,7 +1,7 @@
 //! The outcomes store's newest line per session (`<dir>/<project>/<YYYY-MM>.jsonl`), the one fold
 //! fleet-bench and day-log read a day's sessions by.
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -135,7 +135,7 @@ pub fn newest(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     #[test]
     fn files_are_the_c_glob_of_project_months() {

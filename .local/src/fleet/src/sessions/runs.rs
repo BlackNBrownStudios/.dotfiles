@@ -8,8 +8,8 @@
 use super::git::{self, land, nonempty, pass_fill};
 pub use super::pass::Pass;
 use super::prs;
-use crate::ere::Ere;
-use crate::json::{self, Value};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -82,7 +82,7 @@ pub fn main_runs(sync: &str, repo: &str, branch: Option<&str>) -> Result<String,
     if let Some(b) = branch {
         cmd.args(["--branch", b]);
     }
-    let out = crate::output(&mut cmd).map_err(|e| (1, e.to_string()))?;
+    let out = fleet_base::output(&mut cmd).map_err(|e| (1, e.to_string()))?;
     let why = String::from_utf8_lossy(&out.stderr).into_owned();
     match out.status.code() {
         Some(0) => {}
@@ -349,7 +349,7 @@ fn job_ids(jobs: &str) -> impl Iterator<Item = &str> {
 
 /// gh's answer in `dir`'s repo (`cd dir && gh api <path> -q <q>`), None when gh fails.
 fn gh_api(dir: &str, path: &str, q: &str) -> Option<String> {
-    let out = crate::output(
+    let out = fleet_base::output(
         Command::new("gh")
             .args(["api", path, "-q", q])
             .current_dir(dir)
@@ -407,7 +407,7 @@ fn job_facts(p: &Pass, dir: &str, id: &str) -> Option<Value> {
 /// The job's facts pass pr-ci.sh's `job_unstarted` (failed having run no step): a bridge until
 /// that lib is ported, so the rule stays in its one home, which infra reads too (ar-8513).
 fn job_unstarted(lib: &str, facts: &Value) -> bool {
-    let child = crate::spawn(
+    let child = fleet_base::spawn(
         Command::new("bash")
             .args([
                 "-c",

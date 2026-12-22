@@ -5,9 +5,9 @@
 use super::git::{self, Base};
 use super::prs::{is_ancestor, re_quote};
 use super::prs_store::{each, field, values};
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use agent_core::forge::remote;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::io::{BufRead, BufReader};
 
 /// The lines of each `## Phases` section, its closing `## ` heading included (sed's
@@ -380,7 +380,7 @@ pub fn own_prs(q: &str, own: &str, session_prs: &str, repo: &str) -> Vec<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     const PLAN: &str = "# p\n## Goal\n#7 here is not phases\n## Phases\n- [x] P1 #12 landed\n- [ ] other/repo#30\n## Results\n#40 heading line\n#41 after\n";
 

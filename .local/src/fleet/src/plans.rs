@@ -3,8 +3,8 @@
 //! as done, `- [ ]` does not; only unindented items are phases. A superseded plan's open phases
 //! are another plan's now: they count as done and list as deferred.
 
-use crate::ere::{self, Ere};
-use crate::json::{self, Value};
+use fleet_base::ere::{self, Ere};
+use fleet_base::json::{self, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
@@ -722,7 +722,7 @@ pub fn open(file: &str, home: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn plan(s: &Scratch, name: &str, body: &str) -> String {
         let p = s.0.join(name);

@@ -5,9 +5,9 @@
 //! dropping its series and a boolean written 1 or 0.
 
 use super::vals::items;
-use crate::clock;
-use crate::json::{self, Value};
-use crate::promtext::{gauge, Series};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
+use fleet_base::promtext::{gauge, Series};
 
 /// `vals::each` with the error naming what was iterated.
 fn each_of<'a>(v: &'a Value, what: &str) -> Result<Vec<&'a Value>, String> {

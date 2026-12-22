@@ -158,7 +158,7 @@ pub fn skip_op(ctx: &Ctx, words: &[String]) -> i32 {
 mod tests {
     use super::*;
     use crate::shepherd::cli::tests::ctx;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn nearest_prefers_both_ends_of_an_elided_line_and_lists_ties() {

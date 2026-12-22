@@ -242,7 +242,7 @@ enum Item {
 fn item_field(env: &Env, slug: &str, key: &str) -> String {
     let q = env.ctx.s("AGENT_ASK_QUEUE_CMD");
     let r = sys::run(&sys::with(q, &["show", slug, "--json"]), &Opt::quiet());
-    crate::json::parse(&r.out)
+    fleet_base::json::parse(&r.out)
         .and_then(|v| v.at(key).as_str().map(str::to_string))
         .unwrap_or_default()
 }

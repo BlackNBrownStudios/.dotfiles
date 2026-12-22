@@ -18,7 +18,7 @@ const OPEN: [&str; 3] = ["queued", "running", "review"];
 fn keep_days() -> Result<u64, String> {
     let v = match std::env::var("AGENT_HANDOFF_KEEP_D") {
         Ok(v) if !v.is_empty() => v,
-        _ => crate::front::settings()?.get(KEY)?,
+        _ => fleet_base::checkout::settings()?.get(KEY)?,
     };
     v.trim().parse().ok().filter(|n| *n > 0).ok_or(format!(
         "{KEY} {v:?} is not a whole number above 0 (AGENT_HANDOFF_KEEP_D wins)"
@@ -75,7 +75,7 @@ pub fn prune(note: &str, queue: &Path) {
     let keep = match keep_days() {
         Ok(k) => k,
         Err(why) => {
-            crate::call::say("agent-queue", &format!("{why}; no handoff note pruned"));
+            fleet_base::call::say("agent-queue", &format!("{why}; no handoff note pruned"));
             return;
         }
     };
@@ -88,7 +88,7 @@ pub fn prune(note: &str, queue: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn aged(p: &Path, days: u64) {
         let t = SystemTime::now() - Duration::from_secs(days * 86_400);

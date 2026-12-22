@@ -7,7 +7,7 @@
 //!
 //! Until `run`'s Langfuse push is native (P11), session-outcomes.sh sums the same terms for it.
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 /// Each term's weight, the path of its count in the row, and its words. The sum and the words both
 /// come from this list, so they always agree.

@@ -15,8 +15,8 @@ use super::band2::each_text;
 use super::{first_at, flags_only, json_flag, print, print_lines, stdin_values, Call, Fail};
 use crate::bench::chain_view;
 use crate::bench::pipeline::view;
-use crate::call::need;
-use crate::json::Value;
+use fleet_base::call::need;
+use fleet_base::json::Value;
 
 /// Band 2 then band 4, as one dispatch arm.
 pub(super) fn ops(c: &Call) -> Result<bool, Fail> {

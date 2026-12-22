@@ -5,7 +5,7 @@
 use super::super::bucket::Rule;
 use super::super::health::{self, Activity, Rules};
 use super::{exactly, need, only, pass_with, put, whole, words};
-use crate::call::{emit, Call};
+use fleet_base::call::{emit, Call};
 
 /// The flags of main health's rules (`health::Rules`) collect takes beside the pass's.
 pub(super) const RULE_FLAGS: &[&str] = &["--partial", "--stale-hours", "--deploy-probes"];

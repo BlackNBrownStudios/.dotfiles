@@ -5,8 +5,8 @@
 
 use super::{flags_only, need, print, whole, Fail};
 use crate::bench::worktrees;
-use crate::call::Call;
 use crate::hosts::{self, Cfg};
+use fleet_base::call::Call;
 use std::path::Path;
 
 pub(super) fn op(c: &Call) -> Result<i32, Fail> {

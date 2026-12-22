@@ -5,9 +5,10 @@
 //! Exit: 0 done (the answer on stdout, none when there is none); 1 a refusal as die said it
 //! (`agent-queue: <why>` on stderr) or a map that cannot be read; 64 a bad call.
 
+use super::cli::QueueCall;
 use super::{hold, store, writers};
-use crate::call::Call;
-use crate::json::{self, Value};
+use fleet_base::call::Call;
+use fleet_base::json::{self, Value};
 use std::io::Read;
 use std::path::Path;
 
@@ -349,7 +350,7 @@ pub fn op(c: &Call) -> Option<Result<i32, String>> {
 mod tests {
     use super::*;
     use crate::queue::writers::fixture::{item, world};
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn snap(items: &[(&str, &str, &str)]) -> Vec<Row> {
         let body: Vec<String> = items

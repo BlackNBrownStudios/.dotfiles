@@ -6,7 +6,7 @@ use super::story::{
 };
 use super::writers::row_shaped;
 use super::{hold, store};
-use crate::json::Value;
+use fleet_base::json::Value;
 use project_map::Registry;
 use std::path::Path;
 
@@ -580,7 +580,7 @@ pub fn link_row(
 /// on its own `start` as before.
 pub fn is_epic_row(n: &dyn Notes, project: &str, id: &str) -> bool {
     board_feed(n, id)
-        .and_then(|f| crate::json::parse(&f))
+        .and_then(|f| fleet_base::json::parse(&f))
         .is_some_and(|v| {
             v.at("rows").items().iter().any(|r| {
                 r.at("project").as_str() == Some(project)
@@ -662,7 +662,7 @@ mod tests {
     use super::*;
     use crate::queue::storytest::{reg, Fake};
     use crate::queue::writers::fixture::{done, world};
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     fn filing<'a>() -> Filing<'a> {
         Filing {

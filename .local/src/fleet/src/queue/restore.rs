@@ -19,8 +19,8 @@ use super::reopen::{colon, owners_free, CLOSE_DROPS, RETURN_DROPS};
 use super::setrows::{agent_lane, split};
 use super::setverbs::{exclusive, find, transition};
 use super::{hold, store, writers};
-use crate::clock;
 use crate::store::set::{pair, Pair};
+use fleet_base::clock;
 use std::path::{Path, PathBuf};
 
 const RESTORE_USAGE: &str = "usage: agent-queue restore <slug> [--why <text>]";

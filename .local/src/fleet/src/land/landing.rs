@@ -15,7 +15,8 @@ fn entry() -> Result<PathBuf, String> {
     if let Some(p) = std::env::var_os("AGENT_LAND_ENTRY").filter(|p| !p.is_empty()) {
         return Ok(p.into());
     }
-    let exe = front::own_exe().map_err(|e| format!("cannot resolve its own path: {e}"))?;
+    let exe =
+        fleet_base::checkout::own_exe().map_err(|e| format!("cannot resolve its own path: {e}"))?;
     Ok(front::bash_dir(&exe, "agent-land")?.join("agent-land"))
 }
 
@@ -29,7 +30,7 @@ pub fn land(pr: &str, slug: &str) -> i32 {
             return EX_CONFIG;
         }
     };
-    let ran = crate::status(
+    let ran = fleet_base::status(
         Command::new(&entry)
             .args([pr, "--item", slug, "--ran-checks"])
             .stdin(Stdio::null()),

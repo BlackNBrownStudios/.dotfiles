@@ -5,8 +5,8 @@
 //! item-cause --fallback KEY              an item's JSON -> the cause an ask about it is keyed by (adopt.sh, settle.sh)
 
 use super::op::Ops;
-use crate::call::{emit, need};
-use crate::json::{self, Value};
+use fleet_base::call::{emit, need};
+use fleet_base::json::{self, Value};
 
 /// The ids a draft project's board (`<id>\t<row text>` lines) dispatches, in board
 /// order: its stage rollup rows and every row under one by `#of/`, however deep. A rollup is an
@@ -130,7 +130,7 @@ pub(crate) const OPS: &Ops = &[("item-cause", &["--fallback"], 0, |c| {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json;
+    use fleet_base::json;
 
     #[test]
     fn a_draft_board_dispatches_its_open_rollups_and_every_row_under_one() {

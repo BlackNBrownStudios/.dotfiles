@@ -8,7 +8,7 @@
 //! one `route` line.
 
 use super::op::route;
-use crate::call::{front, Call};
+use fleet_base::call::{front, Call};
 
 mod bash_fns;
 
@@ -57,7 +57,7 @@ pub fn run(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn args(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
@@ -202,8 +202,8 @@ mod tests {
             &stamp,
             &format!(
                 "{} {}\n",
-                crate::clock::local_iso_week(crate::clock::now()),
-                crate::clock::now()
+                fleet_base::clock::local_iso_week(fleet_base::clock::now()),
+                fleet_base::clock::now()
             ),
         );
         let st = stamp.to_str().unwrap();
@@ -222,7 +222,10 @@ mod tests {
             64
         );
         let ends = s.0.join("ends.tsv");
-        write(&ends, &format!("r\tgo\t{}\n", crate::clock::now() + 600));
+        write(
+            &ends,
+            &format!("r\tgo\t{}\n", fleet_base::clock::now() + 600),
+        );
         let e = ends.to_str().unwrap();
         assert_eq!(run(&args(&["provider-hold", "--ends", e, "go"])), 0);
         assert_eq!(run(&args(&["provider-hold", "--ends", e, "nim"])), 1);

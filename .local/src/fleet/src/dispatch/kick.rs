@@ -18,10 +18,10 @@
 
 use super::worker;
 use crate::ask::sys::{run, Opt};
-use crate::call::{emit, say};
-use crate::clock;
 use crate::hosts;
-use crate::json::{self, index, pct, Value};
+use fleet_base::call::{emit, say};
+use fleet_base::clock;
+use fleet_base::json::{self, index, pct, Value};
 
 /// The kick unit's activity log on the host this runs on: logrotate's rotated generations, then the
 /// live one, as one gzip stream, so a peer's history crosses ssh compressed. The state dir is the

@@ -16,7 +16,7 @@ use crate::bench::chain_local::{self as chain, Local};
 use crate::bench::kpi_logs::{self, CloseStart};
 use crate::bench::{canary as can, items, kpi, prio, prom, sample, scorecard};
 use crate::bench::{vals, waits};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 /// The ops; false for an op that is not one.
 pub(super) fn op(c: &Call) -> Result<bool, Fail> {
@@ -442,7 +442,7 @@ fn dream(
     let Some(text) = lossy(trial) else {
         return say(&format!("no sweeps recorded yet ({trial})"), 0);
     };
-    let since = crate::clock::utc_z(ago)[..10].to_string();
+    let since = fleet_base::clock::utc_z(ago)[..10].to_string();
     let (snap, warn) = can::snapshots(need(c, "--tokens-dir")?, &since);
     let live = lossy(need(c, "--live")?)
         .and_then(|t| json::parse(&t))
@@ -467,7 +467,7 @@ fn shepherd(
     let Some(text) = lossy(passes) else {
         return say(&format!("no {passes}"), 1);
     };
-    let since = crate::clock::utc_z(ago)[..16].replacen('T', " ", 1);
+    let since = fleet_base::clock::utc_z(ago)[..16].replacen('T', " ", 1);
     match can::shepherd(&text, &since, days) {
         Ok(rows) => out(&rows, json, can::shepherd_line).map(|()| 0),
         Err(e) => say(&e, 1),

@@ -21,10 +21,10 @@ use super::git::pass_fill;
 use super::handed::joined;
 use super::own_prs::inflight_done;
 use super::pass::Pass;
-use crate::ere::Ere;
-use crate::json::{self, Value};
 use crate::links_rules::row_plan;
 use crate::queue::owners::{strip_icase, token, Item};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 
 /// The open rows of a `notes board --json` feed.
 fn open_rows(board: &Value) -> impl Iterator<Item = &Value> {
@@ -320,7 +320,7 @@ pub fn plan_items(p: &Pass, row: &Row, plj: &str, home: &str) -> String {
 mod tests {
     use super::super::fills::tests::pass;
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     const PLJ: &str = r#"[{"n":1,"name":"Phase 1. Base","state":"done"},{"n":2,"name":"Phase 2: Tailnet up","state":"open"},{"n":3,"name":"Phase 3 Docs","state":"open"}]"#;
 

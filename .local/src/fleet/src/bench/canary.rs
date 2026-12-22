@@ -8,7 +8,7 @@ use super::kpi::{self, graded, put, ratio, Canary, Obj};
 use super::models;
 use super::reds::key;
 use super::vals::{add, cnt, entry_key, items, round1, round2, s};
-use crate::json::{self, or_dash, Value};
+use fleet_base::json::{self, or_dash, Value};
 use std::collections::HashMap;
 
 /// `(.by_session // [])[] | {sid, usd}` of one cost document (a token snapshot's fleet_cost, or

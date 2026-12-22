@@ -4,8 +4,8 @@
 
 use super::{sys, worker};
 use crate::ask::sys::{run, Opt};
-use crate::call::{emit, say};
 use crate::hosts;
+use fleet_base::call::{emit, say};
 
 fn lease() -> String {
     worker::setting("FLEET_LEASE", || "fleet-lease".into())

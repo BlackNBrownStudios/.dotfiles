@@ -10,8 +10,8 @@ use super::{
 };
 use crate::store::set;
 use crate::store::text::oneline;
-use crate::{clock, json};
 use agent_core::asks::{files, Ask, Scope};
+use fleet_base::{clock, json};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -69,7 +69,7 @@ pub fn rejudge(env: &Env, file: &Path, guard: Option<&str>) -> String {
     let rc = match guard {
         Some(reason) => judge::guarded(env, file, reason),
         None => {
-            let exe = crate::front::own_exe()
+            let exe = fleet_base::checkout::own_exe()
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_else(|_| "agent-ask".into());
             sys::run(
@@ -1387,8 +1387,8 @@ mod tests {
     }
 
     /// An env over a scratch store holding pending ask `id` in `demo`, PARK_DAYS from `conf`.
-    fn park_env(s: &crate::test_util::Scratch, conf: &str) -> Env {
-        use crate::test_util::{logging_stub, write};
+    fn park_env(s: &fleet_base::test_util::Scratch, conf: &str) -> Env {
+        use fleet_base::test_util::{logging_stub, write};
         write(
             &s.0.join("asks/demo/A1.md"),
             "id: A1\nproject: demo\nstatus: pending\nquestion: go?\n",
@@ -1410,7 +1410,7 @@ mod tests {
 
     #[test]
     fn park_with_parks_a_pending_ask_for_its_park_days_and_refuses_the_rest() {
-        let s = crate::test_util::Scratch::new("park");
+        let s = fleet_base::test_util::Scratch::new("park");
         let env = park_env(&s, "PARK_DAYS=\"normal=3\"\n");
         let said = |id: &str, env: &Env| {
             let mut lines = Vec::new();
@@ -1438,7 +1438,7 @@ mod tests {
         assert_eq!(rc, 1);
         assert!(said_out.contains("only a pending ask parks"), "{said_out}");
         assert_eq!(said("NOPE", &env).0, 1);
-        let s2 = crate::test_util::Scratch::new("park-bad");
+        let s2 = fleet_base::test_util::Scratch::new("park-bad");
         let bad = park_env(&s2, "PARK_DAYS=\"normal=abc\"\n");
         let (rc, said_out) = said("A1", &bad);
         assert_eq!(rc, 2);

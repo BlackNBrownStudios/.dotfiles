@@ -11,9 +11,9 @@
 
 use super::sys::{self, TOOL};
 use crate::ask::sys::{run, Opt};
-use crate::call::say;
 use crate::queue::moveverbs::Ends;
 use crate::runtypes::RunTypes;
+use fleet_base::call::say;
 
 const WHY_MAX: usize = 200; // mechanism: the bash's `cut -c1-200`, one line of a note
 
@@ -36,7 +36,7 @@ pub fn canary_close_verb(args: &[String]) -> i32 {
     };
     let raw = sys::queue_read(&["show", slug, "--json"]);
     let it = (raw.ok() && !raw.out.is_empty())
-        .then(|| crate::json::parse(&raw.out))
+        .then(|| fleet_base::json::parse(&raw.out))
         .flatten();
     let Some(it) = it else {
         say(TOOL, &format!("canary-close: no queue item {slug}"));
@@ -122,7 +122,9 @@ fn by_verdict(slug: &str) -> i32 {
 
 /// lib/end-reasons.conf, the one copy of the end lists, beside this checkout's bash.
 fn ends() -> Option<Ends> {
-    let p = crate::front::local().ok()?.join("lib/end-reasons.conf");
+    let p = fleet_base::checkout::local()
+        .ok()?
+        .join("lib/end-reasons.conf");
     match std::fs::read_to_string(&p) {
         Ok(t) => Some(Ends::parse(&t)),
         Err(e) => {

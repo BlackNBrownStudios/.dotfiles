@@ -18,8 +18,8 @@
 use super::{say, tree, Env};
 use crate::bench::harvest;
 use crate::bench::records::{self, Harvest};
-use crate::ere::Ere;
-use crate::json::{self, Value};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 

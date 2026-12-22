@@ -199,7 +199,7 @@ pub fn dead(why: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn ask(status: &str, answer: Option<&str>, options: Option<&str>) -> String {
         let mut t = format!("---\nid: X1\nstatus: {status}\n");

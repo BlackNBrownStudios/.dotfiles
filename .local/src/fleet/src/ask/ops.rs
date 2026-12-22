@@ -18,12 +18,12 @@ fn lines(v: Vec<String>) -> String {
     v.iter().map(|l| format!("{l}\n")).collect()
 }
 
-fn rest(c: &crate::call::Call) -> Vec<String> {
+fn rest(c: &fleet_base::call::Call) -> Vec<String> {
     c.words.clone()
 }
 
 /// The verbs, then the steps (`steps`); the last table owns the error.
-pub fn table(c: &crate::call::Call) -> Result<Out, String> {
+pub fn table(c: &fleet_base::call::Call) -> Result<Out, String> {
     match c.op.as_str() {
         "judge" => {
             let id = c.word(0, "an id")?;
@@ -73,7 +73,7 @@ fn told(r: super::state::Said) -> Out {
 
 /// The answer and delivery verbs (answer.rs, relay.rs, settle.rs,
 /// deliver.rs, reopen.rs).
-fn answers(c: &crate::call::Call) -> Result<Out, String> {
+fn answers(c: &fleet_base::call::Call) -> Result<Out, String> {
     let w = |i: usize| c.words.get(i).map_or("", String::as_str);
     match c.op.as_str() {
         "answer" => Ok((String::new(), relay::cli(&env()?, &rest(c)))),
@@ -102,7 +102,7 @@ fn answers(c: &crate::call::Call) -> Result<Out, String> {
 }
 
 /// The step judge-eval calls: the live rules.
-fn steps(c: &crate::call::Call) -> Result<Out, String> {
+fn steps(c: &fleet_base::call::Call) -> Result<Out, String> {
     match c.op.as_str() {
         "live-rules" => {
             let env = env()?;

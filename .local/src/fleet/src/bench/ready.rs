@@ -4,8 +4,8 @@
 //! The sightings are the orphan count's (orphans.rs), in `DIR/chain.ready.tsv`.
 
 use crate::bench::orphans::{self, Sight};
-use crate::clock::epoch;
-use crate::json::{self, Value};
+use fleet_base::clock::epoch;
+use fleet_base::json::{self, Value};
 use std::fs;
 use std::path::Path;
 
@@ -135,7 +135,7 @@ pub fn reds(i: &Inputs, bound: f64) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     const T0: i64 = 1_797_600_000;
 
@@ -148,7 +148,7 @@ mod tests {
     }
 
     fn room_at(at: i64, live: u32, target: u32) -> Option<Value> {
-        let ts = crate::clock::utc_iso(at);
+        let ts = fleet_base::clock::utc_iso(at);
         json::parse(&format!(
             r#"{{"ts":"{ts}","live":{live},"target":{target}}}"#
         ))

@@ -12,10 +12,10 @@
 
 use super::launch::harness_map;
 use super::op::{int, item, json_of, line, lines, text_out, Ops};
-use crate::call::{emit, need, Call};
-use crate::ere::word_char;
-use crate::json::Value;
 use crate::kinds::{kind_ok, read_kinds};
+use fleet_base::call::{emit, need, Call};
+use fleet_base::ere::word_char;
+use fleet_base::json::Value;
 use std::collections::{BTreeSet, HashMap};
 
 /// The item's points: its board row's now (`points`, which runnable joins from the board), else the
@@ -90,7 +90,7 @@ pub fn no_diff_kind(first: &[u8]) -> &'static str {
 /// with a harness is skipped.
 pub fn harnesses(conf: &Value, runs: &str) -> Vec<String> {
     let mut last: std::collections::HashMap<&str, String> = std::collections::HashMap::new();
-    let parsed: Vec<Value> = runs.lines().filter_map(crate::json::parse).collect();
+    let parsed: Vec<Value> = runs.lines().filter_map(fleet_base::json::parse).collect();
     for r in &parsed {
         let (Some("trainee"), Some(h)) = (r.at("lane").as_str(), r.at("harness").as_str()) else {
             continue;
@@ -150,7 +150,7 @@ Before you stop, the worktree holds one of two things: your edits, or a file nam
 pub fn offer(conf: &Value, hs: &Value, v: &Value, runs: &str, n: i64, cands: &Value) -> Value {
     let class = v.at("class").as_str().filter(|c| !c.is_empty());
     let mut units: HashMap<String, [BTreeSet<[String; 2]>; 2]> = HashMap::new();
-    for r in runs.lines().filter_map(crate::json::parse) {
+    for r in runs.lines().filter_map(fleet_base::json::parse) {
         let s = |k: &str| r.at(k).as_str().unwrap_or("").to_string();
         let (pair, o) = (format!("{}:{}", s("harness"), s("ran")), s("outcome"));
         if s("lane") != "trainee" || class != Some(s("class").as_str()) || o.is_empty() {
@@ -176,7 +176,7 @@ pub fn offer(conf: &Value, hs: &Value, v: &Value, runs: &str, n: i64, cands: &Va
     let all = conf.at("candidates").items();
     let pool: Vec<&Value> = all.iter().filter(trains).collect();
     let mut out: Vec<Value> = Vec::new();
-    for g in crate::json::group_by(pool, |c| c.at("harness").clone()) {
+    for g in fleet_base::json::group_by(pool, |c| c.at("harness").clone()) {
         let most = g.iter().map(rank).max();
         let pick: Vec<&Value> = g.into_iter().filter(|c| Some(rank(c)) == most).collect();
         let mut c = pick[n.rem_euclid(pick.len() as i64) as usize].clone();
@@ -231,7 +231,7 @@ fn no_diff_kind_op(c: &Call) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     fn v(s: &str) -> Value {
         parse(s).unwrap()

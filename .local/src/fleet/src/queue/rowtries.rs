@@ -4,7 +4,7 @@
 //! (settleafter.rs), and dispatch's own hold reads the same rule (dispatch/records.rs in_force).
 
 use crate::dispatch_conf::{verdicts_file, Conf};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 /// A row: its project, lane and key, and the item whose own end a try leaves out ("" for none).
 struct Row<'a> {

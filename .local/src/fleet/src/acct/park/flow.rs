@@ -110,7 +110,7 @@ fn find_server(env: &Env, r: &mut Run) -> Result<(), i32> {
             .into_iter()
             .filter(|s| {
                 if r.pane_t.is_empty() {
-                    agent_core::tmux::has_session(s, &r.session, crate::status)
+                    agent_core::tmux::has_session(s, &r.session, fleet_base::status)
                 } else {
                     sys::pane_session(s, &r.pane_t).is_some()
                 }
@@ -128,7 +128,7 @@ fn find_server(env: &Env, r: &mut Run) -> Result<(), i32> {
             .ok_or_else(|| r.refuse(&format!("no such pane on server {}", r.server)))?;
         r.session = s;
     }
-    if !agent_core::tmux::has_session(&r.server, &r.session, crate::status) {
+    if !agent_core::tmux::has_session(&r.server, &r.session, fleet_base::status) {
         return Err(r.refuse(&format!("no such session on server {}", r.server)));
     }
     if !r.window.is_empty() && !sys::has_window(&r.server, &r.session, &r.window) {

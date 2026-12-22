@@ -1,6 +1,6 @@
 //! lib/lane-runs.jq's fold of a run log, shared by fleet-bench and fleet-dispatch.
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::collections::HashMap;
 
 /// lib/lane-runs.jq's `lane_runs` over a run log's text: one row per run id, the newest `rated`

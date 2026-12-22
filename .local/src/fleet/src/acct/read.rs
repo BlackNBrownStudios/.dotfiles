@@ -25,8 +25,8 @@
 //! none, makes the source unread, so it blocks instead of being paced on a guess. A window whose
 //! reset has passed reads as unused, with no reset until a rollout says when.
 
-use crate::clock;
-use crate::json::{self, Value};
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::cmp::Ordering;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -416,7 +416,7 @@ pub fn refused_since(dir: &Path, cache: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
     use std::time::Duration;
 
     const NOW: f64 = 1_800_000_000.0;

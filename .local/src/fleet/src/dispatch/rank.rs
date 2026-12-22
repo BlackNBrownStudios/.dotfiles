@@ -13,9 +13,9 @@
 
 use super::op::Ops;
 use super::rollup::s;
-use crate::call::{emit, need};
-use crate::ere::Ere;
-use crate::json::{self, Value};
+use fleet_base::call::{emit, need};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 
 pub(super) const OPS: &Ops = &[("rank-fields", &["--today", "--missing"], 0, |c| {
     let today = Today::new(need(c, "--today")?)?;

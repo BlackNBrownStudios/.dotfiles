@@ -24,7 +24,7 @@ use super::planscan::{self, PhaseRow};
 use super::setrows;
 use super::store;
 use super::story;
-use crate::json;
+use fleet_base::json;
 use std::path::Path;
 
 /// A queued item (by slug) or an open board row (by id) whose phase the plan lost.
@@ -269,7 +269,7 @@ impl Run<'_> {
         let args = [key, "--as", "moot", "--why", why].map(str::to_string);
         match cancelverbs::drop(&args) {
             0 => {}
-            crate::call::EX_TEMPFAIL => return Err(crate::call::EX_TEMPFAIL),
+            fleet_base::call::EX_TEMPFAIL => return Err(fleet_base::call::EX_TEMPFAIL),
             _ => {
                 return Err(addops::die(format!(
                     "{key} was not dropped (above), and {why} (nothing was added)"

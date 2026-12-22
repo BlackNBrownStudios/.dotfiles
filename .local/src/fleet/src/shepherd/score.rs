@@ -5,9 +5,9 @@
 use super::receipts::Keyer;
 use super::rows::s;
 use super::{sys, Ctx};
-use crate::ere::Ere;
-use crate::json::Value;
 use crate::proof::{Env, Watch};
+use fleet_base::ere::Ere;
+use fleet_base::json::Value;
 use std::path::Path;
 
 /// The first eight characters of a session id, as every message names a pass.
@@ -20,7 +20,7 @@ fn entries(tp: &Path) -> Option<Vec<Value>> {
     let body = std::fs::read_to_string(tp).ok()?;
     body.lines()
         .filter(|l| !l.trim().is_empty())
-        .map(crate::json::parse)
+        .map(fleet_base::json::parse)
         .collect()
 }
 
@@ -52,7 +52,7 @@ pub fn conversation(id: &str, since: i64) -> String {
         .filter_map(|e| {
             let human = s(e.at("type")) == "user" && s(e.at("turnOrigin")) == "human";
             let text = said(e);
-            let at = crate::clock::jq_epoch(s(e.at("timestamp"))).unwrap_or(0);
+            let at = fleet_base::clock::jq_epoch(s(e.at("timestamp"))).unwrap_or(0);
             (human || (s(e.at("type")) == "assistant" && !text.is_empty()))
                 .then_some((human, text, at))
         })
@@ -93,7 +93,7 @@ fn tool_log(tp: &Path) -> String {
     let body = std::fs::read_to_string(tp).unwrap_or_default();
     let mut lines = Vec::new();
     let mut last = None;
-    for e in body.lines().filter_map(crate::json::parse) {
+    for e in body.lines().filter_map(fleet_base::json::parse) {
         if s(e.at("type")) != "assistant" {
             continue;
         }
@@ -153,7 +153,7 @@ pub fn score_pass(
         short(id),
         (sys::now() - start) / 60
     );
-    let stamp = crate::clock::utc_z(start)[..16].replacen('T', " ", 1);
+    let stamp = fleet_base::clock::utc_z(start)[..16].replacen('T', " ", 1);
     let cols = lane_cols(ctx, id, start, tp.as_deref(), due);
     let _ = sys::append(
         &ctx.ledger.join("passes.tsv"),
@@ -207,7 +207,7 @@ fn pass_cost(ctx: &Ctx, id: &str, start: i64, tp: Option<&Path>) {
     } else {
         String::new()
     };
-    let v = crate::json::parse(&usage);
+    let v = fleet_base::json::parse(&usage);
     let cost = v.as_ref().map_or(0.0, |v| v.at("cost_usd").f());
     if cost <= 0.0 {
         let src = match v.as_ref().map(|v| v.at("usage_source")) {
@@ -350,7 +350,7 @@ pub fn lane_cols(ctx: &Ctx, id: &str, start: i64, tp: Option<&Path>, due: &str) 
 mod tests {
     use super::*;
     use crate::shepherd::cli::tests::ctx;
-    use crate::test_util::Scratch;
+    use fleet_base::test_util::Scratch;
 
     #[test]
     fn a_missed_line_is_kinded_by_its_key_prefix_else_its_first_word() {

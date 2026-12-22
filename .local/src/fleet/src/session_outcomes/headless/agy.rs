@@ -2,9 +2,9 @@
 //! fleet-dispatch's item claims).
 
 use super::{files, of_class, project, Command, Did};
-use crate::ere::Ere;
-use crate::json::{self, count, tonumber, Value};
 use agent_core::transcript::Commands;
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, count, tonumber, Value};
 use std::path::Path;
 
 /// The tools that write a file.

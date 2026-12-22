@@ -22,11 +22,11 @@ pub mod join;
 pub mod reads;
 mod workers;
 
-use crate::call::{self, Call};
 use crate::dispatch::{ladder, sys};
 use crate::front::Verb;
-use crate::json::{self, Value};
 use crate::outcome_rows::{self, account_dir, NAME};
+use fleet_base::call::{self, Call};
+use fleet_base::json::{self, Value};
 
 pub const TOOL: &str = "agentctl-session-outcomes";
 
@@ -74,7 +74,7 @@ fn warn(msg: &str) {
 
 fn print(rows: &[Value]) {
     if !rows.is_empty() {
-        call::emit(crate::jsonl::text(rows));
+        call::emit(fleet_base::jsonl::text(rows));
     }
 }
 

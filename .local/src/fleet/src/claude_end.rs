@@ -4,8 +4,8 @@
 //! without one front's module closure taking in the other's. Its tests are in sessions::stops,
 //! beside the transcript fixtures they share.
 
-use crate::ere::Ere;
-use crate::json::{self, Value};
+use fleet_base::ere::Ere;
+use fleet_base::json::{self, Value};
 
 /// How a transcript says its session ended: `provider` (an `API Error: <code>` line) or `limit`
 /// (the plan's usage limit), the code (empty for a limit) and the minute it said so.

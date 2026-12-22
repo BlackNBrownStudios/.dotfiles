@@ -7,9 +7,9 @@
 //! (`queue`), as every landing does (land/landing.rs).
 
 use crate::ask::sys::{run, Opt, Ran};
-use crate::call::say;
-use crate::json::{self, Value};
 use crate::kept::Call;
+use fleet_base::call::say;
+use fleet_base::json::{self, Value};
 use std::path::PathBuf;
 
 pub const TOOL: &str = "fleet-dispatch";
@@ -79,7 +79,7 @@ pub fn harnesses() -> String {
 /// DISPATCH_RUN_TYPES: the run-type profiles, the checkout's own file by default (run-types.sh).
 pub fn run_types() -> String {
     var("DISPATCH_RUN_TYPES").unwrap_or_else(|| {
-        crate::front::local()
+        fleet_base::checkout::local()
             .map(|l| l.join("../.config/fleet-dispatch/run-types.json"))
             .unwrap_or_default()
             .display()
@@ -135,7 +135,7 @@ pub fn conf(keys: &[&str]) -> Result<Vec<String>, i32> {
         .unwrap_or_else(|| under_home(".config/agentctl/agents/fleet-dispatch.conf"));
     let mut pairs: Vec<(String, String)> = vec![];
     if keys.iter().any(|k| std::env::var_os(k).is_none()) {
-        let s = crate::front::settings().map_err(|e| {
+        let s = fleet_base::checkout::settings().map_err(|e| {
             say(TOOL, &e);
             EX_CONFIG
         })?;

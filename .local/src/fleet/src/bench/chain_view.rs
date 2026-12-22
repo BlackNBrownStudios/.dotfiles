@@ -4,7 +4,7 @@
 
 use super::chain::ownerless;
 use super::reds::key as idx;
-use crate::json::{join_cell, num, Value};
+use fleet_base::json::{join_cell, num, Value};
 
 /// chain_notes' `ownerless_running: <slug>, ...` line over the items_owned items; none when no
 /// item is ownerless.
@@ -88,7 +88,7 @@ pub fn hold_key(rec: &Value) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     fn v(s: &str) -> Value {
         parse(s).unwrap()

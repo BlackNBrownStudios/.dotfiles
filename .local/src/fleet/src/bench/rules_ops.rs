@@ -13,8 +13,8 @@
 
 use super::cli::{flags_only, print, stdin_value, text_of, values_of, Fail};
 use super::rules;
-use crate::call::{need, Call};
-use crate::json;
+use fleet_base::call::{need, Call};
+use fleet_base::json;
 
 /// Runs a rules-* or ledger-* op; false when c names none of them.
 pub(super) fn op(c: &Call) -> Result<bool, Fail> {

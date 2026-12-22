@@ -16,7 +16,7 @@
 
 use super::io::{self, Cache};
 use super::reads;
-use crate::call::Call;
+use fleet_base::call::Call;
 
 const OPS: [&str; 7] = [
     "queue-read",
@@ -47,7 +47,7 @@ pub(super) fn cache(c: &Call) -> Result<Cache, String> {
 }
 
 fn now(c: &Call) -> Result<i64, String> {
-    crate::call::whole(c, "--now")
+    fleet_base::call::whole(c, "--now")
 }
 
 fn run(c: &Call) -> i32 {

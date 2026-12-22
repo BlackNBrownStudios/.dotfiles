@@ -8,8 +8,8 @@
 
 use super::admit::land_step_refs;
 use super::store;
-use crate::json::Value;
 use agent_core::caller::base;
+use fleet_base::json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -646,7 +646,7 @@ pub fn row_last_done(dir: &Path, row: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn item(head: &str, task: &str) -> Item {
         Item::parse("queued", &format!("{head}\n---\n{task}\n")).unwrap()
@@ -1094,7 +1094,7 @@ mod tests {
     }
 
     fn items_of(list: &str) -> Vec<Item> {
-        crate::json::parse(list)
+        fleet_base::json::parse(list)
             .unwrap()
             .items()
             .iter()

@@ -3,11 +3,11 @@
 
 use super::{due::DAY, rename_claims, Inputs, Repos};
 use crate::ask::sys::{run, Opt};
-use crate::clock::from_utc_iso;
-use crate::json::{self, tsv_escape, Value};
 use crate::moved::repo_moved;
 use crate::schedules;
 use agent_core::forge::remote::{git, store_key, url_host, url_repo};
+use fleet_base::clock::from_utc_iso;
+use fleet_base::json::{self, tsv_escape, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// schedules-sync's exit for a repo its store does not list.

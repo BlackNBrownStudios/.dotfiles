@@ -3,7 +3,7 @@
 
 use super::{flags_only, need, number, print, whole, Fail};
 use crate::bench::forecast_verbs;
-use crate::call::Call;
+use fleet_base::call::Call;
 use std::path::Path;
 
 pub(super) fn op(c: &Call) -> Result<bool, Fail> {

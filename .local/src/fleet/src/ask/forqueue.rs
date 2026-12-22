@@ -3,11 +3,11 @@
 //! and posting reads the asker from the environment: the child's has no session, item or window.
 
 use super::relay::human_words;
-use crate::clock;
 use crate::queue::asks::is_id;
 use crate::queue::asktool::{AskTool, Post};
 use crate::store::caller::Caller;
 use crate::store::text::oneline;
+use fleet_base::clock;
 use std::process::{Command, Stdio};
 
 pub const TOOL: AskTool = AskTool { said, post };
@@ -28,9 +28,10 @@ fn said(since: i64, quote: &str) -> Result<(), String> {
 
 /// agent-ask: `$AGENT_ASK`, else this checkout's.
 fn program() -> Result<String, String> {
-    match crate::var("AGENT_ASK") {
+    match fleet_base::var("AGENT_ASK") {
         a if !a.is_empty() => Ok(a),
-        _ => crate::front::local().map(|l| l.join("bin/agent-ask").to_string_lossy().into_owned()),
+        _ => fleet_base::checkout::local()
+            .map(|l| l.join("bin/agent-ask").to_string_lossy().into_owned()),
     }
 }
 
@@ -59,7 +60,7 @@ fn post(p: &Post) -> Result<String, String> {
     for k in ASKER {
         cmd.env_remove(k);
     }
-    let out = crate::output(&mut cmd).map_err(|e| format!("{program}: {e}"))?;
+    let out = fleet_base::output(&mut cmd).map_err(|e| format!("{program}: {e}"))?;
     posted(&out.stdout, &out.stderr)
 }
 

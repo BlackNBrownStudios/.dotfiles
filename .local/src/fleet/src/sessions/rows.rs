@@ -45,8 +45,8 @@
 //! each branch's own change, so it makes no row (ar-7454).
 
 use super::gitfacts::dash;
-use crate::{clock, ere, json};
 use agent_core::forge::remote;
+use fleet_base::{clock, ere, json};
 use std::collections::HashMap;
 use std::path::Path;
 

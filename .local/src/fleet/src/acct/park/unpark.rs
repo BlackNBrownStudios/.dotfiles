@@ -7,9 +7,9 @@ use super::sys::{self, Env, Lock};
 use super::text::{resume_cmd, resume_prompt, split_target, Dest, Resume, GATEWAY_FROM};
 use crate::acct::accounts::Ctx;
 use crate::acct::{link, token};
-use crate::json::{self, Value};
 use crate::queue;
 use agent_core::parked::{self, Parked};
+use fleet_base::json::{self, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -57,7 +57,7 @@ fn gone(l: &Ledger, lock: &mut Lock) -> Option<i32> {
     if !Path::new(&l.p.cwd).is_dir() {
         return Some(drop_gone(l, lock));
     }
-    (!agent_core::tmux::has_session(&l.p.server, &l.p.tmux_session, crate::status))
+    (!agent_core::tmux::has_session(&l.p.server, &l.p.tmux_session, fleet_base::status))
         .then(|| session_gone(l, lock))
 }
 
@@ -69,7 +69,7 @@ fn drop_gone(l: &Ledger, lock: &mut Lock) -> i32 {
     let p = l.p;
     let (srv, pane) = (p.server.as_str(), p.pane.as_str());
     if p.direct
-        && agent_core::tmux::has_session(srv, &p.tmux_session, crate::status)
+        && agent_core::tmux::has_session(srv, &p.tmux_session, fleet_base::status)
         && sys::tmux_read(srv, &["display-message", "-p", "-t", pane, "#{pane_dead}"]).as_deref()
             == Some("1")
     {

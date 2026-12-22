@@ -11,6 +11,7 @@ members = [
     "agent-panel",
     "agent-web",
     "fleet",
+    "fleet-base",
     "hub-core",
     "hub-tui",
     "kblab",

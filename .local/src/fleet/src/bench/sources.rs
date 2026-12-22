@@ -23,7 +23,7 @@
 //! is null.
 
 use super::kpi::{dash, in_win, ratio, round_to, string, Obj};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 

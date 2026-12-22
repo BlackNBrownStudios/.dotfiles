@@ -2,7 +2,7 @@
 //! finished, close_nudge, needs_nudge, takeover_row ...), one home each, and the field forms a due
 //! line and a ledger line print.
 
-use crate::json::{num, Value};
+use fleet_base::json::{num, Value};
 
 /// The state document's rows and its `vocab.finished` buckets.
 pub struct Doc {
@@ -12,7 +12,7 @@ pub struct Doc {
 
 impl Doc {
     pub fn read(path: &std::path::Path) -> Option<Doc> {
-        let doc = crate::json::parse(&std::fs::read_to_string(path).ok()?)?;
+        let doc = fleet_base::json::parse(&std::fs::read_to_string(path).ok()?)?;
         let fin = doc
             .at("vocab")
             .at("finished")
@@ -244,12 +244,12 @@ mod tests {
         let text = format!(r#"{{"vocab":{{"finished":["DONE","LANDED"]}},"sessions":[{rows}]}}"#);
         Doc {
             fin: vec!["DONE".into(), "LANDED".into()],
-            doc: crate::json::parse(&text).unwrap(),
+            doc: fleet_base::json::parse(&text).unwrap(),
         }
     }
 
     fn row(t: &str) -> Value {
-        crate::json::parse(t).unwrap()
+        fleet_base::json::parse(t).unwrap()
     }
 
     #[test]

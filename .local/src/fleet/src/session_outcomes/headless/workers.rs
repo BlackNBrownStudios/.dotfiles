@@ -4,9 +4,9 @@
 //! lines; a session never seen is always due, so the next run that reads that worker writes them.
 
 use super::{brief, note};
-use crate::json::{self, Value};
 use crate::outcome_rows::NAME;
 use crate::session_outcomes::workers;
+use fleet_base::json::{self, Value};
 
 /// Every worker's rows, by worker name, and a note for what one could not read. A roster that cannot be
 /// read is a note: every run placed on a worker would go unread.

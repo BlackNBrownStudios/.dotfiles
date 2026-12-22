@@ -21,7 +21,7 @@ pub fn state_conf() -> Result<PathBuf, String> {
     if let Some(p) = paths::env_path("FLEET_STATE_CONF") {
         return Ok(p);
     }
-    let lib = crate::front::local()?
+    let lib = fleet_base::checkout::local()?
         .join("lib")
         .canonicalize()
         .map_err(|e| format!("cannot resolve the shared lib dir: {e}"))?;
@@ -59,7 +59,7 @@ pub fn start_writer() -> Result<(), String> {
             )
         }
     };
-    match crate::status(&mut cmd) {
+    match fleet_base::status(&mut cmd) {
         Ok(s) if s.success() => Ok(()),
         _ => Err(what),
     }

@@ -3,7 +3,7 @@
 //! keeps the reads (window_stats, ci_window).
 
 use crate::bench::vals::{self, entry_key};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 /// `map(.k // 0) | add`.
 fn add(rows: &[Value], k: &str) -> Value {

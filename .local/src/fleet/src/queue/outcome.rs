@@ -33,10 +33,10 @@
 use super::cli::{take_exclusive, whole, EX_IOERR, EX_NO};
 use super::items::header_last;
 use super::store;
-use crate::call::Call;
-use crate::clock;
-use crate::json::{self, Value};
 use crate::store::set::write_header;
+use fleet_base::call::Call;
+use fleet_base::clock;
+use fleet_base::json::{self, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -157,7 +157,7 @@ fn op_of(c: &Call, r: &Rule) -> Result<i32, String> {
             h.insert(key.into(), v.into());
         }
     }
-    crate::call::emit(outcome(&h, r).unwrap_or(""));
+    fleet_base::call::emit(outcome(&h, r).unwrap_or(""));
     Ok(0)
 }
 
@@ -202,7 +202,7 @@ fn op_backfill(c: &Call, r: &Rule) -> Result<i32, String> {
         n += 1;
         if dry {
             let said = if want.is_empty() { "no outcome" } else { want };
-            crate::call::emit(format!("{slug}: {said}"));
+            fleet_base::call::emit(format!("{slug}: {said}"));
         } else {
             todo.push(f.into_owned());
         }
@@ -220,7 +220,7 @@ fn op_backfill(c: &Call, r: &Rule) -> Result<i32, String> {
         }
     }
     let did = if dry { "would stamp" } else { "stamped" };
-    crate::call::emit(format!(
+    fleet_base::call::emit(format!(
         "{did} {n} of {} done items since {since}",
         files.len()
     ));
@@ -240,7 +240,7 @@ pub(crate) fn run(c: &Call) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn rule() -> Rule {
         Rule {

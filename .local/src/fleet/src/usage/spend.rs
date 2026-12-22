@@ -1,7 +1,7 @@
 //! Window spend needs a cost-series baseline, not merely a nonempty Prometheus history.
 
 use super::check;
-use crate::json::Value;
+use fleet_base::json::Value;
 
 const COST: &str = "claude_code_cost_usage_USD_total";
 
@@ -78,7 +78,7 @@ pub fn run(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json;
+    use fleet_base::json;
 
     #[test]
     fn window_and_ceiling_are_prometheus_literals() {

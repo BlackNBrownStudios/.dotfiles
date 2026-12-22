@@ -32,10 +32,10 @@ mod tests {
 
     #[test]
     fn a_bad_call_is_the_usage_error_before_any_read() {
-        assert_eq!(code(&[]), crate::EX_USAGE);
-        assert_eq!(code(&["keys"]), crate::EX_USAGE);
-        assert_eq!(code(&["acts", "a", "b"]), crate::EX_USAGE);
-        assert_eq!(code(&["bogus", "a"]), crate::EX_USAGE);
+        assert_eq!(code(&[]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["keys"]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["acts", "a", "b"]), fleet_base::EX_USAGE);
+        assert_eq!(code(&["bogus", "a"]), fleet_base::EX_USAGE);
     }
 
     #[test]

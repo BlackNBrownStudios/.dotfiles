@@ -6,8 +6,8 @@
 use super::io::{self, Cache, Temp};
 use super::{conf, reads};
 use crate::bench::{sources, sources_read};
-use crate::clock;
 use crate::front::Verb;
+use fleet_base::clock;
 use std::fs;
 use std::path::PathBuf;
 

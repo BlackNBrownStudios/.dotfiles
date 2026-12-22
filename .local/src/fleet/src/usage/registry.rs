@@ -5,8 +5,8 @@
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
-use crate::ere::collate;
-use crate::json::{self, Value};
+use fleet_base::ere::collate;
+use fleet_base::json::{self, Value};
 
 /// The columns of a row, in print order.
 pub const ID: usize = 0; // mechanism: column index
@@ -234,7 +234,7 @@ pub fn rollup_verb(argv: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::test_util::{write, Scratch};
 
     fn store(name: &str, projects: &[(&str, &str)]) -> Scratch {
         let root = Scratch::new(name);

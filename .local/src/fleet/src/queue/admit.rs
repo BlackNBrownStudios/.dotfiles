@@ -4,7 +4,7 @@
 //! admission.rs (`pull_ok`); the caller's signals, the project map and the notes filing are read by
 //! the add's steps (add.rs, addsteps.rs), which pass their answers in.
 
-use crate::{clock, json};
+use fleet_base::{clock, json};
 use std::path::Path;
 
 /// An add the board takes instead: nothing queued, exit 5.
@@ -605,12 +605,12 @@ mod tests {
     }
 
     fn conf(dir: &Path, name: &str, body: &str) {
-        crate::test_util::write(&dir.join(format!("{name}.conf")), body);
+        fleet_base::test_util::write(&dir.join(format!("{name}.conf")), body);
     }
 
     #[test]
     fn a_job_runs_one_runner_that_runs_no_model() {
-        let s = crate::test_util::Scratch::new("admit-job");
+        let s = fleet_base::test_util::Scratch::new("admit-job");
         let d = &s.0;
         conf(d, "ok", "KIND=oneshot\nEFFECT=\"none\"\nRESTART='no'\n");
         conf(d, "model", "EFFECT=read\n");
@@ -638,7 +638,7 @@ mod tests {
 
     #[test]
     fn mode_and_run_agree_and_a_bare_job_takes_its_command_as_text() {
-        let s = crate::test_util::Scratch::new("admit-mode");
+        let s = fleet_base::test_util::Scratch::new("admit-mode");
         let d = &s.0;
         conf(d, "ok", "EFFECT=none\n");
         assert_eq!(job_admit("oneshot", "", "", "", d), Ok(None));

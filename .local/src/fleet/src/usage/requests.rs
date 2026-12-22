@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 
 /// Where each part of a system-role message starts, and whether only at a line's start. Text
 /// before the first marker is `system_other`.

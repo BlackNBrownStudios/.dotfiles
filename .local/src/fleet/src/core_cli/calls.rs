@@ -30,7 +30,7 @@ pub fn run(args: &[String]) -> i32 {
             let (Ok(at), Ok(ms)) = (at.parse(), ms.parse()) else {
                 return usage("calls session: AT and MS are numbers");
             };
-            if let Some(usage) = crate::json::parse(&stdin()) {
+            if let Some(usage) = fleet_base::json::parse(&stdin()) {
                 calls::session(name, at, ms, &usage);
             }
             0

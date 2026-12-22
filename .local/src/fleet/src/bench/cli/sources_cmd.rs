@@ -13,7 +13,7 @@
 
 use super::{flags_only, need, print, stdin_value, whole, Fail};
 use crate::bench::{board, sizes, sources, sources_read};
-use crate::call::Call;
+use fleet_base::call::Call;
 use std::path::Path;
 
 /// The switches source-attr takes, which cli.rs's `run` adds to its SWITCHES.
@@ -131,8 +131,8 @@ fn sizes_op(c: &Call) -> Result<i32, Fail> {
 
 #[cfg(test)]
 mod tests {
-    use crate::call::EX_USAGE;
-    use crate::test_util::{write, Scratch};
+    use fleet_base::call::EX_USAGE;
+    use fleet_base::test_util::{write, Scratch};
 
     fn run_args(a: &[&str]) -> i32 {
         super::super::run(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>())

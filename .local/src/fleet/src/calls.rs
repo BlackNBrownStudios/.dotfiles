@@ -5,8 +5,8 @@
 //! OTel GenAI conventions where one exists (gen_ai.*); `raw` keeps only the model's final text,
 //! capped at calls.sh's CALLS_RAW_MAX.
 
-use crate::json::{self, Value};
-use crate::var;
+use fleet_base::json::{self, Value};
+use fleet_base::var;
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -143,7 +143,10 @@ pub fn print_line(harness: &str, id: &str, ms: i64, rc: i32, r: &Value, text: &s
         ("harness", s(harness.into())),
         ("account", s(var("ROUTE_ACCOUNT"))),
         ("sandbox", s(sandbox)),
-        ("at", s(crate::clock::local_is(crate::clock::now()))),
+        (
+            "at",
+            s(fleet_base::clock::local_is(fleet_base::clock::now())),
+        ),
         ("duration_ms", Value::Num(ms as f64)),
         ("exit", Value::Num(rc as f64)),
         ("gen_ai.request.model", s(model)),
@@ -248,7 +251,7 @@ pub fn session_line(name: &str, at: i64, ms: i64, usage: &Value) -> Option<Strin
             ("role", s(var("ROLE_NAME"))),
             ("harness", s("claude".into())),
             ("account", s(var("ROUTE_ACCOUNT"))),
-            ("at", s(crate::clock::local_is(at))),
+            ("at", s(fleet_base::clock::local_is(at))),
             ("duration_ms", Value::Num(ms as f64)),
             ("exit", Value::Num(0.0)),
             ("gen_ai.request.model", model.clone()),

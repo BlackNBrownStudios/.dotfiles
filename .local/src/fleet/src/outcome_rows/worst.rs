@@ -6,9 +6,9 @@
 
 use super::{after_last_edit, friction, title, unknown, usage, whole};
 use super::{Refused, Stores, NAME};
-use crate::json::{self, Value};
-use crate::jsonl;
 use agent_core::fmt;
+use fleet_base::json::{self, Value};
+use fleet_base::jsonl;
 
 /// What `--by` ranks.
 #[derive(Clone, Copy)]

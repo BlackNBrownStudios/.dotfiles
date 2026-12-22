@@ -1,6 +1,6 @@
 //! Allocate reported session dollars across the recorded tool and skill weights.
 
-use crate::json::Value;
+use fleet_base::json::Value;
 use std::collections::BTreeMap;
 
 type Weights = BTreeMap<String, BTreeMap<String, f64>>;
@@ -226,7 +226,7 @@ pub(super) fn filetypes(rows: &[Value]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json::parse;
+    use fleet_base::json::parse;
 
     #[test]
     fn costs_are_conserved_and_sessions_without_weight_stay_unallocated() {

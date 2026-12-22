@@ -2,7 +2,7 @@
 //! (`respond`, verbs.rs) and a harvest decision (canary harvest, `canary_cmd::harvest_run`). The
 //! caller appends the line.
 
-use crate::json::Value;
+use fleet_base::json::Value;
 
 /// A response row: who did what about one finding episode, and when.
 pub fn respond(epoch: Value, fact: &str, actor: &str, action: &str, rf: &str) -> Value {
@@ -48,7 +48,7 @@ pub fn harvest(h: Harvest) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json;
+    use fleet_base::json;
 
     #[test]
     fn records_keep_jqs_key_order_and_the_retry_flag_only_when_set() {

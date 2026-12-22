@@ -7,7 +7,7 @@
 //! (ar-9334, ar-10060).
 
 use super::lives::{Life, Mark};
-use crate::json::{self, Value};
+use fleet_base::json::{self, Value};
 use std::fs;
 use std::io::Write;
 use std::path::Path;

@@ -6,10 +6,11 @@
 //! the queue does not take; 64 a call or a refusal the op prints as `agent-queue: <why>`.
 
 use super::admit::{self, Said};
+use super::cli::QueueCall;
 use super::cli::EX_NO;
 use super::writers;
-use crate::call::Call;
-use crate::clock;
+use fleet_base::call::Call;
+use fleet_base::clock;
 use std::path::{Path, PathBuf};
 
 /// The admission ops: each with whether it reads the hold world, and its own flags.
@@ -163,7 +164,7 @@ mod tests {
 
     #[test]
     fn the_log_op_writes_its_line() {
-        let s = crate::test_util::Scratch::new("admitops-log");
+        let s = fleet_base::test_util::Scratch::new("admitops-log");
         let log = s.0.join("q/admission.jsonl");
         let l = log.display().to_string();
         let base = [
