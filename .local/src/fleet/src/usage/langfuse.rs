@@ -508,61 +508,7 @@ fn report(c: &Client) -> Result<Value, String> {
     ]))
 }
 fn utc(text: &str) -> Option<String> {
-    let day = text.get(..10)?;
-    let epoch_day = crate::clock::day_num(day)?;
-    if !crate::clock::utc_z(epoch_day * 86400).starts_with(day) {
-        return None;
-    }
-    let rest = if text.len() == 10 {
-        "00:00:00"
-    } else {
-        text.get(11..)?
-    };
-    let zone_start = rest.find(['Z', '+', '-']).unwrap_or(rest.len());
-    let (time, zone) = rest.split_at(zone_start);
-    let civil = time.split_once(['.', ',']).map_or(time, |(t, _)| t);
-    if let Some(fraction) = time.get(civil.len() + 1..) {
-        if fraction.is_empty() || !fraction.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-    }
-    let parts: Vec<_> = civil.split(':').collect();
-    if !(1..=3).contains(&parts.len()) || parts.iter().any(|p| p.len() != 2) {
-        return None;
-    }
-    let hour: u32 = parts[0].parse().ok()?;
-    let minute: u32 = parts.get(1).unwrap_or(&"0").parse().ok()?;
-    let second: u32 = parts.get(2).unwrap_or(&"0").parse().ok()?;
-    if hour >= 24 || minute >= 60 || second >= 60 {
-        return None;
-    }
-    let zone = zone_text(zone)?;
-    crate::clock::iso_epoch(&format!("{day}T{hour:02}:{minute:02}:{second:02}{zone}"))
-        .map(crate::clock::utc_z)
-}
-fn zone_text(zone: &str) -> Option<String> {
-    if zone.is_empty() || zone == "Z" {
-        return Some(zone.into());
-    }
-    let sign = zone.get(..1)?;
-    if sign != "+" && sign != "-" {
-        return None;
-    }
-    let digits = zone[1..].replace(':', "");
-    let digits = if digits.len() == 2 {
-        format!("{digits}00")
-    } else {
-        digits
-    };
-    if digits.len() != 4 || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let hour: u32 = digits[..2].parse().ok()?;
-    let minute: u32 = digits[2..].parse().ok()?;
-    if hour >= 24 || minute >= 60 {
-        return None;
-    }
-    Some(format!("{sign}{digits}"))
+    crate::clock::epoch_of(text).map(crate::clock::utc_z)
 }
 /// `agent-usage langfuse --since ISO --until ISO`, or `--key-file`.
 pub fn run(args: &[String]) -> i32 {
