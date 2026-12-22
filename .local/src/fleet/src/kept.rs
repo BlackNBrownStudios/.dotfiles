@@ -24,8 +24,8 @@ extern "C" {
     fn memfd_create(name: *const c_char, flags: u32) -> i32;
 }
 
-/// linux/memfd.h: a program the verb runs does not inherit the file.
-const MFD_CLOEXEC: u32 = 1;
+/// A program the verb runs does not inherit the file.
+const MFD_CLOEXEC: u32 = 1; // mechanism: the kernel's flag bit, linux/memfd.h
 
 /// A tool of this crate: its program's name and the `main` its front runs.
 #[derive(Clone, Copy)]
