@@ -4,8 +4,8 @@
 //! only where its lines and refusals go differs. On this thread they are kept (`said`, `out`) and
 //! handed back as the stdout and the stderr the spawned verb would have had, Err on a non-zero exit.
 //!
-//! The glue programs the hold world runs (`agent-queue glue pr-state`) stay `bin/agent-queue`
-//! (`Setting::entry`, not the hub's own exe), the one program that answers them.
+//! Kept per thread, as hub-core reads on many at once; a command-line tool, which runs one verb at a
+//! time and needs what a verb's children print too, calls through crate::kept.
 
 use std::cell::RefCell;
 
@@ -18,11 +18,6 @@ struct Kept {
 
 thread_local! {
     static KEPT: RefCell<Option<Kept>> = const { RefCell::new(None) };
-}
-
-/// Whether a verb of this thread runs for the hub (so its glue entry is `bin/agent-queue`).
-pub(super) fn active() -> bool {
-    KEPT.with(|k| k.borrow().is_some())
 }
 
 /// A refusal or warning line: kept for the hub's caller when one runs, else on stderr.
@@ -113,6 +108,10 @@ pub fn run(args: &[String]) -> Option<Result<String, String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn active() -> bool {
+        KEPT.with(|k| k.borrow().is_some())
+    }
 
     fn args(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()

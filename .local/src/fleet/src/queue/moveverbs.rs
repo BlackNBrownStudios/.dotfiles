@@ -761,7 +761,7 @@ pub fn move_(args: &[String]) -> i32 {
         };
         let dest = report(s, &m, &mv, &ends);
         if m.to == "done" && m.status == "failed" {
-            settle_after(&m.slug);
+            settle_after(s, &m.slug);
             return 0;
         }
         if m.to != "done" || m.status != "ok" {
@@ -814,10 +814,9 @@ fn close_ok_unlocked(s: &Setting, m: &Move) -> Result<(), i32> {
     }
 }
 
-/// settle-after <slug> through this binary, the lock gone: a failed close settles the items after it.
-fn settle_after(slug: &str) {
-    let ok = crate::front::own_exe()
-        .and_then(|exe| crate::status(Command::new(exe).args(["settle-after", slug])))
+/// settle-after <slug> in a process of its own, the lock gone: a failed close settles the items after it.
+fn settle_after(s: &Setting, slug: &str) {
+    let ok = crate::status(Command::new(s.entry()).args(["settle-after", slug]))
         .is_ok_and(|st| st.success());
     if !ok {
         eprintln!("agent-queue: the items after {slug} were not settled; fleet-dispatch reap runs agent-queue settle-after --all again");

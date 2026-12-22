@@ -76,6 +76,12 @@ pub mod storyops;
 pub mod storyprio;
 #[cfg(test)]
 mod storytest;
+
+/// agent-queue, for a tool of this crate to call in its own process.
+pub const TOOL: crate::kept::Tool = crate::kept::Tool {
+    name: "agent-queue",
+    main: front::main,
+};
 pub mod tags;
 pub mod takes;
 pub mod takesops;

@@ -36,6 +36,12 @@ pub mod view;
 
 use std::io;
 
+/// agent-ask, for a tool of this crate to call in its own process.
+pub const TOOL: crate::kept::Tool = crate::kept::Tool {
+    name: "agent-ask",
+    main: cli::main,
+};
+
 /// Where a verb's stderr lines go: stderr for the command, dropped for a quiet pass, kept for
 /// hub-core, which shows them on a board.
 pub(crate) type Say<'a> = &'a mut dyn FnMut(String);

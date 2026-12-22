@@ -24,3 +24,9 @@ pub mod sources;
 pub mod textfile;
 pub mod token;
 pub mod usage;
+
+/// claude-acct, for a tool of this crate to call in its own process.
+pub const TOOL: crate::kept::Tool = crate::kept::Tool {
+    name: "claude-acct",
+    main: cli::run,
+};
