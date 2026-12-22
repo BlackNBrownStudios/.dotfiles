@@ -3,11 +3,11 @@
 //! `validate_failed_here`), read as agent-land's validate_gate reads them.
 
 use super::git::{self, Base};
-use super::prs::{is_ancestor, re_quote};
+use super::prs::re_quote;
 use super::prs_store::{each, field, values};
+use crate::ancestry::{adds_only_merges, merges_clean};
 use crate::ere::Ere;
 use crate::json::{self, Value};
-use agent_core::forge::remote;
 use std::io::{BufRead, BufReader};
 
 /// The lines of each `## Phases` section, its closing `## ` heading included (sed's
@@ -299,25 +299,6 @@ fn head_covers(h: &Head, sha: &str) -> bool {
     clone_of(h).is_some_and(|c| adds_only_merges(c, h.oid, sha, || git::default_base(c, h.base)))
 }
 
-/// `head` descends from `sha` and adds to it outside the base nothing but merges, so a verdict on
-/// `sha` still reads its diff (agent-land's catch_up merges the base in before validate_gate reads
-/// it, through `agent-land store covers`). `base` is read only for a descendant.
-pub fn adds_only_merges(clone: &str, head: &str, sha: &str, base: impl FnOnce() -> String) -> bool {
-    if !is_ancestor(clone, sha, head) {
-        return false;
-    }
-    let (not_sha, not_base) = (format!("^{sha}"), format!("^{}", base()));
-    let args = [
-        "rev-list",
-        "--count",
-        "--no-merges",
-        head,
-        &not_sha,
-        &not_base,
-    ];
-    remote::git(clone, &args).as_deref() == Some("0")
-}
-
 /// `merges_clean` of the head in its clone, over that clone's base. A clone that lacks either
 /// commit, or no clone, is clean only at `sha` itself.
 fn head_merges_clean(h: &Head, sha: &str) -> bool {
@@ -325,37 +306,6 @@ fn head_merges_clean(h: &Head, sha: &str) -> bool {
         return true;
     }
     clone_of(h).is_some_and(|c| merges_clean(c, h.oid, sha, &git::default_base(c, h.base)))
-}
-
-/// Every merge `head` adds to `sha` outside `base` is git's own merge of its two parents (the tree
-/// `git merge-tree --write-tree` makes): a fail verdict holds across such merges, and a merge that
-/// resolved a conflict gets a new validate item. agent-land's validate_gate asks through `agent-land
-/// store fail-holds`.
-pub fn merges_clean(clone: &str, head: &str, sha: &str, base: &str) -> bool {
-    let (not_sha, not_base) = (format!("^{sha}"), format!("^{base}"));
-    let args = [
-        "rev-list",
-        "--merges",
-        "--parents",
-        head,
-        &not_sha,
-        &not_base,
-    ];
-    let Some(out) = remote::git(clone, &args) else {
-        return false;
-    };
-    out.lines().all(|line| {
-        let f: Vec<&str> = line.split_whitespace().collect();
-        match f[..] {
-            [] => true,
-            [m, p1, p2] => {
-                let made = remote::git(clone, &["merge-tree", "--write-tree", p1, p2]);
-                let tree = remote::git(clone, &["rev-parse", &format!("{m}^{{tree}}")]);
-                made.is_some_and(|t| Some(t.lines().next().unwrap_or_default()) == tree.as_deref())
-            }
-            _ => false,
-        }
-    })
 }
 
 /// The numbers of the PRs of `repo` (`owner/repo`, case-blind) a session owns, ascending and once

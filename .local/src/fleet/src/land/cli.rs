@@ -71,7 +71,6 @@ fn takes(op: &str, k: &str) -> bool {
         "open-prs-naming" => OPEN_FLAGS.contains(&k) || k == "--owner" || k == "--store-ok",
         "open-prs-listed" => OPEN_FLAGS.contains(&k),
         _ if arity(&outage::OPS, op).is_some() => outage::takes(op, k),
-        _ if arity(&verdict::OPS, op).is_some() => verdict::takes(op, k),
         _ => pr::takes(op, k) || queue::takes(op, k) || checks::takes(op, k),
     }
 }
