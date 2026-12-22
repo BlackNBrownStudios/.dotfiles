@@ -47,7 +47,7 @@ load 'common'
   assert_success
   [ -e "$AGENT_QUEUE_DIR/queued/20261116-105746-my-plan-p3.md" ]
   [ -z "$(ls "$AGENT_QUEUE_DIR"/done/*/*-my-plan-p3.md 2>/dev/null)" ]
-  assert_not_called 'start --item my-plan-p3'
+  refute_asked 'my-plan-p3'
 }
 
 @test "add --plan --after takes an open board row id as add does, and refuses an id no row or item has (ar-8388)" {

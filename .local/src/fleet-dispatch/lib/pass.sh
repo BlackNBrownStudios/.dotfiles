@@ -310,8 +310,7 @@ pass_room() {
   return 0
 }
 
-# serve_events -- run what the queue asked for since the last read (src/dispatch/events.rs), without the kick's lock fd
-# (9), which a session it starts would keep. A failure is its own line there and stops no pass.
+# serve_events -- run what the queue asked for (src/dispatch/events.rs), without the kick's lock fd (9), which a session it starts would keep; a failure stops no pass
 serve_events() { "$SPLIT_BIN/fleet-dispatch" serve-events </dev/null 9>&- || :; }
 
 # cmd_kick -- the fast path an event runs: start what is already queued against the room, all of it at once (start_items).

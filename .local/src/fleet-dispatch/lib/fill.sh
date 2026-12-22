@@ -695,16 +695,13 @@ cmd_promote() {
     '{profile: $profile, project: $project, owner: $lane, key: $key}')" "$tags" "$(sed 's/^- \[.\] //' <<<"$raw")" repeat
 }
 
-# cmd_pull_after <row id> -- the open board rows gated #after/<row id>, pulled the moment that row's item
-# closed ok (an agent-queue event, serve_events), so a plan's next phase takes the slot the closing session frees and
-# waits for no pass. Each is promoted as a pass would (its other gates still hold it: promote); a row it
-# could not queue gets a log line. An urgent or high one started at once (start --item); a low one waits for a
-# pass in its turn (agent-queue waits_turn). The row it waited on may still read open (an item with a PR
-# closes its row at the merge, after this move), so its after/ counts clear here: the ok close is the
-# proof. Under the promote hold (stage_held) nothing is pulled; under the dispatch hold the rows are queued
-# and none started, as --queue-only does.
-# --queue-only (an item closed under AGENT_QUEUE_START=0, the shepherd's idle close) queues the rows and
-# starts none.
+# cmd_pull_after [--queue-only] <row id> -- the open board rows gated #after/<row id>, pulled the moment that
+# row's item closed ok (an agent-queue event, serve_events), so a plan's next phase waits for no pass. Each is
+# promoted as a pass would (its other gates still hold it: promote); a row it could not queue gets a log line.
+# An urgent or high one is started at once (start --item); a low one waits its turn (agent-queue waits_turn).
+# The row it waited on may still read open (an item with a PR closes its row at the merge, after this move), so
+# its after/ counts clear here: the ok close is the proof. Under the promote hold (stage_held) nothing is pulled;
+# the dispatch hold and --queue-only (an item closed under AGENT_QUEUE_START=0) queue the rows and start none.
 cmd_pull_after() {
   local id='' board c pri err rc queue_only='' a held
   for a in "$@"; do
