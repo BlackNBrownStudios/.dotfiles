@@ -927,14 +927,13 @@ unplaced() {
     done
 }
 
-# host_btime <host> -> that machine's boot time this reap (btime in /proc/stat, an epoch: host_lost's probe of a
-# worker, reap_reset for this one); nothing, rc 1, for no host, or one that did not answer or gave none (macOS has no
-# /proc). Ask host_lost first.
+# host_btime <host> -> that machine's boot time this reap (btime in /proc/stat, an epoch, from host_lost's probe);
+# nothing, rc 1, for no host, or one that did not answer or gave none (macOS has no /proc). Ask host_lost first.
 host_btime() { [[ -n ${1:-} && ${REAP_HOST[$1]:-} =~ ^0\ ([0-9]+)$ ]] && echo "${BASH_REMATCH[1]}"; }
 
 # host_live_mark <slug> [host] -- a reap read the item's run live on that worker, or on this machine with none
 # (booted_since reads the mark's mtime); only a machine with a boot time is marked, as only its boot is compared.
-host_live_mark() { [ -z "$(host_btime "${2:-${FLEET_HOST:-}}")" ] || { mkdir -p "$DIR/host-live" && : > "$DIR/host-live/$1"; }; }
+host_live_mark() { ! host_btime "${2:-${FLEET_HOST:-}}" >/dev/null || { mkdir -p "$DIR/host-live" && : > "$DIR/host-live/$1"; }; }
 
 # host_session_live <slug> <tmux session> <server> [host] -- session_live, and a live read marks the run
 # (host_live_mark). A worker is asked first (host_lost): session_live reads one that does

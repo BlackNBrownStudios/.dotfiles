@@ -201,8 +201,8 @@ load 'fleet_dispatch_reap_ended'
 # ar-11264: item_sessions lists a run on the lease holder itself with no host, so reap never asked about its OOM kill and
 # closed it failed stopped (ar-9642, ar-9651, ar-9584 and ar-9862 on razer-laptop).
 @test "reap re-queues the item whose agent scope on the lease holder itself an OOM kill ended" {
-  gone_remote_item
-  sed -i '/^host: /d; s/^session: .*/&\nsessions: sid-a/' "$(qitem running fix-crash)"
+  gone_local_item
+  sed -i 's/^session: .*/&\nsessions: sid-a/' "$(qitem running fix-crash)"
   agent-queue set fix-crash branch=feat/fix@abc123 >/dev/null
   printf '%s\n' 'agent-game-fix\x2dcrash-4242.scope: systemd-oomd killed 51 process(es) in this unit.' > "$NOTES_FIXTURE/ssh.journal"
   run cmd_reap
@@ -217,8 +217,7 @@ load 'fleet_dispatch_reap_ended'
 
 
 @test "negative control: a run on the lease holder whose scope ended with no OOM kill closes failed" {
-  gone_remote_item
-  sed -i '/^host: /d' "$(qitem running fix-crash)"
+  gone_local_item
   printf '%s\n' 'agent-game-fix\x2dcrash-4242.scope: Deactivated successfully.' > "$NOTES_FIXTURE/ssh.journal"
   run cmd_reap
   assert_success
@@ -230,8 +229,7 @@ load 'fleet_dispatch_reap_ended'
 
 # ar-11284: the lease holder reboots too, and reap closed its runs failed: they are listed with no host.
 @test "reap re-queues the item of the lease holder that rebooted after its run started" {
-  gone_remote_item
-  sed -i '/^host: /d' "$(qitem running fix-crash)"
+  gone_local_item
   echo "btime $(date -ud 2026-11-03T11:00:00Z +%s)" >> "$DISPATCH_PROC_STAT"   # an hour after started_item's start
   run cmd_reap
   assert_success
@@ -242,8 +240,7 @@ load 'fleet_dispatch_reap_ended'
 
 
 @test "negative control: a lease holder run a reap read live after the boot ends as any gone run does" {
-  gone_remote_item
-  sed -i '/^host: /d' "$(qitem running fix-crash)"
+  gone_local_item
   echo "btime $(date -ud 2026-11-03T11:00:00Z +%s)" >> "$DISPATCH_PROC_STAT"
   # A restore reopened both after the boot: fix-crash in its tmux session, hand in a hub window, with no session of its own.
   printf 'game-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"

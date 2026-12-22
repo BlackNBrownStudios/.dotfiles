@@ -318,6 +318,8 @@ host_item_gone() {
   esac
 }
 
+# host_lost <host> -- exit 0 when that fleet worker has not answered for DISPATCH_HOST_DEAD. Its probe reads the boot
+# time (host_btime) once per reap; reap_reset asks it about this machine for that alone, which always answers.
 host_lost() {
   local h="$1" f="$DIR/host-miss/$1" now first last b rc=0
   if [ -z "${REAP_HOST[$h]+set}" ]; then
@@ -1403,8 +1405,8 @@ reap_once() {
     gone='' lost='' live=0; [ -z "$sess" ] || if session_reused "$state" "$server" "$sess" "$host" "$started" "$sids"; then live=1; else host_session_live "$slug" "$sess" "$server" "$host"; live=$?; fi
     if handoff_ended "$slug" "$state" "$server" "$sess" "$host" "$live"; then gone=1
     elif [ -z "$host" ] && { [ -z "$sess" ] || [ "$live" != 0 ]; } && restoring "$server" "$sess" "${sids##* }"; then reap_seen "$slug"; continue
-    # A tmux session that is gone. Or a headless run whose replay opened: the run and its tail ended, and the replay is a viewer, not an
-    # owner. Running, the tail did not move the item, as a closed window used to say (gateway_launch). In
+    # Gone: its tmux session is. Or a headless run whose replay opened: the run and its tail ended, and the replay
+    # is a viewer, not an owner. Running, the tail did not move the item, as a closed window used to say (gateway_launch). In
     # review on a PR, the run parked it there, and only a gone session gets own_parked_pr's fixer or lander:
     # read as live, a red PR sat with nobody on it (2026-11-29: ar-4101 and ar-4026 on agy 4 days,
     # control-menu-reload-sync on nim since 11-25, #3557). One in review with no PR (a report waiting
