@@ -1,7 +1,6 @@
 "use strict";
 // Sessions' Runners inner tab: every agentctl runner with no timer, and the leads (a scheduled one is a Schedules row), what it is doing and why it is deployed. One
-// table (the shared one, table.js), its KIND (lead or a lane) explained by the legend above it
-// (lanes.tsv, read by hub-core); a row opens its runner's page, and a lead's UNDER counts the live
+// table (the shared one, table.js), its KIND (lead or a lane) explained in the README; a row opens its runner's page, and a lead's UNDER counts the live
 // sessions it oversees, which are the Sessions inner tab's rows. Who pays, where the tokens go and
 // what Langfuse sees are Costs' (costs.js). A judge's verdicts are on its runner page. From
 // /api/fleet (hub-core `fleet`, the same reader as the hub's Runners).

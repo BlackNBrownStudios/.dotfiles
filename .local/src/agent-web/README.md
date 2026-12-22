@@ -126,7 +126,7 @@ Costs:
 
 - Budget: what counts as cash is `budget::FOOT`. Spend: the day table's percent and "est." are `fleet_cost::FOOT`, and the period rows are `spend_history::NOTE`.
 - The cut table: landed, redo, rev and $/PR are `fleet-bench models` per model family, over queue items only.
-- Allowance: claude-acct writes the figures, so a changed allowance shows on its next run.
+- Allowance: what it loosens is `settings::NOTE`. claude-acct writes the figures, so a changed allowance shows on its next run.
 - Burn's columns are `burn::LEGEND`, and Consumers' are `gateway::LEGEND`.
 - Tokens: a + row opens Bash by command, a tool by file type and Other to every tool. `claude-recall tool-output` counts them nightly; a call's time is the wall clock from call to result, a permission wait included.
 - Langfuse: `agent-usage langfuse` reads it nightly, and the Sentinel watch `gateway-errors` trips after two bad nights. The gateway's calls are not Claude sessions; those are Spend's table.

@@ -152,7 +152,6 @@ const deliverables = {
   verify: 2, on_track: 1, behind: 2, coverage: { linked: 1013, open_rows: 2600, none: ["infra", "demo-web"] },
   says: "Deliverables (5 open, 2 ready to verify, 1 on track, 2 behind)",
   coverage_says: shown("note", "Coverage: 1,013 linked / 2,600 open rows (39%); no feature epic: infra, demo-web"),
-  legend: "percent is the epic's rows by size (#size/s 1, m 3, l 8), then rows done/all",
 };
 
 // Coverage: hub_core::departments, every typed project's department cells, worst first.
