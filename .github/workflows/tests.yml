@@ -702,8 +702,8 @@ jobs:
               # cases skip without the pinned toolchain gets the rust stage, which has it (ar-10674). tests/needs.sh
               # holds both guards, read in the file and the helpers it loads.
               for f in $fix; do
-                if tests/needs.sh notes "$f"; then fixnotes=true; fi
-                if tests/needs.sh toolchain "$f"; then fixtool=true; fi
+                if tests/needs.sh notes "$f" >/dev/null; then fixnotes=true; fi
+                if tests/needs.sh toolchain "$f" >/dev/null; then fixtool=true; fi
               done
               # git diff exits 1 on a difference; anything above is an error, not a difference.
               rc=0

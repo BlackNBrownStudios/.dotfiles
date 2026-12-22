@@ -514,9 +514,9 @@ kinds() {
 # an unlisted one runs nowhere: agent_queue_story_row.bats's end to end
 # case never ran in CI (ar-3030). It checks files, not cases: a new NOTES_BIN case its step's --filter
 # drops still runs nowhere, so name it to match that filter. tests/needs.sh reads the guard, as the picks
-# job does, in the file and the helpers it loads.
+# job does, in the file and the helpers it loads: a guard in a helper function counts only for its callers.
 notes_bin_unlisted() {
-  comm -23 <(cd "$2" && shopt -s nullglob && for f in */*.bats */*/*.bats; do ! ./needs.sh notes "$f" || printf '%s\n' "$f"; done | sort) \
+  comm -23 <(cd "$2" && shopt -s nullglob && ./needs.sh notes */*.bats */*/*.bats) \
     <(grep -oE 'NOTES_BIN=[^ ]+ FILES="[^"]+"' "$1" | sed -E 's/.*FILES="//; s/"$//' | tr ' ' '\n' | sort -u)
 }
 
