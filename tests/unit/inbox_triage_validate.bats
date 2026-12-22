@@ -143,8 +143,8 @@ qitem() {
      details: ["This is agent-queue item validate-ar-1-11111111: a review by a second agent of PR kblack0610/.dotfiles#6702, the work of queue item ar-1, before it lands."],
      typed: true},
     {from: "scratch",
-     raw: "- [ ] check(validate): ar-2, .dotfiles#6593 #high",
-     text: "check(validate): ar-2, .dotfiles#6593 #high",
+     raw: "- [ ] #agent #from/ar-2 check(validate): ar-2, .dotfiles#6593 #high",
+     text: "#agent #from/ar-2 check(validate): ar-2, .dotfiles#6593 #high",
      details: [],
      typed: true},
     {from: "scratch",
@@ -241,8 +241,11 @@ qitem() {
      details: [],
      typed: true}
   ]')"
-  run pass
-  assert_failure
+  local rc=0; pass || rc=$?   # not `run`: the reasons live in this shell
+  assert_equal "$rc" 1
+  run printf '%s\n' "${_AGENT_PROOF_WHY[@]}"
+  assert_line 'validate: agent-queue show validate-ar-1-6e387821 failed (exit 75)'
+  assert_line 'validate: agent-queue list failed (exit 75)'
   run cat "$LOG/dropped"
   assert_output ''
   run cat "$LOG/moved"
@@ -252,4 +255,27 @@ qitem() {
   run cat "$LOG/said"
   assert_output --partial 'agent-queue show validate-ar-1-6e387821 failed (exit 75)'
   assert_output --partial 'agent-queue list failed (exit 75)'
+}
+
+@test "a detail naming another PR never drops the line's own PR, and a line a person typed is never dropped" {
+  qitem done/2026-12-20 validate-ar-1-11111111 'tags: validate' 'review_pr: o/r#100' 'status: ok' 'finished: 2026-12-20T11:00:00Z'
+  INBOX="$(jq -cn '[
+    {from: "scratch",
+     raw: "- [ ] #agent #from/ar-2 check(validate): ar-2, r#200 #high",
+     text: "#agent #from/ar-2 check(validate): ar-2, r#200 #high",
+     details: ["follows o/r#100"],
+     typed: true},
+    {from: "scratch",
+     raw: "- [ ] check(validate): did o/r#100 really fix the menu",
+     text: "check(validate): did o/r#100 really fix the menu",
+     details: [],
+     typed: true}
+  ]')"
+  pass
+  assert_equal "$LINES_DROPPED" 0
+  run cat "$LOG/dropped"
+  assert_output ''
+  run cat "$LOG/typed" "$LOG/routed"
+  assert_output --partial 'check(validate): ar-2, r#200 #high'
+  assert_output --partial 'check(validate): did o/r#100 really fix the menu'
 }
