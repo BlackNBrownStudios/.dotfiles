@@ -195,7 +195,8 @@ fn titled_phases(
 ) -> Option<Vec<(String, bool)>> {
     let (_, titles) = task_brief(task, path).filter(|(phases, _)| phases == filed)?;
     let now = placed(list?, filed, &titles);
-    let (at, kept) = now.map_or_else(|| (filed.to_string(), true), |n| (n, false));
+    let kept = now.is_none();
+    let at = now.unwrap_or_else(|| filed.to_string());
     Some(
         at.split_whitespace()
             .map(|n| (n.to_string(), kept))
@@ -539,11 +540,11 @@ pub(super) fn rows_landed(
             && (!r.at("prs").items().is_empty() || !on_items_word)
     };
     for r in rows_for(board.at("done").items().iter().filter(landed), plan, epic) {
-        let now = match &r.titles {
-            Some(t) => placed(list, &r.phases, t),
-            None => Some(r.phases),
+        let at = match &r.titles {
+            Some(t) => placed(list, &r.phases, t).unwrap_or_default(),
+            None => r.phases,
         };
-        for n in now.unwrap_or_default().split_whitespace() {
+        for n in at.split_whitespace() {
             out.push((n.to_string(), r.id.clone()));
         }
     }
@@ -564,15 +565,15 @@ fn rows_for<'a>(rows: impl Iterator<Item = &'a Value>, plan: &str, epic: &str) -
         if id.is_empty() {
             continue;
         }
-        let d = details_text(r);
         let tags: Vec<String> = r.at("tags").items().iter().map(|t| t.text()).collect();
         let holder = owners::Item {
-            task: d.clone(),
+            task: details_text(r),
             ..owners::Item::default()
         };
+        let d = &holder.task;
         let mut titles = None;
         let phases = if holder.names_plan(plan) {
-            match brief_at(&d) {
+            match brief_at(d) {
                 Some((_, rest)) if other_file(rest, plan) => continue,
                 Some((p, rest)) => {
                     titles = plan::brief_titles(rest, plan);

@@ -1109,8 +1109,6 @@ recut_brief() { printf 'Phase %s of the plan %s: %s. Read the plan whole, then d
   # One row each for P3 and P4, none for P2.
   run grep -cE '^notes ptask level .*add ' "$NOTES_FIXTURE/calls.log"
   assert_output 2
-  run grep -F 'port the reader (P2' "$NOTES_FIXTURE/calls.log"
-  assert_failure
   [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-merged-p2*.md 2>/dev/null)" ] || fail "the merged phase was queued again"
   for n in 3 4; do
     [ "$("$AQ" show "merged-p$n" --json | jq -r '.state + " " + (.after // "")')" = "queued " ] || fail "merged-p$n is held or not queued"

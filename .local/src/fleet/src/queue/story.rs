@@ -306,12 +306,21 @@ const ALL_DONE_DAYS: &str = "3650";
 pub(super) fn board_of_plans(n: &dyn Notes) -> Option<Value> {
     let ask = ["board", "--json", "--waiting", "--done-days", ALL_DONE_DAYS];
     let (rc, out) = call(n, "", &ask);
-    let v = json::parse(&out).filter(|_| rc == 0)?;
-    let rows = ["rows", "waiting"].map(|k| v.at(k).items().to_vec());
-    Some(Value::obj(vec![
-        ("rows", Value::Arr(rows.concat())),
-        ("done", v.at("done").clone()),
-    ]))
+    let Value::Obj(feed) = json::parse(&out).filter(|_| rc == 0)? else {
+        return None;
+    };
+    // Moved, never cloned: the closed rows are most of a 25 MB feed.
+    let (mut rows, mut waiting, mut done) = (Vec::new(), Vec::new(), Value::Null);
+    for (k, v) in feed {
+        match (k.as_str(), v) {
+            ("rows", Value::Arr(a)) => rows = a,
+            ("waiting", Value::Arr(a)) => waiting = a,
+            ("done", v) => done = v,
+            _ => {}
+        }
+    }
+    rows.append(&mut waiting);
+    Some(Value::obj(vec![("rows", Value::Arr(rows)), ("done", done)]))
 }
 
 /// The slug of the first live item that works `board:id`, as live_owner's first line named it.
