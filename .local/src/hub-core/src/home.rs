@@ -1145,6 +1145,28 @@ fn hold_needs(state: &Value) -> Vec<Need> {
     .collect()
 }
 
+/// What the state document could not say, and what is not shown for it. `boards::state` joins the
+/// live asks to the document, so with none it read no ask.
+fn unread_sources(state: Option<&Value>) -> Vec<String> {
+    let Some(state) = state else {
+        return Vec::new();
+    };
+    if !state.is_object() {
+        return vec!["agent-ask was not read, so no asks are shown".into()];
+    }
+    let said = |u: &str| {
+        let what = match u {
+            "ntfy" => "no janitor lines are shown",
+            "agentctl" => "no budget stops are shown",
+            "holds" => "no standing holds are shown",
+            _ => return None,
+        };
+        Some(format!("{u} could not be read, so {what}"))
+    };
+    let unread = state["unreadable"].as_array().into_iter().flatten();
+    unread.filter_map(Value::as_str).filter_map(said).collect()
+}
+
 /// Home from fleet-sessions' `state.json` (null when missing), the queue, the board feed,
 /// and infra: NEEDS YOU in `needs` order, the vitals and the chips.
 pub fn build(
@@ -1167,26 +1189,10 @@ pub fn build(
             r.words("fleet state")
         )),
     }
-    // `boards::state` joins the live asks to the state document, so with no document it read none.
-    if state.is_some_and(|s| !s.is_object()) {
-        h.errors
-            .note("agent-ask was not read, so no asks are shown");
+    for e in unread_sources(state) {
+        h.errors.note(e);
     }
     let state = state.unwrap_or(&Value::Null);
-    for u in state["unreadable"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-    {
-        let what = match u {
-            "ntfy" => "no janitor lines are shown",
-            "agentctl" => "no budget stops are shown",
-            "holds" => "no standing holds are shown",
-            _ => continue,
-        };
-        h.errors.note(format!("{u} could not be read, so {what}"));
-    }
     if let Some(Err(e)) = board {
         h.errors
             .note(format!("{e}, so no human-sheet rows are shown"));
