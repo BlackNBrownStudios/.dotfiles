@@ -13,13 +13,8 @@ use super::planscan::{self, realpath_m, PhaseRow};
 use super::{hold, planfile, setverbs, story};
 use crate::json::Value;
 use crate::plans::{self, Mark};
-use agent_core::files::{flock_within, Mode};
 use std::collections::BTreeSet;
-use std::fs;
 use std::io;
-
-/// The wait for the plan file's lock, the one plan_phase_append takes.
-const LOCK_S: u64 = 10; // mechanism: as long as plan_phase_append's flock -w
 
 const USAGE: &str = "usage: agent-queue phase-rows [--dry-run] <plan.md>...";
 
@@ -76,24 +71,10 @@ impl Run<'_> {
     }
 }
 
-/// Puts `marks` on the lines of `plan` as they read now, under its lock; whether any line changed.
+/// Puts `marks` on the lines of `plan` as they read now; whether any line changed. The file keeps its
+/// time, which says when its author last wrote it (own_plan_pointer, archive-stale-plans.sh).
 fn write(plan: &str, marks: &[Mark]) -> io::Result<bool> {
-    let Some(_held) = flock_within(fs::File::open(plan)?, Mode::Exclusive, LOCK_S)? else {
-        return Err(io::Error::other("its lock is busy"));
-    };
-    let Some(new) = plans::marked(&fs::read_to_string(plan)?, marks) else {
-        return Ok(false);
-    };
-    // The file's time says when its author last wrote it (own_plan_pointer, archive-stale-plans.sh),
-    // which an id does not change.
-    let was = fs::metadata(plan)?.modified()?;
-    // Written in place: a renamed copy would leave the next writer's lock on the old inode.
-    fs::write(plan, new)?;
-    fs::File::options()
-        .write(true)
-        .open(plan)?
-        .set_modified(was)?;
-    Ok(true)
+    planfile::rewrite(plan, true, |t| plans::marked(t, marks))
 }
 
 /// `agent-queue phase-rows [--dry-run] <plan>...`: the ids on plans whose phases were filed before
@@ -199,6 +180,7 @@ fn row_at(list: &[plan::Phase], r: &PhaseRow) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     const PLAN: &str = "## Phases\n\n- [ ] P1 port the reader\n- [ ] P2 port the writer\n- [ ] P3 delete the old one\n- [x] P4 measure it\n";
 

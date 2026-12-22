@@ -15,6 +15,7 @@ use super::story::{Extra, Notes};
 use crate::call::{emit, Call};
 use crate::json::{self, Value};
 use crate::plans;
+use agent_core::files::{flock_within, Mode};
 use std::path::Path;
 
 pub(crate) const OPS: [(&str, &[&str]); 16] = [
@@ -129,6 +130,32 @@ pub(crate) fn settle(file: &str, id: &str) -> bool {
         return false;
     };
     std::fs::write(file, plans::settle_text(&text, id)).is_ok()
+}
+
+/// The wait for a plan file's lock, the one plan_phase_append takes.
+const LOCK_S: u64 = 10; // mechanism: as long as plan_phase_append's flock -w
+
+/// `plan` rewritten under its lock to what `edit` makes of its text, none for no change; whether it
+/// changed. `keep_time` leaves the file's modified time as it was.
+pub(super) fn rewrite(
+    plan: &str,
+    keep_time: bool,
+    edit: impl FnOnce(&str) -> Option<String>,
+) -> std::io::Result<bool> {
+    let Some(_held) = flock_within(std::fs::File::open(plan)?, Mode::Exclusive, LOCK_S)? else {
+        return Err(std::io::Error::other("its lock is busy"));
+    };
+    let Some(new) = edit(&std::fs::read_to_string(plan)?) else {
+        return Ok(false);
+    };
+    let was = std::fs::metadata(plan)?.modified()?;
+    // Written in place: a renamed copy would leave the next writer's lock on the old inode.
+    std::fs::write(plan, new)?;
+    if keep_time {
+        let f = std::fs::File::options().write(true).open(plan)?;
+        f.set_modified(was)?;
+    }
+    Ok(true)
 }
 
 /// plan_epic_settle with an old id (plan_row_follow): the plan's `epic: <old>` line and the phase lines

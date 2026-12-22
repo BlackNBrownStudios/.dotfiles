@@ -5,15 +5,12 @@
 //! machine without the tick, and plan-drift reads the open box as a skipped one there
 //! (queue-plan-drift, ar-10505).
 
+use super::planfile;
 use super::planscan::{self, Landed};
 use crate::plans;
-use agent_core::files::{flock_within, Mode};
 use std::fs;
 use std::io;
 use std::path::Path;
-
-/// The wait for the plan file's lock, the one plan_phase_append takes.
-const LOCK_S: u64 = 10; // mechanism: as long as plan_phase_append's flock -w
 
 /// Ticks each box `item`, a done item file, landed. A plan that cannot be locked or written is a
 /// warning, never a failed close: plan-drift still reads the open box.
@@ -36,18 +33,10 @@ fn tick_one(l: &Landed) -> io::Result<bool> {
     if !Path::new(&l.plan).is_file() {
         return Ok(false);
     }
-    let Some(_held) = flock_within(fs::File::open(&l.plan)?, Mode::Exclusive, LOCK_S)? else {
-        return Err(io::Error::other("its lock is busy"));
-    };
     // Each ref whole: settle_landed reads a bare `#N` as a PR of the project's origin repo.
     let proof = match l.pr.as_str() {
         "-" => format!("no PR: item {}", l.slug),
         refs => refs.split_whitespace().collect::<Vec<_>>().join(", "),
     };
-    let Some(new) = plans::ticked(&fs::read_to_string(&l.plan)?, l.n, &proof) else {
-        return Ok(false);
-    };
-    // Written in place: a renamed copy would leave the next writer's lock on the old inode.
-    fs::write(&l.plan, new)?;
-    Ok(true)
+    planfile::rewrite(&l.plan, false, |t| plans::ticked(t, l.n, &proof))
 }
