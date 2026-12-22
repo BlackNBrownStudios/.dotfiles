@@ -176,7 +176,9 @@ fn propose(
         if d.to.is_some() {
             bail!("--to is not kept on a follow-up that goes to the outbox, so nothing was added");
         }
-        return inbox_followup(p, log, writer, d.name, d.lane, d.text, d.want, &d.details);
+        let rc = inbox_followup(p, log, writer, d.name, d.lane, d.text, d.want, &d.details)?;
+        warn_long_rows(&block);
+        return Ok(rc);
     }
     let canon = d
         .proj_dir
@@ -315,6 +317,7 @@ fn write_row(
     for l in &block {
         println!("{l}");
     }
+    warn_long_rows(&block);
     Ok(0)
 }
 

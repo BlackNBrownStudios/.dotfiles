@@ -59,23 +59,30 @@ pub(super) fn unready_block(lane: Lane, block: &[String]) -> Option<(String, Str
     })
 }
 
-/// The first row of `content`'s `## Tasks` that `hits`, as `edit --brief` just rewrote it, when
-/// it is an open row the agent owns ([`crate::agent_sheet::owner`]) and its new brief
-/// leaves it unbriefed ([`projects::needs_brief`]): its text and why, so the edit writes nothing
-/// (ar-9989). The brief alone is checked, as the doctor's `no brief` count does: a row already on
-/// the board is not refused for its size or tags.
-pub(super) fn left_unbriefed(
+/// The first row of `content` that `hits`, as an edit just rewrote it, when it is an open row the
+/// agent owns ([`crate::agent_sheet::owner`]), and its brief.
+pub(super) fn edited_agent_row(
     content: &str,
     hits: impl Fn(&str) -> bool,
-) -> Option<(String, &'static str)> {
+) -> Option<(String, Vec<String>)> {
     let lines: Vec<&str> = content.lines().collect();
     let from = sheet::section_of(content, &hits);
     let i = md::section_span(&lines, from)?.find(|&i| hits(lines[i]))?;
     let l = lines[i].trim_start();
-    (md::is_open_task(l)
-        && crate::agent_sheet::owner(l) == Lane::Agent
-        && projects::needs_brief(l, &md::brief_details(&lines, i)))
-    .then(|| (md::task_text(l), NO_BRIEF))
+    (md::is_open_task(l) && crate::agent_sheet::owner(l) == Lane::Agent)
+        .then(|| (l.to_string(), md::brief_details(&lines, i)))
+}
+
+/// The row an `edit --brief` just rewrote ([`edited_agent_row`]) when its new brief leaves it
+/// unbriefed ([`projects::needs_brief`]): its text and why, so the edit writes nothing (ar-9989).
+/// The brief alone is checked, as the doctor's `no brief` count does: a row already on the board
+/// is not refused for its size or tags.
+pub(super) fn left_unbriefed(
+    content: &str,
+    hits: impl Fn(&str) -> bool,
+) -> Option<(String, &'static str)> {
+    let (row, details) = edited_agent_row(content, hits)?;
+    projects::needs_brief(&row, &details).then(|| (md::task_text(&row), NO_BRIEF))
 }
 
 /// The row with id `id` in `content`'s `## Tasks` (open or closed), else in `## Waiting`, and
