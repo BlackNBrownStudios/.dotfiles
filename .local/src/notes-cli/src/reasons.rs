@@ -189,7 +189,7 @@ fn priced_in(all: &[Reason], row: &str) -> String {
     let reason = slug_of(first).and_then(|s| all.iter().find(|r| r.slug == s));
     match reason {
         Some(r) if priority_of(first).is_none() && !crate::epics::is_epic(first) => {
-            let priced = md::add_tag(first, &format!("#{}", r.priority));
+            let priced = md::append_tag(first, &format!("#{}", r.priority));
             format!("{priced}{}", &row[first.len()..])
         }
         _ => row.to_string(),
@@ -261,6 +261,11 @@ mod tests {
         assert_eq!(
             p("- [ ] a #why/red-main <!-- id:x-1 -->"),
             "- [ ] a #why/red-main #high <!-- id:x-1 -->"
+        );
+        // A priority word quoted in a code span is no tag, so the row is still priced.
+        assert_eq!(
+            p("- [ ] the `add #high x` path #why/red-main"),
+            "- [ ] the `add #high x` path #why/red-main #high"
         );
         // NEGATIVE CONTROLS: a typed priority stays, right or wrong, and so does a row with an
         // unlisted reason or none.
