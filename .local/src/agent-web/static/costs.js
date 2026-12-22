@@ -556,7 +556,8 @@ const ALLOCATED_CUTS = ["tool", "skill"];
 // The lines under the table: what has no price, the rows shown and their sum, and the days the
 // model and harness cuts' evaluation covers. What each cut counts is the README's.
 function costsTail(d) {
-  const says = [`${d.table.shown} of ${d.table.total} rows, ${d.unpriced ? "-" : usd(d.shown_usd)}${ALLOCATED_CUTS.includes(d.by) ? ", allocated, not metered" : ""}`];
+  const sum = d.unpriced ? "-" : usd(d.shown_usd) + (ALLOCATED_CUTS.includes(d.by) ? ", allocated, not metered" : "");
+  const says = [`${d.table.shown} of ${d.table.total} rows, ${sum}`];
   if (["model", "harness"].includes(d.by) && d.eval_days) says.push(`landed, redo, rev and $/PR over ${d.eval_days}d`);
   const note = (d.unpriced ? `<div class="warn">${esc(d.unpriced)}</div>` : "") + pLines(says, "muted fold");
   // Sections sits under the table on Spend, then the Limits and Tokens sections, as the layout lists them.

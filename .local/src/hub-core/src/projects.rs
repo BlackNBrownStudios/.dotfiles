@@ -1136,7 +1136,7 @@ pub fn build(
 }
 
 /// The most characters of a last cut's line `summary` keeps, so its first line fits a phone's row.
-const LAST_CUT_CHARS: usize = 24;
+const LAST_CUT_CHARS: usize = 24; // mechanism: the width of a phone's row, no operator choice
 
 /// A card's progress, one short line per fact, every number named: `v0.0.1 window 1/84 rows, due
 /// 11-22 (4 days left)`, `closed 103 in 7d, 239 in 28d`, and the on-time verdict. With no window

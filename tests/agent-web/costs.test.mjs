@@ -264,7 +264,10 @@ test("the tool cut with no allocated dollars prints no dollars", () => {
   const h = show(board({ by: "tool", columns: ["tool", "calls", "tokens", "cost", "share"], unpriced: note, rows: [line({ tool: "Bash", calls: 40, tokens: 2e6, cost: 0, share: 0 })], table: { ...board().table, columns: LINE_COLS.map((k) => col(k)), sort: "", dir: "desc", total: 1, shown: 1 } }));
   assert.match(h, /<td class="n">-<\/td><td class="n">-<\/td><\/tr>/, "cost and share are unknown, not zero");
   assert.match(h, new RegExp(`<div class="warn">${note}</div>`));
-  assert.match(h, /1 of 1 rows, -</);
+  assert.match(h, /1 of 1 rows, -</, "no dollars, so nothing says they are allocated");
+  const paid = show(board({ by: "tool", columns: ["tool", "calls", "tokens", "cost", "share"], rows: [line({ tool: "Bash", calls: 40, tokens: 2e6, cost: 40, share: 100 })], table: { ...board().table, columns: LINE_COLS.map((k) => col(k)), sort: "", dir: "desc", total: 1, shown: 1 } }));
+  assert.match(paid, /1 of 1 rows, \$40\.00, allocated, not metered</);
+  assert.doesNotMatch(paid, /\$\/PR over/, "only the model and harness cuts have an evaluation window");
 });
 
 test("an empty query result is told apart from an empty window", () => {
@@ -701,7 +704,7 @@ test("the fleet figure is Spend's first tile, and its coverage words sit under t
   const h = show(board({ fleet_cost, day: liveDay() }));
   assert.ok(h.indexOf("fleet 24h") < h.indexOf("spend 7d") && h.indexOf("sec-sessions") < h.indexOf("sec-burn"), "the whole figure is the first answer");
   assert.match(h, /<span class="tl">fleet 24h<\/span><span class="tv">about \$849<\/span><\/div>/, "a shared tile, its figure only while fresh");
-  assert.match(h, /<div class="muted">71% of tokens estimated: 280 of 458 sessions/, "the live day carries the coverage words");
+  assert.match(h, /<div class="muted">71% of tokens estimated, in 280 of 458 sessions/, "the live day carries the coverage words");
   assert.match(h, /not in the total/);
   assert.doesNotMatch(h, /% is of the whole fleet/, "how a figure is made is the README's");
   assert.doesNotMatch(h, /sec-fleet|Who spent the 24h/, "the fleet section is gone: the table is the one place");
