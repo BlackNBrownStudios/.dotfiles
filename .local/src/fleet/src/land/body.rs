@@ -4,12 +4,12 @@
 //! - `body-review`: the body has a `Review: /code-review <level>, <what it found and what you did>`
 //!   line (review_gate, a tier-3 item: fix-red step 5). The first `Review: ` line is the one read, and
 //!   a what that says n/a, none, -, tbd or todo is no review.
-//! - `body-removed -- REF`: the body has one `Removed:` line naming what the change deleted, and each
+//! - `body-removed [--closes IDS] -- REF`: the body has one `Removed:` line naming what the change deleted, and each
 //!   name it gives in backticks is gone in the diff from the merge base with REF to HEAD (subtract_gate,
 //!   Subtract First in the global CLAUDE.md). `Removed: none, <why>` (or `nothing`) names why nothing
 //!   could go instead; a bare `none` or `n/a` is no why. When that change adds a code file (new_code), it
 //!   needs a `Cleanup:` line too: `Cleanup: <row id> <old use>...`, an open row at #high or above that
-//!   names each old use left behind, or `Cleanup: none, <why no old path exists>` (cleanup).
+//!   names each old use left behind and is not in IDS (the rows this landing closes), or `Cleanup: none, <why no old path exists>` (cleanup).
 //! - `body-escapes -- REF`: each `Dup:` or `Bash:` line names an open row that names what it lists, and a
 //!   `Bash:` line names no tool whose `.local/bin` entry at the merge base with REF is a Rust front
 //!   (shape_gate; shape-grow refuses the same line).
@@ -207,10 +207,9 @@ const NOT_CODE: &str = "test tests spec min d g __tests__ fixtures testdata vend
 /// a path with a special character.
 pub fn new_code(summary: &str) -> Vec<&str> {
     let mut files = Vec::new();
-    let added = summary
-        .lines()
-        .filter_map(|l| l.strip_prefix(" create mode "));
-    for (mode, path) in added.filter_map(|l| l.split_once(' ')) {
+    let lines = summary.lines();
+    let added = lines.filter_map(|l| l.strip_prefix(" create mode ")?.split_once(' '));
+    for (mode, path) in added {
         let path = path.trim_matches('"');
         let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
         let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
@@ -226,20 +225,19 @@ pub fn new_code(summary: &str) -> Vec<&str> {
 
 /// What BODY says of the old path when `Removed: none` lands the new code FILES, else the line the gate fails
 /// on. Its `Cleanup:` lines give a why there is no old path, or name a row that owes the deletion (owed), at
-/// #high or above, that this PR does not close.
-fn cleanup(body: &str, files: &[&str], notes: &Path) -> Result<String, String> {
+/// #high or above, that is none of CLOSES, the ids of the rows this landing closes.
+fn cleanup(body: &str, files: &[&str], closes: &str, notes: &Path) -> Result<String, String> {
     let whys = texts(body, "Cleanup").filter_map(none_why);
     let whys = whys.filter(|w| !w.is_empty());
     let mut said: Vec<String> = whys.map(|w| format!("no old path: {w}")).collect();
     for (id, names, row) in owed(body, "Cleanup", notes)? {
-        let tags = row.split(' ').filter_map(|w| w.strip_prefix('#'));
-        let rank = tags.filter_map(priority::rank).min();
-        if rank.is_none_or(|r| Some(r) > priority::rank("high")) {
+        let rank = |w: &str| priority::rank(w.strip_prefix('#')?);
+        let mut ranks = row.split(' ').filter_map(rank);
+        if !ranks.any(|r| Some(r) <= rank("#high")) {
             return Err(format!("Cleanup: {id} is not #high: a kept old path is high-priority cleanup (notes ptask <project> --owner agent tag {id} --add high)"));
         }
-        let own = |key| texts(body, key).any(|t| t == id);
-        if own("Item") || own("Task") {
-            return Err(format!("Cleanup: {id} is the row this PR lands, which closes with it: name the open row that will delete the old path"));
+        if closes.split(' ').any(|c| c == id) {
+            return Err(format!("Cleanup: {id} is a row this landing closes: name the open row that will delete the old path"));
         }
         said.push(format!("{id} owes {}", names.join(", ")));
     }
@@ -252,7 +250,7 @@ fn cleanup(body: &str, files: &[&str], notes: &Path) -> Result<String, String> {
 const DIFF: &str = "diff -U0 --no-color --no-ext-diff --no-renames --src-prefix=a/ --dst-prefix=b/";
 
 /// The line subtract_gate prints for BODY landing on REF, its rows read under NOTES, or the one it fails on.
-fn removed(body: &str, base_ref: &str, notes: &Path) -> Result<String, String> {
+fn removed(body: &str, base_ref: &str, closes: &str, notes: &Path) -> Result<String, String> {
     let claimed = claim(body)?;
     let mb = git(&["merge-base", "HEAD", base_ref])?;
     let names = match claimed {
@@ -260,7 +258,9 @@ fn removed(body: &str, base_ref: &str, notes: &Path) -> Result<String, String> {
             let added = git(&["diff", "--summary", "-M", mb.trim(), "HEAD"])?;
             return match new_code(&added).as_slice() {
                 [] => Ok(format!("none, {why}")),
-                files => cleanup(body, files, notes).map(|said| format!("none, {why}; {said}")),
+                files => {
+                    cleanup(body, files, closes, notes).map(|said| format!("none, {why}; {said}"))
+                }
             };
         }
         Claim::Names(n) => n,
@@ -282,16 +282,17 @@ fn removed(body: &str, base_ref: &str, notes: &Path) -> Result<String, String> {
 /// The row id, the names and the row's line of each `<KIND>: <row id> <name>...` line of BODY, whose row owes the
 /// fix for the names: it is open (`[ ]`) or started (`[/]`) on a sheet under NOTES (agent_core::sheet_rows, the
 /// one sheet reader) and its line names each, so a made-up or closed id, or a row about something else, is no
-/// escape; else the line the gate fails on. A line that leads with no row id is skipped.
+/// escape; else the line the gate fails on. A line that leads with no `<letters>-<n>`, the id shape-grow takes as
+/// cover, is skipped.
 type Owed<'a> = (&'a str, Vec<&'a str>, String);
 fn owed<'a>(body: &'a str, kind: &'a str, notes: &Path) -> Result<Vec<Owed<'a>>, String> {
     let mut all = Vec::new();
     for rest in texts(body, kind) {
-        let (id, names) = rest.split_at(
-            rest.find(|c: char| !matches!(c, 'a'..='z' | '0'..='9' | '-'))
-                .unwrap_or(rest.len()),
-        );
-        if !sheet_rows::is_row_id(id) {
+        let end = rest.find(|c: char| !matches!(c, 'a'..='z' | '0'..='9' | '-'));
+        let (id, names) = rest.split_at(end.unwrap_or(rest.len()));
+        let n = id.trim_start_matches(|c: char| c.is_ascii_lowercase());
+        let n = n.strip_prefix('-').unwrap_or("no number");
+        if !n.bytes().all(|b| b.is_ascii_digit()) {
             continue;
         }
         let open = |head: &str| {
@@ -528,14 +529,13 @@ pub fn drop_scratch(body: &str, dir: &Path) -> Vec<String> {
 
 pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
     words(c, super::cli::arity(&OPS, &c.op).unwrap_or(0))?;
-    let body = c.stdin_text()?;
+    let (body, notes) = (c.stdin_text()?, sheet_rows::notes_dir());
+    let closes = c.flag("--closes").unwrap_or("");
+    let front = |t: &str| rust_front(&c.words[0], t);
     let got = match c.op.as_str() {
         "body-review" => review(&body).map(|()| String::new()),
-        "body-removed" => removed(&body, &c.words[0], &sheet_rows::notes_dir()),
-        "body-escapes" => escapes(&body, &sheet_rows::notes_dir(), &|t| {
-            rust_front(&c.words[0], t)
-        })
-        .map(|()| String::new()),
+        "body-removed" => removed(&body, &c.words[0], closes, &notes),
+        "body-escapes" => escapes(&body, &notes, &front).map(|()| String::new()),
         "body-steps" => Ok(steps(&body).join("\n")),
         "body-stamp" => stamp(&body, &c.words[0]).ok_or_else(String::new),
         "body-scratch" => Ok(drop_scratch(&body, &session::home().join(".cache")).join("\n")),
@@ -673,9 +673,9 @@ mod tests {
         fs::create_dir_all(&sheet).unwrap();
         let rows = "- [ ] delete old_fn and lib/old.sh #high <!-- id:hc-1 -->\n- [/] delete old_fn #urgent <!-- id:hc-2 -->\n\
                     - [ ] delete old_fn #normal <!-- id:hc-3 -->\n  was: delete old_fn #high\n- [ ] delete old_fn <!-- id:hc-4 -->\n\
-                    - [x] delete old_fn #high <!-- id:hc-5 -->\n";
+                    - [x] delete old_fn #high <!-- id:hc-5 -->\n- [ ] delete old_fn #urgent <!-- id:hc-10 -->\n";
         fs::write(sheet.join("README.md"), rows).unwrap();
-        let c = |b: &str| cleanup(b, &["lib/new.sh", "b.rs"], &notes);
+        let c = |b: &str| cleanup(b, &["lib/new.sh", "b.rs"], "hc-6 hc-2", &notes);
         let bare = c("Removed: none, the old path stays for now").unwrap_err();
         assert!(
             bare.contains("adds lib/new.sh, b.rs: name what it replaces"),
@@ -685,7 +685,7 @@ mod tests {
             c("- Cleanup: hc-1 old_fn, lib/old.sh\r").unwrap(),
             "hc-1 owes old_fn, lib/old.sh"
         );
-        assert_eq!(c("Cleanup: hc-2 old_fn").unwrap(), "hc-2 owes old_fn");
+        assert_eq!(c("Cleanup: hc-10 old_fn").unwrap(), "hc-10 owes old_fn");
         assert_eq!(
             c("Cleanup: none, a new verb").unwrap(),
             "no old path: a new verb"
@@ -696,10 +696,7 @@ mod tests {
             ("Cleanup: hc-5 old_fn", "hc-5 is not an open or started row"),
             ("Cleanup: hc-1", "hc-1 lists nothing it covers"),
             ("Cleanup: hc-1 other_fn", "hc-1 does not name other_fn"),
-            (
-                "Cleanup: hc-1 old_fn\nTask: hc-1",
-                "hc-1 is the row this PR lands",
-            ),
+            ("Cleanup: hc-2 old_fn", "hc-2 is a row this landing closes"),
             (
                 "Cleanup: hc-1 old_fn\nCleanup: hc-5 old_fn",
                 "hc-5 is not an open",
@@ -821,7 +818,7 @@ mod tests {
             e("Dup: hc-8 decide, rerun_it\r\nBash: hc-8x run\nSplit: hc-1 a"),
             Ok(())
         );
-        for id in ["hc-1", "hc-7", "hc-9", "ar-2"] {
+        for id in ["hc-1", "hc-7", "hc-9", "ar-2", "bogus-1"] {
             assert!(
                 e(&format!("Dup: {id} decide"))
                     .unwrap_err()

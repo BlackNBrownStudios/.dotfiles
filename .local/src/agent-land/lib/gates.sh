@@ -508,10 +508,19 @@ shape_gate() {
 
 # subtract_gate: the body's one "Removed:" line names in backticks what the change deleted, each name on a
 # line or file the diff from the merge-base deletes, or says "Removed: none, <why>"; with none, a diff that adds
-# a code file needs a "Cleanup:" line (Subtract First, the global CLAUDE.md; the store's body-removed op holds
-# the rules and their why). Only review held it before, and ports landed the new code beside the old (fleet-dispatch's dispatch PRs, 2026-12-20).
+# a code file needs a "Cleanup:" line, whose row is none this landing closes (--closes) (Subtract First, the
+# global CLAUDE.md; the store's body-removed op holds the rules and their why). Only review held it before, and
+# ports landed the new code beside the old (fleet-dispatch's dispatch PRs, 2026-12-20).
 # gate: al-subtract-gate
-subtract_gate() { local out; out=$(land_store body-removed -- "$remote/$base" <<<"$body") || fail subtract "$out"; echo "subtract: $out"; }
+subtract_gate() {
+  local out closes=''
+  if grep -q 'Cleanup:' <<<"$body" && [ "$partial" -eq 0 ] && [ "$done_as" != more ] && [ "$done_as" != again ]; then
+    closes=$(quarantine_rows | paste -sd' ')
+    [ -z "$plan" ] || [ "$(plan_left "$plan")" != 1 ] || closes+=" $(plan_rows "$plan" | paste -sd' ')"
+  fi
+  out=$(land_store body-removed --closes "$closes" -- "$remote/$base" <<<"$body") || fail subtract "$out"
+  echo "subtract: $out"
+}
 
 # dups_gate: a dotfiles PR (a repo named in DUPS_REPOS) adds no line that restates another home's instruction,
 # the pairs fleet-bench's dup_pairs KPI counts against dup_pairs_max=0. Why: every chain-dup_pairs red since

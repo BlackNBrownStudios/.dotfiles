@@ -74,6 +74,20 @@ load 'common'
   assert_output --partial 'merge: #42 MERGED'
 }
 
+@test "subtract: a Cleanup: line naming a row this landing closes is refused, one a --partial leaves open is not" {
+  printf ' create mode 100644 lib/new.sh\n' >"$NOTES_FIXTURE/head.files"
+  mkdir -p "$HOME/.notes/lab/projects/current/x"
+  printf -- '- [ ] refactor: delete old_fn #high <!-- id:hc-1 -->\n' >"$HOME/.notes/lab/projects/current/x/README.md"
+  item ship human '' '' x:hc-1
+  printf 'The change.\n\nRemoved: none, the old path stays for now\nCleanup: hc-1 old_fn\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'subtract failed: Cleanup: hc-1 is a row this landing closes'
+  run "$LAND" 42 --item ship --partial
+  assert_success
+  assert_output --partial 'hc-1 owes old_fn'
+}
+
 @test "subtract: a new feature with no old path lands on Cleanup: none and its why" {
   printf ' create mode 100644 lib/new.sh\n' >"$NOTES_FIXTURE/head.files"
   printf 'The change.\n\nRemoved: none, a new verb\nCleanup: none, nothing did this before\n' >"$NOTES_FIXTURE/body"
