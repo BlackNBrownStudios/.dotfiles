@@ -139,8 +139,8 @@ upload() {
   reg --max-time 600 -X PUT -H 'Content-Type: application/octet-stream' -T "$1" -o /dev/null "$loc${sep}digest=$2"
 }
 
-# push <tag> <digest>: the config, the layer and the manifest cache_save wrote to $tmp.
-push() {
+# push_image <tag> <digest>: the config, the layer and the manifest cache_save wrote to $tmp.
+push_image() {
   upload "$tmp/config" "$EMPTY" && upload "$tmp/layer.tgz" "$2" &&
     reg --max-time 60 -X PUT -H 'Content-Type: application/vnd.oci.image.manifest.v1+json' --data-binary @"$tmp/manifest.json" -o /dev/null "$base/manifests/$1"
 }
@@ -166,7 +166,7 @@ cache_save() {
     config: {mediaType: "application/vnd.oci.empty.v1+json", digest: $e, size: 2},
     layers: [{mediaType: "application/vnd.oci.image.layer.v1.tar+gzip", digest: $d, size: $s[0]}]
   }' >"$tmp/manifest.json"
-  if push "$tag" "$digest" || { echo "::warning::cargo cache: pushing $tag failed, trying once more"; push "$tag" "$digest"; }; then
+  if push_image "$tag" "$digest" || { echo "::warning::cargo cache: pushing $tag failed, trying once more"; push_image "$tag" "$digest"; }; then
     echo "cargo cache: pushed $tag for $KEY, $size B in $((SECONDS - start)) s"
   else
     echo "::error::cargo cache: pushing $tag to $base failed after $((SECONDS - start)) s"
