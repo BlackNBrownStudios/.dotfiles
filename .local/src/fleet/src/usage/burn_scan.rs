@@ -57,7 +57,7 @@ pub fn timestamp(s: &str) -> Option<f64> {
     }
     let civil = format!("{}T{}", &civil[..10], &civil[11..]);
     let check = crate::clock::iso_epoch(&format!("{civil}Z"))?;
-    if &crate::clock::utc_iso(check)[..19] != civil || civil.starts_with("0000-") {
+    if crate::clock::utc_iso(check)[..19] != civil || civil.starts_with("0000-") {
         return None;
     }
     let mut zone = normalized.get(19..)?;

@@ -29,7 +29,7 @@ fn median(v: &[f64]) -> Option<f64> {
     let mut x = v.to_vec();
     x.sort_by(f64::total_cmp);
     let k = x.len() / 2;
-    Some(if x.len() % 2 == 0 {
+    Some(if x.len().is_multiple_of(2) {
         (x[k - 1] + x[k]) / 2.0
     } else {
         x[k]
@@ -194,7 +194,7 @@ fn hand_to_compact(acc: &Value, start: f64, end: f64) -> Value {
     let med = |v: &Vec<f64>| {
         median(v)
             .map(|x| {
-                if v.len() % 2 == 0 {
+                if v.len().is_multiple_of(2) {
                     rounded(x, 1)
                 } else {
                     Value::Num(x)
@@ -342,7 +342,7 @@ fn session_row(
             Value::Str(if project.is_empty() { "?" } else { project }.into()),
         ),
         ("cost_usd", c.map(|c| rounded(c, 2)).unwrap_or(Value::Null)),
-        ("origin", Value::Str(origin.into())),
+        ("origin", Value::Str(origin)),
         ("kind", kind),
         (
             "item",
@@ -983,9 +983,9 @@ mod tests {
             ]),
             &origins,
         );
-        assert_eq!(v.at("median"), Value::Num(5.0));
+        assert_eq!(v.at("median"), &Value::Num(5.0));
         assert_eq!(members(v.at("by_origin"))[0].0, "plan");
-        assert_eq!(v.at("by_origin").at("plan").at("median"), Value::Num(2.0));
+        assert_eq!(v.at("by_origin").at("plan").at("median"), &Value::Num(2.0));
     }
     #[test]
     fn unavailable_fleet_cost_keeps_registry_bill_but_never_headline_dollars() {
@@ -994,24 +994,24 @@ mod tests {
             BTreeMap::from([("sessions".into(), 1.0), ("cost_usd".into(), 40.0)]),
         )]);
         let unknown = cut(&groups, &Value::Null, false);
-        assert_eq!(unknown.at("a").at("cost_usd"), Value::Null);
-        assert_eq!(unknown.at("a").at("billed_usd"), Value::Num(40.0));
+        assert_eq!(unknown.at("a").at("cost_usd"), &Value::Null);
+        assert_eq!(unknown.at("a").at("billed_usd"), &Value::Num(40.0));
         let cost = json::parse(r#"{"a":{"usd":4,"measured":4,"sessions":2}}"#).unwrap();
         assert_eq!(
             cut(&groups, &cost, true).at("a").at("cost_usd"),
-            Value::Num(4.0)
+            &Value::Num(4.0)
         );
     }
     #[test]
     fn hand_compaction_excludes_continuations_and_fleet_tasks() {
         let acc = json::parse(r#"{"meta":{"a":[],"b":[],"c":[]},"h2c":{"/p/a.jsonl":[3,4,50,false,"cli","hello"],"/p/b.jsonl":[9,9,50,true,"cli","hello"],"/p/c.jsonl":[9,9,50,false,"sdk-cli","hello"]}}"#).unwrap();
         let h = hand_to_compact(&acc, 0.0, 100.0);
-        assert_eq!(h.at("sessions"), Value::Num(1.0));
-        assert_eq!(h.at("continued"), Value::Num(1.0));
-        assert_eq!(h.at("prompts_median"), Value::Num(3.0));
+        assert_eq!(h.at("sessions"), &Value::Num(1.0));
+        assert_eq!(h.at("continued"), &Value::Num(1.0));
+        assert_eq!(h.at("prompts_median"), &Value::Num(3.0));
         assert_eq!(
             hand_to_compact(&acc, 60.0, 100.0).at("compacted"),
-            Value::Num(0.0)
+            &Value::Num(0.0)
         );
     }
 }
