@@ -18,7 +18,7 @@
 # cargo test and cargo fmt (--all for a workspace root, so timebox checks its member crates; a
 # member of the .local/src workspace checks only itself) block on every run. cargo clippy blocks too, unless CLIPPY=0 (a local shortcut: CI never sets it, so a
 # lint reds the pull request, not main). Clippy is a full second compile. The members of a workspace share
-# one cargo test and one clippy (cargo_runs), then a cargo check of them as they ship (check_runs).
+# one cargo test (cargo_runs); clippy and fmt take each member alone.
 CLIPPY="${CLIPPY:-1}"
 # RUST_TESTS=0 skips cargo test: .githooks/pre-push runs only the lint steps, the tests stay in CI.
 RUST_TESTS="${RUST_TESTS:-1}"
@@ -89,38 +89,20 @@ default_on() {
   [ -f "$1/Cargo.toml" ] && awk '/^\[/ { s = $0 } s == "[features]" && /^default *=/ && !/\[ *\]/ { f = 1 } END { exit !f }' "$1/Cargo.toml"
 }
 
-# turns_on <crate dir>: a normal dependency line of it turns on a feature of a crate it names by path.
-turns_on() {
-  awk '/^\[/ { s = $0 } s ~ /^\[(target\..*\.)?dependencies\]/ && /path *=/ && /[^-]features *= *\[ *"/ { f = 1 } END { exit !f }' "$1/Cargo.toml"
-}
-
-# gates_alone <crate dir>: it cannot share a cargo run: it is its own unit, or has default features.
-gates_alone() { [ "$(build_unit_of "$1")" = "$1" ] || default_on "$1"; }
-
-# split_runs <predicate> <crate dir>... -> the crates it is false for on one line, then each other on its own.
-split_runs() {
-  local alone_if=$1 c shared=() alone=()
-  shift
+# cargo_runs <crate dir>... -> the crates of one build unit, one line per cargo test. Members share a test run:
+# cargo unifies their features, so a crate they all use builds once, and it builds what it can at once. One
+# test run per member built fleet's lib 6 times and hub-core's 4, up to 17 min of a 20 min job (ar-11425). A member
+# with default features runs alone: a shared run would turn them on for the members that turn them off
+# (hub-core refuses to compile with fleet's `front`). So does a crate that is its own unit.
+# In a shared run a member can use a feature only another one turns on; clippy of each member alone catches that.
+cargo_runs() {
+  local c shared=() alone=()
   for c in "$@"; do
-    if "$alone_if" "$c"; then alone+=("$c"); else shared+=("$c"); fi
+    if [ "$(build_unit_of "$c")" = "$c" ] || default_on "$c"; then alone+=("$c"); else shared+=("$c"); fi
   done
   [ ${#shared[@]} -eq 0 ] || printf '%s\n' "${shared[*]}"
   [ ${#alone[@]} -eq 0 ] || printf '%s\n' "${alone[@]}"
 }
-
-# cargo_runs <crate dir>... -> the crates of one build unit, one line per cargo run. Members share a run:
-# cargo unifies their features, so a crate they all use builds once, and it builds what it can at once. One
-# run per member built fleet's lib 6 times and hub-core's 4, up to 17 min of a 20 min job (ar-11425). A member
-# with default features runs alone: a shared run would turn them on for the members that turn them off
-# (hub-core refuses to compile with fleet's `front`). So does a crate that is its own unit.
-cargo_runs() { split_runs gates_alone "$@"; }
-
-# check_runs <crate dir>... -> the crates of one shared run, one line per cargo check of them as they
-# ship, without the dev-dependencies. In the shared run a member can use a workspace crate's feature only
-# another one turns on, and the hosts build each member alone, so that would first fail there. A member whose own
-# dependencies turn one on (notes-cli: agent-core's `cli`) is checked alone, so it lends it to no other.
-# A third-party crate's feature lent by another member still passes here.
-check_runs() { split_runs turns_on "$@"; }
 
 # packages <crate dir>... -> `-p <name>` for each, by its [package] name (notes-cli's is notes).
 packages() {
@@ -132,7 +114,7 @@ packages() {
   done
 }
 
-# --packages <crate dir> <picked crate dir>...: the `-p` args of the run that gated the first among the
+# --packages <crate dir> <picked crate dir>...: the `-p` args of the run that tested the first among the
 # picked, for a later cargo call on it (tests.yml's phone and Tilecast steps): another selection has other
 # features, so it would build the shared crates again.
 if [ "${1:-}" = --packages ]; then
@@ -227,44 +209,32 @@ cargo_step() {
 # labels <crate dir>... -> their names joined by +
 labels() { local c; for c in "$@"; do basename "$c"; done | paste -sd+ -; }
 
-# select_crates <crate dir>...: sets args to what selects the crates of one cargo run.
-select_crates() {
-  local p
-  args=(--manifest-path "$1/Cargo.toml")
-  [ $# -gt 1 ] || return 0
-  p=$(packages "$@") || return 1
-  read -ra p <<<"$p"
-  args=(--manifest-path "$(build_unit_of "$1")/Cargo.toml" "${p[@]}")
-}
-
-# gate_run <crate dir>...: test and clippy the crates of one cargo run, then fmt each. Exit 1 when any
-# step failed; the other steps still run and report.
+# gate_run <crate dir>...: test the crates of one cargo run together, then clippy and fmt each alone. Exit 1
+# when any step failed; the other steps still run and report.
 gate_run() {
-  local label rc=0 args c sub all
+  local label rc=0 args=(--manifest-path "$1/Cargo.toml") p c all
   label=$(labels "$@")
-
-  # Only a run of several crates unified anything, so only it is checked again as they ship.
-  if [ "$RUST_TESTS" = 1 ] && [ $# -gt 1 ]; then
-    while read -ra sub; do
-      select_crates "${sub[@]}" || return 1
-      cargo_step check "$(labels "${sub[@]}")" clean "${args[@]}" --locked --quiet --keep-going || rc=1
-    done < <(check_runs "$@")
+  if [ $# -gt 1 ]; then
+    p=$(packages "$@") || return 1
+    read -ra p <<<"$p"
+    args=(--manifest-path "$(build_unit_of "$1")/Cargo.toml" "${p[@]}")
   fi
 
   # --locked so CI fails on a stale Cargo.lock instead of silently resolving a newer
-  # dependency than the one committed -- the lockfiles ARE tracked here. --no-fail-fast and
-  # --keep-going so one crate's failure does not hide another's in the same run.
-  select_crates "$@" || return 1
+  # dependency than the one committed -- the lockfiles ARE tracked here. --no-fail-fast so one
+  # crate's failed test does not hide another's. A crate that does not compile still stops the
+  # tests of the whole run (cargo test has no --keep-going); clippy below then names each such crate.
   if [ "$RUST_TESTS" = 1 ]; then
     cargo_step test "$label" PASSED "${args[@]}" --locked --quiet --no-fail-fast || rc=1
   fi
 
-  # --all-targets so tests and benches are linted too, not just the bin/lib.
-  if [ "$CLIPPY" = 1 ]; then
-    cargo_step clippy "$label" clean "${args[@]}" --locked --all-targets --quiet --keep-going -- -D warnings || rc=1
-  fi
-
   for c in "$@"; do
+    # One crate per clippy, never the shared run's selection: this is where each member compiles, tests
+    # included, with only the features it declares, as in a pull request that picks it alone.
+    # --all-targets so tests and benches are linted too, not just the bin/lib.
+    if [ "$CLIPPY" = 1 ]; then
+      cargo_step clippy "$(basename "$c")" clean --manifest-path "$c/Cargo.toml" --locked --all-targets --quiet -- -D warnings || rc=1
+    fi
     # --all on a member of the .local/src workspace would format every member, so only a root takes it.
     all=()
     [ "$(build_unit_of "$c")" != "$c" ] || all=(--all)

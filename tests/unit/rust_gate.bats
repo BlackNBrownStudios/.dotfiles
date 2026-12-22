@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # tests/rust.sh's crate pool (RUST_JOBS): build units gate at once up to the pool size, print in crate
 # order, and one crate's failure reds the gate while the others still run; the members of one
-# workspace are one unit and share its cargo runs. Over a stub cargo; the real toolchain path is prepush_hook.bats.
+# workspace are one unit and share its cargo test. Over a stub cargo; the real toolchain path is prepush_hook.bats.
 
 bats_require_minimum_version 1.5.0
 
@@ -21,11 +21,11 @@ setup() {
   # they run at the same time. The timeouts bound a serial run, where neither side meets the other.
   cat >"$bin/cargo" <<'EOF'
 #!/usr/bin/env bash
-case $1 in test|clippy|fmt|check) ;; *) exit 0 ;; esac
+case $1 in test|clippy|fmt) ;; *) exit 0 ;; esac
 for a; do case $prev in --manifest-path) crate=$(basename "$(dirname "$a")") ;; -p) pkgs+=" -p $a" ;; esac; prev=$a; done
 case " $* " in *" --all "*) all=' --all' ;; esac
 echo "stub $1 $crate${pkgs:-}${all:-}"
-[ "$1" = "${STUB_FAIL_CMD:-}" ] && exit 1
+[ "$1 $crate" = "${STUB_FAIL_STEP:-}" ] && exit 1
 [ "$1" = test ] || exit 0
 [ "$crate" = "${STUB_FAIL:-}" ] && exit 1
 [ -n "${STUB_FAIL:-}" ] && exit 0
@@ -84,17 +84,18 @@ members() {
 
 # One cargo run per member rebuilt the crates they share for each one's features, up to 17 min of the
 # rust job's 20 (ar-11425).
-@test "two members of one workspace share one cargo test and one clippy, fmt each without --all" {
+@test "two members of one workspace share one cargo test, then clippy and fmt take each alone, fmt without --all" {
   members
   STUB_FAIL=none RUST_JOBS=2 run gate
   assert_success
   assert_equal "$(grep -c 'stub test' <<<"$output")" 1
-  assert_equal "$(grep -c 'stub clippy' <<<"$output")" 1
-  assert_output --partial "[a+b] stub test c -p a -p b-pkg"
+  assert_line "[a+b] stub test c -p a -p b-pkg"
+  assert_line "[a+b] stub clippy a"
+  assert_line "[a+b] stub clippy b"
   assert_output --partial "[a+b] stub fmt a"
   assert_output --partial "[a+b] stub fmt b"
   refute_output --partial -- "--all"
-  assert_output --partial "ran check:a+b,test:a+b,clippy:a+b,fmt:a,fmt:b"
+  assert_output --partial "ran test:a+b,clippy:a,fmt:a,clippy:b,fmt:b"
 }
 
 @test "a member with default features on gates in its own cargo run, and an empty default does not count" {
@@ -108,26 +109,18 @@ members() {
   assert_output --partial "test:a+b"
 }
 
-@test "a member whose own dependencies turn on a workspace crate's feature is checked alone, a dev-dependency's does not count" {
+# The shared test run lends each member the others' features, so clippy of a member alone is what fails when
+# it uses one it does not declare.
+@test "a member that does not compile alone reds the gate though the shared test passes, and the others still lint" {
   members
-  printf '[dev-dependencies]\nx = { path = "../x", features = ["fixtures"] }\n' >>"$W/c/a/Cargo.toml"
-  STUB_FAIL=none run gate
-  assert_output --partial "ran check:a+b,test:a+b"
-  printf '[dependencies]\nx = { path = "../x", features = ["cli"] }\n' >>"$W/c/b/Cargo.toml"
-  STUB_FAIL=none run gate
-  assert_success
-  assert_output --partial "ran check:a,check:b,test:a+b"
-}
-
-@test "a member that does not build as it ships reds the gate, and the shared test still runs" {
-  members
-  STUB_FAIL_CMD=check STUB_FAIL=none run gate
+  STUB_FAIL_STEP="clippy a" STUB_FAIL=none run gate
   assert_failure 1
-  assert_output --partial "cargo check: a+b FAILED"
   assert_output --partial "cargo test: a+b PASSED"
+  assert_output --partial "cargo clippy: a FAILED"
+  assert_output --partial "cargo clippy: b clean"
 }
 
-@test "--packages names the packages of the run that gated a crate, and refuses a crate that was not picked" {
+@test "--packages names the packages of the run that tested a crate, and refuses a crate that was not picked" {
   members
   run bash -c 'cd "$1" && tests/rust.sh --packages c/b c/a c/b' _ "$W"
   assert_success
