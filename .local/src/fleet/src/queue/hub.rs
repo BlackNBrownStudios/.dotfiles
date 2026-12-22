@@ -33,12 +33,12 @@ pub(super) fn said(line: String) {
     }
 }
 
-/// A line of stdout: kept for the hub's caller when one runs, else printed.
-pub(super) fn out(line: &str) -> bool {
+/// Lines of stdout: kept for the hub's caller when one runs; false when the caller prints them.
+pub(super) fn keep(lines: &[String]) -> bool {
     KEPT.with(|k| {
         k.borrow_mut()
             .as_mut()
-            .map(|k| k.out.push(line.to_string()))
+            .map(|k| k.out.extend_from_slice(lines))
             .is_some()
     })
 }
@@ -166,6 +166,21 @@ mod tests {
 
     #[test]
     fn lines_outside_a_run_go_to_the_process() {
-        assert!(!out("x"));
+        assert!(!keep(&args(&["x"])));
+    }
+
+    #[test]
+    fn a_kept_read_never_waits_for_stdout() {
+        // `hub --once` held stdout while it waited for this read (ar-11140).
+        let _held = std::io::stdout().lock();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let capture = Capture::open().expect("free");
+            super::super::reads::print(&args(&["x"]));
+            let _ = tx.send(capture.close().out);
+        });
+        // Reached only when the read is stuck on the lock: it has no I/O to be slow on.
+        let stuck = std::time::Duration::from_secs(10);
+        assert_eq!(rx.recv_timeout(stuck), Ok(args(&["x"])));
     }
 }
