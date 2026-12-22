@@ -280,7 +280,6 @@ SH
   slice_fixture "$T/cg" 9216 8156
   AGENT_LAND_OVERLAY_ROOM_TIMEOUT=0 run land
   assert_failure 2
-  assert_output --partial 'waiting for memory: a build needs'
   assert_output --partial 'the user slice had no room for a build past 0s'
   assert_output --partial 'nothing touched; re-run'
   refute_output --partial 'overlay failed'

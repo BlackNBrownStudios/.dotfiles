@@ -158,22 +158,16 @@ overlay_reds() {
 # deps (../agent-core) sit outside its workspace, so cargo hashes their absolute path and no landing reused another's
 # build; each left about 1G nothing removed, 80G on hp-victus and 206G on razer-laptop in two days (ar-10933).
 overlay_core() {
-  local crate="$ov_dir/pub/.local/src/fleet" kept="$ov_dir/core.$1" out rc=0 say
+  local crate="$ov_dir/pub/.local/src/fleet" kept="$ov_dir/core.$1" out rc=0
   rm -f "$crate/target/release/agent-core"
   [ -f "$crate/Cargo.toml" ] || return 0
   if [ ! -x "$kept" ]; then
-    exec {say}>&2 # a wait is said as it starts, since it can last an hour
-    out=$( (build_slot "$OVERLAY_ROOM_TIMEOUT" 2>&"$say" || exit
-      exec {say}>&-
-      build_argv '' cargo build --profile dev --locked --quiet --manifest-path "$crate/Cargo.toml" --bin agent-core &&
-        CARGO_TARGET_DIR="$ov_dir/target" timeout "$OVERLAY_BUILD_TIMEOUT" "${BUILD_ARGV[@]}" 7>&- &&
-        cp "$ov_dir/target/debug/agent-core" "$kept.new" && mv -f "$kept.new" "$kept") 2>&1) || rc=$?
-    exec {say}>&-
-    case $rc in
-      0) ;;
-      75 | 76) overlay_done; die "overlay: $(build_slot_why "$rc") past ${OVERLAY_ROOM_TIMEOUT}s, so agent-core at ${1:0:8} was not built, nothing touched; re-run" ;;
-      *) fail overlay "building agent-core at ${1:0:8}: $(lastline "${out:-exit $rc}")" ;;
-    esac
+    echo "overlay: building agent-core at ${1:0:8} once the host's build slot and room for it are free (at most ${OVERLAY_ROOM_TIMEOUT}s)"
+    out=$(CARGO_TARGET_DIR="$ov_dir/target" build_run "$OVERLAY_ROOM_TIMEOUT" "$OVERLAY_BUILD_TIMEOUT" \
+      cargo build --profile dev --locked --quiet --manifest-path "$crate/Cargo.toml" --bin agent-core 2>&1 &&
+      cp "$ov_dir/target/debug/agent-core" "$kept.new" 2>&1 && mv -f "$kept.new" "$kept" 2>&1) || rc=$?
+    [[ $rc != 7[56] ]] || { overlay_done; die "overlay: $(build_slot_why "$rc") past ${OVERLAY_ROOM_TIMEOUT}s, so agent-core at ${1:0:8} was not built, nothing touched; re-run"; }
+    [ "$rc" -eq 0 ] || fail overlay "building agent-core at ${1:0:8}: $(lastline "${out:-exit $rc}")"
   fi
   out=$(mkdir -p "$crate/target/release" 2>&1 && cp "$kept" "$crate/target/release/agent-core" 2>&1) ||
     fail overlay "copying agent-core into the clone at ${1:0:8}: $(lastline "$out")"

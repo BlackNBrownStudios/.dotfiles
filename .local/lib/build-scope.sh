@@ -226,6 +226,16 @@ build_argv() {
   BUILD_ARGV=(env CARGO_BUILD_JOBS="$jobs" "${IDLE_ARGV[@]}")
 }
 
+# build_run <wait secs|''> <secs|''> <cmd...>: a build from start to end, in a subshell: build_slot, then <cmd> as build_argv
+# wraps it, under a cap of <secs> when given. rc 75 or 76 when it never started (build_slot_why), else the command's.
+build_run() (
+  local wait=$1 cap=()
+  [ -z "$2" ] || cap=(timeout "$2")
+  shift 2
+  build_slot "$wait" || exit
+  build_argv '' "$@" && "${cap[@]}" "${BUILD_ARGV[@]}" 7>&-
+)
+
 # idle_argv <cmd...>: sets IDLE_ARGV to <cmd> at nice 19 and in the idle IO class, the priority every
 # build runs at (build_argv), and the one for a host-wide step that yields to sessions without a build's
 # scope or job cap (dotfiles-autopull's dotfiles-deploy). ionice -t runs it even where the class cannot
