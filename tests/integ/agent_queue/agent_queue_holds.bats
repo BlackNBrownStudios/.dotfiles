@@ -170,6 +170,48 @@ load 'common'
   assert_success
 }
 
+# ar-11365: the landing of #6697 waited 20 hours on ar-11082, a red test another PR had already fixed on main.
+@test "an item held on an open red-test row waits while the test is red on main and is free, with why, once another PR turns it green" {
+  story_notes
+  cat > "$SANDBOX/bin/hub-cases" <<EOF
+#!/usr/bin/env bash
+printf 'hub-cases %s\n' "\$*" >> "$NOTES_FIXTURE/calls.log"
+[ -s "$SANDBOX/green" ] || exit 1
+cat "$SANDBOX/green"
+EOF
+  chmod +x "$SANDBOX/bin/hub-cases"
+  hold() { "$AQ" show w --json | jq -r '.hold // ""'; }
+  jq -n '{rows: [
+    {id: "lv-50", state: "open", project: "level", filed: "2026-12-21", tags: [], text: "fix(tests): unit/menu.bats is red #why/red-main"},
+    {id: "lv-51", state: "open", project: "level", filed: "2026-12-21", tags: [], text: "fix(tests): unit/menu.bats is slow #why/ci-time"}]}' > "$NOTES_FIXTURE/board.json"
+  echo 3 > "$NOTES_FIXTURE/story.seq"
+  "$AQ" add --project level --slug w "feat(menu): waiter" >/dev/null
+  run "$AQ" set w after=lv-50
+  assert_success
+  # Still red on main: the hold stays, and nothing offers the item.
+  assert_equal "$(hold)" "after lv-50"
+  assert_equal "$("$AQ" show w --json | jq -r '.hold_cleared // ""')" ""
+  assert_called 'hub-cases main-green --project level --from '
+  [ "$("$AQ" next --json | jq -r .slug)" != w ]
+  # Another PR turns it green and the row is still open: free once the cached answer expires.
+  echo 'menu.bats passes on main since run 9 (5e0ca856)' > "$SANDBOX/green"
+  find "$SANDBOX" -name '_main_green_*' -delete
+  assert_equal "$(hold)" ""
+  assert_equal "$("$AQ" show w --json | jq -r .hold_cleared)" "after lv-50 (open), but menu.bats passes on main since run 9 (5e0ca856)"
+  assert_equal "$("$AQ" next --json | jq -r .slug)" w
+  run "$AQ" gate --json after/lv-50
+  assert_success
+  assert_equal "$(jq -r .state <<<"$output")" clear
+  # Negative control: a row on the same green test that is no red main's fix holds until it closes.
+  run "$AQ" set w after=lv-51
+  assert_success
+  assert_equal "$(hold)" "after lv-51"
+  # An add told to wait on the green row does not wait, and says why.
+  run "$AQ" add --project level --slug x --after lv-50 "feat(menu): second waiter"
+  assert_success
+  assert_output --partial "x: after lv-50 (open), but menu.bats passes on main since run 9 (5e0ca856)"
+}
+
 # ar-10810: set after=ar-10808 was refused, so an item could wait on a board row only from its add.
 @test "set after= takes a board row's id: the item waits in queued/ on the row, is free once it is done, and a return gates its row on it" {
   story_notes

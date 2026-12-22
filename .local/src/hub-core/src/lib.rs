@@ -73,6 +73,7 @@ pub mod links;
 pub mod log_bench;
 pub mod machine_page;
 pub mod machines;
+pub mod main_green;
 pub mod money;
 pub mod outbound;
 pub mod outbox;
