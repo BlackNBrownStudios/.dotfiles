@@ -12,9 +12,6 @@ src/
 !.local/src/*/src/
 # Cargo workspaces (timebox, …) nest crate sources under crates/<crate>/src/.
 !.local/src/*/crates/*/src/
-# No crate owns .local/src/target, so no per-crate .gitignore covers it: a worktree is seeded with
-# prebuilt fleet tools there, and `git add -A` committed 80 MB of them (#6803).
-/.local/src/target/
 
 # notes: the active profile selection is machine-local — each box copies
 # config.toml.example → config.toml and sets its own profile. Only the
