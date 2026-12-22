@@ -101,16 +101,15 @@ impl Run<'_> {
     /// base so wt reaps it; its `direct:` stays, so no ladder run takes it again (ladder_row_why).
     fn back(&self, why: &str) -> i32 {
         let note = format!("note=direct run {} did not land: {why}", self.drc);
-        let sent = sys::quiet(&[
-            "agent-queue",
+        let sent = sys::queue_quiet(sys::queue(&[
             "set",
             self.slug,
             "agent=claude",
             "model=",
             "routed=",
             &note,
-        ]) == 0
-            && sys::quiet(&["agent-queue", "move", self.slug, "queued"]) == 0;
+        ])) == 0
+            && sys::queue_quiet(sys::queue(&["move", self.slug, "queued"])) == 0;
         if !sent {
             say(
                 TOOL,
@@ -254,7 +253,7 @@ impl Run<'_> {
         }
         // The PR waits on its validate item (critical, gate-change or a sampled tier-3 item), whose session lands it.
         if lrc == LAND_WAITS {
-            if sys::quiet(&["agent-queue", "move", slug, "review"]) != 0 {
+            if sys::queue_quiet(sys::queue(&["move", slug, "review"])) != 0 {
                 say(
                     TOOL,
                     &format!("direct-land: could not park {slug} in review; it stays running"),
