@@ -22,7 +22,7 @@
 //! `close-done-rows --slug <s> --file <item>`: both, as cmd_move's done ok runs them.
 //!
 //! `close-merged [--slug <s>] [--self-file <path>] [--board <project>] --pr <ref> [--commit <sha>] <id>...` (the verb
-//! `agent-queue close-merged`): each row `<id>` the board holds open (on `--board`, else on any board) closes on a merged PR, with
+//! `agent-queue close-merged`): each row `<id>` the board holds open (on `--board`, else on any board; in `## Waiting` too) closes on a merged PR, with
 //! `pr_proof` as its proof. It is the one close on a merge: agent-land's taken and plan rows and
 //! fleet-dispatch's close_row call it. A row another active item works (not the item `--self-file`
 //! names, else not `--slug`: a --repeat rerun keeps its slug) stays open, a parent notes refuses for open children is un-started, and every row
@@ -131,7 +131,7 @@ fn merged_rows(c: &Call, n: &dyn Notes) -> Result<i32, String> {
         .unwrap_or(0))
 }
 
-/// The one open row with this `id` (on `board`, when given) in a `notes board --json` feed:
+/// The one open row with this `id` (on `board`, when given) in a board feed:
 /// `(profile, project, owner)`. None when no row or two carry it.
 fn one_row(feed: &Value, id: &str, board: &str) -> Option<(String, String, String)> {
     let rows = feed.at("rows").items();
@@ -212,21 +212,12 @@ pub(super) fn close_merged(
     active: &Active,
 ) -> Vec<(i32, String)> {
     let by_hand = ids.join(" ");
-    let (rc, out) = story::call(n, "", &["board", "--json"]);
-    let feed = match (rc, json::parse(&out)) {
-        (0, Some(f)) => f,
-        (0, None) => {
-            return vec![(
-                UNREAD,
-                format!("rows: notes board --json was not JSON; close by hand: {by_hand}"),
-            )]
-        }
-        _ => {
-            return vec![(
-                UNREAD,
-                format!("rows: notes board --json failed; close by hand: {by_hand}"),
-            )]
-        }
+    // With the rows in Waiting: a phase's other rows wait there on the row it runs on (ar-11160).
+    let Some(feed) = story::board_waiting(n) else {
+        return vec![(
+            UNREAD,
+            format!("rows: notes board --json failed; close by hand: {by_hand}"),
+        )];
     };
     ids.iter()
         .map(|id| close_one(n, (slug, me_file, board), proof, id, &feed, active))
@@ -575,6 +566,18 @@ mod tests {
         );
         assert!(n.saw("|--profile p ptask ar --owner agent done ar-7 --proof pr:o/r#5"));
         assert!(n.saw("|ptask game done g-1 --proof pr:o/r#5"));
+    }
+
+    #[test]
+    fn close_merged_closes_a_row_held_in_waiting() {
+        let held = r#"{"rows":[],"waiting":[{"project":"ar","id":"ar-8","owner":"agent","section":"waiting","tags":["after/ar-7"]}]}"#;
+        let n = Fake::new(&[
+            ("board --json --waiting", 0, held),
+            ("board --json", 0, FEED),
+        ]);
+        let said = close_merged(&n, "s", "", "", "pr:5", &["ar-8"], &none);
+        assert_eq!(said, vec![(0, "rows: closed ar-8 on ar".to_string())]);
+        assert!(n.saw("|ptask ar --owner agent done ar-8 --proof pr:5"));
     }
 
     #[test]

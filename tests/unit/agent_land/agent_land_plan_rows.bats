@@ -68,6 +68,25 @@ EOF2
   assert_line --index -1 'landed #43'
 }
 
+@test "an item's takes: close before its move to done pulls the rows after it, one held in Waiting too (ar-11160)" {
+  # add --plan gates a phase's other rows #after/ the row it runs on, so they wait there and the move pulls them.
+  jq -n '{rows: [{project: "agent-runtime", owner: "agent", id: "ar-7", state: "doing"},
+                 {project: "agent-runtime", owner: "agent", id: "ar-8", state: "open", tags: ["after/ar-7"]}],
+          waiting: [{project: "agent-runtime", owner: "agent", id: "ar-9", state: "open", section: "waiting", tags: ["after/ar-7"]},
+                    {project: "agent-runtime", owner: "agent", id: "ar-10", state: "open", section: "waiting", tags: ["after/ar-7"]}]}' >"$NOTES_FIXTURE/board.json"
+  item phase 'board:agent-runtime:ar-7' agent '' 'agent-runtime:ar-8 agent-runtime:ar-9'
+  mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
+  printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != move ] || printf "aq %s\n" "$*" >>"$NOTES_FIXTURE/calls.log"' 'exec "${0%/*}/agent-queue.real" "$@"' >"$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-queue"
+  run "$LAND" 42 --item phase
+  assert_success
+  assert_line 'rows: closed ar-8 on agent-runtime'
+  assert_line 'rows: closed ar-9 on agent-runtime'
+  # NEGATIVE CONTROL: ar-10 waits on the same row, but the item does not take it.
+  run grep -oE '^aq move phase done|done ar-[0-9]+' "$LOG"
+  assert_output $'done ar-8\ndone ar-9\naq move phase done\ndone ar-7'
+}
+
 @test "loose: a phase whose item filed open rows no phase line takes is refused before the merge, naming both ways out" {
   loose_fixture
   run "$LAND" 42 --item ship --plan "$PLAN" --phase "2. last"
@@ -522,6 +541,30 @@ EOF
   assert_output --partial 'fix the crash on save'
   refute_output --partial 'stop the load crash'
   grep -qE -- '- \[x\] stop the load crash .*id:gm-1' "$sheet" || fail "the edited row did not close: $(cat "$sheet")"
+}
+
+@test "end to end: a promoted phase item's other rows, held in Waiting, close as it lands and none starts as a session (ar-11160)" {
+  real_notes_board
+  ln -sf "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"
+  sheet="$dir/README.md"
+  printf '%s\n' '# game' '' 'Version: v1.0.0 #beta' '' '## Inbox' '' '## Tasks' '' '- [ ] feat(menu): the map #high' >"$sheet"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --raw '- [ ] feat(menu): the map #high'
+  assert_success
+  assert_output --partial 'queued game: gm-1'
+  # The rows its phase also takes, as add --plan leaves them, and one it does not take.
+  sed -i 's/^## Tasks$/## Waiting\n- [ ] feat(menu): the doors #high #after\/gm-1 <!-- id:gm-2 -->\n- [ ] feat(menu): the paint #high #after\/gm-1 <!-- id:gm-3 -->\n- [ ] feat(menu): the roof #high #at\/2099-01-01T00:00 <!-- id:gm-4 -->\n\n&/' "$sheet"
+  sed -i 's/^slug: gm-1$/&\ntakes: game:gm-2 game:gm-3/' "$AGENT_QUEUE_DIR"/queued/*gm-1.md
+  agent-queue move gm-1 running
+  run "$LAND" 42 --item gm-1
+  assert_success
+  assert_output --partial 'board: closed "gm-1" with pr:o/r#42'
+  for id in gm-1 gm-2 gm-3; do
+    grep -qE -- "- \[x\] .*id:$id\b" "$sheet" || fail "$id did not close: $(cat "$sheet")"
+  done
+  grep -qE -- '- \[ \] .*id:gm-4\b' "$sheet" || fail "a row the item does not take closed: $(cat "$sheet")"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" pull-after gm-1
+  assert_success
+  assert_equal "$(for st in queued running; do agent-queue list --state "$st" --json; done | jq -r .slug)" ''
 }
 
 @test "end to end: a hand item's story is filed started under its epic by add and closed by agent-land" {
