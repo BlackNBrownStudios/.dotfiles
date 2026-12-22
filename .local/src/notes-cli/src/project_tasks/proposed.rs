@@ -53,7 +53,9 @@ fn incident(text: &str, key: &str) -> Option<String> {
 /// [`INBOXED_WHY`]), on this host or another (its verdicts are in the intake ledger). A turn-away
 /// holds that incident only: a drop of one `tripped since <day>` trip held every later trip's red
 /// for the window (ar-9640). A key whose lines carry no incident marker (`check(red): x is red`)
-/// is still held whole. An unkeyed line needs no lookup: `outbox::append` writes an identical
+/// is still held whole. A turn-away of a line that was not critical never holds a critical one: a
+/// watch shelved at normal that escalates in the same trip still gets its row (ar-10988). An
+/// unkeyed line needs no lookup: `outbox::append` writes an identical
 /// line once.
 pub(super) fn proposed_earlier(p: &Profile, name: &str, key: &str, text: &str) -> Result<bool> {
     let tag = format!("#p:{name}");
@@ -65,10 +67,12 @@ pub(super) fn proposed_earlier(p: &Profile, name: &str, key: &str, text: &str) -
     }
     let cut = chrono::Local::now() - chrono::Duration::days(DROPPED_DAYS);
     let trip = incident(text, key);
+    let critical = crate::gate::evidenced(text)?;
     let held = |e: &crate::ingest::Event| {
         crate::outbox::turned_away(e, name)
             && incident(&e.text, key).is_some_and(|t| trip.as_deref().is_none_or(|w| w == t))
             && chrono::DateTime::parse_from_rfc3339(&e.ts).is_ok_and(|t| t >= cut)
+            && !(critical && matches!(crate::gate::evidenced(&e.text), Ok(false)))
     };
     let local = crate::ingest::matching(p, |l| l.contains("dropped") || l.contains("moved"));
     if local.iter().any(held) {

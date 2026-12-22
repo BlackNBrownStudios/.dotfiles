@@ -158,23 +158,8 @@ fn fault_now(words: &[&str]) -> Option<&'static str> {
     if any(&VULN) || (any(&SECRET) && any(&EXPOSED)) {
         return Some("fixes a security fault");
     }
-    if any(&BROKEN) {
-        return Some("fixes broken behaviour");
-    }
-    if words.first() == Some(&"check")
-        && words.get(1).is_some_and(|w| ALARM.contains(w))
-        && any(&TRIPPED)
-    {
-        return Some("answers an alert or watch that fires now");
-    }
-    None
+    any(&BROKEN).then_some("fixes broken behaviour")
 }
-
-// An alert or watch's own row reporting it fired is a fault happening now (ar-9020: `check(alert):
-// NodeLoadHigh raspberrypi firing #why/fault` was shelved in improvements.md). Only that row shape
-// counts, so `fix(ui): a nicer toast when an alert fires` stays a nicety.
-const TRIPPED: [&str; 5] = ["firing", "fires", "fired", "tripped", "tripping"];
-const ALARM: [&str; 4] = ["alert", "alarm", "watch", "probe"];
 
 // A security fault needs no number: one leaked key is the fault (pmp-345, a Square bearer token
 // logged to pmp-api.log on the prod path, sat in improvements.md on no board). A secret counts only
@@ -854,13 +839,12 @@ mod tests {
     }
 
     #[test]
-    fn a_critical_reason_or_a_firing_alert_is_refused_and_a_plain_fault_is_kept() {
+    fn a_critical_reason_is_refused_and_a_plain_fault_is_kept() {
         let (root, p, _) = project("reason");
         // The gate admits each of these (gate::refusal_in), so a shelved one is lost work (ar-9020).
         for text in [
-            "check(alert): NodeLoadHigh raspberrypi firing #why/fault",
-            "check(watch): disk-free tripped since 12-08 #why/fault",
-            "check(probe): ssh-razer firing since 12-10",
+            "check(alert): NodeLoadHigh raspberrypi firing #high #why/firing-alert",
+            "check(watch): disk-free tripped since 12-08 #high #why/runtime-fault",
             "fix(notes): rename the sync flag #high #why/runtime-fault",
             "fix(ci): main is red on the bats job #why/red-main",
             "fix(hub): the board is down #urgent #why/outage",
@@ -874,9 +858,13 @@ mod tests {
             "the reason on its was: line"
         );
         // NEGATIVE CONTROLS: a reason below high, or one the gate never admits on its own, stays an
-        // improvement, as does an alert or a firing outside an alert's own row, or no reason at all.
+        // improvement, as does no reason at all. A firing alert or tripped watch is no exception:
+        // its row's level says whether it is a live red (ar-10988).
         for text in [
             plain,
+            "check(alert): NodeLoadHigh raspberrypi firing #normal #why/fault",
+            "check(watch): disk-free tripped since 12-08 #low #why/minor-fault",
+            "check(probe): ssh-razer firing since 12-10",
             "fix(ui): a nicer toast when an alert fires",
             "fix(dispatch): a log line says start twice #normal #why/fault",
             "fix(ui): a typo in the footer #why/quick-fault",

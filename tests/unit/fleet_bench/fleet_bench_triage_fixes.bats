@@ -716,7 +716,7 @@ final_item() {
 # reopened the row 16 minutes later, and dispatch started the open row again, every few days until mkt-27.
 @test "triage: an owned watch item closed ok this trip keeps its closed row closed; an earlier trip's does not" {
   log_triage_setup
-  watch costs TRIP -$((12 * 86400)) low
+  watch costs TRIP -$((12 * 86400)) high   # below high, a closed row is not reopened (ar-10988)
   route 'watch.: (costs) tripped' owned:ar-9 - 'its row owns it'
   local want after before
   want=$(printf '%s' 'check(watch):costs' | sha256sum | cut -c1-8)
