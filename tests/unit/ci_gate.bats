@@ -509,25 +509,84 @@ kinds() {
   assert_output "1"
 }
 
-# notes_bin_unlisted <wf> <tests dir>: a bats file with a case that skips without NOTES_BIN (the real
-# notes binary) that no NOTES_BIN step of <wf> names in its FILES. The fast tier skips those cases, so
-# an unlisted one runs nowhere: agent_queue_story_row.bats's end to end
-# case never ran in CI (ar-3030). It checks files, not cases: a new NOTES_BIN case its step's --filter
-# drops still runs nowhere, so name it to match that filter. The guard is matched at a line's start,
-# as the picks job matches it: a fixture that prints the guard (fail_before.bats) is not a case.
+# notes_bin_files <tests dir>: the bats files with a case that skips without NOTES_BIN (the real notes
+# binary), relative to <tests dir>. The guard is in the file or in a helper it loads: a helper's guarded
+# setup, or a guard outside any function, counts for every file that loads it (inbox_triage/common.bash),
+# another guarded function only for the files that call it (agent_land/common.bash's real_notes_board).
+# The guard is matched at a line's start, as the picks job matches it: a fixture that prints the guard
+# (fail_before.bats) is not a case.
+notes_bin_files() {
+  python3 -I - "$1" <<'PY'
+import glob, os, re, sys
+GUARD = re.compile(r'^ *\[ -n "\$\{NOTES_BIN:-\}" \] \|\| skip "NOTES_BIN', re.M)
+LOAD = re.compile(r'''^ *load +['"]?([\w./-]+)''', re.M)
+code = lambda text: re.sub(r"^\s*#.*", "", text, flags=re.M)
+
+def guarded(helper):
+    """The functions of a helper that hold the guard; "" is the file itself, outside any function."""
+    names, fn = set(), ""
+    for line in open(helper):
+        m = re.match(r"([\w-]+) *\(\)", line)
+        fn = m[1] if m else fn
+        if GUARD.match(line):
+            names.add(fn)
+        if fn and (line.startswith("}") or m and line.rstrip().endswith("}")):
+            fn = ""
+    return names
+
+os.chdir(sys.argv[1])
+for f in sorted(glob.glob("*/*.bats") + glob.glob("*/*/*.bats")):
+    text = open(f).read()
+    names = set()
+    for h in LOAD.findall(text):
+        h = os.path.normpath(os.path.join(os.path.dirname(f), h))
+        for path in (h, h + ".bash"):
+            if os.path.isfile(path):
+                names |= guarded(path)
+    if GUARD.search(text) or names & {"", "setup", "setup_file"} or any(
+            re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", code(text)) for n in names):
+        print(f)
+PY
+}
+
+# notes_bin_unlisted <wf> <tests dir>: the notes_bin_files that no NOTES_BIN step of <wf> names in its
+# FILES. The fast tier skips their cases, so an unlisted one runs nowhere: agent_queue_story_row.bats's
+# end to end case never ran in CI (ar-3030), nor did three inbox_triage files whose guard is in the
+# common.bash they load (ar-11168). It checks files, not cases: a new NOTES_BIN case its step's --filter
+# drops still runs nowhere, so name it to match that filter.
 notes_bin_unlisted() {
-  comm -23 <(cd "$2" && shopt -s nullglob && grep -lE '^ *\[ -n "\$\{NOTES_BIN:-\}" \] \|\| skip "NOTES_BIN' -- */*.bats */*/*.bats | sort) \
-    <(grep -oE 'NOTES_BIN=[^ ]+ FILES="[^"]+"' "$1" | sed -E 's/.*FILES="//; s/"$//' | tr ' ' '\n' | sort -u)
+  local need
+  need=$(notes_bin_files "$2") || return 1
+  [ -n "$need" ] || { echo "no file needs NOTES_BIN: the guard line changed"; return 1; }
+  LC_ALL=C comm -23 <(LC_ALL=C sort <<<"$need") \
+    <(grep -oE '^ *run: .*NOTES_BIN=[^ ]+ FILES="[^"]+"' "$1" | sed -E 's/.*FILES="//; s/"$//' | tr ' ' '\n' | LC_ALL=C sort -u)
 }
 
 @test "every bats file with a case that needs the real notes is run by a NOTES_BIN step" {
   run notes_bin_unlisted "$WF" "$BATS_TEST_DIRNAME/.."
   assert_success
   assert_output ''
-  # Negative control: a NOTES_BIN file dropped from its step is named.
-  sed 's# integ/agent_queue/agent_queue_story_row.bats##' "$WF" >"$BATS_TEST_TMPDIR/drop.yml"
+  # Negative controls: a NOTES_BIN file dropped from its step is named, with the guard in the file or
+  # in the helper it loads.
+  sed 's# integ/agent_queue/agent_queue_story_row.bats##; s# integ/inbox_triage/inbox_triage_vague.bats##' "$WF" >"$BATS_TEST_TMPDIR/drop.yml"
   run notes_bin_unlisted "$BATS_TEST_TMPDIR/drop.yml" "$BATS_TEST_DIRNAME/.."
-  assert_output 'integ/agent_queue/agent_queue_story_row.bats'
+  assert_output "$(printf '%s\n' integ/agent_queue/agent_queue_story_row.bats integ/inbox_triage/inbox_triage_vague.bats)"
+}
+
+@test "a file needs the real notes when it has the guard, loads a guarded setup or calls a guarded helper" {
+  local t=$BATS_TEST_TMPDIR/tests guard='  [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"'
+  mkdir -p "$t/integ/h" "$t/unit/g"
+  printf 'setup() {\n%s\n}\n' "$guard" | tee "$t/integ/own.bats" >"$t/integ/h/common.bash"
+  printf "load 'common'\n" >"$t/integ/h/via.bats"
+  printf 'setup() {\n  load "h/common.bash"\n}\n' >"$t/integ/rel.bats"
+  printf 'setup() {\n  :\n}\nreal_board() {\n%s\n}\nother() { :; }\n' "$guard" >"$t/unit/g/common.bash"
+  printf 'load common\n@test "a" {\n  real_board\n}\n' >"$t/unit/g/calls.bats"
+  # Not one: the helper is loaded and its guarded function only named in a comment, or the guard only quoted.
+  printf 'load common\n# real_board is for calls.bats\n@test "a" {\n  other\n}\n' >"$t/unit/g/loads.bats"
+  printf "printf '%%s' '%s'\n" "$guard" >"$t/unit/quotes.bats"
+  run notes_bin_files "$t"
+  assert_success
+  assert_output "$(printf '%s\n' integ/h/via.bats integ/own.bats integ/rel.bats unit/g/calls.bats)"
 }
 
 # waits_for_image <wf>: jobs that load the test image without needing the image job (the image job itself excluded)
