@@ -11,8 +11,8 @@
 //!   as GitHub lets it, so the bash never passes `--queue` with it. A fork head is never enqueued, nor
 //!   a `--merge` (foreign_merge's, or a train's): the queue squashes by its rule and would flatten the
 //!   parent that `--merge` keeps. A failed enqueue is 1 whatever gh exits; only the wait's conflict is 3.
-//!   `--handoff S --waited W`, from a dispatched session's landing that has run W seconds: the wait
-//!   exits 6 once the landing has run S, the PR still queued, and the bash hands the item off.
+//!   `--handoff S`, from a dispatched session's landing: the wait exits 6 at S seconds with the PR
+//!   still queued, and the bash hands the item off.
 //! - `pr-queue-wait -- HEAD SINCE`: the enqueued PR's wait (`wait`, whose doc keeps the verdicts).
 //! - `pr-dequeue`: a PR in its base's merge queue taken out of it (`dequeue`).
 //! - `pr-queued-id`: the PR's node id when it is OPEN and queued, nothing when not (`queued_id`).
@@ -55,15 +55,7 @@ pub(super) fn takes(op: &str, k: &str) -> bool {
     let wait = PR_FLAGS.contains(&k) || STAMP_FLAGS.contains(&k) || k == "--wait" || k == "--poll";
     match op {
         "pr-merge" => {
-            let own = [
-                "--method",
-                "--queue",
-                "--cross",
-                "--admin",
-                "--handoff",
-                "--waited",
-            ];
-            wait || own.contains(&k)
+            wait || ["--method", "--queue", "--cross", "--admin", "--handoff"].contains(&k)
         }
         "pr-queue-wait" => wait,
         "pr-dequeue" | "pr-queued-id" => PR_FLAGS.contains(&k) || k == "--base",
@@ -643,13 +635,13 @@ fn stamp_of(c: &Call) -> Result<Stamp<'_>, String> {
     })
 }
 
-/// The second of this wait at which the landing has run `--handoff`, `--waited` of it before the wait.
+/// `--handoff`'s seconds, 0 for a landing already past it (a negative), None when it is not given.
 fn handoff_at(c: &Call) -> Result<Option<u64>, String> {
     if c.flag("--handoff").is_none() {
         return Ok(None);
     }
-    let after: u64 = whole(c, "--handoff")?;
-    Ok(Some(after.saturating_sub(whole(c, "--waited")?)))
+    let left: i64 = whole(c, "--handoff")?;
+    Ok(Some(left.max(0) as u64))
 }
 
 /// pr-queue-wait's run on the live forge: its exit, the verdict on stderr.
@@ -1051,19 +1043,12 @@ mod tests {
     }
 
     #[test]
-    fn the_handoff_counts_the_seconds_the_landing_ran_before_the_wait() {
-        let at = |a: &[&str]| {
-            let mut v = vec!["pr-merge"];
-            v.extend(a);
-            handoff_at(&Call::parse(&strs(&v), &[]).unwrap())
-        };
-        assert_eq!(at(&[]), Ok(None));
-        assert_eq!(
-            at(&["--handoff", "2400", "--waited", "300"]),
-            Ok(Some(2100))
-        );
-        assert_eq!(at(&["--handoff", "2400", "--waited", "2500"]), Ok(Some(0)));
-        assert!(at(&["--handoff", "2400", "--waited", ""]).is_err());
+    fn a_landing_already_past_its_handoff_hands_off_at_the_first_read() {
+        let at = |a: &[&str]| handoff_at(&Call::parse(&strs(a), &[]).unwrap());
+        assert_eq!(at(&["pr-merge"]), Ok(None));
+        assert_eq!(at(&["pr-merge", "--handoff", "2100"]), Ok(Some(2100)));
+        assert_eq!(at(&["pr-merge", "--handoff", "-100"]), Ok(Some(0)));
+        assert!(at(&["pr-merge", "--handoff", "soon"]).is_err());
     }
 
     #[test]
@@ -1115,8 +1100,7 @@ mod tests {
     fn each_op_takes_its_own_flags_and_words() {
         assert!(takes("pr-merge", "--queue") && takes("pr-merge", "--pr-ref"));
         assert!(!takes("pr-queue-wait", "--queue"));
-        assert!(takes("pr-merge", "--handoff") && takes("pr-merge", "--waited"));
-        assert!(!takes("pr-queue-wait", "--handoff"));
+        assert!(takes("pr-merge", "--handoff") && !takes("pr-queue-wait", "--handoff"));
         assert!(!takes("pr-dequeue", "--wait"));
         assert!(!takes("queue-stall-stamp", "--pr"));
         let c = Call::parse(&strs(&["pr-dequeue", "--", "x"]), &[]).unwrap();

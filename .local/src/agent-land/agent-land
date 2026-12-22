@@ -418,7 +418,7 @@ CHECKS_PENDING_POLL=60 # mechanism: the one cadence while a check runs (a check 
 CHECKS_WATCH_TIMEOUT="${AGENT_LAND_CHECKS_WATCH_TIMEOUT:-600}" # mechanism: bound one pr-checks-watch (a check left IN_PROGRESS with conclusion SUCCESS never exits)
 CHECKS_WAIT_TIMEOUT="${AGENT_LAND_CHECKS_WAIT_TIMEOUT:-3600}"  # the cap on one whole checks wait, either forge (the slowest PR run seen: 42m, playground 2026-11-22)
 # A merge queue entry is read once per QUEUE_POLL: GitHub has no event a CLI can wait on for its merge
-# or its removal. The wait is capped by CHECKS_WAIT_TIMEOUT and handed off at HANDOFF_AFTER, as a checks wait is (`agent-land store pr-queue-wait`, fleet src/land/queue.rs).
+# or its removal. The wait is capped by CHECKS_WAIT_TIMEOUT and handed off at HANDOFF_AFTER, as a checks wait is (`agent-land store pr-merge`, fleet src/land/queue.rs).
 QUEUE_POLL="${AGENT_LAND_QUEUE_POLL:-30}" # mechanism: the poll interval GitHub's missing event forces
 # A red main holds an enqueue this long, a ledger read per QUEUE_POLL, before exiting EX_TEMPFAIL (red_main_gate).
 RED_MAIN_WAIT="${AGENT_LAND_RED_MAIN_WAIT:-$CHECKS_WAIT_TIMEOUT}"
@@ -841,18 +841,18 @@ else
   [ "$outage" -eq 0 ] || outage_note
   red_main_gate
   foreign_merge
-  # The queue wait is one op, so wait_handoff cannot run on each poll: the op exits 6 at HANDOFF_AFTER, still queued, and a
-  # handoff agent-queue refuses is not armed again, so the re-run (queued already, it goes straight to the wait) ends otherwise.
-  rc=6
-  while [ "$rc" -eq 6 ]; do
+  # The queue wait is one op, so wait_handoff cannot run on each poll: the op exits 6 at HANDOFF_AFTER, still queued. A handoff
+  # that is refused is asked once, so the second run has no --handoff: queued already, it waits for the merge, a removal or the cap.
+  while :; do
     rc=0
     mf=(--method "$method" --wait "$CHECKS_WAIT_TIMEOUT" --poll "$QUEUE_POLL" --item "${item-}" --busy "$QUEUE_BUSY" --tries "$QUEUE_TRIES" "${admin[@]}")
     ! queue_base || mf+=(--queue)
     [ "$cross" != true ] || mf+=(--cross)
-    ! handoff_armed || mf+=(--handoff "$HANDOFF_AFTER" --waited "$(land_waited)")
+    ! handoff_armed || mf+=(--handoff "$((HANDOFF_AFTER - $(land_waited)))")
     # The op's progress (its stdout) goes to the terminal; its verdict (stderr) is what out keeps.
     out=$(queue_op pr-merge "${mf[@]}" -- "$head" 3>&2 2>&1 1>&3 3>&-) || rc=$?
-    [ "$rc" -ne 6 ] || wait_handoff 'merge queue entry'
+    [ "$rc" -eq 6 ] || break
+    wait_handoff 'merge queue entry'
   done
   [ "$rc" -ne 3 ] || merge_conflicted "$(lastline "$out")"
   [ "$rc" -eq 0 ] || merge_failed "$(lastline "$out")"
