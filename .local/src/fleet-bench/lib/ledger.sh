@@ -219,12 +219,13 @@ ledger_board() {
 }
 
 # ledger_points <now> -> points_per_pr: Claude weekly points per landed PR, the plans' real price;
-# other sources bill in other units
+# other sources bill in other units. - when the points were read and no PR landed, ? when none was read
 ledger_points() {
   local j
   j=$(sources_json "$1" 2>/dev/null) || j=
   echo "points_per_pr=$(jq -er '[.sources[] | select(.kind == "claude" and .points != null)]
-    | (map(.landed // 0) | add // 0) as $n | if $n > 0 then (map(.points // 0) | add) / $n * 100 | round / 100 else "?" end' <<<"$j" 2>/dev/null || echo '?')"
+    | (map(.landed // 0) | add // 0) as $n | if $n > 0 then (map(.points // 0) | add) / $n * 100 | round / 100
+      elif length > 0 then "-" else "?" end' <<<"$j" 2>/dev/null || echo '?')"
   # the fewest days any of those sources' points cover, when under the window: the number is a partial window
   jq -er '[.sources[] | select(.kind == "claude" and .points != null and .points_short) | .points_days]
     | if length > 0 then "points_per_pr_short_days=\(min)" else empty end' <<<"$j" 2>/dev/null || :
@@ -238,9 +239,9 @@ ledger_local() {
   [ -s "$r" ] || r=/dev/null
   bench_store loop-episodes --now "$t" --since $((t - LOOP_WINDOW_S)) --kpi "$KPI_THRESHOLDS" --findings "$f" --responses "$r" | jq -sr '"loop_dark=\(map(select(.dark and .open)) | length)"'
   # lesson_held_share: of the lessons with a sig whose before and after windows are both read, the share
-  # that held (session-outcomes lessons); ? when none has a verdict yet or the cache cannot be read
+  # that held (session-outcomes lessons); - when none has a verdict yet, ? when the cache cannot be read
   echo "lesson_held_share=$($BENCH_LESSONS_CMD 2>/dev/null | jq -er '(.held + .recurring) as $n
-    | if $n > 0 then .held / $n * 100 | round / 100 else "?" end' 2>/dev/null || echo '?')"
+    | if $n > 0 then .held / $n * 100 | round / 100 else "-" end' 2>/dev/null || echo '?')"
   # worktrees_held, worktrees_held_over_7d: the worst roster host against the bar; ? when a host is dark or lacks the count, never a number for a host unseen (worktrees_gc_dark names it)
   worktrees_store "$t"
 }

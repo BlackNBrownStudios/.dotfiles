@@ -498,7 +498,7 @@ pub fn rows(items: &Value, f: &Facts) -> R<Vec<Value>> {
 
 /// reds_counts' KPI lines over `rows`: merged fixes whose red is back or never went and that
 /// nothing owns (owners), finished since `fix` (`?` when `partial`, a hold or the board unread),
-/// and the median minutes from queued to merged.
+/// and the median minutes from queued to merged, `-` when no fix merged.
 pub fn counts(rows: &[Value], fix: f64, partial: bool) -> R<String> {
     let unfixed = if partial {
         "?".to_string()
@@ -525,7 +525,7 @@ pub fn counts(rows: &[Value], fix: f64, partial: bool) -> R<String> {
     m.sort_by(|a, b| json::cmp(a, b));
     let p50 = m
         .get(m.len().saturating_sub(1) / 2)
-        .map_or("?".to_string(), |v| v.text());
+        .map_or("-".to_string(), |v| v.text());
     Ok(format!("reds_unfixed={unfixed}\nred_fix_min_p50={p50}\n"))
 }
 
@@ -1131,7 +1131,7 @@ not json
         );
         assert_eq!(
             counts(&[], 0.0, false).unwrap(),
-            "reds_unfixed=0\nred_fix_min_p50=?\n"
+            "reds_unfixed=0\nred_fix_min_p50=-\n"
         );
         assert_eq!(
             table(&rows, "7", 2.0).unwrap(),

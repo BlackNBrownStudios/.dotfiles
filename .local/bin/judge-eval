@@ -685,7 +685,8 @@ report() {
 }
 
 # kpi_json: {kpi: {"7d": v, "28d": v}} for fleet-bench, as comms-lint kpi gives its own. Both windows
-# are scored from one read of the sources and one build of the verdicts, inside one jq.
+# are scored from one read of the sources and one build of the verdicts, inside one jq. A null window's
+# reason is in the KPI's `why`, by window.
 kpi_json() {
   local tmp
   tmp="$(mktemp -d "$JE_TMP/kpi.XXXXXX")" || return 1
@@ -694,35 +695,39 @@ kpi_json() {
   eval_collect "$tmp" "$AGENTS" && VERDICTS=0 eval_jq "$tmp" "$AGENTS" 1 "" "$JQ_KPI" -c --argjson min "$KPI_LABELS" --argjson need "$AGENT_ASK_LIVE_BAR"
 }
 
-# JQ_KPI: the KPIs of both windows, appended to JQ_EVAL.
+# JQ_KPI: the KPIs of both windows, appended to JQ_EVAL. `k` gives a number, or the reason there is none.
 # shellcheck disable=SC2016
 JQ_KPI='
-    def fdefer: if .fn + .tn >= $min then .false_defer_pct else null end;
-    def k: {judge_errors: ([.agents[] | if .score == "unrecorded" then .calls.errors else .total.errors end] | add),
+    def few($n; $of; $bar): if $n == 0 then "no \($of)" else "\($n) \($of), under the \($bar) a score needs" end;
+    def fdefer: if .fn + .tn >= $min then .false_defer_pct else few(.fn + .tn; "scored defers"; $min) end;
+    def k: {judge_errors: ([.agents[] | if .score == "unrecorded" then .calls.errors else .total.errors end] | add // "no judge ran"),
             judge_precision: ([.agents[] | select(.score | IN("ask-answers", "dispatch-queue")) | .rules[]
-              | select(.tp + .fp >= $min) | .precision] | min),
-            ask_answered_pct: (.agents[] | select(.score == "ask-answers") | .total.live_pct),
+              | select(.tp + .fp >= $min) | .precision] | min // "no rule has \($min) scored verdicts"),
+            ask_answered_pct: (.agents[] | select(.score == "ask-answers") | .total.live_pct // "no judged ask"),
             # The share of human-only verdicts the judge answered itself: never, by the rule and
             # the flag check in live_answer, so any one is a trip.
             judge_human_only_live_pct: (.agents[] | select(.score == "ask-answers") | .total
-              | if .human_only > 0 then (.human_only_live * 1000 / .human_only | round) / 10 else null end),
+              | if .human_only > 0 then (.human_only_live * 1000 / .human_only | round) / 10 else "no human-only verdict" end),
             # The share of judged asks a human-stop rule sent to the human; read, no bar of its own.
             ask_human_only_pct: (.agents[] | select(.score == "ask-answers") | .total
-              | if .verdicts - .errors > 0 then (.human_only * 1000 / (.verdicts - .errors) | round) / 10 else null end),
+              | if .verdicts - .errors > 0 then (.human_only * 1000 / (.verdicts - .errors) | round) / 10 else "no judged ask" end),
             ask_unclear_pct: (.agents[] | select(.score == "ask-answers") | .total as $t
               | (.rules | map(select(.rule == "unclear-ask") | .verdicts) | add // 0) as $u
-              | if $t.verdicts - $t.errors > 0 then ($u * 1000 / ($t.verdicts - $t.errors) | round) / 10 else null end),
-            dispatch_false_defer_pct: ([.agents[] | select(.score == "dispatch-queue") | .total | fdefer] | .[0])}
+              | if $t.verdicts - $t.errors > 0 then ($u * 1000 / ($t.verdicts - $t.errors) | round) / 10 else "no judged ask" end),
+            dispatch_false_defer_pct: ([.agents[] | select(.score == "dispatch-queue") | .total | fdefer] | .[0] // "no dispatch judge")}
          # Every reviewer pooled: of their scored findings how many were fixed, and of the fixes how many they flagged.
          + ([.agents[] | select(.score == "review-fixed") | .total] as $rv
             | ($rv | map(.tp) | add // 0) as $tp | ($rv | map(.fp) | add // 0) as $fp | ($rv | map(.fn) | add // 0) as $fn
-            | {review_precision: (if $tp + $fp >= $min then pct($tp; $tp + $fp) else null end),
-               review_recall: (if $tp + $fn >= $min then pct($tp; $tp + $fn) else null end)})
+            | {review_precision: (if $tp + $fp >= $min then pct($tp; $tp + $fp) else few($tp + $fp; "scored findings"; $min) end),
+               review_recall: (if $tp + $fn >= $min then pct($tp; $tp + $fn) else few($tp + $fn; "scored fixes"; $min) end)})
          # A runner lane scores from AGENT_ASK_LIVE_BAR rows: below it a single miss swings the number.
          + ([.agents[] | select(.score | IN("triage-untouched", "plan-dispatched", "sweep-untouched"))
-             | {("runner_score_" + (.agent | gsub("-"; "_"))): (if (.total.tp + .total.fp) >= $need then .total.precision else null end)}]
+             | {("runner_score_" + (.agent | gsub("-"; "_"))): (.total | if .tp + .fp >= $need then .precision
+                 else few(.tp + .fp; "scored runs"; $need) + (if .pending > 0 then ", \(.pending) pending" else "" end) end)}]
             | add // {});
-  (report("7") | k) as $x | (report("28") | k) as $y | $x | keys_unsorted | map({(.): {"7d": $x[.], "28d": $y[.]}}) | add'
+  (report("7") | k) as $x | (report("28") | k) as $y | $x | keys_unsorted | map({(.): ({"7d": $x[.], "28d": $y[.]}
+    | (with_entries(select(.value | type == "string"))) as $why | map_values(numbers // null)
+      + (if $why == {} then {} else {why: $why} end))}) | add'
 
 # log [filter] [--level L] [--human-only] [--days N] [--limit N] [--json]: see the header.
 log() {

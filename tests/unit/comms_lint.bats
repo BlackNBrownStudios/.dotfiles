@@ -317,7 +317,7 @@ EOF
   assert_output --partial "comms 2026-11-05: 7d 50% of 2 messages meet the standard, phone buzzed 0.3 times a day (most 15); lowest: page 50%."
   run "$SUBJECT" kpi --json
   assert_success
-  assert_output '{"buzzes_per_day": {"7d": 0.3, "28d": 0.1}, "comms_pass_pct": {"7d": 50, "28d": 50}, "rows_pass_pct": {"7d": null, "28d": null}, "pages_held_per_day": {"7d": 0.0, "28d": 0.0}, "date": "2026-11-05"}'
+  assert_output '{"buzzes_per_day": {"7d": 0.3, "28d": 0.1}, "comms_pass_pct": {"7d": 50, "28d": 50}, "rows_pass_pct": {"7d": null, "28d": null, "why": {"7d": "no queue row to score", "28d": "no queue row to score"}}, "pages_held_per_day": {"7d": 0.0, "28d": 0.0}, "date": "2026-11-05"}'
   # an older day's file never wins over the newest
   python3 -c "import json,sys; d=json.load(open(sys.argv[1])); d['date']='2026-11-01'; json.dump(d, open(sys.argv[2],'w'))" \
     "$COMMS_SNAPSHOT_DIR/2026-11-05.json" "$COMMS_SNAPSHOT_DIR/2026-11-01.json"

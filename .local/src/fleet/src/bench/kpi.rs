@@ -17,6 +17,7 @@
 //! after their merge. A candidate is a lead, not a defect.
 
 use super::board::{values, values_with};
+use super::kpi_why;
 use super::vals::{add, cnt};
 use crate::clock;
 use crate::json::{self, Value};
@@ -483,7 +484,7 @@ impl Rows {
     }
 
     /// The token snapshots dated inside [since, t), by local day.
-    fn token_days(&self, since: i64, t: i64) -> Vec<&Value> {
+    pub(super) fn token_days(&self, since: i64, t: i64) -> Vec<&Value> {
         let (d0, d1) = (clock::local_day(since), clock::local_day(t));
         (self.tk.iter())
             .filter(|r| r.at("date").as_str().is_some_and(|x| *x >= *d0 && *x < *d1))
@@ -549,12 +550,12 @@ impl Rows {
     }
 }
 
-/// What kpi_json grades the windows with: the live KPI object (kpi_live), the thresholds and the
-/// ledger counts (each as kv_json printed it), and the entry's key lists that order them.
+/// What kpi_json grades the windows with: the live KPI object (kpi_live), the thresholds (as kv_json
+/// printed them), the ledger's `key=value` counts, and the entry's key lists that order them.
 pub struct Grade {
     pub live: Value,
     pub limits: Value,
-    pub counts: Value,
+    pub counts: String,
     /// KPI_COMMS through KPI_CHURN, space-separated
     pub live_keys: String,
     /// KPI_OWNERS
@@ -610,7 +611,8 @@ impl Grade {
     fn live_row(&self, k: &str) -> Obj {
         let empty = Value::Obj(Vec::new());
         let c = self.live.or(k, &empty);
-        let mut v = row(number(c.at("7d")), number(c.at("28d")), false);
+        let v = row(number(c.at("7d")), number(c.at("28d")), false);
+        let mut v = kpi_why::explain(v, |w, _| kpi_why::live(k, c, w, self.past()));
         for x in ["n", "unserved"] {
             if c.at(x) != &Value::Null {
                 v.push((x.into(), c.at(x).clone()));
@@ -619,13 +621,35 @@ impl Grade {
         v
     }
 
+    /// `kpi --at` hands over no live object and no counts: both are read now, never for a past time.
+    fn past(&self) -> bool {
+        self.live.len() == 0.0 && self.counts.trim().is_empty()
+    }
+
+    /// The text its counter printed for `k`, the last line winning.
+    fn count(&self, k: &str) -> Option<&str> {
+        (self.counts.lines().rev()).find_map(|l| l.strip_prefix(k)?.strip_prefix('='))
+    }
+
     fn counted_row(&self, k: &str) -> Obj {
-        let mut v = row(number(self.counts.at(k)), Value::Null, true);
-        let short = number(self.counts.at(&format!("{k}_short_days")));
+        let n = |k: &str| {
+            self.count(k)
+                .and_then(json::tonumber)
+                .unwrap_or(Value::Null)
+        };
+        let v = row(n(k), Value::Null, true);
+        let mut v = kpi_why::explain(v, |w, _| kpi_why::counted(k, self.count(k), w, self.past()));
+        let short = n(&format!("{k}_short_days"));
         if short != Value::Null {
             v.push(("short_days".into(), short));
         }
         v
+    }
+
+    /// owner_debt and unowned: counted now by fact-owners, which kpi_live reads.
+    fn owner_row(&self, k: &str) -> Obj {
+        let v = row(number(self.live.at(k)), Value::Null, true);
+        kpi_why::explain(v, |w, _| kpi_why::counted(k, None, w, self.past()))
     }
 
     /// Its threshold, bound and status: past when the 7d value is beyond the bound.
@@ -657,22 +681,23 @@ impl Grade {
     }
 }
 
-/// kpi_json: one object keyed by KPI, in table order, each row graded against its threshold.
+/// kpi_json: one object keyed by KPI, in table order, each row graded against its threshold and one
+/// with a null window saying why (kpi_why.rs).
 pub fn report(rows: &Rows, t: i64, g: &Grade) -> Value {
     let (w7, w28) = (rows.win(t, 7), rows.win(t, 28));
     let mut e: Vec<(String, Obj)> = w7
         .into_iter()
         .zip(w28)
-        .map(|((k, a), (_, b))| (k, row(a, b, false)))
+        .map(|((k, a), (_, b))| {
+            let v = kpi_why::explain(row(a, b, false), |_, d| kpi_why::windowed(rows, &k, t, d));
+            (k, v)
+        })
         .collect();
     e.extend(g.live_list().into_iter().map(|k| {
         let v = g.live_row(&k);
         (k, v)
     }));
-    e.extend(split(&g.owner_keys).map(|k| {
-        let v = row(number(g.live.at(k)), Value::Null, true);
-        (k.to_string(), v)
-    }));
+    e.extend(split(&g.owner_keys).map(|k| (k.to_string(), g.owner_row(k))));
     e.extend(split(&g.counted_keys).map(|k| (k.to_string(), g.counted_row(k))));
     // from_entries: a repeated key keeps its first place and its last value
     let mut out = Obj::new();
@@ -692,7 +717,7 @@ fn cell(v: &Value) -> String {
     }
 }
 
-/// kpi_table: the markdown table kpi prints and the scorecard carries.
+/// kpi_table: the markdown table kpi prints and the scorecard carries, then why each `-` reads so.
 pub fn table(kpis: &Value, days: i64) -> String {
     let mut out = String::from("| KPI | 7d | 28d | threshold | status |\n|---|---|---|---|---|\n");
     let Value::Obj(kv) = kpis else { return out };
@@ -716,7 +741,7 @@ pub fn table(kpis: &Value, days: i64) -> String {
             v.at("status").text()
         ));
     }
-    out
+    out + &kpi_why::list(kpis)
 }
 
 /// kpi --trend: one row a day, oldest first, each its date, the 7d windows as of that day's end
@@ -1179,7 +1204,7 @@ mod tests {
         Grade {
             live: v(r#"{"buzzes":{"7d":3,"28d":"x","n":4,"unserved":1},"owner_debt":2}"#),
             limits: v(limits),
-            counts: v(counts),
+            counts: counts.into(),
             live_keys: "buzzes".into(),
             owner_keys: "owner_debt".into(),
             counted_keys: "board_open sessions".into(),
@@ -1191,7 +1216,7 @@ mod tests {
         let rows = Rows::new(Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let g = grade(
             r#"{"buzzes_max":2.0,"board_open_min":10,"runner_score_x_min":0.5}"#,
-            r#"{"board_open":4,"board_open_short_days":3,"sessions":9}"#,
+            "board_open=4\nboard_open_short_days=3\nsessions=9\n",
         );
         let r = report(&rows, T, &g);
         let Value::Obj(kv) = &r else { panic!() };
@@ -1209,15 +1234,15 @@ mod tests {
         );
         assert_eq!(
             r.at("buzzes").to_json(),
-            r#"{"7d":3,"28d":null,"now":false,"n":4,"unserved":1,"threshold":2.0,"bound":"max","status":"past"}"#
+            r#"{"7d":3,"28d":null,"now":false,"why":"28d: unread: no value and no reason from its count in fleet-bench ledger","n":4,"unserved":1,"threshold":2.0,"bound":"max","status":"past"}"#
         );
         assert_eq!(
             r.at("board_open").to_json(),
-            r#"{"7d":4,"28d":null,"now":true,"short_days":3,"threshold":10,"bound":"min","status":"past"}"#
+            r#"{"7d":4,"28d":null,"now":true,"why":"28d: counted at this run, no window","short_days":3,"threshold":10,"bound":"min","status":"past"}"#
         );
         assert_eq!(
             r.at("sessions").to_json(),
-            r#"{"7d":9,"28d":null,"now":true,"threshold":null,"bound":null,"status":"-"}"#,
+            r#"{"7d":9,"28d":null,"now":true,"why":"28d: counted at this run, no window","threshold":null,"bound":null,"status":"-"}"#,
             "the counted-now row took the windowed one's value"
         );
         assert_eq!(r.at("runner_score_x").at("bound"), &v(r#""min""#));
@@ -1225,6 +1250,8 @@ mod tests {
         assert!(t.starts_with("| KPI | 7d | 28d | threshold | status |\n|---|---|---|---|---|\n"));
         assert!(t.contains("| board_open (now) | 4 (3d of 14) | - | min 10 | past |\n"));
         assert!(t.contains("| buzzes | 3 | - | max 2.0 | past |\n"));
+        assert!(t.contains("\nWhy a 7d or 28d reads `-`:\n\n- revert_rate, cost_per_pr: 7d, 28d: no human session merged a PR\n"));
+        assert!(t.contains("\n- (now) rows: 28d: counted at this run, no window\n"));
     }
 
     #[test]

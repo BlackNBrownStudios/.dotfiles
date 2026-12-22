@@ -34,8 +34,8 @@
 //! The kpi ops read kpi_json's rows, files of JSON values: `--outcomes`, `--ci`, `--canary`, `--tokens`.
 //!
 //! - `kpi-json <rows> --at EPOCH --counts FILE --limits FILE --live FILE --live-keys LIST
-//!   --owner-keys LIST --counted-keys LIST`: kpi_json's object, as `jq` prints it, from the ledger
-//!   counts, the thresholds and the live KPIs, each a JSON object in its file.
+//!   --owner-keys LIST --counted-keys LIST`: kpi_json's object, as `jq` prints it, from the ledger's
+//!   `key=value` counts, and the thresholds and the live KPIs, each a JSON object in its file.
 //! - `kpi-table --days N`: that object, read on stdin, as kpi's table.
 //! - `kpi-trend <rows> <churn> --at EPOCH --days N`: one compact row a day, each ending in the
 //!   churn KPIs as of that day's end.
@@ -500,11 +500,11 @@ fn kpi_json(c: &Call) -> Result<(), Fail> {
     let t = whole(c, "--at")?;
     let [live_keys, owner_keys, counted_keys] = keys.map(|k| need(c, k).map(String::from));
     let (live_keys, owner_keys, counted_keys) = (live_keys?, owner_keys?, counted_keys?);
-    let [counts, limits, live] = files.map(|f| first_at(c, f));
+    let counts = Path::new(need(c, "--counts")?);
     let g = kpi::Grade {
-        live: live?,
-        limits: limits?,
-        counts: counts?,
+        live: first_at(c, "--live")?,
+        limits: first_at(c, "--limits")?,
+        counts: crate::outcomes::read(counts).map_err(Fail::Read)?,
         live_keys,
         owner_keys,
         counted_keys,

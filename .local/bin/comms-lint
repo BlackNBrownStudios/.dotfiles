@@ -605,10 +605,16 @@ def main():
             die(f"newest comms snapshot is {age_h:.0f}h old ({snap['date']}); a stale number is not a KPI", 1)
         ws = snap["windows"]
         # Keyed by fleet-bench KPI name: buzzes_per_day, comms_pass_pct, rows_pass_pct, pages_held_per_day.
-        print(json.dumps({kpi: {w: ws[w]["summary"].get(k) for w in SNAPSHOT_WINDOWS if w in ws}
-                          for kpi, k in (("buzzes_per_day", "buzzes_per_day"), ("comms_pass_pct", "pass_pct"),
-                                         ("rows_pass_pct", "rows_pass_pct"),
-                                         ("pages_held_per_day", "pages_held_per_day"))}
+        # A null window's reason is in the KPI's `why`, by window.
+        def kpi(k: str, none: str) -> dict:
+            vals = {w: ws[w]["summary"].get(k) for w in SNAPSHOT_WINDOWS if w in ws}
+            why = {w: none for w, v in vals.items() if v is None}
+            return vals | ({"why": why} if why else {})
+        print(json.dumps({name: kpi(k, none) for name, k, none in (
+                              ("buzzes_per_day", "buzzes_per_day", "no page in the notify log"),
+                              ("comms_pass_pct", "pass_pct", "no message to score"),
+                              ("rows_pass_pct", "rows_pass_pct", "no queue row to score"),
+                              ("pages_held_per_day", "pages_held_per_day", "no page in the notify log"))}
                          | {"date": snap["date"]}))
         return 0
     if argv[:1] == ["report"]:

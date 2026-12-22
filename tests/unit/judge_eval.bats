@@ -271,7 +271,10 @@ ask_fixture() {
   printf '#!/usr/bin/env bash\necho x >> "%s"\ncat "%s"\n' "$HOME/queue.runs" "$QUEUE" > "$SANDBOX/bin/queue-stub"
   run "$JUDGE_EVAL" kpi --json
   assert_success
-  assert_equal "$(jq -Sc . <<<"$output")" "$(jq -Sc . <<'EOF'
+  # every null window says why, and a number carries no reason (ar-10952)
+  assert_equal "$(jq -c '[to_entries[] | select([.value["7d", "28d"] == null] != [.value.why["7d", "28d"] | type == "string" and . != ""]) | .key]' <<<"$output")" '[]'
+  assert_equal "$(jq -c '[.runner_score_ask_sweep.why["7d"], .judge_errors.why]' <<<"$output")" '["no scored runs",null]'
+  assert_equal "$(jq -Sc 'map_values(del(.why))' <<<"$output")" "$(jq -Sc . <<'EOF'
 {"ask_answered_pct":{"28d":30.8,"7d":30.8},"ask_human_only_pct":{"28d":0,"7d":0},"ask_unclear_pct":{"28d":7.7,"7d":7.7},
  "dispatch_false_defer_pct":{"28d":null,"7d":null},"judge_errors":{"28d":3,"7d":2},"judge_human_only_live_pct":{"28d":null,"7d":null},
  "judge_precision":{"28d":null,"7d":null},"review_precision":{"28d":null,"7d":null},"review_recall":{"28d":null,"7d":null},"runner_score_ask_sweep":{"28d":null,"7d":null},"runner_score_inbox_plan":{"28d":null,"7d":null},
@@ -330,7 +333,7 @@ EOF
 
 @test "kpi: judge_human_only_live_pct trips on a judge answer planted on a human-only ask; ask_human_only_pct is their share" {
   run "$JUDGE_EVAL" kpi --json
-  assert_equal "$(jq -c '[.judge_human_only_live_pct, .ask_human_only_pct]' <<<"$output")" '[{"7d":null,"28d":null},{"7d":null,"28d":null}]'
+  assert_equal "$(jq -c '[.judge_human_only_live_pct, .ask_human_only_pct] | map(del(.why))' <<<"$output")" '[{"7d":null,"28d":null},{"7d":null,"28d":null}]'
   ask h_human judge=human judge_type=ship_deploy judge_rule=external judge_level=repo judge_human_only=true answer=no
   run "$JUDGE_EVAL" kpi --json
   assert_equal "$(jq -c '[.judge_human_only_live_pct["7d"], .ask_human_only_pct["7d"]]' <<<"$output")" '[0,100]'
@@ -709,7 +712,7 @@ EOF
   # one short of AGENT_ASK_LIVE_BAR rows, no score
   sed -i '1,2d' "$INGEST"
   run "$JUDGE_EVAL" kpi --json
-  assert_equal "$(jq -c '.runner_score_inbox_triage' <<<"$output")" '{"7d":null,"28d":null}'
+  assert_equal "$(jq -c '.runner_score_inbox_triage | [.["7d"], .["28d"], .why["7d"]]' <<<"$output")" '[null,null,"29 scored runs, under the 30 a score needs"]'
   run "$JUDGE_EVAL" inbox-triage --json
   assert_equal "$(jq -c '.agents[0].score_7d | [.n, .value, .text, .title]' <<<"$output")" '[29,null,"n<30","7d, 0 of 29 right, 0 pending, triage-untouched; a percent at 30 rows"]'
   # a lane with no counted outcome has no score word
@@ -772,7 +775,7 @@ EOF
   assert_output '[8,2,4,2,33.3]'
   # 6 scored defers is under the KPI's floor of 10, where one defer swings it 10+ points
   run "$JUDGE_EVAL" kpi --json
-  assert_equal "$(jq -c '.dispatch_false_defer_pct' <<<"$output")" '{"7d":null,"28d":null}'
+  assert_equal "$(jq -c '.dispatch_false_defer_pct | [.["7d"], .["28d"], .why["7d"]]' <<<"$output")" '[null,null,"6 scored defers, under the 10 a score needs"]'
   { v skip q1 '-5 days'; v skip q2 '-5 days'; v skip q3 '-5 days'; v skip q4 '-5 days'; } >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   run "$JUDGE_EVAL" kpi --json
   assert_equal "$(jq -c '.dispatch_false_defer_pct' <<<"$output")" '{"7d":20,"28d":20}'
@@ -809,7 +812,7 @@ EOF
   done > "$INGEST"
   SENTINEL_SINCE="$(date -d '-1 day' +%s)" run "$JUDGE_EVAL" kpi --json
   assert_success
-  assert_equal "$(jq -c '.runner_score_inbox_triage' <<<"$output")" '{"7d":null,"28d":null}'
+  assert_equal "$(jq -c '.runner_score_inbox_triage | [.["7d"], .["28d"], .why["7d"]]' <<<"$output")" '[null,null,"no scored runs, 30 pending"]'
   SENTINEL_SINCE="$(date -d '-1 day' +%s)" run "$JUDGE_EVAL" inbox-triage --json
   assert_equal "$(jq -c '.agents[0].total | [.tp, .fp, .pending]' <<<"$output")" '[0,0,30]'
   # negative control: the same rows once settled score their misses, a third wrong

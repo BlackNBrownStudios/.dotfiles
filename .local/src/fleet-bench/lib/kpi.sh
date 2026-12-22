@@ -147,7 +147,7 @@ kpi_json() {
   local cm=${3:-}
   [ -n "$cm" ] || cm=$(kpi_live "$1")
   kpi_store kpi-json --at "$1" \
-    --counts <(bench_store kv-json <<<"$2") --limits <(kpi_limits) --live <(printf '%s\n' "$cm") --counted-keys "$KPI_NOW" \
+    --counts <(printf '%s\n' "$2") --limits <(kpi_limits) --live <(printf '%s\n' "$cm") --counted-keys "$KPI_NOW" \
     --live-keys "$KPI_COMMS $KPI_JUDGE $KPI_ASKS $KPI_SANDBOX $KPI_POOL $KPI_CLOSE unrecorded_model_share $KPI_CHURN" --owner-keys "$KPI_OWNERS"
 }
 

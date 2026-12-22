@@ -322,7 +322,8 @@ fn cost(v: &Value) -> Option<f64> {
     }
 }
 
-/// cost_per_merged_item: the mean dollars of the items that landed in the window, cents rounded.
+/// cost_per_merged_item: the mean dollars of the items that landed in the window, cents rounded; `-`
+/// when none carries a cost.
 fn cost_per_item(l: &Links) -> Option<String> {
     let d = l.done.as_ref()?;
     let cut = l.t - l.days * 86400;
@@ -339,7 +340,7 @@ fn cost_per_item(l: &Links) -> Option<String> {
         })
         .collect();
     if sums.is_empty() {
-        return None;
+        return Some("-".into());
     }
     let mean = sums.iter().sum::<f64>() / sums.len() as f64;
     Some(json::num((mean * 100.0).round() / 100.0))
@@ -616,6 +617,8 @@ mod tests {
         )));
         assert_eq!(at(&l, "cost_per_merged_item"), "1.88");
         l.done = Some(v("[]"));
+        assert_eq!(at(&l, "cost_per_merged_item"), "-");
+        l.done = None;
         assert_eq!(at(&l, "cost_per_merged_item"), "?");
     }
 
