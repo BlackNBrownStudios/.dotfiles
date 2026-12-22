@@ -409,8 +409,7 @@ DEPLOY_SSH_QUOTE="^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*ssh([[:spa
 # placeholder (`<command>`, none, n/a), is no step. The slug names the PR, a hash of the step and the
 # repo, so a re-run of this landing adds none twice, even after the body was edited. The add is
 # from the landed item, and agent-land is kind land (agent-panel caller), so that item's own after: never
-# gates it. It goes into the queue as agent-land's own pull (never held by the cap): a board-only add from a dispatched session goes to the outbox, where triage kept it in
-# improvements.md and no step ran (ar-5865). High, since main's change is only half applied until it runs. Never fails the landing:
+# gates it. It goes into the queue as agent-land's own pull (never held by the cap), or onto the board when it cannot start yet (merge_step_add says how that row stays a runnable one). High, since main's change is only half applied until it runs. Never fails the landing:
 # the merge stands, and a step not added is said with the add to run by hand.
 # A step that leads with an at: tag (`After deploy: at:2026-12-10T09:00 <step>`) is held until then: the
 # tag goes on the item, not in its step. Why: #4923's `agent-usage burn --since 2026-12-09` step was
@@ -553,16 +552,20 @@ after_merge_add() {
 # with a Command:, is (ar-10195, ar-10524, ar-10657). A job add the queue refuses for its runner (`--run names no agentctl runner`: this host's
 # stowed confs lag a runner conf that just merged) goes in again as a session, which runs any step, and says why:
 # #6480 landed on hp-victus 13 minutes after deploy-step.conf merged, before its stow link, and its step was lost (ar-10744).
+# A step that cannot start yet (an at: hold) is filed as a board row, through the outbox from a session. `--why deploy-step`
+# passes that row through the intake gate and has inbox-triage file it as written (DEPLOY_STEP_RE), and the goal: and check:
+# lines are the brief the agent board's door asks for. Why: with neither, triage's model shelved each held step in
+# improvements.md and it never ran (ar-5865, back with ar-10197, ar-11437).
 merge_step_add() {
-  local out rc title=${5:-"check(deploy): $4 (left by $pr_ref)"} run=${7:-} why=''
-  while rc=0; out=$(aq_retry add --project "$project" --priority high --from "item:$item" --slug "$2" --tags "$3" ${run:+--mode job --run "$run"} "$title"$'\n\n'"$6" 2>&1) || rc=$?; [ -n "$run" ] && [[ "$(lastline "$out")" == "agent-queue: --run "* ]]; do
+  local out rc body="$6"$'\n'"goal: the step has run with its change live"$'\n'"check: the step's own output, or a read of what it changed" title=${5:-"check(deploy): $4 (left by $pr_ref)"} run=${7:-} why=''
+  while rc=0; out=$(aq_retry add --project "$project" --priority high --why deploy-step --from "item:$item" --slug "$2" --tags "$3" ${run:+--mode job --run "$run"} "$title"$'\n\n'"$body" 2>&1) || rc=$?; [ -n "$run" ] && [[ "$(lastline "$out")" == "agent-queue: --run "* ]]; do
     why=$(lastline "$out") run=''; echo "$1: warning: $2 goes in as a session, not a job: $why" >&2; done
   case "$rc" in
     0) echo "$1: added $2${run:+ as a job ($run)}${why:+ as a session}: $4" ;;
     5) echo "$1: $2 filed on the $project board, the queue takes it from there: $4" ;;
     4) echo "$1: $2 already ran: $4" ;;
     *) if [[ "$out" == *"already in the queue"* ]]; then echo "$1: $2 already queued: $4"
-       else echo "$1: not added ($(lastline "$out")): agent-queue add --project $project --priority high --from item:$item --slug $2 --tags '$3'${run:+ --mode job --run '$run'} '$title'" >&2; fi ;;
+       else echo "$1: not added ($(lastline "$out")): agent-queue add --project $project --priority high --why deploy-step --from item:$item --slug $2 --tags '$3'${run:+ --mode job --run '$run'} '$title'" >&2; fi ;;
   esac
 }
 
