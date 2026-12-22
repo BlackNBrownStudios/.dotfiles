@@ -54,7 +54,7 @@ $P-20261105T000000Z-${K}0"
 @test "paths lists what the cache holds, and an unknown mode is a usage error" {
   run "$SUBJECT" paths
   assert_success
-  assert_output $'.cargo-ci/registry\n.cargo-ci/git\n.local/src/*/target'
+  assert_output $'.cargo-ci/registry\n.cargo-ci/git\n.local/src/target\n.local/src/*/target'
   # CACHE_PATHS replaces them, blank lines dropped.
   CACHE_PATHS=$'a/b\n\n  \nc' run "$SUBJECT" paths
   assert_success
