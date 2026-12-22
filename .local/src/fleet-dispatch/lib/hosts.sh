@@ -1003,11 +1003,9 @@ peer_ahead() {
   [ -z "$2" ] || [ "$2" = "${FLEET_HOST:-}" ] || host_lost "$2" ||
     why=$(dispatch_store peer-ahead --host "$2" --state "$3" --secs "$_FH_PANEL_SECS" "$1") || why="$2 could not be asked what its store holds"
   if [ -z "$why" ]; then
-    case "$(cat "$DIR/stuck/$1" 2>/dev/null)" in   # its first line ends in 1 once reap_stuck asked: only then is the item's ask: this wait's
-    *' 1'$'\n'"$PEER_AHEAD_TITLE"*) ask_drop "$(jq -r '.ask // ""' <<<"$4")" "the wait on $2's store is over"; reap_unstuck "$1" ;;
-    *$'\n'"$PEER_AHEAD_TITLE"*) reap_unstuck "$1" ;;
-    esac
-    return 1
+    [[ "$(cat "$DIR/stuck/$1" 2>/dev/null)" =~ ^[0-9]+\ ([01])$'\n'"$PEER_AHEAD_TITLE" ]] || return 1
+    [ "${BASH_REMATCH[1]}" = 0 ] || ask_drop "$(jq -r '.ask // ""' <<<"$4")" "the wait on $2's store is over"   # 1: the item's ask: is this wait's
+    reap_unstuck "$1"; return 1
   fi
   reap_stuck "$1" "$4" "$DISPATCH_ORPHAN_HOURS" "reap: queue item $1 left for a later pass: $why" \
     "$PEER_AHEAD_TITLE, $2, has been ahead of origin or silent for ${DISPATCH_ORPHAN_HOURS}h; fix its sync (store-sync-age there) or close the item" stay

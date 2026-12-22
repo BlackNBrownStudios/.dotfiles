@@ -28,10 +28,8 @@ reap_settle() {
   it=$(agent-queue show "$1" --json 2>/dev/null)
   # Its worker is asked about this read, not the pass's list: stores_fresh may have pulled the close since. The ssh takes
   # time, so the item is read again. A review item is asked in settle_closed alone: its PR is read every pass, with no ssh.
-  if [ -n "${7:-}" ] && [ "$(item_state "$1" "$it")" = running ]; then
-    ! peer_ahead "$1" "$7" running "$it" || return 0
-    it=$(agent-queue show "$1" --json 2>/dev/null)
-  fi
+  if [ "$(item_state "$1" "$it")" = running ] && peer_ahead "$1" "${7:-}" running "$it"; then return 0; fi
+  [ -z "${7:-}" ] || it=$(agent-queue show "$1" --json 2>/dev/null)
   if dispatch_store item-restarted --session "$2:$3" --started "$4" <<<"$it" 2>/dev/null; then
     reap_seen "$1"; logline "reaped $5: queue item $1 left: it was started again during this pass"; return 0
   fi
