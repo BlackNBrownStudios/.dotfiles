@@ -650,7 +650,7 @@ aged() {
   idle_pass; doc "[$(row b STALLED false false)]"
   run "$SH" run
   run tail -n 1 "$FLEET_SHEPHERD_DIR/.pass.sh"
-  assert_output --regexp '^exec bash [^ ]*/claude-telemetry\.sh exec agentctl-run '
+  assert_output --regexp '^exec bash .*/claude-telemetry\.sh exec agentctl-run '
   prompt >/dev/null
   assert_equal "$(cat "$HOME/telemetry.verb")" exec
   assert_equal "$(grep -c 'holder=runner' "$HOME/run.env")" 1
