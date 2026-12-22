@@ -717,8 +717,8 @@ fn drops_shaping(old_tags: &str, shape_sig: &str, kvs: &[String]) -> Option<Stri
 }
 
 /// What a set does to a live item's PRs: the refs it takes off (in the old pr: or open_pr:, in neither after it), and
-/// the refs a merged= it writes says landed (pr: after it).
-fn pr_moves(pr: &str, open_pr: &str, kvs: &[String]) -> (String, String) {
+/// the refs a merged= it writes says landed (pr: after it, which may name none), None when it writes no merged=.
+fn pr_moves(pr: &str, open_pr: &str, kvs: &[String]) -> (String, Option<String>) {
     let last = |k: &str| kvs.iter().rev().find(|kv| key(kv) == k).map(|kv| val(kv));
     let new_pr = admit::pr_list(last("pr").unwrap_or(pr)).join(" ");
     let new_open = admit::pr_list(last("open_pr").unwrap_or(open_pr)).join(" ");
@@ -729,20 +729,26 @@ fn pr_moves(pr: &str, open_pr: &str, kvs: &[String]) -> (String, String) {
         .filter(|r| !listed(&kept, r))
         .collect();
     let claims = last("merged").is_some_and(|v| !v.trim().is_empty());
-    (gone.join(" "), if claims { new_pr } else { String::new() })
+    (gone.join(" "), claims.then_some(new_pr))
 }
 
 /// Why a session's set of pr=, open_pr= or merged= on a live item is refused (ar-11262), or None: it would take off
 /// a PR still open that no other live item owns, so a later cancel or failed close strands it unseen, or record a
-/// merge its forge does not read, so a close ok passes on an open PR. `missing` is whether the forge says a ref does
+/// merge its forge does not read, so a close ok passes on an open PR. A merged= with no pr: names nothing to read,
+/// and would vouch for whatever pr: comes later. `missing` is whether the forge says a ref does
 /// not exist: a mistyped one comes off, but no merged= is true of it.
 fn pr_refusal(
     w: &hold::World,
     slug: &str,
-    (gone, claimed): (&str, &str),
+    (gone, claimed): (&str, Option<&str>),
     missing: &dyn Fn(&str) -> bool,
 ) -> Result<Option<String>, i32> {
-    if let Some((r, st)) = unlanded(w, claimed).first() {
+    if claimed == Some("") {
+        return Ok(Some(format!(
+            "{slug}: merged= says a PR landed, and the item has no pr: to read: set pr=<owner>/<repo>#<N> with it"
+        )));
+    }
+    if let Some((r, st)) = unlanded(w, claimed.unwrap_or("")).first() {
         let n = r.rsplit('#').next().unwrap_or("");
         return Ok(Some(format!(
             "{slug}: merged= says PR {r} landed, and it is {st} here: land it (agent-land {n} --item {slug}), which records the merge"
@@ -766,13 +772,13 @@ fn prs_check(s: &Setting, f: &str, c: &SetCall) -> Result<(), i32> {
         return Ok(());
     }
     let (gone, claimed) = pr_moves(&head("pr"), &head("open_pr"), &c.kvs);
-    if gone.is_empty() && claimed.is_empty() {
+    if gone.is_empty() && claimed.is_none() {
         return Ok(());
     }
     let forge = Forge(s.entry());
     let missing = |r: &str| forge.view(r, &forge.dir(r, ""), "number").0 == EX_NO_PR;
     // gate: aq-cancel-guard
-    pr_refusal(&world(s)?, &c.slug, (&gone, &claimed), &missing)?
+    pr_refusal(&world(s)?, &c.slug, (&gone, claimed.as_deref()), &missing)?
         .map_or(Ok(()), |why| Err(die(why)))
 }
 
@@ -1088,12 +1094,17 @@ mod tests {
     #[test]
     fn a_set_moves_prs_off_only_when_neither_field_keeps_them() {
         let m = |pr: &str, open: &str, kvs: &[&str]| pr_moves(pr, open, &owned(kvs));
-        let is = |gone: &str, claimed: &str| (gone.to_string(), claimed.to_string());
+        let is = |gone: &str, claimed: &str| {
+            let claimed = (!claimed.is_empty()).then(|| claimed.to_string());
+            (gone.to_string(), claimed)
+        };
         assert_eq!(m("o/r#1", "", &["pr="]), is("o/r#1", ""));
         assert_eq!(m("", "o/r#1", &["open_pr="]), is("o/r#1", ""));
         assert_eq!(m("", "o/r#1", &["open_pr=o/r#2"]), is("o/r#1", ""));
         assert_eq!(m("o/r#1", "", &["merged=deadbeef"]), is("", "o/r#1"));
         assert_eq!(m("o/r#1", "", &["pr=o/r#1", "pr="]), is("o/r#1", ""));
+        let unread = (String::new(), Some(String::new()));
+        assert_eq!(m("", "o/r#1", &["merged=deadbeef"]), unread);
         // Negative controls: moved between the fields, written as its URL, cleared merged=, no PR key.
         assert_eq!(m("", "O/r#1", &["open_pr=", "pr=o/r#1"]), is("", ""));
         let url = "pr=https://github.com/o/r/pull/1,o/r#2";
@@ -1108,6 +1119,7 @@ mod tests {
         let mut w = hold_world(&s);
         w.glue = forge(&s);
         let why = |gone: &str, claimed: &str| {
+            let claimed = (!claimed.is_empty()).then_some(claimed);
             pr_refusal(&w, "x", (gone, claimed), &|r| r == "o/gone#4").unwrap()
         };
         let e = why("o/r#1", "").unwrap();
@@ -1123,6 +1135,11 @@ mod tests {
         assert!(why("o/r#4", "").unwrap().contains("unreadable here"));
         assert!(why("o/gone#4 o/r#1", "").unwrap().contains("PR o/r#1"));
         assert!(why("", "o/gone#4").is_some(), "no merge of a missing PR");
+        // With no pr: there is nothing to read, and move review would put open_pr: beside that merged:.
+        let e = pr_refusal(&w, "x", ("", Some("")), &|_| false)
+            .unwrap()
+            .unwrap();
+        assert!(e.contains("the item has no pr: to read"), "{e}");
         // Negative controls: closed, merged, and one the forge says does not exist.
         assert_eq!(why("o/r#2 o/r#3 o/gone#4", "o/r#2 o/r#3"), None);
         // Handed to another live item it may come off, but its merge is still not read.

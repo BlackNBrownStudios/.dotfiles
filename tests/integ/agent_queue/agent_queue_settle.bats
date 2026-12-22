@@ -1243,6 +1243,18 @@ already"
   "$AQ" set own pr= open_pr=Org/game#7 >/dev/null
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" set own open_pr=
   assert_failure; assert_output --partial "takes PR Org/game#7"
+  # With no pr: a merged= has nothing to be read against, and one already there does not vouch for the open_pr: a
+  # move to review records as pr:.
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" set own merged=deadbeef
+  assert_failure; assert_output --partial "own: merged= says a PR landed, and the item has no pr: to read"
+  "$AQ" set own merged=deadbeef >/dev/null
+  "$AQ" move own review >/dev/null
+  [ "$(field "$(item review own)" pr)" = "Org/game#7" ]
+  [ -z "$(field "$(item review own)" merged)" ]
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" move own done --status ok
+  assert_failure
+  "$AQ" move own running >/dev/null
+  "$AQ" set own pr= open_pr=Org/game#7 >/dev/null
   # Moved between the fields it stays on the item; handed to a live item it may come off.
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" set own open_pr= pr=Org/game#7
   assert_success

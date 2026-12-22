@@ -530,12 +530,14 @@ fn state_write(s: &Setting, m: &Move, f: &Path, why: &str) -> Result<String, i32
         "queued" => write(f, &queued_stamps(f, &now), &REQUEUE_DROPS)?,
         "running" => start_write(s, f, &now)?,
         "review" => {
-            let mut pairs = vec![pair("review", &now)];
+            let (mut pairs, mut drop) = (vec![pair("review", &now)], Vec::new());
             let field = |k: &str| store::field(f, k);
             if let Some(pr) = review_pr(&field("pr"), &field("review_pr"), &field("open_pr")) {
                 pairs.push(pair("pr", &pr));
+                // A merged: from before this pr: is not its landing (ar-11262), as in handoff_stamps.
+                drop.push("merged");
             }
-            write(f, &pairs, &[])?;
+            write(f, &pairs, &drop)?;
         }
         // close-stamp (close.rs) writes the close, end_reason and why in one header write; the run's outcome
         // reads the caller's --end.
