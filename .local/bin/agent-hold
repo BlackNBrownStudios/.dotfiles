@@ -315,10 +315,7 @@ cmd_set() {
   fi
   if [ "$(oneline "$by")" = human ]; then
     [ -n "$u$released" ] || { echo "agent-hold set: a hold by the human says when it ends: give --until <time>, at most 24h ahead, or --until released when they asked to hold it until they say so" >&2; exit 2; }
-    if [ -n "$in_agent" ]; then
-      [ -n "$quote" ] || { echo "agent-hold set: an agent session sets a hold --by human only with --quote '<their words>', typed in this session; else set it under its own name" >&2; exit 2; }
-      quote_is_human set "$resource" "$quote" "$now"
-    fi
+    human_word set "$resource" "$quote" "$now"
   fi
   mkdir -p "$HOLD_ROOT" || { echo "agent-hold: cannot mkdir $HOLD_ROOT" >&2; exit 1; }
 
@@ -606,6 +603,19 @@ quote_is_human() {
     || { echo "agent-hold $verb: cannot $verb $res as the human's: ${why:-agent-ask said failed}" >&2; exit 1; }
 }
 
+# human_word <set|release> <resource> <quote> <now>: --by human is the human's word. Outside a session the
+# caller must be the human: an unknown one may be an agent whose ancestors a sandbox hides (ar-11252), and a
+# timer's unit is nobody's hand. Exits 1 or 2 with why on stderr when it is refused.
+human_word() {
+  local verb=$1 res=$2 quote=$3 now=$4
+  if ! caller_in_session; then
+    caller_is human || { echo "agent-hold $verb: --by human is refused, since the caller is $(caller_kind) and not the human (agent-panel caller): run it from their own shell or the Flow tab" >&2; exit 1; }
+    return 0
+  fi
+  [ -n "$quote" ] || { echo "agent-hold $verb: an agent session runs $verb --by human only with --quote '<their words>', typed in this session; a hold of its own goes under its own name" >&2; exit 2; }
+  quote_is_human "$verb" "$res" "$quote" "$now"
+}
+
 # human_release <file> <resource> <by> <quote> <quoted>: the human's hold ends on the human's word, as
 # it was set on it: a session or sweep that read "only the human releases this" in its reason could
 # still run the release (ar-7723). Their own shell and agent-web's Flow switch are no session, so
@@ -621,9 +631,8 @@ human_release() {
   [ "$(field "$f" by)" = human ] && [ "$(field "$f" kind)" != claim ] && ! expired "$f" || return 0
   [ "$by" = human ] ||
     { echo "agent-hold release: the human set $resource ($(field "$f" reason)), so only the human releases it: from their own shell or the Flow tab with --by human, or a session relaying their words with --by human --quote '<their words>'" >&2; exit 1; }
+  human_word release "$resource" "$quote" "$(date +%s)"
   caller_in_session || { note=" (--by human, outside any session)"; return 0; }
-  [ -n "$quote" ] || { echo "agent-hold release: an agent session releases the human's $resource only with --quote '<their words>', typed in this session" >&2; exit 2; }
-  quote_is_human release "$resource" "$quote" "$(date +%s)"
   note=" (on the human's words: $(cut -c1-200 <<<"$quote"))"
 }
 
