@@ -1,8 +1,8 @@
 //! Who is calling: the one derivation of a caller's kind, from what the caller cannot rewrite.
 //!
-//! A process cannot choose its cgroup, its ancestors, or the environment its claude ancestor was
+//! A process cannot choose its cgroup, its ancestors, or the environment its agent ancestor was
 //! started with, so those three decide; the caller's own environment and flags never do. This stops
-//! an accident (a stray export, an inherited flag), not malice: the nearest claude decides, so a
+//! an accident (a stray export, an inherited flag), not malice: the nearest agent decides, so a
 //! hostile session can still start a claude of its own. Every
 //! tool that asks "is this the human, a session or a machine" (agent-queue admission, agent-land's
 //! `--admin`, the notes writer, agent-ask, agent-hold) asks `agent-panel caller --json`, which
@@ -14,10 +14,17 @@
 //!   environ) it is a `session`, unless the item's origin is `hand` or `resume` (a session the
 //!   human opened) and claude is interactive, which is `human`. With no item it is `human` when
 //!   interactive and `machine` when headless (`CLAUDE_CODE_ENTRYPOINT` `sdk-*`: `claude -p`).
-//! - no claude ancestor: a systemd service unit (any `.service` cgroup leaf that is not
+//! - another agent CLI ([`HARNESSES`]: Codex, opencode, agy) decides the same way, and always as
+//!   headless: it keeps no record that a human sits at it, so it is never `human`.
+//! - an agent whose environ cannot be read (from inside a user namespace) is `unknown`: its item is.
+//! - no agent found, and the walk did not see every ancestor: `unknown`. A sandbox with a PID
+//!   namespace of its own (`bwrap --unshare-pid --proc /proc`, a container) ends the walk at its
+//!   own PID 1, with the claude that started it out of sight. A service unit started inside that
+//!   namespace (a container's own systemd) is in view whole, so the next line reads it.
+//! - no agent ancestor: a systemd service unit (any `.service` cgroup leaf that is not
 //!   `user@N.service`) is a `machine`, except a unit named in [`HUMAN_UNITS`] (the hub's web
 //!   server, which acts on the human's click); otherwise the caller is `human`, at a terminal.
-//! - a fleet tool ancestor nearer than any claude refines it: under `fleet-dispatch` a machine or
+//! - a fleet tool ancestor nearer than any agent refines it: under `fleet-dispatch` a machine or
 //!   session is `dispatch`, under `agent-land` a machine or session is `land`. A human running
 //!   either by hand stays `human`.
 //! - no `/proc` or cgroup to read (macOS): `unknown`, which no tool treats as more than a
@@ -29,6 +36,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::account::env_of;
+use crate::procmap::HARNESSES;
 
 /// Units that carry the human's own action: agent-web's Start, Answer and Add buttons.
 pub const HUMAN_UNITS: &[&str] = &["agent-web.service"];
@@ -38,6 +46,10 @@ const TOOLS: &[(&str, Kind)] = &[
     ("fleet-dispatch", Kind::Dispatch),
     ("agent-land", Kind::Land),
 ];
+
+/// The host's PID namespace, as `/proc/<pid>/ns/pid` links to it: the kernel gives the first one this
+/// fixed inode (`PROC_PID_INIT_INO`), and every later one another.
+const HOST_PID_NS: &str = "pid:[4026531836]";
 
 /// How far up the process tree a caller is searched for.
 const MAX_HOPS: usize = 64;
@@ -70,19 +82,21 @@ impl Kind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Caller {
     pub kind: Kind,
-    /// The queue item the claude ancestor works on; empty with none.
+    /// The queue item the agent ancestor works on; empty with none.
     #[serde(default)]
     pub item: String,
-    /// The claude ancestor's session id; empty with none.
+    /// The claude ancestor's session id (another agent CLI's: the claude session it was started from);
+    /// empty with none.
     #[serde(default)]
     pub session: String,
-    /// Whether a claude ancestor exists at all.
+    /// Whether an agent ancestor exists at all: a claude, or another agent CLI ([`HARNESSES`]).
     #[serde(default)]
     pub claude: bool,
-    /// The claude ancestor runs headless (`claude -p`, entrypoint `sdk-*`).
+    /// No human is known to sit at the agent ancestor: a headless claude (`claude -p`, entrypoint
+    /// `sdk-*`), or any other agent CLI.
     #[serde(default)]
     pub headless: bool,
-    /// The nearest fleet tool between the caller and its claude ancestor (or the root): `fleet-dispatch`,
+    /// The nearest fleet tool between the caller and its agent ancestor (or the root): `fleet-dispatch`,
     /// `agent-land` or empty.
     #[serde(default)]
     pub tool: String,
@@ -121,6 +135,20 @@ fn argv_of(proc_root: &Path, pid: u32) -> Vec<String> {
 /// "" does here).
 pub fn base(arg: &str) -> &str {
     arg.rsplit('/').next().unwrap_or(arg)
+}
+
+/// The agent CLI a process is, by its name or its argv[0]: `claude`, or one of [`HARNESSES`].
+fn agent_of(comm: &str, argv: &[String]) -> Option<&'static str> {
+    let arg0 = argv.first().map_or("", |a| base(a));
+    std::iter::once("claude")
+        .chain(HARNESSES)
+        .find(|n| *n == comm || *n == arg0)
+}
+
+/// The PID namespace of `pid` (`pid:[<inode>]`), `None` when its link cannot be read.
+fn pid_ns_of(proc_root: &Path, pid: u32) -> Option<String> {
+    let link = fs::read_link(proc_root.join(pid.to_string()).join("ns/pid")).ok()?;
+    Some(link.to_string_lossy().into_owned())
 }
 
 /// The cgroup path of `pid` (the unified hierarchy's line), `None` with no cgroup file.
@@ -186,8 +214,15 @@ fn item_origin(queue_dir: &Path, slug: &str) -> String {
     String::new()
 }
 
-/// The caller that started process `start` (normally this process), read from `proc_root`.
-pub fn derive(proc_root: &Path, start: u32, home: &Path, human_units: &[&str]) -> Caller {
+/// The caller that started process `start` (normally this process), read from `proc_root`. `host_ns`
+/// is the PID namespace in which a walk to the root has seen every ancestor ([`HOST_PID_NS`]).
+pub fn derive(
+    proc_root: &Path,
+    start: u32,
+    home: &Path,
+    human_units: &[&str],
+    host_ns: &str,
+) -> Caller {
     let queue_dir = crate::store::under(home, "queue");
     let mut c = Caller {
         kind: Kind::Unknown,
@@ -207,17 +242,22 @@ pub fn derive(proc_root: &Path, start: u32, home: &Path, human_units: &[&str]) -
     }
     c.unit = service_unit(&cgroup);
     let mut tool_kind: Option<Kind> = None;
-    let mut claude_pid = None;
+    let mut agent = None;
+    // A proc mount shows no process of a namespace above its own, so one process on the walk in the
+    // host's namespace proves the mount is the host's. Most links of another user's are unreadable.
+    let mut on_host = false;
+    let mut at_root = false;
     let mut pid = start;
     for _ in 0..MAX_HOPS {
         let Some((comm, ppid)) = stat_of(proc_root, pid) else {
             break;
         };
         let argv = argv_of(proc_root, pid);
-        if comm == "claude" || argv.first().is_some_and(|a| base(a) == "claude") {
-            claude_pid = Some(pid);
+        if let Some(name) = agent_of(&comm, &argv) {
+            agent = Some((pid, name));
             break;
         }
+        on_host = on_host || pid_ns_of(proc_root, pid).is_some_and(|ns| ns == host_ns);
         if c.tool.is_empty() {
             // A script runs as `bash /path/tool args`, a binary as `/path/tool args`.
             let named = argv.iter().take(2).map(|a| base(a));
@@ -229,19 +269,30 @@ pub fn derive(proc_root: &Path, start: u32, home: &Path, human_units: &[&str]) -
                 }
             }
         }
-        if ppid <= 1 || ppid == pid {
+        if ppid <= 1 {
+            at_root = true;
             break;
         }
         pid = ppid;
     }
+    // A unit its namespace's PID 1 is not part of was started in there, so nothing of it is hidden; a
+    // sandbox's PID 1 shares the unit of the agent that started it.
+    let unit_in_view = || {
+        !c.unit.is_empty() && cgroup_of(proc_root, 1).is_some_and(|cg| service_unit(&cg) != c.unit)
+    };
+    let saw_all = at_root && (on_host || unit_in_view());
     let human_unit = human_units.iter().any(|u| *u == c.unit);
-    let mut kind = match claude_pid {
-        Some(cp) => {
+    let mut kind = match agent {
+        Some((cp, name)) => {
             c.claude = true;
             c.item = env_of(proc_root, cp, "AGENT_QUEUE_ITEM");
             // Claude exports its session id to the tools it runs, not to itself: its own record,
             // `<config dir>/sessions/<pid>.json`, names it and how it was started.
-            let rec = session_record(proc_root, cp, home);
+            let rec = if name == "claude" {
+                session_record(proc_root, cp, home)
+            } else {
+                serde_json::Value::Null
+            };
             c.session = Some(env_of(proc_root, cp, "CLAUDE_CODE_SESSION_ID"))
                 .filter(|s| !s.is_empty())
                 .or_else(|| {
@@ -258,8 +309,12 @@ pub fn derive(proc_root: &Path, start: u32, home: &Path, human_units: &[&str]) -
                         .map(str::to_string)
                 })
                 .unwrap_or_default();
-            c.headless = entry.starts_with("sdk-");
-            if c.item.is_empty() {
+            c.headless = name != "claude" || entry.starts_with("sdk-");
+            if fs::read(proc_root.join(cp.to_string()).join("environ")).is_err() {
+                // A user namespace hides it (`bwrap` with the host's `/proc`), so a missing item
+                // proves nothing.
+                Kind::Unknown
+            } else if c.item.is_empty() {
                 if c.headless {
                     Kind::Machine
                 } else {
@@ -274,13 +329,12 @@ pub fn derive(proc_root: &Path, start: u32, home: &Path, human_units: &[&str]) -
                 }
             }
         }
+        None if !saw_all => Kind::Unknown,
         None if !c.unit.is_empty() && !human_unit => Kind::Machine,
         None => Kind::Human,
     };
     if let Some(t) = tool_kind {
-        if kind != Kind::Human
-            && (t == Kind::Land || kind == Kind::Machine || kind == Kind::Session)
-        {
+        if matches!(kind, Kind::Machine | Kind::Session) {
             kind = t;
         }
     }
@@ -289,8 +343,11 @@ pub fn derive(proc_root: &Path, start: u32, home: &Path, human_units: &[&str]) -
 }
 
 /// The caller of this process on this machine: `/proc`, `~/.agent/queue`, the built-in human units.
+/// It starts at `/proc/self`, this process as the mount numbers it: under `bwrap --unshare-pid` with
+/// the host's `/proc`, this process's own idea of its pid names another process there.
 /// Built with the `fixtures` feature (a dependent crate's `cargo test`, never a release), a test names
-/// the caller in `AGENT_CALLER_FAKE` as the JSON `agent-panel caller --json` prints.
+/// the caller in `AGENT_CALLER_FAKE` as the JSON `agent-panel caller --json` prints, and the namespace
+/// the test runs in (a CI pod's) stands for the host's.
 pub fn current() -> Caller {
     #[cfg(feature = "fixtures")]
     if let Some(c) = std::env::var("AGENT_CALLER_FAKE")
@@ -299,11 +356,23 @@ pub fn current() -> Caller {
     {
         return c;
     }
+    let proc_root = Path::new("/proc");
+    // No `/proc/self` (macOS, another namespace's mount) is pid 0, which no process has: unknown.
+    let start = fs::read_link(proc_root.join("self"))
+        .ok()
+        .and_then(|p| p.to_str()?.parse().ok())
+        .unwrap_or(0);
+    let host_ns = if cfg!(feature = "fixtures") {
+        pid_ns_of(proc_root, start).unwrap_or_default()
+    } else {
+        HOST_PID_NS.to_string()
+    };
     derive(
-        &PathBuf::from("/proc"),
-        std::process::id(),
+        proc_root,
+        start,
         &crate::session::home(),
         HUMAN_UNITS,
+        &host_ns,
     )
 }
 
@@ -356,6 +425,14 @@ mod tests {
             fs::write(d.join("cmdline"), argv.join("\0")).unwrap();
             fs::write(d.join("cgroup"), format!("0::{cgroup}\n")).unwrap();
             fs::write(d.join("environ"), env.join("\0")).unwrap();
+            self.ns(pid, HOST_PID_NS);
+        }
+        /// Moves `pid` to PID namespace `ns`.
+        fn ns(&self, pid: u32, ns: &str) {
+            let d = self.proc().join(pid.to_string()).join("ns");
+            fs::create_dir_all(&d).unwrap();
+            let _ = fs::remove_file(d.join("pid"));
+            std::os::unix::fs::symlink(ns, d.join("pid")).unwrap();
         }
         fn item(&self, state: &str, slug: &str, origin: &str) {
             let d = self.queue().join(state);
@@ -367,7 +444,13 @@ mod tests {
             .unwrap();
         }
         fn run(&self, start: u32) -> Caller {
-            derive(&self.proc(), start, self.dir.path(), HUMAN_UNITS)
+            derive(
+                &self.proc(),
+                start,
+                self.dir.path(),
+                HUMAN_UNITS,
+                HOST_PID_NS,
+            )
         }
     }
 
@@ -655,6 +738,132 @@ mod tests {
         f.item("running", "ar-1", "dispatch");
         let c = f.run(7);
         assert_eq!((c.kind, c.tool.as_str()), (Kind::Session, ""));
+    }
+
+    #[test]
+    fn a_codex_or_opencode_ancestor_is_an_agent_never_the_human() {
+        for name in HARNESSES {
+            let path = format!("/usr/bin/{name}");
+            // By its process name, or by argv[0] when a thread renamed it.
+            for (comm, arg0) in [(name, "x"), ("main", path.as_str())] {
+                let f = Fx::new(&format!("cli-{name}-{comm}"));
+                f.add(4, "zsh", 1, &["zsh"], SCOPE, &[]);
+                f.add(5, comm, 4, &[arg0], SCOPE, &[]);
+                f.add(7, "agent-panel", 5, &["agent-panel"], SCOPE, &[]);
+                let c = f.run(7);
+                assert_eq!(
+                    (c.kind, c.claude, c.headless),
+                    (Kind::Machine, true, true),
+                    "{name} {comm}"
+                );
+                // On an item, one the human opened included, it is that item's session.
+                f.add(5, comm, 4, &[arg0], SCOPE, &["AGENT_QUEUE_ITEM=h-1"]);
+                f.item("running", "h-1", "hand");
+                let c = f.run(7);
+                assert_eq!(
+                    (c.kind, c.item.as_str(), c.origin.as_str()),
+                    (Kind::Session, "h-1", "hand"),
+                    "{name} {comm}"
+                );
+            }
+        }
+        // NEGATIVE CONTROL: a process that only names one in its arguments is no agent.
+        let f = Fx::new("cli-named");
+        f.add(5, "vim", 1, &["vim", "codex"], SCOPE, &[]);
+        f.add(7, "agent-panel", 5, &["agent-panel"], SCOPE, &[]);
+        let c = f.run(7);
+        assert_eq!((c.kind, c.claude), (Kind::Human, false));
+    }
+
+    const SANDBOX_NS: &str = "pid:[4026533669]";
+
+    /// A shell under PID 1 of a PID namespace of its own, with its own `/proc`: `init` in `init_cg`, the
+    /// caller (pid 3, under `argv`) in `cg`.
+    fn sandbox(tag: &str, init: &str, init_cg: &str, cg: &str, argv: &[&str]) -> Fx {
+        let f = Fx::new(tag);
+        f.add(1, init, 0, &[init], init_cg, &[]);
+        f.add(2, "bash", 1, argv, cg, &[]);
+        f.add(3, "agent-panel", 2, &["agent-panel"], cg, &[]);
+        for pid in [1, 2, 3] {
+            f.ns(pid, SANDBOX_NS);
+        }
+        f
+    }
+
+    #[test]
+    fn a_walk_that_ends_at_another_namespaces_pid_1_is_unknown() {
+        // A claude's `bwrap --unshare-pid --proc /proc`, in its scope and in a service unit; the
+        // init's name proves nothing, since a container can run systemd.
+        for (tag, init, cg) in [
+            ("ns-scope", "bwrap", SCOPE),
+            ("ns-unit", "bwrap", SVC),
+            ("ns-systemd", "systemd", SCOPE),
+        ] {
+            let f = sandbox(tag, init, cg, cg, &["bash"]);
+            assert_eq!(f.run(3).kind, Kind::Unknown, "{tag}");
+            // NEGATIVE CONTROL: the same tree in the host's namespace is seen whole.
+            for pid in [1, 2, 3] {
+                f.ns(pid, HOST_PID_NS);
+            }
+            assert_ne!(f.run(3).kind, Kind::Unknown, "{tag} on the host");
+        }
+        // A fleet tool in the sandbox makes the caller no more than unknown.
+        for tool in ["agent-land", "fleet-dispatch"] {
+            let f = sandbox(tool, "bwrap", SCOPE, SCOPE, &["bash", tool]);
+            assert_eq!(f.run(3).kind, Kind::Unknown, "{tool}");
+        }
+    }
+
+    #[test]
+    fn a_unit_a_containers_own_systemd_started_is_still_a_machine() {
+        let init = "/system.slice/docker-1.scope/init.scope";
+        let f = sandbox("ct-unit", "systemd", init, SVC, &["bash"]);
+        assert_eq!(f.run(3).kind, Kind::Machine);
+        let f = sandbox(
+            "ct-dispatch",
+            "systemd",
+            init,
+            SVC,
+            &["bash", "fleet-dispatch"],
+        );
+        assert_eq!(f.run(3).kind, Kind::Dispatch);
+    }
+
+    #[test]
+    fn an_agent_inside_the_namespace_is_still_found() {
+        // opencode in its sandbox, seen from a command it runs.
+        let f = sandbox("ns-agent", "bwrap", SCOPE, SCOPE, &["bash"]);
+        f.add(2, "opencode", 1, &["opencode", "run"], SCOPE, &[]);
+        f.ns(2, SANDBOX_NS);
+        let c = f.run(3);
+        assert_eq!((c.kind, c.claude), (Kind::Machine, true));
+    }
+
+    #[test]
+    fn an_agent_whose_environ_is_hidden_is_unknown() {
+        // bwrap with the host's /proc: the claude is in view, its environ and so its item are not.
+        let f = Fx::new("hidden");
+        f.add(5, "claude", 1, &["claude"], SCOPE, &[]);
+        f.add(7, "agent-panel", 5, &["agent-panel"], SCOPE, &[]);
+        // NEGATIVE CONTROL: an environ that reads and names no item is the human's own claude.
+        assert_eq!(f.run(7).kind, Kind::Human);
+        fs::remove_file(f.proc().join("5/environ")).unwrap();
+        let c = f.run(7);
+        assert_eq!((c.kind, c.claude), (Kind::Unknown, true));
+    }
+
+    #[test]
+    fn a_walk_that_breaks_off_is_unknown() {
+        // The parent (pid 10) cannot be read: an ancestor above it may be a claude.
+        let f = Fx::new("broken");
+        f.add(11, "agent-panel", 10, &["agent-panel"], SCOPE, &[]);
+        assert_eq!(f.run(11).kind, Kind::Unknown);
+        // One readable link in the host's namespace is enough: the user manager's is not readable.
+        let g = Fx::new("unreadable");
+        g.add(10, "systemd", 1, &["systemd", "--user"], SCOPE, &[]);
+        fs::remove_file(g.proc().join("10/ns/pid")).unwrap();
+        g.add(11, "agent-panel", 10, &["agent-panel"], SCOPE, &[]);
+        assert_eq!(g.run(11).kind, Kind::Human);
     }
 
     #[test]
