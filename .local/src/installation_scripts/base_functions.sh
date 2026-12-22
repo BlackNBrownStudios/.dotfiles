@@ -526,7 +526,7 @@ build_local_rust_tools() {
     if [[ -d "$HOME/.dotfiles/.git" ]]; then
         by_autopull=1
         bash "$HOME/.dotfiles/.local/bin/dotfiles-autopull" --build "${names[@]}" ||
-            log_warn "dotfiles-autopull --build failed; existing binaries (if any) left in place."
+            log_warn "dotfiles-autopull --build did not end every build; existing binaries (if any) left in place."
     else
         # Each build runs the way dotfiles-autopull's do (build-scope.sh): its own memory-capped scope, so a
         # build on a fleet node cannot fill the user slice and get a session killed (ctl-hel1, ar-10035), and

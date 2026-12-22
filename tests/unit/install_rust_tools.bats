@@ -169,10 +169,10 @@ STUB
   assert_equal "$(readlink "$HOME/.local/bin/timebox")" "$d/src/timebox/target/release/timebox"
   [ ! -L "$HOME/.local/bin/agent-panel" ] || fail 'a tool with no build was linked'
   [ ! -L "$HOME/.local/bin/agent-queue" ] || fail "stow's link was placed by the installer"
-  # A lock it could not take is said, and the binaries already there stay linked.
+  # A build that did not end is said, and the binaries already there stay linked.
   echo 'exit 1' >"$d/bin/dotfiles-autopull"
   PATH="$BIN:$PATH" run build_local_rust_tools timebox
   assert_success
-  assert_output --partial 'dotfiles-autopull --build failed'
+  assert_output --partial 'dotfiles-autopull --build did not end every build'
   [ -x "$HOME/.local/bin/timebox" ] || fail 'the old binary lost its link'
 }

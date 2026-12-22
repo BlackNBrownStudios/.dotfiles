@@ -148,7 +148,7 @@ build_fixture() {
   refute_line --partial 'rebuilt'
 }
 
-@test "--build names a failed build and keeps the binary on disk; a pass lock it cannot take is exit 1 (hc-2333)" {
+@test "--build names a failed build and keeps the binary on disk (hc-2333)" {
   command -v flock >/dev/null || skip 'no flock'
   build_fixture
   echo old >"$PUB/.local/src/fleet/target/release/agent-queue"
@@ -157,14 +157,32 @@ build_fixture() {
   assert_success
   assert_line --partial 'cargo build of agent-queue failed (exit 101), the binary on disk stays'
   assert_equal "$(cat "$PUB/.local/src/fleet/target/release/agent-queue")" old
-  : >"$NOTES_FIXTURE/calls.log"
-  exec 9>"$XDG_CACHE_HOME/dotfiles-autopull/pass.lock"
-  flock 9
-  DOTFILES_AUTOPULL_LOCK_SECS=0 run "$PULL" --build agent-queue 9>&-
-  exec 9>&-
+}
+
+@test "--build resumes a staged build its budget cut in a new round of the pass lock, and exits 1 past HOLD_PASSES more (hc-2333)" {
+  build_fixture
+  mv "$SANDBOX/bin/cargo" "$SANDBOX/bin/cargo-stub"
+  printf '#!/bin/sh\n[ -e "%s/cargo.cut" ] && rm "%s/cargo.cut" && exit 124\nexec "%s/bin/cargo-stub" "$@"\n' \
+    "$SANDBOX" "$SANDBOX" "$SANDBOX" >"$SANDBOX/bin/cargo"
+  chmod +x "$SANDBOX/bin/cargo"
+  touch "$SANDBOX/cargo.cut"
+  run "$PULL" --build agent-queue
+  assert_success
+  assert_line '~: build budget of 900s ran out mid-build, agent-queue not rebuilt'
+  assert_line '~: rebuilt agent-queue (cargo build --release)'
+  DOTFILES_AUTOPULL_BUILD_SECS=0 run "$PULL" --build agent-queue
   assert_failure 1
-  assert_line --partial 'the pass lock was not taken (flock exit 75), agent-queue not built'
-  assert_not_called 'cargo build'
+  assert_equal "$(grep -c '^~: build budget of 0s spent, agent-queue not rebuilt$' <<<"$output")" 4
+  assert_line --partial 'the staged builds of agent-queue did not end'
+}
+
+@test "a full round whose served stamp cannot be written still ends (hc-2333)" {
+  command -v flock >/dev/null || skip 'no flock'
+  build_fixture
+  # A directory in the stamp's place: nothing reads back from it.
+  mkdir -p "$XDG_CACHE_HOME/dotfiles-autopull/after-served"
+  run timeout 60 "$PULL" --now "$PUB"
+  assert_success
 }
 
 @test "a pass's request no full round served gets one after a --build round, which builds only its names (hc-2333)" {

@@ -15,7 +15,7 @@
 #   dotfiles-autopull --build <name>...  the installer's builds (build_local_rust_tools): the named tools at
 #                                   the public checkout's HEAD, put in its target/release; it pulls and
 #                                   links nothing, waits for a pass or round that runs, and exits 1 when
-#                                   it could not take a lock (build_named)
+#                                   a build of a fleet front did not end in its budget (build_named)
 #   dotfiles-autopull --flight-secs print the longest a fetched merge waits for a pass to check it out:
 #                                   the lock wait, then that pass's builds, and the builds of the pass
 #                                   it may give way to, before the fast-forward; the grace
@@ -676,60 +676,68 @@ after_round() {
 # the request's stamp ($CACHE_DIR/after-asked) is newer than the start of the last full round that ended
 # ($CACHE_DIR/after-served), so the running one goes round once more and builds the head this pass moved
 # to; no request waits on the lock. A missing or failing flock runs the round here. A work machine builds
-# no fleet crate in a pass. --build waits for a running round instead (returns 75 past AFTER_SECS). Its
-# round builds only its names and so serves no request: one a pass made before or during it gets a full
-# round next.
+# no fleet crate in a pass. --build waits for a running round instead. Its round builds only
+# its names and so serves no request: one a pass made before or during it gets a full round next.
 after_build() {
   local f="$CACHE_DIR/after-asked" served="$CACHE_DIR/after-served" started asked last rc wait=(-n)
-  if [ -n "$BUILD_NAMES" ]; then wait=(-w "$AFTER_SECS"); elif [ -n "$WORK" ]; then return 0; fi
+  if [ -n "$BUILD_NAMES" ]; then wait=(); elif [ -n "$WORK" ]; then return 0; fi
   mkdir -p "$CACHE_DIR" 2>/dev/null
   [ -n "$BUILD_NAMES" ] || write_stamp "$f" "$(date +%s%N)"
   command -v flock >/dev/null 2>&1 || { after_round; return 0; }
   while :; do
     started=$(date +%s%N)
-    DOTFILES_AUTOPULL_BUILD_NAMES="$BUILD_NAMES" flock -o "${wait[@]}" -E 75 "$CACHE_DIR/after.lock" bash "${BASH_SOURCE[0]}" --after-round
+    DOTFILES_AUTOPULL_BUILD_NAMES="$BUILD_NAMES" flock -o ${wait[@]+"${wait[@]}"} -E 75 "$CACHE_DIR/after.lock" bash "${BASH_SOURCE[0]}" --after-round
     rc=$?
     case $rc in
       0) ;;
-      75) [ -z "$BUILD_NAMES" ] || return 75; return 0 ;;
+      75) return 0 ;;
       *) after_round; return 0 ;;
     esac
-    [ -n "$BUILD_NAMES" ] || write_stamp "$served" "$started"
     asked=$(cat "$f" 2>/dev/null)
-    last=$(cat "$served" 2>/dev/null) || last=0
+    # A full round goes by its own start, never the file read back: one it cannot write would loop it.
+    if [ -z "$BUILD_NAMES" ]; then
+      write_stamp "$served" "$started"
+      last=$started
+    else
+      last=$(cat "$served" 2>/dev/null) || last=0
+    fi
     [[ "$asked" =~ ^[0-9]+$ && "$last" =~ ^[0-9]+$ ]] && [ "$asked" -gt "$last" ] || return 0
     BUILD_NAMES='' wait=(-n)
   done
 }
 
-# staged_round -> attach_rust for BUILD_NAMES, as build_named runs it under the pass lock. No
-# fast-forward waits on it, so its builds share AFTER_SECS, not the pass's budget.
+# staged_round -> attach_rust for BUILD_NAMES on one pass's budget, as build_named runs it under the pass
+# lock; returns 76 when the budget cut a build, which the next round resumes.
 staged_round() {
+  local CUT=''
   rm -f "$BUILD_TREE/failed"
-  BUILD_SECS=$AFTER_SECS
   attach_rust
+  [ -z "$CUT" ] || return 76
 }
 
 # build_named <name>... -> what the builds of these tools at the public checkout's HEAD say: the staged
-# crates under the pass lock, the others under the after lock, in the trees a pass builds in. Returns 1
-# when a lock's wait ran out. The installer compiled every tool in the checkout, a second build tree, so a
-# fleet-node install repeated for 85 min what a pass had built an hour before (ctl-hel1 2026-12-22, hc-2333).
+# crates under the pass lock, the others under the after lock, in the trees a pass builds in. It waits for
+# each lock with no limit, since every holder's builds are bounded and an install that gave up would be
+# stamped done with nothing built. A staged build the budget cuts lets the lock go before it resumes, so a
+# landing waits no longer than behind a pass (--flight-secs); past HOLD_PASSES more rounds it returns 1.
+# The installer compiled every tool in the checkout, a second build tree, so a fleet-node install repeated
+# for 85 min what a pass had built an hour before (ctl-hel1 2026-12-22, hc-2333).
 build_named() {
-  local rc=0
+  local n rc
   BUILD_NAMES="$*"
   mkdir -p "$CACHE_DIR" 2>/dev/null
-  if command -v flock >/dev/null 2>&1; then
-    DOTFILES_AUTOPULL_BUILD_NAMES="$BUILD_NAMES" flock -o -w "$LOCK_SECS" -E 75 "$CACHE_DIR/pass.lock" \
-      bash "${BASH_SOURCE[0]}" --staged-round || rc=$?
-  else
-    staged_round
-  fi
-  if [ "$rc" -ne 0 ]; then
-    announce "~: the pass lock was not taken (flock exit $rc), $* not built; rerun: dotfiles-autopull --build $*"
-    return 1
-  fi
-  after_build && return 0
-  announce "~: another build round held the after lock past ${AFTER_SECS}s, $* may be behind; rerun: dotfiles-autopull --build $*"
+  for ((n = 0; n <= HOLD_PASSES; n++)); do
+    rc=0
+    if command -v flock >/dev/null 2>&1; then
+      DOTFILES_AUTOPULL_BUILD_NAMES="$BUILD_NAMES" flock -o "$CACHE_DIR/pass.lock" bash "${BASH_SOURCE[0]}" --staged-round || rc=$?
+    else
+      staged_round || rc=$?
+    fi
+    [ "$rc" -eq 76 ] || break
+  done
+  after_build
+  [ "$rc" -ne 0 ] || return 0
+  announce "~: the staged builds of $* did not end (exit $rc); rerun: dotfiles-autopull --build $*"
   return 1
 }
 
