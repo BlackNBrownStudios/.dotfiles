@@ -749,7 +749,7 @@ fn head(c: &Card, p: Palette, w: usize) -> Line<'static> {
 /// The window's bar and the open version's numbers, wrapped under the bar when they do not fit
 /// beside it. With no window there is no bar, only the words, which say `no window`.
 fn bar_lines(c: &Card, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let numbers = projects::summary(c);
+    let numbers = projects::summary(c).join(", ");
     let Some(share) = projects::window_share(c) else {
         return wrapped("  ", &numbers, Default::default(), p, w);
     };
@@ -1157,6 +1157,9 @@ fn deliverables(
                 out.append(&mut t);
                 let (before, after) = (top, shown.len() - top - seen.len());
                 out.extend(rows_beyond(before, after, p));
+            }
+            if let Some(l) = &d.no_epic_says {
+                out.push(clip_line(Line::styled(l.full().to_owned(), p.dim()), w));
             }
             out.push(clip_line(
                 Line::styled(format!("{}; {}", d.coverage_says, d.legend), p.dim()),

@@ -141,7 +141,7 @@ test("the model cut draws the server's columns, order and sort, with its evaluat
   assert.match(h, /<td class="n">0\.88<\/td>/, "landed rate");
   assert.match(h, /<td class=" warn">mixed<\/td>/, "a joined evaluation is flagged");
   assert.match(h, /<td class="n">9\.0B<\/td>/);
-  assert.match(h, /<div class="muted fold">2 of 2 rows, \$40\.00<\/div>/, "one row: what the columns count is the README's");
+  assert.match(h, /<div class="muted fold">2 of 2 rows, \$40\.00<\/div><div class="muted fold">landed, redo, rev and \$\/PR over 7d<\/div>/, "a row each: what the columns count is the README's");
   assert.match(h, /<button class="on" data-cv="by" data-cval="model">model<\/button>/);
   assert.match(h, /<button class="on" data-cv="w" data-cval="7d">7d<\/button>/);
   assert.match(h, /href="https:\/\/grafana\.example\/d\/kb-agents-overview"/);
@@ -695,7 +695,7 @@ test("a snapshot from before the reader has no langfuse key and still draws the 
 
 test("the fleet figure is Spend's first tile, and its coverage words sit under the spend table; every % is of the fleet", () => {
   const fleet_cost = { why: null, usd: chip("$849"), cash: chip("$310"), burn: chip("$538"), as_of: 1700000000, stale: false,
-    coverage: sh("71% of tokens estimated: 280 of 458 sessions have no cost telemetry"),
+    coverage: sh("71% of tokens estimated, in 280 of 458 sessions"),
     unpriced: [sh("32M tokens of claude-sonnet-4-6 in 3 sessions not in the total, no billed sessions")],
     foot: sh("% is of the whole fleet's figure for the day. \"est.\" is priced from tokens at rates fitted to measured sessions.") };
   const h = show(board({ fleet_cost, day: liveDay() }));

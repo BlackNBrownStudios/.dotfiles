@@ -61,7 +61,7 @@ function passHtml(c, err) {
 function dueHtml(l) {
   const pass = l.lease_at ? `last pass ${shepAge(l.lease_at)} ago (${esc(l.lease_holder)})` : "no pass yet";
   const owed = l.due.length ? l.due.map(dueRow).join("")
-    : `<div class="empty">Nothing due: the last check found nothing to move.</div>`;
+    : `<div class="empty">Nothing due at the last check.</div>`;
   const skips = `<div class="row-end"><button class="btn" data-skips>Skipped on purpose, in Actions</button></div>`;
   return `<h3 class="sub">Due <span class="muted">${l.due.length}, ${pass}</span></h3>${owed}${skips}`;
 }
@@ -72,7 +72,7 @@ function renderShepherd() {
   if (!el || st.sel || !sessShows("shepherd")) return;
   const d = shst.data;
   const chat = d && d.target ? `<button class="btn" data-chat>Chat: open ${esc(d.target)} (${esc(d.status)})</button>`
-    : '<span class="muted">No shepherd armed. Its lease is set when fleet-shepherd starts a pass.</span>';
+    : '<span class="muted">No shepherd armed.</span>';
   const pass = shst.err ? errPanel(shst.err, { card: true }) : !d ? '<div class="empty">Loading.</div>'
     : passHtml(d.pass, d.pass_error) + dueHtml(d.ledger);
   abKeep(() => paint(el, `<div class="ovbar">${chat}</div>${pass}`));

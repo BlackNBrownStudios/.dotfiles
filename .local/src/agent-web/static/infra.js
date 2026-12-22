@@ -257,8 +257,8 @@ function failed24h() {
   return n ? `<div class="cline warn"><a href="${withQuery(hrefTo("section", "infra/runs"), "bs=red")}" title="the red runs, newest first">${n} failed in 24h</a></div>` : "";
 }
 function runnersSection(ci) {
-  // hub_core::ci::Glance: its one-row line, and on hover the head the TUI and the waybar hover print.
-  const g = ci.glance, head = g ? `<div class="cline" title="${esc(shownFull(g.head))}">${esc(shownFull(g.line))}</div>` : "";
+  // hub_core::ci::Glance: its one-row line, on hover the head the TUI and the waybar hover print, then when the queue drains.
+  const g = ci.glance, head = g ? `<div class="cline" title="${esc(shownFull(g.head))}">${esc(shownFull(g.line))}</div>${g.drain_line ? `<div class="cline">${esc(shownFull(g.drain_line))}</div>` : ""}` : "";
   let html = secHead("ci", "CI runners", infraN("runners"), ci.red.length ? "bad" : bld.data?.counts?.recent_red ? "warn" : "") + head + poolSection(g && g.units) + failed24h();
   // A waiting job no online runner can take: hub_core::ci words the line, once for both surfaces. It
   // is a live fault, a red row, never the look of a failed read.

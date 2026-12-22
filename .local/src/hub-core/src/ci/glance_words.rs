@@ -1,5 +1,5 @@
 //! The glance's words, each built once from its counts: the head, the one-row line agent-web
-//! draws, and the line of pods waiting for a node.
+//! draws, the drain ETA, and the line of pods waiting for a node.
 
 use super::*;
 
@@ -9,6 +9,7 @@ impl Glance {
         let dur = |s: i64| agent_core::fmt::dur_secs(s as f64);
         self.head = Shown::note(&self.head(dur));
         self.line = Shown::note(&self.line(dur));
+        self.drain_line = self.drain_line(dur).map(|l| Shown::note(&l));
         self.pending_line = self.pending_line().map(|l| Shown::note(&l));
     }
 
@@ -61,6 +62,20 @@ impl Glance {
             .map_or(String::new(), |o| format!(" (oldest {})", dur(o as i64)))
     }
 
+    /// `drains in ~17m at 37 jobs/h (light last)`, or `drain - (why)` with no pace; None with
+    /// nothing waiting.
+    fn drain_line(&self, dur: impl Fn(i64) -> String) -> Option<String> {
+        self.drain.as_ref().map(|d| match (d.secs, &d.why) {
+            (Some(t), _) => format!(
+                "drains in ~{} at {} jobs/h ({} last)",
+                dur(t),
+                d.per_hour,
+                d.pool
+            ),
+            (None, why) => format!("drain - ({})", why.as_ref().map_or("no pace", Shown::full)),
+        })
+    }
+
     /// `4 running, 23 queued (oldest 21m), taken 72.4/108 units (67%), 12/12 runners up, 6 done 1h, 80 done 5h,
     /// 759 done 24h, 91% passed`: jobs running and waiting, the pool's units taken (`Units`),
     /// then runner liveness.
@@ -73,19 +88,8 @@ impl Glance {
             None => format!("{} running, {} queued", self.busy, self.queued),
         };
         s += &self.oldest_clause(&dur);
-        if let Some(d) = &self.drain {
-            s += &match (d.secs, &d.why) {
-                (Some(t), _) => format!(
-                    ", drains in ~{} at {} jobs/h ({} last)",
-                    dur(t),
-                    d.per_hour,
-                    d.pool
-                ),
-                (None, why) => format!(
-                    ", drain - ({})",
-                    why.as_ref().map_or("no pace", Shown::full)
-                ),
-            };
+        if let Some(d) = self.drain_line(&dur) {
+            s += &format!(", {d}");
         }
         if let Some(c) = &self.cpu {
             s += &format!(", CPU used {}", c.line());

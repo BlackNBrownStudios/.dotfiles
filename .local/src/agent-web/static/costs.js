@@ -551,9 +551,14 @@ function costsHead(d) {
   return html;
 }
 
-// The lines under the table: what has no price, then the rows shown and their sum.
+// The cuts whose dollars are a share of each session's, by tokens (hub_core::costs::source).
+const ALLOCATED_CUTS = ["tool", "skill"];
+// The lines under the table: what has no price, the rows shown and their sum, and the days the
+// model and harness cuts' evaluation covers. What each cut counts is the README's.
 function costsTail(d) {
-  const note = (d.unpriced ? `<div class="warn">${esc(d.unpriced)}</div>` : "") + `<div class="muted fold">${d.table.shown} of ${d.table.total} rows, ${d.unpriced ? "-" : usd(d.shown_usd)}</div>`;
+  const says = [`${d.table.shown} of ${d.table.total} rows, ${d.unpriced ? "-" : usd(d.shown_usd)}${ALLOCATED_CUTS.includes(d.by) ? ", allocated, not metered" : ""}`];
+  if (["model", "harness"].includes(d.by) && d.eval_days) says.push(`landed, redo, rev and $/PR over ${d.eval_days}d`);
+  const note = (d.unpriced ? `<div class="warn">${esc(d.unpriced)}</div>` : "") + pLines(says, "muted fold");
   // Sections sits under the table on Spend, then the Limits and Tokens sections, as the layout lists them.
   return innerWrap("costs", "table", note) + innerWrap("costs", "sections", costsSections(d)) + innerWrap("costs", "burn", costsBurn(d)) + innerWrap("costs", "allowance", costsAllowance(d)) + innerWrap("costs", "consumers", costsConsumers(d)) + innerWrap("costs", "cpu", costsCpu(d)) +
     innerWrap("costs", "tokens", tokensSection(d)) +

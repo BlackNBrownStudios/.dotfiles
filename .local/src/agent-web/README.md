@@ -120,23 +120,25 @@ Settings:
 - Machine mode is the same switch as `machine-mode`: it paces how fast work starts, and auto returns to the clock.
 - The machine holding the fleet lease runs the singleton lanes (agent-web, Sentinel, inbox-triage). Renew keeps the lease when held, takes it when free, and starts or stops the singletons to match, as `fleet-lease renew` does.
 
+Sessions, Shepherd: a project's lease is set when fleet-shepherd starts a pass on it.
+
 Sessions, Runners: what each kind is comes from `~/.config/agentctl/lanes.tsv`, and `~` on a cost means part of it is estimated (`fleet_cost::FLEET_LEGEND`). A judge's tiles count since its current prompt last changed; its 7d rates are a separate window.
 
 Costs:
 
-- Budget: what counts as cash is `budget::FOOT`. Spend: the day table's percent and "est." are `fleet_cost::FOOT`, and the period rows are `spend_history::NOTE`.
-- The cut table: landed, redo, rev and $/PR are `fleet-bench models` per model family, over queue items only.
+- Budget: what counts as cash is `budget::FOOT`. Spend: the day table's percent and "est." are `fleet_cost::FOOT`, and the period rows are `spend_history::NOTE`. "Tokens estimated" counts the sessions with no cost telemetry.
+- The cut table: where each cut's rows come from is `costs::source`. Tool and skill dollars are allocated by each session's tokens, never metered. Landed, redo, rev and $/PR are `fleet-bench models` per model family, over queue items only, for the days the line under the table names (`eval_days`).
 - Sections: what a row counts is `sections::COUNTS`. Service CPU: what Cores counts is `service_cpu::COUNTS`.
 - Allowance: what it loosens is `settings::NOTE`. claude-acct writes the figures, so a changed allowance shows on its next run.
 - Burn's columns are `burn::LEGEND`, and Consumers' are `gateway::LEGEND`.
 - Tokens: a + row opens Bash by command, a tool by file type and Other to every tool. `claude-recall tool-output` counts them nightly; a call's time is the wall clock from call to result, a permission wait included.
 - Langfuse: `agent-usage langfuse` reads it nightly, and the Sentinel watch `gateway-errors` trips after two bad nights. The gateway's calls are not Claude sessions; those are Spend's table.
 
-Infra: the CI runners tiles count from midnight and CI is read every 10 minutes. The CI line is `Glance::line`, with the whole head (`Glance::head`) on hover. In Jobs, a runner or timer that ran more than once shows its latest run and every failure, and its RUNS count opens them all.
+Infra: the CI runners tiles count from midnight and CI is read every 10 minutes. The CI line is `Glance::line`, with the whole head (`Glance::head`) on hover, and when the queue drains is the line under it (`Glance::drain_line`). A test suite's runs leave out a cancelled or skipped one. In Jobs, a runner or timer that ran more than once shows its latest run and every failure, and its RUNS count opens them all.
 
 Flow: a switch is a tag on the project's page (`#dispatch/off`, `#prio/focus`, `#intake/paused`, `#inbox/off`), and `notes projects --switches` lists them. The intake hours count each line once per column, in the hour it first did that.
 
-Projects: a deliverable's percent is `deliverables::LEGEND`.
+Projects: a deliverable's percent is `deliverables::LEGEND`. The Ladder's filer line is the nightly stage filer's last run.
 
 Releases: a flag's flip commits `NAME=value` to the repo and ref the page names, Flux applies it and the app rolls. Revert the commit to undo it. `app-flags` is the same writer.
 

@@ -292,7 +292,9 @@ function renderRunner(el) {
   const g = r.registry, day = r.calls.day, week = r.calls.week;
   let h = `<div class="bhead"><span>${esc(r.name)} <span class="muted">${esc(r.lane || "no lane")}</span></span>${back}</div>`;
   h += stalePanel(rst.err) + errPanels(r.errors);
-  if (shownFull(r.description)) h += `<div class="muted">${esc(shownFull(r.description))}</div>`;
+  // One line, as it is the conf's DESCRIPTION, whole on hover and in the Conf table below.
+  const about = shownFull(r.description);
+  if (about) h += `<div class="muted c1 wide" title="${esc(about)}">${esc(about)}</div>`;
   // A KIND=call conf runs only when its caller calls it, so it has no pass to start or stop.
   const verbs = ["oneshot", "persistent"].includes(g.kind || "oneshot") ? ["runner-run", "runner-stop", "runner-restart"] : [];
   h += `<div class="ovbar">${actBar(`runner:${r.name}`, [...verbs, "runners-reload"], verbs.length ? { target: r.name } : {}, refreshRunner)}</div>`;

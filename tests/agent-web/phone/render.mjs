@@ -339,8 +339,9 @@ function captions(skip) {
   }
   return out;
 }
-// Not a caption: a table's cells, a closed fold, a log or code block, a rendered document, a dialog.
-const CAPTION_SKIP = "table, details:not([open]) > :not(summary), pre, .md, dialog";
+// Not a caption: a table's cells, a KPI tile (its label and split wrap by design: ui.md rule 8), a closed fold, a log or
+// code block, a rendered document, a dialog.
+const CAPTION_SKIP = "table, .kb-tile, details:not([open]) > :not(summary), pre, .md, dialog";
 const CAPTION_CONTROL_CSS = "#main :is(.muted, .cline) { max-width: 4ch !important; white-space: normal !important; }";
 
 // One page's height at a desktop size: the document's, or its tab element's when that scrolls
