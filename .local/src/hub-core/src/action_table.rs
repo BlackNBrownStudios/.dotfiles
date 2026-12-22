@@ -186,6 +186,8 @@ pub struct Ctx<'a> {
     pub holds: fn() -> Holds,
     pub state: fn() -> Vec<serde_json::Value>,
     pub cwd_of: fn(&str) -> Option<String>,
+    /// Whether a claude runs this row, so a row that signs its record does not sign it as the human.
+    pub by_session: fn() -> bool,
     /// Who is asking, when the run is to be recorded on the audit log (`Ctx::audited`): the one
     /// writer of a row's line is [`run`], so no surface builds one.
     pub audit: Option<Audit<'a>>,
@@ -201,6 +203,7 @@ impl<'a> Ctx<'a> {
             holds: settings_live::holds_now,
             state: sessions::fleet_state,
             cwd_of: sessions::cwd_of,
+            by_session: || agent_core::caller::current().claude,
             audit: None,
         }
     }

@@ -51,15 +51,16 @@ fn item_place() -> Def {
     }
 }
 
-/// The human's note on an item. agent-queue owns the record (its `comment` writes the item's
+/// A note on an item. agent-queue owns the record (its `comment` writes the item's
 /// `## Comments` block, which the next run reads), so the row writes it first: a send that fails
 /// loses nothing, and its failure is not the action's, or a retry would record the note twice. A
 /// running item's session is then typed the note through `agent-panel send`, the call the page's
 /// pane input makes, so it reads it now. Only one unparked session that is not `waiting` is typed:
 /// a pane at a plan, permission or question dialog would take the line as its answer, and two
 /// panes that both list the item leave no telling which one runs it. A comment is additive and
-/// reversible by another comment, so no confirm. The author is `human`: a script's `--by` is
-/// required, and the hub and agent-web run with no session of their own.
+/// reversible by another comment, so no confirm. The author is `human`, since the hub and agent-web
+/// run with no session of their own; from a session agent-queue signs it with the session it finds
+/// and refuses a `--by`, so the row gives none (ar-11243).
 fn item_comment() -> Def {
     Def {
         name: "item-comment",
@@ -74,7 +75,13 @@ fn item_comment() -> Def {
         cli: &["agent-queue comment"],
         build: Build::Do(|_, a, ctx| {
             let (slug, text) = (&a["target"], &a["text"]);
-            let mut steps = vec![cmd(&[AQ, "comment", slug, "--by", "human", "--", text])];
+            let (record, from) = if (ctx.by_session)() {
+                (cmd(&[AQ, "comment", slug, "--", text]), "another session")
+            } else {
+                let by_human = [AQ, "comment", slug, "--by", "human", "--", text];
+                (cmd(&by_human), "the human")
+            };
+            let mut steps = vec![record];
             // A failed read only drops the send: the record above stands on agent-queue alone.
             let running = crate::queue::show(ctx.runner, slug)
                 .is_ok_and(|i| i.state == crate::queue::State::Running);
@@ -85,7 +92,7 @@ fn item_comment() -> Def {
                 });
                 if let (Some(s), None) = (live.next(), live.next()) {
                     let pane = format!("{}/{}", s.server, s.pane);
-                    let said = format!("Comment from the human on {slug}: {text}");
+                    let said = format!("Comment from {from} on {slug}: {text}");
                     steps.push(Step {
                         argv: sa::argv(&["agent-panel", "send", "--pane", &pane, "--", &said]),
                         check: false,

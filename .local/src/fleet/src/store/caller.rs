@@ -58,6 +58,14 @@ impl Caller {
         self.claude || !self.item.is_empty()
     }
 
+    /// The item the caller works: its claude's, else `env_item`, as `who` falls back.
+    pub fn works(&self, env_item: &str) -> String {
+        Some(self.item.as_str())
+            .filter(|i| !i.is_empty())
+            .unwrap_or(env_item)
+            .to_string()
+    }
+
     /// No process tree to read (macOS) or no agent-panel: the caller may be a session.
     pub fn unknown(&self) -> bool {
         self.kind == "unknown"
@@ -103,6 +111,9 @@ mod tests {
         assert_eq!(who(own, "other", "y"), "s1");
         let no_id = r#"{"kind":"session","claude":true,"item":"x"}"#;
         assert_eq!(who(no_id, "", ""), "x");
+        assert_eq!(Caller::parse(no_id).works(""), "x");
+        assert_eq!(Caller::parse(no_id).works("y"), "x");
+        assert_eq!(Caller::parse("").works("y"), "y");
         assert_eq!(
             who(r#"{"kind":"machine","claude":true}"#, "", ""),
             "session"

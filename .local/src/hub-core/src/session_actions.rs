@@ -535,9 +535,10 @@ pub trait Runner {
 /// The real runner: the command with no shell, marked as audited by its caller
 /// (`crate::audit::AUDITED_ENV`), answered at the `answer_within` limit when one is set. A hub action is the human's, so it drops
 /// the session and item ids a hub started from a Claude session inherits: with them, agent-queue
-/// read the Queue tab's cancel as a session's and refused it for want of --why (ar-2717). That hides no
-/// session: a row a session runs (`kblab item cancel`) still has its claude above it, which is what
-/// agent-queue's cancel guards read (agent_core::caller, ar-11243).
+/// read the Queue tab's cancel as a session's and refused it for want of --why (ar-2717). A
+/// Claude session that runs a row (`kblab item cancel`) still has its claude above it, which is what
+/// agent-queue's cancel guards read (agent_core::caller, ar-11243), and so has a hub that is a
+/// claude's own child: its Cancel is refused as that session's.
 pub struct System;
 
 impl System {

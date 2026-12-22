@@ -1184,6 +1184,11 @@ already"
     AGENT_CALLER_FAKE="$c" run "$AQ" drop own --why "moot"
     assert_failure; assert_output --partial "own lists PR Org/game#7, OPEN here"
   done
+  # A caller nothing could derive may be the human, so its refusal says why it is held; a session's does not.
+  AGENT_CALLER_FAKE='{"kind":"unknown"}' run "$AQ" drop w1
+  assert_failure; assert_output --partial "could not tell who runs this"
+  AGENT_CALLER_FAKE='{"kind":"unknown"}' CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop w1 --why "dead chain"
+  assert_failure; refute_output --partial "could not tell who runs this"
   # The row's own argv names no reason, which a session owes.
   AGENT_CALLER_FAKE='{"kind":"session","claude":true,"session":"sess-9"}' run "$AQ" drop w1
   assert_failure; assert_output --partial 'needs --why'

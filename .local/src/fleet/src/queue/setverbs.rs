@@ -99,7 +99,7 @@ fn words_or_stdin(words: &[String]) -> String {
 }
 
 /// The derived caller, read once: it cannot change while a verb runs, and a verb asks several times.
-fn caller() -> &'static Caller {
+pub(super) fn caller() -> &'static Caller {
     static CALLER: OnceLock<Caller> = OnceLock::new();
     CALLER.get_or_init(Caller::load)
 }
