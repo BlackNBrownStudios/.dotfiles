@@ -330,6 +330,15 @@ ours_origin() { git -C "$T/repo" remote add origin git@github.com:Kblack0610/x.g
   assert_output --partial 'user.email v@x'
 }
 
+@test "an identity from a file the clone's config includes is refused and the file is named" {
+  ours_origin
+  git config -f "$T/repo/.git/id.inc" user.name v
+  git config include.path id.inc
+  run git commit -q --allow-empty -m two
+  assert_failure
+  assert_output --partial 'id.inc'
+}
+
 @test "a worktree-scoped identity is refused too" {
   ours_origin
   git config extensions.worktreeConfig true

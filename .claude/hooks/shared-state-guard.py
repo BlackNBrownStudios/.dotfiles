@@ -144,6 +144,9 @@ def check(head, argv, env, cwd):
 # gate: hook-shared-state-guard
 def decide(data):
     """The deny reason for one PreToolUse payload, or None. walker-guards.py calls this."""
-    cmd = hooklib.bash_command(data, ("stash", "agentctl", "user."))
-    return None if cmd is None else hooklib.forge_reason(globals(), cmd, data)
+    cmd = hooklib.bash_command(data)
+    # git reads a key in any case (User.Name is user.name), so the prefilter does too
+    if cmd is None or not any(w in cmd.lower() for w in ("stash", "agentctl", "user.")):
+        return None
+    return hooklib.forge_reason(globals(), cmd, data)
 

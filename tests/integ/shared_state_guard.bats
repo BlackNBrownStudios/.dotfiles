@@ -69,7 +69,7 @@ allowed() { assert_success; assert_output ''; }
   local c
   for c in 'git config user.name v' 'git config user.email v@x; git config user.name v' 'git config --local user.email v@x' \
     'git -C /w config user.name v' 'cd /w && git config set user.name v' 'git config --worktree user.signingkey k' \
-    'git config --replace-all user.name v' "bash -c 'git config user.email v@x'"; do
+    'git config --replace-all user.name v' 'git config User.Email v@x' "bash -c 'git config user.email v@x'"; do
     run at "$c"
     denied
   done
