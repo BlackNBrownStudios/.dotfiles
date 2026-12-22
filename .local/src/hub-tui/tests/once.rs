@@ -1,16 +1,19 @@
 //! The built `hub --once` on a queue store of its own: it prints its page, never hangs (ar-11140).
+// coreutils `timeout` bounds the run, and the queue read is Linux's (memfd).
+#![cfg(target_os = "linux")]
 
 use std::path::Path;
 use std::process::Command;
 
-/// The page reads in under a second here, with no external program to run; past this it is stuck.
+/// Past this the run is stuck, not slow: there is no external program to wait for.
+/// measured: p99 5 ms (20 runs a tab, release build, load 5, 2026-12-22).
 const STUCK_S: &str = "60";
 
-/// Writes `queue/<dir>/<slug>.md`, an item filed yesterday or earlier.
+/// Writes `queue/<dir>/<slug>.md`: header lines, `---`, the body.
 fn item(queue: &Path, dir: &str, slug: &str) {
     let at = queue.join(dir);
     std::fs::create_dir_all(&at).expect("queue dir");
-    let text = format!("---\nslug: {slug}\nproject: p\ntitle: {slug}\n---\nbody\n");
+    let text = format!("slug: {slug}\nproject: p\ntitle: {slug}\n---\nbody\n");
     std::fs::write(at.join(format!("{slug}.md")), text).expect("item");
 }
 
@@ -19,11 +22,11 @@ fn once_prints_the_pages_that_read_the_queue() {
     let bin = Path::new(env!("CARGO_BIN_EXE_hub"));
     // The queue read finds its libs from the binary's path. Without them it fails before it
     // prints, and this test would pass without reaching the read it guards.
-    let lib = bin.ancestors().nth(5).expect("checkout/.local").join("lib");
     assert!(
-        lib.is_dir(),
-        "no shared lib above the binary: {}",
-        lib.display()
+        bin.ancestors()
+            .any(|a| a.ends_with(".local") && a.join("lib").is_dir()),
+        "no .local/lib above the binary: {}",
+        bin.display()
     );
 
     let root = std::env::temp_dir().join(format!("hub-once-{}", std::process::id()));
@@ -32,10 +35,13 @@ fn once_prints_the_pages_that_read_the_queue() {
         std::fs::create_dir_all(d).expect("sandbox");
     }
     item(&queue, "running", "running-item");
-    // A finished item from an earlier day: the read `--once` makes on a second thread.
-    item(&queue, "done/2020-01-01", "done-item");
+    // Finished yesterday: with an earlier day's item inside the memo's window, `--once` lists
+    // those days on a second thread. An older one is never read, and the hang never shows.
+    let yesterday = hub_core::queue::days_ago(1);
+    item(&queue, &format!("done/{yesterday}"), "done-item");
 
-    for tab in ["home", "overview"] {
+    // What each page says once the queue is read.
+    for (tab, read) in [("home", "NEEDS YOU"), ("overview", "1 running")] {
         let out = Command::new("/usr/bin/timeout")
             .arg(STUCK_S)
             .arg(bin)
@@ -49,7 +55,9 @@ fn once_prints_the_pages_that_read_the_queue() {
             .expect("timeout runs");
         assert_ne!(out.status.code(), Some(124), "--tab {tab} hung");
         let page = String::from_utf8_lossy(&out.stdout);
-        assert!(page.contains("NEEDS YOU"), "--tab {tab} printed: {page}");
+        assert!(page.contains(read), "--tab {tab} printed: {page}");
+        // A queue read that failed says so on the page, and would not reach the print.
+        assert!(!page.contains("agent-queue"), "--tab {tab} printed: {page}");
     }
     let _ = std::fs::remove_dir_all(&root);
 }

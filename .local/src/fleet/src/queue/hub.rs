@@ -1,7 +1,7 @@
 //! The queue's read verbs in the hub's own process: `list`, `stats` and `show <slug> --json`, run by
 //! hub-core for agent-web and the hub TUI where each used to spawn `agent-queue` (P10). The verb is
 //! the one the binary runs (lists.rs, stats.rs), so no second reader of the item files exists;
-//! only where its lines and refusals go differs. On this thread they are kept (`said`, `out`) and
+//! only where its lines and refusals go differs. On this thread they are kept (`said`, `keep`) and
 //! handed back as the stdout and the stderr the spawned verb would have had, Err on a non-zero exit.
 //!
 //! Kept per thread, as hub-core reads on many at once; a command-line tool, which runs one verb at a
