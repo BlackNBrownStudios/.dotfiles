@@ -30,7 +30,7 @@ OVERLAY_BUILD_TIMEOUT="${AGENT_LAND_OVERLAY_BUILD_TIMEOUT:-600}" # mechanism: a 
 # A gate that cannot run (no private checkout, no cached main, a clone or private PR fetch that failed) refuses
 # (die, nothing recorded) and never passes unchecked; the refusal says to re-run, or to land from a machine with the private checkout.
 overlay_gate() {
-  local me=${pr_ref%#*} new ppr ov_main ov_ppr mb
+  local me=${pr_ref%#*} new ppr ov_main ov_ppr mb rev
   [ "${me,,}" = "${OVERLAY_REPO,,}" ] || return 0
   ov_suites=$(git show "$head:$OVERLAY_WORKFLOW" 2>/dev/null | grep -oE 'public/tests/[A-Za-z0-9_/.-]+\.bats' | sed 's#^public/##' | sort -u) || true
   [ -n "$ov_suites" ] || die "overlay: $OVERLAY_WORKFLOW at ${head:0:8} names no public/tests/*.bats suite to run against private main"
@@ -39,8 +39,7 @@ overlay_gate() {
   mb=$(git merge-base HEAD "$remote/$base" 2>&1) || fail overlay "the merge base of HEAD and $remote/$base: $(lastline "$mb")"
   overlay_setup
   # Both builds, and any wait for the build slot, come before private main is read, so a row that lands meanwhile counts.
-  overlay_core "$mb"
-  overlay_core "$head"
+  for rev in "$mb" "$head"; do overlay_core "$rev"; done
   overlay_main
   overlay_new "$mb" "$ov_main" "$head" "$ov_main"
   new=$ov_new
