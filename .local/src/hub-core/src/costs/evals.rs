@@ -14,7 +14,7 @@ pub struct Summed {
     pub landed: Option<f64>,
     pub redo: u64,
     pub reverts: u64,
-    /// Cost over the landed items with a known cost; None when none had one, never $0.
+    /// Real-work cost, canaries left out, over the landed items with a known cost; None when none had one, never $0.
     pub per_pr: Option<f64>,
     /// What priced the cost: `list`, `gateway` or `mixed`.
     pub src: Option<String>,
@@ -30,10 +30,10 @@ pub fn summed(evals: &[&Eval]) -> Option<Summed> {
     // Cost and its divisor come from the same rows: one with no cost adds to neither.
     let priced: u64 = evals
         .iter()
-        .filter(|e| e.cost_usd.is_some())
+        .filter(|e| e.work_usd.is_some())
         .map(|e| e.priced)
         .sum();
-    let cost: f64 = evals.iter().filter_map(|e| e.cost_usd).sum();
+    let cost: f64 = evals.iter().filter_map(|e| e.work_usd).sum();
     let srcs: BTreeSet<&str> = evals
         .iter()
         .map(|e| e.source.as_str())
