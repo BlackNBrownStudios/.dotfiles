@@ -132,8 +132,11 @@ fn compare(c: &Ctx, top: &str, path: &str, head: &str, base: &str) -> Option<Pin
             .all(|r| git_ok(&["-C", &sub, "cat-file", "-e", &format!("{r}^{{commit}}")]))
     };
     if !holds() {
-        // Whether it brought them is the read below.
-        let _ = c.fetch(&sub, &[]);
+        // Whether it brought them is the read below. No prompt: a Forgejo landing exports no GIT_TERMINAL_PROMPT, and
+        // git would ask on the terminal for as long as nobody answers.
+        run(c
+            .forge_cmd(&["fetch", &sub, "0"])
+            .env("GIT_TERMINAL_PROMPT", "0"));
     }
     let in_order = |a, b| git_ok(&["-C", &sub, "merge-base", "--is-ancestor", a, b]);
     if !holds() {
@@ -151,6 +154,7 @@ fn compare(c: &Ctx, top: &str, path: &str, head: &str, base: &str) -> Option<Pin
 mod tests {
     use super::*;
     use crate::test_util::Scratch;
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn only_a_gitlink_the_head_sets_is_a_pin() {
@@ -187,6 +191,18 @@ mod tests {
         assert_eq!(how(&a, &b), Some(Pin::Back));
         assert_eq!(how(&side, &b), Some(Pin::Apart));
         assert_eq!(compare(&c, &top, "none", &a, &b), Some(Pin::Unread));
+        // The fetch for a commit the checkout lacks asks nobody for a credential.
+        let c = Ctx {
+            land_bin: top.clone(),
+            ..Ctx::default()
+        };
+        let (tool, said_env) = (format!("{top}/forge-pr"), format!("{top}/env"));
+        let script = format!("#!/bin/sh\necho \"$1 $GIT_TERMINAL_PROMPT\" >'{said_env}'\n");
+        std::fs::write(&tool, script).unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let lacks = "1".repeat(40);
+        assert_eq!(compare(&c, &top, "sub", &lacks, &a), Some(Pin::Unread));
+        assert_eq!(std::fs::read_to_string(&said_env).unwrap(), "fetch 0\n");
         let m = |how| {
             said(
                 &Moved {

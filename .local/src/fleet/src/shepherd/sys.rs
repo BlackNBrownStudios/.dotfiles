@@ -15,7 +15,8 @@ pub struct Out {
     pub out: String,
 }
 
-fn rc_of(s: ExitStatus) -> i32 {
+/// An exit status as bash reads it: the code, or 128 + the signal that killed it.
+pub(crate) fn rc_of(s: ExitStatus) -> i32 {
     use std::os::unix::process::ExitStatusExt;
     s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0))
 }

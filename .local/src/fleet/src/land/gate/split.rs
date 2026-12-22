@@ -136,8 +136,7 @@ fn plan_prs(c: &Ctx, hits: &[Value]) -> Gate {
     if !c.stub.is_empty() && real(&c.stub) != real(&own) {
         files.push(&c.stub);
     }
-    let texts = files.iter().filter_map(|f| std::fs::read_to_string(f).ok());
-    let refs = refs(&texts.collect::<Vec<_>>().join("\n"));
+    let refs = refs(&plan_text(&files)?);
     if refs.is_empty() {
         return Ok(());
     }
@@ -161,6 +160,20 @@ fn plan_prs(c: &Ctx, hits: &[Value]) -> Gate {
         &open,
         &format!("named by the plan {named}, so {item}'s work is not all landed"),
     )
+}
+
+/// The plan FILES as one text. A byte that is no UTF-8 (pasted log text) costs only itself, never the file's refs, and a
+/// file that cannot be read refuses: skipped, an open PR it names would not stop the landing that closes the item.
+fn plan_text(files: &[&str]) -> Gate<String> {
+    let mut text = String::new();
+    for f in files {
+        match std::fs::read(f) {
+            Ok(b) => text += &(String::from_utf8_lossy(&b) + "\n"),
+            // gate: al-split-gate
+            Err(e) => return die(format!("split: reading the plan {f} failed, so the PRs it names are unknown, nothing touched: {e}; re-run")),
+        }
+    }
+    Ok(text)
 }
 
 /// The plan's REF names the PR FULL: owner/repo#N, repo#N, or the repo less its leading dot.
@@ -246,6 +259,16 @@ mod tests {
         };
         assert!(mine(&c, &pr("o/r", 7, "gh", "")));
         assert!(!mine(&c, &pr("o/r", 7, "fj", "")));
+    }
+
+    #[test]
+    fn a_plan_with_a_stray_byte_keeps_its_refs_and_one_unread_refuses() {
+        let s = crate::test_util::Scratch::new("gate-split");
+        let plan = s.0.join("plan.md").to_string_lossy().to_string();
+        std::fs::write(&plan, b"caf\xe9 log\nhome-config #1665\n").unwrap();
+        assert_eq!(refs(&plan_text(&[&plan]).unwrap()), ["home-config#1665"]);
+        let gone = format!("{plan}.gone");
+        assert!(matches!(plan_text(&[&plan, &gone]), Err(Stop::Die(why)) if why.contains(&gone)));
     }
 
     #[test]

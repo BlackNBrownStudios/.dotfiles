@@ -14,6 +14,7 @@ use crate::land::plumb::lastline;
 use crate::land::pr::Pr;
 pub(crate) use crate::queue::hold::has_word;
 use crate::queue::itemevent::chain_event;
+use crate::shepherd::sys::rc_of;
 
 /// This crate's own `agent-land store` ops, run in this process: a gate reads the PR through the op
 /// the bash steps call, with its token, its retries and its words.
@@ -271,11 +272,17 @@ impl Ctx {
         format!("{}/pr-files", self.scratch)
     }
 
-    /// `forge-pr <args>`, the forge libs as a program: its stdout, or why not, which those libs print there.
-    pub fn forge_pr(&self, args: &[&str]) -> Result<String, String> {
+    /// `forge-pr <args>`, the forge libs as a program.
+    pub fn forge_cmd(&self, args: &[&str]) -> Command {
         let mut cmd = Command::new(format!("{}/forge-pr", self.land_bin));
         crate::land::pr::reaped(&mut cmd, &self.as_pr());
-        match run(cmd.args(args).stdin(Stdio::null())) {
+        cmd.args(args).stdin(Stdio::null());
+        cmd
+    }
+
+    /// [`Ctx::forge_cmd`]'s stdout, or why not, which those libs print there.
+    pub fn forge_pr(&self, args: &[&str]) -> Result<String, String> {
+        match run(&mut self.forge_cmd(args)) {
             (0, out, _) => Ok(out),
             (_, out, err) => Err(lastline(if out.is_empty() { &err } else { &out }).to_string()),
         }
@@ -411,7 +418,7 @@ pub fn cut(sha: &str) -> &str {
     crate::json::head(sha, 8)
 }
 
-/// CMD's exit code (127 when it could not start), stdout and stderr, less the trailing newlines.
+/// CMD's exit code (128 + the signal that killed it, which is no program's own "no", and 127 when it could not start), stdout and stderr, less the trailing newlines.
 pub fn run(cmd: &mut Command) -> (i32, String, String) {
     let got = crate::output(cmd);
     answer(cmd, got)
@@ -424,7 +431,7 @@ fn answer(cmd: &Command, got: std::io::Result<std::process::Output>) -> (i32, St
             .to_string()
     };
     match got {
-        Ok(o) => (o.status.code().unwrap_or(1), cut(&o.stdout), cut(&o.stderr)),
+        Ok(o) => (rc_of(o.status), cut(&o.stdout), cut(&o.stderr)),
         Err(e) => (
             127,
             String::new(),
@@ -479,6 +486,14 @@ pub fn git_ok(args: &[&str]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_killed_program_answers_no_exit_of_its_own() {
+        let rc = |s: &str| run(Command::new("sh").args(["-c", s])).0;
+        assert_eq!(rc("exit 1"), 1);
+        assert_eq!(rc("kill -9 $$"), 137);
+        assert_eq!(run(&mut Command::new("/no/such/program")).0, 127);
+    }
 
     fn new(vars: &[(&str, &str)], stdin: &str) -> Result<Ctx, String> {
         let get = |k: &str| {
