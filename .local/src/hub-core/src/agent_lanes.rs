@@ -85,7 +85,7 @@ pub struct Lane {
     /// The harnesses whose work `items` counts: fleet-bench adds up a run type's harnesses
     /// (claude and claude-lazer). Empty when `items` is None.
     #[serde(default)]
-    pub worked_on: Vec<String>,
+    pub harnesses: Vec<String>,
     /// Landed over rated items, 0..1.
     pub landed: Option<f64>,
     pub redo: Option<u64>,
@@ -173,8 +173,8 @@ impl Lane {
         }
         self.items = Some(s.done);
         for h in evals.iter().flat_map(|e| &e.harnesses) {
-            if !self.worked_on.contains(h) {
-                self.worked_on.push(h.clone());
+            if !self.harnesses.contains(h) {
+                self.harnesses.push(h.clone());
             }
         }
         self.landed = s.landed;
@@ -253,7 +253,7 @@ impl Row for Lane {
             return None;
         }
         let mut q = format!("harness:={}", self.harness);
-        for h in self.worked_on.iter().filter(|h| **h != self.harness) {
+        for h in self.harnesses.iter().filter(|h| **h != self.harness) {
             q.push_str(&format!(" harness:={h}"));
         }
         if !self.model.is_empty() {
