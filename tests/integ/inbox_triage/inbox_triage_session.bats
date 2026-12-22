@@ -341,7 +341,7 @@ propose() {
 @test "session line: a merged PR's after-deploy check is filed on a gated board, whether the model files it or calls it an improvement (ar-11375)" {
   sed -i '1i intake_gated = ["scratch"]' "$HOME/.config/notes/config.toml"
   sheet '- [ ] #agent #from/ar-10700 check(deploy): read rust jobs created_at to started_at over the #high #at/2099-12-21/2200 #needs/cluster #owner/agent\n  check(deploy): read rust jobs created_at to started_at over the 24 hours after the merge (left by o/home-config#2622)\n- [ ] #agent #from/ar-10701 check(deploy): the lobby page lists the new hosts #high #needs/cluster #owner/agent\n- [ ] #agent #from/ar-10703 check(deploy): the wall panel page, the tablet page and the phone page each list every new host once the rollout has finished on every node #high #at/2099-12-21/2200 #needs/cluster #owner/agent\n- [ ] #agent #from/ar-10702 chore(deploy): a nicer progress line #owner/agent\n' ''
-  answer '{"n": 1, "action": "file", "rows": ["check(deploy): read rust jobs created_at to started_at over the 24 hours after the merge #normal #why/upkeep #size/s"], "lane": "agent"}' \
+  answer '{"n": 1, "action": "file", "rows": ["check(deploy): read rust jobs created_at to started_at over the 24 hours after the merge #low #why/upkeep #size/s"], "lane": "agent"}' \
     '{"n": 2, "action": "improvement", "project": "scratch", "why": "not critical", "goal": "the page lists the new hosts", "check": "the page is read"}' \
     '{"n": 3, "action": "improvement", "project": "scratch", "why": "not critical", "goal": "each page lists them", "check": "the pages are read"}' \
     '{"n": 4, "action": "improvement", "project": "scratch", "why": "polish"}'

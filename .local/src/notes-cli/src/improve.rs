@@ -913,7 +913,7 @@ mod tests {
             "#agent #from/ar-10700 check(deploy): read rust jobs created_at to started_at over the \
              #high #at/2026-12-21/2200 #needs/cluster #owner/agent",
             "#agent #from/ar-9669 #origin/agent-queue check(deploy): recheck the hub page #high",
-            "- [ ] check(deploy): read the menu page (left by o/r#42) #normal #why/upkeep",
+            "- [ ] check(deploy): read the menu page (left by o/r#42) #low #why/upkeep",
         ] {
             assert_eq!(
                 health_of(text),
