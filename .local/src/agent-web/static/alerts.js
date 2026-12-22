@@ -85,14 +85,15 @@ function alertsHead(d) {
 const alertsPulse = (d) => (d.pulse || []).map((l) =>
   `<div class="cline" data-pulse="${esc(l.name)}">${cchip(toneClass(l.tone), `${esc(l.name)} ${TONE_WORD[l.tone] || NO_DATA}`)} <span class="muted" title="${esc(shownFull(l.why))}">${esc(l.why?.text || "")}</span></div>`).join("");
 
-// The pulse lines, then every domain with its hue, the not-green ones first, on one line: it says
-// what is not green, so no row per component repeats it.
+// The pulse lines, then every domain they do not name with its hue, the not-green ones first, on one
+// line: a second chip for agents or ci could read a level its own line has raised.
 function alertsHealthChips(d) {
   const chips = d.health || [], read = `<div class="cline"><b>read</b> ${d.at ? clock(d.at * 1e3) : "-"}</div>`;
   if (!chips.length) return `<div class="panel">${alertsPulse(d)}<div class="cline muted">No health: Prometheus did not answer.</div>${read}</div>`;
   const rank = { bad: 0, warn: 1, neutral: 2, ok: 3 };
-  const line = [...chips].sort((a, b) => rank[a.tone] - rank[b.tone]).map((c) => cchip(toneClass(c.tone), `${esc(c.name)} ${TONE_WORD[c.tone]}`)).join(" ");
-  return `<div class="panel">${alertsPulse(d)}<div class="cline">${line}</div>${read}</div>`;
+  const named = new Set((d.pulse || []).map((l) => l.name));
+  const line = chips.filter((c) => !named.has(c.name)).sort((a, b) => rank[a.tone] - rank[b.tone]).map((c) => cchip(toneClass(c.tone), `${esc(c.name)} ${TONE_WORD[c.tone]}`)).join(" ");
+  return `<div class="panel">${alertsPulse(d)}${line && `<div class="cline">${line}</div>`}${read}</div>`;
 }
 
 function alertRow(a) {
