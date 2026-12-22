@@ -331,6 +331,25 @@ rules_src_tip() {
   fi
 }
 
+# rules_src_path <path> -> where <path> leads once a directory on the way is gone, which readlink -f does
+# not say (and readlink -m is GNU only): a stow link is followed into its checkout. Nothing for a relative
+# path or a link loop.
+rules_src_path() {
+  local p=$1 tail= to hops=40
+  [[ $p == /* ]] || return 0
+  while [ ! -e "$p" ]; do
+    if [ -L "$p" ]; then
+      ((hops--)) && to=$(readlink -- "$p") || return 0
+      [[ $to == /* ]] || to=${p%/*}/$to
+      p=$to
+    else
+      tail=/${p##*/}$tail p=${p%/*}
+    fi
+  done
+  p=$(readlink -f -- "${p:-/}") || return 0
+  printf '%s\n' "${p%/}$tail"
+}
+
 # rules_source <path> <dir> -> REPLY: the file whose text is <path>'s rule text, empty when there is
 # none (the source is absent, or a directory); REPLY, not stdout, so RULES_SRC_REF outlives the call.
 # A file tracked in a git checkout is its tip's copy (rules_src_tip), written under <dir>: an empty
@@ -343,22 +362,20 @@ rules_src_tip() {
 rules_source() {
   local real dir top rel ref type=
   REPLY=
-  # readlink -f fails once a directory is gone, and a deletion can take the directory with it.
-  real=$(readlink -f -- "$1" 2>/dev/null) || real=$1
-  [[ $real == /* ]] && [ ! -d "$real" ] || return 0
+  # A deletion can take the directory with it, and readlink -f then fails.
+  real=$(readlink -f -- "$1" 2>/dev/null) || real=$(rules_src_path "$1")
+  [ -n "$real" ] && [ ! -d "$real" ] || return 0
   dir=${real%/*}
   until [ -d "${dir:-/}" ]; do dir=${dir%/*}; done
-  rel=${real#"$dir"/}
-  dir=$(cd -P -- "${dir:-/}" && pwd -P) || return 0
-  real=${dir%/}/$rel
-  if top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) && [ -n "$top" ]; then
+  if top=$(git -C "${dir:-/}" rev-parse --show-toplevel 2>/dev/null) && [ -n "$top" ]; then
     [ -n "${RULES_SRC_REF[$top]+x}" ] || RULES_SRC_REF[$top]=$(rules_src_tip "$top")
     ref=${RULES_SRC_REF[$top]} rel=${real#"$top"/}
     [ -z "$ref" ] || type=$(git -C "$top" cat-file -t "$ref:$rel" 2>/dev/null)
-    # Deleted: gone from disk with its directory still here, or one the repo's history knows. A directory
-    # it never had is a checkout nested in this one and not cloned, so that source stays absent.
+    # Deleted: gone from disk, and either the repo's history knows it or its directory is here and it is not
+    # ignored. Else it was never this checkout's: a per-machine file, or a nested checkout not cloned.
     if { [ -n "$ref" ] && { [ "$type" = blob ] || git -C "$top" ls-files --error-unmatch -- "$rel" >/dev/null 2>&1; }; } \
-      || { [ ! -e "$real" ] && { [ -d "${real%/*}" ] || [ -n "$(git -C "$top" log -1 --format=%h "${ref:-HEAD}" -- "$rel" 2>/dev/null)" ]; }; }; then
+      || { [ ! -e "$real" ] && { { [ -d "${real%/*}" ] && ! git -C "$top" check-ignore -q -- "$rel"; } \
+        || [ -n "$(git -C "$top" log -1 --format=%h "${ref:-HEAD}" -- "$rel" 2>/dev/null)" ]; }; }; then
       REPLY=$(mktemp "$2/src.XXXXXX") || { REPLY=; return 1; }
       [ "$type" != blob ] || git -C "$top" cat-file blob "$ref:$rel" > "$REPLY" || { REPLY=; return 1; }
       return 0

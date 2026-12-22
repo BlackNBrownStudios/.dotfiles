@@ -312,7 +312,7 @@ gh_stub() { gh_script "echo $(printf %q "$1") >&2; exit 1"; }
   assert_output "fleet-bench rules: $co has origin but no origin/HEAD, so its working tree is read; git -C $co remote set-head origin -a fixes it"
 }
 
-@test "rules --check: a source deleted from a checkout here is stale, its directory gone or not; a directory the repo never had is absent" {
+@test "rules --check: a source deleted from a checkout here is stale, its directory gone or not and through a link; one it never had is absent" {
   local up="$SANDBOX/up" co="$SANDBOX/co" lone="$SANDBOX/lone" f
   git init -q -b main "$up"
   mkdir "$up/sub"
@@ -326,12 +326,17 @@ gh_stub() { gh_script "echo $(printf %q "$1") >&2; exit 1"; }
   git -C "$co" pull -q
   git -C "$lone" rm -q old.md
   [ ! -e "$co/sub" ]
-  for f in "$co/old.md" "$co/sub/old.md" "$lone/old.md" "$co/nested/x.md"; do
+  # Relative links, as stow writes them: one to the file, one to the directory, both now dangling.
+  ln -s co/sub/old.md "$SANDBOX/filelink"
+  ln -s co/sub "$SANDBOX/dirlink"
+  printf 'local.md\n' >> "$co/.git/info/exclude"
+  for f in "$co/old.md" "$co/sub/old.md" "$lone/old.md" "$SANDBOX/filelink" "$SANDBOX/dirlink/old.md" \
+    "$co/nested/x.md" "$co/local.md"; do
     jq -nc --arg s "$f" '{source: $s, anchor: "Gone soon", kind: "invariant", enforced_by: env.ENF}' >> "$RULES_REGISTER"
   done
   run "$SUBJECT" rules --json
   assert_success
-  assert_equal "$(jq -c '[.[] | .state]' <<<"$output")" '["stale","stale","stale","absent"]'
+  assert_equal "$(jq -c '[.[] | .state]' <<<"$output")" '["stale","stale","stale","stale","stale","absent","absent"]'
   run "$SUBJECT" rules --check
   assert_failure 1
 }
