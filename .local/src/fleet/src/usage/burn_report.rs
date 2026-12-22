@@ -1,6 +1,6 @@
 //! Burn's report from a merged transcript shard and priced fleet sessions.
 use super::burn_sources::{self as src, members, text, Counters, Groups, Sources};
-use super::requests::Parts;
+use super::requests::{rounded, Parts};
 use crate::json::{self, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -9,14 +9,6 @@ fn obj(rows: Vec<(&str, Value)>) -> Value {
     Value::obj(rows)
 }
 use crate::json::Value::{Num as n, Str as s};
-fn rounded(x: f64, d: usize) -> Value {
-    let x: f64 = format!("{x:.d$}").parse().unwrap_or(x);
-    if x.fract() == 0.0 {
-        Value::Lit(x, format!("{x:.1}").into_boxed_str())
-    } else {
-        n(x)
-    }
-}
 fn context_share(a: f64, b: f64) -> Value {
     if b != 0.0 {
         rounded(a / b, 3)

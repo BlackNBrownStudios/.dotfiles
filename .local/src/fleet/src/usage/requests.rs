@@ -534,7 +534,7 @@ impl Parts {
 
 // Decimal formatting preserves Python's rounding of the binary float (2.675 -> 2.67),
 // unlike multiplying first and rounding the now-exact 267.5.
-fn rounded(n: f64, digits: usize) -> Value {
+pub(super) fn rounded(n: f64, digits: usize) -> Value {
     let n: f64 = format!("{n:.digits$}").parse().unwrap_or(n);
     if n.fract() == 0.0 {
         Value::Lit(n, format!("{n:.1}").into_boxed_str())
