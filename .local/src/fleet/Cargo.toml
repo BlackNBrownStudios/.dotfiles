@@ -23,6 +23,11 @@ project-map = { path = "../project-map" }
 yaml-rust2 = { version = "0.13", default-features = false }
 
 [[bin]]
+name = "agentctl-session-outcomes"
+path = "src/bin/agentctl-session-outcomes.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "agent-queue"
 path = "src/bin/agent-queue.rs"
 required-features = ["front"]

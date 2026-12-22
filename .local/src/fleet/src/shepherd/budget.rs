@@ -3,9 +3,10 @@
 
 use super::ledger::note;
 use super::rows::{clean, kept, s, tostring, Doc};
-use super::sys::{self, cmd, last_reason};
+use super::sys::{self, last_reason};
 use super::Ctx;
 use crate::json::{num, Value};
+use crate::{acct, queue};
 use agent_core::forge::pr_ref;
 
 /// A task's size and the dollars one queue item of it may spend before its session is parked: by
@@ -23,7 +24,7 @@ pub fn size_of(task: &str) -> (&'static str, u32) {
 }
 
 fn show(slug: &str) -> Option<Value> {
-    let r = sys::run(cmd(&["agent-queue", "show", slug, "--json"]));
+    let r = sys::tool(queue::TOOL.call(&["show", slug, "--json"]));
     (r.rc == 0).then(|| crate::json::parse(&r.out)).flatten()
 }
 
@@ -39,7 +40,7 @@ fn busy(out: &str) -> bool {
 /// human, or finished, costs nothing more, so it is only logged. An unpark buys one more budget
 /// before the next checkpoint. No cost read means no checkpoint.
 pub fn budget_sample(ctx: &Ctx) -> i32 {
-    let costs = sys::run(cmd(&["claude-acct", "cost"]));
+    let costs = sys::tool(acct::TOOL.call(&["cost"]));
     if costs.rc != 0 || costs.out.is_empty() {
         return 0;
     }
@@ -146,7 +147,7 @@ fn budget_row(ctx: &Ctx, costs: &Value, r: &Value, dispatch: &str) {
 /// Park the session at its checkpoint, paging once; a busy turn leaves it pending.
 fn budget_park(ctx: &Ctx, c: &Checkpoint) {
     let (slug, target, bucket, n, why) = (c.slug, c.target, c.bucket, c.n, &c.why);
-    let out = sys::run_both(cmd(&["claude-acct", "park", target, "--why", "budget"]));
+    let out = sys::tool_both(acct::TOOL.call(&["park", target, "--why", "budget"]));
     if out.rc == 0 {
         budget_mark(
             ctx,
@@ -262,16 +263,8 @@ pub fn pr_park_sample(ctx: &Ctx) -> i32 {
             continue;
         }
         let st = pr_park_state(&sys::slurp(&file), &sid, &reff);
-        let out = sys::run_both(cmd(&[
-            "claude-acct",
-            "park",
-            &target,
-            "--why",
-            "pr",
-            "--for",
-            &slug,
-            "--pr",
-            &reff,
+        let out = sys::tool_both(acct::TOOL.call(&[
+            "park", &target, "--why", "pr", "--for", &slug, "--pr", &reff,
         ]));
         if out.rc == 0 {
             pr_park_mark(ctx, &sid, &reff, "-", &format!("pr park: parked {target} on {reff}, waiting on its checks or its landing turn ({slug})"));

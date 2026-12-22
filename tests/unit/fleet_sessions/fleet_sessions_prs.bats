@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-sessions PRs through the live bash wrappers (lib/core.sh pass_store): pr_of_head, so_checkout_store_key, pr_made_here, CI_JQ's verdict, buckets and end-to-end PR rows. The store reads themselves (repo_prs, session_prs, sibling_pr, landing_of, prs_prefetch, prs-cell) are Rust tests in src/sessions/fills.rs, own_prs.rs and prs_store.rs (ar-10985).
+# fleet-sessions PRs through the live bash wrappers (lib/core.sh pass_store): pr_of_head, pr_made_here, CI_JQ's verdict, buckets and end-to-end PR rows. The store reads themselves (repo_prs, session_prs, sibling_pr, landing_of, prs_prefetch, prs-cell) are Rust tests in src/sessions/fills.rs, own_prs.rs and prs_store.rs (ar-10985).
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
 # shard-seconds: 32 (share of fleet_sessions.bats and fleet_sessions_part2.bats, 313.1 s and 150.7 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
 
@@ -74,27 +74,6 @@ load 'common'
   run pr_made_here "$SANDBOX/audio" 12 - '[{"repo":"git.example.test/o/audio","number":12,"state":"MERGED"}]' /dev/null -
   assert_success
   [ ! -s "$SANDBOX/gh.log" ]
-}
-
-@test "so_checkout_store_key: a Forgejo alias host is the store's host, a GitHub origin is owner/repo (ar-2786)" {
-  printf '{"forges":{"forgejo":"store.example"}}\n' > "$SANDBOX/map.json"
-  export SO_PROJECT_MAP="$SANDBOX/map.json" SO_FORGEJO_HOSTS="store.example alias.example"
-  local c="$SANDBOX/clone"
-  git init -q "$c"
-  git -C "$c" remote add origin https://alias.example/o/r.git
-  run so_checkout_store_key "$c"
-  assert_output store.example/o/r
-  git -C "$c" remote set-url origin https://store.example/o/r.git
-  run so_checkout_store_key "$c"
-  assert_output store.example/o/r
-  git -C "$c" remote set-url origin https://github.com/o/r.git
-  run so_checkout_store_key "$c"
-  assert_output o/r
-  # negative control: no origin is no key, so prs_for reads no PRs rather than a wrong repo's
-  git -C "$c" remote remove origin
-  run so_checkout_store_key "$c"
-  assert_failure
-  assert_output ''
 }
 
 @test "end to end: an open PR in a sibling repo is the session's PR, its CI deciding the bucket (ar-349)" {

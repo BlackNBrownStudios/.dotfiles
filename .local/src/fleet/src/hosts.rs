@@ -559,6 +559,22 @@ pub fn list(cfg: &Cfg, group: &str) -> Vec<Value> {
     text(cfg).map_or_else(Vec::new, |t| hosts_of(&t, group))
 }
 
+/// The names on the roster but this machine's (fleet-hosts.sh fleet_peers). A machine with no
+/// home-config has no peers; a roster that does not read is an error, so it is not taken for that.
+pub fn peers(cfg: &Cfg) -> Result<Vec<String>, String> {
+    let Some(t) = text(cfg) else {
+        if cfg.inventory.is_none() && inventory_repo().is_none() {
+            return Ok(Vec::new());
+        }
+        return Err("the fleet roster does not read".to_string());
+    };
+    let me = this_host();
+    let names = parse(&t, &cfg.group)?
+        .into_iter()
+        .map(|h| h.at("name").text());
+    Ok(names.filter(|n| *n != me).collect())
+}
+
 /// Every inventory host, in any group, that sets agent_cpus: the cpuset its agent units run on.
 pub fn cap(cfg: &Cfg) -> Vec<Value> {
     list(cfg, "all")
