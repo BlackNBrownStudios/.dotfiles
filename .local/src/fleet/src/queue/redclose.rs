@@ -41,7 +41,7 @@ use super::cli::{find_item, EX_TEMPFAIL};
 use super::hold::{body, has_word, head};
 use super::story::{self, last_line, Extra};
 use super::writers;
-use crate::board_keys::{key_watch, WATCH_KEY_ERE};
+use crate::board_keys::{key_watch, owned_route, WATCH_KEY_ERE};
 use crate::call::Call;
 use crate::clock;
 use crate::ere::Ere;
@@ -396,11 +396,10 @@ fn next_run(i: &Red, p: &dyn Progs) -> Result<Option<String>, String> {
     let Value::Arr(series) = doc.at("data").at("result") else {
         return Err(job.into());
     };
-    let Some(Value::Arr(sample)) = series.first().map(|s| s.at("value")) else {
-        return Ok(None);
-    };
-    let at = sample.get(1).and_then(Value::as_str).unwrap_or("");
-    Ok(at.parse::<f64>().ok().map(|t| clock::utc_z(t as i64)))
+    let at = series
+        .first()
+        .and_then(|s| s.at("value").items().get(1)?.as_str()?.parse::<f64>().ok());
+    Ok(at.map(|t| clock::utc_z(t as i64)))
 }
 
 /// The subject of an alert item's title, `<type>(<area>): <AlertName> <subject> firing ...`, without the kind triage
@@ -611,7 +610,7 @@ fn route_owned(p: &dyn Progs, w: &str) -> Option<String> {
         .map(|l| l.split('\t').nth(1).unwrap_or(l))
         .collect::<Vec<_>>()
         .join("\n");
-    let owned = r == "alert" || r.strip_prefix("owned:").is_some_and(|x| !x.is_empty());
+    let owned = owned_route(&r);
     owned.then_some(r)
 }
 

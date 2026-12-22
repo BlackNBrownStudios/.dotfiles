@@ -11,6 +11,7 @@
 
 use super::cli::{flags_only, print, stdin_value, Fail};
 use super::reds::{each, tagged};
+use crate::board_keys::owned_route;
 use crate::call::{need, Call};
 use crate::clock::jq_epoch;
 use crate::json::Value;
@@ -137,13 +138,12 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
         ],
     )?;
     let tag = format!("cause:{}", need(c, "--cause")?);
-    let route = c.flag("--route").unwrap_or("");
     let cause = Cause {
         trip: match c.flag("--trip") {
             None | Some("") => None,
             Some(_) => Some(secs(c, "--trip", 0)?),
         },
-        owned: route == "alert" || route.strip_prefix("owned:").is_some_and(|o| !o.is_empty()),
+        owned: owned_route(c.flag("--route").unwrap_or("")),
         verdict: secs(c, "--verdict", 0)?,
         now: secs(c, "--now", crate::clock::now())?,
         after: secs(c, "--after", 0)?,
