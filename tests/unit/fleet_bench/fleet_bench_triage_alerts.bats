@@ -219,16 +219,16 @@ EOS
   assert_success
   run cat "$PLOG"
   assert_output --regexp "^--agent --project agent-runtime --tags red alert cause:$cause retry:ar-1 --raw "
-  # a second alert firing as long shares the one read back to the older trip
+  # a second alert firing past the window shares the one read, whichever comes first
   : > "$PLOG"; : > "$SANDBOX/items.log"
   printf 'HomelabCronJobFailed nas/mirror\nsince: %s HomelabCronJobFailed nas/mirror\n' "$((T0 - 700000))" >> "$o"
   run "$SUBJECT_TRIAGE" triage
   assert_success
   run grep -c '^--agent .*--tags red alert cause:' "$PLOG"
   assert_output 2
-  run grep -cxF -- "--since $(date -d "@$((T0 - 950400))" +%F)" "$SANDBOX/items.log"
+  run grep -cxF -- "--since $(date -d "@$((T0 - 35 * 86400))" +%F)" "$SANDBOX/items.log"
   assert_output 1
-  run grep -cF -- "--since $(date -d "@$((T0 - 700000))" +%F)" "$SANDBOX/items.log"
+  run grep -cE -- "--since ($(date -d "@$((T0 - 950400))" +%F)|$(date -d "@$((T0 - 700000))" +%F))" "$SANDBOX/items.log"
   assert_output 0
   # a window past that run its tries have aged out: a fresh first item, never a red with nothing queued or asked
   : > "$PLOG"; fire -950400; fix -864000 -700000

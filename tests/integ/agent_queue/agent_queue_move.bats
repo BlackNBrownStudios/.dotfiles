@@ -1371,6 +1371,7 @@ EOS
   run "$AQ" reopen cron --unland o/game#12
   assert_success
   assert_equal "$(field "$(item running cron)" proves_at)$(field "$(item running cron)" proves_run)" ''
+  rm "$(item running cron)"   # it holds the cause, so no other item of it could be reopened
   # NEGATIVE CONTROLS: the fixer's own time stands, the job's run beside it, and an alert on no CronJob gets neither.
   alert_item own pg-backup "${merged}"$'proves_at: 2026-12-22T04:00:00Z\n'
   run "$AQ" move own done --status ok

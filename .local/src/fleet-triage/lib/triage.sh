@@ -551,12 +551,13 @@ triage_items() {
 }
 
 # trip_items <items> <trip>: sets the caller's citems to the items a red counts its trip's tries or owner in: <items> (the TRIAGE_FIX_DAYS
-# window), or, for an older trip, the queue's cause items read from it; rc 1 when that read fails. One read, kept in the caller's trip_from and
-# trip_read, serves every later trip no older (each cause_op counts from its own trip): 30 days of items was 35 MB and 1.6 s a read, one an alert (ar-10954).
+# window), or, for an older trip, the cause items of the last TRIAGE_PROVES_DAYS, or since the trip when that is older still; rc 1 when that
+# read fails. One read, the caller's trip_from and trip_read, serves the pass's older trips in any order: it was 35 MB and 1.6 s an alert (ar-10954).
 trip_items() {
   citems=$1; [ -n "$2" ] && [ "$2" -lt "$(( $(now) - TRIAGE_FIX_DAYS * 86400 ))" ] || return 0
-  [ "$2" -ge "${trip_from:-$(now)}" ] ||
-    { trip_from='' trip_read=$(triage_items "$2" | jq -c 'map(select(.tags // "" | contains("cause:")))') && trip_from=$2; } || return 1
+  local from=$(( $(now) - TRIAGE_PROVES_DAYS * 86400 )); [ "$2" -ge "$from" ] || from=$2
+  [ "$from" -ge "${trip_from:-$(now)}" ] ||
+    { trip_from='' trip_read=$(triage_items "$from" | jq -c 'map(select(.tags // "" | contains("cause:")))') && trip_from=$from; } || return 1
   citems=$trip_read
 }
 
