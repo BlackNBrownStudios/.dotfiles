@@ -177,16 +177,22 @@ pub mod front {
         )
     }
 
-    /// This binary's own path, canonical (`exe_path`).
-    #[allow(clippy::disallowed_methods)] // the one reader of current_exe, which strips the suffix
+    /// This binary's file, to run it again: Err once a deploy removed it, so a caller can fall back
+    /// to the tool on PATH. A caller that only finds its checkout by the path reads [`own_path`].
     pub fn own_exe() -> std::io::Result<PathBuf> {
+        own_path()?.canonicalize()
+    }
+
+    /// Where this binary is or was, canonical: how a run finds its checkout. A deploy can remove the
+    /// file under a long run, which must still find it (ar-11429: a merge queue wait whose target
+    /// folder went could not write its item).
+    #[allow(clippy::disallowed_methods)] // the one reader of current_exe, which strips the suffix
+    pub fn own_path() -> std::io::Result<PathBuf> {
         exe_path(&std::env::current_exe()?)
     }
 
-    /// The path in `/proc/self/exe`'s text, which reads `<path> (deleted)` once a deploy replaces or
-    /// removes the file under a running process. That path is canonical already and may name nothing
-    /// now, so it is never resolved again: a long run still finds its checkout by it (ar-11429, a
-    /// merge queue wait whose target folder a deploy removed could no longer write its item).
+    /// The path in `/proc/self/exe`'s text, which reads `<path> (deleted)` once the file is replaced
+    /// or removed under a running process. That path is canonical already and may name nothing now.
     pub(super) fn exe_path(exe: &Path) -> std::io::Result<PathBuf> {
         match exe.to_string_lossy().strip_suffix(" (deleted)") {
             Some(gone) => Ok(PathBuf::from(gone)),
@@ -197,7 +203,7 @@ pub mod front {
     /// `<checkout>/.local`, from this binary at `<checkout>/.local/src/target/release/<bin>`:
     /// the shared bash libs sit in its `lib/`. Resolved from the binary, as `bash_dir` resolves a tool.
     pub fn local() -> Result<PathBuf, String> {
-        local_of(&own_exe().map_err(|e| format!("cannot resolve its own path: {e}"))?)
+        local_of(&own_path().map_err(|e| format!("cannot resolve its own path: {e}"))?)
     }
 
     /// [`local`] of the binary at `exe`.

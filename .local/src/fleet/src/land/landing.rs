@@ -15,7 +15,7 @@ fn entry() -> Result<PathBuf, String> {
     if let Some(p) = std::env::var_os("AGENT_LAND_ENTRY").filter(|p| !p.is_empty()) {
         return Ok(p.into());
     }
-    let exe = front::own_exe().map_err(|e| format!("cannot resolve its own path: {e}"))?;
+    let exe = front::own_path().map_err(|e| format!("cannot resolve its own path: {e}"))?;
     Ok(front::bash_dir(&exe, "agent-land")?.join("agent-land"))
 }
 
