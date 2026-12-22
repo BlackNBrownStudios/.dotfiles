@@ -64,18 +64,7 @@ pub fn gate(c: &Ctx) -> Gate {
             ),
         );
     }
-    let (rc, scopes, err) = run(Command::new(&c.hold_bin).arg("scopes").stdin(Stdio::null()));
-    if rc != 0 {
-        // gate: al-hold-gate
-        return fail(
-            "hold",
-            format!(
-                "agent-hold scopes: {}, so whether a hold locks #{}'s files is unknown; re-run",
-                lastline(if err.is_empty() { &scopes } else { &err }),
-                c.pr
-            ),
-        );
-    }
+    let scopes = scopes(c)?;
     if scopes.is_empty() {
         return Ok(());
     }
@@ -111,6 +100,23 @@ pub fn gate(c: &Ctx) -> Gate {
         "hold",
         format!("{why}. Nothing merged: {}", way_out(c, res)),
     )
+}
+
+/// Each repo or path a hold in force locks, a line each.
+fn scopes(c: &Ctx) -> Gate<String> {
+    let (rc, scopes, err) = run(Command::new(&c.hold_bin).arg("scopes").stdin(Stdio::null()));
+    if rc != 0 {
+        // gate: al-hold-gate
+        return fail(
+            "hold",
+            format!(
+                "agent-hold scopes: {}, so whether a hold locks #{}'s files is unknown; re-run",
+                lastline(if err.is_empty() { &scopes } else { &err }),
+                c.pr
+            ),
+        );
+    }
+    Ok(scopes)
 }
 
 /// The PR's repo, less its owner.
