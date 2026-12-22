@@ -107,6 +107,11 @@ unknown() { comm -13 <(jobs "$1") <(gate_needs "$1"); }
     IDLE='["b"]' NEEDS=${case%:*} run bash -c "$check"
     [ "$status" -eq "${case##*:}" ] || fail "IDLE=[b] NEEDS=${case%:*}: exit $status, want ${case##*:}"
   done
+  # queue-bin-hosted must be green when its condition held and skipped when it did not (ar-11352).
+  for case in 'true success:0' 'true skipped:1' 'true failure:1' 'false skipped:0' 'false success:1' 'false failure:1'; do
+    HOSTED_FRONTS=${case%% *} NEEDS='{"a":{"result":"success"},"queue-bin-hosted":{"result":"'"$(cut -d' ' -f2 <<<"${case%:*}")"'"}}' run bash -c "$check"
+    [ "$status" -eq "${case##*:}" ] || fail "HOSTED_FRONTS and queue-bin-hosted ${case%:*}: exit $status, want ${case##*:}"
+  done
   # The gate reads idle only from a picks job that succeeded.
   run sed -n '/^  gate:$/,/^  [a-z]/{s/^ *IDLE: *//p}' "$WF"
   assert_output "\${{ needs.picks.result == 'success' && needs.picks.outputs.idle || '[]' }}"
@@ -456,12 +461,12 @@ unguarded_downloads() {
 
 # kinds <wf>: "<job> <kind>" for every job that loads the test image, kind "-" when it names none
 # A job names its stage in its env (6 spaces); the image job, which seeds every stage and the sweep's tmux versions, names one in each
-# step's env (10 spaces), in the order they run.
+# step's env (10 spaces), in the order they run. queue-bin-hosted loads it through queue-bin's steps anchor.
 kinds() {
   awk '
     /^  [A-Za-z0-9_-]+:$/ { if (job != "" && uses) print job, (kind == "" ? "-" : kind); job = $1; sub(/:$/, "", job); kind = ""; uses = 0 }
     /^( {6}| {10})TEST_IMAGE_KIND:/ { v = ($2 == "${{" ? "matrix" : $2); kind = (kind == "" ? v : kind "," v) }
-    /uses: \.\/\.github\/actions\/test-image/ { uses = 1 }
+    /uses: \.\/\.github\/actions\/test-image|^    steps: \*front-steps$/ { uses = 1 }
     END { if (job != "" && uses) print job, (kind == "" ? "-" : kind) }
   ' "$1" | sort
 }
@@ -472,7 +477,7 @@ kinds() {
   # The cheapest stage with the tools each job runs (tests/Dockerfile): the pool's link is shared,
   # so a job that loads more than it uses can run out its timeout in the restore (ar-5632).
   # The fast job's kind is its matrix's: lean, or editors for the files that run bun or nvim (the next test).
-  assert_output "$(printf '%s\n' 'fail-before matrix' 'fast matrix' 'image lean,editors,rust,full,full,full,full,full' 'lint lean' 'notes rust' 'notes-bin rust' 'queue-bin rust' 'queue-bin-base rust' 'rust full' 'ui full')"
+  assert_output "$(printf '%s\n' 'fail-before matrix' 'fast matrix' 'image lean,editors,rust,full,full,full,full,full' 'lint lean' 'notes rust' 'notes-bin rust' 'queue-bin rust' 'queue-bin-base rust' 'queue-bin-hosted rust' 'rust full' 'ui full')"
   # The fail-before job's kind is an expression: editors, or rust when picks flags a changed file that reads NOTES_BIN or needs the toolchain.
   run grep -F "TEST_IMAGE_KIND: \${{ (needs.picks.outputs.fail-before-notes == 'true' || needs.picks.outputs.fail-before-toolchain == 'true') && 'rust' || 'editors' }}" "$WF"
   assert_success
@@ -485,10 +490,10 @@ kinds() {
   assert_line 'lint -'
 }
 
-@test "every test-image and cargo-cache step passes the registry address and secret, and the action hardcodes no address" {
-  uses=$(grep -cE "uses: \./\.github/actions/(test-image|cargo-cache|notes-bin)\$" "$WF")
+@test "every test-image, cargo-cache and queue-bin step passes the registry address and secret, and the action hardcodes no address" {
+  uses=$(grep -cE "uses: \./\.github/actions/(test-image|cargo-cache|notes-bin|queue-bin)\$" "$WF")
   [ "$(grep -c "uses: \./\.github/actions/cargo-cache\$" "$WF")" -eq 6 ] || fail "want the rust restore and save, queue-bin's fleet-bin restore and save, queue-bin-base's fleet-bin restore, and the pick jobs' (one step, anchored)"
-  [ "$uses" -ge 12 ] || fail "want every job loading the image or the cargo cache counted, got $uses"
+  [ "$uses" -ge 16 ] || fail "want every job loading the image, the cargo cache or the fronts counted, got $uses"
   run grep -c '^          registry: \${{ vars\.CI_REGISTRY }}$' "$WF"
   assert_output "$uses"
   run grep -c '^          registry-password: \${{ secrets\.CI_REGISTRY_PASSWORD }}$' "$WF"
@@ -1060,12 +1065,11 @@ cancels_by() {
 }
 
 # queue_safe <file>...: tests.yml never cancels a merge queue run, and every cache save there and
-# in the bats-vendor action that skips a pull request skips a merge queue run too, but queue-bin's
-# fleet-bin save (FLEET_BIN_SAVE): the registry keys it by tree content, so other runs read it (ar-9054).
-FLEET_BIN_SAVE="        if: steps.bin.outputs.cache-hit != 'true' && github.event_name != 'pull_request'"
+# in the bats-vendor action that skips a pull request skips a merge queue run too. queue-bin's fleet-bin save
+# skips neither: this run's own jobs read it (unit/ci_front_inputs.bats).
 queue_safe() {
   grep -qF "cancel-in-progress: \${{ github.ref != 'refs/heads/main' && github.event_name != 'merge_group' }}" "$1" || return 1
-  ! grep -h "github.event_name != 'pull_request'" "$@" | grep -E '^ +(- )?if:' | grep -vF "github.event_name != 'merge_group'" | grep -vxF "$FLEET_BIN_SAVE"
+  ! grep -h "github.event_name != 'pull_request'" "$@" | grep -E '^ +(- )?if:' | grep -vF "github.event_name != 'merge_group'"
 }
 
 # run_queue_guard <wf> <queue json> [fails]: queue-guard's step for the queue ref of PR 42 on main, under
@@ -1267,13 +1271,6 @@ print(s["name"], s.get("continue-on-error"), s.get("if"), s.get("timeout-minutes
   assert_output --partial 'types: [checks_requested]'
   run queue_safe "$wf" "$act"
   assert_success
-  # The one queue save it allows is queue-bin's fleet-bin save.
-  run python3 -I -c 'import sys, yaml
-steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["queue-bin"]["steps"]
-print([(s["name"], s["with"]["name"]) for s in steps if s.get("if") == sys.argv[2].split("if: ", 1)[1]])' "$wf" "$FLEET_BIN_SAVE"
-  assert_output "[('Save the front binaries', 'fleet-bin')]"
-  run grep -cxF "$FLEET_BIN_SAVE" "$wf"
-  assert_output 1
   # &pool sends every event but a fork's pull request to vars.LINUX_RUNNER_LIGHT; SHARD_FORK is set for a pull request alone, so a queue run's fast shards take the CI_HOSTED_CAP split.
   run grep -c "runs-on: &pool \${{ fromJSON((github.event_name != 'pull_request' ||" "$wf"
   assert_output 1
@@ -1307,11 +1304,11 @@ own_triggers() { sed -n '/^on:$/,/^[a-z]/{s/^  \([a-z_]*\):.*/\1/p}' "$1"; }
   refute_line pull_request
 }
 
-@test "the hosted image seeder builds every image kind the fast matrix names, on main, never on a pull request" {
+@test "the hosted image seeder builds every image kind the fast matrix and queue-bin-hosted name, on main, never on a pull request" {
   local seed="$BATS_TEST_DIRNAME/../../.github/workflows/hosted-image.yml" want got
-  # The kinds the fast matrix names are the ones its hosted shards restore; a seeder on another set saves keys no shard asks for.
+  # The kinds the fast matrix names are the ones its hosted shards restore, and queue-bin-hosted restores its own; a seeder on another set saves keys no job asks for.
   grep -vE '^#|^$' "$BATS_TEST_DIRNAME/../editors.txt" >"$BATS_TEST_TMPDIR/none"   # a pick of the editors files: an editors shard exists only for one
-  want=$(SHARD_SECONDS=100 "$BATS_TEST_DIRNAME/../shard.sh" --matrix "$BATS_TEST_TMPDIR/none" unit=1 integ=1 editors=1 2>/dev/null | jq -r 'map(.kind) | unique[]' | tr '\n' ' ')
+  want=$(SHARD_SECONDS=100 "$BATS_TEST_DIRNAME/../shard.sh" --matrix "$BATS_TEST_TMPDIR/none" unit=1 integ=1 editors=1 2>/dev/null | jq -r 'map(.kind)[]' | cat - <(kinds "$WF" | awk '$1 == "queue-bin-hosted" { print $2 }') | sort -u | tr '\n' ' ')
   got=$(sed -nE 's/^ *kind: \[(.*)\]$/\1/p' "$seed" | tr -d ' ' | tr ',' '\n' | sort -u | tr '\n' ' ')
   [ -n "$want" ] && [ "$got" = "$want" ] || { echo "seeder kinds '$got', matrix kinds '$want'"; return 1; }
   grep -qx '      TEST_IMAGE_KIND: ${{ matrix.kind }}' "$seed" || { echo "seeder env is not the matrix kind"; return 1; }
@@ -1323,10 +1320,13 @@ own_triggers() { sed -n '/^on:$/,/^[a-z]/{s/^  \([a-z_]*\):.*/\1/p}' "$1"; }
   # Each merge would cancel the cold build before its save, so main never got a copy.
   run grep -nE 'cancel-in-progress: true' "$seed"
   assert_failure
-  # Negative control: a seeder that leaves the editors kind out is not the matrix's set.
-  sed 's/kind: \[lean, editors\]/kind: [lean]/' "$seed" >"$BATS_TEST_TMPDIR/lean-only.yml"
-  got=$(sed -nE 's/^ *kind: \[(.*)\]$/\1/p' "$BATS_TEST_TMPDIR/lean-only.yml" | tr -d ' ' | tr ',' '\n' | sort -u | tr '\n' ' ')
-  [ "$got" != "$want" ] || fail "a lean-only seeder passed"
+  # Negative controls: a seeder that leaves the editors kind out, or queue-bin-hosted's rust, is not the set.
+  local drop
+  for drop in editors rust; do
+    sed "/^ *kind: \[/s/, $drop//" "$seed" >"$BATS_TEST_TMPDIR/less.yml"
+    got=$(sed -nE 's/^ *kind: \[(.*)\]$/\1/p' "$BATS_TEST_TMPDIR/less.yml" | tr -d ' ' | tr ',' '\n' | sort -u | tr '\n' ' ')
+    [ "$got" != "$want" ] || fail "a seeder with no $drop passed"
+  done
 }
 
 # needs_editors <tests dir>: the fast-tier files that run bun or nvim: a skip-on-missing guard, a headless nvim or a bun run (this file names the pattern, so it is left out).

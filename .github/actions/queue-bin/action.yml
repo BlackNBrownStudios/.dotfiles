@@ -3,7 +3,10 @@ description: >-
   Put the queue-bin job's binaries (agent-queue, agent-land, agent-usage, claude-acct, agent-ask, day-log, fleet-bench, fleet-dispatch, fleet-sessions, fleet-shepherd, agentctl-session-outcomes, fleet-forge, the Forgejo client the bash libs call, and agent-core, the shared verbs the bash libs call: proof, live sessions, transcripts, the state doc, the roster) where the tracked .local/bin links
   point (.local/src/fleet/target/release), so a bats file that runs one of those paths reaches the
   bash entry through the front, as a node does. Every job that runs bats uses this after the
-  checkout, and its job needs queue-bin. fail-before takes the merge base's build instead
+  checkout, and its job needs queue-bin, and queue-bin-hosted too when a shard of it runs hosted.
+  A pool runner takes them from the LAN registry, where queue-bin saved them, by exact key
+  (fleet-bin.sh); a copy it cannot fetch fails the step, with no artifact behind it. A hosted runner
+  cannot reach the registry and downloads the artifact (ar-11352). fail-before takes the merge base's build instead
   (fleet-bin-base) into a directory of its own, which tests/fail-before.sh copies into the base's
   worktree. The download retries once through .github/actions/artifact-download (ar-9753, ar-10352).
   An artifact drops the mode bits, so the step sets them back.
@@ -14,14 +17,36 @@ inputs:
   path:
     description: where the binaries go, relative to the checkout
     default: .local/src/fleet/target/release
+  registry:
+    description: host:port of the LAN registry (tests.yml passes vars.CI_REGISTRY); empty takes the artifact
+    default: ''
+  registry-password:
+    description: the registry login's password (tests.yml passes secrets.CI_REGISTRY_PASSWORD); empty takes the artifact
+    default: ''
 runs:
   using: composite
   steps:
-    - uses: ./.github/actions/artifact-download
+    # The registry holds this checkout's fronts only, so the merge base's (fleet-bin-base) stay an artifact.
+    - id: lan
+      if: inputs.name == 'fleet-bin' && runner.environment == 'self-hosted' && inputs.registry != '' && inputs.registry-password != ''
+      shell: bash
+      env:
+        DIR: ${{ inputs.path }}
+        REGISTRY: ${{ inputs.registry }}
+        PASSWORD: ${{ inputs.registry-password }}
+      run: |
+        bin=$GITHUB_ACTION_PATH/../fleet-bin/fleet-bin.sh
+        "$bin" fetch "$GITHUB_WORKSPACE" agent-queue
+        for f in $("$bin" fronts); do
+          [ "${f%/*}" = "$DIR" ] || { mkdir -p "$DIR" && mv "$f" "$DIR/"; }
+        done
+    - if: steps.lan.outcome == 'skipped'
+      uses: ./.github/actions/artifact-download
       with:
         name: ${{ inputs.name }}
         path: ${{ inputs.path }}
-    - shell: bash
+    - if: steps.lan.outcome == 'skipped'
+      shell: bash
       env:
         DIR: ${{ inputs.path }}
       run: chmod +x "$DIR/agent-queue" "$DIR/agent-land" "$DIR/agent-usage" "$DIR/claude-acct" "$DIR/agent-ask" "$DIR/day-log" "$DIR/fleet-bench" "$DIR/fleet-dispatch" "$DIR/fleet-sessions" "$DIR/fleet-forge" "$DIR/fleet-shepherd" "$DIR/agent-core" "$DIR/agentctl-session-outcomes"
