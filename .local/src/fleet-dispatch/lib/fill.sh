@@ -692,9 +692,10 @@ cmd_promote() {
     '{profile: $profile, project: $project, owner: $lane, key: $key}')" "$tags" "$(sed 's/^- \[.\] //' <<<"$raw")" repeat
 }
 
-# cmd_pull_after [--queue-only] <row id> -- the open board rows gated #after/<row id>, pulled the moment that
-# row's item closed ok (an agent-queue event, serve_events), so a plan's next phase waits for no pass. Each is
-# promoted as a pass would (its other gates still hold it: promote); a row it could not queue gets a log line.
+# cmd_pull_after [--queue-only] <row id> -- the open board rows gated #after/<row id>, on Tasks or in `## Waiting`
+# (one aimed at a later release stays there, as `rows` leaves it out), pulled the moment that row's item closed
+# ok (an agent-queue event, serve_events), so a plan's next phase waits for no pass. Each is promoted as a pass would (its
+# other gates still hold it: promote); a row it could not queue gets a log line.
 # An urgent or high one is started at once (start --item); a low one waits its turn (agent-queue waits_turn).
 # The row it waited on may still read open (an item with a PR closes its row at the merge, after this move), so
 # its after/ counts clear here: the ok close is the proof. Under the promote hold (stage_held) nothing is pulled;
@@ -712,7 +713,7 @@ cmd_pull_after() {
   if held=$(stage_held promote); then say "pull-after $id: promote is held, so the rows after it stay on the board (${held#held: })"; return 0; fi
   # The dispatch hold stops starts only: the rows are queued and the pass after its release starts them.
   ! stage_held dispatch >/dev/null || queue_only=1
-  board=$(notes board --json 2>/dev/null) || { say "pull-after $id: notes board --json failed, so a pass promotes the rows after it"; return 1; }
+  board=$(notes board --json --waiting 2>/dev/null) || { say "pull-after $id: notes board --json failed, so a pass promotes the rows after it"; return 1; }
   load_gates
   GATE_ST[after/$id]=clear
   err=$(scratch_mktemp) || return 1
@@ -734,7 +735,9 @@ cmd_pull_after() {
     # Normal and low wait for a pass, as at agent-queue add (waits_turn): only urgent and high jump.
     case "$pri" in normal|low) say "pull-after $id: $PROMOTED is $pri priority, so a pass starts it in its turn"; continue ;; esac
     cmd_start --item "$PROMOTED" </dev/null 3<&- || say "pull-after $id: $PROMOTED could not start now, so it stays queued for a pass"
-  done 3< <(jq -c --arg g "after/$id" '.rows[]? | select(.state == "open" and .id != null and ((.tags // []) | index($g)))
+  done 3< <(jq -c --arg g "after/$id" 'INDEX(.projects[]?; .project) as $p
+    | (.rows[]?, (.waiting[]? | select($p[.project].version as $v | $v == null or .version == $v)))
+    | select(.state == "open" and .id != null and ((.tags // []) | index($g)))
     | {profile: (.profile // ""), project, owner, key: .id, raw: (.raw // .text // "")}' <<<"$board")
   rm -f "$err"
   return 0

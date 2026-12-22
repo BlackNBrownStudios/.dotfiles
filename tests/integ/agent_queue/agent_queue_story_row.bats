@@ -1409,6 +1409,33 @@ gm_ids() { notes board --json --waiting | jq -r --arg s "$1" '[.[$s][]?.id] | jo
   assert_output --partial 'gm-99 is not on the game agent board'
 }
 
+# 2026-12-21 (ar-11149): pull-after read the board's rows alone, so a plan's next phase, held in Waiting, sat until a
+# pass ran release-waiting.
+@test "end to end: pull-after queues the phase gated on the closed row out of Waiting, and leaves there a later phase and a later release's row" {
+  real_notes_game
+  printf '# M\n\n## Phases\n\n- [ ] P1 fix(menu): the back button\n- [ ] P2 feat(menu): the settings page (after 1)\n- [ ] P3 feat(menu): the sound page (after 2)\n' >"$SANDBOX/menu.md"
+  run "$AQ" add --plan "$SANDBOX/menu.md" --project game --phase P1,P2,P3 --repeat --from shepherd --priority low
+  assert_success
+  assert_line --partial '-> game:gm-2 (#after/gm-1)'
+  assert_line --partial '-> game:gm-3 (#after/gm-2)'
+  awk '{ print } $0 == "## Waiting" { print "- [ ] feat(menu): the credits #low #owner/agent #v2.0.0 #after/gm-1 <!-- id:gm-7 -->" }' \
+    "$dir/README.md" >"$dir/README.new" && mv "$dir/README.new" "$dir/README.md"
+  notes --profile personal ptask game --owner agent "done" gm-1 --proof pr:o/r#42 >/dev/null
+  for id in gm-2 gm-3 gm-7; do [[ " $(gm_ids waiting) " == *" $id "* ]] || fail "$id is not in Waiting: $(cat "$dir/README.md")"; done
+
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" pull-after gm-1
+  assert_success
+  assert_output --partial 'queued game: gm-2'
+  assert_output --partial 'pull-after gm-1: gm-2 is low priority, so a pass starts it in its turn'
+  [ -n "$(item queued gm-2)" ] || fail "gm-2 was not queued: $output"
+  [[ "$(gm_row 'settings page')" == '- [/] '* ]] || fail "gm-2 is not started on Tasks: $(cat "$dir/README.md")"
+  # NEGATIVE CONTROLS: gm-3 waits on gm-2, and gm-7 is aimed past the open v1.0.0; neither was tried.
+  for id in gm-3 gm-7; do
+    [[ " $(gm_ids waiting) " == *" $id "* ]] || fail "$id left Waiting: $(cat "$dir/README.md")"
+    refute_output --partial "$id"
+  done
+}
+
 @test "end to end: a held row written onto Tasks by hand fails held-tasks, naming its row and gate; cleared gates pass, an unread board is no pass" {
   real_notes_game
   gm_add 'fix(menu): the back button'
