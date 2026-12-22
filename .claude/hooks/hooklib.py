@@ -40,6 +40,36 @@ def cwd_of(data):
     return data.get("cwd") or os.getcwd()
 
 
+CONFIG_VALUE_OPTS = {"-f", "--file", "--blob", "--type", "--default", "--comment", "--value"}
+CONFIG_READ = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "-l", "--list"}
+
+
+def config_write(args):
+    """What `git config <args>` writes, or None for a read: (key, "set" or "unset"), the key
+    lowercased as git reads it, or ("", "edit") when it opens an editor, which can write any key."""
+    words, kind, read, it = [], None, False, iter(args)
+    for a in it:
+        if a in ("-e", "--edit", "edit") and not words:
+            return "", "edit"
+        if a in CONFIG_VALUE_OPTS:
+            next(it, None)
+        elif a in ("--unset", "--unset-all"):
+            kind = "unset"
+        elif a in ("--add", "--replace-all"):
+            kind = "set"
+        elif a in CONFIG_READ:
+            read = True
+        elif not a.startswith("-"):
+            words.append(a)
+    if words[:1] in (["set"], ["unset"]):
+        kind, words = words[0], words[1:]
+    elif words[:1] in (["get"], ["list"]):
+        return None
+    if not words or (not kind and (read or len(words) < 2)):
+        return None
+    return words[0].lower(), kind or "set"
+
+
 def forge_reason(guard, cmd, data):
     """forge-guard's walk of cmd through the guard's check. A guard passes its own globals(); FORGE
     there is loaded the first time: walker-guards.py sets it before decide, a hook run alone does not."""

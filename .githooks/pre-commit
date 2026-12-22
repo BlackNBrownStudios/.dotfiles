@@ -4,6 +4,9 @@
 # ~/.dotfiles-private overlay. Only the human bypasses it, by hand (skip-guard denies an agent --no-verify).
 set -uo pipefail
 
+# This repo sets its own core.hooksPath, so the global dispatcher never checks it here.
+bash "$(dirname "$0")/../.config/git/hooks/local-identity" || exit 1
+
 repo_root="$(git rev-parse --show-toplevel)"
 tokfile="$repo_root/.githooks/sensitive-tokens.txt"
 [ -f "$tokfile" ] || exit 0
