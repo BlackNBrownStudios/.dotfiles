@@ -333,11 +333,14 @@ tool_needs() {
       echo "$name is not linked in ~/.local/bin: dotfiles-autopull's next pass builds and links it (link_unlinked), as the installer does (build_local_rust_tools)"
   done
   # Each crate_links tool (agent-queue, the fleet crate's front): stow links it and autopull builds it.
-  # Its --version exits 3 when the build predates the checkout's bash, 78 with no entry.
-  local out
-  while IFS=$'\t' read -r name _; do
+  # Its --version exits 3 when the build predates the checkout's bash, 78 with no entry. A crate_carried
+  # one runs, on the old head's build.
+  local out built
+  while IFS=$'\t' read -r name built; do
     if [ ! -x "$HOME/.local/bin/$name" ]; then
       echo "$name is not built here, so ~/.local/bin/$name dangles: dotfiles-autopull builds it (cargo build --release)"
+    elif crate_carried "$built"; then
+      echo "$name is not built here since a pull moved it, so it runs an older head's build: dotfiles-autopull builds it (cargo build --release)"
     elif ! out=$("$HOME/.local/bin/$name" --version 2>&1 </dev/null); then
       echo "$name --version refused: ${out//$'\n'/; }"
     fi

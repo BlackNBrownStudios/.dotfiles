@@ -208,3 +208,120 @@ BODY
   assert_called 'respawn-pane -k -t %1 '
   assert_not_called 'respawn-pane -k -t %2 '
 }
+
+# fronts <bin...> -> a member and a working front per <bin> (rust_tool), as the fleet's: it finds its bash from its
+# own path, <src>/<bin>/<bin>, and refuses any but the v1 it was built against. ~/.local/bin links the checkout's
+# link, as stow does. $SANDBOX/probe <step> logs what each prints from both places; the merge hook, the deploy, the
+# warm-up and cargo all run it.
+fronts() {
+  local b up="$SANDBOX/pub-up"
+  printf '%s\n' "$@" >"$SANDBOX/fronts"
+  for b in "$@"; do
+    mkdir -p "$up/.local/src/$b" && echo v1 >"$up/.local/src/$b/$b"
+    rust_tool "$b-rs" "$b" 500 front
+    cat >"$PUB/.local/src/target/release/$b" <<'FRONT'
+#!/bin/sh
+b=${0##*/} src=$(dirname "$(readlink -f "$0")")/../..
+[ "$(cat "$src/$b/$b")" = v1 ] && echo "$b runs" || { echo "$b refuses its bash"; exit 3; }
+FRONT
+    chmod +x "$PUB/.local/src/target/release/$b"
+    ln -sfn "$PUB/.local/bin/$b" "$HOME/.local/bin/$b"
+  done
+  cat >"$SANDBOX/probe" <<'PROBE'
+#!/bin/sh
+while read -r b; do
+  for d in "$PUB" "$HOME"; do echo "$1: $("$d/.local/bin/$b" 2>&1 || echo "$b BROKEN")"; done
+done <"$SANDBOX/fronts" >>"$SANDBOX/probe.log"
+PROBE
+  printf '#!/bin/sh\n"$SANDBOX/probe" hook\n' >"$PUB/.git/hooks/post-merge"
+  printf '#!/bin/sh\n"$SANDBOX/probe" deploy\n' >"$SANDBOX/deploy-stub"
+  printf '#!/bin/sh\n"$SANDBOX/probe" recall\n' >"$SANDBOX/recall-stub"
+  chmod +x "$SANDBOX/probe" "$PUB/.git/hooks/post-merge" "$SANDBOX/deploy-stub" "$SANDBOX/recall-stub"
+  sed -i '2i "$SANDBOX/probe" cargo' "$SANDBOX/bin/cargo"
+  export DOTFILES_DEPLOY="$SANDBOX/deploy-stub" DOTFILES_RECALL="$SANDBOX/recall-stub"
+}
+
+# move_fronts <target dir> -> origin's main links each front into ../src/<target dir>/release
+move_fronts() {
+  local b up="$SANDBOX/pub-up"
+  while read -r b; do ln -sfn "../src/$1/release/$b" "$up/.local/bin/$b"; done <"$SANDBOX/fronts"
+  git -C "$up" add .local && git -C "$up" commit -qm "fronts into $1" && git -C "$up" push -q origin HEAD:main
+}
+
+# all_ran <step...> -> each step probed, and every probe so far found every front running
+all_ran() {
+  local s
+  for s in "$@"; do grep -q "^$s: " "$SANDBOX/probe.log" || fail "$s never ran the fronts"; done
+  run grep -v ' runs$' "$SANDBOX/probe.log"
+  assert_output ''
+}
+
+@test "a pull that moves the fronts' links leaves each running its old build at every step until the new one is in place (ar-11423)" {
+  fronts agent-land agent-queue fleet-sessions
+  local b rel="$PUB/.local/src/target/release" prior="$XDG_CACHE_HOME/dotfiles-autopull/prior"
+  # A layout this script does not know, as #6691's was to the script that pulled it, so nothing is built; the
+  # new head's bash is one the old builds refuse.
+  while read -r b; do echo v2 >"$SANDBOX/pub-up/.local/src/$b/$b"; done <"$SANDBOX/fronts"
+  move_fronts tools/target
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --regexp '^~: agent-land agent-queue fleet-sessions moved in this pull, kept at [0-9a-f]{8} until the new build is in place$'
+  "$SANDBOX/probe" end
+  all_ran hook deploy recall end
+  assert_equal "$(readlink "$PUB/.local/bin/agent-queue")" ../src/tools/target/release/agent-queue
+
+  # Moved again before any build, to the layout it builds, and the build fails: still the first head's tools.
+  rm "$rel"/*
+  : >"$SANDBOX/probe.log"
+  touch "$SANDBOX/cargo.fail"
+  move_fronts target
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --partial '~: cargo build of agent-queue failed (exit 101)'
+  "$SANDBOX/probe" end
+  all_ran hook deploy recall cargo end
+
+  # The next build replaces each, and the kept tree goes once nothing runs from it.
+  rm "$SANDBOX/cargo.fail"
+  touch "$SANDBOX/cargo.builds"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line '~: rebuilt agent-queue (cargo build --release)'
+  while read -r b; do
+    [ ! -L "$rel/$b" ] || fail "$b still runs the kept build"
+    run cat "$HOME/.local/bin/$b"
+    assert_output --partial 'built from f=v1 '
+  done <"$SANDBOX/fronts"
+  [ ! -e "$prior" ] || fail 'the kept tree was left behind'
+}
+
+@test "a kept front is built by the after round, and its old target stays until then (ar-11423)" {
+  rust_tool fleet agent-queue 500 front
+  local bin="$PUB/.local/src/target/release/agent-queue"
+  mkdir -p "$SANDBOX/kept" "$PUB/.local/src/fleet/target"
+  mv "$bin" "$SANDBOX/kept/agent-queue" && chmod +x "$SANDBOX/kept/agent-queue"
+  ln -s "$SANDBOX/kept/agent-queue" "$bin"
+  touch "$SANDBOX/cargo.fail"
+  run "$PULL" --after-round
+  assert_success
+  assert_line --partial '~: cargo build of agent-queue failed (exit 101)'
+  [ -L "$bin" ] && [ -d "$PUB/.local/src/fleet/target" ] || fail 'a failed build dropped the kept front or its old target'
+  rm "$SANDBOX/cargo.fail"
+  touch "$SANDBOX/cargo.builds"
+  run "$PULL" --after-round
+  assert_success
+  assert_line '~: rebuilt agent-queue (cargo build --release)'
+  assert_line "~: deleted fleet's own target/, built output from before the one Cargo workspace"
+  [ ! -L "$bin" ] || fail 'the build left the kept front in place'
+}
+
+@test "negative control: a pull that adds a front with no tool before it, or moves none, keeps no tree (ar-11423)" {
+  fronts agent-queue
+  echo fleet-new >>"$SANDBOX/fronts"
+  move_fronts target
+  run "$PULL" --now "$PUB"
+  assert_success
+  refute_output --partial 'moved in this pull'
+  [ ! -e "$XDG_CACHE_HOME/dotfiles-autopull/prior" ] && [ ! -L "$PUB/.local/src/target/release/fleet-new" ] ||
+    fail 'a tree was kept for no tool'
+}

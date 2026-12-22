@@ -28,6 +28,10 @@ crate_links() {
   done
 }
 
+# crate_carried <built binary path> -> succeeds when no build is there but the tool an older head had, which
+# dotfiles-autopull's carry_moved links there until a build lands: a build is always a file.
+crate_carried() { [ -L "$1" ]; }
+
 # crate_borrow <from checkout> <to checkout> -> gives <to> a working build of each of its crate links.
 # A build whose `--version` exits 0 fits its checkout's bash (the front's contract, which fleet-node
 # ready reads too) and is kept; any other, or none, is replaced by a copy of <from>'s. A copy, never a
@@ -59,14 +63,16 @@ crate_borrow() {
   return "$rc"
 }
 
-# crate_links_at <checkout> <rev> -> crate_links' lines for the links <rev> tracks, whatever is
-# checked out (dotfiles-autopull builds an incoming head's links before it moves the checkout)
+# crate_links_at <checkout> <rev> [glob] -> crate_links' lines for the links <rev> tracks, whatever is
+# checked out (dotfiles-autopull builds an incoming head's links before it moves the checkout); with a
+# glob, for the links whose target matches it (its carry_moved reads a layout this file does not know yet)
 crate_links_at() {
-  local meta path t
+  local meta path t glob=${3:-'../src/target/release/*'}
   git -C "$1" ls-tree "$2" -- .local/bin/ 2>/dev/null | while IFS=$'\t' read -r meta path; do
     [ "${meta%% *}" = 120000 ] || continue
     t=$(git -C "$1" cat-file blob "${meta##* }" 2>/dev/null) || continue
-    case $t in ../src/target/release/*) printf '%s\t%s\n' "${path##*/}" "$1/.local/${t#../}" ;; esac
+    # shellcheck disable=SC2254 # a glob on purpose
+    case $t in $glob) printf '%s\t%s\n' "${path##*/}" "$1/.local/${t#../}" ;; esac
   done
 }
 

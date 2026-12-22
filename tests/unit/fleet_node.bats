@@ -885,6 +885,21 @@ tools_all() {
   assert_output --partial 'agent-queue is not built here, so ~/.local/bin/agent-queue dangles'
 }
 
+@test "a front whose built path is a link, the older head's tool a pull kept (carry_moved), is a need though it runs (ar-11423)" {
+  lease_ready_all
+  local co="$SANDBOX/co/.local"
+  mkdir -p "$co/src/target/release"
+  cp -a "$REPO_ROOT/.local/bin" "$REPO_ROOT/.local/lib" "$co/"
+  cp -a "$REPO_ROOT/.local/src/installation_scripts" "$co/src/"
+  ln -s "$HOME/.local/bin/agent-queue" "$co/src/target/release/agent-queue"
+  cp "$HOME/.local/bin/agent-land" "$co/src/target/release/agent-land"
+  run "$co/bin/fleet-node" ready
+  assert_failure 1
+  assert_output --partial "agent-queue is not built here since a pull moved it, so it runs an older head's build"
+  # Negative control: a built front is no such need.
+  refute_output --partial 'agent-land is not built here'
+}
+
 @test "a missing or blank dead-man URL file is a need" {
   lease_ready_all
   rm "$SENTINEL_DEADMAN_URL_FILE"
