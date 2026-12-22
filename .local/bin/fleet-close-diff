@@ -64,9 +64,9 @@ build_side() {
   fi
   # in the host's one build slot and a memory-capped scope, as every build on a shared host runs
   CARGO_PROFILE_DEV_DEBUG=0 build_run '' '' "${CARGO:-cargo}" build --quiet --locked --manifest-path "$tree/.local/src/fleet/Cargo.toml" \
-    --bin fleet-sessions --target-dir "$tree/.local/src/fleet/target" >&2 ||
+    --bin fleet-sessions --target-dir "$tree/.local/src/target" >&2 ||
     { echo "fleet-close-diff: cannot build $1" >&2; return 2; }
-  echo "$tree/.local/src/fleet/target/debug/fleet-sessions"
+  echo "$tree/.local/src/target/debug/fleet-sessions"
 }
 
 # verdicts <rev|path> <slot>: one {id, target, bucket, v, why} per session in the document. It runs in

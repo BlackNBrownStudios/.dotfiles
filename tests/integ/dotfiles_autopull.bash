@@ -46,41 +46,56 @@ add_upstream() {
 
 head_of() { git -C "$1" rev-parse HEAD; }
 
-# The build tree every Rust tool builds in (build_at): the sources under src/, each crate's target dir
-# under target/<crate path>.
+# The build tree every Rust tool builds in (build_at): the sources under src/, each build root's target
+# dir under target/<build root path> (the workspace's: target/.local/src).
 build_dir() { printf '%s\n' "$XDG_CACHE_HOME/dotfiles-autopull/build"; }
 
-# rust_tool <crate> <bin> <mtime> [front] -> origin's main and the checkout track $PUB/.local/src/<crate>, whose
-# target/release holds a built <bin> dated @<mtime>, linked from ~/.local/bin as build_local_rust_tools
-# links it; with front, the checkout also tracks .local/bin/<bin> into that build, as it does a fleet front, so
-# the crate is staged (built before the fast-forward, under the pass lock); `cargo` is a stub that logs its arguments and directory and exits 101 when
-# $SANDBOX/cargo.fail exists, or writes each of the crate's binaries anew into $CARGO_TARGET_DIR when
-# $SANDBOX/cargo.builds exists (a crate or path dependency changed), else writes nothing (a no-op build).
+# rust_tool <crate> <bin> <mtime> [front] -> origin's main and the checkout track $PUB/.local/src/<crate>, a
+# member of the workspace .local/src/Cargo.toml whose [[bin]] is <bin>, and the workspace's target/release
+# holds a built <bin> dated @<mtime>, linked from ~/.local/bin as build_local_rust_tools links it; with
+# front, the checkout also tracks .local/bin/<bin> into that build, as it does a fleet front, so the
+# tool is staged (built before the fast-forward, under the pass lock); `cargo` is a stub that logs its
+# arguments and directory and exits 101 when $SANDBOX/cargo.fail exists, or writes each binary its
+# --bin args name anew into $CARGO_TARGET_DIR when $SANDBOX/cargo.builds exists (a crate or path
+# dependency changed), else writes nothing (a no-op build).
 rust_tool() {
-  local crate="$PUB/.local/src/$1" up="$SANDBOX/pub-up"
+  local up="$SANDBOX/pub-up" rel="$PUB/.local/src/target/release" c
   mkdir -p "$up/.local/src/$1" "$HOME/.local/bin"
-  : >"$up/.local/src/$1/Cargo.toml"
-  [ "${4:-}" != front ] || { mkdir -p "$up/.local/bin" && ln -sfn "../src/$1/target/release/$2" "$up/.local/bin/$2"; }
+  printf '[package]\nname = "%s"\n\n[[bin]]\nname = "%s"\n' "$1" "$2" >"$up/.local/src/$1/Cargo.toml"
+  printf '%s %s\n' "$1" "$2" >>"$SANDBOX/bins"
+  {
+    printf '[workspace]\nmembers = [\n'
+    for c in $(cut -d' ' -f1 "$SANDBOX/bins" | sort -u); do printf '    "%s",\n' "$c"; done
+    printf ']\n'
+  } >"$up/.local/src/Cargo.toml"
+  [ "${4:-}" != front ] || { mkdir -p "$up/.local/bin" && ln -sfn "../src/target/release/$2" "$up/.local/bin/$2"; }
   git -C "$up" add .local && git -C "$up" commit -qm "crate $1" && git -C "$up" push -q origin HEAD:main
   git -C "$PUB" pull -q --ff-only
-  mkdir -p "$crate/target/release"
-  : >"$crate/target/release/$2" && touch -d "@$3" "$crate/target/release/$2"
-  ln -sfn "$crate/target/release/$2" "$HOME/.local/bin/$2"
-  printf '%s %s\n' "$1" "$2" >>"$SANDBOX/bins"
+  mkdir -p "$rel"
+  : >"$rel/$2" && touch -d "@$3" "$rel/$2"
+  ln -sfn "$rel/$2" "$HOME/.local/bin/$2"
   cat >"$SANDBOX/bin/cargo" <<'STUB'
 #!/bin/sh
 printf 'cargo %s in %s\n' "$*" "$PWD" >>"$NOTES_FIXTURE/calls.log"
 [ -e "$SANDBOX/cargo.fail" ] && { echo 'error[E0425]: stub'; exit 101; }
 [ -e "$SANDBOX/cargo.builds" ] || exit 0
-echo "built ${PWD##*/} with the checkout at f=$(cat "$PUB/f")" >>"$NOTES_FIXTURE/calls.log"
+bins=$(printf '%s\n' "$@" | awk 'b { print; b = 0; next } $0 == "--bin" { b = 1 }' | tr '\n' ' ')
+echo "built ${bins% } with the checkout at f=$(cat "$PUB/f")" >>"$NOTES_FIXTURE/calls.log"
 mkdir -p "$CARGO_TARGET_DIR/release"
-awk -v c="${PWD##*/}" '$1 == c { print $2 }' "$SANDBOX/bins" | while read -r b; do
-  printf 'built from f=%s at %s\n' "$(cat ../../../f)" "$(date +%s%N)" >"$CARGO_TARGET_DIR/release/$b"
+for b in $bins; do
+  printf 'built from f=%s at %s\n' "$(cat "${PWD%%/.local/src*}/f")" "$(date +%s%N)" >"$CARGO_TARGET_DIR/release/$b"
   chmod +x "$CARGO_TARGET_DIR/release/$b"
 done
 STUB
   chmod +x "$SANDBOX/bin/cargo"
   export SANDBOX PUB
+}
+
+# q_crate <tree> -> <tree>/.local/src is a workspace of the one member fleet, whose [[bin]] is q.
+q_crate() {
+  mkdir -p "$1/.local/src/fleet"
+  printf '[package]\nname = "fleet"\n\n[[bin]]\nname = "q"\n' >"$1/.local/src/fleet/Cargo.toml"
+  printf '[workspace]\nmembers = [\n    "fleet",\n]\n' >"$1/.local/src/Cargo.toml"
 }
 
 # unit <bin> <state> <started> -> the systemctl stub serves <bin>.service as <state> since @<started>
