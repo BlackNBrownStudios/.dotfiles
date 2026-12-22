@@ -1423,6 +1423,14 @@ gm_ids() { notes board --json --waiting | jq -r --arg s "$1" '[.[$s][]?.id] | jo
   notes --profile personal ptask game --owner agent "done" gm-1 --proof pr:o/r#42 >/dev/null
   for id in gm-2 gm-3 gm-7; do [[ " $(gm_ids waiting) " == *" $id "* ]] || fail "$id is not in Waiting: $(cat "$dir/README.md")"; done
 
+  # A refused add puts the row back in Waiting, un-started, its gate still on it.
+  rm "$SANDBOX/bin/agent-queue"
+  printf '#!/usr/bin/env bash\n[ "$1" != add ] || { echo "no room" >&2; exit 1; }\nexec "%s" "$@"\n' "$AQ" >"$SANDBOX/bin/agent-queue"; chmod +x "$SANDBOX/bin/agent-queue"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" pull-after gm-1
+  assert_output --partial 'could not queue game row, un-started: gm-2 (no room)'
+  [[ " $(gm_ids waiting) " == *" gm-2 "* ]] || fail "the refused gm-2 is not back in Waiting: $(cat "$dir/README.md")"
+  ln -sf "$AQ" "$SANDBOX/bin/agent-queue"
+
   run "$REPO_ROOT/.local/bin/fleet-dispatch" pull-after gm-1
   assert_success
   assert_output --partial 'queued game: gm-2'

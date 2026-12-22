@@ -389,7 +389,8 @@ promote_refused() {
   if [ "$rc" -eq "$AQ_EX_OWNED" ]; then say "skip $project: row left started: ${out#agent-queue: }"; return; fi
   # A restart claimed nothing, so it un-starts nothing: a second start that lost the race to it would un-start the winner's row.
   if [ -n "$restart" ]; then say "could not queue $project row, left started: $id (its item $id closed $closed, and no fresh one was filed: $out)"; return; fi
-  np "$prof" ptask "$project" "${flag[@]}" unstart "$id" >/dev/null 2>&1
+  # A row pulled on its #after/ (cmd_pull_after, start --now) can still wait on it, so it goes back to `## Waiting`: held-tasks reads one left on Tasks as a fault.
+  np "$prof" ptask "$project" "${flag[@]}" $([[ " ${gates[*]}" == *" after/"* ]] && echo "wait --unstart" || echo unstart) "$id" >/dev/null 2>&1
   say "could not queue $project row, un-started: $id ($out)"
 }
 
@@ -693,7 +694,8 @@ cmd_promote() {
 }
 
 # cmd_pull_after [--queue-only] <row id> -- the open board rows gated #after/<row id>, on Tasks or in `## Waiting`
-# (one aimed at a later release stays there, as `rows` leaves it out), pulled the moment that row's item closed
+# (one aimed at a later release stays there, as `rows` leaves it out), agent rows and epics only, since the human's own row
+# needs its verdict however its gate clears, pulled the moment that row's item closed
 # ok (an agent-queue event, serve_events), so a plan's next phase waits for no pass. Each is promoted as a pass would (its
 # other gates still hold it: promote); a row it could not queue gets a log line.
 # An urgent or high one is started at once (start --item); a low one waits its turn (agent-queue waits_turn).
@@ -735,7 +737,7 @@ cmd_pull_after() {
     case "$pri" in normal|low) say "pull-after $id: $PROMOTED is $pri priority, so a pass starts it in its turn"; continue ;; esac
     cmd_start --item "$PROMOTED" </dev/null 3<&- || say "pull-after $id: $PROMOTED could not start now, so it stays queued for a pass"
   done 3< <(jq -c --arg g "after/$id" 'INDEX(.projects[]?; .project) as $p
-    | .rows[]?, (.waiting[]? | select($p[.project].version as $v | $v == null or .version == $v)) | select(.state == "open" and .id != null and ((.tags // []) | index($g)))
+    | .rows[]?, (.waiting[]? | select($p[.project].version as $v | $v == null or .version == $v)) | select(.state == "open" and .id != null and (.owner == "agent" or .type == "epic") and ((.tags // []) | index($g)))
     | {profile: (.profile // ""), project, owner, key: .id, raw: (.raw // .text // "")}' <<<"$board")
   rm -f "$err"
   return 0
