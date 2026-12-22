@@ -357,11 +357,6 @@ pub fn link(l: &Link) -> Result<Menu, String> {
                 "{name}: a session's claim holds it, and its holder releases it"
             ))
         }
-        Toggle::HumanInLoop => {
-            return Err(format!(
-                "{name}: human in loop, which the human sets off in Settings (human.in_loop)"
-            ))
-        }
         Toggle::None => {
             let why = l
                 .stop
@@ -602,7 +597,5 @@ mod tests {
         assert_eq!(names(&link(&l).unwrap()), ["Release"]);
         l.switch = Toggle::Locked;
         assert!(link(&l).is_err());
-        l.switch = Toggle::HumanInLoop;
-        assert!(link(&l).unwrap_err().contains("human.in_loop"));
     }
 }
