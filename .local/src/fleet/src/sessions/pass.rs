@@ -36,8 +36,6 @@ pub struct Pass<'a> {
     pub map: &'a str,
     /// fleet-worker-panel.sh, the one home of a branch's ahead paths (ahead_paths).
     pub panel_lib: &'a str,
-    /// Seconds a gh answer is reused across passes (FLEET_MAIN_TTL).
-    pub ttl: u64,
     /// The tag ERE of a board row that waits on a gate (plan-phases.sh BOARD_GATED_RE).
     pub gated_re: &'a str,
 }

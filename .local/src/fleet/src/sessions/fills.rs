@@ -230,7 +230,6 @@ pub(crate) mod tests {
             ci_lib: "",
             map: "",
             panel_lib: "",
-            ttl: 300,
             gated_re: "^(after|pr)/",
         }
     }

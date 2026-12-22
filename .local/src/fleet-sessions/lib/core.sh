@@ -213,7 +213,7 @@ pass_store() {
     --train-branch "$FLEET_TRAIN_BRANCH" --slot-label "$FLEET_SLOT_LABEL" --queue-label "$FLEET_QUEUE_LABEL" \
     --ci-lib "$SESSIONS_BIN/../lib/pr-ci.sh" \
     --map "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" --panel-lib "$SESSIONS_BIN/../lib/fleet-worker-panel.sh" \
-    --ttl "$FLEET_MAIN_TTL" --gated-re "${BOARD_GATED_RE:?plan-phases.sh is not sourced}" -- "$@"
+    --gated-re "${BOARD_GATED_RE:?plan-phases.sh is not sourced}" -- "$@"
 }
 
 # prs_key <dir> -> the pass cache file of <dir>'s PRs (prs_for, train_of, queued_in, queue_place). It names the

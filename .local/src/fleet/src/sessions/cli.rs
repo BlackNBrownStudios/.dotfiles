@@ -370,7 +370,6 @@ const PASS_FLAGS: &[&str] = &[
     "--ci-lib",
     "--map",
     "--panel-lib",
-    "--ttl",
     "--gated-re",
 ];
 
@@ -397,7 +396,6 @@ fn pass_with<'a>(c: &'a Call, extra: &[&str]) -> Result<Pass<'a>, String> {
         ci_lib: need(c, "--ci-lib")?,
         map: need(c, "--map")?,
         panel_lib: need(c, "--panel-lib")?,
-        ttl: whole(c, "--ttl")? as u64,
         gated_re: need(c, "--gated-re")?,
     })
 }

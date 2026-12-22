@@ -89,10 +89,6 @@ CANARY_SLUG_RE='^canary-[a-z0-9-]+-20[0-9]{2}w[0-9]{2}(-[a-z0-9-]+)?$'
 # A PR's check rollup as NONE, PENDING, FAIL or PASS (ci), and its red job ids (red): CI_JQ.
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/pr-ci.sh"
-# FLEET_MAIN_TTL: seconds a gh answer (sibling_pr's PR view) is reused across passes: every caller
-# (the ask watcher, fleet-bench, the shepherd, the board) runs a pass, and on 2026-10-29 the fleet
-# spent GitHub's 5,000/hr REST limit; a PR's state is no less true five minutes later.
-: "${FLEET_MAIN_TTL:=300}"
 # Each fleet worker's sessions are rows too (src/sessions/collect/remote.rs).
 # shellcheck source=../lib/fleet-hosts.sh
 . "${FLEET_HOSTS_LIB:-$SESSIONS_BIN/../lib/fleet-hosts.sh}"
