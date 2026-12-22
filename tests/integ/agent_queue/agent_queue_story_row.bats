@@ -298,7 +298,7 @@ notes --profile work ptask level run lv-8'
   [ "$(field "$(item running owned)" row)" = level:lv-2 ]
   run grep -c ' ptask ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
-  # agent-land and credit-backfill write the row's state themselves before they record it.
+  # agent-land writes the row's state itself before it records it.
   "$AQ" add --project level --from canary --tags canary --running --slug plain "check(canary): plain" >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   "$AQ" set plain row=level:lv-8 owner=agent profile=bnb >/dev/null

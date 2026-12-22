@@ -167,7 +167,6 @@ Every bash file of the agent system has one verdict here and an owner (ar-8548, 
 | `.local/bin` | `fleet-assess`, `fleet-lease`, `machine-mode`, `settings` | Rust: lease election, the dispatch gate verdict, the start-rate mode and typed settings | outbox: fleet-lease, fleet-assess, machine-mode and settings logic in Rust | dispatch |
 | `.local/bin` | `ladder-scout`, `lint-scout`, `research-pick` | Rust: scouts that join catalogs and file, dedupe and retire board rows | outbox: the board scouts in Rust | dispatch |
 | `.local/bin` | `store-sync` | Rust: merge and renumber rules over queue item files | outbox: store-sync's merge and renumber logic in Rust | dispatch |
-| `.local/bin` | `credit-backfill` | Deleted with the backfill store, so neither | ar-10960 | notes |
 | `.local/bin` | `agentctl-inbox-plan`, `agentctl-inbox-triage`, `agentctl-wave-roll` | Rust: plans, routes and cuts over the board lines notes-cli owns | outbox: the inbox runners, wave-roll and release-cut in Rust | notes |
 | `.local/bin` | `lessons`, `project-map-doctor`, `project-stage-check`, `quarantine-expiry` | Rust: lessons scoring and the project registry lookups and checks over the sheets and the board | outbox: lessons, quarantine-expiry and the project registry checks in Rust | notes |
 | `.local/bin` | `coord-watch`, `fleet-close-diff`, `sessions` | Rust: joins over the session registry, its transcripts and the stores a session starts from | outbox: the session registry readers in Rust | sessions |
