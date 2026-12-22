@@ -14,7 +14,7 @@ use crate::land::plumb::lastline;
 use crate::land::pr::Pr;
 pub(crate) use crate::queue::hold::has_word;
 use crate::queue::itemevent::chain_event;
-use crate::shepherd::sys::rc_of;
+use crate::rc_of;
 
 /// This crate's own `agent-land store` ops, run in this process: a gate reads the PR through the op
 /// the bash steps call, with its token, its retries and its words.
@@ -175,7 +175,8 @@ impl Ctx {
         }
     }
 
-    /// `agent-queue <args>`, again while the queue's lock is busy.
+    /// `agent-queue <args>`, again while the queue's lock is busy. AQ_PR_PROVEN: the entry's own_item proved the PR is
+    /// the item's before any pr= this writes (agent-queue set's PR claim, src/queue/setlink.rs pr_claim).
     pub fn aq(&self, args: &[&str]) -> Ran {
         self.aq_with(args, &[])
     }
@@ -183,9 +184,10 @@ impl Ctx {
     pub fn aq_with(&self, args: &[&str], env: &[(&'static str, &str)]) -> Ran {
         let mut n = 1;
         loop {
-            let call = env
-                .iter()
-                .fold(crate::queue::TOOL.call(args), |c, (k, v)| c.env(k, v));
+            let call = env.iter().fold(
+                crate::queue::TOOL.call(args).env("AQ_PR_PROVEN", "1"),
+                |c, (k, v)| c.env(k, v),
+            );
             let r = call.run();
             if r.rc != crate::EX_TEMPFAIL || n >= self.tries {
                 return r;
@@ -509,11 +511,7 @@ mod tests {
     /// would otherwise read as an empty fact.
     #[test]
     fn the_entry_hands_over_every_name_read_here() {
-        let read = |f: &str| {
-            let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../");
-            std::fs::read_to_string(format!("{root}{f}")).unwrap()
-        };
-        let entry = read("src/agent-land/agent-land");
+        let entry = include_str!("../../../../agent-land/agent-land");
         let list = entry
             .lines()
             .find_map(|l| l.strip_prefix("GATE_CTX='")?.strip_suffix('\''))
@@ -530,16 +528,16 @@ mod tests {
         sent.sort();
         assert_eq!(asked, sent);
         let shell = [
-            "src/agent-land/lib/checks.sh",
-            "src/agent-land/lib/item.sh",
-            "src/agent-land/lib/overlay.sh",
-            "lib/dotfiles-repos.sh",
-            "lib/plan-phases.sh",
-            "lib/pr-ci.sh",
-            "lib/scratch.sh",
+            entry,
+            include_str!("../../../../agent-land/lib/checks.sh"),
+            include_str!("../../../../agent-land/lib/item.sh"),
+            include_str!("../../../../agent-land/lib/overlay.sh"),
+            include_str!("../../../../../lib/dotfiles-repos.sh"),
+            include_str!("../../../../../lib/plan-phases.sh"),
+            include_str!("../../../../../lib/pr-ci.sh"),
+            include_str!("../../../../../lib/scratch.sh"),
         ]
-        .iter()
-        .fold(entry.clone(), |all, f| all + &read(f));
+        .concat();
         let word = |c: char| c.is_alphanumeric() || c == '_';
         for v in sent {
             let set = shell.lines().any(|l| {

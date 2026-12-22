@@ -25,7 +25,7 @@ pub fn gate(c: &Ctx, said: &str, left: &str, files: &str) -> Gate {
         eprintln!("red-main: {why}, so no red main is read; enqueueing");
         Ok(())
     };
-    if crate::acct::accounts::which("hub-cases").is_none() {
+    if !crate::queue::writers::on_path("hub-cases") {
         return open("no hub-cases on this machine".into());
     }
     let changed = if again {

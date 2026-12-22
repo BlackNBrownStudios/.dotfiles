@@ -49,7 +49,7 @@ pub fn unlisted(key: &str) {
     // the store remote is forge-primary) and has no workflows, so FORGEJO_REPOS cannot list it: the exporter would only
     // add a source that never answers (ar-7236). No row is filed for it; if the store moves onto that host, drop this
     // case and list it.
-    if key.rsplit('/').next() == Some(".agent") {
+    if key.ends_with("/.agent") {
         eprintln!("prs: {key} is the agent store: no CI and off the exporter's forge, so no ledger row is filed");
         return;
     }

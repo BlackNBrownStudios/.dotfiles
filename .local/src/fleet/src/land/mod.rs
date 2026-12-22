@@ -13,6 +13,7 @@ pub mod checks;
 pub mod cli;
 #[cfg(test)]
 mod fake;
+#[cfg(feature = "front")]
 pub mod gate;
 pub mod landing;
 pub mod open_prs;

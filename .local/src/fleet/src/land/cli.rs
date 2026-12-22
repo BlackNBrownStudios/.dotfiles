@@ -23,6 +23,7 @@
 
 use super::body;
 use super::checks;
+#[cfg(feature = "front")]
 use super::gate;
 use super::outage;
 use super::plumb::{self, Forge};
@@ -70,12 +71,13 @@ type Family = (
     fn(&Call) -> Result<i32, String>,
 );
 
-const FAMILIES: [Family; 6] = [
+const FAMILIES: &[Family] = &[
     (&pr::OPS, pr::dispatch),
     (&queue::OPS, queue::dispatch),
     (&checks::OPS, checks::dispatch),
     (&body::OPS, body::dispatch),
     (&outage::OPS, outage::dispatch),
+    #[cfg(feature = "front")]
     (&gate::OPS, gate::dispatch),
 ];
 
