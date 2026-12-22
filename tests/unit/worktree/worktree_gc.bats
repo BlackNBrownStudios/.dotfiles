@@ -757,7 +757,7 @@ pushed_candidate() {
   pr_in_store OPEN
   run wt_state "$WT_ROOT/repo-agent-1"
   assert_success
-  assert_output $'claimed\tqueue item second-checkout (running) has its open PR #7 on this branch'
+  assert_output $'claimed\tqueue item second-checkout (running) has its open PR #7 here'
   run cmd_reap "$WT_ROOT/repo-agent-1"
   assert_failure
   [ -f "$WT_ROOT/repo-agent-1/.git" ]
@@ -769,7 +769,7 @@ pushed_candidate() {
 
 @test "an open PR is a running item's by open_pr:, by a ref with no forge host, or by its Item: line (ar-11305)" {
   pushed_candidate
-  local wt="$WT_ROOT/repo-agent-1" claim='has its open PR #7 on this branch'
+  local wt="$WT_ROOT/repo-agent-1" claim='has its open PR #7 here'
   pr_in_store OPEN
   pr_item running mine "$WT_HOST" 'open_pr: Me/Repo#7'
   run wt_occupied_reason "$wt"
@@ -804,15 +804,46 @@ pushed_candidate() {
   assert_output ''
 }
 
-@test "a PR store that cannot answer claims a branch's tree, and a repo it does not list does not (ar-11305)" {
+@test "a PR store or forge client that cannot answer claims a tree, and a repo it does not list does not (ar-11305)" {
   pushed_candidate
   pr_item running mine "$WT_HOST" 'pr: me/repo#7'
   ss_answer prs.me_repo.rc 1
   run wt_occupied_reason "$WT_ROOT/repo-agent-1"
   assert_failure
-  assert_output 'the PR store could not say whether feat/x has an open PR'
+  assert_output 'the PR store could not say whether it holds an open PR'
   ss_answer prs.me_repo.rc 3
   run wt_occupied_reason "$WT_ROOT/repo-agent-1"
+  assert_success
+  so_checkout_store_key() { return 127; } # fleet-forge is not built
+  run wt_occupied_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output 'the PR store could not say whether it holds an open PR'
+  so_checkout_store_key() { return 1; } # no forge repo
+  run wt_occupied_reason "$WT_ROOT/repo-agent-1"
+  assert_success
+}
+
+@test "a running item's open PR claims a tree on another branch name, by its upstream or its head (ar-11305)" {
+  # agent-land pushes HEAD:refs/heads/<head_ref>, so a slot branch or a detached tree may hold the PR.
+  pushed_candidate
+  local wt="$WT_ROOT/repo-agent-1" claim='queue item mine (running) has its open PR #7 here'
+  pr_item running mine "$WT_HOST" 'pr: me/repo#7'
+  pr_in_store OPEN
+  git -C "$wt" switch --quiet --detach
+  run wt_occupied_reason "$wt"
+  assert_failure
+  assert_output "$claim"
+  # A push the store has not read yet: only the upstream still names the PR.
+  git -C "$wt" switch --quiet -c agent-1-slot
+  git -C "$wt" branch --quiet --set-upstream-to=origin/feat/x
+  HEAD_OID=$(git -C "$MAIN" rev-parse origin/main) pr_in_store OPEN
+  run wt_occupied_reason "$wt"
+  assert_failure
+  assert_output "$claim"
+  # Tracking the default branch says nothing: every fresh cut does, and a PR may have it as its head.
+  git -C "$wt" branch --quiet --set-upstream-to=origin/main
+  ss_answer prs.me_repo.out '[{"number":7,"branch":"main","state":"OPEN","head_sha":"0","items":[]}]'
+  run wt_occupied_reason "$wt"
   assert_success
 }
 

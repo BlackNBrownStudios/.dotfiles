@@ -433,6 +433,15 @@ def store_miss(arg, want, names):
         return f"{arg} is ambiguous in the PR store: {', '.join(sorted(names))}"
 
 
+def store_unread(arg, want, names, synced, listed):
+    """Why the store cannot answer (exit 1) for a repo it holds nothing of, or None: the list has the repo, or neither
+    the list nor the store reads (a fresh machine, a corrupt sync.json). store_miss's exit 3 is for a repo known to be
+    off the list; a missing store read as that let worktree gc reap the tree of an open PR (ar-11305)."""
+    if names or want == "all" or not (want in listed if listed is not None else not synced):
+        return None
+    return f"{arg}: no PRs synced yet ({PRS_SYNC})"
+
+
 def read_store(name, entry, t, stale_ok, down):
     """-> ({key: last row} or None, [why it is unread], [how old it is]) for one stored repo: one past STALE is unread,
     unless stale_ok, which reads it and says its age (prs --stale-ok). DOWN (pass_down) keeps even stale_ok from it:
@@ -486,6 +495,9 @@ def prs(argv, t):
         names = sorted(k for k in synced if listed is None or k.lower() in listed)
     else:
         names = stored_names(synced, want, listed)
+    unread = store_unread(argv[0], want, names, synced, listed)
+    if unread:
+        return 1, "", unread
     miss = store_miss(argv[0], want, names)
     if miss:
         return 3, "", miss

@@ -286,7 +286,7 @@ wt_queue_items() {
 
 # wt_queue_claim <path> -- print why the queue owns <path>; rc 1 when it does not. A running item
 # of this host (wt_queue_items) owns the tree its `session:` (`<server>:<name>`, or a bare name)
-# names, and the tree on the branch of its open PR (wt_pr_claim). A queue it cannot read claims the
+# names, and the tree its open PR is checked out in (wt_pr_claim). A queue it cannot read claims the
 # tree too: a reaper that fails open is the bug this check exists for. A review item claims nothing:
 # its PR head is pushed, its lander works in `gh pr checkout`, and restore brings back running items
 # only; review items held 13 of hp-victus's 66 dotfiles trees with no session (2026-12-15).
@@ -304,23 +304,34 @@ wt_queue_claim() {
   wt_pr_claim "$1" "$items"
 }
 
-# wt_pr_claim <path> <items> -- print which of <items> (wt_queue_items) has its open PR on <path>'s
-# branch; rc 1 when none. An item owns a PR as agent-land reads it: its `pr:` or `open_pr:` names it,
-# or the PR's body has its `Item:` line. A ref may leave out the forge host the store's key carries.
+# wt_pr_claim <path> <items> -- print which of <items> (wt_queue_items) has its open PR checked out in
+# <path>; rc 1 when none. The PR's branch is <path>'s own, or the one it pushes to (its upstream, never
+# the default branch, which every fresh cut tracks), or its head is HEAD: agent-land pushes
+# `HEAD:refs/heads/<head_ref>`, so a slot branch or a detached tree may hold a PR of another name. An
+# item owns a PR as agent-land reads it: its `pr:` or `open_pr:` names it, or the PR's body has its
+# `Item:` line. A ref may leave out the forge host the store's key carries.
 # Why: a session homed in another repo works in this tree only between its commands, so nothing sits
 # in it, and gc reaped platform-ar-11288 as landed while platform#1945 was open (ar-11305). Read from
-# the PR store, a repo's last rows when its forge fails to sync (--stale-ok); a store that cannot
-# answer claims the tree, as an unreadable queue does. A PR opened since the last sync (10 minutes)
-# is not seen yet.
+# the PR store, a repo's last rows when its forge fails to sync (--stale-ok); a store or a forge
+# client that cannot answer claims the tree, as an unreadable queue does. A PR opened since the last
+# sync (10 minutes) is not seen yet.
 wt_pr_claim() {
-  local branch key rows prs rc=0
-  [ -e "$1/.git" ] && branch=$(git -C "$1" symbolic-ref --short -q HEAD) || return 1
-  key=$(so_checkout_store_key "$1" 2>/dev/null) && [ -n "$key" ] || return 1
-  rows=$(pr_store "$key" --state open --branch "$branch" --stale-ok 2>/dev/null) || rc=$?
-  [ "$rc" -ne 3 ] || return 1 # a repo the store does not list
-  if [ "$rc" -ne 0 ] || ! prs=$(jq -r --arg b "$branch" '.[] | select(.state == "OPEN" and .branch == $b)
+  local head branch up main key rows prs rc=0
+  [ -e "$1/.git" ] && head=$(git -C "$1" rev-parse --verify --quiet HEAD) || return 1
+  branch=$(git -C "$1" symbolic-ref --short -q HEAD) || branch=''
+  up=$(git -C "$1" rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null) || up=''
+  up=${up#*/}
+  if [ -n "$up" ] && main=$(wt_main_repo "$1") && [ "$up" = "$(wt_default_branch "$main")" ]; then up=''; fi
+  key=$(so_checkout_store_key "$1" 2>/dev/null) || rc=$?
+  [ "$rc" -ne 1 ] || return 1 # no forge repo, so no PR
+  if [ "$rc" -eq 0 ]; then
+    rows=$(pr_store "$key" --state open --stale-ok 2>/dev/null) || rc=$?
+    [ "$rc" -ne 3 ] || return 1 # a repo the store does not list
+  fi
+  if [ "$rc" -ne 0 ] || ! prs=$(jq -r --arg b "$branch" --arg u "$up" --arg h "$head" '.[]
+      | select(.state == "OPEN" and (.head_sha == $h or (.branch | . != null and . != "" and (. == $b or . == $u))))
       | "\(.number)\t\(.items // [] | join(" "))"' <<<"$rows" 2>/dev/null); then
-    printf 'the PR store could not say whether %s has an open PR\n' "$branch"
+    printf 'the PR store could not say whether it holds an open PR\n'
     return 0
   fi
   [ -n "$prs" ] || return 1
@@ -335,7 +346,7 @@ wt_pr_claim() {
         repo = "/" tolower(r[1])
         if (substr(key, length(key) - length(repo) + 1) == repo) n = r[2]
       }
-      if (n != "") { printf "queue item %s (running) has its open PR #%s on this branch\n", $1, n; found = 1; exit }
+      if (n != "") { printf "queue item %s (running) has its open PR #%s here\n", $1, n; found = 1; exit }
     }
     END { exit !found }
   ' <(printf '%s\n' "$prs") <(printf '%s\n' "$2")
