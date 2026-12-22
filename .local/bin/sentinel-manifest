@@ -112,8 +112,9 @@ shepherd-stuck and provider-status paged on one bad pass 12 times in 72h and cle
 (ar-10734). `confirm: 1` is for a probe that would not read the same fault twice (a counter that grew
 since the last pass, a window shorter than two intervals) or that repeats the check itself, and
 `validate --strict` requires a `confirm_why:` that says which. It refuses `confirm: 1` on a probe of a store
-synced between machines (~/.agent, ~/.notes, or a CLI that reads them: SYNCED_STORE), whatever the reason: a
-write still in transit reads red once. A probe of recent events there takes a window longer than two intervals.
+synced between machines (the agent store, the notes, or a CLI that reads them: SYNCED_STORE), whatever the
+reason: a write still in transit reads red once. A probe of recent events there takes a window longer than
+two intervals.
 
 `evidence_lines: <n>` is optional: how many lines of a tripped probe's output the loop keeps in
 `<watch>.out`, the evidence triage reads, in place of SENTINEL_OUT_LINES (40). A watch whose evidence is one
@@ -986,8 +987,8 @@ def loopback_errors(doc):
     ] if hosts else []
 
 
-# A probe of a store every machine writes and store-sync carries (~/.agent, ~/.notes), by the CLI that reads
-# it or by its path.
+# A probe of a store every machine writes and store-sync carries (the agent store, the notes), by the CLI
+# that reads it or by its path.
 SYNCED_STORE = re.compile(
     r"(?<![\w.-])(?:agent-(?:queue|ask|hold)|fleet-(?:bench|dispatch)"
     r"|kblab\s+(?:item|ask|hold|board|bench)|notes\s+(?:board|ptask))(?![\w-])"
