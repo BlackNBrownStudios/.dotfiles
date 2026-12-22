@@ -81,23 +81,28 @@ unhashed() { grep -hE '^ +(key|restore-keys): cargo-target-' "$@" | grep -vF "'t
 }
 
 # hosted_save <action>: each step the cargo-cache action runs for a save off the registry: the action it
-# uses, then whether a missing key fails it
+# uses, its key, whether a missing key fails it, and whether it runs for a key of the run alone
 hosted_save() {
   python3 -I -c 'import sys, yaml
+off = "steps.reg.outcome == \x27skipped\x27 && inputs.mode == \x27save\x27"
 for s in yaml.safe_load(open(sys.argv[1]))["runs"]["steps"]:
-    if s.get("if") == "steps.reg.outcome == \x27skipped\x27 && inputs.mode == \x27save\x27":
+    if s.get("if", "").startswith(off):
         w = s["with"]
-        print(s["uses"], w["key"], w.get("lookup-only", False), w.get("fail-on-cache-miss", False))' "$1"
+        print(s["uses"], w["key"], w.get("lookup-only", False), w.get("fail-on-cache-miss", False), s["if"][len(off):] or "every key")' "$1"
 }
 
-@test "a save that failed on the Actions cache fails its step, as one on the registry does (ar-11057)" {
-  # actions/cache/save only warns, so the job that saves stayed green and a failed-jobs rerun could not recover.
+@test "a handoff's save that failed on the Actions cache fails its step, a shared key's does not (ar-11057)" {
+  # actions/cache/save only warns, so the job that saves stayed green and a failed-jobs rerun could not
+  # recover. Two runs saving one shared key at once is no fault: the second finds it reserved, not saved.
   CC="$BATS_TEST_DIRNAME/../../.github/actions/cargo-cache/action.yml"
   run hosted_save "$CC"
   assert_success
-  assert_output "$(printf '%s\n' 'actions/cache/save@v4 ${{ inputs.key }} False False' 'actions/cache/restore@v4 ${{ inputs.key }} True True')"
-  # Negative control: a lookup that lets a missing key pass reads False.
+  assert_output "$(printf '%s\n' 'actions/cache/save@v4 ${{ inputs.key }} False False every key' 'actions/cache/restore@v4 ${{ inputs.key }} True True  && contains(inputs.key, github.run_id)')"
+  # Negative controls: a lookup that lets a missing key pass, and one that runs for a shared key.
   sed '/fail-on-cache-miss: true/d' "$CC" >"$BATS_TEST_TMPDIR/warns.yml"
   run hosted_save "$BATS_TEST_TMPDIR/warns.yml"
-  assert_line 'actions/cache/restore@v4 ${{ inputs.key }} True False'
+  assert_line --partial 'actions/cache/restore@v4 ${{ inputs.key }} True False'
+  sed 's/ && contains(inputs.key, github.run_id)//' "$CC" >"$BATS_TEST_TMPDIR/shared.yml"
+  run hosted_save "$BATS_TEST_TMPDIR/shared.yml"
+  assert_line 'actions/cache/restore@v4 ${{ inputs.key }} True True every key'
 }

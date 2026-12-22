@@ -78,9 +78,10 @@ runs:
       with:
         path: ${{ steps.paths.outputs.list }}
         key: ${{ inputs.key }}
-    # actions/cache/save only warns when it fails. A failed save fails the step here as it does on the
-    # registry, so a failed-jobs rerun runs the job that saves, not only the one that found no copy.
-    - if: steps.reg.outcome == 'skipped' && inputs.mode == 'save'
+    # actions/cache/save only warns when it fails. For a key of this run alone (a handoff) a failed save
+    # fails the step here, as on the registry, so a failed-jobs rerun runs the job that saves. A shared
+    # key is left out: a second run saving it meanwhile only warns too, and its copy is not there yet.
+    - if: steps.reg.outcome == 'skipped' && inputs.mode == 'save' && contains(inputs.key, github.run_id)
       uses: actions/cache/restore@v4
       with:
         path: ${{ steps.paths.outputs.list }}
