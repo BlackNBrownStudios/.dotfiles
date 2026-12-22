@@ -14,8 +14,8 @@
 // line by `inbox-drop` (`notes ptask <p> --exact inbox drop`, from its sheet's owner; no why stamps `none given`). Each project with lines or switched off carries its `#inbox/off`
 // switch, written by the action table's row project-switch, the writer Settings uses. A line with no kept answer
 // changes only after Propose keeps one; a line no dry run or apply reads (its project switched off,
-// or on an agent sheet) still permits Edit and Drop. Dropped lists the saved entries and restores
-// them through the same CLI action table.
+// or on an agent sheet) still permits Edit and Drop. Dropped lists the saved entries, the
+// captures' too (`captures-restore`, `notes inbox restore`), and restores them through the same CLI action table.
 
 // The quiet wait before a pushed event re-reads the review: a UI debounce, not a poll. The outbox
 // autosaves every 1.5s while typing and each save is an event. The kinds below are the ones that drop
@@ -71,10 +71,10 @@ const triDropped = tblTab({
 const triTable = () => triMode() === "dropped" ? triDropped : tri;
 const triRead = () => triTable().refresh();
 const triSaid = () => tri.said ? (tri.said.ok ? `<div class="cline muted">${esc(tri.said.text)}</div>` : errPanel(tri.said.text)) : "";
-const triPlace = (l) => triOutbox(l) ? {} : { project: l.from, owner: l.owner || "", ...(l.profile ? { profile: l.profile } : {}) };
+const triPlace = (l) => l.owner == null ? {} : { project: l.from, owner: l.owner || "", ...(l.profile ? { profile: l.profile } : {}) };
 
 function triDroppedBody(d) {
-  if (!d.rows.length) return tblEmpty(d.table, "No dropped lines remain in the outbox or project inboxes.");
+  if (!d.rows.length) return tblEmpty(d.table, "No dropped lines remain in the outbox, the project inboxes or the captures.");
   const cols = d.table.columns.map((c) => c.key).filter((k) => TRI_DROPPED_COLS[k]);
   const rows = d.rows.map((l, i) => {
     const cell = { text: `${esc(shownFull(l.text))} <button type="button" class="btn sm" data-t="restore" data-i="${i}"${triPend(`restore:${l.raw}`)}>Restore</button>`, from: triFrom(l), profile: esc(l.profile), owner: esc(l.owner || ""), day: esc(l.day || ""), why: esc(shownFull(l.why)), by: esc(l.by) };
@@ -85,11 +85,14 @@ function triDroppedBody(d) {
 // Each row's line (hub_core::intake_review `Line`) is its `detail`.
 const triRows = () => (tri.data?.rows || []).map((r) => r.detail).filter(Boolean);
 
-// An outbox line has no owner; a project's line names the owner of the sheet it waits on
-// (hub_core intake_review `owner`), so a project that happens to be named `outbox` is still a project.
-const triOutbox = (l) => l.owner == null;
+// An outbox or captures line has no owner, and its `from` is the store; a project's line names the
+// owner of the sheet it waits on (hub_core intake_review `owner`), so a project that happens to be
+// named `outbox` is still a project. The store leads the action's name (`captures-restore`).
+const triStore = (l) => l.owner == null ? l.from : "inbox";
+const triOutbox = (l) => triStore(l) === "outbox";
+const triWhere = (l) => l.owner == null ? `the ${l.from}` : `${l.from}'s inbox`;
 const triPend = (id, off = false) => pendingAttrs(`tri:${id}`, { lock: "tri", off });
-const triFrom = (l) => (triOutbox(l) ? `<span class="muted">outbox</span>` : `<a class="wl" href="${hrefTo("project", l.from)}">${esc(l.from)}</a>`);
+const triFrom = (l) => (l.owner == null ? `<span class="muted">${esc(l.from)}</span>` : `<a class="wl" href="${hrefTo("project", l.from)}">${esc(l.from)}</a>`);
 
 function triLine(l, i, opts, cols = Object.keys(TRI_COLS)) {
   const says = l.off ? `${shownFull(l.held) || "inbox off"}: no sweep reads it` : shownFull(l.says) || "no kept answer yet: Propose keeps one";
@@ -198,10 +201,10 @@ const TRI_ACTS = {
   edit(l) {
     const to = prompt("Edit the line:", l.written || shownFull(l.text));
     if (to == null || !to.trim()) return null;
-    return [triOutbox(l) ? "outbox-edit" : "inbox-edit", { target: l.raw, ...triPlace(l), to: to.trim(), confirm: true }];
+    return [`${triStore(l)}-edit`, { target: l.raw, ...triPlace(l), to: to.trim(), confirm: true }];
   },
   restore(l) {
-    return [triOutbox(l) ? "outbox-restore" : "inbox-restore", { target: l.raw, ...triPlace(l) }, `Restore "${shownFull(l.text)}" to ${triOutbox(l) ? "the outbox" : `${l.from}'s inbox`}?`];
+    return [`${triStore(l)}-restore`, { target: l.raw, ...triPlace(l) }, `Restore "${shownFull(l.text)}" to ${triWhere(l)}?`];
   },
   file(l) {
     const rows = prompt("File as: the row's words with its tags (empty files the line as it reads).", l.written);
@@ -220,11 +223,9 @@ const TRI_ACTS = {
   sheet: (l) => ["intake-change", { target: l.hash, action: "file", lane: "human" }],
   drop(l) {
     // The prompt is the drop's one ask: OK with no words drops it with no why.
-    const where = triOutbox(l) ? "the outbox" : `${l.from}'s inbox`;
-    const why = prompt(`Drop "${shownFull(l.text)}" from ${where}? Why (optional):`, "");
+    const why = prompt(`Drop "${shownFull(l.text)}" from ${triWhere(l)}? Why (optional):`, "");
     if (why == null) return null;
-    if (triOutbox(l)) return ["outbox-drop", { target: l.raw, why: why.trim(), confirm: true }];
-    return ["inbox-drop", { target: l.raw, ...triPlace(l), why: why.trim(), confirm: true }];
+    return [`${triStore(l)}-drop`, { target: l.raw, ...triPlace(l), why: why.trim(), confirm: true }];
   },
 };
 
