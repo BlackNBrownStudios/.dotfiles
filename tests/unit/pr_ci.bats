@@ -271,8 +271,8 @@ $(idjob lint SUCCESS 50461303789 12 2026-12-18T10:00:00Z 2026-12-18T10:01:00Z)")
   assert_output 'FAIL false 3,3,-'
 }
 
-# The cut line is the runner's for tests.yml's fast shard step at its guard, and no other step's (ar-10263).
-@test "PR_CI_PULL_CUT names the fast shard step at its own timeout-minutes, and no other step" {
+# The cut line is the runner's for tests.yml's fast shard step at its guard, not a checkout's (ar-10263).
+@test "PR_CI_PULL_CUT names the fast shard step at its own timeout-minutes, not a checkout step" {
   local min
   min=$(python3 -I -c 'import sys, yaml
 job = yaml.safe_load(open(sys.argv[1]))["jobs"]["fast"]
@@ -282,6 +282,47 @@ print(next(s for s in job["steps"] if s.get("name") == "Fast tier shard")["timeo
   # NEGATIVE CONTROL: a checkout stall's timeout, kept beside a bats red that adds no line, is not a cut
   run jq -rn --arg m "The action 'Run actions/checkout@v4' has timed out after 2 minutes." '$m | test($ENV.PR_CI_PULL_CUT)'
   assert_output false
+}
+
+# ar-11163: the fleet fronts' upload cut at its guard read as a code red, so fleet-dispatch never reran it. The
+# line is built from tests.yml's own step, so a rename or a lost guard fails here.
+@test "PR_CI_PULL_CUT names the fleet fronts' upload step at its own timeout-minutes, by its own name" {
+  local min name
+  read -r min name < <(python3 -I -c 'import sys, yaml
+for j in yaml.safe_load(open(sys.argv[1]))["jobs"].values():
+    for s in j.get("steps", []):
+        if s.get("uses", "").startswith("actions/upload-artifact@") and s["with"]["name"] == "fleet-bin":
+            print(s.get("timeout-minutes"), s.get("name") or "Run " + s["uses"])' "$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml")
+  [[ "$min" =~ ^[0-9]+$ ]] || fail "the fleet-bin upload has no timeout-minutes: $min $name"
+  run jq -rn --arg m "The action '$name' has timed out after $min minutes." '$m | test($ENV.PR_CI_PULL_CUT)'
+  assert_output true
+  # NEGATIVE CONTROL: an unnamed step reads by its action, which every other upload shares
+  run jq -rn --arg m "The action 'Run actions/upload-artifact@v4' has timed out after $min minutes." '$m | test($ENV.PR_CI_PULL_CUT)'
+  assert_output false
+}
+
+@test "pr_ci_steps: the fleet fronts' upload cut at its guard is a rerunnable cut, the hook's line beside it or not" {
+  local pr cut="The action 'Upload the fronts' has timed out after 2 minutes."
+  local hook='Executing the custom container implementation failed. Please contact your self hosted runner administrator.'
+  pr=$(jq -sc '{statusCheckRollup: .}' <<<"$(idjob 'fleet front binaries' FAILURE 7 21 2026-12-22T10:00:00Z 2026-12-22T10:03:00Z)
+$(idjob gate FAILURE 7 22 2026-12-22T10:03:05Z 2026-12-22T10:03:09Z)")
+  steps 21 success success failure
+  steps 22 success failure
+  ann 22 'a shell tests job ended failure'
+  ann 21 "$cut"
+  run stepped <<<"$pr"
+  assert_output 'FAIL true 3,2'
+  # a pool pod leaves the hook's line beside the runner's: still the cut, under PR_CI_HOOK_CUT_S
+  ann 21 "$cut" "$hook"
+  run stepped <<<"$pr"
+  assert_output 'FAIL true 3,2'
+  # NEGATIVE CONTROL: the hook's line alone on a job this short, or a test failure beside the cut, is the code's
+  ann 21 "$hook"
+  run stepped <<<"$pr"
+  assert_output 'FAIL false 3,2'
+  ann 21 "$cut" "$hook" 'not ok 3 a pane keeps its title'
+  run stepped <<<"$pr"
+  assert_output 'FAIL false 3,2'
 }
 
 @test "pr_ci_steps: a Forgejo job, a status and not a PR's JSON pass through or fail, never a gh read" {

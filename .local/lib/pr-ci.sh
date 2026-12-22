@@ -34,8 +34,8 @@
 # A FAILURE that carries pullCut (pr_ci_steps adds it) is a cut too: every failure annotation of the job is
 # PR_CI_PULL_CUT's, the test image the registry did not serve, so the job stopped before any test ran (PR 5268
 # run 48233639630 spent fix-ci tries on it, ar-8724), or the fast shard's test step cut at its own
-# timeout-minutes, its tests' guard since the job's stopped counting the pod's start and stop (ar-10263), or
-# the same cut on an ARC pod, which ends with PR_CI_HOOK_CUT's line alone and no runner "timed out" line, and only
+# timeout-minutes, its tests' guard since the job's stopped counting the pod's start and stop (ar-10263), or the
+# fleet fronts' upload step cut at its own (ar-11163), or the same cut on an ARC pod, which ends with PR_CI_HOOK_CUT's line alone and no runner "timed out" line, and only
 # when the job ran PR_CI_HOOK_CUT_S or longer (ar-10623: #6377 run 50461303789, shards 16/64 and 20/64 at 600 s).
 # pull_cut is that reading.
 # red_runs -> the Actions run ids of the red checks, comma-separated, - for none (what a rerun reruns).
@@ -57,13 +57,15 @@ export REVIEW_CONTEXT=review
 export PR_CI_REGATE="${PR_CI_REGATE-^re-gate: }"
 # PR_CI_PULL_CUT: an ERE over a red job's failure annotations that marks the red as the runners': the
 # test-image action's (.github/actions/test-image) line when a pool pod's pull of the image ran out its cap,
-# or the runner's line (actions/runner StepsRunner.cs) for tests.yml's `Fast tier shard` step cut at its
-# timeout-minutes, that step alone: a checkout stall's line stays beside a bats red, which adds no line of
-# its own (unit/pr_ci.bats pins the name). Empty: off.
-export PR_CI_PULL_CUT="${PR_CI_PULL_CUT-^(registry did not serve .* [(]cap [0-9]+ s[)]|The action 'Fast tier shard' has timed out after [0-9]+ minutes[.]\$)}"
+# or the runner's line (actions/runner StepsRunner.cs) for a tests.yml step cut at its timeout-minutes: `Fast tier
+# shard`, or `Upload the fronts` (queue-bin's fleet-bin upload, ar-11163). Those steps by name, not any step: a
+# checkout stall's line stays beside a bats red, which adds no line of its own (unit/pr_ci.bats pins the names).
+# Empty: off.
+export PR_CI_PULL_CUT="${PR_CI_PULL_CUT-^(registry did not serve .* [(]cap [0-9]+ s[)]|The action '(Fast tier shard|Upload the fronts)' has timed out after [0-9]+ minutes[.]\$)}"
 # PR_CI_HOOK_CUT: an ERE over a red job's failure annotations, the k8s container hook's line when the exec into the
-# job pod is cut. It names no step and any failed exec of a pod can produce it, so alone it is no verdict: it counts
-# as a cut (pullCut "hook") only for a job that ran PR_CI_HOOK_CUT_S seconds or more, the fast shard step's guard
+# job pod is cut. Beside a PR_CI_PULL_CUT line it is that cut's echo and the job is a cut (a pool pod leaves it
+# beside the runner's own line). It names no step and any failed exec of a pod can produce it, so alone it is no
+# verdict: it counts as a cut (pullCut "hook") only for a job that ran PR_CI_HOOK_CUT_S seconds or more, the fast shard step's guard
 # (tests.yml SHARD_GUARD, 600), which a script failing on its own does not reach with that line alone. Empty: off.
 export PR_CI_HOOK_CUT="${PR_CI_HOOK_CUT-^Executing the custom container implementation failed[.]( Please contact your self hosted runner administrator[.])?\$}"
 export PR_CI_HOOK_CUT_S="${PR_CI_HOOK_CUT_S-600}"
@@ -108,7 +110,8 @@ pr_ci_steps() {
       p=$(set -o pipefail; pr_ci_failures "$1" "$id" |
         jq -r 'def one(re): length > 0 and all((contains("\n") | not) and test(re));
           if one($ENV.PR_CI_PULL_CUT) then "true"
-          elif ($ENV.PR_CI_HOOK_CUT // "") != "" and one($ENV.PR_CI_PULL_CUT + "|" + $ENV.PR_CI_HOOK_CUT) then "hook"
+          elif ($ENV.PR_CI_HOOK_CUT // "") != "" and one($ENV.PR_CI_PULL_CUT + "|" + $ENV.PR_CI_HOOK_CUT)
+          then if any(test($ENV.PR_CI_PULL_CUT)) then "true" else "hook" end
           else "false" end') || { p=unread unread=1; }
     fi
     m+="$id $n $p"$'\n'
