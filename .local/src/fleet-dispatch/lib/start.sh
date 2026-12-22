@@ -963,14 +963,19 @@ doc_ask_brief() {
 # own_parked_pr's fix or land stamp dropped (pr_owner_drop): that stamp named the PR while it was open, so the run would
 # be briefed to land a merged PR. Any other refusal (a start that won the race) leaves the stamps. Why: p158's #6342
 # merged at a3f450f1 as a partial, and two starts briefed "in conflict at 6df3beb69c" from its stale land_tries (ar-10647).
+# A partial goes by every PR it still waits on (partial_waits_on), as its open one may be in open_pr: alone and its try names
+# that one: until all of them merged it returns 1 with the stamps kept, or no try would ever count to its limit (ar-11355).
 STALE_TRY_JQ='(.partial // "") != "" and ((.fix_tries // "") + (.land_tries // "")) != ""'
 # The close of a red watch item rechecks its watch under the Sentinel pass lock, so it waits REAP_WATCH_WAIT_S for
 # that lock, not the loop's 600 s, the wait reap_close_ok uses; busy, the item stays queued for the next pass and no
 # session starts on its merged PR. Why: a kick held the dispatch lock 10 min per close while a 22 min Sentinel pass
 # ran, and every dispatch pass beside it was a NOOP (2026-11-29).
 start_merged() {
-  local info state oid rc=0 wait=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S} was=$(jq -r '.merged // ""' <<<"$2")
+  local info state oid rest rc=0 wait=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S} was=$(jq -r '.merged // ""' <<<"$2")
   [ -n "$(jq -r '.pr // ""' <<<"$2")" ] && ! jq -e '(.tags // "") | split(" ") | index("validate")' <<<"$2" >/dev/null || return 1
+  if [ "$(jq -r '.partial // ""' <<<"$2")" = yes ] && rest=$(partial_waits_on "$2"); then
+    info=$(item_pr_state "$1" "$(jq -c --arg r "$rest" '.pr = $r' <<<"$2")") && [[ $info == 'MERGED '* ]] || return 1
+  fi
   info=${3:-$(item_pr_state "$1" "$2")} || return 1
   read -r state oid _ <<<"$info"; oid=${oid#-} oid=${oid//,/ }
   [ "$state" = MERGED ] && [ -n "$oid" ] && own_record "$1" "$2" || return 1
