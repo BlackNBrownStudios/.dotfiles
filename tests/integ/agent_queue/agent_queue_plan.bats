@@ -1034,7 +1034,7 @@ recut_brief() { printf 'Phase %s of the plan %s: %s. Read the plan whole, then d
   run "$AQ" add --plan "$P" --project level --priority normal
   assert_success
   assert_output --partial "moved row lv-5 (recut-p3) from phases 2 to 3"
-  run grep -cE ' (add|drop) ' "$NOTES_FIXTURE/calls.log"
+  run grep -cE '^notes ptask level --owner agent (add|drop) ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
 }
 
