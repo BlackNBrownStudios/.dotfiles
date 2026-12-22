@@ -171,7 +171,7 @@ rust_job() { sed -n '/^  rust:$/,/^  [a-z][a-z-]*:$/p' "$1"; }
   run grep -cxF -- "$want" "$WF"
   assert_output 1
   # The image job names the pool only beside its image, so a --failed rerun reusing both agrees.
-  run grep -cxF -- "      job-pod: \${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref != '' && vars.LINUX_RUNNER_JOB_POD || '' }}" "$WF"
+  run grep -cxF -- "      job-pod: \${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref != '' && (github.event_name == 'merge_group' && vars.LINUX_RUNNER_QUEUE_JOB_POD || vars.LINUX_RUNNER_JOB_POD) || '' }}" "$WF"
   assert_output 1
   # Negative control: a fallback that drifted from the &pool choice is not the anchor's.
   sed "/^    runs-on: &job-pod /s/ubuntu-24.04/ubuntu-22.04/" "$WF" >"$BATS_TEST_TMPDIR/drift.yml"
@@ -331,6 +331,7 @@ job_pod_faults() {
     function done() { if (jp) { if (out == "") print job ": no job container from the image job"; if (!waits) print job ": does not need the image job" } }
     /^  [A-Za-z0-9_-]+:$/ { done(); job = $1; sub(/:$/, "", job); jp = 0; out = ""; waits = 0; next }
     /^    runs-on: [&*]job-pod( |$)/ { jp = 1 }
+    /^    runs-on: .*needs\.image\.outputs\.job-pod != / { jp = 1 }
     /^    container: [&*]job-image$/ { out = "job-image" }
     /^      image: \$\{\{ needs\.image\.outputs\.[a-z]+-image \}\}$/ { out = $0; sub(/.*outputs\./, "", out); sub(/ .*/, "", out) }
     /^    needs:.*(\[|[ ,])image([],]|$)/ { waits = 1 }
@@ -344,7 +345,7 @@ job_pod_faults() {
 @test "a job on the job pod runs in the image job's image and loads it only when there is none" {
   run runs_on "$WF"
   run awk '$2 ~ /^[&*]job-pod$/ { print $1 }' <<<"$output"
-  assert_output "$(printf '%s\n' fast fast-again queue-bin queue-bin-base notes-bin notes lint)"
+  assert_output "$(printf '%s\n' fast fast-again queue-bin-base notes-bin notes lint)"
   run job_pod_faults "$WF"
   assert_success
   assert_output ''
@@ -405,6 +406,35 @@ shard_step() { awk '/^      - name: Fast tier shard$/ { s = 1 } s && /^        r
   run sed -n '/^  skills:$/,/^  [a-z]/{/^      runs-on: /p}' "$WF"
   assert_success
   [[ "$output" == *"$cond && vars.LINUX_RUNNER_LIGHT"* ]] || fail "skills runs-on is not the anchor's choice ($cond): $output"
+}
+
+# queue_faults <workflow>...: a read of a queue variable that a run other than merge_group could take, or that
+# has no fallback; and in tests.yml, a job that must stay on the home pool reading one
+queue_faults() {
+  local f
+  for f in "$@"; do
+    sed "s/github\.event_name == 'merge_group' && vars\.LINUX_RUNNER_QUEUE\(_JOB_POD\)\{0,1\} ||//g" "$f" |
+      grep -E '^[^#]*vars\.LINUX_RUNNER_QUEUE' | sed 's/^ *\(.\{40\}\).*/reads a queue variable outside merge_group: \1/'
+  done
+  # A queue run's rust and queue-bin need the LAN registry's cargo cache, and queue-bin saves to it.
+  awk '/^  [A-Za-z0-9_-]+:$/ { job = substr($1, 1, length($1) - 1) }
+    (job == "rust" || job == "queue-bin") && /^    runs-on: .*LINUX_RUNNER_QUEUE/ { print job ": follows the queue variable" }' "$1"
+}
+
+@test "only a merge_group run takes the queue runner variables, and unset they fall back (hc-2329)" {
+  local wfdir="$BATS_TEST_DIRNAME/../../.github/workflows" n
+  run queue_faults "$WF" "$wfdir/fleet-agent.yml"
+  assert_output ''
+  # &pool, the job-pod fallback, the job-pod name, ui and the skills call read them.
+  n=$(grep -cE "github\.event_name == 'merge_group' && vars\.LINUX_RUNNER_QUEUE(_JOB_POD)? \|\| " "$WF")
+  [ "$n" = 5 ] || fail "$n lines of tests.yml read a queue variable, not 5"
+  # Negative controls: a pull request reading the queue variable, and queue-bin sent after it.
+  sed "0,/github.event_name == 'merge_group' && vars.LINUX_RUNNER_QUEUE || /s//vars.LINUX_RUNNER_QUEUE || /" "$WF" >"$BATS_TEST_TMPDIR/all.yml"
+  run queue_faults "$BATS_TEST_TMPDIR/all.yml"
+  assert_output --partial 'reads a queue variable outside merge_group'
+  sed '/^  queue-bin:$/,/^    runs-on: /s/^    runs-on: .*/    runs-on: ${{ vars.LINUX_RUNNER_QUEUE }}/' "$WF" >"$BATS_TEST_TMPDIR/qb.yml"
+  run queue_faults "$BATS_TEST_TMPDIR/qb.yml"
+  assert_output --partial 'queue-bin: follows the queue variable'
 }
 
 # host_installs <dir>: workflow and action lines that put a tool on the runner itself, outside a
@@ -1274,8 +1304,8 @@ print([(s["name"], s["with"]["name"]) for s in steps if s.get("if") == sys.argv[
   assert_output "[('Save the front binaries', 'fleet-bin')]"
   run grep -cxF "$FLEET_BIN_SAVE" "$wf"
   assert_output 1
-  # &pool sends every event but a fork's pull request to vars.LINUX_RUNNER_LIGHT; SHARD_FORK is set for a pull request alone, so a queue run's fast shards take the CI_HOSTED_CAP split.
-  run grep -c "runs-on: &pool \${{ fromJSON((github.event_name != 'pull_request' ||" "$wf"
+  # &pool sends every event but a fork's pull request to vars.LINUX_RUNNER_LIGHT, a queue run to LINUX_RUNNER_QUEUE when set; SHARD_FORK is set for a pull request alone, so a queue run's fast shards take the CI_HOSTED_CAP split.
+  run grep -c "runs-on: &pool \${{ fromJSON(github.event_name == 'merge_group' && vars.LINUX_RUNNER_QUEUE || (github.event_name != 'pull_request' ||" "$wf"
   assert_output 1
   run grep -c "^      SHARD_FORK: \${{ github.event_name == 'pull_request' &&" "$wf"
   assert_output 1

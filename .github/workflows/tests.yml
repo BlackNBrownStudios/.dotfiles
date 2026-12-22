@@ -56,7 +56,8 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
   # The merge queue (ruleset on main, plan toasty-spindle P4): a queued PR's run tests main plus the
-  # PRs ahead of it plus this one, and `gate` is its verdict. Its jobs take &pool, except the fast
+  # PRs ahead of it plus this one, and `gate` is its verdict. Its jobs take &pool (LINUX_RUNNER_QUEUE when set; rust and
+  # queue-bin stay on the home pool), except the fast
   # shards, which still go hosted first up to CI_HOSTED_CAP as a same-repo PR's do (SHARD_FORK is
   # empty here). agent-land's enqueue (gh pr merge --auto) needs the repo's allow_auto_merge on. It
   # picks against the group's base (the pick base step; fail-before and the shape and secret checks are a pull request's alone), queue-guard first refuses a fork head, and it saves no cache: its ref is a
@@ -154,8 +155,8 @@ jobs:
   queue-guard:
     name: merge queue fork guard
     if: github.event_name == 'merge_group'
-    # The pool's one definition, here because this is the first job; a merge queue run reads the pool.
-    runs-on: &pool ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"') }}
+    # The pool's one definition, here because this is the first job; a merge queue run takes LINUX_RUNNER_QUEUE when set.
+    runs-on: &pool ${{ fromJSON(github.event_name == 'merge_group' && vars.LINUX_RUNNER_QUEUE || (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"') }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -758,7 +759,7 @@ jobs:
       job-image: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref || '' }}
       editors-image: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.editors.outputs.ref || '' }}
       rust-image: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.rust.outputs.ref || '' }}
-      job-pod: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref != '' && vars.LINUX_RUNNER_JOB_POD || '' }}
+      job-pod: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref != '' && (github.event_name == 'merge_group' && vars.LINUX_RUNNER_QUEUE_JOB_POD || vars.LINUX_RUNNER_JOB_POD) || '' }}
       sweep: ${{ env.SWEEP }}
       week: ${{ steps.week.outputs.week }}
     # The one place that decides a drift sweep: the 04:17 schedule run and a manual run. The seed
@@ -894,7 +895,7 @@ jobs:
     needs: [weights, image, queue-bin]
     if: ${{ !cancelled() && needs.weights.result == 'success' && needs.image.result == 'success' && needs.queue-bin.result == 'success' }}
     # lint shares this anchor and has no matrix: there matrix.runner is null, never 'hosted', so it keeps the pool route.
-    runs-on: &job-pod ${{ fromJSON(matrix.runner == 'hosted' && '"ubuntu-24.04"' || (needs.image.outputs.job-pod != '' && needs.image.outputs.job-pod || ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"'))) }}
+    runs-on: &job-pod ${{ fromJSON(matrix.runner == 'hosted' && '"ubuntu-24.04"' || (needs.image.outputs.job-pod != '' && needs.image.outputs.job-pod || (github.event_name == 'merge_group' && vars.LINUX_RUNNER_QUEUE || (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"'))) }}
     # An empty image runs the job on the runner itself; a hosted shard cannot reach the registry.
     container: &job-image
       image: ${{ matrix.runner != 'hosted' && (matrix.kind == 'editors' && needs.image.outputs.editors-image || needs.image.outputs.job-image) || '' }}
@@ -1140,7 +1141,7 @@ jobs:
     # The &pool choice with the repo variable LINUX_RUNNER_UI in place of the pool when it is set: the
     # home set held to the hosts that pull the full test image fast (home-config arc-repo-dotfiles-ui,
     # label ui, hc-2269). Unset, it is the pool; the pool off or a fork, GitHub-hosted. ci_gate.bats pins it.
-    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT && (vars.LINUX_RUNNER_UI || vars.LINUX_RUNNER_LIGHT) || '"ubuntu-24.04"') }}
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && vars.LINUX_RUNNER_QUEUE || (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT && (vars.LINUX_RUNNER_UI || vars.LINUX_RUNNER_LIGHT) || '"ubuntu-24.04"') }}
     timeout-minutes: 25
     env:
       TEST_IMAGE_KIND: full   # tmux, fzf and the agent-panel build
@@ -1557,7 +1558,10 @@ jobs:
     name: fleet front binaries
     needs: image
     if: ${{ !cancelled() && needs.image.result == 'success' }}
-    runs-on: *job-pod
+    # queue-bin stays on the home pool in a merge queue run: its save below is to the LAN registry, which a hosted runner
+    # cannot reach, and the private repo's jobs need that copy at the merge. With no job-pod (the image job ran hosted)
+    # it takes the rust job's choice, a 4-core pod, since a miss is a cold release build.
+    runs-on: ${{ fromJSON(needs.image.outputs.job-pod != '' && needs.image.outputs.job-pod || ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT && vars.LINUX_RUNNER_RUST || '"ubuntu-24.04"')) }}
     container:
       image: ${{ needs.image.outputs.rust-image }}
       credentials: *registry-login
@@ -1900,7 +1904,7 @@ jobs:
     if: *queue-clear
     uses: ./.github/workflows/skill-lint.yml
     with:
-      runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || 'ubuntu-24.04' }}
+      runs-on: ${{ github.event_name == 'merge_group' && vars.LINUX_RUNNER_QUEUE || (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || 'ubuntu-24.04' }}
 
   lint:
     name: shellcheck + house rules

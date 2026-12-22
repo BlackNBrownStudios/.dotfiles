@@ -176,6 +176,7 @@ jobpod_checkouts() {
     function end_step() { if (co) print (to ? "capped " : "uncapped ") job; co = 0; to = 0 }
     /^  [A-Za-z0-9_-]+:/ { end_step(); job = $1; sub(/:$/, "", job); pod = 0; next }
     /^    runs-on: [&*]job-pod( |$)/ { pod = 1 }
+    /^    runs-on: .*needs\.image\.outputs\.job-pod != / { pod = 1 }
     /^      - / { end_step() }
     pod && /^( {6}- | {8})uses: actions\/checkout@/ { co = 1 }
     pod && /^ {8}timeout-minutes: [0-9]+$/ { to = 1 }
