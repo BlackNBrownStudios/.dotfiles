@@ -180,7 +180,7 @@ struct Row<'a> {
 fn sessions(args: &[&str]) -> i32 {
     let mut c = cmd(&["fleet-sessions"]);
     c.args(args).stdout(Stdio::null());
-    crate::status(&mut c).map_or(127, |s| s.code().unwrap_or(1))
+    crate::proc::status(&mut c).map_or(127, |s| s.code().unwrap_or(1))
 }
 
 /// The send and mark, under say's lock.

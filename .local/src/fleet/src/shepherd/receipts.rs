@@ -75,7 +75,7 @@ fn file(ctx: &Ctx, name: &str) -> PathBuf {
     ctx.ledger.join(name)
 }
 
-pub(super) use crate::field;
+pub(super) use crate::proc::field;
 
 /// Field `i` of the first row of `text` whose first field is `key`.
 fn lookup<'a>(text: &'a str, key: &str, i: usize) -> &'a str {

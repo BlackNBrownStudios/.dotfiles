@@ -835,7 +835,7 @@ fn days_to_today(since: &str) -> Vec<(String, String)> {
 fn flow_days(since: &str) -> Result<Value, String> {
     let mut out = Value::Obj(Vec::new());
     for (d, next) in days_to_today(since) {
-        let text = crate::output(
+        let text = crate::proc::output(
             Command::new("notes")
                 .args(["log", "--steps", "--from", &d, "--to", &next, "--json"])
                 .stdin(Stdio::null())

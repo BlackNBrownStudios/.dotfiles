@@ -685,7 +685,7 @@ mod tests {
     use super::*;
 
     fn fold(s: &str, w: usize) -> String {
-        crate::spawn(
+        crate::proc::spawn(
             std::process::Command::new("fold")
                 .args(["-s", "-w", &w.to_string()])
                 .stdin(std::process::Stdio::piped())

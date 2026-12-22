@@ -15,8 +15,8 @@ use super::git::{self, git_ok, nonempty, NO_LAZY_FETCH};
 use super::pass::Pass;
 use super::prs;
 use super::runs::{self, OpenCi};
-use crate::field;
 use crate::json::{self, Value};
+use crate::proc::field;
 use agent_core::cmd::stdout_of;
 use agent_core::forge::remote::url_repo;
 use std::io::{Read, Write};
@@ -104,7 +104,7 @@ pub fn sync_facts(dir: &str, base: &str) -> String {
     };
     let mut conflicts = "no";
     if behind.parse::<i64>().is_ok_and(|n| n > 0) {
-        let code = crate::status(
+        let code = crate::proc::status(
             Command::new("git")
                 .arg("-C")
                 .arg(dir)
@@ -299,7 +299,7 @@ fn no_lazy_out(dir: &str, args: &[&str]) -> Option<String> {
 
 /// Which of `shas` are commits `dir` has: one `cat-file --batch-check`, not a call a sha.
 fn commits_among(dir: &str, shas: &[&str]) -> Vec<String> {
-    let child = crate::spawn(
+    let child = crate::proc::spawn(
         Command::new("git")
             .env("GIT_NO_LAZY_FETCH", "1")
             .arg("-C")
@@ -359,7 +359,7 @@ fn checkout_reads(
     } else {
         pass_base(p, &sup)
     };
-    let out = crate::output(
+    let out = crate::proc::output(
         Command::new("bash")
             .args([
                 "-c",
@@ -712,7 +712,7 @@ mod tests {
     }
 
     fn git(dir: &str, args: &[&str]) {
-        let ok = crate::status(
+        let ok = crate::proc::status(
             Command::new("git")
                 .arg("-C")
                 .arg(dir)

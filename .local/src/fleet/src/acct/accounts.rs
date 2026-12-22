@@ -97,7 +97,7 @@ pub fn accounts_in(file: &Path, home: &Path) -> Vec<(String, String)> {
 /// The command's stdout less its trailing newlines, when it ran and exited 0. Its stdin is null;
 /// its stderr is the caller's to set.
 pub fn stdout_of(cmd: &mut std::process::Command) -> Option<String> {
-    let out = crate::output(cmd.stdin(std::process::Stdio::null())).ok()?;
+    let out = crate::proc::output(cmd.stdin(std::process::Stdio::null())).ok()?;
     let text = String::from_utf8(out.stdout).ok()?;
     out.status
         .success()

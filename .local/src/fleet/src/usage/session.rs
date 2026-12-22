@@ -33,7 +33,7 @@ const RANGE: &str = "7d"; // mechanism: the store's own retention
 
 /// `prom::q`'s wait set for this process, unless the caller set one.
 pub fn bound_queries() {
-    if crate::var("PROM_TIMEOUT").is_empty() {
+    if crate::proc::var("PROM_TIMEOUT").is_empty() {
         std::env::set_var("PROM_TIMEOUT", PROM_TIMEOUT);
     }
 }
@@ -43,7 +43,7 @@ pub fn bound_queries() {
 /// sample. A counter reset (27 of 4,238 series in a week) loses what came before it, about 0.35% of
 /// the week's cost.
 fn peaks(label: &str, metric: &str, id: &str) -> Vec<(String, f64)> {
-    let range = Some(crate::var("PROM_SESSION_RANGE")).filter(|r| !r.is_empty());
+    let range = Some(crate::proc::var("PROM_SESSION_RANGE")).filter(|r| !r.is_empty());
     let range = range.as_deref().unwrap_or(RANGE);
     let query =
         format!("sum by ({label}) (max_over_time({metric}{{session_id=\"{id}\"}}[{range}]))");

@@ -173,7 +173,7 @@ pub fn store_quiet(args: &[String], input: &[u8]) -> (i32, String) {
 pub fn pipe(argv: &[&str], input: &[u8]) -> Option<String> {
     let t = Temp::new(input).ok()?;
     let file = fs::File::open(&t.0).ok()?;
-    let out = crate::output(
+    let out = crate::proc::output(
         Command::new(argv.first()?)
             .args(&argv[1..])
             .stdin(Stdio::from(file)),
@@ -196,7 +196,7 @@ fn run_store(args: &[String], input: &[u8], err: Stdio) -> (i32, String) {
         return (127, String::new());
     };
     let (_keep, file) = stdin;
-    match crate::output(
+    match crate::proc::output(
         Command::new(exe)
             .arg("store")
             .args(args)
@@ -214,7 +214,7 @@ fn run_store(args: &[String], input: &[u8], err: Stdio) -> (i32, String) {
 /// A command's stdout when it exits 0, its stdin and stderr closed.
 pub fn command_ok(argv: &[&str]) -> Option<String> {
     let (prog, args) = argv.split_first()?;
-    let out = crate::output(
+    let out = crate::proc::output(
         Command::new(prog)
             .args(args)
             .stdin(Stdio::null())
@@ -231,7 +231,7 @@ pub fn command_any(argv: &[&str]) -> String {
     let Some((prog, args)) = argv.split_first() else {
         return String::new();
     };
-    crate::output(
+    crate::proc::output(
         Command::new(prog)
             .args(args)
             .stdin(Stdio::null())

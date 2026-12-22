@@ -52,7 +52,7 @@ fn notes_release(notes: &str, r: &Row, id: &str) -> Option<String> {
         c.args(["--owner", "agent"]);
     }
     c.args(["release", id]).stdin(Stdio::null());
-    match crate::output(&mut c) {
+    match crate::proc::output(&mut c) {
         Ok(o) if o.status.success() => None,
         Ok(o) => Some(
             String::from_utf8_lossy(&o.stderr)

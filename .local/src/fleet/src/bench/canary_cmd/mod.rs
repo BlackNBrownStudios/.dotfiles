@@ -298,7 +298,7 @@ pub(crate) fn cmd(line: &[String], args: &[&str]) -> Option<Command> {
 /// A command's output with its stdin closed; none when it could not start.
 fn output(c: Option<Command>) -> Option<Output> {
     let mut c = c?;
-    crate::output(c.stdin(Stdio::null())).ok()
+    crate::proc::output(c.stdin(Stdio::null())).ok()
 }
 
 /// stdout of a command that exited 0, lossy.

@@ -59,7 +59,7 @@ pub(super) fn collect(
     cmd.stdin(Stdio::null())
         .stdout(File::create(&rows).map_err(said)?)
         .process_group(0);
-    let mut child = crate::spawn(&mut cmd).map_err(said)?;
+    let mut child = crate::proc::spawn(&mut cmd).map_err(said)?;
     let group = child.id();
     signals::end_on_signal(group as i32);
     let status = child.wait().map_err(said)?;

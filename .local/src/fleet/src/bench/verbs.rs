@@ -249,7 +249,7 @@ fn health_rows(t: i64) -> Result<String, String> {
     let ask = |what: &str, extra: &[&str]| -> Result<String, String> {
         let mut words = cmd.split_whitespace();
         let mut c = std::process::Command::new(words.next().unwrap_or("sentinel-manifest"));
-        let out = crate::output(c.args(words).args(extra))
+        let out = crate::proc::output(c.args(words).args(extra))
             .map_err(|e| format!("health: cannot read the {what}: {e}"))?;
         if !out.status.success() {
             let err = String::from_utf8_lossy(&out.stderr);

@@ -38,7 +38,7 @@ impl Ctx {
         if owned.is_empty() {
             return out;
         }
-        let feed = crate::output(
+        let feed = crate::proc::output(
             Command::new(&self.notes)
                 .args(&ids)
                 .stdin(Stdio::null())

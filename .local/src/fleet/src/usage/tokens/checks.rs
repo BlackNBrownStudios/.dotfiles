@@ -71,7 +71,7 @@ struct Settings {
 }
 impl Settings {
     fn read() -> Result<Self, String> {
-        let classes = crate::var("TOKENS_GATEWAY_TRIP");
+        let classes = crate::proc::var("TOKENS_GATEWAY_TRIP");
         let classes = if classes.is_empty() {
             "BadRequestError"
         } else {
@@ -150,7 +150,7 @@ fn langfuse_pair(prev: Option<&Value>, newest: &Value) -> Verdict {
 }
 fn gateway(newest: &Value, settings: &Settings) -> Verdict {
     let date = newest.at("date").text();
-    let since = crate::var("SENTINEL_SINCE");
+    let since = crate::proc::var("SENTINEL_SINCE");
     let since = agent_core::whole(since.trim())
         .and_then(|n| i64::try_from(n).ok())
         .unwrap_or(0);

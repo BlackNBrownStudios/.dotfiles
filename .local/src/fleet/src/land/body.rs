@@ -183,7 +183,7 @@ pub fn not_gone<'a>(names: &'a [String], diff: &str) -> Vec<&'a str> {
 
 fn git(args: &[&str]) -> Result<String, String> {
     let fail = |why: &str| format!("git {}: {why}", args.join(" "));
-    let out = crate::output(Command::new("git").args(args).stdin(Stdio::null()))
+    let out = crate::proc::output(Command::new("git").args(args).stdin(Stdio::null()))
         .map_err(|e| fail(&e.to_string()))?;
     let err = String::from_utf8_lossy(&out.stderr);
     out.status
@@ -368,7 +368,7 @@ pub fn is_cmd(step: &str) -> bool {
 fn runs(step: &str, first: &str) -> bool {
     const ASK: &str = "bash -n -c \"$1\" 2>/dev/null && case $(type -t -- \"$2\") in file | builtin) ;; *) exit 1 ;; esac";
     let mut ask = Command::new("bash");
-    crate::output(ask.args(["-c", ASK, "_", step, first]).stdin(Stdio::null()))
+    crate::proc::output(ask.args(["-c", ASK, "_", step, first]).stdin(Stdio::null()))
         .is_ok_and(|o| o.status.success())
 }
 

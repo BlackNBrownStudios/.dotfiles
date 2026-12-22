@@ -114,7 +114,7 @@ impl Watch for Live<'_> {
             .args(["gh", "pr", "checks", &self.pr.n]);
         cmd.args(self.pr.r()).stdin(Stdio::null());
         reaped(&mut cmd, self.pr);
-        match crate::output(&mut cmd) {
+        match crate::proc::output(&mut cmd) {
             Ok(o) => (
                 o.status.code().unwrap_or(NO_ANSWER),
                 format!(
@@ -155,7 +155,7 @@ fn watch_live(c: &Call, pr: &Pr) -> Result<i32, String> {
         .map_err(|_| format!("{}: POLL is a whole number", c.op))?;
     let mut live = Live {
         pr,
-        clock: crate::var("AGENT_LAND_CLOCK"),
+        clock: crate::proc::var("AGENT_LAND_CLOCK"),
         t0: Instant::now(),
     };
     let (rc, out) = watch(&mut live, secs, poll);
@@ -177,7 +177,7 @@ fn read(c: &Call, pr: &Pr) -> Result<i32, String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     reaped(&mut cmd, pr);
-    let (rc, stderr) = match crate::output(&mut cmd) {
+    let (rc, stderr) = match crate::proc::output(&mut cmd) {
         Ok(o) => {
             let _ = std::io::stdout().write_all(&o.stdout);
             let ok = o.status.success();
@@ -280,12 +280,13 @@ fn open_pending(pr: &Pr, base: &str, remote: &str, queue_file: &str) -> i32 {
     let Some(list) = json::parse(&String::from_utf8_lossy(&out)) else {
         return NO_ANSWER;
     };
-    let waits =
-        crate::output(Command::new("git").args(["show", &format!("{remote}/{base}:{queue_file}")]))
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| queue_waits(&String::from_utf8_lossy(&o.stdout)))
-            .unwrap_or_default();
+    let waits = crate::proc::output(
+        Command::new("git").args(["show", &format!("{remote}/{base}:{queue_file}")]),
+    )
+    .ok()
+    .filter(|o| o.status.success())
+    .map(|o| queue_waits(&String::from_utf8_lossy(&o.stdout)))
+    .unwrap_or_default();
     for row in pending_rows(&list, &pr.n, &waits) {
         emit(row);
     }

@@ -668,7 +668,7 @@ fn parsed_tasks(env: &Env) -> Result<Vec<Value>, (String, i32)> {
         })
         .collect();
     let out = (|| {
-        let mut child = crate::spawn(
+        let mut child = crate::proc::spawn(
             Command::new("notes")
                 .args(["row", "parse"])
                 .stdin(Stdio::piped())

@@ -274,7 +274,7 @@ pub fn runner_verdicts(sd: &Path) -> String {
 /// `fleet-lease tenure --lane <lane>`: its exit (127 with no fleet-lease) and the epoch this
 /// machine's tenure began, when it printed one.
 fn lease_tenure(lane: &str) -> (i32, Option<i64>) {
-    let ten = crate::output(
+    let ten = crate::proc::output(
         std::process::Command::new("fleet-lease")
             .args(["tenure", "--lane", lane])
             .env("AGENTCTL_CONF_DIR", conf::get("LEDGER_CONF_DIR"))

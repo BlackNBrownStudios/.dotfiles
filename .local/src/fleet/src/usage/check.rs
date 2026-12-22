@@ -4,7 +4,7 @@ use crate::json::{self, Value};
 
 pub(super) fn setup() -> Result<(), String> {
     // prom.sh sourced this file before the check: its assignment wins over the environment.
-    let home = crate::var("HOME");
+    let home = crate::proc::var("HOME");
     let text =
         std::fs::read_to_string(format!("{home}/.config/command-center/env")).unwrap_or_default();
     if let Some(url) = agent_core::conf::kv(&text, &["CC_PROM_URL"], &home).get("CC_PROM_URL") {

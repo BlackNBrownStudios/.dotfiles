@@ -207,12 +207,13 @@ fronts() {
 }
 
 # crate_bins <crate> <changed paths in it>: the [[bin]] names whose code can run a change to those
-# paths, one a line, or * for every bin of the crate. A bin reaches the lib root (src/lib.rs, which
-# every front's `fleet::front` sits in) and, from it and from each module it reaches, every top
+# paths, one a line, or * for every bin of the crate. A bin reaches the lib root (src/lib.rs) and,
+# from it and from each module it reaches, every top
 # module the code names as a path (`json::`, `crate::queue::store`) or in a use statement, to any
 # depth, and from a module to each one that writes an impl for its types (impl_edges). A change to
 # src/bin/<file> reaches its own bin; one to src/<mod>.rs or src/<mod>/ the bins
-# that reach <mod>; anything else (lib.rs, Cargo.toml, build.rs) every bin, as does a crate with a
+# that reach <mod>; one to a lib.rs that only declares modules (mods_only) no bin; anything else (any
+# other lib.rs, Cargo.toml, build.rs) every bin, as does a crate with a
 # macro or a #[path] module, which can carry code where no path names it. Over-reading is safe: a
 # word that only looks like a path (std::hash::) adds a bin, never drops one. Measured on the window
 # of ci-queue-run-pick P1: 8 of 17 commits that rebuilt all five fleet fronts changed only
@@ -240,6 +241,7 @@ crate_bins() {
     rel=${p#"$c"/}
     m=$(sed -nE 's#^src/([A-Za-z_][A-Za-z0-9_]*)(\.rs|/.*)$#\1#p' <<<"$rel")
     if [ -n "${bpath[$rel]+x}" ]; then changed[$rel]=1
+    elif [ "$rel" = src/lib.rs ] && mods_only "$c/$rel"; then continue
     elif [ -n "$m" ] && [ "$m" != lib ] && [ "$m" != bin ] && grep -qxF "$m" <<<"$mods"; then changed[$m]=1
     else echo '*'; return 0
     fi
@@ -276,6 +278,18 @@ crate_bins() {
       } } }'
     for b in "${!bfile[@]}"; do [ -z "${changed[${bfile[$b]}]+x}" ] || echo "$b"; done
   } | sort -u
+}
+
+# mods_only <lib.rs>: status 0 when the file, now and at the base, holds nothing but `mod x;` lines,
+# comments, lint levels and #[cfg(test)]. Such a lib.rs runs no code of its own: a module it adds or
+# drops is a changed file, and so is each caller. The base counts too: code a change takes out of
+# lib.rs (a re-export, an impl) can change what a caller that did not change runs. A file git
+# cannot show is not one. Why: 22 of lib.rs's 46 commits in the week to 2026-12-22 changed only `mod`
+# lines, and each picked 310 of 530 unit files (plan fleet-crate-fn-pick P2).
+mods_only() {
+  local old line='^[[:space:]]*((pub(\([a-z]+\))?[[:space:]]+)?mod[[:space:]]+[A-Za-z_][A-Za-z0-9_]*[[:space:]]*;[[:space:]]*(//.*)?|//.*|#!\[(warn|allow|deny|forbid)\([^]]*\)\]|#\[cfg\(test\)\])?$'
+  old=$(git -C "$ROOT" show "$base:$1" 2>/dev/null) || return 1
+  ! grep -qvE "$line" "$ROOT/$1" && ! grep -qvE "$line" <<<"$old"
 }
 
 # crate_refs <modules> <crate name> <files...>: those of the modules the files name as a path (`json::`) or in a use

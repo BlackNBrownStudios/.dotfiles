@@ -644,7 +644,7 @@ impl Watch {
             .saturating_duration_since(std::time::Instant::now())
             .as_secs()
             + 1;
-        let mut child = crate::spawn(
+        let mut child = crate::proc::spawn(
             Command::new("timeout")
                 .arg(secs.to_string())
                 .args([

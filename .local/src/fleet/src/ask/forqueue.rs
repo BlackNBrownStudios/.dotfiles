@@ -28,7 +28,7 @@ fn said(since: i64, quote: &str) -> Result<(), String> {
 
 /// agent-ask: `$AGENT_ASK`, else this checkout's.
 fn program() -> Result<String, String> {
-    match crate::var("AGENT_ASK") {
+    match crate::proc::var("AGENT_ASK") {
         a if !a.is_empty() => Ok(a),
         _ => crate::front::local().map(|l| l.join("bin/agent-ask").to_string_lossy().into_owned()),
     }
@@ -59,7 +59,7 @@ fn post(p: &Post) -> Result<String, String> {
     for k in ASKER {
         cmd.env_remove(k);
     }
-    let out = crate::output(&mut cmd).map_err(|e| format!("{program}: {e}"))?;
+    let out = crate::proc::output(&mut cmd).map_err(|e| format!("{program}: {e}"))?;
     posted(&out.stdout, &out.stderr)
 }
 

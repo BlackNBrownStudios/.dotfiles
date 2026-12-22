@@ -19,7 +19,7 @@ pub struct Caller {
 
 impl Caller {
     pub fn load() -> Caller {
-        let out = crate::output(
+        let out = crate::proc::output(
             Command::new("agent-panel")
                 .args(["caller", "--json"])
                 .stdin(Stdio::null())

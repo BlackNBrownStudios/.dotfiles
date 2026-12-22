@@ -44,7 +44,7 @@ impl Sh for Real<'_> {
         merge_proof_branch(cwd, &env_remote(), &env_branch())
     }
     fn prs(&self, args: &[&str]) -> (i32, String) {
-        let out = crate::output(
+        let out = crate::proc::output(
             Command::new("schedules-sync")
                 .arg("prs")
                 .args(args)

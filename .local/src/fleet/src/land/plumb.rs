@@ -95,7 +95,7 @@ pub fn url_owner(url: &str, forge: Forge) -> Option<&str> {
 
 /// The owner of DIR's origin on `forge`, None with no origin or one on another forge.
 pub fn origin_owner(dir: &str, forge: Forge) -> Option<String> {
-    let out = crate::output(
+    let out = crate::proc::output(
         Command::new("git")
             .args(["-C", dir, "config", "--get", "remote.origin.url"])
             .stdin(Stdio::null())
@@ -123,7 +123,7 @@ pub fn porcelain_worktree<'a>(porcelain: &'a str, branch: &str) -> Option<&'a st
 
 /// The worktree of the current directory's repo that has `branch` checked out.
 pub fn branch_worktree(branch: &str) -> Option<String> {
-    let out = crate::output(
+    let out = crate::proc::output(
         Command::new("git")
             .args(["worktree", "list", "--porcelain"])
             .stdin(Stdio::null())
@@ -217,7 +217,7 @@ mod tests {
         let s = crate::test_util::Scratch::new("land-owner");
         let dir = s.0.to_str().unwrap();
         let git = |args: &[&str]| {
-            crate::status(
+            crate::proc::status(
                 Command::new("git")
                     .arg("-C")
                     .arg(dir)

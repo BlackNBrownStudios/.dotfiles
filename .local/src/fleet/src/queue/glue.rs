@@ -98,7 +98,7 @@ struct Ran {
 
 fn ran(cmd: &mut Command) -> Ran {
     use std::os::unix::process::ExitStatusExt;
-    match crate::output(cmd) {
+    match crate::proc::output(cmd) {
         Ok(o) => Ran {
             code: o
                 .status
@@ -247,7 +247,7 @@ fn refresh(repo: &str, list: &Path, keep: bool) -> bool {
     let Ok(out) = File::create(&tmp) else {
         return false;
     };
-    let read = crate::status(
+    let read = crate::proc::status(
         Command::new("gh")
             .args(["pr", "list", "-R", repo, "--state", "open", "--limit"])
             .args([PR_LIST_LIMIT, "--json", "number", "-q", ".[].number"])
@@ -283,7 +283,7 @@ fn refresh_once(repo: &str, list: &Path) {
 /// `refresh_once` in a detached child, its stdio closed, so a caller reading this one's stdout
 /// through a pipe never waits on gh.
 fn refresh_bg(s: &Setting, repo: &str, list: &Path) {
-    let child = crate::spawn(
+    let child = crate::proc::spawn(
         Command::new(s.entry())
             .args(["glue", "pr-list-refresh", repo])
             .arg(list)

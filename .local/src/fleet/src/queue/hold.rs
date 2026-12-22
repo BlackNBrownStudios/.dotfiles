@@ -75,7 +75,7 @@ pub(crate) fn run(prog: &str, args: &[&str], env: &[(&str, String)]) -> (i32, St
     for (k, v) in env {
         cmd.env(k, v);
     }
-    match crate::output(&mut cmd) {
+    match crate::proc::output(&mut cmd) {
         Ok(o) => (
             o.status
                 .code()

@@ -199,7 +199,7 @@ mod tests {
         let s = Scratch::new("prs-train");
         let d = s.0.join("w");
         let g = |a: &[&str]| {
-            let o = crate::output(
+            let o = crate::proc::output(
                 Command::new("git")
                     .arg("-C")
                     .arg(&d)
@@ -281,7 +281,7 @@ mod tests {
     fn stacked(s: &Scratch) -> (String, String, String, String) {
         let d = s.0.display().to_string();
         let g = |a: &[&str]| {
-            let o = crate::output(
+            let o = crate::proc::output(
                 Command::new("git")
                     .arg("-C")
                     .arg(&d)

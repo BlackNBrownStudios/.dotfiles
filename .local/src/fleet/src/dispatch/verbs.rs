@@ -262,7 +262,7 @@ fn stage_held(stage: &str, res: Option<&str>) -> Option<String> {
     let bin = std::env::var("STAGE_HOLD_BIN")
         .ok()
         .filter(|b| !b.is_empty());
-    let out = crate::output(
+    let out = crate::proc::output(
         Command::new(bin.as_deref().unwrap_or("agent-hold"))
             .args(["check", res])
             .stdin(Stdio::null())

@@ -94,7 +94,7 @@ pub fn run(cfg: &Cfg, out: &mut dyn Write) -> Result<(), String> {
     let now = clock::now();
     let src = prof.step("sources", Cpu::Process, || sources(cfg, now))?;
     write(p, "heavy", &facts::heavy_panes(cfg.assess))?;
-    let home = crate::var("HOME");
+    let home = crate::proc::var("HOME");
     match facts::pending_asks(Path::new(cfg.asks), now as u64) {
         Some(text) => write(p, "pending", &text)?,
         None => {
@@ -113,7 +113,7 @@ pub fn run(cfg: &Cfg, out: &mut dyn Write) -> Result<(), String> {
         qblind: src.qblind,
         now,
         home: &home,
-        host: crate::var("FLEET_HOST"),
+        host: crate::proc::var("FLEET_HOST"),
     };
     let built = prof.step("rows", Cpu::Process, || shards(&ctx, &src.panel, &prof))?;
     for r in built {
@@ -219,7 +219,7 @@ fn queue_read(to: &Path, since: &str) -> bool {
 /// is a gap, `+`, like a worker's), so tick never logs a blink as a change; the rows it printed
 /// are kept.
 fn panel_read(p: &Pass, panel: &str) -> Result<String, String> {
-    let (rc, rows) = crate::code_and_out(
+    let (rc, rows) = crate::proc::code_and_out(
         Command::new(panel)
             .args(["list", "--json"])
             .stdin(Stdio::null())

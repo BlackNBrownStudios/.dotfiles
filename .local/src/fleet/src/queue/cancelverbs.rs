@@ -529,7 +529,7 @@ fn close_on(s: &Setting, host: &str, args: &[&str], quiet: bool) -> bool {
     if quiet {
         cmd.stderr(Stdio::null());
     }
-    crate::status(&mut cmd).is_ok_and(|st| st.success())
+    crate::proc::status(&mut cmd).is_ok_and(|st| st.success())
 }
 
 /// `<slug> <status>`: the first slug in the item's after: that closed other than ok, else the first board row in
@@ -771,7 +771,7 @@ fn quote_claim(dir: &Path, slug: &str, quote: &str) -> Result<(), i32> {
 
 /// `notes <args>`'s stdout, None when it did not run or failed.
 fn notes(args: &[&str]) -> Option<String> {
-    let o = crate::output(
+    let o = crate::proc::output(
         Command::new(NOTES)
             .args(args)
             .stdin(Stdio::null())

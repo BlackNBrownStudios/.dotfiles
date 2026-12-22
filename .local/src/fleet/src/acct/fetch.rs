@@ -332,7 +332,7 @@ impl Reader<'_> {
         fs::create_dir_all(self.cache()).ok()?;
         let bound = env_set("CLAUDE_ACCT_AGY_TIMEOUT").unwrap_or_else(|| "30".into()); // mechanism: a guard on a hung agy call
         let agy = env_set("CLAUDE_ACCT_AGY").unwrap_or_else(|| "agy".into());
-        let out = crate::output(
+        let out = crate::proc::output(
             Command::new("timeout")
                 .args([
                     "-k",

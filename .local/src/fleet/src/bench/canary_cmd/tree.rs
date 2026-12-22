@@ -20,7 +20,7 @@ fn git_ok(dir: &Path, args: &[&str], log: Option<&Path>) -> bool {
     let err = log
         .and_then(|l| append_to(l).ok())
         .map_or(Stdio::null(), Stdio::from);
-    crate::status(
+    crate::proc::status(
         Command::new("git")
             .arg("-C")
             .arg(dir)
@@ -199,7 +199,7 @@ fn run_in(mut c: Command, tree: &Path, stdin: Option<&Path>, log: &Path) -> i32 
         Some(Ok(f)) => Stdio::from(f),
         Some(Err(_)) => return 1,
     };
-    code(crate::status(
+    code(crate::proc::status(
         c.current_dir(tree).stdin(input).stdout(out).stderr(err),
     ))
 }
@@ -214,13 +214,13 @@ fn answer(env: &Env, t: &Value, tree: &Path, log: &Path) -> i32 {
             .arg(tree)
             .args(["checkout", "-q", "-f", "--detach", merge]);
         let err = append_to(log).map_or(Stdio::null(), Stdio::from);
-        let rc = code(crate::status(c.stdin(Stdio::null()).stderr(err)));
+        let rc = code(crate::proc::status(c.stdin(Stdio::null()).stderr(err)));
         if rc != 0 {
             return rc;
         }
         let mut c = Command::new("git");
         c.arg("-C").arg(tree).args(["clean", "-qfd"]);
-        return code(crate::status(c.stdin(Stdio::null())));
+        return code(crate::proc::status(c.stdin(Stdio::null())));
     }
     let ans = t.at("oracle").at("answer");
     let script = match script(env, s(ans.at("script"))) {
@@ -449,7 +449,7 @@ fn restore(tree: &Path, place: &str) -> bool {
 
 /// A git call whose stderr shows, as the bash's did.
 fn git_status(tree: &Path, args: &[&str]) -> bool {
-    crate::status(
+    crate::proc::status(
         Command::new("git")
             .arg("-C")
             .arg(tree)
@@ -461,7 +461,8 @@ fn git_status(tree: &Path, args: &[&str]) -> bool {
 
 fn mv(from: &Path, to: &Path) -> bool {
     to.parent().is_none_or(|d| fs::create_dir_all(d).is_ok())
-        && crate::status(Command::new("mv").arg("--").args([from, to])).is_ok_and(|s| s.success())
+        && crate::proc::status(Command::new("mv").arg("--").args([from, to]))
+            .is_ok_and(|s| s.success())
 }
 
 /// canary_unkeep: each path start moved aside moved back into the tree and the kept dir removed; a
@@ -742,7 +743,7 @@ fn keep(tree: &Path, base: &str, patch: &Path) -> bool {
     // Staged only to diff the untracked files too, then unstaged, so the oracle runs on the tree as it was.
     let diff = || {
         let out = File::create(patch).ok()?;
-        crate::status(
+        crate::proc::status(
             Command::new("git")
                 .arg("-C")
                 .arg(tree)
@@ -921,7 +922,7 @@ fn harness_log(env: &Env, dir: &Path, run: &str, log: &Path) {
     }
     let hl = dir.join(format!("{run}.harness.log"));
     let rc = match (File::create(&hl), append_to(log)) {
-        (Ok(out), Ok(err)) => code(crate::status(
+        (Ok(out), Ok(err)) => code(crate::proc::status(
             Command::new("timeout")
                 .args([&env.timeout, "bash", "-c", &env.run_log])
                 .stdin(Stdio::null())

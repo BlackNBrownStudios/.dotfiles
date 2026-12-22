@@ -455,7 +455,7 @@ fn textfile(env: &Env, given: &str) -> i32 {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        match crate::status(&mut lease).map(exit_of).unwrap_or(127) {
+        match crate::proc::status(&mut lease).map(exit_of).unwrap_or(127) {
             0 => {}
             1 => return 0,
             rc => {

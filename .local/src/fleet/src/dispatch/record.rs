@@ -831,7 +831,7 @@ fn pull_here(dir: &str) -> i32 {
         }
         cmd.env_remove("RUNTIME_DIRECTORY");
     }
-    crate::spawn(&mut cmd)
+    crate::proc::spawn(&mut cmd)
         .and_then(|mut c| c.wait())
         .map(|s| s.code().unwrap_or(1))
         .unwrap_or(127)

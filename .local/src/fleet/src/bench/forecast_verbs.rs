@@ -36,7 +36,7 @@ fn now() -> i64 {
 /// A BENCH_*_CMD's words with `args` after them: its stdout when it exits 0, stderr passing through.
 fn read(cmd: &str, args: &[&str]) -> Option<String> {
     let mut words = cmd.split_whitespace();
-    let out = crate::output(
+    let out = crate::proc::output(
         Command::new(words.next()?)
             .args(words)
             .args(args)

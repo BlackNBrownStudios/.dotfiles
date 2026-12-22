@@ -116,7 +116,7 @@ pub fn run(words: &[&str], o: &Opt) -> Ran {
         } else {
             Stdio::inherit()
         });
-    let Ok(mut child) = crate::spawn(&mut cmd) else {
+    let Ok(mut child) = crate::proc::spawn(&mut cmd) else {
         return Ran::none(EX_NO_RUN);
     };
     // A thread feeds stdin, so a child that answers before it has read all of it cannot stall.
@@ -320,7 +320,7 @@ impl Ctx {
         }
         use agent_core::shlib::{colour, judge_words};
         let shared = [
-            ("EX_BUDGET", crate::EX_TEMPFAIL.to_string()),
+            ("EX_BUDGET", crate::proc::EX_TEMPFAIL.to_string()),
             ("JUDGE_HARD_STOPS", judge_words("HARD_STOPS")),
             ("JUDGE_LEVELS", judge_words("LEVELS")),
             ("FLEET_HOST", crate::hosts::this_host()),

@@ -83,7 +83,7 @@ pub fn fetch(cmd: &str, items: &[Value]) -> HashMap<String, Value> {
     };
     let args: Vec<&str> = words.collect();
     for p in projects(items) {
-        let out = crate::output(
+        let out = crate::proc::output(
             Command::new(prog)
                 .args(&args)
                 .args([p.as_str(), "--json"])

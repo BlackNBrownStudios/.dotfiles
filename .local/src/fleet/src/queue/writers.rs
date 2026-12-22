@@ -479,7 +479,7 @@ pub(super) fn ptask(prof: &str, project: &str, agent: bool, args: &[String]) -> 
         c.args(["--owner", "agent"]);
     }
     c.args(args);
-    crate::status(
+    crate::proc::status(
         c.stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null()),

@@ -67,7 +67,7 @@ impl Side for Live<'_> {
         cmd.args(["list", "--json", "--state", "all", "--since", "3650d"])
             .stdin(Stdio::null());
         cmd.stdout(Stdio::piped());
-        let out = crate::spawn(&mut cmd).ok()?.wait_with_output().ok()?;
+        let out = crate::proc::spawn(&mut cmd).ok()?.wait_with_output().ok()?;
         out.status
             .success()
             .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
@@ -131,7 +131,7 @@ impl Side for Live<'_> {
         let mut cmd = Command::new(exe);
         cmd.args(["set", slug]).args(pairs);
         cmd.stdin(Stdio::null()).stdout(Stdio::null());
-        crate::status(&mut cmd).is_ok_and(|s| s.success())
+        crate::proc::status(&mut cmd).is_ok_and(|s| s.success())
     }
 }
 

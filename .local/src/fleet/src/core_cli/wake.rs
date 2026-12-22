@@ -57,9 +57,9 @@ mod tests {
 
     #[test]
     fn a_bad_call_is_the_usage_error() {
-        assert_eq!(code(&[]), crate::EX_USAGE);
-        assert_eq!(code(&["bogus"]), crate::EX_USAGE);
-        assert_eq!(code(&["take", "restore"]), crate::EX_USAGE);
-        assert_eq!(code(&["room", "x"]), crate::EX_USAGE);
+        assert_eq!(code(&[]), crate::proc::EX_USAGE);
+        assert_eq!(code(&["bogus"]), crate::proc::EX_USAGE);
+        assert_eq!(code(&["take", "restore"]), crate::proc::EX_USAGE);
+        assert_eq!(code(&["room", "x"]), crate::proc::EX_USAGE);
     }
 }

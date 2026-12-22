@@ -512,7 +512,7 @@ fn remote_tip(base: &str) -> String {
     cmd.args(["30", "git", "ls-remote", "origin", &r])
         .stdin(Stdio::null())
         .stderr(Stdio::null());
-    let Ok(o) = crate::output(&mut cmd) else {
+    let Ok(o) = crate::proc::output(&mut cmd) else {
         return String::new();
     };
     String::from_utf8_lossy(&o.stdout)

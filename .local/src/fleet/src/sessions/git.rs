@@ -20,7 +20,7 @@ pub(super) const NO_LAZY_FETCH: &[(&str, &str)] = &[("GIT_NO_LAZY_FETCH", "1")];
 /// `git_ok` with `env` set: `GIT_NO_LAZY_FETCH=1` reads a commit a blob:none clone lacks as
 /// absent instead of lazy-fetching a pack (ar-8487).
 pub(super) fn git_ok_env(dir: &str, args: &[&str], env: &[(&str, &str)]) -> bool {
-    crate::status(
+    crate::proc::status(
         Command::new("git")
             .envs(env.iter().copied())
             .arg("-C")
@@ -187,7 +187,7 @@ pub fn default_base(dir: &str, b: &Base) -> String {
 
 /// `default_base`'s one read a pass, with its trailing newline (the pass file's content).
 fn default_base_fill(dir: &str, rem: &str, key: &Path) -> String {
-    let gh = crate::output(
+    let gh = crate::proc::output(
         Command::new("gh")
             .args([
                 "repo",
@@ -285,7 +285,7 @@ pub(crate) mod tests {
 
     /// `git -C dir <args>` as a test user with no global config, which must succeed.
     pub(crate) fn sh(dir: &Path, args: &[&str]) {
-        let ok = crate::status(
+        let ok = crate::proc::status(
             Command::new("git")
                 .arg("-C")
                 .arg(dir)
@@ -446,7 +446,7 @@ pub(crate) mod tests {
     fn init(dir: &Path, origin: &str) {
         let run = |a: &[&str]| {
             assert!(
-                crate::output(Command::new("git").arg("-C").arg(dir).args(a))
+                crate::proc::output(Command::new("git").arg("-C").arg(dir).args(a))
                     .unwrap()
                     .status
                     .success()
@@ -471,7 +471,7 @@ pub(crate) mod tests {
             repo_slug(ab, c).as_deref(),
             Some("git_github_com_o_r_1_git")
         );
-        let set = crate::status(Command::new("git").args([
+        let set = crate::proc::status(Command::new("git").args([
             "-C",
             ab,
             "remote",

@@ -66,7 +66,7 @@ fn git(repo: &str, args: &[&str]) -> Option<Vec<u8>> {
 }
 
 fn git_os<'a>(repo: &str, args: impl IntoIterator<Item = &'a OsStr>) -> Option<Vec<u8>> {
-    let o = crate::output(
+    let o = crate::proc::output(
         Command::new("git")
             .arg("-C")
             .arg(repo)
@@ -259,20 +259,20 @@ mod tests {
 
     #[test]
     fn a_bad_call_is_the_usage_error_before_any_read() {
-        assert_eq!(code(&[]), crate::EX_USAGE);
-        assert_eq!(code(&["bogus"]), crate::EX_USAGE);
-        assert_eq!(code(&["uncomment", "x"]), crate::EX_USAGE);
-        assert_eq!(code(&["touched", "r", "b"]), crate::EX_USAGE);
-        assert_eq!(code(&["trace-sums", "r"]), crate::EX_USAGE);
-        assert_eq!(code(&["word-re", "x"]), crate::EX_USAGE);
-        assert_eq!(code(&["bash-entry", "r"]), crate::EX_USAGE);
+        assert_eq!(code(&[]), crate::proc::EX_USAGE);
+        assert_eq!(code(&["bogus"]), crate::proc::EX_USAGE);
+        assert_eq!(code(&["uncomment", "x"]), crate::proc::EX_USAGE);
+        assert_eq!(code(&["touched", "r", "b"]), crate::proc::EX_USAGE);
+        assert_eq!(code(&["trace-sums", "r"]), crate::proc::EX_USAGE);
+        assert_eq!(code(&["word-re", "x"]), crate::proc::EX_USAGE);
+        assert_eq!(code(&["bash-entry", "r"]), crate::proc::EX_USAGE);
         assert_eq!(
             code(&["files", "r", "b", "40", "1", "h", "e"]),
-            crate::EX_USAGE
+            crate::proc::EX_USAGE
         );
         assert_eq!(
             code(&["files", "r", "b", "40", "1", "h", "e", "c", "t", "x"]),
-            crate::EX_USAGE
+            crate::proc::EX_USAGE
         );
     }
 
