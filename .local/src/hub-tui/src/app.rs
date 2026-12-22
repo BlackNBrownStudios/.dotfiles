@@ -833,6 +833,7 @@ mod handle;
 mod keys;
 
 mod draw;
+mod entered;
 mod queuedue;
 mod shepherd;
 mod trader;
