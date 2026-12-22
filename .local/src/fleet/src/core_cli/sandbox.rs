@@ -46,22 +46,14 @@ impl<'a> Lane<'a> {
 /// The profile file of SANDBOX_PROFILE, printed empty for an unsandboxed lane, after the checks of
 /// the lane's GH_TOKEN_FILE.
 fn load(lane: &Lane) -> i32 {
-    let name = var("SANDBOX_PROFILE");
-    let mut file = String::new();
-    if !name.is_empty() {
-        match sandbox::load(&name, Path::new(".")) {
-            Ok((path, _)) => file = path,
-            Err(why) => return lane.refuse(&why),
+    let (name, token) = (var("SANDBOX_PROFILE"), var("GH_TOKEN_FILE"));
+    match sandbox::load_lane(&name, &token, Path::new(".")) {
+        Ok(profile) => {
+            emit(profile.map(|(file, _)| file).unwrap_or_default());
+            0
         }
+        Err(why) => lane.refuse(&why),
     }
-    let token = var("GH_TOKEN_FILE");
-    if !token.is_empty() {
-        if let Some(why) = sandbox::token_refusal(&token) {
-            return lane.refuse(&why);
-        }
-    }
-    emit(file);
-    0
 }
 
 fn why(text: &str) -> i32 {

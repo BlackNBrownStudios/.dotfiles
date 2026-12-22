@@ -6,24 +6,15 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use agent_core::paths::readable;
+
 use super::sys::{self, TOOL};
 use super::{key_text, ladder, launch};
 use crate::call::{emit, say};
 use crate::json::{head, Value};
+use crate::queue::planscan::expand_home;
 use crate::runtypes::RunTypes;
 use crate::sandbox;
-
-/// `$HOME` for a leading `~` of a harness map path.
-fn tilde(path: &str) -> String {
-    match path.strip_prefix('~') {
-        Some(rest) => format!("{}{rest}", crate::var("HOME")),
-        None => path.to_string(),
-    }
-}
-
-fn readable(path: &str) -> bool {
-    !path.is_empty() && std::fs::File::open(path).is_ok()
-}
 
 /// What a harness's checks read, once for every harness asked about.
 struct Ctx {
@@ -185,16 +176,10 @@ fn models_why(ctx: &Ctx, models: &Value, seconds: &str, h: &str) -> Option<Strin
 /// role; the codex and agy logins are the human's (`codex login`, `agy` there).
 fn why(ctx: &Ctx, h: &str) -> Option<String> {
     let path = &ctx.harnesses;
-    if !readable(path) {
+    if !readable(Path::new(path)) {
         return Some(format!("no harness map at {path}"));
     }
-    if !ctx
-        .map
-        .at("harnesses")
-        .entries()
-        .iter()
-        .any(|(k, _)| k == h)
-    {
+    if ctx.map.at("harnesses").get(h).is_none() {
         return Some(format!("{path} has no {h}"));
     }
     let launcher = ladder::launcher_of(&ctx.map, h);
@@ -239,8 +224,8 @@ fn why(ctx: &Ctx, h: &str) -> Option<String> {
 
 /// Why an opencode harness's config or key file cannot be read.
 fn files_why(ctx: &Ctx, h: &str) -> Option<String> {
-    let cfg = tilde(&key_text(ctx.entry(h), "config"));
-    if !readable(&cfg) {
+    let cfg = expand_home(&key_text(ctx.entry(h), "config"));
+    if !readable(Path::new(&cfg)) {
         let shown = if cfg.is_empty() {
             "(none in the map)"
         } else {
@@ -249,7 +234,7 @@ fn files_why(ctx: &Ctx, h: &str) -> Option<String> {
         return Some(format!("its config {shown} is not readable"));
     }
     let key = key_file(ctx, h);
-    (!readable(&key)).then(|| format!("its key file {key} is not readable"))
+    (!readable(Path::new(&key))).then(|| format!("its key file {key} is not readable"))
 }
 
 fn key_file(ctx: &Ctx, h: &str) -> String {
@@ -357,8 +342,8 @@ fn prep(h: &str, sid: &str, cwd: &Path) -> Result<String, i32> {
         })?;
         return Ok(runs);
     }
-    let cdir = tilde(&key_text(entry, "config_dir"));
-    let cfg = tilde(&key_text(entry, "config"));
+    let cdir = expand_home(&key_text(entry, "config_dir"));
+    let cfg = expand_home(&key_text(entry, "config"));
     let key = key_file(&ctx, h);
     make_dirs(
         &[PathBuf::from(&cdir)],
@@ -417,17 +402,16 @@ fn lane(profile_name: &str, token: &str, cwd: &Path) -> Result<(String, String),
     if !cwd.is_dir() {
         return Err(format!("{} is no directory", cwd.display()));
     }
-    let (_, profile) = sandbox::load(profile_name, cwd)?;
-    let mut env = String::from("env -u GH_TOKEN -u GITHUB_TOKEN ");
-    if !token.is_empty() {
-        if let Some(why) = sandbox::token_refusal(token) {
-            return Err(why);
-        }
-        env = format!(
+    let Some((_, profile)) = sandbox::load_lane(profile_name, token, cwd)? else {
+        return Err("no lane sandbox is named".into());
+    };
+    let mut env = match token {
+        "" => "env -u GH_TOKEN -u GITHUB_TOKEN ".to_string(),
+        _ => format!(
             "GH_TOKEN=\"$(tr -d '[:space:]' < {})\" env -u GITHUB_TOKEN ",
             crate::quoted(token)
-        );
-    }
+        ),
+    };
     let core = crate::front::own_exe()
         .map_err(|e| format!("cannot resolve its own path: {e}"))?
         .with_file_name("agent-core");
@@ -485,10 +469,5 @@ mod tests {
         assert!(unlisted(&mapped, list).is_empty());
         // NEGATIVE CONTROL: a part of a word is no match
         assert_eq!(unlisted(&ids(&["gemini-4-carb"]), list), ["gemini-4-carb"]);
-    }
-
-    #[test]
-    fn a_path_is_one_word_for_the_pane_shell() {
-        assert_eq!(crate::quoted("/a b/it's"), r"'/a b/it'\''s'");
     }
 }

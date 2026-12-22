@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use agent_core::paths::state_dir;
+
 use crate::acct::accounts::env_set;
 use crate::json::{self, Value};
 use crate::var;
@@ -26,12 +28,6 @@ const CODEX_PERMS: &str = "agentctl-lane";
 
 /// The exit status of a refused run (EX_CONFIG).
 pub use crate::dispatch_conf::EX_CONFIG;
-
-/// `${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/<leaf>`.
-fn state(leaf: &str) -> String {
-    let base = env_set("XDG_STATE_HOME").unwrap_or_else(|| format!("{}/.local/state", var("HOME")));
-    format!("{base}/agentctl/{leaf}")
-}
 
 /// The profile file of the sandbox `name`, whether or not it is there.
 pub fn file(name: &str) -> String {
@@ -71,10 +67,15 @@ fn shape_ok(p: &Value) -> bool {
         && strs(sandbox.at("network").at("allowedDomains"))
 }
 
+/// The JSON in the profile file `path`, None when it is not JSON.
+fn parse(path: &str) -> std::io::Result<Option<Value>> {
+    let text = std::fs::read(path)?;
+    Ok(json::parse(String::from_utf8_lossy(&text).trim()))
+}
+
 /// The profile in `path`, None for a file that cannot be read or is not a valid profile.
 pub fn read(path: &str) -> Option<Value> {
-    let text = std::fs::read_to_string(path).ok()?;
-    json::parse(text.trim()).filter(shape_ok)
+    parse(path).ok()?.filter(shape_ok)
 }
 
 /// The profile file for a lane that asked for the sandbox `name` and starts in `cwd`, or why the
@@ -86,12 +87,12 @@ pub fn load(name: &str, cwd: &Path) -> Result<(String, Value), String> {
         return Err(format!("SANDBOX_PROFILE '{name}' is not a profile name"));
     }
     let path = file(name);
-    let Ok(text) = std::fs::read(&path) else {
+    let Ok(found) = parse(&path) else {
         return Err(format!(
             "lane sandbox '{name}' wants {path}, which is not readable. Refusing to run unsandboxed."
         ));
     };
-    let Some(map) = json::parse(String::from_utf8_lossy(&text).trim()).filter(shape_ok) else {
+    let Some(map) = found.filter(shape_ok) else {
         return Err(format!(
             "lane sandbox {path} is not a valid profile: it needs a sandbox object, every list an array of strings, and every path absolute or ~/. Refusing to run unsandboxed."
         ));
@@ -119,14 +120,24 @@ pub fn token_refusal(path: &str) -> Option<String> {
     (!usable).then(|| format!("GH_TOKEN_FILE={path} is not a readable, non-empty file"))
 }
 
+/// A lane's [`load`] of the profile `name` (empty: none) and the check of its GitHub token file
+/// (empty: none), the same for a runner and a dispatched session.
+pub fn load_lane(name: &str, token: &str, cwd: &Path) -> Result<Option<(String, Value)>, String> {
+    let profile = (!name.is_empty()).then(|| load(name, cwd)).transpose()?;
+    let refusal = (!token.is_empty()).then(|| token_refusal(token)).flatten();
+    refusal.map_or(Ok(profile), Err)
+}
+
 /// A refused named call, appended to AGENTCTL_SANDBOX_REFUSALS as {agent, role, harness, sandbox,
 /// at, why}. It is not calls.jsonl, because every reader of that file counts a line as a call made.
 pub fn record_refusal(agent: &str, role: &str, harness: &str, why: &str) {
     if agent.is_empty() {
         return;
     }
-    let path =
-        env_set("AGENTCTL_SANDBOX_REFUSALS").unwrap_or_else(|| state("sandbox-refusals.jsonl"));
+    let path = state_dir(
+        "AGENTCTL_SANDBOX_REFUSALS",
+        "agentctl/sandbox-refusals.jsonl",
+    );
     let sandbox = env_set("SANDBOX_PROFILE").unwrap_or_default();
     let at = crate::clock::local_is(crate::clock::now_f64() as i64);
     let fields = [
@@ -145,54 +156,42 @@ pub fn record_refusal(agent: &str, role: &str, harness: &str, why: &str) {
             .collect(),
     )
     .to_json();
-    if let Some(d) = Path::new(&path).parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    let _ = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-        .and_then(|f| {
-            f.lock()?;
-            (&f).write_all(format!("{line}\n").as_bytes())
-        });
+    let _ = crate::calls::append_locked(&path, &line);
 }
 
 /// The git dirs of a checkout: a sandbox must write some of them and never others.
 struct Git {
     common: String,
-    linked: bool,
-    own: String,
+    /// A linked worktree's own git dir, None in a plain clone.
+    linked: Option<String>,
     /// The checkout's root, empty in a bare dir.
     top: String,
 }
 
-fn rev_parse(cwd: &Path, args: &[&str]) -> String {
-    let mut cmd = Command::new("git");
-    cmd.arg("rev-parse").args(args).current_dir(cwd);
-    match crate::code_and_out(&mut cmd) {
-        (0, out) => out.trim_end_matches('\n').to_string(),
-        _ => String::new(),
-    }
-}
-
 impl Git {
-    /// None outside a repo.
+    /// None outside a repo. One `rev-parse`: in a bare dir `--show-toplevel` fails after the two
+    /// dirs are printed, so the exit status is not read.
     fn at(cwd: &Path) -> Option<Git> {
-        let dir = |flag| rev_parse(cwd, &["--path-format=absolute", flag]);
-        let common = dir("--git-common-dir");
-        if common.is_empty() {
-            return None;
-        }
-        let own = dir("--git-dir");
+        let mut cmd = Command::new("git");
+        cmd.args(["rev-parse", "--path-format=absolute"])
+            .args(["--git-common-dir", "--git-dir", "--show-toplevel"])
+            .current_dir(cwd);
+        let out = crate::code_and_out(&mut cmd).1;
+        let mut lines = out.lines();
+        let common = lines.next().filter(|l| !l.is_empty())?.to_string();
+        let own = lines.next().unwrap_or("").to_string();
         let id = |p: &str| std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()));
         let same = id(&own).is_some() && id(&own) == id(&common);
         Some(Git {
-            linked: !own.is_empty() && !same,
-            top: rev_parse(cwd, &["--show-toplevel"]),
+            linked: (!own.is_empty() && !same).then_some(own),
+            top: lines.next().unwrap_or("").to_string(),
             common,
-            own,
         })
+    }
+
+    /// The checkout's `.git`: a linked worktree's file, a plain clone's dir.
+    fn dotgit(&self) -> Option<String> {
+        (!self.top.is_empty()).then(|| format!("{}/.git", self.top))
     }
 
     /// The git paths a lane may write. From a linked worktree, its own git dir (index, HEAD, its
@@ -202,11 +201,11 @@ impl Git {
     /// name it: srt takes concrete paths only). From a plain clone, the git dir is the common dir,
     /// whole. srt skips a write path that does not exist yet.
     fn writes(&self) -> Vec<String> {
-        if !self.linked {
+        let Some(own) = &self.linked else {
             return vec![self.common.clone()];
-        }
+        };
         let c = &self.common;
-        let mut v = vec![self.own.clone()];
+        let mut v = vec![own.clone()];
         v.extend(["objects", "refs", "logs", "lfs"].map(|d| format!("{c}/{d}")));
         v
     }
@@ -229,14 +228,9 @@ impl Git {
         let mut v: Vec<String> = ["hooks", "config", "config.worktree", "info"]
             .map(|d| format!("{c}/{d}"))
             .into();
-        if self.linked {
-            v.extend(
-                ["config.worktree", "hooks", "commondir"].map(|d| format!("{}/{d}", self.own)),
-            );
-            let dotgit = format!("{}/.git", self.top);
-            if !self.top.is_empty() && Path::new(&dotgit).is_file() {
-                v.push(dotgit);
-            }
+        if let Some(own) = &self.linked {
+            v.extend(["config.worktree", "hooks", "commondir"].map(|d| format!("{own}/{d}")));
+            v.extend(self.dotgit().filter(|p| Path::new(p).is_file()));
         } else {
             let worktrees = format!("{c}/worktrees");
             if std::fs::create_dir_all(&worktrees).is_ok() {
@@ -282,6 +276,17 @@ fn expand(path: &str, home: &str) -> String {
     }
 }
 
+/// The git paths of `cwd` a lane may write and those it may not, both empty outside a repo.
+fn git_paths(cwd: &Path) -> (Vec<String>, Vec<String>) {
+    Git::at(cwd).map_or_else(Default::default, |g| (g.writes(), g.denies()))
+}
+
+/// `$HOME` without its trailing `/`.
+fn home_dir() -> String {
+    let home = var("HOME");
+    home.strip_suffix('/').unwrap_or(&home).to_string()
+}
+
 /// Why claude cannot hold a sandboxed lane here. An older claude ignores
 /// permissions.blockWritesOutsideWorkingDirectories, which would leave Edit and Write unbounded
 /// under the bypass a lane runs with. bwrap jails the shell, socat bridges it to the proxy that
@@ -306,10 +311,8 @@ pub fn claude_refusal() -> Option<String> {
 /// denyWrite path is an Edit() deny, each denyRead path a Read() and Edit() deny. Rule paths: ~/
 /// passes through; an absolute path takes the // prefix rules need.
 pub fn claude_settings(profile: &Value, cwd: &Path) -> Value {
-    let git = Git::at(cwd);
-    let (writes, denies) = git.map_or_else(Default::default, |g| (g.writes(), g.denies()));
-    let home = var("HOME");
-    let home = home.strip_suffix('/').unwrap_or(&home);
+    let (writes, denies) = git_paths(cwd);
+    let home = home_dir();
     let mut s = profile.clone();
     let sandbox = child(&mut s, "sandbox");
     sandbox.put("enabled", Value::Bool(true));
@@ -329,7 +332,7 @@ pub fn claude_settings(profile: &Value, cwd: &Path) -> Value {
     };
     let permissions = child(&mut s, "permissions");
     permissions.put("blockWritesOutsideWorkingDirectories", Value::Bool(true));
-    let dirs = allow_write.iter().map(|p| expand(p, home)).collect();
+    let dirs = allow_write.iter().map(|p| expand(p, &home)).collect();
     permissions.put("additionalDirectories", arr(dirs));
     let mut deny = str_list(permissions.at("deny"));
     for p in deny_read.iter().map(|p| rule(p)) {
@@ -373,12 +376,10 @@ pub fn codex_version_refusal(codex: &str) -> Option<String> {
 /// and a repeated key keeps the last, putting the deny last. Keys and values are JSON strings,
 /// whose escapes TOML basic strings share.
 pub fn codex_flags(profile: &Value, cwd: &Path) -> [String; 2] {
-    let git = Git::at(cwd);
-    let (writes, denies) = git.map_or_else(Default::default, |g| (g.writes(), g.denies()));
-    let home = var("HOME");
-    let home = home.strip_suffix('/').unwrap_or(&home);
+    let (writes, denies) = git_paths(cwd);
+    let home = home_dir();
     let abs = |p: &String| {
-        let p = expand(p, home);
+        let p = expand(p, &home);
         match p.trim_end_matches('/') {
             "" => "/".to_string(),
             cut => cut.to_string(),
@@ -497,8 +498,7 @@ pub fn srt_settings(profile: &Value, cwd: &Path, ro: &[String], rw: &[String]) -
     let common: Vec<String> = git.iter().map(|g| g.common.clone()).collect();
     let dotgit = git
         .as_ref()
-        .filter(|g| !g.top.is_empty())
-        .map(|g| format!("{}/.git", g.top))
+        .and_then(Git::dotgit)
         .filter(|p| Path::new(p).exists());
     let named =
         |v: &[String]| -> Vec<String> { v.iter().filter(|p| !p.is_empty()).cloned().collect() };
@@ -541,7 +541,7 @@ pub fn srt_settings(profile: &Value, cwd: &Path, ro: &[String], rw: &[String]) -
     ])
 }
 
-/// The agy binary's name, the one home of it: harnesses/agy.sh runs it and it is jailed here.
+/// The agy binary's name: harnesses/agy.sh runs it and it is jailed here.
 pub fn agy_bin() -> String {
     env_set("AGY_BIN").unwrap_or_else(|| "agy".into())
 }
@@ -567,17 +567,14 @@ pub fn agy_settings(profile: &Value, cwd: &Path, tmp: &str) -> Option<Value> {
 /// reaches the run; what its allowRead and allowWrite reopen is the profile's own choice.
 pub fn masks_home(name: &str) -> bool {
     !name.is_empty()
-        && std::fs::read_to_string(file(name))
-            .ok()
-            .and_then(|t| json::parse(t.trim()))
-            .is_some_and(|p| {
-                p.at("sandbox")
-                    .at("filesystem")
-                    .at("denyRead")
-                    .items()
-                    .iter()
-                    .any(|d| matches!(d.as_str(), Some("~/" | "~")))
-            })
+        && parse(&file(name)).ok().flatten().is_some_and(|p| {
+            p.at("sandbox")
+                .at("filesystem")
+                .at("denyRead")
+                .items()
+                .iter()
+                .any(|d| matches!(d.as_str(), Some("~/" | "~")))
+        })
 }
 
 /// `env -i` with each [`ENV_KEEP`] variable, left unexpanded (NAME="${NAME-}") for the shell that
@@ -648,8 +645,8 @@ fn cksum(data: &[u8]) -> u32 {
 /// The lock file every lane in the plain clone at `common` holds shared for as long as it runs,
 /// outside every path a lane may write.
 fn commondir_lock(common: &str) -> PathBuf {
-    let dir = env_set("AGENTCTL_SANDBOX_HOLDS").unwrap_or_else(|| state("commondir-holds"));
-    Path::new(&dir).join(format!("{}.lock", cksum(common.as_bytes())))
+    state_dir("AGENTCTL_SANDBOX_HOLDS", "agentctl/commondir-holds")
+        .join(format!("{}.lock", cksum(common.as_bytes())))
 }
 
 fn lock_file(path: &Path) -> std::io::Result<std::fs::File> {
@@ -742,7 +739,7 @@ pub fn hold(cmd: &[String]) -> i32 {
         eprintln!("usage: agent-core sandbox hold <cmd...>");
         return 2;
     };
-    if let Some(g) = Git::at(Path::new(".")).filter(|g| !g.linked) {
+    if let Some(g) = Git::at(Path::new(".")).filter(|g| g.linked.is_none()) {
         if take_hold(&g.common).is_err() {
             eprintln!(
                 "sandbox-hold: cannot hold {} for {}/commondir; refusing to run the lane",

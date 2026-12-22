@@ -166,7 +166,8 @@ role_load "$role"
 # before any harness is sourced.
 # _sandbox load|refuse <why> - `agent-core sandbox` for this lane; a refusal exits 78.
 _sandbox() { agent-core sandbox "$@" --name "$(calls_name)" --role "${ROLE_NAME:-}" --harness "$harness"; }
-SANDBOX_FILE="$(_sandbox load)" || exit $?
+SANDBOX_FILE=""
+[ -z "${SANDBOX_PROFILE:-}${GH_TOKEN_FILE:-}" ] || SANDBOX_FILE="$(_sandbox load)" || exit $?
 # GH_TOKEN_FILE: the lane's own repo-scoped token. A sandboxed lane cannot read gh's login and
 # must not inherit a broad token either, so without its own file it gets none.
 if [ -n "${GH_TOKEN_FILE:-}" ]; then
