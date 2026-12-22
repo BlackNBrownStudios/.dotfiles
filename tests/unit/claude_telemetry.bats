@@ -254,6 +254,42 @@ launch_env() {
   assert_output --partial '-u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_CHILD_SESSION -u CLAUDE_CODE_SESSION_ATTENDED'
 }
 
+# A getent whose first lookup hangs until the guard cuts it; each later one exits $1. It logs each call.
+# Then the launch line, from a pristine env.
+launch_env_after_a_cut() {
+  printf '#!/bin/sh\necho asked >> "%s/asked"\n[ "$(wc -l < "%s/asked")" -gt 1 ] && exit %s\nexec sleep 60\n' \
+    "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" "$1" > "$FAKEBIN/getent"
+  chmod +x "$FAKEBIN/getent"
+  env -i HOME="$HOME" PATH="$FAKEBIN:$TIMEOUT_DIR:/usr/bin:/bin" bash -c ". '$SNIP' >/dev/null 2>&1; claude_launch_env"
+}
+
+# ar-11353: a lookup cut at 0.3s was read as off the LAN, so the session exported nothing all its life.
+@test "a launch whose first lookup was cut asks again, and exports once the name resolves" {
+  run launch_env_after_a_cut 0
+  assert_success
+  assert_output --partial 'OTEL_EXPORTER_OTLP_ENDPOINT=http://hp-victus:4318'
+  assert_output --partial 'OTEL_LOG_USER_PROMPTS=1'
+  assert_output --partial 'OTEL_RESOURCE_ATTRIBUTES='
+}
+
+@test "a launch whose first lookup was cut exports NOTHING when the name does not resolve" {
+  run launch_env_after_a_cut 2
+  assert_success
+  refute_output --partial 'OTEL_'
+  refute_output --partial 'CLAUDE_CODE_ENABLE_TELEMETRY'
+  # Asked twice: the no came from the resolver, not from the cut.
+  assert_equal "$(wc -l < "$BATS_TEST_TMPDIR/asked")" 2
+}
+
+@test "a definite no is not asked again" {
+  printf '#!/bin/sh\necho asked >> "%s/asked"\nexit 2\n' "$BATS_TEST_TMPDIR" > "$FAKEBIN/getent"
+  chmod +x "$FAKEBIN/getent"
+  run env -i HOME="$HOME" PATH="$FAKEBIN:$TIMEOUT_DIR:/usr/bin:/bin" bash -c ". '$SNIP' >/dev/null 2>&1; claude_launch_env"
+  assert_success
+  refute_output --partial 'OTEL_'
+  assert_equal "$(wc -l < "$BATS_TEST_TMPDIR/asked")" 1
+}
+
 @test "claude_launch_env starts with claude-acct scope, so the session gets its own systemd scope" {
   run launch_env 1
   assert_success
