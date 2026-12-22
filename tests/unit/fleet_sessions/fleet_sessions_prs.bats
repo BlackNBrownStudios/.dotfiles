@@ -214,7 +214,7 @@ reviewer_item() {
   printf 'develop\t1931\tOPEN\tFAIL\t%s\t-\n' "$("${wt[@]}" rev-parse HEAD)" > "$LEDGER_DIR/prs.tsv"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   assert_success
-  [ "$(jq -c '[.branch, .pr, .pr_state]' <<<"$output")" = '["agent-6-261222","-","-"]' ]
+  [ "$(jq -c '[.branch, .pr, .pr_state]' <<<"$output")" = '["agent-6-261222","-",null]' ]
   [ "$(jq -r '"\(.close.verdict): \(.close.why)" | startswith("keep: land it")' <<<"$output")" = false ]
   run "$REPO_ROOT/.local/bin/fleet-sessions" close --self sid-9
   refute_output --partial 'land it'
