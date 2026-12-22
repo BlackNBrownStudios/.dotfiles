@@ -66,7 +66,7 @@ fn item_comment() -> Def {
     Def {
         name: "item-comment",
         label: "Comment",
-        describe: "leave a comment on this item: its next run reads it, and a running item's session is typed it now",
+        describe: "leave a comment on this item: its next run reads it, and the human's is typed into a running item's session now",
         danger: false,
         confirm: Confirm::No,
         on: Record::Item,

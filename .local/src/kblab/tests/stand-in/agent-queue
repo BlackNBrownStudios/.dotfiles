@@ -1,0 +1,4 @@
+#!/bin/sh
+# kblab's tests/comment_author.rs: records each `comment` call and the session id it saw.
+[ "$1" = comment ] && echo "sid=$CLAUDE_CODE_SESSION_ID argv=$*" >>"$RAN"
+exit 0

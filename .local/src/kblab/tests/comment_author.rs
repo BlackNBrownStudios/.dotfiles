@@ -1,9 +1,9 @@
 //! `kblab item comment` as its caller ran it (ar-11240): a session's comment reaches agent-queue
 //! with the session's id and no `--by`, so agent-queue records the session; only a caller with no
-//! session is `human`. The built binary runs against a stand-in `agent-queue` on its PATH.
+//! session is `human`. The built binary runs against the stand-in `agent-queue` in `stand-in/`,
+//! committed executable: a test that writes its own can lose the exec to ETXTBSY.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
 /// Each `agent-queue comment` `kblab item comment a-1 ...` ran with `session` in its environment:
@@ -13,19 +13,15 @@ fn comment_as(tag: &str, session: Option<&str>) -> String {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let ran = dir.join("ran");
-    let stand_in = dir.join("agent-queue");
-    fs::write(
-        &stand_in,
-        "#!/bin/sh\n[ \"$1\" = comment ] && echo \"sid=$CLAUDE_CODE_SESSION_ID argv=$*\" >>\"$RAN\"\nexit 0\n",
-    )
-    .unwrap();
-    fs::set_permissions(&stand_in, fs::Permissions::from_mode(0o755)).unwrap();
     let mut kblab = Command::new(env!("CARGO_BIN_EXE_kblab"));
     kblab
         .args(["item", "comment", "a-1", "text=use the new flag"])
         .env_clear()
         .env("HOME", &dir)
-        .env("PATH", format!("{}:/usr/bin:/bin", dir.display()))
+        .env(
+            "PATH",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/stand-in:/usr/bin:/bin"),
+        )
         .env("RAN", &ran);
     if let Some(id) = session {
         kblab.env("CLAUDE_CODE_SESSION_ID", id);
