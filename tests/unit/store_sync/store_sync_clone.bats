@@ -435,6 +435,39 @@ SH
   assert_failure
 }
 
+# ar-11122: files two hosts were writing with no merge rule (`agent-store-check --merges`, 2026-12-21). Each now has one.
+@test "the files agent-store-check --merges found two hosts writing merge by a rule (ar-11122)" {
+  printf '#!/bin/sh\nexit "${LEASE_RC:-0}"\n' > "$SANDBOX/bin/fleet-lease"; chmod +x "$SANDBOX/bin/fleet-lease"
+  peer a; peer b
+  local m f files=(dispatch/orphans.tsv dreams/p/checkpoint.json machine-mode.env event-catalogue/p.json dreams/trial.tsv handoffs/x.md)
+  for m in a b; do
+    for f in "${files[@]}"; do mkdir -p "$SANDBOX/$m/$(dirname "$f")"; printf '%s\n' "$m" > "$SANDBOX/$m/$f"; done
+  done
+  run on a
+  assert_success
+  LEASE_RC=1 run on b
+  assert_success
+  [ ! -e "$SANDBOX/b/.sync/conflict" ]
+  # b does not hold the lease: singleton state is the holder's, a regenerated file b's own, an appended one both.
+  for f in dispatch/orphans.tsv dreams/p/checkpoint.json machine-mode.env; do assert_equal "$(show "$ORIGIN" "$f")" a; done
+  assert_equal "$(show "$ORIGIN" event-catalogue/p.json)" b
+  for f in dreams/trial.tsv handoffs/x.md; do assert_equal "$(show "$ORIGIN" "$f" | sort)" $'a\nb'; done
+  # A hand-edited file is a text merge, declared: edits apart both land, and the check reads a rule.
+  for f in watches/w.yaml shepherd/orders.md; do
+    assert_equal "$(git -C "$SANDBOX/b" check-attr merge -- "$f")" "$f: merge: text"
+  done
+  on a >/dev/null
+  mkdir -p "$SANDBOX/a/watches"
+  printf '1\n2\n3\n4\n5\n' > "$SANDBOX/a/watches/w.yaml"
+  on a >/dev/null
+  LEASE_RC=1 on b >/dev/null
+  sed -i 's/1/a/' "$SANDBOX/a/watches/w.yaml"; sed -i 's/5/b/' "$SANDBOX/b/watches/w.yaml"
+  on a >/dev/null
+  LEASE_RC=1 run on b
+  assert_success
+  assert_equal "$(show "$ORIGIN" watches/w.yaml)" $'a\n2\n3\n4\nb'
+}
+
 # ar-5591: the lease holder's schedules-sync pass rewrote every repo's PR store entry, a worker's agent-land
 # `sync-prs` rewrote one, and the tracked `derived` line kept the worker's copy whole, so release-links read the
 # holder's 25 fresh repos as 45 minutes unsynced (2026-12-06). The holder's copy now wins, on both machines.

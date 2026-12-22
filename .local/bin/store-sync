@@ -197,15 +197,17 @@ apply_remotes() {
 # two holders in a row, and both copies met in a text merge (razer-laptop, 2026-11-19 10:15). bench/chain.* are caches
 # any host writes, so the holder's copy serves (ar-7590, ar-7663); chain.<name>.tsv are the first-sighting files (orphans, ready). pager/ is the NEEDS YOU pager's paged ids, which only the holder writes (ar-7982). A Sentinel quarantine (ar-7628): the holder's pass ends
 # it by emptying it. dispatch/host-miss/ and reap-miss/ are the holder's reap marks (fleet-dispatch lib/settle.sh), which a
-# handover left on two hosts (ar-10158). A delete against an edit on any of these settles the same way (settle_lease). prs/sync.json (ar-5591): the holder's pass rewrites every
+# handover left on two hosts (ar-10158), and dispatch/orphans.tsv and dreams/*/*.json are its passes' state; every host's clock writes
+# the same machine-mode.env, so the holder's serves (ar-11122). A delete against an edit on any of these settles the same way (settle_lease). prs/sync.json (ar-5591): the holder's pass rewrites every
 # entry, a worker's `sync-prs` one, which that pass redoes; its rows, prs/*.jsonl, stay union. This file outranks the
 # tracked one and the last match wins, so the shepherd logs go back to union after `shepherd/*`, its orders to a text merge.
 lease_attrs() {
   printf '%s\n' 'shepherd/* merge=lease' 'shepherd/.* merge=lease' \
     'dispatch/headroom.json merge=lease' 'dispatch/idle merge=lease' 'bench/*.last merge=lease' 'quarantine/* merge=lease' \
     'bench/chain.*.counts merge=lease' 'bench/chain.*.tsv merge=lease' 'releases/state.json merge=lease' 'prs/sync.json merge=lease' 'pager/* merge=lease' \
-    'dispatch/host-miss/* merge=lease' 'dispatch/reap-miss/* merge=lease' \
-    'shepherd/*.jsonl merge=union' 'shepherd/*.log merge=union' 'shepherd/log.md merge=union' 'shepherd/orders.md !merge'
+    'dispatch/host-miss/* merge=lease' 'dispatch/reap-miss/* merge=lease' 'dispatch/orphans.tsv merge=lease' \
+    'dreams/*/*.json merge=lease' 'machine-mode.env merge=lease' \
+    'shepherd/*.jsonl merge=union' 'shepherd/*.log merge=union' 'shepherd/log.md merge=union' 'shepherd/orders.md merge=text'
 }
 
 # ~/.agent's .gitattributes marks regenerated files (daylog/*.json, anchors/*.md; prs/sync.json is `lease`, lease_attrs)
@@ -242,6 +244,11 @@ apply_merge_drivers() {
   # An ask merge=ask (ar-6756): the human answered six asks here while razer-laptop judged its pending
   # copies of them, and the text merge stopped the store until a person settled it (2026-11-29 19:57).
   [ "$STORE_NAME" = agent ] && agent_attrs+=('asks/*/*.md merge=ask' 'holds/* merge=hold')   # src/store-sync/merge-ask.sh, merge-hold.sh
+  # The rest two hosts were found writing with no rule (ar-11122, `agent-store-check --merges`): the event
+  # catalogue is regenerated whole, the dream trial ledger and a landing's handoff note are appended to, and
+  # a watch is edited by hand, so two edits of its same lines are a person's call: `text`, said outright.
+  [ "$STORE_NAME" = agent ] && agent_attrs+=('event-catalogue/*.json merge=derived' 'dreams/trial.tsv merge=union'
+    'handoffs/*.md merge=union' 'watches/* merge=text')
   # The settings overrides merge=overrides, by row (settings-page P1): two hosts each setting a key
   # between syncs must both land, and a row one side ended must stay ended (cmd_merge_overrides).
   [ "$STORE_NAME" = agent ] && agent_attrs+=('settings/overrides merge=overrides')
