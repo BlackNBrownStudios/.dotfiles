@@ -2,50 +2,27 @@
 # fleet-bench lib/ledger.sh: The runner and launch ledger and the rule register: the ledger, asks, room and rules subcommands, with launch-table checks and each rule re-measured.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# ask_rows -> a JSON array of pending asks in the order hub Home ranks them
-# (hub_core::home::needs: what each holds times how long it waited), with the facts that score
-# counted. Fails when hub could not read agent-ask, rather than report no asks.
-ask_rows() {
-  local needs
-  needs=$($BENCH_NEEDS_CMD) || return 1
-  jq -ce 'if any(.errors[]; test("agent-ask")) then error("agent-ask unreadable") else . end
-    | [.needs[] | select(.kind == "ask")
-       | {id, project, question: .text, recommend: (.recommend // ""), target,
-          live: .score.session, phases_left: .score.phases, holds: .score.holds,
-          age_h: (.score.age_min / 60)}]' <<<"$needs" 2>/dev/null
-}
-
-# asks_md <rows> -> the digest page, the same text in the terminal and in asks.md
+# asks_md <hub needs document> -> the digest page, the same text in the terminal and in asks.md
 asks_md() {
   local last="never"
   has_progress && last=$(jq -rs "$JQ_LIB"'max_by(.epoch) | .epoch | hm' <(progress_cat))
   bench_store asks-page --last "$last" <<<"$1"
 }
 
-# asks_line <rows> <top-n> <max-chars> -> one plain line (comms-standard): the count, the top
-# few questions with their age and recommendation, as many as fit in max-chars (the first
-# always), and where to see them all. Ids and session targets stay in asks.md; the line is
-# read on a lock screen and in the briefing.
-asks_line() {
-  bench_store asks-line --top "$2" --max "$3" <<<"$1"
-}
-
+# The asks verb. fleet's bench::ledger reads the hub's document, in the order hub Home ranks
+# them, and fails when hub could not read agent-ask, rather than report no asks.
 # The page for these asks is hub's (`hub needs --page` in hub-needs-page.service, after every fleet-state pass).
 cmd_asks() {
-  local mode="${1:-}" rows out
+  local mode="${1:-}" needs out
   case "$mode" in ""|--write) ;; *) say "usage: fleet-bench asks [--write]"; return 2 ;; esac
-  if ! rows=$(ask_rows); then
-    say "hub needs failed or could not read agent-ask"
-    return 1
-  fi
-  [ -n "$mode" ] || { asks_md "$rows"; return 0; }
+  needs=$($BENCH_NEEDS_CMD) || { say "hub needs failed"; return 1; }
+  [ -n "$mode" ] || { asks_md "$needs"; return; }
   mkdir -p "$BENCH_SCORECARD_DIR" || return 1
   out="$BENCH_SCORECARD_DIR/asks.md"
-  asks_md "$rows" > "$out.tmp" && mv "$out.tmp" "$out" || return 1
-  [ "$(jq length <<<"$rows")" = 0 ] && return 0
-  # --write is the morning briefing's step: one item of at most 160 chars, so the top one
-  # (channels.toml: a briefing item is 160).
-  asks_line "$rows" 1 160
+  asks_md "$needs" > "$out.tmp" && mv "$out.tmp" "$out" || return 1
+  # --write is the morning briefing's step: one plain line of at most 160 chars, so the top ask
+  # (channels.toml: a briefing item is 160). Ids and session targets stay in asks.md.
+  bench_store asks-line --top 1 --max 160 <<<"$needs"
 }
 
 # headless_launches DIR... -> file:line of every executable line that starts a headless
@@ -200,14 +177,12 @@ ledger_proof() {
   fi
 }
 
-# ledger_asks -> asks_pending and asks_stale
+# ledger_asks -> asks_pending and asks_stale, ? when the hub's asks could not be read
 ledger_asks() {
-  local rows
-  if rows=$(ask_rows 2>/dev/null); then
-    bench_store asks-counts --stale-days "$ASK_STALE_DAYS" <<<"$rows"
-  else
-    echo "asks_pending=?"; echo "asks_stale=?"
-  fi
+  local needs
+  needs=$($BENCH_NEEDS_CMD 2>/dev/null) \
+    && bench_store asks-counts --stale-days "$ASK_STALE_DAYS" <<<"$needs" 2>/dev/null \
+    || { echo "asks_pending=?"; echo "asks_stale=?"; }
 }
 
 # ledger_board -> board_open and board_days

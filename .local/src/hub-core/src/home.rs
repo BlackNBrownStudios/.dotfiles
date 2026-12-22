@@ -768,7 +768,7 @@ fn parked_of(state: &Value) -> Vec<Parked> {
             id: str_of(a, "id").into(),
             project: str_of(a, "project").into(),
             parked_until: str_of(a, "parked_until").into(),
-            title: crate::display::Shown::title(str_of(a, "question")),
+            title: boards::Ask::deserialize(a).map_or_else(|e| unreadable(&e), |a| a.title),
         })
         .collect();
     out.sort_by(|a, b| a.parked_until.cmp(&b.parked_until));
@@ -956,8 +956,13 @@ pub fn running(state: &Value, q: &Queue, board: Option<&Feed>) -> Vec<Running> {
         .collect()
 }
 
-/// One pending ask's row: its record rides along as `ask`, the card's source. The queued item it
-/// holds (`item`) shows here, first in `holds`, and nowhere else.
+/// What an ask that is no `boards::Ask` shows for its question: why, never a blank.
+fn unreadable(e: &serde_json::Error) -> Shown {
+    Shown::note(&format!("This ask could not be read: {e}"))
+}
+
+/// One pending ask's row: its record rides along as `ask`, the source of the card and of the row's
+/// words. The queued item it holds (`item`) shows here, first in `holds`, and nowhere else.
 fn ask_need(
     a: &Value,
     item: Option<&Item>,
@@ -968,18 +973,21 @@ fn ask_need(
     if let Some(i) = item.filter(|i| i.state == State::Queued) {
         score.holding(&i.slug);
     }
-    let recommend = str_of(a, "recommend");
+    let ask = boards::Ask::deserialize(a);
+    let text = (ask.as_ref()).map_or_else(unreadable, |a| a.question.clone());
+    let ask = ask.ok();
+    let recommend = ask.as_ref().map_or("", |a| a.recommended.as_str());
     Need {
         queue_item: item.map(|i| i.slug.clone()),
         kind: Kind::Ask,
         need: NeedKind::Ask,
         rank: 0,
-        ask: boards::Ask::deserialize(a).ok(),
         project: str_of(a, "project").into(),
-        text: Shown::note(&short(str_of(a, "question"))),
+        text,
         id: str_of(a, "id").into(),
         score: Some(score),
         recommend: (!recommend.is_empty()).then(|| Shown::note(recommend)),
+        ask,
         target,
         since,
     }
@@ -1204,6 +1212,8 @@ pub fn build(
     h
 }
 
+#[cfg(test)]
+mod bench_tests;
 #[cfg(test)]
 mod parked_tests;
 #[cfg(test)]

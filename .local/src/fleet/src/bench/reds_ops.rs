@@ -29,10 +29,11 @@
 //! - `watch-uncovered STATE_DIR W --quarantine DIR`: each red line no quarantine cover has;
 //!   `watch-quarantined STATE_DIR W [NOW] --quarantine DIR`: an open quarantine covers every red.
 //!
-//! The asks ops read ask_rows' array on stdin:
+//! The asks ops read the `hub needs --json` document on stdin:
 //!
 //! - `asks-page --last TEXT`: the digest page, the sessions sampled at TEXT.
-//! - `asks-line --top K --max N`: the one plain line, the first K asks that fit in N codepoints.
+//! - `asks-line --top K --max N`: the one plain line, the first K asks that fit in N codepoints;
+//!   nothing when no ask waits.
 //! - `asks-counts --stale-days D`: the ledger's asks_pending and asks_stale lines.
 
 use super::cli::{

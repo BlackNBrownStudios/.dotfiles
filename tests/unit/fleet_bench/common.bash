@@ -109,15 +109,16 @@ rowj() { jq -cn "{session_id: \"a\", target: \"lab/game-agent-1:1\", project: \"
 iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
 
 # need <id> <target or ""> <hours waited> [recommend] [phases left] [question]: one ask row of
-# `hub needs --json`, as hub_core::home::needs scored it
+# `hub needs --json`, as hub_core::home::needs scored it: a text is {role, text}, as display::Shown writes one
 need() {
   # bounded: a test fixture value
   jq -nc --arg id "$1" --arg t "$2" --argjson h "$3" --arg r "${4:-}" --argjson ph "${5:-0}" --arg q "${6:-$1 question}" '
-    {kind: "ask", id: $id, project: "game", text: $q, target: (if $t == "" then null else $t end),
+    def note: {role: "note", text: .};
+    {kind: "ask", id: $id, project: "game", text: ($q | note), target: (if $t == "" then null else $t end),
      since: 0, score: {human: true, session: ($t != ""), phases: $ph, dependents: 0,
      age_min: ($h * 60), value: 0, holds: ([if $t != "" then "session" else empty end,
-       if $ph > 0 then "\($ph) phases" else empty end] | join(", "))}}
-    + (if $r == "" then {} else {recommend: $r} end)'
+       if $ph > 0 then "\($ph) phases" else empty end] | join(", ") | note)}}
+    + (if $r == "" then {} else {recommend: ($r | note)} end)'
 }
 
 # kpi_setup: empty point-in-time sources, a thresholds file, and a `notes` stand-in that
