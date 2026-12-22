@@ -376,19 +376,9 @@ restoring() {
 # restarts on an answer of hold (ar-9073). Fails when the asks cannot be read, so the caller moves nothing
 # on a guess. A caller that has read open_asks for many items passes that read as [open asks].
 item_ask() {
-  local own sids asks
-  IFS=$'\x1f' read -r own sids < <(jq -r '[.ask // "", .sessions // ""] | join("\u001f")' <<<"$2")
+  local asks
   if [ $# -ge 3 ]; then asks=$3; else asks=$(open_asks) || return 1; fi
-  awk -F'\t' -v s="$1" -v own="$own" -v sids=" $sids " '
-    function tag(   n, o, i, t) {
-      n = split($7, o, "|"); t = ""
-      for (i = 1; i <= n; i++) { sub(/ .*/, "", o[i]); if (o[i] != "") t = t (t == "" ? "" : "+") o[i] }
-      return $1 (t == "" ? "" : "=" t)
-    }
-    $8 == s && $12 >= at { id = tag(); at = $12 }
-    $8 == "" && $16 != "" && index(sids, " " $16 " ") && $12 >= rat { run = tag(); rat = $12 }
-    $1 == own { mine = tag() }
-    END { print (id != "" ? id : (mine != "" ? mine : run)) }' <<<"$asks"
+  dispatch_store item-ask "$1" --item "$2" <<<"$asks"
 }
 
 # settle_held -> rc 0 while the land stage's hold (stage_held land) stops settling: the registry folds settle
@@ -738,13 +728,13 @@ ask_home() {
 
 # row_carries <item json> -- its board row can carry the item's wait on the human (ask_home): it has a row
 # (`row:` or a `from: board:`, agent-queue item_row) and no work a new item would lose (a PR, a pushed
-# `branch:`, a `salvage:`), no `oom:` mark it would lose (ar-11286) and no queued item `after:` it. agent-queue return takes every queued follower back to
+# `branch:`, a `salvage:`) and no queued item `after:` it. agent-queue return takes every queued follower back to
 # its own row with the root (chain_of), and a returned root closes cancelled, which reads as a dead `after:` hold
 # for any follower left behind; so an item with followers waits queued on the ask, where it stays open and touches no
 # other item (ar-8774: P83 ended on its own ask and returned P7r, P8r and P42r, whose rows only follow it).
 row_carries() {
   local slug followers
-  jq -e '(.pr // "") == "" and (.branch // "") == "" and (.salvage // "") == "" and (.oom // "") == ""
+  jq -e '(.pr // "") == "" and (.branch // "") == "" and (.salvage // "") == ""
     and ((.row // "") != "" or ((.from // "") | startswith("board:")))' <<<"$1" >/dev/null || return 1
   # Fail closed: no slug or an unreadable queue reads as followers, so the item stays queued on its ask and is never returned blind.
   slug=$(jq -r '.slug // empty' <<<"$1"); [ -n "$slug" ] || return 1

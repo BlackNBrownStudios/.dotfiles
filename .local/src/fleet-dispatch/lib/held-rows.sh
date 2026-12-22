@@ -30,7 +30,7 @@ HELD_AT_NEAR_H=24
 #   keep($q): of a set of queued items, to a fixed point, those no queued item of $q outside the set waits after:
 #     agent-queue return takes an item's queued followers with it, so returning one would move that one too.
 #   ask_carried($q): held on a pending ask, and its row can carry that wait as row_carries reads it (a row, no PR,
-#     pushed branch, salvage or oom: mark, no item of $q after it): what reap_ask_held returns. Any other waits queued on its
+#     pushed branch or salvage, no item of $q after it): what reap_ask_held returns. Any other waits queued on its
 #     ask by design (settle_item, ar-10131), so it is no trip.
 #   held_items: over every active item, the queued ones a reap step returns (returnable, keep, or ask_carried); held_why
 #     names its hold. held_queued and fleet-bench pipeline --check held both read it, so the watch counts only what
@@ -56,7 +56,7 @@ HELD_JQ='
     | if length == ($s | length) then . else keep($q) end;
   def ask_carried($q): .slug as $x | (hold | test("^ask:[^ ]+ \\(pending\\)"))
     and ((.row // "") != "" or ((.from // "") | tostring | startswith("board:")))
-    and (has_pr | not) and (.branch // "") == "" and (.salvage // "") == "" and (.oom // "") == ""
+    and (has_pr | not) and (.branch // "") == "" and (.salvage // "") == ""
     and all($q[]; ([(.after // "") | tostring | scan("[^ ,]+")] | index([$x])) == null);
   def held_items: gates as $g | shared as $sh | map(select(.state == "queued")) as $q | ([$q[] | select(returnable($g; $sh))] | keep($q)) + [$q[] | select(ask_carried($q))];
   def held_why: if hold != "" then hold else .outside_hold | split(",")[0] end;'

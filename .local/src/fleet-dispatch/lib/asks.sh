@@ -48,45 +48,25 @@ ask_stuck() {
 }
 
 # oom_ask <item json> -- pick_item holds the item on gate oom (oom_here). Once no other worker may ever take it
-# (host_takers may names none outside its oom:; one full or unreachable takes it later), one ask of its own, and the item
-# waits queued on it. An approval, as the judge answers a gate ask itself and nobody would see the wait; oom_answered acts
-# on the answer. Nothing on a dry or trainee pass, or when the item or the asks cannot be read (ar-11286).
+# (host_takers may names none outside its oom:; one full or unreachable takes it later), one approval ask of its own, and
+# the item waits on it (park_on_ask: its board row, else queued/). An approval, as the judge answers a gate ask itself and
+# nobody would see the wait. Either answer starts a session on it again, so a queued item's oom: loses this machine at
+# once and the ask's hold keeps it off until then (ar-11286).
 oom_ask() {
-  local slug name a it oom
+  local slug name it a
   [ "$DRY" = 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ] || return 0   # mechanism: a dry run's and the trainee floor's own marks
-  IFS=$'\x1f' read -r slug oom < <(jq -r '[.slug, .oom // ""] | join("\u001f")' <<<"$1")
-  while read -r name; do [[ -z "$name" || " $oom " == *" $name "* ]] || return 0; done < <(host_takers "$1" may)
-  # Read again: a later round of this pass still holds the item as it was before an earlier one asked.
-  it=$(agent-queue show "$slug" --json 2>/dev/null) && [ -n "$it" ] || return 0
-  ! oom_answered "$it" >/dev/null || return 0
+  slug=$(jq -r .slug <<<"$1")
+  # Read again: a later round of this pass still holds the item as it was before an earlier one parked it.
+  it=$(agent-queue show "$slug" --json 2>/dev/null) && [ "$(item_state "$slug" "$it")" = queued ] && oom_here "$it" || return 0
+  while read -r name; do [[ " $(jq -r .oom <<<"$it") " == *" $name "* ]] || return 0; done < <(host_takers "$it" may)
   a=$(item_ask "$slug" "$it") || return 0
-  if [ -z "$a" ]; then
-    # The cause names the item: a shared one would join a second item's ask to the first's question and answer.
-    ask_stuck "$slug" "$it" "oom-killed here $slug" "Queue item $slug was OOM-killed on $FLEET_HOST and no other worker takes it: run it there again?" \
-      "its run was OOM-killed on $FLEET_HOST, and no other fleet worker takes it. Either answer takes that machine out of its oom: mark and starts a session on it there: retry works it again, so it can be OOM-killed again; close has that session close it." approval >/dev/null || return 0
-    it=$(agent-queue show "$slug" --json 2>/dev/null) && a=$(item_ask "$slug" "$it") && [ -n "$a" ] || return 0
-    logline "queue item $slug: OOM-killed on $FLEET_HOST and no other worker takes it, ask ${a%%=*}"
-  fi
-  [[ " $(jq -r '.tags // ""' <<<"$it") " != *" ask:$a "* ]] || return 0   # an earlier round queued it
-  queue_on_ask "$slug" "$(jq -r '.tags // ""' <<<"$it")" "$a" queued || say "queue item $slug: ask ${a%%=*} is filed, but the item was not queued on it"
-}
-
-# oom_answered <item json> -> the item without this machine in oom: and without ask:, once its oom_ask is answered and the
-# item has not gone back to the queue since (a later OOM kill asks anew): the answer is what clears the mark, else the
-# retried item waits on gate oom again. Another machine's mark stays. Its `ask:<id>` tag stays, so the next brief carries
-# the decision (ask_decisions). A dry pass reads it so and writes nothing. Fails, changing nothing, for any other ask or
-# one unanswered or unread.
-oom_answered() {
-  local slug id rq ask at out
-  IFS=$'\x1f' read -r slug id rq < <(jq -r '[.slug, .ask // "", .requeued // ""] | join("\u001f")' <<<"$1")
-  [ -n "$id" ] && ask=$(ask_show "$id") && grep -qx 'status: answered' <<<"$ask" &&
-    grep -q '^blocker: fleet-dispatch/.*:oom-killed-here-' <<<"$ask" &&
-    at=$(date -d "$(sed -n '/^answered_at: /{s///p;q;}' <<<"$ask")" +%s 2>/dev/null) &&
-    { [ -z "$rq" ] || [ "$(date -d "$rq" +%s 2>/dev/null || echo 0)" -le "$at" ]; } || return 1
-  out=$(jq -c --arg h "$FLEET_HOST" '((.oom // "") | split(" ") - [$h, ""] | join(" ")) as $o
-    | del(.oom, .ask) + (if $o == "" then {} else {oom: $o} end)' <<<"$1") || return 1
-  [ "$DRY" != 0 ] || agent-queue set "$slug" "oom=$(jq -r '.oom // ""' <<<"$out")" ask= >/dev/null 2>&1 || return 1
-  printf '%s\n' "$out"
+  # The cause names the item: a shared one would join a second item's ask to the first's question and answer.
+  [ -n "$a" ] || ask_stuck "$slug" "$it" "oom-killed here $slug" "Queue item $slug was OOM-killed on $FLEET_HOST and no other worker takes it: run it again?" \
+    "its run was OOM-killed on $FLEET_HOST, and no other fleet worker takes it. Either answer starts a session on it again, there too: retry works it again, so it can be OOM-killed again; close has that session close it." approval >/dev/null || return 0
+  a=$(park_on_ask "$slug" "OOM-killed on $FLEET_HOST and no other worker takes it" queued) || return 0
+  logline "queue item $slug: $a"
+  [ "$(item_state "$slug")" != queued ] || agent-queue set "$slug" "oom=$(jq -r --arg h "$FLEET_HOST" '.oom | split(" ") - [$h] | join(" ")' <<<"$it")" >/dev/null 2>&1 ||
+    say "queue item $slug: parked on its ask, but its oom: mark was not cleared"
 }
 
 # The choice a merge ask offers; merge_approved reads approve alone as the go.
