@@ -13,15 +13,89 @@
 # (build_mem_mb). measured: agent-web's rustc held 2.8 GB RSS at the 2026-12-17 21:15 OOM on ctl-hel1 (hc-2246).
 BUILD_JOB_MB=2800 # mechanism: a measured peak of agent-web's rustc, not an operator choice
 
-# build_mem_mb -> the memory a build may hold, in MiB: DOTFILES_AUTOPULL_BUILD_MEM_MB, else half of
-# MemTotal; empty where /proc/meminfo is missing (macOS), and the build then runs unbounded.
+# The room a build that compiles waits for, and so the least its scope is capped at.
+# measured: a cold one-job release build held at most 2780 MiB it could not give back (agent-web; hub-tui 2029, fleet
+# 1755, kblab 1737) on razer-laptop, 2026-12-21 (ar-11029); the rest is a tenth for file cache.
+BUILD_NEED_MB=3072 # mechanism: a measured peak, not an operator choice
+
+# What a step that compiles nothing needs: a cargo run with nothing to do, or autopull's cache warm-ups.
+# measured: a cold `fleet-bench kept-step` held 498 MiB RSS on hp-victus, one run, so twice that; `claude-recall stats
+# --warm` held 49 and a no-op `cargo build --release` 24 (2026-12-21, ar-11029).
+BUILD_LIGHT_MB=1024 # mechanism: a measured peak, not an operator choice
+
+# How often build_slot reads the slice again while it waits, in seconds. A poll because the kernel sends no
+# event when a cgroup's memory falls (memory.events counts rises to a limit, a PSI trigger fires on stalls).
+BUILD_ROOM_POLL=5 # mechanism: a few reads a minute, against builds of minutes
+
+# The longest build_slot waits for room when its caller gives no limit, so an install on a full slice ends.
+# measured: hp-victus's sessions left no room for a job for 33 minutes at p99 and 46 at most, in 91 stretches of the
+# 3.6 days sampled in the week to 2026-12-21 (ar-11029).
+BUILD_ROOM_SECS=3600 # mechanism: past the longest stretch measured
+
+BUILD_ROOM_MB='' # set by build_room: the room the slice had for the build that holds the slot
+BUILD_ROOM_SHORT='' # set by build_room: what the slice lacked, said once by build_slot
+BUILD_SLOT_HELD='' # set by build_slot in the (sub)shell that holds the slot, with room found; build_argv refuses without it
+
+# build_slice -> the cgroup whose memory limit every session and build here shares: the login user's slice, or in a
+# container its own cgroup; fails where neither has a limit. BUILD_CGROUP points it at another tree (tests).
+build_slice() {
+  local d m cg=${BUILD_CGROUP:-/sys/fs/cgroup}
+  for d in "$cg/user.slice/user-$(id -u).slice" "$cg"; do
+    { read -r m <"$d/memory.max"; } 2>/dev/null && [[ "$m" =~ ^[0-9]+$ ]] && { echo "$d"; return 0; }
+  done
+  return 1
+}
+
+# build_free_mb -> the room a build may fill in build_slice, in MiB, 0 when there is none; empty with no limit. Its
+# limit less an eighth for what sessions grow by during a build, what the slice cannot give back, and the active
+# file cache of its live units: a full slice evicts the binaries sessions run from and re-reads them, and that
+# thrash is the pressure systemd-oomd kills on. Cache a finished build left belongs to no live unit and counts as room:
+# on ctl-hel1 it was 1.4 of 6 GiB, which would hold every build back. An eighth is 1152 MiB of hp-victus's 9 GiB.
+# measured: its sessions' p90 growth over 10 minutes was 1188 MiB in the 7 days to 2026-12-21 (ar-11029).
+build_free_mb() {
+  local d max cur live
+  d=$(build_slice) && read -r max <"$d/memory.max" && read -r cur <"$d/memory.current" || return 0
+  # user@<uid>.service holds the other units, so counting it too would count them twice
+  live=$(find "$d" -mindepth 1 -type d \( -name '*.scope' -o -name '*.service' \) ! -name 'user@*' -prune -print 2>/dev/null |
+    sed 's|$|/memory.stat|' | tr '\n' '\0' | xargs -0 cat 2>/dev/null | awk '$1 == "active_file" { n += $2 } END { printf "%.0f", n }')
+  awk -v max="$max" -v cur="$cur" -v live="$live" '$1 ~ /^(active_file|inactive_file|slab_reclaimable)$/ { back += $2 }
+    END { f = max - max / 8 - (cur - back) - live; printf "%d\n", (f < 0 ? 0 : f) / 1048576 }' "$d/memory.stat"
+}
+
+# build_mem_mb -> the memory a build may hold, in MiB: DOTFILES_AUTOPULL_BUILD_MEM_MB, else half of MemTotal or of
+# build_slice's limit when that is less, and never more than the room build_room found; empty where nothing
+# gives a number (macOS), and the build then runs unbounded. Why the slice: half of hp-victus's 31 GiB let a build hold
+# 15.5 GiB in a 9 GiB slice (ar-11029).
 build_mem_mb() {
-  local m=${DOTFILES_AUTOPULL_BUILD_MEM_MB:-}
+  local m=${DOTFILES_AUTOPULL_BUILD_MEM_MB:-} d max
   case $m in '' | *[!0-9]* | 0)
-    m=$(awk '/^MemTotal:/ {print int($2 / 2048)}' /proc/meminfo 2>/dev/null) ;;
+    m=$(awk '/^MemTotal:/ {print int($2 / 2048)}' /proc/meminfo 2>/dev/null)
+    if d=$(build_slice) && read -r max <"$d/memory.max"; then
+      max=$((max / 2097152))
+      [ -n "$m" ] && [ "$m" -le "$max" ] || m=$max
+    fi ;;
   esac
   case $m in *[!0-9]*) m='' ;; esac
+  [ -z "$BUILD_ROOM_MB" ] || [ "$m" -le "$BUILD_ROOM_MB" ] || m=$BUILD_ROOM_MB
   echo "$m"
+}
+
+# build_room [MiB]: build_slice has room now for <MiB> (BUILD_NEED_MB with none; the whole budget when that is less),
+# and the build is held to the room there is (BUILD_ROOM_MB); rc 76 with the shortfall in BUILD_ROOM_SHORT when it has not. No
+# limit on the slice: always room. Why: on 2026-12-21 one build at a time, at 3.5 and 3 GiB, beside 6.3 and 6.5 GiB
+# of sessions filled hp-victus's 9 GiB slice, and systemd-oomd killed two of the sessions. A cap of half the slice
+# alone allows both builds (ar-11029).
+build_room() {
+  local need=${1:-$BUILD_NEED_MB} mem free
+  BUILD_ROOM_MB=''
+  mem=$(build_mem_mb)
+  [ -z "$mem" ] || [ "$mem" -ge "$need" ] || need=$mem
+  free=$(build_free_mb)
+  if [ -n "$free" ] && [ "$free" -lt "$need" ]; then
+    BUILD_ROOM_SHORT="a build needs ${need} MiB and the user slice has ${free} MiB of room"
+    return 76
+  fi
+  BUILD_ROOM_MB=$free
 }
 
 # build_cpus -> the CPUs a build may use, as an AllowedCPUs list: DOTFILES_AUTOPULL_BUILD_CPUS, else the host's
@@ -39,21 +113,51 @@ build_cpus() {
 }
 
 # The host's one build slot. build_mem_mb caps one build, not how many run: each scope may hold half of
-# MemTotal, so two at once fill a small host's user slice. ctl-hel1, 2026-12-18 13:44: two fleet-node
+# the user slice, so two at once fill it. ctl-hel1, 2026-12-18 13:44: two fleet-node
 # install runs and an autopull pass built at once, three rustc at 2.2, 1.8 and 1.6 GB in the 6 GB
 # user@1000 slice, and the kernel killed at the slice, not in a scope (ar-10550).
 BUILD_SLOT="${DOTFILES_AUTOPULL_BUILD_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles-autopull/build}/build.lock"
 
-# build_slot [secs]: hold the host's one build slot on fd 7 until the calling (sub)shell exits, so call it
-# in the subshell that runs the build, and run the build itself with 7>&- so a child it leaves behind (an
-# sccache server) cannot hold the slot after it. Says on stderr when it waits, then waits at most <secs>,
-# forever with none; rc 75 when the wait ran out. No flock (macOS): no wait.
+# build_slot [secs] [MiB]: hold the host's one build slot on fd 7, with room for <MiB> (build_room), until the calling
+# (sub)shell exits. The room is read while holding the slot, so no two builds count the same room, and the slot is let
+# go while there is none, so a build that waits for memory never blocks one that fits. Call it in the subshell that runs
+# the build, and run the build itself with 7>&- so a child it leaves behind (an sccache server) cannot hold the slot
+# after it. Says on stderr when it waits, then waits at most <secs> for both (with none: as long as the slot is held,
+# and BUILD_ROOM_SECS for both from the first reading with no room); rc 75 when the slot stayed held, 76 when no room came
+# (build_slot_why). No flock (macOS): no wait for the slot.
 build_slot() {
+  local secs=${1:-} start=$SECONDS left said_slot='' said_room=''
   mkdir -p "${BUILD_SLOT%/*}" && exec 7>>"$BUILD_SLOT" || return 1
-  command -v flock >/dev/null 2>&1 || return 0
-  flock -n 7 && return 0
-  echo "waiting for the host's build slot (${BUILD_SLOT/#"$HOME"/\~}), another build holds it" >&2
-  if [ -n "${1:-}" ]; then flock -w "$1" 7 || return 75; else flock 7; fi
+  while :; do
+    if command -v flock >/dev/null 2>&1 && ! flock -n 7; then
+      [ -n "$said_slot" ] || echo "waiting for the host's build slot (${BUILD_SLOT/#"$HOME"/\~}), another build holds it" >&2
+      said_slot=1
+      left=$((${secs:-0} - SECONDS + start))
+      if [ -z "$secs" ]; then flock 7 || return 1; else flock -w "$((left > 0 ? left : 0))" 7 || return 75; fi
+    fi
+    build_room "${2:-}" && { BUILD_SLOT_HELD=1; return 0; }
+    ! command -v flock >/dev/null 2>&1 || flock -u 7
+    if [ -z "$said_room" ]; then
+      echo "waiting for memory: $BUILD_ROOM_SHORT" >&2
+      said_room=1
+      [ -n "$secs" ] || { secs=$BUILD_ROOM_SECS && start=$SECONDS; }
+    fi
+    [ $((SECONDS - start)) -lt "$secs" ] || return 76
+    sleep "$BUILD_ROOM_POLL"
+  done
+}
+
+# build_oom <rc> <output>: a build that failed was killed for memory, its own scope's cap included, which says
+# nothing of its sources: SIGKILL or systemd's stop of the scope ended cargo, or cargo says a SIGKILL ended its rustc.
+build_oom() { [ "$1" -eq 137 ] || [ "$1" -eq 143 ] || { [ "$1" -ne 0 ] && grep -qF 'signal: 9, SIGKILL' <<<"$2"; }; }
+
+# build_slot_why <rc> -> what kept build_slot from its slot
+build_slot_why() {
+  case $1 in
+    75) echo 'another build held the build slot' ;;
+    76) echo 'the user slice had no room for a build' ;;
+    *) echo "the build slot could not be taken (exit $1)" ;;
+  esac
 }
 
 # build_scope_try <prop...>: a scope with these properties can start here, probed under a guard on a hung user bus.
@@ -103,10 +207,12 @@ build_jobs() {
 # build_argv <jobs> <cmd...>: sets BUILD_ARGV to <cmd> wrapped as above, its scope held to build_cpus when
 # that names any, with CARGO_BUILD_JOBS <jobs> when it is a positive number, else build_jobs. ionice -t runs
 # the build even where the class cannot be set; macOS has no ionice, nproc, choom, systemd-run or /proc/meminfo.
-# Run it as "${BUILD_ARGV[@]}", under the caller's own time cap if it has one.
+# Run it as "${BUILD_ARGV[@]}", under the caller's own time cap if it has one. Fails unless this (sub)shell
+# holds build_slot: before it, the budget is not yet held to the room the slice has.
 build_argv() {
   local jobs=$1 mem cpus pin=()
   shift
+  [ -n "$BUILD_SLOT_HELD" ] || { echo 'build_argv: take build_slot first, in the same shell' >&2; return 1; }
   mem=$(build_mem_mb)
   cpus=$(build_cpus)
   [ -z "$cpus" ] || pin=(-p "AllowedCPUs=$cpus")
@@ -119,6 +225,16 @@ build_argv() {
   idle_argv "$@"
   BUILD_ARGV=(env CARGO_BUILD_JOBS="$jobs" "${IDLE_ARGV[@]}")
 }
+
+# build_run <wait secs|''> <secs|''> <cmd...>: a build from start to end, in a subshell: build_slot, then <cmd> as build_argv
+# wraps it, under a cap of <secs> when given. rc 75 or 76 when it never started (build_slot_why), else the command's.
+build_run() (
+  local wait=$1 cap=()
+  [ -z "$2" ] || cap=(timeout "$2")
+  shift 2
+  build_slot "$wait" || exit
+  build_argv '' "$@" && "${cap[@]}" "${BUILD_ARGV[@]}" 7>&-
+)
 
 # idle_argv <cmd...>: sets IDLE_ARGV to <cmd> at nice 19 and in the idle IO class, the priority every
 # build runs at (build_argv), and the one for a host-wide step that yields to sessions without a build's

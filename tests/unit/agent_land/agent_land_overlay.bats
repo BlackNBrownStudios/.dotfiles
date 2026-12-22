@@ -9,6 +9,7 @@ bats_require_minimum_version 1.5.0
 setup() {
   load '../../vendor/bats-support/load'
   load '../../vendor/bats-assert/load'
+  load '../../helpers/slice'
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../../.." && pwd)"
   T=$BATS_TEST_TMPDIR
   export XDG_CACHE_HOME="$T/cache" AGENT_LAND_OVERLAY_REPO=o/r AGENT_LAND_OVERLAY_PRIVATE="$T/priv" AGENT_LAND_OVERLAY_VENDOR="$REPO_ROOT/tests/vendor"
@@ -234,7 +235,7 @@ BATS
   git -C "$T/pub" add -A && git -C "$T/pub" commit -qm 'the suite runs agent-core'
   cat >"$T/bin/cargo" <<'SH'
 #!/usr/bin/env bash
-echo "target=$CARGO_TARGET_DIR $*" >>"$CARGO_LOG"
+echo "target=$CARGO_TARGET_DIR $* jobs=$CARGO_BUILD_JOBS" >>"$CARGO_LOG"
 [ -z "${CARGO_FAIL:-}" ] || { echo 'error: could not compile `fleet` (bin "agent-core")' >&2; exit 101; }
 mkdir -p "$CARGO_TARGET_DIR/debug" && printf '#!/bin/sh\necho core "$@"\n' >"$CARGO_TARGET_DIR/debug/agent-core" && chmod +x "$CARGO_TARGET_DIR/debug/agent-core"
 SH
@@ -264,4 +265,23 @@ SH
   assert_failure 1
   assert_output --partial "overlay failed: building agent-core at ${head:0:8}: error: could not compile \`fleet\` (bin \"agent-core\")"
   refute_output --partial 'suites pass'
+}
+
+@test "the agent-core build is held to the room in the user slice, and with none in time the landing is refused, not failed (ar-11029)" {
+  core_head
+  printf '#!/bin/sh\necho 8\n' >"$T/bin/nproc" && chmod +x "$T/bin/nproc"
+  export DOTFILES_AUTOPULL_BUILD_MEM_MB=6000
+  # 6000 MiB of budget would give 2 jobs; the 3364 MiB of room gives 1.
+  slice_fixture "$T/cg" 9216 6000
+  run land
+  assert_success
+  grep -q ' jobs=1$' "$T/cargo.log"
+  rm "$T/cargo.log"
+  slice_fixture "$T/cg" 9216 8156
+  AGENT_LAND_OVERLAY_ROOM_TIMEOUT=0 run land
+  assert_failure 2
+  assert_output --partial 'the user slice had no room for a build past 0s'
+  assert_output --partial 'nothing touched; re-run'
+  refute_output --partial 'overlay failed'
+  [ ! -e "$T/cargo.log" ]
 }

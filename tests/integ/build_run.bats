@@ -8,9 +8,9 @@ setup() {
   load '../helpers/slice'
   RUN="$BATS_TEST_DIRNAME/../../.local/bin/build-run"
   T="$BATS_TEST_TMPDIR"
-  export HOME="$T" XDG_RUNTIME_DIR="$T"
+  export HOME="$T" XDG_RUNTIME_DIR="$T" DOTFILES_AUTOPULL_BUILD_DIR="$T/build"
   slice_fixture "$T/cg" max 0
-  SLOT="$T/.cache/dotfiles-autopull/build/build.lock"
+  SLOT="$T/build/build.lock"
 }
 
 @test "it runs the command with a job cap and exits with its code" {
