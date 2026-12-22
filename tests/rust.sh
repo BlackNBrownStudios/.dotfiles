@@ -211,8 +211,8 @@ RUST_JOBS="${RUST_JOBS:-1}"
 # workstation under 20% free (NodeDiskLow, 2026-12-02). CI already sets 0 (tests.yml, rust job).
 export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
 
-# step <name> <label> <pass word> <cargo args>...: one cargo command of a run, noted in $ranf (gate_unit's).
-step() {
+# cargo_step <name> <label> <pass word> <cargo args>...: one cargo command of a run, noted in $ranf (gate_unit's).
+cargo_step() {
   local name=$1 label=$2 word=$3
   shift 3
   echo "$name:$label" >>"$ranf"
@@ -227,8 +227,8 @@ step() {
 # labels <crate dir>... -> their names joined by +
 labels() { local c; for c in "$@"; do basename "$c"; done | paste -sd+ -; }
 
-# run_args <crate dir>...: sets args to what selects the crates of one cargo run.
-run_args() {
+# select_crates <crate dir>...: sets args to what selects the crates of one cargo run.
+select_crates() {
   local p
   args=(--manifest-path "$1/Cargo.toml")
   [ $# -gt 1 ] || return 0
@@ -246,29 +246,29 @@ gate_run() {
   # Only a run of several crates unified anything, so only it is checked again as they ship.
   if [ "$RUST_TESTS" = 1 ] && [ $# -gt 1 ]; then
     while read -ra sub; do
-      run_args "${sub[@]}" || return 1
-      step check "$(labels "${sub[@]}")" clean "${args[@]}" --locked --quiet --keep-going || rc=1
+      select_crates "${sub[@]}" || return 1
+      cargo_step check "$(labels "${sub[@]}")" clean "${args[@]}" --locked --quiet --keep-going || rc=1
     done < <(check_runs "$@")
   fi
 
   # --locked so CI fails on a stale Cargo.lock instead of silently resolving a newer
   # dependency than the one committed -- the lockfiles ARE tracked here. --no-fail-fast and
   # --keep-going so one crate's failure does not hide another's in the same run.
-  run_args "$@" || return 1
+  select_crates "$@" || return 1
   if [ "$RUST_TESTS" = 1 ]; then
-    step test "$label" PASSED "${args[@]}" --locked --quiet --no-fail-fast || rc=1
+    cargo_step test "$label" PASSED "${args[@]}" --locked --quiet --no-fail-fast || rc=1
   fi
 
   # --all-targets so tests and benches are linted too, not just the bin/lib.
   if [ "$CLIPPY" = 1 ]; then
-    step clippy "$label" clean "${args[@]}" --locked --all-targets --quiet --keep-going -- -D warnings || rc=1
+    cargo_step clippy "$label" clean "${args[@]}" --locked --all-targets --quiet --keep-going -- -D warnings || rc=1
   fi
 
   for c in "$@"; do
     # --all on a member of the .local/src workspace would format every member, so only a root takes it.
     all=()
     [ "$(build_unit_of "$c")" != "$c" ] || all=(--all)
-    step fmt "$(basename "$c")" clean "${all[@]}" --manifest-path "$c/Cargo.toml" --check ||
+    cargo_step fmt "$(basename "$c")" clean "${all[@]}" --manifest-path "$c/Cargo.toml" --check ||
       { echo "  run: cargo fmt ${all[*]}${all[*]:+ }--manifest-path $c/Cargo.toml" >&2; rc=1; }
   done
   return $rc
