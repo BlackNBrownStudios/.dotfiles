@@ -40,6 +40,7 @@ pub mod rowfacts;
 pub mod runend;
 pub mod runnow;
 pub mod scope;
+pub mod settlehold;
 pub mod start;
 pub mod startrows;
 pub mod starve;
