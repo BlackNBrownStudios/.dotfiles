@@ -112,9 +112,9 @@ pub fn load(name: &str, cwd: &Path) -> Result<(String, Value), String> {
     Ok((path, map))
 }
 
-/// Why the lane's own GitHub token file cannot be used.
-pub fn token_refusal(path: &str) -> Option<String> {
-    let usable = std::fs::File::open(path)
+/// Why the lane's own GitHub token file cannot be used from `cwd`, where the lane reads it.
+fn token_refusal(path: &str, cwd: &Path) -> Option<String> {
+    let usable = std::fs::File::open(cwd.join(path))
         .and_then(|f| f.metadata())
         .is_ok_and(|m| m.len() > 0 && !m.is_dir());
     (!usable).then(|| format!("GH_TOKEN_FILE={path} is not a readable, non-empty file"))
@@ -124,7 +124,9 @@ pub fn token_refusal(path: &str) -> Option<String> {
 /// (empty: none), the same for a runner and a dispatched session.
 pub fn load_lane(name: &str, token: &str, cwd: &Path) -> Result<Option<(String, Value)>, String> {
     let profile = (!name.is_empty()).then(|| load(name, cwd)).transpose()?;
-    let refusal = (!token.is_empty()).then(|| token_refusal(token)).flatten();
+    let refusal = (!token.is_empty())
+        .then(|| token_refusal(token, cwd))
+        .flatten();
     refusal.map_or(Ok(profile), Err)
 }
 
@@ -589,7 +591,7 @@ pub fn env_clear() -> String {
 fn which(name: &str, cwd: &Path) -> Option<PathBuf> {
     if name.contains('/') {
         let p = cwd.join(name);
-        return p.is_file().then_some(p);
+        return crate::is_executable(&p).then_some(p);
     }
     crate::which(name)
 }
@@ -809,6 +811,31 @@ mod tests {
         assert_eq!(std::fs::read(&link).unwrap(), b".\n");
         commondir_release(&common, &dir.join("lock").to_string_lossy());
         assert!(!link.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_relative_token_file_is_read_from_the_lane_cwd() {
+        let dir = temp_dir().unwrap();
+        std::fs::write(dir.join("lane.token"), "t\n").unwrap();
+        assert_eq!(token_refusal("lane.token", &dir), None);
+        // CONTROL: the caller's own dir (the crate root here) is not where a lane reads it
+        assert!(Path::new("Cargo.toml").is_file());
+        assert!(token_refusal("Cargo.toml", &dir).is_some());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_tool_named_by_path_needs_its_exec_bit() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir().unwrap();
+        let bin = dir.join("agy");
+        std::fs::write(&bin, "#!/bin/sh\n").unwrap();
+        let mode = |m| std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o644);
+        assert_eq!(which("./agy", &dir), None);
+        mode(0o755);
+        assert!(which("./agy", &dir).is_some());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
