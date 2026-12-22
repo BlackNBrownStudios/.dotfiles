@@ -548,15 +548,8 @@ rc_diff() {
 rules_gates() {
   local base="${1:-origin/main}" root="$GATE_ROOT" ids f n id mb out="" line files=() legacy=()
   ids=$(jq -r 'select(.id != null) | .id' "$RULES_REGISTER" 2>/dev/null)
-  for f in $GATE_TOOLS; do
-    # a directory is every Rust source in it, so a new gate module is read with no list to add it to
-    if [ -d "$root/$f" ]; then
-      n=${#files[@]}
-      while IFS= read -r line; do files+=("$line"); done < <(cd "$root" && find "$f" -type f -name '*.rs' | sort)
-      [ "${#files[@]}" -eq "$n" ] || continue
-    fi
-    [ -f "$root/$f" ] && [ ! -L "$root/$f" ] && files+=("$f") || out+="missing gate tool: $f: GATE_TOOLS names no script file at this path; list the bash or Rust source that holds the refusals"$'\n'
-  done
+  # a directory entry is every Rust source in it, so a new gate module is read with no list to add it to
+  for f in $(cd "$root" && for d in $GATE_TOOLS; do { [ -d "$d" ] && find "$d" -type f -name '*.rs' | sort | grep .; } || printf '%s\n' "$d"; done); do [ -f "$root/$f" ] && [ ! -L "$root/$f" ] && files+=("$f") || out+="missing gate tool: $f: GATE_TOOLS names no script file at this path; list the bash or Rust source that holds the refusals"$'\n'; done
   # a split tool's old single file, .local/bin/<tool>, is where its libs' refusals came from
   for f in "${files[@]}"; do [[ $f =~ ^\.local/src/([^/]+)/ ]] && legacy+=(".local/bin/${BASH_REMATCH[1]}"); done
   while IFS= read -r f; do files+=("$f"); done < <(cd "$root" 2>/dev/null && find "$GATE_HOOKS_DIR" -type f \( -name '*.py' -o -name '*.sh' \) 2>/dev/null | sort)
