@@ -265,7 +265,7 @@ vague_setup() {
   answer '{"n": 1, "action": "skip", "class": "vague", "why": "no object"}'
   run "$TRIAGE"
   assert_success
-  id="$(basename "$(grep -l 'polish the whatsit' $(the_ask))" .md)"
+  id="$(basename "$(grep -rl 'polish the whatsit' "$HOME/.agent/asks")" .md)"
   mv "$PROJ/other" "$SANDBOX/other-archived"
   agent-ask answer "$id" "1: polish the menu"
   run "$TRIAGE" --answer "$id"
