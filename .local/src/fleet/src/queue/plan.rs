@@ -9,6 +9,7 @@
 
 use crate::ere::word_char;
 use crate::json::{self, Value};
+use std::collections::HashSet;
 
 /// One checklist line as plan_phase_list gives it.
 #[derive(Debug, Clone)]
@@ -688,6 +689,89 @@ pub fn goal_check(phases: &str, full: &str) -> String {
     )
 }
 
+/// What follows the phase titles in a brief item_rows wrote.
+const BRIEF_TAIL: &str = ". Read the plan whole, then do ONLY ";
+
+/// One line's white space as single spaces, as a brief reads once a board row has carried it.
+fn spaced(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The phase titles in a brief item_rows wrote, from its text after `of the plan `: none for a brief
+/// of another plan than `plan`, or one written by hand (it lacks item_rows' own sentence).
+pub fn brief_titles(rest: &str, plan: &str) -> Option<String> {
+    let base = |p: &str| p.rsplit('/').next().map(str::to_string);
+    let (path, words) = rest.split_once(": ")?;
+    let (titles, _) = words.split_once(BRIEF_TAIL)?;
+    (!path.contains(' ') && base(path) == base(plan)).then(|| spaced(titles))
+}
+
+/// The titles item_rows gives `p`, with and without what a landing appended to its line (its PR
+/// ticks, or `(no PR: ...)`).
+fn titles_of(p: &Phase) -> Vec<String> {
+    let bare = p.name.split(" (no PR").next().unwrap_or_default();
+    [p.name.clone(), phase_key(&p.name), phase_key(bare)]
+        .iter()
+        .map(|n| spaced(&json::tsv_escape(&title(&bare_name(n)))))
+        .collect()
+}
+
+/// Whether the lines numbered `ns` are still the phases `titles` names: they have those titles, or they
+/// are those lines reworded (no line has the titles, half their words are still on these lines, and no
+/// other line holds more of them). Why the second: most live rows whose titles were gone stood for a line
+/// someone had only edited, and one dropped for that would be filed again without its gates (ar-11114).
+pub fn stands(list: &[Phase], ns: &[&str], titles: &str) -> bool {
+    if titled(list, ns, titles) {
+        return true;
+    }
+    let (here, other): (Vec<&Phase>, Vec<&Phase>) = list
+        .iter()
+        .partition(|p| ns.contains(&n_text(&p.n).as_str()));
+    let want = words(titles);
+    let held = |ps: &[&Phase]| {
+        let have: HashSet<String> = ps.iter().flat_map(|p| words(&p.name)).collect();
+        want.intersection(&have).count()
+    };
+    let near = held(&here);
+    titled_at(list, titles).is_none()
+        && near > 0
+        && near * 2 >= want.len()
+        && other.iter().all(|p| held(&[p]) <= near)
+}
+
+/// The words of `s` that tell one phase from another: three characters or more, lower case.
+fn words(s: &str) -> HashSet<String> {
+    s.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() > 2)
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// Whether `titles` (brief_titles) are the titles of the lines numbered `ns`, in that order.
+fn titled(list: &[Phase], ns: &[&str], titles: &str) -> bool {
+    let Some((n, more)) = ns.split_first() else {
+        return false;
+    };
+    list.iter()
+        .filter(|p| n_text(&p.n) == *n)
+        .flat_map(titles_of)
+        .filter_map(|t| titles.strip_prefix(t.as_str()))
+        .any(|r| match (more.is_empty(), r.strip_prefix("; ")) {
+            (true, _) => r.is_empty(),
+            (false, Some(r)) => titled(list, more, r),
+            (false, None) => false,
+        })
+}
+
+/// The number of the one line titled `titles`, none when no line is, or two.
+pub fn titled_at(list: &[Phase], titles: &str) -> Option<String> {
+    let mut hit = list
+        .iter()
+        .filter(|p| titles_of(p).iter().any(|t| t == titles));
+    let p = hit.next()?;
+    hit.next().is_none().then(|| n_text(&p.n))
+}
+
 const GOAL_TAIL: &str = ", merged as the plan lays out";
 const CHECK_HEAD: &str = "check: the plan's Phases checklist ticks ";
 
@@ -715,7 +799,7 @@ pub fn item_rows(prefix: &str, plan: &str, groups: &Value) -> Result<Vec<String>
                 format!("Phase {first}")
             };
             let brief = format!(
-                "{which} of the plan {plan}: {}. Read the plan whole, then do ONLY {}, to merged. When it lands, tick its box{} in the plan's Phases checklist with the PR number and add a Results line. If other work already landed the phase, tick its box with the PR that landed it, ending the line `(<owner>/<repo>#N)`, and stop: the queue closes the item. A phase that by its design opens no PR (board rows, a data pass, a decision) ticks its box ending `(no PR: <what it did>)` before its item closes, so the close reads as a check and not a missed PR. If something it waits on (a named PR, an earlier phase, a deploy) is not in place, stop and say what is missing instead of working around it.",
+                "{which} of the plan {plan}: {}{BRIEF_TAIL}{}, to merged. When it lands, tick its box{} in the plan's Phases checklist with the PR number and add a Results line. If other work already landed the phase, tick its box with the PR that landed it, ending the line `(<owner>/<repo>#N)`, and stop: the queue closes the item. A phase that by its design opens no PR (board rows, a data pass, a decision) ticks its box ending `(no PR: <what it did>)` before its item closes, so the close reads as a check and not a missed PR. If something it waits on (a named PR, an earlier phase, a deploy) is not in place, stop and say what is missing instead of working around it.",
                 text(g.at("titles")).join("; "),
                 if many { "these phases, on one branch" } else { "this phase" },
                 if many { "es" } else { "" },
@@ -764,21 +848,38 @@ fn key_strings(keys: &Value) -> Option<Vec<&str>> {
     vals.into_iter().map(Value::as_str).collect()
 }
 
+/// The lines `key` finds: by its words, else by its P<N> label.
+fn lines_of_key<'a>(list: &'a [Phase], key: &str) -> Vec<&'a Phase> {
+    let w = phase_key(key);
+    let hit: Vec<&Phase> = list.iter().filter(|p| phase_key(&p.name) == w).collect();
+    match phase_label(&w).filter(|_| hit.is_empty()) {
+        Some(lab) => list
+            .iter()
+            .filter(|p| phase_label(&p.name) == Some(lab))
+            .collect(),
+        None => hit,
+    }
+}
+
+/// Whether the plan lost one of an item's phases, `phases` as filed: its key finds no line, and the line at
+/// its number is not that one reworded ([`stands`]). A line written twice is not lost ([`resolve`] gives
+/// `?` for both).
+pub fn key_gone(list: &[Phase], keys: &Value, phases: &str) -> bool {
+    let ns = phases.split_whitespace();
+    key_strings(keys).is_some_and(|ks| {
+        ks.iter()
+            .zip(ns)
+            .any(|(k, n)| lines_of_key(list, k).is_empty() && !stands(list, &[n], k))
+    })
+}
+
 /// phases_resolve's match: each key found again by its words, else by its P<N> label when exactly one
 /// line carries it. `?` when a key finds no line or two; else `<numbers>\t<keys now>`, the keys as
 /// their lines read now. None for keys that are not a list of strings.
 pub fn resolve(list: &[Phase], keys: &Value) -> Option<String> {
     let mut found = Vec::new();
     for k in key_strings(keys)? {
-        let w = phase_key(k);
-        let mut hit: Vec<&Phase> = list.iter().filter(|p| phase_key(&p.name) == w).collect();
-        if let (true, Some(lab)) = (hit.is_empty(), phase_label(&w)) {
-            hit = list
-                .iter()
-                .filter(|p| phase_label(&p.name) == Some(lab))
-                .collect();
-        }
-        match hit.as_slice() {
+        match lines_of_key(list, k).as_slice() {
             [p] => found.push(*p),
             _ => return Some("?".into()),
         }
@@ -1102,10 +1203,56 @@ mod tests {
         let two = goal_check("4 5", "four; five");
         assert!(two.contains("ticks phases 4 and 5 with the PR that landed them"));
         assert!(!two.contains("of the plan"));
-        assert!(super::super::planscan::brief_phases(&two).is_none());
+        assert!(super::super::planscan::brief_at(&two).is_none());
         assert!(two.lines().all(goal_check_line));
         assert!(!goal_check_line("goal: the dashboard shows X live"));
         assert!(!goal_check_line("check: the dashboard shows X live"));
+    }
+
+    #[test]
+    fn a_brief_stands_for_its_line_until_the_line_is_other_work() {
+        let one = |path: &str| {
+            format!(
+                "{path}: move the reader. Read the plan whole, then do ONLY this phase, to merged."
+            )
+        };
+        assert_eq!(
+            brief_titles(&one("/old/p.md"), "/x/p.md").as_deref(),
+            Some("move the reader")
+        );
+        assert_eq!(brief_titles(&one("/x/q.md"), "/x/p.md"), None);
+        // By hand: no sentence of item_rows.
+        assert_eq!(brief_titles("/x/p.md: move the reader.", "/x/p.md"), None);
+
+        let l = list(&[
+            ("done", "P1 move the reader: all of it (o/r#3)"),
+            (
+                "open",
+                "P2 port the writer (after 1; needs it) and its tests",
+            ),
+            ("open", "flip the switch"),
+            ("done", "measure the lag (no PR: measured)"),
+        ]);
+        assert!(stands(&l, &["1"], "move the reader"));
+        assert!(stands(&l, &["3", "4"], "flip the switch; measure the lag"));
+        // Reworded: most of its words are still on its line, and on no line more.
+        assert!(stands(&l, &["2"], "port the writer"));
+        assert!(stands(&l, &["2"], "port the old writer, tests too"));
+        // Another line has the words, or no line does.
+        assert!(!stands(&l, &["1"], "flip the switch"));
+        assert_eq!(titled_at(&l, "flip the switch").as_deref(), Some("3"));
+        assert!(!stands(&l, &["2"], "draw the hub page"));
+        assert_eq!(titled_at(&l, "draw the hub page"), None);
+        assert!(!stands(&l, &["9"], "port the writer"));
+    }
+
+    #[test]
+    fn a_key_is_gone_when_neither_words_label_nor_number_find_its_line() {
+        let l = list(&[("open", "P1 one thing"), ("open", "port the writer now")]);
+        let keys = |k: &str| Value::Arr(vec![Value::Str(k.into())]);
+        assert!(!key_gone(&l, &keys("P1 anything"), "2"));
+        assert!(!key_gone(&l, &keys("port the writer"), "2"));
+        assert!(key_gone(&l, &keys("draw the hub page"), "2"));
     }
 
     #[test]

@@ -297,6 +297,7 @@ impl Run<'_> {
     /// fresh. Refuses before anything is written.
     pub(super) fn scan(&mut self) -> R<()> {
         let planf = self.planf.clone();
+        self.lost_items()?;
         self.scan_board()?;
         if !self.a.repeat {
             for (n, slug) in planscan::plan_landed(&self.s.dir, &planf) {
@@ -315,11 +316,11 @@ impl Run<'_> {
             self.settle_row(r)?;
         }
         self.after_gate()?;
-        if self.fresh.is_empty() {
+        if self.fresh.is_empty() && self.lost.is_empty() {
             return Err(addops::die(self.nothing_fresh()));
         }
         for s in &self.fresh {
-            if matches!(gate::find_item(&self.s.dir, s), Ok(Some(_))) {
+            if !self.drops_item(s) && matches!(gate::find_item(&self.s.dir, s), Ok(Some(_))) {
                 return Err(addops::die(format!(
                     "already in the queue: {s} (nothing was added)"
                 )));
@@ -328,15 +329,20 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// The board rows that stand for this plan's phases, sorted into open (`rowof`) and closed (`rowup`).
+    /// The board rows that stand for this plan's phases, sorted into open (`rowof`) and started
+    /// (`rowup`); one whose phase the plan lost is in neither (`lost_row`).
     fn scan_board(&mut self) -> R<()> {
         let planf = self.planf.clone();
-        self.board = story::board_all(self.n);
+        self.board = story::board_waiting(self.n);
         let pepic = planfile::epic(self.n, &planf).unwrap_or_default();
         let mut plain: Vec<String> = Vec::new();
-        if let Some(b) = &self.board {
-            for r in planscan::phase_rows(b, &planf, &pepic) {
-                if r.id.is_empty() {
+        let found = self
+            .board
+            .as_ref()
+            .map(|b| planscan::phase_rows(b, &planf, &pepic));
+        if let Some(found) = found {
+            for r in found {
+                if r.id.is_empty() || self.lost_row(&r)? {
                     continue;
                 }
                 if r.phases.is_empty() {
