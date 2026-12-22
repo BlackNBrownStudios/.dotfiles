@@ -19,13 +19,12 @@ use std::process::{Command, Stdio};
 
 /// The stdout of a git command in `dir` that ran and succeeded.
 fn git(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .stderr(Stdio::null())
-        .output();
-    out.ok().filter(|o| o.status.success()).map(|o| o.stdout)
+    let mut cmd = Command::new("git");
+    cmd.arg("-C").arg(dir).args(args).stderr(Stdio::null());
+    crate::output(&mut cmd)
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| o.stdout)
 }
 
 fn line(dir: &Path, args: &[&str]) -> Option<String> {
