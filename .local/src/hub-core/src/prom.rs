@@ -110,7 +110,8 @@ pub fn base() -> Result<String, String> {
 /// Alertmanager share it.
 pub fn get_json(base: &str, path: &str, params: &[(&str, String)]) -> Result<Value, String> {
     let params: Vec<(&str, &str)> = params.iter().map(|(k, v)| (*k, v.as_str())).collect();
-    let body = agent_core::prom::curl_get(&format!("{base}{path}"), &params)
+    let timeout = agent_core::prom::timeout(agent_core::prom::TIMEOUT_SECS);
+    let body = agent_core::prom::curl_get(&format!("{base}{path}"), &params, &timeout)
         .map_err(|e| format!("{base} {e}"))?;
     serde_json::from_str(&body).map_err(|e| format!("{base}: {e}"))
 }
