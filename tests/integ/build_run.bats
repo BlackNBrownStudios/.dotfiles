@@ -11,6 +11,7 @@ setup() {
   export HOME="$T" XDG_RUNTIME_DIR="$T" DOTFILES_AUTOPULL_BUILD_DIR="$T/build"
   slice_fixture "$T/cg" max 0
   SLOT="$T/build/build.lock"
+  unset CARGO_BUILD_JOBS # a Claude session sets it (ar-11107); here only build_run may
 }
 
 @test "it runs the command with a job cap and exits with its code" {
