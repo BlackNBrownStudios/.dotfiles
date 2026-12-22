@@ -61,6 +61,7 @@ restore_world() {
   spin=$(store_dir spin-down) || return 2   # wound_down's, once a pass
   # claude_pid_live reads a failed read as live, so the walk would skip every pane and consume the record.
   live_ids >/dev/null || { say "restore: the running sessions cannot be read, so nothing is reopened and $f is kept; rerun fleet-dispatch restore once they read"; return 1; }
+  RESTORE_WALKED+=("$f")   # only now, so a record not read stays owed (unwalked_lost) and the minute record walks it again
   walked=$(sha256sum < "$f")
   srv=$(jq -r .server "$f")
   alive=$(date -d "$(jq -r '.at // empty' "$f")" +%s 2>/dev/null) || alive=
@@ -182,16 +183,18 @@ restore_here() {
   RESTORE_OWED=() RESTORE_WALKED=()
   for f in "$PANES"/${server:-*}.lost.json; do
     [ -r "$f" ] || continue
-    found=1; RESTORE_WALKED+=("$f")
+    found=1
     restore_world "$f" "$dry" || rc=1
   done
   [ "$found" = 1 ] || echo "restore: no lost server on record"
   [ "$dry" = 1 ] || restore_pace "$server"
   # A walk in fleet-restore.service (the boot hand-over or a batch) has nobody reading its output, so a
-  # failed reopen pages once. Not retried each minute: the same start would fail again.
+  # failed reopen pages once. A failed start is not retried each minute: it would fail again. A walk that
+  # could not read the running sessions is, so the page is keyed by the lost records it is about.
   if [ "$dry" = 0 ] && [ "$rc" = 1 ] && [ -n "${FLEET_RESTORE_PAGE:-}" ]; then
     left=$(jq -s '[.[].panes[]? | select(.claude != "")] | length' "$PANES"/*.lost.json 2>/dev/null) || left='?'
     agent-notify -p normal -t "restore: a reopen failed on $(hostname -s)" \
+      -d "restore:$(hostname -s):$(cat "$PANES"/*.lost.json 2>/dev/null | sha256sum | cut -c1-12)" \
       "${left:-?} conversation(s) are still on lost pane records. Reopen them: fleet-dispatch restore (journalctl --user -u fleet-restore says why)" ||
       say "restore: could not page the failed reopen"
   fi
@@ -219,7 +222,8 @@ restore_pace() {
     printf '%s\n' "$owed" > "$RESTORE_OWED_FILE"
     echo "restore: $owed wait for a wake batch of at most $WAKE_BUDGET; the minute record wakes the next on CLEAR"
   elif [ -z "${1:-}" ] && unwalked_lost; then
-    # A lost record this walk never read (restore_defer handed it over while the walk ran) is still owed.
+    # A lost record this walk never read (restore_defer handed it over while the walk ran, or the running
+    # sessions could not be read) is still owed.
     printf '%s\n' 0 > "$RESTORE_OWED_FILE"
   elif [ -z "${1:-}" ]; then
     rm -f "$RESTORE_OWED_FILE"

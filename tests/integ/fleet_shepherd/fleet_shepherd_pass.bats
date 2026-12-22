@@ -293,6 +293,14 @@ aged() {
   STUB_PANES='%9\thub\t2\tshepherd\t1\n' run "$SH" run
   grep -qxF -- "-L hub respawn-pane -k -t %9 -c $HOME/.dotfiles bash $(printf %q "$FLEET_SHEPHERD_DIR/.pass.sh")" "$HOME/tmux.calls"
   assert_equal "$(windows)" 0
+  # A registry that cannot be read says nothing of the pane either, so past the limit it is still not touched.
+  : > "$HOME/tmux.calls"; aged 31
+  mkdir -p "$HOME/.claude-x"; ln -s sessions "$HOME/.claude-x/sessions"
+  STUB_PANES='%9\thub\t2\tshepherd\t0\n' run "$SH" run
+  assert_output --partial 'still unknown, replaced'
+  run grep -cE 'kill-pane|respawn-pane' "$HOME/tmux.calls"
+  assert_output 0
+  assert_equal "$(windows)" 1
 }
 
 @test "check prints the skill and section under each due line; the prompt gives the path to read" {

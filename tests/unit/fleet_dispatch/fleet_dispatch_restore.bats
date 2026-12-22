@@ -141,11 +141,17 @@ paced_restore() {
   assert_output --partial 'the running sessions cannot be read, so nothing is reopened'
   assert_not_called '--resume conv-1'
   [ -f "$FLEET_DISPATCH_DIR/panes/hub.lost.json" ] || fail "the record was consumed"
-  # Negative control: once the registry reads, the same record reopens.
+  [ -e "$FLEET_DISPATCH_DIR/panes/.restore-owed" ] || fail "a record it could not walk lost its retry"
+  # The unit's walk is retried each minute, so its page carries one key while the records are the same.
+  FLEET_RESTORE_PAGE=1 run "$REPO_ROOT/.local/bin/fleet-dispatch" restore
+  FLEET_RESTORE_PAGE=1 run "$REPO_ROOT/.local/bin/fleet-dispatch" restore
+  assert_equal "$(grep -o -- '-d restore:[^ ]*' "$NOTES_FIXTURE/calls.log" | uniq -c | awk '{print $1}')" 2
+  # Negative control: once the registry reads, the same record reopens and nothing is owed.
   rm "$HOME/.claude-x/sessions"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" restore
   assert_success
   assert_called '--resume conv-1'
+  [ ! -e "$FLEET_DISPATCH_DIR/panes/.restore-owed" ] || fail "the owed marker outlived the restore"
 }
 
 @test "restore reopens each conversation in its last mode and skips what must not come back" {
