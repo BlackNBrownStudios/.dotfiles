@@ -172,6 +172,9 @@ starved_items() {
   items=$(dispatch_store starved-items --cut "$1" --now "$(date +%s)" --fresh-h "$DISPATCH_ASK_FRESH_H" <<<"$2") || return 1
 }
 
+# held_queued <cut epoch> -> the queued items reap_held_rows returns that were already held at <cut> (heldrows.rs).
+held_queued() { dispatch_store held-queued --cut "$1"; }
+
 # starved_side <stuck_rows lines> [<unowned_streak lines>] [<fill_held_streak line>] [<starts_failing line>] -> the
 # stalled_full and failing lines, the held fill's line, the held queue items (held_queued over DISPATCH_STARVED_MIN),
 # those rows under their header, then the KPI lines, and rc 1 when there is any: what trips cmd_starved on a return
@@ -522,7 +525,7 @@ unlisted_row_why() {
 # area ranks first in the day_picks ranking, ar-8230; ar-10337 builds it over day_picks so tier-3 rows rank too)
 # and ready. A row no worker or judge reads (a DISPATCH_T3_SKIP
 # word, a kind off, no worker takes it) goes to the human by to_sheet; a row no state fits has state and owner none,
-# and a tier-3 row (t3_rows) is dispatch's, never "no worker". The judge's skip is a raw fact here: its latest
+# and a tier-3 row (the t3 walk) is dispatch's, never "no worker". The judge's skip is a raw fact here: its latest
 # in-force verdict, mapped by its rule (skip_move), and nothing reads an exit stamp. A row route_rows moves carries
 # `move` (shape, sheet, project, gate, ungate, link or settle) and reads not live until it has moved. An open row that is an
 # open item's unlinked story row (its last `item: <slug>` line, $story), and that no live item names, is linked to it

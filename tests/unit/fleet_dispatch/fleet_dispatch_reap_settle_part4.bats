@@ -168,7 +168,7 @@ load 'common'
   focus_on agent-runtime
   row agent-runtime agent 'drop the dead timer' '- [ ] chore(timer): drop the dead timer #tier/3'
   pr_lane_verdict 'drop the dead timer' timer
-  run t3_picks "$(t3_rows '')"
+  run t3_taken
   assert_success
   assert_equal "$(jq -r .why <<<"$output")" 'cleanup, tier3, #normal, alpha'
 }
