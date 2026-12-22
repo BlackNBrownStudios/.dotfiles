@@ -176,6 +176,9 @@ pub fn forge_remote(
     let top = git(dir, &["rev-parse", "--show-toplevel"]).unwrap_or_default();
     if canonical(&top, state) {
         forgejo_remote(dir, &[], hosts).ok_or(NotForgejo::Unlisted)
+    } else if hosts.is_empty() {
+        // no host a remote could match, so git is not asked for its name
+        Err(NotForgejo::GitHub)
     } else {
         forgejo_remote(dir, &[name_remote(dir)], hosts).ok_or(NotForgejo::GitHub)
     }
