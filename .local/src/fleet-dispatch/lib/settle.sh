@@ -549,7 +549,7 @@ row_newer_item() {
         | (.status == "ok" and $n > $f) or (drops_row and $n >= $f))))' >/dev/null
 }
 
-# item_pr_state <slug> <item json> -> PR_STATE_JQ's line for the item's PR; fails when its forge cannot
+# item_pr_state <slug> <item json> -> the PR_STATE line of the item's PR; fails when its forge cannot
 # be read, 3 when a pr: of one PR names one its forge says does not exist (so_pr_view).
 # A bare pr: names no repo and one project spans repos, so it reads from the
 # project's checkout and prints nothing unless a line of the PR's body is exactly the item's `Item:` stamp.
@@ -558,7 +558,7 @@ row_newer_item() {
 # (`-` when one has none), so a caller recording merged: keeps the lists in step. Read whole, the list
 # named no repo gh could read: 549 "could not read PR" lines in the dispatch log by 2026-11-25 (ar-1431).
 item_pr_state() {
-  local pr project ref line st oid oids='' nooid='' pick='' state=MERGED
+  local pr project ref line st oid oids='' nooid='' pick='' state=MERGED view
   IFS=$'\x1f' read -r pr project < <(jq -r '[.pr // "", .project // ""] | join("\u001f")' <<<"$2")
   [ -n "$pr" ] || return 1
   if [[ "$pr" == *" "* ]]; then
@@ -579,8 +579,9 @@ item_pr_state() {
     echo "$pick"; return
   fi
   if [[ "$pr" == */*#* ]]; then pr_live_line "$pr" "$project"; return; fi
-  so_pr_view "$pr" "$(project_repo_path "$project")" "$PR_STATE_JSON,body" \
-    "select(any(.body | split(\"\n\")[] | rtrimstr(\"\r\"); . == \"Item: $1\")) | $PR_STATE_JQ"
+  view=$(so_pr_view "$pr" "$(project_repo_path "$project")" "$PR_STATE_JSON,body" \
+    "select(any(.body | split(\"\n\")[] | rtrimstr(\"\r\"); . == \"Item: $1\"))") || return
+  [ -z "$view" ] || pr_ci line <<<"$view"
 }
 
 # restart_human_item <slug> <item json> <end reason> -- the human's own requeued item keeps its start-now

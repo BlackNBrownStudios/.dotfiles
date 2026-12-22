@@ -228,7 +228,6 @@ pub(crate) mod tests {
             slot_label: "landing-slot",
             queue_label: "landing-queue",
             urgent_label: "urgent",
-            ci_lib: "",
             map: "",
             panel_lib: "",
             ttl: 300,

@@ -30,7 +30,7 @@ SO_FORGEJO_PAGE=50
 so_forgejo_pr() { fleet_forge pr "$1" "$2"; }
 
 # so_forgejo_checks HOST/OWNER/REPO SHA - the commit's statuses as gh's statusCheckRollup, [{state, name,
-# context, detailsUrl}], so pr-ci.sh CI_JQ reads them unchanged: a warning is a pass, and of each context
+# context, detailsUrl}], so pr_ci (pr-ci.sh) reads them unchanged: a warning is a pass, and of each context
 # and Actions run only the newest post is kept (agent-core forge/api.rs checks, ar-5884). A failed page
 # fails the read, which callers retry as a lost one.
 so_forgejo_checks() { fleet_forge checks "$1" "$2"; }

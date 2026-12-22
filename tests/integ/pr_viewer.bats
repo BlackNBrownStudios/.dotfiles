@@ -102,7 +102,7 @@ JSON
 }
 
 @test "a failed check reads pending while another check of the PR is still queued (pr-ci.sh)" {
-  # CI_JQ calls a PR red only once every check finished, so a rerun whose jobs have not
+  # The reading calls a PR red only once every check finished, so a rerun whose jobs have not
   # expanded yet never flashes red; the cost is that a check stuck QUEUED hides the red.
   cat > "$NOTES_FIXTURE/prs.acme-widget" <<'JSON'
 [
