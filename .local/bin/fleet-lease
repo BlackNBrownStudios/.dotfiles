@@ -261,7 +261,8 @@ observe() {
     url_of "$r" >/dev/null && fetch "$r" || continue
     read -r tip h e < <(read_lease "$r")
     [ "$tip" = - ] || HOLDER=$h HELD_TO=$e READ_ON=$r
-    [ "$tip" = - ] || [ "$e" -le "$(now)" ] || save "$h" "$e" "$r"
+    # backup may lag, so a read of it older than the record never replaces it (take, below).
+    [ "$tip" = - ] || [ "$e" -le "$(now)" ] || { [ "$r" = backup ] && outlives "$e"; } || save "$h" "$e" "$r"
     return 0
   done
 }
@@ -300,10 +301,10 @@ take() {
   case "$rc" in
     0) SOURCE=backup; save "$who" "$exp" backup; tenure "$who" "$mine" "${PREV:-}"; return 0 ;;
     # A write backup missed leaves it behind origin, so a read older than this machine's record never
-    # replaces it: the record stands, another's live lease (1) or nothing to go by (2).
+    # replaces it: the record stands, another's lease (1, live or pinned) or nothing to go by (2).
     1) if outlives "$HELD_TO"; then
          read -r HOLDER HELD_TO _ < "$LOCAL"
-         [ "$HOLDER" != "$ME" ] && [ "$HELD_TO" -gt "$(now)" ] && return 1
+         [ "$HOLDER" != "$ME" ] && { [ "$HELD_TO" -gt "$(now)" ] || lease_pinned; } && return 1
          return 2
        fi
        save "$HOLDER" "$HELD_TO" backup; READ_ON=backup; return 1 ;;
@@ -616,12 +617,13 @@ cmd_pin() {
   take_on origin "$exp" over "$to"; rc=$?
   [ "$rc" = 0 ] || die "origin did not take the pin (take_on rc $rc): fleet-lease status --lease $NAME"
   old=${PREV:-}
-  if url_of backup >/dev/null && ! take_on backup "$exp" over "$to"; then
-    echo "fleet-lease: backup did not take the pin; renew on $to writes it there with the next take" >&2
-  fi
+  # Saved before backup is written, as take does: that write can hang (ar-11143).
   save "$to" "$exp" origin
   # A pin here starts this machine's tenure, as a take would; its renew below finds the lease held and takes nothing.
   [ "$to" != "$ME" ] || tenure "$to" 1 "$old"
+  if url_of backup >/dev/null && ! take_on backup "$exp" over "$to"; then
+    echo "fleet-lease: backup did not take the pin; renew on $to writes it there with the next take" >&2
+  fi
   echo "fleet-lease: pinned the $NAME lease to $to (was ${old:--})"
   # shellcheck source=../lib/fleet-hosts.sh
   . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/fleet-hosts.sh"
