@@ -616,10 +616,10 @@ build_at() {
   local rev crate bins member b rel out rc left deadline how key
   BUILT=''
   rev=$(git -C "${REPOS[0]}" rev-parse -q --verify "$1^{commit}" 2>/dev/null) || return 0
-  key=$(build_key "$rev")
   deadline=${BUILD_DEADLINE:-$(($(date +%s) + BUILD_SECS))}
   # A runner's or a unit's PATH often lacks rustup's bin dir.
   command -v cargo >/dev/null 2>&1 || PATH="$HOME/.cargo/bin:$PATH"
+  key=$(build_key "$rev") # after the PATH line: it reads rustc's version
   local synced=''
   while IFS=$'\t' read -r crate bins member; do
     rel=${crate#"${REPOS[0]}"/}
@@ -741,9 +741,9 @@ install_built() {
 attach_rust() {
   local BUILT=''
   BUILD_DEADLINE=${BUILD_DEADLINE:-$(($(date +%s) + BUILD_SECS))}
-  # A pass that gave way leaves the staged build tree to the waiting pass: building HEAD here would set it
-  # back to the old head, and cargo would rebuild what the move touches twice.
-  gave_way && return 0
+  # A pass that gave way or held the checkout leaves the staged build tree to the next pass: building HEAD here would
+  # set it back to the old head, and cargo would rebuild what the move touches twice.
+  if gave_way || held_checkout; then return 0; fi
   build_at HEAD staged
   install_built HEAD
   restart_built < <(rust_targets HEAD staged)
