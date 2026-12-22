@@ -435,6 +435,54 @@ SH
   assert_failure
 }
 
+# ar-11250: two hosts each appended a verdict to dispatch/lane-cache inside one sync window, and the text merge
+# stopped every sync on hp-victus from 02:32 to 02:37 on 2026-12-22. Union keeps both hosts' verdicts.
+@test "two hosts appending different verdicts to dispatch/lane-cache merge cleanly and keep both (ar-11250)" {
+  peer a; peer b
+  local v0 v1 v2 v3 v4
+  v0=$'2026-12-22\tbase-item\t{"lane":"haiku","by":"llm","cached_at":100}'
+  v1=$'2026-12-22\titem-a\t{"lane":"opus","by":"llm","cached_at":101}'
+  v2=$'2026-12-22\titem-b\t{"lane":"sonnet","by":"llm","cached_at":102}'
+  printf '%s\n' "$v0" > "$SANDBOX/a/dispatch/lane-cache"
+  on a >/dev/null; on b >/dev/null
+  printf '%s\n' "$v1" >> "$SANDBOX/a/dispatch/lane-cache"
+  printf '%s\n' "$v2" >> "$SANDBOX/b/dispatch/lane-cache"
+  on a >/dev/null
+  # Negative control: without the union attribute, appending different verdicts on two clones conflicts.
+  git -C "$SANDBOX/b" commit -qam "b verdict"
+  git -C "$SANDBOX/b" fetch -q origin
+  sed -i '/^dispatch\/lane-cache /d' "$SANDBOX/b/.git/info/attributes"
+  run git -C "$SANDBOX/b" merge-tree --write-tree --name-only HEAD origin/master
+  assert_failure 1
+  assert_line 'dispatch/lane-cache'
+  printf '%s %s\n' "$(git -C "$SANDBOX/b" rev-parse HEAD)" "$(git -C "$SANDBOX/b" rev-parse origin/master)" > "$SANDBOX/b/.sync/conflict"
+  # Syncing applies the union attribute, clears the stuck pair, merges cleanly, and keeps every verdict.
+  run on b
+  assert_success
+  assert_output --partial "COMPLETE"
+  assert_equal "$(git -C "$SANDBOX/b" check-attr merge -- dispatch/lane-cache)" "dispatch/lane-cache: merge: union"
+  [ ! -e "$SANDBOX/b/.sync/conflict" ]
+  run show "$ORIGIN" dispatch/lane-cache
+  assert_line "$v0"
+  assert_line "$v1"
+  assert_line "$v2"
+  refute_output --partial '<<<<<<<'
+  # A fresh day's rollover on both hosts (replacing the prior day's lines) also merges cleanly in the other direction.
+  on a >/dev/null
+  v3=$'2026-12-23\titem-c\t{"lane":"opus","by":"llm","cached_at":201}'
+  v4=$'2026-12-23\titem-d\t{"lane":"sonnet","by":"llm","cached_at":202}'
+  printf '%s\n' "$v3" > "$SANDBOX/a/dispatch/lane-cache"
+  printf '%s\n' "$v4" > "$SANDBOX/b/dispatch/lane-cache"
+  on b >/dev/null
+  run on a
+  assert_success
+  [ ! -e "$SANDBOX/a/.sync/conflict" ]
+  run show "$ORIGIN" dispatch/lane-cache
+  assert_line "$v3"
+  assert_line "$v4"
+  refute_output --partial '<<<<<<<'
+}
+
 # ar-5591: the lease holder's schedules-sync pass rewrote every repo's PR store entry, a worker's agent-land
 # `sync-prs` rewrote one, and the tracked `derived` line kept the worker's copy whole, so release-links read the
 # holder's 25 fresh repos as 45 minutes unsynced (2026-12-06). The holder's copy now wins, on both machines.

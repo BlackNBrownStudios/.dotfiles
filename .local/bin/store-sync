@@ -200,12 +200,13 @@ apply_remotes() {
 # handover left on two hosts (ar-10158). A delete against an edit on any of these settles the same way (settle_lease). prs/sync.json (ar-5591): the holder's pass rewrites every
 # entry, a worker's `sync-prs` one, which that pass redoes; its rows, prs/*.jsonl, stay union. This file outranks the
 # tracked one and the last match wins, so the shepherd logs go back to union after `shepherd/*`, its orders to a text merge.
+# dispatch/lane-cache (ar-11250) merges union: two hosts each append per-slug verdicts for the day, so both lines stay instead of stopping sync.
 lease_attrs() {
   printf '%s\n' 'shepherd/* merge=lease' 'shepherd/.* merge=lease' \
     'dispatch/headroom.json merge=lease' 'dispatch/idle merge=lease' 'bench/*.last merge=lease' 'quarantine/* merge=lease' \
     'bench/chain.*.counts merge=lease' 'bench/chain.*.tsv merge=lease' 'releases/state.json merge=lease' 'prs/sync.json merge=lease' 'pager/* merge=lease' \
     'dispatch/host-miss/* merge=lease' 'dispatch/reap-miss/* merge=lease' \
-    'shepherd/*.jsonl merge=union' 'shepherd/*.log merge=union' 'shepherd/log.md merge=union' 'shepherd/orders.md !merge'
+    'shepherd/*.jsonl merge=union' 'shepherd/*.log merge=union' 'shepherd/log.md merge=union' 'dispatch/lane-cache merge=union' 'shepherd/orders.md !merge'
 }
 
 # ~/.agent's .gitattributes marks regenerated files (daylog/*.json, anchors/*.md; prs/sync.json is `lease`, lease_attrs)
