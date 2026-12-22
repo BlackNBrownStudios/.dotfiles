@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # CI's binary caches, the notes-bin action's (the notes-bin job builds the notes binary through it) and
-# tests.yml's queue-bin job's: each key hashes every file outside its crates that the build reads, so a
+# tests.yml's queue-bin-save job's: each key hashes every file outside its crates that the build reads, so a
 # change to one cannot restore a stale binary (ar-8588). The notes crate list: unit/ci_notes.bats.
 
 bats_require_minimum_version 1.5.0
@@ -18,7 +18,7 @@ setup() {
 # literal path of an include_str! or include_bytes!, resolved from its source file as rustc does, or a
 # literal "../" path in a build.rs naming a file, resolved from the crate (fleet's board-keys.sh). A
 # path built by concat! or env! is not seen. A key pattern is a hashFiles glob; its last match wins.
-# A key from the key step (queue-bin's) hashes fleet-bin.sh inputs instead: each covers itself and,
+# A key from the key step (queue-bin-save's) hashes fleet-bin.sh inputs instead: each covers itself and,
 # as a folder, everything under it.
 embed_misses() {
   local fb=${4:-$BATS_TEST_DIRNAME/../../.github/actions/fleet-bin/fleet-bin.sh}
@@ -72,7 +72,7 @@ PY
   run embed_misses "$act" - .local/src/notes-cli
   assert_success
   assert_output ''
-  run embed_misses "$WF" queue-bin .local/src/fleet
+  run embed_misses "$WF" queue-bin-save .local/src/fleet
   assert_success
   assert_output ''
   # Negative controls: an embedded conf dropped from the notes key, the target of a multi-line
@@ -89,8 +89,8 @@ PY
   sed 's# \.config/agent-panel # #' "$fb" >"$BATS_TEST_TMPDIR/panel.sh"
   sed 's# \.local/lib/board-keys\.sh # #' "$fb" >"$BATS_TEST_TMPDIR/build.sh"
   chmod +x "$BATS_TEST_TMPDIR/panel.sh" "$BATS_TEST_TMPDIR/build.sh"
-  run embed_misses "$WF" queue-bin .local/src/fleet "$BATS_TEST_TMPDIR/panel.sh"
+  run embed_misses "$WF" queue-bin-save .local/src/fleet "$BATS_TEST_TMPDIR/panel.sh"
   assert_output "$(printf '.config/agent-panel/%s\n' edit-tools.conf harness-prefixes.conf time-use.conf typed-prefixes.conf)"
-  run embed_misses "$WF" queue-bin .local/src/fleet "$BATS_TEST_TMPDIR/build.sh"
+  run embed_misses "$WF" queue-bin-save .local/src/fleet "$BATS_TEST_TMPDIR/build.sh"
   assert_output '.local/lib/board-keys.sh'
 }
