@@ -474,28 +474,33 @@ QUEUED_READ='{"id":"PR_kw42","isInMergeQueue":true}'
 
 # ar-9179: a queue wait that timed out with the PR still queued is the queue's stall, not the PR's: the
 # item carries the head and base tip it saw, so fleet-dispatch own_parked_pr counts no land try for it.
-@test "a queue wait that times out stamps the item queue_stall with its head, base, base tip and time; one that cannot says so (ar-11415)" {
+# stall_stamp ITEM TRIES: in a subshell, as reaped_run below, so the entry's fail does not replace bats-support's.
+stall_stamp() (
   source_untraced "$REPO_ROOT/.local/src/agent-land/agent-land"
+  land_store queue-stall-stamp --item "$1" --base main --busy 75 --tries "$2" -- 0123456789abcdef
+)
+
+@test "a queue wait that times out stamps the item queue_stall with its head, base, base tip and time; one that cannot says so (ar-11415)" {
   printf 'abcabcabcabcabca\n' >"$NOTES_FIXTURE/remote.tip"
-  land_store queue-stall-stamp --item ship --base main --busy 75 --tries 1 -- 0123456789abcdef
+  stall_stamp ship 1
   run jq -r .queue_stall < <(agent-queue show ship --json)
   assert_output --regexp '^0123456789abcdef main abcabcabcabcabca [0-9]{10}$'
   # NEGATIVE CONTROL: a tip read that fails stamps nothing, so the try counts as before
   agent-queue set ship queue_stall= >/dev/null
   touch "$NOTES_FIXTURE/remote.fail"
-  run land_store queue-stall-stamp --item ship --base main --busy 75 --tries 1 -- 0123456789abcdef
+  run stall_stamp ship 1
   assert_success
   assert_output --regexp "^merge: ship's queue_stall stamp was not written \\(git ls-remote read no tip of main, .*128: fatal: unable to access\\)"
   assert_equal "$(agent-queue show ship --json | jq -r '.queue_stall // ""')" ''
   # a set that fails, and one whose store stays busy through every try
   rm "$NOTES_FIXTURE/remote.fail"
-  run land_store queue-stall-stamp --item nosuch --base main --busy 75 --tries 1 -- 0123456789abcdef
+  run stall_stamp nosuch 1
   assert_success
   assert_output --partial "merge: nosuch's queue_stall stamp was not written (agent-queue set exited "
   mkdir "$BATS_TEST_TMPDIR/stubs"
   printf '#!/usr/bin/env bash\necho "$1" >>"%s/sets"\necho "store locked" >&2\nexit 75\n' "$BATS_TEST_TMPDIR" >"$BATS_TEST_TMPDIR/stubs/agent-queue"
   chmod +x "$BATS_TEST_TMPDIR/stubs/agent-queue"
-  FLEET_TOOL_STUBS="$BATS_TEST_TMPDIR/stubs" run land_store queue-stall-stamp --item ship --base main --busy 75 --tries 2 -- 0123456789abcdef
+  FLEET_TOOL_STUBS="$BATS_TEST_TMPDIR/stubs" run stall_stamp ship 2
   assert_success
   assert_output --partial 'was not written (agent-queue set exited 75: store locked)'
   assert_equal "$(grep -c '^set$' "$BATS_TEST_TMPDIR/sets")" 2
