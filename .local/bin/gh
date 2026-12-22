@@ -305,12 +305,13 @@ defer_read() {
 
 # holdable <gh args>: a read whose stdout can be held back and the call run again. A terminal's stdout
 # keeps gh's own colors and pager; a --watch or --web is a long or interactive call; a download writes
-# files a second run would trip on.
+# files a second run would trip on. -w is --web, except on `run list`, where it is --workflow.
 holdable() {
-  local a
+  local a web=-w
   { [ "$stdout_tty" = 0 ] && is_read "$@"; } || return 1
   [ "${2:-}" != download ] || return 1
-  for a in "$@"; do case "$a" in --watch | --web | -w) return 1 ;; esac; done
+  [ "${1:-} ${2:-}" != 'run list' ] || web=--web
+  for a in "$@"; do case "$a" in --watch | --web | "$web") return 1 ;; esac; done
 }
 
 # retryable <gh args>: a holdable read exec_retry buffers; a --log is a streamed call it leaves alone.
@@ -442,10 +443,10 @@ app_overflow() {
 }
 
 # read_app <token> <owner> <gh args>: the read on the App's token, its stderr in $err and, when set, its
-# stdout in $out. A rate limit that left the bucket with budget (a secondary limit or a 429) passes by
-# itself, so a caller app_overflow would refuse pauses as rate_wait does and runs it on the App again, up
-# to GH_RATE_TRIES runs: one such refusal failed day-log's nightly (ar-11280). A spent bucket, a reserve
-# caller and a human at a terminal (stdin) go on at once.
+# stdout in $out. A secondary limit or a 429 passes by itself, so a caller app_overflow would refuse
+# pauses as rate_wait does and runs a holdable read on the App again, up to GH_RATE_TRIES runs: one such
+# refusal failed day-log's nightly (ar-11280). A primary limit ("API rate limit exceeded", which GraphQL
+# also says with a few points left), a reserve caller and a human at a terminal (stdin) go on at once.
 read_app() {
   local t="$1" o="$2" r b rn=1 p="$GH_RATE_PAUSE_S"
   shift 2
@@ -455,7 +456,8 @@ read_app() {
     [ "$r" -ne 0 ] && grep -qE "$GH_RATE_ERR" "$err" || return "$r"
     if grep -q 'GraphQL:' "$err"; then b=graphql; else b=$(app_bucket "$@"); fi
     mark_app_spent "$o" "$b" "$t"
-    { [ -z "$spent_reset" ] && [ -n "$out" ] && [ "$rn" -lt "$GH_RATE_TRIES" ] && [ ! -t 0 ] && ! reserve_caller; } || return "$r"
+    ! grep -qE 'API rate limit (already )?exceeded' "$err" || return "$r"
+    { [ -z "$spent_reset" ] && [ "$rn" -lt "$GH_RATE_TRIES" ] && [ ! -t 0 ] && holdable "$@" && ! reserve_caller; } || return "$r"
     sleep "$p"
     p=$((p * 2 > GH_RATE_WAIT_CAP_S ? GH_RATE_WAIT_CAP_S : p * 2))
     rn=$((rn + 1))

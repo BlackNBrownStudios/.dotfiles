@@ -759,7 +759,7 @@ slept() { paste -sd' ' "$BATS_TEST_TMPDIR/slept" 2>/dev/null; }
   rate_setup
   echo "4000 $(( $(date +%s) + 1800 ))" > "$BATS_TEST_TMPDIR/rate"
   local args
-  for args in 'run view -R acme/x --job 7 --log-failed' 'run list -R acme/x --json status' 'api repos/acme/x/pulls'; do
+  for args in 'run view -R acme/x --job 7 --log-failed' 'run list -R acme/x -w test.yml' 'api repos/acme/x/pulls'; do
     : > "$BATS_TEST_TMPDIR/real.log"
     rm -f "$BATS_TEST_TMPDIR/slept"
     # $args unquoted: each is a command line of plain words
@@ -772,6 +772,16 @@ slept() { paste -sd' ' "$BATS_TEST_TMPDIR/slept" 2>/dev/null; }
     assert_equal "$(grep -c '^none|' "$BATS_TEST_TMPDIR/real.log")" 0
     assert_equal "$(bucket)" app:acme
   done
+}
+
+@test "app budget: the App's primary limit with points left, and a call that may read stdin, are never paused" {
+  rate_setup
+  echo "4000 $(( $(date +%s) + 1800 ))" > "$BATS_TEST_TMPDIR/rate"
+  echo "3 $(( $(date +%s) + 1800 ))" > "$BATS_TEST_TMPDIR/spent" # graphql: a costly query is refused with a few left
+  RATE=99 run -75 as_caller fleet-bench pr view 5 -R acme/x --json state
+  RATE=99 RATE_ERR='HTTP 429' run -75 as_caller fleet-bench api -X GET repos/acme/x/issues -F labels=@-
+  assert_equal "$(slept)" ""
+  assert_equal "$(grep -c '^tok-acme|pr view\|^tok-acme|api -X GET' "$BATS_TEST_TMPDIR/real.log")" 2
 }
 
 # gh trusts any run-log zip in XDG_CACHE_HOME/gh and writes it non-atomically, so one interrupted
