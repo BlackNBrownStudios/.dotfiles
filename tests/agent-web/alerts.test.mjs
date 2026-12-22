@@ -340,11 +340,11 @@ test("watches open on their inner tab with nothing tripped, no count on the labe
   // The head is the title and every watch; one line says how many of them the tab's badge counts, and
   // the tiles say how many tripped and failed, so no line repeats those.
   const h0 = show(data());
-  assert.match(h0, /<h2 class="sec warn">Watches <span class="n">3<\/span><\/h2><\/summary><div class="muted">2 of 3 need a look: tripped, failing or new \(the tab's badge\)<\/div>/);
+  assert.match(h0, /<h2 class="sec warn">Watches <span class="n">3<\/span><\/h2><\/summary><div class="muted">2 of 3 need a look<\/div>/);
   assert.doesNotMatch(h0, /1 tripped, 1 error/);
   const quiet = data({ counts: { ...counts, watches_tripped: 0, watches_error: 0 }, strip: { ...strip, watches: 0 } });
   const h = show(quiet, "watches");
-  assert.doesNotMatch(h, /need a look: tripped/, "no badge, no line about it");
+  assert.doesNotMatch(h, /of 3 need a look/, "no badge, no line about it");
   assert.match(h, /data-k="watches" id="sec-watches" open>/);
   assert.match(h, /data-itab="watches"[^>]*>Watches<\/button>/);
   run("alertsOpen.watches = false; alst.render()");

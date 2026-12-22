@@ -24,8 +24,7 @@ function cRow(r, i, t, depts) {
 
 function cBody(d) {
   const t = d.table;
-  const legend = t.legend ? `<div class="muted qstats">${esc(shownFull(t.legend))}</div>` : "";
-  if (d.rows.length) return tblPanel(tblHead(t, C_COLS), d.rows.map((r, i) => cRow(r, i, t, d.departments))) + legend;
+  if (d.rows.length) return tblPanel(tblHead(t, C_COLS), d.rows.map((r, i) => cRow(r, i, t, d.departments)));
   return `<div class="kb-card muted">${esc(t.total ? "No product matches." : "No typed project: project-map.json gives none a type.")}</div>`;
 }
 

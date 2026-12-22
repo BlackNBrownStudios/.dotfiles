@@ -174,16 +174,17 @@ pub fn board(s: &Sections, k: Keys) -> Block {
     ));
     b.all_cells = s.all.cells();
     b.rows = rows.into_iter().map(Section::cells).collect();
-    b.notes = Shown::notes([
-        "A PR counts in every section it touches, so the rows add up to more than All PRs.".into(),
-        format!(
-            "Cost, tokens and work min cover only the PRs a session claims ({} of {} in All PRs).",
-            s.all.with_session, s.all.prs
-        ),
-    ]);
+    b.notes = Shown::notes([format!(
+        "Cost, tokens and work min cover only the PRs a session claims ({} of {} in All PRs).",
+        s.all.with_session, s.all.prs
+    )]);
     b.table = Some(table);
     b
 }
+
+/// What a row counts: the TUI prints it under the table, agent-web's README names it.
+pub const COUNTS: &str =
+    "A PR counts in every section it touches, so the rows add up to more than All PRs.";
 
 /// A column's header, the words both surfaces print.
 fn header(col: &str) -> &'static str {
@@ -322,12 +323,10 @@ mod tests {
     }
 
     #[test]
-    fn the_note_says_both_things_and_counts_the_claimed_prs() {
+    fn the_note_counts_the_claimed_prs() {
         let b = board(&parse(JSON).unwrap(), Keys::default());
+        assert_eq!(b.notes.len(), 1, "what a row counts is COUNTS, not a note");
         assert!(b.notes[0]
-            .full()
-            .contains("counts in every section it touches"));
-        assert!(b.notes[1]
             .full()
             .contains("only the PRs a session claims (4 of 10"));
         assert_eq!(

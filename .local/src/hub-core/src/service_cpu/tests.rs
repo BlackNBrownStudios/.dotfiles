@@ -63,11 +63,9 @@ fn a_later_run_compares_its_cores_against_the_oldest_run_of_the_same_service() {
     );
     // Newest run first.
     assert_eq!(b.lines[0].run, "P91");
-    assert!(b.notes.iter().any(|n| n.full().contains("every run alike")));
-    assert!(b
-        .notes
-        .iter()
-        .any(|n| n.full() == "P2: from the LAB doc's table"));
+    // A run's own note only: what Cores counts is COUNTS.
+    let notes: Vec<&str> = b.notes.iter().map(|n| n.full()).collect();
+    assert_eq!(notes, ["P2: from the LAB doc's table"]);
 }
 
 #[test]

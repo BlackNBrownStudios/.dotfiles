@@ -278,10 +278,7 @@ fn render(r: &Read, q: &Query) -> String {
         table.facets.clear();
         let errors = lane_errors(l);
         let note = match (l.run, &l.loaded) {
-            (None, _) => Some(format!(
-                "{}: no finished run in the ledger (a cancelled or skipped run is not listed)",
-                l.workflow
-            )),
+            (None, _) => Some(format!("{}: no finished run in the ledger", l.workflow)),
             (_, loaded) => loaded.as_ref().and_then(|a| a.note_words()),
         };
         let shown = LaneShown {

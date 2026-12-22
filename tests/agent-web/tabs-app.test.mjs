@@ -67,7 +67,7 @@ const card = (o) => ({
   progress: { open: 2, done: 1, open_weight: 3, done_weight: 1, closed_7d: 1, closed_weight_7d: 1 },
   window: null, window_says: "", window_share: 0, window_cell: "-", due_cell: "-",
   requested: 0, inbox: 0, running: [], flight: { says: { role: "note", text: "In flight: 0" }, n: 0, level: "neutral", href: "#flow" }, waiting: 0, queued: 0, status: { headline: null, rows: [] }, status_date: "",
-  doing: 0, hot: 0, net7d_cell: "-", growing: false, today: { shipped: 0, checks: 0 }, oldest: "-", summary: "", in_flight: false, pace: 0, ...o,
+  doing: 0, hot: 0, net7d_cell: "-", growing: false, today: { shipped: 0, checks: 0 }, oldest: "-", summary: [], in_flight: false, pace: 0, ...o,
 });
 const projects = (name) => {
   const cards = [card({ name })];

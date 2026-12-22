@@ -407,6 +407,8 @@ const cfold = (k, summary, inner, open, section) =>
 const readPanel = (err, wait) => (err ? errPanel(err, { card: true }) : `<div class="empty">${esc(wait)}</div>`);
 // One error's words: a display::Shown's full words, or a plain string from a source still sending one.
 const errText = (e) => (typeof e === "string" ? e : shownFull(e));
+// Plain text lines, one block each, every one in the class `cls`.
+const pLines = (lines, cls) => lines.map((l) => `<div${cls ? ` class="${cls}"` : ""}>${esc(l)}</div>`).join("");
 // The errors an answer carries (its `errors`, a source that was not read), one error card each.
 const errCard = (e) => errPanel(e, { card: true });
 const errPanels = (errs) => (errs || []).map(errText).filter(Boolean).map(errCard).join("");

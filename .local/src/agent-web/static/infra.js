@@ -247,8 +247,7 @@ function doneToday(ci) {
     tile(TILE_WORD.failed_branch, t.failed_branch, "var(--b-stalled)")}${
     tile(TILE_WORD.cancelled, t.cancelled, "var(--c-other)")}${
     tile(TILE_WORD.local_gates, t.local, "var(--c3)", `${pct(t.local_pass)} pass`, ci.local && ci.local.href)}</div>`;
-  const note = `Tiles count from midnight; CI is read every 10 minutes. Runs per hour and the 24h status lanes are in Grafana ${gLink("kb-ci-runners", "CI / Runners")} ${gLink("kb-command-center", "Command Center")}.`;
-  return `${tiles}<div class="muted fold">${note}</div>`;
+  return `${tiles}<div class="muted fold">Grafana: ${gLink("kb-ci-runners", "CI / Runners")} ${gLink("kb-command-center", "Command Center")}</div>`;
 }
 
 // Runners: the slots of hub_core::ci, the jobs waiting for a runner with what each needs and the
@@ -261,8 +260,8 @@ function failed24h() {
   return n ? `<div class="cline warn"><a href="${withQuery(hrefTo("section", "infra/runs"), "bs=red")}" title="the red runs, newest first">${n} failed in 24h</a></div>` : "";
 }
 function runnersSection(ci) {
-  // The head the TUI and the waybar hover read too (hub_core::ci::Glance): each slot once.
-  const g = ci.glance, head = g ? `<div class="cline">${esc(shownFull(g.head))}</div>` : "";
+  // hub_core::ci::Glance: its one-row line, on hover the head the TUI and the waybar hover print, then when the queue drains.
+  const g = ci.glance, head = g ? `<div class="cline" title="${esc(shownFull(g.head))}">${esc(shownFull(g.line))}</div>${g.drain_line ? `<div class="cline">${esc(shownFull(g.drain_line))}</div>` : ""}` : "";
   let html = secHead("ci", "CI runners", infraN("runners"), ci.red.length ? "bad" : bld.data?.counts?.recent_red ? "warn" : "") + head + poolSection(g && g.units) + failed24h();
   // A waiting job no online runner can take: hub_core::ci words the line, once for both surfaces. It
   // is a live fault, a red row, never the look of a failed read.

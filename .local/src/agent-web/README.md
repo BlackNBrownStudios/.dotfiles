@@ -102,6 +102,46 @@ A failed read keeps the last answer and puts the reason in `err`, which the tab 
 - `into: {key: fn(copy, answer)}` writes the record the route answered into the key with `querySet`. Records come from `POST /api/action/<name>` (`record`, the output when it is JSON, and `item`: a queue item for a row on one item, a setting's row for `setting-set` and `setting-end`) and the `PUT /api/focus` and `/api/outbox` doc (`base`, where a 409 answers the doc as it is now). `board-write` answers `record.row` after a tag or priority change, so the next edit uses its updated address; other board writes patch and invalidate.
 - `invalidates` marks only those keys stale with `queryStale`, on success and on failure: a tab showing one reads it again, the others on their next show, and nothing else is read. `patch` and `invalidates` take query keys only, never a tab's own re-read (`text.test.mjs` refuses a function).
 
+### What the figures and switches mean
+
+A caption on a page is one row at most, at 1400px and on a phone (`tests/agent-web/phone/render.mjs` fails a longer one), so this section holds what a figure counts and what a switch does. Where the hub TUI prints the same words, the constant named below is their home.
+
+Alerts:
+
+- "N need a look" counts watches that are tripped, failing or new, as the tab's badge does.
+- Recheck and Resolve are `kblab watch recheck` and `kblab watch resolve`; Run a pass probes every watch that is due. Only the machine holding the fleet lease runs Sentinel.
+- A paused watch (`kblab watch hold`) stays in its file and is skipped until it is resumed. It keeps the state it stopped at, so a tripped one shows red again on resume if it still trips.
+- A quarantine parks a red its owner has taken on: it counts as a warning until it ends or the watch reads OK, and covers only the reds it was taken on.
+
+Settings:
+
+- Precedence: a window in force, then the standing override, then the registry's default. An override lasts a span or a window; a standing one lasts until it is ended. The `settings` command is the same store.
+- A hold set here ends on its own and is the same file `agent-hold` writes. A claim belongs to one session and only that session releases it.
+- Machine mode is the same switch as `kblab setting mode-set`: it paces how fast work starts, and auto returns to the clock.
+- The machine holding the fleet lease runs the singleton lanes (agent-web, Sentinel, inbox-triage). Renew keeps the lease when held, takes it when free, and starts or stops the singletons to match, as `kblab lease renew` does.
+
+Sessions, Shepherd: a project's lease is set when fleet-shepherd starts a pass on it.
+
+Sessions, Runners: what each kind is comes from `~/.config/agentctl/lanes.tsv`, and `~` on a cost means part of it is estimated (`fleet_cost::FLEET_LEGEND`). A judge's tiles count since its current prompt last changed; its 7d rates are a separate window.
+
+Costs:
+
+- Budget: what counts as cash is `budget::FOOT`. Spend: the day table's percent and "est." are `fleet_cost::FOOT`, and the period rows are `spend_history::NOTE`. "Tokens estimated" counts the sessions with no cost telemetry.
+- The cut table: where each cut's rows come from is `costs::source`. Tool and skill dollars are allocated by each session's tokens, never metered. Landed, redo, rev and $/PR are `fleet-bench models` per model family, over queue items only, for the days the line under the table names (`eval_days`).
+- Sections: what a row counts is `sections::COUNTS`. Service CPU: what Cores counts is `service_cpu::COUNTS`.
+- Allowance: what it loosens is `settings::NOTE`. claude-acct writes the figures, so a changed allowance shows on its next run.
+- Burn's columns are `burn::LEGEND`, and Consumers' are `gateway::LEGEND`.
+- Tokens: a + row opens Bash by command, a tool by file type and Other to every tool. `claude-recall tool-output` counts them nightly; a call's time is the wall clock from call to result, a permission wait included.
+- Langfuse: `agent-usage langfuse` reads it nightly, and the Sentinel watch `gateway-errors` trips after two bad nights. The gateway's calls are not Claude sessions; those are Spend's table.
+
+Infra: the CI runners tiles count from midnight and CI is read every 10 minutes. The CI line is `Glance::line`, with the whole head (`Glance::head`) on hover, and when the queue drains is the line under it (`Glance::drain_line`). A test suite's runs leave out a cancelled or skipped one. In Jobs, a runner or timer that ran more than once shows its latest run and every failure, and its RUNS count opens them all.
+
+Flow: a switch is a tag on the project's page (`#dispatch/off`, `#prio/focus`, `#intake/paused`, `#inbox/off`), and `notes projects --switches` lists them. The intake hours count each line once per column, in the hour it first did that.
+
+Projects: a deliverable's percent is `deliverables::LEGEND`. The Ladder's filer line is the nightly stage filer's last run.
+
+Releases: a flag's flip commits `NAME=value` to the repo and ref the page names, Flux applies it and the app rolls. Revert the commit to undo it. `app-flags` is the same writer.
+
 ## Auth
 
 The page can type into live sessions, so a network allowlist is not enough. A signed-out visit shows the button Sign in with Forgejo, plus a key form when `login.key` exists (below), under the host's site title from hub-core `layout::SITES` (Agents with no list). The button starts the OAuth2 authorization-code flow against your Forgejo; if the browser already has a Forgejo session there is nothing to type, otherwise Forgejo shows its own login form (which Bitwarden already fills).
@@ -199,7 +239,7 @@ A stop (SIGTERM, so every rebuild's restart) takes no new connection, ends the l
 cargo test && cargo clippy --all-targets -- -D warnings
 node --test ../../../tests/agent-web/md.test.mjs   # the markdown renderer; bats tests/unit/agent_web_md.bats runs the same
 node --test ../../../tests/agent-web/{queue,waiting,home,outbox,triage,projects,focus,log,sessions}.test.mjs   # the cards, Home, the outbox, the task list's inbox stage, Projects, Daily, the Log and the Sessions list; bats tests/unit/agent_web_queue.bats runs them
-node ../../../tests/agent-web/phone/render.mjs   # every tab at phone width from fixtures, the nav menu, every tab and a big project page under three screens at 1400x900, screenshots in ~/.cache/agent-web-phone/out; CI runs it when agent-web is picked; --control and --no-kit prove its checks; --wide draws the tabs at 1280px, --dark draws them in the dark scheme, --api <origin> answers from a running agent-web
+node ../../../tests/agent-web/phone/render.mjs   # every tab at phone width from fixtures, the nav menu, every tab and a big project page under three screens at 1400x900, no caption over one row at 1400 or 390 (a CAPTION line names each), screenshots in ~/.cache/agent-web-phone/out; CI runs it when agent-web is picked; --control and --no-kit prove its checks; --wide draws the tabs at 1280px, --dark draws them in the dark scheme, --api <origin> answers from a running agent-web
 ```
 
 To look at a change without touching the live service, run a second instance against a throwaway config dir with a hand-made session, then open `http://127.0.0.1:8799/#sessions` with the cookie `__Host-agent_web=dev`:
