@@ -330,13 +330,16 @@ gh_stub() { gh_script "echo $(printf %q "$1") >&2; exit 1"; }
   ln -s co/sub/old.md "$SANDBOX/filelink"
   ln -s co/sub "$SANDBOX/dirlink"
   printf 'local.md\n' >> "$co/.git/info/exclude"
+  # A submodule not initialised: an empty directory the index holds as a commit.
+  git -C "$co" update-index --add --cacheinfo "160000,$(git -C "$co" rev-parse HEAD),mod"
+  mkdir "$co/mod"
   for f in "$co/old.md" "$co/sub/old.md" "$lone/old.md" "$SANDBOX/filelink" "$SANDBOX/dirlink/old.md" \
-    "$co/nested/x.md" "$co/local.md"; do
+    "$co/nested/x.md" "$co/local.md" "$co/mod/x.md"; do
     jq -nc --arg s "$f" '{source: $s, anchor: "Gone soon", kind: "invariant", enforced_by: env.ENF}' >> "$RULES_REGISTER"
   done
   run "$SUBJECT" rules --json
   assert_success
-  assert_equal "$(jq -c '[.[] | .state]' <<<"$output")" '["stale","stale","stale","stale","stale","absent","absent"]'
+  assert_equal "$(jq -c '[.[] | .state]' <<<"$output")" '["stale","stale","stale","stale","stale","absent","absent","absent"]'
   run "$SUBJECT" rules --check
   assert_failure 1
 }

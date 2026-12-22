@@ -15,16 +15,26 @@ use crate::call::Call;
 use crate::json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 
-/// The stdout of a git command in `dir` that ran and succeeded.
-fn git(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
+/// A git command in `dir` that ran, its stderr dropped.
+fn run(dir: &Path, args: &[&str]) -> Option<Output> {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(dir).args(args).stderr(Stdio::null());
-    crate::output(&mut cmd)
-        .ok()
+    crate::output(&mut cmd).ok()
+}
+
+/// The stdout of a git command in `dir` that succeeded.
+fn git(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
+    run(dir, args)
         .filter(|o| o.status.success())
         .map(|o| o.stdout)
+}
+
+/// check-ignore's exit 1 only: it dies (128) on a path inside a submodule, which is not this
+/// checkout's file.
+fn not_ignored(top: &Path, rel: &str) -> bool {
+    run(top, &["check-ignore", "-q", "--", rel]).is_some_and(|o| o.status.code() == Some(1))
 }
 
 fn line(dir: &Path, args: &[&str]) -> Option<String> {
@@ -115,8 +125,7 @@ fn text(
         // checkout not cloned.
         let deleted = || {
             !real.exists()
-                && (real.parent().is_some_and(Path::is_dir)
-                    && git(&top, &["check-ignore", "-q", "--", &rel]).is_none()
+                && (real.parent().is_some_and(Path::is_dir) && not_ignored(&top, &rel)
                     || line(
                         &top,
                         &[
