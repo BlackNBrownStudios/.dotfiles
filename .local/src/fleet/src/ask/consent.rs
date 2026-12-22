@@ -10,12 +10,12 @@ use crate::land::plumb::lastline;
 const SHOWN_LINES: usize = 12; // mechanism: an ask is read on a phone
 const SHOWN_CHARS: usize = 120; // mechanism: as SHOWN_LINES
 
-/// What is asked: the question, the words before the changed lines, the options as
-/// `approve=<what a yes does>|hold=<what a no does>`, and the queue item and project it is for.
+/// A change that merges only on the human's yes: WHAT it does (`#7 changes x`), the question, the
+/// words before the changed lines, and the queue item and project the ask is for.
 pub struct Change<'a> {
+    pub what: &'a str,
     pub question: &'a str,
     pub lead: &'a str,
-    pub options: &'a str,
     pub item: &'a str,
     pub project: &'a str,
     /// Its `git diff --unified=0`.
@@ -24,7 +24,7 @@ pub struct Change<'a> {
 
 /// Where the human stands on a change.
 #[derive(Debug, PartialEq)]
-pub enum Stand {
+enum Stand {
     /// Ask id.
     Yes(String),
     /// Ask id, answer.
@@ -76,24 +76,38 @@ fn stand_in(asks: &[Ask], question: &str, token: &str) -> Stand {
     at
 }
 
-/// The human's stand on C, read from the ask store.
-pub fn stand(c: &Change) -> Stand {
+/// The ask the human said yes to C in, else why nothing goes ahead: their no, the ask still open,
+/// or the one this call posted.
+pub fn approved(c: &Change) -> Result<String, String> {
     let held: Vec<Ask> = asks::files(&asks::root(), Scope::All)
         .iter()
         .filter_map(|f| Ask::read(f))
         .collect();
-    stand_in(&held, c.question, &token(c.diff))
+    const THEN: &str = "Nothing merged; re-run once they answer";
+    let needs = format!("{}, which only the human may approve", c.what);
+    match stand_in(&held, c.question, &token(c.diff)) {
+        Stand::Yes(id) => Ok(id),
+        Stand::No(id, said) => Err(format!(
+            "{needs}: they answered ask {id} with \"{said}\", so it does not merge"
+        )),
+        Stand::Waiting(id) => Err(format!("{needs}: ask {id} is waiting on them. {THEN}")),
+        Stand::Unasked => Err(match post(c) {
+            Ok(id) => format!("{needs}: posted ask {id}. {THEN}"),
+            Err(why) => format!("{needs}, and the ask could not be posted: {why}"),
+        }),
+    }
 }
 
 /// Post the ask for C: its id, or the line saying why there is none.
-pub fn post(c: &Change) -> Result<String, String> {
+fn post(c: &Change) -> Result<String, String> {
     let context = format!(
         "{} Its lines (- old, + new): {}. ({})",
         c.lead,
         shown(c.diff),
         token(c.diff)
     );
-    let mut args = vec!["post", "--kind", "approval", "--options", c.options];
+    let options = "approve=this change merges|hold=nothing merges and the PR stays open";
+    let mut args = vec!["post", "--kind", "approval", "--options", options];
     args.extend(["--task", c.item, "--project", c.project]);
     args.extend(["--context", &context, "--", c.question]);
     let r = super::TOOL.call(&args).run();

@@ -384,7 +384,7 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   ask_answer "$ask" approve human
   run "$LAND" 42 --item cap
   assert_success
-  assert_line "protected: the human approved #42's change to apps/actions-runner-controller/repo-scale-sets.yaml (ask $(basename "$ask" .md))"
+  assert_line "protected: #42 changes apps/actions-runner-controller/repo-scale-sets.yaml, and the human approved it (ask $(basename "$ask" .md))"
   assert_equal "$(merges)" 1
 }
 
@@ -403,7 +403,7 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   ask_answer "$ask" hold human
   run "$LAND" 42 --item cap
   assert_failure 1
-  assert_output --partial 'with "hold", so #42 does not merge'
+  assert_output --partial 'with "hold", so it does not merge'
   assert_equal "$(merges)" 0
 }
 
