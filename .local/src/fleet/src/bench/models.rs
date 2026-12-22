@@ -389,8 +389,8 @@ impl<'a> Ctx<'a> {
             .as_str()
             .filter(|s| !s.is_empty())
             .map(String::from)
-            .or_else(|| self.spent_most(&ids))
-            .map_or_else(|| "unrecorded".to_string(), |m| alias(&m));
+            .or_else(|| self.spent_most(&ids));
+        let m = model_cell(m);
         let key = (
             Some(m),
             self.rt.row(v).to_string(),
@@ -457,7 +457,7 @@ pub struct Inputs<'a> {
     pub items: &'a [Value],
     /// outcomes_latest's `{session_id: row}`.
     pub outcomes: &'a Value,
-    /// models_calls' cut of the runner call ledger; empty unless split by role.
+    /// `calls::made`'s cut of the runner call ledger; empty unless split by role.
     pub calls: &'a [Value],
     /// model-lane's run log and its voids, as written.
     pub lane_log: &'a str,
@@ -540,7 +540,7 @@ struct Runner {
 
 /// Each runner call of the window under its conf name, which is its role (roles.md rule 1): a line
 /// of this machine's call ledger, and an outcome row naming a runner whose session no line holds
-/// (a call made on another machine).
+/// (a headless call made elsewhere, named by the outcome writer's ledger).
 fn runner_calls(ctx: &Ctx, i: &Inputs, since: i64) -> BTreeMap<Pair, Runner> {
     let mut out: BTreeMap<Pair, Runner> = BTreeMap::new();
     if !ctx.rl || ctx.cl {
@@ -554,7 +554,7 @@ fn runner_calls(ctx: &Ctx, i: &Inputs, since: i64) -> BTreeMap<Pair, Runner> {
             return;
         }
         let key = (
-            Some(model.map_or_else(|| "unrecorded".to_string(), |m| alias(&m))),
+            Some(model_cell(model)),
             ctx.rt.of(v.at("harness")).to_string(),
             None,
             Some(agent.to_string()),
@@ -645,9 +645,18 @@ fn ran(items: &[Value]) -> impl Iterator<Item = &Value> {
     })
 }
 
+fn model_cell(model: Option<String>) -> String {
+    model.map_or_else(|| "unrecorded".to_string(), |m| alias(&m))
+}
+
+/// The first second of the report's window.
+pub fn window_start(now: i64, days: &Value) -> i64 {
+    now - (days.as_f64().unwrap_or(0.0) as i64) * 86400
+}
+
 pub fn models_json(i: &Inputs) -> Result<Value, String> {
     let bys: Vec<&str> = i.by.split(',').collect();
-    let since = i.now - (i.days.as_f64().unwrap_or(0.0) as i64) * 86400;
+    let since = window_start(i.now, i.days);
     let runs = lane_runs(i.lane_log);
     let rix: HashMap<String, &Value> = runs.iter().map(|r| (id_key(r), r)).collect();
     let ctx = Ctx {

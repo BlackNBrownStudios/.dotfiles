@@ -2,7 +2,7 @@
 //! delivered, closed), then the judge's call from the agentctl call log and its Langfuse link.
 
 use super::due::Out;
-use super::sys::{run, Env, Opt};
+use super::sys::Env;
 use super::view::{judge_line, wrap};
 use super::{err, Say, EX_BAD_CALL, EX_MISSING};
 use crate::json::{self, Value};
@@ -140,15 +140,12 @@ fn events(a: &Ask, judge: &str) -> Vec<Value> {
 
 /// The judge's call `cid` from the call log, the first line that is it.
 fn call_of(calls: &str, cid: &str) -> Option<Value> {
-    let files = crate::calls::files(calls);
-    if cid.is_empty() || files.is_empty() {
+    if cid.is_empty() {
         return None;
     }
-    let mut words = vec!["zcat", "-f", "--"];
-    words.extend(files.iter().filter_map(|f| f.to_str()));
-    let r = run(&words, &Opt::quiet());
+    let (ledger, _) = crate::calls::text(calls);
     let needle = format!("\"id\":\"{cid}\"");
-    r.out
+    ledger
         .lines()
         .filter(|l| l.contains(&needle))
         .filter_map(json::parse)
@@ -176,12 +173,7 @@ fn langfuse_sessions() -> String {
 /// The call line: id, runner, model, time, cost, tokens, prompt, exit.
 fn call_line(call: &Value) -> String {
     let mut parts = vec![call.at("id").text(), call.at("agent").text()];
-    let model = call.at("gen_ai.response.model");
-    parts.push(if matches!(model, Value::Null) {
-        call.at("gen_ai.request.model").text()
-    } else {
-        model.text()
-    });
+    parts.push(crate::calls::model(call).text());
     if call.at("duration_ms").truthy() {
         let s = (call.at("duration_ms").f() / 100.0).round() / 10.0;
         parts.push(format!("{}s", json::num(s)));

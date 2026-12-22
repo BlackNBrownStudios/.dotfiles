@@ -145,18 +145,18 @@ fn named_outcomes(c: &Call, items: &[Value], runners: Option<i64>) -> Result<Val
     Ok(Value::Obj(kept))
 }
 
-/// What the role split reads of the runners: since when, and the ledger's calls. Neither without it.
+/// What the role split reads of the runners: since when, and the ledger's calls. A class split
+/// and one with no role have neither.
 fn runners(c: &Call, by: &str, now: i64, days: &Value) -> Result<(Option<i64>, Vec<Value>), Fail> {
-    if !by.split(',').any(|b| b == "role") {
+    let split = |w: &str| by.split(',').any(|b| b == w);
+    if !split("role") || split("class") {
         return Ok((None, Vec::new()));
     }
-    let since = now - (days.as_f64().unwrap_or(0.0) as i64) * 86400;
-    let calls = c.flag("--calls").map(calls::made).transpose();
-    let calls = calls.map_err(|e| Fail::Read(format!("models: the call ledger: {e}")))?;
-    Ok((Some(since), calls.unwrap_or_default()))
+    let calls = calls::made(c.flag("--calls").unwrap_or(""))
+        .map_err(|e| Fail::Read(format!("models: the call ledger: {e}")))?;
+    Ok((Some(models::window_start(now, days)), calls))
 }
 
-/// `store models-json`: the models report's JSON from the files `models_json` gathers.
 fn json_op(c: &Call) -> Result<(), Fail> {
     flags_only(
         c,

@@ -267,7 +267,7 @@ models_section() {
     cols="Class | " ;;
   esac
   case ",$by," in *,role,*)
-    echo "Role is the system the item's board row is scoped to (\`fix(ci)\` is ci), stamped on its sessions' outcome rows by \`agentctl-session-outcomes\`, else the role \`model-lane log --role\` recorded on its run (a subagent's agent type, a runner's conf); _unscoped is an item with neither. Redo counts the runs of that role: a run of an item in the window takes the item's role, any other the role it logged. A runner is a role of its own, its conf name, with no item: Runs counts its calls in the window beside the model-lane runs, from this machine's call ledger and, for calls made on other machines, the outcome rows that name it: only a headless session's row names a runner, once the nightly writer ran, so another machine's interactive or sessionless calls are missing. Cost adds the priced calls (an unpriced one adds nothing); Per PR leaves them out."
+    echo "Role is the system the item's board row is scoped to (\`fix(ci)\` is ci), stamped on its sessions' outcome rows by \`agentctl-session-outcomes\`, else the role \`model-lane log --role\` recorded on its run (a subagent's agent type, a runner's conf); _unscoped is an item with neither. Redo counts the runs of that role: a run of an item in the window takes the item's role, any other the role it logged. A runner is a role of its own, its conf name. Runs adds its calls in the window from this machine's ledger, and from other machines' outcome rows, which name a runner only for a headless session the nightly writer's own ledger holds, so some of their calls are missing. Cost adds the priced calls; Per PR leaves them out."
     echo
     cols="${cols}Role | " ;;
   esac

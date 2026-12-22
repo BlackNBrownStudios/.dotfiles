@@ -298,31 +298,42 @@ pub fn files(ledger: &str) -> Vec<PathBuf> {
     files
 }
 
-/// Who made each call of the ledger and its rotations, and for what: `agent`, `harness`, `at`,
-/// `session_id`, `cost_usd` and `model`. A torn line is skipped; a machine with no ledger has none.
-pub fn made(ledger: &str) -> Result<Vec<Value>, String> {
+/// The text of the ledger at `ledger` and its rotations, and why it is not all of it when a file
+/// could not be read. A machine with no ledger has none.
+pub fn text(ledger: &str) -> (String, Option<String>) {
     let files = files(ledger);
     if files.is_empty() {
-        return Ok(Vec::new());
+        return (String::new(), None);
     }
-    let out = crate::output(Command::new("zcat").args(["-f", "--"]).args(&files))
-        .map_err(|e| format!("zcat: {e}"))?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    match crate::output(Command::new("zcat").args(["-f", "--"]).args(&files)) {
+        Ok(out) => {
+            let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            let text = String::from_utf8_lossy(&out.stdout).into_owned();
+            (text, (!out.status.success()).then_some(why))
+        }
+        Err(e) => (String::new(), Some(format!("zcat: {e}"))),
     }
-    let text = String::from_utf8_lossy(&out.stdout);
-    Ok(text.lines().filter_map(json::parse).map(cut).collect())
+}
+
+/// The model that served a call: what answered, else what was asked for.
+pub fn model(call: &Value) -> &Value {
+    call.or("gen_ai.response.model", call.at("gen_ai.request.model"))
+}
+
+/// Who made each call of the ledger, and for what: `agent`, `harness`, `at`, `session_id`,
+/// `cost_usd` and `model`. A torn line is skipped.
+pub fn made(ledger: &str) -> Result<Vec<Value>, String> {
+    match text(ledger) {
+        (_, Some(why)) => Err(why),
+        (text, None) => Ok(text.lines().filter_map(json::parse).map(cut).collect()),
+    }
 }
 
 fn cut(call: Value) -> Value {
-    let mut model = call.at("gen_ai.response.model");
-    if !model.truthy() {
-        model = call.at("gen_ai.request.model");
-    }
     let mut kv: Vec<(&str, Value)> = ["agent", "harness", "at", "session_id", "cost_usd"]
         .map(|k| (k, call.at(k).clone()))
         .to_vec();
-    kv.push(("model", model.clone()));
+    kv.push(("model", model(&call).clone()));
     Value::obj(kv)
 }
 

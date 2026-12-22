@@ -239,7 +239,7 @@ cmd_run_line_prs_jq() {
       . as $m | $idx[0] as $ix
       | ($gone | split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries) as $gn
       | ($m // {}) as $mm
-      | ($mm.entrypoint == "sdk-cli") as $runner
+      | ($mm.entrypoint == "sdk-cli") as $runner | (if $runner then $agents[0][$row.session_id] else null end) as $call
       | [ (($mm.prs // []) + ($row.prs // []) | unique)[] | select($gn[.repo] | not) | . as $p
           | ($ix[$p.repo][($p.number | tostring)] // {state: "UNKNOWN", merged_at: null, reverted: false})
           | {repo: $p.repo, number: $p.number, state, merged_at, reverted,
@@ -274,7 +274,7 @@ cmd_run_line_row_jq() {
           items: ($row.items // []),
           class: ($row.class // null),
           system: ($row.system // null),
-          agent: (if $runner then ($agents[0][$row.session_id].agent // null) else null end),
+          agent: ($call.agent // null),
           title: ($row.title // $row.first_prompt // ""),
           updated: ($row.updated | todate),
           updated_epoch: $row.updated,
@@ -283,9 +283,9 @@ cmd_run_line_row_jq() {
           transcript: ($m != null),
           edits: $row.edits,
           # a runner session the usage store has no price for takes its calls' from the ledger
-          cost_usd: ($row.cost_usd // (if $runner then $agents[0][$row.session_id].cost_usd else null end)),
+          cost_usd: ($row.cost_usd // $call.cost_usd),
           cost_by_model: ($row.cost_by_model // null),
-          cost_src: ($row.cost_src // (if $runner and $row.cost_usd == null and $agents[0][$row.session_id].cost_usd then "harness" else null end)),
+          cost_src: ($row.cost_src // (if $row.cost_usd == null and $call.cost_usd then "harness" else null end)),
           models: ($row.models // null),
           account: ($row.account // ($row.transcript // "" | capture("/\\.(?<a>claude[^/]*)/projects/").a) // null),
           effort: ($row.effort // null),
