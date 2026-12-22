@@ -219,7 +219,7 @@ fn ctrl_d_scrolls_any_other_page_half_a_page() {
 fn the_home_popup_scrolls_half_a_page_on_ctrl_d_and_ctrl_u() {
     let mut a = infra_app();
     a.handle(Msg::Boards(Box::new(boards())));
-    assert_popup_scrolls_half_a_page("home", a);
+    assert_popup_scrolls_half_a_page_in("home", a, 8);
 }
 
 #[test]
