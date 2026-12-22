@@ -511,7 +511,12 @@ mod tests {
     /// would otherwise read as an empty fact.
     #[test]
     fn the_entry_hands_over_every_name_read_here() {
-        let entry = include_str!("../../../../agent-land/agent-land");
+        // Read as the test runs, never embedded: an embed keys every binary that builds this crate on the bash.
+        let read = |f: &str| std::fs::read_to_string(f).unwrap();
+        let entry = read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../agent-land/agent-land"
+        ));
         let list = entry
             .lines()
             .find_map(|l| l.strip_prefix("GATE_CTX='")?.strip_suffix('\''))
@@ -527,17 +532,16 @@ mod tests {
         asked.sort();
         sent.sort();
         assert_eq!(asked, sent);
-        let shell = [
-            entry,
-            include_str!("../../../../agent-land/lib/checks.sh"),
-            include_str!("../../../../agent-land/lib/item.sh"),
-            include_str!("../../../../agent-land/lib/overlay.sh"),
-            include_str!("../../../../../lib/dotfiles-repos.sh"),
-            include_str!("../../../../../lib/plan-phases.sh"),
-            include_str!("../../../../../lib/pr-ci.sh"),
-            include_str!("../../../../../lib/scratch.sh"),
-        ]
-        .concat();
+        let libs = [
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../agent-land/lib/checks.sh"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../agent-land/lib/item.sh"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../agent-land/lib/overlay.sh"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/dotfiles-repos.sh"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/plan-phases.sh"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/pr-ci.sh"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/scratch.sh"),
+        ];
+        let shell = entry.clone() + &libs.map(read).concat();
         let word = |c: char| c.is_alphanumeric() || c == '_';
         for v in sent {
             let set = shell.lines().any(|l| {
