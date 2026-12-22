@@ -344,8 +344,9 @@ load 'common'
   run "$AQ" set fixer "pr=o/game#8 o/game#9"
   assert_success
   [ "$(field "$(item running fixer)" pr)" = "o/game#8 o/game#9" ]
-  # A ref the item lists is not read again, so trimming the list needs no forge.
+  # A ref the item lists has its body read no more; the one taken off is closed (pr_refusal reads its state).
   rm "$SANDBOX/body-8"
+  echo CLOSED > "$SANDBOX/body-9"
   run "$AQ" set fixer pr=o/game#8
   assert_success
   # agent-land and fleet-dispatch (AQ_PR_PROVEN) record what they proved themselves.
@@ -362,9 +363,10 @@ load 'common'
   assert_failure
   assert_output --partial "agent-queue drop fixer --done-by o/game#6"
   [ "$(field "$(item running fixer)" pr)" = "o/game#8 o/game#7" ]
-  run "$AQ" set fixer "pr=o/game#9"
+  printf 'Fix the base too.\nTask: gm-9\n' > "$SANDBOX/body-9"
+  run "$AQ" set fixer "pr=o/game#8 o/game#7 o/game#9"
   assert_success
-  [ "$(field "$(item running fixer)" pr)" = "o/game#9" ]
+  [ "$(field "$(item running fixer)" pr)" = "o/game#8 o/game#7 o/game#9" ]
 }
 
 # ar-6521: ar-8864's pr: named kblack0610/dotfiles#5473, a repo that does not exist, and its row stayed open 2h22m.
