@@ -6,6 +6,8 @@
 //! Bench makes its reads on many threads at once, so none here goes through `Tool::call`, which
 //! swaps the whole process's stdout and environment.
 
+use super::items::LISTING;
+use crate::call::strs;
 use crate::{acct, ask, dispatch, queue};
 use std::process::{Command, Stdio};
 
@@ -59,11 +61,8 @@ pub fn run(words: &[String]) -> Option<Answer> {
 
 /// A read verb of the queue, `args` after `verb`.
 fn queue_read(verb: &[&str], args: &[String]) -> Answer {
-    let words: Vec<String> = verb
-        .iter()
-        .map(|w| w.to_string())
-        .chain(args.iter().cloned())
-        .collect();
+    let mut words = strs(verb);
+    words.extend_from_slice(args);
     match queue::hub::run(&words) {
         Some(Ok(text)) => (0, text),
         _ => (1, String::new()),
@@ -72,7 +71,7 @@ fn queue_read(verb: &[&str], args: &[String]) -> Answer {
 
 /// core.sh queue_view with no chain count's listing to cut from: the queue's listing of `args`.
 fn queue_view(args: &[String]) -> Answer {
-    queue_read(&["list", "--json", "--cached"], args)
+    queue_read(&LISTING, args)
 }
 
 /// The rows dispatch would start next. `fill` is still the bash entry's, run from this checkout.
@@ -91,10 +90,7 @@ fn dispatch_fill() -> Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn words(line: &str) -> Vec<String> {
-        line.split_whitespace().map(str::to_string).collect()
-    }
+    use crate::bench::sources_read::words;
 
     #[test]
     fn a_program_s_name_is_not_a_read_made_here() {

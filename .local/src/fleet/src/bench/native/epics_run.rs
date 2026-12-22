@@ -454,13 +454,10 @@ fn forecast_run(json: bool, with_queue: bool, label: &str) -> Result<i32, String
         cache: &cache,
     };
     let queue = if with_queue {
-        let (rc, text) = sources_read::run(&words("BENCH_QUEUE_CMD"));
-        if rc == 0 {
-            text
-        } else {
+        sources_read::ok_text(&words("BENCH_QUEUE_CMD")).unwrap_or_else(|| {
             io::say("the dispatch queue could not be read; forecast without it");
             String::new()
-        }
+        })
     } else {
         String::new()
     };

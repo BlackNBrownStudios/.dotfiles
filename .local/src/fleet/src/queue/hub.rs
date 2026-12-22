@@ -8,8 +8,6 @@
 //! time and needs what a verb's children print too, calls through crate::kept.
 
 use std::cell::RefCell;
-use std::path::Path;
-use std::process::{Command, Stdio};
 
 /// What one in-process verb printed and refused with, on the thread that runs it.
 #[derive(Default)]
@@ -82,26 +80,20 @@ impl Drop for Capture {
     }
 }
 
-/// The answer of the program a test put in the queue's place, the seam `Tool::call` answers through.
-fn stubbed(program: &Path, args: &[String]) -> Result<String, String> {
-    let mut c = Command::new(program);
-    let o = crate::output(c.args(args).stdin(Stdio::null())).map_err(|e| e.to_string())?;
-    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
-    if o.status.success() {
-        Ok(text(&o.stdout))
-    } else {
-        Err(text(&o.stderr).trim_end().to_string())
-    }
-}
-
 /// `agent-queue <args>` for a read verb, in this process: its stdout, or its stderr when it exits
 /// non-zero. None for any other verb, which the caller spawns.
 pub fn run(args: &[String]) -> Option<Result<String, String>> {
     if !runs(args) {
         return None;
     }
-    if let Some(stub) = crate::kept::stub(super::TOOL.name) {
-        return Some(stubbed(&stub, args));
+    // A test's stub is a program, so this call swaps nothing of the process's own.
+    if crate::kept::stub(super::TOOL.name).is_some() {
+        let words: Vec<&str> = args.iter().map(String::as_str).collect();
+        let r = super::TOOL.call(&words).run();
+        return Some(match r.rc {
+            0 => Ok(r.out),
+            _ => Err(r.err.trim_end().to_string()),
+        });
     }
     let verb: fn(&[String]) -> i32 = match args[0].as_str() {
         "list" => super::lists::list,

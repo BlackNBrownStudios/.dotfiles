@@ -188,12 +188,15 @@ pub fn red_again(outcome: &Value) -> bool {
     matches!(outcome.as_str(), Some("still red" | "came back"))
 }
 
+/// The verb and flags of every queue listing bench reads.
+pub const LISTING: [&str; 3] = ["list", "--json", "--cached"];
+
 /// The command line core.sh queue_view runs for the read `words`, `queue_view <args...>`: the name
 /// bash keeps a chain count's one listing under in the read cache.
 pub fn listing_line(words: &[String]) -> Vec<String> {
-    [queue::TOOL.name, "list", "--json", "--cached"]
+    std::iter::once(queue::TOOL.name)
+        .chain(LISTING)
         .map(String::from)
-        .into_iter()
         .chain(words.iter().skip(1).cloned())
         .collect()
 }

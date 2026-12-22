@@ -705,10 +705,7 @@ fn parsed_tasks(env: &Env) -> Result<Vec<Value>, (String, i32)> {
 fn done_items(env: &Env, since: &str) -> Option<Vec<Value>> {
     let mut words = env.done_items.clone();
     words.extend(["--keys", KEYS, "--since", since].map(String::from));
-    let (rc, out) = sources_read::run(&words);
-    if rc != 0 {
-        return None;
-    }
+    let out = sources_read::ok_text(&words)?;
     let vals = json::slurp(&out, "done items").ok()?;
     Some(
         vals.into_iter()

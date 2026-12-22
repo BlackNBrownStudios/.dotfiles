@@ -254,13 +254,29 @@ mod tests {
         Some(rest[..rest.find("}\"")?].to_string())
     }
 
+    /// The settings made in this process that bash still reads too, each with the command it runs:
+    /// the same read as the name in DEFAULTS. A setting not here has no line in the entry.
+    const BASH_READS: &[(&str, &str)] = &[
+        ("BENCH_QUEUE_STATS_CMD", "agent-queue stats --json"),
+        (
+            "BENCH_HOLDS_CMD",
+            "timeout 30 fleet-dispatch provider-holds",
+        ),
+        ("BENCH_ASKS_ALL_CMD", "agent-ask list --all"),
+    ];
+
     #[test]
     fn the_defaults_are_the_bash_entrys() {
         let text = entry();
         for (key, default) in DEFAULTS {
-            // A read made in this process, which bash cannot make: its line, where bash still reads
-            // the setting, names the tool's own command.
             if own_reads::known(default) {
+                let line = entry_default(&text, key);
+                let own = BASH_READS.iter().find(|(k, _)| k == key);
+                assert_eq!(
+                    line.as_deref(),
+                    own.map(|(_, l)| *l),
+                    "{key}: bash's own read of it"
+                );
                 continue;
             }
             assert_eq!(

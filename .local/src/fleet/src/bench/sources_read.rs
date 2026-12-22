@@ -113,7 +113,7 @@ pub(crate) fn run(words: &[String]) -> (i32, String) {
 }
 
 /// The command's stdout when it exits 0, else none: a read par_failed would name.
-fn ok_text(argv: &[String]) -> Option<String> {
+pub(crate) fn ok_text(argv: &[String]) -> Option<String> {
     let (rc, out) = run(argv);
     (rc == 0).then_some(out)
 }
