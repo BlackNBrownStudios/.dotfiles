@@ -25,7 +25,7 @@ gone.KEY|1|1790000000||test
 gone.OLD|2|0|1799990000|test
 kpi.intake_stopped_max|9|0||test
 runner.fleet-promote.ENABLED|no|0||test
-runner.inbox-plan.INBOX_PLAN_MAX|3|0||test
+runner.inbox-triage.INBOX_TRIAGE_MAX|3|0||test
 model.PROMOTE_BARS|x|0||test
 classes.window_days|30|0||test
 classes.bug.share|40|0||test
