@@ -4,7 +4,7 @@
 //! out in; the cross-repo open-PR search its gates run before an item closes (open_prs); and the
 //! forge adapter's PR reads and writes on GitHub and Forgejo (pr), over gh and agent-core's Forgejo
 //! client; and a GitHub base's merge queue: the merge that enqueues and waits, the dequeue before a
-//! push, the stall stamp (queue); the gh calls and check reads (checks); and the PR body lines the gates hold a landing to, its Review: and
+//! push, the PRs a repo has queued (queue); the gh calls and check reads (checks); and the PR body lines the gates hold a landing to, its Review: and
 //! Removed: lines (body); and `--outage`, the merge past a gate GitHub cannot run (outage); and the landing itself for a caller in this crate (landing). The bash reaches them through `agent-land store <op>` (cli), calls from the entry
 //! and its libs.
 

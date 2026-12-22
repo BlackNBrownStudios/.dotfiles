@@ -162,3 +162,15 @@ load 'common'
   assert_line '- [x] P2 two (o/game#12)'
   grep -qF 'done gm-9 --proof pr:o/game#12' "$NOTES_FIXTURE/calls.log" || fail "the finished plan's row did not close"
 }
+
+@test "reap: a PR GitHub merged with no session ticks the plan its item never named, the one kept under the item's name (ar-11443)" {
+  local plan="$HOME/.agent/plans/_live/fix-crash.md"
+  pr_item MERGED
+  mkdir -p "${plan%/*}"
+  printf '# p\n\n## Phases\n\n- [ ] the crash is fixed\n' > "$plan"
+  run cmd_reap
+  assert_success
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .status] | join("|")')" 'done|ok'
+  run cat "$plan"
+  assert_line '- [x] the crash is fixed (o/game#12)'
+}

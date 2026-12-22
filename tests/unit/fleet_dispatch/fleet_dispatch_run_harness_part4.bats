@@ -136,6 +136,37 @@ load 'fleet_dispatch_run_harness'
 }
 
 
+# adopt-prs and own_parked_pr queue a lander item; its PR can enter the merge queue before a pass starts it (ar-11443).
+@test "a queued lander whose PR is in its merge queue is held as gate merge-queue; a conflict lander starts" {
+  route_ready
+  acct main:ok
+  agent-queue move fix-menu done --status ok >/dev/null
+  echo 12 > "$NOTES_FIXTURE/pr.queue"
+  agent-queue add --project game --slug land-pr --priority urgent "Land PR 12" >/dev/null
+  agent-queue set land-pr pr=o/game#12 pr_owner=land "land_tries=1 abc" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  refute_output --partial 'started queue item land-pr'
+  [ -n "$(qitem queued land-pr)" ] || fail "the lander left the queue: $output"
+  run grep -F -- '--item land-pr --why gate=merge-queue' "$NOTES_FIXTURE/calls.log"
+  assert_success
+  # NEGATIVE CONTROL: a PR in conflict cannot merge from the queue, so its lander starts.
+  agent-queue set land-pr "land_tries=1 abc conflict" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'started queue item land-pr'
+}
+
+@test "a queued lander starts once its PR is out of the merge queue" {
+  route_ready
+  acct main:ok
+  agent-queue move fix-menu done --status ok >/dev/null
+  echo 13 > "$NOTES_FIXTURE/pr.queue"
+  agent-queue add --project game --slug land-pr --priority urgent "Land PR 12" >/dev/null
+  agent-queue set land-pr pr=o/game#12 pr_owner=land "land_tries=1 abc" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'started queue item land-pr'
+}
+
+
 @test "needs:workflow-scope: a worker whose kit lists ghwf takes the row" {
   route_ready
   acct main:ok

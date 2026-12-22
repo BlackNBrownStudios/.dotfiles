@@ -472,21 +472,6 @@ QUEUED_READ='{"id":"PR_kw42","isInMergeQueue":true}'
   assert_output 0
 }
 
-# ar-9179: a queue wait that timed out with the PR still queued is the queue's stall, not the PR's: the
-# item carries the head and base tip it saw, so fleet-dispatch own_parked_pr counts no land try for it.
-@test "a queue wait that times out stamps the item queue_stall with its head, base, base tip and time; no tip read stamps nothing" {
-  source_untraced "$REPO_ROOT/.local/src/agent-land/agent-land"
-  printf 'abcabcabcabcabca\n' >"$NOTES_FIXTURE/remote.tip"
-  land_store queue-stall-stamp --item ship --base main --busy 75 --tries 1 -- 0123456789abcdef
-  run jq -r .queue_stall < <(agent-queue show ship --json)
-  assert_output --regexp '^0123456789abcdef main abcabcabcabcabca [0-9]{10}$'
-  # NEGATIVE CONTROL: a tip read that fails stamps nothing, so the try counts as before
-  agent-queue set ship queue_stall= >/dev/null
-  touch "$NOTES_FIXTURE/remote.fail"
-  land_store queue-stall-stamp --item ship --base main --busy 75 --tries 1 -- 0123456789abcdef
-  assert_equal "$(agent-queue show ship --json | jq -r '.queue_stall // ""')" ''
-}
-
 # ar-9819: a checkout reaped under a running landing. A bash started in a deleted cwd prints its "shell-init: ...
 # getcwd" warning. The gh stub is bash, as the fleet's gh wrapper is, and its `bash -c :` after the error is the
 # wrapper's helpers, whose warnings came after gh's own error, so lastline named the warning (#5627's landing);
@@ -505,7 +490,7 @@ reaped_run() (
 )
 
 # queue_wait HEAD SINCE: the store's queue wait with the landing's PR, as the merge runs it; its progress (stdout) dropped.
-queue_wait() { land_store pr-queue-wait --pr "$pr" --pr-ref "$pr_ref" --repo '' --base "$base" --wait "$CHECKS_WAIT_TIMEOUT" --poll "$QUEUE_POLL" --busy 75 --tries 1 -- "$@" >/dev/null; }
+queue_wait() { land_store pr-queue-wait --pr "$pr" --pr-ref "$pr_ref" --repo '' --base "$base" --wait "$CHECKS_WAIT_TIMEOUT" --poll "$QUEUE_POLL" -- "$@" >/dev/null; }
 
 @test "a queue read from a reaped worktree reads gh's own error: a network error is read again, a good read and the checks wait parse, any other error names gh's own, never the getcwd warning" {
   gh_script <<'STUB'

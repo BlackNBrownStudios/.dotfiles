@@ -83,17 +83,20 @@ pub(super) struct Landed {
 
 /// A done item as LANDED_ITEMS_AWK read it: the first value of each header key, and the task (its
 /// first body line, then each later line opening `Phase N`).
-struct Rec {
-    slug: String,
-    plan: String,
+pub(super) struct Rec {
+    pub slug: String,
+    /// The item's `row:`, `<board>:<key>`.
+    pub row: String,
+    pub plan: String,
     phases: String,
     /// The `phase_keys:` add --plan wrote: the words of its phase lines, a JSON list.
     keys: String,
-    pr: String,
-    task: String,
+    pub pr: String,
+    pub task: String,
 }
 
-fn record(text: &str) -> Option<Rec> {
+/// The item as a landing, none for one whose close lands no phase.
+pub(super) fn record(text: &str) -> Option<Rec> {
     let mut h: HashMap<&str, String> = HashMap::new();
     let (mut body, mut n) = (false, 0);
     let mut task = String::new();
@@ -133,6 +136,7 @@ fn record(text: &str) -> Option<Rec> {
     }
     Some(Rec {
         slug: get("slug"),
+        row: get("row"),
         plan: get("plan"),
         phases: get("phases"),
         keys: get("phase_keys"),

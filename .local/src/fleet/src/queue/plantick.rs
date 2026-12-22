@@ -1,6 +1,7 @@
 //! `move <slug> done --status ok` ticks each plan box the close landed, whoever closes: agent-land,
 //! fleet-dispatch or a session. What is due is what plan-drift would name for the item
-//! (planscan::landed_by), so the tick and that check cannot disagree. The close owns it because a
+//! (planscan::landed_by), so the tick and that check cannot disagree; an item that names no plan has
+//! its hand plan written on it first (handplan). The close owns it because a
 //! closer that ticks in a step of its own can die before that step, or have the close reach another
 //! machine without the tick, and plan-drift reads the open box as a skipped one there
 //! (queue-plan-drift, ar-10505).

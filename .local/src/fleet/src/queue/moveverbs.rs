@@ -19,8 +19,8 @@ use super::events::{self, Ask};
 use super::itemevent::{self, Event};
 use super::setverbs::{env, exclusive, find, transition, who};
 use super::{
-    cli, closerows, gate, hold, outcome, phaseresolve, plantick, redclose, store, story, takes,
-    writers,
+    cli, closerows, gate, handplan, hold, outcome, phaseresolve, plantick, redclose, store, story,
+    takes, writers,
 };
 use crate::call::{Call, EX_TEMPFAIL};
 use crate::clock;
@@ -731,8 +731,8 @@ pub(super) fn mark(f: &Path, verb: &str) {
 /// lock), so a caller whose item moved on meanwhile reads 3, not the watch's 6 (ar-5414); a landed_by_other
 /// close asks the forge there too. A failed close then settles the items after it (settle-after), with the
 /// lock already gone, as it may post an ask: one that does not finish never fails the move, as dispatch's reap
-/// runs settle-after --all again. A close ok ticks the plan boxes it
-/// landed (plantick), closes its board rows and pulls the rows after its own.
+/// runs settle-after --all again. A close ok names the item's hand plan
+/// on it when it names none (handplan), ticks the plan boxes it landed (plantick), closes its board rows and pulls the rows after its own.
 pub fn move_(args: &[String]) -> i32 {
     transition(args, |s| {
         let ends = match Ends::read(s) {
@@ -757,7 +757,12 @@ pub fn move_(args: &[String]) -> i32 {
                 Err(rc) => return rc,
             };
             match move_locked(s, &m, &ends) {
-                Ok(Some(mv)) => mv,
+                Ok(Some(mv)) => {
+                    if m.to == "done" && m.status == "ok" {
+                        handplan::stamp(&mv.dest);
+                    }
+                    mv
+                }
                 Ok(None) => return 0,
                 Err(rc) => return rc,
             }

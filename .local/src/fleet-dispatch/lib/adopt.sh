@@ -90,36 +90,20 @@ regate_wait() {
   [[ "$t" =~ ^[0-9]+$ ]] && [ $((now - t)) -lt $((DISPATCH_REGATE_HOURS * 3600)) ]
 }
 
-# queue_stall_held <slug> <item var> <head> -- whether own_parked_pr leaves a green PR parked for its merge queue:
-# true while the item's last land try timed out in a stalled queue (agent-land store queue-stall-stamp:
-# `queue_stall: <head> <base> <tip> <epoch>`), the base tip has not moved and the stamp is younger than
-# DISPATCH_REGATE_HOURS (a PR that left the queue with nothing else merging is not held for good). Once the tip
-# moves, the stamp clears and the try it spent is given back, once per head (`queue_stall_given: <head>`), so a
-# slow queue that times a PR out again still counts toward its escalation. False with no stamp for this head, an
-# expired one, or a tip read that fails: the try counts as before. A stall is the queue's red (ar-9179), never
-# one land try and one board row per PR: on 2026-12-12 it filed 12 "land it or close it" rows for one cause.
-queue_stall_held() {
-  local -n qit=$2
-  local h b t e pr project dir now n=1 rest="" give=()
-  read -r h b t e < <(jq -r '.queue_stall // ""' <<<"$qit")
-  [ -n "$t" ] && [ "$h" = "$3" ] || return 1
-  IFS=$'\x1f' read -r pr project < <(jq -r '[(.pr // "" | split(" ")[0]), .project // ""] | join("\u001f")' <<<"$qit")
-  if [[ "$pr" == */*#* ]]; then dir=$(so_pr_dir "$pr" "$project"); else dir=$(project_repo_path "$project"); fi || return 1
-  # measured: 20 ls-remote reads of the GitHub origin from the workstation, 2026-12-15, p99 1.3s
-  now=$(timeout 10 git -C "$dir" ls-remote origin "refs/heads/$b" 2>/dev/null | awk -v r="refs/heads/$b" '$2 == r { print $1 }')
-  [ -n "$now" ] || return 1
-  if [ "$now" = "$t" ]; then
-    [[ "$e" =~ ^[0-9]+$ ]] && [ $(($(date +%s) - e)) -lt $((DISPATCH_REGATE_HOURS * 3600)) ] && return 0
-  elif [ "$(jq -r '.queue_stall_given // ""' <<<"$qit")" != "$3" ]; then
-    read -r n rest < <(jq -r '.land_tries // ""' <<<"$qit")
-    [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -gt 0 ] || n=1
-    give=("land_tries=$((n - 1))${rest:+ $rest}" "queue_stall_given=$3")
-  fi
-  agent-queue set "$1" queue_stall= "${give[@]}" >/dev/null || return 1
-  qit=$(jq -c --arg v "$((n - 1))${rest:+ $rest}" --arg h "$3" --arg g "${#give[@]}" \
-    'del(.queue_stall) | if $g != "0" then .land_tries = $v | .queue_stall_given = $h else . end' <<<"$qit")
-  logline "queue item $1: PR $pr's queue stall at ${t:0:12} ended (${#give[@]} fields given back)"
-  return 1
+# merge_queue_parked <slug> <item json> <note> -- rc 0 leaves a green PR in review with no headless landing, no try spent
+# and no ask, said once in its note, while a PR the item's pr: names is in its merge queue or that queue cannot be read
+# (store merge-queue, the rule and its why: fleet/src/dispatch/mergequeue.rs). MERGE_QUEUED keeps one read a repo a reap.
+merge_queue_parked() {
+  local ref why=''
+  for ref in $(jq -r '.pr // ""' <<<"$2"); do
+    [ -n "${MERGE_QUEUED[${ref%#*}]+x}" ] || MERGE_QUEUED[${ref%#*}]=$(dispatch_store merge-queue --pr "$ref" <<<"$2") || MERGE_QUEUED[${ref%#*}]=unread
+    case $'\n'${MERGE_QUEUED[${ref%#*}]}$'\n' in
+      $'\nunread\n') why="PR $ref's merge queue could not be read" ;;
+      *$'\n'"$ref"$'\n'*) why="PR $ref is in its merge queue, which merges it with no session" ;;
+    esac
+  done
+  [ -n "$why" ] || return 1
+  [ "$3" = "$why" ] || { agent-queue set "$1" "note=$why" >/dev/null; logline "queue item $1: $why; no lander starts on it"; }
 }
 
 # pr_twin_owner <slug> <item json> -> the other live queue item that owns this one's PR, by agent-queue's one owner
@@ -349,6 +333,7 @@ pr_snap_live() {
 # and the reverse (#2182 sat in review green with nobody on it). A lander that asks the human is held
 # on its ask by settle_item before this runs. A session reap cannot witness (`unrecorded`, a cloud run)
 # is never read as gone here. A red that is only the merge gate's re-gate waits on the gate (regate_wait),
+# a green PR in its merge queue waits on GitHub's merge (merge_queue_parked; a conflicting one cannot merge from there, so it gets its lander),
 # and an item that another live item outranks on the same PR (pr_twin_owner) gets no owner. A red PR whose item is
 # after: a live item gets no fix-ci try while its every red check is red on its base too (stack_held, ar-10115).
 # The ask is posted only when pr_open_at_filing's live gh read still finds the PR open at that head.
@@ -377,7 +362,7 @@ own_parked_pr() {
   # A green critical PR waiting on its validate item has a lander: that item's session (agent-land validate_gate).
   [ "$color" != green ] || [ -z "$(live_validate "$slug" "$it")" ] || return 0
   [ -n "$head" ] && [ "$2" != unrecorded ] && { [ "$cause" != fix-ci ] || ! stack_held "$slug" "$it"; } || return 0
-  case $cause in fix-ci) ! regate_wait "$slug" "$it" "$head" "${8:--}" || return 0 ;; land) ! queue_stall_held "$slug" it "$head" || return 0 ;; esac
+  [ "$cause" != fix-ci ] || ! regate_wait "$slug" "$it" "$head" "${8:--}" || return 0
   IFS=$'\x1f' read -r tries human pr project note < <(jq -r --arg f "${owner}_tries" '[.[$f] // "", .fix_human // "", .pr, .project // "", .note // ""] | join("\u001f")' <<<"$it")
   tries=${tries%% *}
   [[ "$tries" =~ ^[0-9]+$ ]] || tries=0
@@ -387,10 +372,10 @@ own_parked_pr() {
     [ -z "$esc" ] || [ "$tries" -lt "$DISPATCH_FIX_TRIES" ] || { open=$(item_ask "$slug" "$it") && [ -z "$open" ] && howners=$(xargs <<<"${howners/"$owner"/}") && { [ -z "$(jq -r '.ask // ""' <<<"$it")" ] || kind=approval; }; } || return 0
     # A head-only stamp goes back written out in full, so the item names its owners.
     clear=("fix_human=$head $howners")
-  elif [ -n "$human" ]; then tries=0 howners='' clear=(fix_human= fix_tries= land_tries= queue_stall= queue_stall_given=)
+  elif [ -n "$human" ]; then tries=0 howners='' clear=(fix_human= fix_tries= land_tries=)
   fi
-  # One owner per PR (parked_twin); a reading from the reap's prefetch is confirmed live before it acts (pr_snap_live).
-  parked_twin "$slug" "$it" "$pr" "$note" "$color" "$head" && return 0
+  # One owner per PR (parked_twin), and none for a green one its merge queue merges (merge_queue_parked); a reading from the reap's prefetch is confirmed live before it acts (pr_snap_live).
+  { parked_twin "$slug" "$it" "$pr" "$note" "$color" "$head" || { [ "$cause" = land ] && merge_queue_parked "$slug" "$it" "$note"; }; } && return 0
   pr_snap_live "$slug" "$it" || return 0
   if [ "$tries" -lt "$DISPATCH_FIX_TRIES" ]; then
     [ "$color" != green ] || ! headless_land "$slug" "$it" "$pr" "$head" || return 0
@@ -612,7 +597,7 @@ partial_owned() {
 # item's) stays. Returns agent-queue set's status, for the caller to log or ignore. settle_partial, before it requeues
 # a parked partial for its final landing, also drops its park (partial_parked= own_pr=).
 pr_owner_drop() {
-  local clear=("${@:3}" fix_tries= land_tries= fix_human= queue_stall= queue_stall_given=)
+  local clear=("${@:3}" fix_tries= land_tries= fix_human=)
   [[ "$(jq -r '.pr_owner // ""' <<<"$2")" =~ ^(fix|land)$ ]] && clear+=(pr_owner=)
   agent-queue set "$1" "${clear[@]}" >/dev/null
 }

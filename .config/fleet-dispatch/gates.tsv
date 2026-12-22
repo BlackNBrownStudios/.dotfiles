@@ -15,6 +15,7 @@ machine	item	this machine's load or pace holds starts here, and no fleet worker 
 github	item	the GitHub API budget is low or unreadable
 units	item	the item needs more run units than are free
 login	item	the item needs a cluster login where it would be placed
+merge-queue	item	the item is a green PR's lander and the PR is in its merge queue, which merges it with no session
 scope	item	the item's PR changes .github/workflows and no host whose gh token holds the workflow scope takes it
 cluster	item	cluster work waits while the cluster is red or unreadable
 files	item	another queue item holds a repo file the item's task names, or an earlier queued item naming it goes first (an item that names no path starts)

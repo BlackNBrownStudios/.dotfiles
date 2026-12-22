@@ -304,7 +304,7 @@ base_red() {
   pr_item OPEN
   run cmd_reap
   agent-queue set fix-crash tags=legal-pr pr_owner=fix >/dev/null
-  fix_ended "$h1" PASS CONFLICTING
+  fix_ended "$h1" "NONE CONFLICTING"
   run cmd_reap
   assert_success
   refute_output --partial 'land queue item fix-crash'
@@ -370,95 +370,49 @@ p=${url##*page=}; [ -f "$NOTES_FIXTURE/fj.page$p" ] && exec cat "$NOTES_FIXTURE/
 }
 
 
-# 2026-12-12: the dotfiles merge queue stalled (ar-9179), and 12 green PRs each spent 2 land tries waiting
-# at position 59, then got their own "land it or close it" board row for that one cause.
-@test "reap: a land try a stalled merge queue spent waits parked with no try and no row, is given back once per head when the base moves; an expired stamp holds nothing" {
-  local h1=1111111111111111111111111111111111111111 tip
+# 2026-12-22: #6861 was at position 73 of 102 in its merge queue, about 6.6h, and each lander started on it waited
+# 3600s and timed out: the hold read only the base tip its last timeout saw, so it ended once main moved (ar-11443).
+@test "reap: a green PR in its merge queue gets no lander, no try and no ask, with main moved too; out of the queue it gets one (ar-11443)" {
+  local h1=1111111111111111111111111111111111111111
   pr_item OPEN
   run cmd_reap
   fix_ended "$h1" PASS
-  run cmd_reap
-  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
-  # the lander's agent-land timed out in the queue and stamped the base tip it saw
-  tip=$(git -C "$SANDBOX/repos/game" rev-parse HEAD)
-  agent-queue set fix-crash "queue_stall=$h1 main $tip $(date +%s)" >/dev/null
-  fix_ended "$h1" PASS
+  echo 12 > "$NOTES_FIXTURE/pr.queue"
   run cmd_reap
   assert_success
+  assert_output --partial 'queue item fix-crash: PR o/game#12 is in its merge queue, which merges it with no session; no lander starts on it'
   refute_output --partial 'land queue item fix-crash'
-  refute_output --partial 'asked about queue item fix-crash'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .land_tries] | join("|")')" "review|1 $h1"
-  # the queue merged something: main moved, so the same try goes out again and the stamp clears
+  # the queue merged another PR: main moved, and this one is still queued
   git -C "$SANDBOX/repos/game" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "other (#13)"
   git -C "$SANDBOX/repos/game" push -q origin HEAD:main
   run cmd_reap
-  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '.queue_stall // ""')" ''
-  # a second stall on the same head is held again, but its try is not given back a second time
-  tip=$(git -C "$SANDBOX/repos/game" rev-parse HEAD)
-  agent-queue set fix-crash "queue_stall=$h1 main $tip $(date +%s)" >/dev/null
-  fix_ended "$h1" PASS
+  assert_success
+  refute_output --partial 'fix-crash'   # said once
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .land_tries // "", .ask // ""] | join("|")')" 'review||'
+  # a queue nobody can read is not "not queued"
+  rm "$NOTES_FIXTURE/pr.queue"
+  echo 'HTTP 502: Bad Gateway' > "$NOTES_FIXTURE/pr.queue.err"
   run cmd_reap
+  assert_success
+  assert_output --partial "PR o/game#12's merge queue could not be read; no lander starts on it"
   refute_output --partial 'land queue item fix-crash'
-  git -C "$SANDBOX/repos/game" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "other (#14)"
-  git -C "$SANDBOX/repos/game" push -q origin HEAD:main
+  # NEGATIVE CONTROL: another PR queued, not this one, so its lander starts
+  rm "$NOTES_FIXTURE/pr.queue.err"
+  echo 13 > "$NOTES_FIXTURE/pr.queue"
   run cmd_reap
-  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 2 of 2)"
-  # NEGATIVE CONTROL: a stamp older than DISPATCH_REGATE_HOURS holds nothing, so the try counts and escalates
-  tip=$(git -C "$SANDBOX/repos/game" rev-parse HEAD)
-  agent-queue set fix-crash "queue_stall=$h1 main $tip 1" >/dev/null
-  fix_ended "$h1" PASS
-  run cmd_reap
-  assert_output --partial 'asked about queue item fix-crash'
+  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
 }
 
-
-# ar-10587: a stacked PR held by stack_held got only a note (item-set, which coord-watch drops), so no coordinator
-# woke on the hold. It now writes one `parked` event naming the item, its row and its PR.
-@test "reap: a stacked PR held off fix-ci on its base's red writes one parked event naming its row, and coord-watch wakes on it (ar-10587)" {
+@test "reap: a red PR and one in conflict still get their owner while the merge queue lists them (ar-11443)" {
   local h1=1111111111111111111111111111111111111111
   pr_item OPEN
-  base_gh
   run cmd_reap
-  started_item dep lab:game-agent-2 "" "" human review
-  agent-queue set fix-crash after=dep row=game:gm-9 >/dev/null
-  printf '# plan\n## Follow-through\n- [ ] gm-9 the crash fix lands\n' > "$SANDBOX/coord.md"
-  base_red FAILURE failure
+  echo 12 > "$NOTES_FIXTURE/pr.queue"
   fix_ended "$h1" FAIL
-  : > "$NOTES_FIXTURE/log.jsonl"
   run cmd_reap
-  assert_success
-  refute_output --partial 'fix-ci queue item fix-crash'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
-  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID "$REPO_ROOT/.local/bin/coord-watch" filter "$SANDBOX/coord.md" < "$NOTES_FIXTURE/log.jsonl"
-  assert_success
-  assert_output --regexp '^parked gm-9 item=fix-crash pr=o/game#12 \| PR o/game#12 red only on checks red on main too, stacked: its fix-ci starts once dep closes ok$'
-  # NEGATIVE CONTROL: the next pass finds it held the same way and writes no second event, so the hold wakes once.
-  : > "$NOTES_FIXTURE/log.jsonl"
-  run cmd_reap
-  assert_success
-  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID "$REPO_ROOT/.local/bin/coord-watch" filter "$SANDBOX/coord.md" < "$NOTES_FIXTURE/log.jsonl"
-  assert_success
-  assert_output ''
-}
-
-
-# ar-9876: P3 of plan abstract-llama sat in review about 1h on 2026-12-15, its PR in conflict, its session gone and its
-# after: item live; stack_held wrote only a note, so its coordinator never woke. ar-10427 requeues the lander at once.
-@test "reap: a stacked PR in conflict with its base, its session gone, is requeued and coord-watch wakes on it (ar-9876)" {
-  local h1=1111111111111111111111111111111111111111
-  pr_item OPEN
-  run cmd_reap
-  started_item dep lab:game-agent-2 "" "" human review
-  agent-queue set fix-crash after=dep row=game:gm-9 >/dev/null
-  printf '# plan\n## Follow-through\n- [ ] gm-9 the crash fix lands\n' > "$SANDBOX/coord.md"
+  assert_output --partial "fix-ci queue item fix-crash"
+  agent-queue set fix-crash fix_tries= pr_owner= >/dev/null
   fix_ended "$h1" "NONE CONFLICTING"
-  : > "$NOTES_FIXTURE/log.jsonl"
   run cmd_reap
-  assert_success
-  assert_output --partial "land queue item fix-crash (PR o/game#12 in conflict with its base at ${h1:0:12}, try 1 of 2)"
-  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
-  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID "$REPO_ROOT/.local/bin/coord-watch" filter "$SANDBOX/coord.md" < "$NOTES_FIXTURE/log.jsonl"
-  assert_success
-  assert_line --regexp '^requeued gm-9 item=fix-crash pr=o/game#12 \| PR in conflict with its base with nobody on it: land try 1$'
+  assert_output --partial 'land queue item fix-crash'
 }

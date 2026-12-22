@@ -8,6 +8,10 @@
 #   prs.<owner>-<repo>        the JSON array `gh pr list --json ...` would return
 #   auth.fail                 present => `gh auth status` exits 1
 #
+#   pr.queue                  the PR numbers in a repo's merge queue, one a line, for land/queue.rs queued_prs
+#                             (absent: none queued); pr.queue.err: that read fails with these words. Answered
+#                             before gh.script, unlogged in calls.log; each read adds a line to pr.queue.reads.
+#
 #   gh.script                 present => a test's own behaviour, written by `gh_script` (sandbox.bash):
 #                             bash, sourced here in place of everything below (a shebang first line: exec'd,
 #                             for a test that wants another language). The script logs what it needs to.
@@ -17,6 +21,14 @@
 set -uo pipefail
 
 _dir="${GH_FIXTURE:?GH_FIXTURE unset - stub used outside the sandbox}"
+case "$*" in *'nodes { number isInMergeQueue }'*)
+  echo read >> "$_dir/pr.queue.reads"
+  if [ -f "$_dir/pr.queue.err" ]; then cat "$_dir/pr.queue.err" >&2; exit 1; fi
+  jq -cRn '{data: {repository: {pullRequests: {pageInfo: {hasNextPage: false, endCursor: null}, nodes: [inputs | {number: tonumber, isInMergeQueue: true}]}}}}' \
+    < <(cat "$_dir/pr.queue" 2>/dev/null)
+  exit
+  ;;
+esac
 # $FIX is not set yet: a body is the test's own code, and a test may have a FIX of its own.
 if [ -f "$_dir/gh.script" ]; then
   if [ "$(head -c2 "$_dir/gh.script")" = '#!' ]; then exec "$_dir/gh.script" "$@"; fi
