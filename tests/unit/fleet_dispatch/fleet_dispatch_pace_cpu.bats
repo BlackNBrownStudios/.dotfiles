@@ -55,7 +55,7 @@ export DISPATCH_CPUS_ALLOWED=0-3
   export DISPATCH_START_LOAD=0
   echo "0.10 $a.00 $a.00 1/1 1" > "$DISPATCH_LOADAVG"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.could_start, .load] | @tsv' <<<"$output")" $'2\t0.1'
+  jq -e '.could_start == 2 and .load == 0.1' <<<"$output" >/dev/null || fail "a 1-min load under the pace held: $output"
 }
 
 @test "the load pace reads load average alone when no CPU sample is from the last minutes, or one is too young to read" {
