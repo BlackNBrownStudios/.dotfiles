@@ -42,6 +42,16 @@ load 'run'
   refute_output --partial 'queue item fix-menu has no source with room'
   assert_equal "$(outcome)" BLOCKED
   assert_not_called 'model-lane classify'
+  # A union merge can leave a second line for the slug (ar-11250): when the two disagree the item is routed, whichever is first.
+  local lc="$FLEET_DISPATCH_DIR/lane-cache" stale free pair
+  stale=$(grep -P '\tfix-menu\t' "$lc"); free=$(sed 's/,"claude_only":true//' <<<"$stale")
+  [ "$free" != "$stale" ] || fail "no claude_only to drop in: $stale"
+  for pair in "$stale"$'\n'"$free" "$free"$'\n'"$stale"; do
+    printf '%s\n' "$pair" > "$lc"
+    run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+    assert_output --partial 'queue item fix-menu has no source with room'
+  done
+  printf '%s\n' "$stale" > "$lc"
   # Once an account has room, the item routes and starts.
   acct alt:ok:/home/u/.claude-personal
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run

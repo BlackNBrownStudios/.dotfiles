@@ -200,7 +200,8 @@ apply_remotes() {
 # handover left on two hosts (ar-10158). A delete against an edit on any of these settles the same way (settle_lease). prs/sync.json (ar-5591): the holder's pass rewrites every
 # entry, a worker's `sync-prs` one, which that pass redoes; its rows, prs/*.jsonl, stay union. This file outranks the
 # tracked one and the last match wins, so the shepherd logs go back to union after `shepherd/*`, its orders to a text merge.
-# dispatch/lane-cache (ar-11250) merges union: two hosts each append per-slug verdicts for the day, so both lines stay instead of stopping sync.
+# dispatch/lane-cache (ar-11250) merges union: two hosts each cache verdicts for the day and both lines stay. A slug both rewrote can
+# keep two lines until its next lane_cache; claude_only_skip routes such an item when they disagree.
 lease_attrs() {
   printf '%s\n' 'shepherd/* merge=lease' 'shepherd/.* merge=lease' \
     'dispatch/headroom.json merge=lease' 'dispatch/idle merge=lease' 'bench/*.last merge=lease' 'quarantine/* merge=lease' \

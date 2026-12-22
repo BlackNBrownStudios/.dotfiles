@@ -154,7 +154,8 @@ start_items() {
 # harness routes as before, and a short item (`store short-item`) too unless the class floor is already open (SHORT_PASS),
 # as its own start may lift an account refused for its pace alone. Read once a call: an account a close frees mid-call
 # takes them at the next pass or kick round. Not in a dry run, which routes nothing, nor on the trainee floor. The cache
-# is the day's, so the first round of a day routes each item once more, as it asks model-lane again.
+# is the day's, so the first round of a day routes each item once more, as it asks model-lane again. A slug whose lines
+# disagree (a union merge of two hosts' caches, ar-11250) is routed, not dropped on the stale one.
 claude_only_skip() {
   [ "$DRY" = 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ] && [ -n "$items" ] || return 0   # mechanism: a dry run's and the trainee floor's own marks
   local only drop sel sp k it pl e rc=0 ACCT_ROWS='' ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0
@@ -162,8 +163,8 @@ claude_only_skip() {
   only=$(awk -F'\t' -v d="$(date +%F)" '$1 == d { print $2 "\t" $3 }' "$LANE_CACHE" 2>/dev/null |
     # bounded: a numeric setting
     jq -Rsc --argjson ttl "$LANE_FALLBACK_TTL" '[split("\n")[] | select(length > 0) | index("\t") as $i
-      | {s: .[:$i], v: (.[$i + 1:] | fromjson? // {})}
-      | select(.v.claude_only == true and (.v.by != "fallback" or now - (.v.cached_at // 0) < $ttl)) | .s]' 2>/dev/null)
+      | {s: .[:$i], v: (.[$i + 1:] | fromjson? // {})}] | group_by(.s)
+      | map(select(all(.[].v; .claude_only == true and (.by != "fallback" or now - (.cached_at // 0) < $ttl))) | .[0].s)' 2>/dev/null)
   [ -n "$only" ] && [ "$only" != '[]' ] || return 0
   acct_room || rc=$?
   [ "$rc" = 1 ] || return 0
