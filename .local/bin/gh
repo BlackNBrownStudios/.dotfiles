@@ -13,7 +13,8 @@
 # drained that bucket on 2026-12-08 PST). The App's reset goes in GH_CALLS_DIR/app-spent-<owner>-<core|graphql>,
 # and until then a read for that owner and bucket skips the App; only the human at a terminal (stdin and
 # stdout, as defer_read) and a GH_RESERVE_CALLERS caller run it on the user's token, any other exits 75
-# (bucket deferred:app) and says when the App's budget returns.
+# (bucket deferred:app) and says when the App's budget returns. A limit that left the App's bucket with
+# budget (a secondary limit, a 429) is first waited out on the App (read_app).
 # Log: GH_CALLS_DIR/<day>.tsv, epoch, bucket (user | app:<owner> | user:app-error |
 # user:app-denied | deferred:app | user:deferred | env), rc, caller script, $AGENT_QUEUE_ITEM, the command with values
 # redacted, and last the GH_RESERVE_CALLERS ancestor that let the read through under the reserve
@@ -302,14 +303,21 @@ defer_read() {
   echo "gh: $rem REST calls left, under the $GH_BUDGET_RESERVE kept for gates and merges; $who waits for the reset at $(date -d "@$reset" +%H:%M)" >&2
 }
 
-# retryable <gh args>: a read that can be buffered and run again. A terminal's stdout keeps gh's own
-# colors and pager; a --watch, --web or --log is a long, interactive or streamed call; a download
-# writes files a second run would trip on.
+# holdable <gh args>: a read whose stdout can be held back and the call run again. A terminal's stdout
+# keeps gh's own colors and pager; a --watch or --web is a long or interactive call; a download writes
+# files a second run would trip on.
+holdable() {
+  local a
+  { [ "$stdout_tty" = 0 ] && is_read "$@"; } || return 1
+  [ "${2:-}" != download ] || return 1
+  for a in "$@"; do case "$a" in --watch | --web | -w) return 1 ;; esac; done
+}
+
+# retryable <gh args>: a holdable read exec_retry buffers; a --log is a streamed call it leaves alone.
 retryable() {
   local a
-  { { [ "$GH_RETRY_TRIES" -gt 1 ] || [ "$GH_RATE_TRIES" -gt 1 ]; } 2>/dev/null && [ "$stdout_tty" = 0 ] && is_read "$@"; } || return 1
-  [ "${2:-}" != download ] || return 1
-  for a in "$@"; do case "$a" in --watch | --web | -w | --log | --log-failed) return 1 ;; esac; done
+  { { [ "$GH_RETRY_TRIES" -gt 1 ] || [ "$GH_RATE_TRIES" -gt 1 ]; } 2>/dev/null && holdable "$@"; } || return 1
+  for a in "$@"; do case "$a" in --log | --log-failed) return 1 ;; esac; done
 }
 
 # exec_once <token or ""> <gh args>: the real gh once, on that token or on gh's own.
@@ -364,7 +372,7 @@ exec_retry() {
     r=$?
     [ "$r" -ne 0 ] || break
     if grep -qE "$GH_RATE_ERR" "$rtmp/err"; then
-      [ -z "$t" ] || break # the App's own budget: app_overflow decides at once who may rerun it
+      [ -z "$t" ] || break # the App's own limit: read_app decides who waits it out and who reruns it
       [ "$rn" -lt "$GH_RATE_TRIES" ] || { why="still rate limited after $rn runs"; break; }
       rate_wait "$rtmp/err" || { why="rate limited, not waited: $rate_why"; break; }
       sleep "$rate_s"
@@ -426,10 +434,32 @@ app_overflow() {
     return 0
   fi
   [ -z "$spent_reset" ] || when="is spent until $(date -d "@$spent_reset" +%H:%M)"
+  [ -z "${err:-}" ] || head -n 1 -- "$err" >&2 # GitHub's own words: which limit it was
   echo "gh: the GitHub App's budget for $o $when; $(caller) waits, since only GH_RESERVE_CALLERS and a terminal without a pipe use your token" >&2
   rc=75 bucket=deferred:app
   { log_call "$@"; } 2>/dev/null || true
   exit 75
+}
+
+# read_app <token> <owner> <gh args>: the read on the App's token, its stderr in $err and, when set, its
+# stdout in $out. A rate limit that left the bucket with budget (a secondary limit or a 429) passes by
+# itself, so a caller app_overflow would refuse pauses as rate_wait does and runs it on the App again, up
+# to GH_RATE_TRIES runs: one such refusal failed day-log's nightly (ar-11280). A spent bucket, a reserve
+# caller and a human at a terminal (stdin) go on at once.
+read_app() {
+  local t="$1" o="$2" r b rn=1 p="$GH_RATE_PAUSE_S"
+  shift 2
+  while :; do
+    if [ -n "$out" ]; then exec_retry "$t" "$@" 2>"$err" >"$out"; else exec_retry "$t" "$@" 2>"$err"; fi
+    r=$?
+    [ "$r" -ne 0 ] && grep -qE "$GH_RATE_ERR" "$err" || return "$r"
+    if grep -q 'GraphQL:' "$err"; then b=graphql; else b=$(app_bucket "$@"); fi
+    mark_app_spent "$o" "$b" "$t"
+    { [ -z "$spent_reset" ] && [ -n "$out" ] && [ "$rn" -lt "$GH_RATE_TRIES" ] && [ ! -t 0 ] && ! reserve_caller; } || return "$r"
+    sleep "$p"
+    p=$((p * 2 > GH_RATE_WAIT_CAP_S ? GH_RATE_WAIT_CAP_S : p * 2))
+    rn=$((rn + 1))
+  done
 }
 
 bucket=user
@@ -474,21 +504,16 @@ fi
 if [ -n "$tok" ]; then
   # A refused App token (uninstalled, revoked, a missing permission) must not fail the read: rerun it
   # on the user. Its own budget spent is app_overflow's to decide, checked first, as GitHub sends that
-  # as a 403 too. stderr is held so only the answer that counts shows,
-  # and so is the stdout of `gh api`, which prints the refusal's JSON body there; a routed `gh api`
-  # read therefore arrives whole once gh exits, never streamed. Other commands print errors on
-  # stderr only, so their stdout streams as before, except a retryable read, which exec_retry buffers.
+  # as a 403 too. stderr is held so only the answer that counts shows. stdout is held for `gh api`,
+  # which prints the refusal's JSON body there, and for any read a pipe takes, so a rerun never prints
+  # twice; a held read arrives whole once gh exits, never streamed.
   err=$(mktemp "${TMPDIR:-/tmp}/gh-err.XXXXXX")
-  if [ "${1:-}" = api ]; then
+  if [ "${1:-}" = api ] || holdable "$@"; then
     out=$(mktemp "${TMPDIR:-/tmp}/gh-out.XXXXXX")
-    exec_retry "$tok" "$@" 2>"$err" >"$out"
-  else
-    exec_retry "$tok" "$@" 2>"$err"
   fi
+  read_app "$tok" "$owner" "$@"
   rc=$?
   if [ "$rc" -ne 0 ] && grep -qE "$GH_RATE_ERR" "$err"; then
-    if grep -q 'GraphQL:' "$err"; then abkt=graphql; else abkt=$(app_bucket "$@"); fi
-    mark_app_spent "$owner" "$abkt" "$tok"
     app_overflow "$owner" "$@"
     exec_retry "" "$@"
     rc=$?

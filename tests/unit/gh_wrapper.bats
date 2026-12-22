@@ -741,6 +741,9 @@ slept() { paste -sd' ' "$BATS_TEST_TMPDIR/slept" 2>/dev/null; }
   echo "4000 $(( $(date +%s) + 1800 ))" > "$BATS_TEST_TMPDIR/rate"
   RATE=99 RATE_ERR='HTTP 403: You have exceeded a secondary rate limit.' run -75 --separate-stderr as_caller fleet-bench run view 5 -R acme/x --json status
   [ -z "$(ls "$GH_CALLS_DIR"/app-spent-* 2>/dev/null)" ]
+  assert_equal "$(grep -c '^tok-acme|run view' "$BATS_TEST_TMPDIR/real.log")" 3
+  assert_equal "$(slept)" "60 120"
+  [[ "$stderr" == *"HTTP 403: You have exceeded a secondary rate limit."* ]] # which limit it was
   assert_equal "$(grep -c '^none|run view' "$BATS_TEST_TMPDIR/real.log")" 0
   [[ "$stderr" == *"GitHub App's budget for acme is rate limited"* ]]
   : > "$BATS_TEST_TMPDIR/real.log"
@@ -748,6 +751,27 @@ slept() { paste -sd' ' "$BATS_TEST_TMPDIR/slept" 2>/dev/null; }
   assert_success
   assert_equal "$(token)" none
   assert_equal "$(bucket)" user:app-denied
+}
+
+# 2026-12-22: one secondary limit on the App refused a failed job's log to ci-failures.py, and the
+# nightly's `store ci` read the whole repo as partial (ar-11280).
+@test "app budget: a secondary limit on the App is waited out on the App for a non-reserve caller, a run log included" {
+  rate_setup
+  echo "4000 $(( $(date +%s) + 1800 ))" > "$BATS_TEST_TMPDIR/rate"
+  local args
+  for args in 'run view -R acme/x --job 7 --log-failed' 'run list -R acme/x --json status' 'api repos/acme/x/pulls'; do
+    : > "$BATS_TEST_TMPDIR/real.log"
+    rm -f "$BATS_TEST_TMPDIR/slept"
+    # $args unquoted: each is a command line of plain words
+    GH_RATE_PAUSE_S=5 RATE=1 RATE_ERR='HTTP 403: You have exceeded a secondary rate limit.' REAL_OUT=ok run --separate-stderr as_caller ci-failures.py $args
+    assert_success
+    assert_output ok
+    assert_equal "$stderr" ""
+    assert_equal "$(slept)" "5"
+    assert_equal "$(grep -c '^tok-acme|' "$BATS_TEST_TMPDIR/real.log")" 3 # the read, its probe, the rerun
+    assert_equal "$(grep -c '^none|' "$BATS_TEST_TMPDIR/real.log")" 0
+    assert_equal "$(bucket)" app:acme
+  done
 }
 
 # gh trusts any run-log zip in XDG_CACHE_HOME/gh and writes it non-atomically, so one interrupted
