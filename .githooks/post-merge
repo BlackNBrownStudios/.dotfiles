@@ -34,6 +34,8 @@ set -euo pipefail
 
 # shellcheck source=../.local/lib/dotfiles-repos.sh
 . "$(dirname "$(readlink -f "$0")")/../.local/lib/dotfiles-repos.sh"
+# shellcheck source=../.local/lib/gone-units.sh
+. "$(dirname "$(readlink -f "$0")")/../.local/lib/gone-units.sh"
 # Only the main checkout is stowed, so only a merge there acts; Git runs a hook at the toplevel,
 # so $PWD is it.
 [ "$PWD" -ef "$PUB" ] || exit 0
@@ -44,9 +46,14 @@ set -euo pipefail
 # so this fires on every pull. macOS has no systemctl, and a shell with no user manager (ssh without
 # linger) has nothing to reload.
 # environment.d is read on the same reload, so an edit to the manager's PATH reaches the next unit run.
+# A timer or path unit the merge deleted is stopped first, or the reload fails it (gone-units.sh); a
+# renamed one is a deletion of its old name, hence --no-renames.
 SYSTEMD_USER=".config/systemd/user"
 if ! git diff --quiet ORIG_HEAD HEAD -- "$SYSTEMD_USER" .config/environment.d 2>/dev/null \
   && command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
+  while IFS= read -r gone; do
+    stop_gone_unit "$gone"
+  done < <(git diff --no-renames --diff-filter=D --name-only ORIG_HEAD HEAD -- "$SYSTEMD_USER")
   echo "post-merge: $SYSTEMD_USER or .config/environment.d changed, reloading systemd --user"
   systemctl --user daemon-reload || echo "post-merge: daemon-reload failed; run it by hand" >&2
 fi
