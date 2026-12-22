@@ -103,6 +103,11 @@ cm() {
   assert_success
   run jq -r .message "$S/put.json"
   assert_output 'flags(a): X_ENABLED true -> false (by agent-web)'
+  # kblab uses the same runner: one an agent session ran is not agent-web's
+  run bash -c "KBLAB_AGENT_SESSION=CLAUDECODE=1 AGENT_AUDITED=\$\$ '$APP' set a X_ENABLED false; :"
+  assert_success
+  run jq -r .message "$S/put.json"
+  assert_output 'flags(a): X_ENABLED true -> false (by hand)'
 }
 
 @test "set: the value it already has, a non-bool, an unknown flag or app, a bad name: no commit" {

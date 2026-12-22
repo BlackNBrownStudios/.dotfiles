@@ -882,6 +882,9 @@ ROWS
   CLAUDECODE=1 AGENT_AUDITED=$BASHPID "$ST" set $K 300
   run cat "$SETTINGS_OVERRIDES"
   assert_output "$K|300|$SETTINGS_NOW||agent-web"
+  # kblab uses the hub's runner: a run it carried an agent session into is refused, the override as it was
+  ! KBLAB_AGENT_SESSION=AGENT_QUEUE_ITEM=x AGENT_AUDITED=$BASHPID "$ST" set $K 200 2> "$SANDBOX/err" || fail "kblab in a session set $K"
+  grep -q "(KBLAB_AGENT_SESSION=AGENT_QUEUE_ITEM=x)" "$SANDBOX/err"
   # an end is refused the same way, and the override stays
   CLAUDE_CODE_SESSION_ID=s1 run --separate-stderr "$ST" end $K
   assert_failure 1

@@ -253,6 +253,9 @@ fn new_state(
 }
 
 fn main() -> Result<()> {
+    // Its clicks are the human's: started from a shell that kblab carried a session into, it would
+    // pass that on to `settings`, which would refuse them. Before any thread reads the env.
+    std::env::remove_var(agent_core::settings::KBLAB_SESSION_ENV);
     heap::runtime()?.block_on(serve())
 }
 
