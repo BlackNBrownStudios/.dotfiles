@@ -1010,7 +1010,7 @@ pub(super) mod tests {
     }
 
     /// A glue whose forge reads PR #2 CLOSED, #3 MERGED, #4 not at all and any other OPEN.
-    pub(in crate::queue) fn forge(s: &Scratch) -> String {
+    pub(in crate::queue) fn pr_glue(s: &Scratch) -> String {
         script(
             &s.0.join("bin/glue-forge"),
             "case $3 in *'#2') echo CLOSED;; *'#3') echo MERGED;; *'#4') exit 1;; *) echo OPEN;; esac",

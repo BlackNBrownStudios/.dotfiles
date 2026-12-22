@@ -1072,7 +1072,7 @@ pub fn link(args: &[String]) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::super::hold::tests::{forge, item as item_file, world as hold_world};
+    use super::super::hold::tests::{item as item_file, pr_glue, world as hold_world};
     use super::super::moveverbs::owned;
     use super::*;
     use crate::test_util::Scratch;
@@ -1117,7 +1117,7 @@ mod tests {
     fn a_set_that_drops_or_claims_an_open_pr_is_refused_and_a_landed_missing_or_owned_one_passes() {
         let s = Scratch::new("set-pr-refusal");
         let mut w = hold_world(&s);
-        w.glue = forge(&s);
+        w.glue = pr_glue(&s);
         let why = |gone: &str, claimed: &str| {
             let claimed = (!claimed.is_empty()).then_some(claimed);
             pr_refusal(&w, "x", (gone, claimed), &|r| r == "o/gone#4").unwrap()

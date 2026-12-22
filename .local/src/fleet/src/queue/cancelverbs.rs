@@ -877,7 +877,7 @@ fn record_only(slug: &str, why: &str, by: &str) -> Result<(), i32> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::hold::tests::{forge, item, world};
+    use super::super::hold::tests::{item, pr_glue, world};
     use super::*;
     use crate::test_util::Scratch;
 
@@ -885,7 +885,7 @@ mod tests {
     fn an_open_pr_holds_its_item_whatever_merged_says_and_a_landed_or_handed_off_one_does_not() {
         let s = Scratch::new("cancel-pr-held");
         let mut w = world(&s);
-        w.glue = forge(&s);
+        w.glue = pr_glue(&s);
         // One item, rewritten: two that list the same PR would each own the other's.
         let held = |head: &str| pr_held(&w, Path::new(&item(&w, "running", "x", head))).is_err();
         assert!(held("pr: o/r#1\nmerged: deadbeef\n"));
