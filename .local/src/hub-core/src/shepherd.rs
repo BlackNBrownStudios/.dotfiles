@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::display::{Notes, Shown};
 use agent_core::fmt::dur_secs;
+pub use fleet_tools::shepherd::size_of;
 pub use fleet_tools::shepherd::stats::Reader;
 
 /// The shepherd's reader over the ledger at `ledger`, with the settings layer of the checkout's

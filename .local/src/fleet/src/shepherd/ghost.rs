@@ -1,9 +1,9 @@
 //! The two CI acts the shepherd takes itself: ending a ghost run (queued with no job, which nothing
 //! else ever finishes) and cancelling a failing sweep run that starves a runner pool.
 
-use super::due::epoch_of;
 use super::rows::{s, tostring};
 use super::{ledger, sys, Ctx};
+use crate::clock::epoch_of;
 use crate::ere::Ere;
 use crate::json::{group_by, Value};
 

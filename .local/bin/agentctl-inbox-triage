@@ -53,7 +53,7 @@ NAME="${AGENTCTL_NAME:-inbox-triage}"
 : "${INBOX_INVESTIGATE_CMD:=agentctl-run --agent inbox-triage --role observe --context full --max-turns 25}"  # a #investigate look: more turns, the same per-call cap
 : "${INBOX_TRIAGE_PASSES:=3}"
 : "${INBOX_RETRY_S:=900}"      # --watch: wait before a failed sweep runs again by itself; doubles each failure
-: "${INBOX_RETRY_MAX_S:=7200}" # --watch: the longest that wait grows to
+INBOX_RETRY_MAX_S=7200         # --watch: the longest that wait grows to
 : "${INBOX_ASK_PROJECT_MAX:=5}" # the most "which project?" asks one sweep posts; provisional, revisit when a paste leaves lines over it
 
 EX_NO_PROJECT=3   # `notes outbox move`: the name matches no current project

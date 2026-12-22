@@ -5,7 +5,7 @@
 //! the object, never empty. The done items go through the run's read cache (core.sh bench_read's
 //! files, `read_cached`), so a bash section that asks the same command line after gets this answer.
 
-use super::{board, items, sources};
+use super::{board, own_reads, sources};
 use crate::clock;
 use crate::json::{self, Value};
 use agent_core::files::with_suffix;
@@ -96,11 +96,13 @@ pub(crate) fn words(cmd: &str) -> Vec<String> {
 }
 
 /// The command's exit status (127 when it cannot start, as bash's) and stdout, stdin and stderr
-/// closed as par_go and no_stderr ran it; a leading `queue_view` runs that function's own listing
-/// (items::queue_view_argv).
+/// closed as par_go and no_stderr ran it. Words that name a read of this crate's own tools
+/// (own_reads.rs) are that read, made here, and what it says of a failure goes to this stderr.
 pub(crate) fn run(words: &[String]) -> (i32, String) {
-    let argv = items::queue_view_argv(words).unwrap_or_else(|| words.to_vec());
-    let Some((prog, args)) = argv.split_first() else {
+    if let Some(answer) = own_reads::run(words) {
+        return answer;
+    }
+    let Some((prog, args)) = words.split_first() else {
         return (127, String::new());
     };
     crate::code_and_out(
@@ -112,7 +114,7 @@ pub(crate) fn run(words: &[String]) -> (i32, String) {
 }
 
 /// The command's stdout when it exits 0, else none: a read par_failed would name.
-fn ok_text(argv: &[String]) -> Option<String> {
+pub(crate) fn ok_text(argv: &[String]) -> Option<String> {
     let (rc, out) = run(argv);
     (rc == 0).then_some(out)
 }
@@ -126,8 +128,13 @@ pub(crate) fn read_cached(cache: Option<&Path>, argv: &[String]) -> (i32, String
     let Some(dir) = cache else {
         return run(argv);
     };
+    read_keyed(dir, argv, argv)
+}
+
+/// [`read_cached`] of `argv` in the files bash keeps for the command line `line`.
+pub(crate) fn read_keyed(dir: &Path, line: &[String], argv: &[String]) -> (i32, String) {
     let mut key = Vec::new();
-    for w in argv {
+    for w in line {
         key.extend_from_slice(w.as_bytes());
         key.push(0);
     }

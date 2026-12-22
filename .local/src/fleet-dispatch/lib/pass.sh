@@ -329,7 +329,7 @@ cmd_kick() {
   if ! flock -n 9; then
     # A kick beside a pass holds .beside while it starts, taken before the mark is read: one kick at a time,
     # and the next pass waits on it before its starts (beside_shut), so no two starters read the same room (ar-5773 /code-review high).
-    # Its own fd: the start's record_world opens and closes fd 8.
+    # Its own fd: a start opens and closes fd 8.
     local beside_fd
     exec {beside_fd}>"$DIR/.beside"
     flock -n "$beside_fd" || { settle NOOP "kick: another kick is starting beside the pass"; return 0; }

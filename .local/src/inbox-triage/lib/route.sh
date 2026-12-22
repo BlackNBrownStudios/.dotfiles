@@ -41,7 +41,14 @@ file_routed() {
     left "$src" "$text" "$LEFT_WHY"; return 2
   fi
   # A line filed as one row meets the gate's health check on the line, as improve does (filing.rs
-  # followup_refusal); a line both call board work is left here, never kept as an improvement.
+  # followup_refusal). A line both still refuse (a verify check naming its plan file) has no home: a
+  # session's is dropped, since no later sweep asks about it again (ar-10738; `inbox restore` puts it
+  # back), unless a shaping session takes it (board-keys.sh shaped), and a person's is left here. A
+  # blocker never gets here: blocker_row's rows pass the gate.
+  if is_session "$text" && ! shaped "$text" && board_work_line "$p" "$text"; then
+    drop_session "$src" "$raw" "$text" "refused: the intake gate takes no row for it, and notes improve refuses it too"
+    return 1
+  fi
   improve_line "$src" "$raw" "$text" "$p" "intake gate: no evidenced fault, plan phase or ask" && return 2
   return 1
 }

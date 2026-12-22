@@ -11,7 +11,7 @@ use super::{
     flags_only, known_flags, need, print, print_lines, rows_at, stdin_value, stdin_values, text_of,
     values_of, whole, Call, Fail,
 };
-use crate::bench::canary_cmd::{read_tasks, retire, source_why, task_files};
+use crate::bench::canary_cmd::{read_tasks, retire, source_why, task_files, Queue};
 use crate::bench::chain_local::{self as chain, Local};
 use crate::bench::kpi_logs::{self, CloseStart};
 use crate::bench::{canary as can, items, kpi, prio, prom, sample, scorecard};
@@ -252,15 +252,11 @@ fn canary_source_why(c: &Call) -> Result<(), Fail> {
     }
 }
 
-/// canary-retire --queue CMD --week W: each queued canary item of an earlier week cancelled; exit 1
+/// canary-retire --week W: each queued canary item of an earlier week cancelled; exit 1
 /// when the queue is unreadable or a cancel fails, each said.
 fn canary_retire(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--queue", "--week"])?;
-    let queue: Vec<String> = need(c, "--queue")?
-        .split_whitespace()
-        .map(str::to_string)
-        .collect();
-    match retire(&queue, need(c, "--week")?) {
+    flags_only(c, &["--week"])?;
+    match retire(&Queue::from_env(), need(c, "--week")?) {
         true => Ok(()),
         false => Err(Fail::No),
     }

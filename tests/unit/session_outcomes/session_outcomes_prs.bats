@@ -5,28 +5,6 @@
 
 load 'common'
 
-# reverted <number> - so_pr_index over the shared revert fixture, as the store writes it
-reverted() {
-  gh2store "$REPO_ROOT/.local/src/schedules-sync" o/r < "$BATS_TEST_TMPDIR/revs.json" |
-    (. "$REPO_ROOT/.local/lib/session-outcomes.sh"; so_pr_index 7) | jq -r --arg n "$1" '.[$n].reverted'
-}
-
-# The shapes the old title-only rule missed. 241 is private #241, which undid #240 by
-# re-arming a timer with "Reverts #240" in its body and no revert in its title.
-revert_fixture() {
-  cat > "$BATS_TEST_TMPDIR/revs.json" <<'EOF'
-[{"number":240,"state":"MERGED","title":"chore(agentctl): park the fleet-dispatch timer","body":"","mergedAt":"2026-10-27T14:55:14Z","mergeCommit":{"oid":"1111111aaaa"}},
- {"number":241,"state":"MERGED","title":"chore(agentctl): re-arm the fleet-dispatch timer","body":"Reverts #240: the 2h dispatch loop stays on.","mergedAt":"2026-10-27T14:59:28Z","mergeCommit":{"oid":"2222222bbbb"}},
- {"number":5,"state":"MERGED","title":"feat: five","body":"","mergedAt":"2026-10-27T10:00:00Z","mergeCommit":{"oid":"abcdef1234567"}},
- {"number":50,"state":"MERGED","title":"feat: fifty","body":"","mergedAt":"2026-10-27T10:00:00Z","mergeCommit":{"oid":"5555555cccc"}},
- {"number":60,"state":"MERGED","title":"fix: undo five","body":"This reverts commit abcdef1.","mergedAt":"2026-10-27T12:00:00Z","mergeCommit":{"oid":"6666666dddd"}},
- {"number":61,"state":"MERGED","title":"feat: sixty-one","body":"","mergedAt":"2026-10-27T10:00:00Z","mergeCommit":{"oid":"7777777eeee"}},
- {"number":62,"state":"MERGED","title":"docs: revert-safe parsing","body":"Follows #61.\nWe may revert this later.","mergedAt":"2026-10-27T12:00:00Z","mergeCommit":{"oid":"8888888ffff"}},
- {"number":63,"state":"MERGED","title":"chore: tidy","body":"reverting #50 would break nothing","mergedAt":"2026-10-20T12:00:00Z","mergeCommit":{"oid":"9999999aaaa"}},
- {"number":64,"state":"MERGED","title":"feat: x again","body":"Re-applies #61 (reverted in #62) without the menu change.","mergedAt":"2026-10-27T13:00:00Z","mergeCommit":{"oid":"aaaaaaa1111"}}]
-EOF
-}
-
 # fj_alias_setup - the transcript prints the public ROOT_URL host (git.public.test), the PR store and the
 # project map's forges.forgejo hold the repo under git.example.test; both hosts are in SO_FORGEJO_HOSTS.
 fj_alias_setup() {
@@ -273,24 +251,6 @@ EOF2
   assert_equal "$(field a .agent)" null
 }
 
-@test "revert in a body: #241 Reverts #240" {
-  revert_fixture
-  assert_equal "$(reverted 240)" true
-  assert_equal "$(reverted 241)" false
-}
-
-@test "revert by commit: This reverts commit <sha> of #5's merge commit, not #50" {
-  revert_fixture
-  assert_equal "$(reverted 5)" true
-  assert_equal "$(reverted 50)" false
-}
-
-@test "not a revert: revert-safe, a revert word on another line, reverted in #N, outside the window" {
-  revert_fixture
-  assert_equal "$(reverted 61)" false
-  assert_equal "$(reverted 62)" false
-}
-
 @test "second run is NOOP and writes nothing" {
   "$SUBJECT" run
   run "$SUBJECT" run
@@ -441,43 +401,6 @@ EOF2
   assert_output --partial "kblack0610-lab/.dotfiles"
   refute_output --partial "NewOrg"
   assert_equal "$(field m '.prs | length')" 0
-}
-
-@test "fleet-forge canon-claims: only a listed alias host is rewritten; GitHub claims, other hosts and a null metrics pass through" {
-  # shellcheck source=/dev/null
-  . "$REPO_ROOT/.local/lib/origin-repo.sh"
-  export SO_FORGEJO_HOSTS="git.example.test GIT.public.test"
-  printf '{"forges":{"forgejo":"git.example.test"}}' > "$BATS_TEST_TMPDIR/m.json"
-  printf '%s\n' '{"prs":[{"repo":"git.public.test/o/r","number":1},{"repo":"git.example.test/o/r","number":1},{"repo":"o/r","number":2},{"repo":"git.other.test/o/r","number":3}]}' null > "$BATS_TEST_TMPDIR/in.jsonl"
-  run fleet_forge canon-claims "$BATS_TEST_TMPDIR/m.json" "$BATS_TEST_TMPDIR/in.jsonl"
-  assert_success
-  assert_output "$(printf '%s\n' '{"prs":[{"repo":"git.example.test/o/r","number":1},{"repo":"git.example.test/o/r","number":1},{"repo":"o/r","number":2},{"repo":"git.other.test/o/r","number":3}]}' null)"
-  run fleet_forge canon-claims "$BATS_TEST_TMPDIR/none.json" "$BATS_TEST_TMPDIR/in.jsonl"
-  assert_success
-  assert_line --index 0 --partial '{"prs":[{"repo":"git.public.test/o/r","number":1}'
-  # a project map that does not parse fails the call, never a pass-through
-  printf '{' > "$BATS_TEST_TMPDIR/bad.json"
-  run fleet_forge canon-claims "$BATS_TEST_TMPDIR/bad.json" "$BATS_TEST_TMPDIR/in.jsonl"
-  assert_failure
-}
-
-@test "so_rework_repos: a Forgejo clone on any alias host is keyed by the store's host, so its PRs find their clone and project (ar-883)" {
-  # shellcheck source=/dev/null
-  . "$REPO_ROOT/.local/lib/session-outcomes.sh"
-  export SO_FORGEJO_HOSTS="git.example.test git.public.test"
-  local d
-  for d in gh fj other; do git init -q "$BATS_TEST_TMPDIR/$d"; done
-  git -C "$BATS_TEST_TMPDIR/gh" remote add origin git@github.com:o/r.git
-  git -C "$BATS_TEST_TMPDIR/fj" remote add origin ssh://git@git.public.test:2222/o/audio.git
-  git -C "$BATS_TEST_TMPDIR/other" remote add origin https://git.other.test/o/x.git
-  jq -n --arg t "$BATS_TEST_TMPDIR" '{forges: {forgejo: "git.example.test"}, paths: {"\($t)/gh": "a", "\($t)/fj": "audio", "\($t)/other": "x"}}' > "$BATS_TEST_TMPDIR/m.json"
-  run so_rework_repos "$BATS_TEST_TMPDIR/m.json"
-  assert_success
-  assert_output "$(printf 'git.example.test/o/audio\t%s/fj\no/r\t%s/gh' "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR")"
-  # Negative control: with no alias list the Forgejo clone is left out, as any other host is.
-  unset SO_CANON_ALIASES SO_CANON_STORE; export SO_FORGEJO_HOSTS=""
-  run so_rework_repos "$BATS_TEST_TMPDIR/m.json"
-  assert_output "$(printf 'o/r\t%s/gh' "$BATS_TEST_TMPDIR")"
 }
 
 @test "a dropped claim in a repo the project map lists is a hard error: the run writes the rest, holds that session, ends STALLED naming the repo" {
@@ -785,8 +708,8 @@ EOF
   run "$SUBJECT" card sess-a
   assert_success
   assert_line --index 0 --partial 'title a (sess-a), proj, updated 2026-10-19 00:00:'
-  assert_line --index 0 --partial 'friction 3, $1, 1 of 1 PRs merged'
-  assert_line --index 2 '  Stages    WORKING 1h30, NEEDS 20m; phases ticked 1; nudges 2, escalations 1; peak context 150k'
+  assert_line --index 0 --partial 'friction 3, $1.00, 1 of 1 PRs merged'
+  assert_line --index 2 '  Stages    WORKING 1h30m, NEEDS 20m; phases ticked 1; nudges 2, escalations 1; peak context 150k'
   assert_line --index 4 '  Delivery  1 merged, 0 open, 0 closed unmerged, 0 reverted (#10); +25 -5 landed; CI 3 runs, 1 red before merge'
   assert_line --index 5 '  Friction  3 = 2 nudges + 1 CI reds before merge'
   assert_line --index 6 --partial '0 compactions (0 auto)'

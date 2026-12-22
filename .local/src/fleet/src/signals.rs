@@ -1,6 +1,7 @@
 //! A caught signal is only recorded, so a run stops at its next step and its drops still clean up.
 //! A handler, not SIG_IGN, which a child would inherit: `timeout` signals the whole group, so a
-//! running child dies and this process lives.
+//! running child dies and this process lives. A child in its own group is not signalled with it:
+//! `end_on_signal` names that group, and it gets TERM.
 
 use std::sync::atomic::{AtomicI32, Ordering};
 
@@ -10,18 +11,31 @@ pub const SIGINT: i32 = 2; // mechanism: the signal number
 pub const SIGTERM: i32 = 15; // mechanism: the signal number
 
 static CAUGHT: AtomicI32 = AtomicI32::new(0);
-
-extern "C" fn record(n: i32) {
-    CAUGHT.store(n, Ordering::SeqCst);
-}
+/// The process group to end when a signal arrives, or 0.
+static GROUP: AtomicI32 = AtomicI32::new(0);
 
 extern "C" {
     fn signal(signum: i32, handler: extern "C" fn(i32)) -> usize;
+    fn kill(pid: i32, sig: i32) -> i32;
+}
+
+/// End the group with TERM, not KILL, so a git in it removes its lock files.
+fn end_group() {
+    let group = GROUP.load(Ordering::SeqCst);
+    if group > 0 {
+        // SAFETY: kill(2) takes two integers and is async-signal-safe.
+        unsafe { kill(-group, SIGTERM) };
+    }
+}
+
+extern "C" fn record(n: i32) {
+    CAUGHT.store(n, Ordering::SeqCst);
+    end_group();
 }
 
 pub fn catch(signals: &[i32]) {
     for s in signals {
-        // SAFETY: the handler only stores to an atomic, which is async-signal-safe.
+        // SAFETY: the handler only touches atomics and calls kill(2).
         unsafe { signal(*s, record) };
     }
 }
@@ -32,4 +46,17 @@ pub fn caught() -> Option<i32> {
         0 => None,
         n => Some(n),
     }
+}
+
+/// End process group `group` on a signal, at once when one has already landed.
+pub fn end_on_signal(group: i32) {
+    GROUP.store(group, Ordering::SeqCst);
+    if caught().is_some() {
+        end_group();
+    }
+}
+
+/// The group is gone: a later signal ends nothing.
+pub fn release_group() {
+    GROUP.store(0, Ordering::SeqCst);
 }

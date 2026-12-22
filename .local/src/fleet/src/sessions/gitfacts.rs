@@ -53,10 +53,13 @@ fn pass_base(p: &Pass, dir: &str) -> String {
         .to_string()
 }
 
-/// The first `k` of `paths` (one per line, blanks skipped) for a reason, "+N more" past that, `-`
+/// A dirty-file reason names this many paths, then "+N more".
+const DIRTY_NAMES: usize = 3; // mechanism: a reason stays one readable line
+
+/// The first `DIRTY_NAMES` of `paths` (one per line, blanks skipped) for a reason, "+N more" past that, `-`
 /// for none. "1 dirty file(s)" alone sent agent-18 (2026-11-04) and the human guessing: the one
 /// file was a submodule Unity had re-imported.
-pub fn dirty_names(paths: &str, k: usize) -> String {
+pub fn dirty_names(paths: &str) -> String {
     let mut n = 0usize;
     let mut s = String::new();
     for l in paths
@@ -64,15 +67,15 @@ pub fn dirty_names(paths: &str, k: usize) -> String {
         .filter(|l| l.chars().any(|c| c != ' ' && c != '\t'))
     {
         n += 1;
-        if n <= k {
+        if n <= DIRTY_NAMES {
             if n > 1 {
                 s.push_str(", ");
             }
             s.push_str(l);
         }
     }
-    if n > k {
-        s.push_str(&format!(", +{} more", n - k));
+    if n > DIRTY_NAMES {
+        s.push_str(&format!(", +{} more", n - DIRTY_NAMES));
     }
     if n == 0 {
         "-".into()
@@ -452,8 +455,6 @@ pub struct Checkout<'a> {
     pub own: &'a str,
     /// The stores' roots, ":<root>:<root>:" (store_tops): work in one lands on its own.
     pub tops: &'a str,
-    /// How many dirty names a reason lists (FLEET_DIRTY_NAMES).
-    pub names: usize,
 }
 
 /// Whether the checkout's HEAD is in its PR: the PR head or behind it. An unknown oid means the
@@ -520,7 +521,7 @@ pub fn git_facts(p: &Pass, c: &Checkout) -> String {
         dash(&branch),
         sync_facts(d, &base),
         dash(&pr.oid),
-        dirty_names(&paths, c.names)
+        dirty_names(&paths)
     )
 }
 
@@ -611,7 +612,6 @@ pub fn worker_git_facts(
     shell: &str,
     chain: &str,
     own: &str,
-    names: usize,
 ) -> String {
     let f = worker_cells(row).unwrap_or_default();
     let cell = |i: usize| f.get(i).map_or("", String::as_str);
@@ -658,7 +658,7 @@ pub fn worker_git_facts(
         dash(&ci),
         u8::from(inpr),
         dash(&pr.oid),
-        dirty_names(&paths, names)
+        dirty_names(&paths)
     )
 }
 
@@ -694,13 +694,12 @@ mod tests {
 
     #[test]
     fn dirty_names_lists_the_first_few() {
-        assert_eq!(dirty_names("", 3), "-");
-        assert_eq!(dirty_names("\n \n", 3), "-");
-        assert_eq!(dirty_names("a", 3), "a");
-        assert_eq!(dirty_names("a\nb\nc", 3), "a, b, c");
-        assert_eq!(dirty_names("a\n\nb\nc\nd\ne", 3), "a, b, c, +2 more");
-        assert_eq!(dirty_names("my file\nb", 3), "my file, b");
-        assert_eq!(dirty_names("a\nb", 0), ", +2 more");
+        assert_eq!(dirty_names(""), "-");
+        assert_eq!(dirty_names("\n \n"), "-");
+        assert_eq!(dirty_names("a"), "a");
+        assert_eq!(dirty_names("a\nb\nc"), "a, b, c");
+        assert_eq!(dirty_names("a\n\nb\nc\nd\ne"), "a, b, c, +2 more");
+        assert_eq!(dirty_names("my file\nb"), "my file, b");
     }
 
     #[test]
@@ -985,7 +984,7 @@ mod tests {
             "feat/x\t9\tOPEN\tPASS\toid-pr\n",
         )
         .unwrap();
-        let facts = |row: &str, clone: &str| worker_git_facts(&p, row, clone, "-", "", "", 3);
+        let facts = |row: &str, clone: &str| worker_git_facts(&p, row, clone, "-", "", "");
         // The PR head moved on and nothing on HEAD is unpushed: HEAD is in the PR.
         assert_eq!(
             facts(&worker_row(&wt, origin, "oid-old", 0), &wt),
@@ -1038,7 +1037,7 @@ mod tests {
             )
         };
         let pr = |own: &str| {
-            let out = worker_git_facts(&p, &row(&s.shas[0]), &s.dir, "-", "", own, 3);
+            let out = worker_git_facts(&p, &row(&s.shas[0]), &s.dir, "-", "", own);
             out.split(' ').nth(3).unwrap().to_string()
         };
         assert_eq!(pr("3"), "3");
@@ -1097,9 +1096,6 @@ mod tests {
             partial: r"\(named\)$",
             stale_hours: 72.0,
             deploy_probes: "",
-            settle_min: 40,
-            suspects_max: 3,
-            stuck_runs: 3,
         }
     }
 
@@ -1124,7 +1120,6 @@ mod tests {
                 edited,
                 sid: "",
                 tops: "",
-                names: 3,
             },
         )
     }
@@ -1138,7 +1133,6 @@ mod tests {
             foreign: "",
             own: "",
             tops: "",
-            names: 3,
         }
     }
 

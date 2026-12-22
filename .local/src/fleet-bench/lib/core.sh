@@ -64,7 +64,7 @@ bench_read() {
 # superset no done reader reads (ar-9435). A cut view keeps the listing's order, not agent-queue's order for those states (done
 # items share its class-mix interleave): no chain counter reads an item's place, only sets and counts. A --keys read (a month of headers), --date or an older day lists on its own:
 # one 28-day full listing is 14.6 CPU-s, more than the seven listings it would replace, 17 CPU-s (ar-9440). A Rust reader
-# runs the listing alone (src/bench/items.rs queue_view_argv), but one handed BENCH_QUEUE_SINCE as --share cuts it the same way (items::shared_cut).
+# lists in its own process (src/bench/own_reads.rs), and one handed BENCH_QUEUE_SINCE as --share cuts it the same way (items::shared_cut).
 queue_view() {
   local share=${BENCH_QUEUE_SINCE:-} state=active since="" states out args=("$@")
   [ -n "$share" ] && [ -n "${BENCH_READ_CACHE:-}" ] || { agent-queue list --json --cached "$@"; return; }
@@ -134,7 +134,7 @@ outcomes_by_session() {
 
 # outcomes_latest -> the newest outcome row of each session, one line each, cut to session_id and what models_json
 # reads, which folds the lines of the sessions its items name (ar-9434). prs keeps each PR's
-# escape facts as session-outcomes recorded them: reverted (so_pr_index), fixed (rework.verified: a later fix
+# escape facts as session-outcomes recorded them: reverted (its PR index), fixed (rework.verified: a later fix
 # that rewrote its lines and names it), state (MERGED is a PR those facts were read for) and final (the row's,
 # read once the session was SO_FINAL_DAYS old, so past the window a revert is looked for in). A field only one
 # other reader needs is that reader's own keep: carried here, activity alone added 64 MB to the models slurp (ar-8478).
@@ -204,7 +204,7 @@ canary_tasks() { bench_store canary-tasks --dir "$BENCH_CANARY_DIR" --harvest-di
 # canary_source_why <harness> <model> -> why the harness's source takes no canary of the model now (a provider hold in CANARY_HOLDS, no room); rc 1 when it does
 canary_source_why() { bench_store canary-source-why --harnesses "$BENCH_HARNESSES" --room "$BENCH_ROOM_CMD" --holds "${CANARY_HOLDS:-null}" -- "$@"; }
 # canary_retire -> cancels the queued canary items of an earlier week than canary_week (a context: ablation cell is kept); rc 1 when one could not be cancelled
-canary_retire() { bench_store canary-retire --queue "$BENCH_CANARY_QUEUE_CMD" --week "$(canary_week)"; }
+canary_retire() { bench_store canary-retire --week "$(canary_week)"; }
 canary_week() { date -d "@$(now)" +%Gw%V; }
 
 # What is red now, the cleanup holds and the reds, skills and landed verbs are native (src/fleet/src/bench/native/reds, P247); these are what fleet-triage, chain and review call, one-line wrappers until they are ported (P23).

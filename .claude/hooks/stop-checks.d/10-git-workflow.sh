@@ -17,10 +17,6 @@ BRANCH=$(git branch --show-current 2>/dev/null)
 MAIN_BRANCH="$(merge_proof_branch .)" || MAIN_BRANCH=main
 [ "$BRANCH" = "$MAIN_BRANCH" ] && exit 0
 
-# hook.git-workflow.MODE report: the unpushed commits are still reported (pre-stop-checks logs the block and lets
-# the Stop through), but nothing is pushed and no branch is recorded on the item.
-MODE=$(agent-core settings hook-mode git-workflow 2>/dev/null || echo deny)
-
 FAILED=0
 WARN=0
 
@@ -96,7 +92,7 @@ else
   what="Branch '$BRANCH' has $AHEAD unpushed commit(s)"
 fi
 if [ "${AHEAD:-0}" -gt 0 ] 2>/dev/null; then
-  if [ -z "$ITEM" ] || [ "$MODE" = report ] || inflight; then
+  if [ -z "$ITEM" ] || inflight; then
     unpushed "$what"
   elif [ -n "$UPSTREAM" ] && [ "${UPSTREAM#*/}" = "$BRANCH" ]; then
     push_item "${UPSTREAM%%/*}" "$BRANCH" "$what"

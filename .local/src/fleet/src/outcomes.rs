@@ -50,14 +50,14 @@ fn session_id(v: &Value) -> Result<Option<&Value>, ()> {
 }
 
 /// When a row was seen, `[.observed, .updated]`: the greater is the newer observation.
-struct Seen(Value, Value);
+pub(crate) struct Seen(Value, Value);
 
 impl Seen {
-    fn of(row: &Value) -> Seen {
+    pub(crate) fn of(row: &Value) -> Seen {
         Seen(row.at("observed").clone(), row.at("updated").clone())
     }
 
-    fn before(&self, other: &Seen) -> bool {
+    pub(crate) fn before(&self, other: &Seen) -> bool {
         json::cmp(&self.0, &other.0)
             .then_with(|| json::cmp(&self.1, &other.1))
             .is_lt()
