@@ -165,7 +165,7 @@ planned_id() { record | jq -r 'select(.action == "planned") | .id' | tail -n 1; 
 # gated <stderr>: a notes whose `file` exits 6 (the board held it) saying <stderr>.
 gated() {
   rm -f "$SANDBOX/bin/notes"
-  printf '#!/usr/bin/env bash\ncase " $* " in *" file --as "*) echo "%s" >&2; exit 6 ;; esac\nexec "%s" "$@"\n' "$1" "$NOTES_BIN" >"$SANDBOX/bin/notes"
+  printf '#!/usr/bin/env bash\ncase " $* " in *" file --as "*) echo "%s" >&2; exit %s ;; esac\nexec "%s" "$@"\n' "$1" "${2:-6}" "$NOTES_BIN" >"$SANDBOX/bin/notes"
   chmod +x "$SANDBOX/bin/notes"
 }
 
@@ -183,7 +183,7 @@ gated() {
   inbox | grep -q 'brand kit' || fail "the line left the Inbox"
 }
 
-@test "a line the intake gate's own rule refuses is kept as an improvement and leaves the Inbox, as triage keeps it (negative control: board work improve refuses is refused, BLOCKED)" {
+@test "a line the intake gate's own rule refuses is kept as an improvement and leaves the Inbox, as triage keeps it (board work improve refuses is refused, BLOCKED, and dropped, ar-10738)" {
   sheet '' '- the menu lags #from/ar-1\n- the menu fails 3 of 20 opens #from/ar-1\n'
   leave 'the menu' agent
   answers '{"row": "fix(ui): the menu lags", "goal": "no lag", "approach": ["profile"], "checks": ["60 fps"], "size": "s", "split": []}' \
@@ -197,12 +197,59 @@ gated() {
   grep -q 'the menu lags' "$PROJ/scratch/improvements.md" || fail "the line was not kept as an improvement"
   run inbox
   refute_output --partial 'menu lags'
+  refute_output --partial 'fails 3 of 20'
+  run sed -n '/^## Dropped$/,$p' "$SHEET"
   assert_output --partial 'fails 3 of 20'
+  assert_output --partial 'refused: intake gate'
   run record
   assert_output --regexp '"action":"refused".*intake gate: scratch takes a session'
   run "$PLAN"
   assert_success
   assert_equal "$(wc -l <"$NOTES_FIXTURE/model.log")" 2
+}
+
+# ar-10738: a refusal was only recorded, so a session's line sat in the Inbox until a hand review.
+@test "a session's line the board's door refuses leaves the Inbox; a person's stays, and so does one too big for a row (ar-10738)" {
+  sheet '' '- the menu lags #from/ar-1\n- the pause menu sticks\n- the loader stalls #size/l #from/ar-1\n'
+  leave 'the' agent
+  answer '{"row": "fix(ui): the menu lags", "goal": "no lag", "approach": ["profile"], "checks": ["60 fps"], "size": "s", "split": []}'
+  gated "Error: not ready for the agent board: no check" 4
+  run "$PLAN"
+  assert_success
+  assert_output --partial 'refused 3'
+  run inbox
+  refute_output --partial 'menu lags'
+  assert_output --partial 'pause menu sticks'
+  assert_output --partial 'loader stalls'
+  run sed -n '/^## Dropped$/,$p' "$SHEET"
+  assert_output --partial 'the menu lags'
+  assert_output --partial "refused: the board's door: Error: not ready for the agent board"
+}
+
+@test "a session's line the model cannot brief leaves the Inbox (ar-10738; a person's stays, ar-7443)" {
+  sheet '' '- bot routing #from/ar-1\n'
+  leave 'bot routing'
+  answer '{"goal": "", "checks": [], "refuse": "no fault named"}'
+  run "$PLAN"
+  assert_success
+  run inbox
+  refute_output --partial 'bot routing'
+  run sed -n '/^## Dropped$/,$p' "$SHEET"
+  assert_output --partial 'refused: needs info: no fault named'
+}
+
+# ar-10947: a line with no size tag the plan sized L had no shaping session and nothing else to take it.
+@test "a session's line the plan sizes l with no split is tagged #size/l for its shaping session (ar-10738)" {
+  sheet '' '- a brand kit for the studio #size/s #from/ar-1\n'
+  leave 'brand kit'
+  answer '{"row": "feat(brand): a brand kit", "goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "l", "split": []}'
+  run "$PLAN"
+  assert_success
+  assert_output --partial 'refused 1'
+  assert_equal "$(inbox)" 'a brand kit for the studio #from/ar-1 #size/l'
+  run "$PLAN"
+  assert_success
+  assert_equal "$(wc -l <"$NOTES_FIXTURE/model.log")" 1
 }
 
 # agent_sheet <task lines>: scratch's sheet holding only these rows, each the agent's (`#owner/agent` ahead of

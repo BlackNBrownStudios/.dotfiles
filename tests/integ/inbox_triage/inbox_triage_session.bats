@@ -336,6 +336,22 @@ propose() {
   assert_output --partial 'intake gate'
 }
 
+# ar-10738: a line both the gate and improve refused was left in its Inbox, and no later sweep asked about it.
+@test "session line: a line the intake gate and improve both refuse leaves the Inbox in the same sweep (ar-10738)" {
+  sed -i '1i intake_gated = ["scratch"]' "$HOME/.config/notes/config.toml"
+  sheet '- [ ] fix(ui): the pause menu fails 3 of 20 opens #agent #from/ab12cd34\n' ''
+  answer '{"n": 1, "action": "file", "rows": ["fix(ui): the pause menu fails 3 of 20 opens #normal #why/fault #size/s"], "lane": "agent"}'
+  assert_equal "$(inbox | grep -c 'pause menu')" 1
+  run "$TRIAGE"
+  assert_success
+  run inbox
+  refute_output --partial 'pause menu'
+  run dropped
+  assert_output --partial 'pause menu fails 3 of 20 opens'
+  assert_output --partial 'notes improve refuses it as board work'
+  [ ! -e "$PROJ/scratch/improvements.md" ] || fail "board work kept as an improvement"
+}
+
 # ar-9162, the 2026-12-11 22:02 sweep: ar-8824 (P2 of a plan) added its blocker from its item and
 # returned behind #outbox/ar-8824; the model kept the line as an improvement, the gate read dead and
 # P2 ran again 35 minutes later with the blocker unowned.

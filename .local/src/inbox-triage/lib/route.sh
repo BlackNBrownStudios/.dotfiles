@@ -41,7 +41,13 @@ file_routed() {
     left "$src" "$text" "$LEFT_WHY"; return 2
   fi
   # A line filed as one row meets the gate's health check on the line, as improve does (filing.rs
-  # followup_refusal); a line both call board work is left here, never kept as an improvement.
+  # followup_refusal); a line both call board work is not kept as an improvement: a session's is
+  # dropped, since no later sweep asks about it again (ar-10738; `inbox restore` puts it back) unless
+  # it is big enough for a shaping session (board-keys.sh shaped), and a person's is left here.
+  if is_session "$text" && ! shaped "$text" && board_work_line "$p" "$text"; then
+    drop_session "$src" "$raw" "$text" "refused: the intake gate takes no row for it, and notes improve refuses it as board work"
+    return 1
+  fi
   improve_line "$src" "$raw" "$text" "$p" "intake gate: no evidenced fault, plan phase or ask" && return 2
   return 1
 }
