@@ -126,7 +126,35 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
   assert_line "fleet-bench ledger --unlisted $DOTFILES_PRIVATE/.config/agentctl/PIPELINES.md"
 }
 
-@test "ledger: a work machine, which builds no fleet, skips it" {
+@test "ledger: the real scan passes in a worktree whose fleet build is stale or missing, and still refuses an unlisted launch (ar-10760)" {
+  mkrepo; stubs
+  local rel="$W/.local/src/fleet/target/release" f state
+  mkdir -p "$W/.local/bin" "$W/.config" "$rel"
+  cp -R "$REPO/.local/lib" "$W/.local/"
+  cp -R "$REPO/.local/src/fleet-bench" "$W/.local/src/"
+  cp -R "$REPO/.config/shared-hooks" "$REPO/.config/agent-stores" "$W/.config/"
+  for f in agent-core fleet-bench; do ln -s "../src/fleet/target/release/$f" "$W/.local/bin/$f"; done
+  export DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
+  mkdir -p "$DOTFILES_PRIVATE/.config/agentctl"
+  printf '## Model calls outside agentctl-run\n\n| File | Pipeline |\n| --- | --- |\n' >"$DOTFILES_PRIVATE/.config/agentctl/PIPELINES.md"
+  for state in stale missing; do
+    rm -f "$rel"/* "$W/.local/src/launch.sh"
+    # a build older than the verb asked of it (agent-core before #6444 had no `state`) exits 2 on it
+    if [ "$state" = stale ]; then
+      for f in agent-core fleet-bench; do stub ".local/src/fleet/target/release/$f" 'echo "unknown verb: $*" >&2; exit 2'; done
+    fi
+    PREPUSH_CHANGED=.local/bin/x run --separate-stderr hook
+    assert_success
+    [[ "$stderr" == *"ledger (launch table: $DOTFILES_PRIVATE) ok"* ]]
+    # NEGATIVE CONTROL: the scan itself ran
+    printf 'claude -p "hi"\n' >"$W/.local/src/launch.sh"
+    PREPUSH_CHANGED=.local/bin/x run --separate-stderr hook
+    assert_failure 1
+    [[ "$stderr" == *"launch with no PIPELINES.md row"*"launch.sh"* ]]
+  done
+}
+
+@test "ledger: a work machine skips it" {
   mkrepo; stubs
   stub .local/src/fleet-bench/fleet-bench 'echo "fleet-bench $*" >>"$CALLS"; exit 1'
   export DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
