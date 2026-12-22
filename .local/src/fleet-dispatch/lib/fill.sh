@@ -729,15 +729,13 @@ cmd_pull_after() {
     cat "$err" >&2
     [ "$rc" = 0 ] || { logline "pull-after $id: row $(jq -r .key <<<"$c") was not queued: $(tail -n 1 "$err" | sed 's/^fleet-dispatch: //')"; continue; }
     # A plan row whose chain filed every phase on its own row queued nothing to start.
-    [ -n "$PROMOTED" ] || continue
-    [ -z "$queue_only" ] || continue
+    [ -n "$PROMOTED" ] && [ -z "$queue_only" ] || continue
     pri=$(agent-queue show "$PROMOTED" --json 2>/dev/null | jq -r '.priority // empty')
     # Normal and low wait for a pass, as at agent-queue add (waits_turn): only urgent and high jump.
     case "$pri" in normal|low) say "pull-after $id: $PROMOTED is $pri priority, so a pass starts it in its turn"; continue ;; esac
     cmd_start --item "$PROMOTED" </dev/null 3<&- || say "pull-after $id: $PROMOTED could not start now, so it stays queued for a pass"
   done 3< <(jq -c --arg g "after/$id" 'INDEX(.projects[]?; .project) as $p
-    | (.rows[]?, (.waiting[]? | select($p[.project].version as $v | $v == null or .version == $v)))
-    | select(.state == "open" and .id != null and ((.tags // []) | index($g)))
+    | .rows[]?, (.waiting[]? | select($p[.project].version as $v | $v == null or .version == $v)) | select(.state == "open" and .id != null and ((.tags // []) | index($g)))
     | {profile: (.profile // ""), project, owner, key: .id, raw: (.raw // .text // "")}' <<<"$board")
   rm -f "$err"
   return 0
