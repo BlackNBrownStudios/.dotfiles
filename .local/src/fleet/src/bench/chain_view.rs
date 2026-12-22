@@ -1,10 +1,8 @@
 //! chain.sh's and the old reds.sh's depth-4 to depth-6 key lines that were jq over reads the bash already
-//! made (plan P150): the ownerless items' note and check, wants_unstamped, the pipeline's chain
-//! keys, the lead-trust KPIs holding the lead time, the KPI table cut to some keys, and each hold's
-//! row key. The bash keeps the reads: the queue, the pipeline record, the KPI bars.
+//! made (plan P150): the ownerless items' note and check, the pipeline's chain keys, the KPI
+//! table cut to some keys, and each hold's row key. The bash keeps the reads: the queue, the pipeline record, the KPI bars.
 
 use super::chain::ownerless;
-use super::lead;
 use super::reds::key as idx;
 use crate::json::{join_cell, num, Value};
 
@@ -38,18 +36,6 @@ pub fn ownerless_check(items: &[Value]) -> String {
     )
 }
 
-/// chain_queue's `wants_unstamped=<share>` of a wants_stats answer: unstamped over total to three
-/// places, 0 over no wants.
-pub fn queue_kv(wants: &Value) -> String {
-    let total = wants.at("total");
-    let share = if total.as_f64() == Some(0.0) {
-        "0".to_string()
-    } else {
-        super::kpi::round_to(wants.at("unstamped").f() / total.f(), 3).text()
-    };
-    format!("wants_unstamped={share}")
-}
-
 /// chain_pipeline's lines of a pipeline_json answer: the drifts, each step's age p90 measure and
 /// the queued step's 24h net, `?` for each one unread.
 pub fn pipeline_kv(pl: &Value) -> String {
@@ -68,7 +54,7 @@ pub fn pipeline_kv(pl: &Value) -> String {
         format!("chain_drift={}", n(pl.at("drift"))),
         format!("chain_inbox_drift={}", n(pl.at("inbox_drift"))),
     ];
-    for s in ["backlog", "queued", "running", "review"] {
+    for s in ["queued", "running", "review"] {
         out.push(format!("step_age_p90_{s}={}", n(step(s).at("measure"))));
     }
     let q = step("queued");
@@ -78,27 +64,6 @@ pub fn pipeline_kv(pl: &Value) -> String {
     };
     out.push(format!("queue_net_24h={net}"));
     out.join("\n") + "\n"
-}
-
-/// chain_notes' held line: each lead-trust KPI (`trust`) the chain JSON's 7d values leave under
-/// its bar in `bars`, joined by ", "; "" when all hold. A chain that is not one object reads as no
-/// values, so every KPI reads unread.
-pub fn held(chain: Option<&Value>, bars: &str, trust: &str) -> String {
-    let kv: String = match chain {
-        Some(Value::Obj(kv)) => kv
-            .iter()
-            .map(|(k, v)| {
-                let d = v.at("7d");
-                let d = if d.truthy() { d.text() } else { "?".into() };
-                format!("{k}={d}\n")
-            })
-            .collect(),
-        _ => String::new(),
-    };
-    // paste -sd, then sed 's/,/, /g': every comma in a line gets its space too
-    lead::untrusted(&kv, bars, trust)
-        .join(",")
-        .replace(',', ", ")
 }
 
 /// chain_json's cut: the KPI table's entries whose key is one of `keys` (space-separated).
@@ -156,54 +121,15 @@ mod tests {
     }
 
     #[test]
-    fn queue_share() {
-        assert_eq!(
-            queue_kv(&v(r#"{"total":0,"unstamped":0}"#)),
-            "wants_unstamped=0"
-        );
-        assert_eq!(
-            queue_kv(&v(r#"{"total":3,"unstamped":1}"#)),
-            "wants_unstamped=0.333"
-        );
-        assert_eq!(
-            queue_kv(&v(r#"{"total":4,"unstamped":4}"#)),
-            "wants_unstamped=1"
-        );
-    }
-
-    #[test]
     fn pipeline_keys() {
         let pl = v(
             r#"{"drift":3,"inbox_drift":null,"steps":[{"step":"queued","measure":12.5,"in_24h":9,"out_24h":4},{"step":"running","measure":0}]}"#,
         );
         assert_eq!(
             pipeline_kv(&pl),
-            "chain_drift=3\nchain_inbox_drift=?\nstep_age_p90_backlog=?\nstep_age_p90_queued=12.5\nstep_age_p90_running=0\nstep_age_p90_review=?\nqueue_net_24h=5\n"
+            "chain_drift=3\nchain_inbox_drift=?\nstep_age_p90_queued=12.5\nstep_age_p90_running=0\nstep_age_p90_review=?\nqueue_net_24h=5\n"
         );
         assert!(pipeline_kv(&v("{}")).ends_with("step_age_p90_review=?\nqueue_net_24h=?\n"));
-    }
-
-    #[test]
-    fn held_kpis() {
-        let chain = v(r#"{"merge_share":{"7d":0.5},"ledger_share":{"7d":null}}"#);
-        let bars = "merge_share_min=0.9\nledger_share_min=0.8\n";
-        assert_eq!(
-            held(Some(&chain), bars, "merge_share ledger_share"),
-            lead::untrusted(
-                "merge_share=0.5\nledger_share=?\n",
-                bars,
-                "merge_share ledger_share"
-            )
-            .join(", ")
-        );
-        assert_eq!(
-            held(Some(&v(r#"{"merge_share":{"7d":1}}"#)), bars, "merge_share"),
-            ""
-        );
-        assert_eq!(
-            held(None, bars, "merge_share"),
-            lead::untrusted("", bars, "merge_share").join(", ")
-        );
     }
 
     #[test]

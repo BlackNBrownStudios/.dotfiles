@@ -516,7 +516,8 @@ fi
 
 # RULE 17: docs teach kblab. tests/lint-old-names.py counts each in-scope doc's old command uses (the routes in
 # tests/fixtures/kblab-routes.tsv, which kblab's own test writes from its tree) and fails a file whose count rose since
-# rule 5's base, naming each new use and its kblab form. Its --self-test is the negative control (.local/src/docs/cli.md rule 14).
+# rule 5's base, naming each new use and its kblab form. It counts the kblab forms the grammar refuses the same way
+# (tests/fixtures/kblab-verbs.tsv). Its --self-test is the negative control (.local/src/docs/cli.md rule 14).
 if command -v python3 >/dev/null 2>&1; then
   if ! tests/lint-old-names.py --self-test; then
     echo "house-rules: FAILED - the old-name ratchet's controls (tests/lint-old-names.py is broken)" >&2

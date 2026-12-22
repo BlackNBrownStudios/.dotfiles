@@ -1,5 +1,4 @@
-//! `fleet-bench throughput` and `throughput --check`, with their reads; the report's text is
-//! throughput_view.rs and the check's line finished.rs. The three reads `sample.sh` and
+//! `fleet-bench throughput`, with its reads; the report's text is throughput_view.rs. The three reads `sample.sh` and
 //! `scorecard.sh` share with the report are store ops:
 //!
 //! - `prom-snapshot --now T [--back N] [--match]`: the cc:* series at T less N sample gaps as
@@ -8,13 +7,12 @@
 //!   sampled since S, default a day before T; `!<project>` for one whose merges cannot be read.
 //! - `runs-between --from A --to B`: the run ledger's rows that ended after A and by B.
 
-use super::io::{self, Cache};
-use super::{conf, reads, review};
+use super::io;
+use super::{conf, review};
 use crate::bench::forecast_verbs;
 use crate::bench::throughput_view::{self, Reads};
-use crate::bench::{board, findings, finished, merges, progress, prom, verbs};
+use crate::bench::{board, findings, merges, progress, prom, verbs};
 use crate::call::{whole, Call};
-use crate::clock;
 use crate::json::{self, Value};
 use agent_core::forge::remote;
 use agent_core::merge_proof;
@@ -32,16 +30,8 @@ fn queue_waits() -> String {
     format!(r#"label_replace(github_job_queue_seconds, "pool", "{HOSTED}", "hosted", "true")"#)
 }
 
-/// `fleet-bench throughput [--from T] [--to T]`, or with `--check [--to T]` the probe of the Sentinel
-/// watch fleet-throughput: exit 1 under finished_items_day_min, 2 when unreadable (ar-10067).
+/// `fleet-bench throughput [--from T] [--to T]`.
 pub fn throughput(args: &[String]) -> i32 {
-    match args.split_first() {
-        Some((first, rest)) if first == "--check" => check(rest),
-        _ => report(args),
-    }
-}
-
-fn report(args: &[String]) -> i32 {
     let usage = || {
         io::say("usage: fleet-bench throughput [--from T] [--to T]");
         2
@@ -92,38 +82,6 @@ fn report(args: &[String]) -> i32 {
             1
         }
     }
-}
-
-fn check(args: &[String]) -> i32 {
-    let t = match args {
-        [] => io::now(),
-        [flag, value] if flag == "--to" => match io::throughput_epoch(value) {
-            Some(t) => t,
-            None => return 2,
-        },
-        _ => {
-            io::say("usage: fleet-bench throughput --check [--to T]");
-            return 2;
-        }
-    };
-    // the day directories go by finish day, so two days back covers the 24h in any zone
-    let mut argv = io::words(&conf::get("BENCH_DONE_ITEMS_CMD"));
-    argv.extend(["--keys", "finished,mode,status", "--since"].map(String::from));
-    argv.push(clock::local_day(t - 2 * 86400));
-    let items = Cache::open().ok().and_then(|cache| {
-        let (rc, text) = cache.read(&argv);
-        (rc == 0)
-            .then(|| board::values_in(&text, "the queue").ok())
-            .flatten()
-    });
-    let Some(items) = items else {
-        io::out("unreadable: the agent queue's done items (agent-queue list --state done)\n");
-        return 2;
-    };
-    let limits = json::parse(&reads::kpi_limits()).unwrap_or(Value::Null);
-    let (line, code) = finished::check(&items, &limits, t);
-    io::out(&line);
-    code
 }
 
 /// cc:pool_match_{slots,busy,runners} per pool and cc:pool_match_labels "<pool>/<label sets>": the slots

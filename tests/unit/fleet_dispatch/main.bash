@@ -76,8 +76,10 @@ age_sightings() {
 
 # pool_prom -- a curl that answers prom_q as Prometheus would: the idle comparison keeps the unity pool
 # while $NOTES_FIXTURE/busy of its 14 slots is under half, and github_pool_workflow puts repo `game`'s
-# workflows on it. Each query goes to $NOTES_FIXTURE/curl.log.
+# workflows on it. Each query goes to $NOTES_FIXTURE/curl.log. CC_PROM_URL names the endpoint: the
+# reader queries nothing without one.
 pool_prom() {
+  export CC_PROM_URL=http://prom.test
   stub curl 'printf "%s\n" "$*" >> "$NOTES_FIXTURE/curl.log"
 case "$*" in
   *github_pool_workflow*) echo "{\"status\":\"success\",\"data\":{\"result\":[{\"metric\":{\"pool\":\"unity\",\"repo\":\"game\"},\"value\":[0,\"3\"]}]}}" ;;

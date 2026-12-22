@@ -1,4 +1,4 @@
-//! fleet-bench's native verbs: queue, requests, sources, sizes, startup, churn and inflow (review,
+//! fleet-bench's native verbs: queue, requests, sources, sizes, churn and inflow (review,
 //! sections and prs live in review.rs and prs.rs). Each parses
 //! its arguments as the bash `cmd_*` did (the same usage line, exit 2), gathers its inputs here (reads.rs)
 //! and has a store op shape them. `fleet-bench --help`-style text stays in the bash entry's header.
@@ -17,7 +17,6 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("requests", requests),
     ("sources", sources_verb),
     ("sizes", sizes),
-    ("startup", startup),
     ("churn", churn),
     ("inflow", inflow),
     ("review", super::review::review),
@@ -233,7 +232,7 @@ fn sources_verb(args: &[String]) -> i32 {
 
 /// `fleet-bench sizes [--json|--check]`: the size calibration and per-kind cycle time. `--check` prints
 /// the band row and exits 1 when it is inverted, 2 when the closes are unreadable; a thin window (a band
-/// under BENCH_SIZES_MIN items) exits 0, unlike startup's blind recorder: a quiet week leaves the rubric
+/// under BENCH_SIZES_MIN items) exits 0: a quiet week leaves the rubric
 /// unmeasured, not wrong.
 fn sizes(args: &[String]) -> i32 {
     let first = args.first().map_or("", String::as_str);
@@ -257,39 +256,6 @@ fn sizes(args: &[String]) -> i32 {
         }
         rc => rc,
     }
-}
-
-/// `fleet-bench startup [--json|--check]`: Claude Code start times over the last starts.
-fn startup(args: &[String]) -> i32 {
-    let first = args.first().map_or("", String::as_str);
-    if !matches!(first, "" | "--json" | "--check") {
-        io::say("usage: fleet-bench startup [--json|--check]");
-        return 2;
-    }
-    let (log, limits) = match (
-        conf::startup_log(),
-        Temp::new(reads::kpi_limits().as_bytes()),
-    ) {
-        (Ok(l), Ok(t)) => (l, t),
-        (Err(e), _) | (_, Err(e)) => {
-            io::say(&e);
-            return 2;
-        }
-    };
-    let mut call: Vec<String> = ["startup", "--now"].map(String::from).into();
-    call.extend([
-        io::s(io::now()),
-        "--limits".into(),
-        limits.arg(),
-        "--starts".into(),
-        log.display().to_string(),
-    ]);
-    if !first.is_empty() {
-        call.push(first.into());
-    }
-    let (rc, text) = io::store(&call, b"");
-    io::out(&text);
-    rc
 }
 
 /// The whole days a `--days` takes: digits, not zero.
@@ -490,7 +456,7 @@ mod tests {
 
     #[test]
     fn a_verb_with_an_argument_it_does_not_take_is_a_usage_error() {
-        for verb in [queue, sources_verb, sizes, startup] {
+        for verb in [queue, sources_verb, sizes] {
             assert_eq!(verb(&a(&["--nope"])), 2);
         }
         assert_eq!(requests(&a(&["--nope"])), 2);
