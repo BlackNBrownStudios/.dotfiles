@@ -502,11 +502,11 @@ after_merge_steps() {
       left=" $roles " by=''
       while IFS=$'\t' read -r q have; do
         [[ "$q" =~ ^after-merge-$sha-[0-9]+- ]] || continue
-        [ "$have" = all ] && { left=' ' by=$q; break; }
+        [ "$have" = all ] && { left=' ' by=" $q"; break; }
         [ "$roles" = all ] && continue
         for r in $have; do [[ "$left" == *" $r "* ]] && { left=${left/" $r "/ }; [[ " $by " == *" $q "* ]] || by+=" $q"; }; done
       done <<<"$queued"
-      merge_applies+=" ${by# }"
+      merge_applies+=$by
       read -ra words <<<"$left"; left=${words[*]}
       [ -n "$left" ] || { echo "after-merge: ${by# } still queued, applying $roles, so it carries #$pr too: ${step//"$ph"/"$roles"}"; continue; }
       roles=$left
@@ -518,9 +518,7 @@ after_merge_steps() {
       continue
     fi
     [ -n "$targets" ] || targets=$(role_targets "$files")$'\n'
-    read -ra words <<<"$roles"
-    for r in "${words[@]}"; do
-      kind='' cmd=''
+    for r in "${words[@]}"; do   # the roles no queued item covers, read above
       IFS=$'\t' read -r kind cmd < <(awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3; exit }' <<<"$targets") || true
       [ "$kind" != none ] || { echo "after-merge: $r reaches no host ($cmd), so #$pr adds no item for it"; continue; }
       # one item a role, its name hashed: the slug is cut at 40 characters, which a role name and the repo pass
@@ -611,7 +609,6 @@ role_doc() { local f=${2,,}; [[ "$1" == */ && "$f" =~ (^|/)roles/([^/]+/)?[^/]+\
 after_merge_roles() {
   local files=$1 p f rest out=''; shift
   while IFS= read -r f; do
-    [ -n "$f" ] || continue
     for p in "$@"; do
       [[ "$p" == */ && "$f" == "$p"* ]] || [ "$f" = "$p" ] || continue
       role_doc "$p" "$f" && continue 2
