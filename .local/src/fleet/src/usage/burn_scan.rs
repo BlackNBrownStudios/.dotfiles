@@ -330,7 +330,7 @@ fn writes_command(s: &str) -> bool {
 }
 struct Classifier {
     edits: BTreeSet<String>,
-    time: String,
+    time: agent_core::transcript::Commands,
 }
 impl Classifier {
     fn load() -> Result<Self, String> {
@@ -355,7 +355,7 @@ impl Classifier {
                 .filter(|l| !l.is_empty() && !l.starts_with('#'))
                 .map(String::from)
                 .collect(),
-            time,
+            time: agent_core::transcript::Commands::of(&time),
         })
     }
     fn call(&self, b: &Value, cwd: &str) -> &'static str {
@@ -373,7 +373,7 @@ impl Classifier {
         if self.edits.contains(name) || (name == "Bash" && writes_command(probe)) {
             return "write";
         }
-        if agent_core::transcript::command_kind(command, cwd, &self.time) == "gate" {
+        if self.time.class(command, Some(cwd)) == "gate" {
             "wait"
         } else {
             "investigate"
@@ -778,7 +778,7 @@ mod tests {
                 .filter(|l| !l.is_empty() && !l.starts_with('#'))
                 .map(String::from)
                 .collect(),
-            time: TIME_CONF.into(),
+            time: agent_core::transcript::Commands::of(TIME_CONF),
         }
     }
     fn tool(name: &str, command: &str) -> Value {

@@ -281,12 +281,15 @@ pub(crate) const OPS: &Ops = &[
 /// harness_launcher: the wrapper that runs harness `h`, its `launcher` in the harness map at `path`
 /// when jq reads one as true, else `h` itself (no map, no entry, a map that is no JSON).
 pub fn harness_launcher(path: &str, h: &str) -> String {
-    let map = readable(path).and_then(|b| json::parse(&String::from_utf8_lossy(&b)));
-    let l = map
-        .as_ref()
-        .map(|m| m.at("harnesses").at(h))
-        .filter(|e| e.at("launcher").truthy());
-    l.map_or(h.to_string(), |e| super::shell_text(e.at("launcher")))
+    launcher_of(&harness_map(path), h)
+}
+
+/// harness_launcher over a map already read.
+pub fn launcher_of(map: &Value, h: &str) -> String {
+    match map.at("harnesses").at(h).at("launcher") {
+        l if l.truthy() => super::shell_text(l),
+        _ => h.to_string(),
+    }
 }
 
 /// item_rollout: on a Codex launcher, the newest thread id the item's `sessions:` names (its last

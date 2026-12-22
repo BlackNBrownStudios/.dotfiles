@@ -94,21 +94,6 @@ const WRAPPERS_WITH_ARG: [&str; 2] = ["timeout", "flock"];
 /// Shell keywords a command can follow.
 const KEYWORDS: [&str; 7] = ["if", "while", "until", "do", "then", "else", "!"];
 
-/// A command's configured class, including a session-written script's contents.
-pub fn command_kind(command: &str, cwd: &str, conf: &str) -> &'static str {
-    let patterns = job_patterns(conf);
-    let kind = match job_wait(command, &patterns) {
-        Wait::Jobs => wrapper_wait(command, cwd, &patterns),
-        kind => kind,
-    };
-    match kind {
-        Wait::Gate => "gate",
-        Wait::Test => "test",
-        Wait::Build => "build",
-        _ => "jobs",
-    }
-}
-
 /// `<gate|test|build> <text>` lines. The first line whose text `runs` in a command wins.
 fn job_patterns(conf: &str) -> Vec<(Wait, &str)> {
     conf.lines()
@@ -185,8 +170,8 @@ fn wrapper_wait(command: &str, cwd: &str, patterns: &[(Wait, &str)]) -> Wait {
 /// `WRAPPERS_WITH_ARG` with their argument and `KEYWORDS`, with any path before it, and followed by the end or a
 /// character that is neither a word character nor `.`. So a test file named in `sed -n 1p x.bats`,
 /// a `|` inside a quoted pattern or a note that names a test command is not a run.
-/// session-outcomes.sh matches the same way; native burn calls command_kind, and
-/// tests/fixtures/time-use-commands.tsv holds all three readers to it.
+/// Burn and session outcomes use Commands; tests/fixtures/time-use-commands.tsv holds them
+/// to the same command classes.
 fn runs(command: &str, text: &str) -> bool {
     command.contains(text)
         && command.split(COMMAND_STARTS).any(|segment| {
@@ -412,7 +397,65 @@ pub(super) fn past_wrapper(rest: &str) -> Option<&str> {
 
 /// With no config every job counts as `jobs`, which is still true.
 fn time_use_conf() -> String {
-    fs::read_to_string(crate::session::home().join(TIME_USE_CONF)).unwrap_or_default()
+    fs::read_to_string(time_use_conf_path()).unwrap_or_default()
+}
+
+/// The conf the classes are read from: `TIME_USE_CONF`, else the deployed one.
+fn time_use_conf_path() -> std::path::PathBuf {
+    match std::env::var_os("TIME_USE_CONF").filter(|p| !p.is_empty()) {
+        Some(p) => p.into(),
+        None => crate::session::home().join(TIME_USE_CONF),
+    }
+}
+
+/// What a shell command counts as by `time-use.conf`, for a reader that counts a session's test
+/// runs and CI polls (fleet's session outcomes).
+pub struct Commands {
+    conf: String,
+    from: String,
+}
+
+impl Commands {
+    /// The classes of `TIME_USE_CONF`, else the deployed conf; one that cannot be read has none.
+    pub fn load() -> Commands {
+        Commands {
+            conf: time_use_conf(),
+            from: time_use_conf_path().display().to_string(),
+        }
+    }
+
+    pub fn of(conf: &str) -> Commands {
+        Commands {
+            conf: conf.to_string(),
+            from: String::new(),
+        }
+    }
+
+    /// Why nothing can be classed: the conf has no gate, test or build line. None when it has one.
+    pub fn missing(&self) -> Option<String> {
+        job_patterns(&self.conf).is_empty().then(|| {
+            format!(
+                "no gate or test line in {}; every command counts as jobs",
+                self.from
+            )
+        })
+    }
+
+    /// `gate`, `test`, `build` or `jobs`: the command's own class, or with a `cwd` the strongest
+    /// class of the scripts it runs when it names no line itself (`wrapper_wait`).
+    pub fn class(&self, command: &str, cwd: Option<&str>) -> &'static str {
+        let patterns = job_patterns(&self.conf);
+        let wait = match (job_wait(command, &patterns), cwd) {
+            (Wait::Jobs, Some(cwd)) => wrapper_wait(command, cwd, &patterns),
+            (wait, _) => wait,
+        };
+        match wait {
+            Wait::Gate => "gate",
+            Wait::Test => "test",
+            Wait::Build => "build",
+            _ => "jobs",
+        }
+    }
 }
 
 pub fn time_use_at(path: &Path) -> TimeUse {
@@ -1222,6 +1265,11 @@ mod tests {
             ];
             assert_eq!(
                 walk(&lines.join("\n"), &job_patterns(conf)).1,
+                want,
+                "{command:?}"
+            );
+            assert_eq!(
+                Commands::of(conf).class(&command, None),
                 want,
                 "{command:?}"
             );

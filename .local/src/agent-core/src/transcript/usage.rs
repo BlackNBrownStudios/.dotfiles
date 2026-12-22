@@ -50,7 +50,7 @@ pub(super) fn edit_tools() -> &'static [(&'static str, String)] {
 }
 
 /// Whether a tool_use `name` is one of [`EDIT_TOOLS`] (plan.rs reads the same list).
-pub(super) fn is_edit_tool(name: &str) -> bool {
+pub fn is_edit_tool(name: &str) -> bool {
     edit_tools().iter().any(|(t, _)| *t == name)
 }
 
