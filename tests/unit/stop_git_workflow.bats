@@ -191,6 +191,18 @@ EOS
   ! grep -q 'agent-queue set' "$SANDBOX/calls.log"
 }
 
+@test "the push never waits on a prompt, and keeps the repo's own ssh command" {
+  item_session
+  printf '#!/bin/sh\necho "$* prompt=$GIT_TERMINAL_PROMPT askpass=$GIT_ASKPASS" >> %q\nexit 255\n' "$SANDBOX/ssh.log" > "$SANDBOX/bin/deploy-ssh"
+  chmod +x "$SANDBOX/bin/deploy-ssh"
+  git -C "$REPO" config core.sshCommand 'deploy-ssh -i key'
+  git -C "$REPO" remote set-url origin ssh://git@nowhere.invalid/x.git
+  check "$S1"
+  assert_failure 2
+  [[ "$stderr" == *"pushing it to origin/feat/x failed (git push exit "* ]]
+  grep -q -- '-i key .*BatchMode=yes .*ConnectTimeout=60 .*prompt=0 askpass=false' "$SANDBOX/ssh.log"
+}
+
 @test "both harness limits on the Stop hook sit above the coordinator's limit on a check" {
   limit=$(grep -oP '\|\| CHECK_TIMEOUT=\K[0-9]+' "$REPO_ROOT/.claude/hooks/pre-stop-checks.sh")
   for f in .claude/settings.json .config/codex/hooks.json; do
