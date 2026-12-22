@@ -544,7 +544,10 @@ fn state_write(s: &Setting, m: &Move, f: &Path, why: &str) -> Result<String, i32
         _ => {
             // Read again under the lock: a proves_at: set since is its fixer's own.
             if !m.proves_at.is_empty() && store::field(f, "proves_at").is_empty() {
-                write(f, &[pair("proves_at", &m.proves_at)], &[])?;
+                // proves_run: says the time is the CronJob's own, which triage holds to however far out it is
+                // (bench/causes.rs settling); a proves_at: set over it later no longer matches it.
+                let run = ["proves_at", "proves_run"].map(|k| pair(k, &m.proves_at));
+                write(f, &run, &[])?;
             }
             let more = owned(&[
                 &fs, "--status", &m.status, "--why", why, "--as", &m.as_, "--end", &m.end, "--held",

@@ -1365,16 +1365,18 @@ EOS
   assert_success
   assert_equal "$(field "$(done_item cron)" proves_at)" "$(date -u -d @1797996000 +%FT%TZ)"
   assert_equal "$(field "$(done_item cron)" status)" ok
+  # proves_run repeats it in the JSON triage reads, so the hold is not cut at a day (causes.rs settling).
+  assert_equal "$("$AQ" list --json --state all --since "$(date -d yesterday +%F)" | jq -r 'select(.slug == "cron") | .proves_run == .proves_at')" true
   # Taking the PR off takes its time off too, so the next close reads the job's next run again.
   run "$AQ" reopen cron --unland o/game#12
   assert_success
-  assert_equal "$(field "$(item running cron)" proves_at)" ''
+  assert_equal "$(field "$(item running cron)" proves_at)$(field "$(item running cron)" proves_run)" ''
   # NEGATIVE CONTROLS: the fixer's own time stands, unasked, and an alert on no CronJob gets none.
   : > "$NOTES_FIXTURE/curl.log"
   alert_item own pg-backup "${merged}"$'proves_at: 2026-12-22T04:00:00Z\n'
   run "$AQ" move own done --status ok
   assert_success
-  assert_equal "$(field "$(done_item own)" proves_at)" 2026-12-22T04:00:00Z
+  assert_equal "$(field "$(done_item own)" proves_at)$(field "$(done_item own)" proves_run)" 2026-12-22T04:00:00Z
   [ ! -s "$NOTES_FIXTURE/curl.log" ]
   alert_item node deskslim-1 "$merged"
   run --separate-stderr "$AQ" move node done --status ok
