@@ -41,4 +41,4 @@ migrate_rows | - | 2026-12-05, P2 (ar-7712): every profile's sheets on the new f
 retire_ai_tag | - | 2026-12-05, P2 (ar-7712)
 ingest_bypass | - | 2026-12-08, ar-8168: the ingest exemption went; a watch red goes to the outbox like any row
 notes-inbox-bypass | - | 2026-12-08, ar-8168: its admission.json row went with the exemption
-kblab item add --plan | kblab item plan | 2026-12-21, item add takes key=value only; item plan forwards to agent-queue add --plan (ar-10880)
+kblab item add --plan | kblab item plan | 2026-12-21, item plan is the one form for a plan's phases (ar-10880)

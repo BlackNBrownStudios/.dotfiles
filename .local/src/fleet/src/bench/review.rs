@@ -74,13 +74,6 @@ pub(super) fn split(s: &str, by: char) -> Vec<&str> {
     }
 }
 
-/// `unique` (or `unique_by`'s first of each group): sorted by `cmp`, one of each equal run.
-pub(super) fn unique_vals(mut v: Vec<Value>) -> Vec<Value> {
-    v.sort_by(json::cmp);
-    v.dedup_by(|a, b| json::cmp(a, b) == Ordering::Equal);
-    v
-}
-
 fn merge_row(repo: Value, number: Value, sid: Value, merged: i64) -> Value {
     Value::obj(vec![
         ("repo", repo),
@@ -286,13 +279,13 @@ fn gate_part(
         .map(|r| r.at("sha").clone())
         .collect();
     Ok(vec![
-        ("sections", Value::Arr(unique_vals(secs))),
+        ("sections", Value::Arr(json::unique(secs))),
         ("gate_runs", n(g.len() as f64)),
         ("gate_red", n(g.iter().filter(|r| red(r)).count() as f64)),
         ("gate_min", n((mins / 60.0).round())),
         (
             "green_lost",
-            n((unique_vals(greens).len() as f64 - 1.0).max(0.0)),
+            n((json::unique(greens).len() as f64 - 1.0).max(0.0)),
         ),
     ])
 }

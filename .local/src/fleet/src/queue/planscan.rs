@@ -110,7 +110,9 @@ fn record(text: &str) -> Option<Rec> {
     }
     let get = |k: &str| h.get(k).cloned().unwrap_or_default();
     let proof = !get("pr").is_empty() || !get("report").is_empty();
-    if get("status") != "ok"
+    // A validate item judges another item's PR, so its own close lands no phase.
+    if get("tags").split(' ').any(|t| t == "validate")
+        || get("status") != "ok"
         || get("partial") == "yes"
         || !(proof || get("end_reason") == "landed_by_other")
     {
@@ -204,6 +206,16 @@ fn rows_of(rec: &Rec, lists: &mut Lists) -> Vec<Landed> {
         }
     }
     out
+}
+
+/// The boxes one done item's close landed, those plan-drift names while they are open.
+pub(super) fn landed_by(text: &str) -> Vec<Landed> {
+    record(text)
+        .filter(|_| mentions_phase(text))
+        .map_or_else(Vec::new, |r| rows_of(&r, &mut Lists::new()))
+        .into_iter()
+        .filter(|l| !l.kept)
+        .collect()
 }
 
 /// The done item files, each day dir's `*.md`.
@@ -535,6 +547,7 @@ mod tests {
         assert!(record("slug: a\nstatus: ok\nplan: /x/p.md\nphases: 1\n---\nt\n").is_none());
         assert!(record("slug: a\nstatus: ok\nend_reason: landed_by_other\n---\nt\n").is_some());
         assert!(record("slug: a\nstatus: ok\npr: o/r#1\npartial: yes\n---\nt\n").is_none());
+        assert!(record("slug: a\nstatus: ok\npr: o/r#1\ntags: red validate\n---\nt\n").is_none());
     }
 
     #[test]

@@ -125,12 +125,12 @@ These files read a run type too. Their rows are checked for existence only, so a
 | `.local/src/fleet/src/queue/setlink.rs` | `(top)` | name | SETTABLE lists agent, model and routed as plain item fields | - | keep |
 | `.local/bin/agentctl` | `cmd_help` | name | the help text names claude, codex, opencode and binks | - | keep |
 | `.local/bin/agentctl` | `cmd_list_json` | branch | a codex harness with no source takes the codex source | harnesses | keep |
-| `.local/bin/agentctl-session-outcomes` | `(top)` | name | the opencode, Codex and agy record paths | end_classifier | ar-3981 |
-| `.local/bin/agentctl-session-outcomes` | `cmd_run` | branch | codex and agy rows keep their metrics | end_classifier | ar-3981 |
-| `.local/bin/agentctl-session-outcomes` | `gateway_push` | branch | prices a non-claude item at the gateway | harnesses | keep |
-| `.local/bin/agentctl-session-outcomes` | `headless_rows` | branch | reads an opencode db, then Codex and agy records | end_classifier | ar-3981 |
-| `.local/bin/agentctl-session-outcomes` | `queue_index` | branch | a trainee item (the item_match of the run type judged by trainee-review) credits its PR to the session before its last | judged_by | done |
-| `.local/bin/agentctl-session-outcomes` | `queue_join` | branch | opencode, codex and agy rows take the PR of their queue item | harnesses | ar-3981 |
+| `.local/src/agentctl-session-outcomes/agentctl-session-outcomes` | `(top)` | name | the opencode, Codex and agy record paths | end_classifier | ar-3981 |
+| `.local/src/agentctl-session-outcomes/agentctl-session-outcomes` | `cmd_run_metrics` | branch | codex and agy rows keep their metrics | end_classifier | ar-3981 |
+| `.local/src/agentctl-session-outcomes/agentctl-session-outcomes` | `gateway_push` | branch | prices a non-claude item at the gateway | harnesses | keep |
+| `.local/src/fleet/src/session_outcomes/headless/mod.rs` | `rows` | branch | reads an opencode db, then Codex and agy records | end_classifier | ar-3981 |
+| `.local/src/fleet/src/session_outcomes/index/mod.rs` | `queue_index` | branch | a trainee item (the item_match of the run type judged by trainee-review) credits its PR to the session before its last | judged_by | done |
+| `.local/src/fleet/src/session_outcomes/join/mod.rs` | `join` | branch | opencode, codex and agy rows take the PR of their queue item | harnesses | ar-3981 |
 | `.local/src/fleet-bench/fleet-bench` | `(top)` | name | canary paths, the harness-projects lib and the canary config repos | item_match | open |
 | `.local/src/fleet/src/bench/canary_cmd/mod.rs` | `(top)` | owner | the canary run type: its tasks, lanes, scoring, matrix and retirement, all for replays of a merged PR (the queue is fleet-triage's canary-queue.sh) | item_match | open |
 | `.local/src/fleet/src/bench/canary_cmd/mod.rs` | `verb` | owner | the canary verbs: start, score, verdict, release and the lanes | judged_by | keep |
@@ -151,10 +151,10 @@ These files read a run type too. Their rows are checked for existence only, so a
 | `.local/src/fleet/src/bench/models.rs` | `trainee_pairs` | owner | the trainee section of the scorecard, its pairs keyed by run type and model | judged_by | done |
 | `.local/src/fleet/src/bench/live.rs` | `sandbox` | branch | the sandbox KPI covers claude and codex runs | default | open |
 | `.local/src/fleet/src/live_sessions.rs` | `eligible` | branch | a live account that is codex or opencode is no claude session | holds_claude_room | open |
-| `.local/lib/harness-projects.sh` | `harness_run_dbs` | owner | the opencode.db of each lane-sandboxed harness | end_classifier | ar-3981 |
-| `.local/lib/session-outcomes.sh` | `so_agy_rows` | owner | the outcome rows of agy runs | end_classifier | ar-3981 |
-| `.local/lib/session-outcomes.sh` | `so_codex_rows` | owner | the outcome rows of Codex rollouts | end_classifier | ar-3981 |
-| `.local/lib/session-outcomes.sh` | `so_opencode_rows` | owner | the outcome rows of opencode sessions, read from session_v2 | end_classifier | ar-3981 |
+| `.local/src/fleet/src/dispatch/ladder.rs` | `harness_run_dbs` | owner | the opencode.db of each lane-sandboxed harness | end_classifier | ar-3981 |
+| `.local/src/fleet/src/session_outcomes/headless/agy.rs` | `rows` | owner | the outcome rows of agy runs | end_classifier | ar-3981 |
+| `.local/src/fleet/src/session_outcomes/headless/codex.rs` | `rows` | owner | the outcome rows of Codex rollouts | end_classifier | ar-3981 |
+| `.local/src/fleet/src/session_outcomes/headless/opencode.rs` | `rows` | owner | the outcome rows of opencode sessions, read from session_v2 | end_classifier | ar-3981 |
 | `.local/src/fleet/src/queue/addsteps.rs` | `admit` | branch | a trainee, canary or auto item is outside the daily intake cap | item_match | keep |
 | `.local/src/fleet/src/queue/add.rs` | `from_known` | name | --from names canary and trainee as origins | item_match | keep |
 | `.local/src/fleet/src/queue/addrun.rs` | `story` | name | a canary or trainee item needs no story | item_match | keep |

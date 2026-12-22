@@ -976,7 +976,7 @@ start_merged() {
   [ "$state" = MERGED ] && [ -n "$oid" ] && own_record "$1" "$2" || return 1
   # Proven: the forge read each of these PRs merged just now.
   AQ_PR_PROVEN=1 agent-queue set "$1" "pr=$(jq -r .pr <<<"$2")" "merged=$oid" >/dev/null || return 1
-  SENTINEL_LOCK_WAIT=$wait agent-queue move "$1" done --status ok --if queued >/dev/null || rc=$?
+  SENTINEL_LOCK_WAIT=$wait agent-queue move "$1" done --status ok --tick --if queued >/dev/null || rc=$?
   if [ "$rc" = "$EX_TEMPFAIL" ]; then
     agent-queue set "$1" "merged=$was" >/dev/null; REAP_WATCH_BUSY=0
     logline "start: queue item $1 not started: its PR $(jq -r .pr <<<"$2") merged, and its close found a lock busy (exit 75, waited ${wait}s); it stays queued for the next pass"

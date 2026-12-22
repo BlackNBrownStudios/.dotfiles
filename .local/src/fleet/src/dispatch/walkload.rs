@@ -1,7 +1,7 @@
 //! The board walk's loads that read outside the crate (P257 of the port plan): the gate states and
 //! scope holds (load_gates), the kind registry under its live settings (load_kinds), and each row's
 //! kind from the grammar's one home, `notes row parse`, which row-holds reads (row_holds_load). The
-//! bash walks call them through the ops below; P241's native walk calls them in process.
+//! walk (candidates.rs) calls them in process, and what stays bash calls them through the ops below.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! gates --hold BIN                       SCOPE_HOLDS (`BIN scopes`), RS, then a `key US state US why US queue US clause` line per gate tag of `agent-queue gate --json --all` (rowfacts gate_lines); exit 1 with why on stdout when a read failed (row-facts.sh)
@@ -133,6 +133,12 @@ impl Kinds {
             })
             .collect();
         Kinds(kinds)
+    }
+
+    /// The kind's place in the order; 1 for a kind the registry does not know.
+    pub fn rank_of(&self, kind: &str) -> &str {
+        let k = self.0.iter().find(|(n, _)| n == kind);
+        k.map_or("1", |(_, k)| k.rank.as_str())
     }
 
     /// The kind's cleanup value: "true", a pattern, or "" for a kind with none or none known.

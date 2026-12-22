@@ -329,7 +329,7 @@ board_starved() {
 
 # sprint-stalled -- rc 1 naming each agent-lane row of an open sprint (SPRINT_ROW) left DISPATCH_STARVED_MIN
 # minutes or longer unstarted (so no session holds it), with no active queue item on it and nothing it waits on:
-# no gate pending or dead (a dead one is queue-starved's, stuck_rows) and nothing row_off_set names. A verdict
+# no gate pending or dead (a dead one is queue-starved's, stuck_rows) and nothing that turns it off (the walk's `off`). A verdict
 # holding the row, or no worker taking it, is the stall itself, so rows are read as suggest reads them, verdicts
 # ignored, and each line names the row's last verdict. First sightings live in $DIR/sprint-stalled.tsv, as
 # unstart_orphans keeps its own; a row that stops being one counts again from its next sighting. A promote or
@@ -349,7 +349,7 @@ cmd_sprint_stalled() {
   # The walk reads every row, so with no open sprint row nobody has started it is skipped: no row holds a sprint then.
   load_sprints "$board"; cands=''
   [ "${#SPRINT_PROJECT[@]}" = 0 ] || cands=$(VERDICTS=/dev/null SUGGEST=1 cmd_candidates | jq -c 'select(.sprint == 0 and .owner == "agent"
-    and (.gate_wait // "") == "" and (.off // "") == "")')
+    and (.gate_wait // "") == "" and (.off // "") == "")') || { echo "unreadable: the candidates walk failed"; return 2; }
   now=$(date +%s)
   while IFS=$'\t' read -r project key; do
     [ -n "$key" ] || continue
@@ -424,7 +424,7 @@ stall_reads() {
 # child (gate_wait, gated, off), nor is a row of a project the human turned off (off_project, ar-7109). Everything else is: a verdict that never became a start, a project or tier
 # no worker takes (`nobody`), a row dispatch does not list. Each line names the reason and the row's last
 # verdict, so the row is started or reported, never silent (ar-6888). A row candidates does not list has its gates read
-# from its board tags as candidates reads them (load_extras), and its project's reason (unlisted_projects): al-12 and
+# from its board tags as candidates reads them, and its project's reason (unlisted_projects): al-12 and
 # mkt-42 tripped on asks still pending, and five rows read only "dispatch does not list it" (ar-9843). The age is the row's own
 # date, so nothing is stored between runs. A failed read is rc 2 `unreadable:` (Sentinel's UNKNOWN). Event-free
 # by necessity: an unowned row has no event, so the watch requested-stalled samples it.
@@ -492,7 +492,7 @@ unlisted_reasons() {
 }
 
 # unlisted_row_why <tags> <key> <project> <its unlisted reason> -> why dispatch does not list the row, or rc 1 when a gate
-# holds it on purpose: its gates as candidates reads them (load_extras: the row's tags that are gates), one not clear or a #hold/.
+# holds it on purpose: its gates as candidates reads them (the row's tags that are gates), one not clear or a #hold/.
 unlisted_row_why() {
   local g gates='' gw=''
   for g in $1; do [ -z "${GATE_ST[$g]+x}" ] || gates+="${gates:+ }$g"; done

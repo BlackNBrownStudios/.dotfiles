@@ -79,10 +79,9 @@ SESSIONS_BIN=$SPLIT_BIN
 sess_store() { ${SESS_EXEC:+exec} "$SESSIONS_BIN/fleet-sessions" store "$@"; }
 
 STATE_FILE=$("$SESSIONS_BIN/agent-core" state file) || exit 1   # the state document, its one spelling (agent-core)
-# The board counts a session's PRs the way the nightly outcomes do (agent-core transcript prs, read by own_prs.rs transcript_prs).
+# activity_line's "editing": a busy pane in one of these tools.
 # shellcheck source=/dev/null
-. "$SESSIONS_BIN/../lib/session-outcomes.sh"
-# session-outcomes.sh brings edit-tools.sh. activity_line's "editing": a busy pane in one of these tools.
+. "$SESSIONS_BIN/../lib/edit-tools.sh"
 EDIT_TOOLS_RE="$(edit_tools_re)"
 # CANARY_SLUG_RE: a weekly canary eval item's slug (fleet-triage canary_slug): canary-<id>-<ISO week>, then the
 # lane for any lane but the baseline: -<harness>[-<model>], or -<model> alone for a claude lane with a model, each

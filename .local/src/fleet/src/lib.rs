@@ -34,6 +34,7 @@ pub mod proof;
 pub mod queue;
 pub mod row_tags;
 pub mod runtypes;
+pub mod session_outcomes;
 pub mod sessions;
 pub mod sha1;
 pub mod sha256;
@@ -141,6 +142,7 @@ pub mod front {
         match tool {
             "agent-land" => Some(env!("FLEET_BASH_HASH_AGENT_LAND")),
             "agent-usage" => Some(env!("FLEET_BASH_HASH_AGENT_USAGE")),
+            "agentctl-session-outcomes" => Some(env!("FLEET_BASH_HASH_AGENTCTL_SESSION_OUTCOMES")),
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
             "fleet-dispatch" => Some(env!("FLEET_BASH_HASH_FLEET_DISPATCH")),
             "fleet-sessions" => Some(env!("FLEET_BASH_HASH_FLEET_SESSIONS")),

@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# claude-end.sh: the one parse of how a Claude Code transcript says its session ended. Its callers
-# (so_transcript_metrics, fleet-worker-panel wp_row) and its Rust twin (the fleet crate's
+# claude-end.sh: the one parse of how a Claude Code transcript says its session ended. Its caller
+# (fleet-worker-panel wp_row) and its Rust twin (the fleet crate's
 # fleet src/claude_end.rs, read by fleet-sessions api_error_stop and fleet-dispatch item-end) have their own tests;
 # this one holds the parse itself, and its negative controls.
 
