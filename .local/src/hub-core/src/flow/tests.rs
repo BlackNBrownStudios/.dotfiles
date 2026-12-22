@@ -1294,7 +1294,7 @@ fn intake_says_nothing_about_a_daily_cap() {
 
 /// The rail's count of each state but done is the row count of the list that state opens: the
 /// task list under the stage's preset (`tasks::preset`).
-/// Two agent backlog rows, a human one, one closed today and an item in each live queue state.
+/// Two agent board rows, a human one, one closed today and an item in each live queue state.
 fn listed_tasks(today: &str) -> (Vec<crate::tasks::Row>, Vec<Item>) {
     use crate::tasks::{self, Feed, Row, Sources};
     let row = |id: &str, owner: &str, state: &str| Row {
