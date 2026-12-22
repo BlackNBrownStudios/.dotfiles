@@ -543,17 +543,8 @@ fn stall_stamp(s: &Stamp, head: &str) {
     let now = crate::clock::now_f64() as i64;
     let field = format!("queue_stall={head} {} {tip} {now}", s.base);
     for _ in 0..s.tries.max(1) {
-        let mut cmd = Command::new("agent-queue");
-        // AQ_PR_PROVEN: own_item proved the PR is the item's (agent-queue set's PR claim); this
-        // write sets no pr=, as aq_retry's callers do.
-        cmd.env("AQ_PR_PROVEN", "1")
-            .args(["set", s.item, &field])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        match crate::status(&mut cmd) {
-            Ok(st) if st.code() == Some(s.busy) => continue,
-            _ => return,
+        if crate::queue::hub::set(s.item, &[&field]) != s.busy {
+            return;
         }
     }
 }

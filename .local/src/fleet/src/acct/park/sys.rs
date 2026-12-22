@@ -8,6 +8,7 @@ use super::text::{dialog_choice, Dest, Shell};
 use crate::acct::accounts::{env_set, stdout_of, Ctx};
 use crate::acct::{core, launch};
 use crate::json::{self, Value};
+use crate::queue::hub;
 use crate::store::text::cut;
 use agent_core::account::env_of;
 use agent_core::files::{flock_within, Mode};
@@ -584,16 +585,7 @@ pub fn record(key: &str, msg: &str, action: Option<&str>, sid: &str) {
     let act = action.map_or("park.dropped".to_string(), |a| format!("session.{a}"));
     audit_append(&by, &act, key, msg);
     let Some(action) = action else { return };
-    let item = if sid.is_empty() {
-        String::new()
-    } else {
-        stdout_of(
-            Command::new("agent-queue")
-                .args(["mine", "--sid", sid, "--newest"])
-                .stderr(Stdio::null()),
-        )
-        .unwrap_or_default()
-    };
+    let item = hub::mine_of(sid).unwrap_or_default();
     crate::queue::itemevent::chain_event(
         "dispatch",
         action,

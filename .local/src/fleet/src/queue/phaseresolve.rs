@@ -20,6 +20,7 @@
 //! active files; EX_IOERR a write that failed; EX_TEMPFAIL the lock stayed busy (--all).
 
 use super::cli::{take_exclusive, twins, EX_DATAERR, EX_IOERR, EX_NO};
+use super::hub::said;
 use super::plan::{self, Phase};
 use super::store;
 use crate::call::Call;
@@ -195,12 +196,12 @@ impl Resolver {
         let wrote = !e.pairs.is_empty() || !e.drop.is_empty();
         if wrote {
             if let Err(err) = write_header(f, &e.pairs, &e.drop) {
-                eprintln!("agent-queue: cannot write {}: {err}", f.display());
+                said(format!("agent-queue: cannot write {}: {err}", f.display()));
                 return Err(EX_IOERR);
             }
         }
         for s in e.said {
-            eprintln!("{s}");
+            said(s);
         }
         Ok(wrote)
     }
@@ -308,7 +309,7 @@ impl Resolver {
             0 => Ok(store::latest_done(&self.dir, slug).is_some()),
             1 => Ok(true),
             _ => {
-                eprintln!("agent-queue: {}", twins(slug, &copies));
+                said(format!("agent-queue: {}", twins(slug, &copies)));
                 Err(EX_DATAERR)
             }
         }
@@ -336,13 +337,13 @@ impl Resolver {
                 Ok(Ok(held)) => held,
                 Ok(Err(busy)) => return Err(busy),
                 Err(why) => {
-                    eprintln!("agent-queue: store: {why}");
+                    said(format!("agent-queue: store: {why}"));
                     return Err(EX_IOERR);
                 }
             };
             let copies = store::active_copies(&self.dir, &slug);
             if copies.len() > 1 {
-                eprintln!("agent-queue: {}", twins(&slug, &copies));
+                said(format!("agent-queue: {}", twins(&slug, &copies)));
                 return Err(EX_DATAERR);
             }
             if let Some(f) = copies

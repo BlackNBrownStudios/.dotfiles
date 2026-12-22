@@ -36,6 +36,7 @@ pub mod rank;
 pub mod reads;
 pub mod records;
 pub mod restore;
+pub mod resume;
 pub mod rollup;
 pub mod rollup_pass;
 pub mod rowfacts;

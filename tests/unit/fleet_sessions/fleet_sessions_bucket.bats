@@ -879,24 +879,22 @@ SH
   mkdir -p "$SANDBOX/state"
   local f="$SANDBOX/state/state.json" now; now="$(date +%s)"
   tick_doc() { jq -nc --argjson t "$1" --argjson r "$2" '{generated_epoch: $t, sessions: [$r]}' > "$f"; }
-  # Every agent-queue run is logged: a pass lists the queue, the tick's row does not.
-  printf '#!/usr/bin/env bash
-echo "$*" >> %q
-exec %q "$@"
-' "$SANDBOX/aq.calls" "$REPO_ROOT/.local/bin/agent-queue" > "$SANDBOX/bin/agent-queue"
-  chmod +x "$SANDBOX/bin/agent-queue"
+  # Every agent-panel run is logged: the tick's answer asks it once (this session's transcript), a pass once more.
+  printf '#!/usr/bin/env bash\necho "$*" >> %q\n' "$SANDBOX/panel.calls" > "$SANDBOX/bin/agent-panel"
+  chmod +x "$SANDBOX/bin/agent-panel"
   tick_doc "$now" '{"session_id":"sid-h","bucket":"DONE","idle_min":0,"blockers":[]}'
   run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
   assert_success
   assert_output "now: quiet 0m, nothing to land"
-  [ ! -e "$SANDBOX/aq.calls" ] || ! grep -q '^list' "$SANDBOX/aq.calls"
+  [ "$(grep -c '^list' "$SANDBOX/panel.calls")" = 1 ]
+  rm "$SANDBOX/panel.calls"
   # NEGATIVE CONTROL: a tick row that keeps it is not the answer: the fresh collect is, and this
   # sandbox's pass has no such session.
   tick_doc "$now" '{"session_id":"sid-h","bucket":"WORKING","blockers":["PR #9 open"]}'
   run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions" close --self
   assert_failure 2
   [[ "$stderr" == *"no live session sid-h"* ]]
-  grep -q '^list' "$SANDBOX/aq.calls"
+  [ "$(grep -c '^list' "$SANDBOX/panel.calls")" -gt 1 ]
   # Nor is a stale tick, or one with no row for this session.
   tick_doc "$(( now - 1200 ))" '{"session_id":"sid-h","bucket":"DONE","blockers":[]}'
   run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions" close --self

@@ -23,6 +23,7 @@ use super::row::AskPass;
 use super::{facts, fills, git, gitfacts, rows};
 use crate::clock;
 use crate::json::{self, Value};
+use crate::queue::hub;
 use row::truthy_text;
 use std::collections::HashMap;
 use std::io::Write;
@@ -158,8 +159,8 @@ fn sources(cfg: &Cfg, now: i64) -> Result<Sources, String> {
     let p = &cfg.pass;
     let off = gitfacts::off_default_checkouts(p, &cfg.checkouts);
     // A week of done items too: a session whose item finished, was requeued or moved to another
-    // session has to see that, or it reads as never started (ar-343). A failed read (agent-queue
-    // exits 1 with nothing when its lock stays busy past LOCK_WAIT) is not "no items": every row
+    // session has to see that, or it reads as never started (ar-343). A failed read (the queue
+    // refuses when its lock stays busy past LOCK_WAIT) is not "no items": every row
     // reads its item through row_asks, so each row is blind (ar-2839).
     let since = clock::local_day(now - cfg.item_days * 86400);
     let qall_path = p.file("qall");
@@ -204,19 +205,10 @@ fn sources(cfg: &Cfg, now: i64) -> Result<Sources, String> {
     })
 }
 
-/// `agent-queue list --json --state all --since <day>` into `to`; false when it fails.
+/// The queue's `list --state all --since <day>` into `to`, left empty when the read fails; false then.
 fn queue_read(to: &Path, since: &str) -> bool {
-    let Ok(f) = std::fs::File::create(to) else {
-        return false;
-    };
-    crate::status(
-        Command::new("agent-queue")
-            .args(["list", "--json", "--state", "all", "--since", since])
-            .stdin(Stdio::null())
-            .stdout(f)
-            .stderr(Stdio::null()),
-    )
-    .is_ok_and(|s| s.success())
+    let items = hub::list(&["--state", "all", "--since", since]);
+    std::fs::write(to, items.as_deref().unwrap_or("")).is_ok() && items.is_ok()
 }
 
 /// The local agent-panel's rows. Every harness (claude, codex, opencode, agy) is a row, its session
