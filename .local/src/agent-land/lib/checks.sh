@@ -713,16 +713,15 @@ queue_conflict() {
   1) ;;
   *) fail fetch "git merge-tree HEAD $remote/$base: $(lastline "$out")" ;;
   esac
-  out="behind $remote/$base by $behind and merging it conflicts"
-  base_exit conflict "$out" "$out: resolve the merge and re-run"
+  base_exit conflict "behind $remote/$base by $behind and merging it conflicts"
 }
 
-# base_exit <conflict|behind> <cause> <said>: exit 3 for a base the lander has to merge in: the cause goes on the
-# record, <said> to the lander. The lander pushes that merge, so a queued PR leaves the queue first (queue_op
-# pr-dequeue); the exit trap disarms its auto-merge.
+# base_exit <conflict|behind> <cause> [<said>]: exit 3 for a base the lander has to merge in: the cause goes on the
+# record, <said> ("<cause>: resolve the merge and re-run" when absent) to the lander. The lander pushes that merge, so
+# a queued PR leaves the queue first (queue_op pr-dequeue); the exit trap disarms its auto-merge.
 base_exit() {
   ! queue_on || queue_op pr-dequeue || true
-  printf 'agent-land: %s\n' "$3" >&2
+  printf 'agent-land: %s\n' "${3:-$2: resolve the merge and re-run}" >&2
   land_failed "$1" "$2"
   exit 3
 }
@@ -946,8 +945,7 @@ catch_up() {
   pre=$(git rev-parse HEAD)
   if ! out=$(git merge -q --no-edit ${mark[@]+"${mark[@]}"} "$remote/$base" 2>&1); then
     git merge --abort >/dev/null 2>&1 || true
-    out="behind $remote/$base by $behind and merging it conflicts"
-    base_exit conflict "$out" "$out: resolve the merge and re-run"
+    base_exit conflict "behind $remote/$base by $behind and merging it conflicts"
   fi
   # The merge moved the gitlinks, not the submodule checkouts: a clean one on its old pin follows,
   # so the next local build compiles the merged code (ucp-671 #2506). Before the push, so a failed
