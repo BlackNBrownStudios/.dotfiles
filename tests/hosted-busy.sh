@@ -11,9 +11,9 @@
 #                                   exist yet and whose queue-bin job is not waiting for a runner (its
 #                                   "hosted shards" notice); reads the API at $GITHUB_API_URL with
 #                                   $GH_TOKEN and says on stderr how much of that token's hourly
-#                                   budget is left; a failed run list, a refused call (401, 403, 404, 422) or no run
-#                                   readable fails the script, never a guess of 0; one run GitHub
-#                                   cannot list is left out, with a warning naming it
+#                                   budget is left; a failed run list, a refused call (401, 403, 404, 422) or more runs
+#                                   unreadable than read fails the script, never a guess of 0; a run
+#                                   GitHub cannot list is left out, with a warning naming it
 #
 # With --with-pool it prints "<hosted> <pool>" from the same calls (a second count would double what
 # every PR run spends of the token's budget). The pool number is the jobs not yet completed on any
@@ -216,28 +216,28 @@ count_run() {
 }
 
 # Each run's calls in one background job, all runs at once, so this stays a second or two. A run that
-# stayed unreadable is left out; a refused call, or no run readable, fails the count.
+# stayed unreadable is left out; a refused call, or more runs unreadable than read, fails the count.
 declare -A pids=()
 while read -r r attempt; do
   [ -n "$r" ] || continue
   count_run "$r" "$attempt" >"$tmp/n$r" &
   pids[$r]=$!
 done <<<"$runs"
-busy=0 pool=0 read_runs=0
+busy=0 pool=0 unread=0
 for r in "${!pids[@]}"; do
   rc=0
   wait "${pids[$r]}" || rc=$?
   if [ "$rc" = "$UNREAD" ]; then
     echo "::warning::hosted-busy.sh: run $r could not be read, so its hosted jobs are not in the count" >&2
+    unread=$((unread + 1))
     continue
   fi
   [ "$rc" = 0 ] || exit 1
-  read_runs=$((read_runs + 1))
   read -r n pn <"$tmp/n$r"
   busy=$((busy + n)) pool=$((pool + pn))
 done
-if ((${#pids[@]} > 0 && read_runs == 0)); then
-  echo "hosted-busy.sh: none of the ${#pids[@]} live runs could be read" >&2
+if ((unread * 2 > ${#pids[@]})); then
+  echo "hosted-busy.sh: $unread of the ${#pids[@]} live runs could not be read" >&2
   exit 1
 fi
 if [ -n "$with_pool" ]; then echo "$busy $pool"; else echo "$busy"; fi

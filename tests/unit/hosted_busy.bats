@@ -200,16 +200,17 @@ fixture_page() {
   [[ $stderr != *"::warning::"* ]]
 }
 
-@test "no live run readable fails the count, never a guess of 0" {
-  fixture_runs 1 2
+@test "more runs unreadable than read fails the count, never a guess near 0" {
+  fixture_runs 1 2 3
   fixture_jobs 1 in_progress:ubuntu-24.04
   fixture_jobs 2 in_progress:ubuntu-24.04
+  fixture_jobs 3 completed:ubuntu-24.04
   flaky actions_runs_1_jobs_filter_latest_per_page_100 502 502 502 502 502 502
   flaky actions_runs_2_jobs_filter_latest_per_page_100 502 502 502 502 502 502
   run --separate-stderr "$SUBJECT"
   assert_failure
   assert_output ''
-  [[ $stderr == *"none of the 2 live runs could be read"* ]]
+  [[ $stderr == *"2 of the 3 live runs could not be read"* ]]
 }
 
 @test "a status that is not transient fails at once, with no wait" {
