@@ -72,7 +72,7 @@ fn back(c: &Ctx, onto: &str) -> Result<Vec<Moved>, String> {
     }
     let range = format!("{onto}...HEAD");
     let raw = git(&["diff", "--raw", "-z", "--no-abbrev", "--no-renames", &range])?;
-    let mut out = Vec::new();
+    let (mut out, mut top) = (Vec::new(), String::new());
     // The diff and ls-tree --full-tree name paths from the toplevel wherever they run.
     for (head, path) in pins(&raw) {
         let tree = git(&["ls-tree", "--full-tree", onto, "--", &path]).unwrap_or_default();
@@ -81,8 +81,10 @@ fn back(c: &Ctx, onto: &str) -> Result<Vec<Moved>, String> {
         if base.is_empty() || base == head {
             continue;
         }
-        let top = git(&["rev-parse", "--show-toplevel"])
-            .map_err(|_| format!("no toplevel to find {path} in"))?;
+        if top.is_empty() {
+            top = git(&["rev-parse", "--show-toplevel"])
+                .map_err(|_| format!("no toplevel to find {path} in"))?;
+        }
         if let Some(how) = compare(c, &top, &path, &head, base) {
             let base = base.to_string();
             out.push(Moved {

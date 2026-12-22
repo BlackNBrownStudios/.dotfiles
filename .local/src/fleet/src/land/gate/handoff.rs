@@ -88,8 +88,7 @@ fn brief(c: &Ctx, slug: &str, why: &str) -> String {
     let checkout = if c.fj.is_empty() {
         format!("gh pr checkout {pr}{}", opt(" -R ", repo))
     } else {
-        let path = c.fj.split_once('/').map_or("", |(_, r)| r);
-        let of = [path, &c.repo][usize::from(!c.repo.is_empty())];
+        let of = c.repo_named();
         format!("from a checkout of {of}: git fetch {} pull/{pr}/head && git checkout --detach FETCH_HEAD", c.remote)
     };
     let me = crate::var("AGENT_QUEUE_ITEM");

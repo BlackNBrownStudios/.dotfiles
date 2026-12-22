@@ -12,7 +12,7 @@
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use super::ctx::{git, opt, out_or_why, run, Ctx};
+use super::ctx::{aside, git, opt, out_or_why, run, Ctx};
 use super::{die, hold, Gate};
 use crate::json::{self, Value};
 use crate::land::plumb::lastline;
@@ -39,7 +39,7 @@ pub fn gate(c: &Ctx) -> Gate {
         let prs = got.or_else(|e| {
             let from = store.as_ref().map(|_| format!("the PR store: {e}")).unwrap_or_default();
             hold::pair_held(c, &format!("reading the PRs of {pair}'s branch {b}"), &from)?;
-            let from = [format!(" ({from})"), String::new()][usize::from(from.is_empty())].clone();
+            let from = aside(&from);
             // gate: al-split-gate
             die(format!("split: reading the PRs of {pair}'s branch {b} failed, nothing touched{from}; re-run"))
         })?;
@@ -127,8 +127,7 @@ fn cached(pair: &str) -> Result<(String, String), String> {
 /// BRANCH's PRs in any state from the PR store's last snapshot of REPO; stderr names a snapshot past 30 minutes. A store
 /// with no answer fails.
 fn store_prs(repo: &str, branch: &str) -> Result<Vec<Value>, String> {
-    let bin = Some(crate::var("SCHEDULES_SYNC")).filter(|b| !b.is_empty());
-    let mut cmd = Command::new(bin.as_deref().unwrap_or("schedules-sync"));
+    let mut cmd = Command::new(crate::var_or("SCHEDULES_SYNC", "schedules-sync"));
     cmd.args([
         "prs",
         repo,

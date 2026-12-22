@@ -7,7 +7,7 @@ use super::prs::{is_ancestor, re_quote};
 use super::prs_store::{each, field, values};
 use crate::ere::Ere;
 use crate::json::{self, Value};
-use agent_core::forge::remote;
+use crate::land::verdict::{merges_are_clean, only_merges_added};
 use std::io::{BufRead, BufReader};
 
 /// The lines of each `## Phases` section, its closing `## ` heading included (sed's
@@ -287,12 +287,6 @@ fn clone_of<'a>(h: &Head<'a>) -> Option<&'a str> {
     Some(h.clone).filter(|c| !c.is_empty() && *c != "-")
 }
 
-/// The `rev-list` exclusions of what the head adds to `sha` outside the base: `^sha`, `^<base>`.
-fn outside(clone: &str, h: &Head, sha: &str) -> [String; 2] {
-    let base = git::default_base(clone, h.base);
-    [format!("^{sha}"), format!("^{base}")]
-}
-
 /// The head is `sha`, or adds to it nothing but merges of the base (agent-land's covers: its
 /// catch_up merges the base in before validate gate reads the verdict). A clone that lacks either
 /// commit, or no clone, covers only the head itself.
@@ -306,38 +300,17 @@ fn head_covers(h: &Head, sha: &str) -> bool {
     let Some(clone) = clone_of(h).filter(|c| is_ancestor(c, sha, h.oid)) else {
         return false;
     };
-    let [not_sha, base] = outside(clone, h, sha);
-    let args = ["rev-list", "--count", "--no-merges", h.oid, &not_sha, &base];
-    remote::git(clone, &args).as_deref() == Some("0")
+    only_merges_added(clone, h.oid, &git::default_base(clone, h.base), sha)
 }
 
-/// Every merge the head adds to `sha` outside the base is git's own merge of its two parents (the
-/// tree `git merge-tree --write-tree` makes): agent-land's validate gate (clean_merges), across which a fail
-/// verdict holds; a merge that resolved a conflict gets a new validate item.
+/// Every merge the head adds to `sha` is git's own, across which a fail verdict holds; a merge that resolved a conflict
+/// gets a new validate item.
 fn merges_clean(h: &Head, sha: &str) -> bool {
     if h.oid.starts_with(sha) {
         return true;
     }
-    let Some(clone) = clone_of(h) else {
-        return false;
-    };
-    let [not_sha, base] = outside(clone, h, sha);
-    let args = ["rev-list", "--merges", "--parents", h.oid, &not_sha, &base];
-    let Some(out) = remote::git(clone, &args) else {
-        return false;
-    };
-    out.lines().all(|line| {
-        let f: Vec<&str> = line.split_whitespace().collect();
-        match f[..] {
-            [] => true,
-            [m, p1, p2] => {
-                let made = remote::git(clone, &["merge-tree", "--write-tree", p1, p2]);
-                let tree = remote::git(clone, &["rev-parse", &format!("{m}^{{tree}}")]);
-                made.is_some_and(|t| Some(t.lines().next().unwrap_or_default()) == tree.as_deref())
-            }
-            _ => false,
-        }
-    })
+    clone_of(h)
+        .is_some_and(|clone| merges_are_clean(clone, h.oid, &git::default_base(clone, h.base), sha))
 }
 
 /// The numbers of the PRs of `repo` (`owner/repo`, case-blind) a session owns, ascending and once

@@ -127,7 +127,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
 }
 
 /// The flags that take no value.
-const SWITCHES: &[&str] = &["--store-ok", "--queue", "--cross", "--admin"];
+const SWITCHES: &[&str] = &["--queue", "--cross", "--admin"];
 
 pub fn run(args: &[String]) -> i32 {
     front("agent-land", args, SWITCHES, dispatch)

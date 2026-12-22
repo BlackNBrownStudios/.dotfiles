@@ -36,7 +36,7 @@ pub fn shape(c: &Ctx) -> Gate {
         return Ok(());
     }
     let mb = git_for("shape", &["merge-base", "HEAD", &onto])?;
-    let bin = tool("SHAPE_GROW", &format!("{}/shape-grow", c.land_bin));
+    let bin = crate::var_or("SHAPE_GROW", &format!("{}/shape-grow", c.land_bin));
     let mut cmd = Command::new(bin);
     let (rc, out, err) = piped(
         cmd.args(["--body", "-", &mb, "HEAD"]),
@@ -68,13 +68,6 @@ fn shape_list(out: &str) -> String {
     out.lines().filter(own).collect::<Vec<_>>().join("; ")
 }
 
-/// A program's path: the variable KEY when set, else BIN.
-fn tool(key: &str, bin: &str) -> String {
-    Some(crate::var(key))
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| bin.into())
-}
-
 /// The body's one "Removed:" line names in backticks what the change deleted, each name on a line or file the diff from
 /// the merge-base deletes, or says "Removed: none, <why>" (Subtract First, the global CLAUDE.md; body::removed holds the
 /// rules and their why). Only review held it before, and ports landed the new code beside the old (fleet-dispatch's
@@ -100,7 +93,7 @@ const DUPS_REPOS: &str = ".dotfiles .dotfiles-private";
 /// would have scored 0 pairs.
 // gate: al-dups-gate
 pub fn dups(c: &Ctx) -> Gate {
-    let repos = tool("AGENT_LAND_DUPS_REPOS", DUPS_REPOS);
+    let repos = crate::var_or("AGENT_LAND_DUPS_REPOS", DUPS_REPOS);
     let me = c.nwo().and_then(|r| r.rsplit('/').next()).unwrap_or("");
     if me.is_empty() || !repos.split_whitespace().any(|r| r == me) {
         return Ok(());
@@ -164,7 +157,10 @@ fn scores(c: &Ctx, added: &[(String, usize)]) -> Gate<Value> {
     let mut files: Vec<&str> = added.iter().map(|(f, _)| f.as_str()).collect();
     files.sort_unstable();
     files.dedup();
-    let mut cmd = Command::new(tool("SKILL_DRIFT", &format!("{}/skill-drift", c.land_bin)));
+    let mut cmd = Command::new(crate::var_or(
+        "SKILL_DRIFT",
+        &format!("{}/skill-drift", c.land_bin),
+    ));
     cmd.args(["--dups", "--json"]);
     for f in files {
         cmd.args(["--file", f]);

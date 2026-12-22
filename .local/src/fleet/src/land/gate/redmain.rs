@@ -25,6 +25,9 @@ pub fn gate(c: &Ctx, said: &str, left: &str, files: &str) -> Gate {
         eprintln!("red-main: {why}, so no red main is read; enqueueing");
         Ok(())
     };
+    if crate::acct::accounts::which("hub-cases").is_none() {
+        return open("no hub-cases on this machine".into());
+    }
     let changed = if again {
         std::fs::read_to_string(files).map_err(|e| e.to_string())
     } else {
@@ -52,7 +55,6 @@ pub fn gate(c: &Ctx, said: &str, left: &str, files: &str) -> Gate {
             Ok(())
         }
         1 => red(c, again, left, &format!("{out}{err}")),
-        127 => open("no hub-cases on this machine".into()),
         _ => {
             let why = lastline(if err.is_empty() { &out } else { &err });
             open(format!(

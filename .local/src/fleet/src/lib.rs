@@ -121,6 +121,13 @@ pub(crate) fn var(k: &str) -> String {
     std::env::var(k).unwrap_or_default()
 }
 
+/// `${K:-default}`.
+pub(crate) fn var_or(k: &str, default: &str) -> String {
+    Some(var(k))
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| default.into())
+}
+
 pub(crate) fn field(row: &str, i: usize) -> &str {
     row.split('\t').nth(i).unwrap_or("")
 }

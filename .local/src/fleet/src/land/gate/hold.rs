@@ -9,15 +9,13 @@
 
 use std::process::{Command, Stdio};
 
-use super::ctx::{last, piped, run, Ctx};
+use super::ctx::{aside, last, piped, run, Ctx};
 use super::{die, fail, Gate, Stop};
 use crate::land::plumb::lastline;
 
 /// The hold resource set while the private forge cannot be read (`agent-hold set forgejo`).
 pub fn pair() -> String {
-    Some(crate::var("AGENT_LAND_PAIR_HOLD"))
-        .filter(|h| !h.is_empty())
-        .unwrap_or_else(|| "forgejo".into())
+    crate::var_or("AGENT_LAND_PAIR_HOLD", "forgejo")
 }
 
 /// `held: <resource> since ...` without its lead.
@@ -216,11 +214,7 @@ pub fn pair_held(c: &Ctx, what: &str, why: &str) -> Gate {
     let Some(line) = c.nwo().filter(|r| ours(r)).and_then(|_| held(c, &res, &[])) else {
         return Ok(());
     };
-    let why = if why.is_empty() {
-        String::new()
-    } else {
-        format!(" ({why})")
-    };
+    let why = aside(why);
     if c.own_run() {
         return requeue(c, &res, &line, &format!("{what} failed{why}"));
     }

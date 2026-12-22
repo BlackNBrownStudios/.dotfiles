@@ -6,10 +6,13 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 
 use super::Stop;
+use crate::dispatch::adopt::row_key;
+pub(crate) use crate::dispatch::key_text as text;
 use crate::json::{self, Value};
 use crate::kept::{Ran, Tool};
 use crate::land::plumb::lastline;
 use crate::land::pr::Pr;
+pub(crate) use crate::queue::hold::has_word;
 use crate::queue::itemevent::chain_event;
 
 /// This crate's own `agent-land store` ops, run in this process: a gate reads the PR through the op
@@ -246,6 +249,28 @@ impl Ctx {
         self.forge_pr(&["files", repo, &self.pr, ".", &self.remote])
     }
 
+    /// `files`, kept in the run's scratch: the validate gate's, on the head that merges.
+    pub fn files_read(&self) -> Result<String, String> {
+        let paths = self.files()?;
+        if !self.scratch.is_empty() {
+            // A list that is not kept is read again (files_kept).
+            let _ = std::fs::write(self.kept(), &paths);
+        }
+        Ok(paths)
+    }
+
+    /// The list `files_read` kept, else a read: the steps after the merge ask the forge for nothing.
+    pub fn files_kept(&self) -> Result<String, String> {
+        match std::fs::read_to_string(self.kept()) {
+            Ok(paths) if !self.scratch.is_empty() => Ok(paths),
+            _ => self.files_read(),
+        }
+    }
+
+    fn kept(&self) -> String {
+        format!("{}/pr-files", self.scratch)
+    }
+
     /// `forge-pr <args>`, the forge libs as a program: its stdout, or why not, which those libs print there.
     pub fn forge_pr(&self, args: &[&str]) -> Result<String, String> {
         let mut cmd = Command::new(format!("{}/forge-pr", self.land_bin));
@@ -295,6 +320,12 @@ impl Ctx {
         !self.item.is_empty() && !self.dry && crate::var("AGENT_QUEUE_ITEM") == self.item
     }
 
+    /// The repo a re-run's checkout is of: `--repo`, else the Forgejo PR's `OWNER/REPO`.
+    pub fn repo_named(&self) -> &str {
+        let path = self.fj.split_once('/').map_or("", |(_, r)| r);
+        [path, &self.repo][usize::from(!self.repo.is_empty())]
+    }
+
     /// What a refusal of a merged PR adds: only the record is left, and how to finish it. `--repo` only
     /// redirects gh, so a Forgejo PR is re-run from a checkout of its repo.
     fn next(&self) -> String {
@@ -305,9 +336,7 @@ impl Ctx {
         if self.fj.is_empty() {
             again += &opt(" --repo ", &self.repo);
         } else {
-            let path = self.fj.split_once('/').map_or("", |(_, r)| r);
-            let repo = [path, &self.repo][usize::from(!self.repo.is_empty())];
-            again = format!("from a checkout of {repo}, {again}");
+            again = format!("from a checkout of {}, {again}", self.repo_named());
         }
         again += &opt(" --item ", &self.item);
         format!(
@@ -363,17 +392,13 @@ pub fn opt(lead: &str, value: &str) -> String {
     }
 }
 
-/// jq's `.key // ""` as text.
-pub fn text(v: &Value, key: &str) -> String {
-    match v.at(key) {
-        Value::Null | Value::Bool(false) => String::new(),
-        v => v.text(),
+/// ` (<why>)`, or nothing.
+pub fn aside(why: &str) -> String {
+    if why.is_empty() {
+        String::new()
+    } else {
+        format!(" ({why})")
     }
-}
-
-/// W is one of the space-separated words of TEXT.
-pub fn has_word(text: &str, w: &str) -> bool {
-    text.split(' ').any(|x| x == w)
 }
 
 /// The last line a call left, stdout then stderr: `lastline "$(cmd 2>&1)"`.
@@ -384,19 +409,6 @@ pub fn last(r: &Ran) -> String {
 /// The first eight characters of a sha.
 pub fn cut(sha: &str) -> &str {
     crate::json::head(sha, 8)
-}
-
-/// The board row an item's chain events are keyed by: its `row:`, else the `board:` it came from, less the board.
-fn row_key(it: &Value) -> String {
-    let (row, from) = (text(it, "row"), text(it, "from"));
-    let row = if row.is_empty() {
-        from.strip_prefix("board:").unwrap_or("").to_string()
-    } else {
-        row
-    };
-    row.split_once(':')
-        .map_or(row.as_str(), |(_, id)| id)
-        .to_string()
 }
 
 /// CMD's exit code (127 when it could not start), stdout and stderr, less the trailing newlines.
@@ -572,16 +584,5 @@ mod tests {
         assert_eq!(c.next(), "; #7 is merged and only its record is left: re-run agent-land 7 --repo o/r --item i to finish it");
         (c.fj, c.repo) = ("h/o/p".into(), String::new());
         assert_eq!(c.next(), "; #7 is merged and only its record is left: from a checkout of o/p, re-run agent-land 7 --item i to finish it");
-    }
-
-    #[test]
-    fn an_events_row_is_the_items_own_then_the_board_it_came_from() {
-        let key = |s: &str| row_key(&json::parse(s).unwrap());
-        assert_eq!(
-            key(r#"{"row":"agent-runtime:ar-1","from":"board:x:ar-2"}"#),
-            "ar-1"
-        );
-        assert_eq!(key(r#"{"from":"board:x:ar-2"}"#), "ar-2");
-        assert_eq!(key(r#"{"from":"ask:x"}"#), "");
     }
 }

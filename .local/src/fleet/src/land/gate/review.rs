@@ -3,11 +3,13 @@
 
 use std::process::{Command, Stdio};
 
-use super::ctx::{cut, git, git_ok, has_word, last, piped, run, text, word, Ctx};
+use super::ctx::{cut, git, git_ok, has_word, piped, run, text, word, Ctx};
 use super::{die, fail, Gate, Stop};
 use crate::dispatch::validate::validate_slug;
 use crate::json::{self, Value};
 use crate::land::plumb::lastline;
+use crate::land::verdict::only_merges_added;
+use crate::queue::store::ACTIVE;
 
 const WORKFLOW: &str = "it changes .github/workflows; check it for a leaked secret, a widened permissions grant or a pull_request_target checkout of the PR head";
 
@@ -16,7 +18,7 @@ const DESC_MAX: usize = 140; // mechanism: GitHub's commit status API
 
 /// A state a validate item is still live in.
 pub fn live(it: &Value) -> bool {
-    matches!(text(it, "state").as_str(), "queued" | "running" | "review")
+    ACTIVE.contains(&text(it, "state").as_str())
 }
 
 /// Why a GitHub PR that changes .github/workflows waits on a second agent, who checks it for a leaked secret or a
@@ -181,16 +183,8 @@ pub fn covers(c: &Ctx, head: &str, sha: &str) -> bool {
     if sha.is_empty() || head.starts_with(sha) {
         return !sha.is_empty();
     }
-    let (not_sha, not_base) = (format!("^{sha}"), format!("^{}", c.onto()));
-    let own = [
-        "rev-list",
-        "--count",
-        "--no-merges",
-        "HEAD",
-        &not_sha,
-        &not_base,
-    ];
-    git_ok(&["merge-base", "--is-ancestor", sha, "HEAD"]) && git(&own).is_ok_and(|n| n == "0")
+    git_ok(&["merge-base", "--is-ancestor", sha, "HEAD"])
+        && only_merges_added(".", "HEAD", &c.onto(), sha)
 }
 
 /// The part of a validate item's name that says which head it reviews.
@@ -393,14 +387,6 @@ fn failed(c: &Ctx, vslug: &str, at: &str) -> Gate {
     eprintln!("agent-land: validate failed: {vslug} failed #{pr} on {at}; #{pr} stays open and {item} is back in the queue with its findings");
     c.land_failed("validate", &format!("{vslug} failed it"));
     Err(Stop::Exit(1)) // mechanism: the entry's failed-step exit
-}
-
-/// Why the item could not move, for a note that does not stop the landing.
-pub fn park(c: &Ctx) {
-    let r = c.aq(&["move", &c.item, "review", "--if", "running"]);
-    if r.rc != 0 {
-        eprintln!("validate: {} not parked in review: {}", c.item, last(&r));
-    }
 }
 
 #[cfg(test)]

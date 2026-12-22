@@ -3,7 +3,7 @@
 //! `ctx` reads it. An op prints its own lines, writes its own refusal and records it, so its exit is
 //! the landing's: 0 go on, 1 a failed step, 2 a refusal that changed nothing, 3 a merge conflict,
 //! 5 waits on a second agent's review, 6 requeued behind a hold, 75 the base is red.
-//! - `gate-hold`, `gate-pair-held WHAT WHY`: the land stage's hold and the holds that lock files
+//! - `gate-hold`, `gate-pair-held WHAT`: the land stage's hold and the holds that lock files
 //!   (`hold`); the second parks a dotfiles landing whose forge read failed under the forgejo hold.
 //! - `gate-workflow`, `gate-review`, `gate-validate`, `gate-verdict`, `gate-merge-failed WHY`,
 //!   `gate-merge-conflicted WHY`: the second agent's review (`review`, `validate`, `handoff`).
@@ -38,7 +38,7 @@ use ctx::Ctx;
 pub(super) const OPS: [(&str, usize); 22] = [
     ("gate-workflow", 0),
     ("gate-hold", 0),
-    ("gate-pair-held", 2),
+    ("gate-pair-held", 1),
     ("gate-review", 0),
     ("gate-loose", 0),
     ("gate-record-open", 0),
@@ -85,7 +85,7 @@ fn gate(c: &mut Ctx, op: &str, w: &[String]) -> Gate {
     match op {
         "gate-workflow" => review::workflow(c),
         "gate-hold" => hold::gate(c),
-        "gate-pair-held" => hold::pair_held(c, &w[0], &w[1]),
+        "gate-pair-held" => hold::pair_held(c, &w[0], ""),
         "gate-review" => review::gate(c),
         "gate-loose" => item::loose(c),
         "gate-record-open" => {
@@ -106,7 +106,9 @@ fn gate(c: &mut Ctx, op: &str, w: &[String]) -> Gate {
         "gate-split" => split::gate(c),
         "gate-item-pr" => split::item_pr(c, &w[0]),
         "gate-red-main" => redmain::gate(c, &w[0], &w[1], &w[2]),
-        _ => Ok(()),
+        // Fail closed: an op OPS lists with no arm here must not read as a gate that passed.
+        // gate: none
+        _ => die(format!("no gate answers {op}, nothing touched")),
     }
 }
 
@@ -115,7 +117,7 @@ pub(super) fn dispatch(call: &Call) -> Result<i32, String> {
     let mut c = Ctx::new(crate::var, &call.stdin_text()?)?;
     match call.op.as_str() {
         // The PR's paths and the two ledger lines are answers, not gates: each caller words its own failure.
-        "gate-files" => match c.files() {
+        "gate-files" => match c.files_kept() {
             Ok(paths) => emit(paths),
             Err(why) => {
                 emit(why);

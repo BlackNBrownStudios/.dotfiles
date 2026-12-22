@@ -1,5 +1,5 @@
 //! Whether the PR waits on a second agent, and on whose verdict: critical work, a workflow change, a human-only label or
-//! a sampled tier-3 item merges only on a pass from a validate item's session (`review` posts it).
+//! a sampled tier-3 item merges only on a pass from a validate item's session (`review` posts it). The proof is that status on the commit, never a line the author writes.
 
 use super::ctx::{cut, git, last, text, Ctx};
 use super::review::{self, covers, head_of, live, own_validate, reread, worked_item};
@@ -8,6 +8,7 @@ use crate::dispatch::validate::{validate_slug, verb};
 use crate::json::Value;
 use crate::judge;
 use crate::kept::Tool;
+use crate::land::verdict::merges_are_clean;
 
 /// `fleet-dispatch validate`, which files the validate item and starts its session.
 const FILE: Tool = Tool::new("fleet-dispatch validate", verb);
@@ -63,7 +64,7 @@ pub fn gate(c: &mut Ctx) -> Gate {
 /// Why this PR waits on a second agent; None, said, when it does not.
 fn why(c: &Ctx) -> Gate<Option<String>> {
     let pr = &c.pr;
-    let files = c.files().or_else(|e| {
+    let files = c.files_read().or_else(|e| {
         fail("validate", format!("could not read #{pr}'s changed files ({e}), so whether its work is critical is unknown; re-run"))
     })?;
     let policy = judge::conf(
@@ -199,7 +200,10 @@ fn file(c: &Ctx, vslug: &str, why: &str) -> Result<(), String> {
 /// checks (`--if running`) or a done item taking another PR.
 fn wait(c: &Ctx, why: &str) -> Gate {
     if !reviewing(c) && !c.other_session() {
-        review::park(c);
+        let r = c.aq(&["move", &c.item, "review", "--if", "running"]);
+        if r.rc != 0 {
+            eprintln!("validate: {} not parked in review: {}", c.item, last(&r));
+        }
     }
     eprintln!("agent-land: {why}");
     Err(Stop::Exit(VALIDATE_WAIT))
@@ -208,35 +212,9 @@ fn wait(c: &Ctx, why: &str) -> Gate {
 /// A fail VSLUG posted on SHA holds on HEAD only across git's own merges of the base: a merge that resolved a conflict
 /// (often the very fix the verdict asked for) is the author's own code, which a new validate item reviews.
 fn fail_holds(c: &Ctx, vslug: &str, sha: &str) -> bool {
-    if clean_merges(c, sha) {
+    if merges_are_clean(".", "HEAD", &c.onto(), sha) {
         return true;
     }
     println!("validate: {vslug} failed {}; HEAD {} merged {} with changes of its own, so a new validate item reviews it", cut(sha), cut(&c.head), c.base);
     false
-}
-
-/// Every merge HEAD adds to SHA outside the base is git's own merge of its two parents (the tree `git merge-tree
-/// --write-tree` makes), so it carries no line of its own: no conflict resolution, no edit. A history it cannot read, or
-/// an octopus merge, is not clean.
-fn clean_merges(c: &Ctx, sha: &str) -> bool {
-    let (not_sha, not_base) = (format!("^{sha}"), format!("^{}", c.onto()));
-    let list = [
-        "rev-list",
-        "--merges",
-        "--parents",
-        "HEAD",
-        &not_sha,
-        &not_base,
-    ];
-    let own = |line: &str| {
-        let ids: Vec<&str> = line.split_whitespace().collect();
-        let [m, p1, p2] = ids[..] else {
-            return false;
-        };
-        let made = git(&["merge-tree", "--write-tree", p1, p2]).ok();
-        let made = made.as_deref().and_then(|t| t.lines().next());
-        let tree = git(&["rev-parse", &format!("{m}^{{tree}}")]).ok();
-        made.is_some() && made == tree.as_deref()
-    };
-    git(&list).is_ok_and(|out| out.lines().all(own))
 }

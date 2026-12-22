@@ -468,7 +468,6 @@ after_merge_steps() {
   text=$(git show "$remote/$base:$AFTER_MERGE_FILE" 2>/dev/null) || return 0
   [ -n "$text" ] || return 0
   files=$(gate_op files 2>&1) || { echo "after-merge: no step added, $api could not list #$pr's files ($(lastline "$files")); re-run agent-land $pr" >&2; return 0; }
-  PR_FILES=$files # credit reads the same list
   project=$(project_canonical "${repo##*/}")
   # a {role} step's cover: this project's never-started queued items only (another repo's, or a requeued one, carries no merge).
   # One "<slug><TAB><its Roles: line>" a line; an item with no Roles line covers no role: it was filed by hand.
@@ -627,8 +626,7 @@ after_merge_roles() {
 credit() {
   local files out rc
   [[ "$pr_ref" == */*#* ]] || { echo ", not credited (no repo on #$pr)"; return 0; }
-  # after_merge_steps read them already when the repo has such steps (PR_FILES).
-  files=${PR_FILES-$(gate_op files 2>&1)} || { echo ", not credited ($api api: $(lastline "$files"))"; return 0; }
+  files=$(gate_op files 2>&1) || { echo ", not credited ($api api: $(lastline "$files"))"; return 0; }
   out=$(agent-queue attribute "$item" <<<"$files" 2>&1) || { rc=$?; echo ", not credited ($([ -n "$out" ] && lastline "$out" || echo "agent-queue attribute exited $rc with no output"))"; return 0; }
   [ -z "$out" ] || echo ", $out"
 }
