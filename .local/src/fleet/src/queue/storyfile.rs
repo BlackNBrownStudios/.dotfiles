@@ -1191,31 +1191,35 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_phase_kept_on_a_row_in_waiting_briefs_it_and_the_next_one_to_take_it_files_its_own() {
-        let board = r#"{"rows":[{"id":"ar-4","state":"open","project":"ar","text":"Fix x","details":["its own"]}],
+    /// ar-3 waits on ar-4, ar-5 on ar-3, and ar-6 on other work.
+    const WAITING: &str = r#"{"rows":[{"id":"ar-4","state":"open","project":"ar","text":"Fix x","details":["its own"]}],
             "waiting":[{"id":"ar-3","state":"open","project":"ar","section":"waiting","text":"Fix y","details":["y"],"tags":["after/ar-4"]},
                        {"id":"ar-5","state":"open","project":"ar","section":"waiting","text":"Fix z","tags":["after/ar-3","after/ar-8"]},
                        {"id":"ar-6","state":"open","project":"ar","section":"waiting","text":"Fix w","tags":["after/ar-8"]}]}"#;
+
+    /// A phase that takes `takes` of [`WAITING`] left on the board.
+    fn kept(owned: &dyn Fn(&str) -> Result<bool, ()>, takes: &str) -> (Said, Fake) {
         let one = r#"{"rows":[{"id":"ar-3","state":"open","project":"ar","section":"waiting","text":"Fix y","details":["y"]}]}"#;
         let rules = [
             ("board --json --id ar-3", 0, one),
-            ("board --json", 0, board),
+            ("board --json", 0, WAITING),
             ("--owner agent add", 0, "row ar-9"),
         ];
-        let kept = |owned: &dyn Fn(&str) -> Result<bool, ()>, takes: &'static str| {
-            let n = Fake::new(&rules);
-            let f = Filing {
-                keep: "keep",
-                gates: "after/ar-8",
-                priority: "high",
-                tags: "needs:cluster",
-                body: "Phase 2 of the plan /p.md: do y",
-                takes,
-                ..filing()
-            };
-            (file_story(&n, &reg(), owned, &f), n)
+        let n = Fake::new(&rules);
+        let f = Filing {
+            keep: "keep",
+            gates: "after/ar-8",
+            priority: "high",
+            tags: "needs:cluster",
+            body: "Phase 2 of the plan /p.md: do y",
+            takes,
+            ..filing()
         };
+        (file_story(&n, &reg(), owned, &f), n)
+    }
+
+    #[test]
+    fn a_phase_kept_on_a_row_in_waiting_briefs_it_and_the_next_one_to_take_it_files_its_own() {
         let (s, n) = kept(&free, "ar-3");
         assert_eq!(s.out, ["ar\thome\tar-3"], "{:?}", s.err);
         assert!(n.saw(&format!(
@@ -1229,6 +1233,21 @@ mod tests {
                 "ar:ar-3 home agent needs/cluster high"
             ]
         );
+        // NEGATIVE CONTROL: a row another phase is on, live or left on the board, is not taken twice.
+        let held = WAITING.replace(r#"["y"]"#, &format!(r#"["y","{}"]"#, taken_mark(&[])));
+        let n = Fake::new(&[("board --json", 0, held.as_str())]);
+        let got: Vec<String> = open_takes(&n, "ar-3 ar-6")
+            .into_iter()
+            .map(|t| t.0)
+            .collect();
+        assert_eq!(got, ["ar-6"]);
+        let (s, n) = kept(&|_| Ok(true), "ar-3");
+        assert_eq!(s.out, ["ar\thome\tar-9"], "{:?}", s.err);
+        assert!(!n.saw("edit ar-3"));
+    }
+
+    #[test]
+    fn a_phase_kept_on_the_board_runs_on_the_taken_row_the_others_wait_on() {
         // The row the others wait on goes first, so no two of them wait on each other: on Tasks or in Waiting.
         let (s, n) = kept(&free, "ar-5 ar-3 ar-6");
         assert_eq!(s.out, ["ar\thome\tar-3"], "{:?}", s.err);
@@ -1250,17 +1269,6 @@ mod tests {
                 "ar:ar-3 home agent after/ar-4"
             ]
         );
-        // NEGATIVE CONTROL: a row another phase is on, live or left on the board, is not taken twice.
-        let held = board.replace(r#"["y"]"#, &format!(r#"["y","{}"]"#, taken_mark(&[])));
-        let n = Fake::new(&[("board --json", 0, held.as_str())]);
-        let got: Vec<String> = open_takes(&n, "ar-3 ar-6")
-            .into_iter()
-            .map(|t| t.0)
-            .collect();
-        assert_eq!(got, ["ar-6"]);
-        let (s, n) = kept(&|_| Ok(true), "ar-3");
-        assert_eq!(s.out, ["ar\thome\tar-9"], "{:?}", s.err);
-        assert!(!n.saw("edit ar-3"));
     }
 
     #[test]
