@@ -164,12 +164,15 @@ impl Waits<'_> {
         if dep == "base" {
             return (self.after.to_string(), Vec::new());
         }
-        let (mut wait, mut pend) = (Vec::new(), Vec::new());
+        let (mut wait, mut pend, mut met) = (Vec::new(), Vec::new(), false);
         for d in dep.split(',').filter(|d| !d.is_empty()) {
             let s = (self.chain)(d);
             let landed = match self.landed_as.get(&s) {
                 // Its row is closed, so the wait is met; its item may read failed, which never releases one.
-                Some(By::Row(_)) => continue,
+                Some(By::Row(_)) => {
+                    met = true;
+                    continue;
+                }
                 Some(By::Item(slug)) => slug.clone(),
                 None => String::new(),
             };
@@ -185,6 +188,10 @@ impl Waits<'_> {
             if self.filed.contains(&s) {
                 pend.push(s);
             }
+        }
+        // With every phase before it met by a row, it is the first of the chain, so it takes --after.
+        if met && wait.is_empty() {
+            return (self.after.to_string(), pend);
         }
         (wait.join(","), pend)
     }
@@ -282,8 +289,9 @@ mod tests {
         );
         // A row unclash renamed is waited on by its own slug, not the done item's `<prefix>-p<N>`.
         assert_eq!(w.of("3", ""), ("p-p3-2".into(), vec![]));
-        // A phase its done row landed is no wait; one an item landed is waited on by that item.
-        assert_eq!(w.of("4", ""), ("".into(), vec![]));
+        // A phase its done row landed is no wait, so the next one takes --after; one an item landed is
+        // waited on by that item.
+        assert_eq!(w.of("4", ""), ("x".into(), vec![]));
         assert_eq!(w.of("4,5", ""), ("other".into(), vec![]));
     }
 }

@@ -194,22 +194,20 @@ fn titled_phases(
     filed: &str,
 ) -> Option<Vec<(String, bool)>> {
     let (_, titles) = task_brief(task, path).filter(|(phases, _)| phases == filed)?;
-    let now = placed(list?, filed, &titles);
-    let kept = now.is_none();
-    let at = now.unwrap_or_else(|| filed.to_string());
-    Some(
-        at.split_whitespace()
+    let list = list?;
+    let numbers = |kept| {
+        filed
+            .split_whitespace()
             .map(|n| (n.to_string(), kept))
-            .collect(),
-    )
-}
-
-/// The numbers the phases `filed` with `titles` sit at in the plan now, none when it lost them.
-fn placed(list: &[plan::Phase], filed: &str, titles: &str) -> Option<String> {
-    if plan::stands(list, filed, titles) {
-        return Some(filed.to_string());
+            .collect()
+    };
+    if plan::stands(list, filed, &titles) {
+        return Some(numbers(false));
     }
-    plan::titled_at(list, titles)
+    Some(match plan::titled_at(list, &titles) {
+        Some(n) => vec![(n, false)],
+        None => numbers(true),
+    })
 }
 
 /// The phases each ok close landed, by the plan's realpath.
@@ -524,9 +522,10 @@ pub(super) fn phase_rows(board: &Value, plan: &str, epic: &str) -> Vec<PhaseRow>
 }
 
 /// `(phase, row id)` of each phase a done board row landed on `plan`, whatever its item says: a peer's
-/// `failed` close can overwrite the ok one (ar-11112). Each is placed by its titles where the plan has them
-/// now; a row whose words the plan lost lands nothing, since its number is another line's, and neither does
-/// one closed on an item's word with no PR (ar-10505).
+/// `failed` close can stand for an ok one (ar-11112). Only a row with the brief add --plan wrote for this very
+/// file counts, on the line that has its exact title now: a phase skipped by mistake is work nobody does, so a
+/// number alone, a reworded line or a plan of the same name lands nothing. Neither does a row closed on an
+/// item's word with no PR (ar-10505).
 pub(super) fn rows_landed(
     board: &Value,
     plan: &str,
@@ -540,11 +539,8 @@ pub(super) fn rows_landed(
             && (!r.at("prs").items().is_empty() || !on_items_word)
     };
     for r in rows_for(board.at("done").items().iter().filter(landed), plan, epic) {
-        let at = match &r.titles {
-            Some(t) => placed(list, &r.phases, t).unwrap_or_default(),
-            None => r.phases,
-        };
-        for n in at.split_whitespace() {
+        let at = r.titles.and_then(|t| plan::titled_at(list, &t));
+        for n in at.unwrap_or_default().split_whitespace() {
             out.push((n.to_string(), r.id.clone()));
         }
     }
@@ -737,19 +733,30 @@ mod tests {
         assert_eq!(at("done", &brief("1", "the reader")), on("1"));
         assert_eq!(at("done", &brief("2", "port the writer")), on("3"));
         assert_eq!(at("done", &brief("2", "gone")), vec![]);
-        assert_eq!(at("done", "Phase 2 of the plan /x/p.md"), on("2"));
+        // A reworded line may be other work, and a number alone says nothing of what the row did.
+        assert_eq!(at("done", &brief("3", "port the reader")), vec![]);
+        assert_eq!(
+            at("done", "found in Phase 2 of the plan /x/p.md: a log line"),
+            vec![]
+        );
+        // A plan of the same name that is gone from its path is not this one.
+        assert_eq!(
+            at("done", &brief("1", "the reader").replace("/x/", "/gone/")),
+            vec![]
+        );
         // Neither a dropped row nor one that only cites the plan lands a phase.
         assert_eq!(at("dropped", &brief("1", "the reader")), vec![]);
         assert_eq!(at("done", "see /x/p.md"), vec![]);
         // Closed on its item's word alone, with no PR, it did no phase work (ar-10505).
         let closed = |prs: &str| {
             let b = format!(
-                r#"{{"done":[{{"id":"ar-1","state":"done","marker":"id:ar-1 done:2026-12-21 item:p-p2","prs":[{prs}],"details":["Phase 2 of the plan /x/p.md"]}}]}}"#
+                r#"{{"done":[{{"id":"ar-1","state":"done","marker":"id:ar-1 done:2026-12-21 item:p-p2","prs":[{prs}],"details":["{}"]}}]}}"#,
+                brief("1", "the reader")
             );
             rows_landed(&json::parse(&b).unwrap(), "/x/p.md", "", &list)
         };
         assert_eq!(closed(""), vec![]);
-        assert_eq!(closed(r#""o/r#2""#), on("2"));
+        assert_eq!(closed(r#""o/r#2""#), on("1"));
     }
 
     #[test]

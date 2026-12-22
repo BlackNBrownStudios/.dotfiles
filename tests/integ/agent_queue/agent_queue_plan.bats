@@ -1101,6 +1101,12 @@ recut_brief() { printf 'Phase %s of the plan %s: %s. Read the plan whole, then d
   run "$AQ" add --plan "$P" --project level --priority normal --dry-run
   assert_success
   assert_output --partial "kept merged-p2 on its board row lv-8"
+  # So does one whose words moved onto the phase when a line went in above: it takes the line, not dropped.
+  done_board "$(jq -nc --arg d "$(recut_brief "$P" 1 "port the reader")" '[{project: "level", owner: "agent", id: "lv-8", state: "open", section: "tasks", tags: [], text: "lv-8", details: [$d]}]')"
+  run "$AQ" add --plan "$P" --project level --priority normal --dry-run
+  assert_success
+  assert_output --partial "kept merged-p2 on its board row lv-8"
+  refute_output --partial "would drop row lv-8"
   done_board '[]'
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" add --plan "$P" --project level --priority normal

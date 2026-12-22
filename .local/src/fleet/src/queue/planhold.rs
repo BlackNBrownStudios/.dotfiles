@@ -344,12 +344,12 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// The phases a done board row landed. One an open or started row holds is left to that row, since it
-    /// was filed again on purpose (--repeat).
+    /// The phases a done board row landed. One an open or started row holds, or a queued one whose words moved
+    /// onto it, is left to that row or item, since it was filed again on purpose (--repeat).
     fn landed_rows(&mut self, pepic: &str) {
         let Some(b) = &self.board else { return };
         for (n, id) in planscan::rows_landed(b, &self.planf, pepic, &self.list) {
-            if !self.rowph.values().any(|ph| word_in(ph, &n)) {
+            if !self.rowph.values().any(|ph| word_in(ph, &n)) && !self.moved_onto(&n) {
                 self.landed.entry(n).or_insert(By::Row(id));
             }
         }
