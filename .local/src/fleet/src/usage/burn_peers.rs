@@ -9,8 +9,8 @@ use crate::json::{self, Value};
 use super::burn_scan::{COUNTERS, SUMS};
 // measured: the previous scanner took 26s and 39s on two peers for seven days, 2026-12-16.
 // The existing peer deadline is one minute plus twenty seconds per day, shared with roster lookup.
-const PEER_BASE: u64 = 60;
-const PEER_PER_DAY: f64 = 20.0;
+const PEER_BASE: u64 = 60; // mechanism: preserve the existing roster/transport deadline
+const PEER_PER_DAY: f64 = 20.0; // mechanism: scan deadline scales with the measured window work
 
 pub struct Peers {
     pending: Vec<(String, JoinHandle<std::io::Result<Output>>)>,

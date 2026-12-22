@@ -8,7 +8,6 @@ const MIX: [&str; 4] = ["investigate", "wait", "write", "reply"];
 fn obj(rows: Vec<(&str, Value)>) -> Value {
     Value::obj(rows)
 }
-use crate::json::Value::{Num as n, Str as s};
 fn context_share(a: f64, b: f64) -> Value {
     if b != 0.0 {
         rounded(a / b, 3)
@@ -20,7 +19,7 @@ fn optional(x: &str) -> Value {
     if x.is_empty() {
         Value::Null
     } else {
-        s(x.into())
+        Value::Str(x.into())
     }
 }
 fn median(v: &[f64]) -> Option<f64> {
@@ -80,7 +79,7 @@ fn cut(reg: &Groups, cost: &Value, priced: bool) -> Value {
             obj(vec![
                 (
                     "sessions",
-                    n(if priced {
+                    Value::Num(if priced {
                         f.at("sessions").f()
                     } else {
                         get("sessions")
@@ -90,8 +89,8 @@ fn cut(reg: &Groups, cost: &Value, priced: bool) -> Value {
                 ("measured", price("measured")),
                 ("estimated", price("estimated")),
                 ("billed_usd", rounded(get("cost_usd"), 2)),
-                ("cache_read", n(get("cache_read"))),
-                ("output", n(get("output"))),
+                ("cache_read", Value::Num(get("cache_read"))),
+                ("output", Value::Num(get("output"))),
             ]),
         ));
     }
@@ -111,7 +110,7 @@ fn first_context(v: &Value, origins: &BTreeMap<String, Vec<f64>>) -> Value {
         values
             .get(((values.len() as f64 * p) as usize).min(values.len().saturating_sub(1)))
             .copied()
-            .map(n)
+            .map(Value::Num)
             .unwrap_or(Value::Null)
     };
     let mut rows: Vec<_> = origins
@@ -121,7 +120,7 @@ fn first_context(v: &Value, origins: &BTreeMap<String, Vec<f64>>) -> Value {
                 k.clone(),
                 obj(vec![
                     ("sessions", json::count(v.len())),
-                    ("median", n(median(v).unwrap_or(0.0).trunc())),
+                    ("median", Value::Num(median(v).unwrap_or(0.0).trunc())),
                 ]),
             )
         })
@@ -137,7 +136,9 @@ fn first_context(v: &Value, origins: &BTreeMap<String, Vec<f64>>) -> Value {
         ("p10", q(0.1)),
         (
             "median",
-            median(&values).map(|v| n(v.trunc())).unwrap_or(Value::Null),
+            median(&values)
+                .map(|v| Value::Num(v.trunc()))
+                .unwrap_or(Value::Null),
         ),
         ("p90", q(0.9)),
         ("by_origin", Value::Obj(rows)),
@@ -196,7 +197,7 @@ fn hand_to_compact(acc: &Value, start: f64, end: f64) -> Value {
                 if v.len() % 2 == 0 {
                     rounded(x, 1)
                 } else {
-                    n(x)
+                    Value::Num(x)
                 }
             })
             .unwrap_or(Value::Null)
@@ -207,10 +208,13 @@ fn hand_to_compact(acc: &Value, start: f64, end: f64) -> Value {
         ("continued", json::count(continued)),
         ("prompts_median", med(&prompts)),
         ("responses_median", med(&responses)),
-        ("prompts", Value::Arr(prompts.into_iter().map(n).collect())),
+        (
+            "prompts",
+            Value::Arr(prompts.into_iter().map(Value::Num).collect()),
+        ),
         (
             "responses",
-            Value::Arr(responses.into_iter().map(n).collect()),
+            Value::Arr(responses.into_iter().map(Value::Num).collect()),
         ),
     ])
 }
@@ -252,7 +256,12 @@ fn session_models(v: &Value) -> Value {
     }
     let mut models: Vec<_> = models.into_iter().collect();
     models.sort_by(|(_, a), (_, b)| b.total_cmp(a));
-    Value::Obj(models.into_iter().map(|(k, v)| (k, n(v))).collect())
+    Value::Obj(
+        models
+            .into_iter()
+            .map(|(k, v)| (k, Value::Num(v)))
+            .collect(),
+    )
 }
 #[derive(Default)]
 struct Tally {
@@ -330,32 +339,33 @@ fn session_row(
     obj(vec![
         (
             "project",
-            s(if project.is_empty() { "?" } else { project }.into()),
+            Value::Str(if project.is_empty() { "?" } else { project }.into()),
         ),
         ("cost_usd", c.map(|c| rounded(c, 2)).unwrap_or(Value::Null)),
-        ("origin", s(origin.into())),
+        ("origin", Value::Str(origin.into())),
         ("kind", kind),
         (
             "item",
-            item.map(|i| s(i.slug.clone())).unwrap_or(Value::Null),
+            item.map(|i| Value::Str(i.slug.clone()))
+                .unwrap_or(Value::Null),
         ),
         (
             "size",
             item.map(|i| optional(&i.size)).unwrap_or(Value::Null),
         ),
         ("models", session_models(v)),
-        ("subagent_turns", n(v.at("subagent_turns").f())),
-        ("turns", n(v.at("turns").f())),
-        ("context", n(v.at("context").f())),
+        ("subagent_turns", Value::Num(v.at("subagent_turns").f())),
+        ("turns", Value::Num(v.at("turns").f())),
+        ("context", Value::Num(v.at("context").f())),
         (
             "mix",
-            obj(MIX.iter().map(|k| (*k, n(v.at(k).f()))).collect()),
+            obj(MIX.iter().map(|k| (*k, Value::Num(v.at(k).f()))).collect()),
         ),
         (
             "wait_share",
             context_share(v.at("wait_context").f(), v.at("context").f()),
         ),
-        ("compactions", n(v.at("compactions").f())),
+        ("compactions", Value::Num(v.at("compactions").f())),
         ("first_turn_context", v.at("first_turn_context").clone()),
         (
             "cost_per_merged_pr",
@@ -433,7 +443,7 @@ fn rollup(
             .into_iter()
             .flatten()
             .cloned()
-            .map(s)
+            .map(|s| Value::Str(s.into()))
             .collect();
         let c = usd.get(sid.as_str()).and_then(|v| v.as_f64());
         let (origin, item) = src::origin(sid, acc.at("meta"), items, passes);
@@ -444,7 +454,7 @@ fn rollup(
             .items()
             .first()
             .cloned()
-            .unwrap_or_else(|| s("subagent".into()));
+            .unwrap_or_else(|| Value::Str("subagent".into()));
         sessions.push((sid.clone(), session_row(v, r, c, origin, item, kind, sp)));
     }
     sort_sessions(&mut sessions, sort);
@@ -470,7 +480,10 @@ fn request_parts(acc: &Value) -> (Value, Value) {
     kinds.sort_by(|(_, a), (_, b)| b.f().total_cmp(&a.f()));
     if let Value::Obj(kv) = &mut every {
         kv.push(("by_kind".into(), Value::Obj(kinds)));
-        kv.push(("unrecorded".into(), n(acc.at("every_unrecorded").f())));
+        kv.push((
+            "unrecorded".into(),
+            Value::Num(acc.at("every_unrecorded").f()),
+        ));
     }
     (first.summary(None), every)
 }
@@ -484,7 +497,10 @@ fn kinds(acc: &Value) -> Value {
     if let Value::Obj(rows) = &mut kinds {
         for (k, v) in rows {
             if let Value::Obj(kv) = v {
-                kv.push(("sessions".into(), n(acc.at("kind_files").at(k).len())));
+                kv.push((
+                    "sessions".into(),
+                    Value::Num(acc.at("kind_files").at(k).len()),
+                ));
             }
         }
     }
@@ -502,8 +518,8 @@ fn turn_mix(acc: &Value) -> Value {
             (
                 *k,
                 obj(vec![
-                    ("turns", n(v.at("turns").f())),
-                    ("context", n(v.at("context").f())),
+                    ("turns", Value::Num(v.at("turns").f())),
+                    ("context", Value::Num(v.at("context").f())),
                     ("share", context_share(v.at("turns").f(), turns)),
                 ]),
             )
@@ -528,8 +544,14 @@ impl Report<'_> {
             .map(Value::text)
             .collect();
         obj(vec![
-            ("start", s(crate::clock::local_minute(self.start as i64))),
-            ("end", s(crate::clock::local_minute(self.end as i64))),
+            (
+                "start",
+                Value::Str(crate::clock::local_minute(self.start as i64)),
+            ),
+            (
+                "end",
+                Value::Str(crate::clock::local_minute(self.end as i64)),
+            ),
             ("transcripts", json::count(paths.len())),
         ])
     }
@@ -555,7 +577,12 @@ impl Report<'_> {
             ("window", self.window()),
             ("peers", self.acc.at("peers").clone()),
             ("cost", self.cost()),
-            ("cost_error", self.error.map(s).unwrap_or(Value::Null)),
+            (
+                "cost_error",
+                self.error
+                    .map(|s| Value::Str(s.into()))
+                    .unwrap_or(Value::Null),
+            ),
             ("fleet_cost", self.cost.clone()),
             (
                 "registry",
@@ -582,7 +609,7 @@ impl Report<'_> {
                     &["turns", "input", "output", "cache_write", "cache_read"],
                 ),
             ),
-            ("context_tokens", n(self.context)),
+            ("context_tokens", Value::Num(self.context)),
             ("merged_prs", json::count(src.prs)),
             ("per_merged_pr", self.per_pr()),
         ])
@@ -593,7 +620,7 @@ impl Report<'_> {
             (
                 "context",
                 if count > 0 {
-                    n((self.context / count as f64).floor())
+                    Value::Num((self.context / count as f64).floor())
                 } else {
                     Value::Null
                 },
@@ -626,8 +653,8 @@ impl Report<'_> {
             (
                 "waits",
                 obj(vec![
-                    ("calls", n(acc.at("wait_calls").f())),
-                    ("context", n(acc.at("wait_ctx").f())),
+                    ("calls", Value::Num(acc.at("wait_calls").f())),
+                    ("context", Value::Num(acc.at("wait_ctx").f())),
                     ("share", context_share(acc.at("wait_ctx").f(), self.context)),
                 ]),
             ),
@@ -651,7 +678,7 @@ impl Report<'_> {
                 "turns_by_trigger",
                 ordered_counters(acc, "trigger", "context", &["turns", "context"]),
             ),
-            ("compactions", n(acc.at("compactions").f())),
+            ("compactions", Value::Num(acc.at("compactions").f())),
             (
                 "hand_to_compact",
                 hand_to_compact(acc, self.start, self.end),
@@ -947,10 +974,18 @@ mod tests {
             ("run".into(), vec![8.0, 9.0]),
             ("plan".into(), vec![2.0, 3.0]),
         ]);
-        let v = first_context(&Value::Arr(vec![n(8.0), n(9.0), n(2.0), n(3.0)]), &origins);
-        assert_eq!(v.at("median"), n(5.0));
+        let v = first_context(
+            &Value::Arr(vec![
+                Value::Num(8.0),
+                Value::Num(9.0),
+                Value::Num(2.0),
+                Value::Num(3.0),
+            ]),
+            &origins,
+        );
+        assert_eq!(v.at("median"), Value::Num(5.0));
         assert_eq!(members(v.at("by_origin"))[0].0, "plan");
-        assert_eq!(v.at("by_origin").at("plan").at("median"), n(2.0));
+        assert_eq!(v.at("by_origin").at("plan").at("median"), Value::Num(2.0));
     }
     #[test]
     fn unavailable_fleet_cost_keeps_registry_bill_but_never_headline_dollars() {
@@ -960,17 +995,23 @@ mod tests {
         )]);
         let unknown = cut(&groups, &Value::Null, false);
         assert_eq!(unknown.at("a").at("cost_usd"), Value::Null);
-        assert_eq!(unknown.at("a").at("billed_usd"), n(40.0));
+        assert_eq!(unknown.at("a").at("billed_usd"), Value::Num(40.0));
         let cost = json::parse(r#"{"a":{"usd":4,"measured":4,"sessions":2}}"#).unwrap();
-        assert_eq!(cut(&groups, &cost, true).at("a").at("cost_usd"), n(4.0));
+        assert_eq!(
+            cut(&groups, &cost, true).at("a").at("cost_usd"),
+            Value::Num(4.0)
+        );
     }
     #[test]
     fn hand_compaction_excludes_continuations_and_fleet_tasks() {
         let acc = json::parse(r#"{"meta":{"a":[],"b":[],"c":[]},"h2c":{"/p/a.jsonl":[3,4,50,false,"cli","hello"],"/p/b.jsonl":[9,9,50,true,"cli","hello"],"/p/c.jsonl":[9,9,50,false,"sdk-cli","hello"]}}"#).unwrap();
         let h = hand_to_compact(&acc, 0.0, 100.0);
-        assert_eq!(h.at("sessions"), n(1.0));
-        assert_eq!(h.at("continued"), n(1.0));
-        assert_eq!(h.at("prompts_median"), n(3.0));
-        assert_eq!(hand_to_compact(&acc, 60.0, 100.0).at("compacted"), n(0.0));
+        assert_eq!(h.at("sessions"), Value::Num(1.0));
+        assert_eq!(h.at("continued"), Value::Num(1.0));
+        assert_eq!(h.at("prompts_median"), Value::Num(3.0));
+        assert_eq!(
+            hand_to_compact(&acc, 60.0, 100.0).at("compacted"),
+            Value::Num(0.0)
+        );
     }
 }
