@@ -123,7 +123,7 @@ fn pending_count(root: &Path, key: &str, now: u64) -> usize {
 
 /// Home's Question count, the one every surface shows, `?` when it cannot be read (ar-4395).
 fn fleet_figure() -> String {
-    crate::output(
+    crate::proc::output(
         std::process::Command::new("hub-figure")
             .arg("needs_question")
             .stderr(std::process::Stdio::null()),

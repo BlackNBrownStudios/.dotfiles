@@ -35,12 +35,12 @@ mod tests {
 
     #[test]
     fn a_bad_call_is_the_usage_error_before_any_read() {
-        assert_eq!(code(&[]), crate::EX_USAGE);
-        assert_eq!(code(&["bogus"]), crate::EX_USAGE);
-        assert_eq!(code(&["mode", "x"]), crate::EX_USAGE);
-        assert_eq!(code(&["level", "x"]), crate::EX_USAGE);
-        assert_eq!(code(&["scale"]), crate::EX_USAGE);
-        assert_eq!(code(&["scale", "DISPATCH_MAX_LOAD"]), crate::EX_USAGE);
-        assert_eq!(code(&["scale", "A", "1", "B"]), crate::EX_USAGE);
+        assert_eq!(code(&[]), crate::proc::EX_USAGE);
+        assert_eq!(code(&["bogus"]), crate::proc::EX_USAGE);
+        assert_eq!(code(&["mode", "x"]), crate::proc::EX_USAGE);
+        assert_eq!(code(&["level", "x"]), crate::proc::EX_USAGE);
+        assert_eq!(code(&["scale"]), crate::proc::EX_USAGE);
+        assert_eq!(code(&["scale", "DISPATCH_MAX_LOAD"]), crate::proc::EX_USAGE);
+        assert_eq!(code(&["scale", "A", "1", "B"]), crate::proc::EX_USAGE);
     }
 }

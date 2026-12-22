@@ -41,7 +41,7 @@ fn stdout_of(argv: &[&str]) -> Option<String> {
     cmd.args(&argv[1..])
         .stdin(Stdio::null())
         .stderr(Stdio::null());
-    let out = crate::output(&mut cmd).ok()?;
+    let out = crate::proc::output(&mut cmd).ok()?;
     out.status.success().then(|| {
         String::from_utf8(out.stdout)
             .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())

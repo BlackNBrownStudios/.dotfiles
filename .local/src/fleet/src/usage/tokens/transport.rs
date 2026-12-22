@@ -18,7 +18,7 @@ pub(super) fn run_json(
     cmd.arg(timeout.to_string())
         .args(&argv)
         .stdin(Stdio::null());
-    let output = crate::output(&mut cmd).map_err(|why| format!("{}: {why}", argv[0]))?;
+    let output = crate::proc::output(&mut cmd).map_err(|why| format!("{}: {why}", argv[0]))?;
     let code = output.status.code().unwrap_or(1);
     if code == 124 {
         return Err(format!("{}: timed out after {timeout} seconds", argv[0]));

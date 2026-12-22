@@ -11,7 +11,7 @@ use std::process::{Child, Command, Stdio};
 /// This tool started with `args`, its output this one's.
 fn own(args: &[&str]) -> std::io::Result<Child> {
     let mut cmd = Command::new(crate::front::own_exe()?);
-    crate::spawn(cmd.args(args).stdin(Stdio::null()))
+    crate::proc::spawn(cmd.args(args).stdin(Stdio::null()))
 }
 
 /// What `ask` runs, and where a failure leaves it.

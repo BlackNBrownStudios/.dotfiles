@@ -20,7 +20,10 @@ use super::reads::setting;
 use super::{cli, items, phaseresolve, store};
 use crate::call::Call;
 use crate::json::{self, Value};
-use crate::{clock, output, status};
+use crate::{
+    clock,
+    proc::{output, status},
+};
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, Write};

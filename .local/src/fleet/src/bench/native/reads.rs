@@ -205,7 +205,7 @@ const HOLDER_SH: &str = r#"case $1 in /*) f=$1 ;; *) f=$HOME/$1 ;; esac; [ -r "$
 fn holder_ingest(holder: &str, record: &str) -> Option<Vec<u8>> {
     let home = format!("{}/", agent_core::session::home().display());
     let rel = record.strip_prefix(&home).unwrap_or(record);
-    let out = crate::output(
+    let out = crate::proc::output(
         Command::new("fleet-host-run")
             .args([holder, "sh", "-c", HOLDER_SH, "ingest-record", rel, ""])
             .stdin(Stdio::null())

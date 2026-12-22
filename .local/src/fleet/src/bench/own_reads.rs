@@ -79,7 +79,7 @@ fn dispatch_fill() -> Answer {
     let Ok(entry) = dispatch::verbs::bash_entry() else {
         return (127, String::new());
     };
-    crate::code_and_out(
+    crate::proc::code_and_out(
         Command::new(entry)
             .args(["fill", "--dry-run", "--json"])
             .stdin(Stdio::null())

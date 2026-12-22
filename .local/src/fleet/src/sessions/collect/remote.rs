@@ -99,7 +99,7 @@ fn start<'s>(
     roster_json: &str,
 ) -> std::io::Result<Peer<'s>> {
     let t0 = Instant::now();
-    let mut ch = crate::spawn(
+    let mut ch = crate::proc::spawn(
         Command::new(bin)
             .arg(name)
             .env("FLEET_HOSTS_JSON", roster_json)

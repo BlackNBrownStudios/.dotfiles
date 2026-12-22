@@ -104,7 +104,7 @@ pub fn tmux_read(server: &str, args: &[&str]) -> Option<String> {
 
 /// A tmux command whose output goes where the caller's goes; whether it succeeded.
 pub fn tmux_do(server: &str, args: &[&str]) -> bool {
-    crate::status(&mut tmux_cmd(server, args)).is_ok_and(|s| s.success())
+    crate::proc::status(&mut tmux_cmd(server, args)).is_ok_and(|s| s.success())
 }
 
 pub fn capture(server: &str, pane: &str) -> String {
@@ -167,7 +167,7 @@ pub fn bridge_rc_out(
     envs: &[(&str, &str)],
 ) -> Option<(i32, String)> {
     use std::os::unix::process::ExitStatusExt;
-    let out: Output = crate::output(
+    let out: Output = crate::proc::output(
         bridge_cmd(lib, func, args)
             .envs(envs.iter().copied())
             .stderr(Stdio::inherit()),
@@ -185,7 +185,7 @@ pub fn bridge_rc_out(
 
 /// `func args...` of the bash lib, its output the caller's; whether it succeeded.
 pub fn bridge_run(lib: &Path, func: &str, args: &[&str]) -> bool {
-    crate::status(&mut bridge_cmd(lib, func, args)).is_ok_and(|s| s.success())
+    crate::proc::status(&mut bridge_cmd(lib, func, args)).is_ok_and(|s| s.success())
 }
 
 /// Take the pane out of any tmux mode before keys are typed into it (tmux-pane.sh in the shared
@@ -580,7 +580,7 @@ pub fn record(key: &str, msg: &str, action: Option<&str>, sid: &str) {
         String::new()
     };
     let by = if by.is_empty() { pwd_base() } else { by };
-    let _ = crate::status(
+    let _ = crate::proc::status(
         Command::new("agent-notify")
             .args([
                 "-p",

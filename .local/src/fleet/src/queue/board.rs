@@ -147,7 +147,7 @@ pub fn read_with(notes: &str, profile: &str, ids: &[String], flags: &[&str]) -> 
     for id in ids {
         cmd.args(["--id", id]);
     }
-    let out = crate::output(cmd.stdin(Stdio::null()).stderr(Stdio::null())).ok()?;
+    let out = crate::proc::output(cmd.stdin(Stdio::null()).stderr(Stdio::null())).ok()?;
     if !out.status.success() || out.stdout.is_empty() {
         return None;
     }

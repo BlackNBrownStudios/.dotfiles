@@ -6,7 +6,7 @@
 //! capped at calls.sh's CALLS_RAW_MAX.
 
 use crate::json::{self, Value};
-use crate::var;
+use crate::proc::var;
 use std::io::Write;
 use std::path::PathBuf;
 

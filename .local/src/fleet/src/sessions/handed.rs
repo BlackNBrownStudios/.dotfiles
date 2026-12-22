@@ -171,7 +171,7 @@ pub fn superseded_here(q: &str, slug: &str, dir: &str, paths: &str, head_at: &st
 /// fleet-worker-panel.sh's `ahead_paths <dir> <base>`: the files `dir`'s branch holds ahead of the
 /// base. A bridge until that lib is ported: one home for the rule the panel and the row share.
 fn ahead_paths(lib: &str, dir: &str, base: &str) -> String {
-    crate::output(
+    crate::proc::output(
         Command::new("bash")
             .args([
                 "-c",

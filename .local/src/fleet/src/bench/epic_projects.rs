@@ -113,7 +113,7 @@ fn roadmaps(cmd: &str, rows: &[(String, String, String)]) -> Vec<Option<Value>> 
 fn roadmap(cmd: &str, project: &str) -> Option<Value> {
     let w = words(cmd);
     let (prog, args) = w.split_first()?;
-    let o = crate::output(
+    let o = crate::proc::output(
         Command::new(prog)
             .args(args)
             .args([project, "--json"])

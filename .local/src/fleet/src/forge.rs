@@ -19,7 +19,7 @@
 //! stdin when the caller already holds one (fleet_forge sends bash's SO_FORGEJO_TOKEN there, so it is
 //! in no environment), else forgejo-token beside this checkout.
 
-use crate::EX_USAGE;
+use crate::proc::EX_USAGE;
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 

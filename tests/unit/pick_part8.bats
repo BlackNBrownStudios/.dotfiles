@@ -5,13 +5,17 @@
 bats_require_minimum_version 1.5.0
 load 'pick'
 
-@test "a change to the fleet crate's lib.rs, build.rs or a dependency rebuilds every front; a sessions module only fleet-sessions and fleet-bench, which reads sessions::runs (the review pass, P244, and the reds, P247), and shepherd::close only the shepherd and fleet-bench, which names shepherd::kept, since acct stopped reaching it (P170)" {
+@test "a change to the fleet crate's front.rs, build.rs or a dependency rebuilds every front, and its lib.rs, which only declares modules, none; a sessions module only fleet-sessions and fleet-bench, which reads sessions::runs (the review pass, P244, and the reds, P247), and shepherd::close only the shepherd and fleet-bench, which names shepherd::kept, since acct stopped reaching it (P170)" {
   assert_fleet_fronts <<'EOF2'
-.local/src/fleet/src/lib.rs|.local/bin/agent-ask .local/bin/agent-core .local/bin/agent-land .local/bin/agent-queue .local/bin/agent-usage .local/bin/agentctl-session-outcomes .local/bin/claude-acct .local/bin/day-log .local/bin/fleet-bench .local/bin/fleet-dispatch .local/bin/fleet-forge .local/bin/fleet-sessions .local/bin/fleet-shepherd
+.local/src/fleet/src/front.rs|.local/bin/agent-ask .local/bin/agent-core .local/bin/agent-land .local/bin/agent-queue .local/bin/agent-usage .local/bin/agentctl-session-outcomes .local/bin/claude-acct .local/bin/day-log .local/bin/fleet-bench .local/bin/fleet-dispatch .local/bin/fleet-forge .local/bin/fleet-sessions .local/bin/fleet-shepherd
 .local/src/fleet/build.rs|.local/bin/agent-ask .local/bin/agent-core .local/bin/agent-land .local/bin/agent-queue .local/bin/agent-usage .local/bin/agentctl-session-outcomes .local/bin/claude-acct .local/bin/day-log .local/bin/fleet-bench .local/bin/fleet-dispatch .local/bin/fleet-forge .local/bin/fleet-sessions .local/bin/fleet-shepherd
 .local/src/fleet/src/bench/reds.rs .local/src/agent-core/src/lib.rs|.local/bin/agent-ask .local/bin/agent-core .local/bin/agent-land .local/bin/agent-queue .local/bin/agent-usage .local/bin/agentctl-session-outcomes .local/bin/claude-acct .local/bin/day-log .local/bin/fleet-bench .local/bin/fleet-dispatch .local/bin/fleet-forge .local/bin/fleet-sessions .local/bin/fleet-shepherd
 .local/src/fleet/src/sessions/git.rs|.local/bin/fleet-bench .local/bin/fleet-sessions
 .local/src/fleet/src/shepherd/close.rs|.local/bin/fleet-bench .local/bin/fleet-shepherd
 .local/src/fleet/src/core_cli/session.rs|.local/bin/agent-core .local/bin/fleet-bench .local/bin/fleet-shepherd
 EOF2
+  # Red when code goes into fleet's lib.rs: move it to a module of its own.
+  PICK_CHANGED=.local/src/fleet/src/lib.rs run --separate-stderr "$SUBJECT" integ HEAD
+  assert_success
+  [[ "$stderr" != *rebuilds* && "$stderr" != *full:* ]] || fail "stderr: $stderr"
 }

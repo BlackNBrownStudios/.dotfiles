@@ -19,7 +19,7 @@ use crate::call::{need, say, Call};
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::switches::off_why;
-use crate::{row_tags, var};
+use crate::{proc::var, row_tags};
 use agent_core::sheet_rows::row_id;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};

@@ -232,7 +232,7 @@ fn launcher(ctx: &Ctx, id: &str, model: &str, acct: &str, tail: &str) -> String 
 /// shepherd (2026-11-20). A value systemd prints escaped (`$'...'`) is left out. False only when
 /// there is no user manager to read.
 fn ensure_session(ctx: &Ctx) -> bool {
-    if agent_core::tmux::has_session(&ctx.server, &ctx.session, crate::status) {
+    if agent_core::tmux::has_session(&ctx.server, &ctx.session, crate::proc::status) {
         return true;
     }
     let ensure = ["ensure", ctx.server.as_str(), ctx.session.as_str()];
@@ -336,7 +336,7 @@ fn open_pane(ctx: &Ctx, pane: &str, cmd: &str) -> String {
     };
     if !pane.is_empty() {
         let mut c = tmux(ctx, &["respawn-pane", "-k", "-t", &pane, "-c", &cwd, cmd]);
-        let ok = crate::status(c.stdin(Stdio::null())).is_ok_and(|s| s.success());
+        let ok = crate::proc::status(c.stdin(Stdio::null())).is_ok_and(|s| s.success());
         return if ok { pane } else { String::new() };
     }
     let at = format!("={}:", ctx.session);
@@ -358,7 +358,7 @@ fn open_pane(ctx: &Ctx, pane: &str, cmd: &str) -> String {
             cmd,
         ],
     );
-    match crate::output(c.stdin(Stdio::null()).stderr(Stdio::inherit())) {
+    match crate::proc::output(c.stdin(Stdio::null()).stderr(Stdio::inherit())) {
         Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)
             .trim_end_matches('\n')
             .to_string(),

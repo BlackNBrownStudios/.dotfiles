@@ -356,7 +356,7 @@ fn description(p: &str, item: &str, pane: Option<u32>, spid: &str) -> String {
 /// itself, and a scope it fails to start (a name a leftover scope still holds, a manager that
 /// refuses it) would then start no session at all.
 fn start_scope(unit: &str, pid: u32, d: &str) -> bool {
-    crate::status(
+    crate::proc::status(
         Command::new("busctl")
             .args(scope_args(unit, pid, d))
             .stdout(Stdio::null()),

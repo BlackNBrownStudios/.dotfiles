@@ -304,9 +304,9 @@ mod tests {
 
     #[test]
     fn a_bad_call_is_the_usage_error() {
-        assert_eq!(code(&[]), crate::EX_USAGE);
-        assert_eq!(code(&["--as", "x"]), crate::EX_USAGE);
-        assert_eq!(code(&["set", "a"]), crate::EX_USAGE);
+        assert_eq!(code(&[]), crate::proc::EX_USAGE);
+        assert_eq!(code(&["--as", "x"]), crate::proc::EX_USAGE);
+        assert_eq!(code(&["set", "a"]), crate::proc::EX_USAGE);
     }
 
     #[test]

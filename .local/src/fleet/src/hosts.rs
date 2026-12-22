@@ -194,7 +194,7 @@ fn due(stamp: &Path, t: &Timing) -> bool {
 pub fn fetch_into(hc: &str, rf: &str, secs: u64) -> bool {
     let st = stamp(hc);
     let (remote, branch) = rf.split_once('/').unwrap_or((rf, rf));
-    let ok = crate::status(
+    let ok = crate::proc::status(
         Command::new("timeout")
             .arg(secs.to_string())
             .args([
@@ -295,7 +295,7 @@ pub fn text(cfg: &Cfg) -> Option<String> {
             return None;
         }
     }
-    let out = crate::output(
+    let out = crate::proc::output(
         Command::new("git")
             .args(["-C", &hc, "show", &format!("{rf}:ansible/inventory.yml")])
             .stdin(Stdio::null())
@@ -725,7 +725,7 @@ pub fn ssh_why(host: &str, err: &str, group: &str, agent: impl FnOnce() -> i32) 
 
 /// `ssh-add -l`'s exit status; 2 (no agent) when it cannot run.
 pub fn agent_state() -> i32 {
-    crate::status(
+    crate::proc::status(
         Command::new("ssh-add")
             .arg("-l")
             .stdin(Stdio::null())
@@ -808,7 +808,7 @@ mod tests {
 
     #[test]
     fn host_name_is_what_uname_prints() {
-        let out = crate::output(Command::new("uname").arg("-n")).unwrap();
+        let out = crate::proc::output(Command::new("uname").arg("-n")).unwrap();
         let name = String::from_utf8_lossy(&out.stdout).trim().to_string();
         assert!(!name.is_empty());
         assert_eq!(host_name(), name);

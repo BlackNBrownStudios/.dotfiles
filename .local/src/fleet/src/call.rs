@@ -1,7 +1,7 @@
 //! The call a `store` front parses: an op, its words and its `--flag value` pairs. Each tool's
 //! `cli` adds what its ops read (the flags it refuses, the values it needs) as methods of its own.
 
-pub use crate::{EX_TEMPFAIL, EX_USAGE};
+pub use crate::proc::{EX_TEMPFAIL, EX_USAGE};
 use std::io::Write;
 
 /// A call's flags and words. Every flag but the switches takes one value; a repeated flag keeps

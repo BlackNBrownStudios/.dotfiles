@@ -169,7 +169,7 @@ pub fn sibling_pr(p: &Pass, dir: &str, prs: &str) -> Option<String> {
 
 /// `gh pr view N --repo R --json statusCheckRollup,headRefOid`, when it answers with a PR.
 fn gh_view(repo: &str, n: &str) -> Option<String> {
-    let o = crate::output(
+    let o = crate::proc::output(
         Command::new("gh")
             .args(["pr", "view", n, "--repo", repo])
             .args(["--json", "statusCheckRollup,headRefOid"])
@@ -188,7 +188,7 @@ fn gh_view(repo: &str, n: &str) -> Option<String> {
 /// pr-ci.sh's CI_JQ `ci` of a `gh pr view` answer: PASS, FAIL, PENDING or NONE. A bridge until that
 /// lib is ported: the verdict rule stays in the one place every bash tool reads it from.
 fn ci_of(lib: &str, view: &str) -> String {
-    let mut child = match crate::spawn(
+    let mut child = match crate::proc::spawn(
         Command::new("bash")
             .args(["-c", r#". "$1" && jq -r "$CI_JQ ci""#, "_", lib])
             .stdin(Stdio::piped())

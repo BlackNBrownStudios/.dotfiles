@@ -18,7 +18,7 @@ pub(crate) fn sync_after(dir: &std::path::Path) {
     {
         return;
     }
-    let _ = crate::status(
+    let _ = crate::proc::status(
         std::process::Command::new("store-sync")
             .args(["--now", "--bg"])
             .env("AGENT_STORE_HOOK", "1")

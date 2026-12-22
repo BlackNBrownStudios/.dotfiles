@@ -170,8 +170,8 @@ pub(super) fn gh(args: &[String], input: Option<&[u8]>, pr: &Pr) -> Result<Vec<u
     cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
     reaped(&mut cmd, pr);
     let out = match input {
-        None => crate::output(cmd.stdin(Stdio::null())),
-        Some(b) => crate::spawn(cmd.stdin(Stdio::piped())).and_then(|mut child| {
+        None => crate::proc::output(cmd.stdin(Stdio::null())),
+        Some(b) => crate::proc::spawn(cmd.stdin(Stdio::piped())).and_then(|mut child| {
             if let Some(mut w) = child.stdin.take() {
                 w.write_all(b)?;
             }
@@ -801,10 +801,10 @@ fn head_checks(pr: &Pr, sha: &str) -> i32 {
 /// Wait `secs`: agent-land's one sleep. `AGENT_LAND_SLEEP` is a test's program run with them in its place, so a
 /// suite reads the waits and moves AGENT_LAND_CLOCK without spending them.
 pub(super) fn pause(secs: u64) {
-    match crate::var("AGENT_LAND_SLEEP") {
+    match crate::proc::var("AGENT_LAND_SLEEP") {
         stand_in if stand_in.is_empty() => std::thread::sleep(Duration::from_secs(secs)),
         stand_in => {
-            let _ = crate::status(Command::new(stand_in).arg(secs.to_string()));
+            let _ = crate::proc::status(Command::new(stand_in).arg(secs.to_string()));
         }
     }
 }

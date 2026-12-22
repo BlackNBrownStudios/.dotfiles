@@ -125,7 +125,7 @@ pub fn verb(name: &str, args: &[String]) -> i32 {
             eprintln!("{}", r.text);
             r.code
         }
-        None => crate::EX_USAGE,
+        None => crate::proc::EX_USAGE,
     }
 }
 

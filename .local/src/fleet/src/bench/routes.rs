@@ -204,7 +204,7 @@ impl Ctx {
     /// watch_row_ok's `notes row parse` of `<row>: x`: whether it reads back as that row; `None` when
     /// notes could not answer.
     fn row_parse(&self, row: &str) -> Option<bool> {
-        let mut child = crate::spawn(
+        let mut child = crate::proc::spawn(
             Command::new(&self.notes)
                 .args(["row", "parse"])
                 .stdin(Stdio::piped())

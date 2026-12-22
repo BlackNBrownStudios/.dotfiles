@@ -29,7 +29,7 @@ pub fn land(pr: &str, slug: &str) -> i32 {
             return EX_CONFIG;
         }
     };
-    let ran = crate::status(
+    let ran = crate::proc::status(
         Command::new(&entry)
             .args([pr, "--item", slug, "--ran-checks"])
             .stdin(Stdio::null()),

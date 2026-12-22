@@ -158,7 +158,7 @@ fn cost(clone: &str, base: &str, day: &Day) -> Result<Value, String> {
     if !script.is_file() {
         return Err(format!("no scripts/ci/ci-cost.py on {from}"));
     }
-    let cache = match crate::var("DAYLOG_CI_CACHE") {
+    let cache = match crate::proc::var("DAYLOG_CI_CACHE") {
         c if c.is_empty() => agent_core::session::home().join(".cache/day-log/ci-cost"),
         c => PathBuf::from(c),
     };

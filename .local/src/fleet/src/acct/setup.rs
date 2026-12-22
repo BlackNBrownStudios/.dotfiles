@@ -109,7 +109,7 @@ pub fn scrape_token(screen: &[u8]) -> Option<String> {
 fn read_hidden() -> String {
     print!("   token not read from the screen; paste it (hidden): ");
     let _ = std::io::stdout().flush();
-    let t = crate::output(
+    let t = crate::proc::output(
         Command::new("bash")
             .args(["-c", "read -rs t; printf %s \"$t\""])
             .stdin(Stdio::inherit())
@@ -134,11 +134,11 @@ fn mint(tmp: &Tmp) -> String {
             "env CLAUDE_CONFIG_DIR={} claude setup-token",
             shell_quote(&cfg.to_string_lossy())
         );
-        let _ = crate::status(Command::new("script").args(["-qf", "-c", &inner]).arg(&pty));
+        let _ = crate::proc::status(Command::new("script").args(["-qf", "-c", &inner]).arg(&pty));
         tmp.checkpoint();
         tok = scrape_token(&fs::read(&pty).unwrap_or_default());
     } else {
-        let _ = crate::status(
+        let _ = crate::proc::status(
             Command::new("claude")
                 .arg("setup-token")
                 .env("CLAUDE_CONFIG_DIR", &cfg),
@@ -162,7 +162,7 @@ fn probe(tmp: &Tmp, tok: &str) -> bool {
         return false;
     };
     let Ok(f2) = f.try_clone() else { return false };
-    let ran = crate::status(
+    let ran = crate::proc::status(
         Command::new("claude")
             .args([
                 "-p",
@@ -197,7 +197,7 @@ fn has_word_ok(b: &[u8]) -> bool {
 /// The usage endpoint's answer to the token: `accepted` or `rejected (HTTP <code>)`. The header
 /// goes in on stdin (`-K -`): argv is readable by every process on the machine.
 fn usage_note(tok: &str) -> String {
-    let code = crate::spawn(
+    let code = crate::proc::spawn(
         Command::new("curl")
             .args([
                 "-sS",
@@ -252,7 +252,7 @@ fn store(tmp: &Tmp, name: &str, entry: &str) -> Result<(), String> {
     } else {
         "add"
     };
-    let ok = crate::status(
+    let ok = crate::proc::status(
         Command::new("rbw")
             .args([verb, &rbw_name])
             .env("EDITOR", &ed)

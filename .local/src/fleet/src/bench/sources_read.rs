@@ -104,7 +104,7 @@ pub(crate) fn run(words: &[String]) -> (i32, String) {
     let Some((prog, args)) = words.split_first() else {
         return (127, String::new());
     };
-    crate::code_and_out(
+    crate::proc::code_and_out(
         Command::new(prog)
             .args(args)
             .stdin(Stdio::null())

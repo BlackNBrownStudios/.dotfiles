@@ -166,7 +166,7 @@ fn stock_lines(t: i64, text: Option<&str>, max_s: i64) -> String {
 pub fn dups(cmd: &str) -> Option<String> {
     let mut words = cmd.split_whitespace();
     let prog = words.next()?;
-    let out = crate::output(
+    let out = crate::proc::output(
         Command::new(prog)
             .args(words)
             .stdin(Stdio::null())

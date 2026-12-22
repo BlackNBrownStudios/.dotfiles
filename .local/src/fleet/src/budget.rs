@@ -6,8 +6,8 @@
 //! BUDGET_DAY_USD, MAX_CALLS_HOUR), an empty one read as unset, as budget.sh's `${X:-default}`.
 
 use crate::json;
+use crate::proc::var;
 use crate::proof::{self, Env};
-use crate::var;
 use agent_core::shlib;
 use std::path::PathBuf;
 
@@ -215,7 +215,7 @@ pub fn page(env: &Env, name: &str, why: &str) {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    let Ok(mut child) = crate::spawn(&mut cmd) else {
+    let Ok(mut child) = crate::proc::spawn(&mut cmd) else {
         return;
     };
     if let Some(d) = seen.parent() {

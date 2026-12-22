@@ -59,7 +59,7 @@ pub fn start_writer() -> Result<(), String> {
             )
         }
     };
-    match crate::status(&mut cmd) {
+    match crate::proc::status(&mut cmd) {
         Ok(s) if s.success() => Ok(()),
         _ => Err(what),
     }

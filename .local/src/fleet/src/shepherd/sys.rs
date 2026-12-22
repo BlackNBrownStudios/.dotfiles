@@ -35,7 +35,7 @@ pub fn cmd(argv: &[&str]) -> Command {
 /// Its stdout, stderr dropped: `$(cmd 2>/dev/null)`.
 pub fn run(mut c: Command) -> Out {
     c.stdin(Stdio::null()).stderr(Stdio::null());
-    match crate::output(&mut c) {
+    match crate::proc::output(&mut c) {
         Ok(o) => Out {
             rc: rc_of(o.status),
             out: text(&o.stdout),
@@ -50,7 +50,7 @@ pub fn run(mut c: Command) -> Out {
 /// Its stderr alone, stdout dropped: `$(cmd 2>&1 >/dev/null)`, how a gh call's refusal is read.
 pub fn run_err(mut c: Command) -> Out {
     c.stdin(Stdio::null()).stdout(Stdio::null());
-    match crate::output(&mut c) {
+    match crate::proc::output(&mut c) {
         Ok(o) => Out {
             rc: rc_of(o.status),
             out: text(&o.stderr),
@@ -75,7 +75,7 @@ pub fn run_both(mut c: Command) -> Out {
         return fail();
     };
     c.stdin(Stdio::null()).stdout(wr).stderr(wr2);
-    let spawned = crate::spawn(&mut c);
+    let spawned = crate::proc::spawn(&mut c);
     // The command holds the pipe's write ends: dropped, the read below ends when the child exits.
     drop(c);
     let Ok(mut child) = spawned else {
@@ -114,7 +114,7 @@ pub fn quiet(mut c: Command) -> i32 {
     c.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    crate::status(&mut c).map_or(127, rc_of)
+    crate::proc::status(&mut c).map_or(127, rc_of)
 }
 
 /// `-` for this machine, else the worker the row's target names (`<host>@<server>/...`).

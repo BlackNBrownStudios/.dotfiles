@@ -518,7 +518,7 @@ mod tests {
     /// `git init` of `dir`, its toplevel as git prints it.
     fn git_init(dir: &Path) -> String {
         std::fs::create_dir_all(dir).unwrap();
-        let ok = crate::status(Command::new("git").args(["init", "-q"]).arg(dir))
+        let ok = crate::proc::status(Command::new("git").args(["init", "-q"]).arg(dir))
             .is_ok_and(|s| s.success());
         assert!(ok, "git init {}", dir.display());
         toplevel(&dir.to_string_lossy()).unwrap()
@@ -670,7 +670,7 @@ mod tests {
 
     /// git in `dir` as a test user, file-protocol submodules allowed.
     fn sh(dir: &Path, args: &[&str]) {
-        let ok = crate::status(
+        let ok = crate::proc::status(
             Command::new("git")
                 .arg("-C")
                 .arg(dir)

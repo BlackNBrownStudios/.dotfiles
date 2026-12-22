@@ -341,7 +341,7 @@ impl Ledger<'_> {
             .strip_suffix(" human")
             .filter(|_| sid.starts_with("finding-"))
         {
-            let _ = crate::status(
+            let _ = crate::proc::status(
                 Command::new(bench)
                     .args(["respond", key, "shepherd", "paged"])
                     .stdin(Stdio::null())
@@ -509,7 +509,7 @@ impl Ledger<'_> {
         } else {
             cmd.args(["set-option", "-wq", "-t", &t, "@fleet_labels", &l]);
         }
-        let _ = crate::status(
+        let _ = crate::proc::status(
             cmd.stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null()),
@@ -611,7 +611,7 @@ impl Live {
     /// The rows from `panel list --json` and the identity from the environment. A list that does
     /// not parse whole reads as none, as jq's `[inputs]` did.
     pub fn read(panel: &str) -> Live {
-        let out = crate::output(
+        let out = crate::proc::output(
             Command::new(panel)
                 .args(["list", "--json"])
                 .stdin(Stdio::null())
@@ -1026,7 +1026,7 @@ mod tests {
             &bench,
             &format!("#!/bin/sh\necho \"$*\" >> {}\n", calls.display()),
         );
-        crate::status(Command::new("chmod").args(["+x"]).arg(&bench)).unwrap();
+        crate::proc::status(Command::new("chmod").args(["+x"]).arg(&bench)).unwrap();
         with(&f, |l| {
             let b = bench.to_str().unwrap();
             l.escalate("finding-starved", "starved pool:other @1 human", b, T)

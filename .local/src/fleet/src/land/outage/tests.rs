@@ -127,7 +127,7 @@ fn a_repo_file_line_is_a_verb_its_env_and_words_and_anything_else_refuses() {
 
 /// git in `dir`, which must succeed: its stdout, trimmed.
 fn sh(dir: &Path, args: &[&str]) -> String {
-    let o = crate::output(
+    let o = crate::proc::output(
         Command::new("git")
             .arg("-C")
             .arg(dir)

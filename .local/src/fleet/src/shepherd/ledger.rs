@@ -325,7 +325,7 @@ pub fn settle(ctx: &Ctx) -> i32 {
         &format!("file:{}", log.display()),
         &format!("fleet settled: {n} need you; rundown in {}", log.display()),
     ]);
-    let _ = crate::status(&mut c);
+    let _ = crate::proc::status(&mut c);
     0
 }
 

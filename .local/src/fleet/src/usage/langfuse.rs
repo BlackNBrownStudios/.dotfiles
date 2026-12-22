@@ -10,12 +10,12 @@ const ROW_LIMIT: usize = 1000; // mechanism: Langfuse's metrics maximum and obse
 const MAX_PAGES: usize = 20; // mechanism: the existing 20,000-error page bound; truncated marks partial counts.
 
 fn setting(name: &str) -> String {
-    let value = crate::var(name);
+    let value = crate::proc::var(name);
     if !value.is_empty() {
         return value;
     }
-    let home = crate::var("HOME");
-    let dir = crate::var("AGENTCTL_CONF_DIR");
+    let home = crate::proc::var("HOME");
+    let dir = crate::proc::var("AGENTCTL_CONF_DIR");
     let dir = if dir.is_empty() {
         format!("{home}/.config/agentctl/agents")
     } else {
@@ -31,9 +31,10 @@ fn key_file() -> Result<String, String> {
     if path.is_empty() {
         return Err("no key file (SO_LF_KEY_FILE, or the nightly-measure conf)".into());
     }
-    Ok(path
-        .strip_prefix("~/")
-        .map_or_else(|| path.clone(), |r| format!("{}/{r}", crate::var("HOME"))))
+    Ok(path.strip_prefix("~/").map_or_else(
+        || path.clone(),
+        |r| format!("{}/{r}", crate::proc::var("HOME")),
+    ))
 }
 fn command_words(text: &str) -> Result<Vec<String>, String> {
     use super::command_words::{self, SplitError};
@@ -96,7 +97,7 @@ impl Client {
         for (key, value) in params {
             cmd.arg("--data-urlencode").arg(format!("{key}={value}"));
         }
-        let mut child = crate::spawn(
+        let mut child = crate::proc::spawn(
             cmd.stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped()),

@@ -87,7 +87,7 @@ fn own_phase_session(s: &add::Setting, plan: &str) -> bool {
 
 /// Whether `plan` was modified after `started` (find -newermt).
 fn newer_than(plan: &str, started: &str) -> bool {
-    crate::output(std::process::Command::new("find").args([plan, "-newermt", started]))
+    crate::proc::output(std::process::Command::new("find").args([plan, "-newermt", started]))
         .map(|o| !o.stdout.is_empty())
         .unwrap_or(false)
 }
@@ -147,7 +147,7 @@ fn own_plan_pointer(s: &add::Setting, plan: &str, queued_phases: &[String]) {
     };
     let (n, name) = (first.at("n").text(), first.at("name").text());
     let kept = format!("{own}.queued");
-    if crate::status(std::process::Command::new("cp").args(["-p", "--", &own, &kept]))
+    if crate::proc::status(std::process::Command::new("cp").args(["-p", "--", &own, &kept]))
         .map(|st| !st.success())
         .unwrap_or(true)
     {
