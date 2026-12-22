@@ -1,11 +1,10 @@
 #!/usr/bin/env bats
 # tests/pick.sh mods_only: a change to a crate's lib.rs that only declares modules rebuilds no
 # binary, and one to a lib.rs that holds code rebuilds every binary. A fixture crate of two binaries.
+# shard-seconds: 20 (nine fixture picks of about 2 s each; tests/shard.sh reads it until main's table lists this file)
 
 bats_require_minimum_version 1.5.0
 load 'pick'
-
-setup_file() { export FIX="$BATS_FILE_TMPDIR/repo"; }
 
 commit() { git -C "$FIX" add -A && git -C "$FIX" -c user.name=t -c user.email=t@t commit -qm "$1"; }
 
@@ -25,8 +24,9 @@ picks() {
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
+  # One fixture a test: bats --jobs runs a file's tests side by side.
+  FIX="$BATS_TEST_TMPDIR/repo"
   K="$FIX/.local/src/k"
-  rm -rf "$FIX"
   mkdir -p "$FIX/tests/unit" "$FIX/tests/helpers" "$K/src/bin"
   cp "$BATS_TEST_DIRNAME"/../{pick,pick-trace,rust-crates}.sh "$FIX/tests/"
   picker_libs "$FIX" crate-links
