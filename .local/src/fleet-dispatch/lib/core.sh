@@ -312,8 +312,8 @@ np() {
 declare -gA SESSION_SNAP=()
 # PR_SNAP: the PR state lines a reap read at its start (reap_prs); settle_item alone reads them (pr_snap_line), every other reader reads live.
 declare -gA PR_SNAP=()
-# MERGE_QUEUED: repo -> its queued PRs, read once a reap (merge_queue_parked, lib/adopt.sh).
-declare -gA MERGE_QUEUED=()
+# merge_queued: repo -> its queued PRs, reap_once's local (merge_queue_parked, lib/adopt.sh); this one is for a caller outside a reap.
+declare -gA merge_queued=()
 session_live() {
   [ -n "${3:-}" ] && [ "$3" != "${FLEET_HOST:-}" ] || { tmux -L "$2" has-session -t "=$1" 2>/dev/null; return; }
   [ -z "${SESSION_SNAP["$3|$2|$1"]+x}" ] || return "${SESSION_SNAP["$3|$2|$1"]}"

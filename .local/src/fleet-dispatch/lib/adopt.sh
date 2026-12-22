@@ -92,12 +92,12 @@ regate_wait() {
 
 # merge_queue_parked <slug> <item json> <note> -- rc 0 leaves a green PR in review with no headless landing, no try spent
 # and no ask, said once in its note, while a PR the item's pr: names is in its merge queue or that queue cannot be read
-# (store merge-queue, the rule and its why: fleet/src/dispatch/mergequeue.rs). MERGE_QUEUED keeps one read a repo a reap.
+# (store merge-queue, the rule and its why: fleet/src/dispatch/mergequeue.rs). merge_queued keeps one read a repo a reap.
 merge_queue_parked() {
   local ref why=''
   for ref in $(jq -r '.pr // ""' <<<"$2"); do
-    [ -n "${MERGE_QUEUED[${ref%#*}]+x}" ] || MERGE_QUEUED[${ref%#*}]=$(dispatch_store merge-queue --pr "$ref" <<<"$2") || MERGE_QUEUED[${ref%#*}]=unread
-    case $'\n'${MERGE_QUEUED[${ref%#*}]}$'\n' in
+    [ -n "${merge_queued[${ref%#*}]+x}" ] || merge_queued[${ref%#*}]=$(dispatch_store merge-queue --pr "$ref" <<<"$2") || merge_queued[${ref%#*}]=unread
+    case $'\n'${merge_queued[${ref%#*}]}$'\n' in
       $'\nunread\n') why="PR $ref's merge queue could not be read" ;;
       *$'\n'"$ref"$'\n'*) why="PR $ref is in its merge queue, which merges it with no session" ;;
     esac

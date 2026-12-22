@@ -1380,7 +1380,7 @@ session_reused() {
 # PRs are read at once before the loop (reap_prs, PR_SNAP): one at a time, 53 reads took 41 s a pass (ar-9642).
 reap_once() {
   local s slug server sess _by project area state _weight agent started sids host gone live lost active=()
-  local REAP_SNAP q key rc; local -A SESSION_SNAP=() PR_SNAP=() REAP_ITEM=() MERGE_QUEUED=()
+  local REAP_SNAP q key rc; local -A SESSION_SNAP=() PR_SNAP=() REAP_ITEM=() merge_queued=()
   reap_reset
   fleet_hosts >/dev/null   # once, so each session_live subshell inherits the roster
   reap_steps
