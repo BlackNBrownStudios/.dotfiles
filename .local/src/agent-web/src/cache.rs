@@ -5,8 +5,9 @@
 //! A kept read goes stale when its TTL passes or an event outdates it. A stale read is still
 //! answered at once, and one refresh starts behind it (stale-while-revalidate); when the refresh
 //! lands, a `ready` event names the cache, and the open page reads again and gets the fresh
-//! answer from memory. Only the first read of a key waits, and requests that arrive together
-//! wait on that one read instead of starting one each. A write this server just made calls
+//! answer from memory. Only the first read of a key waits (and, in a cache `never_older_than`,
+//! one that finds the kept read too old), and requests that arrive together wait on that one
+//! read instead of starting one each. A write this server just made calls
 //! `clear`, which outdates the kept read like an event: the next read is answered from it at
 //! once and refreshes behind, so no reader waits on a write. The page shows its write when the
 //! `ready` event brings the refreshed read, or from the write route's answer once it reads it.
@@ -136,7 +137,8 @@ tokio::task_local! {
 
 /// Runs `read` answered from the kept reads alone: a settled kept read it asks is answered with
 /// no refresh behind it, stale or not, and a page's own request refreshes it as at any other time.
-/// An unsettled read (none kept, or a write since) is read as usual. Two callers ask every kept
+/// An unsettled read (none kept, or a write since) is read as usual, and so is one past its
+/// cache's `never_older_than`. Two callers ask every kept
 /// read just after a restart, when each one loaded from the stop is past its TTL: the start's warm
 /// (`warm::rest`), which reran all of them (ar-9428), and the deploy check (`KEPT_UA`), whose
 /// passes over every tab reran them too (ar-9704). A read moved into a task of its own stays in it
@@ -453,7 +455,8 @@ async fn refresh<T, K: PartialEq, E: Debug>(
     };
     let inner = &guard.0;
     let mut kept = inner.kept.lock().await;
-    if !kept.as_ref().is_some_and(|k| k.key == key) {
+    // A read kept since this one started (a waited read past `max_age`) is the newer one.
+    if !kept.as_ref().is_some_and(|k| k.key == key && k.at <= at) {
         return;
     }
     // Timed from when it landed, so a read slower than its TTL is not stale on arrival.
@@ -817,6 +820,28 @@ pub(crate) mod tests {
         // A failed fresh read is the caller's error, not the old answer.
         tokio::time::advance(MAX).await;
         assert!(c.get((), count(&reads, 0)).await.is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refresh_started_before_a_waited_read_does_not_overwrite_it() {
+        const MAX: Duration = Duration::from_secs(100);
+        let c: ReadCache<u32, 30> = ReadCache::new("test").never_older_than(MAX);
+        let reads = counter();
+        c.get((), count(&reads, 1)).await.unwrap();
+        tokio::time::advance(MAX - Duration::from_secs(1)).await;
+        let gate = Arc::new(Notify::new());
+        let held = gate.clone();
+        let slow = async move {
+            held.notified().await;
+            Ok::<u32, String>(2)
+        };
+        assert_eq!(*c.get((), slow).await.unwrap(), 1);
+        settle().await; // the refresh has started
+        tokio::time::advance(Duration::from_secs(2)).await;
+        assert_eq!(*c.get((), count(&reads, 3)).await.unwrap(), 3);
+        gate.notify_one();
+        settle().await;
+        assert_eq!(*c.get((), count(&reads, 4)).await.unwrap(), 3);
     }
 
     #[tokio::test]
