@@ -15,8 +15,8 @@
 #
 # THE GATES
 # ---------
-# cargo test and cargo fmt (--all, so a workspace checks its member crates) block on every
-# run. cargo clippy blocks too, unless CLIPPY=0 (a local shortcut: CI never sets it, so a
+# cargo test and cargo fmt (--all for a workspace root, so timebox checks its member crates; a
+# member of the .local/src workspace checks only itself) block on every run. cargo clippy blocks too, unless CLIPPY=0 (a local shortcut: CI never sets it, so a
 # lint reds the pull request, not main). Clippy is a full second compile.
 CLIPPY="${CLIPPY:-1}"
 # RUST_TESTS=0 skips cargo test: .githooks/pre-push runs only the lint steps, the tests stay in CI.
@@ -43,6 +43,43 @@ toolchain_ready() {
 }
 if [ "${1:-}" = --toolchain-ready ]; then
   toolchain_ready
+  exit
+fi
+
+# build_unit_of <crate dir> -> the build unit the crate gates in: the nearest directory at or above it whose
+# Cargo.toml is a [workspace] (.local/src for its members, timebox for itself), else the crate's own
+# dir. The members of one unit share one Cargo.lock and one target/, so they gate one after another
+# in one job of the pool: two cargo runs on one target/ wait on its lock (ar-10965).
+build_unit_of() {
+  local d=$1
+  while :; do
+    if [ -f "$d/Cargo.toml" ] && grep -q '^\[workspace\]' "$d/Cargo.toml"; then
+      printf '%s\n' "$d"
+      return
+    fi
+    [ "$d" != "${d%/*}" ] || break
+    d=${d%/*}
+  done
+  printf '%s\n' "$1"
+}
+
+# build_units <crate dir>... -> one line per build unit (build_unit_of), its crates space-separated, in the order
+# each unit first appears. With no crate, every tracked crate's.
+build_units() {
+  local c u order=() i
+  declare -A of=()
+  [ $# -gt 0 ] || { mapfile -t c < <(tests/rust-crates.sh) && set -- "${c[@]}"; }
+  for c in "$@"; do
+    u=$(build_unit_of "$c")
+    [ -n "${of[$u]+x}" ] || order+=("$u")
+    of[$u]+="${of[$u]:+ }$c"
+  done
+  for i in "${order[@]}"; do printf '%s\n' "${of[$i]}"; done
+}
+# --units [crate dir...]: the units, for tests/docker.sh, which sizes the CI pool (RUST_JOBS) by them.
+if [ "${1:-}" = --units ]; then
+  shift
+  build_units "$@"
   exit
 fi
 
@@ -97,11 +134,11 @@ fi
   exit 1
 }
 
-# RUST_JOBS: how many crates gate at once. One crate's build leaves most of a runner's cores idle
+# RUST_JOBS: how many build units (build_unit_of) gate at once. One crate's build leaves most of a runner's cores idle
 # (its own crate compiles alone at the end), and the CI rust job is the critical path of a picked
 # run: 3 crates one after another were 197 s of a 284 s job (run 44958645304). CI sets it; a
 # local push keeps the default, 1, because many worktrees push at once on this machine.
-# On CI tests/docker.sh sets it from tests/cpus.sh, at most the picked crates, with CARGO_BUILD_JOBS the share of CPUs per crate (ar-8475, ar-9048).
+# On CI tests/docker.sh sets it from tests/cpus.sh, at most the picked units, with CARGO_BUILD_JOBS the share of CPUs per unit (ar-8475, ar-9048).
 RUST_JOBS="${RUST_JOBS:-1}"
 [[ "$RUST_JOBS" =~ ^[1-9][0-9]*$ ]] || { echo "rust: RUST_JOBS must be a positive integer, got '$RUST_JOBS'" >&2; exit 1; }
 
@@ -113,8 +150,10 @@ export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
 # gate_crate <dir> <ran file>: test, clippy and fmt one crate, appending each step it ran to the
 # ran file. Exit 1 when any step failed; the other steps still run and report.
 gate_crate() {
-  local crate="$1" ranf="$2" name rc=0
+  local crate="$1" ranf="$2" name rc=0 all=()
   name="$(basename "$crate")"
+  # --all on a member of the .local/src workspace would format every member, so only a root takes it.
+  [ "$(build_unit_of "$crate")" != "$crate" ] || all=(--all)
 
   # --locked so CI fails on a stale Cargo.lock instead of silently resolving a newer
   # dependency than the one committed -- the lockfiles ARE tracked here.
@@ -140,32 +179,42 @@ gate_crate() {
   fi
 
   echo "fmt:$name" >>"$ranf"
-  if cargo fmt --all --manifest-path "$crate/Cargo.toml" --check; then
+  if cargo fmt "${all[@]}" --manifest-path "$crate/Cargo.toml" --check; then
     echo "cargo fmt: $name clean"
   else
-    echo "cargo fmt: $name FAILED (run: cargo fmt --all --manifest-path $crate/Cargo.toml)" >&2
+    echo "cargo fmt: $name FAILED (run: cargo fmt ${all[*]}${all[*]:+ }--manifest-path $crate/Cargo.toml)" >&2
     rc=1
   fi
   return $rc
 }
 
-# A pool of one gates each crate in the foreground, its output live on stdout and stderr. A larger
-# pool runs crates in the background, each line streamed live under its crate's name, so a hung
+# gate_unit <crate dir>... <ran file>: gate_crate each crate of one unit in turn. Exit 1 when any failed.
+gate_unit() {
+  local ranf=${*: -1} c rc=0
+  for c in "${@:1:$#-1}"; do gate_crate "$c" "$ranf" || rc=1; done
+  return $rc
+}
+
+# A pool of one gates each unit in the foreground, its output live on stdout and stderr. A larger
+# pool runs units in the background, each line streamed live under its crates' names, so a hung
 # crate still shows its last line. A background job ignores SIGINT, so an interrupt kills the
-# whole process group, cargo included. Each crate's status goes to a file, because `wait -n` frees
-# a slot without saying which crate finished; bash older than 4.3 has no `wait -n` and waits for all.
+# whole process group, cargo included. Each unit's status goes to a file, because `wait -n` frees
+# a slot without saying which unit finished; bash older than 4.3 has no `wait -n` and waits for all.
+mapfile -t UNITS < <(build_units "${CRATES[@]}")
 out="$(mktemp -d)" || exit 1
 trap 'rm -rf "$out"' EXIT
 [ "$RUST_JOBS" = 1 ] || trap 'trap "" INT TERM; kill -TERM 0; exit 130' INT TERM
-for i in "${!CRATES[@]}"; do
+for i in "${!UNITS[@]}"; do
+  read -ra unit <<<"${UNITS[$i]}"
   if [ "$RUST_JOBS" = 1 ]; then
-    gate_crate "${CRATES[$i]}" "$out/$i.ran"
+    gate_unit "${unit[@]}" "$out/$i.ran"
     echo $? >"$out/$i.rc"
     continue
   fi
   while [ "$(jobs -rp | wc -l)" -ge "$RUST_JOBS" ]; do wait -n 2>/dev/null || wait; done
+  label=$(for c in "${unit[@]}"; do basename "$c"; done | paste -sd+ -)
   (
-    gate_crate "${CRATES[$i]}" "$out/$i.ran" 2>&1 | sed -u "s|^|[$(basename "${CRATES[$i]}")] |"
+    gate_unit "${unit[@]}" "$out/$i.ran" 2>&1 | sed -u "s|^|[$label] |"
     echo "${PIPESTATUS[0]}" >"$out/$i.rc"
   ) &
 done
@@ -173,9 +222,9 @@ wait
 
 rc=0
 ran=()
-for i in "${!CRATES[@]}"; do
+for i in "${!UNITS[@]}"; do
   [ -f "$out/$i.ran" ] && mapfile -t -O "${#ran[@]}" ran <"$out/$i.ran"
-  # No status file means the crate's subshell died before writing one: a failure, never a pass.
+  # No status file means the unit's subshell died before writing one: a failure, never a pass.
   [ "$(cat "$out/$i.rc" 2>/dev/null)" = 0 ] || rc=1
 done
 
