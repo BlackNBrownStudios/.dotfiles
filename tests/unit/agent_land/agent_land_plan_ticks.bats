@@ -30,7 +30,7 @@ phase_item() {
   run "$LAND" 42 --item p2
   assert_success
   assert_line "plan: ticked phase 2 of $TP"
-  run grep -cF -- '- [x] P2 second (#42)' "$TP"
+  run grep -cF -- '- [x] P2 second (o/r#42)' "$TP"
   assert_output 1
   run grep -cF -- '- [ ] P3 third' "$TP"
   assert_output 1
@@ -47,7 +47,7 @@ phase_item() {
   run "$LAND" 42 --item p3
   assert_success
   assert_line "plan: ticked phase 3 of $TP"
-  run grep -cF -- '- [x] P3 third (#42)' "$TP"
+  run grep -cF -- '- [x] P3 third (o/r#42)' "$TP"
   assert_output 1
 }
 
@@ -59,7 +59,7 @@ phase_item() {
   assert_success
   assert_line "plan: ticked phase 2 of $TP"
   assert_line "plan: ticked phase 5 of $TP"
-  run grep -cF -- '(#42)' "$TP"
+  run grep -cF -- '#42)' "$TP"
   assert_output 2
 }
 
@@ -136,6 +136,27 @@ phase_item() {
   assert_output 1
   run grep -cF -- '- [ ] P3 third' "$TP"
   assert_output 1
+}
+
+@test "plan tick: --plan on a phase the close itself ticked says ticked and adds no second proof (ar-10505)" {
+  tick_fixture
+  phase_item both 'do the second' "plan: $TP" 'phases: 2'
+  run "$LAND" 42 --item both --plan "$TP" --phase 'P2 second'
+  assert_success
+  assert_line 'plan: ticked "P2 second"'
+  refute_output --partial 'tick it by hand'
+  run grep -cxF -- '- [x] P2 second (o/r#42)' "$TP"
+  assert_output 1
+}
+
+@test "plan tick: a phase another PR ticked while this one waited is said, never claimed (ar-10505)" {
+  tick_fixture
+  phase_item other 'do the second'
+  printf 'sed -i "s/^- \\[ \\] P2 second/- [x] P2 second (#421)/" "%s"\n' "$TP" >"$NOTES_FIXTURE/merge.hook"
+  run "$LAND" 42 --item other --plan "$TP" --phase 'P2 second'
+  assert_success
+  refute_output --partial 'plan: ticked'
+  assert_output --partial 'tick it by hand'
 }
 
 @test "plan tick: a phase gone from its plan lands with a line to tick it by hand, never says ticked (ar-10608)" {

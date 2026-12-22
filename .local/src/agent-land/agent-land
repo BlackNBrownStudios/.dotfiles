@@ -955,6 +955,7 @@ case "$done_as" in
   if [ "$partial" -eq 0 ]; then
     watch_gate "$it"
     out=$(aq_retry move "$item" "done" --status ok 2>&1) || fail item "$(lastline "$out")"
+    sed -n 's/^[^:]*: \(ticked phase [0-9]* of \)/plan: \1/p' <<<"$out"   # the close ticks the phases the item names
   fi
   ;;
 more)
