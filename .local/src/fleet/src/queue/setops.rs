@@ -8,19 +8,10 @@
 use super::{hold, store, writers};
 use crate::call::Call;
 use crate::json::{self, Value};
-use std::io::Read;
 use std::path::Path;
 
 /// The ops and their own flags.
 pub const OPS: [(&str, &[&str]); 1] = [("chain-of", &["--slug", "--file"])];
-
-pub(super) fn stdin() -> String {
-    let mut b = Vec::new();
-    // An unreadable stdin reads as empty, as `jq -R` over a closed one did; a stray non-UTF-8 byte reads as
-    // a replacement character, which no word match takes for a letter, as grep read it.
-    let _ = std::io::stdin().read_to_end(&mut b);
-    String::from_utf8_lossy(&b).into_owned()
-}
 
 /// A comma or space list as its words, each once, joined by single spaces (word_list).
 fn words(v: &str) -> String {

@@ -7,7 +7,8 @@
 //! - `session NAME AT MS`: `agent-usage session <id> --json` on stdin; append its line
 //! - `id`: a new call id, no newline
 
-use super::{stdin, usage};
+use super::usage;
+use crate::call::stdin;
 use crate::calls;
 
 pub fn run(args: &[String]) -> i32 {

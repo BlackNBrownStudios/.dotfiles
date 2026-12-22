@@ -8,7 +8,7 @@ pub(super) fn run(args: &[String]) -> i32 {
         return super::usage("run-types item-mode FILE");
     }
     match RunTypes::load(file) {
-        Ok(rt) => super::print_lines(rt.item_mode(&super::stdin()).map(str::to_string)),
+        Ok(rt) => super::print_lines(rt.item_mode(&crate::call::stdin()).map(str::to_string)),
         Err(why) => {
             eprintln!("{why}");
             1

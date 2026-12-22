@@ -8,7 +8,8 @@
 //! - `verdicts ASKS VERDICTS`: each judged verdict, one JSON line
 //! - `langfuse-events CALLS SINCE MARK`: verdict lines on stdin; one score event a line
 
-use super::{stdin, usage};
+use super::usage;
+use crate::call::stdin;
 use crate::judge;
 use std::path::Path;
 
