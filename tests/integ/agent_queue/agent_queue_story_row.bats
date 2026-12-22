@@ -4,6 +4,7 @@
 # shard-seconds: 36 (split from the old agent_queue.bats and agent_queue_part2.bats, pro rata to their measured seconds)
 
 load 'common'
+load 'urgent_phase'
 
 @test "a canary item files no story row, and --from takes only the known origins, research:<facet> among them" {
   story_notes
@@ -1164,52 +1165,6 @@ gm_row() { notes --profile personal ptask game --owner agent list | awk -F'\t' -
   [ "$(notes board --json | jq -r '.rows[] | select(.id == "gm-1") | .details | join("\n")')" = "new brief" ] ||
     fail "row not rewritten: $(cat "$dir/README.md")"
   [ "$(awk 'f { print } $0 == "---" { f = 1 }' "$f")" = $'feat(menu): the title screen\nnew brief' ]
-}
-
-# locked_sprint [row]: a 24h sprint on the game board, its capacity from a row shipped this week; `row` is
-# one more open row on the board when it locks.
-locked_sprint() {
-  local brief=(--detail "goal: the menu is tidy" --detail "check: the menu test passes")
-  notes --profile personal ptask game --owner agent add "${brief[@]}" -- "chore(menu): shipped this week #size/m" >/dev/null
-  notes --profile personal ptask game --owner agent done gm-1 --proof pr:6 >/dev/null
-  notes --profile personal ptask game --owner agent add "${brief[@]}" -- "chore(menu): tidy #size/s #normal" >/dev/null
-  [ -z "${1:-}" ] || notes --profile personal ptask game --owner agent add "${brief[@]}" -- "$1" >/dev/null
-  run notes --profile personal projects --commit game --hours 24
-  assert_success
-}
-
-# close_and_cut <id>: the fix row lands, and the real release-cut names it for a patch release.
-close_and_cut() {
-  run notes --profile personal ptask game --owner agent done "$1" --proof 'pr:7 commit:abc1234'
-  assert_success
-  git init -q "$SANDBOX/cut-repo"
-  git -C "$SANDBOX/cut-repo" remote add origin git@github.com:acme/game.git
-  mkdir -p "$SANDBOX/cut-repo/.github/actions/artifact"
-  printf 'import sys\n' >"$SANDBOX/cut-repo/.github/actions/artifact/artifact.py"
-  printf 'project_repo_path() { [ "$1" = game ] && echo "%s"; }\n' "$SANDBOX/cut-repo" >"$SANDBOX/hooks.sh"
-  echo 'project_field() { [ "$1/$2" = game/artifactStore ] && echo .github/actions/artifact/artifact.py; return 0; }' >>"$SANDBOX/hooks.sh"
-  echo '{"game": {"cut_workflow": "cut.yml", "cut_hour": "22:00", "tests": {"workflow": "test.yml", "title": "Tests (all)"}}}' >"$SANDBOX/cut.json"
-  gh_script <<'GH'
-q=.; a=("$@")
-for i in "${!a[@]}"; do [ "${a[$i]}" = --jq ] && q="${a[$((i + 1))]}"; done
-case "$*" in
-  *matching-refs/tags/* | "run list"*cut.yml*) j='[]' ;;
-  *compare/abc1234...*) j='{"status":"ahead"}' ;;
-  "run list"*test.yml*) j='[{"databaseId":5,"displayTitle":"Tests (all)","headSha":"aaa"}]' ;;
-  *) exit 1 ;;
-esac
-jq -r "$q" <<<"$j"
-GH
-  RELEASE_CUT_CONF="$SANDBOX/cut.json" RELEASE_CUT_HOOKS="$SANDBOX/hooks.sh" AGENTCTL_INBOX="$SANDBOX/cut-state" \
-    AGENT_PROOF_LIB=/nonexistent run "$REPO_ROOT/.local/bin/agentctl-release-cut" --dry-run game
-  assert_success
-  assert_output --partial "patch: #urgent fix(es) $1 on a green full run"
-}
-
-# plan_add <name>: $SANDBOX/<name>.md filed as plan-approved.sh files it, from inside the human's session.
-plan_add() {
-  AGENT_CALLER_FAKE= CLAUDE_CODE_SESSION_ID=sid-a AGENT_QUEUE_START=0 \
-    run "$AQ" add --plan "$SANDBOX/$1.md" --project game --from auto:plans
 }
 
 # ar-10828: ucp-4704, an urgent human bug's fix row, was filed #normal by the approved plan's add and
