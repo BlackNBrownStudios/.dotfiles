@@ -351,31 +351,33 @@ impl<'a> Red<'a> {
     }
 }
 
-/// The proves_at: a merged close of the item in `f` takes from its CronJob's next run, else empty: the item is no
-/// red alert's, has no merge or its own proves_at:, or its alert's subject is no CronJob. A Prometheus that cannot
-/// be read is said on stderr and leaves the close as it is.
-pub(super) fn cron_proves_at(slug: &str, f: &Path) -> String {
-    let (at, said) = merged_proves_at(&Red::read(slug, f), &Real);
+/// The next run of the CronJob the red alert item in `f` is about, for its close ok to stamp (close.rs proves_stamp),
+/// else empty: the item is no red alert's, has neither a merge nor a proves_at: and so claims no fix, or its alert's
+/// subject is no CronJob. A Prometheus that cannot be read is said on stderr and leaves the close as it is.
+pub(super) fn cron_run(slug: &str, f: &Path) -> String {
+    let (at, said) = close_run(&Red::read(slug, f), &Real);
     if let Some(l) = said {
         eprintln!("{l}");
     }
     at
 }
 
-fn merged_proves_at(i: &Red, p: &dyn Progs) -> (String, Option<String>) {
-    if i.merged.is_empty() || !i.proves_at.is_empty() {
+fn close_run(i: &Red, p: &dyn Progs) -> (String, Option<String>) {
+    let own = !i.proves_at.is_empty();
+    if i.merged.is_empty() && !own {
         return (String::new(), None);
     }
     match next_run(i, p) {
         Ok(at) => (at.unwrap_or_default(), None),
-        Err(job) => (String::new(), Some(format!("agent-queue: {}: proves_at not set, since Prometheus could not be asked whether {job} is a CronJob: if it is, triage may queue its red again before its next run", i.slug))),
+        Err(job) => (String::new(), Some(format!("agent-queue: {}: {}, since Prometheus could not be asked whether {job} is a CronJob: if it is, triage may queue its red again before its next run", i.slug, if own { "proves_at counts at most a day past this close" } else { "proves_at not set" }))),
     }
 }
 
 /// When the CronJob a red alert item is about has made its next run, as proves_at: takes it: its next schedule time, plus the
 /// median length of its runs when Prometheus holds any, since the alert clears on a run's success and some run for two
 /// hours (forgejo-backup-pull). A run that starts after the merge but before its deploy is taken as that run, though it
-/// runs the old code: no metric gives the run after next. Ok(None) when the alert's subject is no CronJob, Err the
+/// runs the old code: no metric gives the run after next. The title names no kind or namespace, so a subject that only
+/// shares a CronJob's name takes that job's run. Ok(None) when the alert's subject is no CronJob, Err the
 /// subject when Prometheus could not be read.
 fn next_run(i: &Red, p: &dyn Progs) -> Result<Option<String>, String> {
     if !has_word(&i.tags, "red") || !has_word(&i.tags, "alert") {
@@ -856,12 +858,12 @@ mod tests {
     }
 
     #[test]
-    fn a_merged_cronjob_alert_proves_at_the_jobs_next_run() {
+    fn a_cronjob_alerts_close_takes_the_jobs_next_run() {
         let p = fake(
             &[],
             &[("cronjob=\"pg-backup\"", 0, NEXT), ("prom", 0, NO_SERIES)],
         );
-        let at = |i: &Red| merged_proves_at(i, &p);
+        let at = |i: &Red| close_run(i, &p);
         let set = || ("2026-12-23T03:20:00Z".to_string(), None);
         let none = || (String::new(), None);
         for title in [
@@ -887,15 +889,16 @@ mod tests {
             at(&alert("check(alert): NodeDown pg-backup-1 firing", "abc")),
             none()
         );
-        // Never asked: no merge, its own proves_at:, no alert, or a subject that is no Kubernetes name.
-        p.calls.borrow_mut().clear();
+        // A fixer's own proves_at: is held in full up to the run, merged or not (causes.rs settling).
         let title = "check(alert): X pg-backup firing";
-        assert_eq!(at(&alert(title, "")), none());
-        let own = Red {
+        let own = |merged: &str| Red {
             proves_at: "2026-12-22T04:00:00Z".into(),
-            ..alert(title, "abc")
+            ..alert(title, merged)
         };
-        assert_eq!(at(&own), none());
+        assert_eq!((at(&own("abc")), at(&own(""))), (set(), set()));
+        // Never asked: no fix claimed, no alert, or a subject that is no Kubernetes name.
+        p.calls.borrow_mut().clear();
+        assert_eq!(at(&alert(title, "")), none());
         let runner = Red {
             merged: "abc".into(),
             ..red("red cause:c1", title)
@@ -909,12 +912,21 @@ mod tests {
     #[test]
     fn an_unread_prometheus_is_said_and_sets_nothing() {
         for out in [vec![], vec![("prom", 0, "{}")]] {
-            let (at, said) = merged_proves_at(
-                &alert("check(alert): X pg-backup firing", "abc"),
-                &fake(&[], &out),
-            );
-            assert_eq!(at, "");
-            assert!(said.unwrap().starts_with("agent-queue: fix-w: proves_at not set, since Prometheus could not be asked whether pg-backup is a CronJob"));
+            for (own, what) in [
+                ("", "proves_at not set"),
+                (
+                    "2026-12-29T04:00:00Z",
+                    "proves_at counts at most a day past this close",
+                ),
+            ] {
+                let item = Red {
+                    proves_at: own.into(),
+                    ..alert("check(alert): X pg-backup firing", "abc")
+                };
+                let (at, said) = close_run(&item, &fake(&[], &out));
+                assert_eq!(at, "");
+                assert!(said.unwrap().starts_with(&format!("agent-queue: fix-w: {what}, since Prometheus could not be asked whether pg-backup is a CronJob")));
+            }
         }
     }
 

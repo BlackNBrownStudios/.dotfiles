@@ -63,14 +63,12 @@ impl Cause {
     /// Whether a fix is still inside its patience: `after` (what a low red gets before it is filed, given to a merge to
     /// deploy and age out of the probe's window) past its close or, when later, its proves_at: the time the probe can
     /// first read it, its fixer's or for a CronJob's alert the job's next run, which agent-queue stamps at the close
-    /// (ar-10954). A fixer's proves_at counts at most `most` after the close (ar-4215); the stamped one, which its
-    /// proves_run repeats, counts in full, since a daily job's run can end, and a weekly one start, past a day.
+    /// (ar-10954). A proves_at counts at most `most` after the close (ar-4215) or, when later, until the CronJob's run the
+    /// close stamped beside it (proves_run), since a daily job's run can end, and a weekly one start, past a day.
     fn settling(&self, i: &Value) -> bool {
         let closed = at(i, "finished");
-        let mut proves = at(i, "proves_at");
-        if text(i, "proves_run") != text(i, "proves_at") {
-            proves = proves.min(closed + self.most);
-        }
+        let latest = at(i, "proves_run").max(closed + self.most);
+        let proves = at(i, "proves_at").min(latest);
         closed.max(proves) + self.after >= self.now
     }
 
@@ -245,8 +243,8 @@ mod tests {
             assert_eq!(cause().tries(&[&item]), tries, "{why}");
             assert_eq!(cause().proving(&[&item]), proving, "{why}");
         }
-        // A weekly CronJob's run, stamped at the close, is held past `most`; one its fixer set over the stamp is not.
-        for (run, tries) in [(86400, -1), (3600, 1)] {
+        // Past `most`, a proves_at is held up to the CronJob's run stamped beside it, and no further.
+        for (run, tries) in [(86400, -1), (3600, -1), (-3600, 1)] {
             let mut weekly = closed(90000, "abc", Some(86400));
             weekly.put("proves_run", Value::Str(utc_z(NOW + run)));
             assert_eq!(cause().tries(&[&weekly]), tries, "proves_run {run}");

@@ -545,9 +545,18 @@ loop_owner() {
     | @tsv' <<<"$1"
 }
 
-# triage_items [from] -> the queue items since <from> (an epoch; the last TRIAGE_FIX_DAYS) as one array; rc 1 when unreadable
+# triage_items [from] -> the queue items since <from> (an epoch; the last TRIAGE_FIX_DAYS) as one array, and the header
+# keys causes.rs reads of each older fix still waiting on its CronJob's run (settling there): a monthly job's fix left the
+# window, and its red was queued again, before the job ran (ar-10954). rc 1 when unreadable.
 triage_items() {
-  bench_read $TRIAGE_ITEMS_CMD --since "$(date -d "@${1:-$(( $(now) - TRIAGE_FIX_DAYS * 86400 ))}" +%F)" 2>/dev/null | jq -cs .
+  local from=${1:-$(( $(now) - TRIAGE_FIX_DAYS * 86400 ))}
+  {
+    bench_read $TRIAGE_ITEMS_CMD --since "$(date -d "@$from" +%F)" 2>/dev/null &&
+      bench_read $TRIAGE_ITEMS_CMD --since "$(date -d "@$(( $(now) - TRIAGE_PROVES_DAYS * 86400 ))" +%F)" \
+        --keys slug,state,status,tags,queued,finished,merged,outcome,proves_at,proves_run 2>/dev/null |
+      jq -c --argjson from "$from" --argjson ran "$(( $(now) - TRIAGE_WATCH_AFTER ))" "$JQ_LIB"'select(.state == "done"
+        and ((.finished | ep) // 0) < $from and ([.proves_at, .proves_run] | map(ep // 0) | min) >= $ran)'
+  } | jq -cs .
 }
 
 # trip_items <items> <trip> -> the items an alert or owned route counts its trip's owner in: <items> (the

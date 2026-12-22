@@ -1342,7 +1342,7 @@ EOS
 
 # ar-10925's fix merged and closed with no proves_at at 05:05Z on 2026-12-21; its CronJob next ran a day later, and triage
 # queued the red again at 05:47Z.
-@test "move done ok on a merged red alert item stamps proves_at from its CronJob's next run; its own proves_at, another subject or an unread Prometheus stamps none (ar-10954)" {
+@test "move done ok on a merged red alert item stamps proves_at from its CronJob's next run; its own proves_at stays, and another subject or an unread Prometheus stamps none (ar-10954)" {
   bats_require_minimum_version 1.5.0
   export CC_PROM_URL=http://prom.test
   cat > "$SANDBOX/bin/curl" <<'EOS'
@@ -1371,13 +1371,11 @@ EOS
   run "$AQ" reopen cron --unland o/game#12
   assert_success
   assert_equal "$(field "$(item running cron)" proves_at)$(field "$(item running cron)" proves_run)" ''
-  # NEGATIVE CONTROLS: the fixer's own time stands, unasked, and an alert on no CronJob gets none.
-  : > "$NOTES_FIXTURE/curl.log"
+  # NEGATIVE CONTROLS: the fixer's own time stands, the job's run beside it, and an alert on no CronJob gets neither.
   alert_item own pg-backup "${merged}"$'proves_at: 2026-12-22T04:00:00Z\n'
   run "$AQ" move own done --status ok
   assert_success
-  assert_equal "$(field "$(done_item own)" proves_at)$(field "$(done_item own)" proves_run)" 2026-12-22T04:00:00Z
-  [ ! -s "$NOTES_FIXTURE/curl.log" ]
+  assert_equal "$(field "$(done_item own)" proves_at) $(field "$(done_item own)" proves_run)" '2026-12-22T04:00:00Z 2026-12-23T03:20:00Z'
   alert_item node deskslim-1 "$merged"
   run --separate-stderr "$AQ" move node done --status ok
   assert_success
@@ -1389,6 +1387,12 @@ EOS
   run "$AQ" move bare done --status ok
   assert_failure 6
   assert_output --partial "agent-queue set bare proves_at=2026-12-23T03:20:00Z, its CronJob's next run"
+  # The time it names is held in full, as proves_run says.
+  run "$AQ" set bare proves_at=2026-12-23T03:20:00Z
+  assert_success
+  run "$AQ" move bare done --status ok
+  assert_success
+  assert_equal "$(field "$(done_item bare)" proves_run)" 2026-12-23T03:20:00Z
   # A Prometheus that does not answer is said, and the close goes through.
   : > "$NOTES_FIXTURE/prom.down"
   alert_item down pg-backup "$merged"

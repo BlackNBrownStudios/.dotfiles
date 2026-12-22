@@ -238,6 +238,34 @@ final_item() {
 
 # 2026-12-02 (ar-8336): after-merge-928dc4d-1973 applied ansible and closed ok with no PR at 13:43Z,
 # ConvergenceDrift cleared at 13:59Z, and triage queued a retry at 14:01Z for nothing.
+# 2026-12-22 (ar-10954): actual-budget-rollover next ran 10 days out, past the 7 days of closed items triage reads.
+@test "triage: a fix closed before the TRIAGE_FIX_DAYS window stands for its cause until its CronJob's run, and takes no row meanwhile" {
+  log_triage_setup
+  lock_route
+  fix_item ar-1 done ok o/r#5 abc
+  local f; f=$(tail -1 "$ITEMS")
+  at() { date -u -d "@$((T0 + $1))" +%FT%TZ; }
+  # the queue's own --since cut, which items-stub leaves out
+  cat > "$SANDBOX/bin/items-stub" <<EOS
+#!/usr/bin/env bash
+[ "\$1" = --since ] || exit 2
+jq -c --arg d "\$2" 'select(.state != "done" or .finished[0:10] >= \$d)' "$ITEMS"
+EOS
+  jq -c --arg f "$(at -777600)" --arg p "$(at 86400)" '.finished = $f | .proves_at = $p | .proves_run = $p' <<<"$f" > "$ITEMS"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  assert_output --partial 'has a fix its probe cannot read yet: no row'
+  [ ! -s "$PLOG" ]
+  run grep -c 'fix(logs): alpha error' "$BOARD"
+  assert_output 0
+  # NEGATIVE CONTROL: once the run is past the patience the fix is out of the window, so the red gets a fresh item
+  jq -c --arg f "$(at -777600)" --arg p "$(at -1860)" '.finished = $f | .proves_at = $p | .proves_run = $p' <<<"$f" > "$ITEMS"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run cat "$PLOG"
+  assert_output --regexp "^--agent --project agent-runtime --tags red cause:$(cause_of) --raw "
+}
+
 @test "triage: a fix closed ok with no PR stands for its cause until its proves_at; one with none, failed or with an unmerged PR did not hold" {
   log_triage_setup
   lock_route
