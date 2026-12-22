@@ -45,16 +45,20 @@ impl Glance {
     /// `73 running, 145 waiting (oldest 3m), 19/19 runners up`: jobs and runners, what agent-web
     /// draws over the CI POOL block and the tables that hold the rest of `head`.
     pub fn line(&self, dur: impl Fn(i64) -> String) -> String {
-        let oldest = self
-            .oldest
-            .filter(|_| self.queued > 0)
-            .map_or(String::new(), |o| format!(" (oldest {})", dur(o as i64)));
         format!(
-            "{} running, {} waiting{oldest}, {} runners up",
+            "{} running, {} waiting{}, {} runners up",
             self.busy,
             self.queued,
+            self.oldest_clause(&dur),
             self.up_line()
         )
+    }
+
+    /// ` (oldest 3m)` while a job waits, else nothing.
+    fn oldest_clause(&self, dur: impl Fn(i64) -> String) -> String {
+        self.oldest
+            .filter(|_| self.queued > 0)
+            .map_or(String::new(), |o| format!(" (oldest {})", dur(o as i64)))
     }
 
     /// `4 running, 23 queued (oldest 21m), taken 72.4/108 units (67%), 12/12 runners up, 6 done 1h, 80 done 5h,
@@ -68,9 +72,7 @@ impl Glance {
             ),
             None => format!("{} running, {} queued", self.busy, self.queued),
         };
-        if let Some(o) = self.oldest.filter(|_| self.queued > 0) {
-            s += &format!(" (oldest {})", dur(o as i64));
-        }
+        s += &self.oldest_clause(&dur);
         if let Some(d) = &self.drain {
             s += &match (d.secs, &d.why) {
                 (Some(t), _) => format!(
