@@ -134,7 +134,7 @@ board_upsert() {
       out=$(AGENTCTL_NAME="$TRIAGE_WRITER" $BENCH_NOTES_CMD ptask "$KPI_BOARD" --owner agent add "$text $pri" "${detail[@]}" "${sym[@]}" ${why:+--why "$why"} --origin "$TRIAGE_WRITER" --cause "$c" --key "$p" 2>"$err") || rc=$?; cat "$err" >&2
       case $rc in
         0) added=$((added + 1)) ;;
-        3) if upsert_owned "$p" "$out" "$err"; then owned+=("${mem[@]%%$'\t'*}"); else failed+=("$p"); fi ;;
+        3) if upsert_owned "$p" "$out" "$err" "$human"; then owned+=("${mem[@]%%$'\t'*}"); else failed+=("$p"); fi ;;
         # Any board refusal (exit 6): the red waits for a later pass, and is no failure.
         6) say "$p: the board's daily cap holds this row; the next pass tries it again"; capped=$((capped + 1)) ;;
         4) say_outbox "$p" "$out" ;;
@@ -244,15 +244,16 @@ upsert_lock_take() {
 
 upsert_lock_drop() { [ -z "${UPSERT_LOCK_FD:-}" ] || exec {UPSERT_LOCK_FD}>&-; UPSERT_LOCK_FD=; }
 
-# upsert_owned <key> <stdout> <stderr file> of an add of <key> refused with exit 3: says what holds the red: the live
+# upsert_owned <key> <stdout> <stderr file> <human sheet rows> of an add of <key> refused with exit 3: says what holds the red: the live
 # queue item that owns its cause (the door printed that item's line, ar-9810), else the open row notes named (its
 # line, marker and all, ends the refusal). The add passes its cause and key, so that row is this red's, never another
-# alert's (ar-4296). Fails when the refusal names neither: nothing then shows the red is held.
+# alert's (ar-4296). Fails when the refusal names neither: nothing then shows the red is held. Fails too when the row is an unstarted
+# copy on the human sheet: nobody works it, and triage_twins drops it only once an agent row exists (ar-6265).
 upsert_owned() {
-  local id
   [ -z "$2" ] || { say "$1: live item $(cut -f2 <<<"$2") owns its cause, so no new row"; return 0; }
-  id=$(sed -nE '/^(already open|near-duplicate of an open row) on /s/.*<!-- ([^>]* )?id:([^ ]+).*/\2/p' "$3")
+  local id; id=$(sed -nE '/^(already open|near-duplicate of an open row) on /s/.*<!-- ([^>]* )?id:([^ ]+).*/\2/p' "$3")
   [ -n "$id" ] || { say "$1: the board took it for a twin of another open row and named none, so it has no row"; return 1; }
+  ! grep -qE "<!-- ([^>]* )?id:$id " <<<"$4" || { say "$1: refused as a twin of $id, an unstarted copy on the human sheet, so it has no agent row"; return 1; }
   say "triage: open row $id covers $1, so no new row"
 }
 

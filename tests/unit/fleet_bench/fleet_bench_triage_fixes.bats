@@ -1212,6 +1212,30 @@ NT
   refute_output --partial FAILED
 }
 
+# ar-11377: notes finds a twin in either lane, but an unstarted copy on the human sheet is nobody's work and triage_twins
+# drops it only once an agent row exists (ar-6265), so it covers nothing: the pass stays FAILED and names it.
+@test "triage: a red refused as a twin of an unstarted human-sheet copy is a failed write that names the copy, not covered" {
+  log_triage_setup
+  lock_route
+  watch links TRIP -25200 high
+  route 'watch.: (links) tripped' agent fix-red 'fix the links'
+  row='check(watch): links tripped since 2026-10-01'
+  printf 'board.md\t9\t%s\t- [ ] %s <!-- %s -->\n' "$row" "$row" "$(caused "$row" ar-778)" > "$BOARD.agent-runtime"
+  cat > "$SANDBOX/bin/notes-twin" <<'NT'
+#!/usr/bin/env bash
+[ "$5" = add ] && [[ "$6" == *"check(watch): links"* ]] && {
+  echo 'already open on /x/README.md by cause check.watch:links+tripped+since: - [ ] check(watch): links tripped since 2026-10-01 <!-- id:ar-778 filed:2026-10-01 cause:check.watch:links+tripped+since origin:fleet-bench -->' >&2; exit 3; }
+exec notes "$@"
+NT
+  chmod +x "$SANDBOX/bin/notes-twin"
+  BENCH_NOTES_CMD=notes-twin run "$SUBJECT_TRIAGE" triage
+  assert_output --partial 'check(watch): links tripped since: refused as a twin of ar-778, an unstarted copy on the human sheet, so it has no agent row'
+  assert_output --partial 'board write failed for check(watch): links tripped since'
+  refute_output --partial 'open row ar-778 covers'
+  run outcome
+  assert_output --partial FAILED
+}
+
 # ar-4296: an add runs only for a key with no open row and passes that key, so a twin refusal (exit 3) that names
 # no row leaves this red with no row and no item: a failed write, never counted filed.
 @test "triage: a check row the board takes for a twin of a row it does not name is a failed write, not filed" {
