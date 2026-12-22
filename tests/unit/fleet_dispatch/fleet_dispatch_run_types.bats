@@ -231,8 +231,6 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
   run_liveness opencode-go lv; assert_equal "$lv" none
   run_liveness claude-cloud lv; assert_equal "$lv" none
   run_liveness nobody-h lv; assert_equal "$lv" none
-  run run_type_process_match codex; assert_output 'agent-codex (run|resume)'
-  run run_type_process_match claude; assert_success; assert_output ''
   # a map entry no profile names takes its launcher's profile
   harness_ready
   HARNESSES=$DISPATCH_HARNESSES

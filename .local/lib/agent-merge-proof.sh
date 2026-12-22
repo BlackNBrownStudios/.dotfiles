@@ -31,7 +31,7 @@
 #   proof="$(merge_proof "$repo" "$ref" "$(merge_proof_branch "$repo")" "$sha")"
 #   (MERGE_PROOF_REMOTE names the remote whose branch is the truth, for merge_proof and
 #   merge_proof_branch alike, origin by default: home-config has only its forgejo remote here, so
-#   agent-land and fleet-dispatch close_row prove a Forgejo merge there)
+#   agent-land and fleet-dispatch prove a Forgejo merge there)
 #   case $? in
 #     0) : ;;                       # $proof is a printable, recordable proof
 #     1) echo "$proof" >&2; exit 1;; # honest refusal: no evidence
@@ -123,7 +123,7 @@ merge_proof_ref() {
 # proof_remote <dir> -- sets the caller's MERGE_PROOF_REMOTE to the remote <dir> lands on, as agent-land proves a
 # merge, and returns so_forge_remote's rc (origin-repo.sh, which the caller sources): 1 GitHub or no dir, 2
 # Forgejo-canonical with no listed host, past 2 a forge it cannot read (an unbuilt fleet-forge). fleet-dispatch's
-# close_row, takeover_branch and stranded-PR promote share it with agent-queue's handoff, which a home-config
+# takeover_branch and stranded-PR promote share it with agent-queue's handoff, which a home-config
 # worktree (only a `forgejo` remote) needs to find its trunk (ar-10310).
 proof_remote() { local r rc=0; [ -n "$1" ] || return 1; r=$(so_forge_remote "$1") || rc=$?; [ "$rc" != 0 ] || MERGE_PROOF_REMOTE=${r%% *}; return "$rc"; }
 
