@@ -151,7 +151,8 @@ fn store_rows(p: &Pass, dir: &str) -> Option<Vec<String>> {
     Some(own_rows.map(str::to_string).collect())
 }
 
-/// The PR-store row of the PR that holds this clone's HEAD, or None. A PR the session owns (`own`: its
+/// The PR-store row of the PR that holds this clone's HEAD, or None; never one headed by the
+/// default branch (`store_rows`). A PR the session owns (`own`: its
 /// items record it or its transcript opened it, `own-prs`) whose head holds HEAD wins first:
 /// stacked PRs of two sessions share commits, and only ownership says whose a shared HEAD is
 /// (ar-10315, `prs::head_row`). Else a PR whose head commit is
