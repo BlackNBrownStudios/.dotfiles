@@ -432,13 +432,22 @@ DISARMED="merge: disarmed #42's auto-merge into main, so nothing merges it befor
 
 @test "negative control: a failed run on a base with no merge_queue rule reads no auto-merge (ar-11115)" {
   queue_base "$GATE_RULE"
-  echo '[{"name":"gate","bucket":"fail","workflow":"shell tests"}]' >"$NOTES_FIXTURE/checks.cancelled"
-  echo true >"$NOTES_FIXTURE/head.cross"
-  printf '1\n' >"$NOTES_FIXTURE/behind.seq"
+  touch "$NOTES_FIXTURE/merge.fail"
   run "$LAND" 42 --item ship
-  assert_failure
+  assert_failure 1
   run grep -c '^gh api graphql' "$LOG"
   assert_output 0
+}
+
+@test "a failed run whose read of the base's rules failed still disarms: the base may have a queue (ar-11115)" {
+  queue_base
+  touch "$NOTES_FIXTURE/rules.fail" "$NOTES_FIXTURE/merge.fail"
+  printf '%s\n' "$ARMED_READ" >"$NOTES_FIXTURE/queue.seq"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_line "$DISARMED"
+  run grep -c "$DISARM" "$LOG"
+  assert_output 1
 }
 
 @test "a queued PR whose head conflicts with its moved base leaves the merge queue before exit 3, so the lander's push of the resolution is not refused (GH006, ar-9376)" {
