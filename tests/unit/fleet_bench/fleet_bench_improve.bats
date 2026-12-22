@@ -229,6 +229,26 @@ check_fixture() {
   assert_output 0
 }
 
+@test "retro check: a regressed claim whose row goes to the outbox gets its verdict and no new claim; a rerun files nothing (ar-10995)" {
+  kpi_setup; kpi_fixture; check_fixture
+  # notes add exits 4: the row waits in the outbox with no id yet
+  printf '#!/usr/bin/env bash\n[ "$5" = add ] && { echo "$6" >> "%s"; exit 4; }\nexec notes "$@"\n' "$SANDBOX/outboxed" > "$SANDBOX/bin/notes-outbox"
+  chmod +x "$SANDBOX/bin/notes-outbox"
+  BENCH_NOTES_CMD=notes-outbox run "$SUBJECT_TRIAGE" retro
+  assert_success
+  assert_output --partial '5 checked: 2 improved, 1 flat, 1 regressed, 1 unproven'
+  run grep -c 'find why merged_prs' "$SANDBOX/outboxed"
+  assert_output 1
+  run jq -sc '[.[] | select(.kpi == "merged_prs") | [.type, .subject, .verdict]]' "$FLEET_BENCH_DIR/effect.jsonl"
+  assert_output '[["claim","ar-3",null],["verdict","ar-3","regressed"]]'
+  # NEGATIVE CONTROL: before ar-10995 the claim stayed live, so each pass filed the row again
+  BENCH_NOTES_CMD=notes-outbox run "$SUBJECT_TRIAGE" retro
+  assert_success
+  assert_output --partial '2 improvement claims not yet due'
+  run grep -c 'find why merged_prs' "$SANDBOX/outboxed"
+  assert_output 1
+}
+
 @test "retro check: a row closed with a bare pr:N names <owner/repo>#N from the done item that landed it, and asks for the cause (ar-8315)" {
   kpi_setup; kpi_fixture
   claim ar-579 revert_rate 0.1 max 0.1 16
