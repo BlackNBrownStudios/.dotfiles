@@ -292,7 +292,7 @@ fn words(v: Option<&str>) -> impl Iterator<Item = &str> {
 }
 
 /// A header's text, trimmed, or None when it is blank.
-fn said(v: &Option<String>) -> Option<&str> {
+pub(crate) fn said(v: &Option<String>) -> Option<&str> {
     v.as_deref().map(str::trim).filter(|v| !v.is_empty())
 }
 

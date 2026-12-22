@@ -901,7 +901,7 @@ notes --profile bnb ptask game --owner agent run gm-9"
   assert_output --partial 'agent-land'
   [ -f "$(item running p)" ]
   [ -f "$(item queued next)" ]
-  ! grep -q '^fleet-dispatch' "$NOTES_FIXTURE/calls.log" 2>/dev/null || fail "started next on an unmerged close"
+  assert_equal "$(asked)" ''   # nothing pulled on an unmerged close
   # The ways out: review until it merges, or a close that is not ok.
   "$AQ" move p review
   "$AQ" move p done --status failed
@@ -1128,6 +1128,9 @@ notes --profile bnb ptask game --owner agent run gm-9"
   [ ! -e "$wake" ] || fail "a set or a move to running or review wrote a wake"
   "$AQ" move w1 done --status ok
   grep -q 'item-moved w1' "$wake" || fail "a close wrote no wake"
+  # What the queue asks for wakes a kick too, after its event is written, so that kick finds it.
+  "$AQ" add --project game --mode plan --slug p1 "p1"
+  grep -q 'asked: start p1$' "$wake" || fail "a start asked for wrote no wake: $(cat "$wake")"
   rm -f "$wake"
   "$AQ" add --running --project game --slug w2 "w2"
   [ ! -e "$wake" ] || fail "an add of a running item wrote a wake"
@@ -1165,7 +1168,7 @@ notes --profile bnb ptask game --owner agent run gm-9"
 }
 
 # watch_fixture <slug> <tags> <title>: a running item, and a watch-companion-loop stub that logs each call,
-# in watch.log (calls.log is the fleet-dispatch stub), whether the queue lock was free then, and exits NOTES_FIXTURE/watch.rc.
+# in watch.log, whether the queue lock was free then, and exits NOTES_FIXTURE/watch.rc.
 watch_fixture() {
   mkdir -p "$AGENT_QUEUE_DIR/running"
   printf 'slug: %s\nproject: game\npriority: urgent\nfrom: fleet-bench\ntags: %s\nqueued: 2026-11-24T10:00:00Z\nstarted: 2026-11-24T10:00:00Z\n---\n%s\n' \

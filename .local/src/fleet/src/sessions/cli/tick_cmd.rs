@@ -4,7 +4,9 @@
 //!
 //! `board-cells --order WORDS [--eta FILE]` (collect's rows on stdin, one line a session out),
 //! `json-rows --closed DIR [--blind FILE] [--takeovers FILE] [--unreadable FILE]` (the rows on stdin,
-//! one object a row out, before the close verdict), `tick-log LEDGER_FLAGS -- CUR BLIND STAMP` (the
+//! one object a row out, before the close verdict), `close-verdict --idle-close MIN --chat-close-h H
+//! [--keep-hand-open true|false] [--self SID]` (those objects on stdin, each out with its `pct` and
+//! `close`), `tick-log LEDGER_FLAGS -- CUR BLIND STAMP` (the
 //! locked part of a tick: exit 3 when the fleet lease moved), `transitions -- PREV CUR`,
 //! `keep-blind -- PREV CUR BLIND` (the cell files), `eta-cells`
 //! (fleet-bench's `eta --json` lines on stdin), `overdue --now T --floor N -- ROWS ETA` (one
@@ -13,6 +15,7 @@
 //! UNREADABLE or SILENT file is empty).
 
 use super::super::board::{self, Joins};
+use super::super::close;
 use super::super::ledger::Ledger;
 use super::super::tick::{self, Doc};
 use super::{now, only, put, whole, words};
@@ -97,15 +100,24 @@ fn json_rows(c: &Call) -> Result<i32, String> {
         }
     }
     let (rows, failed) = board::json_rows(&c.stdin_text()?, &joins);
-    lines(rows);
-    for why in &failed {
-        eprintln!("fleet-sessions: {}: {why}", c.op);
-    }
-    Ok(if failed.is_empty() { 0 } else { JQ_ERROR })
+    Ok(rows_out(c, rows, &failed))
 }
 
 /// jq's exit when an input failed (`man jq`): what the `--json` build exited with a bad row.
 const JQ_ERROR: i32 = 5; // mechanism: the exit code jq gave, which callers still read
+
+/// The rows on stdout, a line on stderr per input that failed, and the exit that says so.
+fn rows_out(c: &Call, rows: Vec<String>, failed: &[String]) -> i32 {
+    lines(rows);
+    for why in failed {
+        eprintln!("fleet-sessions: {}: {why}", c.op);
+    }
+    if failed.is_empty() {
+        0
+    } else {
+        JQ_ERROR
+    }
+}
 
 /// This machine holds the fleet lease, as it last read it (no network): `fleet-lease held` exits 0.
 fn lease_held() -> bool {
@@ -248,11 +260,36 @@ fn state_doc(c: &Call) -> Result<(), String> {
     put_whole(c, &(doc.to_pretty() + "\n"))
 }
 
-/// The tick ops: board-cells, json-rows, tick-log, transitions, keep-blind, eta-cells, overdue, state-doc.
+/// `close-verdict`: each JSON row on stdin with its `pct` and `close` (close.rs), one compact object
+/// a line. Keep-hand-open is off unless the flag says other than `false`. Text that stops being
+/// JSON exits 5, as jq did, after the rows before it.
+fn close_verdict(c: &Call) -> Result<i32, String> {
+    only(
+        c,
+        &[
+            "--idle-close",
+            "--chat-close-h",
+            "--keep-hand-open",
+            "--self",
+        ],
+    )?;
+    words::<0>(c)?;
+    let cfg = close::Cfg {
+        idle_close: number(c, "--idle-close")?,
+        chat_close_h: number(c, "--chat-close-h")?,
+        keep_hand_open: c.flag("--keep-hand-open").is_some_and(|v| v != "false"),
+        asker: c.flag("--self").unwrap_or("").to_string(),
+    };
+    let (rows, failed) = close::add_all(&c.stdin_text()?, &cfg);
+    Ok(rows_out(c, rows, failed.as_slice()))
+}
+
+/// The tick ops: board-cells, json-rows, close-verdict, tick-log, transitions, keep-blind, eta-cells, overdue, state-doc.
 pub(super) fn op(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
         "board-cells" => board_cells(c)?,
         "json-rows" => return json_rows(c),
+        "close-verdict" => return close_verdict(c),
         "tick-log" => return tick_log(c),
         "transitions" => {
             only(c, &[])?;

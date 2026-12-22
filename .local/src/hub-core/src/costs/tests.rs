@@ -1268,3 +1268,20 @@ fn the_older_list_fills_only_the_items_the_memo_missed() {
         "an item no row names is not kept"
     );
 }
+
+#[test]
+fn a_sessions_model_key_is_the_name_its_item_and_its_lane_use() {
+    for (said, asked, want) in [
+        ("gpt-5.6-sol", "sol", "sol"),
+        ("claude-opus-5-5", "", "opus"),
+        ("claude-opus-5-5", "opus", "opus"),
+        ("", "sol", "sol"),
+        ("", "", ""),
+        // NEGATIVE CONTROLS: the model it ran wins over the one it was asked for, and a name that
+        // only ends in the same letters is not that model.
+        ("claude-sonnet-5-5", "opus", "sonnet"),
+        ("gpt-consol", "sol", "gpt-consol"),
+    ] {
+        assert_eq!(keyed(said, asked), want, "{said:?} asked {asked:?}");
+    }
+}
