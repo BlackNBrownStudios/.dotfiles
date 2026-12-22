@@ -58,8 +58,10 @@ fn item_place() -> Def {
 /// pane input makes, so it reads it now. Only one unparked session that is not `waiting` is typed:
 /// a pane at a plan, permission or question dialog would take the line as its answer, and two
 /// panes that both list the item leave no telling which one runs it. A comment is additive and
-/// reversible by another comment, so no confirm. The author is `human`: a script's `--by` is
-/// required, and the hub and agent-web run with no session of their own.
+/// reversible by another comment, so no confirm. The author is `human` when no session asks: a
+/// script's `--by` is required, and the hub and agent-web run with no session of their own. A
+/// session's comment (`kblab item comment`) takes no `--by`: agent-queue records the session, and
+/// nothing is typed into a pane, where it would arrive as a user turn, as the human's words do.
 fn item_comment() -> Def {
     Def {
         name: "item-comment",
@@ -74,6 +76,9 @@ fn item_comment() -> Def {
         cli: &["agent-queue comment"],
         build: Build::Do(|_, a, ctx| {
             let (slug, text) = (&a["target"], &a["text"]);
+            if ctx.runner.session().is_some() {
+                return Ok(vec![cmd(&[AQ, "comment", slug, "--", text])]);
+            }
             let mut steps = vec![cmd(&[AQ, "comment", slug, "--by", "human", "--", text])];
             // A failed read only drops the send: the record above stands on agent-queue alone.
             let running = crate::queue::show(ctx.runner, slug)
