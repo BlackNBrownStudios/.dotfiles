@@ -779,24 +779,16 @@ fn cost_fields(ctx: &Ctx, h: &str, ia: &[&It], it: &[&It]) -> Result<Obj, String
         .iter()
         .filter(|x| x.0 && x.2.is_some() && !x.1)
         .count();
-    let defaulted = h != ctx.rt.default;
+    let usd = |x: f64, unpriced: bool| {
+        if h != ctx.rt.default && unpriced {
+            Value::Null
+        } else {
+            cut(x, 2)
+        }
+    };
     Ok(vec![
-        (
-            "cost_usd".into(),
-            if defaulted && src.is_empty() {
-                Value::Null
-            } else {
-                cut(cost, 2)
-            },
-        ),
-        (
-            "work_usd".into(),
-            if defaulted && work_unpriced {
-                Value::Null
-            } else {
-                cut(work, 2)
-            },
-        ),
+        ("cost_usd".into(), usd(cost, src.is_empty())),
+        ("work_usd".into(), usd(work, work_unpriced)),
         ("priced".into(), count(priced)),
         (
             "cost_per_pr".into(),
