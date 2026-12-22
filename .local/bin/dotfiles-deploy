@@ -271,7 +271,7 @@ SKIPPED_REPOS=()
 
 # add_repo <name> <dir>
 add_repo() {
-  local name="$1" dir="$2" mode rest path up crate n=0
+  local name="$1" dir="$2" mode rest path up n=0
   if ! is_repo_root "$dir"; then
     SKIPPED_REPOS+=("$name${SEP}$dir")
     return 0
@@ -294,9 +294,8 @@ add_repo() {
     # A tracked symlink that dangles in its own repo (a submodule not checked out, a crate not
     # built yet) has nothing to attach, so it is no deploy path.
     if [ "$mode" = 120000 ] && [ ! -e "$dir/$path" ]; then
-      if is_crate_link "$dir" "$path"; then
-        crate="$(readlink -- "$dir/$path")"; crate="${crate#../src/}"
-        [ -f "$dir/.local/src/${crate%%/*}/Cargo.toml" ] && UNBUILT["$path"]="$dir"
+      if is_crate_link "$dir" "$path" && bin_crate "$dir" "${path##*/}" >/dev/null; then
+        UNBUILT["$path"]="$dir"
       fi
       continue
     fi

@@ -32,13 +32,14 @@ setup() {
   picker_libs "$FIX" crate-links
   : >"$FIX/tests/broad.txt"
   : >"$FIX/tests/rust-inputs.txt"
+  printf '[workspace]\nmembers = [\n    "k",\n]\n' >"$FIX/.local/src/Cargo.toml"
   printf '[package]\nname = "k"\n' >"$K/Cargo.toml"
   local b
   for b in a b; do
     printf '\n[[bin]]\nname = "tool-%s"\npath = "src/bin/tool-%s.rs"\n' "$b" "$b" >>"$K/Cargo.toml"
     printf 'pub fn run() {}\n' >"$K/src/$b.rs"
     printf 'fn main() {\n    k::%s::run();\n}\n' "$b" >"$K/src/bin/tool-$b.rs"
-    ln -s "../src/k/target/release/tool-$b" "$FIX/.local/bin/tool-$b"
+    ln -s "../src/target/release/tool-$b" "$FIX/.local/bin/tool-$b"
     printf '@test "t" {\n  run tool-%s\n}\n' "$b" >"$FIX/tests/unit/$b.bats"
   done
   lib
