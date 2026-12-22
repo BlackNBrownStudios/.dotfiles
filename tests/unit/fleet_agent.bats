@@ -112,13 +112,14 @@ STUB
 }
 
 @test "the smoke holds the image to every front .local/bin links and every tool the installer builds, from their own lists (ar-10938)" {
-  local want t
+  local want tools t
   want=$(find "$REPO_ROOT/.local/bin/" -maxdepth 1 -type l -lname '../src/target/release/*' -printf '%f\n')
   [ -n "$want" ] || fail "no front read from .local/bin"
+  tools=$(bash -c '. "$1" && local_rust_tools' _ "$REPO_ROOT/.local/src/installation_scripts/base_functions.sh" | cut -d: -f1)
+  [ -n "$tools" ] || fail "no Rust tool read from the installer"
   run "$REPO_ROOT/tests/fleet-agent-smoke.sh" --tools
   assert_success
-  assert_line hub
-  for t in $want; do assert_line "$t"; done
+  for t in $want $tools; do assert_line "$t"; done
   # A front named in the smoke's own tool check is a copy: adding one would run the image job on its PR again.
   sed -n '/^on_node sh -c .set -e$/,$p' "$REPO_ROOT/tests/fleet-agent-smoke.sh" >"$SANDBOX/check"
   [ -s "$SANDBOX/check" ] || fail "no tool check read from the smoke"
@@ -126,12 +127,12 @@ STUB
   assert_failure 1
 }
 
-@test "the smoke fails when any tool's version call fails, not only the last one's (ar-10938)" {
+@test "the smoke fails when any tool's version call fails, not only the last one's, or a Rust tool is missing (ar-10938)" {
   local t bad
-  { echo 'set -euo pipefail; on_node() { "$@"; }; rust_tools= fronts=front'
+  { echo 'set -euo pipefail; on_node() { "$@"; }; rust_tools="smoke-rust-tool " fronts=front'
     sed -n '/^on_node sh -c .set -e$/,$p' "$REPO_ROOT/tests/fleet-agent-smoke.sh"; } >"$SANDBOX/check"
   mkdir -p "$SANDBOX/tools"
-  for t in claude tmux codex opencode pnpm uv kubectl wt front; do
+  for t in claude tmux codex opencode pnpm uv kubectl wt smoke-rust-tool front; do
     printf '%s\n' '#!/bin/sh' '[ "${0##*/}" != "$BAD_TOOL" ]' >"$SANDBOX/tools/$t"
   done
   chmod +x "$SANDBOX/tools/"*
@@ -143,6 +144,10 @@ STUB
     assert_failure
     refute_output --partial 'smoke: ok'
   done
+  rm "$SANDBOX/tools/smoke-rust-tool"
+  BAD_TOOL='' PATH="$SANDBOX/tools:$PATH" run bash "$SANDBOX/check"
+  assert_failure
+  assert_output --partial 'smoke: smoke-rust-tool is not on PATH in the image'
 }
 
 # push_plan <outcome>... -- a docker stub whose Nth push answers the Nth outcome: ok, 503 (ghcr's
