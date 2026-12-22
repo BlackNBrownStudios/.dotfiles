@@ -108,6 +108,12 @@ impl Item {
         format!(" {} ", self.tags).contains(&format!(" {t} "))
     }
 
+    /// The item file at `path`, bytes that are no UTF-8 replaced, never dropped. None for one with no
+    /// slug or that cannot be read.
+    pub fn read(state: &str, path: &Path) -> Option<Item> {
+        Item::parse(state, &String::from_utf8_lossy(&fs::read(path).ok()?))
+    }
+
     /// It works the board row `id`: its `row:` or one it `takes:`.
     pub fn works(&self, id: &str) -> bool {
         names_row(&self.row, id) || words(&self.takes).iter().any(|t| names_row(t, id))
@@ -537,7 +543,7 @@ pub fn shared_row(mine: &Item, o: &Item) -> Option<String> {
         .find(|r| !r.is_empty() && o.works_row(r))?;
     let (phases, theirs) = (words(&mine.phases), words(&o.phases));
     let sibling = !mine.plan.is_empty()
-        && o.plan == mine.plan
+        && base(&o.plan) == base(&mine.plan)
         && !phases.is_empty()
         && !theirs.is_empty()
         && !theirs.iter().any(|p| phases.contains(p));
@@ -555,16 +561,22 @@ pub fn row_ahead<'a>(items: &'a [Item], mine: &Item) -> Option<(&'a Item, String
     })
 }
 
-/// `o` waits on `slug`, directly or down the after: chain of the active items.
+/// `o` waits on `slug`, directly or down the after: chain of the active items, a name read as waitpath
+/// reads it: the item of that slug, else the items working that board row.
 fn waits_on(items: &[Item], o: &Item, slug: &str) -> bool {
-    board::walk(&o.slug, &[slug.to_string()], |level| {
-        let afters =
-            |it: &Item| -> Vec<String> { it.after.split_whitespace().map(String::from).collect() };
+    let afters = |name: &String| -> Vec<String> {
+        let slugged = items.iter().any(|it| it.slug == *name);
         items
             .iter()
-            .filter(|it| level.contains(&it.slug))
-            .map(|it| (it.slug.clone(), afters(it)))
+            .filter(|it| match slugged {
+                true => it.slug == *name,
+                false => it.works(name),
+            })
+            .flat_map(|it| it.after.split_whitespace().map(String::from))
             .collect()
+    };
+    board::walk(&o.slug, &[slug.to_string()], |level| {
+        level.iter().map(|n| (n.clone(), afters(n))).collect()
     })
     .is_some()
 }
@@ -742,6 +754,12 @@ mod tests {
             head("mid", "0", "after: x old"),
         ];
         assert!(row_ahead(&chain, &old).is_none(), "it would never start");
+        let by_row = [
+            old.clone(),
+            head("new", "2", "after: ar-9"),
+            head("z", "0", "row: a:ar-9\nafter: old"),
+        ];
+        assert!(row_ahead(&by_row, &old).is_none(), "through a row's item");
         let phase =
             |slug: &str, at: &str, n: &str| head(slug, at, &format!("plan: p.md\nphases: {n}"));
         let (p1, p2) = (phase("p1", "1", "1"), phase("p2", "2", "2"));

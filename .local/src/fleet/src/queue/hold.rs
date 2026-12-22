@@ -794,7 +794,7 @@ impl<'a> Eval<'a> {
         if store::state_of(dir, file) != "queued" {
             return None;
         }
-        let mine = owners::Item::parse("queued", &std::fs::read_to_string(file).ok()?)?;
+        let mine = owners::Item::read("queued", Path::new(file))?;
         let items = self
             .on_rows
             .get_or_insert_with(|| owners::active_items(dir));

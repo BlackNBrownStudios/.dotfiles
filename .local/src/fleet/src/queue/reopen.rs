@@ -301,8 +301,7 @@ fn returned_free(items: &[Item], slug: &str, f: &Path) -> Result<(), i32> {
 /// A failed or unlanded close goes back to running: refused while another item is at work on a row it
 /// works, the caller's own aside. A queued one there waits behind it instead (hold's row_wait, ar-11242).
 fn row_idle(items: &[Item], slug: &str, f: &Path) -> Result<(), i32> {
-    let text = std::fs::read_to_string(f).unwrap_or_default();
-    let Some(mine) = Item::parse("done", &text) else {
+    let Some(mine) = Item::read("done", f) else {
         return Ok(());
     };
     let me = env("AGENT_QUEUE_ITEM");

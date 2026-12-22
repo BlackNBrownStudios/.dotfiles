@@ -30,6 +30,7 @@ held() { "$AQ" show "$1" --json | jq -r '.hold // "free"'; }
   assert_equal "$(held newer)" free
   run "$AQ" move old running
   assert_failure; assert_output --partial "row game:gm-7: newer is queued on it"
+  assert_output --partial "a row wait by closing the item it names"
   # The newer one running, the old one still waits.
   "$AQ" move newer running >/dev/null
   assert_equal "$(held old)" "row game:gm-7: newer is running on it"
