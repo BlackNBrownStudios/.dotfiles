@@ -780,7 +780,7 @@ EOF
   echo '{"_doc": "x", "ghost": {}, "unmapped": {}}' > "$RELEASE_CUT_CONF"
   run project_version_owner ghost "" ""
   assert_output unread
-  run project_cut_checkout_missing ghost
+  run project_checkout_missing ghost
   assert_success
   assert_output "$gone"
   run project_version_owner unmapped "" ""
@@ -797,7 +797,7 @@ EOF
   mkdir -p "$gone/.git"
   run project_version_owner ghost "" ""
   assert_output sheet
-  run project_cut_checkout_missing ghost
+  run project_checkout_missing ghost
   assert_failure
   # NEGATIVE CONTROL: a project release-window does not cut keeps the sheet with no clone here.
   run project_version_owner sheet-only "" ""
