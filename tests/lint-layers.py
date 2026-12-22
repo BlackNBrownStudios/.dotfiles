@@ -3,7 +3,7 @@
 the crate runs no program for what std and its own modules do: tests/lint.sh rule 18.
 
 The layers are .config/shape-grow/coupling.conf's (stores < actors < observers), the same table shape-grow holds the
-bash call edges to. A tool's Rust is the module its `module <tool> <dir>` line names under .local/src/fleet/src/
+bash call edges to. A tool's Rust is the module its `module <tool> <dir>...` line names under .local/src/fleet/src/
 (`<dir>/` and `<dir>.rs`), its test code left out (a `#[cfg(test)] mod` block or file). Three edges are read:
 
 - import: every `crate::<dir>` path in it, a `use` or an inline path, and each name in a `crate::{...}` group, that
@@ -187,7 +187,7 @@ def base_conf(root, base):
 
 def stricter(head, old):
     """The conf a change is checked against: the base's, which the head may only tighten, so a PR cannot loosen its
-    own check. A tool keeps its base layer and module (the head adds tools and modules the base lacks); an upward pair
+    own check. A tool keeps its base layer and modules (the head adds tools and modules the base lacks); an upward pair
     counts only when the base has it, at the smaller max, and at 0 when the head deleted its line. Spawn and sourced
     lines do the same once the base's `ratchet` line names their kind; before that (the PR that adds the kind) the
     head's lines hold."""
@@ -196,7 +196,7 @@ def stricter(head, old):
     if old is None:
         return head
     layer = {**head['layer'], **old['layer']}
-    module = {**head['module'], **old['module']}
+    module = {t: sorted({*head['module'].get(t, []), *old['module'].get(t, [])}) for t in {**head['module'], **old['module']}}
     def tight(kind):
         return {key: (min(cap, head[kind].get(key, (0, row))[0]), row) for key, (cap, row) in old[kind].items()}
     held = {kind: tight(kind) if kind in old['ratchet'] else head[kind] for kind in ('spawn', 'sourced')}
@@ -215,9 +215,9 @@ def upward_imports(root, base=None):
     layer, module = conf['layer'], conf['module']
     if not module:
         return [f'{COUPLING_CONF}: no module line, so no Rust is checked']
-    tool_of = {mod: tool for tool, mod in module.items()}
+    tool_of = {mod: tool for tool, mods in module.items() for mod in mods}
     problems, sites = [], {}
-    for src, mod in sorted(module.items()):
+    for src, mod in sorted((tool, mod) for mod, tool in tool_of.items()):
         files = tool_files(root, mod)
         if not files:
             problems.append(f'{COUPLING_CONF}: module {src} {mod}: no {SRC}/{mod}/ or {mod}.rs, so nothing of it is checked')
@@ -259,7 +259,7 @@ def write_tree(root, files):
 
 
 def planted_controls():
-    """The planted controls. Imports: an upward one, one inside a multi-line group, and a cap overrun each fail.
+    """The planted controls. Imports: an upward one, one of a tool's second dir, one inside a multi-line group, and a cap overrun each fail.
     Spawns: a `Command::new`, an argv array's first word and a bin-dir `.join` of another tool's binary each fail, so
     does a `("X_CMD", "timeout <n> <tool> ...")` command default, and
     so does a cap overrun. Sourced libs: a raw and an escaped `. "$1"` each fail. The same tree passes with them
@@ -270,7 +270,7 @@ def planted_controls():
     that drops the importer's module line, moves the imported tool down a layer, raises a max or drops the ratchet line
     still fails its planted edge, and a head adding the spawn kind with its debt passes over a base without it."""
     conf = ('layer 1 agent-queue fleet-store\nlayer 2 agent-ask claude-acct\nlayer 3 fleet-bench\n'
-            'module agent-queue queue\nmodule fleet-store store\nmodule agent-ask ask\nmodule claude-acct acct\nmodule fleet-bench bench\n'
+            'module agent-queue queue\nmodule fleet-store store\nmodule agent-ask ask\nmodule claude-acct acct\nmodule fleet-bench bench report\n'
             'upward agent-queue agent-ask 1 ar-0\nspawn claude-acct agent-queue 1 ar-0\nsourced fleet-bench 1 ar-0\n'
             'ratchet spawn sourced\n')
     clean = {'queue/a.rs': 'use crate::ask::set;\n// use crate::bench::x;\nconst S: &str = "crate::acct";\n'
@@ -284,12 +284,15 @@ def planted_controls():
              'runtypes.rs': 'fn m() { run(&["jq", "-e", f]); let d = r.fields(&["date"]).at("date"); p.join("jq"); }\n'
              '#[cfg(test)]\nmod tests {\n    fn t() { Command::new("date"); }\n}\n',
              'acct/c.rs': 'use crate::queue::item;\nfn q() { Command::new("agent-queue"); }\n',
+             'report/mod.rs': 'use crate::bench::f;\n',
              'bench.rs': 'fn f() { crate::queue::z(); crate::ask::w(); }\nconst L: &str = r#". "$1" && f"#;\n'
              '#[cfg(test)]\nmod tests {\n    fn t() { Command::new("agent-queue"); let s = r#". "$1" && g"#; }\n}\n'}
     planted = {'up': ({'queue/c.rs': 'fn g() { crate::bench::x(); }\n'}, 'agent-queue (layer 1) imports'),
                'group': ({'queue/d.rs': 'use crate::{\n    clock,\n    acct::{p, q},\n};\n'}, 'agent-queue (layer 1) imports'),
                'cap': ({'queue/e/f.rs': 'use crate::ask::other;\n'}, 'agent-queue (layer 1) imports'),
                'store-up': ({'store/write.rs': 'use crate::ask::answer;\n'}, 'fleet-store (layer 1) imports'),
+               'second-dir': ({'report/s.rs': 'fn s() { Command::new("claude-acct"); }\n'}, 'fleet-bench runs claude-acct'),
+               'to-second-dir': ({'queue/k.rs': 'use crate::report::x;\n'}, 'agent-queue (layer 1) imports'),
                'spawn': ({'store/s.rs': 'fn s() { let c = Command::new("claude-acct"); }\n'}, 'fleet-store runs claude-acct'),
                'spawn-argv': ({'bench/s.rs': 'fn s() { run(&[\n    "agent-ask",\n    "x",\n]); }\n'}, 'fleet-bench runs agent-ask'),
                'spawn-join': ({'queue/j.rs': 'fn s() { dir.join("agent-ask"); }\n'}, 'agent-queue runs agent-ask'),

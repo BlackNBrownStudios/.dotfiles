@@ -763,7 +763,7 @@ fn pipeline(r: &Run) -> (i32, String) {
         "--intake-tail",
         &conf::get("BENCH_INTAKE_TAIL"),
         "--holder",
-        &io::command_ok(&[&reads::lease(), "holder"])
+        &io::command_ok(&[&crate::hosts::lease_tool(), "holder"])
             .map(|h| h.trim_end_matches('\n').to_string())
             .unwrap_or_default(),
     ]);

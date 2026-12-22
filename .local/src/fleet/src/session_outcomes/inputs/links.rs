@@ -8,7 +8,8 @@ use super::{
 };
 use crate::dispatch::sys::var;
 use crate::json::{self, tonumber, Value};
-use crate::session_outcomes::{lines, pr, reads};
+use crate::jsonl;
+use crate::session_outcomes::{pr, reads};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
@@ -112,7 +113,7 @@ impl Inputs {
         };
         let rows: Vec<Value> = by_link.into_iter().filter_map(row).collect();
         // the one due rule, for a session no registry holds too
-        let text = lines(&rows);
+        let text = jsonl::text(&rows);
         let cloud = due::due_rows(&text, &self.seen, self.all, &self.landed, &self.when);
         for row in &cloud {
             self.no_metrics(&row.at("session_id").text());
