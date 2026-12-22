@@ -534,7 +534,10 @@ cmd_tenure() {
     use_lease "$(lease_of "$2")"
   fi
   (cmd_held) >&2 || rc=$?
-  if [ "$rc" = 2 ] && read -r h _ 2>/dev/null < "$LOCAL" && [ "$h" != "$ME" ]; then rc=1; fi
+  if [ "$rc" = 2 ] && read -r h _ 2>/dev/null < "$LOCAL" && [ "$h" != "$ME" ]; then
+    echo "fleet-lease: $ME last read the $NAME lease on $h, so it is off the holder" >&2
+    rc=1
+  fi
   [ "$rc" = 0 ] || exit "$rc"
   read -r t 2>/dev/null < "$SINCE" && [[ "$t" =~ ^[0-9]+$ ]] && echo "$t"
   exit 0

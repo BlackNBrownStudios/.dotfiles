@@ -461,7 +461,7 @@ EOS
   export FLEET_LEASE_NOW=$((T0 + 301))
   # b's own verdicts predate a's tenure, lapsed or not: fleet-bench must not count them.
   run -1 on b tenure --lane fleet-dispatch
-  assert_output --partial "the last one read lapsed"
+  assert_output --partial "b last read the fleet lease on a, so it is off the holder"
   run -2 on b held
   # Negative controls: a's own lapsed record, and a machine that never read one, stay unknown.
   run -2 on a tenure --lane fleet-dispatch
