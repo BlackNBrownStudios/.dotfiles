@@ -116,16 +116,20 @@ vague_edit() {
 
 # vague_find <id> <from> <text>: VAGUE_RAW is the whole line holding these words, an open one before a
 # ticked or started one, which `--exact` finds only by its whole line. 1 when there is none (removed
-# or reworded by hand), recorded `dropped`: no later sweep retries it, and the same words typed again
-# are new. A list that cannot be read is a failure, with nothing recorded.
+# or reworded by hand, or its project archived or renamed), recorded `dropped`: no later sweep retries
+# it, and the same words typed again are new. Any other unreadable list is a failure, nothing recorded.
 vague_find() {
-  local id="$1" from="$2" text="$3"
+  local id="$1" from="$2" text="$3" err
   local -a list=(notes outbox list --json)
   [ "$from" = outbox ] || list=(notes ptask "$from" inbox --json)
   VAGUE_RAW="$("${list[@]}" 2>/dev/null | jq -r --arg t "$text" '[.[] | select(.text == $t) | .raw]
       | (map(select(test("^- \\[[xX/]\\]") | not)) + .)[0] // ""')" || {
-    say "$from: cannot read its lines, so ask $id's line waits: $text"
-    proof_why "$from: cannot read its lines"; FAILED=$((FAILED + 1)); return 1
+    # `notes` exits 1 for a missing project as for a broken read: only its message tells them apart.
+    err="$("${list[@]}" 2>&1 >/dev/null)"
+    if [[ "$err" != *"no current project named '$from'"* ]]; then
+      say "$from: cannot read its lines, so ask $id's line waits: $text"
+      proof_why "$from: cannot read its lines"; FAILED=$((FAILED + 1)); return 1
+    fi
   }
   [ -z "$VAGUE_RAW" ] || return 0
   say "$from: ask $id's line is no longer there: $text"
@@ -165,9 +169,10 @@ vague_replies() {
 
 # vague_answer <id>: the person's answer to a vague ask (ask-resume runs this through --answer, no
 # model). `drop` alone drops every line; otherwise each line's entry says its new words or `drop`.
-# A line the answer names no entry for stays as it was, left with why.
+# A line the answer names no entry for stays as it was, left with why. Returns 1 when a line could
+# not be settled, so the resume does not read as done.
 vague_answer() {
-  local id="$1" show ans first n i from text open reply whole="" rec
+  local id="$1" show ans first n i from text open reply whole="" rec before="$FAILED"
   local -A rep=()
   show="$(agent-ask show "$id" 2>/dev/null)" || { say "ask $id: cannot read it"; return 1; }
   ans="$(sed -n 's/^answer: //p' <<<"$show" | awk 'NR==1')"
@@ -193,6 +198,7 @@ vague_answer() {
       left "$from" "$text" "ask $id named no entry $i for this line"
     fi
   done <<<"$rec"
+  [ "$FAILED" = "$before" ]
 }
 
 # vague_expire: before a sweep's passes, each open vague ask is settled. An answered one whose resume

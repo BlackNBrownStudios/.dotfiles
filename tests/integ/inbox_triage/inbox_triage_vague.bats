@@ -242,6 +242,56 @@ vague_setup() {
   refute_output --partial 'fix it'
 }
 
+@test "vague: a line whose project is gone is recorded dropped, expired or answered, and no sweep fails on it" {
+  vague_setup
+  run "$TRIAGE"
+  assert_success
+  id="$(the_ask_id)"
+  mv "$PROJ/scratch" "$SANDBOX/scratch-archived"
+  later=$(($(date +%s) + 4 * 86400))
+  INBOX_NOW=$later run "$TRIAGE"
+  assert_success
+  grep -q '^status: cancelled' "$(the_ask)" || fail "the ask stayed open: $(cat "$(the_ask)")"
+  record dropped | grep -q "vague (ask $id): the line was already gone | the thing with the other thing" || fail "$(record dropped)"
+  records="$(record dropped)"
+  INBOX_NOW=$later run "$TRIAGE"
+  assert_success
+  [ "$(record dropped)" = "$records" ] || fail "settled lines were tried again: $(record dropped)"
+
+  # the answered path, on an ask of its own for the other project
+  printf '# other\n\nVersion: v0.1.0\n\n## Inbox\n- polish the whatsit\n\n## Tasks\n' >"$PROJ/other/README.md"
+  answer '{"n": 1, "action": "skip", "class": "vague", "why": "no object"}'
+  run "$TRIAGE"
+  assert_success
+  id="$(basename "$(grep -l 'polish the whatsit' $(the_ask))" .md)"
+  mv "$PROJ/other" "$SANDBOX/other-archived"
+  agent-ask answer "$id" "1: polish the menu"
+  run "$TRIAGE" --answer "$id"
+  assert_success
+  record dropped | grep -q "vague (ask $id): the line was already gone | polish the whatsit" || fail "$(record dropped)"
+}
+
+@test "vague: an answer whose lines cannot be listed fails and records nothing, and a later run applies it" {
+  vague_setup
+  run "$TRIAGE"
+  assert_success
+  id="$(the_ask_id)"
+  agent-ask answer "$id" "1: drop; 2: drop; 3: the menu flickers after a match"
+  # this notes cannot list scratch's inbox; every other verb is the real one (rm first: a write follows the link)
+  rm "$SANDBOX/bin/notes"
+  printf '#!/usr/bin/env bash\n[ "$*" != "ptask scratch inbox --json" ] || { echo "Error: the disk said no" >&2; exit 1; }\nexec %q "$@"\n' "$NOTES_BIN" >"$SANDBOX/bin/notes"
+  chmod +x "$SANDBOX/bin/notes"
+  run "$TRIAGE" --answer "$id"
+  assert_failure
+  assert_output --partial 'cannot read its lines'
+  if record dropped | grep -q 'the other thing'; then fail "recorded gone on a failed read: $(record dropped)"; fi
+  ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
+  run "$TRIAGE" --answer "$id"
+  assert_success
+  run inbox
+  assert_output --partial 'the menu flickers after a match'
+}
+
 @test "vague: an ask someone else closed with no answer keeps its lines, left with why" {
   vague_setup
   run "$TRIAGE"
