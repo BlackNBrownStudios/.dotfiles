@@ -9,9 +9,10 @@ mod prs;
 mod tests;
 
 use super::due::{self, When};
-use super::{doc, file_rows, lines};
+use super::{doc, file_rows};
 use crate::call::{self, need, whole, Call};
 use crate::json::{self, Value};
+use crate::jsonl;
 use agent_core::forge::remote::{store_host_read, store_key, Hosts};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -167,7 +168,7 @@ impl Inputs {
         }
         let (named, merged) = self.named()?;
         for (name, text) in [
-            ("due.jsonl", ended(&[lines(&self.due)])),
+            ("due.jsonl", ended(&[jsonl::text(&self.due)])),
             ("index.due.json", ended(&[named.to_json()])),
             ("merged.tsv", ended(&merged)),
             ("sid.held", ended(&self.held)),

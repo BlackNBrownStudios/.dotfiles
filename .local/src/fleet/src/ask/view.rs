@@ -548,18 +548,10 @@ fn story_words(q: &str, said: &Value) -> String {
     String::new()
 }
 
-/// One line from the session's nightly outcome row (`agentctl-session-outcomes card`, which reads
-/// that session's rows alone). Friction's terms are its own "why"; the rest is size. Nothing when
-/// the session has no row yet.
+/// One line from the session's nightly outcome row, the one `agentctl-session-outcomes card` prints.
+/// Friction's terms are its own "why"; the rest is size. Nothing when the session has no row yet.
 fn story_telemetry(env: &Env, sid: &str) -> String {
-    let r = run(
-        &["agentctl-session-outcomes", "card", sid, "--json"],
-        &Opt::quiet(),
-    );
-    if !r.ok() {
-        return String::new();
-    }
-    let Some(row) = json::parse(r.out.trim()) else {
+    let Ok(row) = crate::outcome_rows::session(sid) else {
         return String::new();
     };
     let zero = Value::Num(0.0);
