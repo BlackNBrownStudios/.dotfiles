@@ -424,7 +424,8 @@ plan_rows() {
   for c in $'cat > ~/.agent/plans/ar-1-pr.md <<\'E\'\nbody\nE' 'cat > "$HOME/.agent/plans/a.md"' \
     "echo x >>'$HOME/.agent/plans/a.md'" 'echo x >| $HOME/.agent/plans/a.md' 'echo x >& ~/.agent/plans/a.md' \
     'echo x | tee /tmp/body.md "${HOME}/.agent/plans/a.md"' 'cat > ~/.agent/plans/pr-$(date +%s).md' \
-    'cat > ~/.agent/plans/pr-`date +%F`.md' 'cd ~/.agent/plans && cat > a.md' "bash -c 'echo x > ~/.agent/plans/a.md'"; do
+    'cat > ~/.agent/plans/pr-`date +%F`.md' 'cd ~/.agent/plans && cat > a.md' "bash -c 'echo x > ~/.agent/plans/a.md'" \
+    $'# the body, it\'s long\ncat > ~/.agent/plans/a.md' 'echo "$body">"$HOME/.agent/plans/a.md"' '(cat x)>~/.agent/plans/a.md'; do
     echo "$c"
     run run_guard "$c"
     denied
@@ -441,6 +442,7 @@ plan_rows() {
     'echo x > ~/.agent/plans/$(basename "$PWD")/ar-1.md' 'echo x > ~/.agent/plans/list.txt' \
     'echo x > /tmp/fx/.agent/plans/a.md' 'grep ">" ~/.agent/plans/note.md' 'cat ~/.agent/plans/note.md > /tmp/note.md' \
     'mv -n ~/.agent/plans/note.md ~/.agent/plans/_archive/_root/note.md' 'git commit -m "no > ~/.agent/plans/x.md"' \
+    'echo hi # later (maybe > ~/.agent/plans/a.md)' \
     $'gh pr create --body "$(cat <<\'E\'\necho x > ~/.agent/plans/x.md\nE\n)"'; do
     echo "$c"
     run run_guard "$c"
@@ -461,6 +463,8 @@ plan_rows() {
 
 @test "a row takes one of match and writes" {
   run python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import hand_methods as h
-print(h.row_problems({"match": "x", "writes": "~/a/*.md", "use": "y"}), h.row_problems({"use": "y"}))' "$REPO/.claude/hooks"
-  assert_output "['replaces row needs one non-empty match or writes'] ['replaces row needs one non-empty match or writes']"
+print(h.row_problems({"match": "x", "writes": "~/a/*.md", "use": "y"}), h.row_problems({"use": "y"}))
+print(h.row_problems({"writes": "*.md", "use": "y"}), h.row_problems({"writes": "~/*/x.md", "use": "y"}))' "$REPO/.claude/hooks"
+  assert_line "['replaces row needs one non-empty match or writes'] ['replaces row needs one non-empty match or writes']"
+  assert_line "['replaces writes must be an absolute or ~/ folder, then a name glob'] ['replaces writes must be an absolute or ~/ folder, then a name glob']"
 }

@@ -62,7 +62,9 @@ from pathlib import Path
 import hooklib
 
 SUBSTITUTION = re.compile(r"\$\([^()]*\)|`[^`]*`")
-QUOTED_OPERATOR = re.compile(r"""(["'])[<>&|]+\1""")
+# A whole word that is only an operator in quotes; `"$a">"$b"` holds a real redirect.
+QUOTED_OPERATOR = re.compile(r"""(?<!\S)(["'])[<>&|]+\1(?!\S)""")
+COMMENT = re.compile(r"(?<![^\s;&|(])#")
 HOOK = "hand-methods"
 DEAD_REF = re.compile(r"#\s*dead-queue-ref:\s*(?:refs/heads/)?(gh-readonly-queue/[\w.-]+(?:/[\w.-]+)*/pr-\d+-[0-9a-f]{7,40})(?=\s|$)")
 # One cancel: `gh run cancel <args>` (args up to the comment) or a gh api .../runs/<id>/cancel path.
@@ -169,6 +171,9 @@ def row_problems(row):
                 re.compile(row[key])
             except re.error as e:
                 out.append(f"replaces {key} is not a valid regex: {e}")
+    pattern = row.get("writes")
+    if isinstance(pattern, str) and (not pattern.startswith(("/", "~/")) or set("*?[") & set(os.path.dirname(pattern))):
+        out.append("replaces writes must be an absolute or ~/ folder, then a name glob")
     if "unless_live" in row and (not isinstance(row["unless_live"], str) or row["unless_live"] not in LIVE_CHECKS):
         out.append(f"replaces unless_live must be one of {'|'.join(LIVE_CHECKS)}")
     if "setting" in row:
@@ -285,6 +290,18 @@ def code_texts(cmd, keep_words=False):
     return texts
 
 
+def uncommented(cmd):
+    """cmd without its comments: the walk would lex an apostrophe or a `>` inside one."""
+    quote_flags = hooklib.load("block-poll").quote_flags
+    out, quote = [], None
+    for line in cmd.split("\n"):
+        flags, _ = quote_flags(line, quote)
+        cut = next((m.start() for m in COMMENT.finditer(line) if not flags[m.start()]), len(line))
+        _, quote = quote_flags(line[:cut], quote)
+        out.append(line[:cut])
+    return "\n".join(out)
+
+
 def shell_outputs(cmd, cwd):
     """(directory, name) of each file cmd writes by redirect or tee, the directory resolved against
     the cwd at that point; one the shell would have to compute is left out."""
@@ -300,7 +317,7 @@ def shell_outputs(cmd, cwd):
 
     # A quoted ">" is an argument. A substitution splits the walk's words, so a second pass holds
     # each as one name: pr-$(date).md is still a .md.
-    cmd = QUOTED_OPERATOR.sub("Q", cmd)
+    cmd = QUOTED_OPERATOR.sub("Q", uncommented(cmd)).replace(")>", ") >")  # the lexer reads `)>` as a word
     for text in dict.fromkeys((cmd, SUBSTITUTION.sub("$SUB", cmd))):
         try:
             forge.reason(text, cwd or None, check, redirects=True)
