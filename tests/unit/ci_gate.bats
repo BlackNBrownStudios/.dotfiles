@@ -510,9 +510,10 @@ kinds() {
 }
 
 # notes_bin_files <tests dir>: the bats files with a case that skips without NOTES_BIN (the real notes
-# binary), relative to <tests dir>. The guard is in the file or in a helper it loads: a helper's guarded
-# setup, or a guard outside any function, counts for every file that loads it (inbox_triage/common.bash),
-# another guarded function only for the files that call it (agent_land/common.bash's real_notes_board).
+# binary), relative to <tests dir>. The guard is in the file or in a helper it loads, itself or through
+# another helper: a guarded setup, or a guard outside any function, counts for every file that loads it
+# (inbox_triage/common.bash), another guarded function only for the files that call it
+# (agent_land/common.bash's real_notes_board). A function that calls a guarded one is guarded too.
 # The guard is matched at a line's start, as the picks job matches it: a fixture that prints the guard
 # (fail_before.bats) is not a case.
 notes_bin_files() {
@@ -522,29 +523,39 @@ GUARD = re.compile(r'^ *\[ -n "\$\{NOTES_BIN:-\}" \] \|\| skip "NOTES_BIN', re.M
 LOAD = re.compile(r'''^ *load +['"]?([\w./-]+)''', re.M)
 code = lambda text: re.sub(r"^\s*#.*", "", text, flags=re.M)
 
-def guarded(helper):
-    """The functions of a helper that hold the guard; "" is the file itself, outside any function."""
-    names, fn = set(), ""
-    for line in open(helper):
-        m = re.match(r"([\w-]+) *\(\)", line)
-        fn = m[1] if m else fn
-        if GUARD.match(line):
-            names.add(fn)
-        if fn and (line.startswith("}") or m and line.rstrip().endswith("}")):
-            fn = ""
-    return names
+def helpers(here, text, seen):
+    """The helpers a file loads, and the ones those load: a load is relative to the test's directory."""
+    for h in LOAD.findall(text):
+        h = os.path.normpath(os.path.join(here, h))
+        for path in (h, h + ".bash"):
+            if os.path.isfile(path) and path not in seen:
+                seen.append(path)
+                helpers(here, open(path).read(), seen)
+    return seen
+
+def functions(paths, out):
+    """Each function's lines, by name; "" is what sits outside any function."""
+    for path in paths:
+        fn = ""
+        for line in open(path):
+            m = re.match(r"([\w-]+) *\(\)", line)
+            fn = m[1] if m else fn
+            out[fn] = out.get(fn, "") + (line[m.end():] if m else line)
+            if fn and (line.startswith("}") or m and line.rstrip().endswith("}")):
+                fn = ""
+    return out
+
+def names_one(text, names):
+    return any(re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", code(text)) for n in names if n)
 
 os.chdir(sys.argv[1])
 for f in sorted(glob.glob("*/*.bats") + glob.glob("*/*/*.bats")):
     text = open(f).read()
-    names = set()
-    for h in LOAD.findall(text):
-        h = os.path.normpath(os.path.join(os.path.dirname(f), h))
-        for path in (h, h + ".bash"):
-            if os.path.isfile(path):
-                names |= guarded(path)
-    if GUARD.search(text) or names & {"", "setup", "setup_file"} or any(
-            re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", code(text)) for n in names):
+    fns = functions(helpers(os.path.dirname(f), text, []), {})
+    names = {n for n, body in fns.items() if GUARD.search(body)}
+    while more := {n for n, body in fns.items() if n not in names and names_one(body, names)}:
+        names |= more
+    if GUARD.search(text) or names & {"", "setup", "setup_file"} or names_one(text, names):
         print(f)
 PY
 }
@@ -581,12 +592,17 @@ notes_bin_unlisted() {
   printf 'setup() {\n  load "h/common.bash"\n}\n' >"$t/integ/rel.bats"
   printf 'setup() {\n  :\n}\nreal_board() {\n%s\n}\nother() { :; }\n' "$guard" >"$t/unit/g/common.bash"
   printf 'load common\n@test "a" {\n  real_board\n}\n' >"$t/unit/g/calls.bats"
+  # The guard one step further off: a setup that calls a guarded function, a helper that loads the guarded one.
+  mkdir -p "$t/integ/far"
+  printf 'real() {\n%s\n}\nsetup() { real; }\n' "$guard" >"$t/integ/far/common.bash"
+  printf "load 'common'\n" | tee "$t/integ/far/calls.bats" >"$t/integ/far/main.bash"
+  printf "load 'main'\n" >"$t/integ/far/chain.bats"
   # Not one: the helper is loaded and its guarded function only named in a comment, or the guard only quoted.
   printf 'load common\n# real_board is for calls.bats\n@test "a" {\n  other\n}\n' >"$t/unit/g/loads.bats"
   printf "printf '%%s' '%s'\n" "$guard" >"$t/unit/quotes.bats"
   run notes_bin_files "$t"
   assert_success
-  assert_output "$(printf '%s\n' integ/h/via.bats integ/own.bats integ/rel.bats unit/g/calls.bats)"
+  assert_output "$(printf '%s\n' integ/far/calls.bats integ/far/chain.bats integ/h/via.bats integ/own.bats integ/rel.bats unit/g/calls.bats)"
 }
 
 # waits_for_image <wf>: jobs that load the test image without needing the image job (the image job itself excluded)
