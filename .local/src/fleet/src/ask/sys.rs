@@ -30,9 +30,9 @@ impl Ran {
         self.code == 0
     }
 
-    /// The program itself failed to run, it did not answer: the shell could not start (127), the
-    /// lib would not load so the function was not found (127), the script was not runnable
-    /// (126), or a signal ended it (128 and up). A program that ran answers below that.
+    /// The program did not run, so it answered nothing: no shell or no such file (127), a lib it
+    /// sources would not load (127), not runnable (126), or a signal ended it (128 and up). One that
+    /// ran answers below that.
     pub fn failed(&self) -> bool {
         self.code >= EX_UNRUN
     }

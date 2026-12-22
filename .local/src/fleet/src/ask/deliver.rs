@@ -1,7 +1,7 @@
 //! Getting an answer back to its session: `deliver` (typed into each live session waiting on the ask,
 //! a board row when nothing else takes it, its resume, the queue items held on it) and `wait-delivered`. The claim and its finish are state.rs's; a
-//! session's live row is session.rs's. It runs fleet-host-run for a
-//! session on a fleet worker, dispatch-wake.sh's `wake`, and the `agent-panel`, `notes`, `ask-resume` and queue commands.
+//! session's live row is session.rs's. It runs fleet-host-run for a session on a fleet worker,
+//! dispatch-wake.sh's `wake`, and the `agent-panel`, `notes`, `ask-resume` and queue commands.
 
 use super::answer::first;
 use super::named;
