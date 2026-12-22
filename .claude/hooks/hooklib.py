@@ -40,11 +40,11 @@ def cwd_of(data):
     return data.get("cwd") or os.getcwd()
 
 
-def forge_reason(guard, cmd, data):
+def forge_reason(guard, cmd, data, redirects=False):
     """forge-guard's walk of cmd through the guard's check. A guard passes its own globals(); FORGE
     there is loaded the first time: walker-guards.py sets it before decide, a hook run alone does not."""
     guard["FORGE"] = guard["FORGE"] or load("forge-guard")
-    return guard["FORGE"].reason(cmd, cwd_of(data), guard["check"])
+    return guard["FORGE"].reason(cmd, cwd_of(data), guard["check"], redirects)
 
 
 def deny(reason):
