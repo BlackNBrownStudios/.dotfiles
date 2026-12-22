@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
-# dotfiles-autopull, continued from dotfiles_autopull.bats: a pre-merge build cut by its budget holds the checkout.
+# dotfiles-autopull, continued from dotfiles_autopull.bats: a pre-merge build cut by its budget holds the checkout,
+# a tool no home linked, and the installer's builds (--build).
 
 bats_require_minimum_version 1.5.0
 
@@ -100,4 +101,86 @@ load 'dotfiles_autopull'
   run "$PULL" --now "$PUB"
   assert_not_called "src/.local/src/agent-web"
   assert [ ! -e "$HOME/.local/bin/agent-web" ]
+}
+
+# build_fixture -> a staged crate (fleet's agent-queue) and two after crates (agent-web, hub), all linked, the
+# installer listing the two, and a cargo that logs the lock it runs under
+build_fixture() {
+  rust_tool fleet agent-queue 500 front
+  rust_tool agent-web agent-web 500
+  rust_tool hub-tui hub 500
+  local up="$SANDBOX/pub-up"
+  mkdir -p "$up/.local/src/installation_scripts"
+  printf 'local_rust_tools() { printf "%%s\\n" agent-web:.local/src/agent-web hub:.local/src/hub-tui; }\n' \
+    >"$up/.local/src/installation_scripts/base_functions.sh"
+  git -C "$up" add .local && git -C "$up" commit -qm 'tools' && git -C "$up" push -q origin HEAD:main
+  git -C "$PUB" pull -q --ff-only
+  touch "$SANDBOX/cargo.builds"
+  sed -i '2i c="$XDG_CACHE_HOME/dotfiles-autopull"; for l in pass after; do flock -n "$c/$l.lock" true || echo "${PWD##*/} under $l.lock" >>"$NOTES_FIXTURE/calls.log"; done' \
+    "$SANDBOX/bin/cargo"
+}
+
+@test "--build builds the named tools at HEAD in the pass's own trees and locks, pulls nothing and leaves the others (hc-2333)" {
+  command -v flock >/dev/null || skip 'no flock'
+  build_fixture
+  merge pub v2
+  # agent-web is built though this home has no link to it: the installer places that after the build.
+  rm "$HOME/.local/bin/agent-web"
+  run "$PULL" --build agent-queue agent-web
+  assert_success
+  assert_line '~: rebuilt agent-queue (cargo build --release)'
+  assert_line '~: rebuilt agent-web (cargo build --release)'
+  assert_equal "$(cat "$PUB/f")" v1
+  run cat "$PUB/.local/src/fleet/target/release/agent-queue" "$PUB/.local/src/agent-web/target/release/agent-web"
+  assert_line --index 0 --partial 'built from f=v1 '
+  assert_line --index 1 --partial 'built from f=v1 '
+  assert_called "in $(build_dir)/src/.local/src/fleet"
+  assert_called "in $(build_dir)/after/src/.local/src/agent-web"
+  assert_called 'fleet under pass.lock'
+  assert_called 'agent-web under after.lock'
+  assert_not_called 'agent-web under pass.lock'
+  assert_not_called 'src/.local/src/hub-tui'
+  assert [ ! -e "$HOME/.local/bin/agent-web" ]
+  # What is built already costs cargo's no-op: nothing is put in place again.
+  rm "$SANDBOX/cargo.builds"
+  run "$PULL" --build agent-queue agent-web
+  assert_success
+  refute_line --partial 'rebuilt'
+}
+
+@test "--build names a failed build and keeps the binary on disk; a pass lock it cannot take is exit 1 (hc-2333)" {
+  command -v flock >/dev/null || skip 'no flock'
+  build_fixture
+  echo old >"$PUB/.local/src/fleet/target/release/agent-queue"
+  touch "$SANDBOX/cargo.fail"
+  run "$PULL" --build agent-queue
+  assert_success
+  assert_line --partial 'cargo build of agent-queue failed (exit 101), the binary on disk stays'
+  assert_equal "$(cat "$PUB/.local/src/fleet/target/release/agent-queue")" old
+  : >"$NOTES_FIXTURE/calls.log"
+  exec 9>"$XDG_CACHE_HOME/dotfiles-autopull/pass.lock"
+  flock 9
+  DOTFILES_AUTOPULL_LOCK_SECS=0 run "$PULL" --build agent-queue 9>&-
+  exec 9>&-
+  assert_failure 1
+  assert_line --partial 'the pass lock was not taken (flock exit 75), agent-queue not built'
+  assert_not_called 'cargo build'
+}
+
+@test "a pass's request no full round served gets one after a --build round, which builds only its names (hc-2333)" {
+  command -v flock >/dev/null || skip 'no flock'
+  build_fixture
+  # A pass asked, and --build took the after lock before that pass's round could.
+  local c="$XDG_CACHE_HOME/dotfiles-autopull"
+  mkdir -p "$c"
+  date +%s%N >"$c/after-asked"
+  run "$PULL" --build agent-web
+  assert_success
+  assert_line '~: rebuilt hub (cargo build --release)'
+  # Served, it is not built for again.
+  : >"$NOTES_FIXTURE/calls.log"
+  run "$PULL" --build agent-web
+  assert_success
+  assert_called 'src/.local/src/agent-web'
+  assert_not_called 'src/.local/src/hub-tui'
 }

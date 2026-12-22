@@ -2,8 +2,9 @@
 # build-scope.sh - how a cargo build of a local Rust tool runs on a host it shares with sessions and lanes:
 # in its own transient scope with a MemoryMax, at most as many jobs as that budget holds, as the OOM
 # killer's first pick, at nice 19 and in the idle IO class. The one home for it: dotfiles-autopull's
-# building() and the installer's build_local_rust_tools() (fleet-node install, home-config's fleet-worker
-# play) both build here, so neither can fill the user slice and get a bystander killed.
+# building(), which the installer's build_local_rust_tools() also builds through in a git checkout
+# (fleet-node install, home-config's fleet-worker play), and that function's own builds in one without, so
+# neither can fill the user slice and get a bystander killed.
 # Why: a build in the caller's session scope shares the slice's MemoryMax with every session, and the
 # kernel kills by score, not by who filled it: agent-web's rustc at 2.8 GB and 1.9 GB filled ctl-hel1's
 # 6 GB user@1000 and the kernel killed hub (2026-12-17 21:15, hc-2246, ar-10035).
