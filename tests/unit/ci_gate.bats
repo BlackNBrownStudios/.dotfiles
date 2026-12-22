@@ -189,15 +189,11 @@ hosted_faults() {
   # sends every shard hosted whatever the hosted-free count says.
   grep -qE "^      SHARD_FORK: .*head\.repo\.full_name != github\.repository" "$1" || echo "weights: no fork test on SHARD_FORK"
   grep -qxF '      HOSTED_CAP: ${{ vars.CI_HOSTED_CAP }}' "$1" || echo "weights: HOSTED_CAP is not the CI_HOSTED_CAP variable"
-  grep -qF 'counts=$(tests/hosted-busy.sh $count_flags "$GITHUB_RUN_ID")' "$1" || echo "weights: the hosted-free count does not read the live hosted load"
-  grep -qxF '      POOL_CAP: ${{ vars.CI_POOL_CAP }}' "$1" || echo "weights: POOL_CAP is not the CI_POOL_CAP variable"
-  grep -qF 'count_flags=--with-pool' "$1" || echo "weights: the pool room is not read with the hosted count"
-  grep -qF 'then export SHARD_POOL_MAX=$room; fi' "$1" || echo "weights: the pool room does not lower SHARD_POOL_MAX"
-  grep -qF '::notice title=pool shards::' "$1" || echo "weights: no pool shards notice for other runs' pool count"
+  grep -qF 'busy=$(tests/hosted-busy.sh "$GITHUB_RUN_ID")' "$1" || echo "weights: the hosted-free count does not read the live hosted load"
   # Other runs read this run's "hosted shards" notice only once its job ends, so the count follows
   # the slow pick and no step follows the notice (run 48355239007, 2026-12-09: 29 waited up to 293 s).
   awk '/tests\/pick\.sh unit \$base/ && !p { p = NR }
-    /counts=\$\(tests\/hosted-busy\.sh/ && !c { c = NR }
+    /busy=\$\(tests\/hosted-busy\.sh/ && !c { c = NR }
     /::notice title=hosted shards::/ { k++; if (!n) n = NR }
     n && NR > n && /^      - / && !s { s = NR }
     n && NR > n && /^  [A-Za-z0-9_-]+:$/ && !e { e = NR }
@@ -228,15 +224,6 @@ hosted_faults() {
   sed '/tests\/hosted-busy.sh/d' "$WF" >"$BATS_TEST_TMPDIR/nolive.yml"
   run hosted_faults "$BATS_TEST_TMPDIR/nolive.yml"
   assert_output --partial "weights: the hosted-free count does not read the live hosted load"
-  sed '/title=pool shards/d' "$WF" >"$BATS_TEST_TMPDIR/nopool.yml"
-  run hosted_faults "$BATS_TEST_TMPDIR/nopool.yml"
-  assert_output --partial "weights: no pool shards notice"
-  sed 's/then export SHARD_POOL_MAX=$room; fi/then :; fi/' "$WF" >"$BATS_TEST_TMPDIR/noroom.yml"
-  run hosted_faults "$BATS_TEST_TMPDIR/noroom.yml"
-  assert_output --partial "weights: the pool room does not lower"
-  sed '/^      POOL_CAP:/d' "$WF" >"$BATS_TEST_TMPDIR/nocap.yml"
-  run hosted_faults "$BATS_TEST_TMPDIR/nocap.yml"
-  assert_output --partial "weights: POOL_CAP is not"
   sed '/tests\/pick\.sh unit \$base/{h;d}; /::notice title=hosted shards::/G' "$WF" >"$BATS_TEST_TMPDIR/early.yml"
   run hosted_faults "$BATS_TEST_TMPDIR/early.yml"
   assert_output --partial "weights: the hosted-free count is read before the pick"
@@ -246,6 +233,30 @@ hosted_faults() {
   sed '/::notice title=hosted shards::/p' "$WF" >"$BATS_TEST_TMPDIR/twice.yml"
   run hosted_faults "$BATS_TEST_TMPDIR/twice.yml"
   assert_output --partial "weights: not one hosted shards notice"
+}
+
+# pool_cap_reads <dir>: each line of the CI code under <dir> that reads a count limiting how many jobs go to
+# the home pool. Why: the human ordered it out (2026-12-22): set to 46 and then 19, it held jobs back
+# while the home machines sat half idle. Placement by size decides (ci.md, Runners).
+pool_cap_reads() {
+  (cd "$1" && grep -rnE 'CI_POOL_|SHARD_POOL_MAX|POOL_(CAP|ROOM)|--with-pool' .github/workflows .github/actions tests/shard.sh tests/hosted-busy.sh) || [ $? = 1 ]
+}
+
+@test "no count caps how many jobs go to the home pool" {
+  local root="$BATS_TEST_DIRNAME/../.." copy="$BATS_TEST_TMPDIR/copy" planted
+  run pool_cap_reads "$root"
+  assert_success
+  assert_output ''
+  # Negative controls: the cap that was removed, and the same cap read from a runner's room.
+  for planted in '      POOL_CAP: ${{ vars.CI_POOL_CAP }}' '      ROOM: ${{ env.CI_POOL_ROOM }}'; do
+    rm -rf "$copy" && mkdir -p "$copy/tests" "$copy/.github"
+    cp -r "$root/.github/workflows" "$root/.github/actions" "$copy/.github/"
+    cp "$root/tests/shard.sh" "$root/tests/hosted-busy.sh" "$copy/tests/"
+    printf '%s\n' "$planted" >>"$copy/.github/workflows/tests.yml"
+    run pool_cap_reads "$copy"
+    assert_success
+    assert_output --partial "$planted"
+  done
 }
 
 # route_faults <wf>: a same-repo PR job that a label can send to GitHub-hosted, or a label event that re-runs the
@@ -793,7 +804,7 @@ print(j["timeout-minutes"] if j["env"].get("WEIGHTS_TIMEOUT_MIN") == j["timeout-
   assert_success
   assert_output ''
   # A count that reads sizes hosted from it.
-  HOSTED_CAP=60 WEIGHTS_TIMEOUT_MIN=5 STUB_BUSY_OUT='10 0' run run_step "$WF" weights plan pull_request
+  HOSTED_CAP=60 WEIGHTS_TIMEOUT_MIN=5 STUB_BUSY_OUT=10 run run_step "$WF" weights plan pull_request
   assert_success
   run grep -x 'shard hosted-free=50' "$BATS_TEST_TMPDIR/w/calls.log"
   assert_success
