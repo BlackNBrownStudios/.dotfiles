@@ -137,13 +137,7 @@ pub(crate) fn which(name: &str) -> Option<std::path::PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path)
         .map(|d| d.join(name))
-        .find(|p| is_executable(p))
-}
-
-/// Whether `p` is a file with an exec bit.
-pub(crate) fn is_executable(p: &std::path::Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        .find(|p| agent_core::paths::executable(p))
 }
 
 /// A shell word in single quotes, one word to bash and zsh.

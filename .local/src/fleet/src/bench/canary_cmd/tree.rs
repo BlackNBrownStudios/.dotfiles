@@ -98,7 +98,7 @@ pub(super) fn vendor(tree: &Path, base: &str) -> Result<(), String> {
         return Ok(());
     };
     let bats = src.join("bats-core/bin/bats");
-    if !crate::is_executable(&bats) {
+    if !agent_core::paths::executable(&bats) {
         return Ok(());
     }
     let v = tree.join("tests/vendor");
@@ -158,7 +158,7 @@ fn oracle(env: &Env, t: &Value, tree: &Path, log: &Path) -> i32 {
     }
     let cmd = strs(t.at("oracle").at("cmd"));
     let first = cmd.first().map_or("", String::as_str);
-    if first.starts_with("tests/vendor/") && !crate::is_executable(&tree.join(first)) {
+    if first.starts_with("tests/vendor/") && !agent_core::paths::executable(&tree.join(first)) {
         note(
             log,
             &format!("oracle: {first} is missing, so the oracle could not run"),

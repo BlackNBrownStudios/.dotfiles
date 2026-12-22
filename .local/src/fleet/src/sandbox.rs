@@ -591,7 +591,7 @@ pub fn env_clear() -> String {
 fn which(name: &str, cwd: &Path) -> Option<PathBuf> {
     if name.contains('/') {
         let p = cwd.join(name);
-        return crate::is_executable(&p).then_some(p);
+        return agent_core::paths::executable(&p).then_some(p);
     }
     crate::which(name)
 }

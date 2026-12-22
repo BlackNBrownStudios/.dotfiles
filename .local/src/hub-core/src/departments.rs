@@ -1021,7 +1021,7 @@ fn look(paths: &Paths, reg: &Registry, ci: Option<&CiState>, kind: &str, src: &s
             let flat = paths.skills.join(src).join("SKILL.md").is_file();
             have(flat || !glob(&paths.skills.join("*").join(src).join("SKILL.md")).is_empty())
         }
-        "exporter" => have(is_executable(&paths.bin.join(src))),
+        "exporter" => have(agent_core::paths::executable(&paths.bin.join(src))),
         "workflow" => {
             let Some((repo, file)) = src.split_once(':') else {
                 return have(false);
@@ -1077,11 +1077,6 @@ fn look(paths: &Paths, reg: &Registry, ci: Option<&CiState>, kind: &str, src: &s
         }
         _ => have(false),
     }
-}
-
-fn is_executable(p: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
 /// The newest run of scheduled workflow `file` in repo key `repo`, from schedules-sync's state.
