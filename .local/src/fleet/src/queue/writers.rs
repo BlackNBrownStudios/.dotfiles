@@ -403,6 +403,9 @@ pub fn start_gate(
             h.why
         ));
     }
+    if !h.cleared.is_empty() {
+        eprintln!("agent-queue: {slug}: {}", h.cleared);
+    }
     Ok(())
 }
 
@@ -611,6 +614,7 @@ pub(crate) mod fixture {
             hold_bin: script(&d.join("bin/agent-hold"), "case $1 in check) exit 0;; esac"),
             presence: script(&d.join("bin/presence"), "echo here"),
             schedules: script(&d.join("bin/schedules"), "exit 0"),
+            cases: script(&d.join("bin/hub-cases"), "exit 1"),
             pr_cache: d.join("pr"),
             pr_ttl: 120,
             desk_start_min: 10,

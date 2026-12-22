@@ -1,0 +1,411 @@
+//! Whether a red main filed as a board row or queue item has gone green by another PR: `hub-cases
+//! main-green`, which agent-queue asks for a hold on a `#why/red-main` row (fleet's queue/hold/redgreen.rs).
+//! A landing waited 20 hours on a red row nobody worked, whose test another PR had fixed (ar-11365).
+//!
+//! The answer is read from main's own runs in the case ledger (a push, the schedule, a dispatch):
+//! a merge queue run tests a PR merged with main, so its pass is not yet main's. A test file is green
+//! when the newest such run that holds it passed it with no failure, and that run started after the red
+//! was filed. A board row records only the day it was filed, so its filing is a span (`Filed`): a run
+//! inside the span counts once the ledger shows the file red in that span before it.
+
+use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Read};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, SystemTime};
+
+use crate::cases::{self, Row};
+use crate::red_main::{on_base, on_main, test_of};
+
+/// How far back a run is looked for, hours. Main's whole suite runs every three hours, so a file no
+/// run of a day holds is not in the suite, and a red with no run to judge it stays red.
+const LOOK_BACK_HOURS: i64 = 24; // mechanism: bounds the read of a file the suite no longer holds, 8 periods of the schedule
+
+/// When the red was filed, unix seconds: some time from `from` to `by`.
+#[derive(Debug, Clone, Copy)]
+pub struct Filed {
+    pub from: i64,
+    pub by: i64,
+}
+
+/// The run on main that passed a file.
+#[derive(Debug, Clone, PartialEq)]
+struct Pass {
+    run: u64,
+    started: i64,
+    sha: String,
+}
+
+/// What the ledger says of the files asked: `Green` with the reason, or `Red` with why not.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Verdict {
+    Green(String),
+    Red(String),
+}
+
+/// Whether one run passed `file`: None when it holds no result of it. A shard deadline's pseudo-test
+/// is a failure here: the file did not finish.
+fn passed(rows: &[Row], file: &str) -> Option<bool> {
+    let mut seen = None;
+    for r in rows.iter().filter(|r| test_of(r).0 == file) {
+        match r.result.as_str() {
+            "failed" => return Some(false),
+            "passed" => seen = Some(true),
+            _ => {}
+        }
+    }
+    seen
+}
+
+/// The verdict on `files` from `runs`, the rows of one run each, newest first. Stops reading at the
+/// first run that decides it.
+pub fn verdict(
+    runs: impl Iterator<Item = Result<Vec<Row>, String>>,
+    base: &str,
+    filed: Filed,
+    files: &[String],
+) -> Result<Verdict, String> {
+    let mut pass: BTreeMap<&str, Pass> = BTreeMap::new();
+    let mut fail: BTreeMap<&str, i64> = BTreeMap::new();
+    for rows in runs {
+        let rows = rows?;
+        let Some(first) = rows.first().filter(|r| on_base(r, base)) else {
+            continue;
+        };
+        for file in files.iter().map(String::as_str) {
+            let Some(ok) = passed(&rows, file) else {
+                continue;
+            };
+            if !ok {
+                if on_main(first, base) && !pass.contains_key(file) {
+                    return Ok(Verdict::Red(format!(
+                        "{file} failed on {base}'s newest run of it, {}",
+                        first.run
+                    )));
+                }
+                if (filed.from..=filed.by).contains(&first.started) {
+                    let last = fail.entry(file).or_insert(first.started);
+                    *last = (*last).max(first.started);
+                }
+            } else if on_main(first, base) {
+                pass.entry(file).or_insert_with(|| Pass {
+                    run: first.run,
+                    started: first.started,
+                    sha: first.sha.clone(),
+                });
+            }
+        }
+        if files
+            .iter()
+            .all(|f| green(&pass, &fail, filed, f.as_str()).is_some())
+        {
+            break;
+        }
+    }
+    let mut said = Vec::new();
+    for file in files {
+        match green(&pass, &fail, filed, file) {
+            Some(p) => said.push(format!(
+                "{file} passes on {base} since run {} ({})",
+                p.run,
+                p.sha.get(..8).unwrap_or(&p.sha)
+            )),
+            None => {
+                return Ok(Verdict::Red(format!(
+                    "{file}: no run of {base} since the red was filed passed it"
+                )))
+            }
+        }
+    }
+    Ok(if said.is_empty() {
+        Verdict::Red("no test file named".into())
+    } else {
+        Verdict::Green(said.join("; "))
+    })
+}
+
+/// The pass that ends the red on `file`: the newest run's, when it started after the filing span, or
+/// after the last failure seen in it.
+fn green<'a>(
+    pass: &'a BTreeMap<&str, Pass>,
+    fail: &BTreeMap<&str, i64>,
+    filed: Filed,
+    file: &str,
+) -> Option<&'a Pass> {
+    pass.get(file)
+        .filter(|p| p.started >= filed.by || fail.get(file).is_some_and(|f| *f < p.started))
+}
+
+/// The rows of the ledger file at `path` when `keep` takes its first row, else none: a run's rows
+/// share its event and branch, and most files are pull request runs no one asked for.
+fn read_when(path: &Path, keep: impl Fn(&Row) -> bool) -> Result<Vec<Row>, String> {
+    let mut child = Command::new("gzip")
+        .arg("-dc")
+        .arg(path)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("gzip: {e}"))?;
+    let mut out = BufReader::new(child.stdout.take().ok_or("gzip: no stdout")?);
+    let mut rows = Vec::new();
+    let mut line = Vec::new();
+    let read = loop {
+        line.clear();
+        match out.read_until(b'\n', &mut line) {
+            Err(e) => break Err(e),
+            Ok(0) => break Ok(()),
+            Ok(_) => {}
+        }
+        let Some(row) = Row::from_line(String::from_utf8_lossy(&line).trim_end_matches('\n'))
+        else {
+            continue;
+        };
+        if rows.is_empty() && !keep(&row) {
+            // The rest is not wanted: end gzip rather than unpack it.
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(rows);
+        }
+        rows.push(row);
+    };
+    // Drained before the wait, so a gzip still writing is not left blocked on the pipe.
+    let _ = out.read_to_end(&mut Vec::new());
+    let status = child.wait().map_err(|e| format!("gzip: {e}"))?;
+    read.map_err(|e| format!("{}: {e}", path.display()))?;
+    if !status.success() {
+        return Err(format!("{}: gzip could not read it", path.display()));
+    }
+    Ok(rows)
+}
+
+/// The run id and attempt of a ledger file's name, `<run>-<attempt>.tsv.gz`.
+fn run_of(path: &Path) -> Option<(u64, u32)> {
+    let name = path.file_name()?.to_str()?;
+    let (run, attempt) = name.split_once('.')?.0.split_once('-')?;
+    Some((run.parse().ok()?, attempt.parse().ok()?))
+}
+
+/// `repo`'s ledger files that can hold a run started at or after `since`, newest run first: a file is
+/// written once its run finished, so an older file holds only an older run.
+fn newest_first(root: &Path, repo: &str, since: i64) -> Vec<PathBuf> {
+    let cut = SystemTime::UNIX_EPOCH + Duration::from_secs(since.max(0) as u64);
+    let mut v: Vec<PathBuf> = cases::files(root, repo)
+        .into_iter()
+        .filter(|f| {
+            std::fs::metadata(f)
+                .and_then(|m| m.modified())
+                .is_ok_and(|t| t >= cut)
+        })
+        .collect();
+    v.sort_by_key(|f| std::cmp::Reverse(run_of(f)));
+    v
+}
+
+/// The verdict on `files` from `repo`'s ledger as it stands at `now`.
+pub fn ask(
+    root: &Path,
+    repo: &str,
+    base: &str,
+    filed: Filed,
+    files: &[String],
+    now: i64,
+) -> Result<Verdict, String> {
+    let since = filed.from.max(now - LOOK_BACK_HOURS * 3600);
+    let runs = newest_first(root, repo, since)
+        .into_iter()
+        .map(|f| read_when(&f, |r| on_base(r, base)));
+    verdict(runs, base, filed, files)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FILE: &str = "settings_answers.bats";
+    /// Filed some time from 100 to 200.
+    const DAY: Filed = Filed { from: 100, by: 200 };
+    /// Filed at 100.
+    const AT: Filed = Filed { from: 100, by: 100 };
+
+    /// One run at `t` with one result a `(file, test, result)`.
+    fn run(event: &str, t: i64, results: &[(&str, &str, &str)]) -> Vec<Row> {
+        let branch = match event {
+            "merge_group" => "gh-readonly-queue/main/pr-7-d72bc04c",
+            "pull_request" => "agent-3-fix",
+            _ => "main",
+        };
+        results
+            .iter()
+            .map(|(file, test, result)| Row {
+                run: t as u64,
+                attempt: 1,
+                started: t,
+                event: event.into(),
+                branch: branch.into(),
+                sha: "5e0ca85605181871".into(),
+                class: format!("/work/tests/unit/{file}"),
+                fullname: format!("/work/tests/unit/{file}.{test}"),
+                result: (*result).into(),
+                ..Row::default()
+            })
+            .collect()
+    }
+
+    fn one(event: &str, t: i64, result: &str) -> Vec<Row> {
+        run(event, t, &[(FILE, "a", result)])
+    }
+
+    /// The verdict on FILE from `runs`, given oldest first.
+    fn on(filed: Filed, runs: &[Vec<Row>]) -> Verdict {
+        let newest = runs.iter().rev().cloned().map(Ok);
+        verdict(newest, "main", filed, &[FILE.to_string()]).unwrap()
+    }
+
+    fn is_green(filed: Filed, runs: &[Vec<Row>]) -> bool {
+        matches!(on(filed, runs), Verdict::Green(_))
+    }
+
+    #[test]
+    fn a_pass_on_main_after_the_filing_is_green_and_names_its_run() {
+        let runs = [
+            one("schedule", 90, "failed"),
+            one("schedule", 150, "passed"),
+        ];
+        assert_eq!(
+            on(AT, &runs),
+            Verdict::Green(format!("{FILE} passes on main since run 150 (5e0ca856)"))
+        );
+        assert!(is_green(AT, &[one("push", 150, "passed")]));
+    }
+
+    #[test]
+    fn a_red_still_red_on_main_stays_red() {
+        assert!(!is_green(AT, &[one("schedule", 150, "failed")]));
+        // green once, then red again: the newest run decides
+        let again = [
+            one("schedule", 150, "passed"),
+            one("schedule", 180, "failed"),
+        ];
+        assert!(!is_green(AT, &again));
+        // one test of the file passes, another fails
+        let part = run(
+            "schedule",
+            150,
+            &[(FILE, "a", "passed"), (FILE, "b", "failed")],
+        );
+        assert!(!is_green(AT, &[part]));
+        let cut = run(
+            "schedule",
+            150,
+            &[
+                (FILE, "a", "passed"),
+                (FILE, "unfinished at the shard deadline", "failed"),
+            ],
+        );
+        assert!(!is_green(AT, &[cut]));
+    }
+
+    #[test]
+    fn a_pass_that_is_not_mains_or_is_older_than_the_filing_does_not_count() {
+        assert!(!is_green(AT, &[one("schedule", 90, "passed")]));
+        assert!(!is_green(AT, &[one("merge_group", 150, "passed")]));
+        assert!(!is_green(AT, &[one("pull_request", 150, "passed")]));
+        assert!(!is_green(
+            AT,
+            &[run("schedule", 150, &[("other.bats", "a", "passed")])]
+        ));
+        assert!(!is_green(
+            AT,
+            &[run("schedule", 150, &[(FILE, "a", "skipped")])]
+        ));
+        assert!(!is_green(AT, &[]));
+    }
+
+    #[test]
+    fn a_red_filed_some_time_in_a_day_clears_on_a_pass_after_its_failure_or_after_the_day() {
+        // nothing says the red was filed before the pass
+        assert!(!is_green(DAY, &[one("schedule", 150, "passed")]));
+        assert!(is_green(DAY, &[one("schedule", 200, "passed")]));
+        // main, or a queue run, failed it in the day and main passed it later
+        for event in ["schedule", "merge_group"] {
+            let fixed = [one(event, 120, "failed"), one("schedule", 150, "passed")];
+            assert!(is_green(DAY, &fixed), "{event}");
+        }
+        // the queue failed it after the pass, so the red may be the newer one
+        let later = [
+            one("schedule", 120, "failed"),
+            one("schedule", 150, "passed"),
+            one("merge_group", 160, "failed"),
+        ];
+        assert!(!is_green(DAY, &later));
+        // a pull request's own failure is no sign of main's
+        let own = [
+            one("pull_request", 120, "failed"),
+            one("schedule", 150, "passed"),
+        ];
+        assert!(!is_green(DAY, &own));
+    }
+
+    #[test]
+    fn every_file_named_must_be_green() {
+        let files = [FILE.to_string(), "b.bats".to_string()];
+        let ask = |b: &str| {
+            let r = run(
+                "schedule",
+                150,
+                &[(FILE, "a", "passed"), ("b.bats", "a", b)],
+            );
+            verdict([Ok(r)].into_iter(), "main", AT, &files).unwrap()
+        };
+        assert!(
+            matches!(ask("passed"), Verdict::Green(w) if w.contains("; b.bats passes on main"))
+        );
+        assert!(matches!(ask("failed"), Verdict::Red(_)));
+        assert!(matches!(
+            verdict(
+                [Ok(one("schedule", 150, "passed"))].into_iter(),
+                "main",
+                AT,
+                &[]
+            )
+            .unwrap(),
+            Verdict::Red(_)
+        ));
+    }
+
+    #[test]
+    fn it_stops_reading_once_decided_and_an_unreadable_file_before_that_is_an_error() {
+        let ask = |runs: Vec<Result<Vec<Row>, String>>| {
+            verdict(runs.into_iter(), "main", AT, &[FILE.to_string()])
+        };
+        let good = || Ok(one("schedule", 150, "passed"));
+        assert!(matches!(
+            ask(vec![good(), Err("bad".into())]),
+            Ok(Verdict::Green(_))
+        ));
+        assert_eq!(ask(vec![Err("bad".into()), good()]), Err("bad".into()));
+    }
+
+    #[test]
+    fn a_ledger_file_is_read_whole_only_when_its_first_row_is_wanted() {
+        let dir = std::env::temp_dir().join(format!("main-green-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let rows = run(
+            "schedule",
+            150,
+            &[(FILE, "a", "passed"), (FILE, "b", "passed")],
+        );
+        let text: String = rows.iter().map(|r| r.to_line() + "\n").collect();
+        let plain = dir.join("99-1.tsv");
+        std::fs::write(&plain, format!("# head\n{text}")).unwrap();
+        assert!(Command::new("gzip").arg(&plain).status().unwrap().success());
+        let gz = dir.join("99-1.tsv.gz");
+        assert_eq!(read_when(&gz, |_| true).unwrap().len(), 2);
+        assert!(read_when(&gz, |_| false).unwrap().is_empty());
+        assert_eq!(run_of(&gz), Some((99, 1)));
+        std::fs::write(dir.join("100-2.tsv.gz"), "not gzip").unwrap();
+        assert!(read_when(&dir.join("100-2.tsv.gz"), |_| true).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

@@ -70,7 +70,7 @@ fn queue_ref<'a>(branch: &'a str, base: &str) -> Option<(u64, &'a str)> {
 
 /// A row's test: its file's name and the test's name. A shard writes the class as the path it ran
 /// the file from (`/work/tests/unit/x/y.bats`, `x/y.bats`, `y.bats`), so only the name is kept.
-fn test_of(r: &Row) -> (String, String) {
+pub(crate) fn test_of(r: &Row) -> (String, String) {
     let file = r.class.rsplit('/').next().unwrap_or(&r.class).to_string();
     let name = r
         .fullname
@@ -81,13 +81,14 @@ fn test_of(r: &Row) -> (String, String) {
     (file, name)
 }
 
-/// Whether a run on `base` tested main: a queue run, or a push or schedule run of the branch itself.
-fn on_base(r: &Row, base: &str) -> bool {
-    match r.event.as_str() {
-        "merge_group" => queue_ref(&r.branch, base).is_some(),
-        "push" | "schedule" | "workflow_dispatch" => r.branch == base,
-        _ => false,
-    }
+/// Whether a run on `base` tested main: a queue run, or a run of the branch itself.
+pub(crate) fn on_base(r: &Row, base: &str) -> bool {
+    on_main(r, base) || (r.event == "merge_group" && queue_ref(&r.branch, base).is_some())
+}
+
+/// Whether a run is a push, schedule or dispatch run of the branch `base` itself.
+pub(crate) fn on_main(r: &Row, base: &str) -> bool {
+    matches!(r.event.as_str(), "push" | "schedule" | "workflow_dispatch") && r.branch == base
 }
 
 /// One test's failures on one base sha: PR -> its first and last failing start.

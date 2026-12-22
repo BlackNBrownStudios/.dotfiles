@@ -419,11 +419,12 @@ fn op_owners(c: &Call) -> Result<i32, String> {
 }
 
 /// The world a hold op reads (hold::World), every flag of it passed by front.rs `held_op`.
-pub(crate) const HOLD_WORLD: [&str; 11] = [
+pub(crate) const HOLD_WORLD: [&str; 12] = [
     "--asks",
     "--hold-bin",
     "--presence",
     "--schedules",
+    "--cases",
     "--pr-cache",
     "--pr-ttl",
     "--desk-start-min",
@@ -445,6 +446,7 @@ pub(crate) fn hold_world(c: &Call) -> Result<hold::World, String> {
         hold_bin: c.need("--hold-bin")?.into(),
         presence: c.need("--presence")?.into(),
         schedules: c.need("--schedules")?.into(),
+        cases: c.need("--cases")?.into(),
         pr_cache: c.need("--pr-cache")?.into(),
         pr_ttl: num("--pr-ttl")?,
         desk_start_min: num("--desk-start-min")?,

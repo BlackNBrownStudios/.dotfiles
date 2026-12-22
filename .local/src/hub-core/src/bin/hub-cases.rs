@@ -11,12 +11,19 @@
 //! hub-cases class-history --repo NAME [--nights N] [--all] [--class CLASS] [--json]
 //! hub-cases check false-red|stale
 //! hub-cases red-main --repo OWNER/NAME [--base BRANCH] [--hours N] [--files FILE|-] [--head BRANCH]
+//! hub-cases main-green --project NAME|--repo OWNER/NAME [--base BRANCH] [--from EPOCH] --by EPOCH FILE...
 //! ```
 //!
 //! `red-main` prints each test red on the base (main by default) that none of `--files` (one changed
 //! path a line, `-` for stdin) fixes and no passing pull_request run of the PR branch `--head` since
 //! the red began clears, one a line, and exits 1; with none it exits 0, and 2 when the
 //! ledger cannot be read (`hub_core::red_main`). agent-land asks it before a merge-queue enqueue.
+//!
+//! `main-green` answers whether each test file named passes on the base's own runs since its red was
+//! filed, some time from `--from` (`--by` when not given) to `--by`: it prints the runs that say so and
+//! exits 0, or prints why not on stderr and exits 1, and 2 when the ledger cannot be read
+//! (`hub_core::main_green`). `--project` reads the repos of that project that declare a test workflow.
+//! agent-queue asks it for a hold on a `#why/red-main` row.
 //!
 //! `check` is what Sentinel's `flake-false-red` and `flake-json-stale` watches run: it prints each
 //! problem with `flake.json` a line and exits 1, or prints nothing and exits 0
@@ -44,6 +51,7 @@ use hub_core::flake;
 use hub_core::flake_read;
 use hub_core::flake_watch;
 use hub_core::junit;
+use hub_core::main_green::{self, Filed, Verdict};
 use hub_core::red_main;
 use hub_core::session_actions::System;
 
@@ -51,7 +59,7 @@ use hub_core::session_actions::System;
 /// timeout, which `schedules-sync` has used some of.
 const BUDGET_SECS: u64 = 240;
 
-const USAGE: &str = "usage: hub-cases ingest [--repo OWNER/NAME] [--days N] [--cap N] [--budget-secs N] [--backfill [--bundle GLOB]...]\n       hub-cases score [--repo NAME] [--case TEXT] [--class CLASS] [--since DAY] [--until DAY] [--json] [--out FILE]\n       hub-cases causes [--repo NAME] [--since DAY] [--until DAY]\n       hub-cases class-history --repo NAME [--nights N] [--all] [--class CLASS] [--json]\n       hub-cases check false-red|stale\n       hub-cases red-main --repo OWNER/NAME [--base BRANCH] [--hours N] [--files FILE|-] [--head BRANCH]";
+const USAGE: &str = "usage: hub-cases ingest [--repo OWNER/NAME] [--days N] [--cap N] [--budget-secs N] [--backfill [--bundle GLOB]...]\n       hub-cases score [--repo NAME] [--case TEXT] [--class CLASS] [--since DAY] [--until DAY] [--json] [--out FILE]\n       hub-cases causes [--repo NAME] [--since DAY] [--until DAY]\n       hub-cases class-history --repo NAME [--nights N] [--all] [--class CLASS] [--json]\n       hub-cases check false-red|stale\n       hub-cases red-main --repo OWNER/NAME [--base BRANCH] [--hours N] [--files FILE|-] [--head BRANCH]\n       hub-cases main-green --project NAME|--repo OWNER/NAME [--base BRANCH] [--from EPOCH] --by EPOCH FILE...";
 
 fn parse(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts::default();
@@ -453,6 +461,94 @@ fn red_main_main(args: &[String]) -> ExitCode {
     ExitCode::from(!held.is_empty() as u8)
 }
 
+/// The flags of `hub-cases main-green`.
+struct MainGreenArgs {
+    repos: Vec<String>,
+    base: String,
+    filed: Filed,
+    files: Vec<String>,
+}
+
+/// Parses `hub-cases main-green`'s flags; Err is the message to print before USAGE. A project is its
+/// repos that declare a test workflow, by `registry`: none is no error here, as nothing can be green.
+fn main_green_args(
+    args: &[String],
+    registry: impl FnOnce() -> Option<project_map::Registry>,
+) -> Result<MainGreenArgs, String> {
+    let (mut repo, mut project, mut from, mut by) = (None, None, None, None);
+    let (mut base, mut files) = ("main".to_string(), Vec::new());
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if !a.starts_with("--") {
+            files.push(a.rsplit('/').next().unwrap_or(a).to_string());
+            continue;
+        }
+        let v = it.next().ok_or(format!("{a} needs a value"))?;
+        let epoch = || v.parse::<i64>().map_err(|e| format!("{a}: {e}"));
+        match a.as_str() {
+            "--repo" => repo = Some(v.clone()),
+            "--project" => project = Some(v.clone()),
+            "--base" => base = v.clone(),
+            "--from" => from = Some(epoch()?),
+            "--by" => by = Some(epoch()?),
+            _ => return Err(format!("unknown argument {a}")),
+        }
+    }
+    let by = by.ok_or("main-green needs --by")?;
+    if files.is_empty() {
+        return Err("main-green needs a test file".into());
+    }
+    let repos = match (repo, project) {
+        (Some(r), None) => vec![r],
+        (None, Some(p)) => {
+            let map = registry().ok_or("main-green --project: no project map to read")?;
+            let mut repos = map.repos(&p);
+            repos.retain(|r| !map.test_workflows(r).is_empty());
+            repos
+        }
+        _ => return Err("main-green needs one of --repo and --project".into()),
+    };
+    Ok(MainGreenArgs {
+        repos,
+        base,
+        filed: Filed {
+            from: from.unwrap_or(by),
+            by,
+        },
+        files,
+    })
+}
+
+/// `hub-cases main-green`: exit 0 with the reason when every file named is green on the base of one of
+/// the repos, 1 when none says so, 2 on a bad argument or an unreadable ledger.
+fn main_green_main(args: &[String]) -> ExitCode {
+    let a = match main_green_args(args, project_map::Registry::load) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("hub-cases: {e}\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    if a.repos.is_empty() {
+        eprintln!("hub-cases: no repo of that project declares a test workflow");
+    }
+    let (root, now) = (cases::root(), hub_core::jobs::now());
+    for repo in &a.repos {
+        match main_green::ask(&root, repo, &a.base, a.filed, &a.files, now) {
+            Ok(Verdict::Green(why)) => {
+                println!("{why}");
+                return ExitCode::SUCCESS;
+            }
+            Ok(Verdict::Red(why)) => eprintln!("hub-cases: {repo}: {why}"),
+            Err(e) => {
+                eprintln!("hub-cases: {repo}: {e}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    ExitCode::from(1)
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let rest = args.get(1..).unwrap_or(&[]);
@@ -463,6 +559,7 @@ fn main() -> ExitCode {
         Some("class-history") => return class_history_main(rest),
         Some("check") => return check_main(rest),
         Some("red-main") => return red_main_main(rest),
+        Some("main-green") => return main_green_main(rest),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
@@ -497,5 +594,49 @@ fn main() -> ExitCode {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MAP: &str = r#"{"paths":{},"trackers":{
+        "dotfiles":{"github":"acme/dot","testWorkflows":["tests.yml"]},
+        "runtime":{"repo":"dotfiles"},"plain":{"github":"acme/plain"}}}"#;
+
+    fn args(words: &str) -> Result<MainGreenArgs, String> {
+        let words: Vec<String> = words.split(' ').map(String::from).collect();
+        main_green_args(&words, || project_map::Registry::parse(MAP))
+    }
+
+    #[test]
+    fn main_green_reads_a_projects_test_repos_and_file_names() {
+        let a = args("--project runtime --by 9 tests/unit/a.bats b.bats").unwrap();
+        assert_eq!(a.repos, ["acme/dot"]);
+        assert_eq!(a.files, ["a.bats", "b.bats"]);
+        assert_eq!((a.filed.from, a.filed.by, a.base.as_str()), (9, 9, "main"));
+        let a = args("--repo o/r --base dev --from 3 --by 9 a.bats").unwrap();
+        assert_eq!((a.filed.from, a.filed.by, a.base.as_str()), (3, 9, "dev"));
+        assert_eq!(a.repos, ["o/r"]);
+        // a project with no test workflow has no repo to be green in
+        assert!(args("--project plain --by 9 a.bats")
+            .unwrap()
+            .repos
+            .is_empty());
+    }
+
+    #[test]
+    fn main_green_refuses_a_call_it_cannot_judge() {
+        for bad in [
+            "--project runtime a.bats",
+            "--project runtime --by 9",
+            "--by 9 a.bats",
+            "--project runtime --repo o/r --by 9 a.bats",
+            "--project runtime --by soon a.bats",
+            "--project runtime --by 9 --hours 3 a.bats",
+        ] {
+            assert!(args(bad).is_err(), "{bad}");
+        }
     }
 }
