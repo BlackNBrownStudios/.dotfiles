@@ -1469,7 +1469,7 @@ jobs:
       # the Summary page); with none this job skips. The schedule still runs every crate: this job
       # is on its own 4-core set, not the job-pod pool the fast shards wait on, and its restored build
       # output keeps a full run short.
-      # `all` says it is every crate, the one pick whose build a merge queue run may save (Save cargo).
+      # `all`: whether it is every crate, for Prune cargo below.
       - name: The picked crates
         id: crates
         env:
@@ -1552,8 +1552,8 @@ jobs:
         continue-on-error: ${{ github.event_name == 'merge_group' }}
         shell: bash -eo pipefail {0}
         run: tests/cargo-prune.sh | tee -a "$GITHUB_STEP_SUMMARY"
-      # Runs only when the prune did and succeeded, so no unpruned cache is saved.
-      # In the merge queue a failed or slow save costs the next runs a cold build, never the merge.
+      # Reads the prune's outcome, so no unpruned cache is saved. In the merge queue a failed or slow
+      # save costs the next runs a cold build, never the merge.
       # measured: the 9 saves since 12-08 took 23 to 222 s, p50 38 s.
       - name: Save cargo
         if: ${{ !cancelled() && steps.prune.outcome == 'success' }}

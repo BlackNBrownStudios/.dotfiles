@@ -339,8 +339,7 @@ fi
 if [ "$tier" = rust ]; then
   # The rust gate's own files, not the bats harness: a helper change cannot reach a crate. The
   # cargo cache's action is one: only a full run restores and saves through all of it. So is each file
-  # in the cache key's prefix (cargo-prune.sh, cargo-ci.env, rust-toolchain): the merge queue run that
-  # changes one saves the new cache only when it built every crate (tests.yml, Save cargo).
+  # in the cache key's prefix (tests.yml, Prune cargo; unit/ci_cargo_cache.bats).
   harness='^(tests/(Makefile|pick\.sh|rust\.sh|rust-crates\.sh|rust-inputs\.txt|rust-toolchain|cargo-ci\.env|cargo-prune\.sh)$|\.github/workflows/tests\.yml$|\.github/actions/(cargo-cache|notes-bin)/)'
   grep -qE "$harness" <<<"$changed" && full "the change touches the rust gate"
   # A crate's inputs: its own directory, plus its lines of rust-inputs.txt (files outside it that
