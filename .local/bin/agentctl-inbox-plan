@@ -33,9 +33,9 @@
 #
 # A line the person wrote (no #from/) is a want: its row gets #requested. One they typed #plan on with
 # no #go is theirs to review: it is filed planned, unsplit and keeping their #plan (the board's plan
-# mode, so dispatch never one-shots it), then held, `fleet-dispatch start
-# --mode plan` opening a plan-mode session on the row that writes a phased plan and waits on their
-# approval. A row gated on what clears (a pending ask, an #after/ PR) is "gated": it stays on its board
+# mode, so dispatch never one-shots it), then held: `fleet-dispatch start
+# --queue-only --mode plan` queues it, and a pass with load and account room for it opens a plan-mode session on the row
+# that writes a phased plan and waits on their approval. A row gated on what clears (a pending ask, an #after/ PR) is "gated": it stays on its board
 # planned, for dispatch to start in plan mode once the gate clears.
 
 set -uo pipefail
@@ -507,8 +507,8 @@ gate_kept() {
   KEPT=$((KEPT + 1)); return 3
 }
 
-# hold_row <row json>: start the row as a plan item, for the person to review its plan. Returns 3
-# when the row waits on a gate, so its slot goes to the next row. The row is always the human's: a held
+# hold_row <row json>: queue the row as a plan item, for the person to review its plan; a dispatch pass starts
+# its session when load, memory and account room allow. Returns 3 when the row waits on a gate, so its slot goes to the next row. The row is always the human's: a held
 # row carries #plan, which the agent board's door refuses (notes-cli ready.rs).
 hold_row() {
   local row="$1" p id prof text details f out rc
@@ -520,14 +520,8 @@ hold_row() {
   printf '%s\n' "Plan this board row before anything is built. The person asked for it and reviews the plan: $text" \
     ${details:+"Its detail lines:" "$details"} "" \
     "Read the code you need, then write a phased plan to ~/.claude/plans/ that meets ~/.local/src/docs/planning.md, with what only the person can decide asked in it, and call ExitPlanMode: it waits there for their approval. Once approved, build it as ~/.claude/skills/one-shot/SKILL.md does; a plan of more than one phase queues its later phases with agent-queue add --plan." >"$f"
-  out="$(fleet-dispatch start ${prof:+--profile "$prof"} --project "$p" --row "$id" --brief "$f" --mode plan 2>&1)"; rc=$?
+  out="$(fleet-dispatch start --queue-only ${prof:+--profile "$prof"} --project "$p" --row "$id" --brief "$f" --mode plan 2>&1)"; rc=$?
   rm -f -- "$f"
-  # Promoted but not started (a busy start lock, no worktree): the plan item is queued and a
-  # dispatch pass starts it, so the row is held all the same.
-  if [ "$rc" != 0 ] && agent-queue show "$id" --json 2>/dev/null | jq -e '.state == "queued" and .mode == "plan"' >/dev/null 2>&1; then
-    say "$p $id: held as a queued plan item; a dispatch pass starts it ($(tail -n 1 <<<"$out" | clean 120))"
-    HELD=$((HELD + 1)); return 0
-  fi
   # fleet-dispatch refuses a row whose own item already finished ok: it un-starts a human row or
   # leaves an agent row to the orphan pass, so the row is settled and nothing here broke. The
   # refusal is recorded so the row is not tried every pass, and the pass reports BLOCKED, not FAILED.
@@ -551,7 +545,7 @@ hold_row() {
     proof_why "$p $id: not held: $out"
     FAILED=$((FAILED + 1)); return 1
   fi
-  say "$p $id: held in a plan session for review"
+  say "$p $id: held for review, its plan item queued"
   HELD=$((HELD + 1))
 }
 

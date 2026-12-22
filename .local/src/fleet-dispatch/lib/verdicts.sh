@@ -11,6 +11,7 @@ JUDGE_BATCH=40   # rows one model call carries: a size, not a limit, since judge
 # verdict held runner-score red for 24h. A row the calls could not judge gets an `error` verdict
 # saying why: the call failed, the reply named no rule of the policy, or both calls left it out. A failed
 # call fails its own rows alone; a budget stop ends the calls, and the rows not asked keep no line.
+# Under JUDGE_ONE (early_promote) it makes one batch's call; judge_once asks for the rest after the starts.
 judge() {
   local cands="$1" rc=0 brc rules caps psig batch
   [ -n "$cands" ] || return 0
@@ -33,6 +34,7 @@ judge() {
     judge_batch "$batch" "$rules" "$caps" "$psig"; brc=$?
     [ "$brc" != "$EX_BUDGET" ] || return "$brc"
     [ "$brc" = 0 ] || rc=$brc
+    [ -z "${JUDGE_ONE:-}" ] || break
   done
   return "$rc"
 }

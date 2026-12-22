@@ -581,17 +581,17 @@ hold_stubs() {
   answer '{"row": "feat(brand): a brand kit", "goal": "one kit", "approach": ["collect"], "checks": ["renders"], "size": "l", "split": ["docs(brand): the guide #size/m", "feat(brand): the logos #size/s"]}'
 }
 
-@test "hold: the person's #plan line is filed planned, unsplit, keeping their #plan, then opens a plan-mode session" {
+@test "hold: the person's #plan line is filed planned, unsplit, keeping their #plan, then queued as a plan item for dispatch to start" {
   hold_stubs
   sheet '' '- brand kit for the studio #plan\n'
   leave 'brand kit'
   run "$PLAN"
   assert_success
   id="$(planned_id)"
-  assert_output --partial "scratch $id: held in a plan session for review"
+  assert_output --partial "scratch $id: held for review, its plan item queued"
   assert_output --partial 'planned 1, split into 0 rows, refused 0, held 1 for review'
   run cat "$NOTES_FIXTURE/dispatch.log"
-  assert_output --regexp "^start --profile personal --project scratch --row $id --brief .* --mode plan$"
+  assert_output --regexp "^start --queue-only --profile personal --project scratch --row $id --brief .* --mode plan$"
   run cat "$NOTES_FIXTURE/brief.md"
   assert_output --partial 'reviews the plan: feat(brand): a brand kit #size/l #plan'
   assert_output --partial 'goal: one kit'
@@ -652,19 +652,6 @@ hold_stubs() {
   assert_equal "$(wc -l <"$NOTES_FIXTURE/dispatch.log")" 1
   grep -q FAILED "$HOME/.local/state/agentctl/inbox-plan/last-outcome"
   grep -q 'feat(brand): a brand kit .*#plan' "$SHEET" || fail "the unheld row lost the person's #plan, so dispatch would one-shot it"
-}
-
-@test "hold: a row promoted but not started is held as its queued plan item, and the pass works" {
-  hold_stubs
-  sheet '' '- one #plan\n'
-  leave '#plan'
-  echo '{"slug": "sc-1", "state": "queued", "mode": "plan"}' >"$NOTES_FIXTURE/show.json"
-  DISPATCH_RC=1 run "$PLAN"
-  assert_success
-  assert_equal "$(planned_id)" sc-1
-  assert_output --partial 'sc-1: held as a queued plan item'
-  assert_output --partial 'held 1 for review'
-  grep -q WORKED "$HOME/.local/state/agentctl/inbox-plan/last-outcome"
 }
 
 @test "hold: --kick starts a pass for a held line, however many plan items are open, and none with no line waiting" {
@@ -756,7 +743,7 @@ hold_stubs() {
     '{"row": "feat(brand): the logo set", "goal": "the logos", "approach": ["draw"], "checks": ["they render"], "size": "s", "split": []}'
   run "$PLAN"
   assert_success
-  assert_output --partial 'held in a plan session for review'
+  assert_output --partial 'held for review, its plan item queued'
   assert_output --partial 'held 1 for review, 1 gated'
   assert_equal "$(outcome)" WORKED
 }
