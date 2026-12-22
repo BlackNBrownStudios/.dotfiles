@@ -291,8 +291,11 @@ load_read() {
 }
 pending_load() { load_read pending-load "${1:-$(pace_cores)}"; }   # [<cores>] -> "<starts> <load>" not yet on the reading
 pace_load() { load_read pace-load "$1"; }   # <cores> -> "<load> <load1> <busy>", the load this machine's pace judges
-load_why() { load_read load-why "$(pace_cores)"; }   # why the load holds a start, or nothing
-machine_why() { load_read machine-why "$(pace_cores)"; }   # fleet-assess's hold and load_why's: gate reads it whole, pick_item per start
+# held_on <cmd> <op> [args] -- run a store read a start is held on, and say a hold when it fails: new bash over an old
+# binary exits 64 with no output (the store path skips the build check), which every caller would read as open.
+held_on() { "$@" || echo "held: store $2 failed, so this gate cannot be read"; }
+load_why() { held_on load_read load-why "$(pace_cores)"; }   # why the load holds a start, or nothing
+machine_why() { held_on load_read machine-why "$(pace_cores)"; }   # fleet-assess's hold and load_why's: gate reads it whole, pick_item per start
 
 # pace_cores -> the cores the load pace judges, nproc over the CPUs this process may run on; the OMP_* limits a build
 # exports would shrink it below the set the CPU busy sums.
@@ -402,7 +405,7 @@ lease_host() { dispatch_store lease-host <<<"$1"; }   # <item json> -> the holde
 lease_why() {
   local grant=''   # the forge is asked only when no lease word already ties the item to the tools holder
   case $(lease_causes "$1") in *"cluster login"*|*"fleet ssh"*) ;; *) grant=$(bot_read_item "$1") ;; esac
-  dispatch_store lease-why --host "${2:-}" --projects "$DISPATCH_CLUSTER_PROJECTS" --words "${DISPATCH_CLUSTER_WORDS:-}" \
+  held_on dispatch_store lease-why --host "${2:-}" --projects "$DISPATCH_CLUSTER_PROJECTS" --words "${DISPATCH_CLUSTER_WORDS:-}" \
     --ssh-words "${DISPATCH_FLEET_SSH_WORDS:-}" --bot "$DISPATCH_FORGE_BOT" --grant "$grant" <<<"$1"
 }
 
@@ -428,7 +431,7 @@ load_gateway_down() {
   [ "${GATEWAY_READ:-0}" = 1 ] && return 0
   GATEWAY_READ=1 GATEWAY_DOWN=''
   infra=$(cluster_words); [ -n "$infra" ] || return 0
-  GATEWAY_DOWN=$(dispatch_store gateway-why --harnesses "$HARNESSES"); [ -z "$GATEWAY_DOWN" ] || GATEWAY_DOWN="$infra, and $GATEWAY_DOWN"
+  GATEWAY_DOWN=$(held_on dispatch_store gateway-why --harnesses "$HARNESSES"); [ -z "$GATEWAY_DOWN" ] || GATEWAY_DOWN="$infra, and $GATEWAY_DOWN"
   return 0
 }
 
@@ -442,13 +445,13 @@ load_gateway_down() {
 # every trainee run went to razer-laptop at load 4 (ar-3507).
 gate() {
   local held room=0 mach=''
-  held=$(dispatch_store hold-why)
+  held=$(held_on dispatch_store hold-why)
   [ -z "$held" ] || { echo "$held"; return; }
   if [ "${TRAINEE_GATE:-0}" = 0 ]; then
     # The verdict's own words say which account is short and why (ACCT_WHY); keep them.
     acct_room; room=$?
     mach=$(machine_here_why)
   fi
-  dispatch_store gate-why --room "$room" --acct-why "${ACCT_WHY:-}" --harnesses "$HARNESSES" --machine "$mach" \
+  held_on dispatch_store gate-why --room "$room" --acct-why "${ACCT_WHY:-}" --harnesses "$HARNESSES" --machine "$mach" \
     --github "$(shared_read github fleet-assess --github 2>/dev/null)" <<<"${ACCT_ROWS:-}"
 }
