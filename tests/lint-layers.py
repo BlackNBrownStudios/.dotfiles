@@ -45,6 +45,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, '..', '.local', 'lib')]  # python3 -I drops the script dir
+from rust_tests import CFG_TEST  # noqa: E402  (.local/lib/rust_tests.py)
 from rust_text import rust_code, rust_strings  # noqa: E402  (tests/rust_text.py, beside this script)
 from shape_conf import COUPLING_CONF, parse_coupling_conf  # noqa: E402
 
@@ -97,11 +98,12 @@ SPAWN_AT = re.compile(r'(?:Command\s*::\s*new\s*\(|\[|\.join\s*\()$')
 SOURCES = re.compile(r'(?:^|[;&|{(]\s*)(?:\.|source)\s+\\?"?\$')
 CMD_KEY = re.compile(r'"[A-Z][A-Z0-9_]*_CMD"\s*,\s*$')  # the default after an env name: ("X_CMD", "<cmd>")
 TIMEOUT = re.compile(r'^timeout\s+\S+\s+')
-TEST_MOD = re.compile(r'#\[cfg\(test\)\]\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*([;{])')
+# rust_tests' test cfgs as rust_code leaves them, the feature's name blanked: test_spans reads blanked code.
+TEST_MOD = re.compile('(?:' + '|'.join(re.escape(rust_code(c)[0]) for c in CFG_TEST) + r')\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*([;{])')
 
 
 def test_spans(code):
-    """(start, end) of each `#[cfg(test)] mod x { ... }` block in the blanked code, and the names of the
+    """(start, end) of each `#[cfg(test)] mod x { ... }` block (or its `fixtures` form) in the blanked code, and the names of the
     `#[cfg(test)] mod x;` files it declares."""
     spans, files = [], set()
     for m in TEST_MOD.finditer(code):
@@ -267,7 +269,7 @@ def planted_controls():
     blanked into comments and strings, a sideways and a downward import, a tool's own name, a tool name as data, in
     a later argv slot or after an env name that is no `_CMD`, a non-tool command default, a `jq . "$1"`, and edges in a `#[cfg(test)] mod` block or file.
     Programs the crate replaces: a `Command::new("sleep")` in a tool, a `["date", ...]` argv in a file of no tool and a
-    `jq` outside JQ_DATA each fail, as does one in fleet-base; a `jq` in it, a `date` in a test, one as a record's key and a file of the name pass. Against a base, a head conf
+    `jq` outside JQ_DATA each fail, as does one in fleet-base and one in a module under a cfg that is no test's; a `jq` in it, a `date` in a test or a `fixtures` module, one as a record's key and a file of the name pass. Against a base, a head conf
     that drops the importer's module line, moves the imported tool down a layer, raises a max or drops the ratchet line
     still fails its planted edge, and a head adding the spawn kind with its debt passes over a base without it."""
     conf = ('layer 1 agent-queue fleet-store\nlayer 2 agent-ask claude-acct\nlayer 3 fleet-bench\n'
@@ -284,6 +286,9 @@ def planted_controls():
              'store/mod.rs': 'use crate::queue::item;\n',
              'runtypes.rs': 'fn m() { run(&["jq", "-e", f]); let d = r.fields(&["date"]).at("date"); p.join("jq"); }\n'
              '#[cfg(test)]\nmod tests {\n    fn t() { Command::new("date"); }\n}\n',
+             '../../fleet-base/src/lib.rs': '#[cfg(any(test, feature = "fixtures"))]\npub mod test_util {\n    fn t() { Command::new("date"); }\n}\n'
+             '#[cfg(any(test, feature = "fixtures"))]\npub mod lent;\n',
+             '../../fleet-base/src/lent.rs': 'fn t() { Command::new("sleep"); }\n',
              'acct/c.rs': 'use crate::queue::item;\nfn q() { Command::new("agent-queue"); }\n',
              'report/mod.rs': 'use crate::bench::f;\n',
              'bench.rs': 'fn f() { crate::queue::z(); crate::ask::w(); }\nconst L: &str = r#". "$1" && f"#;\n'
@@ -303,6 +308,7 @@ def planted_controls():
                'program-argv': ({'clock.rs': 'fn d() { run(&[\n    "date",\n    "-d",\n]); }\n'}, f'{SRC}/clock.rs:2: runs date'),
                'program-jq': ({'json.rs': 'fn j() { Command::new("jq"); }\n'}, f'{SRC}/json.rs:1: runs jq'),
                'program-base': ({'../../fleet-base/src/clock.rs': 'fn d() { Command::new("date"); }\n'}, f'{BASE_SRC}/clock.rs:1: runs date'),
+               'program-cfg': ({'../../fleet-base/src/sha1.rs': '#[cfg(unix)]\nmod x {\n    fn d() { Command::new("date"); }\n}\n'}, f'{BASE_SRC}/sha1.rs:3: runs date'),
                'sourced': ({'ask/so.rs': 'const S: &str = r#"set -u; . "$1" && f"#;\n'}, 'agent-ask sources'),
                'sourced-escaped': ({'acct/so.rs': 'fn s() { format!(". \\"$1\\" && {f}"); }\n'}, 'claude-acct sources')}
     loosened = {'no-module': ('up', conf.replace('module agent-queue queue\n', '')),

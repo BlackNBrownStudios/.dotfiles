@@ -9,7 +9,7 @@ import re
 # of its own, and the code below it is still this file's.
 _MOD = re.compile(r'(pub(\([^)]*\))? )?mod \w+\s*(\{|$)')
 # The `fixtures` feature is how a crate lends its test helpers to a dependent crate's tests: no shipped build sets it.
-_CFG_TEST = ('#[cfg(test)]', '#[cfg(any(test, feature = "fixtures"))]')
+CFG_TEST = ('#[cfg(test)]', '#[cfg(any(test, feature = "fixtures"))]')
 
 
 def heads_test_module(lines, i):
@@ -18,7 +18,7 @@ def heads_test_module(lines, i):
     `#[cfg(test)]` on a fn, use or const (a test helper among the code) is not it: the code
     below that helper is still the file's code."""
     ln = lines[i]
-    cfg = next((c for c in _CFG_TEST if ln.startswith(c)), None)
+    cfg = next((c for c in CFG_TEST if ln.startswith(c)), None)
     if cfg is None:
         return False
     rest = ln[len(cfg):].strip()
