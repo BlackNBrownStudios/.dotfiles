@@ -20,7 +20,7 @@ setup() {
 # the parts do not wait on notes-bin, restore its copy by the key it gives or fail without one, the
 # action's restore or build runs on a binary cache hit, the job's save does not run on every miss, in
 # any event (the parts read that copy), or not under the action's key (a pull request's run: a key of
-# its own, so no later run takes a binary an unmerged tree built), or the binary key misses
+# its own, so no later run takes a binary an unreviewed tree built), or the binary key misses
 # a crate the binary is built from (its path dependencies in Cargo.toml, at any depth).
 notes_faults() {
   python3 -I - "$1" "$2" "$BATS_TEST_DIRNAME/../.." <<'PY'

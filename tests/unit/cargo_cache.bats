@@ -125,6 +125,8 @@ SH
     rm -rf "$STUB/calls" "$STUB/ws/a" "$GITHUB_OUTPUT"
     run "$SUBJECT" restore
     assert_success
+    assert_line --partial '::warning::cargo cache: a registry request ('
+    assert_line --partial 'trying once more: curl: (56) Recv failure'
     assert_equal "$(cat "$GITHUB_OUTPUT")" cache-hit=true
     assert_equal "$(cat "$STUB/ws/a/notes")" binary
   done
@@ -133,8 +135,15 @@ SH
     rm -f "$STUB/calls"
     run "$SUBJECT" save
     assert_success
-    assert_output --partial 'cargo cache: pushed '
+    assert_line --partial '::warning::cargo cache: a registry request ('
+    assert_line --partial 'cargo cache: pushed '
   done
+  # Negative control: no reset, no warning.
+  FAIL=
+  rm -rf "$STUB/calls" "$STUB/ws/a" "$GITHUB_OUTPUT"
+  run "$SUBJECT" restore
+  assert_success
+  refute_output --partial '::warning::'
   # Negative control: the same call reset twice is a miss for a restore and fails a save.
   FAIL='1 2'
   rm -f "$STUB/calls" "$GITHUB_OUTPUT"
@@ -146,4 +155,17 @@ SH
   run "$SUBJECT" save
   assert_failure 1
   assert_output --partial '::error::cargo cache: pushing '
+}
+
+@test "a layer's push and fetch both end on a stall, inside a handoff's 2-minute limit (ar-11057)" {
+  flaky_registry
+  sed -i '2i printf "%s\\n" "$*" >>"$STUB/args"' "$STUB/bin/curl"
+  run "$SUBJECT" restore
+  assert_success
+  run grep -c -- '--speed-limit 1000000 --speed-time 30 .*/blobs/sha256:' "$STUB/args"
+  assert_output 1
+  run "$SUBJECT" save
+  assert_success
+  run grep -c -- '--speed-limit 1000000 --speed-time 30 -X PUT .*/v2/up?digest=' "$STUB/args"
+  assert_output 2  # the config and the layer
 }

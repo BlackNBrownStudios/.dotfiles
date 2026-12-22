@@ -79,3 +79,25 @@ unhashed() { grep -hE '^ +(key|restore-keys): cargo-target-' "$@" | grep -vF "'t
   run unhashed "$BATS_TEST_TMPDIR/nohash.yml"
   [ "$(wc -l <<<"$output")" -eq 2 ]
 }
+
+# hosted_save <action>: each step the cargo-cache action runs for a save off the registry: the action it
+# uses, then whether a missing key fails it
+hosted_save() {
+  python3 -I -c 'import sys, yaml
+for s in yaml.safe_load(open(sys.argv[1]))["runs"]["steps"]:
+    if s.get("if") == "steps.reg.outcome == \x27skipped\x27 && inputs.mode == \x27save\x27":
+        w = s["with"]
+        print(s["uses"], w["key"], w.get("lookup-only", False), w.get("fail-on-cache-miss", False))' "$1"
+}
+
+@test "a save that failed on the Actions cache fails its step, as one on the registry does (ar-11057)" {
+  # actions/cache/save only warns, so the job that saves stayed green and a failed-jobs rerun could not recover.
+  CC="$BATS_TEST_DIRNAME/../../.github/actions/cargo-cache/action.yml"
+  run hosted_save "$CC"
+  assert_success
+  assert_output "$(printf '%s\n' 'actions/cache/save@v4 ${{ inputs.key }} False False' 'actions/cache/restore@v4 ${{ inputs.key }} True True')"
+  # Negative control: a lookup that lets a missing key pass reads False.
+  sed '/fail-on-cache-miss: true/d' "$CC" >"$BATS_TEST_TMPDIR/warns.yml"
+  run hosted_save "$BATS_TEST_TMPDIR/warns.yml"
+  assert_line 'actions/cache/restore@v4 ${{ inputs.key }} True False'
+}

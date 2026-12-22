@@ -78,3 +78,12 @@ runs:
       with:
         path: ${{ steps.paths.outputs.list }}
         key: ${{ inputs.key }}
+    # actions/cache/save only warns when it fails. A failed save fails the step here as it does on the
+    # registry, so a failed-jobs rerun runs the job that saves, not only the one that found no copy.
+    - if: steps.reg.outcome == 'skipped' && inputs.mode == 'save'
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ steps.paths.outputs.list }}
+        key: ${{ inputs.key }}
+        lookup-only: true
+        fail-on-cache-miss: true

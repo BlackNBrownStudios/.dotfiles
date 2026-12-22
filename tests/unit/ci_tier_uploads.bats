@@ -108,6 +108,30 @@ for j, v in yaml.safe_load(open(sys.argv[1]))["jobs"].items():
   assert_line 'notes-bin: save notes-bin none'
 }
 
+# base_fronts_fault <wf>: whether fail-before stops, before it reaches a verdict, on base fronts that were
+# built and not restored
+base_fronts_fault() {
+  python3 -I -c 'import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["fail-before"]["steps"]
+at = lambda f: next((i for i, s in enumerate(steps) if f(s)), None)
+get = at(lambda s: s.get("with", {}).get("name") == "fleet-bin-base")
+want = "needs.queue-bin-base.outputs.paths != \x27\x27 && steps." + str(steps[get].get("id")) + ".outputs.cache-hit != \x27true\x27"
+stop = at(lambda s: s.get("if") == want and "exit 1" in s.get("run", ""))
+verdict = at(lambda s: "tests/fail-before.sh" in s.get("run", ""))
+print("stops" if stop is not None and get < stop < verdict else "goes on to a verdict")' "$1"
+}
+
+@test "base fronts that were built and cannot be restored are a CI fault, not a verdict on the fix (ar-11057)" {
+  # A dangling front reads "fails on base from a missing piece", which blames the pull request.
+  run base_fronts_fault "$WF"
+  assert_success
+  assert_output stops
+  # Negative control: the check without its exit.
+  sed "/^      - name: The merge base's own fronts were there\$/,/exit 1/ s/exit 1/true/" "$WF" >"$BATS_TEST_TMPDIR/verdict.yml"
+  run base_fronts_fault "$BATS_TEST_TMPDIR/verdict.yml"
+  assert_output 'goes on to a verdict'
+}
+
 # front_upload <wf>: "<runner> <step limit>" for the job that uploads the fleet-bin artifact, "none"
 # for a step with no limit
 front_upload() {

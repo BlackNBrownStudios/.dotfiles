@@ -79,8 +79,15 @@ auth() {
 }
 reg() { curl -q -fsS --connect-timeout 10 -K <(auth) "$@"; }
 
-# twice <cmd...>: run it, and once more when it fails.
-twice() { "$@" || { echo "cargo cache: $1 failed, trying once more" >&2 && "$@"; }; }
+# twice <cmd...>: run it, and once more when it fails, with a warning on the run's annotations (ci.md,
+# Red handling 4). It goes to fd 3, the script's own stdout, since callers capture or redirect the rest.
+exec 3>&1
+twice() {
+  "$@" || {
+    echo "::warning::cargo cache: a registry request ($1) failed, trying once more: $(tail -n 1 "$tmp/err" 2>/dev/null)" >&3
+    "$@"
+  }
+}
 
 # miss <why>: a restore or lookup that got nothing, with a warning on the run's annotations and the
 # why in cache-miss, so a caller that cannot go cold (fleet-bin) tells a dead registry from no copy.
@@ -138,7 +145,9 @@ upload() {
   [ -n "$loc" ] || { echo "::warning::the registry started no upload at $base/blobs/uploads/"; return 1; }
   case $loc in /*) loc="http://$REGISTRY$loc" ;; esac
   case $loc in *\?*) sep='&' ;; *) sep='?' ;; esac
-  reg --max-time 600 -X PUT -H 'Content-Type: application/octet-stream' -T "$1" -o /dev/null "$loc${sep}digest=$2"
+  # A stall ends as a fetch's does, so the second try fits a handoff's 2-minute limit. measured: a whole
+  # save of the cargo cache, the largest layer, took 25 s (job 157462365967, 2026-12-22).
+  reg --max-time 600 --speed-limit 1000000 --speed-time 30 -X PUT -H 'Content-Type: application/octet-stream' -T "$1" -o /dev/null "$loc${sep}digest=$2"
 }
 
 # cache_save: the paths that exist, as one gzip -1 layer (hashed as it is written) under a new tag.
