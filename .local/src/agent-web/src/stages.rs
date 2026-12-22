@@ -87,7 +87,7 @@ fn requirements(l: &Ladder, q: &ReqQuery) -> serde_json::Value {
     .unwrap_or_default()
 }
 
-async fn current() -> Arc<Ladder> {
+pub(crate) async fn current() -> Arc<Ladder> {
     let read = READ
         .get((), async {
             off(|| {

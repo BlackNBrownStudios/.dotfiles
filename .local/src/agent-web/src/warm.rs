@@ -124,6 +124,8 @@ pub(crate) async fn rest(s: Shared) {
     step!(s, "inbox", s.inbox.gathered());
     step!(s, "feed", feed::kept(&s, None));
     step!(s, "epics", epics::chains());
+    step!(s, "stages", stages::current());
+    step!(s, "jobs", s.jobs.get(jobs::JobsQuery::default()));
     step!(s, "settings", settings::read());
     step!(s, "settings-projects", settings::projects_read());
     step!(s, "settings-live", settings::live_read());
@@ -138,6 +140,8 @@ pub(crate) async fn rest(s: Shared) {
     step!(s, "board", board::joined(s.queue.reads().await));
     // After the slow reads it would hold up: a cold Coverage probes each URL up to 5 s.
     step!(s, "departments", departments::current());
+    // Several Forgejo reads per app, one after another: 11 to 13 s on razer (2026-12-22).
+    step!(s, "settings-apps", settings::flags());
 }
 
 #[cfg(test)]
