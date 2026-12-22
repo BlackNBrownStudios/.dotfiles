@@ -365,10 +365,11 @@ pub fn parse_agentctl_ledger(text: &str, since: i64) -> (Vec<Job>, usize) {
     systemd::parse_ledger(text, since)
 }
 
-/// Each user timer's next start, unix seconds, keyed by the unit it starts
-/// (`agentctl@<name>.service`); 0 when systemd has none.
+/// Each active user timer's next start, unix seconds, keyed by the unit it starts
+/// (`agentctl@<name>.service`); a stopped timer is not listed. 0 when systemd names no next start,
+/// as it does while that unit is running.
 pub fn timer_starts() -> Result<std::collections::HashMap<String, i64>, String> {
-    systemd::timers_next()
+    systemd::active_timers_next(log::run)
 }
 
 /// The Jobs search that lists the local Unity gates that failed: the one query Runners' Local Unity
