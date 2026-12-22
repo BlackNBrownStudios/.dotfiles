@@ -193,12 +193,12 @@ line_words() {
 # reason's own: notes refuses a row whose reason is another priority's, and the model types a session
 # line #normal whatever reason the line gave, so a #why/red-main line was refused at every sweep and
 # its fault never reached the board (ar-10096, about 30 lines from 2026-12-10). A row with no priority
-# gets the reason's too, as notes gives a new row (reasons.rs `priced`). A slug the list does not have
-# gets the reason alone.
+# gets the reason's too, as notes gives a new row (reasons.rs `priced`). An epic takes no priority, and
+# a slug the list does not have has none: either gets the reason alone.
 with_reason() {
   local r="$1" prio='' t
   local -a words out=()
-  [ ! -r "$REASONS_TSV" ] || prio="$(reason_priority "${2#'#why/'}")"
+  [ ! -r "$REASONS_TSV" ] || [[ " $r" == *' epic('* ]] || prio="$(reason_priority "${2#'#why/'}")"
   [ -n "$prio" ] || { printf '%s %s\n' "$r" "$2"; return 0; }
   read -r -d '' -a words <<<"$r" || true
   for t in "${words[@]}"; do

@@ -174,7 +174,8 @@ pub(crate) fn tag_adds(mut add: Vec<String>, why: Option<&str>) -> Result<Vec<St
 
 /// A new row with its reason's priority when it names a listed reason and types none. A reason
 /// belongs to one priority, so there is nothing to ask the writer for, and refusing left a filed
-/// line in its Inbox for good (ar-11141). Any other row is returned as it is, for [`refuse_bad`].
+/// line in its Inbox for good (ar-11141). An epic takes no priority, so it keeps its reason alone.
+/// Any other row is returned as it is, for [`refuse_bad`].
 pub(crate) fn priced(row: &str) -> Result<String> {
     if tags_of(row).is_empty() {
         return Ok(row.to_string());
@@ -183,9 +184,14 @@ pub(crate) fn priced(row: &str) -> Result<String> {
 }
 
 fn priced_in(all: &[Reason], row: &str) -> String {
-    let reason = slug_of(row).and_then(|s| all.iter().find(|r| r.slug == s));
+    // The first line takes the tag, so a pasted block keeps its detail lines.
+    let first = row.split('\n').next().unwrap_or(row);
+    let reason = slug_of(first).and_then(|s| all.iter().find(|r| r.slug == s));
     match reason {
-        Some(r) if priority_of(row).is_none() => md::add_tag(row, &format!("#{}", r.priority)),
+        Some(r) if priority_of(first).is_none() && !crate::epics::is_epic(first) => {
+            let priced = md::add_tag(first, &format!("#{}", r.priority));
+            format!("{priced}{}", &row[first.len()..])
+        }
         _ => row.to_string(),
     }
 }
@@ -224,6 +230,8 @@ fn refuse_bad_in(all: Vec<Reason>, old: &str, new: &str) -> Result<()> {
             "#{TAG}{slug} is a #{} reason, but the row is #{p}: give a #{p} reason, or set the priority with --why {slug}, so nothing was written",
             r.priority
         ),
+        // An epic ranks by its open rows and takes no priority of its own.
+        None if crate::epics::is_epic(new) => Ok(()),
         None => bail!(
             "#{TAG}{slug} is a #{} reason and the row has no priority: pass --why {slug}, which writes both, so nothing was written",
             r.priority
@@ -264,6 +272,14 @@ mod tests {
         ] {
             assert_eq!(p(row), row);
         }
+    }
+
+    /// An epic takes no priority, so its reason alone is accepted and nothing is added to it.
+    #[test]
+    fn an_epic_keeps_its_reason_with_no_priority() {
+        let epic = "- [ ] epic(x): a #why/red-main <!-- id:x-1 -->";
+        assert_eq!(priced_in(&list(), epic), epic);
+        refuse_bad_in(list(), "", epic).unwrap();
     }
 
     #[test]
