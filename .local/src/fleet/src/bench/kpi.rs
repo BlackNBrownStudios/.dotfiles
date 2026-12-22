@@ -1300,8 +1300,8 @@ mod tests {
         assert!(t.starts_with("| KPI | 7d | 28d | threshold | status |\n|---|---|---|---|---|\n"));
         assert!(t.contains("| board_open (now) | 4 (3d of 14) | - | min 10 | past |\n"));
         assert!(t.contains("| buzzes | 3 | - | max 2.0 | past |\n"));
-        assert!(t.contains("\nWhy a 7d or 28d reads `-`:\n\n- revert_rate, cost_per_pr: 7d, 28d: no human session merged a PR\n"));
-        assert!(t.contains("\n- (now) rows: 28d: counted at this run, no window\n"));
+        assert!(t.contains("\nWhy a 7d or 28d reads `-`:\n\n- (now) rows: 28d: counted at this run, no window\n"));
+        assert!(t.contains("\n- revert_rate, cost_per_pr: 7d, 28d: no human session merged a PR\n"));
     }
 
     #[test]

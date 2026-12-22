@@ -217,7 +217,7 @@ WHY_GAPS='[to_entries[] | select((.value["7d"] == null or .value["28d"] == null)
   assert_line --partial "churn_followups_per_pr: 28d: the record is shorter than the window, it starts $(day 10)"
   assert_line '- runner_score_ask_sweep: 7d: no scored runs; 28d: 3 scored runs, under the 30 a score needs'
   assert_line '- (now) rows: 28d: counted at this run, no window'
-  assert_line --partial 'lesson_held_share: 7d: unread: no value and no reason from its count in fleet-bench ledger; 28d: counted'
+  assert_line --regexp '^- [a-z0-9_, ]*lesson_held_share[a-z0-9_, ]*: 7d: unread: no value and no reason from its count in fleet-bench ledger; 28d: counted'
   run "$SUBJECT" kpi --json --at $((T0 - 864000))
   assert_success
   assert_equal "$(jq -c "$WHY_GAPS" <<<"$output")" '[]'
