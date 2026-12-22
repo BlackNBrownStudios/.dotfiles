@@ -59,7 +59,9 @@ paths() {
 # Cargo's fingerprints hold absolute paths, so a target built under one directory is compiled again under
 # another, and an exact hit is never saved again: every run would pay it (ar-11381). In a job container
 # (the image's marker) tests/docker.sh builds in the checkout, else in its `docker run` at /work. A cache
-# of its own paths holds built binaries, keyed by their caller (fleet-bin), and takes no prefix.
+# of its own paths holds built binaries, keyed by their caller (fleet-bin), and takes no prefix. With
+# LINUX_RUNNER_JOB_POD unset and LINUX_RUNNER_RUST set, only rust builds in a job container, so the notes
+# build matches no cache and compiles cold: accepted, as it fits its job's cap.
 root() {
   [ -z "${CACHE_PATHS-}" ] || return 0
   if [ -n "${COCKPIT_TEST_DISPOSABLE-}" ]; then printf '%s:\n' "${GITHUB_WORKSPACE:?}"; else echo /work:; fi

@@ -87,6 +87,9 @@ unrooted() {
   awk '/^runs:$/ { r = 1 } r && /^ +(KEY|RESTORE_KEYS|key|restore-keys): / && !/steps\.paths\.outputs\.root/' "$1"
 }
 
+# root_written <action>: the step the keys read their prefix from writes the script's answer
+root_written() { grep -qE '^ +echo "root=\$\("\$GITHUB_ACTION_PATH/cargo-cache\.sh" root\)" >>"\$GITHUB_OUTPUT"$' "$1"; }
+
 @test "a cargo cache built under one directory is not an exact hit under another" {
   SUBJECT="$BATS_TEST_DIRNAME/../../.github/actions/cargo-cache/cargo-cache.sh"
   CC="$BATS_TEST_DIRNAME/../../.github/actions/cargo-cache/action.yml"
@@ -106,6 +109,12 @@ unrooted() {
   run unrooted "$CC"
   assert_success
   assert_output ''
+  run root_written "$CC"
+  assert_success
+  # Negative control: without that line every prefix is empty.
+  sed '/echo "root=/d' "$CC" >"$BATS_TEST_TMPDIR/noroot.yml"
+  run root_written "$BATS_TEST_TMPDIR/noroot.yml"
+  assert_failure
   # Negative control: a restore that takes the raw input is named.
   sed 's/^\( *KEY: \).*/\1${{ inputs.key }}/' "$CC" >"$BATS_TEST_TMPDIR/raw.yml"
   run unrooted "$BATS_TEST_TMPDIR/raw.yml"
