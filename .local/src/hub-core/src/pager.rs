@@ -553,18 +553,32 @@ mod tests {
             "{}",
             p.text
         );
-        // An ask that takes something away pages below critical too, when it holds work.
-        let taking = |session: bool| {
-            let mut n = ask("fleet", session);
-            n.ask.as_mut().unwrap().judge_rule = "takes-away".into();
-            n
-        };
-        assert!(decide(&[taking(true)], &set(&[]), 0, &cfg()).page.is_some());
-        assert_eq!(decide(&[taking(false)], &set(&[]), 0, &cfg()).page, None);
         // An ask the judge never levelled pages as it did.
         assert!(decide(&[ask("", true)], &set(&[]), 0, &cfg())
             .page
             .is_some());
+    }
+
+    /// p11Rae: a fleet-level cut waited 4 hours in the daily batch with no page.
+    #[test]
+    fn an_ask_that_takes_something_away_pages_below_critical_when_it_holds_work() {
+        let paged = |session: bool, rule: &str| {
+            let mut n = row(Kind::Ask, "cut", true, 9_000);
+            n.score = Some(Score {
+                value: 9_000,
+                ..Score::new(true, session, 0, 0, 600)
+            });
+            n.ask = Some(crate::boards::Ask {
+                judge_level: "fleet".into(),
+                judge_rule: rule.into(),
+                ..Default::default()
+            });
+            decide(&[n], &set(&[]), 0, &cfg()).page.is_some()
+        };
+        assert!(paged(true, "takes-away"));
+        // Negative controls: it holds nothing, or another rule sent it to the human.
+        assert!(!paged(false, "takes-away"));
+        assert!(!paged(true, "fleet-scope"));
     }
 
     #[test]
