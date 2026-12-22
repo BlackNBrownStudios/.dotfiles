@@ -126,8 +126,15 @@ pub fn item_cause(item: Option<&Value>, fallback: &str) -> String {
 
 /// `item-ask`: the tag (`<id>[=<option>[+<option>]]`) of the pending ask the item `slug` waits on,
 /// from `agent-ask list --all --open` rows: the newest one filed for it (the task cell), else the one
-/// its `ask:` names, else the newest one with no task that one of its `sessions:` asked. Empty when
-/// none. The tag holds the first word of every option the ask offers.
+/// its `ask:` names, else the newest one with no task that one of its `sessions:` asked (an ask's
+/// first `claude_session:`). Empty when none. An untagged ask counts because a run that posts without
+/// `--task` is still blocked on it: ar-4229's green PR was given a lander while ask yaEAMh, which an
+/// earlier run of it posted, still held the merge (2026-11-23, ar-4892). The ask's project is not
+/// compared: a run files under its cwd's project (yaEAMh is home-config) while a dotfiles item is
+/// agent-runtime. The tag holds the first word of every option the ask offers, since any answer the
+/// human gives is the decision the run stopped for, so an item held on it wakes on any of them (hold
+/// included, to hear it). The row it goes back to is gated on the releasing options only:
+/// agent-queue board_tag drops a wait option like hold, so a row never restarts on hold (ar-9073).
 pub fn item_ask(slug: &str, item: &Value, asks: &str) -> String {
     let own = key_text(item, "ask");
     let sessions = key_text(item, "sessions");
@@ -170,7 +177,11 @@ pub fn item_ask(slug: &str, item: &Value, asks: &str) -> String {
 /// `row-carries`: whether the item's board row can carry its wait on the human: it has a row (`row:`
 /// or a `from: board:`), no work a new item would lose (a PR, a pushed `branch:`, a `salvage:`), and
 /// no queued item (`queued`, one JSON a line) is `after:` it. An item with no slug, or a line that does
-/// not read, carries none.
+/// not read, carries none. Followers count because agent-queue return takes every queued follower back
+/// to its own row with the root (chain_of), and a returned root closes cancelled, which reads as a dead
+/// `after:` hold for any follower left behind; so an item with followers waits queued on the ask, where
+/// it stays open and touches no other item (ar-8774: P83 ended on its own ask and returned P7r, P8r and
+/// P42r, whose rows only follow it).
 pub fn row_carries(item: &Value, queued: &str) -> bool {
     let slug = key_text(item, "slug");
     let lost = ["pr", "branch", "salvage"]

@@ -654,7 +654,7 @@ units_why() {
 # names its class ahead of any other worker (place_host first).
 # An item whose run was OOM-killed on a host (`oom:`) is never placed there: not on that worker (place_host), and not
 # here when this machine is it (oom_here); with no other worker taking it, it waits on gate oom (ar-9741), and the
-# human is asked once when no worker ever will (oom_ask, oom_answered; ar-11286).
+# human is asked once when no worker ever will (oom_ask, ar-11286).
 # PICK_FULL is 1 when units alone held them all. On the trainee floor the items are only the floor's, so
 # PICK_WHY says the floor's item waits, not every queue item.
 pick_item() {

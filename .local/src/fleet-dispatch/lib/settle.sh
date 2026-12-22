@@ -363,18 +363,8 @@ restoring() {
   fi
 }
 
-# item_ask <slug> <item json> [open asks] -> the ask tag (`<id>[=<option>[+<option>]]`, ask_home) of the pending ask the item
-# waits on: the newest one filed for it (`agent-ask post --task <slug>`, by created), else the one its
-# `ask:` names, else the newest one with no task that one of its runs asked (the ask's first
-# `claude_session:` is in the item's `sessions:`); nothing when no such ask is pending. An untagged ask
-# counts because a run that posts without --task is still blocked on it: ar-4229's green PR was given
-# a lander while ask yaEAMh, which an earlier run of it posted, still held the merge (2026-11-23,
-# ar-4892). The ask's project is not compared: a run files under its cwd's project (yaEAMh is
-# home-config) while a dotfiles item is agent-runtime. The tag names every option the ask offers, since any answer the human gives
-# is the decision the run stopped for, so an item held on it wakes on any of them (hold included, to hear it). The row it goes
-# back to is gated on the releasing options only: agent-queue board_tag drops a wait option like hold, so a row never
-# restarts on an answer of hold (ar-9073). Fails when the asks cannot be read, so the caller moves nothing
-# on a guess. A caller that has read open_asks for many items passes that read as [open asks].
+# item_ask <slug> <item json> [open asks] -> the tag of the pending ask the item waits on (board::item_ask). Fails when the
+# asks cannot be read, so the caller moves nothing on a guess; one that has read open_asks passes that read as [open asks].
 item_ask() {
   local asks
   if [ $# -ge 3 ]; then asks=$3; else asks=$(open_asks) || return 1; fi
@@ -726,12 +716,7 @@ ask_home() {
   echo "queued on ask ${3%%=*}"
 }
 
-# row_carries <item json> -- its board row can carry the item's wait on the human (ask_home): it has a row
-# (`row:` or a `from: board:`, agent-queue item_row) and no work a new item would lose (a PR, a pushed
-# `branch:`, a `salvage:`) and no queued item `after:` it. agent-queue return takes every queued follower back to
-# its own row with the root (chain_of), and a returned root closes cancelled, which reads as a dead `after:` hold
-# for any follower left behind; so an item with followers waits queued on the ask, where it stays open and touches no
-# other item (ar-8774: P83 ended on its own ask and returned P7r, P8r and P42r, whose rows only follow it).
+# row_carries <item json> -- its board row can carry the item's wait on the human (ask_home; board::row_carries).
 row_carries() {
   local list
   # Fail closed: an unreadable queue reads as followers, so the item stays queued on its ask and is never returned blind.
