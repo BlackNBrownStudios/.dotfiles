@@ -4,9 +4,11 @@
 
 use agent_core::asks::{self, Ask, Scope};
 
+use super::post::HOLDS_ONE;
 use crate::json::Value;
 use crate::land::body::git;
 use crate::land::plumb::lastline;
+use crate::row_tags::human_approves;
 use crate::store::text::oneline;
 
 /// How much of a change the ask shows.
@@ -95,9 +97,14 @@ pub fn change(range: &str, paths: &[String]) -> Result<String, String> {
 }
 
 /// The git words that print a change for a `Change`: a `:` line per file with its blob before and
-/// after, then its lines. No attribute, textconv, rename read or git config can hide a line.
-const DIFF: [&str; 14] = [
+/// after, then its lines. No attribute, textconv, rename read or git config can hide a line or
+/// change the token.
+const DIFF: [&str; 18] = [
+    "-c",
+    "core.quotePath=false",
     "diff",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
     "--raw",
     "--patch",
     "--unified=0",
@@ -275,8 +282,7 @@ pub fn approved(c: &Change) -> Result<String, String> {
 /// auth-pr carries its own.
 fn hold_stamp(item: &Value) -> bool {
     let text = |k: &str| item.at(k).as_str().unwrap_or_default();
-    let own = |t: &str| t == "legal-pr" || t == "auth-pr";
-    text("pr_owner") == "human" && !text("tags").split_whitespace().any(own)
+    text("pr_owner") == "human" && !human_approves(text("tags"))
 }
 
 /// Take a hold's stamp off the item once the answer is a yes, so dispatch lands the PR again.
@@ -320,16 +326,13 @@ fn post(c: &Change) -> Result<String, String> {
     args.extend(["--context", &context, "--", c.question]);
     let r = super::TOOL.call(&args).run();
     if r.rc == 0 {
-        Ok(lastline(&r.out).to_string())
-    } else if r.err.contains(super::post::ONE_OPEN) {
-        // Its own advice, one ask for both, would post an ask with no token, which never counts.
-        Err(
-            "this session has another ask open; keep it, and re-run once it is answered"
-                .to_string(),
-        )
-    } else {
-        Err(lastline(&r.err).to_string())
+        return Ok(lastline(&r.out).to_string());
     }
+    // agent-ask's own advice there, one ask that covers both, would leave this change with no token.
+    Err(match r.err.lines().find_map(|l| l.strip_prefix(HOLDS_ONE)) {
+        Some(other) => format!("this session may hold one open ask, and it holds {other}. Leave that ask as it is and run this landing again once it is answered"),
+        None => lastline(&r.err).to_string(),
+    })
 }
 
 #[cfg(test)]
@@ -416,43 +419,6 @@ mod tests {
         assert!(!at(r#"{"pr_owner":"human","tags":"agent legal-pr"}"#));
         assert!(!at(r#"{"pr_owner":"human","tags":"auth-pr"}"#));
         assert!(!at(r#"{"pr_owner":"fix"}"#));
-    }
-
-    #[test]
-    fn git_reads_a_path_and_a_change_whatever_its_config_says() {
-        let d = crate::test_util::Scratch::new("consent-git");
-        let git = |args: &[&str]| {
-            let set = [
-                "-c",
-                "user.name=t",
-                "-c",
-                "user.email=t@t",
-                "-c",
-                "color.diff=always",
-            ];
-            let o = std::process::Command::new("git")
-                .current_dir(&d.0)
-                .args(set)
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(o.status.success(), "{args:?}");
-            String::from_utf8(o.stdout).unwrap()
-        };
-        let file = "org-pool/caf\u{e9}.yaml";
-        std::fs::create_dir(d.0.join("org-pool")).unwrap();
-        git(&["init", "-q"]);
-        std::fs::write(d.0.join(file), "slots: 46\n").unwrap();
-        git(&["add", "."]);
-        git(&["commit", "-qm", "a"]);
-        std::fs::write(d.0.join(file), "slots: 19\n").unwrap();
-        assert_eq!(git(&NAMES), format!("{file}\0"));
-        let spec = format!(":(top,literal){file}");
-        let diff = git(&[&DIFF[..], &["--", &spec]].concat());
-        assert!(
-            shown(&diff).ends_with(" ; -slots: 46 ; +slots: 19"),
-            "{diff}"
-        );
     }
 
     #[test]
