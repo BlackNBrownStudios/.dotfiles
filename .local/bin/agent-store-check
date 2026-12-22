@@ -369,13 +369,35 @@ def check_merges(store):
     # check-attr -z answers each path as three fields: the path, `merge`, its value.
     attrs = store_git(store, "check-attr", "-z", "--stdin", "merge", stdin="".join(f"{p}\0" for p in shared))
     return [f"{p}: modified by {', '.join(sorted(shared[p]))} in the last {MERGE_DAYS} days with no merge rule: give it one "
-            f"in store-sync's apply_merge_drivers, or untrack it in the store's .gitignore if each machine keeps its own"
+            f"in .local/src/store-sync/agent.attributes, or untrack it in the store's .gitignore if each machine keeps its own"
             for p, value in sorted(zip(attrs[0::3], attrs[2::3])) if value == "unspecified"]
 
 
 def synced(store, name):
     r = subprocess.run(["git", "-C", store, "check-ignore", "-q", name], capture_output=True)
     return "local" if r.returncode == 0 else "synced"
+
+
+def run_check(root, reg, store, parts):
+    """`check`: the FAIL lines of the named parts, or one ok line; the exit code."""
+    spelled, names, unread, writes = scan_tree(root) if {"names", "writes", "paths"} & set(parts) else ([], {}, [], set())
+    checks = {
+        "registry": lambda: check_registry(root, reg),
+        "names": lambda: check_names(reg, names, unread),
+        "writes": lambda: check_writes(reg, writes, names if "names" in parts else ()),
+        "writers": lambda: check_writers(reg),
+        "paths": lambda: check_paths(reg, spelled),
+        "dirs": lambda: check_dirs(reg, store),
+        "merges": lambda: check_merges(store),
+    }
+    bad = [line for part in PARTS if part in parts for line in checks[part]()]
+    for b in bad:
+        print(f"FAIL {b}")
+    if not bad:
+        stores = reg.get("stores") or {}
+        print(f"ok: {len(stores)} stores, {len(spelled)} files spell a store path (pinned {reg.get('paths_pinned')})"
+              if spelled else f"ok: {len(stores)} stores")
+    return 1 if bad else 0
 
 
 def main(argv):
@@ -402,29 +424,7 @@ def main(argv):
     stores = reg.get("stores") or {}
 
     if verb == "check":
-        parts = parts or PARTS
-        bad = []
-        spelled, names, unread, writes = scan_tree(root) if {"names", "writes", "paths"} & set(parts) else ([], {}, [], set())
-        if "registry" in parts:
-            bad += check_registry(root, reg)
-        if "names" in parts:
-            bad += check_names(reg, names, unread)
-        if "writes" in parts:
-            bad += check_writes(reg, writes, names if "names" in parts else ())
-        if "writers" in parts:
-            bad += check_writers(reg)
-        if "paths" in parts:
-            bad += check_paths(reg, spelled)
-        if "dirs" in parts:
-            bad += check_dirs(reg, store_path(store))
-        if "merges" in parts:
-            bad += check_merges(store_path(store))
-        for b in bad:
-            print(f"FAIL {b}")
-        if not bad:
-            print(f"ok: {len(stores)} stores, {len(spelled)} files spell a store path (pinned {reg.get('paths_pinned')})"
-                  if spelled else f"ok: {len(stores)} stores")
-        return 1 if bad else 0
+        return run_check(root, reg, store_path(store), parts or PARTS)
     if verb == "count":
         c = count_report(reg, scan_tree(root)[0])
         print(json.dumps(c) if as_json else " ".join(f"{k}={v}" for k, v in c.items()))
