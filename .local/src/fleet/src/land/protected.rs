@@ -33,10 +33,9 @@ fn gate(c: &Call) -> Result<String, String> {
     args.extend([range.as_str(), "--"]);
     args.extend(files.iter().map(String::as_str));
     // One `:` line a file: a file git did not find again would be missing from the ask and its token.
-    let files_in = |d: &String| d.lines().filter(|l| l.starts_with(':')).count();
     let diff = git(&args)
         .ok()
-        .filter(|d| files_in(d) == hits.len())
+        .filter(|d| d.lines().filter(|l| l.starts_with(':')).count() == hits.len())
         .ok_or_else(|| format!("{what}: git could not read that change; re-run"))?;
     let name = first.rsplit('/').next().unwrap_or(first);
     let pr = flag("--pr-ref");
