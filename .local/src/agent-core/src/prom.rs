@@ -1,8 +1,8 @@
 //! The one Prometheus and VictoriaMetrics reader: the endpoints, the curl call and the success check
 //! every fleet reader shares. `agent-core prom <verb>` is its CLI, which `.local/lib/prom.sh`'s
-//! functions wrap for the waybar chips and the bash fleet tools; hub-core and the shepherd call it in
-//! claude-acct) call it in process. They all draw the cc:* recording rules and runner-exporter series, so one reader keeps them
-//! from disagreeing about how a query is made or a wait is written.
+//! functions wrap for the waybar chips and the bash fleet tools; hub-core, the shepherd and claude-acct
+//! call it in process. They all draw the cc:* recording rules and runner-exporter series, so one reader
+//! keeps them from disagreeing about how a query is made or a wait is written.
 //!
 //! Endpoints stay out of the public repo: each is its environment variable, else its `KEY=value` line
 //! in `~/.config/command-center/env` (stowed from the private overlay; the file agent-web's unit loads
