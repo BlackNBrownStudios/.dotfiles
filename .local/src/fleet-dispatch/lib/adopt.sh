@@ -100,6 +100,15 @@ merge_queue_parked() {
     logline "queue item $1: PR $3 at ${4:0:12} waits in its merge queue, so it stays parked: no lander and no land try"
 }
 
+# stall_try_back <item json> <head> <tries var> <clear var> -- gives back, once per head (`queue_stall_given: <head>`), the land
+# try that only waited out the merge queue (`queue_stall: <head>`, agent-land store queue-stall-stamp), now that the PR is
+# out of it: a stall is the queue's red (ar-9179). The requeue that <clear> goes into records it.
+stall_try_back() {
+  local -n left=$3 fields=$4
+  [ "$left" -gt 0 ] && jq -e --arg h "$2" '.queue_stall == $h and .queue_stall_given != $h' <<<"$1" >/dev/null || return 0
+  left=$((left - 1)) fields+=(queue_stall= "queue_stall_given=$2")
+}
+
 # pr_twin_owner <slug> <item json> -> the other live queue item that owns this one's PR, by agent-queue's one owner
 # rule (owner-check --twin, fleet src/queue/owners.rs): one queued or running that names any PR of this item's pr: (in
 # its pr: or open_pr:) or lands it, else the item in review queued first (slug order on a tie). Prints nothing when
@@ -357,8 +366,7 @@ own_parked_pr() {
   [ -n "$head" ] && [ "$2" != unrecorded ] && { [ "$cause" != fix-ci ] || ! stack_held "$slug" "$it"; } || return 0
   [ "$cause" != fix-ci ] || ! regate_wait "$slug" "$it" "$head" "${8:--}" || return 0
   IFS=$'\x1f' read -r tries human pr project note < <(jq -r --arg f "${owner}_tries" '[.[$f] // "", .fix_human // "", .pr, .project // "", .note // ""] | join("\u001f")' <<<"$it")
-  tries=${tries%% *}
-  [[ "$tries" =~ ^[0-9]+$ ]] || tries=0
+  if [[ "$tries" =~ ^([0-9]+)(\ |$) ]]; then tries=${BASH_REMATCH[1]}; else tries=0; fi
   # Owners printed: the stamp is for this head, whether or not it names $owner; none: no stamp, or another head's. Stamped and out of tries, it waits while an ask for it is open (or unread); with none it asks again, as an approval, when it recorded one, else a first ask: ask_stuck records each ask it posts, so a stamp with none is a row's from before ar-9811, which nothing ever released (ar-9901).
   howners=$(fix_human_escalated "$human" "$owner" "$head") && esc=1 || esc=''
   if [ -n "$howners" ]; then
@@ -368,12 +376,8 @@ own_parked_pr() {
   elif [ -n "$human" ]; then tries=0 howners='' clear=(fix_human= fix_tries= land_tries= queue_stall= queue_stall_given=)
   fi
   # One owner per PR (parked_twin), and none while its merge queue holds it (merge_queue_parked); a reading from the reap's prefetch is confirmed live before it acts (pr_snap_live).
-  parked_twin "$slug" "$it" "$pr" "$note" "$color" "$head" && return 0
-  [ "$color" != green ] || ! merge_queue_parked "$slug" "$it" "$pr" "$head" || return 0
-  # A try that only waited out the queue (`queue_stall: <head>`, agent-land) comes back once per head: the queue's red, not the PR's (ar-9179).
-  if [ "$color" = green ] && [ "$tries" -gt 0 ] && jq -e --arg h "$head" '.queue_stall == $h and .queue_stall_given != $h' <<<"$it" >/dev/null; then
-    tries=$((tries - 1)) clear+=(queue_stall= "queue_stall_given=$head")
-  fi
+  ! parked_twin "$slug" "$it" "$pr" "$note" "$color" "$head" && { [ "$color" != green ] || ! merge_queue_parked "$slug" "$it" "$pr" "$head"; } || return 0
+  [ "$color" != green ] || stall_try_back "$it" "$head" tries clear
   pr_snap_live "$slug" "$it" || return 0
   if [ "$tries" -lt "$DISPATCH_FIX_TRIES" ]; then
     [ "$color" != green ] || ! headless_land "$slug" "$it" "$pr" "$head" || return 0
