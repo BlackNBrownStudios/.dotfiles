@@ -196,7 +196,7 @@ loose_fixture() {
   run "$SUBJECT" chain --check --kpi plan_rows_loose
   assert_success
   # NEGATIVE CONTROL: the same plan with a checklist and an open phase can take the row, so it is loose
-  printf '\n## Phases\n\n- [ ] P1 one\n' >> "$SANDBOX/done.md"
+  printf '\n## Phases\n\n- [ ] P1 one\n- [x] P2 close out ar-92 (takes ar-92)\n' >> "$SANDBOX/done.md"
   rm -f "$FLEET_BENCH_DIR"/chain.*.counts
   run "$SUBJECT" chain --check --kpi plan_rows_loose
   assert_failure 1
