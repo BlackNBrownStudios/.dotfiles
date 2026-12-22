@@ -184,6 +184,17 @@ fixture_page() {
   refute_line actions_runs_2_jobs_filter_latest_per_page_25_page_4
 }
 
+@test "jobs a re-run creates while its pages are read are counted too" {
+  fixture_runs 2
+  fixture_attempts 2=2
+  fixture_page 2 1 40 in_progress:ubuntu-24.04
+  fixture_page 2 2 60 queued:ubuntu-24.04
+  fixture_page 2 3 60 queued:ubuntu-24.04 queued:ubuntu-24.04
+  run --separate-stderr "$SUBJECT"
+  assert_success
+  assert_output 4
+}
+
 @test "one run GitHub cannot list is left out with a warning, and the others still count" {
   fixture_runs 1 2
   fixture_jobs 1 in_progress:ubuntu-24.04 queued:ubuntu-24.04
