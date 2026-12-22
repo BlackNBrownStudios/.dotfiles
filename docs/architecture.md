@@ -215,6 +215,8 @@ The layers are stores < actors < read-only observers: `agent-queue` and its shar
 
 A Rust tool runs another crate tool's verb in its own process: `crate::queue::TOOL.call(&["show", slug, "--json"]).run()` (`src/kept.rs`) gives the exit, stdout and stderr the program would have, and `FLEET_TOOL_STUBS=<dir>` puts a test's stub in its place. `fleet-dispatch` makes every queue call this way, and lands by `land/landing.rs`, which runs agent-land's bash entry until that entry is ported (ar-8091).
 
+The crate runs no program for what std and its own modules do: a wait is `std::thread::sleep`, a time is read by `crate::clock::epoch_of` (every `date -d` form a caller passes), the machine's name is `crate::hosts::host_name`, and a fixed jq filter is code over `crate::json`. jq stays only where the filter is data written in jq's language, in the three files `JQ_DATA` of `tests/lint-layers.py` names. `tests/lint.sh` rule 18 fails a new run of `sleep`, `date`, `uname`, `hostname` or `jq`.
+
 ### Placement and globals
 
 - A new `.local/lib/*.sh` needs two or more tools sourcing it; a helper one tool uses goes in that tool's folder.
