@@ -322,7 +322,9 @@ PROVIDER_ENDS="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/pro
 # worker, whatever workers.json says: the human's decision of 2026-10-27, after a dispatched session
 # spent 50 minutes on a `ci:` row. Raising this is a conversation, not a config edit. Tier 3 runs
 # unattended only through its own gate (policy.md "Tier"): a red item and a tier-3 row of any project
-# (t3_picks, in day_picks) merge behind the red-fix gate, which agent-land enforces.
+# (t3_picks, in day_picks) merge behind the red-fix gate, which agent-land enforces. The ceiling holds
+# board fill (picks, workers, walk facts), not the harness: any harness takes a queued tier-3 item since
+# 2026-12-21 (the human: "raise it"), a headless one --pr-only, so a claude lander still holds its merge (route).
 UNATTENDED_TIER_CEILING=2
 AFTER_PENDING="$DIR/after-pending"   # one row id a line: what an open row's #after/ gate waited on at the last pass (pull_closed_after)
 LANE_CACHE="$DIR/lane-cache"   # <day> TAB <slug> TAB <verdict json>: the verdict of an item no source could take, for the rest of the day

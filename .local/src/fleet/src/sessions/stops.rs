@@ -115,8 +115,6 @@ pub struct Edits<'a> {
     pub sid: &'a str,
     /// The stores' roots (":<root>:<root>:"), which store-sync lands on its own (#2719, ar-3883).
     pub tops: &'a str,
-    /// FLEET_DIRTY_NAMES.
-    pub names: usize,
 }
 
 /// `git -C <dir> rev-parse --show-toplevel`, None outside a work tree.
@@ -169,7 +167,6 @@ pub fn edited_work_blockers(p: &Pass, rules: &Rules, rule: &Rule, e: &Edits) -> 
             foreign: "1",
             own: "",
             tops: e.tops,
-            names: e.names,
         };
         let f = read_fields(&gitfacts::git_facts(p, &checkout), 13, &[' ', '\t', '\n']);
         let red = if f[4] == "MERGED" {
@@ -543,7 +540,6 @@ mod tests {
             edited,
             sid: "",
             tops,
-            names: 3,
         }
     }
 
@@ -763,9 +759,6 @@ mod tests {
             partial: r"\(named\)$",
             stale_hours: 72.0,
             deploy_probes: "",
-            settle_min: 40,
-            suspects_max: 3,
-            stuck_runs: 3,
         };
         let own = git_init(&s.0.join("own"));
         let edited =

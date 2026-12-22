@@ -22,7 +22,6 @@ pub(super) struct Real<'a> {
     pub(super) ledger: &'a Ledger<'a>,
     pub(super) conf: &'a str,
     pub(super) tops: &'a str,
-    pub(super) names: usize,
     pub(super) reg: Option<Arc<Registry>>,
     pub(super) sentinel: PathBuf,
 }
@@ -77,7 +76,6 @@ impl Reads for Real<'_> {
             edited,
             sid,
             tops: self.tops,
-            names: self.names,
         };
         stops::edited_work_blockers(self.p, self.rules, self.rule, &e)
     }

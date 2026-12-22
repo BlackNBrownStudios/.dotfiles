@@ -695,15 +695,15 @@ fn profile() -> String {
         .unwrap_or_default()
 }
 
-/// The stopped object: exit 1 is "stopped" and 0 "running"; any other status (a stale build's skew
-/// refusal is 3) is no answer, said on stderr.
+/// The stopped object: exit 1 is "stopped" and 0 "running"; any other status (a dispatch conf that
+/// does not load, an override program's own failure) is no answer, said on stderr.
 fn stopped_read() -> Option<String> {
     let cmd = conf::get("BENCH_STOPPED_CMD");
     let (rc, out) = sources_read::run(&io::words(&cmd));
     if rc <= 1 {
         return Some(out);
     }
-    eprintln!("fleet-bench: {cmd} exited {rc}, no stopped read");
+    eprintln!("fleet-bench: BENCH_STOPPED_CMD ({cmd}) answered {rc}, no stopped read");
     None
 }
 

@@ -200,6 +200,7 @@ impl Env {
                 PathBuf::from,
             ),
             lib: lib.clone(),
+            prom: Box::new(agent_core::prom::q_within),
             now,
         };
         let rate_ttl = seconds("CLAUDE_ACCT_RATE_TTL", RATE_TTL).map_err(fail)?;
@@ -348,13 +349,26 @@ fn need(usage: &str) -> i32 {
     1
 }
 
+fn rows_json(rows: Vec<Value>) -> String {
+    Value::Arr(rows).to_pretty()
+}
+
+/// What `status --json` prints, for a reader in this crate; None having said why on stderr.
+pub fn status_json() -> Option<String> {
+    let local = crate::front::local()
+        .map_err(|e| eprintln!("claude-acct: {e}"))
+        .ok()?;
+    let env = Env::load(&local).ok()?;
+    env.rows(false, true, "").ok().map(rows_json)
+}
+
 /// `status [--json]`: one row a source and the fleet line under them; --json the rows as an array.
 fn status(env: &Env, json: bool) -> i32 {
     let Ok(rows) = env.rows(false, true, "") else {
         return 1;
     };
     if json {
-        line(&Value::Arr(rows).to_pretty());
+        line(&rows_json(rows));
         return 0;
     }
     match env.over() {

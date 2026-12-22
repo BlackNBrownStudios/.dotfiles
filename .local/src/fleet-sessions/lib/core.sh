@@ -90,18 +90,17 @@ main() {
 main_state() { sess_store main-state --partial "$FLEET_PARTIAL_RUNS" --stale-hours "$MAIN_STALE_HOURS"; }
 
 # pr_stuck: every branch's main_runs JSON on stdin -> "workflow \t newest run id \t branches" per PR-only workflow no PR
-# can start, read on its FLEET_PR_STUCK_RUNS most recent branches (health.rs pr_stuck, ar-9630).
-pr_stuck() { sess_store pr-stuck --runs "$FLEET_PR_STUCK_RUNS" --stale-hours "$MAIN_STALE_HOURS"; }
+# can start, read on its 3 most recent branches (health.rs STUCK_RUNS, ar-9630).
+pr_stuck() { sess_store pr-stuck --stale-hours "$MAIN_STALE_HOURS"; }
 
 # health_store <op> <args...>: a pass read with main health's rules as its own flags.
 health_store() {
   local op="$1"; shift
-  pass_store "$op" --partial "$FLEET_PARTIAL_RUNS" --stale-hours "$MAIN_STALE_HOURS" --deploy-probes "$FLEET_DEPLOY_PROBES" \
-    --settle-min "$FLEET_NIGHTLY_SETTLE_MIN" --suspects-max "$FLEET_SUSPECTS_MAX" --pr-stuck-runs "$FLEET_PR_STUCK_RUNS" "$@"
+  pass_store "$op" --partial "$FLEET_PARTIAL_RUNS" --stale-hours "$MAIN_STALE_HOURS" --deploy-probes "$FLEET_DEPLOY_PROBES" "$@"
 }
 
-# dirty_names <paths, one per line>: the first FLEET_DIRTY_NAMES for a reason, "+N more" past that, - for none (gitfacts.rs dirty_names).
-dirty_names() { sess_store dirty-names -- "$FLEET_DIRTY_NAMES" "$1"; }
+# dirty_names <paths, one per line>: the first few for a reason, "+N more" past that, - for none (gitfacts.rs DIRTY_NAMES).
+dirty_names() { sess_store dirty-names -- "$1"; }
 
 # pr_of_head <dir> <branch> [<head> <upstream branch> <own PR numbers>] -> prs_for's row for the PR that holds this clone's HEAD, or nothing (gitfacts.rs pr_of_head: the order and its why; <own>: `store own-prs`, space-separated).
 pr_of_head() { pass_store pr-of-head "$1" "$2" "${3:-}" "${4:-}" "${5:-}"; }
@@ -212,15 +211,10 @@ pass_store() {
   sess_store "$op" "${own[@]}" --cache "${CACHE:-}" --main-cache "${MAIN_CACHE:-}" --shard "${ROW_SHARD:-}" --sync "$SCHEDULES_SYNC" \
     --close-self "${CLOSE_SELF:-}" --gate-workflows "$FLEET_GATE_WORKFLOWS" --gate-steps "$FLEET_GATE_LINE_STEPS" \
     --train-branch "$FLEET_TRAIN_BRANCH" --slot-label "$FLEET_SLOT_LABEL" --queue-label "$FLEET_QUEUE_LABEL" \
-    --urgent-label "$FLEET_URGENT_LABEL" --ci-lib "$SESSIONS_BIN/../lib/pr-ci.sh" \
+    --ci-lib "$SESSIONS_BIN/../lib/pr-ci.sh" \
     --map "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" --panel-lib "$SESSIONS_BIN/../lib/fleet-worker-panel.sh" \
-    --ttl "$FLEET_MAIN_TTL" --base-ttl "$FLEET_BASE_TTL" --idle-min "$FLEET_GREEN_IDLE_MIN" \
-    --gated-re "${BOARD_GATED_RE:?plan-phases.sh is not sourced}" -- "$@"
+    --ttl "$FLEET_MAIN_TTL" --gated-re "${BOARD_GATED_RE:?plan-phases.sh is not sourced}" -- "$@"
 }
-
-# FLEET_GREEN_IDLE_MIN: minutes a green PR out of the merge queue may sit untouched and still carry its item (item_open_prs).
-: "${FLEET_GREEN_IDLE_MIN:=240}"   # mechanism: a landing touches its PR inside the hour (agent-land edits the body, a train merges it); 4h is past any live one
-[[ "$FLEET_GREEN_IDLE_MIN" =~ ^[0-9]+$ ]] || FLEET_GREEN_IDLE_MIN=240
 
 # prs_key <dir> -> the pass cache file of <dir>'s PRs (prs_for, train_of, queued_in, queue_place). It names the
 # forge remote as well as origin: clones of one origin URL may not land on one forge.

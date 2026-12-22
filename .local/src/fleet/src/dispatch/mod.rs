@@ -7,21 +7,17 @@
 //! What the verbs reach outside the crate is sys.
 
 pub mod active;
-#[cfg(feature = "front")]
 pub mod adopt;
 pub mod board;
 pub mod canary;
-#[cfg(feature = "front")]
 pub mod candidates;
 pub mod cli;
-#[cfg(feature = "front")]
 pub mod covered;
 pub mod direct;
 pub mod events;
 pub mod held;
 pub mod hop;
 pub mod hosts;
-#[cfg(feature = "front")]
 pub mod kick;
 pub mod ladder;
 pub mod launch;
@@ -46,13 +42,11 @@ pub mod scope;
 pub mod start;
 pub mod startrows;
 pub mod starve;
-#[cfg(feature = "front")]
 pub mod stats;
 pub mod status;
 pub mod sys;
 pub mod trainee;
 pub mod validate;
-#[cfg(feature = "front")]
 pub mod verbs;
 pub mod verdicts;
 pub mod walk;
