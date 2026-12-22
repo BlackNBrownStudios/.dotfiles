@@ -432,9 +432,8 @@ triage_human() {
   echo "$n"
 }
 
-# cause_op <op> <items> <cause> [trip] [route] [verdict]: fleet-bench store triage-cause-<op> (fleet src/bench/causes.rs,
-# the rules' one home) over the cause's items: tries, items, or by exit status closed and proving; items that
-# cannot be read answer nothing, rc 1.
+# cause_op <op> <items> <cause> [trip] [route] [verdict]: the rules' one home, causes.rs, over the cause's items: tries,
+# items, or by exit status closed and proving; items that cannot be read answer nothing, rc 1.
 cause_op() {
   bench_store "triage-cause-$1" --cause "$3" --trip "${4:-}" --route "${5:-}" --verdict "${6:-}" \
     --now "$(now)" --after "$TRIAGE_WATCH_AFTER" --most "$TRIAGE_PROVES_MAX" <<<"$2"
@@ -545,18 +544,14 @@ loop_owner() {
     | @tsv' <<<"$1"
 }
 
-# triage_items [from] -> the queue items since <from> (an epoch; the last TRIAGE_FIX_DAYS) as one array, and the header
-# keys causes.rs reads of each older fix still waiting on its CronJob's run (settling there): a monthly job's fix left the
-# window, and its red was queued again, before the job ran (ar-10954). rc 1 when unreadable.
+# triage_items [from] -> the queue items since <from> (an epoch; the last TRIAGE_FIX_DAYS) as one array, plus the keys causes.rs
+# reads of each older fix still waiting on its CronJob's run, or a monthly job's red is queued again before it (ar-10954); rc 1 when unreadable
 triage_items() {
-  local from=${1:-$(( $(now) - TRIAGE_FIX_DAYS * 86400 ))}
-  {
-    bench_read $TRIAGE_ITEMS_CMD --since "$(date -d "@$from" +%F)" 2>/dev/null &&
-      bench_read $TRIAGE_ITEMS_CMD --since "$(date -d "@$(( $(now) - TRIAGE_PROVES_DAYS * 86400 ))" +%F)" \
-        --keys slug,state,status,tags,queued,finished,merged,outcome,proves_at,proves_run 2>/dev/null |
-      jq -c --argjson from "$from" --argjson ran "$(( $(now) - TRIAGE_WATCH_AFTER ))" "$JQ_LIB"'select(.state == "done"
-        and ((.finished | ep) // 0) < $from and ([.proves_at, .proves_run] | map(ep // 0) | min) >= $ran)'
-  } | jq -cs .
+  local day; day=$(date -d "@${1:-$(( $(now) - TRIAGE_FIX_DAYS * 86400 ))}" +%F); local keys=slug,state,status,tags,queued,finished,merged,outcome,proves_at,proves_run
+  { bench_read $TRIAGE_ITEMS_CMD --since "$day" 2>/dev/null &&
+      bench_read $TRIAGE_ITEMS_CMD --since "$(date -d "@$(( $(now) - TRIAGE_PROVES_DAYS * 86400 ))" +%F)" --keys "$keys" 2>/dev/null |
+      jq -c --arg from "$(date -d "$day" +%s)" --arg ran "$(( $(now) - TRIAGE_WATCH_AFTER ))" "$JQ_LIB"'select(.state == "done" and ((.finished | ep) // 0) < ($from | tonumber)
+        and ([.proves_at, .proves_run] | map(ep // 0) | min) >= ($ran | tonumber))'; } | jq -cs .
 }
 
 # trip_items <items> <trip> -> the items an alert or owned route counts its trip's owner in: <items> (the

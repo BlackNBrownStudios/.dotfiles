@@ -236,8 +236,6 @@ final_item() {
   assert_output --regexp " retry:ar-1 --raw "
 }
 
-# 2026-12-02 (ar-8336): after-merge-928dc4d-1973 applied ansible and closed ok with no PR at 13:43Z,
-# ConvergenceDrift cleared at 13:59Z, and triage queued a retry at 14:01Z for nothing.
 # 2026-12-22 (ar-10954): actual-budget-rollover next ran 10 days out, past the 7 days of closed items triage reads.
 @test "triage: a fix closed before the TRIAGE_FIX_DAYS window stands for its cause until its CronJob's run, and takes no row meanwhile" {
   log_triage_setup
@@ -266,6 +264,8 @@ EOS
   assert_output --regexp "^--agent --project agent-runtime --tags red cause:$(cause_of) --raw "
 }
 
+# 2026-12-02 (ar-8336): after-merge-928dc4d-1973 applied ansible and closed ok with no PR at 13:43Z,
+# ConvergenceDrift cleared at 13:59Z, and triage queued a retry at 14:01Z for nothing.
 @test "triage: a fix closed ok with no PR stands for its cause until its proves_at; one with none, failed or with an unmerged PR did not hold" {
   log_triage_setup
   lock_route
