@@ -113,9 +113,7 @@ STUB
 
 @test "the smoke holds the image to every front .local/bin links and every tool the installer builds, from their own lists (ar-10938)" {
   local want t
-  want=$(git -C "$REPO_ROOT" ls-files -s -- .local/bin | awk '$1 == 120000 {print $4}' | while IFS= read -r f; do
-    case $(readlink "$REPO_ROOT/$f") in ../src/*/target/release/*) echo "${f##*/}" ;; esac
-  done)
+  want=$(find "$REPO_ROOT/.local/bin/" -maxdepth 1 -type l -lname '../src/*/target/release/*' -printf '%f\n')
   [ -n "$want" ] || fail "no front read from .local/bin"
   run "$REPO_ROOT/tests/fleet-agent-smoke.sh" --tools
   assert_success
