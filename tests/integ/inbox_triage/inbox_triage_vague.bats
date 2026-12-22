@@ -164,6 +164,47 @@ vague_setup() {
   [ "$(record dropped | grep -c "vague (ask $id unanswered 3d)")" = 3 ] || fail "$(record dropped)"
 }
 
+@test "vague: an expired line removed or reworded by hand is retried no more, and the same words typed again are new" {
+  vague_setup
+  run "$TRIAGE"
+  assert_success
+  id="$(the_ask_id)"
+  later=$(($(date +%s) + 4 * 86400))
+  outbox '- [ ] fix it\n'
+  sheet '- the thing with the other gadget\n' ''
+  answer '{"n": 1, "action": "skip", "class": "note", "why": "stub"}'
+  INBOX_NOW=$later run "$TRIAGE"
+  assert_success
+  grep -q '^status: cancelled' "$(the_ask)" || fail "the ask stayed open: $(cat "$(the_ask)")"
+  [ "$(record dropped | grep -c "vague (ask $id): the line was already gone")" = 2 ] || fail "$(record dropped)"
+  [ -z "$(record refused)" ] || fail "$(record refused)"
+  records="$(record dropped)"
+  INBOX_NOW=$later run "$TRIAGE"
+  assert_success
+  [ "$(record dropped)" = "$records" ] || fail "settled lines were tried again: $(record dropped)"
+  outbox '- [ ] do the stuff\n'
+  sheet '' ''
+  INBOX_NOW=$later run "$TRIAGE"
+  assert_success
+  grep -q 'do the stuff' "$NOTES_FIXTURE/prompt.txt" || fail "the retyped line was not routed: $(cat "$NOTES_FIXTURE/prompt.txt")"
+  notes outbox list | grep -q 'do the stuff' || fail "the retyped line was dropped: $(record dropped)"
+}
+
+@test "vague: an answer for a line removed by hand settles it with no refused record" {
+  vague_setup
+  run "$TRIAGE"
+  assert_success
+  id="$(the_ask_id)"
+  outbox '- [ ] fix it\n'
+  agent-ask answer "$id" drop
+  run "$TRIAGE" --answer "$id"
+  assert_success
+  record dropped | grep -q "vague (ask $id): the line was already gone | do the stuff" || fail "$(record dropped)"
+  [ -z "$(record refused)" ] || fail "$(record refused)"
+  run notes outbox list
+  refute_output --partial 'fix it'
+}
+
 @test "vague: an ask someone else closed with no answer keeps its lines, left with why" {
   vague_setup
   run "$TRIAGE"

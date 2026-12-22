@@ -114,6 +114,19 @@ vague_edit() {
   }
 }
 
+# vague_gone <id> <from> <text>: true when no open line holds these words any more (removed, reworded
+# or ticked by hand), and records that `dropped`: no later sweep retries an edit that cannot be made,
+# and the same words typed again are new. notes exits 1 for this as for any failure, so only its
+# `no ... line matches` counts.
+vague_gone() {
+  local id="$1" from="$2" text="$3" err
+  if [ "$from" = outbox ]; then err="$(notes outbox show --exact -- "$text" 2>&1 >/dev/null)"
+  else err="$(notes ptask "$from" --exact inbox show -- "$text" 2>&1 >/dev/null)"; fi
+  grep -qE '^no (outbox|inbox) line matches ' <<<"$err" || return 1
+  say "$from: ask $id's line is no longer there: $text"
+  note dropped "$from" "vague (ask $id): the line was already gone" "$text"
+}
+
 # vague_replies <answer>: the per-line replies in a free-text answer, `<n> US <words>` each. An entry
 # is `<n>: <words>` (a colon and a space, so a time like 3:00 is words); entries end at the next one.
 vague_replies() {
@@ -141,6 +154,7 @@ vague_answer() {
   fi
   while IFS=$'\x1f' read -r _ i from text open _; do
     [ "$open" = true ] || continue
+    ! vague_gone "$id" "$from" "$text" || continue
     reply="${rep[$i]:-}"; reply="$(tr -d '[:cntrl:]' <<<"$reply")"
     if [ "$whole" = drop ] || [ "$(awk '{print tolower($1)}' <<<"$reply" | tr -cd 'a-z0-9_-')" = drop ]; then
       drop_session "$from" "$text" "$text" "vague (ask $id answered drop)" || true
@@ -156,7 +170,8 @@ vague_answer() {
 # did not finish is finished here; a pending one older than INBOX_VAGUE_ASK_DAYS is closed (`agent-ask drop`,
 # status cancelled) and then its lines are dropped as `vague (ask <id> unanswered <n>d)`; a cancelled one
 # leaves its lines, with why, unless this expiry closed it and a line did not drop: that drop is tried
-# again. An ask that would not close keeps its lines for a later sweep, and returns 1. Sets VAGUE_SWEPT.
+# again, unless the line is gone (vague_gone). An ask that would not close keeps its lines for a later
+# sweep, and returns 1. Sets VAGUE_SWEPT.
 vague_expire() {
   local now id i from text open at show status why k err failed=0
   local -A seen_ask=()
@@ -180,6 +195,7 @@ vague_expire() {
         fi
         while IFS=$'\x1f' read -r _ _ from text open _; do
           [ "$open" = true ] || continue
+          ! vague_gone "$id" "$from" "$text" || continue
           drop_session "$from" "$text" "$text" "$why" || true
         done < <(vague_records "$id") ;;
       "") say "ask $id: cannot read it; its vague lines wait" ;;
