@@ -46,6 +46,7 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `host_takers` | branch | classes a host takes: canary and trainee | item_match | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `host_why` | name | the sentence lists the kit: claude, codex | host_tool | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `route_place` | branch | a trainee pass keeps its place, as its route reads only the floor's harness; any other start goes on the first harness route allows that its place runs, else moves to a worker that runs it (ar-10376, ar-11070) | harnesses | keep |
+| `.local/src/fleet-dispatch/lib/hosts.sh` | `oom_killed` | name | the process names a kernel OOM kill must name to count as the run itself (claude, opencode, agy); a kill of any other process in the scope, a child, is no witness | process_match | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `probe_hosts` | name | calls trainee_load once a probe, for the per-item routes that follow it (host_agent) | item_match | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `stuck_on` | branch | a stuck run is a claude one with a session | liveness | keep |
 | `.local/src/fleet/src/dispatch/canary.rs` | `canary_close_verb` | owner | closes a canary item by fleet-bench's verdict, or requeues an end its profile lists in outside_ends | judged_by | done |

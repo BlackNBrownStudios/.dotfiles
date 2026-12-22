@@ -266,6 +266,7 @@ load 'fleet_dispatch_reap_ended'
 # ar-11284: a tmux session name comes back after a reboot, and reading it live would hide the reboot from the next pass.
 @test "reap re-queues the rebooted lease holder's run whose tmux session is back without its Claude" {
   gone_local_item
+  export DISPATCH_REAP_CONFIRM=0   # a miss settles on the second reap
   sed -i 's/^session: .*/&\nsessions: sid-a/' "$(qitem running fix-crash)"
   echo "btime $(date -ud 2026-11-03T11:00:00Z +%s)" >> "$DISPATCH_PROC_STAT"
   printf 'game-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
