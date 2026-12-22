@@ -247,7 +247,7 @@ HUMAN='{"kind":"human","claude":true,"headless":false}'
   AQ_RC=1 AQ_OUT='agent-queue: unknown project: agame' run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
   assert_success
   assert_output --partial 'was not queued (agent-queue exit 1)'
-  assert_output --partial 'File it with agent-queue add --plan'
+  assert_output --partial "File it with agent-queue add --plan $HOME/plans/p.md --from auto:plans."
   run jq -c 'select(.outcome != "started") | [.outcome, .rc]' "$HOME/.agent/plans/approved-chains.jsonl"
   assert_output $'["already queued",1]\n["held",5]\n["refused",1]'
 }

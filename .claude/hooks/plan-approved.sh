@@ -88,9 +88,9 @@ file_chain() {
     *"already queued or filed"*) chain_note "already queued" "$count" "$rc" "$secs" ;; # approved again: nothing new
     75:* | 124:* | 137:*)                       # the lock stayed busy past its tries, or the add ran past its bound
       chain_note "timed out" "$count" "$rc" "$secs"
-      tell "the chain of $(basename "$plan") was not queued: agent-queue gave up after ${secs}s (exit $rc, $([ "$rc" = 75 ] && echo "the queue stayed locked" || echo "past ${CHAIN_ADD_TIMEOUT}s")). Run agent-queue add --plan $plan --project $project now; it keeps what is queued. Otherwise fleet-dispatch reap files it (reconcile_plans) once this session has ended and sat quiet an hour." ;;
+      tell "the chain of $(basename "$plan") was not queued: agent-queue gave up after ${secs}s (exit $rc, $([ "$rc" = 75 ] && echo "the queue stayed locked" || echo "past ${CHAIN_ADD_TIMEOUT}s")). Run agent-queue add --plan $plan --project $project --from auto:plans now; it keeps what is queued. Otherwise fleet-dispatch reap files it (reconcile_plans) once this session has ended and sat quiet an hour." ;;
     *) chain_note refused "$count" "$rc" "$secs"
-       tell "the chain of $(basename "$plan") was not queued (agent-queue exit $rc): $(tail -n 3 <<<"$out" | tr '\n' ' ' | cut -c1-400). File it with agent-queue add --plan $plan." ;;
+       tell "the chain of $(basename "$plan") was not queued (agent-queue exit $rc): $(tail -n 3 <<<"$out" | tr '\n' ' ' | cut -c1-400). File it with agent-queue add --plan $plan --from auto:plans." ;;
   esac
 }
 

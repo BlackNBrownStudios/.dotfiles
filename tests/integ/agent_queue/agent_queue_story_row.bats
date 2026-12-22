@@ -1166,6 +1166,56 @@ gm_row() { notes --profile personal ptask game --owner agent list | awk -F'\t' -
   [ "$(awk 'f { print } $0 == "---" { f = 1 }' "$f")" = $'feat(menu): the title screen\nnew brief' ]
 }
 
+# ar-10828: ucp-4704, an urgent human bug's fix row, was filed #normal by the approved plan's add and
+# waited six days for the scheduled cut. The real notes routes the row into the locked window and the
+# real release-cut picks it up; only GitHub and the project hooks are stubs.
+@test "end to end: an urgent human bug's approved plan files its fix row #urgent and the next patch cut takes it" {
+  real_notes_game
+  # the sprint: one committed row, its capacity from a row shipped this week
+  local brief=(--detail "goal: the menu is tidy" --detail "check: the menu test passes")
+  notes --profile personal ptask game --owner agent add "${brief[@]}" -- "chore(menu): shipped this week #size/m" >/dev/null
+  notes --profile personal ptask game --owner agent done gm-1 --proof pr:6 >/dev/null
+  notes --profile personal ptask game --owner agent add "${brief[@]}" -- "chore(menu): tidy #size/s #normal" >/dev/null
+  run notes --profile personal projects --commit game --hours 24
+  assert_success
+  printf '%s\n' '# Crash on load' '' '## Phases' '- [ ] P1 fix the crash on load (urgent)' \
+    '- [ ] P2 release the fix (after 1; needs the fix)' >"$SANDBOX/crash.md"
+  # as plan-approved.sh files it, from inside the human's session
+  AGENT_CALLER_FAKE= CLAUDE_CODE_SESSION_ID=sid-a AGENT_QUEUE_START=0 \
+    run "$AQ" add --plan "$SANDBOX/crash.md" --project game --from auto:plans
+  assert_success
+  fix="$(notes board --json | jq -c '[.rows[] | select(.project == "game" and (.text | contains("fix the crash")))] | .[0]')"
+  [ "$(jq -r .priority <<<"$fix")" = urgent ] || fail "the fix row is not #urgent: $(cat "$dir/README.md")"
+  grep -F 'release the fix' "$dir/README.md" | grep -qF ' #normal ' || fail "the unmarked phase moved off #normal: $(cat "$dir/README.md")"
+
+  id="$(jq -r .id <<<"$fix")"
+  run notes --profile personal ptask game --owner agent done "$id" --proof 'pr:7 commit:abc1234'
+  assert_success
+
+  git init -q "$SANDBOX/cut-repo"
+  git -C "$SANDBOX/cut-repo" remote add origin git@github.com:acme/game.git
+  mkdir -p "$SANDBOX/cut-repo/.github/actions/artifact"
+  printf 'import sys\n' >"$SANDBOX/cut-repo/.github/actions/artifact/artifact.py"
+  printf 'project_repo_path() { [ "$1" = game ] && echo "%s"; }\n' "$SANDBOX/cut-repo" >"$SANDBOX/hooks.sh"
+  echo 'project_field() { [ "$1/$2" = game/artifactStore ] && echo .github/actions/artifact/artifact.py; return 0; }' >>"$SANDBOX/hooks.sh"
+  echo '{"game": {"cut_workflow": "cut.yml", "cut_hour": "22:00", "tests": {"workflow": "test.yml", "title": "Tests (all)"}}}' >"$SANDBOX/cut.json"
+  gh_script <<'GH'
+q=.; a=("$@")
+for i in "${!a[@]}"; do [ "${a[$i]}" = --jq ] && q="${a[$((i + 1))]}"; done
+case "$*" in
+  *matching-refs/tags/* | "run list"*cut.yml*) j='[]' ;;
+  *compare/abc1234...*) j='{"status":"ahead"}' ;;
+  "run list"*test.yml*) j='[{"databaseId":5,"displayTitle":"Tests (all)","headSha":"aaa"}]' ;;
+  *) exit 1 ;;
+esac
+jq -r "$q" <<<"$j"
+GH
+  RELEASE_CUT_CONF="$SANDBOX/cut.json" RELEASE_CUT_HOOKS="$SANDBOX/hooks.sh" AGENTCTL_INBOX="$SANDBOX/cut-state" \
+    AGENT_PROOF_LIB=/nonexistent run "$REPO_ROOT/.local/bin/agentctl-release-cut" --dry-run game
+  assert_success
+  assert_output --partial "patch: #urgent fix(es) $id on a green full run"
+}
+
 @test "ar-2943: a session's add names its priority; an add by hand keeps the high default" {
   CLAUDE_CODE_SESSION_ID=sid-a run "$AQ" add --project game --slug s1 "bare from a session"
   assert_failure

@@ -38,6 +38,8 @@ pub(super) struct Row {
     pub title: String,
     pub names: String,
     pub at: String,
+    /// A line of it carries `(urgent)`.
+    pub urgent: bool,
 }
 
 impl Row {
@@ -53,6 +55,7 @@ impl Row {
             title: next(),
             names: next(),
             at: next(),
+            urgent: next() == "urgent",
         }
     }
 
@@ -253,7 +256,26 @@ impl<'a> Run<'a> {
             .map(|r| (r.slug.clone(), r.names.clone()))
             .collect();
         self.ranked = plantakes::rank(self.n, &items, &self.a.priority, &planf)?;
+        self.mark_urgent();
         self.check_keep()
+    }
+
+    /// Each `(urgent)` item at urgent, or at high for a filer that may not say urgent.
+    fn mark_urgent(&mut self) {
+        let marked: Vec<&Row> = self.rows.iter().filter(|r| r.urgent).collect();
+        if marked.is_empty() {
+            return;
+        }
+        let in_session = self.caller.in_session();
+        let to = if additem::may_mark_urgent(&self.from, &self.a.tags, in_session) {
+            "urgent"
+        } else {
+            eprintln!("agent-queue: a plan's (urgent) phase files at urgent only from an approved plan (--from auto:plans), an add by hand or a red; it files at high");
+            "high"
+        };
+        for r in marked {
+            plantakes::mark(&mut self.ranked, &r.slug, to, &self.a.priority);
+        }
     }
 
     /// The item a phase starting at `first` is filed under: its row's slug, else `<prefix>-p<first>`.
