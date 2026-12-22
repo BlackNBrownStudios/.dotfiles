@@ -19,11 +19,12 @@ harness_supports() {
 # is built here, once: an older codex, or flags that did not build, refuse, since codex with no
 # sandbox flag would run on whatever ~/.codex/config.toml sets.
 harness_sandbox() {
-  local why; why="$(sandbox_codex_refusal)" || return 1
-  [ -z "$why" ] || { echo "codex cannot hold lane sandbox '$SANDBOX_PROFILE': $why." >&2; return 1; }
+  local why
+  why="$(agent-core sandbox codex-refusal "$SANDBOX_FILE")" ||
+    { echo "codex cannot hold lane sandbox '$SANDBOX_PROFILE': $why." >&2; return 1; }
   [ "$ROLE_WRITE" = no ] && return 0
-  sandbox_version_at_least "$SANDBOX_CODEX_MIN" "$CODEX_BIN" || { SANDBOX_WHY="codex is older than $SANDBOX_CODEX_MIN (or has no readable version), which has no permission profiles"; return 1; }
-  CODEX_SANDBOX_FLAGS="$(sandbox_codex_flags)" && [ -n "$CODEX_SANDBOX_FLAGS" ] || { SANDBOX_WHY="its permission profile did not build"; return 1; }
+  CODEX_SANDBOX_FLAGS="$(agent-core sandbox codex-flags "$SANDBOX_FILE" "$CODEX_BIN")" ||
+    { SANDBOX_WHY=$CODEX_SANDBOX_FLAGS; return 1; }
 }
 
 # _codex_mcp_flags -> one -c override per line pinning the run to ROLE_MCP's set

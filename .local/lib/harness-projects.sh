@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# harness-projects.sh -- the one reader of a harness's project allowlist (harnesses.json `projects`) and of where a sandboxed harness keeps its runs,
+# harness-projects.sh -- the one reader of a harness's project allowlist (harnesses.json `projects`),
 # sourced by fleet-dispatch (route, gateway_launch) and fleet-bench (canary queue).
 #
 # A harness whose provider may train on prompts (ocfree, OpenCode's free models) or review them (agy) carries public
@@ -36,12 +36,4 @@ harness_project_why() {
 # lacks, so a caller runs harness_project_why first, which refuses those (rc 2).
 harness_has_allowlist() {
   jq -e --arg h "$2" '.harnesses[$h] | type == "object" and has("projects")' "$1" >/dev/null 2>&1
-}
-
-# harness_run_dir <map> <harness> -> where a sandboxed opencode harness keeps its runs' data
-# (XDG_DATA_HOME, <dir>/data), cache, state and tmp: <config_dir>/run, inside the config_dir its
-# sandbox leaves writable, so the shared opencode.db stays masked. Its sessions are in <dir>/data/opencode/opencode.db, which
-# agentctl-session-outcomes reads beside the shared one (fleet src/dispatch/ladder.rs harness_run_dbs).
-harness_run_dir() {
-  jq -r --arg h "$2" '.harnesses[$h].config_dir // empty | sub("^~"; env.HOME) | sub("/+$"; "") + "/run"' "$1"
 }
