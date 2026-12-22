@@ -4,7 +4,7 @@
 //! with the item on stdin (stamp_workflow_scope, lib/adopt.sh).
 //!
 //! `<pr>` is `<owner>/<repo>#<n>` or a number of the item's own project repo. The list is forge-pr's
-//! `files` (so_gh_pr_files: the files API, a too-big diff read from the project's checkout), one gh
+//! `files` (so_gh_pr_files on GitHub: the files API, a too-big diff read from the project's checkout), one gh
 //! call a requeue, never a pass; a list it cannot read, or an item it could not read, stamps nothing
 //! and says why in the log (so_gh_pr_files names its reason).
 

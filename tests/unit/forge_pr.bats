@@ -55,3 +55,16 @@ fake_curl() {
   assert_success
   assert_output '{"permission": "write"}'
 }
+
+@test "so_pr_files: a forge it could not tell fails with its reason, never read as GitHub (ar-11166)" {
+  so_ref_forgejo() { return 3; }
+  so_gh_pr_files() { echo asked-gh; }
+  run so_pr_files o/game 12 "$BATS_TEST_TMPDIR"
+  assert_failure 1
+  assert_output 'the forge of o/game#12 could not be told (so_ref_forgejo rc 3)'
+  # NEGATIVE CONTROL: rc 1 is GitHub
+  so_ref_forgejo() { return 1; }
+  run so_pr_files o/game 12 "$BATS_TEST_TMPDIR"
+  assert_success
+  assert_output asked-gh
+}
