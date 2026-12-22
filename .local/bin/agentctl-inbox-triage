@@ -395,7 +395,7 @@ sweep() {
     fi
   fi
   # An ask nobody answered in time drops its lines before this sweep reads them again.
-  [ "$APPLY" = 1 ] || vague_expire
+  [ "$APPLY" = 1 ] || vague_expire || rc=1
   for ((k = 1; k <= INBOX_TRIAGE_PASSES; k++)); do
     before="$(flag_state)"; OVER=0
     if [ "$APPLY" = 1 ]; then intake_apply_pass; else pass; fi || rc=1

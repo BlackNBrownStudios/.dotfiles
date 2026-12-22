@@ -98,7 +98,7 @@ vague_setup() {
   [ "$(record dropped | grep -c "vague (ask $id answered drop)")" = 3 ] || fail "$(record dropped)"
 }
 
-@test "vague: an ask unanswered for the setting's days drops its lines as vague and cancels it; one day short drops nothing" {
+@test "vague: an ask unanswered for the setting's days drops its lines as vague and closes it; one day short drops nothing" {
   vague_setup
   run "$TRIAGE"
   assert_success
@@ -117,6 +117,29 @@ vague_setup() {
   refute_output --partial 'the other thing'
   [ "$(record dropped | grep -c "vague (ask $id unanswered 3d)")" = 3 ] || fail "$(record dropped)"
   grep -q '^status: cancelled' "$(the_ask)" || fail "the ask stayed open: $(cat "$(the_ask)")"
+}
+
+@test "vague: an expired ask that will not close keeps its lines and fails the sweep with why; a later sweep closes it" {
+  vague_setup
+  run "$TRIAGE"
+  assert_success
+  later=$(($(date +%s) + 4 * 86400))
+  # this agent-ask refuses the close; every other verb is the real one (rm first: a write follows the link)
+  rm "$SANDBOX/bin/agent-ask"
+  printf '#!/usr/bin/env bash\n[ "$1" != drop ] || { echo "agent-ask: the store refused" >&2; exit 1; }\nexec %q "$@"\n' "$AGENT_ASK" >"$SANDBOX/bin/agent-ask"
+  chmod +x "$SANDBOX/bin/agent-ask"
+  INBOX_NOW=$later run "$TRIAGE"
+  assert_failure
+  assert_output --partial 'not closed, so its lines wait: agent-ask: the store refused'
+  notes outbox list | grep -q 'do the stuff' || fail "a line left while its ask stayed open"
+  [ -z "$(record dropped)" ] || fail "$(record dropped)"
+  grep -q '^status: pending' "$(the_ask)" || fail "$(cat "$(the_ask)")"
+  ln -sf "$AGENT_ASK" "$SANDBOX/bin/agent-ask"
+  INBOX_NOW=$later run "$TRIAGE"
+  assert_success
+  grep -q '^status: cancelled' "$(the_ask)" || fail "the ask stayed open: $(cat "$(the_ask)")"
+  run notes outbox list
+  refute_output --partial 'do the stuff'
 }
 
 @test "vague: --dry-run says what it would ask and writes nothing" {
