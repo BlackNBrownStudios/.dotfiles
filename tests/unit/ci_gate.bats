@@ -31,23 +31,26 @@ tier_needers() {
 
 # A job that waits on fast or ui to draw their results is a second pool wait after the tiers end,
 # and on main it held the run's concurrency group that long (ar-6266): gate draws them instead.
+# stalled is the one exception: it is skipped but on a merge queue run whose fast tier went red (ar-10716).
 @test "no job but gate waits on the fast or ui tier" {
   run tier_needers "$WF"
   assert_success
-  assert_output ''
+  assert_output stalled
+  run sed -n '/^  stalled:$/,/^    if:/{s/^    if: //p}' "$WF"
+  assert_output "\${{ !cancelled() && github.event_name == 'merge_group' && needs.weights.result == 'success' && needs.fast.result == 'failure' }}"
   # Negative control: a standalone report job brought back is named.
   awk '/^  rust:$/ { print "  report:"; print "    needs: [fast, ui]"; print "    runs-on: *pool"; print "" } { print }' "$WF" >"$BATS_TEST_TMPDIR/report.yml"
   run tier_needers "$BATS_TEST_TMPDIR/report.yml"
-  assert_output 'report'
+  assert_line 'report'
   sed 's/^  rust:$/  late:\n    needs: ui\n&/' "$WF" >"$BATS_TEST_TMPDIR/late.yml"
   run tier_needers "$BATS_TEST_TMPDIR/late.yml"
-  assert_output 'late'
+  assert_line 'late'
   sed 's/^  rust:$/  padded:\n    needs: [ image, fast ]\n&/' "$WF" >"$BATS_TEST_TMPDIR/padded.yml"
   run tier_needers "$BATS_TEST_TMPDIR/padded.yml"
-  assert_output 'padded'
+  assert_line 'padded'
   sed 's/^  rust:$/  listed:\n    needs:\n      - image\n      - ui\n&/' "$WF" >"$BATS_TEST_TMPDIR/listed.yml"
   run tier_needers "$BATS_TEST_TMPDIR/listed.yml"
-  assert_output 'listed'
+  assert_line 'listed'
 }
 
 # jobs <wf>: every job id, one a line, sorted
@@ -341,7 +344,7 @@ job_pod_faults() {
 @test "a job on the job pod runs in the image job's image and loads it only when there is none" {
   run runs_on "$WF"
   run awk '$2 ~ /^[&*]job-pod$/ { print $1 }' <<<"$output"
-  assert_output "$(printf '%s\n' fast queue-bin queue-bin-base notes-bin notes lint)"
+  assert_output "$(printf '%s\n' fast fast-again queue-bin queue-bin-base notes-bin notes lint)"
   run job_pod_faults "$WF"
   assert_success
   assert_output ''
@@ -1382,8 +1385,8 @@ print(s["run"] if ok else "echo \"%s: the first step is %s, not the merge group 
   run python3 -I -c 'import sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
 print(" ".join(n for n, j in jobs.items() if any(s.get("name") == "The merge group is still in the queue" for s in j.get("steps", []))))' "$WF"
-  assert_output 'fast ui rust notes-bin notes lint'
-  for job in fast ui rust notes-bin notes lint; do
+  assert_output 'fast fast-again ui rust notes-bin notes lint'
+  for job in fast fast-again ui rust notes-bin notes lint; do
     run run_group_alive "$job" 2
     assert_failure 1
     assert_output --partial 'refs/heads/gh-readonly-queue/main/pr-42-abc123 is gone'

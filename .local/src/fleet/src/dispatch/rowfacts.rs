@@ -37,15 +37,15 @@ fn keyed_values(text: &str) -> impl Iterator<Item = Value> + '_ {
         .take_while(|v| matches!(v, Value::Obj(_) | Value::Null))
 }
 
-/// `game_areas`: the candidates (JSON lines) by project, each project with a repo that has an
+/// `game_areas`: the candidates by project, each project with a repo that has an
 /// `Assets/Games` directory mapped to its game names (a directory named `[A-Za-z0-9]+`),
 /// lowercased and sorted. A project with no game has no entry; a later repo of one project wins.
 /// ROW_JQ's row_area locks the game a row names, so a fix in one game does not hold every row of
 /// the system word its prefix names: on 2026-11-23 one fix(gameplay) item in one game held all 97
 /// playground gameplay rows.
-pub fn game_areas(cands: &str) -> Value {
+pub fn game_areas(cands: &[Value]) -> Value {
     let mut pairs: Vec<(String, String)> = Vec::new();
-    for c in keyed_values(cands) {
+    for c in cands {
         let repo = c.at("repo");
         if !repo.truthy() || repo.as_str() == Some("") {
             continue;
@@ -387,7 +387,8 @@ fn hold_rows(input: &str, need: bool) -> Vec<HoldRow<'_>> {
 
 pub(crate) const OPS: &Ops = &[
     ("game-areas", &[], 0, |c| {
-        emit(game_areas(&c.stdin_text()?).to_json());
+        let cands: Vec<Value> = keyed_values(&c.stdin_text()?).collect();
+        emit(game_areas(&cands).to_json());
         Ok(0)
     }),
     ("sprint-rows", &[], 0, |c| {
@@ -441,6 +442,7 @@ mod tests {
     #[test]
     fn game_areas_maps_each_repo_with_games_once() {
         let s = Scratch::new("dispatch-games");
+        let areas = |lines: &str| game_areas(&keyed_values(lines).collect::<Vec<_>>()).to_json();
         let games = s.0.join("game/Assets/Games");
         for d in ["Zeta", "alpha", "Bad-Name", ".hidden", "Space2"] {
             std::fs::create_dir_all(games.join(d)).unwrap();
@@ -453,14 +455,11 @@ mod tests {
             "{{\"project\":\"game\",\"repo\":\"{g}\"}}\n{{\"project\":\"game\",\"repo\":\"{g}\"}}\n\
              {{\"project\":\"app\",\"repo\":\"{a}\"}}\n{{\"project\":\"none\",\"repo\":\"\"}}\n{{\"project\":\"x\"}}"
         );
-        assert_eq!(
-            game_areas(&cands).to_json(),
-            r#"{"game":["alpha","space2","zeta"]}"#
-        );
+        assert_eq!(areas(&cands), r#"{"game":["alpha","space2","zeta"]}"#);
         // NEGATIVE CONTROL: no candidates, or none with a games directory, is an empty object
-        assert_eq!(game_areas("").to_json(), "{}");
+        assert_eq!(areas(""), "{}");
         assert_eq!(
-            game_areas(&format!("{{\"project\":\"app\",\"repo\":\"{a}\"}}")).to_json(),
+            areas(&format!("{{\"project\":\"app\",\"repo\":\"{a}\"}}")),
             "{}"
         );
     }

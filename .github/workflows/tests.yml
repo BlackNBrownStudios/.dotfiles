@@ -111,7 +111,9 @@ defaults:
 # makes git abort a transfer under 1 byte/s for 20 s: the action then retries a fetch itself, and a
 # dead `git checkout` fails into the retry step. Three dead fetches and two 20 s waits end at 100 s,
 # inside the 2 minute guard. measured: a healthy fetch phase took 4 s at most and a hosted checkout
-# step 9 s at p99 (63 s max), and a false trip costs one retry, not the job. The other workflows
+# step 9 s at p99 (63 s max), and a false trip costs one retry, not the job. It does not cover the
+# connect: a runner with no route to github.com sits silent through both attempts, and only another
+# runner helps, which the merge queue's `fast-again` job is (ar-10716). The other workflows
 # with a blob:none checkout carry the same pair; text_only_checkout.bats checks every one.
 env:
   SHARD_HOSTED_SPEED: 3
@@ -915,7 +917,7 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.weights.outputs.matrix) }}
-    steps:
+    steps: &fast-steps
       # A merge queue run is not cancelled when the queue drops its group (an entry ahead went red or
       # left, or the group passed the ruleset's check timeout and was rebuilt under a new ref): the ref
       # is deleted and the run's queued jobs still take the pool (ci.md, the merge queue; ar-9105).
@@ -1054,7 +1056,8 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
-          name: junit-${{ matrix.tier }}-${{ strategy.job-index }}
+          # fast-again counts its shards from 0 too, and an artifact name is taken once a run.
+          name: junit-${{ matrix.tier }}-${{ strategy.job-index }}${{ github.job == 'fast-again' && '-again' || '' }}
           path: tests/artifacts/junit/
           if-no-files-found: ignore
           retention-days: 14
@@ -1066,6 +1069,69 @@ jobs:
           path: tests/artifacts/fn-trace/
           if-no-files-found: ignore
           retention-days: 14
+
+  # A merge queue shard whose two checkouts both failed runs once more on a fresh runner, since the gate's
+  # red drops the PR from the queue with no test run. This job names those shards and fast-again runs them;
+  # both are skipped unless a queue run's fast tier went red. One red shard that is anything else leaves
+  # the list empty, so the red stands (ci.md, Red handling, rule 4).
+  # Why a fresh runner and not a shorter cap: of 547 merge_group runs from 2026-12-19 06:35Z (the
+  # low-speed pair) to 12-21, one lost both checkouts (run 50542367195 job 155954473755), and that hosted
+  # runner failed three connections to github.com over 4.5 minutes. Two hosted runs before the pair
+  # were the same (50350905799, 50438710156); ten more were the home WAN (ar-10713). ar-10716.
+  stalled:
+    name: shards whose checkout stalled twice
+    needs: [weights, fast]
+    if: ${{ !cancelled() && github.event_name == 'merge_group' && needs.weights.result == 'success' && needs.fast.result == 'failure' }}
+    runs-on: *pool
+    # Above the step's own worst case, three 15 s reads and 15 s of waits. measured: 5 to 6 s on all 3
+    # runs that ran it (50930719044, 50935089372, 50939391307); one jobs read took 2 s.
+    timeout-minutes: 2
+    permissions:
+      actions: read
+    outputs:
+      matrix: ${{ steps.find.outputs.matrix }}
+    steps:
+      - name: Find the shards to run again
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHARDS: ${{ needs.weights.outputs.matrix }}
+        run: |
+          # Three tries, 5 then 10 s apart, as queue-guard reads, each cut at 15 s so a hung read leaves
+          # room for the next: no answer leaves the shard's red standing.
+          for try in 1 2 3; do
+            jobs=$(timeout 15 gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" --jq '.jobs[] | select(.name | startswith("fast tier ("))') && break
+            [ "$try" -lt 3 ] || { echo "::error::the run's jobs could not be read in 3 tries, so no shard runs again"; exit 1; }
+            sleep $((try * 5))
+          done
+          # A list that is not one job a shard could hide a real red, so it runs nothing again.
+          again=$(jq -sc --argjson shards "$SHARDS" '
+            length as $listed | map(select(.conclusion != "success")) as $red
+            | ($shards | map(select("fast tier (\(.tier) \(.shard))" as $n | any($red[]; .name == $n)))) as $again
+            | if $listed == ($shards | length) and ($again | length) == ($red | length)
+                and all($red[]; any(.steps[]?; .name == "Check out again after a stalled checkout" and .conclusion == "failure"))
+              then $again else [] end' <<<"$jobs")
+          echo "matrix=$again" >>"$GITHUB_OUTPUT"
+          if [ "$again" = '[]' ]; then echo "a fast shard is red for another reason, or the job list is not one a shard, so none runs again"; exit 0; fi
+          echo "::warning::both checkouts failed, so these shards run again on a fresh runner: $(jq -r 'map("\(.tier) \(.shard)") | join(", ")' <<<"$again")"
+
+  fast-again:
+    name: fast tier again (${{ matrix.tier }} ${{ matrix.shard }})
+    needs: [weights, image, queue-bin, stalled]
+    if: ${{ !cancelled() && needs.stalled.result == 'success' && needs.stalled.outputs.matrix != '[]' }}
+    runs-on: *job-pod
+    container: *job-image
+    # fast's. It starts once the whole fast tier ended, inside the queue's 60 min check timeout: measured
+    # p99 over 505 merge_group runs (2026-12-19..21), the tier ends 30.4 min in, and a shard's pool wait and run
+    # take 12.9 min, so a rerun after a 4.5 min stall ends near 48. Past 60 the PR leaves the queue, as it did.
+    timeout-minutes: 17
+    env:
+      TEST_IMAGE_KIND: ${{ matrix.kind }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.stalled.outputs.matrix) }}
+    steps: *fast-steps
 
   ui:
     name: ui tier (tmux ${{ matrix.tmux }}, container)
@@ -1146,7 +1212,8 @@ jobs:
   # passed: a job that failed, was cancelled or was skipped reads red here, so a dropped shard
   # or a job a bad `if:` skipped cannot merge. The one skip it passes is a job picks named idle,
   # whose pick found nothing (rust, notes-bin, notes, ui, fail-before), so picks is in needs and must succeed
-  # for that list to count. tests/unit/ci_gate.bats keeps `needs` complete: a new job
+  # for that list to count. stalled and fast-again must be skipped, or, when fast-again is green, fast's
+  # failure is the stalled checkouts it ran again, and that passes. tests/unit/ci_gate.bats keeps `needs` complete: a new job
   # either joins it or is named there as not a gate. always(), not !cancelled(): a skipped
   # required check counts as passed, so a cancelled run must read red.
   # It also draws the tiers' JUnit, in this job so a run's end waits on one pod, not two (a
@@ -1169,7 +1236,7 @@ jobs:
   # main run that picks those files puts them back, so a lock on the gate is not worth its wait.
   gate:
     name: gate
-    needs: [weights, picks, image, queue-bin, fast, ui, rust, notes-bin, notes, skills, lint, fail-before]
+    needs: [weights, picks, image, queue-bin, fast, stalled, fast-again, ui, rust, notes-bin, notes, skills, lint, fail-before]
     if: ${{ always() }}
     runs-on: *pool
     timeout-minutes: 5
@@ -1344,7 +1411,7 @@ jobs:
           IDLE: ${{ needs.picks.result == 'success' && needs.picks.outputs.idle || '[]' }}
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
-          jq -e --argjson idle "${IDLE:-[]}" 'length > 0 and all(to_entries[]; .value.result == (if .key | IN($idle[]) then "skipped" else "success" end))' <<<"$NEEDS" >/dev/null
+          jq -e --argjson idle "${IDLE:-[]}" '(.["fast-again"].result == "success") as $again | length > 0 and all(to_entries[]; .value.result == (.key | if IN($idle[]) then "skipped" elif IN("stalled", "fast-again") then (if $again then "success" else "skipped" end) elif . == "fast" and $again then "failure" else "success" end))' <<<"$NEEDS" >/dev/null
 
   rust:
     name: rust crates (test + fmt + clippy)
@@ -1425,7 +1492,7 @@ jobs:
         id: cargo
         uses: ./.github/actions/cargo-cache
         with:
-          key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh', 'tests/cargo-ci.env') }}-${{ hashFiles('.local/src/*/Cargo.lock') }}
+          key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh', 'tests/cargo-ci.env') }}-${{ hashFiles('.local/src/Cargo.lock', '.local/src/*/Cargo.lock') }}
           restore-keys: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh', 'tests/cargo-ci.env') }}-
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
@@ -1442,7 +1509,7 @@ jobs:
       - name: Phone render harness
         run: |
           grep -qx '.local/src/agent-web' "$RUNNER_TEMP/crates" || { echo "phone render harness: skipped, agent-web not picked" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; }
-          tests/docker.sh --run env CARGO_TARGET_DIR=/work/.local/src/agent-web/target \
+          tests/docker.sh --run env CARGO_TARGET_DIR=/work/.local/src/target \
             node tests/agent-web/phone/render.mjs --out tests/artifacts/phone
       # /widget.json's document (hub_core::widget_doc) checked against the Tilecast format's schema
       # at the commit the script pins, with that repo's own checker. Runs when hub-core is picked
@@ -1540,15 +1607,15 @@ jobs:
       # would test a front that a node refuses.
       - name: The fronts match this checkout's bash
         run: |
-          tests/docker.sh --run .local/src/fleet/target/release/agent-queue --version
-          tests/docker.sh --run .local/src/fleet/target/release/agent-land --version
-          tests/docker.sh --run .local/src/fleet/target/release/claude-acct --version
-          tests/docker.sh --run .local/src/fleet/target/release/agent-ask --version
-          tests/docker.sh --run .local/src/fleet/target/release/fleet-bench --version
-          tests/docker.sh --run .local/src/fleet/target/release/fleet-dispatch --version
-          tests/docker.sh --run .local/src/fleet/target/release/fleet-sessions --version
-          tests/docker.sh --run .local/src/fleet/target/release/fleet-forge --version
-          tests/docker.sh --run .local/src/fleet/target/release/fleet-shepherd --version
+          tests/docker.sh --run .local/src/target/release/agent-queue --version
+          tests/docker.sh --run .local/src/target/release/agent-land --version
+          tests/docker.sh --run .local/src/target/release/claude-acct --version
+          tests/docker.sh --run .local/src/target/release/agent-ask --version
+          tests/docker.sh --run .local/src/target/release/fleet-bench --version
+          tests/docker.sh --run .local/src/target/release/fleet-dispatch --version
+          tests/docker.sh --run .local/src/target/release/fleet-sessions --version
+          tests/docker.sh --run .local/src/target/release/fleet-forge --version
+          tests/docker.sh --run .local/src/target/release/fleet-shepherd --version
       - uses: actions/upload-artifact@v4
         with:
           name: fleet-bin
@@ -1640,7 +1707,7 @@ jobs:
         continue-on-error: true
         env:
           DOCKER_NETWORK: bridge
-        run: tests/docker.sh --run cargo build --release --locked --manifest-path base/.local/src/fleet/Cargo.toml --target-dir .local/src/fleet/target --bins
+        run: tests/docker.sh --run cargo build --release --locked --manifest-path base/.local/src/fleet/Cargo.toml --target-dir .local/src/target --bins
       # A front finds its bash from its own path, so each runs from the base's tree, against its bash.
       # A front the PR adds has no [[bin]] on the base, so the base has none to build or check.
       # Each front is copied and checked on its own (ar-10175): one that does not copy is named in a
@@ -1727,12 +1794,12 @@ jobs:
         if: steps.bin.outputs.cache-hit != 'true' && github.event_name != 'pull_request' && github.event_name != 'merge_group'
         uses: actions/cache/save@v4
         with:
-          path: .local/src/notes-cli/target/debug/notes
+          path: .local/src/target/debug/notes
           key: ${{ steps.bin.outputs.key }}
       - uses: actions/upload-artifact@v4
         with:
           name: notes-bin
-          path: .local/src/notes-cli/target/debug/notes
+          path: .local/src/target/debug/notes
           if-no-files-found: error
           # As fleet-bin: a failed-jobs rerun of a notes part downloads this run's copy (ar-8803).
           retention-days: 14
@@ -1801,20 +1868,20 @@ jobs:
         uses: ./.github/actions/artifact-download
         with:
           name: notes-bin
-          path: .local/src/notes-cli/target/debug
-      - run: chmod +x .local/src/notes-cli/target/debug/notes
+          path: .local/src/target/debug
+      - run: chmod +x .local/src/target/debug/notes
       - name: Board to queue join, on the real notes
         if: matrix.part == 'plan'
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="unit/agent_land/agent_land_plan_rows.bats unit/fleet_dispatch/fleet_dispatch_reap.bats integ/research_pick.bats integ/agent_queue/agent_queue_story_row.bats" BATS_FLAGS="--print-output-on-failure --filter 'end to end'"
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="unit/agent_land/agent_land_plan_rows.bats unit/fleet_dispatch/fleet_dispatch_reap.bats integ/research_pick.bats integ/agent_queue/agent_queue_story_row.bats" BATS_FLAGS="--print-output-on-failure --filter 'end to end'"
       - name: Inbox triager sweep and outbox, on the real notes
         if: matrix.part == 'triage'
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/inbox_triage/inbox_triage_sweep.bats integ/inbox_triage/inbox_triage_outbox.bats" BATS_FLAGS="--print-output-on-failure"
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="integ/inbox_triage/inbox_triage_sweep.bats integ/inbox_triage/inbox_triage_outbox.bats" BATS_FLAGS="--print-output-on-failure"
       - name: Inbox triager session and planner, on the real notes
         if: matrix.part == 'plan'
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/inbox_triage/inbox_triage_session.bats integ/inbox_plan.bats" BATS_FLAGS="--print-output-on-failure"
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="integ/inbox_triage/inbox_triage_session.bats integ/inbox_plan.bats" BATS_FLAGS="--print-output-on-failure"
       - name: List store verbs, on the real notes and fleet fronts
         if: matrix.part == 'plan'
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/store_verbs_live.bats" BATS_FLAGS="--print-output-on-failure"
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="integ/store_verbs_live.bats" BATS_FLAGS="--print-output-on-failure"
       # The pre-push hook's tests that build a crate need the pinned toolchain, which the fast tier's
       # lean image lacks (they skip there), so they run here, in the rust image.
       - name: Pre-push hook, rust fmt and clippy refusals, each worktree's own build script
@@ -1822,10 +1889,10 @@ jobs:
         run: tests/docker.sh test-files FILES="unit/prepush_hook.bats" BATS_FLAGS="--print-output-on-failure --filter 'clippy sort_by|own build script'"
       - name: Brief backfill, on the real notes
         if: matrix.part == 'triage'
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/agent_queue/agent_queue_backfill.bats" BATS_FLAGS="--print-output-on-failure"
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="integ/agent_queue/agent_queue_backfill.bats" BATS_FLAGS="--print-output-on-failure"
       - name: Day-log board flow, on the real notes weigh
         if: matrix.part == 'triage'
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="unit/day_log.bats" BATS_FLAGS="--print-output-on-failure --filter 'board:'"
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="unit/day_log.bats" BATS_FLAGS="--print-output-on-failure --filter 'board:'"
 
   skills:
     name: skill lint (frontmatter + house rules)
@@ -1971,7 +2038,7 @@ jobs:
         with:
           name: ${{ needs.picks.outputs.fail-before-base == 'true' && 'fleet-bin-base' || 'fleet-bin' }}
           # Laid out as a checkout, which crate_borrow reads (FAIL_BEFORE_BASE_BUILD below).
-          path: .fleet-bin-base/.local/src/fleet/target/release
+          path: .fleet-bin-base/.local/src/target/release
       - name: Build notes for the changed files that read NOTES_BIN
         if: needs.picks.outputs.fail-before-notes == 'true'
         uses: ./.github/actions/notes-bin
@@ -1984,7 +2051,7 @@ jobs:
           FIX_NOTES: ${{ needs.picks.outputs.fail-before-notes }}
         run: |
           rc=0 with=(env FAIL_BEFORE_BASE_BUILD=/work/.fleet-bin-base)
-          [ "$FIX_NOTES" != true ] || with+=(NOTES_BIN=/work/.local/src/notes-cli/target/debug/notes)
+          [ "$FIX_NOTES" != true ] || with+=(NOTES_BIN=/work/.local/src/target/debug/notes)
           tests/docker.sh --run "${with[@]}" tests/fail-before.sh HEAD^1 >"$RUNNER_TEMP/verdict" || rc=$?
           cat "$RUNNER_TEMP/verdict"
           grep '^fail-before: ' "$RUNNER_TEMP/verdict" >>"$GITHUB_STEP_SUMMARY" || true

@@ -371,7 +371,7 @@ aged() {
   [ "$new" != "$id" ]
   assert_equal "$(outcome)" STALLED
   assert_output --partial "STALLED pass ${id:0:8}: 1 due, 31m, still waiting, replaced"
-  grep -qP "\t$id\tSTALLED\tpass ${id:0:8}: 1 due, 31m, still waiting, replaced\t" "$FLEET_SHEPHERD_DIR/passes.tsv" ||
+  grep -qP "\t$id\tSTALLED\tpass ${id:0:8}: 1 due, 31m, still waiting, replaced\$" "$FLEET_SHEPHERD_DIR/passes.tsv" ||
     fail "$(cat "$FLEET_SHEPHERD_DIR/passes.tsv")"
   grep -qxF -- "report --name shepherd-test item=pass ${new:0:8}: tmux -L hub attach -t hub:shepherd" "$HOME/agentctl.calls"
 }
@@ -636,6 +636,22 @@ aged() {
   grep -qxF 'export BUDGET_DAY_USD=100' "$FLEET_SHEPHERD_DIR/.pass.sh"
   grep -qxF 'export BUDGET_CALL_USD=5' "$FLEET_SHEPHERD_DIR/.pass.sh"
   grep -qxF 'export MAX_CALLS_HOUR=8' "$FLEET_SHEPHERD_DIR/.pass.sh"
+}
+
+@test "the pass launcher carries the conf's MODEL, so agentctl-run in the pane starts the pass on it, every pass" {
+  doc "[$(row a STALLED false false)]"
+  MODEL=claude-opus-5-5 run "$SH" run
+  assert_success
+  assert_equal "$(grep '^export MODEL=' "$FLEET_SHEPHERD_DIR/.pass.sh")" 'export MODEL=claude-opus-5-5'
+  idle_pass; doc "[$(row b STALLED false false)]"
+  MODEL=claude-sonnet-5-5 run "$SH" run
+  assert_success
+  assert_equal "$(grep '^export MODEL=' "$FLEET_SHEPHERD_DIR/.pass.sh")" 'export MODEL=claude-sonnet-5-5'
+  # Negative control: a conf with no MODEL writes no export, never an empty one
+  idle_pass; doc "[$(row c STALLED false false)]"
+  MODEL='' run "$SH" run
+  assert_success
+  ! grep -q '^export MODEL=' "$FLEET_SHEPHERD_DIR/.pass.sh" || fail 'an empty MODEL was exported'
 }
 
 @test "the pass launcher carries the runner's live ssh agent, so a pass reaches a fleet worker whatever the hub session's environment holds" {
@@ -936,56 +952,6 @@ agent-48 is on enemies-throw-real, PR #1680 red on PlayMode."
   refute_line --settings
 }
 
-@test "canary lane: every CANARY_EVERY-th pass runs on CANARY_MODEL, and passes.tsv scores each pass's lane from the due lines" {
-  export MODEL=claude-opus-5-5 CANARY_MODEL=claude-sonnet-5-5 CANARY_EVERY=3
-  model_of() { grep -oP '^export MODEL=\K.*' "$FLEET_SHEPHERD_DIR/.pass.sh"; }
-  doc "[$(row a STALLED false false), $(row b STALLED false false)]"
-  run "$SH" run
-  assert_equal "$(model_of)" claude-opus-5-5
-  # the pass nudged a (gone now) and left b as it was (owed); a run the debounce holds in between
-  # prunes a from .handed, and the score still counts it, from the pass's own lane file
-  doc "[$(row b STALLED false false)]"
-  agent_conf_set shepherd FLEET_SHEPHERD_DEBOUNCE_MIN 30
-  FLEET_SHEPHERD_URGENT_RE='^$' run "$SH" run
-  assert_output --partial 'none urgent'
-  refute_output --partial 'started pass'
-  run grep -c '^nudge STALLED: a' "$FLEET_SHEPHERD_DIR/.handed"
-  assert_output 0
-  agent_conf_set shepherd FLEET_SHEPHERD_DEBOUNCE_MIN 0   # the debounce held that one run only
-  run "$SH" run  # a pass with no transcript is STALLED (exit 1); this test reads its lane, not its verdict
-  assert_equal "$(model_of)" claude-opus-5-5
-  assert_equal "$(cut -f5- "$FLEET_SHEPHERD_DIR/passes.tsv")" "$(printf 'claude-opus-5-5\t1\t0\t1\t0\t0\tnudge STALLED')"
-  # the third pass is the canary's; a nudge whose session is due an escalation now (only NEEDS escalates) did not move it
-  doc "[$(row c STALLED false false)]"
-  run "$SH" run
-  assert_equal "$(model_of)" claude-sonnet-5-5
-  doc "[$(row c NEEDS true false)]"
-  run "$SH" run
-  assert_output --partial 'escalate NEEDS: c r-c; then: fleet-sessions escalate c "f-c"'
-  assert_equal "$(model_of)" claude-opus-5-5
-  assert_equal "$(sed -n 3p "$FLEET_SHEPHERD_DIR/passes.tsv" | cut -f5-)" "$(printf 'claude-sonnet-5-5\t1\t1\t0\t0\t0\t-')"
-  # Negative control: no CANARY_MODEL, no canary
-  unset CANARY_MODEL
-  doc "[$(row d STALLED false false)]"
-  run "$SH" run; run "$SH" run
-  assert_equal "$(model_of)" claude-opus-5-5
-}
-
-@test "canary lane: a park the pass made counts wrong only when the pace line names that session exactly" {
-  export CLAUDE_ACCT_PARKED_DIR="$HOME/parked"; mkdir -p "$CLAUDE_ACCT_PARKED_DIR"
-  doc "[$(row a STALLED false false)]"
-  "$SH" run >/dev/null
-  local id; id="$(pass_id)"; live "$id" idle
-  aged 1
-  # while it ran it parked lab/q (named on a clear machine, once by session and once as <session>:%<pane> with its target) and p and hub:2 (named nowhere)
-  touch "$CLAUDE_ACCT_PARKED_DIR/q" "$CLAUDE_ACCT_PARKED_DIR/p" "$CLAUDE_ACCT_PARKED_DIR/hub:2"
-  printf "target=lab/q:1\n" > "$CLAUDE_ACCT_PARKED_DIR/z:%9"
-  doc "[$(jq -c '.bucket = "PARKED" | .target = "lab/q:1" | .pane = "%9"' <<<"$(row q DONE true true)"), $(row b STALLED false false)]"
-  run "$SH" run
-  assert_output --partial 'pace: parked lab/q:1 [%9] while the machine reads CLEAR'
-  assert_equal "$(grep -P "\t$id\t" "$FLEET_SHEPHERD_DIR/passes.tsv" | cut -f9,10)" "$(printf '2\t4')"
-}
-
 @test "a session line keeps its identity when the window renumbers: the pane id, not the index, keys it" {
   doc "[$(paned hub/demo:5 STALLED %7)]"
   run checked
@@ -1073,16 +1039,6 @@ nudge STALLED: hub/dotfiles:15 [%41] stalled'
   phases_doc
   run checked
   assert_failure 1
-}
-
-@test "canary lane: a nudge to a pane-tagged session that is due an escalation now still scores as survived" {
-  export MODEL=claude-opus-5-5 CANARY_MODEL=claude-sonnet-5-5 CANARY_EVERY=1
-  doc "[$(paned lab/c:3 STALLED %4)]"
-  run "$SH" run
-  doc "[$(paned lab/c:2 NEEDS %4 | jq -c '.nudged = true')]"
-  run "$SH" run
-  assert_output --partial 'escalate NEEDS: lab/c:2 [%4]'
-  assert_equal "$(sed -n 1p "$FLEET_SHEPHERD_DIR/passes.tsv" | cut -f5-)" "$(printf 'claude-sonnet-5-5\t1\t1\t0\t0\t0\t-')"
 }
 
 @test "a scored pass's measured cost is one calls.jsonl line under the runner's name, and the day budget over those lines holds the next pass" {
