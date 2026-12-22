@@ -567,19 +567,13 @@ cpu_busy() {
     END { if (got && n[2] > t) printf "%.1f %d\n", (n[1] - b) / (n[2] - t) * c, now - ts }' "$DISPATCH_CPU_SAMPLES" 2>/dev/null
 }
 
-# pace_readings <busy cores> -> "<load> <load1> <busy> <load15>" ("-" for one unread), exit 0 when this
-# machine's pace judges the cores busy rather than the 1-min load: `store pace-load` (dispatch/pace.rs) holds
-# the rule, over every CPU for the 15-min load, since load average is the whole machine's.
+# pace_readings <busy cores> -> "<load> <load1> <busy> <load15>" ("-" unread), exit 0 when the load is the cores
+# busy: `store pace-load` (dispatch/pace.rs, where the rule and its why are), over every CPU of the machine.
 pace_readings() {
   dispatch_store pace-load --max "$MAX_LOAD" --cpus "$(env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc --all)" --loadavg "$DISPATCH_LOADAVG" "$1"
 }
 
-# pace_load <cores> -> pace_readings over the cores busy now (cpu_busy): the load this machine's pace judges. Load
-# average lags a spike by minutes and counts threads blocked in the kernel, which use no CPU: on
-# 2026-11-17 the 0.9 pace held 150+ runnable items for an hour with the CPU 66% idle (ar-2851). The busy
-# reading covers that only while the 15-min load is within the pace: a longer hold of that kind holds this
-# machine, where NodeLoadHigh reports it too, and the workers take the items. A CPU at the pace, or waiting
-# on its disks, reads busy too, and fleet-assess's HOLD still judges load average alone.
+# pace_load <cores> -> pace_readings over the cores busy now (cpu_busy): the load this machine's pace judges.
 pace_load() {
   local busy
   busy=$(cpu_busy "$1")

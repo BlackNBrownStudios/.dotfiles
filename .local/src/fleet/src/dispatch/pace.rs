@@ -44,9 +44,16 @@ pub fn over_pace(load: &str, cores: &str, pending: &str, max: &str) -> bool {
 /// The readings of this machine's load pace (`pace_load`), `<load> <load1> <busy> <load15>` with `-`
 /// for one unread, and whether `load` is the cores busy rather than the 1-min load. Busy is judged when
 /// it is the lower reading and the 15-min load is within `max` per CPU of `cpus`, every CPU the machine
-/// has, as NodeLoadHigh judges it. A 15-min load over that is no spike: starts admitted on the busy
+/// has, as NodeLoadHigh judges it.
+///
+/// Why busy at all: load average lags a spike by minutes and counts threads blocked in the kernel, which
+/// use no CPU; on 2026-11-17 the 0.9 pace held 150+ runnable items for an hour with the CPU 66% idle
+/// (ar-2851). A CPU at the pace, or waiting on its disks, reads busy too (`cpu_jiffies`). Why only while
+/// the 15-min load is within the pace: over it there is no spike, and starts admitted on the busy
 /// reading's dips between build bursts held razer-laptop over the alert line (ar-11107, 2026-12-22: 39
-/// sessions started there in 80 min).
+/// sessions started there in 80 min). A longer hold of blocked threads therefore holds this machine,
+/// where NodeLoadHigh reports it too, and the workers take the items. fleet-assess's HOLD still judges
+/// load average alone.
 pub fn pace_load(loadavg: &str, busy: &str, cpus: &str, max: &str) -> (String, bool) {
     let f: Vec<&str> = loadavg.split_whitespace().collect();
     let (load1, load15) = (f.first().copied(), f.get(2).copied());
