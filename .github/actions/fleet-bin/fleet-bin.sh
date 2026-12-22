@@ -33,7 +33,7 @@ inputs() {
     .local/src/fleet-bench .local/src/fleet-dispatch .local/src/fleet-sessions .local/src/agentctl-session-outcomes \
     .config/agent-stores/stores.json .local/lib/board-keys.sh .local/lib/plan-phases.sh .local/lib/human-ask.sh .local/lib/end-reasons.conf .local/src/agent-run/lib/sandbox.sh .local/lib/agent-proof.sh .local/lib/judge.sh \
     .local/src/agent-run/lib/budget.sh .local/src/agent-run/lib/calls.sh .local/src/tmux/panel-palette.sh \
-    .local/lib/test-pick.sh .local/lib/triage-routes.sh .local/lib/main-state.sh .local/lib/session-outcomes.sh .local/lib/fleet-worker-panel.sh \
+    .local/lib/test-pick.sh .local/lib/triage-routes.sh .local/lib/main-state.sh .local/lib/fleet-worker-panel.sh \
     .config/agent-panel .config/machine-mode/modes .config/machine-mode/levels .local/src/docs/capabilities.md \
     .config/priority/priorities.json tests/fixtures/flow/flow.json .config/fleet-bench/canary-harvest.json \
     tests/fixtures/time-use-commands.tsv tests/fixtures/typed-prompts.tsv

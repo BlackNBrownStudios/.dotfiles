@@ -1,5 +1,5 @@
 //! The newest observation of each session: the greatest `[observed, updated]`, the later line on a
-//! tie, in session order (`outcomes::Seen`, and `so_newest` of session-outcomes.sh, which `run` still ranks by). The store
+//! tie, in session order (`outcomes::Seen`). The store
 //! holds a row per session per observation, 157 MB on 2026-12-21, so the lines a read needs are
 //! picked from their raw text and only those are parsed, and one row a session is kept. The pick may
 //! keep too much, never too little: a line counts for every session id it names, nested ones too.
