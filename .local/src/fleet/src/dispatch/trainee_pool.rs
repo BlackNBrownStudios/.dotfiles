@@ -12,20 +12,18 @@
 
 use super::op::{json_of, lines, Ops};
 use super::rank::{rank_fields, Regs, Today};
-use super::suggest::{self, Facts};
+use super::startrows::start_harness;
+use super::suggest::{self, word, Facts};
 use super::trainee_gate::Gate;
 use super::{board, candidates, sys};
 use crate::call::{emit, need, say, Call};
 use crate::ere::Ere;
 use crate::json::{self, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::io::Write;
 
 /// The tags a board row's words size it by.
 const SIZED_ERE: &str = "#(pts/[0-9]+|size/)";
-
-fn word<'a>(v: &'a Value, key: &str) -> &'a str {
-    v.at(key).as_str().unwrap_or("")
-}
 
 fn failed(what: &str) -> i32 {
     say("fleet-dispatch", &format!("trainee_rows: {what}"));
@@ -180,22 +178,9 @@ fn row_take(gate: &Gate, row: &Value, hs: &[String]) -> Take {
     }
 }
 
-/// Whether a harness's trainees may run the queued item (trainee_ok).
+/// Whether a harness's trainees may run the queued item.
 fn item_ok(gate: &Gate, it: &Value, h: &str) -> bool {
     gate.why(it, None).is_none() && gate.harness_takes(h, word(it, "project"))
-}
-
-/// Pinned to another agent than claude or the one dispatch routed it to (item_pinned).
-fn pinned(it: &Value) -> bool {
-    let agent = match it.at("agent") {
-        v if v.truthy() => v.text(),
-        _ => "claude".into(),
-    };
-    let routed = match it.at("routed") {
-        v if v.truthy() => v.text(),
-        _ => String::new(),
-    };
-    agent != "claude" && agent != "claude-cloud" && agent != routed
 }
 
 /// The first queued item, in queue order, the harness's trainees may run: unpinned, with points or
@@ -210,7 +195,7 @@ fn queued_pick<'a>(gate: &Gate, h: &str, queued: &'a [Value], sized: &Ere) -> Op
         let measured = (!points.is_empty() && points.bytes().all(|b| b.is_ascii_digit()))
             || has_size
             || sized.is_match(word(it, "task"));
-        measured && !pinned(it) && item_ok(gate, it, h)
+        measured && start_harness(it) == "claude" && item_ok(gate, it, h)
     })
 }
 
@@ -310,17 +295,7 @@ fn reason_key(why: &str) -> String {
     } else {
         why.to_string()
     };
-    let mut out = String::new();
-    let mut in_number = false;
-    for c in key.chars() {
-        if !c.is_ascii_digit() {
-            out.push(c);
-        } else if !in_number {
-            out.push('N');
-        }
-        in_number = c.is_ascii_digit();
-    }
-    out
+    Ere::new("[0-9]+").replace(&key, "N", true)
 }
 
 /// Each row's take, the rows split over up to 8 threads: each runs git on its own, and 1,298 rows
@@ -462,20 +437,117 @@ fn harness_of(c: &Call) -> Result<&str, String> {
     need(c, "--harness")
 }
 
-fn pool_op(c: &Call) -> Result<i32, String> {
-    let as_json = match c.words.first().map(String::as_str) {
-        None => false,
-        Some("--json") => true,
-        Some(w) => return Err(format!("trainee-pool: {w} is no --json")),
-    };
-    let pass: Vec<(String, Option<String>)> = json_of(c, "--pass")?
+/// `--pass`: the floor's harnesses in its order, each with why the floor passes it over.
+fn passed(c: &Call) -> Result<Vec<(String, Option<String>)>, String> {
+    Ok(json_of(c, "--pass")?
         .items()
         .iter()
         .map(|p| {
             let why = p.at("why").as_str().map(str::to_string);
             (word(p, "harness").to_string(), why)
         })
-        .collect();
+        .collect())
+}
+
+/// claude-acct's rooms, else said and nothing: no source then shows its slots.
+fn rooms_of(text: &str) -> Value {
+    let rooms = json::parse(text.trim()).filter(|r| matches!(r.at("sources"), Value::Arr(_)));
+    rooms.unwrap_or_else(|| {
+        say(
+            "trainee pool",
+            "claude-acct room --json gave no answer, so no source shows its slots",
+        );
+        Value::Null
+    })
+}
+
+/// What `trainee-pool` reports.
+struct Report {
+    rows: usize,
+    eligible: usize,
+    harnesses: Vec<String>,
+    floor_why: String,
+    refused: Vec<(usize, String)>,
+    sources: Vec<Value>,
+}
+
+impl Report {
+    fn floor(&self) -> &'static str {
+        match self.floor_why.is_empty() {
+            true => "open",
+            false => "shut",
+        }
+    }
+
+    fn json(self) -> Value {
+        let floor = Value::obj(vec![
+            ("state", Value::Str(self.floor().into())),
+            ("why", Value::Str(self.floor_why)),
+        ]);
+        let refused = self
+            .refused
+            .into_iter()
+            .map(|(count, why)| {
+                Value::obj(vec![
+                    ("count", Value::Num(count as f64)),
+                    ("why", Value::Str(why)),
+                ])
+            })
+            .collect();
+        Value::obj(vec![
+            ("rows", Value::Num(self.rows as f64)),
+            ("eligible", Value::Num(self.eligible as f64)),
+            ("floor", floor),
+            ("refused", Value::Arr(refused)),
+            ("sources", Value::Arr(self.sources)),
+        ])
+    }
+
+    fn text(&self) -> Vec<String> {
+        let names = match self.harnesses.is_empty() {
+            true => "none".to_string(),
+            false => self.harnesses.join(" "),
+        };
+        let mut out = vec![format!(
+            "trainee pool: {} of {} open agent-board rows (the ones the floor sees) are ones a trainee takes (harnesses: {names})",
+            self.eligible, self.rows
+        )];
+        out.extend(
+            self.refused
+                .iter()
+                .map(|(count, why)| format!("  {count:>4}  {why}")),
+        );
+        let why = match self.floor_why.is_empty() {
+            true => String::new(),
+            false => format!(", {}", self.floor_why),
+        };
+        out.push(format!("trainee floor: {}{why}", self.floor()));
+        out.extend(self.sources.iter().flat_map(source_lines));
+        out
+    }
+}
+
+/// The rows a trainee of `hs` takes, and each refusal with how many rows it turned away.
+fn sorted(gate: &Gate, rows: &[Value], hs: &[String]) -> (Vec<Value>, Vec<(usize, String)>) {
+    let mut eligible = Vec::new();
+    let mut whys = Vec::new();
+    for (row, take) in rows.iter().zip(takes(gate, rows, hs)) {
+        match take {
+            Take::Yes => eligible.push(row.clone()),
+            Take::Refused(why) => whys.push(reason_key(&why)),
+            Take::NoHarness => whys.push(reason_key("no trainee harness takes its project")),
+        }
+    }
+    (eligible, counted(whys.into_iter()))
+}
+
+fn pool_op(c: &Call) -> Result<i32, String> {
+    let as_json = match c.words.first().map(String::as_str) {
+        None => false,
+        Some("--json") => true,
+        Some(w) => return Err(format!("trainee-pool: {w} is no --json")),
+    };
+    let pass = passed(c)?;
     let held = json_of(c, "--held")?;
     let floor_why = need(c, "--floor-why")?.to_string();
     let input = c.stdin_text()?;
@@ -489,81 +561,29 @@ fn pool_op(c: &Call) -> Result<i32, String> {
         Err(rc) => return Ok(rc),
     };
     let queued = json::slurp(queued, "trainee-pool queued items")?;
-    let rooms = json::parse(rooms.trim()).filter(|r| matches!(r.at("sources"), Value::Arr(_)));
-    let rooms = rooms.unwrap_or_else(|| {
-        say(
-            "trainee pool",
-            "claude-acct room --json gave no answer, so no source shows its slots",
-        );
-        Value::Null
-    });
+    let rooms = rooms_of(rooms);
     let gate = Gate::load()?;
     know_rows(&gate, &rows);
-    let hs: Vec<String> = pass.iter().map(|p| p.0.clone()).collect();
-    let n = rows.len();
-    let mut eligible = Vec::new();
-    let mut whys = Vec::new();
-    for (row, take) in rows.iter().zip(takes(&gate, &rows, &hs)) {
-        match take {
-            Take::Yes => eligible.push(row.clone()),
-            Take::Refused(why) => whys.push(reason_key(&why)),
-            Take::NoHarness => whys.push(reason_key("no trainee harness takes its project")),
-        }
-    }
-    let ok = eligible.len();
-    let refused = counted(whys.into_iter());
-    let nexts = next_picks(&gate, &pass, queued, eligible);
-    let harnesses = std::fs::read_to_string(sys::harnesses())
-        .ok()
-        .and_then(|t| json::parse(&t))
-        .unwrap_or(Value::Null);
-    let srcs = sources(harnesses.at("harnesses"), &rooms, &held, nexts);
-    let floor = if floor_why.is_empty() { "open" } else { "shut" };
+    let harnesses: Vec<String> = pass.iter().map(|p| p.0.clone()).collect();
+    let (eligible, refused) = sorted(&gate, &rows, &harnesses);
+    let report = Report {
+        rows: rows.len(),
+        eligible: eligible.len(),
+        harnesses,
+        floor_why,
+        refused,
+        sources: sources(
+            &gate.harnesses,
+            &rooms,
+            &held,
+            next_picks(&gate, &pass, queued, eligible),
+        ),
+    };
     if as_json {
-        let refused = refused
-            .into_iter()
-            .map(|(count, why)| {
-                Value::obj(vec![
-                    ("count", Value::Num(count as f64)),
-                    ("why", Value::Str(why)),
-                ])
-            })
-            .collect();
-        let floor = Value::obj(vec![
-            ("state", Value::Str(floor.into())),
-            ("why", Value::Str(floor_why)),
-        ]);
-        emit(
-            Value::obj(vec![
-                ("rows", Value::Num(n as f64)),
-                ("eligible", Value::Num(ok as f64)),
-                ("floor", floor),
-                ("refused", Value::Arr(refused)),
-                ("sources", Value::Arr(srcs)),
-            ])
-            .to_json(),
-        );
+        emit(report.json().to_json());
         return Ok(0);
     }
-    let names = match hs.is_empty() {
-        true => "none".to_string(),
-        false => hs.join(" "),
-    };
-    let mut out = vec![format!(
-        "trainee pool: {ok} of {n} open agent-board rows (the ones the floor sees) are ones a trainee takes (harnesses: {names})"
-    )];
-    out.extend(
-        refused
-            .iter()
-            .map(|(count, why)| format!("  {count:>4}  {why}")),
-    );
-    let why = match floor_why.is_empty() {
-        true => String::new(),
-        false => format!(", {floor_why}"),
-    };
-    out.push(format!("trainee floor: {floor}{why}"));
-    out.extend(srcs.iter().flat_map(source_lines));
-    lines(out)
+    lines(report.text())
 }
 
 pub(crate) const OPS: &Ops = &[
@@ -584,10 +604,11 @@ pub(crate) const OPS: &Ops = &[
         let h = harness_of(c)?;
         let rows = json::slurp(&c.stdin_text()?, "trainee-board-pick")?;
         let gate = Gate::load()?;
+        know_rows(&gate, &rows);
         let mut refused = Vec::new();
         let pick = board_pick(&gate, h, &rows, &Ere::icase(SIZED_ERE), &mut refused);
         if let Some(file) = c.flag("--refused") {
-            let new: HashSet<String> = refused
+            let new: String = refused
                 .iter()
                 .map(|r| {
                     format!(
@@ -597,9 +618,11 @@ pub(crate) const OPS: &Ops = &[
                     )
                 })
                 .collect();
-            let mut all = std::fs::read_to_string(file).unwrap_or_default();
-            all.extend(new);
-            std::fs::write(file, all)
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(file)
+                .and_then(|mut f| f.write_all(new.as_bytes()))
                 .map_err(|e| format!("trainee-board-pick: cannot write {file}: {e}"))?;
         }
         lines(pick.map(Value::to_json).into_iter().collect())
@@ -695,12 +718,5 @@ mod tests {
                 r#"{"project":"p","key":"b"}"#
             ]
         );
-    }
-
-    #[test]
-    fn a_routed_item_is_not_pinned_to_its_route() {
-        assert!(!pinned(&v(r#"{}"#)));
-        assert!(!pinned(&v(r#"{"agent":"nim","routed":"nim"}"#)));
-        assert!(pinned(&v(r#"{"agent":"nim"}"#)));
     }
 }

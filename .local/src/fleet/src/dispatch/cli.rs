@@ -162,29 +162,6 @@ mod tests {
     }
 
     #[test]
-    fn trainee_kind_ok_passes_with_no_registry_and_refuses_a_broken_one() {
-        let s = Scratch::new("dispatch-kinds");
-        let k = s.0.join("kinds.json");
-        write(&k, r#"{"ops":{"human_only":true},"fix":{}}"#);
-        let kp = k.to_str().unwrap();
-        assert_eq!(run(&args(&["trainee-kind-ok", "--kinds", kp, "fix"])), 0);
-        assert_eq!(run(&args(&["trainee-kind-ok", "--kinds", kp, ""])), 0);
-        assert_eq!(
-            run(&args(&[
-                "trainee-kind-ok",
-                "--kinds",
-                "/nonexistent",
-                "ops"
-            ])),
-            0
-        );
-        // NEGATIVE CONTROL: human_only, and a registry that does not parse, refuse
-        assert_eq!(run(&args(&["trainee-kind-ok", "--kinds", kp, "ops"])), 1);
-        write(&k, "{broken");
-        assert_eq!(run(&args(&["trainee-kind-ok", "--kinds", kp, "fix"])), 1);
-    }
-
-    #[test]
     fn canary_idle_and_provider_hold_answer_by_exit() {
         let s = Scratch::new("dispatch-ladder");
         let none = s.0.join("none").to_string_lossy().into_owned();

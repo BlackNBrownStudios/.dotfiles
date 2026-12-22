@@ -151,7 +151,7 @@ pub(super) fn merged(n: &dyn Notes, prof: &str, args: &[&str]) -> (i32, String) 
 // A row's words and brief
 
 /// `<!--...-->` of one line, each marker whole: its text has no `>` before the closing `-->`.
-fn cut_markers(line: &str) -> String {
+pub(crate) fn cut_markers(line: &str) -> String {
     let mut out = String::new();
     let mut rest = line;
     while let Some(i) = rest.find("<!--") {

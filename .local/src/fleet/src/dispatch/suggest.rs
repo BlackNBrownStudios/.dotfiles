@@ -103,7 +103,7 @@ fn row_id(v: &Value) -> [String; 3] {
 }
 
 /// A field's text, empty for a null, a false or a missing one (jq's `// ""`).
-fn word<'a>(v: &'a Value, key: &str) -> &'a str {
+pub(super) fn word<'a>(v: &'a Value, key: &str) -> &'a str {
     v.at(key).as_str().unwrap_or("")
 }
 
@@ -288,9 +288,8 @@ impl Facts {
             add("waits on a plan");
         }
         add(word(row, "gate_wait"));
-        let title =
-            (word(row, "project") == self.board).then(|| self.keys.title(word(row, "text")));
-        if let Some(title) = title.filter(|t| self.keys.red(t) || self.routed.contains(*t)) {
+        if self.triage_queued(row) {
+            let title = self.keys.title(word(row, "text"));
             add(&match spent_on(&self.spent, title) {
                 None => "fleet-bench triage queues it".to_string(),
                 Some("") => "fleet-bench triage spent its cause: no ask holds it yet".to_string(),

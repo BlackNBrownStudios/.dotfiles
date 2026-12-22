@@ -1,5 +1,5 @@
-//! kinds.json: which kinds a trainee is offered. One rule, read by dispatch (`store trainee-kind-ok`,
-//! the floor's row filter) and by fleet-bench's nearest-promotion line, so the scorecard never names
+//! kinds.json: which kinds a trainee is offered. One rule, read by dispatch (the trainee gate,
+//! trainee_gate.rs) and by fleet-bench's nearest-promotion line, so the scorecard never names
 //! a pair the floor cannot feed.
 
 use crate::json::{self, Value};

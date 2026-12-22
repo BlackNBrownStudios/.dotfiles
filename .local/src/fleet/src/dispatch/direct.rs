@@ -20,13 +20,13 @@ const SHOWN_BAD: usize = 3; // mechanism: the paths a refusal names, enough to f
 const LAND_WAITS: i32 = 5; // mechanism: agent-land's exit when the PR waits on a second agent's review
 
 /// git, what it prints shown in the pane as the bash's was.
-fn git(words: &[&str]) -> i32 {
+pub(super) fn git(words: &[&str]) -> i32 {
     let mut w = vec!["git"];
     w.extend_from_slice(words);
     sys::shown(&w)
 }
 
-fn git_out(words: &[&str]) -> Option<String> {
+pub(super) fn git_out(words: &[&str]) -> Option<String> {
     let mut w = vec!["git"];
     w.extend_from_slice(words);
     let r = sys::read(&w, None);
@@ -47,6 +47,21 @@ pub(super) fn linked_base() -> Option<String> {
     let mut l = dirs.lines();
     let (gitdir, common) = (l.next().unwrap_or(""), l.next().unwrap_or(""));
     (!gitdir.is_empty() && !common.is_empty() && gitdir != common).then_some(head)
+}
+
+/// Put the worktree back at its base, saying so, as `verb`, when it cannot.
+pub(super) fn restore(verb: &str, base: &str) {
+    if git(&["reset", "-q", "--hard", base]) == 0 && git(&["clean", "-fdq"]) == 0 {
+        return;
+    }
+    let here = std::env::current_dir().unwrap_or_default();
+    say(
+        TOOL,
+        &format!(
+            "{verb}: could not put {} back at {base}, so wt reap leaves it",
+            here.display()
+        ),
+    );
 }
 
 /// The board's trailing tags (#pts/3 #size/s) are no part of a commit or PR title.
@@ -98,7 +113,7 @@ struct Run<'a> {
 impl Run<'_> {
     /// direct_back: the row back on claude, the note saying why (agent-queue move reads the running
     /// -> queued step as a redo on the run, which model-lane counts), and the worktree back at its
-    /// base so wt reaps it; its `direct:` stays, so no ladder run takes it again (ladder_row_why).
+    /// base so wt reaps it; its `direct:` stays, so no ladder run takes it again (row_why).
     fn back(&self, why: &str) -> i32 {
         let note = format!("note=direct run {} did not land: {why}", self.drc);
         let sent = sys::queue_quiet(sys::queue(&[
@@ -120,17 +135,7 @@ impl Run<'_> {
             );
             return 1;
         }
-        if git(&["reset", "-q", "--hard", &self.base]) != 0 || git(&["clean", "-fdq"]) != 0 {
-            let here = std::env::current_dir().unwrap_or_default();
-            say(
-                TOOL,
-                &format!(
-                    "direct-land: could not put {} back at {}, so wt reap leaves it",
-                    here.display(),
-                    self.base
-                ),
-            );
-        }
+        restore("direct-land", &self.base);
         say(
             TOOL,
             &format!(

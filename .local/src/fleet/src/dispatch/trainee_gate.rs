@@ -1,10 +1,10 @@
 //! Whether a trainee or a direct run takes a row: the gate the floor, `trainee-pool` and launch.sh's
-//! route ask (ladder_row_why and, for a trainee, its points, kind, project and the files its words
+//! route ask (row_why and, for a trainee, its points, kind, project and the files its words
 //! name). Whether a harness is open is not asked here: the ladder gate is bash's (ladder_open_why),
 //! shared with routing and the canary return.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table). Each reads the settings
-//! trainee.sh exports (trainee_env) and answers 0 for a row a run takes, else 1 with the reason:
+//! trainee.sh exports (trainee_store) and answers 0 for a row a run takes, else 1 with the reason:
 //! trainee-why [--harness H]            why no trainee takes the item on stdin, with H no candidate on that harness
 //! ladder-row-why --who W               why no ladder run of W takes the item on stdin, at tier 1 (direct_why)
 //! trainee-brief                        a trainee run's brief for the item on stdin, naming the trees it stays out of
@@ -114,25 +114,21 @@ pub(crate) fn file_ok(repo: &str, file: &str, manifests: &[String]) -> bool {
     Ere::new(r"^#!.*[/ ](ba|z)?sh([[:space:]]|$)").is_match(&String::from_utf8_lossy(&first))
 }
 
+/// The item's title and task, `sep` between them.
+fn title_task(it: &Value, sep: &str) -> String {
+    let both: Vec<String> = ["title", "task"]
+        .iter()
+        .map(|k| it.at(k))
+        .filter(|v| v.truthy())
+        .map(super::shell_text)
+        .collect();
+    both.join(sep)
+}
+
 /// Without `<!-- ... -->` id comments and without `#tags` that open a word, one in brackets or
 /// quotes too.
 fn untagged(line: &str) -> String {
-    let mut plain = String::new();
-    let mut rest = line;
-    while let Some(i) = rest.find("<!--") {
-        let body = &rest[i + 4..];
-        match body.find('>') {
-            Some(end) if body[..end].ends_with("--") => {
-                plain.push_str(&rest[..i]);
-                rest = &body[end + 1..];
-            }
-            _ => {
-                plain.push_str(&rest[..i + 4]);
-                rest = body;
-            }
-        }
-    }
-    plain.push_str(rest);
+    let plain = crate::queue::story::cut_markers(line);
     let tag = |c: char| c.is_ascii_alphanumeric() || "_/:.-".contains(c);
     let mut out = String::new();
     let mut prev: Option<char> = None;
@@ -227,7 +223,7 @@ struct Cache {
 pub(crate) struct Gate {
     /// lanes.yaml's `trainee:` block (`model-lane trainee`).
     pub conf: Value,
-    harnesses: Value,
+    pub(crate) harnesses: Value,
     harnesses_file: String,
     kinds: Kinds,
     kinds_text: Option<String>,
@@ -351,13 +347,7 @@ impl Gate {
         {
             return false;
         }
-        let text: Vec<String> = ["title", "task"]
-            .iter()
-            .map(|k| it.at(k))
-            .filter(|v| v.truthy())
-            .map(super::shell_text)
-            .collect();
-        let text = text.join(" ");
+        let text = title_task(it, " ");
         let kind = self.row_kind(&text);
         let holds = super::rowfacts::Holds {
             skip: "",
@@ -484,13 +474,7 @@ impl Gate {
                 "{repo} has no .githooks/sensitive-tokens.txt to check its words by"
             ));
         };
-        let text: Vec<String> = ["title", "task"]
-            .iter()
-            .map(|k| it.at(k))
-            .filter(|v| v.truthy())
-            .map(super::shell_text)
-            .collect();
-        let text = text.join("\n");
+        let text = title_task(it, "\n");
         for p in patterns.lines() {
             let body = p.trim_start();
             if body.is_empty() || body.starts_with('#') {
@@ -523,6 +507,34 @@ impl Gate {
         None
     }
 
+    /// Why an item with no points is not sized for a trainee: its size, else its task's #size/
+    /// tag, is no band the lane takes.
+    fn size_why(&self, it: &Value) -> Option<String> {
+        let sizes: Vec<String> = self
+            .conf
+            .at("sizes")
+            .items()
+            .iter()
+            .map(Value::text)
+            .collect();
+        let mut band = first_text(it, &["size"]).to_ascii_lowercase();
+        if band.is_empty() {
+            let size = crate::row_tags::size(&first_text(it, &["task"]));
+            if size != "XL" {
+                band = size.to_ascii_lowercase();
+            }
+        }
+        if !band.is_empty() && sizes.contains(&band) {
+            return None;
+        }
+        let or_size = if sizes.is_empty() {
+            String::new()
+        } else {
+            format!(", and no #size/ a trainee takes ({})", sizes.join(" "))
+        };
+        Some(format!("it carries no #pts/N{or_size}"))
+    }
+
     /// Why no trainee takes the item, with a harness why none on it does. A trainee (the training
     /// ladder's second rung, lanes.yaml `trainee:`) takes a row row_why lets through at the block's
     /// `tiers` and `tier3_share`, of at most `points`, or with no points, of a size band in its
@@ -531,29 +543,10 @@ impl Gate {
     /// sandbox cannot read (a host's load, a runner's CPU) or a file it cannot build (workflow
     /// yaml), and perf, ci and check rows landed 1 of 11 trainee tries to 2026-12-05 (ar-7625).
     pub(crate) fn why(&self, it: &Value, harness: Option<&str>) -> Option<String> {
-        let sizes: Vec<String> = self
-            .conf
-            .at("sizes")
-            .items()
-            .iter()
-            .map(Value::text)
-            .collect();
         let points = super::trainee::points(it);
         if points.is_none() {
-            let mut band = first_text(it, &["size"]).to_ascii_lowercase();
-            if band.is_empty() {
-                let size = crate::row_tags::size(&first_text(it, &["task"]));
-                if size != "XL" {
-                    band = size.to_ascii_lowercase();
-                }
-            }
-            if band.is_empty() || !sizes.contains(&band) {
-                let or_size = if sizes.is_empty() {
-                    String::new()
-                } else {
-                    format!(", and no #size/ a trainee takes ({})", sizes.join(" "))
-                };
-                return Some(format!("it carries no #pts/N{or_size}"));
+            if let Some(why) = self.size_why(it) {
+                return Some(why);
             }
         }
         let max = self.conf.at("points");

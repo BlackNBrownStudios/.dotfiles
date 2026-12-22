@@ -3,16 +3,14 @@
 //! pairs a route offers. Which rows a run takes is trainee_gate's; its verbs are trainee_verbs'.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! trainee-kind-ok --kinds F KIND         exit 0 when the kind registry F lets a trainee take KIND, else 1 (tests)
 //! trainee-harnesses --conf JSON           the trainee lane's harnesses, least recently started first, from the run log on stdin (trainee.sh, P215)
 //! trainee-offer --conf J --harnesses F --verdict J --runs F --n N   the candidates on stdin with the trainee pairs ahead (launch.sh, ar-10652)
 
 use super::launch::harness_map;
 use super::op::{int, item, json_of, lines, text_out, Ops};
-use crate::call::{need, Call};
+use crate::call::need;
 use crate::ere::word_char;
 use crate::json::Value;
-use crate::kinds::{kind_ok, read_kinds};
 use std::collections::{BTreeSet, HashMap};
 
 /// The item's points: its board row's now (`points`, which runnable joins from the board), else the
@@ -116,14 +114,14 @@ pub fn harnesses(conf: &Value, runs: &str) -> Vec<String> {
 
 /// A trainee's run: the task, done in its worktree and left there. The sandbox lets it neither commit
 /// nor reach the queue, gh or the human, so its diff goes to review. `trees` names the directories
-/// holding a Cargo.toml or package.json (trainee_manifests), comma-joined.
+/// holding a Cargo.toml or package.json (trainee_gate::manifests), comma-joined.
 pub fn brief(it: &Value, trees: &str) -> String {
     let trees = if trees.is_empty() {
         String::new()
     } else {
         format!(" ({trees})")
     };
-    // The review refuses a diff that touches any other file (trainee_diff_why): the third line says so
+    // The review refuses a diff that touches any other file (trainee_verbs::unbuildable): the third line says so
     // before the run, not after it (ar-5117: six rejects on 11-23 to 11-25 had edited Rust, CSS, jq,
     // an svg or a scratch json).
     format!(
@@ -187,7 +185,6 @@ pub fn offer(conf: &Value, hs: &Value, v: &Value, runs: &str, n: i64, cands: &Va
 const OFFER_FLAGS: &[&str] = &["--conf", "--harnesses", "--verdict", "--runs", "--n"];
 
 pub(crate) const OPS: &Ops = &[
-    ("trainee-kind-ok", &["--kinds"], 1, trainee_kind_ok),
     ("trainee-harnesses", &["--conf"], 0, |c| {
         lines(harnesses(&json_of(c, "--conf")?, &c.stdin_text()?))
     }),
@@ -200,12 +197,6 @@ pub(crate) const OPS: &Ops = &[
         Ok(text_out(&out.to_json()))
     }),
 ];
-
-fn trainee_kind_ok(c: &Call) -> Result<i32, String> {
-    let kind = c.words.first().map_or("", String::as_str);
-    let text = read_kinds(c.flag("--kinds").unwrap_or(""));
-    Ok(if kind_ok(text.as_deref(), kind) { 0 } else { 1 })
-}
 
 #[cfg(test)]
 mod tests {

@@ -84,13 +84,7 @@ impl RunTypes {
             return false;
         };
         let end = if end.is_empty() { "none" } else { end };
-        self.types.iter().any(|(n, t)| {
-            n == k
-                && t.at("outside_ends")
-                    .items()
-                    .iter()
-                    .any(|x| x.as_str() == Some(end))
-        })
+        self.outside_ends(k).contains(&end)
     }
 
     /// A run type's `outside_ends`: the ends that say nothing about its model.
