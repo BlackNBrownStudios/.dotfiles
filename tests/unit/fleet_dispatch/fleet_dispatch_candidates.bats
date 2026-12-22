@@ -74,9 +74,9 @@ load 'main'
   project game beta "$SANDBOX/repos/game"
   row game human 'fix crash' "- [ ] fix crash $T"
   run store_fails walk cmd_candidates
-  assert_failure
+  assert_failure 1
   run store_fails item-tier item_tier '{"project": "game", "title": "fix: x"}'
-  assert_failure
+  assert_failure 1
   assert_line 3
   assert_output --partial 'counts as tier 3'
 }

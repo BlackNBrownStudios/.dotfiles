@@ -112,10 +112,10 @@ setup_rows() {
 @test "fill: a failed walk fails the fill by name and never counts as the board drained" {
   setup_rows
   DRY=0 JUDGE_RC='' run store_fails walk promote_ready
-  assert_failure
+  assert_failure 1
   assert_equal "$(queued_slugs)" ''
   run store_fails walk cmd_fill --wake
-  assert_failure
+  assert_failure 1
   assert_output --partial 'promote: could not judge the new rows (the open rows could not all be read: agentctl logs fleet-dispatch); 0 row(s) queued'
   run store_fails walk cmd_fill --dry-run
   assert_failure 1

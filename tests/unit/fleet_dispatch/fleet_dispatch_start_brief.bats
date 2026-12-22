@@ -209,7 +209,7 @@ load 'common'
   sheet_asks
   # Verdicts that cannot be read are said and fail, never read as no held row (ar-10975); the next call asks.
   run store_fails judged-keys ask_failed_rows
-  assert_failure
+  assert_failure 1
   grep -q 'ask_failed_rows: the verdicts could not be read' "$FLEET_DISPATCH_JOURNAL" || fail "no log line"
   run ask_failed_rows
   assert_success
