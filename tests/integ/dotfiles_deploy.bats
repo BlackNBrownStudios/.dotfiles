@@ -798,6 +798,37 @@ systemd_fold() {
   assert_equal "$(cat "$HOME/.local/bin/aq")" built
 }
 
+@test "--check fails on a tracked crate link with no binary, --missing leaves it, --apply cannot repair it, and its build clears it (ar-11431)" {
+  world
+  track_symlink "$PUB" .local/bin/aq ../src/target/release/aq
+  mkdir -p "$PUB/.local/src/fleet" && printf '[[bin]]\nname = "aq"\n' >"$PUB/.local/src/fleet/Cargo.toml" && printf '[workspace]\nmembers = [\n    "fleet",\n]\n' >"$PUB/.local/src/Cargo.toml"
+  # A crate with a target/ of its own, and a link no crate in the checkout builds.
+  track_symlink "$PUB" .local/bin/own ../src/own/target/release/own
+  mkdir -p "$PUB/.local/src/own" && printf '[[bin]]\nname = "own"\n' >"$PUB/.local/src/own/Cargo.toml"
+  track_symlink "$PUB" .local/bin/dead ../src/target/release/dead
+  ln -s ../../.dotfiles/.local/bin/aq "$HOME/.local/bin/aq"
+  ln -s ../../.dotfiles/.local/bin/own "$HOME/.local/bin/own"
+  run "$DEPLOY" --check
+  assert_failure 1
+  assert_line --regexp '^  UNBUILT +public +\.local/bin/aq +the crate it links into is not built'
+  assert_line --regexp '^  UNBUILT +public +\.local/bin/own +the crate it links into is not built'
+  assert_line --regexp '^  UNBUILT +public +\.local/bin/dead +no crate in the checkout builds'
+  run "$DEPLOY" --quiet
+  assert_failure 1
+  # A pass attaches links before it builds, so --missing does not count it, and keeps the home links.
+  run "$DEPLOY" --apply --missing
+  assert_success
+  [ -L "$HOME/.local/bin/aq" ] && [ -L "$HOME/.local/bin/own" ] || fail 'a home link into an unbuilt crate link was pruned'
+  run "$DEPLOY" --apply
+  assert_failure 1
+  assert_line --partial 'unbuilt   ~/.local/bin/aq: only a build makes it run'
+  mkdir -p "$PUB/.local/src/target/release" "$PUB/.local/src/own/target/release"
+  : >"$PUB/.local/src/target/release/aq" && : >"$PUB/.local/src/own/target/release/own"
+  git -C "$PUB" rm -q --cached .local/bin/dead && rm "$PUB/.local/bin/dead"
+  run "$DEPLOY" --check
+  assert_success
+}
+
 # settling_world - the public checkout on main, three commits: base, a second file, then
 # .local/bin/aq. ~/.local/bin/aq is linked, so any tree before the last commit leaves it dangling.
 settling_world() {

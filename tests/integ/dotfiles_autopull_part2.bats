@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# dotfiles-autopull, continued from dotfiles_autopull.bats: a pre-merge build cut by its budget holds the checkout; the workspace build per member (ar-10965).
+# dotfiles-autopull, continued from dotfiles_autopull.bats: a pre-merge build cut by its budget holds the checkout; the workspace build per member (ar-10965); a merge that moves where a tool builds (ar-11431).
 
 bats_require_minimum_version 1.5.0
 
@@ -207,4 +207,92 @@ BODY
   assert_line '~: restarted tmux pane hub/hub:board on the new hub'
   assert_called 'respawn-pane -k -t %1 '
   assert_not_called 'respawn-pane -k -t %2 '
+}
+
+# moved_q -> #6691's shape: the checkout tracks .local/bin/q into the fleet crate's own target, where a built q
+# prints "old q", and origin's main moves fleet into the workspace and q's link to the workspace's target. cargo
+# is a stub that fails while $SANDBOX/cargo.fail exists and else builds the layout's own q ("new q" in the workspace); a post-merge
+# hook logs what q prints at the moment the checkout has switched.
+moved_q() {
+  export DOTFILES_DEPLOY="$REPO_ROOT/.local/bin/dotfiles-deploy" SANDBOX PUB
+  rm -rf "$PRIV" # both fixtures track f; one repo keeps the manifest free of dual ownership
+  local up="$SANDBOX/pub-up" old="$PUB/.local/src/fleet/target/release"
+  mkdir -p "$up/.local/bin" "$up/.local/src/fleet" "$HOME/.local/bin"
+  printf '[package]\nname = "fleet"\n\n[[bin]]\nname = "q"\n' >"$up/.local/src/fleet/Cargo.toml"
+  ln -s ../src/fleet/target/release/q "$up/.local/bin/q"
+  git -C "$up" add .local && git -C "$up" commit -qm 'q front' && git -C "$up" push -q origin HEAD:main
+  git -C "$PUB" pull -q --ff-only
+  mkdir -p "$old" && printf '#!/bin/sh\necho old q\n' >"$old/q" && chmod +x "$old/q"
+  ln -s ../../.dotfiles/.local/bin/q "$HOME/.local/bin/q"
+  cat >"$SANDBOX/bin/cargo" <<'STUB'
+#!/bin/sh
+[ -e "$SANDBOX/cargo.fail" ] && { echo 'error: stub'; exit 101; }
+case $CARGO_TARGET_DIR in */fleet) q='old q' ;; *) q='new q' ;; esac
+mkdir -p "$CARGO_TARGET_DIR/release" && printf '#!/bin/sh\necho %s\n' "$q" >"$CARGO_TARGET_DIR/release/q" && chmod +x "$CARGO_TARGET_DIR/release/q"
+STUB
+  mkdir -p "$PUB/.git/hooks"
+  printf '#!/bin/sh\necho "at the switch: $("$HOME/.local/bin/q" 2>&1)" >>"$NOTES_FIXTURE/calls.log"\n' >"$PUB/.git/hooks/post-merge"
+  chmod +x "$SANDBOX/bin/cargo" "$PUB/.git/hooks/post-merge"
+  q_crate "$up"
+  ln -sfn ../src/target/release/q "$up/.local/bin/q"
+  git -C "$up" add .local && git -C "$up" commit -qm 'one workspace' && git -C "$up" push -q origin HEAD:main
+}
+
+@test "a merge that moves where a tool builds has it built and in place before the checkout switches (ar-11431)" {
+  moved_q
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --index 0 '~: rebuilt q (cargo build --release)'
+  assert_line --index 1 --regexp '^~/\.dotfiles: fast-forwarded main '
+  run grep '^at the switch' "$NOTES_FIXTURE/calls.log"
+  assert_output 'at the switch: new q'
+  run "$HOME/.local/bin/q"
+  assert_output 'new q'
+  run "$DOTFILES_DEPLOY" --check
+  refute_output --partial 'UNBUILT'
+}
+
+@test "a moved tool with no build holds the checkout, whose old tool still runs, past any count of passes, until a build lands (ar-11431)" {
+  moved_q
+  local head c="$XDG_CACHE_HOME/dotfiles-autopull"
+  head=$(head_of "$PUB")
+  touch "$SANDBOX/cargo.fail"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --partial '~: cargo build of q failed (exit 101)'
+  assert_line --regexp '^~/\.dotfiles: [0-9a-f]{8} moves where these tools build and there is no build there yet, so main stays at [0-9a-f]{8} and a later pass tries again: q$'
+  assert_equal "$(head_of "$PUB")" "$head"
+  # It asks for no pass of its own: the same build would fail in a loop.
+  assert [ ! -e "$c/held" ]
+  # A build the budget cuts moves without it after 3 held passes, but never past a tool that would dangle.
+  mkdir -p "$c" && printf '3 1 %s\n' "$head" >"$c/held"
+  DOTFILES_AUTOPULL_BUILD_SECS=0 run "$PULL" --now "$PUB"
+  assert_line --partial 'so main stays at'
+  refute_line --partial 'moves without it'
+  assert_equal "$(head_of "$PUB")" "$head"
+  run "$HOME/.local/bin/q"
+  assert_output 'old q'
+  rm "$SANDBOX/cargo.fail"
+  run "$PULL" --now "$PUB"
+  assert_line --regexp '^~/\.dotfiles: fast-forwarded main '
+  run grep '^at the switch' "$NOTES_FIXTURE/calls.log"
+  assert_output 'at the switch: new q'
+}
+
+@test "a merge that moves a tool is built first even with a local file in the way, since a restore may let it through (ar-11431)" {
+  moved_q
+  merge pub v2
+  # A real local edit still refuses the merge; the old tool runs on.
+  printf 'local edit\n' >"$PUB/f"
+  run "$PULL" --now "$PUB"
+  assert_line --partial 'local files in the way: f'
+  run "$HOME/.local/bin/q"
+  assert_output 'old q'
+  # One that already landed is restored and the merge goes through, with q in place.
+  rm -rf "$PUB/.local/src/target"
+  printf 'v2\n' >"$PUB/f"
+  run "$PULL" --now "$PUB"
+  assert_line --partial 'f already matched upstream, restored from HEAD'
+  run grep '^at the switch' "$NOTES_FIXTURE/calls.log"
+  assert_output 'at the switch: new q'
 }

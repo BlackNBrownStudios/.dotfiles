@@ -170,3 +170,26 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   done < <(local_rust_tools)
   [ "$n" -gt 0 ]
 }
+
+@test "crate_target takes any crate's release build under .local, and every tracked .local/bin link serves a tracked file, a submodule or one (ar-11431)" {
+  source "$REPO_ROOT/.local/lib/crate-links.sh"
+  local t link rel subs n=0
+  for t in ../src/target/release/q ../src/fleet/target/release/q ../rust/target/release/q; do
+    crate_target "$t" || fail "$t is no crate link"
+  done
+  for t in ../src/tmux/tags.sh ../../elsewhere/target/release/q ../src/target/debug/q /x/src/target/release/q; do
+    ! crate_target "$t" || fail "$t is a crate link"
+  done
+  # A link of a shape crate_target lacks is one dotfiles-autopull never builds: a merge that brings it dangles.
+  subs=$(git -C "$REPO_ROOT" config -f .gitmodules --get-regexp '\.path$' | cut -d' ' -f2)
+  while IFS= read -r link; do
+    n=$((n + 1))
+    t=$(readlink "$REPO_ROOT/$link")
+    case $t in ../../*) continue ;; esac # another repo's file (ticket, the private overlay's)
+    crate_target "$t" && continue
+    rel=.local/${t#../}
+    grep -qxF -- "$(cut -d/ -f1-3 <<<"$rel")" <<<"$subs" && continue
+    [ -n "$(git -C "$REPO_ROOT" ls-files -- "$rel")" ] || fail "$link links $t, which is no tracked file and no crate build"
+  done < <(git -C "$REPO_ROOT" ls-files -s -- .local/bin | awk '$1 == 120000 { print $4 }')
+  [ "$n" -gt 0 ]
+}
