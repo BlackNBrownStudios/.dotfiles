@@ -19,12 +19,6 @@ pub fn text(v: &Value) -> &str {
 pub fn stamp(s: &str) -> Option<f64> {
     super::burn_scan::timestamp(s)
 }
-pub fn root(var: &str, name: &'static str) -> PathBuf {
-    std::env::var_os(var)
-        .filter(|p| !p.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| agent_core::store::path(name))
-}
 pub fn lines(path: &Path) -> Vec<Value> {
     std::fs::read(path)
         .ok()
@@ -194,8 +188,8 @@ impl Sources {
             start,
             end,
             items,
-            &root("SESS_ROOT", "sessions"),
-            &root("OUTCOMES_ROOT", "outcomes"),
+            &agent_core::store::env_dir("SESS_ROOT", "sessions"),
+            &agent_core::store::env_dir("OUTCOMES_ROOT", "outcomes"),
         )
     }
     fn registry(&mut self, start: f64, end: f64, sessions: &Path) {

@@ -227,9 +227,12 @@ pub fn report(
     cost_error: Option<&str>,
     sort: &str,
 ) -> Value {
-    let items = src::items(&src::root("AGENT_QUEUE_DIR", "queue"));
+    let items = src::items(&agent_core::store::env_dir("AGENT_QUEUE_DIR", "queue"));
     let sources = Sources::read(start, end, &items);
-    let passes = src::passes(&src::root("FLEET_SHEPHERD_DIR", "shepherd"));
+    let passes = src::passes(&agent_core::store::env_dir(
+        "FLEET_SHEPHERD_DIR",
+        "shepherd",
+    ));
     let roll = rollup(acc, cost, sort, &sources, &items, &passes);
     let context = members(acc.at("kind"))
         .iter()
