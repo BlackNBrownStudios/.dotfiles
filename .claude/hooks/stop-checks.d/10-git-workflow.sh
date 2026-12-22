@@ -59,10 +59,14 @@ lost_fence() {
 }
 
 # git_unattended <git args> -- git with nobody there to answer: a password, passphrase or host-key prompt
-# fails at once, and so does a network that connects to nothing or moves no byte for 60 s (the limit the
-# whole push once had). None of it counts a pre-push's time. The repo's own ssh command is kept.
+# fails at once, and a dead network ends the push long before the check limit: over ssh one that never opens
+# or stops answering in about 60 s, over https one that moves no byte in 60 s and one that never opens when
+# the kernel gives up on it (about 2 minutes; git has no setting for it). None of it counts a pre-push's
+# time. The ssh program is the one git would pick, in git's own order.
+# measured: a connect to github.com took at most 0.8 s over ssh and 0.05 s over https (30 each, 2026-12-22, ar-11360)
 git_unattended() {
-  local ssh=${GIT_SSH_COMMAND:-$(git config core.sshCommand || echo ssh)}
+  local ssh
+  ssh=${GIT_SSH_COMMAND:-$(git config core.sshCommand || printf %q "${GIT_SSH:-ssh}")}
   GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=false \
     GIT_SSH_COMMAND="$ssh -o BatchMode=yes -o ConnectTimeout=60 -o ServerAliveInterval=20 -o ServerAliveCountMax=3" \
     git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 "$@"
@@ -72,14 +76,17 @@ git_unattended() {
 # A failed push (offline, a moved remote branch, a pre-push that refused) is unpushed work, blocked with
 # all git printed: its last line is only "failed to push some refs". The push has no limit of its own, since
 # a pre-push takes minutes: pre-stop-checks.sh's CHECK_TIMEOUT is the one limit, and its TERM ends git and is
-# noted here, so a push it cut is reported too.
+# noted here, so a push it cut is reported too. The push runs in the background under `wait`, which that TERM
+# interrupts: a $(...) would hold the check open for as long as any child of the pre-push holds its output.
 push_item() {
-  local out sha was sv rc=0 cut=''
+  local sha was sv rc=0 cut=''
   lost_fence sync
   trap 'cut=1' TERM
-  out=$(git_unattended push -q ${4:+-u} "$1" "HEAD:refs/heads/$2" 2>&1) || rc=$?
+  git_unattended push -q ${4:+-u} "$1" "HEAD:refs/heads/$2" >&2 &
+  wait "$!" || rc=$?
+  # After a cut the trap stays: `timeout` signals the check and then its group, so a second TERM can follow.
+  [ -n "$cut" ] || trap - TERM
   if [ "$rc" -ne 0 ]; then
-    [ -z "$out" ] || printf '%s\n' "$out" >&2
     unpushed "$3, and pushing it to $1/$2 failed (git push exit $rc${cut:+, cut by the Stop check time limit after ${SECONDS}s: push it by hand})"
     return
   fi
