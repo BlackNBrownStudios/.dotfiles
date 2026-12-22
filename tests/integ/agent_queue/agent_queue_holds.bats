@@ -470,6 +470,27 @@ load 'common'
   assert_success
 }
 
+# kblab runs drop on the hub's runner, which drops the session's own ids: KBLAB_AGENT_SESSION is all that
+# tells an agent's kblab cancel from the human's click (ar-11178).
+@test "a drop kblab carried an agent session into needs --why and meets drop's guard" {
+  local s by=KBLAB_AGENT_SESSION=CLAUDE_CODE_SESSION_ID=sid-1
+  for s in typed clicked; do "$AQ" add --project game --slug "$s" --from human "chore(x): the human typed it" >/dev/null; done
+  "$AQ" add --project game --from shepherd --slug agents "chore(x): an agent's own" >/dev/null
+  for s in typed agents; do
+    run env "$by" "$AQ" drop "$s"
+    assert_failure; assert_output --partial 'from a session or script needs --why'
+  done
+  run env "$by" "$AQ" drop typed --why "a test"
+  assert_failure; assert_output --partial "typed is work the human asked for"
+  assert_equal "$("$AQ" show typed --json | jq -r .state)" queued
+  run env "$by" "$AQ" drop agents --why "a test"
+  assert_success
+  assert_equal "$("$AQ" show agents --json | jq -r .cancelled_by)" sid-1
+  # Control: agent-web's own run carries no session, so the human's click is not held.
+  run env AGENT_AUDITED=$$ "$AQ" drop clicked
+  assert_success
+}
+
 # agent-ask reads holds on every card and answer through ask-holds, which reads the header lines
 # alone: it must name exactly what list --json's tags do, and nothing from a done item.
 @test "ask-holds lists each active item held on an ask, as list --json's tags have them" {

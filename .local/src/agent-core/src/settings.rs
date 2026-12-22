@@ -12,7 +12,10 @@
 
 mod ops;
 mod ordered;
-pub use ops::{agent_session, live_rows, log, path_of_file, stale, AGENT_ENV, KBLAB_SESSION_ENV};
+pub use ops::{
+    agent_session, carried_session, live_rows, log, path_of_file, stale, AGENT_ENV,
+    KBLAB_SESSION_ENV,
+};
 
 use crate::{digits, truthy};
 use serde_json::Value;

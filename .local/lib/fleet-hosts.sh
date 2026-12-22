@@ -307,7 +307,7 @@ fleet_ssh_bound() {
 # the caller's tmux client, and the caller's queue identity only for an agent-queue command (_fh_identity).
 _fh_here() {
   local drop=(-u TMUX -u TMUX_PANE)   # a login over ssh is in no tmux client
-  [ "${1##*/}" = agent-queue ] || drop+=(-u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID)
+  [ "${1##*/}" = agent-queue ] || drop+=(-u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID -u KBLAB_AGENT_SESSION)
   if _fh_stdin; then
     env "${drop[@]}" PATH="$HOME/.local/bin:$PATH" LANG="${LANG:-C.UTF-8}" "$@"
   else
@@ -338,6 +338,7 @@ _fh_identity() {
   [ "${1##*/}" = agent-queue ] || return 0
   [ -z "${CLAUDE_CODE_SESSION_ID:-}" ] || _fh_sq "CLAUDE_CODE_SESSION_ID=$CLAUDE_CODE_SESSION_ID"
   [ -z "${AGENT_QUEUE_ITEM:-}" ] || _fh_sq "AGENT_QUEUE_ITEM=$AGENT_QUEUE_ITEM"
+  [ -z "${KBLAB_AGENT_SESSION:-}" ] || _fh_sq "KBLAB_AGENT_SESSION=$KBLAB_AGENT_SESSION"
 }
 
 # _fh_sq <args...> -> each argument in POSIX single quotes, space-separated, which sh, bash and zsh

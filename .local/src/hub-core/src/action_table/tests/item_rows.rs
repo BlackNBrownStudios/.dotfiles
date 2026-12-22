@@ -189,9 +189,19 @@ fn comment(
     gather: fn(&dyn Runner) -> Snapshot,
     kv: &[(&str, &str)],
 ) -> (Result<String, String>, Vec<String>) {
+    comment_from(|| None, state, gather, kv)
+}
+
+fn comment_from(
+    carried: fn() -> Option<String>,
+    state: &'static str,
+    gather: fn(&dyn Runner) -> Snapshot,
+    kv: &[(&str, &str)],
+) -> (Result<String, String>, Vec<String>) {
     let fake = Shown(state, RefCell::new(vec![]));
     let ctx = Ctx {
         gather,
+        carried,
         ..Ctx::new(&fake)
     };
     let r = run(&find("item-comment").unwrap(), &args(kv), false, &ctx).map_err(String::from);
@@ -224,6 +234,20 @@ fn a_comment_is_recorded_and_a_running_items_session_is_typed_it() {
     assert_eq!(
         audit_action(&find("item-comment").unwrap()),
         "item.commented"
+    );
+}
+
+/// An agent session's comment through kblab never passes as the human's, in the record or the pane.
+#[test]
+fn an_agent_sessions_comment_names_the_session() {
+    let (r, said) = comment_from(|| Some("sid-1".into()), "running", live, NOTE);
+    assert!(r.is_ok(), "{r:?}");
+    assert_eq!(
+        said,
+        [
+            "agent-queue comment a-1 -- use the new flag",
+            "agent-panel send --pane lab/%4 -- Comment from agent session sid-1 on a-1: use the new flag",
+        ]
     );
 }
 

@@ -96,12 +96,15 @@ fn words_or_stdin(words: &[String]) -> String {
     }
 }
 
-/// who: the calling session's id, else the item it works; nothing at a terminal.
+/// who: the calling session's id, else the item it works, else the session `kblab` ran this for (its
+/// runner drops the first two); nothing at a terminal or from agent-web.
 pub(crate) fn who() -> String {
-    match env("CLAUDE_CODE_SESSION_ID") {
-        s if !s.is_empty() => s,
-        _ => env("AGENT_QUEUE_ITEM"),
-    }
+    ["CLAUDE_CODE_SESSION_ID", "AGENT_QUEUE_ITEM"]
+        .into_iter()
+        .map(env)
+        .find(|s| !s.is_empty())
+        .or_else(agent_core::settings::carried_session)
+        .unwrap_or_default()
 }
 
 /// An author --by names: one word of letters, digits and `._@/:-`, a letter or digit first, no colon last.

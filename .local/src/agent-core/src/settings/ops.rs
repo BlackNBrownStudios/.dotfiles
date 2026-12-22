@@ -35,6 +35,25 @@ pub fn agent_session() -> Option<String> {
     })
 }
 
+/// Who `kblab` ran this for, when an agent session ran it (KBLAB_SESSION_ENV): what records the
+/// session as an author.
+pub fn carried_session() -> Option<String> {
+    std::env::var(KBLAB_SESSION_ENV)
+        .ok()
+        .filter(|v| !v.is_empty())
+        .map(|v| session_name(&v).to_string())
+}
+
+/// The id in an `agent_session` answer, or the variable's name when it holds only a flag
+/// (`CLAUDECODE=1`). Never empty for a value that is not, since an empty one reads as the human.
+fn session_name(v: &str) -> &str {
+    match v.split_once('=') {
+        Some((k, id)) if !id.is_empty() && (k.ends_with("_ID") || k.ends_with("_ITEM")) => id,
+        Some((k, _)) if !k.is_empty() => k,
+        _ => v,
+    }
+}
+
 impl Paths {
     /// The overrides file's dir as bash spells it: `${SETTINGS_OVERRIDES%/*}`, `.` with no slash.
     fn dir(&self) -> String {
@@ -581,6 +600,21 @@ fn glob(g: &str, s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_carried_session_is_named_by_its_id_or_its_flag_and_never_empty() {
+        for (v, name) in [
+            ("CLAUDE_CODE_SESSION_ID=sid-1", "sid-1"),
+            ("CODEX_THREAD_ID=t-1", "t-1"),
+            ("AGENT_QUEUE_ITEM=ar-1", "ar-1"),
+            ("CLAUDECODE=1", "CLAUDECODE"),
+            ("AGENT_QUEUE_ITEM=", "AGENT_QUEUE_ITEM"),
+            ("=x", "=x"),
+            ("sid-1", "sid-1"),
+        ] {
+            assert_eq!(session_name(v), name, "{v}");
+        }
+    }
 
     #[test]
     fn a_glob_takes_any_run_for_a_star() {
