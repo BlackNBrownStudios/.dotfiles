@@ -653,11 +653,12 @@ units_why() {
 # pace open (machine_why). The worker's place is in PLACE_HOST. A canary item goes to a worker whose fleet_first
 # names its class ahead of any other worker (place_host first).
 # An item whose run was OOM-killed on a host (`oom:`) is never placed there: not on that worker (place_host), and not
-# here when this machine is it (oom_here); with no other worker taking it, it waits on gate oom (ar-9741).
+# here when this machine is it (oom_here); with no other worker taking it, it waits on gate oom (ar-9741), and the
+# human is asked once when no worker ever will (oom_ask, oom_answered; ar-11286).
 # PICK_FULL is 1 when units alone held them all. On the trainee floor the items are only the floor's, so
 # PICK_WHY says the floor's item waits, not every queue item.
 pick_item() {
-  local items="$1" it why need free host mwhy='' mread=0 uwait=0 held=() waits="every queue item waits" reserved=''
+  local items="$1" it why need free host cleared mwhy='' mread=0 uwait=0 held=() waits="every queue item waits" reserved=''
   local HOST_AGENT_IT='' HOST_AGENT_IS='' ACCT_ROWS='' ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0 ACCT_RC=0 cwhy mhit=0 chit=0 cread=0 cwords='' cause kind causes='' workers
   workers=$(probed_workers)
   [ -z "$workers" ] || acct_room || ACCT_RC=$?   # in this shell: with fleet workers, the account room each item's route reads (host_agent) a pick
@@ -668,12 +669,14 @@ pick_item() {
     [ -n "$it" ] || continue
     need=$(dispatch_store item-units <<<"$it")
     host='' why='' uwait=0 cause='run units' kind=units HOST_AGENT_IT=''
+    ! { oom_here "$it" && cleared=$(oom_answered "$it" </dev/null); } || it=$cleared   # the human answered its oom ask
     [ -z "$workers" ] || { HOST_AGENT_IS=$(host_agent "$it"); HOST_AGENT_IT=$it; }   # read once: with fleet workers place_ahead, place_host last and pick_holds each ask it
     # With no fleet worker the gate read this machine's pace, except the trainee floor's (TRAINEE_GATE), so a trainee start reads it here either way.
     if host=$(place_ahead "$it"); then :
     elif ! oom_here "$it" && [ "$need" -le "$free" ] && holder_takes "$it" "$need" && { { [ -z "$workers" ] && [ "${TRAINEE_PASS:-0}" = 0 ]; } || { [ "$mread" = 1 ] || { mwhy=$(machine_why); mread=1; }; [ -z "$mwhy" ]; }; }; then
       host=''   # no worker but the workstation takes it, or each is full or held: it starts here
-    elif host=$(place_host "$it" last) || oom_here "$it"; then [ -n "$host" ] || why="its run was OOM-killed on $FLEET_HOST, and no other fleet worker takes it (agent-queue set $(jq -r .slug <<<"$it") oom= clears it)" cause='oom-killed here' kind=oom   # the workstation, a worker while another peer holds the lease, goes last; with none, an item OOM-killed here waits
+    elif host=$(place_host "$it" last) || oom_here "$it"; then   # the workstation, a worker while another peer holds the lease, goes last; with none, an item OOM-killed here waits
+      [ -n "$host" ] || { why="its run was OOM-killed on $FLEET_HOST, and no other fleet worker takes it (agent-queue set $(jq -r .slug <<<"$it") oom= clears it)" cause='oom-killed here' kind=oom; oom_ask "$it" </dev/null; }
     elif why=$(units_why "$it" "$need" "$free"); then uwait=$(( need > free ? 1 : 2 ))   # 2: this machine's memory, which no unit reserved for it frees
     elif cwhy=$(lease_why "$it" -) && [ -n "$cwhy" ]; then why="$mwhy, and $cwhy"; mhit=$(( mhit + 1 )) cause='machine pace' kind=machine
     else why="$mwhy, and no fleet worker takes it"; mhit=$(( mhit + 1 )) cause='machine pace' kind=machine

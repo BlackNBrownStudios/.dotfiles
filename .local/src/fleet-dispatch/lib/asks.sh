@@ -47,6 +47,41 @@ ask_stuck() {
   echo "ask $id"
 }
 
+# oom_ask <item json> -- pick_item holds the item on gate oom (oom_here). Once no other worker ever takes it (host_takers
+# names none outside its oom:; one only full takes it later), one ask, and the item waits queued on it (queue_on_ask, never
+# its board row, which would drop oom:). An approval, as the judge answers a gate ask itself and nobody would see the wait;
+# oom_answered acts on the answer. Nothing on a dry or trainee pass, or when the asks cannot be read (ar-11286).
+oom_ask() {
+  local slug name a it oom
+  [ "$DRY" = 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ] || return 0   # mechanism: a dry run's and the trainee floor's own marks
+  IFS=$'\x1f' read -r slug oom < <(jq -r '[.slug, .oom // ""] | join("\u001f")' <<<"$1")
+  while read -r name; do [[ -z "$name" || " $oom " == *" $name "* ]] || return 0; done < <(host_takers "$1")
+  a=$(item_ask "$slug" "$1") || return 0
+  if [ -z "$a" ]; then
+    ask_stuck "$slug" "$1" 'oom-killed here' "Queue item $slug was OOM-killed on $FLEET_HOST and no other worker takes it: run it there again?" \
+      "its run was OOM-killed on $FLEET_HOST, and no other fleet worker takes it. Either answer clears its oom: mark and starts a session on it here: retry works it again, so it can be OOM-killed again; close has that session close it." approval >/dev/null || return 0
+    it=$(agent-queue show "$slug" --json 2>/dev/null) && a=$(item_ask "$slug" "$it") && [ -n "$a" ] || return 0
+    logline "queue item $slug: OOM-killed on $FLEET_HOST and no other worker takes it, ask ${a%%=*}"
+  fi
+  queue_on_ask "$slug" "$(jq -r '.tags // ""' <<<"${it:-$1}")" "$a" queued || say "queue item $slug: ask ${a%%=*} is filed, but the item was not queued on it"
+}
+
+# oom_answered <item json> -> the item without oom: and ask:, once its oom_ask is answered and the item has not gone back
+# to the queue since (a later OOM kill asks anew): the answer is what clears the mark, else the retried item waits on gate
+# oom again. Its `ask:<id>` tag stays, so the next brief carries the decision (ask_decisions). Fails, changing nothing,
+# for any other ask, one unanswered or unread, or a dry pass.
+oom_answered() {
+  local slug id rq ask at
+  [ "$DRY" = 0 ] || return 1
+  IFS=$'\x1f' read -r slug id rq < <(jq -r '[.slug, .ask // "", .requeued // ""] | join("\u001f")' <<<"$1")
+  [ -n "$id" ] && ask=$(ask_show "$id") && grep -qx 'status: answered' <<<"$ask" &&
+    grep -q '^blocker: fleet-dispatch/.*:oom-killed-here$' <<<"$ask" &&
+    at=$(date -d "$(sed -n '/^answered_at: /{s///p;q;}' <<<"$ask")" +%s 2>/dev/null) &&
+    { [ -z "$rq" ] || [ "$(date -d "$rq" +%s 2>/dev/null || echo 0)" -le "$at" ]; } || return 1
+  agent-queue set "$slug" oom= ask= >/dev/null 2>&1 || return 1
+  jq -c 'del(.oom, .ask)' <<<"$1"
+}
+
 # The choice a merge ask offers; merge_approved reads approve alone as the go.
 MERGE_OPTS='approve=a lander merges the PR as it stands at this head|hold=it stays parked: merge it yourself, or say what to change'
 
