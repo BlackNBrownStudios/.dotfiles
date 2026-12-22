@@ -1413,7 +1413,7 @@ gm_ids() { notes board --json --waiting | jq -r --arg s "$1" '[.[$s][]?.id] | jo
 # pass ran release-waiting.
 @test "end to end: pull-after queues the phase gated on the closed row out of Waiting, and leaves there a later phase and a later release's row" {
   real_notes_game
-  printf '# M\n\n## Phases\n\n- [ ] P1 fix(menu): the back button\n- [ ] P2 feat(menu): the settings page (after 1)\n- [ ] P3 feat(menu): the sound page (after 2)\n' >"$SANDBOX/menu.md"
+  printf '# M\n\n## Phases\n\n- [ ] P1 fix(menu): the back button\n- [ ] P2 feat(menu): the settings page (after 1; needs the button)\n- [ ] P3 feat(menu): the sound page (after 2; needs the settings page)\n' >"$SANDBOX/menu.md"
   run "$AQ" add --plan "$SANDBOX/menu.md" --project game --phase P1,P2,P3 --repeat --from shepherd --priority low
   assert_success
   assert_line --partial '-> game:gm-2 (#after/gm-1)'
