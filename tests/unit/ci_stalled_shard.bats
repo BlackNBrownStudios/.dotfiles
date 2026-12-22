@@ -32,7 +32,8 @@ case "\$1 \$2 \$3 \$4" in
   *) echo "unexpected gh \$*" >&2; exit 1 ;;
 esac
 EOF
-  printf '%s\n' '#!/bin/bash' 'echo "sleep $1"' >"$d/bin/sleep"
+  # On stderr: the step captures the stdout of the read it waits in.
+  printf '%s\n' '#!/bin/bash' 'echo "sleep $1" >&2' >"$d/bin/sleep"
   printf '%s\n' '#!/bin/bash' 'CUT=$1 exec "${@:2}"' >"$d/bin/timeout"
   chmod +x "$d/bin/gh" "$d/bin/sleep" "$d/bin/timeout"
   : >"$d/out"
