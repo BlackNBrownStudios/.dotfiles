@@ -12,10 +12,10 @@ mod tests;
 const DAY: f64 = 86_400.0;
 
 /// When a row is final and when its rework window has passed, in days after its last update.
-struct When {
-    now: f64,
-    days: f64,
-    verify_days: f64,
+pub(super) struct When {
+    pub now: f64,
+    pub days: f64,
+    pub verify_days: f64,
 }
 
 /// `due-rows SEEN ALL LANDED --now N --days N --vdays N`: SEEN is the newest outcome row of each
@@ -37,7 +37,13 @@ pub fn op(c: &Call) -> Result<i32, String> {
 /// last row said (prior_class, prior_system, prior_harness, prior_landed) and `queue_landed`, the PRs
 /// the queue credits the session with. A session id on two lines (it moved project mid-life) takes the
 /// newest Stop. A line that is no JSON is skipped.
-fn due_rows(text: &str, seen: &[Value], all: bool, landed: &Value, when: &When) -> Vec<Value> {
+pub(super) fn due_rows(
+    text: &str,
+    seen: &[Value],
+    all: bool,
+    landed: &Value,
+    when: &When,
+) -> Vec<Value> {
     let seen: HashMap<&str, &Value> = seen
         .iter()
         .filter_map(|r| Some((r.at("session_id").as_str()?, r)))

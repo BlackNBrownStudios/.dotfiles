@@ -59,7 +59,7 @@ impl Ledger {
     }
 
     /// The one old -> new slug map of fleet-bench: each owner/repo of `slugs` the ledger does not
-    /// list that moved (`fleet-forge moved`) to one it lists, under its lowercased old slug. A record
+    /// list that moved (`crate::moved`) to one it lists, under its lowercased old slug. A record
     /// keeps its repo's slug at the time, and a moved repo's old slug is in no list
     /// (Kblack0610/.dotfiles became kblack0610-lab/.dotfiles on 2026-12-08, then
     /// BlackNBrownStudios/.dotfiles). A repo that did not move, a failed read, an unreadable list,

@@ -13,7 +13,6 @@
 # The forge rules (forge_*, so_forgejo_hosts, so_forge_remote) are one-line calls of
 # fleet-forge (fleet_forge), found beside this file, so they answer only where it is sourced from disk,
 # never from text sent to a worker.
-# And the one rule for where a moved GitHub repo lives now, repo_moved (fleet-bench, session-outcomes).
 # And the one reader of a checkout's place in its repo: main_checkout (its main checkout, the same
 # from a linked worktree) and is_linked_checkout (whether it is a linked worktree). tmux/worktree.sh
 # (wt_main_repo, wt_is_linked), tmux/worlds.sh, agent-ask, dotfiles-autopull, fleet-bench,
@@ -134,12 +133,6 @@ fleet_forge() (
 # unbuilt). A tool that steers by many forge answers checks it once first (fleet-dispatch, the canary
 # matrix), so an unbuilt client stops the tool rather than reading as "not Forgejo".
 forge_ready() { fleet_forge hosts >/dev/null; }
-
-# repo_moved <owner/repo> [listed] -> the slug GitHub answers now for a repo that moved (renamed or
-# transferred); rc 1 when it did not move (or GitHub has no such repo), rc 2 when GitHub cannot be
-# read and no kept move answers. [listed] is a JSON array of lowercased slugs that ends the walk. The
-# one move rule, its cache and its readers: .local/src/fleet/src/moved.rs.
-repo_moved() { fleet_forge moved "$@"; }
 
 # forge_marked <checkout> -- exit 0 when the checkout commits the mirror workflow, the marker that
 # says Forgejo is the repo's canonical forge (home-config), whether or not failover is on: in its
