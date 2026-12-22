@@ -122,9 +122,9 @@ fn named_outcomes(c: &Call, items: &[Value], subagents: Option<i64>) -> Result<V
         // jq reads a bad byte as U+FFFD; so does this.
         for r in json::stream(&String::from_utf8_lossy(&line)) {
             let (r, _) = r.map_err(|_| Fail::Read(format!("{f}: not JSON")))?;
-            let ran = subagents.is_some_and(|t| models::subagent_runs(&r, t).next().is_some());
-            let sid = r.at("session_id").as_str();
-            let Some(s) = sid.filter(|s| ran || named.contains(s)) else {
+            let ran = |t| models::subagent_runs(&r, t).next().is_some();
+            let keep = |s: &&str| named.contains(s) || subagents.is_some_and(ran);
+            let Some(s) = r.at("session_id").as_str().filter(keep) else {
                 continue;
             };
             kept.push((s.to_string(), r));
@@ -163,9 +163,7 @@ fn json_op(c: &Call) -> Result<(), Fail> {
     let (days, escape_days) = (num("--days")?, num("--escape-days")?);
     let items = cut_items(c)?;
     let (by, now) = (c.flag("--by").unwrap_or(""), whole(c, "--now")?);
-    let since = now - (days.as_f64().unwrap_or(0.0) as i64) * 86400;
-    let roles = by.split(',').any(|b| b == "role");
-    let outcomes = named_outcomes(c, &items, roles.then_some(since))?;
+    let outcomes = named_outcomes(c, &items, models::subagents_since(by, now, &days))?;
     let sessions = first_or_empty(c, "--sessions")?;
     let (lane_log, voids) = (
         text_or_empty(c, "--lane-log")?,

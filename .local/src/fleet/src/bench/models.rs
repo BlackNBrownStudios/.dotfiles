@@ -529,6 +529,18 @@ fn run_rows<'a>(
         .collect()
 }
 
+/// The epoch the `days` window ending at `now` starts at.
+fn window_start(now: i64, days: &Value) -> i64 {
+    now - (days.as_f64().unwrap_or(0.0) as i64) * 86400
+}
+
+/// Since when a report split `by` counts subagent runs: only by role, and not by class, which no
+/// run carries.
+pub fn subagents_since(by: &str, now: i64, days: &Value) -> Option<i64> {
+    let split = |k: &str| by.split(',').any(|b| b == k);
+    (split("role") && !split("class")).then(|| window_start(now, days))
+}
+
 /// The subagent runs an outcome row lists that started since `since`.
 pub fn subagent_runs(row: &Value, since: i64) -> impl Iterator<Item = &Value> {
     let runs = row.at("subagent_runs").items().iter();
@@ -538,14 +550,14 @@ pub fn subagent_runs(row: &Value, since: i64) -> impl Iterator<Item = &Value> {
     })
 }
 
-/// Split by role and not by class, how many subagent runs of the window each pair has beyond the ones `rs` holds, the role being the
-/// agent type (roles.md rule 1): a run also logged by `model-lane log --role <type>` counts once,
+/// How many subagent runs of the window each pair has beyond the ones `rs` holds, the role being the
+/// agent type (roles.md rule 1), none unless `subagents_since` counts them: a run also logged by `model-lane log --role <type>` counts once,
 /// whatever lane it was logged in. A run with no type is `_unscoped`, and no logged run is matched to it.
-fn subagent_pairs(ctx: &Ctx, rs: &[Run], since: i64) -> BTreeMap<Pair, usize> {
+fn subagent_pairs(ctx: &Ctx, rs: &[Run], i: &Inputs) -> BTreeMap<Pair, usize> {
     let mut out = BTreeMap::new();
-    if !ctx.rl || ctx.cl {
+    let Some(since) = subagents_since(i.by, i.now, i.days) else {
         return out;
-    }
+    };
     let h = &ctx.rt.default;
     let mut seen: BTreeMap<(String, Option<&str>), usize> = BTreeMap::new();
     for run in ctx.o.values().flat_map(|row| subagent_runs(row, since)) {
@@ -630,7 +642,7 @@ fn ran(items: &[Value]) -> impl Iterator<Item = &Value> {
 
 pub fn models_json(i: &Inputs) -> Result<Value, String> {
     let bys: Vec<&str> = i.by.split(',').collect();
-    let since = i.now - (i.days.as_f64().unwrap_or(0.0) as i64) * 86400;
+    let since = window_start(i.now, i.days);
     let runs = lane_runs(i.lane_log);
     let rix: HashMap<String, &Value> = runs.iter().map(|r| (id_key(r), r)).collect();
     let ctx = Ctx {
@@ -668,7 +680,7 @@ pub fn models_json(i: &Inputs) -> Result<Value, String> {
     let rs = run_rows(i, &runs, &voided(i.voids), &irole, since);
     let firsts = first_rated(&rs);
     let both: Vec<&It> = done.iter().chain(&ret).copied().collect();
-    let subagents = subagent_pairs(&ctx, &rs, since);
+    let subagents = subagent_pairs(&ctx, &rs, i);
     let cells = Cells {
         subagents: &subagents,
         done: &done,

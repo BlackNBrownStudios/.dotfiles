@@ -220,9 +220,7 @@ queue_section() {
 # _unscoped is an item with neither, never a role guessed from its title. With role, redo counts the
 # runs of that role: a run of an item in the window takes the item's own role, so an item and its redo
 # never split across two rows; a run of no item in the window takes the role it logged, else _unscoped.
-# With role and no class, each subagent run of the window an outcome row lists (`subagent_runs`) is in runs
-# under its agent type, once when model-lane logged it too; its cost is its session's, so a row of only
-# those has a null cost.
+# With role and no class, runs also counts the subagent runs of the window (`subagent_pairs` in models.rs).
 # lane is the model-lane lane the item's run logged under (the
 # run its lane_run= names; unrouted when it has none), so a lane's trial candidate is scored on its
 # own lane's landings; with lane alone, redo counts the runs of that lane. This is the evidence a
@@ -270,7 +268,7 @@ models_section() {
     cols="Class | " ;;
   esac
   case ",$by," in *,role,*)
-    echo "Role is the system the item's board row is scoped to (\`fix(ci)\` is ci), stamped on its sessions' outcome rows by \`agentctl-session-outcomes\`, else the role \`model-lane log --role\` recorded on its run (a subagent's agent type, a runner's conf); _unscoped is an item with neither. Redo counts the runs of that role: a run of an item in the window takes the item's role, any other the role it logged. Runs counts those and each subagent run of the window under its agent type, from its session's outcome row, so a run shows once \`agentctl-session-outcomes\` has observed the session; its cost is in that session's, so a row of only subagent runs has none."
+    echo "Role is the system the item's board row is scoped to (\`fix(ci)\` is ci), stamped on its sessions' outcome rows by \`agentctl-session-outcomes\`, else the role \`model-lane log --role\` recorded on its run (a subagent's agent type, a runner's conf); _unscoped is an item with neither. Redo counts the runs of that role: a run of an item in the window takes the item's role, any other the role it logged. Runs (left out when split by class too) counts those and each subagent run of the window under its agent type, from its session's outcome row, so a run shows once \`agentctl-session-outcomes\` has observed the session; its cost is in that session's, so a row of only subagent runs has none."
     echo
     cols="${cols}Role | " ;;
   esac

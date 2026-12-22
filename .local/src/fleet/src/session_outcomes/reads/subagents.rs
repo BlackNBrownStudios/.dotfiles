@@ -3,8 +3,10 @@
 
 use super::walk;
 use crate::json::{self, Value};
-use std::io::{BufRead, BufReader, Error, ErrorKind};
-use std::path::{Path, PathBuf};
+use crate::jsonl;
+use std::io::ErrorKind;
+use std::ops::ControlFlow;
+use std::path::Path;
 
 /// Each run under `dir` that a model answered, by when it first did. `type` is the agent type Claude Code
 /// wrote beside the transcript, null when it wrote none; the model is the one that answered, since the
@@ -28,32 +30,26 @@ pub(super) fn runs(dir: &Path) -> Result<Value, String> {
     Ok(Value::Arr(runs))
 }
 
-fn unread(f: &Path, e: &Error) -> String {
-    format!("{}: unreadable ({e})", f.display())
-}
-
 /// The model and time of the first answer; none for a run cut off before one. `<synthetic>` is Claude
 /// Code's own record of an API error.
-fn answered(f: &PathBuf) -> Result<Option<(Value, Value)>, String> {
-    let file = match std::fs::File::open(f) {
-        Ok(file) => file,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(unread(f, &e)),
-    };
-    for line in BufReader::new(file).split(b'\n') {
-        let line = line.map_err(|e| unread(f, &e))?;
-        let Some(r) = json::parse(&String::from_utf8_lossy(&line)) else {
-            continue;
-        };
+fn answered(f: &Path) -> Result<Option<(Value, Value)>, String> {
+    let mut first = None;
+    let read = jsonl::lines(f, |line| {
+        let r = json::parse(line).unwrap_or(Value::Null);
         let model = r.at("message").at("model");
         let real = model
             .as_str()
             .is_some_and(|m| !m.is_empty() && !m.starts_with('<'));
-        if real && r.at("type").as_str() == Some("assistant") {
-            return Ok(Some((model.clone(), r.at("timestamp").clone())));
+        if !real || r.at("type").as_str() != Some("assistant") {
+            return ControlFlow::Continue(());
         }
+        first = Some((model.clone(), r.at("timestamp").clone()));
+        ControlFlow::Break(())
+    });
+    match read {
+        Err(_) if !f.exists() => Ok(None),
+        read => read.map(|()| first),
     }
-    Ok(None)
 }
 
 fn agent_type(transcript: &Path) -> Result<Value, String> {
@@ -61,6 +57,6 @@ fn agent_type(transcript: &Path) -> Result<Value, String> {
     match std::fs::read_to_string(&meta) {
         Ok(text) => Ok(json::parse(&text).map_or(Value::Null, |m| m.at("agentType").clone())),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(Value::Null),
-        Err(e) => Err(unread(&meta, &e)),
+        Err(e) => Err(format!("{}: {e}", meta.display())),
     }
 }
