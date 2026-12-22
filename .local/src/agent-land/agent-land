@@ -677,14 +677,10 @@ if [ -n "$plan$phase" ]; then
   # plan's rows all belong to the canonical plan it names; the stub's own line is ticked beside it.
   IFS=$'\t' read -r canon _ < <(plan_pointer "$plan") || true
   [ -z "${canon:-}" ] || { stub="$plan"; plan="$canon"; echo "plan: $stub is a pointer stub; its phases are in $plan"; }
-  # Checked before the merge, so a bad phase name cannot leave a merged PR half recorded. With no open line, one ticked
-  # with this PR counts: the item's close ticks it, and a run that failed after the close is run again (plan_tick).
-  n=$(P="- [ ] $phase" PR="${pr##*[!0-9]}" awk '{ open = $0; sub(/^- \[x\]/, "- [ ]", open) }
-    index(open, ENVIRON["P"]) != 1 { next }
-    open == $0 { n++; next }
-    $0 ~ ("#" ENVIRON["PR"] "([^0-9]|$)") { t++ }
-    END { print n ? n : t + 0 }' "$plan")
-  [ "$n" -eq 1 ] || die "plan: $n unchecked lines start with \"- [ ] $phase\", need exactly 1"
+  # Checked before the merge, so a bad phase name cannot leave a merged PR half recorded. A line this PR ticked already
+  # passes: the item's close ticks it, and a run that failed after the close is run again.
+  n=$(P="- [ ] $phase" awk 'index($0, ENVIRON["P"]) == 1 { n++ } END { print n + 0 }' "$plan")
+  [ "$n" -eq 1 ] || { [ "$n" -eq 0 ] && plan_ticked "$plan" "$phase"; } || die "plan: $n unchecked lines start with \"- [ ] $phase\", need exactly 1"
 fi
 landed_phases
 
