@@ -846,16 +846,16 @@ fn settle_after(s: &Setting, slug: &str) {
 /// events.rs; cmd_pull_after promotes them behind the same gates and room a pass checks and starts the urgent
 /// and high ones), so a row that waits on this one (an add --after its row id, a phase kept on its row) takes
 /// the slot the closing session frees and waits for no timed pass; a phase queued as an item is released by its
-/// own after: instead. An item with no row has nothing waiting on it there. AGENT_QUEUE_START=0 (the shepherd's
-/// idle close) still pulls, queueing the rows and starting none (2026-11-21: ar-4357 sat 10h behind ar-4356,
-/// which the shepherd closed with the pull skipped and a fleet cap kept a pass from filling it). Runs with the
-/// lock gone.
+/// own after: instead. An item with no row, or a hand-written row keyed by its text, which no #after/ tag can name,
+/// has nothing waiting on it there. AGENT_QUEUE_START=0 (the shepherd's idle close) still pulls, queueing the rows
+/// and starting none (2026-11-21: ar-4357 sat 10h behind ar-4356, which the shepherd closed with the pull skipped and
+/// a fleet cap kept a pass from filling it). Runs with the lock gone.
 fn pull_after(s: &Setting, dest: &Path) {
     let row = hold::item_row(&dest.to_string_lossy());
-    if row.is_empty() {
+    let id = row.split_once(':').map_or(row.as_str(), |(_, id)| id);
+    if id.is_empty() || !events::plain(id) {
         return;
     }
-    let id = row.split_once(':').map_or(row.as_str(), |(_, id)| id);
     let queue_only = !matches!(env("AGENT_QUEUE_START").as_str(), "" | "1");
     let pull = Ask::Pull {
         id: id.into(),

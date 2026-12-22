@@ -61,7 +61,7 @@ fn read(text: &str) -> Option<Ask> {
 
 /// One plain file name that is no dotfile: a row key of another shape is a hand-written row's text, which
 /// no `#after/` tag can name.
-fn plain(name: &str) -> bool {
+pub(super) fn plain(name: &str) -> bool {
     !name.starts_with('.')
         && name
             .chars()
