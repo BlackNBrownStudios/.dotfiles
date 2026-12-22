@@ -514,7 +514,7 @@ started_epochs() {
 # counts too (its event's why opens origin=resume): a restored session boots and loads like a new one. A dry run
 # writes no event, so its own would-starts count instead, and it stops where the real pass would; so do the
 # picks of a start_items round not yet launched (START_PENDING).
-# When the pace judges the cores busy now (reads_busy), a start counts only until that reading
+# When the pace judges the cores busy now (pace_readings), a start counts only until that reading
 # shows it: the busy reading averages the CPU over its last <span> seconds, so a start <age> seconds
 # old is in it for age/span of its load, and counts the rest (1 - age/span), nothing once older than
 # the span. Counted whole for the window on top of the busy reading it was counted twice, and the
@@ -527,7 +527,7 @@ pending_load() {
   now=$(date +%s)
   eps=$(started_epochs "$now") || { echo "pending_load: $(record_unread), so the starts of the last ${WAKE_SETTLE_MIN} min are unknown" >&2; return 1; }
   read -r busy span < <(cpu_busy "$cores") || true
-  if reads_busy "${busy:-}"; then decay=1; fi
+  ! pace_readings "${busy:-}" >/dev/null || decay=1
   local pend=${START_PENDING:-0}   # mechanism: the picks of a start_items round not yet launched, a count
   pend=$(( pend + ${LAUNCHING_N:-0} ))   # mechanism: a kick serve's launches still running (kick_serve), a count
   # The epochs may be the command's shared read (record_read), taken before now: the window is cut again here.
@@ -567,32 +567,23 @@ cpu_busy() {
     END { if (got && n[2] > t) printf "%.1f %d\n", (n[1] - b) / (n[2] - t) * c, now - ts }' "$DISPATCH_CPU_SAMPLES" 2>/dev/null
 }
 
-# reads_busy <busy cores> -> true when this machine's pace judges the cores busy, not the 1-min load: busy is
-# the lower reading and the 15-min load is within the pace of every CPU. Load average is the whole machine's,
-# so it is judged over every CPU, not the cpu_set the pace starts into, as NodeLoadHigh judges it. A 15-min
-# load over that is no spike: starts admitted on the busy reading's dips between build bursts held
-# razer-laptop over the alert line (ar-11107, 2026-12-22: 39 sessions started there in 80 min).
-reads_busy() {
-  [ -n "$1" ] || return 1
-  awk -v b="$1" -v c="$(env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc --all)" -v m="$MAX_LOAD" 'b + 0 < $1 + 0 && $3 + 0 <= m * c { ok = 1 } END { exit !ok }' "$DISPATCH_LOADAVG" 2>/dev/null
+# pace_readings <busy cores> -> "<load> <load1> <busy> <load15>" ("-" for one unread), exit 0 when this
+# machine's pace judges the cores busy rather than the 1-min load: `store pace-load` (dispatch/pace.rs) holds
+# the rule, over every CPU for the 15-min load, since load average is the whole machine's.
+pace_readings() {
+  dispatch_store pace-load --max "$MAX_LOAD" --cpus "$(env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc --all)" --loadavg "$DISPATCH_LOADAVG" "$1"
 }
 
-# pace_load <cores> -> "<load> <load1> <busy> <load15>": the load this machine's pace judges, the cores busy
-# now (cpu_busy) or the 1-min load average (reads_busy), then each reading ("-" for one unread). Load
+# pace_load <cores> -> pace_readings over the cores busy now (cpu_busy): the load this machine's pace judges. Load
 # average lags a spike by minutes and counts threads blocked in the kernel, which use no CPU: on
 # 2026-11-17 the 0.9 pace held 150+ runnable items for an hour with the CPU 66% idle (ar-2851). The busy
 # reading covers that only while the 15-min load is within the pace: a longer hold of that kind holds this
 # machine, where NodeLoadHigh reports it too, and the workers take the items. A CPU at the pace, or waiting
 # on its disks, reads busy too, and fleet-assess's HOLD still judges load average alone.
 pace_load() {
-  local load1 load15 busy
-  read -r load1 _ load15 _ 2>/dev/null <"$DISPATCH_LOADAVG" || true
-  busy=$(cpu_busy "$1"); busy=${busy%% *}
-  if reads_busy "$busy"; then
-    echo "$busy ${load1:--} $busy ${load15:--}"
-  else
-    echo "${load1:-0} ${load1:--} ${busy:--} ${load15:--}"
-  fi
+  local busy
+  busy=$(cpu_busy "$1")
+  pace_readings "${busy%% *}"
 }
 
 # load_why -> why this machine's load holds a start, or nothing. Every start reads it: no floor goes past it
