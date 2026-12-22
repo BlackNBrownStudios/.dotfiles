@@ -349,7 +349,7 @@ probe_hosts() {
   fig=$(for name in $(probed_workers); do printf '%s\n' "${mem[$name]:-}"; done | dispatch_store mem-figure --settle "$(( WAKE_SETTLE_MIN * 60 ))")
   for name in "${!HOST_PROBE[@]}"; do HOST_ROOM[$name]=$(host_room "$name" "${mem[$name]:-}" "$fig"); done
   # This machine's row holds its own memory's room, read as a start here reads it (holder_room), whether the roster lists it or not.
-  [ -n "${1:-}" ] || HOST_ROOM[$FLEET_HOST]=$(holder_room)
+  [ -n "${1:-}" ] || own_row
 }
 
 # host_room <name> <mem section> <fleet kB> -> "<slots> <young> <memory share %> <sessions|-> <why>" after a probe
@@ -647,7 +647,8 @@ place_host() {
 # Before it, a cached verdict was routed against here and dropped before its fresh one could move it, so with razer-laptop
 # holding the lease (no codex login) no codex item left it (ar-11070); placement by a fresh verdict was ar-10376.
 route_place() {
-  local it=$1 h m pwhy host at='' ok=0 w slug cands movable=0 why=() from=${PLACE_HOST:-${FLEET_HOST:-this machine}} SELF_PACE=''
+  local it=$1 h m pwhy host at='' ok=0 w slug cands movable=0 why=() from=${PLACE_HOST:-${FLEET_HOST:-this machine}}
+  local SELF_PACE=''
   route "$it" "$2" || return
   cands=$ROUTE_CANDS
   [ -n "$(probed_workers)" ] && [ "${TRAINEE_PASS:-0}" = 0 ] && { [ -n "${PLACE_HOST:-}" ] || [ -n "$(host_agent "$it")" ]; } && movable=1   # mechanism: the trainee floor's own mark
