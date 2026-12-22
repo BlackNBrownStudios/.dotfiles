@@ -17,6 +17,7 @@ use super::rows::{s, tostring, tsv};
 use super::sys::{self, cmd, now};
 use super::Ctx;
 use crate::json::{values, Value};
+use crate::queue;
 use std::path::PathBuf;
 
 fn word_byte(b: u8) -> bool {
@@ -313,7 +314,7 @@ impl Shared<'_> {
         if let Some(i) = self.item(slug) {
             return Some(i);
         }
-        let a = sys::run(cmd(&["agent-queue", "list", "--json", "--state", "active"]));
+        let a = sys::tool(queue::TOOL.call(&["list", "--json", "--state", "active"]));
         if a.rc == 0 && !a.out.is_empty() {
             self.active = values(&a.out);
         }
@@ -489,8 +490,7 @@ impl Shared<'_> {
     /// File an owner for a test no record owns: an item of its project.
     fn file(&self, test: &str, reason: &str) -> Result<String, String> {
         let cm = class_method(test);
-        let r = sys::run_both(cmd(&[
-            "agent-queue",
+        let r = sys::tool_both(queue::TOOL.call(&[
             "add",
             "--priority",
             "high",
@@ -527,8 +527,7 @@ impl Shared<'_> {
 
 /// Retask a queued item with `line` after its task; its output when refused.
 fn edit(slug: &str, it: &Value, line: &str) -> Result<(), String> {
-    let r = sys::run_both(cmd(&[
-        "agent-queue",
+    let r = sys::tool_both(queue::TOOL.call(&[
         "edit",
         slug,
         &format!("{}\n\n{line}", s(it.at("task"))),
@@ -574,7 +573,7 @@ pub fn shared_sample(ctx: &Ctx) -> i32 {
     if !sys::touch(&items) {
         return 0;
     }
-    let a = sys::run(cmd(&["agent-queue", "list", "--json", "--state", "active"]));
+    let a = sys::tool(queue::TOOL.call(&["list", "--json", "--state", "active"]));
     if a.rc != 0 {
         return 0;
     }

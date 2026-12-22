@@ -161,8 +161,8 @@ fn unstarted(e: io::Error) -> Ran {
     }
 }
 
-/// The program a test put in the tool's place: `$FLEET_TOOL_STUBS/<name>`, the seam the bats stubs
-/// (`stub` in tests/integ/fleet_shepherd/common.bash) answer a call through. Unset outside the tests.
+/// The program a test put in the tool's place: `$FLEET_TOOL_STUBS/<name>`, the seam bats stubs answer
+/// a call through (tests/integ/fleet_shepherd/common.bash sets it). Unset outside the tests.
 fn stub(name: &str) -> Option<PathBuf> {
     let p = PathBuf::from(std::env::var_os("FLEET_TOOL_STUBS")?).join(name);
     p.is_file().then_some(p)
