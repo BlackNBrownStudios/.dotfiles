@@ -18,8 +18,9 @@
 //!   call of its own. A compaction is split by what triggered it.
 //! - `uses`: what it reached for, by name. A subagent's own calls are in its transcript, not here;
 //!   `claude-recall stats` folds those in.
+//! - `subagent_runs`: each subagent transcript's agent type, model and start (`subagents.rs`).
 
-use super::claims_value;
+use super::{claims_value, subagents, subagents_dir};
 use crate::ask::sys::{run, Opt};
 use crate::claude_end::is_api_error;
 use crate::ere::Ere;
@@ -73,6 +74,7 @@ impl Reader {
     /// The transcript's metrics; Err when it, or a subagent's, cannot be read.
     pub fn read(&self, path: &Path) -> Result<Value, String> {
         let prs = session_prs(path)?;
+        let subagent_runs = subagents::runs(&subagents_dir(path))?;
         let unread = |e: std::io::Error| format!("{}: unreadable ({e})", path.display());
         let mut file = BufReader::new(std::fs::File::open(path).map_err(unread)?);
         let mut seen = Fold::new(self);
@@ -83,7 +85,9 @@ impl Reader {
             }
             line.clear();
         }
-        seen.finish(claims_value(&prs))
+        let mut m = seen.finish(claims_value(&prs))?;
+        m.put("subagent_runs", subagent_runs);
+        Ok(m)
     }
 
     fn sig_hits(&self, cmds: Vec<Value>) -> Result<Vec<String>, String> {

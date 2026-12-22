@@ -15,6 +15,7 @@ pub fn latest(row: &Value) -> Result<Value, String> {
         "models",
         "class",
         "system",
+        "subagent_runs",
     ] {
         out.push((k, key(row, k)?.clone()));
     }
@@ -49,7 +50,7 @@ mod tests {
         let row = json::parse(r#"{"session_id":"s","cost_usd":1.50,"final":true,"x":1,"prs":[{"repo":"o/r","number":2,"state":"MERGED","reverted":true,"rework":{"verified":true},"y":3},{"repo":"o/r","number":3}]}"#).unwrap();
         assert_eq!(
             latest(&row).unwrap().to_json(),
-            r#"{"session_id":"s","harness":null,"cost_usd":1.50,"cost_by_model":null,"models":null,"class":null,"system":null,"prs":[{"repo":"o/r","number":2,"state":"MERGED","final":true,"reverted":true,"fixed":true},{"repo":"o/r","number":3,"state":null,"final":true,"reverted":false,"fixed":false}]}"#
+            r#"{"session_id":"s","harness":null,"cost_usd":1.50,"cost_by_model":null,"models":null,"class":null,"system":null,"subagent_runs":null,"prs":[{"repo":"o/r","number":2,"state":"MERGED","final":true,"reverted":true,"fixed":true},{"repo":"o/r","number":3,"state":null,"final":true,"reverted":false,"fixed":false}]}"#
         );
         let bare = json::parse(r#"{"session_id":"t","prs":null}"#).unwrap();
         assert!(latest(&bare).unwrap().to_json().ends_with(r#""prs":[]}"#));

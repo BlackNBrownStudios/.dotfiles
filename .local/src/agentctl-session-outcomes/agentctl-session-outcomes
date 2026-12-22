@@ -60,6 +60,8 @@
 # fleet-bench models --by role reads; the first item of a chain whose row has one wins, and a session
 # whose items name no row, or a row with no well-formed prefix, has none (null, never a guess) and
 # keeps the system the last row had on an unreadable roadmap, as class does.
+# `subagent_runs` is one {type, model, at} per subagent transcript of the session (fleet
+# src/session_outcomes/reads/subagents.rs), which --by role counts under the agent type.
 # Rework (session-outcomes.sh "rework"): each merged PR whose repo has a clone in the project map
 # carries the fixes that rewrote its lines, from one blame pass per repo per run. A session with a
 # merged PR is observed once more when it turns SO_REWORK_VERIFY_DAYS (30) old, so the verified
@@ -317,6 +319,7 @@ cmd_run_line_row_jq() {
           lesson_hits: (if ($mm.lesson_hits // {}) == {} then null else $mm.lesson_hits end),
           activity: ($mm.activity // null),
           uses: ($mm.uses // null),
+          subagent_runs: ($mm.subagent_runs // null),
           time_use: $time_use[0],
           delivery: ($bench[0][$row.session_id] // (if $row.peak_context != null then {peak_context: $row.peak_context} else null end)) }
 JQ
