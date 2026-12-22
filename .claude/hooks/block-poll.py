@@ -38,7 +38,7 @@ KEYWORD = re.compile(SEP + r"(until|while|for)\s")
 LOOP = re.compile(r"(until|while|for)\s+(.*?)" + SEP + r"do" + END + r"(.*)" + SEP + r"done" + END, re.S)
 SLEEP = re.compile(SEP + r"sleep" + END)
 BREAK = re.compile(SEP + r"(break|exit)" + END)
-SHELL_C = re.compile(SEP + r"(?:ba|z|da|k)?sh(?:\s+-\S+)*\s+-[a-z]*c\s*$")
+SHELL_C = re.compile(SEP + r"(?:[^\s;&|(){}]*/)?(?:ba|z|da|k)?sh(?:\s+-\S+)*\s+-[a-z]*c\s*$")
 TASK_OUTPUT = re.compile(r"""([^\s'"]*/tasks/([\w.-]+)\.output)""")
 WRAPPER = re.compile(SEP + r"(?:eval|ssh|watch|xargs|su|parallel|pkexec)(?:\s[^;&|(\n]*)?$")
 # a pgrep or pidwait on the full command line (-f, --full), unless -x/--exact pins it to one whole line

@@ -436,6 +436,8 @@ EOS
   denied
   run run_guard "bash -c \"box-run sh -c 'crunch y'\""
   denied
+  run run_guard "box-run /bin/sh -c 'crunch y'"
+  denied
   # the payload ends at its quote: the same word after it, in another command, is not in the box
   run run_guard "box-run sh -c 'ls' | crunch"
   allowed
