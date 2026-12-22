@@ -157,7 +157,7 @@ load 'fleet_dispatch_run_harness_part2'
 
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item by-hand
   assert_success
-  assert_called 'AGENT_QUEUE_ITEM=by-hand'
+  assert_output --partial 'started game-agent-1: game: by-hand'
   [ -n "$(qitem running by-hand)" ] || fail "the hand start left the item queued: $output"
 }
 
