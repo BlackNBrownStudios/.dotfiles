@@ -40,25 +40,25 @@
       "row": "buckets",
       "name": "session-bucket",
       "source": {
-        "shell_var": [
-          ".local/src/fleet-sessions/fleet-sessions",
+        "rust_list": [
+          ".local/src/fleet/src/sessions/conf.rs",
           "BUCKET_ORDER"
         ]
       },
       "home": [
-        ".local/src/fleet-sessions/fleet-sessions",
+        ".local/src/fleet/src/sessions/conf.rs",
         ".local/src/agent-core/src/vocab.rs"
       ],
       "sets": [
         {
-          "shell_var": [
-            ".local/src/fleet-sessions/fleet-sessions",
+          "rust_list": [
+            ".local/src/fleet/src/sessions/conf.rs",
             "BUCKET_FINISHED"
           ]
         },
         {
-          "shell_var": [
-            ".local/src/fleet-sessions/fleet-sessions",
+          "rust_list": [
+            ".local/src/fleet/src/sessions/conf.rs",
             "BUCKET_IN_PROGRESS"
           ]
         }

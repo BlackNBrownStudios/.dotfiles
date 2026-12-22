@@ -2,7 +2,7 @@
 //! close view, the bare list, the lease holder's row a worker's `close --self` reads, and the
 //! document a worker is pushed. Each reads the document once through crate::json, whose key
 //! order and number text are the jq outputs these replaced, and returns what it prints with its
-//! exit code; cli prints it. The close verdict on each row is close.rs.
+//! exit code; verbs.rs prints it. The close verdict on each row is close.rs.
 
 use super::ledger::{names, past_server};
 use crate::clock;
@@ -486,17 +486,38 @@ fn doc_epoch(doc: &Value) -> Option<i64> {
 }
 
 fn bucket_lines(doc: &Value, order: &str) -> Vec<String> {
-    let rows = rows_by_bucket(doc);
-    let mut groups: Vec<Value> = ["NIGHTLY", "CHECKOUT", "SHARED"].map(str_val).to_vec();
     let vocab = doc.at("vocab").at("buckets");
-    match vocab.truthy() {
-        true => groups.extend(vocab.items().iter().cloned()),
+    let order: Vec<Value> = match vocab.truthy() {
+        true => vocab.items().to_vec(),
         // jq's `"" | split(" ")` is no bucket at all, where Rust's is one empty one.
-        false if order.is_empty() => {}
-        false => groups.extend(order.split(' ').map(str_val)),
-    }
+        false if order.is_empty() => Vec::new(),
+        false => order.split(' ').map(str_val).collect(),
+    };
+    grouped(&rows_by_bucket(doc), order)
+}
+
+/// The table `--fresh` prints: a pass's rows (collect/, their fields by number), in the bare table's
+/// groups and lines.
+pub fn fresh_table(rows: &str, order: &str) -> Vec<String> {
+    // bucket, target, branch, pr, idle, reason, nudged, dispatch, labels
+    const FIELDS: [usize; 9] = [0, 1, 4, 5, 6, 10, 9, 14, 25];
+    let cells = |r: &str| {
+        let f: Vec<&str> = r.split('\t').collect();
+        FIELDS.map(|i| match (i, f.get(i).copied().unwrap_or_default()) {
+            (9, n) => Value::Bool(n == "1"),
+            (14 | 25, "") => str_val("-"),
+            (_, c) => str_val(c),
+        })
+    };
+    let rows: Vec<_> = rows.lines().map(cells).collect();
+    grouped(&rows, order.split(' ').map(str_val).collect())
+}
+
+/// `rows` by bucket: the nightly, checkout and shared rows first, then `order`, each by target.
+fn grouped(rows: &[[Value; 9]], order: Vec<Value>) -> Vec<String> {
+    let first = ["NIGHTLY", "CHECKOUT", "SHARED"].map(str_val);
     let mut out = Vec::new();
-    for b in &groups {
+    for b in first.iter().chain(&order) {
         let g: Vec<&[Value; 9]> = rows.iter().filter(|r| &r[0] == b).collect();
         if g.is_empty() {
             continue;
@@ -509,6 +530,23 @@ fn bucket_lines(doc: &Value, order: &str) -> Vec<String> {
         );
     }
     out
+}
+
+/// close --self's answer: `<verdict>: <why>`, then the row's blockers, one a line; exit 0 only on now.
+pub fn close_report(row: &Value) -> Shown {
+    let close = row.at("close");
+    let mut out = vec![format!(
+        "{}: {}",
+        close.at("verdict").text(),
+        close.at("why").text()
+    )];
+    let blockers = row.at("blockers").items().iter();
+    out.extend(blockers.map(|b| format!("blocker: {}", b.text())));
+    Shown {
+        out,
+        code: i32::from(close.at("verdict").as_str() != Some("now")),
+        ..Shown::default()
+    }
 }
 
 /// A row a nightly, checkout, shared check and session: bucket, target, branch, pr, idle,
@@ -597,6 +635,53 @@ mod tests {
     use std::path::PathBuf;
 
     const NOW: i64 = 1_800_000_000;
+
+    #[test]
+    fn the_fresh_table_reads_a_passs_rows_as_the_bare_one_reads_the_document() {
+        let row = |b: &str, t: &str, nudged: &str, labels: &str| {
+            let mut f = vec!["-"; 26];
+            (f[0], f[1], f[4], f[5], f[6]) = (b, t, "br", "7", "12");
+            (f[9], f[10], f[25]) = (nudged, "CI red", labels);
+            f.join("\t")
+        };
+        let rows = [
+            row("WORKING", "agent/b:1", "0", "-"),
+            row("NEEDS", "agent/z:1", "1", "stay"),
+            row("NEEDS", "agent/a:1", "0", ""),
+            row("NIGHTLY", "o/r", "0", "-"),
+        ];
+        let line = |t: &str, marks: &str| {
+            format!(
+                "  {t:<44} {:<28} {:<6} {:>4}m  CI red{marks}",
+                "br", "7", "12"
+            )
+        };
+        assert_eq!(
+            fresh_table(&rows.join("\n"), "NEEDS WORKING"),
+            [
+                "NIGHTLY".to_string(),
+                line("r", ""),
+                "NEEDS".into(),
+                line("a:1", ""),
+                line("z:1", "  (nudged)  [labels: stay]"),
+                "WORKING".into(),
+                line("b:1", ""),
+            ]
+        );
+        assert!(fresh_table("", "NEEDS").is_empty());
+    }
+
+    #[test]
+    fn a_close_report_leads_with_the_verdict_and_passes_only_on_now() {
+        let row = |v: &str| {
+            let j = format!(
+                r#"{{"close":{{"verdict":"{v}","why":"landed"}},"blockers":["1 open ask"]}}"#
+            );
+            close_report(&json::parse(&j).unwrap())
+        };
+        assert_eq!(row("now").out, ["now: landed", "blocker: 1 open ask"]);
+        assert_eq!((row("now").code, row("after").code), (0, 1));
+    }
 
     fn doc_at(s: &Scratch, body: &str) -> PathBuf {
         let f = s.0.join("state.json");

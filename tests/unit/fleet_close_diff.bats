@@ -10,7 +10,7 @@ setup() {
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
   DIFF="$REPO_ROOT/.local/bin/fleet-close-diff"
   unset FLEET_IDLE_CLOSE_MIN FLEET_CHAT_CLOSE_H FLEET_KEEP_HAND_OPEN
-  # HEAD's fleet-sessions takes its FLEET_IDLE_CLOSE_MIN default from the session.FLEET_IDLE_CLOSE_MIN setting
+  # HEAD's fleet-sessions reads its thresholds from the settings registry
   export SETTINGS_REGISTRY="$REPO_ROOT/tests/fixtures/settings/settings.json" SETTINGS_OVERRIDES="$BATS_TEST_TMPDIR/overrides"
   export FLEET_STATE_FILE="$BATS_TEST_TMPDIR/state.json" XDG_CACHE_HOME="$BATS_TEST_TMPDIR/cache"
   jq -n '{sessions: [
@@ -36,25 +36,18 @@ EOF
   chmod +x "$CARGO"
 }
 
-# version <dir> <jq body> [idle close default] [chat close default, `-` for none]: a checkout whose
-# verdict program is the body, over $idle, $chat, $keep and $self, beside its thresholds.
+# version <dir> <jq body> [idle close default] [chat close default]: a checkout whose verdict program is
+# the body, over $idle, $chat and $self, with thresholds of its own that the environment overrides.
 version() {
-  local chat="${4:-24}"
-  mkdir -p "$1/.local/src/fleet-sessions/lib"
-  # the real close_verdicts, so the flags it passes are read by the stand-in program
-  cp "$REPO_ROOT/.local/src/fleet-sessions/lib/state.sh" "$1/.local/src/fleet-sessions/lib/state.sh"
-  printf '%s\n' '#!/usr/bin/env bash' ": \"\${FLEET_IDLE_CLOSE_MIN:=${3:-60}}\"" \
-    >"$1/.local/src/fleet-sessions/fleet-sessions"
-  [ "$chat" = - ] || printf '%s\n' ": \"\${FLEET_CHAT_CLOSE_H:=$chat}\"" >>"$1/.local/src/fleet-sessions/fleet-sessions"
+  mkdir -p "$1/.local/src/fleet/src/sessions"
+  : >"$1/.local/src/fleet/src/sessions/defaults.conf"
   printf '%s\n' "$2" >"$1/verdict.jq"
   cat >"$1/verdict" <<EOF
 #!/usr/bin/env bash
-# store close-verdict --idle-close N --chat-close-h H [--keep-hand-open V] [--self SID]
-shift 2
-declare -A f=()
-while [ \$# -gt 0 ]; do f[\${1#--}]="\$2"; shift 2; done
-exec jq -c --argjson idle "\${f[idle-close]}" --argjson chat "\${f[chat-close-h]}" \\
-  --arg keep "\${f[keep-hand-open]:-false}" --arg self "\${f[self]:-}" -f '$1/verdict.jq'
+# close --judge [SID]
+[ "\$1 \$2" = 'close --judge' ] || exit 64
+exec jq -c --argjson idle "\${FLEET_IDLE_CLOSE_MIN:-${3:-60}}" --argjson chat "\${FLEET_CHAT_CLOSE_H:-${4:-24}}" \\
+  --arg self "\${3:-}" -f '$1/verdict.jq'
 EOF
   chmod +x "$1/verdict"
 }
@@ -79,12 +72,12 @@ EOF
 
 @test "fleet-close-diff: a version it cannot read or build is an error, not \"no change\"" {
   version "$BATS_TEST_TMPDIR/a" "$KEEP"
-  # A version from before close_verdicts has nothing to run.
+  # A version whose bash passed the thresholds to its binary cannot judge alone.
   version "$BATS_TEST_TMPDIR/d" "$KEEP"
-  echo 'X=1' >"$BATS_TEST_TMPDIR/d/.local/src/fleet-sessions/lib/state.sh"
+  rm "$BATS_TEST_TMPDIR/d/.local/src/fleet/src/sessions/defaults.conf"
   run --separate-stderr "$DIFF" "$BATS_TEST_TMPDIR/a" "$BATS_TEST_TMPDIR/d"
   assert_failure 2
-  [[ "$stderr" == *"no close_verdicts"* ]]
+  [[ "$stderr" == *"older than P268"* ]]
   run --separate-stderr "$DIFF" "$BATS_TEST_TMPDIR/a" no-such-rev
   assert_failure 2
   [[ "$stderr" == *"cannot read fleet-sessions at no-such-rev"* ]]
@@ -103,19 +96,6 @@ EOF
   assert_output $'lab/a:1\tDONE\tkeep -> now\tquiet -> done'
   # The environment's value overrides both.
   FLEET_IDLE_CLOSE_MIN=60 run "$DIFF" "$BATS_TEST_TMPDIR/a" "$BATS_TEST_TMPDIR/b"
-  assert_success
-}
-
-@test "fleet-close-diff: a version whose default is the session.FLEET_IDLE_CLOSE_MIN setting is read with the setting in force" {
-  version "$BATS_TEST_TMPDIR/a" "$KEEP" '$(agent-core settings get session.FLEET_IDLE_CLOSE_MIN)'
-  version "$BATS_TEST_TMPDIR/b" "$KEEP" 3
-  # the registry's 60 against b's 3: s2 (quiet 90m) is closed by both, s1 (5m) by b only
-  run --separate-stderr "$DIFF" "$BATS_TEST_TMPDIR/a" "$BATS_TEST_TMPDIR/b"
-  assert_failure 1
-  assert_output $'lab/a:1\tDONE\tkeep -> now\tquiet -> done'
-  # a standing override moves a's default to b's
-  printf 'session.FLEET_IDLE_CLOSE_MIN|3|0||t\n' >"$SETTINGS_OVERRIDES"
-  run "$DIFF" "$BATS_TEST_TMPDIR/a" "$BATS_TEST_TMPDIR/b"
   assert_success
 }
 
@@ -143,11 +123,11 @@ EOF
   # Against a stub that closes everything as s2 reads, HEAD's real flow shows: s1, quiet 5m, waits out the
   # timer, and s2, quiet 90m, already closes.
   version "$BATS_TEST_TMPDIR/all" '.close = {verdict: "now", why: "quiet 90m, nothing to land"}'
-  # HEAD of a repo holding just HEAD's flow: CI's checkout is a partial clone with no network in the
-  # test container, so `git archive` of this repo cannot fetch the blobs it skipped.
+  # HEAD of a repo holding just what HEAD's binary reads beside itself: CI's checkout is a partial clone with
+  # no network in the test container, so `git archive` of this repo cannot fetch the blobs it skipped.
   local rev="$BATS_TEST_TMPDIR/rev" f
-  for f in fleet-sessions lib/state.sh; do
-    install -D "$REPO_ROOT/.local/src/fleet-sessions/$f" "$rev/.local/src/fleet-sessions/$f"
+  for f in src/fleet/src/sessions/defaults.conf lib/{main-state,fleet-hosts,plan-phases,fleet-worker-panel}.sh; do
+    install -D "$REPO_ROOT/.local/$f" "$rev/.local/$f"
   done
   git init -q "$rev"
   git -C "$rev" add -A
@@ -169,25 +149,4 @@ EOF
   FLEET_CHAT_CLOSE_H=2 run --separate-stderr "$DIFF" "$BATS_TEST_TMPDIR/a" "$BATS_TEST_TMPDIR/b"
   assert_failure 1
   assert_output $'lab/b:1\tDONE\tnow -> keep\tdone -> quiet'
-  # Negative control: a version with no default for the threshold is a read error, not a guess.
-  version "$BATS_TEST_TMPDIR/c" "$chat" 60 -
-  run --separate-stderr "$DIFF" "$BATS_TEST_TMPDIR/a" "$BATS_TEST_TMPDIR/c"
-  assert_failure 2
-  [[ "$stderr" == *FLEET_CHAT_CLOSE_H* ]]
-}
-
-@test "fleet-close-diff: each version gets the keep_hand_open setting in force, and a registry without its row leaves the program's own default (ar-8242)" {
-  local prog='.close = (if $keep == "false" then {verdict: "now", why: "released"} else {verdict: "keep", why: "held"} end)'
-  version "$BATS_TEST_TMPDIR/a" "$KEEP"
-  version "$BATS_TEST_TMPDIR/b" "$prog"
-  # The env wins: false releases both sessions in b, true keeps them, and a already differs from b only there.
-  FLEET_KEEP_HAND_OPEN=false run --separate-stderr "$DIFF" "$BATS_TEST_TMPDIR/b" "$BATS_TEST_TMPDIR/b"
-  assert_success
-  FLEET_KEEP_HAND_OPEN=false run --separate-stderr "$DIFF" "$BATS_TEST_TMPDIR/a" "$BATS_TEST_TMPDIR/b"
-  assert_failure 1
-  assert_output --partial "keep -> now"
-  # A registry with no such row (the missing key makes `settings get` exit 1) is no read error: b reads its own default, false.
-  echo '{"settings": [], "pending": [], "confs": {}}' >"$BATS_TEST_TMPDIR/empty.json"
-  SETTINGS_REGISTRY="$BATS_TEST_TMPDIR/empty.json" run --separate-stderr "$DIFF" "$BATS_TEST_TMPDIR/b" "$BATS_TEST_TMPDIR/b"
-  assert_success
 }

@@ -129,9 +129,8 @@ EOF
 }
 
 @test "every NEEDS and STALLED reason fleet-sessions writes falls in a named class, never other" {
-  # the bash echoes (none left once the classifier moved) and the classifier's Rust strings (src/sessions/bucket.rs, ar-8094)
-  { grep -oP 'echo "\K(NEEDS|STALLED) [^"]*' "$(tool_file fleet-sessions)" || true
-    grep -oP '"\K(NEEDS|STALLED) [^"]*' "$(rust_text sessions/bucket.rs)"; } | sort -u > "$SANDBOX/reasons"
+  # the classifier's strings (src/sessions/bucket.rs, ar-8094)
+  grep -oP '"\K(NEEDS|STALLED) [^"]*' "$(rust_text sessions/bucket.rs)" | sort -u > "$SANDBOX/reasons"
   [ "$(wc -l < "$SANDBOX/reasons")" -ge 10 ]
   run python3 -c '
 import importlib.util, sys
@@ -147,7 +146,7 @@ import importlib.util, sys
 spec = importlib.util.spec_from_file_location("fs", sys.argv[1]); fs = importlib.util.module_from_spec(spec); spec.loader.exec_module(fs)
 print(fs.stage_key("STALLED", "something new"))' "$SUBJECT"
   assert_output 'STALLED:other'
-  # a row's tail's rewrite (stops.rs watch_wait_text) is not an echo the grep above sees, so it is named here (ar-7901)
+  # a row's tail's rewrite (stops.rs watch_wait_text) is not in the file the grep above reads, so it is named here (ar-7901)
   run python3 -c '
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("fs", sys.argv[1]); fs = importlib.util.module_from_spec(spec); spec.loader.exec_module(fs)

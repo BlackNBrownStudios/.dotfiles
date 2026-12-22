@@ -1,8 +1,7 @@
 //! fleet-sessions' reads of a row's queue item: which item the session runs or left (`item_of`),
 //! the `after:` item that holds it (`chain_hold`), its [dispatch:] tag (`dispatch_tag`), the doc+ask
 //! hand-over it filed (`handoff_of`) and the plan its phases are read from (`row_plan`: the item's
-//! own plan, then that plan's one home) with its phases (`plan_facts`, over `crate::plans`). lib/core.sh
-//! keeps one-line wrappers under the old names, which collect calls per row.
+//! own plan, then that plan's one home) with its phases (`plan_facts`, over `crate::plans`).
 
 use super::facts::{lines, values};
 use super::{git, health};

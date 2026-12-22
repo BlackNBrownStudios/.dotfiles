@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-sessions waits (lib/core.sh): what a session is waiting on, so its idle reads WORKING: background shells and gates,
+# fleet-sessions waits (src/sessions/row.rs, probes.rs): what a session is waiting on, so its idle reads WORKING: background shells and gates,
 # live_wait, self_wait, detached gates, the landing-queue gate and the wakes a cron or Monitor holds.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
 

@@ -49,6 +49,12 @@ pub(super) fn edit_tools() -> &'static [(&'static str, String)] {
     })
 }
 
+/// [`EDIT_TOOLS`]' names as a pattern, `|` between.
+pub fn edit_tools_re() -> String {
+    let names: Vec<&str> = edit_tools().iter().map(|(t, _)| *t).collect();
+    names.join("|")
+}
+
 /// Whether a tool_use `name` is one of [`EDIT_TOOLS`] (plan.rs reads the same list).
 pub fn is_edit_tool(name: &str) -> bool {
     edit_tools().iter().any(|(t, _)| *t == name)

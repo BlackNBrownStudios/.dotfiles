@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-sessions plans (lib/state.sh): plan_phases, the phases a queue item holds, a plan stub or a missing plan,
+# fleet-sessions plans (src/sessions/items.rs, bucket.rs): plan_phases, the phases a queue item holds, a plan stub or a missing plan,
 # and what the plan decides when nothing is left to land.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
 # shard-seconds: 57 (share of fleet_sessions.bats and fleet_sessions_part2.bats, 313.1 s and 150.7 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
@@ -266,7 +266,7 @@ MD
     '# A plan\n\n## Steps\n\n- [ ] one\n'; do
     printf "$body" > "$f"
     IFS=$'\037' read -r p done total next _word plist plj \
-      < <(sess_store plan-facts --store "$SANDBOX/s" --cache "$SANDBOX/c" -- lab - - "$f" 0)
+      < <(fs store plan-facts --store "$SANDBOX/s" --cache "$SANDBOX/c" -- lab - - "$f" 0)
     assert_equal "$p $plist" "$f $f"
     assert_equal "$(printf '%s\t%s\t%s' "$done" "$total" "$next")" "$(plan_phases "$f")"
     assert_equal "$plj" "$(plan_phase_list "$f")"

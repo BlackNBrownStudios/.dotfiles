@@ -7,35 +7,18 @@
 //!   overrides it) until the document is fresh and written at or after SINCE, two starts at most.
 
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use agent_core::fleet_state::{self, STALE_KEY};
-use agent_core::{paths, vocab};
+use agent_core::vocab;
 
 use super::{print_lines, usage};
 
-/// `state.conf`: FLEET_STATE_CONF, else `.config/fleet-sessions/state.conf` of the checkout whose
-/// `.local/lib` this binary sits beside, resolved through any link as the shared lib resolved itself.
-pub fn state_conf() -> Result<PathBuf, String> {
-    if let Some(p) = paths::env_path("FLEET_STATE_CONF") {
-        return Ok(p);
-    }
-    let lib = crate::front::local()?
-        .join("lib")
-        .canonicalize()
-        .map_err(|e| format!("cannot resolve the shared lib dir: {e}"))?;
-    let root = lib
-        .ancestors()
-        .nth(2)
-        .ok_or("the shared lib dir has no checkout above it")?;
-    Ok(root.join(".config/fleet-sessions/state.conf"))
-}
-
 /// The stale age, seconds; the complaint on `Err`.
 pub fn stale_secs() -> Result<i64, String> {
-    let conf = state_conf().map_err(|e| format!("{STALE_KEY} cannot be read: {e}"))?;
-    fleet_state::stale_secs(&conf)
+    let local = crate::front::local().map_err(|e| format!("{STALE_KEY} cannot be read: {e}"))?;
+    fleet_state::stale_secs(&fleet_state::conf_path(&local))
 }
 
 /// [`stale_secs`], or -1 (every document stale) with the complaint on stderr.

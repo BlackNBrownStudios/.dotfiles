@@ -26,7 +26,7 @@ import sys
 DEF = re.compile(r"^(?:function\s+)?([A-Za-z_][\w-]*)\s*\(\)\s*\{?")
 ONE_LINE_END = re.compile(r";\s*}\s*$")
 QUOTED = re.compile(r"\"[^\"$]*\"|'[^']*'")
-STORE = re.compile(r"\b(?:aq_store|bench_store|acct_store|sess_store)\b|\bstore[ \t]+[a-z]")
+STORE = re.compile(r"\b(?:aq_store|bench_store|acct_store)\b|\bstore[ \t]+[a-z]")
 
 
 def scan_functions(files):

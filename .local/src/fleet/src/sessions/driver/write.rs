@@ -109,7 +109,7 @@ fn document(
         text_of(&scratch.join("unreadable")),
         text_of(&scratch.join("silent")),
     );
-    let host = std::env::var("FLEET_HOST").unwrap_or_default();
+    let host = crate::hosts::this_host();
     let d = Doc {
         now: started,
         host: &host,

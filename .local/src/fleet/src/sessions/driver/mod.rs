@@ -12,20 +12,20 @@ mod write;
 use super::board::{self, Joins};
 use super::collect::{append, cpu_ms, text_of, Cpu, Prof};
 use super::ledger::Ledger;
-use super::{browsers, close, health, tick};
+use super::{browsers, close, health, tick, views};
 use crate::ask::sys::{self, Opt};
 use crate::clock::now;
 use crate::hosts::lease_tool;
 use crate::json::Value;
 use crate::signals;
-use child::Scratch;
+pub(super) use child::Scratch;
 use std::path::Path;
 use std::time::Instant;
 
 /// What to do with the pass's rows.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Mode {
-    /// The rows on stdout, for the table.
+    /// The table, straight from the rows.
     Rows,
     /// The rows as `--json` objects.
     Json,
@@ -33,21 +33,8 @@ pub enum Mode {
     Write,
     /// The scheduled pass: fetch, log what moved, prune, write, reap browsers.
     Tick,
-    /// The `--json` row of the session that asks to close.
+    /// The close report of the session that asks to close.
     Close,
-}
-
-impl Mode {
-    pub fn of(word: &str) -> Result<Mode, String> {
-        match word {
-            "rows" => Ok(Mode::Rows),
-            "json" => Ok(Mode::Json),
-            "write" => Ok(Mode::Write),
-            "tick" => Ok(Mode::Tick),
-            "close" => Ok(Mode::Close),
-            w => Err(format!("pass: no mode {w:?}")),
-        }
-    }
 }
 
 /// The agent browsers a tick closes.
@@ -57,10 +44,8 @@ pub struct Browsers<'a> {
     pub rule: browsers::Rule,
 }
 
-/// The entry's settings a pass reads beside collect's own.
+/// The settings a pass reads beside collect's own.
 pub struct Cfg<'a> {
-    /// `store collect`'s flags, `--cache` among them (its value is the scratch dir's).
-    pub collect: Vec<(String, String)>,
     pub ledger: Ledger<'a>,
     pub takeovers: &'a str,
     pub bench: &'a str,
@@ -116,7 +101,7 @@ pub fn run(cfg: &Cfg, mode: Mode) -> Result<i32, String> {
 fn pass(cfg: &Cfg, mode: Mode, scratch: &Path, started: i64) -> Result<i32, String> {
     let prof = Prof::from_env();
     let rows = prof.step("collect", Cpu::Process, || {
-        child::collect(&cfg.collect, scratch, mode == Mode::Tick)
+        child::collect(cfg.close_self, scratch, mode == Mode::Tick)
     });
     if signals::caught().is_some() {
         return Ok(0);
@@ -130,7 +115,7 @@ fn pass(cfg: &Cfg, mode: Mode, scratch: &Path, started: i64) -> Result<i32, Stri
         String::new()
     });
     match mode {
-        Mode::Rows => print_lines(&rows),
+        Mode::Rows => print_lines(&views::fresh_table(&rows, cfg.order).join("\n")),
         Mode::Json => match json_rows(cfg, scratch, &rows) {
             Some(json) => print_lines(&json),
             None => return Ok(1),
@@ -194,8 +179,8 @@ fn verdicts(objects: Vec<String>, verdict: &Result<close::Cfg, String>) -> Optio
     Some(out.join("\n"))
 }
 
-/// `close --self`: the asking session's own `--json` row, which the entry's close_report reads. No
-/// such session exits 2; a source it reads failed this pass, which `after:` says, exits 1.
+/// `close --self`: the asking session's own row and its verdict (views::close_report). No such session
+/// exits 2; a source it reads failed this pass, which `after:` says, exits 1.
 fn close_row(cfg: &Cfg, scratch: &Path, rows: &str) -> i32 {
     let me = cfg.close_self;
     let Some(row) = rows.lines().find(|r| r.split('\t').nth(2) == Some(me)) else {
@@ -216,11 +201,13 @@ fn close_row(cfg: &Cfg, scratch: &Path, rows: &str) -> i32 {
         ));
         return 1;
     }
-    let Some(json) = json_rows(cfg, scratch, row) else {
+    let json = json_rows(cfg, scratch, row).and_then(|j| crate::json::parse(&j));
+    let Some(row) = json else {
         return 1;
     };
-    print_lines(&json);
-    0
+    let report = views::close_report(&row);
+    print_lines(&report.out.join("\n"));
+    report.code
 }
 
 /// fleet-bench's `eta --json` lines (kept for the overdue rule) and the eta cells of them

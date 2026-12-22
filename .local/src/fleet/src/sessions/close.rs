@@ -88,7 +88,7 @@ fn held(b: &str) -> bool {
 }
 
 /// The slug of an own item that is still open with nothing left but the move.
-fn close_item(b: &str) -> Option<&str> {
+pub(super) fn close_item(b: &str) -> Option<&str> {
     b.strip_prefix("its item ")?
         .strip_suffix(HELD)?
         .strip_suffix(' ')
@@ -96,7 +96,7 @@ fn close_item(b: &str) -> Option<&str> {
 }
 
 /// The slug and watch of an own item that waits only for its watch to read OK.
-fn probe_item(b: &str) -> Option<(&str, &str)> {
+pub(super) fn probe_item(b: &str) -> Option<(&str, &str)> {
     b.strip_prefix("its item ")?
         .strip_suffix(" reads OK, every phase done or queued")?
         .split_once(" waits until watch ")

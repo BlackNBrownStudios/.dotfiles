@@ -80,7 +80,7 @@ PLAN_ITEMS_JQ='def replay: (.from // "") == "canary";
     or (if replay then "" else (.task // "") end | contains("/" + $b));'
 # A jq def, the one test of a board row that waits on a gate (a `notes board --json` row with an after/, at/, ask/, pr/,
 # hold/, rbw/, nightly/ or outbox/ tag), read by plan_gated_rows and fleet-sessions' gated_row_owner.
-# BOARD_GATED_RE is the tag ERE itself, which fleet-sessions' Rust core (src/sessions/handed.rs) is handed.
+# BOARD_GATED_RE is the tag ERE itself; fleet-sessions' Rust has the same value (src/sessions/defaults.conf), pinned to this line by a test.
 # shellcheck disable=SC2034  # read by the scripts that source this file
 BOARD_GATED_RE='^(after|at|ask|pr|hold|rbw|nightly|outbox)/'
 # shellcheck disable=SC2016,SC2034  # literal jq; read by the scripts that source this file

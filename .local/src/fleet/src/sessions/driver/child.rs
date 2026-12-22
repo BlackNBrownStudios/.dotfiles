@@ -12,10 +12,10 @@ use std::process::{Command, Stdio};
 use crate::signals;
 
 /// A directory of this pass's own (mode 0700, under TMPDIR), removed with all it holds on drop.
-pub(super) struct Scratch(pub PathBuf);
+pub(in crate::sessions) struct Scratch(pub PathBuf);
 
 impl Scratch {
-    pub(super) fn new() -> Result<Scratch, String> {
+    pub(in crate::sessions) fn new() -> Result<Scratch, String> {
         let ns = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
@@ -34,25 +34,15 @@ impl Drop for Scratch {
     }
 }
 
-/// `store collect` with `flags`, its `--cache` the scratch dir: the rows, one a line, with no
-/// newline at the end. `fetch` (a tick) makes it fetch before it reads git. Err names a pass that
+/// `store collect` over the scratch dir, for `close_self` alone when it names a session: the rows, one
+/// a line, with no newline at the end. `fetch` (a tick) makes it fetch before it reads git. Err names a pass that
 /// built no rows.
-pub(super) fn collect(
-    flags: &[(String, String)],
-    scratch: &Path,
-    fetch: bool,
-) -> Result<String, String> {
+pub(super) fn collect(close_self: &str, scratch: &Path, fetch: bool) -> Result<String, String> {
     let said = |e: std::io::Error| format!("collect: {e}");
     let rows = scratch.join("rows");
     let mut cmd = Command::new(crate::front::own_exe().map_err(said)?);
-    cmd.args(["store", "collect"]);
-    for (flag, value) in flags {
-        let value = match flag.as_str() {
-            "--cache" => scratch.as_os_str(),
-            _ => value.as_ref(),
-        };
-        cmd.arg(flag).arg(value);
-    }
+    cmd.args(["store", "collect", "--close-self", close_self, "--cache"])
+        .arg(scratch);
     if fetch {
         cmd.env("FLEET_FETCH", "1");
     }

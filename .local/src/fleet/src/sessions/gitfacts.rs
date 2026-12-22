@@ -3,7 +3,7 @@
 //! behind its base (`sync_facts`), the dirty names a reason lists (`dirty_names`), whether a HEAD
 //! past its merged PR is nothing new (`merged_inpr`), a worker's checkout read from the row it
 //! pushed (`worker_git_facts`, `worker_clone`), and the dotfiles checkouts off their default branch
-//! (`off_default_checkouts`). lib/core.sh keeps one-line wrappers under the old names.
+//! (`off_default_checkouts`).
 //!
 //! The dirty paths and the unlanded-file count stay in `fleet-worker-panel.sh` (`dirty_paths`,
 //! `unlanded_files`): that text is also run on each fleet worker, so it cannot become Rust-only
@@ -137,7 +137,7 @@ fn is_open(row: &str) -> bool {
 
 /// The PR-store rows of `dir`'s repo, newest first, after this pass's fill; None for no origin or
 /// an empty list.
-fn store_rows(p: &Pass, dir: &str) -> Option<Vec<String>> {
+pub(super) fn store_rows(p: &Pass, dir: &str) -> Option<Vec<String>> {
     store_key(p, dir).map(|(_, rows)| rows)
 }
 
@@ -341,13 +341,14 @@ fn commits_among(dir: &str, shas: &[&str]) -> Vec<String> {
 /// What one checkout's row reads from the shared panel lib in one call: its dirty paths (one per
 /// line, `\x1e` after them) and its unlanded-file count. `PB` is the superproject's base, which
 /// `unlanded_files` reads for a submodule's pin (empty for a checkout that is none).
-const CHECKOUT_READS: &str = r#". "$1" && { rb() { printf '%s\n' "$PB"; }
+const CHECKOUT_READS: &str = r#". "$1/fleet-worker-panel.sh" && { rb() { printf '%s\n' "$PB"; }
 dirty_paths "$2" "$3" "$4"; printf '\036%s\n' "$(unlanded_files "$2" "$5" rb)"; }"#;
 
 /// The dirty paths and the unlanded-file count of `dir` against `base` (fleet-worker-panel.sh
 /// `dirty_paths` and `unlanded_files`, the rules every fleet worker reads too).
 fn checkout_reads(
-    p: &Pass,
+    lib_dir: &str,
+    base_of: impl FnOnce(&str) -> String,
     dir: &str,
     edited: &str,
     foreign: &str,
@@ -357,7 +358,7 @@ fn checkout_reads(
     let pb = if sup.is_empty() {
         String::new()
     } else {
-        pass_base(p, &sup)
+        base_of(&sup)
     };
     let out = crate::output(
         Command::new("bash")
@@ -365,7 +366,7 @@ fn checkout_reads(
                 "-c",
                 CHECKOUT_READS,
                 "_",
-                p.panel_lib,
+                lib_dir,
                 dir,
                 edited,
                 foreign,
@@ -385,6 +386,18 @@ fn checkout_reads(
         "0"
     };
     (paths.trim_end_matches('\n').to_string(), ahead.to_string())
+}
+
+/// How many dirty paths `dir` holds now and how many files off `base`, outside a pass: `base_of` reads a
+/// submodule's superproject.
+pub(super) fn unlanded_here(
+    lib_dir: &str,
+    dir: &str,
+    base: &str,
+    base_of: impl FnOnce(&str) -> String,
+) -> (usize, usize) {
+    let (paths, ahead) = checkout_reads(lib_dir, base_of, dir, "", "", base);
+    (paths.lines().count(), ahead.parse().unwrap_or(0))
 }
 
 /// The cells git_facts and worker_git_facts end in, from a PR row (None for no PR).
@@ -503,7 +516,14 @@ pub fn git_facts(p: &Pass, c: &Checkout) -> String {
     let base = git::default_base(d, &p.base())
         .trim_end_matches('\n')
         .to_string();
-    let (paths, ahead) = checkout_reads(p, d, c.edited, c.foreign, &base);
+    let (paths, ahead) = checkout_reads(
+        p.lib_dir,
+        |sup| pass_base(p, sup),
+        d,
+        c.edited,
+        c.foreign,
+        &base,
+    );
     let dirty = if paths.is_empty() {
         0
     } else {
@@ -953,11 +973,8 @@ mod tests {
         assert_eq!(pr_for_head(&p, &s.dir, "slot", "5", &gone, "", ""), None);
     }
 
-    /// fleet-worker-panel.sh, whose dirty_paths and unlanded_files git_facts sources.
-    const PANEL: &str = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../lib/fleet-worker-panel.sh"
-    );
+    /// Holds fleet-worker-panel.sh, whose dirty_paths and unlanded_files git_facts sources.
+    const LIB_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib");
 
     /// A worker's `git` read as fleet-worker-panel.sh's wp_git writes it, on branch feat/x.
     fn worker_row(main: &str, origin: &str, head: &str, unpushed: u32) -> String {
@@ -1154,7 +1171,7 @@ mod tests {
         let sync = super::super::fills::tests::sync(&s.0, "exit 3");
         let p = Pass {
             main_cache: main,
-            panel_lib: PANEL,
+            lib_dir: LIB_DIR,
             ..super::super::fills::tests::pass(cache, &sync)
         };
         super::super::git::tests::seed_forge(cache, &wt, "forgejo fj.example/o/r");
@@ -1222,7 +1239,7 @@ mod tests {
         let sync = super::super::fills::tests::sync(&s.0, "exit 3");
         let p = Pass {
             main_cache: main,
-            panel_lib: PANEL,
+            lib_dir: LIB_DIR,
             ..super::super::fills::tests::pass(cache, &sync)
         };
         std::fs::write(runs::prs_key(&sm, cache).unwrap(), "").unwrap();

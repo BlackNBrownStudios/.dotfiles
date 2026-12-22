@@ -574,7 +574,7 @@ mod tests {
         ("agent-propose", &["../../bin/agent-propose"]),
         ("agent-request", &["../../bin/agent-request"]),
         ("agent-hold", &["../../bin/agent-hold"]),
-        ("fleet-sessions", &["../fleet-sessions/fleet-sessions"]),
+        ("fleet-sessions", &["../fleet/src/sessions/usage.txt"]),
         ("sessions", &["../../bin/sessions"]),
         ("fleet-dispatch", &["../fleet-dispatch/fleet-dispatch"]),
         ("fleet-shepherd", &["../fleet/src/shepherd/usage.txt"]),

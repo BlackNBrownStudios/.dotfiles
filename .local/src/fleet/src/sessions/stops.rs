@@ -691,8 +691,8 @@ mod tests {
     }
 
     /// A worktree under a scratch `$HOME/.worktrees` (dirty_paths reads such a tree as a worktree)
-    /// whose submodule pin another writer staged and whose `tracked` file is edited, and a lib that
-    /// sources the panel lib under that HOME without touching this process's HOME: (lib, tree,
+    /// whose submodule pin another writer staged and whose `tracked` file is edited, and a lib dir
+    /// whose panel lib sources the real one under that HOME without touching this process's HOME: (lib, tree,
     /// submodule).
     fn foreign_pin_worktree(
         s: &crate::test_util::Scratch,
@@ -727,12 +727,17 @@ mod tests {
         sh(&module, &["checkout", "-q", "--detach", "origin/HEAD"]);
         sh(&d, &["add", "module"]);
         std::fs::write(d.join("tracked"), "x\n").unwrap();
-        let lib = s.0.join("panel.sh");
+        let lib = s.0.join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
         let panel = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../lib/fleet-worker-panel.sh"
         );
-        std::fs::write(&lib, format!("HOME='{}'\n. '{panel}'\n", home.display())).unwrap();
+        std::fs::write(
+            lib.join("fleet-worker-panel.sh"),
+            format!("HOME='{}'\n. '{panel}'\n", home.display()),
+        )
+        .unwrap();
         (lib, d, module)
     }
 
@@ -748,7 +753,7 @@ mod tests {
         let sync = super::super::fills::tests::sync(&s.0, "exit 3");
         let p = Pass {
             main_cache: main,
-            panel_lib: lib.to_str().unwrap(),
+            lib_dir: lib.to_str().unwrap(),
             ..super::super::fills::tests::pass(cache, &sync)
         };
         let ds = d.to_str().unwrap();

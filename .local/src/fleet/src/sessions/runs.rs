@@ -21,7 +21,7 @@ fn base_name(dir: &str) -> &str {
         .unwrap_or(dir)
 }
 
-/// The pass cache file of `dir`'s PRs (lib/core.sh prs_key): it names the forge remote as well as
+/// The pass cache file of `dir`'s PRs : it names the forge remote as well as
 /// origin, since clones of one origin URL may not land on one forge. None for no origin.
 pub fn prs_key(dir: &str, cache: &str) -> Option<String> {
     let slug = git::repo_slug(dir, cache)?;
@@ -406,14 +406,14 @@ fn job_facts(p: &Pass, dir: &str, id: &str) -> Option<Value> {
 
 /// The job's facts pass pr-ci.sh's `job_unstarted` (failed having run no step): a bridge until
 /// that lib is ported, so the rule stays in its one home, which infra reads too (ar-8513).
-fn job_unstarted(lib: &str, facts: &Value) -> bool {
+fn job_unstarted(lib_dir: &str, facts: &Value) -> bool {
     let child = crate::spawn(
         Command::new("bash")
             .args([
                 "-c",
-                r#". "$1" && jq -e "$CI_JQ"' job_unstarted' >/dev/null"#,
+                r#". "$1/pr-ci.sh" && jq -e "$CI_JQ"' job_unstarted' >/dev/null"#,
                 "_",
-                lib,
+                lib_dir,
             ])
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -435,7 +435,7 @@ fn jobs_unstarted(p: &Pass, dir: &str, jobs: &str) -> bool {
         return false;
     }
     job_ids(jobs)
-        .all(|id| id != "-" && job_facts(p, dir, id).is_some_and(|f| job_unstarted(p.ci_lib, &f)))
+        .all(|id| id != "-" && job_facts(p, dir, id).is_some_and(|f| job_unstarted(p.lib_dir, &f)))
 }
 
 /// The failed steps of a job's facts, `-` for none; None when the facts hold no step list.

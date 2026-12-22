@@ -164,7 +164,7 @@ pub fn sibling_pr(p: &Pass, dir: &str, prs: &str) -> Option<String> {
         .map(|v| v.at("headRefOid").clone())
         .filter(Value::truthy)
         .map_or("-".to_string(), |o| o.text());
-    Some(format!("{repo}\t{n}\t{}\t{oid}", ci_of(p.ci_lib, &view)))
+    Some(format!("{repo}\t{n}\t{}\t{oid}", ci_of(p.lib_dir, &view)))
 }
 
 /// `gh pr view N --repo R --json statusCheckRollup,headRefOid`, when it answers with a PR.
@@ -187,10 +187,15 @@ fn gh_view(repo: &str, n: &str) -> Option<String> {
 
 /// pr-ci.sh's CI_JQ `ci` of a `gh pr view` answer: PASS, FAIL, PENDING or NONE. A bridge until that
 /// lib is ported: the verdict rule stays in the one place every bash tool reads it from.
-fn ci_of(lib: &str, view: &str) -> String {
+fn ci_of(lib_dir: &str, view: &str) -> String {
     let mut child = match crate::spawn(
         Command::new("bash")
-            .args(["-c", r#". "$1" && jq -r "$CI_JQ ci""#, "_", lib])
+            .args([
+                "-c",
+                r#". "$1/pr-ci.sh" && jq -r "$CI_JQ ci""#,
+                "_",
+                lib_dir,
+            ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null()),
@@ -770,18 +775,21 @@ mod tests {
         std::fs::create_dir_all(&pass_dir).unwrap();
         std::fs::create_dir_all(&main).unwrap();
         // a stand-in for pr-ci.sh's CI_JQ: the last check's state, so the view is what it reads
-        let lib = s.0.join("ci.sh");
-        std::fs::write(&lib, "CI_JQ='def ci: .statusCheckRollup[-1].state; '\n").unwrap();
+        std::fs::write(
+            s.0.join("pr-ci.sh"),
+            "CI_JQ='def ci: .statusCheckRollup[-1].state; '\n",
+        )
+        .unwrap();
         let view = r#"{"headRefOid":"abc123","statusCheckRollup":[{"conclusion":"SUCCESS"},{"state":"PENDING"}]}"#;
         std::fs::write(main.join("view_o_three_3.json"), view).unwrap();
         let (c, m, l) = (
             pass_dir.to_string_lossy().into_owned(),
             main.to_string_lossy().into_owned(),
-            lib.to_string_lossy().into_owned(),
+            s.0.to_string_lossy().into_owned(),
         );
         let p = Pass {
             main_cache: &m,
-            ci_lib: &l,
+            lib_dir: &l,
             ..pass(&c, &ss)
         };
         let one = clone_of(&s.0, "one", "git@github.com:o/One.git");

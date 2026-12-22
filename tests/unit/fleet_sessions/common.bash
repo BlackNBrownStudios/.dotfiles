@@ -70,8 +70,68 @@ SS
   # sets FLEET_HOST to the hostname, so on razer-laptop the fake worker read as this machine (ar-8490).
   # A test that plays the worker exports FLEET_HOST=razer-laptop itself.
   export FLEET_HOST=state
-  source_untraced "$REPO_ROOT/.local/src/fleet-sessions/fleet-sessions"
+  export FLEET_STATE_FILE="$XDG_STATE_HOME/fleet/state.json"
+  # Marked before a test sets one, so its plain assignment reaches the binary.
+  export MAIN_CACHE MAIN_STALE_HOURS FLEET_IDLE_MIN FLEET_SHELL_STALE_MIN
+  # Shared libs whose functions some tests call themselves
+  local lib
+  for lib in origin-repo pr-ci agent-merge-proof fleet-worker-panel plan-phases; do
+    source_untraced "$REPO_ROOT/.local/lib/$lib.sh"
+  done
 }
+
+# The reads and ledger verbs a test asks one at a time, each the binary's own `store <op>`
+# (src/sessions/cli.rs), and the two views under the names the tests call them by.
+fs() { "$REPO_ROOT/.local/bin/fleet-sessions" "$@"; }
+explain() { fs explain "$@"; }
+close_view() { fs close "$@"; }
+rows() { fs store collect --cache "$(mktemp -d "$SANDBOX/rows.XXXXXX")" --close-self "${CLOSE_SELF:-}"; }
+
+nudged() { fs store nudged -- "$@"; }
+escalated() { fs store escalated -- "$@"; }
+escalate() { fs store escalate -- "$@"; }
+mark() {
+  case "${1:-}" in
+    --close|--release) fs store "mark-${1#--}" -- "${@:2}" ;;
+    *) fs store mark -- "$@" ;;
+  esac
+}
+
+session_bucket() { fs store bucket -- "$@"; }
+session_finished() { fs store finished -- "$@"; }
+work_blockers() { fs store blockers -- "$@"; }
+
+main_state() { fs store main-state; }
+pr_stuck() { fs store pr-stuck; }
+repo_slug() { fs store repo-slug --cache "${CACHE:-}" -- "$1"; }
+dirty_names() { fs store dirty-names -- "$1"; }
+merged_inpr() { fs store merged-inpr -- "$@"; }
+phases_word() { fs store phases-word -- "$@"; }
+pr_made_here() { fs store pr-made-here -- "$@"; }
+carried_by() { fs store carried-by -- "$2" "$3" "$4" <<<"$1"; }
+# pr_owner <queue lines> <clone> <other repo> <pr> [<sid> <me>]
+pr_owner() { fs store pr-owner --fields pr -- "$2" "$3" "$4" - "${5:-}" "${6:-}" <<<"$1"; }
+
+live_wait() { fs store live-wait --snap "${PROC_SNAP:-}" --wait "${3:-}" -- "$1" "${2:-0}"; }
+watched_gate() { fs store watched-gate --cwd "${2:-}" -- "$1"; }
+self_wait() { fs store self-wait -- "$1"; }
+resume_killed_gate() { fs store resume-killed-gate -- "$1"; }
+pending_wakes() { fs store pending-wakes -- "$@"; }
+wake_phrase() { fs store wake-phrase; }
+
+# in_pass <op> <word>...: an op over a pass, its scratch dir $CACHE; CLOSE_SELF names a `close --self` pass.
+in_pass() { fs store "$1" --cache "${CACHE:-}" --close-self "${CLOSE_SELF:-}" -- "${@:2}"; }
+prs_for() { in_pass prs-for "$@"; }
+pr_of_head() { in_pass pr-of-head "$@"; }
+pr_for_head() { in_pass pr-for-head "$@"; }
+pr_holding_head() { in_pass pr-holding-head "$@"; }
+pr_states() { in_pass pr-states "$@"; }
+branch_runs() { in_pass branch-runs "$@"; }
+gate_ci() { in_pass gate-ci "$@"; }
+gated_row_owner() { in_pass gated-row-owner "$@"; }
+activity_line() { in_pass activity "$@"; }
+item_open_prs() { in_pass item-open-prs "$2" <<<"$1"; }
+superseded_here() { in_pass superseded-here "${@:2:4}" <<<"$1"; }
 
 # A test that starts stand-in processes lists them here, so they die even when it fails.
 teardown() {
@@ -305,7 +365,6 @@ forgejo_stale_fixture() {
 # explain_state: a state document with one session, in $FLEET_STATE_FILE.
 explain_state() {
   export FLEET_STATE_FILE="$SANDBOX/state.json" TZ=UTC
-  STATE_FILE="$FLEET_STATE_FILE"
   # bounded: a test fixture value
   jq -n --argjson e "$(( $(date +%s) - 180 ))" '{generated_epoch: $e, sessions: [{
     target: "lab/s1:1", bucket: "WORKING", session_id: "sid-1", branch: "feat/x", pr: "9", reason: "shell",
@@ -363,13 +422,13 @@ main_change() {
   git -C "$SANDBOX/wt" fetch -q origin
 }
 
-# closed <jq row>: the row jq builds, as `store close-verdict` writes it (src/sessions/close.rs, the
+# closed <jq row>: the row jq builds, as `close --judge` writes it (src/sessions/close.rs, the
 # close flow in fleet-states.md), at a 60 minute idle timer and a 24 hour chat timer. SELF names the
 # session asking about itself (close --self). KEEP_HAND_OPEN is the session.KEEP_HAND_OPEN switch,
 # true here (the registry default is false) so the stay and chat cases hold until a test turns it off.
 closed() {
   jq -nc "$1" | FLEET_IDLE_CLOSE_MIN=60 FLEET_CHAT_CLOSE_H=24 FLEET_KEEP_HAND_OPEN="${KEEP_HAND_OPEN:-true}" \
-    CLOSE_SELF="${SELF:-}" close_verdicts
+    fs close --judge "${SELF:-}"
 }
 
 # verdict <row json>: the row's close verdict as "<verdict>: <why>". The base row is a lab session,
