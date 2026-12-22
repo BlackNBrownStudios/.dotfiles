@@ -662,8 +662,8 @@ esac'
     '[["_unscoped",2,2,2,1,1],["ci",2,1,10,2,2],["deploy",1,1,8,1,0]]'
   run env BENCH_NOW=$T0 "$SUBJECT" models --by role
   assert_success
-  assert_line --partial '| Role | Model | Run type | Done |'
-  assert_line --partial '| ci | sonnet | claude | 2 |'
+  assert_line --partial '| Role | Model | Run type | Runs | Done |'
+  assert_line --partial '| ci | sonnet | claude | 2 | 2 |'
   # role with class: redo is left out as for class alone; with lane the pairings split by lane too
   run env BENCH_NOW=$T0 "$SUBJECT" models --by lane,role,class --json
   assert_success
