@@ -19,7 +19,8 @@ setup() {
 # the cargo cache or builds notes (the notes-bin job builds once and the parts restore its copy),
 # the parts do not wait on notes-bin, restore its copy by the key it gives or fail without one, the
 # action's restore or build runs on a binary cache hit, the job's save does not run on every miss, in
-# any event (the parts read that copy), or not under the action's key, or the binary key misses
+# any event (the parts read that copy), or not under the action's key (a pull request's run: a key of
+# its own, so no later run takes a binary an unmerged tree built), or the binary key misses
 # a crate the binary is built from (its path dependencies in Cargo.toml, at any depth).
 notes_faults() {
   python3 -I - "$1" "$2" "$BATS_TEST_DIRNAME/../.." <<'PY'
@@ -64,8 +65,8 @@ if [copy(s) for s in cached] != [("./.github/actions/cargo-cache", "restore", "n
     print("notes: does not restore the notes-bin job's copy, and that alone, by the key it gives")
 elif not any(s.get("if") == f"steps.{cached[0].get('id')}.outputs.cache-hit != 'true'" and "exit 1" in s.get("run", "") for s in steps):
     print("notes: runs its tests without a notes binary when the restore finds none")
-if build.get("outputs", {}).get("key") != "${{ steps.bin.outputs.key }}":
-    print("notes-bin: does not give the parts the action's key")
+if build.get("outputs", {}).get("key") != "${{ steps.save.outputs.cache-primary-key || steps.bin.outputs.key }}":
+    print("notes-bin: does not give the parts the key it saved under, else the action's")
 for s in act:
     what = None if s.get("id") == "bin" else "the cargo restore" if s.get("uses") == "./.github/actions/cargo-cache" else "the build" if "cargo build" in s.get("run", "") else None
     if what and "steps.bin.outputs.cache-hit != 'true'" not in s.get("if", ""):
@@ -75,8 +76,9 @@ if [s.get("id") for s in build["steps"] if s.get("uses") == "./.github/actions/n
 if action.get("outputs", {}).get("key", {}).get("value") != "${{ steps.bin.outputs.cache-primary-key }}":
     print("notes-bin action: its key output is not the restore's primary key")
 saves = [s for s in build["steps"] if s.get("with", {}).get("mode") == "save"]
-if [copy(s) for s in saves] != [("./.github/actions/cargo-cache", "save", "notes-bin", BIN, "${{ steps.bin.outputs.key }}")]:
-    print("notes-bin: does not save the binary once under the action's key")
+KEY = "${{ github.event_name == 'pull_request' && format('notes-bin-run-{0}', github.run_id) || steps.bin.outputs.key }}"
+if [(s.get("id"), *copy(s)) for s in saves] != [("save", "./.github/actions/cargo-cache", "save", "notes-bin", BIN, KEY)]:
+    print("notes-bin: does not save the binary once, under the action's key or a pull request's own run's")
 for s in saves:
     if s.get("if") != "steps.bin.outputs.cache-hit != 'true'":
         print(f"notes-bin: {name(s)} does not run on every miss, and only then")
@@ -120,7 +122,7 @@ PY
   # Negative controls: no skip on its pick (either job), a picks job that does not name them idle,
   # a step gated on the old in-job pick, a part that builds, a part that does not wait on or
   # restore the binary, or goes on without it, the build run on a hit, the save skipped on a pull
-  # request, a path dependency left out of the key, and a raised guard.
+  # request or under the shared key there, a path dependency left out of the key, and a raised guard.
   sed "/^  notes:\$/,/^  [a-z]/ s/ && needs.picks.outputs.notes == 'true'//" "$WF" >"$BATS_TEST_TMPDIR/noskip.yml"
   run notes_faults "$BATS_TEST_TMPDIR/noskip.yml" "$ACT"
   assert_output 'notes: does not skip on its pick'
@@ -157,6 +159,9 @@ PY
   sed "/^      - name: Save the notes binary\$/{n;s/\$/ \&\& github.event_name == 'schedule'/}" "$WF" >"$BATS_TEST_TMPDIR/save.yml"
   run notes_faults "$BATS_TEST_TMPDIR/save.yml" "$ACT"
   assert_output 'notes-bin: Save the notes binary does not run on every miss, and only then'
+  sed "s/github.event_name == 'pull_request' && format('notes-bin-run-{0}', github.run_id) || //" "$WF" >"$BATS_TEST_TMPDIR/shared.yml"
+  run notes_faults "$BATS_TEST_TMPDIR/shared.yml" "$ACT"
+  assert_output "notes-bin: does not save the binary once, under the action's key or a pull request's own run's"
   sed "s#, '.local/src/project-map/\*\*'##" "$ACT" >"$BATS_TEST_TMPDIR/key.yml"
   run notes_faults "$WF" "$BATS_TEST_TMPDIR/key.yml"
   assert_output 'the notes binary key misses .local/src/project-map'

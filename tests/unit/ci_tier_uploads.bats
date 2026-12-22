@@ -66,6 +66,27 @@ PY
   assert_line 'notes-bin: notes-bin'
 }
 
+# pool_unlimited <wf>: "<job>: <artifact>" for each upload off the GitHub-hosted runners with no time limit
+pool_unlimited() {
+  python3 -I -c 'import sys, yaml
+for j, v in yaml.safe_load(open(sys.argv[1]))["jobs"].items():
+    for s in v.get("steps", []):
+        if s.get("uses", "").startswith("actions/upload-artifact@") and v["runs-on"] != "ubuntu-24.04" and "timeout-minutes" not in s:
+            print(j + ": " + s["with"]["name"])' "$1"
+}
+
+@test "a stalled diagnostic upload in a pool job ends at its own limit, not at the job's cap (ar-11057)" {
+  # continue-on-error passes a failed upload, but a stalled one runs on until the job is cancelled. The
+  # sweep's function trace has no limit: only the scheduled run makes one.
+  run pool_unlimited "$WF"
+  assert_success
+  assert_output 'fast: fn-trace-${{ matrix.tier }}-${{ strategy.job-index }}'
+  # Negative control: a JUnit upload without its limit is named.
+  awk '/^      - name: Upload JUnit$/ { u = 1 } u && /^        timeout-minutes: / { u = 0; next } { print }' "$WF" >"$BATS_TEST_TMPDIR/junit.yml"
+  run pool_unlimited "$BATS_TEST_TMPDIR/junit.yml"
+  assert_line 'fast: junit-${{ matrix.tier }}-${{ strategy.job-index }}'
+}
+
 # handoff_limits <wf>: "<job>: <mode> <name> <limit>" for each cargo-cache step that hands a run's binary on
 handoff_limits() {
   python3 -I -c 'import sys, yaml

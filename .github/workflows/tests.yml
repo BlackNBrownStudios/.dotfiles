@@ -1048,10 +1048,13 @@ jobs:
       # The JUnit is a diagnostic: the shard's result is its tests, so an artifact service timeout must
       # not red a green shard (ar-8383). The gate's draw takes a missing one as a gap, and a full run
       # missing one saves no weights table. The function trace below stays fatal: it is the sweep's
-      # whole input to the trace map. tests/unit/ci_tier_uploads.bats pins both.
+      # whole input to the trace map. The time limit is for a stalled upload, which continue-on-error lets
+      # run into the job's cap (ar-11057). measured: 97 pool uploads in 30 green runs, 2026-12-21: p99 5 s.
+      # tests/unit/ci_tier_uploads.bats pins all three.
       - name: Upload JUnit
         if: ${{ !cancelled() }}
         continue-on-error: true
+        timeout-minutes: 2
         uses: actions/upload-artifact@v4
         with:
           name: junit-${{ matrix.tier }}-${{ strategy.job-index }}
@@ -1125,7 +1128,8 @@ jobs:
         run: tests/docker.sh test-ui-inner
       - name: Upload JUnit
         if: ${{ !cancelled() }}
-        continue-on-error: true  # a diagnostic, as in the fast job (ar-8383)
+        continue-on-error: true  # a diagnostic, as in the fast job (ar-8383), and its time limit
+        timeout-minutes: 2
         uses: actions/upload-artifact@v4
         with:
           name: junit-ui-tmux-${{ matrix.tmux }}
@@ -1135,6 +1139,7 @@ jobs:
       - name: Upload failure screens
         if: failure()
         continue-on-error: true
+        timeout-minutes: 2
         uses: actions/upload-artifact@v4
         with:
           name: screens-tmux-${{ matrix.tmux }}
@@ -1455,6 +1460,7 @@ jobs:
           tests/docker.sh --run tests/agent-web/tilecast-schema.sh
       - name: Phone screenshots
         if: ${{ failure() }}
+        timeout-minutes: 2
         uses: actions/upload-artifact@v4
         with:
           name: agent-web-phone
@@ -1692,9 +1698,8 @@ jobs:
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
 
   # The notes binary the notes job's parts run, built once a run and handed to both through cargo-cache
-  # (ci.md, build once and fan out; ar-10283): the LAN registry on the pool, the Actions cache elsewhere.
-  # As an artifact it crossed the home uplink, and with that link full the upload stalled into the job's
-  # cap and failed the merge queue (run 50967738370, ar-11057). Each part restored the shared cargo cache and built it
+  # and never as an artifact (ci.md, build once and fan out, and Runners; ar-10283, ar-11057). Each part
+  # restored the shared cargo cache and built it
   # on its own: on a miss that was about 180 s a part (Restore cargo 97 s, Build notes 79 s in job
   # 154855511060), and with the job-pod pool's start and teardown (over 327 jobs, 2026-12-17:
   # Initialize containers p90 103 s, max 255 s; Stop containers p90 73 s, max 175 s) the triage part
@@ -1703,7 +1708,9 @@ jobs:
   # runs too, holds the one copy of the key; ci_notes.bats checks its crate list and ci_bin_keys.bats
   # its embedded files): a run whose notes-cli, agent-core, fleet and project-map match an earlier one's
   # restores that one file and skips the shared restore and the build. Every run that built it saves it,
-  # a pull request's too, since the parts read that copy; the shared cargo key stays the rust job's. It skips when picks picks no notes file, as the notes job does, and
+  # since the parts read that copy, a pull request's under a key of its own run, so no later run takes a
+  # binary an unmerged tree built. The shared cargo key stays the rust job's. It skips when picks picks no
+  # notes file, as the notes job does, and
   # picks names both idle.
   notes-bin:
     name: notes binary
@@ -1717,7 +1724,7 @@ jobs:
     env:
       TEST_IMAGE_KIND: rust   # cargo, nothing else
     outputs:
-      key: ${{ steps.bin.outputs.key }}
+      key: ${{ steps.save.outputs.cache-primary-key || steps.bin.outputs.key }}
     steps:
       - *group-alive
       # A stalled checkout fails here, as in queue-bin. measured: p99 17 s, max 32 s (queue-bin's note).
@@ -1740,6 +1747,7 @@ jobs:
       # is 6 MB. The registry keeps a copy 7 days after its last pull and 3 after its push (home-config
       # apps/ci-registry), so a failed-jobs rerun older than that needs a fresh push.
       - name: Save the notes binary
+        id: save
         if: steps.bin.outputs.cache-hit != 'true'
         timeout-minutes: 2
         uses: ./.github/actions/cargo-cache
@@ -1747,7 +1755,7 @@ jobs:
           mode: save
           name: notes-bin
           paths: .local/src/notes-cli/target/debug/notes
-          key: ${{ steps.bin.outputs.key }}
+          key: ${{ github.event_name == 'pull_request' && format('notes-bin-run-{0}', github.run_id) || steps.bin.outputs.key }}
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
 
