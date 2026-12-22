@@ -170,11 +170,12 @@ try_json() { run_json "$2" "${3:-}" | sed "s/^{/{\"attempt\":$1,/"; }
   assert_success
   refute_output --partial failure
   assert_equal "$(grep -c . "$BATS_TEST_TMPDIR/sleep.log")" 3
+  assert_equal "$(grep -c 'run 42 is still at attempt 1, completed; waiting for attempt 2' <<<"$output")" 1
   # An attempt that never comes ends at the guard, naming it.
   replies "$(try_json 1 completed failure)"
   SECONDS=$((12 * 3600)) run "$WAIT" --attempt 2 42
   assert_failure 4
-  assert_output --partial 'run 42 attempt 2 still requested after 12h'
+  assert_output --partial 'run 42 attempt 2 still requested after 12h (the run is at attempt 1, completed)'
   refute_output --partial failure
   # --started, in either order: the old attempt is not the new one's start.
   replies "$(try_json 1 completed failure)" "$(try_json 2 in_progress)"
@@ -182,6 +183,21 @@ try_json() { run_json "$2" "${3:-}" | sed "s/^{/{\"attempt\":$1,/"; }
   assert_success
   assert_output --partial 'run 42 started (in_progress)'
   assert_equal "$(grep -c . "$BATS_TEST_TMPDIR/sleep.log")" 1
+}
+
+@test "flags after the run id count as before it, and an unknown one is a usage error (ar-11432)" {
+  replies "$(try_json 1 completed failure)" "$(try_json 2 completed success)"
+  run "$WAIT" 42 --attempt 2 checks
+  assert_success
+  assert_output --partial 'checks: run 42 success'
+  replies "$(run_json in_progress)"
+  run "$WAIT" 42 --started
+  assert_success
+  rm "$BATS_TEST_TMPDIR/gh.log"
+  run "$WAIT" 42 --atempt 2
+  assert_failure 2
+  assert_output --partial "unknown option '--atempt'"
+  assert [ ! -e "$BATS_TEST_TMPDIR/gh.log" ]
 }
 
 @test "--attempt with no number, or on a Forgejo repo, is a usage error before any read (ar-11432)" {

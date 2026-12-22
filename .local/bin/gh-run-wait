@@ -35,18 +35,22 @@ MAX_SECS=$((12 * 3600)) # guard, not a cadence: a run still open after 12h is no
 MAX_ERRORS=15           # consecutive failed reads after a good one (network, rate limit): 15 min of outage
 FIRST_READS=3           # a run `gh workflow run` just started can 404 for seconds; a wrong id still fails in 2 min
 
-STARTED=0 ATTEMPT=1
-while :; do
-  case "${1:-}" in
+# Flags go before or after the id, as gh takes them: one read as the label would be ignored unseen.
+STARTED=0 ATTEMPT=1 args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
     --started) STARTED=1; shift ;;
     --attempt)
       [[ "${2:-}" =~ ^[1-9][0-9]*$ ]] || { echo "gh-run-wait: --attempt takes the attempt's number, got '${2:-}'" >&2; exit 2; }
       ATTEMPT=$2; shift 2 ;;
-    *) break ;;
+    -h | --help) args=(); break ;;
+    -*) echo "gh-run-wait: unknown option '$1'" >&2; exit 2 ;;
+    *) args+=("$1"); shift ;;
   esac
 done
+set -- "${args[@]}"
 case "${1:-}" in
-  '' | -h | --help) echo "usage: [GH_REPO=<owner>/<repo>|<host>/<owner>/<repo>] gh-run-wait [--started] [--attempt <n>: after gh run rerun] <run-id: a run page number or API id> [label]" >&2; exit 2 ;;
+  '') echo "usage: [GH_REPO=<owner>/<repo>|<host>/<owner>/<repo>] gh-run-wait [--started] [--attempt <n>: after gh run rerun] <run-id: a run page number or API id> [label]" >&2; exit 2 ;;
 esac
 [[ "$1" =~ ^[0-9]+$ ]] || { echo "gh-run-wait: run id must be a number, got '$1'" >&2; exit 2; }
 id="$1" label="${2:-run $1}"
@@ -81,8 +85,9 @@ fj_run_fmt='if (.status | IN("success", "failure", "cancelled", "skipped")) then
 run_read() {
   out=
   if [ -z "$FJ_REPO" ]; then
-    # An attempt before the one asked for reads as requested, a queued status: its own result is not the answer.
-    out=$(gh run view "$id" --json attempt,status,conclusion,url --jq "if (.attempt // 1) < $ATTEMPT then \"requested \(.url) \"
+    # An attempt before the one asked for reads as requested, a queued status, with that attempt and its
+    # status (never its conclusion, which is not the answer) in the conclusion's place.
+    out=$(gh run view "$id" --json attempt,status,conclusion,url --jq "if (.attempt // 1) < $ATTEMPT then \"requested \(.url) attempt \(.attempt // 1), \(.status)\"
       else \"\(.status) \(.url) \(.conclusion)\" end")
     return
   fi
@@ -113,11 +118,18 @@ run_read() {
 from=''
 [ "$ATTEMPT" = 1 ] || from=" attempt $ATTEMPT"
 echo "$label: waiting on run $id$from$([ "$STARTED" = 0 ] || echo ' to start'), one read every ${POLL_SECS}s"
-errors=0 status=unread read_ok=
+errors=0 status=unread read_ok= old=''
 while :; do
   if run_read; then
     errors=0 read_ok=1
     read -r status url conclusion <<<"$out"   # an open run's conclusion is "", so it goes last
+    # Say once which attempt is there, so a wrong --attempt or a rerun GitHub refused shows before the guard.
+    if [ "$status" = requested ] && [ -n "$conclusion" ]; then
+      [ -n "$old" ] || echo "$label: run $id is still at $conclusion; waiting for$from"
+      old=$conclusion
+    else
+      old=''
+    fi
     # Still queued: GitHub's queued, waiting, pending and requested, Forgejo's waiting and blocked. Any
     # other status has started, so one the forge adds starts the caller's budget, not an endless queue.
     if [ "$STARTED" = 1 ] && [[ ! "$status" =~ ^(queued|waiting|pending|requested|blocked)$ ]]; then
@@ -140,7 +152,7 @@ while :; do
     fi
   fi
   if [ "$SECONDS" -ge "$MAX_SECS" ]; then
-    echo "gh-run-wait: run $id$from still $status after $((MAX_SECS / 3600))h" >&2
+    echo "gh-run-wait: run $id$from still $status after $((MAX_SECS / 3600))h${old:+ (the run is at $old)}" >&2
     exit 4
   fi
   sleep "$POLL_SECS"
