@@ -465,6 +465,10 @@ bats_require_minimum_version 1.5.0
   verdict game human 'fix crash on load' skip
   run cmd_starved
   assert_success
+  # The rows it would count could not be read: unreadable, never healthy (ar-10975).
+  run store_fails walk cmd_starved
+  assert_failure 2
+  assert_output --partial 'unreadable: the walk of the open rows failed'
 }
 
 @test "stats: moves that follow a session, a start or the session's own park are not a flap; reap making one move twice is" {

@@ -76,20 +76,22 @@ fill_held_record() {
 # row both list goes to the judge as its tier-3 copy (tier 3, the highest the gate allows it), so the
 # judge may `dispatch` it at any tier: picks takes a tier 1 or 2 dispatch, t3_ready a tier 3 one.
 # A gated row (cmd_candidates) is never judged: its gates cleared, so it is committed work.
-unjudged_rows() { { t3_rows "$(judged_keys)" judging; cmd_candidates; } | jq -sc 'map(select(.gated | not)) | unique_by([.project, .owner, .key])[]'; }
+# Status 1 with no row when the verdicts or the walk failed: with the verdicts unread, every judged row would read as new.
+unjudged_rows() { local r; r=$(judged_keys) && r=$(walk_store t3,open "$r" judging) && jq -sc 'map(select(.gated | not)) | unique_by([.project, .owner, .key])[]' <<<"$r"; }
 
 # judge_once -- judge the open rows no verdict covers, once a pass, however many fills ask. A dry
 # run never judges: it names what the cache says, and verdicts.jsonl stays as it was. A budget stop
-# is not a failed fill: the cached verdicts still pick, and settle names the stop.
+# is not a failed fill: the cached verdicts still pick, and settle names the stop. A failed read of the rows is a
+# failed judge, never "nothing to judge".
 # One judge at a time across the pass and a promote on a board save (fill_wake), under $DIR/.judge: the rows are read
 # after the wait, so a row the other just judged is not asked about twice.
 judge_once() {
-  local fd
+  local fd rows
   if [ -z "${JUDGE_RC:-}" ]; then
     JUDGE_RC=0
     if [ "$DRY" != 1 ]; then
       mkdir -p "$DIR"; exec {fd}>"$DIR/.judge"; flock "$fd"
-      judge "$(OFF_SAY=1 unjudged_rows)"; JUDGE_RC=$?
+      rows=$(OFF_SAY=1 unjudged_rows) && judge "$rows"; JUDGE_RC=$?
       exec {fd}>&-
     fi
   fi
@@ -109,10 +111,11 @@ day_ranked() {
 
 # day_picks -> the rows a session may take: day_ranked over every open row, judged ones included (a row
 # judged on an earlier pass can be picked now), one row an area. Both its reads take the held areas
-# from one queue read (ACTIVE_SNAP, active_items): picking moves no item. A failed read drops only its own rows.
+# from one queue read (ACTIVE_SNAP, active_items): picking moves no item. Status 1 when a read failed (pipefail): a
+# failed walk of the open rows offers none, a failed tier-3 read drops only its own rows.
 day_picks() {
-  local ACTIVE_SNAP; ACTIVE_SNAP=$(active_items) || unset ACTIVE_SNAP
-  day_ranked "$(all_open)" | jq -c "$RANK_JQ"'unique_by([.project, area_key]) | rank | .[]'
+  local open ACTIVE_SNAP; ACTIVE_SNAP=$(active_items) || unset ACTIVE_SNAP
+  open=$(all_open) && day_ranked "$open" | jq -c "$RANK_JQ"'unique_by([.project, area_key]) | rank | .[]'
 }
 
 # row_task <candidate row> -> the task promote gives its item: the row's own words, its checkbox and its leading
@@ -148,9 +151,11 @@ fill_promote_held() {
 # fill_day -- promote every row day_picks offers into the queue, `from: board:`: no count, so promote never
 # reads how deep the queue is. The pass calls it once, early, so a requested or sprint row (RANK_JQ ranks them first)
 # is queued before the preempt and the queue pass read the queue. A cleanup row's item is tagged `cleanup`, and
-# every item `tier<N>` (item_tier). FILL_DRAINED is set when a real fill ran, which promote_ready reads.
+# every item `tier<N>` (item_tier). FILLED counts the rows queued, never one promote refused (a dry run: the rows offered).
+# FILL_DRAINED is set when a real fill made every read, a refused row included, which promote_ready reads.
+# Status 1 when the judge, the picks' read or a row's priority read (promote's 2) failed: the other picks are still promoted.
 fill_day() {
-  local picked c tags pl
+  local picked c tags pl rc=0 took
   local filled_projects=''
   FILLED=0 FLOOR_SHORT='' FILL_DRAINED=''
   # The promote hold stops a fill; then a real fill wants its board up to origin.
@@ -158,23 +163,22 @@ fill_day() {
   [ -z "$FILL_HELD" ] || { say "fill: $FILL_HELD"; return 0; }
   load_pool_idle   # once, before the judge's and the picks' subshells
   judge_once || return 1
-  picked=$(day_picks)
-  [ "$DRY" = 1 ] || FILL_DRAINED=1
+  picked=$(day_picks) || { rc=1; say "fill: the open rows could not all be read, so a ready row may still be on the board"; }
   while IFS= read -r c; do
-    [ -n "$c" ] || continue
-    FILLED=$(( FILLED + 1 )); filled_projects+="$(jq -r '.project // ""' <<<"$c") "
+    [ -n "$c" ] && took=0 || continue
     if [ "$DRY" = 1 ]; then echo "would queue: $(jq -r '"\(.project) (\(.stage)) \(.owner), \(.worker), \(.area), \(.priority): \(.key) [\(.why // "")]"' <<<"$c")"
     else
       tags=$(jq -r '[if .cleanup == 0 then "cleanup" else empty end, if .tier then "tier\(.tier)" else empty end] | join(" ")' <<<"$c")
       # The idle-pool rank term, logged per pick so its effect can be counted against pool_busy_share.
       pl=$(jq -r 'select((.pool_idle // "") != "") | "rank term idle pool \(.pool_idle): \(.project) \(.owner) row \(.key)"' <<<"$c")
       [ -z "$pl" ] || logline "$pl"
-      promote "$c" "$tags" "$(row_task "$c")"
+      promote "$c" "$tags" "$(row_task "$c")"; took=$?
     fi
+    case "$took" in 0) FILLED=$(( FILLED + 1 )); filled_projects+="$(jq -r '.project // ""' <<<"$c") " ;; 2) rc=1 ;; esac
   done <<<"$picked"
-  [ "$FILLED" = 0 ] || [ "$DRY" = 1 ] || unset NEXT_QUEUED   # promoted rows changed the queue (pass_queue)
+  [ "$DRY" = 1 ] || { [ "$rc" = 1 ] || FILL_DRAINED=1; [ -z "$picked" ] || unset NEXT_QUEUED; }   # promoted rows changed the queue (pass_queue)
   floor_shortfall "$filled_projects"   # say what a project class lacks
-  return 0
+  return "$rc"
 }
 
 # project_gaps -> one `<gap> <project>...` line per classes.json class that names `projects` and sets a
@@ -500,7 +504,8 @@ promote_wait() {
 }
 
 # promote <row> <tags> <task> [repeat] [mode] -- claim the open row on its board, then add it to the queue
-# under its id, at the row's priority (as a plan item for mode plan); a row that cannot be added is un-started again. The start stamps an id
+# under its id, at the row's priority (as a plan item for mode plan); a row that cannot be added is un-started again. Status 1 is a
+# refusal, 2 a priority that could not be read, which fill_day fails on. The start stamps an id
 # on a row with none; a row still without one (its project has no code) is refused, since nothing
 # could join an item to it. The new item's slug is left in PROMOTED. A row with a gate not yet clear
 # (load_gates) is refused before the start, the human's Start too: the gate is the row's own word that
@@ -559,7 +564,8 @@ promote() {
       say "take $key: taken, but its cleared gates (${gates[*]}) are still on its row"
     return 0
   fi
-  row_start_gate "$project" "$key" || return 1
+  local prio; row_start_gate "$project" "$key" || return 1
+  prio=$(row_priority "$line" "$project") || return 2   # read before the row starts, so a failed read leaves the row open
   if [ -n "$restart" ]; then
     id=$restart
   else
@@ -607,14 +613,12 @@ promote() {
   [ -z "$plan" ] || [ "$closed" != ok ] || { say "skip $project: $key is a plan row whose item $id closed ok, so it is not restarted"; return 1; }
   # AGENT_QUEUE_START=0 for every caller: add starts only a plan item itself, and each caller of
   # promote starts what it promoted (cmd_start) or leaves it queued for a pass, so add never must.
-  if [ -n "$gone" ]; then
-    out=$gone rc=1
-  elif [ -n "$plan" ]; then
-    out=$(AGENT_QUEUE_START=0 agent-queue add --plan "$plan" --project "$project" --priority "$(row_priority "$line" "$project")" \
-        --from "board:$project:$id" ${tags:+--tags "$tags"} ${repeat:+--repeat} 2>&1) || rc=$?
+  local how=(--slug "$id" ${qmode:+--mode "$qmode"} ${title:+--title "$title"} -- "$task")
+  [ -z "$plan" ] || how=(--plan "$plan")
+  if [ -n "$gone" ]; then out=$gone rc=1
   else
-    out=$(AGENT_QUEUE_START=0 agent-queue add --project "$project" --priority "$(row_priority "$line" "$project")" --from "board:$project:$id" --slug "$id" \
-        ${qmode:+--mode "$qmode"} ${title:+--title "$title"} ${tags:+--tags "$tags"} ${repeat:+--repeat} -- "$task" 2>&1) || rc=$?
+    out=$(AGENT_QUEUE_START=0 agent-queue add --project "$project" --priority "$prio" --from "board:$project:$id" \
+        ${tags:+--tags "$tags"} ${repeat:+--repeat} "${how[@]}" 2>&1) || rc=$?
   fi
   if [ "$rc" -ne 0 ]; then promote_refused; return 1; fi
   # The `<state> <slug> -> <file>` line, not the first: a warning on add's stderr may come before it.
@@ -772,7 +776,7 @@ pull_closed_after() {
 # answered take-all on 12-01 still sat on their sheet, and on 12-05 fourteen did, behind a full queue (ar-7495).
 take_approved_rows() {
   [ -z "$GATES_FAILED" ] && ! stage_held promote >/dev/null || return 0
-  local board elig id tags c g gs ok rows v keys d raw pj prof sh why skip
+  local board elig id tags c g gs ok rows v keys d raw pj prof sh why skip sig
   board=$(promote_feed) || { say "take_approved_rows: notes board --json failed, so a later pass takes the approved rows"; return 0; }
   elig=$(exits_eligible)
   # bounded: a number, flag or timestamp
@@ -793,8 +797,9 @@ take_approved_rows() {
       [ -n "${GATE_ST[$g]+x}" ] || continue
       gs+=" $g"; [[ $g != ask/?*/?* ]] || ok=1
     done
-    [ -n "$ok" ] && [ -z "$(gate_wait "$gs" "$id")" ] || continue
-    d=$(jq -c --arg p "$pj" --arg k "$id" --arg l "$(row_sig "$raw")" 'select(.project == $p and .key == $k and .line == $l)' <<<"$v" | tail -n 1)
+    # A signature that did not read matches no verdict, so a row the judge keeps the human's would go to the agent: a later pass takes it.
+    [ -n "$ok" ] && [ -z "$(gate_wait "$gs" "$id")" ] && sig=$(row_sig "$raw") || continue
+    d=$(jq -c --arg p "$pj" --arg k "$id" --arg l "$sig" 'select(.project == $p and .key == $k and .line == $l)' <<<"$v" | tail -n 1)
     why=$(jq -r --slurpfile keys <(printf '%s\n' "$keys") 'if .verdict == "skip" and .agent_only != true and ((.capability // "") as $c | $c != "" and ($keys[0] | index($c)) != null)
       then "the judge names capability: \(.capability), which only the human can do" else empty end' <<<"${d:-null}")
     if [ -n "$why" ]; then logline "take_approved_rows: human row $id stays on the sheet: $why"; continue; fi
@@ -821,7 +826,7 @@ fill_wake() {
   while [ "$round" -lt "$DISPATCH_PROMOTE_ROUNDS" ]; do
     round=$((round + 1)) seen=$(fill_wake_mtime)
     local JUDGE_RC='' FILLED=0 FILL_DRAINED='' FILL_HELD=''   # this round's, read by the fill it calls
-    promote_ready || { fill_wake_outcome FAILED "promote: the judge failed (${JUDGE_WHY:-no reason given}), so no row was promoted"; return 1; }
+    promote_ready || { fill_wake_outcome FAILED "promote: $(judge_failed); $((promoted + FILLED)) row(s) queued"; return 1; }
     promoted=$((promoted + FILLED))
     [ -z "$FILL_HELD" ] || { fill_wake_outcome NOOP "promote: $FILL_HELD"; return 0; }
     [ "$(fill_wake_mtime)" != "$seen" ] || break
@@ -842,9 +847,10 @@ fill_wake_outcome() {
 # cmd_fill [--dry-run] [--json] [--wake] -- by hand: promote every pick into the queue, no
 # gate. --dry-run is the order a pass would promote rows in, with no judge call and no write:
 # `ready` rows are day_picks (cached verdicts only, a live area skipped, tier-3 rows included), then
-# `unjudged` rows, which no current verdict covers and the next pass judges first. --wake: fill_wake.
+# `unjudged` rows, which no current verdict covers and the next pass judges first; status 1 when a read
+# failed, with the rows that were read. --wake: fill_wake.
 cmd_fill() {
-  local ready unj dry=0 json='' wake=''
+  local ready unj dry=0 json='' wake='' rc=0 held
   while [ $# -gt 0 ]; do
     case "$1" in --dry-run) dry=1 ;; --json) json=1 ;; --wake) wake=1 ;; *) say "fill: unknown argument: $1"; return 2 ;; esac
     shift
@@ -859,28 +865,29 @@ cmd_fill() {
     flock -n 9 || { say "fill: another pass is running"; return 0; }
     fill_day; return
   fi
-  ready=$(day_picks)
-  unj=$(unjudged_rows)
-  local held
+  ready=$(day_picks) || rc=1
+  unj=$(unjudged_rows) || rc=1
+  [ "$rc" = 0 ] || say "fill: the open rows could not all be read, so rows may be missing here"
   [ -n "$json" ] || ! held=$(stage_held promote) || echo "fill: promote is held, so a fill would promote none of these (${held#held: })"
   if [ -n "$json" ]; then
     { [ -z "$ready" ] || jq -c '. + {state: "ready"}' <<<"$ready"
       [ -z "$unj" ] || jq -c '. + {state: "unjudged"}' <<<"$unj"; }
-    return 0
+    return "$rc"
   fi
-  [ -n "$ready$unj" ] || { echo "fill: no open row to promote"; return 0; }
+  [ -n "$ready$unj" ] || [ "$rc" = 1 ] || { echo "fill: no open row to promote"; return 0; }
   [ -z "$ready" ] || jq -r '"ready     \(.project) (\(.stage)) \(.owner), \(.worker), \(.area), \(.priority): \(.key) [\(.why // "")]"' <<<"$ready"
   [ -z "$unj" ] || jq -r '"unjudged  \(.project) (\(.stage)) \(.owner): \(.key)"' <<<"$unj"
+  return "$rc"
 }
 
-# t3_rows <judged> [judging] -> the open agent-owned rows on the agent board of every DISPATCH_PROFILES project at
+# t3_rows <judged> -> the open agent-owned rows on the agent board of every DISPATCH_PROFILES project at
 # stage dev or later (a draft: its stage rollup row and the rows under it) that a worker may not take because of tier
-# alone: no tier tag below 3 and not on the human-merge list, save an auth row the auth-pr rule lets through (judging:
-# unjudged_rows, so the judge sees it). `order` is the row's place on its board, newest first; `rank` puts what the
+# alone: no tier tag below 3 and not on the human-merge list, save an auth row the auth-pr rule lets through (which
+# unjudged_rows walks as `judging`, so the judge sees it). `order` is the row's place on its board, newest first; `rank` puts what the
 # human asked for, then observer rows, first (cleanup rows rank by kinds.json like any other, in t3_picks). A row with
 # a gate not yet clear is left out, as a #plan row is, and one whose gates all cleared is `gated` (cmd_candidates);
 # none when the gates could not be read (GATES_FAILED). The walk is candidates.rs.
-t3_rows() { walk_store t3 "$1" "${2:-}"; }
+t3_rows() { walk_store t3 "$1"; }
 
 # t3_ready <rows> -> the t3_rows whose verdict, under a policy that still defines its rule and for the row's current
 # text, is a `dispatch` the judge read as tier 3, S or M, clear, agent-only and in one area, with that

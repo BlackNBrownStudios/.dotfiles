@@ -95,6 +95,39 @@ setup_rows() {
   [ -z "$FILL_DRAINED" ] || fail "a dry fill read as a full one"
 }
 
+# ar-10975: a failed store call read as an empty priority, and a failed walk as a board with no row to take.
+@test "fill: a priority that cannot be read starts and queues no row; the next fill takes them" {
+  setup_rows
+  unpriced() { store_fails walk-facts fill_day; echo "rc=$? filled=$FILLED drained=[$FILL_DRAINED]"; }
+  DRY=0 JUDGE_RC='' run unpriced
+  assert_line 'rc=1 filled=0 drained=[]'
+  assert_output --partial 'the store could not read the facts of this row: - [ ] fix(game): wire the keys ga-1'
+  assert_equal "$(queued_slugs)" ''
+  assert_equal "$(grep -c -- '- \[ \] ' "$NOTES_FIXTURE/rows.game.agent")" 2
+  DRY=0 JUDGE_RC='' run fill_day
+  assert_success
+  assert_equal "$(queued_slugs)" 'ga-1 ga-2'
+}
+
+@test "fill: a failed walk fails the fill by name and never counts as the board drained" {
+  setup_rows
+  DRY=0 JUDGE_RC='' run store_fails walk promote_ready
+  assert_failure
+  assert_equal "$(queued_slugs)" ''
+  run store_fails walk cmd_fill --wake
+  assert_failure
+  assert_output --partial 'promote: could not judge the new rows (the open rows could not all be read: agentctl logs fleet-dispatch); 0 row(s) queued'
+  run store_fails walk cmd_fill --dry-run
+  assert_failure 1
+  assert_output --partial 'the open rows could not all be read'
+  refute_output --partial 'no open row to promote'
+  # The judge's read answered and the picks' read failed: the pass walks the board again.
+  picks_unread() { all_open() { return 1; }; DRY=0 JUDGE_RC='' fill_day; echo "rc=$? drained=[$FILL_DRAINED]"; }
+  run picks_unread
+  assert_line 'rc=1 drained=[]'
+  assert_output --partial 'fill: the open rows could not all be read'
+}
+
 @test "stopped: each held stage is one line naming who, why and how it clears; --json leaves them out; none held prints none" {
   hold_stages promote land
   run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped

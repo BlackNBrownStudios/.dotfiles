@@ -4,9 +4,9 @@
 
 # A row's rank is priority.sh's prio_text_rank_set (PRIO): a bare row is the row grammar's default, as the queue gets it.
 
-# row_fact <field> <text> [cleanup] -- one pure fact of one row (walk.rs has the fields); it fails when the store does,
-# so item_tier never reads a failed call as no tier. A walk reads its rows' facts in the store (candidates.rs).
-row_fact() { local r; r=$(printf '%s' "-$ROW_US$2$ROW_US$ROW_US$ROW_US${3:-1}$ROW_US$ROW_RS" | dispatch_store walk-facts --lane agent) && cut -d "$ROW_US" -f "$1" <<<"$r"; }
+# row_fact <field> <text> [cleanup] -- one pure fact of one row (walk.rs has the fields); it fails, naming the row, when the store does,
+# so no caller reads a failed call as an empty tier, signature or priority. A walk reads its rows' facts in the store (candidates.rs).
+row_fact() { local r; r=$(printf '%s' "-$ROW_US$2$ROW_US$ROW_US$ROW_US${3:-1}$ROW_US$ROW_RS" | dispatch_store walk-facts --lane agent) || { say "the store could not read the facts of this row: ${2:0:120}"; return 1; }; cut -d "$ROW_US" -f "$1" <<<"$r"; }
 
 # row_holds_load <project> [<text>] -- what holds each row text on stdin (one a line), or the one given, from one
 # `store row-holds` call (P215): T3_OF by the text's body past `- [ ] ` ("tags US full", t3_skip_into) and
@@ -279,7 +279,8 @@ walk_store() {
 # list was read by, where every write goes. When the gates could not be read (GATES_FAILED) it lists no row
 # but under suggest. A project off_project names is no candidate: it says why under OFF_SAY (the `candidates`
 # command, and a pass's one judge read, so not once per read), and suggest lists its agent rows with that reason.
-cmd_candidates() { walk_store open "$(judged_keys)"; }
+# Status 1 with no row when the verdicts, the board or the kind registry could not be read, which is never "no open row".
+cmd_candidates() { local judged; judged=$(judged_keys) && walk_store open "$judged"; }
 
 # all_open -- candidates without the judged filter: every open, eligible row
 all_open() { VERDICTS=/dev/null cmd_candidates; }

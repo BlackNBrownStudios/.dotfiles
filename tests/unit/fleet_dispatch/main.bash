@@ -88,6 +88,15 @@ case "$*" in
 esac'
 }
 
+# store_fails <op> <command>... -- the command with that one store op failing, every other op real. Call it under
+# `run`, whose subshell ends the fake.
+store_fails() {
+  FAIL_OP=$1; shift
+  eval "real_$(declare -f dispatch_store)"
+  dispatch_store() { [ "$1" != "$FAIL_OP" ] || return 1; real_dispatch_store "$@"; }
+  "$@"
+}
+
 # picks_order -> the row ids a dry fill would queue, in order.
 picks_order() { DRY=1 JUDGE_RC='' fill_day | grep -oE ': (ap|gm)-[0-9]+ \[' | tr -d ':[ ' | paste -sd' '; }
 

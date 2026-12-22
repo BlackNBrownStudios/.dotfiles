@@ -431,7 +431,7 @@ J
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'auth judged'
   # The judge's walk sees the unjudged auth row too, so it can name auth-pr; a secret word beside auth keeps it out.
-  run t3_rows '' judging
+  run walk_store t3 '' judging
   assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'auth fits,auth judged,auth unjudged'
   # NEGATIVE CONTROL: the row with no auth-pr verdict still reads as the human's to merge
   # (the walk names the auth-pr line for a row a word holds; t3_rows above takes it only under the verdict)
@@ -468,7 +468,7 @@ J
     row agent-runtime agent "no $((i += 1))" "- [ ] feat(web): fix $w #tier/3"
   done
   # The judge's walk passes any row that names auth words alone, so it lists those and no other.
-  run t3_rows '' judging
+  run walk_store t3 '' judging
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'auth 1,auth 2,auth 3,auth 4,auth 5,auth 6,auth 7'
 }
@@ -671,8 +671,13 @@ J
   assert_failure 2
   assert_output --partial 'unreadable: notes board --json failed or has no sprints'
   grep -q "^game$(printf '\t')gm-1$(printf '\t')" "$FLEET_DISPATCH_DIR/sprint-stalled.tsv" || fail "an unreadable pass wiped the sightings"
-  # Control: with both reads restored the same sightings trip.
+  # A walk that fails on a board that reads keeps them too (ar-10975).
   cp "$SANDBOX/notes.keep" "$SANDBOX/bin/notes"
+  run store_fails walk cmd_sprint_stalled
+  assert_failure 2
+  assert_output --partial 'unreadable: the candidates walk failed'
+  grep -q "^game$(printf '\t')gm-1$(printf '\t')" "$FLEET_DISPATCH_DIR/sprint-stalled.tsv" || fail "a failed walk wiped the sightings"
+  # Control: with every read restored the same sightings trip.
   run cmd_sprint_stalled
   assert_failure 1
   assert_output --partial '  gm-1 (game, 61 min)'
