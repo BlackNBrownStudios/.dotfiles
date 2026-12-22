@@ -450,6 +450,36 @@ pub(super) fn mark_closes(task: &str) -> &str {
         .unwrap_or_default()
 }
 
+/// The rows a promoted phase closes: those of its mark line ([`mark_closes`]) its line in the plan still takes, as
+/// the plan can be edited while the row waits. All of them when the plan cannot be read or lost the phase.
+pub(super) fn closes_now(task: &str) -> String {
+    let ids = mark_closes(task).split_whitespace();
+    let ids: Vec<&str> = match line_takes(task) {
+        Some(now) => ids.filter(|id| now.iter().any(|t| t == id)).collect(),
+        None => ids.collect(),
+    };
+    ids.join(" ")
+}
+
+/// The rows the plan's lines for the phase briefed in `task` take now, none when no line is known to be its own.
+fn line_takes(task: &str) -> Option<Vec<String>> {
+    let (filed, rest) = briefed(task).lines().find_map(brief_at)?;
+    let (path, _) = rest.split_once(": ")?;
+    let mut lists = Lists::new();
+    let list = list_of(&mut lists, &realpath_m(&expand_home(path)))?;
+    let at = titled_phases(task, path, Some(list), &filed)?;
+    if at.iter().any(|(_, kept)| *kept) {
+        return None;
+    }
+    let its = |p: &&plan::Phase| {
+        let n = plan::n_text(&p.n);
+        at.iter()
+            .any(|(ns, _)| ns.split_whitespace().any(|x| x == n))
+    };
+    let lines = list.iter().filter(its);
+    Some(lines.flat_map(|p| plans::phase_takes(&p.name)).collect())
+}
+
 /// A board row's `details`, a list or one string, as its lines.
 pub(super) fn detail_lines(details: &Value) -> Vec<String> {
     match details {
@@ -471,18 +501,15 @@ fn briefed(d: &str) -> &str {
 
 /// The detail lines of a row that was on the board before a phase of `plan` took it, less the ones the add put
 /// there (the mark, the phase's brief, its goal and check), so a note added since stays. None for a row an add
-/// filed for the phase itself.
+/// filed for the phase itself; words that only name a phase of the plan are the row's own.
 pub(super) fn own_words(details: &Value, plan: &str) -> Option<Vec<String>> {
     let mut lines = detail_lines(details);
+    let brief =
+        |l: &str| brief_at(l).is_some_and(|(_, rest)| plan::brief_titles(rest, plan).is_some());
     let Some(at) = lines.iter().position(|l| is_mark(l)) else {
-        let mut briefs = lines.iter().filter_map(|l| brief_at(l));
-        return (!briefs.any(|(_, rest)| !other_file(rest, plan))).then_some(lines);
+        return (!lines.iter().any(|l| brief(l))).then_some(lines);
     };
-    let put = |l: &str| {
-        is_mark(l)
-            || plan::goal_check_line(l)
-            || brief_at(l).is_some_and(|(_, rest)| plan::brief_titles(rest, plan).is_some())
-    };
+    let put = |l: &str| is_mark(l) || plan::goal_check_line(l) || brief(l);
     let after = lines.split_off(at);
     lines.extend(after.into_iter().filter(|l| !put(l)));
     Some(lines)
@@ -641,6 +668,7 @@ pub(super) fn phase_rows(board: &Value, plan: &str, epic: &str) -> Vec<PhaseRow>
 mod tests {
     use super::*;
     use crate::json;
+    use crate::test_util::{write, Scratch};
 
     fn lines(names: &[&str]) -> Vec<plan::Phase> {
         let line = |(i, name): (usize, &&str)| {
@@ -685,10 +713,33 @@ mod tests {
         let one = format!("{old} {mark} Phase 3 of the plan /p.md: new");
         assert_eq!(brief_at(briefed(&one)), Some(("3".into(), "/p.md: new")));
         // A row a queued phase took carries no mark and no brief of the plan: its words are all its own.
-        let by_hand = details(&["fix it"]);
-        assert_eq!(own_words(&by_hand, "/p.md").unwrap(), ["fix it"]);
+        let by_hand = ["fix it", "found in Phase 2 of the plan /p.md: the writer"];
+        assert_eq!(own_words(&details(&by_hand), "/p.md").unwrap(), by_hand);
         // NEGATIVE CONTROL: a row the add filed for the phase has no words to give back.
         assert_eq!(own_words(&details(&[&new, goal]), "/p.md"), None);
+    }
+
+    #[test]
+    fn a_promoted_phase_closes_the_rows_of_its_mark_that_its_line_still_takes() {
+        let s = Scratch::new("planscan-closes");
+        let f = s.0.join("p.md");
+        let mark = taken_mark(&["ar-5", "ar-6"]);
+        let task = format!("t\n{mark}\nPhase 2 of the plan {}: Port the writer. Read the plan whole, then do ONLY this phase, to merged.", f.display());
+        let closes = |checklist: &str| {
+            write(&f, &format!("## Phases\n\n{checklist}"));
+            closes_now(&task)
+        };
+        let port = "- [ ] Port the writer: takes ar-5 and takes ar-7\n";
+        // ar-6 is another line's now, and ar-7 is one the row was not held with.
+        let flip = "- [ ] Flip the remotes: takes ar-6\n";
+        assert_eq!(closes(&format!("- [x] Draw it\n{port}{flip}")), "ar-5");
+        // Its words on another line are its line.
+        assert_eq!(closes(&format!("{port}- [x] Draw it\n{flip}")), "ar-5");
+        assert_eq!(closes("- [x] Draw it\n- [ ] Port the writer\n"), "");
+        // NEGATIVE CONTROL: with no line of its own, or no plan, every row of the mark stands.
+        assert_eq!(closes(&format!("- [x] Draw it\n{flip}")), "ar-5 ar-6");
+        std::fs::remove_file(&f).unwrap();
+        assert_eq!(closes_now(&task), "ar-5 ar-6");
     }
 
     #[test]

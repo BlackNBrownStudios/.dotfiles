@@ -22,6 +22,7 @@ use super::plan;
 use super::planhold::{base, no_item_works};
 use super::planrun::{Run, R};
 use super::planscan::{self, PhaseRow};
+use super::setlink;
 use super::setrows;
 use super::store;
 use super::story;
@@ -264,14 +265,13 @@ impl Run<'_> {
     }
 
     /// The item dropped, then its board row: reap would drop the row later, but a new item of the same slug
-    /// filed before that would start the old row again (storyfile's prior_story).
+    /// filed before that would start the old row again (storyfile's prior_story). A row given back stays open, so
+    /// the dropped item lets go of it for the same reason.
     fn drop_item(&self, l: &Lost) -> R<()> {
         let (key, why) = (&l.key, &l.why);
-        let row = gate::find_item(&self.s.dir, key)
-            .ok()
-            .flatten()
-            .map(|f| hold::item_row(&f.to_string_lossy()))
-            .unwrap_or_default();
+        let f = gate::find_item(&self.s.dir, key).ok().flatten();
+        let f = f.map_or(String::new(), |f| f.to_string_lossy().into_owned());
+        let (row, from) = (hold::item_row(&f), hold::head(&f, "from"));
         let args = [key, "--as", "moot", "--why", why].map(str::to_string);
         match cancelverbs::drop(&args) {
             0 => {}
@@ -285,6 +285,16 @@ impl Run<'_> {
         let id = row.rsplit(':').next().unwrap_or_default();
         if self.row_where(id).0.is_empty() {
             return Ok(());
+        }
+        if self.own_words(id).is_some() {
+            let mut let_go = vec![key.clone(), "row=".to_string()];
+            let_go.extend(from.starts_with("board:").then(|| "from=".to_string()));
+            if setlink::set(&let_go) != 0 {
+                return Err(addops::die(format!(
+                    "{key} was dropped and still records row {id} (above), and {why}: agent-queue set {} (nothing was added)",
+                    let_go.join(" ")
+                )));
+            }
         }
         self.drop_row(id, l)
     }
@@ -340,7 +350,8 @@ impl Run<'_> {
         self.row_do(id, &l.why, &["unstart", id])?;
         let gate = format!("after/{id}");
         let onto = l.dup.as_ref().map(|d| format!("after/{d}"));
-        for w in self.phase_waiters(id, &gate) {
+        let (phases, others) = self.waiters(id, &gate);
+        for w in phases {
             let mut how = vec!["tag", "--remove", &gate];
             if let Some(t) = &onto {
                 how.extend(["--add", t]);
@@ -348,9 +359,15 @@ impl Run<'_> {
             how.push(&w);
             self.row_do(&w, &l.why, &how)?;
         }
+        let (proj, _, _) = self.row_where(id);
+        if !others.is_empty() {
+            eprintln!(
+                "agent-queue: these rows still wait on row {id}: {}; take that off one only the phase made wait: notes ptask {proj} --owner agent tag --remove {gate} <row>",
+                others.join(" ")
+            );
+        }
         let tags: Vec<String> = row.at("tags").items().iter().map(Value::text).collect();
         if !tags.is_empty() {
-            let (proj, _, _) = self.row_where(id);
             eprintln!(
                 "agent-queue: row {id} is open for its own work and keeps its tags (#{}); take off one the phase put there: notes ptask {proj} --owner agent tag --remove <tag> {id}",
                 tags.join(" #")
@@ -359,16 +376,21 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// The open rows an add filed or briefed for a phase of this plan that carry `gate`, on row `id`.
-    fn phase_waiters(&self, id: &str, gate: &str) -> Vec<String> {
+    /// The rows that carry `gate`, on row `id`: those an add filed or briefed for a phase of this plan, then the
+    /// rest, which may wait on it of their own accord or as rows the lost phase took beside it.
+    fn waiters(&self, id: &str, gate: &str) -> (Vec<String>, Vec<String>) {
         let rows = self.board.iter().flat_map(|b| b.at("rows").items());
-        rows.filter(|r| r.at("tags").items().iter().any(|t| t.text() == gate))
+        let (phases, others): (Vec<&Value>, Vec<&Value>) = rows
+            .filter(|r| r.at("tags").items().iter().any(|t| t.text() == gate))
             .filter(|r| {
+                let w = r.at("id").text();
+                w != id && !self.lost.iter().any(|l| l.key == w)
+            })
+            .partition(|r| {
                 let d = planscan::detail_lines(r.at("details")).join("\n");
                 planscan::task_brief(&d, &self.planf).is_some()
-            })
-            .map(|r| r.at("id").text())
-            .filter(|w| w != id && !self.lost.iter().any(|l| l.key == *w))
-            .collect()
+            });
+        let ids = |rs: Vec<&Value>| rs.iter().map(|r| r.at("id").text()).collect();
+        (ids(phases), ids(others))
     }
 }

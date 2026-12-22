@@ -294,10 +294,10 @@ impl Add<'_> {
 
     /// The rows the add's phase takes: `--item-takes`, or for a promoted board row the ones its mark line says
     /// the phase closes, as that add names only the row it comes from (ar-11151).
-    fn phase_takes(&self) -> &str {
+    fn phase_takes(&self) -> String {
         match self.f("--item-takes") {
-            "" if self.from.starts_with("board:") => planscan::mark_closes(&self.text),
-            t => t,
+            "" if self.from.starts_with("board:") => planscan::closes_now(&self.text),
+            t => t.to_string(),
         }
     }
 
@@ -449,7 +449,7 @@ impl Add<'_> {
             Err(Unread::Busy) => Ok(None),
             Err(Unread::Stop(e)) => Err(e),
         };
-        match takes::add_takes(self.n, &owner, self.f("--takes"), self.phase_takes()) {
+        match takes::add_takes(self.n, &owner, self.f("--takes"), &self.phase_takes()) {
             Ok((rows, warned)) => {
                 warned.iter().for_each(|l| eprintln!("{l}"));
                 self.takes = rows.join(" ");

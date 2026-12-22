@@ -1046,7 +1046,9 @@ recut_brief() { printf 'Phase %s of the plan %s: %s. Read the plan whole, then d
   assert_called 'a note since'
   assert_called 'ptask level --owner agent unstart lv-5'
   assert_called 'ptask level --owner agent tag --remove after/lv-5 lv-6'
+  # Only the phase's own rows are let go; one that waits on lv-5 for another reason is said.
   assert_not_called 'after/lv-5 lv-7'
+  assert_output --partial "these rows still wait on row lv-5: lv-7; "
   assert_not_called ' drop '
   [ "$("$AQ" show recut-p3 --json | jq -r .state)" = queued ]
 }
@@ -1068,7 +1070,10 @@ recut_brief() { printf 'Phase %s of the plan %s: %s. Read the plan whole, then d
   assert_called 'ptask level --owner agent unstart lv-5'
   assert_not_called ' drop '
   assert_not_called ' edit lv-5 '
+  # The new item of the slug files its own row: the dropped one no longer names lv-5.
   [ "$(field "$(item queued recut-p1)" row)" != level:lv-5 ]
+  run grep -rlx 'row: level:lv-5' "$AGENT_QUEUE_DIR/done"
+  assert_failure
 }
 
 @test "add --plan moves a row to the line its words sit on when the plan has nothing else to queue (ar-11114)" {
