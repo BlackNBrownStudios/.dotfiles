@@ -1162,7 +1162,7 @@ mod tests {
             "GO",
             "in-flight work",
             "UTF-8 output",
-            "p99 drops",
+            "a p99 drop",
             "the 2-1 vote",
         ] {
             assert_eq!(
