@@ -60,6 +60,9 @@ unheld_branch() {
   assert_output 1
   run grep -c '^gh pr merge 42 -R o/r --squash --match-head-commit 0123456789abcdef' "$LOG"
   assert_output 1
+  # The live step's autopull detaches and outlives the run: it gets the clone, never the tree this run removes.
+  run grep -c "^dotfiles-autopull --now $SANDBOX/r --bg$" "$LOG"
+  assert_output 1
   run find "$HOME/.worktrees" -mindepth 1
   assert_output ''
 }

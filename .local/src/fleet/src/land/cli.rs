@@ -9,8 +9,8 @@
 //!   nothing for none.
 //! - `branch-worktree -- BRANCH`: the worktree of the current repo that has BRANCH checked out,
 //!   nothing for none.
-//! - `head-worktree -- BRANCH OID NAME`: the worktree that has BRANCH checked out, else a detached
-//!   one cut at OID in `~/.worktrees/NAME`; its path, or exit 1 when none could be cut.
+//! - `head-worktree -- BRANCH OID PATH`: the worktree that has BRANCH checked out, else a detached
+//!   one cut at OID in PATH; its path, or exit 1 when none could be cut.
 //! - `open-prs-naming [--owner O] -- ITEM` and `open-prs-listed`: the open PRs a landing's gates
 //!   read (`open_prs`), a JSON list on stdout or the line saying why not with exit 1. Both take the
 //!   landing as `--pr-ref --fj --pub --priv`; naming reads a held Forgejo token on stdin and takes
