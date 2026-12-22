@@ -41,7 +41,7 @@
 //!   an unread rule falls back to BASE's own branch read: its enable_status_check gives required, and
 //!   strict is no, since Forgejo's merge itself refuses a head block_on_outdated_branch finds behind.
 //! - The mirror is a project-map key of its own (a tracker's forgejo_mirror on forges.forgejo), since a
-//!   tracker's forgejo slug marks the repo Forgejo-canonical (so_mapped_repos).
+//!   tracker's forgejo slug marks the repo Forgejo-canonical (session_outcomes `mapped`).
 //! - After a GitHub merge the mirror is asked to sync, so a job that reads it sees the merge now, not
 //!   at its next pull, up to 10 minutes on: the private repo's queue-doc reads public main there
 //!   (.dotfiles-private#358 after #5320, ar-8672). The POST only queues the pull, so the mirror is read

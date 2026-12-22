@@ -19,7 +19,7 @@ pub struct Ledger(Option<Vec<Value>>);
 
 impl Ledger {
     pub fn read() -> Ledger {
-        let out = io::command_ok(&[&conf::schedules_sync(), "repos"]);
+        let out = io::command_ok(&[&crate::schedules::program(), "repos"]);
         Ledger(out.and_then(|o| match json::parse(&o) {
             Some(Value::Arr(v)) => Some(v),
             _ => None,
@@ -59,7 +59,7 @@ impl Ledger {
     }
 
     /// The one old -> new slug map of fleet-bench: each owner/repo of `slugs` the ledger does not
-    /// list that moved (`fleet-forge moved`) to one it lists, under its lowercased old slug. A record
+    /// list that moved (`crate::moved`) to one it lists, under its lowercased old slug. A record
     /// keeps its repo's slug at the time, and a moved repo's old slug is in no list
     /// (Kblack0610/.dotfiles became kblack0610-lab/.dotfiles on 2026-12-08, then
     /// BlackNBrownStudios/.dotfiles). A repo that did not move, a failed read, an unreadable list,
@@ -126,7 +126,7 @@ fn runs(ledger: &Ledger, repo: &str) -> Result<Vec<Value>, i32> {
     if name == "prs-only" {
         return Err(5);
     }
-    let rows = crate::sessions::runs::main_runs(&conf::schedules_sync(), &name, Some(&base))
+    let rows = crate::sessions::runs::main_runs(&crate::schedules::program(), &name, Some(&base))
         .map_err(|(rc, _)| rc)?;
     let Some(Value::Arr(rows)) = json::parse(&rows) else {
         return Err(1);

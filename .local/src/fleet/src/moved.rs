@@ -1,6 +1,6 @@
-//! The one move rule (`fleet-forge moved`, origin-repo.sh `repo_moved`): the slug GitHub answers now
+//! The one move rule: the slug GitHub answers now
 //! for a repo that moved (renamed or transferred). Its readers: fleet-bench (the reds hold and the CI
-//! ledger's moved map) and session-outcomes (cmd_run_pr_repos), since a record keeps a repo's slug
+//! ledger's moved map) and session-outcomes (its `run-inputs`), since a record keeps a repo's slug
 //! from when it was written and the run ledger and PR store list only the current one.
 //!
 //! A move is kept under `$XDG_CACHE_HOME/repo-moved` for 30 days, a "not moved" never (the repo's next
@@ -16,7 +16,7 @@ use std::time::{Duration, SystemTime};
 const KEEP: Duration = Duration::from_secs(31 * 86400);
 
 /// A repo moved more than four times keeps the slug of its fourth kept move.
-/// mechanism: a bound on following kept moves, as the bash repo_moved it ports stopped at four.
+/// mechanism: a bound on following kept moves, as the bash it ports stopped at four.
 const HOPS: usize = 4;
 
 /// Why there is no move to name: GitHub says it did not move (or has no such repo), or GitHub
@@ -117,38 +117,6 @@ fn repo_moved_with(
         Ok(to)
     } else {
         Err(NoMove::Stayed)
-    }
-}
-
-/// `fleet-forge moved <owner/repo> [listed]`: the slug on stdout; exit 1 not moved, 2 unread. `listed`
-/// is a JSON array of lowercased slugs.
-pub fn verb(rest: &[String]) -> Option<i32> {
-    let (slug, listed) = match rest {
-        [s] => (s, Vec::new()),
-        [s, l] => (s, listed_of(l)?),
-        _ => return None,
-    };
-    Some(match repo_moved(slug, &listed) {
-        Ok(to) => {
-            println!("{to}");
-            0
-        }
-        Err(NoMove::Stayed) => 1,
-        Err(NoMove::Unread) => 2,
-    })
-}
-
-fn listed_of(text: &str) -> Option<Vec<String>> {
-    if text.is_empty() {
-        return Some(Vec::new());
-    }
-    match crate::json::parse(text)? {
-        crate::json::Value::Arr(vs) => Some(
-            vs.iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
-                .collect(),
-        ),
-        _ => None,
     }
 }
 

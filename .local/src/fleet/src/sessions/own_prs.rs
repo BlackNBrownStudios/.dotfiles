@@ -430,7 +430,7 @@ mod tests {
             .collect()
     }
 
-    // The store-key cases canon-claims also reads (fleet-forge's canon_claims test).
+    // The store-key cases session outcomes' run also reads (its inputs tests).
     #[test]
     fn a_claim_on_a_listed_alias_host_is_read_under_the_stores_host_and_a_broken_map_is_none() {
         let s = Scratch::new("own-session-canon");

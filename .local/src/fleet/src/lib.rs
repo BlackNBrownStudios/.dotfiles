@@ -36,6 +36,7 @@ pub mod proof;
 pub mod queue;
 pub mod row_tags;
 pub mod runtypes;
+pub mod schedules;
 pub mod session_outcomes;
 pub mod sessions;
 pub mod sha1;
