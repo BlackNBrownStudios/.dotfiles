@@ -199,11 +199,12 @@ fn brief_line(ask: &Ask) -> String {
     format!("{who} in ask {}, so follow it: {line}", ask.get("id"))
 }
 
-/// The answer that stands on an answered ask and who gave it: the human's given beside the judge's or
-/// a hold's while it is on its way (`delivery_answer`), the option they overrode the judge with
-/// (`judge_override`), else the ask's own. An empty `answered_by` is the human's (legacy).
+/// The answer that stands on an answered ask and who gave it: the human's latest over the judge's or
+/// a hold's (`human_answer`; an ask from before that field has only `judge_override`, whose `kept`
+/// and `none` can also be an option's name), else the ask's own. An empty `answered_by` is the
+/// human's (legacy).
 fn standing_answer(ask: &Ask) -> (&str, &str) {
-    let beside = ask.get("delivery_answer");
+    let beside = ask.get("human_answer");
     if !beside.is_empty() {
         return (beside, "human");
     }
@@ -756,7 +757,14 @@ mod tests {
         ask("kept", &format!("{judge}judge_override: kept\n"));
         ask("none", &format!("{judge}judge_override: none\n"));
         ask("over", &format!("{judge}judge_override: b\n"));
-        ask("beside", &format!("{judge}delivery_answer: b\n"));
+        ask(
+            "optnone",
+            &format!("{judge}judge_override: none\nhuman_answer: none\n"),
+        );
+        ask(
+            "beside",
+            &format!("{judge}judge_override: a\nhuman_answer: b\ndelivery_answer: \n"),
+        );
         ask("agent", &judge.replace("judge", "agent"));
         ask("human", &judge.replace("judge", "human"));
         ask("legacy", "status: answered\nanswer: a\n");
@@ -782,6 +790,7 @@ mod tests {
         for id in ["J", "kept", "none"] {
             assert_eq!(brief(id), told(judge, id, "a (go)"));
         }
+        assert_eq!(brief("optnone"), told(human, "optnone", "none"));
         for id in ["over", "beside"] {
             assert_eq!(brief(id), told(human, id, "b (stop)"));
         }

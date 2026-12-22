@@ -180,6 +180,7 @@ judge_live_retried:       # set by `assume-due` when it judged again a live wait
 judge_override:           # on a live answer: kept (the human named the judge's option), the other option they named, or none (silence)
 judge_override_note:      # that message
 judge_override_at:
+human_answer:             # the human's latest answer over the judge's or a hold's, empty when they kept it; it outlives the delivery, and `decision --brief` reads it
 resume: /bug-bash resume
 parked_until:             # set by agent-web's Park button (or `expire`'s idle park): UTC, the ask is off the boards until then
 parked_at:
