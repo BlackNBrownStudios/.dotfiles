@@ -154,7 +154,7 @@ item_session() {
   item_session "razer-laptop $S2 $S1"
   check "$S1"
   assert_failure 2
-  [[ "$stderr" == *"FAILED: queue item fix-x was re-queued to another node while razer-laptop did not answer"* ]]
+  [[ "$stderr" == *"FAILED: queue item fix-x was re-queued: this session's run on razer-laptop was given up for lost"* ]]
   [ "$(git -C "$SANDBOX/origin.git" rev-parse feat/x)" != "$(git -C "$REPO" rev-parse HEAD)" ]
   ! grep -q 'agent-queue set' "$SANDBOX/calls.log"
 }
@@ -165,7 +165,7 @@ item_session() {
   printf '#!/bin/sh\njq %q %q > %q.n && mv %q.n %q\n' ".lost = \"razer-laptop $S1\"" "$SANDBOX/item.json" "$SANDBOX/item.json" "$SANDBOX/item.json" "$SANDBOX/item.json" > "$SANDBOX/bin/store-sync"
   check "$S1"
   assert_failure 2
-  [[ "$stderr" == *"re-queued to another node"* ]]
+  [[ "$stderr" == *"queue item fix-x was re-queued"* ]]
   [ "$(git -C "$SANDBOX/origin.git" rev-parse feat/x)" != "$(git -C "$REPO" rev-parse HEAD)" ]
 }
 
