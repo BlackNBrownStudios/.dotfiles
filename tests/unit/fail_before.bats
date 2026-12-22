@@ -100,14 +100,14 @@ fail_before() { env -u BATS_TEST_FILENAME -u BATS_TEST_DIRNAME -u BATS_TEST_NAME
 @test "a tracked link into a crate's build runs on base through the base's own build, never this checkout's (ar-8489)" {
   # The agent-queue shape: .local/bin/q links to a git-ignored build, so a fresh worktree of the base
   # has the link and no build. The base's build subtracts, the bug; this checkout's, the fix, adds.
-  mkdir -p "$FIX/.local/bin" "$FIX/.local/src/q/target/release" "$BATS_TEST_TMPDIR/base-build/.local/src/q/target/release"
-  ln -s ../src/q/target/release/q "$FIX/.local/bin/q"
+  mkdir -p "$FIX/.local/bin" "$FIX/.local/src/target/release" "$BATS_TEST_TMPDIR/base-build/.local/src/target/release"
+  ln -s ../src/target/release/q "$FIX/.local/bin/q"
   printf 'target/\n' >>"$FIX/.gitignore"
   commit link
   git -C "$FIX" branch -f base
-  printf '#!/bin/sh\necho $(($1 - $2))\n' >"$BATS_TEST_TMPDIR/base-build/.local/src/q/target/release/q"
-  printf '#!/bin/sh\necho $(($1 + $2))\n' >"$FIX/.local/src/q/target/release/q"
-  chmod +x "$BATS_TEST_TMPDIR/base-build/.local/src/q/target/release/q" "$FIX/.local/src/q/target/release/q"
+  printf '#!/bin/sh\necho $(($1 - $2))\n' >"$BATS_TEST_TMPDIR/base-build/.local/src/target/release/q"
+  printf '#!/bin/sh\necho $(($1 + $2))\n' >"$FIX/.local/src/target/release/q"
+  chmod +x "$BATS_TEST_TMPDIR/base-build/.local/src/target/release/q" "$FIX/.local/src/target/release/q"
   printf '@test "q adds" {\n  run "$BATS_TEST_DIRNAME/../../.local/bin/q" 1 2\n  [ "$output" = 3 ]\n}\n' >"$FIX/tests/unit/q.bats"
   commit fix
   FAIL_BEFORE_BASE_BUILD=$BATS_TEST_TMPDIR/base-build run fail_before
