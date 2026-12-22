@@ -1,7 +1,7 @@
 //! A day's record as markdown: Done by area and group, Doing, Next, Needs you, the sessions, who did
 //! what, the spend, the flow and the timeline.
 
-use super::{epoch, str_at};
+use super::{epoch, field_str};
 use crate::json::{self, Value};
 
 /// An open PR untouched longer than this is counted, not listed (the hub
@@ -161,7 +161,7 @@ fn spend(record: &Value) -> Option<&Value> {
         .at("usage")
         .items()
         .iter()
-        .find(|r| str_at(r, "project") == "TOTAL")
+        .find(|r| field_str(r, "project") == "TOTAL")
 }
 
 fn done(p: &mut Page, record: &Value) {
@@ -209,7 +209,7 @@ fn merged_line(pr: &Value) -> String {
 }
 
 fn recent(pr: &Value, now: i64) -> bool {
-    epoch(str_at(pr, "updated_at")).is_some_and(|t| t >= (now - OPEN_DAYS * 86_400) as f64)
+    epoch(field_str(pr, "updated_at")).is_some_and(|t| t >= (now - OPEN_DAYS * 86_400) as f64)
 }
 
 fn doing(p: &mut Page, open: &Value, now: i64) {
@@ -269,7 +269,7 @@ fn needs_you(p: &mut Page, waiting: &Value) {
         p.line("- Nothing.");
     }
     for m in main {
-        let reason = str_at(m, "reason");
+        let reason = field_str(m, "reason");
         let reason = match reason.split_once(" red: ") {
             Some((first, rest)) if !first.is_empty() && !first.contains(' ') => rest,
             _ => reason,
@@ -466,7 +466,10 @@ fn spending(p: &mut Page, record: &Value) {
 fn headline(passes: &[&Value]) -> String {
     let counts: Vec<String> = agent_core::verdicts::flagged()
         .filter_map(|w| {
-            let n = passes.iter().filter(|r| str_at(r, "verdict") == w).count();
+            let n = passes
+                .iter()
+                .filter(|r| field_str(r, "verdict") == w)
+                .count();
             (n > 0).then(|| format!("{n} {}", w.to_ascii_lowercase()))
         })
         .collect();
@@ -504,7 +507,7 @@ fn night(p: &mut Page, runners: &Value) {
     for of in json::sort_by(by_name, |g| g[0].at("at").clone()) {
         let mut verdicts = group(of.clone(), |r| r.at("verdict").clone());
         verdicts.sort_by_key(|g| {
-            let w = str_at(g[0], "verdict");
+            let w = field_str(g[0], "verdict");
             let flagged = agent_core::verdicts::is_bad(w) || agent_core::verdicts::is_wait(w);
             (!flagged, std::cmp::Reverse(g.len()))
         });
@@ -669,7 +672,7 @@ fn summary(record: &Value) -> String {
             )
         }
     };
-    let at: String = str_at(record, "gathered_at").chars().take(16).collect();
+    let at: String = field_str(record, "gathered_at").chars().take(16).collect();
     format!(
         "{} PRs merged in {} repos; {cards}{spent}. Gathered {} by `day-log` (deterministic: the PR store, the fleet state document, fleet-bench, agent-usage).",
         merged.len(),
