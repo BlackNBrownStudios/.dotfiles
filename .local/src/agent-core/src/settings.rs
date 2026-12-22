@@ -123,6 +123,9 @@ pub struct Settings {
 /// The conf group whose every file has an on and off switch with no registry row.
 const RUNNER: &str = "runner";
 
+/// What a runner's switch takes.
+pub const SWITCH_VALUES: [&str; 2] = ["yes", "no"];
+
 /// The implicit row of a runner's switch: yes or no, anyone's to set, its default the conf's
 /// ENABLED line, else yes. A new runner is switchable with nothing added to the registry.
 fn switch_row() -> Row {
@@ -130,7 +133,7 @@ fn switch_row() -> Row {
         ty: "enum".into(),
         min: String::new(),
         max: String::new(),
-        values: "yes,no".into(),
+        values: SWITCH_VALUES.join(","),
         conf: RUNNER.into(),
         default: None,
         path: String::new(),
@@ -142,7 +145,7 @@ fn switch_row() -> Row {
 }
 
 /// `runner.<id>.ENABLED` with an id a conf file can be named by.
-fn is_switch(key: &str) -> bool {
+pub fn is_switch(key: &str) -> bool {
     key.strip_prefix("runner.")
         .and_then(|k| k.strip_suffix(".ENABLED"))
         .is_some_and(|id| {

@@ -648,18 +648,35 @@ pub fn alias(model: &str) -> String {
         .map_or_else(|| model.to_string(), String::from)
 }
 
-/// Whether a fleet-bench row is this model's: its alias (`opus`), or the name an item gave a
-/// model of another harness (`sol` for `gpt-5.6-sol`). Its `unrecorded` means an item with no
-/// outcomes row, not a session with no model, so it joins nothing.
+/// The key of the model a session ran: `said` is the name its transcript gives, `asked` the one its
+/// item was started on. Another harness's transcript spells the item's model out (`gpt-5.6-sol` for
+/// `sol`), so then the item's name is the key; else what the session ran wins over what was asked.
+pub fn keyed(said: &str, asked: &str) -> String {
+    alias(if said.is_empty() || spells(said, asked) {
+        asked
+    } else {
+        said
+    })
+}
+
+/// Whether `model` is the full name of the model `short` names (`gpt-5.6-sol`, `sol`).
+fn spells(model: &str, short: &str) -> bool {
+    !short.is_empty()
+        && model
+            .strip_suffix(short)
+            .is_some_and(|front| front.ends_with('-'))
+}
+
 /// Whether the row's run type takes the session's harness (`claude-lazer` is the `claude` run type's).
 fn takes(e: &Eval, harness: &str) -> bool {
     e.harnesses.iter().any(|h| h == harness)
 }
 
+/// Whether a fleet-bench row is this model's: its alias (`opus`), or the name an item gave a
+/// model of another harness (`sol` for `gpt-5.6-sol`). Its `unrecorded` means an item with no
+/// outcomes row, not a session with no model, so it joins nothing.
 fn names_eval(e: &Eval, alias: &str, model: &str) -> bool {
-    !alias.is_empty()
-        && e.model != "unrecorded"
-        && (e.model == alias || model.ends_with(&format!("-{}", e.model)))
+    !alias.is_empty() && e.model != "unrecorded" && (e.model == alias || spells(model, &e.model))
 }
 
 /// A session's cost on one model: what every outcomes cut groups, and what the query filters.
