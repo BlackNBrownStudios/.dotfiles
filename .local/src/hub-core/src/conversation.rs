@@ -222,14 +222,7 @@ fn agy(text: &str) -> Vec<Event> {
             parts.push(Part::Tool(Event::call("", id.clone(), Some(tool), &input)));
             parts.len() - 1
         });
-        let error = s["state"] == "ERROR";
-        if error || s["state"] == "DONE" {
-            let out = word(info, "output").or_else(|| word(&info["error"], "message"));
-            let out = out.unwrap_or_default();
-            let failed = error || (shell && exit.of(&out).is_some_and(|c| c != 0.0));
-            let out = Event::result("", id, &out, failed);
-            parts.push(Part::Tool(out));
-        }
+        parts.extend(agy_result(s, id, shell, &exit).map(Part::Tool));
     }
     let mut events: Vec<Event> = parts
         .into_iter()
@@ -240,6 +233,20 @@ fn agy(text: &str) -> Vec<Event> {
         .collect();
     events.extend(word(&last, "error").map(|e| stopped("", &e)));
     events
+}
+
+/// What agy's finished tool step gave back; None for one still running. A command that exited nonzero
+/// is a DONE step, so its output says it failed.
+fn agy_result(s: &Value, id: Option<String>, shell: bool, exit: &ExitCode) -> Option<Event> {
+    let error = s["state"] == "ERROR";
+    if !error && s["state"] != "DONE" {
+        return None;
+    }
+    let info = &s["tool_info"];
+    let out = word(info, "output").or_else(|| word(&info["error"], "message"));
+    let out = out.unwrap_or_default();
+    let failed = error || (shell && exit.of(&out).is_some_and(|c| c != 0.0));
+    Some(Event::result("", id, &out, failed))
 }
 
 /// The error a run ended on, as its last words.
