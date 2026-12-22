@@ -173,16 +173,22 @@ own_words_win() {
     && jq -e --arg p "$3" 'any(.projects[]; .project == $p)' <<<"$5" >/dev/null
 }
 
-# own_parent_dup <n> <action> <of> <id> <text> <board> <dest> <lane> <rows> -> "<dest> US <lane> US
-# <rows>" when the model called line <n> a dup of the open row its own #of/ names. A split line is a
-# child of that row, never a repeat of it, so the caller files it under that row (ar-5549: ar-5404's
-# children were merged into tr-340, tr-414, hc-888). Fails for any other answer.
-own_parent_dup() {
-  local n="$1" action="$2" of="$3" id="$4" text="$5" board="$6" dest="$7" lane="$8" rows="$9" parent
-  [ "$action" = dup ] && [ -z "$of" ] && [ -n "$id" ] && [ "$(clean 40 <<<"$id")" = "$(parent_word "$text")" ] || return 1
+# own_link_dup <n> <action> <of> <id> <text> <board> <dest> <lane> <rows> -> "<dest> US <lane> US
+# <rows>" when the model called line <n> a dup of an open row its own words link to, which it never
+# repeats, so the caller files it as its own row. The row its #of/ names is its parent (ar-5549: ar-5404's
+# children were merged into tr-340, tr-414, hc-888). A row its #after/ names must close before the line's
+# work starts, so joined to it the work goes when it closes (ar-11238: the follow-up of ucp-4757 was
+# merged into ucp-4757, which closed 15 minutes later). Fails for any other answer.
+own_link_dup() {
+  local n="$1" action="$2" of="$3" id="$4" text="$5" board="$6" dest="$7" lane="$8" rows="$9" parent link
+  id="$(clean 40 <<<"$id")"
+  [ "$action" = dup ] && [ -z "$of" ] && [ -n "$id" ] || return 1
+  if [ "$id" = "$(parent_word "$text")" ]; then link="names $id as its own parent: filed under it"
+  elif [[ " ${text,,} " == *[[:space:]]"#after/${id,,}"[[:space:]]* ]]; then link="waits on $id: filed as its own row"
+  else return 1; fi
   parent="$(jq -c --arg id "$id" 'first(.rows[] | select(.id == $id and .state != "done")) // empty' <<<"$board")"
   [ -n "$parent" ] || return 1
-  say "line $n names $id as its own parent: filed under it, not as its dup"
+  say "line $n $link, not as its dup"
   [ -n "$dest" ] || dest="$(jq -r '.project // ""' <<<"$parent")"
   [ -n "$lane" ] || { [[ " ${text,,} " == *" #agent "* ]] && lane=agent; } || lane="$(jq -r '.owner // ""' <<<"$parent")"
   [ -n "${rows//$'\x1e'/}" ] || rows="$text"
@@ -228,11 +234,11 @@ sibling_dup() {
   printf '%s\n' "$dest"
 }
 
-# dup_filed <own_parent_dup's args> -> dest, lane and rows (as own_parent_dup prints them) when a
-# model dup is filed as a row instead: the line's own parent, or a sibling of its item (the line's
-# own words when the answer has no rows).
+# dup_filed <own_link_dup's args> -> dest, lane and rows (as own_link_dup prints them) when a
+# model dup is filed as a row instead: of the line's own parent or gate, or of a sibling of its item
+# (the line's own words when the answer has no rows).
 dup_filed() {
-  own_parent_dup "$@" && return
+  own_link_dup "$@" && return
   local d rows="$9"
   d="$(sibling_dup "${@:1:6}")" || return 1
   [ -n "${rows//$'\x1e'/}" ] || rows="$5"

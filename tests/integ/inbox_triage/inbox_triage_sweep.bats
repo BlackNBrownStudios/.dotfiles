@@ -531,6 +531,22 @@ load 'common'
   refute_line --regexp '^- \[ \] feat\(ui\): the stage cells on /book .*id:'
 }
 
+@test "a line the model calls a dup of the row its own #after/ waits on is not joined to it (negative control: a gate on another row joins)" {
+  # ar-11238: ucp-4757's follow-up, gated on ucp-4757, was joined to it and went when it closed.
+  sheet '- [ ] chore(ci): lift the story load quarantine #after/sc-3 #size/s #normal #agent #from/sc-3\n- [ ] chore(ci): lift the boot quarantine #after/sc-4 #size/s #normal #agent #from/sc-3\n' \
+    '- [ ] fix(ci): pin the budgets job to one host #size/s #high <!-- id:sc-3 -->\n- [ ] fix(ci): a boot fix #size/s #high <!-- id:sc-4 -->\n'
+  answer '{"n": 1, "action": "dup", "id": "sc-3", "why": "sc-3 already covers lifting it"}' \
+    '{"n": 2, "action": "dup", "id": "sc-3", "why": "same"}'
+  run "$TRIAGE"
+  assert_success
+  assert_output --partial 'line 1 waits on sc-3: filed as its own row, not as its dup'
+  refute_output --partial 'line 2 waits on'
+  run cat "$SHEET"
+  assert_line --regexp '^- \[ \] chore\(ci\): lift the story load quarantine .*#after/sc-3'
+  refute_line --regexp '^ +was: .*story load quarantine'
+  assert_line --regexp '^ +was: .*lift the boot quarantine'
+}
+
 @test "a split line's own #of/ files no new epic and never turns an empty row into a bare tag" {
   sheet '- [ ] feat(ui): the stage cells on /book #of/sc-3 #size/m #normal #agent #from/ar-5404\n- [ ] feat(ui): the odds legend on /book #of/sc-3 #size/s #normal #agent #from/ar-5404\n' \
     '- [ ] feat(ui): odds per stage on /book #pts/8 #size/l #normal <!-- id:sc-3 -->\n'
