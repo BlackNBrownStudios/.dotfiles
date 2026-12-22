@@ -232,8 +232,9 @@ fn scheduled_runner(c: &Path, text: &str) -> Option<String> {
 /// verdict is empty when its last-outcome is unread. A singleton runner runs only on the holder of
 /// the lease its conf names, so off that holder its last-outcome is whatever it said before the
 /// lease moved (ar-6922: comms STALLED filed from an 11-19 verdict while the holder ran it WORKED).
-/// Off its lease's holder (fleet-lease tenure --lane exit 1) a runner is skipped, as in agentctl
-/// liveness; an unknown holder (exit 2) or no fleet-lease counts it, as a fault detector errs loud.
+/// Off its lease's holder (fleet-lease tenure --lane exit 1: another machine holds it, or was the
+/// last one read to) a runner is skipped, as in agentctl liveness; an unknown holder (exit 2) or no
+/// fleet-lease counts it, as a fault detector errs loud.
 /// On the holder, a verdict written before this machine's tenure began is skipped too: its next
 /// run here writes a fresh one (ar-4272: nightly-measure reopened from a 12-02 FAILED after the
 /// workstation took `fleet` back on 2026-12-05).
