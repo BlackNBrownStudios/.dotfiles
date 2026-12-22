@@ -10,11 +10,13 @@
 #   --srt:   a harness that names `sandbox:` in harnesses.json (fleet-dispatch's opencode launch):
 #            the real sandbox_srt_settings and sandbox_env_clear from this checkout, with the
 #            launch's --ro config and key and --rw config_dir; its negative control turns the
-#            profile's denyRead and the env clear off.
+#            profile's denyRead and the env clear off. The listed host may be a LAN name the
+#            container cannot reach: its unsandboxed control then fails, the sandbox check prints
+#            SKIP, and neither fails the proof.
 #
 # Usage: tests/container/sandbox-proof.sh [profile.json]   (default ~/.config/agentctl/sandbox/lane.json)
 #        tests/container/sandbox-proof.sh --srt <profile.json>
-# Needs docker and network. Exit 0 when every check holds.
+# Needs docker and network. Exit 0 when every check that ran holds.
 set -euo pipefail
 
 MODE=claude
@@ -127,7 +129,13 @@ if [ "$MODE" = srt ]; then
   check denied "sandbox: reach an unlisted host"             sb curl -sf --max-time 15 -o /dev/null https://example.com
   check denied "sandbox: reach GitHub (no gh, no push)"      sb curl -sf --max-time 15 -o /dev/null https://api.github.com/zen
   # Any HTTP answer counts: the gateway wants a key the proof does not have.
-  check ok     "sandbox: reach the listed host ($LISTED)"    sb curl -s --max-time 15 -o /dev/null "https://$LISTED/"
+  # The control runs in a subshell, so its failure picks the SKIP and never sets this run's fail.
+  reach=(curl -s --max-time 15 -o /dev/null "https://$LISTED/")
+  if (fail=0; check ok "control: reach the listed host ($LISTED)" "${reach[@]}"; exit "$fail"); then
+    check ok   "sandbox: reach the listed host ($LISTED)"    sb "${reach[@]}"
+  else
+    echo "SKIP  sandbox: reach the listed host ($LISTED): the container cannot reach it unsandboxed, so the check would prove nothing"
+  fi
   exit "$fail"
 fi
 
