@@ -485,6 +485,11 @@ local_rust_tools() {
         hub-cases:.local/src/hub-core kblab:.local/src/kblab timebox:.local/src/timebox
 }
 
+# release_build <crate dir>: its release build, in the host's one build slot and its own scope (build-scope.sh)
+release_build() (
+    cd "$1" && build_slot && build_argv '' cargo build --release && "${BUILD_ARGV[@]}" 7>&-
+)
+
 # Build local Rust tools that live in the dotfiles and symlink them onto PATH.
 # Single static binaries, identical on macOS and Linux. Failures are non-fatal so
 # the rest of the install proceeds. Mirrors notes-bootstrap's build_notes_cli.
@@ -520,7 +525,7 @@ build_local_rust_tools() {
             continue
         fi
         log_info "Building $name (cargo build --release)..."
-        if ( cd "$src" && build_slot && build_argv '' cargo build --release && "${BUILD_ARGV[@]}" 7>&- ); then
+        if release_build "$src"; then
             ln -sf "$src/target/release/$name" "$HOME/.local/bin/$name"
             log_info "✓ Installed $name -> ~/.local/bin/$name"
         else
@@ -541,7 +546,7 @@ build_local_rust_tools() {
             continue
         fi
         log_info "Building $name (cargo build --release)..."
-        if ( cd "$src" && build_slot && build_argv '' cargo build --release && "${BUILD_ARGV[@]}" 7>&- ); then
+        if release_build "$src"; then
             log_info "Built $name, linked by stow as ~/.local/bin/$name"
         else
             log_warn "$name build failed; existing binary (if any) left in place."

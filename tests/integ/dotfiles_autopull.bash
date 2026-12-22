@@ -17,8 +17,6 @@ setup() {
   echo '0::/user.slice/user-1000.slice/user@1000.service/app.slice/tmux-spawn-1.scope' >"$DOTFILES_AUTOPULL_CGROUP"
   # The agent_cpus drop-ins build-scope.sh reads (build_cpus): a fixture dir, never the runner's /etc/systemd/user.
   export FLEET_CAP_DROPIN_DIR="$SANDBOX/systemd-user"
-  # No user slice limit unless a test sets one (slice_fixture), never the runner's own.
-  export BUILD_CGROUP="$SANDBOX/no-cgroup"
   pair pub "$PUB"
   pair priv "$PRIV"
 }
@@ -89,4 +87,13 @@ STUB
 unit() {
   printf '%s\n' "$2" >"$NOTES_FIXTURE/systemctl.show.$1.service.ActiveState"
   printf '@%s\n' "$3" >"$NOTES_FIXTURE/systemctl.show.$1.service.ActiveEnterTimestamp"
+}
+
+# hold_lock [file]: another process's lock, the pass lock with no file, on fd $held until the test closes it
+hold_lock() {
+  command -v flock >/dev/null 2>&1 || skip 'no flock here'
+  local lock=${1:-$XDG_CACHE_HOME/dotfiles-autopull/pass.lock}
+  mkdir -p "${lock%/*}"
+  exec {held}>"$lock"
+  flock "$held"
 }

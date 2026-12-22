@@ -26,8 +26,6 @@ setup() {
 while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; exec "$@"'
   python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$XDG_RUNTIME_DIR/bus"
   unset BUILD_SCOPE_OK BUILD_PIN_OK DOTFILES_AUTOPULL_BUILD_MEM_MB
-  # No slice limit unless a test sets one (slice_fixture), never the runner's own cgroup.
-  export BUILD_CGROUP="$BATS_TEST_TMPDIR/no-cgroup"
 }
 
 stub() {
@@ -124,8 +122,15 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   slice_fixture "$BATS_TEST_TMPDIR/cg" 1000 0
   run build_mem_mb
   assert_output 500
-  PATH="$BIN:$PATH" build_argv '' true
-  [[ " ${BUILD_ARGV[*]} " == *' -p MemoryMax=500M '* ]] || fail "no slice bound: ${BUILD_ARGV[*]}"
+  # The budget is read under the slot, never before it.
+  run build_argv '' true
+  assert_failure
+  assert_output --partial 'take build_slot first'
+  BUILD_SLOT="$BATS_TEST_TMPDIR/build.lock"
+  scoped() { build_slot 0 && PATH="$BIN:$PATH" build_argv '' true && echo "${BUILD_ARGV[*]}"; }
+  run scoped
+  assert_success
+  assert_output --partial ' -p MemoryMax=500M '
   # Negative controls: a slice with no limit, one looser than the RAM, and a budget set by hand.
   slice_fixture "$BATS_TEST_TMPDIR/cg" max 0
   run build_mem_mb
@@ -155,8 +160,11 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   # 6.5 GiB of sessions in the 9 GiB slice, as at the 07:54 kill: 9216 - 1152 - 6656 - 200 = 1208 MiB, under a job.
   slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 8156
   run build_slot 0
-  assert_failure 75
+  assert_failure 76
   assert_output 'waiting for memory: a build needs 2800 MiB and the user slice has 1208 MiB of room'
+  # A step that compiles nothing needs less than a job, and starts in the same room.
+  run build_slot 0 "$BUILD_LIGHT_MB"
+  assert_success
   # The wait's own sleep is where the session ends, so the test waits on no clock.
   sleep() { echo slept; slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 6000; }
   after() { build_slot 600 && build_mem_mb; }

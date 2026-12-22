@@ -14,8 +14,6 @@ setup() {
   T=$BATS_TEST_TMPDIR
   export XDG_CACHE_HOME="$T/cache" AGENT_LAND_OVERLAY_REPO=o/r AGENT_LAND_OVERLAY_PRIVATE="$T/priv" AGENT_LAND_OVERLAY_VENDOR="$REPO_ROOT/tests/vendor"
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
-  # No user slice limit unless a test sets one (slice_fixture), never the runner's own.
-  export BUILD_CGROUP="$T/no-cgroup"
   echo '[]' >"$T/hits.json"
 
   # The public repo: main names id a; the PR head names b too.
@@ -282,6 +280,6 @@ SH
   slice_fixture "$T/cg" 9216 8156
   AGENT_LAND_OVERLAY_BUILD_TIMEOUT=0 run land
   assert_failure 1
-  assert_output --partial 'no build slot, or no memory for a build, within 0s'
+  assert_output --partial 'the user slice had no room for a build past 0s'
   [ ! -e "$T/cargo.log" ]
 }

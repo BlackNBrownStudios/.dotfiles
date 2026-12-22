@@ -136,24 +136,24 @@ capped() {
 
 # building <secs> <cmd...>: a build under the pass's time cap, run the one way every local Rust tool
 # build runs (build_argv: its own memory-capped scope, at most BUILD_JOBS jobs, nice 19, idle IO). A
-# failed build, the OOM kill of its own scope included, is retried by the next pass. Run it once build_slot
-# holds the slot, which sets the memory it gets.
+# failed build, the OOM kill of its own scope included, is retried by the next pass.
 building() {
   local secs=$1
   shift
-  build_argv "$BUILD_JOBS" "$@"
+  build_argv "$BUILD_JOBS" "$@" || return
   capped "$secs" "${BUILD_ARGV[@]}"
 }
 
 # warming <secs> <cmd...>: an optional cache step run as a build, its output on stdout, only when the build slot is free
-# and the slice has room now; skipped (rc 0, a log line) otherwise, since the next read or pass does its work. In a
+# and the slice has room for it now; skipped (rc 0, a log line) otherwise, since the next read or pass does its work. In a
 # subshell, so the slot goes with it. Why: kept-step ran beside a cargo build on hp-victus (2026-12-21 07:44, ar-11029).
 warming() (
-  build_slot 0 2>/dev/null
-  case $? in
+  local rc=0
+  build_slot 0 "$BUILD_LIGHT_MB" 2>/dev/null || rc=$?
+  case $rc in
     0) building "$@" 2>&1 7>&- ;;
-    75) shift && log "${1##*/} ${*:2}: skipped, a build holds the slot or the user slice has no room" ;;
-    *) echo 'the build slot could not be taken' && exit 1 ;;
+    75 | 76) shift && log "${1##*/} ${*:2}: skipped, $(build_slot_why "$rc")" ;;
+    *) build_slot_why "$rc" && exit "$rc" ;;
   esac
 )
 
@@ -554,17 +554,19 @@ build_at() {
     }
     # A crate <rev> does not track (a hand-built tool in an untracked dir) has no source to build.
     [ -f "$BUILD_TREE/src/$rel/Cargo.toml" ] || { log "$rel is not tracked at ${rev:0:8}, $bins not rebuilt"; continue; }
-    out=$(build_crate "$BUILD_TREE/src/$rel" "$BUILD_DIR/target/$rel" "$2" "$deadline")
+    out=$(build_crate "$BUILD_TREE/src/$rel" "$BUILD_DIR/target/$rel" "$2" "$deadline" "$rev")
     rc=$?
     if [ "$rc" -eq 0 ]; then
       BUILT+="$crate"$'\n'
-    elif [ "$2" = staged ] && { [ "$rc" -eq 75 ] || [ "$rc" -eq 124 ]; }; then
+    elif [ "$2" = staged ] && [[ "$rc" =~ ^(75|76|124)$ ]]; then
       how='ran out mid-build'
-      [ "$rc" -eq 124 ] || how='spent waiting on another build or for memory'
+      [ "$rc" -eq 124 ] || how="spent, $(build_slot_why "$rc")"
       announce "~: build budget of ${BUILD_SECS}s $how, $bins not rebuilt"
       CUT=1
-    elif [ "$rc" -eq 75 ]; then
-      announce "~: another build held the build slot, or the user slice had no room, past ${AFTER_SECS}s, $bins not rebuilt"
+    elif [ "$rc" -eq 75 ] || [ "$rc" -eq 76 ]; then
+      # The round ends here: each crate left would wait AFTER_SECS of its own for the same slot or room.
+      announce "~: $(build_slot_why "$rc") past ${AFTER_SECS}s, $bins not rebuilt and the round ends"
+      return 0
     else
       printf '%s %s\n' "$rev" "$rel" >>"$BUILD_TREE/failed"
       log_report "cargo build --release ($bins at ${rev:0:8})" "$rc" "$out"
@@ -573,19 +575,24 @@ build_at() {
   done < <(rust_crates "$rev" "$2")
 }
 
-# build_crate <dir> <target dir> staged|after <deadline> -> cargo build --release in <dir>, its output on
-# stdout, once it holds the host's one build slot (build_slot), so a staged build, an after build and an
-# install's build never run at once: each scope may hold half of the user slice (build_mem_mb), and two fill
-# it (hc-2246, ar-10550), and each waits for room in the slice (build_room, ar-11029). A staged build's wait
-# comes out of its budget; returns 75 when the wait leaves it none.
+# build_crate <dir> <target dir> staged|after <deadline> <rev> -> cargo build --release in <dir>, its output on
+# stdout, once it holds the host's one build slot and the slice has room (build_slot). A crate whose target dir last
+# built at <rev> (its built-rev file) has nothing to compile, so it asks only for BUILD_LIGHT_MB: with a job's room asked
+# on every pass, a full slice would hold the pass lock and the checkout for a no-op. A staged build's wait comes out
+# of its budget; returns 75 when the wait leaves it none.
 build_crate() {
-  local left=$AFTER_SECS
+  local left=$AFTER_SECS need=$BUILD_LIGHT_MB rc
   cd "$1" || return 1
+  [ "$(cat "$2/built-rev" 2>/dev/null)" = "$5" ] || need=$BUILD_JOB_MB
   [ "$3" != staged ] || left=$(($4 - $(date +%s)))
-  build_slot "$left" || return
+  build_slot "$left" "$need" || return
   [ "$3" != staged ] || left=$(($4 - $(date +%s)))
   [ "$left" -gt 0 ] || return 75
+  rm -f "$2/built-rev"
   building "$left" env CARGO_TARGET_DIR="$2" cargo build --release --quiet 2>&1 7>&-
+  rc=$?
+  [ "$rc" -ne 0 ] || { mkdir -p "$2" && printf '%s\n' "$5" >"$2/built-rev"; }
+  return "$rc"
 }
 
 # install_built <rev> -> one line per tool whose binary it replaced, setting REBUILT. For each crate

@@ -103,26 +103,24 @@ load 'dotfiles_autopull'
 }
 
 @test "a warm-up step is skipped, not run beside a build, while the build slot is held or the user slice has no room (ar-11029)" {
-  command -v flock >/dev/null 2>&1 || skip 'no flock here'
   printf '#!/bin/sh\necho "$*" >>"$SANDBOX/bench.calls"\n' >"$SANDBOX/bench-stub" && chmod +x "$SANDBOX/bench-stub"
   export SANDBOX DOTFILES_BENCH="$SANDBOX/bench-stub"
   local slot="$XDG_CACHE_HOME/dotfiles-autopull/build/build.lock" log="$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
-  mkdir -p "${slot%/*}"
-  exec {held}>>"$slot"
-  flock "$held"
+  hold_lock "$slot"
   run "$PULL" --now "$PUB"
   exec {held}>&-
   assert_success
   refute_output --partial 'kept-step'
   [ ! -e "$SANDBOX/bench.calls" ] || fail 'kept-step ran beside the build that holds the slot'
-  run grep -c 'bench-stub kept-step: skipped, ' "$log"
+  run grep -c 'bench-stub kept-step: skipped, another build held the build slot' "$log"
   assert_output 1
-  slice_fixture "$SANDBOX/cg" 9216 8156
+  # 9216 - 1152 - 7500 - 200 = 364 MiB of room, under what a warm-up needs.
+  slice_fixture "$SANDBOX/cg" 9216 9000
   run "$PULL" --now "$PUB"
   assert_success
   [ ! -e "$SANDBOX/bench.calls" ] || fail 'kept-step ran in a slice with no room'
-  # Negative control: with the slot free and room in the slice, it runs.
-  slice_fixture "$SANDBOX/cg" 9216 6000
+  # Negative control: with the slot free and room for it, under what a compile needs, it runs.
+  slice_fixture "$SANDBOX/cg" 9216 8156
   run "$PULL" --now "$PUB"
   assert_success
   assert_equal "$(cat "$SANDBOX/bench.calls")" kept-step
@@ -139,12 +137,19 @@ load 'dotfiles_autopull'
   assert_success
   assert_equal "$(cat "$SANDBOX/cargo.env")" jobs=1
   rm "$SANDBOX/cargo.env"
+  # With the head already built, a pass compiles nothing, so 1208 MiB of room is enough and it waits on nothing.
   slice_fixture "$SANDBOX/cg" 9216 8156
+  run "$PULL" --now "$PUB"
+  assert_success
+  refute_output --partial 'waiting for memory'
+  assert_equal "$(cat "$SANDBOX/cargo.env")" jobs=1
+  rm "$SANDBOX/cargo.env"
+  merge pub v2
   # A sleep that returns at once: the wait ends on its own limit, not on the poll.
   printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/sleep" && chmod +x "$SANDBOX/bin/sleep"
   DOTFILES_AUTOPULL_AFTER_SECS=1 run "$PULL" --now "$PUB"
   assert_success
   assert_line 'waiting for memory: a build needs 2800 MiB and the user slice has 1208 MiB of room'
-  assert_line '~: another build held the build slot, or the user slice had no room, past 1s, agent-web not rebuilt'
+  assert_line '~: the user slice had no room for a build past 1s, agent-web not rebuilt and the round ends'
   [ ! -e "$SANDBOX/cargo.env" ] || fail 'a build ran in a slice with no room'
 }
