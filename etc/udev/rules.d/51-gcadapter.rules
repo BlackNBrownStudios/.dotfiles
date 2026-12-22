@@ -1,0 +1,6 @@
+# GameCube controller adapter (Nintendo, or a Mayflash in Wii U/Switch mode): the person at
+# the desk may open it, which Slippi's Dolphin needs. Same rule as Dolphin's own
+# Data/51-usb-device.rules. The number must stay below 73, where uaccess is applied.
+#
+# Deployed to /etc/udev/rules.d/ by setup_slippi in install_arch.sh.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTRS{idVendor}=="057e", ATTRS{idProduct}=="0337", TAG+="uaccess"
