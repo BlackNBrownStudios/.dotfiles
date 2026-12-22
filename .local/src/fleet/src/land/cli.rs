@@ -143,16 +143,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
             emit(plumb::push_why(&c.stdin_text()?));
             Ok(0)
         }
-        "iso-epoch" => {
-            words(c, 1)?;
-            match crate::clock::epoch(&c.words[0]) {
-                Some(t) => {
-                    emit(t.to_string());
-                    Ok(0)
-                }
-                None => Ok(NO_ANSWER),
-            }
-        }
+        "iso-epoch" => iso_epoch(c),
         "origin-owner" => {
             words(c, 1)?;
             if let Some(o) = plumb::origin_owner(&c.words[0], forge(c)?) {
@@ -169,6 +160,15 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         }
         op => Err(format!("no op {op}")),
     }
+}
+
+fn iso_epoch(c: &Call) -> Result<i32, String> {
+    words(c, 1)?;
+    let Some(t) = crate::clock::epoch(&c.words[0]) else {
+        return Ok(NO_ANSWER);
+    };
+    emit(t.to_string());
+    Ok(0)
 }
 
 /// The flags that take no value.
