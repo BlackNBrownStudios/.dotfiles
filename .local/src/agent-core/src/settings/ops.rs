@@ -1,5 +1,5 @@
-//! The rest of the settings layer's readers, and its two writers of a record (the history and the
-//! hook report): the body of each `agent-core settings <verb>`, whose every answer
+//! The rest of the settings layer's readers, and its writer of a record (the history): the body of
+//! each `agent-core settings <verb>`, whose every answer
 //! tests/fixtures/settings-answers.jsonl holds.
 
 use super::ordered::Doc;
