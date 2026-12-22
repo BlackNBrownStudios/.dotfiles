@@ -1,5 +1,6 @@
 //! Session outcomes: agentctl-session-outcomes' reads of what happened. `headless-rows` and
-//! `transcript-reads` are native verbs (one fleet host runs them on another); the reads `run` and
+//! `transcript-reads` are native verbs (one fleet host runs them on another), as are the readers of
+//! the outcomes store, `worst`, `ran`, `ended` and `card` ([`outcome_rows`], a module of its own so a caller of a read does not reach dispatch). The reads `run` and
 //! `backfill-harness` still make from bash come through `agentctl-session-outcomes store <op>`:
 //! - `due-rows SEEN ALL LANDED --now --days --vdays`: the registry lines on stdin due an observation.
 //! - `queue-index [--since DAY]`: what the queue knows of each session.
@@ -21,15 +22,18 @@ use crate::call::{self, Call};
 use crate::dispatch::{ladder, sys};
 use crate::front::Verb;
 use crate::json::{self, Value};
+use crate::outcome_rows::{self, account_dir, lines, NAME};
 
 pub const TOOL: &str = "agentctl-session-outcomes";
-/// The name its notes go by, on stderr and in the run's line.
-pub const NAME: &str = "session-outcomes";
 
 /// The verbs that run natively; the rest are the bash entry's.
 pub const VERBS: &[(&str, Verb)] = &[
     ("headless-rows", headless::verb),
     ("transcript-reads", reads::verb),
+    ("worst", |a| outcome_rows::verb("worst", a)),
+    ("ran", |a| outcome_rows::verb("ran", a)),
+    ("ended", |a| outcome_rows::verb("ended", a)),
+    ("card", |a| outcome_rows::verb("card", a)),
 ];
 
 /// `agentctl-session-outcomes store <op>`.
@@ -67,11 +71,6 @@ fn print(rows: &[Value]) {
     if !rows.is_empty() {
         call::emit(lines(rows));
     }
-}
-
-fn lines(rows: &[Value]) -> String {
-    let l: Vec<String> = rows.iter().map(Value::to_json).collect();
-    l.join("\n")
 }
 
 /// The first JSON value of a file the bash wrote; text that is not one is refused.

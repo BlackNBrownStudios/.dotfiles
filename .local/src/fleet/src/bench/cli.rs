@@ -192,7 +192,7 @@ fn newest_rows(
     c: &Call,
     only: Option<&std::collections::BTreeSet<String>>,
 ) -> Result<std::collections::BTreeMap<String, String>, Fail> {
-    let files = outcomes::files(Path::new(need(c, "--dir")?)).map_err(Fail::Read)?;
+    let files = crate::jsonl::files(Path::new(need(c, "--dir")?)).map_err(Fail::Read)?;
     outcomes::newest(&files, only).map_err(Fail::Read)
 }
 

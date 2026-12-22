@@ -15,7 +15,7 @@ pub struct Outcomes(BTreeMap<String, String>);
 impl Outcomes {
     /// The store in `dir`; a store that cannot be read fails.
     pub fn load(dir: &Path) -> Result<Outcomes, String> {
-        let files = outcomes::files(dir)?;
+        let files = crate::jsonl::files(dir)?;
         Ok(Outcomes(outcomes::newest(&files, None)?))
     }
 

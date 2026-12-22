@@ -480,7 +480,7 @@ fn lane_rows(env: &Env, pts: bool) -> Result<Vec<Value>, (String, i32)> {
     let read = |e: String| (e, 1);
     let scores = env.scores_file();
     let ids = outcomes::ids(&scores).map_err(read)?;
-    let files = outcomes::files(&env.outcomes_dir).map_err(read)?;
+    let files = crate::jsonl::files(&env.outcomes_dir).map_err(read)?;
     let os = outcomes::newest(&files, Some(&ids))
         .map_err(read)?
         .values()

@@ -7,6 +7,7 @@ use std::time::Duration;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Native {
     Queue,
+    Outcomes,
     Answer,
     Park(bool),
 }
@@ -14,6 +15,9 @@ pub(super) enum Native {
 pub(super) fn command(argv: &[String]) -> Option<Native> {
     if crate::queue::runs_in_process(argv) {
         return Some(Native::Queue);
+    }
+    if crate::outcomes::runs_in_process(argv) {
+        return Some(Native::Outcomes);
     }
     if argv.first().map(String::as_str) != Some("agent-ask") {
         return None;
@@ -44,6 +48,8 @@ impl Native {
         match self {
             Self::Queue => crate::queue::in_process(argv)
                 .unwrap_or_else(|| Err("agent-queue: not a read".into())),
+            Self::Outcomes => crate::outcomes::in_process(argv)
+                .unwrap_or_else(|| Err(format!("{}: not a read", argv[0]))),
             Self::Answer => crate::boards::ask_answer(&argv[2], &argv[3]),
             Self::Park(unpark) => crate::boards::ask_park(&argv[2], unpark),
         }

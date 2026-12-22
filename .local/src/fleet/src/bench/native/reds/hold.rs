@@ -107,7 +107,7 @@ pub fn ci_moved(ledger: &Ledger) -> Value {
         }
     }
     let newest = conf::outcomes_dir()
-        .and_then(|d| outcomes::files(&d))
+        .and_then(|d| crate::jsonl::files(&d))
         .and_then(|f| outcomes::newest(&f, None))
         .unwrap_or_default();
     for row in newest.values().filter_map(|r| json::parse(r)) {

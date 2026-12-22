@@ -737,7 +737,7 @@ fn forgejo(env: &Env, items: &[Value]) -> BTreeSet<String> {
 
 /// The newest outcome row of each session updated since `since`, in session order.
 fn recent_outcomes(env: &Env, since: &str) -> Result<Vec<Value>, String> {
-    let files = outcomes::files(&env.outcomes_dir)?;
+    let files = crate::jsonl::files(&env.outcomes_dir)?;
     let newest: BTreeMap<String, String> = outcomes::newest(&files, None)?;
     Ok(newest
         .values()

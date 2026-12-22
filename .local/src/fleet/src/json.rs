@@ -82,6 +82,14 @@ impl Value {
         }
     }
 
+    /// The entries of an object, none for any other value (jq's `to_entries[]?`).
+    pub fn entries(&self) -> &[(String, Value)] {
+        match self {
+            Value::Obj(kv) => kv,
+            _ => &[],
+        }
+    }
+
     /// How jq's string interpolation shows it: a string raw, anything else as compact JSON.
     pub fn text(&self) -> String {
         match self {
