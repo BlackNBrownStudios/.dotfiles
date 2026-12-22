@@ -845,7 +845,7 @@ pr_await_mergeable() {
 # refuses a head behind it, takes the merge-up (ar-10899: home-config#2571, green, was merged up by 61
 # commits that touched none of its files).
 head_checks_live() {
-  local live why=''
+  local live='' why=''
   repo_fetch . 0 "$remote" >/dev/null 2>&1 || return 1
   ! git merge-base --is-ancestor "$remote/$base" HEAD 2>/dev/null || return 1
   git merge-tree --write-tree --quiet HEAD "$remote/$base" >/dev/null 2>&1 || return 1
