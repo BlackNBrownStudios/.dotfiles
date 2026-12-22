@@ -374,14 +374,13 @@ impl Row for HostSpace {
 }
 
 /// One figure of the Space head, typed: agent-web draws it as a tile (`name`, `value`, `sub`), the
-/// hub as the words `Stat::words` builds from the same three, so they never differ. `warn` is amber.
+/// hub as the words `Stat::words` builds from the same three, so they never differ.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Stat {
     pub name: &'static str,
     pub value: Shown,
     /// The value's unit (`busy`, `free`), empty when the name says it.
     pub sub: Shown,
-    pub warn: bool,
 }
 
 impl Stat {
@@ -390,7 +389,6 @@ impl Stat {
             name,
             value: Shown::note(value),
             sub: Shown::sub(sub),
-            warn: false,
         }
     }
 
@@ -447,20 +445,17 @@ pub struct Space {
     pub units_max: Option<f64>,
     /// Other's share of the busy cores the classes measure, on the machines with a split.
     pub other_share: Option<f64>,
-    /// Jobs finished in 24h, a badge: what got done lives on the Job kinds table it links to.
-    pub done: u32,
-    pub done_link: Option<Link>,
-    /// The header and other's share (amber at `OTHER_HIGH`) as the hub's one line, built from `stats`
-    /// (`Space::words`), so the web does not get them; the no-split note, the no-owner note and the
-    /// line of column notes, each its own line under the table.
+    /// The header as the hub's one line (`Space::words`): the figures of `stats` and the machines
+    /// read, which the web says as the table's `no split` state and note, so it does not get this.
     #[serde(skip)]
     pub head: Shown,
-    /// The head as typed figures: cores, memory, disk, the machines read and other's share.
+    /// The head as typed figures: cores, memory and disk, agent-web's tiles.
     pub stats: Vec<Stat>,
-    #[serde(skip)]
+    /// Other's share of the busy cores, amber at `OTHER_HIGH`: the web says it only then.
     pub other_line: Shown,
-    #[serde(skip)]
     pub other_warn: bool,
+    /// The no-split note, the no-owner note and the line of column notes, each its own line under
+    /// the table.
     pub no_split_note: Shown,
     pub no_owner_note: Shown,
     /// Each column's note led by its class (`apps: media 0.6`), kept as written: the cleaning
@@ -503,13 +498,10 @@ impl Space {
             read.value,
             read.sub
         ));
-        self.stats = vec![cores, mem, disk, read];
+        self.stats = vec![cores, mem, disk];
         if let Some(s) = self.other_share {
-            let mut other = Stat::new("OTHER", &format!("{}%", whole(s * 100.0)), "of busy");
-            other.warn = s >= OTHER_HIGH;
-            self.other_line = Shown::note(&other.words());
-            self.other_warn = other.warn;
-            self.stats.push(other);
+            self.other_line = Shown::note(&format!("other {}% of busy", whole(s * 100.0)));
+            self.other_warn = s >= OTHER_HIGH;
         }
         let note = |hosts: &[String], name: &str, why: &str| match hosts {
             [] => String::new(),
@@ -737,13 +729,6 @@ pub fn build(infra: &Infra, machines: &[Machine]) -> Space {
         sp.no_owner.sort();
     }
     sp.namespaces = by_ns;
-    // The pools' done 24h, as `ci::glance` sums them: the glance itself is built after this.
-    sp.done = infra
-        .pools
-        .iter()
-        .map(|p| p.done.unwrap_or(0.0) as u32)
-        .sum();
-    sp.done_link = Some(Link::tab("infra"));
     sp.words();
     sp
 }
@@ -1016,12 +1001,11 @@ mod tests {
             .map(|t| (t.name, t.value.text(), t.sub.text()))
             .collect();
         assert_eq!(
-            tiles[..4],
+            tiles,
             [
                 ("CORES", "4.8 of 48", "busy"),
                 ("MEM", "8.0 of 32G", ""),
                 ("DISK", "no data", ""),
-                ("READ", "2 of 3", "machines"),
             ]
         );
     }
@@ -1144,11 +1128,6 @@ mod tests {
         assert!((s.other_share.unwrap() - 0.5 / 1.8).abs() < 1e-9);
         assert_eq!(s.other_line, "other 28% of busy");
         assert!(s.other_warn);
-        let other = s.stats.last().unwrap();
-        assert_eq!(
-            (other.name, other.value.text(), other.warn),
-            ("OTHER", "28%", true)
-        );
         let mut r = rows();
         r.push(cc("cc:host_class_cores", "victus", "apps", 9.0));
         let low = space_of(infra_of(r));
@@ -1293,18 +1272,6 @@ mod tests {
     }
 
     #[test]
-    fn the_done_badge_links_to_the_job_kinds() {
-        let s = space();
-        assert_eq!(s.done, 212);
-        let link = s.done_link.expect("a link");
-        assert_eq!(
-            link.tab_args(),
-            Some(("infra", String::new())),
-            "Infra opens on Machines, where Job kinds sit under Space"
-        );
-    }
-
-    #[test]
     fn a_machine_with_no_busy_reading_is_not_in_the_total_either() {
         let mut i = infra();
         i.derive();
@@ -1323,17 +1290,6 @@ mod tests {
             with.of,
             i.space.of + 1,
             "but the machine is counted as one that reports"
-        );
-    }
-
-    #[test]
-    fn the_badge_counts_what_the_glance_counts() {
-        let mut i = infra();
-        i.derive();
-        assert_eq!(i.space.done, i.ci.glance.done);
-        assert!(
-            i.space.done > 0,
-            "derive builds the space after the pools it counts"
         );
     }
 }

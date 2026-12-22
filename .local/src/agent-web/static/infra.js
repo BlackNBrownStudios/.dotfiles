@@ -40,22 +40,23 @@ const gLink = (uid, text) => grafanaBase() ? `<a class="glink" href="${esc(grafa
 // The head and the waiting line are hub_core::ci::Glance's (`head`, `pending_line`), each a Shown.
 const pendingLine = (g) => (g && g.pending_line ? `<div class="cline warn">${esc(shownFull(g.pending_line))}</div>` : "");
 
-// The tiles are hub_core::infra::Infra::kpis: the value, the lines and the hue, judged once for the
-// hub too. A tile's colour is its tone; a count with no verdict (SESSIONS) has none and is blue.
-function kpis(list = []) {
-  const tiles = list.map((k) => tile(esc(k.name), esc(shownFull(k.value)), k.tone ? KPI_TONE[k.tone] : "var(--b-working)", esc(shownFull(k.sub)), k.href));
-  return `<div class="kb-tiles roomy">${tiles.join("")}</div>`;
+// Machines' one tile row: hub_core::infra::Infra::kpis (the value, the lines and the hue, judged once
+// for the hub too), then the cluster's cores, memory and disk (hub_core::workload::Space::stats). A
+// tile's colour is its tone; one with no verdict has none and is blue.
+function machineTiles(list = [], stats = []) {
+  const tiles = list.map((k) => tile(esc(k.name), esc(shownFull(k.value)), k.tone ? KPI_TONE[k.tone] : "var(--b-working)", esc(shownFull(k.sub))));
+  return `<div class="kb-tiles roomy stats">${[...tiles, ...stats.map(statTile)].join("")}</div>`;
 }
 
-// The Space section (hub_core::workload::Space): the cluster's head, then one row per machine that
-// reports its cores, split by owner class (INFRA_T.space). The words, cells and amber marks are
-// Rust's, so this only lays them out. `sp` is null before the first read, said as no data.
+// The Space section (hub_core::workload::Space): one row per machine that reports its cores, split
+// by owner class (INFRA_T.space). The words, cells and amber marks are Rust's, so this only lays
+// them out. `sp` is null before the first read, said as no data.
 function spaceSection(sp) {
   if (!sp) return `${secHead("", "Space", NO_DATA, "", "h3")}<div class="empty">${NO_DATA}</div>`;
-  const done = sp.done > 0 ? `<div class="muted">done ${tblLink(sp.done_link, `24h ${sp.done}`)}</div>` : "";
   const line = (t) => (shownFull(t) ? `<div class="muted">${esc(shownFull(t))}</div>` : "");
-  // The head is hub_core::workload::Space::stats: other's share is amber at OTHER_HIGH (its `warn`).
-  return `${secHead("", "Space", infraN("space"), "", "h3")}<div class="kb-tiles roomy stats">${sp.stats.map((s) => statTile(s)).join("")}</div>${done}` +
+  // Other's share is a line only while it is past its bound (workload::OTHER_HIGH).
+  const other = sp.other_warn ? `<div class="cline warn">${esc(shownFull(sp.other_line))}</div>` : "";
+  return secHead("", "Space", infraN("space"), "", "h3") + other +
     INFRA_T.space.html() + line(sp.notes) + line(sp.no_split_note) + line(sp.no_owner_note);
 }
 
@@ -195,15 +196,18 @@ const QUEUED_CELLS = {
 };
 
 // A table of the tab or of an open page: `read()` is its rows and summary, under the view keys
-// `pre`, read again with `refresh`. `empty` is said when it has no row at all.
-const infraTab = (pre, read, refresh, labels, cells, hint, empty) => tblTab({
-  tab: "infra", id: "infra-" + pre, el: "infra-main", pre, hint, state: { id: "infra-" + pre },
+// `pre`, read again with `refresh`. `empty` is said when it has no row at all. `chips` draws its
+// states as the chip row, not tiles.
+const infraTab = (pre, read, refresh, labels, cells, hint, empty, chips = false) => tblTab({
+  chips, tab: "infra", id: "infra-" + pre, el: "infra-main", pre, hint, state: { id: "infra-" + pre },
   refresh, render: () => renderInfra(), table: () => read()?.table,
   wrap: (h) => `<div data-tbl="${pre}">${h}</div>`,
   body: () => tableRows(read(), labels, cells, empty),
 });
+// Machines leads with one tile row (machineTiles), so its tables' states are chips.
+const INFRA_CHIPS = new Set(["space", "machines", "pools"]);
 const infraTable = (name, labels, cells, hint, empty) =>
-  infraTab(INFRA_TABLES[name], () => ist.data?.tables?.[name], () => refreshInfra(), labels, cells, hint, empty);
+  infraTab(INFRA_TABLES[name], () => ist.data?.tables?.[name], () => refreshInfra(), labels, cells, hint, empty, INFRA_CHIPS.has(name));
 // A table's head count: its rows, or "N of M" while the view hides some.
 const infraN = (name) => { const t = ist.data?.tables?.[name]?.table; return t && tblCount(t); };
 // The Space table's headers: hub_core::workload::Space::labels, a class's name over its slot (c1..c8)
@@ -576,7 +580,7 @@ function drawInfra() {
   if (!d.ok) { paint(el, strip + head() + stalePanel(ist.err) + errPanel(shownFull(d.error) || "Prometheus did not answer", { card: true }) + innerWrap("infra", "providers", providersSection(d.providers))); seekSection(); return; }
   const cc = ccIndex(d.instant.cc), t1 = d.at * 1e3;
   let html = strip + head() + stalePanel(ist.err) + `<div class="cline">${overallPill(cc)} <span class="muted">read ${clock(t1)}</span></div>`;
-  html += innerWrap("infra", "machines", `${kpis(d.kpis)}${spaceSection(d.space)}${secHead("machines", "Machines", infraN("machines"))}${INFRA_T.machines.html()}${pendingLine(d.ci.glance)}`);
+  html += innerWrap("infra", "machines", `${machineTiles(d.kpis, d.space?.stats)}${spaceSection(d.space)}${secHead("machines", "Machines", infraN("machines"))}${INFRA_T.machines.html()}${pendingLine(d.ci.glance)}`);
   html += innerWrap("infra", "pools", secHead("pools", "Job kinds", infraN("pools")) + INFRA_T.pools.html());
   html += innerWrap("infra", "ci", runnersSection(d.ci)) + innerWrap("infra", "waiting", waitingSection()) +
     innerWrap("infra", "local", localSection(d.ci)) + innerWrap("infra", "providers", providersSection(d.providers));
