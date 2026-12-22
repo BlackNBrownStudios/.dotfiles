@@ -250,12 +250,10 @@ fn eta(cfg: &Cfg, scratch: &Path) -> Eta {
 fn tick_rows(cfg: &Cfg, scratch: &Path, started: i64, rows: &str, prof: &Prof) -> i32 {
     let eta = prof.step("eta", Cpu::Process, || eta(cfg, scratch));
     let cells = scratch.join("cells");
-    prof.step("cells", Cpu::Process, || {
+    let wrote = prof.step("cells", Cpu::Process, || {
         let lines = board::board_cells(&format!("{rows}\n"), cfg.order, &eta.cells);
         let text: String = lines.into_iter().map(|l| l + "\n").collect();
-        if let Err(e) = std::fs::write(&cells, text) {
-            eprintln!("fleet-sessions: {}: {e}", cells.display());
-        }
+        std::fs::write(&cells, text).map_err(|e| format!("{}: {e}", cells.display()))
     });
     // A signal ends the tick at the next step, so nothing is built from a child it killed.
     if signals::received().is_some() {
@@ -263,9 +261,9 @@ fn tick_rows(cfg: &Cfg, scratch: &Path, started: i64, rows: &str, prof: &Prof) -
     }
     // A moved lease ends the tick: another machine's pass owns the ledger now.
     let blind = scratch.join("blind");
-    let swept = cfg
-        .grace_h
-        .clone()
+    // Cells cut short by a full disk would read as sessions gone, so no sweep runs over them.
+    let swept = wrote
+        .and_then(|()| cfg.grace_h.clone())
         .and_then(|grace_h| watch::sweep(&cfg.ledger, &cells, &blind, grace_h));
     match swept {
         Ok(false) => return 0,

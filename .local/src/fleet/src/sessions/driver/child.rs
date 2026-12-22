@@ -44,7 +44,7 @@ pub(super) fn collect(
 ) -> Result<String, String> {
     let said = |e: std::io::Error| format!("collect: {e}");
     let rows = scratch.join("rows");
-    let mut cmd = Command::new(std::env::current_exe().map_err(said)?);
+    let mut cmd = Command::new(crate::front::own_exe().map_err(said)?);
     cmd.args(["store", "collect"]);
     for (flag, value) in flags {
         let value = match flag.as_str() {

@@ -172,6 +172,7 @@ pub mod front {
 
     /// This binary's own path, canonical. `/proc/self/exe` reads `<path> (deleted)` once a rebuild
     /// replaces the file under a running process, so the suffix goes and the path names the new build.
+    #[allow(clippy::disallowed_methods)] // the one reader of current_exe, which strips the suffix
     pub fn own_exe() -> std::io::Result<PathBuf> {
         let exe = std::env::current_exe()?;
         let text = exe.to_string_lossy();
