@@ -318,10 +318,13 @@ host_item_gone() {
   esac
 }
 
+# host_lost <host> -- exit 0 when that fleet worker has not answered for DISPATCH_HOST_DEAD. Its probe reads the boot
+# time (host_btime) once per reap; reap_reset asks it about this machine for that alone, which always answers.
 host_lost() {
   local h="$1" f="$DIR/host-miss/$1" now first last b rc=0
   if [ -z "${REAP_HOST[$h]+set}" ]; then
-    b=$(fleet_host_run "$h" awk '/^btime / {print $2}' /proc/stat 2>/dev/null) || rc=$?
+    local stat=/proc/stat; [ "$h" != "${FLEET_HOST:-}" ] || stat=$DISPATCH_PROC_STAT
+    b=$(fleet_host_run "$h" awk '/^btime / {print $2}' "$stat" 2>/dev/null) || rc=$?
     REAP_HOST[$h]="0${b:+ $b}"   # with its boot time (host_btime) when it said one
     if [ "$rc" -ne 255 ]; then rm -f "$f"
     elif [ -n "$(store_split_why)" ]; then
@@ -341,7 +344,7 @@ host_lost() {
       fi
     fi
   fi
-  [ "${REAP_HOST[$h]}" = 1 ]
+  [ "${REAP_HOST[$h]:-}" = 1 ]
 }
 
 # restoring <server> <tmux session> <session id> -- exit 0 when a lost pane record (world_lost) still
@@ -1329,8 +1332,9 @@ reap_done_rows() {
 }
 
 # reap_reset -- clear what a reap caches once (REAP_PANEL, REAP_LOST, FRESH_QUEUE, REAP_WATCH_BUSY, REAP_HOST), so each
-# reap, and route's settle after it (route_settle), reads the queue, panel and hosts as of now.
-reap_reset() { unset REAP_PANEL REAP_LOST FRESH_QUEUE REAP_WATCH_BUSY; REAP_HOST=(); }
+# reap, and route's settle after it (route_settle), reads the queue, panel and hosts as of now. This machine's boot
+# time is read here, as a live mark needs it (host_live_mark) before host_down asks about it.
+reap_reset() { unset REAP_PANEL REAP_LOST FRESH_QUEUE REAP_WATCH_BUSY; REAP_HOST=(); [ -z "${FLEET_HOST:-}" ] || host_lost "$FLEET_HOST" || :; }
 
 # reap_steps -- the reap's steps before its sessions, each timed (pass_mark).
 reap_steps() {
@@ -1354,10 +1358,6 @@ reap_sweep() {
   return 0
 }
 
-# reap_items -- item_sessions over the reap's one read of the queue (REAP_SNAP), when it has one. Set here,
-# never as a prefix: a prefix exports it, and 600 KB in jq's environment fails its exec (E2BIG).
-reap_items() { [ -z "${REAP_SNAP+x}" ] || local ACTIVE_SNAP=$REAP_SNAP; item_sessions; }
-
 # session_reused <state> <server> <tmux session> <host> <started> <claude sessions> -- exit 0 for a review item whose
 # tmux session an active item started after it now holds (REAP_SNAP), run by none of its Claude sessions: a session
 # name is a worktree slot's (dotfiles-agent-17), and a later item reuses it once the slot is free, so its live pane
@@ -1372,7 +1372,9 @@ session_reused() {
 }
 
 # reap_once reads the active queue once for its loop, as pass_room reads one for its counts (ar-7539): the items
-# listed (reap_items), their worker sessions asked one ssh a host (SESSION_SNAP), and the candidates live_validate
+# listed (item_sessions over REAP_SNAP, a local of the loop's own subshell, never a prefix: a prefix exports it, and
+# 600 KB in jq's environment fails its exec, E2BIG), their worker sessions asked one ssh a host (SESSION_SNAP), and the
+# candidates live_validate
 # picks from (REAP_SNAP). Each item read the whole queue again and asked its session on its own
 # ssh: 355 s of a 468 s reap on razer-laptop with 58 items in review (2026-12-12, ar-9334). A read that fails lists
 # live. host_down is asked only for an item listed running, the only one settle_item reads it for: its
@@ -1403,27 +1405,31 @@ reap_once() {
     gone='' lost='' live=0; [ -z "$sess" ] || if session_reused "$state" "$server" "$sess" "$host" "$started" "$sids"; then live=1; else host_session_live "$slug" "$sess" "$server" "$host"; live=$?; fi
     if handoff_ended "$slug" "$state" "$server" "$sess" "$host" "$live"; then gone=1
     elif [ -z "$host" ] && { [ -z "$sess" ] || [ "$live" != 0 ]; } && restoring "$server" "$sess" "${sids##* }"; then reap_seen "$slug"; continue
-    elif [ "$live" = 1 ]; then gone=1; [ "$state" = review ] || ! host_down "$host" "$slug" "$started" || lost=$host
-    # A headless run whose replay opened: the run and its tail ended, and the replay is a viewer, not an
-    # owner. Running, the tail did not move the item, as a closed window used to say (gateway_launch). In
+    # Gone: its tmux session is. Or a headless run whose replay opened: the run and its tail ended, and the replay
+    # is a viewer, not an owner. Running, the tail did not move the item, as a closed window used to say (gateway_launch). In
     # review on a PR, the run parked it there, and only a gone session gets own_parked_pr's fixer or lander:
     # read as live, a red PR sat with nobody on it (2026-11-29: ar-4101 and ar-4026 on agy 4 days,
     # control-menu-reload-sync on nim since 11-25, #3557). One in review with no PR (a report waiting
     # for its batch review) keeps its replay: settle_item would close it.
-    elif [ -n "$sess" ] && [ -e "$DIR/replay/$slug@$sess" ] && [ "$(replay_mark "$server" "$sess" "$host")" = "$slug" ] &&
-      { [ "$state" = running ] || { [ "$state" = review ] && [ -n "$(reap_item "$slug" | jq -r '.pr // empty' 2>/dev/null)" ]; }; }; then gone=1
-    elif [ -n "$host" ]; then host_item_gone "$slug" "$host" "$sess" "$sids" "$started" "$agent" || continue; gone=1; [ "$state" = review ] || ! host_down "$host" "$slug" "$started" || lost=$host
+    elif [ "$live" = 1 ] || { [ -n "$sess" ] && [ -e "$DIR/replay/$slug@$sess" ] && [ "$(replay_mark "$server" "$sess" "$host")" = "$slug" ] &&
+      { [ "$state" = running ] || { [ "$state" = review ] && [ -n "$(reap_item "$slug" | jq -r '.pr // empty' 2>/dev/null)" ]; }; }; }; then gone=1
+    elif [ -n "$host" ]; then host_item_gone "$slug" "$host" "$sess" "$sids" "$started" "$agent" || continue; gone=1
     elif claude_gone "$server" "$sess" "$agent" "$started" "$sids"; then reap_confirm "$slug" || continue; gone=1
     elif process_gone "$slug" "$agent" "$started"; then reap_confirm "$slug" "$(run_label "$agent") run is not live" || continue; gone=1
-    else reap_seen "$slug"
+    # Left as it is. On this machine a run that started before the boot is read live since only by its Claude's process
+    # (booted_since): a tmux session name comes back after a reboot without it.
+    else reap_seen "$slug"; ! booted_since "${FLEET_HOST:-}" "$slug" "$started" || ! claude_pid_live "$sids" || host_live_mark "$slug"
     fi
     if [ -n "$gone" ]; then
       # A peer host's item is closed by its session in that host's clone: read origin before reading it
       # as unclosed, or this failed close conflicts with the peer's ok (ar-4091).
       [ -z "$host" ] || stores_fresh queue || { logline "reaped $sess: queue item $slug left for the next pass: this store could not be brought up to origin"; continue; }
+      # Asked here, for every way a run reads gone, of its worker or of this machine (no host: item_sessions), which
+      # reboots and OOM-kills too: razer-laptop held the lease and reap closed its own killed runs failed (ar-11264).
+      [ "$state" = review ] || ! host_down "${host:-${FLEET_HOST:-}}" "$slug" "$started" || lost=${host:-$FLEET_HOST}
       reap_settle "$slug" "$server" "$sess" "$started" "${sess:-${sids##* }}" "$lost" "$host"
     fi
-  done < <(reap_items)
+  done < <([ -z "${REAP_SNAP+x}" ] || local ACTIVE_SNAP=$REAP_SNAP; item_sessions)
   # A mark whose item is no longer active (closed by its session, cancelled) would count for a later
   # item under the slug. No active item at all may be a queue that could not be read: keep them then.
   [ ${#active[@]} -eq 0 ] || for s in "$DIR"/reap-miss/* "$DIR"/host-live/*; do

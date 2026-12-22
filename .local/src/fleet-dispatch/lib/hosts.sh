@@ -927,28 +927,28 @@ unplaced() {
     done
 }
 
-# host_btime <host> -> the boot time (btime in /proc/stat, an epoch) that fleet worker gave host_lost's probe this
-# reap; nothing, rc 1, for no host, or one that did not answer or gave none (macOS has no /proc). Ask host_lost first.
+# host_btime <host> -> that machine's boot time this reap (btime in /proc/stat, an epoch, from host_lost's probe);
+# nothing, rc 1, for no host, or one that did not answer or gave none (macOS has no /proc). Ask host_lost first.
 host_btime() { [[ -n ${1:-} && ${REAP_HOST[$1]:-} =~ ^0\ ([0-9]+)$ ]] && echo "${BASH_REMATCH[1]}"; }
 
-# host_live_mark <slug> <host> -- a reap read the item's run live on its worker (booted_since reads the mark's
-# mtime); only a worker that gave its boot time is marked, as only its boot is compared.
-host_live_mark() { [ -z "$(host_btime "$2")" ] || { mkdir -p "$DIR/host-live" && : > "$DIR/host-live/$1"; }; }
+# host_live_mark <slug> [host] -- a reap read the item's run live on that worker, or on this machine with none
+# (booted_since reads the mark's mtime); only a machine with a boot time is marked, as only its boot is compared.
+host_live_mark() { ! host_btime "${2:-${FLEET_HOST:-}}" >/dev/null || { mkdir -p "$DIR/host-live" && : > "$DIR/host-live/$1"; }; }
 
-# host_session_live <slug> <tmux session> <server> [host] -- session_live, and a live read on a worker that gave its
-# boot time marks the run (host_live_mark). The worker is asked first (host_lost): session_live reads one that does
+# host_session_live <slug> <tmux session> <server> [host] -- session_live, and a live read on a worker marks the run
+# (host_live_mark). A worker is asked first (host_lost): session_live reads one that does
 # not answer as live, and a mark stamped as a rebooted worker comes up would postdate the boot and hide it.
 host_session_live() {
   local rc=0
   [ -z "${4:-}" ] || host_lost "$4" || :
   session_live "$2" "$3" "${4:-}" || rc=$?
-  [ "$rc" != 0 ] || host_live_mark "$1" "${4:-}"
+  [ "$rc" != 0 ] || [ -z "${4:-}" ] || host_live_mark "$1" "$4"   # here a session can outlive its Claude (reap_once)
   return "$rc"
 }
 
-# booted_since <host> <slug> <started> -- exit 0 when that fleet worker booted after the item's run started and no
-# reap has read the run live since (host_live_mark): the run died with the machine, and a worker that answers again
-# after a reboot reads its sessions as gone, as runs that ended would. A worker that gave no boot time, or a start
+# booted_since <host> <slug> <started> -- exit 0 when that machine booted after the item's run started and no
+# reap has read the run live since (host_live_mark): the run died with the machine, which after a reboot reads its
+# sessions as gone, as runs that ended would. A machine that gave no boot time, or a start
 # that is empty or does not parse, is no witness. The mark keeps a run a restore reopened after the boot (its started: is the
 # old one) from reading as lost when it ends. hp-victus froze and was power-cycled on 2026-12-10, and reap closed
 # about 11 of its items failed stopped (ar-8935).
@@ -958,10 +958,11 @@ booted_since() {
   [ "$(stat -c %Y "$DIR/host-live/$2" 2>/dev/null || echo 0)" -lt "$b" ]
 }
 
-# oom_killed <host> <slug> <started> -- exit 0 when an OOM kill ended the item's agent scope on that fleet worker since
-# the run started: systemd-oomd ("systemd-oomd killed N process(es) in this unit.") or the kernel ("Failed with result
-# 'oom-kill'") killed the session for the host's memory, and the run did nothing wrong. An oomd kill of a tmux pane
-# scope logs only the first line, so either line is a witness (ar-9137 on razer-laptop, 2026-12-12; ar-9368).
+# oom_killed <host> <slug> <started> -- exit 0 when an OOM kill ended the item's run on that machine since it started:
+# systemd-oomd killed its agent scope whole ("systemd-oomd killed N process(es) in this unit.", ar-9137, ar-9368), or
+# the kernel killed the run's own process there, which only the kernel log names ("oom-kill:...task_memcg=<scope>,
+# task=<name>,"; reading it takes wheel or adm). A scope is OOMPolicy=continue (fleet acct/launch.rs), so a kill of a
+# child (hp-victus's rustc) leaves the run going and is no witness, though the unit logs one line for both (ar-11284).
 # claude-acct names the scope agent-<project>-<item>-<pid>.scope, each part systemd-escaped
 # (fleet acct/launch.rs unit_part: ar-8589 is ar\x2d8589), so the glob finds the item's scopes on the worker. A
 # worker that does not answer, or a start that does not parse, is no witness. Reap reads it only for a gone item.
@@ -972,12 +973,13 @@ booted_since() {
 oom_killed() {
   local s u j
   [ -n "$1" ] && [ -n "$3" ] && s=$(date -d "$3" +%s 2>/dev/null) && u=$(systemd-escape -- "$2" 2>/dev/null) || return 1
-  j=$(fleet_host_run "$1" journalctl --user -u "agent-*-$u-*.scope" --since "@$s" -q -o cat --no-pager 2>/dev/null)
-  grep -qE "Failed with result .oom-kill.|systemd-oomd killed [1-9][0-9]* process" <<<"$j"
+  j=$(fleet_host_run "$1" bash -c 'journalctl --user -u "agent-*-$1-*.scope" --since "@$2" -q -o cat --no-pager; journalctl _TRANSPORT=kernel --since "@$2" -q -o cat --no-pager -g "^oom-kill:"' oom "$u" "$s" 2>/dev/null)
+  grep -qE "task_memcg=[^,]*/agent-[^/,]*-${u//\\/\\\\}-[0-9]+\.scope,task=(claude|opencode|agy),|systemd-oomd killed [1-9][0-9]* process" <<<"$j"
 }
 
-# host_down <host> <slug> <started> -- exit 0 when the item's run went with its fleet worker: lost (host_lost),
-# rebooted since the run started (booted_since), or its scope OOM-killed (oom_killed). An item with no host has no worker to lose.
+# host_down <host> <slug> <started> -- exit 0 when the item's run went with its machine: lost (host_lost, a worker
+# only), rebooted since the run started (booted_since), or its scope OOM-killed (oom_killed). reap_once passes this
+# machine for an item with no host.
 host_down() { [ -n "$1" ] && { host_lost "$1" || booted_since "$1" "$2" "$3" || oom_killed "$1" "$2" "$3"; }; }
 
 # cmd_run_oomed <slug> -- asked first by a sandboxed run's tail (sandbox_wrap), on the machine that ran it: exit 0

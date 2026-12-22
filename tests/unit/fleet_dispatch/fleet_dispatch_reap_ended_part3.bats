@@ -198,6 +198,127 @@ load 'fleet_dispatch_reap_ended'
 }
 
 
+# ar-11264: item_sessions lists a run on the lease holder itself with no host, so reap never asked about its OOM kill and
+# closed it failed stopped (ar-9642, ar-9651, ar-9584 and ar-9862 on razer-laptop).
+@test "reap re-queues the item whose agent scope on the lease holder itself an OOM kill ended" {
+  gone_local_item
+  sed -i 's/^session: .*/&\nsessions: sid-a/' "$(qitem running fix-crash)"
+  agent-queue set fix-crash branch=feat/fix@abc123 >/dev/null
+  printf '%s\n' 'agent-game-fix\x2dcrash-4242.scope: systemd-oomd killed 51 process(es) in this unit.' > "$NOTES_FIXTURE/ssh.journal"
+  run cmd_reap
+  assert_success
+  assert_output --partial 'requeued queue item fix-crash (oom-killed on state)'
+  refute_output --partial 'failed queue item fix-crash'
+  grep -qF "journalctl --user -u agent-*-fix\\x2dcrash-*.scope --since @$(date -ud 2026-11-03T10:00:00Z +%s)" "$NOTES_FIXTURE/calls.log" ||
+    fail "this machine's journal was not read for the item's scopes since its start: $(grep journalctl "$NOTES_FIXTURE/calls.log")"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .salvage, .lost, .oom] | join("|")')" 'queued|feat/fix@abc123|state sid-a|state'
+  grep -qF 'wt archive game-agent-1' "$NOTES_FIXTURE/calls.log" || fail "reap left the OOM-killed run's tree"
+}
+
+
+@test "negative control: a run on the lease holder whose scope ended with no OOM kill closes failed" {
+  gone_local_item
+  printf '%s\n' 'agent-game-fix\x2dcrash-4242.scope: Deactivated successfully.' > "$NOTES_FIXTURE/ssh.journal"
+  run cmd_reap
+  assert_success
+  assert_output --partial 'failed queue item fix-crash'
+  refute_output --partial 'oom-killed'
+  [ -z "$(qitem queued fix-crash)" ] || fail "a run with no OOM kill was re-queued as lost"
+}
+
+
+# ar-11284: the lease holder reboots too, and reap closed its runs failed: they are listed with no host.
+@test "reap re-queues the item of the lease holder that rebooted after its run started" {
+  gone_local_item
+  echo "btime $(date -ud 2026-11-03T11:00:00Z +%s)" >> "$DISPATCH_PROC_STAT"   # an hour after started_item's start
+  run cmd_reap
+  assert_success
+  assert_output --partial 'requeued queue item fix-crash (its host state is lost to a reboot)'
+  refute_output --partial 'failed queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .lost, .oom // "-"] | join("|")')" 'queued|state|-'
+}
+
+
+@test "negative control: a lease holder run a reap read live after the boot ends as any gone run does" {
+  gone_local_item
+  echo "btime $(date -ud 2026-11-03T11:00:00Z +%s)" >> "$DISPATCH_PROC_STAT"
+  # A restore reopened both after the boot: fix-crash in its tmux session, hand in a hub window, with no session of its own.
+  printf 'game-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
+  started_item hand lab:game-agent-2
+  sed -i 's/^session: .*/sessions: sid-x/' "$(qitem running hand)"
+  sed -i 's/^session: .*/&\nsessions: sid-c/' "$(qitem running fix-crash)"
+  mkdir -p "$HOME/.claude/sessions"
+  printf '{"pid":%s,"sessionId":"sid-x"}' "$$" > "$HOME/.claude/sessions/$$.json"
+  printf '{"pid":%s,"sessionId":"sid-c"}' "$PPID" > "$HOME/.claude/sessions/$PPID.json"
+  run cmd_reap
+  assert_success
+  [ -e "$FLEET_DISPATCH_DIR/host-live/fix-crash" ] || fail "no live mark for a run whose Claude runs in its tmux session: $output"
+  [ -e "$FLEET_DISPATCH_DIR/host-live/hand" ] || fail "no live mark for a run whose Claude runs with no tmux session: $output"
+  : > "$NOTES_FIXTURE/tmux.sessions.lab"
+  rm "$HOME/.claude/sessions/$PPID.json"   # fix-crash's run ends
+  run cmd_reap
+  assert_success
+  assert_output --partial 'failed queue item fix-crash'
+  [ -z "$(qitem queued fix-crash)" ] || fail "a run read live after the boot was re-queued as lost"
+}
+
+
+# ar-11284: a tmux session name comes back after a reboot, and reading it live would hide the reboot from the next pass.
+@test "reap re-queues the rebooted lease holder's run whose tmux session is back without its Claude" {
+  gone_local_item
+  sed -i 's/^session: .*/&\nsessions: sid-a/' "$(qitem running fix-crash)"
+  echo "btime $(date -ud 2026-11-03T11:00:00Z +%s)" >> "$DISPATCH_PROC_STAT"
+  printf 'game-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
+  stub agent-panel 'echo "{\"target\":\"lab/game-agent-9:1\",\"status\":\"busy\",\"session_id\":\"s9\"}"'
+  run cmd_reap
+  assert_success
+  [ ! -e "$FLEET_DISPATCH_DIR/host-live/fix-crash" ] || fail "a tmux session with no Claude marked the run live"
+  run cmd_reap
+  assert_success
+  assert_output --partial 'requeued queue item fix-crash (its host state is lost to a reboot)'
+}
+
+
+# kernel_oom <task> <item unit> -- the kernel log's record of its kill of <task> in that item's agent scope.
+kernel_oom() {
+  local scope="agent-game-$2-4242.scope"
+  printf 'oom-kill:constraint=CONSTRAINT_MEMCG,nodemask=(null),cpuset=%s,mems_allowed=0,oom_memcg=/user.slice,task_memcg=/user.slice/user-1000.slice/user@1000.service/app.slice/%s,task=%s,pid=7,uid=1000\n' \
+    "$scope" "$scope" "$1" >> "$NOTES_FIXTURE/kernel.journal"
+}
+
+
+# ar-11284: an agent scope is OOMPolicy=continue, so a kernel kill of claude leaves it running: its unit logs only this
+# line, and the kernel log names the process.
+@test "reap re-queues the item whose agent scope the kernel OOM-killed in, the scope left running" {
+  gone_remote_item
+  printf '%s\n' 'agent-game-fix\x2dcrash-4242.scope: The kernel OOM killer killed some processes in this unit.' > "$NOTES_FIXTURE/ssh.journal"
+  kernel_oom claude 'fix\x2dcrash'
+  run cmd_reap
+  assert_success
+  assert_output --partial 'requeued queue item fix-crash (oom-killed on razer-laptop)'
+  refute_output --partial 'failed queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .oom] | join("|")')" 'queued|razer-laptop'
+}
+
+
+# ar-11284: a headless run killed after its replay opened reads as ended by that replay, a way of going reap asked no OOM kill about.
+@test "reap re-queues the OOM-killed headless run whose replay opened on its worker" {
+  gone_remote_item
+  sed -i 's/^agent: claude/agent: paid/' "$(qitem running fix-crash)"
+  mkdir -p "$FLEET_DISPATCH_DIR/replay"
+  printf 'lab\tgame-agent-1\trazer-laptop\n' > "$FLEET_DISPATCH_DIR/replay/fix-crash@game-agent-1"
+  printf 'game-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
+  echo fix-crash > "$NOTES_FIXTURE/tmux.option.game-agent-1.@headless"
+  printf '%s\n' 'agent-game-fix\x2dcrash-4242.scope: The kernel OOM killer killed some processes in this unit.' > "$NOTES_FIXTURE/ssh.journal"
+  kernel_oom opencode 'fix\x2dcrash'
+  run cmd_reap
+  assert_success
+  assert_output --partial 'requeued queue item fix-crash (oom-killed on razer-laptop)'
+  refute_output --partial 'failed queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
+}
+
+
 # ar-9026: hp-victus's systemd-oomd killed ar-8589's whole agent scope at 06:31Z on 2026-12-11, and reap
 # closed it failed stopped. The scope's item part is systemd-escaped, as claude-acct names it.
 @test "reap re-queues the item whose agent scope on its worker an OOM kill ended, as a lost host's, from its pushed branch" {
@@ -235,11 +356,25 @@ load 'fleet_dispatch_reap_ended'
 }
 
 
+# ar-11284: hp-victus's kernel killed a rustc inside agent scopes whose runs carried on; the unit logs the same line.
+@test "negative control: a run whose child alone was OOM-killed ends as any gone run does" {
+  gone_remote_item
+  printf '%s\n' 'agent-game-fix\x2dcrash-4242.scope: The kernel OOM killer killed some processes in this unit.' > "$NOTES_FIXTURE/ssh.journal"
+  kernel_oom rustc 'fix\x2dcrash'
+  run cmd_reap
+  assert_success
+  assert_output --partial 'failed queue item fix-crash'
+  refute_output --partial 'oom-killed'
+  [ -z "$(qitem queued fix-crash)" ] || fail "a run that lost only a child was re-queued as lost"
+}
+
+
 @test "negative control: a run whose scope ended with no OOM kill, beside another item's that had one, ends as any gone run does" {
   gone_remote_item
   printf '%s\n' "agent-game-fix\\x2dcrash-4242.scope: Deactivated successfully." \
     "agent-game-fix\\x2dother-4343.scope: systemd-oomd killed 12 process(es) in this unit." \
-    "agent-game-fix\\x2dother-4343.scope: Failed with result 'oom-kill'." > "$NOTES_FIXTURE/ssh.journal"
+    "agent-game-fix\\x2dother-4343.scope: The kernel OOM killer killed some processes in this unit." > "$NOTES_FIXTURE/ssh.journal"
+  kernel_oom claude 'fix\x2dother'
   run cmd_reap
   assert_success
   refute_output --partial 'requeued queue item fix-crash'
@@ -248,9 +383,9 @@ load 'fleet_dispatch_reap_ended'
   [ -n "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md 2>/dev/null)" ] || fail "the gone run did not settle: $output"
 }
 
-# trainee_tail_on_worker -- fix-crash is a trainee's run: run it, killed, with the tail sandbox_wrap puts after it,
-# as its pane on razer-laptop does, in a linked worktree (w) that holds the half diff it left.
-trainee_tail_on_worker() {
+# trainee_tail -- fix-crash is a trainee's run: run it, killed, with the tail sandbox_wrap puts after it, as its
+# pane on this machine does, in a linked worktree (w) that holds the half diff it left.
+trainee_tail() {
   local m="$SANDBOX/main" cmd tail
   agent-queue set fix-crash trainee=paid:glm >/dev/null
   git init -q "$m" && git -C "$m" -c user.name=t -c user.email=t@t commit -qm base --allow-empty
@@ -259,14 +394,20 @@ trainee_tail_on_worker() {
   echo '{"harnesses":{"paid":{"timeout_min":1}}}' > "$SANDBOX/tail-harnesses.json"
   cmd="sh -c 'exit 137'"
   HARNESSES="$SANDBOX/tail-harnesses.json" sandbox_wrap paid "$(agent-queue show fix-crash --json)" ses_tail '' '' glm
-  run bash -c "cd $(printf %q "$w") && FLEET_HOST=razer-laptop bash -c $(printf %q "$cmd; $tail; }")"
+  run bash -c "cd $(printf %q "$w") && bash -c $(printf %q "$cmd; $tail; }")"
 }
 
 # ar-11292: the tail is outside the run's agent scope, so it outlived the OOM kill and judged the half run before reap.
+# This machine's item (no host:) with its replay open after the tail: reap reads that run by the replay (ar-11284).
 @test "a trainee run an OOM kill ended is not judged by its tail: no patch, redo or review, and reap requeues it with oom:" {
-  gone_remote_item
-  printf '%s\n' 'agent-game-fix\x2dcrash-4242.scope: systemd-oomd killed 3 process(es) in this unit.' > "$NOTES_FIXTURE/ssh.journal"
-  trainee_tail_on_worker
+  gone_local_item
+  sed -i 's/^agent: claude/agent: paid/' "$(qitem running fix-crash)"
+  mkdir -p "$FLEET_DISPATCH_DIR/replay"
+  printf 'lab\tgame-agent-1\t\n' > "$FLEET_DISPATCH_DIR/replay/fix-crash@game-agent-1"
+  printf 'game-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
+  echo fix-crash > "$NOTES_FIXTURE/tmux.option.game-agent-1.@headless"
+  kernel_oom opencode 'fix\x2dcrash'
+  trainee_tail
   assert_success
   assert_output --partial "run-oomed: an OOM kill ended fix-crash's run"
   refute_output --partial 'trainee-re'
@@ -275,14 +416,14 @@ trainee_tail_on_worker() {
   assert_equal "$(cat "$w/menu.md")" half   # left for reap's wt archive
   run cmd_reap
   assert_success
-  assert_output --partial 'requeued queue item fix-crash (oom-killed on razer-laptop)'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .oom] | join("|")')" 'queued|razer-laptop'
+  assert_output --partial 'requeued queue item fix-crash (oom-killed on state)'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .oom] | join("|")')" 'queued|state'
   [ -z "$(agent-queue show review-fix-crash --json 2>/dev/null)" ] || fail "a review item for an OOM-killed run"
 }
 
 @test "negative control: a trainee run that ended with no OOM kill is judged by its tail as before" {
-  gone_remote_item
-  trainee_tail_on_worker
+  gone_local_item
+  trainee_tail
   [ -e "$TRAINEE_DIR/fix-crash.patch" ] || fail "the tail did not reach trainee-review: $output"
   [ "$(agent-queue show fix-crash --json | jq -r .state)" != running ] || fail "trainee-review left it running: $output"
 }
