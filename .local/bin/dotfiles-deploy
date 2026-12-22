@@ -367,8 +367,9 @@ EOF
 #            other repo's files attached as links) lands in the checkout. Paths under it are
 #            not classified one by one; the unfold lays every one of them out.
 #   STALE    a dangling link in a real directory of $HOME that points into a repo: the file
-#            it served was deleted or moved, its whole directory included. A folded directory dropped such a file with it;
-#            a per-file link stays behind, and a hook runner or systemd meets a dead entry.
+#            it served was deleted or moved, alone or with its whole directory. A folded
+#            directory dropped such a file with it; a per-file link stays behind, and a hook
+#            runner or systemd meets a dead entry.
 #   RUNTIME  a link in a real directory of $HOME to the same directory in a repo that tracks
 #            nothing there (a tool's state dir that was once folded with tracked files).
 #
