@@ -1202,7 +1202,7 @@ NT
   BENCH_NOTES_CMD=notes-twin run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial 'triage: open row ar-777 covers check(watch): links tripped since, so no new row'
-  assert_output --partial 'covered by open row ar-777'
+  assert_output --partial '1 owned already'
   refute_output --partial 'board write failed'
   # it has a row, so it is not said to have none, and its gate keeps it: no red item
   refute_output --partial 'check(watch): links tripped since has no open board row'
