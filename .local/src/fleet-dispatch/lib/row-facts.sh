@@ -141,14 +141,14 @@ gates_reread() {
   [ -z "$GATE_ERR" ]
 }
 
-# load_sprints <board json> -- SPRINT_ROW (1, or 2 for a row only its window's uncommitted list names) and
-# SPRINT_PROJECT (a project with an open or uncommitted sprint row) from one `store sprint-rows`.
+# load_sprints <board json> -- SPRINT_ROW (1, or 2 for a row only its window's uncommitted list names) from one
+# `store sprint-rows`.
 load_sprints() {
   local k p i v
   [ -n "$1" ] || return 0   # an empty read (exit 0, no output) is a failed one: sync_sprint_tags must not strip on it
-  SPRINT_ROW=() SPRINT_PROJECT=() SPRINT_LOADED=1
+  SPRINT_ROW=() SPRINT_LOADED=1
   while IFS=$'\t' read -r k p i v; do
-    if [ "$k" = row ]; then SPRINT_ROW["$p"$'\t'"$i"]=$v; else SPRINT_PROJECT["$p"]=1; fi
+    [ "$k" != row ] || SPRINT_ROW["$p"$'\t'"$i"]=$v
   done < <(dispatch_store sprint-rows <<<"$1")
 }
 
@@ -248,9 +248,11 @@ judged_keys() { (walk_env; dispatch_store judged-keys); }
 # stdin. load_gates runs in this shell, so a caller reads GATE_ST after a redirected walk.
 walk_store() {
   load_gates
-  (walk_env; printf '%s\x1d%s\x1d%s' "${GATES_OUT:-}" "$2" "${POOL_IDLE:-}" |
-    dispatch_store walk --mode "$1" ${3:+--judging "$3"})
+  (walk_env; walk_frame "$2" | dispatch_store walk --mode "$1" ${3:+--judging "$3"})
 }
+
+# walk_frame <judged> -> a walk's stdin: the pass's gates, <judged> and the idle pools, RS-free and \x1d-split.
+walk_frame() { printf '%s\x1d%s\x1d%s' "${GATES_OUT:-}" "$1" "${POOL_IDLE:-}"; }
 
 # cmd_candidates -> one JSON line per open row a worker takes (with SUGGEST=1, every agent row too)
 # that no verdict holds, with its details. A #plan row waits for inbox-plan and is left out; suggest

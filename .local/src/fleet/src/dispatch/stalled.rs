@@ -17,15 +17,13 @@
 //! Its `fleet-dispatch store` ops:
 //! sprint-stalled                        stdin `gates GS GS idle`
 //! requested-stalled --ingest F          stdin as above; F is notes' ingest record
-//! asker-map --ingest F                  {row id: "human" | "agent"}, whose words a #requested row is
 //! plan-wait                             why a #plan row waits (row-state says it too)
-//! unlisted-projects -- <project>...     `<project> TAB <why>` for each one dispatch leaves out; exit 1 when a read fails
 
 use super::op::Ops;
 use super::suggest::word;
 use super::walk::Workers;
 use super::{candidates, covered, rowfacts, sys, verbs};
-use crate::call::{emit, need, say, Call};
+use crate::call::{emit, need, say};
 use crate::dispatch_conf::{dir, Conf};
 use crate::json::{self, Value};
 use crate::var;
@@ -41,12 +39,10 @@ pub(super) const OPS: &Ops = &[
         let ingest = need(c, "--ingest")?;
         answer(requested_stalled(&c.stdin_text()?, ingest))
     }),
-    ("asker-map", &["--ingest"], 0, asker_map),
     ("plan-wait", &[], 0, |_| {
         emit(plan_wait());
         Ok(0)
     }),
-    ("unlisted-projects", &[], usize::MAX, unlisted),
 ];
 
 /// mechanism: the age a human-asked row is reported at (priority.md: urgent means this week)
@@ -145,21 +141,25 @@ fn walk(input: &str) -> Result<Vec<Value>, ()> {
     }
 }
 
-/// "verdict[: reason]" of each agent row's last line in VERDICTS.
-fn last_verdicts() -> HashMap<Id, String> {
+/// "verdict[: reason]" of the last agent line in VERDICTS of each of `wanted`.
+fn last_verdicts(wanted: &HashSet<&Id>) -> HashMap<Id, String> {
     let text = std::fs::read(var("VERDICTS")).unwrap_or_default();
     String::from_utf8_lossy(&text)
         .lines()
         .filter_map(json::parse)
         .filter(|v| word(v, "owner") == "agent")
-        .map(|v| {
+        .filter_map(|v| {
+            let id = id_of(&v);
+            if !wanted.contains(&id) {
+                return None;
+            }
             let (said, why) = (word(&v, "verdict"), word(&v, "reason"));
             let line = if why.is_empty() {
                 said.to_string()
             } else {
                 format!("{said}: {why}")
             };
-            (id_of(&v), line)
+            Some((id, line))
         })
         .collect()
 }
@@ -241,7 +241,6 @@ fn sprint_open(board_text: &str, input: &str) -> Result<Vec<Value>, String> {
 struct Sightings<'a> {
     /// The sightings file to write.
     seen: String,
-    unowned: usize,
     /// Each row unowned for `min` minutes, with its age in minutes.
     stalled: Vec<(&'a Value, i64)>,
 }
@@ -255,7 +254,6 @@ fn sight<'a>(
 ) -> Sightings<'a> {
     let mut s = Sightings {
         seen: String::new(),
-        unowned: 0,
         stalled: Vec::new(),
     };
     for row in open {
@@ -265,7 +263,6 @@ fn sight<'a>(
         }
         let first = first_seen(before, &id).unwrap_or(now);
         s.seen += &format!("{}\t{}\t{first}\n", id.0, id.1);
-        s.unowned += 1;
         if now - first >= min * 60 {
             s.stalled.push((row, (now - first) / 60));
         }
@@ -274,12 +271,13 @@ fn sight<'a>(
 }
 
 fn report_sprint(stalled: &[(&Value, i64)], min: i64) {
-    let (last, plan) = (last_verdicts(), plan_wait());
+    let ids: Vec<Id> = stalled.iter().map(|(r, _)| id_of(r)).collect();
+    let (last, plan) = (last_verdicts(&ids.iter().collect()), plan_wait());
     emit(format!(
         "open sprint rows with no queue item, no session and nothing they wait on for {min}+ min:"
     ));
-    for (row, age) in stalled {
-        emit(sprint_line(row, *age, &plan, last.get(&id_of(row))));
+    for ((row, age), id) in stalled.iter().zip(&ids) {
+        emit(sprint_line(row, *age, &plan, last.get(id)));
     }
     if let Ok(Some(line)) = verbs::stopped_line(false) {
         emit(line);
@@ -312,76 +310,18 @@ fn sprint_stalled(input: &str) -> Result<i32, String> {
     let s = sight(&open, &reads.linked, &before, crate::clock::now(), min);
     agent_core::files::replace_private(&seen_file, s.seen.as_bytes()).map_err(cannot)?;
     if s.stalled.is_empty() {
-        emit(format!("no open sprint row has gone {min} min with no queue item, session or gate ({} unowned for less)", s.unowned));
+        emit(format!("no open sprint row has gone {min} min with no queue item, session or gate ({} unowned for less)", s.seen.lines().count()));
         return Ok(0);
     }
     report_sprint(&s.stalled, min);
     Ok(1)
 }
 
-/// {row id: "human" | "agent"} of notes' ingest record. human: an event in the human's words, a
-/// `want` of focus, voice, request or meeting (their own surfaces, whoever relays them), `--want
-/// human` added outside any agent session by no named tool, or #requested written by the human's
-/// own hand. agent: the row was added or filed and none of those (a session's or item's `--want
-/// human` follow-up, the outbox, the machine channels). A row the record does not reach is in
-/// neither, so its #requested keeps its word.
-fn askers(record: &str) -> BTreeMap<String, &'static str> {
-    let mut out = BTreeMap::new();
-    for e in record.lines().filter_map(json::parse) {
-        let id = word(&e, "id");
-        if id.is_empty() {
-            continue;
-        }
-        let (want, by, action) = (word(&e, "want"), word(&e, "by"), word(&e, "action"));
-        let hand = word(&e, "session_id").is_empty() && matches!(by, "" | "human");
-        let said = ["text", "row", "why"]
-            .iter()
-            .map(|k| word(&e, k))
-            .find(|s| !s.is_empty())
-            .unwrap_or("");
-        let human = matches!(want, "focus" | "voice" | "request" | "meeting")
-            || (hand && want == "human" && matches!(action, "added" | "dup"))
-            || (hand && by == "human" && said.contains("#requested"));
-        if human {
-            out.insert(id.to_string(), "human");
-        } else if matches!(action, "added" | "filed") {
-            out.entry(id.to_string()).or_insert("agent");
-        }
-    }
-    out
-}
-
-fn record(ingest: &str) -> BTreeMap<String, &'static str> {
-    askers(&String::from_utf8_lossy(
-        &std::fs::read(ingest).unwrap_or_default(),
-    ))
-}
-
-fn asker_map(c: &Call) -> Result<i32, String> {
-    let map = record(need(c, "--ingest")?)
-        .into_iter()
-        .map(|(id, who)| (id, Value::Str(who.into())))
-        .collect();
-    emit(Value::Obj(map).to_json());
-    Ok(0)
-}
-
 /// An open #requested agent row old enough to report.
 struct Aged {
     id: Id,
     hours: i64,
-    tags: String,
-}
-
-fn is_date(s: &str) -> bool {
-    s.len() == 10
-        && s.bytes().enumerate().all(|(i, b)| {
-            if i == 4 || i == 7 {
-                b == b'-'
-            } else {
-                b.is_ascii_digit()
-            }
-        })
+    tags: Vec<String>,
 }
 
 /// The board's rows of `profiles` REQUESTED_MAX_H or more past their date; a row with no date, or
@@ -395,27 +335,27 @@ fn aged(
     let mut out = Vec::new();
     for r in board.at("rows").items() {
         let tagged = |t: &Value| t.as_str() == Some("requested");
-        let since = word(r, "since");
         if !profiles.split_whitespace().any(|p| p == word(r, "profile"))
             || word(r, "owner") != "agent"
             || word(r, "state") != "open"
             || !(r.at("requested") == &Value::Bool(true) || r.at("tags").items().iter().any(tagged))
             || askers.get(word(r, "id")) == Some(&"agent")
-            || !is_date(since)
         {
             continue;
         }
-        let at = crate::clock::from_utc_iso(&format!("{since}T00:00:00Z")).unwrap_or(now);
-        let hours = (now - at).div_euclid(3600);
+        let Some(day) = crate::clock::day_num(word(r, "since")) else {
+            continue;
+        };
+        let hours = (now - day * 86400).div_euclid(3600);
         if hours < REQUESTED_MAX_H {
             continue;
         }
         let tags = r.get("tags_cased").unwrap_or_else(|| r.at("tags"));
-        let tags: Vec<&str> = tags.items().iter().filter_map(Value::as_str).collect();
+        let tags = tags.items().iter().filter_map(Value::as_str);
         out.push(Aged {
             id: (word(r, "project").into(), word(r, "id").into()),
             hours,
-            tags: tags.join(" "),
+            tags: tags.map(str::to_string).collect(),
         });
     }
     out
@@ -432,7 +372,8 @@ fn on_purpose(c: &Value) -> bool {
 fn unlisted_row(a: &Aged, gates: &candidates::Gates, project_why: Option<&str>) -> Option<String> {
     let own: Vec<&str> = a
         .tags
-        .split_whitespace()
+        .iter()
+        .map(String::as_str)
         .filter(|t| gates.knows(t))
         .collect();
     if own.iter().any(|g| g.starts_with("hold/")) || !gates.wait(&own.join(" "), &a.id.1).is_empty()
@@ -447,7 +388,7 @@ fn unlisted_row(a: &Aged, gates: &candidates::Gates, project_why: Option<&str>) 
 
 /// Why each project with a row the walk left out is not listed, read once for them all.
 fn project_reasons(
-    rows: &[Aged],
+    rows: &[&Aged],
     cands: &HashMap<Id, Value>,
 ) -> Result<HashMap<String, String>, String> {
     let mut absent: Vec<&str> = rows
@@ -460,7 +401,7 @@ fn project_reasons(
     if absent.is_empty() {
         return Ok(HashMap::new());
     }
-    let why = unlisted_projects(&absent).map_err(|e| {
+    let why = covered::unlisted_projects(&absent).map_err(|e| {
         say(sys::TOOL, &e);
         "notes projects failed, so which projects dispatch lists is unknown"
     })?;
@@ -487,18 +428,20 @@ fn requested_lines(
         .into_iter()
         .map(|c| (id_of(&c), c))
         .collect();
+    let off = var("DISPATCH_OFF_PROJECTS");
     let rows: Vec<&Aged> = rows
         .iter()
-        .filter(|a| !cands.get(&a.id).is_some_and(on_purpose))
+        .filter(|a| {
+            !reads.linked.contains(&a.id)
+                && !covered::turned_off(&off, &a.id.0)
+                && !cands.get(&a.id).is_some_and(on_purpose)
+        })
         .collect();
     let why_project = project_reasons(&rows, &cands)?;
-    let (last, off) = (last_verdicts(), var("DISPATCH_OFF_PROJECTS"));
+    let last = last_verdicts(&rows.iter().map(|a| &a.id).collect());
     let plan = std::cell::OnceCell::new();
     let mut out = Vec::new();
     for a in rows {
-        if reads.linked.contains(&a.id) || off.split_whitespace().any(|p| p == a.id.0) {
-            continue;
-        }
         let why = match cands.get(&a.id) {
             Some(c) => Some(listed_row(c, &plan)),
             None => unlisted_row(
@@ -523,7 +466,7 @@ fn requested_stalled(input: &str, ingest: &str) -> Result<i32, String> {
     let reads = reads(input)?;
     let rows = aged(
         &reads.board,
-        &record(ingest),
+        &rowfacts::asker_record(ingest),
         &var("DISPATCH_PROFILES"),
         crate::clock::now(),
     );
@@ -550,105 +493,9 @@ fn requested_stalled(input: &str, ingest: &str) -> Result<i32, String> {
     Ok(1)
 }
 
-/// Each of `names` the walk leaves rows of out by the project's own gates, with why, in their order:
-/// no lab project of DISPATCH_PROFILES, no lab stage, no repo mapped, no checkout here, or a draft,
-/// which lists only its stage rollup rows and the rows under them. A failed read is an Err, never
-/// "no lab stage" for a project that has one.
-fn unlisted_projects(names: &[&str]) -> Result<Vec<(String, String)>, String> {
-    let stages = var("LAB_STAGES");
-    let ladder: Vec<&str> = stages.split_whitespace().collect();
-    if ladder.is_empty() {
-        return Err("unlisted_projects: no lab stages (notes projects --stages)".into());
-    }
-    let profiles = var("DISPATCH_PROFILES");
-    let mut why: Vec<(String, String)> = names
-        .iter()
-        .map(|n| {
-            let w = format!("it is no lab project of profile {profiles} (notes projects)");
-            (n.to_string(), w)
-        })
-        .collect();
-    let map = project_map::Registry::from_path(&sys::map_path());
-    for profile in profiles.split_whitespace() {
-        let list = sys::read(&["notes", "--profile", profile, "projects"], None);
-        if !list.ok() {
-            return Err(format!(
-                "unlisted_projects: notes --profile {profile} projects failed"
-            ));
-        }
-        for l in list.out.lines() {
-            let mut f = l.split('\t');
-            let (name, sheet) = (f.next().unwrap_or(""), f.next().unwrap_or(""));
-            // one already listed in full by an earlier profile stays listed
-            let Some(slot) = why.iter_mut().find(|(n, w)| n == name && !w.is_empty()) else {
-                continue;
-            };
-            let page = covered::front_page(sheet).ok_or_else(|| {
-                format!("unlisted_projects: the lab stage of {name} could not be read")
-            })?;
-            let stage = covered::page_stage(&page, &ladder);
-            let repo = map.as_ref().and_then(|m| m.repo_path(name));
-            slot.1 = match (stage, repo) {
-                (None, _) => format!("it has no lab stage ({})", ladder.join(", ")),
-                (_, None) => "its project map names no repo".to_string(),
-                (_, Some(r)) if !Path::new(r).is_dir() => {
-                    format!("no checkout of {r} on {}", crate::hosts::short_name())
-                }
-                (Some(s), _) if !covered::dispatchable(s, &ladder) => format!(
-                    "it is a draft (stage {s}): only its stage rollup rows and the rows under them dispatch"
-                ),
-                _ => String::new(),
-            };
-        }
-    }
-    why.retain(|(_, w)| !w.is_empty());
-    Ok(why)
-}
-
-fn unlisted(c: &Call) -> Result<i32, String> {
-    let names: Vec<&str> = c.words.iter().map(String::as_str).collect();
-    match unlisted_projects(&names) {
-        Ok(why) => {
-            for (name, w) in why {
-                emit(format!("{name}\t{w}"));
-            }
-            Ok(0)
-        }
-        Err(e) => {
-            say(sys::TOOL, &e);
-            Ok(1)
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_row_is_the_humans_by_their_words_and_an_agents_by_its_filing() {
-        let record = [
-            r#"{"id":"a","action":"added","want":"human","by":"agent","session_id":"s"}"#,
-            r#"{"id":"b","action":"added","want":"human"}"#,
-            r##"{"id":"c","action":"edited","by":"human","text":"fix #requested"}"##,
-            r#"{"id":"d","action":"added","want":"voice","session_id":"s"}"#,
-            r#"{"id":"e","action":"moved"}"#,
-            r#"{"id":"b","action":"filed","by":"outbox"}"#,
-            "torn",
-        ]
-        .join("\n");
-        let who = askers(&record);
-        let got: Vec<(&str, &str)> = who.iter().map(|(k, v)| (k.as_str(), *v)).collect();
-        assert_eq!(
-            got,
-            [
-                ("a", "agent"),
-                ("b", "human"),
-                ("c", "human"),
-                ("d", "human")
-            ]
-        );
-    }
 
     #[test]
     fn only_an_old_open_requested_agent_row_of_a_profile_is_aged() {
@@ -669,11 +516,11 @@ mod tests {
         let askers = BTreeMap::from([("theirs".to_string(), "agent")]);
         let now = crate::clock::from_utc_iso("2026-01-05T00:00:00Z").unwrap();
         let got = aged(&board, &askers, "p q", now);
-        let ids: Vec<(&str, i64, &str)> = got
+        let ids: Vec<(&str, i64, String)> = got
             .iter()
-            .map(|a| (a.id.1.as_str(), a.hours, a.tags.as_str()))
+            .map(|a| (a.id.1.as_str(), a.hours, a.tags.join(" ")))
             .collect();
-        assert_eq!(ids, [("old", 96, "requested hold/x")]);
+        assert_eq!(ids, [("old", 96, "requested hold/x".to_string())]);
         assert!(aged(&board, &askers, "q", now).is_empty());
     }
 

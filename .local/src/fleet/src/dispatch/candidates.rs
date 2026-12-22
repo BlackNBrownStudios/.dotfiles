@@ -60,7 +60,13 @@ fn walk_op(c: &Call) -> Result<i32, String> {
 
 /// suggest's walk: the open rows of every lane, no row held or passed on a verdict.
 pub(super) fn listing(input: &str) -> Result<(i32, Vec<Value>), String> {
-    walk_rows(input, &[Mode::Open], false, true, OnceCell::from(Vec::new()))
+    walk_rows(
+        input,
+        &[Mode::Open],
+        false,
+        true,
+        OnceCell::from(Vec::new()),
+    )
 }
 
 /// A walk of `modes` over the pass's stdin (`gates \x1d judged \x1d idle`): its exit and its rows.
@@ -565,10 +571,7 @@ impl Pass<'_> {
             return;
         };
         let draft = !covered::dispatchable(stage, &ladder);
-        let off = var("DISPATCH_OFF_PROJECTS")
-            .split_whitespace()
-            .any(|p| p == name)
-            .then(|| off_why(name));
+        let off = covered::turned_off(&var("DISPATCH_OFF_PROJECTS"), name).then(|| off_why(name));
         let modes = self.modes_for(modes, off.as_deref());
         if modes.is_empty() {
             return;

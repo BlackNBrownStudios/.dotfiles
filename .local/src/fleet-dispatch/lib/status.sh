@@ -330,7 +330,7 @@ board_starved() {
 # sprint-stalled and requested-stalled -- rc 1 naming each open sprint row, or each old #requested row, that nothing
 # holds and no queue item has started (stalled.rs, `store sprint-stalled`, `store requested-stalled`; the Sentinel watches
 # of the same names sample them). stalled_read <op> [args] sends the walk's env and stdin, the pass's gates and idle pools.
-stalled_read() { load_gates; (walk_env; printf '%s\x1d\x1d%s' "${GATES_OUT:-}" "${POOL_IDLE:-}" | dispatch_store "$@"); }
+stalled_read() { load_gates; (walk_env; walk_frame '' | dispatch_store "$@"); }
 cmd_sprint_stalled() { stalled_read sprint-stalled; }
 cmd_requested_stalled() { stalled_read requested-stalled --ingest "$NOTES_INGEST"; }
 
