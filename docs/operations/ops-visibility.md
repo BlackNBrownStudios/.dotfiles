@@ -24,9 +24,9 @@ Layout tab `infra` (`layout.rs:444`): sections machines, pools, ci, waiting, loc
 | Machine page: parts, slots in use, running jobs | `hub-core/src/machine_page.rs:394`, `:39` | `infra/machines` | `tui/machinetab.rs` | `web/infra.js:512` | both |
 | Machine split of booked units (tooltip) | `hub-core/src/machines.rs:99` | `infra/machines` | - | `web/infra.js:100` | web only |
 | Machine core_busy strip | `hub-core/src/machines.rs:88` | `infra/machines` | - | `web/infra.js:133-149` | web only |
-| Space: cores, mem and disk figures, table, notes, other's share past its bound | `hub-core/src/workload.rs:173`, `:415` | `infra/machines` | `tui/board.rs:42`, `:76`; `tui/infratables.rs:440` | `web/infra.js:55` | both |
+| Space: head line (TUI only), table, notes, other's share past its bound on the web | `hub-core/src/workload.rs:173`, `:415` | `infra/machines` | `tui/board.rs:42`, `:76`; `tui/infratables.rs:440` | `web/infra.js:55` | both |
 | KPI tiles NODES, HEARTBEATS, AGENT RUNNERS (name, value) | `hub-core/src/infra.rs:135`, `:351` | `infra/machines` | `tui/board.rs:111-131` | `web/infra.js:46` | both |
-| KPI sub-line and tone, the CI RUNNING tile | `hub-core/src/infra.rs:135`, `:351` | `infra/machines` | - | `web/infra.js:46` | web only |
+| KPI sub-line and tone, the CI RUNNING tile; the CORES, MEM and DISK tiles (the TUI's Space head line) | `hub-core/src/infra.rs:135`, `:351` | `infra/machines` | - | `web/infra.js:46` | web only |
 | Units head, line and rows; pending-jobs line | `hub-core/src/jobpods.rs:267-285`, `:419` | `infra/machines` | `tui/board.rs:111`, `:88` | `web/infra.js:41-55` | both |
 | Overall status pill (`cc:overall_status`) | `hub-core/src/infra.rs:284` | `infra` | `tui/app/draw.rs:124-133` (top bar, every tab) | `web/infra.js:599` (Infra tab only) | both |
 | Pool row: running, waiting, oldest, done 1h, 5h and 24h, usual, pass | `hub-core/src/machines.rs:214-241` | `infra/pools` | `tui/infratables.rs:574`, `:581` | `web/infra.js:153-168` | both |

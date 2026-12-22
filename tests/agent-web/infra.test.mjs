@@ -160,7 +160,7 @@ test("Infra's strip leads the page with nothing pinned above it; each section jo
   doc.getElementById = page;
   Object.assign(ist, { open: {} });
   const instant = { cc: [] };
-  ist.data = { ok: true, at: Date.now() / 1e3, instant, kpis: [{ name: "WATCHES", value: { role: "note", text: "0 tripped" }, detail: { role: "note", text: "" }, sub: { role: "sub", text: "" }, tone: "ok", href: "#alerts/watches" }], down: [], ci: { ...ci }, tables: tables(ci) };
+  ist.data = { ok: true, at: Date.now() / 1e3, instant, kpis: [], down: [], ci: { ...ci }, tables: tables(ci) };
   run(`st.tab = "infra"; st.arg = "machines"; renderInfra()`);
   const main = els["infra-main"].innerHTML;
   const at = (s) => main.indexOf(s);
@@ -544,12 +544,12 @@ const glance = { busy: 5, queued: 23, oldest: 1260, done: 759, pass: 0.91,
 
 // hub_core::infra::Kpi as /api/infra sends it under kpis (its tone; none for a count with no verdict): the tile's value, lines and hue are
 // judged in Rust (Infra::kpis, tested there against the rollup's rows), so the page only draws.
-const kpi = (name, value, sub, tone) => ({ name, value: { role: "note", text: value }, detail: { role: "note", text: "" }, sub: { role: "sub", text: sub }, ...(tone ? { tone } : {}) });
+const kpi = (name, value, sub, tone) => ({ name, value: { role: "note", text: value }, sub: { role: "sub", text: sub }, ...(tone ? { tone } : {}) });
 const tiles = [kpi("NODES", "13/14", "k3s rollup OK", "ok"), kpi("HEARTBEATS", "22/22", "machines rollup WARN", "warn"),
   kpi("CI RUNNING", "5", "23 queued, 12/12 runners up; ci rollup RED", "bad"), kpi("AGENT RUNNERS", "6 failed", "of 122; agents rollup NO DATA", "neutral"),
   kpi("COUNT", "3", "", null)];
 test("the Infra tiles draw hub_core's kpis: its value, its lines and its level's hue", () => {
-  const h = run(`machineTiles(${JSON.stringify(tiles)})`);
+  const h = run(`kpis(${JSON.stringify(tiles)})`);
   const hue = (name) => h.match(new RegExp(`--c:var\\((--[a-z0-9-]+)\\)"><span class="tl">${name}`))?.[1];
   assert.equal(hue("NODES"), "--b-done");
   assert.equal(hue("HEARTBEATS"), "--b-stalled");
@@ -605,12 +605,8 @@ test("the Runners head and the waiting line are hub_core's glance words, drawn a
 
 // hub_core::workload::Space as /api/infra sends it under space, and its table's rows (HostSpace)
 // under tables.space.
-// A Space head figure (workload::Stat): its value a note, its unit a sub.
-const stat = (name, value, sub) => ({ name, value: sh(value), sub: { role: "sub", text: sub } });
 const SPACE_KEYS = ["machine", "cores", "free", "runaway", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "other", "mem", "disk"];
 const space = {
-  stats: [stat("CORES", "54 of 236", "busy"), stat("MEM", "310 of 640G", ""),
-    stat("DISK", "3.1 of 9.8T", "free")],
   other_line: sh("other 12% of busy"), other_warn: true,
   no_split_note: sh("no split: openwrt-router (no node inventory there)"),
   no_owner_note: sh("no owner reading: mac-mini (other names no process there)"),
@@ -667,12 +663,11 @@ test("Space says nothing of other's share under its bound, and no data before th
 });
 
 // ar-11132: three mechanisms each drew a tile row here (the kpis, Space's head, a table's states).
-test("Machines has one tile row: the kpis then the cluster's figures, and its tables' states are chips", () => {
-  const h = run(`machineTiles(${JSON.stringify(tiles.slice(0, 4))}, ${JSON.stringify([...space.stats, stat("GONE", "no data", "")])})`);
-  assert.deepEqual([...h.matchAll(/class="tl">([^<]+)/g)].map((m) => m[1]), ["NODES", "HEARTBEATS", "CI RUNNING", "AGENT RUNNERS", "CORES", "MEM", "DISK", "GONE"]);
+test("Machines has one tile row: the kpis, and its tables' states are chips", () => {
+  const h = run(`kpis(${JSON.stringify([...tiles.slice(0, 4), kpi("CORES", "54 of 236", "busy")])})`);
+  assert.deepEqual([...h.matchAll(/class="tl">([^<]+)/g)].map((m) => m[1]), ["NODES", "HEARTBEATS", "CI RUNNING", "AGENT RUNNERS", "CORES"]);
   assert.equal(h.match(/kb-tiles/g).length, 1);
   assert.match(h, /--c:var\(--b-working\)"><span class="tl">CORES<\/span><span class="tv">54 of 236<\/span><span class="ts1">busy<\/span>/);
-  assert.match(h, /--c:var\(--c-other\)"><span class="tl">GONE<\/span><span class="tv">no data<\/span>/, "no reading is grey");
   const states = [{ name: "all", n: 25 }, { name: "no split", n: 4 }];
   ist.data = { ok: true, space, tables: tables({ rows: [], queue: [] }) };
   for (const name of ["space", "machines", "pools"]) {

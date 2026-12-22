@@ -40,12 +40,12 @@ const gLink = (uid, text) => grafanaBase() ? `<a class="glink" href="${esc(grafa
 // The head and the waiting line are hub_core::ci::Glance's (`head`, `pending_line`), each a Shown.
 const pendingLine = (g) => (g && g.pending_line ? `<div class="cline warn">${esc(shownFull(g.pending_line))}</div>` : "");
 
-// Machines' one tile row: hub_core::infra::Infra::kpis (the value, the lines and the hue, judged once
-// for the hub too), then the cluster's cores, memory and disk (hub_core::workload::Space::stats). A
-// tile's colour is its tone; one with no verdict has none and is blue.
-function machineTiles(list = [], stats = []) {
+// Machines' one tile row is hub_core::infra::Infra::kpis: the value, the line and the hue, judged
+// once for the hub too. A tile's colour is its tone; a count with no verdict (CORES) has none and is
+// blue.
+function kpis(list = []) {
   const tiles = list.map((k) => tile(esc(k.name), esc(shownFull(k.value)), k.tone ? KPI_TONE[k.tone] : "var(--b-working)", esc(shownFull(k.sub))));
-  return `<div class="kb-tiles roomy stats">${[...tiles, ...stats.map(statTile)].join("")}</div>`;
+  return `<div class="kb-tiles roomy stats">${tiles.join("")}</div>`;
 }
 
 // The Space section (hub_core::workload::Space): one row per machine that reports its cores, split
@@ -56,7 +56,7 @@ function spaceSection(sp) {
   const line = (t) => (shownFull(t) ? `<div class="muted">${esc(shownFull(t))}</div>` : "");
   // Other's share is a line only while it is past its bound (workload::OTHER_HIGH).
   const other = sp.other_warn ? `<div class="cline warn">${esc(shownFull(sp.other_line))}</div>` : "";
-  return secHead("", "Space", infraN("space"), "", "h3") + other +
+  return secHead("", "Space", infraN("space"), sp.other_warn ? "warn" : "", "h3") + other +
     INFRA_T.space.html() + line(sp.notes) + line(sp.no_split_note) + line(sp.no_owner_note);
 }
 
@@ -204,10 +204,8 @@ const infraTab = (pre, read, refresh, labels, cells, hint, empty, chips = false)
   wrap: (h) => `<div data-tbl="${pre}">${h}</div>`,
   body: () => tableRows(read(), labels, cells, empty),
 });
-// Machines leads with one tile row (machineTiles), so its tables' states are chips.
-const INFRA_CHIPS = new Set(["space", "machines", "pools"]);
-const infraTable = (name, labels, cells, hint, empty) =>
-  infraTab(INFRA_TABLES[name], () => ist.data?.tables?.[name], () => refreshInfra(), labels, cells, hint, empty, INFRA_CHIPS.has(name));
+const infraTable = (name, labels, cells, hint, empty, chips) =>
+  infraTab(INFRA_TABLES[name], () => ist.data?.tables?.[name], () => refreshInfra(), labels, cells, hint, empty, chips);
 // A table's head count: its rows, or "N of M" while the view hides some.
 const infraN = (name) => { const t = ist.data?.tables?.[name]?.table; return t && tblCount(t); };
 // The Space table's headers: hub_core::workload::Space::labels, a class's name over its slot (c1..c8)
@@ -228,9 +226,10 @@ const SPACE_CELLS = {
   ...Object.fromEntries(["cores", "free", "runaway", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "other", "mem", "disk"].map((k) => [k, spaceCell(k)])),
 };
 const INFRA_T = {
-  space: infraTable("space", spaceCols, SPACE_CELLS, "search, or state:runaway", "No machine reports its cores."),
-  machines: infraTable("machines", MACH_COLS, MACH_CELLS, "search, or -state:up", "No machine reports."),
-  pools: infraTable("pools", POOL_COLS, POOL_CELLS, "search", "No job kind reports."),
+  // The Machines inner tab leads with its one tile row (kpis), so its three tables' states are chips.
+  space: infraTable("space", spaceCols, SPACE_CELLS, "search, or state:runaway", "No machine reports its cores.", true),
+  machines: infraTable("machines", MACH_COLS, MACH_CELLS, "search, or -state:up", "No machine reports.", true),
+  pools: infraTable("pools", POOL_COLS, POOL_CELLS, "search", "No job kind reports.", true),
   runners: infraTable("runners", SLOT_COLS, SLOT_CELLS, "search, or host:razer-laptop pool:unity", "No runner reports."),
   queued: infraTable("queued", QUEUED_COLS, QUEUED_CELLS, "search, or pool:unity can:razer-laptop", "Nothing waiting."),
 };
@@ -580,7 +579,7 @@ function drawInfra() {
   if (!d.ok) { paint(el, strip + head() + stalePanel(ist.err) + errPanel(shownFull(d.error) || "Prometheus did not answer", { card: true }) + innerWrap("infra", "providers", providersSection(d.providers))); seekSection(); return; }
   const cc = ccIndex(d.instant.cc), t1 = d.at * 1e3;
   let html = strip + head() + stalePanel(ist.err) + `<div class="cline">${overallPill(cc)} <span class="muted">read ${clock(t1)}</span></div>`;
-  html += innerWrap("infra", "machines", `${machineTiles(d.kpis, d.space?.stats)}${spaceSection(d.space)}${secHead("machines", "Machines", infraN("machines"))}${INFRA_T.machines.html()}${pendingLine(d.ci.glance)}`);
+  html += innerWrap("infra", "machines", `${kpis(d.kpis)}${spaceSection(d.space)}${secHead("machines", "Machines", infraN("machines"))}${INFRA_T.machines.html()}${pendingLine(d.ci.glance)}`);
   html += innerWrap("infra", "pools", secHead("pools", "Job kinds", infraN("pools")) + INFRA_T.pools.html());
   html += innerWrap("infra", "ci", runnersSection(d.ci)) + innerWrap("infra", "waiting", waitingSection()) +
     innerWrap("infra", "local", localSection(d.ci)) + innerWrap("infra", "providers", providersSection(d.providers));

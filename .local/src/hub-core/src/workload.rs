@@ -18,7 +18,7 @@ use std::sync::{Mutex, OnceLock};
 use serde::Serialize;
 
 use crate::display::Shown;
-use crate::infra::{self, Infra};
+use crate::infra::{self, Infra, Kpi};
 use crate::links::{Kind, Link};
 use crate::machine_page::{short, whole, GIB};
 use crate::machines::{Machine, DISK_LOW, MEM_HIGH};
@@ -373,41 +373,6 @@ impl Row for HostSpace {
     }
 }
 
-/// One figure of the Space head, typed: agent-web draws it as a tile (`name`, `value`, `sub`), the
-/// hub as the words `Stat::words` builds from the same three, so they never differ.
-#[derive(Serialize, Clone, Debug, PartialEq)]
-pub struct Stat {
-    pub name: &'static str,
-    pub value: Shown,
-    /// The value's unit (`busy`, `free`), empty when the name says it.
-    pub sub: Shown,
-}
-
-impl Stat {
-    fn new(name: &'static str, value: &str, sub: &str) -> Stat {
-        Stat {
-            name,
-            value: Shown::note(value),
-            sub: Shown::sub(sub),
-        }
-    }
-
-    /// A figure with no reading: `no data` and no unit.
-    fn unread(name: &'static str) -> Stat {
-        Stat::new(name, NO_DATA, "")
-    }
-
-    /// `cores 54 of 236 busy`: the name, the value, then its unit.
-    fn words(&self) -> String {
-        let name = self.name.to_lowercase();
-        [name.as_str(), self.value.text(), self.sub.text()]
-            .into_iter()
-            .filter(|w| !w.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ")
-    }
-}
-
 /// The cluster's Space: its total, its class columns, one row per machine and who has no split.
 #[derive(Serialize, Default, Clone, Debug, PartialEq)]
 pub struct Space {
@@ -445,12 +410,11 @@ pub struct Space {
     pub units_max: Option<f64>,
     /// Other's share of the busy cores the classes measure, on the machines with a split.
     pub other_share: Option<f64>,
-    /// The header as the hub's one line (`Space::words`): the figures of `stats` and the machines
-    /// read, which the web says as the table's `no split` state and note, so it does not get this.
+    /// The header as the hub's one line (`Space::words`): the figures of `Space::kpis` and the
+    /// machines read. The web draws those tiles and says the rest as the table's `no split` state
+    /// and note, so it does not get this.
     #[serde(skip)]
     pub head: Shown,
-    /// The head as typed figures: cores, memory and disk, agent-web's tiles.
-    pub stats: Vec<Stat>,
     /// Other's share of the busy cores, amber at `OTHER_HIGH`: the web says it only then.
     pub other_line: Shown,
     pub other_warn: bool,
@@ -489,16 +453,11 @@ impl Space {
     /// openwrt-router (no node inventory there)`, `no owner reading: mac-mini (other names no
     /// process there)`, each empty when no machine is in it, and the column notes.
     fn words(&mut self) {
-        let [cores, mem, disk, read] = self.head_stats();
+        let figures = self.kpis().map(|k| k.words()).join(", ");
         self.head = Shown::note(&format!(
-            "{}, {}, {}, {} {} read",
-            cores.words(),
-            mem.words(),
-            disk.words(),
-            read.value,
-            read.sub
+            "{figures}, {} of {} machines read",
+            self.read, self.of
         ));
-        self.stats = vec![cores, mem, disk];
         if let Some(s) = self.other_share {
             self.other_line = Shown::note(&format!("other {}% of busy", whole(s * 100.0)));
             self.other_warn = s >= OTHER_HIGH;
@@ -525,24 +484,24 @@ impl Space {
         );
     }
 
-    /// Cores busy, memory, disk free and the machines read, each `no data` without its reading.
-    fn head_stats(&self) -> [Stat; 4] {
+    /// The cluster's tiles on `Infra::kpis`: cores busy, memory and disk free, each `no data`
+    /// without its reading.
+    pub fn kpis(&self) -> [Kpi; 3] {
         let cores = match (self.cores_busy, self.cores) {
             (Some(b), Some(c)) => {
-                Stat::new("CORES", &format!("{} of {}", short(b), whole(c)), "busy")
+                Kpi::figure("CORES", &format!("{} of {}", short(b), whole(c)), "busy")
             }
-            _ => Stat::unread("CORES"),
+            _ => Kpi::unread("CORES"),
         };
         let mem = match (self.mem_used, self.mem_total) {
-            (Some(u), Some(t)) => Stat::new("MEM", &pair(u, t, " of "), ""),
-            _ => Stat::unread("MEM"),
+            (Some(u), Some(t)) => Kpi::figure("MEM", &pair(u, t, " of "), ""),
+            _ => Kpi::unread("MEM"),
         };
         let disk = match (self.disk_avail, self.disk_size) {
-            (Some(a), Some(s)) => Stat::new("DISK", &pair(a, s, " of "), "free"),
-            _ => Stat::unread("DISK"),
+            (Some(a), Some(s)) => Kpi::figure("DISK", &pair(a, s, " of "), "free"),
+            _ => Kpi::unread("DISK"),
         };
-        let read = Stat::new("READ", &format!("{} of {}", self.read, self.of), "machines");
-        [cores, mem, disk, read]
+        [cores, mem, disk]
     }
 }
 
@@ -994,18 +953,16 @@ mod tests {
             "cores 4.8 of 48 busy, mem 8.0 of 32G, disk no data, 2 of 3 machines read"
         );
         assert_eq!(s.no_split_note, "no split: mini (no node inventory there)");
-        // The head is also typed figures, which the web draws as tiles and the line above is built from.
-        let tiles: Vec<(&str, &str, &str)> = s
-            .stats
-            .iter()
-            .map(|t| (t.name, t.value.text(), t.sub.text()))
-            .collect();
+        // The same figures are tiles: a count gives no verdict, and one with no reading is no data.
+        let tiles = s.kpis();
         assert_eq!(
-            tiles,
+            tiles
+                .each_ref()
+                .map(|t| (t.name, t.value.text(), t.sub.text(), t.level)),
             [
-                ("CORES", "4.8 of 48", "busy"),
-                ("MEM", "8.0 of 32G", ""),
-                ("DISK", "no data", ""),
+                ("CORES", "4.8 of 48", "busy", None),
+                ("MEM", "8.0 of 32G", "", None),
+                ("DISK", "no data", "", Some(crate::home::Level::Nodata)),
             ]
         );
     }

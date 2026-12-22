@@ -136,9 +136,7 @@ pub const OPTIONAL: &[&str] = &[
 pub struct Kpi {
     pub name: &'static str,
     pub value: Shown,
-    /// The line under the value.
-    pub detail: Shown,
-    /// The detail with the rollup that gave the hue, the tile's second line on the web.
+    /// The line under the value: its detail or unit, then the rollup that gave the hue.
     pub sub: Shown,
     /// The rollup's verdict on its domain; none for a count that gives no verdict (no tone: blue).
     #[serde(flatten, serialize_with = "crate::home::toned")]
@@ -161,9 +159,36 @@ impl Kpi {
             name,
             value: Shown::note(&value),
             sub: Shown::sub(&sub.collect::<Vec<_>>().join("; ")),
-            detail: Shown::note(&detail),
             level,
         }
+    }
+
+    /// A count with its unit (`busy`, `free`; empty when the name says it) and no verdict.
+    pub(crate) fn figure(name: &'static str, value: &str, unit: &str) -> Self {
+        Kpi {
+            name,
+            value: Shown::note(value),
+            sub: Shown::sub(unit),
+            level: None,
+        }
+    }
+
+    /// A figure with no reading: `no data`, its level too, and no unit.
+    pub(crate) fn unread(name: &'static str) -> Self {
+        Kpi {
+            level: Some(Level::Nodata),
+            ..Kpi::figure(name, crate::reading::NO_DATA, "")
+        }
+    }
+
+    /// `cores 54 of 236 busy`: the name, the value, then the line under it.
+    pub(crate) fn words(&self) -> String {
+        let name = self.name.to_lowercase();
+        [name.as_str(), self.value.text(), self.sub.text()]
+            .into_iter()
+            .filter(|w| !w.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 }
 
@@ -351,18 +376,19 @@ impl Infra {
             .unwrap_or(0.0)
     }
 
-    /// The Infra board's headline tiles. A tile's hue is the rollup's verdict on its domain
+    /// The error as a person reads it, when Prometheus did not answer.
+    pub fn error_text(&self) -> Option<&str> {
+        self.error.as_ref().map(Shown::full)
+    }
+
+    /// The Infra board's headline tiles: each domain's, then the cluster's cores, memory and disk
+    /// (`Space::kpis`), which are counts with no verdict. A domain tile's hue is the rollup's verdict on its domain
     /// (`cc:domain_status`, the max of the domain's components and watches that
     /// `cc:overall_status` is the max of), so a tile never reads red under an OK overall or green
     /// under a RED one (ar-5013); the text keeps the count. A component alone would not do:
     /// k3s/nodes, ci/pools and agents/runners stop at 1, and the red comes from the domain's
     /// watches row. No series is no data, never a guess. The watches are Alerts' count and the
     /// sessions the Sessions tab's, so neither is a tile here.
-    /// The error as a person reads it, when Prometheus did not answer.
-    pub fn error_text(&self) -> Option<&str> {
-        self.error.as_ref().map(Shown::full)
-    }
-
     pub fn kpis(&self) -> Vec<Kpi> {
         let v = self.cc_values();
         let one = |n: &str| v.get(n).copied();
@@ -381,7 +407,7 @@ impl Infra {
         let (beats_l, beats_r) = roll("machines");
         let (ci_l, ci_r) = roll("ci");
         let (run_l, run_r) = roll("agents");
-        vec![
+        let mut tiles = vec![
             tile(
                 "NODES",
                 format!(
@@ -418,7 +444,9 @@ impl Infra {
                 run_r,
                 run_l,
             ),
-        ]
+        ];
+        tiles.extend(self.space.kpis());
+        tiles
     }
 
     /// Hostname -> node name, for a machine whose runner series carry its
@@ -702,7 +730,15 @@ mod tests {
         let names: Vec<_> = k.iter().map(|t| t.name).collect();
         assert_eq!(
             names,
-            ["NODES", "HEARTBEATS", "CI RUNNING", "AGENT RUNNERS"]
+            [
+                "NODES",
+                "HEARTBEATS",
+                "CI RUNNING",
+                "AGENT RUNNERS",
+                "CORES",
+                "MEM",
+                "DISK"
+            ]
         );
         let by = |n: &str| k.iter().find(|t| t.name == n).unwrap();
         assert_eq!(by("NODES").level, Some(Level::Ok));
@@ -852,7 +888,6 @@ mod tests {
         let kpi = |level| Kpi {
             name: "CI",
             value: Shown::note("5"),
-            detail: Shown::default(),
             sub: Shown::default(),
             level,
         };
