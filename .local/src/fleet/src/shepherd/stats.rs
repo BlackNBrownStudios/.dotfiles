@@ -14,6 +14,9 @@ use agent_core::settings::{Paths, Settings};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+/// Minutes a due line may wait for its pass before the shepherd reads as stuck.
+const STUCK_MIN: i64 = 60; // mechanism: the watch shepherd-stuck trips past an hour with no pass
+
 /// The due lines that start a pass on the next run, past the debounce: a red (nightly, shared,
 /// infra, a tripped watch), a STALLED row (past fleet-sessions' stall threshold already) and a
 /// usage-limit stop. A line the last pass left unhandled is as urgent as the line itself: on
@@ -68,16 +71,6 @@ impl Reader {
         }
     }
 
-    /// The same reader over the settings layer at `at` (a test's registry).
-    #[cfg(any(test, feature = "fixtures"))]
-    pub fn with_settings(self, at: Paths) -> Reader {
-        Reader {
-            settings_at: at,
-            settings: OnceLock::new(),
-            ..self
-        }
-    }
-
     /// The ledger the shepherd writes: FLEET_SHEPHERD_DIR, else the shepherd store
     /// (shepherd-stores.sh's LEDGER).
     pub fn at(local: PathBuf) -> Reader {
@@ -93,23 +86,20 @@ impl Reader {
         self.ledger.join(name)
     }
 
-    /// The setting runner.shepherd.FLEET_SHEPHERD_<key>, read when a verb needs it. Its error is one
-    /// line: it lands in a one-line field of the hub's shepherd card.
-    fn setting(&self, key: &str) -> Result<String, String> {
-        let full = format!("runner.shepherd.FLEET_SHEPHERD_{key}");
-        self.settings
+    /// The setting runner.shepherd.FLEET_SHEPHERD_DEBOUNCE_MIN, read when a verb needs it. Its error is
+    /// one line: it lands in a one-line field of the hub's shepherd card.
+    fn debounce_min(&self) -> Result<i64, String> {
+        const KEY: &str = "runner.shepherd.FLEET_SHEPHERD_DEBOUNCE_MIN";
+        let v = self
+            .settings
             .get_or_init(|| Settings::load(self.settings_at.clone()))
             .as_ref()
             .map_err(Clone::clone)
-            .and_then(|s| s.get(&full))
-            .map_err(|e| format!("no readable value for {full}: {}", e.replace('\n', "; ")))
-    }
-
-    fn minutes(&self, key: &str) -> Result<i64, String> {
-        let v = self.setting(key)?;
-        v.trim().parse().map_err(|_| {
-            format!("runner.shepherd.FLEET_SHEPHERD_{key} is {v:?}, not whole minutes")
-        })
+            .and_then(|s| s.get(KEY))
+            .map_err(|e| format!("no readable value for {KEY}: {}", e.replace('\n', "; ")))?;
+        v.trim()
+            .parse()
+            .map_err(|_| format!("{KEY} is {v:?}, not whole minutes"))
     }
 
     fn pass(&self) -> Pass {
@@ -272,8 +262,7 @@ impl Reader {
     }
 
     /// Why the shepherd reads as stuck: a due line past the stuck minutes with no pass started
-    /// ([`Reader::late`]), or an unhandled due line at two checks in a row. The minutes are read
-    /// only here: nothing due, or no pass on record, needs no setting.
+    /// ([`Reader::late`]), or an unhandled due line at two checks in a row.
     fn stuck_why(
         &self,
         due: usize,
@@ -304,16 +293,15 @@ impl Reader {
     }
 
     /// Whether a due line has waited past STUCK_MIN for its pass ([`waited`]). DEBOUNCE_MIN is read
-    /// only when a line the debounce can hold is due.
+    /// only when a line the debounce can hold is due, so nothing else needs a setting.
     fn late(&self, rows: &[(f64, &str)], now: f64, start: f64) -> Result<bool, String> {
-        let stuck = self.minutes("STUCK_MIN")?;
         let urgent = crate::ere::Ere::new(&urgent_re());
         let debounce = if rows.iter().all(|(_, l)| urgent.is_match(l)) {
             0
         } else {
-            self.minutes("DEBOUNCE_MIN")?
+            self.debounce_min()?
         };
-        Ok(waited(rows, now, start, &urgent, debounce) > stuck as f64 * 60.0)
+        Ok(waited(rows, now, start, &urgent, debounce) > STUCK_MIN as f64 * 60.0)
     }
 
     /// The `stuck` verb's text and exit code: 1 naming why when the shepherd has stopped passing,
@@ -373,13 +361,6 @@ impl Reader {
             out.push('\n');
         }
         out
-    }
-
-    /// The size an item's text is held to and its dollars: by its `#size/` tag, and an xl or
-    /// unsized item gets the unsized budget, having none of its own.
-    pub fn budget(&self, task: &str) -> Result<(&'static str, String), String> {
-        let (size, key) = size_of(task);
-        Ok((size, self.setting(&format!("BUDGET_{key}"))?))
     }
 }
 
@@ -612,17 +593,9 @@ pub fn budget_verb(words: &[String]) -> i32 {
     let [task] = words else {
         return die("usage: fleet-shepherd budget <task text>");
     };
-    let r = match reader() {
-        Ok(r) => r,
-        Err(rc) => return rc,
-    };
-    match r.budget(task) {
-        Ok((size, usd)) => {
-            println!("{size} {usd}");
-            0
-        }
-        Err(e) => die(&e),
-    }
+    let (size, usd) = size_of(task);
+    println!("{size} {usd}");
+    0
 }
 
 #[cfg(test)]

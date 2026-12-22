@@ -20,13 +20,12 @@ metadata:
   replaces:
     - match: '\s-executeMethod\s'
       use: scripts/authoring/unity-method.sh <Method>
-      mode: deny
       where: unity-core-playground
       unless: 'cd [^;&|]*asset-library'
       why: a bare -batchmode skips the run slots
     - match: 'affected-classes\.py'
       use: scripts/test/gate-and-land.sh
-      mode: report
+      where: nowhere
     - match: '(unclosed'
       use: broken row, skipped
 ---
@@ -350,7 +349,7 @@ print(h.row_problems({"match": "x", "use": "y", "unless_live": ["dead-queue-ref"
   allowed
 }
 
-@test "a report row and an invalid row never deny" {
+@test "a row scoped elsewhere and an invalid row never deny" {
   run run_guard 'scripts/test/affected-classes.py "$b" HEAD > Logs/classes.txt'
   allowed
   run run_guard 'echo (unclosed'
@@ -369,7 +368,7 @@ print(h.row_problems({"match": "x", "use": "y", "unless_live": ["dead-queue-ref"
 @test "the cache follows a SKILL.md edit" {
   run run_guard 'scripts/test/affected-classes.py x' /tmp
   allowed
-  sed -i 's/mode: report/mode: deny/' "$CLAUDE_SKILLS/fixture/SKILL.md"
+  sed -i '/where: nowhere/d' "$CLAUDE_SKILLS/fixture/SKILL.md"
   touch -d '+1 second' "$CLAUDE_SKILLS/fixture/SKILL.md"
   run run_guard 'scripts/test/affected-classes.py x' /tmp
   denied
@@ -384,8 +383,8 @@ print(h.row_problems({"match": "x", "use": "y", "unless_live": ["dead-queue-ref"
   allowed
 }
 
-@test "a row with setting: takes its mode from hook.<setting>.MODE: deny by default, report logs under the setting's name, off allows" {
-  export SETTINGS_REGISTRY="$REPO/tests/fixtures/settings/settings.json" SETTINGS_OVERRIDES="$BATS_TEST_TMPDIR/overrides" SETTINGS_HOOK_REPORT="$BATS_TEST_TMPDIR/hook-report.jsonl"
+@test "a row with setting: denies unless hook.<setting>.MODE is off, and a row with the old mode: key is invalid" {
+  export SETTINGS_REGISTRY="$REPO/tests/fixtures/settings/settings.json" SETTINGS_OVERRIDES="$BATS_TEST_TMPDIR/overrides"
   cat >"$CLAUDE_SKILLS/fixture/SKILL.md" <<'EOS'
 ---
 name: fixture
@@ -395,26 +394,19 @@ metadata:
     - match: 'run-everything'
       use: let CI run it
       setting: test-suite
-    - match: 'both-given'
+    - match: 'old-key'
       use: x
-      setting: test-suite
       mode: deny
 ---
 body
 EOS
   run run_guard 'run-everything now'
   denied
-  run run_guard 'both-given now'
+  run run_guard 'old-key now'
   allowed
-  printf 'hook.test-suite.MODE|report|0||t\n' > "$SETTINGS_OVERRIDES"
-  run run_guard 'run-everything now'
-  allowed
-  [ "$(jq -r .hook "$SETTINGS_HOOK_REPORT")" = test-suite ]
   printf 'hook.test-suite.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
-  rm -f "$SETTINGS_HOOK_REPORT"
   run run_guard 'run-everything now'
   allowed
-  [ ! -e "$SETTINGS_HOOK_REPORT" ]
   printf 'hook.hand-methods.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
   run run_guard 'let x=1; -executeMethod ' /tmp
   allowed

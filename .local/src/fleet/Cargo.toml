@@ -14,8 +14,6 @@ path = "src/lib.rs"
 [features]
 default = ["front"]
 front = []
-# `shepherd::stats::Reader::with_settings`, a test registry for a dependent crate's tests.
-fixtures = []
 
 [dependencies]
 # The one Ask type (agent-core asks.rs) and the one project lookup every fleet reader shares.

@@ -152,17 +152,17 @@ load_sprints() {
   done < <(dispatch_store sprint-rows <<<"$1")
 }
 
-# promote_feed -> `notes board --json`, the copy a promote reads kept DISPATCH_FEED_TTL seconds. One promote
+# promote_feed -> `notes board --json --waiting`, the copy a promote reads kept DISPATCH_FEED_TTL seconds. One promote
 # read the whole board three times (parent_gate, sprint_rows_ready, the brief), and a loop of hand promotes
 # (one per row) each read it again: 237 items added in an hour while `notes board --json` held a core at 100%
 # (2026-12-01, ar-7228). The facts a promote takes from the feed, a row's brief and `since`, its parent count
 # and the sprints, do not move in seconds; a row started meanwhile is refused by the claim, not by this read.
-# A failed read returns 1 and caches nothing.
+# A failed read returns 1 and caches nothing. `waiting` is the rows in `## Waiting`, which a promote by id can take (start_line).
 promote_feed() {
   local f=$DISPATCH_FEED_CACHE ttl=$DISPATCH_FEED_TTL out age
   # A file dated in the future (a clock stepped back) is no fresh copy.
   [ "$ttl" -le 0 ] || [ ! -s "$f" ] || { age=$(( $(date +%s) - $(stat -c %Y "$f" 2>/dev/null || echo 0) )); [ "$age" -lt 0 ] || [ "$age" -ge "$ttl" ]; } || { cat "$f"; return 0; }
-  out=$(notes board --json 2>/dev/null) || return 1
+  out=$(notes board --json --waiting 2>/dev/null) || return 1
   if [ "$ttl" -gt 0 ]; then
     mkdir -p "${f%/*}" 2>/dev/null
     # The feed holds every project's rows: the owner alone reads it.
@@ -170,6 +170,9 @@ promote_feed() {
   fi
   printf '%s' "$out"
 }
+
+# feed_row <project> <id> <jq filter> -- the filter's raw output on that row of the promote_feed on stdin, on Tasks or in Waiting.
+feed_row() { jq -r --arg p "$1" --arg k "$2" "first((.rows + .waiting)[]? | select(.project == \$p and .id == \$k)) | $3"; }
 
 # sprint_rows_ready -- load_sprints on first use; a board read that fails loads nothing, so the next use reads again.
 sprint_rows_ready() {
@@ -234,8 +237,8 @@ row_asker() { asker_map; jq -r --arg k "$1" '.[$k] // empty' <<<"$ASKER_MAP"; }
 row_lane() {
   local other=agent
   [ "$3" = human ] || other=human
-  if [ -n "$(row_line "$1" "$2" "$3" "$4")" ]; then echo "$3"
-  elif [ -n "$(row_line "$1" "$2" "$other" "$4")" ]; then say "start: $4 is on the $other board, so it starts from there"; echo "$other"
+  if [ -n "$(start_line "$1" "$2" "$3" "$4")" ]; then echo "$3"
+  elif [ -n "$(start_line "$1" "$2" "$other" "$4")" ]; then say "start: $4 is on the $other board, so it starts from there"; echo "$other"
   else return 1
   fi
 }

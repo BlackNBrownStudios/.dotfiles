@@ -28,6 +28,8 @@ base_key() { (cd "$REPO" && "$SUBJECT" base-key "$@"); }
   run "$SUBJECT" inputs
   assert_success
   assert_line tests/rust-toolchain
+  # The opt level is in it: without it a changed setting restores the old profile's fronts (ar-10772).
+  assert_line tests/cargo-ci.env
   assert_line .local/src/fleet
   run "$SUBJECT" fronts
   assert_success

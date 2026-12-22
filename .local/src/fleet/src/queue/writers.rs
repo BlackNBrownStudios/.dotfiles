@@ -9,7 +9,7 @@ use super::board::{self, Row, NOTES};
 use super::events::{self, Ask};
 use super::gate::{find_item, own_prs, Engine, State};
 use super::hold::{self, has_word, Eval, World};
-use super::{store, tags};
+use super::{store, tags, waitpath};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -77,18 +77,24 @@ fn no_row(p: &Pending, s: &str) -> String {
     }
 }
 
-/// One `after/<row id>` gate for each `after:` slug still live or kept by a settle-after return.
+/// One `after/<row id>` gate for each `after:` slug still live or kept by a settle-after return; a board
+/// row's id no item has as its slug is that row's gate, dropped or not: the board settles a dead gate.
 fn after_gates(w: &World, e: &mut Eval, p: &Pending) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
     for s in p.after.split_whitespace() {
-        let g = if e.after_status(s).is_empty() {
+        let st = e.after_status(s);
+        let g = if st.is_empty() || st == hold::ROW_DROPPED {
             find_item(&w.dir, s)?
         } else if has_word(p.keep_after, s) {
             store::latest_done(&w.dir, s)
         } else {
             continue;
         };
-        let row = g.map_or(String::new(), |f| hold::item_row(&f.display().to_string()));
+        let row = match g {
+            Some(f) => hold::item_row(&f.display().to_string()),
+            None if names_row(&w.dir, s)? => s.to_string(),
+            None => String::new(),
+        };
         if row.is_empty() && p.chain.contains(&format!(" {s} ")) {
             continue;
         }
@@ -219,8 +225,31 @@ pub(crate) fn row_shaped(s: &str) -> bool {
     })
 }
 
-/// An add the queue takes waits on `hold` in queued/; a wait on a board row has no form on an item, so
-/// that add is filed as its row gated `#after/<id>` (board_gates). A wait on a follow-up that is still
+/// Whether no item, live or finished, has the slug `s`.
+fn no_item(dir: &Path, s: &str) -> Result<bool, String> {
+    Ok(find_item(dir, s)?.is_none() && store::done_status(dir, s).is_none_or(|d| d.is_empty()))
+}
+
+/// Whether an `after:` word is a board row's id: row_shaped, and no item has it as its slug (an item wins).
+fn names_row(dir: &Path, s: &str) -> Result<bool, String> {
+    Ok(row_shaped(s) && no_item(dir, s)?)
+}
+
+/// The state of the board row the `after` word `s` names, none when it names an item. Refuses a row that
+/// never closes done: dropped, or on no board.
+fn after_row(w: &World, s: &str) -> Result<Option<State>, String> {
+    if !names_row(&w.dir, s)? {
+        return Ok(None);
+    }
+    match Engine::row_state(w, s) {
+        (State::Dead, why) => Err(format!("--after {s}: {why}")),
+        (st, _) => Ok(Some(st)),
+    }
+}
+
+/// An add the queue takes waits on `hold` in queued/; one that waits on a board row is filed as its row,
+/// off the queue until it can start, gated `#after/<id>` (board_gates); a queued item set to wait on a row
+/// stays in queued/ (check_set_after). A wait on a follow-up that is still
 /// only an outbox line (`--after outbox/<slug>`, the `#from/<slug>` of that line) is filed the same way,
 /// gated `#outbox/<slug>`, which triage's filing swaps for `#after/<its row>` (outbox_filed); a landing
 /// held on its red's fix waits there, never started into review (ar-9763). A row that missed the swap
@@ -246,26 +275,16 @@ pub fn add_gates(
             rows.push(s);
             continue;
         }
-        let active = find_item(&w.dir, s)?.is_some();
         // A row this add just filed is that row's gate unless a live item holds its id: a finished item,
         // returned to the row, would read as a dead after.
-        if row_shaped(s) && !active && has_word(rows_filed, s) {
+        if row_shaped(s) && has_word(rows_filed, s) && find_item(&w.dir, s)?.is_none() {
             rows.push(s);
             continue;
         }
-        let known = active || store::done_status(&w.dir, s).is_some_and(|d| !d.is_empty());
-        if !row_shaped(s) || known {
-            items.push(s);
-        } else {
-            let tag = format!("after/{s}");
-            let mut g = Engine::new(w);
-            g.prepare(std::slice::from_ref(&tag));
-            let l = g.line(&tag).ok_or("gate: no line")?;
-            match l.state {
-                State::Clear => {}
-                State::Pending => rows.push(s),
-                _ => return Err(format!("--after {s}: {}", l.why)),
-            }
+        match after_row(w, s)? {
+            None => items.push(s),
+            Some(State::Pending) => rows.push(s),
+            Some(_) => {}
         }
     }
     let items = items.join(" ");
@@ -306,49 +325,59 @@ pub fn board_gates(w: &World, p: &Pending, held: bool, rows: &str) -> Result<Str
 /// other active items (a cycle), since none of these ever releases. An empty `own` skips the item checks.
 pub fn check_after(dir: &Path, slugs: &str, own: &str) -> Result<(), String> {
     // gate: aq-check-after
+    check_add_after(dir, slugs, &waitpath::added(own, "", "", ""))
+}
+
+/// check_after for an add known by the names `own` (waitpath::added).
+pub fn check_add_after(dir: &Path, slugs: &str, own: &[String]) -> Result<(), String> {
     for s in slugs.split_whitespace() {
-        if s == own {
-            return Err(format!("--after {s}: an item cannot wait on itself"));
-        }
-        if find_item(dir, s)?.is_none() && store::done_status(dir, s).is_none_or(|d| d.is_empty()) {
-            return Err(format!("--after {s}: no item has that slug"));
-        }
-        if let Some(path) = after_path(dir, s, own) {
-            return Err(format!(
-                "--after {s}: {own} would wait in a cycle ({own} -> {path}), so none of them would ever start"
-            ));
-        }
+        check_wait(dir, s, own, false, || waitpath::item_cycle(dir, s, own))?;
     }
     Ok(())
 }
 
-/// The `after:` path from `from` back to `own` through the active items, as `a -> b -> own`; none
-/// when `from` does not wait on `own`, directly or through others. A finished item waits on nothing.
-/// An item file that cannot be found uniquely ends its branch: the walk only refuses a proven cycle.
-fn after_path(dir: &Path, from: &str, own: &str) -> Option<String> {
-    if own.is_empty() {
-        return None;
+/// check_after for a `set` of `after:` on the item `own`, which also takes a board row's id: the item stays
+/// in queued/ and Eval::after_status reads the row (ar-10810). Refuses a row that never closes done, and a wait
+/// that leads back to `own` through the queue's items and the board's rows. An empty `own` skips that check.
+pub fn check_set_after(w: &World, after: &str, own: &str) -> Result<(), String> {
+    let f = find_item(&w.dir, own)?.map_or(String::new(), |f| f.display().to_string());
+    let profile = hold::head(&f, "profile");
+    let mut names = waitpath::names(&f);
+    // The refusal shows the item by its slug.
+    names.sort_by_key(|n| n != own);
+    for s in after.split_whitespace() {
+        let row = after_row(w, s)?.is_some();
+        check_wait(&w.dir, s, &names, row, || {
+            waitpath::cycle(&w.dir, &profile, s, &names)
+        })?;
     }
-    let mut seen = std::collections::BTreeSet::new();
-    let mut stack = vec![vec![from.to_string()]];
-    while let Some(path) = stack.pop() {
-        let at = path.last()?.clone();
-        if !seen.insert(at.clone()) {
-            continue;
-        }
-        let Ok(Some(f)) = find_item(dir, &at) else {
-            continue;
-        };
-        for w in hold::head(&f.display().to_string(), "after").split_whitespace() {
-            let mut next = path.clone();
-            next.push(w.to_string());
-            if w == own {
-                return Some(next.join(" -> "));
-            }
-            stack.push(next);
-        }
+    Ok(())
+}
+
+/// Refuse an `after:` word that names nothing (`row`: it is a board row's id), or the item `own` names, or one
+/// whose wait leads back to it by `path`. A finished item waits on nothing.
+fn check_wait(
+    dir: &Path,
+    s: &str,
+    own: &[String],
+    row: bool,
+    path: impl FnOnce() -> Option<String>,
+) -> Result<(), String> {
+    if own.iter().any(|o| o == s) {
+        return Err(format!("--after {s}: an item cannot wait on itself"));
     }
-    None
+    if !row && no_item(dir, s)? {
+        return Err(format!("--after {s}: no item has that slug"));
+    }
+    if !row && find_item(dir, s)?.is_none() {
+        return Ok(());
+    }
+    path().map_or(Ok(()), |p| {
+        let own = &own[0];
+        Err(format!(
+            "--after {s}: {own} would wait in a cycle ({p}), so none of them would ever start"
+        ))
+    })
 }
 
 /// A start by hand (add --running, move running of a queued item) waits on what holds the item, as the

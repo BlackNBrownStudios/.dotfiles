@@ -163,7 +163,7 @@ fn unstarted(e: io::Error) -> Ran {
 
 /// The program a test put in the tool's place: `$FLEET_TOOL_STUBS/<name>`, the seam bats stubs answer
 /// a call through (tests/integ/fleet_shepherd/common.bash sets it). Unset outside the tests.
-fn stub(name: &str) -> Option<PathBuf> {
+pub(crate) fn stub(name: &str) -> Option<PathBuf> {
     let p = PathBuf::from(std::env::var_os("FLEET_TOOL_STUBS")?).join(name);
     p.is_file().then_some(p)
 }
@@ -301,7 +301,7 @@ mod tests {
 
     #[test]
     fn a_call_is_kept_and_the_process_is_as_it_was() {
-        let mut c = Command::new(std::env::current_exe().unwrap());
+        let mut c = Command::new(crate::front::own_exe().unwrap());
         c.args(["--exact", "kept::tests::alone", "--ignored"])
             .args(["--nocapture", "--test-threads=1"])
             .env_remove("FLEET_TOOL_STUBS");

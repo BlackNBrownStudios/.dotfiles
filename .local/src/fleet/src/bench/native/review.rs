@@ -249,7 +249,7 @@ fn forgejo(repo: &str) -> bool {
 /// Each store is refreshed first (`sync-prs --wait`): `prs` refuses one over 30 minutes old (ar-1090),
 /// and a refresh that fails says why and leaves that check to decide.
 fn merged_new(since: i64, cfg: &Value, moved: &Value) -> Result<String, String> {
-    let ss = conf::schedules_sync();
+    let ss = crate::schedules::program();
     let iso = crate::clock::utc_z(since);
     let mut repos: Vec<&str> = match cfg {
         Value::Obj(kv) => kv.iter().map(|(k, _)| k.as_str()).collect(),
@@ -338,7 +338,7 @@ pub fn review(args: &[String]) -> i32 {
         }
     };
     let mut pass = Pass {
-        ss: conf::schedules_sync(),
+        ss: crate::schedules::program(),
         forge_pr: tool("forge-pr"),
         cfg: &cfg,
         forgejo: Forgejo::default(),

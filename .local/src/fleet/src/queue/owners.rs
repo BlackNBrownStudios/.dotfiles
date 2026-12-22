@@ -26,6 +26,8 @@ pub struct Item {
     /// `<board>:<key>`: its `row:`, else the board row it was promoted from (`from: board:`).
     pub row: String,
     pub takes: String,
+    /// The items and board rows it waits on.
+    pub after: String,
     pub pr: String,
     pub open_pr: String,
     pub plan: String,
@@ -73,6 +75,7 @@ impl Item {
                 "tags" => it.tags = v,
                 "row" => it.row = v,
                 "takes" => it.takes = v,
+                "after" => it.after = v,
                 "pr" => it.pr = v,
                 "open_pr" => it.open_pr = v,
                 "plan" => it.plan = v,
@@ -103,6 +106,11 @@ impl Item {
     /// The tag is one of its space-separated `tags:`.
     fn tagged(&self, t: &str) -> bool {
         format!(" {} ", self.tags).contains(&format!(" {t} "))
+    }
+
+    /// It works the board row `id`: its `row:` or one it `takes:`.
+    pub fn works(&self, id: &str) -> bool {
+        names_row(&self.row, id) || words(&self.takes).iter().any(|t| names_row(t, id))
     }
 
     /// A canary replays a landed phase's task word for word and owns no phase.
@@ -143,6 +151,7 @@ impl Item {
             tags: f("tags"),
             row: f("row"),
             takes: f("takes"),
+            after: f("after"),
             pr: f("pr"),
             open_pr: f("open_pr"),
             plan: f("plan"),
@@ -532,16 +541,20 @@ pub fn overlaps(items: &[Item], me: &[&str], own_plan: &str, ids: &[&str]) -> Ve
         .filter(|it| !me.contains(&it.slug.as_str()) && !plans.iter().any(|p| it.names_plan(p)))
         .map(|it| (it, words(&it.takes)))
         .collect();
-    let is = |v: &str, id: &str| v == id || v.strip_suffix(id).is_some_and(|p| p.ends_with(':'));
     let mut out = Vec::new();
     for id in ids {
         for (it, takes) in &others {
-            if is(&it.row, id) || takes.iter().any(|t| is(t, id)) {
+            if names_row(&it.row, id) || takes.iter().any(|t| names_row(t, id)) {
                 out.push(format!("{id}\t{}\t{}\t{}", it.slug, it.state, it.sessions));
             }
         }
     }
     out
+}
+
+/// Whether the row `v`, `<board>:<id>` or a bare id, is the row `id`.
+fn names_row(v: &str, id: &str) -> bool {
+    v == id || v.strip_suffix(id).is_some_and(|p| p.ends_with(':'))
 }
 
 /// The leading digits of `s` and what follows, at least one digit.
