@@ -439,7 +439,7 @@ SH
 @test "the files agent-store-check --merges found two hosts writing merge by a rule (ar-11122)" {
   printf '#!/bin/sh\nexit "${LEASE_RC:-0}"\n' > "$SANDBOX/bin/fleet-lease"; chmod +x "$SANDBOX/bin/fleet-lease"
   peer a; peer b
-  local m f files=(dispatch/orphans.tsv dreams/p/checkpoint.json machine-mode.env event-catalogue/p.json dreams/trial.tsv handoffs/x.md)
+  local m f files=(dispatch/orphans.tsv dispatch/lane-cache dreams/p/checkpoint.json machine-mode.env event-catalogue/p.json dreams/trial.tsv handoffs/x.md)
   for m in a b; do
     for f in "${files[@]}"; do mkdir -p "$SANDBOX/$m/$(dirname "$f")"; printf '%s\n' "$m" > "$SANDBOX/$m/$f"; done
   done
@@ -449,7 +449,7 @@ SH
   assert_success
   [ ! -e "$SANDBOX/b/.sync/conflict" ]
   # b does not hold the lease: singleton state is the holder's, an appended file both sides'.
-  for f in dispatch/orphans.tsv dreams/p/checkpoint.json machine-mode.env event-catalogue/p.json; do assert_equal "$(show "$ORIGIN" "$f")" a; done
+  for f in dispatch/orphans.tsv dispatch/lane-cache dreams/p/checkpoint.json machine-mode.env event-catalogue/p.json; do assert_equal "$(show "$ORIGIN" "$f")" a; done
   for f in dreams/trial.tsv handoffs/x.md; do assert_equal "$(show "$ORIGIN" "$f" | sort)" $'a\nb'; done
   # A hand-edited file is a text merge, declared, so the check reads a rule.
   for f in watches/w.yaml shepherd/orders.md; do
