@@ -1,6 +1,6 @@
-//! What a trainee run is made of: an item's points, whether its kind takes a trainee, the kind of
-//! no-diff a run declared, the order the floor walks the trainee harnesses in, a run's brief and the
-//! pairs a route offers. Which rows a run takes is trainee_gate's; its verbs are trainee_verbs'.
+//! What a trainee run is made of: an item's points, the kind of no-diff a run declared, the order
+//! the floor walks the trainee harnesses in, a run's brief and the pairs a route offers. Which rows
+//! a run takes is trainee_gate's; its verbs are trainee_verbs'.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! trainee-harnesses --conf JSON           the trainee lane's harnesses, least recently started first, from the run log on stdin (trainee.sh, P215)
