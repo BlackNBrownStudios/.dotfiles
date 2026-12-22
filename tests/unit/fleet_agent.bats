@@ -254,7 +254,7 @@ key_repo() {
     .local/src/tmux/patched/p.patch .local/lib/say.sh .local/lib/build-scope.sh .local/lib/crate-links.sh .local/bin/fleet-node; do
     echo "$f v1" >"$KEYREPO/$f"
   done
-  ln -s ../src/fleet/target/release/agent-queue "$KEYREPO/.local/bin/agent-queue"
+  ln -s ../src/target/release/agent-queue "$KEYREPO/.local/bin/agent-queue"
   printf 'ARG BASE_IMAGE=base\n# a comment\nFROM debian AS base\nRUN base-v1\nFROM ${BASE_IMAGE} AS base-in\nFROM base-in AS tools-build\nRUN tools-v1\nFROM scratch AS tools\nFROM base-in AS image\nRUN image-v1\n' >"$KEYREPO/containers/fleet-agent/Containerfile"
   mkdir -p "$KEYREPO/tests" "$KEYREPO/.config/agent-stores"
   echo v1 >"$KEYREPO/.config/agent-stores/stores.json"
@@ -285,7 +285,7 @@ key_repo() {
   t=$(key tools)
   mkdir -p "$KEYREPO/tests/fixtures"; echo fixture >"$KEYREPO/tests/fixtures/flow.json"; git -C "$KEYREPO" add -A
   [ "$(key tools)" = "$t" ]
-  for f in .local/src/agent-panel/src/main.rs .local/src/fleet/Cargo.toml .config/agent-stores/stores.json .local/src/installation_scripts/base_functions.sh \
+  for f in .local/src/agent-panel/src/main.rs .local/src/fleet/Cargo.toml .local/src/Cargo.lock .config/agent-stores/stores.json .local/src/installation_scripts/base_functions.sh \
     .local/lib/crate-links.sh .local/src/installation_scripts/packages.conf; do
     echo changed >>"$KEYREPO/$f"; git -C "$KEYREPO" add -A
     [ "$(key tools)" != "$t" ] || fail "$f did not move the tools key"
@@ -301,22 +301,24 @@ collect_tree() {
   mkdir -p "$DOT/.local/src" "$DOT/.local/bin"
   cp -r "$REPO_ROOT/.local/src/installation_scripts" "$DOT/.local/src/"
   cp -r "$REPO_ROOT/.local/lib" "$DOT/.local/"
-  ln -s ../src/fleet/target/release/agent-queue "$DOT/.local/bin/agent-queue"
+  cp "$REPO_ROOT/.local/src/Cargo.toml" "$DOT/.local/src/"
+  ln -s ../src/target/release/agent-queue "$DOT/.local/bin/agent-queue"
   local b
   for b in "$@"; do mkdir -p "$DOT/.local/src/${b%/*}" && echo bin >"$DOT/.local/src/$b" && chmod +x "$DOT/.local/src/$b"; done
 }
 
 @test "collect-tools copies every tool the installer builds to its path under .local/src, and fails naming one with no build (ar-10569)" {
-  collect_tree agent-panel/target/release/agent-panel agent-web/target/release/agent-web hub-tui/target/release/hub \
-    hub-core/target/release/hub-cases kblab/target/release/kblab timebox/target/release/timebox
+  collect_tree target/release/agent-panel target/release/agent-web target/release/hub \
+    target/release/hub-cases target/release/kblab timebox/target/release/timebox
   run "$REPO_ROOT/containers/fleet-agent/collect-tools.sh" "$DOT" "$BATS_TEST_TMPDIR/out"
   assert_failure 1
-  assert_output --partial 'collect-tools: no build of .local/src/fleet/target/release/agent-queue'
-  mkdir -p "$DOT/.local/src/fleet/target/release" && echo bin >"$DOT/.local/src/fleet/target/release/agent-queue" && chmod +x "$DOT/.local/src/fleet/target/release/agent-queue"
+  assert_output --partial 'collect-tools: no build of .local/src/target/release/agent-queue'
+  echo bin >"$DOT/.local/src/target/release/agent-queue" && chmod +x "$DOT/.local/src/target/release/agent-queue"
   run "$REPO_ROOT/containers/fleet-agent/collect-tools.sh" "$DOT" "$BATS_TEST_TMPDIR/out"
   assert_success
-  [ -x "$BATS_TEST_TMPDIR/out/agent-panel/target/release/agent-panel" ]
-  [ -x "$BATS_TEST_TMPDIR/out/fleet/target/release/agent-queue" ]
+  [ -x "$BATS_TEST_TMPDIR/out/target/release/agent-panel" ]
+  [ -x "$BATS_TEST_TMPDIR/out/target/release/agent-queue" ]
+  [ -x "$BATS_TEST_TMPDIR/out/timebox/target/release/timebox" ]
 }
 
 @test "the Containerfile's stages are the ones build.sh builds and pulls, and its fleet steps are ones the installer has (ar-10569)" {
