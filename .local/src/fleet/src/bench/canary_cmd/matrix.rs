@@ -16,6 +16,7 @@
 use super::{say, Env};
 use crate::bench::items::sids;
 use crate::bench::kpi;
+use crate::bench::sources_read;
 use crate::bench::vals::s;
 use crate::json::{self, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -702,10 +703,9 @@ fn parsed_tasks(env: &Env) -> Result<Vec<Value>, (String, i32)> {
 /// The done items since `since`, an array answer flattened; none when the command failed or
 /// answered other than JSON.
 fn done_items(env: &Env, since: &str) -> Option<Vec<Value>> {
-    let out = super::stdout_ok(super::cmd(
-        &env.done_items,
-        &["--keys", KEYS, "--since", since],
-    ))?;
+    let mut words = env.done_items.clone();
+    words.extend(["--keys", KEYS, "--since", since].map(String::from));
+    let out = sources_read::ok_text(&words)?;
     let vals = json::slurp(&out, "done items").ok()?;
     Some(
         vals.into_iter()

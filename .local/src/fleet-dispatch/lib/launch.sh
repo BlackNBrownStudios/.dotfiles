@@ -487,13 +487,13 @@ kind_opens_pr() {
 # The one place a harness is refused for what it cannot do, from its `capabilities` list in the map (the
 # vocabulary and each one's why are the map's top-level `capabilities`): adding a harness is a map entry, never
 # new code here. A row needs lane_sandbox under DISPATCH_SANDBOX_PROFILE, code_review when routed (not pinned) as
-# a red past the unattended ceiling (the red-fix gate), and each stack-bound capability (`stack` in the
+# a tier-3 red (the red-fix gate: agent-land wants a Review line on tier 3, and a red starts with no --pr-only), and each stack-bound capability (`stack` in the
 # vocabulary: unity_gate) when the item's project is in that stack of MATRIX and its kind opens a PR (a canary
 # replays a merged PR and opens none; kind_opens_pr). Claude, which route() takes before this, has them all.
 harness_needs_why() {
   local h="$1" it="$2" tier="$3" pinned="$4" project cap stack why rc needs=() rows
   [ -z "$DISPATCH_SANDBOX_PROFILE" ] || needs+=(lane_sandbox)
-  [ "$pinned" = 1 ] || [ "$tier" -le "$UNATTENDED_TIER_CEILING" ] || ! is_red "$it" || needs+=(code_review)
+  [ "$pinned" = 1 ] || [ "$tier" != 3 ] || ! is_red "$it" || needs+=(code_review)
   if ! is_canary "$it"; then
     load_kinds
     if kind_opens_pr "$it" no; then
@@ -557,9 +557,9 @@ resume_thread() {
 # all while that list is unreadable), an item of a project its `projects` allowlist names when it has
 # one (harness_project_why, pinned or not: ocfree carries public input only), an item no higher than
 # its `max_tier` unless a canary or a trainee row (harness_tier_why, pinned or not), only a canary or trainee item when
-# it runs in its own lane sandbox (sandbox_item_why; a trainee row offers the trainees first), and, when routed rather
-# than pinned, a tier within the unattended ceiling: only a red goes past it, or a trainee row (trainee_why: its
-# review lands it, behind review gate when it is tier 3). It also needs every capability the item calls for in
+# it runs in its own lane sandbox (sandbox_item_why; a trainee row offers the trainees first), and takes any tier:
+# a headless harness starts a tier-3 item --pr-only and a claude lander reviews and merges its PR (item_brief,
+# own_parked_pr; the human, 2026-12-21: "raise it"). It also needs every capability the item calls for in
 # the harness's `capabilities` (harness_needs_why: the lane sandbox, the red-fix gate's code_review, a stack's
 # unity_gate), pinned or not except the red-fix gate. A `metered`
 # harness (pay-per-use, GLM) is overflow: routed, it takes only a class it was promoted for or its trial
@@ -616,9 +616,6 @@ route() {
       why+=("$h: pay-per-use, so it takes only a class it was promoted for or its trial pick")
     elif [ "$overflow" = 1 ] && [ "${ACCT_RC:-1}" = 0 ]; then why+=("$h: pay-per-use, and an account has room")
     elif [ "$overflow" = 1 ] && [ "$tier" -gt 1 ]; then why+=("$h: pay-per-use takes tier-1 work only, and this is tier $tier")
-    elif [ "$pinned" = 0 ] && [ "$tier" -gt "$UNATTENDED_TIER_CEILING" ] && ! is_red "$it" &&
-      ! { [ -n "$(harness_sandbox "$h")" ] && trainee_why "$it" "$h" >/dev/null; }; then
-      why+=("$h: tier $tier is past the unattended ceiling")
     elif pwhy=$(source_held_why "$h" "$m" "$src"); then why+=("$h: $pwhy")
     else ok+="$h $m"$'\n'
     fi

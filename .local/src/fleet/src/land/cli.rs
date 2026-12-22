@@ -23,7 +23,6 @@
 
 use super::body;
 use super::checks;
-#[cfg(feature = "front")]
 use super::gate;
 use super::outage;
 use super::plumb::{self, Forge};
@@ -77,7 +76,6 @@ const FAMILIES: &[Family] = &[
     (&checks::OPS, checks::dispatch),
     (&body::OPS, body::dispatch),
     (&outage::OPS, outage::dispatch),
-    #[cfg(feature = "front")]
     (&gate::OPS, gate::dispatch),
 ];
 

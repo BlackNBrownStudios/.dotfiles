@@ -707,8 +707,7 @@ close_plan_rows() {
   # shellcheck disable=SC2086  # one id a word
   case $rc in
     0) close_rows $ids ;;
-    2) echo "rows: left open, the plan is superseded: $(plan_rows "$plan" | paste -sd' ')" ;;
-    3) echo "rows: left open, the plan deferred a phase: $(plan_rows "$plan" | paste -sd' ')" ;;
+    2 | 3) echo "rows: left open, the plan $([ "$rc" -eq 2 ] && echo 'is superseded' || echo 'deferred a phase'): $(plan_rows "$plan" | paste -sd' ')" ;;
   esac
 }
 
@@ -759,7 +758,8 @@ landed_phases() {
 # plan_tick <plan> <phase text>: "- [ ] <phase>..." becomes "- [x] <phase>... (#<pr>)", under a lock on the plan
 # file, the one plan_phase_append takes: a phase fleet-dispatch appends between the read and the write would be lost (ar-9122).
 # A phase that opens with a `P<N>` label matches the open line with that label, whatever its words now say; any other
-# matches by prefix. rc 2 when no open line matches, nothing changed: a tick that matched nothing answered 0, so the
+# matches by prefix. A line ticked already with this PR is a tick too: the item's close ticks the phases it names (fleet
+# plantick.rs). rc 2 when neither matches, nothing changed: a tick that matched nothing answered 0, so the
 # landing said "ticked" over an open box (plesa P99 #6269, ar-10608).
 plan_tick() {
   local t rc
@@ -770,32 +770,34 @@ plan_tick() {
       (lab(ENVIRON["P"]) == "" ? index($0, ENVIRON["P"]) == 1 : lab($0) == lab(ENVIRON["P"])) { sub(/^- \[ \]/, "- [x]"); $0 = $0 " (#" ENVIRON["PR"] ")"; n++ }
       { print }
       END { exit n ? 0 : 2 }' "$1" >"$t" && cat "$t" >"$1" ) 9<"$1"
-  rc=$?; rm -f "$t"; return "$rc"
+  rc=$?; rm -f "$t"; [ "$rc" -ne 2 ] || ! plan_ticked "$1" "$2" || rc=0; return "$rc"
+}
+
+# plan_ticked <plan> <phase text>: a line of it is ticked with this PR already, by prefix or `P<N>` label as in plan_tick.
+plan_ticked() {
+  P="- [x] $2" PR="${pr##*[!0-9]}" awk 'function lab(s) { s = tolower(substr(s, 7)); sub(/[^0-9a-z].*$/, "", s); return s ~ /^p[0-9]+$/ ? s : "" }
+    /^- \[x\]/ && $0 ~ ("#" ENVIRON["PR"] "([^0-9]|$)") && (index($0, ENVIRON["P"]) == 1 || (lab($0) != "" && lab($0) == lab(ENVIRON["P"]))) { f = 1 } END { exit !f }' "$1"
 }
 
 # tick_landed_phases: each phase landed_phases found still open is ticked with this PR, and its plan's rows close when
-# that was its last phase (close_plan_rows). The PR is merged by now, so a phase it cannot find or tick is a line,
-# never a failed landing; one ticked already (by --plan, or by hand) is left.
+# that was its last phase (close_plan_rows). One the item's close ticked with this PR closes them too: a row the close
+# could not close is said there, not in the close's output. The PR is merged by now, so a phase it cannot find or tick
+# is a line, never a failed landing; one ticked with another PR, or by hand, is left.
 tick_landed_phases() {
   local plan f n hit st name
   [ -n "$land_phases" ] || return 0
   while IFS=$'\t' read -r f n; do
-    [ -f "$f" ] || { echo "plan: $f, which the item names for phase $n, is gone"; continue; }
     hit=$(plan_phase_list "$f" | jq -r --arg n "$n" '[.[] | select((.n | tostring) == $n)] | if length == 1 then .[0] | .state + "\t" + .name else "?" end' 2>/dev/null) || hit='?'
-    if [ "$hit" = '?' ]; then echo "plan: phase $n of $f is not one line there, left as is"; continue; fi
+    if [ "$hit" = '?' ]; then echo "plan: phase $n of $f is not one line there, or the plan is gone; left as is"; continue; fi
     IFS=$'\t' read -r st name <<<"$hit"
-    [ "$st" = open ] || continue
     if plan_tick "$f" "$name"; then
       echo "plan: ticked phase $n of $f"
       plan=$f close_plan_rows
-    else
+    elif [ "$st" = open ]; then
       echo "plan: could not tick phase $n of $f: agent-land $pr --plan $f --phase \"${name%% *}\""
     fi
   done <<<"$land_phases"
 }
-
-# phase_line <plan> <phase>: the whole unchecked line a --phase names (the tick matches it by prefix).
-phase_line() { P="- [ ] $2" awk 'index($0, ENVIRON["P"]) == 1 { print; exit }' "$1"; }
 
 # canon_item_refs: the item's pr:, open_pr: and closing_pr: name a repo by the name it had when they were recorded, and a
 # moved repo (old-owner/repo -> new-owner/repo) answers to both, so every comparison below (once_done, own_item,

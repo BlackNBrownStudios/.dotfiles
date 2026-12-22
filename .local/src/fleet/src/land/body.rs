@@ -28,7 +28,6 @@
 //! - Backticked words that are no code name are not checked: anything with a space, a row id
 //!   (`ar-10469`) and a PR ref (`#6100`).
 //! - A git that cannot answer refuses (exit 1 naming it), so a broken read never passes a claim.
-#![cfg_attr(not(feature = "front"), allow(dead_code))]
 
 use std::fs;
 use std::path::Path;

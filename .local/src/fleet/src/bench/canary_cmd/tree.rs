@@ -247,7 +247,9 @@ fn answer(env: &Env, t: &Value, tree: &Path, log: &Path) -> i32 {
 fn lane(env: &Env) -> Value {
     let item = match env.item.as_str() {
         "" => Value::Null,
-        it => super::stdout_ok(env.queue_cmd(&["show", it, "--json"]))
+        it => env
+            .queue
+            .item(it)
             .and_then(|t| {
                 json::values(&t)
                     .into_iter()

@@ -25,7 +25,7 @@ use std::time::Instant;
 
 use super::cli::{words, NO_ANSWER};
 use super::plumb::{lastline, net_error};
-use super::pr::{fj_send, gh, Pr, PR_FLAGS};
+use super::pr::{fj_send, gh, pause, Pr, PR_FLAGS};
 use crate::call::strs;
 use crate::call::{emit, need, whole, Call};
 use crate::json::{self, Value};
@@ -550,7 +550,7 @@ fn stall_stamp(s: &Stamp, head: &str) {
     }
 }
 
-/// The wait on the live forge: gh reads, the sleep binary, wall time.
+/// The wait on the live forge: gh reads, real sleeps, wall time.
 struct Live<'a> {
     pr: &'a Pr,
     stamp: Stamp<'a>,
@@ -584,8 +584,7 @@ impl World for Live<'_> {
     }
 
     fn sleep(&mut self, s: u64) {
-        // The sleep binary, so the suite's fake sleep sees it.
-        let _ = crate::status(Command::new("sleep").arg(s.to_string()));
+        pause(s);
     }
 
     fn elapsed(&self) -> u64 {

@@ -3,6 +3,7 @@
 //! `bench_store`).
 
 use crate::bench::{board, items, sources_read};
+use crate::clock;
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -23,17 +24,12 @@ pub fn now() -> i64 {
 
 pub(super) use crate::bench::routes::say;
 
-/// core.sh `throughput_epoch`: a count of seconds as it is, else whatever `date -d` reads.
-pub fn throughput_epoch(s: &str) -> Option<i64> {
-    if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) {
-        return s.parse().ok();
-    }
-    let out = crate::output(Command::new("date").args(["-d", s, "+%s"])).ok()?;
-    let epoch = out
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).trim().parse().ok())
-        .flatten();
+/// A `--since`, `--from` or `--to` time: a count of seconds as it is, else what the clock reads.
+pub fn time_arg(s: &str) -> Option<i64> {
+    let epoch = match s.parse() {
+        Ok(n) if s.bytes().all(|b| b.is_ascii_digit()) => Some(n),
+        _ => clock::epoch_of(s),
+    };
     if epoch.is_none() {
         say(&format!("cannot read the time {s}"));
     }
@@ -106,7 +102,8 @@ impl Cache {
         let Some((listing, states, since)) = cut else {
             return sources_read::read_cached(Some(&self.dir), argv);
         };
-        let (rc, text) = sources_read::read_cached(Some(&self.dir), &listing);
+        let line = items::listing_line(&listing);
+        let (rc, text) = sources_read::read_keyed(&self.dir, &line, &listing);
         if rc != 0 {
             return (rc, text);
         }
