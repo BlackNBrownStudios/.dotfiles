@@ -2,12 +2,14 @@
 //! environment's `DISPATCH_*` value, else the entry's default), the conf keys a verb reads, and the
 //! programs it runs. A path or key keeps its bash home until the entry goes (P239): the entry and
 //! these defaults name the same files. adopt-prs and validate reach the dispatch journal
-//! (logline), the queue (`agent-queue show`) and the forge reads of the shared forge-pr.sh through
-//! the `forge-pr` program over dispatch's project map, each the way their bash reached it.
+//! (logline) and the forge reads of the shared forge-pr.sh through the `forge-pr` program over
+//! dispatch's project map, each the way their bash reached it. Every queue call runs in this process
+//! (`queue`), as every landing does (land/landing.rs).
 
 use crate::ask::sys::{run, Opt, Ran};
 use crate::call::say;
 use crate::json::{self, Value};
+use crate::kept::Call;
 use std::path::PathBuf;
 
 pub const TOOL: &str = "fleet-dispatch";
@@ -209,10 +211,43 @@ pub fn logline(msg: &str) {
     run(&["logger", "-t", TOOL, "--", msg], &Opt::silent());
 }
 
+/// `agent-queue <args>`, run in this process and not started yet.
+pub fn queue(args: &[&str]) -> Call {
+    crate::queue::TOOL.call(args)
+}
+
+/// What a queue call left, both streams kept, as a child's.
+pub fn queue_ran(call: Call) -> Ran {
+    let r = call.run();
+    Ran {
+        code: r.rc,
+        out: r.out,
+        err: r.err,
+    }
+}
+
+/// `$(agent-queue <args> 2>/dev/null)`: its stdout, the trailing newlines cut, and its exit.
+pub fn queue_read(args: &[&str]) -> Ran {
+    let mut r = queue_ran(queue(args));
+    r.out.truncate(r.out.trim_end_matches('\n').len());
+    r
+}
+
+/// `agent-queue <args> >/dev/null`: its exit, its stderr shown.
+pub fn queue_quiet(call: Call) -> i32 {
+    call.run_shown().rc
+}
+
+/// `agent-queue <args>`: its exit, what it prints shown.
+pub fn queue_shown(args: &[&str]) -> i32 {
+    let r = queue(args).run_shown();
+    print!("{}", r.out);
+    r.rc
+}
+
 /// `agent-queue move <slug> done --status cancelled --why <why>`, its stdout dropped: the exit.
 pub fn cancel_item(slug: &str, why: &str) -> i32 {
-    quiet(&[
-        "agent-queue",
+    queue_quiet(queue(&[
         "move",
         slug,
         "done",
@@ -220,16 +255,16 @@ pub fn cancel_item(slug: &str, why: &str) -> i32 {
         "cancelled",
         "--why",
         why,
-    ])
+    ]))
 }
 
 /// `agent-queue show <slug> --json`: the item, None when the queue has none or answers no JSON.
 pub fn show(slug: &str) -> Option<Value> {
-    let r = run(&["agent-queue", "show", slug, "--json"], &Opt::quiet());
+    let r = queue_read(&["show", slug, "--json"]);
     if !r.ok() {
         return None;
     }
-    json::parse(r.out.trim())
+    json::parse(&r.out)
 }
 
 /// item_state: the item's state, empty when the queue has no such item.

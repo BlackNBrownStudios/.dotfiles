@@ -11,19 +11,21 @@
 //! environment or makes one: the command-line tools, never hub-core's threads, whose reads are kept
 //! by queue/hub.rs.
 
-use std::ffi::OsString;
-use std::fs::{File, OpenOptions};
+use std::ffi::{c_char, CStr, OsString};
+use std::fs::File;
 use std::io::{self, Read, Seek, Write};
-use std::os::fd::{AsFd, AsRawFd, OwnedFd};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::atomic::{AtomicU32, Ordering};
 
 extern "C" {
     fn dup2(from: i32, to: i32) -> i32;
+    fn memfd_create(name: *const c_char, flags: u32) -> i32;
 }
+
+/// A program the verb runs does not inherit the file.
+const MFD_CLOEXEC: u32 = 1; // mechanism: the kernel's flag bit, linux/memfd.h
 
 /// A tool of this crate: its program's name and the `main` its front runs.
 #[derive(Clone, Copy)]
@@ -56,6 +58,17 @@ pub struct Call {
     stdin: Option<String>,
 }
 
+/// Where a call's stderr goes.
+#[derive(Clone, Copy, PartialEq)]
+enum Stderr {
+    /// `Ran.err`.
+    Kept,
+    /// `Ran.out`, among stdout's lines.
+    Joined,
+    /// This process's own stderr, as it is written.
+    Shown,
+}
+
 /// What a call left: its exit code (127 when it could not start, 101 when it panicked, as a
 /// program's) and its stdout and stderr, trailing newlines and all.
 pub struct Ran {
@@ -77,15 +90,25 @@ impl Call {
 
     /// Run it, its stdout and its stderr apart.
     pub fn run(self) -> Ran {
-        self.ran(false).unwrap_or_else(unstarted)
+        self.ran(Stderr::Kept).unwrap_or_else(unstarted)
     }
 
     /// Run it, both streams in `out` in the order written: `$(cmd 2>&1)`.
     pub fn run_both(self) -> Ran {
-        self.ran(true).unwrap_or_else(unstarted)
+        self.ran(Stderr::Joined).unwrap_or_else(unstarted)
     }
 
-    fn ran(self, both: bool) -> io::Result<Ran> {
+    /// Run it, its stdout kept and its stderr written to this process's as the verb goes, so a
+    /// call cut short still leaves its lines in the journal: `$(cmd)`.
+    pub fn run_shown(self) -> Ran {
+        self.ran(Stderr::Shown).unwrap_or_else(|e| {
+            let r = unstarted(e);
+            eprint!("{}", r.err);
+            r
+        })
+    }
+
+    fn ran(self, to: Stderr) -> io::Result<Ran> {
         let stdin = match &self.stdin {
             None => File::open("/dev/null")?,
             Some(t) => {
@@ -97,7 +120,11 @@ impl Call {
         };
         let out = scratch()?;
         // One open file for both keeps one offset, so the streams interleave as they were written.
-        let err = if both { out.try_clone()? } else { scratch()? };
+        let err = match to {
+            Stderr::Kept => scratch()?,
+            Stderr::Joined => out.try_clone()?,
+            Stderr::Shown => io::stderr().as_fd().try_clone_to_owned()?.into(),
+        };
         let rc = match stub(self.tool.name) {
             Some(p) => {
                 let mut c = Command::new(p);
@@ -118,7 +145,10 @@ impl Call {
         Ok(Ran {
             rc,
             out: text(out)?,
-            err: if both { String::new() } else { text(err)? },
+            err: match to {
+                Stderr::Kept => text(err)?,
+                Stderr::Joined | Stderr::Shown => String::new(),
+            },
         })
     }
 }
@@ -138,19 +168,16 @@ fn stub(name: &str) -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
-/// An open file with no name, only this process's to read.
+/// An open file in memory, only this process's to read. No directory has to exist or have room for
+/// it: a pass can outlive its TMPDIR, and a call that cannot start reads as a queue with no such item.
 fn scratch() -> io::Result<File> {
-    static N: AtomicU32 = AtomicU32::new(0);
-    let n = N.fetch_add(1, Ordering::Relaxed);
-    let p = std::env::temp_dir().join(format!("fleet-kept.{}.{n}", std::process::id()));
-    let f = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&p)?;
-    std::fs::remove_file(&p)?;
-    Ok(f)
+    const NAME: &CStr = c"fleet-kept";
+    // SAFETY: NAME is a C string for the whole program, and the call keeps no pointer to it.
+    match unsafe { memfd_create(NAME.as_ptr(), MFD_CLOEXEC) } {
+        -1 => Err(io::Error::last_os_error()),
+        // SAFETY: the kernel just opened it for this call, so nothing else owns it.
+        fd => Ok(unsafe { File::from_raw_fd(fd) }),
+    }
 }
 
 fn text(mut f: File) -> io::Result<String> {
@@ -245,6 +272,7 @@ mod tests {
     #[ignore = "run alone by a_call_is_kept_and_the_process_is_as_it_was"]
     fn alone() {
         std::env::set_var("KEPT_OWN", "own");
+        std::env::set_var("TMPDIR", "/no/such/dir");
         let r = TOOL.call(&["7"]).env("KEPT_ONE", "1").stdin("in\n").run();
         assert_eq!(r.rc, 7);
         assert_eq!(r.out, "own 1\nchild\nin\nno newline");
@@ -262,6 +290,10 @@ mod tests {
         let r = TOOL.call(&["panic"]).run();
         assert_eq!(r.rc, 101);
         assert!(r.err.contains("the verb died"), "{}", r.err);
+
+        let r = TOOL.call(&["5"]).env("KEPT_ONE", "shown").run_shown();
+        assert_eq!((r.rc, r.err.as_str()), (5, ""));
+        assert_eq!(r.out, "own shown\nchild\nno newline");
 
         println!("the process's own stdout");
         eprintln!("the process's own stderr");
@@ -282,9 +314,9 @@ mod tests {
         assert!(out.contains("1 passed"), "it ran: {out}");
         assert!(out.contains("the process's own stdout"), "{out}");
         assert!(err.contains("the process's own stderr"), "{err}");
-        assert!(
-            !out.contains("child") && !err.contains("child"),
-            "{out}{err}"
-        );
+        assert!(!out.contains("child"), "{out}");
+        // run_shown's one call wrote its stderr here; the kept ones did not.
+        assert_eq!(err.matches("own err\nchild err\n").count(), 1, "{err}");
+        assert_eq!(err.matches("child").count(), 1, "{err}");
     }
 }

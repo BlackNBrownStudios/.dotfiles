@@ -19,8 +19,7 @@
 //! `validate_slug` is pr-slug.sh's validate_item_slug, which agent-land's bash still names the item
 //! by: tests/unit/pr_slug.bats and the tests here pin the same names, so the two cannot drift.
 
-use super::sys::{item_state, logline, show, split_ref, TOOL};
-use crate::ask::sys::{run, Opt};
+use super::sys::{item_state, last_line, logline, queue, queue_ran, show, split_ref, TOOL};
 use crate::call::say;
 use crate::dispatch::op::{item, text_out, Ops};
 use crate::dispatch::{key_text, shell_text};
@@ -110,7 +109,6 @@ fn file(a: &Ask) -> i32 {
         a.pr.rsplit_once('/').map_or(a.pr.as_str(), |(_, r)| r)
     );
     let words = [
-        "agent-queue",
         "add",
         "--project",
         &project,
@@ -129,17 +127,10 @@ fn file(a: &Ask) -> i32 {
         "--title",
         &title,
     ];
-    let r = run(
-        &words,
-        &Opt {
-            stdin: Some(&task),
-            capture_err: true,
-            env: &[("AGENT_QUEUE_START", "0")],
-            ..Opt::default()
-        },
-    );
+    let add = queue(&words).stdin(&task).env("AGENT_QUEUE_START", "0");
+    let r = queue_ran(add);
     if !r.ok() {
-        let why = super::sys::last_line(&r);
+        let why = last_line(&r);
         say(TOOL, &format!("validate: could not queue {vslug}: {why}"));
         return 1;
     }

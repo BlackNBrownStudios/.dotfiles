@@ -34,7 +34,7 @@ pub fn canary_close_verb(args: &[String]) -> i32 {
         say(TOOL, "canary-close: no item");
         return 2;
     };
-    let raw = sys::read(&["agent-queue", "show", slug, "--json"], None);
+    let raw = sys::queue_read(&["show", slug, "--json"]);
     let it = (raw.ok() && !raw.out.is_empty())
         .then(|| crate::json::parse(&raw.out))
         .flatten();
@@ -85,12 +85,12 @@ fn no_start(slug: &str, out: &str) -> i32 {
 /// A first run that ended outside the model: queued again with its end.
 fn queue_again(slug: &str, end: &str) -> i32 {
     let Some(ends) = ends() else { return 1 };
-    let mut words = vec!["agent-queue", "move", slug, "queued", "--end", end];
+    let mut words = vec!["move", slug, "queued", "--end", end];
     // an UNRATED_ENDS end files itself unrated; a timeout names its cause
     if !ends.unrated_end(end) {
         words.extend(["--cause", end]);
     }
-    let rc = sys::quiet(&words);
+    let rc = sys::queue_quiet(sys::queue(&words));
     if rc == 0 {
         say(
             TOOL,
@@ -114,18 +114,9 @@ fn by_verdict(slug: &str) -> i32 {
     }
     if v.out.trim_end_matches('\n') == "fail" {
         let why = format!("fleet-bench canary verdict {slug} reported fail");
-        sys::shown(&[
-            "agent-queue",
-            "move",
-            slug,
-            "done",
-            "--status",
-            "failed",
-            "--why",
-            &why,
-        ])
+        sys::queue_shown(&["move", slug, "done", "--status", "failed", "--why", &why])
     } else {
-        sys::shown(&["agent-queue", "move", slug, "done", "--status", "ok"])
+        sys::queue_shown(&["move", slug, "done", "--status", "ok"])
     }
 }
 
