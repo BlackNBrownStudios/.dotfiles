@@ -45,7 +45,7 @@ hold() {
 
 teardown() {
   exec 9>&- 2>/dev/null || true
-  # End the pre-push child a cut test left behind (outlives_push).
+  # End the pre-push child a cut test left behind (cut_push).
   [ ! -s "$SANDBOX/child.pid" ] || kill "$(cat "$SANDBOX/child.pid")" 2>/dev/null || true
 }
 
