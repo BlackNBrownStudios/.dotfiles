@@ -49,7 +49,7 @@ DAYLOG_WATCH_LOG="${DAYLOG_WATCH_LOG:-$(store_dir shepherd)/watch.log}" || exit 
 : "${DAYLOG_USAGE_CMD:=agent-usage}"
 : "${DAYLOG_HOLD_CMD:=agent-hold}"
 : "${DAYLOG_UNITY_CMD:=pgrep -cx Unity}"
-: "${DAYLOG_NEEDS_CMD:=hub-figure}"   # hub-core card figures: Needs you (needs_question), Sessions (sessions_*), Done today (done_shipped, done_checks)
+: "${DAYLOG_NEEDS_CMD:=hub-figure}"   # hub-core card figures: Needs you (needs_question), Sessions (sessions_*), Done today (done_headline, done_checks)
 DAYLOG_OUTCOMES_DIR="${DAYLOG_OUTCOMES_DIR:-$(store_dir outcomes)}" || exit 2
 : "${DAYLOG_REFS_DIR:=$HOME/.notes/journal/refs}"
 # mechanism: three of the holder's 5-minute day-log.timer passes; a synced copy of today older than this says so
@@ -166,11 +166,11 @@ gather() (
       v="$($DAYLOG_NEEDS_CMD "sessions_$n" 2>/dev/null)" && sessfig="$(jq -c --arg k "$n" --slurpfile v <(printf '%s\n' "$v") '.[$k] = $v[0]' <<< "$sessfig")"
     done
     echo "$sessfig" > "$tmp/sessions"
-    # Shipped and Checks are the Done today card's (queue items closed today), never this tool's
-    # merged PRs; one that cannot be read is left out and prints "?".
+    # Shipped (the headline) and Checks are the Done today card's (queue items closed today), never
+    # this tool's merged PRs; one that cannot be read is left out and prints "?".
     donefig='{}'
-    for n in shipped checks; do
-      v="$($DAYLOG_NEEDS_CMD "done_$n" 2>/dev/null)" && donefig="$(jq -c --arg k "$n" --slurpfile v <(printf '%s\n' "$v") '.[$k] = $v[0]' <<< "$donefig")"
+    for n in shipped:headline checks:checks; do
+      v="$($DAYLOG_NEEDS_CMD "done_${n#*:}" 2>/dev/null)" && donefig="$(jq -c --arg k "${n%:*}" --slurpfile v <(printf '%s\n' "$v") '.[$k] = $v[0]' <<< "$donefig")"
     done
     echo "$donefig" > "$tmp/done"
   fi
