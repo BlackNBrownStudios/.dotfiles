@@ -778,8 +778,9 @@ plan_tick() {
 }
 
 # tick_landed_phases: each phase landed_phases found still open is ticked with this PR, and its plan's rows close when
-# that was its last phase (close_plan_rows). The PR is merged by now, so a phase it cannot find or tick is a line,
-# never a failed landing; one ticked already (by --plan, or by hand) is left.
+# that was its last phase (close_plan_rows). One the item's close ticked with this PR closes them too: a row the close
+# could not close is said there, not in the close's output. The PR is merged by now, so a phase it cannot find or tick
+# is a line, never a failed landing; one ticked with another PR, or by hand, is left.
 tick_landed_phases() {
   local plan f n hit st name
   [ -n "$land_phases" ] || return 0
@@ -788,11 +789,10 @@ tick_landed_phases() {
     hit=$(plan_phase_list "$f" | jq -r --arg n "$n" '[.[] | select((.n | tostring) == $n)] | if length == 1 then .[0] | .state + "\t" + .name else "?" end' 2>/dev/null) || hit='?'
     if [ "$hit" = '?' ]; then echo "plan: phase $n of $f is not one line there, left as is"; continue; fi
     IFS=$'\t' read -r st name <<<"$hit"
-    [ "$st" = open ] || continue
     if plan_tick "$f" "$name"; then
       echo "plan: ticked phase $n of $f"
       plan=$f close_plan_rows
-    else
+    elif [ "$st" = open ]; then
       echo "plan: could not tick phase $n of $f: agent-land $pr --plan $f --phase \"${name%% *}\""
     fi
   done <<<"$land_phases"

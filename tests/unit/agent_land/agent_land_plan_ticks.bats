@@ -149,6 +149,34 @@ phase_item() {
   assert_output 1
 }
 
+@test "plan tick: the same command run again after the close ticked its line goes on, past no 'unchecked lines' refusal (ar-10505)" {
+  tick_fixture
+  phase_item again 'do the second' "plan: $TP" 'phases: 2'
+  run "$LAND" 42 --item again --plan "$TP" --phase 'P2 second'
+  assert_success
+  run "$LAND" 42 --item again --plan "$TP" --phase 'P2 second'
+  assert_success
+  refute_output --partial 'unchecked lines'
+  run grep -cxF -- '- [x] P2 second (o/r#42)' "$TP"
+  assert_output 1
+  # NEGATIVE CONTROL: a line only another PR ticked is still refused before the merge.
+  printf 'OPEN\n' >"$NOTES_FIXTURE/state"
+  phase_item stale 'do the first'
+  run "$LAND" 42 --item stale --plan "$TP" --phase 'P1 first'
+  assert_failure
+  assert_output --partial '0 unchecked lines start with'
+}
+
+@test "landed_phases: a finished plan's row is answered for in the output, though the item's close ticked the phase (ar-10505)" {
+  tick_fixture
+  printf '%s\n' '# port' 'rows: ar-78' '' '## Phases' '' '- [x] P1 first (#7)' '- [ ] P2 second' >"$TP"
+  phase_item last 'do the second' "plan: $TP" 'phases: 2'
+  run "$LAND" 42 --item last
+  assert_success
+  assert_line "plan: ticked phase 2 of $TP"
+  assert_output --partial 'ar-78'
+}
+
 @test "plan tick: a phase another PR ticked while this one waited is said, never claimed (ar-10505)" {
   tick_fixture
   phase_item other 'do the second'
