@@ -153,7 +153,6 @@ validate_gate() {
     "$(ask_root)" "$it" <<<"$PR_FILES") ||
     fail validate "could not read the ask policy (ask-judge.conf PROMPT), so whether #$pr is critical is unknown"
   IFS=$'\t' read -r lv ev <<<"$out"
-  # The human's yes stands in for a second agent's review.
   if [ "$lv" = human ]; then out=$(queue_op protected-gate --remote "$remote" --item "$item" --project "$(jq -r '.project // ""' <<<"$it")" -- "$ev") || fail protected "$out"; echo "$out"; return; fi
   why="critical: $ev"
   if [ "$lv" != critical ]; then
