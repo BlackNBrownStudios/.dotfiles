@@ -87,15 +87,10 @@ pub(super) fn split(s: &str) -> impl Iterator<Item = &str> {
     s.split(' ').filter(move |_| !s.is_empty())
 }
 
-/// `.a.b` on a row.
-fn dig<'a>(v: &'a Value, path: &[&str]) -> &'a Value {
-    path.iter().fold(v, |v, k| v.at(k))
-}
-
 /// The sum of the value at `path` over the rows, a missing value 0.
 pub(super) fn tot(rows: &[&Value], path: &[&str]) -> f64 {
     rows.iter()
-        .map(|r| dig(r, path).as_f64().unwrap_or(0.0))
+        .map(|r| r.dig(path).as_f64().unwrap_or(0.0))
         .fold(0.0, |a, b| a + b)
 }
 
@@ -463,7 +458,7 @@ impl Rows {
         let ks: Vec<&Value> = kw.iter().filter_map(|r| self.outcome(&r.row)).collect();
         let passed = kw.iter().filter(|r| r.pass == Value::Bool(true)).count();
         let turns: Vec<f64> = (ks.iter())
-            .filter_map(|r| dig(r, &["activity", "api_messages"]).as_f64())
+            .filter_map(|r| r.dig(&["activity", "api_messages"]).as_f64())
             .collect();
         let per_task = |a: f64| ratio(a, ks.len() as f64);
         vec![
@@ -500,7 +495,7 @@ impl Rows {
         let numeric = |p: &'static [&'static str]| -> Vec<&Value> {
             tw.iter()
                 .copied()
-                .filter(|r| dig(r, p).as_f64().is_some())
+                .filter(|r| r.dig(p).as_f64().is_some())
                 .collect()
         };
         let (tp, ts) = (
@@ -512,7 +507,7 @@ impl Rows {
         let hand = |k: &str| {
             median(
                 (tw.iter())
-                    .flat_map(|r| dig(r, &["hand_to_compact", k]).items())
+                    .flat_map(|r| r.dig(&["hand_to_compact", k]).items())
                     .collect(),
             )
         };

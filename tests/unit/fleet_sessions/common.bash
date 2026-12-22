@@ -55,8 +55,8 @@ case "$1" in
   *) exit 2 ;;
 esac
 SS
-  # The repo's agent-queue, run by its path so its libs resolve: every pass reads the queue, a runner
-  # has none on PATH, and a read that fails is unreadable (ar-2839). A test may overwrite this file.
+  # The repo's agent-queue, run by its path so its libs resolve: close --self and the item views run it by
+  # name (a pass reads the queue in process), and a runner has none on PATH. A test may overwrite this file.
   printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$REPO_ROOT/.local/bin/agent-queue" > "$SANDBOX/bin/agent-queue"
   chmod +x "$SANDBOX/bin/agent-queue"
   export AGENT_QUEUE_DIR="$HOME/.agent/queue"
@@ -235,29 +235,29 @@ empty_submodule_fixture() {
   panel "$EMPTY_WT" "$SANDBOX/plan.md"
 }
 
-# interrupt_pass <signal>: start a pass whose agent-queue read hangs, send <signal> to the
+# interrupt_pass <signal>: start a pass whose agent-panel read hangs, send <signal> to the
 # fleet-sessions pid alone (a caller forwarding it, or `timeout`), and check the pass ends with
 # every process it started and leaves no scratch dir (nc-42).
 interrupt_pass() {
   mkfifo "$SANDBOX/ready"
   mkdir -p "$SANDBOX/tmp"
-  printf '#!/usr/bin/env bash\necho $$ > "$SANDBOX/queue.pid"\necho started > "$SANDBOX/ready"\nexec sleep 300\n' \
-    > "$SANDBOX/bin/agent-queue"
-  chmod +x "$SANDBOX/bin/agent-queue"
+  printf '#!/usr/bin/env bash\necho $$ > "$SANDBOX/panel.pid"\necho started > "$SANDBOX/ready"\nexec sleep 300\n' \
+    > "$SANDBOX/bin/agent-panel"
+  chmod +x "$SANDBOX/bin/agent-panel"
   export SANDBOX
   # A job of a non-interactive shell starts with SIGINT ignored, which bash cannot trap; reset it.
   env --default-signal=INT TMPDIR="$SANDBOX/tmp" "$REPO_ROOT/.local/bin/fleet-sessions" --json \
     > "$SANDBOX/out" 2> "$SANDBOX/err" 3>&- &
-  local main=$! queue group
+  local main=$! panel group
   LIVE_PIDS="$main"
   # the stand-in writing the fifo is the event that the pass is inside collect
-  timeout 20 cat "$SANDBOX/ready" >/dev/null || fail 'the pass never reached agent-queue'
-  queue="$(cat "$SANDBOX/queue.pid")"
-  group="$(ps -o pgid= -p "$queue" | tr -d ' ')"
-  LIVE_PIDS="$main $queue"   # teardown kills these, pass or fail
+  timeout 20 cat "$SANDBOX/ready" >/dev/null || fail 'the pass never reached agent-panel'
+  panel="$(cat "$SANDBOX/panel.pid")"
+  group="$(ps -o pgid= -p "$panel" | tr -d ' ')"
+  LIVE_PIDS="$main $panel"   # teardown kills these, pass or fail
   kill -"$1" "$main"
   timeout 20 tail --pid="$main" -f /dev/null || fail "fleet-sessions ran on after SIG$1"
-  timeout 20 tail --pid="$queue" -f /dev/null || fail "agent-queue outlived the pass after SIG$1"
+  timeout 20 tail --pid="$panel" -f /dev/null || fail "agent-panel outlived the pass after SIG$1"
   # every process of the pass, not only the stand-in: its subshells and process substitutions
   run pgrep -g "$group"
   assert_failure

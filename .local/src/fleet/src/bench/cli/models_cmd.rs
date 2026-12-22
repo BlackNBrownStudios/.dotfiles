@@ -21,7 +21,7 @@
 //!   mode takes it.
 
 use super::{flags_only, moved, need, print, stdin_value, text_of, whole, Fail};
-use crate::bench::{board, live, models, outcomes, unrecorded};
+use crate::bench::{board, live, models, unrecorded};
 use crate::call::Call;
 use crate::json::{self, Value};
 use crate::runtypes::RunTypes;
@@ -88,7 +88,7 @@ fn run(c: &Call) -> Result<i32, Fail> {
 
 /// A file's whole text, empty when it cannot be read (a log or void list that is not there).
 fn text_or_empty(c: &Call, flag: &str) -> Result<String, Fail> {
-    Ok(outcomes::read(Path::new(need(c, flag)?)).unwrap_or_default())
+    Ok(crate::outcomes::read(Path::new(need(c, flag)?)).unwrap_or_default())
 }
 
 /// The first value of a file, `{}` when it holds none or a false one (`$x[0] // {}`).

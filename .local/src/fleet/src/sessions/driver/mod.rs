@@ -103,9 +103,9 @@ pub fn run(cfg: &Cfg, mode: Mode) -> Result<i32, String> {
     let started = now();
     let timer = (mode == Mode::Tick).then(Timer::start).flatten();
     let scratch = Scratch::new()?;
-    signals::catch();
+    signals::catch(&[signals::SIGHUP, signals::SIGINT, signals::SIGTERM]);
     let done = pass(cfg, mode, &scratch.0, started);
-    let signal = signals::received();
+    let signal = signals::caught();
     if let Some(t) = &timer {
         // The run that times out is the one whose stages matter, so it is summed too (ar-8456).
         t.summary(signal.map_or("took", |_| "was stopped after"));
@@ -118,7 +118,7 @@ fn pass(cfg: &Cfg, mode: Mode, scratch: &Path, started: i64) -> Result<i32, Stri
     let rows = prof.step("collect", Cpu::Process, || {
         child::collect(&cfg.collect, scratch, mode == Mode::Tick)
     });
-    if signals::received().is_some() {
+    if signals::caught().is_some() {
         return Ok(0);
     }
     // A collect that failed built no rows, which is no fact about any session: every row is blind,
@@ -256,7 +256,7 @@ fn tick_rows(cfg: &Cfg, scratch: &Path, started: i64, rows: &str, prof: &Prof) -
         std::fs::write(&cells, text).map_err(|e| format!("{}: {e}", cells.display()))
     });
     // A signal ends the tick at the next step, so nothing is built from a child it killed.
-    if signals::received().is_some() {
+    if signals::caught().is_some() {
         return 0;
     }
     // A moved lease ends the tick: another machine's pass owns the ledger now.
@@ -278,7 +278,7 @@ fn tick_rows(cfg: &Cfg, scratch: &Path, started: i64, rows: &str, prof: &Prof) -
     prof.step("write_state", Cpu::Process, || {
         write::state(cfg, scratch, started, rows, &eta, false)
     });
-    if signals::received().is_some() {
+    if signals::caught().is_some() {
         return 0;
     }
     match &cfg.browsers {

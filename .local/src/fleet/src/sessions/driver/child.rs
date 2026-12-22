@@ -63,7 +63,7 @@ pub(super) fn collect(
     let group = child.id();
     signals::end_on_signal(group as i32);
     let status = child.wait().map_err(said)?;
-    if signals::received().is_some() {
+    if signals::caught().is_some() {
         reap_group(group);
     }
     signals::release_group();

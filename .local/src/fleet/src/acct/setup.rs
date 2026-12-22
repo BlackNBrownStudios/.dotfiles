@@ -44,7 +44,7 @@ impl Tmp {
     }
     /// A child just ended: an interrupt the terminal sent it was ours too, so end the run.
     fn checkpoint(&self) {
-        if signals::received().is_some() {
+        if signals::caught().is_some() {
             let _ = fs::remove_dir_all(&self.0);
             std::process::exit(130);
         }
@@ -378,7 +378,7 @@ pub fn setup_token(c: &Ctx, args: &[String]) -> i32 {
             a => want = a.to_string(),
         }
     }
-    signals::catch();
+    signals::catch(&[signals::SIGHUP, signals::SIGINT, signals::SIGTERM]);
     if let Some(why) = unready() {
         eprintln!("claude-acct setup-token: {why}");
         return 1;
@@ -400,7 +400,7 @@ pub fn setup_token(c: &Ctx, args: &[String]) -> i32 {
     let mut fail = 0;
     // An interrupt outside a child (rbw's read-back, between accounts) ends the run here, once
     // setup_one has removed its scratch dir, before the next account opens a browser.
-    let stop = || signals::received().is_some();
+    let stop = || signals::caught().is_some();
     for (n, dir) in c.accounts() {
         if stop() {
             break;

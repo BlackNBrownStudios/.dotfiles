@@ -6,7 +6,7 @@
 
 use super::{conf, io};
 use crate::ask::sys::{run, Opt};
-use crate::bench::{board, outcomes, review};
+use crate::bench::{board, review};
 use crate::json::{self, Value};
 use crate::moved::NoMove;
 use crate::signals;
@@ -53,8 +53,8 @@ fn ci_rows(ci: &Path) -> Result<Vec<Value>, String> {
 
 /// The newest outcome row of each session, by session id.
 fn newest_outcomes() -> Result<Vec<Value>, String> {
-    let files = outcomes::files(&conf::outcomes_dir()?)?;
-    outcomes::newest(&files, None)?
+    let files = crate::outcomes::files(&conf::outcomes_dir()?)?;
+    crate::outcomes::newest(&files, None)?
         .values()
         .map(|t| json::parse(t).ok_or_else(|| format!("an outcome row is no JSON: {t}")))
         .collect()
@@ -77,10 +77,10 @@ fn outcome(verdict: &str, words: &str) {
     crate::proof::outcome(&crate::proof::Env::from_env(), &name, verdict, words, &[]);
 }
 
-/// The shell's exit for a run a signal ended, None while none did: the loop stops at the next PR
-/// and the keep_newest guard runs as it returns.
+/// The shell's exit for a run a signal ended, None while none did: the loop stops at the next PR and
+/// the keep_newest guard runs as it returns (bash's exit trap).
 fn signalled() -> Option<i32> {
-    signals::received().map(|n| 128 + n)
+    signals::caught().map(|n| 128 + n)
 }
 
 /// keep_newest, however the review ends: a recount leaves two lines for a PR until it runs.
@@ -346,7 +346,7 @@ pub fn review(args: &[String]) -> i32 {
     let (tally, hold) = if new.is_empty() {
         (Tally::default(), t)
     } else {
-        signals::catch();
+        signals::catch(&[signals::SIGHUP, signals::SIGINT, signals::SIGTERM]);
         let _keep = KeepNewest {
             ci: &ci,
             moved: &moved,

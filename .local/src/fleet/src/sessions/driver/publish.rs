@@ -26,7 +26,7 @@ pub fn all(state: &Path) {
     let Some(doc) = doc else { return };
     tmux(&doc);
     // A signal ends the publish before the slow pushes.
-    if held && signals::received().is_none() {
+    if held && signals::caught().is_none() {
         workers(state, &doc);
     }
 }

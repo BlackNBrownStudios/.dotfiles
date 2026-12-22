@@ -70,7 +70,7 @@ fn replace(
     let text = document(cfg, scratch, started, json, eta)
         .map_err(|e| format!("could not build {}: {e}", file.display()))?;
     // A signal killed whatever child was running, so what was just built is not the fleet.
-    if signals::received().is_some() {
+    if signals::caught().is_some() {
         return Ok(None);
     }
     swap(dir, file, &text, started)

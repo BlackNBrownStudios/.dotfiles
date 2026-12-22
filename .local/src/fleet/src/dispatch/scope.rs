@@ -10,12 +10,12 @@
 
 use super::sys::{forge_pr, is_repo_ref, last_line, logline, pr_dir, ref_forge, split_ref};
 use crate::ask::scope::{with_tag, TAG};
-use crate::ask::sys::{run, Opt};
 use crate::call::need;
 use crate::dispatch::key_text;
 use crate::dispatch::op::{item, line, Ops};
 use crate::dispatch::pace::has_tag;
 use crate::json::Value;
+use agent_core::forge::remote::origin_repo;
 
 /// The item's tags with `needs:workflow-scope` added when its PR changes a workflow and the tag is
 /// not there yet; None otherwise, a Forgejo PR included (the scope is a gh token's).
@@ -60,19 +60,6 @@ pub fn workflow_scope(it: &Value, pr: &str) -> Option<String> {
         return None;
     }
     with_tag(&key_text(it, "tags"))
-}
-
-/// The owner/repo of `dir`'s origin, empty when it has none (or `dir` is no checkout).
-fn origin_repo(dir: &str) -> String {
-    let dir = if dir.is_empty() { "/nonexistent" } else { dir };
-    let r = run(
-        &["git", "-C", dir, "remote", "get-url", "origin"],
-        &Opt::quiet(),
-    );
-    if !r.ok() {
-        return String::new();
-    }
-    agent_core::forge::remote::url_repo(r.out.trim())
 }
 
 pub(crate) const OPS: &Ops = &[("workflow-scope", &["--pr"], 0, |c| {
