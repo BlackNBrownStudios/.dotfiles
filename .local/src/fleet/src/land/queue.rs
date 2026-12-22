@@ -12,7 +12,8 @@
 //!   a `--merge` (foreign_merge's, or a train's): the queue squashes by its rule and would flatten the
 //!   parent that `--merge` keeps. A failed enqueue is 1 whatever gh exits; only the wait's conflict is 3.
 //!   `--handoff S`, from a dispatched session's landing: the wait exits 6 at S seconds with the PR
-//!   still queued, and the bash hands the item off.
+//!   still queued, and the bash hands the item off. `--since T` is the landing's first enqueue: a second
+//!   run after a refused handoff passes the same one, so it still reads that entry's run and removal.
 //! - `pr-queue-wait -- HEAD SINCE`: the enqueued PR's wait (`wait`, whose doc keeps the verdicts).
 //! - `pr-dequeue`: a PR in its base's merge queue taken out of it (`dequeue`).
 //! - `pr-queued-id`: the PR's node id when it is OPEN and queued, nothing when not (`queued_id`).
@@ -55,7 +56,15 @@ pub(super) fn takes(op: &str, k: &str) -> bool {
     let wait = PR_FLAGS.contains(&k) || STAMP_FLAGS.contains(&k) || k == "--wait" || k == "--poll";
     match op {
         "pr-merge" => {
-            wait || ["--method", "--queue", "--cross", "--admin", "--handoff"].contains(&k)
+            wait || [
+                "--method",
+                "--queue",
+                "--cross",
+                "--admin",
+                "--handoff",
+                "--since",
+            ]
+            .contains(&k)
         }
         "pr-queue-wait" => wait,
         "pr-dequeue" | "pr-queued-id" => PR_FLAGS.contains(&k) || k == "--base",
@@ -690,10 +699,10 @@ fn merge(c: &Call, pr: &Pr, head: &str) -> Result<i32, String> {
             eprintln!("#{n} must land as a merge commit, and {base}'s merge queue squashes every PR: a merge-commit landing goes by the human's --admin");
             return Ok(NO_ANSWER);
         }
-        // The enqueue time, less 2 min of clock skew: a removal event older than it is an earlier
+        // The first enqueue's time, less 2 min of clock skew: a removal event older than it is an earlier
         // entry's. A re-run on a PR already queued goes straight to the wait: gh pr merge says it is
         // queued, exit 0.
-        let since = crate::clock::utc_z(crate::clock::now_f64() as i64 - 120);
+        let since = crate::clock::utc_z(whole::<i64>(c, "--since")? - 120);
         a.extend(strs(&["--auto", "--match-head-commit", head]));
         if let Err(out) = gh_text(&a, pr) {
             return Ok(failed(out));
@@ -1101,6 +1110,7 @@ mod tests {
         assert!(takes("pr-merge", "--queue") && takes("pr-merge", "--pr-ref"));
         assert!(!takes("pr-queue-wait", "--queue"));
         assert!(takes("pr-merge", "--handoff") && !takes("pr-queue-wait", "--handoff"));
+        assert!(takes("pr-merge", "--since") && !takes("pr-queue-wait", "--since"));
         assert!(!takes("pr-dequeue", "--wait"));
         assert!(!takes("queue-stall-stamp", "--pr"));
         let c = Call::parse(&strs(&["pr-dequeue", "--", "x"]), &[]).unwrap();

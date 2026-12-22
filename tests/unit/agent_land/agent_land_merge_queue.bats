@@ -293,7 +293,7 @@ MANUAL='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timeline
 
 @test "a date with neither -d nor -r (BSD or worse) still enqueues: the store computes SINCE, so an old removal event is not this entry's (ar-9118)" {
   queue_base
-  # A date that understands neither -d nor -r: the enqueue time no longer comes from date.
+  # A date that understands neither -d nor -r: it gives only the epoch, and the store makes SINCE from it.
   cat >"$SANDBOX/bin/date" <<'EOF'
 #!/bin/sh
 # Rejects -d and -r; anything else passes to the real date.
@@ -532,6 +532,41 @@ late_queue() {
   assert_line 'landed #42'
   run grep -c . "$SANDBOX/handoff.log"
   assert_output 1
+}
+
+# The second run took a new enqueue time, so the first entry's run and removal read as an earlier landing's.
+@test "after a refused merge queue handoff the wait still reads the first enqueue's removal and red run (ar-11411)" {
+  item ship
+  handoff_stub 2
+  late_queue
+  # The epoch the landing first reads is the enqueue's; every later read is an hour on.
+  cat >"$SANDBOX/bin/date" <<'STUB'
+#!/usr/bin/env bash
+if [ "$*" = +%s ] && [ -e "$SANDBOX/handoff.log" ]; then echo $(($(/bin/date +%s) + 3600)); exit 0; fi
+exec /bin/date "$@"
+STUB
+  chmod +x "$SANDBOX/bin/date"
+  export SANDBOX
+  local at gone
+  at=$(/bin/date -u +%FT%TZ)
+  gone='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelineItems":{"nodes":[{"reason":"failed status checks","createdAt":"'$at'"}]}}'
+  printf '%s\n' "$IN_QUEUE" "$gone" "$gone" >"$NOTES_FIXTURE/queue.seq"
+  echo '[{"databaseId":9,"headBranch":"gh-readonly-queue/main/pr-42-abc","status":"completed","conclusion":"failure","createdAt":"'$at'"}]' >"$NOTES_FIXTURE/queue.runs"
+  echo 'bats (3)' >"$NOTES_FIXTURE/queue.jobs"
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=4 run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 left main's merge queue unmerged (failed status checks; run 9, failed: bats (3))"
+}
+
+@test "a --partial landing's merge queue wait past HANDOFF_AFTER waits on, so its merge records partial: yes (ar-11411)" {
+  item ship
+  handoff_stub 0
+  late_queue
+  printf '%s\n' "$IN_QUEUE" "$IN_QUEUE" >"$NOTES_FIXTURE/queue.seq"
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=4 run "$LAND" 42 --item ship --partial
+  assert_success
+  [ ! -e "$SANDBOX/handoff.log" ]
+  assert_equal "$(agent-queue show ship --json | jq -r .partial)" yes
 }
 
 @test "NEGATIVE CONTROL: a hand session's merge queue wait past HANDOFF_AFTER is never handed off (ar-11411)" {

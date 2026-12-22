@@ -433,7 +433,8 @@ own_parked_pr() {
 # one a pass, so a backlog of green PRs (11 on 2026-11-12) adds one unit a pass while the load reads under the pace,
 # never all at once. Held, it returns 0 and says why: the PR stays parked with no lander, and the next pass asks
 # again. Under this machine's load with a fleet worker open (remote_open), it returns 1 with no stamp instead, so
-# a lander placed on that worker lands it now, as machine_here_why lets any session start there.
+# a lander placed on that worker lands it now, as machine_here_why lets any session start there. settle_item also calls
+# it for a handed-off item whose PR merged, <head> its merge commit: agent-land then only records, and it waits out the load.
 headless_land() {
   local slug=$1 it=$2 pr=$3 head=$4 unit="fleet-land-$1" stamp host why fj plan=()
   [[ "$pr" == */*#* ]] && [ -z "$(jq -r '.partial // ""' <<<"$it")" ] || return 1
@@ -449,7 +450,7 @@ headless_land() {
   fi
   # This machine's load with a worker open: a lander placed there lands it now, as before (machine_here_why). The
   # reap runs before pass_room's probe_hosts, so the workers are probed here, once a reap, only when the load holds.
-  if ! why=$(stage_held dispatch) && why=$(machine_why) && [ -n "$why" ] &&
+  if ! why=$(stage_held dispatch) && why=$(machine_why) && [ -n "$why" ] && [ -z "$(jq -r '.merged // ""' <<<"$it")" ] &&
     { [ "${#HOST_PROBE[@]}" -gt 0 ] || probe_hosts; } && remote_open; then
     logline "queue item $slug: PR $pr green at ${head:0:12} goes to a lander on an open worker, not headless here: $why"
     return 1

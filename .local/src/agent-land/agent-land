@@ -486,7 +486,7 @@ CATCHUP_WAITS=1 CATCHUP_OVERLAP_WAITS=3 before_waits=0
 LANDING_TRAILER='Landing: agent-land'
 
 LAND_ARGV=("$@") LAND_T0=$SECONDS LAND_SRC=$(land_src_sum)
-stub='' canon='' pr='' sup='' sup_ref='' repo='' repo_from='' merged='' plan='' phase='' item="${AGENT_QUEUE_ITEM:-}" prior_open=${AGENT_LAND_PRIOR_OPEN:-} dry=0 partial=0 method=--squash admin=() outage=0 ran_checks='' verdict='' vnote=''
+stub='' canon='' pr='' sup='' sup_ref='' repo='' repo_from='' enqueued='' merged='' plan='' phase='' item="${AGENT_QUEUE_ITEM:-}" prior_open=${AGENT_LAND_PRIOR_OPEN:-} dry=0 partial=0 method=--squash admin=() outage=0 ran_checks='' verdict='' vnote=''
 implied=${item:+'$AGENT_QUEUE_ITEM'}
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -842,13 +842,14 @@ else
   red_main_gate
   foreign_merge
   # The queue wait is one op, so wait_handoff cannot run on each poll: the op exits 6 at HANDOFF_AFTER, still queued. A handoff
-  # that is refused is asked once, so the second run has no --handoff: queued already, it waits for the merge, a removal or the cap.
+  # that is refused is asked once, so the second run has no --handoff: queued already, it waits for the merge, a removal or the cap, reading its entry from the first
+  # run's --since. A --partial landing waits on: handed off, its PR would merge with partial: unset (mark_partial), and reap would close the item.
   while :; do
-    rc=0
-    mf=(--method "$method" --wait "$CHECKS_WAIT_TIMEOUT" --poll "$QUEUE_POLL" --item "${item-}" --busy "$QUEUE_BUSY" --tries "$QUEUE_TRIES" "${admin[@]}")
+    rc=0 enqueued=${enqueued:-$(date +%s)}
+    mf=(--method "$method" --since "$enqueued" --wait "$CHECKS_WAIT_TIMEOUT" --poll "$QUEUE_POLL" --item "${item-}" --busy "$QUEUE_BUSY" --tries "$QUEUE_TRIES" "${admin[@]}")
     ! queue_base || mf+=(--queue)
     [ "$cross" != true ] || mf+=(--cross)
-    ! handoff_armed || mf+=(--handoff "$((HANDOFF_AFTER - $(land_waited)))")
+    [ "$partial" -eq 1 ] || ! handoff_armed || mf+=(--handoff "$((HANDOFF_AFTER - $(land_waited)))")
     # The op's progress (its stdout) goes to the terminal; its verdict (stderr) is what out keeps.
     out=$(queue_op pr-merge "${mf[@]}" -- "$head" 3>&2 2>&1 1>&3 3>&-) || rc=$?
     [ "$rc" -eq 6 ] || break
