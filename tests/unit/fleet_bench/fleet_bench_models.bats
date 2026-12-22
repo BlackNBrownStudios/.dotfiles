@@ -297,7 +297,7 @@ esac'
   sources_fixture
   sed -i 's/^ {"name":"reserve"/ {"name":"agy","kind":"agy","dir":"gemini","email":"","week_used":7,"usd_max":null,"parent":null},\n&/' "$SANDBOX/bin/status-stub"
   echo '{"harnesses":{"agy":{"source":"agy"}}}' > "$BENCH_HARNESSES"
-  # so_agy_rows leaves cost_usd null today: agy reports no cost and harnesses.json has no agy prices
+  # an agy row leaves cost_usd null today: agy reports no cost and harnesses.json has no agy prices
   out_row game '{session_id: "a1", harness: "agy", updated_epoch: ($t - 3600), tokens_total: 40, cost_usd: null}'
   echo '{"slug":"m","agent":"agy","status":"ok","pr":"o/r#11","outcome":"landed"}' > "$ITEMS"
   run "$SUBJECT" sources --json

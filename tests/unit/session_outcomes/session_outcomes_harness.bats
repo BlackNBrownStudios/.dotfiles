@@ -6,11 +6,17 @@
 load 'common'
 
 # ── opencode sessions and gateway cost ───────────────────────────────────────
+# proj_map -- a registry that knows only /w/proj: any other directory is unregistered.
+proj_map() {
+  export PROJECT_MAP_FILE="$SANDBOX/map.json"
+  jq -n '{paths: {"/w/proj": "proj"}}' > "$PROJECT_MAP_FILE"
+}
+
 # oc_db -- an opencode DB as 2.1.4 writes it, the columns this reads: a root session that stopped
 # at $STOP with a child subagent, and one `gh pr create` that printed #10 beside a `gh pr view` of #99.
 oc_db() {
-  export SO_OPENCODE_DB="$SANDBOX/opencode.db" SO_PROJECT_LIB="$SANDBOX/project-name.sh"
-  echo 'resolve_project_name() { basename "$1"; }' > "$SO_PROJECT_LIB"
+  export SO_OPENCODE_DB="$SANDBOX/opencode.db"
+  proj_map
   local stop_ms=$((STOP * 1000)) create view
   create=$(jq -cn '{content: [{type: "tool", name: "bash", state: {status: "completed", input: {command: "gh pr create --fill"}, content: [{type: "text", text: "https://github.com/o/r/pull/10\n"}]}}]}')
   view=$(jq -cn '{content: [{type: "tool", name: "bash", state: {status: "completed", input: {command: "gh pr view 99"}, content: [{type: "text", text: "https://github.com/o/r/pull/99"}]}}]}')
@@ -24,19 +30,11 @@ INSERT INTO session_message VALUES ('ses_child', 'assistant', '$view');
 EOF
 }
 
-# real_resolver -- the shipped project-name.sh over a registry that knows only /w/proj, and an
-# unregistered git clone at $SANDBOX/w/<name>: the reader files by the resolver alone.
-real_resolver() {
-  export SO_PROJECT_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh" PROJECT_MAP_FILE="$SANDBOX/map.json"
-  jq -n '{paths: {"/w/proj": "proj"}}' > "$PROJECT_MAP_FILE"
-  git init -q "$SANDBOX/w/$1"
-}
-
 # cx_rollouts -- Codex rollout files as 0.164 writes them: a root exec session in /w/proj that ran
 # 600s to $STOP, a `gh pr create` that printed #12 beside a `gh pr view` of #99, and a subagent rollout.
 cx_rollouts() {
-  export SO_CODEX_SESSIONS="$SANDBOX/.codex/sessions" SO_PROJECT_LIB="$SANDBOX/project-name.sh"
-  echo 'resolve_project_name() { basename "$1"; }' > "$SO_PROJECT_LIB"
+  export SO_CODEX_SESSIONS="$SANDBOX/.codex/sessions"
+  proj_map
   mkdir -p "$SO_CODEX_SESSIONS/2026/10/19"
   local t0 t1 d="$SO_CODEX_SESSIONS/2026/10/19"
   t0=$(date -u -d "@$((STOP - 600))" +%Y-%m-%dT%H:%M:%S.000Z); t1=$(date -u -d "@$STOP" +%Y-%m-%dT%H:%M:%S.500Z)
@@ -64,8 +62,8 @@ cx_rollouts() {
 # "3 files changed" and a PR create, a grep whose output looks like a commit, a FileChange item with its
 # apply_patch call (one edit, not two), plus a subagent that ran one failing command.
 cx_item_rollouts() {
-  export SO_CODEX_SESSIONS="$SANDBOX/.codex/sessions" SO_PROJECT_LIB="$SANDBOX/project-name.sh"
-  echo 'resolve_project_name() { basename "$1"; }' > "$SO_PROJECT_LIB"
+  export SO_CODEX_SESSIONS="$SANDBOX/.codex/sessions"
+  proj_map
   local d="$SO_CODEX_SESSIONS/2026/10/19" t0 t1 t2
   mkdir -p "$d"
   t0=$(date -u -d "@$((STOP - 600))" +%Y-%m-%dT%H:%M:%S.000Z); t1=$(date -u -d "@$((STOP - 300))" +%Y-%m-%dT%H:%M:%S.000Z)
@@ -145,7 +143,7 @@ gw_ready() {
 
 @test "an opencode session in a repo the registry does not know files under _unscoped; a known one keeps its project" {
   oc_db
-  real_resolver bnb-agents
+  git init -q "$SANDBOX/w/bnb-agents"
   sqlite3 "$SO_OPENCODE_DB" "INSERT INTO session_v2 VALUES ('ses_stray', NULL, '$SANDBOX/w/bnb-agents', 'smoke', NULL, 0, 0.1, 1, 1, 0, 0, 0, $(( (STOP - 120) * 1000 )), $(( (STOP - 60) * 1000 )));"
   run "$SUBJECT" run
   assert_success
@@ -386,7 +384,7 @@ STUB
 
 @test "a codex session in a repo the registry does not know files under _unscoped, never a stray key the doctor fails" {
   cx_rollouts
-  real_resolver qmk_firmware
+  git init -q "$SANDBOX/w/qmk_firmware"
   local t0
   t0=$(date -u -d "@$((STOP - 60))" +%Y-%m-%dT%H:%M:%S.000Z)
   jq -cn --arg t0 "$t0" --arg cwd "$SANDBOX/w/qmk_firmware" '
