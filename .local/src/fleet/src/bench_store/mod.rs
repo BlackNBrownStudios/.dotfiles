@@ -160,6 +160,7 @@ mod tests {
             assert!(!is_fact(bad), "{bad:?}");
         }
     }
+
     #[test]
     fn a_response_is_one_line_in_key_order_and_a_bad_one_is_refused() {
         let s = crate::test_util::Scratch::new("bench-store-respond");

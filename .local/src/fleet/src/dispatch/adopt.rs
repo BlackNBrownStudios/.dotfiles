@@ -8,7 +8,8 @@
 //! is the same PR sooner, and pr-blocked tripped on it with nobody to own it (ar-9893).
 //!
 //! It reads the PRs from the bench store's report (bench_store::prs), which the probe that tripped the
-//! watch wrote, and files no owner for one its forge no longer reads as open.
+//! watch wrote, and files no owner for one its forge no longer reads as open or one a live item has
+//! come to own since (unowned).
 //!
 //! A GitHub PR, or a Forgejo one, which fleet-bench names host/owner/repo#N: its item records the
 //! bare owner/repo#N, as every Forgejo item does (ar-9902). A PR on neither forge is left alone. A
@@ -236,7 +237,7 @@ fn adopt(cx: &Ctx, pr: &Pr) -> bool {
         return false;
     };
     let slug = pr_item_slug(repo, n);
-    if !item_state(&slug).is_empty() {
+    if !item_state(&slug).is_empty() || !unowned(&rf, class) {
         return false;
     }
     if cx.dry {
@@ -278,6 +279,22 @@ fn adopt(cx: &Ctx, pr: &Pr) -> bool {
     );
     println!("adopted {rf} as {slug} ({label})");
     true
+}
+
+/// No live queue item owns PR `rf` now, by the queue's own rule (`owner-check`, a land step counted as
+/// `fleet-bench prs` counts it): the report can be hours old, and a session may have taken the PR
+/// under another slug since. A queue that cannot be read is no yes; the next probe tries again.
+fn unowned(rf: &str, class: &str) -> bool {
+    let r = sys::queue_read(&["owner-check", "--land-steps", "--pr", rf]);
+    if r.ok() {
+        return true;
+    }
+    let why = r.out.split('\t').nth(1).map_or_else(
+        || format!("its owner could not be read ({})", last_line(&r)),
+        |slug| format!("{slug} owns it since the report"),
+    );
+    logline(&format!("adopt-prs: PR {rf} is {class}, but {why}"));
+    false
 }
 
 /// The project a worker covers that holds PR `rf`'s repo; None, with the log line saying why, for a

@@ -2,7 +2,7 @@
 //!
 //! - `pass MODE` (rows, json, write, tick, close): one pass and what MODE does with its rows. It
 //!   takes every flag of `collect` (`cli/collect_cmd.rs`), which it runs as a child, and then
-//!   `--takeovers` TAKEOVERS, `--order` BUCKET_ORDER, `--progress` BUCKET_IN_PROGRESS,
+//!   `--bench` FLEET_BENCH, `--takeovers` TAKEOVERS, `--order` BUCKET_ORDER, `--progress` BUCKET_IN_PROGRESS,
 //!   `--overdue-floor` FLEET_OVERDUE_MIN, `--idle-close`, `--chat-close-h`, `--keep-hand-open` (the
 //!   close verdict's settings, src/sessions/close.rs), and `--browser-proc`, `--browser-root`,
 //!   `--browser-idle-min`, `--browser-cap`, `--browser-grace-min` (the entry's AGENT_BROWSER_*).
@@ -23,6 +23,7 @@ use crate::json::{self, Value};
 
 /// The flags `pass` reads itself; `collect` takes every other one `pass` was given.
 const OWN_FLAGS: &[&str] = &[
+    "--bench",
     "--takeovers",
     "--order",
     "--progress",

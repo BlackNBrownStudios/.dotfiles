@@ -202,7 +202,7 @@ apply_remotes() {
 # tracked one and the last match wins, so the shepherd logs go back to union after `shepherd/*`, its orders to a text merge.
 lease_attrs() {
   printf '%s\n' 'shepherd/* merge=lease' 'shepherd/.* merge=lease' \
-    'dispatch/headroom.json merge=lease' 'dispatch/idle merge=lease' 'bench/*.last merge=lease' 'quarantine/* merge=lease' \
+    'dispatch/headroom.json merge=lease' 'dispatch/idle merge=lease' 'bench/*.last merge=lease' 'bench/prs.json merge=lease' 'quarantine/* merge=lease' \
     'bench/chain.*.counts merge=lease' 'bench/chain.*.tsv merge=lease' 'releases/state.json merge=lease' 'prs/sync.json merge=lease' 'pager/* merge=lease' \
     'dispatch/host-miss/* merge=lease' 'dispatch/reap-miss/* merge=lease' \
     'shepherd/*.jsonl merge=union' 'shepherd/*.log merge=union' 'shepherd/log.md merge=union' 'shepherd/orders.md !merge'

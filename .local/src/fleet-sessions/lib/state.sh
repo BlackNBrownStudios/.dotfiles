@@ -6,7 +6,7 @@
 # ledger call and the pass send them.
 ledger_flags() {
   LEDGER_FLAGS=(--ledger "$LEDGER" --closed "$CLOSED" --nudges "$NUDGES" --labels "$LABELS" --state "$STATE_FILE"
-    --bench "${FLEET_BENCH:-fleet-bench}" --panel "${AGENT_PANEL:-agent-panel}" --grace-h "${FLEET_LABEL_GRACE_H:-24}")
+    --panel "${AGENT_PANEL:-agent-panel}" --grace-h "${FLEET_LABEL_GRACE_H:-24}")
 }
 
 # ledger_store <op> [word]... -> `sess_store <op>` over the shepherd ledger and the labels (the fleet crate's
@@ -64,7 +64,7 @@ pass_run() {
     FLEET_HOST="$FLEET_HOST" FLEET_HOSTS_GROUP="$FLEET_HOSTS_GROUP" FLEET_FETCH_SECS="$FLEET_FETCH_SECS" \
     FLEET_SSH_TIMEOUT="$FLEET_SSH_TIMEOUT" FLEET_GATE_LOGS="${FLEET_GATE_LOGS-}" health_store pass \
     --bucket-idle-min "$FLEET_IDLE_MIN" --stale-min "$FLEET_SHELL_STALE_MIN" --hung "$HUNG_REASON" --ended "$ENDED_REASON" \
-    --canary "${CANARY_SLUG_RE:-}" "${LEDGER_FLAGS[@]}" \
+    --canary "${CANARY_SLUG_RE:-}" "${LEDGER_FLAGS[@]}" --bench "${FLEET_BENCH:-fleet-bench}" \
     --conf "$FLEET_TIME_USE_CONF" \
     --finished "$BUCKET_FINISHED" --tops "$STORE_TOPS" \
     --kinds "$KINDS" --gates "$FLEET_QUEUE_GATES" --asks "$ASK_ROOT" --plans "$PLANS_STORE" --edit-re "$EDIT_TOOLS_RE" \

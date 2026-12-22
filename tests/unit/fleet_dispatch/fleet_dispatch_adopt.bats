@@ -193,6 +193,23 @@ jq -nr --arg s "$s" "{state: \$s, headRefOid: \"0123456789abcdef0123456789abcdef
   assert_output --partial 'PR o/game#51 is stranded, but it is no longer open'
 }
 
+@test "adopt-prs: a PR another item came to own after the report was written gets no second owner; its neighbour is still adopted (ar-11090)" {
+  project game beta "$SANDBOX/repos/game"
+  : > "$SANDBOX/prs.jsonl"
+  stranded o/game#53 SUCCESS MERGEABLE
+  stranded o/game#54 SUCCESS MERGEABLE
+  agent-queue add --project game --slug taken-by-hand "fix(x): work" >/dev/null
+  AQ_PR_PROVEN=1 agent-queue set taken-by-hand pr=o/game#53 >/dev/null
+  gh_head
+  run adopt_prs
+  assert_success
+  assert_output --partial 'adopted o/game#54 as pr-o-game-54 (land)'
+  refute_output --partial 'o/game#53'
+  [ -z "$(agent-queue show pr-o-game-53 --json 2>/dev/null)" ] || fail "o/game#53 got a second owner"
+  run cat "$FLEET_DISPATCH_JOURNAL"
+  assert_output --partial 'PR o/game#53 is stranded, but taken-by-hand owns it since the report'
+}
+
 @test "adopt-prs: due once for each probe while the stranded-PR watch reads TRIP" {
   export ADOPT_WATCH_DIR="$SANDBOX/watch"
   mkdir -p "$ADOPT_WATCH_DIR" "$FLEET_DISPATCH_DIR"
