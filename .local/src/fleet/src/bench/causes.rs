@@ -64,16 +64,11 @@ impl Cause {
     /// deploy and age out of the probe's window) past its close or, when later, its proves_at: the time the probe can
     /// first read it, its fixer's or for a CronJob's alert the job's next run, which agent-queue stamps at the close
     /// (ar-10954). A proves_at counts at most `most` after the close (ar-4215) or, when later, until the CronJob's run the
-    /// close stamped beside it (proves_run), since a daily job's run can end, and a weekly one start, past a day. A red
-    /// that tripped again after the close speaks against the fix, so that run no longer lifts the cap.
+    /// close stamped beside it (proves_run), since a daily job's run can end, and a weekly one start, past a day. A later
+    /// trip does not end the hold: an Alertmanager restart gives each firing alert a new start (ar-10954).
     fn settling(&self, i: &Value) -> bool {
         let closed = at(i, "finished");
-        let run = if self.trip.is_some_and(|t| t > closed) {
-            0
-        } else {
-            at(i, "proves_run")
-        };
-        let latest = run.max(closed + self.most);
+        let latest = at(i, "proves_run").max(closed + self.most);
         let proves = at(i, "proves_at").min(latest);
         closed.max(proves) + self.after >= self.now
     }
@@ -267,29 +262,6 @@ mod tests {
             (cause().tries(&[&open]), cause().proving(&[&open])),
             (-1, false)
         );
-    }
-
-    #[test]
-    fn a_trip_after_the_close_ends_the_hold_to_the_jobs_run() {
-        // A trip that began before the close leaves the run's hold; one after it holds a day at most.
-        for (age, trip, proving) in [
-            (90000, 95000, true),
-            (90000, 3600, false),
-            (7200, 3600, true),
-        ] {
-            let mut weekly = closed(age, "abc", Some(400_000));
-            weekly.put("proves_run", Value::Str(utc_z(NOW + 400_000)));
-            let c = Cause {
-                trip: Some(NOW - trip),
-                ..cause()
-            };
-            assert_eq!(c.proving(&[&weekly]), proving, "closed {age}, trip {trip}");
-            assert_eq!(
-                c.tries(&[&weekly]) < 0,
-                proving,
-                "closed {age}, trip {trip}"
-            );
-        }
     }
 
     #[test]

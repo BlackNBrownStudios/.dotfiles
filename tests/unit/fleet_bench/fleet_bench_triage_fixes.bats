@@ -559,6 +559,9 @@ EOS
   done
   run grep -c '^post .* --blocker fleet-bench/triage:ConvergenceDrift --context Red "ConvergenceDrift host[1-5] firing"' "$ASKLOG"
   assert_output 5
+  # an alert's tries count from its firing, so no window hands it new ones (ar-10954)
+  run grep -c '|wait=.*start again only once the alert clears and fires again|drop=' "$ASKLOG"
+  assert_output 5
   run triage_spent_write "$spent"   # run: its first read of a missing spent file returns 2 under bats' set -e
   # a recorded ask is kept on a pass that reads no human-only key (capabilities.md unreadable), and posts nothing
   : > "$ASKLOG"

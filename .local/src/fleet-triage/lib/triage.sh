@@ -345,8 +345,7 @@ triage_filed() {
     fi
     if [[ "$cause" != - ]]; then
       [ "$looked" = 1 ] || { looked=1; items=$(triage_items </dev/null); }
-      trip=$(alert_trip "$key" </dev/null); [ -n "$trip" ] || trip=$(watch_trip "$key" </dev/null)
-      if cause_op proving "$items" "$cause" "$trip" 2>/dev/null; then
+      if cause_op proving "$items" "$cause" 2>/dev/null; then
         say "triage: $cause (${key:0:60}) has a fix its probe cannot read yet: no row" >&2
         continue
       fi
