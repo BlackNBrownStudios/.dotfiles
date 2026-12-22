@@ -10,7 +10,7 @@ use crate::clock::now;
 use std::process::Command;
 
 /// What `fleet-sessions --help` prints.
-const USAGE: &str = include_str!("usage.txt");
+const SYNOPSIS: &str = include_str!("usage.txt");
 const VERBS: &str = "--fresh|--json|--write|mark|nudged|escalate|label|tick|explain|close|stages";
 /// A call no verb takes.
 const EX_USAGE: i32 = 2; // mechanism: the usage exit the ledger verbs refuse with too
@@ -25,7 +25,7 @@ pub fn main(args: &[String]) -> i32 {
     // unset word in escalate (ar-9604). stages passes it on to fleet-stages.py, which has its own.
     let help = |w: &str| matches!(w, "-h" | "--help");
     if help(verb) || (verb != "stages" && words.first().is_some_and(|w| help(w))) {
-        print!("{USAGE}");
+        print!("{SYNOPSIS}");
         return 0;
     }
     // --fresh runs the pass whatever it is before: the table, --json or --write.
@@ -250,7 +250,7 @@ mod tests {
         assert_eq!(run(&["nope"]), EX_USAGE);
         assert_eq!(run(&["--fresh", "nope"]), EX_USAGE);
         for v in VERBS.split('|') {
-            assert!(USAGE.contains(&format!("fleet-sessions {v}")), "{v}");
+            assert!(SYNOPSIS.contains(&format!("fleet-sessions {v}")), "{v}");
         }
     }
 }
