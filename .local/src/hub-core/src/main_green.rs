@@ -57,6 +57,55 @@ fn passed(rows: &[Row], file: &str) -> Option<bool> {
     seen
 }
 
+/// What the runs read so far say of each file: the newest pass on main itself, and the newest failure
+/// inside the filing span.
+#[derive(Default)]
+struct Seen<'a> {
+    pass: BTreeMap<&'a str, Pass>,
+    fail: BTreeMap<&'a str, i64>,
+}
+
+impl<'a> Seen<'a> {
+    /// Takes in the run `first` is a row of, which passed `file` or did not. The answer is the run when
+    /// it is main's newest of the file and failed it: the red stands.
+    fn take(
+        &mut self,
+        first: &Row,
+        base: &str,
+        filed: Filed,
+        file: &'a str,
+        ok: bool,
+    ) -> Option<u64> {
+        let main = on_main(first, base);
+        if ok && main {
+            self.pass.entry(file).or_insert_with(|| Pass {
+                run: first.run,
+                started: first.started,
+                sha: first.sha.clone(),
+            });
+        }
+        if ok {
+            return None;
+        }
+        if main && !self.pass.contains_key(file) {
+            return Some(first.run);
+        }
+        if (filed.from..=filed.by).contains(&first.started) {
+            let last = self.fail.entry(file).or_insert(first.started);
+            *last = (*last).max(first.started);
+        }
+        None
+    }
+
+    /// The pass that ends the red on `file`: the newest run's, when it started after the filing span,
+    /// or after the last failure seen in it.
+    fn green(&self, filed: Filed, file: &str) -> Option<&Pass> {
+        self.pass.get(file).filter(|p| {
+            p.started >= filed.by || self.fail.get(file).is_some_and(|f| *f < p.started)
+        })
+    }
+}
+
 /// The verdict on `files` from `runs`, the rows of one run each, newest first. Stops reading at the
 /// first run that decides it.
 pub fn verdict(
@@ -65,75 +114,44 @@ pub fn verdict(
     filed: Filed,
     files: &[String],
 ) -> Result<Verdict, String> {
-    let mut pass: BTreeMap<&str, Pass> = BTreeMap::new();
-    let mut fail: BTreeMap<&str, i64> = BTreeMap::new();
+    let mut seen = Seen::default();
     for rows in runs {
         let rows = rows?;
         let Some(first) = rows.first().filter(|r| on_base(r, base)) else {
             continue;
         };
-        for file in files.iter().map(String::as_str) {
+        for file in files {
             let Some(ok) = passed(&rows, file) else {
                 continue;
             };
-            if !ok {
-                if on_main(first, base) && !pass.contains_key(file) {
-                    return Ok(Verdict::Red(format!(
-                        "{file} failed on {base}'s newest run of it, {}",
-                        first.run
-                    )));
-                }
-                if (filed.from..=filed.by).contains(&first.started) {
-                    let last = fail.entry(file).or_insert(first.started);
-                    *last = (*last).max(first.started);
-                }
-            } else if on_main(first, base) {
-                pass.entry(file).or_insert_with(|| Pass {
-                    run: first.run,
-                    started: first.started,
-                    sha: first.sha.clone(),
-                });
+            if let Some(run) = seen.take(first, base, filed, file, ok) {
+                return Ok(Verdict::Red(format!(
+                    "{file} failed on {base}'s newest run of it, {run}"
+                )));
             }
         }
-        if files
-            .iter()
-            .all(|f| green(&pass, &fail, filed, f.as_str()).is_some())
-        {
+        if files.iter().all(|f| seen.green(filed, f).is_some()) {
             break;
         }
     }
     let mut said = Vec::new();
     for file in files {
-        match green(&pass, &fail, filed, file) {
-            Some(p) => said.push(format!(
-                "{file} passes on {base} since run {} ({})",
-                p.run,
-                p.sha.get(..8).unwrap_or(&p.sha)
-            )),
-            None => {
-                return Ok(Verdict::Red(format!(
-                    "{file}: no run of {base} since the red was filed passed it"
-                )))
-            }
-        }
+        let Some(p) = seen.green(filed, file) else {
+            return Ok(Verdict::Red(format!(
+                "{file}: no run of {base} since the red was filed passed it"
+            )));
+        };
+        let sha = p.sha.get(..8).unwrap_or(&p.sha);
+        said.push(format!(
+            "{file} passes on {base} since run {} ({sha})",
+            p.run
+        ));
     }
     Ok(if said.is_empty() {
         Verdict::Red("no test file named".into())
     } else {
         Verdict::Green(said.join("; "))
     })
-}
-
-/// The pass that ends the red on `file`: the newest run's, when it started after the filing span, or
-/// after the last failure seen in it.
-fn green<'a>(
-    pass: &'a BTreeMap<&str, Pass>,
-    fail: &BTreeMap<&str, i64>,
-    filed: Filed,
-    file: &str,
-) -> Option<&'a Pass> {
-    pass.get(file)
-        .filter(|p| p.started >= filed.by || fail.get(file).is_some_and(|f| *f < p.started))
 }
 
 /// The rows of the ledger file at `path` when `keep` takes its first row, else none: a run's rows
