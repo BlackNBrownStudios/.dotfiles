@@ -216,12 +216,8 @@ fn run_backend(b: &tree::Backend, words: &[String], at: &str) -> ExitCode {
 }
 
 /// Carry the agent session this runs in to every command it runs (`settings::KBLAB_SESSION_ENV`).
-/// One a kblab above this one carried here stays as it is.
 fn carry_session() {
-    if std::env::var(settings::KBLAB_SESSION_ENV).is_ok_and(|v| !v.is_empty()) {
-        return;
-    }
-    if let Some(s) = settings::agent_session() {
+    if let Some(s) = settings::session_to_carry() {
         std::env::set_var(settings::KBLAB_SESSION_ENV, s);
     }
 }

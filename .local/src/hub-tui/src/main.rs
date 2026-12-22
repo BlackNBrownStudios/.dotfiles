@@ -999,6 +999,9 @@ fn print_once(req: Option<tabreq::Req>) -> i32 {
 fn tui(start: tabreq::Req, popup: bool) -> std::io::Result<()> {
     // Before any thread: every read runs on a thread of its own (app/read.rs).
     agent_core::heap::cap_arenas_or_say("hub");
+    // Its keys are the human's, as agent-web's clicks are: a session an agent's kblab carried into
+    // this shell would sign and hold them.
+    std::env::remove_var(agent_core::settings::KBLAB_SESSION_ENV);
     hub_core::queue::join_points();
     hub_core::queue::Memo::system().hold();
     run(start, popup)

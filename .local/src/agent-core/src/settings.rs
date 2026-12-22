@@ -13,8 +13,8 @@
 mod ops;
 mod ordered;
 pub use ops::{
-    agent_session, carried_session, live_rows, log, path_of_file, stale, AGENT_ENV,
-    KBLAB_SESSION_ENV,
+    agent_session, carried_session, live_rows, log, path_of_file, session_to_carry, stale,
+    AGENT_ENV, KBLAB_SESSION_ENV,
 };
 
 use crate::{digits, truthy};

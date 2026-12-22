@@ -35,6 +35,29 @@ pub fn agent_session() -> Option<String> {
     })
 }
 
+/// What `kblab` puts in KBLAB_SESSION_ENV: this session by its own id, else the one a kblab above
+/// carried here, else `agent_session`'s flag. The id comes first, since a session can inherit the
+/// variable from the session that started it, and its acts are its own (ar-11178).
+pub fn session_to_carry() -> Option<String> {
+    carry_from(|v| std::env::var(v).ok())
+}
+
+fn carry_from(env: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let set = |v: &str| env(v).filter(|x| !x.is_empty());
+    let named = |v: &&str| set(v).map(|x| format!("{v}={x}"));
+    AGENT_ENV
+        .iter()
+        .filter(|v| names_an_id(v))
+        .find_map(named)
+        .or_else(|| set(KBLAB_SESSION_ENV))
+        .or_else(|| AGENT_ENV.iter().find_map(named))
+}
+
+/// Whether an AGENT_ENV variable holds a session's id, not a flag (`CLAUDECODE=1`).
+fn names_an_id(v: &str) -> bool {
+    v.ends_with("_ID") || v.ends_with("_ITEM")
+}
+
 /// Who `kblab` ran this for, when an agent session ran it (KBLAB_SESSION_ENV): what records the
 /// session as an author.
 pub fn carried_session() -> Option<String> {
@@ -48,7 +71,7 @@ pub fn carried_session() -> Option<String> {
 /// (`CLAUDECODE=1`). Never empty for a value that is not, since an empty one reads as the human.
 fn session_name(v: &str) -> &str {
     match v.split_once('=') {
-        Some((k, id)) if !id.is_empty() && (k.ends_with("_ID") || k.ends_with("_ITEM")) => id,
+        Some((k, id)) if !id.is_empty() && names_an_id(k) => id,
         Some((k, _)) if !k.is_empty() => k,
         _ => v,
     }
@@ -614,6 +637,30 @@ mod tests {
         ] {
             assert_eq!(session_name(v), name, "{v}");
         }
+    }
+
+    #[test]
+    fn a_session_carries_its_own_id_before_one_it_inherited() {
+        let carry = |set: &[(&str, &str)]| {
+            carry_from(|v| {
+                set.iter()
+                    .find(|(k, _)| *k == v)
+                    .map(|(_, x)| x.to_string())
+            })
+        };
+        let up = (KBLAB_SESSION_ENV, "CLAUDE_CODE_SESSION_ID=parent");
+        let own = ("CLAUDE_CODE_SESSION_ID", "child");
+        let flag = ("CLAUDECODE", "1");
+        let is = |v: &str| Some(v.to_string());
+        assert_eq!(carry(&[up, own, flag]), is("CLAUDE_CODE_SESSION_ID=child"));
+        assert_eq!(
+            carry(&[up, ("AGENT_QUEUE_ITEM", "ar-1")]),
+            is("AGENT_QUEUE_ITEM=ar-1")
+        );
+        // The runner drops the ids and leaves the flag: the carried id says more than it.
+        assert_eq!(carry(&[up, flag]), is(up.1));
+        assert_eq!(carry(&[flag]), is("CLAUDECODE=1"));
+        assert_eq!(carry(&[("CLAUDE_CODE_SESSION_ID", "")]), None);
     }
 
     #[test]
