@@ -46,6 +46,7 @@ pub mod startrows;
 pub mod starve;
 pub mod stats;
 pub mod status;
+pub mod suggest;
 pub mod sys;
 pub mod trainee;
 pub mod validate;

@@ -205,8 +205,8 @@ ls-remote) [ ! -f "$NOTES_FIXTURE/remote.fail" ] && [ ! -f "$NOTES_FIXTURE/remot
 # cached.of.<key>: the heads that checkout's last fetch cached, as `for-each-ref refs/remotes/origin/` prints them for
 # pair_cached_heads ("<oid>\trefs/heads/<b>"; nothing when absent: never fetched)
 for-each-ref) cat "$NOTES_FIXTURE/cached.of.$key" 2>/dev/null || true ;;
-# worktree.list: what `git worktree list --porcelain` prints (nothing when absent)
-worktree) cat "$NOTES_FIXTURE/worktree.list" 2>/dev/null || true ;;
+# worktree.list: what `git worktree list --porcelain` prints (nothing when absent); add makes the tree, remove takes it
+worktree) case "$2" in add) mkdir -p "${*: -2:1}" ;; remove) rmdir "${*: -1}" ;; *) cat "$NOTES_FIXTURE/worktree.list" 2>/dev/null || true ;; esac ;;
 # not.ancestor: the merge commit is not on the base branch (merge_proof refuses)
 # head.foreign: the PR's head commit is not in this checkout's HEAD
 # merge-base A B: prints a fixed base; --is-ancestor X HEAD fails on head.foreign (origin/main HEAD on base.ahead), X <base> on not.ancestor
