@@ -146,6 +146,7 @@ EOF
   export FLEET_LEASE_SHALLOW_MAX=2
   rounds 7 12
   [ ! -e "$list" ] || [ "$(wc -l < "$list")" -le 3 ] || fail "the shallow list was not reset: $(wc -l < "$list") lines"
+  [ ! -e "$SANDBOX/b/.sync/lease.git.old" ] || fail "the removed cache was left behind"
   FLEET_LEASE_NOW=$((T0 + 2400)) run -0 on b holder
   assert_output a
 }

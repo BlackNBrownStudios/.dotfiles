@@ -175,11 +175,13 @@ lacks() {
 # drop_cache: remove lease.git once its shallow list passes SHALLOW_MAX lines; the next fetch makes it again.
 # It only caches tips the remotes hold, and each fetch --depth=1 of a tip another machine wrote adds a line that
 # every later fetch and push uploads: razer-laptop's 13,763 lines (about 700 KB a call) made its renewals
-# overrun and the pinned lease lapse (2026-12-21, ar-11146).
+# overrun and the pinned lease lapse (2026-12-21, ar-11146). Renamed aside before the rm: a half-removed lease.git
+# is no repo, so `git -C` there would find the store above it.
 drop_cache() {
   local n=0
   [ ! -f "$LDIR/shallow" ] || n=$(wc -l < "$LDIR/shallow")
-  [ "$n" -le "$SHALLOW_MAX" ] || rm -rf "${LDIR:?}"
+  [ "$n" -gt "$SHALLOW_MAX" ] || return 0
+  rm -rf "${LDIR:?}.old" && mv "$LDIR" "$LDIR.old" && rm -rf "$LDIR.old"
 }
 
 # url_of <remote> -> its URL: store.env's, else the store clone's own.
@@ -617,7 +619,7 @@ cmd_pin() {
   load_conf
   url_of origin >/dev/null || die "the store has no origin remote, so no pin can be written"
   exp=$(( $(now) + TTL_S )) PIN_BY=$ME
-  lock || :   # so the timer's drop_cache does not remove lease.git under this write
+  lock || :   # keeps the timer's drop_cache out; past LOCK_WAIT_S the human's pin still writes, never refused
   take_on origin "$exp" over "$to"; rc=$?
   [ "$rc" = 0 ] || die "origin did not take the pin (take_on rc $rc): fleet-lease status --lease $NAME"
   old=${PREV:-}
