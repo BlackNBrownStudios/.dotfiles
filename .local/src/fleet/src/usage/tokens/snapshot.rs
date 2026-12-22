@@ -384,7 +384,11 @@ fn grouped(text: &str) -> String {
     let split = text.find('.').unwrap_or(text.len());
     let mut out = String::new();
     for (i, c) in text.char_indices() {
-        if i > 0 && i < split && (split - i) % 3 == 0 && text.as_bytes()[i - 1].is_ascii_digit() {
+        if i > 0
+            && i < split
+            && (split - i).is_multiple_of(3)
+            && text.as_bytes()[i - 1].is_ascii_digit()
+        {
             out.push(',');
         }
         out.push(c);
