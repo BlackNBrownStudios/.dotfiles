@@ -1025,6 +1025,23 @@ review_fixture() {
   assert_equal "$(jq -r '.[] | select(.outcome == "fn") | .question' <<<"$("$REPO_ROOT/.local/bin/review-findings" label)")" 'fix(c): c 15'
 }
 
+@test "kpi: a null names a source that did not read and counts the findings left unread, never a bare no (ar-10952)" {
+  review_fixture
+  local stub="$SANDBOX/bin/review-stub" real="$REPO_ROOT/.local/bin/review-findings"
+  why() { jq -r --arg k "$1" '.[$k].why["28d"]' <<<"$output"; }
+  # Every PR store read failed: the five findings are unread, not absent.
+  printf '#!/usr/bin/env bash\n"%s" "$1" | if [ "$1" = label ]; then jq -c '"'"'map(select(.outcome != "fn") | .outcome = "unscorable" | .unscorable = "PR store unreadable")'"'"'; else cat; fi\n' "$real" > "$stub"
+  chmod +x "$stub"
+  JUDGE_EVAL_REVIEW_CMD="$stub" run -0 --separate-stderr "$JUDGE_EVAL" kpi --json
+  assert_equal "$(why review_precision)" "no scored findings, 5 unread in git or the PR store"
+  assert_equal "$(why runner_score_ask_sweep)" "no scored runs"
+  # The labeller and the queue both fail: their names are beside every null.
+  printf '#!/usr/bin/env bash\n[ "$1" = lanes ] && exec "%s" lanes\nexit 1\n' "$real" > "$stub"
+  JUDGE_EVAL_REVIEW_CMD="$stub" JUDGE_EVAL_QUEUE_CMD=false run -0 --separate-stderr "$JUDGE_EVAL" kpi --json
+  assert_equal "$(why review_precision)" "no scored findings; unread: queue, review labels"
+  assert_equal "$(why runner_score_ask_sweep)" "no scored runs; unread: queue, review labels"
+}
+
 @test "review-fixed: a run scoring no review lane never reads the review rows (inbox-triage --json took 32s of label, ar-10248)" {
   local stub="$SANDBOX/bin/review-stub"
   printf '#!/usr/bin/env bash\ncase "$1" in lanes) echo code-review ;; label) echo called >> "%s"; echo "[]" ;; esac\n' "$HOME/label.log" > "$stub"

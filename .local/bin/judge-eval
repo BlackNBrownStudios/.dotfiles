@@ -257,6 +257,9 @@ peer_merge() {
     mv -f -- "$d/calls.all" "$d/calls"
 }
 
+# src_unread <dir> <source>: a source eval_collect could not read, scored as empty: kpi names it beside a null.
+src_unread() { echo "$2" >> "$1/unread"; }
+
 # eval_collect <dir> <agents>: every source the scoring reads, one file each in <dir>, read once per run
 # however many windows it scores. The reads are independent, so they run side by side. <agents> are the
 # lanes the run scores: the review rows (git and PR store reads, up to 30s) are read only when one of
@@ -264,8 +267,8 @@ peer_merge() {
 eval_collect() {
   local d="$1" want="$2" f h l lanes where why here="" every
   declare -A held=()
-  : > "$d/peers.list"
-  judge_ask_docs "$ASKS_ROOT" | jq -sc 'map(select((.judge // "") != ""))' > "$d/asks" &
+  : > "$d/peers.list"; : > "$d/unread"
+  judge_ask_docs "$ASKS_ROOT" | jq -sc 'map(select((.judge // "") != ""))' > "$d/asks" || src_unread "$d" asks &
   # The lanes another machine makes the calls of are read there, one hop per lease; the rest here.
   # Each hop's answer is calls.held.<lease>, its stderr and exit code in .err and .rc beside it.
   where="$(calls_where "$want")"
@@ -281,16 +284,17 @@ eval_collect() {
   # The lanes every machine makes have calls on each: a verdict judged on a peer names a call only the peer has.
   every="$(every_node "$want")"
   [ -z "$every" ] || peer_calls "$d" "$every" &
-  jq -sc '[.[] | objects]' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$d/verdicts" 2>/dev/null &
-  $JUDGE_EVAL_QUEUE_CMD 2>/dev/null | jq -sc '[.[] | objects | select(((.from // "") | startswith("board:")) or .row != null)]' > "$d/queue" 2>/dev/null &
+  [ ! -e "$FLEET_DISPATCH_DIR/verdicts.jsonl" ] ||
+    jq -sc '[.[] | objects]' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$d/verdicts" 2>/dev/null || src_unread "$d" verdicts &
+  $JUDGE_EVAL_QUEUE_CMD 2>/dev/null | jq -sc '[.[] | objects | select(((.from // "") | startswith("board:")) or .row != null)]' > "$d/queue" 2>/dev/null || src_unread "$d" queue &
   $JUDGE_EVAL_INGEST_CMD 2>/dev/null | jq -sc --arg sweepre "$SWEEP_ROW_RE" '[.[] | objects | select(.id != null) | select((.action | IN("filed", "planned", "edited",
     "dropped", "rehomed", "tagged")) or (.action == "added" and ((.text // "") | contains("#of/") or test($sweepre))))
-    | {ts, action, id, by, from, to, text, why}]' > "$d/ingest" 2>/dev/null &
+    | {ts, action, id, by, from, to, text, why}]' > "$d/ingest" 2>/dev/null || src_unread "$d" "chain events" &
   # The review lanes' verdict rows, labelled already: each finding against git and the PR store.
   if jq -e --arg w "$want" '. as $s | $w | split(" ") | any(.[]; $s[.] == "review-fixed")' <<<"$SCORES" >/dev/null; then
     # label keeps to its own LABEL_S budget; the timeout is the backstop if it hangs anyway.
-    # A killed run leaves no rows, and the lanes then show no verdicts.
-    timeout -k 5 "$REVIEW_LABEL_KILL_S" "$JUDGE_EVAL_REVIEW_CMD" label 2>/dev/null > "$d/reviews" &
+    # A killed run leaves no rows: the lanes then show no verdicts, and kpi says the labels are unread.
+    timeout -k 5 "$REVIEW_LABEL_KILL_S" "$JUDGE_EVAL_REVIEW_CMD" label 2>/dev/null > "$d/reviews" || src_unread "$d" "review labels" &
   fi
   # {lane: [each sha its PROMPT files have now]}, one jq for every lane.
   for f in $AGENTS; do lane_shas "$f" | awk -v a="$f" 'length { print a "\t" $0 }'; done |
@@ -692,7 +696,7 @@ kpi_json() {
   tmp="$(mktemp -d "$JE_TMP/kpi.XXXXXX")" || return 1
   # -c: one line, as fleet-bench and comms-lint kpi print theirs.
   # bounded: one label per KPI; a numeric setting
-  eval_collect "$tmp" "$AGENTS" && VERDICTS=0 eval_jq "$tmp" "$AGENTS" 1 "" "$JQ_KPI" -c --argjson min "$KPI_LABELS" --argjson need "$AGENT_ASK_LIVE_BAR"
+  eval_collect "$tmp" "$AGENTS" && VERDICTS=0 eval_jq "$tmp" "$AGENTS" 1 "" "$JQ_KPI" -c --rawfile unread "$tmp/unread" --argjson min "$KPI_LABELS" --argjson need "$AGENT_ASK_LIVE_BAR"
 }
 
 # JQ_KPI: the KPIs of both windows, appended to JQ_EVAL. `k` gives a number, or the reason there is none.
@@ -717,16 +721,20 @@ JQ_KPI='
             dispatch_false_defer_pct: ([.agents[] | select(.score == "dispatch-queue") | .total | fdefer] | .[0] // "no dispatch judge")}
          # Every reviewer pooled: of their scored findings how many were fixed, and of the fixes how many they flagged.
          + ([.agents[] | select(.score == "review-fixed") | .total] as $rv
+            | ([$rv[].unscorable_by // {} | to_entries[] | select(.key | test("unread|ran out of time|failed")) | .value] | add // 0) as $ur
+            # A finding whose git or PR store read failed is not scored, so a slow run can look like a short record.
+            | (if $ur > 0 then ", \($ur) unread in git or the PR store" else "" end) as $cut
             | ($rv | map(.tp) | add // 0) as $tp | ($rv | map(.fp) | add // 0) as $fp | ($rv | map(.fn) | add // 0) as $fn
-            | {review_precision: (if $tp + $fp >= $min then pct($tp; $tp + $fp) else few($tp + $fp; "scored findings"; $min) end),
-               review_recall: (if $tp + $fn >= $min then pct($tp; $tp + $fn) else few($tp + $fn; "scored fixes"; $min) end)})
+            | {review_precision: (if $tp + $fp >= $min then pct($tp; $tp + $fp) else few($tp + $fp; "scored findings"; $min) + $cut end),
+               review_recall: (if $tp + $fn >= $min then pct($tp; $tp + $fn) else few($tp + $fn; "scored fixes"; $min) + $cut end)})
          # A runner lane scores from AGENT_ASK_LIVE_BAR rows: below it a single miss swings the number.
          + ([.agents[] | select(.score | IN("triage-untouched", "plan-dispatched", "sweep-untouched"))
              | {("runner_score_" + (.agent | gsub("-"; "_"))): (.total | if .tp + .fp >= $need then .precision
                  else few(.tp + .fp; "scored runs"; $need) + (if .pending > 0 then ", \(.pending) pending" else "" end) end)}]
             | add // {});
-  (report("7") | k) as $x | (report("28") | k) as $y | $x | keys_unsorted | map({(.): ({"7d": $x[.], "28d": $y[.]}
-    | (with_entries(select(.value | type == "string"))) as $why | map_values(numbers // null)
+  ($unread | rtrimstr("\n") | split("\n") | sort | if . == [] then "" else "; unread: " + join(", ") end) as $un
+  | (report("7") | k) as $x | (report("28") | k) as $y | $x | keys_unsorted | map({(.): ({"7d": $x[.], "28d": $y[.]}
+    | (with_entries(select(.value | type == "string") | .value += $un)) as $why | map_values(numbers // null)
       + (if $why == {} then {} else {why: $why} end))}) | add'
 
 # log [filter] [--level L] [--human-only] [--days N] [--limit N] [--json]: see the header.
