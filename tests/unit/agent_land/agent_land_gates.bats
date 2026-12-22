@@ -353,7 +353,11 @@ protected_change() {
   [ $# -eq 0 ] || printf '%s\n' ":100644 100644 blob$1 blob$2 M s" '' 'diff --git a/s b/s' '@@ -1 +1 @@' "-slots: $1" "+slots: $2" >"$NOTES_FIXTURE/protected.diff"
   cat >"$SANDBOX/bin/git" <<'EOF'
 #!/usr/bin/env bash
-case "$*" in *' --raw '*' :(top,literal)'*) cat "$NOTES_FIXTURE/protected.diff" ;; *) exec "$0.land" "$@" ;; esac
+case "$*" in
+*' --raw '*' :(top,literal)'*) cat "$NOTES_FIXTURE/protected.diff" ;;
+'diff --name-only --no-renames origin/main...HEAD') cat "$NOTES_FIXTURE/files" ;;
+*) exec "$0.land" "$@" ;;
+esac
 EOF
   chmod +x "$SANDBOX/bin/git"
 }
@@ -405,7 +409,7 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   ask_answer "$ask" hold human
   run "$LAND" 42 --item cap
   assert_failure 1
-  assert_output --partial "with \"hold\", so it does not merge unless they change that answer: agent-ask answer $(basename "$ask" .md) approve"
+  assert_output --partial "with \"hold\", so it does not merge unless they change that answer (agent-ask answer $(basename "$ask" .md) approve) and this landing is run again"
   # Dispatch starts no lander on it again (fleet-dispatch human_merges_pr).
   assert_equal "$(agent-queue show cap --json | jq -r .pr_owner)" human
   assert_equal "$(merges)" 0
@@ -455,6 +459,21 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   assert_output --partial 'the human approved it'
   assert_output --partial 'review (critical: the diff touches .local/lib/judge.sh'
   assert_equal "$(merges)" 0
+}
+
+@test "protected: a PR whose file list is past one argument's limit still lands, and a protected file at its end still asks" {
+  protected_change 46 19
+  seq -f 'docs/a-long-enough-directory-name/another-long-directory-name/page-%05g.md' 2500 >"$NOTES_FIXTURE/files"
+  [ "$(stat -c %s "$NOTES_FIXTURE/files")" -gt 131072 ]
+  echo apps/actions-runner-controller/priorityclass.yaml >>"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item cap
+  assert_failure 1
+  assert_output --partial 'posted ask '
+  sed -i '$d' "$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item cap
+  assert_success
+  assert_line 'protected: no protected file changed'
+  assert_equal "$(merges)" 1
 }
 
 @test "protected: a change it cannot read, or an ask it cannot post, merges nothing" {

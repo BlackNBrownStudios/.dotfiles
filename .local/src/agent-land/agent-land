@@ -153,10 +153,10 @@ die() {
 # land_failed STEP CAUSE: a landing that stopped goes on the record, where the pipeline line's done
 # node reads it. A dry run lands nothing, and a wrong checkout or an unfinished PR body never began
 # to land, like a refusal (die), and nor did a --outage gate refusal (outage), retried by design once an
-# incident or a quiet time lets it pass; a red outage run is outage-run. Once merged only the bookkeeping failed, and the cause says so.
+# incident or a quiet time lets it pass, nor a protected file waiting on the human's yes; a red outage run is outage-run. Once merged only the bookkeeping failed, and the cause says so.
 land_failed() {
   [ "${dry:-0}" = 1 ] && return 0
-  case "$1" in repo | match | head | review | outage) return 0 ;; esac
+  case "$1" in repo | match | head | review | outage | protected) return 0 ;; esac
   chain_event land land-failed "${project:-}" "${pr_ref:-#${pr:-}}" --item "${item:-}" ${it:+--id "$(chain_row_key "$it")"} --pr "${pr_ref:-}" --why "${merged:+merged, but }$1: $2"
 }
 
@@ -721,7 +721,7 @@ if [ "$dry" -eq 1 ]; then
   [ "$outage" -eq 0 ] || land_store outage-plan --pr "$pr"
   echo "fetch: git fetch origin && git rev-list --count HEAD..origin/<base of #$pr>  (a GitHub base with a merge_queue rule and no --admin: no merge-up, only git merge-tree, and a conflict exits 3, before the checks or after them; else 0 before the checks; after them a base without strict checks (GitHub or Forgejo) lands the green head behind it unless the move changes lines near the head's own or conflicts, else git merge origin/<base> && git push, then the checks again on that head; first, while another PR's landing is in flight on that base (gh pr list --base <base> --json number,isDraft,headRefOid,statusCheckRollup), it waits for that one: on a strict base before a merge-up, on any other before landing or merging up beside a merged-up head carrying $LANDING_TRAILER that shares a file)"
   echo "overlay: on a $OVERLAY_REPO PR, the suites $OVERLAY_WORKFLOW names, run with the head against private main ($OVERLAY_PRIVATE, fetched within ${OVERLAY_FETCH_TIMEOUT}s, else its cached origin/main); a case red there and green with <base> refuses, naming the open .dotfiles-private PR for $item, which lands first (both ways checked: back to back)"
-  echo "protected: the same files against .config/agent-ask/protected-files.md  (one it names merges only on the human's yes to an ask this step posts)"
+  echo "protected: git diff --name-only --no-renames origin/<base>...HEAD against .config/agent-ask/protected-files.md  (one it names merges only on the human's yes to an ask this step posts)"
   echo "validate: gh api repos/<owner>/<repo>/pulls/$pr/files | judge_work_level, gh pr view $pr --json labels, the tier-3 sample  (critical, gate-change or one tier-3 item in $REVIEW_SHARE: merges only on a success $REVIEW_CONTEXT status from the item's validate item on this head, else fleet-dispatch validate $item and exit $VALIDATE_WAIT)"
   echo "red-main: on a GitHub base with a merge_queue rule and no --admin, pr_files | hub-cases red-main --repo <owner>/<repo> --base <base> --head <branch> --files -  (a test failed on the merge_group runs of two PRs built on one base sha, with no later pass, no changed file names its file or subject and the PR's own run has not passed it since: no enqueue, unless the PR is already queued; a read per ${QUEUE_POLL}s up to ${RED_MAIN_WAIT}s, AGENT_LAND_RED_MAIN_WAIT, then exit $EX_TEMPFAIL naming the test; no hub-cases or ledger enqueues)"
   echo "merge: gh pr merge $pr${repo:+ -R $repo} $method${admin[*]:+ ${admin[*]}} --match-head-commit \$(git rev-parse HEAD) && gh pr view $pr${repo:+ -R $repo} --json state  (must be MERGED; a squash becomes --merge when foreign_merge finds a merge on the head of a history from outside <base>; on a GitHub base with a merge_queue rule and no --admin, --auto enqueues it (never a fork head or a --merge, which the queue would squash) and the land waits, one read per ${QUEUE_POLL}s, for MERGED, or for its removal, which fails naming the queue's reason and the merge_group run's failed jobs, or, for a merge_conflict removal, to merge <base> in)"

@@ -84,6 +84,7 @@ git merge-base origin/main HEAD
 git diff --raw -z --no-abbrev --no-renames origin/main...HEAD
 git ls-tree --full-tree --name-only HEAD -- scripts/test/quarantine.py config/ci/quarantine.txt
 gh api repos/o/r/pulls/42/files --paginate --jq .[] | .filename, (.previous_filename // empty)
+git diff --name-only --no-renames origin/main...HEAD
 gh pr view 42 --json labels -q [.labels[].name] | join(" ")
 git rev-list --first-parent --merges origin/main..HEAD
 gh pr merge 42 --squash --match-head-commit 0123456789abcdef

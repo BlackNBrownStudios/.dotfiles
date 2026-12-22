@@ -149,7 +149,7 @@ validate_gate() {
   # so its validate session lands its PR partial too.
   [ "$partial" -eq 0 ] || pa=1
   PR_FILES=$(pr_files 2>&1) || fail validate "could not read #$pr's changed files ($(lastline "$PR_FILES")), so whether its work is critical is unknown; re-run"
-  if out=$(queue_op protected-gate --remote "$remote" --item "$item" --project "$(jq -r '.project // ""' <<<"$it")" --list "$LAND_BIN/../../.config/agent-ask/protected-files.md" -- "$PR_FILES"); then echo "$out"; else fail protected "$out"; fi
+  if out=$(queue_op protected-gate --remote "$remote" --item "$item" --project "$(jq -r '.project // ""' <<<"$it")" --list "$LAND_BIN/../../.config/agent-ask/protected-files.md"); then echo "$out"; else fail protected "$out"; fi
   out=$(judge_work_level "$(judge_conf PROMPT "$LAND_BIN/../../.config/agent-ask/policy.md")" \
     "$(ask_root)" "$it" <<<"$PR_FILES") ||
     fail validate "could not read the ask policy (ask-judge.conf PROMPT), so whether #$pr is critical is unknown"

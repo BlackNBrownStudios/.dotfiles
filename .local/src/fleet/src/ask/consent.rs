@@ -69,6 +69,14 @@ fn token(diff: &str, of: &str) -> String {
     format!("(change {}{}", &hex[..12], mark(of))
 }
 
+/// Whether an ask is one `post` made. No standing order answers it or is proposed from it: a yes
+/// covers one change, and the order would answer as the judge.
+pub fn asks_for_one(a: &Ask) -> bool {
+    let tail = a.get("context").rsplit_once("(change ").map(|(_, t)| t);
+    a.get("kind") == "approval"
+        && tail.is_some_and(|t| t.get(12..16) == Some(" of ") && t.ends_with(')'))
+}
+
 /// A changed line as the ask shows it: cut, it says how much is missing.
 fn line(l: &str) -> String {
     match l.char_indices().nth(SHOWN_CHARS) {
@@ -153,7 +161,7 @@ pub fn approved(c: &Change) -> Result<String, String> {
             let _ = crate::queue::TOOL
                 .call(&["set", c.item, "pr_owner=human"])
                 .run();
-            Err(format!("{needs}: they answered ask {id} with \"{said}\", so it does not merge unless they change that answer: agent-ask answer {id} approve"))
+            Err(format!("{needs}: they answered ask {id} with \"{said}\", so it does not merge unless they change that answer (agent-ask answer {id} approve) and this landing is run again"))
         }
         Stand::Waiting(id) => Err(format!("{needs}: ask {id} is waiting on them. {THEN}")),
         Stand::Unasked => {
@@ -237,6 +245,18 @@ mod tests {
         assert!(shown(&wide).ends_with("x [CUT, 5 more characters, read them in the PR]"));
         let mode = "diff --git a/s b/s\nold mode 1\nnew mode 2\n";
         assert_eq!(shown(mode), "[s] ; no line, only the file's name or mode");
+    }
+
+    #[test]
+    fn a_consent_ask_is_told_from_any_other_approval() {
+        let ask = |kind: &str, end: &str| {
+            asks_for_one(&Ask::parse(&format!("kind: {kind}\ncontext: x. {end}\n")))
+        };
+        let end = token(SLOTS, "o/r#7");
+        assert!(ask("approval", &end));
+        assert!(!ask("question", &end));
+        assert!(!ask("approval", &format!("{end} and more")));
+        assert!(!ask("approval", "it lands (change of plan)"));
     }
 
     #[test]
