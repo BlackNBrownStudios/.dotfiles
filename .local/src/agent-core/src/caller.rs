@@ -19,8 +19,8 @@
 //! - an agent whose environ cannot be read (from inside a user namespace) is `unknown`: its item is.
 //! - no agent found, and the walk did not see every ancestor: `unknown`. A sandbox with a PID
 //!   namespace of its own (`bwrap --unshare-pid --proc /proc`, a container) ends the walk at its
-//!   own PID 1, with the claude that started it out of sight. A service unit started inside that
-//!   namespace (a container's own systemd) is in view whole, so the next line reads it.
+//!   own PID 1, with the claude that started it out of sight. What a container's own systemd
+//!   started (a unit, a pane, a login) is in view whole, so the next line reads it.
 //! - no agent ancestor: a systemd service unit (any `.service` cgroup leaf that is not
 //!   `user@N.service`) is a `machine`, except a unit named in [`HUMAN_UNITS`] (the hub's web
 //!   server, which acts on the human's click); otherwise the caller is `human`, at a terminal.
@@ -167,6 +167,16 @@ fn service_unit(cgroup: &str) -> String {
     } else {
         String::new()
     }
+}
+
+/// The systemd at PID 1, in the cgroup `init`, placed `cgroup` below its own root: a unit, a pane or a
+/// login of that namespace, so nothing above it is hidden. A sandbox's PID 1 is in no `init.scope`,
+/// and `docker exec` from outside lands in `init.scope` itself or at the root.
+fn placed_by_init(init: &str, cgroup: &str) -> bool {
+    let below = init
+        .strip_suffix("/init.scope")
+        .and_then(|root| cgroup.strip_prefix(root)?.strip_prefix('/'));
+    below.is_some_and(|c| !c.is_empty() && c != "init.scope")
 }
 
 /// Claude's own record of process `pid`: `<CLAUDE_CONFIG_DIR or ~/.claude>/sessions/<pid>.json`, else `null`.
@@ -325,12 +335,8 @@ pub fn derive(
     c.unit = service_unit(&cgroup);
     let w = walk(proc_root, start, host_ns);
     c.tool = w.tool.map_or("", |(name, _)| name).to_string();
-    // A unit its namespace's PID 1 is not part of was started in there, so nothing of it is hidden; a
-    // sandbox's PID 1 shares the unit of the agent that started it.
-    let unit_in_view = || {
-        !c.unit.is_empty() && cgroup_of(proc_root, 1).is_some_and(|g| service_unit(&g) != c.unit)
-    };
-    let saw_all = w.at_root && (w.on_host || unit_in_view());
+    let init = cgroup_of(proc_root, 1).unwrap_or_default();
+    let saw_all = w.at_root && (w.on_host || placed_by_init(&init, &cgroup));
     let human_unit = human_units.iter().any(|u| *u == c.unit);
     let kind = match w.agent {
         Some(a) => agent_kind(&mut c, proc_root, a, home),
@@ -818,18 +824,26 @@ mod tests {
     }
 
     #[test]
-    fn a_unit_a_containers_own_systemd_started_is_still_a_machine() {
+    fn what_a_containers_own_systemd_placed_is_seen_whole() {
+        // The fleet-agent image, its cgroup tree the host's and then its own.
+        for root in ["/system.slice/docker-1.scope", ""] {
+            let init = format!("{root}/init.scope");
+            let kind = |cg: &str, argv: &[&str]| {
+                let cg = format!("{root}{cg}");
+                sandbox("ct", "systemd", &init, &cg, argv).run(3).kind
+            };
+            assert_eq!(kind(SVC, &["bash"]), Kind::Machine);
+            assert_eq!(kind(SVC, &["bash", "fleet-dispatch"]), Kind::Dispatch);
+            // A pane or an ssh login there: a person, or the shell a finished agent's pane runs.
+            assert_eq!(kind(SCOPE, &["bash"]), Kind::Human);
+            // NEGATIVE CONTROL: `docker exec` from outside hides who ran it.
+            assert_eq!(kind("/init.scope", &["bash"]), Kind::Unknown);
+            assert_eq!(kind("/", &["bash"]), Kind::Unknown);
+        }
+        // Nor does a cgroup outside the container's root count.
         let init = "/system.slice/docker-1.scope/init.scope";
-        let f = sandbox("ct-unit", "systemd", init, SVC, &["bash"]);
-        assert_eq!(f.run(3).kind, Kind::Machine);
-        let f = sandbox(
-            "ct-dispatch",
-            "systemd",
-            init,
-            SVC,
-            &["bash", "fleet-dispatch"],
-        );
-        assert_eq!(f.run(3).kind, Kind::Dispatch);
+        let f = sandbox("ct-out", "systemd", init, SCOPE, &["bash"]);
+        assert_eq!(f.run(3).kind, Kind::Unknown);
     }
 
     #[test]
