@@ -631,9 +631,38 @@ fn pr_guard(w: &World, f: &Path) -> Result<(), i32> {
         let (repo, n) = r.split_once('#').unwrap_or((r, ""));
         let st = if st.is_empty() { "unreadable" } else { &st };
         // gate: aq-cancel-guard
-        return Err(die(format!("{slug} lists PR {r}, {st} here, and no other live item owns it, so closing {slug} strands it: land it (agent-land {n} --item {slug}), close it (gh pr close {n} -R {repo}) and drop again, hand it to the live item that takes it over (agent-queue set <that item> open_pr={r}, its PR body naming that item), or move {slug} to review until it merges (fleet-dispatch reap closes it then)")));
+        return Err(die(format!("{slug} lists PR {r}, {st} here, and no other live item owns it, so closing {slug} strands it: land it (agent-land {n} --item {slug}), close it (gh pr close {n} -R {repo}) and try again, hand it to the live item that takes it over (agent-queue set <that item> open_pr={r}, its PR body naming that item), or move {slug} to review until it merges (fleet-dispatch reap closes it then)")));
     }
     Ok(())
+}
+
+/// The AGENT_QUEUE_BY of reap's own moves (settle.sh reap_move), from its timer or run by hand in a session.
+const REAP_BY: &str = "fleet-dispatch-reap";
+
+/// Whether the caller is the item's own session: it works the item, or `sessions:` records it.
+fn own_session(f: &Path) -> bool {
+    let me = who();
+    env("AGENT_QUEUE_ITEM") == store::field(f, "slug")
+        || store::field(f, "sessions")
+            .split_whitespace()
+            .any(|s| s == me)
+}
+
+/// A close as failed takes an item off the queue as a cancel does, so another session or script is refused it
+/// on the human's work and on an open PR no other live item owns (ar-11254). Held for neither: reap, which closes
+/// what an ended session left, and the item's own session, which reports its own run. No --ask opens it: an
+/// answered ask cancels (drop --ask).
+pub(super) fn failed_guard(w: &World, f: &Path) -> Result<(), i32> {
+    if who().is_empty() || env("AGENT_QUEUE_BY") == REAP_BY || own_session(f) {
+        return Ok(());
+    }
+    pr_guard(w, f)?;
+    if !hold::human_work(&store::field(f, "from"), &store::field(f, "tags")) {
+        return Ok(());
+    }
+    let slug = store::field(f, "slug");
+    // gate: aq-cancel-guard
+    Err(die(format!("{slug} is work the human asked for: only its own session or reap closes it failed. Leave it to them, hand it back to its row (agent-queue return {slug} --why <why>), or ask the human and close it on their answer (agent-ask post --options 'drop|keep', then agent-queue drop {slug} --ask <id> --why <why>)")))
 }
 
 /// The first `<key>: ` line's value in an ask file (sed's `/^key: /{s///p;q;}`).

@@ -124,6 +124,7 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       set writes the slug's active item, else its newest finished one; --file names one finished item of the slug by its file
       (list --json's .file), so an older run of a reused slug takes its own fields (an end_reason written after a later run)
       --why and --ask are drop's: with --status cancelled they record and guard as drop does. --why also goes with --status failed (close-stamp)
+      a session or script closes another item failed only when it is not the human's work and strands no open PR; the item's own session and reap are not held. Nor may a session or script, the item's own too, set from= or tags= so as to take off the human's mark (from: human, or a requested tag), or add validate over an unlanded PR (ar-11254)
       and with a move to queued, one line, as the reason in its item-moved event (fleet-dispatch queue_on_ask's "on ask <id>"),
       and with --status ok, one line: a close that stamps no-pr records it as close_why: and in the item-moved event, and a session or script
       (CLAUDE_CODE_SESSION_ID or AGENT_QUEUE_ITEM set, as drop's who) closing ok with no PR is refused without it; the human at a terminal owes
