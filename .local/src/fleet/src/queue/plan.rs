@@ -353,6 +353,48 @@ fn before_semicolon(s: &str) -> &str {
     }
 }
 
+/// Whether the body of an `(after ...)` that opens with no phase number is still written as a wait: it
+/// names a `; needs <result>`, a PR (`#12`), a `Phase 1`, or opens with a row or item id (`ar-7`,
+/// `<plan>-p2`). Any other is prose of the line, `(after the session line)`.
+fn names_wait(body: &str) -> bool {
+    let head = before_semicolon(body);
+    let pr = head
+        .as_bytes()
+        .windows(2)
+        .any(|w| w[0] == b'#' && w[1].is_ascii_digit());
+    let mut words = head
+        .split(|c: char| c.is_whitespace() || matches!(c, ',' | ':'))
+        .filter(|w| !w.is_empty());
+    let one = words.next().unwrap_or_default().trim_matches('`');
+    let phase = ["phase", "phases"]
+        .iter()
+        .any(|p| one.eq_ignore_ascii_case(p))
+        && words
+            .next()
+            .is_some_and(|w| w.starts_with(|c: char| c.is_ascii_digit()));
+    let number = |p: &str| {
+        let d = p.strip_prefix('p').unwrap_or(p);
+        !d.is_empty() && d.bytes().all(|c| c.is_ascii_digit())
+    };
+    let id = one
+        .bytes()
+        .all(|c| c == b'-' || c.is_ascii_lowercase() || c.is_ascii_digit())
+        && one.split('-').skip(1).any(number);
+    pr || phase || id || before_needs(body).len() < body.len()
+}
+
+/// The body of the line's first `(after ...)` that is written as a wait and names no phase number
+/// ([`names_wait`]): read as no marker, its phase would start at once (ar-11241).
+fn unread_after(s: &str) -> Option<&str> {
+    s.match_indices("(after ")
+        .filter(|(i, _)| after_at(s.as_bytes(), *i).is_none())
+        .map(|(i, m)| {
+            let rest = &s[i + m.len()..];
+            &rest[..rest.find(')').unwrap_or(rest.len())]
+        })
+        .find(|body| names_wait(body))
+}
+
 /// after_marker: the phase numbers a line's `(after N[, M]; needs <result>)` names, none without
 /// one. A marker that gives no consumed result, names a shared file, or does not parse is an error:
 /// the wait must be a result the phase uses, never a file two phases edit (a merge to resolve).
@@ -369,6 +411,9 @@ fn after_marker(p: &Phase) -> Result<Vec<u64>, String> {
         }
     }
     let n = n_text(&p.n);
+    if let Some(body) = unread_after(&p.name) {
+        return Err(format!("phase {n}: (after {body}) names no phase number, so it would hold nothing; for a phase of this plan write (after N; needs <result>); for a PR or a row outside it, take the marker off and queue the phase with its wait: agent-queue add --plan <plan> --phase P{n} --after <its row id or item slug>, or --tags pr:<owner>/<repo>#<N>"));
+    }
     let m = match found.as_slice() {
         [] => return Ok(Vec::new()),
         [m] => *m,
@@ -1070,6 +1115,57 @@ mod tests {
             err("P2 b (after 1; needs x) (after 1; needs y)"),
             "phase 2: more than one (after ...) marker; list the phases in one: (after 1, 2; needs <result>)"
         );
+    }
+
+    #[test]
+    fn a_marker_that_names_no_phase_number_is_refused_and_prose_is_not() {
+        let one = |name: &str| deps(&[("open", name)]);
+        // The line that started while #6784 was still open (ar-11241).
+        assert_eq!(
+            one("P1 build-run (after #6784; needs its `build_run`)").unwrap_err(),
+            "phase 1: (after #6784; needs its `build_run`) names no phase number, so it would hold nothing; for a phase of this plan write (after N; needs <result>); for a PR or a row outside it, take the marker off and queue the phase with its wait: agent-queue add --plan <plan> --phase P1 --after <its row id or item slug>, or --tags pr:<owner>/<repo>#<N>"
+        );
+        for body in [
+            "ar-11029",
+            "ar-6697 lands",
+            "o/r#12",
+            "PR #5191 and private #326 land: same registry",
+            "ucp-4319-p2",
+            "`some-plan-p7`",
+            "tpo-p3, #2532",
+            "Phase 1",
+            "the gate; needs its table",
+        ] {
+            let e = one(&format!("P1 a (after {body})")).unwrap_err();
+            assert!(
+                e.starts_with(&format!("phase 1: (after {body}) names no phase number")),
+                "{e}"
+            );
+        }
+        // One good marker does not hide the other, and an unclosed one is no less a wait.
+        let e = deps(&[
+            ("open", "P1 a"),
+            ("open", "P2 b (after 1; needs a) (after #5)"),
+        ])
+        .unwrap_err();
+        assert!(e.starts_with("phase 2: (after #5) names no phase"), "{e}");
+        let e = one("P1 a (after ar-7").unwrap_err();
+        assert!(e.starts_with("phase 1: (after ar-7) names no phase"), "{e}");
+        for prose in [
+            "the session line",
+            "the human's token",
+            "GO",
+            "in-flight work",
+            "UTF-8 output",
+        ] {
+            assert_eq!(
+                one(&format!("P1 a (after {prose})")),
+                Ok(vec![g("base", &[1])]),
+                "{prose}"
+            );
+        }
+        // A landed line's words hold nothing back.
+        assert!(deps(&[("done", "P1 a (after #5)"), ("open", "P2 b")]).is_ok());
     }
 
     #[test]
