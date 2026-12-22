@@ -8,7 +8,7 @@
 
 use super::{board, flow};
 use crate::clock;
-use crate::json::{self, Value};
+use crate::json::{self, median, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -19,17 +19,6 @@ pub fn rows(f: &Path) -> Result<Vec<Value>, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(format!("{}: {e}", f.display())),
         Ok(b) => board::values_in(&String::from_utf8_lossy(&b), &f.display().to_string()),
-    }
-}
-
-/// jq's `median` over numbers: the middle one, or the mean of the middle two; none of none.
-pub fn median(mut v: Vec<f64>) -> Option<f64> {
-    v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    let n = v.len();
-    match n {
-        0 => None,
-        _ if n % 2 == 1 => Some(v[(n - 1) / 2]),
-        _ => Some((v[n / 2 - 1] + v[n / 2]) / 2.0),
     }
 }
 
@@ -1013,10 +1002,7 @@ mod tests {
     }
 
     #[test]
-    fn median_and_pace_pick_follow_jq_lib() {
-        assert_eq!(median(vec![3.0, 1.0, 2.0]), Some(2.0));
-        assert_eq!(median(vec![4.0, 1.0]), Some(2.5));
-        assert_eq!(median(vec![]), None);
+    fn pace_pick_follows_jq_lib() {
         let (s, j) = (vec![10.0], vec![20.0, 40.0]);
         let c = [("session-median", &s[..]), ("project-median", &j[..])];
         assert_eq!(

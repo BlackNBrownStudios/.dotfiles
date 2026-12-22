@@ -1,6 +1,9 @@
 //! Snapshot health, drift bands and caller gateway errors.
 use super::{day_window, load, nonempty, snapshots, today, valid_day};
-use crate::{bench::sample::median, clock, json::Value};
+use crate::{
+    clock,
+    json::{median, Value},
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},

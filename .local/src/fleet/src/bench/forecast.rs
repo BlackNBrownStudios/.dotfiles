@@ -122,10 +122,7 @@ pub fn fleet_finish(sch: &[Value]) -> Vec<(&'static str, Value)> {
     let mut out = Vec::new();
     for (k, name) in [("finish_p50", "p50"), ("finish_slow", "slow")] {
         let v = ends(k);
-        let (med, p90) = (
-            sample::median(v.clone()).map(f64::floor),
-            pct(v.clone(), 0.9),
-        );
+        let (med, p90) = (json::median(v.clone()).map(f64::floor), pct(v.clone(), 0.9));
         let last = v.into_iter().reduce(f64::max);
         let keys: [&'static str; 3] = match name {
             "p50" => ["median_p50", "p90_p50", "last_p50"],
@@ -590,7 +587,7 @@ fn items(
 /// The median slot of the scores done in the last window: how much slower than estimated.
 fn slow_ratio(i: &Input) -> Option<f64> {
     let since = Value::Num(i.t as f64 - i.win * 3600.0);
-    sample::median(
+    json::median(
         i.scores
             .iter()
             .filter(|s| json::cmp(s.at("done_epoch"), &since).is_ge())
@@ -625,7 +622,7 @@ fn phases_per_plan(progress: &[Value]) -> Value {
         .filter(|r| *r.at("phases_total") != Value::Null)
         .collect();
     let plan = |r: &&Value| Value::Arr(vec![r.at("session_id").clone(), r.at("plan_file").clone()]);
-    opt(sample::median(
+    opt(json::median(
         json::group_by(withp, plan)
             .into_iter()
             .map(|g| max_of(g.iter().map(|r| r.at("phases_total"))).f())

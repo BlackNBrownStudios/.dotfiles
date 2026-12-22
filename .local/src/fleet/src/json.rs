@@ -228,6 +228,17 @@ impl Value {
     }
 }
 
+/// jq's `median` over numbers: the middle one, or the mean of the middle two; none of none.
+pub fn median(mut v: Vec<f64>) -> Option<f64> {
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let n = v.len();
+    match n {
+        0 => None,
+        _ if n % 2 == 1 => Some(v[(n - 1) / 2]),
+        _ => Some((v[n / 2 - 1] + v[n / 2]) / 2.0),
+    }
+}
+
 /// jq's `sort_by(f)`: a stable sort by jq's order of each item's key.
 pub fn sort_by<T>(items: Vec<T>, f: impl Fn(&T) -> Value) -> Vec<T> {
     let mut keyed: Vec<(Value, T)> = items.into_iter().map(|x| (f(&x), x)).collect();
@@ -826,6 +837,13 @@ impl Parser<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn median_is_the_middle_one_or_the_mean_of_the_middle_two() {
+        assert_eq!(median(vec![3.0, 1.0, 2.0]), Some(2.0));
+        assert_eq!(median(vec![4.0, 1.0]), Some(2.5));
+        assert_eq!(median(vec![]), None);
+    }
 
     #[test]
     fn fleet_names_no_other_json_model() {

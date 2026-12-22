@@ -157,14 +157,14 @@ EOS
   assert_equal "$(snap '[((.by_skill | map(.responses) | add) == .totals.responses), ((((.by_skill | map(.allocated_cost_usd) | add) + .by_skill_unallocated_usd - .totals.cost_usd) | fabs) < 0.01)]')" '[true,true]'
 }
 
-@test "snapshot: the five recall cuts come from one tool-output scan" {
+@test "snapshot: the six recall cuts come from one tool-output scan" {
   stub="$BATS_TEST_TMPDIR/stub"; mkdir -p "$stub"
   printf '#!/bin/sh\necho "$*" >> "%s/calls"\necho "{\\"totals\\":{\\"turns\\":1},\\"rows\\":{}}"\n' "$stub" > "$stub/recall"
   printf '#!/bin/sh\necho {}\n' > "$stub/burn"
   chmod +x "$stub"/*
   TOKENS_RECALL_CMD="$stub/recall" TOKENS_BURN_CMD="$stub/burn" "$AU" tokens snapshot >/dev/null
   assert_equal "$(grep -c -- '--by' "$stub/calls")" 1
-  assert_equal "$(grep -o -- '--by [a-z,]*' "$stub/calls" | tr '\n' ' ')" '--by project --by command --by session,tool --by session,skill --by tool,filetype '
+  assert_equal "$(grep -o -- '--by [a-z,-]*' "$stub/calls" | tr '\n' ' ')" '--by project --by model-kind --by command --by session,tool --by session,skill --by tool,filetype '
 }
 
 @test "snapshot: each tool splits by file type, its largest 20 kept" {
