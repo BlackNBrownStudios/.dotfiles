@@ -368,7 +368,7 @@ BENCH_OUTCOMES_DIR="${BENCH_OUTCOMES_DIR:-$(store_dir outcomes)}" || exit 2
 # one names its register row beside the refusal with `# gate: <id>` (`// gate: <id>` in Rust); `# gate:
 # none` says an added refusal is a usage error, not a gate. GATE_ROOT is the repo they live in.
 : "${GATE_ROOT:=$(cd "$BENCH_BIN/../.." && pwd)}"
-: "${GATE_TOOLS:=.local/bin/agent-propose .local/bin/agent-hold .local/src/agent-land/agent-land .local/src/agent-land/lib/checks.sh .local/src/agent-land/lib/item.sh .local/src/fleet-dispatch/fleet-dispatch .local/src/fleet/src/land/gate/hold.rs .local/src/fleet/src/land/gate/item.rs .local/src/fleet/src/land/gate/pair.rs .local/src/fleet/src/land/gate/pin.rs .local/src/fleet/src/land/gate/quarantine.rs .local/src/fleet/src/land/gate/redmain.rs .local/src/fleet/src/land/gate/review.rs .local/src/fleet/src/land/gate/split.rs .local/src/fleet/src/land/gate/tree.rs .local/src/fleet/src/land/gate/validate.rs}"
+: "${GATE_TOOLS:=.local/bin/agent-propose .local/bin/agent-hold .local/src/agent-land/agent-land .local/src/agent-land/lib/checks.sh .local/src/agent-land/lib/item.sh .local/src/fleet-dispatch/fleet-dispatch .local/src/fleet/src/land/gate}"
 : "${GATE_HOOKS_DIR:=.claude/hooks}"
 : "${GATE_MARKER_ERE:=^[[:space:]]*(#|//)[[:space:]]*gate:[[:space:]]*([a-z0-9][a-z0-9-]*)[[:space:]]*$}"   # a line of its own, bash or Rust
 : "${GATE_DENY_ERE:=permissionDecision.+deny|\"?decision\"?[: ]+\"block\"|exit 2}"   # a hook file that holds one needs a marker

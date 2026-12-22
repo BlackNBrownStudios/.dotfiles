@@ -463,6 +463,20 @@ gate_row() {
   assert_line --partial 'missing gate tool: .local/bin/agent-y:'
 }
 
+@test "rules --gates: a GATE_TOOLS directory is every Rust source in it, and an empty one is missing" {
+  gate_repo
+  export GATE_TOOLS=".local/bin/agent-x .local/src/agent-x/gate"
+  mkdir -p "$G/.local/src/agent-x/gate"
+  run "$SUBJECT" rules --gates main
+  assert_failure 1
+  assert_line --partial 'missing gate tool: .local/src/agent-x/gate:'
+  printf '// gate: ghost-gate\nfn a() {}\n' >"$G/.local/src/agent-x/gate/new.rs"
+  run "$SUBJECT" rules --gates main
+  assert_failure 1
+  assert_line --partial 'unregistered gate: .local/src/agent-x/gate/new.rs:1: gate: ghost-gate has no row in the register'
+  refute_output --partial 'missing gate tool'
+}
+
 # agent-land's gates moved to Rust (P119, ar-10673): a // marker counts, and a // comment is no refusal.
 @test "rules --gates: a Rust source is read like a bash one: its // markers count and its // comments are no refusal" {
   gate_repo
