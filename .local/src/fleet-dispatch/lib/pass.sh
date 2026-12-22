@@ -243,7 +243,7 @@ pass_steps_end() {
 # it got and records it. A pass that dies before its end (an unbound variable) is one too; one that refused its config, or
 # that a person's Ctrl-C or hangup ended, is not: neither is a pass that ran out of time.
 pass_stopped() {
-  case "${EXIT_RC:-0}" in "$EX_CONFIG" | 129 | 130) return 0 ;; esac
+  case "${EXIT_RC:-}" in "$EX_CONFIG" | 129 | 130) return 0 ;; esac
   room_flush 143   # stopped mid-read: what its picks would have done is unknown, so what fit stays owed
   [ -z "${PICK_SHARE:-}" ] || rm -rf "$PICK_SHARE"   # stopped in a round's picks: its share (start_round_pick)
   say "pass stopped after ${SECONDS}s, $(( SECONDS - PASS_MARK ))s into the step after: ${PASS_TIMES:-no step done}"

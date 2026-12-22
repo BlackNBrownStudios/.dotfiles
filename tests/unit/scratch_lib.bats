@@ -95,8 +95,7 @@ EOF
   local rc want
   for rc in 0 1 2 78 129 130; do
     case $rc in 78 | 129 | 130) want='' ;; *) want=recorded ;; esac
-    run bash -c '. "$1"; EX_CONFIG=78 SECONDS=0 PASS_MARK=0 PASS_TIMES=
-      eval "$(sed -n "/^pass_stopped() {/,/^}/p" "$2")"
+    run bash -c '. "$1"; . "$2"; EX_CONFIG=78 SECONDS=0 PASS_MARK=0 PASS_TIMES=
       room_flush() { :; }; say() { :; }; pass_cut_page() { :; }; pass_steps_record() { echo recorded; }
       stop_work pass_stopped; exit "$3"' _ "$LIB" "$REPO_ROOT/.local/src/fleet-dispatch/lib/pass.sh" "$rc"
     assert_equal "$status" "$rc"
