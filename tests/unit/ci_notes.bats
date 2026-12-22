@@ -156,7 +156,7 @@ PY
   sed "/^    - if: steps.bin.outputs.cache-hit != 'true'\$/{N;/shell: bash/s/steps.bin.outputs.cache-hit != 'true'/always()/}" "$ACT" >"$BATS_TEST_TMPDIR/hit.yml"
   run notes_faults "$WF" "$BATS_TEST_TMPDIR/hit.yml"
   assert_output 'notes-bin action: the build runs on a binary cache hit'
-  sed "/^      - name: Save the notes binary\$/{n;s/\$/ \&\& github.event_name == 'schedule'/}" "$WF" >"$BATS_TEST_TMPDIR/save.yml"
+  sed "/^      - name: Save the notes binary\$/{n;n;s/\$/ \&\& github.event_name == 'schedule'/}" "$WF" >"$BATS_TEST_TMPDIR/save.yml"
   run notes_faults "$BATS_TEST_TMPDIR/save.yml" "$ACT"
   assert_output 'notes-bin: Save the notes binary does not run on every miss, and only then'
   sed "s/github.event_name == 'pull_request' && format('notes-bin-run-{0}', github.run_id) || //" "$WF" >"$BATS_TEST_TMPDIR/shared.yml"

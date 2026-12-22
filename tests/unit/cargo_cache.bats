@@ -82,3 +82,68 @@ $P-20261105T000000Z-${K}0"
   run find "$RUNNER_TEMP" -maxdepth 1 -name 'cargo-cache.*'
   assert_output ''
 }
+
+# flaky_registry: a curl on PATH that is a registry holding one tag of KEY; the calls numbered in FAIL
+# (space separated) end as a reset connection (exit 56). Each call that is not a HEAD is counted.
+flaky_registry() {
+  mkdir -p "$BATS_TEST_TMPDIR/bin" "$BATS_TEST_TMPDIR/src/a" "$BATS_TEST_TMPDIR/ws"
+  export STUB="$BATS_TEST_TMPDIR" TAG
+  TAG="$(h16 '')-20261101T000000Z-$(h16 k)"
+  echo binary >"$STUB/src/a/notes"
+  tar -C "$STUB/src" -czf "$STUB/blob" a/notes
+  printf '{"tags":["%s"]}' "$TAG" >"$STUB/tags"
+  printf '{"layers":[{"digest":"sha256:%s"}]}' "$(sha256sum "$STUB/blob" | cut -d' ' -f1)" >"$STUB/manifest"
+  cat >"$STUB/bin/curl" <<'SH'
+#!/usr/bin/env bash
+for a; do
+  [ "$a" != --head ] || exit 22
+  [ "${prev-}" != -o ] || out=$a
+  [ "${prev-}" != -X ] || verb=$a
+  case $a in http://*) url=$a ;; esac
+  prev=$a
+done
+n=$(($(cat "$STUB/calls" 2>/dev/null || echo 0) + 1))
+echo "$n" >"$STUB/calls"
+case " ${FAIL-} " in *" $n "*) echo "curl: (56) Recv failure: Connection reset by peer" >&2; exit 56 ;; esac
+case "${verb:-GET} $url" in
+  "GET "*/tags/list) cat "$STUB/tags" >"$out"; printf 200 ;;
+  "GET "*/manifests/*) cat "$STUB/manifest" >"$out" ;;
+  "GET "*/blobs/*) cat "$STUB/blob" >"$out" ;;
+  "POST "*) printf 'Location: /v2/up\r\n' ;;
+esac
+SH
+  chmod +x "$STUB/bin/curl"
+  export PATH="$STUB/bin:$PATH" GITHUB_OUTPUT="$STUB/out" REGISTRY=registry:1 PASSWORD=x KEY=k RESTORE_KEYS=
+  export RUNNER_TEMP="$STUB" GITHUB_WORKSPACE="$STUB/ws" CACHE_PATHS=a/notes
+}
+
+@test "one reset connection costs a restore or a save a second try, two fail it (ar-11057)" {
+  flaky_registry
+  # The tag list, the manifest and the layer, each reset once.
+  for FAIL in 1 2 3; do
+    export FAIL
+    rm -rf "$STUB/calls" "$STUB/ws/a" "$GITHUB_OUTPUT"
+    run "$SUBJECT" restore
+    assert_success
+    assert_equal "$(cat "$GITHUB_OUTPUT")" cache-hit=true
+    assert_equal "$(cat "$STUB/ws/a/notes")" binary
+  done
+  # A save's calls: the config's POST and PUT, the layer's, the manifest's PUT.
+  for FAIL in 1 2 3 4 5; do
+    rm -f "$STUB/calls"
+    run "$SUBJECT" save
+    assert_success
+    assert_output --partial 'cargo cache: pushed '
+  done
+  # Negative control: the same call reset twice is a miss for a restore and fails a save.
+  FAIL='1 2'
+  rm -f "$STUB/calls" "$GITHUB_OUTPUT"
+  run "$SUBJECT" restore
+  assert_success
+  assert_output --partial 'registry miss, listing '
+  assert_equal "$(tail -n 1 "$GITHUB_OUTPUT")" cache-hit=false
+  rm -f "$STUB/calls"
+  run "$SUBJECT" save
+  assert_failure 1
+  assert_output --partial '::error::cargo cache: pushing '
+}
