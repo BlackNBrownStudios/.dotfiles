@@ -403,9 +403,11 @@ fn github_ref(r: &str) -> Option<(&str, &str)> {
     (plain(owner) && plain(name) && crate::ere::digits(n)).then_some((repo, n))
 }
 
-/// A branch `wt` cuts a slot on (worktree-repo.sh wt_branch_name).
-fn cut_branch(b: &str) -> bool {
-    Ere::new("^agent-[0-9]+-[0-9]{6}-[0-9]{6}(-[0-9]+)?$").is_match(b)
+/// The branches `wt` cuts worktree `name`'s slot on (worktree-repo.sh wt_branch_name). Another
+/// slot's, as a PR head checked out here, is none of them.
+fn cut_branches(name: &str) -> Ere {
+    let slot = name.rsplit_once("-agent-").map_or("", |(_, n)| n);
+    Ere::new(&format!("^agent-{slot}-[0-9]{{6}}-[0-9]{{6}}(-[0-9]+)?$"))
 }
 
 /// A worktree's HEAD reflog, oldest first, None when it cannot be read. Read as a file: a `git log`
@@ -421,9 +423,9 @@ fn head_log(wt: &Path) -> Option<String> {
 }
 
 /// When a worktree's present occupant got it, from its HEAD reflog: the first entry
-/// (`worktree add`), or the last switch to a `wt` branch the reflog had not named, which is `wt new`
-/// recycling the slot. A switch back to a named branch is the occupant's own.
-fn cut_at(reflog: &str) -> Option<i64> {
+/// (`worktree add`), or the last switch to a branch of `cuts` the reflog had not named, which is
+/// `wt new` recycling the slot. A switch back to a named branch is the occupant's own.
+fn cut_at(reflog: &str, cuts: &Ere) -> Option<i64> {
     let (mut cut, mut named) = (None, HashSet::new());
     for line in reflog.lines() {
         // `<old> <new> <who> <epoch> <zone>`, then a tab and the message; `worktree add`'s has none
@@ -433,7 +435,7 @@ fn cut_at(reflog: &str) -> Option<i64> {
         let switch = what.strip_prefix("checkout: moving from ");
         if let Some((from, to)) = switch.and_then(|s| s.split_once(" to ")) {
             named.insert(from);
-            if named.insert(to) && cut_branch(to) {
+            if named.insert(to) && cuts.is_match(to) {
                 cut = Some(at);
             }
         }
@@ -456,7 +458,7 @@ fn own_worktree(it: &Value, root: &Path, me: &str) -> Option<(String, PathBuf, i
     }
     let wt = root.join(name);
     let started = clock::from_utc_iso(it.at("started").as_str()?).ok()?;
-    let cut = cut_at(&head_log(&wt)?)?;
+    let cut = cut_at(&head_log(&wt)?, &cut_branches(name))?;
     (cut <= started + CUT_TRAILS).then(|| (name.to_string(), wt, cut))
 }
 
@@ -805,6 +807,8 @@ mod tests {
         let later = "2026-12-05T00:00:00Z";
         git(&wt, later, &["switch", "-q", "-c", "fix/x"]);
         git(&wt, later, &["switch", "-q", "agent-1-261203-000000"]);
+        // another slot's branch, as a PR head checked out here
+        git(&wt, later, &["switch", "-q", "-c", "agent-3-261205-000000"]);
         assert_eq!(files("me", "2026-12-03T00:00:00Z"), ["a.sh"]);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -821,11 +825,20 @@ mod tests {
         .arg("_")
         .arg(lib);
         let named = String::from_utf8(crate::output(&mut cmd).unwrap().stdout).unwrap();
-        assert!(cut_branch(named.trim()), "{named:?}");
-        assert!(cut_branch("agent-4-261201-094841-2"));
-        for b in ["main", "fix/x", "agent-queue-cancel-quote", "agent-1-2-3"] {
-            assert!(!cut_branch(b), "{b}");
+        let cuts = cut_branches("repo-agent-7");
+        assert!(cuts.is_match(named.trim()), "{named:?}");
+        assert!(cuts.is_match("agent-7-261201-094841-2"));
+        for b in [
+            "main",
+            "fix/x",
+            "agent-queue-cancel-quote",
+            "agent-7-2-3",
+            "agent-4-261201-094841",
+        ] {
+            assert!(!cuts.is_match(b), "{b}");
         }
+        // a tree that is no numbered slot is never recycled
+        assert!(!cut_branches("repo-fix").is_match(named.trim()));
     }
 
     #[test]
