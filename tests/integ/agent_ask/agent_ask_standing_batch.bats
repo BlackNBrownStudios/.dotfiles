@@ -147,7 +147,7 @@ batch_ask() {
   printf '%s' "$id"
 }
 
-@test "batch lists only self, repo and fleet asks that are not audits: a levelled approval too" {
+@test "batch lists only self, repo and fleet asks that are not audits and take nothing away: a levelled approval too" {
   export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch"
   local a b c d
   a="$(batch_ask demo repo 'pick a?' yes)"
@@ -161,8 +161,15 @@ batch_ask() {
   f="$("$AGENT_ASK" post --project demo --kind approval 'approve f?')"
   g="$(batch_ask demo fleet 'audit g?' yes)"
   printf 'audit_of: %s\n' "$a" >> "$(ask_file "$g")"
+  local h i
+  h="$(batch_ask demo fleet 'cut h?' yes)"
+  printf 'judge_rule: takes-away\n' >> "$(ask_file "$h")"
+  i="$(batch_ask demo fleet 'host i?' yes)"
+  printf 'judge_rule: fleet-scope\n' >> "$(ask_file "$i")"
   run "$AGENT_ASK" batch
   assert_success
+  assert_output --partial "$i"
+  refute_output --partial "$h"
   assert_output --partial "$a"
   assert_output --partial "$d"
   refute_output --partial "$b"

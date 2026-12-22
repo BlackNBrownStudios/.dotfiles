@@ -171,10 +171,11 @@
             "properties": {
               "evidence": {
                 "type": "string",
-                "description": "The words of the ask that show it, quoted, written before met; empty when there are none"
+                "description": "Written before met: who ends up with less and of what, quoted from the ask. Check each: a count, limit, budget or share lowered, or moved to other work; work given a limit or count it did not have; a fixed pool that more kinds of work now share; a thing deleted, even one paused, unused lately or kept in git; an option turned down that would give back what an earlier change cut, while work waits; a check or deny dropped. The asker saying nothing is lost is not evidence. Not a loss: removing what the ask shows is replaced or that nothing uses, or fixing a check. Empty when none of these fits"
               },
               "met": {
-                "type": "boolean"
+                "type": "boolean",
+                "description": "True when evidence names a loss, however sound, small or easy to revert it is"
               }
             },
             "description": "It cuts, caps, removes or reassigns something other work or the human uses, or keeps such a cut"

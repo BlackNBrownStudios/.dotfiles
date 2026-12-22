@@ -553,6 +553,14 @@ mod tests {
             "{}",
             p.text
         );
+        // An ask that takes something away pages below critical too, when it holds work.
+        let taking = |session: bool| {
+            let mut n = ask("fleet", session);
+            n.ask.as_mut().unwrap().judge_rule = "takes-away".into();
+            n
+        };
+        assert!(decide(&[taking(true)], &set(&[]), 0, &cfg()).page.is_some());
+        assert_eq!(decide(&[taking(false)], &set(&[]), 0, &cfg()).page, None);
         // An ask the judge never levelled pages as it did.
         assert!(decide(&[ask("", true)], &set(&[]), 0, &cfg())
             .page
