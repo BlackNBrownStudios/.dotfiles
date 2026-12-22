@@ -738,13 +738,13 @@ ask_home() {
 
 # row_carries <item json> -- its board row can carry the item's wait on the human (ask_home): it has a row
 # (`row:` or a `from: board:`, agent-queue item_row) and no work a new item would lose (a PR, a pushed
-# `branch:`, a `salvage:`) and no queued item `after:` it. agent-queue return takes every queued follower back to
+# `branch:`, a `salvage:`), no `oom:` mark it would lose (ar-11286) and no queued item `after:` it. agent-queue return takes every queued follower back to
 # its own row with the root (chain_of), and a returned root closes cancelled, which reads as a dead `after:` hold
 # for any follower left behind; so an item with followers waits queued on the ask, where it stays open and touches no
 # other item (ar-8774: P83 ended on its own ask and returned P7r, P8r and P42r, whose rows only follow it).
 row_carries() {
   local slug followers
-  jq -e '(.pr // "") == "" and (.branch // "") == "" and (.salvage // "") == ""
+  jq -e '(.pr // "") == "" and (.branch // "") == "" and (.salvage // "") == "" and (.oom // "") == ""
     and ((.row // "") != "" or ((.from // "") | startswith("board:")))' <<<"$1" >/dev/null || return 1
   # Fail closed: no slug or an unreadable queue reads as followers, so the item stays queued on its ask and is never returned blind.
   slug=$(jq -r '.slug // empty' <<<"$1"); [ -n "$slug" ] || return 1

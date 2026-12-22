@@ -578,6 +578,7 @@ here_clone_why() {
 # starts here waits for this machine; a red tagged needs:cluster goes to the tools lease holder, host_agent) and other harnesses stay here. Roster order. With
 # "first", only the workers whose fleet_first names a class of the item, the item's own
 # canary (`from: canary`, CANARY_JQ), and trainee for a trainee floor start (TRAINEE_PASS); an item with neither has none.
+# With "may", also a placed worker the last probe could not reach, which may take the item once back (oom_ask).
 # A lease_item (a needs:cluster or needs:fleet-ssh item, or one whose repo grants the forge bot less than write, bot_read_item: a worker
 # pushes and merges as that bot, ar-8450; or a needs:lease one) has one taker at most: the worker that holds its lease (lease_host).
 host_takers() {
@@ -590,9 +591,11 @@ host_takers() {
   ! lease_item "$1" || only=$(lease_host "$1")
   dir=$(project_repo_path "$(jq -r .project <<<"$1")"); [ -n "$dir" ] || return 0
   while IFS= read -r name; do
-    host_runs "$name" "$agent" || continue
-    ! host_lacks_clone "$name" "$dir" || continue
-    ! dispatch_store item-tag needs:workflow-scope <<<"$1" || host_has "${HOST_KIT[$name]:-}" ghwf || continue
+    if [ "${2:-}" != may ] || [ "${HOST_PROBE[$name]:-}" != unreachable ]; then
+      host_runs "$name" "$agent" || continue
+      ! host_lacks_clone "$name" "$dir" || continue
+      ! dispatch_store item-tag needs:workflow-scope <<<"$1" || host_has "${HOST_KIT[$name]:-}" ghwf || continue
+    fi
     echo "$name"
   # bounded: classes is at most ["canary","trainee"]
   done < <(fleet_peer_rows | jq -sr --arg d "$dir" --argjson c "$classes" --arg o "$only" 'map(select(.repos | index($d)) | select($o == "" or .name == $o)

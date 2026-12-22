@@ -96,31 +96,45 @@ load 'fleet_dispatch_run_holds'
   assert_equal "$(asks)" 0
   # No worker ever takes it: one approval ask, and the item waits queued on it.
   host_takers() { :; }
-  pick_item "$(item)" && fail "it started here"
+  local stale; stale=$(item)
+  pick_item "$stale" && fail "it started here"
   local id; id=$(item | jq -r .ask)
   assert_equal "$(asks)" 1
   run agent-ask show "$id"
   assert_line 'kind: approval'
-  assert_line 'blocker: fleet-dispatch/game:oom-killed-here'
+  assert_line 'blocker: fleet-dispatch/game:oom-killed-here-fix-crash'
   assert_equal "$(item | jq -r .tags)" "ask:$id=retry+close"
   assert_equal "$(item | jq -r .oom)" hp-victus
   # A second pass posts no new ask.
   pick_item "$(item)" && fail "it started here, its ask unanswered"
   assert_equal "$(asks)" 1
   assert_equal "$(item | jq -r .ask)" "$id"
+  # Nor does a later round of the same pass, which still holds the item as it was.
+  pick_item "$stale" && fail "the stale item started here"
+  assert_equal "$(asks)" 1
+  # Its row could not carry the oom: mark, so no reap step returns it there.
+  row_carries "$(item | jq -c '.row = "r1" | del(.oom)')" || fail "the control: a row-backed item without the mark"
+  refute row_carries "$(item | jq -c '.row = "r1"')"
+  # A second item's kill is its own ask, with its own answer.
+  agent-queue add --project game --slug fix-two "fix the other crash" >/dev/null
+  agent-queue set fix-two oom=hp-victus >/dev/null
+  pick_item "$(agent-queue show fix-two --json)" && fail "it started here"
+  assert_equal "$(asks)" 2
+  refute [ "$(agent-queue show fix-two --json | jq -r .ask)" = "$id" ]
 
-  # The answer clears oom:, so the retried item starts here; a dry pass clears nothing.
+  # The answer takes this machine out of oom:, so the retried item starts here; a dry pass reads it so and writes nothing.
+  agent-queue set fix-crash "oom=hp-victus razer-laptop" >/dev/null
   ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$id" retry && agent-ask deliver --all ) >/dev/null 2>&1
   DRY=1
-  pick_item "$(item)" && fail "a dry pass cleared oom:"
-  assert_equal "$(item | jq -r .oom)" hp-victus
+  pick_item "$(item)" || fail "a dry pass still reads the answered item as waiting: $PICK_WHY"
+  assert_equal "$(item | jq -r .oom)" 'hp-victus razer-laptop'
   DRY=0
   pick_item "$(item)" || fail "the answered item still waits: $PICK_WHY"
-  assert_equal "$(item | jq -r '[.oom // "", .ask // ""] | join("|")')" '|'
+  assert_equal "$(item | jq -r '[.oom // "", .ask // ""] | join("|")')" 'razer-laptop|'
   assert_equal "$(jq -r .slug <<<"$PICKED")|$PLACE_HOST" 'fix-crash|'
   # OOM-killed there again: the spent answer clears nothing, and a new ask goes out.
   agent-queue set fix-crash oom=hp-victus >/dev/null
   pick_item "$(item)" && fail "it started here on the spent answer"
-  assert_equal "$(asks)" 1
+  assert_equal "$(asks)" 2
   refute [ "$(item | jq -r .ask)" = "$id" ]
 }
