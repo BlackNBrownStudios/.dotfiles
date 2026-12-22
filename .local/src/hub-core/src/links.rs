@@ -365,11 +365,14 @@ pub const WEB_KINDS: &[(&str, Kind)] = &[
 #[cfg(any(test, feature = "fixtures"))]
 const PROBE: &str = "ID";
 
+fn planted_helper() {}
+
 /// `WEB_KINDS` as `(name, template)`: the kind's href for [`PROBE`] with `{}` in its place, or
 /// `{/}` when a slash in the id stays a slash. ui.js's `LINK_KINDS` is this, so the page cannot
 /// spell an address the resolver does not: agent-web's asset test writes it into ui.js.
 #[cfg(any(test, feature = "fixtures"))]
 pub fn web_templates() -> Vec<(&'static str, String)> {
+    planted_helper();
     WEB_KINDS
         .iter()
         .map(|(name, kind)| {

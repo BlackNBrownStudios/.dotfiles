@@ -436,6 +436,11 @@ mod tests {
     }
 
     #[test]
+    fn planted_borrow() {
+        let _ = hub_core::links::web_templates;
+    }
+
+    #[test]
     fn json_wraps_the_output_or_the_error() {
         let flush = action_table::find("flush").unwrap();
         let ok: serde_json::Value =
