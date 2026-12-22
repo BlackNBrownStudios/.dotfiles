@@ -117,7 +117,7 @@ fn compare(c: &Ctx, top: &str, path: &str, head: &str, base: &str) -> Option<Pin
     let sub = format!("{top}/{path}");
     let populated = || Path::new(&sub).join(".git").exists();
     if c.clone && !populated() {
-        // agent-land's own clone registers each submodule without populating it: init it, blobless, so the pins compare
+        // agent-land's own clone or cut worktree registers each submodule without populating it: init it, blobless, so the pins compare
         // (ar-8499). A failed or timed-out init, a head pin the submodule's remote lacks included, reads as Unread.
         let mut cmd = Command::new("timeout");
         cmd.args([INIT_SECS, "git", "-C", top, "submodule", "update", "--init"]);

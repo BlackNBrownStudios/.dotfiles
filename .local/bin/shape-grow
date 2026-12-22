@@ -999,8 +999,9 @@ def bin_links(ref, cwd):
     return {os.path.basename(path): texts[sha].strip() for path, sha in links.items()}
 
 
-# A Rust front: a `.local/bin` link into a cargo target dir (`../src/fleet/target/release/agent-land`).
-RUST_FRONT = re.compile(r'\.\./src/[^/]+/target/[^/]+/[^/]+')
+# A Rust front: a `.local/bin` link into a cargo target dir (`../src/target/release/agent-land`, the workspace build;
+# a ref before the one workspace, ar-10965, links into the crate's own: `../src/fleet/target/release/agent-land`).
+RUST_FRONT = re.compile(r'\.\./src/([^/]+/)?target/[^/]+/[^/]+')
 
 
 def rust_fronts(ref, cwd):

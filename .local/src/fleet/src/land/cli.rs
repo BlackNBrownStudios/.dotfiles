@@ -9,6 +9,8 @@
 //!   nothing for none.
 //! - `branch-worktree -- BRANCH`: the worktree of the current repo that has BRANCH checked out,
 //!   nothing for none.
+//! - `head-worktree -- BRANCH OID PATH`: the worktree that has BRANCH checked out, else a detached
+//!   one cut at OID in PATH; its path, or exit 1 when none could be cut.
 //! - The PR reads and writes of the forge adapter (fj-detect, fj-send, pr-view, pr-edit-body,
 //!   pr-files, pr-statuses, pr-post-status, pr-head-checks, branch-policy, mirror-of, mirror-sync):
 //!   `pr`, whose doc lists each.
@@ -79,6 +81,20 @@ const FAMILIES: &[Family] = &[
     (&gate::OPS, gate::dispatch),
 ];
 
+fn head_worktree(c: &Call) -> Result<i32, String> {
+    words(c, 3)?;
+    match plumb::head_worktree(&c.words[0], &c.words[1], &c.words[2]) {
+        Ok(p) => {
+            emit(p);
+            Ok(0)
+        }
+        Err(why) => {
+            eprintln!("home: {why}");
+            Ok(NO_ANSWER)
+        }
+    }
+}
+
 fn dispatch(c: &Call) -> Result<i32, String> {
     c.refuse_unless(|k| takes(&c.op, k))?;
     if let Some((_, run)) = FAMILIES.iter().find(|(ops, _)| arity(ops, &c.op).is_some()) {
@@ -122,6 +138,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
             }
             Ok(0)
         }
+        "head-worktree" => head_worktree(c),
         op => Err(format!("no op {op}")),
     }
 }

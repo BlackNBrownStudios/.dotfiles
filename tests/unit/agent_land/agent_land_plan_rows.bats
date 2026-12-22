@@ -764,6 +764,16 @@ stale_pin() { git merge -q --no-edit main && git add sub && git commit -q -m 'st
   [ -e sub/.git ]
 }
 
+@test "pin: in a worktree agent-land cut an uninitialised submodule is initialised, then compared (ar-11102)" {
+  sub_fixture
+  stale_pin
+  git submodule deinit -q -f sub
+  cut_from=$SANDBOX/home run pins_back
+  assert_failure 1
+  assert_output --partial "pin failed: sub pins ${C1:0:8}, an ancestor of origin/main's ${C2:0:8}"
+  [ -e sub/.git ]
+}
+
 @test "pin: in agent-land's own clone a submodule that cannot be initialised is refused, naming the init" {
   sub_fixture
   stale_pin

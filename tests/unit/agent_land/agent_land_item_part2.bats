@@ -43,6 +43,40 @@ other_checkout() {
   assert_output 1
 }
 
+# unheld_branch: from another repo's checkout, a mapped clone of o/r on main and no worktree on the PR's branch
+unheld_branch() {
+  other_checkout
+  echo 5eed5eed5eed5eed >"$NOTES_FIXTURE/head.of.r"
+  jq -n --arg r "$SANDBOX/r" '{paths: {($r): "r"}}' >"$PROJECT_MAP_FILE"
+}
+
+@test "a PR branch no worktree holds, as a headless land finds one built on another host, lands from a worktree cut at its head, then removed (ar-11102)" {
+  unheld_branch
+  run "$LAND" 42 --repo o/r --item ship
+  assert_success
+  assert_line --regexp "^home: cut $HOME/.worktrees/r-land-42-[0-9]+ at the PR head, no worktree holding pr-42$"
+  assert_line 'landed #42'
+  run grep -cE "^git worktree add -q --detach $HOME/.worktrees/r-land-42-[0-9]+ 0123456789abcdef$" "$LOG"
+  assert_output 1
+  run grep -c '^gh pr merge 42 -R o/r --squash --match-head-commit 0123456789abcdef' "$LOG"
+  assert_output 1
+  # The live step's autopull detaches and outlives the run: it gets the clone, never the tree this run removes.
+  run grep -c "^dotfiles-autopull --now $SANDBOX/r --bg$" "$LOG"
+  assert_output 1
+  run find "$HOME/.worktrees" -mindepth 1
+  assert_output ''
+}
+
+@test "a landing that fails removes the worktree it cut (ar-11102)" {
+  unheld_branch
+  touch "$NOTES_FIXTURE/merge.fail"
+  run "$LAND" 42 --repo o/r --item ship
+  assert_failure 1
+  assert_output --partial 'home: cut '
+  run find "$HOME/.worktrees" -mindepth 1
+  assert_output ''
+}
+
 @test "--repo naming a Forgejo repo the map gives no clone of refuses from another repo's checkout before any forge read (ar-10329)" {
   forgejo
   other_checkout

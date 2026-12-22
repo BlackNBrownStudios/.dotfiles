@@ -53,7 +53,7 @@ pub struct Ctx {
     pub partial: bool,
     pub dry: bool,
     pub outage: bool,
-    /// The checkout is agent-land's own clone.
+    /// The checkout is agent-land's own clone, or a worktree it cut.
     pub clone: bool,
     /// The item was not named by `--item`.
     pub implied: bool,
@@ -127,7 +127,7 @@ impl Ctx {
             partial: on("partial"),
             dry: on("dry"),
             outage: on("outage"),
-            clone: on("clone_dir"),
+            clone: on("clone_dir") | on("cut_from"), // `|`: every name is read, as the drift test counts them
             implied: on("implied"),
             landed: on("pr_landed"),
             merged: on("merged"),
@@ -586,6 +586,8 @@ mod tests {
         assert_eq!((c.pr.as_str(), c.token.as_str()), ("7", "tok"));
         assert_eq!((c.of("slug"), c.body.as_str()), ("i".into(), "Item: i\n"));
         assert!(c.partial && c.clone && !c.dry && !c.cross && !c.landed);
+        let own = |k| new(&[(k, "/c")], "\0\0\0").unwrap().clone;
+        assert!(own("cut_from") && own("clone_dir") && !own("pr"));
         assert!(new(&[], "\0not json\0\0").is_err());
         assert_eq!(c.tries, 1);
         assert_eq!(new(&[("QUEUE_TRIES", "3")], "\0\0\0").unwrap().tries, 3);
