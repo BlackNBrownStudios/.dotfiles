@@ -199,28 +199,26 @@ fn git(args: &[&str]) -> Result<String, String> {
 
 /// The extensions of a code file.
 const CODE_EXT: &str = "sh bash zsh awk jq py rb pl lua php ps1 rs go c h cc cpp hpp cs java kt swift js mjs cjs jsx ts tsx gd";
-/// The directories, and the last words of a file name's stem, of a test, vendored or generated file.
-const NOT_CODE: &str = "test tests spec min d g __tests__ fixtures testdata vendor node_modules";
+/// The directories, and the stems or their last words, of a test, vendored, generated or package marker file.
+const NOT_CODE: &str =
+    "test tests spec min d g __tests__ __init__ fixtures testdata vendor node_modules";
 
 /// The code files `git diff --summary -M` output SUMMARY adds: a ` create mode <mode> <path>` line, which a
 /// moved file has none of, whose path has a language's extension, or none and the executable mode. Git quotes
 /// a path with a special character.
 pub fn new_code(summary: &str) -> Vec<&str> {
-    let mut files = Vec::new();
     let lines = summary.lines();
     let added = lines.filter_map(|l| l.strip_prefix(" create mode ")?.split_once(' '));
-    for (mode, path) in added {
-        let path = path.trim_matches('"');
+    let added = added.map(|(mode, path)| (mode, path.trim_matches('"')));
+    let code = added.filter(|(mode, path)| {
         let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
         let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
-        let last = stem.rsplit(['.', '_', '-']).next();
+        let words = [stem, stem.rsplit(['.', '_', '-']).next().unwrap_or(stem)];
         let ours = |w: &str| !NOT_CODE.split(' ').any(|n| n == w) && !w.ends_with("Tests");
-        let code = CODE_EXT.split(' ').any(|e| e == ext) || (ext.is_empty() && mode == "100755");
-        if code && !name.starts_with("test_") && dir.split('/').chain(last).all(ours) {
-            files.push(path);
-        }
-    }
-    files
+        let code = CODE_EXT.split(' ').any(|e| e == ext) || (ext.is_empty() && *mode == "100755");
+        code && !name.starts_with("test_") && dir.split('/').chain(words).all(ours)
+    });
+    code.map(|(_, path)| path).collect()
 }
 
 /// What BODY says of the old path when `Removed: none` lands the new code FILES, else the line the gate fails
