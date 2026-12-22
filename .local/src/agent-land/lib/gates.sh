@@ -143,6 +143,38 @@ own_validate() {
     'map(select((.slug | startswith($p)) and (((.review_pr // "") | ascii_downcase) as $v | $v == $r or ($r | test("^[0-9]+$") and ($v | endswith("#" + $r)))))) | sort_by(.queued // "") | (last // {}).slug // empty' <<<"$all"
 }
 
+# protected_gate <paths>: a PR that changes a file .config/agent-ask/protected-files.md names merges only on the human's
+# yes to this very change. The proof is an answered ask, as agent-hold's human_answer reads one: `answer: approve` and
+# `answered_by: human`, so a judge's or an agent's answer is none. The ask carries an id of the change to those files,
+# apart from its line numbers: a merge of <base> keeps the yes, an edit to them needs a new one. No answer, no merge.
+# gate: al-protected-gate
+protected_gate() {
+  local paths root diff tok f id q lines out
+  IFS=$'\t' read -ra paths <<<"$1"
+  diff=$(git diff --no-ext-diff --no-color --unified=0 "$remote/$base...HEAD" -- "${paths[@]}" 2>/dev/null) && [ -n "$diff" ] ||
+    fail protected "could not read what #$pr changes in ${paths[*]}, which only the human may approve; re-run"
+  diff=$(grep -Ev '^(@@|index )' <<<"$diff")
+  tok="change $(sha256sum <<<"$diff" | cut -c1-12)"
+  root=$(ask_root) || fail protected "could not find the ask store, so whether the human approved #$pr is unknown"
+  q="Merge $pr_ref, which changes the protected file ${paths[0]##*/}?"
+  askf() { sed -n "/^$1: /{s///p;q;}" "$f"; }
+  while IFS= read -r f; do
+    [ -n "$f" ] && [ "$(askf question)" = "$q" ] || continue
+    id=$(askf id)
+    ! ask_open "$f" || fail protected "#$pr changes ${paths[*]}, which only the human may approve: ask $id is waiting on them. Nothing merged; re-run once they answer"
+    [ "$(askf status)" = answered ] && [ "$(askf answered_by)" = human ] || continue
+    [ "$(askf answer)" = approve ] || fail protected "the human answered ask $id with \"$(askf answer)\", so #$pr does not merge"
+    echo "protected: the human approved #$pr's change to ${paths[*]} (ask $id)"
+    return 0
+  done < <(grep -lF -- "$tok" "$root"/*/*.md 2>/dev/null)
+  lines=$(awk '/^(\+\+\+|---) /{next} /^[+-]/ && n++ < 12 {printf "%s%s", (n > 1 ? " ; " : ""), substr($0, 1, 120)}' <<<"$diff")
+  out=$("${AGENT_ASK:-agent-ask}" post --kind approval --task "$item" --project "$(jq -r '.project // ""' <<<"$it")" \
+    --options 'approve=this change merges|hold=nothing merges and the PR stays open' \
+    --context "A protected file is one an agent may change only with your yes, because a wrong edit stops shared work. $pr_ref changes: ${paths[*]}. Its lines (- old, + new): ${lines:-no line, only the name or mode}. ($tok)" -- "$q" 2>&1) ||
+    fail protected "#$pr changes ${paths[*]}, which only the human may approve, and the ask could not be posted: $(lastline "$out")"
+  fail protected "#$pr changes ${paths[*]}, which only the human may approve: posted ask $(lastline "$out"). Nothing merged; re-run once they answer"
+}
+
 validate_gate() {
   local files lv ev why vslug vhead vit vsha st desc vses s out cov=0 pa=''
   # While this run is partial another open PR names the item (split_gate refuses a full landing then),
@@ -154,6 +186,8 @@ validate_gate() {
     "$(ask_root)" "$it" <<<"$files") ||
     fail validate "could not read the ask policy (ask-judge.conf PROMPT), so whether #$pr is critical is unknown"
   IFS=$'\t' read -r lv ev <<<"$out"
+  # The human's yes stands in for a second agent's review.
+  if [ "$lv" = human ]; then protected_gate "$ev"; return; fi
   if [ "$lv" = critical ]; then
     why="critical: $ev"
   else

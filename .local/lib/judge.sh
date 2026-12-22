@@ -55,10 +55,11 @@ judge_conf() {
 }
 
 # judge_work_level <policy> <asks root> <item json>: a queue item's work, its PR's changed paths on
-# stdin, rated on the ask levels, out one line "<level><TAB><evidence>": critical (a Judge
+# stdin, rated on the ask levels, out one line "<level><TAB><evidence>": human (a name in
+# protected-files.md beside the policy, the evidence its paths, tab-joined), critical (a Judge
 # authority name, or an ask the judge flagged human-only), fleet (a Fleet floor name) or repo.
-# rc 2 when the policy cannot be read: a failed read must not open the door (JUDGE_HARD_STOPS).
-# agent-land holds a critical landing for a second agent's verdict (validate_gate).
+# rc 2 when either list cannot be read: a failed read must not open the door (JUDGE_HARD_STOPS).
+# agent-land holds a human landing for the human's yes and a critical one for a second agent's verdict (validate_gate).
 judge_work_level() { _judge_core work-level "$1" "$2" "$3"; }
 
 # judge_call_id: a fresh call id, in the form agentctl-run gives its own.
