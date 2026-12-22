@@ -194,20 +194,21 @@ fn titled_phases(
     filed: &str,
 ) -> Option<Vec<(String, bool)>> {
     let (_, titles) = task_brief(task, path).filter(|(phases, _)| phases == filed)?;
-    let list = list?;
-    let numbers = |kept| {
-        filed
-            .split_whitespace()
+    let now = placed(list?, filed, &titles);
+    let (at, kept) = now.map_or_else(|| (filed.to_string(), true), |n| (n, false));
+    Some(
+        at.split_whitespace()
             .map(|n| (n.to_string(), kept))
-            .collect()
-    };
-    if plan::stands(list, filed, &titles) {
-        return Some(numbers(false));
+            .collect(),
+    )
+}
+
+/// The numbers the phases `filed` with `titles` sit at in the plan now, none when it lost them.
+fn placed(list: &[plan::Phase], filed: &str, titles: &str) -> Option<String> {
+    if plan::stands(list, filed, titles) {
+        return Some(filed.to_string());
     }
-    Some(match plan::titled_at(list, &titles) {
-        Some(n) => vec![(n, false)],
-        None => numbers(true),
-    })
+    plan::titled_at(list, titles)
 }
 
 /// The phases each ok close landed, by the plan's realpath.
@@ -515,18 +516,52 @@ fn is_gated(tags: &[String]) -> bool {
     })
 }
 
-/// plan_phase_rows: each open or started board row that stands for phases of `plan`, by its brief
-/// naming the plan's file or, under the plan's epic, a title label carrying the plan's heading.
+/// plan_phase_rows: each open or started board row that stands for phases of `plan`.
 pub(super) fn phase_rows(board: &Value, plan: &str, epic: &str) -> Vec<PhaseRow> {
+    let live = |r: &&Value| matches!(r.at("state").as_str(), Some("open" | "doing"));
+    rows_for(board.at("rows").items().iter().filter(live), plan, epic)
+}
+
+/// `(phase, row id)` of each phase a done board row landed on `plan`, whatever its item says: a peer's
+/// `failed` close can overwrite the ok one (ar-11112). Each is placed by its titles where the plan has them
+/// now; a row whose words the plan lost lands nothing, since its number is another line's, and neither does
+/// one closed on an item's word with no PR (ar-10505).
+pub(super) fn rows_landed(
+    board: &Value,
+    plan: &str,
+    epic: &str,
+    list: &[plan::Phase],
+) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let landed = |r: &&Value| {
+        let on_items_word = r.at("marker").text().contains(" item:");
+        r.at("state").as_str() == Some("done")
+            && (!r.at("prs").items().is_empty() || !on_items_word)
+    };
+    for r in rows_for(board.at("done").items().iter().filter(landed), plan, epic) {
+        let now = match &r.titles {
+            Some(t) => placed(list, &r.phases, t),
+            None => Some(r.phases),
+        };
+        for n in now.unwrap_or_default().split_whitespace() {
+            out.push((n.to_string(), r.id.clone()));
+        }
+    }
+    out
+}
+
+/// The rows of `rows` that stand for phases of `plan`, by a brief naming the plan's file or, under the
+/// plan's epic, a title label carrying the plan's heading.
+fn rows_for<'a>(rows: impl Iterator<Item = &'a Value>, plan: &str, epic: &str) -> Vec<PhaseRow> {
     let heading = plans::read(plan)
         .and_then(|t| plans::heading(&t))
         .unwrap_or_default();
     let epic = epic.to_ascii_lowercase();
     let mut out = Vec::new();
-    for r in board.at("rows").items() {
+    for r in rows {
         let id = r.at("id").text();
         let state = r.at("state").text();
-        if id.is_empty() || !matches!(state.as_str(), "open" | "doing") {
+        if id.is_empty() {
             continue;
         }
         let d = details_text(r);
@@ -683,6 +718,37 @@ mod tests {
         assert_eq!(at("[1]", "1"), None);
         assert_eq!(at("", "1"), None);
         assert_eq!(keyed_phases(r#"["the reader"]"#, None, "1"), None);
+    }
+
+    #[test]
+    fn a_done_row_lands_the_line_that_has_its_words_now() {
+        let list = lines(&["the reader", "a new step", "port the writer"]);
+        let brief = |n: &str, title: &str| {
+            format!("Phase {n} of the plan /x/p.md: {title}. Read the plan whole, then do ONLY this phase")
+        };
+        let at = |state: &str, d: &str| {
+            let b = format!(
+                r#"{{"rows":[],"done":[{{"id":"ar-1","state":"{state}","details":["{d}"]}}]}}"#
+            );
+            rows_landed(&json::parse(&b).unwrap(), "/x/p.md", "", &list)
+        };
+        let on = |n: &str| vec![(n.to_string(), "ar-1".to_string())];
+        assert_eq!(at("done", &brief("1", "the reader")), on("1"));
+        assert_eq!(at("done", &brief("2", "port the writer")), on("3"));
+        assert_eq!(at("done", &brief("2", "gone")), vec![]);
+        assert_eq!(at("done", "Phase 2 of the plan /x/p.md"), on("2"));
+        // Neither a dropped row nor one that only cites the plan lands a phase.
+        assert_eq!(at("dropped", &brief("1", "the reader")), vec![]);
+        assert_eq!(at("done", "see /x/p.md"), vec![]);
+        // Closed on its item's word alone, with no PR, it did no phase work (ar-10505).
+        let closed = |prs: &str| {
+            let b = format!(
+                r#"{{"done":[{{"id":"ar-1","state":"done","marker":"id:ar-1 done:2026-12-21 item:p-p2","prs":[{prs}],"details":["Phase 2 of the plan /x/p.md"]}}]}}"#
+            );
+            rows_landed(&json::parse(&b).unwrap(), "/x/p.md", "", &list)
+        };
+        assert_eq!(closed(""), vec![]);
+        assert_eq!(closed(r#""o/r#2""#), on("2"));
     }
 
     #[test]
