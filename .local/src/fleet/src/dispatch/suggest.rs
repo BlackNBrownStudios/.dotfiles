@@ -9,7 +9,7 @@
 use super::{candidates, rowfacts, sys, verbs};
 use crate::board_keys::{BOARD_KEY_ERE, BOARD_TAGS_ERE, WATCH_KEY_ERE};
 use crate::call::{emit, say, Call};
-use crate::ere::Ere;
+use crate::ere::{has_word, Ere};
 use crate::json::{self, Value};
 use crate::triage_files;
 use crate::var;
@@ -42,15 +42,16 @@ pub(super) fn op(c: &Call) -> Result<i32, String> {
 /// The snapshot `file` replaced by the --json listing; a listing that failed, or an empty one with
 /// notes down, is said and leaves the last snapshot, exit 1.
 fn write(c: &Call, file: &Path) -> Result<i32, String> {
-    let why = match listing(c)? {
-        Err(_) => Some("suggest failed".to_string()),
-        Ok(rows)
+    let why = match listing(c) {
+        Err(e) => Some(format!("suggest failed ({e})")),
+        Ok(Err(_)) => Some("suggest failed".to_string()),
+        Ok(Ok(rows))
             if rows.is_empty()
                 && !sys::read(&["notes", "projects", "--stats", "--json"], None).ok() =>
         {
             Some("notes did not answer".to_string())
         }
-        Ok(rows) => {
+        Ok(Ok(rows)) => {
             let mut text = json_lines(&rows);
             if !rows.is_empty() {
                 text.push('\n');
@@ -293,14 +294,6 @@ impl Facts {
     }
 }
 
-/// Whether `text` holds `name`, an alphanumeric word, between word boundaries.
-fn has_word(text: &str, name: &str) -> bool {
-    let inside = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
-    text.match_indices(name).any(|(i, _)| {
-        !inside(text[..i].chars().next_back()) && !inside(text[i + name.len()..].chars().next())
-    })
-}
-
 /// The ask of the spent cause (lib/triage-routes.sh TRIAGE_SPENT_FILE: cause, row key, ask id,
 /// every key of the cause) one of whose keys opens `title`; empty when no ask holds it.
 fn spent_on<'a>(spent: &'a str, title: &str) -> Option<&'a str> {
@@ -392,13 +385,11 @@ mod tests {
     }
 
     #[test]
-    fn a_spent_cause_holds_every_key_of_it_and_a_game_is_a_whole_word() {
+    fn a_spent_cause_holds_every_key_of_it() {
         let spent = "c1\tfix(a): one\tAsk1\tfix(a): one\x1ffix(a): two\nc2\tfix(b): three\t\n";
         assert_eq!(spent_on(spent, "fix(a): two, expected: -"), Some("Ask1"));
         assert_eq!(spent_on(spent, "fix(b): three"), Some(""));
         assert_eq!(spent_on(spent, "fix(c): four"), None);
-        assert!(has_word("fix golf: the tee", "golf"));
-        assert!(!has_word("fix minigolf and golfer", "golf"));
     }
 
     #[test]

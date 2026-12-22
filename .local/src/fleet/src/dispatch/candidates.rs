@@ -577,13 +577,7 @@ impl Pass<'_> {
             pushed_as(&repo)
         };
         let pidle = self.idle.get(&pushed).map_or("", String::as_str);
-        let active = self.suggest
-            && modes.contains(&Mode::Open)
-            && agent_core::forge::remote::git(
-                &repo,
-                &["log", "-1", "--since=24.hours", "--format=%h"],
-            )
-            .is_some_and(|h| !h.trim().is_empty());
+        let active = self.suggest && modes.contains(&Mode::Open) && committed_today(&repo);
         let p = Project {
             b: Board {
                 profile,
@@ -931,6 +925,12 @@ fn read_feed(detail_chars: usize, gates: &Gates) -> Option<Feed> {
         Some(_) => {}
     }
     feed
+}
+
+/// Whether `repo` took a commit in the last 24 hours, suggest's `active`.
+fn committed_today(repo: &str) -> bool {
+    let args = ["log", "-1", "--since=24.hours", "--format=%h"];
+    agent_core::forge::remote::git(repo, &args).is_some_and(|h| !h.trim().is_empty())
 }
 
 /// The kind registry; the Err is the exit for one that does not parse.
