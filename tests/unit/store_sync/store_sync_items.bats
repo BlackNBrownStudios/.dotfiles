@@ -1004,19 +1004,16 @@ pace.W|5|1000|1100|hand'
   assert_output --partial 'asks__p__A1.md.lost-'
 }
 
-@test "a clone set up with the old close driver moves to the item driver" {
+@test "a clone's merge rules are the list's, whole and in its order: a rule the list dropped or moved goes too (ar-11122)" {
   peer a
-  printf 'queue/done/*/*.md merge=close\n' > "$SANDBOX/a/.git/info/attributes"
-  git -C "$SANDBOX/a" config merge.close.driver 'store-sync merge-close %O %A %B %P'
+  printf 'queue/done/*/*.md merge=close\nshepherd/log.md merge=union\nshepherd/* merge=lease\n' > "$SANDBOX/a/.git/info/attributes"
   echo 'state: x' > "$SANDBOX/a/queue/item.md"
   on a --now >/dev/null
-  run cat "$SANDBOX/a/.git/info/attributes"
-  assert_line 'queue/*/*.md merge=item'
-  assert_line 'queue/done/*/*.md merge=item'
-  refute_line --partial 'merge=close'
-  assert_line 'sessions/*/*-wind-down.md merge=note'
-  run git -C "$SANDBOX/a" config --get merge.close.driver
-  assert_failure
+  run diff "$SANDBOX/a/.git/info/attributes" <(grep '^[^#]' "$REPO_ROOT/.local/src/store-sync/agent.attributes")
+  assert_success
+  run git -C "$SANDBOX/a" check-attr merge -- queue/done/p/x.md shepherd/log.md
+  assert_line 'queue/done/p/x.md: merge: item'
+  assert_line 'shepherd/log.md: merge: union'
   run git -C "$SANDBOX/a" config --get merge.item.driver
   assert_output --partial 'merge-item %O %A %B %P'
 }

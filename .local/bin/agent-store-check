@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """agent-store-check - every ~/.agent store has one registry line, and code reaches it by name.
 
-  agent-store-check [check] [--registry] [--names] [--writes] [--writers] [--paths] [--dirs] [--root DIR] [--store DIR]
+  agent-store-check [check] [--registry] [--names] [--writes] [--writers] [--paths] [--dirs] [--merges] [--root DIR] [--store DIR]
   agent-store-check count [--json]   stores, how many name one writer, many or none, and the pins
   agent-store-check files            the files still spelling a store path by hand (P3's worklist)
   agent-store-check list             each store: its writers, synced or local, what it holds
@@ -32,6 +32,10 @@ agent-core's `store` module resolve a name against it. `check` runs every part u
               fewer (lower the pin), so the count only falls; LITERAL (settings.json) is not counted
   --dirs      every top-level entry of the live store (--store, $AGENT_STORE_DIR, else ~/.agent)
               is in the registry, and every entry exists unless it is `lazy`; skipped with no store
+  --merges    each file of the live store that two or more machines modified in the last MERGE_DAYS
+              days has a merge rule (its git `merge` attribute, `text` where a clash is a person's
+              call), so a file two machines write is found here and not by a conflict that stops
+              store-sync; a file since untracked is not read; skipped where the store is no git clone
 The code is the tracked files under TREES, without symlinks, markdown, tests and comment lines; a
 Rust file ends at its test module (rust_tests.heads_test_module), as in fact-owners.
 Data is the registry; this file is the mechanism. How to add a store: ARCHITECTURE.md, "Stores".
@@ -53,7 +57,7 @@ HELPERS = {".local/lib/agent-store.sh", ".local/lib/agent_store.py", ".local/src
 # Data the harness matches literally, so it cannot call a helper: a Claude Code permission rule is a
 # path glob. Its store names still count for --names; only the --paths count skips it.
 LITERAL = {".claude/settings.json"}
-PARTS = ["registry", "names", "writes", "writers", "paths", "dirs"]
+PARTS = ["registry", "names", "writes", "writers", "paths", "dirs", "merges"]
 # The ratchets: each is a count in the registry that must equal what it counts, so it only falls.
 PINS = ["extra_writers_pinned", "no_writer_pinned", "paths_pinned"]
 
@@ -81,6 +85,13 @@ WRITE_RES = [
     re.compile(r"""\bstore_dir\s+(["']?)""" + NAME + r"""\1\s+--write(?![\w=-])"""),
     re.compile(r"""\bstore_dir\(\s*(?:name\s*=\s*)?(["'])""" + NAME + r"""\1\s*,\s*(?:write\s*=\s*)?True\s*,?\s*\)"""),
 ]
+
+# --merges reads this many days of the store's history: a file two machines write shows up within days,
+# and the walk grows with the window (6 s for 7 days, 26,000 commits, 2026-12-21).
+MERGE_DAYS = 7
+# The machine a store commit was made on: store-sync's subject is `<host> store-sync ...`, and the
+# author is one person on every machine. A commit made by hand names no machine and is not counted.
+SYNC_SUBJECT_RE = re.compile(r"(\S+) store-sync\b")
 
 
 def last_arg(text, i):
@@ -326,9 +337,67 @@ def check_dirs(reg, store):
     return bad
 
 
+def store_git(store, *args, stdin=None):
+    """A git read of the store, split on NUL; a git that fails ends the check, never passes it."""
+    r = subprocess.run(["git", "-C", store, *args], input=stdin, capture_output=True, text=True, errors="surrogateescape")
+    if r.returncode != 0:
+        die(f"git {args[0]} failed in {store}: {r.stderr.strip()}")
+    return r.stdout.split("\0")
+
+
+def modified_by(store):
+    """{path: the machines whose store-sync commits modified it in the last MERGE_DAYS days}."""
+    hosts, host = {}, None
+    # Each commit is "\x01<subject>", then its paths, NUL-separated; git puts a newline before the first.
+    for tok in store_git(store, "log", f"--since={MERGE_DAYS}.days", "--no-merges", "--no-renames",
+                         "--diff-filter=M", "--name-only", "-z", "--format=%x01%s"):
+        tok = tok.lstrip("\n")
+        if tok.startswith("\x01"):
+            m = SYNC_SUBJECT_RE.match(tok[1:])
+            host = m and m.group(1)
+        elif tok and host:
+            hosts.setdefault(tok, set()).add(host)
+    return hosts
+
+
+def check_merges(store):
+    if not os.path.exists(os.path.join(store, ".git")):
+        print(f"skip merges: no git clone at {store}")
+        return []
+    tracked = set(store_git(store, "ls-files", "-z"))
+    shared = {p: h for p, h in modified_by(store).items() if len(h) > 1 and p in tracked}
+    # check-attr -z answers each path as three fields: the path, `merge`, its value.
+    attrs = store_git(store, "check-attr", "-z", "--stdin", "merge", stdin="".join(f"{p}\0" for p in shared))
+    return [f"{p}: modified by {', '.join(sorted(shared[p]))} in the last {MERGE_DAYS} days with no merge rule: give it one "
+            f"in .local/src/store-sync/agent.attributes, or untrack it in the store's .gitignore if each machine keeps its own"
+            for p, value in sorted(zip(attrs[0::3], attrs[2::3])) if value == "unspecified"]
+
+
 def synced(store, name):
     r = subprocess.run(["git", "-C", store, "check-ignore", "-q", name], capture_output=True)
     return "local" if r.returncode == 0 else "synced"
+
+
+def run_check(root, reg, store, parts):
+    """`check`: the FAIL lines of the named parts, or one ok line; the exit code."""
+    spelled, names, unread, writes = scan_tree(root) if {"names", "writes", "paths"} & set(parts) else ([], {}, [], set())
+    checks = {
+        "registry": lambda: check_registry(root, reg),
+        "names": lambda: check_names(reg, names, unread),
+        "writes": lambda: check_writes(reg, writes, names if "names" in parts else ()),
+        "writers": lambda: check_writers(reg),
+        "paths": lambda: check_paths(reg, spelled),
+        "dirs": lambda: check_dirs(reg, store),
+        "merges": lambda: check_merges(store),
+    }
+    bad = [line for part in PARTS if part in parts for line in checks[part]()]
+    for b in bad:
+        print(f"FAIL {b}")
+    if not bad:
+        stores = reg.get("stores") or {}
+        print(f"ok: {len(stores)} stores, {len(spelled)} files spell a store path (pinned {reg.get('paths_pinned')})"
+              if spelled else f"ok: {len(stores)} stores")
+    return 1 if bad else 0
 
 
 def main(argv):
@@ -355,27 +424,7 @@ def main(argv):
     stores = reg.get("stores") or {}
 
     if verb == "check":
-        parts = parts or PARTS
-        bad = []
-        spelled, names, unread, writes = scan_tree(root) if {"names", "writes", "paths"} & set(parts) else ([], {}, [], set())
-        if "registry" in parts:
-            bad += check_registry(root, reg)
-        if "names" in parts:
-            bad += check_names(reg, names, unread)
-        if "writes" in parts:
-            bad += check_writes(reg, writes, names if "names" in parts else ())
-        if "writers" in parts:
-            bad += check_writers(reg)
-        if "paths" in parts:
-            bad += check_paths(reg, spelled)
-        if "dirs" in parts:
-            bad += check_dirs(reg, store_path(store))
-        for b in bad:
-            print(f"FAIL {b}")
-        if not bad:
-            print(f"ok: {len(stores)} stores, {len(spelled)} files spell a store path (pinned {reg.get('paths_pinned')})"
-                  if spelled else f"ok: {len(stores)} stores")
-        return 1 if bad else 0
+        return run_check(root, reg, store_path(store), parts or PARTS)
     if verb == "count":
         c = count_report(reg, scan_tree(root)[0])
         print(json.dumps(c) if as_json else " ".join(f"{k}={v}" for k, v in c.items()))
