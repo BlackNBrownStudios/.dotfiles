@@ -52,25 +52,25 @@ fn walk_op(c: &Call) -> Result<i32, String> {
     };
     let judging = c.flag("--judging").is_some_and(|j| !j.is_empty());
     let suggest = var("SUGGEST") == "1";
-    let (rc, rows) = walk_rows(c, &modes, judging, suggest, OnceCell::new())?;
+    let input = c.stdin_text()?;
+    let (rc, rows) = walk_rows(&input, &modes, judging, suggest, OnceCell::new())?;
     lines(rows.iter().map(Value::to_json).collect())?;
     Ok(rc)
 }
 
 /// suggest's walk: the open rows of every lane, no row held or passed on a verdict.
-pub(super) fn listing(c: &Call) -> Result<(i32, Vec<Value>), String> {
-    walk_rows(c, &[Mode::Open], false, true, OnceCell::from(Vec::new()))
+pub(super) fn listing(input: &str) -> Result<(i32, Vec<Value>), String> {
+    walk_rows(input, &[Mode::Open], false, true, OnceCell::from(Vec::new()))
 }
 
 /// A walk of `modes` over the pass's stdin (`gates \x1d judged \x1d idle`): its exit and its rows.
 fn walk_rows(
-    c: &Call,
+    input: &str,
     modes: &[Mode],
     judging: bool,
     suggest: bool,
     verdicts: OnceCell<Vec<Value>>,
 ) -> Result<(i32, Vec<Value>), String> {
-    let input = c.stdin_text()?;
     let mut parts = input.trim_end_matches('\n').splitn(3, '\x1d');
     let gates = parts.next().unwrap_or("");
     let judged = parts.next().unwrap_or("");
@@ -123,14 +123,14 @@ fn walk_rows(
 
 /// The gates of the pass (load_gates): the scope holds in force and, by gate tag (`tag@row id` for a
 /// grant), its state and gate_wait's clause.
-struct Gates {
+pub(super) struct Gates {
     scopes: String,
     by_tag: HashMap<String, (String, String)>,
 }
 
 impl Gates {
     /// `store gates`' answer: the scope holds, RS, a `tag US state US why US queue US clause` line a gate.
-    fn parse(text: &str) -> Gates {
+    pub(super) fn parse(text: &str) -> Gates {
         let (scopes, rest) = text.split_once('\x1e').unwrap_or((text, ""));
         let by_tag = rest
             .lines()
@@ -146,9 +146,14 @@ impl Gates {
         }
     }
 
+    /// Whether a line read `tag` as a gate.
+    pub(super) fn knows(&self, tag: &str) -> bool {
+        self.by_tag.contains_key(tag)
+    }
+
     /// gate_wait: why the row may not start yet, a clause a gate that is not clear; a line for the
     /// row's own id (a grant) is read before the tag's.
-    fn wait(&self, gates: &str, id: &str) -> String {
+    pub(super) fn wait(&self, gates: &str, id: &str) -> String {
         let clause = |g: &str| {
             let own = (!id.is_empty())
                 .then(|| self.by_tag.get(&format!("{g}@{id}")))

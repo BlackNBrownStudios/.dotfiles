@@ -39,6 +39,11 @@ pub(super) fn dispatchable(stage: &str, ladder: &[&str]) -> bool {
 /// page is notes' answer: `notes projects --stage` writes to that file, and a copy of its rule here
 /// read no stage for every playground game (ar-4945).
 pub(super) fn stage<'a>(sheet: &str, ladder: &[&'a str]) -> Option<&'a str> {
+    page_stage(&front_page(sheet)?, ladder)
+}
+
+/// The project's front page, or None with why said.
+pub(super) fn front_page(sheet: &str) -> Option<String> {
     let dir = Path::new(sheet).parent()?.to_string_lossy();
     let page = sys::read(&["notes", "projects", "--front-page", &dir], None).out;
     if page.is_empty() {
@@ -48,6 +53,11 @@ pub(super) fn stage<'a>(sheet: &str, ladder: &[&'a str]) -> Option<&'a str> {
         );
         return None;
     }
+    Some(page)
+}
+
+/// The stage `page` declares: none for a page with no tag of the ladder, or one that is not there.
+pub(super) fn page_stage<'a>(page: &str, ladder: &[&'a str]) -> Option<&'a str> {
     let text = std::fs::read(page).unwrap_or_default();
     head_tag(&String::from_utf8_lossy(&text), ladder)
 }

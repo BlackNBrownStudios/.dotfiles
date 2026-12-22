@@ -42,6 +42,7 @@ pub mod runnow;
 pub mod scope;
 pub mod start;
 pub mod startrows;
+pub mod stalled;
 pub mod starve;
 pub mod stats;
 pub mod status;

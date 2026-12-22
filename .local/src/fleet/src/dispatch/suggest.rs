@@ -77,7 +77,7 @@ fn json_lines(rows: &[Value]) -> String {
 
 /// The listing's exit (not 0 for a walk or a read that could not list) and its rows, ranked.
 fn listing(c: &Call) -> Result<(i32, Vec<Value>), String> {
-    let (rc, rows) = candidates::listing(c)?;
+    let (rc, rows) = candidates::listing(&c.stdin_text()?)?;
     if rc != 0 || rows.is_empty() {
         return Ok((rc, rows));
     }
@@ -98,7 +98,7 @@ fn row_id(v: &Value) -> [String; 3] {
 }
 
 /// A field's text, empty for a null, a false or a missing one (jq's `// ""`).
-fn word<'a>(v: &'a Value, key: &str) -> &'a str {
+pub(super) fn word<'a>(v: &'a Value, key: &str) -> &'a str {
     v.at(key).as_str().unwrap_or("")
 }
 
