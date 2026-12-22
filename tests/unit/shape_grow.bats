@@ -446,20 +446,22 @@ rsf() { { printf 'fn %s() -> u32 {\n' "$2"; for w in "${@:3}"; do printf '    le
   assert_output 'c.rs:1 copy function read_rows, also a.rs:1'
 }
 
-# two <file> <name> <word>... -> the Rust file with a `keep` fn before the rsf one, so taking that one out is an edit, no rename
-two() { rsf "$1" "$2" "${@:3}"; mv "$R/$1" "$R/t"; rsf "$1" keep "$1" k l m n; cat "$R/t" >>"$R/$1"; rm "$R/t"; }
+# keep <file> -> the Rust file with only its own filler fn (lines 1-7), named for the file so no two files' fillers are namesakes
+keep() { rsf "$1" "keep_${1%.rs}" k l m n; }
+# two <file> <name> <word>... -> the Rust file with its keep fn before the rsf one, so taking that one out is an edit, no rename
+two() { rsf "$1" "$2" "${@:3}"; mv "$R/$1" "$R/t"; keep "$1"; cat "$R/t" >>"$R/$1"; rm "$R/t"; }
 
 @test "copy: a Rust fn a move rewrites into a third file's namesake is listed; a plain move, or one that alike before it, is not (ar-11152)" {
   cnf 'block-lines 12'; two settings.rs stdin one two three four; rsf setops.rs stdin alpha beta gamma delta; a=$(commit)
-  rsf settings.rs keep settings.rs k l m n; two mod.rs stdin one two three four; b=$(commit)
+  keep settings.rs; two mod.rs stdin one two three four; b=$(commit)
   run --separate-stderr "$SG" -C "$R" "$a" "$b"
   assert_success
   assert_output ''
-  rsf mod.rs keep mod.rs k l m n; two core.rs stdin alpha beta gamma delta; c=$(commit)
+  keep mod.rs; two core.rs stdin alpha beta gamma delta; c=$(commit)
   run --separate-stderr "$SG" -C "$R" "$b" "$c"
   assert_failure 1
   assert_output 'core.rs:8 copy function stdin, also setops.rs:1'
-  rsf core.rs keep core.rs k l m n; two call.rs stdin alpha beta gamma delta epsilon; d=$(commit)
+  keep core.rs; two call.rs stdin alpha beta gamma delta epsilon; d=$(commit)
   run --separate-stderr "$SG" -C "$R" "$c" "$d"
   assert_success
   assert_output ''
