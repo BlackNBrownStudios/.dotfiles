@@ -23,8 +23,8 @@ use std::time::{Duration, SystemTime};
 use crate::cache::{self, off, within, ReadCache, Same, ViewCache};
 use crate::Shared;
 
-/// release-state's read takes seconds and an open Overview re-reads on every queue event, so the
-/// card keeps one for half a minute; the Releases tab reads its own fresh.
+/// release-state's read takes seconds and every open Overview asks for it on a timer, so the card
+/// keeps one for half a minute; the Releases tab reads its own fresh.
 static RELEASES: ReadCache<Releases, 30> = ReadCache::new("releases-card");
 
 /// The Trader card's Prometheus read (`money::trader_today`), kept five minutes: the paper league
