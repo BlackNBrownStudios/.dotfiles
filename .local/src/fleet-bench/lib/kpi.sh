@@ -286,8 +286,7 @@ models_section() {
   echo "Escaped per landed is the quality after merge, charged to the pairing that wrote the PR, over the landed items of the last ${BENCH_ESCAPE_DAYS} days: of those one of whose PRs a session-outcomes row read merged once its revert window had passed (n), the share with a PR later reverted, or rewritten by a fix that names it (session-outcomes' verified \`rework\`), with its Wilson 95% interval. It is a floor: a fix that names no PR, a revert pushed without a PR, or a repo with no clone is unseen, an item landed in the last week is not judged yet, and a fix named after the first week shows once session-outcomes re-reads the row at 30 days."
   echo
   local redo_h="Redo | " runs_h="" hdr
-  case ",$by," in *,role,*) runs_h="Runs | " ;; esac
-  case ",$by," in *,class,*) redo_h="" runs_h="" ;; esac
+  case ",$by," in *,class,*) redo_h="" ;; *,role,*) runs_h="Runs | " ;; esac
   hdr="${cols}Model | Run type | ${runs_h}Done | Canary | Returned | Landed | No PR | Unrated | Rate | Failed | ${redo_h}First attempt | Escaped per landed | Cost | Per PR | Source | CI red | First pass | Points | Points per PR"
   echo "| $hdr |"
   echo "|$(sed 's/[^|][^|]*/---/g' <<<"$hdr")|"

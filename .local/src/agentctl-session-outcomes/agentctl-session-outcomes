@@ -311,17 +311,11 @@ cmd_run_line_row_jq() {
                            verified_30d: ([$m[] | select(.rework.verified)] | length)} end),
           # settled only once every merged PR was measured, so a failed read is retried inside the band
           rework_settled: (($row.rework_settled // false) and all($prs[] | select(.state == "MERGED"); .rework != null)),
-          board_done: ($mm.board_done // null),
           corrections: (if $runner then null else ($mm.corrections // null) end),
-          hard_errors: ($mm.hard_errors // null),
-          plan_gate: ($mm.plan_gate // null),
-          guards: ($mm.guards // null),
           lesson_hits: (if ($mm.lesson_hits // {}) == {} then null else $mm.lesson_hits end),
-          activity: ($mm.activity // null),
-          uses: ($mm.uses // null),
-          subagent_runs: ($mm.subagent_runs // null),
           time_use: $time_use[0],
           delivery: ($bench[0][$row.session_id] // (if $row.peak_context != null then {peak_context: $row.peak_context} else null end)) }
+        + ($mm | {board_done, hard_errors, plan_gate, guards, activity, uses, subagent_runs})
 JQ
 }
 

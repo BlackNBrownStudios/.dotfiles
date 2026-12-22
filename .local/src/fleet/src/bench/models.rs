@@ -538,10 +538,14 @@ pub fn subagent_runs(row: &Value, since: i64) -> impl Iterator<Item = &Value> {
     })
 }
 
-/// How many subagent runs of the window each pair has beyond the ones `rs` holds, the role being the
+/// Split by role and not by class, how many subagent runs of the window each pair has beyond the ones `rs` holds, the role being the
 /// agent type (roles.md rule 1): a run also logged by `model-lane log --role <type>` counts once,
 /// whatever lane it was logged in. A run with no type is `_unscoped`, and no logged run is matched to it.
 fn subagent_pairs(ctx: &Ctx, rs: &[Run], since: i64) -> BTreeMap<Pair, usize> {
+    let mut out = BTreeMap::new();
+    if !ctx.rl || ctx.cl {
+        return out;
+    }
     let h = &ctx.rt.default;
     let mut seen: BTreeMap<(String, Option<&str>), usize> = BTreeMap::new();
     for run in ctx.o.values().flat_map(|row| subagent_runs(row, since)) {
@@ -549,7 +553,6 @@ fn subagent_pairs(ctx: &Ctx, rs: &[Run], since: i64) -> BTreeMap<Pair, usize> {
         let model = alias(&run.at("model").text());
         *seen.entry((model, role)).or_insert(0) += 1;
     }
-    let mut out = BTreeMap::new();
     for ((model, role), n) in seen {
         let logged =
             |x: &&Run| x.ran.as_ref() == Some(&model) && x.h == *h && role == Some(x.r.as_str());
@@ -592,9 +595,15 @@ fn first_rated<'b, 'a>(rs: &'b [Run<'a>]) -> Vec<&'b Run<'a>> {
     firsts
 }
 
-/// Every pair that has an item, and with no class split every pair that has a run.
-fn pair_set(ctx: &Ctx, items: &[&It], rs: &[Run]) -> BTreeSet<Pair> {
+/// Every pair that has an item or a subagent run, and with no class split every pair that has a run.
+fn pair_set(
+    ctx: &Ctx,
+    items: &[&It],
+    rs: &[Run],
+    subagents: &BTreeMap<Pair, usize>,
+) -> BTreeSet<Pair> {
     let mut pairs: BTreeSet<Pair> = items.iter().map(|x| x.key.clone()).collect();
+    pairs.extend(subagents.keys().cloned());
     if !ctx.cl {
         pairs.extend(rs.iter().map(|x| {
             (
@@ -659,13 +668,7 @@ pub fn models_json(i: &Inputs) -> Result<Value, String> {
     let rs = run_rows(i, &runs, &voided(i.voids), &irole, since);
     let firsts = first_rated(&rs);
     let both: Vec<&It> = done.iter().chain(&ret).copied().collect();
-    let subagents = if ctx.rl && !ctx.cl {
-        subagent_pairs(&ctx, &rs, since)
-    } else {
-        BTreeMap::new()
-    };
-    let mut pairs = pair_set(&ctx, &both, &rs);
-    pairs.extend(subagents.keys().cloned());
+    let subagents = subagent_pairs(&ctx, &rs, since);
     let cells = Cells {
         subagents: &subagents,
         done: &done,
@@ -675,7 +678,7 @@ pub fn models_json(i: &Inputs) -> Result<Value, String> {
         firsts: &firsts,
     };
     let mut models = Vec::new();
-    for p in &pairs {
+    for p in &pair_set(&ctx, &both, &rs, &subagents) {
         models.push(row(&ctx, p, &cells)?);
     }
     Ok(Value::Obj(vec![
