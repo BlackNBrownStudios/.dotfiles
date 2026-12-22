@@ -2,6 +2,7 @@
 //! sessions it and its subagents recorded.
 
 mod metrics;
+mod subagents;
 #[cfg(test)]
 mod tests;
 
@@ -62,8 +63,7 @@ pub(super) fn transcript(reader: &mut Reader, sid: &str, path: &Path) -> Value {
     if path.is_file() {
         m = reader.read(path).map_err(said).unwrap_or(Value::Null);
         t = time_use(path);
-        let subagents = path.with_extension("").join("subagents");
-        found = links(&[path.to_path_buf(), subagents])
+        found = links(&[path.to_path_buf(), subagents_dir(path)])
             .map_err(said)
             .unwrap_or_default();
     }
@@ -76,6 +76,11 @@ pub(super) fn transcript(reader: &mut Reader, sid: &str, path: &Path) -> Value {
             Value::Arr(found.into_iter().map(Value::Str).collect()),
         ),
     ])
+}
+
+/// Where Claude Code keeps the transcripts of a session's subagents.
+fn subagents_dir(transcript: &Path) -> PathBuf {
+    transcript.with_extension("").join("subagents")
 }
 
 fn time_use(path: &Path) -> Value {

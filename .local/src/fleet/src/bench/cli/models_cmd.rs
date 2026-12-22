@@ -108,10 +108,11 @@ fn cut_items(c: &Call) -> Result<Vec<Value>, Fail> {
     Ok(items)
 }
 
-/// outcomes_latest's rows as `{session_id: row}`, kept to the sessions `items` name. The rows are
-/// read a line at a time and a row no item names is dropped as it is parsed, as the jq read them
+/// outcomes_latest's rows as `{session_id: row}`, kept to the sessions `items` name and, given
+/// `subagents`, to those with a subagent run since it. The rows are
+/// read a line at a time and any other row is dropped as it is parsed, as the jq read them
 /// with `inputs`, so memory follows the window and not the store (ar-9434).
-fn named_outcomes(c: &Call, items: &[Value]) -> Result<Value, Fail> {
+fn named_outcomes(c: &Call, items: &[Value], subagents: Option<i64>) -> Result<Value, Fail> {
     let named: HashSet<&str> = items.iter().flat_map(crate::bench::items::sids).collect();
     let f = need(c, "--outcomes")?;
     let file = std::fs::File::open(f).map_err(|e| Fail::Read(format!("{f}: {e}")))?;
@@ -121,7 +122,9 @@ fn named_outcomes(c: &Call, items: &[Value]) -> Result<Value, Fail> {
         // jq reads a bad byte as U+FFFD; so does this.
         for r in json::stream(&String::from_utf8_lossy(&line)) {
             let (r, _) = r.map_err(|_| Fail::Read(format!("{f}: not JSON")))?;
-            let Some(s) = r.at("session_id").as_str().filter(|s| named.contains(s)) else {
+            let ran = |t| models::subagent_runs(&r, t).next().is_some();
+            let keep = |s: &&str| named.contains(s) || subagents.is_some_and(ran);
+            let Some(s) = r.at("session_id").as_str().filter(keep) else {
                 continue;
             };
             kept.push((s.to_string(), r));
@@ -159,7 +162,8 @@ fn json_op(c: &Call) -> Result<(), Fail> {
     };
     let (days, escape_days) = (num("--days")?, num("--escape-days")?);
     let items = cut_items(c)?;
-    let outcomes = named_outcomes(c, &items)?;
+    let (by, now) = (c.flag("--by").unwrap_or(""), whole(c, "--now")?);
+    let outcomes = named_outcomes(c, &items, models::subagents_since(by, now, &days))?;
     let sessions = first_or_empty(c, "--sessions")?;
     let (lane_log, voids) = (
         text_or_empty(c, "--lane-log")?,
@@ -176,8 +180,8 @@ fn json_op(c: &Call) -> Result<(), Fail> {
         ci: &ci,
         moved: &mv,
         sessions: &sessions,
-        by: c.flag("--by").unwrap_or(""),
-        now: whole(c, "--now")?,
+        by,
+        now,
         days: &days,
         escape_days: &escape_days,
         qday: whole(c, "--qday")?,

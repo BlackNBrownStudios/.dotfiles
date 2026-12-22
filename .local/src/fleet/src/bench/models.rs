@@ -1,6 +1,6 @@
-//! fleet-bench models (lib/kpi.sh models_json): the queue items finished in the window and the
-//! model-lane runs, joined to the sessions' outcomes, as one row per model, run type and (by
-//! --by) class, role or lane; and the tables the scorecard cuts from those rows (models_section,
+//! fleet-bench models (lib/kpi.sh models_json): the queue items finished in the window, the
+//! model-lane runs and (split by role) the sessions' subagent runs, joined to the sessions' outcomes,
+//! as one row per model, run type and (by --by) class, role or lane; and the tables the scorecard cuts from those rows (models_section,
 //! trainee_section). Each prints what the jq it replaced printed, byte for byte.
 //!
 //! The run-type profiles (run-types.json) provide the harness keys and lists used here.
@@ -529,6 +529,48 @@ fn run_rows<'a>(
         .collect()
 }
 
+/// The epoch the `days` window ending at `now` starts at.
+fn window_start(now: i64, days: &Value) -> i64 {
+    now - (days.as_f64().unwrap_or(0.0) as i64) * 86400
+}
+
+/// Since when a report split `by` counts subagent runs: only by role, and not by class, which no
+/// run carries.
+pub fn subagents_since(by: &str, now: i64, days: &Value) -> Option<i64> {
+    let split = |k: &str| by.split(',').any(|b| b == k);
+    (split("role") && !split("class")).then(|| window_start(now, days))
+}
+
+/// The subagent runs an outcome row lists that started since `since`.
+pub fn subagent_runs(row: &Value, since: i64) -> impl Iterator<Item = &Value> {
+    let runs = row.at("subagent_runs").items().iter();
+    runs.filter(move |r| {
+        let at = r.at("at").as_str().and_then(epoch);
+        at.is_some_and(|e| e >= since)
+    })
+}
+
+/// How many subagent runs of the window each pair has, the role being the agent type (roles.md rule 1)
+/// and `_unscoped` for a run with none; empty unless `subagents_since` counts them.
+fn subagent_pairs(ctx: &Ctx, i: &Inputs) -> BTreeMap<Pair, usize> {
+    let mut out = BTreeMap::new();
+    let Some(since) = subagents_since(i.by, i.now, i.days) else {
+        return out;
+    };
+    for run in ctx.o.values().flat_map(|row| subagent_runs(row, since)) {
+        let role = run.at("type").as_str().filter(|t| !t.is_empty());
+        let pair = (
+            Some(alias(&run.at("model").text())),
+            ctx.rt.default.clone(),
+            None,
+            Some(role.unwrap_or("_unscoped").to_string()),
+            ctx.ln.then(|| "unrouted".to_string()),
+        );
+        *out.entry(pair).or_insert(0) += 1;
+    }
+    out
+}
+
 /// `$firsts`: the first rated run of each item on any pair (eval lane left out), so an item a
 /// trainee had rejected is a miss for the trainee pair and no first success for the run that landed it.
 fn first_rated<'b, 'a>(rs: &'b [Run<'a>]) -> Vec<&'b Run<'a>> {
@@ -558,9 +600,15 @@ fn first_rated<'b, 'a>(rs: &'b [Run<'a>]) -> Vec<&'b Run<'a>> {
     firsts
 }
 
-/// Every pair that has an item, and with no class split every pair that has a run.
-fn pair_set(ctx: &Ctx, items: &[&It], rs: &[Run]) -> BTreeSet<Pair> {
+/// Every pair that has an item or a subagent run, and with no class split every pair that has a run.
+fn pair_set(
+    ctx: &Ctx,
+    items: &[&It],
+    rs: &[Run],
+    subagents: &BTreeMap<Pair, usize>,
+) -> BTreeSet<Pair> {
     let mut pairs: BTreeSet<Pair> = items.iter().map(|x| x.key.clone()).collect();
+    pairs.extend(subagents.keys().cloned());
     if !ctx.cl {
         pairs.extend(rs.iter().map(|x| {
             (
@@ -587,7 +635,7 @@ fn ran(items: &[Value]) -> impl Iterator<Item = &Value> {
 
 pub fn models_json(i: &Inputs) -> Result<Value, String> {
     let bys: Vec<&str> = i.by.split(',').collect();
-    let since = i.now - (i.days.as_f64().unwrap_or(0.0) as i64) * 86400;
+    let since = window_start(i.now, i.days);
     let runs = lane_runs(i.lane_log);
     let rix: HashMap<String, &Value> = runs.iter().map(|r| (id_key(r), r)).collect();
     let ctx = Ctx {
@@ -625,7 +673,9 @@ pub fn models_json(i: &Inputs) -> Result<Value, String> {
     let rs = run_rows(i, &runs, &voided(i.voids), &irole, since);
     let firsts = first_rated(&rs);
     let both: Vec<&It> = done.iter().chain(&ret).copied().collect();
+    let subagents = subagent_pairs(&ctx, i);
     let cells = Cells {
+        subagents: &subagents,
         done: &done,
         ret: &ret,
         elanded: &elanded,
@@ -633,7 +683,7 @@ pub fn models_json(i: &Inputs) -> Result<Value, String> {
         firsts: &firsts,
     };
     let mut models = Vec::new();
-    for p in &pair_set(&ctx, &both, &rs) {
+    for p in &pair_set(&ctx, &both, &rs, &subagents) {
         models.push(row(&ctx, p, &cells)?);
     }
     Ok(Value::Obj(vec![
@@ -649,6 +699,7 @@ struct Cells<'a, 'b> {
     elanded: &'b [&'a It<'a>],
     rs: &'b [Run<'a>],
     firsts: &'b [&'b Run<'a>],
+    subagents: &'b BTreeMap<Pair, usize>,
 }
 
 fn nf(x: usize) -> f64 {
@@ -663,7 +714,8 @@ fn row(ctx: &Ctx, p: &Pair, c: &Cells) -> Result<Value, String> {
     let li: Vec<&It> = it.iter().filter(|x| is_landed(x.v)).copied().collect();
     let mut o = item_fields(ctx, p, c, &ia, &it, &li);
     o.extend(run_fields(ctx, p, c));
-    o.extend(cost_fields(ctx, h, &ia, &it)?);
+    let subagents_only = ia.is_empty() && c.subagents.contains_key(p);
+    o.extend(cost_fields(ctx, h, &ia, &it, subagents_only)?);
     o.extend(ci_fields(ctx, &li));
     o.extend(points_fields(ctx, h, &li));
     escape_fields(&mut o, ctx, p, c);
@@ -706,7 +758,7 @@ fn item_fields(ctx: &Ctx, p: &Pair, c: &Cells, ia: &[&It], it: &[&It], li: &[&It
     ]
 }
 
-/// The pair's model-lane runs, `runs` to `first_attempt_ci`.
+/// The pair's model-lane runs, `runs` to `first_attempt_ci`; `runs` also counts its subagent runs.
 fn run_fields(ctx: &Ctx, p: &Pair, c: &Cells) -> Obj {
     let mine = |x: &&Run| {
         !ctx.cl
@@ -716,6 +768,12 @@ fn run_fields(ctx: &Ctx, p: &Pair, c: &Cells) -> Obj {
             && (!ctx.ln || p.4.as_deref() == Some(x.lane.as_str()))
     };
     let r: Vec<&Run> = c.rs.iter().filter(mine).collect();
+    // its transcript counts a subagent run, so a log line naming an agent type only rates it
+    let transcribed = |x: &&&Run| {
+        let role = x.v.at("role").as_str();
+        role.is_some() && c.subagents.keys().any(|k| k.3.as_deref() == role)
+    };
+    let logged = r.iter().filter(|x| !transcribed(x)).count();
     let rated = r.iter().filter(|x| x.v.at("outcome").truthy()).count();
     let redo = r
         .iter()
@@ -727,7 +785,10 @@ fn run_fields(ctx: &Ctx, p: &Pair, c: &Cells) -> Obj {
         .filter(|x| x.v.at("outcome").as_str() == Some("ok"))
         .count();
     vec![
-        ("runs".into(), count(r.len())),
+        (
+            "runs".into(),
+            count(logged + c.subagents.get(p).copied().unwrap_or(0)),
+        ),
         (
             "approved".into(),
             count(
@@ -752,8 +813,15 @@ fn run_fields(ctx: &Ctx, p: &Pair, c: &Cells) -> Obj {
     ]
 }
 
-/// Cost, how many landed items it prices and where the prices come from.
-fn cost_fields(ctx: &Ctx, h: &str, ia: &[&It], it: &[&It]) -> Result<Obj, String> {
+/// Cost, how many landed items it prices and where the prices come from. A subagent run's cost is in
+/// its session's, so a row of only those has none.
+fn cost_fields(
+    ctx: &Ctx,
+    h: &str,
+    ia: &[&It],
+    it: &[&It],
+    subagents_only: bool,
+) -> Result<Obj, String> {
     let priced_items: Vec<(bool, bool, Option<&str>)> = ia
         .iter()
         .map(|x| {
@@ -777,15 +845,11 @@ fn cost_fields(ctx: &Ctx, h: &str, ia: &[&It], it: &[&It]) -> Result<Obj, String
         .iter()
         .filter(|x| x.0 && x.2.is_some() && !x.1)
         .count();
-    let defaulted = h != ctx.rt.default;
+    let unpriced = src.is_empty() && (h != ctx.rt.default || subagents_only);
     Ok(vec![
         (
             "cost_usd".into(),
-            if defaulted && src.is_empty() {
-                Value::Null
-            } else {
-                cut(cost, 2)
-            },
+            if unpriced { Value::Null } else { cut(cost, 2) },
         ),
         ("priced".into(), count(priced)),
         (
@@ -972,7 +1036,7 @@ fn sorted(
 }
 
 /// models_section's rows, one a line: `by` (a comma list) adds the class, role and lane cells in
-/// that order, and class drops Redo, which model-lane counts with no class.
+/// that order; role adds Runs, and class drops it and Redo, which are counted with no class.
 pub fn table(j: &Value, by: &str) -> Result<String, String> {
     let bys: Vec<&str> = by.split(',').collect();
     let mut out = String::new();
@@ -1007,6 +1071,11 @@ fn table_row(r: &Value, bys: &[&str]) -> String {
         Value::Null => "-".to_string(),
         v => format!("${}", v.text()),
     };
+    let runs = if bys.contains(&"role") && !bys.contains(&"class") {
+        format!("{} | ", r.at("runs").text())
+    } else {
+        String::new()
+    };
     let redo = if bys.contains(&"class") {
         String::new()
     } else {
@@ -1017,9 +1086,10 @@ fn table_row(r: &Value, bys: &[&str]) -> String {
         v => format!("{} (n {})", v.text(), r.at("ci_prs").text()),
     };
     out += &format!(
-        "{} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {}{} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+        "{} | {} | {}{} | {} | {} | {} | {} | {} | {} | {} | {}{} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
         r.at("model").text(),
         r.at("run_type").text(),
+        runs,
         r.at("done").text(),
         r.at("canary").text(),
         r.at("returned").text(),
@@ -1265,6 +1335,62 @@ mod tests {
                 r#"{"model":"opus","run_type":"claude","harnesses":["claude","lazer"],"done":2,"canary":1,"returned":0,"landed":1,"no_pr":0,"landed_rate":0.5,"landed_n":2,"landed_ci":{"lo":0.09,"hi":0.91},"failed":1,"unrated":0,"fix_none":1,"fix_small":0,"runs":1,"approved":1,"rated":1,"redo":0,"redo_rate":0,"first_attempt_ok":1,"first_attempt_n":1,"first_attempt_rate":1,"first_attempt_ci":{"lo":0.21,"hi":1},"cost_usd":2.25,"priced":1,"cost_per_pr":2.25,"source":"mixed","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":4.5,"points_per_pr":4.5,"escaped":0,"escaped_n":0,"escaped_rate":null,"escaped_ci":null,"reverts":0,"fixed":0}]}"#
             )
         );
+    }
+
+    #[test]
+    fn a_role_split_counts_each_subagent_run_once_under_its_agent_type() {
+        let rt = rt();
+        // now is 2026-11-30; x is older than the window
+        let o = v(r#"{
+            "s1":{"cost_usd":3,"subagent_runs":[
+                {"type":"Explore","model":"claude-sonnet-5-5","at":"2026-11-29T00:00:00.123Z"},
+                {"type":"Explore","model":"claude-sonnet-5-5","at":"2026-11-29T01:00:00.123Z"},
+                {"type":"Explore","model":"claude-opus-4-1","at":"2026-11-29T01:00:00.123Z"},
+                {"type":null,"model":"claude-sonnet-5-5","at":"2026-11-29T01:00:00.123Z"},
+                {"type":"x","model":"claude-sonnet-5-5","at":"2026-10-01T00:00:00.123Z"}]},
+            "s2":{"subagent_runs":null},
+            "s3":{"system":"ci","cost_usd":1}}"#);
+        // r1 and r3 log Explore runs by hand, r3 from inside an item, whose role it takes; r2 names no role
+        let log = concat!(
+            r#"{"id":"r1","ts":"2026-11-29T00:00:00Z","lane":"explore","ran":"sonnet","role":"Explore","outcome":"ok"}"#,
+            "\n",
+            r#"{"id":"r2","ts":"2026-11-29T00:00:00Z","lane":"sonnet","ran":"sonnet"}"#,
+            "\n",
+            r#"{"id":"r3","ts":"2026-11-29T00:00:00Z","lane":"sonnet","ran":"sonnet","role":"Explore","item":"a","outcome":"ok"}"#
+        );
+        let items = [v(
+            r#"{"slug":"a","model":"sonnet","outcome":"landed","finished":"2026-12-01T00:00:00Z","sessions":"s3"}"#,
+        )];
+        let days = v("28");
+        let sa = v("{}");
+        let rows = |items: &[Value], by: &str, log: &str| {
+            let j = models_json(&inputs(&rt, items, &o, by, log, &days, &sa)).unwrap();
+            let cells = ["role", "lane", "model", "runs", "rated", "cost_usd"];
+            let line = |r: &Value| cells.map(|k| r.at(k).text()).join(" ");
+            j.at("models").items().iter().map(line).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            rows(&[], "role", ""),
+            [
+                "Explore null opus 1 0 null",
+                "Explore null sonnet 2 0 null",
+                "_unscoped null sonnet 1 0 null",
+            ]
+        );
+        let mut logged = rows(&items, "role", log);
+        logged.sort();
+        assert_eq!(
+            logged,
+            [
+                "Explore null opus 1 0 null",
+                "Explore null sonnet 2 1 null",
+                "_unscoped null sonnet 2 0 null",
+                "ci null sonnet 0 1 1",
+            ]
+        );
+        for by in ["", "lane", "role,class"] {
+            assert!(rows(&[], by, "").is_empty(), "{by}");
+        }
     }
 
     #[test]
