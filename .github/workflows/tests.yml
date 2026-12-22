@@ -1073,7 +1073,7 @@ jobs:
   # A merge queue shard whose two checkouts both failed runs once more on a fresh runner, since the gate's
   # red drops the PR from the queue with no test run. This job names those shards and fast-again runs them;
   # both are skipped unless a queue run's fast tier went red. One red shard that is anything else leaves
-  # the list empty, so the red stands. A pull request's red gets its rerun from agent-land instead.
+  # the list empty, so the red stands (ci.md, Red handling, rule 4).
   # Why a fresh runner and not a shorter cap: of 547 merge_group runs from 2026-12-19 06:35Z (the
   # low-speed pair) to 12-21, one lost both checkouts (run 50542367195 job 155954473755), and that hosted
   # runner failed three connections to github.com over 4.5 minutes. Two hosted runs before the pair
