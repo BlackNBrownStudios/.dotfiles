@@ -1239,6 +1239,23 @@ SH
   assert_equal "$(show "$ORIGIN" queue/item.md)" "state: done"
 }
 
+@test "a maintenance.lock a killed gc left is removed, so auto gc can run again; a held one stays (ar-10933)" {
+  command -v fuser >/dev/null || skip "no fuser"
+  peer a
+  local lk="$SANDBOX/a/.git/objects/maintenance.lock" fd
+  exec {fd}>"$lk"
+  touch -d '20 minutes ago' "$lk"
+  run on a
+  exec {fd}>&-
+  refute_output --partial "removed $lk"
+  [ -e "$lk" ]
+  touch -d '20 minutes ago' "$lk"
+  run on a
+  assert_success
+  assert_output --partial "WARN: removed $lk"
+  [ ! -e "$lk" ]
+}
+
 @test "a young branch ref lock stays, as a git may still be renaming it (ar-2940)" {
   peer a
   local lk="$SANDBOX/a/.git/refs/heads/master.lock"
