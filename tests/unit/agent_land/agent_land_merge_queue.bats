@@ -424,6 +424,7 @@ DISARMED="merge: disarmed #42's auto-merge into main, so nothing merges it befor
   run grep -c '^gh api graphql' "$LOG"
   assert_output 1
   : >"$LOG"
+  echo "$GATE_LISTED" >"$NOTES_FIXTURE/checks.cancelled" # the first run's read popped it
   run "$LAND" 42 --item ship
   assert_success
   run grep -c 'disablePullRequestAutoMerge\|dequeuePullRequest' "$LOG"
