@@ -199,7 +199,7 @@ fn objects(text: &str) -> impl Iterator<Item = Value> + '_ {
 /// trainee_days' lines for the 7 UTC days up to `now`, newest first: the items a free agent landed
 /// that day (a done item landed whose lane_run the lane log calls a trainee run, its agent not
 /// claude), and on a day with none the floor's causes, the last three and a count before. The
-/// item's `trainee` field is no landing: a rejected row keeps it when Claude redoes the work.
+/// item's `trainee` field is no landing: a row Claude redid, or landed for a trainee, keeps it.
 pub fn trainee_days(now: i64, items: &str, lanes: &str, floor: &str) -> String {
     let runs: HashSet<String> = objects(lanes)
         .filter(|l| l.at("lane").as_str() == Some("trainee"))
