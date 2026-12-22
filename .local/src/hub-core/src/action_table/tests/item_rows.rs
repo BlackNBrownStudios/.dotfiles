@@ -263,8 +263,8 @@ impl Runner for AsSession {
         self.0.run(argv)
     }
 
-    fn session(&self) -> Option<String> {
-        Some("sess-1".into())
+    fn as_session(&self) -> bool {
+        true
     }
 }
 

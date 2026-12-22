@@ -525,9 +525,9 @@ pub trait Runner {
         None
     }
 
-    /// The agent session the commands run as; None: they are the human's.
-    fn session(&self) -> Option<String> {
-        None
+    /// Whether the commands run as an agent session; false: they are the human's.
+    fn as_session(&self) -> bool {
+        false
     }
 
     /// This runner when it can run on two threads at once, so the queue memo reads its two lists
@@ -648,9 +648,8 @@ impl Runner for System {
         Some(self)
     }
 
-    fn session(&self) -> Option<String> {
-        AS_CALLER.get()?;
-        Some(agent_core::caller::who()).filter(|w| !w.is_empty())
+    fn as_session(&self) -> bool {
+        AS_CALLER.get().is_some() && !agent_core::caller::who().is_empty()
     }
 
     fn run(&self, argv: &[String]) -> Result<String, String> {
@@ -732,8 +731,8 @@ impl<'a> Watched<'a> {
 }
 
 impl Runner for Watched<'_> {
-    fn session(&self) -> Option<String> {
-        self.runner.session()
+    fn as_session(&self) -> bool {
+        self.runner.as_session()
     }
 
     fn run(&self, argv: &[String]) -> Result<String, String> {

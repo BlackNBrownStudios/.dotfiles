@@ -76,7 +76,7 @@ fn item_comment() -> Def {
         cli: &["agent-queue comment"],
         build: Build::Do(|_, a, ctx| {
             let (slug, text) = (&a["target"], &a["text"]);
-            if ctx.runner.session().is_some() {
+            if ctx.runner.as_session() {
                 return Ok(vec![cmd(&[AQ, "comment", slug, "--", text])]);
             }
             let mut steps = vec![cmd(&[AQ, "comment", slug, "--by", "human", "--", text])];
