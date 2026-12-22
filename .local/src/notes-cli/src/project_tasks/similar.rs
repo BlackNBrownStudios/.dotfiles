@@ -511,8 +511,11 @@ pub(super) fn similar_where<'a>(
         .filter_map(|(i, &l)| {
             let (k, have) = title_words(l);
             let pct = share(&want, &have);
-            (pct >= floor && !sibling(&lines, i, text) && !waits_on(text, l))
-                .then_some((pct, k == kind, l))
+            (pct >= floor && !sibling(&lines, i, text) && !waits_on(text, l)).then_some((
+                pct,
+                k == kind,
+                l,
+            ))
         })
         .collect();
     hits.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));

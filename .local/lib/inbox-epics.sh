@@ -128,7 +128,7 @@ own_parent() {
 
 # row_checked <row> <project> <epics> <line> <board json> [<rows>]: a model's row as route files it from
 # <line>: epic_checked, then under the line's own parent (own_parent) when it has one, whatever epic the
-# model picked. The line's #after/ gates go on every row, since each is part of the work that waits, and
+# model picked. The line's gates (line_words) go on every row, since each is part of the work that waits, and
 # its #pts/ replaces the row's own when the line files as one row (<rows>, default 1): a session's split
 # child, sized by the session that split it; the model drops both (ar-5551). A line the model splits
 # further leaves each row its own size. An empty row stays empty, and an `epic(` row keeps its own parent.
@@ -170,9 +170,10 @@ why_checked() {
   ( IFS=' '; printf '%s\n' "${out[*]}" )   # joined by a space, whatever the caller's IFS
 }
 
-# line_words <row> <line> [<rows>]: <row> with the line's #after/ gates, its #why/ reason when the row
+# line_words <row> <line> [<rows>]: <row> with the line's #after/, #at/ (a date), #pr/ and #hold/ gates
+# (a row filed without its #at/ starts at once, ar-11238), its #why/ reason when the row
 # names none (the intake gate reads the row's, gate.rs refusal_in), and its #pts/ in place of the row's
-# own when the line files as <rows> 1 (the default): a model writing the row drops all three. A reason
+# own when the line files as <rows> 1 (the default): a model writing the row drops them all. A reason
 # put back brings its priority (with_reason).
 line_words() {
   local r="$1" t why=''
@@ -180,7 +181,7 @@ line_words() {
   read -r -d '' -a words <<<"$2" || true
   for t in "${words[@]}"; do
     case "$t" in
-      '#after/'?*) [[ " $r " == *" $t "* ]] || r="$r $t" ;;
+      '#after/'?* | '#at/'[0-9]* | '#pr/'?* | '#hold/'?*) [[ " $r " == *" $t "* ]] || r="$r $t" ;;
       '#why/'?*) [ -n "$why" ] || [[ " $r" == *" #why/"* ]] || why="$(why_checked "$t")" ;;
       '#pts/'?*) [ "${3:-1}" = 1 ] && r="$(sed -E 's/(^|[[:space:]])#pts\/[^[:space:]]*//g' <<<"$r") $t" ;;
     esac

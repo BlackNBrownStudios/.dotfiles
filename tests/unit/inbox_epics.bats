@@ -70,6 +70,17 @@ setup() {
   assert_output ''
 }
 
+@test "row_checked keeps the line's #at/, #pr/ and #hold/ gates, which the model's row leaves out (ar-11238)" {
+  local line='fix(ci): own the entry to its end #at/2026-12-26/0900 #pr/org/repo/12 #hold/forge #agent'
+  run row_checked 'fix(ci): prove the budget green #size/s' game "$EPICS" "$line" "$BOARD" 2
+  assert_output 'fix(ci): prove the budget green #size/s #at/2026-12-26/0900 #pr/org/repo/12 #hold/forge'
+  # negative controls: a gate the row has is not doubled, and words that only name the tag are no gate
+  run row_checked 'fix(ci): b #at/2026-12-26/0900' game "$EPICS" 'fix(ci): b #at/2026-12-26/0900' "$BOARD"
+  assert_output 'fix(ci): b #at/2026-12-26/0900'
+  run row_checked 'fix(ci): b' game "$EPICS" 'fix(ci): a row drops its #at/<date> or #at/. gate' "$BOARD"
+  assert_output 'fix(ci): b'
+}
+
 @test "unparented: a new epic is for a row with no parent" {
   run unparented 'fix(ui): a #of/gm-3' 'fix(ui): b'
   assert_success
