@@ -1047,6 +1047,8 @@ assert c.setup_only(run, rec(job("Run actions/checkout@v4"), job("Every gating j
 assert c.setup_only(run, rec(job("Upload JUnit", "Post Run actions/checkout@v4"), job("Every gating job passed")))
 assert c.setup_only(run, rec(job("Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1")))
 assert c.setup_only({**run, "conclusion": "timed_out"}, rec(job("Initialize containers")))
+# run 50542367195 (ar-10716): both checkouts of a shard stalled, so the retry step is the one that failed
+assert c.setup_only(run, rec(job("Check out again after a stalled checkout"), job("Every gating job passed")))
 # run 48238134664 job 148084186622 (ar-8530): the bats-vendor cache restore died on the container hook; the steps after it skipped
 vendor = job("Run ./.github/actions/bats-vendor"); vendor["steps"] += [{"name": "Fast tier shard", "conclusion": "skipped"}, {"name": "Upload JUnit", "conclusion": "success"}]
 assert c.setup_only(run, rec(vendor))
