@@ -75,13 +75,13 @@ def remote_build(head, argv, env, cwd):
     """The build a remote simple command runs outside build-run, or None."""
     if head in WRAPPERS:
         return FORGE.reason(shlex.join(wrapped(argv)), cwd, remote_build)
-    return build_verb(head, argv) or check(head, argv, env, cwd)
+    return build_verb(head, argv) or ssh_build(head, argv, env, cwd)
 
 
-def check(head, argv, env, cwd):
+def ssh_build(head, argv, env, cwd):
     """The deny reason for one simple command on this machine, or None."""
     if head in WRAPPERS:
-        return FORGE.reason(shlex.join(wrapped(argv)), cwd, check)
+        return FORGE.reason(shlex.join(wrapped(argv)), cwd, ssh_build)
     if head == "ssh":
         host, rest = hooklib.load("host-power-guard").ssh_target(argv)
         remote = " ".join(rest)
@@ -99,10 +99,12 @@ def check(head, argv, env, cwd):
 def decide(data):
     # gate: hook-remote-build-guard
     """The deny reason for one PreToolUse payload, or None. walker-guards.py calls this."""
+    global FORGE
     cmd = hooklib.bash_command(data, ("cargo", "rustc"))
     if not cmd or not ("ssh" in cmd or "fleet-host-run" in cmd):
         return None
-    return hooklib.forge_reason(globals(), cmd, data)
+    FORGE = FORGE or hooklib.load("forge-guard")
+    return FORGE.reason(cmd, hooklib.cwd_of(data), ssh_build)
 
 
 if __name__ == "__main__":
