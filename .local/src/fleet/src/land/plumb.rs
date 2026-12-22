@@ -133,6 +133,35 @@ pub fn branch_worktree(branch: &str) -> Option<String> {
     porcelain_worktree(&String::from_utf8_lossy(&out.stdout), branch).map(str::to_string)
 }
 
+/// The worktree a landing from the mapped clone works in: the one that has `branch` checked out,
+/// else a detached one cut at `oid` in `path` (ar-11102: a headless land finds none for a branch
+/// built on another host). A holder whose directory is gone is passed over. One at another commit
+/// is still entered, so own_head refuses rather than merge past commits nobody pushed. A worktree,
+/// not agent-land's sparse clone, since the dups gate takes only a tree of the stowed repo;
+/// detached, so a local branch of that name never moves. The line saying which goes to stderr.
+/// The caller removes a tree cut here.
+pub fn head_worktree(branch: &str, oid: &str, path: &str) -> Result<String, String> {
+    if let Some(p) = branch_worktree(branch).filter(|p| std::path::Path::new(p).is_dir()) {
+        eprintln!("home: entered {p}, the worktree on {branch}");
+        return Ok(p);
+    }
+    let out = crate::output(
+        Command::new("git")
+            .args(["worktree", "add", "-q", "--detach", path, oid])
+            .stdin(Stdio::null()),
+    )
+    .map_err(|e| format!("git worktree add did not run: {e}"))?;
+    if !out.status.success() {
+        let why = String::from_utf8_lossy(&out.stderr);
+        return Err(format!(
+            "no worktree holds {branch}, and cutting one at its head failed: {}",
+            lastline(&why)
+        ));
+    }
+    eprintln!("home: cut {path} at the PR head, no worktree holding {branch}");
+    Ok(path.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -433,7 +433,9 @@ own_parked_pr() {
 # one a pass, so a backlog of green PRs (11 on 2026-11-12) adds one unit a pass while the load reads under the pace,
 # never all at once. Held, it returns 0 and says why: the PR stays parked with no lander, and the next pass asks
 # again. Under this machine's load with a fleet worker open (remote_open), it returns 1 with no stamp instead, so
-# a lander placed on that worker lands it now, as machine_here_why lets any session start there.
+# a lander placed on that worker lands it now, as machine_here_why lets any session start there. Not a head its session
+# left in the merge queue (`merge_queued`, agent-land queue_merge): a lander would only sit in the same wait, and an item
+# back in queued/ when the queue merges is closed with no After deploy: lines filed (start_merged, ar-11357).
 # [as] is what the PR reads, green when not given. `merged` (merged_headless) only records the merge: agent-land skips
 # the checks and gates of a merged PR, so this machine's load does not hold it, and reap closes the item after a 1.
 headless_land() {
@@ -452,7 +454,7 @@ headless_land() {
   fi
   # This machine's load with a worker open: a lander placed there lands it now, as before (machine_here_why). The
   # reap runs before pass_room's probe_hosts, so the workers are probed here, once a reap, only when the load holds.
-  if ! why=$(stage_held dispatch) && [ "$as" = green ] && why=$(machine_why) && [ -n "$why" ] &&
+  if ! why=$(stage_held dispatch) && [ "$as" = green ] && why=$(machine_why) && [ -n "$why" ] && [ "$(jq -r '.merge_queued // ""' <<<"$it")" != "$head" ] &&
     { [ "${#HOST_PROBE[@]}" -gt 0 ] || probe_hosts; } && remote_open; then
     logline "queue item $slug: PR $pr green at ${head:0:12} goes to a lander on an open worker, not headless here: $why"
     return 1
@@ -482,7 +484,7 @@ merged_headless() {
 # dispatch_land <unit|-> <agent-land args...> -- dispatch's one call into agent-land, a ratcheted edge between two
 # actors (.config/shape-grow/coupling.conf). `-` runs it here and returns its exit (the direct-land verb, which calls agent-land the same way). A unit name
 # starts it as that transient user service and returns once it started (headless_land): its own unit, so it outlives
-# the pass's oneshot unit, which kills its cgroup at exit. It runs from /, so agent-land works in its own clone, with
+# the pass's oneshot unit, which kills its cgroup at exit. It runs from /, so agent-land works from the mapped clone, with
 # this PATH and none of the caller's session variables, so a pass run by hand from a session claims nothing for it.
 dispatch_land() {
   local unit=$1 run=()

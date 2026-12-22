@@ -259,7 +259,9 @@ wait_handoff() {
   handoff_off=1
   note="$(store_dir handoffs --write)/$item-land-${pr_ref//[\/#]/-}.md" || { echo "wait: not handed off (no handoffs store, store_dir says why above), waiting on" >&2; return 0; }
   { mkdir -p "${note%/*}" && handoff_note >"$note"; } 2>/dev/null || return 0
-  out=$(agent-queue handoff "$item" --note "$note" --await "$pr_ref" --dir "$PWD" 2>&1) || { echo "wait: not handed off ($(lastline "$out")), waiting on" >&2; return 0; }
+  # --dir is only handoff's clean-and-pushed check, which refuses a detached head: a cut tree (land_head_wt) has one,
+  # so the clone it was cut from answers, the PR head being pushed already (own_head).
+  out=$(agent-queue handoff "$item" --note "$note" --await "$pr_ref" --dir "${cut_from:-$PWD}" 2>&1) || { echo "wait: not handed off ($(lastline "$out")), waiting on" >&2; return 0; }
   echo "$out"
   echo "agent-land: waited ${waited}s on #$pr's checks and merge, past the cache TTL: $item is handed off, end this session now (/wind-down, not auto)" >&2
   exit 6
@@ -272,7 +274,7 @@ merge_op() { rc=0; out=$(queue_op "$@" 3>&2 2>&1 1>&3 3>&-) || rc=$?; }
 # queue_merge HEAD FLAG...: the merge step (merge_op): pr-merge, then, on a queue base, the wait for the queue to merge
 # the PR it enqueued. A PR still queued once HANDOFF_AFTER is spent hands the item off as a checks wait does
 # (wait_handoff, exit 6) and stays queued, so the queue merges it with no session (ar-11357: the wait of #6812 failed
-# twice at 3600 s with its session holding the item). A refused handoff waits out the rest of the cap. A --partial
+# twice at 3600 s with its session holding the item). `merge_queued: <head>` tells reap it is queued (headless_land). A refused handoff waits out the rest of the cap. A --partial
 # landing waits to the cap: its marker follows the merge (mark_partial), so reap would close the item in full. So does
 # any landing of a `partial: yes` item: reap starts a session for its final landing (settle_partial), never a headless one.
 queue_merge() {
@@ -285,7 +287,7 @@ queue_merge() {
   left=$((left < HANDOFF_AFTER ? HANDOFF_AFTER - left : 0))
   if [ "$left" -lt "$CHECKS_WAIT_TIMEOUT" ] && [ "$partial" -eq 0 ] && handoff_able && [ "$(jq -r '.partial // ""' <<<"$it")" != yes ]; then
     merge_op pr-queue-wait "${wait[@]}" --wait "$left" --handoff -- "$head" "$since"
-    [ "$rc" -eq 6 ] && wait_handoff || return 0
+    [ "$rc" -eq 6 ] && { agent-queue set "$item" "merge_queued=$head" >/dev/null || :; } && wait_handoff || return 0
   else left=0; fi
   merge_op pr-queue-wait "${wait[@]}" --wait "$((CHECKS_WAIT_TIMEOUT - left))" -- "$head" "$since"
 }
@@ -308,7 +310,7 @@ handoff_note() {
   cat <<EOT
 # $item: landing #$pr (${pr_ref}) handed off while it waited to merge
 
-The session that opened ${pr_ref} waited ${HANDOFF_AFTER}s on its checks and the merge queue, close to the prompt cache's lifetime, and handed the item off (agent-land exit 6) instead of waking after the cache lapsed. The work is done and pushed. Re-run the landing, from the checkout of the PR's branch ($PWD, when it still exists):
+The session that opened ${pr_ref} waited ${HANDOFF_AFTER}s on its checks and the merge queue, close to the prompt cache's lifetime, and handed the item off (agent-land exit 6) instead of waking after the cache lapsed. The work is done and pushed. Re-run the landing, from the checkout of the PR's branch (${cut_from:+none was on this host, so add one from }${cut_from:-$PWD, when it still exists}):
 
     $cmd
 
@@ -676,7 +678,7 @@ own_head() {
     done
     fail head "HEAD ${here:0:8} is $remote's $head_ref, but the PR still reads $seen after $try polls: re-run once $forge catches up"
   fi
-  wt=$(branch_worktree "$head_ref")
+  wt=$(land_store branch-worktree -- "$head_ref")
   top=$(git rev-parse --show-toplevel 2>/dev/null || true)
   if [ -n "$wt" ] && [ "$wt" = "$top" ]; then
     fail head "HEAD ${here:0:8} is not the PR's head ${head_oid:0:8} though this checkout has $head_ref: push your commits, or pull the branch, then re-run"
