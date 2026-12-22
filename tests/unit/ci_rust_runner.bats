@@ -12,8 +12,12 @@ setup() {
 
 @test "the rust job runs on the 4-core set: the &pool choice, fork rule included, with LINUX_RUNNER_RUST (ar-9048)" {
   local rust
-  rust=$(set_runner "$WF" rust)
-  [[ "$rust" == *"vars.LINUX_RUNNER_LIGHT && vars.LINUX_RUNNER_RUST || "* ]] || fail "no rust choice derived from the &pool anchor: $rust"
+  rust=$(rust_runner "$WF")
+  [[ "$rust" == *"vars.LINUX_RUNNER_LIGHT && vars.LINUX_RUNNER_RUST && "* ]] || fail "no rust choice derived from the &pool anchor: $rust"
+  # A hosted rust job (the pool or the set off) gets no job container: it cannot reach the registry.
+  grep -qxF "      full-image: \${{ vars.LINUX_RUNNER_LIGHT != '' && vars.LINUX_RUNNER_RUST != '' && steps.full.outputs.ref || '' }}" "$WF" || fail "full-image is not empty for a hosted rust job"
+  # rust-pod is set exactly when full-image is, so a --failed rerun cannot split the runner from the image.
+  grep -qxF "      rust-pod: \${{ vars.LINUX_RUNNER_LIGHT != '' && steps.full.outputs.ref != '' && vars.LINUX_RUNNER_RUST || '' }}" "$WF" || fail "rust-pod does not follow full-image"
   run runs_on "$WF"
   assert_line "rust $rust"
   # Negative controls: the rust job back on the 1-core pool is not on the set, and a copy whose fork
