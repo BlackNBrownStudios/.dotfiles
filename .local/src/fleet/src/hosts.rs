@@ -18,21 +18,35 @@ use std::process::{Command, Stdio};
 use std::time::UNIX_EPOCH;
 use yaml_rust2::{Yaml, YamlLoader};
 
-/// This machine's fleet name: FLEET_HOST, else `uname -n` up to its first dot (fleet-hosts.sh). uname, not
-/// /proc, so the mac-mini (no /proc) names itself too.
-pub fn this_host() -> String {
-    if let Some(h) = std::env::var("FLEET_HOST").ok().filter(|h| !h.is_empty()) {
-        return h;
+extern "C" {
+    fn gethostname(name: *mut std::ffi::c_char, len: usize) -> i32;
+}
+
+/// The kernel's name for this machine, as `uname -n` prints it. gethostname(2), not /proc, so the mac-mini
+/// (no /proc) names itself too.
+pub fn host_name() -> String {
+    // mechanism: past the longest name the kernels give (64, 255 on macOS)
+    let mut buf = [0u8; 256];
+    // SAFETY: gethostname writes at most `buf.len()` bytes into the buffer we own.
+    if unsafe { gethostname(buf.as_mut_ptr().cast(), buf.len()) } != 0 {
+        return String::new();
     }
-    let out = crate::output(Command::new("uname").arg("-n").stderr(Stdio::null()))
-        .map(|o| o.stdout)
-        .unwrap_or_default();
-    String::from_utf8_lossy(&out)
-        .trim()
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .to_string()
+    let end = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
+    String::from_utf8_lossy(&buf[..end]).into_owned()
+}
+
+/// [`host_name`] up to its first dot, as `hostname -s` prints it.
+pub fn short_name() -> String {
+    let name = host_name();
+    name.split('.').next().unwrap_or_default().to_string()
+}
+
+/// This machine's fleet name: FLEET_HOST, else its short name (fleet-hosts.sh).
+pub fn this_host() -> String {
+    std::env::var("FLEET_HOST")
+        .ok()
+        .filter(|h| !h.is_empty())
+        .unwrap_or_else(short_name)
 }
 
 /// The fleet lease tool: FLEET_LEASE, else `fleet-lease`.
@@ -784,17 +798,13 @@ mod tests {
     use super::*;
     use crate::test_util::Scratch;
 
-    /// With FLEET_HOST unset the name comes from `uname -n`, which the mac-mini has and /proc it lacks.
     #[test]
-    fn this_host_is_uname_up_to_its_first_dot() {
-        if std::env::var("FLEET_HOST").is_ok_and(|h| !h.is_empty()) {
-            return;
-        }
+    fn host_name_is_what_uname_prints() {
         let out = crate::output(Command::new("uname").arg("-n")).unwrap();
         let name = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        let short = name.split('.').next().unwrap();
-        assert!(!short.is_empty());
-        assert_eq!(this_host(), short);
+        assert!(!name.is_empty());
+        assert_eq!(host_name(), name);
+        assert_eq!(short_name(), name.split('.').next().unwrap());
     }
 
     const INV: &str = r#"
