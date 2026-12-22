@@ -168,8 +168,8 @@ vague_expire() {
       pending)
         [ $((now - at)) -ge $((INBOX_VAGUE_ASK_DAYS * 86400)) ] || continue
         why="vague (ask $id unanswered ${INBOX_VAGUE_ASK_DAYS}d)"
-        [ "$DRY" = 1 ] || agent-ask cancel "$id" "vague: unanswered ${INBOX_VAGUE_ASK_DAYS}d, its lines dropped" >/dev/null 2>&1 \
-          || say "ask $id: not cancelled; its lines are dropped"
+        [ "$DRY" = 1 ] || agent-ask drop "$id" "vague: unanswered ${INBOX_VAGUE_ASK_DAYS}d, its lines dropped" >/dev/null 2>&1 \
+          || say "ask $id: not dropped; its lines are dropped"
         while IFS=$'\x1f' read -r _ _ from text open _; do
           [ "$open" = true ] || continue
           drop_session "$from" "$text" "$text" "$why" || true
