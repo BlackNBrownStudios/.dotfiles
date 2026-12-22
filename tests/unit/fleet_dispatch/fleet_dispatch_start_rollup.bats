@@ -625,12 +625,12 @@ EOF
   run item_brief "$it"
   assert_output --partial 'in conflict with its base at 6df3beb69cfa'
   assert_output --partial 'o/game#14'
-  # Once #14 merged too, the try is stale and goes, as ar-10647's does.
-  printf 'MERGED %s\n' "$OID" > "$NOTES_FIXTURE/pr.14"
-  agent-queue add --project game --slug split-5 --pr o/game#13 "land the rest again" >/dev/null
-  agent-queue set split-5 "merged=$OID" partial=yes open_pr=o/game#14 own_pr=o/game#14 pr_owner=land "land_tries=1 $head conflict" >/dev/null
+  # With the open_pr: PR merged too, the try is stale and goes, as ar-10647's does.
+  printf 'MERGED %s\n' "$OID" | tee "$NOTES_FIXTURE/pr.15" > "$NOTES_FIXTURE/pr.16"
+  agent-queue add --project game --slug split-5 --pr o/game#15 "land the rest again" >/dev/null
+  agent-queue set split-5 "merged=$OID" partial=yes open_pr=o/game#16 own_pr=o/game#16 pr_owner=land "land_tries=1 $head conflict" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item split-5
-  assert_equal "$(agent-queue show split-5 --json | jq -r '[.pr_owner // "", .land_tries // "", .pr, .merged // ""] | join("|")')" "||o/game#13|$OID"
+  assert_equal "$(agent-queue show split-5 --json | jq -r '[.pr_owner // "", .land_tries // "", .pr, .merged // ""] | join("|")')" "||o/game#15|$OID"
 }
 
 @test "start: a merged red watch item whose close finds the Sentinel lock busy waits REAP_WATCH_WAIT_S, not 600 s, stays queued and starts no session" {
