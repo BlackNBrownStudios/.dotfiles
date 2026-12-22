@@ -417,8 +417,17 @@ dispatch.MAX_LOAD|0.09|$SETTINGS_NOW||hand"
 
 @test "settings why prints the comment block right above a key's conf line, says where it looked when there is none, and --json carries it" {
   export CLAUDE_ACCT_PACE_CONF="$SANDBOX/pace.conf"
-  awk '/^BURN_OVER_PCT=/ { print "# an older note, cut off by the line under it"; print "UNRELATED=1"; print "# The human, 2026-12-07 (ask abc): 400 -> 500."; print "#"; print "#   Revisit in a week." } {print}' \
-    "$CONF" > "$CLAUDE_ACCT_PACE_CONF"
+  cat > "$CLAUDE_ACCT_PACE_CONF" <<'EOF'
+PACE_SLACK_PCT=10
+RESERVE_PCT=7
+# an older note, cut off by the line under it
+UNRELATED=1
+# The human, 2026-12-07 (ask abc): 400 -> 500.
+#
+#   Revisit in a week.
+BURN_OVER_PCT=400
+WAKE_SETTLE_MIN=5
+EOF
   WHY=$'The human, 2026-12-07 (ask abc): 400 -> 500.\n\n  Revisit in a week.'
   run "$ST" why $K
   assert_success

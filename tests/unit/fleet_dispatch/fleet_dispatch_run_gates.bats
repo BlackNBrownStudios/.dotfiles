@@ -8,11 +8,12 @@ load 'common'
 
 @test "room gone by the start: BLOCKED names the closest account and how far past its pace, from room's own line" {
   game_ready
-  # the asks around the queue pass's start find room; the start's own ask, a moment later, finds none (the early promote queued the row, so the queue pass starts it)
+  # The pace target, canary gate and queue gate find room; the start's own read finds none.
   acct alt:ok:/home/u/.claude-personal
   mv "$NOTES_FIXTURE/acct.json" "$NOTES_FIXTURE/acct.0.json"
   cp "$NOTES_FIXTURE/acct.0.json" "$NOTES_FIXTURE/acct.1.json"
-  cp "$NOTES_FIXTURE/acct.0.json" "$NOTES_FIXTURE/acct.3.json"
+  cp "$NOTES_FIXTURE/acct.0.json" "$NOTES_FIXTURE/acct.2.json"
+  cp "$NOTES_FIXTURE/acct.0.json" "$NOTES_FIXTURE/acct.4.json"
   acct "alt:pace:/home/u/.claude-personal:1 point over its weekly pace (15% used, 9% of its week gone, 5 points of slack)"
   stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
