@@ -49,7 +49,7 @@ pub fn gates(hold: &str) -> Result<Gates, String> {
     if !s.ok() {
         return Err("agent-hold scopes failed".into());
     }
-    let g = sys::read(&["agent-queue", "gate", "--json", "--all"], None);
+    let g = sys::queue_read(&["gate", "--json", "--all"]);
     if g.code != 0 && g.code != 3 {
         return Err(format!("agent-queue gate --all failed (exit {})", g.code));
     }

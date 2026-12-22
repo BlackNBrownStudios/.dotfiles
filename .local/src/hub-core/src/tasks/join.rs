@@ -36,7 +36,7 @@ pub struct Sources<'a> {
     pub items: &'a [Item],
     /// The waiting inbox lines.
     pub inbox: &'a [Line],
-    /// The ranked candidates, which give a backlog row its why, verdict and blocks.
+    /// The ranked candidates, which give a board row its why, verdict and blocks.
     pub candidates: &'a [Candidate],
     /// Epoch seconds: a done item with no board row older than this is left out (the Flow tab's
     /// `done today`); a done item that has a closed row in the feed always joins it.
@@ -138,7 +138,7 @@ fn join_row(mut r: Row, by: &HashMap<(String, String), &Item>) -> Row {
     r
 }
 
-/// A backlog row's candidate facts, joined on (project, key) without case; a row a live item
+/// A board row's candidate facts, joined on (project, key) without case; a row a live item
 /// works is no candidate any more, so its stage's facts are the item's.
 fn put_candidate(r: &mut Row, cands: &HashMap<(String, String), &Candidate>) {
     if r.stage != "backlog" {
