@@ -14,6 +14,9 @@ use std::io::{BufRead, IsTerminal, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{Command, ExitCode};
 
+use agent_core::settings;
+#[cfg(test)]
+use fleet_tools as _; // examples/agent-core.rs
 use hub_core::action_table::{self, Args, Confirm, Ctx, Def};
 use hub_core::audit;
 use hub_core::session_actions::System;
@@ -212,7 +215,19 @@ fn run_backend(b: &tree::Backend, words: &[String], at: &str) -> ExitCode {
     die(&format!("{bin}: {e}"), 1)
 }
 
+/// Carry the agent session this runs in to every command it runs (`settings::KBLAB_SESSION_ENV`).
+/// One a kblab above this one carried here stays as it is.
+fn carry_session() {
+    if std::env::var(settings::KBLAB_SESSION_ENV).is_ok_and(|v| !v.is_empty()) {
+        return;
+    }
+    if let Some(s) = settings::agent_session() {
+        std::env::set_var(settings::KBLAB_SESSION_ENV, s);
+    }
+}
+
 fn main() -> ExitCode {
+    carry_session();
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let t = Tree::build();
     let first = argv.first().map(String::as_str).unwrap_or("help");
