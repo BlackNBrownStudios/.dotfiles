@@ -29,10 +29,14 @@ extern "C" {
 #[derive(Clone, Copy)]
 pub struct Tool {
     pub name: &'static str,
-    pub main: fn(&[String]) -> i32,
+    main: fn(&[String]) -> i32,
 }
 
 impl Tool {
+    pub const fn new(name: &'static str, main: fn(&[String]) -> i32) -> Tool {
+        Tool { name, main }
+    }
+
     /// `<name> <args>`, not yet run.
     pub fn call(self, args: &[&str]) -> Call {
         Call {
@@ -233,7 +237,7 @@ mod tests {
             n => n.parse().unwrap(),
         }
     }
-    const TOOL: Tool = Tool { name: "kept", main };
+    const TOOL: Tool = Tool::new("kept", main);
 
     /// The whole contract, in a process of its own: the harness's other tests print on the same
     /// descriptors. Run by the test below.
