@@ -3,7 +3,8 @@
 //! passes, budget) the front runs and hub-core calls in process (stats), the due lines a check
 //! raises (due, checks, infra, ghost), and the check itself with its receipts, skips and routing
 //! table (check, receipts, routes), and the run that scores the last pass and starts the next in
-//! its tmux pane (pass, launch, score). cli is the verb switch; conf reads the context every verb
+//! its tmux pane (pass, launch, score), the ledger of nudges, closes and labels (marks) and the
+//! human's requests a rundown opens with (requests). cli is the verb switch; conf reads the context every verb
 //! but help and the read verbs runs on.
 
 mod budget;

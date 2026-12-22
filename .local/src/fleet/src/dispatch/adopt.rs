@@ -7,6 +7,9 @@
 //! grew back after each (ar-4011). A blocked PR (idle past pr_blocked_h_max on a conflict or a red)
 //! is the same PR sooner, and pr-blocked tripped on it with nobody to own it (ar-9893).
 //!
+//! It reads the PRs from the bench store's report (bench_store::prs), which the probe that tripped the
+//! watch wrote, and files no owner for one its forge no longer reads as open.
+//!
 //! A GitHub PR, or a Forgejo one, which fleet-bench names host/owner/repo#N: its item records the
 //! bare owner/repo#N, as every Forgejo item does (ar-9902). A PR on neither forge is left alone. A
 //! PR whose item (pr_item_slug) exists in any state has had its owner: it stays on the watch for a
@@ -103,7 +106,7 @@ fn context(args: &[String]) -> Result<Ctx, (String, i32)> {
     }
     // forge_ready: past the lease an unbuilt fleet-forge stops it, or ref-forge would read every
     // Forgejo repo as GitHub. The bin is this one's sibling, as lib/origin-repo.sh finds it.
-    let forge = std::env::current_exe().map_or_else(
+    let forge = crate::front::own_exe().map_or_else(
         |_| "fleet-forge".into(),
         |e| e.with_file_name("fleet-forge"),
     );
@@ -296,7 +299,7 @@ fn covered(cx: &Ctx, rf: &str, class: &str) -> Option<String> {
     Some(project)
 }
 
-/// The PR's head sha, read by forge-pr's view where ref-forge says, as the briefs and agent-land
+/// The head sha of a PR still open (the report can be hours old), read by forge-pr's view where ref-forge says, as the briefs and agent-land
 /// read the bare ref. A Forgejo PR whose bare ref no remote of the checkout or the project map
 /// resolves to its repo is not read: its owner would work the GitHub mirror's same-numbered PR,
 /// so it waits for the remote or the map to name it.
@@ -309,10 +312,11 @@ fn head_of(full: &str, rf: &str, project: &str) -> Result<String, String> {
             split_ref(full).0
         ));
     }
-    let r = forge_pr(&["view", rf, &dir, "headRefOid", ".headRefOid"], false);
+    let open_head = "select(.state == \"OPEN\") | .headRefOid";
+    let r = forge_pr(&["view", rf, &dir, "state,headRefOid", open_head], false);
     let head = r.out.trim().to_string();
     if !r.ok() || head.is_empty() {
-        return Err("its forge did not give its head".into());
+        return Err("it is no longer open, or its forge did not give its head".into());
     }
     Ok(head)
 }

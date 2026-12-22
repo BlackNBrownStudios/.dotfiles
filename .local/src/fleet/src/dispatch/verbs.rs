@@ -188,7 +188,7 @@ pub fn stopped_line(json: bool) -> Result<Option<String>, i32> {
         EX_CONFIG
     })?;
     let held = crate::proof::held(&crate::proof::Env::from_env(), "fleet-dispatch");
-    Ok(reads::stopped(
+    Ok(crate::stopped_line::stopped(
         held.as_deref(),
         crate::clock::now(),
         min,

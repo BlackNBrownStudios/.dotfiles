@@ -65,7 +65,7 @@ pub struct Nightly {
 
 impl Nightly {
     /// The row's 44 tab-separated cells, `nudged` and `escalated` from the shepherd ledger for its
-    /// fact. Column 44, a session's main_red, is a NIGHTLY row's wait_until (tick.rs json_rows).
+    /// fact. Column 44, a session's main_red, is a NIGHTLY row's wait_until (board.rs json_rows).
     pub fn line(&self, nudged: bool, escalated: bool) -> String {
         let (nu, e) = (u8::from(nudged), u8::from(escalated));
         let Nightly {
@@ -770,7 +770,7 @@ mod tests {
         let l = r.line(true, false);
         let f: Vec<&str> = l.split('\t').collect();
         assert_eq!(f.len(), 44);
-        // owners in column 14 and the fact in 30, as json_rows reads them (tick.rs)
+        // owners in column 14 and the fact in 30, as json_rows reads them (board.rs)
         assert_eq!(
             (f[0], f[1], f[2], f[9], f[10], f[12], f[13]),
             ("NIGHTLY", "r", "main-o_r", "1", "r red: T", "0", "a,b")

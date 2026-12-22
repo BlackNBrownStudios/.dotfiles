@@ -1,7 +1,7 @@
 //! fleet-sessions' leaves: the bucket a row reads from its facts (bucket), the agent browsers a tick closes, the git facts a pass caches per
 //! checkout (slug, forge remote, default base, fetch), a repo's PR-store list and
 //! the PR-queue reads over the files it writes beside the PR cache (prs_store, prs), whose a PR is
-//! and the validate verdict on its head (proof), the shepherd ledger and session labels (mark, escalate, label), and
+//! and the validate verdict on its head (proof), and
 //! the fact reads that call nothing back (the pending asks, heavy, restored and parked panes, the
 //! stores' roots), the views over the state document (explain, close, the list, a worker's copy),
 //! the wait reads over a session's processes (waits), the process probes that read them from /proc (probes) and its transcript's background tasks (tasks),
@@ -15,8 +15,9 @@
 //! reads of its wait, item and asks (row), the pass's NIGHTLY rows (rows), the git facts a row reads (gitfacts), how its turn stopped and the
 //! unlanded work it left in other repos it edited (stops), its CI health,
 //! activity and plan words (health), and the tick's reads over a pass's rows: the board's cells and the `--json` rows (board), what moved, the rows
-//! a blind source keeps, the eta cells, the overdue verdicts and the state document (tick), and
-//! the pass that builds every row from those reads and hands each to its tail (collect).
+//! a blind source keeps, the eta cells, the overdue verdicts and the state document (tick), the
+//! pass that builds every row from those reads and hands each to its tail (collect), and the driver
+//! that runs a pass, ticks, and writes and publishes what it built (driver).
 //! The bash reaches them through `fleet-sessions store <op>` (cli), one-line wrappers in its libs,
 //! until the passes that call them are ported.
 
@@ -26,6 +27,7 @@ pub mod bucket;
 pub mod cli;
 pub mod close;
 pub mod collect;
+pub mod driver;
 pub mod facts;
 pub mod fills;
 pub mod git;

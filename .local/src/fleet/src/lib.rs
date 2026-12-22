@@ -30,11 +30,13 @@ pub mod kinds;
 pub mod land;
 pub mod lane_runs;
 pub mod links_rules;
+pub mod live_sessions;
 pub mod moved;
 pub mod outcome_rows;
 pub mod outcomes;
 pub mod planlinks;
 pub mod plans;
+pub mod promtext;
 pub mod proof;
 pub mod queue;
 pub mod row_tags;
@@ -46,6 +48,7 @@ pub mod sha1;
 pub mod sha256;
 pub mod shepherd;
 pub mod signals;
+pub mod stopped_line;
 pub mod store;
 pub mod streaks;
 pub mod switches;
@@ -176,6 +179,7 @@ pub mod front {
 
     /// This binary's own path, canonical. `/proc/self/exe` reads `<path> (deleted)` once a rebuild
     /// replaces the file under a running process, so the suffix goes and the path names the new build.
+    #[allow(clippy::disallowed_methods)] // the one reader of current_exe, which strips the suffix
     pub fn own_exe() -> std::io::Result<PathBuf> {
         let exe = std::env::current_exe()?;
         let text = exe.to_string_lossy();
