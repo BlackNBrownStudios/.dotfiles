@@ -122,8 +122,8 @@ if picked=$(PICK_CHANGED=$changed tests/pick.sh rust HEAD 2>"$why"); then
   if [[ $why_text == *"full:"* ]]; then
     echo "pre-push: rust left to CI ($why_text)" >&2
   elif [ -n "$picked" ]; then
-    # Each crate builds in its own git-ignored target/ in this worktree, never one target shared by
-    # worktrees: cargo keys a crate's units by its path inside the checkout and calls them fresh by
+    # The workspace builds in its git-ignored target/ (.local/src/target) in this worktree, never one
+    # target shared by worktrees: cargo keys a crate's units by its path inside the checkout and calls them fresh by
     # mtime, so a worktree whose build.rs is older than another's build ran the other's build script
     # (ar-10674). An agent slot is reused across tasks, so its cache stays warm.
     mapfile -t crates <<<"$picked"
