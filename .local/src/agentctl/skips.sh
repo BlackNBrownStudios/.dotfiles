@@ -72,6 +72,13 @@ _outcome_standing() {
     [ "$s" -ge "$LIVENESS_BAD_STREAK" ]
 }
 
+# _job_owned NAME SCHEDULE AUTOSTART - NAME runs only when started, and its conf says a failed job files a session
+# (JOB_FAIL=session, fleet-dispatch job_fail_session), so its FAILED is that item's, or the failed unit's when no item
+# ran it. Nothing fires it again to clear the verdict: a red release held fleet-liveness red with no pass due (ar-2940).
+_job_owned() {
+    [ -z "$2" ] && [ "$3" != yes ] && grep -qsxE "JOB_FAIL=[\"']?session[\"']?" "$CONFIG_DIR/$1.conf"
+}
+
 # Every liveness line pages only when the same fault shows on this many liveness passes in a row (fault_streak
 # in the runner's state dir; a fleet-level line's under $STATE_DIR/.liveness/<key>). A run slow to start or a unit
 # between restarts looks like one for a single 15-minute pass: ar-7120 counted 6 urgent trips in 7 hours, each back
