@@ -111,9 +111,14 @@ pub const SETTINGS: [(&str, &str); 9] = [
     // clear up to 15m after that pass, 7m until HomeMetricsMissing fires, 15m it can fire and clear unseen, 6m until
     // the alerts it hid are back
     ("TRIAGE_ALERT_SETTLE", "2700"),
-    ("TRIAGE_ALERT_BLIND", "HomeMetricsMissing"), // alerts (space-separated) that say others' series are gone: no alert row closes while one fires
-    ("TRIAGE_ALERT_SEEN_FILE", "$HOME/.local/state/agentctl/triage-alert-seen"), // when a pass last listed each alert (settle.rs)
-    ("BENCH_NOTES_CMD", "notes"),                 // the notes CLI watch_row_ok asks
+    // alerts (space-separated) that say others' series are gone: no alert row closes while one fires
+    ("TRIAGE_ALERT_BLIND", "HomeMetricsMissing"),
+    // when a pass last listed each alert (settle.rs)
+    (
+        "TRIAGE_ALERT_SEEN_FILE",
+        "$HOME/.local/state/agentctl/triage-alert-seen",
+    ),
+    ("BENCH_NOTES_CMD", "notes"), // the notes CLI watch_row_ok asks
 ];
 
 /// fleet-bench's `: "${NAME:=default}"` lines for SETTINGS, to eval.
