@@ -129,14 +129,13 @@ collect() {
     FLEET_SSH_TIMEOUT="$FLEET_SSH_TIMEOUT" FLEET_GATE_LOGS="${FLEET_GATE_LOGS-}" health_store collect \
     --bucket-idle-min "$FLEET_IDLE_MIN" --stale-min "$FLEET_SHELL_STALE_MIN" --hung "$HUNG_REASON" --ended "$ENDED_REASON" \
     --canary "${CANARY_SLUG_RE:-}" --ledger "$LEDGER" --closed "$CLOSED" --nudges "$NUDGES" --labels "$LABELS" \
-    --state "$STATE_FILE" --conf "$FLEET_TIME_USE_CONF" --api-idle-min "$FLEET_API_ERROR_IDLE_MIN" \
-    --finished "$BUCKET_FINISHED" --dirty-names "$FLEET_DIRTY_NAMES" --tops "$STORE_TOPS" --item-days "$FLEET_ITEM_DAYS" \
+    --state "$STATE_FILE" --conf "$FLEET_TIME_USE_CONF" \
+    --finished "$BUCKET_FINISHED" --tops "$STORE_TOPS" \
     --kinds "$KINDS" --gates "$FLEET_QUEUE_GATES" --asks "$ASK_ROOT" --plans "$PLANS_STORE" --edit-re "$EDIT_TOOLS_RE" \
     --drivers "$FLEET_TRAIN_DRIVERS" --logs "${FLEET_GATE_LOGS-}" \
     --assess "$(command -v fleet-assess || echo "$SESSIONS_BIN/fleet-assess")" --agent-panel "${AGENT_PANEL:-agent-panel}" \
-    --parked "$PARKED_DIR" --shards "$FLEET_ROW_SHARDS" --pub "$PUB" --priv "$PRIV" --panel-ttl "$FLEET_PANEL_TTL" \
-    --panel-secs "$_FH_PANEL_SECS" --grace-min "$FLEET_LEDGER_GRACE_MIN" --shared-min "$FLEET_SHARED_RED_MIN" \
-    --shared-branches "$FLEET_SHARED_RED_BRANCHES" --shared-own "$FLEET_SHARED_RED_OWN" \
+    --parked "$PARKED_DIR" --pub "$PUB" --priv "$PRIV" \
+    --panel-secs "$_FH_PANEL_SECS" --shared-own "$FLEET_SHARED_RED_OWN" \
     --test-failures "$TEST_FAILURES" --pool-failures "$POOL_FAILURES"
 }
 

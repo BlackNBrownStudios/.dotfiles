@@ -3,14 +3,14 @@
 //! - `mix [--json]`: each class of service (classes.json, on or off), its share, its `projects` (fleet-dispatch's
 //!   project floor reads them), its runnable items (queued, no hold: what admission counts), its items started in
 //!   window_days and that as a percent of every class's, and `starved`, each class with runnable items and none
-//!   started in starve_days; fleet-bench pipeline shows it and `pipeline --check mix` trips on a starved class. The
+//!   started in `order::STARVE_DAYS`; fleet-bench pipeline shows it and `pipeline --check mix` trips on a starved class. The
 //!   started items are read without the lock (order.rs class_of and started_counts over items::heads_of): an item
 //!   moves by a rename and a write rewrites it by one, so a race miscounts one item at worst, and a second lock wait
 //!   per listing doubled every list's wait under load (2026-11-18). The class config comes through the entry's
 //!   `glue class-cfg --mix` (glue.rs), which lays the settings overlay over the file; a config the mix cannot
 //!   read is refused, naming the file.
 //! - `admission [--json | --exemptions]`: the queued items that can start now (no hold), the adds sent to the board
-//!   in the last queue.AQ_HELD_DAYS days, each counted once however often its filer retried, and the land steps let
+//!   in the last `admit::HELD_DAYS` days, each counted once however often its filer retried, and the land steps let
 //!   in as work under way (admit.rs counts); --exemptions prints the exemption table (admission.json, the only list
 //!   of what skips a check, QUEUE.md "Admission").
 //! - `overlaps [--self <slug>]... <row id>...`: owners.rs overlaps, what `notes ptask add` asks of the rows a new
@@ -34,7 +34,7 @@ use super::addops::die;
 use super::lists::{self, How, Sel};
 use super::order::{self, Counts};
 use super::reads::{locked, print, setting};
-use super::{admit, admitops, items, owners};
+use super::{admit, items, owners};
 use crate::clock;
 use crate::json::Value;
 use agent_core::admission::Table;
@@ -78,7 +78,7 @@ pub fn mix(args: &[String]) -> i32 {
                 add::env("HOME").unwrap_or_default()
             )
         });
-        return die(format!("{file} has no class list, a window_days or starve_days that is not whole days inside the window, a lag_places that is not a number of 0 or more, or a class min_live that is not a whole number of 0 or more"));
+        return die(format!("{file} has no class list, a window_days that is not whole days of 3 or more, or a class min_live that is not a whole number of 0 or more"));
     };
     let queued = match runnable(&s) {
         Ok(v) => v,
@@ -118,7 +118,7 @@ fn queued_by_class(cfg: &Value, queued: &[Value]) -> Result<Counts, String> {
 }
 
 /// mix's JSON: each class's share, its runnable, live and started counts, its percent of the window's
-/// starts, and the classes with runnable items none of which started in starve_days.
+/// starts, and the classes with runnable items none of which started in `STARVE_DAYS`.
 fn mix_value(cfg: &Value, q: &Counts, s: &order::Started) -> Value {
     let total: f64 = s.window.values().sum();
     let n = |m: &Counts, k: &str| Value::Num(m.get(k).copied().unwrap_or(0.0));
@@ -162,10 +162,7 @@ fn mix_value(cfg: &Value, q: &Counts, s: &order::Started) -> Value {
             "window_days",
             cfg.or("window_days", &Value::Num(7.0)).clone(),
         ),
-        (
-            "starve_days",
-            cfg.or("starve_days", &Value::Num(3.0)).clone(),
-        ),
+        ("starve_days", Value::Num(order::STARVE_DAYS)),
         ("classes", Value::Arr(classes)),
         ("starved", Value::Arr(starved)),
     ])
@@ -246,14 +243,11 @@ pub fn admission(args: &[String]) -> i32 {
     let Ok(queued) = runnable(&s) else {
         return die("the queue could not be read");
     };
-    let Some(days) = admitops::window(&add::held_days(&s)) else {
-        return die("the held-days window could not be read");
-    };
     let log = std::fs::read_to_string(s.dir.join("admission.jsonl")).unwrap_or_default();
-    let (b, u) = admit::counts(&log, &admit::since(days, clock::now()));
+    let (b, u) = admit::counts(&log, &admit::since(clock::now()));
     println!(
         "{}",
-        admit::admission_line(queued.len() as u64, b, u, days, json_out)
+        admit::admission_line(queued.len() as u64, b, u, json_out)
     );
     0
 }

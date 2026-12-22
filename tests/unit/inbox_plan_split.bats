@@ -129,8 +129,9 @@ file_exit() {
   # words change) and declined (the pass is BLOCKED, not FAILED).
   file_exit 4 "not ready for the agent board: feat #size/l (#size/l: split it)"
   assert_output --partial "REFUSED: the board's door: not ready for the agent board: feat #size/l"
-  # PLAN_LEFT_JQ keys a refusal on from and text, so those are the line's own, not the planned row's.
-  assert_output --partial '[from=scratch text=a brand kit for the studio]'
+  # PLAN_LEFT_JQ keys a refusal on from and text, so those are the line's own, not the planned row's:
+  # its words as they now stand, since a session line the plan sized l is tagged #size/l (ar-10738).
+  assert_output --partial '[from=scratch text=a brand kit for the studio #size/l]'
   assert_output --partial 'rc=3 kept=0 failed=1 declined=1'
 }
 

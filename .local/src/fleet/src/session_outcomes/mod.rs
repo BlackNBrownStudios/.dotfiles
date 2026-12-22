@@ -9,13 +9,16 @@
 //! - `harness-of QUEUE`: stdin's rows, each with no harness given one by the same rule.
 //! - `headless-rows NOTES`: this machine's headless rows and every worker's; what went unread, a line
 //!   each, to the NOTES file.
-//! - `session-links PATH...`: the claude.ai/code session ids the transcripts there recorded.
+//! - `run-inputs WORK ALL --map --now --days --vdays`: the due rows' transcripts, PRs and links, left in
+//!   `run`'s WORK dir; stdout the count and the notes.
 
 pub mod due;
 pub mod headless;
 pub mod index;
+pub mod inputs;
 pub mod join;
 pub mod reads;
+mod workers;
 
 use crate::call::{self, Call};
 use crate::dispatch::{ladder, sys};
@@ -43,6 +46,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "queue-index" => &["--since"],
         "queue-since" => &["--now"],
         "queue-join" => &["--map"],
+        "run-inputs" => &["--map", "--now", "--days", "--vdays"],
         _ => &[],
     };
     c.refuse_unless(|f| takes.contains(&f))?;
@@ -54,7 +58,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "queue-join" => join::queue_op(c),
         "harness-of" => join::harness_op(c),
         "headless-rows" => headless::op(c),
-        "session-links" => reads::links_op(c),
+        "run-inputs" => inputs::op(c),
         op => Err(format!("no op {op}")),
     }
 }

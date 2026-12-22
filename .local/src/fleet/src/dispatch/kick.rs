@@ -122,7 +122,7 @@ pub(super) fn verb(args: &[String]) -> i32 {
         return 1;
     }
     let rounds = std::fs::read_to_string(format!("{}/round-steps.jsonl", worker::state_dir()));
-    let host = super::sys::read(&["hostname", "-s"], None).out;
+    let host = crate::hosts::short_name();
     emit(
         summary(
             &log,

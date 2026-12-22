@@ -24,6 +24,8 @@ setup() {
     "$REPO_ROOT/.config/claude-acct/pace.conf" > "$SANDBOX/pace.conf"
   export CLAUDE_ACCT_PACE_CONF="$SANDBOX/pace.conf"
   printf 'main -\nalt %s\n' "$ALT" > "$CLAUDE_ACCT_CONFIG"
+  # The Prometheus reads run in process (agent_core::prom) over the curl stub; unset, they ask nothing.
+  export CC_PROM_URL=http://prom.test
   printf '#!/usr/bin/env bash\nexit 22\n' > "$SANDBOX/bin/curl"
   printf '#!/usr/bin/env bash\necho "2.1.0 (Claude Code)"\n' > "$SANDBOX/bin/claude"
   chmod +x "$SANDBOX/bin/curl" "$SANDBOX/bin/claude"
@@ -127,7 +129,7 @@ case "$url" in
   */v1/model/info) cat "$SANDBOX/gw/model-info.json" 2>/dev/null || exit 22 ;;
   */v1/chat/completions) if [[ -f "$SANDBOX/gw/route-spent" ]]; then cat "$SANDBOX/gw/route-spent"; else echo '{"choices":[{"message":{"content":"x"}}]}'; fi ;;
   query=*litellm_deployment_state*) cat "$SANDBOX/gw/shed.json" 2>/dev/null || exit 22 ;;
-  # store route-rpd (prom_q) passes time= last, so its query is matched in the whole argv
+  # route_rpd passes time= last, so its query is matched in the whole argv
   *) [[ "$*" == *litellm_proxy_total_requests* ]] && { cat "$SANDBOX/gw/rpd.json" 2>/dev/null || exit 22; exit 0; }; exit 22 ;;
 esac
 EOS

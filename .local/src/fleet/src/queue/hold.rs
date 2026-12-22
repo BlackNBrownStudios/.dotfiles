@@ -429,11 +429,7 @@ impl<'a> Eval<'a> {
         // Written whole, then renamed in: a concurrent listing never reads half a file. Mode 0600: it
         // names every vault entry.
         let _ = fs::create_dir_all(&self.w.pr_cache);
-        let tmp = self
-            .w
-            .pr_cache
-            .join(format!("_rbw_listing.{}", std::process::id()));
-        let _ = agent_core::files::replace_private(&tmp, &f, out.as_bytes());
+        let _ = agent_core::files::replace_private(&f, out.as_bytes());
         out
     }
 
