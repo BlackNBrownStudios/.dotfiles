@@ -276,15 +276,14 @@ alert_rows() { assert_equal "$(grep -c -- "$2" "$BOARD")" "$1"; }
   alert_list 'ForgejoJobQueuedTooLong lint'
   alert_pass 90
   alert_list
-  alert_pass 105
-  alert_pass 120
-  alert_rows 1 'ForgejoJobQueuedTooLong lint'
-  alert_pass 135
+  # three clear readings, but under TRIAGE_ALERT_BLIND_HOLD (90m) after the last blind one at 60
+  for m in 105 120 135; do alert_pass "$m"; alert_rows 1 'ForgejoJobQueuedTooLong lint'; done
+  alert_pass 150
   alert_rows 0 'ForgejoJobQueuedTooLong lint'
   # negative control: with no alert named blind, a row is closed while HomeMetricsMissing fires
   board_row ' ' 'check(alert): ForgejoJobQueuedTooLong build firing, x #high <!-- id:ar-901 -->'
   alert_list 'HomeMetricsMissing home-k3s'
-  alert_pass 150
+  alert_pass 165
   alert_rows 1 'ForgejoJobQueuedTooLong build'
   alert_seen; export TRIAGE_ALERT_BLIND=NoSuchAlert
   alert_pass 0
@@ -317,6 +316,8 @@ alert_rows() { assert_equal "$(grep -c -- "$2" "$BOARD")" "$1"; }
   alert_pass 1440
   alert_rows 1 'NodeDown windows-media-ci'
   alert_pass 1455
+  alert_rows 1 'NodeDown windows-media-ci'
+  alert_pass 1470
   alert_rows 0 'NodeDown windows-media-ci'
 }
 
@@ -343,8 +344,16 @@ alert_rows() { assert_equal "$(grep -c -- "$2" "$BOARD")" "$1"; }
   echo TRIP > "$TRIAGE_WATCH_STATE/alertmanager-fleet.state"; : > "$TRIAGE_WATCHES/alertmanager-fleet.yaml.paused"
   run "$SUBJECT_TRIAGE" triage --dry-run
   refute_output --partial 'retire: check(alert)'
-  # OK says nothing fires: the row closes
   rm "$TRIAGE_WATCHES/alertmanager-fleet.yaml.paused"; echo OK > "$TRIAGE_WATCH_STATE/alertmanager-fleet.state"
+  # an OK held over a probe that could not read, or left by a loop that stopped polling, is old evidence
+  printf '%s' "$T0" > "$TRIAGE_WATCH_STATE/alertmanager-fleet.unknown"
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  refute_output --partial 'retire: check(alert)'
+  rm "$TRIAGE_WATCH_STATE/alertmanager-fleet.unknown"; printf '%s' $((T0 - 30 * 86400)) > "$TRIAGE_WATCH_STATE/alertmanager-fleet.lastrun"
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  refute_output --partial 'retire: check(alert)'
+  # a fresh OK says nothing fires: the row closes
+  printf '%s' "$T0" > "$TRIAGE_WATCH_STATE/alertmanager-fleet.lastrun"
   run "$SUBJECT_TRIAGE" triage --dry-run
   assert_output --partial 'retire: check(alert): nodedown windows-media-ci firing'
 }

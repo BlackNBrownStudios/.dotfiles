@@ -13,6 +13,11 @@ use std::collections::BTreeSet;
 // mechanism: the fewest readings that span a loss from before its alert to after it, no operator choice
 const READINGS: usize = 3;
 
+/// Settles between two readings past which the older ones say nothing of now: triage ran on another host, or not
+/// at all, and an alert may have fired and gone unseen.
+// mechanism: 48m at the default settle, two missed passes of fleet-dispatch's 15m schedule
+const GAP: i64 = 4;
+
 /// What a reading's lines carry beside the row keys: that it was made, and that it could not tell what fires. No
 /// row key has their shape.
 const PASS: &str = "pass";
@@ -23,13 +28,25 @@ type Held = (String, Option<Vec<String>>);
 
 /// One pass at `now`: `prior` is the file (`<epoch> TAB <row key, pass or blind>` a line, oldest reading first),
 /// `listed` the row keys firing, None when the pass could not tell. A pass within `settle` seconds of the last
-/// reading adds to it, for it may have seen the same moment. A key is held while one of the last READINGS lists
-/// it, and every key while one of them is blind or there are fewer.
-fn held(prior: &str, listed: Option<Vec<String>>, now: i64, settle: i64) -> Held {
+/// reading adds to it, for it may have seen the same moment; one GAP settles past it, or before it, starts the
+/// count again. A key is held while one of the last READINGS lists it, and every key while one of them is blind,
+/// there are fewer, or the last blind reading is under `hold` seconds old.
+fn held(prior: &str, listed: Option<Vec<String>>, now: i64, settle: i64, hold: i64) -> Held {
     let mut reads: Vec<(i64, BTreeSet<String>)> = Vec::new();
-    let mut add = |t: i64, k: String, within: i64| match reads.last_mut() {
-        Some((at, keys)) if (0..within).contains(&(t - *at)) => _ = keys.insert(k),
-        _ => reads.push((t, BTreeSet::from([k]))),
+    let mut blind = None;
+    let mut add = |t: i64, k: String, within: i64| {
+        if k == BLIND {
+            blind = Some(t);
+        }
+        match reads.last_mut() {
+            Some((at, keys)) if (0..within).contains(&(t - *at)) => _ = keys.insert(k),
+            last => {
+                if last.is_some_and(|(at, _)| !(0..=GAP * settle).contains(&(t - *at))) {
+                    reads.clear();
+                }
+                reads.push((t, BTreeSet::from([k])));
+            }
+        }
     };
     for (t, k) in prior.lines().filter_map(|l| l.split_once('\t')) {
         if let Ok(t) = t.parse() {
@@ -41,24 +58,37 @@ fn held(prior: &str, listed: Option<Vec<String>>, now: i64, settle: i64) -> Held
         add(now, k, settle);
     }
     let last = &reads[reads.len().saturating_sub(READINGS)..];
+    // the last blind reading outlives the three, so its hold does
+    let blind = blind.filter(|t| (0..hold).contains(&(now - t)));
+    let old = blind.filter(|t| last.iter().all(|(at, _)| at > t));
     let lines = last
         .iter()
         .flat_map(|(t, keys)| keys.iter().map(move |k| format!("{t}\t{k}\n")));
-    let text = lines.collect();
+    let text = old
+        .map(|t| format!("{t}\t{BLIND}\n"))
+        .into_iter()
+        .chain(lines)
+        .collect();
     let mut keys: BTreeSet<String> = last.iter().flat_map(|(_, k)| k.clone()).collect();
     keys.remove(PASS);
-    let told = last.len() == READINGS && !keys.contains(BLIND);
+    let told = last.len() == READINGS && blind.is_none() && !keys.contains(BLIND);
     (text, told.then(|| keys.into_iter().collect()))
 }
 
 /// The row keys the aggregate watch lists as firing, lowercase as a row's cause reads back; None when it does
-/// not say: paused, ERROR, no evidence, or a TRIAGE_ALERT_BLIND alert among them.
-fn listed(watches: &str) -> Option<Vec<String>> {
+/// not say: paused, stale, ERROR, a state held over a probe that could not read (`<watch>.unknown`), no evidence,
+/// or a TRIAGE_ALERT_BLIND alert among them.
+fn listed(watches: &str, now: i64) -> Option<Vec<String>> {
     let w = set("TRIAGE_ALERT_WATCH");
-    if watch::paused(watches, &w) {
+    let file = |ext: &str| state().join(format!("{w}.{ext}"));
+    let polled = std::fs::read_to_string(file("lastrun")).unwrap_or_default();
+    if watch::paused(watches, &w)
+        || file("unknown").exists()
+        || watch::is_stale(&format!("{watches}/{w}.yaml"), polled.trim(), now)
+    {
         return None;
     }
-    let read = std::fs::read_to_string(state().join(format!("{w}.state"))).ok()?;
+    let read = std::fs::read_to_string(file("state")).ok()?;
     if read.trim() == "OK" {
         return Some(Vec::new());
     }
@@ -79,17 +109,22 @@ fn listed(watches: &str) -> Option<Vec<String>> {
 /// The held keys, one a line, or a lone `*` for every alert row. `keep`, a pass that files, rewrites
 /// TRIAGE_ALERT_SEEN_FILE; one that cannot be read or written holds every row.
 pub fn alerts_held(watches: &str, now: i64, keep: bool) -> Result<String, String> {
-    let settle = set("TRIAGE_ALERT_SETTLE");
-    let settle = settle
-        .parse::<i64>()
-        .map_err(|_| format!("TRIAGE_ALERT_SETTLE: {settle} is no number of seconds"))?;
+    let secs = |name: &str| {
+        let v = set(name);
+        v.parse::<i64>()
+            .map_err(|_| format!("{name}: {v} is no number of seconds"))
+    };
+    let (settle, hold) = (
+        secs("TRIAGE_ALERT_SETTLE")?,
+        secs("TRIAGE_ALERT_BLIND_HOLD")?,
+    );
     let file = set("TRIAGE_ALERT_SEEN_FILE");
     let prior = match std::fs::read_to_string(&file) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(format!("alerts-held: cannot read {file}: {e}")),
     };
-    let (text, keys) = held(&prior, listed(watches), now, settle);
+    let (text, keys) = held(&prior, listed(watches, now), now, settle, hold);
     if keep {
         reds_ops::keep_since(&file, &text)
             .map_err(|e| format!("alerts-held: cannot write {file}: {e}"))?;
@@ -103,6 +138,7 @@ mod tests {
 
     const MIN: i64 = 60;
     const SETTLE: i64 = 12 * MIN;
+    const HOLD: i64 = 90 * MIN;
     const A: Option<&[&str]> = Some(&["a"]);
     const NONE: Option<&[&str]> = Some(&[]);
 
@@ -111,7 +147,7 @@ mod tests {
         let mut out: Held = (String::new(), None);
         for (m, listed) in p {
             let listed = listed.map(|l| l.iter().map(|k| k.to_string()).collect());
-            out = held(&out.0, listed, 1_000_000 + m * MIN, SETTLE);
+            out = held(&out.0, listed, 1_000_000 + m * MIN, SETTLE, HOLD);
         }
         out.1
     }
@@ -124,9 +160,8 @@ mod tests {
         assert_eq!(passes(&gone), Some(vec![]));
         // back on the list, it starts the wait again
         assert_eq!(passes(&[(15, NONE), (30, A), (45, NONE), (60, NONE)]), a());
-        // passes 30 minutes or a day apart are no more readings than passes on time
+        // passes 30 minutes apart are no more readings than passes on time
         assert_eq!(passes(&[(0, NONE), (15, A), (45, NONE), (75, NONE)]), a());
-        assert_eq!(passes(&[(0, NONE), (15, A), (30, NONE), (1440, NONE)]), a());
     }
 
     #[test]
@@ -135,7 +170,21 @@ mod tests {
         assert_eq!(passes(&[(0, NONE), (15, NONE), (30, NONE)]), Some(vec![]));
         let blind = [(0, NONE), (15, NONE), (30, None), (45, NONE), (60, NONE)];
         assert_eq!(passes(&blind), None);
-        assert_eq!(passes(&[&blind[..], &[(75, NONE)]].concat()), Some(vec![]));
+        // the alerts it hid need their rule's `for:` to fire again, so three clear readings are not enough
+        let mut p = [&blind[..], &[(75, NONE), (90, NONE), (105, NONE)]].concat();
+        assert_eq!(passes(&p), None);
+        p.push((120, NONE));
+        assert_eq!(passes(&p), Some(vec![]));
+    }
+
+    #[test]
+    fn readings_from_before_a_gap_do_not_count() {
+        let mut p = vec![(0, NONE), (15, NONE), (30, NONE), (79, NONE)];
+        assert_eq!(passes(&p), None);
+        p.extend([(94, NONE), (109, NONE)]);
+        assert_eq!(passes(&p), Some(vec![]));
+        // negative control: 48 minutes is no gap
+        assert_eq!(passes(&[(0, NONE), (15, NONE), (63, NONE)]), Some(vec![]));
     }
 
     #[test]
@@ -145,7 +194,10 @@ mod tests {
             passes(&[(0, NONE), (15, NONE), (16, None), (30, NONE)]),
             None
         );
-        // the clock stepped back: the next pass is a reading of its own, not one more of a future one
-        assert_eq!(passes(&[(90, NONE), (0, NONE), (15, NONE)]), Some(vec![]));
+        // the clock stepped back: a future reading says nothing, so the count starts again
+        let mut p = vec![(90, NONE), (0, NONE), (15, NONE)];
+        assert_eq!(passes(&p), None);
+        p.push((30, NONE));
+        assert_eq!(passes(&p), Some(vec![]));
     }
 }
