@@ -1060,6 +1060,8 @@ recut_brief() { printf 'Phase %s of the plan %s: %s. Read the plan whole, then d
   run "$AQ" add --plan "$P" --project level --priority normal --phase P2
   assert_failure
   assert_output --partial "recut-p2 was filed for phase 2 of $P, which no longer has it under those words: run the add without --phase"
+  # notes starts no dropped row again; the stub closes none, so say it here.
+  touch "$NOTES_FIXTURE/closed.${row#level:}"
   run "$AQ" add --plan "$P" --project level --priority normal
   assert_success
   assert_output --partial "dropped item recut-p2: recut.md was re-cut"

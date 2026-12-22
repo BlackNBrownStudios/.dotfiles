@@ -713,7 +713,7 @@ const BRIEF_TAIL: &str = ". Read the plan whole, then do ONLY ";
 pub fn brief_titles(rest: &str, plan: &str) -> Option<String> {
     let (path, words) = rest.split_once(": ")?;
     let (titles, _) = words.split_once(BRIEF_TAIL)?;
-    (!path.contains(' ') && same_plan(path, plan)).then(|| one_line(titles))
+    same_plan(path, plan).then(|| one_line(titles))
 }
 
 /// The titles item_rows gives `p`, with and without what a landing appended to its line (its PR
@@ -1250,6 +1250,10 @@ mod tests {
             Some("move the reader")
         );
         assert_eq!(brief_titles(&one("/y/p.md"), "/x/p.md"), None);
+        assert_eq!(
+            brief_titles(&one("/a dir/p.md"), "/a dir/p.md").as_deref(),
+            Some("move the reader")
+        );
         // By hand: no sentence of item_rows.
         assert_eq!(brief_titles("/x/p.md: move the reader.", "/x/p.md"), None);
 
