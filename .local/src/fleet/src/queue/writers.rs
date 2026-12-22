@@ -57,7 +57,8 @@ fn row_id(row: &str) -> &str {
 /// `ask:` tag goes back answered or not, so the human's answer still reaches the work when the row is
 /// promoted again. An `after:` slug that closed ok is met, and one that closed otherwise is the dead
 /// cause the return settles, so neither goes, but the failed item a settle-after return keeps goes as
-/// `after/<its row's id>`, since that row runs again. Nor does an `after:` item with no row that is in
+/// `after/<its row's id>`, since that row runs again. A validate item goes as `pr/<the PR it reviews>` until
+/// that PR merges: it has no row, and its close is no merge (ar-11105). Nor does an `after:` item with no row that is in
 /// the chain: it closes here undelivered. Refuses a hold with no board form, or any other `after:` item
 /// with no row.
 pub fn pending_gates(w: &World, p: &Pending) -> Result<String, String> {
@@ -77,11 +78,21 @@ fn no_row(p: &Pending, s: &str) -> String {
     }
 }
 
-/// One `after/<row id>` gate for each `after:` slug still live or kept by a settle-after return.
+/// One `after/<row id>` gate for each `after:` slug still live or kept by a settle-after return, or the
+/// `pr/` gate of a review's PR.
 fn after_gates(w: &World, e: &mut Eval, p: &Pending) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
+    let own = own_prs(&w.dir, p.slug, p.own_pr_set)?;
     for s in p.after.split_whitespace() {
-        let g = if e.after_status(s).is_empty() {
+        let st = e.after_status(s);
+        if matches!(st.as_str(), "" | "ok") && !p.chain.contains(&format!(" {s} ")) {
+            let open = e.unmerged_review(s, &own).filter(|(_, st)| st != "CLOSED");
+            if let Some(g) = open.and_then(|(r, _)| tags::board_tag(&format!("pr:{r}"), None)) {
+                out.push(g);
+                continue;
+            }
+        }
+        let g = if st.is_empty() {
             find_item(&w.dir, s)?
         } else if has_word(p.keep_after, s) {
             store::latest_done(&w.dir, s)
@@ -226,13 +237,15 @@ pub(crate) fn row_shaped(s: &str) -> bool {
 /// held on its red's fix waits there, never started into review (ar-9763). A row that missed the swap
 /// (triage filed the fix first, or between this check and the filing) reads its gate dead, which
 /// dispatch's route moves onto the open rows filed `#from/<slug>` (outbox_copy, ar-8441). Refuses a hold that never
-/// releases. `rows_filed`: the rows `add --plan` just filed, open with no board read to say so.
+/// releases. `rows_filed`: the rows `add --plan` just filed, open with no board read to say so. `prs`: the
+/// PRs the add works (its --pr).
 pub fn add_gates(
     w: &World,
     slug: &str,
     after: &str,
     tags: &str,
     rows_filed: &str,
+    prs: &str,
 ) -> Result<AddGates, String> {
     let (mut items, mut rows) = (Vec::new(), Vec::new());
     for s in after.split_whitespace() {
@@ -270,7 +283,7 @@ pub fn add_gates(
     }
     let items = items.join(" ");
     check_after(&w.dir, &items, slug)?;
-    let h = Eval::new(w).hold(&items, tags, "", "", false);
+    let h = Eval::new(w).owning(prs).hold(&items, tags, "", "", false);
     if h.dead {
         return Err(format!("{slug} would never start: {}", h.why));
     }
@@ -655,6 +668,24 @@ mod tests {
         );
     }
 
+    // ar-11105: a review has no row and closes ok on a fail, so its row waits on the PR.
+    #[test]
+    fn an_after_on_a_review_goes_back_as_the_gate_of_the_pr_until_it_merges() {
+        let s = Scratch::new("pg-review");
+        let w = world(&s);
+        item(&w, "running", "live", "tags: validate\nreview_pr: o/r#6\n");
+        done(&w, "v", "ok", "tags: validate\nreview_pr: o/r#7\n");
+        let g = |own: &str| {
+            let mut p = pending("x", "live v", "", "", "hold");
+            p.own_pr_set = own;
+            pending_gates(&w, &p)
+        };
+        assert_eq!(g("").unwrap(), "pr/o/r/6 pr/o/r/7");
+        assert_eq!(g("o/r#7").unwrap(), "pr/o/r/6", "never on its own PR");
+        write(&w.pr_cache.join("o_r_7"), "MERGED\n");
+        assert_eq!(g("").unwrap(), "pr/o/r/6");
+    }
+
     #[test]
     fn an_after_with_no_row_refuses_unless_this_return_closes_it() {
         let s = Scratch::new("pg-norow");
@@ -772,7 +803,7 @@ mod tests {
         item(&w, "queued", "d2", "after: p11 d1\n");
         assert!(check_after(&w.dir, "d2", "new").is_ok());
         // add_gates refuses it the same way.
-        let e = add_gates(&w, "p11", "p14", "", "").unwrap_err();
+        let e = add_gates(&w, "p11", "p14", "", "", "").unwrap_err();
         assert!(e.contains("would wait in a cycle"), "{e}");
     }
 
@@ -781,26 +812,26 @@ mod tests {
         let s = Scratch::new("add-gates");
         let w = world(&s);
         item(&w, "running", "a", "");
-        let g = add_gates(&w, "x", "a", "", "").unwrap();
+        let g = add_gates(&w, "x", "a", "", "", "").unwrap();
         assert_eq!((g.items.as_str(), g.rows.as_str()), ("a", ""));
         assert!(g.hold.starts_with("after a"), "{}", g.hold);
-        let e = add_gates(&w, "x", "zz", "", "").unwrap_err();
+        let e = add_gates(&w, "x", "zz", "", "", "").unwrap_err();
         assert_eq!(e, "--after zz: no item has that slug");
-        let g = add_gates(&w, "x", "a ar-9", "", "ar-9 ar-10").unwrap();
+        let g = add_gates(&w, "x", "a ar-9", "", "ar-9 ar-10", "").unwrap();
         assert_eq!(
             (g.items.as_str(), g.rows.as_str()),
             ("a", "ar-9"),
             "a row just filed is open"
         );
         done(&w, "ar-9", "cancelled", "");
-        let g = add_gates(&w, "x", "ar-9", "", "ar-9").unwrap();
+        let g = add_gates(&w, "x", "ar-9", "", "ar-9", "").unwrap();
         assert_eq!(
             (g.items.as_str(), g.rows.as_str()),
             ("", "ar-9"),
             "a row just filed is its gate though a cancelled item returned to it has its id"
         );
         item(&w, "running", "ar-10", "");
-        let g = add_gates(&w, "x", "ar-10", "", "ar-9 ar-10").unwrap();
+        let g = add_gates(&w, "x", "ar-10", "", "ar-9 ar-10", "").unwrap();
         assert_eq!(
             (g.items.as_str(), g.rows.as_str()),
             ("ar-10", ""),

@@ -195,7 +195,7 @@ pub fn land_step(
 /// `<owner>/<repo>#<n>` or forge URL on `line`. None when the title is not the word land, or `line`
 /// has a bare `#7`, which names no repo. owners.rs `lands_pr` reads it for every owner check (the
 /// shell asks `owner-check --land-steps`), and `fleet-bench prs` here, so a land step owns its PR there
-/// as dispatch counts it.
+/// as dispatch counts it, but for one queued behind a review of the PR (`Item::awaits`), which prs still lists.
 pub fn land_step_refs(title: &str, line: &str, pr: &str) -> Vec<String> {
     let word = title
         .strip_prefix("land")

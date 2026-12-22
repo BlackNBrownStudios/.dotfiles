@@ -60,6 +60,7 @@ fn op_add_gates(c: &Call) -> Result<i32, String> {
         word(c, 1, "after")?,
         word(c, 2, "tags")?,
         c.flag("--rows-filed").unwrap_or(""),
+        "",
     )?;
     out(&format!("{}\x1f{}\x1f{}\x1e", g.items, g.rows, g.hold));
     Ok(0)

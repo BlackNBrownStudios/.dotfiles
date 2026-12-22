@@ -427,7 +427,7 @@ impl Run<'_> {
             .unwrap_or_else(|| self.prefix.clone());
         let w = super::add::call("add-run", &super::add::world_args(self.s), vec![])
             .and_then(|c| cli::hold_world(&c));
-        let gated = w.and_then(|w| writers::add_gates(&w, &first, after, "", "").map(|_| ()));
+        let gated = w.and_then(|w| writers::add_gates(&w, &first, after, "", "", "").map(|_| ()));
         gated.map_err(addops::die)
     }
 

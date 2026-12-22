@@ -28,6 +28,10 @@ pub struct Item {
     pub takes: String,
     pub pr: String,
     pub open_pr: String,
+    pub after: String,
+    /// The PRs whose merge a queued land step waits for: those its `after:` validate items review
+    /// (`active_items` reads them; empty for any other item, and for one read from JSON).
+    pub awaits: Vec<String>,
     pub plan: String,
     pub phases: String,
     pub from: String,
@@ -75,6 +79,7 @@ impl Item {
                 "takes" => it.takes = v,
                 "pr" => it.pr = v,
                 "open_pr" => it.open_pr = v,
+                "after" => it.after = v,
                 "plan" => it.plan = v,
                 "phases" => it.phases = v,
                 "from" => it.from = v,
@@ -145,6 +150,8 @@ impl Item {
             takes: f("takes"),
             pr: f("pr"),
             open_pr: f("open_pr"),
+            after: f("after"),
+            awaits: Vec::new(),
             plan: f("plan"),
             phases: f("phases"),
             from: f("from"),
@@ -185,13 +192,16 @@ impl Item {
 
     /// The PR rule: with `lists` its `pr:` or `open_pr:` (agent-land sets it before its checks; a
     /// stacked item's base holds its PR there, ar-10339) lists `pr` (lowercased), or with `steps` it
-    /// is a land step of it. A validate item reviews a PR and owns none.
+    /// is a land step of it. A validate item reviews a PR and owns none, and nor does a land step that
+    /// `awaits` its merge: as its owner it would keep the lander from the PR it waits for (ar-11105).
     pub fn owns_pr(&self, pr: &str, lists: bool, steps: bool) -> bool {
         !self.tagged("validate")
             && ((lists
                 && (words(&self.pr).iter().any(|w| w == pr)
                     || words(&self.open_pr).iter().any(|w| w == pr)))
-                || (steps && self.lands_pr(pr)))
+                || (steps
+                    && !self.awaits.iter().any(|r| r.eq_ignore_ascii_case(pr))
+                    && self.lands_pr(pr)))
     }
 
     /// A land step in review with no PR of its own: it owns its PR only while its session lives,
@@ -426,10 +436,31 @@ pub fn active_items(dir: &Path) -> Vec<Item> {
                     }
                     it.map(|mut it| {
                         it.file = f.to_string_lossy().into_owned();
+                        it.awaits = awaits(dir, &it);
                         it
                     })
                 })
         })
+        .collect()
+}
+
+/// `Item::awaits` of `it`: read only for a queued land step with an `after:`, the one item it bears on.
+fn awaits(dir: &Path, it: &Item) -> Vec<String> {
+    if it.state != "queued" || it.after.is_empty() {
+        return Vec::new();
+    }
+    let head = it.headline();
+    if land_step_refs(head, head, "").is_empty() {
+        return Vec::new();
+    }
+    it.after
+        .split_whitespace()
+        .filter_map(|s| {
+            let live = store::active_copies(dir, s).pop();
+            live.or_else(|| store::latest_done(dir, s))
+        })
+        .map(|f| store::reviewed_pr(&f))
+        .filter(|r| !r.is_empty())
         .collect()
 }
 
@@ -1078,6 +1109,28 @@ mod tests {
             .map(|i| format!("{}:{}", i.state, i.slug))
             .collect();
         assert_eq!(got, ["queued:q1", "queued:q2", "running:r", "review:v"]);
+    }
+
+    #[test]
+    fn a_queued_land_step_after_a_review_of_the_pr_leaves_it_to_its_author() {
+        let s = Scratch::new("owners-awaits");
+        let d = &s.0;
+        let v = "slug: v\ntags: validate\nreview_pr: O/r#7\nstatus: ok\n---\nt\n";
+        write(&d.join("done/2026-12-01/1-v.md"), v);
+        let step = "slug: s\nafter: v\ntitle: land o/s#1 once o/r#7 merges\n";
+        write(&d.join("queued/1-s.md"), &format!("{step}---\nt\n"));
+        let owns = |pr: &str| active_items(d)[0].owns_pr(pr, true, true);
+        assert!(!owns("o/r#7"), "it waits for that merge");
+        assert!(owns("o/s#1"), "the PR it lands is its own");
+        // Named in its pr:, or once it runs, the PR is its work.
+        write(
+            &d.join("queued/1-s.md"),
+            &format!("{step}pr: o/r#7\n---\nt\n"),
+        );
+        assert!(owns("o/r#7"));
+        fs::remove_file(d.join("queued/1-s.md")).unwrap();
+        write(&d.join("running/1-s.md"), &format!("{step}---\nt\n"));
+        assert!(owns("o/r#7"));
     }
 
     fn items_of(list: &str) -> Vec<Item> {

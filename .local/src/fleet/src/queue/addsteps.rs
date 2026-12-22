@@ -301,11 +301,12 @@ pub fn admit(w: &World, a: &Admit, land_pull: impl FnOnce() -> bool) -> Result<A
         } else {
             a.after.to_string()
         };
-        let g = writers::add_gates(w, a.slug, &after, a.tags, a.rows_filed)?;
+        let g = writers::add_gates(w, a.slug, &after, a.tags, a.rows_filed, a.pr)?;
         let pulled = a.pulled || (out.under_way && land_pull());
         admit::job_keep_gates(a.mode, pulled, &g.rows)?;
         out.held_board = a.pulled && !a.queue_holds && a.mode != "job" && !g.hold.is_empty();
         if !g.rows.is_empty() || !pulled || out.held_board {
+            let prs = admit::pr_list(a.pr).join(" ");
             let p = writers::Pending {
                 slug: a.slug,
                 after: &g.items,
@@ -313,7 +314,7 @@ pub fn admit(w: &World, a: &Admit, land_pull: impl FnOnce() -> bool) -> Result<A
                 chain: "",
                 verb: "hold",
                 keep_after: "",
-                own_pr_set: "",
+                own_pr_set: &prs,
             };
             out.gates = writers::board_gates(w, &p, !g.hold.is_empty(), &g.rows)?;
         }

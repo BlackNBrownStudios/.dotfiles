@@ -208,3 +208,28 @@ load 'fleet_dispatch_reap_pr'
   run cmd_reap
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
 }
+
+# 2026-12-21: knob-cut-p2's failed review closed its validate item ok, so the private half queued after it started with the
+# public PR open, and as its title names that PR, knob-cut-p2 sat in review behind it with no lander (ar-11105).
+@test "reap: a land item after a failed review stays held until the PR merges, and the author's item gets its lander" {
+  local h1=1111111111111111111111111111111111111111 v=validate-fix-crash-11111111
+  export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
+  land_hold() { agent-queue list --json --state queued 2>/dev/null | jq -r 'select(.slug == "land-private") | .hold // ""'; }
+  pr_item OPEN
+  run cmd_reap
+  mkdir -p "$AGENT_QUEUE_DIR/done/2026-11-03"
+  printf 'slug: %s\nproject: game\ntags: validate\nreview_pr: o/game#12\nafter: fix-crash\nstatus: ok\nverdict: fail\nfinished: 2026-11-03T11:00:00Z\n---\nreview\n' \
+    "$v" > "$AGENT_QUEUE_DIR/done/2026-11-03/20261103-100000-$v.md"
+  started_item land-private "" "" "" item:fix-crash queued
+  agent-queue set land-private "after=$v" 'title=land o/private#30 once o/game#12 merges' >/dev/null
+  assert_equal "$(land_hold)" "pr:o/game#12 not merged, which $v reviewed"
+  run agent-queue move land-private running
+  assert_failure
+  fix_ended "$h1" PASS
+  run cmd_reap
+  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
+  assert_equal "$(agent-queue show land-private --json | jq -r .state)" queued
+  # The merge alone lets it start.
+  printf 'MERGED\n' > "$AGENT_QUEUE_PR_CACHE/o_game_12"
+  assert_equal "$(land_hold)" ""
+}
