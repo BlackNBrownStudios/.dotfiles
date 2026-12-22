@@ -410,7 +410,7 @@ def main():
     if new or new_limits or s_gates or s_new or s_short or s_stale or s_grown:
         return 1
     print(f"policy-defaults: {counts['total']} defaults, {counts['rows']} settings rows, {counts['marked']} marked mechanism, "
-          f"{sum(open_hits.values())} uncovered, {counts['classed']} limits with a class, {counts['unclassed']} without" + (f", none new against {a.base}" if a.base else "; no base, so the count against it skipped" if whole else ""))
+          f"{counts['classed']} limits with a class, {counts['unclassed']} without, {sum(open_hits.values())} uncovered" + (f", none new against {a.base}" if a.base else "; no base, so the count against it skipped" if whole else ""))
     return 0
 
 
