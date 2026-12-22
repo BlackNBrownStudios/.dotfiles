@@ -9,7 +9,7 @@
 //!
 //! The cause check: a red item with a cause: and no watch (a runner, unit, alert, log or hold red) closes ok while
 //! triage still lists that cause (`fleet-triage triage --causes`) only once it holds its proof: merged:, which
-//! triage reads as the cause's owner past the close (cause_tries), or proves_at:, its fixer's time the probe can
+//! triage reads as the cause's owner past the close (bench/causes.rs), or proves_at:, its fixer's time the probe can
 //! first read the fix. Else triage reads the close as a try that did not hold, reopens the row and escalates
 //! (ar-9703, plan pasted-content-id-4d39-abstract-llama P7). A landed_by_other close names no merge of its own, so
 //! triage reads it as a try too and it needs proves_at the same way. The list takes seconds, hence before the

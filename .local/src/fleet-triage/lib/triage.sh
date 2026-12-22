@@ -317,11 +317,10 @@ log_recent() { log_lines | bench_store triage-log-recent --recur "$BENCH_GUARD_R
 # recorded the ask, closed when it lands. An unreadable queue reads as no ask, so the row is filed.
 # Why: source-pace's row reopened on a trip after ask dQF5Hu and was started by hand (ar-6100, 2026-11-30).
 # An owned route's cause with an item closed ok this trip (read from the trip, trip_items) takes none either:
-# that close is the trip's owner (cause_tries) and the owner row does the work; a row still open is that item's,
+# that close is the trip's owner (cause_op tries) and the owner row does the work; a row still open is that item's,
 # closed with it. Why: mkt-costs-stale's row was reopened 16 minutes after each ok close and dispatch started
 # it again, until mkt-27 (ar-6326, 2026-12-05).
-# A cause whose closed fix still waits on its proves_at (cause_proving) takes none on any route: a reopened row reads as
-# work, and dispatch started ar-10925's again 16 hours before its CronJob could run the fix (ar-10954, 2026-12-21).
+# A cause whose closed fix still waits on its proves_at (ar-10954) takes none on any route.
 triage_filed() {
   local line key route cause items='' looked=0 ask standing=' ' trip citems
   while IFS= read -r line; do
@@ -330,8 +329,7 @@ triage_filed() {
     if [[ "$route" == owned:?* ]]; then
       [ "$looked" = 1 ] || { looked=1; items=$(triage_items </dev/null); }
       trip=$(watch_trip "$key")
-      if citems=$(trip_items "$items" "$trip" </dev/null) && jq -e --arg c " cause:$cause " --arg trip "$trip" \
-          "$JQ_LIB$CAUSE_JQ"'cause_items | trip_tries | closed_ok' <<<"$citems" >/dev/null 2>&1; then
+      if citems=$(trip_items "$items" "$trip" </dev/null) && cause_op closed "$citems" "$cause" "$trip" 2>/dev/null; then
         say "triage: $cause (${key:0:60}) closed ok this trip, ${route#owned:} owns it: no row" >&2
         continue
       fi
@@ -347,21 +345,13 @@ triage_filed() {
     fi
     if [[ "$cause" != - ]]; then
       [ "$looked" = 1 ] || { looked=1; items=$(triage_items </dev/null); }
-      if cause_proving "$items" "$cause"; then
+      if cause_op proving "$items" "$cause" 2>/dev/null; then
         say "triage: $cause (${key:0:60}) has a fix its probe cannot read yet: no row" >&2
         continue
       fi
     fi
     printf '%s\n' "$line"
   done <<<"$1"
-}
-
-# cause_proving <items> <cause> -> rc 0 while a closed fix of the cause waits on its proves_at, as cause_tries holds it;
-# rc 1 when none does or the items cannot be read, so the row is filed.
-cause_proving() {
-  # bounded: a number and two numeric settings
-  jq -e --arg c " cause:$2 " --argjson now "$(now)" --argjson after "$TRIAGE_WATCH_AFTER" --argjson most "$TRIAGE_PROVES_MAX" \
-    "$JQ_LIB$CAUSE_JQ"'cause_items | any(.[]; holds and (.proves_at // "") != "" and settles($after; $most) >= $now)' <<<"$1" >/dev/null 2>&1
 }
 
 # triage_group <routed rows> -> one board_upsert line a cause: key TAB text TAB priority TAB route TAB members. Rows that
@@ -442,17 +432,12 @@ triage_human() {
   echo "$n"
 }
 
-cause_tries() {
-  local owned=false
-  case "${4:-}" in alert | owned:?*) owned=true ;; esac
-  # bounded: a number, flag or timestamp; a numeric setting; a number or flag with a null or zero default
-  jq --arg c " cause:$2 " --arg trip "${3:-}" --slurpfile owned <(printf '%s\n' "$owned") --argjson now "$(now)" \
-    --argjson after "$TRIAGE_WATCH_AFTER" --argjson most "$TRIAGE_PROVES_MAX" --argjson verdict "${5:-0}" \
-    "$JQ_LIB$CAUSE_JQ"'def after_verdict: ((.finished | ep) // 0) as $f | $verdict > 0 and $f > $verdict and $f + $most >= $now;
-    cause_items | trip_tries as $tries
-    | if any(.[]; .state != "done" or (holds and (settles($after; $most) >= $now or after_verdict)))
-         or ($owned[0] and ($tries | closed_ok))
-      then -1 else ($tries | length) end' <<<"$1"
+# cause_op <op> <items> <cause> [trip] [route] [verdict]: fleet-bench store triage-cause-<op> (fleet src/bench/causes.rs,
+# the rules' one home) over the cause's items: tries, items, or by exit status closed and proving; items that
+# cannot be read answer nothing, rc 1.
+cause_op() {
+  bench_store "triage-cause-$1" --cause "$3" --trip "${4:-}" --route "${5:-}" --verdict "${6:-}" \
+    --now "$(now)" --after "$TRIAGE_WATCH_AFTER" --most "$TRIAGE_PROVES_MAX" <<<"$2"
 }
 
 # watch_trip <key> -> the epoch a watch row's watch tripped at, on any route; nothing for any other
@@ -475,10 +460,8 @@ runner_verdict_at() {
   log_lines | bench_store triage-verdict-at --state-dir "$sd" --key "$1" || true
 }
 
-# cause_slugs <items> <cause> [trip] -> the slugs of the tries cause_tries counts, oldest first, comma-joined
-cause_slugs() {
-  jq -r --arg c " cause:$2 " --arg trip "${3:-}" "$JQ_LIB$CAUSE_JQ"'cause_items | trip_tries | sort_by((.queued | ep) // 0) | map(.slug) | join(",")' <<<"$1"
-}
+# cause_slugs <items> <cause> [trip] -> the slugs of the cause's tries, oldest first, comma-joined
+cause_slugs() { cause_op items "$@" | jq -r 'map(.slug) | join(",")'; }
 
 # cause_loop <items> <cause> <key> <trip>: triage_promote's loop rule for one tripped red. Sets the caller's
 # backs to the closes it came back after when they make it a loop (cause_backs), else empty, and returns 0 to go
@@ -503,16 +486,15 @@ cause_loop() {
   [ -z "$fam" ] || [[ "$owners" != *$'\n'"$fam"$'\n'* ]] || return 1
 }
 
-# cause_final <items> <cause> [trip] -> the newest of the tries cause_tries counts that is tagged `final` (triage
+# cause_final <items> <cause> [trip] -> the newest of the tries causes.rs counts that is tagged `final` (triage
 # queues one once a cause's escalation did not hold), as `<slug> TAB <capability keys> TAB <what it found>`: the
 # keys are each `capability: <key>` its note or cancel reason names (capabilities.md's form for a human-only
 # action), space-joined, and what it found is that text on one line. Rc 1 when the cause has no final try.
 cause_final() {
-  jq -er --arg c " cause:$2 " --arg trip "${3:-}" "$JQ_LIB$CAUSE_JQ"'cause_items | trip_tries
-    | map(select(tagged("final"))) | sort_by((.queued | ep) // 0) | last // empty
+  cause_op items "$@" | jq -er "$JQ_LIB"'map(select(tagged("final"))) | last // empty
     | ([.note, .cancel_why] | map(select(. != null and . != "")) | join(" ")) as $f
     | [.slug, ([$f | scan("(?:^|[^A-Za-z0-9_-])capability: *([A-Za-z0-9-]+)") | .[0]] | join(" ")),
-       ($f | gsub("[\t\n\r]+"; " ") | gsub("; "; ", "))] | @tsv' <<<"$1"
+       ($f | gsub("[\t\n\r]+"; " ") | gsub("; "; ", "))] | @tsv'
 }
 
 # family_prefix <key> -> the title prefix every item of a firing alert's family starts with
@@ -583,7 +565,7 @@ triage_kind() { if key_watch "$1" >/dev/null; then echo ' watch'; elif [[ "$1" =
 # triage_promote <rows> -> how many rows triage_queues were queued as red fixes. A red fix runs and
 # merges itself at any hour (policy.md Tier-3 gate), so each guard here keeps that from running away: a
 # promote hold (TRIAGE_HOLD_CMD) or an unreadable queue queues nothing, TRIAGE_FIX_CAP bounds the day's other reds, an
-# item in hand stands for its cause (cause_tries), and a cause gets at most TRIAGE_FIX_TRIES items and one escalation in
+# item in hand stands for its cause (cause_op tries), and a cause gets at most TRIAGE_FIX_TRIES items and one escalation in
 # the window, a watch's in its current trip. A tripped watch's item is tagged `watch` and is outside the cap: each watch is one cause,
 # so the watches bound it, and fleet-dispatch starts each ahead of the other reds.
 # A row a closed try left started that no live item holds (row_in_hand) is promoted with --restart, and a
@@ -634,19 +616,19 @@ triage_promote() {
       trip=$(alert_trip "$key")
       [ -n "$trip" ] || { say "triage: $cause (${key:0:60}) has no firing start in $TRIAGE_ALERT_WATCH's evidence: no item"; continue; }
     fi
-    # An alert or owned route's trip stands on an item closed ok since it, however long ago (cause_tries), so
+    # An alert or owned route's trip stands on an item closed ok since it, however long ago (cause_op tries), so
     # a trip older than the window reads the cause's items from the trip: ar-2692 closed ok on mkt-costs-stale's
     # owned:mkt-27 trip 2026-11-22, aged out of the 7-day window, and the red was filed again (ar-6326).
     citems=$items
     case "$route" in alert | owned:?*)
       citems=$(trip_items "$items" "$trip") || { say "triage: $cause (${key:0:60}) cannot read the queue since its trip: no item"; continue; } ;;
     esac
-    tries=$(cause_tries "$citems" "$cause" "$trip" "$route" "$(runner_verdict_at "$key")")
+    tries=$(cause_op tries "$citems" "$cause" "$trip" "$route" "$(runner_verdict_at "$key")")
     # Spent is counted before the day's cap, which says nothing about a cause's own tries; an
     # unreadable count is neither spent nor a try.
     [[ "$tries" =~ ^-?[0-9]+$ ]] || continue
     backs=''
-    # an alert or owned route's merges were beside its red (cause_tries), so none came back
+    # an alert or owned route's merges were beside its red (cause_op tries), so none came back
     case "$route" in alert | owned:?*) ;; *)
       if [ -n "$trip" ] && [ "$tries" -ge 0 ]; then cause_loop "$items" "$cause" "$key" "$trip" || continue; fi ;;
     esac
@@ -715,8 +697,7 @@ group_line() {
 # trip that closed in minutes finding the same answer (ar-3436, ar-4216; ar-4538).
 triage_ask_stands() {
   local id ask st at
-  id=$(jq -r --arg c " cause:$2 " --arg trip "" "$JQ_LIB$CAUSE_JQ"'cause_items | map(select((.ask // "") != ""))
-    | sort_by((.queued | ep) // 0) | last | .ask // empty' <<<"$1" 2>/dev/null)
+  id=$(cause_op items "$1" "$2" 2>/dev/null | jq -r 'map(select((.ask // "") != "")) | last | .ask // empty' 2>/dev/null)
   [[ "$id" =~ ^[A-Za-z0-9]+$ ]] && ask=$($TRIAGE_ASK_CMD show "$id" 2>/dev/null) || return 1
   st=$(sed -n '/^status: /{s///p;q;}' <<<"$ask")
   if [ "$st" != pending ]; then

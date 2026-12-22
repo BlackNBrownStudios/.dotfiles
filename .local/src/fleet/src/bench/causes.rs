@@ -1,0 +1,274 @@
+//! A red cause's queue items: which are its, which of them are tries, and how long a closed fix stands for it. The one
+//! home of those rules for fleet-triage, as `fleet-bench store triage-cause-*` ops that read the queue items' array on
+//! stdin (triage.sh cause_op passes the clock and the two settings):
+//!
+//! - `triage-cause-tries`: -1 while an item stands for the cause, else how many tries it had (Cause::tries).
+//! - `triage-cause-proving`: exits 0 while a closed fix waits on its proves_at, so its row stays closed (triage_filed):
+//!   a reopened row reads as work, and dispatch started ar-10925's again 16 hours before its CronJob could run the fix
+//!   (ar-10954, 2026-12-21).
+//! - `triage-cause-closed`: exits 0 when a try closed ok: an owned route's owner for the trip (triage_filed).
+//! - `triage-cause-items`: the tries as one array, oldest queued first.
+
+use super::cli::{flags_only, print, stdin_value, Fail};
+use super::reds::{each, tagged};
+use crate::call::{need, Call};
+use crate::clock::jq_epoch;
+use crate::json::Value;
+
+/// `.k` as text, "" when null or missing.
+fn text<'a>(i: &'a Value, k: &str) -> &'a str {
+    i.at(k).as_str().unwrap_or("")
+}
+
+/// `.k` as an epoch, 0 when it is no time.
+fn at(i: &Value, k: &str) -> i64 {
+    jq_epoch(text(i, k)).unwrap_or(0)
+}
+
+fn closed_ok(i: &Value) -> bool {
+    text(i, "state") == "done" && text(i, "status") == "ok"
+}
+
+struct Cause {
+    /// The epoch the red's watch tripped at; None counts the whole window.
+    trip: Option<i64>,
+    /// An alert or owned route: the item's job was the ask or the owner, not the red.
+    owned: bool,
+    /// The epoch of the reading a runner red rests on (runner_verdict_at), 0 for none.
+    verdict: i64,
+    now: i64,
+    /// TRIAGE_WATCH_AFTER.
+    after: i64,
+    /// TRIAGE_PROVES_MAX.
+    most: i64,
+}
+
+impl Cause {
+    fn is_try(&self, i: &Value) -> bool {
+        self.trip.is_none_or(|t| at(i, "queued") >= t)
+    }
+
+    /// A closed fix that can own its cause: merged, or closed ok with no merge but a proves_at (a fix with no PR, such as
+    /// an after-merge ansible apply), its fixer's claim that the fix is in place. 2026-12-02 (ar-8336):
+    /// after-merge-928dc4d-1973 applied at 13:43Z, ConvergenceDrift cleared 13:59Z, and a retry was queued 14:01Z.
+    fn is_fix(i: &Value) -> bool {
+        text(i, "state") == "done"
+            && (!text(i, "merged").is_empty()
+                || closed_ok(i)
+                    && text(i, "outcome") != "landed"
+                    && !text(i, "proves_at").is_empty())
+    }
+
+    /// Whether a fix is still inside its patience: `after` (what a low red gets before it is filed, given to a merge to
+    /// deploy and age out of the probe's window) past its close or, when later, its proves_at: the time the probe can
+    /// first read it, its fixer's or for a CronJob's alert the start of the job's next run, which agent-queue stamps at
+    /// the close (ar-10954). A proves_at counts at most `most` after the close (ar-4215).
+    fn settling(&self, i: &Value) -> bool {
+        let closed = at(i, "finished");
+        closed.max(at(i, "proves_at").min(closed + self.most)) + self.after >= self.now
+    }
+
+    /// Whether a fix closed after the verdict triage reads: that verdict predates the fix and says nothing of it, so the
+    /// fix holds until the runner's next run, at most `most` after it closed. 2026-11-28 (ar-1945): #1443 merged at
+    /// 10:41Z, triage re-filed lab-sync's 10:20Z STALLED at 11:18Z, and its After-deploy run read WORKED at 11:20Z. A
+    /// fix(logs) red's verdict is the finish of the newest run that logged its error, since the row clears only once the
+    /// runner's newest BENCH_GUARD_RECUR runs are clean. 2026-12-20 (ar-10743): #6444 fixed tmp-gc at 05:53Z, and triage
+    /// escalated it at 06:33Z with one clean run of the two the row needs.
+    fn after_verdict(&self, i: &Value) -> bool {
+        let closed = at(i, "finished");
+        self.verdict > 0 && closed > self.verdict && closed + self.most >= self.now
+    }
+
+    /// -1 while one of the cause's `items` stands for it: queued, running or in review (its PR waits on a merge, and a
+    /// second session would only repeat it); a fix settling or closed after the verdict; on an alert or owned route a try
+    /// closed ok (a PR it merged fixed something beside the red; the watch re-pages on its own). Else how many tries the
+    /// cause had: given the trip, the items queued at or after it, so each trip gets its own TRIAGE_FIX_TRIES (ar-4064);
+    /// else every item in the TRIAGE_FIX_DAYS window.
+    ///
+    /// Every row triage reads is red now, so an item that closed cancelled or failed, or merged with its red still here
+    /// on an agent route, did not hold. So did one closed with a PR it records no merge for: a red fix merges itself
+    /// (agent-land) and one parked on its PR waits in review, so nothing merges a closed item's PR. Read as an owner, a
+    /// stale record held a cause unowned for good (playground-train-stuck: ar-3447 closed 2026-11-22 recording #3091,
+    /// merged by ar-2940's landing, and its next trip went 17h with no item while 44 PRs waited in landing-queue, ar-5294).
+    fn tries(&self, items: &[&Value]) -> i64 {
+        let stands = |i: &Value| {
+            text(i, "state") != "done"
+                || Self::is_fix(i) && (self.settling(i) || self.after_verdict(i))
+                || self.owned && self.is_try(i) && closed_ok(i)
+        };
+        if items.iter().any(|i| stands(i)) {
+            return -1;
+        }
+        items.iter().filter(|i| self.is_try(i)).count() as i64
+    }
+
+    fn proving(&self, items: &[&Value]) -> bool {
+        let waits =
+            |i: &Value| Self::is_fix(i) && !text(i, "proves_at").is_empty() && self.settling(i);
+        items.iter().any(|i| waits(i))
+    }
+}
+
+/// An epoch or seconds flag; `none` for a missing or empty one.
+fn secs(c: &Call, flag: &str, none: i64) -> Result<i64, String> {
+    match c.flag(flag) {
+        None | Some("") => Ok(none),
+        Some(v) => v
+            .parse()
+            .map_err(|_| format!("{}: {flag} is a whole number", c.op)),
+    }
+}
+
+/// Runs a triage-cause-* op; false for any other op.
+pub(super) fn op(c: &Call) -> Result<bool, Fail> {
+    let Some(what) = c.op.strip_prefix("triage-cause-") else {
+        return Ok(false);
+    };
+    flags_only(
+        c,
+        &[
+            "--cause",
+            "--trip",
+            "--route",
+            "--verdict",
+            "--now",
+            "--after",
+            "--most",
+        ],
+    )?;
+    let tag = format!("cause:{}", need(c, "--cause")?);
+    let route = c.flag("--route").unwrap_or("");
+    let cause = Cause {
+        trip: match c.flag("--trip") {
+            None | Some("") => None,
+            Some(_) => Some(secs(c, "--trip", 0)?),
+        },
+        owned: route == "alert" || route.strip_prefix("owned:").is_some_and(|o| !o.is_empty()),
+        verdict: secs(c, "--verdict", 0)?,
+        now: secs(c, "--now", crate::clock::now())?,
+        after: secs(c, "--after", 0)?,
+        most: secs(c, "--most", 0)?,
+    };
+    let all = stdin_value()?;
+    let mut items = Vec::new();
+    for i in each(&all).map_err(Fail::Read)? {
+        if tagged(i, &tag).map_err(Fail::Read)? {
+            items.push(i);
+        }
+    }
+    let yes = match what {
+        "tries" => return print(&format!("{}\n", cause.tries(&items))).map(|()| true),
+        "items" => {
+            items.retain(|i| cause.is_try(i));
+            items.sort_by_key(|i| at(i, "queued"));
+            let tries = Value::Arr(items.into_iter().cloned().collect());
+            return print(&(tries.to_json() + "\n")).map(|()| true);
+        }
+        "proving" => cause.proving(&items),
+        "closed" => items.iter().any(|i| cause.is_try(i) && closed_ok(i)),
+        _ => return Err(Fail::Usage(format!("no op {}", c.op))),
+    };
+    if yes {
+        Ok(true)
+    } else {
+        Err(Fail::No)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::clock::utc_z;
+
+    const NOW: i64 = 1_800_000_000;
+
+    fn cause() -> Cause {
+        Cause {
+            trip: None,
+            owned: false,
+            verdict: 0,
+            now: NOW,
+            after: 1800,
+            most: 86400,
+        }
+    }
+
+    /// An item closed ok `closed` seconds ago, merged or not, its proves_at that far from now.
+    fn closed(closed: i64, merged: &str, proves: Option<i64>) -> Value {
+        Value::obj(vec![
+            ("state", Value::Str("done".into())),
+            ("status", Value::Str("ok".into())),
+            ("queued", Value::Str(utc_z(NOW - closed - 600))),
+            ("finished", Value::Str(utc_z(NOW - closed))),
+            ("merged", Value::Str(merged.into())),
+            (
+                "proves_at",
+                proves.map_or(Value::Null, |p| Value::Str(utc_z(NOW + p))),
+            ),
+        ])
+    }
+
+    #[test]
+    fn a_closed_fix_stands_until_its_patience_past_its_proves_at() {
+        for (item, tries, proving, why) in [
+            (closed(7200, "abc", Some(3600)), -1, true, "before it"),
+            (
+                closed(7200, "abc", Some(-60)),
+                -1,
+                true,
+                "the job just started",
+            ),
+            (
+                closed(7200, "abc", Some(-1860)),
+                1,
+                false,
+                "past the patience",
+            ),
+            (
+                closed(60, "abc", None),
+                -1,
+                false,
+                "just merged: held, its row kept",
+            ),
+            (closed(7200, "abc", None), 1, false, "merged, no proves_at"),
+            (closed(90000, "abc", Some(86400)), 1, false, "past the most"),
+            (closed(7200, "", Some(3600)), -1, true, "a fix with no PR"),
+            (closed(60, "", None), 1, false, "closed with no fix"),
+        ] {
+            assert_eq!(cause().tries(&[&item]), tries, "{why}");
+            assert_eq!(cause().proving(&[&item]), proving, "{why}");
+        }
+        let mut failed = closed(7200, "", Some(3600));
+        failed.put("status", Value::Str("failed".into()));
+        assert!(!cause().proving(&[&failed]));
+        let mut open = closed(7200, "", Some(3600));
+        open.put("state", Value::Str("running".into()));
+        assert_eq!(
+            (cause().tries(&[&open]), cause().proving(&[&open])),
+            (-1, false)
+        );
+    }
+
+    #[test]
+    fn a_fix_closed_after_the_verdict_stands_and_a_trip_starts_the_count_again() {
+        let item = closed(7200, "abc", None);
+        let verdict = |v| {
+            Cause {
+                verdict: NOW - v,
+                ..cause()
+            }
+            .tries(&[&item])
+        };
+        assert_eq!((verdict(7300), verdict(7100)), (-1, 1));
+        let trip = |t, owned| {
+            Cause {
+                trip: Some(NOW - t),
+                owned,
+                ..cause()
+            }
+            .tries(&[&item])
+        };
+        assert_eq!((trip(9000, false), trip(3600, false)), (1, 0));
+        assert_eq!((trip(9000, true), trip(3600, true)), (-1, 0));
+    }
+}

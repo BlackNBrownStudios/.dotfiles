@@ -1318,7 +1318,7 @@ EOS
   assert_success
   assert_equal "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-red-gc.md)" status)" ok
   [ ! -s "$NOTES_FIXTURE/triage.log" ]
-  # A merged fix owns its cause past the close (triage cause_tries), so it closes while the cause is listed.
+  # A merged fix owns its cause past the close (triage-cause-tries), so it closes while the cause is listed.
   red_fixture red-merged $'pr: o/game#12\nmerged: abc123\n'
   run "$AQ" move red-merged done --status ok
   assert_success
