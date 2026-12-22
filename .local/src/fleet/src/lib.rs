@@ -52,6 +52,7 @@ pub mod store;
 pub mod streaks;
 pub mod switches;
 pub mod test_pick;
+pub mod triage_files;
 pub mod usage;
 
 /// The usage error (sysexits EX_USAGE), every front's: here at the root, which each front reaches,
