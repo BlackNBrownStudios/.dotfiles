@@ -214,13 +214,15 @@ vague_setup() {
   [ "$(grep -c 'fix it' <<<"$output")" = 1 ] || fail "$output"
 }
 
-@test "vague: a pending ask whose every line was dropped on its own is closed" {
+@test "vague: a pending ask whose every line was dropped on its own is closed, parked or not" {
   vague_setup
   run "$TRIAGE"
   assert_success
   notes outbox drop --exact --why "not needed" -- 'do the stuff'
   notes outbox drop --exact --why "not needed" -- 'fix it'
   notes ptask scratch --exact inbox drop --why "not needed" -- 'the thing with the other thing'
+  # parked, as agent-web's Park button writes it: hidden from --pending, still waiting to come back
+  sed -i '/^status: pending/a parked_until: 2999-01-01T00:00:00Z' "$(the_ask)"
   run "$TRIAGE"
   assert_success
   grep -q '^status: cancelled' "$(the_ask)" || fail "the ask stayed open: $(cat "$(the_ask)")"

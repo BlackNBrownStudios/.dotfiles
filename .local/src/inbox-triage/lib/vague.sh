@@ -146,13 +146,13 @@ vague_close() {
   proof_why "ask $1 did not close"; FAILED=$((FAILED + 1)); return 1
 }
 
-# vague_settled: a pending ask with no open line left (each dropped or reworded on its own) asks
-# nothing, so it is closed. One list of the pending asks, never a show per ask ever posted.
+# vague_settled: a pending ask, parked or not, with no open line left (each dropped or reworded on
+# its own) asks nothing, so it is closed. One list of those asks, never a show per ask ever posted.
 vague_settled() {
   local settled pending id
   settled="$(vague_records | awk -F'\037' '{ all[$1] } $5 == "true" { open[$1] } END { for (i in all) if (!(i in open)) print i }')"
   [ -n "$settled" ] || return 0
-  pending="$(agent-ask list --all --pending)" || {
+  pending="$(agent-ask list --all --open)" || {
     say "vague: cannot list the pending asks"; proof_why "cannot list the pending asks"; FAILED=$((FAILED + 1)); return 1
   }
   while IFS= read -r id; do
@@ -170,7 +170,7 @@ vague_replies() {
 # vague_answer <id>: the person's answer to a vague ask (ask-resume runs this through --answer, no
 # model). `drop` alone drops every line; otherwise each line's entry says its new words or `drop`.
 # A line the answer names no entry for stays as it was, left with why. Returns 1 when a line could
-# not be settled, so the resume does not read as done.
+# not be settled. ask-resume does not read that: the next sweep's vague_expire tries the line again.
 vague_answer() {
   local id="$1" show ans first n i from text open reply whole="" rec before="$FAILED"
   local -A rep=()
