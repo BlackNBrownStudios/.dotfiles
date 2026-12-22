@@ -2,18 +2,14 @@
 # fleet-dispatch lib/pace.sh: How many may start and whose: the pace target, live run units, load and machine gates and the reserved floors (trainee, ask, human, short).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# freed_item <slug> -- exit 0 when the fleet state document shows the queue item's session as freed (WAITS_JQ frees).
-# fleet-sessions writes `.item` as {slug, is, row, also}: the slugs are slug and also while the item runs or waits
-# there (is own or here), never one that moved on to another session; a bare string is read too. A document older
-# than `agent-core state stale-secs`, missing or unreadable names none, as pace_target reads it. One read a process.
-# Why: read as a string, it matched nobody, and 11 heavy landing waiters plus a NEEDS one held 24 of 25 units
-# while 49 items waited (queue-age red, ar-4554).
+# state_since -> the oldest generated_epoch a state document a pass reads may carry (`agent-core state stale-secs`).
+state_since() { echo "$(($(date +%s) - $("$HERE/agent-core" state stale-secs)))"; }
+
+# freed_item <slug> -- exit 0 when the fleet state document shows the queue item's session as freed (fleet
+# src/live_sessions.rs: which sessions free their units). A document older than state_since, missing or unreadable
+# names none, as pace_target reads it. One read a process.
 freed_item() {
-  # bounded: an epoch second or a count
-  [ -n "${FREED_ITEMS+set}" ] || FREED_ITEMS=$(jq -r --argjson now "$(date +%s)" --argjson fresh "$("$HERE/agent-core" state stale-secs)" "$WAITS_JQ"'
-    select($now - (.generated_epoch // 0) <= $fresh) | .sessions[] | select(frees) | .item
-    | if type == "object" then select((.is // "own") | IN("own", "here")) | (.slug, (.also // [])[]) else . end
-    | strings' "$FLEET_STATE_FILE" 2>/dev/null)
+  [ -n "${FREED_ITEMS+set}" ] || FREED_ITEMS=$(dispatch_store freed-items --file "$FLEET_STATE_FILE" --since "$(state_since)" 2>/dev/null)
   [ -n "$1" ] && grep -qxF -- "$1" <<<"$FREED_ITEMS"
 }
 
@@ -78,12 +74,11 @@ holder_takes() {
   [ "$2" -le "$free" ]
 }
 
-# live_counts -> LIVE_JQ's counts over the fleet state document ({live, needs, working, dispatch, stalled}), or nothing
-# when it is missing, unreadable or older than `agent-core state stale-secs`: pace_target's read, and stalled_full's.
+# live_counts -> the counts of the fleet state document ({live, needs, working, dispatch, stalled}; fleet
+# src/live_sessions.rs), or nothing when it is missing, unreadable or older than state_since: pace_target's read, and
+# stalled_full's.
 live_counts() {
-  # bounded: an epoch second or a count
-  jq -c --argjson now "$(date +%s)" --argjson fresh "$("$HERE/agent-core" state stale-secs)" \
-    'select($now - (.generated_epoch // 0) <= $fresh) | '"$LIVE_JQ" "$FLEET_STATE_FILE" 2>/dev/null
+  dispatch_store live-counts --file "$FLEET_STATE_FILE" --since "$(state_since)" 2>/dev/null
 }
 
 # pace_target -- TARGET is the live Claude sessions the fleet fills to now: the live count plus what the
