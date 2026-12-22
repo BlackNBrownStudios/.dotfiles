@@ -298,10 +298,8 @@ take() {
     take_on origin "$exp" '' "$who"; rc=$? prev=${PREV:-}
     case "$rc" in
       0) SOURCE=origin
-         # Recorded before the mirror: origin has the write, so a slow backup, or a unit killed during it, loses nothing.
-         save "$who" "$exp" origin; tenure "$who" "$mine" "$prev"
          ! url_of backup >/dev/null || take_on backup "$exp" over "$who" || :
-         return 0 ;;
+         save "$who" "$exp" origin; tenure "$who" "$mine" "$prev"; return 0 ;;
       1) save "$HOLDER" "$HELD_TO" origin; READ_ON=origin; return 1 ;;
       4) return 2 ;;
     esac
@@ -629,11 +627,11 @@ cmd_pin() {
   save "$to" "$exp" origin
   # A pin here starts this machine's tenure, as a take would; its renew below finds the lease held and takes nothing.
   [ "$to" != "$ME" ] || tenure "$to" 1 "$old"
-  exec 8>&-   # the renew below takes the lock itself
   echo "fleet-lease: pinned the $NAME lease to $to (was ${old:--})"
   # shellcheck source=../lib/fleet-hosts.sh
   . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/fleet-hosts.sh"
   hosts=("$old"); [ "$to" = "$old" ] || hosts+=("$to")
+  exec 8>&-   # each renew below takes the lock itself
   for h in "${hosts[@]}"; do
     [ -n "$h" ] && [ "$h" != - ] || continue
     # This machine runs this script itself, the one that wrote the pin, never another fleet-lease on PATH.

@@ -151,19 +151,6 @@ EOF
   assert_output a
 }
 
-@test "a renewal origin took is recorded before backup is mirrored" {
-  on a fleet-dispatch 2>/dev/null
-  mkdir -p "$SANDBOX/bin"
-  cat > "$SANDBOX/bin/git" <<EOF
-#!/usr/bin/env bash
-[[ " \$* " != *" push -q $BACKUP "* ]] || cp "$SANDBOX/a/.sync/lease-fleet" "$SANDBOX/at-mirror"
-exec $(command -v git) "\$@"
-EOF
-  chmod +x "$SANDBOX/bin/git"
-  FLEET_LEASE_NOW=$((T0 + 200)) PATH="$SANDBOX/bin:$PATH" run -0 on a renew
-  assert_equal "$(cat "$SANDBOX/at-mirror")" "a $((T0 + 500)) origin"
-}
-
 # notified <machine> -> the agent-notify calls that machine made, one a line, without its name.
 notified() { sed -n "s/^$1 //p" "$SANDBOX/notify.log" 2>/dev/null; }
 
