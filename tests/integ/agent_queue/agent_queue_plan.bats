@@ -1062,11 +1062,11 @@ recut_brief() { printf 'Phase %s of the plan %s: %s. Read the plan whole, then d
   P="$SANDBOX/recut.md"
   board() { jq -n --arg s "$1" '{rows: [{project: "level", owner: "agent", id: "lv-5", state: $s, section: "tasks", tags: [], text: "lv-5", details: ["its own words"]}], done: [], waiting: []}' > "$NOTES_FIXTURE/board.json"; }
   board open
-  printf '## Phases\n\n- [ ] P1 port the writer: takes lv-5\n' > "$P"
+  printf '## Phases\n\n- [ ] port the writer: takes lv-5\n' > "$P"
   AGENT_QUEUE_START=0 "$AQ" add --plan "$P" --project level --priority normal
   [ "$(field "$(item queued recut-p1)" row)" = level:lv-5 ]
   board doing
-  printf '## Phases\n\n- [ ] P1 draw the hub page\n' > "$P"
+  printf '## Phases\n\n- [ ] draw the hub page\n' > "$P"
   : > "$NOTES_FIXTURE/calls.log"
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$P" --project level --priority normal
   assert_success

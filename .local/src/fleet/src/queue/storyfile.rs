@@ -1230,7 +1230,7 @@ mod tests {
             n.gated.borrow().as_slice(),
             [
                 "ar:ar-3 home agent after/ar-8",
-                "ar:ar-3 home agent needs/cluster high"
+                "ar:ar-3 home agent needs/cluster,high"
             ]
         );
         // NEGATIVE CONTROL: a row another phase is on, live or left on the board, is not taken twice.
@@ -1265,7 +1265,7 @@ mod tests {
             n.gated.borrow().as_slice(),
             [
                 "ar:ar-4 home agent after/ar-8",
-                "ar:ar-4 home agent needs/cluster high",
+                "ar:ar-4 home agent needs/cluster,high",
                 "ar:ar-3 home agent after/ar-4"
             ]
         );

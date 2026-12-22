@@ -133,7 +133,7 @@ taken_board() {
   assert_failure
   run grep -c 'ptask level --owner agent add ' "$NOTES_FIXTURE/calls.log"
   assert_output 1
-  grep 'ptask level --owner agent add ' "$NOTES_FIXTURE/calls.log" | grep -q '#after/lv-9' || fail "P3's row has no gate: $(cat "$NOTES_FIXTURE/calls.log")"
+  assert_called '-- Third: takes lv-2 (P3) #high #after/lv-9'
   # NEGATIVE CONTROL: the phase whose row is on Tasks is queued on it.
   [ "$(field "$(item queued wt-p1)" row)" = level:lv-1 ]
 }
