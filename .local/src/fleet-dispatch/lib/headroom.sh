@@ -112,9 +112,12 @@ headroom_last() {
 # headroom_write -- the pass's end (holder only, never --dry-run): HEADROOM read now, renamed into place, then
 # pushed to every peer (headroom_push) by the pass that holds the lock alone, so two passes never write one peer's
 # copy at once. An unreadable headroom leaves the last file, pushes nothing and returns 1, so the pass steps line carries no
-# held of an older pass (main).
+# held of an older pass (main). The read takes seconds, so it lands in SCRATCH: a pass killed in it left an empty
+# headroom.json.<pid> in the synced store, on every peer (10 of them by 2026-12-21, ar-10960).
 headroom_write() {
-  if headroom_now > "$HEADROOM.$$" 2>/dev/null && mv -f "$HEADROOM.$$" "$HEADROOM"; then
+  local hr
+  hr=$(scratch_mktemp) || return 1
+  if headroom_now > "$hr" 2>/dev/null && cat -- "$hr" > "$HEADROOM.$$" && mv -f "$HEADROOM.$$" "$HEADROOM"; then
     ! flock -n 9 2>/dev/null || headroom_push || true
   else rm -f "$HEADROOM.$$"; return 1; fi
 }

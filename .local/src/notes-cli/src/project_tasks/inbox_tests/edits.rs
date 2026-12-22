@@ -208,15 +208,15 @@ fn a_rolled_off_sheet_row_reopens_from_the_agent_note() {
     assert!(!fs::read_to_string(&note).unwrap().contains("sc-1"));
 }
 
-// NEGATIVE CONTROL: without `--on` the close carries today, which is what stamped the apply
-// day on every backfilled row; redate moves only a closed row's `done:` day.
+// NEGATIVE CONTROL: without `--on` the close carries today.
 #[test]
-fn done_takes_the_close_day_and_redate_moves_a_closed_rows_day() {
+fn done_takes_the_close_day_and_refuses_a_future_one() {
     let v = vault(
-        "redate",
+        "close-day",
         "",
         "- [ ] feat(ui): one #high <!-- id:sc-1 -->\n\
-             - [ ] feat(ui): two, not done:2026-10-05 yet #high <!-- id:sc-2 -->\n",
+             - [ ] feat(ui): two, not done:2026-10-05 yet #high <!-- id:sc-2 -->\n\
+             - [ ] feat(ui): three #high <!-- id:sc-3 -->\n",
     );
     let sheet = v.root.join("projects/scratch/README.md");
     let (one, two) = (Pick::Id("sc-1".into()), Pick::Id("sc-2".into()));
@@ -258,19 +258,21 @@ fn done_takes_the_close_day_and_redate_moves_a_closed_rows_day() {
     );
     assert!(text.contains("id:sc-1 done:2026-10-03 pr:7"), "{text}");
     assert!(text.contains(&format!("id:sc-2 {today} pr:8")), "{text}");
-    assert_eq!(
-        redate(&v.p, &v.log, "scratch", "sc-2", "2026-10-05", false,).unwrap(),
-        0
-    );
-    let text = read();
-    assert!(text.contains("id:sc-2 done:2026-10-05 pr:8"), "{text}");
     assert!(text.contains("two, not done:2026-10-05 yet"), "{text}");
-    assert!(text.contains("id:sc-1 done:2026-10-03 pr:7"), "{text}");
-    assert_eq!(
-        redate(&v.p, &v.log, "scratch", "sc-9", "2026-10-05", false,).unwrap(),
-        1
-    );
-    assert!(redate(&v.p, &v.log, "scratch", "sc-2", "2999-01-01", false,).is_err());
+    let late = Pick::Id("sc-3".into());
+    let err = done(
+        &v.p,
+        &v.log,
+        "scratch",
+        &late,
+        Some("pr:9"),
+        None,
+        Some("2999-01-01"),
+        Lane::Human,
+        None,
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("in the future"), "{err}");
 }
 
 /// nc-1: a row aimed at a later release sits in `## Tasks` like any other, so `edit` and

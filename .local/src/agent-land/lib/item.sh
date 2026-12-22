@@ -375,7 +375,7 @@ landed_row() {
   tags=$(jq -r '"#" + (.priority // "" | select(test("^(urgent|high|normal|low)$")) // "normal")
     + " " + ([(.tags // "") | scan("#size/[a-z]+")][0] // "#size/s")' <<<"$it")
   out=$(notes "${w[@]}" add --origin agent-land --detail "item: $item" -- "$text $tags" 2>&1) || rc=$?
-  # The id token of the row's trailing marker, as credit-backfill reads it; a twin (3) prints the row it matched.
+  # The id token of the row's trailing marker; a twin (3) prints the row it matched.
   id=$(sed -nE '/.*<!--(.*[[:space:]])?id:([^[:space:]]+).*/{s//\2/p;q;}' <<<"$out")
   if [ "$rc" = 4 ]; then
     echo "item-row: the row for #$pr went to the outbox (--origin agent-land not vouched), so inbox-triage files it open: close it then with --proof pr:$pr_ref"
