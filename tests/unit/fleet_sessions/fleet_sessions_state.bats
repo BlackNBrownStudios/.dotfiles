@@ -132,6 +132,28 @@ live_count() { "$REPO_ROOT/.local/bin/fleet-dispatch" store live-counts --file "
   assert_failure
 }
 
+@test "a NEEDS the row has left is not escalated (ar-11109)" {
+  # 2026-12-21 dotfiles-agent-9: the dialog timed out before the pass acted on its line, and the row read WORKING
+  mkdir -p "$(dirname "$STATE_FILE")"
+  local fact='NEEDS waiting on a prompt or permission @feat/x@0123456789ab'
+  jq -n '{sessions: [{session_id: "sid-9", bucket: "WORKING", reason: "busy", fact: "WORKING busy @feat/x"}]}' > "$STATE_FILE"
+  run escalate sid-9 "$fact"
+  assert_failure 1
+  assert_output --partial 'sid-9 no longer reads that NEEDS, it reads WORKING busy'
+  run escalated sid-9 "$fact"
+  assert_failure
+  # a session the document no longer lists has ended: nothing for the human to answer
+  run escalate sid-gone "$fact"
+  assert_failure 1
+  assert_output --partial 'sid-gone no longer reads that NEEDS, it reads no row'
+  # CONTROL: while the row still reads it, at a newer head, it is escalated
+  jq -n '{sessions: [{session_id: "sid-9", bucket: "NEEDS", fact: "NEEDS waiting on a prompt or permission @feat/x@ffffffffffff"}]}' > "$STATE_FILE"
+  run escalate sid-9 "$fact"
+  assert_success
+  run escalated sid-9 "$fact"
+  assert_success
+}
+
 @test "escalate pages once per fact, keeps the nudge, and a new nudge clears it" {
   mark sid-2 'STALLED PR #9 CI red @feat/x'
   run escalated sid-2 'STALLED PR #9 CI red @feat/x'
