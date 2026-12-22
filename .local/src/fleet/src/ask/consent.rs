@@ -16,13 +16,12 @@ const SHOWN_LINES: usize = 12; // mechanism: an ask is read on a phone
 const SHOWN_CHARS: usize = 120; // mechanism: as SHOWN_LINES
 
 /// A change that merges only on the human's yes: WHAT it does (`#7 changes x`), the question, the
-/// words before the changed lines, and the queue item and project the ask is for.
+/// queue item and project the ask is for.
 pub struct Change<'a> {
     pub what: &'a str,
     /// The PR it is of, `owner/repo#7`.
     pub of: &'a str,
     pub question: &'a str,
-    pub lead: &'a str,
     pub item: &'a str,
     pub project: &'a str,
     /// What git prints for it with `DIFF`.
@@ -42,7 +41,7 @@ enum Stand {
 
 /// The `paths` (as `NAMES` prints them, each ended by a NUL) a name in `list`'s "Protected files" matches. None when the list cannot be
 /// read or names nothing: a failed read must not open the door.
-fn protected<'a>(list: &str, paths: &'a str) -> Option<Vec<&'a str>> {
+pub fn protected<'a>(list: &str, paths: &'a str) -> Option<Vec<&'a str>> {
     let names = crate::judge::floor(list, "Protected files");
     let hit = |p: &&str| names.iter().any(|n| p.contains(n.as_str()));
     (!names.is_empty()).then(|| paths.split_terminator('\0').filter(hit).collect())
@@ -50,7 +49,7 @@ fn protected<'a>(list: &str, paths: &'a str) -> Option<Vec<&'a str>> {
 
 /// The git words that print every path a change touches, a rename's old one too. `-z` or git quotes
 /// a path that is not ASCII, which then names no file; a repo's `ignore = all` hides no submodule.
-const NAMES: [&str; 6] = [
+pub const NAMES: [&str; 6] = [
     "diff",
     "--name-only",
     "-z",
@@ -246,13 +245,26 @@ fn stand_in(asks: &[Ask], question: &str, context: &str) -> Stand {
     at
 }
 
+/// Every ask on file.
+fn all() -> Vec<Ask> {
+    let files = asks::files(&asks::root(), Scope::All);
+    files.iter().filter_map(|f| Ask::read(f)).collect()
+}
+
+/// The PR `of` changes no protected file now: an ask an earlier content of it left is dropped, and a
+/// hold's stamp comes off the item. A PR that never asked touches neither, so it lifts no other PR's hold.
+pub fn settled(of: &str, item: &str) {
+    let held = all();
+    if held.iter().any(|a| a.get("context").ends_with(&mark(of))) {
+        drop_older(&held, of);
+        unstamp(item);
+    }
+}
+
 /// The ask the human said yes to C in, else why nothing goes ahead: their no, the ask still open,
 /// or the one this call posted.
 pub fn approved(c: &Change) -> Result<String, String> {
-    let held: Vec<Ask> = asks::files(&asks::root(), Scope::All)
-        .iter()
-        .filter_map(|f| Ask::read(f))
-        .collect();
+    let held = all();
     const THEN: &str = "Nothing merged; re-run once they answer";
     let needs = format!("{}, which only the human may approve", c.what);
     match stand_in(&held, &oneline(c.question), &context(c)) {
@@ -298,7 +310,7 @@ fn unstamp(item: &str) {
 fn drop_older(held: &[Ask], of: &str) {
     for a in held {
         if a.get("status") == "pending" && a.get("context").ends_with(&mark(of)) {
-            let why = "superseded: the PR changed, a new ask shows it";
+            let why = "superseded: the PR changed";
             let _ = super::TOOL.call(&["drop", a.get("id"), why]).run();
         }
     }
@@ -311,8 +323,7 @@ const HOLD: &str = "nothing merges and the PR stays open";
 /// The ask's context, as it is stored.
 fn context(c: &Change) -> String {
     oneline(&format!(
-        "{} Its lines (- old, + new): {}. {}",
-        c.lead,
+        "A protected file is one an agent may change only with your yes, because a wrong edit stops shared work. Its lines (- old, + new): {}. {}",
         shown(c.diff),
         token(c.diff, c.of)
     ))
