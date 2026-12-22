@@ -353,7 +353,8 @@ pub(super) fn open_twin<'a>(content: &'a str, text: &str) -> Option<&'a str> {
 /// `research(notes):`, filed nightly). Deterministic, and strict on purpose: a refused near-dup
 /// exits 3, which callers read as already filed, so a false twin would drop a row. A [`sibling`]
 /// of the session line `from` is never one: one session's follow-ups that differ only in a short
-/// group word (`CI` against `notes`) share 87% of their words (ar-5824).
+/// group word (`CI` against `notes`) share 87% of their words (ar-5824). Nor is a row either
+/// [`waits_on`].
 pub(super) fn near_twin<'a>(content: &'a str, text: &str, from: Option<&str>) -> Option<&'a str> {
     let line = format!("- [ ] {text}");
     let (kind, want) = title_words(&line);
@@ -370,9 +371,17 @@ pub(super) fn near_twin<'a>(content: &'a str, text: &str, from: Option<&str>) ->
                 && have.len() >= 3
                 && share(&want, &have) >= NEAR_DUP
                 && names(l) == own
-                && !from.is_some_and(|f| sibling(&lines, n - 1, f))
+                && !waits_on(text, l)
+                && !from.is_some_and(|f| sibling(&lines, n - 1, f) || waits_on(f, l))
         })
         .map(|(_, l)| l)
+}
+
+/// Whether the words `text` are gated `#after/` the row `line`: work that starts once the row
+/// closes is never the row's twin, and joined to it is lost at that close (ar-11238).
+pub(super) fn waits_on(text: &str, line: &str) -> bool {
+    md::row_id(line)
+        .is_some_and(|id| md::find_hashtags(text).contains(&format!("after/{}", id.to_lowercase())))
 }
 
 /// The item a session's follow-up came from: its `#from/<item>`, lower-cased.
@@ -479,7 +488,8 @@ pub(super) fn share(a: &Words, b: &Words) -> usize {
 /// [`share`] (under [`MIN_SIMILAR`] is no match: one shared `the` makes none). A tie goes to the row of the
 /// same `type(area)`, then to the one higher on the sheet. The same share as [`near_twin`], so
 /// every row the writer would refuse is listed; the writer also needs the same [`names`], and only
-/// this tie-break reads the area. A [`sibling`] of the line's own `#from/` item is not listed.
+/// this tie-break reads the area. A [`sibling`] of the line's own `#from/` item is not listed, nor
+/// a row the line [`waits_on`].
 pub(super) fn similar<'a>(content: &'a str, text: &str, top: usize) -> Vec<(usize, &'a str)> {
     similar_where(content, text, top, MIN_SIMILAR, |_| true)
 }
@@ -501,7 +511,11 @@ pub(super) fn similar_where<'a>(
         .filter_map(|(i, &l)| {
             let (k, have) = title_words(l);
             let pct = share(&want, &have);
-            (pct >= floor && !sibling(&lines, i, text)).then_some((pct, k == kind, l))
+            (pct >= floor && !sibling(&lines, i, text) && !waits_on(text, l)).then_some((
+                pct,
+                k == kind,
+                l,
+            ))
         })
         .collect();
     hits.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
