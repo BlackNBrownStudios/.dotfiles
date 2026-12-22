@@ -188,6 +188,9 @@ pub struct Block {
     lines: Vec<Line>,
 }
 
+/// What Cores counts: the TUI prints it under the table, agent-web's README names it.
+pub const COUNTS: &str = "Cores are CPU seconds over the run's window, every run alike: the stopped runs in the window plus the instance still running (runs*), whose CPU counts from its start, which may be before the window.";
+
 /// The block under the default view; `Block::view` cuts it again under a surface's keys.
 pub fn board(runs: &[Run]) -> Block {
     let mut b = Block {
@@ -200,14 +203,10 @@ pub fn board(runs: &[Run]) -> Block {
     }
     b.lines = lines(runs);
     b.head = Shown::note(&head(&b.lines));
-    let mut notes = vec![
-        "Cores are CPU seconds over the run's window, every run alike: the stopped runs in the window plus the instance still running (runs*), whose CPU counts from its start, which may be before the window.".to_string(),
-    ];
-    notes.extend(
+    b.notes = Shown::notes(
         runs.iter()
             .filter_map(|r| r.note.as_ref().map(|n| format!("{}: {n}", r.label))),
     );
-    b.notes = Shown::notes(notes);
     b.view(Keys::default(), crate::layout::page_rows("cpu"));
     b
 }

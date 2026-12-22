@@ -145,7 +145,7 @@ function judgeTiles(j) {
     tile(TILE_WORD.deferred, j.deferred, "var(--c-other)", "judge said: ask you") +
     tile(TILE_WORD.pending, j.pending, "var(--b-stalled)", "judged, unanswered") +
     tile(TILE_WORD.unscored, j.unscored, "var(--c3)", "free text, no option named");
-  return `<div class="muted">Under its current prompt, since it last changed; the 7d rates are a separate window.</div><div class="kb-tiles">${tiles}</div>`;
+  return `<div class="kb-tiles">${tiles}</div>`;
 }
 
 // The answer judge per type and impact level, judge-eval's cells under its current prompt. A live

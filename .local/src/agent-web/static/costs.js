@@ -509,7 +509,7 @@ function sectionRows(b) {
     cells(b.all, ' class="allrow"') + b.rows.map((r) => cells(r, "")).join(""), "", { lead: `<div><b>window</b> last ${b.days}d</div>` });
 }
 
-// What a block's figures leave out, hub_core's notes in a fold under its table.
+// What a block's figures leave out of this read, hub_core's notes in a fold under its table.
 const costNotes = (k, b) => (b.notes.length ? cfold(`${k}-notes`, "Notes", pLines(b.notes.map(shownFull), "muted"), cost.open) : "");
 
 function costsSections(d) {

@@ -363,7 +363,7 @@ const sections = (sort = null) => ({
   days: 7, head: "598 PRs in 7d, 52% first try, 145 gate min per PR, 116 greens lost", columns: SEC_KEYS, headers: ["section", "PRs", "first try", "gate reds/PR", "gate min/PR", "gate h", "greens lost", "cost/PR", "tokens/PR", "work min/PR"],
   all: ["All PRs", "598", "52%", "0.98", "145", "1109", "116", "$7.33", "14M", "34"],
   rows: [["Assets/Playground/Tests", "417", "48%", "1.07", "156", "1035", "107", "$6.96", "13M", "36"], ["docs", "472", "45%", "1.13", "163", "1002", "103", "-", "-", "-"]],
-  notes: [sh("A PR counts in every section it touches, so the rows add up to more than All PRs."), sh("Cost, tokens and work min cover only the PRs a session claims (339 of 598 in All PRs).")],
+  notes: [sh("Cost, tokens and work min cover only the PRs a session claims (339 of 598 in All PRs).")],
   table: { ...board().table, total: 2, shown: 2, columns: SEC_KEYS.map((k) => (k === sort ? col(k, "desc", [k, "asc"]) : col(k, null, [k, "desc"]))) },
 });
 
@@ -378,7 +378,7 @@ test("the Sections block starts open with its window, All PRs on top and both ca
   assert.ok(h.indexOf("All PRs</td>") < h.indexOf("Assets/Playground/Tests</td>"), "All PRs is first");
   assert.ok(h.indexOf("Assets/Playground/Tests</td>") < h.indexOf("docs</td>"), "the server's order is kept");
   assert.match(h, /tr class="allrow"/);
-  assert.match(h, /A PR counts in every section it touches[\s\S]*only the PRs a session claims \(339 of 598/);
+  assert.match(h, /only the PRs a session claims \(339 of 598/);
   assert.match(h, /<td class="n">-<\/td><td class="n">-<\/td><td class="n">-<\/td><\/tr>/, "no claimed session is a dash");
 });
 
@@ -435,7 +435,7 @@ const CPU_KEYS = ["unit", "run", "at", "runs", "cpu_s", "wall_h", "cores", "chan
 const cpu = () => ({
   head: sh("agent-web.service: 0.93 cores at P2 (2026-12-07), 0.10 at P91 (2026-12-21), -89%"), columns: CPU_KEYS, headers: ["service", "run", "at", "runs", "cpu s", "wall h", "cores", "vs base"],
   rows: [["agent-web.service", "P91", "2026-12-21 17:30", "1*", "8640", "24.0", "0.10", "-89%"], ["agent-web.service", "P2", "2026-12-07 11:47", "54", "80564", "-", "0.93", "base"]],
-  notes: [sh("Cores are CPU seconds over the run's window, every run alike.")],
+  notes: [sh("razer: no reading before 12-20")],
   table: { ...board().table, total: 2, shown: 2, columns: CPU_KEYS.map((k) => col(k, null, [k, "desc"])) },
 });
 
@@ -445,6 +445,7 @@ test("the CPU block draws the headline, its own search and one row per run, and 
   assert.match(h, /<div class="panel">agent-web\.service: 0\.93 cores at P2 \(2026-12-07\), 0\.10 at P91 \(2026-12-21\), -89%<\/div>/);
   assert.match(h, /<input id="costs-cpu-q" data-tsearch placeholder="search, or unit:agent-web"/);
   assert.match(h, /<td class="">agent-web\.service<\/td><td class="">P91<\/td><td class="">2026-12-21 17:30<\/td><td class="n">1\*<\/td>[\s\S]*<td class="n">-89%<\/td>/);
+  assert.match(h, /<summary>Notes<\/summary><div class="muted">razer: no reading before 12-20<\/div>/, "a run's note is in the shut Notes fold");
   assert.doesNotMatch(show(board()), /sec-cpu/);
   assert.doesNotMatch(show(board({ cpu: { ...cpu(), rows: [], table: null } })), /sec-cpu/);
 });

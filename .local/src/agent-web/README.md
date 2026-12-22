@@ -120,12 +120,13 @@ Settings:
 - Machine mode is the same switch as `machine-mode`: it paces how fast work starts, and auto returns to the clock.
 - The machine holding the fleet lease runs the singleton lanes (agent-web, Sentinel, inbox-triage). Renew keeps the lease when held, takes it when free, and starts or stops the singletons to match, as `fleet-lease renew` does.
 
-Sessions, Runners: what each kind is comes from `~/.config/agentctl/lanes.tsv`, and `~` on a cost means part of it is estimated (`fleet_cost::FLEET_LEGEND`).
+Sessions, Runners: what each kind is comes from `~/.config/agentctl/lanes.tsv`, and `~` on a cost means part of it is estimated (`fleet_cost::FLEET_LEGEND`). A judge's tiles count since its current prompt last changed; its 7d rates are a separate window.
 
 Costs:
 
 - Budget: what counts as cash is `budget::FOOT`. Spend: the day table's percent and "est." are `fleet_cost::FOOT`, and the period rows are `spend_history::NOTE`.
 - The cut table: landed, redo, rev and $/PR are `fleet-bench models` per model family, over queue items only.
+- Sections: what a row counts is `sections::COUNTS`. Service CPU: what Cores counts is `service_cpu::COUNTS`.
 - Allowance: what it loosens is `settings::NOTE`. claude-acct writes the figures, so a changed allowance shows on its next run.
 - Burn's columns are `burn::LEGEND`, and Consumers' are `gateway::LEGEND`.
 - Tokens: a + row opens Bash by command, a tool by file type and Other to every tool. `claude-recall tool-output` counts them nightly; a call's time is the wall clock from call to result, a permission wait included.
