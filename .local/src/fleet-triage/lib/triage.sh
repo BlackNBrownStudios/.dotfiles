@@ -329,7 +329,7 @@ triage_filed() {
     if [[ "$route" == owned:?* ]]; then
       [ "$looked" = 1 ] || { looked=1; items=$(triage_items </dev/null); }
       trip=$(watch_trip "$key")
-      if citems=$(trip_items "$items" "$trip" </dev/null) && cause_op closed "$citems" "$cause" "$trip" 2>/dev/null; then
+      if trip_items "$items" "$trip" </dev/null && cause_op closed "$citems" "$cause" "$trip" 2>/dev/null; then
         say "triage: $cause (${key:0:60}) closed ok this trip, ${route#owned:} owns it: no row" >&2
         continue
       fi
@@ -554,11 +554,19 @@ triage_items() {
         and ([.proves_at, .proves_run] | map(ep // 0) | min) >= ($ran | tonumber))'; } | jq -cs .
 }
 
-# trip_items <items> <trip> -> the items an alert or owned route counts its trip's owner in: <items> (the
-# TRIAGE_FIX_DAYS window), or the queue read from <trip> when the trip is older than that; rc 1 when that read fails.
+# trip_items <items> <trip>: sets the caller's citems to the items a red counts its trip's tries or owner in: <items> (the
+# TRIAGE_FIX_DAYS window), or, when the trip is older than that, the queue's cause items read from it; rc 1 when that read
+# fails. A read serves every later trip of the pass that is no older, each cause_op counting from its own trip: 30 days of
+# item bodies was 35 MB and 1.6 s a read, one for each alert firing past the window (ar-10954).
+TRIP_FROM='' TRIP_ITEMS=''
 trip_items() {
-  if [ -n "$2" ] && [ "$2" -lt "$(( $(now) - TRIAGE_FIX_DAYS * 86400 ))" ]; then triage_items "$2"
-  else printf '%s\n' "$1"; fi
+  citems=$1
+  [ -n "$2" ] && [ "$2" -lt "$(( $(now) - TRIAGE_FIX_DAYS * 86400 ))" ] || return 0
+  if [ -z "$TRIP_FROM" ] || [ "$2" -lt "$TRIP_FROM" ]; then
+    TRIP_ITEMS=$(triage_items "$2" | jq -c 'map(select(.tags // "" | contains("cause:")))') || { TRIP_FROM=''; return 1; }
+    TRIP_FROM=$2
+  fi
+  citems=$TRIP_ITEMS
 }
 
 # triage_kind <key> -> " watch" for a tripped watch's own red, which triage tags `watch` (below), and " alert"
@@ -624,7 +632,7 @@ triage_promote() {
     # firing outlasts the window when its CronJob runs less often (ar-10954), so a trip older than that reads the items from the
     # trip: ar-2692 closed ok on mkt-costs-stale's owned:mkt-27 trip, aged out of the 7 days, and the red was filed again (ar-6326).
     citems=$items
-    [[ "$route" != alert && "$route" != owned:?* && "$kind" != ' alert' ]] || citems=$(trip_items "$items" "$trip") ||
+    [[ "$route" != alert && "$route" != owned:?* && "$kind" != ' alert' ]] || trip_items "$items" "$trip" </dev/null ||
       { say "triage: $cause (${key:0:60}) cannot read the queue since its trip: no item"; continue; }
     tries=$(cause_op tries "$citems" "$cause" "$trip" "$route" "$(runner_verdict_at "$key")")
     # Spent is counted before the day's cap, which says nothing about a cause's own tries; an

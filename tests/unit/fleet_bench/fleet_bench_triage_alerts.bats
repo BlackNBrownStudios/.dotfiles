@@ -207,6 +207,7 @@ alert_setup() {
   # the queue's own --since cut, which items-stub leaves out
   cat > "$SANDBOX/bin/items-stub" <<EOS
 #!/usr/bin/env bash
+echo "\$*" >> "$SANDBOX/items.log"
 jq -c --arg d "\$2" 'select(.state != "done" or .finished[0:10] >= \$d)' "$ITEMS"
 EOS
   fire -950400
@@ -218,6 +219,17 @@ EOS
   assert_success
   run cat "$PLOG"
   assert_output --regexp "^--agent --project agent-runtime --tags red alert cause:$cause retry:ar-1 --raw "
+  # a second alert firing as long shares the one read back to the older trip
+  : > "$PLOG"; : > "$SANDBOX/items.log"
+  printf 'HomelabCronJobFailed nas/mirror\nsince: %s HomelabCronJobFailed nas/mirror\n' "$((T0 - 700000))" >> "$o"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -c '^--agent .*--tags red alert cause:' "$PLOG"
+  assert_output 2
+  run grep -cxF -- "--since $(date -d "@$((T0 - 950400))" +%F)" "$SANDBOX/items.log"
+  assert_output 1
+  run grep -cF -- "--since $(date -d "@$((T0 - 700000))" +%F)" "$SANDBOX/items.log"
+  assert_output 0
   # an Alertmanager restart two days after the close gives the alert a new start: the fix is still held to its job's run
   : > "$PLOG"; fire -7200; fix -180000 432000
   run "$SUBJECT_TRIAGE" triage

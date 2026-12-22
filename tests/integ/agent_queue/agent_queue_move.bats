@@ -1376,6 +1376,10 @@ EOS
   run "$AQ" move own done --status ok
   assert_success
   assert_equal "$(field "$(done_item own)" proves_at) $(field "$(done_item own)" proves_run)" '2026-12-22T04:00:00Z 2026-12-23T03:20:00Z'
+  # Taking its PR off drops the job's run alone: no close would set the fixer's time again.
+  run "$AQ" reopen own --unland o/game#12
+  assert_success
+  assert_equal "$(field "$(item running own)" proves_at) $(field "$(item running own)" proves_run)" '2026-12-22T04:00:00Z '
   alert_item node deskslim-1 "$merged"
   run --separate-stderr "$AQ" move node done --status ok
   assert_success

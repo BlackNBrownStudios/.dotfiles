@@ -375,7 +375,9 @@ fn close_run(i: &Red, p: &dyn Progs) -> (String, Option<String>) {
 
 /// When the CronJob a red alert item is about has made its next run, as proves_at: takes it: its next schedule time, plus the
 /// median length of its runs when Prometheus holds any, since the alert clears on a run's success and some run for two
-/// hours (forgejo-backup-pull). A run that starts after the merge but before its deploy is taken as that run, though it
+/// hours (forgejo-backup-pull). A next schedule time in the past is a run the controller missed (HomelabCronJobNotScheduling
+/// fires on one), and it starts that run as soon as it can, so it counts from now; a job past its startingDeadlineSeconds
+/// waits for its next schedule instead, which no metric gives, so there its fixer sets proves_at:. A run that starts after the merge but before its deploy is taken as that run, though it
 /// runs the old code: no metric gives the run after next. The title names no kind or namespace, so a subject that only
 /// shares a CronJob's name takes that job's run. Ok(None) when the alert's subject is no CronJob, Err the
 /// subject when Prometheus could not be read.
@@ -397,7 +399,7 @@ fn next_run(i: &Red, p: &dyn Progs) -> Result<Option<String>, String> {
     let cron = &job[..of_job(job).or_else(of_pod).unwrap_or(job.len())];
     // min: of two namespaces' jobs of one name the earlier, as a hold too long hides a fix that failed.
     let runs = format!("{{job_name=~\"{cron}-[0-9]+\"}}");
-    let query = format!("min(kube_cronjob_next_schedule_time{{cronjob=\"{cron}\"}}) + (quantile(0.5, kube_job_status_completion_time{runs} - kube_job_status_start_time{runs}) or vector(0))");
+    let query = format!("clamp_min(min(kube_cronjob_next_schedule_time{{cronjob=\"{cron}\"}}), time()) + (quantile(0.5, kube_job_status_completion_time{runs} - kube_job_status_start_time{runs}) or vector(0))");
     let doc = p
         .prom(&query)
         .and_then(|out| crate::json::parse(&out))
@@ -877,7 +879,7 @@ mod tests {
         }
         assert_eq!(
             p.calls.borrow()[2],
-            "prom min(kube_cronjob_next_schedule_time{cronjob=\"pg-backup\"}) + (quantile(0.5, kube_job_status_completion_time{job_name=~\"pg-backup-[0-9]+\"} - kube_job_status_start_time{job_name=~\"pg-backup-[0-9]+\"}) or vector(0))"
+            "prom clamp_min(min(kube_cronjob_next_schedule_time{cronjob=\"pg-backup\"}), time()) + (quantile(0.5, kube_job_status_completion_time{job_name=~\"pg-backup-[0-9]+\"} - kube_job_status_start_time{job_name=~\"pg-backup-[0-9]+\"}) or vector(0))"
         );
         // A subject that is no CronJob has no series.
         assert_eq!(

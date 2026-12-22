@@ -65,7 +65,7 @@ triage_spent_ask() {
     # A red with no family of its own (red_family gave its cause hash) is named by its key, not the hash.
     q=${2#*: }
     if [ "$fam" = "$1" ]; then q="Red \"${q:0:56}\" needs"; else q="Reds of \"${fam:0:50}\" need"; fi
-    again="once the $TRIAGE_FIX_DAYS-day window ages out"; [[ "$2" != 'check(alert): '* ]] || again='only once the alert clears and fires again'   # its tries count from its firing
+    again="once the $TRIAGE_FIX_DAYS-day window ages out"; [[ "$2" != 'check(alert): '* ]] || again='only once the alert has a new firing start (it cleared and fired again, or Alertmanager restarted)'   # its tries count from its firing
     err=$(scratch_mktemp) || return 0
     # No session owns it: a triage run by hand from a session would otherwise tie it to that session.
     if [ -n "${8:-}" ]; then
