@@ -111,25 +111,25 @@ fn open_prs(c: &Call) -> Result<i32, String> {
     }
 }
 
+type Module = (
+    &'static [(&'static str, usize)],
+    fn(&Call) -> Result<i32, String>,
+);
+
+/// The modules that answer their own ops.
+const MODULES: [Module; 6] = [
+    (&pr::OPS, pr::dispatch),
+    (&queue::OPS, queue::dispatch),
+    (&checks::OPS, checks::dispatch),
+    (&body::OPS, body::dispatch),
+    (&outage::OPS, outage::dispatch),
+    (&verdict::OPS, verdict::dispatch),
+];
+
 fn dispatch(c: &Call) -> Result<i32, String> {
     c.refuse_unless(|k| takes(&c.op, k))?;
-    if arity(&pr::OPS, &c.op).is_some() {
-        return pr::dispatch(c);
-    }
-    if arity(&queue::OPS, &c.op).is_some() {
-        return queue::dispatch(c);
-    }
-    if arity(&checks::OPS, &c.op).is_some() {
-        return checks::dispatch(c);
-    }
-    if arity(&body::OPS, &c.op).is_some() {
-        return body::dispatch(c);
-    }
-    if arity(&outage::OPS, &c.op).is_some() {
-        return outage::dispatch(c);
-    }
-    if arity(&verdict::OPS, &c.op).is_some() {
-        return verdict::dispatch(c);
+    if let Some((_, run)) = MODULES.iter().find(|(ops, _)| arity(ops, &c.op).is_some()) {
+        return run(c);
     }
     match c.op.as_str() {
         "open-prs-naming" | "open-prs-listed" => open_prs(c),

@@ -143,8 +143,27 @@ own_validate() {
     'map(select((.slug | startswith($p)) and (((.review_pr // "") | ascii_downcase) as $v | $v == $r or ($r | test("^[0-9]+$") and ($v | endswith("#" + $r)))))) | sort_by(.queued // "") | (last // {}).slug // empty' <<<"$all"
 }
 
+# rule_fail: whether the fail on validate_gate's $vsha still holds (agent-land store fail-holds), in its st, cov and
+# fix. A fail that no longer holds clears st, and cov when a new validate item replaces the one that ruled.
+rule_fail() {
+  local hold
+  hold=$(pr_op fail-holds "$vsha" "$remote/$base" "$desc" 2>&1) ||
+    fail validate "could not tell whether $vslug's fail on ${vsha:0:8} still holds ($(lastline "$hold")); re-run"
+  case "$hold" in
+  holds-body) fix='an edit of the PR body (or a new head)' ;;
+  merged)
+    echo "validate: $vslug failed ${vsha:0:8}; HEAD ${head:0:8} merged $base with changes of its own, so a new validate item reviews it"
+    st='' cov=0 ;;
+  edited)
+    echo "validate: #$pr's body changed since $vslug failed it, so a new validate item reviews it"
+    st=''
+    # A reviewer that has ruled will not look again: its item, when not closed yet, is dropped like an older head's.
+    [ "$(jq -r '.verdict // ""' <<<"$vit")" != fail ] || cov=0 ;;
+  esac
+}
+
 validate_gate() {
-  local files lv ev why vslug vhead vit vsha st desc vses s out cov=0 pa='' hold='' fix='a new head'
+  local files lv ev why vslug vhead vit vsha st desc vses s out cov=0 pa='' fix='a new head'
   # While this run is partial another open PR names the item (split_gate refuses a full landing then),
   # so its validate session lands its PR partial too.
   [ "$partial" -eq 0 ] || pa=1
@@ -176,19 +195,7 @@ validate_gate() {
     out=$(review_status "$vsha" 2>&1) || fail validate "could not read the $REVIEW_CONTEXT status on ${vsha:0:8} ($(lastline "$out")); re-run"
     IFS=$'\t' read -r st desc <<<"$out"
   fi
-  [ "$st" != failure ] || hold=$(pr_op fail-holds "$vsha" "$remote/$base" "$desc" 2>&1) ||
-    fail validate "could not tell whether $vslug's fail on ${vsha:0:8} still holds ($(lastline "$hold")); re-run"
-  case "$hold" in
-    holds-body) fix='an edit of the PR body (or a new head)' ;;
-    merged)
-      echo "validate: $vslug failed ${vsha:0:8}; HEAD ${head:0:8} merged $base with changes of its own, so a new validate item reviews it"
-      st='' cov=0 ;;
-    edited)
-      echo "validate: #$pr's body changed since $vslug failed it, so a new validate item reviews it"
-      st=''
-      # A reviewer that has ruled will not look again: its item, when not closed yet, is dropped like an older head's.
-      [ "$(jq -r '.verdict // ""' <<<"$vit")" != fail ] || cov=0 ;;
-  esac
+  [ "$st" != failure ] || rule_fail
   if [[ "$st" =~ ^(success|failure)$ ]]; then
     [[ "$desc" == "$vslug: "* ]] || fail validate "the $REVIEW_CONTEXT status on ${vsha:0:8} names no $vslug (\"$desc\"): a verdict comes from $vslug's session, by agent-land --verdict"
     vses=$(jq -r '.sessions // ""' <<<"$vit")
