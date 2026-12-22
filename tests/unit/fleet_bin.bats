@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # .github/actions/fleet-bin/fleet-bin.sh: the key the fleet fronts are kept under in the LAN registry
-# (ar-9054), and a fetch that fails loudly when the registry has no exact copy or cannot be reached. No registry runs
-# here: the dead one is a closed loopback port.
+# (ar-9054), and a fetch that fails loudly when the registry has no exact copy or cannot be reached. The dead
+# registry is a closed loopback port, and the live one a small server on loopback (registry).
 
 bats_require_minimum_version 1.5.0
 
@@ -77,6 +77,93 @@ base_key() { (cd "$REPO" && "$SUBJECT" base-key "$@"); }
   assert_output --partial '::error::fleet-bin: the registry holds no fronts for'
   assert_output --partial "$(key)"
   refute_output --partial 'could not read'
+}
+
+teardown() { [ -z "${REG_PID-}" ] || kill "$REG_PID" 2>/dev/null || true; }
+
+# registry [<method> <path part>]...: an OCI registry in memory on a loopback port, its address in REGISTRY,
+# that closes the connection unanswered on the first request matching each pair
+registry() {
+  local fd port
+  exec {fd}< <(exec python3 -I - "$@" 3>&- <<'PY'
+import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+drops = list(zip(sys.argv[1::2], sys.argv[2::2]))
+blobs, manifests = {}, {}
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def say(self, code, body=b"", **head):
+        self.send_response(code)
+        for k, v in head.items(): self.send_header(k, v)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD": self.wfile.write(body)
+    def do(self):
+        path, _, query = self.path.partition("?")
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        for d in drops:
+            if d[0] == self.command and d[1] in path:
+                drops.remove(d)
+                self.close_connection = True
+                return
+        last = path.rsplit("/", 1)[-1]
+        if self.command == "POST": self.say(202, Location="/v2/up/1")
+        elif self.command == "PUT":
+            if "/manifests/" in path: manifests[last] = body
+            else: blobs[query.split("digest=")[1]] = body
+            self.say(201)
+        elif path.endswith("/tags/list"):
+            import json
+            self.say(200, json.dumps({"tags": list(manifests)}).encode())
+        else:
+            got = (manifests if "/manifests/" in path else blobs).get(last)
+            self.say(404) if got is None else self.say(200, got)
+    do_GET = do_HEAD = do_POST = do_PUT = do
+s = HTTPServer(("127.0.0.1", 0), H)
+print(s.server_port, flush=True)
+s.serve_forever()
+PY
+  )
+  REG_PID=$!
+  read -r port <&"$fd" || fail "the registry did not start"
+  export REGISTRY=127.0.0.1:$port PASSWORD=x RUNNER_TEMP="$BATS_TEST_TMPDIR" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/out"
+}
+
+# save_front <key>: a fleet-bench that answers --version, saved in the registry under <key>, then removed
+save_front() {
+  local f=.local/src/fleet/target/release/fleet-bench
+  mkdir -p "$REPO/${f%/*}"
+  printf '#!/bin/sh\necho fleet-bench 1.0\n' >"$REPO/$f"
+  chmod +x "$REPO/$f"
+  CACHE_NAME=fleet-bin CACHE_DIR=$REPO CACHE_PATHS=$f KEY=$1 "$BATS_TEST_DIRNAME/../../.github/actions/cargo-cache/cargo-cache.sh" save || return 1
+  rm "$REPO/$f"
+}
+
+@test "a dropped connection to the registry costs a save or a fetch one retry, and a second one fails the fetch (ar-11352)" {
+  registry POST /blobs/uploads/ GET /tags/list GET /manifests/ GET /blobs/
+  run save_front "$(key)"
+  assert_success
+  assert_output --partial 'failed, trying once more'
+  run "$SUBJECT" fetch "$REPO" fleet-bench
+  assert_success
+  assert_line 'fleet-bench 1.0'
+  kill "$REG_PID"
+  registry GET /blobs/ GET /blobs/
+  save_front "$(key)"
+  run "$SUBJECT" fetch "$REPO" fleet-bench
+  assert_failure 1
+  assert_output --partial 'could not read the fronts for'
+}
+
+@test "fetch takes FRONTS_KEY's copy, and a run's own copy never answers the tree's key (ar-11352)" {
+  registry
+  save_front "$(key)-run-7"
+  run "$SUBJECT" fetch "$REPO" fleet-bench
+  assert_failure 1
+  assert_output --partial 'holds no fronts for'
+  FRONTS_KEY="$(key)-run-7" run "$SUBJECT" fetch "$REPO" fleet-bench
+  assert_success
+  assert_line 'fleet-bench 1.0'
 }
 
 @test "fetch from a registry it cannot reach names the runner and the cause, and a bad call is a usage error" {

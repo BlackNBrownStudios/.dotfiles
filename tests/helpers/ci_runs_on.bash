@@ -26,10 +26,12 @@ set_runner() {
 }
 
 # off_pool <wf>: jobs whose runner is not the pool or job-pod anchor, one a line (a literal label, a
-# second definition of an anchor, a pasted expression); the rust and ui jobs may carry set_runner's choice
+# second definition of an anchor, a pasted expression); the rust and ui jobs may carry set_runner's choice,
+# and queue-bin-hosted, which exists to build on GitHub's side for the hosted shards, its literal label (ar-11352)
 off_pool() {
   runs_on "$1" | awk -v rust="$(set_runner "$1" rust)" -v ui="$(set_runner "$1" ui)" '$2 == "*pool" || $2 == "*job-pod" || $2 == "-" { next }
     $2 == "&pool" && !p++ { next } $2 == "&job-pod" && !j++ { next }
+    $0 == "queue-bin-hosted ubuntu-24.04" { next }
     $1 == "rust" && rust != "" && substr($0, 6) == rust { next }
     $1 == "ui" && ui != "" && substr($0, 4) == ui { next } { print $1 }'
 }

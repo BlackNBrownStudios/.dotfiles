@@ -32,7 +32,8 @@ if [s.get("with", {}).get("mode", "restore") for s in cache] != ["restore", "sav
     print("queue-bin does not restore then save fleet-bin through cargo-cache")
 for s in cache:
     w = s["with"]
-    if w.get("key") != "${{ steps.key.outputs.key }}" or w.get("paths") != "${{ steps.key.outputs.paths }}":
+    want = "save" if w.get("mode") == "save" else "key"
+    if w.get("key") != "${{ steps.key.outputs.%s }}" % want or w.get("paths") != "${{ steps.key.outputs.paths }}":
         print(f"queue-bin's {w.get('mode', 'restore')} is not keyed by the key step: {w}")
 PY
 }
@@ -45,7 +46,7 @@ PY
   sed 's#\$(\.github/actions/fleet-bin/fleet-bin\.sh inputs)#".local/src/fleet"#' "$WF" >"$BATS_TEST_TMPDIR/pick.yml"
   run wiring "$BATS_TEST_TMPDIR/pick.yml"
   assert_output --partial 'picks does not read fleet-bin.sh inputs'
-  awk '/name: Save the front binaries/ { s = 1 } s && /key: \$\{\{ steps.key.outputs.key \}\}/ { sub(/steps.key.outputs.key/, "github.sha"); s = 0 } 1' "$WF" >"$BATS_TEST_TMPDIR/save.yml"
+  awk '/name: Save the front binaries/ { s = 1 } s && /key: \$\{\{ steps.key.outputs.save \}\}/ { sub(/steps.key.outputs.save/, "github.sha"); s = 0 } 1' "$WF" >"$BATS_TEST_TMPDIR/save.yml"
   run wiring "$BATS_TEST_TMPDIR/save.yml"
   assert_output --partial "queue-bin's save is not keyed by the key step"
 }
@@ -132,6 +133,120 @@ PY
   chmod +x "$BATS_TEST_TMPDIR/fleet-bin.sh"
   run fronts_named "$WF" "$BATS_TEST_DIRNAME/../../.github/actions/queue-bin/action.yml" "$BATS_TEST_TMPDIR/fleet-bin.sh"
   [ "${lines[0]}" != "${lines[3]}" ] || fail "a front dropped from fleet-bin.sh went unseen: $output"
+}
+
+# front_routes <wf> <action>: one line per way a run's jobs miss the fleet fronts, or a pool pod uploads them
+# over the home WAN (ar-11352). It evaluates the steps' own `if` lines for a run on the pool with the LAN
+# registry, one with no registry, and a fork's, each with and without hosted shards.
+front_routes() {
+  python3 -I - "$1" "$2" <<'PY'
+import re, sys, yaml
+jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
+action = yaml.safe_load(open(sys.argv[2]))["runs"]["steps"]
+
+def ev(expr, ctx):
+    e = re.sub(r"^\$\{\{|\}\}$", "", str(expr).strip()).replace("!cancelled()", "True")
+    e = re.sub(r"'[^']*'|[a-z][\w-]*(?:\.[\w-]+)+", lambda m: m[0] if m[0][0] == "'" else repr(ctx[m[0]]), e)
+    return bool(eval(e.replace("&&", " and ").replace("||", " or ")))
+
+def step(job, uses, mode=None):
+    return next(s for s in jobs[job]["steps"] if str(s.get("uses", "")).startswith(uses) and (mode is None or s["with"].get("mode") == mode))
+
+LAN = "runner.environment == 'self-hosted' && vars.CI_REGISTRY != '' && secrets.CI_REGISTRY_PASSWORD != ''"  # cargo-cache's own condition
+fetch = next((s for s in action if "fetch" in s.get("run", "")), {"if": "False"})
+download = next(s for s in action if "artifact-download" in str(s.get("uses", "")))
+for where, pool, reg in (("pool with the registry", True, "host:1"), ("pool with no registry", True, ""), ("fork", False, "")):
+    env = {True: "self-hosted", False: "github-hosted"}
+    lan = str(ev(jobs["image"]["outputs"].get("lan", LAN), {"runner.environment": env[pool], "vars.CI_REGISTRY": reg, "secrets.CI_REGISTRY_PASSWORD": reg})).lower()
+    for hosted in ("0", "3"):
+        for event in ("pull_request", "merge_group"):
+            at = f"{where}, {hosted} hosted shards, {event}"
+            base = {"needs.image.result": "success", "needs.weights.result": "success", "needs.image.outputs.lan": lan,
+                    "needs.weights.outputs.hosted": hosted, "steps.bin.outputs.cache-hit": "", "github.event_name": event, "github.ref": "refs/x"}
+            saved = uploads = 0
+            for job, on_pool in (("queue-bin", pool), ("queue-bin-hosted", False)):
+                ctx = {**base, "runner.environment": env[on_pool]}
+                if job not in jobs or not ev(jobs[job]["if"], ctx):
+                    continue
+                if ev(step(job, "actions/upload-artifact").get("if", "True"), ctx):
+                    uploads += 1
+                    if on_pool and lan == "true":
+                        print(f"{at}: {job} uploads from the pool")
+                saved += on_pool and lan == "true" and ev(step(job, "./.github/actions/cargo-cache", "save").get("if", "True"), ctx)
+            if uploads > 1:
+                print(f"{at}: two jobs upload fleet-bin")
+            for on_pool in [pool] + ([False] if hosted != "0" else []):
+                ctx = {"inputs.name": "fleet-bin", "runner.environment": env[on_pool], "inputs.registry": reg, "inputs.registry-password": reg}
+                lan_step = ev(fetch["if"], ctx)
+                if ev(download.get("if", "True"), {"steps.lan.outcome": "success" if lan_step else "skipped"}) == lan_step:
+                    print(f"{at}: the action reads both copies or neither")
+                if lan_step and not on_pool:
+                    print(f"{at}: a hosted runner reads the LAN registry")
+                if not (saved if lan_step else uploads):
+                    print(f"{at}: a {env[on_pool]} job reads a copy no job made")
+for j in ("fast", "fast-again", "gate"):
+    if "queue-bin-hosted" not in jobs[j]["needs"]:
+        print(f"{j} does not wait on queue-bin-hosted")
+PY
+}
+
+@test "a pool job reads the run's fronts from the LAN registry and a hosted one an artifact no pool pod uploaded (ar-11352)" {
+  local act="$BATS_TEST_DIRNAME/../../.github/actions/queue-bin/action.yml" t="$BATS_TEST_TMPDIR"
+  run front_routes "$WF" "$act"
+  assert_success
+  assert_output ''
+  # Negative controls: the upload before the fix, on every run.
+  sed "/^        if: needs.image.outputs.lan != 'true' || runner.environment == 'github-hosted'\$/d" "$WF" >"$t/upload.yml"
+  run front_routes "$t/upload.yml" "$act"
+  assert_line 'pool with the registry, 0 hosted shards, pull_request: queue-bin uploads from the pool'
+  # The save before the fix, which skipped a pull request, whose pool jobs then find no copy.
+  sed "s/^\(        if: steps.bin.outputs.cache-hit != 'true'\) && (needs.image.outputs.lan .*/\1 \&\& github.event_name != 'pull_request'/" "$WF" >"$t/save.yml"
+  run front_routes "$t/save.yml" "$act"
+  assert_line 'pool with the registry, 3 hosted shards, pull_request: a self-hosted job reads a copy no job made'
+  refute_output --partial merge_group
+  # No hosted twin on a run with hosted shards.
+  sed "s/ && needs.weights.outputs.hosted != '0' }}\$/ \&\& needs.weights.outputs.hosted == '0' }}/" "$WF" >"$t/twin.yml"
+  run front_routes "$t/twin.yml" "$act"
+  assert_line 'pool with the registry, 3 hosted shards, pull_request: a github-hosted job reads a copy no job made'
+  # An action that sends a hosted shard to the registry.
+  sed "s/ && runner.environment == 'self-hosted'//" "$act" >"$t/action.yml"
+  run front_routes "$WF" "$t/action.yml"
+  assert_line 'pool with the registry, 3 hosted shards, pull_request: a hosted runner reads the LAN registry'
+}
+
+# saved_as <event> <ref>: the save key queue-bin's key step writes there, over a fleet-bin.sh whose key is K
+saved_as() {
+  local d="$BATS_TEST_TMPDIR/keys"
+  mkdir -p "$d/.github/actions/fleet-bin"
+  printf '#!/bin/sh\necho K\n' >"$d/.github/actions/fleet-bin/fleet-bin.sh"
+  chmod +x "$d/.github/actions/fleet-bin/fleet-bin.sh"
+  python3 -I -c 'import sys, yaml
+print(next(s for s in yaml.safe_load(open(sys.argv[1]))["jobs"]["queue-bin"]["steps"] if s.get("id") == "key")["run"])' "$WF" >"$d/step.sh"
+  : >"$d/out"
+  (cd "$d" && GITHUB_EVENT_NAME=$1 GITHUB_REF=$2 GITHUB_RUN_ID=7 GITHUB_OUTPUT="$d/out" bash -e step.sh) || return 1
+  sed -n 's/^save=//p' "$d/out"
+}
+
+@test "only merge_group and main save the fronts under the key other runs read, and the run's pool jobs fetch the key it saved (ar-11352)" {
+  local c
+  for c in 'pull_request refs/pull/9/merge K-run-7' 'workflow_dispatch refs/heads/x K-run-7' \
+    'merge_group refs/heads/gh-readonly-queue/main/pr-9-a K' 'schedule refs/heads/main K' 'workflow_dispatch refs/heads/main K'; do
+    read -r event ref want <<<"$c"
+    run saved_as "$event" "$ref"
+    assert_success
+    assert_output "$want"
+  done
+  # Every caller of the action passes the key queue-bin says its fronts are under.
+  run python3 -I -c 'import sys, yaml
+jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
+print(jobs["queue-bin"]["outputs"]["fronts"])
+for j, v in jobs.items():
+    for s in v.get("steps", []):
+        if s.get("uses") == "./.github/actions/queue-bin":
+            print(j, s.get("with", {}).get("key"), "queue-bin" in v["needs"])' "$WF"
+  assert_line --index 0 "\${{ steps.bin.outputs.cache-hit == 'true' && steps.key.outputs.key || steps.key.outputs.save }}"
+  [ "${#lines[@]}" -ge 6 ] || fail "want five callers: $output"
+  [ "$(grep -c ' ${{ needs.queue-bin.outputs.fronts }} True$' <<<"$output")" -eq $((${#lines[@]} - 1)) ] || fail "a caller passes no key: $output"
 }
 
 # base_step <wf> <id|warn>: the run of queue-bin-base's step with that id, or of the step that warns
