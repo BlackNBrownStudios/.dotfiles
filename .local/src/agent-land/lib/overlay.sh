@@ -163,14 +163,10 @@ overlay_core() {
   if [ ! -x "$kept" ]; then
     build_argv '' cargo build --profile dev --locked --quiet --manifest-path "$crate/Cargo.toml" --bin agent-core
     # fd 4 is the landing's stderr, so build_slot's waiting line shows while it waits; the build's output is kept for fail.
-    out=$({
-      build_slot 2>&4 || { echo "the host's build slot could not be taken"; exit 1; }
-      rc=0
-      CARGO_TARGET_DIR="$ov_dir/target" timeout "$OVERLAY_BUILD_TIMEOUT" "${BUILD_ARGV[@]}" 4>&- 7>&- || rc=$?
-      [ "$rc" -ne 124 ] || echo "timed out after ${OVERLAY_BUILD_TIMEOUT}s"
-      [ "$rc" -eq 0 ] || exit "$rc"
-      cp "$ov_dir/target/debug/agent-core" "$kept.new" && mv -f "$kept.new" "$kept"
-    } 4>&2 2>&1) ||
+    out=$({ build_slot 2>&4 || { echo "the host's build slot could not be taken"; exit 1; }
+      CARGO_TARGET_DIR="$ov_dir/target" timeout "$OVERLAY_BUILD_TIMEOUT" "${BUILD_ARGV[@]}" 4>&- 7>&- ||
+        { rc=$?; [ "$rc" -ne 124 ] || echo "timed out after ${OVERLAY_BUILD_TIMEOUT}s"; exit "$rc"; }
+      cp "$ov_dir/target/debug/agent-core" "$kept.new" && mv -f "$kept.new" "$kept"; } 4>&2 2>&1) ||
       fail overlay "building agent-core at ${1:0:8}: $(lastline "${out:-exit $?}")"
   fi
   out=$(mkdir -p "$crate/target/release" 2>&1 && cp "$kept" "$crate/target/release/agent-core" 2>&1) ||
