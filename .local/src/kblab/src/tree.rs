@@ -74,9 +74,10 @@ impl Backend {
         [&[self.bin][..], self.argv].concat().join(" ")
     }
 
-    /// Whether `leaf` is a row whose `cli` names the command this one runs.
+    /// Whether `leaf` is the row of this noun and verb and its `cli` names the command this one runs.
     fn stands_in_for(&self, leaf: &Leaf) -> bool {
-        matches!(leaf, Leaf::Row(d) if d.cli.contains(&self.runs().as_str()))
+        matches!(leaf, Leaf::Row(d) if (d.noun, d.verb) == (self.noun, self.verb)
+            && d.cli.contains(&self.runs().as_str()))
     }
 
     /// The `key=value` keys of the row this leaf takes the place of: the row's form, refused here,
@@ -84,7 +85,6 @@ impl Backend {
     pub fn row_keys(&self) -> Vec<&'static str> {
         action_table::table()
             .into_iter()
-            .filter(|d| d.noun == self.noun && d.verb == self.verb)
             .filter(|d| self.stands_in_for(&Leaf::Row(*d)))
             .flat_map(|d| d.params.iter().map(|p| p.name))
             .collect()
@@ -733,12 +733,12 @@ mod tests {
             let at: Vec<&str> = t
                 .nouns
                 .iter()
-                .flat_map(|n| n.verbs.iter().map(move |v| (n, v)))
-                .filter(|(n, v)| match &v.leaf {
+                .flat_map(|n| n.verbs.iter())
+                .filter(|v| match &v.leaf {
                     Leaf::Row(r) => r.name == d.name,
-                    Leaf::Backend(b) => n.word == d.noun && b.stands_in_for(&Leaf::Row(d)),
+                    Leaf::Backend(b) => b.stands_in_for(&Leaf::Row(d)),
                 })
-                .map(|(_, v)| v.word.as_str())
+                .map(|v| v.word.as_str())
                 .collect();
             assert_eq!(at.len(), 1, "row {} is at {at:?}", d.name);
         }
