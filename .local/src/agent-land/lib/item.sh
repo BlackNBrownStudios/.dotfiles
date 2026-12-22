@@ -761,8 +761,7 @@ landed_phases() {
 # A phase that opens with a `P<N>` label matches the open line with that label, whatever its words now say; any other
 # matches by prefix. A line ticked already with this PR is a tick too: the item's close ticks the phases it names (fleet
 # plantick.rs). rc 2 when neither matches, nothing changed: a tick that matched nothing answered 0, so the
-# landing said "ticked" over an open box (plesa P99 #6269, ar-10608). A line's row mark (add --plan writes it) is no part
-# of the phase, so both sides are compared without it. PLAN_AWK: that, and the label of a line, "" for none.
+# landing said "ticked" over an open box (plesa P99 #6269, ar-10608). PLAN_AWK: a line without its row mark, and its label.
 PLAN_AWK='function bare(s) { gsub(/ *<!-- row:[a-z][a-z0-9]*-[0-9]+ -->/, "", s); return s } function lab(s) { s = tolower(substr(s, 7)); sub(/[^0-9a-z].*$/, "", s); return s ~ /^p[0-9]+$/ ? s : "" } BEGIN { P = bare(ENVIRON["P"]) }'
 plan_tick() {
   local t rc

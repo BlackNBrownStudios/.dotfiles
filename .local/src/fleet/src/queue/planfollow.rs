@@ -291,10 +291,9 @@ mod tests {
         let f = store(&s, BOTH, "# b\n");
         let two = brief("port the writer (P2)", "2", &f[0], "port the writer");
         let (at, said) = ids(&f, &two, &two);
-        assert_eq!(
-            (at[0].clone(), said.len()),
-            (vec!["ar-9".to_string(), "ar-12".into(), "ar-12".into()], 0)
-        );
+        assert_eq!(at[0], ["ar-9", "ar-12", "ar-12"]);
+        // P2 is both briefs' own; P3 is on the id and in neither brief, so it stays and is said
+        assert_eq!(said, ["unsure"]);
         let rows = Rows {
             epics: "none",
             ours: &two,

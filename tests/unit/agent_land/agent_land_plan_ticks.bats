@@ -40,6 +40,7 @@ phase_item() {
 @test "landed_phases: a phase with no P<n> that carries a row mark reads ticked, before and after its PR is on it (ar-11367)" {
   tick_fixture
   printf '%s\n' '# port' '' 'rows: ab-9' '' '## Phases' '' '- [ ] port the reader <!-- row:ab-1 -->' >"$TP"
+  . "$REPO_ROOT/.local/lib/scratch.sh"   # scratch_mktemp, which the entry sources
   source_untraced "$REPO_ROOT/.local/src/agent-land/agent-land"
   pr=42
   run plan_ticked "$TP" 'port the reader'
