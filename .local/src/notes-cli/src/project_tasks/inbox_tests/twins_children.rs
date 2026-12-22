@@ -1011,8 +1011,8 @@ fn a_parent_with_work_of_its_own_stays_open_when_its_last_child_closes() {
 }
 
 // ar-11104: the row of a red stays open when the rows split off it all close, done or dropped,
-// and closes when its writer reads the red clear. A caused row of another writer closes as any
-// parent does.
+// and closes when its writer reads the red clear. The retro's row and another writer's caused
+// row are no red's, so they close as any parent does.
 #[test]
 fn a_reds_row_outlives_its_split_rows_and_closes_when_the_red_clears() {
     let v = vault(
@@ -1025,9 +1025,11 @@ fn a_reds_row_outlives_its_split_rows_and_closes_when_the_red_clears() {
              - [ ] fix(ui): the pause screen #normal <!-- id:sc-5 -->\n\
              - [ ] fix(ui): pause blinks #normal #of/sc-5 <!-- id:sc-6 -->\n\
              - [ ] fix(ui): a gap in the menu #normal <!-- id:sc-7 cause:scout:gap origin:scout -->\n\
-             - [ ] fix(ui): menu flicker #normal #of/sc-7 <!-- id:sc-8 -->\n",
+             - [ ] fix(ui): menu flicker #normal #of/sc-7 <!-- id:sc-8 -->\n\
+             - [ ] fix(kpi): find why it regressed #high <!-- id:sc-9 cause:kpi:cost origin:fleet-bench -->\n\
+             - [ ] fix(ci): cache the build #high #of/sc-9 <!-- id:sc-10 -->\n",
     );
-    for kid in ["sc-2", "sc-6", "sc-8"] {
+    for kid in ["sc-2", "sc-6", "sc-8", "sc-10"] {
         done(
             &v.p,
             &v.log,
@@ -1049,7 +1051,7 @@ fn a_reds_row_outlives_its_split_rows_and_closes_when_the_red_clears() {
             "{red} closed on a live red: {row}"
         );
     }
-    for (parent, kid) in [("sc-5", "sc-6"), ("sc-7", "sc-8")] {
+    for (parent, kid) in [("sc-5", "sc-6"), ("sc-7", "sc-8"), ("sc-9", "sc-10")] {
         let row = row_of(&v, parent);
         assert!(
             row.starts_with("- [x]") && row.contains(&format!("children: {kid}")),
