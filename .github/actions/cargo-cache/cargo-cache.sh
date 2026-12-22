@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # cargo-cache.sh - the cargo cache of tests.yml's rust job and the notes-bin action, and queue-bin's fleet fronts
-# (.github/actions/fleet-bin), kept in the LAN registry.
+# (.github/actions/fleet-bin), kept in the LAN registry. It also hands notes-bin's and queue-bin-base's binaries to
+# later jobs of the run.
 #
 #   cargo-cache.sh paths                      the cached paths, one a line (actions/cache reads them too)
 #   cargo-cache.sh pick <key> <restore-keys>  tag names on stdin; prints the tag a restore takes and

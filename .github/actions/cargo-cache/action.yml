@@ -9,6 +9,7 @@ description: >-
   ~500 MB cache failed on one stalled 4 MiB GET after the Azure SDK's 100 s timeout, and the job
   compiled cold (ar-5867; home-config apps/actions-runner-controller README, Troubleshooting).
   Inputs name and paths make it another cache: queue-bin keeps the fleet fronts under fleet-bin.
+  notes-bin and queue-bin-base hand their binaries to later jobs of the run that way (ar-11057).
 inputs:
   mode:
     description: restore (the default), lookup (whether the exact key exists, nothing fetched) or save
