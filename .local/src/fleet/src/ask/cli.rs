@@ -742,37 +742,38 @@ mod tests {
         assert_eq!(answer_names_in(&root, &args(&[])).unwrap_err().0, 2);
     }
 
+    /// Every way an ask stands answered, by the id its test names it.
+    fn answered_asks(root: &Path) {
+        let judge = "status: answered\nanswered_by: judge\nanswer: a\n";
+        let by = |who: &str| judge.replace("judge", who);
+        let over = |more: &str| format!("{judge}judge_override: {more}\n");
+        for (id, state) in [
+            ("J", by("judge")),
+            ("kept", over("kept")),
+            ("none", over("none")),
+            ("over", over("b")),
+            ("optnone", over("none\nhuman_answer: none")),
+            ("beside", over("a\nhuman_answer: b\ndelivery_answer: ")),
+            ("agent", by("agent")),
+            ("human", by("human")),
+            ("legacy", "status: answered\nanswer: a\n".into()),
+            (
+                "hold",
+                "status: answered\nanswered_by: hold\nanswer: done\n".into(),
+            ),
+            ("open", "status: pending\n".into()),
+        ] {
+            let text =
+                format!("id: {id}\nquestion: q?\noptions: a|b\noption_notes: go|stop\n{state}");
+            write(&root.join(format!("p/{id}.md")), &text);
+        }
+    }
+
     #[test]
     fn a_decision_is_only_the_humans_and_a_brief_names_who_answered() {
         let s = Scratch::new("ask-decision");
         let root = s.0.join("asks");
-        let ask = |id: &str, more: &str| {
-            write(
-                &root.join(format!("p/{id}.md")),
-                &format!("id: {id}\nquestion: q?\noptions: a|b\noption_notes: go|stop\n{more}"),
-            )
-        };
-        let judge = "status: answered\nanswered_by: judge\nanswer: a\n";
-        ask("J", judge);
-        ask("kept", &format!("{judge}judge_override: kept\n"));
-        ask("none", &format!("{judge}judge_override: none\n"));
-        ask("over", &format!("{judge}judge_override: b\n"));
-        ask(
-            "optnone",
-            &format!("{judge}judge_override: none\nhuman_answer: none\n"),
-        );
-        ask(
-            "beside",
-            &format!("{judge}judge_override: a\nhuman_answer: b\ndelivery_answer: \n"),
-        );
-        ask("agent", &judge.replace("judge", "agent"));
-        ask("human", &judge.replace("judge", "human"));
-        ask("legacy", "status: answered\nanswer: a\n");
-        ask(
-            "hold",
-            "status: answered\nanswered_by: hold\nanswer: done\n",
-        );
-        ask("open", "status: pending\n");
+        answered_asks(&root);
         let plain = |id: &str| decision_in(&root, &args(&[id])).unwrap();
         let brief = |id: &str| decision_in(&root, &args(&[id, "--brief"])).unwrap();
         let told = |who: &str, id: &str, said: &str| {
