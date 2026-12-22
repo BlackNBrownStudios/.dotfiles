@@ -624,9 +624,10 @@ def quarantine_pass(repos, runs_last, t, spent=lambda: False):
 
 def title_pick(repo, titles):
     """-> a read_ledger pick for the lines of <repo> (lowercase owner/name) naming one of <titles> (a
-    run title, or a `needs` workflow file, which the row's path holds): each as the ledger writer escapes it, and raw for a row another writer left unescaped. pending parses only
-    these, a superset of the rows it judges: parsing every run of the repo cost each agent-queue list
-    holding a nightly: item 0.27 CPU-s, 0.35 on razer-laptop (ar-9436)."""
+    run title, or a `needs` workflow file, which the row's path holds): each as the ledger writer
+    escapes it, and raw for a row another writer left unescaped. pending parses only these, a superset
+    of the rows it judges: parsing every run of the repo cost each agent-queue list holding a nightly:
+    item 0.27 CPU-s, 0.35 on razer-laptop (ar-9436)."""
     needles = {json.dumps(t, ensure_ascii=a)[1:-1] for t in titles if isinstance(t, str) and t for a in (True, False)}
     repo_tag = f'"repo":"{repo}"'
     return lambda line: any(n in line for n in needles) and repo_tag in line.lower()
