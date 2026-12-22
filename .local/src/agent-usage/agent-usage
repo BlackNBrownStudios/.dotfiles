@@ -152,15 +152,6 @@ cmd_burn() {
   python3 "$HERE/../../lib/agent-usage-burn.py" "$@"
 }
 
-# --- tokens ----------------------------------------------------------------
-
-# One JSON per day under ~/.agent/token-usage/ joined from claude-recall tool-output and burn;
-# its one-line row; the checks the gateway-errors watch runs.
-# Written nightly by the token-usage step of the agentctl nightly-measure runner. Logic: ../../lib/agent-usage-tokens.py.
-cmd_tokens() {
-  python3 "$HERE/../../lib/agent-usage-tokens.py" "$@"
-}
-
 # --- spend -----------------------------------------------------------------
 
 # spend check <window> <max-usd>: fleet-wide Claude Code cost over the last <window> (one
@@ -369,7 +360,6 @@ case "$sub" in
   wakes)     cmd_wakes "$@" ;;
   burn)      cmd_burn "$@" ;;
   fleet-cost) cmd_burn --fleet-cost --days 1 "$@" ;;
-  tokens)    cmd_tokens "$@" ;;
   spend)     cmd_spend "$@" ;;
   export)    cmd_export "$@" ;;
   langfuse)  cmd_langfuse "$@" ;;
