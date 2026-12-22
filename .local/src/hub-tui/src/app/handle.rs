@@ -72,12 +72,6 @@ impl App {
             self.read_costs();
         }
         self.read_polled(self.tab, true);
-        if self.tab == Tab::Home {
-            self.read_night();
-        }
-        if self.tab.home_reads() {
-            self.read_pipeline();
-        }
         // With no file watch, the board files are only read here.
         if self.watch_failed.is_some() {
             self.boards_changed();
