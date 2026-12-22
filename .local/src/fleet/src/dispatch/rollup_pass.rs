@@ -83,18 +83,7 @@ fn part(p: &Pass, which: &str, since: &str, stamps: &Value) -> Result<Vec<String
             .and_then(|b| rollup::trainee(&String::from_utf8_lossy(&b), since, stamps)),
         "ends" => {
             let day = json::head(since, 10);
-            let r = sys::read(
-                &[
-                    "agent-queue",
-                    "list",
-                    "--json",
-                    "--state",
-                    "done",
-                    "--since",
-                    day,
-                ],
-                None,
-            );
+            let r = sys::queue_read(&["list", "--json", "--state", "done", "--since", day]);
             if !r.ok() {
                 return Err(());
             }

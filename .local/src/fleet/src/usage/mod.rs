@@ -1,5 +1,5 @@
 //! agent-usage's Rust side: what a Claude session cost, in tokens, models, wall time and dollars.
-//! The five verbs in [`VERBS`] run native behind its front; the bash entry keeps the rest, and its
+//! The verbs in [`VERBS`] run native behind its front; the bash entry keeps the rest, and its
 //! header is the one usage text.
 //!
 //! Two sources, and they are not equivalent:
@@ -21,9 +21,13 @@
 
 pub mod backfill;
 pub mod changelog;
+mod check;
+pub mod export;
+pub mod langfuse;
 pub mod registry;
 pub mod requests;
 pub mod session;
+pub mod spend;
 pub mod transcript;
 
 use crate::front::Verb;
@@ -35,6 +39,9 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("rollup", registry::rollup_verb),
     ("changelog", changelog::run),
     ("backfill", backfill::run),
+    ("langfuse", langfuse::run),
+    ("spend", spend::run),
+    ("export", export::run),
 ];
 
 /// agent-usage has no store ops: `store` is a usage error, as any other unknown verb is.

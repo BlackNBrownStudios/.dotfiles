@@ -97,6 +97,11 @@ impl Ask {
         pipe_fields(self.get("options"))
     }
 
+    /// The options its `answer:` names ([`named_options`]); none for an ask with no options or no answer.
+    pub fn answer_names(&self) -> Vec<String> {
+        named_options(self.get("options"), self.get("answer"))
+    }
+
     /// `option_notes:`, pipe-aligned with `options:`.
     pub fn notes(&self) -> Vec<&str> {
         pipe_fields(self.get("option_notes"))

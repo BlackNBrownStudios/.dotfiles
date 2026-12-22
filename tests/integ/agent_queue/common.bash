@@ -22,12 +22,17 @@ setup() {
     trackers: {"game": {names: ["g2"]}, "level": {repo: "game", path: "Assets/Level", code: "lv"}, "arena": {repo: "game", path: "Assets/Arena/", code: "ar"},
       "notes": {repo: null}, "app": {}, "tools": {owner: "cockpit"}, "cockpit": {repo: "tools"},
       "elsewhere": {repo: "app", code: "el"}}}' > "$AGENT_QUEUE_PROJECT_MAP"
-  # A plan item starts its session through fleet-dispatch: a recording stub, never the real one.
-  printf '#!/usr/bin/env bash\necho "fleet-dispatch $*" >> "$NOTES_FIXTURE/calls.log"\nexit "${FD_EXIT:-0}"\n' > "$SANDBOX/bin/fleet-dispatch"
-  chmod +x "$SANDBOX/bin/fleet-dispatch"
   # The caller's Claude session stamps items and decides mine: a test sets it, never inherits it.
   unset CLAUDE_CODE_SESSION_ID
 }
+
+# asked: what the queue has asked dispatch to do and dispatch has not taken yet, a line an event with spaces for its tabs
+# (fleet src/queue/events.rs). assert_asked <line> wants that whole line, refute_asked <words> no line holding them.
+asked() { cat "$AGENT_QUEUE_DIR"/events/* 2>/dev/null | tr '\t' ' '; }
+assert_asked() { local a; a=$(asked); grep -qxF -- "$1" <<<"$a" || fail "not asked: $1; asked: $a"; }
+# served: dispatch took what was asked.
+served() { rm -f -- "$AGENT_QUEUE_DIR"/events/*; }
+refute_asked() { ! asked | grep -F -- "$1" || fail "asked: $1"; }
 
 # The file is a redirect, not an operand: awk reads stdin for an empty one, which hangs a local run (ar-3455).
 field() { awk -v k="$2: " '$0 == "---" { exit } index($0, k) == 1 { print substr($0, length(k) + 1) }' <"$1"; }

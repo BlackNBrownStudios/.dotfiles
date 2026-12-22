@@ -611,6 +611,22 @@ seed_live() {
     sessions: [range($n) | {target: "old/s:\(.)", bucket: "WORKING"}]}' > "$XDG_STATE_HOME/fleet/state.json"
 }
 
+@test "a state write whose rows get no close verdict keeps the old document, as with a front older than this bash" {
+  seed_live 2
+  CACHE="$BATS_TEST_TMPDIR/cache"; mkdir -p "$CACHE"; : > "$CACHE/eta"
+  sess_store() {
+    case "$1" in
+      json-rows) cat ;;
+      close-verdict) return 64 ;;
+      *) "$SESSIONS_BIN/fleet-sessions" store "$@" ;;
+    esac
+  }
+  run write_state "$(date +%s)" '{"bucket":"WORKING"}'
+  assert_failure
+  assert_output --partial "kept"
+  [ "$(jq '.sessions | length' "$XDG_STATE_HOME/fleet/state.json")" = 2 ]
+}
+
 @test "a state write wakes a fleet-dispatch kick when it lowers the live count, tick and --write alike, and only then (ar-5046)" {
   export FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
   local wake="$FLEET_DISPATCH_DIR/.wake"
