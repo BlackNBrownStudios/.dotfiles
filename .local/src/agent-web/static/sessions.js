@@ -35,7 +35,7 @@ function snapLine() {
 }
 // One header line per part with something to act on (hub_core::capacity::Part, `quiet` false): a
 // held dispatch, a stuck shepherd, a stopped or unread timer. A quiet part is left out: the live
-// count is the table's own chip, a timer that is on says nothing. A part with an action (a stopped
+// split asks for nothing, a timer that is on says nothing. A part with an action (a stopped
 // timer's Reload) carries its action-table row and the confirm's words; its bar is keyed by the
 // part's place, since its text moves with the timer's last run.
 function capPart(p, i) {
@@ -48,7 +48,7 @@ function sessionsHead() {
   const c = sst.cap;
   const line = c ? c.parts.map(capPart).join("") : '<div class="capline muted">Reading capacity.</div>';
   const bad = [sst.capErr, sst.snapErr, ...(sst.data?.errors || []), ...(c?.errors || [])];
-  const unlinked = c && c.unlinked ? `<div class="capline muted">${c.unlinked} of ${c.live} live sessions have no queue item <button class="btn sm" data-unlinked>Show</button></div>` : "";
+  const unlinked = c && c.unlinked ? `<div class="capline muted">${c.unlinked} ${c.unlinked === 1 ? "session has" : "sessions have"} no queue item <button class="btn sm" data-unlinked>Show</button></div>` : "";
   return `${line}${unlinked}` + snapLine() + errPanels(bad);
 }
 
