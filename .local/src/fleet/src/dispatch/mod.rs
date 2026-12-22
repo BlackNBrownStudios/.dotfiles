@@ -11,6 +11,8 @@ pub mod active;
 pub mod adopt;
 pub mod board;
 pub mod canary;
+#[cfg(feature = "front")]
+pub mod candidates;
 pub mod cli;
 #[cfg(feature = "front")]
 pub mod covered;

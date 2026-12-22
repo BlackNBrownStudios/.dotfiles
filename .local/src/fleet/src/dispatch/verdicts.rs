@@ -11,9 +11,8 @@
 //! judge-rows --rows FILE --call ID --rules JSON --caps JSON --policy SIG < reply
 //!                                        the verdict lines the judge's reply yields for the rows of FILE (verdicts.sh)
 //! verdict-errors --reason R --call ID --policy SIG < rows   an error verdict line for each row (verdicts.sh)
-//! auth-words-only --skip ERE --authpr ERE < text   exit 0 when the text names a tier-3 skip word and each it names is an auth word, else 1 (verdicts.sh)
 
-use super::op::{self, json_of, lines, text_out, Ops};
+use super::op::{json_of, lines, text_out, Ops};
 use crate::call::{emit, need, Call};
 use crate::clock;
 use crate::ere::Ere;
@@ -296,10 +295,6 @@ pub(crate) const OPS: &Ops = &[
         0,
         |c| lines(errors(&c.stdin_text()?, need(c, "--reason")?, &stamp(c)?)),
     ),
-    ("auth-words-only", &["--skip", "--authpr"], 0, |c| {
-        let (skip, authpr) = (need(c, "--skip")?, need(c, "--authpr")?);
-        Ok(op::verdict(auth_words_only(&c.stdin_text()?, skip, authpr)))
-    }),
 ];
 
 /// auth_words_only: the text names a DISPATCH_T3_SKIP_WORDS word (`skip`, matched without case as
