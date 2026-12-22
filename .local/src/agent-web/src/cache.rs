@@ -308,6 +308,12 @@ where
     T: Send + Sync + 'static,
     K: PartialEq + Send + Sync + 'static,
 {
+    /// Whether the kept read `k` may answer a request for `key` (`never_older_than`).
+    fn answers(&self, k: &Kept<T, K>, key: &K) -> bool {
+        let young = |max| k.settled && k.at.elapsed() < max;
+        k.key == *key && self.max_age.is_none_or(young)
+    }
+
     /// The read kept for `key`: answered at once, refreshed behind when stale. With nothing kept
     /// for `key`, `read` is awaited and an Ok answer kept. An Err is handed back and not kept.
     pub async fn get<E: Debug + Send + 'static>(
@@ -332,11 +338,7 @@ where
         let now_cleared = inner.cleared.load(Ordering::SeqCst);
         let ttl = Duration::from_secs(TTL_SECS);
         // A write since the kept read (`clear`) makes it stale too, so a reader never waits on one.
-        let usable = |k: &&Kept<T, K>| {
-            let young = |max| k.settled && k.at.elapsed() < max;
-            k.key == key && self.max_age.is_none_or(young)
-        };
-        if let Some(k) = kept.as_ref().filter(usable) {
+        if let Some(k) = kept.as_ref().filter(|k| self.answers(k, &key)) {
             let value = k.value.clone();
             let (age, no_event) = (k.at.elapsed(), k.as_of == now_as_of);
             // An event inside the floor is refreshed once the floor ends, so its `ready` still
