@@ -14,7 +14,7 @@ use agent_core::account::env_of;
 use agent_core::files::{flock_within, Mode};
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 /// Seconds between two looks at a pane or the registry: the default of `CLAUDE_ACCT_POLL`.
@@ -143,19 +143,14 @@ pub fn has_window(server: &str, session: &str, window: &str) -> bool {
 
 // --- the shared bash libs, each run as a program ---------------------------------------
 
-/// `bash <lib> <args>...`, its stdin closed.
+/// `bash <lib> <args>...`, its stdin closed and its stderr the caller's.
 fn program(lib: &Path, args: &[&str]) -> Command {
     let mut c = Command::new("bash");
-    c.arg(lib).args(args).stdin(Stdio::null());
+    c.arg(lib)
+        .args(args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::inherit());
     c
-}
-
-/// What the program printed, less trailing newlines; `None` when it failed or could not start.
-fn program_out(cmd: &mut Command) -> Option<String> {
-    let out: Output = crate::output(cmd.stderr(Stdio::inherit())).ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let text = text.trim_end_matches('\n').to_string();
-    out.status.success().then_some(text)
 }
 
 /// Take the pane out of any tmux mode before keys are typed into it (tmux-pane.sh in the shared
@@ -167,7 +162,7 @@ pub fn leave_mode(libs: &Path, server: &str, pane: &str) -> bool {
 
 /// Every tmux server there is, one name a line (tmux-servers.sh in the shared bash `libs` dir).
 pub fn tmux_servers(libs: &Path) -> Vec<String> {
-    program_out(&mut program(&libs.join("tmux-servers.sh"), &["all"]))
+    stdout_of(&mut program(&libs.join("tmux-servers.sh"), &["all"]))
         .map(|o| o.lines().map(str::to_string).collect())
         .unwrap_or_default()
 }
@@ -197,7 +192,7 @@ pub fn launch_env(env: &Env, cwd: &str, item: &str) -> String {
     }
     let got = f
         .is_file()
-        .then(|| program_out(program(&f, &["launch-env", cwd]).env("AGENT_QUEUE_ITEM", item)))
+        .then(|| stdout_of(program(&f, &["launch-env", cwd]).env("AGENT_QUEUE_ITEM", item)))
         .flatten();
     match got {
         Some(e) => out.push_str(&e),

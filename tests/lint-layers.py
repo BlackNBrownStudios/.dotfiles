@@ -15,8 +15,9 @@ bash call edges to. A tool's Rust is the module its `module <tool> <dir>` line n
   `cmd_or("BENCH_X_CMD", "agent-queue")`); only a
   tool with a `module` line counts, as only those are built from the crate. Any direction fails: a tool in the crate calls the code, and up a layer it is the import
   above by another road. A `spawn <from> <to> <max> <row>` line holds the known ones.
-- sourced: a string literal that sources a file (`. "$1"`, `source "$1"`) at its start or after `;`, `&`, `|`, `{`
-  or `(`: the Rust running a bash lib's function. A `sourced <tool> <max> <row>` line holds the known ones.
+- sourced: a string literal that sources a file (`. "$1"`, `source ~/x.sh`, `. {lib};` in a `format!`) where a shell
+  command starts (its start, a new line, after `;`, `&`, `|`, `{`, `(`, `then`, `do` or `else`): the Rust running a
+  bash lib's function. A `sourced <tool> <max> <row>` line holds the known ones.
 
 With --base <ref> the conf is the base's, which the head may only tighten (`stricter`), so a PR cannot loosen its own
 check; a spawn or sourced line counts only once the base names its kind on a `ratchet` line. Why: once each tool is
@@ -80,7 +81,9 @@ def imports(code):
 
 
 SPAWN_AT = re.compile(r'(?:Command\s*::\s*new\s*\(|\[|\.join\s*\()$')
-SOURCES = re.compile(r'(?:^|[;&|{(]\s*)(?:\.|source)\s+\\?"?\$')
+# A `{}` operand counts only when a shell separator follows it: `". {age} ago"` is prose.
+SOURCES = re.compile(r'(?:^|\\n|[\n;&|{(]|\b(?:then|do|else)\b)\s*(?:\.|source)\s+\\?["\']?'
+                     r'(?:[$~/]|\{[^}]*\}\\?["\']?\s*(?:[;&|\n]|\\n))')
 CMD_KEY = re.compile(r'"[A-Z][A-Z0-9_]*_CMD"\s*,\s*$')  # the default after an env name: ("X_CMD", "<cmd>")
 TIMEOUT = re.compile(r'^timeout\s+\S+\s+')
 TEST_MOD = re.compile(r'#\[cfg\(test\)\]\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*([;{])')
@@ -233,9 +236,10 @@ def planted_controls():
     """The planted controls. Imports: an upward one, one inside a multi-line group, and a cap overrun each fail.
     Spawns: a `Command::new`, an argv array's first word and a bin-dir `.join` of another tool's binary each fail, so
     does a `("X_CMD", "timeout <n> <tool> ...")` command default, and
-    so does a cap overrun. Sourced libs: a raw and an escaped `. "$1"` each fail. The same tree passes with them
+    so does a cap overrun. Sourced libs: a raw and an escaped `. "$1"`, one on its own line, one after `then`, a
+    literal path and a `. {} &&` each fail. The same tree passes with them
     blanked into comments and strings, a sideways and a downward import, a tool's own name, a tool name as data, in
-    a later argv slot or after an env name that is no `_CMD`, a non-tool command default, a `jq . "$1"`, and edges in a `#[cfg(test)] mod` block or file. Against a base, a head conf
+    a later argv slot or after an env name that is no `_CMD`, a non-tool command default, a `jq . "$1"`, a `. {age} ago`, and edges in a `#[cfg(test)] mod` block or file. Against a base, a head conf
     that drops the importer's module line, moves the imported tool down a layer, raises a max or drops the ratchet line
     still fails its planted edge, and a head adding the spawn kind with its debt passes over a base without it."""
     conf = ('layer 1 agent-queue fleet-store\nlayer 2 agent-ask claude-acct\nlayer 3 fleet-bench\n'
@@ -246,7 +250,7 @@ def planted_controls():
              'const R: &str = r#"crate::bench"#;\nconst C: char = \'"\';\n/* crate::bench /* nested */ crate::acct */\n',
              'queue/own.rs': 'fn s() { Command::new("agent-queue"); if t == "agent-ask" {} let w = ["--by", "fleet-bench"];\n'
              '    // Command::new("claude-acct")\n    let j = "jq -r . \\"$1\\""; let d = cmd_or("Q_CMD", "notes board");\n'
-             '    let n = ("Q_NAME", "agent-ask list"); }\n',
+             '    let n = ("Q_NAME", "agent-ask list"); s += &format!(". {age} ago"); }\n',
              'ask/b.rs': 'use crate::{clock, acct::x};\nuse crate::queue::y;\n',
              'ask/mod.rs': '#[cfg(test)]\nmod tests;\n', 'ask/tests.rs': 'fn t() { Command::new("agent-queue"); }\n',
              'store/mod.rs': 'use crate::queue::item;\n',
@@ -263,6 +267,10 @@ def planted_controls():
                'spawn-default': ({'store/d.rs': 'const D: &[(&str, &str)] = &[\n    (\n        "STORE_X_CMD",\n        "timeout 9 agent-ask list",\n    ),\n];\n'}, 'fleet-store runs agent-ask'),
                'spawn-cap': ({'acct/s.rs': 'fn s() { Command::new("agent-queue"); }\n'}, 'claude-acct runs agent-queue'),
                'sourced': ({'ask/so.rs': 'const S: &str = r#"set -u; . "$1" && f"#;\n'}, 'agent-ask sources'),
+               'sourced-line': ({'ask/so.rs': 'const S: &str = "set -u\\n. \\"$1\\"";\n'}, 'agent-ask sources'),
+               'sourced-then': ({'ask/so.rs': 'const S: &str = r#"if x; then . "$1"; fi"#;\n'}, 'agent-ask sources'),
+               'sourced-path': ({'acct/so.rs': 'const S: &str = ". ~/.config/x.sh && f";\n'}, 'claude-acct sources'),
+               'sourced-format': ({'acct/so.rs': 'fn s() { format!(". {} && f", p); }\n'}, 'claude-acct sources'),
                'sourced-escaped': ({'acct/so.rs': 'fn s() { format!(". \\"$1\\" && {f}"); }\n'}, 'claude-acct sources')}
     loosened = {'no-module': ('up', conf.replace('module agent-queue queue\n', '')),
                 'layer-down': ('up', conf.replace('layer 3 fleet-bench', 'layer 1 fleet-bench')),

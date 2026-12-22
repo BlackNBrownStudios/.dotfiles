@@ -161,7 +161,7 @@ pub fn plain(words: &[&str]) -> Ran {
     run(words, &Opt::default())
 }
 
-/// Run the shared bash file `rel` (`lib/mem0.sh`, `bin/fleet-host-run`, under this checkout's
+/// Run the shared bash file `rel` (`lib/mem0.sh`, `bin/fleet-host-panel`, under this checkout's
 /// `.local`) as a program, so what stays bash keeps one home.
 pub fn shared(rel: &str, args: &[&str], o: &Opt) -> Ran {
     let file = match crate::front::local() {
