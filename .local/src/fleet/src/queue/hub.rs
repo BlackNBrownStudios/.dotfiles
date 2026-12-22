@@ -86,6 +86,15 @@ pub fn run(args: &[String]) -> Option<Result<String, String>> {
     if !runs(args) {
         return None;
     }
+    // A test's stub is a program, so this call swaps nothing of the process's own.
+    if crate::kept::stub(super::TOOL.name).is_some() {
+        let words: Vec<&str> = args.iter().map(String::as_str).collect();
+        let r = super::TOOL.call(&words).run();
+        return Some(match r.rc {
+            0 => Ok(r.out),
+            _ => Err(r.err.trim_end().to_string()),
+        });
+    }
     let verb: fn(&[String]) -> i32 = match args[0].as_str() {
         "list" => super::lists::list,
         "stats" => super::stats::stats,

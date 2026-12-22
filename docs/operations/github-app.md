@@ -53,7 +53,7 @@ The hour the budget ran out (2026-11-13 05:35Z to 06:35Z, 4,651 calls, all on th
 | playground gate pollers (`gate-line.py`, `ci-gate.sh`, run as `bash`) | 2,021 | `test.yml` runs per branch 409, `pulls/N` 387, issue events 410, `landing-slot` 145, runs lists 167 |
 | `schedules-sync` | 628 | run reads for the Builds section, already conditional (ETag) |
 | `ci-failures.py` | 336 | annotations, jobs and logs of finished runs |
-| `fleet-sessions` | 300 | 287 of them `repo view` for the default branch, now kept an hour (`FLEET_BASE_TTL`) |
+| `fleet-sessions` | 300 | 287 of them `repo view` for the default branch, now kept an hour |
 | `gh-run-wait` | 202 | one `run view` a minute per waiting session |
 
 The gate pollers are the largest and are not deferrable: a tournament gate is a decision. Cutting them is queued as its own item in the playground repo.

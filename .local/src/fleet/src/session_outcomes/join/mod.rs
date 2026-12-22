@@ -60,7 +60,10 @@ struct StoreKeys {
 impl StoreKeys {
     /// A missing map maps nothing; one that cannot be read is refused.
     fn load(map: &Path) -> Result<StoreKeys, String> {
-        let unread = || format!("{} is no project map", map.display());
+        let unread = || {
+            let map = map.display();
+            format!("could not read the Forgejo host and aliases from {map}")
+        };
         let host = store_host_read(map).ok_or_else(unread)?;
         if host.is_empty() {
             return Ok(StoreKeys {

@@ -36,7 +36,7 @@ PR_OPTS = {"--state", "--since", "--branch"}
 RED = FAILED + ("cancelled", "action_required", "startup_failure")  # pr-ci.sh's red_re
 # pr_checks' raw-line pick: every sha a ledger line names, nested ones too, so the pick is a superset.
 SHA_RE = re.compile(r'"sha":\s*"([^"]+)"')
-# so_pr_index's revert word: "revert-safe" is not one, and "reverted in #N" names the reverter.
+# A revert word: "revert-safe" is not one, and "reverted in #N" names the reverter.
 REVERT_RE = r"(?i)\brevert(s|ed|ing)?(?![-\w])(?!\s+(in|by)\b)"
 
 
@@ -63,7 +63,7 @@ REVERT_REFS_RE = r'[\s:]*(?:"[^"\n]*"|(?:(?i:prs?)\s+)?[\w./-]*#[0-9]+(?:\s*(?:,
 
 
 def revert_of(title, body):
-    """What a PR's title and body say it reverts, parsed once here for so_pr_index: {title (the
+    """What a PR's title and body say it reverts, parsed once here for session outcomes' PR index: {title (the
     `Revert "<title>"` button's), prs (each `#N` that directly follows a revert word, REVERT_REFS_RE),
     shas ("This reverts commit <sha>")}, or None when no revert word appears."""
     text = f"{title or ''}\n{body or ''}"

@@ -83,25 +83,21 @@ dispatch_lines() { grep -oE '^DISPATCH_[A-Z0-9_]+' "$1" | grep -vxF -f <(tr ' ' 
   assert_failure
 }
 
-@test "the json confs are marked json, and kinds.json has no registry row: its file is the one home of each kind's switch" {
-  [ "$(jq -r '[.confs.classes.json, .confs.workers.json] | map(tostring) | join(" ")' "$REG")" = "true true" ]
-  run jq -r '[.settings[] | select(.conf == "kinds" or (.key | startswith("kinds.") or startswith("human.")))] | length' "$REG"
+@test "classes.json is marked json, and kinds.json and workers.json have no registry row: each file is the one home of its values" {
+  [ "$(jq -r '.confs.classes.json' "$REG")" = true ]
+  run jq -r '[.settings[] | select((.conf | IN("kinds", "workers")) or (.key | startswith("kinds.") or startswith("workers.") or startswith("human.")))] | length' "$REG"
   assert_output 0
-  [ "$(jq -r '.confs | has("kinds")' "$REG")" = false ]
+  [ "$(jq -r '.confs | has("kinds") or has("workers")' "$REG")" = false ]
 }
 
-# classes.json: its top-level numbers and, per class, share and (where the class has one) min_live; workers.json:
-# each worker's max_tier. A row's `path` names the element, an array's by its `name`.
+# classes.json: its top-level numbers and, per class, share and (where the class has one) min_live. A row's `path` names the element, an array's by its `name`.
 classes_keys() {
-  jq -r '"classes.on", "classes.window_days", "classes.starve_days",
+  jq -r '"classes.on", "classes.window_days",
     (.classes[] | .name as $n | "classes.\($n).share", (select(.min_live != null) | "classes.\($n).min_live"))' "$REPO_ROOT/.config/fleet-dispatch/classes.json" | sort
 }
 
-@test "every class of classes.json has its share row (and min_live row when it sets one), every worker its max_tier row, and no row is left over" {
+@test "every class of classes.json has its share row (and min_live row when it sets one), and no row is left over" {
   run diff <(classes_keys) <(jq -r '.settings[] | select(.conf == "classes") | .key' "$REG" | sort)
-  assert_success
-  run diff <(jq -r 'to_entries[] | select(.value.max_tier != null) | "workers.\(.key).max_tier"' "$REPO_ROOT/.config/fleet-dispatch/workers.json" | sort) \
-    <(jq -r '.settings[] | select(.conf == "workers") | .key' "$REG" | sort)
   assert_success
   # a per-class row names its path, which is its key
   run jq -r '.settings[] | select(.conf == "classes" and (.key | split(".") | length) == 3) | select(.path != .key) | "\(.key): path \(.path)"' "$REG"
@@ -169,8 +165,8 @@ classes_keys() {
     export AGENTCTL_CONF_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" AGENTCTL_KPI_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl" DISPATCH_CONF="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents/fleet-dispatch.conf"
     export MODEL_LANE_YAML="$SETTINGS_PRIVATE_REPO/.claude/skills/ops/model-lane/lanes.yaml"
   else runner_confs=0; fi
-  # classes.* and workers.* read the repo's own files, not the sandbox's tier3-only classes copy
-  export DISPATCH_CLASSES="$REPO_ROOT/.config/fleet-dispatch/classes.json" DISPATCH_WORKERS="$REPO_ROOT/.config/fleet-dispatch/workers.json"
+  # classes.* reads the repo's own file, not the sandbox's tier3-only classes copy
+  export DISPATCH_CLASSES="$REPO_ROOT/.config/fleet-dispatch/classes.json"
   while IFS= read -r k; do
     # the kpi conf (the KPI thresholds file) and the model conf (model-lane's lanes.yaml) are private too
     [[ "$runner_confs" == 1 || ( "$k" != runner.* && ! "$(jq -r --arg k "$k" '.settings[] | select(.key == $k) | .conf // ""' "$REG")" =~ ^(kpi|model)$ ) ]] || continue
