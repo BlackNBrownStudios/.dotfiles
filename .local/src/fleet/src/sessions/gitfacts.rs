@@ -973,8 +973,14 @@ mod tests {
         assert_eq!(pr_for_head(&p, &s.dir, "slot", "5", &gone, "", ""), None);
     }
 
-    /// Holds fleet-worker-panel.sh, whose dirty_paths and unlanded_files git_facts sources.
-    const LIB_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib");
+    /// The folder of fleet-worker-panel.sh, whose dirty_paths and unlanded_files git_facts sources.
+    fn lib_dir() -> &'static str {
+        const PANEL: &str = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../lib/fleet-worker-panel.sh"
+        );
+        PANEL.rsplit_once('/').unwrap().0
+    }
 
     /// A worker's `git` read as fleet-worker-panel.sh's wp_git writes it, on branch feat/x.
     fn worker_row(main: &str, origin: &str, head: &str, unpushed: u32) -> String {
@@ -1171,7 +1177,7 @@ mod tests {
         let sync = super::super::fills::tests::sync(&s.0, "exit 3");
         let p = Pass {
             main_cache: main,
-            lib_dir: LIB_DIR,
+            lib_dir: lib_dir(),
             ..super::super::fills::tests::pass(cache, &sync)
         };
         super::super::git::tests::seed_forge(cache, &wt, "forgejo fj.example/o/r");
@@ -1239,7 +1245,7 @@ mod tests {
         let sync = super::super::fills::tests::sync(&s.0, "exit 3");
         let p = Pass {
             main_cache: main,
-            lib_dir: LIB_DIR,
+            lib_dir: lib_dir(),
             ..super::super::fills::tests::pass(cache, &sync)
         };
         std::fs::write(runs::prs_key(&sm, cache).unwrap(), "").unwrap();
