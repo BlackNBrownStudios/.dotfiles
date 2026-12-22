@@ -688,6 +688,9 @@ fn the_glance_serves_its_head_and_waiting_lines_as_strings() {
     // agent-web's one row: the jobs and the runners, nothing the page's tables repeat (ar-11133).
     assert_eq!(
         json["line"]["text"],
-        format!("1 running, 2 waiting (oldest 15m), {} runners up", g.up_line())
+        format!(
+            "1 running, 2 waiting (oldest 15m), {} runners up",
+            g.up_line()
+        )
     );
 }
