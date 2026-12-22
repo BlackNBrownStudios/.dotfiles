@@ -69,6 +69,8 @@ TTL_S="${FLEET_LEASE_TTL_S:-300}"
 # A holder this far from expiry passes the gate with no network call.
 MARGIN_S=60
 LOCK_WAIT_S=30
+# The most lines lease.git/shallow may hold before renew removes the repo (drop_cache).
+SHALLOW_MAX="${FLEET_LEASE_SHALLOW_MAX:-32}" # mechanism: a cache reset size, about 1.7 KB of shallow lines a call; the env form lets a test shrink it
 # The persistent singleton units the renewer starts on the holder and stops elsewhere, besides each
 # KIND=persistent singleton agentctl lane (agentctl@<name>.service). Only an enabled one is started.
 UNITS="${FLEET_LEASE_UNITS:-agent-web.service}"
@@ -168,6 +170,18 @@ lacks() {
   out=$("$NODE" tools 2>&1) && return 0
   printf '%s\n' "${out%%$'\n'*}"
   [ -n "$out" ] || echo "fleet-node tools failed"
+}
+
+# drop_cache: remove lease.git once its shallow list passes SHALLOW_MAX lines; the next fetch makes it again.
+# It only caches tips the remotes hold, and each fetch --depth=1 of a tip another machine wrote adds a line that
+# every later fetch and push uploads: razer-laptop's 13,763 lines (about 700 KB a call) made its renewals
+# overrun and the pinned lease lapse (2026-12-21, ar-11146). Renamed aside before the rm: a half-removed lease.git
+# is no repo, so `git -C` there would find the store above it.
+drop_cache() {
+  local n=0
+  [ ! -f "$LDIR/shallow" ] || n=$(wc -l < "$LDIR/shallow")
+  [ "$n" -gt "$SHALLOW_MAX" ] || return 0
+  rm -rf "${LDIR:?}.old" && mv "$LDIR" "$LDIR.old" && rm -rf "$LDIR.old"
 }
 
 # url_of <remote> -> its URL: store.env's, else the store clone's own.
@@ -492,7 +506,9 @@ renew_one() {
 # cmd_renew: every lease, one lock, so the timer and a gate never race each other.
 cmd_renew() {
   local l
-  if [ -f "$(store_peer_file)" ] && [ ! -f "$NOLEASE" ]; then lock || exit 0; fi
+  # A no-lease peer locks too: it reads the lease into lease.git, which drop_cache may remove.
+  if [ -f "$(store_peer_file)" ]; then lock || exit 0; fi
+  drop_cache
   for l in $LEASES; do
     use_lease "$l"
     renew_one
@@ -601,6 +617,7 @@ cmd_pin() {
   load_conf
   url_of origin >/dev/null || die "the store has no origin remote, so no pin can be written"
   exp=$(( $(now) + TTL_S )) PIN_BY=$ME
+  lock || :   # keeps the timer's drop_cache out; past LOCK_WAIT_S the human's pin still writes, never refused
   take_on origin "$exp" over "$to"; rc=$?
   [ "$rc" = 0 ] || die "origin did not take the pin (take_on rc $rc): fleet-lease status --lease $NAME"
   old=${PREV:-}
@@ -614,6 +631,7 @@ cmd_pin() {
   # shellcheck source=../lib/fleet-hosts.sh
   . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/fleet-hosts.sh"
   hosts=("$old"); [ "$to" = "$old" ] || hosts+=("$to")
+  exec 8>&-   # each renew below takes the lock itself
   for h in "${hosts[@]}"; do
     [ -n "$h" ] && [ "$h" != - ] || continue
     # This machine runs this script itself, the one that wrote the pin, never another fleet-lease on PATH.
