@@ -823,6 +823,22 @@ echo "$2: room"; exit 0
   assert_failure 2
 }
 
+# The week's titles went to jq as one --arg: past 128 KB it never started, and every top-up from 2026-12-18 to 12-21 queued no cell (ar-9760).
+@test "canary ablate: a week of titles past the 128 KB argument cap still queues the due cells and holds the queued one" {
+  canary_fixture
+  week=$(date -d "@$T0" +%Gw%V)
+  export BENCH_CANARY_ABLATION="$SANDBOX/ablation.json" BENCH_CANARY_LANES="$SANDBOX/no-lanes" BENCH_ROOM_CMD=room-stub
+  printf '#!/usr/bin/env bash\necho room\n' > "$SANDBOX/bin/room-stub"; chmod +x "$SANDBOX/bin/room-stub"
+  echo '{"tasks":["greet"],"reps":1,"min_gain_pts":10}' > "$BENCH_CANARY_ABLATION"
+  jq -nc --arg w "$week" '{slug: "held", title: "check(canary): greet \($w) claude#full"}, (range(3000) | {slug: "other-item-\(.)", title: "fix(other): a queue item of the last ten days, number \(.)"})' > "$CQ/window.json"
+  [ "$(jq -r '.title, .slug' "$CQ/window.json" | wc -c)" -gt 131072 ] || fail "the fixture never passed the argument cap"
+  run "$SUBJECT_TRIAGE" canary queue --max 9
+  assert_success
+  refute_output --partial 'no ablation cell is queued'
+  assert_line "fleet-bench: canary: 2 queued for $week (ablation)"
+  assert_equal "$(cd "$CQ" && ls canary-*.json | LC_ALL=C sort | tr '\n' ' ')" "canary-greet-$week-claude-dom.json canary-greet-$week-claude-min.json canary-greet-$week.json "
+}
+
 @test "canary ablate: a queued cell survives the week rollover and a later week's top-up queues only still-missing cells" {
   canary_fixture
   week=$(date -d "@$T0" +%Gw%V)

@@ -3,7 +3,10 @@
 //! the pane taken or opened, and the one pass left on the pass server.
 
 use super::{ledger, routes, sys, Ctx};
-use crate::acct::accounts::{env_set, which};
+use crate::acct::{
+    self,
+    accounts::{env_set, which},
+};
 use crate::json::Value;
 use agent_core::conf::shell_quote;
 use agent_core::session::home;
@@ -65,21 +68,14 @@ fn prompt(ctx: &Ctx, skill: &str, due: &str, hand: Option<&Path>) -> String {
 /// once, at normal: room's own last line names that account and how far past its pace it is.
 fn pass_account(ctx: &Ctx) -> String {
     let noroom = ctx.ledger.join(".noroom");
-    let mut c = sys::cmd(&["claude-acct", "room"]);
-    let o = crate::output(&mut c);
-    if let Ok(o) = &o {
-        if o.status.success() {
-            let _ = std::fs::remove_file(&noroom);
-            return String::from_utf8_lossy(&o.stdout)
-                .trim_end_matches('\n')
-                .to_string();
-        }
+    let room = acct::TOOL.call(&["room"]).run();
+    if room.rc == 0 {
+        let _ = std::fs::remove_file(&noroom);
+        return room.out.trim_end_matches('\n').to_string();
     }
     if !noroom.exists() {
         let _ = std::fs::write(&noroom, "");
-        let err = o.map(|o| String::from_utf8_lossy(&o.stderr).into_owned());
-        let err = err.unwrap_or_default();
-        let last = err.trim_end_matches('\n').lines().last().unwrap_or("");
+        let last = room.err.trim_end_matches('\n').lines().last().unwrap_or("");
         let why = last.strip_prefix("claude-acct: ").unwrap_or(last);
         let mut body =
             "Passes keep running on the closest account and dispatch starts nothing new."
@@ -91,7 +87,7 @@ fn pass_account(ctx: &Ctx) -> String {
         let title = "No account has room for new starts";
         sys::page(&["-p", "normal", "-t", title, &body]);
     }
-    sys::run(sys::cmd(&["claude-acct", "pick"])).out
+    sys::tool(acct::TOOL.call(&["pick"])).out
 }
 
 /// The model this pass runs on: CANARY_MODEL on every CANARY_EVERY-th pass (counted by
@@ -389,8 +385,8 @@ fn wait_ready(ctx: &Ctx, pane: &str) {
                 return;
             }
         };
-    let trust = ["claude-acct", "trust", &ctx.server, pane, &ready];
-    if !ready.is_empty() && sys::quiet(sys::cmd(&trust)) != 0 {
+    let trust = acct::TOOL.call(&["trust", &ctx.server, pane, &ready]);
+    if !ready.is_empty() && trust.run().rc != 0 {
         eprintln!(
             "{}: claude did not show \"{ready}\"; look at the pane: {}",
             ctx.name,

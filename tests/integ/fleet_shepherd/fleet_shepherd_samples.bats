@@ -997,6 +997,34 @@ prrow() { crow 1 WORKING keep "$(jq -c -n --argjson x "${1:-{\}}" \
   [ ! -s "$HOME/park.calls" ]
 }
 
+@test "with no stub in their place the queue, account and ask verbs run in the shepherd's own process on the real stores, and it spawns none of the three (ar-11087)" {
+  unset FLEET_TOOL_STUBS
+  # What a spawn of one would reach: it is logged and fails.
+  for t in agent-queue claude-acct agent-ask; do stub "$t" "echo \"$t \$*\" >> \"\$HOME/spawned\"; exit 9"; done
+  mkdir -p "$HOME/.agent/queue/running" "$HOME/.agent/asks/demo" "$FLEET_SHEPHERD_DIR/.closed"
+  for s in fin-1 q1; do
+    printf 'slug: %s\nproject: game\npriority: high\nfrom: shepherd\nqueued: 2026-11-03T10:00:00Z\nstarted: 2026-11-03T10:00:00Z\npr: o/r#12\n---\na task\n' "$s" > "$HOME/.agent/queue/running/20261103-100000-$s.md"
+  done
+  sed -i '/^pr: /d' "$HOME/.agent/queue/running/20261103-100000-fin-1.md"
+  printf 'id: Ab12\nproject: demo\nclaude_session: 3\nstatus: pending\nquestion: ship it?\noptions: a|b\n' > "$HOME/.agent/asks/demo/Ab12.md"
+  # Session 3 was typed its close 30 hours ago and is still here.
+  printf 'fact: x\nescalated: x\nat: %s\n' "$(date -Iseconds -d '30 hours ago')" > "$FLEET_SHEPHERD_DIR/3"
+  touch -d '30 hours ago' "$FLEET_SHEPHERD_DIR/.closed/3"
+  doc "[$(prrow), $(crow 2 STALLED after '{"idle_min":90,"age_min":300,"close":{"verdict":"after","why":"w","items":["fin-1"]}}'),
+        $(crow 3 NEEDS now '{"nudged":true,"close_sent":true,"own_asks":1,"asks":1,"idle_min":2000,"blockers":["open ask Ab12"]}')]"
+  STUB_PANE="$IDLE" run "$SH" check
+  # agent-queue move: the item is done in the store, and what the verb printed is not in the check's own output.
+  grep -qx 'status: ok' "$HOME"/.agent/queue/done/*/*-fin-1.md
+  refute_output --partial 'fin-1 ->'
+  grep -q 'close: lab/2:1: closed its item fin-1' "$FLEET_SHEPHERD_DIR/log.md"
+  # agent-queue show (a spawned one fails, and the row is skipped), then claude-acct park, refused as no such session runs here.
+  grep -q 'pr park: could not park lab/1:1 on o/r#12 (q1): .' "$FLEET_SHEPHERD_DIR/log.md"
+  # agent-ask reopen-on-answer
+  grep -qx 'resume: run: agent-ask reopen' "$HOME/.agent/asks/demo/Ab12.md"
+  run grep -E '^(agent-queue move|claude-acct (park|cost|room)|agent-ask reopen)' "$HOME/spawned"
+  assert_failure
+}
+
 @test "a why=pr park is no pace line: the PR event resumes it, not unpark each on a CLEAR machine" {
   doc "[$(prow lab/p:1), $(prow lab/q:1 'dotfiles: q2')]"
   export CLAUDE_ACCT_PARKED_DIR="$HOME/parked"; mkdir -p "$CLAUDE_ACCT_PARKED_DIR"

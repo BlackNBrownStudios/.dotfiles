@@ -29,8 +29,8 @@ setup() {
   FIX="$REPO_ROOT/tests/fixtures/harness-contract"
   MAP="${HARNESS_CONTRACT_MAP:-${ACCOUNT_HOME:-/nonexistent}/.dotfiles-private/.config/agentctl/harnesses.json}"
   SANDBOX="$BATS_TEST_TMPDIR"
-  export SO_PROJECT_LIB="$SANDBOX/project-name.sh"
-  echo 'resolve_project_name() { basename "$1"; }' > "$SO_PROJECT_LIB"
+  export PROJECT_MAP_FILE="$SANDBOX/project-map.json" TIME_USE_CONF="$REPO_ROOT/.config/agent-panel/time-use.conf"
+  echo '{"paths": {"/w/proj": "proj"}}' > "$PROJECT_MAP_FILE"
 }
 
 KEYS="end_reason tokens cost hard_errors tests effort"
@@ -41,6 +41,13 @@ KEYS="end_reason tokens cost hard_errors tests effort"
 end_of() {
   jq -n --arg h "$2" --arg c "$3" '{harnesses: {($h): {end_classifier: $c}}}' > "$1/end-map.json"
   HOME="$1" DISPATCH_HARNESSES="$1/end-map.json" DISPATCH_RUN_TYPES=/nonexistent "$REPO_ROOT/.local/bin/fleet-dispatch" item-end "$2" "$4"
+}
+
+# headless <NAME=value>... -> the rows the outcomes reader gives of the one store named; the others are
+# missing, so no run of this machine's own is read.
+headless() {
+  env SO_OPENCODE_DB=/nonexistent SO_CODEX_SESSIONS=/nonexistent SO_AGY_RUNS=/nonexistent SO_HARNESSES=/nonexistent \
+    "$@" "$REPO_ROOT/.local/bin/agentctl-session-outcomes" headless-rows
 }
 
 # reader <launcher> <map> -> the facts that launcher's reader gives on its fixture, as one JSON object
@@ -59,7 +66,8 @@ read_facts() {
       mkdir -p "$w/s"
       cp "$FIX/codex-rollout.jsonl" "$w/s/rollout-2026-11-09T12-00-00-cx-contract.jsonl"
       local row end thread
-      row=$(bash -c '. "$1/.local/lib/session-outcomes.sh" && so_codex_rows "$2" "$3" "$4"' _ "$REPO_ROOT" "$w/s" "$w" "$2")
+      jq '{harnesses: {codex: .harnesses.codex}}' "$2" > "$w/prices.json"
+      row=$(headless SO_CODEX_SESSIONS="$w/s" SO_HARNESSES="$w/prices.json")
       end=$(jq -rs --argjson timeout_s 0 -f "$REPO_ROOT/.local/lib/codex-rollout.jq" "$FIX/codex-rollout.jsonl")
       # resume: agent-codex resume hands codex the thread id the rollout's reader gives.
       thread=$(jq -r .session_id <<<"$row")
@@ -72,7 +80,7 @@ read_facts() {
     opencode)
       sqlite3 "$w/oc.db" < "$FIX/opencode.sql"
       local row end
-      row=$(bash -c '. "$1/.local/lib/session-outcomes.sh" && so_opencode_rows "$2" "$3"' _ "$REPO_ROOT" "$w/oc.db" "$w")
+      row=$(headless SO_OPENCODE_DB="$w/oc.db")
       # end_reason: fleet-dispatch's item-end on an item that claimed the session the row names, its DB the
       # fixture's, in a sandboxed HOME so no lane's own opencode.db is read (end_of above).
       end=$(DISPATCH_OPENCODE_DB="$w/oc.db" DISPATCH_OPENCODE_SESSION_JQ="$REPO_ROOT/.local/lib/opencode-session.jq" \
@@ -85,7 +93,7 @@ read_facts() {
       cp "$FIX/agy-tests.jsonl" "$w/r/agy_2.jsonl"
       local row end
       # agy-success has the end, tokens and effort; agy-tests, the one stream that fails a test and a tool.
-      row=$(bash -c '. "$1/.local/lib/session-outcomes.sh" && so_agy_rows "$2" "$3"' _ "$REPO_ROOT" "$w/r" "$w" |
+      row=$(headless SO_AGY_RUNS="$w/r" |
         jq -sc '(map(select(.session_id == "agy_1"))[0]) + (map(select(.session_id == "agy_2"))[0] | {metrics})')
       end=$(DISPATCH_AGY_RUNS="$w/r" DISPATCH_AGY_RESULT_JQ="$REPO_ROOT/.local/lib/agy-result.jq" end_of "$w" agy agy agy_1)
       jq -c --arg end "$end" '{end_reason: (if $end == "" then null else $end end), tokens: .tokens.total, cost: .cost_usd,
@@ -96,8 +104,9 @@ read_facts() {
       cp "$FIX/claude-api-error.jsonl" "$w/p/-proj/cl-contract.jsonl"
       local end
       end=$(DISPATCH_CLAUDE_PROJECTS="$w/p" end_of "$w" claude-lazer claude cl-contract)
-      bash -c '. "$1/.local/lib/session-outcomes.sh" && so_transcript_metrics "$2"' _ "$REPO_ROOT" "$FIX/claude-transcript.jsonl" |
-        jq -c --arg end "$end" '{end_reason: (if $end == "" then null else $end end), tokens: .activity.tokens, hard_errors, tests: .activity.test_runs}' ;;
+      jq -cn --arg t "$FIX/claude-transcript.jsonl" '{session_id: "cl", transcript: $t}' |
+        "$REPO_ROOT/.local/bin/agentctl-session-outcomes" transcript-reads |
+        jq -c --arg end "$end" '.m | {end_reason: (if $end == "" then null else $end end), tokens: .activity.tokens, hard_errors, tests: .activity.test_runs}' ;;
     *) echo '{}' ;;
   esac
 }
@@ -292,17 +301,6 @@ fixture_map() {
   assert_line 'agy end_reason: true, but the agy reader gives no value on its fixture'
   assert_line 'agy tokens: true, but the agy reader gives no value on its fixture'
   assert_equal "${#lines[@]}" 2
-}
-
-@test "so_agy_rows: a log with no cwd and a usage with no input count still gives its row, and the good log beside it keeps its own" {
-  local r="$BATS_TEST_TMPDIR/r"; mkdir -p "$r"
-  cp "$REPO_ROOT/tests/fixtures/harness-contract/agy-success.jsonl" "$r/agy_1.jsonl"
-  jq -c 'del(.init.cwd) | if .event == "result" then del(.result.usage.input_tokens) else . end' \
-    "$REPO_ROOT/tests/fixtures/harness-contract/agy-success.jsonl" > "$r/agy_2.jsonl"
-  run bash -c '. "$1/.local/lib/session-outcomes.sh" && so_agy_rows "$2" "$3" | jq -sc "map([.session_id, .project, .tokens.input]) | sort_by(.[2])"' \
-    _ "$REPO_ROOT" "$r" "$BATS_TEST_TMPDIR"
-  assert_success
-  assert_output '[["agy_2",null,null],["agy_1","proj",4236]]'
 }
 
 # ---- the use-case contract ----

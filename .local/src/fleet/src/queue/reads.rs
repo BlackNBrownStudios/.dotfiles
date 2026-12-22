@@ -5,7 +5,6 @@
 use super::add::{self, Setting};
 use super::addops::die;
 use super::{board, cli, store};
-use crate::front;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -13,15 +12,7 @@ use std::time::SystemTime;
 
 /// The queue's settings as the bash entry sets them, else the exit of the refusal it printed.
 pub(super) fn setting() -> Result<Setting, i32> {
-    let exe = front::own_exe().map_err(|e| die(format!("cannot resolve its own path: {e}")))?;
-    let s = add::settings(&exe).map_err(die)?;
-    // In hub-core's process (hub.rs) the exe is agent-web's or the hub's: the glue is the tool.
-    Ok(if super::hub::active() {
-        let tool = s.tool("agent-queue");
-        s.with_entry(tool)
-    } else {
-        s
-    })
+    add::settings().map_err(die)
 }
 
 /// `read` under the shared queue lock, as lock_read took it; `Err` is the exit when it cannot be had.

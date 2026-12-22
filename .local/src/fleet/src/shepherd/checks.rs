@@ -370,7 +370,7 @@ const GATEWAY_LIMIT_RE: &str = "Budget has been exceeded";
 /// cover still gets the pane line, since only the pane says it stopped; an escalated row and one
 /// waiting on its own ask are the human's, so they get none.
 pub fn limit_due(ctx: &Ctx, doc: &Doc) -> Vec<String> {
-    let room = crate::json::parse(&sys::run(sys::cmd(&["claude-acct", "room", "--json"])).out)
+    let room = crate::json::parse(&sys::tool(crate::acct::TOOL.call(&["room", "--json"])).out)
         .unwrap_or(Value::Null);
     let mut capped: Vec<String> = room
         .at("accounts")
