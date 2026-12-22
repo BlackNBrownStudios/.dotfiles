@@ -1136,7 +1136,7 @@ gm_row() { notes --profile personal ptask game --owner agent list | awk -F'\t' -
 # The row is the task's record (ar-2927), against the real notes and a sandbox vault: an item's body
 # is its row's brief, so a return loses nothing, the next promote briefs the new item from the row,
 # and an edit rewrites the row first. NEGATIVE CONTROL: before ar-2927 the re-promoted body was the
-# row line alone. CI's notes bats job runs the notes the notes-bin job built, as NOTES_BIN (ci_gate.bats checks it is listed).
+# row line alone. CI's notes bats job runs the notes the notes-bin job built, as NOTES_BIN (ci_notes.bats checks it is listed).
 @test "end to end: a returned item's brief comes back from its row on the next promote, and edit rewrites the row" {
   real_notes_game
   tail=$'goal: one record per task\n\n- a list\n  - nested\n\n```sh\n    echo hi\n```\n## Phases\n- [ ] P1 one'
