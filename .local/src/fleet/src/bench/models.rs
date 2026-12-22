@@ -550,30 +550,23 @@ pub fn subagent_runs(row: &Value, since: i64) -> impl Iterator<Item = &Value> {
     })
 }
 
-/// How many subagent runs of the window each pair has beyond the ones `rs` holds, the role being the
-/// agent type (roles.md rule 1), none unless `subagents_since` counts them: a run also logged by `model-lane log --role <type>` counts once,
-/// whatever lane it was logged in. A run with no type is `_unscoped`, and no logged run is matched to it.
-fn subagent_pairs(ctx: &Ctx, rs: &[Run], i: &Inputs) -> BTreeMap<Pair, usize> {
+/// How many subagent runs of the window each pair has, the role being the agent type (roles.md rule 1)
+/// and `_unscoped` for a run with none; empty unless `subagents_since` counts them.
+fn subagent_pairs(ctx: &Ctx, i: &Inputs) -> BTreeMap<Pair, usize> {
     let mut out = BTreeMap::new();
     let Some(since) = subagents_since(i.by, i.now, i.days) else {
         return out;
     };
-    let h = &ctx.rt.default;
-    let mut seen: BTreeMap<(String, Option<&str>), usize> = BTreeMap::new();
     for run in ctx.o.values().flat_map(|row| subagent_runs(row, since)) {
         let role = run.at("type").as_str().filter(|t| !t.is_empty());
-        let model = alias(&run.at("model").text());
-        *seen.entry((model, role)).or_insert(0) += 1;
-    }
-    for ((model, role), n) in seen {
-        let logged =
-            |x: &&Run| x.ran.as_ref() == Some(&model) && x.h == *h && role == Some(x.r.as_str());
-        let more = n.saturating_sub(rs.iter().filter(logged).count());
-        if more > 0 {
-            let role = Some(role.unwrap_or("_unscoped").to_string());
-            let lane = ctx.ln.then(|| "unrouted".to_string());
-            out.insert((Some(model), h.clone(), None, role, lane), more);
-        }
+        let pair = (
+            Some(alias(&run.at("model").text())),
+            ctx.rt.default.clone(),
+            None,
+            Some(role.unwrap_or("_unscoped").to_string()),
+            ctx.ln.then(|| "unrouted".to_string()),
+        );
+        *out.entry(pair).or_insert(0) += 1;
     }
     out
 }
@@ -680,7 +673,7 @@ pub fn models_json(i: &Inputs) -> Result<Value, String> {
     let rs = run_rows(i, &runs, &voided(i.voids), &irole, since);
     let firsts = first_rated(&rs);
     let both: Vec<&It> = done.iter().chain(&ret).copied().collect();
-    let subagents = subagent_pairs(&ctx, &rs, i);
+    let subagents = subagent_pairs(&ctx, i);
     let cells = Cells {
         subagents: &subagents,
         done: &done,
@@ -775,6 +768,12 @@ fn run_fields(ctx: &Ctx, p: &Pair, c: &Cells) -> Obj {
             && (!ctx.ln || p.4.as_deref() == Some(x.lane.as_str()))
     };
     let r: Vec<&Run> = c.rs.iter().filter(mine).collect();
+    // its transcript counts a subagent run, so a log line naming an agent type only rates it
+    let transcribed = |x: &&&Run| {
+        let role = x.v.at("role").as_str();
+        role.is_some() && c.subagents.keys().any(|k| k.3.as_deref() == role)
+    };
+    let logged = r.iter().filter(|x| !transcribed(x)).count();
     let rated = r.iter().filter(|x| x.v.at("outcome").truthy()).count();
     let redo = r
         .iter()
@@ -788,7 +787,7 @@ fn run_fields(ctx: &Ctx, p: &Pair, c: &Cells) -> Obj {
     vec![
         (
             "runs".into(),
-            count(r.len() + c.subagents.get(p).copied().unwrap_or(0)),
+            count(logged + c.subagents.get(p).copied().unwrap_or(0)),
         ),
         (
             "approved".into(),
@@ -1349,46 +1348,48 @@ mod tests {
                 {"type":"Explore","model":"claude-opus-4-1","at":"2026-11-29T01:00:00.123Z"},
                 {"type":null,"model":"claude-sonnet-5-5","at":"2026-11-29T01:00:00.123Z"},
                 {"type":"x","model":"claude-sonnet-5-5","at":"2026-10-01T00:00:00.123Z"}]},
-            "s2":{"subagent_runs":null}}"#);
-        // r1 is one of the two sonnet Explore runs, also logged by hand; r2 names no role, so it is no
-        // record of the run with no type
+            "s2":{"subagent_runs":null},
+            "s3":{"system":"ci","cost_usd":1}}"#);
+        // r1 and r3 log Explore runs by hand, r3 from inside an item, whose role it takes; r2 names no role
         let log = concat!(
             r#"{"id":"r1","ts":"2026-11-29T00:00:00Z","lane":"explore","ran":"sonnet","role":"Explore","outcome":"ok"}"#,
             "\n",
-            r#"{"id":"r2","ts":"2026-11-29T00:00:00Z","lane":"sonnet","ran":"sonnet"}"#
+            r#"{"id":"r2","ts":"2026-11-29T00:00:00Z","lane":"sonnet","ran":"sonnet"}"#,
+            "\n",
+            r#"{"id":"r3","ts":"2026-11-29T00:00:00Z","lane":"sonnet","ran":"sonnet","role":"Explore","item":"a","outcome":"ok"}"#
         );
+        let items = [v(
+            r#"{"slug":"a","model":"sonnet","outcome":"landed","finished":"2026-12-01T00:00:00Z","sessions":"s3"}"#,
+        )];
         let days = v("28");
         let sa = v("{}");
-        let rows = |by: &str, log: &str| {
-            let j = models_json(&inputs(&rt, &[], &o, by, log, &days, &sa)).unwrap();
+        let rows = |items: &[Value], by: &str, log: &str| {
+            let j = models_json(&inputs(&rt, items, &o, by, log, &days, &sa)).unwrap();
             let cells = ["role", "lane", "model", "runs", "rated", "cost_usd"];
             let line = |r: &Value| cells.map(|k| r.at(k).text()).join(" ");
             j.at("models").items().iter().map(line).collect::<Vec<_>>()
         };
         assert_eq!(
-            rows("role", ""),
+            rows(&[], "role", ""),
             [
                 "Explore null opus 1 0 null",
                 "Explore null sonnet 2 0 null",
                 "_unscoped null sonnet 1 0 null",
             ]
         );
+        let mut logged = rows(&items, "role", log);
+        logged.sort();
         assert_eq!(
-            rows("role", log)[1..],
+            logged,
             [
+                "Explore null opus 1 0 null",
                 "Explore null sonnet 2 1 null",
-                "_unscoped null sonnet 2 0 null"
-            ]
-        );
-        assert_eq!(
-            rows("role,lane", log)[1..3],
-            [
-                "Explore explore sonnet 1 1 0",
-                "Explore unrouted sonnet 1 0 null"
+                "_unscoped null sonnet 2 0 null",
+                "ci null sonnet 0 1 1",
             ]
         );
         for by in ["", "lane", "role,class"] {
-            assert!(rows(by, "").is_empty(), "{by}");
+            assert!(rows(&[], by, "").is_empty(), "{by}");
         }
     }
 
