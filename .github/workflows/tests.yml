@@ -1528,6 +1528,8 @@ jobs:
         run: |
           grep -qx '.local/src/hub-core' "$RUNNER_TEMP/crates" || { echo "tilecast schema: skipped, hub-core not picked" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; }
           tests/docker.sh --run tests/agent-web/tilecast-schema.sh
+      # The limit is for a stalled upload, as on Upload JUnit. measured: 39 runs of this step, 2026-12-21
+      # and 22: p99 4 s, which was the one of 10 MB.
       - name: Phone screenshots
         if: ${{ failure() }}
         timeout-minutes: 2
@@ -1638,7 +1640,8 @@ jobs:
   # jobs read the artifact, and a private job that finds no copy fails with the remedy (fleet-bin.sh).
   # The schedule's stays red. Each of those steps has its own limit, and with both checkouts' they end
   # inside the job's cap, which no continue-on-error covers (unit/ci_tier_uploads.bats). measured in
-  # 2026-12-22's runs: 70 restores max 7 s, 222 pool downloads p99 33 s, max 46 s, 19 saves max 8 s.
+  # 2026-12-21 and 22's runs: 1008 restores p99 21 s, max 53 s, 222 pool downloads p99 33 s, max 46 s, 131
+  # saves p99 14 s, max 15 s. The save has 2 minutes because it may lose two tries to a stall, 30 s each.
   queue-bin-save:
     name: fleet fronts in the registry
     needs: queue-bin
@@ -1691,7 +1694,7 @@ jobs:
         uses: ./.github/actions/queue-bin
       - name: Save the front binaries
         if: steps.fronts.outcome == 'success'
-        timeout-minutes: 1
+        timeout-minutes: 2
         continue-on-error: ${{ github.event_name == 'merge_group' }}
         uses: ./.github/actions/cargo-cache
         with:
@@ -1940,7 +1943,9 @@ jobs:
       - uses: ./.github/actions/bats-vendor
       - uses: ./.github/actions/queue-bin
       # The notes-bin job's build, by the key it gives. A restore that finds nothing only warns, so the
-      # step after it fails the part. NOTES_BIN is the binary's path from the checkout's root.
+      # step after it fails the part. measured: 1008 restores of the 45 MB fleet fronts from the same
+      # registry, 2026-12-21 and 22: p99 21 s, max 53 s; this file is smaller.
+      # NOTES_BIN is the binary's path from the checkout's root.
       - name: The notes binary
         id: bin
         timeout-minutes: 2
@@ -2126,6 +2131,7 @@ jobs:
         if: needs.picks.outputs.fail-before-base != 'true'
         with:
           path: base/.local/src/target/release
+      # measured: the 1008 restores in the notes job's note, of these same fronts: p99 21 s, max 53 s.
       - name: The merge base's own fronts
         id: base
         if: needs.queue-bin-base.outputs.key != ''
