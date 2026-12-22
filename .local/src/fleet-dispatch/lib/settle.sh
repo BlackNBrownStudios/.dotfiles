@@ -320,8 +320,7 @@ host_item_gone() {
 
 host_lost() {
   local h="$1" f="$DIR/host-miss/$1" now first last b rc=0
-  # This machine is no worker to lose: unprobed, it has no boot time either, so lost_why reads its OOM kill as one.
-  if [ "$h" != "${FLEET_HOST:-}" ] && [ -z "${REAP_HOST[$h]+set}" ]; then
+  if [ -z "${REAP_HOST[$h]+set}" ]; then
     b=$(fleet_host_run "$h" awk '/^btime / {print $2}' /proc/stat 2>/dev/null) || rc=$?
     REAP_HOST[$h]="0${b:+ $b}"   # with its boot time (host_btime) when it said one
     if [ "$rc" -ne 255 ]; then rm -f "$f"
@@ -1330,8 +1329,12 @@ reap_done_rows() {
 }
 
 # reap_reset -- clear what a reap caches once (REAP_PANEL, REAP_LOST, FRESH_QUEUE, REAP_WATCH_BUSY, REAP_HOST), so each
-# reap, and route's settle after it (route_settle), reads the queue, panel and hosts as of now.
-reap_reset() { unset REAP_PANEL REAP_LOST FRESH_QUEUE REAP_WATCH_BUSY; REAP_HOST=(); }
+# reap, and route's settle after it (route_settle), reads the queue, panel and hosts as of now. This machine is no
+# worker to lose, so host_lost never probes it: its entry is set here, with the boot time booted_since compares.
+reap_reset() {
+  unset REAP_PANEL REAP_LOST FRESH_QUEUE REAP_WATCH_BUSY; REAP_HOST=()
+  [ -z "${FLEET_HOST:-}" ] || REAP_HOST[$FLEET_HOST]="0 $(awk '/^btime / {print $2}' "$DISPATCH_PROC_STAT" 2>/dev/null)"
+}
 
 # reap_steps -- the reap's steps before its sessions, each timed (pass_mark).
 reap_steps() {
@@ -1402,7 +1405,7 @@ reap_once() {
     gone='' lost='' live=0; [ -z "$sess" ] || if session_reused "$state" "$server" "$sess" "$host" "$started" "$sids"; then live=1; else host_session_live "$slug" "$sess" "$server" "$host"; live=$?; fi
     if handoff_ended "$slug" "$state" "$server" "$sess" "$host" "$live"; then gone=1
     elif [ -z "$host" ] && { [ -z "$sess" ] || [ "$live" != 0 ]; } && restoring "$server" "$sess" "${sids##* }"; then reap_seen "$slug"; continue
-    elif [ "$live" = 1 ]; then gone=1; [ "$state" = review ] || ! host_down "$host" "$slug" "$started" || lost=$host
+    elif [ "$live" = 1 ]; then gone=1
     # A headless run whose replay opened: the run and its tail ended, and the replay is a viewer, not an
     # owner. Running, the tail did not move the item, as a closed window used to say (gateway_launch). In
     # review on a PR, the run parked it there, and only a gone session gets own_parked_pr's fixer or lander:
@@ -1411,18 +1414,21 @@ reap_once() {
     # for its batch review) keeps its replay: settle_item would close it.
     elif [ -n "$sess" ] && [ -e "$DIR/replay/$slug@$sess" ] && [ "$(replay_mark "$server" "$sess" "$host")" = "$slug" ] &&
       { [ "$state" = running ] || { [ "$state" = review ] && [ -n "$(reap_item "$slug" | jq -r '.pr // empty' 2>/dev/null)" ]; }; }; then gone=1
-    elif [ -n "$host" ]; then host_item_gone "$slug" "$host" "$sess" "$sids" "$started" "$agent" || continue; gone=1; [ "$state" = review ] || ! host_down "$host" "$slug" "$started" || lost=$host
+    elif [ -n "$host" ]; then host_item_gone "$slug" "$host" "$sess" "$sids" "$started" "$agent" || continue; gone=1
     elif claude_gone "$server" "$sess" "$agent" "$started" "$sids"; then reap_confirm "$slug" || continue; gone=1
     elif process_gone "$slug" "$agent" "$started"; then reap_confirm "$slug" "$(run_label "$agent") run is not live" || continue; gone=1
-    else reap_seen "$slug"
+    else
+      reap_seen "$slug"
+      # A local item with no tmux session had no live read above: its Claude's process is one (host_live_mark).
+      [ -n "$sess" ] || ! claude_pid_live "$sids" || host_live_mark "$slug"
     fi
     if [ -n "$gone" ]; then
       # A peer host's item is closed by its session in that host's clone: read origin before reading it
       # as unclosed, or this failed close conflicts with the peer's ok (ar-4091).
       [ -z "$host" ] || stores_fresh queue || { logline "reaped $sess: queue item $slug left for the next pass: this store could not be brought up to origin"; continue; }
-      # A run on this machine (no host: item_sessions) can be OOM-killed too, and host_down reads workers only.
-      # razer-laptop held the lease and reap closed four of its own OOM-killed runs failed, stopped (ar-11264).
-      [ -n "$host" ] || [ "$state" = review ] || ! oom_killed "${FLEET_HOST:-}" "$slug" "$started" || lost=$FLEET_HOST
+      # Asked here, for every way a run reads gone, of its worker or of this machine (no host: item_sessions), which
+      # reboots and OOM-kills too: razer-laptop held the lease and reap closed its own killed runs failed (ar-11264).
+      [ "$state" = review ] || ! host_down "${host:-${FLEET_HOST:-}}" "$slug" "$started" || lost=${host:-$FLEET_HOST}
       reap_settle "$slug" "$server" "$sess" "$started" "${sess:-${sids##* }}" "$lost" "$host"
     fi
   done < <([ -z "${REAP_SNAP+x}" ] || local ACTIVE_SNAP=$REAP_SNAP; item_sessions)
