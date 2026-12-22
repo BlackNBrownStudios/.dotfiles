@@ -49,6 +49,13 @@ pub fn this_host() -> String {
         .unwrap_or_else(short_name)
 }
 
+/// Another machine holds the fleet lease: `fleet-lease held` says 1 only then, 2 with no holder known.
+pub fn lease_elsewhere() -> bool {
+    const HELD_ELSEWHERE: i32 = 1; // mechanism: fleet-lease held's exit code
+    use crate::ask::sys::{run, Opt};
+    run(&[&lease_tool(), "held"], &Opt::silent()).code == HELD_ELSEWHERE
+}
+
 /// The fleet lease tool: FLEET_LEASE, else `fleet-lease`.
 pub fn lease_tool() -> String {
     std::env::var("FLEET_LEASE")
@@ -581,16 +588,20 @@ pub fn list(cfg: &Cfg, group: &str) -> Vec<Value> {
     text(cfg).map_or_else(Vec::new, |t| hosts_of(&t, group))
 }
 
-/// The fleet roster: the caller's FLEET_HOSTS_JSON (fleet-hosts.sh's once-per-shell copy, or a test's)
-/// when it holds one, else read now.
+/// The fleet roster, one JSON object a line: the caller's FLEET_HOSTS_JSON (fleet-hosts.sh's
+/// once-per-shell copy, or a test's) when it holds one, else read now. A caller that starts others
+/// that read it hands them this text as their FLEET_HOSTS_JSON.
+pub fn roster_text() -> String {
+    std::env::var("FLEET_HOSTS_JSON").unwrap_or_else(|_| {
+        let cfg = Cfg::from_env();
+        let rows: Vec<String> = list(&cfg, &cfg.group).iter().map(Value::to_json).collect();
+        rows.join("\n")
+    })
+}
+
+/// [`roster_text`], parsed.
 pub fn roster() -> Vec<Value> {
-    match std::env::var("FLEET_HOSTS_JSON") {
-        Ok(text) => crate::json::values(&text),
-        Err(_) => {
-            let cfg = Cfg::from_env();
-            list(&cfg, &cfg.group)
-        }
-    }
+    crate::json::values(&roster_text())
 }
 
 /// `fleet-host-run`, the one ssh path to a worker: the checkout's own, else the one on PATH.

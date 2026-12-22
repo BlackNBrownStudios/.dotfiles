@@ -26,8 +26,8 @@ impl Shown {
         }
     }
 
-    /// One line on stdout and exit 1: holder_row's answer when it has no row to give.
-    fn said(line: String) -> Shown {
+    /// One line on stdout and exit 1: an answer that is a wait.
+    pub(super) fn said(line: String) -> Shown {
         Shown {
             out: vec![line],
             code: 1,
@@ -370,20 +370,19 @@ fn aligned(rows: &[Vec<String>]) -> Vec<String> {
     rows.iter().map(line).collect()
 }
 
-/// close --self on a worker, its first read: the lease holder's row for `sid`, compact. A
-/// document not sent, stale, or without the session prints why on stdout and exits 1, the line
-/// the worker's close answers with.
-pub fn holder_row(f: &Path, sid: &str, stale: i64, now: i64) -> Shown {
+/// close --self on a worker, its first read: the lease holder's row for `sid`. Err, for a document
+/// not sent, stale, or without the session, is the line the worker's close answers with.
+pub fn holder_row(f: &Path, sid: &str, stale: i64, now: i64) -> Result<Value, String> {
     let Doc::Read(doc) = read_doc(f) else {
         let place = f.display();
-        return Shown::said(format!(
+        return Err(format!(
             "after: the lease holder has sent no state to this worker yet ({place}); ask again in a minute"
         ));
     };
     let age = doc_age(&doc, now);
     if age > stale {
         let old = age / 60;
-        return Shown::said(format!(
+        return Err(format!(
             "after: the lease holder's state is {old}m old; ask again once it is fresh"
         ));
     }
@@ -392,12 +391,9 @@ pub fn holder_row(f: &Path, sid: &str, stale: i64, now: i64) -> Shown {
         .items()
         .iter()
         .find(|s| s.at("session_id").as_str() == Some(sid));
-    match row {
-        Some(r) => Shown::printed(vec![r.to_json()]),
-        None => Shown::said(format!(
-            "after: the lease holder has not read session {sid} yet; ask again in a minute"
-        )),
-    }
+    row.cloned().ok_or_else(|| {
+        format!("after: the lease holder has not read session {sid} yet; ask again in a minute")
+    })
 }
 
 /// The document as `worker` reads it (driver/publish.rs): `written_by` names the holder, `host`
@@ -970,24 +966,22 @@ mod tests {
             "after: the lease holder has sent no state to this worker yet ({}); ask again in a minute",
             gone.display()
         );
-        assert_eq!(holder_row(&gone, "sid-1", 300, NOW), Shown::said(unsent));
+        let row = |f, sid, stale| holder_row(f, sid, stale, NOW).map(|r| r.to_json());
+        assert_eq!(row(&gone, "sid-1", 300), Err(unsent));
         let body = format!(
             r#"{{"generated_epoch": {}, "sessions": [{{"session_id": "sid-1", "n": 1.50}}]}}"#,
             NOW - 600
         );
         let f = doc_at(&s, &body);
         let stale = "after: the lease holder's state is 10m old; ask again once it is fresh";
-        assert_eq!(holder_row(&f, "sid-1", 300, NOW), Shown::said(stale.into()));
+        assert_eq!(row(&f, "sid-1", 300), Err(stale.into()));
         assert_eq!(
-            holder_row(&f, "sid-1", 600, NOW),
-            Shown::printed(vec![r#"{"session_id":"sid-1","n":1.50}"#.into()])
+            row(&f, "sid-1", 600),
+            Ok(r#"{"session_id":"sid-1","n":1.50}"#.into())
         );
         let unread =
             "after: the lease holder has not read session sid-2 yet; ask again in a minute";
-        assert_eq!(
-            holder_row(&f, "sid-2", 600, NOW),
-            Shown::said(unread.into())
-        );
+        assert_eq!(row(&f, "sid-2", 600), Err(unread.into()));
     }
 
     #[test]

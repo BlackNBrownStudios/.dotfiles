@@ -21,14 +21,6 @@ pub fn stale_secs() -> Result<i64, String> {
     fleet_state::stale_secs(&fleet_state::conf_path(&local))
 }
 
-/// [`stale_secs`], or -1 (every document stale) with the complaint on stderr.
-fn stale_or_unset() -> i64 {
-    stale_secs().unwrap_or_else(|e| {
-        eprintln!("{e}");
-        -1
-    })
-}
-
 /// One start of the state writer: FLEET_STATE_REFRESH when set, else the systemd unit.
 pub fn start_writer() -> Result<(), String> {
     let (mut cmd, what) = match std::env::var("FLEET_STATE_REFRESH") {
@@ -54,7 +46,7 @@ pub fn refresh(file: &Path, since: i64) -> bool {
     fleet_state::refresh(
         file,
         since,
-        stale_or_unset(),
+        fleet_state::stale_or_all(stale_secs()),
         &mut start_writer,
         &agent_core::now,
         &mut |m| eprintln!("{m}"),
@@ -68,7 +60,7 @@ pub(super) fn run(args: &[String]) -> i32 {
     match (verb.as_str(), rest) {
         ("file", []) => print_lines([vocab::fleet_state_file().display().to_string()]),
         ("stale-secs", []) => {
-            print!("{}", stale_or_unset());
+            print!("{}", fleet_state::stale_or_all(stale_secs()));
             let _ = std::io::stdout().flush();
             0
         }
@@ -76,7 +68,12 @@ pub(super) fn run(args: &[String]) -> i32 {
             let Ok(now) = now.parse::<i64>() else {
                 return usage("state rows FILE NOW: NOW is epoch seconds");
             };
-            match fleet_state::fresh(Path::new(file), now, stale_or_unset(), fleet_state::TIMER) {
+            match fleet_state::fresh(
+                Path::new(file),
+                now,
+                fleet_state::stale_or_all(stale_secs()),
+                fleet_state::TIMER,
+            ) {
                 Err(why) => {
                     eprintln!("{why}");
                     1

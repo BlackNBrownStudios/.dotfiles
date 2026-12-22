@@ -699,6 +699,15 @@ pub fn work_blockers(ids: &str, f: &Facts, rule: &Rule) -> String {
     out
 }
 
+/// The reasons a settled PR alone leaves, `state` MERGED or CLOSED: what `work_blockers` says of a session
+/// with that PR, every phase ticked and nothing else open or unlanded.
+pub fn settled_pr_blockers(pr: &str, state: &str, ci: &str, rule: &Rule) -> String {
+    let words = [
+        "idle", "0", "0", "0", "30", "1", "0", "0", pr, state, ci, "1", "-", "1/1", "-",
+    ];
+    work_blockers("", &Facts::new(&crate::call::strs(&words)), rule)
+}
+
 /// work_blockers' running answer: the reasons so far, whether the work counts as merged, whether
 /// an item took the PR along (`left`), and the row's item less its landers.
 struct Blockers {

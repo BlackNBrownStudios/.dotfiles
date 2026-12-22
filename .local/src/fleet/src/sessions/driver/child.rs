@@ -35,14 +35,20 @@ impl Drop for Scratch {
 }
 
 /// `store collect` over the scratch dir, for `close_self` alone when it names a session: the rows, one
-/// a line, with no newline at the end. `fetch` (a tick) makes it fetch before it reads git. Err names a pass that
-/// built no rows.
-pub(super) fn collect(close_self: &str, scratch: &Path, fetch: bool) -> Result<String, String> {
+/// a line, with no newline at the end. `roster` is the pass's one read of the fleet roster. `fetch` (a tick)
+/// makes it fetch before it reads git. Err names a pass that built no rows.
+pub(super) fn collect(
+    close_self: &str,
+    scratch: &Path,
+    roster: &str,
+    fetch: bool,
+) -> Result<String, String> {
     let said = |e: std::io::Error| format!("collect: {e}");
     let rows = scratch.join("rows");
     let mut cmd = Command::new(crate::front::own_exe().map_err(said)?);
     cmd.args(["store", "collect", "--close-self", close_self, "--cache"])
-        .arg(scratch);
+        .arg(scratch)
+        .env("FLEET_HOSTS_JSON", roster);
     if fetch {
         cmd.env("FLEET_FETCH", "1");
     }

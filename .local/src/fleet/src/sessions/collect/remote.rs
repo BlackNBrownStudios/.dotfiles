@@ -26,7 +26,7 @@
 
 use super::append;
 use crate::hosts;
-use crate::json::Value;
+use crate::json::{self, Value};
 use std::io::Read;
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
@@ -53,14 +53,9 @@ pub(super) fn walk(
     sink: &mut dyn FnMut(&str),
 ) -> Result<u64, String> {
     let bin = crate::front::local()?.join("bin").join("fleet-host-panel");
-    let roster = hosts::roster();
-    let roster_json = roster
-        .iter()
-        .map(Value::to_json)
-        .collect::<Vec<_>>()
-        .join("\n");
+    let roster = hosts::roster_text();
     let me = hosts::this_host();
-    let peers: Vec<String> = roster
+    let peers: Vec<String> = json::values(&roster)
         .iter()
         .map(|h| h.at("name").text())
         .filter(|n| !n.is_empty() && *n != me)
@@ -70,7 +65,7 @@ pub(super) fn walk(
     std::thread::scope(|s| {
         let started: Vec<_> = peers
             .iter()
-            .map(|name| start(s, &bin, name, &roster_json))
+            .map(|name| start(s, &bin, name, &roster))
             .collect();
         for (name, peer) in peers.iter().zip(started) {
             let read = match peer {
@@ -110,13 +105,13 @@ fn start<'s>(
     s: &'s Scope<'s, '_>,
     bin: &Path,
     name: &str,
-    roster_json: &str,
+    roster: &str,
 ) -> std::io::Result<Peer<'s>> {
     let t0 = Instant::now();
     let mut ch = crate::spawn(
         Command::new(bin)
             .arg(name)
-            .env("FLEET_HOSTS_JSON", roster_json)
+            .env("FLEET_HOSTS_JSON", roster)
             .stdin(Stdio::null())
             .stdout(Stdio::piped()),
     )?;

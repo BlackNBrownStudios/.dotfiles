@@ -15,8 +15,7 @@
 //!   those names without the shepherd's lease check.
 //! - The bucket (bucket), session_bucket's arguments (bucket::Facts) as words: `bucket -- ARGS` prints
 //!   the bucket, `finished -- ARGS` exits 1 when the work half of DONE does not hold, `blockers -- IDS
-//!   ARGS` prints every reason it does not (no newline, empty for none), `handed-off -- ITEM PR DIRTY
-//!   IN_PR [JOB]` exits 1 for no.
+//!   ARGS` prints every reason it does not (no newline, empty for none).
 //! - The wait reads (waits, probes, tasks): over the processes of the session in CWD under claude CPID
 //!   (the pass's /proc snapshot at prefix S, or with `--wait J` a worker's wait), `live-wait --snap S
 //!   --wait J -- CWD CPID`; over transcript TX: `watched-gate [--cwd D] -- TX`, `resume-killed-gate --
@@ -28,10 +27,9 @@
 //! - PR proof (proof): `pr-made-here -- DIR N BRANCH PRS TRANSCRIPT PLAN [OTHERS]` (exit 1 for no),
 //!   `own-prs --dir DIR --prs JSON SLUGS`: the session's PR numbers in DIR's repo from its items (queue
 //!   lines on stdin) and its `session_prs` JSON.
-//! - Over a pass, each taking `--cache C [--shard S] [--close-self SID]`:
+//! - Over a pass, each taking `--cache C [--close-self SID]`:
 //!   - the run ledger reads (runs): `branch-runs -- DIR BRANCH` (exit 1 for a read that failed, 4 for a
-//!     ledger down), `gate-ci -- DIR BRANCH OID CI [JOBS [SHELL]]` and `open-pr-ci -- DIR BRANCH PR OID
-//!     CI RED SHELL [CHAIN]`;
+//!     ledger down), `gate-ci -- DIR BRANCH OID CI [JOBS [SHELL]]`;
 //!   - the PRs a session or its items hold (own_prs): `pr-states -- REPO` (exit 1 for a repo the store
 //!     cannot answer for), and over the queue lines on stdin `item-open-prs -- OWN`;
 //!   - the handed-on reads (handed): `gated-row-owner -- ROW REPO PR`, and over the queue lines on stdin
@@ -47,11 +45,12 @@
 use super::bucket::{self, Facts};
 use super::conf::Conf;
 use super::pass::Pass;
-use super::runs::{self, OpenCi};
+use super::runs;
 use super::{collect, driver, git, gitfacts, handed, handoffs, health, items, own_prs, proof};
 use super::{probes, tasks, tick, verbs, waits, wakes};
 use crate::call::{emit, front, need, Call};
 use crate::clock::now;
+use crate::hosts;
 use crate::json;
 use std::io::Write;
 use std::path::Path;
@@ -116,12 +115,17 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "repo-slug" | "dirty-names" | "merged-inpr" | "phases-word" => facts_op(c),
         "pr-made-here" | "own-prs" => proof_op(c),
         "carried-by" | "pr-owner" | "plan-facts" => items_op(c),
-        "handed-off" | "self-wait" => plain_op(c),
+        "self-wait" => {
+            only(c, &[])?;
+            let [pid] = words(c)?;
+            waits::self_wait(pid).iter().for_each(emit);
+            Ok(0)
+        }
         "pending-wakes" | "wake-phrase" => wakes_op(c),
         "publish" => {
             only(c, &["--state"])?;
             exactly(c, 0)?;
-            driver::publish::all(Path::new(need(c, "--state")?));
+            driver::publish::all(Path::new(need(c, "--state")?), &hosts::roster_text());
             Ok(0)
         }
         "overdue" => overdue_op(c),
@@ -133,7 +137,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "live-wait" | "watched-gate" | "resume-killed-gate" => with_conf(c, waits_op),
         "main-state" | "pr-stuck" | "activity" => with_conf(c, health_op),
         "collect" => with_conf(c, collect_op),
-        "branch-runs" | "gate-ci" | "open-pr-ci" => with_conf(c, runs_op),
+        "branch-runs" | "gate-ci" => with_conf(c, runs_op),
         "pr-states" | "item-open-prs" | "gated-row-owner" | "superseded-here" => {
             with_conf(c, prs_op)
         }
@@ -153,17 +157,13 @@ fn with_conf(
     }
 }
 
-const PASS_FLAGS: &[&str] = &["--cache", "--shard", "--close-self"];
+const PASS_FLAGS: &[&str] = &["--cache", "--close-self"];
 
 /// The pass an op reads: the settings, over the call's own cache.
 fn pass_of<'a>(c: &'a Call, conf: &'a Conf) -> Result<Pass<'a>, String> {
     only(c, PASS_FLAGS)?;
-    let set = |k| c.flag(k).unwrap_or_default();
-    conf.pass(
-        need(c, "--cache")?,
-        set("--shard"),
-        !set("--close-self").is_empty(),
-    )
+    let closing = !c.flag("--close-self").unwrap_or_default().is_empty();
+    conf.pass(need(c, "--cache")?, "", closing)
 }
 
 fn collect_op(c: &Call, conf: &Conf) -> Result<i32, String> {
@@ -298,19 +298,6 @@ fn items_op(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
-fn plain_op(c: &Call) -> Result<i32, String> {
-    only(c, &[])?;
-    if c.op == "self-wait" {
-        let [pid] = words(c)?;
-        waits::self_wait(pid).iter().for_each(emit);
-        return Ok(0);
-    }
-    between(c, 4, 5)?;
-    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
-    let job = Some(w(4)).filter(|j| !j.is_empty()).unwrap_or("-");
-    Ok(yes(bucket::handed_off(w(0), w(1), w(2), w(3), job)))
-}
-
 /// The wake reads. NOW is an epoch; one that is not a number reads no wake.
 fn wakes_op(c: &Call) -> Result<i32, String> {
     let w = |i: usize| c.words.get(i).map_or("", String::as_str);
@@ -437,20 +424,6 @@ fn runs_op(c: &Call, conf: &Conf) -> Result<i32, String> {
             between(c, 4, 6)?;
             let opt = |i: usize| c.words.get(i).map_or("-", String::as_str);
             emit(runs::gate_ci(&p, w(0), w(1), w(2), w(3), opt(4), opt(5)));
-        }
-        "open-pr-ci" => {
-            between(c, 7, 8)?;
-            let o = OpenCi {
-                dir: w(0),
-                branch: w(1),
-                pr: w(2),
-                oid: w(3),
-                ci: w(4),
-                red: w(5),
-                shell: w(6),
-                chain: w(7),
-            };
-            emit(runs::open_pr_ci(&p, &o));
         }
         op => return Err(format!("no op {op}")),
     }

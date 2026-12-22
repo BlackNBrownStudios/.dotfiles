@@ -2,26 +2,23 @@
 //! holder pushed (driver/publish.rs), and on the holder from its own last tick. The row can be a minute
 //! old, so what this machine knows better is read again here and put into the row before its verdict.
 
-use super::bucket::{self, Facts};
+use super::bucket;
 use super::conf::Conf;
-use super::driver::Scratch;
-use super::ledger::Live;
+use super::driver::{self, Scratch};
 use super::views::{self, str_val, Shown};
 use super::{close, git, gitfacts, probes, prs, wakes};
-use crate::ask::sys::{self, Opt};
 use crate::clock::now;
 use crate::hosts;
 use crate::json::{self, Value};
 use std::path::Path;
 
-/// Another machine holds the fleet lease (`fleet-lease held` exit 1) and this one is a fleet worker:
+/// Another machine holds the fleet lease and this one is a fleet worker:
 /// the lease holder has pushed it the state document (`written_by` set), or the roster lists it. Its own
 /// pass reads no PR store and no run ledger, so a row it builds is blind and close --self would never
-/// approve. With no holder known (exit 2) it reads its own state: the roster lists every lease peer, and
+/// approve. With no holder known it reads its own state: the roster lists every lease peer, and
 /// a lapsed lease must not leave the usual holder waiting on a push nobody sends.
 pub fn on_worker(state: &Path) -> bool {
-    const HELD_ELSEWHERE: i32 = 1; // mechanism: fleet-lease held's exit code
-    if sys::run(&[&hosts::lease_tool(), "held"], &Opt::silent()).code != HELD_ELSEWHERE {
+    if !hosts::lease_elsewhere() {
         return false;
     }
     let pushed = std::fs::read_to_string(state).ok();
@@ -39,47 +36,36 @@ pub fn on_worker(state: &Path) -> bool {
 /// branch) is read here, where it is, and added as the blockers the row lacks: work begun after the
 /// holder's last read must not read as nothing to land. The holder reads no worker's transcript, so what
 /// will wake this session is read here too.
-pub fn close_self(conf: &Conf, me: &str) -> Shown {
-    let held = views::holder_row(&conf.state, me, conf.stale_secs(), now());
-    let row = match held.out.first().and_then(|l| json::parse(l)) {
-        Some(row) if held.code == 0 => row,
-        _ => return held,
-    };
+pub fn close_self(conf: &Conf, me: &str, live: &[Value]) -> Shown {
+    match self_row(conf, me, live) {
+        Ok(row) => views::close_report(&row),
+        Err(wait) => wait,
+    }
+}
+
+/// The row `close_self` reports on, or what it says in its place.
+fn self_row(conf: &Conf, me: &str, live: &[Value]) -> Result<Value, Shown> {
+    let mut row =
+        views::holder_row(&conf.state, me, conf.stale_secs(), now()).map_err(Shown::said)?;
     let cwd = row.at("cwd").text();
-    let here = Path::new(&cwd).is_dir() && git::git_ok(&cwd, &["rev-parse", "--git-dir"]);
-    let (dirty, ahead) = match here {
-        true => gitfacts::unlanded_here(conf.lib_dir(), &cwd, &origin_base(&cwd), origin_base),
-        false => (0, 0),
-    };
-    let row = match here {
-        true => pr_now(conf, row, &cwd),
-        false => Ok(row),
-    };
-    let mut row = match row {
-        Ok(row) => items_now(row, me),
-        Err(wait) => {
-            return Shown {
-                out: vec![wait],
-                code: 1,
-                ..Shown::default()
-            }
-        }
-    };
+    let (mut dirty, mut ahead) = (0, 0);
+    if Path::new(&cwd).is_dir() && git::git_ok(&cwd, &["rev-parse", "--git-dir"]) {
+        let base = origin_base(&cwd);
+        (dirty, ahead) = gitfacts::unlanded_here(conf.lib_dir(), &cwd, &base, origin_base);
+        row = pr_now(conf, row, &cwd, &base).map_err(Shown::said)?;
+    }
+    let mut row = items_now(row, me);
     left_here(&mut row, dirty, ahead);
-    if let Some(wake) = wake_of(conf, me) {
+    if let Some(wake) = wake_of(live, me) {
         row.put("wake", str_val(&wake));
     }
-    match conf.verdict(me) {
-        Ok(cfg) => close::add(&mut row, &cfg),
-        Err(why) => {
-            return Shown {
-                err: vec![format!("fleet-sessions: {why}")],
-                code: 1,
-                ..Shown::default()
-            }
-        }
-    }
-    views::close_report(&row)
+    let cfg = conf.verdict(me).map_err(|why| Shown {
+        err: vec![format!("fleet-sessions: {why}")],
+        code: 1,
+        ..Shown::default()
+    })?;
+    close::add(&mut row, &cfg);
+    Ok(row)
 }
 
 /// close --self on the lease holder, answered from this machine's own tick through `close_self`'s re-reads,
@@ -87,12 +73,12 @@ pub fn close_self(conf: &Conf, me: &str) -> Shown {
 /// and a whole queue listing (ar-7707). The row is up to a tick old and errs toward keeping (a phase ticked
 /// or a PR merged since reads open there), so only its now is taken: a now from it is the one a worker gets.
 /// A tick that could not read a source (`unreadable`) kept its rows' last cells, so it answers nothing.
-pub fn ticked(conf: &Conf, me: &str) -> Option<Shown> {
+pub fn ticked(conf: &Conf, me: &str, live: &[Value]) -> Option<Shown> {
     let doc = json::parse(&std::fs::read_to_string(&conf.state).ok()?)?;
     if !doc.at("unreadable").items().is_empty() {
         return None;
     }
-    Some(close_self(conf, me)).filter(|s| s.code == 0)
+    Some(close_self(conf, me, live)).filter(|s| s.code == 0)
 }
 
 /// `dir`'s default branch by its origin refs alone, `origin/<branch>`, empty when they name none.
@@ -104,10 +90,9 @@ fn origin_base(dir: &str) -> String {
     }
 }
 
-/// What will wake session `me` by itself, in words, from agent-panel's transcript and start for it.
-fn wake_of(conf: &Conf, me: &str) -> Option<String> {
-    let rows = Live::read(&conf.panel).rows;
-    let s = rows
+/// What will wake session `me` by itself, in words, from the transcript and start its `live` row names.
+fn wake_of(live: &[Value], me: &str) -> Option<String> {
+    let s = live
         .iter()
         .find(|r| r.at("session_id").as_str() == Some(me))?;
     let tx = probes::transcript(s.at("transcript").as_str()?)?;
@@ -156,48 +141,41 @@ const NO_PR: &str = ", no PR";
 /// for the first, never the holder's stale OPEN; a PR the store does not list (no origin, an unlisted
 /// repo) or still reads open, or a no-PR row it cannot answer for, keeps the holder's row, which keeps the
 /// session. The lookup is in the cwd's repo only: a worker row's PR is always its checkout's.
-fn pr_now(conf: &Conf, row: Value, cwd: &str) -> Result<Value, String> {
-    let pr = Some(row.at("pr").text()).filter(|p| p.bytes().all(|c| c.is_ascii_digit()));
-    let pr = pr.filter(|p| !p.is_empty());
-    let (what, cell, key) = match pr {
+fn pr_now(conf: &Conf, row: Value, cwd: &str, base: &str) -> Result<Value, String> {
+    let pr = Some(row.at("pr").text()).filter(|p| agent_core::digits(p));
+    let (by_number, key) = match pr {
         Some(_) if row.at("pr_state").as_str() != Some("OPEN") => return Ok(row),
-        Some(pr) => (format!("PR #{pr}"), 1, pr),
+        Some(pr) => (true, pr),
         // Only a row that says it has no PR, on a branch that is not the default one (an unresolved base reads nothing).
         None => {
-            let base = origin_base(cwd);
-            let branch = sys::run(
-                &["git", "-C", cwd, "branch", "--show-current"],
-                &Opt::quiet(),
-            );
-            let branch = branch.out.trim().to_string();
+            let branch = gitfacts::git_out(cwd, &["branch", "--show-current"]).unwrap_or_default();
+            let branch = branch.trim().to_string();
             let says_none = blockers(&row).iter().any(|b| b.ends_with(NO_PR));
-            let on_base = gitfacts::after_slash(&base) == branch;
+            let on_base = gitfacts::after_slash(base) == branch;
             if base.is_empty() || branch.is_empty() || on_base || !says_none {
                 return Ok(row);
             }
-            (format!("branch {branch}"), 0, branch)
+            (false, branch)
         }
     };
-    let by_number = cell == 1;
     let scratch = Scratch::new()?;
     let cache = scratch.0.to_string_lossy();
     let pass = conf.pass(&cache, "", true)?;
     let rows = gitfacts::store_rows(&pass, cwd).unwrap_or_default();
     // Only a failed refresh or PR list read is a wait: a trains or labels parse does not touch the PR's state.
     let failed = std::fs::read_to_string(pass.file("unreadable")).unwrap_or_default();
-    let mut failed: Vec<&str> = failed.lines().collect();
-    let store = |l: &&str| l.starts_with("PR store refresh (") || l.starts_with("PR store (");
-    if failed.iter().any(store) {
-        if !by_number {
-            return Ok(row);
-        }
-        failed.sort_unstable();
-        failed.dedup();
-        let failed = failed.join(",");
-        return Err(format!(
-            "after: this worker could not read {failed} for {what}; ask again once it reads"
-        ));
+    let store = |l: &str| l.starts_with("PR store refresh (") || l.starts_with("PR store (");
+    if failed.lines().any(store) {
+        return match by_number {
+            true => Err(driver::unread(
+                "worker",
+                &failed,
+                &format!(" for PR #{key}"),
+            )),
+            false => Ok(row),
+        };
     }
+    let cell = usize::from(by_number); // a store row's branch, then its number
     let Some(found) = rows.iter().find(|r| crate::field(r, cell) == key) else {
         return Ok(row);
     };
@@ -209,7 +187,7 @@ fn pr_now(conf: &Conf, row: Value, cwd: &str) -> Result<Value, String> {
 }
 
 /// `row` once its PR reads as the store row `found`: a MERGED or CLOSED one replaces the row's open-PR and
-/// no-PR blockers with what `bucket::work_blockers` says for that state; files after the merge stay held by
+/// no-PR blockers with what `bucket::settled_pr_blockers` says for that state; files after the merge stay held by
 /// the "not on the default branch" blocker `left_here` adds. Any other state keeps the row.
 fn settled(
     mut row: Value,
@@ -223,10 +201,7 @@ fn settled(
     if !matches!(state, "MERGED" | "CLOSED") {
         return Ok(row);
     }
-    let facts = [
-        "idle", "0", "0", "0", "30", "1", "0", "0", pr, state, ci, "1", "-", "1/1", "-",
-    ];
-    let why = bucket::work_blockers("", &Facts::new(&crate::call::strs(&facts)), rule);
+    let why = bucket::settled_pr_blockers(pr, state, ci, rule);
     let gone = |b: &str| {
         let left = b.strip_prefix(&format!("PR #{pr} "));
         left.is_some_and(|l| l.starts_with("open") || l.starts_with("failed validation"))
@@ -270,12 +245,11 @@ fn item_of(b: &str) -> Option<&str> {
 /// and close --self still read it running here). The slug alone decides: slugs are unique queue ids. A read
 /// that fails keeps the blocker.
 fn items_now(mut row: Value, me: &str) -> Value {
-    let queue = crate::acct::accounts::env_set("AGENT_QUEUE").unwrap_or("agent-queue".into());
     let host = hosts::this_host();
     let mut b = blockers(&row);
     b.retain(|b| {
         let Some(slug) = item_of(b) else { return true };
-        let shown = sys::run(&[&queue, "show", slug, "--json"], &Opt::quiet());
+        let shown = crate::queue::TOOL.call(&["show", slug, "--json"]).run();
         json::parse(&shown.out).is_none_or(|item| runs_here(&item, &host, me))
     });
     set_blockers(&mut row, &b);

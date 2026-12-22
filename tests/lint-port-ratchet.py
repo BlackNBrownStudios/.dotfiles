@@ -252,12 +252,37 @@ def ratio_findings(root, base, files, now_c, then_c):
     return out, None
 
 
+def moved_controls(d, put, against, commit):
+    """self_test's controls on a bridge that moves: a renamed crate file, and a sourcing script that
+    names its lib in place, which passes where one beside it or in another file fails."""
+    checks = []
+    put(".local/src/fleet/src/v.rs", 'fn h() {\n    c.arg(lib("y.sh"));\n}\n')
+    commit("split")
+    ratchet_git(d, "mv", ".local/src/fleet/src/v.rs", ".local/src/fleet/src/w.rs")
+    checks.append(("a crate file renamed with its bridge passes", against() == 0))
+    commit("rename")
+    handed, naming = '    c.arg(r#". "$1" && g"#);\n', '    c.arg(r#". "$1/z.sh" && g"#);\n'
+    put(".local/src/fleet/src/n.rs", "fn n() {\n" + handed + "}\n")
+    commit("handed")
+    put(".local/src/fleet/src/n.rs", "fn n() {\n" + naming + "}\n")
+    checks.append(("a sourcing script that names its lib in place passes", against() == 0))
+    put(".local/src/fleet/src/n.rs", "fn n() {\n" + naming * 2 + "}\n")
+    checks.append(("a second one naming it beside that fails", against() == 1))
+    put(".local/src/fleet/src/n.rs", "fn n() {\n" + handed + naming + "}\n")
+    checks.append(("one naming it beside a script that still names none fails", against() == 1))
+    put(".local/src/fleet/src/n.rs", "fn n() {}\n")
+    put(".local/src/fleet/src/o.rs", "fn o() {\n" + naming + "}\n")
+    checks.append(("one naming it in another crate file fails", against() == 1))
+    put(".local/src/fleet/src/o.rs", "")
+    commit("named")
+    return checks
+
+
 def self_test():
     """The negative controls, in a scratch repo, each against its last commit: a planted bridge and
     store-op call, a count over its base, a site re-added after a shrink and a second store-op call on a
     counted line fail, naming the base count; the same sites once committed, a shrink and a renamed
-    crate file pass with nothing to edit; a sourcing script that names its lib in place passes, one
-    beside it or in another file fails; no --base refuses; a feat that grows a tool's bash fails where
+    crate file pass with nothing to edit; no --base refuses; a feat that grows a tool's bash fails where
     a fix passes; and a tool whose bash shrinks may raise its own store-op calls by no more than the
     lines it cut, never a bridge or a call outside its tree. Rule 3: Rust over the floor with no bash
     deleted fails where the same Rust with bash deleted, Rust under the floor, test code and a lowered
@@ -304,25 +329,7 @@ def self_test():
         put(".local/src/fleet/src/x.rs", rs("y.sh"))
         checks.append(("a site re-added after a shrink fails", against() == 1))
         put(".local/src/fleet/src/x.rs", rs())
-        put(".local/src/fleet/src/v.rs", 'fn h() {\n    c.arg(lib("y.sh"));\n}\n')
-        commit("split")
-        ratchet_git(d, "mv", ".local/src/fleet/src/v.rs", ".local/src/fleet/src/w.rs")
-        checks.append(("a crate file renamed with its bridge passes", against() == 0))
-        commit("rename")
-        handed, naming = '    c.arg(r#". "$1" && g"#);\n', '    c.arg(r#". "$1/z.sh" && g"#);\n'
-        put(".local/src/fleet/src/n.rs", "fn n() {\n" + handed + "}\n")
-        commit("handed")
-        put(".local/src/fleet/src/n.rs", "fn n() {\n" + naming + "}\n")
-        checks.append(("a sourcing script that names its lib in place passes", against() == 0))
-        put(".local/src/fleet/src/n.rs", "fn n() {\n" + naming * 2 + "}\n")
-        checks.append(("a second one naming it beside that fails", against() == 1))
-        put(".local/src/fleet/src/n.rs", "fn n() {\n" + handed + naming + "}\n")
-        checks.append(("one naming it beside a script that still names none fails", against() == 1))
-        put(".local/src/fleet/src/n.rs", "fn n() {}\n")
-        put(".local/src/fleet/src/o.rs", "fn o() {\n" + naming + "}\n")
-        checks.append(("one naming it in another crate file fails", against() == 1))
-        put(".local/src/fleet/src/o.rs", "")
-        commit("named")
+        checks += moved_controls(d, put, against, commit)
         put(".local/src/agent-queue/lib/a.sh", '#!/usr/bin/env bash\nf() { "$AQ_BIN/agent-queue" store op; aq_store x; }\n')
         checks.append(("a second store-op call on a counted line fails", against() == 1))
         put(".local/src/agent-queue/lib/a.sh", '#!/usr/bin/env bash\nf() { "$AQ_BIN/agent-queue" store op; }\ng() { :; }\n')

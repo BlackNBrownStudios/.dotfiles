@@ -7,13 +7,14 @@ use super::ledger::Ledger;
 use super::pass::Pass;
 use super::{browsers, bucket, close, collect, driver, facts, health};
 use crate::acct::accounts::{env_set, which};
+use crate::defaults::{whole, Defaults};
 use crate::json::{self, Value};
 use agent_core::settings::{checkout, Settings};
 use agent_core::store;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-const DEFAULTS: &str = include_str!("defaults.conf");
+const ENV: Defaults = Defaults(include_str!("defaults.conf"));
 
 /// The bucket vocabulary, written once: state.json `vocab` and the agent_session_bucket gauge carry
 /// it to every reader (agent-web, hub, waybar, agent-panel, the phone), so none keeps its own list.
@@ -41,41 +42,8 @@ const BROWSER_IDLE_MIN: i64 = 60; // mechanism: the human's ask, no env or setti
 /// The cap spares a browser used this recently, so a busy fleet loses no live one.
 const BROWSER_GRACE_MIN: i64 = 10; // mechanism: a grace, not a policy
 
-/// defaults.conf's value of `key` with its homes filled in; None for a key it does not carry.
-fn default_of(key: &str) -> Option<String> {
-    DEFAULTS
-        .lines()
-        .filter(|l| !l.starts_with('#'))
-        .find_map(|l| l.split_once('=').filter(|(k, _)| *k == key))
-        .map(|(_, v)| {
-            let home = agent_core::session::home();
-            v.replace("{home}", &home.to_string_lossy()).replace(
-                "{state}",
-                &agent_core::paths::state_home().to_string_lossy(),
-            )
-        })
-}
-
-/// `key` from the env when set and not empty, else its default.
-fn value(key: &str) -> String {
-    env_set(key).unwrap_or_else(|| default_of(key).unwrap_or_default())
-}
-
-/// `key` from the env when set, empty included (which turns it off), else its default.
-fn switch(key: &str) -> String {
-    std::env::var(key).unwrap_or_else(|_| default_of(key).unwrap_or_default())
-}
-
 fn text(p: PathBuf) -> String {
     p.to_string_lossy().into_owned()
-}
-
-/// `v` as a whole number, 0 or more; Err names the setting.
-fn whole(key: &str, v: &str) -> Result<i64, String> {
-    v.parse()
-        .ok()
-        .filter(|n| *n >= 0)
-        .ok_or_else(|| format!("{key} {v:?} is not a whole number"))
 }
 
 fn number(key: &str, v: &str) -> Result<Value, String> {
@@ -85,11 +53,9 @@ fn number(key: &str, v: &str) -> Result<Value, String> {
 /// A `session.<key>` threshold: the env, else the setting, in digits alone.
 fn threshold(s: &Settings, key: &str) -> Result<String, String> {
     let v = env_set(key).map_or_else(|| s.get(&format!("session.{key}")), Ok);
-    v.ok()
-        .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
-        .ok_or_else(|| {
-            format!("{key} is not a whole number (the session.{key} setting, else the {key} env)")
-        })
+    v.ok().filter(|v| agent_core::digits(v)).ok_or_else(|| {
+        format!("{key} is not a whole number (the session.{key} setting, else the {key} env)")
+    })
 }
 
 /// session.KEEP_HAND_OPEN (who: human, default false): false releases a stay or chat label once the
@@ -107,6 +73,27 @@ fn keep_hand_open(s: &Settings) -> Result<bool, String> {
     }
 }
 
+/// The shepherd's ledger dir and what is in it.
+pub struct LedgerPaths {
+    pub dir: PathBuf,
+    closed: PathBuf,
+    nudges: PathBuf,
+    labels: PathBuf,
+    takeovers: String,
+}
+
+impl LedgerPaths {
+    fn under(dir: PathBuf) -> LedgerPaths {
+        LedgerPaths {
+            closed: dir.join(".closed"),
+            nudges: dir.join("nudges.jsonl"),
+            labels: dir.join("labels"),
+            takeovers: text(dir.join(".takeover")),
+            dir,
+        }
+    }
+}
+
 /// Every setting a verb or a pass reads.
 pub struct Conf {
     /// `<checkout>/.local`.
@@ -115,16 +102,19 @@ pub struct Conf {
     pub state: PathBuf,
     /// The shepherd's ledger (shepherd-stores.sh LEDGER). Its files are ledger.rs's: `labels/<sid>`
     /// (one label a line), `.closed/<sid>` (the close claim) and `nudges.jsonl` (every claim taken).
-    pub ledger: PathBuf,
-    closed: PathBuf,
-    nudges: PathBuf,
-    labels: PathBuf,
-    takeovers: String,
+    pub ledger: LedgerPaths,
     /// The bucket order, a space between.
     pub order: String,
     finished: String,
     progress: String,
+    /// Idle fewer minutes than this is still WORKING (it just ended a turn).
     idle_min: String,
+    /// The close verdict (close.rs): a session with nothing left to land or answer in its pane closes
+    /// once quiet this long, quiet being the smaller of idle and age (provisional, 2026-11-17: the
+    /// human asked for one static timer in place of the human and coordinator keeps; revisit if a
+    /// window closes while the human is mid-way through it). A session in manual permission mode is
+    /// not on it: #2377 dropped that keep unasked, and it closed the human's chat three times on
+    /// 2026-11-30.
     idle_close: String,
     browser_cap: String,
     keep_hand_open: bool,
@@ -181,20 +171,10 @@ impl Conf {
     fn read() -> Result<Conf, String> {
         let local = crate::front::local()?;
         let settings = Settings::from_env(&checkout(&local))?;
-        let ledger = store::env_dir("FLEET_SHEPHERD_DIR", "shepherd");
         let bin = |name: &str| text(local.join("bin").join(name));
-        // Idle fewer minutes than FLEET_IDLE_MIN is still WORKING (it just ended a turn). The close verdict
-        // (close.rs): a session with nothing left to land or answer in its pane closes once quiet
-        // FLEET_IDLE_CLOSE_MIN, quiet being the smaller of idle and age (provisional, 2026-11-17: the human asked
-        // for one static timer in place of the human and coordinator keeps; revisit if a window closes while the
-        // human is mid-way through it). A session in manual permission mode is not on it: #2377 dropped that keep
-        // unasked, and it closed the human's chat three times on 2026-11-30.
         Ok(Conf {
             state: agent_core::vocab::fleet_state_file(),
-            closed: ledger.join(".closed"),
-            nudges: ledger.join("nudges.jsonl"),
-            labels: ledger.join("labels"),
-            takeovers: text(ledger.join(".takeover")),
+            ledger: LedgerPaths::under(store::env_dir("FLEET_SHEPHERD_DIR", "shepherd")),
             order: vocab::BUCKET_ORDER.join(" "),
             finished: vocab::BUCKET_FINISHED.join(" "),
             progress: vocab::BUCKET_IN_PROGRESS.join(" "),
@@ -202,46 +182,48 @@ impl Conf {
             idle_min: threshold(&settings, "FLEET_IDLE_MIN")?,
             idle_close: threshold(&settings, "FLEET_IDLE_CLOSE_MIN")?,
             browser_cap: threshold(&settings, "AGENT_BROWSER_CAP")?,
-            chat_close_h: value("FLEET_CHAT_CLOSE_H"),
-            shell_stale: value("FLEET_SHELL_STALE_MIN"),
-            stale_hours: value("MAIN_STALE_HOURS"),
-            grace_h: value("FLEET_LABEL_GRACE_H"),
-            overdue_min: value("FLEET_OVERDUE_MIN"),
-            ttl: value("FLEET_MAIN_TTL"),
-            bench: value("FLEET_BENCH"),
-            panel: value("AGENT_PANEL"),
+            chat_close_h: ENV.value("FLEET_CHAT_CLOSE_H"),
+            shell_stale: ENV.value("FLEET_SHELL_STALE_MIN"),
+            stale_hours: ENV.value("MAIN_STALE_HOURS"),
+            grace_h: ENV.value("FLEET_LABEL_GRACE_H"),
+            overdue_min: ENV.value("FLEET_OVERDUE_MIN"),
+            ttl: ENV.value("FLEET_MAIN_TTL"),
+            bench: ENV.value("FLEET_BENCH"),
+            panel: ENV.value("AGENT_PANEL"),
             sync: env_set("SCHEDULES_SYNC").unwrap_or_else(|| bin("schedules-sync")),
             assess: which("fleet-assess").map_or_else(|| bin("fleet-assess"), text),
-            main_cache: env_set("MAIN_CACHE").unwrap_or_else(|| text(cache_home().join("fleet"))),
+            main_cache: ENV.value("MAIN_CACHE"),
             lib_dir: text(local.join("lib")),
-            panel_secs: value("_FH_PANEL_SECS"),
-            map: value("SO_PROJECT_MAP"),
-            gated_re: value("BOARD_GATED_RE"),
+            panel_secs: ENV.value("_FH_PANEL_SECS"),
+            map: ENV.value("SO_PROJECT_MAP"),
+            gated_re: ENV.value("BOARD_GATED_RE"),
             edit_re: agent_core::transcript::edit_tools_re(),
-            time_use: value("FLEET_TIME_USE_CONF"),
-            queue_gates: value("FLEET_QUEUE_GATES"),
-            hung: value("HUNG_REASON"),
-            ended: value("ENDED_REASON"),
-            shared_own: switch("FLEET_SHARED_RED_OWN"),
-            gate_workflows: value("FLEET_GATE_WORKFLOWS"),
-            gate_steps: switch("FLEET_GATE_LINE_STEPS"),
-            train_branch: switch("FLEET_TRAIN_BRANCH"),
-            queue_label: switch("FLEET_QUEUE_LABEL"),
-            slot_label: switch("FLEET_SLOT_LABEL"),
-            partial: value("FLEET_PARTIAL_RUNS"),
-            deploy_probes: switch("FLEET_DEPLOY_PROBES"),
+            time_use: ENV.value("FLEET_TIME_USE_CONF"),
+            queue_gates: ENV.value("FLEET_QUEUE_GATES"),
+            hung: ENV.value("HUNG_REASON"),
+            ended: ENV.value("ENDED_REASON"),
+            shared_own: ENV.switch("FLEET_SHARED_RED_OWN"),
+            gate_workflows: ENV.value("FLEET_GATE_WORKFLOWS"),
+            gate_steps: ENV.switch("FLEET_GATE_LINE_STEPS"),
+            train_branch: ENV.switch("FLEET_TRAIN_BRANCH"),
+            queue_label: ENV.switch("FLEET_QUEUE_LABEL"),
+            slot_label: ENV.switch("FLEET_SLOT_LABEL"),
+            partial: ENV.value("FLEET_PARTIAL_RUNS"),
+            deploy_probes: ENV.switch("FLEET_DEPLOY_PROBES"),
             drivers: train_drivers(),
-            logs: value("FLEET_GATE_LOGS"),
-            kinds: value("DISPATCH_KINDS"),
+            logs: ENV.value("FLEET_GATE_LOGS"),
+            kinds: ENV.value("DISPATCH_KINDS"),
             asks: text(agent_core::asks::root()),
             plans: text(store::path("plans")),
             tops: OnceLock::new(),
             parked: text(agent_core::parked::root()),
-            checkouts: [value("DOTFILES"), value("DOTFILES_PRIVATE")],
-            failures: [value("UNITY_TEST_FAILURES"), value("UNITY_POOL_FAILURES")],
+            checkouts: [ENV.value("DOTFILES"), ENV.value("DOTFILES_PRIVATE")],
+            failures: [
+                ENV.value("UNITY_TEST_FAILURES"),
+                ENV.value("UNITY_POOL_FAILURES"),
+            ],
             browser_root: browser_root(),
-            browser_proc: value("AGENT_BROWSER_PROC"),
-            ledger,
+            browser_proc: ENV.value("AGENT_BROWSER_PROC"),
             local,
         })
     }
@@ -296,10 +278,10 @@ impl Conf {
 
     pub fn ledger(&self) -> Ledger<'_> {
         Ledger {
-            dir: &self.ledger,
-            closed: &self.closed,
-            nudges: &self.nudges,
-            labels: &self.labels,
+            dir: &self.ledger.dir,
+            closed: &self.ledger.closed,
+            nudges: &self.ledger.nudges,
+            labels: &self.ledger.labels,
             state: &self.state,
         }
     }
@@ -321,7 +303,7 @@ impl Conf {
             finished: &self.finished,
             tops: self
                 .tops
-                .get_or_init(|| facts::store_tops(&[text(store::root()), value("NOTES_DIR")])),
+                .get_or_init(|| facts::store_tops(&[text(store::root()), ENV.value("NOTES_DIR")])),
             kinds: &self.kinds,
             gates: &self.queue_gates,
             asks: &self.asks,
@@ -343,7 +325,7 @@ impl Conf {
     pub fn driver<'a>(&'a self, close_self: &'a str) -> driver::Cfg<'a> {
         driver::Cfg {
             ledger: self.ledger(),
-            takeovers: &self.takeovers,
+            takeovers: &self.ledger.takeovers,
             bench: &self.bench,
             grace_h: whole("FLEET_LABEL_GRACE_H", &self.grace_h),
             order: &self.order,
@@ -391,17 +373,9 @@ impl Conf {
     /// The age in seconds past which the state document is stale, or -1 (every document is) with the
     /// complaint on stderr.
     pub fn stale_secs(&self) -> i64 {
-        use agent_core::fleet_state::{conf_path, stale_secs};
-        stale_secs(&conf_path(&self.local)).unwrap_or_else(|e| {
-            eprintln!("{e}");
-            -1
-        })
+        use agent_core::fleet_state::{conf_path, stale_or_all, stale_secs};
+        stale_or_all(stale_secs(&conf_path(&self.local)))
     }
-}
-
-fn cache_home() -> PathBuf {
-    agent_core::paths::env_path("XDG_CACHE_HOME")
-        .unwrap_or_else(|| agent_core::session::home().join(".cache"))
 }
 
 /// Where train.py land records its lander's pid, driver-<sha1 of the clone's origin URL, 10 chars>-<train
@@ -427,29 +401,32 @@ mod tests {
 
     #[test]
     fn every_default_is_a_key_and_a_value() {
-        for l in DEFAULTS
+        for l in ENV
+            .0
             .lines()
             .filter(|l| !l.is_empty() && !l.starts_with('#'))
         {
             let (k, v) = l.split_once('=').expect(l);
-            assert!(!v.is_empty() && default_of(k).is_some(), "{l}");
+            assert!(!v.is_empty() && ENV.of(k).is_some(), "{l}");
         }
-        assert_eq!(default_of("NO_SUCH_KEY"), None);
+        assert_eq!(ENV.of("NO_SUCH_KEY"), None);
         for k in [
             "FLEET_MAIN_TTL",
             "FLEET_SHELL_STALE_MIN",
             "FLEET_LABEL_GRACE_H",
         ] {
-            whole(k, &default_of(k).unwrap()).unwrap();
+            whole(k, &ENV.of(k).unwrap()).unwrap();
         }
-        assert!(default_of("NOTES_DIR").unwrap().ends_with("/.notes"));
+        assert!(ENV.of("NOTES_DIR").unwrap().ends_with("/.notes"));
     }
 
     /// The line a bash lib sets `key` by, under .local/lib, with this default in it.
     #[test]
     fn a_default_a_shared_lib_sets_too_is_that_libs() {
         let libs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+        let cache = agent_core::paths::cache_home();
         for (lib, key, line) in [
+            ("main-state.sh", "MAIN_CACHE", ": \"${MAIN_CACHE:={}}\""),
             (
                 "main-state.sh",
                 "MAIN_STALE_HOURS",
@@ -464,7 +441,8 @@ mod tests {
             ),
         ] {
             let text = std::fs::read_to_string(libs.join(lib)).unwrap();
-            let want = line.replace("{}", &default_of(key).unwrap());
+            let want = line.replace("{}", &ENV.of(key).unwrap());
+            let want = want.replace(&*cache.to_string_lossy(), "${XDG_CACHE_HOME:-$HOME/.cache}");
             assert!(text.lines().any(|l| l == want), "{lib} has no line {want}");
         }
     }
@@ -472,7 +450,9 @@ mod tests {
     #[test]
     fn a_mistyped_number_names_its_setting() {
         assert_eq!(whole("K", "12"), Ok(12));
-        assert!(whole("K", "-1").unwrap_err().starts_with("K \"-1\""));
+        assert!(whole("K", "-1")
+            .unwrap_err()
+            .contains("K is not a whole number: \"-1\""));
         assert!(number("K", "x").is_err());
     }
 }

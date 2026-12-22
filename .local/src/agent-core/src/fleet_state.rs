@@ -77,9 +77,17 @@ pub fn stale_secs(conf: &Path) -> Result<i64, String> {
     let prefix = format!("{STALE_KEY}=");
     text.lines()
         .find_map(|l| l.strip_prefix(&prefix))
-        .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+        .filter(|v| crate::digits(v))
         .and_then(|v| v.parse().ok())
         .ok_or_else(|| format!("{STALE_KEY} is not set to a number in {}", conf.display()))
+}
+
+/// A read stale age ([`stale_secs`]), or -1, every document stale, with the complaint on stderr.
+pub fn stale_or_all(read: Result<i64, String>) -> i64 {
+    read.unwrap_or_else(|e| {
+        eprintln!("{e}");
+        -1
+    })
 }
 
 /// The document at `file` when it was written no more than `max` seconds before `now`; `Err` with

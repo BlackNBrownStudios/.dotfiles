@@ -28,7 +28,7 @@ pub(super) fn after_slash(s: &str) -> &str {
     s.split_once('/').map_or(s, |(_, rest)| rest)
 }
 
-fn git_out(dir: &str, args: &[&str]) -> Option<String> {
+pub(super) fn git_out(dir: &str, args: &[&str]) -> Option<String> {
     stdout_of(Command::new("git").arg("-C").arg(dir).args(args))
 }
 

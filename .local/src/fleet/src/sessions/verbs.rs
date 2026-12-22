@@ -9,8 +9,8 @@ use super::{cli, close as chain, conf::Conf, held};
 use crate::clock::now;
 use std::process::Command;
 
-/// The help `fleet-sessions --help` prints.
-const HELP: &str = include_str!("usage.txt");
+/// What `fleet-sessions --help` prints.
+const USAGE: &str = include_str!("usage.txt");
 const VERBS: &str = "--fresh|--json|--write|mark|nudged|escalate|label|tick|explain|close|stages";
 /// A call no verb takes.
 const EX_USAGE: i32 = 2; // mechanism: the usage exit the ledger verbs refuse with too
@@ -25,7 +25,7 @@ pub fn main(args: &[String]) -> i32 {
     // unset word in escalate (ar-9604). stages passes it on to fleet-stages.py, which has its own.
     let help = |w: &str| matches!(w, "-h" | "--help");
     if help(verb) || (verb != "stages" && words.first().is_some_and(|w| help(w))) {
-        print!("{HELP}");
+        print!("{USAGE}");
         return 0;
     }
     // --fresh runs the pass whatever it is before: the table, --json or --write.
@@ -117,7 +117,8 @@ fn close(conf: &Conf, words: &[String]) -> i32 {
         ));
     }
     let who = Some(word(1)).filter(|w| !w.is_empty()).unwrap_or("self");
-    let me = match Live::read(&conf.panel).resolve(who) {
+    let live = Live::read(&conf.panel);
+    let me = match live.resolve(who) {
         Ok(me) => me,
         Err(Refused(_, why)) => {
             eprintln!("{why}");
@@ -125,9 +126,9 @@ fn close(conf: &Conf, words: &[String]) -> i32 {
         }
     };
     if held::on_worker(&conf.state) {
-        return shown(&held::close_self(conf, &me));
+        return shown(&held::close_self(conf, &me, &live.rows));
     }
-    match held::ticked(conf, &me) {
+    match held::ticked(conf, &me, &live.rows) {
         Some(now) => shown(&now),
         None => pass(conf, &me, Mode::Close),
     }
@@ -152,7 +153,7 @@ fn stages(conf: &Conf, words: &[String]) -> i32 {
     let mut cmd = Command::new("python3");
     cmd.arg(conf.local.join("lib/fleet-stages.py"))
         .arg("--log")
-        .arg(conf.ledger.join("watch.log"))
+        .arg(conf.ledger.dir.join("watch.log"))
         .arg("--state")
         .arg(&conf.state)
         .args(words);
@@ -210,7 +211,7 @@ pub(super) fn ledger(conf: &Conf, op: &str, words: &[String]) -> Result<i32, Str
         _ => "escalate <sid> <fact>",
     };
     let (sid, fact) = (word(0), word(1));
-    if sid.is_empty() || (usage.ends_with("<fact>") && fact.is_empty()) {
+    if sid.is_empty() || (fact.is_empty() && !matches!(op, "mark-close" | "mark-release")) {
         return Err(format!("usage: fleet-sessions {usage}"));
     }
     let done = match op {
@@ -249,7 +250,7 @@ mod tests {
         assert_eq!(run(&["nope"]), EX_USAGE);
         assert_eq!(run(&["--fresh", "nope"]), EX_USAGE);
         for v in VERBS.split('|') {
-            assert!(HELP.contains(&format!("fleet-sessions {v}")), "{v}");
+            assert!(USAGE.contains(&format!("fleet-sessions {v}")), "{v}");
         }
     }
 }
