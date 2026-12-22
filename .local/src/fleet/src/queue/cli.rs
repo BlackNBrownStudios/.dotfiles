@@ -419,9 +419,8 @@ fn op_owners(c: &Call) -> Result<i32, String> {
 }
 
 /// The world a hold op reads (hold::World), every flag of it passed by front.rs `held_op`.
-pub(crate) const HOLD_WORLD: [&str; 12] = [
+pub(crate) const HOLD_WORLD: [&str; 11] = [
     "--asks",
-    "--ask-bin",
     "--hold-bin",
     "--presence",
     "--schedules",
@@ -443,7 +442,6 @@ pub(crate) fn hold_world(c: &Call) -> Result<hold::World, String> {
     Ok(hold::World {
         dir: c.need("--dir")?.into(),
         asks: asks_root(c)?,
-        ask_bin: c.need("--ask-bin")?.into(),
         hold_bin: c.need("--hold-bin")?.into(),
         presence: c.need("--presence")?.into(),
         schedules: c.need("--schedules")?.into(),
@@ -690,13 +688,13 @@ mod tests {
 
     #[test]
     fn the_board_gate_is_a_switch_and_never_swallows_the_next_flag() {
-        let c = call("gate hold:x --board-gate --asks /a --ask-bin b");
+        let c = call("gate hold:x --board-gate --asks /a --glue b");
         assert_eq!(c.words, ["hold:x"]);
         assert_eq!(
             (c.flag("--board-gate"), c.flag("--asks")),
             (Some(""), Some("/a"))
         );
-        assert!(c.only(&["--asks", "--ask-bin", "--board-gate"]).is_ok());
+        assert!(c.only(&["--asks", "--glue", "--board-gate"]).is_ok());
         assert!(
             c.only(&["--asks"]).is_err(),
             "a flag the op does not read is refused"
