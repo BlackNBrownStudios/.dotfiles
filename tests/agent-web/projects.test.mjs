@@ -823,7 +823,7 @@ test("Deliverables is its own inner tab's table: the head, one row per epic, the
   assert.match(html, /id="p-del-tiles".*id="p-del-q"/s);
   assert.match(html, />behind<.*>on track<.*>verify</s);
   assert.match(html, /data-tsort="project".*data-tsort="epic".*data-tsort="sys".*data-tsort="step".*data-tsort="brief".*data-tsort="plan".*data-tsort="done".*data-tsort="prs".*data-tsort="eta".*data-tsort="track"/s);
-  assert.match(html, /home-config; percent is by size, then rows done\/all/);
+  assert.match(html, /no feature epic: home-config<\/div>/);
   assert.match(html, /<tr class="jr" tabindex="0" data-open="bnb\/demo" data-epic="de-9" data-sys="ui"><td>demo<\/td><td class="wrap" title="de-9">Menus &lt;fast&gt;<\/td><td>ui<\/td><td title="[^"]*">rows<\/td><td>yes<\/td><td class="n" title="plan phases ticked of all">2\/7<\/td><td class="n" title="3 of 4 rows done; the percent is by size">75% 3\/4<\/td><td class="n" title="PRs on the epic's rows">3<\/td><td class="n">11-13<\/td><td class="warn">behind<\/td><\/tr>/);
   assert.match(html, /<td>save<\/td>.*<td class="n">-<\/td><td>verify<\/td>/s, "no ETA is a dash and only behind is amber");
   assert.match(html, /Coverage: 74 linked \/ 79 open rows \(94%\); no feature epic: home-config/);

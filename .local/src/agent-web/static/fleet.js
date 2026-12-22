@@ -105,7 +105,7 @@ function fleetBody(d) {
 }
 
 function fleetHead(d) {
-  return `<div class="ovbar">${actBar("runners", ["runners-reload"], {}, () => fst.refresh())}</div>` + pfold("fleet-legend", "Legend", `<div class="muted legend">${esc((d.legend || []).map(shownFull).join(" | ") || "-")}</div>`) +
+  return `<div class="ovbar">${actBar("runners", ["runners-reload"], {}, () => fst.refresh())}</div>` +
     errPanels(d.errors) +
     (shownFull(d.unled) ? `<div class="cline warn"><a class="tl" href="${hrefTo("section", "sessions/sessions")}">${esc(shownFull(d.unled))}</a></div>` : "");
 }

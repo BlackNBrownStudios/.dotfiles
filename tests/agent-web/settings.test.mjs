@@ -616,7 +616,7 @@ test("a hold asks for a span and posts the action table's hold-set on the resour
 test("Switches' Stages is one line to Flow, where each stage's switch and hold are; a held stage is named there, not under Holds (ar-7723)", () => {
   const h = showLive(live({ holds: { ...live().holds, rows: [holdRow({ resource: "unity" })], on_flow: ["promote"] } }));
   assert.match(h, /id="sec-settings-stages">Stages<\/h3>/);
-  assert.match(h, /Each stage's switch and its hold are on its connector in <a href="#flow">Flow<\/a>\. Held now: promote\./);
+  assert.match(h, /Stage switches and holds: <a href="#flow">Flow<\/a>\. Held now: promote\./);
   // NEGATIVE CONTROL: no stage row and no stage button is left here, and the held stage is no Holds row.
   assert.doesNotMatch(h, /data-label="stage"|data-lk="stage-/);
   assert.doesNotMatch(h, /data-key="hold:promote"/);

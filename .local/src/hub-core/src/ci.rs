@@ -693,6 +693,8 @@ pub struct Glance {
     /// The head line and the waiting line, worded once (`head`, `pending_line`) for the
     /// surfaces that only draw them: agent-web reads these, never rebuilds them.
     pub head: Shown,
+    /// The head's first figures (`line`), short enough for one row of a phone.
+    pub line: Shown,
     pub pending_line: Option<Shown>,
 }
 
@@ -736,6 +738,21 @@ impl Glance {
             return "-/-".into();
         }
         format!("{}/{}", self.up, self.expected)
+    }
+
+    /// `73 running, 145 waiting (oldest 3m), 19/19 runners up`: jobs and runners, what agent-web
+    /// draws over the CI POOL block and the tables that hold the rest of `head`.
+    pub fn line(&self, dur: impl Fn(i64) -> String) -> String {
+        let oldest = self
+            .oldest
+            .filter(|_| self.queued > 0)
+            .map_or(String::new(), |o| format!(" (oldest {})", dur(o as i64)));
+        format!(
+            "{} running, {} waiting{oldest}, {} runners up",
+            self.busy,
+            self.queued,
+            self.up_line()
+        )
     }
 
     /// `4 running, 23 queued (oldest 21m), taken 72.4/108 units (67%), 12/12 runners up, 6 done 1h, 80 done 5h,
@@ -1022,7 +1039,9 @@ pub fn glance(infra: &Infra) -> Glance {
     g.long = long_runs(infra);
     g.unity = unity(infra);
     g.hosted = hosted(infra);
-    g.head = Shown::note(&g.head(|s| agent_core::fmt::dur_secs(s as f64)));
+    let dur = |s: i64| agent_core::fmt::dur_secs(s as f64);
+    g.head = Shown::note(&g.head(dur));
+    g.line = Shown::note(&g.line(dur));
     g.pending_line = g.pending_line().map(|l| Shown::note(&l));
     g
 }

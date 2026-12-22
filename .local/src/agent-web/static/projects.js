@@ -125,7 +125,7 @@ function dBody(d) {
   return (d.rows.length
     ? tblPanel(tblHead(t, D_COLS), d.rows.map(dLine))
     : `<div class="kb-card muted">${t.total ? "No deliverable matches." : "No open feature epics."}</div>`) +
-    `<div class="muted qstats">${esc(shownFull(d.coverage_says))}; ${esc(d.legend)}</div>`;
+    `<div class="muted qstats">${esc(shownFull(d.coverage_says))}</div>`;
 }
 
 // With something open, or a deep link on its way, the URL's view is the rows', so every card is
