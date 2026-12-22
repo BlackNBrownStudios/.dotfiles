@@ -155,7 +155,7 @@ dependents() {
 }
 
 # fronts <changed>: the .local/bin link of each built binary a test runs (crate_links, crate-links.sh:
-# .local/src/<crate>/target/, today the fleet fronts tests.yml's queue-bin job builds for every
+# .local/src/target/, its crate the member that declares the bin, bin_crate; today the fleet fronts tests.yml's queue-bin job builds for every
 # bats job) whose binary the change rebuilds: a path in its crate's directory or in one the crate
 # names as a path dependency, at any depth, or a file line of rust-inputs.txt of any of those crates
 # (board-keys.sh, whose EREs fleet's build.rs embeds; priorities.json, which agent-core embeds). A
@@ -172,8 +172,8 @@ fronts() {
   . "$ROOT/.local/lib/crate-links.sh"
   links=$(
     crate_links "$ROOT" | while IFS=$'\t' read -r name t; do
-      t=${t#"$ROOT/"}
-      printf '%s %s .local/bin/%s\n' "${t%%/target/*}" "${t##*/}" "$name"
+      c=$(bin_crate "$ROOT" "${t##*/}") || continue
+      printf '%s %s .local/bin/%s\n' "$c" "${t##*/}" "$name"
     done
   )
   [ -n "$links" ] || return 0

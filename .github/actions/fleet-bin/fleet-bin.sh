@@ -21,13 +21,14 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-REL=.local/src/fleet/target/release
+REL=.local/src/target/release
 
 inputs() {
   # The toolchain, image and cargo settings the build runs with, the crates (unit/ci_bin_keys.bats
   # checks every file they embed or build.rs reads is covered), and each outside path
   # tests/rust-inputs.txt lists for them (unit/ci_front_inputs.bats).
   printf '%s\n' tests/rust-toolchain tests/Dockerfile tests/cargo-ci.env \
+    .local/src/Cargo.toml .local/src/Cargo.lock \
     .local/src/agent-core .local/src/project-map .local/src/fleet .local/src/agent-land .local/src/agent-usage .local/src/day-log \
     .local/src/fleet-bench .local/src/fleet-dispatch .local/src/fleet-sessions .local/src/agentctl-session-outcomes \
     .config/agent-stores/stores.json .local/lib/board-keys.sh .local/lib/plan-phases.sh .local/lib/human-ask.sh .local/lib/end-reasons.conf .local/src/agent-run/lib/sandbox.sh .local/lib/agent-proof.sh .local/lib/judge.sh \

@@ -42,7 +42,7 @@ case ${1:-} in
   tools)
     text=$(stage_text base-in tools-build tools; "$self" base)
     paths=(containers/fleet-agent/collect-tools.sh "$src/installation_scripts/base_functions.sh"
-      .local/lib/build-scope.sh .local/lib/crate-links.sh .local/lib/say.sh)
+      .local/lib/build-scope.sh .local/lib/crate-links.sh .local/lib/say.sh "$src/Cargo.toml" "$src/Cargo.lock")
     for toml in "$src"/*/Cargo.toml; do paths+=("${toml%/Cargo.toml}"); done
     # what a crate embeds from outside its directory (a test fixture is read by its tests only)
     while read -r _ p _; do
@@ -50,7 +50,7 @@ case ${1:-} in
     done < <(grep -v '^#' tests/rust-inputs.txt)
     # every .local/bin link into a crate build: where a binary lands is part of what the stage makes
     while IFS= read -r l; do paths+=("$l"); done < <(git ls-files -s -- .local/bin | awk '{print $4}' | while read -r f; do
-      case $(readlink "$f" 2>/dev/null) in ../src/*/target/release/*) echo "$f" ;; esac
+      case $(readlink "$f" 2>/dev/null) in ../src/target/release/*) echo "$f" ;; esac
     done)
     ;;
   *) echo "usage: stage-key.sh base|tools" >&2; exit 2 ;;
