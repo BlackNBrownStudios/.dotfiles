@@ -426,6 +426,44 @@ pub(super) struct PhaseRow {
     pub project: String,
 }
 
+/// The detail line between a taken row's own words and the brief of the phase that runs on it (`file_taken`):
+/// a brief is read after it, and a phase the plan lost gives the row back what is before it.
+pub(super) const TAKEN_MARK: &str = "taken by a plan phase, which runs on this row:";
+
+/// The part of a row's or item's words that holds a phase brief: what follows the last [`TAKEN_MARK`], else all.
+fn briefed(d: &str) -> &str {
+    d.rsplit_once(TAKEN_MARK).map_or(d, |(_, b)| b)
+}
+
+/// A taken row's own words, the detail lines before its first [`TAKEN_MARK`]: none for a row no phase took.
+pub(super) fn own_words(details: &Value) -> Option<String> {
+    let lines: Vec<String> = details.items().iter().map(Value::text).collect();
+    let at = lines.iter().position(|l| l.trim() == TAKEN_MARK)?;
+    Some(lines[..at].join("\n"))
+}
+
+/// The rows (space-separated ids) the phases of the add --plan brief in `task` take, as the plan's lines name
+/// them now: empty with no such brief, or one whose words those lines no longer have.
+pub(super) fn brief_takes(task: &str) -> String {
+    let found = briefed(task)
+        .lines()
+        .filter_map(brief_at)
+        .find_map(|(ns, rest)| {
+            let path = rest.split_once(": ")?.0;
+            Some((ns, expand_home(path), plan::brief_titles(rest, path)?))
+        });
+    let Some((ns, path, titles)) = found else {
+        return String::new();
+    };
+    let list = plan::phases(&Value::Arr(plans::phase_list(&path)).to_json()).unwrap_or_default();
+    if !plan::stands(&list, &ns, &titles) {
+        return String::new();
+    }
+    let held = |p: &&plan::Phase| ns.split(' ').any(|n| n == plan::n_text(&p.n));
+    let names: Vec<&str> = list.iter().filter(held).map(|p| p.name.as_str()).collect();
+    plans::phase_takes(&names.join("; ")).join(" ")
+}
+
 /// The `N( and N)*` after `(^|\s)Phases? ` and before ` of the plan ` in `d`, as "N N", and the text
 /// after it.
 pub(super) fn brief_at(d: &str) -> Option<(String, &str)> {
@@ -460,7 +498,8 @@ pub(super) fn brief_at(d: &str) -> Option<(String, &str)> {
 
 /// The phases and titles of the brief add --plan wrote for `plan` in an item's `task`.
 pub(super) fn task_brief(task: &str, plan: &str) -> Option<(String, String)> {
-    task.lines()
+    briefed(task)
+        .lines()
         .filter_map(brief_at)
         .find_map(|(phases, rest)| Some((phases, plan::brief_titles(rest, plan)?)))
 }
@@ -537,7 +576,7 @@ pub(super) fn phase_rows(board: &Value, plan: &str, epic: &str) -> Vec<PhaseRow>
         };
         let mut titles = None;
         let phases = if holder.names_plan(plan) {
-            match brief_at(&d) {
+            match brief_at(briefed(&d)) {
                 Some((_, rest)) if other_file(rest, plan) => continue,
                 Some((p, rest)) => {
                     titles = plan::brief_titles(rest, plan);
@@ -578,6 +617,7 @@ pub(super) fn phase_rows(board: &Value, plan: &str, epic: &str) -> Vec<PhaseRow>
 mod tests {
     use super::*;
     use crate::json;
+    use crate::test_util::{write, Scratch};
 
     fn lines(names: &[&str]) -> Vec<plan::Phase> {
         let line = |(i, name): (usize, &&str)| {
@@ -598,6 +638,36 @@ mod tests {
         );
         assert_eq!(brief_at("xPhase 3 of the plan /p/a.md"), None);
         assert_eq!(brief_at("Phase 3 of /p/a.md"), None);
+    }
+
+    #[test]
+    fn a_taken_row_keeps_its_own_words_before_the_brief_of_the_phase_on_it() {
+        let d = format!(
+            r#"["Phase 1 of the plan /o.md: old","","{TAKEN_MARK}","Phase 2 of the plan /p.md: new"]"#
+        );
+        let own = own_words(&json::parse(&d).unwrap());
+        assert_eq!(own.as_deref(), Some("Phase 1 of the plan /o.md: old\n"));
+        assert_eq!(
+            own_words(&json::parse(r#"["Phase 1 of the plan /o.md: a"]"#).unwrap()),
+            None
+        );
+        let one =
+            format!("Phase 1 of the plan /o.md: old {TAKEN_MARK} Phase 2 of the plan /p.md: new");
+        assert_eq!(brief_at(briefed(&one)), Some(("2".into(), "/p.md: new")));
+    }
+
+    #[test]
+    fn a_brief_takes_the_rows_its_plan_line_names_now() {
+        let s = Scratch::new("brief-takes");
+        let f = s.0.join("p.md");
+        write(&f, "## Phases\n\n- [ ] P1 Build it: takes ar-4\n- [ ] P2 Wire it: takes ar-5 and takes ar-6\n");
+        let brief = |n: u8, title: &str| {
+            format!("own words\n{TAKEN_MARK}\nPhase {n} of the plan {}: {title}. Read the plan whole, then do ONLY this phase, to merged.\ngoal: x", f.display())
+        };
+        assert_eq!(brief_takes(&brief(2, "Wire it")), "ar-5 ar-6");
+        // NEGATIVE CONTROL: words that line does not have, and a task with no phase brief.
+        assert_eq!(brief_takes(&brief(2, "Paint the shed")), "");
+        assert_eq!(brief_takes("fix it, takes ar-5"), "");
     }
 
     #[test]

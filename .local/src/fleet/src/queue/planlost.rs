@@ -8,7 +8,8 @@
 //!
 //! Only a brief the add wrote is read so (plan::brief_titles): a row or item worded by hand has no words
 //! to compare and keeps standing for the phase it numbers, as does one whose line was only reworded
-//! (plan::stands). A lost row the human owns is left on the board and said.
+//! (plan::stands). A lost row the human owns is left on the board and said, and one that was on the board
+//! before a phase took it gets its own words back, as that work is still to do (ar-11151).
 
 use super::add;
 use super::addops;
@@ -236,8 +237,12 @@ impl Run<'_> {
         let mut gone: Vec<&str> = Vec::new();
         for l in &self.lost {
             let what = if l.item { "item" } else { "row" };
+            let (would, done) = match self.own_words(&l.key) {
+                Some(_) if !l.item => ("give back", "gave back"),
+                _ => ("drop", "dropped"),
+            };
             if self.a.dry {
-                println!("would drop {what} {}: {}", l.key, l.why);
+                println!("would {would} {what} {}: {}", l.key, l.why);
                 continue;
             }
             let did = if l.item {
@@ -252,7 +257,7 @@ impl Run<'_> {
                 return Err(rc);
             }
             gone.push(&l.key);
-            eprintln!("agent-queue: dropped {what} {}: {}", l.key, l.why);
+            eprintln!("agent-queue: {done} {what} {}: {}", l.key, l.why);
         }
         Ok(())
     }
@@ -283,21 +288,37 @@ impl Run<'_> {
         self.drop_row(id, l)
     }
 
+    /// What row `id` said before a phase took it, none for a row the add filed for the phase itself.
+    fn own_words(&self, id: &str) -> Option<String> {
+        let rows = self.board.as_ref()?.at("rows").items();
+        let row = rows.iter().find(|r| r.at("id").text() == id)?;
+        planscan::own_words(row.at("details"))
+    }
+
+    /// The row dropped, or given back its own words, open, when it was there before the phase took it.
     fn drop_row(&self, id: &str, l: &Lost) -> R<()> {
         let why = &l.why;
         let (proj, prof, lane) = self.row_where(id);
-        let how = match &l.dup {
-            Some(onto) if onto != id => ["drop", "--dup", onto, id],
-            _ => ["drop", "--why", why, id],
+        let own = self.own_words(id).map(|w| format!("--brief={w}"));
+        let steps: Vec<Vec<&str>> = match (&own, &l.dup) {
+            (Some(brief), _) => vec![
+                vec!["edit", id, "--allow-unbriefed", brief],
+                vec!["unstart", id],
+            ],
+            (None, Some(onto)) if onto != id => vec![vec!["drop", "--dup", onto, id]],
+            (None, _) => vec![vec!["drop", "--why", why, id]],
         };
-        let args = setrows::ptask(&proj, lane == "agent", &how);
-        let (rc, out) = story::merged(self.n, &prof, &args);
-        if rc == 0 {
-            return Ok(());
+        for how in steps {
+            let args = setrows::ptask(&proj, lane == "agent", &how);
+            let (rc, out) = story::merged(self.n, &prof, &args);
+            if rc != 0 {
+                return Err(addops::die(format!(
+                    "row {id} did not take ptask {}, and {why}: {} (nothing was added)",
+                    how[0],
+                    story::last_line(&out)
+                )));
+            }
         }
-        Err(addops::die(format!(
-            "row {id} was not dropped, and {why}: {} (nothing was added)",
-            story::last_line(&out)
-        )))
+        Ok(())
     }
 }

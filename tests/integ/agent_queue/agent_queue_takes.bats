@@ -123,8 +123,9 @@ taken_board() {
   refute_output --partial "lv-2, which is not an open row"
   run "$AQ" show wt-p2 --json
   assert_failure
-  assert_called "ptask level --owner agent edit lv-2 --detail=Phase 2 of the plan $SANDBOX/wt.md"
-  assert_called 'tag --add after/lv-9 lv-2'
+  assert_called "ptask level --owner agent edit lv-2 --detail=taken by a plan phase, which runs on this row: --detail=Phase 2 of the plan $SANDBOX/wt.md"
+  # Promote reads the priority off the row, so the row takes the phase's.
+  assert_called 'tag --add after/lv-9 --add high lv-2'
   ! grep -q 'start lv-2' "$NOTES_FIXTURE/calls.log" || fail "the held row was started: $(cat "$NOTES_FIXTURE/calls.log")"
   # A second phase that takes the held row waits on the same gate, on the one row filed here.
   run "$AQ" show wt-p3 --json
@@ -149,9 +150,16 @@ taken_board() {
   assert_success
   # The phase goes on the taken row that waits on nothing, held as the other is, and the other waits on it.
   assert_output --partial "held on-p1 -> level:lv-4"
-  assert_called 'tag --add after/lv-9 lv-4'
+  assert_called 'tag --add after/lv-9 --add high lv-4'
   assert_called 'tag --add after/lv-4 lv-2'
   assert_not_called ' add --'
+  # Promoted once the gate clears, the phase's item records the other row it takes, as one add --plan queues does.
+  AGENT_QUEUE_START=0 run "$AQ" add --project level --from board:level:lv-4 --slug lv-4 -- "the free work
+taken by a plan phase, which runs on this row:
+Phase 1 of the plan $SANDBOX/on.md: Only. Read the plan whole, then do ONLY this phase, to merged."
+  assert_success
+  local f; f=$(item queued lv-4)
+  [[ " $(field "$f" takes) " == *" level:lv-2 "* ]] || fail "lv-2 is not on takes: $(field "$f" takes)"
 }
 
 @test "add --plan: a taken row in Waiting that waits only on the phase's other row is on the queued item's takes: (ar-11151)" {

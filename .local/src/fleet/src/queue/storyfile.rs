@@ -1,12 +1,14 @@
 //! file_story, link_row, prior_story and brief_to_row: an add's row filed or linked.
 
+use super::planscan::TAKEN_MARK;
 use super::story::{
-    bare_words, board_feed, board_waiting, call, feed_row, last_line, merged, project_board,
-    row_brief, triple, Extra, Notes, Said,
+    bare_words, board_feed, board_waiting, call, feed_row, in_waiting, last_line, merged,
+    project_board, row_brief, triple, Extra, Notes, Said,
 };
 use super::writers::row_shaped;
 use super::{hold, store};
 use crate::json::Value;
+use agent_core::priority;
 use project_map::Registry;
 use std::path::Path;
 
@@ -106,9 +108,9 @@ fn open_takes(n: &dyn Notes, takes: &str) -> Vec<(String, String)> {
         .collect();
     let ids: Vec<&str> = rows.iter().map(|(id, _)| *id).collect();
     rows.sort_by_key(|(_, r)| {
-        let tags = r.at("tags").items().iter().filter_map(Value::as_str);
-        tags.filter_map(|t| t.strip_prefix("after/"))
-            .any(|a| ids.contains(&a))
+        let mut tags = r.at("tags").items().iter().filter_map(Value::as_str);
+        let behind = tags.any(|t| t.strip_prefix("after/").is_some_and(|a| ids.contains(&a)));
+        (behind, in_waiting(r))
     });
     rows.into_iter()
         .map(|(id, r)| (id.to_string(), r.at("project").text()))
@@ -276,12 +278,17 @@ pub fn file_story(
 }
 
 /// The row a phase takes is the item's row: gated and started, and each other taken row made to wait on it.
-/// One left on the board carries the phase's brief, so its promote runs the phase and a later add finds it.
+/// One left on the board carries the phase's brief, after [`TAKEN_MARK`], its priority and its needs, so its
+/// promote runs the phase as the add would have queued it and a later add finds it.
 fn file_taken(t: &Target, taken: &Taken, said: &mut Said) {
     let (tproj, tlab, take) = &taken.take;
-    if !t.gate_tags.is_empty() {
-        let (hint, ok) =
-            t.n.gate(&format!("{tproj}:{take}"), tlab, "agent", &t.gate_tags);
+    let mut tags = t.gate_tags.clone();
+    if t.keep {
+        tags.extend(priority::is_word(t.f.priority).then(|| t.f.priority.to_string()));
+        tags.extend(needs_tags(t.f.tags));
+    }
+    if !tags.is_empty() {
+        let (hint, ok) = t.n.gate(&format!("{tproj}:{take}"), tlab, "agent", &tags);
         if !ok {
             said.err.push(format!(
                 "agent-queue: taken row {take} did not take its gates ({}); add them by hand: {hint}",
@@ -291,8 +298,9 @@ fn file_taken(t: &Target, taken: &Taken, said: &mut Said) {
         }
     }
     if t.keep {
+        let brief = format!("{TAKEN_MARK}\n{}", t.f.body);
         said.err
-            .extend(brief_to_row(t.n, tproj, tlab, take, t.f.body).err);
+            .extend(brief_to_row(t.n, tproj, tlab, take, &brief).err);
     } else if call(
         t.n,
         tlab,
@@ -1190,6 +1198,8 @@ mod tests {
             let f = Filing {
                 keep: "keep",
                 gates: "after/ar-8",
+                priority: "high",
+                tags: "needs:cluster",
                 body: "Phase 2 of the plan /p.md: do y",
                 takes,
                 ..filing()
@@ -1198,10 +1208,12 @@ mod tests {
         };
         let (s, n) = kept(&free, "ar-3");
         assert_eq!(s.out, ["ar\thome\tar-3"], "{:?}", s.err);
-        assert!(n.saw("edit ar-3 --detail=Phase 2 of the plan /p.md: do y"));
+        assert!(n.saw(&format!(
+            "edit ar-3 --detail={TAKEN_MARK} --detail=Phase 2 of the plan /p.md: do y"
+        )));
         assert_eq!(
             n.gated.borrow().as_slice(),
-            ["ar:ar-3 home agent after/ar-8"]
+            ["ar:ar-3 home agent after/ar-8 high needs/cluster"]
         );
         // The row the others wait on goes first, so no two of them wait on each other: on Tasks or in Waiting.
         let (s, n) = kept(&free, "ar-5 ar-3 ar-6");
@@ -1210,13 +1222,16 @@ mod tests {
             .gated
             .borrow()
             .iter()
-            .any(|g| g.starts_with("ar:ar-3") && !g.ends_with("after/ar-8")));
+            .any(|g| g.starts_with("ar:ar-3") && !g.contains(" after/ar-8 ")));
+        // A row on Tasks goes before one a gate of its own holds.
+        let (s, _) = kept(&free, "ar-6 ar-4");
+        assert_eq!(s.out, ["ar\thome\tar-4"], "{:?}", s.err);
         let (s, n) = kept(&free, "ar-3 ar-4");
         assert_eq!(s.out, ["ar\thome\tar-4"], "{:?}", s.err);
         assert_eq!(
             n.gated.borrow().as_slice(),
             [
-                "ar:ar-4 home agent after/ar-8",
+                "ar:ar-4 home agent after/ar-8 high needs/cluster",
                 "ar:ar-3 home agent after/ar-4"
             ]
         );
