@@ -11,6 +11,7 @@
 #   store-sync merge-lesson <base> <ours> <theirs> <path>    git's `lesson` merge driver for a lessons file (below)
 #   store-sync merge-plan <base> <ours> <theirs> <path>      git's `plan` merge driver for a plan's ticks and Results (below)
 #   store-sync merge-lease <base> <ours> <theirs> <path>     git's `lease` merge driver for singleton state (below)
+#   store-sync merge-mode <base> <ours> <theirs> <path>      git's `mode` merge driver for the machine mode (below)
 #   store-sync merge-ask|merge-hold <base> <ours> <theirs> <path>  git's `ask` driver for an ask, `hold` for a hold (each in src/store-sync/)
 #   store-sync merge-overrides <base> <ours> <theirs> <path> git's `overrides` driver for the settings overrides (below)
 #   store-sync --store notes merge-board <base> <ours> <theirs> <path>   git's `board` driver for a sheet or the outbox (below)
@@ -239,7 +240,7 @@ apply_merge_drivers() {
   # ar-4898). Queue state is the directory a file sits in: no merge here may move one.
   [ "$(g config --get merge.directoryRenames)" = false ] || g config merge.directoryRenames false
   local d drivers=(item note lesson ask overrides lease derived)
-  [ "$STORE_NAME" = agent ] && drivers+=(plan hold)
+  [ "$STORE_NAME" = agent ] && drivers+=(plan hold mode)
   [ "$STORE_NAME" = notes ] && drivers+=(board ids)
   for d in "${drivers[@]}"; do
     want="$me merge-$d %O %A %B %P"
@@ -827,6 +828,19 @@ cmd_merge_lease() {
   [ $# -eq 4 ] || die "merge-lease needs <base> <ours> <theirs> <path>"
   lease_theirs || return 0
   cat -- "$3" > "$2"
+}
+
+# cmd_merge_mode <base> <ours> <theirs> <path>: the driver for machine-mode.env (bin/machine-mode), leaving the result
+# in <ours>. A mode the human set (no `MODE_BY=clock` line) stands over a clock's write from another machine, which
+# read the mode before that switch reached it (ar-11122). Two clocks, or two hand switches, go by the lease rule.
+cmd_merge_mode() {
+  [ $# -eq 4 ] || die "merge-mode needs <base> <ours> <theirs> <path>"
+  local ours=hand theirs=hand
+  grep -qx 'MODE_BY=clock' "$2" && ours=clock
+  grep -qx 'MODE_BY=clock' "$3" && theirs=clock
+  if [ "$ours" = "$theirs" ]; then cmd_merge_lease "$@"
+  elif [ "$theirs" = hand ]; then cat -- "$3" > "$2"
+  fi
 }
 
 # lease_theirs: exit 0 when another machine holds the fleet lease, so the other side of a merge of singleton state
@@ -1457,6 +1471,7 @@ case "${1:-}" in
   merge-board) shift; cmd_merge_board "$@" ;;
   merge-ids) shift; cmd_merge_ids "$@" ;;
   merge-lease) shift; cmd_merge_lease "$@" ;;
+  merge-mode) shift; cmd_merge_mode "$@" ;;
   follow-renumbered) shift; follow_renumbered "$@" ;;
   *) cmd_sync "$@" ;;
 esac

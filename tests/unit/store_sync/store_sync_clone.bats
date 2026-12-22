@@ -448,13 +448,41 @@ SH
   LEASE_RC=1 run on b
   assert_success
   [ ! -e "$SANDBOX/b/.sync/conflict" ]
-  # b does not hold the lease: singleton state is the holder's, a regenerated file b's own, an appended one both.
-  for f in dispatch/orphans.tsv dreams/p/checkpoint.json machine-mode.env; do assert_equal "$(show "$ORIGIN" "$f")" a; done
-  assert_equal "$(show "$ORIGIN" event-catalogue/p.json)" b
+  # b does not hold the lease: singleton state is the holder's, an appended file both sides'.
+  for f in dispatch/orphans.tsv dreams/p/checkpoint.json machine-mode.env event-catalogue/p.json; do assert_equal "$(show "$ORIGIN" "$f")" a; done
   for f in dreams/trial.tsv handoffs/x.md; do assert_equal "$(show "$ORIGIN" "$f" | sort)" $'a\nb'; done
   # A hand-edited file is a text merge, declared, so the check reads a rule.
   for f in watches/w.yaml shepherd/orders.md; do
     assert_equal "$(git -C "$SANDBOX/b" check-attr merge -- "$f")" "$f: merge: text"
+  done
+  # A catalogue file one build deleted against the holder's rewrite reaches no driver; the lease rule settles it.
+  on a >/dev/null
+  echo a2 > "$SANDBOX/a/event-catalogue/p.json"; rm "$SANDBOX/b/event-catalogue/p.json"
+  on a >/dev/null
+  LEASE_RC=1 run on b
+  assert_success
+  [ ! -e "$SANDBOX/b/.sync/conflict" ]
+  assert_equal "$(show "$ORIGIN" event-catalogue/p.json)" a2
+}
+
+# mode <machine> <mode> <by> <part>: the state file machine-mode writes there.
+mode() { printf 'MACHINE_MODE=%s\nMODE_BY=%s\nCLOCK_PART=%s\n' "$2" "$3" "$4" > "$SANDBOX/$1/machine-mode.env"; }
+
+@test "a machine mode set by hand stands over another machine's clock write, from either side and whoever holds the lease (ar-11122)" {
+  printf '#!/bin/sh\nexit "${LEASE_RC:-0}"\n' > "$SANDBOX/bin/fleet-lease"; chmod +x "$SANDBOX/bin/fleet-lease"
+  peer a; peer b
+  local hand clock
+  for pair in "a b" "b a"; do
+    read -r hand clock <<<"$pair"
+    # a holds the lease in both rounds, so in the second the hand mode is the other machine's.
+    mode a open clock day
+    on a >/dev/null; LEASE_RC=1 on b >/dev/null; on a >/dev/null
+    mode "$hand" reserved hand day; mode "$clock" full clock night
+    on a >/dev/null
+    LEASE_RC=1 run on b
+    assert_success
+    [ ! -e "$SANDBOX/b/.sync/conflict" ] || fail "b recorded a merge conflict ($pair)"
+    assert_equal "$(show "$ORIGIN" machine-mode.env)" $'MACHINE_MODE=reserved\nMODE_BY=hand\nCLOCK_PART=day'
   done
 }
 
