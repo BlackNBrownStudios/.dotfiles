@@ -1496,7 +1496,7 @@ jobs:
         id: cargo
         uses: ./.github/actions/cargo-cache
         with:
-          key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh', 'tests/cargo-ci.env') }}-${{ hashFiles('.local/src/*/Cargo.lock') }}
+          key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh', 'tests/cargo-ci.env') }}-${{ hashFiles('.local/src/Cargo.lock', '.local/src/*/Cargo.lock') }}
           restore-keys: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh', 'tests/cargo-ci.env') }}-
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
@@ -1513,7 +1513,7 @@ jobs:
       - name: Phone render harness
         run: |
           grep -qx '.local/src/agent-web' "$RUNNER_TEMP/crates" || { echo "phone render harness: skipped, agent-web not picked" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; }
-          tests/docker.sh --run env CARGO_TARGET_DIR=/work/.local/src/agent-web/target \
+          tests/docker.sh --run env CARGO_TARGET_DIR=/work/.local/src/target \
             node tests/agent-web/phone/render.mjs --out tests/artifacts/phone
       # /widget.json's document (hub_core::widget_doc) checked against the Tilecast format's schema
       # at the commit the script pins, with that repo's own checker. Runs when hub-core is picked
@@ -1611,15 +1611,15 @@ jobs:
       # would test a front that a node refuses.
       - name: The fronts match this checkout's bash
         run: |
-          tests/docker.sh --run .local/src/fleet/target/release/agent-queue --version
-          tests/docker.sh --run .local/src/fleet/target/release/agent-land --version
-          tests/docker.sh --run .local/src/fleet/target/release/claude-acct --version
-          tests/docker.sh --run .local/src/fleet/target/release/agent-ask --version
-          tests/docker.sh --run .local/src/fleet/target/release/fleet-bench --version
-          tests/docker.sh --run .local/src/fleet/target/release/fleet-dispatch --version
-          tests/docker.sh --run .local/src/fleet/target/release/fleet-sessions --version
-          tests/docker.sh --run .local/src/fleet/target/release/fleet-forge --version
-          tests/docker.sh --run .local/src/fleet/target/release/fleet-shepherd --version
+          tests/docker.sh --run .local/src/target/release/agent-queue --version
+          tests/docker.sh --run .local/src/target/release/agent-land --version
+          tests/docker.sh --run .local/src/target/release/claude-acct --version
+          tests/docker.sh --run .local/src/target/release/agent-ask --version
+          tests/docker.sh --run .local/src/target/release/fleet-bench --version
+          tests/docker.sh --run .local/src/target/release/fleet-dispatch --version
+          tests/docker.sh --run .local/src/target/release/fleet-sessions --version
+          tests/docker.sh --run .local/src/target/release/fleet-forge --version
+          tests/docker.sh --run .local/src/target/release/fleet-shepherd --version
       - uses: actions/upload-artifact@v4
         with:
           name: fleet-bin
@@ -1690,7 +1690,7 @@ jobs:
         continue-on-error: true
         env:
           DOCKER_NETWORK: bridge
-        run: tests/docker.sh --run cargo build --release --locked --manifest-path base/.local/src/fleet/Cargo.toml --target-dir .local/src/fleet/target --bins
+        run: tests/docker.sh --run cargo build --release --locked --manifest-path base/.local/src/fleet/Cargo.toml --target-dir .local/src/target --bins
       # A front finds its bash from its own path, so each runs from the base's tree, against its bash.
       # A front the PR adds has no [[bin]] on the base, so the base has none to build or check.
       # Each front is copied and checked on its own (ar-10175): one that does not copy is named in a
@@ -1777,12 +1777,12 @@ jobs:
         if: steps.bin.outputs.cache-hit != 'true' && github.event_name != 'pull_request' && github.event_name != 'merge_group'
         uses: actions/cache/save@v4
         with:
-          path: .local/src/notes-cli/target/debug/notes
+          path: .local/src/target/debug/notes
           key: ${{ steps.bin.outputs.key }}
       - uses: actions/upload-artifact@v4
         with:
           name: notes-bin
-          path: .local/src/notes-cli/target/debug/notes
+          path: .local/src/target/debug/notes
           if-no-files-found: error
           # As fleet-bin: a failed-jobs rerun of a notes part downloads this run's copy (ar-8803).
           retention-days: 14
@@ -1851,20 +1851,20 @@ jobs:
         uses: ./.github/actions/artifact-download
         with:
           name: notes-bin
-          path: .local/src/notes-cli/target/debug
-      - run: chmod +x .local/src/notes-cli/target/debug/notes
+          path: .local/src/target/debug
+      - run: chmod +x .local/src/target/debug/notes
       - name: Board to queue join, on the real notes
         if: matrix.part == 'plan'
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="unit/agent_land/agent_land_plan_rows.bats unit/fleet_dispatch/fleet_dispatch_reap.bats integ/research_pick.bats integ/agent_queue/agent_queue_story_row.bats" BATS_FLAGS="--print-output-on-failure --filter 'end to end'"
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="unit/agent_land/agent_land_plan_rows.bats unit/fleet_dispatch/fleet_dispatch_reap.bats integ/research_pick.bats integ/agent_queue/agent_queue_story_row.bats" BATS_FLAGS="--print-output-on-failure --filter 'end to end'"
       - name: Inbox triager sweep and outbox, on the real notes
         if: matrix.part == 'triage'
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/inbox_triage/inbox_triage_sweep.bats integ/inbox_triage/inbox_triage_outbox.bats" BATS_FLAGS="--print-output-on-failure"
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="integ/inbox_triage/inbox_triage_sweep.bats integ/inbox_triage/inbox_triage_outbox.bats" BATS_FLAGS="--print-output-on-failure"
       - name: Inbox triager session and planner, on the real notes
         if: matrix.part == 'plan'
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/inbox_triage/inbox_triage_session.bats integ/inbox_plan.bats" BATS_FLAGS="--print-output-on-failure"
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="integ/inbox_triage/inbox_triage_session.bats integ/inbox_plan.bats" BATS_FLAGS="--print-output-on-failure"
       - name: List store verbs, on the real notes and fleet fronts
         if: matrix.part == 'plan'
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/store_verbs_live.bats" BATS_FLAGS="--print-output-on-failure"
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="integ/store_verbs_live.bats" BATS_FLAGS="--print-output-on-failure"
       # The pre-push hook's tests that build a crate need the pinned toolchain, which the fast tier's
       # lean image lacks (they skip there), so they run here, in the rust image.
       - name: Pre-push hook, rust fmt and clippy refusals, each worktree's own build script
@@ -1872,10 +1872,10 @@ jobs:
         run: tests/docker.sh test-files FILES="unit/prepush_hook.bats" BATS_FLAGS="--print-output-on-failure --filter 'clippy sort_by|own build script'"
       - name: Brief backfill, on the real notes
         if: matrix.part == 'triage'
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/agent_queue/agent_queue_backfill.bats" BATS_FLAGS="--print-output-on-failure"
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="integ/agent_queue/agent_queue_backfill.bats" BATS_FLAGS="--print-output-on-failure"
       - name: Day-log board flow, on the real notes weigh
         if: matrix.part == 'triage'
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="unit/day_log.bats" BATS_FLAGS="--print-output-on-failure --filter 'board:'"
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="unit/day_log.bats" BATS_FLAGS="--print-output-on-failure --filter 'board:'"
 
   skills:
     name: skill lint (frontmatter + house rules)
@@ -2037,7 +2037,7 @@ jobs:
         with:
           name: ${{ needs.picks.outputs.fail-before-base == 'true' && 'fleet-bin-base' || 'fleet-bin' }}
           # Laid out as a checkout, which crate_borrow reads (FAIL_BEFORE_BASE_BUILD below).
-          path: .fleet-bin-base/.local/src/fleet/target/release
+          path: .fleet-bin-base/.local/src/target/release
       - name: Build notes for the changed files that read NOTES_BIN
         if: needs.picks.outputs.fail-before-notes == 'true'
         uses: ./.github/actions/notes-bin
@@ -2050,7 +2050,7 @@ jobs:
           FIX_NOTES: ${{ needs.picks.outputs.fail-before-notes }}
         run: |
           rc=0 with=(env FAIL_BEFORE_BASE_BUILD=/work/.fleet-bin-base)
-          [ "$FIX_NOTES" != true ] || with+=(NOTES_BIN=/work/.local/src/notes-cli/target/debug/notes)
+          [ "$FIX_NOTES" != true ] || with+=(NOTES_BIN=/work/.local/src/target/debug/notes)
           tests/docker.sh --run "${with[@]}" tests/fail-before.sh HEAD^1 >"$RUNNER_TEMP/verdict" || rc=$?
           cat "$RUNNER_TEMP/verdict"
           grep '^fail-before: ' "$RUNNER_TEMP/verdict" >>"$GITHUB_STEP_SUMMARY" || true

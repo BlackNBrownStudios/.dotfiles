@@ -168,7 +168,7 @@ fake_fronts() {
 }
 
 @test "queue-bin-base copies each front it can, and warns once naming every one it did not (ar-10175)" {
-  local d="$BATS_TEST_TMPDIR/co" rel=.local/src/fleet/target/release b
+  local d="$BATS_TEST_TMPDIR/co" rel=.local/src/target/release b
   fake_fronts "$d" claude-acct fleet-bench
   base_step "$WF" match >"$BATS_TEST_TMPDIR/match.sh"
   cd "$d"
