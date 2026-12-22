@@ -1,5 +1,5 @@
 //! agent-usage's Rust side: what a Claude session cost, in tokens, models, wall time and dollars.
-//! The five verbs in [`VERBS`] run native behind its front; the bash entry keeps the rest, and its
+//! The verbs in [`VERBS`] run native behind its front; the bash entry keeps the rest, and its
 //! header is the one usage text.
 //!
 //! Two sources, and they are not equivalent:
@@ -20,6 +20,11 @@
 //! the registry and nothing else. `session` and `backfill` may query Prometheus.
 
 pub mod backfill;
+pub mod burn;
+mod burn_peers;
+mod burn_report;
+mod burn_scan;
+mod burn_sources;
 pub mod changelog;
 pub mod registry;
 pub mod requests;
@@ -30,6 +35,7 @@ use crate::front::Verb;
 
 /// The verbs the front runs here.
 pub const VERBS: &[(&str, Verb)] = &[
+    ("burn", burn::run),
     ("session", session::run),
     ("rows", registry::rows_verb),
     ("rollup", registry::rollup_verb),

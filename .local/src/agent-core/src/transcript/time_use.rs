@@ -94,6 +94,21 @@ const WRAPPERS_WITH_ARG: [&str; 2] = ["timeout", "flock"];
 /// Shell keywords a command can follow.
 const KEYWORDS: [&str; 7] = ["if", "while", "until", "do", "then", "else", "!"];
 
+/// A command's configured class, including a session-written script's contents.
+pub fn command_kind(command: &str, cwd: &str, conf: &str) -> &'static str {
+    let patterns = job_patterns(conf);
+    let kind = match job_wait(command, &patterns) {
+        Wait::Jobs => wrapper_wait(command, cwd, &patterns),
+        kind => kind,
+    };
+    match kind {
+        Wait::Gate => "gate",
+        Wait::Test => "test",
+        Wait::Build => "build",
+        _ => "jobs",
+    }
+}
+
 /// `<gate|test|build> <text>` lines. The first line whose text `runs` in a command wins.
 fn job_patterns(conf: &str) -> Vec<(Wait, &str)> {
     conf.lines()
@@ -170,7 +185,7 @@ fn wrapper_wait(command: &str, cwd: &str, patterns: &[(Wait, &str)]) -> Wait {
 /// `WRAPPERS_WITH_ARG` with their argument and `KEYWORDS`, with any path before it, and followed by the end or a
 /// character that is neither a word character nor `.`. So a test file named in `sed -n 1p x.bats`,
 /// a `|` inside a quoted pattern or a note that names a test command is not a run.
-/// session-outcomes.sh and agent-usage-burn.py match the same way, and
+/// session-outcomes.sh matches the same way; native burn calls command_kind, and
 /// tests/fixtures/time-use-commands.tsv holds all three readers to it.
 fn runs(command: &str, text: &str) -> bool {
     command.contains(text)

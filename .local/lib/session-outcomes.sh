@@ -59,7 +59,7 @@ SO_PR_JQ='
 # drops heredoc bodies, puts each `sh -c` text on lines of its own and empties every other quoted
 # string, then each line's `re` wants a command start (a line start, ; & | ( or a backtick), past
 # assignments, wrappers with their options, `timeout N`, `flock FILE` and if/while/until/do/then/else/!, any path,
-# the text and a boundary. agent-usage-burn.py matches the same way;
+# the text and a boundary. native burn uses agent-core's same classifier;
 # tests/fixtures/time-use-commands.tsv holds the three readers to it.
 # SO_TU_WRAP: the regex (a jq string body) for what may stand before a command word: assignments, wrappers with their
 # options, `timeout N`, `flock FILE` and if/while/until/do/then/else/!. SO_TU_START puts a command start before it (a

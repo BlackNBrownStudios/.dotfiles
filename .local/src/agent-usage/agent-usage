@@ -141,17 +141,6 @@ cmd_wakes() {
   } | column -t -s "$TAB"
 }
 
-# --- burn ------------------------------------------------------------------
-
-# Where a window's tokens went: by account, project, kind and model, per merged PR, first-turn
-# context, waits, cache writes by cause, idle wakes, hand prompts to the first compaction and dream
-# runs. The usage-cleanup skill's numbers; the logic lives in ../../lib/agent-usage-burn.py.
-#
-#   burn [--days 7] [--before YYYY-MM-DD] [--top N] [--sort cost|turns|context] [--json]
-cmd_burn() {
-  python3 "$HERE/../../lib/agent-usage-burn.py" "$@"
-}
-
 # --- tokens ----------------------------------------------------------------
 
 # One JSON per day under ~/.agent/token-usage/ joined from claude-recall tool-output and burn;
@@ -367,8 +356,7 @@ usage() { sed -n '3,16p' "$0" | sed 's/^# \{0,1\}//'; }
 sub="${1:-}"; shift 2>/dev/null || true
 case "$sub" in
   wakes)     cmd_wakes "$@" ;;
-  burn)      cmd_burn "$@" ;;
-  fleet-cost) cmd_burn --fleet-cost --days 1 "$@" ;;
+  fleet-cost) python3 "$HERE/../../lib/agent-usage-burn.py" --fleet-cost --days 1 "$@" ;;
   tokens)    cmd_tokens "$@" ;;
   spend)     cmd_spend "$@" ;;
   export)    cmd_export "$@" ;;

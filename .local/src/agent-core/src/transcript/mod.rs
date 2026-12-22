@@ -23,7 +23,7 @@ pub use ask::{asks_human_at, open_plan_at, open_question_at, Question};
 pub use human::{human_said_at, HumanSaid};
 pub use read::{clip, iso_epoch, str_of, tool_input};
 pub use said::{said_around_at, Said};
-pub use time_use::{time_use_at, TimeUse};
+pub use time_use::{command_kind, time_use_at, TimeUse};
 pub use usage::{context_window, uses, Uses};
 
 use crate::lines::one_line;
