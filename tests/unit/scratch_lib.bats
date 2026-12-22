@@ -50,6 +50,46 @@ setup() {
   [ ! -e "${lines[0]}" ]
 }
 
+# Each word TERMs the shell while it still has a $(...) of that word to parse. On bash 5.2 (the test image) a TERM trap
+# fails there and the tool runs on, or bash aborts: a stopped dispatch pass exited 1 with no record (#6807's red).
+# In a script file, not an eval, whose words are parsed before the TERM.
+@test "stop_work runs on a TERM that lands while bash parses a command substitution, and the scratch dir goes (ar-11138)" {
+  local word
+  for word in '"$(kill -TERM $$)$(echo "$(echo b)")"' '"$(echo a; sh -c "kill -TERM $$")-$(echo b)-$(echo "$(echo c)")"' '$(( $(kill -TERM $$; echo 1) + $(echo "$(echo 2)") ))'; do
+    cat >"$BATS_TEST_TMPDIR/tool" <<EOF
+. "$LIB"; scratch_open t || exit 9; echo "\$SCRATCH"
+work() { local d; d=\$(echo "\$(ls -d "\$SCRATCH")"); echo "stopped \$kept \${d:+with its dir}"; }
+main() { local kept=here x; stop_work work
+  x=$word; echo "ran on"
+}
+main
+EOF
+    run bash "$BATS_TEST_TMPDIR/tool"
+    assert_equal "$status" 143
+    assert_equal "${lines[1]}" 'stopped here with its dir'
+    assert_equal "${#lines[@]}" 2
+    [ ! -e "${lines[0]}" ]
+  done
+}
+
+@test "stop_work runs on an exit too, and never once cleared, when a TERM is an exit again (ar-11138)" {
+  run bash -c '. "$1"; scratch_open t || exit 9; stop_work "echo stopped"; exit 3' _ "$LIB"
+  assert_equal "$status" 3
+  assert_output stopped
+  run bash -c '. "$1"; scratch_open t || exit 9; stop_work "echo stopped"; stop_work ""; trap -p TERM; kill -TERM $$' _ "$LIB"
+  assert_equal "$status" 143
+  assert_output "trap -- 'exit 143' SIGTERM"
+}
+
+# launch.sh's HUP and TERM trap is text for the pane's own shell, not one of dispatch's.
+@test "fleet-dispatch sets no TERM trap of its own: its stops go through stop_work (ar-11138)" {
+  run grep -rnE '(^|[;&|{(]) *trap [^#]*TERM' "$REPO_ROOT/.local/src/fleet-dispatch" --include='*.sh' --include=fleet-dispatch
+  refute_output --regexp '/(core|pass|queue)\.sh:'
+  # Negative control: the two traps it had are what the pattern finds.
+  run grep -cE '(^|[;&|{(]) *trap [^#]*TERM' <<<$'[ "$DRY" = 1 ] || trap pass_stopped TERM\nkrc; trap \'room_flush 143; exit 143\' TERM; cmd_kick'
+  assert_output 2
+}
+
 @test "exit_trap_add in a subshell keeps no parent trap, so the parent's scratch dir outlives the subshell" {
   run bash -c '. "$1"; scratch_open t || exit 9; x=$(exit_trap_add "echo sub"; echo in); echo "$x"
     [ -d "$SCRATCH" ] && echo kept; echo "$SCRATCH"' _ "$LIB"

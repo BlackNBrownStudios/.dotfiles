@@ -229,26 +229,24 @@ pass_steps_record() {
 # none or no log; a line from before `started` was recorded ends the run): stats publishes it as passes_cut.
 pass_steps_cut() { dispatch_store steps-cut --file "$PASS_STEPS_LOG" 2>/dev/null || echo 0; }
 
-# pass_steps_end <ran> [held] -- the end of a pass: the TERM trap off, so a stop now records no finished pass as stopped, and for a
+# pass_steps_end <ran> [held] -- the end of a pass: its stop work off, so a stop now records no finished pass as stopped, and for a
 # pass that ran (<ran> non-empty) the pass steps line said and, unless dry, recorded.
 pass_steps_end() {
-  signal_exit TERM
+  stop_work ''
   [ -n "$1" ] || return 0
   say "pass steps: $PASS_TIMES; ${SECONDS}s in all"
   [ "$DRY" = 1 ] || pass_steps_record 0 "${2:-}"
 }
 
-# pass_stopped -- a real pass's TERM trap (main; cmd_run arms it once it holds the lock): the unit's RuntimeMaxSec stops a
+# pass_stopped -- a real pass's stop work (stop_work; cmd_run sets it once it holds the lock): the unit's RuntimeMaxSec stops a
 # pass that runs past it, and the pass steps line is said only at the end, so a stopped pass named no step. It says how far
-# it got, records it, exits 143.
+# it got and records it. A pass that exits before its end (an unbound variable) is one too.
 pass_stopped() {
-  signal_exit TERM
   room_flush 143   # stopped mid-read: what its picks would have done is unknown, so what fit stays owed
   [ -z "${PICK_SHARE:-}" ] || rm -rf "$PICK_SHARE"   # stopped in a round's picks: its share (start_round_pick)
   say "pass stopped after ${SECONDS}s, $(( SECONDS - PASS_MARK ))s into the step after: ${PASS_TIMES:-no step done}"
   pass_steps_record 1
   pass_cut_page
-  exit 143
 }
 
 # pass_cut_page -- the second pass in a row stopped having started nothing (pass_steps_cut, the hub's passes_cut) pages the
@@ -708,7 +706,7 @@ cmd_run() {
   # started beside the last pass included: only its starts wait on that kick (beside_shut). A pass that stood down
   # on it here reaped nothing while its exits still wrote the row state, so the rows of items cancelled meanwhile
   # read unowned with no move for 50 min of back-to-back kicks and tripped queue-starved (2026-12-12, ar-5747).
-  beside_mark; [ "$DRY" = 1 ] || trap pass_stopped TERM   # past its lock, a stopped pass says and records how far it got
+  beside_mark; [ "$DRY" = 1 ] || stop_work pass_stopped   # past its lock, a stopped pass says and records how far it got
 
   [ "$DRY" = 1 ] || { cmd_reap; provider_hold_scan; pass_mark scan; }   # the scan reads the runs the reap just closed
   # Once a pass, so each subshell of the pass reads the same gates; after the reap, whose returns

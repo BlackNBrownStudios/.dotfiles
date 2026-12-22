@@ -16,8 +16,9 @@
 
 # signal_exit [sig...] -- trap each of HUP, INT and TERM (all three by default) to `exit 128+n`, which runs the EXIT
 # trap. A tool that traps one of them for a while puts it back with this, never `trap - <sig>`, which brings back the
-# default and with it the second signal that skips the EXIT trap. A trapped signal waits for a foreground child to
-# end; a group kill (timeout, a systemd stop) ends that child too.
+# default and with it the second signal that skips the EXIT trap (stop_work alone takes that, for a TERM it must
+# not lose). A trapped signal waits for a foreground child to end; a group kill (timeout, a systemd stop) ends that
+# child too.
 signal_exit() {
   local sig
   [ "$#" -gt 0 ] || set -- HUP INT TERM
@@ -28,6 +29,18 @@ signal_exit() {
       TERM) trap 'exit 143' TERM ;;
     esac
   done
+}
+
+# stop_work <cmd> -- run <cmd> if this shell ends, by a TERM or an exit, before `stop_work ''` clears it. For a tool
+# with a scratch dir (scratch_open), whose EXIT trap runs it before the dir goes. Never a TERM trap that does the
+# work: bash 5.2 runs a trap that lands while it parses a `$(...)` inside that parse, where every trap string fails
+# ("trap: line 2: unexpected EOF while looking for matching `)'"), so the TERM was lost and the tool ran on, or bash
+# aborted (134); 5.3 does not (ar-11138). A TERM left to its default ends the shell from there too, its EXIT trap run,
+# and does not wait for a foreground child. So TERM is at its default while <cmd> is set, and an exit again after.
+STOP_WORK=''
+stop_work() {
+  STOP_WORK=$1
+  if [ -n "$1" ]; then trap - TERM; else signal_exit TERM; fi
 }
 
 # exit_trap_add <cmd> -- run <cmd> on exit, then the EXIT trap already set: a second `trap ... EXIT` replaces the first.
@@ -66,7 +79,7 @@ scratch_open() {
   SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/$1.XXXXXX") || return 1
   printf '%s\n' "$$" 2>/dev/null >"$SCRATCH/pid" || { rm -rf -- "$SCRATCH"; SCRATCH=''; return 1; }
   scratch_sweep "$1"
-  exit_trap_add "(trap '' TERM INT HUP; exec rm -rf -- $(printf %q "$SCRATCH"))"
+  exit_trap_add "eval \"\$STOP_WORK\"; (trap '' TERM INT HUP; exec rm -rf -- $(printf %q "$SCRATCH"))"
 }
 
 # scratch_mktemp [-d] -- a temp file (a dir with -d) under SCRATCH. With no SCRATCH (a separate process that never
