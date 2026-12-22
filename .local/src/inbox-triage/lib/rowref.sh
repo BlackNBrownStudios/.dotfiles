@@ -26,7 +26,7 @@ HELD_JQ='($held | split("\n") | map(select(. != "") | split("\t") | {key: .[0], 
 VALIDATE_LINE_JQ='
 def validate_line:
   ((.text // "") | sub($tags; "") | test($re))
-  and (((.text // "") | test($session))
+  and (((.text // "") | test($from_re))
        or any(.details[]?; strings | test("^item:\\s+validate-|This is agent-queue item validate-")));'
 # shellcheck disable=SC2016 # jq source, not shell
 VALIDATE_MATCH_JQ='
@@ -138,7 +138,7 @@ drop_validate_lines() {
   VALIDATE_REST="$lines"
   if [ "$mode" = outbox ]; then
     # shellcheck disable=SC2016 # jq source, not shell
-    feed="$(jq_feed -j --slurpfile seen <(printf '%s' "$seen_map") --arg only "$ONLY" --arg tags "$BOARD_TAGS_ERE" --arg re "$VALIDATE_LINE_RE" --arg session "$SESSION_RE" "$VALIDATE_LINE_JQ"'
+    feed="$(jq_feed -j --slurpfile seen <(printf '%s' "$seen_map") --arg only "$ONLY" --arg tags "$BOARD_TAGS_ERE" --arg re "$VALIDATE_LINE_RE" --arg from_re "$SESSION_RE" "$VALIDATE_LINE_JQ"'
       $seen[0] as $seen
       | to_entries[]
       | select(($only == "" or .value.project == $only)
@@ -148,7 +148,7 @@ drop_validate_lines() {
       || { feed_failed "the outbox validate lines"; return 2; }
   else
     # shellcheck disable=SC2016 # jq source, not shell
-    feed="$(jq_feed -j --arg tags "$BOARD_TAGS_ERE" --arg re "$VALIDATE_LINE_RE" --arg session "$SESSION_RE" "$VALIDATE_LINE_JQ"'
+    feed="$(jq_feed -j --arg tags "$BOARD_TAGS_ERE" --arg re "$VALIDATE_LINE_RE" --arg from_re "$SESSION_RE" "$VALIDATE_LINE_JQ"'
       to_entries[]
       | select(.value | validate_line)
       | (.key | tostring), "\u001f", .value.from, "\u001f", .value.raw, "\u001f", .value.text, "\u001f", ((.value.details // []) | tojson), "\u0000"' <<<"$lines")" \
