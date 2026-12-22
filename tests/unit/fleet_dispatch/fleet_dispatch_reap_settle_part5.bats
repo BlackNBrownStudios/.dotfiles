@@ -42,14 +42,18 @@ load 'common'
 # ar-10554: two writers still left a held item in queued/ after add: auto:plans' phase item held `takes <row>, whose gate
 # ... waits` (its hold has no `after <slugs>` form, so deps read null), and a session requeue held `rbw:<f>/<n> (not in rbw yet)`.
 # The reap's selection is HELD_JQ, so the case reads it on the hold strings agent-queue prints (hold.rs taken_wait, rbw_pending).
-# NEGATIVE CONTROLS: a gate that never clears, one that cannot be read, an rbw listing that could not be read, no row, a
-# PR of its own, and a row another item shares stay queued.
+# A gate that never clears on the item's own row goes back too, where the board's dead-gate steps reach it (ar-11125).
+# NEGATIVE CONTROLS: a gate that never clears on another row, one that cannot be read, an rbw listing that could not be
+# read, no row, a PR or unmerged work of its own, and a row another item shares stay queued.
 @test "reap: held-rows selects a takes-gate hold and an rbw entry not yet added, and no other hold (ar-10554)" {
   items=$(jq -nc '
     def it($s; $hold; $o): {slug: $s, state: "queued", row: "ar:\($s)", tags: "needs:cluster", from: "auto:plans", hold: $hold} + $o;
     [ it("takes"; "takes ar-1, whose gate #after/ar-2 waits: after ar-2 (open)"; {}),
       it("rbw"; "rbw:infra/hetzner_forge_s3 (not in rbw yet)"; {from: "board:ar:rbw"}),
       it("dead"; "takes ar-3, whose gate #after/ar-4 never clears: after ar-4: that row was dropped"; {}),
+      it("ar-8"; "takes ar-8, whose gate #after/ar-9 never clears: after ar-9: that row was dropped"; {}),
+      it("salvaged"; "takes salvaged, whose gate #after/ar-7 waits: after ar-7 (open)"; {salvage: "agent-1-x"}),
+      it("branched"; "takes branched, whose gate #after/ar-7 waits: after ar-7 (open)"; {branch: "agent-2-x"}),
       it("unread"; "takes ar-5, whose gates cannot be read (notes board --json failed)"; {}),
       it("locked"; "rbw:infra/k (rbw locked or missing)"; {}),
       it("norow"; "takes ar-6, whose gate #after/ar-7 waits: after ar-7 (open)"; {row: ""}),
@@ -62,7 +66,8 @@ load 'common'
   assert_success
   assert_line "takes	takes ar-1, whose gate #after/ar-2 waits: after ar-2 (open)"
   assert_line "rbw	rbw:infra/hetzner_forge_s3 (not in rbw yet)"
-  assert_equal "${#lines[@]}" 2
+  assert_line "ar-8	takes ar-8, whose gate #after/ar-9 never clears: after ar-9: that row was dropped"
+  assert_equal "${#lines[@]}" 3
 }
 
 # ar-10197: the queue holds only work that can start now, so starved trips on a held item a row could carry.

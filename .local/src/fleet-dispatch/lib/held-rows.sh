@@ -10,16 +10,19 @@ HELD_AT_NEAR_H=24
 
 # HELD_JQ -- the jq defs reap_held_rows and held_queued share, on `agent-queue list --json --brief` items, with
 # --argjson h HELD_AT_NEAR_H; one home for what a board row can carry, so the check names only what the reap moves:
+#   has_work: it has a pushed branch or a salvage pointer, which a return would not carry to its row.
 #   row_kind: a queued item a board row can stand in for: it has a row, no PR of its own (a return would strand
-#     it, ask_home), no red, validate or shaping tag (their own paths settle them, ar-10196), and no `from: item:`:
+#     it, ask_home) and no unmerged work (has_work), no red, validate or shaping tag (their own paths settle them, ar-10196), and no `from: item:`:
 #     an after-deploy or after-merge step or a lander another item filed carries fields a row cannot (ask_home),
 #     and its at: is a deploy's own wait (plan P2 runs those steps as job items).
 #   deps: the slugs of an `after <slugs>` hold, else null.
 #   gates: over every active item, slug -> it has a row and no PR, so an #after/ gate on its row can stand in for it.
 #   far_at: its hold is an `at:YYYY-MM-DDTHH:MM` more than $h hours out; local times both, so string order is time order.
-#   takes_held: the hold is `takes <row>, whose gate #<tag> waits: ...` (hold.rs taken_wait): an item that takes a
-#     row, such as auto:plans' phase item, waits on a gate its own row already carries, so a return closes the item
-#     and the row keeps the gate. A `never clears` or unreadable gate is no such hold: it needs a person.
+#   takes_held: the hold is `takes <row>, whose gate #<tag> waits: ...` (hold.rs taken_wait, which reads the item's
+#     own row and each it takes): the row already carries the gate, so a return closes the item and the row keeps it.
+#     A `never clears` gate is one only on the item's own row: there the board's dead-gate steps reach it
+#     (stuck_rows, the decision sheet), which skip a row an item still names. On another row it needs a person, as
+#     an unreadable gate does.
 #   rbw_held: the hold is `rbw:<folder>/<name> (not in rbw yet)`, the entry the human has not added: the row waits
 #     gated #rbw/<folder>/<name> (tags.rs board_tag) and promote queues it once rbw lists it. A listing that could
 #     not be read is no such hold, so a locked rbw moves nothing.
@@ -30,7 +33,7 @@ HELD_AT_NEAR_H=24
 #   keep($q): of a set of queued items, to a fixed point, those no queued item of $q outside the set waits after:
 #     agent-queue return takes an item's queued followers with it, so returning one would move that one too.
 #   ask_carried($q): held on a pending ask, and its row can carry that wait as row_carries reads it (a row, no PR,
-#     pushed branch or salvage, no item of $q after it): what reap_ask_held returns. Any other waits queued on its
+#     unmerged work, no item of $q after it): what reap_ask_held returns. Any other waits queued on its
 #     ask by design (settle_item, ar-10131), so it is no trip.
 #   held_items: over every active item, the queued ones a reap step returns (returnable, keep, or ask_carried); held_why
 #     names its hold. held_queued and fleet-bench pipeline --check held both read it, so the watch counts only what
@@ -39,14 +42,16 @@ HELD_AT_NEAR_H=24
 HELD_JQ='
   def hold: (.hold // "") | tostring;
   def has_pr: ((.pr // "") + (.open_pr // "")) != "";
+  def has_work: (.branch // "") != "" or (.salvage // "") != "";
   def words: (. // "") | tostring | split(" ");
-  def row_kind: (.row // "") != "" and (has_pr | not) and ((.from // "") | tostring | startswith("item:") | not)
+  def row_kind: (.row // "") != "" and (has_pr or has_work | not) and ((.from // "") | tostring | startswith("item:") | not)
     and ((.tags | words) - ["red", "validate", "shaping"]) == (.tags | words);
   def deps: hold | capture("^after (?<d>[A-Za-z0-9._-]+( [A-Za-z0-9._-]+)*)$").d // null | if . == null then null else split(" ") end;
   def gates: map({key: .slug, value: ((.row // "") != "" and (has_pr | not))}) | from_entries;
   def shared: [.[] | (.row // "") | select(. != "")] | group_by(.) | map(select(length > 1) | {key: .[0], value: true}) | from_entries;
   def far_at: hold | test("^at:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$") and .[3:] > (($ARGS.named.now // now) + $h * 3600 | strflocaltime("%Y-%m-%dT%H:%M"));
-  def takes_held: hold | test("^takes [^ ,]+, whose gate #[^ ]+ waits: ");
+  def takes_held: ((.row // "") | split(":") | last) as $own | hold
+    | test("^takes [^ ,]+, whose gate #[^ ]+ waits: ") or (startswith("takes \($own), whose gate #") and test(" never clears: "));
   def rbw_held: hold | test("^rbw:[^ ]+ \\(not in rbw yet\\)$");
   def returnable($g; $sh): row_kind and ($sh[.row] | not) and (deps as $d | if $d != null then all($d[]; $g[.] == true) else far_at or takes_held or rbw_held end);
   def returnable_why: if deps != null then "waits after \(deps | join(" "))" elif takes_held or rbw_held then hold
@@ -56,7 +61,7 @@ HELD_JQ='
     | if length == ($s | length) then . else keep($q) end;
   def ask_carried($q): .slug as $x | (hold | test("^ask:[^ ]+ \\(pending\\)"))
     and ((.row // "") != "" or ((.from // "") | tostring | startswith("board:")))
-    and (has_pr | not) and (.branch // "") == "" and (.salvage // "") == ""
+    and (has_pr or has_work | not)
     and all($q[]; ([(.after // "") | tostring | scan("[^ ,]+")] | index([$x])) == null);
   def held_items: gates as $g | shared as $sh | map(select(.state == "queued")) as $q | ([$q[] | select(returnable($g; $sh))] | keep($q)) + [$q[] | select(ask_carried($q))];
   def held_why: if hold != "" then hold else .outside_hold | split(",")[0] end;'
@@ -72,10 +77,10 @@ HELD_JQ='
 #     clear stacked, promote would queue it again and the next pass return it (hold.rs after_hold holds one it cannot
 #     stack, such as two open PRs).
 #   - held by an `at:` more than HELD_AT_NEAR_H out: gated #at/<day>/<time>.
-#   - held on a gate its own row carries (`takes <row>, whose gate ... waits`, auto:plans' phase item), or on an rbw
+#   - held on a gate its own row or a row it takes carries (takes_held), or on an rbw
 #     entry not yet added: the row keeps or takes the gate (ar-10554).
 # Only a chain's root is returned: return takes the queued items after it, each gated #after/ on the one before.
-# Never a red, validate or shaping item, one with its own PR (row_kind), or one a queued item outside the set waits
+# Never a red, validate or shaping item, one with its own PR or unmerged work (row_kind), or one a queued item outside the set waits
 # after (that one would go too).
 # Why: of 194 queued items on 2026-12-17, 49 were later plan phases (ar-10196), 20 waited on an at: days out: work nothing could start, counted as the queue (ar-10197).
 reap_held_rows() {

@@ -536,17 +536,20 @@ fn row_grant_names(id: &str, brief: &str, tags: &[String]) -> String {
     hold::grant_names(id, &format!("{brief} {}", of.join(" ")), "")
 }
 
-/// The row keys (the part after the last `:`) of every row an item file's `takes:` names, its own
-/// row too (takes::item_takes leaves that one out).
+/// The row keys (the part after the last `:`) of every row starting an item file starts: each one its
+/// `takes:` names, and its own row (hold::item_row), which a plan phase item names with no `takes:`
+/// (ar-11125).
 pub fn taken_keys(f: &str) -> Vec<String> {
-    hold::head(f, "takes")
+    let (takes, row) = (hold::head(f, "takes"), hold::item_row(f));
+    takes
         .split_whitespace()
+        .chain([row.as_str()])
         .filter_map(|t| t.rsplit(':').next().filter(|k| !k.is_empty()))
         .map(String::from)
         .collect()
 }
 
-/// The gates of the board rows queued items take (ar-10219). Starting an item starts each row it takes,
+/// The gates of the board rows queued items take, their own rows among them (ar-10219, ar-11125). Starting an item starts each row it takes,
 /// so it waits while one of those rows carries a gate that is not clear, as promote holds the row
 /// itself; a plan phase item that takes a row never went through promote. One `notes board --json
 /// --id` read serves every row the queued items take; a board that cannot be read keeps them waiting,
@@ -572,7 +575,7 @@ impl<'a> Taken<'a> {
         }
     }
 
-    /// Reads the rows every queued item takes, in one board read.
+    /// Reads the rows every queued item takes (taken_keys), in one board read.
     pub fn new(w: &'a World) -> Self {
         let mut t = Taken::empty(w);
         let keys: Vec<String> = store::items_in(&w.dir.join("queued"))
