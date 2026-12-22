@@ -139,7 +139,8 @@ fn friction_and_why_add_up_and_the_bash_push_sums_the_same_terms() {
     );
     assert_eq!(friction::scored(Value::obj(vec![])).at("why").text(), "");
 
-    let bash = include_str!("../../../../lib/session-outcomes.sh");
+    let lib = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/session-outcomes.sh");
+    let bash = std::fs::read_to_string(lib).unwrap();
     let sum = bash.split_once("def friction:").unwrap().1;
     let sum = sum.split_once(';').unwrap().0;
     let mine: Vec<String> = friction::TERMS
@@ -165,8 +166,8 @@ fn worst_ranks_friction_then_cost_and_names_by_calls() {
     assert_eq!(
         table.lines().skip(2).collect::<Vec<_>>(),
         [
-            "| 5 | `dear-lon` | p | d | 5 x 1 reverted | $2.5 | 3 | - | 25% |",
-            "| 5 | `cheap` | p | a b c | 5 x 1 reverted | $1 | - | - | - |",
+            "| 5 | `dear-lon` | p | d | 5 x 1 reverted | $2.50 | 3 | - | 25% |",
+            "| 5 | `cheap` | p | a b c | 5 x 1 reverted | $1.00 | - | - | - |",
         ]
     );
     let q = ask(&s, "worst --project q --json").unwrap();
@@ -261,10 +262,10 @@ fn a_card_of_a_row_with_little_in_it_says_so_and_never_fails() {
     );
     assert_eq!(
         ask(&s, "card 0a1b2c3d-2").unwrap(),
-        "z (0a1b2c3d), q, updated 2027-01-15 08:00: 1h05 wall, friction 0, $3.46, 7 of 7 PRs merged
+        "z (0a1b2c3d), q, updated 2027-01-15 08:00: 1h05m wall, friction 0, $3.46, 7 of 7 PRs merged
   Time      -
   Stages    never sampled by fleet-bench
-  Cost      $3.46: n $2, m $1; account -; 1.3M tokens
+  Cost      $3.46: n $2.00, m $1.00; account -; 1.2M tokens
   Delivery  7 merged, 0 open, 0 closed unmerged, 0 reverted (#1 #2 #3 #4 #5 #6 +1 more)
   Friction  0
   Activity  no transcript

@@ -2,9 +2,10 @@
 //! term, activity and what it reached for. `--json` is the row with its friction and why. A prefix
 //! that names no session, or more than one, is refused.
 
-use super::{after_last_edit, friction, newest, title, unknown, usage, usd};
+use super::{after_last_edit, friction, newest, title, unknown, usage};
 use super::{Refused, Stores, NAME};
 use crate::json::{self, Value};
+use agent_core::fmt;
 
 pub fn answer(s: &Stores, args: &[String]) -> Result<String, Refused> {
     let (mut prefix, mut as_json) = ("", false);
@@ -66,10 +67,7 @@ fn text(r: &Value) -> String {
 fn head(r: &Value) -> String {
     let title = title(r).replace('\n', " ");
     let updated = r.at("updated").text();
-    let wall = match r.at("duration_s").as_f64() {
-        Some(s) => minutes(&Value::Num(s / 60.0)),
-        None => "-".into(),
-    };
+    let wall = fmt::dur_min(r.at("duration_s").as_f64().map(|s| (s / 60.0) as i64));
     let prs = match r.at("prs") {
         Value::Null => "PRs unknown".into(),
         prs => format!(
@@ -85,8 +83,12 @@ fn head(r: &Value) -> String {
         r.at("project").text(),
         json::head(&updated, 16).replacen('T', " ", 1),
         r.at("friction").text(),
-        usd(r.at("cost_usd")),
+        fmt::usd_opt(r.at("cost_usd").as_f64()),
     )
+}
+
+fn minutes(v: &Value) -> String {
+    fmt::dur_min(v.as_f64().map(|m| m as i64))
 }
 
 fn time(t: &Value) -> String {
@@ -122,20 +124,20 @@ fn stages(d: &Value) -> String {
         or_zero("ticked"),
         or_zero("nudges"),
         or_zero("escalations"),
-        big(d.at("peak_context"))
+        fmt::tokens(d.at("peak_context").as_f64())
     )
 }
 
 fn cost(r: &Value) -> String {
     let models = match r.at("cost_by_model") {
-        m if m.truthy() => format!(": {}", ranked(m, usd)),
+        m if m.truthy() => format!(": {}", ranked(m, |c| fmt::usd_opt(c.as_f64()))),
         _ => String::new(),
     };
     format!(
         "{}{models}; account {}; {} tokens",
-        usd(r.at("cost_usd")),
+        fmt::usd_opt(r.at("cost_usd").as_f64()),
         json::or_dash(r.at("account")),
-        big(r.at("tokens_total"))
+        fmt::tokens(r.at("tokens_total").as_f64())
     )
 }
 
@@ -247,23 +249,4 @@ fn ranked(v: &Value, words: impl Fn(&Value) -> String) -> String {
         .map(|(name, v)| format!("{name} {}", words(v)))
         .collect();
     words.join(", ")
-}
-
-/// Minutes as `45m` or `1h05`.
-fn minutes(v: &Value) -> String {
-    match v.as_f64().map(|m| m.floor() as i64) {
-        None => "-".into(),
-        Some(m) if m >= 60 => format!("{}h{:02}", m / 60, m % 60),
-        Some(m) => format!("{m}m"),
-    }
-}
-
-/// A token count at a glance: `1.2M`, `150k`.
-fn big(v: &Value) -> String {
-    match v.as_f64() {
-        None => "-".into(),
-        Some(n) if n >= 1e6 => format!("{}M", json::num((n / 1e5).round() / 10.0)),
-        Some(n) if n >= 1e3 => format!("{}k", json::num((n / 1e3).round())),
-        Some(_) => v.text(),
-    }
 }

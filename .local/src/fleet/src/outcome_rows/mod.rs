@@ -134,14 +134,6 @@ pub fn session(prefix: &str) -> Result<Value, Refused> {
     card::row(&Stores::load(), prefix)
 }
 
-/// A cost as jq prints one rounded to cents: `$1`, `$2.5`.
-fn usd(v: &Value) -> String {
-    match v {
-        Value::Null => "-".into(),
-        v => format!("${}", json::num((v.f() * 100.0).round() / 100.0)),
-    }
-}
-
 /// How much of the session's tokens came after its last edit, in percent; none for a session with
 /// no edit or no count.
 fn after_last_edit(row: &Value) -> Option<String> {

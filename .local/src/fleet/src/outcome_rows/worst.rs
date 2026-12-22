@@ -4,10 +4,11 @@
 //! had friction (the one sum, which does not count a hook's own denials), and their mean cost over
 //! the sessions that have one (the whole session's, so a skill is not charged for it).
 
-use super::{after_last_edit, friction, title, unknown, usage, usd, whole};
+use super::{after_last_edit, friction, title, unknown, usage, whole};
 use super::{Refused, Stores, NAME};
 use crate::json::{self, Value};
 use crate::jsonl;
+use agent_core::fmt;
 
 /// What `--by` ranks.
 #[derive(Clone, Copy)]
@@ -146,7 +147,7 @@ fn session_cells(r: &Value) -> Vec<String> {
         r.at("project").text(),
         json::head(&title, 60).to_string(),
         r.at("why").text(),
-        usd(r.at("cost_usd")),
+        fmt::usd_opt(r.at("cost_usd").as_f64()),
         activity("test_runs"),
         activity("ci_polls"),
         after_last_edit(r).unwrap_or_else(|| "-".into()),
@@ -226,6 +227,6 @@ fn name_cells(r: &Value) -> Vec<String> {
         r.at("sessions").text(),
         r.at("projects").text(),
         r.at("friction_sessions").text(),
-        usd(r.at("mean_session_cost")),
+        fmt::usd_opt(r.at("mean_session_cost").as_f64()),
     ]
 }
