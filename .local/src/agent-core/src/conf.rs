@@ -123,15 +123,7 @@ fn read_filling(text: &str, var: &dyn Fn(&str) -> Option<String>, fills: fn(&str
             cmd = out.len();
             continue;
         };
-        let known = |n: &str| {
-            if !fills(n) {
-                return None;
-            }
-            let above = out.iter().rev().find(|a| a.key == n);
-            above
-                .map(|a| (a.value.clone(), a.unread.clone()))
-                .or_else(|| var(n).map(|v| (v, None)))
-        };
+        let known = |n: &str| held(n, &out, var).filter(|_| fills(n));
         let mut w = word(at, &known);
         if let Some((v, why)) = known(key).filter(|_| append) {
             w.value = v + &w.value;
@@ -162,6 +154,13 @@ fn read_filling(text: &str, var: &dyn Fn(&str) -> Option<String>, fills: fn(&str
         }
     }
     Conf { set: out, command }
+}
+
+/// What `name` holds: its last value in `above`, else what `var` knows of it.
+fn held(name: &str, above: &[Assigned], var: &dyn Fn(&str) -> Option<String>) -> Option<Held> {
+    let last = above.iter().rev().find(|a| a.key == name);
+    last.map(|a| (a.value.clone(), a.unread.clone()))
+        .or_else(|| var(name).map(|v| (v, None)))
 }
 
 /// `s` past its leading blanks, a line continuation (`\` at a line's end) being one.
