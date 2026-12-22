@@ -799,6 +799,11 @@ EOF
   assert_output sheet
   run project_checkout_missing ghost
   assert_failure
+  # A client's project is no exception: cut with no clone here, its tags are unread too (ar-11156).
+  rm -r "$gone"
+  printf '{"paths": {"%s": "ghost", "%s/sheet-only": "sheet-only"}, "trackers": {"ghost": {"client": "acme"}}}\n' "$gone" "$SANDBOX" > "$MAP"
+  run project_version_owner ghost "" ""
+  assert_output unread
   # NEGATIVE CONTROL: a project release-window does not cut keeps the sheet with no clone here.
   run project_version_owner sheet-only "" ""
   assert_output sheet

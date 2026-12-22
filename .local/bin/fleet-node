@@ -619,7 +619,8 @@ holder_size() {
 
 # checkout_needs -> one line per project-map repo (every `paths` value) and per project the release-window lane
 # cuts (agentctl-release-cut's config) with no git checkout at the path project-map names for it
-# (project_checkout_missing, project-name.sh), a client's project apart (its checkout is on the client's machine). A
+# (project_checkout_missing, project-name.sh), a client's project apart unless release-window cuts it (its checkout is on
+# the client's machine). A
 # repo added to the map later would otherwise go missing unseen; for a cut project release-cut cannot find its forge and
 # wave-roll cannot read its tags. ctl-hel1 held the lease with no playground clone, release-cut FAILED every pass, and
 # v0.6.0 was never cut (2026-12-17, ar-10536). project-name.sh owns the path; it runs in its own bash so its
@@ -631,7 +632,7 @@ checkout_needs() {
   RELEASE_CUT_CONF="$conf" bash -c '
     . "$1" >/dev/null 2>&1 || { echo "cannot source $1, so no project checkout was checked"; exit 0; }
     map="$(project_map_file)"
-    mapped="$(jq -r "(.paths // {})[]" "$map" 2>/dev/null)" ||
+    mapped="$(jq -r "(.trackers // {}) as \$t | (.paths // {})[] | select(\$t[.] | type != \"object\" or (has(\"client\") | not))" "$map" 2>/dev/null)" ||
       echo "no readable project map at $map, so no project-map checkout was checked: stow the private overlay"
     {
       printf "%s\n" "$mapped"

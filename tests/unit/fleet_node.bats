@@ -196,6 +196,12 @@ lease_keys_all() {
   refute_output --partial 'release-window cannot cut'
   refute_output --partial 'present'
   refute_output --partial 'acme'
+  # A client's project release-window cuts is named: this host needs its tags, whoever owns the repo.
+  echo '{"acme": {}}' >"$RELEASE_CUT_CONF"
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "acme: no git checkout at $SANDBOX/client-repo, so release-window cannot cut it"
+  echo '{"_doc": "fixture"}' >"$RELEASE_CUT_CONF"
   # A directory with no .git (a failed clone) is still missing.
   mkdir -p "$SANDBOX/missing"
   run "$FLEET_NODE" ready

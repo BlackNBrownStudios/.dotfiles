@@ -369,16 +369,11 @@ project_version_owner() {
 }
 
 # project_checkout_missing <project> -> 0, printing the project-map path (nothing when it maps none),
-# when no git checkout of the project is at that path; 1 when there is one, or when the project is a
-# client's (its tracker has `client`: the checkout lives on the client's machine, not the fleet's).
-# The one test for "this host has no clone of a project-map repo", which `fleet-node ready` asks of
-# every `paths` repo and project_version_owner (`unread`) asks of a project release-window cuts.
+# when no git checkout of the project is at that path; 1 when there is one. The one test for "this host
+# has no clone of it", which `fleet-node ready` asks of each `paths` repo and project_version_owner
+# (`unread`) asks of a project release-window cuts.
 project_checkout_missing() {
-  local map_file d; map_file="$(project_map_file)"
-  if [ -f "$map_file" ] && command -v jq >/dev/null 2>&1 &&
-    jq -e --arg n "$1" '(.trackers // {})[$n] | type == "object" and has("client")' "$map_file" >/dev/null 2>&1; then
-    return 1
-  fi
+  local d
   d="$(project_repo_path "$1" 2>/dev/null)"
   [ -n "$d" ] && [ -e "$d/.git" ] && return 1
   printf '%s' "$d"
