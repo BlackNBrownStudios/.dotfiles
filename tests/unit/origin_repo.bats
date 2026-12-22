@@ -76,6 +76,19 @@ repo_of() {
   assert_failure
 }
 
+@test "a clone whose only remote is not origin is read by it, as a home-config clone's forgejo (ar-11283)" {
+  git -C "$CLONE" remote add forgejo https://git.example.lan/o/r.git
+  run origin_repo "$CLONE"
+  assert_output o/r
+  run origin_host "$CLONE"
+  assert_output git.example.lan
+  # NEGATIVE CONTROL: two remotes and no origin name neither.
+  git -C "$CLONE" remote add other https://git.example.lan/o/s.git
+  run origin_repo "$CLONE"
+  assert_failure
+  assert_output ''
+}
+
 @test "no origin, or no dir, is nothing and rc 1" {
   run origin_repo "$CLONE"
   assert_failure
