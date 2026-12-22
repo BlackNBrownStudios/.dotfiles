@@ -1808,7 +1808,7 @@ jobs:
   # Its own job, because they need only the built notes and not the Rust gate's output:
   # behind the gate they added 42 s to the rust job, the critical path of most pull requests
   # (274-296 s of a 5.0-6.0 min run, 2026-11-19), and here they run beside it.
-  # This job's own target (not the gate's budget): p90 under 5 minutes, so a runner 2x slower still ends inside the 10-minute guard, which
+  # This job's own target (not the gate's budget): p90 under 5 minutes, so a runner 2x slower still ends inside the tests' 10-minute guard, which
   # stays a hang guard and never a lever. Before ar-5836, 64 green jobs (2026-11-25/26) read p50
   # 285 s, p90 420 s, max 537 s, and slow runners cut it at 616 s: Restore cargo (the shared 921 MB
   # cache, p50 113 s, p90 175 s) and Build notes (p50 13 s, p90 54 s) were most of what was not a
@@ -1827,7 +1827,7 @@ jobs:
   # and cpus.sh gives --jobs 1. It was cut at the guard by that step (run 46810584959 at 442 s after
   # 66 s of setup; PR #4856's runs 47877499285 and 47882059011 under load). So it runs as two pods,
   # each with its own setup and guard: `plan` the inbox session and planner files and the board join,
-  # `triage` the inbox sweep and outbox files and the rest. Each step's FILES stays literal, because
+  # `triage` the inbox sweep and outbox files and the rest. Each FILES stays literal, because
   # pick.sh reads them from this job, and ci_notes.bats checks each test step runs on one part.
   # With no rust-image (hosted, a fork) it runs on the runner and docker.sh starts
   # a container per step as before. NOTES_BIN is repo-relative: /work exists only in a docker run,
@@ -1844,7 +1844,11 @@ jobs:
     container:
       image: ${{ needs.image.outputs.rust-image }}
       credentials: *registry-login
-    timeout-minutes: 10
+    # The tests' 10-minute guard is each part's test step's own, as fast's is; this one adds 11 minutes for
+    # the rest of the job. measured: 4,187 green parts (2026-12-18..22) spent p99 256 s and at most 437 s
+    # outside the tests, and the three cut with every test green spent 536, 545 and 653 s there. Why: both
+    # parts of run 51159617277 passed and were cut, container start 235 s and stop 202 s (ar-11427).
+    timeout-minutes: 21
     env:
       TEST_IMAGE_KIND: rust   # the pre-push case's clippy needs the toolchain, nothing else heavy
     steps:
@@ -1870,29 +1874,31 @@ jobs:
           name: notes-bin
           path: .local/src/target/debug
       - run: chmod +x .local/src/target/debug/notes
-      - name: Board to queue join, on the real notes
+      # One test step a part, so one guard bounds the part's tests and pr-ci.sh reads its cut by name; the
+      # shell's -e stops it at the first file set that fails. Each FILES stays on one line: pick.sh reads it.
+      - name: Notes bats (plan)
         if: matrix.part == 'plan'
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="unit/agent_land/agent_land_plan_rows.bats unit/fleet_dispatch/fleet_dispatch_reap.bats integ/research_pick.bats integ/agent_queue/agent_queue_story_row.bats" BATS_FLAGS="--print-output-on-failure --filter 'end to end'"
-      - name: Inbox triager sweep and outbox, on the real notes
+        timeout-minutes: 10
+        run: |
+          # Board to queue join
+          tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="unit/agent_land/agent_land_plan_rows.bats unit/fleet_dispatch/fleet_dispatch_reap.bats integ/research_pick.bats integ/agent_queue/agent_queue_story_row.bats" BATS_FLAGS="--print-output-on-failure --filter 'end to end'"
+          # Inbox triager session and planner
+          tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="integ/inbox_triage/inbox_triage_session.bats integ/inbox_plan.bats" BATS_FLAGS="--print-output-on-failure"
+          # List store verbs, on the fleet fronts too
+          tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="integ/store_verbs_live.bats" BATS_FLAGS="--print-output-on-failure"
+      - name: Notes bats (triage)
         if: matrix.part == 'triage'
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="integ/inbox_triage/inbox_triage_sweep.bats integ/inbox_triage/inbox_triage_outbox.bats" BATS_FLAGS="--print-output-on-failure"
-      - name: Inbox triager session and planner, on the real notes
-        if: matrix.part == 'plan'
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="integ/inbox_triage/inbox_triage_session.bats integ/inbox_plan.bats" BATS_FLAGS="--print-output-on-failure"
-      - name: List store verbs, on the real notes and fleet fronts
-        if: matrix.part == 'plan'
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="integ/store_verbs_live.bats" BATS_FLAGS="--print-output-on-failure"
-      # The pre-push hook's tests that build a crate need the pinned toolchain, which the fast tier's
-      # lean image lacks (they skip there), so they run here, in the rust image.
-      - name: Pre-push hook, rust fmt and clippy refusals, each worktree's own build script
-        if: matrix.part == 'triage'
-        run: tests/docker.sh test-files FILES="unit/prepush_hook.bats" BATS_FLAGS="--print-output-on-failure --filter 'clippy sort_by|own build script'"
-      - name: Brief backfill, on the real notes
-        if: matrix.part == 'triage'
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="integ/agent_queue/agent_queue_backfill.bats" BATS_FLAGS="--print-output-on-failure"
-      - name: Day-log board flow, on the real notes weigh
-        if: matrix.part == 'triage'
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="unit/day_log.bats" BATS_FLAGS="--print-output-on-failure --filter 'board:'"
+        timeout-minutes: 10
+        run: |
+          # Inbox triager sweep and outbox
+          tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="integ/inbox_triage/inbox_triage_sweep.bats integ/inbox_triage/inbox_triage_outbox.bats" BATS_FLAGS="--print-output-on-failure"
+          # The pre-push hook's tests that build a crate (fmt and clippy refusals, each worktree's own build
+          # script) need the pinned toolchain, which the fast tier's lean image lacks (they skip there).
+          tests/docker.sh test-files FILES="unit/prepush_hook.bats" BATS_FLAGS="--print-output-on-failure --filter 'clippy sort_by|own build script'"
+          # Brief backfill
+          tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="integ/agent_queue/agent_queue_backfill.bats" BATS_FLAGS="--print-output-on-failure"
+          # Day-log board flow, on the real notes weigh
+          tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="unit/day_log.bats" BATS_FLAGS="--print-output-on-failure --filter 'board:'"
 
   skills:
     name: skill lint (frontmatter + house rules)

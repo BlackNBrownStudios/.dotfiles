@@ -271,14 +271,21 @@ $(idjob lint SUCCESS 50461303789 12 2026-12-18T10:00:00Z 2026-12-18T10:01:00Z)")
   assert_output 'FAIL false 3,3,-'
 }
 
-# The cut line is the runner's for tests.yml's fast shard step at its guard, and no other step's (ar-10263).
-@test "PR_CI_PULL_CUT names the fast shard step at its own timeout-minutes, and no other step" {
-  local min
-  min=$(python3 -I -c 'import sys, yaml
-job = yaml.safe_load(open(sys.argv[1]))["jobs"]["fast"]
-print(next(s for s in job["steps"] if s.get("name") == "Fast tier shard")["timeout-minutes"])' "$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml")
-  run jq -rn --arg m "The action 'Fast tier shard' has timed out after $min minutes." '$m | test($ENV.PR_CI_PULL_CUT)'
-  assert_output true
+# The cut line is the runner's for a test step of tests.yml's fast and notes jobs at its guard, and no other
+# step's (ar-10263, ar-11427). The names come from the workflow, so a renamed step reds here.
+@test "PR_CI_PULL_CUT names the fast shard and notes part test steps at their own timeout-minutes, and no other step" {
+  local lines line
+  lines=$(python3 -I -c 'import sys, yaml
+jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
+for j in ("fast", "notes"):
+    for s in jobs[j]["steps"]:
+        if "test-files" in s.get("run", ""):
+            print("The action \x27%s\x27 has timed out after %d minutes." % (s["name"], s["timeout-minutes"]))' "$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml")
+  assert_equal "$(wc -l <<<"$lines")" 3
+  while IFS= read -r line; do
+    run jq -rn --arg m "$line" '$m | test($ENV.PR_CI_PULL_CUT)'
+    assert_output true
+  done <<<"$lines"
   # NEGATIVE CONTROL: a checkout stall's timeout, kept beside a bats red that adds no line, is not a cut
   run jq -rn --arg m "The action 'Run actions/checkout@v4' has timed out after 2 minutes." '$m | test($ENV.PR_CI_PULL_CUT)'
   assert_output false
