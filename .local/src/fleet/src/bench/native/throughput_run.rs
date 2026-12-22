@@ -173,7 +173,8 @@ fn merges_of(path: &str, since: i64, until: i64) -> Option<Vec<i64>> {
     io::command_ok(&[
         "timeout", "30", "git", "-C", path, "fetch", "-q", remote, branch,
     ])?;
-    let from = format!("--since={since}");
+    // `--since` stops at the first older commit, and a queue-built head is one; the filter reads past it.
+    let from = format!("--since-as-filter={since}");
     let commits = remote::git(
         path,
         &["log", &at, "--first-parent", &from, "--format=%H %ct"],

@@ -56,6 +56,16 @@ live_merges() {
   assert_output "platform	$merged"
 }
 
+@test "throughput: a push under a head whose commit is older than the window still counts (ar-11458)" {
+  live_merges
+  local old=$((T0 - 40000))
+  GIT_AUTHOR_DATE="$old +0000" GIT_COMMITTER_DATE="$old +0000" git -C "$SANDBOX/plat" -c user.name=t -c user.email=t@t commit -q --allow-empty -m queued
+  git -C "$SANDBOX/plat" push -q origin HEAD:main
+  run "$SUBJECT" store merge-rows --until "$T0" --since $((T0 - 7200))
+  assert_success
+  assert_output "platform	$((T0 - 1800))"
+}
+
 @test "throughput: a PR store that cannot be read leaves the merges unread, never counted by commit date" {
   live_merges
   ss_answer prs.rc 1
