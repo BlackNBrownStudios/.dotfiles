@@ -263,11 +263,19 @@ STUB
   AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/one.md" --project level --slug one >/dev/null
   AQ_PR_PROVEN=1 "$AQ" set one-p1 pr=o/r#1 merged=abc1 >/dev/null
   AGENT_QUEUE_START=0 "$AQ" move one-p1 done --status ok >/dev/null
-  cp "$SANDBOX/one.md" "$SANDBOX/one.orig"
-  run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' "$AQ" add --plan "$SANDBOX/one.md" --project level --from board:level:lv-6 --slug one
-  assert_failure 4
-  assert_output --partial "every phase of $SANDBOX/one.md already landed"
-  cmp "$SANDBOX/one.md" "$SANDBOX/one.orig" || fail "an all-landed plan got a rows: line"
+  # The close ticked the only box: still finished (4), never a plain failure, on which dispatch would put the row
+  # back and promote it again every pass (ar-10505).
+  run grep -c '^- \[x\] P1 one' "$SANDBOX/one.md"
+  assert_output 1
+  # Then the same with the box left open (a lost tick): the done item answers for it.
+  for box in x ' '; do
+    sed -i "s/^- \[.\] P1 one/- [$box] P1 one/" "$SANDBOX/one.md"
+    cp "$SANDBOX/one.md" "$SANDBOX/one.orig"
+    run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' "$AQ" add --plan "$SANDBOX/one.md" --project level --from board:level:lv-6 --slug one
+    assert_failure 4
+    assert_output --partial "every phase of $SANDBOX/one.md already landed"
+    cmp "$SANDBOX/one.md" "$SANDBOX/one.orig" || fail "an all-landed plan got a rows: line"
+  done
 }
 
 # The project is resolved as every add resolves it: a repo whose work counts on its owner (tools ->

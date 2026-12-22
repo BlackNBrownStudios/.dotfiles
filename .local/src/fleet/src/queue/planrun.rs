@@ -237,7 +237,7 @@ impl<'a> Run<'a> {
         )?;
         Self::say_subphases(&list, &planf);
         if gs.is_empty() {
-            return Err(Self::no_phases(&planf));
+            return Err(Self::no_phases(&list, &planf));
         }
         let name = if self.a.slug.is_empty() {
             base(&planf).trim_end_matches(".md").to_string()
@@ -335,9 +335,17 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// The exit for a plan with no unchecked phase.
-    fn no_phases(planf: &str) -> i32 {
-        let sup = if plans::superseded(planf) {
+    /// The exit for a plan with no unchecked phase. A checklist with every box settled is finished work
+    /// (EX_FINISHED): on a plain 1 dispatch would put the plan's row back and promote it every pass (ar-10505).
+    fn no_phases(list: &[plan::Phase], planf: &str) -> i32 {
+        let sup = plans::superseded(planf);
+        if !sup && !list.is_empty() && list.iter().all(|p| p.state != "open") {
+            eprintln!(
+                "agent-queue: every phase of {planf} already landed or is deferred (nothing was added)"
+            );
+            return addrun::EX_FINISHED;
+        }
+        let sup = if sup {
             " (the plan is superseded: its phases are another plan's)"
         } else {
             ""

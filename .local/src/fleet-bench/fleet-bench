@@ -315,7 +315,6 @@ BENCH_BIN=$SPLIT_BIN
 . "$BENCH_BIN/../lib/board-keys.sh"   # BOARD_KEY_ERE: the row keys triage_retire closes by; board_key_rows
 # shellcheck source=../lib/triage-routes.sh
 . "$BENCH_BIN/../lib/triage-routes.sh"   # triage_queues, triage_queued_rows: whether a routed red is queued
-STATE_FILE=$("$BENCH_BIN/agent-core" state file) || exit 1   # the state document sample and kpi read
 # bench_state_rows <state file> <now>: the document's session rows, or status 1 and why it is stale or missing.
 bench_state_rows() { "$BENCH_BIN/agent-core" state rows "$@"; }
 # shellcheck source=../lib/sentinel-watch.sh
@@ -386,11 +385,11 @@ export RULES_CHANGED_ERE RULES_CHANGED_SKIP_ERE RULES_CHANGED_NOISE_ERE
 : "${BENCH_LOG_CMD:=notes log --json}"   # improve: the row and item record, given --days N
 : "${TRIAGE_SYSTEMCTL:=systemctl}"     # triage: failed user units
 # The triage settings (TRIAGE_ROUTES, TRIAGE_WATCH_STATE, BENCH_SKILLS_DIR, TRIAGE_SYSTEM_SKILLS,
-# TRIAGE_ALERT_WATCH, BENCH_NOTES_CMD) and their defaults live in the binary (routes::SETTINGS). `ledger --check` and
-# rules skip them: CI runs those from a checkout with no fleet build (ledger.yml, gate-guard.yml), and neither reads one
-# (plain ledger does, through its chain counts).
+# TRIAGE_ALERT_WATCH, BENCH_NOTES_CMD) and their defaults live in the binary (routes::SETTINGS). `ledger --check`,
+# `ledger --unlisted` and rules read none, so they skip them (plain ledger does, through its chain counts). --unlisted
+# runs no build at all: pre-push runs it in a worktree whose build may be stale or missing (ar-10760).
 case "${BASH_SOURCE[0]}:${1-}:${2-}" in
-  "$0:ledger:--check" | "$0:rules:"*) ;;
+  "$0:ledger:--check" | "$0:ledger:--unlisted" | "$0:rules:"*) ;;
   *) triage_settings=$(bench_store triage-settings) || { echo "fleet-bench: the fleet build gave no triage settings; build it: cargo build --release --locked --manifest-path ${SPLIT_DIR}/../fleet/Cargo.toml" >&2; exit 2; }
      eval "$triage_settings"; unset triage_settings ;;
 esac

@@ -136,8 +136,9 @@ fi
 
 # ledger: a launch outside agentctl-run needs its row in the private PIPELINES.md, which public CI
 # cannot read (the private repo's ledger.yml holds it only after the merge). A launch and its row
-# land as two PRs: point DOTFILES_PRIVATE at the private worktree that carries the row. A work
-# machine builds no fleet, so fleet-bench cannot run there; the private ledger.yml checks it on merge.
+# land as two PRs: point DOTFILES_PRIVATE at the private worktree that carries the row. The scan runs
+# no fleet build, so a reused worktree's stale one cannot refuse the push (ar-10760). A work machine
+# skips it; the private ledger.yml checks it on merge.
 # shellcheck source=../.local/lib/machine-role.sh
 . .local/lib/machine-role.sh
 priv=${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}
