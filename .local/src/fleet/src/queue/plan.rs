@@ -138,9 +138,10 @@ fn at_at(b: &[u8], i: usize) -> Option<(usize, String)> {
     Some((end, format!("at:{}T{}", &s[..10], &s[11..])))
 }
 
-/// `\(urgent([;,][^)]*)?\)` at `i`: its end.
+/// `\(urgent([;,][^)]*)?\)` at `i`, outside a code span (a line may name the marker): its end.
 fn urgent_at(b: &[u8], i: usize) -> Option<usize> {
-    bare_at(b, i, "(urgent")
+    let end = bare_at(b, i, "(urgent")?;
+    (b[..i].iter().filter(|&&c| c == b'`').count() % 2 == 0).then_some(end)
 }
 
 /// The first match of a marker anywhere in `s` (jq's `capture`/`test` of it).
@@ -1124,12 +1125,14 @@ mod tests {
             ),
             ("open", "P2 release it (after 1; needs the fix)"),
             ("open", "P3 rank the (urgent seat) row"),
+            ("open", "P4 document the `(urgent)` mark"),
         ]))
         .unwrap();
         assert_eq!(
             gs.iter().map(|g| g.urgent).collect::<Vec<_>>(),
-            vec![true, false, false]
+            vec![true, false, false, false]
         );
+        assert_eq!(gs[3].names, vec!["document the `(urgent)` mark"]);
         assert_eq!(gs[0].names, vec!["fix the crash"]);
         assert_eq!(gs[2].names, vec!["rank the (urgent seat) row"]);
         assert_eq!(

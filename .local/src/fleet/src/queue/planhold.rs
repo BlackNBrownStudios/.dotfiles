@@ -316,6 +316,7 @@ impl Run<'_> {
         }
         self.after_gate()?;
         if self.fresh.is_empty() {
+            self.raise_rows(); // a mark added to a filed plan is the whole point of this re-add
             return Err(addops::die(self.nothing_fresh()));
         }
         for s in &self.fresh {

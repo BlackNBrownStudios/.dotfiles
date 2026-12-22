@@ -641,10 +641,53 @@ impl<'a> Run<'a> {
         for r in &rows {
             self.queue_row(r, &mut t, &pepic, heading.as_deref())?;
         }
+        self.raise_rows();
         if t.skipped >= t.total {
             return Err(addrun::EX_FINISHED);
         }
         Ok(())
+    }
+
+    /// Each `(urgent)` phase's row at #urgent #interrupt, which a patch cut reads: a row the phase takes,
+    /// or one filed before the mark, does not carry them. notes refuses a session on a locked sprint's row.
+    pub(super) fn raise_rows(&self) {
+        let prio = &self.a.priority;
+        for r in self.rows.iter().filter(|r| r.urgent) {
+            let slug = r.slug.as_str();
+            if plantakes::prio(&self.ranked, slug, prio) != "urgent" {
+                continue;
+            }
+            let Some((row, prof, lane)) = self.row_of_phase(slug) else {
+                continue;
+            };
+            if self.a.dry {
+                println!("would raise row {row} ({slug}) to #urgent #interrupt");
+                continue;
+            }
+            let tags = ["urgent".to_string(), "interrupt".to_string()];
+            let (hint, ok) = self.n.gate(&row, &prof, &lane, &tags);
+            if ok {
+                println!(
+                    "raised row {row} ({slug}) to #urgent #interrupt, as its (urgent) phase says"
+                );
+            } else {
+                eprintln!("agent-queue: row {row} ({slug}) is not raised to #urgent, so a patch cut skips it; a locked sprint's row is only the human's to reprioritize, from their own terminal: {hint}");
+            }
+        }
+    }
+
+    /// `(<board>:<id>, profile, lane)` of the open row a phase already has: its kept board row, else the
+    /// row of the item that works it.
+    fn row_of_phase(&self, slug: &str) -> Option<(String, String, String)> {
+        if let Some(id) = self.rowof.get(slug) {
+            let (proj, prof, lane) = self.row_where(id);
+            return (!proj.is_empty()).then(|| (format!("{proj}:{id}"), prof, lane));
+        }
+        let item = self.holder.get(slug).map_or(slug, String::as_str);
+        let f = gate::find_item(&self.s.dir, item).ok().flatten()?;
+        let f = f.to_string_lossy();
+        let row = hold::item_row(&f);
+        (!row.is_empty()).then(|| (row, hold::head(&f, "profile"), hold::head(&f, "owner")))
     }
 
     /// The row's priority and tags: the plan's own, the rank's needs, and a time hold.

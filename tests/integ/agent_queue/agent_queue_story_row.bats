@@ -1166,32 +1166,22 @@ gm_row() { notes --profile personal ptask game --owner agent list | awk -F'\t' -
   [ "$(awk 'f { print } $0 == "---" { f = 1 }' "$f")" = $'feat(menu): the title screen\nnew brief' ]
 }
 
-# ar-10828: ucp-4704, an urgent human bug's fix row, was filed #normal by the approved plan's add and
-# waited six days for the scheduled cut. The real notes routes the row into the locked window and the
-# real release-cut picks it up; only GitHub and the project hooks are stubs.
-@test "end to end: an urgent human bug's approved plan files its fix row #urgent and the next patch cut takes it" {
-  real_notes_game
-  # the sprint: one committed row, its capacity from a row shipped this week
+# locked_sprint [row]: a 24h sprint on the game board, its capacity from a row shipped this week; `row` is
+# one more open row on the board when it locks.
+locked_sprint() {
   local brief=(--detail "goal: the menu is tidy" --detail "check: the menu test passes")
   notes --profile personal ptask game --owner agent add "${brief[@]}" -- "chore(menu): shipped this week #size/m" >/dev/null
   notes --profile personal ptask game --owner agent done gm-1 --proof pr:6 >/dev/null
   notes --profile personal ptask game --owner agent add "${brief[@]}" -- "chore(menu): tidy #size/s #normal" >/dev/null
+  [ -z "${1:-}" ] || notes --profile personal ptask game --owner agent add "${brief[@]}" -- "$1" >/dev/null
   run notes --profile personal projects --commit game --hours 24
   assert_success
-  printf '%s\n' '# Crash on load' '' '## Phases' '- [ ] P1 fix the crash on load (urgent)' \
-    '- [ ] P2 release the fix (after 1; needs the fix)' >"$SANDBOX/crash.md"
-  # as plan-approved.sh files it, from inside the human's session
-  AGENT_CALLER_FAKE= CLAUDE_CODE_SESSION_ID=sid-a AGENT_QUEUE_START=0 \
-    run "$AQ" add --plan "$SANDBOX/crash.md" --project game --from auto:plans
-  assert_success
-  fix="$(notes board --json | jq -c '[.rows[] | select(.project == "game" and (.text | contains("fix the crash")))] | .[0]')"
-  [ "$(jq -r .priority <<<"$fix")" = urgent ] || fail "the fix row is not #urgent: $(cat "$dir/README.md")"
-  grep -F 'release the fix' "$dir/README.md" | grep -qF ' #normal ' || fail "the unmarked phase moved off #normal: $(cat "$dir/README.md")"
+}
 
-  id="$(jq -r .id <<<"$fix")"
-  run notes --profile personal ptask game --owner agent done "$id" --proof 'pr:7 commit:abc1234'
+# close_and_cut <id>: the fix row lands, and the real release-cut names it for a patch release.
+close_and_cut() {
+  run notes --profile personal ptask game --owner agent done "$1" --proof 'pr:7 commit:abc1234'
   assert_success
-
   git init -q "$SANDBOX/cut-repo"
   git -C "$SANDBOX/cut-repo" remote add origin git@github.com:acme/game.git
   mkdir -p "$SANDBOX/cut-repo/.github/actions/artifact"
@@ -1213,7 +1203,65 @@ GH
   RELEASE_CUT_CONF="$SANDBOX/cut.json" RELEASE_CUT_HOOKS="$SANDBOX/hooks.sh" AGENTCTL_INBOX="$SANDBOX/cut-state" \
     AGENT_PROOF_LIB=/nonexistent run "$REPO_ROOT/.local/bin/agentctl-release-cut" --dry-run game
   assert_success
-  assert_output --partial "patch: #urgent fix(es) $id on a green full run"
+  assert_output --partial "patch: #urgent fix(es) $1 on a green full run"
+}
+
+# plan_add <name>: $SANDBOX/<name>.md filed as plan-approved.sh files it, from inside the human's session.
+plan_add() {
+  AGENT_CALLER_FAKE= CLAUDE_CODE_SESSION_ID=sid-a AGENT_QUEUE_START=0 \
+    run "$AQ" add --plan "$SANDBOX/$1.md" --project game --from auto:plans
+}
+
+# ar-10828: ucp-4704, an urgent human bug's fix row, was filed #normal by the approved plan's add and
+# waited six days for the scheduled cut. The real notes routes the row into the locked window and the
+# real release-cut picks it up; only GitHub and the project hooks are stubs.
+@test "end to end: an urgent human bug's approved plan files its fix row #urgent and the next patch cut takes it" {
+  real_notes_game
+  locked_sprint
+  printf '%s\n' '# Crash on load' '' '## Phases' '- [ ] P1 fix the crash on load (urgent)' \
+    '- [ ] P2 release the fix (after 1; needs the fix)' >"$SANDBOX/crash.md"
+  plan_add crash
+  assert_success
+  fix="$(notes board --json | jq -c '[.rows[] | select(.project == "game" and (.text | contains("fix the crash")))] | .[0]')"
+  [ "$(jq -r .priority <<<"$fix")" = urgent ] || fail "the fix row is not #urgent: $(cat "$dir/README.md")"
+  grep -F 'release the fix' "$dir/README.md" | grep -qF ' #normal ' || fail "the unmarked phase moved off #normal: $(cat "$dir/README.md")"
+  close_and_cut "$(jq -r .id <<<"$fix")"
+}
+
+# A taken row keeps the priority it was filed at, so the mark on its phase has to raise the row itself.
+@test "end to end: an (urgent) mark raises the row a phase takes, and one added to an already filed plan" {
+  real_notes_game
+  local f
+  for f in load save; do
+    notes --profile personal ptask game --owner agent add --detail "goal: the game loads" --detail "check: the load test passes" \
+      -- "fix($f): the $f crash #size/s #normal" >/dev/null
+  done
+  # the two marks a patch cut reads off a fix row
+  marks() { notes board --json | jq -r --arg id "$1" '.rows[] | select(.id == $id) | "\(.priority) \(.tags | index("interrupt") != null)"'; }
+
+  printf '%s\n' '# Load crash' '' '## Phases' '- [ ] P1 fix the load crash takes gm-1 (urgent)' >"$SANDBOX/load.md"
+  plan_add load
+  assert_success
+  [ "$(marks gm-1)" = 'urgent true' ] || fail "the taken row: $(cat "$dir/README.md")"
+
+  printf '%s\n' '# Save crash' '' '## Phases' '- [ ] P1 fix the save crash takes gm-2' >"$SANDBOX/save.md"
+  plan_add save
+  assert_success
+  [ "$(marks gm-2)" = 'normal false' ] || fail "an unmarked take moved its row: $(cat "$dir/README.md")"
+  sed -i 's/takes gm-2$/takes gm-2 (urgent)/' "$SANDBOX/save.md"
+  plan_add save
+  assert_output --partial 'raised row game:gm-2'
+  [ "$(marks gm-2)" = 'urgent true' ] || fail "the filed row, $output: $(cat "$dir/README.md")"
+}
+
+@test "end to end: an (urgent) mark on a locked sprint's row is reported to the human, not written" {
+  real_notes_game
+  locked_sprint "fix(load): the load crash #size/s #normal"
+  printf '%s\n' '# Load crash' '' '## Phases' '- [ ] P1 fix the load crash takes gm-3 (urgent)' >"$SANDBOX/load.md"
+  plan_add load
+  assert_success
+  assert_output --partial 'row game:gm-3 (load-p1) is not raised to #urgent'
+  grep -F 'id:gm-3' "$dir/README.md" | grep -qF ' #normal ' || fail "a session reprioritized a sprint row: $(cat "$dir/README.md")"
 }
 
 @test "ar-2943: a session's add names its priority; an add by hand keeps the high default" {
