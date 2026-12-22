@@ -665,7 +665,7 @@ pick_item() {
     need=$(dispatch_store item-units <<<"$it")
     host='' why='' uwait=0 cause='run units' kind=units HOST_AGENT_IT=''
     HOST_AGENT_IS=$(host_agent "$it"); HOST_AGENT_IT=$it   # read once: each place_host and pick_holds ask it
-    if host=$(place_host "$it" first || place_host "$it" || place_host "$it" last); then
+    if host=$(place_host "$it" first || place_host "$it"); then
       [ "$host" != "$FLEET_HOST" ] || host=''
     elif oom_here "$it"; then why="its run was OOM-killed on $FLEET_HOST, and no other fleet worker takes it (agent-queue set $(jq -r .slug <<<"$it") oom= clears it)" cause='oom-killed here' kind=oom
     elif why=$(units_why "$it" "$need" "$free"); then uwait=$(( need > free ? 1 : 2 ))   # 2: this machine's memory, which no unit reserved for it frees

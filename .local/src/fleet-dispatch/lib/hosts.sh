@@ -559,18 +559,19 @@ own_runs() { [ -z "${HOST_KIT[$FLEET_HOST]+x}" ] || host_runs "$FLEET_HOST" "$1"
 # bot_read_item: a worker pushes and merges as that bot, ar-8450; or a needs:lease one) has one taker at most: the machine
 # that holds its lease (lease_host).
 host_takers() {
-  local dir classes=null agent name only=
+  local dir classes=null agent name only= lease=
   if [ "${2:-}" = first ]; then
     classes=$(jq -c --arg tr "${TRAINEE_PASS:-0}" "$CANARY_JQ"'[if canary_item then "canary" else empty end, if $tr == "1" then "trainee" else empty end]' <<<"$1")
     [ "$classes" != '[]' ] || return 0
   fi
   agent=$(host_agent "$1")
-  ! lease_item "$1" || only=$(lease_host "$1")
+  ! lease_item "$1" || { lease=1; only=$(lease_host "$1"); }
   dir=$(project_repo_path "$(jq -r .project <<<"$1")")
   while IFS= read -r name; do
     if [ "$name" = "$FLEET_HOST" ]; then
-      [ -z "$(lease_why "$1" '')$(workflow_scope_why "$1" '')$(own_checkout_why "$1")" ] || continue
       [ -z "$agent" ] || own_runs "$agent" || continue
+      [ -z "$lease" ] || [ -z "$(lease_why "$1" '')" ] || continue
+      [ -z "$(workflow_scope_why "$1" '')" ] && [ -z "$(own_checkout_why "$1")" ] || continue
     else
       [ -n "$agent" ] && [ -n "$dir" ] || continue
       host_runs "$name" "$agent" || continue
@@ -609,28 +610,27 @@ host_share() {
   room_share "$sh" "${load:-0}" "$(host_cores "$1" "${cores:-1}")" "$bcpu" "$(( y + k - free ))"
 }
 
-# place_host <item json> [first|last] -> the row host_takers names that takes a session of the
+# place_host <item json> [first] -> the row host_takers names that takes a session of the
 # item's run units (weight_units) now, has a free worktree slot of its repo as far as this pass knows (slot_full),
 # and has the most free room (host_share); the first in the inventory's order on a tie. A row with `local` (the
-# workstation, its ansible_connection) goes last, whichever machine holds the lease: only "last" names it. It runs the
-# human's sessions, and with razer-laptop holding the lease it was the roomiest worker and took 211 of 580 starts 12-03
+# workstation, its ansible_connection) ranks below every other, whichever machine holds the lease, and "first" never names
+# it. It runs the human's sessions, and with razer-laptop holding the lease it was the roomiest worker and took 211 of 580 starts 12-03
 # to 12-05 (ar-7609).
 # A machine an earlier run of the item was OOM-killed on (`oom:`, a list settle_item adds to) is never its place: can-we-right-merry-moler-p2
 # was OOM-killed twice on hp-victus and needed a hand start elsewhere (ar-9741). A reboot or an unanswered host is no mark on it.
 place_host() {
-  local name slot need share best='' top=-1 ws dir='' oom
+  local name slot need share best='' top=-1001 ws dir='' oom
   need=$(dispatch_store item-units <<<"$1")
   ! slot_full || dir=$(project_repo_path "$(jq -r .project <<<"$1")")
   oom=" $(jq -r '.oom // empty' <<<"$1") "
   ws=$'\n'$(fleet_hosts | jq -r 'select(.local == true) | .name')$'\n'
   while IFS= read -r name; do
-    case $ws in *$'\n'"$name"$'\n'*) [ "${2:-}" = last ] || continue ;; *) [ "${2:-}" != last ] || continue ;; esac
     [[ "$oom" != *" $name "* ]] || continue
     slot=$name; [ "$name" != "$FLEET_HOST" ] || slot=''
-    [ -n "${HOST_PROBE[$name]:-}" ] || [ -z "$slot" ] || continue
     [ -z "$(host_why "$name" "$need")" ] || continue
     [ -z "$dir" ] || ! slot_full "$slot" "$dir" || continue
     share=$(host_share "$name")
+    case $ws in *$'\n'"$name"$'\n'*) [ "${2:-}" != first ] || continue; share=$(( share - 1000 )) ;; esac
     [ "$share" -gt "$top" ] && { best=$name top=$share; }
   done < <(host_takers "$1" "${2:-}")
   [ -n "$best" ] || return 1
@@ -652,8 +652,6 @@ route_place() {
   route "$it" "$2" || return
   cands=$ROUTE_CANDS
   [ -n "$(probed_workers)" ] && [ "${TRAINEE_PASS:-0}" = 0 ] && { [ -n "${PLACE_HOST:-}" ] || [ -n "$(host_agent "$it")" ]; } && movable=1   # mechanism: the trainee floor's own mark
-  # A move here from a worker is a start here, so this machine's own pace holds it.
-  [ "$movable" = 0 ] || [ -z "${PLACE_HOST:-}" ] || SELF_PACE=$(machine_why)
   # From here host_agent answers the candidate being placed (place_host's takers), not the item's cached verdict.
   local HOST_AGENT_IS HOST_AGENT_IT=$it
   slug=$(jq -r .slug <<<"$it")
@@ -667,7 +665,8 @@ route_place() {
     fi
     HOST_AGENT_IS=$h
     if [ "$movable" = 1 ] && [ -z "$(resume_thread "$it" "$h")" ]; then
-      if host=$(place_host "$it" || place_host "$it" last); then
+      [ -z "${PLACE_HOST:-}" ] || SELF_PACE=$(machine_why)   # a move here from a worker is a start here, so this machine's pace holds it
+      if host=$(place_host "$it"); then
         say "queue item $slug moves from $from to $host: its lane verdict runs it on $h, and $pwhy"
         ok=1 at=$host; [ "$at" != "$FLEET_HOST" ] || at=''
         break

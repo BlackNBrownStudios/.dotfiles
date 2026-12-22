@@ -150,20 +150,20 @@ room_fits() {
   local kept; kept=$(kick_cache acct-room)
   [ -z "$kept" ] || [ ! -s "$kept" ] || ACCT_ROWS=$(<"$kept")
   [ "$2" -gt 0 ] || { echo 0; return 0; }
-  rows=$(jq -r "$RUNNABLE_JQ"'select(.state == "queued" and runnable) | "\(.slug) \(.weight // "light") \(.project)"' <<<"$1" 2>/dev/null) ||
+  rows=$(jq -r "$RUNNABLE_JQ"'select(.state == "queued" and runnable) | "\(.slug) \(.weight // "light") \(.project) \(.stacked_on // "")"' <<<"$1" 2>/dev/null) ||
     { echo "$2"; return 0; }
   [ -z "$rows" ] || acct_room || ACCT_RC=$?   # once for every item's route (host_agent), as unplaced reads it: unread, each item read it, 1 s each
   [ -z "$kept" ] || [ -z "$ACCT_ROWS" ] || [ -s "$kept" ] || printf '%s' "$ACCT_ROWS" >"$kept"
   budget[$FLEET_HOST]=$(( UNITS_FREE > 0 ? UNITS_FREE : 0 )); left=${budget[$FLEET_HOST]}
   for place in $(probed_workers); do budget[$place]=$(host_free "$place"); left=$(( left + ${budget[$place]} )); done
-  while read -r slug w p; do
+  while read -r slug w p on; do
     [ -n "$slug" ] && [ "$n" -lt "$2" ] && [ "$left" -gt 0 ] || break
     it=$(jq -cn --arg s "$slug" 'first(inputs | select(.slug == $s))' <<<"$1")
     need=$(weight_units "$w")
     HOST_AGENT_IT='' HOST_AGENT_IS=$(host_agent "$it"); HOST_AGENT_IT=$it   # read once: host_takers asks it again
-    key="$p $need $(jq -r '.stacked_on // ""' <<<"$it") $(cluster_login_item "$it" && echo cluster) $(fleet_ssh_item "$it" && echo fleetssh) $(dispatch_store item-tag needs:workflow-scope <<<"$it" && echo workflow) $(dispatch_store item-tag needs:lease <<<"$it" && echo lease) $HOST_AGENT_IS"
+    key="$p $need $on $(cluster_login_item "$it" && echo cluster) $(fleet_ssh_item "$it" && echo fleetssh) $(dispatch_store item-tag needs:workflow-scope <<<"$it" && echo workflow) $(dispatch_store item-tag needs:lease <<<"$it" && echo lease) $HOST_AGENT_IS"
     [ -n "${places[$key]+set}" ] || places[$key]=$(for place in $(host_takers "$it"); do
-        { [ "$place" = "$FLEET_HOST" ] || [ -n "${HOST_PROBE[$place]:-}" ]; } && [ -z "$(host_why "$place" "$need")" ] && echo "$place"; done; true)
+        [ -z "$(host_why "$place" "$need")" ] && echo "$place"; done; true)
     for place in ${places[$key]}; do
       [ "${budget[$place]:-0}" -ge "$need" ] || continue
       budget[$place]=$(( ${budget[$place]} - need )); left=$(( left - need )); n=$(( n + 1 )); break
@@ -272,9 +272,6 @@ pass_reset() {
   QUEUE_HELD='' CHECKOUT_HELD='' PREEMPTED=0 STARTED=0 RUN_GATED=0 GATEWAY_READ=0 JUDGE_RC= JUDGE_WHY= TRIAGE_FAILED= NO_ROOM=
   NO_ROUTE=(); unset NEXT_QUEUED   # the pass's one read of the queue (pass_queue), even to nothing
 }
-
-# own_mem_said -> the sessions this machine's row's memory still holds, for a full pass's line, or "unread".
-own_mem_said() { if [ -n "${HOST_ROOM[$FLEET_HOST]+x}" ]; then host_free "$FLEET_HOST"; else echo unread; fi; }
 
 # pass_room -- how many sessions a pass may start now. Sets the caller's locals live (this machine's
 # run units), gap (the pace target less every live session) and room (the starts that fit);
@@ -554,7 +551,7 @@ kick_start() {
   if [ "$room" -le 0 ]; then
     # Sessions under the target with every run unit held (a heavy session holds 2) read as the pace target (ar-6560).
     if [ "$gap" -gt 0 ] && [ "${UNITS_FREE:-1}" -le 0 ]; then
-      settle NOOP "kick: run units full ($live of $TARGET held by this runner's sessions, this machine's memory room $(own_mem_said); $TOTAL_LIVE of $TARGET sessions live), starting nothing"
+      settle NOOP "kick: run units full ($live of $TARGET held by this runner's sessions, this machine's memory room $(host_free "$FLEET_HOST"); $TOTAL_LIVE of $TARGET sessions live), starting nothing"
     else settle NOOP "kick: at the pace target ($TOTAL_LIVE of $TARGET live), starting nothing"; fi
     return 0
   fi
@@ -755,7 +752,7 @@ cmd_run() {
   fi
   pass_mark floors
   if [ "$room" -le 0 ]; then
-    local full="$live of $TARGET run units (this machine's memory room $(own_mem_said))$([ -z "$(probed_workers)" ] || echo ', every fleet worker full')"
+    local full="$live of $TARGET run units (this machine's memory room $(host_free "$FLEET_HOST"))$([ -z "$(probed_workers)" ] || echo ', every fleet worker full')"
     [ "$gap" -gt 0 ] || full="$TOTAL_LIVE live sessions, the pace target is $TARGET$NEEDS_NOTE"
     # No red, chain or sprint floor goes past a full fleet: their items start first once room frees (pass_order),
     # through the same load, memory and weekly pace gates as any start (plan floors-obey-load P1).
