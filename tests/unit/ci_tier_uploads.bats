@@ -35,3 +35,22 @@ for j in ("fast", "ui"):
   assert_line 'fast: Upload JUnit: False'
   assert_line 'ui: Upload JUnit: False'
 }
+
+# fronts_upload <wf>: "<timeout-minutes> <continue-on-error>" of queue-bin's fleet-bin upload step
+fronts_upload() {
+  python3 -I -c 'import sys, yaml
+for s in yaml.safe_load(open(sys.argv[1]))["jobs"]["queue-bin"]["steps"]:
+    if s.get("uses", "").startswith("actions/upload-artifact@") and s["with"]["name"] == "fleet-bin":
+        print(s.get("timeout-minutes"), s.get("continue-on-error", False))' "$1"
+}
+
+@test "a stalled upload of the fleet fronts fails at its own step in 2 minutes, and still fails the job (ar-11147)" {
+  # It held every bats job for 5 to 9 minutes before it failed (run 50965376810).
+  run fronts_upload "$WF"
+  assert_success
+  assert_output '2 False'
+  # Negative control: with no step guard, the job's own 10 minutes are not read as the step's.
+  sed '/^        timeout-minutes: /d' "$WF" >"$BATS_TEST_TMPDIR/unguarded.yml"
+  run fronts_upload "$BATS_TEST_TMPDIR/unguarded.yml"
+  assert_output 'None False'
+}

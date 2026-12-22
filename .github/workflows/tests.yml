@@ -1549,7 +1549,12 @@ jobs:
           tests/docker.sh --run .local/src/fleet/target/release/fleet-sessions --version
           tests/docker.sh --run .local/src/fleet/target/release/fleet-forge --version
           tests/docker.sh --run .local/src/fleet/target/release/fleet-shepherd --version
+      # A stalled upload fails at this step in 2 minutes, not in the 5 to 9 it took to give up with every
+      # bats job waiting on it (ar-11147). No retry, as for the checkout; the stall's cause is ar-11057's.
+      # measured: 170 good uploads in 200 runs, 2026-12-22: p99 56 s, max 58 s; 10 of the 11 that failed
+      # ran 267 to 529 s.
       - uses: actions/upload-artifact@v4
+        timeout-minutes: 2
         with:
           name: fleet-bin
           path: ${{ steps.key.outputs.paths }}
