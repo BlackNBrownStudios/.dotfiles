@@ -507,25 +507,6 @@ impl Settings {
                 r.max
             ));
         }
-        // class_cfg --mix refuses a file whose starve days pass its window days, so the pair is
-        // checked against the other's value in force
-        let pair = match key {
-            "classes.window_days" => Some(("classes.starve_days", true)),
-            "classes.starve_days" => Some(("classes.window_days", false)),
-            _ => None,
-        };
-        if let Some((other_key, window)) = pair {
-            let other = self.get(other_key).unwrap_or_default();
-            if !other.is_empty() {
-                let (a, b) = (num(v), num(&other));
-                if window && a < b {
-                    return Err(format!("classes.window_days {v} is under classes.starve_days {other}: the mix needs the starve days inside its window"));
-                }
-                if !window && a > b {
-                    return Err(format!("classes.starve_days {v} is over classes.window_days {other}: the mix needs the starve days inside its window"));
-                }
-            }
-        }
         Ok(())
     }
 
@@ -794,7 +775,6 @@ mod tests {
         {"key": "runner.shepherd.FLEET_SHEPHERD_STUCK_MIN", "type": "int", "conf": "runner"},
         {"key": "runner.shepherd.ENABLED", "type": "enum", "values": ["yes", "no"], "conf": "runner"},
         {"key": "classes.window_days", "type": "int", "min": 1, "max": 90, "conf": "classes"},
-        {"key": "classes.starve_days", "type": "int", "min": 1, "max": 90, "conf": "classes"},
         {"key": "classes.bug.share", "type": "float", "conf": "classes", "path": "classes.bug.share"},
         {"key": "source.codex.reserve", "type": "int", "conf": "source"},
         {"key": "dispatch.MAX_LOAD", "type": "int", "conf": "dispatch"},
@@ -820,7 +800,7 @@ mod tests {
         );
         w(
             "classes.json",
-            r#"{"window_days": 14, "starve_days": 5, "classes": [{"name": "bug", "share": 0.25}]}"#,
+            r#"{"window_days": 14, "classes": [{"name": "bug", "share": 0.25}]}"#,
         );
         w("sources", "codex host x reserve=7 cap=3\nclaude host y\n");
         w("dispatch.conf", "DISPATCH_MAX_LOAD=24\n");
@@ -956,14 +936,6 @@ mod tests {
             s.check("runner.shepherd.ENABLED", "maybe").unwrap_err(),
             "runner.shepherd.ENABLED takes one of yes, no, not 'maybe'"
         );
-        assert!(s
-            .check("classes.window_days", "4")
-            .unwrap_err()
-            .contains("under classes.starve_days 5"));
-        assert!(s
-            .check("classes.starve_days", "15")
-            .unwrap_err()
-            .contains("over classes.window_days 14"));
         assert!(s
             .check("nope.KEY", "1")
             .unwrap_err()

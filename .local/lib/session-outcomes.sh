@@ -19,21 +19,8 @@ SO_LIB="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 # shellcheck source=agent-store.sh
 . "$SO_LIB/agent-store.sh" || return 1
 
-# so_canon_ready - rc 0 when so_canon_init's values are in the environment (one check for every reader)
-so_canon_ready() { [ -n "${SO_CANON_ALIASES:-}" ]; }
-# so_canon_init MAP - the store host and the alias list, read once per run (so_store_key and so_rework_repos
-# read them from SO_CANON_STORE and SO_CANON_ALIASES). An unreadable MAP is rc 1; no MAP file
-# is no store host, so nothing is rewritten.
-so_canon_init() {
-  SO_CANON_STORE=""
-  [ ! -e "$1" ] || SO_CANON_STORE="$(jq -r '.forges.forgejo // ""' "$1")" || return 1
-  local hosts
-  hosts=$(so_forgejo_hosts) || return 1
-  SO_CANON_ALIASES="$(printf '%s\n' "$hosts" | jq -Rc 'ascii_downcase | [splits("\\s+")] | map(select(. != ""))')" || return 1
-  export SO_CANON_STORE SO_CANON_ALIASES
-}
 # so_store_key MAP KEY - one PR-store key (host/owner/repo, or owner/repo) with a Forgejo alias host
-# mapped to MAP's store host (agent-core forge::remote store_key; `fleet-forge canon-claims` maps a claim list). A key it
+# mapped to MAP's store host (agent-core forge::remote store_key). A key it
 # cannot map is printed as given.
 so_store_key() { fleet_forge store-key "$1" "$2"; }
 
@@ -44,16 +31,6 @@ so_store_key() { fleet_forge store-key "$1" "$2"; }
 # checkout's PRs from the store under this key (agent-core forge::remote checkout_store_key).
 so_checkout_store_key() {
   [ -n "${1:-}" ] && fleet_forge checkout-key "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" "$1"
-}
-
-# so_mapped_repos MAP - the PR-store keys of the repos the project map lists, one per line, lower-cased:
-# a tracker's Forgejo slug on the `forges.forgejo` host, else its GitHub slug. A tracker with both is
-# Forgejo-canonical, so its GitHub slug is the mirror and is not expected in the store. A claim in a
-# repo named here that the store does not hold is a gap in the store's list, not a stray URL.
-so_mapped_repos() {
-  jq -r '(.forges.forgejo // "") as $h | (.trackers // {})[] | select(type == "object")
-         | if .forgejo then (if $h != "" then "\($h)/\(.forgejo)" else empty end) else (.github // empty) end
-         | ascii_downcase' "$1"
 }
 
 # so_lesson_sigs [DIR] - the lessons that carry a sig, as one JSON array of {sig, since, claim,
@@ -109,34 +86,6 @@ so_lesson_seen() {
 # The forge PR reads (so_pr_view, so_forgejo_*) live in forge-pr.sh, which agent-queue sources alone.
 # shellcheck source=forge-pr.sh
 . "$SO_LIB/forge-pr.sh" || return 1
-
-# so_pr_index FINAL_DAYS - stdin: the PR store's rows for ONE repo (`schedules-sync prs`). stdout:
-# {"<number>": {state, merged_at, merge_oid, reverted, links}}. links are the claude.ai/code session
-# ids the body names, the link Claude Code's attribution puts in every PR it opens (store session-links
-# reads the same id from the session's side); the store parses them, and what a PR reverts, once.
-# reverted = a merged PR, merged within FINAL_DAYS after this one, that is titled
-# `Revert "<title>"` (GitHub's button), has a title or body line where a revert word comes
-# before `#N` ("Reverts #240", `Revert "x (#5)"`), or says "This reverts commit <sha>" of
-# this PR's merge commit (schedules-sync revert_of). A revert pushed without a PR is not seen.
-so_pr_index() {
-  # bounded: a number, flag or timestamp
-  jq -c --argjson days "$1" '
-    [ .[] | select(.state == "MERGED" and .revert != null and .merged_at != null)
-      | {number, at: (.merged_at | fromdateiso8601), title: .revert.title, refs: .revert.prs, shas: .revert.shas} ] as $rev
-    | map(. as $p
-        | { key: ($p.number | tostring),
-            value: { state: $p.state, merged_at: $p.merged_at, merge_oid: $p.merge_sha, links: ($p.links // []),
-                     reverted: ( $p.state == "MERGED" and $p.merged_at != null
-                       and (($p.merged_at | fromdateiso8601) as $at
-                            | ($p.merge_sha // "") as $oid
-                            | any($rev[];
-                                .number != $p.number
-                                and (.at - $at) >= 0 and (.at - $at) <= $days * 86400
-                                and (.title == $p.title
-                                     or (.refs | index($p.number)) != null
-                                     or ($oid != "" and any(.shas[]; . as $s | $oid | startswith($s))))))) } })
-    | from_entries'
-}
 
 # --- rework: a fix that rewrote a change's lines soon after it landed (the 2026-11 landscape
 # review's method, after arXiv 2609.26847). A fix is a commit whose subject starts fix, revert or
@@ -211,23 +160,6 @@ so_rework_commits() {
   git -C "$1" log "${@:2}" --format='%H %ct %s' |
     jq -cR --arg re "$SO_REWORK_FIX_RE" '
       capture("^(?<sha>[0-9a-f]+) (?<at>[0-9]+) (?<s>.*)$") | .at |= tonumber | .fix = (.s | ascii_downcase | test($re))'
-}
-
-# so_rework_repos MAP - one `<store key><TAB>dir` line per project-map checkout whose origin is on
-# GitHub (owner/repo) or on a Forgejo alias host (host/owner/repo under the store's host, so_store_key),
-# so a PR's repo finds the clone blame and attribution run in. Why: GitHub alone left every Forgejo PR's
-# project null, 214 rows from home-config, bnb-game-servers and audio (ar-883). Any other host is left out.
-so_rework_repos() {
-  local dir repo host
-  so_canon_ready || so_canon_init "$1" || return 1
-  jq -r '.paths // {} | keys[]' "$1" 2>/dev/null | while IFS= read -r dir; do
-    if ! repo=$(origin_repo "$dir" github.com); then
-      host=$(origin_host "$dir") && [ -n "$host" ] && repo=$(origin_repo "$dir") || continue
-      repo=$(so_store_key "$1" "$host/$repo")
-      [ -n "${SO_CANON_STORE:-}" ] && [[ "${repo,,}" == "${SO_CANON_STORE,,}"/* ]] || continue
-    fi
-    printf '%s\t%s\n' "$repo" "$dir"
-  done
 }
 
 # so_newest - stdin: outcome rows. stdout: the newest observation of each session, one JSON line

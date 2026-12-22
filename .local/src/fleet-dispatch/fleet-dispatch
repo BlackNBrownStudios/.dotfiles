@@ -10,7 +10,7 @@
 #   fleet-dispatch verdicts          the same as JSON lines, each with plan: true for a skip by a DISPATCH_PLAN_RULES rule
 #   fleet-dispatch route [--dry-run] move each unowned row by its row_state: a shaping item, the human sheet, a gate tag or a story link; it posts no ask (cmd_route; each run pass does)
 #   fleet-dispatch fill [--dry-run] [--json] [--wake]  promote picked board rows into agent-queue; --dry-run lists them; --wake is fleet-promote.path's promote on a board save
-#   fleet-dispatch promote --project P [--profile X] [--agent] [--restart] [--tags T] (--raw LINE | --row ID)  queue one board row as it stands: the Board tab's Start (--raw), or by its id (--row); an off project's row is refused (only start --now takes one); --tags rides on the item; --restart takes a started row no live item holds (row_restart)
+#   fleet-dispatch promote --project P [--profile X] [--agent] [--restart] [--tags T] (--raw LINE | --row ID)  queue one board row as it stands: the Board tab's Start (--raw), or by its id (--row), in `## Waiting` too, where its gates answer; an off project's row is refused (only start --now takes one); --tags rides on the item; --restart takes a started row no live item holds (row_restart)
 #   fleet-dispatch pull-after [--queue-only] ID  promote, and start unless normal, low or --queue-only, the open rows gated #after/ID: a kick or a pass runs it on the event agent-queue leaves when ID's item closes ok (serve_events), and a pass runs it --queue-only for a row closed with no item (pull_closed_after)
 #   fleet-dispatch serve-events      run what agent-queue asked for since the last read: start --item an item, or pull-after a row; a kick and each run pass call it (src/dispatch/events.rs)
 #   fleet-dispatch reap              settle items whose session is gone; a row whose #ask/ gate was answered another way is held or dropped, one on a cancelled ask closes on its done item's merged PR, follows the ask it joined, or is asked again
@@ -324,7 +324,9 @@ PROVIDER_ENDS="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/pro
 # worker, whatever workers.json says: the human's decision of 2026-10-27, after a dispatched session
 # spent 50 minutes on a `ci:` row. Raising this is a conversation, not a config edit. Tier 3 runs
 # unattended only through its own gate (policy.md "Tier"): a red item and a tier-3 row of any project
-# (t3_picks, in day_picks) merge behind the red-fix gate, which agent-land enforces.
+# (t3_picks, in day_picks) merge behind the red-fix gate, which agent-land enforces. The ceiling holds
+# board fill (picks, workers, walk facts), not the harness: any harness takes a queued tier-3 item since
+# 2026-12-21 (the human: "raise it"), a headless one --pr-only, so a claude lander still holds its merge (route).
 UNATTENDED_TIER_CEILING=2
 AFTER_PENDING="$DIR/after-pending"   # one row id a line: what an open row's #after/ gate waited on at the last pass (pull_closed_after)
 LANE_CACHE="$DIR/lane-cache"   # <day> TAB <slug> TAB <verdict json>: the verdict of an item no source could take, for the rest of the day

@@ -386,7 +386,10 @@ load 'common'
 
 @test "add --plan skips a phase whose slug finished ok and queues the rest after it; all landed is refused" {
   story_notes
-  printf '%s\n' '## Phases' '- [ ] P1 one' '- [ ] P2 two (after 1; needs one)' > "$SANDBOX/rq.md"
+  # The close ticks its own box (ar-10505); open_boxes puts back one left open (a hand edit, a lost tick), which
+  # is what the skip is for.
+  open_boxes() { printf '%s\n' '## Phases' '- [ ] P1 one' '- [ ] P2 two (after 1; needs one)' > "$SANDBOX/rq.md"; }
+  open_boxes
   # P2 names P1, so it is its own board row gated #after/ P1's row, not a queue item (ar-10518).
   run env AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/rq.md" --project level --slug rq
   assert_success
@@ -394,6 +397,9 @@ load 'common'
   [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-rq-p2.md 2>/dev/null)" ] || fail "the gated phase p2 was queued as an item"
   AQ_PR_PROVEN=1 "$AQ" set rq-p1 pr=o/r#1 merged=abc1 >/dev/null
   AGENT_QUEUE_START=0 "$AQ" move rq-p1 done --status ok >/dev/null
+  run grep -c '^- \[x\] P1 one' "$SANDBOX/rq.md"
+  assert_output 1
+  open_boxes
   run "$AQ" add --plan "$SANDBOX/rq.md" --project level --slug rq
   assert_success
   assert_output --partial "skipped rq-p1 already finished ok"
@@ -402,6 +408,7 @@ load 'common'
   [ "$(field "$(item queued rq-p2)" after)" = rq-p1 ] || fail "p2 does not go after the landed p1"
   AQ_PR_PROVEN=1 "$AQ" set rq-p2 pr=o/r#2 merged=abc2 >/dev/null
   AGENT_QUEUE_START=0 "$AQ" move rq-p2 done --status ok >/dev/null
+  open_boxes
   run "$AQ" add --plan "$SANDBOX/rq.md" --project level --slug rq
   assert_failure 4
   [ -z "$(ls "$AGENT_QUEUE_DIR/queued" 2>/dev/null)" ] || fail "a landed phase was queued again"

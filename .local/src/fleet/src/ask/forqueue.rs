@@ -3,7 +3,7 @@
 //! and posting reads the asker from the environment: the child's has no session, item or window.
 
 use super::relay::human_words;
-use super::sys;
+use crate::clock;
 use crate::queue::asks::is_id;
 use crate::queue::asktool::{AskTool, Post};
 use crate::store::caller::Caller;
@@ -22,7 +22,7 @@ const ASKER: [&str; 5] = [
 ];
 
 fn said(since: i64, quote: &str) -> Result<(), String> {
-    let since = sys::utc_of(&format!("@{since}")).ok_or("no such time")?;
+    let since = clock::utc_z(since);
     human_words(&Caller::load(), &oneline(quote), &since).map(|_| ())
 }
 
