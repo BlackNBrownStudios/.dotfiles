@@ -219,32 +219,23 @@ fn done_takes_the_close_day_and_refuses_a_future_one() {
              - [ ] feat(ui): three #high <!-- id:sc-3 -->\n",
     );
     let sheet = v.root.join("projects/scratch/README.md");
-    let (one, two) = (Pick::Id("sc-1".into()), Pick::Id("sc-2".into()));
+    let close = |id: &str, proof: &str, on: Option<&str>| {
+        let pick = Pick::Id(id.into());
+        done(
+            &v.p,
+            &v.log,
+            "scratch",
+            &pick,
+            Some(proof),
+            None,
+            on,
+            Lane::Human,
+            None,
+        )
+    };
     let today = done_token(chrono::Local::now().date_naive());
-    done(
-        &v.p,
-        &v.log,
-        "scratch",
-        &one,
-        Some("pr:7"),
-        None,
-        Some("2026-10-03"),
-        Lane::Human,
-        None,
-    )
-    .unwrap();
-    done(
-        &v.p,
-        &v.log,
-        "scratch",
-        &two,
-        Some("pr:8"),
-        None,
-        None,
-        Lane::Human,
-        None,
-    )
-    .unwrap();
+    close("sc-1", "pr:7", Some("2026-10-03")).unwrap();
+    close("sc-2", "pr:8", None).unwrap();
     // A close older than the Done window rolls off the sheet into the agent note.
     let note = v.root.join("projects/scratch/agent/versions/v0.1.0.md");
     let read = || {
@@ -259,19 +250,7 @@ fn done_takes_the_close_day_and_refuses_a_future_one() {
     assert!(text.contains("id:sc-1 done:2026-10-03 pr:7"), "{text}");
     assert!(text.contains(&format!("id:sc-2 {today} pr:8")), "{text}");
     assert!(text.contains("two, not done:2026-10-05 yet"), "{text}");
-    let late = Pick::Id("sc-3".into());
-    let err = done(
-        &v.p,
-        &v.log,
-        "scratch",
-        &late,
-        Some("pr:9"),
-        None,
-        Some("2999-01-01"),
-        Lane::Human,
-        None,
-    )
-    .unwrap_err();
+    let err = close("sc-3", "pr:9", Some("2999-01-01")).unwrap_err();
     assert!(err.to_string().contains("in the future"), "{err}");
 }
 

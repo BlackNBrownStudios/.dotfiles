@@ -115,9 +115,7 @@ headroom_last() {
 # held of an older pass (main). The read takes seconds, so it lands in SCRATCH: a pass killed in it left an empty
 # headroom.json.<pid> in the synced store, on every peer (10 of them by 2026-12-21, ar-10960).
 headroom_write() {
-  local hr
-  hr=$(scratch_mktemp) || return 1
-  if headroom_now > "$hr" 2>/dev/null && cat -- "$hr" > "$HEADROOM.$$" && mv -f "$HEADROOM.$$" "$HEADROOM"; then
+  if headroom_now > "$SCRATCH/headroom" 2>/dev/null && cat "$SCRATCH/headroom" > "$HEADROOM.$$" && mv -f "$HEADROOM.$$" "$HEADROOM"; then
     ! flock -n 9 2>/dev/null || headroom_push || true
   else rm -f "$HEADROOM.$$"; return 1; fi
 }
