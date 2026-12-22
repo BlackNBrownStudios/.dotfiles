@@ -46,12 +46,6 @@ impl<'a> Board<'a> {
             Span::styled("SPACE", self.p.head()),
             Span::raw(format!("  {}", sp.head.full())),
         ];
-        if sp.done > 0 {
-            head.push(Span::styled(
-                format!("  done 24h {}", sp.done),
-                self.p.dim(),
-            ));
-        }
         if sp.other_line.is_empty() {
             return vec![clip_line(Line::from(head), w)];
         }
@@ -125,9 +119,8 @@ impl<'a> Board<'a> {
             .filter_map(tile)
             .collect();
         items.push(self.ci_line());
-        items.extend(["AGENT RUNNERS", "WATCHES"].into_iter().filter_map(tile));
+        items.extend(tile("AGENT RUNNERS"));
         items.push(hub_core::costs::spend_badge());
-        items.extend(tile("SESSIONS"));
         wrap(&items, "  ", w)
             .into_iter()
             .map(|l| clip_line(self.dim(l), w))
@@ -1467,26 +1460,18 @@ pub(crate) mod tests {
         assert_line(&out, "gates 2 - - - - 14 - 50% workstation 2");
     }
 
+    /// Alerts owns the watches and the Sessions tab the sessions: the numbers line counts neither.
     #[test]
-    fn the_session_tile_reads_the_state_count_agent_web_reads() {
-        let mut i = fixture();
-        assert!(has(&text(&i, 160), "sessions ?/?"));
-        // Prometheus' session series feed no line: the count is state.json's.
-        i.instant.get_mut("cc").unwrap().extend(series(vec![
-            (json!({"__name__": "cc:sessions_working"}), "99"),
-            (json!({"__name__": "cc:sessions_total"}), "99"),
-        ]));
-        assert!(has(&text(&i, 160), "sessions ?/?"));
-        i.sessions = Some(hub_core::session_table::count(&json!({
-            "sessions": [
-                {"bucket": "WORKING"}, {"bucket": "WORKING"}, {"bucket": "WORKING"},
-                {"bucket": "DONE", "host": "mini"},
-            ],
-        })));
-        i.derive();
-        let out = text(&i, 160);
-        assert!(has(&out, "sessions 3/4"), "{out}");
-        assert!(!out.contains("sessions 99"), "{out}");
+    fn the_numbers_line_counts_no_watches_and_no_sessions() {
+        let j = built(&fixture());
+        let b = Board::new(&j, Palette { no_color: true });
+        let out: Vec<String> = b.numbers(200).iter().map(plain).collect();
+        let out = out.join("\n");
+        assert!(out.contains("agent runners "), "{out}");
+        assert!(
+            !out.contains("watches") && !out.contains("sessions"),
+            "{out}"
+        );
     }
 
     #[test]

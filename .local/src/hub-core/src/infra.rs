@@ -136,16 +136,11 @@ pub const OPTIONAL: &[&str] = &[
 pub struct Kpi {
     pub name: &'static str,
     pub value: Shown,
-    /// The line under the value.
-    pub detail: Shown,
-    /// The detail with the rollup that gave the hue, the tile's second line on the web.
+    /// The line under the value: its detail or unit, then the rollup that gave the hue.
     pub sub: Shown,
     /// The rollup's verdict on its domain; none for a count that gives no verdict (no tone: blue).
     #[serde(flatten, serialize_with = "crate::home::toned")]
     pub level: Option<Level>,
-    /// Where the web tile links, when it does (a hub-relative hash).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub href: Option<&'static str>,
 }
 
 impl Kpi {
@@ -164,15 +159,36 @@ impl Kpi {
             name,
             value: Shown::note(&value),
             sub: Shown::sub(&sub.collect::<Vec<_>>().join("; ")),
-            detail: Shown::note(&detail),
             level,
-            href: None,
         }
     }
 
-    fn linked(mut self, href: &'static str) -> Self {
-        self.href = Some(href);
-        self
+    /// A count with its unit (`busy`, `free`; empty when the name says it) and no verdict.
+    pub(crate) fn figure(name: &'static str, value: &str, unit: &str) -> Self {
+        Kpi {
+            name,
+            value: Shown::note(value),
+            sub: Shown::sub(unit),
+            level: None,
+        }
+    }
+
+    /// A figure with no reading: `no data`, its level too, and no unit.
+    pub(crate) fn unread(name: &'static str) -> Self {
+        Kpi {
+            level: Some(Level::Nodata),
+            ..Kpi::figure(name, crate::reading::NO_DATA, "")
+        }
+    }
+
+    /// `cores 54 of 236 busy`: the name, the value, then the line under it.
+    pub(crate) fn words(&self) -> String {
+        let name = self.name.to_lowercase();
+        [name.as_str(), self.value.text(), self.sub.text()]
+            .into_iter()
+            .filter(|w| !w.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 }
 
@@ -212,7 +228,7 @@ pub struct Infra {
     pub kpis: Vec<Kpi>,
     /// The session count, every host (`session_table::count` over fleet-sessions' state.json), read
     /// beside the answers and not from Prometheus; none when the document cannot be read. The
-    /// SESSIONS tile reads it.
+    /// Alerts pulse reads it; Infra draws no session count, which is the Sessions tab's.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sessions: Option<crate::session_table::Count>,
     /// What Alertmanager says is firing, asked beside the queries so it is cached with them;
@@ -259,7 +275,6 @@ fn prometheus() -> Infra {
     let mut out = Infra {
         at: now.max(0) as u64,
         grafana: grafana(),
-        // Read before `derive` below, which judges the SESSIONS tile from it.
         sessions: crate::session_table::read_count(&crate::boards::fleet_state(), now),
         ..Default::default()
     };
@@ -333,8 +348,8 @@ impl Infra {
     }
 
     /// Build what both surfaces draw from the answers, in order: the job pods, the runners down, the CI
-    /// board, the machines and pools, the space over both (it counts the pools' jobs done and each
-    /// machine's split), then the glance over them.
+    /// board, the machines and pools, the space over the machines (it gives each its split), then
+    /// the glance over them.
     pub fn derive(&mut self) {
         self.pods = jobpods::read(self);
         self.down = self.runners_down().into_iter().cloned().collect();
@@ -361,27 +376,24 @@ impl Infra {
             .unwrap_or(0.0)
     }
 
-    /// The Infra board's headline tiles. A tile's hue is the rollup's verdict on its domain
-    /// (`cc:domain_status`, the max of the domain's components and watches that
-    /// `cc:overall_status` is the max of), so a tile never reads red under an OK overall or green
-    /// under a RED one (ar-5013); the text keeps the count. A component alone would not do:
-    /// k3s/nodes, ci/pools and agents/runners stop at 1, and the red comes from the domain's
-    /// watches row. WATCHES spans domains, so its hue is the worst of the rollup's watches rows
-    /// (`cc:component_status{component="watches"}`). No series is no data, never a guess.
-    /// Sessions is a count with no verdict: working of total from `sessions`, the one count of
-    /// state.json both surfaces read; `?/?` when the document cannot be read.
     /// The error as a person reads it, when Prometheus did not answer.
     pub fn error_text(&self) -> Option<&str> {
         self.error.as_ref().map(Shown::full)
     }
 
+    /// The Infra board's headline tiles: each domain's, then the cluster's cores, memory and disk
+    /// (`Space::kpis`), which are counts with no verdict. A domain tile's hue is the rollup's verdict on its domain
+    /// (`cc:domain_status`, the max of the domain's components and watches that
+    /// `cc:overall_status` is the max of), so a tile never reads red under an OK overall or green
+    /// under a RED one (ar-5013); the text keeps the count. A component alone would not do:
+    /// k3s/nodes, ci/pools and agents/runners stop at 1, and the red comes from the domain's
+    /// watches row. No series is no data, never a guess. The watches are Alerts' count and the
+    /// sessions the Sessions tab's, so neither is a tile here.
     pub fn kpis(&self) -> Vec<Kpi> {
         let v = self.cc_values();
         let one = |n: &str| v.get(n).copied();
         let count = |n: &str| one(n).map_or("?".to_string(), |x| format!("{x:.0}"));
         let word = Level::word;
-        let (sessions_value, sessions_detail) =
-            crate::session_table::tile_text(self.sessions.as_ref());
         let domain = |d: &str| Level::of(one(&format!("cc:domain_status/{d}")));
         let tile = Kpi::tile;
         let roll = |d: &str| {
@@ -395,16 +407,7 @@ impl Infra {
         let (beats_l, beats_r) = roll("machines");
         let (ci_l, ci_r) = roll("ci");
         let (run_l, run_r) = roll("agents");
-        let watches = self
-            .get("cc")
-            .iter()
-            .filter(|s| {
-                s.label("__name__") == "cc:component_status" && s.label("component") == "watches"
-            })
-            .filter_map(|s| s.value)
-            .fold(None, |m: Option<f64>, x| Some(m.map_or(x, |m| m.max(x))));
-        let watch_l = Level::of(watches);
-        vec![
+        let mut tiles = vec![
             tile(
                 "NODES",
                 format!(
@@ -441,26 +444,9 @@ impl Infra {
                 run_r,
                 run_l,
             ),
-            tile(
-                "WATCHES",
-                format!("{} tripped", count("cc:watches_tripped")),
-                format!(
-                    "of {}, {} stale",
-                    count("cc:watches_total"),
-                    one("cc:watches_stale").unwrap_or(0.0)
-                ),
-                format!("watches rollup {}", word(watch_l)),
-                Some(watch_l),
-            )
-            .linked("#alerts/watches"),
-            tile(
-                "SESSIONS",
-                sessions_value,
-                sessions_detail,
-                String::new(),
-                None,
-            ),
-        ]
+        ];
+        tiles.extend(self.space.kpis());
+        tiles
     }
 
     /// Hostname -> node name, for a machine whose runner series carry its
@@ -726,29 +712,34 @@ mod tests {
     }
 
     #[test]
-    fn a_tile_takes_its_hue_from_its_domain_rollup_and_sessions_read_one_series() {
+    fn a_tile_takes_its_hue_from_its_domain_rollup_and_none_counts_watches_or_sessions() {
         let mut i = Infra::default();
-        let mut watches = cc("cc:component_status", ("component", "watches"), 2.0);
-        watches.labels.insert("domain".into(), "ci".into());
         i.instant.insert(
             "cc",
             vec![
                 cc("cc:domain_status", ("domain", "k3s"), 0.0),
                 cc("cc:domain_status", ("domain", "ci"), 1.0),
-                watches,
-                // The Prometheus session series feed no tile: the count is state.json's.
-                cc("cc:sessions_working", ("x", "y"), 7.0),
-                cc("cc:sessions_total", ("x", "y"), 70.0),
+                cc("cc:watches_tripped", ("x", "y"), 53.0),
             ],
         );
         i.sessions = Some(crate::session_table::count(&serde_json::json!({
-            "sessions": [
-                {"bucket": "WORKING"}, {"bucket": "WORKING"}, {"bucket": "WORKING"},
-                {"bucket": "NEEDS", "host": "mini"}, {"bucket": "DONE"},
-            ],
-            "silent": [{"host": "asus", "why": "did not answer"}],
+            "sessions": [{"bucket": "WORKING"}],
         })));
         let k = i.kpis();
+        // Alerts owns the watches and Sessions the sessions, so neither count is a tile, read or not.
+        let names: Vec<_> = k.iter().map(|t| t.name).collect();
+        assert_eq!(
+            names,
+            [
+                "NODES",
+                "HEARTBEATS",
+                "CI RUNNING",
+                "AGENT RUNNERS",
+                "CORES",
+                "MEM",
+                "DISK"
+            ]
+        );
         let by = |n: &str| k.iter().find(|t| t.name == n).unwrap();
         assert_eq!(by("NODES").level, Some(Level::Ok));
         assert_eq!(by("NODES").value, "?/?");
@@ -756,23 +747,6 @@ mod tests {
         // No machines domain series: no data, never green.
         assert_eq!(by("HEARTBEATS").level, Some(Level::Nodata));
         assert_eq!(by("CI RUNNING").level, Some(Level::Warn));
-        assert_eq!(by("WATCHES").level, Some(Level::Red));
-        assert_eq!(by("WATCHES").href, Some("#alerts/watches"));
-        assert_eq!(by("NODES").href, None);
-        assert!(by("WATCHES").sub.full().ends_with("watches rollup RED"));
-        // Sessions give a count and no verdict, from state.json, and name a host it could not read.
-        assert_eq!(by("SESSIONS").value, "3/5");
-        assert_eq!(by("SESSIONS").level, None);
-        assert_eq!(by("SESSIONS").detail, "working, 1 need you, asus not read");
-        i.sessions = None;
-        assert_eq!(
-            i.kpis()
-                .iter()
-                .find(|t| t.name == "SESSIONS")
-                .unwrap()
-                .value,
-            "?/?"
-        );
     }
 
     #[test]
@@ -914,10 +888,8 @@ mod tests {
         let kpi = |level| Kpi {
             name: "CI",
             value: Shown::note("5"),
-            detail: Shown::default(),
             sub: Shown::default(),
             level,
-            href: None,
         };
         let red = serde_json::to_value(kpi(Some(Level::Red))).unwrap();
         assert_eq!(
