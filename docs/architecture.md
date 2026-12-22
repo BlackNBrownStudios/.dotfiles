@@ -151,7 +151,7 @@ Every bash file of the agent system has one verdict here and an owner (ar-8548, 
 | `.local/src/installation_scripts` | `base_functions.sh`, `bootstrap.sh`, `brew-audit.sh`, `install.sh`, `packages.conf`, `setup-unity-omnisharp.sh` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
 | `.local/src/markdown` | `md-export` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
 | `.local/src/meeting-status` | `build.sh` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
-| `.local/src/store-sync` | `feed-pulled.sh` | Rust: merge and renumber rules over queue item files | outbox: store-sync's merge and renumber logic in Rust | dispatch |
+| `.local/src/store-sync` | `feed-pulled.sh`, `merge-item.sh` | Rust: merge and renumber rules over queue item files | outbox: store-sync's merge and renumber logic in Rust | dispatch |
 | `.local/src/store-sync` | `backup-pace.sh`, `fresh.sh`, `join.sh`, `turn.sh`, `twins.sh` | Bash: glue, runs outside programs or our tools as programs, with no store logic | stays | dispatch |
 | `.local/src/store-sync` | `merge-ask.sh`, `merge-hold.sh` | Bash: glue, runs outside programs or our tools as programs, with no store logic | stays | sessions |
 | `.local/src/system` | `storage.sh`, `system-health-check.sh` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
