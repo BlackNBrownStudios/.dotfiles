@@ -210,29 +210,8 @@ fn close_row(slug: &str, it: &Value, open: bool) -> Did {
         unstuck(slug);
         return Did::Nothing;
     }
-    // A row another open item works or takes closes with that item's landing: an ask's resume item
-    // shares its asking item's row. A --repeat rerun keeps the slug, so the other item is told by its
-    // file, or by its slug when it has none. A queue that cannot be read leaves the row too.
-    let file = key_text(it, "file");
-    let me: [&str; 2] = if file.is_empty() {
-        ["--self", slug]
-    } else {
-        ["--self-file", &file]
-    };
-    let whole = key_text(it, "row");
-    match sys::queue_read(&["owner-check", me[0], me[1], "--row", &whole]).code {
-        0 => {}
-        3 => {
-            unstuck(slug);
-            return Did::Nothing;
-        }
-        rc => {
-            eprintln!(
-                "close_row: agent-queue owner-check exit {rc}, {} left open",
-                row.key
-            );
-            return Did::Nothing;
-        }
+    if another_works(slug, it, &row.key) {
+        return Did::Nothing;
     }
     let pr = first_word(it, "pr");
     let oid = merged_commit(slug, it);
@@ -248,7 +227,7 @@ fn close_row(slug: &str, it: &Value, open: bool) -> Did {
             };
         }
     };
-    close_proven(slug, &file, &line, &row, &pr, &oid).unwrap_or_else(|| {
+    close_proven(slug, &key_text(it, "file"), &line, &row, &pr, &oid).unwrap_or_else(|| {
         let (p, key) = (&row.project, &row.key);
         unstuck(slug);
         sys::logline(&format!(
@@ -264,6 +243,23 @@ fn close_row(slug: &str, it: &Value, open: bool) -> Did {
             "closed {p}: {key} (queue item {slug}, PR {pr} merged)"
         ))
     })
+}
+
+/// Whether another open item works or takes the row, which then closes with that item's landing: an
+/// ask's resume item shares its asking item's row. A --repeat rerun keeps the slug, so the other item
+/// is told by its file, or by its slug when it has none. A queue that cannot be read leaves the row too.
+fn another_works(slug: &str, it: &Value, key: &str) -> bool {
+    let (file, row) = (key_text(it, "file"), key_text(it, "row"));
+    let me = match file.as_str() {
+        "" => ["--self", slug],
+        f => ["--self-file", f],
+    };
+    match sys::queue_read(&["owner-check", me[0], me[1], "--row", &row]).code {
+        0 => return false,
+        3 => unstuck(slug),
+        rc => eprintln!("close_row: agent-queue owner-check exit {rc}, {key} left open"),
+    }
+    true
 }
 
 /// The commit the row closes on: the first of `merged:`. One that is no commit (fix-ci-ghw's held its
