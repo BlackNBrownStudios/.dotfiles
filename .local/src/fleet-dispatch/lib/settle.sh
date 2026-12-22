@@ -677,18 +677,24 @@ settle_partial() {
 # PR no longer open gets the run's usual requeue or park.
 awaits_checks() { jq -e '.end_reason == "handoff" and (.awaiting // "") != ""' <<<"$1" >/dev/null; }
 
-# handoff_ended <slug> <state> <server> <session> <host> <live> -- exit 0 for an item in review on this host whose run
-# handed it off awaiting its PR's checks (awaits_checks): that run has ended whatever its pane does. Told to wind down,
+# handoff_ended <slug> <state> <server> <session> <host> <live> <started> <claude sessions> -- exit 0 for an item in
+# review on this host whose run handed it off awaiting its PR's checks (awaits_checks): that run has ended whatever its pane does. Told to wind down,
 # it may idle at its prompt for good, and reap_once leaves a live session parked on a PR to itself, so own_parked_pr
 # never owned the PR: P1 of can-we-do-a-frolicking-mitten handed off .dotfiles#4709 at 19:27 and its cancelled image
 # job sat 14h with no rerun, then behind a lost pane record that restore never consumed (ar-7748). A session still
 # open (<live> 0) is closed as its /wind-down would have, so the fix-ci or lander own_parked_pr starts is the PR's
-# only agent; one that will not close leaves the item for the next pass. A peer host's item keeps host_lost's witness.
+# only agent; one that will not close leaves the item for the next pass. A session another item now holds
+# (session_reused) is that item's: it is left open and this item's own has ended. A peer host's item keeps host_lost's witness.
 handoff_ended() {
   [ "$2" = review ] && [ -z "$5" ] && awaits_checks "$(reap_item "$1")" || return 1
   [ "$6" = 0 ] && [ -n "$4" ] || return 0
-  # Closing a live session is read again first: the snapshot is minutes old, and a run started since is not handed off.
-  awaits_checks "$(agent-queue show "$1" --json 2>/dev/null)" && tmux-close -L "$3" session "$4" >/dev/null 2>&1 || return 1
+  # Closing a live session is read again first: the snapshot is minutes old. A run of this item started since is not
+  # handed off (ar-9667), and another item may have taken the session name since (ar-11265: ar-11195's run, 67 s old,
+  # was killed as ar-11136's leftover). An active queue that does not read closes nothing.
+  awaits_checks "$(agent-queue show "$1" --json 2>/dev/null)" || return 1
+  local REAP_SNAP; REAP_SNAP=$(agent-queue list --json --state active 2>/dev/null) || return 1
+  ! session_reused "$2" "$3" "$4" "$5" "$7" "$8" || return 0
+  tmux-close -L "$3" session "$4" >/dev/null 2>&1 || return 1
   logline "closed $4: queue item $1 was handed off to review awaiting its PR's checks, and its session never wound down"
 }
 
@@ -1359,7 +1365,8 @@ reap_sweep() {
 reap_items() { [ -z "${REAP_SNAP+x}" ] || local ACTIVE_SNAP=$REAP_SNAP; item_sessions; }
 
 # session_reused <state> <server> <tmux session> <host> <started> <claude sessions> -- exit 0 for a review item whose
-# tmux session an active item started after it now holds (REAP_SNAP), run by none of its Claude sessions: a session
+# tmux session an active item started after it now holds (REAP_SNAP, which handoff_ended reads again before it closes
+# one), run by none of its Claude sessions: a session
 # name is a worktree slot's (dotfiles-agent-17), and a later item reuses it once the slot is free, so its live pane
 # is another item's and the item has ended. Read as live, its PR got no owner: has-our-agent-dr-iridescent-spin-p3
 # and giggly-beaming-pixel-p12 parked .dotfiles#6148 and #6169 on hp-victus, a canary took lab:dotfiles-agent-17
@@ -1401,7 +1408,7 @@ reap_once() {
     # reopen by restore, so its absence is no witness, and clears any miss, until restore consumes the
     # record (ar-2140). One whose tmux session is back is read as usual.
     gone='' lost='' live=0; [ -z "$sess" ] || if session_reused "$state" "$server" "$sess" "$host" "$started" "$sids"; then live=1; else host_session_live "$slug" "$sess" "$server" "$host"; live=$?; fi
-    if handoff_ended "$slug" "$state" "$server" "$sess" "$host" "$live"; then gone=1
+    if handoff_ended "$slug" "$state" "$server" "$sess" "$host" "$live" "$started" "$sids"; then gone=1
     elif [ -z "$host" ] && { [ -z "$sess" ] || [ "$live" != 0 ]; } && restoring "$server" "$sess" "${sids##* }"; then reap_seen "$slug"; continue
     elif [ "$live" = 1 ]; then gone=1; [ "$state" = review ] || ! host_down "$host" "$slug" "$started" || lost=$host
     # A headless run whose replay opened: the run and its tail ended, and the replay is a viewer, not an
