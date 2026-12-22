@@ -15,8 +15,9 @@
 # contract: fleet-state's red to fix), 1 for any other failure: a reader that crashed or could not parse a
 # fresh document, or a step of this sampler, the sample-rows op included (src/fleet/src/bench/sample.rs session_rows).
 sample_rows() {
-  local t="$1" doc holds rc=0
-  doc=$($BENCH_SESSIONS_CMD "$STATE_FILE" "$t") || rc=$?
+  local t="$1" state doc holds rc=0
+  state=$("$BENCH_BIN/agent-core" state file) || return 1
+  doc=$($BENCH_SESSIONS_CMD "$state" "$t") || rc=$?
   case $rc in 0) ;; 1) return 2 ;; *) return 1 ;; esac
   holds=$(session_holds "$doc") && [ -n "$holds" ] || holds={}
   bench_store sample-rows --t "$t" --holds "$holds" <<<"$doc" || return 1

@@ -22,7 +22,7 @@ setup() {
 JSON
   for p in agame anapp aninfra untyped gig; do mkdir -p "$HOME/work/$p"; done
   unset PROJECT_MAP_FILE
-  export SETTINGS_REGISTRY="$BATS_TEST_DIRNAME/../fixtures/settings/settings.json" SETTINGS_OVERRIDES="$BATS_TEST_TMPDIR/overrides" SETTINGS_HOOK_REPORT="$BATS_TEST_TMPDIR/hook-report.jsonl"
+  export SETTINGS_REGISTRY="$BATS_TEST_DIRNAME/../fixtures/settings/settings.json" SETTINGS_OVERRIDES="$BATS_TEST_TMPDIR/overrides"
 }
 
 # base -> a plan that passes the base standard.
@@ -251,7 +251,7 @@ edit() { # edit <file> <old> <new>: an Edit payload, as the tool sends it
   assert_output --partial 'names no result it consumes'
 }
 
-@test "the edit-time check denies only a break: a failing plan, a new file, another path or report mode pass (ar-9988)" {
+@test "the edit-time check denies only a break: a failing plan, a new file, another path or the hook off pass (ar-9988)" {
   plan="$HOME/.agent/plans/p.md"
   mkdir -p "${plan%/*}"
   # A plan already failing can be fixed one edit at a time.
@@ -268,10 +268,9 @@ edit() { # edit <file> <old> <new>: an Edit payload, as the tool sends it
   printf '# p\n\n## Phases\n\n- [ ] P1 one (independent)\n- [ ] P2 two (after 1; needs it)\n' > "$plan"
   run edit "$plan" 'not in the file' '- [-] P1 one'
   assert_output ''
-  printf 'hook.plan-standard.MODE|report|0||t\n' > "$SETTINGS_OVERRIDES"
+  printf 'hook.plan-standard.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
   run edit "$plan" '- [ ] P1 one' '- [-] P1 one'
   assert_success; assert_output ''
-  [ "$(jq -r .hook "$SETTINGS_HOOK_REPORT")" = plan-standard ]
 }
 
 # write <file> <content> -> the hook's answer to a Write of that plan file.
@@ -732,17 +731,11 @@ SH
   assert_output ''
 }
 
-@test "hook.plan-standard.MODE: report logs the gaps under the hook's name and lets the plan through, off skips the gate" {
+@test "hook.plan-standard.MODE: off skips the gate" {
   bad="$(base; printf '\nRun with /one-shot, one phase after another in this session.\n'; phases 2)"
-  printf 'hook.plan-standard.MODE|report|0||t\n' > "$SETTINGS_OVERRIDES"
-  run gate untyped "$bad"
-  assert_success; assert_output ''
-  [ "$(jq -r .hook "$SETTINGS_HOOK_REPORT")" = plan-standard ]
-  rm -f "$SETTINGS_HOOK_REPORT"
   printf 'hook.plan-standard.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
   run gate untyped "$bad"
   assert_success; assert_output ''
-  [ ! -e "$SETTINGS_HOOK_REPORT" ]
   rm -f "$SETTINGS_OVERRIDES"
   run gate untyped "$bad"
   assert_output --partial 'plan-standard: 1 gap'

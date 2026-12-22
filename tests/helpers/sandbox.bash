@@ -152,7 +152,7 @@ sandbox_tool_files() {
   # tier3 section, its `on` and its class mix (the defaults of the classes.* settings, so `settings --json` reads them) alone,
   # so the idle_pool knob stays off unless a test turns it on.
   export DISPATCH_CLASSES="$SANDBOX/classes.json"
-  jq '{tier3, on, window_days, starve_days, classes}' "$REPO_ROOT/.config/fleet-dispatch/classes.json" >"$DISPATCH_CLASSES"
+  jq '{tier3, on, window_days, classes}' "$REPO_ROOT/.config/fleet-dispatch/classes.json" >"$DISPATCH_CLASSES"
   # agentctl reads the lanes a conf's LANE= may name from lanes.tsv (private, so absent in CI).
   export AGENTCTL_LANES_FILE="$SANDBOX/lanes.tsv"
   cp "$TESTS_DIR/fixtures/lanes.tsv" "$AGENTCTL_LANES_FILE"
@@ -449,13 +449,6 @@ inbox-triage INBOX_TRIAGE_MAX 40
 inbox-triage INBOX_VAGUE_ASK_DAYS 3
 shepherd FLEET_SHEPHERD_GHOST_CANCEL 0
 shepherd FLEET_SHEPHERD_DEBOUNCE_MIN 60
-shepherd FLEET_SHEPHERD_UNHANDLED_MIN 60
-shepherd FLEET_SHEPHERD_NUDGE_GAP_MIN 60
-shepherd FLEET_SHEPHERD_STUCK_MIN 60
-shepherd FLEET_SHEPHERD_BUDGET_S 12
-shepherd FLEET_SHEPHERD_BUDGET_M 25
-shepherd FLEET_SHEPHERD_BUDGET_L 50
-shepherd FLEET_SHEPHERD_BUDGET_USD 25
 SEED
 }
 

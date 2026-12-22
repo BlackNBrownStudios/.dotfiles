@@ -584,7 +584,7 @@ sync_tree() {
 # after build gets AFTER_SECS of its own. A crate that failed at <rev> earlier in this pass (pull's
 # build, then attach_rust's) is not built or said again ($BUILD_TREE/failed).
 build_at() {
-  local rev crate bins b rel out rc left deadline how
+  local rev crate bins member b rel out rc left deadline how
   BUILT=''
   rev=$(git -C "${REPOS[0]}" rev-parse -q --verify "$1^{commit}" 2>/dev/null) || return 0
   deadline=${BUILD_DEADLINE:-$(($(date +%s) + BUILD_SECS))}

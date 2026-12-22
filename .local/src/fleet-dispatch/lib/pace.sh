@@ -561,17 +561,6 @@ pace_cores() { env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc 2>/dev/null || e
 # session's git and installs would not fight for.
 cpu_jiffies() { dispatch_store cpu-jiffies --allow "$(cpu_set)" 2>/dev/null <"$DISPATCH_PROC_STAT"; }
 
-# cpu_sample -- add this machine's /proc/stat reading to DISPATCH_CPU_SAMPLES, "<epoch> <busy> <total>
-# <set>" a line, oldest first, keeping those of the last CPU_SPAN_MAX seconds. The minute record
-# (cmd_record) takes one, so the load pace reads CPU busy over the last minute or so without a sample of
-# its own.
-cpu_sample() {
-  local j f="$DISPATCH_CPU_SAMPLES"
-  j=$(cpu_jiffies) && [ -n "$j" ] || return 0
-  mkdir -p "${f%/*}" 2>/dev/null
-  { { awk -v now="$(date +%s)" -v hi="$CPU_SPAN_MAX" 'NF == 4 && now - $1 <= hi' "$f" 2>/dev/null; echo "$(date +%s) $j"; } > "$f.$$" && mv -f "$f.$$" "$f"; } 2>/dev/null || rm -f "$f.$$"
-}
-
 # cpu_busy <cores> -> "<busy cores> <span>", span the age in seconds of the sample it read against (pending_load
 # decays a start over it). It reads only the samples taken over its own CPU set: a delta between two sets (a pinned
 # timer's sample read from an unpinned shell, or a line from before the set was recorded) means nothing.

@@ -323,7 +323,7 @@ FAKE
   assert_output '/'
 }
 
-@test "the repo's tests/cargo-ci.env turns off CI debuginfo and incremental state" {
-  run grep -cxE 'CARGO_PROFILE_DEV_DEBUG=0|CARGO_INCREMENTAL=0' "$BATS_TEST_DIRNAME/../cargo-ci.env"
-  assert_output 2
+@test "the repo's tests/cargo-ci.env turns off CI debuginfo, incremental state and the fronts' optimization" {
+  run grep -cxE 'CARGO_PROFILE_DEV_DEBUG=0|CARGO_INCREMENTAL=0|CARGO_PROFILE_RELEASE_OPT_LEVEL=0' "$BATS_TEST_DIRNAME/../cargo-ci.env"
+  assert_output 3
 }

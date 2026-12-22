@@ -111,7 +111,7 @@ a route with a deployment budget to the runs that budget carries a window (route
 a source has room only when its parent does. A harness is tied to its source by `source` in
 harnesses.json. Every kind is normalized to the one usage row, so room, status and the textfile
 treat all sources alike. Each source is in exactly one of the two files. Each cap token (not run_rpm,
-parent or host) is the setting source.<name>.<opt>: a live override of it wins over the line (sources.rs).
+parent, host or priority) is the setting source.<name>.<opt>: a live override of it wins over the line (sources.rs).
 One account per session via CLAUDE_CONFIG_DIR, signed in by its setup token: a long-lived token in
 rbw (`claude-acct setup-token`) that every launch exports as CLAUDE_CODE_OAUTH_TOKEN. There is no
 /login and no .credentials.json read: nothing here signs an account in any other way.

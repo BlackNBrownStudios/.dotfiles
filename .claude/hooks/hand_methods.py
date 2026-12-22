@@ -8,18 +8,16 @@ frontmatter, so the process and the forms it retires have one home:
       replaces:
         - match: '\\s-executeMethod\\s'        # Python regex over the command as code
           use: scripts/authoring/unity-method.sh <Namespace.Class.Method>
-          mode: deny                           # deny | report
-          setting: test-suite                  # instead of mode: the row's mode is hook.test-suite.MODE
+          setting: test-suite                  # optional: off while hook.test-suite.MODE is off
           where: unity-core-playground         # optional regex over the working directory
           unless: 'cd [^;&|]*asset-library'    # optional regex over the command as code
           unless_live: dead-queue-ref          # optional: a LIVE_CHECKS name, run by the guard only
           why: a bare -batchmode skips the hold and the run slots
 
-A row that names a `setting` in place of a `mode` takes its mode from the registry key
-hook.<setting>.MODE (deny, report or off), so the Settings page and `settings set` flip every row of
-that setting at once, with a window, and no skill edit or PR: the shell-test-harness rows are the
-`test-suite` setting. The guard as a whole is hook.hand-methods.MODE. Report logs the denial it
-would have made under the setting's name (hooklib.log_would_deny).
+A row denies. One that names a `setting` is skipped while the registry key hook.<setting>.MODE is
+off, so the Settings page and `settings set` switch every row of that setting at once, with a window,
+and no skill edit or PR: the shell-test-harness rows are the `test-suite` setting. The guard as a
+whole is hook.hand-methods.MODE.
 
 A row's `unless_live` names a check in LIVE_CHECKS below, run when the command carries its marker:
 the guard runs it in full (network calls), matches()'s other reader (claude-recall's replay of past
@@ -56,7 +54,6 @@ from pathlib import Path
 import hooklib
 
 HOOK = "hand-methods"
-MODES = ("deny", "report")
 DEAD_REF = re.compile(r"#\s*dead-queue-ref:\s*(?:refs/heads/)?(gh-readonly-queue/[\w.-]+(?:/[\w.-]+)*/pr-\d+-[0-9a-f]{7,40})(?=\s|$)")
 # One cancel: `gh run cancel <args>` (args up to the comment) or a gh api .../runs/<id>/cancel path.
 CANCEL = re.compile(r"(?:^|[;&|(){}\s/])gh(?:\s+(?:-R|--repo)[\s=]\S+)*\s+(?:run\s+cancel(?![\w-])(?P<args>[^;&|\n#]*)"
@@ -154,8 +151,6 @@ def row_problems(row):
     for key in ("match", "use"):
         if not isinstance(row.get(key), str) or not row[key].strip():
             out.append(f"replaces row needs a non-empty {key}")
-    if row.get("mode", "deny") not in MODES:
-        out.append(f"replaces mode must be one of {'|'.join(MODES)}")
     for key in ("match", "where", "unless"):
         if isinstance(row.get(key), str):
             try:
@@ -165,11 +160,9 @@ def row_problems(row):
     if "unless_live" in row and (not isinstance(row["unless_live"], str) or row["unless_live"] not in LIVE_CHECKS):
         out.append(f"replaces unless_live must be one of {'|'.join(LIVE_CHECKS)}")
     if "setting" in row:
-        if "mode" in row:
-            out.append("replaces row names a setting or a mode, not both")
         if not isinstance(row["setting"], str) or not re.fullmatch(r"[a-z][a-z0-9-]*", row["setting"]):
             out.append("replaces setting must be a lowercase name such as test-suite")
-    unknown = set(row) - {"match", "use", "mode", "where", "unless", "unless_live", "why", "setting"}
+    unknown = set(row) - {"match", "use", "where", "unless", "unless_live", "why", "setting"}
     if unknown:
         out.append(f"replaces row has unknown keys: {', '.join(sorted(unknown))}")
     return out
@@ -238,7 +231,7 @@ def load_rules(root=None):
             pass
     rules = []
     for r in raw:
-        rules.append({**r, "mode": r.get("mode", "deny"),
+        rules.append({**r,
                       "_match": re.compile(r["match"], re.S),
                       "_where": re.compile(r["where"]) if r.get("where") else None,
                       "_unless": re.compile(r["unless"], re.S) if r.get("unless") else None})
@@ -321,11 +314,8 @@ def decide(data):
     cmd = (data.get("tool_input") or {}).get("command") or ""
     for r in matches(cmd, data.get("cwd") or os.getcwd(), load_rules(), live=True):
         name = r.get("setting")
-        mode = hooklib.hook_mode(name) if name else r["mode"]
-        if mode == "report" and name:
-            hooklib.log_would_deny(name, reason(r))
         # gate: hook-hand-methods
-        if mode == "deny":
+        if not (name and hooklib.hook_mode(name) == "off"):
             return reason(r)
     return None
 
@@ -333,7 +323,7 @@ def decide(data):
 def list_rows():
     for r in load_rules():
         scope = f" where={r['where']}" if r.get("where") else ""
-        print(f"{r['id']}\t{r['mode']}{scope}\t{r['match']}\t-> {r['use']}")
+        print(f"{r['id']}{scope}\t{r['match']}\t-> {r['use']}")
 
 
 def check_file(skill_md):
