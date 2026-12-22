@@ -41,7 +41,7 @@ hold_gate() {
   # shellcheck disable=SC2086 # a word list: one --for name each
   if out=$(STAGE_HOLD_BIN=$HOLD_BIN stage_held land ${names:+--for $names}); then
     hold_park "$out" "$names"
-    case $out in *'by human.in_loop:'*) out+=". Nothing merged: human.in_loop is on, so nothing lands until the human sets it off" ;; *) out+=". Nothing merged: $(hold_way_out land)" ;; esac
+    out+=". Nothing merged: $(hold_way_out land)"
     fail hold "land is held: ${out#held: }"
   fi
   scopes=$("$HOLD_BIN" scopes 2>&1) || fail hold "agent-hold scopes: $(lastline "$scopes"), so whether a hold locks #$pr's files is unknown; re-run"
@@ -69,14 +69,13 @@ hold_way_out() { echo "put ${item:-<item>} behind it (agent-queue requeue ${item
 # P2), so the item's own session parks the item behind the first hold OUT names that stands for it (hold_requeue: exit
 # 6). A scoped hold parks it until release, even if a later push drops the covered files. Otherwise it returns 0 and
 # hold_gate fails as before: a session not started on the item (AGENT_QUEUE_ITEM) or a dry run, a PR not named
-# owner/repo#N (open_pr: could not name it), human.in_loop (no hold file, so no release would restart it), or a hold
-# that is free for the item or cannot be read.
+# owner/repo#N (open_pr: could not name it), or a hold that is free for the item or cannot be read.
 hold_park() {
   local line res
   own_run || return 0
   [[ "$pr_ref" == */*'#'* ]] || return 0 # open_pr: needs owner/repo#N
   while IFS= read -r line; do
-    [[ "$line" == 'held: '* && "$line" != *'by human.in_loop:'* ]] || continue
+    [[ "$line" == 'held: '* ]] || continue
     res=${line#held: }
     res=${res%% *}
     held_for_item "$res" "$2" || continue

@@ -675,7 +675,7 @@ mod tests {
     fn row_holds_answers_each_record_ended_by_rs() {
         let h = holds("", "");
         let input = "fix\x1f- [ ] tidy\tit\nmore #needs/human-merge\x1e-\x1fbump o/web\x1e";
-        let kinds = Kinds::parse(r#"{"fix":{"cleanup":true}}"#);
+        let kinds = Kinds::parse(r#"{"fix":{"cleanup":true}}"#).unwrap();
         assert_eq!(
             row_holds(&hold_rows(input, true), Some(&kinds), &h),
             "fix\x1f#needs/human-merge\x1f#needs/human-merge\x1f0\x1e\x1f\x1f\x1f1\x1e"

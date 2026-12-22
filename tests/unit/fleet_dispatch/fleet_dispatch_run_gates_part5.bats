@@ -59,6 +59,21 @@ load 'common'
 }
 
 
+@test "a pass killed in its headroom read leaves no temp in the synced store; one that ends writes headroom.json alone (ar-10960)" {
+  mkdir -p "$SANDBOX/store" "$SANDBOX/scratch"
+  write() { run bash -c '. "$1/.local/lib/scratch.sh"; . "$1/.local/src/fleet-dispatch/lib/headroom.sh"
+    HEADROOM=$2/store/headroom.json SCRATCH=$2/scratch; headroom_push() { :; }
+    headroom_now() { eval "$READ"; }; headroom_write' _ "$REPO_ROOT" "$SANDBOX"; }
+  READ='kill -KILL $$' write
+  assert_failure 137
+  assert_equal "$(ls -A "$SANDBOX/store")" ''
+  READ='echo "{\"max_live\":4}"' write
+  assert_success
+  assert_equal "$(ls -A "$SANDBOX/store")" headroom.json
+  assert_equal "$(cat "$SANDBOX/store/headroom.json")" '{"max_live":4}'
+}
+
+
 @test "a real pass hands its headroom to fleet_put for each peer; a dry pass hands none (ar-8965)" {
   game_ready
   worker '0.5 16 1 50'

@@ -228,7 +228,6 @@ fn write_lock(prof: &Prof, sub: &Option<PtaskCmd>) -> Result<Option<crate::md::F
             }
             | PtaskCmd::Similar { .. }
             | PtaskCmd::Propose { .. }
-            | PtaskCmd::Redate { dry_run: true, .. }
             | PtaskCmd::Retire(project_tasks::RetireArgs { dry_run: true, .. }),
         ) => None,
         Some(_) => Some(prof.lock(project_tasks::LOCK)?),
@@ -327,9 +326,6 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         ),
         cmd @ (PtaskCmd::Done { .. } | PtaskCmd::Drop { .. }) => {
             ptask_close(prof, log, name, pick, cmd, lane)
-        }
-        PtaskCmd::Redate { on, dry_run, id } => {
-            project_tasks::redate(prof, log, name, &id, &on, dry_run)
         }
         PtaskCmd::Reopen { why, id } => project_tasks::reopen(prof, log, name, &id, &why, lane),
         PtaskCmd::Unfile { why, query } => {

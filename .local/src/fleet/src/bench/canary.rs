@@ -50,7 +50,7 @@ pub fn snapshots(dir: &str, since: &str) -> (Vec<Value>, Vec<String>) {
     let (mut rows, mut bad) = (Vec::new(), Vec::new());
     for n in names {
         let f = format!("{dir}/{n}");
-        match super::outcomes::read(std::path::Path::new(&f))
+        match crate::outcomes::read(std::path::Path::new(&f))
             .ok()
             .and_then(|t| json::parse(&t))
         {

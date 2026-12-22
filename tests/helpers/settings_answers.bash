@@ -30,7 +30,6 @@ model.PROMOTE_BARS|x|0||test
 classes.window_days|30|0||test
 classes.bug.share|40|0||test
 classes.on|false|0||test
-kinds.fix.enabled|false|0||test
 hook.release-guard.MODE|off|0||test
 source.codex.reserve|12.5|0||test
 model.TRIAL_SHARE.opus|5|0||test

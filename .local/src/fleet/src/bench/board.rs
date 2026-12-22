@@ -20,7 +20,7 @@ pub fn values(f: &Path) -> Result<Vec<Value>, String> {
 /// `values` with `each` applied to each value as it is read, so a reader that keeps a few fields
 /// never holds the whole of every row.
 pub fn values_with(f: &Path, each: impl FnMut(Value) -> Value) -> Result<Vec<Value>, String> {
-    values_in_with(&super::outcomes::read(f)?, &f.display().to_string(), each)
+    values_in_with(&crate::outcomes::read(f)?, &f.display().to_string(), each)
 }
 
 /// Every JSON value in `text`, read from `name`; one that is not JSON fails it.

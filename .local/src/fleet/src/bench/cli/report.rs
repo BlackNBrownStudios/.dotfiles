@@ -11,7 +11,7 @@
 //! - `skills-table` and `landed-table`: that object, read on stdin, as the verb's text.
 
 use super::{flags_only, moved, need, print, stdin_value, values_of, whole, Call, Fail};
-use crate::bench::{items, landed, live, outcomes, skills};
+use crate::bench::{items, landed, live, skills};
 use crate::json::Value;
 use std::collections::HashMap;
 use std::path::Path;
@@ -86,7 +86,7 @@ fn skills_json(c: &Call) -> Result<Result<Value, String>, Fail> {
 
 fn landed_json(c: &Call) -> Result<Result<Value, String>, Fail> {
     let m = common(c, &["--project", "--now", "--effect", "--ingest"])?;
-    let log = outcomes::read(Path::new(need(c, "--ingest")?)).map_err(Fail::Read)?;
+    let log = crate::outcomes::read(Path::new(need(c, "--ingest")?)).map_err(Fail::Read)?;
     let (ev, effect) = (
         landed::events(&log),
         live::prefix(Path::new(need(c, "--effect")?)),
