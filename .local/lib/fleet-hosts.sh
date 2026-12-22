@@ -332,15 +332,16 @@ _fh_has_cmd() {
 # _fh_queue_call <args...> -- rc 0 when any word names agent-queue or kblab, by name or path: behind a
 # NAME=VALUE word, env or timeout, or inside a bash -c string. Read from every word, not the first: a form
 # this missed ran on the worker with no session, and an agent's cancel there read as the human's (ar-11225).
-# A word that only mentions one is a match too, and harmless: that command gets ids it does not read.
+# A word that only mentions one is a match too, and harmless: that command gets ids it does not read. A
+# script file, or one on stdin, that runs agent-queue is not seen here (agent-queue's contract.md).
 _fh_queue_call() {
   local re='(^|[^[:alnum:]_.-])(agent-queue|kblab)($|[^[:alnum:]_.-])' IFS=' '
   [[ "$*" =~ $re ]]
 }
 
 # _fh_identity <args...> -> the caller's queue identity as quoted env assignments, for a call that names the
-# queue (_fh_queue_call), so a worker add files as this session's and its cancel is not refused as the
-# human's (ar-5070). Any other command gets none. A tmux server such a call boots drops them (.tmux.conf).
+# queue (_fh_queue_call), so a worker add lists this session and its own cancel there is not refused
+# as the human's (ar-5070). Any other command gets none. A tmux server such a call boots drops them (.tmux.conf).
 _fh_identity() {
   _fh_queue_call "$@" || return 0
   [ -z "${CLAUDE_CODE_SESSION_ID:-}" ] || _fh_sq "CLAUDE_CODE_SESSION_ID=$CLAUDE_CODE_SESSION_ID"
