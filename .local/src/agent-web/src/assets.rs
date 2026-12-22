@@ -99,6 +99,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("alerts.js", JS, include_bytes!("../static/alerts.js")),
     ("releases.js", JS, include_bytes!("../static/releases.js")),
     ("costs.js", JS, include_bytes!("../static/costs.js")),
+    ("lanes.js", JS, include_bytes!("../static/lanes.js")),
     ("sessions.js", JS, include_bytes!("../static/sessions.js")),
     ("queue.js", JS, include_bytes!("../static/queue.js")),
     ("board.js", JS, include_bytes!("../static/board.js")),
@@ -672,6 +673,16 @@ mod tests {
     }
 
     #[test]
+    fn the_lane_headers_are_hub_cores_columns() {
+        // Rule 8, as above: Sessions > Lanes heads every column the server words a cell for.
+        use hub_core::table::Row;
+        assert_eq!(
+            col_keys(include_str!("../static/lanes.js"), "const LANE_COLS = {"),
+            hub_core::agent_lanes::Lane::COLUMNS
+        );
+    }
+
+    #[test]
     fn the_queue_tab_draws_the_line_and_a_click_picks_a_step() {
         let flow = include_str!("../static/flow.js");
         let queue = include_str!("../static/queue.js");
@@ -982,6 +993,11 @@ mod tests {
                 "infra.js",
                 "PROV_PRE",
                 format!("\"{}\"", crate::infra::PROVIDERS_PRE),
+            ),
+            (
+                "lanes.js",
+                "LANES_PRE",
+                format!("\"{}\"", crate::agent_lanes::LANES_PRE),
             ),
         ]
         .into_iter()
