@@ -15,6 +15,13 @@ use std::path::PathBuf;
 pub const TOOL: &str = "fleet-dispatch";
 pub(crate) const EX_CONFIG: i32 = 78; // mechanism: sysexits, a conf that is missing or lost a key
 
+/// The bash entry of the checkout this binary runs from, for the verbs still bash: a tool of this
+/// crate runs one through it, never through whatever `fleet-dispatch` its PATH names.
+pub fn bash_entry() -> Result<PathBuf, String> {
+    let exe = crate::front::own_exe().map_err(|e| e.to_string())?;
+    Ok(crate::front::bash_dir(&exe, "fleet-dispatch")?.join("fleet-dispatch"))
+}
+
 /// `${VAR:-default}`: the variable when it is set and not empty.
 pub fn var(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())

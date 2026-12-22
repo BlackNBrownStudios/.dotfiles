@@ -6,6 +6,7 @@
 
 pub mod acct;
 pub mod ask;
+#[cfg(feature = "front")]
 pub mod bench;
 pub mod board_keys;
 pub mod budget;
