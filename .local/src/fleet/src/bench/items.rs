@@ -5,6 +5,7 @@
 
 use crate::clock;
 use crate::json::{self, Value};
+use crate::queue;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
@@ -187,18 +188,17 @@ pub fn red_again(outcome: &Value) -> bool {
     matches!(outcome.as_str(), Some("still red" | "came back"))
 }
 
-/// The command a BENCH_*_CMD of `queue_view <args>` runs from Rust: core.sh queue_view's own
-/// listing, `agent-queue list --json --cached <args>`. A chain count's shared cut (BENCH_QUEUE_SINCE)
-/// lives in the bash, and lists the same items; none for any other command.
-pub fn queue_view_argv(words: &[String]) -> Option<Vec<String>> {
-    let (first, args) = words.split_first()?;
-    (first == "queue_view").then(|| {
-        ["agent-queue", "list", "--json", "--cached"]
-            .map(String::from)
-            .into_iter()
-            .chain(args.iter().cloned())
-            .collect()
-    })
+/// The verb and flags of every queue listing bench reads.
+pub const LISTING: [&str; 3] = ["list", "--json", "--cached"];
+
+/// The command line core.sh queue_view runs for the read `words`, `queue_view <args...>`: the name
+/// bash keeps a chain count's one listing under in the read cache.
+pub fn listing_line(words: &[String]) -> Vec<String> {
+    std::iter::once(queue::TOOL.name)
+        .chain(LISTING)
+        .map(String::from)
+        .chain(words.iter().skip(1).cloned())
+        .collect()
 }
 
 /// core.sh queue_view's shared cut inside a chain count: for `queue_view --state S [--since D]
@@ -240,16 +240,7 @@ pub fn shared_cut(words: &[String], share: &str) -> Option<(Vec<String>, &'stati
         Some(d) => d.to_string(),
         None => clock::local_day(clock::now()),
     };
-    let listing = [
-        "agent-queue",
-        "list",
-        "--json",
-        "--cached",
-        "--state",
-        "all",
-        "--since",
-        share,
-    ];
+    let listing = ["queue_view", "--state", "all", "--since", share];
     Some((listing.map(String::from).to_vec(), states, since))
 }
 
@@ -289,6 +280,10 @@ pub fn queue_view(items: &[Value], states: &str, since: &str) -> (Vec<Value>, Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn w(line: &str) -> Vec<String> {
+        line.split(' ').map(str::to_string).collect()
+    }
 
     fn v(s: &str) -> Value {
         json::parse(s).unwrap()
@@ -351,8 +346,7 @@ mod tests {
 
     #[test]
     fn a_chain_count_cuts_a_view_from_its_one_listing_and_an_older_or_odd_one_lists_alone() {
-        let w = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
-        let listing = w("agent-queue list --json --cached --state all --since 2026-10-20");
+        let listing = w("queue_view --state all --since 2026-10-20");
         assert_eq!(
             shared_cut(
                 &w("queue_view --state all --since 2026-10-21"),
@@ -392,14 +386,16 @@ mod tests {
     }
 
     #[test]
-    fn a_queue_view_command_runs_the_listing_and_any_other_is_left_alone() {
-        let w = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
+    fn a_count_s_listing_is_kept_under_the_line_bash_runs() {
         assert_eq!(
-            queue_view_argv(&w("queue_view --state done --brief")),
-            Some(w("agent-queue list --json --cached --state done --brief"))
+            listing_line(&w("queue_view --state all --since 2026-10-20")),
+            w("agent-queue list --json --cached --state all --since 2026-10-20")
         );
-        assert_eq!(queue_view_argv(&w("done-stub --brief")), None);
-        assert_eq!(queue_view_argv(&[]), None);
+        let core =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fleet-bench/lib/core.sh");
+        let core = std::fs::read_to_string(core).unwrap();
+        let line = r#"bench_read agent-queue list --json --cached --state all --since "$share""#;
+        assert!(core.contains(line), "queue_view no longer runs {line}");
     }
 
     #[test]

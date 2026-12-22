@@ -77,7 +77,7 @@ fn write(dir: &Path, ask: &Ask) -> Result<(), String> {
     let d = dir.join("events");
     std::fs::create_dir_all(&d).map_err(|e| format!("{}: {e}", d.display()))?;
     let file = d.join(&name);
-    agent_core::files::replace_private(&d.join(format!(".{name}")), &file, text.as_bytes())
+    agent_core::files::replace_private(&file, text.as_bytes())
         .map_err(|e| format!("{}: {e}", file.display()))
 }
 

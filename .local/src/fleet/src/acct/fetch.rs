@@ -269,7 +269,7 @@ impl Reader<'_> {
     /// `body` written to `<cache>/<file>` through a temp file beside it, so a reader never sees half
     /// of it; false when it could not be.
     fn keep(&self, file: &str, body: &str) -> bool {
-        let tmp = self.cache().join(format!(".{file}.{}", std::process::id()));
+        let tmp = agent_core::files::temp_beside(&self.cache().join(file));
         let ok = fs::create_dir_all(self.cache()).is_ok()
             && fs::write(&tmp, body).is_ok()
             && fs::rename(&tmp, self.cache().join(file)).is_ok();

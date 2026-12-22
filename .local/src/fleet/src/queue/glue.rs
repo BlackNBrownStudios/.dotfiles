@@ -243,7 +243,7 @@ fn listed_open(s: &Setting, r: &str, dir: &str) -> Option<PathBuf> {
 /// Rewrite the repo's open-PR list from gh. A failed read caches "unread"; with `keep` and a list
 /// already there, it keeps that list for another TTL instead. False when no list could be written.
 fn refresh(repo: &str, list: &Path, keep: bool) -> bool {
-    let tmp = agent_core::files::with_suffix(list, &format!(".{}", std::process::id()));
+    let tmp = agent_core::files::temp_beside(list);
     let Ok(out) = File::create(&tmp) else {
         return false;
     };
