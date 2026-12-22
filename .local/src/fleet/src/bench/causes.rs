@@ -1,6 +1,6 @@
 //! A red cause's queue items: which are its, which of them are tries, and how long a closed fix stands for it. The one
 //! home of those rules for fleet-triage, as `fleet-bench store triage-cause-*` ops that read the queue items' array on
-//! stdin (triage.sh cause_op passes the clock and the two settings):
+//! stdin (triage.sh cause_op passes the clock and the settings):
 //!
 //! - `triage-cause-tries`: -1 while an item stands for the cause, else how many tries it had (Cause::tries).
 //! - `triage-cause-proving`: exits 0 while a closed fix waits on its proves_at, so its row stays closed (triage_filed):
@@ -42,6 +42,8 @@ struct Cause {
     after: i64,
     /// TRIAGE_PROVES_MAX.
     most: i64,
+    /// TRIAGE_PROVES_DAYS in seconds: `most` for the proves_at of a CronJob's fix.
+    longest: i64,
     /// TRIAGE_FIX_DAYS in seconds, 0 for tries that never age out.
     window: i64,
 }
@@ -65,13 +67,17 @@ impl Cause {
     /// When a closed fix's patience ends: `after` (what a low red gets before it is filed, given to a merge to
     /// deploy and age out of the probe's window) past its close or, when later, its proves_at: the time the probe can
     /// first read it, its fixer's or for a CronJob's alert the job's next run, which agent-queue stamps at the close
-    /// (ar-10954). A proves_at counts at most `most` after the close (ar-4215) or, when later, until the CronJob's run the
-    /// close stamped beside it (proves_run), since a daily job's run can end, and a weekly one start, past a day. A later
-    /// trip does not end the hold: an Alertmanager restart gives each firing alert a new start (ar-10954).
+    /// (ar-10954). A proves_at counts at most `most` after the close (ar-4215), or `longest` when the close stamped a
+    /// CronJob's run beside it (proves_run): a weekly job starts past a day, and its fixer names a later run than the
+    /// stamped one when that starts before the deploy or is past its startingDeadlineSeconds. A later trip does not end
+    /// the hold: an Alertmanager restart gives each firing alert a new start (ar-10954).
     fn holds_until(&self, i: &Value) -> i64 {
         let closed = at(i, "finished");
-        let latest = at(i, "proves_run").max(closed + self.most);
-        let proves = at(i, "proves_at").min(latest);
+        let most = match text(i, "proves_run") {
+            "" => self.most,
+            _ => self.longest,
+        };
+        let proves = at(i, "proves_at").min(closed + most);
         closed.max(proves) + self.after
     }
 
@@ -175,6 +181,7 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
             "--now",
             "--after",
             "--most",
+            "--longest",
             "--window",
         ],
     )?;
@@ -189,6 +196,7 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
         now: secs(c, "--now", crate::clock::now())?,
         after: secs(c, "--after", 0)?,
         most: secs(c, "--most", 0)?,
+        longest: secs(c, "--longest", 0)?,
         window: secs(c, "--window", 0)?,
     };
     let all = stdin_value()?;
@@ -230,6 +238,7 @@ mod tests {
             now: NOW,
             after: 1800,
             most: 86400,
+            longest: 35 * 86400,
             window: 0,
         }
     }
@@ -279,12 +288,19 @@ mod tests {
             assert_eq!(cause().tries(&[&item]), tries, "{why}");
             assert_eq!(cause().proving(&[&item]), proving, "{why}");
         }
-        // Past `most`, a proves_at is held up to the CronJob's run stamped beside it, and no further.
-        for (run, tries) in [(86400, -1), (3600, -1), (-3600, 1)] {
-            let mut weekly = closed(90000, "abc", Some(86400));
-            weekly.put("proves_run", Value::Str(utc_z(NOW + run)));
-            assert_eq!(cause().tries(&[&weekly]), tries, "proves_run {run}");
-            assert_eq!(cause().proving(&[&weekly]), tries < 0, "proves_run {run}");
+        // With a CronJob's run stamped beside it, a proves_at counts up to `longest` after the close, its fixer's own
+        // later than that run too.
+        const DAY: i64 = 86400;
+        for (ago, proves, run, tries, why) in [
+            (2 * DAY, DAY, DAY, -1, "the job's run"),
+            (2 * DAY, 5 * DAY, 38 - 2 * DAY, -1, "its fixer's, later"),
+            (2 * DAY, -3600, DAY, 1, "its fixer's, earlier"),
+            (36 * DAY, DAY, DAY, 1, "past the longest"),
+        ] {
+            let mut cron = closed(ago, "abc", Some(proves));
+            cron.put("proves_run", Value::Str(utc_z(NOW + run)));
+            assert_eq!(cause().tries(&[&cron]), tries, "{why}");
+            assert_eq!(cause().proving(&[&cron]), tries < 0, "{why}");
         }
         for merged in ["", "abc"] {
             let mut failed = closed(7200, merged, Some(3600));

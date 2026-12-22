@@ -432,7 +432,7 @@ triage_human() {
 # items, or by exit status closed and proving; items that cannot be read answer nothing, rc 1.
 cause_op() {
   bench_store "triage-cause-$1" --cause "$3" --trip "${4:-}" --route "${5:-}" --verdict "${6:-}" \
-    --now "$(now)" --after "$TRIAGE_WATCH_AFTER" --most "$TRIAGE_PROVES_MAX" --window "$((TRIAGE_FIX_DAYS * 86400))" <<<"$2"
+    --now "$(now)" --after "$TRIAGE_WATCH_AFTER" --most "$TRIAGE_PROVES_MAX" --longest "$((TRIAGE_PROVES_DAYS * 86400))" --window "$((TRIAGE_FIX_DAYS * 86400))" <<<"$2"
 }
 
 # watch_trip <key> -> the epoch a watch row's watch tripped at, on any route; nothing for any other
@@ -543,11 +543,10 @@ loop_owner() {
 # triage_items [from] -> the queue items since <from> (an epoch; the last TRIAGE_FIX_DAYS) as one array, plus the keys causes.rs
 # reads of each older fix still waiting on its CronJob's run, or a monthly job's red is queued again before it (ar-10954); rc 1 when unreadable
 triage_items() {
-  local day; day=$(date -d "@${1:-$(( $(now) - TRIAGE_FIX_DAYS * 86400 ))}" +%F); local keys=slug,state,status,tags,queued,finished,merged,outcome,proves_at,proves_run
-  { bench_read $TRIAGE_ITEMS_CMD --since "$day" 2>/dev/null &&
-      bench_read $TRIAGE_ITEMS_CMD --since "$(date -d "@$(( $(now) - TRIAGE_PROVES_DAYS * 86400 ))" +%F)" --keys "$keys" 2>/dev/null |
+  local day old; day=$(date -d "@${1:-$(( $(now) - TRIAGE_FIX_DAYS * 86400 ))}" +%F) old=$(date -d "@$(( $(now) - TRIAGE_PROVES_DAYS * 86400 ))" +%F); local keys=slug,state,status,tags,queued,finished,merged,outcome,proves_at,proves_run
+  { bench_read $TRIAGE_ITEMS_CMD --since "$day" 2>/dev/null && { [[ ! "$old" < "$day" ]] || bench_read $TRIAGE_ITEMS_CMD --since "$old" --keys "$keys" 2>/dev/null; } |
       jq -c --arg from "$(date -d "$day" +%s)" --arg ran "$(( $(now) - TRIAGE_WATCH_AFTER ))" "$JQ_LIB"'select(.state == "done" and ((.finished | ep) // 0) < ($from | tonumber)
-        and ([.proves_at, .proves_run] | map(ep // 0) | min) >= ($ran | tonumber))'; } | jq -cs .
+        and (.proves_run // "") != "" and ((.proves_at | ep) // 0) >= ($ran | tonumber))'; } | jq -cs .
 }
 
 # trip_items <items> <trip>: sets the caller's citems to the items a red counts its trip's tries or owner in: <items> (the TRIAGE_FIX_DAYS

@@ -376,8 +376,8 @@ fn stamp_ok(f: &Path, end: &str, why: &str, check: bool) -> Stamp {
 }
 
 /// A close ok's times when its red is a CronJob's alert, `run` that job's next run (redclose.rs cron_run; empty for
-/// none): proves_run: takes it, and so does proves_at: unless its fixer set one. triage holds the cause to proves_at:, a
-/// fixer's own no further than a day past the close or proves_run: (bench/causes.rs settling). A proves_at: that repeats
+/// none): proves_run: takes it, and so does proves_at: unless its fixer set one. triage holds the cause to proves_at:, with
+/// a proves_run: beside it for up to TRIAGE_PROVES_DAYS, else for a day (bench/causes.rs holds_until). A proves_at: that repeats
 /// proves_run: is an earlier close's stamp, not a fixer's, so it is taken afresh (ar-10954).
 fn proves_stamp(f: &Path, run: &str) -> Vec<(String, String)> {
     let own = store::field(f, "proves_at");

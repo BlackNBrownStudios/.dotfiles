@@ -16,8 +16,8 @@
 //! lock; one that cannot be read is said on stderr and lets the close through, as a watch not known here does.
 //!
 //! A CronJob's alert clears only on the job's next run (ar-10954), so a merged close of one with no proves_at: takes
-//! that run's time from Prometheus (`cron_proves_at`, stamped under the lock by moveverbs.rs state_write), and the
-//! refusal of an unmerged one names it.
+//! that run's time from Prometheus (`cron_run`, read before the lock; close.rs proves_stamp writes it with the close),
+//! and the refusal of an unmerged one names it.
 //!
 //! The helpers are the one home of the red item's watch reads: agent-land's watch gates and fleet-dispatch's reap call
 //! them as store ops (below), and fleet-sessions' watch_wait_text reads json_watch and watch_close_held

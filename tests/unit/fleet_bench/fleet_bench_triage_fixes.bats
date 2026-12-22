@@ -249,13 +249,16 @@ final_item() {
 [ "\$1" = --since ] || exit 2
 jq -c --arg d "\$2" 'select(.state != "done" or .finished[0:10] >= \$d)' "$ITEMS"
 EOS
-  jq -c --arg f "$(at -777600)" --arg p "$(at 86400)" '.finished = $f | .proves_at = $p | .proves_run = $p' <<<"$f" > "$ITEMS"
-  run "$SUBJECT_TRIAGE" triage
-  assert_success
-  assert_output --partial 'has a fix its probe cannot read yet: no row'
-  [ ! -s "$PLOG" ]
-  run grep -c 'fix(logs): alpha error' "$BOARD"
-  assert_output 0
+  # the job's run, then a later one its fixer named since the stamped run started before the deploy
+  for r in 86400 -777000; do
+    jq -c --arg f "$(at -777600)" --arg p "$(at 86400)" --arg r "$(at "$r")" '.finished = $f | .proves_at = $p | .proves_run = $r' <<<"$f" > "$ITEMS"
+    run "$SUBJECT_TRIAGE" triage
+    assert_success
+    assert_output --partial 'has a fix its probe cannot read yet: no row'
+    [ ! -s "$PLOG" ]
+    run grep -c 'fix(logs): alpha error' "$BOARD"
+    assert_output 0
+  done
   # NEGATIVE CONTROL: once the run is past the patience the fix is out of the window, so the red gets a fresh item
   jq -c --arg f "$(at -777600)" --arg p "$(at -1860)" '.finished = $f | .proves_at = $p | .proves_run = $p' <<<"$f" > "$ITEMS"
   run "$SUBJECT_TRIAGE" triage
