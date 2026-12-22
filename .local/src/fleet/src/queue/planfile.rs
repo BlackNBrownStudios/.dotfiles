@@ -7,7 +7,7 @@
 //! plan-phase-list and plan-headings (NUL-separated paths in, `<path>\t<heading>` out).
 //!
 //! Exit: 0 done (the answer on stdout); 1 a refusal (plan-epic-settle's file or id, a plan-epic-propose that
-//! filed nothing: its sentence on stdout either way; plan-superseded's no; plan-rows-due's 1 a phase open or no rows:, 2 superseded, 3 a deferred phase); 3 a plan-epic-settle with an old id whose plan has no `epic: <old>` line; 64 a bad call.
+//! filed nothing: its sentence on stdout either way; plan-superseded's no; plan-rows-due's 1 a phase open or no rows:, 2 superseded, 3 a deferred phase); 3 a plan-epic-settle with an old id whose plan has no line that names it; 64 a bad call.
 
 use super::addops::stdin_text;
 use super::cli::EX_NO;
@@ -131,9 +131,9 @@ pub(crate) fn settle(file: &str, id: &str) -> bool {
     std::fs::write(file, plans::settle_text(&text, id)).is_ok()
 }
 
-/// plan_epic_settle with an old id (plan_epic_follow): the plan's `epic: <old>` line reads
-/// `epic: <id>` (plans::follow_text). 0 written; 3 no such line, the file untouched; 1 no file, one
-/// not UTF-8, an id that is not one, or a failed write.
+/// plan_epic_settle with an old id (plan_row_follow): the plan's `epic: <old>` line and the phase lines
+/// whose row mark is `old` name `id` (plans::follow_text). 0 written; 3 no such line, the file untouched; 1 no
+/// file, one not UTF-8, an id that is not one, or a failed write.
 fn follow(file: &str, id: &str, old: &str) -> i32 {
     let ids = plans::is_epic_id(id) && plans::is_epic_id(old);
     let Some(text) = editable(file).filter(|_| ids) else {

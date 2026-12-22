@@ -58,6 +58,7 @@ pub mod planlinkops;
 pub mod planlost;
 pub mod planrun;
 pub mod planscan;
+pub mod planstamp;
 pub mod plantakes;
 pub mod plantick;
 pub mod reads;

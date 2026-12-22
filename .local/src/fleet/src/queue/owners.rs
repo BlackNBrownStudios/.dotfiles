@@ -261,7 +261,7 @@ impl Item {
     /// else its task's first line, "P4 of <plan>" or "Plan: <plan> phase 4", or a line of its task
     /// that opens with add_plan's brief, "Phase 4 of the plan <plan>" (a phase promoted from its
     /// board row carries the row's title first and the brief below it: ar-8087 held P13 so).
-    fn holds_phase(&self, file: &str, n: &str) -> bool {
+    pub(super) fn holds_phase(&self, file: &str, n: &str) -> bool {
         if !self.plan.is_empty() {
             return words(&self.phases).iter().any(|w| w == n) && self.names_plan(file);
         }

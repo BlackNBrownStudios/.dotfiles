@@ -330,6 +330,7 @@ impl Run<'_> {
         }
         self.after_gate()?;
         if self.fresh.is_empty() && self.lost.is_empty() && self.narrow.is_empty() {
+            self.stamp();
             return Err(addops::die(self.nothing_fresh()));
         }
         for s in &self.fresh {

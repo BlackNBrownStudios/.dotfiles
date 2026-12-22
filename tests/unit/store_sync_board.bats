@@ -390,11 +390,37 @@ STUB
   assert_output "$(printf '# kblab\n\nepic: ar-6820 (one front command)\n\n```\nepic: ar-6819\n```\n\n## Phases\n\n- [ ] P1 one')"
   run cat "$plans/agent-runtime/telemetry.md"
   assert_line "epic: ar-6819"
-  grep -q "renumber: plan kblab-front follows its epic agent-runtime:ar-6819 to ar-6820" "$SANDBOX/home-b/.local/state/notes-sync/sync.log"
+  grep -q "renumber: plan kblab-front follows its row agent-runtime:ar-6819 to ar-6820" "$SANDBOX/home-b/.local/state/notes-sync/sync.log"
   # Once followed, no merge is read twice.
   run sync_on b
   assert_success
   [ "$(grep -c 'renumber: plan kblab-front' "$SANDBOX/home-b/.local/state/notes-sync/sync.log")" = 1 ]
+}
+
+# ar-11367: a phase line names its board row, so a merge that renumbers the row moves the id on the line of the
+# plan its brief names, and on no other plan's.
+@test "a renumbered phase row's plan names the new id on that phase's line, and another plan on the old id stays" {
+  sync_on b >/dev/null
+  mkdir -p "$SANDBOX/bin"
+  printf '#!/usr/bin/env bash\n:\n' > "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-queue"
+  local plans="$SANDBOX/home-b/.agent/plans"
+  mkdir -p "$plans/_live"
+  printf '# front\n\nepic: ar-6810\n\n## Phases\n\n- [ ] P1 one <!-- row:ar-6818 -->\n- [ ] P2 two <!-- row:ar-6819 -->\n' > "$plans/_live/kblab-front.md"
+  printf '# telemetry\n\n## Phases\n\n- [ ] P2 two <!-- row:ar-6819 -->\n' > "$plans/_live/telemetry.md"
+  add_rows a $BOARD '- [ ] fix(telemetry): ablation survives the rollover <!-- id:ar-6819 -->' '  - Phase 2 of the plan /x/.agent/plans/_live/telemetry.md: two.'
+  add_rows b $BOARD '- [ ] feat(views): two (P2) #of/ar-6810 <!-- id:ar-6819 -->' '  - Phase 2 of the plan /x/.agent/plans/_live/kblab-front.md: two.'
+  sync_on a >/dev/null
+  run sync_on b
+  assert_success
+  run origin_file "$BOARD"
+  assert_line --partial "two (P2) #of/ar-6810 <!-- id:ar-6820 -->"
+  run cat "$plans/_live/kblab-front.md"
+  assert_line -- "- [ ] P1 one <!-- row:ar-6818 -->"
+  assert_line -- "- [ ] P2 two <!-- row:ar-6820 -->"
+  run cat "$plans/_live/telemetry.md"
+  assert_line -- "- [ ] P2 two <!-- row:ar-6819 -->"
+  grep -q "renumber: plan kblab-front follows its row agent-runtime:ar-6819 to ar-6820" "$SANDBOX/home-b/.local/state/notes-sync/sync.log"
 }
 
 # seed <path> <content>: one file both hosts start from, committed on a and pulled on b.

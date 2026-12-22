@@ -1,18 +1,33 @@
 //! The one parse of a plan's `## Phases` checklist, which `.local/lib/plan-phases.sh` reaches through
 //! the `agent-queue store` plan ops (queue/planfile.rs). `- [x]` landed and `- [-]` deferred count
 //! as done, `- [ ]` does not; only unindented items are phases. A superseded plan's open phases
-//! are another plan's now: they count as done and list as deferred.
+//! are another plan's now: they count as done and list as deferred. A phase line ends in the id of
+//! the board row that stands for it, `<!-- row:<code>-<N> -->`, which `add --plan` writes
+//! (queue/planstamp.rs); it is no part of the phase's name.
 
 use crate::ere::{self, Ere};
 use crate::json::{self, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
-/// One phase of the checklist: `done`, `deferred` or `open`, and its name (tabs as spaces).
+/// One phase of the checklist: `done`, `deferred` or `open`, its name (tabs as spaces, the row mark
+/// taken out) and the board row its line names.
 #[derive(Debug, PartialEq)]
 pub struct Phase {
     pub state: &'static str,
     pub name: String,
+    pub row: Option<String>,
+}
+
+const ROW_MARK: &str = "<!-- row:";
+const MARK_END: &str = " -->";
+
+/// A phase line's text around its row mark, and the mark's id: `(before, id, after)`, the spaces
+/// before the mark in neither part. A landed tick writes its proof after the mark.
+fn row_mark(l: &str) -> Option<(&str, &str, &str)> {
+    let (before, rest) = l.split_once(ROW_MARK)?;
+    let (id, after) = rest.split_once(MARK_END)?;
+    is_epic_id(id).then(|| (before.trim_end_matches(' '), id, after))
 }
 
 /// The file's text, or nothing for a path that is not a file. Bytes that are not UTF-8 read as
@@ -99,9 +114,14 @@ fn phases_text(text: &str, sup: bool) -> Vec<Phase> {
             b'-' => "deferred",
             _ => "done",
         };
+        let (name, row) = match row_mark(name) {
+            Some((before, id, after)) => (format!("{before}{after}"), Some(id.to_string())),
+            None => (name.to_string(), None),
+        };
         out.push(Phase {
             state,
             name: name.replace('\t', " "),
+            row,
         });
     }
     out
@@ -164,7 +184,8 @@ fn number_label(name: &str) -> Option<f64> {
 }
 
 /// PHASE_LIST_JQ's numbering over phases: each `{state, name, n}`, `n` a sub-phase's label (a
-/// string, which takes no place), else its `P<n>` label, else its place among the rest.
+/// string, which takes no place), else its `P<n>` label, else its place among the rest; and `row`,
+/// the board row its line names, when it names one.
 pub fn numbered(ps: &[Phase]) -> Vec<Value> {
     let mut pos = 0.0;
     ps.iter()
@@ -176,11 +197,13 @@ pub fn numbered(ps: &[Phase]) -> Vec<Value> {
                     Value::Num(number_label(&p.name).unwrap_or(pos))
                 }
             };
-            Value::obj(vec![
+            let mut o = vec![
                 ("state", Value::Str(p.state.to_string())),
                 ("name", Value::Str(p.name.clone())),
                 ("n", n),
-            ])
+            ];
+            o.extend(p.row.iter().map(|r| ("row", Value::Str(r.clone()))));
+            Value::obj(o)
         })
         .collect()
 }
@@ -213,6 +236,49 @@ pub fn ticked(text: &str, n: u64, proof: &str) -> Option<String> {
     lines[row].replace_range(3..4, "x");
     lines[row].push_str(&format!(" ({proof})"));
     Some(lines.join("\n"))
+}
+
+/// The board row that stands for a phase: the phase as its plan listed it, `n` and `name`, and the
+/// row's id.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mark {
+    pub n: String,
+    pub name: String,
+    pub id: String,
+}
+
+/// `text` with each mark's id on its phase's line, in place of one it named before; none when every
+/// line reads so already. A line is marked only while it is open and the one line with the mark's
+/// number and name: a plan edited since it was listed keeps its line as it is.
+pub fn marked(text: &str, marks: &[Mark]) -> Option<String> {
+    let list = phase_list_text(text);
+    let at: Vec<usize> = checklist(text).map(|(row, ..)| row).collect();
+    let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
+    let mut changed = false;
+    for m in marks.iter().filter(|m| is_epic_id(&m.id)) {
+        let mut hits = list.iter().enumerate().filter(|(_, p)| {
+            p.at("state").as_str() == Some("open")
+                && p.at("n").text() == m.n
+                && p.at("name").as_str() == Some(m.name.as_str())
+        });
+        let Some((i, p)) = hits.next().filter(|_| hits.next().is_none()) else {
+            continue;
+        };
+        if p.at("row").as_str() != Some(m.id.as_str()) {
+            lines[at[i]] = with_row(&lines[at[i]], &m.id);
+            changed = true;
+        }
+    }
+    changed.then(|| lines.join("\n"))
+}
+
+/// The line `l` naming the row `id`: its mark's id swapped, else a mark before its trailing space.
+fn with_row(l: &str, id: &str) -> String {
+    let (before, after) = match row_mark(l) {
+        Some((before, _, after)) => (before, after),
+        None => l.split_at(l.trim_end_matches(space).len()),
+    };
+    format!("{before} {ROW_MARK}{id}{MARK_END}{after}")
 }
 
 /// `name` without the PR references a landed tick appends: the trailing run of `(...#N...)` groups
@@ -471,13 +537,17 @@ pub fn settle_text(text: &str, id: &str) -> String {
     out
 }
 
-/// plan_epic_follow's text: the first `epic: <old>` line outside code fences, the id ending at a
-/// space or the line's end, reads `epic: <id>`, any words after the old id kept; None when no line
-/// names it (ar-10171).
+/// plan_row_follow's text, once the board row `old` is `id`: the first `epic: <old>` line outside code
+/// fences, the id ending at a space or the line's end, reads `epic: <id>`, any words after the old id
+/// kept (ar-10171), and so does each phase line whose row mark names `old`; None when no line names it.
 pub fn follow_text(text: &str, old: &str, id: &str) -> Option<String> {
+    let phases: Vec<usize> = checklist(text)
+        .filter(|(_, _, name)| row_mark(name).is_some_and(|(_, was, _)| was == old))
+        .map(|(row, ..)| row)
+        .collect();
     let (mut f, mut done) = (false, false);
     let mut out = String::with_capacity(text.len() + id.len());
-    for l in records(text) {
+    for (i, l) in records(text).enumerate() {
         f ^= fence(l);
         match (!f && !done).then(|| names_epic(l, old)).flatten() {
             Some(rest) => {
@@ -486,11 +556,12 @@ pub fn follow_text(text: &str, old: &str, id: &str) -> Option<String> {
                 out.push_str(id);
                 out.push_str(rest);
             }
+            None if phases.contains(&i) => out.push_str(&with_row(l, id)),
             None => out.push_str(l),
         }
         out.push('\n');
     }
-    done.then_some(out)
+    (done || !phases.is_empty()).then_some(out)
 }
 
 /// What follows `old` on an `epic: <old>` line whose id ends at a space or the line's end.
@@ -734,6 +805,59 @@ mod tests {
         Value::Arr(v.to_vec()).to_json()
     }
 
+    fn mark(n: &str, name: &str, id: &str) -> Mark {
+        Mark {
+            n: n.into(),
+            name: name.into(),
+            id: id.into(),
+        }
+    }
+
+    #[test]
+    fn a_row_mark_is_read_apart_from_the_phases_name() {
+        let t = "## Phases\n- [ ] P1 a (after 2; needs b) <!-- row:ab-1 -->\n- [x] P2 b <!-- row:ab-2 --> (#7)\n- [ ] P3 c <!-- a note -->\n";
+        let l = phase_list_text(t);
+        let at = |i: usize, k: &str| l[i].at(k).as_str().map(str::to_string);
+        assert_eq!(at(0, "name").as_deref(), Some("P1 a (after 2; needs b)"));
+        assert_eq!(at(0, "row").as_deref(), Some("ab-1"));
+        assert_eq!(at(1, "name").as_deref(), Some("P2 b (#7)"));
+        // NEGATIVE CONTROL: another comment is part of the name, and names no row
+        assert_eq!(at(2, "name").as_deref(), Some("P3 c <!-- a note -->"));
+        assert_eq!(at(2, "row"), None);
+        // a landed tick keeps the mark and puts its proof after it
+        let done = ticked(t, 1, "#9").unwrap();
+        assert!(
+            done.contains("- [x] P1 a (after 2; needs b) <!-- row:ab-1 --> (#9)\n"),
+            "{done}"
+        );
+    }
+
+    #[test]
+    fn marked_writes_each_id_once_on_the_one_open_line_that_reads_as_its_phase() {
+        let t = "# t\n\n## Phases\n\n- [ ] P1 a\r\n- [ ] P2 b <!-- row:ab-9 -->\n- [x] P3 c\n- [ ] P4 d\n- [ ] P4 d\n";
+        let ms = [
+            mark("1", "P1 a", "ab-1"),
+            mark("2", "P2 b", "ab-2"),
+            mark("3", "P3 c", "ab-3"),
+            mark("4", "P4 d", "ab-4"),
+        ];
+        let ms1: Vec<Mark> = phase_list_text(t)
+            .iter()
+            .zip(&ms)
+            .map(|(p, m)| mark(&m.n, p.at("name").as_str().unwrap(), &m.id))
+            .collect();
+        let new = marked(t, &ms1).unwrap();
+        // closed P3 and the two lines that both read P4 d are left
+        assert_eq!(
+            new,
+            "# t\n\n## Phases\n\n- [ ] P1 a <!-- row:ab-1 -->\r\n- [ ] P2 b <!-- row:ab-2 -->\n- [x] P3 c\n- [ ] P4 d\n- [ ] P4 d\n"
+        );
+        assert_eq!(marked(&new, &ms1[1..]), None);
+        // a line reworded since it was listed, and an id that is not one
+        assert_eq!(marked(t, &[mark("1", "P1 z", "ab-1")]), None);
+        assert_eq!(marked(t, &[mark("2", "P2 b", "x --> y")]), None);
+    }
+
     #[test]
     fn counts_reads_only_the_phases_section() {
         let s = Scratch::new("plans-counts");
@@ -961,6 +1085,16 @@ mod tests {
             Some("```\nepic: ab-1\n```\nepic:\tab-12\nepic: ab-2 (words)\nepic: ab-1\n")
         );
         assert_eq!(follow_text("epic: ab-12\n", "ab-1", "ab-2"), None);
+        // a phase row's id follows on its own line, with no epic: line naming it, and only there
+        assert_eq!(
+            follow_text(
+                "epic: ab-9\n## Phases\n- [ ] P1 a <!-- row:ab-1 -->\n- [ ] P2 b <!-- row:ab-12 -->\n",
+                "ab-1",
+                "ab-2"
+            )
+            .as_deref(),
+            Some("epic: ab-9\n## Phases\n- [ ] P1 a <!-- row:ab-2 -->\n- [ ] P2 b <!-- row:ab-12 -->\n")
+        );
         assert!(is_epic_id("gm-12") && is_epic_id("a1-0"));
         assert!(
             !is_epic_id("1a-2")

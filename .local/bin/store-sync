@@ -739,8 +739,9 @@ cmd_merge_board() {
 }
 
 # renumbered_rows <merge>: each row the merge's board driver gave a new id (cmd_merge_board step 1), as
-# `<project>\t<old>\t<new>\t<this side's words>\t<the other host's words>\t<plans>`, where <plans> are the
-# `#plan/<slug>` tags of an epic( row, space-separated (plan_epic_propose files them): a row of the first parent that
+# `<project>\t<old>\t<new>\t<this side's words>\t<the other host's words>\t<plans>`, where <plans> are the slugs of
+# the plans that name the row, space-separated: the `#plan/<slug>` tags of an epic( row (plan_epic_propose files them)
+# and the plan of a phase row's brief, `Phase N of the plan <path>` (add --plan writes it): a row of the first parent that
 # stands in the merge under an id neither parent has, where the second parent took the old id too, in any file
 # of the project. Ids anywhere on the line are masked when the lines are compared, since the
 # driver moves `#after/` refs too.
@@ -760,12 +761,20 @@ renumbered_rows() {
           while (match(s, /#plan\/[a-z0-9][a-z0-9._-]*/)) { o = o (o == "" ? "" : " ") substr(s, RSTART + 6, RLENGTH - 6); s = substr(s, RSTART + RLENGTH) }
           return o
         }
+        function brief(s) {
+          if (!match(s, /Phases? [0-9]+( and [0-9]+)* of the plan [^ :]+\.md/)) return ""
+          s = substr(s, RSTART, RLENGTH - 3); sub(/.*\//, "", s)
+          return s
+        }
+        # A row, then the detail lines under it: cur is the row they belong to.
+        FILENAME == ARGV[1] && /^[ \t]*- \[.\] / { cur = match($0, re) ? substr($0, RSTART + 8, RLENGTH - 8) : ""; named[cur] = plans($0) }
+        FILENAME == ARGV[1] && cur != "" && (b = brief($0)) != "" && index(" " named[cur] " ", " " b " ") == 0 { named[cur] = named[cur] (named[cur] == "" ? "" : " ") b }
         match($0, re) {
           id = substr($0, RSTART + 8, RLENGTH - 8)
           if (FILENAME == ARGV[1]) { one[id] = $0; k = mask($0); n[k]++; at[k] = id }
           else if (FILENAME == ARGV[2]) two[id] = $0
           else if (!(id in one) && !(id in two) && n[k = mask($0)] == 1 && (at[k] in two))
-            printf "%s\t%s\t%s\t%s\t%s\t%s\n", proj, at[k], id, words(one[at[k]]), words(two[at[k]]), plans(one[at[k]])
+            printf "%s\t%s\t%s\t%s\t%s\t%s\n", proj, at[k], id, words(one[at[k]]), words(two[at[k]]), named[at[k]]
         }' <(g show "$m^1:$f" 2>/dev/null) <(g grep -h -F '<!-- id:' "$m^2" -- "${f%/README.md}" 2>/dev/null) \
         <(g show "$m:$f" 2>/dev/null)
     done
@@ -773,8 +782,8 @@ renumbered_rows() {
 
 # follow_renumbered <merge>...: each active queue item on a row a merge renumbered follows it to the new id
 # (agent-queue rehome --to), when the item's words share more with this side's row than with the other
-# host's row on the old id: both hosts' items can name the old id, and only this side's row moved. A
-# renumbered epic's plans follow it too (follow_plan_epics).
+# host's row on the old id: both hosts' items can name the old id, and only this side's row moved. The
+# plans that name a renumbered epic or phase row follow it too (follow_plans).
 # rc 1 when the queue could not be read or a rehome or plan rewrite failed, so follow_merges reads those merges again.
 follow_renumbered() {
   local m p x y ours theirs plans slug items out aq rc=0 hint
@@ -785,7 +794,7 @@ follow_renumbered() {
     while IFS=$'\t' read -r p x y ours theirs plans; do
       [ -n "$y" ] || continue
       # shellcheck disable=SC2086 # plans is a space-separated list of slugs
-      [ -z "$plans" ] || follow_plan_epics "$p" "$x" "$y" "$m" $plans || rc=1
+      [ -z "$plans" ] || follow_plans "$p" "$x" "$y" "$m" $plans || rc=1
       [ -n "$aq" ] || continue
       hint="agent-queue rehome $x --from $p --board $p --to $y --slug <slug>"
       items=$("$aq" list --json --state active 2>/dev/null) && out=$(jq -r --arg r "$p:$x" --arg o "$ours" --arg t "$theirs" '
@@ -819,21 +828,21 @@ waits_on_renumbered() {
   [ -z "$w" ] || log "renumber: $1:$2 is now $3, and $w waits after $2; if it meant this side's row, run agent-queue set <slug> after=$3"
 }
 
-# follow_plan_epics <project> <old> <new> <merge> <slug>...: each plan whose `#plan/<slug>` tag the renumbered
-# epic row carries names the new id on its `epic:` line (plan_epic_follow), so it does not point at the other
-# host's row on the old id (ar-10171). rc 1 when a rewrite failed, so the merge is read again (a plan already
+# follow_plans <project> <old> <new> <merge> <slug>...: each plan the renumbered row names (renumbered_rows) names
+# the new id on its `epic:` line, or on the phase line that row stands for (plan_row_follow), so it does not point at
+# the other host's row on the old id (ar-10171). rc 1 when a rewrite failed, so the merge is read again (a plan already
 # rewritten is not rewritten twice); a host with no plan store logs it and moves on, as one with no agent-queue does.
-follow_plan_epics() {
+follow_plans() {
   local p="$1" x="$2" y="$3" m="$4" s out rc=0
   shift 4
   for s; do
     # a subshell: the plan reader's load stays out of this shell
-    out=$(. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/plan-phases.sh" && plan_epic_follow "$x" "$y" "$s" 2>&1)
+    out=$(. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/plan-phases.sh" && plan_row_follow "$x" "$y" "$s" 2>&1)
     case $? in
-      0) if [ -n "$out" ]; then log "renumber: plan $s follows its epic $p:$x to $y (merge $(g rev-parse --short "$m"))"
-         else log "renumber: $p:$x is now $y, and no plan $s.md names epic: $x; a plan that serves it needs epic: $y"; fi ;;
-      2) log "renumber: $p:$x is now $y, and this host has no plan store or agent-queue build to rewrite plans with; plan $s.md needs epic: $y" ;;
-      *) log "renumber: plan $s names epic $p:$x, now $y, and the rewrite failed${out:+ ($out)}; set its epic: line to $y"; rc=1 ;;
+      0) if [ -n "$out" ]; then log "renumber: plan $s follows its row $p:$x to $y (merge $(g rev-parse --short "$m"))"
+         else log "renumber: $p:$x is now $y, and no line of a plan $s.md names $x; a line that means this row needs $y"; fi ;;
+      2) log "renumber: $p:$x is now $y, and this host has no plan store or agent-queue build to rewrite plans with; plan $s.md needs $y where it names $x" ;;
+      *) log "renumber: plan $s names $p:$x, now $y, and the rewrite failed${out:+ ($out)}; write $y where it names $x"; rc=1 ;;
     esac
   done
   return "$rc"
