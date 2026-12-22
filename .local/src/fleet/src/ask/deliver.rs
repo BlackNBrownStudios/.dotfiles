@@ -184,12 +184,7 @@ fn released_by(env: &Env, id: &str, answer: &str) -> Vec<String> {
 /// (dispatch_wake), behind every gate a pass holds a start to (room, load, run units), not at the
 /// timer's next fire. The wake file coalesces: a kick or pass already running takes the items itself.
 fn start_held() {
-    sys::bash(
-        &["dispatch-wake.sh"],
-        "dispatch_wake \"$1\"",
-        &["agent-ask answer released held items"],
-        &Opt::silent(),
-    );
+    sys::dispatch_wake("agent-ask answer released held items");
 }
 
 /// An ask from a live attended session is answered in that session too, so a board answer and a typed
@@ -214,13 +209,7 @@ fn deliver_to_session(ask: &Ask, said: &str, live: &Live) -> Option<String> {
     } else {
         let mut words = vec![host];
         words.extend(send);
-        sys::bash(
-            &["fleet-hosts.sh"],
-            "fleet_host_run \"$@\"",
-            &words,
-            &to_err,
-        )
-        .code
+        sys::fleet_hosts("fleet_host_run \"$@\"", &words, &to_err).code
     };
     let session = ask.get("session");
     match rc {

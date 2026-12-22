@@ -24,7 +24,7 @@ set -uo pipefail
 
 : "${POOL_FAILURES_PROJECT:=unity-core-playground}" # project-map.json name; its checkout's origin is the repo read
 : "${POOL_FAILURES_WORKFLOW:=test.yml}"
-: "${POOL_FAILURES_RUNS:=20}" # red runs listed per sync; a new one is read once, so this only bounds a backfill
+POOL_FAILURES_RUNS=20         # red runs listed per sync; a new one is read once, so this only bounds a backfill
 LEDGER="${UNITY_POOL_FAILURES:-${XDG_STATE_HOME:-$HOME/.local/state}/unity-test-runs/pool-failures.tsv}"
 SEEN="$(dirname "$LEDGER")/pool-runs.seen"
 STORE_CMD="" STORE_REPO="" # set by sync from project-map.json (artifactStore, github)
@@ -86,7 +86,7 @@ fetch_summaries() {
 # Returns 1 when its artifacts could not be read, so the next sync tries it again.
 read_run() {
   local id="$1" end="$2" branch="$3" dir wt
-  dir="$(mktemp -d)"
+  dir="$(scratch_mktemp -d)" || return 1
   if ! fetch_summaries "$id" "$dir"; then
     rm -rf "$dir"; return 1
   fi
@@ -100,6 +100,9 @@ sync() {
   here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
   # shellcheck source=/dev/null
   . "$here/../../.config/shared-hooks/project-name.sh" || die "cannot load project-name.sh"
+  # shellcheck source=../lib/scratch.sh
+  . "$here/../lib/scratch.sh" || die "cannot load scratch.sh"
+  scratch_open pool-test-failures || die "cannot make a scratch dir"
   checkout="$(project_repo_path "$POOL_FAILURES_PROJECT")"
   [ -d "$checkout" ] || die "no checkout of $POOL_FAILURES_PROJECT in project-map.json"
   # artifactStore: the lister's path in the clone, the one place the summaries live.
@@ -120,7 +123,7 @@ sync() {
           | select(\$e > now - $MAX_AGE_H * 3600) | [.databaseId, .attempt, \$e, .headBranch] | @tsv")" ||
     die "gh run list failed in $checkout" 1
   touch "$SEEN" "$SEEN.fail"
-  wts="$(mktemp)"; worktrees "$checkout" > "$wts"
+  wts="$(scratch_mktemp)"; worktrees "$checkout" > "$wts"
   # Oldest first, so the ledger stays in time order.
   while IFS=$'\t' read -r id attempt end branch; do
     [ -n "$id" ] || continue

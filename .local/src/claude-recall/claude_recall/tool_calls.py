@@ -533,7 +533,7 @@ def _walk_reads(w, r, i, win, tid, name, inp, nctx, err):
             if found:  # priced as the read's own response, the one a single call would have saved
                 emit("n", kind, project, "locate_then_read", 1, r["ctx"])
                 _emit_causes(w, r, "locate_then_read", r["ctx"], p, name, inp, found)
-                if tid not in w.nudged:  # the hook was off, in report mode, not yet shipped, missed the pair or failed open
+                if tid not in w.nudged:  # the hook was off, not yet shipped, missed the pair or failed open
                     emit("n", kind, project, "locate_unnudged", 1, r["ctx"])
             if again:
                 emit("n", kind, project, "reread_same_lines", 1, nctx)

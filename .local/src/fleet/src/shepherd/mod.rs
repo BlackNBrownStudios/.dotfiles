@@ -10,6 +10,7 @@ mod budget;
 mod check;
 mod checks;
 pub mod cli;
+pub use budget::size_of;
 mod close;
 mod conf;
 pub(crate) use rows::kept;
@@ -44,11 +45,6 @@ pub struct Ctx {
     pub idle_close_min: i64,
     pub takeover_min: i64,
     pub takeover_tries: i64,
-    /// The four budgets as the settings write them, so a log line prints `$5`, not `$5.0`.
-    pub budget_s: String,
-    pub budget_m: String,
-    pub budget_l: String,
-    pub budget_usd: String,
     pub budget_extend: i64,
     pub quarantine: PathBuf,
     pub shared_project: String,
@@ -57,16 +53,14 @@ pub struct Ctx {
     pub window: String,
     /// The due lines' thresholds (minutes, the ghost age in hours) and claude-acct park's files.
     pub needs_nudge_min: i64,
-    pub nudge_gap_min: i64,
     pub limit_idle: i64,
     pub landing_wait_min: i64,
     pub critical_min: i64,
     pub ghost_age_h: i64,
     pub parked_dir: PathBuf,
-    /// The receipts' minutes: UNHANDLED before an owed line pages, DEBOUNCE between passes (and
-    /// after UNHANDLED for a line that is not urgent), the tick slack the debounce allows, and how
+    /// The receipts' minutes: DEBOUNCE between passes (and past an owed line's grace for one that
+    /// is not urgent), the tick slack the debounce allows, and how
     /// long a skip lasts. The routing table the check routes its lines by.
-    pub unhandled_min: i64,
     pub debounce_min: i64,
     pub tick_slack_min: i64,
     pub skip_max_min: i64,

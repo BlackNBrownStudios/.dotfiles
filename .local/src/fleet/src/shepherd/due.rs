@@ -19,6 +19,9 @@ use crate::clock::epoch_of;
 use crate::json::Value;
 use std::collections::HashSet;
 
+/// Minutes a session's nudge line waits after it was last nudged.
+const NUDGE_GAP_MIN: i64 = 60; // mechanism: one nudge an hour, so a session has time to act on the last
+
 /// `.owners | join(",")`, null members as "".
 fn owners(r: &Value) -> String {
     r.at("owners")
@@ -223,7 +226,7 @@ fn held_off(ctx: &Ctx, doc: &Doc) -> HashSet<String> {
             continue;
         }
         let at = nudged_at(&nudges, &sid);
-        if (at > 0 && now - at < ctx.nudge_gap_min * 60)
+        if (at > 0 && now - at < NUDGE_GAP_MIN * 60)
             || last_human_epoch(&sid, 1).is_some_and(|at| now - at < ctx.lease_min * 60)
         {
             held.insert(sid);

@@ -8,11 +8,11 @@
 //! tests/fixtures/settings-answers.jsonl (`.local/src/docs/settings.md`).
 //!
 //! An error comes back as its words; the caller adds its own name ([`say`]). The rest of the
-//! readers, and the writers of the history and the hook report, are in `ops`.
+//! readers, and the writer of the history, are in `ops`.
 
 mod ops;
 mod ordered;
-pub use ops::{agent_session, hook_report, live_rows, log, path_of_file, stale, AGENT_ENV};
+pub use ops::{agent_session, live_rows, log, path_of_file, stale, AGENT_ENV};
 
 use crate::{digits, truthy};
 use serde_json::Value;
@@ -772,7 +772,7 @@ mod tests {
       "settings": [
         {"key": "pace.WAKE_BUDGET", "type": "int", "min": 0, "max": 6, "conf": "pace", "who": "human"},
         {"key": "pace.SLACK", "type": "float", "conf": "pace"},
-        {"key": "runner.shepherd.FLEET_SHEPHERD_STUCK_MIN", "type": "int", "conf": "runner"},
+        {"key": "runner.shepherd.FLEET_SHEPHERD_DEBOUNCE_MIN", "type": "int", "conf": "runner"},
         {"key": "runner.shepherd.ENABLED", "type": "enum", "values": ["yes", "no"], "conf": "runner"},
         {"key": "classes.window_days", "type": "int", "min": 1, "max": 90, "conf": "classes"},
         {"key": "classes.bug.share", "type": "float", "conf": "classes", "path": "classes.bug.share"},
@@ -796,7 +796,7 @@ mod tests {
         w("pace.conf", "# why\nWAKE_BUDGET=3\nSLACK=\"0.5\"\n");
         w(
             "runners/shepherd.conf",
-            "FLEET_SHEPHERD_STUCK_MIN=30\nENABLED='no '\n",
+            "FLEET_SHEPHERD_DEBOUNCE_MIN=30\nENABLED='no '\n",
         );
         w(
             "classes.json",
@@ -836,7 +836,8 @@ mod tests {
         assert_eq!(s.get("pace.WAKE_BUDGET").unwrap(), "3");
         assert_eq!(s.get("pace.SLACK").unwrap(), "0.5");
         assert_eq!(
-            s.get("runner.shepherd.FLEET_SHEPHERD_STUCK_MIN").unwrap(),
+            s.get("runner.shepherd.FLEET_SHEPHERD_DEBOUNCE_MIN")
+                .unwrap(),
             "30"
         );
         assert_eq!(s.get("classes.window_days").unwrap(), "14");

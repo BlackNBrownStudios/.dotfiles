@@ -5,7 +5,7 @@ use super::Ctx;
 use crate::acct::accounts::env_set;
 use crate::kept::{Call, Ran};
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 /// A command's exit code (128 + the signal that killed it, 127 when it could not start) and its
@@ -247,21 +247,11 @@ pub fn age_secs(p: &Path) -> Option<i64> {
     Some(now() - at)
 }
 
-pub use agent_core::files::{append, touch};
+pub use agent_core::files::{append, replace, touch};
 
 /// The file's text, empty when it cannot be read.
 pub fn slurp(p: &Path) -> String {
     std::fs::read_to_string(p).unwrap_or_default()
-}
-
-/// Replace the file's text through `<file>.tmp`, so a reader never sees half of it.
-pub fn replace(p: &Path, body: &str) -> std::io::Result<()> {
-    let tmp = PathBuf::from(format!("{}.tmp", p.display()));
-    let r = std::fs::write(&tmp, body).and_then(|()| std::fs::rename(&tmp, p));
-    if r.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    r
 }
 
 /// `${out##*: }`: the text after its last `: `, all of it when it has none.

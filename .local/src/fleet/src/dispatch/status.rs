@@ -1,7 +1,7 @@
 //! status.sh's depth 1 reads over the runner state (plan P217): the count of passes whose
 //! row-state record failed to write and the page it makes, the full-fleet jam
 //! line, and the Stopped line of each held stage. What they read through stays bash glue: the stage
-//! registry and agent-hold (stage-hold.sh) and the fleet state document (live_counts).
+//! registry and agent-hold (stage-hold.sh); the fleet state document is live_sessions.rs.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! row-state-fail --file F --min M --why W  one more failed row-state write counted in F ({since, n, why}, a count older than M minutes starts over) (status.sh)
@@ -121,8 +121,7 @@ pub fn row_state_failing(kept: &str) -> Vec<String> {
     ]
 }
 
-/// stalled_full's line over live_counts' object (LIVE_JQ: {live, needs, working, dispatch,
-/// stalled}): the fleet holds `target` or more live sessions and more than half of its live dispatch
+/// stalled_full's line over live_counts' object (live_sessions.rs counts): the fleet holds `target` or more live sessions and more than half of its live dispatch
 /// sessions read STALLED; None else, and for no object (a document that was missing or stale).
 pub fn stalled_full(counts: &str, target: i64) -> Option<String> {
     let v = json::values(counts).into_iter().next()?;

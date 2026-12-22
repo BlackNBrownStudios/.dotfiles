@@ -139,7 +139,9 @@ impl Setting {
 
     /// The program an item event runs for its dispatch wake (item_event's --wake-lib).
     pub(super) fn wake_lib(&self) -> String {
-        self.lib("dispatch-wake.sh").to_string_lossy().into_owned()
+        self.lib(super::itemevent::WAKE_LIB)
+            .to_string_lossy()
+            .into_owned()
     }
 
     /// A tool beside this binary (`.local/bin/<name>`).

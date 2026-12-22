@@ -3,7 +3,8 @@
 use super::Inputs;
 use crate::hosts;
 use crate::json::{self, Value};
-use crate::session_outcomes::{lines, reads, workers};
+use crate::jsonl;
+use crate::session_outcomes::{reads, workers};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -125,7 +126,7 @@ impl Inputs {
                 ("transcript", Value::Str(path.clone())),
             ])
         }));
-        lines(&rows) + "\n"
+        jsonl::text(&rows) + "\n"
     }
 
     /// A `transcript-reads` line, kept.

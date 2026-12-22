@@ -20,6 +20,7 @@ pub const VERBS: &[(&str, Verb)] = &[
         lines(latest(None).and_then(|r| Ok(reads::report_lines(&r, &sig()?))))
     }),
     ("item-tier", item_tier),
+    ("record", crate::dispatch::record::verb),
     ("stopped", stopped),
     ("adopt-prs", crate::dispatch::adopt::verb),
     ("validate", crate::dispatch::validate::verb),
@@ -187,7 +188,7 @@ pub fn stopped_line(json: bool) -> Result<Option<String>, i32> {
         EX_CONFIG
     })?;
     let held = crate::proof::held(&crate::proof::Env::from_env(), "fleet-dispatch");
-    Ok(reads::stopped(
+    Ok(crate::stopped_line::stopped(
         held.as_deref(),
         crate::clock::now(),
         min,

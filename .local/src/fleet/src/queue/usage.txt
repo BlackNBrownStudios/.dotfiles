@@ -119,6 +119,7 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       --to with --slug: that one item follows its row to a new id, as store-sync's board driver renumbers a row two hosts both
       minted (ar-6517); the old id is the other host's row then, so it is not un-started either.
   set <slug> [--file <done item file>] <key=value>... | move <slug> <state> [--status ok|failed|cancelled] [--end <reason>] [--cause <cause>] [--why <text>] [--as done|duplicate|moot] [--ask <id>] [--if <state>]
+      set after= takes slugs and board row ids: the item stays in queued/ until each slug closed ok and each row is done; a dropped row, the item's own row or a cycle is refused
       set title= retitles an item, a done one too, on one line as add --title writes it
       set writes the slug's active item, else its newest finished one; --file names one finished item of the slug by its file
       (list --json's .file), so an older run of a reused slug takes its own fields (an end_reason written after a later run)
@@ -160,6 +161,7 @@ agent-queue - the one intake for agent work, and the only writer of its store.
   start <slug>   start a queued item's session now, through add's start guards (a low one, a desk wait or the dispatch hold keep it queued)
   ask-holds [<id>]   `<slug or row id><TAB><ask id><TAB><releasing options>` per active item, and per open board row gated
       #ask/<id>, held on an ask (that ask only, given one)
+  after-open <slug>   the first item or board row in the item's after: that is not finished; exit 1 when none is
   human-work <ask id> [--answer <a>]   each active item the human asked for (from: human, or #requested) that the ask, once
       answered (with <a>, given that answer), could take off the queue: its resume drops it or returns it with --drop or with
       no board row, or the ask names it, offers a cancel or drop option and <a> is one. agent-ask holds such an answer for the
@@ -177,7 +179,7 @@ agent-queue - the one intake for agent work, and the only writer of its store.
 Starts at add (a start event dispatch takes on its next kick, src/queue/events.rs; which adds: src/queue/writers.rs start_at_add): an urgent or high plan item, and, from
 the human at hand (caller_at_hand), an urgent oneshot and each queued phase of an urgent or high --plan.
 A held add waits in queued/ on its own after: and hold tags (src/queue/hold.rs), and dispatch starts it once they
-clear; only a wait on a board row (--after <row-id>) is filed as its board row carrying the gate, and
+clear; only an add that waits on a board row (--after <row-id>) is filed as its board row carrying the gate, and
 exits AQ_EX_HELD (src/queue/add.rs, writers.rs board_gates). A plan phase held on another phase goes to its row gated #after/ once
 both have rows (fleet-dispatch reap_held_rows). An item that closes ok pulls the rows
 gated #after/<its row> at once (a pull event, src/queue/moveverbs.rs pull_after). A low one, or a machine

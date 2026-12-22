@@ -687,8 +687,8 @@ EOF
   run "$SUBJECT" card sess-a
   assert_success
   assert_line --index 0 --partial 'title a (sess-a), proj, updated 2026-10-19 00:00:'
-  assert_line --index 0 --partial 'friction 3, $1, 1 of 1 PRs merged'
-  assert_line --index 2 '  Stages    WORKING 1h30, NEEDS 20m; phases ticked 1; nudges 2, escalations 1; peak context 150k'
+  assert_line --index 0 --partial 'friction 3, $1.00, 1 of 1 PRs merged'
+  assert_line --index 2 '  Stages    WORKING 1h30m, NEEDS 20m; phases ticked 1; nudges 2, escalations 1; peak context 150k'
   assert_line --index 4 '  Delivery  1 merged, 0 open, 0 closed unmerged, 0 reverted (#10); +25 -5 landed; CI 3 runs, 1 red before merge'
   assert_line --index 5 '  Friction  3 = 2 nudges + 1 CI reds before merge'
   assert_line --index 6 --partial '0 compactions (0 auto)'

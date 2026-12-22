@@ -7,7 +7,7 @@ setup() {
   load '../vendor/bats-assert/load'
   HOOK="$BATS_TEST_DIRNAME/../../.claude/hooks/pr-view-nudge.py"
   D="$BATS_TEST_TMPDIR"
-  export SETTINGS_REGISTRY="$BATS_TEST_DIRNAME/../fixtures/settings/settings.json" SETTINGS_OVERRIDES="$D/overrides" SETTINGS_HOOK_REPORT="$D/hook-report.jsonl"
+  export SETTINGS_REGISTRY="$BATS_TEST_DIRNAME/../fixtures/settings/settings.json" SETTINGS_OVERRIDES="$D/overrides"
 }
 
 # nudge COMMAND CHARS: what the hook adds for a Bash call whose stdout was CHARS characters
@@ -55,12 +55,7 @@ nudge() {
   assert_output --partial 'pr-view-nudge: '
 }
 
-@test "report mode logs the nudge and prints nothing; off prints nothing; a bad payload fails open" {
-  printf 'hook.pr-view-nudge.MODE|report||\n' > "$SETTINGS_OVERRIDES"
-  run nudge 'gh pr view 12 --json files' 9000
-  assert_output ''
-  run jq -r .hook "$SETTINGS_HOOK_REPORT"
-  assert_output pr-view-nudge
+@test "off prints nothing; a bad payload fails open" {
   printf 'hook.pr-view-nudge.MODE|off||\n' > "$SETTINGS_OVERRIDES"
   run nudge 'gh pr view 12 --json files' 9000
   assert_output ''
