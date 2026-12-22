@@ -432,7 +432,7 @@ triage_human() {
 # items, or by exit status closed and proving; items that cannot be read answer nothing, rc 1.
 cause_op() {
   bench_store "triage-cause-$1" --cause "$3" --trip "${4:-}" --route "${5:-}" --verdict "${6:-}" \
-    --now "$(now)" --after "$TRIAGE_WATCH_AFTER" --most "$TRIAGE_PROVES_MAX" <<<"$2"
+    --now "$(now)" --after "$TRIAGE_WATCH_AFTER" --most "$TRIAGE_PROVES_MAX" --window "$((TRIAGE_FIX_DAYS * 86400))" <<<"$2"
 }
 
 # watch_trip <key> -> the epoch a watch row's watch tripped at, on any route; nothing for any other

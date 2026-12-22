@@ -194,7 +194,7 @@ alert_setup() {
 }
 
 # 2026-12-22 (ar-10954): a job that runs every 10 days lost its failed fix from the 7 days read before the run that failed it.
-@test "triage: an alert that fires on past the TRIAGE_FIX_DAYS window counts its older tries, and a new firing start does not end a fix's hold to its CronJob's run" {
+@test "triage: an alert that fires on past the TRIAGE_FIX_DAYS window counts its older tries until a window past the last one's hold, and a new firing start does not end a fix's hold to its CronJob's run" {
   alert_setup
   local o="$TRIAGE_WATCH_STATE/alertmanager-fleet.out" cause
   at() { date -u -d "@$((T0 + $1))" +%FT%TZ; }
@@ -230,6 +230,12 @@ EOS
   assert_output 1
   run grep -cF -- "--since $(date -d "@$((T0 - 700000))" +%F)" "$SANDBOX/items.log"
   assert_output 0
+  # a window past that run its tries have aged out: a fresh first item, never a red with nothing queued or asked
+  : > "$PLOG"; fire -950400; fix -864000 -700000
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run cat "$PLOG"
+  assert_output --regexp "^--agent --project agent-runtime --tags red alert cause:$cause --raw "
   # an Alertmanager restart two days after the close gives the alert a new start: the fix is still held to its job's run
   : > "$PLOG"; fire -7200; fix -180000 432000
   run "$SUBJECT_TRIAGE" triage

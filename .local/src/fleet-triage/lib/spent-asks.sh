@@ -52,7 +52,7 @@ triage_watch_now() {
 # An ask agent-ask cannot show is kept, never posted twice. A post agent-ask routes instead of filing (an
 # action becomes a sheet row) keeps the id "ask <id> stands for it" names, so no pass routes it twice.
 triage_spent_ask() {
-  local id ask fam err q again
+  local id ask fam err q
   id=$(awk -F'\t' -v c="$1" '$1 == c && $3 != "" { print $3; exit }' "$TRIAGE_SPENT_FILE" 2>/dev/null)
   if [ -z "$id" ]; then
     id=$(awk -F'\t' -v c="$1" '$1 == c && $2 != "" { print $2; exit }' "$TRIAGE_HELD_FILE" 2>/dev/null)
@@ -65,7 +65,6 @@ triage_spent_ask() {
     # A red with no family of its own (red_family gave its cause hash) is named by its key, not the hash.
     q=${2#*: }
     if [ "$fam" = "$1" ]; then q="Red \"${q:0:56}\" needs"; else q="Reds of \"${fam:0:50}\" need"; fi
-    again="once the $TRIAGE_FIX_DAYS-day window ages out"; [[ "$2" != 'check(alert): '* ]] || again='only once the alert has a new firing start (it cleared and fired again, or Alertmanager restarted)'   # its tries count from its firing
     err=$(scratch_mktemp) || return 0
     # No session owns it: a triage run by hand from a session would otherwise tie it to that session.
     if [ -n "${8:-}" ]; then
@@ -75,7 +74,7 @@ triage_spent_ask() {
         --context "Red \"${2#*: }\" (a red is a check the fleet reads as failing, and triage in fleet-bench queues agent fix items for each) came back after $8 closes in $TRIAGE_FIX_DAYS days ($3), then after $6, its one root-cause item on $TRIAGE_ESCALATE_MODEL. Triage queues it no more items: each close is in the queue record (fleet-bench reds), and the owner's note is below.
 What $6 found: ${7:-nothing on its note}
 What the watch says now: $(triage_watch_now "$2")" \
-        --options "fix=the agent row this answer files changes the check itself (its bound, window or what it counts) or the cause $6 named, and says which on the row|wait=leave it red: triage asks no more, and its items start again $again|drop=the agent row this answer files retires the red (its watch or rule): it is not worth fixing" \
+        --options "fix=the agent row this answer files changes the check itself (its bound, window or what it counts) or the cause $6 named, and says which on the row|wait=leave it red: triage asks no more, and its items start again once its $TRIAGE_FIX_DAYS-day window ages out|drop=the agent row this answer files retires the red (its watch or rule): it is not worth fixing" \
         --recommend 'fix' --why "fixes keep merging and the red keeps returning, so the check or its cause is what is wrong" \
         "$q a call: it came back after $8 fixes and a root-cause pass. Fix the check, wait or drop?" 2>"$err" </dev/null | tail -n 1)
     else
@@ -84,7 +83,7 @@ What the watch says now: $(triage_watch_now "$2")" \
 capability: $5
 What $6 found: $7
 What the watch says now: $(triage_watch_now "$2")" \
-        --options "do=you take the $5 step $6 names; the agent row this answer files then checks the red cleared and fixes what is left|wait=leave it red: triage asks no more, and its fix items start again $again|drop=the agent row this answer files retires the red (its watch or check): it is not worth fixing" \
+        --options "do=you take the $5 step $6 names; the agent row this answer files then checks the red cleared and fixes what is left|wait=leave it red: triage asks no more, and its fix items start again once their $TRIAGE_FIX_DAYS-day window ages out|drop=the agent row this answer files retires the red (its watch or check): it is not worth fixing" \
         --recommend 'do' --why "$6 found the cause, and only you can take its step ($5)" \
         "$q a step only you can take ($5): do it, wait or drop?" 2>"$err" </dev/null | tail -n 1)
     fi

@@ -42,6 +42,8 @@ struct Cause {
     after: i64,
     /// TRIAGE_PROVES_MAX.
     most: i64,
+    /// TRIAGE_FIX_DAYS in seconds, 0 for tries that never age out.
+    window: i64,
 }
 
 impl Cause {
@@ -60,17 +62,50 @@ impl Cause {
                     && !text(i, "proves_at").is_empty())
     }
 
-    /// Whether a fix is still inside its patience: `after` (what a low red gets before it is filed, given to a merge to
+    /// When a closed fix's patience ends: `after` (what a low red gets before it is filed, given to a merge to
     /// deploy and age out of the probe's window) past its close or, when later, its proves_at: the time the probe can
     /// first read it, its fixer's or for a CronJob's alert the job's next run, which agent-queue stamps at the close
     /// (ar-10954). A proves_at counts at most `most` after the close (ar-4215) or, when later, until the CronJob's run the
     /// close stamped beside it (proves_run), since a daily job's run can end, and a weekly one start, past a day. A later
     /// trip does not end the hold: an Alertmanager restart gives each firing alert a new start (ar-10954).
-    fn settling(&self, i: &Value) -> bool {
+    fn holds_until(&self, i: &Value) -> i64 {
         let closed = at(i, "finished");
         let latest = at(i, "proves_run").max(closed + self.most);
         let proves = at(i, "proves_at").min(latest);
-        closed.max(proves) + self.after >= self.now
+        closed.max(proves) + self.after
+    }
+
+    fn settling(&self, i: &Value) -> bool {
+        self.holds_until(i) >= self.now
+    }
+
+    /// The cause's tries, oldest queued first: given the trip, the items queued at or after it, so each trip gets its own
+    /// TRIAGE_FIX_TRIES (ar-4064); else every item read. A trip's tries age out together, `window` past the end of the
+    /// last one's patience: counted from its close, a job that runs every 10 days would get a first try each run and
+    /// never an escalation, and never aged out, a spent alert would stay red with nothing queued or asked (ar-10954).
+    fn tried<'a>(&self, items: &[&'a Value]) -> Vec<&'a Value> {
+        let mut tries: Vec<_> = items.iter().copied().filter(|i| self.is_try(i)).collect();
+        tries.sort_by_key(|i| at(i, "queued"));
+        if self.trip.is_none() || self.window == 0 {
+            return tries;
+        }
+        let (mut first, mut ages_out) = (0, i64::MAX);
+        for (n, i) in tries.iter().enumerate() {
+            let queued = at(i, "queued");
+            let ends = match text(i, "state") {
+                "done" => self.holds_until(i).max(queued) + self.window,
+                _ => i64::MAX,
+            };
+            if n == 0 || queued > ages_out {
+                (first, ages_out) = (n, ends);
+            } else {
+                ages_out = ages_out.max(ends);
+            }
+        }
+        if self.now > ages_out {
+            first = tries.len();
+        }
+        tries.split_off(first)
     }
 
     /// Whether a fix closed after the verdict triage reads: that verdict predates the fix and says nothing of it, so the
@@ -87,8 +122,7 @@ impl Cause {
     /// -1 while one of the cause's `items` stands for it: queued, running or in review (its PR waits on a merge, and a
     /// second session would only repeat it); a fix settling or closed after the verdict; on an alert or owned route a try
     /// closed ok (a PR it merged fixed something beside the red; the watch re-pages on its own). Else how many tries the
-    /// cause had: given the trip, the items queued at or after it, so each trip gets its own TRIAGE_FIX_TRIES (ar-4064);
-    /// else every item in the TRIAGE_FIX_DAYS window.
+    /// cause had (tried).
     ///
     /// Every row triage reads is red now, so an item that closed cancelled or failed, or merged with its red still here
     /// on an agent route, did not hold. So did one closed with a PR it records no merge for: a red fix merges itself
@@ -104,7 +138,7 @@ impl Cause {
         if items.iter().any(|i| stands(i)) {
             return -1;
         }
-        items.iter().filter(|i| self.is_try(i)).count() as i64
+        self.tried(items).len() as i64
     }
 
     /// Whether a fix closed ok waits on its proves_at: one closed failed or cancelled claims no fix, merged or not.
@@ -141,6 +175,7 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
             "--now",
             "--after",
             "--most",
+            "--window",
         ],
     )?;
     let tag = format!("cause:{}", need(c, "--cause")?);
@@ -154,6 +189,7 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
         now: secs(c, "--now", crate::clock::now())?,
         after: secs(c, "--after", 0)?,
         most: secs(c, "--most", 0)?,
+        window: secs(c, "--window", 0)?,
     };
     let all = stdin_value()?;
     let mut items = Vec::new();
@@ -165,9 +201,7 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
     let yes = match what {
         "tries" => return print(&format!("{}\n", cause.tries(&items))).map(|()| true),
         "items" => {
-            items.retain(|i| cause.is_try(i));
-            items.sort_by_key(|i| at(i, "queued"));
-            let tries = Value::Arr(items.into_iter().cloned().collect());
+            let tries = Value::Arr(cause.tried(&items).into_iter().cloned().collect());
             return print(&(tries.to_json() + "\n")).map(|()| true);
         }
         "proving" => cause.proving(&items),
@@ -196,6 +230,7 @@ mod tests {
             now: NOW,
             after: 1800,
             most: 86400,
+            window: 0,
         }
     }
 
@@ -285,5 +320,43 @@ mod tests {
         };
         assert_eq!((trip(9000, false), trip(3600, false)), (1, 0));
         assert_eq!((trip(9000, true), trip(3600, true)), (-1, 0));
+    }
+
+    #[test]
+    fn a_trips_tries_age_out_together_a_window_past_the_last_ones_patience() {
+        const DAY: i64 = 86400;
+        let firing = Cause {
+            trip: Some(NOW - 60 * DAY),
+            window: 7 * DAY,
+            ..cause()
+        };
+        // An item closed that many days ago, its CronJob's run that many days ago.
+        let item = |closed_ago: i64, run: i64| {
+            let mut i = closed(closed_ago * DAY, "abc", Some(-run * DAY));
+            i.put("proves_run", Value::Str(utc_z(NOW - run * DAY)));
+            i
+        };
+        for (items, tries, why) in [
+            (vec![item(22, 12), item(12, 2)], 2, "a 10-day job's tries"),
+            (
+                vec![item(28, 18), item(18, 8)],
+                0,
+                "spent, then a quiet window",
+            ),
+            (
+                vec![item(28, 18), item(3, 2)],
+                1,
+                "a try after a quiet window",
+            ),
+            (
+                vec![item(20, 1), item(19, 18), item(5, 5)],
+                3,
+                "the longest hold counts",
+            ),
+        ] {
+            let items: Vec<_> = items.iter().collect();
+            assert_eq!(firing.tries(&items), tries, "{why}");
+            assert_eq!(firing.tried(&items).len() as i64, tries, "{why}");
+        }
     }
 }
