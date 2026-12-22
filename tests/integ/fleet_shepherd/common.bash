@@ -18,8 +18,9 @@ setup() {
   export FLEET_TOOL_STUBS="$SANDBOX/bin"
   # the pass pane waits on the text claude's `ready` states in the harness map (launch_ready)
   echo '{"harnesses": {"claude": {"ready": {"signal": "pane-text", "text": {"bypassPermissions": "bypass permissions on"}}}}}' > "$HOME/.config/agentctl/harnesses.json"
-  # `nudged` (fleet-shepherd say's ledger check) answers STUB_NUDGED: unset is a fact not yet nudged
-  stub fleet-sessions 'echo "$*" >> "$HOME/sessions.calls"; [ "$1" != nudged ] || [ -n "${STUB_NUDGED:-}" ]'
+  # The bench store the shepherd reads the findings from and writes a sweep's cancel to.
+  export FLEET_BENCH_DIR="$HOME/.agent/bench"
+  mkdir -p "$FLEET_BENCH_DIR"
   # The start of fleet-state.service (agent-core state refresh): it logs the start, runs $HOME/refresh.hook as the tick's
   # collect would see the fleet, and stamps the document generated the next second, as a tick started after the
   # caller's act (state refresh's since is the second after it); STUB_REFRESH_FAIL is a tick that wrote nothing.
@@ -36,8 +37,7 @@ if [ -n "${STUB_USAGE:-}" ]; then printf "%s" "$STUB_USAGE"; else printf "{\"ses
   # hub-core's figures: Only you (STUB_ONLY_YOU) and the Sessions card's Working part (STUB_WORKING, else the state document's WORKING rows, as the fixture's card), each "unread" for one hub could not give
   stub hub-figure 'case "$*" in "--fresh needs_only_you") v="${STUB_ONLY_YOU:-0}" ;; "--fresh sessions_working") v="${STUB_WORKING:-$(jq "[.sessions[] | select(.bucket == \"WORKING\")] | length" "$FLEET_STATE_FILE")}" ;; *) exit 2 ;; esac; [ "$v" = unread ] && exit 1; echo "$v"'
   stub watch-companion-loop 'case "$1" in tripped) printf "%b" "${STUB_TRIPPED:-}" ;; quarantined) printf "%b" "${STUB_QUARANTINED:-}" ;; esac'
-  stub fleet-bench '[ -z "${STUB_BENCH_FAIL:-}" ] || exit 1; if [ "$1" = requests ]; then printf "## Your requests\n\n- ci-cleanup, 1 of 3\n"; else printf "%b" "${STUB_FINDINGS:-}"; fi'
-  stub fleet-triage '[ -z "${STUB_BENCH_FAIL:-}" ] || exit 1; [ -n "${STUB_IMPROVE:-}" ] || exit 1; printf "%s\n" "$STUB_IMPROVE"'
+  stub fleet-triage '[ -n "${STUB_IMPROVE:-}" ] || exit 1; printf "%s\n" "$STUB_IMPROVE"'
   tmux_script 'echo "$*" >> "$HOME/tmux.calls"; [ -n "${STUB_TMUX_FAIL:-}" ] && [[ "$*" =~ $STUB_TMUX_FAIL ]] && exit 1
 case "$*" in
   *new-window*) echo %9 ;;
@@ -202,6 +202,12 @@ acct_row() {
     '{target:$t, pane:$p, activity:$a, account:$c, idle_min:0, bucket:"WORKING", nudged:false, escalated:false, labels:$l}'
 }
 
+# claims: what the ledger logged, `<kind> <sid>[ <fact>]` a line (nudge, close, close-released)
+claims() { jq -r '[.kind, .sid, .fact // empty] | join(" ")' "$FLEET_SHEPHERD_DIR/nudges.jsonl" 2>/dev/null || true; }
+
+# unmark <sid>: forget the session's nudge and what was logged, as if no pass had nudged it
+unmark() { rm -f "$FLEET_SHEPHERD_DIR/$1" "$FLEET_SHEPHERD_DIR/nudges.jsonl"; }
+
 # accts <main capped> <main week> <main 5h> [noroom]: claude-acct room --json, main's verdict capped
 # or not with those numbers beside it, alt with room and the pick (noroom: none either, no pick). limit_due reads the verdict,
 # so a number that disagrees with it moves nothing.
@@ -220,7 +226,7 @@ accts() {
 # [kind]", kind (the job's, ci_runner_job's) unity unless named. Every slot takes unity, light and
 # heavy, so only ci_runner_job says what a slot runs. The stub Prometheus keeps a runner when the
 # query's ci_runner_job kind matcher (if any) holds. gh answers a run's finished jobs with $STUB_JOBS
-# (one conclusion a line) and records every call; fleet-bench records what it is told.
+# (one conclusion a line) and records every call.
 runner() { jq -cn --arg n "$1" --arg e "$2" --arg b "$3" --arg r "$4" --arg k "$5" '{kind: $k, metric: {name: $n, state: "running", event: $e, branch: $b, url: "https://github.com/o/r/actions/runs/\($r)/job/1"}}'; }
 
 # paned <target> <bucket> <pane>: a session row whose fact does not name its target, so only the

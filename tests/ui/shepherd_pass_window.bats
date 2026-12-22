@@ -24,7 +24,6 @@ setup() {
   export AGENTCTL_NAME=shepherd-test AGENTCTL_STATE_DIR="$HOME/.local/state/agentctl"
   mkdir -p "$FLEET_SHEPHERD_DIR" "$HOME/.dotfiles"
   jq -n '{schema:1, main:[], sessions:[{target:"a", bucket:"STALLED", nudged:false, escalated:false, labels:[], fact:"f", close:{verdict:"after"}}]}' > "$FLEET_STATE_FILE"
-  stub fleet-sessions ':'
   # fleet-state.service's start (agent-core state refresh): the document, generated now
   stub state-refresh 'jq ".generated_epoch = (now | floor)" "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.r" && mv "$FLEET_STATE_FILE.r" "$FLEET_STATE_FILE"'
   export FLEET_STATE_REFRESH="$SANDBOX/bin/state-refresh"
@@ -32,7 +31,6 @@ setup() {
   stub agent-hold ':'
   stub agent-notify 'echo "$*" >> "$HOME/pages"'
   stub watch-companion-loop ':'
-  stub fleet-bench ':'
   export FLEET_TOOL_STUBS="$SANDBOX/bin"   # the shepherd runs claude-acct in its own process: the stub answers there too
   stub claude-acct 'case "$1" in
   room) [ -z "${STUB_NO_ROOM:-}" ] || { echo "claude-acct: no account has room; alt is the closest, 1 point over its weekly pace" >&2; exit 1; }

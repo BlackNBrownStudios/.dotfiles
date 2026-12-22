@@ -499,7 +499,6 @@ prom_q() {
 }
 STUB
   gh_script 'echo "$*" >> "$HOME/gh.calls"; case "$1" in api) printf "%b" "${STUB_JOBS:-}" ;; esac'
-  stub fleet-bench 'echo "$*" >> "$HOME/bench.calls"'
 }
 
 @test "sweep-cancel cancels a sweep that holds the pool and mostly fails, records it on the finding, and says who to tell" {
@@ -513,8 +512,8 @@ STUB
   assert_output 1
   run grep -x 'run cancel 42 -R o/r' "$HOME/gh.calls"
   assert_success
-  run cat "$HOME/bench.calls"
-  assert_output 'respond starved pool:unity @1700000000 shepherd cancelled https://github.com/o/r/actions/runs/42'
+  run jq -r '[.fact, .actor, .action, .ref] | join("|")' "$FLEET_BENCH_DIR/responses.jsonl"
+  assert_output 'starved pool:unity @1700000000|shepherd|cancelled|https://github.com/o/r/actions/runs/42'
   run grep -c 'cancelled sweep run 42 (sweep/frames)' "$FLEET_SHEPHERD_DIR/log.md"
   assert_output 1
 }
@@ -552,7 +551,7 @@ STUB
   assert_failure 1
   assert_output 'sweep-cancel: no sweep run holds most of pool unity'
   [ ! -e "$HOME/gh.calls" ]
-  [ ! -e "$HOME/bench.calls" ]
+  [ ! -e "$FLEET_BENCH_DIR/responses.jsonl" ]
 }
 
 @test "sweep-cancel: an unreadable exporter leaves the pool alone, and a fact that is not a starved pool is a usage error" {
@@ -926,7 +925,7 @@ prrow() { crow 1 WORKING keep "$(jq -c -n --argjson x "${1:-{\}}" \
   grep -q 'pr park: parked lab/1:1 on o/r#12' "$FLEET_SHEPHERD_DIR/log.md"
   refute_output --partial 'nudge'
   [ ! -s "$HOME/panel.calls" ]
-  ! grep -q '^mark ' "$HOME/sessions.calls"
+  assert_equal "$(claims)" ''
 }
 
 @test "pr park: a PR waiting in the landing lane (checks green, wait_min set) is parked on the PR the gate names, not nudged" {

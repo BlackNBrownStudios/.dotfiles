@@ -1,6 +1,6 @@
 //! fleet-bench's native verbs, registered in the front (`src/bin/fleet-bench.rs`): `canary` (P248),
 //! run by bench/canary_cmd, and the findings verbs (P243) `findings`, `health`, `loop` and `respond`,
-//! run over findings.rs, findings_text.rs, records.rs and watch.rs. The bash entry never sees them.
+//! run over bench_store, findings.rs, findings_text.rs, records.rs and watch.rs. The bash entry never sees them.
 //! The findings verbs read the settings the bash entry's globals held: `FLEET_BENCH_DIR` (else the
 //! bench store), `KPI_THRESHOLDS`, `TRIAGE_WATCHES`, `TRIAGE_WATCH_STATE`, `SENTINEL_QUARANTINE`,
 //! `HEALTH_MANIFEST_CMD` and `BENCH_NOW`.

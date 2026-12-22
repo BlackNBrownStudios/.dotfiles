@@ -378,15 +378,18 @@ WALK='3546209\t7\t38m\tbfs\tclaude\tunity-core-playground-agent-28\tunity-core-p
   refute_output --partial ' -r '
 }
 
-# finding <rule> <scope> <class> <epoch> <episode>: one row of `fleet-bench findings --json`
+# finding <rule> <scope> <class> <epoch> <episode>: one row of the bench store's findings.jsonl
 finding() {
   jq -cn --arg r "$1" --arg s "$2" --arg c "$3" --argjson t "$4" --argjson e "$5" \
     '{rule:$r, scope:$s, decision_class:$c, epoch:$t, episode:$e, conclusion:"c-\($r)", cost:"", fact:"\($r) \($s) @\($e)"}'
 }
 
+# found <row>...: the store holds these findings, read at epoch 1000
+found() { export BENCH_NOW=1000; printf '%s\n' "$@" > "$FLEET_BENCH_DIR/findings.jsonl"; }
+
 @test "a finding seen on two samples is due and leads the sessions, with the exact ledger call" {
   doc "[$(row a STALLED false false)]"
-  export STUB_FINDINGS="$(finding starved pool:unity human 200 100)\n"
+  found "$(finding starved pool:unity human 200 100)"
   run "$SH" due
   assert_success
   assert_line --index 0 'finding human: starved pool:unity: c-starved; then: fleet-sessions escalate finding-starved-pool:unity "starved pool:unity @100 human"'
@@ -395,7 +398,7 @@ finding() {
 
 @test "a finding on one sample, and a report-class finding, are not due" {
   doc "[]"
-  export STUB_FINDINGS="$(finding throughput-drop repo human 100 100)\n$(finding host-overload mac report 200 100)\n"
+  found "$(finding throughput-drop repo human 100 100)" "$(finding host-overload mac report 200 100)"
   run "$SH" due
   assert_failure
   assert_output ''
@@ -404,20 +407,23 @@ finding() {
 @test "a recorded finding is not due again, until it is promoted or recurs" {
   doc "[]"
   printf 'escalated: starved pool @100 shepherd\n' > "$FLEET_SHEPHERD_DIR/finding-starved-pool"
-  STUB_FINDINGS="$(finding starved pool shepherd 200 100)\n" run "$SH" due
+  found "$(finding starved pool shepherd 200 100)"
+  run "$SH" due
   assert_failure
-  STUB_FINDINGS="$(finding starved pool human 300 100)\n" run "$SH" due
+  found "$(finding starved pool human 300 100)"
+  run "$SH" due
   assert_output --partial 'finding human: starved pool'
-  STUB_FINDINGS="$(finding starved pool shepherd 900 800)\n" run "$SH" due
+  found "$(finding starved pool shepherd 900 800)"
+  run "$SH" due
   assert_output --partial 'finding shepherd: starved pool'
 }
 
 @test "findings that cannot be read say so, instead of reading as none" {
   doc "[]"
-  STUB_BENCH_FAIL=1 STUB_IMPROVE='{"kpi":"revert_rate","value":0.25,"threshold":0.1,"bound":"max","last":null}' run "$SH" due
+  found 'not json'
+  run "$SH" due
   assert_success
   assert_output --partial 'fleet-bench findings unreadable'
-  refute_output --partial 'improve:'
 }
 
 @test "the KPI improve picks is one line after the sessions, with no value in it, so its key holds while the number moves" {

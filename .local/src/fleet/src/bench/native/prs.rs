@@ -1,7 +1,8 @@
 //! fleet-bench's prs verb (once lib/review.sh): the fleet's open PRs and pushed branches, classed
 //! by `bench::prs`. This gathers what it reads: GitHub's open PRs by one GraphQL search, every open
 //! PR of the Forgejo repos from the PR store, the pushed branches of each project-map checkout, the
-//! off and hidden projects, the live queue items, and each unread PR's own mergeable read.
+//! off and hidden projects, the live queue items, and each unread PR's own mergeable read. A good read
+//! is also written to the bench store (bench_store::prs), where dispatch's adopt-prs reads it.
 //!
 //! Scope: GitHub PRs authored by the login gh runs as (every fleet session's), plus every open PR of
 //! the Forgejo repos `schedules-sync repos` lists (gh sees none of them: home-config's 20 open PRs, 11

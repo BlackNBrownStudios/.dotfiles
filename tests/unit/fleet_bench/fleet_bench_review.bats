@@ -723,6 +723,8 @@ lane_fixture() {
   [ "$(jq -c '[.prs[] | [.ref, .class]]' <<<"$output")" = \
     '[["o/r#1","stranded"],["o/r#2","stranded"],["o/r#3","none"],["o/r#4","blocked"],["o/r#5","none"],["o/r#6","blocked"],["o/r#7","none"],["o/r#8","aged"],["o/r#9","aged"],["o/r#10","none"],["o/r#11","none"],["o/r#12","blocked"]]' ]
   [ "$(jq -c '.prs[] | select(.ref == "o/r#11") | .owner' <<<"$output")" = '{"slug":"g","state":"running"}' ]
+  # the read is also the bench store's report, which dispatch's adopt-prs acts on
+  assert_equal "$(jq -c '.prs' "$FLEET_BENCH_DIR/prs.json")" "$(jq -c '.prs' <<<"$output")"
   run "$SUBJECT" prs
   assert_success
   assert_line --partial 'open PRs: 12,'
