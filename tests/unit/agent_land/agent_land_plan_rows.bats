@@ -19,6 +19,25 @@ load 'common'
 EOF
 }
 
+@test "--plan on an item that names none leaves the plan kept for its row alone; with no --plan the close ticks that one (ar-11443)" {
+  local own="$HOME/.agent/plans/_live/ar-7074.md"
+  mkdir -p "${own%/*}"
+  printf '%s\n' '# later work' '' '## Phases' '' '- [ ] 1. later' >"$own"
+  item hand 'board:dotfiles:ar-7074' agent
+  run "$LAND" 42 --item hand --plan "$PLAN" --phase "6. agent-land"
+  assert_success
+  assert_line 'plan: ticked "6. agent-land"'
+  run tail -n 1 "$own"
+  assert_output '- [ ] 1. later'
+  # NEGATIVE CONTROL: a landing that names no plan has the close tick it.
+  item bare 'board:dotfiles:ar-7074' agent
+  printf 'OPEN\n' >"$NOTES_FIXTURE/state"
+  run "$LAND" 43 --item bare
+  assert_success
+  run tail -n 1 "$own"
+  assert_output --partial '- [x] 1. later ('
+}
+
 @test "the plan's rows: close with the PR's proof on its last phase only, each on its own board and lane" {
   printf '%s\n' '# plan' 'epic: ar-1' 'rows: ucp-134, AR-9 zz-77' '' '## Phases' '' '- [ ] 1. first' '- [ ] 2. last' >"$PLAN"
   jq -n '{rows: [{profile: "bnb", project: "game", owner: "human", id: "ucp-134", state: "open"},

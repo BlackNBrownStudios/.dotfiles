@@ -2,7 +2,7 @@
 //! (the bash `landed_phase_rows`, `plan_landed`), the board rows that stand for a plan's phases
 //! (`plan_phase_rows`), and the `plan-drift` check that an open box has a landed item.
 
-use super::{owners, plan, store};
+use super::{closerows, owners, plan, store};
 use crate::json::{self, Value};
 use crate::plans;
 use std::collections::HashMap;
@@ -85,7 +85,7 @@ pub(super) struct Landed {
 /// first body line, then each later line opening `Phase N`).
 pub(super) struct Rec {
     pub slug: String,
-    /// The item's `row:`, `<board>:<key>`.
+    /// The item's board row, `<board>:<key>` (closerows::row_of).
     pub row: String,
     pub plan: String,
     phases: String,
@@ -136,7 +136,7 @@ pub(super) fn record(text: &str) -> Option<Rec> {
     }
     Some(Rec {
         slug: get("slug"),
-        row: get("row"),
+        row: closerows::row_of(&get("row"), &get("from")).to_string(),
         plan: get("plan"),
         phases: get("phases"),
         keys: get("phase_keys"),

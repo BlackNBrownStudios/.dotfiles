@@ -88,7 +88,7 @@ done_item() {
   hand_close() {
     printf 'slug: %s\nproject: game\nmode: oneshot\nfrom: board:game:%s\npr: BNB/x#1\nmerged: 0123abcd\n---\nfix it\n' \
       "$1" "$2" > "$AGENT_QUEUE_DIR/running/20261208-100000-$1.md"
-    agent-queue move "$1" "done" --status ok
+    agent-queue move "$1" "done" --status ok "${@:3}"
   }
   printf '%s\n' '# work' '' '## Phases' '' '- [ ] 1. only phase' > "$live/ar-7074.md"
   run hand_close c-one ar-7074
@@ -101,6 +101,12 @@ done_item() {
   assert_success
   run grep -c '^- \[ \]' "$live/ar-7075.md"
   assert_output 2
+  # A close whose caller ticks another plan (agent-land --plan) leaves the row's own plan alone.
+  printf '%s\n' '# later work' '' '## Phases' '' '- [ ] 1. later' > "$live/ar-7076.md"
+  run hand_close c-three ar-7076 --plan "$live/ar-7074.md"
+  assert_success
+  run cat "$live/ar-7076.md"
+  assert_line '- [ ] 1. later'
 }
 
 @test "a deferred box is no drift, and a plan file gone is none either" {

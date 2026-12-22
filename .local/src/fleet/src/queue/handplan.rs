@@ -209,6 +209,19 @@ mod tests {
     }
 
     #[test]
+    fn an_item_promoted_from_a_board_row_has_its_row_in_from() {
+        let s = Scratch::new("handplan-from");
+        write(
+            &s.0.join("_live/ar-7074.md"),
+            &plan_text("x", "- [ ] 1. a\n"),
+        );
+        let text = item(LANDED).replace("row: agent-runtime:", "from: board:agent-runtime:");
+        assert_eq!(named(&s, &text).as_deref(), Some("ar-7074.md"));
+        let asked = text.replace("from: board:", "from: ask:");
+        assert_eq!(named(&s, &asked), None, "an ask names no row");
+    }
+
+    #[test]
     fn an_approved_plan_whose_title_opens_with_the_row_is_found_and_no_other() {
         let s = Scratch::new("handplan-title");
         let draft = s.0.join("_live/draft.md");
