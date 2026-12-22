@@ -19,6 +19,7 @@ use super::hold::{self, Eval, World, ROW_DROPPED};
 use super::itemevent::{self, chain_event, Event};
 use super::moveverbs::{fatal, op_call, owned, stamp_outcome, world, Ends};
 use super::owners::{self, Ask};
+use super::ownstamps::stamp_own_run;
 use super::setverbs::{env, exclusive, find, set_header, transition, who};
 use super::{reads, store};
 use crate::clock;
@@ -395,6 +396,7 @@ pub(super) fn close(s: &Setting, f: &Path, c: &Close) -> Result<(), i32> {
     if !kv.is_empty() {
         set_header(f, &kv)?;
     }
+    stamp_own_run(f)?;
     stamp_outcome(s, &fs, &Ends::read(s)?)?;
     let day = clock::local_day(clock::now());
     let dest = store::move_to(&s.dir, f, "done", &day)

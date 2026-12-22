@@ -1,6 +1,7 @@
 //! `own-stamps FILE SID`: what agent-queue's own claim stamps on an item (handverbs.rs claim),
 //! as `key value` words for fm_set on one line, empty for none.
 
+use super::setverbs::{env, set_header};
 use super::{addops, store};
 use crate::call::Call;
 use std::path::Path;
@@ -36,6 +37,30 @@ pub(super) fn own_stamps(file: &Path, sid: &str) -> Vec<String> {
         .filter(|(_, v)| !v.is_empty())
         .flat_map(|(k, v)| [k.to_string(), v])
         .collect()
+}
+
+/// The item's own dispatched run, closing or moving item FILE, goes on its `sessions:`. Dispatch claims that
+/// id only after the pane is open, on its own clone, so a run that closes its item first (ar-11269) would
+/// leave a copy naming no session: `show --sid` would exit 3 and 91-item-open would block the Stop. The run
+/// is the caller with AGENT_QUEUE_ITEM naming the item and AGENT_QUEUE_SID its own id; a claude started from
+/// that pane inherits both under another CLAUDE_CODE_SESSION_ID and is not stamped.
+pub(super) fn stamp_own_run(file: &Path) -> Result<(), i32> {
+    let (sid, caller) = (env("AGENT_QUEUE_SID"), env("CLAUDE_CODE_SESSION_ID"));
+    let slug = store::field(file, "slug");
+    if sid.is_empty()
+        || env("AGENT_QUEUE_ITEM") != slug
+        || !(caller.is_empty() || caller == sid)
+        || store::names_sid(file, &sid)
+    {
+        return Ok(());
+    }
+    add_session(file, &sid)
+}
+
+/// Session `sid` at the end of item FILE's `sessions:`.
+pub(super) fn add_session(file: &Path, sid: &str) -> Result<(), i32> {
+    let all = format!("{} {sid}", store::field(file, "sessions"));
+    set_header(file, &[("sessions", all.trim_start())])
 }
 
 #[cfg(test)]
