@@ -7,6 +7,10 @@ use crate::table::{Row, Val};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+/// The `from` of a dropped capture line; like the outbox's, it has no owner. The page's Restore
+/// runs `<from>-restore` for it.
+const CAPTURES: &str = "captures";
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Line {
     pub from: String,
@@ -97,14 +101,17 @@ fn append(
 
 pub fn read(runner: &dyn Runner) -> Gathered {
     let mut g = Gathered::default();
-    append(
-        &mut g,
-        runner,
-        &["notes", "outbox", "dropped", "--json"],
-        "outbox",
-        "",
-        None,
-    );
+    // The stores with no project: the outbox, and the dated captures behind `notes inbox`.
+    for (noun, from) in [("outbox", "outbox"), ("inbox", CAPTURES)] {
+        append(
+            &mut g,
+            runner,
+            &["notes", noun, "dropped", "--json"],
+            from,
+            "",
+            None,
+        );
+    }
     let argv = &["notes", "board", "--json"];
     match run(runner, argv).and_then(|s| json::<Board>(argv, &s)) {
         Ok(board) => {
@@ -170,8 +177,17 @@ mod tests {
         };
         let got = read(&f);
         assert!(got.errors.is_empty());
-        assert_eq!(got.rows.len(), 3);
-        assert_eq!(f.calls.borrow().len(), 4);
+        assert_eq!(got.rows.len(), 4);
+        assert_eq!(f.calls.borrow().len(), 5);
+        assert!(f.calls.borrow().contains(
+            &["notes", "inbox", "dropped", "--json"]
+                .map(String::from)
+                .to_vec()
+        ));
+        assert!(got
+            .rows
+            .iter()
+            .any(|r| r.from == "captures" && r.owner.is_none() && r.profile.is_empty()));
         assert!(got
             .rows
             .iter()
@@ -189,7 +205,7 @@ mod tests {
             broken: true,
         };
         let got = read(&f);
-        assert_eq!(got.rows.len(), 2);
+        assert_eq!(got.rows.len(), 3);
         assert_eq!(got.errors.len(), 1);
         assert!(got.errors[0]
             .full()
