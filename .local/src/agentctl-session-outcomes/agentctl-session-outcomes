@@ -20,7 +20,8 @@
 # again, so a fixed detector reaches sessions already past their final observation. Lib + field meanings:
 # ~/.local/lib/session-outcomes.sh. A headless session (`claude -p`, a runner) files under
 # project `_runner` with no corrections: nobody is there to correct it, so a lesson it
-# writes is its job, not a redirect. Its `agent` is the runner calls.jsonl names for it. Every run ends with `langfuse`: rows observed since the
+# writes is its job, not a redirect. Its `agent` is the runner calls.jsonl (or a rotation of it) names for it, kept once written,
+# and where the usage store has no price its cost_usd is those calls'. Every run ends with `langfuse`: rows observed since the
 # last push go to Langfuse as session scores (so_langfuse_events), so its trace view filters
 # by them, and each judge verdict that names its call goes as a score on that call's session
 # (judge.sh, its own mark). URL: SO_LF_URL (the private runner conf sets it). Key: the file
@@ -231,11 +232,26 @@ cmd_run_bench() {
       | from_entries' "$work/bench.jsonl" > "$work/bench.json" 2>/dev/null \
     || { printf '{}' > "$work/bench.json"; bench_note="; fleet-bench stats unreadable"; }
 
-  # Which runner a headless session was: calls.jsonl names the agent of every call that
-  # went through agentctl-run, keyed by its session id. A session with no call line (a
-  # runner still outside the contract) keeps agent null.
-  jq -cn '[inputs | select(.session_id and .agent) | {key: .session_id, value: .agent}] | from_entries' \
-    "$AGENTCTL_CALLS" > "$work/agents.json" 2>/dev/null || printf '{}' > "$work/agents.json"
+  cmd_run_calls "$work"
+}
+
+# cmd_run_calls WORK - which runner a headless session was and what its calls cost, per due session id, into WORK/agents.json.
+# calls.jsonl names the agent of every call that went through agentctl-run. The ledger rotates, so its rotations are read
+# too, and a row written before keeps the name and price it had: a session observed again can outlive its lines (or run
+# on a machine whose ledger never held it). A session with neither (a runner still outside the contract) keeps agent null.
+cmd_run_calls() {
+  local work="$1" f
+  local ledger=()
+  for f in "$AGENTCTL_CALLS"*; do [ -e "$f" ] && ledger+=("$f"); done
+  jq -cn --slurpfile due "$work/due.jsonl" '($due | map({key: .session_id, value: true}) | from_entries) as $d
+      | [inputs | .session_id as $s | select(.agent and ($d | has($s))) | {key: $s, value: {agent, cost_usd}}]
+      | from_entries' "$work/seen.jsonl" > "$work/kept.json" || die_stalled "could not read the rows already written"
+  { [ "${#ledger[@]}" -eq 0 ] || zcat -f -- "${ledger[@]}"; } \
+    | jq -cnR --slurpfile kept "$work/kept.json" '
+        $kept[0] + (reduce (inputs | fromjson? | objects | select(.session_id and .agent)) as $c ({};
+          .[$c.session_id] |= {agent: $c.agent, cost_usd: (if $c.cost_usd then (.cost_usd // 0) + $c.cost_usd else .cost_usd end)})
+          | with_entries(.value.cost_usd //= $kept[0][.key].cost_usd))' > "$work/agents.json" \
+    || { cp "$work/kept.json" "$work/agents.json"; bench_note="$bench_note; call ledger unreadable"; }
 }
 
 # cmd_run_line_prs_jq - the first half of a line's jq program: its PRs (state, rework, project) and its project.
@@ -279,7 +295,7 @@ cmd_run_line_row_jq() {
           items: ($row.items // []),
           class: ($row.class // null),
           system: ($row.system // null),
-          agent: (if $runner then ($agents[0][$row.session_id] // null) else null end),
+          agent: (if $runner then ($agents[0][$row.session_id].agent // null) else null end),
           title: ($row.title // $row.first_prompt // ""),
           updated: ($row.updated | todate),
           updated_epoch: $row.updated,
@@ -287,9 +303,10 @@ cmd_run_line_row_jq() {
           final: $row.final,
           transcript: ($m != null),
           edits: $row.edits,
-          cost_usd: ($row.cost_usd // null),
+          # a runner session the usage store has no price for takes its calls' from the ledger
+          cost_usd: ($row.cost_usd // (if $runner then $agents[0][$row.session_id].cost_usd else null end)),
           cost_by_model: ($row.cost_by_model // null),
-          cost_src: ($row.cost_src // null),
+          cost_src: ($row.cost_src // (if $runner and $row.cost_usd == null and $agents[0][$row.session_id].cost_usd then "harness" else null end)),
           models: ($row.models // null),
           account: ($row.account // ($row.transcript // "" | capture("/\\.(?<a>claude[^/]*)/projects/").a) // null),
           effort: ($row.effort // null),

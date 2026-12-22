@@ -1,10 +1,11 @@
 //! The models report's ops, over what kpi.sh's models_json gathers:
 //!
 //! - `models-json --now EPOCH --days N --escape-days N --qday EPOCH --eday EPOCH --by LIST
-//!   --run-types FILE --items FILE --outcomes FILE --lane-log FILE --voids FILE --ci FILE
+//!   --run-types FILE --items FILE --outcomes FILE --calls FILE --lane-log FILE --voids FILE --ci FILE
 //!   --sessions FILE [--moved JSON]`: models_json's object, compact. items are models_items' cut,
 //!   one JSON value a line, each tagged `canary` by the caller (a mode's `item_match` is jq), then
-//!   `{"ok":true}`, whose absence fails the op (the cut died); outcomes outcomes_latest's rows, one
+//!   `{"ok":true}`, whose absence fails the op (the cut died); calls is models_calls' cut of the
+//!   runner call ledger, ended the same way; outcomes outcomes_latest's rows, one
 //!   per session; sessions source_attr's `.sessions`; `--moved` ci_moved's map; a lane log, voids
 //!   or CI file that cannot be read has no rows.
 //! - `models-table --by LIST`: the rows of models_section's table, from that object on stdin.
@@ -23,6 +24,7 @@
 use super::{flags_only, moved, need, print, stdin_value, text_of, whole, Fail};
 use crate::bench::{board, live, models, unrecorded};
 use crate::call::Call;
+use crate::clock::epoch;
 use crate::json::{self, Value};
 use crate::runtypes::RunTypes;
 use std::collections::HashSet;
@@ -97,21 +99,22 @@ fn first_or_empty(c: &Call, flag: &str) -> Result<Value, Fail> {
     Ok(if v.truthy() { v } else { Value::Obj(vec![]) })
 }
 
-/// models_items' cut: its items, once its `{"ok":true}` last line says the cut exited 0.
-fn cut_items(c: &Call) -> Result<Vec<Value>, Fail> {
-    let mut items = board::values(Path::new(need(c, "--items")?)).map_err(Fail::Read)?;
+/// A bash cut's rows, once its `{"ok":true}` last line says the cut exited 0.
+fn cut_rows(c: &Call, flag: &str, what: &str) -> Result<Vec<Value>, Fail> {
+    let mut items = board::values(Path::new(need(c, flag)?)).map_err(Fail::Read)?;
     let ok = Value::Obj(vec![("ok".into(), Value::Bool(true))]);
     if items.last() != Some(&ok) {
-        return Err(Fail::Read("models: the queue item cut failed".into()));
+        return Err(Fail::Read(format!("models: the {what} cut failed")));
     }
     items.pop();
     Ok(items)
 }
 
-/// outcomes_latest's rows as `{session_id: row}`, kept to the sessions `items` name. The rows are
-/// read a line at a time and a row no item names is dropped as it is parsed, as the jq read them
+/// outcomes_latest's rows as `{session_id: row}`, kept to the sessions `items` name and, given
+/// `runners`, to the runner rows updated since it. The rows are
+/// read a line at a time and any other row is dropped as it is parsed, as the jq read them
 /// with `inputs`, so memory follows the window and not the store (ar-9434).
-fn named_outcomes(c: &Call, items: &[Value]) -> Result<Value, Fail> {
+fn named_outcomes(c: &Call, items: &[Value], runners: Option<i64>) -> Result<Value, Fail> {
     let named: HashSet<&str> = items.iter().flat_map(crate::bench::items::sids).collect();
     let f = need(c, "--outcomes")?;
     let file = std::fs::File::open(f).map_err(|e| Fail::Read(format!("{f}: {e}")))?;
@@ -121,7 +124,18 @@ fn named_outcomes(c: &Call, items: &[Value]) -> Result<Value, Fail> {
         // jq reads a bad byte as U+FFFD; so does this.
         for r in json::stream(&String::from_utf8_lossy(&line)) {
             let (r, _) = r.map_err(|_| Fail::Read(format!("{f}: not JSON")))?;
-            let Some(s) = r.at("session_id").as_str().filter(|s| named.contains(s)) else {
+            let runner = runners.is_some_and(|since| {
+                r.at("agent").truthy()
+                    && r.at("updated")
+                        .as_str()
+                        .and_then(epoch)
+                        .is_some_and(|e| e >= since)
+            });
+            let Some(s) = r
+                .at("session_id")
+                .as_str()
+                .filter(|s| runner || named.contains(s))
+            else {
                 continue;
             };
             kept.push((s.to_string(), r));
@@ -144,6 +158,7 @@ fn json_op(c: &Call) -> Result<(), Fail> {
             "--run-types",
             "--items",
             "--outcomes",
+            "--calls",
             "--lane-log",
             "--voids",
             "--ci",
@@ -158,8 +173,13 @@ fn json_op(c: &Call) -> Result<(), Fail> {
             .ok_or_else(|| format!("{}: {flag} is a number", c.op))
     };
     let (days, escape_days) = (num("--days")?, num("--escape-days")?);
-    let items = cut_items(c)?;
-    let outcomes = named_outcomes(c, &items)?;
+    let items = cut_rows(c, "--items", "queue item")?;
+    let calls = cut_rows(c, "--calls", "call ledger")?;
+    let by = c.flag("--by").unwrap_or("");
+    let now: i64 = whole(c, "--now")?;
+    let since = now - (days.as_f64().unwrap_or(0.0) as i64) * 86400;
+    let roles = by.split(',').any(|b| b == "role");
+    let outcomes = named_outcomes(c, &items, roles.then_some(since))?;
     let sessions = first_or_empty(c, "--sessions")?;
     let (lane_log, voids) = (
         text_or_empty(c, "--lane-log")?,
@@ -171,13 +191,14 @@ fn json_op(c: &Call) -> Result<(), Fail> {
         rt: &rt,
         items: &items,
         outcomes: &outcomes,
+        calls: &calls,
         lane_log: &lane_log,
         voids: &voids,
         ci: &ci,
         moved: &mv,
         sessions: &sessions,
-        by: c.flag("--by").unwrap_or(""),
-        now: whole(c, "--now")?,
+        by,
+        now,
         days: &days,
         escape_days: &escape_days,
         qday: whole(c, "--qday")?,

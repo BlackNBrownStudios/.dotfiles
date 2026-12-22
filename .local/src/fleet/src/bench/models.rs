@@ -1,5 +1,5 @@
-//! fleet-bench models (lib/kpi.sh models_json): the queue items finished in the window and the
-//! model-lane runs, joined to the sessions' outcomes, as one row per model, run type and (by
+//! fleet-bench models (lib/kpi.sh models_json): the queue items finished in the window, the
+//! model-lane runs and (split by role) the runner calls, joined to the sessions' outcomes, as one row per model, run type and (by
 //! --by) class, role or lane; and the tables the scorecard cuts from those rows (models_section,
 //! trainee_section). Each prints what the jq it replaced printed, byte for byte.
 //!
@@ -457,6 +457,8 @@ pub struct Inputs<'a> {
     pub items: &'a [Value],
     /// outcomes_latest's `{session_id: row}`.
     pub outcomes: &'a Value,
+    /// models_calls' cut of the runner call ledger; empty unless split by role.
+    pub calls: &'a [Value],
     /// model-lane's run log and its voids, as written.
     pub lane_log: &'a str,
     pub voids: &'a str,
@@ -527,6 +529,55 @@ fn run_rows<'a>(
             }
         })
         .collect()
+}
+
+/// A pair's runner calls in the window: how many, and what the priced ones cost.
+#[derive(Default)]
+struct Runner {
+    runs: usize,
+    usd: Option<f64>,
+}
+
+/// Each runner call of the window under its conf name, which is its role (roles.md rule 1): a line
+/// of this machine's call ledger, and an outcome row naming a runner whose session no line holds
+/// (a call made on another machine).
+fn runner_calls(ctx: &Ctx, i: &Inputs, since: i64) -> BTreeMap<Pair, Runner> {
+    let mut out: BTreeMap<Pair, Runner> = BTreeMap::new();
+    let mut add = |v: &Value, at: &str, model: Option<String>| {
+        let Some(agent) = v.at("agent").as_str().filter(|s| !s.is_empty()) else {
+            return;
+        };
+        if v.at(at).as_str().and_then(epoch).is_none_or(|e| e < since) {
+            return;
+        }
+        let key = (
+            Some(model.map_or_else(|| "unrecorded".to_string(), |m| alias(&m))),
+            ctx.rt.of(v.at("harness")).to_string(),
+            None,
+            Some(agent.to_string()),
+            ctx.ln.then(|| "unrouted".to_string()),
+        );
+        let r = out.entry(key).or_default();
+        r.runs += 1;
+        if let Some(u) = v.at("cost_usd").as_f64() {
+            *r.usd.get_or_insert(0.0) += u;
+        }
+    };
+    for c in i.calls {
+        let model = c.at("model").as_str().filter(|m| !m.is_empty());
+        add(c, "at", model.map(String::from));
+    }
+    let logged: HashSet<&str> = i
+        .calls
+        .iter()
+        .filter_map(|c| c.at("session_id").as_str())
+        .collect();
+    if let Value::Obj(rows) = i.outcomes {
+        for (sid, row) in rows.iter().filter(|(s, _)| !logged.contains(s.as_str())) {
+            add(row, "updated", ctx.spent_most(&[sid]));
+        }
+    }
+    out
 }
 
 /// `$firsts`: the first rated run of each item on any pair (eval lane left out), so an item a
@@ -625,7 +676,15 @@ pub fn models_json(i: &Inputs) -> Result<Value, String> {
     let rs = run_rows(i, &runs, &voided(i.voids), &irole, since);
     let firsts = first_rated(&rs);
     let both: Vec<&It> = done.iter().chain(&ret).copied().collect();
+    let runners = if ctx.rl && !ctx.cl {
+        runner_calls(&ctx, i, since)
+    } else {
+        BTreeMap::new()
+    };
+    let mut pairs = pair_set(&ctx, &both, &rs);
+    pairs.extend(runners.keys().cloned());
     let cells = Cells {
+        runners: &runners,
         done: &done,
         ret: &ret,
         elanded: &elanded,
@@ -633,7 +692,7 @@ pub fn models_json(i: &Inputs) -> Result<Value, String> {
         firsts: &firsts,
     };
     let mut models = Vec::new();
-    for p in &pair_set(&ctx, &both, &rs) {
+    for p in &pairs {
         models.push(row(&ctx, p, &cells)?);
     }
     Ok(Value::Obj(vec![
@@ -649,6 +708,7 @@ struct Cells<'a, 'b> {
     elanded: &'b [&'a It<'a>],
     rs: &'b [Run<'a>],
     firsts: &'b [&'b Run<'a>],
+    runners: &'b BTreeMap<Pair, Runner>,
 }
 
 fn nf(x: usize) -> f64 {
@@ -663,7 +723,7 @@ fn row(ctx: &Ctx, p: &Pair, c: &Cells) -> Result<Value, String> {
     let li: Vec<&It> = it.iter().filter(|x| is_landed(x.v)).copied().collect();
     let mut o = item_fields(ctx, p, c, &ia, &it, &li);
     o.extend(run_fields(ctx, p, c));
-    o.extend(cost_fields(ctx, h, &ia, &it)?);
+    o.extend(cost_fields(ctx, h, &ia, &it, c.runners.get(p))?);
     o.extend(ci_fields(ctx, &li));
     o.extend(points_fields(ctx, h, &li));
     escape_fields(&mut o, ctx, p, c);
@@ -706,7 +766,7 @@ fn item_fields(ctx: &Ctx, p: &Pair, c: &Cells, ia: &[&It], it: &[&It], li: &[&It
     ]
 }
 
-/// The pair's model-lane runs, `runs` to `first_attempt_ci`.
+/// The pair's model-lane runs, `runs` to `first_attempt_ci`; `runs` also counts its runner calls.
 fn run_fields(ctx: &Ctx, p: &Pair, c: &Cells) -> Obj {
     let mine = |x: &&Run| {
         !ctx.cl
@@ -727,7 +787,10 @@ fn run_fields(ctx: &Ctx, p: &Pair, c: &Cells) -> Obj {
         .filter(|x| x.v.at("outcome").as_str() == Some("ok"))
         .count();
     vec![
-        ("runs".into(), count(r.len())),
+        (
+            "runs".into(),
+            count(r.len() + c.runners.get(p).map_or(0, |x| x.runs)),
+        ),
         (
             "approved".into(),
             count(
@@ -752,8 +815,15 @@ fn run_fields(ctx: &Ctx, p: &Pair, c: &Cells) -> Obj {
     ]
 }
 
-/// Cost, how many landed items it prices and where the prices come from.
-fn cost_fields(ctx: &Ctx, h: &str, ia: &[&It], it: &[&It]) -> Result<Obj, String> {
+/// Cost, how many landed items it prices and where the prices come from. Runner calls add to the
+/// cost, never to the per-PR one.
+fn cost_fields(
+    ctx: &Ctx,
+    h: &str,
+    ia: &[&It],
+    it: &[&It],
+    runner: Option<&Runner>,
+) -> Result<Obj, String> {
     let priced_items: Vec<(bool, bool, Option<&str>)> = ia
         .iter()
         .map(|x| {
@@ -771,21 +841,22 @@ fn cost_fields(ctx: &Ctx, h: &str, ia: &[&It], it: &[&It]) -> Result<Obj, String
             (is_landed(x.v), canary(x.v), source)
         })
         .collect();
-    let cost = ctx.cost_of(ia, h)?;
-    let src: BTreeSet<&str> = priced_items.iter().filter_map(|x| x.2).collect();
+    let mut cost = ctx.cost_of(ia, h)?;
+    let mut src: BTreeSet<&str> = priced_items.iter().filter_map(|x| x.2).collect();
+    if let Some(u) = runner.and_then(|r| r.usd) {
+        cost += u;
+        src.insert("list");
+    }
     let priced = priced_items
         .iter()
         .filter(|x| x.0 && x.2.is_some() && !x.1)
         .count();
-    let defaulted = h != ctx.rt.default;
+    // no price at all reads null, not $0: another run type's, or a row of unpriced runner calls
+    let unpriced = src.is_empty() && (h != ctx.rt.default || (runner.is_some() && ia.is_empty()));
     Ok(vec![
         (
             "cost_usd".into(),
-            if defaulted && src.is_empty() {
-                Value::Null
-            } else {
-                cut(cost, 2)
-            },
+            if unpriced { Value::Null } else { cut(cost, 2) },
         ),
         ("priced".into(), count(priced)),
         (
@@ -972,7 +1043,7 @@ fn sorted(
 }
 
 /// models_section's rows, one a line: `by` (a comma list) adds the class, role and lane cells in
-/// that order, and class drops Redo, which model-lane counts with no class.
+/// that order; role adds Runs, and class drops it and Redo, which are counted with no class.
 pub fn table(j: &Value, by: &str) -> Result<String, String> {
     let bys: Vec<&str> = by.split(',').collect();
     let mut out = String::new();
@@ -1007,6 +1078,11 @@ fn table_row(r: &Value, bys: &[&str]) -> String {
         Value::Null => "-".to_string(),
         v => format!("${}", v.text()),
     };
+    let runs = if bys.contains(&"role") && !bys.contains(&"class") {
+        format!("{} | ", r.at("runs").text())
+    } else {
+        String::new()
+    };
     let redo = if bys.contains(&"class") {
         String::new()
     } else {
@@ -1017,9 +1093,10 @@ fn table_row(r: &Value, bys: &[&str]) -> String {
         v => format!("{} (n {})", v.text(), r.at("ci_prs").text()),
     };
     out += &format!(
-        "{} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {}{} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+        "{} | {} | {}{} | {} | {} | {} | {} | {} | {} | {} | {}{} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
         r.at("model").text(),
         r.at("run_type").text(),
+        runs,
         r.at("done").text(),
         r.at("canary").text(),
         r.at("returned").text(),
@@ -1223,6 +1300,7 @@ mod tests {
             rt,
             items,
             outcomes: o,
+            calls: &[],
             lane_log: log,
             voids: "",
             ci: &[],
@@ -1265,6 +1343,52 @@ mod tests {
                 r#"{"model":"opus","run_type":"claude","harnesses":["claude","lazer"],"done":2,"canary":1,"returned":0,"landed":1,"no_pr":0,"landed_rate":0.5,"landed_n":2,"landed_ci":{"lo":0.09,"hi":0.91},"failed":1,"unrated":0,"fix_none":1,"fix_small":0,"runs":1,"approved":1,"rated":1,"redo":0,"redo_rate":0,"first_attempt_ok":1,"first_attempt_n":1,"first_attempt_rate":1,"first_attempt_ci":{"lo":0.21,"hi":1},"cost_usd":2.25,"priced":1,"cost_per_pr":2.25,"source":"mixed","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":4.5,"points_per_pr":4.5,"escaped":0,"escaped_n":0,"escaped_rate":null,"escaped_ci":null,"reverts":0,"fixed":0}]}"#
             )
         );
+    }
+
+    #[test]
+    fn a_role_split_counts_each_runner_call_once_under_its_conf_name() {
+        let rt = rt();
+        let calls: Vec<Value> = [
+            r#"{"agent":"judge","harness":"claude","at":"2026-11-30T00:00:00-05:00","session_id":"s1","cost_usd":0.25,"model":"claude-sonnet-5-5"}"#,
+            r#"{"agent":"judge","harness":"claude","at":"2026-11-30T01:00:00-05:00","cost_usd":0.5,"model":"claude-sonnet-5-5"}"#,
+            r#"{"agent":"engine","harness":"codex","at":"2026-11-30T02:00:00-05:00","model":"gpt"}"#,
+            r#"{"agent":"judge","harness":"claude","at":"2026-10-01T00:00:00Z","cost_usd":9,"model":"claude-sonnet-5-5"}"#,
+        ]
+        .iter()
+        .map(|s| v(s))
+        .collect();
+        // s1 is in the ledger, so only s2 (another machine's call) counts from its row
+        let o = v(r#"{
+            "s1":{"agent":"judge","updated":"2026-11-30T00:00:00Z","cost_usd":0.25},
+            "s2":{"agent":"plan","harness":"claude","updated":"2026-11-30T00:00:00Z","models":["claude-opus-4-1"]},
+            "s3":{"agent":"plan","updated":"2026-10-01T00:00:00Z"}}"#);
+        let days = v("28");
+        let sa = v("{}");
+        let rows = |by: &str| {
+            let mut i = inputs(&rt, &[], &o, by, "", &days, &sa);
+            i.calls = &calls;
+            models_json(&i)
+                .unwrap()
+                .at("models")
+                .items()
+                .iter()
+                .map(|r| {
+                    ["role", "model", "run_type", "runs", "cost_usd", "source"]
+                        .map(|k| r.at(k).text())
+                        .join(" ")
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            rows("role"),
+            [
+                "engine gpt codex 1 null -",
+                "plan opus claude 1 null -",
+                "judge sonnet claude 2 0.75 list",
+            ]
+        );
+        assert!(rows("role,class").is_empty());
+        assert!(rows("lane").is_empty());
     }
 
     #[test]
