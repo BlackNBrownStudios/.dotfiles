@@ -780,8 +780,8 @@ fn an_outbox_line_with_a_reason_and_no_priority_takes_the_reasons() {
         None,
     );
     assert_eq!(rc.unwrap(), EXIT_INBOXED);
-    let lines = crate::outbox::lines(&v.p).unwrap().join("\n");
-    assert!(lines.contains("#why/fault #normal"), "{lines}");
+    let lines = crate::outbox::lines(&v.p).unwrap();
+    assert!(lines[0].raw.contains("#why/fault #normal"), "{lines:?}");
 }
 
 /// A plans store holding `plan` (named `<slug>.md`, with `epic: new <title>`) and an approved-plan
