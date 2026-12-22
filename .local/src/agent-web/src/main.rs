@@ -680,7 +680,7 @@ async fn transcript_page(Query(q): Query<PageQuery>) -> ApiResult<Response> {
 }
 
 /// `hub transcript`'s exit for a file that is gone.
-const HUB_GONE: i32 = 3;
+const HUB_GONE: i32 = 3; // mechanism: the exit code `hub transcript` sets, a contract between the two
 
 /// One page of a recorded transcript: from this disk when the file is here, else from the host
 /// that wrote it, whose own `hub transcript` prints the same page. Its JSON is the body as it came.
