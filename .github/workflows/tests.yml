@@ -56,8 +56,8 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
   # The merge queue (ruleset on main, plan toasty-spindle P4): a queued PR's run tests main plus the
-  # PRs ahead of it plus this one, and `gate` is its verdict. Its jobs take &pool, except the fast
-  # shards, which still go hosted first up to CI_HOSTED_CAP as a same-repo PR's do (SHARD_FORK is
+  # PRs ahead of it plus this one, and `gate` is its verdict. Its jobs take &pool, except
+  # queue-bin, which always runs hosted, and the fast shards, which still go hosted first up to CI_HOSTED_CAP as a same-repo PR's do (SHARD_FORK is
   # empty here). agent-land's enqueue (gh pr merge --auto) needs the repo's allow_auto_merge on. It
   # picks against the group's base (the pick base step; fail-before and the shape and secret checks are a pull request's alone), queue-guard first refuses a fork head, and it saves no cache: its ref is a
   # gh-readonly-queue branch no other run reads. The one save it makes is the fleet fronts, which the
@@ -125,7 +125,8 @@ env:
 # LINUX_RUNNER_LIGHT is the switch (set: the home pool; deleted: GitHub-hosted, free on this public
 # repo; the shell-test-harness skill, section 5). A fork's pull request always runs hosted, so a stranger's code
 # never runs on the home LAN, and its shards all go hosted (SHARD_FORK). No label routes a run:
-# every other job of a same-repo PR takes &pool (ci.md, Runners), but rust, which takes the &pool
+# every other job of a same-repo PR takes &pool (ci.md, Runners), but queue-bin, which is
+# GitHub-hosted by name (its comment says why), rust, which takes the &pool
 # choice with LINUX_RUNNER_RUST, its 4-core set, and ui, which takes it with LINUX_RUNNER_UI when that
 # is set (its fast-disk set). fleet-agent.yml's image job copies the &pool
 # choice (ci_gate.bats pins it, ci_rust_runner.bats the rust job).
@@ -670,7 +671,7 @@ jobs:
       # whole tier, 202 tests, for a pick of one file of 28 (ar-9862); the schedule runs every file (no base). fail-before needs a pull request titled fix whose
       # diff adds or changes a tests/unit or tests/integ file. The title comes from the API, so a
       # whole rerun after a retitle sees it; a --failed rerun reuses these outputs. A fix whose diff
-      # touches what the fleet fronts build from (fleet-bin.sh inputs, queue-bin's key list) gets
+      # touches what the fleet fronts build from (fleet-bin.sh inputs, which queue-bin-save's key hashes) gets
       # the base's own fleet fronts built (fail-before-base, ar-8489).
       - name: Pick the rust crates, the notes files and the fix tests
         id: jobs
@@ -714,7 +715,7 @@ jobs:
               done
               # git diff exits 1 on a difference; anything above is an error, not a difference.
               rc=0
-              # What the fleet fronts build from: queue-bin's key list.
+              # What the fleet fronts build from: the inputs queue-bin-save's key hashes.
               fronts_in=$(.github/actions/fleet-bin/fleet-bin.sh inputs)
               # shellcheck disable=SC2086
               [ -z "$fix" ] || git diff --quiet HEAD^1 HEAD -- $fronts_in || rc=$?
