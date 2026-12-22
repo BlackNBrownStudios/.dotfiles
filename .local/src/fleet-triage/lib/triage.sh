@@ -881,8 +881,8 @@ group_live() {
 # again. Only a reading that says "not red" closes a row. These stay open: every row when the queue or the
 # board cannot be read, a watch whose probe could not run (ERROR), a log row log_recent does not read
 # as recovered (its error in a newest run, too few runs, no ledger), every hold row when a repo's runs
-# could not be read, every unit row when systemctl cannot list the failed units, every alert row unless its alert
-# has been off a readable alert watch for TRIAGE_ALERT_SETTLE (alerts_held),
+# could not be read, every unit row when systemctl cannot list the failed units, every alert row until three
+# readings of the alert watch in a row are without its alert (alerts_held),
 # a runner row unless its runner's last-outcome reads a verdict that is not FAILED or STALLED (runner_cleared: off
 # its lease's holder a runner reads no row, which says nothing of it), every check(red) row when TRIAGE_RED_CMD
 # failed, and a ci- hold whose

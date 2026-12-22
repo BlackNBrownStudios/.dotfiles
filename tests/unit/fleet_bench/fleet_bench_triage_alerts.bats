@@ -54,9 +54,9 @@ alert_pass() {
   assert_success
 }
 
-# alert_seen <key>...: the pass 15 minutes before T0 listed these alerts, and could read the watch as the ones before it could
+# alert_seen <key>...: two passes read the watch before T0, and the last, 15 minutes before it, listed these alerts
 alert_seen() {
-  local k; for k in pass "$@"; do printf '%s\t%s\n' "$k" "$((T0 - 900))"; done > "$TRIAGE_ALERT_SEEN_FILE"
+  local k; { printf '%s\tpass\n' "$((T0 - 1800))"; for k in pass "$@"; do printf '%s\t%s\n' "$((T0 - 900))" "$k"; done; } > "$TRIAGE_ALERT_SEEN_FILE"
 }
 
 # alert_rows <n> <text>: n open rows on the board name it
@@ -245,7 +245,7 @@ alert_rows() { assert_equal "$(grep -c -- "$2" "$BOARD")" "$1"; }
   board_row ' ' 'check(alert): NodeDown windows-media-ci firing, x #high'
   board_row ' ' 'check(alert): ConvergenceDrift razer-laptop firing, x #high'
   alert_seen 'check(alert): nodedown windows-media-ci firing'
-  # just gone: it may be its series that went, so the row waits out TRIAGE_ALERT_SETTLE
+  # just gone: it may be its series that went, so the row waits for the third reading without it
   alert_pass 0
   alert_pass 15
   alert_rows 1 'NodeDown windows-media-ci'
@@ -291,18 +291,18 @@ alert_rows() { assert_equal "$(grep -c -- "$2" "$BOARD")" "$1"; }
   alert_rows 0 'ForgejoJobQueuedTooLong build'
 }
 
-@test "triage: a cleared alert's wait lapses when no pass read it for TRIAGE_ALERT_SETTLE, and a dry run never starts it" {
+@test "triage: a cleared alert's row waits for three readings, not for time or for passes in a burst, and a dry run is none" {
   alert_setup
   board_row ' ' 'check(alert): NodeDown windows-media-ci firing, x #high'
   alert_pass 0 --dry-run
   [ ! -e "$TRIAGE_ALERT_SEEN_FILE" ]
-  alert_pass 0
+  # passes minutes apart may read the same evidence: one reading
+  alert_pass 0; alert_pass 5; alert_pass 10
+  alert_rows 1 'NodeDown windows-media-ci'
   # a day with no pass on this host (dispatch paused, the lease elsewhere) is not a day of clear readings
   alert_pass 1440
   alert_rows 1 'NodeDown windows-media-ci'
-  alert_pass 1455; alert_pass 1470
-  alert_rows 1 'NodeDown windows-media-ci'
-  alert_pass 1485
+  alert_pass 1455
   alert_rows 0 'NodeDown windows-media-ci'
 }
 
@@ -318,7 +318,7 @@ alert_rows() { assert_equal "$(grep -c -- "$2" "$BOARD")" "$1"; }
 @test "triage: an open alert row stays when the alert watch is unreadable (ERROR or paused), and closes when it is OK" {
   alert_setup
   board_row ' ' 'check(alert): NodeDown windows-media-ci firing, x #high'
-  # its alert has been gone long enough to close, were the watch read
+  # one more reading without its alert closes it, were the watch read
   alert_seen
   printf 'ERROR exit 2\nalertmanager.example unreachable\n' > "$TRIAGE_WATCH_STATE/alertmanager-fleet.out"
   echo ERROR > "$TRIAGE_WATCH_STATE/alertmanager-fleet.state"
